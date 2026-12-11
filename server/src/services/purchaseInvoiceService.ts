@@ -1,6 +1,8 @@
 import { findFabricItemByNameAndCode, resolveFabricItemInternalCode } from '../utils/fabricItemIdentity.js';
 import { PURCHASE_NEEDS_PRICING_SQL } from './pricingQueueService.js';
 import { checkCategoryNode } from './fabricCategoryGuard.js';
+import { commercialColorCode, sameColorCode } from '../utils/colorIdentity.js';
+import { findColorConflictForItem } from '../utils/classificationConflict.js';
 import type { PoolClient } from 'pg';
 import { resolveEntryStage, type FabricStage } from '../utils/fabricStageResolve.js';
 import { z } from 'zod';
@@ -182,25 +184,46 @@ export async function findOrCreateColor(
   companyId: string,
   colorName: string,
   colorCode: string,
+  /** الخامة المستهدفة (اختياري): تُستعمل لحسم لون بلا كود ولفحص التعارض قبل الإنشاء. */
+  itemId?: string | null,
 ): Promise<string | null> {
   if (!colorName && !colorCode) return null;
-  // الهوية = اسم اللون + كود اللون: «بيج/V2» ≠ «بيج/V3»، وكود اللون وحده لا يدمج لونين باسمين مختلفين.
+  // كود اللون التجاري = عقدة المستوى الرابع فقط؛ لا يُنسخ الاسم إلى الكود، والكود 0/الفارغ = بلا كود.
+  const code = commercialColorCode(colorCode, colorName);
   if (colorName) {
-    const byName = await client.query<{ id: string }>(
-      `SELECT id FROM fabric_colors
-       WHERE (company_id=$1 OR company_id IS NULL)
-         AND (lower(trim(coalesce(name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(name_tr,'')))=lower(trim($2)))
-         AND ($3::text = '' OR lower(trim(coalesce(color_code,'')))=lower(trim($3)))
-       ORDER BY created_at LIMIT 1`,
-      [companyId, colorName, colorCode],
-    );
-    if (byName.rows.length) return byName.rows[0].id;
-  } else if (colorCode) {
+    const cands = (await client.query<{ id: string; color_code: string | null; name_ar: string | null; name_tr: string | null }>(
+      `SELECT id, color_code, name_ar, name_tr FROM fabric_colors
+        WHERE (company_id=$1 OR company_id IS NULL) AND is_active
+          AND (lower(trim(coalesce(name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(name_tr,'')))=lower(trim($2)))
+        ORDER BY created_at`, [companyId, colorName])).rows;
+    const realCode = (c: { color_code: string | null; name_ar: string | null; name_tr: string | null }) => commercialColorCode(c.color_code, c.name_ar, c.name_tr);
+    if (code) {
+      const hit = cands.find((c) => sameColorCode(realCode(c), code));
+      if (hit) return hit.id;
+      if (itemId) {
+        const conflict = await findColorConflictForItem(client, companyId, itemId, colorName, code);
+        if (conflict) throw Object.assign(new Error(`تعارض تصنيف: ${conflict}`), { code: 'CLASSIFICATION_CONFLICT', statusCode: 409 });
+      }
+    } else if (cands.length) {
+      // بلا كود في المستند: يُفضَّل اللون بلا كود؛ وإلا لون الخامة نفسها؛ وعند وجود أكثر من كود محتمل لا يختار النظام.
+      const noCode = cands.filter((c) => !realCode(c));
+      if (noCode.length) return noCode[0].id;
+      let pool = cands;
+      if (itemId) {
+        const used = (await client.query<{ color_id: string }>(
+          `SELECT DISTINCT color_id FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND color_id = ANY($3::uuid[])`, [companyId, itemId, cands.map((c) => c.id)])).rows.map((r) => r.color_id);
+        if (used.length) pool = cands.filter((c) => used.includes(c.id));
+      }
+      const distinct = new Set(pool.map((c) => realCode(c).toLowerCase()));
+      if (distinct.size === 1) return pool[0].id;
+      throw Object.assign(new Error(`اللون «${colorName}» له أكثر من كود تجاري محتمل (${[...new Set(pool.map((c) => realCode(c)))].join(' / ')}) — حدّد كود اللون ولن يختار النظام أحدها تلقائياً`), { code: 'AMBIGUOUS_COLOR_CODE', statusCode: 409 });
+    }
+  } else if (code) {
     const byColorCode = await client.query<{ id: string }>(
       `SELECT id FROM fabric_colors
        WHERE (company_id=$1 OR company_id IS NULL) AND lower(trim(color_code))=lower(trim($2))
        ORDER BY created_at LIMIT 1`,
-      [companyId, colorCode],
+      [companyId, code],
     );
     if (byColorCode.rows.length) return byColorCode.rows[0].id;
   }
@@ -209,7 +232,7 @@ export async function findOrCreateColor(
     `INSERT INTO fabric_colors (company_id, name_ar, name_tr, color_code, supplier_color_code, is_active)
      VALUES ($1,$2,$3,$4,$5,true)
      RETURNING id`,
-    [companyId, colorName || colorCode || 'لون', '', colorCode || colorName || null, null],
+    [companyId, colorName || code || 'لون', '', code || null, null],
   );
   return ins.rows[0].id;
 }
@@ -268,12 +291,13 @@ async function ensureFabricCategoryChain(
   const mName = materialName || 'خامة غير محددة';
   const dCode = designCode || mName;
   const cName = colorName || 'لون غير محدد';
-  const cCode = colorCode || cName;
+  const cCode = commercialColorCode(colorCode, colorName);
 
   const l1 = await ensureCategoryNode(client, companyId, null, mName);
   const l2 = await ensureCategoryNode(client, companyId, l1, dCode);
   const l3 = await ensureCategoryNode(client, companyId, l2, cName);
-  await ensureCategoryNode(client, companyId, l3, cCode);
+  // المستوى الرابع = الكود التجاري فقط؛ لا يُنشأ بالاسم عند غياب الكود (يبقى اللون بلا كود).
+  if (cCode) await ensureCategoryNode(client, companyId, l3, cCode);
 }
 
 async function resolveWarehouseForPurchaseInvoice(
@@ -1156,7 +1180,7 @@ export async function confirmPurchaseInvoice(
       const lineStage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
       const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode, lineStage);
       lineItemId = itemId;
-      const colorId = await findOrCreateColor(client, companyId, colorName, colorCode);
+      const colorId = await findOrCreateColor(client, companyId, colorName, colorCode, itemId);
 
       await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode);
 
@@ -1561,7 +1585,7 @@ async function createRollFromPurchaseLine(
 
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
   const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode, stage);
-  const colorId = await findOrCreateColor(client, companyId, colorName, colorCode);
+  const colorId = await findOrCreateColor(client, companyId, colorName, colorCode, itemId);
   await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode);
 
   let barcode = cleanText(meta.supplierBarcode ?? meta.barcode);
@@ -1649,7 +1673,7 @@ async function syncExistingPurchaseRoll(
 
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
   const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode, stage);
-  const colorId = await findOrCreateColor(client, companyId, colorName, colorCode);
+  const colorId = await findOrCreateColor(client, companyId, colorName, colorCode, itemId);
   await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode);
 
   const cur = await client.query<{ length_m: string; status: string }>(
@@ -2296,7 +2320,7 @@ export async function receiveFabricRoll(client: PoolClient, companyId: string, u
   const materialName = cleanText(p.materialName), designCode = cleanText(p.designCode), colorName = cleanText(p.colorName), colorCode = cleanText(p.colorCode);
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: p.warehouseId, requested: p.fabricStage, confirmMismatch: p.confirmStageMismatch === true })).stage;
   const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode, stage);
-  const colorId = await findOrCreateColor(client, companyId, colorName, colorCode);
+  const colorId = await findOrCreateColor(client, companyId, colorName, colorCode, itemId);
   await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode);
   let barcode = cleanText(p.barcode);
   if (barcode) {

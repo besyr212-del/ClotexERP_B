@@ -1,9 +1,10 @@
 import type { Pool, PoolClient } from 'pg';
+import { isNoCommercialCode, sameColorCode } from '../utils/colorIdentity.js';
 
 type Db = Pick<Pool | PoolClient, 'query'>;
 
 export type CategoryConflict = {
-  kind: 'DUPLICATE_DSAN_CODE' | 'DUPLICATE_COLOR_NAME' | 'MULTI_CODE_FOR_COLOR' | 'CODE_USED_BY_OTHER_COLOR';
+  kind: 'DUPLICATE_DSAN_CODE' | 'DUPLICATE_COLOR_NAME' | 'MULTI_CODE_FOR_COLOR' | 'CODE_USED_BY_OTHER_COLOR' | 'LEGACY_COLOR_WITHOUT_CODE' | 'COLOR_USED_WITH_OTHER_CODE';
   message: string;
   details: Record<string, unknown>;
 };
@@ -76,6 +77,29 @@ export async function checkCategoryNode(
         message: `اللون «${color.name}» له كود فعّال «${other.name}» ضمن الدسان ${dsan.name}${used ? ` (مرتبط بـ ${used} توب)` : ' (غير مستعمل)'}؛ عدّل الكود الحالي أو ادمجه بدل إضافة كود ثانٍ`,
         details: { material: mat.name, dsan: dsan.name, color: color.name, existingCode: other.name, requestedCode: p.name, rollsLinkedToExisting: used, existingId: other.id },
       };
+    }
+    // الاتساق مع المخزون: ألوان (fabric_colors) مستعملة بأتواب هذه الخامة والدسان بنفس اسم اللون
+    if (!p.excludeId && label !== '0') {
+      const used = (await db.query<{ id: string; color_code: string | null; name_ar: string | null; name_tr: string | null; n: string }>(
+        `SELECT c.id, c.color_code, c.name_ar, c.name_tr, count(*)::text n FROM fabric_rolls r
+           JOIN fabric_items i ON i.id=r.item_id AND i.company_id=r.company_id JOIN fabric_colors c ON c.id=r.color_id
+          WHERE r.company_id=$1 AND lower(btrim(i.name))=$2
+            AND (lower(btrim(i.supplier_code))=$3 OR lower(btrim(i.internal_code))=$3 OR lower(btrim(i.internal_code)) LIKE '%-'||$3)
+            AND (lower(btrim(c.name_ar))=$4 OR lower(btrim(c.name_tr))=$4)
+          GROUP BY c.id`, [companyId, norm(mat.name), norm(dsan.name), norm(color.name)])).rows;
+      const noCode = used.filter((u) => isNoCommercialCode(u.color_code, [u.name_ar, u.name_tr]));
+      const otherCode = used.filter((u) => !isNoCommercialCode(u.color_code, [u.name_ar, u.name_tr]) && !sameColorCode(u.color_code, p.name));
+      if (norm(color.name) !== 'خام' && noCode.length) {
+        const n = noCode.reduce((a, u) => a + Number(u.n), 0);
+        return { kind: 'LEGACY_COLOR_WITHOUT_CODE',
+          message: `اللون «${color.name}» مستخدم ضمن الدسان ${dsan.name} بلا كود تجاري (${n} توب)؛ اربط الكود «${p.name}» بهذا اللون من شاشة تصنيف الألوان (تعديل/ربط) بدل إنشاء كود مكرر، ثم أضف العقدة`,
+          details: { material: mat.name, dsan: dsan.name, color: color.name, requestedCode: p.name, colorIds: noCode.map((u) => u.id), rollsLinked: n } };
+      }
+      if (otherCode.length) {
+        return { kind: 'COLOR_USED_WITH_OTHER_CODE',
+          message: `اللون «${color.name}» مستخدم ضمن الدسان ${dsan.name} بكود «${otherCode[0].color_code}»؛ لا يجوز كود ثانٍ «${p.name}» — عدّل الكود الحالي أو ادمج من شاشة تصنيف الألوان`,
+          details: { material: mat.name, dsan: dsan.name, color: color.name, existingCode: otherCode[0].color_code, requestedCode: p.name, colorIds: otherCode.map((u) => u.id) } };
+      }
     }
     // نفس الكود لونٌ آخر ضمن الدسان نفسه
     const colorSibs = (await db.query<Node>(

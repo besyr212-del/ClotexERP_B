@@ -96,7 +96,7 @@ export const yarnCategoryRoutes: FastifyPluginAsync = async (app) => {
         const c3 = rows.get(d.level3CategoryId), c4 = d.level4CategoryId ? rows.get(d.level4CategoryId) : c3;
         if (!c3 || !c4 || c3.parent_id !== c2.id || (c4.id !== c3.id && c4.parent_id !== c3.id)) { await client.query('ROLLBACK'); return sendError(reply, 400, 'اللون المختار لا يتبع كود الخيط المحدد', 'VALIDATION'); }
         const before = await client.query('SELECT count(*)::int AS n FROM fabric_colors');
-        colorId = await findOrCreateColor(client, companyId, c3.name || c3.code, c4.code || c3.code);
+        colorId = await findOrCreateColor(client, companyId, c3.name || c3.code, c4.id === c3.id ? '' : (c4.code || c4.name || ''));
         createdColor = (await client.query('SELECT count(*)::int AS n FROM fabric_colors')).rows[0].n > before.rows[0].n;
       }
       let item = await findFabricItemByNameAndCode(client, companyId, itemName, itemCode); let createdItem = false;

@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 import { cleanString } from './importColumnDetector.js';
+import { commercialColorCode } from './colorIdentity.js';
 
 export function isPlaceholderColorCode(code: string): boolean {
   const c = cleanString(code).toLowerCase();
@@ -22,7 +23,7 @@ export function resolveImportColorLabels(nd: {
   return {
     nameAr: nameAr || nameTr,
     nameTr: nameTr || nameAr,
-    colorCode: !isPlaceholderColorCode(colorCode) ? colorCode : '',
+    colorCode: !isPlaceholderColorCode(colorCode) ? commercialColorCode(colorCode, nameAr, nameTr) : '',
     supplierColorCode,
   };
 }
