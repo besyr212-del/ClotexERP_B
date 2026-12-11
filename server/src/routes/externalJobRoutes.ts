@@ -96,10 +96,7 @@ export const externalJobRoutes: FastifyPluginAsync = async (app) => {
   // ===== Processing ("مصنعية") dispatch =====
   app.post('/processing', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
-    // قرار بشير: تأكيد الإرسال صلاحية مستقلة عن إنشاء المسودة — الإرسال المباشر يتطلب صلاحية الاعتماد (من الخادم)
-    if ((req.body as { saveAsDraft?: unknown } | null)?.saveAsDraft !== true && !userCan(req.user, 'external.jobs', 'approve')) {
-      return sendError(reply, 403, 'ليست لديك صلاحية تأكيد الإرسال — احفظها كمسودة ليؤكدها من يملك الصلاحية', 'FORBIDDEN');
-    }
+    // الإرسال المباشر يتبع صلاحية الإنشاء فقط (لا اعتماد إضافي)؛ المسودة خيار اختياري يؤكدها صاحب الصلاحية لاحقاً.
     const pool = getPool();
     const client = await pool.connect();
     try {

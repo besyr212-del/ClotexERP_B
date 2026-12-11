@@ -132,6 +132,6 @@ export async function repriceStudy(db: PoolClient, u: JwtPayload, sampleId: stri
     SELECT company_id,sample_id,version_id,branch_id,$2,cost_basis,cost_amount,cost_currency,sell_currency,fx_rate,pricing_method,markup_pct,margin_pct,sell_price,notes,$3,id,$4 FROM sample_pricing_studies WHERE id=$1 RETURNING id`, [fromStudyId, no, reason.trim(), u.sub])).rows[0];
   await ev(db, u, sampleId, 'REPRICE_STARTED', reason.trim(), { fromStudy: old.study_no, studyNo: no });
   const recip = await usersWithAnyPermission(db, u.companyId, ['samples.cost_approve']);
-  await notifySample(db, u.companyId, { key: `sample:reprice:${row.id}`, sampleId, kind: 'SAMPLE_FOR_PRICING', title: `إعادة تسعير — ${s.sample_no}`, detail: reason.trim(), href: `/samples/work/costing?open=${sampleId}`, userIds: recip });
+  await notifySample(db, u.companyId, { key: `sample:reprice:${row.id}`, sampleId, kind: 'SAMPLE_FOR_PRICING', title: `إعادة تسعير — ${s.sample_no}`, detail: reason.trim(), href: `/samples/work/costing?id=${sampleId}`, userIds: recip });
   return { id: row.id as string, duplicate: false };
 }

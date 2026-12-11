@@ -44,6 +44,7 @@ const PATH_MODULES: [string, string[]][] = [
   ['/invoices/returns', ['sales.returns']],
   ['/invoices/statement', ['sales.invoices', 'purchases.invoices']],
   ['/orders', ['orders']],
+  ['/samples/work', ['samples', 'samples.tech', 'samples.costing', 'samples.execution']],
   ['/samples', ['samples']],
   ['/customers/balances', ['customers.balances']],
   ['/management', ['management']],

@@ -262,7 +262,13 @@ function assertYarnTables(spec: Record<string, unknown> | undefined) {
       if (!COUNT_SYSTEMS.includes(r.countSystem as never)) fail('نظام النمرة غير صالح (Ne / Nm / Denier / Tex / dTex)');
       const c = Number(r.count);
       if (!Number.isFinite(c) || c <= 0) fail('نمرة الخيط يجب أن تكون رقماً موجباً');
+      if (r.pct !== undefined && r.pct !== null && (!Number.isFinite(Number(r.pct)) || Number(r.pct) < 0 || Number(r.pct) > 100)) fail('نسبة التركيبة يجب أن تكون بين 0 و100');
+      if (r.plies !== undefined && r.plies !== null && (!Number.isInteger(Number(r.plies)) || Number(r.plies) < 1 || Number(r.plies) > 20)) fail('عدد الطيات رقم صحيح من 1 إلى 20');
+      if (r.perRepeat !== undefined && r.perRepeat !== null && (!Number.isFinite(Number(r.perRepeat)) || Number(r.perRepeat) < 0)) fail('عدد الخيوط/الضربات في الراپور لا يكون سالباً');
+      if (r.form !== undefined && !['SINGLE', 'FINAL'].includes(String(r.form))) fail('نوع النمرة: مفردة أو نهائية');
     }
+    const sum = (rows as Array<Record<string, unknown>>).reduce((a, r) => a + (Number(r.pct) > 0 ? Number(r.pct) : 0), 0);
+    if (sum > 100.0001) fail(`مجموع نسب التركيبة في ${key === 'warp' ? 'السدى' : 'اللحمة'} يتجاوز 100%`);
   }
 }
 

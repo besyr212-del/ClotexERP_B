@@ -35,8 +35,13 @@ const versionPatch = z.object({
 export const sampleRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('preHandler', async (req, reply) => {
     await authenticateRequest(req, reply); if (reply.sent) return;
+    const u = req.user!, has = (c: string) => u.permissions.includes(c);
+    // مستخدمو مساحات العمل (فني/تكلفة/تنفيذ) يقرؤون العينات دون صلاحية العملاء؛ والفني يعدّل الملف الفني (نسخ العينة) فقط.
+    const workspaceUser = ['samples.tech_view', 'samples.tech_approve', 'samples.cost', 'samples.cost_edit', 'samples.cost_approve', 'samples.execute'].some(has);
+    const isVersionEdit = req.method === 'PUT' && /^\/api\/samples\/[0-9a-f-]{36}\/versions\/[0-9a-f-]{36}$/i.test(req.url.split('?')[0]);
     const perm = req.method === 'GET' ? 'customers.view' : 'customers.manage';
-    if (req.user!.role !== 'admin' && !req.user!.permissions.includes(perm)) return sendError(reply, 403, 'ليست لديك صلاحية إدارة العينات', 'FORBIDDEN');
+    const allowed = u.role === 'admin' || has(perm) || (workspaceUser && req.method === 'GET') || (has('samples.tech_approve') && isVersionEdit);
+    if (!allowed) return sendError(reply, 403, 'ليست لديك صلاحية إدارة العينات', 'FORBIDDEN');
   });
 
   async function run<T>(reply: FastifyReply, fn: (db: import('pg').PoolClient) => Promise<T>, write = true) {

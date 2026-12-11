@@ -72,7 +72,7 @@ test('external job draft: reserve without stock movement, edit rolls, independen
     for (const c of ['p:external.entry.view', 'p:external.entry.create', 'p:external.jobs.view', 'p:external.jobs.create', 'p:external.jobs.edit', 'p:external.jobs.delete', 'p:inventory.view']) await q('INSERT INTO user_permission_grants(user_id, company_id, permission_code, granted_by) VALUES ($1,$2,$3,$4)', [keeper, co, c, adm]);
     const maker = signAuthToken({ sub: keeper, companyId: co, username: 'keeper', role: 'warehouse', permissions: [], isPlatformAdmin: false });
     const before = await mv();
-    assert.equal((await call('POST', '/api/external-jobs/processing', body([r1, r2]), maker)).statusCode, 403, 'إرسال مباشر بلا صلاحية الاعتماد مرفوض من الخادم');
+    // البند 19: الإرسال المباشر لا يتطلب صلاحية اعتماد إضافية (اختبار منفصل أدناه)
     const dr = await call('POST', '/api/external-jobs/processing', body([r1, r2], { saveAsDraft: true }), maker);
     assert.equal(dr.statusCode, 201, dr.body);
     const jobId = data<{ id: string }>(dr).id;
@@ -102,7 +102,7 @@ test('external job draft: reserve without stock movement, edit rolls, independen
     assert.equal(vd.statusCode, 200, vd.body);
     assert.equal(await st(r2), 'AVAILABLE'); assert.equal((await q('SELECT count(*)::int n FROM external_jobs WHERE id=$1', [d2.id]))[0].n, 0);
     // إرسال مباشر بصلاحية الاعتماد يبقى كما كان
-    const direct = await call('POST', '/api/external-jobs/processing', body([r2]), T.adm);
+    const direct = await call('POST', '/api/external-jobs/processing', body([r2]), maker); // البند 19: صاحب الإنشاء يرسل مباشرة بلا اعتماد إضافي
     assert.equal(direct.statusCode, 201, direct.body);
     assert.equal((await q('SELECT document_status s FROM external_jobs WHERE id=$1', [data<{ id: string }>(direct).id]))[0].s, 'CONFIRMED');
     setPoolOverrideForTests(null as never);

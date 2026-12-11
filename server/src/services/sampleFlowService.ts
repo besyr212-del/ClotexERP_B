@@ -81,12 +81,12 @@ export async function scanSampleNotices(db: PoolClient, u: JwtPayload) {
       WHERE t.company_id=$1 AND t.due_date < current_date AND t.state IN ('PENDING_RECEIPT','IN_PROGRESS','NEEDS_REVISION') LIMIT 200`, [u.companyId])).rows;
   for (const t of late) {
     const to = t.assignee_user_id ? [t.assignee_user_id as string] : await stageRecipients(db, u.companyId, t.stage);
-    await notifySample(db, u.companyId, { key: `sample:task_late:${t.id}:${t.due}`, sampleId: t.sample_id, taskId: t.id, kind: 'TASK_LATE', title: `تأخر مهمة — ${t.sample_no}`, detail: `${STAGE_LABEL[t.stage] ?? t.stage} · الموعد ${t.due}`, href: `/samples?open=${t.sample_id}`, userIds: to });
+    await notifySample(db, u.companyId, { key: `sample:task_late:${t.id}:${t.due}`, sampleId: t.sample_id, taskId: t.id, kind: 'TASK_LATE', title: `تأخر مهمة — ${t.sample_no}`, detail: `${STAGE_LABEL[t.stage] ?? t.stage} · الموعد ${t.due}`, href: `/samples?id=${t.sample_id}`, userIds: to });
   }
   const due = (await db.query(
     `SELECT s.id,s.sample_no,s.follow_up_date::text AS due,s.follow_up_user_id,s.created_by_user_id FROM sample_requests s
       WHERE s.company_id=$1 AND s.follow_up_date <= current_date AND s.status NOT IN ('CONVERTED','ARCHIVED','REJECTED','COMPLETED','DRAFT') LIMIT 200`, [u.companyId])).rows;
-  for (const s of due) await notifySample(db, u.companyId, { key: `sample:followup_due:${s.id}:${s.due}`, sampleId: s.id, kind: 'FOLLOWUP_DUE', title: `حان موعد متابعة العميل — ${s.sample_no}`, detail: `الموعد ${s.due}`, href: `/samples?open=${s.id}`, userIds: [s.follow_up_user_id ?? s.created_by_user_id] });
+  for (const s of due) await notifySample(db, u.companyId, { key: `sample:followup_due:${s.id}:${s.due}`, sampleId: s.id, kind: 'FOLLOWUP_DUE', title: `حان موعد متابعة العميل — ${s.sample_no}`, detail: `الموعد ${s.due}`, href: `/samples?id=${s.id}`, userIds: [s.follow_up_user_id ?? s.created_by_user_id] });
 }
 
 async function stageRecipients(db: PoolClient, companyId: string, stage: string): Promise<string[]> {
@@ -159,15 +159,15 @@ export function techMissing(purposes: string[], spec: Record<string, unknown>, c
   const any = (...keys: string[]) => keys.some((k) => hasVal(spec[k]));
   const need = (label: string, ...keys: string[]) => { if (!any(...keys)) m.push(label); };
   const core = purposes.some((p) => ['NEW_DEVELOPMENT', 'TRIAL', 'COSTING', 'QUOTE'].includes(p));
-  if (!any('weave_type', 'composition', 'warp', 'weft', 'fabric_pattern')) m.push('مواصفة فنية واحدة على الأقل (نوع الحياكة أو التركيبة أو خيوط السدى/اللحمة)');
+  if (!any('weave', 'fabric_type', 'composition', 'warp', 'weft', 'warp_yarn', 'weft_yarn', 'pattern')) m.push('مواصفة فنية واحدة على الأقل (نوع الخامة/الحياكة أو التركيبة أو خيوط السدى/اللحمة)');
   if (purposes.includes('FEASIBILITY')) need('العرض أو الوزن (للجدوى)', 'width_final', 'width_raw', 'gsm', 'gsm_raw', 'weight_final_m');
   if (core) {
-    need('نوع الحياكة', 'weave_type');
+    need('نوع الخامة أو الحياكة', 'weave', 'fabric_type');
     need('التركيبة', 'composition');
     need('عرض القماش (النهائي أو الخام)', 'width_final', 'width_raw');
     need('الوزن / GSM', 'gsm', 'gsm_raw', 'weight_final_m', 'weight_raw_m');
   }
-  if (purposes.some((p) => ['NEW_DEVELOPMENT', 'TRIAL'].includes(p))) need('خيوط السدى أو اللحمة', 'warp', 'weft');
+  if (purposes.some((p) => ['NEW_DEVELOPMENT', 'TRIAL'].includes(p))) need('خيوط السدى أو اللحمة', 'warp', 'weft', 'warp_yarn', 'weft_yarn');
   return m;
 }
 
@@ -220,14 +220,14 @@ export async function advance(db: PoolClient, u: JwtPayload, s: any, fromStage: 
   const customerFacing = req.includes('COSTING') || req.includes('TRIAL') || (s.purposes ?? []).includes('QUOTE');
   if (!customerFacing) {
     await setStatus(db, u, s, 'COMPLETED', 'اكتملت الدراسة الفنية — لا يتطلب غرض العينة تسعيراً أو تجربة');
-    await notifySample(db, u.companyId, { key: `sample:tech_done:${s.id}:${Date.now() - (Date.now() % 1000)}`, sampleId: s.id, kind: 'TECH_STUDY_DONE', title: `اكتملت الدراسة الفنية — ${s.sample_no}`, detail: s.material_name ?? '', href: `/samples?open=${s.id}`, userIds: [s.follow_up_user_id ?? s.created_by_user_id] });
+    await notifySample(db, u.companyId, { key: `sample:tech_done:${s.id}:${Date.now() - (Date.now() % 1000)}`, sampleId: s.id, kind: 'TECH_STUDY_DONE', title: `اكتملت الدراسة الفنية — ${s.sample_no}`, detail: s.material_name ?? '', href: `/samples?id=${s.id}`, userIds: [s.follow_up_user_id ?? s.created_by_user_id] });
     return { duplicate: false, stage: fromStage, next, sampleStatus: s.status };
   }
   await setStatus(db, u, s, fromStage === 'COSTING' ? 'QUOTED' : 'AWAITING_DECISION');
   const follow = s.follow_up_user_id ?? s.sales_user_id ?? s.created_by_user_id;
   const t = await ensureTask(db, u, s, { stage: 'CUSTOMER_FOLLOWUP', assigneeUserId: follow, versionId: ctx.versionId ?? null, branchId: ctx.branchId ?? null, title: fromStage === 'COSTING' ? 'إرسال السعر المعتمد ومتابعة قرار العميل' : 'متابعة قرار العميل' });
   next.push({ stage: 'CUSTOMER_FOLLOWUP', taskId: t.id });
-  await notifySample(db, u.companyId, { key: `sample:followup_task:${t.id}`, sampleId: s.id, taskId: t.id, kind: fromStage === 'COSTING' ? 'PRICE_APPROVED' : 'DECISION_NEEDED', title: fromStage === 'COSTING' ? `اعتُمد سعر البيع — ${s.sample_no}` : `قرار مطلوب من العميل — ${s.sample_no}`, detail: s.material_name ?? '', href: `/samples/work/murash?open=${s.id}`, userIds: [follow], });
+  await notifySample(db, u.companyId, { key: `sample:followup_task:${t.id}`, sampleId: s.id, taskId: t.id, kind: fromStage === 'COSTING' ? 'PRICE_APPROVED' : 'DECISION_NEEDED', title: fromStage === 'COSTING' ? `اعتُمد سعر البيع — ${s.sample_no}` : `قرار مطلوب من العميل — ${s.sample_no}`, detail: s.material_name ?? '', href: `/samples/work/murash?id=${s.id}`, userIds: [follow], });
   return { duplicate: false, stage: fromStage, next, sampleStatus: s.status };
 }
 
@@ -259,5 +259,5 @@ export async function reassignTask(db: PoolClient, u: JwtPayload, sampleId: stri
   if (toUserId && !(await db.query('SELECT 1 FROM users WHERE company_id=$1 AND id=$2 AND is_active', [u.companyId, toUserId])).rows.length) fail('المستخدم غير موجود');
   await db.query('UPDATE sample_tasks SET assignee_user_id=$2,updated_at=clock_timestamp() WHERE id=$1', [taskId, toUserId]);
   await ev(db, u, sampleId, 'TASK_REASSIGNED', reason.trim(), { stage: t.stage, from: t.assignee_user_id, to: toUserId });
-  if (toUserId) await notifySample(db, u.companyId, { key: `sample:assigned:${taskId}:${toUserId}`, sampleId, taskId, kind: 'TASK_ASSIGNED', title: `أُسندت إليك مهمة — ${s.sample_no}`, detail: STAGE_LABEL[t.stage] ?? t.stage, href: `/samples?open=${sampleId}`, userIds: [toUserId] });
+  if (toUserId) await notifySample(db, u.companyId, { key: `sample:assigned:${taskId}:${toUserId}`, sampleId, taskId, kind: 'TASK_ASSIGNED', title: `أُسندت إليك مهمة — ${s.sample_no}`, detail: STAGE_LABEL[t.stage] ?? t.stage, href: `/samples?id=${sampleId}`, userIds: [toUserId] });
 }

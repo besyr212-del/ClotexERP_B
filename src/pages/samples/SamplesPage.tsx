@@ -7,6 +7,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { FlaskConical, Plus, Search, X } from 'lucide-react';
 import { SAMPLE_DOC_LABELS, emailShareUrl, printSampleDocument, sampleShareText, whatsappShareUrl, type SampleDoc } from '../../lib/samples/samplePrint';
 import { useToast } from '../../components/NonBlockingToast';
+import { SAMPLE_XLSX_LABELS, downloadSampleXlsx, type SampleXlsxDoc } from '../../lib/api/sampleWorkApi';
 import { usePermissions } from '../../hooks/usePermissions';
 import { compressOrderLineImage } from '../../lib/compressOrderLineImage';
 import { listOrderMetadataOptions } from '../../lib/api/customerOrdersApi';
@@ -91,7 +92,7 @@ export const SamplesPage: React.FC = () => {
       {panel === 'tasks' && <MyTasksDialog onClose={() => setPanel(null)} onOpen={(id) => { setPanel(null); setOpenId(id); }} />}
       {panel === 'report' && <ReportDialog onClose={() => setPanel(null)} />}
       {creating && <CreateDialog onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setOpenId(id); void load(); }} />}
-      {openId && <DetailDrawer id={openId} canManage={canManage} onClose={() => { setOpenId(null); void load(); }} />}
+      {openId && <DetailDrawer id={openId} canManage={canManage} canEditFile={canManage || has('samples.tech_approve')} onClose={() => { setOpenId(null); void load(); }} />}
     </div>
   );
 };
@@ -172,28 +173,48 @@ const EVENT_LABELS: Record<string, string> = lazyLabels({
   DECISION: 'قرار على الإصدار', CUSTODY: 'نقل العهدة', RETURNED_TO_CUSTOMER: 'إعادة للعميل', CONVERTED: 'تحويل إلى طلبية', REOPENED: 'إعادة فتح العينة المعتمدة',
 });
 
-type YarnRow = { yarn: string; countSystem: string; count: string; density: string; color: string };
-const COUNT_SYSTEMS = ['Ne', 'Nm', 'DENIER', 'TEX'];
-const emptyYarn = (): YarnRow => ({ yarn: '', countSystem: 'Ne', count: '', density: '', color: '' });
-const toYarnRows = (v: unknown): YarnRow[] => (Array.isArray(v) ? v.map((r: Record<string, unknown>) => ({ yarn: String(r.yarn ?? ''), countSystem: String(r.countSystem ?? 'Ne'), count: String(r.count ?? ''), density: String(r.density ?? ''), color: String(r.color ?? '') })) : []);
-const fromYarnRows = (rows: YarnRow[]) => rows.filter((r) => r.yarn.trim() || r.count.trim()).map((r) => ({ yarn: r.yarn.trim(), countSystem: r.countSystem, count: Number(r.count), density: r.density.trim() || undefined, color: r.color.trim() || undefined }));
+type YarnRow = { yarn: string; countSystem: string; count: string; density: string; color: string; composition: string; pct: string; plies: string; form: string; colorCode: string; perRepeat: string; notes: string };
+const COUNT_SYSTEMS = ['Ne', 'Nm', 'DENIER', 'TEX', 'DTEX'];
+const emptyYarn = (): YarnRow => ({ yarn: '', countSystem: 'Ne', count: '', density: '', color: '', composition: '', pct: '', plies: '', form: 'SINGLE', colorCode: '', perRepeat: '', notes: '' });
+const S = (x: unknown) => (x === undefined || x === null ? '' : String(x));
+const toYarnRows = (v: unknown): YarnRow[] => (Array.isArray(v) ? v.map((r: Record<string, unknown>) => ({ yarn: S(r.yarn), countSystem: S(r.countSystem) || 'Ne', count: S(r.count), density: S(r.density), color: S(r.color), composition: S(r.composition),
+  pct: S(r.pct), plies: S(r.plies), form: S(r.form) || 'SINGLE', colorCode: S(r.colorCode), perRepeat: S(r.perRepeat), notes: S(r.notes) })) : []);
+const fromYarnRows = (rows: YarnRow[]) => rows.filter((r) => r.yarn.trim() || r.count.trim()).map((r) => ({ yarn: r.yarn.trim(), countSystem: r.countSystem, count: Number(r.count), density: r.density.trim() || undefined, color: r.color.trim() || undefined,
+  composition: r.composition.trim() || undefined, pct: r.pct.trim() ? Number(r.pct) : undefined, plies: r.plies.trim() ? Number(r.plies) : undefined, form: r.form, colorCode: r.colorCode.trim() || undefined,
+  perRepeat: r.perRepeat.trim() ? Number(r.perRepeat) : undefined, notes: r.notes.trim() || undefined }));
+const pctSum = (rows: YarnRow[]) => rows.reduce((a, r) => a + (Number(r.pct) > 0 ? Number(r.pct) : 0), 0);
 
-const YarnTable: React.FC<{ title: string; densityLabel: string; rows: YarnRow[]; disabled: boolean; onChange: (r: YarnRow[]) => void; testId: string }> = ({ title, densityLabel, rows, disabled, onChange, testId }) => (
-  <fieldset className="rounded-lg border p-2" data-testid={testId}><legend className="px-1 text-xs font-bold text-slate-600">{title}</legend>
-    <table className="w-full text-xs"><thead><tr className="text-slate-500"><th className="text-start">{tx('الخيط')}</th><th className="text-start">{tx('نظام النمرة')}</th><th className="text-start">{tx('النمرة')}</th><th className="text-start">{densityLabel}</th><th className="text-start">{tx('اللون')}</th><th /></tr></thead>
-      <tbody>{rows.map((r, i) => {
+/** جدول خيوط متعدد الصفوف (سدى/لحمة): إضافة وحذف وإعادة ترتيب؛ نظام نمرة معلن لكل صف؛ بلا ربط بمخزون الخيوط. */
+const YarnTable: React.FC<{ title: string; densityLabel: string; perRepeatLabel: string; rows: YarnRow[]; disabled: boolean; onChange: (r: YarnRow[]) => void; testId: string }> = ({ title, densityLabel, perRepeatLabel, rows, disabled, onChange, testId }) => {
+  const sum = pctSum(rows);
+  const move = (i: number, d: number) => { const j = i + d; if (j < 0 || j >= rows.length) return; const c = [...rows]; [c[i], c[j]] = [c[j], c[i]]; onChange(c); };
+  return (
+    <fieldset className="rounded-lg border p-2" data-testid={testId}><legend className="px-1 text-xs font-bold text-slate-600">{title}</legend>
+      <div className="space-y-2">{rows.map((r, i) => {
         const set = (patch: Partial<YarnRow>) => onChange(rows.map((x, j) => (j === i ? { ...x, ...patch } : x)));
-        return (<tr key={i}>
-          <td><input disabled={disabled} className={inputCls} value={r.yarn} onChange={(e) => set({ yarn: e.target.value })} /></td>
-          <td><select disabled={disabled} className={inputCls} value={r.countSystem} onChange={(e) => set({ countSystem: e.target.value })}>{COUNT_SYSTEMS.map((c) => <option key={c} value={c}>{c}</option>)}</select></td>
-          <td><input disabled={disabled} type="number" min="0" className={inputCls} value={r.count} onChange={(e) => set({ count: e.target.value })} /></td>
-          <td><input disabled={disabled} className={inputCls} value={r.density} onChange={(e) => set({ density: e.target.value })} /></td>
-          <td><input disabled={disabled} className={inputCls} value={r.color} onChange={(e) => set({ color: e.target.value })} /></td>
-          <td>{!disabled && <button type="button" className="text-rose-600" onClick={() => onChange(rows.filter((_, j) => j !== i))}>✕</button>}</td></tr>);
-      })}</tbody></table>
-    {!disabled && <button type="button" className="mt-1 text-xs text-indigo-700" onClick={() => onChange([...rows, emptyYarn()])}>{tx('+ إضافة خيط')}</button>}
-  </fieldset>
-);
+        const bad = r.pct !== '' && (Number(r.pct) < 0 || Number(r.pct) > 100);
+        return (
+          <div key={i} className="grid grid-cols-6 gap-1 rounded border border-slate-100 bg-slate-50 p-1 text-xs" data-testid={`${testId}-row`}>
+            <label className="col-span-2">{tx('نوع الخيط')}<input disabled={disabled} className={inputCls} value={r.yarn} onChange={(e) => set({ yarn: e.target.value })} /></label>
+            <label>{tx('التركيبة')}<input disabled={disabled} className={inputCls} placeholder="قطن" value={r.composition} onChange={(e) => set({ composition: e.target.value })} /></label>
+            <label>{tx('النسبة %')}<input disabled={disabled} type="number" min="0" max="100" className={`${inputCls} ${bad ? 'border-rose-500' : ''}`} value={r.pct} onChange={(e) => set({ pct: e.target.value })} /></label>
+            <label>{tx('نظام النمرة')}<select disabled={disabled} className={inputCls} value={r.countSystem} onChange={(e) => set({ countSystem: e.target.value })}>{COUNT_SYSTEMS.map((c) => <option key={c} value={c}>{c === 'DTEX' ? 'dTex' : c === 'DENIER' ? 'Denier' : c}</option>)}</select></label>
+            <label>{tx('النمرة')}<input disabled={disabled} type="number" min="0" step="any" className={inputCls} value={r.count} onChange={(e) => set({ count: e.target.value })} /></label>
+            <label>{tx('عدد الطيات')}<input disabled={disabled} type="number" min="1" step="1" className={inputCls} value={r.plies} onChange={(e) => set({ plies: e.target.value })} /></label>
+            <label>{tx('مفرد / نهائي')}<select disabled={disabled} className={inputCls} value={r.form} onChange={(e) => set({ form: e.target.value })}><option value="SINGLE">{tx('نمرة مفردة')}</option><option value="FINAL">{tx('نمرة نهائية')}</option></select></label>
+            <label>{perRepeatLabel}<input disabled={disabled} type="number" min="0" className={inputCls} value={r.perRepeat} onChange={(e) => set({ perRepeat: e.target.value })} /></label>
+            <label>{tx('لون / كود')}<input disabled={disabled} className={inputCls} value={r.color} onChange={(e) => set({ color: e.target.value })} /></label>
+            <label>{densityLabel}<input disabled={disabled} className={inputCls} value={r.density} onChange={(e) => set({ density: e.target.value })} /></label>
+            <label className="col-span-2">{tx('ملاحظات')}<input disabled={disabled} className={inputCls} value={r.notes} onChange={(e) => set({ notes: e.target.value })} /></label>
+            {!disabled && <div className="col-span-6 flex gap-3 text-xs"><button type="button" onClick={() => move(i, -1)}>▲</button><button type="button" onClick={() => move(i, 1)}>▼</button>
+              <button type="button" className="text-rose-600" onClick={() => onChange(rows.filter((_, j) => j !== i))}>{tx('حذف الصف')}</button></div>}
+          </div>);
+      })}</div>
+      {rows.length > 0 && <div className={`mt-1 text-xs ${sum > 100.0001 ? 'text-rose-600' : 'text-slate-500'}`}>{tx('مجموع النسب')}: {sum}%</div>}
+      {!disabled && <button type="button" className="mt-1 text-xs text-indigo-700" onClick={() => onChange([...rows, emptyYarn()])}>{tx('+ إضافة خيط')}</button>}
+    </fieldset>
+  );
+};
 
 const BranchesPanel: React.FC<{ d: SampleDetail; canManage: boolean; act: Act; id: string }> = ({ d, canManage, act, id }) => {
   const [name, setName] = useState(''); const [colors, setColors] = useState(''); const [code, setCode] = useState(d.sample.custom_code ?? '');
@@ -272,13 +293,19 @@ const ReportDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   );
 };
 
+const BASIC_SPEC_COUNT = 13;
 const SPEC_FIELDS: Array<[string, string]> = [
   ['fabric_type', 'نوع الخامة'], ['composition', 'التركيبة ونسبها'], ['warp_yarn', 'خيوط السدى'], ['weft_yarn', 'خيوط اللحمة'], ['yarn_counts', 'نمر الخيوط'],
   ['weave', 'نوع الحياكة'], ['density', 'كثافة السدى واللحمة'], ['width_raw', 'العرض الخام'], ['width_final', 'العرض النهائي'], ['gsm', 'الوزن GSM'],
   ['finishing', 'نوع التجهيز والتحضير'], ['pattern', 'الخطوط والكارو وأبعادها'], ['tech_notes', 'ملاحظات فنية'],
+  // الملف الفني الموسّع (كلها اختيارية؛ المطلوب منها يُشتق من غرض العينة)
+  ['reed_no', 'نمرة المشط (TARAK NO)'], ['reed_width', 'عرض المشط (TARAK ENİ) سم'], ['ends_per_dent', 'عدد الخيوط في السن'], ['warp_density', 'كثافة السدى (خيط/سم)'], ['warp_ends', 'إجمالي خيوط السدى'], ['selvedge', 'عدد خيوط الحاشية'],
+  ['weft_density', 'كثافة اللحمة (ضربة/سم) ATKI SIKLIĞI'], ['pick_length', 'طول اللحمة ATKI BOYU'], ['gsm_raw', 'الوزن الخام GSM'], ['weight_raw_m', 'وزن المتر الخام (غ)'], ['weight_final_m', 'وزن المتر النهائي (غ)'],
+  ['shrink_warp', 'الانكماش المتوقع — طولي %'], ['shrink_weft', 'الانكماش المتوقع — عرضي %'], ['target_values', 'القيم المستهدفة'], ['theoretical_values', 'القيم النظرية'], ['measured_values', 'القيم المقاسة فعلياً'],
+  ['warp_report', 'راپور السدى (ÇÖZGÜ RAPORU)'], ['weft_report', 'راپور اللحمة (ATKI RAPORU)'],
 ];
 
-const DetailDrawer: React.FC<{ id: string; canManage: boolean; onClose: () => void }> = ({ id, canManage, onClose }) => {
+const DetailDrawer: React.FC<{ id: string; canManage: boolean; canEditFile: boolean; onClose: () => void }> = ({ id, canManage, canEditFile, onClose }) => {
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [d, setD] = useState<SampleDetail | null>(null);
@@ -289,13 +316,15 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; onClose: () => vo
   if (!d) return <Modal title={tx('العينة')} onClose={onClose}><div className="text-sm text-slate-500">{tx('جارٍ التحميل…')}</div></Modal>;
   const s = d.sample; const cur = d.versions[d.versions.length - 1];
   const closed = ['CONVERTED', 'ARCHIVED'].includes(s.status);
-  const editable = canManage && !closed && cur.customer_decision === 'PENDING';
+  const editable = canEditFile && !closed && cur.customer_decision === 'PENDING';
   return (
     <Modal wide title={`${s.sample_no} — ${s.material_name || 'عينة'} · ${STATUS_LABELS[s.status]}`} onClose={onClose}>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
         <span className="font-mono">{s.barcode}</span><span>{s.party_name ?? '—'}</span><span>{SOURCE_LABELS[s.source_kind]}</span>
         <select data-testid="sample-print" className="rounded border px-1 py-0.5" value="" onChange={(e) => { if (e.target.value) void printSampleDocument(d, e.target.value as SampleDoc); }}>
           <option value="">{tx('طباعة…')}</option>{(Object.keys(SAMPLE_DOC_LABELS) as SampleDoc[]).map((k) => <option key={k} value={k}>{SAMPLE_DOC_LABELS[k]}</option>)}</select>
+        <select data-testid="sample-xlsx" className="rounded border px-1 py-0.5" value="" onChange={(e) => { const k = e.target.value as SampleXlsxDoc; if (k) void downloadSampleXlsx(id, k).catch((er) => showToast({ type: 'error', message: msg(er) })); }}>
+          <option value="">{tx('تصدير Excel…')}</option>{(Object.keys(SAMPLE_XLSX_LABELS) as SampleXlsxDoc[]).map((k) => <option key={k} value={k}>{tx(SAMPLE_XLSX_LABELS[k])}</option>)}</select>
         <select data-testid="sample-share" className="rounded border px-1 py-0.5" value="" onChange={(e) => {
           const t = sampleShareText(d);
           if (e.target.value === 'wa') window.open(whatsappShareUrl(t), '_blank', 'noopener');
@@ -373,11 +402,17 @@ const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id:
       </div>
       {v.reason && <div className="rounded bg-amber-50 p-2 text-xs">{tx('سبب هذا الإصدار:')} {v.reason}</div>}
       {!isCurrent && <div className="rounded bg-slate-100 p-2 text-xs">{tx('إصدار سابق للقراءة فقط.')}</div>}
-      <div className="grid grid-cols-2 gap-2">{SPEC_FIELDS.map(([k, l]) => (
+      <div className="grid grid-cols-2 gap-2">{SPEC_FIELDS.slice(0, BASIC_SPEC_COUNT).map(([k, l]) => (
         <label key={k}>{l}<input disabled={!canEdit} className={inputCls} value={spec[k] ?? ''} onChange={(e) => setSpec((p) => ({ ...p, [k]: e.target.value }))} /></label>))}</div>
+      <details className="rounded-lg border p-2" data-testid="extended-tech" open={SPEC_FIELDS.slice(BASIC_SPEC_COUNT).some(([k]) => (spec[k] ?? '') !== '')}>
+        <summary className="cursor-pointer text-xs font-bold text-slate-600">{tx('الملف الفني الموسّع (المشط، الكثافة، الانكماش، القيم المستهدفة والمقاسة، الراپورات) — اختياري')}</summary>
+        <div className="mt-2 grid grid-cols-2 gap-2">{SPEC_FIELDS.slice(BASIC_SPEC_COUNT).map(([k, l]) => (
+          <label key={k}>{l}{k.endsWith('_report') || k.endsWith('_values') ? <textarea disabled={!canEdit} rows={2} className={inputCls} value={spec[k] ?? ''} onChange={(e) => setSpec((p) => ({ ...p, [k]: e.target.value }))} />
+            : <input disabled={!canEdit} className={inputCls} value={spec[k] ?? ''} onChange={(e) => setSpec((p) => ({ ...p, [k]: e.target.value }))} />}</label>))}</div>
+      </details>
       <div className="grid gap-2 md:grid-cols-2">
-        <YarnTable testId="warp-table" title={tx('السدى (WARP)')} densityLabel={tx('عدد الخيوط/كثافة')} rows={warp} disabled={!canEdit} onChange={setWarp} />
-        <YarnTable testId="weft-table" title={tx('اللحمة (WEFT)')} densityLabel={tx('الكثافة (بيكات)')} rows={weft} disabled={!canEdit} onChange={setWeft} />
+        <YarnTable testId="warp-table" title={tx('السدى (WARP / ÇÖZGÜ)')} densityLabel={tx('عدد الخيوط/كثافة')} perRepeatLabel={tx('عدد الخيوط في الراپور')} rows={warp} disabled={!canEdit} onChange={setWarp} />
+        <YarnTable testId="weft-table" title={tx('اللحمة (WEFT / ATKI)')} densityLabel={tx('الكثافة (بيكات)')} perRepeatLabel={tx('عدد الضربات في الراپور')} rows={weft} disabled={!canEdit} onChange={setWeft} />
       </div>
       <fieldset className="rounded-lg border p-2" data-testid="finishing-services"><legend className="px-1 text-xs font-bold text-slate-600">{tx('خدمات التجهيز')}</legend>
         {fin.map((r, i) => (<div key={i} className="mb-1 flex gap-2">

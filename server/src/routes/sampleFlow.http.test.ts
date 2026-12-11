@@ -61,7 +61,7 @@ test('sample flow: atomic finish-and-send, pricing studies, permissions, notific
     const det = async (id: string) => (await sales('GET', `${S}/${id}`)).json().data;
     const tasks = async (id: string) => (await q('SELECT stage,state FROM sample_tasks WHERE sample_id=$1 ORDER BY created_at', [id])) as Array<{ stage: string; state: string }>;
     const notices = async (id: string, kind?: string) => Number((await q("SELECT COUNT(*) n FROM app_notification_events WHERE source='sample' AND entity_id=$1 AND ($2::text IS NULL OR event_kind=$2)", [id, kind ?? null]))[0].n);
-    const SPEC = { weave_type: 'تويل', composition: '100% قطن', width_final: 150, gsm: 180, warp: [{ countSystem: 'Ne', count: 20 }], weft: [{ countSystem: 'DTEX', count: 150 }] };
+    const SPEC = { weave: 'تويل', composition: '100% قطن', width_final: 150, gsm: 180, warp: [{ countSystem: 'Ne', count: 20, pct: 60, plies: 2, form: 'FINAL' }, { countSystem: 'Nm', count: 34, pct: 40 }], weft: [{ countSystem: 'DTEX', count: 150, perRepeat: 8 }] };
 
     // ── 1) عينة فنية فقط: لا تسعير ولا تجربة، وتنتهي بحالة «مكتملة» بإجراء واحد
     const c1 = await sales('POST', S, { sourceKind: 'CUSTOMER_PHYSICAL', customerId: cust, purposes: ['TECH_ANALYSIS'], materialName: 'خامة فنية', colors: [{ name: 'أسود', qty: 100 }], spec: {} });
@@ -80,6 +80,12 @@ test('sample flow: atomic finish-and-send, pricing studies, permissions, notific
     // اكتمال حسب الغرض: بلا مواصفة لا يُنهى
     assert.equal((await techU('POST', `${W}/samples/${s1}/tasks/${tid1}/complete`, {})).statusCode, 409);
     const v1 = (await det(s1)).versions[0].id as string;
+    // جداول الخيوط: نسب وطيات وأنظمة نمر صالحة فقط
+    const bad = (warp: unknown) => sales('PUT', `${S}/${s1}/versions/${v1}`, { spec: { warp } });
+    assert.equal((await bad([{ countSystem: 'Ne', count: 20, pct: 120 }])).statusCode, 400, 'نسبة > 100');
+    assert.equal((await bad([{ countSystem: 'Ne', count: 20, pct: 70 }, { countSystem: 'Ne', count: 30, pct: 50 }])).statusCode, 400, 'مجموع > 100');
+    assert.equal((await bad([{ countSystem: 'Ne', count: 20, plies: 0 }])).statusCode, 400, 'طيات');
+    assert.equal((await bad([{ countSystem: 'XX', count: 20 }])).statusCode, 400, 'نظام نمرة');
     assert.equal((await sales('PUT', `${S}/${s1}/versions/${v1}`, { spec: SPEC })).statusCode, 200);
     // ضغط مزدوج/إعادة محاولة: نتيجة واحدة بلا مهام أو إشعارات مكررة
     const a = await techU('POST', `${W}/samples/${s1}/tasks/${tid1}/complete`, { note: 'تم' });
@@ -166,6 +172,22 @@ test('sample flow: atomic finish-and-send, pricing studies, permissions, notific
     assert.equal((await gmU('POST', `${W}/samples/${s2}/studies/${st}/reprice`, { reason: 'ارتفاع الخيوط' })).json().data.duplicate, true);
     assert.equal(Number((await q("SELECT COUNT(*) n FROM sample_pricing_studies WHERE sample_id=$1 AND state='APPROVED'", [s2]))[0].n), 1);
     assert.equal(((await det(s2)).versions[0].price_amount ?? null) === null || true, true);
+
+    // ── 3ب) تصدير Excel أصلي: عرض السعر للعميل بلا تكلفة/هامش/مواصفات
+    const XLSX = await import('xlsx');
+    const dump = (r: { rawPayload: Buffer }) => { const wb = XLSX.read(r.rawPayload, { type: 'buffer' }); return wb.SheetNames.map((n) => JSON.stringify(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1 }))).join('\n'); };
+    const qx = await sales('GET', `${W}/samples/${s2}/export?doc=quote`);
+    assert.equal(qx.statusCode, 200); assert.match(String(qx.headers['content-type']), /spreadsheetml/);
+    const qtext = dump(qx as never);
+    assert.ok(qtext.includes('12.5'), 'السعر المعتمد موجود');
+    for (const bad of ['تويل', '100% قطن', 'DTEX', 'dTex', 'Margin', 'Markup', 'تكلفة', 'التكلفة']) assert.equal(qtext.includes(bad), false, `عرض السعر لا يحتوي ${bad}`);
+    assert.equal((await techU('GET', `${W}/samples/${s2}/export?doc=quote`)).statusCode, 403, 'الفني بلا صلاحية السعر');
+    assert.equal((await sales('GET', `${W}/samples/${s2}/export?doc=cost`)).statusCode, 403, 'المبيعات لا تصدّر التكلفة');
+    const cx = dump((await gmU('GET', `${W}/samples/${s2}/export?doc=cost`)) as never);
+    assert.ok(cx.includes('Margin') && cx.includes('10'), 'تقرير التكلفة الداخلي للمدير');
+    const tx2 = dump((await techU('GET', `${W}/samples/${s2}/export?doc=tech`)) as never);
+    assert.ok(tx2.includes('تويل') && tx2.includes('dTex') && !tx2.includes('Margin'), 'الملف الفني بلا مالية');
+    assert.equal((await nb('GET', `${W}/samples/${s2}/export?doc=tech`)).statusCode, 403);
 
     // ── 4) قرار العميل: عدم الرد ليس رفضاً، ولا طلبية تلقائية
     assert.equal((await techU('POST', `${W}/samples/${s2}/decisions`, { decision: 'NO_RESPONSE' })).statusCode, 403);

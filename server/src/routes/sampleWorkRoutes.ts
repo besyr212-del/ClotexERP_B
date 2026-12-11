@@ -5,6 +5,7 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { completeTask, listSampleInbox, markSampleNoticeRead, reassignTask, returnToTech, scanSampleNotices, perms } from '../services/sampleFlowService.js';
 import { approveStudy, listStudies, repriceStudy, returnStudyToTech, saveDraftStudy } from '../services/sampleStudyService.js';
+import { EXPORT_DOCS, exportSampleXlsx } from '../services/sampleExportService.js';
 import { DECISIONS, canEnter, kpiDrill, listDecisions, overview, recordDecision, workspaceQueue } from '../services/sampleWorkspaceService.js';
 
 const uuid = z.string().uuid();
@@ -114,6 +115,17 @@ export const sampleWorkRoutes: FastifyPluginAsync = async (app) => {
     if (!ok(sid(req)) || !ok(stid) || !b.success) return bad(reply);
     if (!costGuard(req, reply)) return;
     return run(reply, (db) => repriceStudy(db, req.user!, sid(req), stid, b.data.reason));
+  });
+
+  // تصدير Excel أصلي (xlsx): فني داخلي، عرض سعر للعميل (بلا تكلفة/هامش/مواصفات)، تقرير تكلفة داخلي
+  app.get('/samples/:id/export', async (req, reply) => {
+    const q = z.object({ doc: z.enum(EXPORT_DOCS) }).safeParse(req.query);
+    if (!ok(sid(req)) || !q.success) return bad(reply);
+    if (!anyWs(req)) return sendError(reply, 403, 'غير مصرح', 'FORBIDDEN');
+    const r = await run(reply, (db) => exportSampleXlsx(db, req.user!, sid(req), q.data.doc), false);
+    if (!(r as { ok?: boolean }).ok) return r;
+    const { buffer, fileName } = (r as unknown as { data: { buffer: Buffer; fileName: string } }).data;
+    return reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('Content-Disposition', `attachment; filename="${fileName}"`).send(buffer);
   });
 
   // قرارات العميل
