@@ -60,7 +60,7 @@ test('samples: numbering, gates, versions, finance hiding, approve, convert to o
     const c2 = await wkc('POST', S, { sourceKind: 'VERBAL', prospectName: 'عميل محتمل', purposes: ['QUOTE'], materialName: 'قماش عرض سعر' });
     assert.equal(c2.json().data.sampleNo, 'SMP-00002');
     const det = async (id: string, who = wkc) => (await who('GET', `${S}/${id}`)).json().data;
-    assert.deepEqual((await det(s1)).sample.required_stages, ['TECH_REVIEW', 'COSTING', 'TRIAL', 'QC']);
+    assert.deepEqual((await det(s1)).sample.required_stages, ['TECH_REVIEW', 'COSTING', 'TRIAL']);
 
     // بوابات المراحل الإلزامية
     assert.equal((await wkc('POST', `${S}/${s1}/status`, { status: 'AWAITING_DECISION' })).statusCode, 409);
@@ -110,7 +110,7 @@ test('samples: numbering, gates, versions, finance hiding, approve, convert to o
     assert.equal((await wkc('POST', `${S}/${drId}/submit`, {})).statusCode, 400, 'مسودة فارغة');
     assert.equal((await wkc('PUT', `${S}/${drId}`, { purposes: ['TECH_ANALYSIS'], materialName: 'خامة مسودة' })).statusCode, 200);
     assert.equal((await wkc('POST', `${S}/${drId}/submit`, {})).statusCode, 200);
-    assert.equal((await det(drId)).sample.status, 'REGISTERED');
+    assert.equal((await det(drId)).sample.status, 'TECH_REVIEW');
     assert.equal((await wkc('POST', `${S}/${drId}/submit`, {})).statusCode, 409, 'ليست مسودة');
     // اعتماد عينة بلا بيانات فنية مرفوض
     for (const st of ['TECH_REVIEW', 'AWAITING_DECISION']) assert.equal((await wkc('POST', `${S}/${drId}/status`, { status: st })).statusCode, 200, st);
@@ -187,9 +187,9 @@ test('samples: numbering, gates, versions, finance hiding, approve, convert to o
     assert.equal((await det(s4)).branches.length, 2);
 
     // المهام: حالات، سبب إلزامي، منع التكرار، صندوق مهامي، والإنجاز لا ينقل العينة
-    const tk = await adm('POST', `${S}/${s4}/tasks`, { stage: 'COSTING', title: 'دراسة التكلفة', assigneeUserId: wk });
+    const tk = await adm('POST', `${S}/${s4}/tasks`, { stage: 'OTHER', title: 'دراسة التكلفة', assigneeUserId: wk });
     assert.equal(tk.statusCode, 200, tk.body);
-    assert.equal((await adm('POST', `${S}/${s4}/tasks`, { stage: 'COSTING', assigneeUserId: wk })).statusCode, 409, 'مهمة مفتوحة مكررة');
+    assert.equal((await adm('POST', `${S}/${s4}/tasks`, { stage: 'OTHER', assigneeUserId: wk })).statusCode, 409, 'مهمة مفتوحة مكررة');
     const tid = tk.json().data.id as string;
     assert.equal(((await wkc('GET', `${S}/my-tasks`)).json().data as any[]).some((t) => t.id === tid && t.state === 'PENDING_RECEIPT'), true);
     assert.equal((await wkc('POST', `${S}/${s4}/tasks/${tid}/state`, { state: 'ON_HOLD' })).statusCode, 400, 'سبب مطلوب');

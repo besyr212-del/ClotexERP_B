@@ -17,6 +17,8 @@ export const CUSTOM_OPEN_API_ROOTS = [
   '/api/telegram', '/api/companies', '/api/activation', '/api/system', '/api/platform',
   // مسارات تحمي نفسها بصلاحيات صريحة (taxonomy.* / inventory.change_roll_unit) لا بمصفوفة الوحدات
   '/api/inventory/taxonomy', '/api/inventory/import-audit', '/api/inventory/roll-unit',
+  // مساحات عمل العينات: لكل مسار فحص صلاحيات داخلي (samples.tech_approve / cost_edit / cost_approve / execute / customers.*)
+  '/api/sample-work',
 ];
 
 export type JwtPayload = {

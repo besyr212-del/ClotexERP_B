@@ -65,6 +65,7 @@ import { inventoryMovementsLogRoutes } from './routes/inventoryMovementsLogRoute
 import { externalJobMatchingRoutes } from './routes/externalJobMatchingRoutes.js';
 import { customerOrderRoutes } from './routes/customerOrderRoutes.js';
 import { sampleRoutes } from './routes/sampleRoutes.js';
+import { sampleWorkRoutes } from './routes/sampleWorkRoutes.js';
 import { financialAuditRoutes } from './routes/financialAuditRoutes.js';
 import { documentPdfRoutes } from './routes/documentPdfRoutes.js';
 import { customerDiscountRoutes } from './routes/customerDiscountRoutes.js';
@@ -225,6 +226,7 @@ export async function buildApp() {
   await app.register(externalJobMatchingRoutes, { prefix: '/api/external-job-matching' });
   await app.register(customerOrderRoutes, { prefix: '/api/customer-orders' });
   await app.register(sampleRoutes, { prefix: '/api/samples' });
+  await app.register(sampleWorkRoutes, { prefix: '/api/sample-work' });
   await app.register(financialAuditRoutes, { prefix: '/api/financial-audit' });
   await app.register(documentPdfRoutes, { prefix: '/api/documents' });
   await app.register(customerDiscountRoutes, { prefix: '/api/customer-discounts' });
