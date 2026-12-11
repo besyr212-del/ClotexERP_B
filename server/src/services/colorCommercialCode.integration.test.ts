@@ -73,6 +73,14 @@ test('commercial color code: no name→code copy, tree prevents duplicates, guar
     const g = (await q("INSERT INTO fabric_colors(company_id,name_ar,color_code) VALUES ($1,'اخضر','V1') RETURNING id", [co]))[0].id as string;
     await roll('R4', g);
     assert.equal((await checkCategoryNode(db as never, co, { parentId: l3b, name: 'V9', code: 'V9' }))?.kind, 'COLOR_USED_WITH_OTHER_CODE');
+    // شاشة التعارضات: اللون القديم (كوده = اسمه) يظهر «بلا كود» ويُجمَع مع الكودي في مجموعة واحدة للقرار
+    await q("UPDATE fabric_colors SET color_code='احمر' WHERE id=$1", [red]);
+    await q("SELECT set_config('app.taxonomy_bulk','on',true)");
+    await roll('R5', v4);
+    await q("SELECT set_config('app.taxonomy_bulk','off',true)");
+    const { listConflictGroups } = await import('./fabricTaxonomyDecisionService.js');
+    const grp = (await listConflictGroups(co, db as never)).find((x) => x.kind === 'COLOR_MULTI_CODES' && x.options.some((o) => o.name === 'احمر'));
+    assert.ok(grp && grp.options.some((o) => o.code === '') && grp.options.some((o) => o.code === 'V4'), 'تعارض مرئي بلا اختيار تلقائي');
     // الخام: كود 0 مسموح
     const lr = await cat(l2, 'خام');
     assert.equal(await checkCategoryNode(db as never, co, { parentId: lr, name: '0', code: '0' }), null);

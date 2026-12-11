@@ -6,6 +6,7 @@ import { itemStageFilter } from './fabricTaxonomyAuditService.js';
 import { applyRelink } from './fabricTaxonomyService.js';
 import { normCode, normText } from './fabricImportAuditCore.js';
 import { findColorConflictForItem } from '../utils/classificationConflict.js';
+import { commercialColorCode } from '../utils/colorIdentity.js';
 
 type Db = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 const err = (message: string, code = 'VALIDATION') => Object.assign(new Error(message), { code });
@@ -50,7 +51,7 @@ async function listConflictGroupsRaw(companyId: string, db: Db, stage: 'RAW' | '
   const out: ConflictGroup[] = [];
   const mk = (kind: ConflictGroup['kind'], rows: any[], label: string): ConflictGroup => {
     const ids = rows.map((x) => x.color_id).sort().join(',');
-    const options = rows.map((x) => ({ colorId: x.color_id, name: x.cname, code: x.ccode, rolls: x.rolls, meters: x.meters, kg: x.kg, sourceRolls: 0 }))
+    const options = rows.map((x) => ({ colorId: x.color_id, name: x.cname, code: commercialColorCode(x.ccode, x.cname), rolls: x.rolls, meters: x.meters, kg: x.kg, sourceRolls: 0 }))
       .sort((a, b) => b.rolls - a.rolls);
     return { id: `${kind}:${rows[0].item_id}:${ids}`, kind, itemId: rows[0].item_id, itemName: rows[0].item_name, itemCode: rows[0].item_code, label,
       options, totalRolls: options.reduce((s, o) => s + o.rolls, 0), totalMeters: options.reduce((s, o) => s + o.meters, 0) };
@@ -58,11 +59,12 @@ async function listConflictGroupsRaw(companyId: string, db: Db, stage: 'RAW' | '
   for (const rows of byItem.values()) {
     const names = new Map<string, any[]>(), codes = new Map<string, any[]>();
     for (const x of rows) {
+      x.ccode = commercialColorCode(x.ccode, x.cname); // الاسم المنسوخ كوداً/0 = بلا كود (لا يُعدّ كوداً تجارياً)
       const n = normText(x.cname), k = normCode(x.ccode);
       if (n) (names.get(n) ?? names.set(n, []).get(n)!).push(x);
       if (k) (codes.get(k) ?? codes.set(k, []).get(k)!).push(x);
     }
-    for (const [n, g] of names) if (new Set(g.map((x) => normCode(x.ccode))).size > 1) out.push(mk('COLOR_MULTI_CODES', g, `اللون «${g[0].cname}» بأكواد: ${g.map((x) => x.ccode).join(' / ')}`));
+    for (const [n, g] of names) if (new Set(g.map((x) => normCode(x.ccode))).size > 1) out.push(mk('COLOR_MULTI_CODES', g, `اللون «${g[0].cname}» بأكواد: ${g.map((x) => x.ccode || 'بلا كود').join(' / ')}`));
     for (const [k, g] of codes) if (new Set(g.map((x) => normText(x.cname))).size > 1) out.push(mk('CODE_MULTI_COLORS', g, `الكود «${g[0].ccode}» لألوان: ${g.map((x) => x.cname).join(' / ')}`));
   }
   // إدراج عدد الأتواب التي يقول مصدر الاستيراد إن هذا الخيار صحيح لها (معلومة مساعدة للقرار)
