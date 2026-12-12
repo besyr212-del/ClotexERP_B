@@ -87,6 +87,8 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     if (fabricType) { conditions.push(`fi.fabric_type ILIKE $${p}`); params.push(`%${fabricType}%`); p++; }
     if (unit) { conditions.push(`fi.unit=$${p}`); params.push(unit); p++; }
     if (season) { conditions.push(`fi.season=$${p}`); params.push(season); p++; }
+    // فصل المرحلة تعريفي: خام يرى الخام فقط وجاهز يرى الجاهز فقط (stage=RAW|FINISHED)
+    if (q.stage === 'RAW' || q.stage === 'FINISHED') { conditions.push(`fi.fabric_stage=$${p}`); params.push(q.stage); p++; }
     if (patternId === 'none') conditions.push('fi.pattern_id IS NULL');
     else if (patternId) { conditions.push(`fi.pattern_id=$${p}::uuid`); params.push(patternId); p++; }
 

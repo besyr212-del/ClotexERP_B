@@ -81,6 +81,8 @@ export interface FabricItemsListParams {
   fabricType?: string;
   unit?: string;
   season?: 'SUMMER' | 'WINTER' | 'UNCLASSIFIED';
+  /** فصل المرحلة: خام أو جاهز فقط. */
+  stage?: 'RAW' | 'FINISHED';
   /** معرّف النمط أو none لغير المصنف. */
   patternId?: string;
   page?: number;
@@ -108,6 +110,7 @@ export async function listFabricItems(params: FabricItemsListParams = {}): Promi
   if (params.fabricType) q.set('fabricType', params.fabricType);
   if (params.unit) q.set('unit', params.unit);
   if (params.season) q.set('season', params.season);
+  if (params.stage) q.set('stage', params.stage);
   if (params.patternId) q.set('patternId', params.patternId);
   if (params.page) q.set('page', String(params.page));
   if (params.pageSize) q.set('pageSize', String(params.pageSize));
