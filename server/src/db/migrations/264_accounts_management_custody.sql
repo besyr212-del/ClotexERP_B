@@ -11,7 +11,7 @@ ALTER TABLE gl_accounts ADD COLUMN IF NOT EXISTS description text;
 ALTER TABLE gl_accounts ADD COLUMN IF NOT EXISTS created_by_user_id uuid;
 ALTER TABLE gl_accounts ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
 ALTER TABLE gl_accounts DROP CONSTRAINT IF EXISTS gl_accounts_role_chk;
-ALTER TABLE gl_accounts ADD CONSTRAINT gl_accounts_role_chk CHECK (account_role IS NULL OR account_role IN ('CUSTODY_GROUP', 'CUSTODY_PERSON'));
+ALTER TABLE gl_accounts ADD CONSTRAINT gl_accounts_role_chk CHECK (account_role IS NULL OR account_role IN ('CUSTODY_GROUP', 'CUSTODY_PERSON', 'CUSTODY_DUE_GROUP', 'CUSTODY_DUE_PERSON'));
 
 -- ───── 2) حارس الترحيل: لا ترحيل لحساب تجميعي ولا لحساب فرع آخر (حتى لو تجاوز التطبيق) ─────
 CREATE OR REPLACE FUNCTION journal_lines_account_guard() RETURNS trigger AS $$
@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS custody_accounts (
   employee_id uuid REFERENCES payroll_employees(id),
   person_id uuid REFERENCES custody_persons(id),
   gl_account_id uuid NOT NULL REFERENCES gl_accounts(id),
+  due_gl_account_id uuid REFERENCES gl_accounts(id),
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT custody_accounts_holder_chk CHECK (
     (holder_type = 'EMPLOYEE' AND employee_id IS NOT NULL AND person_id IS NULL)
@@ -164,6 +165,8 @@ CREATE TABLE IF NOT EXISTS custody_settlements (
   settlement_date date NOT NULL,
   status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'APPROVED', 'REVERSED', 'CANCELLED')),
   total_amount numeric(18,2) NOT NULL DEFAULT 0,
+  -- الجزء من التسوية الذي تجاوز رصيد العهدة: مستحق للموظف (التزام) وليس مأخوذاً من العهدة.
+  excess_amount numeric(18,2) NOT NULL DEFAULT 0,
   notes text,
   created_by_user_id uuid,
   approved_by_user_id uuid,

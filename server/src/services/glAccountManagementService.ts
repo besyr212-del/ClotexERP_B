@@ -23,6 +23,7 @@ export const CONTROL_SYSTEM_KEYS: string[] = [
 
 export const GL_CUSTODY_GROUP_KEY = 'GL_CUSTODY_GROUP';
 export const GL_PURCHASING_CUSTODY_GROUP_KEY = 'GL_PURCHASING_CUSTODY_GROUP';
+export const GL_CUSTODY_DUE_GROUP_KEY = 'GL_CUSTODY_DUE_GROUP';
 
 const err = (message: string, code = 'VALIDATION') => Object.assign(new Error(message), { code });
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -251,7 +252,7 @@ export async function listVoucherUsableAccounts(db: Db, companyId: string) {
        SELECT g.id, g.code, g.name, g.parent_id, g.account_type, g.is_posting, g.is_active, g.voucher_usable, g.system_key, g.account_role, t.path || ' ‹ ' || g.name
          FROM gl_accounts g JOIN t ON g.parent_id = t.id WHERE g.company_id = $1)
      SELECT id, code, name, account_type, path FROM t
-      WHERE is_posting AND is_active AND voucher_usable AND account_role IS NULL AND (system_key IS NULL OR NOT (system_key = ANY($2::text[])))
+      WHERE is_posting AND is_active AND voucher_usable AND (account_role IS NULL OR account_role = 'CUSTODY_DUE_PERSON') AND (system_key IS NULL OR NOT (system_key = ANY($2::text[])))
       ORDER BY code`, [companyId, CONTROL_SYSTEM_KEYS]);
   return r.rows.map((x) => ({ id: x.id as string, code: x.code as string, name: x.name as string, type: x.account_type as string, path: x.path as string }));
 }
@@ -264,7 +265,7 @@ export async function assertVoucherUsableAccount(db: Db, companyId: string, acco
   const a = r.rows[0];
   if (!a.is_posting) throw err('لا يجوز الترحيل مباشرة إلى حساب تجميعي');
   if (!a.is_active) throw err('الحساب المحاسبي موقوف');
-  if (a.account_role) throw err('حسابات العهد تُدار من وحدة «العهد والتسويات» فقط');
+  if (a.account_role && a.account_role !== 'CUSTODY_DUE_PERSON') throw err('حسابات العهد تُدار من وحدة «العهد والتسويات» فقط');
   if (a.system_key && CONTROL_SYSTEM_KEYS.includes(a.system_key)) throw err('حساب رقابي: استخدم الوحدة المرتبطة به (العملاء/الموردون/الخزينة/الشركاء/الرواتب…) بدل السند المباشر');
   if (!a.voucher_usable) throw err('هذا الحساب غير مفعَّل للاستخدام المباشر بالسندات');
   return { id: a.id as string, name: a.name as string, code: a.code as string };
@@ -284,6 +285,7 @@ export async function seedOperatingAccounts(client: PoolClient, companyId: strin
     { code: '1180', name: 'حسابات تحت التسوية (أصول)', parent: '11', type: 'ASSET', posting: true, usable: true },
     { code: '2310', name: 'دائنون آخرون', parent: '21', type: 'LIABILITY', posting: false },
     { code: '2311', name: 'دائنون متنوعون', parent: '2310', type: 'LIABILITY', posting: true, usable: true },
+    { code: '2330', name: 'مستحقات أصحاب العهد (مصاريف تجاوزت العهدة)', parent: '21', type: 'LIABILITY', posting: false, key: GL_CUSTODY_DUE_GROUP_KEY, role: 'CUSTODY_DUE_GROUP' },
     { code: '2320', name: 'حسابات تحت التسوية (خصوم)', parent: '21', type: 'LIABILITY', posting: true, usable: true },
     { code: '4290', name: 'إيرادات أخرى', parent: '4', type: 'REVENUE', posting: true, usable: true },
     { code: '6210', name: 'مصاريف شحن وتخليص', parent: '5', type: 'EXPENSE', posting: true, usable: true },

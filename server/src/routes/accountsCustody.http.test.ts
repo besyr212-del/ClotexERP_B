@@ -156,7 +156,9 @@ test('accounts tree management + direct-account vouchers + custody lifecycle (se
     const s2 = await adm('POST', '/api/custody-settlements', { custodyId: id1, lines: [{ kind: 'EXPENSE', amount: 3000, glAccountId: transport.id }, { kind: 'EXPENSE', amount: 5000, glAccountId: other.id }] });
     await adm('POST', `/api/custody-settlements/${j(s2).data.id}/approve`, {});
     assert.equal(await bal(empAcc, 'EGP'), 8000);
-    assert.equal((await adm('POST', '/api/custody-settlements', { custodyId: id1, lines: [{ kind: 'EXPENSE', amount: 5000.01, glAccountId: general.id }] })).statusCode, 400, 'منع التسوية الزائدة');
+    const over = await adm('POST', '/api/custody-settlements', { custodyId: id1, lines: [{ kind: 'EXPENSE', amount: 5000.01, glAccountId: general.id }] });
+    assert.equal(over.statusCode, 201, over.body); assert.equal(j(over).data.expectedExcess, 0.01, 'التجاوز يظهر كمستحق للموظف لا كرفض');
+    assert.equal((await adm('POST', `/api/custody-settlements/${j(over).data.id}/cancel`, { reason: 'اختبار التجاوز' })).statusCode, 200);
     assert.equal((await adm('POST', '/api/custody-settlements', { custodyId: id1, lines: [{ kind: 'EXPENSE', amount: 10, glAccountId: g1160.id }] })).statusCode, 400, 'تجميعي مرفوض');
     assert.equal((await adm('POST', `/api/custody-settlements/${j(s2).data.id}/cancel`, { reason: 'خطأ بالتصنيف' })).statusCode, 200);
     assert.equal(await bal(empAcc, 'EGP'), 16000); assert.equal(await bal(transport.id, 'EGP'), 0, 'عُكس مصروف النقل');

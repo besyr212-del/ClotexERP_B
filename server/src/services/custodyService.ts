@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { insertAuditLog } from './auditLogService.js';
-import { assertVoucherUsableAccount, ensureCustodyGroup, GL_CUSTODY_GROUP_KEY, GL_PURCHASING_CUSTODY_GROUP_KEY } from './glAccountManagementService.js';
+import { assertVoucherUsableAccount, ensureCustodyGroup, GL_CUSTODY_DUE_GROUP_KEY, GL_CUSTODY_GROUP_KEY, GL_PURCHASING_CUSTODY_GROUP_KEY } from './glAccountManagementService.js';
 import { GL_KEYS, ensureCompanyGlCoa, getGlAccountIdByKey } from './glCoaService.js';
 import { assertPostableAccounts, insertBalancedJournal, reverseJournalBySource } from './glPostingService.js';
 import { applyVoucherConfirmation, cancelConfirmedVoucher, insertDraftVoucher } from './voucherCashboxService.js';
@@ -116,6 +116,45 @@ export async function ensureHolderAccount(
   return { custodyAccountId: ca.rows[0].id, glAccountId: gl.rows[0].id, holderName: name };
 }
 
+/**
+ * حساب «مستحق لصاحب العهدة» (التزام) — واحد لكل شخص داخل الفرع، يُنشأ عند أول تسوية تتجاوز العهدة.
+ * يُسدَّد لاحقاً بسند صرف حقيقي إلى هذا الحساب (حساب محاسبي مسموح بالسندات)، بلا أي دفعة وهمية.
+ */
+export async function ensureDueAccount(client: PoolClient, companyId: string, userId: string | null, custodyAccountId: string): Promise<string> {
+  await client.query(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, [companyId, `CUSTODY_DUE:${custodyAccountId}`]);
+  const ca = (await client.query(
+    `SELECT a.id, a.due_gl_account_id, COALESCE(e.full_name, p.name) AS holder_name, COALESCE(e.employee_code, p.code) AS holder_code
+       FROM custody_accounts a LEFT JOIN payroll_employees e ON e.id=a.employee_id LEFT JOIN custody_persons p ON p.id=a.person_id
+      WHERE a.id=$1 AND a.company_id=$2`, [custodyAccountId, companyId])).rows[0];
+  if (!ca) throw err('حساب العهدة غير موجود', 'NOT_FOUND');
+  if (ca.due_gl_account_id) return ca.due_gl_account_id as string;
+  const groupId = await ensureCustodyGroup(client, companyId, userId, GL_CUSTODY_DUE_GROUP_KEY);
+  const grp = await client.query(`SELECT code FROM gl_accounts WHERE id=$1`, [groupId]);
+  const nums = (await client.query(`SELECT code FROM gl_accounts WHERE company_id=$1 AND parent_id=$2`, [companyId, groupId])).rows.map((k) => String(k.code)).filter((c) => /^\d+$/.test(c)).map((c) => BigInt(c));
+  let cand = nums.length ? String(nums.reduce((a, b) => (a > b ? a : b)) + 1n) : `${grp.rows[0].code}01`;
+  for (let i = 0; i < 500; i++) {
+    if (!(await client.query(`SELECT 1 FROM gl_accounts WHERE company_id=$1 AND code=$2`, [companyId, cand])).rows.length) break;
+    cand = String(BigInt(cand) + 1n);
+  }
+  let accName = `مستحق لـ ${ca.holder_name}`;
+  if ((await client.query(`SELECT 1 FROM gl_accounts WHERE company_id=$1 AND parent_id=$2 AND lower(btrim(name))=lower($3)`, [companyId, groupId, accName])).rows.length) accName = `مستحق لـ ${ca.holder_name} (${ca.holder_code})`;
+  const gl = await client.query(
+    `INSERT INTO gl_accounts (company_id, code, name, parent_id, account_type, is_posting, voucher_usable, account_role, sort_order, created_by_user_id)
+     VALUES ($1,$2,$3,$4,'LIABILITY',true,true,'CUSTODY_DUE_PERSON',(SELECT COALESCE(MAX(sort_order),0)+1 FROM gl_accounts WHERE company_id=$1),$5) RETURNING id`,
+    [companyId, cand, accName, groupId, userId]);
+  await client.query(`UPDATE custody_accounts SET due_gl_account_id=$2 WHERE id=$1`, [custodyAccountId, gl.rows[0].id]);
+  await insertAuditLog(client, { companyId, userId, action: 'CUSTODY_DUE_ACCOUNT_CREATED', entityType: 'custody_account', entityId: custodyAccountId, details: { glAccountId: gl.rows[0].id, code: cand, name: accName } });
+  return gl.rows[0].id as string;
+}
+
+/** رصيد الالتزام (دائن − مدين) لحساب المستحق بعملة محددة. */
+async function dueAccountBalance(db: Db, companyId: string, dueAccountId: string, ccy: string): Promise<number> {
+  const r = await db.query(
+    `SELECT COALESCE(SUM(jl.credit - jl.debit),0) AS b FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id AND je.company_id=jl.company_id AND je.status='POSTED'
+      WHERE jl.company_id=$1 AND jl.gl_account_id=$2 AND COALESCE(NULLIF(jl.currency_code,''),'USD')=$3`, [companyId, dueAccountId, ccy]);
+  return r2(Number(r.rows[0].b));
+}
+
 /* ───── الرصيد ───── */
 export async function custodyBalance(db: Db, companyId: string, custodyId: string): Promise<{ disbursed: number; returned: number; settled: number; balance: number; draftSettlements: number }> {
   const r = await db.query(
@@ -123,7 +162,8 @@ export async function custodyBalance(db: Db, companyId: string, custodyId: strin
        COALESCE((SELECT SUM(amount) FROM custody_movements WHERE company_id=$1 AND custody_id=$2 AND kind='DISBURSEMENT' AND status='POSTED'),0) AS disbursed,
        COALESCE((SELECT SUM(amount) FROM custody_movements WHERE company_id=$1 AND custody_id=$2 AND kind='RETURN' AND status='POSTED'),0) AS returned,
        COALESCE((SELECT SUM(l.amount) FROM custody_settlement_lines l JOIN custody_settlements s ON s.id=l.settlement_id
-                  WHERE s.company_id=$1 AND s.custody_id=$2 AND s.status='APPROVED' AND l.kind <> 'LINK_ONLY'),0) AS settled,
+                  WHERE s.company_id=$1 AND s.custody_id=$2 AND s.status='APPROVED' AND l.kind <> 'LINK_ONLY'),0)
+       - COALESCE((SELECT SUM(excess_amount) FROM custody_settlements WHERE company_id=$1 AND custody_id=$2 AND status='APPROVED'),0) AS settled,
        (SELECT COUNT(*) FROM custody_settlements WHERE company_id=$1 AND custody_id=$2 AND status='DRAFT') AS drafts`, [companyId, custodyId]);
   const x = r.rows[0];
   const disbursed = r2(Number(x.disbursed)), returned = r2(Number(x.returned)), settled = r2(Number(x.settled));
@@ -339,7 +379,7 @@ export async function createSettlement(client: PoolClient, companyId: string, us
   for (const l of input.lines) await validateLine(client, companyId, c, l, null);
   const total = r2(input.lines.filter((l) => l.kind !== 'LINK_ONLY').reduce((s, l) => s + l.amount, 0));
   const bal = await custodyBalance(client, companyId, custodyId);
-  if (total - bal.balance > EPS) throw err(`إجمالي التسوية (${total}) يتجاوز رصيد العهدة (${bal.balance}) — تسوية زائدة تتطلب معالجة محاسبية مستقلة ومعتمدة`);
+  const expectedExcess = r2(Math.max(0, total - Math.max(bal.balance, 0)));
   const no = await generateSequentialDocumentNo(client, companyId, 'CUSTODY_SETTLEMENT');
   const s = await client.query(
     `INSERT INTO custody_settlements (company_id, custody_id, settlement_no, settlement_date, total_amount, notes, created_by_user_id) VALUES ($1,$2,$3,$4::date,$5,$6,$7) RETURNING id`,
@@ -354,8 +394,8 @@ export async function createSettlement(client: PoolClient, companyId: string, us
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [companyId, s.rows[0].id, n, l.kind, r2(l.amount), l.kind === 'EXPENSE' ? l.glAccountId : null, l.purchaseInvoiceId ?? null, supplierId, l.documentRef?.trim() || null, l.description?.trim() || null]);
   }
-  await insertAuditLog(client, { companyId, userId, action: 'CUSTODY_SETTLEMENT_REGISTERED', entityType: 'custody_settlement', entityId: s.rows[0].id, details: { settlementNo: no, custodyNo: c.custody_no, total, lines: input.lines.length } });
-  return { id: s.rows[0].id as string, settlementNo: no, total };
+  await insertAuditLog(client, { companyId, userId, action: 'CUSTODY_SETTLEMENT_REGISTERED', entityType: 'custody_settlement', entityId: s.rows[0].id, details: { settlementNo: no, custodyNo: c.custody_no, total, lines: input.lines.length, expectedExcess } });
+  return { id: s.rows[0].id as string, settlementNo: no, total, expectedExcess };
 }
 
 export async function approveSettlement(client: PoolClient, companyId: string, userId: string | null, settlementId: string) {
@@ -372,7 +412,9 @@ export async function approveSettlement(client: PoolClient, companyId: string, u
   }
   const total = r2(lines.filter((l) => l.kind !== 'LINK_ONLY').reduce((a, l) => a + Number(l.amount), 0));
   const bal = await custodyBalance(client, companyId, c.id);
-  if (total - bal.balance > EPS) throw err(`التسوية (${total}) تتجاوز رصيد العهدة (${bal.balance})`);
+  // ما زاد على رصيد العهدة يصبح مستحقاً لصاحب العهدة (التزام) ويُسدَّد لاحقاً بسند صرف حقيقي.
+  const excess = r2(Math.max(0, total - Math.max(bal.balance, 0)));
+  const fromCustody = r2(total - excess);
   const ccy = String(c.currency_code).toUpperCase();
   const jl: Array<{ glAccountId: string; debit: number; credit: number; currencyCode: string; description: string; partyType?: string | null; partyId?: string | null }> = [];
   const apId = lines.some((l) => l.kind === 'SUPPLIER_INVOICE') ? await getGlAccountIdByKey(client, companyId, GL_KEYS.AP) : null;
@@ -386,15 +428,19 @@ export async function approveSettlement(client: PoolClient, companyId: string, u
     }
   }
   if (jl.length) {
-    jl.push({ glAccountId: c.gl_account_id, debit: 0, credit: total, currencyCode: ccy, description: `تسوية عهدة ${c.custody_no} — ${s.settlement_no}`, partyType: 'CUSTODY', partyId: c.id });
+    if (fromCustody > EPS) jl.push({ glAccountId: c.gl_account_id, debit: 0, credit: fromCustody, currencyCode: ccy, description: `تسوية عهدة ${c.custody_no} — ${s.settlement_no}`, partyType: 'CUSTODY', partyId: c.id });
+    if (excess > EPS) {
+      const dueId = await ensureDueAccount(client, companyId, userId, c.custody_account_id);
+      jl.push({ glAccountId: dueId, debit: 0, credit: excess, currencyCode: ccy, description: `مستحق لصاحب العهدة — مصاريف تجاوزت العهدة ${c.custody_no} (${s.settlement_no})`, partyType: 'CUSTODY', partyId: c.id });
+    }
     await assertPostableAccounts(client, companyId, jl.map((x) => x.glAccountId), { requireActive: true });
     await insertBalancedJournal(client, { companyId, entryDate: String(s.settlement_date).slice(0, 10), description: `تسوية عهدة ${c.custody_no} (${s.settlement_no})`, sourceType: 'CUSTODY_SETTLEMENT', sourceId: settlementId, userId, lines: jl });
   }
   // تخصيص الدفعة على فاتورة المورد (بلا أي حركة صندوق ولا مصروف/مخزون مكرر)
   for (const l of lines.filter((x) => x.kind === 'SUPPLIER_INVOICE')) await applyInvoicePaymentDelta(client, companyId, l.purchase_invoice_id, Number(l.amount), userId);
-  await client.query(`UPDATE custody_settlements SET status='APPROVED', total_amount=$3, approved_by_user_id=$4, approved_at=now(), updated_at=now() WHERE id=$1 AND company_id=$2`, [settlementId, companyId, total, userId]);
-  await insertAuditLog(client, { companyId, userId, action: 'CUSTODY_SETTLEMENT_APPROVED', entityType: 'custody_settlement', entityId: settlementId, details: { settlementNo: s.settlement_no, custodyNo: c.custody_no, total, remaining: r2(bal.balance - total) } });
-  return { total, remaining: r2(bal.balance - total) };
+  await client.query(`UPDATE custody_settlements SET status='APPROVED', total_amount=$3, excess_amount=$5, approved_by_user_id=$4, approved_at=now(), updated_at=now() WHERE id=$1 AND company_id=$2`, [settlementId, companyId, total, userId, excess]);
+  await insertAuditLog(client, { companyId, userId, action: 'CUSTODY_SETTLEMENT_APPROVED', entityType: 'custody_settlement', entityId: settlementId, details: { settlementNo: s.settlement_no, custodyNo: c.custody_no, total, excess, remaining: r2(Math.max(0, bal.balance - total)) } });
+  return { total, excess, remaining: r2(Math.max(0, bal.balance - total)) };
 }
 
 async function applyInvoicePaymentDelta(client: PoolClient, companyId: string, invoiceId: string, delta: number, userId: string | null) {
@@ -424,6 +470,11 @@ export async function cancelSettlement(client: PoolClient, companyId: string, us
   }
   if (s.status !== 'APPROVED') throw err('التسوية معكوسة/ملغاة سابقاً', 'INVALID_STATE');
   if (c.status === 'CLOSED') throw err('أعد فتح العهدة قبل عكس تسوياتها', 'INVALID_STATE');
+  if (Number(s.excess_amount) > EPS) {
+    const ca = (await client.query(`SELECT due_gl_account_id FROM custody_accounts WHERE id=$1`, [c.custody_account_id])).rows[0];
+    const dueBal = ca?.due_gl_account_id ? await dueAccountBalance(client, companyId, ca.due_gl_account_id, String(c.currency_code).toUpperCase()) : 0;
+    if (dueBal + EPS < Number(s.excess_amount)) throw err('سُدّد جزء من المستحق لصاحب العهدة: اعكس سند الصرف المرتبط أولاً ثم اعكس التسوية');
+  }
   await reverseJournalBySource(client, { companyId, originalSourceType: 'CUSTODY_SETTLEMENT', originalSourceId: settlementId, reversalSourceType: 'CUSTODY_SETTLEMENT_REVERSAL', reversalSourceId: settlementId, description: `عكس تسوية عهدة ${c.custody_no} (${s.settlement_no})`, userId });
   const lines = (await client.query(`SELECT * FROM custody_settlement_lines WHERE settlement_id=$1 AND kind='SUPPLIER_INVOICE'`, [settlementId])).rows;
   for (const l of lines) await applyInvoicePaymentDelta(client, companyId, l.purchase_invoice_id, -Number(l.amount), userId);
@@ -445,7 +496,8 @@ export async function listCustodies(db: Db, companyId: string, f: { status?: str
             a.holder_type, a.gl_account_id, COALESCE(e.full_name, p.name) AS holder_name,
             COALESCE((SELECT SUM(amount) FROM custody_movements m WHERE m.custody_id=c.id AND m.kind='DISBURSEMENT' AND m.status='POSTED'),0) AS disbursed,
             COALESCE((SELECT SUM(amount) FROM custody_movements m WHERE m.custody_id=c.id AND m.kind='RETURN' AND m.status='POSTED'),0) AS returned,
-            COALESCE((SELECT SUM(l.amount) FROM custody_settlement_lines l JOIN custody_settlements s ON s.id=l.settlement_id WHERE s.custody_id=c.id AND s.status='APPROVED' AND l.kind<>'LINK_ONLY'),0) AS settled
+            COALESCE((SELECT SUM(l.amount) FROM custody_settlement_lines l JOIN custody_settlements s ON s.id=l.settlement_id WHERE s.custody_id=c.id AND s.status='APPROVED' AND l.kind<>'LINK_ONLY'),0)
+              - COALESCE((SELECT SUM(excess_amount) FROM custody_settlements s2 WHERE s2.custody_id=c.id AND s2.status='APPROVED'),0) AS settled
        FROM custodies c JOIN custody_accounts a ON a.id=c.custody_account_id
        LEFT JOIN payroll_employees e ON e.id=a.employee_id LEFT JOIN custody_persons p ON p.id=a.person_id
       WHERE ${w} ORDER BY c.created_at DESC LIMIT 1000`, params);
@@ -484,13 +536,20 @@ export async function getCustodyDetail(db: Db, companyId: string, id: string) {
     `SELECT m.*, v.voucher_no, cb.name AS cashbox_name FROM custody_movements m LEFT JOIN vouchers v ON v.id=m.voucher_id LEFT JOIN cashboxes cb ON cb.id=m.cashbox_id WHERE m.custody_id=$1 AND m.company_id=$2 ORDER BY m.created_at`, [id, companyId])).rows;
   const settlements = (await db.query(`SELECT * FROM custody_settlements WHERE custody_id=$1 AND company_id=$2 ORDER BY created_at`, [id, companyId])).rows;
   const lines = (await db.query(
-    `SELECT l.*, a.name AS account_name, a.code AS account_code, pi.invoice_no, sp.name AS supplier_name FROM custody_settlement_lines l JOIN custody_settlements s ON s.id=l.settlement_id
+    `SELECT l.*, a.name AS account_name, a.code AS account_code, pi.invoice_no, sp.name AS supplier_name, pi.id AS invoice_id FROM custody_settlement_lines l JOIN custody_settlements s ON s.id=l.settlement_id
        LEFT JOIN gl_accounts a ON a.id=l.gl_account_id LEFT JOIN purchase_invoices pi ON pi.id=l.purchase_invoice_id LEFT JOIN suppliers sp ON sp.id=l.supplier_id
       WHERE s.custody_id=$1 AND l.company_id=$2 ORDER BY s.created_at, l.line_no`, [id, companyId])).rows;
   const att = (await db.query(`SELECT id, settlement_id, file_name, content_type, created_at FROM custody_attachments WHERE custody_id=$1 AND company_id=$2 ORDER BY created_at`, [id, companyId])).rows;
   const audit = (await db.query(
     `SELECT action, user_id, details, created_at FROM audit_logs WHERE company_id=$1 AND (entity_id=$2 OR (details->>'custodyNo') = $3) AND action LIKE 'CUSTODY_%' ORDER BY created_at`, [companyId, id, c.custody_no])).rows;
-  return { custody: { ...c, balance: bal }, movements, settlements: settlements.map((s) => ({ ...s, lines: lines.filter((l) => l.settlement_id === s.id) })), attachments: att, audit };
+  const caRow = (await db.query(`SELECT a.due_gl_account_id, g.code AS due_code, g.name AS due_name FROM custody_accounts a LEFT JOIN gl_accounts g ON g.id=a.due_gl_account_id WHERE a.id=$1`, [c.custody_account_id])).rows[0];
+  const ccyU = String(c.currency_code).toUpperCase();
+  const due = {
+    accountId: (caRow?.due_gl_account_id as string | null) ?? null, code: caRow?.due_code ?? null, name: caRow?.due_name ?? null,
+    excessThisCustody: r2(settlements.filter((x) => x.status === 'APPROVED').reduce((a, x) => a + Number(x.excess_amount), 0)),
+    holderBalance: caRow?.due_gl_account_id ? await dueAccountBalance(db, companyId, caRow.due_gl_account_id, ccyU) : 0,
+  };
+  return { custody: { ...c, balance: bal }, due, movements, settlements: settlements.map((s) => ({ ...s, lines: lines.filter((l) => l.settlement_id === s.id) })), attachments: att, audit };
 }
 
 export async function addAttachment(client: PoolClient, companyId: string, userId: string | null, custodyId: string, input: { settlementId?: string | null; fileName: string; contentType: string; data: string }) {
