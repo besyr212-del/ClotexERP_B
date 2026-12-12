@@ -6,6 +6,7 @@ import {
   GL_KEYS,
   resolveCashboxGlAccountId,
 } from './glCoaService.js';
+import { assertImportCurrencyMatchesBranch } from './nativeLedgerPolicy.js';
 
 /**
  * الأرصدة الافتتاحية الموحّدة. كل رصيد = سجل في opening_balances + قيد يومية حقيقي
@@ -285,6 +286,7 @@ export async function importCustomerOpeningBalances(
   const table = partyKind === 'CUSTOMER' ? 'customers' : 'suppliers';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.asOfDate)) fail('تاريخ غير صالح', 'VALIDATION');
   const cur = (input.currencyCode || 'USD').trim().toUpperCase();
+  if (partyKind === 'CUSTOMER') await assertImportCurrencyMatchesBranch(client, input.companyId, cur);
   const okCur = await client.query('SELECT 1 FROM currencies WHERE code=$1', [cur]);
   if (!okCur.rows.length) fail(`العملة ${cur} غير معرّفة`, 'VALIDATION');
 

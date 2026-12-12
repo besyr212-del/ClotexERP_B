@@ -24,6 +24,7 @@ import {
   validateInvoiceLineAmounts,
 } from './invoiceAmountHelpers.js';
 import { isStatementImportLineMetadata } from './statementImportSaleLines.js';
+import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
 
 const EPS = INVOICE_AMOUNT_EPS;
 
@@ -181,8 +182,9 @@ export async function resolveInvoiceRate(
   explicitRate: number | undefined | null,
   convertToUsd: boolean | undefined,
 ): Promise<{ rate: number; usdConverted: boolean }> {
-  // الافتراضي لأي عملة غير الدولار: بلا تحويل (التسجيل بالعملة الأصلية؛ الدولار للعرض فقط). التحويل لا يحدث إلا بطلب صريح convertToUsd=true.
-  if (currencyCode !== 'USD' && convertToUsd !== true) return { rate: 1, usdConverted: false };
+  // فرع الأستاذ الأصلي (مصر/EGP): بلا تحويل دائماً مهما كان السعر المُدخَل؛ الفروع الأخرى: السلوك السابق.
+  convertToUsd = await effectiveConvertToUsd(client, companyId, currencyCode, convertToUsd);
+  if (currencyCode !== 'USD' && convertToUsd === false) return { rate: 1, usdConverted: false };
   let rate = explicitRate != null ? Number(explicitRate) : NaN;
   if (!Number.isFinite(rate) || rate <= 0) {
     rate = currencyCode === 'USD' ? 1 : ((await getExchangeRateToUsdTx(client, companyId, currencyCode)) ?? NaN);

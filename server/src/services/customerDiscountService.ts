@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
+import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { ensureCompanyInvoiceGlAccounts, getGlAccountIdByKey, GL_KEYS } from './glCoaService.js';
 import { postCustomerDiscountToGl, reverseCustomerDiscountGl } from './glPostingService.js';
@@ -71,7 +72,7 @@ export async function createCustomerDiscount(
   }
   const d = parsed.data;
   const currencyCode = String(d.currencyCode || 'USD').trim().toUpperCase();
-  const usdConverted = !(currencyCode !== 'USD' && d.convertToUsd === false);
+  const usdConverted = !(currencyCode !== 'USD' && (await effectiveConvertToUsd(getPool(), companyId, currencyCode, d.convertToUsd)) === false);
   const exchangeRateToUsd = currencyCode === 'USD' || !usdConverted ? 1 : d.exchangeRateToUsd;
   const amount = round2(d.amount);
   const amountUsd = !usdConverted ? 0 : currencyCode === 'USD' ? amount : computeUsd(amount, exchangeRateToUsd);

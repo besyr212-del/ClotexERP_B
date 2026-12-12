@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
 import { z } from 'zod';
 import { getSourcePurchaseInvoiceForReturn, getSourceSalesInvoiceForReturn } from './returnInvoiceEligibilityService.js';
 import { assertQtyWithinAvailable, returnQtyToMeters } from './returnInvoiceQtyHelpers.js';
@@ -128,7 +129,7 @@ export async function validateAndBuildReturnDraft(
   let currencyCode = String(data.currencyCode || 'USD').trim().toUpperCase();
   let exchangeRateToUsd = data.exchangeRateToUsd != null ? Number(data.exchangeRateToUsd) : NaN;
   // يرث المرتجع المرتبط قاعدة فاتورته الأصلية؛ غير المرتبط: حسب اختيار المستخدم.
-  let usdConverted = !(currencyCode !== 'USD' && data.convertToUsd === false);
+  let usdConverted = !(currencyCode !== 'USD' && (await effectiveConvertToUsd(client, companyId, currencyCode, data.convertToUsd)) === false);
 
   const normalizedLines: NormalizedReturnLine[] = [];
   let subtotal = 0;
@@ -137,7 +138,7 @@ export async function validateAndBuildReturnDraft(
     const src = await getSourceSalesInvoiceForReturn(client, companyId, data.originalSalesInvoiceId!, opts.excludeReturnId);
     if (!src) throw Object.assign(new Error('فاتورة البيع غير موجودة أو غير مؤكدة'), { code: 'NOT_FOUND' });
     const h = src.header as { customer_id: string; currency_code: string; exchange_rate_to_usd?: string | number; usd_converted?: boolean };
-    usdConverted = h.usd_converted !== false;
+    usdConverted = h.usd_converted !== false && (await effectiveConvertToUsd(client, companyId, String(h.currency_code), undefined)) !== false;
     if (String(h.customer_id) !== String(data.customerId)) {
       throw Object.assign(new Error('العميل لا يطابق فاتورة البيع الأصلية'), { code: 'VALIDATION' });
     }

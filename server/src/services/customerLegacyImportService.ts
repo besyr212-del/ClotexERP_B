@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { createSalesInvoice } from './salesInvoiceService.js';
 import { postManualJournal } from './glPostingService.js';
+import { assertImportCurrencyMatchesBranch } from './nativeLedgerPolicy.js';
 import { postCustomerOpeningBalance } from './customerOpeningBalanceService.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { ensureCompanyOpeningBalanceGlAccount, getGlAccountIdByKey, GL_KEYS } from './glCoaService.js';
@@ -127,6 +128,7 @@ export async function importLegacyStatementAsRealRecords(
   if (!input.rows.length) fail('لا توجد صفوف للاستيراد', 'VALIDATION');
   const customerName = await assertCustomerBelongsToCompany(client, input.companyId, input.customerId);
   const currencyCode = input.currencyCode.trim().toUpperCase();
+  await assertImportCurrencyMatchesBranch(client, input.companyId, currencyCode);
   // عملة الملف: إن حملت الصفوف عملة صريحة تخالف المختارة يُرفض الاستيراد كله (منع تسجيل كشف بعملة خاطئة)
   const fileCurrencies = new Set(input.rows.map((r) => (r.currencyCode ?? '').toString().trim().toUpperCase()).filter(Boolean));
   const conflicting = [...fileCurrencies].filter((c) => c !== currencyCode);

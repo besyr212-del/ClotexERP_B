@@ -31,6 +31,7 @@ import {
 } from '../utils/voucherPurpose.js';
 import { todayYmd } from '../utils/businessDate.js';
 import { assertActivePartnerForVoucher } from '../services/partnerAccountsService.js';
+import { effectiveConvertToUsd } from '../services/nativeLedgerPolicy.js';
 
 const partyTypeSchema = z.enum(['CUSTOMER', 'SUPPLIER', 'EMPLOYEE', 'OTHER', 'PARTNER', 'GL_ACCOUNT']).optional().nullable();
 
@@ -114,7 +115,8 @@ async function resolveVoucherRate(
   currencyCode: string,
   d: { exchangeRateToUsd?: number; convertToUsd?: boolean },
 ): Promise<{ rate: number; usdConverted: boolean }> {
-  if (currencyCode !== 'USD' && d.convertToUsd === false) return { rate: 1, usdConverted: false };
+  const convertFlag = await effectiveConvertToUsd(client, companyId, currencyCode, d.convertToUsd);
+  if (currencyCode !== 'USD' && convertFlag === false) return { rate: 1, usdConverted: false };
   let rate = d.exchangeRateToUsd != null ? Number(d.exchangeRateToUsd) : NaN;
   if (!Number.isFinite(rate) || rate <= 0) {
     if (currencyCode === 'USD') rate = 1;

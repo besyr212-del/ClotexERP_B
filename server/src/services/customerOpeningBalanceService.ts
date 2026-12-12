@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { createHash } from 'node:crypto';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { ensureCompanyOpeningBalanceGlAccount, getGlAccountIdByKey, GL_KEYS } from './glCoaService.js';
+import { assertImportCurrencyMatchesBranch } from './nativeLedgerPolicy.js';
 
 type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'DUPLICATE';
 
@@ -53,6 +54,7 @@ export async function postCustomerOpeningBalance(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.asOfDate)) fail('تاريخ غير صالح', 'VALIDATION');
 
   const currencyCode = (input.currencyCode?.trim() || 'USD').toUpperCase();
+  await assertImportCurrencyMatchesBranch(client, input.companyId, currencyCode);
   // الرصيد يُرحَّل بعملته الأصلية (بلا تحويل للدولار) كي لا تظهر عملة ثانية بكشف الحساب
   const amount = originalAmount;
 

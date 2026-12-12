@@ -19,6 +19,7 @@ import {
   createCategory, financeTotals, listCategoriesWithCounts, queryRegister, setCustomerCategories, updateCategory,
   type RegisterFilters, type RegisterRow,
 } from '../services/customerRegisterService.js';
+import { nativeLedgerCurrency } from '../services/nativeLedgerPolicy.js';
 
 const customerBody = customerBodySchema;
 
@@ -596,6 +597,9 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     const currencyCode = String(d.currencyCode || 'USD').trim().toUpperCase();
     if (currencyCode !== 'USD') {
       return sendError(reply, 400, 'استيراد كشوف العملاء القديمة مدعوم حالياً بالدولار فقط.', 'VALIDATION');
+    }
+    if (await nativeLedgerCurrency(getPool(), companyId)) {
+      return sendError(reply, 400, 'هذا المسار الدولاري القديم غير متاح في هذا الفرع (عملته الجنيه). استخدم «استيراد كشف حساب قديم» من كشف حساب العميل.', 'VALIDATION');
     }
     const dateErrors = validateImportedStatementDates(d);
     if (dateErrors.length > 0) {
