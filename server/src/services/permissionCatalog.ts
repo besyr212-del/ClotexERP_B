@@ -86,6 +86,10 @@ export const PERMISSION_MODULES: PermissionModule[] = [
     legacy: { view: W('samples.cost'), edit: W('samples.cost_edit'), approve: W('samples.cost_approve'), review: W('samples.history') } },
   { code: 'samples.execution', name: 'العينات — التنفيذ والتطوير', group: 'sales', actions: ['view'], prefixes: [],
     legacy: { view: W('samples.execute') } },
+  // التصنيع المباشر لخامة جديدة (المسارات تفحص صلاحياتها داخلياً): عرض / تسجيل / تحديث المراحل / استلام المخزن / إشراف
+  { code: 'directmfg', name: 'التصنيع المباشر لخامة جديدة', group: 'sales', actions: ['view', 'create', 'edit', 'approve', 'review', 'delete'], prefixes: [],
+    legacy: { view: W('directmfg.view'), create: W('directmfg.register'), edit: W('directmfg.progress'), approve: W('directmfg.receive'), review: W('directmfg.tech'), delete: W('directmfg.manage') } },
+  { code: 'samples.library', name: 'العينات — المكتبة وإعادة الاستخدام', group: 'sales', actions: ['view'], prefixes: [], legacy: { view: W('samples.library') } },
   { code: 'sales.invoices', name: 'فواتير البيع', group: 'sales', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'print', 'export', 'price'], prefixes: ['/api/sales-invoices', '/api/reports/sales'],
     needsView: ['customers', 'inventory.items', 'inventory.rolls', 'inventory.warehouses'], legacy: { price: W('invoices.price') } },
   { code: 'sales.returns', name: 'مرتجعات البيع', group: 'sales', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'print'], prefixes: ['/api/returns'], needsView: ['customers', 'sales.invoices'] },

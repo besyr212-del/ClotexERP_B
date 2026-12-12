@@ -40,7 +40,7 @@ export const sampleRoutes: FastifyPluginAsync = async (app) => {
     const workspaceUser = ['samples.tech_view', 'samples.tech_approve', 'samples.cost', 'samples.cost_edit', 'samples.cost_approve', 'samples.execute'].some(has);
     const isVersionEdit = req.method === 'PUT' && /^\/api\/samples\/[0-9a-f-]{36}\/versions\/[0-9a-f-]{36}$/i.test(req.url.split('?')[0]);
     const perm = req.method === 'GET' ? 'customers.view' : 'customers.manage';
-    const allowed = u.role === 'admin' || has(perm) || (workspaceUser && req.method === 'GET') || (has('samples.tech_approve') && isVersionEdit);
+    const allowed = u.role === 'admin' || has(perm) || (workspaceUser && req.method === 'GET') || ((has('samples.tech_approve') || has('samples.execute')) && isVersionEdit);
     if (!allowed) return sendError(reply, 403, 'ليست لديك صلاحية إدارة العينات', 'FORBIDDEN');
   });
 
@@ -102,7 +102,12 @@ export const sampleRoutes: FastifyPluginAsync = async (app) => {
   app.put('/:id/versions/:vid', async (req, reply) => {
     const { vid } = req.params as { vid: string };
     const b = versionPatch.safeParse(req.body ?? {}); if (!b.success || !ok(id(req)) || !ok(vid)) return bad(reply);
-    return run(reply, (db) => updateVersion(db, req.user!, id(req), vid, b.data));
+    // مسؤول التنفيذ (بلا صلاحية العملاء/الفني) يسجّل نتيجة التجربة فقط، لا المواصفات
+    const u = req.user!;
+    if (u.role !== 'admin' && !u.permissions.includes('customers.manage') && !u.permissions.includes('samples.tech_approve')) {
+      if (Object.keys(b.data).some((k) => !['qaResult', 'qaNotes', 'executedAt'].includes(k))) return sendError(reply, 403, 'تسجيل نتيجة التجربة فقط', 'FORBIDDEN');
+    }
+    return run(reply, (db) => updateVersion(db, u, id(req), vid, b.data));
   });
   app.post('/:id/versions/:vid/approve', async (req, reply) => {
     const { vid } = req.params as { vid: string };

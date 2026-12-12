@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
-import { completeTask, listSampleInbox, markSampleNoticeRead, reassignTask, returnToTech, scanSampleNotices, perms } from '../services/sampleFlowService.js';
+import { setStageOrder, completeTask, listSampleInbox, markSampleNoticeRead, reassignTask, returnToTech, scanSampleNotices, perms } from '../services/sampleFlowService.js';
 import { approveStudy, listStudies, repriceStudy, returnStudyToTech, saveDraftStudy } from '../services/sampleStudyService.js';
+import { scanDmLate } from '../services/directMfgService.js';
 import { EXPORT_DOCS, exportSampleXlsx } from '../services/sampleExportService.js';
 import { DECISIONS, canEnter, kpiDrill, listDecisions, overview, recordDecision, workspaceQueue } from '../services/sampleWorkspaceService.js';
 
@@ -53,7 +54,7 @@ export const sampleWorkRoutes: FastifyPluginAsync = async (app) => {
     return run(reply, (db) => workspaceQueue(db, req.user!, { workspace: ws.data, ...q.data }), false);
   });
 
-  app.get('/inbox', async (req, reply) => run(reply, async (db) => { await scanSampleNotices(db, req.user!); return listSampleInbox(db, req.user!, (req.query as { unread?: string }).unread === 'true'); }));
+  app.get('/inbox', async (req, reply) => run(reply, async (db) => { await scanSampleNotices(db, req.user!); await scanDmLate(db, req.user!); return listSampleInbox(db, req.user!, (req.query as { unread?: string }).unread === 'true'); }));
   app.post('/inbox/:id/read', async (req, reply) => {
     const b = z.object({ read: z.boolean().default(true) }).safeParse(req.body ?? {});
     if (!ok(sid(req)) || !b.success) return bad(reply);
@@ -80,6 +81,14 @@ export const sampleWorkRoutes: FastifyPluginAsync = async (app) => {
     const allowed = b.data.from === 'COSTING' ? (perms.costEdit(u) || perms.costApprove(u) || u.role === 'admin') : b.data.from === 'TRIAL' ? (perms.execute(u) || u.role === 'admin') : anyWs(req);
     if (!allowed) return sendError(reply, 403, 'لا تملك صلاحية الإرجاع', 'FORBIDDEN');
     return run(reply, (db) => b.data.from === 'COSTING' ? returnStudyToTech(db, u, sid(req), b.data.reason) : returnToTech(db, u, sid(req), b.data.reason, b.data.from));
+  });
+
+  app.post('/samples/:id/stage-order', async (req, reply) => {
+    const b = z.object({ order: z.array(z.enum(['TECH_REVIEW', 'TRIAL', 'COSTING'])).min(1).max(3) }).strict().safeParse(req.body ?? {});
+    if (!ok(sid(req)) || !b.success) return bad(reply);
+    const u = req.user!;
+    if (!(u.role === 'admin' || u.permissions.includes('customers.manage') || perms.techApprove(u) || perms.costApprove(u))) return sendError(reply, 403, 'لا تملك صلاحية تغيير مسار العينة', 'FORBIDDEN');
+    return run(reply, (db) => setStageOrder(db, u, sid(req), b.data.order));
   });
 
   // التكلفة والتسعير

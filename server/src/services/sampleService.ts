@@ -1,4 +1,4 @@
-import { bootstrapTasks } from './sampleFlowService.js';
+import { bootstrapTasks, perms } from './sampleFlowService.js';
 import type { PoolClient } from 'pg';
 import { listContacts } from './sampleContactService.js';
 import type { JwtPayload } from '../middleware/auth.js';
@@ -136,7 +136,11 @@ export async function getSample(db: PoolClient, u: JwtPayload, id: string) {
       ? { margin_amount: Math.round((Number(v.price_amount) - Number(v.cost_amount)) * 100) / 100, margin_pct: Math.round(((Number(v.price_amount) - Number(v.cost_amount)) / Number(v.price_amount)) * 1000) / 10 } : {};
     return { ...stripFinance(v, u), ...margin };
   });
-  const events = (await db.query(`SELECT e.*,COALESCE(us.full_name,us.username) AS user_name FROM sample_events e LEFT JOIN users us ON us.id=e.user_id WHERE e.sample_id=$1 ORDER BY e.created_at DESC`, [id])).rows;
+  const FINANCE_EVENTS = ['STUDY_SAVED', 'STUDY_CREATED', 'STUDY_APPROVED', 'REPRICE_STARTED'];
+  const seesFinance = canSeeCost(u) || perms.costWorkspace(u);
+  // أحداث التكلفة والتسعير تحمل أرقاماً: تُحجب تفاصيلها عن غير المخوّلين بالتكلفة (الفني، المبيعات، المخزن)
+  const events = (await db.query(`SELECT e.*,COALESCE(us.full_name,us.username) AS user_name FROM sample_events e LEFT JOIN users us ON us.id=e.user_id WHERE e.sample_id=$1 ORDER BY e.created_at DESC`, [id])).rows
+    .map((e) => (FINANCE_EVENTS.includes(e.event_type) && !seesFinance ? { ...e, details: {}, note: null } : e));
   const custody = (await db.query(`SELECT m.*,COALESCE(us.full_name,us.username) AS to_user_name FROM sample_custody_moves m LEFT JOIN users us ON us.id=m.to_user_id WHERE m.sample_id=$1 ORDER BY m.created_at DESC`, [id])).rows;
   const contacts = await listContacts(db, u, id);
   const branches = (await db.query('SELECT * FROM sample_branches WHERE sample_id=$1 ORDER BY branch_no', [id])).rows;

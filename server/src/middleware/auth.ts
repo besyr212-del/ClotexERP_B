@@ -18,7 +18,7 @@ export const CUSTOM_OPEN_API_ROOTS = [
   // مسارات تحمي نفسها بصلاحيات صريحة (taxonomy.* / inventory.change_roll_unit) لا بمصفوفة الوحدات
   '/api/inventory/taxonomy', '/api/inventory/import-audit', '/api/inventory/roll-unit',
   // مساحات عمل العينات: لكل مسار فحص صلاحيات داخلي (samples.tech_approve / cost_edit / cost_approve / execute / customers.*)
-  '/api/sample-work',
+  '/api/sample-work', '/api/direct-mfg',
 ];
 
 export type JwtPayload = {
@@ -152,7 +152,13 @@ export async function authenticateRequest(request: FastifyRequest, reply: Fastif
           return sendError(reply, 403, 'هذا المسار غير متاح لحسابك', 'FORBIDDEN');
         }
       }
-      if (policy && !policy.open && !eff.matrix.includes(policy.code) && !grantOk) {
+      // مستخدمو مساحات عمل العينات (فني/تكلفة/تنفيذ/مكتبة) يفتحون الملف اللازم لمهمتهم دون صلاحية وحدة «العينات» العامة:
+      // قراءة العينة، وتعديل نسخة العينة فقط (الفني: كل حقول الملف الفني؛ التنفيذ: نتيجة التجربة، والخادم يقيّد الحقول).
+      const samplesUrl = (request.routeOptions?.url ?? request.url.split('?')[0]) as string;
+      const workspaceSamplesOk = Boolean(policy && policy.module.code === 'samples' && (
+        (m === 'GET' && ['p:samples.tech.view', 'p:samples.costing.view', 'p:samples.execution.view', 'p:samples.library.view'].some((c) => eff.matrix.includes(c)))
+        || (m === 'PUT' && /versions/.test(samplesUrl) && ['p:samples.tech.approve', 'p:samples.execution.view'].some((c) => eff.matrix.includes(c)))));
+      if (policy && !policy.open && !eff.matrix.includes(policy.code) && !grantOk && !workspaceSamplesOk) {
         return sendError(reply, 403, `ليست لديك صلاحية «${ACTION_LABELS[policy.action]}» في «${policy.module.name}»`, 'FORBIDDEN');
       }
     }

@@ -46,15 +46,15 @@ export async function usersWithAnyPermission(db: PoolClient, companyId: string, 
   return out;
 }
 
-export interface SampleNotice { key: string; sampleId: string; kind: string; title: string; detail?: string; href: string; userIds: string[]; taskId?: string | null }
+export interface SampleNotice { source?: 'sample' | 'direct_mfg'; key: string; sampleId: string; kind: string; title: string; detail?: string; href: string; userIds: string[]; taskId?: string | null }
 /** إشعار واحد لكل (مفتاح) مهما تكرر الطلب؛ المستلمون يُضافون دون تكرار. */
 export async function notifySample(db: PoolClient, companyId: string, n: SampleNotice) {
   const ids = [...new Set(n.userIds)].filter(Boolean);
   if (!ids.length) return;
   const row = (await db.query(
-    `INSERT INTO app_notification_events(company_id,source,entity_id,event_kind,dedupe_key,payload) VALUES($1,'sample',$2,$3,$4,$5::jsonb)
+    `INSERT INTO app_notification_events(company_id,source,entity_id,event_kind,dedupe_key,payload) VALUES($1,$6,$2,$3,$4,$5::jsonb)
      ON CONFLICT(company_id,dedupe_key) DO UPDATE SET dedupe_key=EXCLUDED.dedupe_key RETURNING id`,
-    [companyId, n.sampleId, n.kind, n.key, JSON.stringify({ title: n.title, detail: n.detail ?? '', href: n.href, taskId: n.taskId ?? null })])).rows[0];
+    [companyId, n.sampleId, n.kind, n.key, JSON.stringify({ title: n.title, detail: n.detail ?? '', href: n.href, taskId: n.taskId ?? null }), n.source ?? 'sample'])).rows[0];
   for (const uid of ids) await db.query(
     `INSERT INTO app_notification_recipients(company_id,notification_id,user_id) VALUES($1,$2,$3) ON CONFLICT(company_id,notification_id,user_id) DO NOTHING`, [companyId, row.id, uid]);
 }
@@ -64,7 +64,7 @@ const resolveTaskNotices = (db: PoolClient, companyId: string, taskId: string) =
 
 export async function listSampleInbox(db: PoolClient, u: JwtPayload, unreadOnly = false) {
   const base = `FROM app_notification_events n JOIN app_notification_recipients r ON r.company_id=n.company_id AND r.notification_id=n.id
-    WHERE r.company_id=$1 AND r.user_id=$2 AND r.revoked_at IS NULL AND n.resolved_at IS NULL AND n.source='sample'`;
+    WHERE r.company_id=$1 AND r.user_id=$2 AND r.revoked_at IS NULL AND n.resolved_at IS NULL AND n.source IN ('sample','direct_mfg')`;
   const c = (await db.query<{ unread: number; total: number }>(`SELECT COUNT(*) FILTER(WHERE r.read_at IS NULL)::int AS unread, COUNT(*)::int AS total ${base}`, [u.companyId, u.sub])).rows[0];
   const rows = (await db.query(`SELECT n.id,n.entity_id AS "sampleId",n.event_kind AS kind,n.payload,n.created_at::text AS "createdAt",r.read_at::text AS "readAt" ${base} AND ($3::boolean=false OR r.read_at IS NULL) ORDER BY n.created_at DESC LIMIT 50`, [u.companyId, u.sub, unreadOnly])).rows;
   return { items: rows, unread: c.unread, total: c.total };
@@ -140,12 +140,36 @@ async function openStageTask(db: PoolClient, u: JwtPayload, s: any, stage: strin
   return t;
 }
 
+
+export const DEFAULT_STAGE_ORDER = ['TECH_REVIEW', 'TRIAL', 'COSTING'];
+/** ترتيب المراحل ليس إجبارياً: الافتراضي فني ← تجربة ← تسعير، ويمكن تغييره لكل عينة (مثلاً تسعير قبل التجربة). */
+export function orderedStages(s: { stage_order?: string[] | null; required_stages?: string[] }): string[] {
+  const req: string[] = s.required_stages ?? [];
+  const base = (s.stage_order?.length ? s.stage_order : DEFAULT_STAGE_ORDER).filter((x) => req.includes(x));
+  return [...base, ...DEFAULT_STAGE_ORDER.filter((x) => req.includes(x) && !base.includes(x))];
+}
+export const costingApproved = async (db: PoolClient, sampleId: string) => !!(await db.query(`SELECT 1 FROM sample_pricing_studies WHERE sample_id=$1 AND state='APPROVED' LIMIT 1`, [sampleId])).rows.length;
+export function nextPendingStage(s: any, exclude: string | null, priced: boolean): string | null {
+  const done: string[] = s.done_stages ?? []; const skipped: string[] = s.skipped_stages ?? [];
+  return orderedStages(s).find((st) => st !== exclude && !done.includes(st) && !skipped.includes(st) && !(st === 'COSTING' && priced)) ?? null;
+}
+
+export async function setStageOrder(db: PoolClient, u: JwtPayload, sampleId: string, order: string[]) {
+  const s = await lockSample(db, u, sampleId);
+  if (['CONVERTED', 'ARCHIVED', 'COMPLETED'].includes(s.status)) fail('العينة مغلقة', 'CONFLICT');
+  const req: string[] = s.required_stages ?? [];
+  if (new Set(order).size !== order.length || order.some((x) => !req.includes(x)) || req.some((x) => !order.includes(x))) fail('ترتيب المراحل يجب أن يضم المراحل المطلوبة للعينة فقط وبدون تكرار');
+  await db.query('UPDATE sample_requests SET stage_order=$3 WHERE company_id=$1 AND id=$2', [u.companyId, sampleId, order]);
+  await ev(db, u, sampleId, 'STAGE_ORDER_SET', null, { from: orderedStages(s), to: order });
+  return { order };
+}
+
 /** عند تسجيل العينة: أول مهمة حسب الغرض. لا تبقى عينة مسجلة بلا إجراء تالٍ. */
 export async function bootstrapTasks(db: PoolClient, u: JwtPayload, sampleId: string) {
   const s = await lockSample(db, u, sampleId);
   const req: string[] = s.required_stages ?? [];
   const latest = (await db.query('SELECT id FROM sample_versions WHERE sample_id=$1 ORDER BY version_no DESC LIMIT 1', [sampleId])).rows[0];
-  const first = req.includes('TECH_REVIEW') ? 'TECH_REVIEW' : req.includes('TRIAL') ? 'TRIAL' : req.includes('COSTING') ? 'COSTING' : null;
+  const first = nextPendingStage(s, null, (await costingApproved(db, s.id)));
   if (!first) return { created: null };
   const t = await openStageTask(db, u, s, first, { versionId: latest?.id ?? null, dueDate: s.expected_date ? new Date(s.expected_date).toISOString().slice(0, 10) : null });
   return { created: first, taskId: t.id };
@@ -203,14 +227,9 @@ export async function completeTask(db: PoolClient, u: JwtPayload, sampleId: stri
 
 /** القسم التالي بحسب الأغراض المطلوبة وما أُنجز. */
 export async function advance(db: PoolClient, u: JwtPayload, s: any, fromStage: string, ctx: { branchId?: string | null; versionId?: string | null } = {}) {
-  const req: string[] = s.required_stages ?? []; const done: string[] = s.done_stages ?? [];
-  const skipped: string[] = s.skipped_stages ?? [];
-  const pending = (st: string) => req.includes(st) && !done.includes(st) && !skipped.includes(st);
-  const costingDone = async () => !!(await db.query(`SELECT 1 FROM sample_pricing_studies WHERE sample_id=$1 AND state='APPROVED' LIMIT 1`, [s.id])).rows.length;
+  const req: string[] = s.required_stages ?? [];
   const next: Array<{ stage: string; taskId: string }> = [];
-  let nextStage: string | null = null;
-  if (fromStage === 'TECH_REVIEW') nextStage = pending('TRIAL') ? 'TRIAL' : (req.includes('COSTING') && !(await costingDone())) ? 'COSTING' : null;
-  else if (fromStage === 'TRIAL' || fromStage === 'QC') nextStage = (req.includes('COSTING') && !(await costingDone())) ? 'COSTING' : null;
+  const nextStage = nextPendingStage(s, fromStage, await costingApproved(db, s.id));
   if (nextStage) {
     const t = await openStageTask(db, u, s, nextStage, { versionId: ctx.versionId ?? null, branchId: ctx.branchId ?? null });
     next.push({ stage: nextStage, taskId: t.id });

@@ -18,14 +18,24 @@ ALTER TABLE sample_tasks ADD COLUMN IF NOT EXISTS completed_by_user_id uuid;
 ALTER TABLE sample_tasks ADD COLUMN IF NOT EXISTS completion_note text;
 ALTER TABLE sample_tasks ADD COLUMN IF NOT EXISTS return_reason text;
 ALTER TABLE sample_tasks ADD COLUMN IF NOT EXISTS source_task_id uuid;
--- مهمة مفتوحة واحدة لكل (عينة، مرحلة، تفرع): يمنع تكرار المهام عند الضغط المتكرر. تُنشأ فقط إن لم توجد مكررات قائمة
--- (الشيفرة تفحص التكرار تحت قفل العينة أيضاً).
+-- مهمة مفتوحة واحدة لكل (عينة، مرحلة، تفرع): يمنع تكرار المهام عند الضغط المتكرر.
+-- لا يُتجاوز القيد بصمت: عند وجود مهام مفتوحة مكررة يفشل الترحيل كاملاً (يُلغى بالكامل) برسالة تسرد السجلات المتعارضة،
+-- ويُعالَج التعارض قبل إعادة التشغيل بالأداة المسجِّلة: npm run samples:tasks-dup-report (قراءة فقط) ثم
+-- npm run samples:tasks-dup-fix -- --apply (تحتفظ بالأقدم وتُحوّل المكررات إلى «غير مطلوبة» مع سجل كامل، بلا حذف).
 DO $$
+DECLARE dup_report text; dup_count integer;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM (SELECT sample_id, stage, count(*) c FROM sample_tasks WHERE state IN ('PENDING_RECEIPT','IN_PROGRESS','NEEDS_REVISION','ON_HOLD')
-                                  GROUP BY sample_id, stage, COALESCE(branch_id,'00000000-0000-0000-0000-000000000000'::uuid) HAVING count(*) > 1) d) THEN
-    CREATE UNIQUE INDEX IF NOT EXISTS sample_tasks_open_uq ON sample_tasks(sample_id, stage, COALESCE(branch_id,'00000000-0000-0000-0000-000000000000'::uuid))
-      WHERE state IN ('PENDING_RECEIPT','IN_PROGRESS','NEEDS_REVISION','ON_HOLD');
+  SELECT count(*), string_agg(format('عينة %s / مرحلة %s / %s مهام مفتوحة', sample_id, stage, c), E'\n')
+    INTO dup_count, dup_report
+    FROM (SELECT sample_id, stage, count(*) c FROM sample_tasks WHERE state IN ('PENDING_RECEIPT','IN_PROGRESS','NEEDS_REVISION','ON_HOLD')
+           GROUP BY sample_id, stage, COALESCE(branch_id,'00000000-0000-0000-0000-000000000000'::uuid) HAVING count(*) > 1 LIMIT 50) d;
+  IF dup_count > 0 THEN
+    RAISE EXCEPTION E'الترحيل 260 متوقف: توجد مهام عينات مفتوحة مكررة (% مجموعة أو أكثر) تمنع إنشاء قيد المنع. لم يُغيَّر شيء.\n%\nشغّل تقرير الفحص ثم المعالجة الآمنة قبل إعادة الترحيل.', dup_count, dup_report;
+  END IF;
+  CREATE UNIQUE INDEX IF NOT EXISTS sample_tasks_open_uq ON sample_tasks(sample_id, stage, COALESCE(branch_id,'00000000-0000-0000-0000-000000000000'::uuid))
+    WHERE state IN ('PENDING_RECEIPT','IN_PROGRESS','NEEDS_REVISION','ON_HOLD');
+  IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename = 'sample_tasks' AND indexname = 'sample_tasks_open_uq') THEN
+    RAISE EXCEPTION 'تعذر التحقق من وجود قيد sample_tasks_open_uq بعد إنشائه';
   END IF;
 END $$;
 

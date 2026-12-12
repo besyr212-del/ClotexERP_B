@@ -2,6 +2,7 @@ import { customerOrderWorkflowRoutes } from './customerOrderWorkflowRoutes.js';
 import {customerOrderNotificationRoutes} from './customerOrderNotificationRoutes.js';
 import {customerOrderTrackingRoutes} from './customerOrderTrackingRoutes.js';
 import {changeCustomerOrderStatus,deleteUnusedOrderDraft} from '../services/customerOrderLifecycleService.js';
+import { distributeUndistributed } from '../services/orderDistributionService.js';
 import { customerOrderMetadataSchema, metadataSelect, saveOrderMetadata } from '../services/customerOrderMetadata.js';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import type { PoolClient } from 'pg';
@@ -48,6 +49,8 @@ const orderLineSchema = z.object({
   imageUrl: optionalString,
   referenceBarcode: optionalString,
   unitType: z.enum(['meter', 'yard', 'kg']).optional().default('meter'),
+  /** سطر «كمية غير موزعة على الألوان»: كمية غير مخصصة وليست لوناً فعلياً (لا لون ولا كود، ولا حجز ولا تسليم قبل التوزيع) */
+  isUndistributed: z.boolean().optional().default(false),
 });
 
 const orderBodySchema = z.object({
@@ -188,9 +191,9 @@ async function insertOrderLines(
       `INSERT INTO customer_order_lines (
          company_id, order_id, line_no, material_name, dsam_number, roll_no,
          color_code, color_name, length, meters_per_roll, roll_count, width_cm, gsm, weight, price,
-         note, image_url, reference_barcode, unit_type, id
+         note, image_url, reference_barcode, unit_type, id, is_undistributed
        )
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,COALESCE($20::uuid,gen_random_uuid()))
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,COALESCE($20::uuid,gen_random_uuid()),$22::boolean)
        ON CONFLICT (id) DO UPDATE SET
          line_no=EXCLUDED.line_no, material_name=EXCLUDED.material_name,
          dsam_number=EXCLUDED.dsam_number, roll_no=EXCLUDED.roll_no,
@@ -199,7 +202,7 @@ async function insertOrderLines(
          roll_count=EXCLUDED.roll_count, width_cm=EXCLUDED.width_cm, gsm=EXCLUDED.gsm,
          weight=EXCLUDED.weight, price=CASE WHEN $21::boolean THEN EXCLUDED.price ELSE customer_order_lines.price END, note=EXCLUDED.note,
          image_url=EXCLUDED.image_url, reference_barcode=EXCLUDED.reference_barcode,
-         unit_type=EXCLUDED.unit_type
+         unit_type=EXCLUDED.unit_type, is_undistributed=EXCLUDED.is_undistributed
        WHERE customer_order_lines.company_id=EXCLUDED.company_id
          AND customer_order_lines.order_id=EXCLUDED.order_id`,
       [
@@ -209,8 +212,8 @@ async function insertOrderLines(
         line.materialName,
         line.dsamNumber,
         line.rollNo,
-        line.colorCode,
-        line.colorName,
+        line.isUndistributed ? '' : line.colorCode,
+        line.isUndistributed ? '' : line.colorName,
         qty.length,
         qty.metersPerRoll,
         qty.rollCount,
@@ -224,6 +227,7 @@ async function insertOrderLines(
         line.unitType,
         line.id || null,
         canPrice,
+        line.isUndistributed,
       ],
     );
   }
@@ -255,6 +259,7 @@ async function getOrderById(client: PoolClient, companyId: string, id: string) {
              'rollNo', l.roll_no,
              'colorCode', l.color_code,
              'colorName', l.color_name,
+             'isUndistributed', l.is_undistributed,
              'length', l.length::float,
              'metersPerRoll', l.meters_per_roll::float,
              'rollCount', l.roll_count,
@@ -301,7 +306,18 @@ async function enrichOrderWithFulfillment(
       remainingMeters: Math.max(0, Math.round((orderedMeters - fulfilledMeters) * 1000) / 1000),
     });
   }
-  return { ...order, items: enrichedItems };
+  // الكمية غير الموزعة منفصلة عن المتبقي للتوريد: المتبقي للتوريد يخص الألوان الفعلية فقط
+  const num = (v: unknown) => Number(v ?? 0);
+  const undist = enrichedItems.filter((x) => (x as { isUndistributed?: boolean }).isUndistributed);
+  const colored = enrichedItems.filter((x) => !(x as { isUndistributed?: boolean }).isUndistributed);
+  const quantitySummary = {
+    totalMeters: Math.round(enrichedItems.reduce((a, x) => a + num((x as { orderedMeters: number }).orderedMeters), 0) * 1000) / 1000,
+    undistributedMeters: Math.round(undist.reduce((a, x) => a + num((x as { orderedMeters: number }).orderedMeters), 0) * 1000) / 1000,
+    distributedMeters: Math.round(colored.reduce((a, x) => a + num((x as { orderedMeters: number }).orderedMeters), 0) * 1000) / 1000,
+    deliveredMeters: Math.round(colored.reduce((a, x) => a + num((x as { fulfilledMeters: number }).fulfilledMeters), 0) * 1000) / 1000,
+    remainingToSupplyMeters: Math.round(colored.reduce((a, x) => a + num((x as { remainingMeters: number }).remainingMeters), 0) * 1000) / 1000,
+  };
+  return { ...order, items: enrichedItems, quantitySummary };
 }
 
 async function prepareOrderLineUpdate(client: PoolClient, companyId: string, orderId: string, lines: z.infer<typeof orderLineSchema>[]) {
@@ -355,6 +371,7 @@ async function listTemplates(client: PoolClient, companyId: string) {
              'rollNo', l.roll_no,
              'colorCode', l.color_code,
              'colorName', l.color_name,
+             'isUndistributed', l.is_undistributed,
              'length', l.length::float,
              'widthCm', l.width_cm::float,
              'gsm', l.gsm::float,
@@ -450,6 +467,7 @@ export const customerOrderRoutes: FastifyPluginAsync = async (app) => {
                  'rollNo', l.roll_no,
                  'colorCode', l.color_code,
                  'colorName', l.color_name,
+             'isUndistributed', l.is_undistributed,
                  'length', l.length::float,
                  'metersPerRoll', l.meters_per_roll::float,
                  'rollCount', l.roll_count,
@@ -710,6 +728,28 @@ export const customerOrderRoutes: FastifyPluginAsync = async (app) => {
     } finally {
       client.release();
     }
+  });
+
+  // توزيع كمية غير موزعة على ألوان فعلية (الإجمالي ثابت؛ بلا حجز أو تسليم أو حركات)
+  app.post('/:id/lines/:lineId/distribute', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { id, lineId } = req.params as { id: string; lineId: string };
+    const u = req.user!;
+    if (!(u.role === 'admin' || (u as { customPerms?: boolean }).customPerms || u.permissions.includes('orders.distribute_colors') || u.permissions.includes('customers.manage'))) return sendError(reply, 403, 'لا تملك صلاحية توزيع الكميات على الألوان', 'FORBIDDEN');
+    const b = z.object({ allocations: z.array(z.object({ colorName: z.string().min(1).max(100), colorCode: z.string().max(40).optional(), qty: z.coerce.number().positive() })).min(1).max(50) }).strict().safeParse(req.body ?? {});
+    if (!b.success || !z.string().uuid().safeParse(id).success || !z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const r = await distributeUndistributed(client, companyId, userId, id, lineId, b.data.allocations);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: { ...r, order: await enrichOrderWithFulfillment(client, companyId, await getOrderById(client, companyId, id)) } });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      const err = e as { code?: string; message: string }; const map: Record<string, number> = { NOT_FOUND: 404, CONFLICT: 409, VALIDATION: 400 };
+      if (err.code && map[err.code]) return sendError(reply, map[err.code], err.message, err.code);
+      throw e;
+    } finally { client.release(); }
   });
 
   app.put('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
