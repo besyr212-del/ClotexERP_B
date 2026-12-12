@@ -8,6 +8,7 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { commercialColorCode } from '../utils/colorIdentity.js';
+import { ColorCodeError, assignColorCode, revertColorCodeAssignment } from '../services/colorCodeAssignmentService.js';
 
 const hexRegex = /^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/;
 
@@ -133,5 +134,35 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
     );
     if (!row.rows.length) return sendError(reply, 404, 'اللون غير موجود', 'NOT_FOUND');
     return reply.send({ ok: true, data: row.rows[0] });
+  });
+  /** إضافة كود تجاري للون موجود (حتى لو مستعمل) على السجل نفسه — مع تدقيق وتراجع. */
+  const codeErr = (reply: import('fastify').FastifyReply, e: unknown) => {
+    if (e instanceof ColorCodeError) { sendError(reply, e.code === 'NOT_FOUND' ? 404 : e.code === 'CONFLICT' ? 409 : 400, e.message, e.code); return true; }
+    return false;
+  };
+  app.post('/:id/assign-code', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    const body = z.object({ code: z.string().min(1).max(60) }).safeParse(req.body);
+    if (!body.success || !z.string().uuid().safeParse(id).success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await assignColorCode(client, { companyId, userId: userId ?? null, colorId: id, code: body.data.code });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data });
+    } catch (e) { await client.query('ROLLBACK'); if (codeErr(reply, e)) return reply; throw e; } finally { client.release(); }
+  });
+  app.post('/assign-code/:auditId/revert', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { auditId } = req.params as { auditId: string };
+    if (!z.string().uuid().safeParse(auditId).success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await revertColorCodeAssignment(client, { companyId, userId: userId ?? null, auditId });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data });
+    } catch (e) { await client.query('ROLLBACK'); if (codeErr(reply, e)) return reply; throw e; } finally { client.release(); }
   });
 };
