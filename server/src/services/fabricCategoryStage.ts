@@ -87,3 +87,19 @@ export async function stageForNewNode(db: Db, companyId: string, parentId: strin
   const st = await resolveNodeStages(db, companyId, all);
   return st.get(parentId) ?? requested;
 }
+
+/**
+ * أول عقدة بالاسم نفسه تحت الأب وتصلح لمرحلة الإدخال (مرحلتها = المطلوبة أو غير محسومة)؛ لا تُعاد عقدة المرحلة الأخرى.
+ * بلا مرحلة مطلوبة يُعاد أول تطابق (السلوك القديم).
+ */
+export async function findNodeForStage(db: Db, companyId: string, parentId: string | null, name: string, stage: Stage | null): Promise<string | null> {
+  const cands = (await db.query<{ id: string }>(
+    `SELECT id FROM fabric_categories WHERE company_id=$1 AND parent_id IS NOT DISTINCT FROM $2 AND lower(btrim(name))=lower(btrim($3)) ORDER BY created_at`,
+    [companyId, parentId, name])).rows;
+  if (!cands.length) return null;
+  if (!stage || !parentId) return cands[0]!.id;
+  const all = (await db.query<StageNode>(`SELECT id,parent_id,code,name,is_active,fabric_stage FROM fabric_categories WHERE company_id=$1`, [companyId])).rows;
+  const st = await resolveNodeStages(db, companyId, all);
+  const hit = cands.find((c) => { const s = st.get(c.id) ?? null; return s === null || s === stage; });
+  return hit?.id ?? null;
+}

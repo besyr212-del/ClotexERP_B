@@ -1,4 +1,5 @@
 import { checkCategoryNode } from '../services/fabricCategoryGuard.js';
+import { findNodeForStage } from '../services/fabricCategoryStage.js';
 ﻿import type { PoolClient } from 'pg';
 import { stripImportLevelPrefix } from './categoryBusinessValues.js';
 import { cleanString, type NormalizedField } from './importColumnDetector.js';
@@ -20,13 +21,17 @@ async function ensureCategoryNode(
   companyId: string,
   parentId: string | null,
   label: string,
+  stage: 'RAW' | 'FINISHED' | null = null,
 ): Promise<{ id: string; created: boolean }> {
   const name = label.trim();
   if (!name) {
     throw new Error('category label is required');
   }
+  // بمرحلة محددة: لا يُعاد تصنيف المرحلة الأخرى؛ يُنشأ تصنيف موسوم بمرحلة الاستيراد
+  const stageHit = stage && parentId ? await findNodeForStage(client, companyId, parentId, name, stage) : null;
+  if (stageHit) return { id: stageHit, created: false };
 
-  const existing = await client.query<{ id: string }>(
+  const existing = stage && parentId ? { rows: [] as { id: string }[] } : await client.query<{ id: string }>(
     `SELECT id FROM fabric_categories
      WHERE company_id=$1
        AND parent_id IS NOT DISTINCT FROM $2
@@ -52,16 +57,16 @@ async function ensureCategoryNode(
   const storeLabel = stripImportLevelPrefix(name) || name;
 
   if (parentId) {
-    const conflict = await checkCategoryNode(client, companyId, { parentId, name: storeLabel });
+    const conflict = await checkCategoryNode(client, companyId, { parentId, name: storeLabel, stage });
     if (conflict) return { id: String(conflict.details.existingId ?? parentId), created: false };
   }
 
   try {
     const ins = await client.query<{ id: string }>(
-      `INSERT INTO fabric_categories (company_id, parent_id, code, name, is_active)
-       VALUES ($1,$2,$3,$3,true)
+      `INSERT INTO fabric_categories (company_id, parent_id, code, name, is_active, fabric_stage)
+       VALUES ($1,$2,$3,$3,true,$4)
        RETURNING id`,
-      [companyId, parentId, storeLabel],
+      [companyId, parentId, storeLabel, parentId ? stage : null],
     );
     return { id: ins.rows[0].id, created: true };
   } catch (e: unknown) {
@@ -405,6 +410,7 @@ export async function ensureFabricCategoryChainFromImport(
   companyId: string,
   nd: NormalizedRowData,
   trustedDesignCode?: string,
+  stage: 'RAW' | 'FINISHED' | null = null,
 ): Promise<number> {
   const materialName = cleanString(nd.materialName);
   // في الشيتات ذات الأعمدة الصريحة، الكود مُحدَّد ومُتحقَّق منه مسبقاً بالخادم
@@ -429,16 +435,16 @@ export async function ensureFabricCategoryChainFromImport(
 
   let parentId = l1.id;
   if (designCode) {
-    const l2 = await ensureCategoryNode(client, companyId, l1.id, designCode);
+    const l2 = await ensureCategoryNode(client, companyId, l1.id, designCode, stage);
     if (l2.created) created += 1;
     parentId = l2.id;
   }
 
   if (colorName) {
-    const l3 = await ensureCategoryNode(client, companyId, parentId, colorName);
+    const l3 = await ensureCategoryNode(client, companyId, parentId, colorName, stage);
     if (l3.created) created += 1;
     if (colorCode) {
-      const l4 = await ensureCategoryNode(client, companyId, l3.id, colorCode);
+      const l4 = await ensureCategoryNode(client, companyId, l3.id, colorCode, stage);
       if (l4.created) created += 1;
     }
   }

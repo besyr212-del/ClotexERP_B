@@ -286,24 +286,13 @@ export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
       ? await categoryDepthFromRoot(pool, companyId, d.parent_id)
       : -1;
 
-    // Check duplicate material codes only under material-name nodes.
-    // Colors and color-codes imported from Excel may repeat naturally and must remain addable.
-    if (parentDepthForDuplicate === 0 && d.parent_id && d.code && d.code.trim() !== '') {
-      const parentCheck = await pool.query(
-        `SELECT id FROM fabric_categories WHERE company_id = $1 AND parent_id = $2 AND code = $3 LIMIT 1`,
-        [companyId, d.parent_id, d.code.trim()],
-      );
-      if (parentCheck.rows.length) {
-        return sendError(reply, 409, 'كود الخامة موجود مسبقاً ضمن اسم الخامة نفسه', 'DUPLICATE');
-      }
-    }
-
-    const conflict = await checkCategoryNode(pool, companyId, { parentId: d.parent_id ?? null, name: d.name ?? d.code ?? '', code: d.code });
+    // تكرار كود الخامة يُفحص داخل المرحلة نفسها في checkCategoryNode (نفس الدسان مسموح بين الخام والجاهز)
+    const stage = await stageForNewNode(pool, companyId, d.parent_id ?? null, parseFabricStage((req.body as { fabric_stage?: unknown }).fabric_stage));
+    const conflict = await checkCategoryNode(pool, companyId, { parentId: d.parent_id ?? null, name: d.name ?? d.code ?? '', code: d.code, stage });
     if (conflict) return reply.status(409).send({ ok: false, error: conflict.message, code: conflict.kind, details: conflict.details });
 
     try {
       // الفرع يرث مرحلة أصله؛ الجذر يأخذ المرحلة المطلوبة (أو NULL = مشترك)
-      const stage = await stageForNewNode(pool, companyId, d.parent_id ?? null, parseFabricStage((req.body as { fabric_stage?: unknown }).fabric_stage));
       const row = await pool.query(
         `INSERT INTO fabric_categories(company_id,parent_id,code,name,fabric_stage)
          VALUES($1,$2,$3,$4,$5) RETURNING id,parent_id,code,name,is_active,fabric_stage,created_at`,

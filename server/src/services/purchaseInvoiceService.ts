@@ -4,6 +4,7 @@ import { checkCategoryNode } from './fabricCategoryGuard.js';
 import { commercialColorCode, sameColorCode } from '../utils/colorIdentity.js';
 import { findColorConflictForItem } from '../utils/classificationConflict.js';
 import type { PoolClient } from 'pg';
+import { findNodeForStage } from './fabricCategoryStage.js';
 import { resolveEntryStage, type FabricStage } from '../utils/fabricStageResolve.js';
 import { z } from 'zod';
 import { postPurchaseInvoiceToGl, reversePurchaseInvoiceGl } from './glPostingService.js';
@@ -242,28 +243,23 @@ async function ensureCategoryNode(
   companyId: string,
   parentId: string | null,
   name: string,
+  stage: FabricStage | null = null,
 ): Promise<string> {
-  const byName = await client.query<{ id: string }>(
-    `SELECT id FROM fabric_categories
-     WHERE company_id=$1 AND parent_id IS NOT DISTINCT FROM $2
-       AND lower(trim(name))=lower(trim($3))
-     LIMIT 1`,
-    [companyId, parentId, name],
-  );
-  if (byName.rows.length) return byName.rows[0].id;
+  const byName = await findNodeForStage(client, companyId, parentId, name, stage);
+  if (byName) return byName;
 
   // حاجز التكرار: كود ثانٍ للون نفسه أو كود مستعمل للون آخر لا يُنشأ (الشجرة للتنقل؛ الأتواب لا تتأثر)
   if (parentId) {
-    const conflict = await checkCategoryNode(client, companyId, { parentId, name });
+    const conflict = await checkCategoryNode(client, companyId, { parentId, name, stage });
     if (conflict) return String(conflict.details.existingId ?? parentId);
   }
 
   try {
     const ins = await client.query<{ id: string }>(
-      `INSERT INTO fabric_categories (company_id, parent_id, code, name, is_active)
-       VALUES ($1,$2,$3,$3,true)
+      `INSERT INTO fabric_categories (company_id, parent_id, code, name, is_active, fabric_stage)
+       VALUES ($1,$2,$3,$3,true,$4)
        RETURNING id`,
-      [companyId, parentId, name],
+      [companyId, parentId, name, parentId ? stage : null],
     );
     return ins.rows[0].id;
   } catch (e: unknown) {
@@ -287,6 +283,7 @@ async function ensureFabricCategoryChain(
   designCode: string,
   colorName: string,
   colorCode: string,
+  stage: FabricStage | null = null,
 ): Promise<void> {
   const mName = materialName || 'خامة غير محددة';
   const dCode = designCode || mName;
@@ -294,10 +291,10 @@ async function ensureFabricCategoryChain(
   const cCode = commercialColorCode(colorCode, colorName);
 
   const l1 = await ensureCategoryNode(client, companyId, null, mName);
-  const l2 = await ensureCategoryNode(client, companyId, l1, dCode);
-  const l3 = await ensureCategoryNode(client, companyId, l2, cName);
+  const l2 = await ensureCategoryNode(client, companyId, l1, dCode, stage);
+  const l3 = await ensureCategoryNode(client, companyId, l2, cName, stage);
   // المستوى الرابع = الكود التجاري فقط؛ لا يُنشأ بالاسم عند غياب الكود (يبقى اللون بلا كود).
-  if (cCode) await ensureCategoryNode(client, companyId, l3, cCode);
+  if (cCode) await ensureCategoryNode(client, companyId, l3, cCode, stage);
 }
 
 async function resolveWarehouseForPurchaseInvoice(
@@ -1182,7 +1179,7 @@ export async function confirmPurchaseInvoice(
       lineItemId = itemId;
       const colorId = await findOrCreateColor(client, companyId, colorName, colorCode, itemId);
 
-      await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode);
+      await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode, lineStage);
 
       let barcode = cleanText(meta.supplierBarcode ?? meta.barcode);
       if (barcode) {
@@ -1586,7 +1583,7 @@ async function createRollFromPurchaseLine(
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
   const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode, stage);
   const colorId = await findOrCreateColor(client, companyId, colorName, colorCode, itemId);
-  await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode);
+  await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode, stage);
 
   let barcode = cleanText(meta.supplierBarcode ?? meta.barcode);
   if (!barcode) barcode = await generateBarcode(client, companyId);
@@ -1674,7 +1671,7 @@ async function syncExistingPurchaseRoll(
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
   const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode, stage);
   const colorId = await findOrCreateColor(client, companyId, colorName, colorCode, itemId);
-  await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode);
+  await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode, stage);
 
   const cur = await client.query<{ length_m: string; status: string }>(
     `SELECT length_m, status FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`,
@@ -2321,7 +2318,7 @@ export async function receiveFabricRoll(client: PoolClient, companyId: string, u
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: p.warehouseId, requested: p.fabricStage, confirmMismatch: p.confirmStageMismatch === true })).stage;
   const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode, stage);
   const colorId = await findOrCreateColor(client, companyId, colorName, colorCode, itemId);
-  await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode);
+  await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode, stage);
   let barcode = cleanText(p.barcode);
   if (barcode) {
     const blocked = await barcodeSaveBlocker(client, companyId, barcode);

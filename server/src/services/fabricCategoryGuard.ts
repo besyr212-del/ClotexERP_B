@@ -11,14 +11,20 @@ export type CategoryConflict = {
 
 const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
 
-type Node = { id: string; parent_id: string | null; code: string; name: string; is_active: boolean };
+type Stage = 'RAW' | 'FINISHED';
+type Node = { id: string; parent_id: string | null; code: string; name: string; is_active: boolean; fabric_stage?: string | null };
+const RAW_SUFFIX = /-RAW\d*$/i;
+/** مرحلة العقدة من وسمها أو لاحقة -RAW القديمة؛ null = غير محسوم (مشترك). */
+const tagStage = (n: { fabric_stage?: string | null; name?: string; code?: string }): Stage | null =>
+  n.fabric_stage === 'RAW' || n.fabric_stage === 'FINISHED' ? n.fabric_stage
+    : (RAW_SUFFIX.test(String(n.name ?? '')) || RAW_SUFFIX.test(String(n.code ?? ''))) ? 'RAW' : null;
 
 async function ancestry(db: Db, companyId: string, id: string | null): Promise<Node[]> {
   const chain: Node[] = [];
   let cur = id;
   for (let i = 0; cur && i < 6; i++) {
     const r = await db.query<Node>(
-      `SELECT id,parent_id,code,name,is_active FROM fabric_categories WHERE id=$1 AND company_id=$2`, [cur, companyId]);
+      `SELECT id,parent_id,code,name,is_active,fabric_stage FROM fabric_categories WHERE id=$1 AND company_id=$2`, [cur, companyId]);
     if (!r.rows.length) break;
     chain.unshift(r.rows[0]);
     cur = r.rows[0].parent_id;
@@ -45,7 +51,7 @@ async function rollsOnPath(db: Db, companyId: string, p: { material: string; dsa
  */
 export async function checkCategoryNode(
   db: Db, companyId: string,
-  p: { parentId: string | null; name: string; code?: string | null; excludeId?: string | null },
+  p: { parentId: string | null; name: string; code?: string | null; excludeId?: string | null; stage?: Stage | null },
 ): Promise<CategoryConflict | null> {
   if (!p.parentId) return null;
   const chain = await ancestry(db, companyId, p.parentId);
@@ -53,11 +59,14 @@ export async function checkCategoryNode(
   const label = norm(p.name) || norm(p.code);
   if (!label) return null;
   const sibs = (await db.query<Node>(
-    `SELECT id,parent_id,code,name,is_active FROM fabric_categories
+    `SELECT id,parent_id,code,name,is_active,fabric_stage FROM fabric_categories
       WHERE company_id=$1 AND parent_id=$2 AND ($3::uuid IS NULL OR id<>$3)`, [companyId, p.parentId, p.excludeId ?? null])).rows;
+  // مرحلة العقدة الجديدة: المطلوبة، وإلا أول وسم في السلسلة، وإلا لاحقة -RAW على التسمية
+  const newStage: Stage | null = p.stage ?? [...chain].reverse().map(tagStage).find(Boolean) ?? tagStage({ name: p.name, code: p.code ?? '' });
 
   if (depth === 1) {
-    const dup = sibs.find((s) => norm(s.name) === label || norm(s.code) === label);
+    // نفس اسم الخامة+الدسان مسموح في المرحلتين: التكرار فقط داخل المرحلة نفسها (أو إن كانت إحداهما غير محسومة)
+    const dup = sibs.find((s) => (norm(s.name) === label || norm(s.code) === label) && !(newStage && tagStage(s) && tagStage(s) !== newStage));
     if (dup) return { kind: 'DUPLICATE_DSAN_CODE', message: 'كود الخامة موجود مسبقاً ضمن اسم الخامة نفسه', details: { existing: dup.name } };
   }
   if (depth === 2) {
@@ -66,6 +75,8 @@ export async function checkCategoryNode(
   }
   if (depth === 3) {
     const [mat, dsan, color] = chain;
+    // الخام: الكود اختياري (فارغ أو 0 أو أي كود) ولا تُطبَّق عليه قواعد تعارض أكواد الجاهز
+    if (newStage === 'RAW') return null;
     // الأقمشة الخام: اللون «خام» يُسمح بلا كود، والكود الفارغ يعادل 0 — لا تُطبَّق عليه قواعد أكواد الجاهز
     if (norm(color.name) === 'خام' && (label === '0' || !label)) return null;
     // التعديل (excludeId) تصحيح مسموح؛ يُفحص الإنشاء فقط حتى لا يُمنع إصلاح كودين موروثين
