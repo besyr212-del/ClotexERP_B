@@ -3,6 +3,7 @@ import { DateInput } from '../../components/common/DateInput';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Ban, Eye, FileCheck2, Loader2, Pencil, Printer, Tag } from 'lucide-react';
+import { OperationHistoryModal } from '../../components/common/OperationHistoryModal';
 import { IntakeSlipEditModal } from '../../components/inventory/IntakeSlipEditModal';
 import { IntakeSlipPreviewModal } from '../../components/inventory/IntakeSlipPreviewModal';
 import {
@@ -15,6 +16,7 @@ import {
   type SuggestedSlipPrice,
   type ApiIntakeDispatchSlipLine,
 } from '../../lib/api/intakeDispatchSlipsApi';
+import { getIntakeSlipHistory } from '../../lib/api/intakeDispatchSlipsApi';
 import { ApiRequestError } from '../../lib/api/client';
 import { useToast } from '../../components/NonBlockingToast';
 import { renderIntakeDispatchSlipA4Html } from '../../lib/printing/renderIntakeDispatchSlipA4';
@@ -53,6 +55,7 @@ export const IntakeDispatchSlips: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [printingId, setPrintingId] = useState<string | null>(null);
   const [editSlip, setEditSlip] = useState<ApiIntakeDispatchSlip | null>(null);
+  const [historySlip, setHistorySlip] = useState<ApiIntakeDispatchSlip | null>(null);
   const [preview, setPreview] = useState<{ html: string; title: string } | null>(null);
   const [voidingId, setVoidingId] = useState<string | null>(null);
   const [postingId, setPostingId] = useState<string | null>(null);
@@ -66,7 +69,7 @@ export const IntakeDispatchSlips: React.FC = () => {
 
   const visibleRows = rows.filter((r) => {
     if (typeFilter && r.slip_type !== typeFilter) return false;
-    const day = r.created_at.slice(0, 10);
+    const day = (r.movement_date ?? r.created_at).slice(0, 10);
     if (dateFrom && day < dateFrom) return false;
     if (dateTo && day > dateTo) return false;
     const isVoid = r.operation_status === 'VOID';
@@ -291,7 +294,7 @@ export const IntakeDispatchSlips: React.FC = () => {
                 <td className="p-3 font-mono text-slate-600" dir="ltr">{row.order_no}</td>
                 <td className="p-3">{SLIP_TYPE_LABEL[row.slip_type]}</td>
                 <td className="p-3 text-slate-700">{row.supplier_name ?? '—'}</td>
-                <td className="p-3 text-xs text-slate-500" dir="ltr">{row.created_at.slice(0, 10).split('-').reverse().join('/')}</td>
+                <td className="p-3 text-xs text-slate-500" dir="ltr">{(row.movement_date ?? row.created_at).slice(0, 10).split('-').reverse().join('/')}</td>
                 <td className="p-3 text-slate-700">{row.warehouse_name}</td>
                 <td className="p-3 text-slate-600">
                   {row.priced_line_count}/{row.line_count}
@@ -335,6 +338,13 @@ export const IntakeDispatchSlips: React.FC = () => {
                     >
                       <Eye className="w-3.5 h-3.5" />
                       معاينة / PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHistorySlip(row)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-white"
+                    >
+                      السجل
                     </button>
                     {(row.slip_type === 'STOCK' || row.slip_type === 'PURCHASE') && !isVoid && !isPosted && (
                       <button
@@ -505,6 +515,7 @@ export const IntakeDispatchSlips: React.FC = () => {
           </div>
         </div>
       )}
+    {historySlip && <OperationHistoryModal title={`سجل عمليات الإرسالية ${historySlip.slip_no}`} load={() => getIntakeSlipHistory(historySlip.id)} onClose={() => setHistorySlip(null)} />}
     {editSlip && <IntakeSlipEditModal slip={editSlip} onClose={() => setEditSlip(null)} onSaved={() => { setEditSlip(null); void load(); showToast({ type: 'success', message: 'تم حفظ التعديل' }); }} />}
     {preview && <IntakeSlipPreviewModal html={preview.html} title={preview.title} onClose={() => setPreview(null)} />}
     </div>

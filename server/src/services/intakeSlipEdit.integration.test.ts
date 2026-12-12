@@ -47,6 +47,26 @@ test('intake slip: edit before posting (supplier, meters, kg) with audit; blocke
     assert.equal((await q('SELECT supplier_id FROM intake_operations WHERE id=$1', [A.op]))[0].supplier_id, s2);
     assert.equal((await q('SELECT line_total::float t FROM intake_dispatch_slip_lines WHERE id=$1', [A.lines[0]]))[0].t, 240, 'إعادة حساب السطر المسعّر: 120 × 2');
     assert.equal((await q("SELECT count(*)::int n FROM inventory_movements WHERE reference_id=$1 AND movement_type='ADJUSTMENT'", [A.slip]))[0].n, 2, 'حركتا تدقيق');
+    // تاريخ الحركة: بصلاحية فقط، لا مستقبلي، ولا يمس created_at
+    const createdBefore = (await q('SELECT created_at FROM intake_dispatch_slips WHERE id=$1', [A.slip]))[0].created_at;
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, A.slip, { movementDate: '2020-01-05', rolls: [], reason: 'تصحيح التاريخ' }), /صلاحية تعديل تاريخ/);
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, A.slip, { movementDate: '2999-01-01', rolls: [], reason: 'تصحيح التاريخ' }, { canChangeDate: true }), /المستقبل/);
+    await editIntakeDispatchSlip(pool, co, user, A.slip, { movementDate: '2020-01-05', rolls: [], reason: 'تصحيح التاريخ' }, { canChangeDate: true });
+    assert.equal((await q('SELECT movement_date::text d FROM intake_dispatch_slips WHERE id=$1', [A.slip]))[0].d, '2020-01-05');
+    assert.equal(String((await q('SELECT created_at FROM intake_dispatch_slips WHERE id=$1', [A.slip]))[0].created_at), String(createdBefore), 'تاريخ التسجيل الفعلي لا يتغير');
+    // سجل العمليات: تفاصيل مفهومة (قيمة سابقة/جديدة) لا JSON
+    const { getSlipHistory } = await import('./intakeDispatchSlipService.js');
+    const hist = await getSlipHistory(db as unknown as import('pg').Pool, co, A.slip, { showPrices: false });
+    assert.equal(hist[0].label, 'إنشاء الإرسالية');
+    const edits = hist.filter((h) => h.label === 'تعديل الإرسالية');
+    assert.equal(edits.length, 2);
+    const first = edits[0].changes.map((c) => c.label + ':' + c.before + '>' + c.after);
+    assert.ok(first.includes('المورد:a>b'), first.join('|'));
+    assert.ok(first.some((x) => x.startsWith('التوب B1:100 م>120 م')), first.join('|'));
+    assert.ok(first.some((x) => x.startsWith('التوب B2:20 كغ>25 كغ')), first.join('|'));
+    assert.equal(edits[0].reason, 'خطأ إدخال');
+    assert.deepEqual(edits[1].changes.map((c) => c.label), ['تاريخ الحركة']);
+    assert.ok(hist.every((h) => h.changes.every((c) => !/[{}]/.test(c.before + c.after))));
     // حقل خاطئ لنوع الإدخال
     await assert.rejects(editIntakeDispatchSlip(pool, co, user, A.slip, { rolls: [{ lineId: A.lines[1], lengthM: 10 }], reason: 'اختبار' }), /بالوزن/);
     await assert.rejects(editIntakeDispatchSlip(pool, co, user, A.slip, { rolls: [], reason: 'اختبار' }), /لا توجد تغييرات/);

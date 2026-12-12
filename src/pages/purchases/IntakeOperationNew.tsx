@@ -1,3 +1,4 @@
+import { DateInput } from '../../components/common/DateInput';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useEffect, useMemo, useState } from 'react';
 import { fmtDate } from '../../lib/dateFormat';
@@ -46,6 +47,7 @@ export const IntakeOperationNew: React.FC = () => {
   const [returnSource, setReturnSource] = useState<'invoice' | 'external'>('invoice');
   const [salesInvoiceId, setSalesInvoiceId] = useState('');
   const [externalInvoiceNo, setExternalInvoiceNo] = useState('');
+  const [movementDate, setMovementDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [eligibleInvoices, setEligibleInvoices] = useState<EligibleSalesInvoice[]>([]);
   useEffect(() => {
     setSalesInvoiceId('');
@@ -143,6 +145,7 @@ export const IntakeOperationNew: React.FC = () => {
         preparationTypeId: actionType === 'PROCESSING' ? preparationTypeId : null,
         originalSalesInvoiceId: actionType === 'RETURN' && returnSource === 'invoice' ? salesInvoiceId : null,
         externalInvoiceNo: actionType === 'RETURN' && returnSource === 'external' ? externalInvoiceNo.trim() || null : null,
+        movementDate: movementDate || null,
       });
       showToast({ type: 'success', message: t('createdSuccess', { orderNo: op.order_no }) });
       navigate(`/inventory/create?intakeOperationId=${op.id}`);
@@ -172,6 +175,10 @@ export const IntakeOperationNew: React.FC = () => {
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+        <label className="space-y-1 block">
+          <span className="text-xs font-bold text-slate-600">تاريخ الحركة</span>
+          <DateInput value={movementDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setMovementDate(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+        </label>
         {actionType === 'RETURN' ? (
           <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
             {t('supplierNotApplicableForReturn')}
@@ -179,13 +186,6 @@ export const IntakeOperationNew: React.FC = () => {
         ) : (
           <label className="space-y-1 block">
             <span className="text-xs font-bold text-slate-600">{t('supplierLabel')}</span>
-            <input
-              type="text"
-              value={supplierSearch}
-              onChange={(e) => setSupplierSearch(e.target.value)}
-              placeholder={t('supplierSearchPlaceholder')}
-              className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs bg-slate-50 mb-1"
-            />
             <SmartPartySearch options={filteredSuppliers} selectedId={supplierId} onSelect={(id: string) => { setSupplierId(id); }} placeholder={t('chooseSupplier')} className="min-w-[180px]" />
             {suppliers.length === 0 && (
               <p className="text-xs text-amber-700">{t('noSuppliersAtAll')}</p>
@@ -240,13 +240,6 @@ export const IntakeOperationNew: React.FC = () => {
         {actionType === 'RETURN' && (
           <label className="space-y-1 block">
             <span className="text-xs font-bold text-slate-600">{t('customerLabel')}</span>
-            <input
-              type="text"
-              value={customerSearch}
-              onChange={(e) => setCustomerSearch(e.target.value)}
-              placeholder={t('customerSearchPlaceholder')}
-              className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs bg-slate-50 mb-1"
-            />
             <SmartPartySearch options={filteredCustomers} selectedId={customerId} onSelect={(id: string) => { setCustomerId(id); }} placeholder={t('chooseCustomer')} className="min-w-[180px]" />
           </label>
         )}

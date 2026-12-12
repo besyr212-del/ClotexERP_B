@@ -33,6 +33,8 @@ export interface CreateIntakeOperationPayload {
   /** مرتجع: فاتورة بيع أصلية من البرنامج، أو رقم فاتورة خارجية (إما/أو). */
   originalSalesInvoiceId?: string | null;
   externalInvoiceNo?: string | null;
+  /** تاريخ الحركة YYYY-MM-DD (الافتراضي اليوم) */
+  movementDate?: string | null;
 }
 
 export interface FinalizeIntakeOperationResult {

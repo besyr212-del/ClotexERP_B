@@ -1,7 +1,8 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
-import { authenticateRequest, canPrice } from '../middleware/auth.js';
+import { authenticateRequest, canApprove, canPrice } from '../middleware/auth.js';
+import { insertAuditLog } from '../services/auditLogService.js';
 import { sendError } from '../middleware/errorHandler.js';
 import {
   createItemCreationSlip,
@@ -13,6 +14,7 @@ import {
   updateDispatchSlipLinePrices,
   voidIntakeDispatchSlip,
   editIntakeDispatchSlip,
+  getSlipHistory,
 } from '../services/intakeDispatchSlipService.js';
 
 function handleServiceError(reply: FastifyReply, e: unknown) {
@@ -85,7 +87,18 @@ export const intakeDispatchSlipRoutes: FastifyPluginAsync = async (app) => {
     const { companyId, sub } = req.user!;
     const { id } = req.params as { id: string };
     try {
-      return reply.send({ ok: true, data: await editIntakeDispatchSlip(getPool(), companyId, sub, id, req.body) });
+      return reply.send({ ok: true, data: await editIntakeDispatchSlip(getPool(), companyId, sub, id, req.body, { canChangeDate: canApprove(req.user, 'inventory.rolls') }) });
+    } catch (e: unknown) {
+      return handleServiceError(reply, e);
+    }
+  });
+
+  app.get('/:id/history', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    try {
+      const showPrices = canPrice(req.user, 'purchases.invoices') || canPrice(req.user, 'external.prices');
+      return reply.send({ ok: true, data: await getSlipHistory(getPool(), companyId, id, { showPrices }) });
     } catch (e: unknown) {
       return handleServiceError(reply, e);
     }
@@ -99,6 +112,7 @@ export const intakeDispatchSlipRoutes: FastifyPluginAsync = async (app) => {
     try {
       await client.query('BEGIN');
       await voidIntakeDispatchSlip(client, companyId, id);
+      await insertAuditLog(client, { companyId, userId: req.user!.sub, action: 'INTAKE_SLIP_VOIDED', entityType: 'intake_slip', entityId: id, details: { reason: (req.body as { reason?: string } | null)?.reason ?? null } });
       await client.query('COMMIT');
       return reply.send({ ok: true });
     } catch (e: unknown) {
@@ -117,6 +131,7 @@ export const intakeDispatchSlipRoutes: FastifyPluginAsync = async (app) => {
     try {
       await client.query('BEGIN');
       const invoice = await createPurchaseInvoiceFromDispatchSlip(client, companyId, userId, id);
+      await insertAuditLog(client, { companyId, userId, action: 'INTAKE_SLIP_POSTED_TO_INVOICE', entityType: 'intake_slip', entityId: id, details: { purchaseInvoiceNo: (invoice as { invoiceNo?: string; invoice_no?: string } | null)?.invoiceNo ?? (invoice as { invoice_no?: string } | null)?.invoice_no ?? null } });
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data: invoice });
     } catch (e: unknown) {

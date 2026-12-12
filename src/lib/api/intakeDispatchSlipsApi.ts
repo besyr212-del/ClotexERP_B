@@ -18,6 +18,8 @@ export interface ApiIntakeDispatchSlip {
   priced_line_count: number;
   created_at: string;
   updated_at: string;
+  /** تاريخ الحركة (يحدده المستخدم) — منفصل عن created_at */
+  movement_date?: string;
 }
 
 export interface ApiIntakeDispatchSlipLine {
@@ -97,8 +99,13 @@ export async function createItemCreationSlip(rollIds: string[]) {
 /** تعديل إرسالية مخزون/شراء قبل الترحيل: المورد وأطوال/أوزان الأتواب، مع سبب إلزامي (يُسجَّل بحركة تدقيق لكل توب). */
 export async function editIntakeDispatchSlip(
   id: string,
-  body: { supplierId?: string | null; rolls: { lineId: string; lengthM?: number; weightKg?: number }[]; reason: string },
+  body: { supplierId?: string | null; movementDate?: string; rolls: { lineId: string; lengthM?: number; weightKg?: number }[]; reason: string },
 ): Promise<{ changed: number; changes: string[] }> {
   const res = await apiFetch<{ ok: boolean; data: { changed: number; changes: string[] } }>(`/api/intake-dispatch-slips/${id}/edit`, { method: 'PATCH', body: JSON.stringify(body) });
+  return res.data;
+}
+
+export async function getIntakeSlipHistory(id: string) {
+  const res = await apiFetch<{ ok: boolean; data: import('../../components/common/OperationHistoryModal').OperationHistoryEntry[] }>(`/api/intake-dispatch-slips/${id}/history`);
   return res.data;
 }

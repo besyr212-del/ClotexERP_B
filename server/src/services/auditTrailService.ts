@@ -12,12 +12,14 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   CUSTODY_CLOSED: 'إقفال العهدة', CUSTODY_REOPENED: 'إعادة فتح العهدة', CUSTODY_CANCELLED: 'إلغاء العهدة', CUSTODY_ATTACHMENT_ADDED: 'إرفاق مستند',
   CUSTODY_SETTLEMENT_REGISTERED: 'تسجيل تسوية (مسودة)', CUSTODY_SETTLEMENT_APPROVED: 'اعتماد التسوية', CUSTODY_SETTLEMENT_CANCELLED: 'إلغاء مسودة التسوية',
   CUSTODY_SETTLEMENT_REVERSED: 'عكس التسوية (قيد عكسي)',
+  INTAKE_SLIP_EDITED: 'تعديل الإرسالية', INTAKE_SLIP_VOIDED: 'إلغاء الإرسالية', INTAKE_SLIP_POSTED_TO_INVOICE: 'ترحيل الإرسالية إلى فاتورة شراء',
   VOUCHER_CREATED: 'إنشاء السند', VOUCHER_CONFIRMED: 'اعتماد السند', VOUCHER_CANCELLED: 'إلغاء السند',
 };
 
 const FIELD_LABELS: Record<string, string> = {
   code: 'رقم الحساب', name: 'الاسم', parentId: 'الحساب الأب', type: 'النوع', isPosting: 'يقبل الترحيل', voucherUsable: 'متاح للسندات', description: 'الوصف',
   phone: 'الهاتف', isActive: 'فعّال', purpose: 'الغرض', department: 'القسم', expected: 'تاريخ التسوية المتوقع', notes: 'ملاحظات', relationType: 'الصلة بالشركة',
+  movementDate: 'تاريخ الحركة', supplier: 'المورد', purchaseInvoiceNo: 'فاتورة الشراء',
 };
 const DETAIL_LABELS: Record<string, string> = {
   custodyNo: 'العهدة', settlementNo: 'التسوية', voucherNo: 'السند', total: 'الإجمالي', amount: 'المبلغ', excess: 'المستحق للموظف', currencyCode: 'العملة', code: 'الرقم', name: 'الاسم', reason: 'السبب',
@@ -52,7 +54,7 @@ export async function getAuditTrail(db: Db, companyId: string, refs: Array<{ typ
     if (before && after) {
       for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
         if (JSON.stringify(before[k]) === JSON.stringify(after[k])) continue;
-        changes.push({ field: k, label: FIELD_LABELS[k] ?? k, before: fmtVal(before[k]), after: fmtVal(after[k]) });
+        changes.push({ field: k, label: k.startsWith('roll:') ? `التوب ${k.slice(5)}` : (FIELD_LABELS[k] ?? k), before: fmtVal(before[k]), after: fmtVal(after[k]) });
       }
     }
     const summary = Object.keys(DETAIL_LABELS).filter((k) => d[k] !== undefined && d[k] !== null && typeof d[k] !== 'object' && k !== 'reason').slice(0, 4).map((k) => `${DETAIL_LABELS[k]}: ${d[k]}`).join(' — ');

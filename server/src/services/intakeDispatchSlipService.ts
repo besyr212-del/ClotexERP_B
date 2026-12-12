@@ -1,3 +1,5 @@
+import { insertAuditLog } from './auditLogService.js';
+import { getAuditTrail } from './auditTrailService.js';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { createPurchaseInvoice, confirmPurchaseInvoice } from './purchaseInvoiceService.js';
@@ -477,6 +479,7 @@ export async function createItemCreationSlip(
 
 const editSlipSchema = z.object({
   supplierId: z.string().uuid().nullable().optional(),
+  movementDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   rolls: z.array(z.object({
     lineId: z.string().uuid(),
     lengthM: z.number().positive().max(100000).optional(),
@@ -490,14 +493,14 @@ const editSlipSchema = z.object({
  * يعدّل المورد وأطوال/أوزان الأتواب (الأتواب المُدخلة بالوزن تُعدَّل بالوزن)، ويُسجَّل كل تغيير بحركة ADJUSTMENT،
  * وتُعاد حسابات الأسطر المسعّرة. بعد الترحيل لا تعديل: الإلغاء وعكس الأثر هما المتاحان.
  */
-export async function editIntakeDispatchSlip(pool: Pool, companyId: string, userId: string, slipId: string, raw: unknown) {
+export async function editIntakeDispatchSlip(pool: Pool, companyId: string, userId: string, slipId: string, raw: unknown, opts: { canChangeDate?: boolean } = {}) {
   const d = editSlipSchema.parse(raw);
   const bad = (m: string, code = 'INVALID_STATE'): never => { throw Object.assign(new Error(m), { code }); };
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const s = (await client.query(
-      `SELECT s.id, s.slip_no, s.slip_type, s.supplier_id, s.purchase_invoice_id, s.external_job_id, s.intake_operation_id, io.status AS op_status, io.result_sales_invoice_id
+      `SELECT s.id, s.slip_no, s.slip_type, s.supplier_id, s.movement_date::text AS movement_date, s.purchase_invoice_id, s.external_job_id, s.intake_operation_id, io.status AS op_status, io.result_sales_invoice_id
          FROM intake_dispatch_slips s LEFT JOIN intake_operations io ON io.id=s.intake_operation_id WHERE s.id=$1 AND s.company_id=$2 FOR UPDATE OF s`, [slipId, companyId])).rows[0];
     if (!s) return bad('الإرسالية غير موجودة', 'NOT_FOUND');
     if (!['STOCK', 'PURCHASE'].includes(s.slip_type) || !s.intake_operation_id || s.external_job_id) bad('هذا النوع لا يُعدَّل من هنا');
@@ -505,7 +508,19 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
     if (s.op_status === 'VOID') bad('الإرسالية ملغاة');
     if (s.result_sales_invoice_id) bad('نتج عنها بيع؛ لا تعديل بعد الاعتماد');
     const changes: string[] = [];
+    const audit: Array<{ field: string; before: unknown; after: unknown }> = [];
+    const rollAudit: Array<{ barcode: string; before: string; after: string }> = [];
+    if (d.movementDate !== undefined && d.movementDate !== s.movement_date) {
+      if (!opts.canChangeDate) bad('لا تملك صلاحية تعديل تاريخ الحركة', 'VALIDATION');
+      if (d.movementDate > todayYmd()) bad('تاريخ الحركة لا يكون في المستقبل', 'VALIDATION');
+      await client.query('UPDATE intake_dispatch_slips SET movement_date=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [slipId, companyId, d.movementDate]);
+      audit.push({ field: 'movementDate', before: s.movement_date, after: d.movementDate });
+      changes.push('تغيير تاريخ الحركة');
+    }
     if (d.supplierId !== undefined && d.supplierId !== s.supplier_id) {
+      const names = (await client.query<{ id: string; name: string }>('SELECT id, name FROM suppliers WHERE company_id=$1 AND id = ANY($2::uuid[])', [companyId, [s.supplier_id, d.supplierId].filter(Boolean)])).rows;
+      const nm = (id: string | null) => names.find((n) => n.id === id)?.name ?? null;
+      audit.push({ field: 'supplier', before: nm(s.supplier_id), after: nm(d.supplierId ?? null) });
       if (d.supplierId) { if (!(await client.query('SELECT 1 FROM suppliers WHERE id=$1 AND company_id=$2', [d.supplierId, companyId])).rows.length) bad('المورد غير موجود', 'VALIDATION'); }
       else if (s.slip_type === 'PURCHASE') bad('إرسالية الشراء تتطلب مورداً', 'VALIDATION');
       await client.query('UPDATE intake_dispatch_slips SET supplier_id=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [slipId, companyId, d.supplierId]);
@@ -535,9 +550,30 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
              FROM fabric_rolls fr WHERE l.id=$1 AND fr.id=l.fabric_roll_id`, [r.lineId]);
       }
       changes.push(`${l.barcode}: ${oldVal}←${newVal}`);
+      rollAudit.push({ barcode: l.barcode, before: `${oldVal} ${byWeight ? 'كغ' : 'م'}`, after: `${newVal} ${byWeight ? 'كغ' : 'م'}` });
+      if (l.unit_price != null) audit.push({ field: 'lineTotal', before: `التوب ${l.barcode} (قبل)`, after: `أُعيد حساب الإجمالي` });
     }
     if (!changes.length) bad('لا توجد تغييرات', 'VALIDATION');
+    const before: Record<string, unknown> = {}, after: Record<string, unknown> = {};
+    for (const a of audit.filter((x) => x.field !== 'lineTotal')) { before[a.field] = a.before; after[a.field] = a.after; }
+    for (const r of rollAudit) { before[`roll:${r.barcode}`] = r.before; after[`roll:${r.barcode}`] = r.after; }
+    await insertAuditLog(client, { companyId, userId, action: 'INTAKE_SLIP_EDITED', entityType: 'intake_slip', entityId: slipId, details: { slipNo: s.slip_no, reason: d.reason, before, after, priceRecalculated: audit.some((x) => x.field === 'lineTotal') } });
     await client.query('COMMIT');
     return { changed: changes.length, changes };
   } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
+}
+
+/** سجل العمليات لإرسالية: الإنشاء + كل حدث مسجّل (تعديل/إلغاء/ترحيل) بتفاصيله المفهومة، مرتّباً زمنياً. الأسعار تُخفى لمن لا يملك صلاحية مالية. */
+export async function getSlipHistory(pool: Pool, companyId: string, slipId: string, opts: { showPrices: boolean }) {
+  const slip = (await pool.query(
+    `SELECT s.id, s.slip_no, s.created_at, s.movement_date::text AS movement_date, COALESCE(NULLIF(btrim(u.full_name),''), u.username) AS creator
+       FROM intake_dispatch_slips s LEFT JOIN users u ON u.id = s.created_by_user_id WHERE s.id=$1 AND s.company_id=$2`, [slipId, companyId])).rows[0];
+  if (!slip) throw Object.assign(new Error('الإرسالية غير موجودة'), { code: 'NOT_FOUND' });
+  const trail = await getAuditTrail(pool, companyId, [{ type: 'intake_slip', id: slipId }]);
+  const entries = [
+    { id: 'created', at: new Date(slip.created_at).toISOString(), label: 'إنشاء الإرسالية', userName: slip.creator ?? null, reason: null as string | null, summary: `تاريخ الحركة: ${slip.movement_date}`, changes: [] as Array<{ label: string; before: string; after: string }> },
+    ...trail.map((t) => ({ id: t.id, at: t.at, label: t.label, userName: t.userName, reason: t.reason, summary: t.summary,
+      changes: t.changes.filter((c) => opts.showPrices || !/price|total|amount|cost/i.test(c.field)).map((c) => ({ label: c.label, before: c.before, after: c.after })) })),
+  ];
+  return entries.sort((a, b) => a.at.localeCompare(b.at));
 }

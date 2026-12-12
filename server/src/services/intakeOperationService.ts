@@ -21,6 +21,8 @@ const createIntakeOperationSchema = z.object({
   // المرتجع فقط: إما فاتورة بيع أصلية من البرنامج، أو رقم فاتورة خارجية (مرجع نصي). لا الاثنان معاً.
   originalSalesInvoiceId: z.string().uuid().optional().nullable(),
   externalInvoiceNo: z.string().trim().max(100).optional().nullable(),
+  // تاريخ الحركة (يحدده المستخدم؛ الافتراضي اليوم) — منفصل عن تاريخ التسجيل الفعلي created_at
+  movementDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
 });
 
 /** عند actionType='STOCK' فقط — الأتواب المُحدَّدة للبيع (بسعرها لكل منها)
@@ -172,14 +174,14 @@ export async function createIntakeOperation(
     `INSERT INTO intake_operations (
        company_id, order_no, supplier_id, warehouse_id, action_type,
        customer_id, fabric_stage, preparation_type_id, created_by_user_id,
-       original_sales_invoice_id, external_invoice_no
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+       original_sales_invoice_id, external_invoice_no, movement_date
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,COALESCE($12::date, CURRENT_DATE))
      RETURNING *`,
     [
       companyId, orderNo, input.actionType === 'RETURN' ? null : input.supplierId,
       input.warehouseId, input.actionType,
       input.customerId ?? null, input.fabricStage ?? null, input.preparationTypeId ?? null, userId,
-      input.originalSalesInvoiceId ?? null, input.externalInvoiceNo?.trim() || null,
+      input.originalSalesInvoiceId ?? null, input.externalInvoiceNo?.trim() || null, input.movementDate ?? null,
     ],
   );
   return ins.rows[0];
@@ -333,8 +335,8 @@ export async function finalizeIntakeOperation(
     if (stockRolls.length > 0) {
       slipNo = await generateSequentialDocumentNo(client, companyId, 'INTAKE_DISPATCH_SLIP');
       const slipIns = await client.query<{ id: string }>(
-        `INSERT INTO intake_dispatch_slips (company_id, intake_operation_id, slip_no, slip_type, warehouse_id, supplier_id, created_by_user_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7)
+        `INSERT INTO intake_dispatch_slips (company_id, intake_operation_id, slip_no, slip_type, warehouse_id, supplier_id, created_by_user_id, movement_date)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE((SELECT movement_date FROM intake_operations WHERE id=$2), CURRENT_DATE))
          RETURNING id`,
         [companyId, intakeOperationId, slipNo, op.action_type, op.warehouse_id, op.supplier_id, userId],
       );
