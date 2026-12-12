@@ -5,7 +5,7 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { allocateCartelaSerialNo, resolveCartelaSerialNo, validateManualCartelaSerialNo } from '../services/cartelaSerialService.js';
-import { TreeColorError, addColorToTreeFromCartela, addTreeColorsToCartela, computeTreeColorSuggestions, linkCartelaToTree, treeColorSummary } from '../services/cartelaTreeColorService.js';
+import { TreeColorError, addColorToTreeFromCartela, addTreeColorsToCartela, computeTreeColorSuggestions, convertCartelaToTree, linkCartelaToTree, previewConvertToTree, treeColorSummary } from '../services/cartelaTreeColorService.js';
 import { SiblingError, cloneCartelaToSiblings, listSiblingColors } from '../services/cartelaSiblingService.js';
 import { upsertFabricItemCartelaSpecs } from '../services/fabricItemCartelaSpecsService.js';
 import { cleanCartelaDesignNo } from '../utils/cartelaDesignNo.js';
@@ -62,6 +62,9 @@ const cartelaBody = z.object({
   // بعد — يُنشأ/يُربَط فاريانت حقيقي له تلقائياً عند الإنشاء (بدل fabricVariantId
   // المباشر، الذي يبقى صالحاً عندما يكون الفاريانت موجوداً مسبقاً بالفعل).
   fabricColorId: z.string().uuid().optional().nullable(),
+  // نوع الكارتيلة الخارجية عند الإنشاء: TREE مرتبطة بالشجرة (تحتاج treeLevel2Id)، STANDALONE مستقلة بحتة
+  externalKind: z.enum(['TREE', 'STANDALONE']).optional().nullable(),
+  treeLevel2Id: z.string().uuid().optional().nullable(),
 });
 
 const fiberTypeBody = z.object({
@@ -147,6 +150,7 @@ function mapCartelaRow(row: Record<string, unknown>) {
     fabric_item_id: row.fabric_item_id ?? null,
     fabric_variant_id: row.fabric_variant_id ?? null,
     barcode_code: row.barcode_code ?? null,
+    external_kind: row.external_kind ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -269,7 +273,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
             (btrim(cl.design_no) <> '' AND lower(${commercialItemCodeSql('fi')}) = lower(btrim(cl.design_no)) AND lower(btrim(fi.name)) = lower(btrim(cl.art_code)))
             OR (btrim(cl.design_no) = '' AND ${commercialItemCodeSql('fi')} <> '' AND lower(${commercialItemCodeSql('fi')}) = lower(btrim(cl.art_code)))
           )
-        WHERE cl.company_id = $1 AND cl.fabric_item_id IS NULL AND btrim(cl.art_code) <> ''
+        WHERE cl.company_id = $1 AND cl.fabric_item_id IS NULL AND cl.external_kind IS DISTINCT FROM 'STANDALONE' AND btrim(cl.art_code) <> ''
         ORDER BY colors_count DESC, rolls_in_stock DESC, cl.updated_at DESC
         LIMIT 100`,
       [companyId],
@@ -283,7 +287,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       if (sug.treeMatched) { row.tree_colors_count = sug.candidates.length; row.tree_colors_in_stock = sug.candidates.filter((c) => c.source === 'STOCK').length; }
     }
     const unlinked = await db.query(
-      `SELECT id, title, art_code, design_no, serial_no FROM cartela_labels WHERE company_id = $1 AND fabric_item_id IS NULL AND btrim(art_code) <> '' ORDER BY updated_at DESC LIMIT 200`, [companyId]);
+      `SELECT id, title, art_code, design_no, serial_no FROM cartela_labels WHERE company_id = $1 AND fabric_item_id IS NULL AND external_kind IS DISTINCT FROM 'STANDALONE' AND btrim(art_code) <> '' ORDER BY updated_at DESC LIMIT 200`, [companyId]);
     for (const c of unlinked.rows) {
       if (seen.has(String(c.id)) || rows.length >= 100) continue;
       const sug = await computeTreeColorSuggestions(db, companyId, String(c.id));
@@ -500,9 +504,9 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
            weight_value, weight_unit, weight_tolerance_enabled, weight_tolerance_percent,
            composition, composition_lines, care_symbols, serial_no, show_logo, font_size_pt,
            fabric_item_id, fabric_variant_id, barcode_code,
-           created_by_user_id, updated_by_user_id
+           created_by_user_id, updated_by_user_id, external_kind
          ) VALUES (
-           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::jsonb,$17,$18,$19,$20,$21,$22,$23,$23
+           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::jsonb,$17,$18,$19,$20,$21,$22,$23,$23,$24
          )
          RETURNING *`,
         [
@@ -529,8 +533,15 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
           resolvedVariantId,
           barcodeCode,
           userId,
+          d.fabricItemId ? null : (d.externalKind ?? null),
         ],
       );
+
+      // خارجية مرتبطة بالشجرة: ربط صريح بتصنيف مختار (خامة+دسان) داخل المعاملة نفسها؛ تعذّر الربط = لا تُنشأ الكارتيلة
+      if (!d.fabricItemId && d.externalKind === 'TREE') {
+        await linkCartelaToTree(client, companyId, row.rows[0].id as string, d.treeLevel2Id ?? null);
+        row.rows[0] = (await client.query('SELECT * FROM cartela_labels WHERE id=$1 AND company_id=$2', [row.rows[0].id, companyId])).rows[0];
+      }
 
       if (d.fabricItemId) {
         await upsertFabricItemCartelaSpecs(client, companyId, d.fabricItemId, {
@@ -552,6 +563,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     } catch (err) {
       await client.query('ROLLBACK');
       const code = (err as { code?: string }).code;
+      if (err instanceof TreeColorError) return sendError(reply, err.code === 'NOT_FOUND' ? 404 : err.code === 'CONFLICT' ? 409 : 400, err.message, err.code);
       if (code === 'CARTELA_AUTO_SERIAL_FULL') {
         return sendError(reply, 409, (err as Error).message, 'CARTELA_AUTO_SERIAL_FULL');
       }
@@ -765,6 +777,34 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       await client.query('BEGIN');
       const lb = z.object({ level2Id: z.string().uuid().optional() }).safeParse(req.body ?? {});
       const data = await linkCartelaToTree(client, companyId, cartelaId, lb.success ? lb.data.level2Id ?? null : null);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      if (treeErr(reply, err)) return reply;
+      throw err;
+    } finally { client.release(); }
+  });
+
+  app.get('/:cartelaId/convert-to-tree/preview', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { cartelaId } = req.params as { cartelaId: string };
+    if (!z.string().uuid().safeParse(cartelaId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    const l2 = z.string().uuid().safeParse((req.query as Record<string, string>).level2Id);
+    try { return reply.send({ ok: true, data: await previewConvertToTree(getPool(), companyId, cartelaId, l2.success ? l2.data : null) }); }
+    catch (err) { if (treeErr(reply, err)) return reply; throw err; }
+  });
+
+  app.post('/:cartelaId/convert-to-tree', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { cartelaId } = req.params as { cartelaId: string };
+    if (!z.string().uuid().safeParse(cartelaId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    const body = z.object({ level2Id: z.string().uuid().optional(), confirm: z.literal(true) }).safeParse(req.body ?? {});
+    if (!body.success) return sendError(reply, 400, 'يلزم تأكيد صريح للتحويل (confirm: true)', 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await convertCartelaToTree(client, companyId, userId ?? null, cartelaId, { level2Id: body.data.level2Id ?? null, confirm: true });
       await client.query('COMMIT');
       return reply.send({ ok: true, data });
     } catch (err) {

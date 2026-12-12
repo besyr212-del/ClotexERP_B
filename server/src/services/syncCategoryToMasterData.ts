@@ -166,7 +166,6 @@ export async function syncCategoryUpdateToMasterData(
               AND trim(lower(c.name_ar)) = trim(lower($2::text))
               AND (
                 (fi.id IS NOT NULL AND trim(lower(fi.internal_code)) = trim(lower($4::text)) AND trim(lower(fi.name)) = trim(lower($5::text)))
-                OR (cl.fabric_item_id IS NULL AND trim(lower(cl.design_no)) = trim(lower($4::text)) AND trim(lower(cl.art_code)) = trim(lower($5::text)))
               )`,
           [companyId, oldColorName, newColorName, materialCodeFromCategory(materialCode), String(materialName.name ?? '')],
         );
@@ -222,7 +221,6 @@ export async function syncCategoryUpdateToMasterData(
            -- نطاق الخامة+الدسان نفسهما فقط: لا نمسّ كارتيلات خامات أخرى تحمل الكود نفسه
            AND (
              (fi.id IS NOT NULL AND trim(lower(fi.internal_code)) = trim(lower($3::text)) AND trim(lower(fi.name)) = trim(lower($4::text)))
-             OR (cl.fabric_item_id IS NULL AND trim(lower(cl.design_no)) = trim(lower($3::text)) AND trim(lower(cl.art_code)) = trim(lower($4::text)))
            )`,
         [companyId, oldColorCode, materialCodeFromCategory(materialCode), String(materialName.name ?? '')],
       );

@@ -31,6 +31,8 @@ export interface CartelaLabelDto {
   fabric_item_id: string | null;
   fabric_variant_id: string | null;
   barcode_code: string | null;
+  /** نوع الكارتيلة الخارجية: TREE مرتبطة بالشجرة، STANDALONE مستقلة، null قديمة/مرتبطة بصنف */
+  external_kind?: 'TREE' | 'STANDALONE' | null;
   created_at: string;
   updated_at: string;
 }
@@ -57,6 +59,8 @@ export interface CartelaLabelListItem {
 }
 
 export type CartelaLabelPayload = {
+  externalKind?: 'TREE' | 'STANDALONE' | null;
+  treeLevel2Id?: string | null;
   title: string;
   artCode: string;
   designNo: string;
@@ -326,6 +330,18 @@ export async function fetchTreeColorSuggestions(cartelaId: string, level2Id?: st
 }
 export async function addTreeColorsToCartela(cartelaId: string, categoryIds: string[], level2Id?: string | null): Promise<{ created: { id: string; colorCode: string; colorName: string; barcodeCode: string }[]; skipped: { colorCode: string; colorName: string; message: string }[] }> {
   return (await apiFetch<{ ok: boolean; data: never }>(`/api/cartela/${cartelaId}/color-suggestions`, { method: 'POST', body: JSON.stringify({ categoryIds, ...(level2Id ? { level2Id } : {}) }) })).data;
+}
+export interface ConvertToTreePreview {
+  alreadyLinked: boolean; treeMatched: boolean; material: string; dsan: string; level2Id: string | null; serialNo: string;
+  ambiguousMatches: { level2Id: string; materialName?: string; dsan?: string }[];
+  colours: { cartelaColorId: string; colorNo: number; colorCode: string; name: string; status: 'MATCHED' | 'NAME_DIFFERS' | 'NOT_IN_TREE'; treeName?: string }[];
+  summary: { matched: number; nameDiffers: number; notInTree: number; treeOnly: number };
+}
+export async function previewConvertCartelaToTree(cartelaId: string, level2Id?: string | null): Promise<ConvertToTreePreview> {
+  return (await apiFetch<{ ok: boolean; data: ConvertToTreePreview }>(`/api/cartela/${cartelaId}/convert-to-tree/preview${level2Id ? `?level2Id=${level2Id}` : ''}`)).data;
+}
+export async function convertCartelaToTree(cartelaId: string, level2Id?: string | null): Promise<{ linkedColours: number }> {
+  return (await apiFetch<{ ok: boolean; data: { linkedColours: number } }>(`/api/cartela/${cartelaId}/convert-to-tree`, { method: 'POST', body: JSON.stringify({ confirm: true, ...(level2Id ? { level2Id } : {}) }) })).data;
 }
 export async function linkCartelaToTree(cartelaId: string, level2Id?: string | null): Promise<{ itemId: string; alreadyLinked: boolean }> {
   return (await apiFetch<{ ok: boolean; data: { itemId: string; alreadyLinked: boolean } }>(`/api/cartela/${cartelaId}/link-tree`, { method: 'POST', body: JSON.stringify(level2Id ? { level2Id } : {}) })).data;

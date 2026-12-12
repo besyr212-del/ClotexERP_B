@@ -4,7 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import pg from 'pg';
 
-test('tree colour-code edit reaches only the cartelas of the same material+dsan (linked and external), id and barcodes of others untouched', {
+test('tree colour-code edit reaches only the cartelas of the same material+dsan (linked only; unlinked externals untouched), id and barcodes of others untouched', {
   skip: process.env.CLOTEX_MANUFACTURING_LOCAL_TESTS !== '1',
 }, async () => {
   const url = new URL(process.env.CLOTEX_MANUFACTURING_TEST_DATABASE_URL ?? '');
@@ -66,7 +66,7 @@ test('tree colour-code edit reaches only the cartelas of the same material+dsan 
     const put = await adm('PUT', `/api/fabric/categories/${A.l4}`, { code: 'V9', name: '', parent_id: (await q('SELECT parent_id FROM fabric_categories WHERE id=$1', [A.l4]))[0].parent_id });
     assert.equal(put.statusCode, 200, put.body);
     assert.equal((await code(linked)).color_code, 'V9', 'المرتبطة بالخامة نفسها تتبع الشجرة');
-    assert.equal((await code(external)).color_code, 'V9', 'الخارجية بالخامة+الدسان نفسهما تتبع الشجرة');
+    assert.equal((await code(external)).color_code, 'V1', 'الخارجية غير المرتبطة (مستقلة/قديمة) لا تتأثر بتعديل الشجرة');
     assert.equal((await code(otherMat)).color_code, 'V1', 'كارتيلة خامة أخرى بالكود نفسه لا تُمَس');
     assert.equal((await code(otherMat)).barcode_code, '0003-V1');
     // تعديل اسم اللون بالشجرة: ينعكس على ألوان كارتيلات الخامة+الدسان نفسهما فقط، والكود والباركود ثابتان
@@ -77,7 +77,7 @@ test('tree colour-code edit reaches only the cartelas of the same material+dsan 
     const barBefore = (await code(linked)).barcode_code;
     const rn = await adm('PUT', `/api/fabric/categories/${l3A}`, { name: 'احمر غامق', code: '', parent_id: l2A });
     assert.equal(rn.statusCode, 200, rn.body);
-    assert.equal(await nameOf(linked), 'احمر غامق'); assert.equal(await nameOf(external), 'احمر غامق');
+    assert.equal(await nameOf(linked), 'احمر غامق'); assert.equal(await nameOf(external), 'احمر', 'الخارجية غير المرتبطة لا يتغير اسمها');
     assert.equal(await nameOf(otherMat), 'احمر', 'خامة أخرى بالاسم نفسه لا تُمَس');
     assert.equal((await code(linked)).barcode_code, barBefore, 'الباركود لا يتغير بتعديل الاسم');
     void B;

@@ -51,7 +51,11 @@ import {
   type CartelaFiberType,
   type CartelaLabelListItem,
   type CartelaLabelPayload,
+  previewConvertCartelaToTree,
+  convertCartelaToTree,
+  type ConvertToTreePreview,
 } from '../../lib/api/cartelaApi';
+import { CategoryPathPicker, emptyCategoryPath, type CategoryPath } from '../../components/inventory/CategoryPathPicker';
 import {
   getFabricItem,
   getFabricItemColors,
@@ -266,6 +270,12 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
 
   // ربط الكارتيله الجديدة بخامة حقيقية موجودة بالنظام — بدل نص كود تصميم حر.
   const [cartelaMode, setCartelaMode] = useState<'linked' | 'external'>('linked');
+  /** نوع الخارجية عند الإنشاء: يجب اختياره صراحةً (لا افتراضي) */
+  const [externalKind, setExternalKind] = useState<'TREE' | 'STANDALONE' | null>(null);
+  const [treePath, setTreePath] = useState<CategoryPath>(emptyCategoryPath);
+  const [selectedKind, setSelectedKind] = useState<'TREE' | 'STANDALONE' | null>(null);
+  const [convertPv, setConvertPv] = useState<ConvertToTreePreview | null>(null);
+  const [convertBusy, setConvertBusy] = useState(false);
   const [itemQuery, setItemQuery] = useState('');
   const [itemSearching, setItemSearching] = useState(false);
   const [itemResults, setItemResults] = useState<ApiFabricItem[]>([]);
@@ -613,6 +623,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     try {
       const row = await getCartelaLabel(id);
       setSelectedId(id);
+      setSelectedKind(row.external_kind ?? null);
       applyLoadedForm(cartelaDtoToPayload(row));
       saveLastCartelaDefaults(cartelaDtoToPayload(row));
       clearFabricItemSelection();
@@ -641,6 +652,14 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       showToast({ type: 'warning', message: t('form.linkItemRequired') });
       return;
     }
+    if (cartelaMode === 'external' && !externalKind) {
+      showToast({ type: 'warning', message: 'اختر نوع الكارتيلة الخارجية: مرتبطة بشجرة التصنيفات أو مستقلة' });
+      return;
+    }
+    if (cartelaMode === 'external' && externalKind === 'TREE' && (!treePath.material || !treePath.dsan)) {
+      showToast({ type: 'warning', message: 'اختر الخامة والدسان من شجرة التصنيفات' });
+      return;
+    }
     if (cartelaMode === 'linked' && activeCompositionLines(form.compositionLines).length === 0) {
       showToast({ type: 'warning', message: t('form.compositionRequiredForLinked') });
       return;
@@ -658,8 +677,10 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
         serialNo: form.serialNo.trim(),
         fabricItemId: selectedFabricItem?.id ?? null,
         fabricColorId: selectedColorId || null,
+        externalKind: cartelaMode === 'external' ? externalKind : null,
       });
       setSelectedId(row.id);
+      setSelectedKind(row.external_kind ?? null);
       applyLoadedForm(cartelaDtoToPayload(row));
       setLinkedItemLabel(selectedFabricItem ? `${selectedFabricItem.name} (${commercialItemCode(selectedFabricItem)})` : null);
       await loadList();
@@ -1273,7 +1294,30 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
           )}
 
           {!selectedId && cartelaMode === 'external' && (
-            <p className="text-xs text-slate-500">{t('form.modeExternalHint')}</p>
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3" data-testid="external-kind-choice">
+              <div className="flex gap-2">
+                <button type="button" data-testid="external-kind-tree" onClick={() => setExternalKind('TREE')} className={`flex-1 rounded-lg border px-3 py-2 text-xs font-bold ${externalKind === 'TREE' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200'}`}>خارجية مرتبطة بشجرة التصنيفات</button>
+                <button type="button" data-testid="external-kind-standalone" onClick={() => setExternalKind('STANDALONE')} className={`flex-1 rounded-lg border px-3 py-2 text-xs font-bold ${externalKind === 'STANDALONE' ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-200'}`}>خارجية مستقلة</button>
+              </div>
+              {externalKind === 'TREE' && (
+                <div className="space-y-2">
+                  <p className="text-xs text-slate-600">اختر الخامة والدسان من الشجرة: تُجلب ألوانها وأكوادها بلا حاجة لمخزون، وأي تعديل بالشجرة ينعكس عليها، وعند وصول المخزون لاحقاً تظهر الكميات دون إعادة إنشاء الكارتيلة.</p>
+                  <CategoryPathPicker stage="FINISHED" value={treePath} onChange={(v) => { setTreePath(v); patchForm({ artCode: v.material, designNo: v.dsan }); }} />
+                </div>
+              )}
+              {externalKind === 'STANDALONE' && (
+                <p className="text-xs text-slate-600">إدخال يدوي كامل للخامة والدسان والألوان والأكواد؛ مستقلة تماماً عن الشجرة والمخزون ولا تتأثر بأي تعديل تصنيف ولا تُربط تلقائياً. يمكن تحويلها لاحقاً بقرار صريح.</p>
+              )}
+              {externalKind === null && <p className="text-xs text-amber-700">اختر نوع الكارتيلة الخارجية للمتابعة.</p>}
+            </div>
+          )}
+          {selectedId && !linkedItemLabel && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs" data-testid="external-kind-badge">
+              <span className="font-bold text-slate-700">{selectedKind === 'STANDALONE' ? 'كارتيلة خارجية مستقلة' : selectedKind === 'TREE' ? 'كارتيلة خارجية مرتبطة بالشجرة' : 'كارتيلة خارجية (غير مرتبطة)'}</span>
+              {selectedKind !== 'TREE' && (
+                <button type="button" data-testid="convert-to-tree-btn" className="rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700" onClick={async () => { try { setConvertPv(await previewConvertCartelaToTree(selectedId)); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر جلب معاينة التحويل' }); } }}>تحويل إلى مرتبطة بالشجرة</button>
+              )}
+            </div>
           )}
 
           {showLinkPanel && (
@@ -1730,7 +1774,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                 </button>
               </>
             )}
-            {selectedId && (
+            {selectedId && (linkedItemLabel || selectedKind === 'TREE' || selectedKind === null) && (
               <button type="button" onClick={() => setTreeModal({ cartelaId: selectedId })} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-bold text-white hover:bg-indigo-700" data-testid="suggest-colors-btn">
                 اقتراح الألوان الفرعية
                 <span className={`rounded-full px-2 py-0.5 text-[11px] ${treeCount && treeCount.cartelaId === selectedId && treeCount.available > 0 ? 'bg-amber-300 text-slate-900' : 'bg-white/25'}`} data-testid="suggest-colors-count">
@@ -1833,6 +1877,30 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       </>
       )}
 
+      {convertPv && selectedId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-testid="convert-modal">
+          <div className="max-h-[85vh] w-full max-w-2xl overflow-auto rounded-2xl bg-white p-5 space-y-3" dir="rtl">
+            <h3 className="text-lg font-bold">تحويل الكارتيلة إلى مرتبطة بشجرة التصنيفات</h3>
+            <p className="text-sm text-slate-600">الخامة: <b>{convertPv.material}</b> — الدسان: <b>{convertPv.dsan}</b>. الرقم التسلسلي والباركودات والصور والمواصفات وأكواد/أسماء/ترتيب ألوان الكارتيلة لن تتغير.</p>
+            {!convertPv.treeMatched ? (
+              <p className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{convertPv.ambiguousMatches.length ? 'يوجد أكثر من تصنيف محتمل لهذه الخامة والدسان — لا يمكن التحويل قبل توحيد التسمية.' : 'لا يوجد تطابق مؤكد (الخامة + الدسان) في الشجرة.'}</p>
+            ) : (
+              <>
+                <p className="text-sm">مطابق تماماً: <b>{convertPv.summary.matched}</b> — الاسم مختلف: <b>{convertPv.summary.nameDiffers}</b> — غير موجود بالشجرة: <b>{convertPv.summary.notInTree}</b> — ألوان بالشجرة ليست على الكارتيلة: <b>{convertPv.summary.treeOnly}</b></p>
+                <table className="w-full text-sm"><thead><tr className="text-slate-500"><th className="text-start">الكود</th><th className="text-start">اسم الكارتيلة</th><th className="text-start">اسم الشجرة</th><th className="text-start">الحالة</th></tr></thead><tbody>
+                  {convertPv.colours.map((c) => (<tr key={c.cartelaColorId} className="border-t"><td>{c.colorCode}</td><td>{c.name}</td><td>{c.treeName ?? '—'}</td><td>{c.status === 'MATCHED' ? 'مطابق (يُربط)' : c.status === 'NAME_DIFFERS' ? 'الاسم مختلف (يبقى كما هو)' : 'غير موجود بالشجرة (يبقى كما هو)'}</td></tr>))}
+                </tbody></table>
+              </>
+            )}
+            <div className="flex justify-end gap-2">
+              <button type="button" className="rounded-lg border px-4 py-2 text-sm font-bold" onClick={() => setConvertPv(null)}>إلغاء</button>
+              {convertPv.treeMatched && (
+                <button type="button" disabled={convertBusy} data-testid="convert-confirm" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" onClick={async () => { setConvertBusy(true); try { const r = await convertCartelaToTree(selectedId); setConvertPv(null); showToast({ type: 'success', message: `تم التحويل وربط ${r.linkedColours} لوناً مطابقاً` }); await loadOne(selectedId); await loadList(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'فشل التحويل' }); } finally { setConvertBusy(false); } }}>تأكيد التحويل</button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       {treeModal && (
         <CartelaTreeColorsModal
           cartelaId={treeModal.cartelaId}
