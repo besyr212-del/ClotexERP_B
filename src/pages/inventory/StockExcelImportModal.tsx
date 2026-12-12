@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -711,20 +712,7 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                       </option>
                     ))}
                   </select>
-                  <select
-                    value={selectedSupplierId}
-                    onChange={(e) => setSelectedSupplierId(e.target.value)}
-                    disabled={supLoading || importing}
-                    className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium focus:ring-2 focus:ring-emerald-500 disabled:opacity-50 min-w-[220px]"
-                    title={t('supplier.selectTitle')}
-                  >
-                    <option value="">{supLoading ? t('supplier.loadingSuppliers') : t('supplier.noSupplierOption')}</option>
-                    {suppliers.map((supplier) => (
-                      <option key={supplier.id} value={supplier.id}>
-                        {supplier.name} {supplier.code ? `(${supplier.code})` : ''}
-                      </option>
-                      ))}
-                    </select>
+                  <SmartPartySearch options={suppliers} selectedId={selectedSupplierId} onSelect={(id: string) => { setSelectedSupplierId(id); }} placeholder={supLoading ? t('supplier.loadingSuppliers') : t('supplier.noSupplierOption')} disabled={supLoading || importing} className="min-w-[220px]" />
                     <label className="inline-flex items-center gap-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-sm font-bold text-amber-800">
                       <input
                         type="checkbox"

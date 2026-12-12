@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import i18n from '../i18n/config';
+import { matchRank, normalizeSearch } from '../lib/searchNormalize';
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, { ns: 'terminology', ...options });
 
@@ -24,15 +25,18 @@ interface SmartPartySearchProps<T extends SmartPartyOption> {
   emptyLabel?: string;
   className?: string;
   onEnterFallback?: (event: React.KeyboardEvent<HTMLInputElement>) => void;
+  /** بحث من الخادم للبيانات الكبيرة: يُستدعى بعد debounce ويُلغى الطلب السابق. يعيد الخيارات المطابقة. */
+  fetchOptions?: (query: string, signal: AbortSignal) => Promise<T[]>;
+  disabled?: boolean;
+  /** عدد النتائج المعروضة قبل «عرض المزيد» */
+  pageSize?: number;
 }
 
 function partyName(option: SmartPartyOption): string {
   return String(option.name || option.company || '').trim();
 }
 
-function normalize(value: unknown): string {
-  return String(value ?? '').trim().toLowerCase();
-}
+const normalize = normalizeSearch;
 
 export function SmartPartySearch<T extends SmartPartyOption>({
   options,
@@ -42,8 +46,14 @@ export function SmartPartySearch<T extends SmartPartyOption>({
   emptyLabel,
   className = '',
   onEnterFallback,
+  fetchOptions,
+  disabled,
+  pageSize = 12,
 }: SmartPartySearchProps<T>) {
-  const selected = options.find((option) => option.id === selectedId);
+  const [remote, setRemote] = useState<T[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [limit, setLimit] = useState(pageSize);
+  const selected = options.find((option) => option.id === selectedId) ?? remote.find((option) => option.id === selectedId);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -53,30 +63,36 @@ export function SmartPartySearch<T extends SmartPartyOption>({
     setQuery(selected ? partyName(selected) : '');
   }, [selectedId, selected]);
 
-  const filtered = useMemo(() => {
+  useEffect(() => {
+    if (!fetchOptions || !open) return;
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      fetchOptions(query, ctrl.signal)
+        .then((rows) => { if (!ctrl.signal.aborted) setRemote(rows); })
+        .catch(() => undefined)
+        .finally(() => { if (!ctrl.signal.aborted) setLoading(false); });
+    }, 250);
+    return () => { ctrl.abort(); window.clearTimeout(timer); };
+  }, [fetchOptions, query, open]);
+
+  useEffect(() => { setLimit(pageSize); }, [query, pageSize]);
+
+  const ranked = useMemo(() => {
+    const source = fetchOptions ? [...remote, ...options.filter((o) => !remote.some((r) => r.id === o.id))] : options;
     const q = normalize(query);
-    const ranked = options
+    return source
       .map((option) => {
         const name = partyName(option);
-        const fields = [
-          name,
-          option.phone,
-          option.mobile,
-          option.email,
-          option.contactEmail,
-          option.code,
-          option.address,
-        ].map(normalize);
-        const starts = fields.some((field) => field.startsWith(q));
-        const contains = fields.some((field) => field.includes(q));
-        if (q && !contains) return null;
-        return { option, rank: starts ? 0 : 1, name };
+        const rank = fetchOptions ? 1 : matchRank(q, [name, option.phone, option.mobile, option.email, option.contactEmail, option.code, option.address]);
+        if (rank === null) return null;
+        return { option, rank, name };
       })
       .filter((item): item is { option: T; rank: number; name: string } => Boolean(item))
       .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name, i18n.language === 'ar' ? 'ar' : 'tr'));
-
-    return ranked.slice(0, 12).map((item) => item.option);
-  }, [options, query]);
+  }, [options, remote, query, fetchOptions]);
+  const filtered = useMemo(() => ranked.slice(0, limit).map((item) => item.option), [ranked, limit]);
+  const hasMore = ranked.length > limit;
 
   useEffect(() => {
     setActiveIndex(0);
@@ -99,7 +115,10 @@ export function SmartPartySearch<T extends SmartPartyOption>({
   return (
     <div ref={rootRef} className={`relative ${className}`} dir="rtl">
       <input
-        type="search"
+        type="text"
+        disabled={disabled}
+        role="combobox"
+        aria-expanded={open}
         value={query}
         onFocus={() => setOpen(true)}
         onChange={(event) => {
@@ -131,9 +150,18 @@ export function SmartPartySearch<T extends SmartPartyOption>({
           if (event.key === 'Escape') setOpen(false);
         }}
         placeholder={placeholder}
-        className="w-full bg-white border border-slate-200 rounded-lg px-4 py-2 text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 shadow-sm"
+        className="w-full bg-white border border-slate-200 rounded-lg ps-4 pe-9 py-2 text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 shadow-sm"
         autoComplete="off"
       />
+      {(selected || query) && !disabled ? (
+        <button
+          type="button"
+          aria-label="مسح الاختيار"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => { setQuery(''); onSelect(''); setOpen(true); }}
+          className="absolute left-2 top-2 h-6 w-6 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+        >×</button>
+      ) : null}
 
       {selected ? (
         <div className="mt-1 text-[11px] font-bold text-emerald-700">
@@ -165,8 +193,11 @@ export function SmartPartySearch<T extends SmartPartyOption>({
               );
             })
           ) : (
-            <div className="px-3 py-3 text-sm font-semibold text-slate-500">{t('smartPartySearch.noMatchingResults')}</div>
+            <div className="px-3 py-3 text-sm font-semibold text-slate-500">{loading ? 'جارٍ البحث…' : t('smartPartySearch.noMatchingResults')}</div>
           )}
+          {hasMore ? (
+            <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setLimit((n) => n + pageSize)} className="block w-full border-t border-slate-100 px-3 py-2 text-center text-xs font-bold text-indigo-700 hover:bg-indigo-50">عرض المزيد ({ranked.length - limit})</button>
+          ) : null}
         </div>
       )}
     </div>

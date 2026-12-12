@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fmtDateTime } from '../../lib/dateFormat';
 import { Link, useNavigate } from 'react-router-dom';
@@ -381,11 +382,7 @@ export const RollCut: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <label className="block">
                   <span className="text-xs font-bold text-slate-600">{t('customer')}</span>
-                  <select value={customerId} onChange={(e) => setCustomerId(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-sm">
-                    <option value="">—</option>
-                    {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                  </select>
+                  <SmartPartySearch options={customers} selectedId={customerId} onSelect={(id: string) => { setCustomerId(id); }} placeholder={"—"} className="min-w-[180px]" />
                 </label>
                 {priceNow && (<>
                 <label className="block">

@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fmtDate, fmtDateTime } from '../../lib/dateFormat';
 import { FilePlus2, Link2, Loader2, PackagePlus, RefreshCw, X } from 'lucide-react';
@@ -134,7 +135,7 @@ function ReceiveDialog({ draft, warehouses, suppliers, onClose, onDone }: { draf
     <div className="grid gap-2 sm:grid-cols-2">
       {kind !== 'OTHER' && <label className="text-sm font-bold">المخزن<select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} className="mt-1 w-full rounded-lg border px-2 py-2 text-sm font-normal"><option value="">— اختر —</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>}
       {kind === 'FABRIC' && <label className="text-sm font-bold">نوع القماش<select value={fabricStage} onChange={(e) => setFabricStage(e.target.value as '' | 'RAW' | 'FINISHED')} className="mt-1 w-full rounded-lg border px-2 py-2 text-sm font-normal"><option value="">تلقائي حسب المستودع</option><option value="RAW">خام</option><option value="FINISHED">جاهز</option></select></label>}
-      {!draft.invoice && <label className="text-sm font-bold">المورد<select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className="mt-1 w-full rounded-lg border px-2 py-2 text-sm font-normal"><option value="">— اختر —</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
+      {!draft.invoice && <label className="text-sm font-bold">المورد<SmartPartySearch options={suppliers} selectedId={supplierId} onSelect={(id: string) => { setSupplierId(id); }} placeholder={"— اختر —"} className="min-w-[180px]" /></label>}
       {!line && <label className="text-sm font-bold">نوع المادة<select value={kind} onChange={(e) => { const k = e.target.value as api.MaterialKind; setKind(k); setUnit(k === 'FABRIC' ? 'meter' : k === 'YARN' ? 'kg' : 'piece'); }} className="mt-1 w-full rounded-lg border px-2 py-2 text-sm font-normal">{Object.entries(KIND).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>}
       {!line && <label className="text-sm font-bold">وصف المادة<input value={description} onChange={(e) => setDescription(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm font-normal" /></label>}
       {kind === 'FABRIC' && !line && <label className="text-sm font-bold">القياس<select value={unit} onChange={(e) => setUnit(e.target.value as api.ReceiveUnit)} className="mt-1 w-full rounded-lg border px-2 py-2 text-sm font-normal"><option value="meter">بالمتر</option><option value="yard">بالياردة</option><option value="kg">بالكيلو</option></select></label>}

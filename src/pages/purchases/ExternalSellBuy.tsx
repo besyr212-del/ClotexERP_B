@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { useCallback, useEffect, useState } from 'react';
 import { fmtDate } from '../../lib/dateFormat';
 import {
@@ -32,7 +33,7 @@ export const ExternalSellBuy = () => {
       {ok && <div role="status" className="rounded-lg bg-emerald-50 p-2 text-sm font-bold text-emerald-700">{ok}</div>}
       <section className="rounded-xl border bg-white p-3">
         <div className="flex flex-wrap items-center gap-2">
-          <select className={sel} aria-label="جهة التصنيع" value={sid} onChange={(e) => setSid(e.target.value)}><option value="">— جهة التصنيع —</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+          <SmartPartySearch options={suppliers} selectedId={sid} onSelect={(id: string) => { setSid(id); }} placeholder={"— جهة التصنيع —"} className="min-w-[180px]" />
           <select className={sel} aria-label="نوع التصنيع" value={kind} onChange={(e) => setKind(e.target.value)}>{Object.entries(KINDS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
           <input className={`${sel} w-56`} placeholder="ملاحظات" value={notes} onChange={(e) => setNotes(e.target.value)} />
           <button type="button" disabled={!sid} className="rounded bg-indigo-700 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-40"

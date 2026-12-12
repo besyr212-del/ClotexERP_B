@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { DateInput } from '../../components/common/DateInput';
 import { fmtDate } from '../../lib/dateFormat';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -337,19 +338,10 @@ export const ProfitDetails = () => {
             </label>
             <label className="text-xs font-bold text-slate-500">
               {t('filters.customerLabel')}
-              <select
-                value={customerId}
-                onChange={(event) => {
-                  setCustomerId(event.target.value);
+              <SmartPartySearch options={customers} selectedId={customerId} onSelect={(id: string) => {
+                  setCustomerId(id);
                   resetPage();
-                }}
-                className="block mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
-              >
-                <option value="">{t('filters.allCustomers')}</option>
-                {customers.map((customer) => (
-                  <option key={customer.id} value={customer.id}>{customer.name}</option>
-                ))}
-              </select>
+                }} placeholder={t('filters.allCustomers')} className="min-w-[180px]" />
             </label>
             <label className="text-xs font-bold text-slate-500">
               {t('filters.paymentStatusLabel')}
@@ -402,20 +394,10 @@ export const ProfitDetails = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <label className="text-xs font-bold text-slate-500">
               {t('filters.supplierLabel')}
-              <select
-                value={supplierId}
-                onChange={(event) => {
-                  setSupplierId(event.target.value);
+              <SmartPartySearch options={suppliers} selectedId={supplierId} onSelect={(id: string) => {
+                  setSupplierId(id);
                   resetPage();
-                }}
-                disabled={!isLineMode}
-                className="block mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg bg-white disabled:bg-slate-50 disabled:text-slate-400"
-              >
-                <option value="">{isLineMode ? t('filters.allSuppliers') : t('filters.lineOnlyPlaceholder')}</option>
-                {suppliers.map((supplier) => (
-                  <option key={supplier.id} value={supplier.id}>{supplier.name}</option>
-                ))}
-              </select>
+                }} placeholder={isLineMode ? t('filters.allSuppliers') : t('filters.lineOnlyPlaceholder')} disabled={!isLineMode} className="min-w-[180px]" />
             </label>
             <label className="text-xs font-bold text-slate-500">
               {t('filters.warehouseLabel')}

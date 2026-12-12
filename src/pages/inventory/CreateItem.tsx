@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
 import { previewRollLabels } from '../../lib/api/labelsApi';
 import { printRollLabels } from '../../lib/printing/printRollLabels';
@@ -1487,16 +1488,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           <p className="text-sm font-bold text-emerald-900">{t('intakeContext.saleSectionTitle')}</p>
           <label className="block max-w-sm">
             <span className="text-xs font-bold text-emerald-700">{t('intakeContext.saleCustomerLabel')}</span>
-            <select
-              value={saleCustomerId}
-              onChange={(e) => setSaleCustomerId(e.target.value)}
-              className="w-full p-2 bg-white border border-emerald-300 rounded-lg text-sm"
-            >
-              <option value="">{t('intakeContext.chooseSaleCustomer')}</option>
-              {saleCustomers.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
+            <SmartPartySearch options={saleCustomers} selectedId={saleCustomerId} onSelect={(id: string) => { setSaleCustomerId(id); }} placeholder={t('intakeContext.chooseSaleCustomer')} className="min-w-[180px]" />
           </label>
         </div>
       )}
@@ -1538,10 +1530,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                 <div className="space-y-3 rounded-lg border bg-white p-3">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <label className="text-sm font-bold text-slate-700">المورد *
-                      <select className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3" value={legacySupplierId} onChange={(e) => setLegacySupplierId(e.target.value)}>
-                        <option value="">— اختر —</option>
-                        {legacySuppliers.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}</option>)}
-                      </select>
+                      <SmartPartySearch options={legacySuppliers} selectedId={legacySupplierId} onSelect={(id: string) => { setLegacySupplierId(id); }} placeholder={"— اختر —"} className="min-w-[180px]" />
                     </label>
                     <label className="text-sm font-bold text-slate-700">رقم ورقة الإرسال القديمة (اختياري)
                       <input className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3" value={legacyDispatchNo} onChange={(e) => setLegacyDispatchNo(e.target.value)} />

@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useCallback, useEffect, useState } from 'react';
 import { DateInput } from '../../components/common/DateInput';
 import { parseDmy } from '../../lib/dateInputFormat';
@@ -146,7 +147,7 @@ const CreateDialog: React.FC<{ onClose: () => void; onCreated: (id: string) => v
       <div className="space-y-3 text-sm">
         <label className="block">{tx('المصدر')}<select className={inputCls} value={source} onChange={(e) => setSource(e.target.value)}>{Object.entries(SOURCE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <div className="grid grid-cols-2 gap-2">
-          <label>{tx('العميل')}<select className={inputCls} value={customerId} onChange={(e) => setCustomerId(e.target.value)}><option value="">{tx('— عميل محتمل / داخلي —')}</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+          <label>{tx('العميل')}<SmartPartySearch options={customers} selectedId={customerId} onSelect={(id: string) => { setCustomerId(id); }} placeholder={tx('— عميل محتمل / داخلي —')} className="min-w-[180px]" /></label>
           <label>{tx('اسم العميل المحتمل')}<input className={inputCls} value={prospect} disabled={!!customerId} onChange={(e) => setProspect(e.target.value)} /></label>
         </div>
         <label className="block">{tx('اسم الخامة المبدئي')}<input className={inputCls} value={material} onChange={(e) => setMaterial(e.target.value)} /></label>

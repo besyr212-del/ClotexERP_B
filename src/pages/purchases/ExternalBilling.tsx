@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -124,7 +125,7 @@ export const ExternalBilling = () => {
     {tab === 'lines' && <>
       <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-white p-2 text-sm">
         <input className="min-w-48 flex-1 rounded border p-2" placeholder="بحث: إرسالية / مورد / ورقة المورد / خامة" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select className="rounded border p-2" aria-label="المورد" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}><option value="">كل الموردين</option>{suppliers.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select>
+        <SmartPartySearch options={suppliers.map(([id, n]) => ({ id: String(id), name: String(n ?? '') }))} selectedId={supplierId} onSelect={(id: string) => { setSupplierId(id); }} placeholder="كل الموردين" className="min-w-[200px]" />
         <select className="rounded border p-2" aria-label="الحالة" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">كل الحالات</option><option value="PENDING">بانتظار التسعير</option><option value="PRICED">مسعّر غير مفوتر</option><option value="INVOICED">مفوتر</option><option value="EXCLUDED">مستبعد</option></select>
         <button type="button" className="rounded border px-3 py-2 font-bold" onClick={() => setSel(new Set(priceable.map((l) => l.id)))}>تحديد غير المفوتر</button>
         <button type="button" className="rounded border px-3 py-2 font-bold" onClick={() => setSel(new Set())}>مسح</button>
@@ -228,7 +229,7 @@ function DirectInvoice({ onDone }: { onDone: (msg: string) => void }) {
   return <div className="space-y-3 rounded-xl border bg-white p-4">
     <p className="text-sm text-slate-600">لتسجيل مستحقات خدمة مصنعية دون إرسالية أو استلام مخزني (لا ينتج عنها أي حركة مخزنية أو صنف). اختر خدمات المورد المرتبطة به، ووثّق سبب عدم الربط. تُمنع فاتورة المورد المكررة بالعملة نفسها.</p>
     <div className="grid gap-2 md:grid-cols-4">
-      <select className="rounded border p-2" aria-label="المورد" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}><option value="">— المورد —</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+      <SmartPartySearch options={suppliers} selectedId={supplierId} onSelect={(id: string) => { setSupplierId(id); }} placeholder={"— المورد —"} className="min-w-[180px]" />
       <input className="rounded border p-2" placeholder="رقم فاتورة المورد *" value={f.no} onChange={(e) => setF({ ...f, no: e.target.value })} />
       <DateInput className="rounded border p-2" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
       <select className="rounded border p-2" aria-label="العملة" value={f.cur} onChange={(e) => setF({ ...f, cur: e.target.value })}>{SUPPORTED_CURRENCIES.map((c) => <option key={c.code}>{c.code}</option>)}</select>

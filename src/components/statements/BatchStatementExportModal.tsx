@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../SmartPartySearch';
 import { DateInput } from '../common/DateInput';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CheckSquare, Download, Loader2, Plus, Send, Trash2, X } from 'lucide-react';
@@ -457,17 +458,12 @@ export function BatchStatementExportModal({
                 <tr key={item.id} className="bg-white">
                   <td className="px-4 py-3 font-semibold text-slate-500">{index + 1}</td>
                   <td className="px-4 py-3">
-                    <select
-                      value={item.partyId}
-                      onChange={(event) => updateRow(item.id, { partyId: event.target.value })}
-                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    >
-                      {parties.map((party) => (
-                        <option key={party.id} value={party.id}>
-                          {type === 'customer' ? (party as Customer).name : `${(party as Supplier).company} - ${(party as Supplier).name}`}
-                        </option>
-                      ))}
-                    </select>
+                    <SmartPartySearch
+                      options={parties.map((party) => ({ id: party.id, name: type === 'customer' ? (party as Customer).name : `${(party as Supplier).company} - ${(party as Supplier).name}` }))}
+                      selectedId={item.partyId}
+                      onSelect={(id: string) => { if (id) updateRow(item.id, { partyId: id }); }}
+                      placeholder={type === 'customer' ? 'ابحث عن العميل' : 'ابحث عن المورد'}
+                    />
                   </td>
                   <td className="px-4 py-3">
                     <DateInput

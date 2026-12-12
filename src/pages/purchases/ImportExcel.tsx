@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { DateInput } from '../../components/common/DateInput';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -462,10 +463,7 @@ export const ImportExcel = () => {
 
             <div className="space-y-1.5">
               <label className="text-sm font-bold text-slate-700">{t('step1.supplierLabel')} <span className="text-rose-500">*</span></label>
-              <select value={supplierId} onChange={e => setSupplierId(e.target.value)} className={inputCls}>
-                <option value="">{t('step1.chooseSupplier')}</option>
-                {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
+              <SmartPartySearch options={suppliers} selectedId={supplierId} onSelect={(id: string) => { setSupplierId(id); }} placeholder={t('step1.chooseSupplier')} className="min-w-[180px]" />
             </div>
 
             <div className="space-y-1.5">

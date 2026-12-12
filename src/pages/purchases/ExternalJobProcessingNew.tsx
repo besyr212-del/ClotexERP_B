@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { ExternalOrderLinePicker } from '../../components/purchases/ExternalOrderLinePicker';
 import { ExternalReworkPanel } from '../../components/purchases/ExternalReworkPanel';
 import type { ReworkKind } from '../../lib/api/externalMfgApi';
@@ -347,16 +348,7 @@ export const ExternalJobProcessingNew = () => {
                   placeholder={t('processingNew.partySearchPlaceholder')}
                   className="w-full p-2 mb-1 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
-                <select
-                  value={supplierId}
-                  onChange={(e) => setSupplierId(e.target.value)}
-                  className="w-full p-2.5 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                >
-                  <option value="">{t('processingNew.chooseParty')}</option>
-                  {filteredSuppliers.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
+                <SmartPartySearch options={filteredSuppliers} selectedId={supplierId} onSelect={(id: string) => { setSupplierId(id); }} placeholder={t('processingNew.chooseParty')} className="min-w-[180px]" />
                 {suppliers.length === 0 && (
                   <p className="text-xs text-amber-700">{t('processingNew.noSuppliersAtAll')}</p>
                 )}

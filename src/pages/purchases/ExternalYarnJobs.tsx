@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { useCallback, useEffect, useState } from 'react';
 import {
   createYarnJobApi, getYarnJobApi, listSupplierServicesApi, listYarnJobsApi, PROCESS_LABEL, receiveYarnJobApi,
@@ -90,7 +91,7 @@ export const ExternalYarnJobs = () => {
       <section className="rounded-xl border bg-white p-3">
         <h3 className="mb-2 font-black">إرسالية جديدة</h3>
         <div className="flex flex-wrap items-center gap-2">
-          <select className={sel} aria-label="جهة التصنيع" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}><option value="">— جهة التصنيع —</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+          <SmartPartySearch options={suppliers} selectedId={supplierId} onSelect={(id: string) => { setSupplierId(id); }} placeholder={"— جهة التصنيع —"} className="min-w-[180px]" />
           <select className={sel} aria-label="نوع التصنيع" value={kind} onChange={(e) => setKind(e.target.value as YarnProcessKind)}>{(Object.keys(PROCESS_LABEL) as YarnProcessKind[]).map((k) => <option key={k} value={k}>{PROCESS_LABEL[k]}</option>)}</select>
           <select className={sel} aria-label="وحدة الناتج" value={unit} onChange={(e) => setUnit(e.target.value as 'M' | 'KG')}><option value="M">الناتج بالمتر</option><option value="KG">الناتج بالكيلو (دائري)</option></select>
           <input className={`${sel} w-56`} placeholder="ملاحظات" value={notes} onChange={(e) => setNotes(e.target.value)} />

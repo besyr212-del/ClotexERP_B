@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import {YarnShortagePanel} from '../../components/inventory/YarnShortagePanel';
 import {usePermissions} from '../../hooks/usePermissions';
 import {canYarn} from '../../lib/inventory/yarnPermissions';
@@ -256,10 +257,7 @@ export function YarnManagement() {
             <option value="">{t('chooseItemOption')}</option>
             {items.map((it) => <option key={it.id} value={it.id}>{it.name} ({it.internal_code})</option>)}
           </select>
-          <select className={inputCls} value={lotForm.supplierId} onChange={(e) => setLotForm({ ...lotForm, supplierId: e.target.value })}>
-            <option value="">{t('supplierOptionalOption')}</option>
-            {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
+          <SmartPartySearch options={suppliers} selectedId={lotForm.supplierId} onSelect={(id: string) => { setLotForm({ ...lotForm, supplierId: id }); }} placeholder={t('supplierOptionalOption')} className="min-w-[180px]" />
           <select className={inputCls} value={lotForm.warehouseId} onChange={(e) => setLotForm({ ...lotForm, warehouseId: e.target.value,locationId:'' })}>
             <option value="">{t('chooseWarehouseOption')}</option>
             {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
@@ -267,7 +265,7 @@ export function YarnManagement() {
           <select aria-label={t('owner')} className={inputCls} value={receipt.ownerType} onChange={e => setReceipt({ ...receipt, ownerType: e.target.value, ownerCustomerId: '' })}>
             <option value="COMPANY">{t('companyOwner')}</option><option value="CUSTOMER">{t('customerOwner')}</option>
           </select>
-          {receipt.ownerType === 'CUSTOMER' && <select className={inputCls} aria-label={t('owner')} value={receipt.ownerCustomerId} onChange={e => setReceipt({ ...receipt, ownerCustomerId: e.target.value })}><option value="">{t('chooseCustomerOption')}</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
+          {receipt.ownerType === 'CUSTOMER' && <SmartPartySearch options={customers} selectedId={receipt.ownerCustomerId} onSelect={(id: string) => { setReceipt({ ...receipt, ownerCustomerId: id }); }} placeholder={t('chooseCustomerOption')} aria-label={t('owner')} className="min-w-[180px]" />}
           <select aria-label="لون الخيط وكوده" className={inputCls} value={lotForm.colorId} onChange={e=>setLotForm({...lotForm,colorId:e.target.value})}><option value="">اللون (اختياري)</option>{colors.map(c=><option key={c.id} value={c.id}>{c.name_ar} — {c.color_code}</option>)}</select>
           <YarnLocationSelect warehouseId={lotForm.warehouseId} value={lotForm.locationId} onChange={locationId=>setLotForm({...lotForm,locationId})}/>
           <input aria-label="رقم اللوط" placeholder="رقم اللوط" maxLength={100} className={inputCls} value={lotForm.lotNo} onChange={e=>setLotForm({...lotForm,lotNo:e.target.value})}/>
@@ -305,10 +303,7 @@ export function YarnManagement() {
               <option key={l.id} value={l.id}>{t('lotOptionAvailable', { itemName: l.item_name, barcode: l.barcode, weight: Number(l.weight_kg).toFixed(3) })}</option>
             ))}
           </select>
-          <select className={inputCls} value={sellForm.customerId} onChange={(e) => setSellForm({ ...sellForm, customerId: e.target.value })}>
-            <option value="">{t('chooseCustomerOption')}</option>
-            {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
+          <SmartPartySearch options={customers} selectedId={sellForm.customerId} onSelect={(id: string) => { setSellForm({ ...sellForm, customerId: id }); }} placeholder={t('chooseCustomerOption')} className="min-w-[180px]" />
           <div className="grid grid-cols-2 gap-2">
             <input type="number" step="0.001" className={inputCls} placeholder={t('soldWeightPlaceholder')} value={sellForm.weightKg}
               onChange={(e) => setSellForm({ ...sellForm, weightKg: e.target.value })} />

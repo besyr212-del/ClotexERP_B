@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../components/SmartPartySearch';
 import { displayImportedColorCode, displayImportedColorName, displayItemCode } from '../lib/importDisplay';
 import { fmtDate } from '../lib/dateFormat';
 import { fmtDateTime } from '../lib/dateFormat';
@@ -1093,42 +1094,18 @@ export const ReturnInvoices = () => {
             {formReturnType === 'SALES_RETURN' ? (
               <div className="space-y-2">
                 <label className="text-sm font-medium text-slate-700">{t('formModal.customerLabel')}</label>
-                <select
-                  value={formCustomerId}
-                  onChange={(e) => {
-                    setFormCustomerId(e.target.value);
+                <SmartPartySearch options={customers} selectedId={formCustomerId} onSelect={(id: string) => {
+                    setFormCustomerId(id);
                     setOriginalSalesInvoiceId('');
-                  }}
-                  disabled={!!editId}
-                  className="w-full border border-slate-200 rounded-lg px-3 py-2 disabled:bg-slate-100"
-                >
-                  <option value="">{t('formModal.chooseCustomer')}</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                  }} placeholder={t('formModal.chooseCustomer')} disabled={!!editId} className="min-w-[180px]" />
               </div>
             ) : (
               <div className="space-y-2">
                 <label className="text-sm font-medium text-slate-700">{t('formModal.supplierLabel')}</label>
-                <select
-                  value={formSupplierId}
-                  onChange={(e) => {
-                    setFormSupplierId(e.target.value);
+                <SmartPartySearch options={suppliers} selectedId={formSupplierId} onSelect={(id: string) => {
+                    setFormSupplierId(id);
                     setOriginalPurchaseInvoiceId('');
-                  }}
-                  disabled={!!editId}
-                  className="w-full border border-slate-200 rounded-lg px-3 py-2 disabled:bg-slate-100"
-                >
-                  <option value="">{t('formModal.chooseSupplier')}</option>
-                  {suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
+                  }} placeholder={t('formModal.chooseSupplier')} disabled={!!editId} className="min-w-[180px]" />
               </div>
             )}
 

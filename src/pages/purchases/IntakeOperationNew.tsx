@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useEffect, useMemo, useState } from 'react';
 import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
@@ -185,16 +186,7 @@ export const IntakeOperationNew: React.FC = () => {
               placeholder={t('supplierSearchPlaceholder')}
               className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs bg-slate-50 mb-1"
             />
-            <select
-              value={supplierId}
-              onChange={(e) => setSupplierId(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            >
-              <option value="">{t('chooseSupplier')}</option>
-              {filteredSuppliers.map((s) => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
-            </select>
+            <SmartPartySearch options={filteredSuppliers} selectedId={supplierId} onSelect={(id: string) => { setSupplierId(id); }} placeholder={t('chooseSupplier')} className="min-w-[180px]" />
             {suppliers.length === 0 && (
               <p className="text-xs text-amber-700">{t('noSuppliersAtAll')}</p>
             )}
@@ -255,16 +247,7 @@ export const IntakeOperationNew: React.FC = () => {
               placeholder={t('customerSearchPlaceholder')}
               className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs bg-slate-50 mb-1"
             />
-            <select
-              value={customerId}
-              onChange={(e) => setCustomerId(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            >
-              <option value="">{t('chooseCustomer')}</option>
-              {filteredCustomers.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
+            <SmartPartySearch options={filteredCustomers} selectedId={customerId} onSelect={(id: string) => { setCustomerId(id); }} placeholder={t('chooseCustomer')} className="min-w-[180px]" />
           </label>
         )}
 

@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../SmartPartySearch';
 import { DateInput } from '../common/DateInput';
 import { tx } from '../../lib/orders/orderI18n';
 import { OrderMetadataFields } from './OrderMetadataFields';
@@ -887,18 +888,7 @@ export function OrderFormModal({
             </div>
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-700">{t('form.customerLabel')}</label>
-              <select
-                value={partyId}
-                onChange={(e) => setPartyId(e.target.value)}
-                className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
-              >
-                <option value="">{t('form.selectCustomerOption')}</option>
-                {customers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              <SmartPartySearch options={customers} selectedId={partyId} onSelect={(id: string) => { setPartyId(id); }} placeholder={t('form.selectCustomerOption')} className="min-w-[180px]" />
               {selectedCustomer && (
                 <p className="text-[11px] text-slate-500 leading-relaxed">
                   <span className="font-bold text-slate-600">{t('form.fromCustomerRecord')}</span>{' '}

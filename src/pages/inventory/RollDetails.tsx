@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useState, useEffect, useCallback } from 'react';
 import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
@@ -172,10 +173,7 @@ const EditModal = ({ roll, suppliers, warehouses, onClose, onSaved }: EditModalP
             <div className="grid gap-4 md:grid-cols-4">
           <div className="space-y-1">
             <label className="text-sm font-bold text-slate-700">{t('editModal.supplierLabel')}</label>
-            <select value={supplierId} onChange={e => setSupplierId(e.target.value)} className={inputCls}>
-              <option value="">{t('editModal.noneOption')}</option>
-              {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
+            <SmartPartySearch options={suppliers} selectedId={supplierId} onSelect={(id: string) => { setSupplierId(id); }} placeholder={t('editModal.noneOption')} className="min-w-[180px]" />
           </div>
           <div className="space-y-1">
             <label className="text-sm font-bold text-slate-700">{t('editModal.locationLabel')}</label>

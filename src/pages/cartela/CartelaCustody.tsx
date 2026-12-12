@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { DateInput } from '../../components/common/DateInput';
 import { fmtDate } from '../../lib/dateFormat';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -154,10 +155,7 @@ export const CartelaCustody: React.FC = () => {
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
         <div className="grid grid-cols-2 lg:grid-cols-6 gap-3 items-end">
           <label className="block lg:col-span-2"><span className="text-xs font-bold text-slate-600">{t('filters.customer')}</span>
-            <select value={customerId} onChange={(e) => setCustomerId(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-sm">
-              <option value="">{t('filters.allCustomers')}</option>
-              {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select></label>
+            <SmartPartySearch options={customers} selectedId={customerId} onSelect={(id: string) => { setCustomerId(id); }} placeholder={t('filters.allCustomers')} className="min-w-[180px]" /></label>
           {!customerId && (
             <label className="block lg:col-span-2"><span className="text-xs font-bold text-slate-600">{t('filters.search')}</span>
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('filters.searchPlaceholder')} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>

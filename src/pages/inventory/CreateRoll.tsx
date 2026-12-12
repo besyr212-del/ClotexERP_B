@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Save, ArrowRight, ScanLine, Calculator, Printer, VolumeX, Link2 } from 'lucide-react';
@@ -517,12 +518,7 @@ export const CreateRoll = () => {
           </Field>
 
           <Field label={t('supplierLabel')}>
-            <select value={supplierId} onChange={e => setSupplierId(e.target.value)} className={inputCls}>
-              <option value="">{t('noSupplierOption')}</option>
-              {suppliers.map(s => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
-            </select>
+            <SmartPartySearch options={suppliers} selectedId={supplierId} onSelect={(id: string) => { setSupplierId(id); }} placeholder={t('noSupplierOption')} className="min-w-[180px]" />
           </Field>
 
           <Field label={t('warehouseLabel')} required>

@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { displayItemCode } from '../../lib/importDisplay';
 import { Link } from 'react-router-dom';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -386,11 +387,7 @@ function ItemsTab() {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">{t('items.supplierLabel')}</label>
-                  <select value={form.supplier_id || ''} onChange={e => setForm(f => ({ ...f, supplier_id: e.target.value || null }))}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-                    <option value="">{t('items.noSupplierOption')}</option>
-                    {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                  </select>
+                  <SmartPartySearch options={suppliers} selectedId={form.supplier_id || ''} onSelect={(id: string) => { setForm(f => ({ ...f, supplier_id: id || null })); }} placeholder={t('items.noSupplierOption')} className="min-w-[180px]" />
                 </div>
               </div>
               <div>

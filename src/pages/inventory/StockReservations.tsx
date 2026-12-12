@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fmtDate } from '../../lib/dateFormat';
 import { parseDmy } from '../../lib/dateInputFormat';
@@ -189,9 +190,7 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
         <div className="p-3 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <label className="text-xs">العميل
-              <select className={`${inputCls} w-full`} value={customerId} disabled={locked || Boolean(orderId && summary)} onChange={(e) => { setCustomerId(e.target.value); setOrderId(null); }}>
-                <option value="">— اختر —</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select></label>
+              <SmartPartySearch options={customers} selectedId={customerId} onSelect={(id: string) => { setCustomerId(id); setOrderId(null); }} placeholder={"— اختر —"} disabled={locked || Boolean(orderId && summary)} className="min-w-[180px]" /></label>
             <label className="text-xs">المستودع (اختياري)
               <select className={`${inputCls} w-full`} value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
                 <option value="">كل المستودعات</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
@@ -472,7 +471,7 @@ export const StockReservations = () => {
 
       <div className="bg-white border rounded-xl p-2 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2 items-end">
         <label className="col-span-2 text-[11px]">بحث شامل<div className="relative"><Search size={14} className="absolute top-2.5 start-2 text-slate-400" /><input className={`${inputCls} w-full ps-7`} placeholder="رقم حجز/أوردر/عميل/باركود/لوط/دسان/لون/موظف/فاتورة" value={searchText} onChange={(e) => setSearchText(e.target.value)} /></div></label>
-        <label className="text-[11px]">العميل<select className={`${inputCls} w-full`} value={filters.customerId ?? ''} onChange={(e) => setF({ customerId: e.target.value || undefined })}><option value="">الكل</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+        <label className="text-[11px]">العميل<SmartPartySearch options={customers} selectedId={filters.customerId ?? ''} onSelect={(id: string) => { setF({ customerId: id || undefined }); }} placeholder={"الكل"} className="min-w-[180px]" /></label>
         <label className="text-[11px]">المستودع<select className={`${inputCls} w-full`} value={filters.warehouseId ?? ''} onChange={(e) => setF({ warehouseId: e.target.value || undefined })}><option value="">الكل</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
         <label className="text-[11px]">الموظف<select className={`${inputCls} w-full`} value={filters.userId ?? ''} onChange={(e) => setF({ userId: e.target.value || undefined })}><option value="">الكل</option>{employees.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></label>
         <label className="text-[11px]">الحالة<select className={`${inputCls} w-full`} value={filters.status?.[0] ?? ''} onChange={(e) => setF({ status: e.target.value ? [e.target.value] : undefined })}><option value="">الكل</option>{STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</select></label>

@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../components/SmartPartySearch';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Handshake, Plus, Search, Printer, FileDown, Check, Ban, Wallet } from 'lucide-react';
 import { useToast } from '../components/NonBlockingToast';
@@ -285,10 +286,7 @@ export const Partners = () => {
                   {(['COMPANY_EXPENSE_BY_PARTNER', 'TRANSFER', 'PROFIT_ALLOCATION', 'ADJUSTMENT', 'OPENING'] as PartnerTxnType[]).map((k) => <option key={k} value={k}>{TXN_AR[k]}</option>)}
                 </select></div>
               <div><label className="text-sm">الحساب</label>
-                <select value={of.partnerId} onChange={(e) => setOf({ ...of, partnerId: e.target.value })} className={inputCls}>
-                  <option value="">— اختر —</option>
-                  {activeAccounts.map((a) => <option key={a.id} value={a.id}>{a.name} ({KIND_AR[a.kind]})</option>)}
-                </select></div>
+                <SmartPartySearch options={activeAccounts.map((a) => ({ id: a.id, name: `${a.name} (${KIND_AR[a.kind]})` }))} selectedId={of.partnerId} onSelect={(id: string) => { setOf({ ...of, partnerId: id }); }} placeholder="— اختر —" /></div>
               {opKind === 'TRANSFER' && (
                 <div><label className="text-sm">إلى الحساب</label>
                   <select value={of.counterId} onChange={(e) => setOf({ ...of, counterId: e.target.value })} className={inputCls}>
@@ -357,10 +355,7 @@ export const Partners = () => {
       {tab === 'statement' && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-            <select value={stId} onChange={(e) => setStId(e.target.value)} className={inputCls}>
-              <option value="">— اختر الحساب —</option>
-              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select>
+            <SmartPartySearch options={accounts} selectedId={stId} onSelect={(id: string) => { setStId(id); }} placeholder="— اختر الحساب —" />
             <DateInput value={stFrom} onChange={(e) => setStFrom(e.target.value)} className={inputCls} />
             <DateInput value={stTo} onChange={(e) => setStTo(e.target.value)} className={inputCls} />
             <select value={stCcy} onChange={(e) => setStCcy(e.target.value)} className={inputCls}>

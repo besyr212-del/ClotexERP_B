@@ -1,3 +1,4 @@
+import { SmartPartySearch } from '../SmartPartySearch';
 import { DateInput } from '../common/DateInput';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -36,7 +37,6 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
   const [reason, setReason] = useState('');
   const [approvedBy, setApprovedBy] = useState('');
   const [approvedOn, setApprovedOn] = useState('');
-  const [empSearch, setEmpSearch] = useState('');
   const [saving, setSaving] = useState(false);
 
   const now = new Date();
@@ -109,10 +109,6 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
   };
 
   const needsApproval = ['ANNUAL', 'PERMITTED_ABSENCE', 'MARRIAGE'].includes(statusCode);
-  const shownEmployees = useMemo(() => {
-    const q = empSearch.trim().toLowerCase();
-    return q ? employees.filter((e) => e.full_name.toLowerCase().includes(q) || e.employee_code.toLowerCase().includes(q)) : employees;
-  }, [employees, empSearch]);
 
   const ruleLabel = (rule: string) => (rule === 'GRADUATED' ? t('status.ruleGraduated') : t('status.ruleLegacy'));
 
@@ -126,13 +122,7 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <label className="block text-xs font-bold text-slate-600">
           {t('filters.employee')}
-          <input value={empSearch} onChange={(e) => setEmpSearch(e.target.value)} placeholder="بحث بالاسم أو الكود" className={`${inputCls} mb-1`} />
-          <select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} className={`${inputCls} bg-white`}>
-            <option value="">—</option>
-            {shownEmployees.map((e) => (
-              <option key={e.id} value={e.id}>{e.full_name} ({e.employee_code})</option>
-            ))}
-          </select>
+          <SmartPartySearch options={employees.map((e) => ({ id: e.id, name: e.full_name, code: e.employee_code }))} selectedId={employeeId} onSelect={(id: string) => setEmployeeId(id)} placeholder="ابحث بالاسم أو الكود" />
         </label>
         <label className="block text-xs font-bold text-slate-600">
           {t('table.date')}
