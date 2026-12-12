@@ -181,7 +181,8 @@ export async function resolveInvoiceRate(
   explicitRate: number | undefined | null,
   convertToUsd: boolean | undefined,
 ): Promise<{ rate: number; usdConverted: boolean }> {
-  if (currencyCode !== 'USD' && convertToUsd === false) return { rate: 1, usdConverted: false };
+  // الافتراضي لأي عملة غير الدولار: بلا تحويل (التسجيل بالعملة الأصلية؛ الدولار للعرض فقط). التحويل لا يحدث إلا بطلب صريح convertToUsd=true.
+  if (currencyCode !== 'USD' && convertToUsd !== true) return { rate: 1, usdConverted: false };
   let rate = explicitRate != null ? Number(explicitRate) : NaN;
   if (!Number.isFinite(rate) || rate <= 0) {
     rate = currencyCode === 'USD' ? 1 : ((await getExchangeRateToUsdTx(client, companyId, currencyCode)) ?? NaN);

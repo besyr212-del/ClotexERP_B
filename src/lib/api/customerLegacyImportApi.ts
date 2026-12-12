@@ -11,6 +11,8 @@ export interface LegacyImportResult {
   skipped: string[];
   /** مستندات موجودة مسبقاً وتُجوزت عند «استكمال الناقص». */
   alreadyPresent?: number;
+  /** فواتير سُجّلت كقيد بدل فاتورة (مثل اختلاف إجمالي الرأس عن مجموع البنود). */
+  recordedAsEntries?: Array<{ documentNo: string; row: number; amount: number; reason: string }>;
 }
 
 export async function importCustomerLegacyStatement(
@@ -66,6 +68,7 @@ export async function importCustomerLegacyStatementChunked(
       total.skipped.push(...res.skipped);
       total.alreadyPresent = (total.alreadyPresent ?? 0) + (res.alreadyPresent ?? 0);
       total.rateSource = res.rateSource ?? total.rateSource;
+      if (res.recordedAsEntries?.length) total.recordedAsEntries = [...(total.recordedAsEntries ?? []), ...res.recordedAsEntries];
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'فشل الاستيراد';
       throw new Error(`توقف الاستيراد عند الجزء ${i + 1} من ${chunks.length} (تم استيراد ${total.invoicesCreated} فاتورة و${total.journalEntriesCreated} قيداً قبله): ${msg} — أعد نفس الاستيراد مع «استكمال الناقص» ليكمل بلا تكرار`);

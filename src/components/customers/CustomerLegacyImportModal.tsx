@@ -141,6 +141,14 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
               {result.openingBalancePosted && <div>{t('modal.openingBalancePosted')}</div>}
               {typeof (result as { alreadyPresent?: number }).alreadyPresent === 'number' && <div className="text-slate-600">موجود مسبقاً وتُجوزت: {(result as { alreadyPresent?: number }).alreadyPresent} مستنداً</div>}
               {result.rateSource === 'UNKNOWN' && <div className="text-amber-700">لم يتوفر سعر صرف لهذه العملة: الكشف والقيود بالعملة الأصلية، والمكافئ بالدولار غير دقيق حتى تُضبط أسعار الصرف.</div>}
+              {!!result.recordedAsEntries?.length && (
+                <div data-testid="import-recorded-as-entries" className="mt-2 rounded-lg border border-blue-200 bg-blue-50 p-2 text-xs font-normal text-blue-900">
+                  <div className="font-bold">مستندات سُجّلت كقيد مالي بدل فاتورة ({result.recordedAsEntries.length})</div>
+                  <ul className="mt-1 list-disc pr-4">
+                    {result.recordedAsEntries.map((r) => (<li key={r.documentNo + r.row}>فاتورة {r.documentNo} (صف {r.row}) — {r.amount.toLocaleString('en-US')} — {r.reason}</li>))}
+                  </ul>
+                </div>
+              )}
               {result.skipped.length > 0 && (
                 <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs font-normal text-amber-800">
                   <div className="font-bold">{t('modal.skippedTitle', { count: result.skipped.length })}</div>

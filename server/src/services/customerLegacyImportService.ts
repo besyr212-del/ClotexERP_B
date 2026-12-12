@@ -67,6 +67,10 @@ export type ImportLegacyStatementResult = {
   /** مصدر سعر الصرف المستخدم للمكافئ بالدولار فقط. */
   rateSource?: 'PROVIDED' | 'STORED' | 'UNKNOWN';
   skipped: string[];
+  /** مستندات فواتير الكشف التي تعذّر تسجيلها كفاتورة وسُجّلت كقيد بقيمتها (مثل اختلاف إجمالي الرأس عن مجموع البنود). */
+  recordedAsEntries?: Array<{ documentNo: string; row: number; amount: number; reason: string }>;
+  /** سجل دفعة الاستيراد (customer_legacy_statement_batches). */
+  batchId?: string;
 };
 
 function normalizeUnit(raw: string | null | undefined): 'meter' | 'yard' | 'kg' {
@@ -123,6 +127,13 @@ export async function importLegacyStatementAsRealRecords(
   if (!input.rows.length) fail('لا توجد صفوف للاستيراد', 'VALIDATION');
   const customerName = await assertCustomerBelongsToCompany(client, input.companyId, input.customerId);
   const currencyCode = input.currencyCode.trim().toUpperCase();
+  // عملة الملف: إن حملت الصفوف عملة صريحة تخالف المختارة يُرفض الاستيراد كله (منع تسجيل كشف بعملة خاطئة)
+  const fileCurrencies = new Set(input.rows.map((r) => (r.currencyCode ?? '').toString().trim().toUpperCase()).filter(Boolean));
+  const conflicting = [...fileCurrencies].filter((c) => c !== currencyCode);
+  if (conflicting.length) {
+    fail(`عملة الملف (${[...fileCurrencies].join('، ')}) تخالف العملة المختارة (${currencyCode}) — صحّح العملة المختارة ثم أعد الاستيراد`, 'VALIDATION');
+  }
+  const recordedAsEntries: NonNullable<ImportLegacyStatementResult['recordedAsEntries']> = [];
   // سعر الصرف اختياري: المُدخَل ← المخزَّن للفرع ← 1. الكشف والقيود تبقى بالعملة الأصلية دائماً.
   let rateSource: 'PROVIDED' | 'STORED' | 'UNKNOWN' = 'PROVIDED';
   let rate = Number(input.exchangeRateToUsd) > 0 ? Number(input.exchangeRateToUsd) : 0;
@@ -217,6 +228,7 @@ export async function importLegacyStatementAsRealRecords(
         if (headerDebit > 0 || headerCredit > 0) {
           asJournal = true; // مثل «خصم ممنوح»: لا بنود، لكن لها أثر على الرصيد فيُسجَّل كقيد بقيمته
           skipped.push(`فاتورة بيع ${docNo} (صف ${group.header.rowIndex}): بلا بنود — سُجِّلت كقيد بقيمتها`);
+          recordedAsEntries.push({ documentNo: docNo, row: group.header.rowIndex, amount: round2(headerDebit || headerCredit), reason: 'بلا بنود' });
         } else {
           skipped.push(`فاتورة بيع ${docNo} (صف ${group.header.rowIndex}): بلا بنود وبلا قيمة`);
           continue;
@@ -234,7 +246,9 @@ export async function importLegacyStatementAsRealRecords(
           warehouseId: null,
           warehouseLabel: `استيراد كشف حساب قديم: ${input.fileName}`,
           currencyCode,
-          exchangeRateToUsd: rate,
+          exchangeRateToUsd: currencyCode === 'USD' ? rate : 1,
+          // الفاتورة تُسجَّل بعملتها الأصلية دائماً؛ المكافئ بالدولار للعرض فقط (لا قيد بالدولار)
+          convertToUsd: currencyCode === 'USD',
           notes: `مستورد من كشف حساب قديم — رقم المستند الأصلي: ${docNo}`,
           subtotal,
           discountTotal: 0,
@@ -252,7 +266,9 @@ export async function importLegacyStatementAsRealRecords(
         // تعذّر تأكيد الفاتورة ببنودها: نتراجع عنها وحدها ونُسجّل قيمتها كقيد حتى لا يضيع أثرها على الرصيد
         await client.query('ROLLBACK TO SAVEPOINT legacy_inv');
         asJournal = true;
-        skipped.push(`فاتورة بيع ${docNo} (صف ${group.header.rowIndex}): ${err instanceof Error ? err.message : 'خطأ غير معروف'} — سُجِّلت كقيد بقيمتها`);
+        const why = err instanceof Error ? err.message : 'خطأ غير معروف';
+        skipped.push(`فاتورة بيع ${docNo} (صف ${group.header.rowIndex}): ${why} — سُجِّلت كقيد بقيمتها`);
+        recordedAsEntries.push({ documentNo: docNo, row: group.header.rowIndex, amount: round2(headerDebit || headerCredit), reason: why });
       }
       }
       if (!asJournal) continue;
@@ -319,5 +335,14 @@ export async function importLegacyStatementAsRealRecords(
     }
   }
 
-  return { invoicesCreated, journalEntriesCreated, openingBalancePosted, skipped, rateSource, ...(input.completeMissing ? { alreadyPresent } : {}) };
+  // سجل دفعة الاستيراد: الملف والعملة والإجماليات والمستندات المسجّلة كقيد بدل فاتورة
+  const totals = input.rows.reduce((a, r) => (r.rowIndex === r.headerRowIndex ? { d: a.d + Number(r.debit ?? 0), c: a.c + Number(r.credit ?? 0) } : a), { d: 0, c: 0 });
+  const batch = await client.query<{ id: string }>(
+    `INSERT INTO customer_legacy_statement_batches
+       (company_id, customer_id, file_name, row_count, opening_balance_debit, opening_balance_credit, total_debit, total_credit, imported_by_user_id, currency_code, summary)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb) RETURNING id`,
+    [input.companyId, input.customerId, input.fileName.trim(), input.rows.length, openingDebit, openingCredit, round2(totals.d), round2(totals.c), input.userId, currencyCode,
+      JSON.stringify({ invoicesCreated, journalEntriesCreated, openingBalancePosted, recordedAsEntries, skipped })]);
+
+  return { invoicesCreated, journalEntriesCreated, openingBalancePosted, skipped, rateSource, recordedAsEntries, batchId: batch.rows[0].id, ...(input.completeMissing ? { alreadyPresent } : {}) };
 }
