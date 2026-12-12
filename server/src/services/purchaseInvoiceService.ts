@@ -1033,8 +1033,14 @@ async function receiveOtherLineIntoOperatingStock(
     'SELECT operating_warehouse_id FROM purchase_catalog_items WHERE id=$1 AND company_id=$2', [catalogItemId, companyId])).rows[0];
   if (!ci) return false;
   const opWhId = (typeof meta.operatingWarehouseId === 'string' && meta.operatingWarehouseId) || ci.operating_warehouse_id;
-  if (!opWhId) return false;
-  const wh = await client.query('SELECT 1 FROM operating_warehouses WHERE id=$1 AND company_id=$2 AND is_active', [opWhId, companyId]);
+  if (!opWhId) {
+    // لا مستودع افتراضي للمادة ولا مستودع محدد بالبند: يُمنع الاعتماد بدل تحويل المادة بصمت إلى دفعة خيط
+    throw Object.assign(
+      new Error(`حدّد المستودع التشغيلي للبند «${String(ln.description ?? '')}» قبل اعتماد الفاتورة (لا يوجد مستودع افتراضي لهذه المادة)`),
+      { code: 'VALIDATION' },
+    );
+  }
+  const wh =await client.query('SELECT 1 FROM operating_warehouses WHERE id=$1 AND company_id=$2 AND is_active', [opWhId, companyId]);
   if (!wh.rows.length) throw Object.assign(new Error('المستودع التشغيلي غير موجود أو غير فعّال'), { code: 'NOT_FOUND' });
   const qty = Math.max(0, Number(ln.quantity ?? 0) || 0);
   if (!(qty > 0)) return false;

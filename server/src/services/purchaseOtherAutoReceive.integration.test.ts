@@ -46,6 +46,20 @@ test('purchase invoice (non via-warehouse): OTHER catalog line lands in the oper
     await voidPurchaseInvoice(client, co, user, pur.id);
     assert.equal(Number((await q('SELECT quantity FROM operating_stock WHERE warehouse_id=$1 AND catalog_item_id=$2', [wh, cat]))[0].quantity), 0, 'الإلغاء يعكس الاستلام');
     assert.equal((await q("SELECT status FROM purchase_receipts WHERE invoice_id=$1", [pur.id]))[0].status, 'CANCELLED');
+
+    // مادة بلا مستودع افتراضي ولا مستودع بالبند: الاعتماد يُرفض ولا تُنشأ دفعة خيط
+    const cat2 = randomUUID();
+    await q("INSERT INTO purchase_catalog_items(id,company_id,material_kind,name,default_unit) VALUES ($1,$2,'OTHER','مادة بلا مستودع','kg')", [cat2, co]);
+    const pur2 = await createPurchaseInvoice(client, co, user, {
+      invoiceNo: 'y', invoiceDate: '2026-12-09', supplierId: sup, currencyCode: 'EGP', convertToUsd: false, receiveViaWarehouse: false,
+      subtotal: 800, discountTotal: 0, taxTotal: 0, totalAmount: 800, paidAmount: 0, remainingAmount: 800,
+      lines: [{ description: 'مادة بلا مستودع', quantity: 25, unit: 'kg', unitPrice: 32, lineDiscount: 0, lineTax: 0, lineTotal: 800, catalogItemId: cat2, materialKind: 'OTHER', metadata: { materialKind: 'OTHER' } }],
+      confirm: false,
+    } as never);
+    await q('SAVEPOINT g');
+    await assert.rejects(() => confirmPurchaseInvoice(client, co, user, pur2.id), /حدّد المستودع التشغيلي/);
+    await q('ROLLBACK TO SAVEPOINT g');
+    assert.equal((await q('SELECT count(*)::int n FROM yarn_lots'))[0].n, 0, 'لا دفعة خيط بديلة');
   } finally {
     await db.query('ROLLBACK').catch(() => undefined);
     await db.end();

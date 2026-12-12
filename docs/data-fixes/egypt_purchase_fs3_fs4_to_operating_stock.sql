@@ -51,6 +51,13 @@ do $$ declare f record; rid uuid; rno text; n int; begin
   end loop;
 end $$;
 
+-- اعتماد «مواد البوش» مستودعاً افتراضياً لمادة التطرية (قرار المالك) حتى تتوجّه فواتيرها المستقبلية تلقائياً
+update purchase_catalog_items set operating_warehouse_id='91b4a3b5-71f9-4054-ae9b-8438cf2bce3d', updated_at=now()
+ where id='fe8d0a10-2509-4650-b685-efab5f93aa7f' and company_id='523a8dde-e656-48fd-b968-7e8e7c5d7015' and operating_warehouse_id is null;
+insert into audit_logs (company_id, user_id, action, entity_type, entity_id, details)
+ values ('523a8dde-e656-48fd-b968-7e8e7c5d7015', null, 'DATA_FIX_CATALOG_DEFAULT_OPERATING_WAREHOUSE', 'PURCHASE_CATALOG_ITEM', 'fe8d0a10-2509-4650-b685-efab5f93aa7f',
+   jsonb_build_object('material','مادة تطرية','operatingWarehouse','مواد البوش','reason','قرار المالك'));
+
 \echo == AFTER
 select r.receipt_no, pi.invoice_no, r.status, ow.name operating_warehouse, rl.quantity, rl.unit from purchase_receipts r join purchase_invoices pi on pi.id=r.invoice_id join purchase_receipt_lines rl on rl.receipt_id=r.id left join operating_warehouses ow on ow.id=rl.operating_warehouse_id where pi.id in (select invoice_id from _fix) order by 2;
 select ow.name, ci.name material, s.quantity from operating_stock s join operating_warehouses ow on ow.id=s.warehouse_id join purchase_catalog_items ci on ci.id=s.catalog_item_id where s.catalog_item_id in (select catalog_id from _fix) order by 2;
