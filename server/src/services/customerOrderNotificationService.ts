@@ -184,7 +184,7 @@ export interface InboxNotification {
 }
 export async function listNotificationInbox(db: PoolClient, companyId: string, userId: string, unreadOnly = false, offset = 0) {
   const base = `FROM app_notification_events n JOIN app_notification_recipients r ON r.company_id=n.company_id AND r.notification_id=n.id
-    WHERE r.company_id=$1 AND r.user_id=$2 AND r.revoked_at IS NULL AND n.resolved_at IS NULL`;
+    WHERE r.company_id=$1 AND r.user_id=$2 AND r.revoked_at IS NULL AND n.resolved_at IS NULL AND n.source='customer_order'`;
   const count = await db.query<{ unread: number; total: number }>(`SELECT COUNT(*) FILTER(WHERE r.read_at IS NULL)::int AS unread, COUNT(*)::int AS total ${base}`, [companyId, userId]);
   const rows = await db.query<InboxNotification>(`SELECT n.id,n.source,n.entity_id AS "entityId",n.line_id AS "lineId",n.event_kind AS kind,n.payload,
     n.created_at::text AS "createdAt",r.read_at::text AS "readAt" ${base} AND ($3::boolean=false OR r.read_at IS NULL)

@@ -40,6 +40,8 @@
     "server:dev": "tsx watch server/src/index.ts",
     "server:start": "tsx server/src/index.ts",
     "server:migrate": "tsx server/src/db/migrate.ts",
+    "samples:tasks-dup-report": "tsx server/src/scripts/sampleTasksDuplicates.ts",
+    "samples:tasks-dup-fix": "tsx server/src/scripts/sampleTasksDuplicates.ts",
     "ai:diagnose": "tsx server/src/scripts/diagnoseClotexAi.ts",
     "server:seed": "tsx server/src/db/seed.ts",
     "server:reset:clean": "cross-env ALLOW_DB_RESET=true tsx server/src/db/resetClean.ts",

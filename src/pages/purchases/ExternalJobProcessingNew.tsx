@@ -18,8 +18,6 @@ import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
 import { useToast } from '../../components/NonBlockingToast';
 import { ApiRequestError } from '../../lib/api/client';
-import { fetchMe, type AuthUser } from '../../lib/api/authApi';
-import { canMatrix } from '../../lib/api/checkImagesApi';
 import { PreparationTypesModal } from '../../components/purchases/PreparationTypesModal';
 import { SupplierServicesPicker, pickerValid, servicesPayload, type PickerValue } from '../../components/purchases/SupplierServicesPicker';
 import { BulkBarcodeModal } from '../../components/inventory/BulkBarcodeModal';
@@ -233,9 +231,6 @@ export const ExternalJobProcessingNew = () => {
   const hasServices = pickerVal.services.length > 0;
   const canSave = Boolean(fabricStage && (preparationTypeId || hasServices) && (supplierServicesCount === 0 || hasServices) && pickerValid(pickerVal) && supplierId && sourceWarehouseId && selectedRolls.length > 0 && (!reworkKind || (!!previousJobId.trim() && reworkReason.trim().length >= 3)));
 
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
-  useEffect(() => { void fetchMe().then(setCurrentUser).catch(() => setCurrentUser(null)); }, []);
-  const canConfirmSend = canMatrix(currentUser, 'external.jobs', 'approve');
   const handleSave = async (asDraft = false) => {
     if (!canSave || !fabricStage) return;
     const sheetNum = (v: string) => (v.trim() === '' ? null : Number(v));
@@ -585,8 +580,7 @@ export const ExternalJobProcessingNew = () => {
             </button>
             <button
               onClick={() => void handleSave(false)}
-              disabled={!canSave || saving || !canConfirmSend}
-              title={canConfirmSend ? undefined : t('processingNew.noConfirmPerm')}
+              disabled={!canSave || saving}
               className="flex items-center gap-2 px-6 py-2.5 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 transition disabled:opacity-50"
             >
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}

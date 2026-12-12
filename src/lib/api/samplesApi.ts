@@ -13,7 +13,7 @@ export const PURPOSE_LABELS: Record<string, string> = lazyLabels(PURPOSE_LABELS_
 const STATUS_LABELS_AR: Record<string, string> = {
   DRAFT: 'مسودة', REGISTERED: 'مسجّلة', TECH_REVIEW: 'التحليل الفني', COSTING: 'التسعير والتكلفة', QUOTED: 'عرض السعر', TRIAL: 'التنفيذ التجريبي', QC: 'فحص الجودة',
   AWAITING_DECISION: 'بانتظار القرار', APPROVED: 'معتمدة', REVISION_REQUESTED: 'طلب تعديل', REJECTED: 'مرفوضة', NO_RESPONSE: 'لا رد من العميل',
-  CONVERTED: 'محوّلة لطلبية', ARCHIVED: 'مؤرشفة',
+  CONVERTED: 'محوّلة لطلبية', ARCHIVED: 'مؤرشفة', COMPLETED: 'اكتملت الدراسة',
 };
 export const STATUS_LABELS: Record<string, string> = lazyLabels(STATUS_LABELS_AR);
 const STAGE_LABELS_AR: Record<string, string> = { TECH_REVIEW: 'التحليل الفني', COSTING: 'التسعير والتكلفة', TRIAL: 'التنفيذ التجريبي', QC: 'فحص الجودة' };

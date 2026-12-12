@@ -68,8 +68,8 @@ export async function createTask(db: PoolClient, u: JwtPayload, sampleId: string
   if (!TASK_STAGES.includes(i.stage as never)) fail('مرحلة غير صالحة');
   if (i.assigneeUserId && !(await db.query('SELECT 1 FROM users WHERE company_id=$1 AND id=$2', [u.companyId, i.assigneeUserId])).rows.length) fail('المستخدم غير موجود');
   if (i.dueDate && i.dueDate < today()) fail('موعد المهمة في الماضي');
-  const open = (await db.query(`SELECT 1 FROM sample_tasks WHERE sample_id=$1 AND stage=$2 AND state IN ('PENDING_RECEIPT','IN_PROGRESS','ON_HOLD','NEEDS_REVISION') AND COALESCE(assignee_user_id::text,'')=COALESCE($3::text,'')`, [sampleId, i.stage, i.assigneeUserId ?? null])).rows.length;
-  if (open) fail('توجد مهمة مفتوحة لنفس المرحلة والمسؤول', 'CONFLICT');
+  const open = (await db.query(`SELECT 1 FROM sample_tasks WHERE sample_id=$1 AND stage=$2 AND state IN ('PENDING_RECEIPT','IN_PROGRESS','ON_HOLD','NEEDS_REVISION')`, [sampleId, i.stage])).rows.length;
+  if (open) fail('توجد مهمة مفتوحة لنفس المرحلة (استخدم إعادة التعيين لتغيير المسؤول)', 'CONFLICT');
   const row = (await db.query(
     `INSERT INTO sample_tasks(company_id,sample_id,stage,title,assignee_user_id,due_date,note,created_by_user_id) VALUES($1,$2,$3,$4,$5,$6::date,$7,$8) RETURNING id`,
     [u.companyId, sampleId, i.stage, i.title?.trim() || i.stage, i.assigneeUserId ?? null, i.dueDate ?? null, i.note ?? null, u.sub])).rows[0];

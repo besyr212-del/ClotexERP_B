@@ -211,6 +211,8 @@ export type CustomerOrderStatus =
   | 'cancelled';
 
 export interface CustomerOrderLine {
+  /** كمية غير موزعة على الألوان: سطر ظاهر بلا لون فعلي، يُوزَّع لاحقاً دون تغيير إجمالي الطلبية. */
+  isUndistributed?: boolean;
   id: string;
   materialName: string;
   dsamNumber: string;

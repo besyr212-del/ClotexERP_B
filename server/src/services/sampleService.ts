@@ -1,3 +1,4 @@
+import { bootstrapTasks, perms } from './sampleFlowService.js';
 import type { PoolClient } from 'pg';
 import { listContacts } from './sampleContactService.js';
 import type { JwtPayload } from '../middleware/auth.js';
@@ -8,7 +9,7 @@ const fail = (message: string, code = 'VALIDATION'): never => { throw Object.ass
 export const SOURCE_KINDS = ['CUSTOMER_PHYSICAL', 'VERBAL', 'INTERNAL', 'MODIFY_EXISTING', 'TRIAL_FOR_ORDER'] as const;
 export const PURPOSES = ['TECH_ANALYSIS', 'FEASIBILITY', 'COSTING', 'QUOTE', 'TRIAL', 'NEW_DEVELOPMENT', 'MODIFY_SPEC'] as const;
 export const STATUSES = ['DRAFT', 'REGISTERED', 'TECH_REVIEW', 'COSTING', 'QUOTED', 'TRIAL', 'QC', 'AWAITING_DECISION', 'APPROVED',
-  'REVISION_REQUESTED', 'REJECTED', 'NO_RESPONSE', 'CONVERTED', 'ARCHIVED'] as const;
+  'REVISION_REQUESTED', 'REJECTED', 'NO_RESPONSE', 'CONVERTED', 'ARCHIVED', 'COMPLETED'] as const;
 export type SampleStatus = (typeof STATUSES)[number];
 const STAGE_ORDER = ['REGISTERED', 'TECH_REVIEW', 'COSTING', 'QUOTED', 'TRIAL', 'QC', 'AWAITING_DECISION'];
 const WORK_STAGES = ['TECH_REVIEW', 'COSTING', 'TRIAL', 'QC'];
@@ -19,7 +20,7 @@ export function requiredStagesFor(purposes: string[]): string[] {
   for (const p of purposes) {
     if (['TECH_ANALYSIS', 'FEASIBILITY', 'NEW_DEVELOPMENT', 'MODIFY_SPEC'].includes(p)) out.add('TECH_REVIEW');
     if (['COSTING', 'QUOTE'].includes(p)) out.add('COSTING');
-    if (p === 'TRIAL') { out.add('TRIAL'); out.add('QC'); }
+    if (p === 'TRIAL') out.add('TRIAL');
   }
   return WORK_STAGES.filter((s) => out.has(s));
 }
@@ -80,6 +81,7 @@ export async function createSample(db: PoolClient, u: JwtPayload, i: SampleInput
   await db.query(`INSERT INTO sample_versions(company_id,sample_id,version_no,colors,spec,attachments,created_by_user_id) VALUES($1,$2,1,$3::jsonb,$4::jsonb,$5::jsonb,$6)`,
     [u.companyId, row.id, JSON.stringify(i.colors ?? []), JSON.stringify(i.spec ?? {}), JSON.stringify(i.attachments ?? []), u.sub]);
   await event(db, u, row.id, 'CREATED', { to: i.draft ? 'DRAFT' : 'REGISTERED', details: { sampleNo, source: i.sourceKind, purposes, required } });
+  if (!i.draft) await bootstrapTasks(db, u, row.id);
   return { id: row.id as string, sampleNo, barcode };
 }
 
@@ -99,8 +101,8 @@ export async function listSamples(db: PoolClient, u: JwtPayload, f: SampleFilter
   if (f.customerId) add('s.customer_id=?', f.customerId);
   if (f.followUpUserId) add('s.follow_up_user_id=?', f.followUpUserId);
   if (f.source) add('s.source_kind=?', f.source);
-  if (f.openOnly) w.push(`s.status NOT IN ('CONVERTED','ARCHIVED','REJECTED')`);
-  if (f.overdueFollowUp) w.push(`s.follow_up_date < current_date AND s.status NOT IN ('CONVERTED','ARCHIVED','REJECTED','APPROVED')`);
+  if (f.openOnly) w.push(`s.status NOT IN ('CONVERTED','ARCHIVED','REJECTED','COMPLETED')`);
+  if (f.overdueFollowUp) w.push(`s.follow_up_date < current_date AND s.status NOT IN ('CONVERTED','ARCHIVED','REJECTED','APPROVED','COMPLETED')`);
   if (f.q?.trim()) {
     p.push(`%${f.q.trim()}%`); const n = `$${p.length}`;
     w.push(`(s.sample_no ILIKE ${n} OR s.barcode ILIKE ${n} OR s.material_name ILIKE ${n} OR s.prospect_name ILIKE ${n} OR c.name ILIKE ${n} OR s.storage_location ILIKE ${n}
@@ -111,7 +113,7 @@ export async function listSamples(db: PoolClient, u: JwtPayload, f: SampleFilter
   const rows = (await db.query(
     `SELECT s.id,s.sample_no,s.barcode,s.source_kind,s.status,s.purposes,s.material_name,s.expected_date::text,s.follow_up_date::text,s.storage_location,
             s.customer_id,COALESCE(c.name,s.prospect_name) AS party_name,s.follow_up_user_id,COALESCE(fu.full_name,fu.username) AS follow_up_name,
-            s.created_at,s.updated_at,(s.follow_up_date < current_date AND s.status NOT IN ('CONVERTED','ARCHIVED','REJECTED','APPROVED')) AS follow_up_overdue,s.required_stages,s.done_stages,s.skipped_stages,s.must_return,s.return_status,s.converted_order_id,
+            s.created_at,s.updated_at,(s.follow_up_date < current_date AND s.status NOT IN ('CONVERTED','ARCHIVED','REJECTED','APPROVED','COMPLETED')) AS follow_up_overdue,s.required_stages,s.done_stages,s.skipped_stages,s.must_return,s.return_status,s.converted_order_id,
             (SELECT MAX(version_no) FROM sample_versions v WHERE v.sample_id=s.id) AS current_version,
             (SELECT version_no FROM sample_versions v WHERE v.id=s.approved_version_id) AS approved_version,
             COUNT(*) OVER()::int AS total_rows
@@ -134,7 +136,11 @@ export async function getSample(db: PoolClient, u: JwtPayload, id: string) {
       ? { margin_amount: Math.round((Number(v.price_amount) - Number(v.cost_amount)) * 100) / 100, margin_pct: Math.round(((Number(v.price_amount) - Number(v.cost_amount)) / Number(v.price_amount)) * 1000) / 10 } : {};
     return { ...stripFinance(v, u), ...margin };
   });
-  const events = (await db.query(`SELECT e.*,COALESCE(us.full_name,us.username) AS user_name FROM sample_events e LEFT JOIN users us ON us.id=e.user_id WHERE e.sample_id=$1 ORDER BY e.created_at DESC`, [id])).rows;
+  const FINANCE_EVENTS = ['STUDY_SAVED', 'STUDY_CREATED', 'STUDY_APPROVED', 'REPRICE_STARTED'];
+  const seesFinance = canSeeCost(u) || perms.costWorkspace(u);
+  // أحداث التكلفة والتسعير تحمل أرقاماً: تُحجب تفاصيلها عن غير المخوّلين بالتكلفة (الفني، المبيعات، المخزن)
+  const events = (await db.query(`SELECT e.*,COALESCE(us.full_name,us.username) AS user_name FROM sample_events e LEFT JOIN users us ON us.id=e.user_id WHERE e.sample_id=$1 ORDER BY e.created_at DESC`, [id])).rows
+    .map((e) => (FINANCE_EVENTS.includes(e.event_type) && !seesFinance ? { ...e, details: {}, note: null } : e));
   const custody = (await db.query(`SELECT m.*,COALESCE(us.full_name,us.username) AS to_user_name FROM sample_custody_moves m LEFT JOIN users us ON us.id=m.to_user_id WHERE m.sample_id=$1 ORDER BY m.created_at DESC`, [id])).rows;
   const contacts = await listContacts(db, u, id);
   const branches = (await db.query('SELECT * FROM sample_branches WHERE sample_id=$1 ORDER BY branch_no', [id])).rows;
@@ -178,6 +184,7 @@ export async function submitSample(db: PoolClient, u: JwtPayload, id: string) {
   assertRegistrable({ purposes: s.purposes, materialName: s.material_name, description: s.description, fabricItemId: s.fabric_item_id, cartelaId: s.cartela_id });
   await db.query(`UPDATE sample_requests SET status='REGISTERED',updated_by_user_id=$3,updated_at=clock_timestamp() WHERE company_id=$1 AND id=$2`, [u.companyId, id, u.sub]);
   await event(db, u, id, 'STATUS', { from: 'DRAFT', to: 'REGISTERED', note: 'تسجيل وإرسال' });
+  await bootstrapTasks(db, u, id);
 }
 
 /** إعادة فتح عينة معتمدة: بصلاحية الاعتماد وبسبب مسجّل فقط؛ تعود إلى انتظار القرار ولا تُمحى النسخة المعتمدة. */
@@ -247,7 +254,7 @@ export interface VersionPatch {
   costAmount?: number | null; costCurrency?: string | null; priceAmount?: number | null; priceCurrency?: string | null;
 }
 
-export const COUNT_SYSTEMS = ['Ne', 'Nm', 'DENIER', 'TEX'] as const;
+export const COUNT_SYSTEMS = ['Ne', 'Nm', 'DENIER', 'TEX', 'DTEX'] as const;
 /** جداول الخيوط في الملف الفني: السدى واللحمة منفصلان، ولكل صف نظام نمرة معلن (لا خلط بين Ne وNm وDenier وTex). */
 function assertYarnTables(spec: Record<string, unknown> | undefined) {
   for (const key of ['warp', 'weft']) {
@@ -256,10 +263,16 @@ function assertYarnTables(spec: Record<string, unknown> | undefined) {
     if (!Array.isArray(rows) || rows.length > 20) fail(`جدول ${key === 'warp' ? 'السدى' : 'اللحمة'} غير صالح`);
     for (const r of rows as Array<Record<string, unknown>>) {
       if (!r || typeof r !== 'object') fail('صف خيط غير صالح');
-      if (!COUNT_SYSTEMS.includes(r.countSystem as never)) fail('نظام النمرة غير صالح (Ne / Nm / Denier / Tex)');
+      if (!COUNT_SYSTEMS.includes(r.countSystem as never)) fail('نظام النمرة غير صالح (Ne / Nm / Denier / Tex / dTex)');
       const c = Number(r.count);
       if (!Number.isFinite(c) || c <= 0) fail('نمرة الخيط يجب أن تكون رقماً موجباً');
+      if (r.pct !== undefined && r.pct !== null && (!Number.isFinite(Number(r.pct)) || Number(r.pct) < 0 || Number(r.pct) > 100)) fail('نسبة التركيبة يجب أن تكون بين 0 و100');
+      if (r.plies !== undefined && r.plies !== null && (!Number.isInteger(Number(r.plies)) || Number(r.plies) < 1 || Number(r.plies) > 20)) fail('عدد الطيات رقم صحيح من 1 إلى 20');
+      if (r.perRepeat !== undefined && r.perRepeat !== null && (!Number.isFinite(Number(r.perRepeat)) || Number(r.perRepeat) < 0)) fail('عدد الخيوط/الضربات في الراپور لا يكون سالباً');
+      if (r.form !== undefined && !['SINGLE', 'FINAL'].includes(String(r.form))) fail('نوع النمرة: مفردة أو نهائية');
     }
+    const sum = (rows as Array<Record<string, unknown>>).reduce((a, r) => a + (Number(r.pct) > 0 ? Number(r.pct) : 0), 0);
+    if (sum > 100.0001) fail(`مجموع نسب التركيبة في ${key === 'warp' ? 'السدى' : 'اللحمة'} يتجاوز 100%`);
   }
 }
 
@@ -309,7 +322,7 @@ export async function decideVersion(db: PoolClient, u: JwtPayload, id: string, v
   if (input.decision === 'APPROVED') {
     gate(s, WORK_STAGES);
     if (!hasTechnicalContent(v) || !(s.material_name?.trim() || s.fabric_item_id || s.cartela_id)) fail('لا يمكن اعتماد عينة بلا بيانات فنية (ألوان أو مواصفات أو مرفقات واسم خامة)', 'CONFLICT');
-    if (s.required_stages.includes('QC') && v.qa_result !== 'PASS' && v.qa_result !== 'CONDITIONAL') fail('الاعتماد يتطلب نتيجة فحص جودة ناجحة', 'CONFLICT');
+    if ((s.required_stages.includes('QC') || s.required_stages.includes('TRIAL')) && v.qa_result !== 'PASS' && v.qa_result !== 'CONDITIONAL') fail('الاعتماد يتطلب نتيجة فحص جودة ناجحة', 'CONFLICT');
     status = 'APPROVED';
   } else status = input.decision === 'REJECTED' ? 'REJECTED' : 'REVISION_REQUESTED';
   await db.query(`UPDATE sample_versions SET customer_decision=$3,decision_note=$4,updated_at=clock_timestamp() WHERE id=$1 AND company_id=$2`, [versionId, u.companyId, input.decision, input.note ?? null]);

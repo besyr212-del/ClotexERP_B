@@ -175,3 +175,8 @@ export async function createOrderOffice(code: string, name: string): Promise<Ord
  const res = await apiFetch<{ok:boolean;data:OrderMetadataOption}>('/api/customer-orders/offices',{method:'POST',body:JSON.stringify({code,name})});
  return res.data;
 }
+
+export async function distributeUndistributedApi(orderId: string, lineId: string, allocations: Array<{ colorName: string; colorCode?: string; qty: number }>): Promise<{ undistributedAfter: number; orderTotal: number }> {
+  const res = await apiFetch<{ ok: boolean; data: { undistributedAfter: number; orderTotal: number } }>(`/api/customer-orders/${orderId}/lines/${lineId}/distribute`, { method: 'POST', body: JSON.stringify({ allocations }) });
+  return res.data;
+}
