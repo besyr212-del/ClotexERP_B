@@ -77,3 +77,19 @@ export async function downloadSampleXlsx(sampleId: string, doc: SampleXlsxDoc): 
   const name = /filename="?([^";]+)"?/i.exec(res.headers.get('Content-Disposition') || '')?.[1] ?? `sample-${doc}.xlsx`;
   const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
 }
+
+export interface LibraryRow { id: string; sample_no: string; material_name: string | null; custom_code: string | null; status: string; created_at: string; customer_name: string | null; version_no: number | null; colors_count: number | null; approved_price: number | null; approved_currency: string | null }
+export const getLibrary = (q: { q?: string; status?: string; from?: string; to?: string }) =>
+  data<LibraryRow[]>(apiFetch(`${W}/library?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as Array<[string, string]>).toString()}`));
+export const reuseSpecApi = (targetId: string, sourceSampleId: string) => data<{ copiedFrom: string }>(apiFetch(`${W}/samples/${targetId}/reuse-spec`, send('POST', { sourceSampleId })));
+export interface ProfitRow { sample_id: string; sample_no: string; material_name: string | null; customer_name: string | null; cost_basis: string; cost_amount: number | null; cost_currency: string | null; sell_price: number | null; sell_currency: string | null; profit_amount: number | null; effective_margin_pct: number | null; approved_at: string | null }
+export interface ProfitReport { rows: ProfitRow[]; totals: Array<{ currency: string; samples: number; sell: number; profit: number; marginPct: number | null }> }
+export const getProfitability = (q: { from?: string; to?: string }) =>
+  data<ProfitReport>(apiFetch(`${W}/profitability?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as Array<[string, string]>).toString()}`));
+export async function downloadProfitabilityXlsx(q: { from?: string; to?: string }): Promise<void> {
+  const token = getStoredToken();
+  const res = await fetch(`${getApiBaseUrl()}${W}/profitability/export?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as Array<[string, string]>).toString()}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) { let m = 'تعذر التصدير'; try { m = ((await res.json()) as { message?: string }).message ?? m; } catch { /* */ } throw new Error(m); }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `samples-profitability-${new Date().toISOString().slice(0, 10)}.xlsx`; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+}

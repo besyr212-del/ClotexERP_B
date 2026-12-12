@@ -223,6 +223,35 @@ test('sample flow: atomic finish-and-send, pricing studies, permissions, notific
     assert.equal((await gmU('GET', `${W}/kpi/nonsense`)).statusCode, 400);
     assert.equal((await techU('GET', `${W}/kpi/unapproved_prices`)).statusCode, 403);
 
+    // ── 7) مكتبة العينات + إعادة استخدام الدراسة الفنية + ربحية (لمن يملك الهامش فقط)
+    const accU = as('ac');
+    const lib = (await accU('GET', `${W}/library?q=${encodeURIComponent('خامة فنية')}`)).json().data as Array<{ id: string; sample_no: string; approved_price: unknown }>;
+    assert.ok(lib.some((r) => r.id === s1), 'البحث بالاسم يجد العينة');
+    assert.equal((await nb('GET', `${W}/library`)).statusCode, 403, 'بلا أي صلاحية لا مكتبة');
+    const lc2 = await sales('POST', S, { sourceKind: 'CUSTOMER_PHYSICAL', customerId: cust, purposes: ['TECH_ANALYSIS'], materialName: 'خامة هدف', colors: [{ name: 'أبيض', qty: 50 }], spec: {} });
+    assert.equal(lc2.statusCode, 201, lc2.body);
+    const ls2 = lc2.json().data.id as string;
+    await q("UPDATE sample_versions SET spec=$2::jsonb WHERE sample_id=$1", [s1, JSON.stringify({ weave: 'ساتان', gsm: 222 })]);
+    assert.equal((await sales('POST', `${W}/samples/${ls2}/reuse-spec`, { sourceSampleId: s1 })).statusCode, 403, 'المبيعات لا تعيد استخدام الدراسة الفنية');
+    assert.equal((await techU('POST', `${W}/samples/${ls2}/reuse-spec`, { sourceSampleId: ls2 })).statusCode, 400, 'لا نسخ من النفس');
+    const ru = await techU('POST', `${W}/samples/${ls2}/reuse-spec`, { sourceSampleId: s1 });
+    assert.equal(ru.statusCode, 200, ru.body);
+    assert.equal((await q('SELECT spec FROM sample_versions WHERE sample_id=$1 ORDER BY version_no DESC LIMIT 1', [ls2]))[0].spec.gsm, 222, 'المواصفات نُسخت');
+    assert.equal((await q('SELECT spec FROM sample_versions WHERE sample_id=$1 ORDER BY version_no DESC LIMIT 1', [s1]))[0].spec.gsm, 222, 'المصدر لم يتغير');
+    assert.equal(Number((await q("SELECT COUNT(*) n FROM sample_events WHERE event_type IN ('SPEC_REUSED','SPEC_REUSED_BY')", []))[0].n), 2, 'حدثان على العينتين');
+    const ver1 = (await q('SELECT id FROM sample_versions WHERE sample_id=$1 ORDER BY version_no DESC LIMIT 1', [s1]))[0].id as string;
+    await q("INSERT INTO sample_pricing_studies(company_id,sample_id,version_id,study_no,state,cost_amount,cost_currency,sell_currency,sell_price,profit_amount,effective_margin_pct,approved_at) VALUES ($1,$2,$3,1,'APPROVED',80,'TRY','TRY',100,20,20,now())", [co, s1, ver1]);
+    const pr = (await gmU('GET', `${W}/profitability`)).json().data as { rows: Array<{ sample_no: string }>; totals: Array<{ currency: string; sell: number; profit: number; marginPct: number }> };
+    const mine = pr.rows.filter((r) => (r as { sample_id?: string }).sample_id === s1);
+    assert.equal(mine.length, 1, 'آخر دراسة معتمدة لكل عينة مرة واحدة');
+    const sumSell = pr.rows.reduce((a, r) => a + Number((r as { sell_price?: number }).sell_price ?? 0), 0);
+    assert.equal(pr.totals.reduce((a, t) => a + t.sell, 0), sumSell, 'الإجماليات تساوي مجموع الصفوف');
+    assert.equal((await sales('GET', `${W}/profitability`)).statusCode, 403, 'المبيعات لا ترى الربحية');
+    assert.equal((await accU('GET', `${W}/profitability/export`)).statusCode, 403);
+    const xl = await gmU('GET', `${W}/profitability/export`);
+    assert.equal(xl.statusCode, 200); assert.match(String(xl.headers['content-type']), /spreadsheetml/);
+    assert.equal((await accU('GET', `${W}/library?q=${encodeURIComponent('خامة فنية')}`)).json().data.find((r: { id: string }) => r.id === s1).approved_price, null, 'السعر مخفي عمن لا يملك صلاحيته');
+
     await app.close();
   } finally { setPoolOverrideForTests(null as never); await db.query('ROLLBACK').catch(() => undefined); await db.end(); }
 });

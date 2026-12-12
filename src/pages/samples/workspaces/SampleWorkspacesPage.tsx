@@ -6,6 +6,7 @@ import { fmtDate } from '../../../lib/dateFormat';
 import { useToast } from '../../../components/NonBlockingToast';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { STATUS_LABELS } from '../../../lib/api/samplesApi';
+import { SampleLibrary, SampleReports } from './SampleLibraryReports';
 import {
   DECISION_LABELS, PRIORITY_AR, STAGE_AR, TASK_STATE_AR, approveStudyApi, completeTaskApi, getAccess, getInbox, getKpiRows, getOverview, getQueue, listDecisionsApi, listStudiesApi, markNoticeRead,
   previewPricing, recordDecisionApi, repriceStudyApi, returnToTechApi, saveStudyApi, type Decision, type Kpi, type KpiRow, type Notice, type QueueRow, type QueueWs, type Study, type WorkspaceKey,
@@ -235,7 +236,7 @@ const Inbox: React.FC<{ onChanged: () => void }> = ({ onChanged }) => {
 
 const TABS: Array<{ key: string; label: string; ws?: WorkspaceKey }> = [
   { key: 'overview', label: 'نظرة عامة', ws: 'overview' }, { key: 'tech', label: 'المكتب الفني', ws: 'tech' }, { key: 'costing', label: 'التكلفة والتسعير', ws: 'costing' },
-  { key: 'execution', label: 'التنفيذ والتطوير', ws: 'execution' }, { key: 'murash', label: 'متابعة المرش', ws: 'murash' }, { key: 'inbox', label: 'الإشعارات' },
+  { key: 'execution', label: 'التنفيذ والتطوير', ws: 'execution' }, { key: 'murash', label: 'متابعة المرش', ws: 'murash' }, { key: 'library', label: 'مكتبة العينات', ws: 'library' }, { key: 'reports', label: 'التقارير والربحية', ws: 'reports' }, { key: 'inbox', label: 'الإشعارات' },
 ];
 
 export const SampleWorkspacesPage: React.FC = () => {
@@ -261,6 +262,8 @@ export const SampleWorkspacesPage: React.FC = () => {
       {cur.key === 'costing' && <QueueView ws="costing" canAct />}
       {cur.key === 'execution' && <QueueView ws="execution" canAct={has('samples.execute')} />}
       {cur.key === 'murash' && <QueueView ws="murash" canAct />}
+      {cur.key === 'library' && <SampleLibrary />}
+      {cur.key === 'reports' && <SampleReports />}
       {cur.key === 'inbox' && <Inbox onChanged={refreshUnread} />}
     </div>
   );

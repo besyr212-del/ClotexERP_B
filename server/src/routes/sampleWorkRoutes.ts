@@ -7,6 +7,7 @@ import { setStageOrder, completeTask, listSampleInbox, markSampleNoticeRead, rea
 import { approveStudy, listStudies, repriceStudy, returnStudyToTech, saveDraftStudy } from '../services/sampleStudyService.js';
 import { scanDmLate } from '../services/directMfgService.js';
 import { EXPORT_DOCS, exportSampleXlsx } from '../services/sampleExportService.js';
+import { libraryList, profitabilityReport, profitabilityXlsx, reuseTechnicalSpec } from '../services/sampleLibraryService.js';
 import { DECISIONS, canEnter, kpiDrill, listDecisions, overview, recordDecision, workspaceQueue } from '../services/sampleWorkspaceService.js';
 
 const uuid = z.string().uuid();
@@ -132,6 +133,34 @@ export const sampleWorkRoutes: FastifyPluginAsync = async (app) => {
     if (!ok(sid(req)) || !q.success) return bad(reply);
     if (!anyWs(req)) return sendError(reply, 403, 'غير مصرح', 'FORBIDDEN');
     const r = await run(reply, (db) => exportSampleXlsx(db, req.user!, sid(req), q.data.doc), false);
+    if (!(r as { ok?: boolean }).ok) return r;
+    const { buffer, fileName } = (r as unknown as { data: { buffer: Buffer; fileName: string } }).data;
+    return reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('Content-Disposition', `attachment; filename="${fileName}"`).send(buffer);
+  });
+
+  // مكتبة العينات (بحث متقدم) وإعادة استخدام الدراسة الفنية
+  app.get('/library', async (req, reply) => {
+    const q = z.object({ q: z.string().max(100).optional(), customerId: uuid.optional(), status: z.string().max(30).optional(), from: date.optional(), to: date.optional(), limit: z.coerce.number().optional() }).safeParse(req.query);
+    if (!q.success) return bad(reply);
+    if (!anyWs(req)) return sendError(reply, 403, 'غير مصرح', 'FORBIDDEN');
+    return run(reply, (db) => libraryList(db, req.user!, q.data), false);
+  });
+  app.post('/samples/:id/reuse-spec', async (req, reply) => {
+    const b = z.object({ sourceSampleId: uuid }).strict().safeParse(req.body ?? {});
+    if (!ok(sid(req)) || !b.success) return bad(reply);
+    return run(reply, (db) => reuseTechnicalSpec(db, req.user!, sid(req), b.data.sourceSampleId));
+  });
+  // ربحية العينات (لمن يملك صلاحية الهامش)
+  const profitQuery = z.object({ from: date.optional(), to: date.optional(), customerId: uuid.optional() });
+  app.get('/profitability', async (req, reply) => {
+    const q = profitQuery.safeParse(req.query);
+    if (!q.success) return bad(reply);
+    return run(reply, (db) => profitabilityReport(db, req.user!, q.data), false);
+  });
+  app.get('/profitability/export', async (req, reply) => {
+    const q = profitQuery.safeParse(req.query);
+    if (!q.success) return bad(reply);
+    const r = await run(reply, (db) => profitabilityXlsx(db, req.user!, q.data), false);
     if (!(r as { ok?: boolean }).ok) return r;
     const { buffer, fileName } = (r as unknown as { data: { buffer: Buffer; fileName: string } }).data;
     return reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('Content-Disposition', `attachment; filename="${fileName}"`).send(buffer);
