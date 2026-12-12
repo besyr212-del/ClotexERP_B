@@ -25,8 +25,9 @@ import {
   type VoucherPurpose,
 } from '../lib/voucherPurpose';
 import { todayYmd } from '../lib/businessDate';
+import { GlAccountPicker } from '../components/accounts/GlAccountPicker';
 
-type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'OTHER';
+type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'GL_ACCOUNT' | 'OTHER';
 
 type SplitLine = {
   localId: string;
@@ -73,6 +74,7 @@ export const PaymentBonds = () => {
     void listPartnerAccounts({ active: 'true' }).then((r) => setPartnerAccounts(r.data)).catch(() => setPartnerAccounts([]));
   }, []);
   const [partyId, setPartyId] = useState('');
+  const [glName, setGlName] = useState('');
   const [partyName, setPartyName] = useState('');
   const [purpose, setPurpose] = useState<VoucherPurpose>('INVOICE_PAYMENT');
   const [description, setDescription] = useState('');
@@ -242,7 +244,7 @@ export const PaymentBonds = () => {
         const v = (await getVoucher(editId)).data;
         if (v.status !== 'DRAFT') { showToast({ type: 'warning', message: 'لا يُعدَّل إلا السند المحفوظ كمسودة. السند المعتمد يُلغى ثم يُنشأ سند جديد.' }); return; }
         if (v.voucher_type !== 'PAYMENT') { showToast({ type: 'warning', message: 'هذا السند من نوع آخر: افتحه من شاشته.' }); return; }
-        const kind: PartyKind = v.party_type === 'CUSTOMER' || v.party_type === 'SUPPLIER' || v.party_type === 'PARTNER' ? v.party_type : 'OTHER';
+        const kind: PartyKind = v.party_type === 'CUSTOMER' || v.party_type === 'SUPPLIER' || v.party_type === 'PARTNER' || v.party_type === 'GL_ACCOUNT' ? v.party_type : 'OTHER';
         if (kind !== partyKind) skipPartyResetRef.current = true;
         setEditingId(v.id);
         setVoucherNo(v.voucher_no);
@@ -299,6 +301,9 @@ export const PaymentBonds = () => {
         partyId: partyId || null,
         partyName: pa?.name || partyName.trim() || t('defaults.beneficiary'),
       };
+    }
+    if (partyKind === 'GL_ACCOUNT') {
+      return { partyType: 'GL_ACCOUNT' as const, partyId: partyId || null, partyName: glName || 'حساب محاسبي' };
     }
     return {
       partyType: 'OTHER' as const,
@@ -694,6 +699,7 @@ export const PaymentBonds = () => {
                       <option value="SUPPLIER">{t('partyKindOptions.supplier')}</option>
                       <option value="CUSTOMER">{t('partyKindOptions.customer')}</option>
                       <option value="PARTNER">الشركاء والتمويل (حساب جاري)</option>
+                      <option value="GL_ACCOUNT">حساب محاسبي (من شجرة الحسابات)</option>
                       <option value="OTHER">{t('partyKindOptions.other')}</option>
                     </select>
                   </div>
@@ -747,6 +753,13 @@ export const PaymentBonds = () => {
                         </option>
                       ))}
                     </select>
+                  </div>
+                ) : null}
+
+                {partyKind === 'GL_ACCOUNT' ? (
+                  <div className="space-y-2 md:col-span-2">
+                    <label className="block text-sm font-medium text-slate-700">الحساب المحاسبي</label>
+                    <GlAccountPicker value={partyId} onChange={(id, acc) => { setPartyId(id); setGlName(acc ? `${acc.code} — ${acc.name}` : ''); }} />
                   </div>
                 ) : null}
 

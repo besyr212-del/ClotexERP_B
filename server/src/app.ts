@@ -53,6 +53,8 @@ import { checkImagesRoutes } from './routes/checkImagesRoutes.js';
 import { attendanceRoutes } from './routes/attendanceRoutes.js';
 import { reportRoutes } from './routes/reportRoutes.js';
 import { financeRoutes } from './routes/financeRoutes.js';
+import { accountsTreeRoutes } from './routes/accountsTreeRoutes.js';
+import { custodyRoutes, custodySettlementRoutes } from './routes/custodyRoutes.js';
 import { openingBalanceRoutes } from './routes/openingBalanceRoutes.js';
 import { salesInvoiceRoutes } from './routes/salesInvoiceRoutes.js';
 import { purchaseInvoiceRoutes } from './routes/purchaseInvoiceRoutes.js';
@@ -214,6 +216,9 @@ export async function buildApp() {
   await app.register(attendanceRoutes, { prefix: '/api/attendance' });
   await app.register(reportRoutes, { prefix: '/api/reports' });
   await app.register(financeRoutes, { prefix: '/api/finance' });
+  await app.register(accountsTreeRoutes, { prefix: '/api/accounts-tree' });
+  await app.register(custodyRoutes, { prefix: '/api/custody' });
+  await app.register(custodySettlementRoutes, { prefix: '/api/custody-settlements' });
   await app.register(openingBalanceRoutes, { prefix: '/api/finance/opening-balances' });
   await app.register(salesInvoiceRoutes, { prefix: '/api/sales-invoices' });
   await app.register(purchaseInvoiceRoutes, { prefix: '/api/purchase-invoices' });

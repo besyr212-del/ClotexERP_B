@@ -74,7 +74,7 @@ export const CUSTOMER_LEDGER = `
   UNION ALL
   SELECT jl.party_id, je.entry_date, CASE WHEN je.source_type='OPENING' THEN 'OPENING' WHEN jl.credit > 0 AND ${IMPORTED_RECEIPT_COND} THEN 'IMPORTED_RECEIPT' ELSE 'JOURNAL' END, jl.currency_code, jl.debit, jl.credit
     FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
-   WHERE jl.company_id=$1 AND jl.party_type='CUSTOMER' AND je.status='POSTED' AND je.source_type IN ('MANUAL','OPENING','SYSTEM')`;
+   WHERE jl.company_id=$1 AND jl.party_type='CUSTOMER' AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM', 'CUSTODY_SETTLEMENT', 'CUSTODY_SETTLEMENT_REVERSAL')`;
 
 export const SUPPLIER_LEDGER = `
   SELECT pi.supplier_id AS party_id, pi.invoice_date AS row_date, 'INVOICE' AS kind, pi.currency_code, 0::numeric AS debit, pi.total_amount AS credit
@@ -91,7 +91,7 @@ export const SUPPLIER_LEDGER = `
   UNION ALL
   SELECT jl.party_id, je.entry_date, 'JOURNAL', jl.currency_code, jl.debit, jl.credit
     FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
-   WHERE jl.company_id=$1 AND jl.party_type='SUPPLIER' AND je.status='POSTED' AND je.source_type IN ('MANUAL','OPENING','SYSTEM')`;
+   WHERE jl.company_id=$1 AND jl.party_type='SUPPLIER' AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM', 'CUSTODY_SETTLEMENT', 'CUSTODY_SETTLEMENT_REVERSAL')`;
 
 export interface AgingBuckets { d0_30: number; d31_60: number; d61_90: number; d90plus: number; unallocated: number }
 export interface CurrencyBalance {

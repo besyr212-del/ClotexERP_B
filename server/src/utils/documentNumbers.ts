@@ -30,7 +30,10 @@ type SequentialDocumentKind =
   | 'EXTERNAL_COMPENSATION'
   | 'PARTNER_TXN'
   | 'PARTNER_ACCOUNT'
-  | 'STOCK_RESERVATION';
+  | 'STOCK_RESERVATION'
+  | 'CUSTODY'
+  | 'CUSTODY_SETTLEMENT'
+  | 'CUSTODY_PERSON';
 
 const SEQUENTIAL_DOCUMENTS: Record<
   SequentialDocumentKind,
@@ -58,6 +61,9 @@ const SEQUENTIAL_DOCUMENTS: Record<
   PARTNER_TXN: { prefix: 'PT', width: 6, table: 'partner_transactions', column: 'txn_no' },
   PARTNER_ACCOUNT: { prefix: 'PA', width: 4, table: 'partner_accounts', column: 'code' },
   STOCK_RESERVATION: { prefix: 'RS', width: 6, table: 'stock_reservations', column: 'reservation_no' },
+  CUSTODY: { prefix: 'CU', width: 6, table: 'custodies', column: 'custody_no' },
+  CUSTODY_SETTLEMENT: { prefix: 'CS', width: 6, table: 'custody_settlements', column: 'settlement_no' },
+  CUSTODY_PERSON: { prefix: 'EP', width: 4, table: 'custody_persons', column: 'code' },
 };
 
 /** أرقام طلبيات العملاء — أرقام فقط (1، 2، 3…) مع دعم التسلسل القديم CO0000001 */

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {validateCustomerOrderVoucherLink} from '../services/customerOrderVoucherLink.js';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
+import { assertVoucherUsableAccount } from '../services/glAccountManagementService.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
@@ -29,7 +30,15 @@ import {
 import { todayYmd } from '../utils/businessDate.js';
 import { assertActivePartnerForVoucher } from '../services/partnerAccountsService.js';
 
-const partyTypeSchema = z.enum(['CUSTOMER', 'SUPPLIER', 'EMPLOYEE', 'OTHER', 'PARTNER']).optional().nullable();
+const partyTypeSchema = z.enum(['CUSTOMER', 'SUPPLIER', 'EMPLOYEE', 'OTHER', 'PARTNER', 'GL_ACCOUNT']).optional().nullable();
+
+/** طرف «حساب محاسبي»: المدير؛ بوضع «مخصّص» من مُنح «استخدام الحسابات المباشرة»؛ وبالدور المحاسب والمدير التشغيلي. */
+function canUseDirectAccounts(user: { role?: string; customPerms?: boolean; matrix?: string[] } | undefined): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (user.customPerms) return (user.matrix ?? []).includes('p:finance.direct_accounts.create');
+  return user.role === 'accountant' || user.role === 'manager';
+}
 const paymentMethodSchema = z.enum(['CASH', 'BANK', 'TRANSFER', 'OTHER']);
 const purposeSchema = z.enum(VOUCHER_PURPOSES).default('INVOICE_PAYMENT');
 
@@ -412,6 +421,12 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       await client.query('BEGIN');
       await validateCustomerOrderVoucherLink(client,companyId,d);
       if (d.partyType === 'PARTNER') d.partyName = (await assertActivePartnerForVoucher(client, companyId, d.partyId)).name;
+      if (d.partyType === 'GL_ACCOUNT') {
+        if (!canUseDirectAccounts(req.user)) { await client.query('ROLLBACK'); return sendError(reply, 403, 'ليست لديك صلاحية استخدام الحسابات المباشرة في السندات', 'FORBIDDEN'); }
+        const acc = await assertVoucherUsableAccount(client, companyId, d.partyId ?? null);
+        d.partyName = `${acc.code} — ${acc.name}`;
+        d.referenceDocumentType = null; d.referenceDocumentNo = null;
+      }
       const voucherNo = await generateSequentialDocumentNo(
         client,
         companyId,
@@ -509,6 +524,12 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
 
       await validateCustomerOrderVoucherLink(client,companyId,d);
       if (d.partyType === 'PARTNER') d.partyName = (await assertActivePartnerForVoucher(client, companyId, d.partyId)).name;
+      if (d.partyType === 'GL_ACCOUNT') {
+        if (!canUseDirectAccounts(req.user)) { await client.query('ROLLBACK'); return sendError(reply, 403, 'ليست لديك صلاحية استخدام الحسابات المباشرة في السندات', 'FORBIDDEN'); }
+        const acc = await assertVoucherUsableAccount(client, companyId, d.partyId ?? null);
+        d.partyName = `${acc.code} — ${acc.name}`;
+        d.referenceDocumentType = null; d.referenceDocumentNo = null;
+      }
       const vd = d.voucherDate ? d.voucherDate : todayYmd();
       const currencyCode = String(d.currencyCode || 'USD').trim().toUpperCase();
 
@@ -594,6 +615,9 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       if (row.status !== 'DRAFT') {
         await client.query('ROLLBACK');
         return sendError(reply, 400, 'لا يمكن التأكيد في هذه الحالة', 'INVALID_STATE');
+      }
+      if (row.party_type === 'GL_ACCOUNT') {
+        await assertVoucherUsableAccount(client, companyId, row.party_id);
       }
 
       await validateCustomerOrderVoucherLink(client,companyId,{referenceDocumentType:row.reference_document_type,referenceDocumentNo:row.reference_document_no,voucherType:row.voucher_type,partyType:row.party_type,partyId:row.party_id});
@@ -783,6 +807,10 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       if (row.status === 'CANCELLED') {
         await client.query('ROLLBACK');
         return sendError(reply, 400, 'السند ملغى مسبقاً', 'INVALID_STATE');
+      }
+      if (row.reference_document_type === 'CUSTODY') {
+        await client.query('ROLLBACK');
+        return sendError(reply, 409, 'هذا سند عهدة: يُعكس من شاشة «العهد والتسويات» حتى تبقى أرصدة العهدة مطابقة', 'INVALID_STATE');
       }
 
       // شيكات استُلمت بهذا السند: لا إلغاء إن تحرّك أحدها (أُودع/حُصّل/صُرف)، وإلا تُعلَّم «مرتجع» مع الإلغاء.

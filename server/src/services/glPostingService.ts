@@ -17,6 +17,15 @@ async function partnerGlAccountId(client: PoolClient, companyId: string, partner
   return r.rows[0].gl_account_id;
 }
 
+/** حساب الأستاذ لطرف «حساب محاسبي» بالسند: يجب أن يتبع الفرع نفسه وقابلاً للترحيل (ليس تجميعياً). */
+async function directGlAccountId(client: PoolClient, companyId: string, accountId: string | null): Promise<string> {
+  if (!accountId) throw Object.assign(new Error('الحساب المحاسبي مطلوب'), { code: 'VALIDATION' });
+  const r = await client.query<{ id: string; is_posting: boolean }>(`SELECT id, is_posting FROM gl_accounts WHERE id=$1 AND company_id=$2`, [accountId, companyId]);
+  if (!r.rows.length) throw Object.assign(new Error('الحساب المحاسبي غير موجود في هذا الفرع'), { code: 'VALIDATION' });
+  if (!r.rows[0].is_posting) throw Object.assign(new Error('لا يجوز الترحيل مباشرة إلى حساب تجميعي'), { code: 'VALIDATION' });
+  return r.rows[0].id;
+}
+
 export async function postVoucherToGl(
   client: PoolClient,
   input: {
@@ -101,7 +110,17 @@ export async function postVoucherToGl(
         cashboxId: tl.cashboxId,
       });
     }
-    if (pt === 'PARTNER') {
+    if (pt === 'GL_ACCOUNT') {
+      lines.push({
+        glAccountId: await directGlAccountId(client, input.companyId, pid),
+        debit: 0,
+        credit: amt,
+        currencyCode: ccy,
+        description: `قبض على حساب محاسبي — ${input.voucherNo}`,
+        partyType: 'GL_ACCOUNT',
+        partyId: pid,
+      });
+    } else if (pt === 'PARTNER') {
       lines.push({
         glAccountId: await partnerGlAccountId(client, input.companyId, pid),
         debit: 0,
@@ -156,7 +175,17 @@ export async function postVoucherToGl(
       });
     }
   } else {
-    if (pt === 'PARTNER') {
+    if (pt === 'GL_ACCOUNT') {
+      lines.push({
+        glAccountId: await directGlAccountId(client, input.companyId, pid),
+        debit: amt,
+        credit: 0,
+        currencyCode: ccy,
+        description: `صرف على حساب محاسبي — ${input.voucherNo}`,
+        partyType: 'GL_ACCOUNT',
+        partyId: pid,
+      });
+    } else if (pt === 'PARTNER') {
       lines.push({
         glAccountId: await partnerGlAccountId(client, input.companyId, pid),
         debit: amt,
@@ -971,7 +1000,21 @@ export async function reversePurchaseInvoiceGl(
   });
 }
 
-async function insertBalancedJournal(
+/** رسالة واضحة قبل أن يرفض حارس القاعدة: الحساب التجميعي أو حساب فرع آخر. */
+export async function assertPostableAccounts(client: PoolClient, companyId: string, accountIds: string[], opts: { requireActive?: boolean } = {}): Promise<void> {
+  const ids = [...new Set(accountIds)];
+  const r = await client.query<{ id: string; is_posting: boolean; company_id: string; name: string; is_active: boolean }>(
+    `SELECT id, is_posting, company_id, name, is_active FROM gl_accounts WHERE id = ANY($1::uuid[])`, [ids]);
+  const byId = new Map(r.rows.map((x) => [x.id, x]));
+  for (const id of ids) {
+    const a = byId.get(id);
+    if (!a || a.company_id !== companyId) throw Object.assign(new Error('حساب غير موجود في هذا الفرع'), { code: 'VALIDATION' });
+    if (!a.is_posting) throw Object.assign(new Error(`لا يجوز الترحيل مباشرة إلى حساب تجميعي: ${a.name}`), { code: 'VALIDATION' });
+    if (opts.requireActive && !a.is_active) throw Object.assign(new Error(`الحساب موقوف: ${a.name}`), { code: 'VALIDATION' });
+  }
+}
+
+export async function insertBalancedJournal(
   client: PoolClient,
   params: {
     companyId: string;
@@ -1007,6 +1050,7 @@ async function insertBalancedJournal(
     }
   }
 
+  await assertPostableAccounts(client, params.companyId, params.lines.map((l) => l.glAccountId));
   const entryNo = generateDocumentNo('JE');
   const ins = await client.query<{ id: string }>(
     `INSERT INTO journal_entries (company_id, entry_no, entry_date, description, source_type, source_id, status, created_by_user_id)
@@ -1039,7 +1083,7 @@ async function insertBalancedJournal(
   return entryId;
 }
 
-async function reverseJournalBySource(
+export async function reverseJournalBySource(
   client: PoolClient,
   input: {
     companyId: string;
@@ -1158,6 +1202,7 @@ export async function postManualJournal(
     }
   }
 
+  await assertPostableAccounts(client, input.companyId, lines.map((l) => l.glAccountId), { requireActive: true });
   return insertBalancedJournal(client, {
     companyId: input.companyId,
     entryDate: input.entryDate.slice(0, 10),

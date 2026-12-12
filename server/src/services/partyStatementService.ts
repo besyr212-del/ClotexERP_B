@@ -260,7 +260,7 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
     FROM journal_lines jl
     INNER JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
     WHERE jl.company_id=$1 AND jl.party_id=$2 AND jl.party_type='CUSTOMER'
-      AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM')
+      AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM', 'CUSTODY_SETTLEMENT', 'CUSTODY_SETTLEMENT_REVERSAL')
     ${dateCondition('je', 'entry_date', 'jl')}
   `;
   params.splice(0, 0);
@@ -364,7 +364,7 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
     FROM journal_lines jl
     INNER JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
     WHERE jl.company_id=$1 AND jl.party_id=$2 AND jl.party_type='SUPPLIER'
-      AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM')
+      AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM', 'CUSTODY_SETTLEMENT', 'CUSTODY_SETTLEMENT_REVERSAL')
     ${dateCondition('je', 'entry_date', 'jl')}
   `;
   return { sql, params };

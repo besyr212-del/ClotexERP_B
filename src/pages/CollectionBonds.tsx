@@ -25,8 +25,9 @@ import {
   type VoucherPurpose,
 } from '../lib/voucherPurpose';
 import { todayYmd } from '../lib/businessDate';
+import { GlAccountPicker } from '../components/accounts/GlAccountPicker';
 
-type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'OTHER';
+type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'GL_ACCOUNT' | 'OTHER';
 
 type SplitLine = { localId: string; cashboxId: string; amount: string; transactionRef: string; transactionDate: string; check: CheckDraft };
 
@@ -67,6 +68,7 @@ export const CollectionBonds = () => {
     void listPartnerAccounts({ active: 'true' }).then((r) => setPartnerAccounts(r.data)).catch(() => setPartnerAccounts([]));
   }, []);
   const [partyId, setPartyId] = useState('');
+  const [glName, setGlName] = useState('');
   const [customerOrderNo,setCustomerOrderNo]=useState('');
   useEffect(()=>setCustomerOrderNo(''),[partyId,partyKind]);
   const [partyName, setPartyName] = useState('');
@@ -189,7 +191,7 @@ export const CollectionBonds = () => {
         if (v.status !== 'DRAFT') { showToast({ type: 'warning', message: 'لا يُعدَّل إلا السند المحفوظ كمسودة. السند المعتمد يُلغى ثم يُنشأ سند جديد.' }); return; }
         if (v.voucher_type !== 'RECEIPT') { showToast({ type: 'warning', message: 'هذا السند من نوع آخر: افتحه من شاشته.' }); return; }
         if (v.lines?.some((l) => l.payment_method === 'CHECK')) { showToast({ type: 'warning', message: 'سند القبض بشيك لا يُعدَّل من هنا: ألغِ المسودة وأنشئ سنداً جديداً.' }); return; }
-      const kind: PartyKind = v.party_type === 'CUSTOMER' || v.party_type === 'SUPPLIER' || v.party_type === 'PARTNER' ? v.party_type : 'OTHER';
+      const kind: PartyKind = v.party_type === 'CUSTOMER' || v.party_type === 'SUPPLIER' || v.party_type === 'PARTNER' || v.party_type === 'GL_ACCOUNT' ? v.party_type : 'OTHER';
         if (kind !== partyKind) skipPartyResetRef.current = true;
         setEditingId(v.id);
         setVoucherNo(v.voucher_no);
@@ -246,6 +248,9 @@ export const CollectionBonds = () => {
         partyId: partyId || null,
         partyName: pa?.name || partyName.trim() || t('defaultPartyName'),
       };
+    }
+    if (partyKind === 'GL_ACCOUNT') {
+      return { partyType: 'GL_ACCOUNT' as const, partyId: partyId || null, partyName: glName || 'حساب محاسبي' };
     }
     return {
       partyType: 'OTHER' as const,
@@ -615,6 +620,7 @@ export const CollectionBonds = () => {
                       <option value="CUSTOMER">{t('partyTypeCustomer')}</option>
                       <option value="SUPPLIER">{t('partyTypeSupplier')}</option>
                       <option value="PARTNER">الشركاء والتمويل (حساب جاري)</option>
+                      <option value="GL_ACCOUNT">حساب محاسبي (من شجرة الحسابات)</option>
                       <option value="OTHER">{t('partyTypeOther')}</option>
                     </select>
                   </div>
@@ -637,6 +643,13 @@ export const CollectionBonds = () => {
                 </div>
 
                 {partyKind==='CUSTOMER'&&partyId&&<label className="block text-sm">رقم أوردر العميل (اختياري)<input aria-label="رقم الأوردر المرتبط بسند القبض" value={customerOrderNo} onChange={e=>setCustomerOrderNo(e.target.value)} className="mt-1 w-full rounded-lg border p-2.5"/></label>}
+                {partyKind === 'GL_ACCOUNT' ? (
+                  <div className="space-y-2 md:col-span-2">
+                    <label className="block text-sm font-medium text-slate-700">الحساب المحاسبي</label>
+                    <GlAccountPicker value={partyId} onChange={(id, acc) => { setPartyId(id); setGlName(acc ? `${acc.code} — ${acc.name}` : ''); }} />
+                  </div>
+                ) : null}
+
                 {partyKind === 'CUSTOMER' ? (
                   <select
                     value={partyId}
