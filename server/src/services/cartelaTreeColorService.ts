@@ -3,6 +3,8 @@ import { operationalNodeSql } from '../utils/operationalNodeSql.js';
 import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
 import { allocateNextColorNo, buildColorBarcodeCode, normalizeColorCode, validateColorCode } from './cartelaColorService.js';
 import { resolveFabricClassificationWithClient } from './fabricClassificationService.js';
+import { checkCategoryNode } from './fabricCategoryGuard.js';
+import { stageForNewNode } from './fabricCategoryStage.js';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -38,6 +40,8 @@ export type TreeColorSuggestions = {
   candidates: TreeColorCandidate[];
   blocked: TreeColorBlocked[];
   alreadyAdded: number;
+  /** أكثر من تصنيف محتمل (خامة+دسان): لا ربط ولا اقتراح تلقائي — يجب تحديد التصنيف الصحيح (level2Id). */
+  ambiguousMatches: { level1Id: string; level2Id: string; material: string; dsan: string; stage: string | null }[];
 };
 
 export class TreeColorError extends Error {
@@ -64,26 +68,38 @@ function identityOf(c: CartelaRow): { material: string; dsan: string } {
   return design ? { material: art, dsan: design } : { material: '', dsan: art };
 }
 
-async function matchTreeNodes(db: Db, companyId: string, material: string, dsan: string): Promise<{ l1: string; l2: string } | null> {
-  if (!dsan) return null;
+type TreeMatch = { hit: { l1: string; l2: string } | null; ambiguous: TreeColorSuggestions['ambiguousMatches'] };
+
+async function matchTreeNodes(db: Db, companyId: string, material: string, dsan: string, chosenLevel2Id?: string | null): Promise<TreeMatch> {
+  if (!dsan) return { hit: null, ambiguous: [] };
   const r = await db.query(
-    `SELECT c1.id AS l1, c2.id AS l2
+    `SELECT c1.id AS l1, c2.id AS l2, c1.name AS l1name, c2.code AS l2code, COALESCE(c2.fabric_stage, c1.fabric_stage) AS stage
        FROM fabric_categories c2
        JOIN fabric_categories c1 ON c1.id = c2.parent_id AND c1.company_id = c2.company_id AND c1.parent_id IS NULL
       WHERE c2.company_id = $1 AND lower(btrim(c2.code)) = lower($2)
         AND ($3 = '' OR lower(btrim(c1.name)) = lower($3))
         AND (c1.is_active AND c1.name !~* '^(IMP|AUTO)-') AND (c2.is_active AND c2.code !~* '^(IMP|AUTO)-')
-      ORDER BY c2.created_at LIMIT 2`, [companyId, dsan, material]);
-  // أكثر من تطابق (دسان بلا اسم خامة محدد) ⇒ لا اقتراح تلقائي
-  if (!r.rows.length || (!material && r.rows.length > 1)) return null;
-  return { l1: r.rows[0].l1 as string, l2: r.rows[0].l2 as string };
+        -- الكارتيلة للجاهز: تصنيفات الخام (وسم/اسم -RAW) خارج المطابقة
+        AND COALESCE(c2.fabric_stage, c1.fabric_stage) IS DISTINCT FROM 'RAW' AND c1.name !~* '-RAW$'
+      ORDER BY c2.created_at LIMIT 20`, [companyId, dsan, material]);
+  if (!r.rows.length) return { hit: null, ambiguous: [] };
+  const all = r.rows.map((x) => ({ level1Id: x.l1 as string, level2Id: x.l2 as string, material: String(x.l1name ?? ''), dsan: String(x.l2code ?? ''), stage: (x.stage as string | null) ?? null }));
+  if (chosenLevel2Id) {
+    const pick = all.find((x) => x.level2Id === chosenLevel2Id);
+    return pick ? { hit: { l1: pick.level1Id, l2: pick.level2Id }, ambiguous: [] } : { hit: null, ambiguous: all };
+  }
+  // أكثر من تطابق ⇒ لا اختيار تلقائي: تُعرض الاحتمالات ويحدّد المستخدم
+  if (all.length > 1) return { hit: null, ambiguous: all };
+  return { hit: { l1: all[0].level1Id, l2: all[0].level2Id }, ambiguous: [] };
 }
 
-export async function computeTreeColorSuggestions(db: Db, companyId: string, cartelaId: string, cartela?: CartelaRow): Promise<TreeColorSuggestions> {
+export async function computeTreeColorSuggestions(db: Db, companyId: string, cartelaId: string, cartela?: CartelaRow, chosenLevel2Id?: string | null): Promise<TreeColorSuggestions> {
   const c = cartela ?? await loadCartela(db, companyId, cartelaId);
   const { material, dsan } = identityOf(c);
-  const base: TreeColorSuggestions = { cartelaId, linked: !!c.fabric_item_id, treeMatched: false, material, dsan, level1Id: null, level2Id: null, candidates: [], blocked: [], alreadyAdded: 0 };
-  const hit = await matchTreeNodes(db, companyId, material, dsan);
+  const base: TreeColorSuggestions = { cartelaId, linked: !!c.fabric_item_id, treeMatched: false, material, dsan, level1Id: null, level2Id: null, candidates: [], blocked: [], alreadyAdded: 0, ambiguousMatches: [] };
+  const m = await matchTreeNodes(db, companyId, material, dsan, chosenLevel2Id);
+  base.ambiguousMatches = m.ambiguous;
+  const hit = m.hit;
   if (!hit) return base;
   base.treeMatched = true; base.level1Id = hit.l1; base.level2Id = hit.l2;
 
@@ -154,10 +170,11 @@ export type AddTreeColorsResult = {
  * ويُعاد حساب الاقتراحات داخل المعاملة فلا يُقبل لون غير فعّال أو مضاف مسبقاً أو غير مطابق (تحقق الخادم).
  * على المستدعي فتح المعاملة.
  */
-export async function addTreeColorsToCartela(client: PoolClient, companyId: string, cartelaId: string, categoryIds: string[]): Promise<AddTreeColorsResult> {
+export async function addTreeColorsToCartela(client: PoolClient, companyId: string, cartelaId: string, categoryIds: string[], chosenLevel2Id?: string | null): Promise<AddTreeColorsResult> {
   const c = await loadCartela(client, companyId, cartelaId, true);
   if (!c.serial_no.trim()) throw new TreeColorError('احفظ الكارتيلة برقم تسلسلي قبل إضافة ألوان', 'VALIDATION');
-  const sug = await computeTreeColorSuggestions(client, companyId, cartelaId, c);
+  const sug = await computeTreeColorSuggestions(client, companyId, cartelaId, c, chosenLevel2Id);
+  if (sug.ambiguousMatches.length) throw new TreeColorError('يوجد أكثر من تصنيف محتمل لهذه الخامة والدسان — حدّد التصنيف الصحيح أولاً', 'VALIDATION');
   if (!sug.treeMatched) throw new TreeColorError('لا يوجد تطابق مؤكد بين الكارتيلة وشجرة التصنيفات (الخامة + كود الدسان) — اربطيها أو عرّفي التصنيف أولاً', 'VALIDATION');
   const byId = new Map(sug.candidates.map((x) => [x.categoryId, x]));
   const out: AddTreeColorsResult = { created: [], skipped: [] };
@@ -194,12 +211,61 @@ export async function addTreeColorsToCartela(client: PoolClient, companyId: stri
  * ربط كارتيلة خارجية غير مرتبطة بالخامة/الدسان المطابقين تماماً في الشجرة (حتى بلا مخزون): يُوجَد/يُنشأ الصنف الرئيسي للتعريف فقط.
  * لا يمسّ الرقم التسلسلي ولا ألوانها ولا باركوداتها المحفوظة.
  */
-export async function linkCartelaToTree(client: PoolClient, companyId: string, cartelaId: string): Promise<{ itemId: string; alreadyLinked: boolean }> {
+export async function linkCartelaToTree(client: PoolClient, companyId: string, cartelaId: string, chosenLevel2Id?: string | null): Promise<{ itemId: string; alreadyLinked: boolean }> {
   const c = await loadCartela(client, companyId, cartelaId, true);
   if (c.fabric_item_id) return { itemId: c.fabric_item_id, alreadyLinked: true };
-  const sug = await computeTreeColorSuggestions(client, companyId, cartelaId, c);
+  const sug = await computeTreeColorSuggestions(client, companyId, cartelaId, c, chosenLevel2Id);
+  if (sug.ambiguousMatches.length) throw new TreeColorError('يوجد أكثر من تصنيف محتمل لهذه الخامة والدسان — لن يُربط تلقائياً؛ حدّد التصنيف الصحيح', 'VALIDATION');
   if (!sug.treeMatched || !sug.level1Id || !sug.level2Id) throw new TreeColorError('لا يوجد تطابق مؤكد (الخامة + كود الدسان) في شجرة التصنيفات — لن يُربط تلقائياً', 'VALIDATION');
   const resolved = await resolveFabricClassificationWithClient(client, { companyId, level1CategoryId: sug.level1Id, level2CategoryId: sug.level2Id, level3CategoryId: '', level4CategoryId: '', widthCm: null, gsm: null, stage: 'FINISHED' });
   await client.query(`UPDATE cartela_labels SET fabric_item_id = $3, updated_at = now() WHERE id = $1 AND company_id = $2 AND fabric_item_id IS NULL`, [cartelaId, companyId, resolved.itemId]);
   return { itemId: resolved.itemId, alreadyLinked: false };
+}
+
+/**
+ * إضافة لون وكوده التجاري إلى شجرة التصنيفات من داخل الكارتيلة (تحت الخامة+الدسان المطابقين)، ثم (اختيارياً) إضافته للكارتيلة.
+ * الشجرة تبقى مصدر التعريف: يُستخدم اللون الموجود بالاسم نفسه إن وُجد، ولا يُنشأ تكرار؛ ويُرفض التعارض (كود مستعمل بلون آخر...).
+ * لا مخزون ولا أتواب.
+ */
+export async function addColorToTreeFromCartela(
+  client: PoolClient, companyId: string, cartelaId: string,
+  input: { name: string; code: string; level2Id?: string | null; addToCartela?: boolean },
+): Promise<{ categoryId: string; codeCategoryId: string; createdColour: boolean; createdCode: boolean; added: AddTreeColorsResult | null }> {
+  const name = input.name.trim(); const code = input.code.trim();
+  if (!name) throw new TreeColorError('اسم اللون مطلوب', 'VALIDATION');
+  if (!code || validateColorCode(code)) throw new TreeColorError('الكود التجاري للون مطلوب وصالح', 'VALIDATION');
+  const c = await loadCartela(client, companyId, cartelaId, true);
+  const sug = await computeTreeColorSuggestions(client, companyId, cartelaId, c, input.level2Id ?? null);
+  if (sug.ambiguousMatches.length) throw new TreeColorError('يوجد أكثر من تصنيف محتمل — حدّد التصنيف الصحيح أولاً', 'VALIDATION');
+  if (!sug.treeMatched || !sug.level2Id) throw new TreeColorError('لا يوجد تطابق مؤكد (الخامة + كود الدسان) في الشجرة — عرّف الخامة والدسان أولاً', 'VALIDATION');
+  const l2 = sug.level2Id;
+  // تعارض حقيقي: الكود نفسه مستعمل تحت هذا الدسان للون بالاسم المختلف
+  const clash = await client.query<{ colour: string }>(
+    `SELECT c3.name AS colour FROM fabric_categories c3 JOIN fabric_categories c4 ON c4.parent_id=c3.id AND c4.company_id=c3.company_id
+      WHERE c3.company_id=$1 AND c3.parent_id=$2 AND c3.is_active AND lower(btrim(c4.code))=lower($3) AND lower(btrim(c3.name))<>lower($4) LIMIT 1`, [companyId, l2, code, name]);
+  if (clash.rows.length) throw new TreeColorError(`الكود «${code}» مستعمل تحت هذا الدسان للون «${clash.rows[0].colour}» — لا يمكن إعطاؤه للون «${name}»`, 'CONFLICT');
+  // اللون (المستوى 3): الموجود بالاسم نفسه تحت الدسان يُعاد استخدامه
+  const ex = await client.query<{ id: string }>(
+    `SELECT id FROM fabric_categories WHERE company_id=$1 AND parent_id=$2 AND lower(btrim(name))=lower($3) AND is_active ORDER BY created_at LIMIT 1`, [companyId, l2, name]);
+  let l3 = ex.rows[0]?.id ?? ''; let createdColour = false;
+  if (!l3) {
+    const stage = await stageForNewNode(client as never, companyId, l2, null);
+    const conflict = await checkCategoryNode(client as never, companyId, { parentId: l2, name, code: '', stage });
+    if (conflict) throw new TreeColorError(conflict.message, 'CONFLICT');
+    l3 = (await client.query<{ id: string }>(`INSERT INTO fabric_categories(company_id,parent_id,code,name,fabric_stage) VALUES ($1,$2,'',$3,$4) RETURNING id`, [companyId, l2, name, stage])).rows[0].id;
+    createdColour = true;
+  }
+  // الكود (المستوى 4)
+  const exCode = await client.query<{ id: string }>(
+    `SELECT id FROM fabric_categories WHERE company_id=$1 AND parent_id=$2 AND lower(btrim(code))=lower($3) ORDER BY created_at LIMIT 1`, [companyId, l3, code]);
+  let l4 = exCode.rows[0]?.id ?? ''; let createdCode = false;
+  if (!l4) {
+    const stage4 = await stageForNewNode(client as never, companyId, l3, null);
+    const conflict = await checkCategoryNode(client as never, companyId, { parentId: l3, name: code, code, stage: stage4 });
+    if (conflict) throw new TreeColorError(conflict.message, 'CONFLICT');
+    l4 = (await client.query<{ id: string }>(`INSERT INTO fabric_categories(company_id,parent_id,code,name,fabric_stage) VALUES ($1,$2,$3,'',$4) RETURNING id`, [companyId, l3, code, stage4])).rows[0].id;
+    createdCode = true;
+  }
+  const added = input.addToCartela === false ? null : await addTreeColorsToCartela(client, companyId, cartelaId, [l3], l2);
+  return { categoryId: l3, codeCategoryId: l4, createdColour, createdCode, added };
 }
