@@ -55,7 +55,7 @@ import {
   convertCartelaToTree,
   type ConvertToTreePreview,
 } from '../../lib/api/cartelaApi';
-import { CategoryPathPicker, emptyCategoryPath, type CategoryPath } from '../../components/inventory/CategoryPathPicker';
+import { getCategoryTree, type ApiCategory } from '../../lib/api/fabricCategoriesApi';
 import {
   getFabricItem,
   getFabricItemColors,
@@ -272,7 +272,31 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
   const [cartelaMode, setCartelaMode] = useState<'linked' | 'external'>('linked');
   /** نوع الخارجية عند الإنشاء: يجب اختياره صراحةً (لا افتراضي) */
   const [externalKind, setExternalKind] = useState<'TREE' | 'STANDALONE' | null>(null);
-  const [treePath, setTreePath] = useState<CategoryPath>(emptyCategoryPath);
+  type TreePick = { level2Id: string; material: string; dsan: string; colours: { name: string; code: string }[] };
+  const [treePick, setTreePick] = useState<TreePick | null>(null);
+  const [treeQuery, setTreeQuery] = useState('');
+  const [treeOptions, setTreeOptions] = useState<TreePick[]>([]);
+  useEffect(() => {
+    if (externalKind !== 'TREE' || treeOptions.length > 0) return;
+    let on = true;
+    getCategoryTree('FINISHED').then((tree: ApiCategory[]) => {
+      if (!on) return;
+      const act = (l?: ApiCategory[]) => (l ?? []).filter((c) => c.is_active !== false);
+      const out: TreePick[] = [];
+      for (const m of act(tree)) for (const d of act(m.children)) {
+        const colours: { name: string; code: string }[] = [];
+        for (const c3 of act(d.children)) { const codes = act(c3.children); if (codes.length === 0) colours.push({ name: c3.name || c3.code, code: '' }); for (const c4 of codes) colours.push({ name: c3.name || c3.code, code: c4.code || c4.name }); }
+        out.push({ level2Id: d.id, material: m.name || m.code, dsan: d.name || d.code, colours });
+      }
+      setTreeOptions(out);
+    }).catch(() => { if (on) setTreeOptions([]); });
+    return () => { on = false; };
+  }, [externalKind, treeOptions.length]);
+  const treeMatches = useMemo(() => {
+    const q = treeQuery.trim().toLowerCase();
+    if (!q) return [] as TreePick[];
+    return treeOptions.filter((o) => `${o.material} ${o.dsan}`.toLowerCase().includes(q)).slice(0, 50);
+  }, [treeOptions, treeQuery]);
   const [selectedKind, setSelectedKind] = useState<'TREE' | 'STANDALONE' | null>(null);
   const [convertPv, setConvertPv] = useState<ConvertToTreePreview | null>(null);
   const [convertBusy, setConvertBusy] = useState(false);
@@ -656,8 +680,8 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       showToast({ type: 'warning', message: 'اختر نوع الكارتيلة الخارجية: مرتبطة بشجرة التصنيفات أو مستقلة' });
       return;
     }
-    if (cartelaMode === 'external' && externalKind === 'TREE' && (!treePath.material || !treePath.dsan)) {
-      showToast({ type: 'warning', message: 'اختر الخامة والدسان من شجرة التصنيفات' });
+    if (cartelaMode === 'external' && externalKind === 'TREE' && !treePick) {
+      showToast({ type: 'warning', message: 'ابحث عن الخامة أو الدسان واختره من شجرة التصنيفات' });
       return;
     }
     if (cartelaMode === 'linked' && activeCompositionLines(form.compositionLines).length === 0) {
@@ -678,6 +702,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
         fabricItemId: selectedFabricItem?.id ?? null,
         fabricColorId: selectedColorId || null,
         externalKind: cartelaMode === 'external' ? externalKind : null,
+        treeLevel2Id: cartelaMode === 'external' && externalKind === 'TREE' ? treePick?.level2Id ?? null : null,
       });
       setSelectedId(row.id);
       setSelectedKind(row.external_kind ?? null);
@@ -1302,7 +1327,34 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
               {externalKind === 'TREE' && (
                 <div className="space-y-2">
                   <p className="text-xs text-slate-600">اختر الخامة والدسان من الشجرة: تُجلب ألوانها وأكوادها بلا حاجة لمخزون، وأي تعديل بالشجرة ينعكس عليها، وعند وصول المخزون لاحقاً تظهر الكميات دون إعادة إنشاء الكارتيلة.</p>
-                  <CategoryPathPicker stage="FINISHED" value={treePath} onChange={(v) => { setTreePath(v); patchForm({ artCode: v.material, designNo: v.dsan }); }} />
+                  {!treePick ? (
+                    <div className="relative">
+                      <input data-testid="tree-search" value={treeQuery} onChange={(e) => setTreeQuery(e.target.value)} placeholder="اكتب اسم الخامة أو كود الدسان للبحث في شجرة التصنيفات" className={inputCls} />
+                      {treeMatches.length > 0 && (
+                        <div className="mt-1.5 max-h-56 overflow-y-auto divide-y divide-indigo-100 rounded-lg border border-indigo-200 bg-white shadow-sm">
+                          {treeMatches.map((o) => (
+                            <button key={o.level2Id} type="button" data-testid="tree-option" onClick={() => { setTreePick(o); setTreeQuery(''); patchForm({ artCode: o.material, designNo: o.dsan }); }} className="w-full text-right px-3 py-2 text-sm hover:bg-indigo-50 transition">
+                              <div className="font-bold text-slate-900">{o.material}</div>
+                              <div className="text-xs text-slate-500" dir="ltr">{o.dsan} <span className="ms-2 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">جاهز</span> <span className="ms-2">{o.colours.length} لون</span></div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {treeQuery.trim() && treeMatches.length === 0 && <p className="mt-1 text-xs text-slate-500">لا نتائج بالشجرة.</p>}
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-indigo-300 bg-white p-3 space-y-2" data-testid="tree-picked">
+                      <div className="flex items-center justify-between gap-2">
+                        <div><div className="font-bold text-slate-900">{treePick.material}</div><div className="text-xs text-slate-500" dir="ltr">{treePick.dsan}</div></div>
+                        <button type="button" onClick={() => { setTreePick(null); patchForm({ artCode: '', designNo: '' }); }} className="inline-flex items-center gap-1 text-xs font-bold text-rose-600 hover:text-rose-700"><Unlink className="w-3.5 h-3.5" />إلغاء الاختيار</button>
+                      </div>
+                      <div className="text-xs font-bold text-slate-600">ألوان الشجرة التي ستُجلب بعد التوليد ({treePick.colours.length}):</div>
+                      <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                        {treePick.colours.map((c, i) => <span key={i} className="rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-xs">{c.code ? `${c.code} — ` : ''}{c.name}</span>)}
+                        {treePick.colours.length === 0 && <span className="text-xs text-slate-500">لا ألوان بعد — يمكن إضافتها للشجرة من الكارتيلة.</span>}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
               {externalKind === 'STANDALONE' && (
