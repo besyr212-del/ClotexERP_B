@@ -1,4 +1,5 @@
 import type React from 'react';
+import { DocLink } from '../components/accounts/DocLink';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronLeft, FileSpreadsheet, History, Maximize2, Plus, Printer, Search, Sparkles } from 'lucide-react';
 import { useToast } from '../components/NonBlockingToast';
@@ -150,7 +151,7 @@ export function ChartOfAccounts() {
               <tbody>
                 {stmt.rows.map((r, i) => (
                   <tr key={`${r.entryId}-${i}`} className="border-t">
-                    <td className="p-1.5 whitespace-nowrap">{r.date?.slice(0, 10)}</td><td className="p-1.5">{r.typeLabel}</td><td className="p-1.5">{r.documentNo || r.entryNo}</td><td className="p-1.5">{r.description}</td><td className="p-1.5">{r.accountLabel}</td>
+                    <td className="p-1.5 whitespace-nowrap">{r.date?.slice(0, 10)}</td><td className="p-1.5">{r.typeLabel}</td><td className="p-1.5"><DocLink sourceType={r.sourceType} sourceId={r.sourceId} label={r.documentNo || r.entryNo} /></td><td className="p-1.5">{r.description}</td><td className="p-1.5">{r.accountLabel}</td>
                     <td className="p-1.5 tabular-nums" dir="ltr">{r.debit ? fmtMoney(r.debit) : ''}</td><td className="p-1.5 tabular-nums" dir="ltr">{r.credit ? fmtMoney(r.credit) : ''}</td><td className="p-1.5 tabular-nums" dir="ltr">{fmtMoney(r.balance)}</td><td className="p-1.5">{r.currency}</td>
                   </tr>
                 ))}
