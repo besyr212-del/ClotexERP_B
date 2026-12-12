@@ -8,6 +8,8 @@ const createReceiptSchema = z.object({
   returnedWeightKg: z.coerce.number().nonnegative().optional().nullable(),
   destinationWarehouseId: z.string().uuid(),
   rollStatus: z.enum(['AVAILABLE', 'DAMAGED']).default('AVAILABLE'),
+  /** تصنيف الجاهز الناتج (اختياري)؛ بدونه تبقى خامة أول توب مُرسَل. */
+  resultItemId: z.string().uuid().optional().nullable(),
   notes: z.string().optional().nullable(),
 });
 
@@ -88,7 +90,12 @@ export async function createExternalJobReceipt(
   // افتراض مُصرَّح به: الخامة الموحَّدة الناتجة تُصنَّف تحت خامة أول توب
   // مُرسَل — الحالة الشائعة أن كل أتواب مهمة واحدة من نفس الخامة؛ لا تُقسَّم
   // الكمية الراجعة على عدة خامات بهذا المسار المبسَّط.
-  const itemId = linesRes.rows[0].item_id;
+  let itemId = linesRes.rows[0].item_id;
+  if (input.resultItemId) {
+    const ri = await client.query('SELECT 1 FROM fabric_items WHERE id=$1 AND company_id=$2 AND is_active=true', [input.resultItemId, companyId]);
+    if (!ri.rows.length) throw Object.assign(new Error('تصنيف الجاهز الناتج غير موجود أو غير فعّال'), { code: 'VALIDATION' });
+    itemId = input.resultItemId;
+  }
 
   const barcode = await generateBarcode(client, companyId);
   const rollIns = await client.query<{ id: string; barcode: string }>(
