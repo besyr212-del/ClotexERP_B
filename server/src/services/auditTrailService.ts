@@ -13,6 +13,12 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   CUSTODY_SETTLEMENT_REGISTERED: 'تسجيل تسوية (مسودة)', CUSTODY_SETTLEMENT_APPROVED: 'اعتماد التسوية', CUSTODY_SETTLEMENT_CANCELLED: 'إلغاء مسودة التسوية',
   CUSTODY_SETTLEMENT_REVERSED: 'عكس التسوية (قيد عكسي)',
   INTAKE_SLIP_EDITED: 'تعديل الإرسالية', INTAKE_SLIP_VOIDED: 'إلغاء الإرسالية', INTAKE_SLIP_POSTED_TO_INVOICE: 'ترحيل الإرسالية إلى فاتورة شراء',
+  STOCK_CUT_CREATED: 'تنفيذ القص المخزني', STOCK_CUT_EDITED: 'تعديل إرسالية القص المخزني', STOCK_CUT_VOIDED: 'إلغاء القص المخزني',
+  INSPECTION_SENT: 'إرسال إلى الفحص والجودة', INSPECTION_SEND_VOIDED: 'إلغاء إرسالية الفحص', INSPECTION_RECEIVED: 'استلام الأتواب في قسم الفحص',
+  INSPECTION_RESULT_RECORDED: 'تسجيل نتيجة الفحص', INSPECTION_RESULT_RESET: 'إلغاء نتيجة فحص للتصحيح', INSPECTION_RECEIPT_CREATED: 'إنشاء مسودة الاستلام من الفحص',
+  INSPECTION_RECEIPT_EDITED: 'تعديل مسودة الاستلام من الفحص', INSPECTION_RECEIPT_SUBMITTED: 'إرسال مسودة الاستلام إلى مسؤول المخزون', INSPECTION_RECEIPT_RETURNED: 'إعادة الإرسالية للتصحيح',
+  INSPECTION_RECEIPT_VERIFIED: 'التحقق من الأتواب بالمسح', INSPECTION_RECEIPT_APPROVED: 'اعتماد الاستلام من الفحص', INSPECTION_PIECE_DECIDED: 'قرار بشأن جزء معيب', INSPECTION_SCRAP_APPROVED: 'اعتماد الإعدام',
+  STICKER_PRINTED: 'طباعة الستيكرات', STICKER_REPRINTED: 'إعادة طباعة الستيكرات',
   VOUCHER_CREATED: 'إنشاء السند', VOUCHER_CONFIRMED: 'اعتماد السند', VOUCHER_CANCELLED: 'إلغاء السند',
 };
 
@@ -57,7 +63,7 @@ export async function getAuditTrail(db: Db, companyId: string, refs: Array<{ typ
         changes.push({ field: k, label: k.startsWith('roll:') ? `التوب ${k.slice(5)}` : (FIELD_LABELS[k] ?? k), before: fmtVal(before[k]), after: fmtVal(after[k]) });
       }
     }
-    const summary = Object.keys(DETAIL_LABELS).filter((k) => d[k] !== undefined && d[k] !== null && typeof d[k] !== 'object' && k !== 'reason').slice(0, 4).map((k) => `${DETAIL_LABELS[k]}: ${d[k]}`).join(' — ');
+    const summary = typeof d.text === 'string' ? d.text : Object.keys(DETAIL_LABELS).filter((k) => d[k] !== undefined && d[k] !== null && typeof d[k] !== 'object' && k !== 'reason').slice(0, 4).map((k) => `${DETAIL_LABELS[k]}: ${d[k]}`).join(' — ');
     return {
       id: x.id as string, at: new Date(x.created_at).toISOString(), action: x.action as string, label: AUDIT_ACTION_LABELS[x.action as string] ?? 'إجراء على المستند',
       userId: (x.user_id as string | null) ?? null, userName: (x.user_name as string | null) ?? null, entityType: x.entity_type as string,

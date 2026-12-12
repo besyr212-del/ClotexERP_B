@@ -33,7 +33,10 @@ type SequentialDocumentKind =
   | 'STOCK_RESERVATION'
   | 'CUSTODY'
   | 'CUSTODY_SETTLEMENT'
-  | 'CUSTODY_PERSON';
+  | 'CUSTODY_PERSON'
+  | 'STOCK_CUT'
+  | 'INSPECTION_DISPATCH'
+  | 'INSPECTION_RECEIPT';
 
 const SEQUENTIAL_DOCUMENTS: Record<
   SequentialDocumentKind,
@@ -64,6 +67,9 @@ const SEQUENTIAL_DOCUMENTS: Record<
   CUSTODY: { prefix: 'CU', width: 6, table: 'custodies', column: 'custody_no' },
   CUSTODY_SETTLEMENT: { prefix: 'CS', width: 6, table: 'custody_settlements', column: 'settlement_no' },
   CUSTODY_PERSON: { prefix: 'EP', width: 4, table: 'custody_persons', column: 'code' },
+  STOCK_CUT: { prefix: 'SC', width: 7, table: 'stock_cut_dispatches', column: 'dispatch_no' },
+  INSPECTION_DISPATCH: { prefix: 'IQ', width: 7, table: 'inspection_dispatches', column: 'dispatch_no' },
+  INSPECTION_RECEIPT: { prefix: 'IR', width: 7, table: 'inspection_receipts', column: 'receipt_no' },
 };
 
 /** أرقام طلبيات العملاء — أرقام فقط (1، 2، 3…) مع دعم التسلسل القديم CO0000001 */
