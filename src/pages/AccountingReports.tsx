@@ -203,12 +203,17 @@ function OthersTab({ accounts, toast }: { accounts: AccountNode[]; toast: (m: st
   const group = accounts.find((a) => a.code === which);
   useEffect(() => { if (group) fetchGroupBalances(group.id).then(setData).catch((e) => toast(errMsg(e))); }, [group, toast]);
   const sideOf = (nature: 'D' | 'C', b: number) => ((b >= 0) === (nature === 'D') ? 'مدين' : 'دائن');
+  const title = which === '1160' ? 'المدينون الآخرون' : 'الدائنون الآخرون';
+  const OTH_HEAD = ['الحساب', 'العملة', 'الرصيد', 'الجانب'];
+  const othRows = (data?.accounts ?? []).flatMap((a) => Object.entries(a.byCurrency).filter(([, v]) => Math.abs(v.balance) > 0.004).map(([c, v]) => [`${a.code} — ${a.name}`, c, Math.abs(v.balance), sideOf(which === '1160' ? 'D' : 'C', v.balance)] as Array<string | number | null>));
   return (
     <div className="space-y-3">
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <button type="button" onClick={() => setWhich('1160')} className={`px-3 py-1.5 rounded-lg text-sm border ${which === '1160' ? 'bg-indigo-600 text-white' : 'bg-white'}`}>المدينون الآخرون</button>
         <button type="button" onClick={() => setWhich('2310')} className={`px-3 py-1.5 rounded-lg text-sm border ${which === '2310' ? 'bg-indigo-600 text-white' : 'bg-white'}`}>الدائنون الآخرون</button>
         <Link to="/chart-of-accounts" className="px-3 py-1.5 rounded-lg text-sm border bg-white">إضافة حساب من الشجرة ←</Link>
+        <button type="button" disabled={!data} onClick={() => printTable(title, 'الأرصدة الحالية لكل عملة (دون جمع العملات)', OTH_HEAD, othRows)} className="px-3 py-1.5 rounded-lg text-sm border bg-white" data-testid="others-print">طباعة / PDF</button>
+        <button type="button" disabled={!data} onClick={() => exportRowsToXlsx(which === '1160' ? 'other-debtors' : 'other-creditors', title, OTH_HEAD, othRows)} className="px-3 py-1.5 rounded-lg text-sm border bg-white" data-testid="others-xlsx">Excel</button>
       </div>
       {!group && <p className="text-sm text-amber-800">المجموعة غير موجودة بعد: استخدم «تجهيز الحسابات التشغيلية» من شجرة الحسابات.</p>}
       {data && (

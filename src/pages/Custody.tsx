@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { FileSpreadsheet, History, Paperclip, Plus, Printer } from 'lucide-react';
 import { useToast } from '../components/NonBlockingToast';
 import { AccountStatementModal } from '../components/accounts/StatementView';
@@ -54,6 +54,10 @@ export function Custody() {
   useEffect(() => { if (tab === 'persons') personBalances().then(setPersons).catch(() => undefined); }, [tab]);
 
   const open = async (id: string) => { try { setDetail(await custodyDetail(id)); } catch (e) { toast(errMsg(e), 'error'); } };
+  // فتح عهدة بعينها من رابط مستند (مثل تسوية في دفتر الأستاذ): /custody?open=<id>
+  const [sp] = useSearchParams(); const openParam = sp.get('open');
+  useEffect(() => { if (openParam) void open(openParam); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openParam]);
   const refresh = async () => { await reload(); if (detail) await open(detail.custody.id as string); };
 
   const listHead = ['رقم العهدة', 'المستلم', 'الغرض', 'العملة', 'الحالة', 'المصروف', 'المعاد', 'المسوّى', 'الرصيد', 'تاريخ التسوية المتوقع'];

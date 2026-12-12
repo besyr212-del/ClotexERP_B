@@ -26,6 +26,7 @@ import {
 } from '../lib/voucherPurpose';
 import { todayYmd } from '../lib/businessDate';
 import { GlAccountPicker } from '../components/accounts/GlAccountPicker';
+import { SearchPicker } from '../components/accounts/SearchPicker';
 import { GlVoucherPanel } from '../components/accounts/GlVoucherPanel';
 
 type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'GL_ACCOUNT' | 'OTHER';
@@ -667,51 +668,15 @@ export const CollectionBonds = () => {
 
 
                 {partyKind === 'CUSTOMER' ? (
-                  <select
-                    value={partyId}
-                    onChange={(e) => setPartyId(e.target.value)}
-                    onKeyDown={focusNextFormControl}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
-                  >
-                    <option value="">{t('registeredCustomerOption')}</option>
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                  <SearchPicker value={partyId} onChange={(id) => setPartyId(id)} items={customers.map((x) => ({ id: x.id, title: x.name }))} placeholder="ابحث عن عميل بالاسم…" testId="party-search" />
                 ) : null}
 
                 {partyKind === 'PARTNER' ? (
-                  <select
-                    value={partyId}
-                    onChange={(e) => setPartyId(e.target.value)}
-                    onKeyDown={focusNextFormControl}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
-                  >
-                    <option value="">اختر حساب الشريك / الإدارة / الممول</option>
-                    {partnerAccounts.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.code})
-                      </option>
-                    ))}
-                  </select>
+                  <SearchPicker value={partyId} onChange={(id) => setPartyId(id)} items={partnerAccounts.map((x) => ({ id: x.id, title: x.name, subtitle: x.code }))} placeholder="ابحث عن حساب شريك / إدارة / ممول…" testId="party-search" />
                 ) : null}
 
                 {partyKind === 'SUPPLIER' ? (
-                  <select
-                    value={partyId}
-                    onChange={(e) => setPartyId(e.target.value)}
-                    onKeyDown={focusNextFormControl}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
-                  >
-                    <option value="">{t('registeredSupplierOption')}</option>
-                    {suppliers.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
+                  <SearchPicker value={partyId} onChange={(id) => setPartyId(id)} items={suppliers.map((x) => ({ id: x.id, title: x.name }))} placeholder="ابحث عن مورد بالاسم…" testId="party-search" />
                 ) : null}
 
                 <input

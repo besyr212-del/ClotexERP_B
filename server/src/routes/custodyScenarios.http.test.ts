@@ -164,6 +164,12 @@ test('custody scenarios: literal 20,000 scenario, over-spend due-to-employee, mu
     const upd = await adm('PATCH', `/api/accounts-tree/${loading.id}`, { description: 'تحميل وتفريغ', reason: 'توضيح الوصف' }); assert.equal(upd.statusCode, 200, upd.body);
     const au2 = (await adm('GET', `/api/accounts-tree/${loading.id}/audit`)).json().data as any[];
     const u1 = au2.find((a) => a.action === 'GL_ACCOUNT_UPDATED'); assert.ok(u1 && u1.reason === 'توضيح الوصف' && u1.changes.some((c: any) => c.label === 'الوصف' && c.after === 'تحميل وتفريغ'), 'القيم السابقة والجديدة');
+    // مصدر القيد: يفتح تسوية العهدة نفسها (والعهدة المرتبطة) وسندات الصرف
+    const setEntry = (await q("SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='CUSTODY_SETTLEMENT' LIMIT 1", [co]))[0];
+    const src = (await adm('GET', `/api/accounting-reports/entry/${setEntry.id}`)).json().data;
+    assert.equal(src.entry.sourceType, 'CUSTODY_SETTLEMENT'); assert.ok(src.summary?.docNo && src.summary.openPath?.startsWith('/custody?open='), 'ملخص التسوية ورابط العهدة نفسها');
+    assert.ok(src.lines.length >= 2 && src.summary.currency, 'سطور القيد وعملة المستند');
+    assert.equal((await adm('GET', '/api/accounting-reports/entry/00000000-0000-0000-0000-000000000000')).statusCode, 404);
     for (const r of await q('SELECT currency_code, SUM(debit) d, SUM(credit) c FROM journal_lines WHERE company_id=$1 GROUP BY 1', [co])) assert.equal(Number(r.d), Number(r.c), 'ميزان متوازن لكل عملة ' + r.currency_code);
 
     await app.close(); setPoolOverrideForTests(null as never);

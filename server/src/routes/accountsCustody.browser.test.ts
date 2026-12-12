@@ -155,6 +155,17 @@ test('accounts tree + custody screens in a real browser', { skip: process.env.CL
       await page.waitForSelector(`[data-testid="${sel}"]`);
       await new Promise((r) => setTimeout(r, 4600)); await page.screenshot({ path: path.join(root, '..', shot), fullPage: false });
     }
+    // دفتر الأستاذ: رقم المستند رابط يفتح مصدر القيد (تسوية العهدة المعتمدة)
+    await page.click('[data-testid="rep-tab-gl"]'); await page.click('[data-testid="rep-run"]');
+    await page.waitForSelector('[data-testid="doc-link-entry"]');
+    await page.click('[data-testid="doc-link-entry"]');
+    await page.waitForSelector('[data-testid="entry-source-modal"]');
+    await page.waitForFunction(() => (document.querySelector('[data-testid="entry-source-modal"]') as HTMLElement).innerText.includes('رقم القيد'));
+    await new Promise((r) => setTimeout(r, 4600)); await page.screenshot({ path: path.join(root, '..', 'clotex-ledger-entry-source.png'), fullPage: false });
+    // سند صرف: بحث تفاعلي عن العميل/المورد
+    await page.goto('http://127.0.0.1:51823/accounts-screens-check.tmp.html#payment', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' });
+    await page.waitForSelector('select');
+    assert.equal(await page.evaluate(() => document.querySelector('[data-testid="party-search-input"]') !== null), true, 'حقل بحث المورد موجود');
     assert.deepEqual(errors, []);
     assert.deepEqual(failures, []);
     console.log('accounts tree + custody browser: create account, statement, custody disburse/settle/approve passed');

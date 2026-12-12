@@ -13,3 +13,10 @@ export const fetchTrialBalance = async (f: Period & { mode?: 'detail' | 'tree' }
 export const fetchIncomeStatement = async (f: Period) => (await apiFetch<{ ok: boolean; data: IncomeStatement }>(`/api/accounting-reports/income-statement${qs(f)}`)).data;
 export const fetchGeneralLedger = async (f: Period & { accountId?: string; search?: string }) => (await apiFetch<{ ok: boolean; data: { truncated: boolean; note?: string; accounts: AccountStatement[] } }>(`/api/accounting-reports/general-ledger${qs(f)}`)).data;
 export const fetchGroupBalances = async (id: string) => (await apiFetch<{ ok: boolean; data: { group: { id: string; code: string; name: string }; accounts: Array<{ id: string; code: string; name: string; isActive: boolean; byCurrency: Record<string, { debit: number; credit: number; balance: number }> }> } }>(`/api/accounts-tree/balances/group/${id}`)).data;
+
+export interface EntrySource {
+  entry: { id: string; entryNo: string; date: string | null; description: string | null; sourceType: string; sourceId: string | null; status: string; createdAt: string; createdBy: string | null };
+  lines: Array<{ code: string; name: string; debit: number; credit: number; currency: string; description: string | null; partyType: string | null }>;
+  summary: { docNo: string | null; date: string | null; party: string | null; amount: number | null; currency: string | null; status: string | null; description: string | null; openPath: string | null } | null;
+}
+export const fetchEntrySource = async (entryId: string) => (await apiFetch<{ ok: boolean; data: EntrySource }>(`/api/accounting-reports/entry/${entryId}`)).data;

@@ -169,3 +169,56 @@ export async function getGeneralLedger(db: Db, companyId: string, q: { fromDate?
   for (const id of ids) accounts.push(await getAccountStatement(db, companyId, id, { dateFrom: from, dateTo: to, currency: q.currency, search: q.search }));
   return { truncated: false, accounts: accounts.filter((a) => a.rows.length > 0 || Object.values(a.opening).some((v) => Math.abs(v) > 0.004)) };
 }
+
+/* ═════════════ مصدر القيد: القيد وسطوره وملخص المستند الأصلي ═════════════ */
+type SrcSummary = { docNo: string | null; date: string | null; party: string | null; amount: number | null; currency: string | null; status: string | null; description: string | null; openPath: string | null };
+
+export async function getEntrySource(db: Db, companyId: string, entryId: string) {
+  const eh = await db.query(
+    `SELECT je.id, je.entry_no, je.entry_date, je.description, je.source_type, je.source_id, je.status, je.created_at, u.full_name, u.username
+       FROM journal_entries je LEFT JOIN users u ON u.id = je.created_by_user_id
+      WHERE je.id = $1 AND je.company_id = $2`, [entryId, companyId]).catch(async () =>
+    db.query(`SELECT id, entry_no, entry_date, description, source_type, source_id, status, created_at, NULL::text AS full_name, NULL::text AS username FROM journal_entries WHERE id=$1 AND company_id=$2`, [entryId, companyId]));
+  const e = eh.rows[0];
+  if (!e) return null;
+  const ls = await db.query(
+    `SELECT a.code, a.name, jl.debit, jl.credit, COALESCE(NULLIF(jl.currency_code,''),'USD') AS ccy, jl.description, jl.party_type
+       FROM journal_lines jl JOIN gl_accounts a ON a.id = jl.gl_account_id
+      WHERE jl.entry_id = $1 AND jl.company_id = $2 ORDER BY jl.line_no`, [entryId, companyId]);
+  const st = String(e.source_type); const sid = e.source_id as string | null;
+  let summary: SrcSummary | null = null;
+  const one = async (sql: string) => (sid ? (await db.query(sql, [sid, companyId])).rows[0] : undefined);
+  const d10 = (v: unknown) => (v ? String(v).slice(0, 10) : null);
+  if (sid) {
+    if (st === 'OPERATING_EXPENSE' || st === 'OPERATING_EXPENSE_REVERSAL') {
+      const r = await one(`SELECT expense_no, expense_date, beneficiary_name, amount, currency_code, status, description FROM operating_expenses WHERE id=$1 AND company_id=$2`);
+      if (r) summary = { docNo: r.expense_no, date: d10(r.expense_date), party: r.beneficiary_name, amount: Number(r.amount), currency: r.currency_code, status: r.status, description: r.description, openPath: null };
+    } else if (st === 'RETURN_INVOICE' || st === 'RETURN_INVOICE_REVERSAL') {
+      const r = await one(`SELECT return_no, return_date, return_type, total_amount, currency_code, status, original_invoice_no FROM return_invoices WHERE id=$1 AND company_id=$2`);
+      if (r) summary = { docNo: r.return_no, date: d10(r.return_date), party: null, amount: Number(r.total_amount), currency: r.currency_code, status: r.status, description: `${r.return_type ?? ''} — فاتورة أصلية ${r.original_invoice_no ?? '—'}`, openPath: null };
+    } else if (st === 'CUSTOMER_DISCOUNT' || st === 'CUSTOMER_DISCOUNT_REVERSAL') {
+      const r = await one(`SELECT discount_no, discount_date, amount, currency_code, status, description FROM customer_discounts WHERE id=$1 AND company_id=$2`);
+      if (r) summary = { docNo: r.discount_no, date: d10(r.discount_date), party: null, amount: Number(r.amount), currency: r.currency_code, status: r.status, description: r.description, openPath: null };
+    } else if (st === 'PARTNER_TXN' || st === 'PARTNER_TXN_REVERSAL') {
+      const r = await one(`SELECT txn_no, txn_date, txn_type, amount, currency_code, status, description FROM partner_transactions WHERE id=$1 AND company_id=$2`);
+      if (r) summary = { docNo: r.txn_no, date: d10(r.txn_date), party: null, amount: Number(r.amount), currency: r.currency_code, status: r.status, description: `${r.txn_type ?? ''} ${r.description ?? ''}`.trim(), openPath: '/partners' };
+    } else if (st === 'EXTERNAL_JOB_FEE' || st === 'EXTERNAL_JOB_FEE_REVERSAL') {
+      const r = await one(`SELECT job_no, sent_date, fee_amount, fee_currency_code, document_status, notes FROM external_jobs WHERE id=$1 AND company_id=$2`);
+      if (r) summary = { docNo: r.job_no, date: d10(r.sent_date), party: null, amount: r.fee_amount == null ? null : Number(r.fee_amount), currency: r.fee_currency_code, status: r.document_status, description: r.notes, openPath: `/purchases/external-jobs/${sid}` };
+    } else if (st === 'CUSTODY_SETTLEMENT' || st === 'CUSTODY_SETTLEMENT_REVERSAL') {
+      const r = await one(`SELECT s.settlement_no, s.settlement_date, s.total_amount, s.status, s.notes, s.custody_id, c.currency_code FROM custody_settlements s JOIN custodies c ON c.id = s.custody_id WHERE s.id=$1 AND s.company_id=$2`);
+      if (r) summary = { docNo: r.settlement_no, date: d10(r.settlement_date), party: null, amount: Number(r.total_amount), currency: r.currency_code, status: r.status, description: r.notes, openPath: `/custody?open=${r.custody_id}` };
+    } else if (st === 'VOUCHER' || st === 'VOUCHER_REVERSAL') {
+      summary = { docNo: null, date: null, party: null, amount: null, currency: null, status: null, description: null, openPath: `/bonds/records/${sid}` };
+    } else if (st === 'SALES_INVOICE' || st === 'SALES_INVOICE_REVERSAL') {
+      summary = { docNo: null, date: null, party: null, amount: null, currency: null, status: null, description: null, openPath: `/invoices/sales/${sid}/edit` };
+    } else if (st === 'PURCHASE_INVOICE' || st === 'PURCHASE_INVOICE_REVERSAL') {
+      summary = { docNo: null, date: null, party: null, amount: null, currency: null, status: null, description: null, openPath: `/invoices/purchases/${sid}/edit` };
+    }
+  }
+  return {
+    entry: { id: e.id, entryNo: e.entry_no, date: d10(e.entry_date), description: e.description, sourceType: st, sourceId: sid, status: e.status, createdAt: e.created_at, createdBy: e.full_name || e.username || null },
+    lines: ls.rows.map((l) => ({ code: l.code, name: l.name, debit: Number(l.debit), credit: Number(l.credit), currency: l.ccy, description: l.description, partyType: l.party_type })),
+    summary,
+  };
+}
