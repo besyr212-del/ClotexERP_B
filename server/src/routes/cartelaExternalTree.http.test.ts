@@ -65,7 +65,8 @@ test('external cartela vs tree: ambiguity needs explicit choice, raw excluded, a
 
     // لون جديد يُضاف للشجرة من داخل الكارتيلة ثم للكارتيلة نفسها، بلا مخزون وبلا تكرار
     const itemsBefore = (await q('SELECT count(*)::int n FROM fabric_items'))[0].n, rollsBefore = (await q('SELECT count(*)::int n FROM fabric_rolls'))[0].n;
-    const lk = await adm('POST', `/api/cartela/${ext.id}/link-tree`, {}); assert.equal(lk.statusCode, 200, lk.body);
+    assert.ok((await q('SELECT fabric_item_id FROM cartela_labels WHERE id=$1', [ext.id]))[0].fabric_item_id, 'ربط تلقائي عند الإنشاء (تطابق واحد مؤكد)');
+    const lk = await adm('POST', `/api/cartela/${ext.id}/link-tree`, {}); assert.equal(lk.statusCode, 200, lk.body); assert.equal(lk.json().data.alreadyLinked, true);
     const nc = await adm('POST', `/api/cartela/${ext.id}/tree-colors`, { name: 'ازرق', code: 'V2' }); assert.equal(nc.statusCode, 201, nc.body);
     assert.equal(nc.json().data.createdColour, true); assert.equal(nc.json().data.createdCode, true);
     assert.equal(nc.json().data.added.created[0].colorCode, 'V2');
@@ -87,7 +88,7 @@ test('external cartela vs tree: ambiguity needs explicit choice, raw excluded, a
     assert.equal(s.linked, true);
     assert.equal((await q('SELECT count(*)::int n FROM cartela_labels WHERE company_id=$1', [co]))[0].n, 1, 'نفس الكارتيلة');
     assert.equal((await q('SELECT fabric_item_id FROM cartela_labels WHERE id=$1', [ext.id]))[0].fabric_item_id, it);
-    assert.equal((await q('SELECT count(*)::int n FROM fabric_items WHERE company_id=$1', [co]))[0].n, itemsBefore + 1, 'صنف تعريفي واحد فقط عند الربط، بلا تكرار');
+    assert.equal((await q('SELECT count(*)::int n FROM fabric_items WHERE company_id=$1', [co]))[0].n, itemsBefore, 'لا صنف مكرر بعد الربط (الصنف التعريفي أُنشئ عند الربط التلقائي قبل القياس)');
     assert.equal((await q('SELECT count(*)::int n FROM fabric_rolls', []))[0].n, rollsBefore + 1);
 
     // أكثر من تصنيف جاهز محتمل لنفس الخامة+الدسان: لا ربط ولا اقتراح تلقائي، ويُطلب التحديد
@@ -98,6 +99,7 @@ test('external cartela vs tree: ambiguity needs explicit choice, raw excluded, a
     const amb = (await adm('POST', '/api/cartela', { artCode: 'POPLIN Y', designNo: '266000', title: 'amb' })).json().data;
     s = await sug(amb.id);
     assert.equal(s.treeMatched, false); assert.equal(s.ambiguousMatches.length, 2); assert.equal(s.candidates.length, 0);
+    assert.equal((await q('SELECT fabric_item_id FROM cartela_labels WHERE id=$1', [amb.id]))[0].fabric_item_id, null, 'الغموض: لا ربط تلقائي عند الإنشاء');
     assert.equal((await adm('POST', `/api/cartela/${amb.id}/link-tree`, {})).statusCode, 400, 'لا ربط تلقائي مع الغموض');
     assert.equal((await adm('POST', `/api/cartela/${amb.id}/color-suggestions`, { categoryIds: [randomUUID()] })).statusCode, 400);
     s = await sug(amb.id, dB); assert.equal(s.treeMatched, true); assert.deepEqual(s.candidates.map((c: any) => c.colorCode), ['V8']);

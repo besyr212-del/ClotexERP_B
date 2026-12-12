@@ -69,6 +69,17 @@ test('tree colour-code edit reaches only the cartelas of the same material+dsan 
     assert.equal((await code(external)).color_code, 'V9', 'الخارجية بالخامة+الدسان نفسهما تتبع الشجرة');
     assert.equal((await code(otherMat)).color_code, 'V1', 'كارتيلة خامة أخرى بالكود نفسه لا تُمَس');
     assert.equal((await code(otherMat)).barcode_code, '0003-V1');
+    // تعديل اسم اللون بالشجرة: ينعكس على ألوان كارتيلات الخامة+الدسان نفسهما فقط، والكود والباركود ثابتان
+    const l3A = (await q('SELECT parent_id FROM fabric_categories WHERE id=$1', [A.l4]))[0].parent_id as string;
+    const l2A = (await q('SELECT parent_id FROM fabric_categories WHERE id=$1', [l3A]))[0].parent_id as string;
+    await q("UPDATE fabric_categories SET code='V9' WHERE id=$1", [A.l4]);
+    const nameOf = async (id: string) => (await q('SELECT name_ar FROM cartela_label_colors WHERE cartela_label_id=$1', [id]))[0].name_ar;
+    const barBefore = (await code(linked)).barcode_code;
+    const rn = await adm('PUT', `/api/fabric/categories/${l3A}`, { name: 'احمر غامق', code: '', parent_id: l2A });
+    assert.equal(rn.statusCode, 200, rn.body);
+    assert.equal(await nameOf(linked), 'احمر غامق'); assert.equal(await nameOf(external), 'احمر غامق');
+    assert.equal(await nameOf(otherMat), 'احمر', 'خامة أخرى بالاسم نفسه لا تُمَس');
+    assert.equal((await code(linked)).barcode_code, barBefore, 'الباركود لا يتغير بتعديل الاسم');
     void B;
     await app.close(); setPoolOverrideForTests(null as never);
     await db.query('ROLLBACK');
