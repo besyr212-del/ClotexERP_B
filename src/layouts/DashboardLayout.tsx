@@ -289,6 +289,7 @@ const Topbar = () => {
     { labelKey: 'reports', to: '/reports', icon: PieChart },
     { labelKey: 'chartOfAccounts', to: '/chart-of-accounts', icon: Network },
     { labelKey: 'custody', to: '/custody', icon: Briefcase },
+    { labelKey: 'accountingReports', to: '/accounting-reports', icon: BookOpen },
     { labelKey: 'balanceSheet', to: '/balance-sheet', icon: Scale },
     { labelKey: 'journal', to: '/journal', icon: BookOpen },
     { labelKey: 'manufacturing', to: '/manufacturing', icon: Factory },

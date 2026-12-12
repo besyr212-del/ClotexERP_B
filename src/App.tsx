@@ -257,6 +257,7 @@ import { ExternalServicesSettings } from './pages/purchases/ExternalServicesSett
 import { Expenses } from './pages/Expenses';
 import { ChartOfAccounts } from './pages/ChartOfAccounts';
 import { Custody } from './pages/Custody';
+import { AccountingReports } from './pages/AccountingReports';
 import { BalanceSheet } from './pages/BalanceSheet';
 import { Journal } from './pages/Journal';
 import { Manufacturing } from './pages/Manufacturing';
@@ -414,6 +415,7 @@ export default function App() {
 
             <Route path="chart-of-accounts" element={<ChartOfAccounts />} />
             <Route path="custody" element={<Custody />} />
+            <Route path="accounting-reports" element={<AccountingReports />} />
             <Route path="balance-sheet" element={<BalanceSheet />} />
             <Route path="journal" element={<Journal />} />
             <Route path="manufacturing" element={<Manufacturing />} />

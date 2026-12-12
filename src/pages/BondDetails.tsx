@@ -10,6 +10,7 @@ import { VoucherPrintModal } from '../components/VoucherPrintModal';
 import { TelegramSendButton } from '../components/telegram/TelegramSendButton';
 import { sendTelegramVoucherFromRow } from '../lib/telegramVoucher';
 import { voucherPurposeAr } from '../lib/voucherPurpose';
+import { AuditTrailModal } from '../components/accounts/AuditTrailModal';
 
 function typeLabel(t: ReturnType<typeof useTranslation>['t'], voucherType: string) {
   return voucherType === 'RECEIPT' ? t('type.receipt') : t('type.payment');
@@ -37,6 +38,7 @@ export const BondDetails = () => {
   const navigate = useNavigate();
   const params = useParams();
   const id = String(params.id ?? '');
+  const [auditOpen, setAuditOpen] = useState(false);
 
   const [bond, setBond] = useState<VoucherRow | null>(null);
   const [loading, setLoading] = useState(true);
@@ -169,6 +171,7 @@ export const BondDetails = () => {
                   {t('header.print')}
                 </span>
               </button>
+              <button type="button" onClick={() => setAuditOpen(true)} className="px-3 py-2 rounded-lg bg-white border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-50" data-testid="btn-voucher-audit">سجل العمليات</button>
               {bond.status === 'CONFIRMED' ? (
                 <TelegramSendButton
                   size="toolbar"
@@ -301,6 +304,7 @@ export const BondDetails = () => {
         voucher={bond}
         onClose={() => setPrintModalOpen(false)}
       />
+      {auditOpen ? <AuditTrailModal title={bond.voucher_no} path={`/api/vouchers/${id}/audit`} onClose={() => setAuditOpen(false)} /> : null}
     </div>
   );
 };

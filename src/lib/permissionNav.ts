@@ -63,6 +63,7 @@ const PATH_MODULES: [string, string[]][] = [
   ['/reports', ['reports']],
   ['/chart-of-accounts', ['finance.accounts', 'finance.ledger']],
   ['/custody', ['finance.custody']],
+  ['/accounting-reports', ['finance.gl_reports']],
   ['/balance-sheet', ['finance.ledger']],
   ['/journal', ['finance.ledger']],
   ['/manufacturing', ['manufacturing.dashboard', 'manufacturing.reference', 'manufacturing.workorders', 'manufacturing.warping', 'manufacturing.sizing', 'manufacturing.weaving', 'manufacturing.quality', 'manufacturing.costing', 'manufacturing.reports']],

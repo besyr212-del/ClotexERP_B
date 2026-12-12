@@ -26,6 +26,7 @@ import {
 } from '../lib/voucherPurpose';
 import { todayYmd } from '../lib/businessDate';
 import { GlAccountPicker } from '../components/accounts/GlAccountPicker';
+import { GlVoucherPanel } from '../components/accounts/GlVoucherPanel';
 
 type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'GL_ACCOUNT' | 'OTHER';
 
@@ -75,6 +76,9 @@ export const PaymentBonds = () => {
   }, []);
   const [partyId, setPartyId] = useState('');
   const [glName, setGlName] = useState('');
+  const [glType, setGlType] = useState('');
+  const [glOp, setGlOp] = useState('');
+  const [glWho, setGlWho] = useState('');
   const [partyName, setPartyName] = useState('');
   const [purpose, setPurpose] = useState<VoucherPurpose>('INVOICE_PAYMENT');
   const [description, setDescription] = useState('');
@@ -207,10 +211,19 @@ export const PaymentBonds = () => {
     })();
   }, []);
 
+  // فتح السند مهيَّأً من شاشة أخرى (مثل سداد مستحق عهدة): ?glAccount=<id>&amount=<n>
+  useEffect(() => {
+    const gl = editParams.get('glAccount'); if (!gl || editId) return;
+    skipPartyResetRef.current = true; setPartyKind('GL_ACCOUNT'); setPartyId(gl);
+    const am = Number(editParams.get('amount')); if (am > 0) setAmount(String(am));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (skipPartyResetRef.current) { skipPartyResetRef.current = false; return; }
     setPartyId('');
     setPartyName('');
+    setGlName(''); setGlType(''); setGlOp(''); setGlWho('');
   }, [partyKind]);
 
   useEffect(() => {
@@ -312,6 +325,11 @@ export const PaymentBonds = () => {
     };
   };
 
+  const composeDescription = () => {
+    if (partyKind !== 'GL_ACCOUNT') return description;
+    return [glOp, glWho.trim() ? `المستفيد: ${glWho.trim()}` : '', description].filter(Boolean).join(' — ');
+  };
+
   const buildPayload = () => {
     const party = resolveParty();
     const rate = (currencyCode !== 'USD' && !manualRate ? 1 : resolveExchangeRate({ currencyCode, manual: manualRate, manualValue: exchangeRateToUsd, storedRate, normalize: normalizeExchangeRate }));
@@ -354,8 +372,8 @@ export const PaymentBonds = () => {
         convertToUsd: currencyCode === 'USD' || manualRate,
         amountUsd,
         ...conversionPayload(conversion),
-        purpose,
-        description: description || null,
+        purpose: partyKind === 'GL_ACCOUNT' ? 'OTHER' : purpose,
+        description: composeDescription() || null,
         lines: buildSplitLinesPayload(),
       });
       setVoucherNo(res.data.voucher_no);
@@ -414,8 +432,8 @@ export const PaymentBonds = () => {
         convertToUsd: currencyCode === 'USD' || manualRate,
         amountUsd,
         ...conversionPayload(conversion),
-        purpose,
-        description: description || null,
+        purpose: partyKind === 'GL_ACCOUNT' ? 'OTHER' : purpose,
+        description: composeDescription() || null,
         lines: buildSplitLinesPayload(),
       });
       setVoucherNo(created.data.voucher_no);
@@ -703,7 +721,8 @@ export const PaymentBonds = () => {
                       <option value="OTHER">{t('partyKindOptions.other')}</option>
                     </select>
                   </div>
-                  <div className="space-y-2">
+                  {partyKind !== 'GL_ACCOUNT' ? (
+<div className="space-y-2">
                     <label className="block text-sm font-medium text-slate-700">{t('fields.purpose')}</label>
                     <select
                       value={purpose}
@@ -719,6 +738,7 @@ export const PaymentBonds = () => {
                     </select>
                     {purposeHint ? <p className="text-xs text-slate-500">{purposeHint}</p> : null}
                   </div>
+) : null}
                 </div>
 
                 {partyKind === 'PARTNER' ? (
@@ -759,9 +779,13 @@ export const PaymentBonds = () => {
                 {partyKind === 'GL_ACCOUNT' ? (
                   <div className="space-y-2 md:col-span-2">
                     <label className="block text-sm font-medium text-slate-700">الحساب المحاسبي</label>
-                    <GlAccountPicker value={partyId} onChange={(id, acc) => { setPartyId(id); setGlName(acc ? `${acc.code} — ${acc.name}` : ''); }} />
+                    <GlAccountPicker value={partyId} onChange={(id, acc) => { setPartyId(id); setGlName(acc ? `${acc.code} — ${acc.name}` : ''); setGlType(acc?.type ?? ''); }} />
                   </div>
                 ) : null}
+                {partyKind === 'GL_ACCOUNT' ? (
+                  <GlVoucherPanel kind="PAYMENT" accountType={glType} accountLabel={glName} cashboxName={cashboxes.find((c) => c.id === cashboxId)?.name ?? ''} amount={Number(amount) || 0} currency={currencyCode} op={glOp} onOp={setGlOp} who={glWho} onWho={setGlWho} />
+                ) : null}
+
 
                 {partyKind === 'CUSTOMER' ? (
                   <div className="space-y-2">
@@ -782,7 +806,8 @@ export const PaymentBonds = () => {
                   </div>
                 ) : null}
 
-                <div className="space-y-2">
+                {partyKind !== 'GL_ACCOUNT' ? (
+<div className="space-y-2">
                   <label className="block text-sm font-medium text-slate-700">
                     {partyKind === 'OTHER' ? t('fields.beneficiaryName') : t('fields.beneficiaryNameWithFallback')}
                   </label>
@@ -793,6 +818,7 @@ export const PaymentBonds = () => {
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
                   />
                 </div>
+) : null}
                 <div className="space-y-2">
                   <label className="block text-sm font-medium text-slate-700">{t('fields.description')}</label>
                   <input

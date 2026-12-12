@@ -1,17 +1,19 @@
 import { apiFetch } from './client';
+import type { AuditEntry } from '../../components/accounts/AuditTrailModal';
 
 export interface CustodyRow {
   id: string; custodyNo: string; holderName: string; holderType: 'EMPLOYEE' | 'EXTERNAL'; purpose: string; department: string | null; currency: string; status: 'DRAFT' | 'OPEN' | 'CLOSED' | 'CANCELLED';
   expectedSettlementDate: string | null; createdAt: string; glAccountId: string; disbursed: number; returned: number; settled: number; balance: number; overdue: boolean;
 }
 export interface HolderOption { holderType: 'EMPLOYEE' | 'EXTERNAL'; id: string; code: string; name: string; phone: string | null; note: string | null }
-export interface SettlementLine { id: string; line_no: number; kind: 'EXPENSE' | 'SUPPLIER_INVOICE' | 'LINK_ONLY'; amount: string; account_name: string | null; account_code: string | null; invoice_no: string | null; supplier_name: string | null; document_ref: string | null; description: string | null }
+export interface SettlementLine { id: string; invoice_id: string | null; line_no: number; kind: 'EXPENSE' | 'SUPPLIER_INVOICE' | 'LINK_ONLY'; amount: string; account_name: string | null; account_code: string | null; invoice_no: string | null; supplier_name: string | null; document_ref: string | null; description: string | null }
 export interface CustodyDetail {
   custody: Record<string, any> & { balance: { disbursed: number; returned: number; settled: number; balance: number; draftSettlements: number } };
   movements: Array<{ id: string; kind: 'DISBURSEMENT' | 'RETURN'; amount: string; movement_date: string; status: string; voucher_no: string | null; cashbox_name: string | null; voucher_id: string | null; reversal_reason: string | null }>;
-  settlements: Array<{ id: string; settlement_no: string; settlement_date: string; status: string; total_amount: string; notes: string | null; lines: SettlementLine[] }>;
+  settlements: Array<{ id: string; settlement_no: string; settlement_date: string; status: string; total_amount: string; excess_amount: string; notes: string | null; reversal_reason: string | null; lines: SettlementLine[] }>;
+  due: { accountId: string | null; code: string | null; name: string | null; excessThisCustody: number; holderBalance: number };
   attachments: Array<{ id: string; settlement_id: string | null; file_name: string; content_type: string; created_at: string }>;
-  audit: Array<{ action: string; user_id: string | null; details: Record<string, unknown>; created_at: string }>;
+  audit: AuditEntry[];
 }
 export interface PersonBalance { holderName: string; holderType: string; glAccountId: string; byCurrency: Record<string, { openCount: number; balance: number; overdueBalance: number }>; ledger: Record<string, number>; reconciled: boolean }
 export interface CustodySummary { byCurrency: Record<string, { openCount: number; overdueCount: number; openBalance: number; overdueBalance: number }>; closedCount: number }
@@ -46,6 +48,6 @@ export const invoiceCheck = async (id: string, invoiceId: string) => j(await api
 export const addCustodyAttachment = (id: string, b: { settlementId?: string | null; fileName: string; contentType: string; data: string }) => post(`/api/custody/${id}/attachments`, b);
 export const getCustodyAttachment = async (id: string, mid: string) => j(await apiFetch<{ ok: boolean; data: { file_name: string; content_type: string; data: string } }>(`/api/custody/${id}/attachments/${mid}`));
 export const createSettlement = async (b: { custodyId: string; date?: string; notes?: string | null; lines: Array<{ kind: 'EXPENSE' | 'SUPPLIER_INVOICE' | 'LINK_ONLY'; amount: number; glAccountId?: string | null; purchaseInvoiceId?: string | null; documentRef?: string | null; description?: string | null }> }) =>
-  j(await post('/api/custody-settlements', b) as { ok: boolean; data: { id: string; settlementNo: string; total: number } });
+  j(await post('/api/custody-settlements', b) as { ok: boolean; data: { id: string; settlementNo: string; total: number; expectedExcess: number } });
 export const approveSettlement = (id: string) => post(`/api/custody-settlements/${id}/approve`);
 export const cancelSettlement = (id: string, reason: string) => post(`/api/custody-settlements/${id}/cancel`, { reason });

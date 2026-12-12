@@ -26,6 +26,7 @@ import {
 } from '../lib/voucherPurpose';
 import { todayYmd } from '../lib/businessDate';
 import { GlAccountPicker } from '../components/accounts/GlAccountPicker';
+import { GlVoucherPanel } from '../components/accounts/GlVoucherPanel';
 
 type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'GL_ACCOUNT' | 'OTHER';
 
@@ -69,6 +70,9 @@ export const CollectionBonds = () => {
   }, []);
   const [partyId, setPartyId] = useState('');
   const [glName, setGlName] = useState('');
+  const [glType, setGlType] = useState('');
+  const [glOp, setGlOp] = useState('');
+  const [glWho, setGlWho] = useState('');
   const [customerOrderNo,setCustomerOrderNo]=useState('');
   useEffect(()=>setCustomerOrderNo(''),[partyId,partyKind]);
   const [partyName, setPartyName] = useState('');
@@ -156,6 +160,7 @@ export const CollectionBonds = () => {
     if (skipPartyResetRef.current) { skipPartyResetRef.current = false; return; }
     setPartyId('');
     setPartyName('');
+    setGlName(''); setGlType(''); setGlOp(''); setGlWho('');
   }, [partyKind]);
 
   useEffect(() => {
@@ -223,6 +228,11 @@ export const CollectionBonds = () => {
   }, [editId, loadingMeta]); // eslint-disable-line react-hooks/exhaustive-deps
   /** حفظ: تعديل المسودة إن كنا في وضع التعديل وإلا إنشاء جديد */
   const persistVoucher = (p: Parameters<typeof createVoucher>[0]) => (editingId ? updateVoucher(editingId, p) : createVoucher(p));
+
+  const composeDescription = () => {
+    if (partyKind !== 'GL_ACCOUNT') return description;
+    return [glOp, glWho.trim() ? `الدافع: ${glWho.trim()}` : '', description].filter(Boolean).join(' — ');
+  };
 
   const resolveParty = () => {
     if (partyKind === 'CUSTOMER') {
@@ -348,8 +358,8 @@ export const CollectionBonds = () => {
         convertToUsd: currencyCode === 'USD' || manualRate,
         amountUsd,
         ...conversionPayload(conversion),
-        purpose,
-        description: description || null,
+        purpose: partyKind === 'GL_ACCOUNT' ? 'OTHER' : purpose,
+        description: composeDescription() || null,
         referenceDocumentType:customerOrderNo.trim()?'CUSTOMER_ORDER':null,
         referenceDocumentNo:customerOrderNo.trim()||null,
         lines,
@@ -624,7 +634,8 @@ export const CollectionBonds = () => {
                       <option value="OTHER">{t('partyTypeOther')}</option>
                     </select>
                   </div>
-                  <div className="space-y-2">
+                  {partyKind !== 'GL_ACCOUNT' ? (
+<div className="space-y-2">
                     <label className="block text-sm font-medium text-slate-700">{t('purposeLabel')}</label>
                     <select
                       value={purpose}
@@ -640,15 +651,20 @@ export const CollectionBonds = () => {
                     </select>
                     {purposeHint ? <p className="text-xs text-slate-500">{purposeHint}</p> : null}
                   </div>
+) : null}
                 </div>
 
                 {partyKind==='CUSTOMER'&&partyId&&<label className="block text-sm">رقم أوردر العميل (اختياري)<input aria-label="رقم الأوردر المرتبط بسند القبض" value={customerOrderNo} onChange={e=>setCustomerOrderNo(e.target.value)} className="mt-1 w-full rounded-lg border p-2.5"/></label>}
                 {partyKind === 'GL_ACCOUNT' ? (
                   <div className="space-y-2 md:col-span-2">
                     <label className="block text-sm font-medium text-slate-700">الحساب المحاسبي</label>
-                    <GlAccountPicker value={partyId} onChange={(id, acc) => { setPartyId(id); setGlName(acc ? `${acc.code} — ${acc.name}` : ''); }} />
+                    <GlAccountPicker value={partyId} onChange={(id, acc) => { setPartyId(id); setGlName(acc ? `${acc.code} — ${acc.name}` : ''); setGlType(acc?.type ?? ''); }} />
                   </div>
                 ) : null}
+                {partyKind === 'GL_ACCOUNT' ? (
+                  <GlVoucherPanel kind="RECEIPT" accountType={glType} accountLabel={glName} cashboxName={cashboxes.find((c) => c.id === cashboxId)?.name ?? ''} amount={Number(amount) || 0} currency={currencyCode} op={glOp} onOp={setGlOp} who={glWho} onWho={setGlWho} />
+                ) : null}
+
 
                 {partyKind === 'CUSTOMER' ? (
                   <select
