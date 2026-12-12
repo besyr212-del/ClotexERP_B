@@ -29,7 +29,7 @@ export async function createReturnedRoll(db: Pick<PoolClient, 'query'>, i: Retur
   const barcode = i.barcode || await generateBarcode(db as PoolClient, companyId);
   if ((await db.query('SELECT 1 FROM fabric_rolls WHERE company_id=$1 AND barcode=$2', [companyId, barcode])).rows.length) fail('الباركود مستخدم؛ اختر باركوداً جديداً مع الاحتفاظ بارتباطه بالأصلي', 'DUPLICATE');
   const status = i.defective ? 'RESERVED' : 'AVAILABLE';
-  const colorId = i.colorName || i.colorCode ? await findOrCreateColor(db as PoolClient, companyId, i.colorName || '', i.colorCode || '') : i.colorId ?? i.fallbackColorId ?? null;
+  const colorId = i.colorName || i.colorCode ? await findOrCreateColor(db as PoolClient, companyId, i.colorName || '', i.colorCode || '', i.itemId) : i.colorId ?? i.fallbackColorId ?? null;
   const width = i.widthCm == null ? null : Number(i.widthCm), gsm = i.gsm == null ? null : Number(i.gsm);
   const byKg = i.entryBasis === 'WEIGHT';
   if (byKg && !(i.lengthM > 0)) fail('الوزن مطلوب للتوب المُدخل بالكيلو');

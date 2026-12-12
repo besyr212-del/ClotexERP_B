@@ -7,13 +7,15 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
+import { commercialColorCode } from '../utils/colorIdentity.js';
+import { ColorCodeError, assignColorCode, revertColorCodeAssignment } from '../services/colorCodeAssignmentService.js';
 
 const hexRegex = /^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/;
 
 const colorBody = z.object({
   name_ar: z.string().min(1, 'الاسم العربي مطلوب'),
   name_tr: z.string().optional().default(''),
-  color_code: z.string().min(1, 'كود اللون مطلوب'),
+  color_code: z.string().optional().default(''),
   supplier_color_code: z.string().optional().default(''),
   hex_color: z
     .string()
@@ -79,6 +81,7 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
     const parsed = colorBody.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const d = parsed.data;
+    d.color_code = commercialColorCode(d.color_code, d.name_ar, d.name_tr);
     const pool = getPool();
     const dupC = await findColorDuplicate(pool, companyId, null, d.name_ar, d.name_tr ?? '', d.color_code ?? '');
     if (dupC) return reply.status(409).send({ ok: false, message: DUPLICATE_HINT, code: 'DUPLICATE_DEFINITION', duplicateId: dupC.id });
@@ -97,6 +100,7 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
     const parsed = colorBody.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const d = parsed.data;
+    d.color_code = commercialColorCode(d.color_code, d.name_ar, d.name_tr);
     const pool = getPool();
     const curC = (await pool.query('SELECT name_ar, name_tr, color_code, supplier_color_code FROM fabric_colors WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0];
     const changedC = !curC || curC.name_ar !== d.name_ar || (curC.name_tr ?? '') !== (d.name_tr ?? '') || (curC.color_code ?? '') !== (d.color_code ?? '') || (curC.supplier_color_code ?? '') !== (d.supplier_color_code ?? '');
@@ -130,5 +134,35 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
     );
     if (!row.rows.length) return sendError(reply, 404, 'اللون غير موجود', 'NOT_FOUND');
     return reply.send({ ok: true, data: row.rows[0] });
+  });
+  /** إضافة كود تجاري للون موجود (حتى لو مستعمل) على السجل نفسه — مع تدقيق وتراجع. */
+  const codeErr = (reply: import('fastify').FastifyReply, e: unknown) => {
+    if (e instanceof ColorCodeError) { sendError(reply, e.code === 'NOT_FOUND' ? 404 : e.code === 'CONFLICT' ? 409 : 400, e.message, e.code); return true; }
+    return false;
+  };
+  app.post('/:id/assign-code', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    const body = z.object({ code: z.string().min(1).max(60) }).safeParse(req.body);
+    if (!body.success || !z.string().uuid().safeParse(id).success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await assignColorCode(client, { companyId, userId: userId ?? null, colorId: id, code: body.data.code });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data });
+    } catch (e) { await client.query('ROLLBACK'); if (codeErr(reply, e)) return reply; throw e; } finally { client.release(); }
+  });
+  app.post('/assign-code/:auditId/revert', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { auditId } = req.params as { auditId: string };
+    if (!z.string().uuid().safeParse(auditId).success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await revertColorCodeAssignment(client, { companyId, userId: userId ?? null, auditId });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data });
+    } catch (e) { await client.query('ROLLBACK'); if (codeErr(reply, e)) return reply; throw e; } finally { client.release(); }
   });
 };

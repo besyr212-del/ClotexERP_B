@@ -2,12 +2,21 @@ import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { generateBarcode } from '../utils/rollHelpers.js';
 import { assertLegacyReceiptAllowed } from './externalManufacturingLifecycle.js';
+import { findFabricItemByNameAndCode } from '../utils/fabricItemIdentity.js';
+import { findOrCreateColor } from './purchaseInvoiceService.js';
 
 const createReceiptSchema = z.object({
   returnedLengthM: z.coerce.number().nonnegative(),
   returnedWeightKg: z.coerce.number().nonnegative().optional().nullable(),
   destinationWarehouseId: z.string().uuid(),
   rollStatus: z.enum(['AVAILABLE', 'DAMAGED']).default('AVAILABLE'),
+  /** تصنيف الجاهز الناتج (اختياري)؛ بدونه تبقى خامة أول توب مُرسَل. */
+  resultItemId: z.string().uuid().optional().nullable(),
+  /** اختيار من شجرة التصنيفات: اسم الخامة + الدسان (+ لون وكود تجاري اختياريان) بمرحلة المستودع الوجهة (الافتراضي جاهز). */
+  resultMaterialName: z.string().trim().optional().nullable(),
+  resultDsan: z.string().trim().optional().nullable(),
+  resultColorName: z.string().trim().optional().nullable(),
+  resultColorCode: z.string().trim().optional().nullable(),
   notes: z.string().optional().nullable(),
 });
 
@@ -66,8 +75,8 @@ export async function createExternalJobReceipt(
     throw Object.assign(new Error('تم تسجيل استلام لهذه المهمة مسبقاً'), { code: 'INVALID_STATE' });
   }
 
-  const whRow = await client.query<{ is_active: boolean }>(
-    `SELECT is_active FROM warehouses WHERE id=$1 AND company_id=$2`,
+  const whRow = await client.query<{ is_active: boolean; fabric_stage: string | null }>(
+    `SELECT is_active, fabric_stage FROM warehouses WHERE id=$1 AND company_id=$2`,
     [input.destinationWarehouseId, companyId],
   );
   if (!whRow.rows.length) throw Object.assign(new Error('المستودع غير موجود'), { code: 'NOT_FOUND' });
@@ -88,18 +97,32 @@ export async function createExternalJobReceipt(
   // افتراض مُصرَّح به: الخامة الموحَّدة الناتجة تُصنَّف تحت خامة أول توب
   // مُرسَل — الحالة الشائعة أن كل أتواب مهمة واحدة من نفس الخامة؛ لا تُقسَّم
   // الكمية الراجعة على عدة خامات بهذا المسار المبسَّط.
-  const itemId = linesRes.rows[0].item_id;
+  let itemId = linesRes.rows[0].item_id;
+  if (input.resultItemId) {
+    const ri = await client.query('SELECT 1 FROM fabric_items WHERE id=$1 AND company_id=$2 AND is_active=true', [input.resultItemId, companyId]);
+    if (!ri.rows.length) throw Object.assign(new Error('تصنيف الجاهز الناتج غير موجود أو غير فعّال'), { code: 'VALIDATION' });
+    itemId = input.resultItemId;
+  } else if (input.resultMaterialName && input.resultDsan) {
+    const stage = whRow.rows[0].fabric_stage === 'RAW' ? 'RAW' : 'FINISHED';
+    const hit = await findFabricItemByNameAndCode(client, companyId, input.resultMaterialName, input.resultDsan, stage);
+    if (!hit) throw Object.assign(new Error(`لا توجد خامة «${input.resultMaterialName}» بدسان «${input.resultDsan}» في مرحلة ${stage === 'RAW' ? 'الخام' : 'الجاهز'}؛ عرّفها أولاً من تعريف الخامات`), { code: 'VALIDATION' });
+    itemId = hit.id;
+  }
+  // لون الناتج: يُحلّ على مستوى الخامة (قواعد الكود التجاري: لا نسخ للاسم ولا كود ثانٍ للون)
+  const resultColorId = input.resultColorName
+    ? await findOrCreateColor(client, companyId, input.resultColorName, input.resultColorCode ?? '', itemId)
+    : null;
 
   const barcode = await generateBarcode(client, companyId);
   const rollIns = await client.query<{ id: string; barcode: string }>(
     `INSERT INTO fabric_rolls
        (company_id, barcode, item_id, supplier_id, warehouse_id, length_m,
-        actual_weight_kg, notes, created_by_user_id, status)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+        actual_weight_kg, notes, created_by_user_id, status, color_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
      RETURNING id, barcode`,
     [
       companyId, barcode, itemId, job.supplier_id, input.destinationWarehouseId, input.returnedLengthM,
-      input.returnedWeightKg ?? null, `راجع من مهمة مصنعية ${job.job_no}`, userId, input.rollStatus,
+      input.returnedWeightKg ?? null, `راجع من مهمة مصنعية ${job.job_no}`, userId, input.rollStatus, resultColorId,
     ],
   );
   const rollId = rollIns.rows[0].id;

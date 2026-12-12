@@ -155,6 +155,22 @@ export async function syncCategoryUpdateToMasterData(
           ],
         );
         colorsUpdated = res.rowCount ?? 0;
+        // الألوان الفرعية داخل الكارتيلات (نفس الخامة+الدسان فقط): الاسم يتبع الشجرة؛ الكود والباركود لا يتغيران
+        const cres = await client.query(
+          `UPDATE cartela_label_colors c
+              SET name_ar = $3, updated_at = now()
+             FROM cartela_labels cl
+             LEFT JOIN fabric_items fi ON fi.id = cl.fabric_item_id AND fi.company_id = cl.company_id
+            WHERE cl.id = c.cartela_label_id AND cl.company_id = c.company_id
+              AND c.company_id = $1
+              AND trim(lower(c.name_ar)) = trim(lower($2::text))
+              AND (
+                (fi.id IS NOT NULL AND trim(lower(fi.internal_code)) = trim(lower($4::text)) AND trim(lower(fi.name)) = trim(lower($5::text)))
+                OR (cl.fabric_item_id IS NULL AND trim(lower(cl.design_no)) = trim(lower($4::text)) AND trim(lower(cl.art_code)) = trim(lower($5::text)))
+              )`,
+          [companyId, oldColorName, newColorName, materialCodeFromCategory(materialCode), String(materialName.name ?? '')],
+        );
+        cartelaColorsUpdated += cres.rowCount ?? 0;
       }
     }
   }
@@ -181,7 +197,9 @@ export async function syncCategoryUpdateToMasterData(
              WHERE fr.company_id = $1
                AND fr.color_id IS NOT NULL
                AND trim(lower(fi.internal_code)) = trim(lower($6::text))
-           )`,
+               AND trim(lower(fi.name)) = trim(lower($7::text))
+           )
+           AND $2::uuid IS NOT NULL`,
         [
           companyId,
           materialName.id,
@@ -189,6 +207,7 @@ export async function syncCategoryUpdateToMasterData(
           newColorCode,
           colorNameFromCategory(colorName),
           materialCodeFromCategory(materialCode),
+          String(materialName.name ?? ''),
         ],
       );
       colorsUpdated = res.rowCount ?? 0;
@@ -197,9 +216,15 @@ export async function syncCategoryUpdateToMasterData(
         `SELECT c.id, c.cartela_label_id, cl.serial_no
          FROM cartela_label_colors c
          JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
+         LEFT JOIN fabric_items fi ON fi.id = cl.fabric_item_id AND fi.company_id = cl.company_id
          WHERE c.company_id = $1
-           AND trim(lower(c.color_code)) = trim(lower($2::text))`,
-        [companyId, oldColorCode],
+           AND trim(lower(c.color_code)) = trim(lower($2::text))
+           -- نطاق الخامة+الدسان نفسهما فقط: لا نمسّ كارتيلات خامات أخرى تحمل الكود نفسه
+           AND (
+             (fi.id IS NOT NULL AND trim(lower(fi.internal_code)) = trim(lower($3::text)) AND trim(lower(fi.name)) = trim(lower($4::text)))
+             OR (cl.fabric_item_id IS NULL AND trim(lower(cl.design_no)) = trim(lower($3::text)) AND trim(lower(cl.art_code)) = trim(lower($4::text)))
+           )`,
+        [companyId, oldColorCode, materialCodeFromCategory(materialCode), String(materialName.name ?? '')],
       );
       for (const row of cartelaRows.rows) {
         const serial = row.serial_no?.trim();

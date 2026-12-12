@@ -49,7 +49,7 @@ export function StockCostView({ branchId }: { branchId: string }) {
   const targetText = [allUnpriced ? 'كل الأتواب غير المسعّرة' : '', sel.size ? `${sel.size} خامة/لون` : '', rollIds.size ? `${rollIds.size} توب محدد` : ''].filter(Boolean).join(' + ');
   const groups = () => [...sel].map((k) => { const [itemId, colorId] = k.split('|'); return { itemId, colorId: colorId || null }; });
   const body = (): BulkCostBody => ({
-    selection: { groups: groups(), rollIds: [...rollIds], warehouseId: q.warehouseId || null, unit: q.unit || null, allUnpriced },
+    selection: { groups: groups(), rollIds: [...rollIds], warehouseId: q.warehouseId || null, unit: q.unit || null, stage: q.stage || null, allUnpriced },
     cost: Number(cost), basis, currency: cur, mode, setAsDefault: defOn ? { level: defLevel, effectiveFrom: defFrom || null } : null, note: note.trim() || null,
   });
   const valid = Number(cost) > 0 && hasTarget && !!cur;
@@ -91,6 +91,7 @@ export function StockCostView({ branchId }: { branchId: string }) {
     <div className="cx-card flex flex-wrap items-center gap-2 p-2 text-sm">
       <input aria-label="بحث" placeholder="بحث: خامة / كود / لون" value={q.search ?? ''} onChange={(e) => setQ({ ...q, search: e.target.value })} className="cx-input min-w-40 flex-1" />
       <select aria-label="المستودع" value={q.warehouseId ?? ''} onChange={(e) => setQ({ ...q, warehouseId: e.target.value || undefined })} className="cx-input"><option value="">كل المستودعات</option>{table?.warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select>
+      <select aria-label="المرحلة" value={q.stage ?? ''} onChange={(e) => setQ({ ...q, stage: e.target.value as StockQuery['stage'] })} className="cx-input"><option value="">الكل</option><option value="RAW">الخام</option><option value="FINISHED">الجاهز</option></select>
       <select aria-label="وحدة القياس" value={q.unit ?? ''} onChange={(e) => setQ({ ...q, unit: e.target.value as StockQuery['unit'] })} className="cx-input"><option value="">كل الوحدات</option><option value="LENGTH">بالمتر</option><option value="WEIGHT">بالكيلو</option></select>
       <select aria-label="حالة التسعير" value={q.status ?? 'all'} onChange={(e) => setQ({ ...q, status: e.target.value as StockQuery['status'] })} className="cx-input"><option value="all">كل الحالات</option><option value="unpriced">فيها أتواب غير مسعّرة</option><option value="partial">مسعّرة جزئياً</option><option value="priced">مسعّرة بالكامل</option></select>
     </div>

@@ -643,7 +643,7 @@ function ColorsTab() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">{t('colors.colorCodeLabel')}</label>
-                  <input required type="text" value={form.color_code} onChange={e => setForm(f => ({ ...f, color_code: e.target.value }))}
+                  <input type="text" placeholder="اختياري — يُترك فارغاً إن لم يكن للّون كود تجاري" value={form.color_code} onChange={e => setForm(f => ({ ...f, color_code: e.target.value }))}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none" dir="ltr" />
                 </div>
                 <div>

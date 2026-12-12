@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 import { normCode, normText } from '../services/fabricImportAuditCore.js';
+import { isNoCommercialCode } from './colorIdentity.js';
 
 /**
  * قاعدة الشجرة: ضمن (اسم خامة + كود خامة) لكل لون كود واحد، ولكل كود لون اسم لون واحد.
@@ -27,6 +28,14 @@ export async function findColorConflictForItem(
   for (const c of r.rows) {
     const names = [normText(c.name_ar), normText(c.name_tr)].filter(Boolean);
     const existingCode = normCode(c.color_code);
+    // لون قديم بلا كود تجاري حقيقي (فارغ/0/الاسم منسوخ كوداً) مستخدم في الخامة نفسها، وقد وصل لونٌ بنفس الاسم بكود تجاري:
+    // تعارض يُحلّ بربط الكود باللون الموجود من شاشة التصنيفات، لا بإنشاء لون مكرر. (الخام/0 معتمد وغير مشمول)
+    if (isNoCommercialCode(c.color_code, [c.name_ar, c.name_tr])) {
+      if (names.includes(name) && name !== normText('خام')) {
+        return `اللون «${colorName}» مستخدم ضمن هذه الخامة بلا كود تجاري؛ اربط الكود «${colorCode}» به من شاشة تصنيف الألوان (تعديل/ربط) بدل إنشاء لون مكرر`;
+      }
+      continue;
+    }
     if (!existingCode) continue;
     if (names.includes(name) && existingCode !== code) {
       return `اللون «${colorName}» مستخدم ضمن هذه الخامة بكود «${c.color_code}» — الكود «${colorCode}» يخالف قاعدة: لكل لون كود واحد`;

@@ -3,6 +3,7 @@ import { Loader2, Settings2, X } from 'lucide-react';
 import { Categories } from '../../pages/inventory/Categories';
 import { TAXONOMY_CHANGED_EVENT } from '../../lib/api/fabricCategoriesApi';
 import {
+  addColorToTreeFromCartela,
   addTreeColorsToCartela,
   fetchTreeColorSuggestions,
   linkCartelaToTree,
@@ -65,13 +66,17 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
   const [err, setErr] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [taxOpen, setTaxOpen] = useState(initialOpenTaxonomy);
+  /** عند وجود أكثر من تصنيف محتمل: التصنيف الذي حدّده المستخدم صراحةً (لا اختيار تلقائي). */
+  const [chosenL2, setChosenL2] = useState<string | null>(null);
+  const [newName, setNewName] = useState('');
+  const [newCode, setNewCode] = useState('');
   const known = useRef<Set<string> | null>(null);
   const autoPickNew = useRef(false);
 
   const load = useCallback(async () => {
     setErr('');
     try {
-      const d = await fetchTreeColorSuggestions(cartelaId);
+      const d = await fetchTreeColorSuggestions(cartelaId, chosenL2);
       setData(d);
       const keys = d.candidates.map(key);
       setPicked((cur) => {
@@ -87,7 +92,7 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
     } finally {
       setLoading(false);
     }
-  }, [cartelaId]);
+  }, [cartelaId, chosenL2]);
 
   useEffect(() => { setLoading(true); known.current = null; void load(); }, [load]);
   // تحديث مباشر: أي تعديل بالشجرة يعيد الاستعلام فوراً دون إعادة تحميل الصفحة
@@ -107,7 +112,7 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
     if (!picked.size || busy) return;
     setBusy(true);
     try {
-      const res = await addTreeColorsToCartela(cartelaId, [...picked]);
+      const res = await addTreeColorsToCartela(cartelaId, [...picked], chosenL2);
       showToast({ type: res.skipped.length ? 'warning' : 'success', message: res.skipped.length ? `أُضيف ${res.created.length} وتخطّى ${res.skipped.length}: ${res.skipped[0].message}` : `أُضيف ${res.created.length} لون فرعي إلى الكارتيلة` });
       onChanged();
       autoPickNew.current = false;
@@ -121,12 +126,27 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
   const link = async () => {
     setBusy(true);
     try {
-      await linkCartelaToTree(cartelaId);
+      await linkCartelaToTree(cartelaId, chosenL2);
       showToast({ type: 'success', message: 'رُبطت الكارتيلة بالخامة والدسان المطابقين بشجرة التصنيفات' });
       onChanged();
       await load();
     } catch (e) {
       showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر الربط' });
+    } finally { setBusy(false); }
+  };
+
+  const addNewColour = async () => {
+    if (!newName.trim() || !newCode.trim() || busy) return;
+    setBusy(true);
+    try {
+      const r = await addColorToTreeFromCartela(cartelaId, { name: newName.trim(), code: newCode.trim(), level2Id: chosenL2 });
+      showToast({ type: 'success', message: r.createdColour || r.createdCode ? 'أُضيف اللون وكوده إلى الشجرة وإلى الكارتيلة' : 'اللون موجود بالشجرة: أُضيف للكارتيلة دون تكرار' });
+      setNewName(''); setNewCode('');
+      window.dispatchEvent(new Event(TAXONOMY_CHANGED_EVENT));
+      onChanged();
+      await load();
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّرت إضافة اللون' });
     } finally { setBusy(false); }
   };
 
@@ -145,7 +165,21 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
           {loading && <div className="flex items-center gap-2 text-sm text-slate-600"><Loader2 className="h-4 w-4 animate-spin" /> جارٍ الاستعلام من شجرة التصنيفات…</div>}
           {err && <p className="rounded-lg bg-rose-50 p-2 text-sm text-rose-700">{err}</p>}
 
-          {data && !data.treeMatched && !loading && (
+          {data && data.ambiguousMatches.length > 0 && !loading && (
+            <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" data-testid="tree-ambiguous">
+              <p className="mb-2 font-bold">يوجد أكثر من تصنيف محتمل لهذه الخامة والدسان — لن يُربط تلقائياً. حدّدي التصنيف الصحيح:</p>
+              <ul className="space-y-1">
+                {data.ambiguousMatches.map((m) => (
+                  <li key={m.level2Id}>
+                    <button type="button" onClick={() => { known.current = null; setChosenL2(m.level2Id); }} className="w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-start font-bold hover:bg-amber-100" data-testid="tree-pick-class">
+                      {m.material} — {m.dsan}{m.stage ? ` (${m.stage === 'RAW' ? 'خام' : 'جاهز'})` : ''}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {data && !data.treeMatched && data.ambiguousMatches.length === 0 && !loading && (
             <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" data-testid="tree-no-match">
               لا يوجد تطابق مؤكد بين هذه الكارتيلة (الخامة + كود الدسان) وشجرة التصنيفات، فلا يُقترح ربط تلقائي. عرّفي الخامة وكود الدسان من «إدارة التصنيفات والألوان» ثم أعيدي الاستعلام.
             </p>
@@ -199,6 +233,14 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
                 ))}
               </ul>
             </details>
+          )}
+
+          {data && data.treeMatched && !loading && (
+            <div className="flex flex-wrap items-end gap-2 rounded-lg border border-slate-200 p-2 text-sm" data-testid="tree-add-colour">
+              <label className="flex flex-col text-xs font-bold text-slate-600">اسم اللون<input value={newName} onChange={(e) => setNewName(e.target.value)} className="mt-1 rounded border border-slate-300 px-2 py-1 text-sm font-normal" data-testid="tree-new-name" /></label>
+              <label className="flex flex-col text-xs font-bold text-slate-600">كود اللون<input value={newCode} onChange={(e) => setNewCode(e.target.value)} dir="ltr" className="mt-1 w-28 rounded border border-slate-300 px-2 py-1 text-sm font-normal" data-testid="tree-new-code" /></label>
+              <button type="button" disabled={busy || !newName.trim() || !newCode.trim()} onClick={() => void addNewColour()} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50" data-testid="tree-new-add">إضافة لون جديد للشجرة وللكارتيلة</button>
+            </div>
           )}
 
           <p className="text-xs text-slate-500">تُضاف الألوان كألوان فرعية داخل الكارتيلة نفسها: الاسم والكود من الشجرة، ومواصفات الستيكر من الكارتيلة الرئيسية، وباركود مستقل لكل لون. لا يُنشأ مخزون.</p>

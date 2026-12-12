@@ -161,7 +161,10 @@ export const CreateRoll = () => {
 
   useEffect(() => { void loadMasterData(); }, [loadMasterData]);
   // شجرة التصنيف تتبع نوع المستودع المختار (خام/جاهز)؛ مستودع غير مصنّف = كل التصنيفات
-  const whStage = warehouses.find((w) => w.id === warehouseId)?.fabric_stage ?? '';
+  // مستودع بلا نوع معروف: اختيار المرحلة يدوياً حتى لا تختلط تصنيفات الخام والجاهز
+  const [manualStage, setManualStage] = useState<'' | 'RAW' | 'FINISHED'>('');
+  const whStageKnown = warehouses.find((w) => w.id === warehouseId)?.fabric_stage ?? '';
+  const whStage = whStageKnown || manualStage;
   useEffect(() => {
     if (!warehouses.length) return;
     let stale = false;
@@ -530,6 +533,16 @@ export const CreateRoll = () => {
               ))}
             </select>
           </Field>
+
+          {warehouseId && !whStageKnown && (
+            <Field label="مرحلة التصنيف (المستودع غير مصنّف)">
+              <select value={manualStage} onChange={e => setManualStage(e.target.value as '' | 'RAW' | 'FINISHED')} className={inputCls}>
+                <option value="">اختر المرحلة</option>
+                <option value="RAW">خام</option>
+                <option value="FINISHED">جاهز</option>
+              </select>
+            </Field>
+          )}
 
           <Field label={t('locationLabel')}>
             <select value={locationId} onChange={e => setLocationId(e.target.value)} className={inputCls}>

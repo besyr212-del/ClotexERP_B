@@ -5,7 +5,7 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { allocateCartelaSerialNo, resolveCartelaSerialNo, validateManualCartelaSerialNo } from '../services/cartelaSerialService.js';
-import { TreeColorError, addTreeColorsToCartela, computeTreeColorSuggestions, linkCartelaToTree, treeColorSummary } from '../services/cartelaTreeColorService.js';
+import { TreeColorError, addColorToTreeFromCartela, autoLinkCartelaToTree, addTreeColorsToCartela, computeTreeColorSuggestions, linkCartelaToTree, treeColorSummary } from '../services/cartelaTreeColorService.js';
 import { SiblingError, cloneCartelaToSiblings, listSiblingColors } from '../services/cartelaSiblingService.js';
 import { upsertFabricItemCartelaSpecs } from '../services/fabricItemCartelaSpecsService.js';
 import { cleanCartelaDesignNo } from '../utils/cartelaDesignNo.js';
@@ -718,18 +718,36 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     const { companyId } = req.user!;
     const { cartelaId } = req.params as { cartelaId: string };
     if (!z.string().uuid().safeParse(cartelaId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
-    try { return reply.send({ ok: true, data: await computeTreeColorSuggestions(getPool(), companyId, cartelaId) }); }
+    const lv2 = z.string().uuid().safeParse((req.query as Record<string, string>).level2Id);
+    try { return reply.send({ ok: true, data: await computeTreeColorSuggestions(getPool(), companyId, cartelaId, undefined, lv2.success ? lv2.data : null) }); }
     catch (err) { if (treeErr(reply, err)) return reply; throw err; }
   });
   app.post('/:cartelaId/color-suggestions', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const { cartelaId } = req.params as { cartelaId: string };
-    const body = z.object({ categoryIds: z.array(z.string().uuid()).min(1).max(200) }).safeParse(req.body);
+    const body = z.object({ categoryIds: z.array(z.string().uuid()).min(1).max(200), level2Id: z.string().uuid().optional() }).safeParse(req.body);
     if (!z.string().uuid().safeParse(cartelaId).success || !body.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
-      const data = await addTreeColorsToCartela(client, companyId, cartelaId, body.data.categoryIds);
+      const data = await addTreeColorsToCartela(client, companyId, cartelaId, body.data.categoryIds, body.data.level2Id ?? null);
+      await client.query('COMMIT');
+      return reply.status(201).send({ ok: true, data });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      if (treeErr(reply, err)) return reply;
+      throw err;
+    } finally { client.release(); }
+  });
+  app.post('/:cartelaId/tree-colors', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { cartelaId } = req.params as { cartelaId: string };
+    const body = z.object({ name: z.string().min(1).max(120), code: z.string().min(1).max(60), level2Id: z.string().uuid().optional(), addToCartela: z.boolean().optional() }).safeParse(req.body);
+    if (!z.string().uuid().safeParse(cartelaId).success || !body.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await addColorToTreeFromCartela(client, companyId, cartelaId, { ...body.data, level2Id: body.data.level2Id ?? null });
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data });
     } catch (err) {
@@ -745,7 +763,8 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
-      const data = await linkCartelaToTree(client, companyId, cartelaId);
+      const lb = z.object({ level2Id: z.string().uuid().optional() }).safeParse(req.body ?? {});
+      const data = await linkCartelaToTree(client, companyId, cartelaId, lb.success ? lb.data.level2Id ?? null : null);
       await client.query('COMMIT');
       return reply.send({ ok: true, data });
     } catch (err) {
@@ -1155,6 +1174,10 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
           userId,
         ],
       );
+      // ربط تلقائي عند تطابق واحد مؤكد مع الشجرة (لا يُفشل الحفظ)
+      if (await autoLinkCartelaToTree(client, companyId, row.rows[0].id as string)) {
+        row.rows[0] = (await client.query('SELECT * FROM cartela_labels WHERE id=$1 AND company_id=$2', [row.rows[0].id, companyId])).rows[0];
+      }
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data: mapCartelaRow(row.rows[0]) });
     } catch (err) {
@@ -1336,6 +1359,10 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         await syncColorBarcodesForCartela(client, companyId, id, nextSerial);
       }
 
+      // كارتيلة ما زالت خارجية: ربط تلقائي عند تطابق واحد مؤكد مع الشجرة (لا يُفشل الحفظ)
+      if (!fabricItemId && await autoLinkCartelaToTree(client, companyId, id)) {
+        row.rows[0] = (await client.query('SELECT * FROM cartela_labels WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0];
+      }
       await client.query('COMMIT');
       return reply.send({ ok: true, data: mapCartelaRow(row.rows[0]) });
     } catch (err) {

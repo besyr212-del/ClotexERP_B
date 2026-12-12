@@ -696,7 +696,7 @@ export async function advanceStockImportBatch(
         };
         await applyPurchaseImportMaterialCodes(client, companyId, item.id, importNd);
         const trustedDesignCode = importLayout === 'flat_item_color_qty' ? prepared.resolvedInternalCode : undefined;
-        createdCategories += await ensureFabricCategoryChainFromImport(client, companyId, importNd, trustedDesignCode);
+        createdCategories += await ensureFabricCategoryChainFromImport(client, companyId, importNd, trustedDesignCode, prepared.fabricStage ?? null);
 
         const color = await resolveFabricColorForImport(
           client,

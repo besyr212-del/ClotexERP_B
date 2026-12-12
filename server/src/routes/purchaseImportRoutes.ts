@@ -1052,7 +1052,7 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
         if (itemCreatedInBatch) {
           await applyPurchaseImportMaterialCodes(client, companyId, itemId, nd);
         }
-        await ensureFabricCategoryChainFromImport(client, companyId, nd);
+        await ensureFabricCategoryChainFromImport(client, companyId, nd, undefined, batchStage);
 
         const colorResolved = await resolveFabricColorForImport(
           client,
