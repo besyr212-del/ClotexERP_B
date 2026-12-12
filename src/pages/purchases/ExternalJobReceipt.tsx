@@ -24,6 +24,7 @@ import { renderExternalJobDispatchA4Html } from '../../lib/printing/renderExtern
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import i18n from '../../i18n/config';
+import { CategoryPathPicker, emptyCategoryPath, type CategoryPath } from '../../components/inventory/CategoryPathPicker';
 import { ExternalManufacturingLifecycle } from '../../components/purchases/ExternalManufacturingLifecycle';
 
 export const ExternalJobReceipt = () => {
@@ -61,6 +62,7 @@ export const ExternalJobReceipt = () => {
   const [returnedWeightKg, setReturnedWeightKg] = useState('');
   const [destinationWarehouseId, setDestinationWarehouseId] = useState('');
   const [rollStatus, setRollStatus] = useState<'AVAILABLE' | 'DAMAGED'>('AVAILABLE');
+  const [resultPath, setResultPath] = useState<CategoryPath>(emptyCategoryPath);
   const [receiptNotes, setReceiptNotes] = useState('');
   const [savingReceipt, setSavingReceipt] = useState(false);
   const [shortageAmount, setShortageAmount] = useState('');
@@ -124,6 +126,10 @@ export const ExternalJobReceipt = () => {
         returnedWeightKg: returnedWeightKg.trim() ? Number(returnedWeightKg) : null,
         destinationWarehouseId,
         rollStatus,
+        resultMaterialName: resultPath.material && resultPath.dsan ? resultPath.material : null,
+        resultDsan: resultPath.material && resultPath.dsan ? resultPath.dsan : null,
+        resultColorName: resultPath.material && resultPath.dsan && resultPath.colorName ? resultPath.colorName : null,
+        resultColorCode: resultPath.colorCode || null,
         notes: receiptNotes.trim() || null,
       });
       showToast({ type: 'success', message: t('receiptSection.createdSuccess') });
@@ -605,6 +611,14 @@ export const ExternalJobReceipt = () => {
                     <option value="DAMAGED">{t('receiptSection.statusDamaged')}</option>
                   </select>
                 </div>
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-slate-700">التصنيف الناتج (اختياري — بمرحلة المستودع الوجهة، الافتراضي جاهز)</p>
+                <CategoryPathPicker
+                  stage={warehouses.find((w) => w.id === destinationWarehouseId)?.fabric_stage === 'RAW' ? 'RAW' : 'FINISHED'}
+                  value={resultPath}
+                  onChange={setResultPath}
+                />
               </div>
               <div className="space-y-1">
                 <label className="text-sm font-bold text-slate-700">{t('receiptSection.notesLabel')}</label>

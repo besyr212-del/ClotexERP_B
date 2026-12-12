@@ -153,6 +153,7 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
     warehouseId: uuid.safeParse(q.warehouseId).success ? q.warehouseId : null,
     search: q.search?.trim() || null,
     unit: q.unit === 'LENGTH' || q.unit === 'WEIGHT' ? (q.unit as 'LENGTH' | 'WEIGHT') : null,
+    stage: q.stage === 'RAW' || q.stage === 'FINISHED' ? (q.stage as 'RAW' | 'FINISHED') : null,
   });
   app.get('/admin-cost/stock', { preHandler: costGuard }, async (req, reply) => {
     const id = await branchOf(req, reply); if (!id) return;
@@ -168,7 +169,7 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
   const bulkBody = z.object({
     selection: z.object({
       groups: z.array(z.object({ itemId: uuid, colorId: uuid.nullable() })).max(3000).optional(), rollIds: z.array(uuid).max(20000).optional(),
-      warehouseId: uuid.nullable().optional(), unit: z.enum(['LENGTH', 'WEIGHT']).nullable().optional(), allUnpriced: z.boolean().optional(),
+      warehouseId: uuid.nullable().optional(), unit: z.enum(['LENGTH', 'WEIGHT']).nullable().optional(), stage: z.enum(['RAW', 'FINISHED']).nullable().optional(), allUnpriced: z.boolean().optional(),
     }).strict(),
     cost: z.number().positive().max(1e9), basis: z.enum(['METER', 'KG']), currency: z.string().regex(/^[A-Za-z]{2,8}$/),
     mode: z.enum(['MISSING_ONLY', 'ALL']).default('MISSING_ONLY'), setAsDefault: z.object({ level: z.enum(['COLOR', 'ITEM']), effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional() }).strict().nullable().optional(), note: z.string().max(300).nullable().optional(),

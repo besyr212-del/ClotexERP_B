@@ -472,6 +472,8 @@ interface EditRollModalProps {
 
 const EditRollModal = ({ roll, onClose, onSaved }: EditRollModalProps) => {
   const { t } = useTranslation('inventory');
+  // الشجرة بمرحلة خامة التوب نفسها فلا يتكرر اسم الخامة (دسان عادي ودسان -RAW)
+  const stageFilter = roll.item_fabric_stage ?? '';
   const [l1Options, setL1Options] = useState<ApiCategory[]>([]);
   const [l2Options, setL2Options] = useState<ApiCategory[]>([]);
   const [l3Options, setL3Options] = useState<ApiCategory[]>([]);
@@ -500,7 +502,7 @@ const EditRollModal = ({ roll, onClose, onSaved }: EditRollModalProps) => {
     setErr('');
     void (async () => {
       try {
-        const roots = activeCategories(await listCategories({ parentId: null }));
+        const roots = activeCategories(await listCategories({ stage: stageFilter || undefined, parentId: null }));
         if (cancelled) return;
         setL1Options(roots);
 
@@ -514,7 +516,7 @@ const EditRollModal = ({ roll, onClose, onSaved }: EditRollModalProps) => {
           return;
         }
 
-        const level2Rows = activeCategories(await listCategories({ parentId: level1.id }))
+        const level2Rows = activeCategories(await listCategories({ stage: stageFilter || undefined, parentId: level1.id }))
           .filter(isMaterialCodeLevelCategory);
         if (cancelled) return;
         setL2Options(level2Rows);
@@ -531,7 +533,7 @@ const EditRollModal = ({ roll, onClose, onSaved }: EditRollModalProps) => {
           return;
         }
 
-        const level3Rows = activeCategories(await listCategories({ parentId: level2.id }))
+        const level3Rows = activeCategories(await listCategories({ stage: stageFilter || undefined, parentId: level2.id }))
           .filter(isColorNameLevelCategory);
         if (cancelled) return;
         setL3Options(level3Rows);
@@ -547,7 +549,7 @@ const EditRollModal = ({ roll, onClose, onSaved }: EditRollModalProps) => {
           return;
         }
 
-        const level4Rows = activeCategories(await listCategories({ parentId: level3.id }));
+        const level4Rows = activeCategories(await listCategories({ stage: stageFilter || undefined, parentId: level3.id }));
         if (cancelled) return;
         setL4Options(level4Rows);
         const level4 = level4Rows.find((node) => colorCodeMatchesCategory(node, roll.color_code)) ?? null;
@@ -562,21 +564,21 @@ const EditRollModal = ({ roll, onClose, onSaved }: EditRollModalProps) => {
   }, [roll]);
 
   const loadLevel2 = async (parentId: string) => {
-    const rows = activeCategories(await listCategories({ parentId }))
+    const rows = activeCategories(await listCategories({ stage: stageFilter || undefined, parentId }))
       .filter(isMaterialCodeLevelCategory);
     setL2Options(rows);
     return rows;
   };
 
   const loadLevel3 = async (parentId: string) => {
-    const rows = activeCategories(await listCategories({ parentId }))
+    const rows = activeCategories(await listCategories({ stage: stageFilter || undefined, parentId }))
       .filter(isColorNameLevelCategory);
     setL3Options(rows);
     return rows;
   };
 
   const loadLevel4 = async (parentId: string) => {
-    const rows = activeCategories(await listCategories({ parentId }));
+    const rows = activeCategories(await listCategories({ stage: stageFilter || undefined, parentId }));
     setL4Options(rows);
     return rows;
   };
@@ -788,6 +790,7 @@ export const Inventory = () => {
    const [inventoryScope, setInventoryScope] = useState<InventoryScope>(savedView.inventoryScope ?? 'available');
    const [filterWarehouseId, setFilterWarehouseId] = useState(savedView.filterWarehouseId ?? '');
   const [classFilter, setClassFilter] = useState<ClassFilter>(savedView.classFilter ?? EMPTY_CLASS_FILTER);
+  const [stageView, setStageView] = useState<'' | 'RAW' | 'FINISHED'>('');
    const [sortBy, setSortBy] = useState<InventorySortableField>(savedView.sortBy ?? 'created_at');
    const [sortDir, setSortDir] = useState<'asc' | 'desc'>(savedView.sortDir ?? 'desc');
    const [materialSort, setMaterialSort] = useState<InventoryMaterialSort>(savedView.materialSort ?? { field: 'item_name', dir: 'asc' });
@@ -865,6 +868,7 @@ export const Inventory = () => {
             warehouseId: filterWarehouseId || undefined,
             colorId: filterColorId || undefined,
             lotNo: filterLot || undefined,
+            stage: stageView || undefined,
             season: classFilter.season || undefined,
             patternId: classFilter.patternId || undefined,
             page: currentPage,
@@ -934,7 +938,7 @@ export const Inventory = () => {
       } finally {
         if (requestId === rollsRequestIdRef.current) setLoading(false);
       }
-   }, [debouncedSearch, inventoryScope, filterWarehouseId, filterColorId, filterLot, classFilter, sortBy, sortDir, materialSort, selectedMaterialCode, selectedMaterialName]);
+   }, [debouncedSearch, inventoryScope, filterWarehouseId, filterColorId, filterLot, classFilter, stageView, sortBy, sortDir, materialSort, selectedMaterialCode, selectedMaterialName]);
 
   // خيارات فلتر اللوط: لوطات الخامة/البحث والمستودع الحاليين
   useEffect(() => {
@@ -1369,6 +1373,14 @@ return (
             </select>
           </div>
           <ClassificationFilter value={classFilter} onChange={setClassFilter} compact />
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-slate-600">المرحلة</span>
+            <select aria-label="فلتر المرحلة" value={stageView} onChange={(e) => setStageView(e.target.value as '' | 'RAW' | 'FINISHED')} className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-sm">
+              <option value="">الكل</option>
+              <option value="RAW">الخام</option>
+              <option value="FINISHED">الجاهز</option>
+            </select>
+          </div>
           <div className="flex items-center gap-2">
             <span className="text-sm text-slate-600">{t('main.sortLabel')}</span>
             <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg p-1">

@@ -234,7 +234,7 @@ export async function profitability(db: Db, companyId: string, from: string, to:
 // الأتواب بلا تكلفة (أو بلا كمية قابلة للتقييم بوحدة التكلفة) لا تُقيَّم ولا تُحتسب صفراً.
 
 export const ANALYSIS_CURRENCIES = ['USD', 'SYP', 'TRY', 'EGP'];
-export interface StockFilters { warehouseId?: string | null; search?: string | null; unit?: 'LENGTH' | 'WEIGHT' | null; itemIds?: string[] | null }
+export interface StockFilters { warehouseId?: string | null; search?: string | null; unit?: 'LENGTH' | 'WEIGHT' | null; itemIds?: string[] | null; stage?: 'RAW' | 'FINISHED' | null }
 interface StockRate { id: string; scope: 'ROLL' | 'ITEM_COLOR' | 'ITEM'; cost: number; basis: 'METER' | 'KG'; currency: string }
 interface StockRoll {
   id: string; barcode: string; itemId: string; itemName: string; itemCode: string | null; colorId: string | null; colorName: string | null; colorCode: string | null;
@@ -294,6 +294,7 @@ async function loadStockRolls(db: Db, companyId: string, f: StockFilters, status
   const where = ['r.company_id=$1', 'r.status = ANY($2::text[])'];
   if (f.warehouseId) { params.push(f.warehouseId); where.push(`r.warehouse_id=$${params.length}`); }
   if (f.unit === 'LENGTH' || f.unit === 'WEIGHT') { params.push(f.unit); where.push(`r.entry_basis=$${params.length}`); }
+  if (f.stage === 'RAW' || f.stage === 'FINISHED') { params.push(f.stage); where.push(`fi.fabric_stage=$${params.length}`); }
   if (f.itemIds?.length) { params.push(f.itemIds); where.push(`r.item_id = ANY($${params.length}::uuid[])`); }
   if (f.search?.trim()) { params.push(`%${f.search.trim()}%`); where.push(`(fi.name ILIKE $${params.length} OR fi.internal_code ILIKE $${params.length} OR fc.name_ar ILIKE $${params.length} OR fc.color_code ILIKE $${params.length})`); }
   const rows = (await db.query<Record<string, unknown>>(
@@ -481,7 +482,7 @@ export async function branchesValuation(db: Db) {
   return out;
 }
 
-export interface BulkSelection { groups?: Array<{ itemId: string; colorId: string | null }>; rollIds?: string[]; warehouseId?: string | null; unit?: 'LENGTH' | 'WEIGHT' | null; allUnpriced?: boolean }
+export interface BulkSelection { groups?: Array<{ itemId: string; colorId: string | null }>; rollIds?: string[]; warehouseId?: string | null; unit?: 'LENGTH' | 'WEIGHT' | null; stage?: 'RAW' | 'FINISHED' | null; allUnpriced?: boolean }
 export interface DefaultOption { level: 'COLOR' | 'ITEM'; effectiveFrom?: string | null }
 export interface BulkCostInput { selection: BulkSelection; cost: number; basis: 'METER' | 'KG'; currency: string; mode: 'MISSING_ONLY' | 'ALL'; setAsDefault?: DefaultOption | null; note?: string | null }
 export interface BulkCostPreview { selectedRolls: number; affectedRolls: number; alreadyPricedAffected: number; leftUntouched: number; skippedNoQuantity: number; items: number; meters: number; kg: number; newValue: number; currency: string; basis: 'METER' | 'KG'; mode: string; groups: Array<{ item: string; color: string | null; rolls: number }> }
@@ -495,7 +496,7 @@ async function resolveBulkTargets(db: Db, companyId: string, input: BulkCostInpu
   validateCost(input.cost, input.basis, input.currency);
   const s = input.selection ?? {};
   if (!s.groups?.length && !s.rollIds?.length && !s.allUnpriced) throw fail('حدّد ما تريد تسعيره (خامات/ألوان/أتواب أو غير المسعّر)');
-  const rolls = await loadStockRolls(db, companyId, { warehouseId: s.warehouseId ?? null, unit: s.unit ?? null });
+  const rolls = await loadStockRolls(db, companyId, { warehouseId: s.warehouseId ?? null, unit: s.unit ?? null, stage: s.stage ?? null });
   const gk = new Set((s.groups ?? []).map((g) => `${g.itemId}|${g.colorId ?? ''}`)); const ids = new Set(s.rollIds ?? []);
   const selected = rolls.filter((r) => gk.has(`${r.itemId}|${r.colorId ?? ''}`) || ids.has(r.id) || (s.allUnpriced && !r.rate));
   const eligible = input.mode === 'ALL' ? selected : selected.filter((r) => !r.rate);

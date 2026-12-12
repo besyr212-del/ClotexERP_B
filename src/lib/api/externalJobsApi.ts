@@ -259,6 +259,11 @@ export async function createExternalJobReceipt(
     returnedWeightKg?: number | null;
     destinationWarehouseId: string;
     rollStatus: 'AVAILABLE' | 'DAMAGED';
+    resultItemId?: string | null;
+    resultMaterialName?: string | null;
+    resultDsan?: string | null;
+    resultColorName?: string | null;
+    resultColorCode?: string | null;
     notes?: string | null;
   },
 ) {

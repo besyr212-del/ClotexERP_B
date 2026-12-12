@@ -47,6 +47,7 @@ export interface FabricRollDto {
   item_name?: string;
   internal_code?: string;
   supplier_code_item?: string;
+  item_fabric_stage?: 'RAW' | 'FINISHED' | null;
   color_name_ar?: string;
   color_name_tr?: string;
   color_code?: string;
@@ -95,6 +96,7 @@ export interface InventoryMovementDto {
 export interface FabricRollListFilters {
   /** تصنيف داخلي: موسم / نمط القماش (معرّف أو none). */
   season?: string;
+  stage?: 'RAW' | 'FINISHED';
   patternId?: string;
   search?: string;
   barcode?: string;
@@ -258,6 +260,7 @@ export async function listFabricRolls(filters: FabricRollListFilters = {}): Prom
   if (filters.status)      q.set('status',       filters.status);
   if (filters.warehouseId) q.set('warehouseId',  filters.warehouseId);
   if (filters.season)      q.set('season',       filters.season);
+  if (filters.stage)       q.set('stage',        filters.stage);
   if (filters.patternId)   q.set('patternId',    filters.patternId);
   if (filters.locationId)  q.set('locationId',   filters.locationId);
   if (filters.itemId)      q.set('itemId',       filters.itemId);

@@ -205,6 +205,16 @@ export async function findOrCreateColor(
         const conflict = await findColorConflictForItem(client, companyId, itemId, colorName, code);
         if (conflict) throw Object.assign(new Error(`تعارض تصنيف: ${conflict}`), { code: 'CLASSIFICATION_CONFLICT', statusCode: 409 });
       }
+      // ربط الكود لاحقاً بلا تكرار: لون بلا كود بالاسم نفسه غير مستعمل إطلاقاً (لا أتواب/متغيرات/كارتيلات) يُكمَّل كوده بدل إنشاء لون ثانٍ
+      for (const c of cands.filter((x) => !realCode(x))) {
+        const used = (await client.query<{ n: string }>(
+          `SELECT ((SELECT count(*) FROM fabric_rolls WHERE color_id=$1) + (SELECT count(*) FROM fabric_item_variants WHERE color_id=$1)
+                 + (SELECT count(*) FROM cartela_label_colors WHERE fabric_color_id=$1))::text AS n`, [c.id])).rows[0];
+        if (Number(used?.n ?? 0) === 0) {
+          await client.query(`UPDATE fabric_colors SET color_code=$2, updated_at=now() WHERE id=$1`, [c.id, code]);
+          return c.id;
+        }
+      }
     } else if (cands.length) {
       // بلا كود في المستند: يُفضَّل اللون بلا كود؛ وإلا لون الخامة نفسها؛ وعند وجود أكثر من كود محتمل لا يختار النظام.
       const noCode = cands.filter((c) => !realCode(c));

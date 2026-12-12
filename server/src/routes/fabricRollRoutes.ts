@@ -170,6 +170,7 @@ const ROLL_COLUMNS = `
   fi.name          AS item_name,
   fi.internal_code AS internal_code,
   fi.supplier_code AS supplier_code_item,
+  fi.fabric_stage AS item_fabric_stage,
   fc.name_ar       AS color_name_ar,
   fc.name_tr       AS color_name_tr,
   fc.color_code    AS color_code,
@@ -446,6 +447,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     if (warehouseId) { conds.push(`fr.warehouse_id = $${p}`);      params.push(warehouseId);       p++; }
     if (locationId)  { conds.push(`fr.location_id = $${p}`);       params.push(locationId);        p++; }
     if (itemId)      { conds.push(`fr.item_id = $${p}`);           params.push(itemId);            p++; }
+    if (q.stage === 'RAW' || q.stage === 'FINISHED') { conds.push(`fi.fabric_stage = $${p}`); params.push(q.stage); p++; }
     if (season)      { conds.push(`fi.season = $${p}`);            params.push(season);            p++; }
     if (patternId === 'none') conds.push('fi.pattern_id IS NULL');
     else if (patternId) { conds.push(`fi.pattern_id = $${p}::uuid`); params.push(patternId); p++; }

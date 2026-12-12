@@ -88,7 +88,13 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     if (unit) { conditions.push(`fi.unit=$${p}`); params.push(unit); p++; }
     if (season) { conditions.push(`fi.season=$${p}`); params.push(season); p++; }
     // فصل المرحلة تعريفي: خام يرى الخام فقط وجاهز يرى الجاهز فقط (stage=RAW|FINISHED)
-    if (q.stage === 'RAW' || q.stage === 'FINISHED') { conditions.push(`fi.fabric_stage=$${p}`); params.push(q.stage); p++; }
+    // الخامة غير الموسومة بمرحلة تظهر فقط إن لم يكن لها شقيق بالاسم والكود في المرحلة المطلوبة (فلا يتكرر الاسم)
+    if (q.stage === 'RAW' || q.stage === 'FINISHED') {
+      conditions.push(`(fi.fabric_stage=$${p} OR (fi.fabric_stage IS NULL AND NOT EXISTS (
+        SELECT 1 FROM fabric_items s WHERE s.company_id=fi.company_id AND s.fabric_stage=$${p} AND lower(btrim(s.name))=lower(btrim(fi.name))
+          AND lower(regexp_replace(btrim(coalesce(nullif(s.supplier_code,''),s.internal_code)),'-raw[0-9]*$','','i'))=lower(regexp_replace(btrim(coalesce(nullif(fi.supplier_code,''),fi.internal_code)),'-raw[0-9]*$','','i')))))`);
+      params.push(q.stage); p++;
+    }
     if (patternId === 'none') conditions.push('fi.pattern_id IS NULL');
     else if (patternId) { conditions.push(`fi.pattern_id=$${p}::uuid`); params.push(patternId); p++; }
 
