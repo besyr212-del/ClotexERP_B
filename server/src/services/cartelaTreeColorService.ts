@@ -269,24 +269,3 @@ export async function addColorToTreeFromCartela(
   const added = input.addToCartela === false ? null : await addTreeColorsToCartela(client, companyId, cartelaId, [l3], l2);
   return { categoryId: l3, codeCategoryId: l4, createdColour, createdCode, added };
 }
-
-/**
- * ربط تلقائي لكارتيلة خارجية غير مرتبطة عند تطابق واحد مؤكد فقط (خامة + دسان + مرحلة الجاهز) بالشجرة.
- * لا ربط عند عدم التطابق أو عند أكثر من احتمال (يُطلب اختيار صريح)، ولا يُفشل الحفظ أبداً (نقطة حفظ داخلية).
- * لا يمسّ الرقم التسلسلي ولا ألوان الكارتيلة ولا باركوداتها.
- */
-export async function autoLinkCartelaToTree(client: PoolClient, companyId: string, cartelaId: string): Promise<boolean> {
-  await client.query('SAVEPOINT auto_link_tree');
-  try {
-    const c = await loadCartela(client, companyId, cartelaId);
-    if (c.fabric_item_id) { await client.query('RELEASE SAVEPOINT auto_link_tree'); return false; }
-    const sug = await computeTreeColorSuggestions(client, companyId, cartelaId, c);
-    if (!sug.treeMatched || sug.ambiguousMatches.length) { await client.query('RELEASE SAVEPOINT auto_link_tree'); return false; }
-    const r = await linkCartelaToTree(client as PoolClient, companyId, cartelaId);
-    await client.query('RELEASE SAVEPOINT auto_link_tree');
-    return !r.alreadyLinked;
-  } catch {
-    await client.query('ROLLBACK TO SAVEPOINT auto_link_tree');
-    return false;
-  }
-}

@@ -5,7 +5,7 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { allocateCartelaSerialNo, resolveCartelaSerialNo, validateManualCartelaSerialNo } from '../services/cartelaSerialService.js';
-import { TreeColorError, addColorToTreeFromCartela, autoLinkCartelaToTree, addTreeColorsToCartela, computeTreeColorSuggestions, linkCartelaToTree, treeColorSummary } from '../services/cartelaTreeColorService.js';
+import { TreeColorError, addColorToTreeFromCartela, addTreeColorsToCartela, computeTreeColorSuggestions, linkCartelaToTree, treeColorSummary } from '../services/cartelaTreeColorService.js';
 import { SiblingError, cloneCartelaToSiblings, listSiblingColors } from '../services/cartelaSiblingService.js';
 import { upsertFabricItemCartelaSpecs } from '../services/fabricItemCartelaSpecsService.js';
 import { cleanCartelaDesignNo } from '../utils/cartelaDesignNo.js';
@@ -1174,10 +1174,6 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
           userId,
         ],
       );
-      // ربط تلقائي عند تطابق واحد مؤكد مع الشجرة (لا يُفشل الحفظ)
-      if (await autoLinkCartelaToTree(client, companyId, row.rows[0].id as string)) {
-        row.rows[0] = (await client.query('SELECT * FROM cartela_labels WHERE id=$1 AND company_id=$2', [row.rows[0].id, companyId])).rows[0];
-      }
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data: mapCartelaRow(row.rows[0]) });
     } catch (err) {
@@ -1359,10 +1355,6 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         await syncColorBarcodesForCartela(client, companyId, id, nextSerial);
       }
 
-      // كارتيلة ما زالت خارجية: ربط تلقائي عند تطابق واحد مؤكد مع الشجرة (لا يُفشل الحفظ)
-      if (!fabricItemId && await autoLinkCartelaToTree(client, companyId, id)) {
-        row.rows[0] = (await client.query('SELECT * FROM cartela_labels WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0];
-      }
       await client.query('COMMIT');
       return reply.send({ ok: true, data: mapCartelaRow(row.rows[0]) });
     } catch (err) {

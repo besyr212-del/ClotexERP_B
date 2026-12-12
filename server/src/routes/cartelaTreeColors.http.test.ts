@@ -77,9 +77,8 @@ test('cartela phase 2: colour suggestions from the tree, stock only for quantiti
     const l2b = await cat(l1, '264500', ''); const l3b = await cat(l2b, '', 'احمر'); await cat(l3b, 'V1', '');
     const treeOnly = (await adm('POST', '/api/cartela', { artCode: 'GABARDEEN POPLIN', designNo: '264500', title: 'z' })).json().data;
     // الإنشاء يربط تلقائياً عند تطابق واحد مؤكد؛ نُعيد الحالة «خارجية قديمة غير مرتبطة» لاختبار شاشة الاقتراحات/الربط اليدوي
-    assert.ok((await q('SELECT fabric_item_id FROM cartela_labels WHERE id=ANY($1::uuid[])', [[ext.id, treeOnly.id]])).every((r: any) => r.fabric_item_id), 'ربط تلقائي عند تطابق واحد');
+    assert.ok((await q('SELECT fabric_item_id FROM cartela_labels WHERE id=ANY($1::uuid[])', [[ext.id, treeOnly.id]])).every((r: any) => r.fabric_item_id === null), 'لا ربط تلقائي أبداً: القرار للمستخدم');
     assert.equal((await q('SELECT fabric_item_id FROM cartela_labels WHERE id=$1', [other.id]))[0].fabric_item_id, null, 'بلا تطابق: تبقى خارجية');
-    await q('UPDATE cartela_labels SET fabric_item_id=NULL WHERE id=ANY($1::uuid[])', [[ext.id, treeOnly.id]]);
     const ls = (await adm('GET', '/api/cartela/link-suggestions')).json().data as Array<Record<string, any>>;
     const a1 = ls.find((x) => x.cartela_id === ext.id)!, a2 = ls.find((x) => x.cartela_id === treeOnly.id)!;
     assert.equal(a1.tree_colors_count, 3); assert.equal(a1.tree_colors_in_stock, 1);
