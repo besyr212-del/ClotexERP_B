@@ -95,6 +95,11 @@ export const custodyRoutes: FastifyPluginAsync = async (app) => {
     try { return reply.send({ ok: true, data: await getCustodyDetail(getPool(), req.user!.companyId, (req.params as { id: string }).id) }); }
     catch (e) { return handleFinanceError(reply, e); }
   });
+  app.get('/:id/audit', async (req, reply) => {
+    const d = await getCustodyDetail(getPool(), req.user!.companyId, (req.params as { id: string }).id).catch((e) => e);
+    if (d instanceof Error) return handleFinanceError(reply, d);
+    return reply.send({ ok: true, data: d.audit });
+  });
   app.get('/:id/print', async (req, reply) => {
     try { return reply.send({ ok: true, data: await getCustodyDetail(getPool(), req.user!.companyId, (req.params as { id: string }).id) }); }
     catch (e) { return handleFinanceError(reply, e); }

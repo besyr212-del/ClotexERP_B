@@ -54,6 +54,7 @@ import { attendanceRoutes } from './routes/attendanceRoutes.js';
 import { reportRoutes } from './routes/reportRoutes.js';
 import { financeRoutes } from './routes/financeRoutes.js';
 import { accountsTreeRoutes } from './routes/accountsTreeRoutes.js';
+import { accountingReportsRoutes } from './routes/accountingReportsRoutes.js';
 import { custodyRoutes, custodySettlementRoutes } from './routes/custodyRoutes.js';
 import { openingBalanceRoutes } from './routes/openingBalanceRoutes.js';
 import { salesInvoiceRoutes } from './routes/salesInvoiceRoutes.js';
@@ -217,6 +218,7 @@ export async function buildApp() {
   await app.register(reportRoutes, { prefix: '/api/reports' });
   await app.register(financeRoutes, { prefix: '/api/finance' });
   await app.register(accountsTreeRoutes, { prefix: '/api/accounts-tree' });
+  await app.register(accountingReportsRoutes, { prefix: '/api/accounting-reports' });
   await app.register(custodyRoutes, { prefix: '/api/custody' });
   await app.register(custodySettlementRoutes, { prefix: '/api/custody-settlements' });
   await app.register(openingBalanceRoutes, { prefix: '/api/finance/opening-balances' });

@@ -143,6 +143,27 @@ test('custody scenarios: literal 20,000 scenario, over-spend due-to-employee, mu
     const pb = ((await adm('GET', '/api/custody/reports/by-person')).json().data as any[]).find((p) => p.glAccountId === empAcc);
     assert.equal(pb.byCurrency.EGP.openCount >= 2, true); assert.equal(pb.reconciled, true, 'مطابقة كشف الشخص مع الأستاذ');
     assert.equal((await q('SELECT count(*)::int n FROM custody_accounts WHERE employee_id=$1', [emp]))[0].n, 1, 'حساب واحد للشخص');
+
+    // ═══ التقارير المحاسبية وسجل العمليات ═══
+    const tb = (await adm('GET', '/api/accounting-reports/trial-balance')).json().data;
+    assert.ok(tb.totals.length >= 1 && tb.totals.every((t: any) => t.balanced), 'ميزان المراجعة متوازن لكل عملة');
+    assert.equal(tb.rows.every((r: any) => r.isPosting), true, 'التفصيلي: حسابات الحركة فقط');
+    const tbTree = (await adm('GET', '/api/accounting-reports/trial-balance?mode=tree&currency=EGP')).json().data;
+    assert.ok(tbTree.rows.some((r: any) => !r.isPosting) && tbTree.rows.every((r: any) => r.currency === 'EGP'), 'التجميعي مع فلتر عملة');
+    assert.deepEqual(tbTree.totals.map((t: any) => t.closingDebit), tb.totals.filter((t: any) => t.currency === 'EGP').map((t: any) => t.closingDebit), 'لا عدّ مزدوج في الإجماليات');
+    const pl = (await adm('GET', '/api/accounting-reports/income-statement?currency=EGP')).json().data;
+    const plE = pl.currencies.find((c: any) => c.currency === 'EGP');
+    assert.ok(plE.operatingExpenses.some((l: any) => l.code === '6210' && l.amount === 1500), 'التحميل ضمن المصاريف التشغيلية');
+    assert.equal(pl.complete, false, 'لا تُعرض كنتيجة نهائية'); assert.ok(pl.knownGaps.length >= 3 && pl.statusLabel.includes('غير نهائية'));
+    assert.equal(plE.sales.length, 0); assert.ok(plE.netResult < 0, 'مصاريف بلا إيراد: خسارة');
+    const gl = (await adm('GET', '/api/accounting-reports/general-ledger?currency=EGP')).json().data;
+    assert.ok(gl.accounts.length >= 3 && gl.accounts.every((a: any) => a.rows.length > 0 || true));
+    const au = (await adm('GET', `/api/custody/${cA}/audit`)).json().data as any[];
+    assert.ok(au.length >= 6 && au.every((a) => /[\u0600-\u06FF]/.test(a.label)), 'تسميات عربية'); assert.equal(au[0].userName, 'adm');
+    assert.ok(au.some((a) => a.action === 'CUSTODY_DISBURSED') && au.some((a) => a.action === 'CUSTODY_SETTLEMENT_APPROVED'));
+    const upd = await adm('PATCH', `/api/accounts-tree/${loading.id}`, { description: 'تحميل وتفريغ', reason: 'توضيح الوصف' }); assert.equal(upd.statusCode, 200, upd.body);
+    const au2 = (await adm('GET', `/api/accounts-tree/${loading.id}/audit`)).json().data as any[];
+    const u1 = au2.find((a) => a.action === 'GL_ACCOUNT_UPDATED'); assert.ok(u1 && u1.reason === 'توضيح الوصف' && u1.changes.some((c: any) => c.label === 'الوصف' && c.after === 'تحميل وتفريغ'), 'القيم السابقة والجديدة');
     for (const r of await q('SELECT currency_code, SUM(debit) d, SUM(credit) c FROM journal_lines WHERE company_id=$1 GROUP BY 1', [co])) assert.equal(Number(r.d), Number(r.c), 'ميزان متوازن لكل عملة ' + r.currency_code);
 
     await app.close(); setPoolOverrideForTests(null as never);

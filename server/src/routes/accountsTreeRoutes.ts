@@ -1,3 +1,4 @@
+import { getAuditTrail } from '../services/auditTrailService.js';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
@@ -111,6 +112,13 @@ export const accountsTreeRoutes: FastifyPluginAsync = async (app) => {
     parentId: uuid.nullable().optional(), code: z.string().trim().max(30).optional().nullable(), name: z.string().trim().min(1).max(200), accountType: type.optional(),
     isPosting: z.boolean(), voucherUsable: z.boolean().optional(), description: z.string().max(500).optional().nullable(),
   });
+  app.get('/:id/audit', async (req, reply) => {
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    if (!uuid.safeParse(id).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    return reply.send({ ok: true, data: await getAuditTrail(getPool(), companyId, [{ type: 'gl_account', id }]) });
+  });
+
   app.post('/', async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
     const b = createBody.safeParse(req.body);

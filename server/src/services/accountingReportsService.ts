@@ -1,0 +1,171 @@
+import type { Pool, PoolClient } from 'pg';
+import { getPool } from '../db/pool.js';
+import { GL_KEYS } from './glCoaService.js';
+import { getGlTrialBalance } from './glReportService.js';
+import { getAccountStatement } from './glAccountManagementService.js';
+
+type Db = Pool | PoolClient;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const okDate = (v?: string) => (v && DATE_RE.test(v) ? v : undefined);
+
+/* ═════════════ ميزان المراجعة ═════════════ */
+export interface TrialBalanceLine {
+  accountId: string; code: string; name: string; level: number; isPosting: boolean; currency: string;
+  openingDebit: number; openingCredit: number; periodDebit: number; periodCredit: number; closingDebit: number; closingCredit: number;
+}
+
+/**
+ * ميزان المراجعة (يعتمد خدمة getGlTrialBalance القائمة) مع فلتر عملة، وعرض تفصيلي (حسابات الحركة فقط)
+ * أو تجميعي (شجرة: المجموعات تجمع أبناءها). الإجماليات تُحسب من حسابات الحركة فقط (لا عدّ مزدوج) ولكل عملة على حدة.
+ */
+export async function getTrialBalanceReport(companyId: string, q: { fromDate?: string; toDate?: string; currency?: string; mode?: 'detail' | 'tree' }) {
+  const base = await getGlTrialBalance(companyId, { fromDate: okDate(q.fromDate), toDate: okDate(q.toDate) });
+  const ccy = q.currency?.trim().toUpperCase() || null;
+  const accs = (await getPool().query(`SELECT id, code, name, parent_id, is_posting FROM gl_accounts WHERE company_id=$1 ORDER BY sort_order, code`, [companyId])).rows;
+  const byId = new Map(accs.map((a) => [a.id as string, a]));
+  const levelOf = (id: string) => { let l = 0; let cur = byId.get(id)?.parent_id as string | null; while (cur && l < 20) { l++; cur = byId.get(cur)?.parent_id ?? null; } return l; };
+  const leaf = base.rows.filter((r) => !ccy || r.currency_code === ccy);
+  const mk = (a: { id: string; code: string; name: string; is_posting: boolean }, c: string, od: number, oc: number, pd: number, pc: number): TrialBalanceLine => {
+    const net = od - oc + pd - pc;
+    return { accountId: a.id, code: a.code, name: a.name, level: levelOf(a.id), isPosting: a.is_posting, currency: c,
+      openingDebit: r2(od), openingCredit: r2(oc), periodDebit: r2(pd), periodCredit: r2(pc), closingDebit: r2(net > 0 ? net : 0), closingCredit: r2(net < 0 ? -net : 0) };
+  };
+  let rows: TrialBalanceLine[];
+  if (q.mode === 'tree') {
+    const sums = new Map<string, { od: number; oc: number; pd: number; pc: number }>();
+    for (const r of leaf) {
+      let cur: string | null = r.account_id; let g = 0;
+      while (cur && g++ < 25) {
+        const k = `${cur}|${r.currency_code}`; const s = sums.get(k) ?? { od: 0, oc: 0, pd: 0, pc: 0 };
+        s.od += r.opening_debit; s.oc += r.opening_credit; s.pd += r.period_debit; s.pc += r.period_credit; sums.set(k, s);
+        cur = (byId.get(cur)?.parent_id as string | null) ?? null;
+      }
+    }
+    rows = [...sums.entries()].map(([k, s]) => { const [id, c] = k.split('|'); return mk(byId.get(id)!, c, s.od, s.oc, s.pd, s.pc); });
+    const order = new Map(accs.map((a, i) => [a.id as string, i]));
+    rows.sort((x, y) => (order.get(x.accountId)! - order.get(y.accountId)!) || x.currency.localeCompare(y.currency));
+  } else {
+    rows = leaf.map((r) => mk({ id: r.account_id, code: r.code, name: r.name, is_posting: true }, r.currency_code, r.opening_debit, r.opening_credit, r.period_debit, r.period_credit));
+  }
+  // الإجماليات من حسابات الحركة فقط، لكل عملة
+  const totals = new Map<string, { od: number; oc: number; pd: number; pc: number; cd: number; cc: number }>();
+  for (const r of leaf) {
+    const t = totals.get(r.currency_code) ?? { od: 0, oc: 0, pd: 0, pc: 0, cd: 0, cc: 0 };
+    t.od += r.opening_debit; t.oc += r.opening_credit; t.pd += r.period_debit; t.pc += r.period_credit; t.cd += r.closing_debit; t.cc += r.closing_credit; totals.set(r.currency_code, t);
+  }
+  return {
+    filters: { fromDate: okDate(q.fromDate) ?? null, toDate: okDate(q.toDate) ?? null, currency: ccy, mode: q.mode === 'tree' ? 'tree' : 'detail' },
+    rows,
+    totals: [...totals.entries()].map(([currency, t]) => ({
+      currency, openingDebit: r2(t.od), openingCredit: r2(t.oc), periodDebit: r2(t.pd), periodCredit: r2(t.pc), closingDebit: r2(t.cd), closingCredit: r2(t.cc),
+      balanced: r2(t.cd) === r2(t.cc) && r2(t.pd) === r2(t.pc),
+    })).sort((a, b) => a.currency.localeCompare(b.currency)),
+  };
+}
+
+/* ═════════════ قائمة الأرباح والخسائر ═════════════ */
+export interface IncomeLine { code: string; name: string; amount: number }
+export interface IncomeStatementCurrency {
+  currency: string;
+  sales: IncomeLine[]; salesDeductions: IncomeLine[]; netSales: number;
+  costOfSales: IncomeLine[]; totalCostOfSales: number; grossProfit: number;
+  operatingExpenses: IncomeLine[]; totalOperatingExpenses: number; operatingResult: number;
+  otherIncome: IncomeLine[]; otherExpenses: IncomeLine[]; netResult: number;
+}
+
+/**
+ * قائمة الأرباح والخسائر من القيود والحسابات (لا من فواتير المبيعات)، لكل عملة على حدة.
+ * التصنيف حسب مفتاح النظام: مبيعات | مرتجعات/حسومات (تخصم من المبيعات) | تكلفة البضاعة + أجور المصنعية الخارجية
+ * (تُخفَّض بمرتجعات المشتريات) | مصاريف تشغيلية (بقية المصروفات) | إيرادات/مصاريف أخرى (بقية الإيرادات وفروق الصرف).
+ * النتيجة «غير نهائية» ما دامت هناك فجوات ترحيل معروفة أو تحذيرات بيانات — تُعرض صراحةً في warnings/knownGaps.
+ */
+export async function getIncomeStatement(companyId: string, q: { fromDate?: string; toDate?: string; currency?: string }) {
+  const db = getPool();
+  const from = okDate(q.fromDate), to = okDate(q.toDate);
+  const ccyF = q.currency?.trim().toUpperCase() || null;
+  const params: unknown[] = [companyId]; let w = `jl.company_id=$1 AND je.status='POSTED' AND je.source_type <> 'OPENING'`;
+  if (from) { params.push(from); w += ` AND je.entry_date >= $${params.length}::date`; }
+  if (to) { params.push(to); w += ` AND je.entry_date <= $${params.length}::date`; }
+  if (ccyF) { params.push(ccyF); w += ` AND COALESCE(NULLIF(jl.currency_code,''),'USD') = $${params.length}`; }
+  const res = await db.query(
+    `SELECT a.code, a.name, a.account_type, a.system_key, COALESCE(NULLIF(jl.currency_code,''),'USD') AS ccy, SUM(jl.debit - jl.credit) AS net
+       FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id AND je.company_id=jl.company_id
+       JOIN gl_accounts a ON a.id=jl.gl_account_id AND a.company_id=jl.company_id
+      WHERE ${w} AND a.account_type IN ('REVENUE','EXPENSE') GROUP BY 1,2,3,4,5 ORDER BY a.code`, params);
+
+  const by = new Map<string, IncomeStatementCurrency>();
+  const get = (c: string): IncomeStatementCurrency => {
+    let x = by.get(c);
+    if (!x) { x = { currency: c, sales: [], salesDeductions: [], netSales: 0, costOfSales: [], totalCostOfSales: 0, grossProfit: 0, operatingExpenses: [], totalOperatingExpenses: 0, operatingResult: 0, otherIncome: [], otherExpenses: [], netResult: 0 }; by.set(c, x); }
+    return x;
+  };
+  const COST_KEYS: string[] = [GL_KEYS.COGS, GL_KEYS.EXTERNAL_JOB_FEE_EXPENSE];
+  for (const r of res.rows) {
+    const net = Number(r.net); if (Math.abs(net) < 0.005) continue;
+    const c = get(r.ccy); const key = r.system_key as string | null; const line = (amount: number): IncomeLine => ({ code: r.code, name: r.name, amount: r2(amount) });
+    if (key === GL_KEYS.SALES_REVENUE) c.sales.push(line(-net));
+    else if (key === GL_KEYS.SALES_RETURNS || key === GL_KEYS.SALES_DISCOUNT_ALLOWANCE) c.salesDeductions.push(line(net));
+    else if (key && COST_KEYS.includes(key)) c.costOfSales.push(line(net));
+    else if (key === GL_KEYS.PURCHASE_RETURNS) c.costOfSales.push({ ...line(net), name: `${r.name} (تخفيض تكلفة)` }); // دائن => سالب في التكلفة
+    else if (key === GL_KEYS.FX_GAIN_LOSS) (net <= 0 ? c.otherIncome : c.otherExpenses).push(line(Math.abs(net)));
+    else if (r.account_type === 'REVENUE') c.otherIncome.push(line(-net));
+    else c.operatingExpenses.push(line(net));
+  }
+  const sum = (l: IncomeLine[]) => r2(l.reduce((a, x) => a + x.amount, 0));
+  for (const c of by.values()) {
+    c.netSales = r2(sum(c.sales) - sum(c.salesDeductions));
+    c.totalCostOfSales = sum(c.costOfSales); c.grossProfit = r2(c.netSales - c.totalCostOfSales);
+    c.totalOperatingExpenses = sum(c.operatingExpenses); c.operatingResult = r2(c.grossProfit - c.totalOperatingExpenses);
+    c.netResult = r2(c.operatingResult + sum(c.otherIncome) - sum(c.otherExpenses));
+  }
+
+  // ───── فحوص اكتمال الترحيل ─────
+  const warnings: string[] = [];
+  const dp: unknown[] = [companyId]; let dw = `si.company_id=$1 AND si.document_status='CONFIRMED'`;
+  if (from) { dp.push(from); dw += ` AND si.invoice_date >= $${dp.length}::date`; }
+  if (to) { dp.push(to); dw += ` AND si.invoice_date <= $${dp.length}::date`; }
+  const cov = (await db.query(
+    `SELECT COUNT(*)::int AS invoices,
+            COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM journal_entries je WHERE je.company_id=si.company_id AND je.source_type='SALES_INVOICE' AND je.source_id=si.id))::int AS no_gl,
+            COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM journal_entries je JOIN journal_lines jl ON jl.entry_id=je.id JOIN gl_accounts a ON a.id=jl.gl_account_id AND a.system_key=$${dp.length + 1}
+                                                WHERE je.company_id=si.company_id AND je.source_type='SALES_INVOICE' AND je.source_id=si.id))::int AS no_cogs
+       FROM sales_invoices si WHERE ${dw}`, [...dp, GL_KEYS.COGS])).rows[0];
+  if (cov.no_gl > 0) warnings.push(`${cov.no_gl} من ${cov.invoices} فاتورة مبيعات معتمدة في الفترة بلا قيد محاسبي: الإيرادات ناقصة.`);
+  if (cov.no_cogs > 0) warnings.push(`${cov.no_cogs} من ${cov.invoices} فاتورة مبيعات بلا سطر تكلفة بضاعة (لا تكلفة وحدة معروفة للرولات): مجمل الربح مبالغ فيه بهذا القدر.`);
+  for (const c of by.values()) {
+    if (sum(c.sales) > 0 && c.currency !== 'USD' && c.totalCostOfSales === 0) warnings.push(`عملة ${c.currency}: مبيعات بلا أي تكلفة بضاعة، لأن تكلفة البضاعة تُرحَّل دائماً بالدولار ولا تُجمع مع عملة أخرى — لا يُعتمد مجمل الربح لهذه العملة.`);
+  }
+  const knownGaps = [
+    'حركات الجرد (زيادة/نقص) والتالف والهالك وتحويلات المستودعات لا تُرحَّل إلى دفتر الأستاذ.',
+    'تكلفة التصنيع الداخلي (غزل/تسدية/نسيج/جودة) لا تُرحَّل محاسبياً؛ لا يوجد حساب «إنتاج تحت التشغيل».',
+    'تكلفة البضاعة المباعة تُحمَّل بالدولار فقط وعند توفّر تكلفة وحدة الرول.',
+  ];
+  return {
+    filters: { fromDate: from ?? null, toDate: to ?? null, currency: ccyF },
+    currencies: [...by.values()].sort((a, b) => a.currency.localeCompare(b.currency)),
+    coverage: { salesInvoices: cov.invoices, withoutJournal: cov.no_gl, withoutCogs: cov.no_cogs },
+    warnings, knownGaps,
+    complete: warnings.length === 0 && knownGaps.length === 0,
+    statusLabel: 'نتيجة غير نهائية — لا تُعتمد كربح فعلي قبل معالجة التحذيرات وفجوات الترحيل المذكورة',
+  };
+}
+
+/* ═════════════ دفتر الأستاذ العام ═════════════ */
+export async function getGeneralLedger(db: Db, companyId: string, q: { fromDate?: string; toDate?: string; currency?: string; search?: string; accountId?: string }) {
+  const from = okDate(q.fromDate), to = okDate(q.toDate);
+  let ids: string[];
+  if (q.accountId) ids = [q.accountId];
+  else {
+    const p: unknown[] = [companyId]; let w = `jl.company_id=$1 AND je.status='POSTED'`;
+    if (from) { p.push(from); w += ` AND je.entry_date >= $${p.length}::date`; }
+    if (to) { p.push(to); w += ` AND je.entry_date <= $${p.length}::date`; }
+    const r = await db.query(
+      `SELECT DISTINCT a.id, a.code FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id AND je.company_id=jl.company_id JOIN gl_accounts a ON a.id=jl.gl_account_id WHERE ${w} ORDER BY a.code LIMIT 81`, p);
+    ids = r.rows.slice(0, 80).map((x) => x.id as string);
+    if (r.rows.length > 80) return { truncated: true, accounts: [], note: 'عدد الحسابات ذات الحركة كبير: ضيّق الفترة أو اختر حساباً.' };
+  }
+  const accounts = [];
+  for (const id of ids) accounts.push(await getAccountStatement(db, companyId, id, { dateFrom: from, dateTo: to, currency: q.currency, search: q.search }));
+  return { truncated: false, accounts: accounts.filter((a) => a.rows.length > 0 || Object.values(a.opening).some((v) => Math.abs(v) > 0.004)) };
+}

@@ -4,6 +4,8 @@ import {validateCustomerOrderVoucherLink} from '../services/customerOrderVoucher
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { assertVoucherUsableAccount } from '../services/glAccountManagementService.js';
+import { insertAuditLog } from '../services/auditLogService.js';
+import { AUDIT_ACTION_LABELS, getAuditTrail } from '../services/auditTrailService.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
@@ -478,6 +480,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
         await replaceVoucherLines(client, companyId, ins.rows[0].id, d.lines, currencyCode, exchangeRateToUsd, d.voucherType, userId, usdConverted);
       }
 
+      await insertAuditLog(client, { companyId, userId, action: 'VOUCHER_CREATED', entityType: 'voucher', entityId: ins.rows[0].id, details: { voucherNo: ins.rows[0].voucher_no, voucherType: d.voucherType, amount: d.amount, currencyCode, partyType: d.partyType ?? null } });
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data: ins.rows[0] });
     } catch (error) {
@@ -591,6 +594,23 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // Financial confirm: lock voucher (DRAFT), cashbox + GL + invoice paid/remaining in one transaction.
+  app.get('/:id/audit', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    if (!z.string().uuid().safeParse(id).success) return sendError(reply, 400, 'معرّف السند غير صالح', 'VALIDATION');
+    const base = await getAuditTrail(getPool(), companyId, [{ type: 'voucher', id }]);
+    if (base.length) return reply.send({ ok: true, data: base });
+    // سندات سابقة لهذا السجل: نعرض ما هو مخزَّن على السند نفسه (لا مستخدم لاعتماد/إلغاء قديم).
+    const v = (await getPool().query(`SELECT voucher_no, created_at, created_by_user_id, confirmed_at, cancelled_at FROM vouchers WHERE id=$1 AND company_id=$2`, [id, companyId])).rows[0];
+    if (!v) return sendError(reply, 404, 'السند غير موجود', 'NOT_FOUND');
+    const u = v.created_by_user_id ? (await getPool().query(`SELECT COALESCE(NULLIF(btrim(full_name),''), username) AS n FROM users WHERE id=$1`, [v.created_by_user_id])).rows[0]?.n ?? null : null;
+    const mk = (a: string, at: unknown, name: string | null) => ({ id: `${a}-${id}`, at: new Date(at as string).toISOString(), action: a, label: AUDIT_ACTION_LABELS[a], userId: null, userName: name, entityType: 'voucher', reason: null, summary: `السند: ${v.voucher_no}`, changes: [] });
+    const out = [mk('VOUCHER_CREATED', v.created_at, u)];
+    if (v.confirmed_at) out.push(mk('VOUCHER_CONFIRMED', v.confirmed_at, null));
+    if (v.cancelled_at) out.push(mk('VOUCHER_CANCELLED', v.cancelled_at, null));
+    return reply.send({ ok: true, data: out, meta: { note: 'سند سابق لتفعيل سجل العمليات: المستخدم غير مسجّل لبعض الإجراءات.' } });
+  });
+
   app.patch('/:id/confirm', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
     const { id } = req.params as { id: string };
@@ -766,6 +786,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
         usdConverted: row.usd_converted !== false,
       });
 
+      await insertAuditLog(client, { companyId, userId, action: 'VOUCHER_CONFIRMED', entityType: 'voucher', entityId: id, details: { voucherNo: row.voucher_no, amount: Number(row.amount), currencyCode: voucherCurrencyCode } });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: { id, status: 'CONFIRMED' } });
     } catch (error) {
@@ -881,6 +902,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
         [id, companyId],
       );
 
+      await insertAuditLog(client, { companyId, userId, action: 'VOUCHER_CANCELLED', entityType: 'voucher', entityId: id, details: { voucherNo: row.voucher_no, amount: Number(row.amount), wasStatus: row.status } });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: { id, status: 'CANCELLED' } });
     } catch (error) {

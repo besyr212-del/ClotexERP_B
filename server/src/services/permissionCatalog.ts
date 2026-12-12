@@ -150,6 +150,7 @@ export const PERMISSION_MODULES: PermissionModule[] = [
   { code: 'finance.direct_accounts', name: 'استخدام الحسابات المباشرة في السندات', group: 'treasury', financial: true, actions: ['view', 'create'], prefixes: ['/api/accounts-tree/usable'] },
   { code: 'finance.custody', name: 'العهد المالية (إنشاء/صرف/إعادة/إقفال)', group: 'treasury', financial: true, actions: ['view', 'create', 'edit', 'approve', 'disburse', 'delete', 'print', 'export'], prefixes: ['/api/custody'], needsView: ['treasury.cashboxes'] },
   { code: 'finance.custody_settlements', name: 'تسويات العهد (تسجيل/اعتماد/عكس)', group: 'treasury', financial: true, actions: ['view', 'create', 'approve', 'delete', 'print', 'export'], prefixes: ['/api/custody-settlements'], needsView: ['finance.custody'] },
+  { code: 'finance.gl_reports', name: 'التقارير المحاسبية (ميزان المراجعة، الأرباح والخسائر، دفتر الأستاذ)', group: 'treasury', financial: true, actions: ['view', 'print', 'export'], prefixes: ['/api/accounting-reports'] },
   { code: 'finance.ledger', name: 'القيود المحاسبية والتدقيق المالي', group: 'treasury', financial: true, actions: ['view', 'create', 'approve', 'print', 'export'], prefixes: ['/api/finance', '/api/financial-audit', '/api/reports/financial'] },
 
   { code: 'hr.payroll', name: 'الرواتب', group: 'hr', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'disburse', 'review', 'print', 'export'], prefixes: ['/api/payroll', '/api/reports/payroll', '/api/reports/payroll-summary'], legacyAny: ['payroll.view', 'payroll.manage'],

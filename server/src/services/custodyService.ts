@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { insertAuditLog } from './auditLogService.js';
+import { getAuditTrail } from './auditTrailService.js';
 import { assertVoucherUsableAccount, ensureCustodyGroup, GL_CUSTODY_DUE_GROUP_KEY, GL_CUSTODY_GROUP_KEY, GL_PURCHASING_CUSTODY_GROUP_KEY } from './glAccountManagementService.js';
 import { GL_KEYS, ensureCompanyGlCoa, getGlAccountIdByKey } from './glCoaService.js';
 import { assertPostableAccounts, insertBalancedJournal, reverseJournalBySource } from './glPostingService.js';
@@ -539,9 +540,9 @@ export async function getCustodyDetail(db: Db, companyId: string, id: string) {
     `SELECT l.*, a.name AS account_name, a.code AS account_code, pi.invoice_no, sp.name AS supplier_name, pi.id AS invoice_id FROM custody_settlement_lines l JOIN custody_settlements s ON s.id=l.settlement_id
        LEFT JOIN gl_accounts a ON a.id=l.gl_account_id LEFT JOIN purchase_invoices pi ON pi.id=l.purchase_invoice_id LEFT JOIN suppliers sp ON sp.id=l.supplier_id
       WHERE s.custody_id=$1 AND l.company_id=$2 ORDER BY s.created_at, l.line_no`, [id, companyId])).rows;
+  const caRow0 = (await db.query(`SELECT id FROM custody_accounts WHERE id=$1`, [c.custody_account_id])).rows[0];
   const att = (await db.query(`SELECT id, settlement_id, file_name, content_type, created_at FROM custody_attachments WHERE custody_id=$1 AND company_id=$2 ORDER BY created_at`, [id, companyId])).rows;
-  const audit = (await db.query(
-    `SELECT action, user_id, details, created_at FROM audit_logs WHERE company_id=$1 AND (entity_id=$2 OR (details->>'custodyNo') = $3) AND action LIKE 'CUSTODY_%' ORDER BY created_at`, [companyId, id, c.custody_no])).rows;
+  const audit = await getAuditTrail(db, companyId, [{ type: 'custody', id }, ...settlements.map((x) => ({ type: 'custody_settlement', id: x.id as string })), ...movements.filter((m) => m.voucher_id).map((m) => ({ type: 'voucher', id: m.voucher_id as string })), ...(caRow0?.id ? [{ type: 'custody_account', id: caRow0.id as string }] : [])]);
   const caRow = (await db.query(`SELECT a.due_gl_account_id, g.code AS due_code, g.name AS due_name FROM custody_accounts a LEFT JOIN gl_accounts g ON g.id=a.due_gl_account_id WHERE a.id=$1`, [c.custody_account_id])).rows[0];
   const ccyU = String(c.currency_code).toUpperCase();
   const due = {

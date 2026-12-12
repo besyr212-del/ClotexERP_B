@@ -1,0 +1,65 @@
+import type { Pool, PoolClient } from 'pg';
+
+type Db = Pool | PoolClient;
+
+/** تسميات عربية لكل حدث يسجّله النظام في audit_logs (لا تُعرض رموز إنجليزية للمستخدم). */
+export const AUDIT_ACTION_LABELS: Record<string, string> = {
+  GL_ACCOUNT_CREATED: 'إنشاء حساب', GL_ACCOUNT_UPDATED: 'تعديل حساب', GL_ACCOUNT_ACTIVATED: 'إعادة تفعيل الحساب', GL_ACCOUNT_DEACTIVATED: 'إيقاف الحساب',
+  GL_ACCOUNT_DELETED: 'حذف حساب (بلا حركات)', GL_OPERATING_ACCOUNTS_SEEDED: 'تجهيز الحسابات التشغيلية',
+  CUSTODY_PERSON_CREATED: 'إضافة شخص مستلم عهد', CUSTODY_PERSON_UPDATED: 'تعديل بيانات شخص مستلم عهد', CUSTODY_ACCOUNT_CREATED: 'إنشاء حساب عهدة الشخص',
+  CUSTODY_DUE_ACCOUNT_CREATED: 'إنشاء حساب «مستحق لصاحب العهدة»', CUSTODY_CREATED: 'إنشاء العهدة', CUSTODY_UPDATED: 'تعديل بيانات العهدة',
+  CUSTODY_DISBURSED: 'صرف العهدة (سند صرف)', CUSTODY_RETURNED: 'إعادة المتبقي (سند قبض)', CUSTODY_MOVEMENT_REVERSED: 'عكس حركة نقدية',
+  CUSTODY_CLOSED: 'إقفال العهدة', CUSTODY_REOPENED: 'إعادة فتح العهدة', CUSTODY_CANCELLED: 'إلغاء العهدة', CUSTODY_ATTACHMENT_ADDED: 'إرفاق مستند',
+  CUSTODY_SETTLEMENT_REGISTERED: 'تسجيل تسوية (مسودة)', CUSTODY_SETTLEMENT_APPROVED: 'اعتماد التسوية', CUSTODY_SETTLEMENT_CANCELLED: 'إلغاء مسودة التسوية',
+  CUSTODY_SETTLEMENT_REVERSED: 'عكس التسوية (قيد عكسي)',
+  VOUCHER_CREATED: 'إنشاء السند', VOUCHER_CONFIRMED: 'اعتماد السند', VOUCHER_CANCELLED: 'إلغاء السند',
+};
+
+const FIELD_LABELS: Record<string, string> = {
+  code: 'رقم الحساب', name: 'الاسم', parentId: 'الحساب الأب', type: 'النوع', isPosting: 'يقبل الترحيل', voucherUsable: 'متاح للسندات', description: 'الوصف',
+  phone: 'الهاتف', isActive: 'فعّال', purpose: 'الغرض', department: 'القسم', expected: 'تاريخ التسوية المتوقع', notes: 'ملاحظات', relationType: 'الصلة بالشركة',
+};
+const DETAIL_LABELS: Record<string, string> = {
+  custodyNo: 'العهدة', settlementNo: 'التسوية', voucherNo: 'السند', total: 'الإجمالي', amount: 'المبلغ', excess: 'المستحق للموظف', currencyCode: 'العملة', code: 'الرقم', name: 'الاسم', reason: 'السبب',
+};
+
+const fmtVal = (v: unknown): string => {
+  if (v === null || v === undefined || v === '') return '—';
+  if (typeof v === 'boolean') return v ? 'نعم' : 'لا';
+  if (typeof v === 'object') return JSON.stringify(v);
+  return String(v);
+};
+
+export interface AuditEntry {
+  id: string; at: string; action: string; label: string; userId: string | null; userName: string | null; entityType: string; reason: string | null;
+  summary: string; changes: Array<{ field: string; label: string; before: string; after: string }>;
+}
+
+/** سجل العمليات لمستند/كيان (وكيانات مرتبطة به): من فعل ماذا ومتى، مع القيم السابقة والجديدة والسبب. */
+export async function getAuditTrail(db: Db, companyId: string, refs: Array<{ type: string; id: string }>): Promise<AuditEntry[]> {
+  const keys = refs.filter((r) => r.id).map((r) => `${r.type}:${r.id}`);
+  if (!keys.length) return [];
+  const r = await db.query(
+    `SELECT al.id, al.action, al.entity_type, al.details, al.created_at, al.user_id, COALESCE(NULLIF(btrim(u.full_name),''), u.username) AS user_name
+       FROM audit_logs al LEFT JOIN users u ON u.id = al.user_id
+      WHERE al.company_id = $1 AND (al.entity_type || ':' || al.entity_id::text) = ANY($2::text[])
+      ORDER BY al.created_at, al.id`, [companyId, keys]);
+  return r.rows.map((x) => {
+    const d = (x.details ?? {}) as Record<string, any>;
+    const before = (d.before ?? null) as Record<string, unknown> | null;
+    const after = (d.after ?? null) as Record<string, unknown> | null;
+    const changes: AuditEntry['changes'] = [];
+    if (before && after) {
+      for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        if (JSON.stringify(before[k]) === JSON.stringify(after[k])) continue;
+        changes.push({ field: k, label: FIELD_LABELS[k] ?? k, before: fmtVal(before[k]), after: fmtVal(after[k]) });
+      }
+    }
+    const summary = Object.keys(DETAIL_LABELS).filter((k) => d[k] !== undefined && d[k] !== null && typeof d[k] !== 'object' && k !== 'reason').slice(0, 4).map((k) => `${DETAIL_LABELS[k]}: ${d[k]}`).join(' — ');
+    return {
+      id: x.id as string, at: new Date(x.created_at).toISOString(), action: x.action as string, label: AUDIT_ACTION_LABELS[x.action as string] ?? 'إجراء على المستند',
+      userId: (x.user_id as string | null) ?? null, userName: (x.user_name as string | null) ?? null, entityType: x.entity_type as string,
+      reason: typeof d.reason === 'string' ? d.reason : null, summary, changes,
+    };
+  });
+}
