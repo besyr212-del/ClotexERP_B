@@ -251,7 +251,8 @@ export const SampleWorkspacesPage: React.FC = () => {
   return (
     <div className="space-y-4 p-3 sm:p-6" data-testid="sample-workspaces">
       <div className="flex items-center justify-between"><h1 className="text-xl font-bold">{tx('مساحات عمل العينات والتطوير')}</h1>
-        <button type="button" className="rounded-lg border px-3 py-1.5 text-sm" onClick={() => navigate('/samples')}>{tx('سجل العينات')}</button></div>
+        <div className="flex gap-2"><button type="button" data-testid="open-direct-mfg" className="rounded-lg border px-3 py-1.5 text-sm" onClick={() => navigate('/samples/work/direct')}>{tx('التصنيع المباشر')}</button>
+          <button type="button" className="rounded-lg border px-3 py-1.5 text-sm" onClick={() => navigate('/samples')}>{tx('سجل العينات')}</button></div></div>
       <div className="flex flex-wrap gap-1 border-b">{tabs.map((t) => (
         <button key={t.key} type="button" data-testid={`tab-${t.key}`} onClick={() => navigate(`/samples/work/${t.key}`)} className={`px-3 py-2 text-sm font-bold ${cur.key === t.key ? 'border-b-2 border-indigo-600 text-indigo-700' : 'text-slate-500'}`}>
           {tx(t.label)}{t.key === 'inbox' && unread > 0 && <span className="ms-1 rounded-full bg-rose-600 px-1.5 text-xs text-white" data-testid="inbox-unread"><Bell size={10} className="me-0.5 inline" />{unread}</span>}</button>))}</div>

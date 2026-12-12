@@ -652,6 +652,7 @@ export function CustomerOrdersPage() {
         order={detailOrder}
         customer={customers.find((c) => c.id === detailOrder?.customerId)}
         onClose={() => setDetailOrder(null)}
+        onChanged={() => { setDetailOrder(null); void refreshData(); }}
       />
 
       <OrderFormModal

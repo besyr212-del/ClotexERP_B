@@ -265,6 +265,7 @@ import { DesktopSettings } from './pages/settings/DesktopSettings';
 import { CustomerOrdersPage } from './pages/orders/CustomerOrdersPage';
 import { SamplesPage } from './pages/samples/SamplesPage';
 import { SampleWorkspacesPage } from './pages/samples/workspaces/SampleWorkspacesPage';
+import { DirectMfgPage } from './pages/samples/workspaces/DirectMfgPage';
 import { ThemeApplier } from './theme/ThemeApplier';
 import { Login } from './pages/Login';
 import { RequireAuth } from './components/RequireAuth';
@@ -371,6 +372,7 @@ export default function App() {
             <Route path="orders" element={<CustomerOrdersPage />} />
             <Route path="samples" element={<SamplesPage />} />
             <Route path="samples/work" element={<SampleWorkspacesPage />} />
+            <Route path="samples/work/direct" element={<DirectMfgPage />} />
             <Route path="samples/work/:ws" element={<SampleWorkspacesPage />} />
 
             <Route path="treasury" element={<Safes />} />

@@ -18,12 +18,15 @@ import { TelegramSendButton } from '../telegram/TelegramSendButton';
 import { sendTelegramCustomerOrder } from '../../lib/telegramOrder';
 import i18n from '../../i18n/config';
 import { OrderPickingByZonePanel } from './OrderPickingByZonePanel';
+import { OrderUndistributedPanel } from './OrderUndistributedPanel';
 
 export interface OrderDetailModalProps {
   open: boolean;
   order: CustomerOrder | null;
   customer: Customer | undefined;
   onClose: () => void;
+  /** يُستدعى بعد تغيير بيانات الطلبية (مثل توزيع كمية غير موزعة) لتحديث القائمة. */
+  onChanged?: () => void;
 }
 
 const FALLBACK_CUSTOMER: Customer = {
@@ -34,7 +37,7 @@ const FALLBACK_CUSTOMER: Customer = {
   balance: 0,
 };
 
-export function OrderDetailModal({ open, order, customer, onClose }: OrderDetailModalProps) {
+export function OrderDetailModal({ open, order, customer, onClose, onChanged }: OrderDetailModalProps) {
   const { showToast } = useToast();
   const [pdfBusy, setPdfBusy] = useState(false);
   const [printBusy, setPrintBusy] = useState(false);
@@ -184,6 +187,7 @@ export function OrderDetailModal({ open, order, customer, onClose }: OrderDetail
 
         <OrderMetadataSummary order={order} />
         <OrderReceiptsPanel key={order.id} orderId={order.id}/>
+        <OrderUndistributedPanel key={`ud-${order.id}`} order={order} onChanged={onChanged} />
         <OrderReservationsPanel key={`rs-${order.id}`} orderId={order.id}/>
         <div className="flex-1 overflow-hidden min-h-0 bg-slate-100">
           {showWorkflow && <div className="h-full overflow-auto"><OrderWorkflowPanel key={order.id} order={order}/></div>}

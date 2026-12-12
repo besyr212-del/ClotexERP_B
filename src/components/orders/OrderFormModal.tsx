@@ -63,6 +63,8 @@ export interface OrderFormSubmitPayload extends CustomerOrderMetadata {
 
 interface FormLine {
   id: string;
+  /** كمية غير موزعة على الألوان (لا لون ولا حجز ولا تسليم قبل التوزيع). */
+  isUndistributed?: boolean;
   /** خانة الخامة / مرجع — باركود أو مرجع يدوي */
   scanBarcode: string;
   /** كود خامة من القائمة أو من المخزون */
@@ -157,6 +159,7 @@ const toFormLine = (row: CustomerOrderLine): FormLine => {
     row.metersPerRoll != null && row.metersPerRoll > 0 ? row.metersPerRoll : len / rollCount;
   const synced = syncLineQuantities({
     id: row.id,
+    isUndistributed: row.isUndistributed === true,
     byKg: row.unitType === 'kg',
     scanBarcode: row.referenceBarcode ?? '',
     fabricCode: row.rollNo || row.dsamNumber || '',
@@ -207,7 +210,7 @@ function isSavableOrderLine(line: FormLine): boolean {
   if (isBlankOrderLine(line)) return false;
   const hasFabric = !!(line.materialName.trim() || line.fabricCode.trim() || line.scanBarcode.trim());
   const hasQty = numberValue(line.metersPerRoll) > 0;
-  const hasColor = !!(line.colorCode.trim() || line.colorName.trim());
+  const hasColor = !!(line.colorCode.trim() || line.colorName.trim()) || !!line.isUndistributed;
   return hasFabric && hasQty && hasColor;
 }
 
@@ -544,6 +547,12 @@ export function OrderFormModal({
     setItems([...items, blank]);
     setTimeout(() => (barcodeInputRefs.current[blank.id] ?? colorCodeInputRefs.current[blank.id])?.focus(), 50);
   };
+  /** سطر «كمية غير موزعة على الألوان» لنفس الخامة: يبقى ظاهراً ويُوزَّع لاحقاً على ألوان فعلية. */
+  const handleAddUndistributed = () => {
+    const base = [...items].reverse().find((l) => !isBlankOrderLine(l) && !l.isUndistributed) ?? items[items.length - 1];
+    const line: FormLine = { ...emptyLine(), isUndistributed: true, materialName: base?.materialName ?? '', fabricCode: base?.fabricCode ?? '', dsamNumber: base?.dsamNumber ?? '', rollNo: base?.rollNo ?? '', price: base?.price ?? '', byKg: base?.byKg };
+    setItems([...items.filter((l) => !isBlankOrderLine(l)), line]);
+  };
   const handleRemoveItem = (id: string) => setItems(items.filter((item) => item.id !== id));
 
   const applyTemplate = (tid: string) => {
@@ -652,8 +661,9 @@ export function OrderFormModal({
         materialName: item.materialName.trim() || designNo || '—',
         dsamNumber: item.dsamNumber.trim(),
         rollNo: designNo,
-        colorCode: item.colorCode.trim(),
-        colorName: item.colorName.trim(),
+        colorCode: item.isUndistributed ? '' : item.colorCode.trim(),
+        colorName: item.isUndistributed ? '' : item.colorName.trim(),
+        isUndistributed: item.isUndistributed === true,
         length: numberValue(synced.length),
         metersPerRoll,
         rollCount,
@@ -1017,6 +1027,14 @@ export function OrderFormModal({
               </button>
               <button
                 type="button"
+                data-testid="order-add-undistributed"
+                onClick={handleAddUndistributed}
+                className="bg-amber-50 text-amber-800 hover:bg-amber-100 px-3 py-1.5 rounded-lg text-sm font-bold"
+              >
+                + كمية غير موزعة على الألوان
+              </button>
+              <button
+                type="button"
                 data-testid="order-bulk-add-btn"
                 onClick={() => setBulkOpen(true)}
                 className="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-3 py-1.5 rounded-lg text-sm font-bold"
@@ -1104,7 +1122,8 @@ export function OrderFormModal({
                             }}
                             type="text"
                             placeholder={t('table.colorCodePlaceholder')}
-                            value={item.colorCode}
+                            value={item.isUndistributed ? '' : item.colorCode}
+                            disabled={item.isUndistributed}
                             onChange={(e) => patchLine(item.id, { colorCode: e.target.value })}
                             onKeyDown={(e) => handleKeyDownTable(e, item.id)}
                             className={inputClass()}
@@ -1113,8 +1132,10 @@ export function OrderFormModal({
                         <td className="p-1.5">
                           <input
                             type="text"
-                            placeholder={t('table.colorNamePlaceholder')}
-                            value={item.colorName}
+                            placeholder={item.isUndistributed ? 'كمية غير موزعة على الألوان' : t('table.colorNamePlaceholder')}
+                            value={item.isUndistributed ? '' : item.colorName}
+                            disabled={item.isUndistributed}
+                            data-testid={item.isUndistributed ? 'undistributed-line' : undefined}
                             onChange={(e) => patchLine(item.id, { colorName: e.target.value })}
                             onKeyDown={(e) => handleKeyDownTable(e, item.id)}
                             className={inputClass()}
