@@ -7,6 +7,7 @@ import { sendError } from '../middleware/errorHandler.js';
 import { syncCategoryUpdateToMasterData } from '../services/syncCategoryToMasterData.js';
 import { syncCategoriesFromMaterials } from '../services/fabricCategorySyncService.js';
 import { checkCategoryNode } from '../services/fabricCategoryGuard.js';
+import { ColorCodeError, assignColorCode } from '../services/colorCodeAssignmentService.js';
 import { resolveNodeStages, stageForNewNode, visibleIdsForStage } from '../services/fabricCategoryStage.js';
 import { operationalNodeSql } from '../utils/operationalNodeSql.js';
 import { parseFabricStage } from '../utils/fabricStageResolve.js';
@@ -289,6 +290,29 @@ export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
     // تكرار كود الخامة يُفحص داخل المرحلة نفسها في checkCategoryNode (نفس الدسان مسموح بين الخام والجاهز)
     const stage = await stageForNewNode(pool, companyId, d.parent_id ?? null, parseFabricStage((req.body as { fabric_stage?: unknown }).fabric_stage));
     const conflict = await checkCategoryNode(pool, companyId, { parentId: d.parent_id ?? null, name: d.name ?? d.code ?? '', code: d.code, stage });
+    if (conflict && conflict.kind === 'LEGACY_COLOR_WITHOUT_CODE') {
+      // لون موجود ومستعمل بلا كود تجاري: يُعطى الكود على اللون نفسه (لا لون جديد ولا مساس بالأتواب)، وتُنشأ عقدة الكود بالشجرة معاً
+      const ids = (conflict.details.colorIds as string[] | undefined) ?? [];
+      if (ids.length !== 1) {
+        return reply.status(409).send({ ok: false, error: `يوجد أكثر من لون بنفس الاسم بلا كود (${ids.length}) — سمِّ كلاً منهما باسم مختلف (مثل «احمر 1» و«احمر 2») ثم أضف لكل منهما كوده`, code: 'AMBIGUOUS_LEGACY_COLOR', details: conflict.details });
+      }
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const row = await client.query(
+          `INSERT INTO fabric_categories(company_id,parent_id,code,name,fabric_stage)
+           VALUES($1,$2,$3,$4,$5) RETURNING id,parent_id,code,name,is_active,fabric_stage,created_at`,
+          [companyId, d.parent_id ?? null, d.code ?? '', d.name ?? '', stage],
+        );
+        const assigned = await assignColorCode(client, { companyId, userId: req.user!.sub ?? null, colorId: ids[0], code: d.code || d.name || '' });
+        await client.query('COMMIT');
+        return reply.status(201).send({ ok: true, data: row.rows[0], colorCodeAssigned: assigned });
+      } catch (e) {
+        await client.query('ROLLBACK');
+        if (e instanceof ColorCodeError) return reply.status(e.code === 'NOT_FOUND' ? 404 : e.code === 'CONFLICT' ? 409 : 400).send({ ok: false, error: e.message, code: e.code });
+        throw e;
+      } finally { client.release(); }
+    }
     if (conflict) return reply.status(409).send({ ok: false, error: conflict.message, code: conflict.kind, details: conflict.details });
 
     try {

@@ -10,6 +10,8 @@ export type CategoryConflict = {
 };
 
 const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
+/** اسم العقدة للعرض/المطابقة: الاسم، وإن كان فارغاً (عقد الدسان/الكود تُخزَّن بالكود) فالكود. */
+const nm = (n: { name?: string | null; code?: string | null }) => (String(n.name ?? '').trim() ? String(n.name) : String(n.code ?? ''));
 
 type Stage = 'RAW' | 'FINISHED';
 type Node = { id: string; parent_id: string | null; code: string; name: string; is_active: boolean; fabric_stage?: string | null };
@@ -78,15 +80,15 @@ export async function checkCategoryNode(
     // الخام: الكود اختياري (فارغ أو 0 أو أي كود) ولا تُطبَّق عليه قواعد تعارض أكواد الجاهز
     if (newStage === 'RAW') return null;
     // الأقمشة الخام: اللون «خام» يُسمح بلا كود، والكود الفارغ يعادل 0 — لا تُطبَّق عليه قواعد أكواد الجاهز
-    if (norm(color.name) === 'خام' && (label === '0' || !label)) return null;
+    if (norm(nm(color)) === 'خام' && (label === '0' || !label)) return null;
     // التعديل (excludeId) تصحيح مسموح؛ يُفحص الإنشاء فقط حتى لا يُمنع إصلاح كودين موروثين
     const other = p.excludeId ? undefined : sibs.find((s) => s.is_active && norm(s.name) !== label);
     if (other) {
-      const used = await rollsOnPath(db, companyId, { material: mat.name, dsan: dsan.name, color: color.name, code: other.name });
+      const used = await rollsOnPath(db, companyId, { material: nm(mat), dsan: nm(dsan), color: nm(color), code: other.name });
       return {
         kind: 'MULTI_CODE_FOR_COLOR',
-        message: `اللون «${color.name}» له كود فعّال «${other.name}» ضمن الدسان ${dsan.name}${used ? ` (مرتبط بـ ${used} توب)` : ' (غير مستعمل)'}؛ عدّل الكود الحالي أو ادمجه بدل إضافة كود ثانٍ`,
-        details: { material: mat.name, dsan: dsan.name, color: color.name, existingCode: other.name, requestedCode: p.name, rollsLinkedToExisting: used, existingId: other.id },
+        message: `اللون «${nm(color)}» له كود فعّال «${other.name}» ضمن الدسان ${nm(dsan)}${used ? ` (مرتبط بـ ${used} توب)` : ' (غير مستعمل)'}؛ عدّل الكود الحالي أو ادمجه بدل إضافة كود ثانٍ`,
+        details: { material: nm(mat), dsan: nm(dsan), color: nm(color), existingCode: other.name, requestedCode: p.name, rollsLinkedToExisting: used, existingId: other.id },
       };
     }
     // الاتساق مع المخزون: ألوان (fabric_colors) مستعملة بأتواب هذه الخامة والدسان بنفس اسم اللون
@@ -97,19 +99,19 @@ export async function checkCategoryNode(
           WHERE r.company_id=$1 AND lower(btrim(i.name))=$2
             AND (lower(btrim(i.supplier_code))=$3 OR lower(btrim(i.internal_code))=$3 OR lower(btrim(i.internal_code)) LIKE '%-'||$3)
             AND (lower(btrim(c.name_ar))=$4 OR lower(btrim(c.name_tr))=$4)
-          GROUP BY c.id`, [companyId, norm(mat.name), norm(dsan.name), norm(color.name)])).rows;
+          GROUP BY c.id`, [companyId, norm(nm(mat)), norm(nm(dsan)), norm(nm(color))])).rows;
       const noCode = used.filter((u) => isNoCommercialCode(u.color_code, [u.name_ar, u.name_tr]));
       const otherCode = used.filter((u) => !isNoCommercialCode(u.color_code, [u.name_ar, u.name_tr]) && !sameColorCode(u.color_code, p.name));
-      if (norm(color.name) !== 'خام' && noCode.length) {
+      if (norm(nm(color)) !== 'خام' && noCode.length) {
         const n = noCode.reduce((a, u) => a + Number(u.n), 0);
         return { kind: 'LEGACY_COLOR_WITHOUT_CODE',
-          message: `اللون «${color.name}» مستخدم ضمن الدسان ${dsan.name} بلا كود تجاري (${n} توب)؛ اربط الكود «${p.name}» بهذا اللون من شاشة تصنيف الألوان (تعديل/ربط) بدل إنشاء كود مكرر، ثم أضف العقدة`,
-          details: { material: mat.name, dsan: dsan.name, color: color.name, requestedCode: p.name, colorIds: noCode.map((u) => u.id), rollsLinked: n } };
+          message: `اللون «${nm(color)}» مستخدم ضمن الدسان ${nm(dsan)} بلا كود تجاري (${n} توب)؛ اربط الكود «${p.name}» بهذا اللون من شاشة تصنيف الألوان (تعديل/ربط) بدل إنشاء كود مكرر، ثم أضف العقدة`,
+          details: { material: nm(mat), dsan: nm(dsan), color: nm(color), requestedCode: p.name, colorIds: noCode.map((u) => u.id), rollsLinked: n } };
       }
       if (otherCode.length) {
         return { kind: 'COLOR_USED_WITH_OTHER_CODE',
-          message: `اللون «${color.name}» مستخدم ضمن الدسان ${dsan.name} بكود «${otherCode[0].color_code}»؛ لا يجوز كود ثانٍ «${p.name}» — عدّل الكود الحالي أو ادمج من شاشة تصنيف الألوان`,
-          details: { material: mat.name, dsan: dsan.name, color: color.name, existingCode: otherCode[0].color_code, requestedCode: p.name, colorIds: otherCode.map((u) => u.id) } };
+          message: `اللون «${nm(color)}» مستخدم ضمن الدسان ${nm(dsan)} بكود «${otherCode[0].color_code}»؛ لا يجوز كود ثانٍ «${p.name}» — عدّل الكود الحالي أو ادمج من شاشة تصنيف الألوان`,
+          details: { material: nm(mat), dsan: nm(dsan), color: nm(color), existingCode: otherCode[0].color_code, requestedCode: p.name, colorIds: otherCode.map((u) => u.id) } };
       }
     }
     // نفس الكود لونٌ آخر ضمن الدسان نفسه
@@ -121,11 +123,11 @@ export async function checkCategoryNode(
         `SELECT id,parent_id,code,name,is_active FROM fabric_categories WHERE company_id=$1 AND parent_id=$2 AND is_active AND lower(btrim(name))=$3`,
         [companyId, cs.id, label])).rows[0];
       if (hit) {
-        const used = await rollsOnPath(db, companyId, { material: mat.name, dsan: dsan.name, color: cs.name, code: hit.name });
+        const used = await rollsOnPath(db, companyId, { material: nm(mat), dsan: nm(dsan), color: cs.name, code: hit.name });
         return {
           kind: 'CODE_USED_BY_OTHER_COLOR',
-          message: `الكود «${p.name}» مستعمل للون «${cs.name}» ضمن الدسان ${dsan.name}${used ? ` (مرتبط بـ ${used} توب)` : ''}؛ راجع التعارض من شاشة تصنيف الألوان (تعديل/دمج/تبديل)`,
-          details: { material: mat.name, dsan: dsan.name, otherColor: cs.name, code: p.name, rollsLinked: used },
+          message: `الكود «${p.name}» مستعمل للون «${cs.name}» ضمن الدسان ${nm(dsan)}${used ? ` (مرتبط بـ ${used} توب)` : ''}؛ راجع التعارض من شاشة تصنيف الألوان (تعديل/دمج/تبديل)`,
+          details: { material: nm(mat), dsan: nm(dsan), otherColor: cs.name, code: p.name, rollsLinked: used },
         };
       }
     }
