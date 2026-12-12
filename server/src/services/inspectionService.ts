@@ -716,3 +716,14 @@ export async function inspectionReport(db: Db, companyId: string, f: { from?: st
   const pendingReceipts = (await db.query(`SELECT count(*)::int AS n FROM inspection_receipts WHERE company_id=$1 AND status='SUBMITTED'`, [companyId])).rows[0].n;
   return { totals: { ...totals, receipts_pending_approval: pendingReceipts }, byDefect, byResponsible: byResp, bySource };
 }
+
+/** أجزاء معيبة بعد اعتماد الاستلام تنتظر قرار الإدارة أو اعتماد الإعدام. */
+export async function listPendingDefectPieces(db: Db, companyId: string) {
+  return (await db.query(
+    `SELECT p.id, p.barcode, p.length_m::float AS length_m, p.fate, d.dispatch_no, l.barcode AS original_barcode, dt.name_ar AS defect_type, l.responsible_party,
+            fi.name AS item_name, fc.name_ar AS color_name
+       FROM inspection_result_pieces p JOIN inspection_dispatch_lines l ON l.id=p.line_id JOIN inspection_dispatches d ON d.id=l.dispatch_id JOIN fabric_rolls fr ON fr.id=p.roll_id
+       JOIN fabric_items fi ON fi.id=fr.item_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id LEFT JOIN inspection_defect_types dt ON dt.id=l.defect_type_id
+      WHERE p.company_id=$1 AND NOT p.voided AND p.kind='DEFECT' AND l.line_status='RETURNED' AND p.scrap_approved_at IS NULL AND p.fate IN ('SCRAP_PENDING','REWORK','PENDING_DECISION') AND fr.status <> 'DAMAGED'
+      ORDER BY d.created_at DESC, p.seq`, [companyId])).rows.map((x) => ({ ...x, responsible_name: x.responsible_party ? RESPONSIBLE_LABELS[x.responsible_party] : null, fate_label: FATE_LABELS[x.fate] }));
+}

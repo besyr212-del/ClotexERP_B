@@ -1,4 +1,5 @@
 import type {PoolClient} from 'pg';
+import { assertNoQualityHold } from './externalJobQualityHold.js';
 
 export type ReservationOwner={type:'DRAFT_SALE'|'CUSTOMER_ORDER_LINE'|'STOCK_RESERVATION'|'EXTERNAL_JOB_DRAFT';id:string;number:string};
 const invalid=(message:string)=>Object.assign(new Error(message),{code:'INVALID_STOCK'});
@@ -10,6 +11,7 @@ export async function getRollReservation(db:PoolClient,company:string,roll:strin
 export async function reserveRoll(db:PoolClient,company:string,user:string|null,roll:string,owner:ReservationOwner){
   const r=(await db.query('SELECT status, entry_basis FROM fabric_rolls WHERE company_id=$1 AND id=$2 FOR UPDATE',[company,roll])).rows[0];
   if(!r)throw invalid('الرول غير موجود');
+  await assertNoQualityHold(db,company,roll);
   // طلبات العملاء بالأمتار؛ توب الوزن (كيلو) لا يُحجز لها كي لا تُحتسب كيلوغراماته أمتاراً محجوزة (حجز مسودات البيع بالكيلو يبقى مسموحاً)
   if(owner.type==='CUSTOMER_ORDER_LINE'){
     // الوحدتان لا تختلطان: سطر الأوردر بالكيلو يُحجز له توب وزن فقط، والمتر/الياردة لتوب المتر فقط

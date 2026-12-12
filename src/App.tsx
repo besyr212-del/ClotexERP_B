@@ -194,6 +194,8 @@ import { PurchaseReceiveLine } from './pages/purchases/PurchaseReceiveLine';
 import { PurchaseInvoiceCreate } from './pages/purchases/PurchaseInvoiceCreate';
 import { PartyBalancesPage } from './pages/PartyBalances';
 import { RollCut } from './pages/inventory/RollCut';
+import StockCut from './pages/inventory/StockCut';
+import InspectionHub from './pages/inventory/InspectionHub';
 import { BulkPricing } from './pages/inventory/BulkPricing';
 import { Warehouses } from './pages/inventory/Warehouses';
 import { WarehouseZones } from './pages/inventory/WarehouseZones';
@@ -309,6 +311,8 @@ export default function App() {
             <Route path="inventory/settings" element={<InventorySettings />} />
             <Route path="inventory/labels" element={<StickerPrinting />} />
             <Route path="inventory/roll-cut" element={<RollCut />} />
+            <Route path="inventory/stock-cut" element={<StockCut />} />
+            <Route path="inventory/inspection" element={<InspectionHub />} />
             <Route path="inventory/cut-dispatches" element={<CutDispatchesList />} />
             <Route path="inventory/cut-dispatches/:id" element={<CutDispatchDetailPage />} />
             <Route path="inventory/custom-label" element={<CustomStickerPrinting />} />

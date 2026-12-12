@@ -40,6 +40,8 @@ const SECTIONS: Section[] = [
       { to: '/purchases/intake-operations/new', icon: PackagePlus, labelKey: 'inventory.intakeOperationNew' },
       { to: '/inventory/movements-log', icon: History, labelKey: 'inventory.movementsLog' },
       { to: '/inventory/roll-cut', icon: Scissors, labelKey: 'inventory.rollCut' },
+      { to: '/inventory/stock-cut', icon: Scissors, labelKey: 'inventory.stockCut' },
+      { to: '/inventory/inspection', icon: ClipboardCheck, labelKey: 'inventory.inspection' },
       { to: '/inventory/cut-dispatches', icon: Scissors, labelKey: 'inventory.cutDispatches' },
       { to: '/inventory/yarn', icon: Cable, labelKey: 'inventory.yarn' },
       { to: '/inventory/stocktake', icon: ClipboardCheck, labelKey: 'inventory.stocktake' },

@@ -8,7 +8,7 @@ import {
   approveInspectionReceipt, approveInspectionScrap, createInspectionDispatch, createInspectionReceipt, decideInspectionPiece, editInspectionReceipt, getInspectionDispatch,
   getInspectionHistory, getInspectionReceipt, inspectionReport, listDefectTypes, listInspectionDispatches, listInspectionReceipts, receiveInspectionLines, recordInspectionResult,
   recordStickerPrint, resetInspectionResult, returnInspectionReceipt, saveDefectType, staleStickers, submitInspectionReceipt, trackRoll, verifyInspectionReceiptBarcodes, voidInspectionDispatch,
-  RESULT_LABELS, FATE_LABELS, RESPONSIBLE_LABELS, SOURCE_LABELS, CUSTODY_LABELS,
+  listPendingDefectPieces, RESULT_LABELS, FATE_LABELS, RESPONSIBLE_LABELS, SOURCE_LABELS, CUSTODY_LABELS,
 } from '../services/inspectionService.js';
 
 const canDate = (req: FastifyRequest) => canApprove(req.user, 'inspection.approve') || canApprove(req.user, 'inventory.stock_cut') || canApprove(req.user, 'inspection.send');
@@ -89,6 +89,7 @@ export const inspectionRoutes: FastifyPluginAsync = async (app) => {
   app.post('/approve/receipts/:id/approve', auth, async (req, reply) => { try { return reply.send({ ok: true, data: await inTx((c) => approveInspectionReceipt(c, req.user!.companyId, req.user!.sub, id(req), req.body)) }); } catch (e) { return handleStockError(reply, e); } });
 
   // ── قرارات الإدارة (إعدام/مصير الأجزاء المعيبة) ──
+  app.get('/disposal/pieces', auth, async (req, reply) => reply.send({ ok: true, data: await listPendingDefectPieces(getPool(), req.user!.companyId) }));
   app.post('/disposal/pieces/:id/decide', auth, async (req, reply) => { try { await inTx((c) => decideInspectionPiece(c, req.user!.companyId, req.user!.sub, id(req), req.body)); return reply.send({ ok: true }); } catch (e) { return handleStockError(reply, e); } });
   app.post('/disposal/pieces/:id/approve', auth, async (req, reply) => { try { await inTx((c) => approveInspectionScrap(c, req.user!.companyId, req.user!.sub, id(req), String(body(req).reason ?? ''))); return reply.send({ ok: true }); } catch (e) { return handleStockError(reply, e); } });
 

@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { TransferInput } from './inventoryTransferValidation.js';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { todayYmd } from '../utils/businessDate.js';
+import { assertNoQualityHold } from './externalJobQualityHold.js';
 
 export class TransferError extends Error {
   constructor(message: string, public code = 'VALIDATION', public statusCode = 400) { super(message); }
@@ -53,6 +54,7 @@ export async function lockTransferRolls(client: PoolClient, companyId: string, d
   for (const r of result.rows) {
     if (r.warehouse_id !== d.fromWarehouseId) throw new TransferError(`الرولة ${r.barcode} لم تعد في مستودع المصدر`, 'STOCK_CHANGED', 409);
     if (d.fromLocationId && r.location_id !== d.fromLocationId) throw new TransferError(`الرولة ${r.barcode} لا تطابق موقع المصدر`, 'STOCK_CHANGED', 409);
+    await assertNoQualityHold(client, companyId, r.id);
     if (r.status !== 'AVAILABLE' || !Number.isFinite(Number(r.length_m)) || Number(r.length_m) <= 0) throw new TransferError(`الرولة ${r.barcode} غير متاحة أو ليس لها رصيد موجب`, 'STOCK_CHANGED', 409);
   }
   return result.rows;
