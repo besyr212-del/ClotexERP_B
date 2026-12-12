@@ -60,11 +60,25 @@ test('category tree by stage: raw entry never lists colours used only by finishe
     await q("INSERT INTO fabric_rolls(id,company_id,barcode,item_id,color_id,warehouse_id,length_m,status,entry_basis) VALUES ($1,$2,'B1',$3,$4,$5,10,'AVAILABLE','LENGTH')", [randomUUID(), co, it, fc, wh]);
     const ids = (nodes: any[]): string[] => nodes.flatMap((n) => [n.id, ...ids(n.children ?? [])]);
     const tree = async (qs: string) => ids(JSON.parse((await adm('GET', `/api/fabric/categories/tree${qs}`)).body).data);
+    // خامة بنفس الاسم والدسان بالمرحلتين: عقدة X (جاهز) وعقدة X-RAW (خام قديمة غير موسومة) + تعريفا خامة
+    const m1 = await cat(null, null, 'MASSIMO NEW'), m2 = await cat(m1, '262950', null), m2r = await cat(m1, '262950-RAW', null);
+    const mcF = await cat(m2, null, 'احمر'), mcR = await cat(m2r, null, 'خام');
+    await q("INSERT INTO fabric_items(company_id,internal_code,supplier_code,name,fabric_stage) VALUES ($1,'262950','262950','MASSIMO NEW','FINISHED'),($1,'262950-RAW','262950','MASSIMO NEW','RAW')", [co]);
     const raw = await tree('?stage=RAW'), fin = await tree('?stage=FINISHED'), all = await tree('');
-    assert.ok(!raw.includes(white) && !raw.includes(whiteCode), 'raw hides finished-only colour and its code');
-    assert.ok(raw.includes(fresh) && raw.includes(rawC) && raw.includes(l2), 'raw keeps unused + raw colours');
-    assert.ok(fin.includes(white) && fin.includes(whiteCode) && fin.includes(fresh) && !fin.includes(rawC), 'finished keeps its colours');
-    assert.ok(all.includes(white) && all.includes(rawC), 'no stage = everything');
+    // الفصل تعريفي لا بالأتواب: L2 ORIGINAL OXFORD تعريفه جاهز => خام لا يراه ولا ألوانه (بما فيها بلا أتواب)
+    assert.ok(!raw.includes(white) && !raw.includes(whiteCode) && !raw.includes(fresh) && !raw.includes(l2) && !raw.includes(l1), 'raw hides finished classification subtree');
+    assert.ok(fin.includes(white) && fin.includes(whiteCode) && fin.includes(fresh) && fin.includes(l1), 'finished keeps its colours (with or without stock)');
+    assert.ok(fin.includes(rawC) === false, 'explicit RAW tag never appears in finished');
+    // نفس الاسم+الدسان بالمرحلتين: كل شاشة ترى مرحلتها فقط
+    assert.ok(raw.includes(m1) && raw.includes(m2r) && raw.includes(mcR) && !raw.includes(m2) && !raw.includes(mcF), 'raw sees only -RAW dsan');
+    assert.ok(fin.includes(m1) && fin.includes(m2) && fin.includes(mcF) && !fin.includes(m2r) && !fin.includes(mcR), 'finished sees only plain dsan');
+    assert.ok(all.includes(white) && all.includes(rawC) && all.includes(m2) && all.includes(m2r), 'no stage = everything');
+    // تصنيف جديد يُسجَّل بمرحلة المختارة ويرث الفرع مرحلة أصله
+    const created = JSON.parse((await adm('POST', '/api/fabric/categories', { name: 'NEW MAT', fabric_stage: 'RAW' })).body).data;
+    assert.equal(created.fabric_stage, 'RAW');
+    const child = JSON.parse((await adm('POST', '/api/fabric/categories', { code: '555', parent_id: created.id })).body).data;
+    assert.equal(child.fabric_stage, 'RAW');
+    assert.ok((await tree('?stage=RAW')).includes(created.id) && !(await tree('?stage=FINISHED')).includes(created.id));
     await app.close();
   } finally { await db.end(); }
 });

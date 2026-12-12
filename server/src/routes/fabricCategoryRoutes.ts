@@ -7,7 +7,7 @@ import { sendError } from '../middleware/errorHandler.js';
 import { syncCategoryUpdateToMasterData } from '../services/syncCategoryToMasterData.js';
 import { syncCategoriesFromMaterials } from '../services/fabricCategorySyncService.js';
 import { checkCategoryNode } from '../services/fabricCategoryGuard.js';
-import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
+import { resolveNodeStages, stageForNewNode, visibleIdsForStage } from '../services/fabricCategoryStage.js';
 import { operationalNodeSql } from '../utils/operationalNodeSql.js';
 import { parseFabricStage } from '../utils/fabricStageResolve.js';
 
@@ -126,8 +126,6 @@ export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
     const params: unknown[] = [companyId];
     let p = 2;
     if (q.includeInactive !== '1') conditions.push(OPERATIONAL_NODE_SQL);
-    // شجرة المرحلة المطلوبة: تصنيفاتها + المشترك (غير المصنّف بعد)
-    if (stageQ) { conditions.push(`(c.fabric_stage IS NULL OR c.fabric_stage=$${p})`); params.push(stageQ); p++; }
     if (search) {
       conditions.push(`(c.name ILIKE $${p} OR c.code ILIKE $${p})`);
       params.push(`%${search}%`);
@@ -145,6 +143,14 @@ export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
        WHERE ${conditions.join(' AND ')} ORDER BY c.name ASC`,
       params,
     );
+    if (stageQ) {
+      // فصل المرحلة تعريفي (وسم/وراثة/استدلال تعريف الخامة) لا بالأتواب: نحسبه على كل عقد الشركة ثم نرشّح النتيجة
+      const all = (await pool.query<DbCategory>(
+        `SELECT c.id,c.parent_id,c.code,c.name,c.is_active,c.fabric_stage FROM fabric_categories c
+         WHERE c.company_id=$1 AND ${OPERATIONAL_NODE_SQL}`, [companyId])).rows;
+      const visible = visibleIdsForStage(all, await resolveNodeStages(pool, companyId, all), stageQ);
+      return reply.send({ ok: true, data: rows.rows.filter((r) => visible.has(r.id)) });
+    }
     return reply.send({ ok: true, data: rows.rows });
   });
 
@@ -222,33 +228,14 @@ export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
     const stageQ = parseFabricStage((req.query as Record<string, string>).stage);
     const rows = await pool.query<DbCategory>(
       `SELECT c.id,c.parent_id,c.code,c.name,c.is_active,c.fabric_stage FROM fabric_categories c
-       WHERE c.company_id=$1 AND ${OPERATIONAL_NODE_SQL} AND ($2::text IS NULL OR c.fabric_stage IS NULL OR c.fabric_stage=$2) ORDER BY c.name ASC`,
-      [companyId, stageQ],
+       WHERE c.company_id=$1 AND ${OPERATIONAL_NODE_SQL} ORDER BY c.name ASC`,
+      [companyId],
     );
     let nodes = rows.rows;
     if (stageQ) {
-      // عقدة لون غير موسومة بمرحلة تُستعمل فعلياً في مخزون المرحلة الأخرى فقط (ولا أتواب لها في المرحلة المطلوبة)
-      // لا تُعرض في المرحلة المطلوبة: خام لا يرى ألوان الجاهز، والعكس. ألوان بلا أتواب (معرّفة للكارتيلات) تبقى.
-      const usage = await pool.query<{ mat: string; dsan: string; colour: string; stage: string }>(
-        `SELECT DISTINCT upper(btrim(fi.name)) AS mat, ${commercialItemCodeSql('fi')} AS dsan, btrim(fc.name_ar) AS colour, fi.fabric_stage AS stage
-           FROM fabric_rolls r JOIN fabric_items fi ON fi.id=r.item_id JOIN fabric_colors fc ON fc.id=r.color_id
-          WHERE fi.company_id=$1 AND fi.fabric_stage IS NOT NULL AND fc.name_ar IS NOT NULL`, [companyId]);
-      const used = new Map<string, Set<string>>();
-      for (const u of usage.rows) {
-        const k = `${u.mat}|${u.dsan ?? ''}|${u.colour}`;
-        if (!used.has(k)) used.set(k, new Set());
-        used.get(k)!.add(u.stage);
-      }
-      const byId = new Map(nodes.map((n) => [n.id, n]));
-      const hidden = new Set<string>();
-      for (const n of nodes) {
-        const l2 = n.parent_id ? byId.get(n.parent_id) : undefined;
-        const l1 = l2?.parent_id ? byId.get(l2.parent_id) : undefined;
-        if (!l1 || !l2 || l1.parent_id || n.fabric_stage || !n.name) continue; // مستوى اللون فقط (L3)
-        const st = used.get(`${String(l1.name ?? '').trim().toUpperCase()}|${String(l2.code ?? '').trim()}|${String(n.name).trim()}`);
-        if (st && !st.has(stageQ)) hidden.add(n.id);
-      }
-      if (hidden.size) nodes = nodes.filter((n) => !hidden.has(n.id) && !(n.parent_id && hidden.has(n.parent_id)));
+      // فصل تعريفي بالمرحلة (وسم/وراثة/استدلال من تعريف الخامة) — لا يعتمد على الأتواب أو الرصيد.
+      const visible = visibleIdsForStage(nodes, await resolveNodeStages(pool, companyId, nodes), stageQ);
+      nodes = nodes.filter((n) => visible.has(n.id));
     }
     return reply.send({ ok: true, data: buildTree(nodes) });
   });
@@ -316,15 +303,11 @@ export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
 
     try {
       // الفرع يرث مرحلة أصله؛ الجذر يأخذ المرحلة المطلوبة (أو NULL = مشترك)
-      let stage = parseFabricStage((req.body as { fabric_stage?: unknown }).fabric_stage);
-      if (d.parent_id) {
-        const ps = await pool.query<{ fabric_stage: string | null }>('SELECT fabric_stage FROM fabric_categories WHERE id=$1 AND company_id=$2', [d.parent_id, companyId]);
-        stage = parseFabricStage(ps.rows[0]?.fabric_stage) ?? stage;
-      }
+      const stage = await stageForNewNode(pool, companyId, d.parent_id ?? null, parseFabricStage((req.body as { fabric_stage?: unknown }).fabric_stage));
       const row = await pool.query(
         `INSERT INTO fabric_categories(company_id,parent_id,code,name,fabric_stage)
          VALUES($1,$2,$3,$4,$5) RETURNING id,parent_id,code,name,is_active,fabric_stage,created_at`,
-        [companyId, d.parent_id ?? null, d.code ?? null, d.name ?? null, stage],
+        [companyId, d.parent_id ?? null, d.code ?? '', d.name ?? '', stage],
       );
       return reply.status(201).send({ ok: true, data: row.rows[0] });
     } catch (e: unknown) {
