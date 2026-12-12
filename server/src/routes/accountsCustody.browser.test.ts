@@ -51,7 +51,7 @@ test('accounts tree + custody screens in a real browser', { skip: process.env.CL
     const seedRes = await app.inject({ method: 'POST', url: '/api/accounts-tree/seed-operating', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, payload: '{}' });
     assert.equal(seedRes.statusCode, 200, seedRes.body);
 
-    const html = `<!doctype html><html dir="rtl"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module">import React from'react';import{createRoot}from'react-dom/client';import{MemoryRouter}from'react-router-dom';import{ToastProvider}from'/src/components/NonBlockingToast.tsx';import{ChartOfAccounts}from'/src/pages/ChartOfAccounts.tsx';import{Custody}from'/src/pages/Custody.tsx';import{PaymentBonds}from'/src/pages/PaymentBonds.tsx';import{CollectionBonds}from'/src/pages/CollectionBonds.tsx';import'/src/i18n/config.ts';import'/src/index.css';const which=location.hash.slice(1);createRoot(document.getElementById('root')).render(React.createElement(MemoryRouter,null,React.createElement(ToastProvider,null,React.createElement({custody:Custody,payment:PaymentBonds,collection:CollectionBonds}[which]||ChartOfAccounts))));</script></body></html>`;
+    const html = `<!doctype html><html dir="rtl"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module">import React from'react';import{createRoot}from'react-dom/client';import{MemoryRouter}from'react-router-dom';import{ToastProvider}from'/src/components/NonBlockingToast.tsx';import{ChartOfAccounts}from'/src/pages/ChartOfAccounts.tsx';import{Custody}from'/src/pages/Custody.tsx';import{PaymentBonds}from'/src/pages/PaymentBonds.tsx';import{CollectionBonds}from'/src/pages/CollectionBonds.tsx';import{AccountingReports}from'/src/pages/AccountingReports.tsx';import'/src/i18n/config.ts';import'/src/index.css';const which=location.hash.slice(1);createRoot(document.getElementById('root')).render(React.createElement(MemoryRouter,null,React.createElement(ToastProvider,null,React.createElement({custody:Custody,payment:PaymentBonds,collection:CollectionBonds,reports:AccountingReports}[which]||ChartOfAccounts))));</script></body></html>`;
     await writeFile(fixture, html, 'utf8');
     const { createServer } = await import('vite'); const { default: puppeteer } = await import('puppeteer-core');
     server = await createServer({ root, server: { host: '127.0.0.1', port: 51823, strictPort: true } });
@@ -79,6 +79,7 @@ test('accounts tree + custody screens in a real browser', { skip: process.env.CL
     const clickText = (sel: string, text: string) => page.evaluate((s, t) => { const b = Array.from(document.querySelectorAll(s)).find((x) => (x.textContent ?? '').trim().includes(t)) as HTMLElement | undefined; if (!b) throw new Error('no ' + t); b.click(); }, sel, text);
     const typeInto = async (sel: string, text: string) => { await page.waitForSelector(sel); await page.click(sel, { clickCount: 3 }); await page.type(sel, text); };
 
+    const pickFirst = async (testId: string) => { await page.waitForSelector(`[data-testid="${testId}-input"]`); await page.click(`[data-testid="${testId}-input"]`); await page.waitForSelector(`[data-testid="${testId}-opt"]`); await page.click(`[data-testid="${testId}-opt"]`); };
     // ───── شجرة الحسابات ─────
     await page.setViewport({ width: 1280, height: 900 });
     await page.goto('http://127.0.0.1:51823/accounts-screens-check.tmp.html#coa', { waitUntil: 'networkidle0' });
@@ -88,7 +89,7 @@ test('accounts tree + custody screens in a real browser', { skip: process.env.CL
     await page.waitForSelector('[data-testid="acc-row-1150"]');
     await typeInto(search, '');
     await clickText('button', 'حساب رئيسي'); await typeInto('[data-testid="acc-name"]', 'حساب اختبار المتصفح');
-    await page.select('select', 'ASSET');
+    await page.evaluate(() => { const s = Array.from(document.querySelectorAll('select')).find((x) => Array.from(x.options).some((o) => o.value === 'ASSET')) as HTMLSelectElement; const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!; set.call(s, 'ASSET'); s.dispatchEvent(new Event('change', { bubbles: true })); });
     await clickText('[data-testid="acc-save"]', 'حفظ');
     await page.waitForFunction(() => document.body.innerText.includes('حساب اختبار المتصفح'));
     assert.equal((await q("SELECT count(*)::int n FROM gl_accounts WHERE company_id=$1 AND name='حساب اختبار المتصفح'", [co]))[0].n, 1, 'أُنشئ الحساب');
@@ -115,9 +116,7 @@ test('accounts tree + custody screens in a real browser', { skip: process.env.CL
     assert.equal(Number((await q('SELECT current_balance FROM cashboxes WHERE id=$1', [cb]))[0].current_balance), 99000, 'خُصم من الصندوق');
     // تسوية مصروف
     await clickText('[data-testid="btn-settle"]', 'تسوية'); await page.waitForSelector('[data-testid="gl-account-select"]');
-    await page.waitForFunction(() => (document.querySelector('[data-testid="gl-account-select"]') as HTMLSelectElement).options.length > 1);
-    const opt = await page.evaluate(() => { const o = Array.from((document.querySelector('[data-testid="gl-account-select"]') as HTMLSelectElement).options).find((x) => x.value); return o!.value; });
-    await page.select('[data-testid="gl-account-select"]', opt);
+    await pickFirst('gl-account-select');
     await page.type('input[placeholder="المبلغ"]', '400');
     await clickText('[data-testid="settle-save"]', 'حفظ كمسودة');
     await page.waitForSelector('[data-testid^="approve-"]');
@@ -135,10 +134,25 @@ test('accounts tree + custody screens in a real browser', { skip: process.env.CL
       await page.reload({ waitUntil: 'networkidle0' });
       await page.waitForFunction(() => Array.from(document.querySelectorAll('select')).some((s) => Array.from(s.options).some((o) => o.value === 'GL_ACCOUNT')));
       await page.evaluate(() => { const s = Array.from(document.querySelectorAll('select')).find((x) => Array.from(x.options).some((o) => o.value === 'GL_ACCOUNT')) as HTMLSelectElement; const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!; set.call(s, 'GL_ACCOUNT'); s.dispatchEvent(new Event('change', { bubbles: true })); });
-      await page.waitForSelector('[data-testid="gl-account-select"]');
-      await page.waitForFunction(() => (document.querySelector('[data-testid="gl-account-select"]') as HTMLSelectElement).options.length > 1);
-      const o2 = await page.evaluate(() => Array.from((document.querySelector('[data-testid="gl-account-select"]') as HTMLSelectElement).options).find((x) => x.value)!.value);
-      await page.select('[data-testid="gl-account-select"]', o2);
+      await pickFirst('gl-account-select');
+      await page.waitForSelector('[data-testid="gl-voucher-panel"]');
+      await new Promise((r) => setTimeout(r, 4600)); await page.screenshot({ path: path.join(root, '..', shot), fullPage: false });
+    }
+    // سجل العمليات بالعربية للعهدة
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto('http://127.0.0.1:51823/accounts-screens-check.tmp.html#custody', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' });
+    await page.waitForSelector('[data-testid="custody-table"] tbody tr'); await page.click('[data-testid="custody-table"] tbody tr');
+    await page.waitForSelector('[data-testid="btn-custody-audit"]'); await page.click('[data-testid="btn-custody-audit"]');
+    await page.waitForSelector('[data-testid="audit-modal"]');
+    await page.waitForFunction(() => (document.querySelector('[data-testid="audit-modal"]') as HTMLElement).innerText.includes('صرف'));
+    assert.equal(/CUSTODY_|GL_ACCOUNT_/.test(await page.evaluate(() => (document.querySelector('[data-testid="audit-modal"]') as HTMLElement).innerText)), false, 'سجل العمليات معرّب بالكامل');
+    await new Promise((r) => setTimeout(r, 4600)); await page.screenshot({ path: path.join(root, '..', 'clotex-custody-audit.png'), fullPage: false });
+    // التقارير المحاسبية
+    await page.goto('http://127.0.0.1:51823/accounts-screens-check.tmp.html#reports', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' });
+    for (const [tab, shot, sel] of [['tb', 'clotex-report-trial-balance.png', 'tb-totals'], ['pl', 'clotex-report-income.png', 'pl-status'], ['others', 'clotex-report-others.png', 'others-table']] as const) {
+      await page.waitForSelector(`[data-testid="rep-tab-${tab}"]`); await page.click(`[data-testid="rep-tab-${tab}"]`);
+      await page.click('[data-testid="rep-run"]').catch(() => undefined);
+      await page.waitForSelector(`[data-testid="${sel}"]`);
       await new Promise((r) => setTimeout(r, 4600)); await page.screenshot({ path: path.join(root, '..', shot), fullPage: false });
     }
     assert.deepEqual(errors, []);
