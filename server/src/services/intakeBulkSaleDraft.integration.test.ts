@@ -58,6 +58,14 @@ test('bulk sale from entry screens: creates a DRAFT unpriced sales invoice (no v
     assert.ok(String(ln.roll_item_name ?? '').length > 0, 'roll_item_name');
     const queue = await listPricingQueue(client, co);
     assert.ok(queue.items.some((i) => i.kind === 'SALES' && i.id === r1.salesInvoice!.id), 'تظهر في قائمة التسعير للمحاسب');
+    // تسعير المسودة غير المسعّرة: الإجمالي = كمية × سعر، لا قيد ولا تغيير بالمخزون/الكمية، والحالة تبقى مسودة
+    const { applyInvoicePriceEdit } = await import('./invoicePriceEditService.js');
+    const ids = (await q('SELECT id FROM sales_invoice_lines WHERE invoice_id=$1 ORDER BY quantity DESC', [r1.salesInvoice!.id])).map((x) => x.id as string);
+    await applyInvoicePriceEdit(client, co, user, 'SALES', r1.salesInvoice!.id, [{ lineId: ids[0], unitPrice: 2 }, { lineId: ids[1], unitPrice: 4 }], 'test');
+    const priced = (await q('SELECT document_status, total_amount::float t FROM sales_invoices WHERE id=$1', [r1.salesInvoice!.id]))[0];
+    assert.deepEqual([priced.document_status, priced.t], ['DRAFT', 110 * 2 + 24.75 * 4], 'إجمالي المسودة بعد التسعير');
+    assert.equal((await q('SELECT status FROM fabric_rolls WHERE id=$1', [a]))[0].status, 'RESERVED', 'التسعير لا يغيّر حالة التوب');
+    assert.equal((await q("SELECT count(*)::int n FROM journal_entries WHERE source_type='SALES_INVOICE'"))[0].n, 0, 'لا قيد بالتسعير قبل الاعتماد');
     // PURCHASE: يدعم البيع الجماعي أيضاً
     const op2 = await mkOp('PURCHASE');
     const d = await roll(op2, 'B1', 40), e = await roll(op2, 'B2', 20);

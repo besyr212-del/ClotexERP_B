@@ -21,6 +21,7 @@ import { sendTelegramSalesInvoiceById } from '../lib/telegramSendById';
 import { useTranslation } from 'react-i18next';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { canPriceUser } from '../lib/priceAccess';
+import { SalesInvoicePricingPanel } from '../components/sales/SalesInvoicePricingPanel';
 
 type DocFilter = '' | 'DRAFT' | 'CONFIRMED' | 'VOIDED';
 
@@ -44,6 +45,7 @@ export const Sales = () => {
   const [confirmTargetId, setConfirmTargetId] = useState<string | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [telegramBusyId, setTelegramBusyId] = useState<string | null>(null);
+  const [pricingOpenId, setPricingOpenId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -282,7 +284,8 @@ export const Sales = () => {
                   const doc = invoice.documentStatus ?? '';
                   const ps = payStatus(invoice);
                   return (
-                    <tr key={invoice.id} className={`transition-colors ${invoice.needsPricing ? 'bg-orange-50 hover:bg-orange-100/70 border-s-4 border-orange-400' : 'hover:bg-slate-50/50'}`}>
+                    <React.Fragment key={invoice.id}>
+                    <tr className={`transition-colors ${invoice.needsPricing ? 'bg-orange-50 hover:bg-orange-100/70 border-s-4 border-orange-400' : 'hover:bg-slate-50/50'}`}>
                       <td className="px-6 py-4 font-mono font-medium text-indigo-600">
                         {displayStoredInvoiceNo(invoice.invoiceNumber)}
                       </td>
@@ -328,6 +331,15 @@ export const Sales = () => {
                         <div className="flex flex-wrap gap-1.5 justify-end">
                           {doc === 'DRAFT' ? (
                             <>
+                              {showMoney && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPricingOpenId((cur) => (cur === invoice.id ? null : invoice.id))}
+                                  className="text-white font-bold bg-orange-500 px-2 py-1 rounded-lg hover:bg-orange-600 transition text-xs"
+                                >
+                                  {pricingOpenId === invoice.id ? 'إغلاق التسعير' : 'التسعير'}
+                                </button>
+                              )}
                               <Link
                                 to={`/invoices/statement/${invoice.id}`}
                                 className="text-indigo-600 hover:text-indigo-800 font-medium bg-indigo-50 px-2 py-1 rounded-lg hover:bg-indigo-100 transition text-xs"
@@ -391,6 +403,23 @@ export const Sales = () => {
                         </div>
                       </td>
                     </tr>
+                    {pricingOpenId === invoice.id && doc === 'DRAFT' && showMoney && (
+                      <tr>
+                        <td colSpan={9} className="p-0">
+                          <SalesInvoicePricingPanel
+                            invoiceId={invoice.id}
+                            canConfirm
+                            onChanged={() => void refresh()}
+                            onConfirm={async (id) => {
+                              await confirmSalesInvoice(id, {});
+                              showToast({ type: 'success', message: t('list.confirmedSuccessSale') });
+                              setPricingOpenId(null);
+                            }}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                   );
                 })}
                 {salesInvoices.length === 0 && !loading && (

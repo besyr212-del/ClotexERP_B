@@ -157,3 +157,17 @@ export async function createDraftSaleFromRolls(body: { customerId: string; rolls
 export async function saveInvoiceLineNotes(kind: 'sale' | 'purchase', invoiceId: string, notes: { lineId: string; note: string }[]): Promise<void> {
   await apiFetch(`/api/${kind === 'sale' ? 'sales-invoices' : 'purchase-invoices'}/${invoiceId}/line-notes`, { method: 'PATCH', body: JSON.stringify({ notes }) });
 }
+
+export interface SalesPricingViewLine {
+  id: string; lineNo: number; itemId: string | null; itemName: string | null; chain: string[]; colorName: string | null; barcode: string | null;
+  quantity: number; unit: string; weightKg: number | null; unitPrice: number; lineTotal: number;
+}
+export interface SalesPricingView {
+  invoiceId: string; invoiceNo: string; status: string; currency: string; customerName: string; totalAmount: number;
+  lines: SalesPricingViewLine[];
+  lastPrices: Record<string, { price: number; unit: string; date: string }>;
+}
+export async function getSalesPricingView(id: string): Promise<SalesPricingView> {
+  const res = await apiFetch<{ ok: boolean; data: SalesPricingView }>(`/api/sales-invoices/${encodeURIComponent(id)}/pricing-view`);
+  return res.data;
+}

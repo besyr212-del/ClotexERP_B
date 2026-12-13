@@ -87,6 +87,55 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, data });
   });
 
+  /** عرض التسعير: بنود الفاتورة مع سلسلة التصنيف (خامة ← دسان ← لون) وآخر سعر بيع لنفس العميل والخامة بنفس العملة. */
+  app.get('/:id/pricing-view', { preHandler: [authenticateRequest, invoiceParamScopeGuard('sales_invoices')] }, async (req, reply) => {
+    const { companyId } = req.user!;
+    if (!canPrice(req.user, 'sales.invoices')) return sendError(reply, 403, 'التسعير يتطلب صلاحية التسعير', 'FORBIDDEN');
+    const { id } = req.params as { id: string };
+    const pool = getPool();
+    const h = await pool.query(
+      `SELECT si.id, si.invoice_no, si.document_status, si.currency_code, si.customer_id, si.total_amount, c.name AS customer_name
+         FROM sales_invoices si JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
+        WHERE si.id=$1 AND si.company_id=$2`, [id, companyId]);
+    if (!h.rows.length) return sendError(reply, 404, 'فاتورة المبيعات غير موجودة', 'NOT_FOUND');
+    const inv = h.rows[0];
+    const lines = await pool.query(
+      `SELECT sil.id, sil.line_no, sil.quantity, sil.unit, sil.unit_price, sil.line_total,
+              COALESCE(sil.fabric_item_id, fr.item_id) AS item_id, fi.name AS item_name,
+              rfc.name_ar AS color_name, fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS weight_kg,
+              (WITH RECURSIVE up AS (
+                 SELECT fc.id, fc.parent_id, fc.name, 0 AS depth FROM fabric_categories fc WHERE fc.id = fi.category_id AND fc.company_id = sil.company_id
+                 UNION ALL
+                 SELECT p.id, p.parent_id, p.name, up.depth + 1 FROM fabric_categories p JOIN up ON p.id = up.parent_id WHERE up.depth < 6)
+               SELECT COALESCE(json_agg(name ORDER BY depth DESC), '[]'::json) FROM up) AS chain
+         FROM sales_invoice_lines sil
+         LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
+         LEFT JOIN fabric_items fi ON fi.id = COALESCE(sil.fabric_item_id, fr.item_id) AND fi.company_id = sil.company_id
+         LEFT JOIN fabric_colors rfc ON rfc.id = fr.color_id
+        WHERE sil.invoice_id=$1 AND sil.company_id=$2 ORDER BY sil.line_no`, [id, companyId]);
+    const itemIds = [...new Set(lines.rows.map((l) => l.item_id).filter(Boolean))];
+    const last: Record<string, { price: number; unit: string; date: string }> = {};
+    if (itemIds.length) {
+      const r = await pool.query(
+        `SELECT DISTINCT ON (l.fabric_item_id) l.fabric_item_id AS item_id, l.unit_price, l.unit, si.invoice_date::text AS d
+           FROM sales_invoice_lines l JOIN sales_invoices si ON si.id = l.invoice_id AND si.company_id = l.company_id
+          WHERE l.company_id=$1 AND si.customer_id=$2 AND si.id <> $3 AND si.document_status='CONFIRMED'
+            AND si.currency_code = $4 AND l.unit_price > 0 AND l.fabric_item_id = ANY($5::uuid[])
+          ORDER BY l.fabric_item_id, si.invoice_date DESC, si.created_at DESC`,
+        [companyId, inv.customer_id, id, inv.currency_code, itemIds]);
+      for (const x of r.rows) last[x.item_id] = { price: Number(x.unit_price), unit: String(x.unit), date: x.d };
+    }
+    return reply.send({ ok: true, data: {
+      invoiceId: inv.id, invoiceNo: inv.invoice_no, status: inv.document_status, currency: inv.currency_code, customerName: inv.customer_name,
+      totalAmount: Number(inv.total_amount),
+      lines: lines.rows.map((l) => ({
+        id: l.id, lineNo: l.line_no, itemId: l.item_id, itemName: l.item_name, chain: l.chain, colorName: l.color_name, barcode: l.barcode,
+        quantity: Number(l.quantity), unit: l.unit, weightKg: l.weight_kg == null ? null : Number(l.weight_kg), unitPrice: Number(l.unit_price), lineTotal: Number(l.line_total),
+      })),
+      lastPrices: last,
+    } });
+  });
+
   // بيع جماعي من شاشات الإدخال: مسودة بيع للعميل بالأتواب المحدَّدة، بانتظار التسعير والاعتماد (بلا قيد)
   app.post('/draft-from-rolls', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
