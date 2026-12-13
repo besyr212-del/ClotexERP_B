@@ -202,13 +202,14 @@ export async function updateOrderLineTracking(db: PoolClient, user: JwtPayload, 
   const stageChanged = !!input.stage && input.stage !== (prev?.stage ?? 'NONE');
   await db.query(
     `INSERT INTO customer_order_line_tracking(line_id,company_id,order_id,stock_qty,manufacture_qty,stage,stage_confirmed,stage_updated_at,priority,
-        agreed_delivery_date,expected_ready_date,follow_up_user_id,note,updated_by_user_id,updated_at,tolerance_pct)
-     VALUES($1,$2,$3,$4,$5,$6,false,CASE WHEN $7 THEN clock_timestamp() END,$8,$9::date,$10::date,$11,$12,$13,clock_timestamp(),$14)
+        agreed_delivery_date,expected_ready_date,follow_up_user_id,note,updated_by_user_id,updated_at,tolerance_pct,actual_ready_date)
+     VALUES($1,$2,$3,$4,$5,$6::text,false,CASE WHEN $7 THEN clock_timestamp() END,$8,$9::date,$10::date,$11,$12,$13,clock_timestamp(),$14,CASE WHEN $6::text='READY_IN_STOCK' THEN current_date END)
      ON CONFLICT (line_id) DO UPDATE SET stock_qty=$4,manufacture_qty=$5,stage=$6,
         stage_confirmed=CASE WHEN $7 THEN false ELSE customer_order_line_tracking.stage_confirmed END,
         stage_updated_at=CASE WHEN $7 THEN clock_timestamp() ELSE customer_order_line_tracking.stage_updated_at END,
         priority=$8,agreed_delivery_date=$9::date,expected_ready_date=$10::date,follow_up_user_id=$11,note=$12,
-        updated_by_user_id=$13,updated_at=clock_timestamp(),tolerance_pct=$14`,
+        updated_by_user_id=$13,updated_at=clock_timestamp(),tolerance_pct=$14,
+        actual_ready_date=CASE WHEN NOT $7 THEN customer_order_line_tracking.actual_ready_date WHEN $6::text='READY_IN_STOCK' THEN COALESCE(customer_order_line_tracking.actual_ready_date,current_date) ELSE NULL END`,
     [lineId, company, line.order_id, next.stock, next.manufacture, input.stage ?? prev?.stage ?? 'NONE', stageChanged,
       input.priority ?? prev?.priority ?? 'NORMAL', dateVals.agreed_delivery_date, dateVals.expected_ready_date,
       input.followUpUserId !== undefined ? input.followUpUserId : prev?.follow_up_user_id ?? null,

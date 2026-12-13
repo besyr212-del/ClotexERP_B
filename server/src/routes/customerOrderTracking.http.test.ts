@@ -73,6 +73,13 @@ test('order line tracking: split, stage, dates log, reserved qty, prices hidden,
     assert.equal((await acc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { stockQty: 400 })).statusCode, 403);
     assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { stockQty: 400, manufactureQty: 600, stage: 'AWAIT_WEAVING', priority: 'URGENT' })).statusCode, 200);
     assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { stockQty: 400, manufactureQty: 700 })).statusCode, 400);
+    // الجاهزية الفعلية تُسجَّل عند بلوغ «جاهز بالمخزون» وتُمسح عند الرجوع
+    assert.equal((await q('SELECT actual_ready_date FROM customer_order_line_tracking WHERE line_id=$1', [l1]))[0].actual_ready_date, null);
+    assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { stockQty: 400, manufactureQty: 600, stage: 'READY_IN_STOCK' })).statusCode, 200);
+    assert.ok((await q('SELECT actual_ready_date FROM customer_order_line_tracking WHERE line_id=$1', [l1]))[0].actual_ready_date, 'سُجّل تاريخ الجاهزية الفعلية');
+    assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { stockQty: 400, manufactureQty: 600, stage: 'FINISHING' })).statusCode, 200);
+    assert.equal((await q('SELECT actual_ready_date FROM customer_order_line_tracking WHERE line_id=$1', [l1]))[0].actual_ready_date, null, 'يُمسح عند الرجوع');
+    assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { stockQty: 400, manufactureQty: 600, stage: 'AWAIT_WEAVING' })).statusCode, 200);
     const after = ((await wkc('GET', '/api/customer-orders/tracking')).json().data.rows as any[]).find((r) => r.lineId === l1);
     assert.equal(after.manufactureQty, 600); assert.equal(after.stage, 'AWAIT_WEAVING'); assert.equal(after.stageConfirmed, false); assert.equal(after.priority, 'URGENT'); assert.equal(after.unassigned, 0);
     // أول موعد بلا سبب مقبول؛ تعديله لاحقاً يتطلب سبباً ويُسجَّل

@@ -31,6 +31,7 @@ const EXPORT_COLS: ExportCol[] = [
   { key: 'reserved', label: 'المحجوز', get: (r) => r.reserved }, { key: 'delivered', label: 'المسلّم', get: (r) => r.delivered }, { key: 'remDel', label: 'المتبقي للتسليم', get: (r) => r.remainingDelivery },
   { key: 'remSup', label: 'المتبقي للتأمين', get: (r) => r.remainingSupply }, { key: 'stage', label: 'المرحلة', get: (r) => STAGE_LABELS[r.stage] }, { key: 'priority', label: 'الأولوية', get: (r) => PRIORITY_LABELS[r.priority] },
   { key: 'agreed', label: 'موعد التسليم', get: (r) => fmtDate(r.agreedDeliveryDate) }, { key: 'expected', label: 'الجاهزية المتوقعة', get: (r) => fmtDate(r.expectedReadyDate) },
+  { key: 'actual', label: 'الجاهزية الفعلية', get: (r) => fmtDate(r.actualReadyDate) },
   { key: 'follow', label: 'المسؤول', get: (r) => r.followUpName ?? '' }, { key: 'note', label: 'ملاحظات', get: (r) => r.note ?? '' },
 ];
 type TableCol = { key: string; label: string; td: (r: TrackingRow) => React.ReactNode };
@@ -54,6 +55,7 @@ const TABLE_COLS: TableCol[] = [
   { key: 'priority', label: 'الأولوية', td: (r) => (<td className={`px-2 py-1.5 ${r.priority === 'URGENT' ? 'font-bold text-rose-700' : ''}`}>{PRIORITY_LABELS[r.priority]}</td>) },
   { key: 'agreed', label: 'موعد التسليم', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5">{r.agreedDeliveryDate ? fmtDate(r.agreedDeliveryDate) : '—'}{r.overdue && <span className="mr-1 text-rose-700">{tx('متأخرة')}</span>}</td>) },
   { key: 'expected', label: 'الجاهزية المتوقعة', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5">{r.expectedReadyDate ? fmtDate(r.expectedReadyDate) : '—'}{r.atRisk && <span className="mr-1 text-amber-700">{tx('قد تتأخر')}</span>}</td>) },
+  { key: 'actual', label: 'الجاهزية الفعلية', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5">{r.actualReadyDate ? fmtDate(r.actualReadyDate) : '—'}</td>) },
   { key: 'follow', label: 'المسؤول', td: (r) => (<td className="px-2 py-1.5">{r.followUpName ?? '—'}</td>) },
 ];
 const decodeUid = (): string => { try { const t = getStoredToken(); return t ? String(JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub ?? 'anon') : 'anon'; } catch { return 'anon'; } };
