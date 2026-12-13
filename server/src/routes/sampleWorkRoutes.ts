@@ -135,7 +135,7 @@ export const sampleWorkRoutes: FastifyPluginAsync = async (app) => {
     if (!ok(sid(req)) || !q.success) return bad(reply);
     if (!anyWs(req)) return sendError(reply, 403, 'غير مصرح', 'FORBIDDEN');
     const r = await run(reply, (db) => exportSampleXlsx(db, req.user!, sid(req), q.data.doc), false);
-    if (!(r as { ok?: boolean }).ok) return r;
+    if (!r || !(r as { ok?: boolean }).ok) return r;
     const { buffer, fileName } = (r as unknown as { data: { buffer: Buffer; fileName: string } }).data;
     return reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('Content-Disposition', `attachment; filename="${fileName}"`).send(buffer);
   });
@@ -163,7 +163,7 @@ export const sampleWorkRoutes: FastifyPluginAsync = async (app) => {
     const q = profitQuery.safeParse(req.query);
     if (!q.success) return bad(reply);
     const r = await run(reply, (db) => profitabilityXlsx(db, req.user!, q.data), false);
-    if (!(r as { ok?: boolean }).ok) return r;
+    if (!r || !(r as { ok?: boolean }).ok) return r;
     const { buffer, fileName } = (r as unknown as { data: { buffer: Buffer; fileName: string } }).data;
     return reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('Content-Disposition', `attachment; filename="${fileName}"`).send(buffer);
   });
