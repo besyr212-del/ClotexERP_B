@@ -1,3 +1,4 @@
+import { usePromptDialog } from '../../components/common/PromptDialog';
 import { ColorsTable } from '../../components/common/ColorsTable';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -239,16 +240,18 @@ const BranchesPanel: React.FC<{ d: SampleDetail; canManage: boolean; act: Act; i
 };
 
 const TasksPanel: React.FC<{ d: SampleDetail; canManage: boolean; act: Act; id: string }> = ({ d, canManage, act, id }) => {
+  const { ask, dialog } = usePromptDialog();
   const [stage, setStage] = useState('COSTING'); const [title, setTitle] = useState(''); const [assignee, setAssignee] = useState(''); const [due, setDue] = useState('');
   const [users, setUsers] = useState<Array<{ id: string; name: string }>>([]);
   useEffect(() => { void listOrderMetadataOptions().then((o) => setUsers(o.users.filter((u) => u.isActive))).catch(() => undefined); }, []);
-  const setState = (t: { id: string }, state: string) => {
+  const setState = async (t: { id: string }, state: string) => {
     let note: string | undefined;
-    if (['ON_HOLD', 'NEEDS_REVISION', 'NOT_REQUIRED'].includes(state)) { note = window.prompt(tx('اكتب السبب')) ?? undefined; if (!note?.trim()) return; }
+    if (['ON_HOLD', 'NEEDS_REVISION', 'NOT_REQUIRED'].includes(state)) { note = await ask(tx('اكتب السبب')) ?? undefined; if (!note?.trim()) return; }
     void act(() => setSampleTaskState(id, t.id, state, note), tx('تم تحديث المهمة'));
   };
   return (
     <div className="space-y-3 text-sm" data-testid="tasks-panel">
+      {dialog}
       <div className="text-xs text-slate-500">{tx('إنجاز المهمة لا ينقل العينة بين المراحل؛ النقل من تبويب دورة العمل.')}</div>
       <table className="w-full"><thead><tr className="text-xs text-slate-500"><th className="text-start">{tx('المرحلة')}</th><th className="text-start">{tx('المسؤول')}</th><th className="text-start">{tx('الموعد')}</th><th className="text-start">{tx('الحالة')}</th><th /></tr></thead>
         <tbody>{d.tasks.map((t) => (<tr key={t.id} className="border-t"><td>{TASK_STAGE_LABELS[t.stage]}<div className="text-[10px] text-slate-400">{t.title}</div></td><td>{t.assignee_name ?? '—'}</td><td>{t.due_date ? fmtDate(t.due_date) : '—'}</td>
@@ -367,6 +370,7 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; canEditFile: bool
 type Act = (fn: () => Promise<unknown>, ok: string) => Promise<void>;
 
 const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id: string }> = ({ d, editable, act, id }) => {
+  const { ask, dialog } = usePromptDialog();
   const [vno, setVno] = useState(d.versions.length);
   const v = d.versions.find((x) => x.version_no === vno) ?? d.versions[d.versions.length - 1];
   const isCurrent = v.version_no === d.versions.length;
@@ -396,11 +400,12 @@ const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id:
   }), 'تم حفظ الإصدار');
   return (
     <div className="space-y-3 text-sm">
+      {dialog}
       <div className="flex flex-wrap items-center gap-2">
         {d.versions.map((x) => <button key={x.id} type="button" onClick={() => setVno(x.version_no)} className={`rounded-full border px-3 py-1 text-xs font-bold ${x.version_no === v.version_no ? 'border-indigo-600 bg-indigo-50 text-indigo-700' : 'text-slate-600'}`}>
           V{x.version_no}{d.sample.approved_version_id === x.id ? tx(' ✓ معتمد') : ''}{x.customer_decision === 'REJECTED' ? ' ✗' : ''}</button>)}
-        {editable && <button type="button" data-testid="new-version-btn" className="mr-auto rounded-lg border border-indigo-300 px-3 py-1 text-xs text-indigo-700" onClick={() => {
-          const r = window.prompt(tx('سبب التعديل المطلوب (إصدار جديد)')); if (r?.trim()) void act(() => createSampleVersion(id, r.trim()), tx('تم إنشاء إصدار جديد')); }}>{tx('+ إصدار جديد')}</button>}
+        {editable && <button type="button" data-testid="new-version-btn" className="mr-auto rounded-lg border border-indigo-300 px-3 py-1 text-xs text-indigo-700" onClick={async () => {
+          const r = await ask(tx('سبب التعديل المطلوب (إصدار جديد)')); if (r?.trim()) void act(() => createSampleVersion(id, r.trim()), tx('تم إنشاء إصدار جديد')); }}>{tx('+ إصدار جديد')}</button>}
       </div>
       {v.reason && <div className="rounded bg-amber-50 p-2 text-xs">{tx('سبب هذا الإصدار:')} {v.reason}</div>}
       {!isCurrent && <div className="rounded bg-slate-100 p-2 text-xs">{tx('إصدار سابق للقراءة فقط.')}</div>}
@@ -489,12 +494,14 @@ const ConvertDialog: React.FC<{ d: SampleDetail; id: string; onClose: () => void
 };
 
 const FlowPanel: React.FC<{ d: SampleDetail; canManage: boolean; closed: boolean; act: Act; id: string; onOrder: (id: string) => void }> = ({ d, canManage, closed, act, id, onOrder }) => {
+  const { ask, dialog } = usePromptDialog();
   const s = d.sample; const cur = d.versions[d.versions.length - 1];
   const move = (status: string, extra: { note?: string; skip?: string[]; followUpDate?: string | null } = {}) => act(() => changeSampleStatus(id, { status, ...extra }), 'تم نقل العينة');
   const [convertOpen, setConvertOpen] = useState(false);
   const missing = s.required_stages.filter((x: string) => !s.done_stages.includes(x) && !s.skipped_stages.includes(x));
   return (
     <div className="space-y-3 text-sm">
+      {dialog}
       <div className="flex flex-wrap gap-1">{s.required_stages.length ? s.required_stages.map((x: string) => (
         <span key={x} className={`rounded-full px-2 py-0.5 text-xs font-bold ${s.done_stages.includes(x) ? 'bg-emerald-100 text-emerald-800' : s.skipped_stages.includes(x) ? 'bg-slate-200 text-slate-600' : 'bg-amber-100 text-amber-800'}`}>
           {STAGE_LABELS[x]} {s.done_stages.includes(x) ? '✓' : s.skipped_stages.includes(x) ? tx('(متخطاة)') : tx('(مطلوبة)')}</span>)) : <span className="text-slate-500">{tx('لا مراحل إلزامية — حدّد الأغراض لاشتقاقها.')}</span>}</div>
@@ -502,27 +509,27 @@ const FlowPanel: React.FC<{ d: SampleDetail; canManage: boolean; closed: boolean
         <button type="button" data-testid="submit-sample" className="rounded-lg bg-indigo-600 px-4 py-2 text-white" onClick={() => void act(() => submitSample(id), tx('سُجّلت العينة وأُرسلت'))}>{tx('تسجيل وإرسال')}</button>)}
       {canManage && ['APPROVED', 'CONVERTED'].includes(s.status) && (
         <div className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">{tx('العينة معتمدة: لا يمكن تغيير مرحلتها. للتعديل أنشئ إصداراً جديداً (V2) من تبويب الملف الفني، أو أعد الفتح بسبب وصلاحية.')}
-          <button type="button" data-testid="reopen-btn" className="ms-2 text-amber-700 underline" onClick={() => { const why = window.prompt(tx('سبب إعادة فتح العينة المعتمدة')); if (why?.trim()) void act(() => reopenSample(id, why.trim()), tx('أُعيد فتح العينة')); }}>{tx('إعادة فتح…')}</button></div>)}
+          <button type="button" data-testid="reopen-btn" className="ms-2 text-amber-700 underline" onClick={async () => { const why = await ask(tx('سبب إعادة فتح العينة المعتمدة')); if (why?.trim()) void act(() => reopenSample(id, why.trim()), tx('أُعيد فتح العينة')); }}>{tx('إعادة فتح…')}</button></div>)}
       {canManage && !closed && !['DRAFT', 'APPROVED'].includes(s.status) && (
         <div className="space-y-2">
           <div className="flex flex-wrap gap-2">{['TECH_REVIEW', 'COSTING', 'QUOTED', 'TRIAL', 'QC', 'AWAITING_DECISION', 'NO_RESPONSE', 'ARCHIVED'].filter((x) => x !== s.status).map((x) => (
-            <button key={x} type="button" className="rounded-lg border px-3 py-1.5 hover:bg-slate-50" data-testid={`move-${x}`} onClick={() => {
-              if (x === 'NO_RESPONSE') { const dt = window.prompt(tx('موعد المتابعة (يوم/شهر/سنة)')); const iso = dt ? parseDmy(dt) : null; if (dt && !iso) window.alert(tx('تاريخ غير صالح')); else if (iso) void move(x, { followUpDate: iso }); } else void move(x);
+            <button key={x} type="button" className="rounded-lg border px-3 py-1.5 hover:bg-slate-50" data-testid={`move-${x}`} onClick={async () => {
+              if (x === 'NO_RESPONSE') { const dt = await ask(tx('موعد المتابعة (يوم/شهر/سنة)')); const iso = dt ? parseDmy(dt) : null; if (dt && !iso) window.alert(tx('تاريخ غير صالح')); else if (iso) void move(x, { followUpDate: iso }); } else void move(x);
             }}>{STATUS_LABELS[x]}</button>))}</div>
-          {missing.length > 0 && <button type="button" className="text-xs text-amber-700 underline" onClick={() => {
-            const why = window.prompt(`${tx('تخطي المراحل الإلزامية')} (${missing.map((m: string) => STAGE_LABELS[m]).join('، ')}) — ${tx('اكتب السبب')}`);
+          {missing.length > 0 && <button type="button" className="text-xs text-amber-700 underline" onClick={async () => {
+            const why = await ask(`${tx('تخطي المراحل الإلزامية')} (${missing.map((m: string) => STAGE_LABELS[m]).join('، ')}) — ${tx('اكتب السبب')}`);
             if (why?.trim()) void move('AWAITING_DECISION', { skip: missing, note: why.trim() }); }}>{tx('تخطي المراحل الإلزامية المتبقية بسبب مسجّل…')}</button>}
           {cur.customer_decision === 'PENDING' && (
             <div className="flex flex-wrap gap-2 rounded-lg bg-slate-50 p-2">
               <span className="self-center text-xs text-slate-500">{tx('قرار الإصدار V')}{cur.version_no}:</span>
               <button type="button" data-testid="decide-approve" className="rounded-lg bg-emerald-600 px-3 py-1.5 text-white" onClick={() => void act(() => decideSampleVersion(id, cur.id, { decision: 'APPROVED' }), tx('تم الاعتماد'))}>{tx('اعتماد')}</button>
-              <button type="button" className="rounded-lg bg-amber-500 px-3 py-1.5 text-white" onClick={() => { const n = window.prompt(tx('التعديلات المطلوبة')); if (n?.trim()) void act(() => decideSampleVersion(id, cur.id, { decision: 'REVISION', note: n.trim() }), tx('سُجّل طلب التعديل')); }}>{tx('طلب تعديل')}</button>
-              <button type="button" className="rounded-lg bg-rose-600 px-3 py-1.5 text-white" onClick={() => { const n = window.prompt(tx('سبب الرفض')); if (n?.trim()) void act(() => decideSampleVersion(id, cur.id, { decision: 'REJECTED', note: n.trim() }), tx('سُجّل الرفض')); }}>{tx('رفض')}</button>
+              <button type="button" className="rounded-lg bg-amber-500 px-3 py-1.5 text-white" onClick={async () => { const n = await ask(tx('التعديلات المطلوبة')); if (n?.trim()) void act(() => decideSampleVersion(id, cur.id, { decision: 'REVISION', note: n.trim() }), tx('سُجّل طلب التعديل')); }}>{tx('طلب تعديل')}</button>
+              <button type="button" className="rounded-lg bg-rose-600 px-3 py-1.5 text-white" onClick={async () => { const n = await ask(tx('سبب الرفض')); if (n?.trim()) void act(() => decideSampleVersion(id, cur.id, { decision: 'REJECTED', note: n.trim() }), tx('سُجّل الرفض')); }}>{tx('رفض')}</button>
             </div>)}
         </div>)}
       {canManage && ['APPROVED', 'CONVERTED'].includes(s.status) && s.customer_id && (
         <button type="button" data-testid="convert-btn" className="rounded-lg bg-indigo-600 px-4 py-2 text-white" onClick={() => setConvertOpen(true)}>
-          تحويل إلى طلبية (مسودة)</button>)}
+          إنشاء طلبية من العينة المعتمدة (مسودة)</button>)}
       {['APPROVED'].includes(s.status) && !s.customer_id && <div className="text-xs text-amber-700">{tx('لا يمكن التحويل: العينة لعميل محتمل غير مسجّل — سجّله كعميل ثم اربطه بالعينة.')}</div>}
       {convertOpen && <ConvertDialog d={d} id={id} onClose={() => setConvertOpen(false)} onOrder={onOrder} />}
       <p className="text-xs text-slate-500">{tx('الاعتماد الفني لا يعني موافقة العميل على الشراء؛ الطلبية تُنشأ كمسودة وتُرسل للمرش بعد إضافة الكميات والمواعيد.')}</p>

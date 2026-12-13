@@ -4,6 +4,7 @@ import { Bell, X } from 'lucide-react';
 import { tx } from '../../../lib/orders/orderI18n';
 import { fmtDate } from '../../../lib/dateFormat';
 import { useToast } from '../../../components/NonBlockingToast';
+import { usePromptDialog } from '../../../components/common/PromptDialog';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { STATUS_LABELS } from '../../../lib/api/samplesApi';
 import { SampleLibrary, SampleReports } from './SampleLibraryReports';
@@ -49,6 +50,7 @@ const Badge: React.FC<{ children: React.ReactNode; tone?: 'red' | 'amber' | 'gre
 /* ───────── التكلفة والتسعير ───────── */
 const CostingDialog: React.FC<{ row: QueueRow; onClose: () => void; onDone: () => void }> = ({ row, onClose, onDone }) => {
   const { showToast } = useToast();
+  const { ask, dialog } = usePromptDialog();
   const [studies, setStudies] = useState<Study[]>([]);
   const [cur, setCur] = useState<Study | null>(null);
   const [cost, setCost] = useState(''); const [costCur, setCostCur] = useState('USD'); const [sellCur, setSellCur] = useState('USD'); const [fx, setFx] = useState('');
@@ -75,6 +77,7 @@ const CostingDialog: React.FC<{ row: QueueRow; onClose: () => void; onDone: () =
   return (
     <Modal wide title={`${tx('التكلفة والتسعير')} — ${row.sampleNo} · ${row.materialName || ''}`} onClose={onClose}>
       <div className="space-y-3 text-sm" data-testid="costing-dialog">
+        {dialog}
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500"><span>{row.customer ?? '—'}</span>{cur && <Badge tone={cur.state === 'APPROVED' ? 'green' : cur.state === 'RETURNED' ? 'red' : 'amber'}>{cur.state === 'APPROVED' ? tx('معتمدة') : cur.state === 'RETURNED' ? tx('مُرجعة') : tx('مسودة')} #{cur.studyNo}</Badge>}
           {cur?.repriceReason && <span>{tx('سبب إعادة التسعير')}: {cur.repriceReason}</span>}</div>
         {cur?.returnNote && <div className="rounded bg-rose-50 p-2 text-xs">{tx('سبب الإرجاع السابق')}: {cur.returnNote}</div>}
@@ -109,7 +112,7 @@ const CostingDialog: React.FC<{ row: QueueRow; onClose: () => void; onDone: () =
           <div className="flex gap-2">
             {!approved && <button type="button" data-testid="study-save" disabled={busy} className="rounded-lg border px-3 py-1.5" onClick={() => void run(async () => { await saveStudyApi(row.sampleId, body(), cur?.id); }, tx('حُفظت المسودة'))}>{tx('حفظ مسودة')}</button>}
             {!approved && <button type="button" data-testid="study-return" disabled={busy} className="rounded-lg border border-rose-300 px-3 py-1.5 text-rose-700" onClick={() => setRet(true)}>{tx('إرجاع للمكتب الفني')}</button>}
-            {approved && <button type="button" data-testid="study-reprice" disabled={busy} className="rounded-lg border px-3 py-1.5" onClick={() => { const r = window.prompt(tx('سبب إعادة التسعير')); if (r?.trim()) void run(() => repriceStudyApi(row.sampleId, cur!.id, r.trim()), tx('بدأت دراسة تسعير جديدة')); }}>{tx('إعادة تسعير')}</button>}
+            {approved && <button type="button" data-testid="study-reprice" disabled={busy} className="rounded-lg border px-3 py-1.5" onClick={async () => { const r = await ask(tx('سبب إعادة التسعير')); if (r?.trim()) void run(() => repriceStudyApi(row.sampleId, cur!.id, r.trim()), tx('بدأت دراسة تسعير جديدة')); }}>{tx('إعادة تسعير')}</button>}
             {studies.length > 1 && <button type="button" className="text-xs text-indigo-700" onClick={() => setShowHist((x) => !x)}>{tx('السجل والمقارنة')} ({studies.length})</button>}
           </div>
           {!approved && <button type="button" data-testid="study-approve" disabled={busy || noPrev || (!noPrev && prev.belowCost && !below)} className="rounded-lg bg-emerald-600 px-4 py-1.5 font-medium text-white disabled:opacity-50"
