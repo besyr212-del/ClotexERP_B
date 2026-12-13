@@ -191,6 +191,7 @@ export const ReturnInvoices = () => {
   const [formReason, setFormReason] = useState('');
   const [formSettlement, setFormSettlement] = useState<SettlementType>('CREDIT_BALANCE');
   const [formNotes, setFormNotes] = useState('');
+  const [formReturnDate, setFormReturnDate] = useState(() => new Date().toISOString().slice(0, 10));
 
   const [unlinkedLines, setUnlinkedLines] = useState<
     { id: string; description: string; qty: string; unitPrice: string; unit: 'meter' | 'yard'; rollId: string }[]
@@ -240,6 +241,7 @@ export const ReturnInvoices = () => {
     setFormReason('');
     setFormSettlement('CREDIT_BALANCE');
     setFormNotes('');
+    setFormReturnDate(new Date().toISOString().slice(0, 10));
     setUnlinkedLines([{ id: crypto.randomUUID(), description: '', qty: '1', unitPrice: '0', unit: 'meter', rollId: '' }]);
   };
 
@@ -412,6 +414,7 @@ export const ReturnInvoices = () => {
       discountTotal,
       taxTotal,
       notes: formNotes.trim() || null,
+      returnDate: formReturnDate || undefined,
       reason: formReason.trim() || null,
       settlementType: formSettlement,
       lines,
@@ -455,6 +458,7 @@ export const ReturnInvoices = () => {
       setFormReason(r.reason ?? '');
       setFormSettlement((r.settlement_type as SettlementType) || 'CREDIT_BALANCE');
       setFormNotes(r.notes ?? '');
+      if (r.return_date) setFormReturnDate(String(r.return_date).slice(0, 10));
       if (r.original_sales_invoice_id || r.original_purchase_invoice_id) {
         const type = r.return_type === 'SALES_RETURN' ? 'sales' : 'purchase';
         const invId = r.original_sales_invoice_id || r.original_purchase_invoice_id || '';
@@ -1404,6 +1408,10 @@ export const ReturnInvoices = () => {
                 onChange={(e) => setFormReason(e.target.value)}
                 className="w-full border rounded-lg px-3 py-2 text-sm min-h-[56px]"
               />
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-slate-700">تاريخ الحركة</label>
+              <DateInput value={formReturnDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setFormReturnDate(e.target.value)} className="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium text-slate-700">{t('formModal.notesLabel')}</label>

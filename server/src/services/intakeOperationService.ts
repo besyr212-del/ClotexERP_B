@@ -7,7 +7,7 @@ import { validateAndBuildReturnDraft, type CreateReturnBody } from './returnInvo
 import { getSourceSalesInvoiceForReturn } from './returnInvoiceEligibilityService.js';
 import { snapshotReturnSalesRep } from './salesRepService.js';
 import { createSalesInvoice } from './salesInvoiceService.js';
-import { todayYmd } from '../utils/businessDate.js';
+import { todayYmd, assertMovementDateNotFuture } from '../utils/businessDate.js';
 
 const createIntakeOperationSchema = z.object({
   // اختياري فقط عند actionType='RETURN' (الجهة الفعلية عميل لا مورّد) — يبقى
@@ -168,6 +168,7 @@ export async function createIntakeOperation(
     }
   }
 
+  assertMovementDateNotFuture(input.movementDate);
   const orderNo = await generateSequentialDocumentNo(client, companyId, 'INTAKE_ORDER');
 
   const ins = await client.query<IntakeOperationRow>(

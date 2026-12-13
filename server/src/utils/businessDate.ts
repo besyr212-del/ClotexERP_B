@@ -4,6 +4,11 @@
  */
 const TZ = process.env.BUSINESS_TIMEZONE?.trim() || 'Asia/Damascus';
 
+/** تاريخ الحركة المدخل: لا يكون في المستقبل (يُرمى خطأ VALIDATION). */
+export function assertMovementDateNotFuture(d: string | null | undefined): void {
+  if (d && d > todayYmd()) throw Object.assign(new Error('تاريخ الحركة لا يكون في المستقبل'), { code: 'VALIDATION' });
+}
+
 export function todayYmd(now: Date = new Date()): string {
   try {
     return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);

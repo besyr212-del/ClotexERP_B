@@ -3,7 +3,7 @@ import { getAuditTrail } from './auditTrailService.js';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { createPurchaseInvoice, confirmPurchaseInvoice } from './purchaseInvoiceService.js';
-import { todayYmd } from '../utils/businessDate.js';
+import { todayYmd, assertMovementDateNotFuture } from '../utils/businessDate.js';
 import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 
@@ -456,6 +456,7 @@ export async function createItemCreationSlip(
   client: PoolClient,
   input: { companyId: string; userId: string | null; rollIds: string[]; movementDate?: string | null },
 ): Promise<{ id: string; slipNo: string; lineCount: number }> {
+  assertMovementDateNotFuture(input.movementDate);
   const ids = [...new Set(input.rollIds)];
   if (!ids.length) throw Object.assign(new Error('لا أتواب للإرسالية'), { code: 'VALIDATION' });
   if (ids.length > 1000) throw Object.assign(new Error('عدد الأتواب كبير'), { code: 'VALIDATION' });
@@ -507,7 +508,9 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
       `SELECT s.id, s.slip_no, s.slip_type, s.supplier_id, s.movement_date::text AS movement_date, s.purchase_invoice_id, s.external_job_id, s.intake_operation_id, io.status AS op_status, io.result_sales_invoice_id
          FROM intake_dispatch_slips s LEFT JOIN intake_operations io ON io.id=s.intake_operation_id WHERE s.id=$1 AND s.company_id=$2 FOR UPDATE OF s`, [slipId, companyId])).rows[0];
     if (!s) return bad('الإرسالية غير موجودة', 'NOT_FOUND');
-    if (!['STOCK', 'PURCHASE'].includes(s.slip_type) || !s.intake_operation_id || s.external_job_id) bad('هذا النوع لا يُعدَّل من هنا');
+    if (!['STOCK', 'PURCHASE', 'ITEM_CREATION', 'EXTERNAL'].includes(s.slip_type)) bad('هذا النوع لا يُعدَّل من هنا');
+    // إرساليات بلا عملية إدخال (استلام خارجي/إنشاء مادة): تاريخ الحركة وخصائص الأتواب فقط؛ المورد والكميات لها مساراتها
+    const limited = !s.intake_operation_id || !!s.external_job_id;
     if (s.purchase_invoice_id) bad('رُحِّلت لفاتورة شراء؛ لا تعديل بعد الترحيل — استخدم الإلغاء وعكس الأثر');
     if (s.op_status === 'VOID') bad('الإرسالية ملغاة');
     if (s.result_sales_invoice_id) bad('نتج عنها بيع؛ لا تعديل بعد الاعتماد');
@@ -521,6 +524,7 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
       audit.push({ field: 'movementDate', before: s.movement_date, after: d.movementDate });
       changes.push('تغيير تاريخ الحركة');
     }
+    if (limited && d.supplierId !== undefined && d.supplierId !== s.supplier_id) bad('المورد لا يُعدَّل من هنا لهذا النوع من الإرساليات', 'VALIDATION');
     if (d.supplierId !== undefined && d.supplierId !== s.supplier_id) {
       const names = (await client.query<{ id: string; name: string }>('SELECT id, name FROM suppliers WHERE company_id=$1 AND id = ANY($2::uuid[])', [companyId, [s.supplier_id, d.supplierId].filter(Boolean)])).rows;
       const nm = (id: string | null) => names.find((n) => n.id === id)?.name ?? null;
@@ -552,6 +556,7 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
         rollAudit.push({ barcode: `${l.barcode}|${a.label}`, before: String(a.before ?? '—'), after: String(a.after ?? '—') });
       }
       const newVal = byWeight ? r.weightKg : r.lengthM; if (newVal === undefined) continue;
+      if (limited && Math.abs(newVal - Number(byWeight ? l.kg : l.len)) >= 0.0005) bad('كمية هذا النوع من الإرساليات لا تُعدَّل من هنا', 'VALIDATION');
       const oldVal = byWeight ? l.kg : l.len;
       if (Math.abs(newVal - Number(oldVal)) < 0.0005) continue;
       if (byWeight) await client.query('UPDATE fabric_rolls SET actual_weight_kg=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, newVal]);

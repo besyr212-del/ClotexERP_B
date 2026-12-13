@@ -339,14 +339,14 @@ export const IntakeDispatchSlips: React.FC = () => {
                       <Eye className="w-3.5 h-3.5" />
                       معاينة / PDF
                     </button>
-                    <button
+                    {row.slip_type !== 'RETURN' && <button
                       type="button"
                       onClick={() => setHistorySlip(row)}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-white"
                     >
                       السجل
-                    </button>
-                    {(row.slip_type === 'STOCK' || row.slip_type === 'PURCHASE') && !isVoid && !isPosted && (
+                    </button>}
+                    {(row.slip_type === 'STOCK' || row.slip_type === 'PURCHASE' || row.slip_type === 'EXTERNAL' || row.slip_type === 'ITEM_CREATION') && !isVoid && !isPosted && (
                       <button
                         type="button"
                         onClick={() => setEditSlip(row)}

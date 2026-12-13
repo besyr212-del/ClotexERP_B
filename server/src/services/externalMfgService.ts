@@ -1,3 +1,4 @@
+import { assertMovementDateNotFuture } from '../utils/businessDate.js';
 import { createHash } from 'node:crypto';
 import { enforcedPricingCurrency } from '../utils/defaultCurrency.js';
 import type { PoolClient } from 'pg';
@@ -193,6 +194,7 @@ const legacySchema = z.object({
   requestId: uuid, supplierId: uuid, serviceIds: z.array(uuid).max(30).default([]),
   /** خدمات غير مصنّفة يكتبها المستلم يدوياً: تُقيَّد بدليل الخدمات وتُربط بهذه المصبغة. */
   newServices: z.array(z.string().trim().min(1).max(100)).max(10).default([]),
+  movementDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
   legacyDispatchNo: z.string().trim().max(100).nullable().optional(), supplierReceiptNo: z.string().trim().min(1).max(100),
   notes: z.string().trim().max(2000).optional(), attachments: z.array(attachmentS).max(10).default([]),
   billingStatus: z.enum(['UNBILLED', 'PARTIAL', 'FULL', 'UNKNOWN']).default('UNKNOWN'), billingNote: z.string().trim().max(500).nullable().optional(),
@@ -265,10 +267,11 @@ export async function createLegacyReceipt(db: PoolClient, companyId: string, use
     for (const sid of new Set(lineSvc)) await db.query('INSERT INTO external_job_return_line_services (return_line_id, service_id) VALUES ($1,$2)', [made.returnLineId, byCatalog.get(sid)]);
   }
   for (const jsId of jobServiceIds) await db.query('INSERT INTO external_job_return_services (batch_id, service_id) VALUES ($1,$2)', [batch.id, jsId]);
+  assertMovementDateNotFuture(input.movementDate);
   const slipNo = await generateSequentialDocumentNo(db, companyId, 'INTAKE_DISPATCH_SLIP');
   const slip = (await db.query(
-    `INSERT INTO intake_dispatch_slips (company_id,intake_operation_id,external_job_id,return_batch_id,slip_no,slip_type,warehouse_id,supplier_id,created_by_user_id) VALUES ($1,NULL,$2,$3,$4,'EXTERNAL',$5,$6,$7) RETURNING id`,
-    [companyId, job.id, batch.id, slipNo, input.destinationWarehouseId, input.supplierId, userId])).rows[0];
+    `INSERT INTO intake_dispatch_slips (company_id,intake_operation_id,external_job_id,return_batch_id,slip_no,slip_type,warehouse_id,supplier_id,created_by_user_id,movement_date) VALUES ($1,NULL,$2,$3,$4,'EXTERNAL',$5,$6,$7,COALESCE($8::date,CURRENT_DATE)) RETURNING id`,
+    [companyId, job.id, batch.id, slipNo, input.destinationWarehouseId, input.supplierId, userId, input.movementDate ?? null])).rows[0];
   for (const rid of newRollIds) await db.query('INSERT INTO intake_dispatch_slip_lines (slip_id, fabric_roll_id) VALUES ($1,$2)', [slip.id, rid]);
   return { jobId: job.id as string, jobNo, batchId: batch.id as string, duplicate: false, rollIds: newRollIds };
 }

@@ -299,6 +299,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const returnNo = generateDocumentNo('RTN');
+    if (d.returnDate && d.returnDate.slice(0, 10) > new Date().toISOString().slice(0, 10)) return sendError(reply, 400, 'تاريخ الحركة لا يكون في المستقبل', 'VALIDATION');
     const returnDate = d.returnDate ? new Date(d.returnDate) : new Date();
     const dateStr = returnDate.toISOString().slice(0, 10);
 
@@ -462,6 +463,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       return sendError(reply, 400, 'لا يمكن التعديل إلا في حالة مسودة', 'INVALID_STATE');
     }
 
+    if (d.returnDate && d.returnDate.slice(0, 10) > new Date().toISOString().slice(0, 10)) return sendError(reply, 400, 'تاريخ الحركة لا يكون في المستقبل', 'VALIDATION');
     const returnDate = d.returnDate ? new Date(d.returnDate) : new Date();
     const dateStr = returnDate.toISOString().slice(0, 10);
 

@@ -1135,7 +1135,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       }
       if (isLegacy) {
         const legacyPayload = {
-          supplierId: legacySupplierId, serviceIds: legacyServiceIds, newServices: legacyTypedServices, legacyDispatchNo: legacyDispatchNo.trim() || null, supplierReceiptNo: dyePaper.trim(),
+          supplierId: legacySupplierId, serviceIds: legacyServiceIds, newServices: legacyTypedServices, legacyDispatchNo: legacyDispatchNo.trim() || null, supplierReceiptNo: dyePaper.trim(), movementDate: movementDate || null,
           notes: receiptNotes.trim() || undefined, attachments: [] as string[], billingStatus: legacyBilling, billingNote: legacyBillingNote.trim() || null,
           destinationWarehouseId: warehouseId, destinationLocationId: locationId || null,
           lines: draftRolls.map((d, i) => ({

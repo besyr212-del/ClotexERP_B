@@ -13,6 +13,7 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
     void getIntakeDispatchSlip(slip.id).then((r) => setLines(r.lines)).catch((e) => setErr(e instanceof Error ? e.message : 'تعذّر التحميل'));
     void listSuppliers({ status: 'active', pageSize: 500 }).then((r) => setSuppliers(r.data)).catch(() => undefined);
   }, [slip.id]);
+  const limited = slip.slip_type === 'EXTERNAL' || slip.slip_type === 'ITEM_CREATION';
   const byW = (l: ApiIntakeDispatchSlipLine) => l.entry_basis === 'WEIGHT';
   const cur = (l: ApiIntakeDispatchSlipLine) => (byW(l) ? Number(l.weight_kg) : Number(l.length_m));
   const [attrs, setAttrs] = useState<Record<string, { w?: string; g?: string; lot?: string }>>({});
@@ -46,10 +47,11 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
       <div className="max-h-[90vh] w-full max-w-3xl space-y-3 overflow-auto rounded-2xl bg-white p-5 shadow-xl">
         <h3 className="text-lg font-black">تعديل الإرسالية {slip.slip_no} <span className="text-xs font-normal text-slate-500">(قبل الترحيل فقط)</span></h3>
         {err && <div role="alert" className="rounded-lg bg-rose-50 p-2 text-sm font-bold text-rose-700">{err}</div>}
-        <div className="space-y-1">
+        {limited && <p className="rounded bg-slate-50 p-2 text-[11px] text-slate-600">هذا النوع يسمح بتعديل تاريخ الحركة وخصائص الأتواب (العرض، GSM، اللوط) فقط؛ المورد والكميات لها مساراتها.</p>}
+        {!limited && <div className="space-y-1">
           <span className="text-xs font-bold text-slate-600">المورد / الجهة</span>
           <SmartPartySearch options={suppliers} selectedId={sid} onSelect={(id) => { if (id || slip.slip_type !== 'PURCHASE') setSid(id); }} placeholder="ابحث باسم المورد أو كوده أو هاتفه" />
-        </div>
+        </div>}
         <label className="block space-y-1">
           <span className="text-xs font-bold text-slate-600">تاريخ الحركة <span className="font-normal text-slate-400">(تاريخ التسجيل الفعلي يبقى كما هو)</span></span>
           <DateInput className="w-full rounded-lg border px-3 py-2 text-sm" value={movementDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setMovementDate(e.target.value)} />
@@ -58,7 +60,7 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
           <tbody>{lines.map((l) => <tr key={l.id} className="border-t">
             <td className="py-1 font-mono font-bold">{l.barcode}</td><td>{l.item_name}</td><td>{l.color_name_ar ?? '—'}</td>
             <td className="font-mono">{cur(l)} {byW(l) ? 'كغ' : 'م'}</td>
-            <td><input type="number" min="0" step="0.01" className="w-28 rounded border p-1" aria-label={`قيمة جديدة ${l.barcode}`} value={vals[l.id] ?? ''} onChange={(e) => setVals({ ...vals, [l.id]: e.target.value })} placeholder={byW(l) ? 'الوزن' : 'الطول'} /></td>
+            <td><input type="number" min="0" step="0.01" disabled={limited} className="w-28 rounded border p-1 disabled:opacity-40" aria-label={`قيمة جديدة ${l.barcode}`} value={vals[l.id] ?? ''} onChange={(e) => setVals({ ...vals, [l.id]: e.target.value })} placeholder={byW(l) ? 'الوزن' : 'الطول'} /></td>
             <td><input type="number" min="0" step="0.1" className="w-20 rounded border p-1" aria-label={`عرض ${l.barcode}`} value={attrs[l.id]?.w ?? l.width_cm ?? ''} onChange={(e) => setAttr(l.id, 'w', e.target.value)} /></td>
             <td><input type="number" min="0" step="1" className="w-20 rounded border p-1" aria-label={`GSM ${l.barcode}`} value={attrs[l.id]?.g ?? l.gsm ?? ''} onChange={(e) => setAttr(l.id, 'g', e.target.value)} /></td>
             <td><input className="w-24 rounded border p-1" aria-label={`لوط ${l.barcode}`} value={attrs[l.id]?.lot ?? l.lot_no ?? ''} onChange={(e) => setAttr(l.id, 'lot', e.target.value)} /></td>

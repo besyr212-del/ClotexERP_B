@@ -1,3 +1,4 @@
+import { assertMovementDateNotFuture } from '../utils/businessDate.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import type { PoolClient } from 'pg';
 import {getMixedCostShares} from './mixedExternalCostService.js';
@@ -321,6 +322,7 @@ export async function receiveManufacturingBatch(db: Db, companyId: string, userI
   }
   for (const serviceId of executedAll) await db.query('INSERT INTO external_job_return_services(batch_id,service_id) VALUES($1,$2)', [batch.id, serviceId]);
   // إرسالية مخزون بالمستلم: تظهر الحركة في «إرساليات المخزون والشراء» (السعر يُضاف لاحقاً؛ لا قيد ولا فاتورة منها).
+  assertMovementDateNotFuture(input.movementDate);
   const slipNo = await generateSequentialDocumentNo(db as PoolClient, companyId, 'INTAKE_DISPATCH_SLIP');
   const slip = (await db.query(`INSERT INTO intake_dispatch_slips(company_id,intake_operation_id,external_job_id,return_batch_id,slip_no,slip_type,warehouse_id,supplier_id,created_by_user_id,movement_date)
     VALUES($1,NULL,$2,$3,$4,'EXTERNAL',$5,$6,$7,COALESCE($8::date,CURRENT_DATE)) RETURNING id`, [companyId, jobId, batch.id, slipNo, input.destinationWarehouseId, job.supplier_id, userId, input.movementDate ?? null])).rows[0];
