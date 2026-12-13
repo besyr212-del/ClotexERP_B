@@ -520,7 +520,7 @@ const editSlipSchema = z.object({
  * يعدّل المورد وأطوال/أوزان الأتواب (الأتواب المُدخلة بالوزن تُعدَّل بالوزن)، ويُسجَّل كل تغيير بحركة ADJUSTMENT،
  * وتُعاد حسابات الأسطر المسعّرة. بعد الترحيل لا تعديل: الإلغاء وعكس الأثر هما المتاحان.
  */
-export async function editIntakeDispatchSlip(pool: Pool, companyId: string, userId: string, slipId: string, raw: unknown, opts: { canChangeDate?: boolean } = {}) {
+export async function editIntakeDispatchSlip(pool: Pool, companyId: string, userId: string, slipId: string, raw: unknown, opts: { canChangeDate?: boolean; /** تعديل غير مالي بعد الترحيل/الاعتماد: بإذن معتمد أو صلاحية اعتماد */ allowPosted?: boolean } = {}) {
   const d = editSlipSchema.parse(raw);
   const bad = (m: string, code = 'INVALID_STATE'): never => { throw Object.assign(new Error(m), { code }); };
   const client = await pool.connect();
@@ -538,9 +538,10 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
     const extBatch = !!s.external_job_id && !!s.return_batch_id;
     const limited = !!s.external_job_id || (!s.intake_operation_id && !itemCreation);
     const extEdits: Array<{ rollId: string; value: number }> = [];
-    if (s.purchase_invoice_id) bad('رُحِّلت لفاتورة شراء؛ لا تعديل بعد الترحيل — استخدم الإلغاء وعكس الأثر');
+    const posted = !!s.purchase_invoice_id || !!s.result_sales_invoice_id;
+    if (s.purchase_invoice_id && !opts.allowPosted) bad('رُحِّلت لفاتورة شراء؛ لا تعديل بعد الترحيل إلا بإذن تعديل معتمد من المسؤول (تاريخ وبيانات الأتواب فقط)');
     if (s.op_status === 'VOID') bad('الإرسالية ملغاة');
-    if (s.result_sales_invoice_id) bad('نتج عنها بيع؛ لا تعديل بعد الاعتماد');
+    if (s.result_sales_invoice_id && !opts.allowPosted) bad('نتج عنها بيع؛ لا تعديل بعد الاعتماد إلا بإذن تعديل معتمد من المسؤول (تاريخ وبيانات الأتواب فقط)');
     await assertPeriodOpen(client, companyId, s.movement_date);
     if (d.movementDate !== undefined) await assertPeriodOpen(client, companyId, d.movementDate);
     const changes: string[] = [];
@@ -566,6 +567,7 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
       changes.push('تغيير المورد');
     }
     const structural = d.addRolls.length > 0 || d.removeLineIds.length > 0 || d.warehouseId !== undefined || d.rolls.some((r) => r.itemId !== undefined || r.colorId !== undefined);
+    if (posted && (structural || (d.supplierId !== undefined && (d.supplierId ?? null) !== (s.supplier_id ?? null)))) bad('بعد الترحيل يُسمح بتعديل تاريخ الحركة وبيانات الأتواب (العرض/GSM/اللوط/الملاحظات) فقط؛ الكميات والمورد والخامة والمستودع وإضافة/إزالة الأتواب تتطلب عكس الأثر', 'VALIDATION');
     if (extBatch && (d.warehouseId !== undefined || d.rolls.some((r) => r.itemId !== undefined))) bad('لا يُعدَّل مستودع أو خامة استلام المصنعية من هنا', 'VALIDATION');
     if (limited && structural && !extBatch) bad('هذا النوع من الإرساليات لا يقبل إضافة/إزالة أتواب أو تغيير الخامة/اللون/المستودع من هنا', 'VALIDATION');
     const opMeta = s.intake_operation_id
@@ -621,7 +623,8 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
         `SELECT l.id, l.unit_price, l.price_basis, fr.item_id, fr.color_id, l.billable_qty, fr.width_cm::float AS width_cm, fr.gsm::float AS gsm, fr.lot_no, fr.notes AS roll_notes, fr.id AS roll_id, fr.barcode, fr.status, fr.entry_basis, fr.length_m::float AS len, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS kg
            FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id WHERE l.id=$1 AND l.slip_id=$2 FOR UPDATE OF fr`, [r.lineId, slipId])).rows[0];
       if (!l) bad('بند غير ضمن الإرسالية', 'VALIDATION');
-      if (l.status !== 'AVAILABLE') bad(`التوب ${l.barcode} حالته ${l.status}؛ لا يُعدَّل إلا المتاح`);
+      if (l.status !== 'AVAILABLE' && !posted) bad(`التوب ${l.barcode} حالته ${l.status}؛ لا يُعدَّل إلا المتاح`);
+      if (posted && ((r.lengthM !== undefined && Math.abs(r.lengthM - Number(l.len)) >= 0.0005) || (r.weightKg !== undefined && Math.abs(r.weightKg - Number(l.kg)) >= 0.0005))) bad('الكميات لا تُعدَّل بعد الترحيل', 'VALIDATION');
       if ((r.itemId !== undefined && r.itemId !== l.item_id) || (r.colorId !== undefined && (r.colorId ?? null) !== (l.color_id ?? null))) {
         await assertNoLaterMovements(l.roll_id, l.barcode);
         const newItemId = r.itemId ?? l.item_id;

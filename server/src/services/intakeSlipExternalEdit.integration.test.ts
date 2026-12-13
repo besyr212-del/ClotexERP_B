@@ -80,5 +80,27 @@ test('external receipt slip: edit/remove/add received rolls keeps received/remai
     await assert.rejects(editIntakeDispatchSlip(pool, company, user, slip, { addRolls: [{ itemId: itemA, lengthM: 5 }], reason: 'اختبار' }), /انتهى الاستلام/);
     // تغيير المستودع/الخامة غير مدعوم لاستلام المصنعية
     await assert.rejects(editIntakeDispatchSlip(pool, company, user, slip, { warehouseId: wh, reason: 'اختبار' }), /لا يُعدَّل/);
+
+    // ───── الاستلام القديم (LEGACY_RECEIPT): بلا أرصدة إرسال؛ تعديل كمية/إزالة/إضافة ما دامت الفوترة لم تبدأ
+    const { createLegacyReceipt } = await import('./externalMfgService.js');
+    await q('INSERT INTO external_mfg_settings(company_id, legacy_receipt_enabled, updated_by) VALUES ($1,true,$2)', [company, user]);
+    await q('INSERT INTO supplier_external_services(company_id, supplier_id, service_id, is_active, added_by) VALUES ($1,$2,$3,true,$4)', [company, supplier, prep, user]);
+    const lg = await createLegacyReceipt(client, company, user, {
+      requestId: randomUUID(), supplierId: supplier, serviceIds: [prep], supplierReceiptNo: 'R-1', destinationWarehouseId: whOut,
+      lines: [{ itemId: itemA, lengthM: 50 }, { itemId: itemA, lengthM: 30 }],
+    });
+    const lslip = (await q("SELECT id FROM intake_dispatch_slips WHERE external_job_id=$1", [lg.jobId]))[0].id as string;
+    const ll = await q('SELECT l.id, fr.id AS roll_id, fr.length_m::float len FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id WHERE l.slip_id=$1 ORDER BY fr.length_m DESC', [lslip]);
+    assert.deepEqual(ll.map((x) => x.len), [50, 30]);
+    await editIntakeDispatchSlip(pool, company, user, lslip, { rolls: [{ lineId: ll[0].id, lengthM: 55 }], reason: 'تصحيح كمية قديمة' });
+    assert.equal((await q('SELECT length_m::float l FROM fabric_rolls WHERE id=$1', [ll[0].roll_id]))[0].l, 55);
+    assert.equal((await q('SELECT length_m::float l FROM external_job_return_lines WHERE result_roll_id=$1', [ll[0].roll_id]))[0].l, 55);
+    await editIntakeDispatchSlip(pool, company, user, lslip, { removeLineIds: [ll[1].id], addRolls: [{ itemId: itemA, lengthM: 20 }], reason: 'استبدال توب' });
+    assert.equal((await q('SELECT status FROM fabric_rolls WHERE id=$1', [ll[1].roll_id]))[0].status, 'INACTIVE');
+    assert.equal((await q('SELECT count(*)::int n FROM intake_dispatch_slip_lines WHERE slip_id=$1', [lslip]))[0].n, 2);
+    // بعد بدء الفوترة: مرفوض
+    await q("UPDATE external_service_billing_lines SET status='PRICED' WHERE job_id=$1", [lg.jobId]);
+    const billed = Number((await q("SELECT count(*)::int n FROM external_service_billing_lines WHERE job_id=$1 AND status='PRICED'", [lg.jobId]))[0].n);
+    if (billed > 0) await assert.rejects(editIntakeDispatchSlip(pool, company, user, lslip, { rolls: [{ lineId: ll[0].id, lengthM: 56 }], reason: 'اختبار' }), /فوترة/);
   } finally { await db.query('ROLLBACK').catch(() => undefined); await db.end(); }
 });

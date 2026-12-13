@@ -10,7 +10,7 @@ import { findOrCreateColor } from './purchaseInvoiceService.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { assertNoQualityHold } from './externalJobQualityHold.js';
 import { createReturnedRoll } from './externalReturnRoll.js';
-import { assertBranchPricingCurrency, assertNoServiceBilling, insertJobServices, jobServiceInput, listSupplierServices, normalizeJobServices } from './externalMfgService.js';
+import { assertBranchPricingCurrency, assertNoServiceBilling, insertJobServices, jobServiceInput, listSupplierServices, normalizeJobServices, syncBillingLines } from './externalMfgService.js';
 
 export { assertNoQualityHold };
 
@@ -61,9 +61,15 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
   removeRollIds: string[];
   adds: Array<{ itemId?: string; colorId?: string | null; value: number; widthCm?: number | null; gsm?: number | null; lotNo?: string | null; notes?: string | null }>;
 }): Promise<Array<{ barcode: string; before: string; after: string }>> {
-  const job = await lockManufacturingJob(db, companyId, o.jobId);
+  uuid.parse(o.jobId);
+  const job = (await db.query('SELECT * FROM external_jobs WHERE company_id=$1 AND id=$2 FOR UPDATE', [companyId, o.jobId])).rows[0];
+  if (!job || job.document_status !== 'CONFIRMED') fail('المهمة غير موجودة أو غير مؤكدة', 'NOT_FOUND');
+  // الاستلام القديم (LEGACY_RECEIPT): بلا أرصدة إرسال؛ يُعدَّل ما دامت الفوترة لم تبدأ. الجديد: قبل انتهاء الاستلام المخزوني.
+  const legacy = job.job_kind === 'LEGACY_RECEIPT';
+  if (!legacy && job.job_kind !== 'PROCESSING') fail('نوع المهمة لا يدعم تعديل الاستلام', 'INVALID_STATE');
   if (job.lifecycle_closed_at) fail('المهمة مغلقة؛ لا تعديل على أتواب الاستلام', 'INVALID_STATE');
-  if (job.inventory_completed_at) fail('انتهى الاستلام المخزوني لهذه المهمة؛ أعد فتحه (صلاحية المحاسب) ثم عدّل', 'INVALID_STATE');
+  if (!legacy && job.inventory_completed_at) fail('انتهى الاستلام المخزوني لهذه المهمة؛ أعد فتحه (صلاحية المحاسب) ثم عدّل', 'INVALID_STATE');
+  await assertNoServiceBilling(db, companyId, o.jobId);
   const kg = job.qty_unit === 'KG';
   const audit: Array<{ barcode: string; before: string; after: string }> = [];
   const unit = kg ? 'كغ' : 'م';
@@ -94,12 +100,12 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
 
   for (const e of o.edits) {
     const r = await loadLine(e.rollId);
-    const allocs = (await db.query('SELECT id, source_line_id, length_m FROM external_job_return_allocations WHERE company_id=$1 AND return_line_id=$2 FOR UPDATE', [companyId, r.return_line_id])).rows;
-    if (allocs.length !== 1) fail(`التوب ${r.barcode} موزَّع على أكثر من بند إرسال؛ أزله وأضفه من جديد بدل تعديل كميته`, 'VALIDATION');
+    const allocs = legacy ? [] : (await db.query('SELECT id, source_line_id, length_m FROM external_job_return_allocations WHERE company_id=$1 AND return_line_id=$2 FOR UPDATE', [companyId, r.return_line_id])).rows;
+    if (!legacy && allocs.length !== 1) fail(`التوب ${r.barcode} موزَّع على أكثر من بند إرسال؛ أزله وأضفه من جديد بدل تعديل كميته`, 'VALIDATION');
     const oldVal = Number(r.length_m), delta = (milli(e.value) - milli(oldVal)) / 1000;
     if (!delta) continue;
-    if (delta > 0 && milli(delta) > await remainingOf(allocs[0].source_line_id)) fail(`الكمية الجديدة للتوب ${r.barcode} تتجاوز المتبقي من الإرسال`, 'VALIDATION');
-    await db.query('UPDATE external_job_return_allocations SET length_m=$3 WHERE id=$1 AND company_id=$2', [allocs[0].id, companyId, e.value]);
+    if (!legacy && delta > 0 && milli(delta) > await remainingOf(allocs[0].source_line_id)) fail(`الكمية الجديدة للتوب ${r.barcode} تتجاوز المتبقي من الإرسال`, 'VALIDATION');
+    if (!legacy) await db.query('UPDATE external_job_return_allocations SET length_m=$3 WHERE id=$1 AND company_id=$2', [allocs[0].id, companyId, e.value]);
     const weight = kg ? e.value : (r.actual_weight_kg == null ? null : r.actual_weight_kg);
     await db.query('UPDATE external_job_return_lines SET length_m=$3, weight_kg=$4 WHERE id=$1 AND company_id=$2', [r.return_line_id, companyId, e.value, kg ? e.value : (weight)]);
     await db.query(
@@ -120,7 +126,17 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
     audit.push({ barcode: `${r.barcode}|إزالة من الإرسالية`, before: `${Number(r.length_m)} ${unit}`, after: 'أُزيل (عاد الرصيد للمتبقي)' });
   }
 
-  if (o.adds.length) {
+  if (o.adds.length && legacy) {
+    const services = (await db.query('SELECT service_id FROM external_job_return_services WHERE batch_id=$1', [o.batchId])).rows.map((x) => x.service_id as string);
+    for (const a of o.adds) {
+      if (!a.itemId) fail('حدّد الخامة للتوب المضاف', 'VALIDATION');
+      const made = await createReturnedRoll(db, { companyId, userId, jobId: o.jobId, jobNo: job.job_no, entryBasis: kg ? 'WEIGHT' : 'LENGTH', supplierId: job.supplier_id, batchId: o.batchId, warehouseId: o.warehouseId,
+        itemId: a.itemId!, colorId: a.colorId ?? null, lotNo: a.lotNo ?? null, lengthM: a.value, widthCm: a.widthCm ?? null, gsm: a.gsm ?? null, unitCost: null, currency: null, defective: false, notes: a.notes ?? undefined, source: null });
+      for (const sid of services) await db.query('INSERT INTO external_job_return_line_services(return_line_id,service_id) VALUES($1,$2)', [made.returnLineId, sid]);
+      await db.query('INSERT INTO intake_dispatch_slip_lines(slip_id,fabric_roll_id) VALUES($1,$2)', [o.slipId, made.rollId]);
+      audit.push({ barcode: `${made.barcode}|إضافة للإرسالية`, before: '—', after: `${a.value} ${unit}` });
+    }
+  } else if (o.adds.length) {
     const sourceLines = (await db.query(
       `SELECT l.*, r.item_id, r.unit_cost, r.currency_code, r.width_cm, r.gsm, r.status AS roll_status FROM external_job_lines l JOIN fabric_rolls r ON r.id=l.roll_id AND r.company_id=l.company_id
         WHERE l.job_id=$1 AND l.company_id=$2 ORDER BY r.id FOR UPDATE OF l,r`, [o.jobId, companyId])).rows;
@@ -155,7 +171,8 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
       audit.push({ barcode: `${made.barcode}|إضافة للإرسالية`, before: '—', after: `${a.value} ${unit}` });
     }
   }
-  await syncManufacturingSourceBalances(db, companyId, userId, o.jobId);
+  if (!legacy) await syncManufacturingSourceBalances(db, companyId, userId, o.jobId);
+  await syncBillingLines(db, companyId, { jobId: o.jobId });
   return audit;
 }
 

@@ -4,13 +4,14 @@ import { sendMessage } from './chatService.js';
 
 type Db = Pool | PoolClient;
 
-export type EditEntityType = 'CUSTOMER' | 'SUPPLIER' | 'SALES_INVOICE' | 'PURCHASE_INVOICE';
+export type EditEntityType = 'CUSTOMER' | 'SUPPLIER' | 'SALES_INVOICE' | 'PURCHASE_INVOICE' | 'INTAKE_SLIP';
 
 export const ENTITY_LABEL_AR: Record<EditEntityType, string> = {
   CUSTOMER: 'عميل',
   SUPPLIER: 'مورد',
   SALES_INVOICE: 'فاتورة بيع',
   PURCHASE_INVOICE: 'فاتورة شراء',
+  INTAKE_SLIP: 'إرسالية',
 };
 
 export const ENTITY_LINK: Record<EditEntityType, (id: string) => string> = {
@@ -18,6 +19,7 @@ export const ENTITY_LINK: Record<EditEntityType, (id: string) => string> = {
   SUPPLIER: (id) => `/suppliers?edit=${id}`,
   SALES_INVOICE: (id) => `/invoices/sales/${id}/edit`,
   PURCHASE_INVOICE: (id) => `/invoices/purchases/${id}/edit`,
+  INTAKE_SLIP: (id) => `/inventory/intake-dispatch-slips?slip=${id}`,
 };
 
 export interface EditRequestDto {
@@ -66,6 +68,7 @@ export async function resolveEntityLabel(db: Db, companyId: string, type: EditEn
     SUPPLIER: `SELECT name AS label FROM suppliers WHERE id=$1 AND company_id=$2`,
     SALES_INVOICE: `SELECT invoice_no AS label FROM sales_invoices WHERE id=$1 AND company_id=$2`,
     PURCHASE_INVOICE: `SELECT invoice_no AS label FROM purchase_invoices WHERE id=$1 AND company_id=$2`,
+    INTAKE_SLIP: `SELECT slip_no AS label FROM intake_dispatch_slips WHERE id=$1 AND company_id=$2`,
   };
   const r = await db.query<{ label: string }>(sql[type], [id, companyId]);
   if (!r.rows.length) fail('العنصر المطلوب تعديله غير موجود', 'NOT_FOUND');

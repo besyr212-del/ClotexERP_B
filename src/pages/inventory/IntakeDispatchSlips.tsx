@@ -70,6 +70,14 @@ export const IntakeDispatchSlips: React.FC = () => {
   const [search, setSearch] = useState('');
   const [urlParams] = useSearchParams();
   const printOnLoad = urlParams.get('print');
+  const focusSlipId = urlParams.get('slip');
+  // رابط إشعار «طلب إذن تعديل إرسالية»: يعرض الإرسالية المعنية
+  useEffect(() => {
+    if (!focusSlipId || !rows.length) return;
+    const r = rows.find((x) => x.id === focusSlipId);
+    if (r) setSearch(r.slip_no);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusSlipId, rows.length]);
 
   const [dateSort, setDateSort] = useDateSort('intake-dispatch-slips');
   const filteredRows = rows.filter((r) => {
@@ -362,14 +370,14 @@ export const IntakeDispatchSlips: React.FC = () => {
                     >
                       السجل
                     </button>}
-                    {(row.slip_type === 'STOCK' || row.slip_type === 'PURCHASE' || row.slip_type === 'EXTERNAL' || row.slip_type === 'ITEM_CREATION') && !isVoid && !isPosted && (
+                    {(row.slip_type === 'STOCK' || row.slip_type === 'PURCHASE' || row.slip_type === 'EXTERNAL' || row.slip_type === 'ITEM_CREATION') && !isVoid && (
                       <button
                         type="button"
                         onClick={() => setEditSlip(row)}
                         className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100"
                       >
                         <Pencil className="w-3.5 h-3.5" />
-                        تعديل
+                        {isPosted ? 'تعديل بعد الترحيل' : 'تعديل'}
                       </button>
                     )}
                     <button

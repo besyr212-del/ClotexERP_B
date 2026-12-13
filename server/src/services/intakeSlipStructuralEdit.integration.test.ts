@@ -102,6 +102,24 @@ test('intake slip: structural edit before posting (add/remove rolls, change item
     await editIntakeDispatchSlip(pool, co, user, ic, { removeLineIds: [icLine], reason: 'أُضيف بالخطأ' });
     assert.equal((await q('SELECT status FROM fabric_rolls WHERE id=$1', [icRoll]))[0].status, 'INACTIVE');
 
+    // بعد ترحيل الإرسالية لفاتورة شراء: مرفوض افتراضياً؛ بإذن/صلاحية: تاريخ وبيانات الأتواب فقط، لا كميات ولا هيكلة
+    const pinv = randomUUID();
+    await q("INSERT INTO purchase_invoices(id,company_id,invoice_no,supplier_id,invoice_date,currency_code,subtotal,total_amount) VALUES ($1,$2,'PX1',$3,current_date,'USD',0,0)", [pinv, co, sup]);
+    const op2 = (await q("INSERT INTO intake_operations(company_id,order_no,supplier_id,warehouse_id,action_type,status) VALUES ($1,'IN2',$2,$3,'PURCHASE','COMPLETED') RETURNING id", [co, sup, wh1]))[0].id as string;
+    const ps = (await q("INSERT INTO intake_dispatch_slips(company_id,intake_operation_id,slip_no,slip_type,warehouse_id,supplier_id,purchase_invoice_id) VALUES ($1,$2,'DS2','PURCHASE',$3,$4,$5) RETURNING id", [co, op2, wh1, sup, pinv]))[0].id as string;
+    const pr = (await q("INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,entry_basis,status,intake_operation_id) VALUES ($1,'P-B1',$2,$3,40,'LENGTH','SOLD',$4) RETURNING id", [co, i1, wh1, op2]))[0].id as string;
+    const pl = (await q('INSERT INTO intake_dispatch_slip_lines(slip_id,fabric_roll_id) VALUES ($1,$2) RETURNING id', [ps, pr]))[0].id as string;
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, ps, { rolls: [{ lineId: pl, lotNo: 'X1' }], reason: 'اختبار' }), /إذن تعديل معتمد/);
+    await editIntakeDispatchSlip(pool, co, user, ps, { rolls: [{ lineId: pl, lotNo: 'X1', widthCm: 150 }], reason: 'تصحيح بيانات' }, { allowPosted: true });
+    assert.deepEqual((await q('SELECT lot_no, width_cm::float w FROM fabric_rolls WHERE id=$1', [pr]))[0], { lot_no: 'X1', w: 150 });
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, ps, { rolls: [{ lineId: pl, lengthM: 45 }], reason: 'اختبار' }, { allowPosted: true }), /الكميات|بعد الترحيل/);
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, ps, { addRolls: [{ itemId: i1, lengthM: 5 }], reason: 'اختبار' }, { allowPosted: true }), /بعد الترحيل/);
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, ps, { removeLineIds: [pl], reason: 'اختبار' }, { allowPosted: true }), /بعد الترحيل/);
+    // طلب الإذن لإرسالية: يُقبل نوع الكيان
+    const { createEditRequest } = await import('./editRequestService.js');
+    const er = await createEditRequest(db as unknown as import('pg').PoolClient, { companyId: co, userId: user, entityType: 'INTAKE_SLIP', entityId: ps, reason: 'تصحيح لوط' });
+    assert.equal(er.entityLabel, 'DS2');
+
     // بعد الترحيل/البيع: لا تعديل هيكلي
     await q("UPDATE intake_dispatch_slips SET purchase_invoice_id=NULL WHERE id=$1", [slip]);
     await q("UPDATE intake_operations SET status='VOID' WHERE id=$1", [op]);

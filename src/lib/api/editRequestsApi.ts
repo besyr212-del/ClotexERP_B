@@ -1,6 +1,6 @@
 import { apiFetch, setEditGrant } from './client';
 
-export type EditEntityType = 'CUSTOMER' | 'SUPPLIER' | 'SALES_INVOICE' | 'PURCHASE_INVOICE';
+export type EditEntityType = 'CUSTOMER' | 'SUPPLIER' | 'SALES_INVOICE' | 'PURCHASE_INVOICE' | 'INTAKE_SLIP';
 
 export interface EditRequestDto {
   id: string;
@@ -17,7 +17,7 @@ export interface EditRequestDto {
   decidedAt: string | null;
 }
 
-export const ENTITY_AR: Record<EditEntityType, string> = { CUSTOMER: 'عميل', SUPPLIER: 'مورد', SALES_INVOICE: 'فاتورة بيع', PURCHASE_INVOICE: 'فاتورة شراء' };
+export const ENTITY_AR: Record<EditEntityType, string> = { CUSTOMER: 'عميل', SUPPLIER: 'مورد', SALES_INVOICE: 'فاتورة بيع', PURCHASE_INVOICE: 'فاتورة شراء', INTAKE_SLIP: 'إرسالية' };
 
 export function requestEditPermission(entityType: EditEntityType, entityId: string, reason: string) {
   return apiFetch<{ ok: boolean; data: EditRequestDto }>('/api/edit-requests', { method: 'POST', body: JSON.stringify({ entityType, entityId, reason }) }).then((r) => r.data);
@@ -50,6 +50,7 @@ export function entityPath(r: Pick<EditRequestDto, 'entityType' | 'entityId' | '
   switch (r.entityType) {
     case 'SALES_INVOICE': return `/invoices/sales/${r.entityId}/edit`;
     case 'PURCHASE_INVOICE': return `/invoices/purchases/${r.entityId}/edit`;
+    case 'INTAKE_SLIP': return `/inventory/intake-dispatch-slips?slip=${r.entityId}`;
     case 'SUPPLIER': return `/suppliers?search=${encodeURIComponent(r.entityLabel)}`;
     default: return `/customers?search=${encodeURIComponent(r.entityLabel)}`;
   }

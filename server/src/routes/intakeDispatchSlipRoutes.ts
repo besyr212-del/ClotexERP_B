@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest, canApprove, canPrice } from '../middleware/auth.js';
 import { insertAuditLog } from '../services/auditLogService.js';
+import { findApprovedGrant } from '../services/editRequestService.js';
 import { sendError } from '../middleware/errorHandler.js';
 import {
   createItemCreationSlip,
@@ -87,7 +88,12 @@ export const intakeDispatchSlipRoutes: FastifyPluginAsync = async (app) => {
     const { companyId, sub } = req.user!;
     const { id } = req.params as { id: string };
     try {
-      return reply.send({ ok: true, data: await editIntakeDispatchSlip(getPool(), companyId, sub, id, req.body, { canChangeDate: canApprove(req.user, 'inventory.rolls') }) });
+      // بعد الترحيل/الاعتماد: لمن يملك صلاحية الاعتماد، أو بإذن تعديل معتمد من المسؤول لهذه الإرسالية (يُستهلك بعد نجاح الحفظ)
+      const grant = String(req.headers['x-edit-request'] ?? '').trim();
+      const hasGrant = grant !== '' && await findApprovedGrant(getPool(), companyId, sub, grant, id);
+      const allowPosted = canApprove(req.user, 'inventory.rolls') || hasGrant;
+      if (hasGrant) req.editGrantId = grant;
+      return reply.send({ ok: true, data: await editIntakeDispatchSlip(getPool(), companyId, sub, id, req.body, { canChangeDate: canApprove(req.user, 'inventory.rolls') || hasGrant, allowPosted }) });
     } catch (e: unknown) {
       return handleServiceError(reply, e);
     }

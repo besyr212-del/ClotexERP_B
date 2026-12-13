@@ -13,7 +13,7 @@ import {
 } from '../services/editRequestService.js';
 
 const uuid = z.string().uuid();
-const entityType = z.enum(['CUSTOMER', 'SUPPLIER', 'SALES_INVOICE', 'PURCHASE_INVOICE']);
+const entityType = z.enum(['CUSTOMER', 'SUPPLIER', 'SALES_INVOICE', 'PURCHASE_INVOICE', 'INTAKE_SLIP']);
 
 function handle(reply: Parameters<typeof sendError>[0], e: unknown) {
   const err = e as { code?: string; message?: string };

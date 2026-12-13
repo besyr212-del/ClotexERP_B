@@ -3,6 +3,8 @@ import { editIntakeDispatchSlip, getIntakeDispatchSlip, type ApiIntakeDispatchSl
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { SmartPartySearch } from '../SmartPartySearch';
 import { DateInput } from '../common/DateInput';
+import { EditRequestBar } from '../EditRequestBar';
+import { usePermissions } from '../../hooks/usePermissions';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
 import { listFabricColors, type ApiFabricColor } from '../../lib/api/fabricColorsApi';
@@ -26,8 +28,13 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
   interface NewRoll { itemId: string; colorId: string; basis: 'LENGTH' | 'WEIGHT'; qty: string; w: string; g: string; lot: string }
   const [newRolls, setNewRolls] = useState<NewRoll[]>([]);
   const setNew = (i: number, patch: Partial<NewRoll>) => setNewRolls((r) => r.map((x, k) => (k === i ? { ...x, ...patch } : x)));
-  const extBatch = slip.slip_type === 'EXTERNAL' && !!slip.return_batch_id;
-  const limited = slip.slip_type === 'EXTERNAL' && !extBatch;
+  const posted = Boolean(slip.purchase_invoice_id);
+  const { has } = usePermissions();
+  // بعد الترحيل: تاريخ وبيانات أتواب فقط، بصلاحية الاعتماد أو بإذن تعديل معتمد من المسؤول
+  const canDirectPosted = has('inventory.rolls.approve');
+  const [postedAllowed, setPostedAllowed] = useState(false);
+  const extBatch = slip.slip_type === 'EXTERNAL' && !!slip.return_batch_id && !posted;
+  const limited = (slip.slip_type === 'EXTERNAL' && !extBatch) || posted;
   const byW = (l: ApiIntakeDispatchSlipLine) => l.entry_basis === 'WEIGHT';
   const cur = (l: ApiIntakeDispatchSlipLine) => (byW(l) ? Number(l.weight_kg) : Number(l.length_m));
   const [attrs, setAttrs] = useState<Record<string, { w?: string; g?: string; lot?: string }>>({});
@@ -68,6 +75,7 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl">
       <div className="max-h-[90vh] w-full max-w-3xl space-y-3 overflow-auto rounded-2xl bg-white p-5 shadow-xl">
         <h3 className="text-lg font-black">تعديل الإرسالية {slip.slip_no} <span className="text-xs font-normal text-slate-500">(قبل الترحيل فقط)</span></h3>
+        {posted && <EditRequestBar entityType="INTAKE_SLIP" entityId={slip.id} direct={canDirectPosted} onAllowed={setPostedAllowed} />}
         {err && <div role="alert" className="rounded-lg bg-rose-50 p-2 text-sm font-bold text-rose-700">{err}</div>}
         {limited && <p className="rounded bg-slate-50 p-2 text-[11px] text-slate-600">هذا النوع يسمح بتعديل تاريخ الحركة وخصائص الأتواب (العرض، GSM، اللوط) فقط؛ المورد والكميات لها مساراتها.</p>}
         {!limited && !extBatch && slip.slip_type !== 'ITEM_CREATION' && <div className="space-y-1">
@@ -113,7 +121,7 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
         <textarea className="w-full rounded border p-2 text-sm" rows={2} placeholder="سبب التعديل (مطلوب، يُسجَّل بحركة مخزون لكل توب)" value={reason} onChange={(e) => setReason(e.target.value)} />
         <p className="text-[11px] text-slate-500">الأسطر المسعّرة تُعاد حساب إجمالياتها تلقائياً بالسعر نفسه. بعد الترحيل لفاتورة شراء أو الاعتماد لا يُسمح بالتعديل.</p>
         <div className="flex gap-2">
-          <button type="button" disabled={busy || reason.trim().length < 3 || !anyChange} className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-40" onClick={() => void save()}>حفظ التعديل</button>
+          <button type="button" disabled={busy || reason.trim().length < 3 || !anyChange || (posted && !canDirectPosted && !postedAllowed)} className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-40" onClick={() => void save()}>حفظ التعديل</button>
           <button type="button" className="rounded-lg border px-4 py-2 text-sm" onClick={onClose}>إغلاق</button>
         </div>
       </div>
