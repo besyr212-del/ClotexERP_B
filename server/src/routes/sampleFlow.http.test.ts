@@ -293,6 +293,14 @@ test('sample flow: atomic finish-and-send, pricing studies, permissions, notific
     assert.equal(xl.statusCode, 200); assert.match(String(xl.headers['content-type']), /spreadsheetml/);
     assert.equal((await accU('GET', `${W}/library?q=${encodeURIComponent('خامة فنية')}`)).json().data.find((r: { id: string }) => r.id === s1).approved_price, null, 'السعر مخفي عمن لا يملك صلاحيته');
 
+    // 8) أين العينة الآن: بلا بيانات مالية، ومحجوب عمن لا يدخل أي مساحة
+    const wh = await sales('GET', `${W}/whereabouts`);
+    assert.equal(wh.statusCode, 200, wh.body);
+    const whRows = wh.json().data as Array<Record<string, unknown>>;
+    assert.ok(whRows.some((r) => r.sampleId === ls2), 'العينة المفتوحة تظهر');
+    assert.ok(whRows.every((r) => !('cost' in r) && !('price' in r)), 'لا بيانات مالية');
+    assert.equal((await nb('GET', `${W}/whereabouts`)).statusCode, 403, 'بلا صلاحية لا تظهر');
+
     await app.close();
   } finally { setPoolOverrideForTests(null as never); await db.query('ROLLBACK').catch(() => undefined); await db.end(); }
 });

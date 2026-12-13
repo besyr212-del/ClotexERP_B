@@ -122,3 +122,36 @@ export async function recordDecision(db: PoolClient, u: JwtPayload, sampleId: st
 export async function listDecisions(db: PoolClient, u: JwtPayload, sampleId: string) {
   return (await db.query(`SELECT d.id,d.decision,d.note,d.next_follow_up::text AS "nextFollowUp",d.branch_id AS "branchId",d.created_at::text AS "createdAt",us.full_name AS "userName" FROM sample_customer_decisions d LEFT JOIN users us ON us.id=d.user_id WHERE d.company_id=$1 AND d.sample_id=$2 ORDER BY d.created_at DESC`, [u.companyId, sampleId])).rows;
 }
+
+/** «أين العينة الآن»: لكل عينة مفتوحة المرحلة الحالية، المسؤول عن المهمة المفتوحة، حامل العهدة (مستخدم/قسم)، المكان، ومنذ متى. بلا أي بيانات مالية. */
+export async function whereabouts(db: PoolClient, u: JwtPayload, q: { search?: string; limit?: number } = {}) {
+  if (!canEnter(u, 'overview')) fail('لا تملك صلاحية المساحة', 'FORBIDDEN');
+  const lim = Math.min(Math.max(q.limit ?? 200, 1), 500);
+  const p: unknown[] = [u.companyId];
+  let extra = '';
+  if (q.search?.trim()) { p.push(`%${q.search.trim()}%`); extra = ` AND (s.sample_no ILIKE $2 OR s.material_name ILIKE $2 OR c.name ILIKE $2 OR s.storage_location ILIKE $2)`; }
+  const rows = (await db.query(
+    `SELECT s.id, s.sample_no, s.material_name, s.status, c.name AS customer_name, s.storage_location, s.holder_department,
+            COALESCE(hu.full_name, hu.username) AS holder_name,
+            (SELECT MAX(m.created_at) FROM sample_custody_moves m WHERE m.sample_id=s.id) AS custody_at,
+            s.updated_at,
+            (SELECT t.stage FROM sample_tasks t WHERE t.sample_id=s.id AND t.state IN ('PENDING_RECEIPT','IN_PROGRESS','NEEDS_REVISION','ON_HOLD') ORDER BY t.created_at LIMIT 1) AS open_stage,
+            (SELECT t.state FROM sample_tasks t WHERE t.sample_id=s.id AND t.state IN ('PENDING_RECEIPT','IN_PROGRESS','NEEDS_REVISION','ON_HOLD') ORDER BY t.created_at LIMIT 1) AS open_state,
+            (SELECT COALESCE(au.full_name, au.username) FROM sample_tasks t LEFT JOIN users au ON au.id=t.assignee_user_id WHERE t.sample_id=s.id AND t.state IN ('PENDING_RECEIPT','IN_PROGRESS','NEEDS_REVISION','ON_HOLD') ORDER BY t.created_at LIMIT 1) AS assignee_name
+       FROM sample_requests s
+       LEFT JOIN customers c ON c.id=s.customer_id
+       LEFT JOIN users hu ON hu.id=s.holder_user_id
+      WHERE s.company_id=$1 AND s.status NOT IN ('DRAFT','ARCHIVED','CONVERTED','REJECTED','COMPLETED')${extra}
+      ORDER BY s.updated_at DESC
+      LIMIT ${lim}`, p)).rows;
+  const now = Date.now();
+  return rows.map((r) => {
+    const since = r.custody_at ?? r.updated_at;
+    return {
+      sampleId: r.id, sampleNo: r.sample_no, materialName: r.material_name, status: r.status, customer: r.customer_name,
+      stage: r.open_stage, taskState: r.open_state, assigneeName: r.assignee_name,
+      holderName: r.holder_name, holderDepartment: r.holder_department, location: r.storage_location,
+      since, daysSince: Math.max(0, Math.floor((now - new Date(since).getTime()) / 86400000)),
+    };
+  });
+}

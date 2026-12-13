@@ -10,7 +10,7 @@ import { STATUS_LABELS } from '../../../lib/api/samplesApi';
 import { SampleLibrary, SampleReports } from './SampleLibraryReports';
 import { TechOrderRequests } from './TechOrderRequests';
 import {
-  DECISION_LABELS, PRIORITY_AR, STAGE_AR, TASK_STATE_AR, approveStudyApi, completeTaskApi, getAccess, getInbox, getKpiRows, getOverview, getQueue, listDecisionsApi, listStudiesApi, markNoticeRead,
+  DECISION_LABELS, PRIORITY_AR, STAGE_AR, TASK_STATE_AR, approveStudyApi, completeTaskApi, getAccess, getInbox, getKpiRows, getOverview, getWhereabouts, type WhereaboutsRow, getQueue, listDecisionsApi, listStudiesApi, markNoticeRead,
   previewPricing, recordDecisionApi, repriceStudyApi, returnToTechApi, saveStudyApi, type Decision, type Kpi, type KpiRow, type Notice, type QueueRow, type QueueWs, type Study, type WorkspaceKey,
 } from '../../../lib/api/sampleWorkApi';
 
@@ -234,6 +234,27 @@ const QueueView: React.FC<{ ws: QueueWs; canAct: boolean }> = ({ ws, canAct }) =
 };
 
 /* ───────── نظرة عامة بمؤشرات قابلة للتفصيل ───────── */
+/** «أين العينة الآن»: المرحلة والمسؤول وحامل العهدة والمكان ومنذ كم يوم. */
+const Whereabouts: React.FC = () => {
+  const { showToast } = useToast(); const navigate = useNavigate();
+  const [rows, setRows] = useState<WhereaboutsRow[]>([]); const [q, setQ] = useState('');
+  useEffect(() => { const t = window.setTimeout(() => { void getWhereabouts(q.trim() || undefined).then(setRows).catch((e) => showToast({ type: 'error', message: msg(e) })); }, 250); return () => window.clearTimeout(t); }, [q, showToast]);
+  return (
+    <div className="mt-4 rounded-xl border bg-white p-3" data-testid="whereabouts">
+      <div className="mb-2 flex items-center gap-2"><b>{tx('أين العينة الآن')}</b><input className="mr-auto w-56 rounded-lg border px-2 py-1 text-sm" placeholder={tx('بحث: رقم، خامة، عميل، مكان')} value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <div className="overflow-auto"><table className="w-full text-sm"><thead><tr className="text-xs text-slate-500">
+        {['العينة', 'الخامة', 'العميل', 'المرحلة الحالية', 'المسؤول', 'العهدة', 'المكان', 'منذ'].map((h) => <th key={h} className="px-2 py-1 text-start">{tx(h)}</th>)}</tr></thead>
+        <tbody>{rows.map((r) => (
+          <tr key={r.sampleId} className="cursor-pointer border-t hover:bg-slate-50" onClick={() => navigate(`/samples?id=${r.sampleId}`)}>
+            <td className="px-2 py-1 font-mono">{r.sampleNo}</td><td className="px-2 py-1">{r.materialName}</td><td className="px-2 py-1">{r.customer ?? '—'}</td>
+            <td className="px-2 py-1">{r.stage ? tx(STAGE_AR[r.stage] ?? r.stage) : tx(STATUS_LABELS[r.status] ?? r.status)}{r.taskState ? <span className="mr-1 text-[10px] text-slate-400">({tx(TASK_STATE_AR[r.taskState] ?? r.taskState)})</span> : null}</td>
+            <td className="px-2 py-1">{r.assigneeName ?? '—'}</td><td className="px-2 py-1">{[r.holderName, r.holderDepartment].filter(Boolean).join(' / ') || '—'}</td>
+            <td className="px-2 py-1">{r.location ?? '—'}</td><td className={`px-2 py-1 ${r.daysSince > 7 ? 'font-bold text-amber-700' : ''}`}>{r.daysSince} {tx('يوم')}</td></tr>))}
+          {!rows.length && <tr><td colSpan={8} className="py-6 text-center text-slate-400">{tx('لا عينات مفتوحة')}</td></tr>}</tbody></table></div>
+    </div>
+  );
+};
+
 const Overview: React.FC = () => {
   const { showToast } = useToast(); const navigate = useNavigate();
   const [kpis, setKpis] = useState<Kpi[]>([]); const [drill, setDrill] = useState<{ k: Kpi; rows: KpiRow[] } | null>(null);
@@ -243,6 +264,7 @@ const Overview: React.FC = () => {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{kpis.map((k) => (
         <button key={k.key} type="button" data-testid={`kpi-${k.key}`} className="rounded-xl border bg-white p-3 text-start hover:border-indigo-400" onClick={async () => { try { setDrill({ k, rows: await getKpiRows(k.key) }); } catch (e) { showToast({ type: 'error', message: msg(e) }); } }}>
           <div className="text-xs text-slate-500">{tx(k.label)}</div><div className="text-2xl font-bold">{k.count}</div></button>))}</div>
+      <Whereabouts />
       {drill && <Modal wide title={`${tx(drill.k.label)} (${drill.rows.length})`} onClose={() => setDrill(null)}>
         <table className="w-full text-sm" data-testid="kpi-detail"><thead><tr className="text-xs text-slate-500"><th className="text-start">{tx('العينة')}</th><th className="text-start">{tx('الخامة')}</th><th className="text-start">{tx('العميل')}</th><th className="text-start">{tx('المرحلة / الحالة')}</th><th className="text-start">{tx('الموعد')}</th><th className="text-start">{tx('المسؤول')}</th></tr></thead>
           <tbody>{drill.rows.map((r, i) => <tr key={i} className="cursor-pointer border-t hover:bg-slate-50" onClick={() => navigate(`/samples?id=${r.sampleId}`)}>

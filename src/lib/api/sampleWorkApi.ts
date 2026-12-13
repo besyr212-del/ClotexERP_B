@@ -26,6 +26,8 @@ export interface Notice { id: string; sampleId: string; kind: string; payload: {
 export interface Decision { id: string; decision: string; note: string | null; nextFollowUp: string | null; branchId: string | null; createdAt: string; userName: string | null }
 
 export const getAccess = () => data<Record<WorkspaceKey, boolean>>(apiFetch(`${W}/access`));
+export interface WhereaboutsRow { sampleId: string; sampleNo: string; materialName: string; status: string; customer: string | null; stage: string | null; taskState: string | null; assigneeName: string | null; holderName: string | null; holderDepartment: string | null; location: string | null; since: string; daysSince: number }
+export const getWhereabouts = (q?: string) => data<WhereaboutsRow[]>(apiFetch(`${W}/whereabouts${q ? `?q=${encodeURIComponent(q)}` : ''}`));
 export const getOverview = () => data<{ kpis: Kpi[] }>(apiFetch(`${W}/overview`));
 export const getKpiRows = (key: string) => data<KpiRow[]>(apiFetch(`${W}/kpi/${key}`));
 export const getQueue = (ws: QueueWs, f: QueueFilter = {}) => {

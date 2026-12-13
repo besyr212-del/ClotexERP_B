@@ -9,7 +9,7 @@ import { scanDmLate } from '../services/directMfgService.js';
 import { EXPORT_DOCS, exportSampleXlsx } from '../services/sampleExportService.js';
 import { setRequestSpec, techRequestQueue } from '../services/orderRequestService.js';
 import { libraryList, profitabilityReport, profitabilityXlsx, reuseTechnicalSpec } from '../services/sampleLibraryService.js';
-import { DECISIONS, canEnter, kpiDrill, listDecisions, overview, recordDecision, workspaceQueue } from '../services/sampleWorkspaceService.js';
+import { DECISIONS, canEnter, kpiDrill, listDecisions, overview, whereabouts, recordDecision, workspaceQueue } from '../services/sampleWorkspaceService.js';
 
 const uuid = z.string().uuid();
 const date = z.string().date();
@@ -45,6 +45,7 @@ export const sampleWorkRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/access', async (req) => ({ ok: true, data: Object.fromEntries((['overview', 'orders', 'murash', 'registry', 'tech', 'costing', 'execution', 'library', 'reports'] as const).map((w) => [w, canEnter(req.user!, w)])) }));
   app.get('/overview', async (req, reply) => run(reply, (db) => overview(db, req.user!), false));
+  app.get('/whereabouts', async (req, reply) => run(reply, (db) => whereabouts(db, req.user!, { search: (req.query as { q?: string }).q }), false));
   app.get('/kpi/:key', async (req, reply) => run(reply, (db) => kpiDrill(db, req.user!, (req.params as { key: string }).key), false));
 
   app.get('/queue/:ws', async (req, reply) => {
