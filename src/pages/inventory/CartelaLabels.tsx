@@ -275,7 +275,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
   const [cartelaMode, setCartelaMode] = useState<'linked' | 'external'>('linked');
   /** نوع الخارجية عند الإنشاء: يجب اختياره صراحةً (لا افتراضي) */
   const [externalKind, setExternalKind] = useState<'TREE' | 'STANDALONE' | null>(null);
-  type TreePick = { level2Id: string; material: string; dsan: string; colours: { name: string; code: string }[] };
+  type TreePick = { level2Id: string; material: string; dsan: string; materialCode: string; dsanCode: string; colours: { name: string; code: string }[] };
   const [treePick, setTreePick] = useState<TreePick | null>(null);
   const [treeQuery, setTreeQuery] = useState('');
   const [treeOptions, setTreeOptions] = useState<TreePick[]>([]);
@@ -289,7 +289,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       for (const m of act(tree)) for (const d of act(m.children)) {
         const colours: { name: string; code: string }[] = [];
         for (const c3 of act(d.children)) { const codes = act(c3.children); if (codes.length === 0) colours.push({ name: c3.name || c3.code, code: '' }); for (const c4 of codes) colours.push({ name: c3.name || c3.code, code: c4.code || c4.name }); }
-        out.push({ level2Id: d.id, material: m.name || m.code, dsan: d.name || d.code, colours });
+        out.push({ level2Id: d.id, material: m.name || m.code, dsan: d.name || d.code, materialCode: m.code ?? '', dsanCode: d.code ?? '', colours });
       }
       setTreeOptions(out);
     }).catch(() => { if (on) setTreeOptions([]); });
@@ -298,7 +298,12 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
   const treeMatches = useMemo(() => {
     const q = treeQuery.trim().toLowerCase();
     if (!q) return [] as TreePick[];
-    return treeOptions.filter((o) => `${o.material} ${o.dsan}`.toLowerCase().includes(q)).slice(0, 50);
+    const squash = (x: string) => x.replace(/[\s\-_/.]+/g, '');
+    const qs = squash(q);
+    return treeOptions.filter((o) => {
+      const hay = `${o.material} ${o.materialCode} ${o.dsan} ${o.dsanCode} ${o.colours.map((c) => `${c.code} ${c.name}`).join(' ')}`.toLowerCase();
+      return hay.includes(q) || (qs.length > 0 && squash(hay).includes(qs));
+    }).slice(0, 50);
   }, [treeOptions, treeQuery]);
   const [selectedKind, setSelectedKind] = useState<'TREE' | 'STANDALONE' | null>(null);
   const [convertPv, setConvertPv] = useState<ConvertToTreePreview | null>(null);
@@ -1342,13 +1347,13 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                   <p className="text-xs text-slate-600">اختر الخامة والدسان من الشجرة: تُجلب ألوانها وأكوادها بلا حاجة لمخزون، وأي تعديل بالشجرة ينعكس عليها، وعند وصول المخزون لاحقاً تظهر الكميات دون إعادة إنشاء الكارتيلة.</p>
                   {!treePick ? (
                     <div className="relative">
-                      <input data-testid="tree-search" value={treeQuery} onChange={(e) => setTreeQuery(e.target.value)} placeholder="اكتب اسم الخامة أو كود الدسان للبحث في شجرة التصنيفات" className={inputCls} />
+                      <input data-testid="tree-search" value={treeQuery} onChange={(e) => setTreeQuery(e.target.value)} placeholder="اكتب اسم الخامة أو كودها أو كود الدسان أو كود اللون للبحث في شجرة التصنيفات" className={inputCls} />
                       {treeMatches.length > 0 && (
                         <div className="mt-1.5 max-h-56 overflow-y-auto divide-y divide-indigo-100 rounded-lg border border-indigo-200 bg-white shadow-sm">
                           {treeMatches.map((o) => (
                             <button key={o.level2Id} type="button" data-testid="tree-option" onClick={() => { setTreePick(o); setTreeQuery(''); patchForm({ artCode: o.material, designNo: o.dsan }); }} className="w-full text-right px-3 py-2 text-sm hover:bg-indigo-50 transition">
-                              <div className="font-bold text-slate-900">{o.material}</div>
-                              <div className="text-xs text-slate-500" dir="ltr">{o.dsan} <span className="ms-2 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">جاهز</span> <span className="ms-2">{o.colours.length} لون</span></div>
+                              <div className="font-bold text-slate-900">{o.material}{o.materialCode && o.materialCode !== o.material ? <span className="ms-2 font-mono text-xs font-normal text-slate-400" dir="ltr">({o.materialCode})</span> : null}</div>
+                              <div className="text-xs text-slate-500" dir="ltr">{o.dsan}{o.dsanCode && o.dsanCode !== o.dsan ? ` (${o.dsanCode})` : } <span className="ms-2 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">جاهز</span> <span className="ms-2">{o.colours.length} لون</span></div>
                             </button>
                           ))}
                         </div>
