@@ -6,6 +6,7 @@ import * as XLSX from 'xlsx';
 import { useNavigate } from 'react-router-dom';
 import { Download, Printer, Eye, History, Pencil, Search, X } from 'lucide-react';
 import { useToast } from '../NonBlockingToast';
+import { usePromptDialog } from '../common/PromptDialog';
 import { OrderRawLinkDialog } from './OrderRawLinkDialog';
 import { OrderMurashQueue } from './OrderMurashQueue';
 import { SourcingPlanPanel } from './SourcingPlanPanel';
@@ -97,6 +98,7 @@ const KPIS: KpiDef[] = [
 
 export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (orderId: string) => void; initialKpi?: string }> = ({ canEdit, onOpenOrder, initialKpi = 'all' }) => {
   const { showToast } = useToast();
+  const { ask, dialog } = usePromptDialog();
   const navigate = useNavigate();
   const [rows, setRows] = useState<TrackingRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -144,6 +146,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
 
   return (
     <div className="space-y-3" dir="rtl" data-testid="order-tracking-board">
+      {dialog}
       <OrderMurashQueue canEdit={canEdit} onOpenOrder={onOpenOrder} onChanged={() => void load()} />
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {KPIS.map((k) => (
@@ -232,7 +235,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
                   <button type="button" title={tx('فتح الطلبية')} onClick={() => onOpenOrder?.(r.orderId)} className="p-1 text-slate-500 hover:text-indigo-700"><Eye className="h-4 w-4" /></button>
                   <button type="button" title={tx('سجل التعديلات')} onClick={() => setLogFor(r)} className="p-1 text-slate-500 hover:text-indigo-700"><History className="h-4 w-4" /></button>
                   {canEdit && r.remainingSupply > 0.0005 && !r.awaitingSample && <button type="button" title={tx('طلب حجز للمخزن')} data-testid={`reserve-req-${r.lineId}`} className="p-1 text-xs text-slate-500 hover:text-indigo-700" onClick={async () => {
-                    const v = window.prompt(`${tx('الكمية المطلوب حجزها (المتبقي للتأمين')} ${fmt(r.remainingSupply)})`, String(Math.round(r.remainingSupply * 100) / 100));
+                    const v = await ask(`${tx('الكمية المطلوب حجزها (المتبقي للتأمين')} ${fmt(r.remainingSupply)})`, String(Math.round(r.remainingSupply * 100) / 100));
                     const qn = Number(v); if (!v || !(qn > 0)) return;
                     try { await createReservationRequest(r.lineId, qn); showToast({ type: 'success', message: tx('أُرسل طلب الحجز لمسؤول المخزون') }); }
                     catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر الإرسال') }); }
@@ -315,6 +318,7 @@ const Shell: React.FC<{ title: string; onClose: () => void; children: React.Reac
 
 const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () => void; onRefresh?: () => void }> = ({ row, onClose, onSaved, onRefresh }) => {
   const { showToast } = useToast();
+  const { ask, dialog } = usePromptDialog();
   const [stock, setStock] = useState(String(row.stockQty));
   const [manu, setManu] = useState(String(row.manufactureQty));
   const [stage, setStage] = useState<TrackingStage>(row.stage);
@@ -348,6 +352,7 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
   return (
     <Shell title={`${tx('متابعة')}: ${row.materialName} ${row.colorName} — ${tx('طلبية')} ${row.orderNo}`} onClose={onClose}>
       <div className="space-y-3 text-sm">
+        {dialog}
         <div className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">{tx('المطلوب')} {fmt(row.ordered)} {unitLabel(row.unit)} {tx('· المحجوز')} {fmt(row.reserved)} {tx('· المسلّم')} {fmt(row.delivered)}</div>
         <div className="grid grid-cols-2 gap-2">
           <label>{tx('من المخزون')}<input className={fieldCls} type="number" min="0" value={stock} onChange={(e) => setStock(e.target.value)} /></label>
@@ -370,7 +375,7 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
           <label className="w-40">{tx('السماحية % (فارغ = حسب العميل/الطلبية:')} {fmt(row.tolerancePct)})<input className={fieldCls} type="number" min="0" max="50" step="0.5" value={tol} onChange={(e) => setTol(e.target.value)} /></label>
           {row.remainingDelivery > 0.0005 && row.remainingDelivery <= row.ordered * row.tolerancePct / 100 + 0.0005 && (
             <button type="button" data-testid="close-remainder-btn" className="rounded-lg border border-amber-400 px-3 py-1.5 text-amber-800" onClick={async () => {
-              const why = window.prompt(`${tx('إغلاق المتبقي')} ${fmt(row.remainingDelivery)} ${tx('ضمن السماحية — اكتب السبب')}`);
+              const why = await ask(`${tx('إغلاق المتبقي')} ${fmt(row.remainingDelivery)} ${tx('ضمن السماحية — اكتب السبب')}`);
               if (!why?.trim()) return;
               try { await closeLineRemainder(row.lineId, why.trim()); showToast({ type: 'success', message: tx('تم إغلاق المتبقي') }); onSaved(); }
               catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر الإغلاق') }); }
@@ -378,9 +383,9 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
           )}
           {(['cancel', 'restore'] as const).map((k) => (k === 'restore' && row.cancelledQty <= 0 ? null : (
             <button key={k} type="button" data-testid={`${k}-qty-btn`} className="rounded-lg border border-rose-300 px-3 py-1.5 text-rose-700" onClick={async () => {
-              const n = Number(window.prompt(k === 'cancel' ? tx('الكمية المراد إلغاؤها') : `${tx('الكمية المراد استعادتها (الملغى')} ${fmt(row.cancelledQty)})`));
+              const n = Number(await ask(k === 'cancel' ? tx('الكمية المراد إلغاؤها') : `${tx('الكمية المراد استعادتها (الملغى')} ${fmt(row.cancelledQty)})`));
               if (!(n > 0)) return;
-              const why = window.prompt(tx('السبب (إلزامي)'));
+              const why = await ask(tx('السبب (إلزامي)'));
               if (!why?.trim()) return;
               try { await cancelLineQty(row.lineId, n, why.trim(), k === 'restore'); showToast({ type: 'success', message: k === 'cancel' ? tx('تم إلغاء الكمية') : tx('تمت الاستعادة') }); onSaved(); }
               catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر التنفيذ') }); }
@@ -406,6 +411,7 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
 
 const DeliverySection: React.FC<{ row: TrackingRow; onChanged: () => void }> = ({ row, onChanged }) => {
   const { showToast } = useToast();
+  const { ask, dialog } = usePromptDialog();
   const [list, setList] = useState<LineDelivery[]>([]);
   const [qty, setQty] = useState('');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
@@ -423,6 +429,7 @@ const DeliverySection: React.FC<{ row: TrackingRow; onChanged: () => void }> = (
   };
   return (
     <div data-testid="delivery-section" className="rounded-lg border border-slate-200 p-2 text-xs">
+      {dialog}
       <div className="mb-1 font-bold text-slate-700">{tx('تأكيد التسليم (للكميات المفوترة والمعتمدة فقط) — مؤكد')} {fmt(confirmed)} {tx('· مفوتر معتمد')} {fmt(row.delivered)} <span className="mr-2 text-emerald-700">{tx('المتاح للتسليم')} {fmt(available)}</span></div>
       <div className="flex flex-wrap items-end gap-2">
         <label>{tx('الكمية (')}{unitLabel(row.unit)})<input className="block w-24 rounded border px-2 py-1" type="number" min="0" step="0.01" value={qty} onChange={(e) => setQty(e.target.value)} /></label>
@@ -435,7 +442,7 @@ const DeliverySection: React.FC<{ row: TrackingRow; onChanged: () => void }> = (
           <span>{fmtDate(d.deliveredOn)}</span><span>{fmt(d.qty)} {unitLabel(row.unit)}</span><span>{d.by ?? ''}</span><span>{d.note ?? ''}</span>
           {d.voided ? <span>{tx('ملغى:')} {d.voidReason}</span> : (
             <button type="button" className="text-rose-700" onClick={async () => {
-              const why = window.prompt(tx('سبب إلغاء الإثبات')); if (!why?.trim()) return;
+              const why = await ask(tx('سبب إلغاء الإثبات')); if (!why?.trim()) return;
               try { await voidLineDelivery(d.id, why.trim()); reload(); onChanged(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر الإلغاء') }); }
             }}>{tx('إلغاء')}</button>)}
         </div>))}

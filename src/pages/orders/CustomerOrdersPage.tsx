@@ -38,6 +38,7 @@ import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import { TelegramSendButton } from '../../components/telegram/TelegramSendButton';
 import { sendTelegramCustomerOrder } from '../../lib/telegramOrder';
 import { useToast } from '../../components/NonBlockingToast';
+import { usePromptDialog } from '../../components/common/PromptDialog';
 import {
   createCustomerOrderApi,
   createOrderTemplateApi,
@@ -78,6 +79,7 @@ export function CustomerOrdersPage() {
   const dateLocale = i18n.language === 'ar' ? ar : tr;
   const inventory = useStore((s) => s.inventory);
   const { showToast } = useToast();
+  const { ask: askReason, dialog: reasonDialog } = usePromptDialog();
 
   const [tab, setTab] = useState<TabId>(['tracking', 'arrivals', 'reports', 'templates'].includes(new URLSearchParams(window.location.search).get('tab') ?? '') ? (new URLSearchParams(window.location.search).get('tab') as TabId) : 'registry');
   const { has: hasPerm } = usePermissions();
@@ -252,8 +254,8 @@ export function CustomerOrdersPage() {
     try {
       const current=customerOrders.find(order=>order.id===id);
       const needsReason=status==='cancelled'||['completed','cancelled'].includes(current?.status??'');
-      const reason=needsReason?window.prompt('سبب الإلغاء أو إعادة فتح الأوردر'):undefined;
-      if(needsReason&&!reason?.trim())return;
+      const reason=needsReason?await askReason('سبب الإلغاء أو إعادة فتح الأوردر'):undefined;
+      if(needsReason&&!reason?.trim()){setCustomerOrders(previous);return;}
       await updateCustomerOrderStatusApi(id, status,reason?.trim());
     } catch (e) {
       setCustomerOrders(previous);
@@ -309,6 +311,7 @@ export function CustomerOrdersPage() {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
+      {reasonDialog}
       <OrderNotificationRouting />
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
