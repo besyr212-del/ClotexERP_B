@@ -133,3 +133,6 @@ export const setLineRequestState = (id: string, state: 'IN_PROGRESS' | 'DONE' | 
 export const fetchTechOrderRequests = () => apiFetch<{ ok: boolean; data: LineRequest[] }>('/api/sample-work/order-requests').then((r) => r.data);
 export const setTechOrderRequestSpec = (id: string, techNote: string) =>
   apiFetch<{ ok: boolean }>(`/api/sample-work/order-requests/${id}/spec`, { method: 'POST', body: JSON.stringify({ techNote }) });
+
+export interface FinishingSummary { sentM: number; receivedM: number; inTransitM: number; closedSentM: number; lossM: number; lossPct: number | null; plannedRawM: number; notYetSentM: number; targetM: number; securedM: number; needsToSecureM: number; expectedFromFinishingM: number | null; shortfallAfterFinishingM: number | null; yieldPct: number | null }
+export const fetchLineFinishing = (lineId: string) => apiFetch<{ ok: boolean; data: { lineId: string; summary: FinishingSummary } }>(`/api/customer-orders/tracking/lines/${lineId}/finishing`).then((r) => r.data.summary);

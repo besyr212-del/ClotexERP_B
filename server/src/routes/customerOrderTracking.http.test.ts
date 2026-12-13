@@ -229,6 +229,11 @@ test('order line tracking: split, stage, dates log, reserved qty, prices hidden,
     assert.equal((await wkc('POST', `/api/customer-orders/tracking/requests/${rqId}/state`, { state: 'CANCELLED' })).statusCode, 400, 'إلغاء بلا سبب');
     assert.equal(Number((await q('SELECT COUNT(*) n FROM inventory_movements', []))[0].n), mvBefore, 'لا حركات مخزنية');
     assert.equal(Number((await q('SELECT COUNT(*) n FROM manufacturing_work_orders', []))[0].n), woBefore, 'لا أوامر إنتاج تلقائية');
+    // ── ملخص مسار التجهيز (بلا مصنعية: كل الكميات صفر، والمؤمَّن = المحجوز + المسلَّم فقط)
+    const fin = await wkc('GET', `/api/customer-orders/tracking/lines/${l1}/finishing`);
+    assert.equal(fin.statusCode, 200, fin.body);
+    assert.equal(fin.json().data.summary.sentM, 0); assert.equal(fin.json().data.summary.targetM, 1000);
+    assert.equal((await wkc('GET', `/api/customer-orders/tracking/lines/${randomUUID()}/finishing`)).statusCode, 404);
     await q("UPDATE customer_orders SET status='cancelled' WHERE id=$1", [order]);
     assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { priority: 'LOW' })).statusCode, 409);
   } finally {

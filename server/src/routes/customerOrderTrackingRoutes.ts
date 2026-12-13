@@ -10,7 +10,7 @@ import { orderReportSummary } from '../services/orderReportService.js';
 import { createShareLink, listShareLinks, revokeShareLink } from '../services/orderShareLinkService.js';
 import { orderArrivals } from '../services/orderArrivalService.js';
 import { createLineRequest, listLineRequests, setRequestState, REQUEST_KINDS } from '../services/orderRequestService.js';
-import { getSourcingPlan, setSourcingPlan, SOURCE_METHODS } from '../services/orderSourcingPlanService.js';
+import { getLineFinishing, getSourcingPlan, setSourcingPlan, SOURCE_METHODS } from '../services/orderSourcingPlanService.js';
 import { confirmLineDelivery, voidLineDelivery, lineDeliveries, lineExternalJobs, adjustLineCancelledQty, setCustomerTolerance, closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
 
 const bool = z.preprocess((v) => v === 'true' || v === '1' || v === true, z.boolean());
@@ -77,6 +77,14 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
     if (!z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'معرف غير صالح', 'VALIDATION');
     const db = await getPool().connect();
     try { return { ok: true, data: await getSourcingPlan(db, req.user!.companyId, lineId) }; }
+    catch (e) { const err = e as { code?: string; message: string }; if (err.code === 'NOT_FOUND') return sendError(reply, 404, err.message, 'NOT_FOUND'); throw e; }
+    finally { db.release(); }
+  });
+  app.get('/tracking/lines/:lineId/finishing', async (req, reply) => {
+    const { lineId } = req.params as { lineId: string };
+    if (!z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'معرف غير صالح', 'VALIDATION');
+    const db = await getPool().connect();
+    try { return { ok: true, data: await getLineFinishing(db, req.user!, lineId) }; }
     catch (e) { const err = e as { code?: string; message: string }; if (err.code === 'NOT_FOUND') return sendError(reply, 404, err.message, 'NOT_FOUND'); throw e; }
     finally { db.release(); }
   });

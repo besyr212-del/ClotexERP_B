@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import type { JwtPayload } from '../middleware/auth.js';
-import { updateOrderLineTracking } from './customerOrderTrackingService.js';
+import { lineExternalJobs, listOrderLineTracking, updateOrderLineTracking } from './customerOrderTrackingService.js';
+import { summarizeFinishing } from './orderFinishingSummary.js';
 
 const fail = (message: string, code = 'VALIDATION'): never => { throw Object.assign(new Error(message), { code }); };
 const EPS = 0.0005;
@@ -66,4 +67,16 @@ export async function setSourcingPlan(db: PoolClient, user: JwtPayload, lineId: 
   await db.query(`INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details) VALUES($1,$2,'ORDER_SOURCING_PLAN','customer_order',$3,$4::jsonb)`,
     [company, user.sub, info.order_id, JSON.stringify({ lineId, before, after: items.map((x) => ({ method: x.method, qty: x.qty })), reason: reason ?? null })]);
   return getSourcingPlan(db, company, lineId);
+}
+
+/** مسار «يحتاج تجهيز» للبند: الخام المرسل للمصنعية الخارجية مقابل الجاهز المستلم والفرق الفعلي والمتبقي للتأمين. */
+export async function getLineFinishing(db: PoolClient, user: JwtPayload, lineId: string) {
+  const info = await lineInfo(db, user.companyId, lineId);
+  const jobs = await lineExternalJobs(db, user, lineId);
+  const plan = await getSourcingPlan(db, user.companyId, lineId);
+  const row = (await listOrderLineTracking(db, { ...user, role: 'admin' } as JwtPayload, { includeClosed: true, limit: 1000 })).rows.find((r) => r.lineId === lineId);
+  const summary = summarizeFinishing(jobs.rows as Array<{ lineStatus: string; sentM: number | null; receivedM: number | null }>, {
+    plannedRawM: plan.planned.items.find((x) => x.method === 'RAW_STOCK')?.qty ?? 0, targetM: Math.max(0, info.orderedM - info.cancelled),
+    reservedM: Number(row?.reserved ?? 0), deliveredM: Number(row?.delivered ?? 0) });
+  return { lineId, summary, jobs: jobs.rows };
 }
