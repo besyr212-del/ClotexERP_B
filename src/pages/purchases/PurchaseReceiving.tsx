@@ -56,7 +56,7 @@ export function PurchaseReceiving() {
     {tab === 'invoices' && <>
       <div className="grid gap-2 rounded-xl border bg-white p-3 sm:grid-cols-2 lg:grid-cols-4">
         <input placeholder="رقم فاتورة المورد / الرقم الداخلي / المورد" value={f.search ?? ''} onChange={(e) => setF({ ...f, search: e.target.value })} className="rounded-lg border px-3 py-2 text-sm" />
-        <select value={f.supplierId ?? ''} onChange={(e) => setF({ ...f, supplierId: e.target.value || undefined })} className="rounded-lg border px-2 py-2 text-sm"><option value="">كل الموردين</option>{sup.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+        <div className="w-64"><SmartPartySearch options={sup} selectedId={f.supplierId ?? ''} onSelect={(id) => setF({ ...f, supplierId: id || undefined })} placeholder="كل الموردين — ابحث بالاسم أو الكود أو الهاتف" /></div>
         <select value={f.warehouseId ?? ''} onChange={(e) => setF({ ...f, warehouseId: e.target.value || undefined })} className="rounded-lg border px-2 py-2 text-sm"><option value="">كل المخازن</option>{wh.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select>
         <select value={f.materialKind ?? ''} onChange={(e) => setF({ ...f, materialKind: e.target.value || undefined })} className="rounded-lg border px-2 py-2 text-sm"><option value="">كل المواد</option>{Object.entries(KIND).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         <select value={f.status ?? ''} onChange={(e) => setF({ ...f, status: e.target.value || undefined })} className="rounded-lg border px-2 py-2 text-sm"><option value="">كل حالات الاستلام</option>{(Object.keys(ST) as api.LineStatus[]).map((k) => <option key={k} value={k}>{ST[k].label}</option>)}</select>
