@@ -1,7 +1,7 @@
 {
   "header.closeAriaLabel": "إغلاق",
   "header.titleEdit": "تعديل طلبية حجز",
-  "header.titleCreate": "طلبية حجز جديدة",
+  "header.titleCreate": "طلبية جديدة",
   "header.subtitle": "الباركود → اسم الخامة → كود الخامة — اللون يدوياً. السطر التالي يرث الباركود والكميات.",
   "actions.cancel": "إلغاء",
   "actions.saveDraft": "حفظ مسودة",

@@ -138,7 +138,7 @@ export function CustomerOrdersPage() {
     const timer=window.setTimeout(()=>{
       setLoading(true); setError('');
       listCustomerOrders({search,...metadataFilters,page:orderPage}).then(result=>{
-        if(active) {setCustomerOrders(result.data);setOrderTotal(result.total);}
+        if(active) {setCustomerOrders(result.data);setOrderTotal(Number.isFinite(Number(result.total))&&Number(result.total)>=result.data.length?Number(result.total):result.data.length);}
       }).catch(error=>{if(active)setError(error instanceof Error?error.message:'تعذر تحميل الأوردرات');})
         .finally(()=>{if(active)setLoading(false);});
     },250);
@@ -506,8 +506,8 @@ export function CustomerOrdersPage() {
                         </div>
                       </td>
                       <td className="px-4 py-3 font-mono font-semibold">
-                        {total.toLocaleString(undefined, { minimumFractionDigits: 2 })}{' '}
-                        <span className="text-xs text-slate-500">{o.currency}</span>
+                        {o.items.some((i) => Number(i.price) > 0) ? <>{total.toLocaleString(undefined, { minimumFractionDigits: 2 })}{' '}
+                        <span className="text-xs text-slate-500">{o.currency}</span></> : <span className="text-xs font-normal text-slate-400">لم يحدد</span>}
                       </td>
                       <td className="px-4 py-3">
                         <select

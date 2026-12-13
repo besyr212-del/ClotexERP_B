@@ -1,7 +1,7 @@
 {
   "header.closeAriaLabel": "Kapat",
   "header.titleEdit": "Rezervasyon Siparişini Düzenle",
-  "header.titleCreate": "Yeni Rezervasyon Siparişi",
+  "header.titleCreate": "Yeni Sipariş",
   "header.subtitle": "Barkod → malzeme adı → malzeme kodu — renk manuel olarak girilir. Sonraki satır barkodu ve miktarları devralır.",
   "actions.cancel": "İptal",
   "actions.saveDraft": "Taslak Olarak Kaydet",
