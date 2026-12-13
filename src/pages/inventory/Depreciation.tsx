@@ -77,6 +77,9 @@ export const Depreciation = () => {
   const [lines, setLines] = useState<LineDraft[]>([]);
   const [pickRollId, setPickRollId] = useState('');
   const [pickWasteLen, setPickWasteLen] = useState('');
+  const [scanCode, setScanCode] = useState('');
+  const [bulkText, setBulkText] = useState('');
+  const [bulkMsg, setBulkMsg] = useState<string | null>(null);
 
   const loadList = useCallback(async () => {
     setErr(null);
@@ -157,6 +160,38 @@ export const Depreciation = () => {
     setLines((x) => [...x, { rollId: pickRollId, wasteLengthM: Number.isFinite(wasteM) ? pickWasteLen.trim() : '' }]);
     setPickRollId('');
     setPickWasteLen('');
+  };
+
+  const byBarcode = useMemo(() => new Map(rollsPick.map((r) => [r.barcode.trim(), r])), [rollsPick]);
+  /** باركود مفرد (مسح أو كتابة + Enter): مطابقة تامة ضمن أتواب المستودع المتاحة. */
+  const addByBarcode = () => {
+    const code = scanCode.trim();
+    if (!code || !warehouseId) return;
+    const r = byBarcode.get(code);
+    if (!r) { setErr(t('barcodeNotFound', { defaultValue: 'الباركود غير موجود بين الأتواب المتاحة في هذا المستودع' }) + `: ${code}`); return; }
+    if (lines.some((l) => l.rollId === r.id)) { setErr(t('barcodeAlready', { defaultValue: 'هذا التوب مضاف مسبقاً' }) + `: ${code}`); return; }
+    setErr(null);
+    const wasteM = pickWasteLen.trim() ? parseFloat(pickWasteLen.replace(',', '.')) : NaN;
+    setLines((x) => [...x, { rollId: r.id, wasteLengthM: Number.isFinite(wasteM) ? pickWasteLen.trim() : '' }]);
+    setScanCode('');
+  };
+  /** باركود جماعي: لصق قائمة (سطر/فاصلة/مسافة) — تُضاف كل الأتواب التالفة كلياً، ويُبلَّغ عن غير الموجود والمكرر. */
+  const addBulk = () => {
+    if (!warehouseId) return;
+    const codes = Array.from(new Set(bulkText.split(/[\s,;،]+/).map((x) => x.trim()).filter(Boolean)));
+    if (!codes.length) return;
+    const have = new Set(lines.map((l) => l.rollId));
+    const add: LineDraft[] = []; const missing: string[] = []; let dup = 0;
+    for (const c of codes) {
+      const r = byBarcode.get(c);
+      if (!r) { missing.push(c); continue; }
+      if (have.has(r.id)) { dup += 1; continue; }
+      have.add(r.id); add.push({ rollId: r.id, wasteLengthM: '' });
+    }
+    if (add.length) setLines((x) => [...x, ...add]);
+    setBulkText(missing.join('\n'));
+    setErr(null);
+    setBulkMsg(`${t('bulkAdded', { defaultValue: 'أُضيف' })}: ${add.length}` + (dup ? ` · ${t('bulkDup', { defaultValue: 'مكرر' })}: ${dup}` : '') + (missing.length ? ` · ${t('bulkMissing', { defaultValue: 'غير موجود (بقي في الصندوق)' })}: ${missing.length}` : ''));
   };
 
   const removeLine = (rollId: string) => setLines((x) => x.filter((l) => l.rollId !== rollId));
@@ -344,22 +379,16 @@ export const Depreciation = () => {
             <p className="text-sm font-bold text-slate-800">{t('wasteRollsTitle')}</p>
             <div className="flex flex-wrap gap-2 items-end">
               <div className="flex-1 min-w-[200px] space-y-1">
-                <label className="text-xs text-slate-500">{t('rollLabel')}</label>
-                <select
-                  value={pickRollId}
-                  onChange={(e) => setPickRollId(e.target.value)}
+                <label className="text-xs text-slate-500">{t('singleBarcodeLabel', { defaultValue: 'باركود مفرد (امسح أو اكتب ثم Enter)' })}</label>
+                <input
+                  type="text"
+                  value={scanCode}
+                  onChange={(e) => setScanCode(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addByBarcode(); } }}
                   disabled={!warehouseId}
-                  className="w-full p-2.5 bg-white border border-slate-200 rounded-lg text-sm"
-                >
-                  <option value="">{t('chooseBarcode')}</option>
-                  {rollsPick
-                    .filter((r) => !lines.some((l) => l.rollId === r.id))
-                    .map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.barcode} — {r.item_name ?? ''}
-                      </option>
-                    ))}
-                </select>
+                  data-testid="waste-single-barcode"
+                  className="w-full p-2.5 bg-white border border-slate-200 rounded-lg text-sm font-mono"
+                />
               </div>
               <div className="w-32 space-y-1">
                 <label className="text-xs text-slate-500">{t('wasteLengthOptionalLabel')}</label>
@@ -374,12 +403,27 @@ export const Depreciation = () => {
               </div>
               <button
                 type="button"
-                onClick={addLine}
-                disabled={!pickRollId}
+                onClick={addByBarcode}
+                disabled={!scanCode.trim() || !warehouseId}
                 className="px-4 py-2.5 bg-rose-600 text-white rounded-lg text-sm font-medium hover:bg-rose-700 disabled:opacity-50"
               >
                 {t('add')}
               </button>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs text-slate-500">{t('bulkBarcodeLabel', { defaultValue: 'باركود جماعي (الصق عدة باركودات، سطر لكل باركود — تُسجَّل تالفة كلياً)' })}</label>
+              <textarea
+                value={bulkText}
+                onChange={(e) => { setBulkText(e.target.value); setBulkMsg(null); }}
+                disabled={!warehouseId}
+                rows={3}
+                data-testid="waste-bulk-barcodes"
+                className="w-full p-2.5 bg-white border border-slate-200 rounded-lg text-sm font-mono"
+              />
+              <div className="flex items-center gap-3">
+                <button type="button" onClick={addBulk} disabled={!bulkText.trim() || !warehouseId} data-testid="waste-bulk-add" className="px-4 py-2 bg-slate-800 text-white rounded-lg text-sm font-medium disabled:opacity-50">{t('bulkAddBtn', { defaultValue: 'إضافة الباركودات' })}</button>
+                {bulkMsg && <span className="text-xs text-slate-600" data-testid="waste-bulk-msg">{bulkMsg}</span>}
+              </div>
             </div>
             {lines.length > 0 ? (
               <ul className="divide-y divide-slate-100 border border-slate-100 rounded-lg">
