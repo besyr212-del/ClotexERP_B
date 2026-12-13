@@ -1,3 +1,4 @@
+import { ColorsTable } from '../../components/common/ColorsTable';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useCallback, useEffect, useState } from 'react';
 import { DateInput } from '../../components/common/DateInput';
@@ -154,7 +155,7 @@ const CreateDialog: React.FC<{ onClose: () => void; onCreated: (id: string) => v
         <fieldset className="rounded-lg border p-2"><legend className="px-1 text-xs text-slate-500">{tx('الأغراض (تحدد المراحل الإلزامية)')}</legend>
           <div className="grid grid-cols-2 gap-1">{Object.entries(PURPOSE_LABELS).map(([k, v]) => (
             <label key={k} className="flex items-center gap-1"><input type="checkbox" checked={purposes.includes(k)} onChange={(e) => setPurposes((p) => (e.target.checked ? [...p, k] : p.filter((x) => x !== k)))} />{v}</label>))}</div></fieldset>
-        <label className="block">الألوان (سطر لكل لون: الاسم، الكود، الكمية — اختياري)<textarea rows={3} className={`${inputCls} font-mono text-xs`} value={colors} onChange={(e) => setColors(e.target.value)} /></label>
+        <div className="block">الألوان والكميات (اختياري)<ColorsTable value={colors} onChange={setColors} /></div>
         <div className="grid grid-cols-2 gap-2">
           <label>{tx('الإنجاز المتوقع')}<DateInput className={inputCls} value={expected} onChange={(e) => setExpected(e.target.value)} /></label>
           <label>{tx('مكان حفظ العينة')}<input className={inputCls} value={location} onChange={(e) => setLocation(e.target.value)} /></label>
@@ -231,7 +232,7 @@ const BranchesPanel: React.FC<{ d: SampleDetail; canManage: boolean; act: Act; i
           <td>{canManage && b.status === 'ACTIVE' && <><button type="button" className="text-emerald-700" onClick={() => void act(() => setSampleBranchStatus(id, b.id, 'APPROVED'), tx('اعتُمد التفرع'))}>{tx('اعتماد')}</button> · <button type="button" className="text-rose-700" onClick={() => void act(() => setSampleBranchStatus(id, b.id, 'DROPPED'), tx('أُسقط التفرع'))}>{tx('إسقاط')}</button></>}</td></tr>))}
           {!d.branches.length && <tr><td colSpan={5} className="py-4 text-center text-slate-400">{tx('لا تفرعات')}</td></tr>}</tbody></table>
       {canManage && <div className="rounded-lg bg-slate-50 p-2"><input className={inputCls} placeholder={tx('اسم التفرع')} value={name} onChange={(e) => setName(e.target.value)} data-testid="branch-name" />
-        <textarea rows={2} className={`${inputCls} mt-1 font-mono text-xs`} placeholder={tx('الألوان (الاسم، الكود، الكمية) — سطر لكل لون')} value={colors} onChange={(e) => setColors(e.target.value)} />
+        <div className="mt-1"><ColorsTable value={colors} onChange={setColors} /></div>
         <button type="button" data-testid="branch-add" className="mt-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-white" onClick={() => void act(async () => { await createSampleBranch(id, { name, colors: parse() }); setName(''); setColors(''); }, tx('أُضيف التفرع'))}>{tx('إضافة تفرع')}</button></div>}
     </div>
   );
@@ -431,7 +432,7 @@ const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id:
             <input type="file" accept="image/*" className="hidden" data-testid={`attach-${kind}`} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
               void compressOrderLineImage(f).then((r) => setAtts((p) => [...p, { url: r.dataUrl, name: f.name, kind }])).catch(() => window.alert(tx('تعذر قراءة الصورة'))); }} /></label>))}
       </fieldset>
-      <label className="block">الألوان (الاسم، الكود، الكمية)<textarea disabled={!canEdit} rows={4} className={`${inputCls} font-mono text-xs`} value={colors} onChange={(e) => setColors(e.target.value)} /></label>
+      <div className="block">الألوان والكميات<ColorsTable disabled={!canEdit} value={colors} onChange={setColors} /></div>
       <div className="grid grid-cols-3 gap-2">
         <label>{tx('نتيجة الفحص')}<select disabled={!canEdit} className={inputCls} value={qa} onChange={(e) => setQa(e.target.value)}><option value="">—</option><option value="PASS">{tx('ناجح')}</option><option value="CONDITIONAL">{tx('بشرط')}</option><option value="FAIL">{tx('راسب')}</option></select></label>
         <label className="col-span-2">{tx('ملاحظات الفحص')}<input disabled={!canEdit} className={inputCls} value={qaNotes} onChange={(e) => setQaNotes(e.target.value)} /></label>
