@@ -99,3 +99,11 @@ export async function syncCategoriesFromMaterials(): Promise<CategorySyncResult>
   );
   return res.data;
 }
+
+/** إزالة عقدة بلا ارتباطات (لقطة قابلة للاستعادة + سجل تدقيق). يرفض الخادم إن وُجد ارتباط. */
+export async function removeCategoryNode(id: string, reason: string, confirmSubtree = false): Promise<{ removed: number }> {
+  const qs = new URLSearchParams({ reason, ...(confirmSubtree ? { confirmSubtree: '1' } : {}) });
+  const res = await apiFetch<{ ok: boolean; data: { removed: number } }>(`/api/fabric/categories/${id}?${qs.toString()}`, { method: 'DELETE' });
+  notifyTaxonomyChanged();
+  return res.data;
+}

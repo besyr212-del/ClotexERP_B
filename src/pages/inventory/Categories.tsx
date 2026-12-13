@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, ChevronLeft, Loader2, Maximize2, Minimize2, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Check, ChevronLeft, Loader2, Maximize2, Minimize2, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { usePermissions } from '../../hooks/usePermissions';
+import { usePromptDialog } from '../../components/common/PromptDialog';
 import {
   categoryUiSubtitle,
   categoryUiTitle,
@@ -16,6 +18,7 @@ import {
   listCategories,
   syncCategoriesFromMaterials,
   toggleCategoryStatus,
+  removeCategoryNode,
   updateCategory,
 } from '../../lib/api/fabricCategoriesApi';
 import {
@@ -76,6 +79,8 @@ function sortCategories(list: ApiCategory[]): ApiCategory[] {
 
 export const Categories = ({ embedded = false, focusCategoryId = null }: { embedded?: boolean; focusCategoryId?: string | null } = {}) => {
   const { t } = useTranslation('categories');
+  const { has } = usePermissions();
+  const { ask, dialog } = usePromptDialog();
   const COLUMN_LABELS = [
     t('columnLabels.materialName'),
     t('columnLabels.materialCode'),
@@ -485,6 +490,24 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
     }
   };
 
+  const handleRemove = async (cat: ApiCategory) => {
+    const reason = await ask(`سبب حذف «${cat.name}» (يُحذف فقط إن لم يكن له أي ارتباط؛ وتُحفظ نسخة قابلة للاستعادة)`, '', false);
+    if (!reason || reason.trim().length < 3) return;
+    try {
+      let r: { removed: number };
+      try { r = await removeCategoryNode(cat.id, reason.trim()); }
+      catch (e) {
+        if (e instanceof Error && /فرع تحته/.test(e.message) && window.confirm(`${e.message}\nهل تحذف الفروع الفارغة معه؟`)) r = await removeCategoryNode(cat.id, reason.trim(), true);
+        else throw e;
+      }
+      setSelectedPath((p) => { const i = p.findIndex((x) => x.id === cat.id); return i >= 0 ? p.slice(0, i) : p; });
+      window.alert(`تم الحذف (${r.removed} عقدة). النسخة محفوظة للاستعادة.`);
+      await loadRoots(true);
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : 'تعذّر الحذف');
+    }
+  };
+
   const columns: { level: number; title: string; parentId: string | null; nodes: ApiCategory[] }[] = [
     {
       level: 0,
@@ -535,6 +558,7 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
 
   return (
     <div className={embedded ? 'flex h-full min-h-0 flex-col gap-2 overflow-hidden' : fullscreen ? 'fixed inset-0 z-40 flex flex-col gap-2 overflow-hidden bg-slate-100 p-3' : 'flex h-[calc(100vh-100px)] flex-col gap-3'}>
+      {dialog}
       <div className="flex justify-between items-start shrink-0 gap-3 flex-wrap">
         <div>
           <h2 className={`text-2xl font-bold text-slate-900 ${embedded ? 'hidden' : ''}`}>{t('pageTitle')}</h2>
@@ -798,6 +822,16 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
                                 >
                                   {node.is_active ? <X className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
                                 </button>
+                                {has('taxonomy.delete') && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); void handleRemove(node); }}
+                                    className="p-1.5 rounded-lg text-slate-400 transition hover:text-rose-600 hover:bg-rose-50"
+                                    title="حذف نهائي (بلا ارتباطات فقط، مع نسخة للاستعادة)"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </div>
                             )}
                             {isSelected && col.level < MAX_COLUMNS - 1 && (

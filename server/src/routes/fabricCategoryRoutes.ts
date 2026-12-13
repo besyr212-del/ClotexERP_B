@@ -11,6 +11,8 @@ import { ColorCodeError, assignColorCode } from '../services/colorCodeAssignment
 import { resolveNodeStages, stageForNewNode, visibleIdsForStage } from '../services/fabricCategoryStage.js';
 import { operationalNodeSql } from '../utils/operationalNodeSql.js';
 import { parseFabricStage } from '../utils/fabricStageResolve.js';
+import { deleteCategoryNode } from '../services/fabricCategoryDeleteService.js';
+import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 
 const categoryBody = z.object({
   name: z.string().optional(),
@@ -420,6 +422,28 @@ export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
     } catch (e: unknown) {
       throw e;
     }
+  });
+
+  // إزالة عقدة بلا ارتباطات (لقطة قابلة للاستعادة + سجل تدقيق). صلاحية taxonomy.delete صريحة (المدير دائماً).
+  app.delete('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    if (!canTaxonomy(req.user, 'delete')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const p = z.object({ id: z.string().uuid() }).safeParse(req.params);
+    const q = z.object({ reason: z.string().trim().min(3).max(500), confirmSubtree: z.string().optional() }).safeParse(req.query);
+    if (!p.success || !q.success) return sendError(reply, 400, 'سبب الحذف مطلوب', 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await deleteCategoryNode(client, { companyId, userId: sub, id: p.data.id, reason: q.data.reason, confirmSubtree: q.data.confirmSubtree === '1' });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      const x = e as { code?: string; message?: string };
+      if (x.code === 'NOT_FOUND') return sendError(reply, 404, x.message || 'غير موجود', 'NOT_FOUND');
+      if (x.code === 'CONFLICT' || x.code === 'VALIDATION') return sendError(reply, x.code === 'CONFLICT' ? 409 : 400, x.message || 'غير صالح', x.code);
+      throw e;
+    } finally { client.release(); }
   });
 
   app.patch('/:id/toggle-status', { preHandler: authenticateRequest }, async (req, reply) => {

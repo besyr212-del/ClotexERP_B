@@ -328,7 +328,7 @@ export async function runTaxonomyCleanup(client: Db, o: CleanupOptions, dryRun: 
 export async function restoreTaxonomyCleanup(client: Db, companyId: string, operationId: string): Promise<Record<string, number>> {
   await client.query("SELECT set_config('app.taxonomy_bulk','on',true)");
   const op = await client.query(`SELECT op_type,status FROM taxonomy_operations WHERE id=$1 AND company_id=$2`, [operationId, companyId]);
-  if (!op.rows.length || op.rows[0].op_type !== 'CLEANUP_TAXONOMY') throw err('العملية ليست عملية تنظيف');
+  if (!op.rows.length || !['CLEANUP_TAXONOMY', 'DELETE_TREE_NODE'].includes(op.rows[0].op_type)) throw err('العملية ليست عملية تنظيف');
   const snaps = (await client.query(
     `SELECT entity_type, entity_id, snapshot FROM taxonomy_cleanup_archive WHERE company_id=$1 AND operation_id=$2 ORDER BY id`, [companyId, operationId])).rows as
     Array<{ entity_type: 'item' | 'variant' | 'color' | 'category'; entity_id: string; snapshot: any }>;
