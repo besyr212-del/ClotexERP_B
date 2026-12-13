@@ -30,7 +30,10 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   const [search,setSearch]=useState(urlParams.get('search')??''),[currency,setCurrency]=useState(urlParams.get('currency')??''),[onlyBal,setOnlyBal]=useState(urlParams.get('all')!=='1'),[onlyAlerts,setOnlyAlerts]=useState(urlParams.get('alerts')==='1');
   const [repId,setRepId]=useState(''),[reps,setReps]=useState<SalesRepCandidate[]>([]);
   useEffect(()=>{if(kind==='customers')void listSalesReps().then(setReps).catch(()=>setReps([]));},[kind]);
-  const [sort,setSort]=useState<'name'|'balance'|'lastPayment'|'lastOperation'>('balance'),[dir,setDir]=useState<'asc'|'desc'>('desc');
+  const sortKey=`partyBalancesSort:${kind}`;
+  const saved=useMemo(()=>{try{return JSON.parse(localStorage.getItem(sortKey)??'{}') as {sort?:string;dir?:string};}catch{return {};}},[sortKey]);
+  const [sort,setSort]=useState<'name'|'balance'|'lastPayment'|'lastOperation'>(['name','balance','lastPayment','lastOperation'].includes(saved.sort??'')?saved.sort as 'balance':'balance'),[dir,setDir]=useState<'asc'|'desc'>(saved.dir==='asc'?'asc':'desc');
+  useEffect(()=>{try{localStorage.setItem(sortKey,JSON.stringify({sort,dir}));}catch{/* ignore */}},[sortKey,sort,dir]);
   const [follow,setFollow]=useState<PartyBalanceRow|null>(null),[share,setShare]=useState<PartyBalanceRow|null>(null);
 
   const load=useCallback(async()=>{
@@ -45,21 +48,38 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   const rows=data?.rows??[];
   const sideLabel=(c:CurrencyBalance)=>c.side==='ZERO'?'':c.side==='OWES_US'?(kind==='customers'?L.owes:L.owed):(kind==='customers'?L.owed:L.owes);
 
+  // ترتيب التصدير/الطباعة: كل عملة مستقلة، المدينون ثم الدائنون ثم الأصفار، والفرز ضمن كل مجموعة (لا خلط عملات)
+  const groups=useMemo(()=>{
+    const byCcy=new Map<string,Array<{r:PartyBalanceRow;c:CurrencyBalance}>>();
+    for(const r of rows)for(const c of r.currencies){if(currency&&c.currency!==currency)continue;const a=byCcy.get(c.currency)??[];a.push({r,c});byCcy.set(c.currency,a);}
+    const k=dir==='asc'?1:-1;
+    const cmp=(x:{r:PartyBalanceRow;c:CurrencyBalance},y:{r:PartyBalanceRow;c:CurrencyBalance})=>sort==='name'?x.r.name.localeCompare(y.r.name,'ar')*k:sort==='lastPayment'?String(x.c.lastPaymentDate??'').localeCompare(String(y.c.lastPaymentDate??''))*k:sort==='lastOperation'?String(x.c.lastOperationDate??'').localeCompare(String(y.c.lastOperationDate??''))*k:(Math.abs(x.c.balance)-Math.abs(y.c.balance))*k;
+    return [...byCcy.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([ccy,items])=>({ccy,sections:(['OWES_US','WE_OWE','ZERO'] as const).map(side=>({side,items:items.filter(i=>i.c.side===side).sort(cmp)})).filter(sec=>sec.items.length>0)}));
+  },[rows,currency,sort,dir]);
+  const sideTitle=(side:string)=>side==='OWES_US'?(kind==='customers'?'أرصدة مدينة (علينا لنا)':'أرصدة مدينة (لنا عند المورد)'):side==='WE_OWE'?(kind==='customers'?'أرصدة دائنة (للعميل عندنا)':'أرصدة دائنة (علينا للمورد)'):'أرصدة صفرية';
+  const sumAbs=(items:Array<{c:CurrencyBalance}>)=>items.reduce((a,i)=>a+Math.abs(i.c.balance),0);
   const exportExcel=()=>{
     const aoa:unknown[][]=[[L.party,'الكود','الهاتف','العملة','الرصيد','الجهة','شيكات قيد التحصيل','الرصيد المتوقع','0-30','31-60','61-90','+90','غير مخصص',L.sales,'آخر عملية','آخر دفعة','حد الائتمان','المسؤول',L.promise,L.promised]];
-    for(const r of rows)for(const c of r.currencies){
-      if(currency&&c.currency!==currency)continue;
-      aoa.push([r.name,r.code??'',r.phone??'',c.currency,c.balance,sideLabel(c),c.pendingCheques,c.expectedBalance,c.aging.d0_30,c.aging.d31_60,c.aging.d61_90,c.aging.d90plus,c.aging.unallocated,c.sales12m,c.lastOperationDate??'',c.lastPaymentDate??'',c.creditLimit??'',r.profile?.ownerName??'',r.profile?.expectedCollectionDate??'',r.profile?.promisedAmount??'']);
+    const line=(r:PartyBalanceRow,c:CurrencyBalance)=>[r.name,r.code??'',r.phone??'',c.currency,c.balance,sideLabel(c),c.pendingCheques,c.expectedBalance,c.aging.d0_30,c.aging.d31_60,c.aging.d61_90,c.aging.d90plus,c.aging.unallocated,c.sales12m,c.lastOperationDate??'',c.lastPaymentDate??'',c.creditLimit??'',r.profile?.ownerName??'',r.profile?.expectedCollectionDate??'',r.profile?.promisedAmount??''];
+    for(const g of groups){
+      for(const sec of g.sections){
+        aoa.push([]);aoa.push([`${g.ccy} — ${sideTitle(sec.side)}`]);
+        for(const i of sec.items)aoa.push(line(i.r,i.c));
+        aoa.push(['إجمالي '+sideTitle(sec.side),'','',g.ccy,sumAbs(sec.items)]);
+      }
     }
+    aoa.push([]);aoa.push(['الإجماليات النهائية لكل عملة']);
+    for(const t of data?.totals??[]){if(currency&&t.currency!==currency)continue;aoa.push([L.total1,'','',t.currency,t.owedToUs]);aoa.push([L.total2,'','',t.currency,t.weOwe]);}
     const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),L.title.slice(0,30));
     XLSX.writeFile(wb,`${kind}-balances-${new Date().toISOString().slice(0,10)}.xlsx`);
   };
   const print=()=>{
     const w=window.open('','_blank','width=1100,height=800');if(!w)return;
     const esc=(v:unknown)=>String(v??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]!));
-    const body=rows.flatMap(r=>r.currencies.filter(c=>!currency||c.currency===currency).map(c=>`<tr><td>${esc(r.name)}</td><td>${esc(r.code)}</td><td dir="ltr">${esc(c.currency)}</td><td dir="ltr">${nf(c.balance)}</td><td>${esc(sideLabel(c))}</td><td dir="ltr">${nf(c.pendingCheques)}</td><td dir="ltr">${nf(c.expectedBalance)}</td><td dir="ltr">${nf(c.aging.d0_30)}</td><td dir="ltr">${nf(c.aging.d31_60)}</td><td dir="ltr">${nf(c.aging.d61_90)}</td><td dir="ltr">${nf(c.aging.d90plus)}</td><td>${esc(c.lastPaymentDate??'')}</td></tr>`)).join('');
+    const cols=12;
+    const body=groups.map(g=>g.sections.map(sec=>`<tr><td colspan="${cols}" style="background:#eee;font-weight:bold">${esc(g.ccy)} — ${esc(sideTitle(sec.side))}</td></tr>`+sec.items.map(({r,c})=>`<tr><td>${esc(r.name)}</td><td>${esc(r.code)}</td><td dir="ltr">${esc(c.currency)}</td><td dir="ltr">${nf(c.balance)}</td><td>${esc(sideLabel(c))}</td><td dir="ltr">${nf(c.pendingCheques)}</td><td dir="ltr">${nf(c.expectedBalance)}</td><td dir="ltr">${nf(c.aging.d0_30)}</td><td dir="ltr">${nf(c.aging.d31_60)}</td><td dir="ltr">${nf(c.aging.d61_90)}</td><td dir="ltr">${nf(c.aging.d90plus)}</td><td>${esc(c.lastPaymentDate??'')}</td></tr>`).join('')+`<tr><td colspan="3"><b>إجمالي ${esc(sideTitle(sec.side))}</b></td><td dir="ltr"><b>${nf(sumAbs(sec.items))}</b></td><td colspan="${cols-4}"></td></tr>`).join('')).join('');
     const tot=(data?.totals??[]).map(t=>`<p dir="ltr"><b>${esc(t.currency)}</b> — ${esc(L.total1)}: ${nf(t.owedToUs)} · ${esc(L.total2)}: ${nf(t.weOwe)}</p>`).join('');
-    w.document.write(`<!doctype html><html dir="rtl"><head><meta charset="utf-8"><title>${esc(L.title)}</title><style>body{font:12px Tahoma,Arial}table{width:100%;border-collapse:collapse}th,td{border:1px solid #888;padding:4px;text-align:right}@page{size:A4 landscape;margin:10mm}</style></head><body><h2>${esc(L.title)} — ${fmtDate(new Date())}</h2>${tot}<table><thead><tr><th>${esc(L.party)}</th><th>الكود</th><th>العملة</th><th>الرصيد</th><th>الجهة</th><th>شيكات معلّقة</th><th>المتوقع</th><th>0-30</th><th>31-60</th><th>61-90</th><th>+90</th><th>آخر دفعة</th></tr></thead><tbody>${body}</tbody></table><p>${esc(data?.note??'')}</p></body></html>`);
+    w.document.write(`<!doctype html><html dir="rtl"><head><meta charset="utf-8"><title>${esc(L.title)}</title><style>body{font:12px Tahoma,Arial}table{width:100%;border-collapse:collapse}th,td{border:1px solid #888;padding:4px;text-align:right}@page{size:A4 landscape;margin:10mm}</style></head><body><h2>${esc(L.title)} — ${fmtDate(new Date())}</h2><table><thead><tr><th>${esc(L.party)}</th><th>الكود</th><th>العملة</th><th>الرصيد</th><th>الجهة</th><th>شيكات معلّقة</th><th>المتوقع</th><th>0-30</th><th>31-60</th><th>61-90</th><th>+90</th><th>آخر دفعة</th></tr></thead><tbody>${body}</tbody></table><h3>الإجماليات النهائية</h3>${tot}<p>${esc(data?.note??'')}</p></body></html>`);
     w.document.close();w.focus();setTimeout(()=>w.print(),300);
   };
 
@@ -76,7 +96,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
     <div className="flex flex-wrap items-center gap-2">
       <input value={search} onChange={e=>setSearch(e.target.value)} placeholder={`بحث بالاسم أو الكود أو الهاتف…`} className="min-w-[220px] flex-1 rounded-lg border p-2 text-sm"/>
       <select value={currency} onChange={e=>setCurrency(e.target.value)} className="rounded-lg border p-2 text-sm" aria-label="العملة"><option value="">كل العملات</option>{currencies.map(c=><option key={c} value={c}>{c}</option>)}</select>
-      <select value={sort} onChange={e=>setSort(e.target.value as typeof sort)} className="rounded-lg border p-2 text-sm" aria-label="فرز"><option value="balance">فرز: الأكبر رصيداً</option><option value="name">فرز: الاسم</option><option value="lastPayment">فرز: آخر دفعة</option><option value="lastOperation">فرز: آخر عملية</option></select>
+      <select value={sort} onChange={e=>setSort(e.target.value as typeof sort)} className="rounded-lg border p-2 text-sm" aria-label="فرز"><option value="balance">فرز: الرصيد</option><option value="name">فرز: الاسم</option><option value="lastPayment">فرز: آخر دفعة</option><option value="lastOperation">فرز: آخر عملية</option></select>
       <button type="button" onClick={()=>setDir(d=>d==='asc'?'desc':'asc')} className="rounded-lg border px-3 py-2 text-sm">{dir==='asc'?'تصاعدي ↑':'تنازلي ↓'}</button>
       {kind==='customers'&&<select value={repId} onChange={e=>setRepId(e.target.value)} className="rounded-lg border p-2 text-sm" aria-label="مندوب المبيعات"><option value="">كل المندوبين</option><option value="none">بلا مندوب</option>{reps.map(r=><option key={r.id} value={r.id}>{r.full_name}</option>)}</select>}
       <label className="flex items-center gap-1.5 text-sm"><input type="checkbox" checked={onlyBal} onChange={e=>setOnlyBal(e.target.checked)}/>من عليه رصيد فقط</label>
