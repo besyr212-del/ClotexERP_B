@@ -297,3 +297,26 @@ export async function reassignTask(db: PoolClient, u: JwtPayload, sampleId: stri
   await ev(db, u, sampleId, 'TASK_REASSIGNED', reason.trim(), { stage: t.stage, from: t.assignee_user_id, to: toUserId });
   if (toUserId) await notifySample(db, u.companyId, { key: `sample:assigned:${taskId}:${toUserId}`, sampleId, taskId, kind: 'TASK_ASSIGNED', title: `أُسندت إليك مهمة — ${s.sample_no}`, detail: STAGE_LABEL[t.stage] ?? t.stage, href: `/samples?id=${sampleId}`, userIds: [toUserId] });
 }
+
+/**
+ * أثر قرار العميل التشغيلي: إعادة فتح مرحلة (تسعير/تجربة) بمهمة واحدة وإيقاف متابعة المرش مؤقتاً حتى تعود النتيجة.
+ * لا إنشاء أوامر إنتاج أو حركات مخزنية أو مالية.
+ */
+export async function reopenStageFromDecision(db: PoolClient, u: JwtPayload, sampleId: string, stage: 'COSTING' | 'TRIAL', reason: string) {
+  const s = await lockSample(db, u, sampleId);
+  const done = (s.done_stages ?? []).filter((x: string) => x !== stage);
+  await db.query('UPDATE sample_requests SET done_stages=$3 WHERE company_id=$1 AND id=$2', [u.companyId, sampleId, done]); s.done_stages = done;
+  const latest = (await db.query('SELECT id FROM sample_versions WHERE sample_id=$1 ORDER BY version_no DESC LIMIT 1', [sampleId])).rows[0];
+  const t = await openStageTask(db, u, s, stage, { note: reason.trim(), versionId: latest?.id ?? null });
+  await db.query(`UPDATE sample_tasks SET state='ON_HOLD',note=$2,updated_at=clock_timestamp() WHERE sample_id=$1 AND stage='CUSTOMER_FOLLOWUP' AND state IN ('PENDING_RECEIPT','IN_PROGRESS')`, [sampleId, `بانتظار ${stage === 'COSTING' ? 'إعادة التسعير' : 'التجربة'}: ${reason.trim()}`]);
+  await ev(db, u, sampleId, 'DECISION_REOPENED_STAGE', reason.trim(), { stage, taskId: t.id });
+  return t;
+}
+
+/** إنهاء متابعة المرش (رفض نهائي أو تأكيد شراء): تُغلق مهمة المتابعة المفتوحة فلا تبقى عينة بلا إجراء. */
+export async function closeFollowUp(db: PoolClient, u: JwtPayload, sampleId: string, note: string) {
+  const r = await db.query(`UPDATE sample_tasks SET state='COMPLETED',completed_at=clock_timestamp(),completed_by_user_id=$2,completion_note=$3,updated_at=clock_timestamp()
+      WHERE sample_id=$1 AND stage='CUSTOMER_FOLLOWUP' AND state IN ('PENDING_RECEIPT','IN_PROGRESS','NEEDS_REVISION','ON_HOLD')`, [sampleId, u.sub, note]);
+  if (r.rowCount) await ev(db, u, sampleId, 'FOLLOWUP_CLOSED', note, {});
+  return r.rowCount ?? 0;
+}

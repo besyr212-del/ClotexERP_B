@@ -200,6 +200,27 @@ test('sample flow: atomic finish-and-send, pricing studies, permissions, notific
     assert.equal((await det(s2)).sample.converted_order_id ?? null, null);
     assert.equal((await sales('POST', `${W}/samples/${s2}/decisions`, { decision: 'SAMPLE_REJECTED' })).statusCode, 400, 'سبب الرفض مطلوب');
 
+    // ── 4ب) قرارات العميل لها أثر تشغيلي (ليست حركة سجل فقط)
+    const cD = await sales('POST', S, { sourceKind: 'CUSTOMER_PHYSICAL', customerId: cust, purposes: ['TECH_ANALYSIS'], materialName: 'خامة قرارات', colors: [{ name: 'أزرق', qty: 30 }], spec: SPEC });
+    const sD = cD.json().data.id as string;
+    const tkD = (await q("SELECT id FROM sample_tasks WHERE sample_id=$1 AND stage='TECH_REVIEW'", [sD]))[0].id as string;
+    assert.equal((await techU('POST', `${W}/samples/${sD}/tasks/${tkD}/complete`, {})).statusCode, 200);
+    await q("INSERT INTO sample_tasks(company_id,sample_id,stage,title,state,department) VALUES ($1,$2,'CUSTOMER_FOLLOWUP','متابعة العميل','IN_PROGRESS','MURASH')", [co, sD]);
+    const openOf = async (stage: string) => Number((await q("SELECT COUNT(*) n FROM sample_tasks WHERE sample_id=$1 AND stage=$2 AND state IN ('PENDING_RECEIPT','IN_PROGRESS','NEEDS_REVISION','ON_HOLD')", [sD, stage]))[0].n);
+    const followState = async () => (await q("SELECT state FROM sample_tasks WHERE sample_id=$1 AND stage='CUSTOMER_FOLLOWUP' ORDER BY created_at DESC LIMIT 1", [sD]))[0].state as string;
+    assert.equal((await sales('POST', `${W}/samples/${sD}/decisions`, { decision: 'PRICE_REJECTED' })).statusCode, 400, 'سبب مطلوب');
+    assert.equal((await sales('POST', `${W}/samples/${sD}/decisions`, { decision: 'PRICE_REJECTED', note: 'السعر مرتفع' })).statusCode, 200);
+    assert.equal(await openOf('COSTING'), 1, 'طلب تعديل السعر يعيد مهمة تسعير واحدة');
+    assert.equal(await followState(), 'ON_HOLD', 'متابعة المرش معلّقة حتى عودة التسعير');
+    await sales('POST', `${W}/samples/${sD}/decisions`, { decision: 'PRICE_REJECTED', note: 'السعر مرتفع' });
+    assert.equal(await openOf('COSTING'), 1, 'لا تكرار');
+    assert.equal((await sales('POST', `${W}/samples/${sD}/decisions`, { decision: 'TRIAL_REQUESTED', note: 'نريد تجربة بخيط آخر' })).statusCode, 200);
+    assert.equal(await openOf('TRIAL'), 1, 'طلب تجربة يفتح مهمة تنفيذ');
+    assert.equal((await sales('POST', `${W}/samples/${sD}/decisions`, { decision: 'SAMPLE_REJECTED', note: 'لا تناسبنا' })).statusCode, 200);
+    assert.equal(await followState(), 'COMPLETED', 'الرفض ينهي متابعة المرش');
+    assert.equal((await det(sD)).sample.status, 'REJECTED');
+    assert.equal((await det(sD)).sample.converted_order_id ?? null, null, 'لا طلبية تلقائية');
+
     // ── 5) إرجاع للمكتب الفني بسبب إلزامي
     const c3 = await sales('POST', S, { sourceKind: 'CUSTOMER_PHYSICAL', customerId: cust, purposes: ['COSTING'], materialName: 'خامة تسعير', colors: [{ name: 'أحمر', qty: 10 }], spec: SPEC });
     const s3 = c3.json().data.id as string;

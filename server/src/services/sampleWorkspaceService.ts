@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import type { JwtPayload } from '../middleware/auth.js';
-import { ev, lockSample, perms, returnToTech } from './sampleFlowService.js';
+import { closeFollowUp, ev, lockSample, perms, reopenStageFromDecision, returnToTech } from './sampleFlowService.js';
 
 const fail = (message: string, code = 'VALIDATION'): never => { throw Object.assign(new Error(message), { code }); };
 
@@ -95,11 +95,11 @@ export async function kpiDrill(db: PoolClient, u: JwtPayload, key: string) {
 }
 
 /* ───────── قرارات العميل ───────── */
-export const DECISIONS = ['AWAITING_SEND', 'SENT', 'AWAITING_DECISION', 'SAMPLE_APPROVED', 'PRICE_APPROVED', 'REVISION_REQUESTED', 'SAMPLE_REJECTED', 'PRICE_REJECTED', 'NO_RESPONSE', 'ORDER_CONFIRMED'] as const;
+export const DECISIONS = ['AWAITING_SEND', 'SENT', 'AWAITING_DECISION', 'SAMPLE_APPROVED', 'PRICE_APPROVED', 'REVISION_REQUESTED', 'SAMPLE_REJECTED', 'PRICE_REJECTED', 'NO_RESPONSE', 'ORDER_CONFIRMED', 'TRIAL_REQUESTED'] as const;
 export async function recordDecision(db: PoolClient, u: JwtPayload, sampleId: string, i: { decision: (typeof DECISIONS)[number]; branchId?: string | null; note?: string | null; nextFollowUp?: string | null }) {
   const s = await lockSample(db, u, sampleId);
   if (['DRAFT', 'ARCHIVED', 'CONVERTED'].includes(s.status)) fail('العينة مسودة أو مغلقة', 'CONFLICT');
-  if (['REVISION_REQUESTED', 'SAMPLE_REJECTED', 'PRICE_REJECTED'].includes(i.decision) && !i.note?.trim()) fail('اذكر سبب القرار');
+  if (['REVISION_REQUESTED', 'SAMPLE_REJECTED', 'PRICE_REJECTED', 'TRIAL_REQUESTED'].includes(i.decision) && !i.note?.trim()) fail('اذكر سبب القرار');
   // منع التكرار اللحظي (ضغط مزدوج): نفس القرار والملاحظة خلال ثوانٍ
   const dup = (await db.query(`SELECT id FROM sample_customer_decisions WHERE sample_id=$1 AND decision=$2 AND COALESCE(note,'')=COALESCE($3,'') AND COALESCE(branch_id,'00000000-0000-0000-0000-000000000000'::uuid)=COALESCE($4::uuid,'00000000-0000-0000-0000-000000000000'::uuid) AND created_at > clock_timestamp() - interval '15 seconds'`, [sampleId, i.decision, i.note ?? null, i.branchId ?? null])).rows[0];
   if (dup) return { id: dup.id as string, duplicate: true };
@@ -109,6 +109,14 @@ export async function recordDecision(db: PoolClient, u: JwtPayload, sampleId: st
   // لا عدم رد = رفض، ولا إنشاء طلبية تلقائي
   if (i.decision === 'NO_RESPONSE' && ['QUOTED', 'AWAITING_DECISION', 'TRIAL', 'COSTING'].includes(s.status)) await db.query(`UPDATE sample_requests SET status='NO_RESPONSE',updated_at=clock_timestamp() WHERE company_id=$1 AND id=$2`, [u.companyId, sampleId]);
   if (i.decision === 'REVISION_REQUESTED') await returnToTech(db, u, sampleId, i.note!.trim(), 'CUSTOMER_FOLLOWUP');
+  // أثر تشغيلي لكل قرار (ليس مجرد حركة في السجل)
+  if (i.decision === 'PRICE_REJECTED') await reopenStageFromDecision(db, u, sampleId, 'COSTING', `العميل طلب تعديل السعر: ${i.note!.trim()}`);
+  if (i.decision === 'TRIAL_REQUESTED') await reopenStageFromDecision(db, u, sampleId, 'TRIAL', `العميل طلب تجربة: ${i.note!.trim()}`);
+  if (i.decision === 'SAMPLE_REJECTED') {
+    await closeFollowUp(db, u, sampleId, `رفض العميل العينة: ${i.note!.trim()}`);
+    if (!['APPROVED', 'CONVERTED', 'ARCHIVED'].includes(s.status)) await db.query(`UPDATE sample_requests SET status='REJECTED',reject_reason=$3,updated_by_user_id=$4,updated_at=clock_timestamp() WHERE company_id=$1 AND id=$2`, [u.companyId, sampleId, i.note!.trim(), u.sub]);
+  }
+  if (i.decision === 'ORDER_CONFIRMED' && s.status === 'APPROVED') await closeFollowUp(db, u, sampleId, 'العميل أكد الشراء — العينة جاهزة للتحويل إلى طلبية');
   return { id: r.id as string, duplicate: false };
 }
 export async function listDecisions(db: PoolClient, u: JwtPayload, sampleId: string) {

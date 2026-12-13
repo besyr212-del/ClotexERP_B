@@ -48,7 +48,7 @@ export const markNoticeRead = (id: string, read = true) => data<{ updated: boole
 
 export const DECISION_LABELS: Record<string, string> = {
   AWAITING_SEND: 'بانتظار الإرسال للعميل', SENT: 'أُرسلت للعميل', AWAITING_DECISION: 'بانتظار قرار العميل', SAMPLE_APPROVED: 'اعتُمدت العينة', PRICE_APPROVED: 'اعتُمد السعر',
-  REVISION_REQUESTED: 'طلب تعديل', SAMPLE_REJECTED: 'رُفضت العينة', PRICE_REJECTED: 'رُفض السعر', NO_RESPONSE: 'لا رد من العميل', ORDER_CONFIRMED: 'أُكّدت الطلبية',
+  REVISION_REQUESTED: 'طلب تعديل المواصفات (للمكتب الفني)', SAMPLE_REJECTED: 'رفض العينة (ينهي المتابعة)', PRICE_REJECTED: 'طلب تعديل السعر (للتسعير)', TRIAL_REQUESTED: 'طلب تجربة (للتنفيذ)', NO_RESPONSE: 'لا رد من العميل', ORDER_CONFIRMED: 'تأكيد الشراء',
 };
 export const STAGE_AR: Record<string, string> = { TECH_REVIEW: 'الدراسة الفنية', COSTING: 'التكلفة والتسعير', PRICING: 'التسعير', TRIAL: 'التجربة والتنفيذ', QC: 'الفحص', CUSTOMER_FOLLOWUP: 'متابعة العميل', OTHER: 'أخرى' };
 export const TASK_STATE_AR: Record<string, string> = { PENDING_RECEIPT: 'بانتظار الاستلام', IN_PROGRESS: 'قيد الدراسة', COMPLETED: 'مكتملة', NEEDS_REVISION: 'تحتاج تعديلاً', ON_HOLD: 'معلّقة', NOT_REQUIRED: 'غير مطلوبة' };
