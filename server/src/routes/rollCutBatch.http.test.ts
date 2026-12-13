@@ -77,6 +77,8 @@ test('cut dispatch: several materials for one customer, priced inside as one sal
     assert.equal(list[0].dispatchNo, data.dispatch.dispatchNo);
     assert.equal(list[0].rolls, 4);
     assert.equal(list[0].totalMeters, 39.5);
+    const asc = (await call('GET', '/api/inventory/rolls/cut-dispatches?sort=asc')).json().data as Array<{ dispatchNo: string }>;
+    assert.equal(asc[asc.length - 1].dispatchNo, list[0].dispatchNo, 'الترتيب التصاعدي يعكس الافتراضي (الأحدث أولاً)');
 
     // 3) التسعير من داخل الإرسالية: سعر لكل مجموعة (خامة+لون) → فاتورة بيع واحدة بأربعة سطور
     const bad = await call('POST', `/api/inventory/rolls/cut-dispatches/${data.dispatch.id}/price`, { groups: [{ itemId: itA, unitPrice: 5 }] });

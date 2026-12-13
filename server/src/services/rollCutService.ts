@@ -494,7 +494,7 @@ export type CutDispatchListRow = {
   rolls: number; totalMeters: number; salesInvoiceNo: string | null; currencyCode: string;
 };
 
-export async function listCutDispatches(client: PoolClient, companyId: string, opts: { search?: string; limit?: number } = {}): Promise<CutDispatchListRow[]> {
+export async function listCutDispatches(client: PoolClient, companyId: string, opts: { search?: string; limit?: number; sort?: string } = {}): Promise<CutDispatchListRow[]> {
   const params: unknown[] = [companyId];
   let where = 'd.company_id = $1';
   if (opts.search?.trim()) {
@@ -510,7 +510,7 @@ export async function listCutDispatches(client: PoolClient, companyId: string, o
        LEFT JOIN fabric_roll_cuts rc ON rc.dispatch_id = d.id
       WHERE ${where}
       GROUP BY d.id, c.name
-      ORDER BY d.created_at DESC
+      ORDER BY d.created_at ${opts.sort === 'asc' ? 'ASC' : 'DESC'}, d.dispatch_no
       LIMIT ${limit}`,
     params,
   );

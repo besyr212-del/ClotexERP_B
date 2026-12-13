@@ -604,7 +604,7 @@ export async function getInspectionDispatch(db: Db, companyId: string, id: strin
   return { ...h, lines: full, receipts, totals: { rolls: full.length, lengthSentM: sum((l) => l.length_sent_m), weightSentKg: sum((l) => l.weight_sent_kg), lengthGoodM: sum((l) => l.length_after_m), defectM: sum((l) => l.defect_length_m) } };
 }
 
-export async function listInspectionDispatches(db: Db, companyId: string, o: { status?: string; search?: string; limit?: number } = {}) {
+export async function listInspectionDispatches(db: Db, companyId: string, o: { status?: string; search?: string; limit?: number; sort?: string } = {}) {
   const s = (o.search ?? '').trim();
   return (await db.query(
     `SELECT d.id, d.dispatch_no, d.movement_date::text AS movement_date, d.status, d.reason, d.created_at, COALESCE(NULLIF(btrim(u.full_name),''), u.username) AS created_by_name,
@@ -616,7 +616,7 @@ export async function listInspectionDispatches(db: Db, companyId: string, o: { s
             (SELECT COALESCE(sum(length_sent_m),0)::float FROM inspection_dispatch_lines l WHERE l.dispatch_id=d.id) AS total_m
        FROM inspection_dispatches d LEFT JOIN users u ON u.id=d.created_by_user_id
       WHERE d.company_id=$1 AND ($2::text IS NULL OR d.status=$2) AND ($3='' OR d.dispatch_no ILIKE '%'||$3||'%' OR EXISTS (SELECT 1 FROM inspection_dispatch_lines l WHERE l.dispatch_id=d.id AND l.barcode ILIKE '%'||$3||'%'))
-      ORDER BY d.created_at DESC LIMIT $4`, [companyId, o.status ?? null, s, Math.min(o.limit ?? 100, 500)])).rows;
+      ORDER BY d.movement_date ${o.sort === 'asc' ? 'ASC' : 'DESC'}, d.created_at ${o.sort === 'asc' ? 'ASC' : 'DESC'} LIMIT $4`, [companyId, o.status ?? null, s, Math.min(o.limit ?? 100, 500)])).rows;
 }
 
 export async function getInspectionReceipt(db: Db, companyId: string, id: string) {
@@ -633,12 +633,12 @@ export async function getInspectionReceipt(db: Db, companyId: string, id: string
   return { ...h, statusLabel: receiptStatusLabel(h.status), lines: full, totals: { rolls: full.length, lengthSentM: sum((l) => l.length_sent_m), lengthGoodM: sum((l) => l.length_after_m), defectM: sum((l) => l.defect_length_m), varianceM: sum((l) => l.variance_m) } };
 }
 
-export async function listInspectionReceipts(db: Db, companyId: string, o: { status?: string; limit?: number } = {}) {
+export async function listInspectionReceipts(db: Db, companyId: string, o: { status?: string; limit?: number; sort?: string } = {}) {
   return (await db.query(
     `SELECT r.id, r.receipt_no, d.dispatch_no, r.movement_date::text AS movement_date, r.status, r.return_reason, r.created_at, r.submitted_at,
             COALESCE(NULLIF(btrim(u.full_name),''), u.username) AS created_by_name, (SELECT count(*)::int FROM inspection_receipt_lines x WHERE x.receipt_id=r.id) AS rolls
        FROM inspection_receipts r JOIN inspection_dispatches d ON d.id=r.dispatch_id LEFT JOIN users u ON u.id=r.created_by_user_id
-      WHERE r.company_id=$1 AND ($2::text IS NULL OR r.status=$2) AND r.status<>'VOID' ORDER BY r.created_at DESC LIMIT $3`, [companyId, o.status ?? null, Math.min(o.limit ?? 100, 500)])).rows;
+      WHERE r.company_id=$1 AND ($2::text IS NULL OR r.status=$2) AND r.status<>'VOID' ORDER BY r.movement_date ${o.sort === 'asc' ? 'ASC' : 'DESC'}, r.created_at ${o.sort === 'asc' ? 'ASC' : 'DESC'} LIMIT $3`, [companyId, o.status ?? null, Math.min(o.limit ?? 100, 500)])).rows;
 }
 
 /** سجل عمليات إرسالية فحص/استلام: يدمج أحداث الإرسالية والاستلام والستيكرات، مرتّباً زمنياً بقيم قبل/بعد مفهومة. */

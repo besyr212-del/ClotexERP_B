@@ -9,6 +9,8 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { bulkLookupRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
 import * as A from '../../lib/api/stockCutInspectionApi';
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
+import { useDateSort } from '../../lib/useDateSort';
+import { DateSortToggle } from '../../components/common/DateSortToggle';
 import { renderInspectionReceiptHtml, renderInspectionSendHtml } from '../../lib/printing/renderStockInspectionDocs';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -64,7 +66,8 @@ function SendTab({ ask, enums }: { ask: Ask; enums: A.InspEnums | null }) {
   const [key, setKey] = useState(A.newRequestKey); const [busy, setBusy] = useState(false);
   const [list, setList] = useState<A.InspDispatchRow[]>([]); const [search, setSearch] = useState('');
   const [open, setOpen] = useState<A.InspDispatch | null>(null); const [hist, setHist] = useState<A.InspDispatchRow | null>(null);
-  const load = useCallback(() => { void A.listInspDispatches(search).then(setList).catch(() => undefined); }, [search]);
+  const [dateSort, setDateSort] = useDateSort('inspection-send');
+  const load = useCallback(() => { void A.listInspDispatches(search, '', dateSort).then(setList).catch(() => undefined); }, [search, dateSort]);
   useEffect(load, [load]);
   const add = async (raw: string) => {
     const codes = [...new Set(raw.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))]; if (!codes.length) return;
@@ -107,7 +110,7 @@ function SendTab({ ask, enums }: { ask: Ask; enums: A.InspEnums | null }) {
         <button type="button" className={btn} disabled={busy || !rolls.length} onClick={() => void send()}>{busy ? '…' : `إرسال ${rolls.length} توب للفحص`}</button>
       </div>}
       <div className={card}>
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث برقم الإرسالية أو الباركود" className={`${inp} mb-3 w-72`} />
+        <div className="mb-3 flex flex-wrap items-center gap-3"><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث برقم الإرسالية أو الباركود" className={`${inp} w-72`} /><DateSortToggle value={dateSort} onChange={setDateSort} /></div>
         <table className="w-full text-xs"><thead><tr className="text-slate-500"><th className="text-right">الرقم</th><th>التاريخ</th><th>الحالة</th><th>أتواب</th><th>بانتظار الاستلام</th><th>قيد الفحص</th><th>بانتظار الإعادة</th><th>أُعيد</th><th /></tr></thead><tbody>
           {list.map((r) => <tr key={r.id} className="border-t text-center"><td className="py-1 text-right font-mono">{r.dispatch_no}</td><td>{String(r.movement_date).slice(0, 10)}</td><td>{stBadge(r.status)}</td><td>{r.rolls}</td><td>{r.awaiting_receive}</td><td>{r.in_inspection}</td><td>{r.awaiting_return}</td><td>{r.returned}</td>
             <td className="space-x-1 space-x-reverse"><button type="button" className={btn2} onClick={() => void show(r.id)}>تفاصيل</button><button type="button" className={btn2} onClick={() => setHist(r)}>السجل</button>{r.status === 'SENT' && has('inspection.send.delete') && <button type="button" className={btn2} onClick={() => void voidIt(r)}>إلغاء</button>}</td></tr>)}
@@ -138,7 +141,8 @@ function WorkTab({ ask, enums }: { ask: Ask; enums: A.InspEnums | null }) {
   const [scan, setScan] = useState('');
   const [receipts, setReceipts] = useState<A.InspReceiptRow[]>([]);
   const [rc, setRc] = useState<A.InspReceipt | null>(null); const [hist, setHist] = useState<A.InspReceiptRow | null>(null);
-  const loadList = useCallback(() => { void A.listInspDispatches(search).then(setList).catch(() => undefined); void A.listInspReceipts().then(setReceipts).catch(() => undefined); }, [search]);
+  const [dateSort, setDateSort] = useDateSort('inspection-work');
+  const loadList = useCallback(() => { void A.listInspDispatches(search, '', dateSort).then(setList).catch(() => undefined); void A.listInspReceipts('', dateSort).then(setReceipts).catch(() => undefined); }, [search, dateSort]);
   useEffect(loadList, [loadList]);
   useEffect(() => { void A.defectTypes().then(setTypes).catch(() => undefined); }, []);
   const openD = async (id: string) => { try { setD(await A.getInspDispatch(id)); setSel(new Set()); } catch (e) { showToast({ type: 'error', message: msg(e) }); } };
@@ -162,7 +166,7 @@ function WorkTab({ ask, enums }: { ask: Ask; enums: A.InspEnums | null }) {
   return (
     <div className="space-y-4">
       <div className={card}>
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث برقم الإرسالية أو الباركود" className={`${inp} mb-3 w-72`} />
+        <div className="mb-3 flex flex-wrap items-center gap-3"><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث برقم الإرسالية أو الباركود" className={`${inp} w-72`} /><DateSortToggle value={dateSort} onChange={setDateSort} /></div>
         <table className="w-full text-xs"><tbody>{list.filter((r) => r.status !== 'VOID').map((r) => <tr key={r.id} className="border-t text-center"><td className="py-1 text-right font-mono">{r.dispatch_no}</td><td>{String(r.movement_date).slice(0, 10)}</td><td>{stBadge(r.status)}</td><td>{r.rolls} توب</td><td>بانتظار الاستلام {r.awaiting_receive}</td><td>قيد الفحص {r.in_inspection}</td><td><button type="button" className={btn2} onClick={() => void openD(r.id)}>فتح</button></td></tr>)}</tbody></table>
       </div>
       {d && <div className={`${card} space-y-3`}>
@@ -221,7 +225,8 @@ function ApproveTab({ ask }: { ask: Ask }) {
   const { showToast } = useToast();
   const [list, setList] = useState<A.InspReceiptRow[]>([]); const [rc, setRc] = useState<A.InspReceipt | null>(null);
   const [scan, setScan] = useState(''); const [verified, setVerified] = useState<string[]>([]);
-  const load = useCallback(() => { void A.listApprovalReceipts('SUBMITTED').then(setList).catch(() => undefined); }, []);
+  const [dateSort, setDateSort] = useDateSort('inspection-approve');
+  const load = useCallback(() => { void A.listApprovalReceipts('SUBMITTED', dateSort).then(setList).catch(() => undefined); }, [dateSort]);
   useEffect(load, [load]);
   const open = async (id: string) => { try { const r = await A.getInspReceipt(id); setRc(r); setVerified(r.lines.filter((l) => l.verified_at).map((l) => l.barcode)); } catch (e) { showToast({ type: 'error', message: msg(e) }); } };
   const verify = async () => {
@@ -235,7 +240,7 @@ function ApproveTab({ ask }: { ask: Ask }) {
   };
   return (
     <div className="space-y-4">
-      <div className={card}><b className="text-sm">إيصالات بانتظار الاعتماد</b>
+      <div className={card}><div className="flex flex-wrap items-center justify-between gap-2"><b className="text-sm">إيصالات بانتظار الاعتماد</b><DateSortToggle value={dateSort} onChange={setDateSort} /></div>
         <table className="mt-2 w-full text-xs"><tbody>{list.map((r) => <tr key={r.id} className="border-t text-center"><td className="py-1 text-right font-mono">{r.receipt_no}</td><td>{r.dispatch_no}</td><td>{r.rolls} توب</td><td><button type="button" className={btn2} onClick={() => void open(r.id)}>مراجعة</button></td></tr>)}{!list.length && <tr><td className="py-3 text-center text-slate-400">لا يوجد</td></tr>}</tbody></table></div>
       {rc && <div className={`${card} space-y-3`}>
         <div className="flex flex-wrap items-center gap-2"><b>{rc.receipt_no}</b><span className="text-xs">سليم {rc.totals.lengthGoodM} م / معيب {rc.totals.defectM} م</span>

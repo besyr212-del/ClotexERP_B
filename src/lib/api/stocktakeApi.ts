@@ -13,8 +13,8 @@ export interface StocktakeReport { session: StocktakeSummary; missing: Stocktake
 
 const json = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) });
 
-export async function listStocktakes(): Promise<StocktakeSummary[]> {
-  return (await apiFetch<{ ok: boolean; data: StocktakeSummary[] }>('/api/stocktake')).data;
+export async function listStocktakes(sort: 'asc' | 'desc' = 'desc'): Promise<StocktakeSummary[]> {
+  return (await apiFetch<{ ok: boolean; data: StocktakeSummary[] }>(`/api/stocktake?sort=${sort}`)).data;
 }
 export async function createStocktake(warehouseId: string, notes?: string): Promise<{ id: string; sessionNo: string }> {
   return (await apiFetch<{ ok: boolean; data: { id: string; sessionNo: string } }>('/api/stocktake', json({ warehouseId, notes }))).data;

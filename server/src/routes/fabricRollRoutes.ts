@@ -279,7 +279,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     const q = req.query as Record<string, string>;
     const client = await getPool().connect();
     try {
-      return reply.send({ ok: true, data: await listCutDispatches(client, companyId, { search: q.search, limit: q.limit ? parseInt(q.limit, 10) : undefined }) });
+      return reply.send({ ok: true, data: await listCutDispatches(client, companyId, { search: q.search, limit: q.limit ? parseInt(q.limit, 10) : undefined, sort: q.sort }) });
     } finally { client.release(); }
   });
 

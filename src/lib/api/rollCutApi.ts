@@ -89,8 +89,9 @@ export interface CutDispatchListRow {
   rolls: number; totalMeters: number; salesInvoiceNo: string | null; currencyCode: string;
 }
 
-export async function listCutDispatches(params: { search?: string; limit?: number } = {}): Promise<CutDispatchListRow[]> {
+export async function listCutDispatches(params: { search?: string; limit?: number; sort?: 'asc' | 'desc' } = {}): Promise<CutDispatchListRow[]> {
   const q = new URLSearchParams();
+  if (params.sort) q.set('sort', params.sort);
   if (params.search) q.set('search', params.search);
   if (params.limit) q.set('limit', String(params.limit));
   const qs = q.toString() ? `?${q}` : '';

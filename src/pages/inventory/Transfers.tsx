@@ -1,5 +1,7 @@
 import { withStageConfirm } from '../../lib/api/fabricClassificationApi';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useDateSort } from '../../lib/useDateSort';
+import { DateSortToggle } from '../../components/common/DateSortToggle';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2, Loader2, Plus, QrCode, Search, ArrowRight, X } from 'lucide-react';
 import { bulkLookupRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
@@ -73,6 +75,7 @@ export const Transfers = () => {
   const [rows, setRows] = useState<InventoryTransferRow[]>([]);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState('');
+  const [dateSort, setDateSort] = useDateSort('inventory-transfers');
   const [listFromWarehouseId, setListFromWarehouseId] = useState('');
   const [listToWarehouseId, setListToWarehouseId] = useState('');
   const [bus, setBus] = useState({ list: false, create: false, act: null as string | null });
@@ -97,6 +100,7 @@ export const Transfers = () => {
         toWarehouseId: listToWarehouseId || undefined,
         page: 1,
         pageSize: 50,
+        sort: dateSort,
       });
       setRows(res.data);
       setTotal(res.total);
@@ -105,7 +109,7 @@ export const Transfers = () => {
     } finally {
       setBus((b) => ({ ...b, list: false }));
     }
-  }, [search, listFromWarehouseId, listToWarehouseId, t]);
+  }, [search, listFromWarehouseId, listToWarehouseId, dateSort, t]);
 
   useEffect(() => {
     void (async () => {
@@ -714,6 +718,7 @@ export const Transfers = () => {
         <div className="p-4 border-b border-slate-200 flex items-center gap-3 bg-slate-50 flex-wrap">
           <h3 className="font-bold text-slate-900">{t('list.title')}</h3>
           <span className="text-xs text-slate-500">({total})</span>
+          <DateSortToggle value={dateSort} onChange={setDateSort} />
           <select
             data-testid="transfer-list-source"
             value={listFromWarehouseId}

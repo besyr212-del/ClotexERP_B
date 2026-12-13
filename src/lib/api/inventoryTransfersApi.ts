@@ -58,8 +58,10 @@ export async function listInventoryTransfers(params: {
   dateTo?: string;
   page?: number;
   pageSize?: number;
+  sort?: 'asc' | 'desc';
 } = {}) {
   const q = new URLSearchParams();
+  if (params.sort) q.set('sort', params.sort);
   if (params.search) q.set('search', params.search);
   if (params.status) q.set('status', params.status);
   if (params.fromWarehouseId) q.set('fromWarehouseId', params.fromWarehouseId);

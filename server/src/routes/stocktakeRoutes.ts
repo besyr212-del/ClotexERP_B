@@ -54,11 +54,12 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     const params: unknown[] = [companyId];
     let scope = '';
     if (warehouseIds) { scope = ' AND s.warehouse_id = ANY($2::uuid[])'; params.push(warehouseIds); }
+    const dir = (req.query as Record<string, string>).sort === 'asc' ? 'ASC' : 'DESC';
     const r = await getPool().query(
       `SELECT s.*, w.name AS warehouse_name,
               (SELECT count(*)::int FROM stocktake_scans x WHERE x.session_id = s.id AND x.result = 'COUNTED') AS counted
          FROM stocktake_sessions s JOIN warehouses w ON w.id = s.warehouse_id
-        WHERE s.company_id = $1${scope} ORDER BY s.created_at DESC LIMIT 200`,
+        WHERE s.company_id = $1${scope} ORDER BY s.created_at ${dir} LIMIT 200`,
       params,
     );
     return reply.send({ ok: true, data: r.rows.map((x) => ({ ...shape(x), counted: x.counted })) });

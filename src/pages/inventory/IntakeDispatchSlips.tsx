@@ -1,3 +1,5 @@
+import { useDateSort, sortByDate } from '../../lib/useDateSort';
+import { DateSortToggle } from '../../components/common/DateSortToggle';
 import { useSearchParams } from 'react-router-dom';
 import { DateInput } from '../../components/common/DateInput';
 import React, { useEffect, useState } from 'react';
@@ -69,7 +71,8 @@ export const IntakeDispatchSlips: React.FC = () => {
   const [urlParams] = useSearchParams();
   const printOnLoad = urlParams.get('print');
 
-  const visibleRows = rows.filter((r) => {
+  const [dateSort, setDateSort] = useDateSort('intake-dispatch-slips');
+  const filteredRows = rows.filter((r) => {
     if (typeFilter && r.slip_type !== typeFilter) return false;
     const day = (r.movement_date ?? r.created_at).slice(0, 10);
     if (dateFrom && day < dateFrom) return false;
@@ -81,6 +84,8 @@ export const IntakeDispatchSlips: React.FC = () => {
     if (q && ![r.slip_no, r.order_no, r.supplier_name ?? '', r.warehouse_name, SLIP_TYPE_LABEL[r.slip_type]].some((v) => String(v).toLowerCase().includes(q))) return false;
     return true;
   });
+  // الترتيب على كامل النتائج المفلترة بتاريخ الحركة الفعلي (وليس تاريخ الإنشاء)
+  const visibleRows = sortByDate(filteredRows, dateSort, (r) => (r.movement_date ?? r.created_at)?.slice(0, 10), (r) => r.created_at);
 
   const load = async () => {
     setLoading(true);
@@ -261,6 +266,7 @@ export const IntakeDispatchSlips: React.FC = () => {
         <label className="min-w-[220px] flex-1 text-xs font-bold text-slate-600">بحث
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="رقم الإرسالية، الأمر/المهمة، المورد، المستودع…" className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
         </label>
+        <DateSortToggle value={dateSort} onChange={setDateSort} />
         <span className="pb-2 text-xs text-slate-500">{visibleRows.length} من {rows.length}</span>
       </div>
 

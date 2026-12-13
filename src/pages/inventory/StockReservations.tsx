@@ -1,4 +1,6 @@
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { useDateSort } from '../../lib/useDateSort';
+import { DateSortToggle } from '../../components/common/DateSortToggle';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fmtDate } from '../../lib/dateFormat';
 import { parseDmy } from '../../lib/dateInputFormat';
@@ -411,7 +413,8 @@ export const StockReservations = () => {
   const { user } = usePermissions();
   const [params, setParams] = useSearchParams();
   const branch = (user as { companyName?: string } | null)?.companyName;
-  const [filters, setFilters] = useState<ReservationFilters>(() => { try { return { sort: 'desc', ...(JSON.parse(sessionStorage.getItem(FILTERS_KEY) ?? '{}') as ReservationFilters) }; } catch { return { sort: 'desc' }; } });
+  const [savedSort, setSavedSort] = useDateSort('stock-reservations');
+  const [filters, setFilters] = useState<ReservationFilters>(() => { try { return { ...(JSON.parse(sessionStorage.getItem(FILTERS_KEY) ?? '{}') as ReservationFilters), sort: savedSort }; } catch { return { sort: savedSort }; } });
   const [items, setItems] = useState<ReservationRow[]>([]);
   const [summary, setSummary] = useState<ReservationSummary | null>(null);
   const [loading, setLoading] = useState(false);
@@ -485,8 +488,8 @@ export const StockReservations = () => {
         <label className="text-[11px]">عمر الحجز ≥ (يوم)<input type="number" min={0} className={`${inputCls} w-full`} value={filters.minAgeDays ?? ''} onChange={(e) => setF({ minAgeDays: e.target.value ? Number(e.target.value) : undefined })} /></label>
         <label className="text-[11px] flex items-center gap-1 pb-2"><input type="checkbox" checked={Boolean(filters.overdue)} onChange={(e) => setF({ overdue: e.target.checked || undefined })} /> المتأخرة</label>
         <label className="text-[11px] flex items-center gap-1 pb-2"><input type="checkbox" checked={Boolean(filters.pendingAccounting)} onChange={(e) => setF({ pendingAccounting: e.target.checked || undefined })} /> بانتظار المحاسبة</label>
-        <button className={`${btn} bg-white`} onClick={() => setF({ sort: filters.sort === 'asc' ? 'desc' : 'asc' })}>{filters.sort === 'asc' ? 'الأقدم أولاً ↑' : 'الأحدث أولاً ↓'}</button>
-        <button className={`${btn} bg-white`} onClick={() => { setSearchText(''); setFilters({ sort: 'desc' }); }}>مسح الفلاتر</button>
+        <DateSortToggle value={filters.sort === 'asc' ? 'asc' : 'desc'} onChange={(d) => { setSavedSort(d); setF({ sort: d }); }} />
+        <button className={`${btn} bg-white`} onClick={() => { setSearchText(''); setFilters({ sort: savedSort }); }}>مسح الفلاتر</button>
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 bg-violet-50 border border-violet-200 rounded-xl p-2 text-xs">

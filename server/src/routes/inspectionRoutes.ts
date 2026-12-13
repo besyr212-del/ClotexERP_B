@@ -33,7 +33,7 @@ export const inspectionRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ── إرسال إلى الفحص (مسؤول المخزون) ──
-  app.get('/send', auth, async (req, reply) => { const q = req.query as Record<string, string>; return reply.send({ ok: true, data: await listInspectionDispatches(getPool(), req.user!.companyId, { status: q.status, search: q.search }) }); });
+  app.get('/send', auth, async (req, reply) => { const q = req.query as Record<string, string>; return reply.send({ ok: true, data: await listInspectionDispatches(getPool(), req.user!.companyId, { sort: q.sort, status: q.status, search: q.search }) }); });
   app.post('/send', auth, async (req, reply) => {
     try {
       assertDateAllowed(req, body(req).movementDate);
@@ -53,12 +53,12 @@ export const inspectionRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ── قسم الفحص (استلام، نتائج، مسودة الاستلام) ──
-  app.get('/work/dispatches', auth, async (req, reply) => { const q = req.query as Record<string, string>; return reply.send({ ok: true, data: await listInspectionDispatches(getPool(), req.user!.companyId, { status: q.status, search: q.search }) }); });
+  app.get('/work/dispatches', auth, async (req, reply) => { const q = req.query as Record<string, string>; return reply.send({ ok: true, data: await listInspectionDispatches(getPool(), req.user!.companyId, { sort: q.sort, status: q.status, search: q.search }) }); });
   app.get('/work/dispatches/:id', auth, async (req, reply) => { try { return reply.send({ ok: true, data: await getInspectionDispatch(getPool(), req.user!.companyId, id(req)) }); } catch (e) { return handleStockError(reply, e); } });
   app.post('/work/dispatches/:id/receive', auth, async (req, reply) => { try { return reply.send({ ok: true, data: await inTx((c) => receiveInspectionLines(c, req.user!.companyId, req.user!.sub, id(req), req.body)) }); } catch (e) { return handleStockError(reply, e); } });
   app.post('/work/lines/:id/result', auth, async (req, reply) => { try { return reply.send({ ok: true, data: await inTx((c) => recordInspectionResult(c, req.user!.companyId, req.user!.sub, id(req), req.body)) }); } catch (e) { return handleStockError(reply, e); } });
   app.post('/work/lines/:id/reset', auth, async (req, reply) => { try { await inTx((c) => resetInspectionResult(c, req.user!.companyId, req.user!.sub, id(req), String(body(req).reason ?? ''))); return reply.send({ ok: true }); } catch (e) { return handleStockError(reply, e); } });
-  app.get('/work/receipts', auth, async (req, reply) => { const q = req.query as Record<string, string>; return reply.send({ ok: true, data: await listInspectionReceipts(getPool(), req.user!.companyId, { status: q.status }) }); });
+  app.get('/work/receipts', auth, async (req, reply) => { const q = req.query as Record<string, string>; return reply.send({ ok: true, data: await listInspectionReceipts(getPool(), req.user!.companyId, { sort: q.sort, status: q.status }) }); });
   app.post('/work/receipts', auth, async (req, reply) => {
     try {
       assertDateAllowed(req, body(req).movementDate);
@@ -82,7 +82,7 @@ export const inspectionRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ── اعتماد مسؤول مخزون الجاهز ──
-  app.get('/approve/receipts', auth, async (req, reply) => { const q = req.query as Record<string, string>; return reply.send({ ok: true, data: await listInspectionReceipts(getPool(), req.user!.companyId, { status: q.status ?? 'SUBMITTED' }) }); });
+  app.get('/approve/receipts', auth, async (req, reply) => { const q = req.query as Record<string, string>; return reply.send({ ok: true, data: await listInspectionReceipts(getPool(), req.user!.companyId, { sort: q.sort, status: q.status ?? 'SUBMITTED' }) }); });
   app.get('/approve/receipts/:id', auth, async (req, reply) => { try { return reply.send({ ok: true, data: await getInspectionReceipt(getPool(), req.user!.companyId, id(req)) }); } catch (e) { return handleStockError(reply, e); } });
   app.post('/approve/receipts/:id/verify', auth, async (req, reply) => { try { return reply.send({ ok: true, data: await inTx((c) => verifyInspectionReceiptBarcodes(c, req.user!.companyId, req.user!.sub, id(req), (body(req).barcodes as string[]) ?? [])) }); } catch (e) { return handleStockError(reply, e); } });
   app.post('/approve/receipts/:id/return', auth, async (req, reply) => { try { await inTx((c) => returnInspectionReceipt(c, req.user!.companyId, req.user!.sub, id(req), String(body(req).reason ?? ''))); return reply.send({ ok: true }); } catch (e) { return handleStockError(reply, e); } });

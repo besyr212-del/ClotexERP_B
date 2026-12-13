@@ -18,6 +18,8 @@ import { getCustomer } from '../../lib/api/customersApi';
 import { fetchMe } from '../../lib/api/authApi';
 import { useToast } from '../../components/NonBlockingToast';
 import { usePermissions } from '../../hooks/usePermissions';
+import { useDateSort } from '../../lib/useDateSort';
+import { DateSortToggle } from '../../components/common/DateSortToggle';
 
 const nf = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const badge = (status: 'UNPRICED' | 'PRICED') =>
@@ -31,14 +33,17 @@ export const CutDispatchesList = () => {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [dateSort, setDateSort] = useDateSort('cut-dispatches');
 
+  // الترتيب يُطبَّق في الخادم على كامل النتائج (قبل حدّ العدد) ويتوافق مع البحث
   const load = useCallback(async (s?: string) => {
     setLoading(true); setErr('');
-    try { setRows(await listCutDispatches({ search: s, limit: 200 })); }
+    try { setRows(await listCutDispatches({ search: s, limit: 200, sort: dateSort })); }
     catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التحميل'); }
     finally { setLoading(false); }
-  }, []);
-  useEffect(() => { void load(); }, [load]);
+  }, [dateSort]);
+  useEffect(() => { void load(search); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateSort]);
 
   return (
     <div className="space-y-5 p-6" dir="rtl">
@@ -56,6 +61,7 @@ export const CutDispatchesList = () => {
         <input value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void load(search)}
           placeholder="بحث برقم الإرسالية أو الفاتورة أو اسم الزبون..." className="w-full max-w-md rounded-lg border border-slate-300 px-3 py-2 text-sm" />
         <button type="button" onClick={() => void load(search)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold hover:bg-slate-50">بحث</button>
+        <DateSortToggle value={dateSort} onChange={setDateSort} />
       </div>
       {err && <p className="rounded-lg bg-rose-50 p-3 text-sm font-bold text-rose-700">{err}</p>}
       <div className="overflow-x-auto rounded-xl border bg-white">

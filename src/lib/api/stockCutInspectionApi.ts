@@ -41,7 +41,7 @@ export const defectTypes = () => get<DefectType[]>('/api/inspection/lookups/defe
 export const allDefectTypes = () => get<DefectType[]>('/api/inspection/settings/defect-types');
 export const saveDefectType = (b: { id?: string; nameAr: string; isActive?: boolean; sortOrder?: number }) => post('/api/inspection/settings/defect-types', b, b.id ? 'PATCH' : 'POST');
 export const sendToInspection = (b: { rolls: string[]; movementDate?: string; reason?: string; notes?: string; requestKey: string }) => post<{ id: string; dispatchNo: string; duplicate: boolean }>('/api/inspection/send', b);
-export const listInspDispatches = (search = '', status = '') => get<InspDispatchRow[]>(`/api/inspection/work/dispatches?search=${encodeURIComponent(search)}${status ? `&status=${status}` : ''}`);
+export const listInspDispatches = (search = '', status = '', sort: 'asc' | 'desc' = 'desc') => get<InspDispatchRow[]>(`/api/inspection/work/dispatches?search=${encodeURIComponent(search)}${status ? `&status=${status}` : ''}&sort=${sort}`);
 export const getInspDispatch = (id: string) => get<InspDispatch>(`/api/inspection/work/dispatches/${id}`);
 export const voidInspDispatch = (id: string, reason: string) => post(`/api/inspection/send/${id}/void`, { reason });
 export const inspDispatchHistory = (id: string) => get<OperationHistoryEntry[]>(`/api/inspection/send/${id}/history`);
@@ -51,13 +51,13 @@ export interface ResultInput { resultCode: string; lengthAfterM?: number; goodPi
 export const recordInspResult = (lineId: string, b: ResultInput) => post<{ barcode: string; goodM: number; defectM: number; defectPct: number; varianceM: number; newBarcodes: string[] }>(`/api/inspection/work/lines/${lineId}/result`, b);
 export const resetInspResult = (lineId: string, reason: string) => post(`/api/inspection/work/lines/${lineId}/reset`, { reason });
 export const createInspReceipt = (b: { dispatchId: string; lineIds: string[]; movementDate?: string; notes?: string; requestKey: string }) => post<{ id: string; receiptNo: string; duplicate: boolean }>('/api/inspection/work/receipts', b);
-export const listInspReceipts = (status = '') => get<InspReceiptRow[]>(`/api/inspection/work/receipts${status ? `?status=${status}` : ''}`);
+export const listInspReceipts = (status = '', sort: 'asc' | 'desc' = 'desc') => get<InspReceiptRow[]>(`/api/inspection/work/receipts?sort=${sort}${status ? `&status=${status}` : ''}`);
 export const getInspReceipt = (id: string) => get<InspReceipt>(`/api/inspection/work/receipts/${id}`);
 export const editInspReceipt = (id: string, b: { movementDate?: string; notes?: string | null; addLineIds?: string[]; removeLineIds?: string[] }) => post(`/api/inspection/work/receipts/${id}`, b, 'PATCH');
 export const submitInspReceipt = (id: string) => post(`/api/inspection/work/receipts/${id}/submit`);
 export const inspReceiptHistory = (id: string) => get<OperationHistoryEntry[]>(`/api/inspection/work/receipts/${id}/history`);
 export const logInspReceiptPrint = (id: string, rollIds?: string[]) => post(`/api/inspection/work/receipts/${id}/print`, { rollIds });
-export const listApprovalReceipts = (status = 'SUBMITTED') => get<InspReceiptRow[]>(`/api/inspection/approve/receipts?status=${status}`);
+export const listApprovalReceipts = (status = 'SUBMITTED', sort: 'asc' | 'desc' = 'desc') => get<InspReceiptRow[]>(`/api/inspection/approve/receipts?status=${status}&sort=${sort}`);
 export const verifyInspReceipt = (id: string, barcodes: string[]) => post<{ verified: string[]; unknown: string[]; remaining: number }>(`/api/inspection/approve/receipts/${id}/verify`, { barcodes });
 export const returnInspReceipt = (id: string, reason: string) => post(`/api/inspection/approve/receipts/${id}/return`, { reason });
 export const approveInspReceipt = (id: string, b: { skipVerification?: boolean; placements?: Array<{ lineId: string; warehouseId: string; locationId?: string | null }> }) => post<{ approved: number; releasedGood: number; releasedOther: number; held: number }>(`/api/inspection/approve/receipts/${id}/approve`, b);

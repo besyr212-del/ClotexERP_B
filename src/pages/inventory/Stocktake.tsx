@@ -2,6 +2,8 @@ import { displayItemCode } from '../../lib/importDisplay';
 import { fmtDateTime } from '../../lib/dateFormat';
 import { ClassificationFilter, classFilterParams, EMPTY_CLASS_FILTER, type ClassFilter } from '../../components/inventory/ClassificationFilter';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useDateSort } from '../../lib/useDateSort';
+import { DateSortToggle } from '../../components/common/DateSortToggle';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowRight, ClipboardCheck, FileSpreadsheet, Loader2, Lock, ScanLine } from 'lucide-react';
 import {
@@ -28,10 +30,11 @@ export const StocktakeList = () => {
   const [wh, setWh] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [dateSort, setDateSort] = useDateSort('stocktake');
   useEffect(() => {
-    void listStocktakes().then(setRows).catch((e) => setErr(e instanceof Error ? e.message : 'تعذّر التحميل'));
-    void listWarehouses().then(setWhs).catch(() => setWhs([]));
-  }, []);
+    void listStocktakes(dateSort).then(setRows).catch((e) => setErr(e instanceof Error ? e.message : 'تعذّر التحميل'));
+  }, [dateSort]);
+  useEffect(() => { void listWarehouses().then(setWhs).catch(() => setWhs([])); }, []);
   const start = async () => {
     if (!wh) { setErr('اختر المستودع المراد جرده'); return; }
     setBusy(true); setErr('');
@@ -53,6 +56,7 @@ export const StocktakeList = () => {
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanLine className="h-4 w-4" />} بدء جرد جديد
         </button>
         {err && <span className="text-sm font-bold text-rose-700">{err}</span>}
+        <DateSortToggle value={dateSort} onChange={setDateSort} className="ms-auto" />
       </div>
       <div className="overflow-hidden rounded-xl border bg-white">
         <table className="w-full text-sm">
