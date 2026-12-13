@@ -25,7 +25,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 const FIELD_LABELS: Record<string, string> = {
   code: 'رقم الحساب', name: 'الاسم', parentId: 'الحساب الأب', type: 'النوع', isPosting: 'يقبل الترحيل', voucherUsable: 'متاح للسندات', description: 'الوصف',
   phone: 'الهاتف', isActive: 'فعّال', purpose: 'الغرض', department: 'القسم', expected: 'تاريخ التسوية المتوقع', notes: 'ملاحظات', relationType: 'الصلة بالشركة',
-  movementDate: 'تاريخ الحركة', supplier: 'المورد', purchaseInvoiceNo: 'فاتورة الشراء',
+  movementDate: 'تاريخ الحركة', supplier: 'المورد', warehouse: 'المستودع', purchaseInvoiceNo: 'فاتورة الشراء',
 };
 const DETAIL_LABELS: Record<string, string> = {
   custodyNo: 'العهدة', settlementNo: 'التسوية', voucherNo: 'السند', total: 'الإجمالي', amount: 'المبلغ', excess: 'المستحق للموظف', currencyCode: 'العملة', code: 'الرقم', name: 'الاسم', reason: 'السبب',

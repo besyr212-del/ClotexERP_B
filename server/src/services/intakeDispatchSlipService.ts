@@ -7,6 +7,8 @@ import { assertPeriodOpen } from './accountingPeriodLockService.js';
 import { todayYmd, assertMovementDateNotFuture } from '../utils/businessDate.js';
 import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
+import { generateBarcode, calcWeight } from '../utils/rollHelpers.js';
+import { resolveEntryStage, StageMismatchError } from '../utils/fabricStageResolve.js';
 
 export type IntakeDispatchSlipRow = {
   id: string;
@@ -182,7 +184,7 @@ export async function getDispatchSlipWithLines(
             COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS weight_kg, fr.entry_basis,
             fr.barcode, fr.length_m, fi.name AS item_name, fc.name_ar AS color_name_ar, fc.color_code AS color_code,
             NULLIF(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END), '') AS lot_no,
-            fr.width_cm, fr.gsm,
+            fr.width_cm, fr.gsm, fr.item_id, fr.color_id,
             (SELECT string_agg(DISTINCT js.name, '، ') FROM external_job_return_lines rl
                JOIN external_job_return_line_services rls ON rls.return_line_id = rl.id
                JOIN external_job_services js ON js.id = rls.service_id
@@ -483,8 +485,26 @@ export async function createItemCreationSlip(
 const editSlipSchema = z.object({
   supplierId: z.string().uuid().nullable().optional(),
   movementDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  /** نقل كل أتواب الإرسالية لمستودع/موقع آخر (قبل الترحيل فقط). */
+  warehouseId: z.string().uuid().optional(),
+  locationId: z.string().uuid().nullable().optional(),
+  /** أتواب جديدة تُضاف للإرسالية بباركود جديد. */
+  addRolls: z.array(z.object({
+    itemId: z.string().uuid(),
+    colorId: z.string().uuid().nullable().optional(),
+    lengthM: z.number().positive().max(100000).optional(),
+    weightKg: z.number().positive().max(100000).optional(),
+    widthCm: z.number().positive().max(1000).nullable().optional(),
+    gsm: z.number().positive().max(5000).nullable().optional(),
+    lotNo: z.string().trim().max(60).nullable().optional(),
+    notes: z.string().trim().max(500).nullable().optional(),
+  }).strict()).max(200).default([]),
+  /** أتواب أُضيفت بالخطأ: تُزال من الإرسالية ويُعطَّل التوب (يبقى باركوده محجوزاً بالسجل). */
+  removeLineIds: z.array(z.string().uuid()).max(500).default([]),
   rolls: z.array(z.object({
     lineId: z.string().uuid(),
+    itemId: z.string().uuid().optional(),
+    colorId: z.string().uuid().nullable().optional(),
     lengthM: z.number().positive().max(100000).optional(),
     weightKg: z.number().positive().max(100000).optional(),
     widthCm: z.number().positive().max(1000).nullable().optional(),
@@ -539,12 +559,84 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
       await client.query('UPDATE intake_operations SET supplier_id=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [s.intake_operation_id, companyId, d.supplierId]);
       changes.push('تغيير المورد');
     }
+    const structural = d.addRolls.length > 0 || d.removeLineIds.length > 0 || d.warehouseId !== undefined || d.rolls.some((r) => r.itemId !== undefined || r.colorId !== undefined);
+    if (limited && structural) bad('هذا النوع من الإرساليات لا يقبل إضافة/إزالة أتواب أو تغيير الخامة/اللون/المستودع من هنا', 'VALIDATION');
+    const opMeta = s.intake_operation_id
+      ? (await client.query<{ warehouse_id: string; order_no: string }>('SELECT warehouse_id, order_no FROM intake_operations WHERE id=$1 AND company_id=$2 FOR UPDATE', [s.intake_operation_id, companyId])).rows[0]
+      : undefined;
+    let curWarehouseId: string | null = opMeta?.warehouse_id ?? null;
+    /** حركات لاحقة (نقل/قص/بيع/حجز/فحص…) تمنع التعديل؛ حركة الإنشاء وتعديلات هذه الإرسالية نفسها مسموحة. */
+    const assertNoLaterMovements = async (rollId: string, barcode: string) => {
+      const n = (await client.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM inventory_movements
+          WHERE company_id=$1 AND roll_id=$2 AND movement_type <> 'MANUAL_CREATE' AND (reference_type IS DISTINCT FROM 'INTAKE_SLIP' OR reference_id::text IS DISTINCT FROM $3)`,
+        [companyId, rollId, slipId])).rows[0].n;
+      if (n > 0) bad(`التوب ${barcode} عليه حركات لاحقة (نقل/قص/بيع/فحص…)؛ لا يُعدَّل من هنا`);
+    };
+    const checkStage = async (itemStage: string | null, warehouseId: string | null) => {
+      try { await resolveEntryStage(client, companyId, { warehouseId, requested: itemStage, confirmMismatch: false }); }
+      catch (e) { if (e instanceof StageMismatchError) bad(e.message, 'VALIDATION'); throw e; }
+    };
+    const removing = new Set(d.removeLineIds);
+    if (d.rolls.some((r) => removing.has(r.lineId))) bad('لا يمكن تعديل وإزالة نفس التوب في الطلب نفسه', 'VALIDATION');
+
+    if (d.warehouseId !== undefined && (d.warehouseId !== curWarehouseId || d.locationId !== undefined)) {
+      const wh = (await client.query<{ name: string; is_active: boolean }>('SELECT name, is_active FROM warehouses WHERE id=$1 AND company_id=$2', [d.warehouseId, companyId])).rows[0];
+      if (!wh) bad('المستودع غير موجود', 'VALIDATION');
+      if (!wh.is_active) bad('المستودع غير نشط', 'VALIDATION');
+      if (d.locationId && !(await client.query('SELECT 1 FROM warehouse_locations WHERE id=$1 AND warehouse_id=$2 AND company_id=$3', [d.locationId, d.warehouseId, companyId])).rows.length) bad('الموقع لا يتبع هذا المستودع', 'VALIDATION');
+      const oldName = curWarehouseId ? (await client.query<{ name: string }>('SELECT name FROM warehouses WHERE id=$1', [curWarehouseId])).rows[0]?.name ?? null : null;
+      const all = (await client.query<{ roll_id: string; barcode: string; status: string; item_stage: string | null; warehouse_id: string | null }>(
+        `SELECT fr.id AS roll_id, fr.barcode, fr.status, fi.fabric_stage AS item_stage, fr.warehouse_id
+           FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id LEFT JOIN fabric_items fi ON fi.id=fr.item_id
+          WHERE l.slip_id=$1 FOR UPDATE OF fr`, [slipId])).rows;
+      for (const x of all) {
+        if (x.status !== 'AVAILABLE') bad(`التوب ${x.barcode} حالته ${x.status}؛ لا يمكن نقل الإرسالية`);
+        await assertNoLaterMovements(x.roll_id, x.barcode);
+        await checkStage(x.item_stage, d.warehouseId);
+      }
+      for (const x of all) {
+        await client.query('UPDATE fabric_rolls SET warehouse_id=$3, location_id=$4, updated_at=now() WHERE id=$1 AND company_id=$2', [x.roll_id, companyId, d.warehouseId, d.locationId ?? null]);
+        await client.query(
+          `INSERT INTO inventory_movements(company_id, roll_id, movement_type, from_warehouse_id, to_warehouse_id, to_location_id, old_status, new_status, reference_type, reference_id, reference_no, notes, created_by_user_id)
+           VALUES ($1,$2,'ADJUSTMENT',$3,$4,$5,'AVAILABLE','AVAILABLE','INTAKE_SLIP',$6,$7,$8,$9)`,
+          [companyId, x.roll_id, x.warehouse_id, d.warehouseId, d.locationId ?? null, slipId, s.slip_no, `تعديل قبل الترحيل (المستودع): ${oldName ?? '—'} ← ${wh.name}. السبب: ${d.reason}`, userId]);
+      }
+      await client.query('UPDATE intake_dispatch_slips SET warehouse_id=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [slipId, companyId, d.warehouseId]);
+      await client.query('UPDATE intake_operations SET warehouse_id=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [s.intake_operation_id, companyId, d.warehouseId]);
+      audit.push({ field: 'warehouse', before: oldName, after: wh.name });
+      curWarehouseId = d.warehouseId;
+      changes.push('تغيير المستودع');
+    }
+
     for (const r of d.rolls) {
       const l = (await client.query(
-        `SELECT l.id, l.unit_price, l.price_basis, l.billable_qty, fr.width_cm::float AS width_cm, fr.gsm::float AS gsm, fr.lot_no, fr.notes AS roll_notes, fr.id AS roll_id, fr.barcode, fr.status, fr.entry_basis, fr.length_m::float AS len, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS kg
+        `SELECT l.id, l.unit_price, l.price_basis, fr.item_id, fr.color_id, l.billable_qty, fr.width_cm::float AS width_cm, fr.gsm::float AS gsm, fr.lot_no, fr.notes AS roll_notes, fr.id AS roll_id, fr.barcode, fr.status, fr.entry_basis, fr.length_m::float AS len, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS kg
            FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id WHERE l.id=$1 AND l.slip_id=$2 FOR UPDATE OF fr`, [r.lineId, slipId])).rows[0];
       if (!l) bad('بند غير ضمن الإرسالية', 'VALIDATION');
       if (l.status !== 'AVAILABLE') bad(`التوب ${l.barcode} حالته ${l.status}؛ لا يُعدَّل إلا المتاح`);
+      if ((r.itemId !== undefined && r.itemId !== l.item_id) || (r.colorId !== undefined && (r.colorId ?? null) !== (l.color_id ?? null))) {
+        await assertNoLaterMovements(l.roll_id, l.barcode);
+        const newItemId = r.itemId ?? l.item_id;
+        const newColorId = r.colorId === undefined ? l.color_id : r.colorId;
+        const item = (await client.query<{ id: string; name: string; fabric_stage: string | null }>('SELECT id, name, fabric_stage FROM fabric_items WHERE id=$1 AND company_id=$2', [newItemId, companyId])).rows[0];
+        if (!item) bad('الخامة غير موجودة', 'VALIDATION');
+        if (newColorId && !(await client.query('SELECT 1 FROM fabric_colors WHERE id=$1 AND (company_id=$2 OR company_id IS NULL)', [newColorId, companyId])).rows.length) bad('اللون غير موجود', 'VALIDATION');
+        await checkStage(item.fabric_stage, curWarehouseId);
+        const nameOf = async (itemId: string | null, colorId: string | null) => {
+          const it = itemId ? (await client.query<{ name: string }>('SELECT name FROM fabric_items WHERE id=$1', [itemId])).rows[0]?.name : null;
+          const co = colorId ? (await client.query<{ n: string }>("SELECT COALESCE(NULLIF(name_ar,''), color_code) AS n FROM fabric_colors WHERE id=$1", [colorId])).rows[0]?.n : null;
+          return `${it ?? '—'} / ${co ?? 'بلا لون'}`;
+        };
+        const beforeName = await nameOf(l.item_id, l.color_id), afterName = await nameOf(newItemId, newColorId ?? null);
+        await client.query('UPDATE fabric_rolls SET item_id=$3, color_id=$4, updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, newItemId, newColorId ?? null]);
+        await client.query(
+          `INSERT INTO inventory_movements(company_id, roll_id, movement_type, old_status, new_status, reference_type, reference_id, reference_no, notes, created_by_user_id)
+           VALUES ($1,$2,'ADJUSTMENT','AVAILABLE','AVAILABLE','INTAKE_SLIP',$3,$4,$5,$6)`,
+          [companyId, l.roll_id, slipId, s.slip_no, `تعديل قبل الترحيل (الخامة/اللون): ${beforeName} ← ${afterName}. السبب: ${d.reason}`, userId]);
+        changes.push(`${l.barcode} الخامة/اللون`);
+        rollAudit.push({ barcode: `${l.barcode}|الخامة/اللون`, before: beforeName, after: afterName });
+      }
       const byWeight = l.entry_basis === 'WEIGHT';
       if (byWeight ? r.lengthM !== undefined : r.weightKg !== undefined) bad(`التوب ${l.barcode} مُدخل ${byWeight ? 'بالوزن' : 'بالمتر'}؛ عدّل ${byWeight ? 'الوزن' : 'الطول'} فقط`, 'VALIDATION');
       // خصائص لا تمسّ الكمية (عرض/GSM/لوط/ملاحظات): تُسجَّل بالسجل بالقيمة السابقة والجديدة، بلا حركة مخزون
@@ -577,6 +669,51 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
       changes.push(`${l.barcode}: ${oldVal}←${newVal}`);
       rollAudit.push({ barcode: l.barcode, before: `${oldVal} ${byWeight ? 'كغ' : 'م'}`, after: `${newVal} ${byWeight ? 'كغ' : 'م'}` });
       if (l.unit_price != null) audit.push({ field: 'lineTotal', before: `التوب ${l.barcode} (قبل)`, after: `أُعيد حساب الإجمالي` });
+    }
+    for (const lineId of removing) {
+      const l = (await client.query<{ id: string; roll_id: string; barcode: string; status: string }>(
+        `SELECT l.id, fr.id AS roll_id, fr.barcode, fr.status FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id
+          WHERE l.id=$1 AND l.slip_id=$2 FOR UPDATE OF fr`, [lineId, slipId])).rows[0];
+      if (!l) bad('بند غير ضمن الإرسالية', 'VALIDATION');
+      if (l.status !== 'AVAILABLE') bad(`التوب ${l.barcode} حالته ${l.status}؛ لا يُزال إلا المتاح`);
+      await assertNoLaterMovements(l.roll_id, l.barcode);
+      await client.query("UPDATE fabric_rolls SET status='INACTIVE', updated_at=now() WHERE id=$1 AND company_id=$2", [l.roll_id, companyId]);
+      await client.query(
+        `INSERT INTO inventory_movements(company_id, roll_id, movement_type, old_status, new_status, reference_type, reference_id, reference_no, notes, created_by_user_id)
+         VALUES ($1,$2,'ADJUSTMENT','AVAILABLE','INACTIVE','INTAKE_SLIP',$3,$4,$5,$6)`,
+        [companyId, l.roll_id, slipId, s.slip_no, `إزالة من الإرسالية قبل الترحيل. السبب: ${d.reason}`, userId]);
+      await client.query('DELETE FROM intake_dispatch_slip_lines WHERE id=$1 AND slip_id=$2', [l.id, slipId]);
+      changes.push(`إزالة ${l.barcode}`);
+      rollAudit.push({ barcode: `${l.barcode}|إزالة من الإرسالية`, before: 'ضمن الإرسالية', after: 'أُزيل' });
+    }
+    if (d.addRolls.length) {
+      const supplierNow = d.supplierId !== undefined ? d.supplierId : s.supplier_id;
+      const loc = (await client.query<{ location_id: string | null }>(
+        `SELECT fr.location_id FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id WHERE l.slip_id=$1 ORDER BY l.id LIMIT 1`, [slipId])).rows[0]?.location_id ?? null;
+      for (const a of d.addRolls) {
+        if ((a.lengthM === undefined) === (a.weightKg === undefined)) bad('حدّد الطول أو الوزن للتوب الجديد (أحدهما فقط)', 'VALIDATION');
+        const item = (await client.query<{ fabric_stage: string | null; name: string }>('SELECT fabric_stage, name FROM fabric_items WHERE id=$1 AND company_id=$2', [a.itemId, companyId])).rows[0];
+        if (!item) bad('الخامة غير موجودة', 'VALIDATION');
+        if (a.colorId && !(await client.query('SELECT 1 FROM fabric_colors WHERE id=$1 AND (company_id=$2 OR company_id IS NULL)', [a.colorId, companyId])).rows.length) bad('اللون غير موجود', 'VALIDATION');
+        await checkStage(item.fabric_stage, curWarehouseId);
+        const byWeight = a.weightKg !== undefined;
+        const lengthM = byWeight ? a.weightKg! : a.lengthM!;
+        const barcode = await generateBarcode(client, companyId);
+        const calc = byWeight ? null : calcWeight(lengthM, a.widthCm ?? null, a.gsm ?? null);
+        const ins = (await client.query<{ id: string }>(
+          `INSERT INTO fabric_rolls (company_id, barcode, item_id, color_id, supplier_id, warehouse_id, location_id, length_m, width_cm, gsm,
+              calculated_weight_kg, actual_weight_kg, lot_no, notes, created_by_user_id, intake_operation_id, entry_basis)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+          [companyId, barcode, a.itemId, a.colorId ?? null, supplierNow ?? null, curWarehouseId, loc, lengthM, a.widthCm ?? null, a.gsm ?? null,
+            calc, byWeight ? a.weightKg : null, a.lotNo || null, a.notes || null, userId, s.intake_operation_id, byWeight ? 'WEIGHT' : 'LENGTH'])).rows[0];
+        await client.query(
+          `INSERT INTO inventory_movements(company_id, roll_id, movement_type, to_warehouse_id, to_location_id, new_status, notes, created_by_user_id, reference_type, reference_id, reference_no)
+           VALUES ($1,$2,'MANUAL_CREATE',$3,$4,'AVAILABLE',$5,$6,'INTAKE_OPERATION',$7,$8)`,
+          [companyId, ins.id, curWarehouseId, loc, `أُضيف لإرسالية ${s.slip_no} قبل الترحيل. السبب: ${d.reason}`, userId, s.intake_operation_id, opMeta?.order_no ?? null]);
+        await client.query('INSERT INTO intake_dispatch_slip_lines (slip_id, fabric_roll_id) VALUES ($1,$2)', [slipId, ins.id]);
+        changes.push(`إضافة ${barcode}`);
+        rollAudit.push({ barcode: `${barcode}|إضافة للإرسالية`, before: '—', after: `${item.name} — ${lengthM} ${byWeight ? 'كغ' : 'م'}` });
+      }
     }
     if (!changes.length) bad('لا توجد تغييرات', 'VALIDATION');
     const before: Record<string, unknown> = {}, after: Record<string, unknown> = {};
