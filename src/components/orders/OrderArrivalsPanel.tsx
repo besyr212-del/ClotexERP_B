@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { tx } from '../../lib/orders/orderI18n';
 import { useToast } from '../NonBlockingToast';
+import { usePromptDialog } from '../common/PromptDialog';
 import { PRIORITY_LABELS, closeReservationRequest, fetchOrderArrivals, fetchReservationRequests, type ArrivalGroup, type ReservationRequestRow, type TrackingPriority } from '../../lib/api/orderTrackingApi';
 
 const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-US');
@@ -8,6 +9,7 @@ const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-US');
 /** بضاعة جاهزة غير محجوزة مطابقة (بالأكواد) لبنود مفتوحة. التوزيع المقترح للمعلومة فقط — الحجز يتم من شاشة الحجوزات. */
 export const OrderArrivalsPanel: React.FC<{ onOpenOrder: (id: string) => void }> = ({ onOpenOrder }) => {
   const { showToast } = useToast();
+  const { ask, dialog } = usePromptDialog();
   const [groups, setGroups] = useState<ArrivalGroup[] | null>(null);
   const [days, setDays] = useState(7);
   const [reqs, setReqs] = useState<ReservationRequestRow[]>([]);
@@ -21,6 +23,7 @@ export const OrderArrivalsPanel: React.FC<{ onOpenOrder: (id: string) => void }>
   }, [days, showToast]);
   return (
     <div className="space-y-3" dir="rtl" data-testid="order-arrivals">
+      {dialog}
       <div className="flex items-center gap-2 text-sm">
         <span>{tx('اعتبر «جديداً» ما دخل خلال')}</span>
         <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="rounded-lg border px-2 py-1">{[3, 7, 14, 30].map((d) => <option key={d} value={d}>{d} {tx('أيام')}</option>)}</select>
@@ -36,7 +39,7 @@ export const OrderArrivalsPanel: React.FC<{ onOpenOrder: (id: string) => void }>
               <td className="space-x-2 space-x-reverse whitespace-nowrap">
                 <a className="text-emerald-700 underline" href={`/inventory/reservations?order=${r.order_id}`}>{tx('حجز الأتواب')}</a>
                 <button type="button" className="text-slate-700 underline" onClick={async () => { try { await closeReservationRequest(r.id, 'DONE'); loadReqs(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر') }); } }}>{tx('تم الحجز')}</button>
-                <button type="button" className="text-rose-700 underline" onClick={async () => { const why = window.prompt(tx('سبب الرفض')); if (!why?.trim()) return; try { await closeReservationRequest(r.id, 'REJECT', why.trim()); loadReqs(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر') }); } }}>{tx('رفض')}</button>
+                <button type="button" className="text-rose-700 underline" onClick={async () => { const why = await ask(tx('سبب الرفض')); if (!why?.trim()) return; try { await closeReservationRequest(r.id, 'REJECT', why.trim()); loadReqs(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر') }); } }}>{tx('رفض')}</button>
               </td></tr>))}</tbody></table>
         </div>)}
       {!groups && <div className="text-sm text-slate-500">{tx('جارٍ التحميل…')}</div>}
