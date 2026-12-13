@@ -1353,7 +1353,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                           {treeMatches.map((o) => (
                             <button key={o.level2Id} type="button" data-testid="tree-option" onClick={() => { setTreePick(o); setTreeQuery(''); patchForm({ artCode: o.material, designNo: o.dsan }); }} className="w-full text-right px-3 py-2 text-sm hover:bg-indigo-50 transition">
                               <div className="font-bold text-slate-900">{o.material}{o.materialCode && o.materialCode !== o.material ? <span className="ms-2 font-mono text-xs font-normal text-slate-400" dir="ltr">({o.materialCode})</span> : null}</div>
-                              <div className="text-xs text-slate-500" dir="ltr">{o.dsan}{o.dsanCode && o.dsanCode !== o.dsan ? ` (${o.dsanCode})` : } <span className="ms-2 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">جاهز</span> <span className="ms-2">{o.colours.length} لون</span></div>
+                              <div className="text-xs text-slate-500" dir="ltr">{o.dsan}{o.dsanCode && o.dsanCode !== o.dsan ? ` (${o.dsanCode})` : ''} <span className="ms-2 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">جاهز</span> <span className="ms-2">{o.colours.length} لون</span></div>
                             </button>
                           ))}
                         </div>
