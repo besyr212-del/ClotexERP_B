@@ -146,12 +146,14 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
     const schema = z.object({
       rollIds: z.array(z.string().uuid()).min(1, 'rollIds مطلوب').max(1000, 'الحد الأقصى 1000 ثوب'),
       templateId: z.string().uuid().optional(),
+      /** إعادة طباعة من المستند الأصلي: لا فلتر حالة (التوب قد يكون مباعاً/مرتجعاً)؛ نفس الباركود ولا حركة. */
+      reprint: z.boolean().optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       return sendError(reply, 400, parsed.error.errors[0]?.message ?? ArabicErrors.validation, 'VALIDATION');
     }
-    const { rollIds, templateId } = parsed.data;
+    const { rollIds, templateId, reprint } = parsed.data;
     const pool = getPool();
 
     let template = null;
@@ -169,7 +171,7 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
 
     const rows = await pool.query<RollLabelRow>(
       `${ROLL_LABEL_SELECT} WHERE fr.id = ANY($1) AND fr.company_id=$2
-         AND fr.status IN ('AVAILABLE', 'RESERVED') AND fr.length_m > 0
+         ${reprint ? '' : "AND fr.status IN ('AVAILABLE', 'RESERVED') AND fr.length_m > 0"}
          ORDER BY fr.created_at ASC`,
       [rollIds, companyId],
     );

@@ -117,10 +117,11 @@ export async function previewCutLabels(
 export async function previewRollLabels(
   rollIds: string[],
   templateId?: string,
+  opts: { reprint?: boolean } = {},
 ): Promise<{ data: RollLabelPreviewDto[]; template: LabelTemplateDto | null }> {
   const res = await apiFetch<{ ok: boolean; data: RollLabelPreviewDto[]; template: LabelTemplateDto | null }>(
     '/api/labels/rolls/preview',
-    { method: 'POST', body: JSON.stringify({ rollIds, templateId }) },
+    { method: 'POST', body: JSON.stringify({ rollIds, templateId, ...(opts.reprint ? { reprint: true } : {}) }) },
   );
   return { data: res.data, template: res.template };
 }

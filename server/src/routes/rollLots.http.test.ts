@@ -81,6 +81,16 @@ test('roll lots: lot filter + search by lot + lots list, and the label DTO carri
     // اللصاقة: اللوط الفعلي يصل لبيانات اللصاقة (كان batch_no فقط فيضيع لوط الاستيراد)
     const prev = (await app.inject({ method: 'POST', url: '/api/labels/rolls/preview', headers: { authorization: `Bearer ${tok}` }, payload: { rollIds: [r1] } as object })).json();
     assert.equal(prev.data[0].lotNo, 'LOT-77');
+    // إعادة طباعة من المستند: توب مباع يُرفض بالمسار العادي ويُقبل بـ reprint (بلا تغيير حالة ولا حركة)
+    await db.query("UPDATE fabric_rolls SET status='SOLD' WHERE id=$1", [r1]);
+    const norm = (await app.inject({ method: 'POST', url: '/api/labels/rolls/preview', headers: { authorization: `Bearer ${tok}` }, payload: { rollIds: [r1] } as object })).json();
+    assert.equal(norm.data.length, 0);
+    const mv = Number((await db.query('SELECT count(*)::int n FROM inventory_movements')).rows[0].n);
+    const rep = (await app.inject({ method: 'POST', url: '/api/labels/rolls/preview', headers: { authorization: `Bearer ${tok}` }, payload: { rollIds: [r1], reprint: true } as object })).json();
+    assert.equal(rep.data.length, 1);
+    assert.equal(rep.data[0].barcode, prev.data[0].barcode, 'نفس الباركود الأصلي');
+    assert.equal(Number((await db.query('SELECT count(*)::int n FROM inventory_movements')).rows[0].n), mv, 'لا حركة مخزون');
+    assert.equal((await db.query('SELECT status FROM fabric_rolls WHERE id=$1', [r1])).rows[0].status, 'SOLD');
     await app.close();
   } finally {
     setPoolOverrideForTests(null);

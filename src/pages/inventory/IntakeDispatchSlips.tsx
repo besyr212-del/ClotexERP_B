@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Ban, Eye, FileCheck2, Loader2, Pencil, Printer, Tag } from 'lucide-react';
 import { OperationHistoryModal } from '../../components/common/OperationHistoryModal';
 import { IntakeSlipEditModal } from '../../components/inventory/IntakeSlipEditModal';
+import { SlipStickersModal } from '../../components/inventory/SlipStickersModal';
 import { IntakeSlipPreviewModal } from '../../components/inventory/IntakeSlipPreviewModal';
 import {
   createPurchaseInvoiceFromDispatchSlip,
@@ -55,6 +56,7 @@ export const IntakeDispatchSlips: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [printingId, setPrintingId] = useState<string | null>(null);
   const [editSlip, setEditSlip] = useState<ApiIntakeDispatchSlip | null>(null);
+  const [stickerSlip, setStickerSlip] = useState<ApiIntakeDispatchSlip | null>(null);
   const [historySlip, setHistorySlip] = useState<ApiIntakeDispatchSlip | null>(null);
   const [preview, setPreview] = useState<{ html: string; title: string } | null>(null);
   const [voidingId, setVoidingId] = useState<string | null>(null);
@@ -321,6 +323,14 @@ export const IntakeDispatchSlips: React.FC = () => {
                 </td>
                 <td className="p-3">
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setStickerSlip(row)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      طباعة الستيكرات
+                    </button>
                     {row.slip_type !== 'RETURN' && <button
                       type="button"
                       disabled={isVoid || isPosted}
@@ -516,6 +526,7 @@ export const IntakeDispatchSlips: React.FC = () => {
         </div>
       )}
     {historySlip && <OperationHistoryModal title={`سجل عمليات الإرسالية ${historySlip.slip_no}`} load={() => getIntakeSlipHistory(historySlip.id)} onClose={() => setHistorySlip(null)} />}
+    {stickerSlip && <SlipStickersModal slip={stickerSlip} onClose={() => setStickerSlip(null)} />}
     {editSlip && <IntakeSlipEditModal slip={editSlip} onClose={() => setEditSlip(null)} onSaved={() => { setEditSlip(null); void load(); showToast({ type: 'success', message: 'تم حفظ التعديل' }); }} />}
     {preview && <IntakeSlipPreviewModal html={preview.html} title={preview.title} onClose={() => setPreview(null)} />}
     </div>
