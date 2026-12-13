@@ -265,6 +265,9 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
   }, [selectedId, treeTick]);
   const [selectedCartelaIds, setSelectedCartelaIds] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState<PrintMode | null>(null);
+  /** إخفاء شعار CLOTEX عند الطباعة من السجل (جماعية/مفردة) — يُحفظ على هذا الجهاز. */
+  const [hideLogoOnPrint, setHideLogoOnPrint] = useState<boolean>(() => { try { return localStorage.getItem('clotex.cartela.hideLogoOnPrint') === '1'; } catch { return false; } });
+  const toggleHideLogoOnPrint = () => setHideLogoOnPrint((v) => { const n = !v; try { localStorage.setItem('clotex.cartela.hideLogoOnPrint', n ? '1' : '0'); } catch { /* noop */ } return n; });
   /** معاينة الطباعة الجماعية قبل الإرسال (ملاحظة بشير). */
   const [bulkPreview, setBulkPreview] = useState<{ html: string; previews: { id: string; title: string; html: string }[] } | null>(null);
 
@@ -891,7 +894,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       throw new Error(`${cartelaListLabel(row)}: ${validationError}`);
     }
     const qr = await generateQrSvg(cartelaQrPayload(payload), { size: 96, margin: 2 });
-    return payloadToLabelData({ ...payload, compositionLines: active }, qr);
+    return payloadToLabelData({ ...payload, compositionLines: active, showLogo: payload.showLogo && !hideLogoOnPrint }, qr);
   };
 
   const handleBulkPrint = async (mode: PrintMode) => {
@@ -1098,6 +1101,16 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                 {items.length > 0 && items.every((item) => selectedCartelaIds.has(item.id))
                   ? t('registry.deselectAll')
                   : t('registry.selectAll')}
+              </button>
+              <button
+                type="button"
+                data-testid="hide-logo-print-toggle"
+                aria-pressed={hideLogoOnPrint}
+                onClick={toggleHideLogoOnPrint}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-4 py-2 text-xs font-bold ${hideLogoOnPrint ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}
+              >
+                {hideLogoOnPrint ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                {hideLogoOnPrint ? t('toggle.showLogo') : t('toggle.hideLogo')}
               </button>
               <button
                 type="button"
