@@ -99,7 +99,7 @@ export async function createItemCreationSlip(rollIds: string[]) {
 /** تعديل إرسالية مخزون/شراء قبل الترحيل: المورد وأطوال/أوزان الأتواب، مع سبب إلزامي (يُسجَّل بحركة تدقيق لكل توب). */
 export async function editIntakeDispatchSlip(
   id: string,
-  body: { supplierId?: string | null; movementDate?: string; rolls: { lineId: string; lengthM?: number; weightKg?: number }[]; reason: string },
+  body: { supplierId?: string | null; movementDate?: string; rolls: { lineId: string; lengthM?: number; weightKg?: number; widthCm?: number | null; gsm?: number | null; lotNo?: string | null }[]; reason: string },
 ): Promise<{ changed: number; changes: string[] }> {
   const res = await apiFetch<{ ok: boolean; data: { changed: number; changes: string[] } }>(`/api/intake-dispatch-slips/${id}/edit`, { method: 'PATCH', body: JSON.stringify(body) });
   return res.data;
