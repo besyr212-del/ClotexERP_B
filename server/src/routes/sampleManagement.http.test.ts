@@ -66,8 +66,14 @@ test('samples: numbering, gates, versions, finance hiding, approve, convert to o
     assert.equal((await wkc('POST', `${S}/${s1}/status`, { status: 'AWAITING_DECISION' })).statusCode, 409);
     assert.equal((await wkc('POST', `${S}/${s1}/status`, { status: 'QUOTED' })).statusCode, 409);
     assert.equal((await wkc('POST', `${S}/${s1}/status`, { status: 'APPROVED' })).statusCode, 400, 'الاعتماد ليس عبر الحالة');
-    for (const st of ['TECH_REVIEW', 'COSTING', 'QUOTED', 'TRIAL', 'QC', 'AWAITING_DECISION']) assert.equal((await wkc('POST', `${S}/${s1}/status`, { status: st })).statusCode, 200, st);
-    assert.deepEqual([...(await det(s1)).sample.done_stages].sort(), ['COSTING', 'QC', 'TECH_REVIEW', 'TRIAL']);
+    // تعديل مقصود (تصحيح دورة العمل): الانتقال من سجل العينات لا يُنجز المراحل؛ الإنجاز فقط عبر إنهاء المهمة/اعتماد التسعير من مساحة القسم
+    for (const st of ['TECH_REVIEW', 'COSTING', 'TRIAL', 'QC']) assert.equal((await wkc('POST', `${S}/${s1}/status`, { status: st })).statusCode, 200, st);
+    assert.deepEqual([...(await det(s1)).sample.done_stages], [], 'التنقل لا يعني إنجاز المراحل');
+    assert.equal((await wkc('POST', `${S}/${s1}/status`, { status: 'QUOTED' })).statusCode, 409, 'لا عرض سعر بلا تسعير معتمد');
+    assert.equal((await wkc('POST', `${S}/${s1}/status`, { status: 'AWAITING_DECISION' })).statusCode, 409, 'لا انتظار قرار والمراحل غير منجزة');
+    // الإنجاز بلا مهمة يتطلب تخطياً صريحاً بسبب مكتوب
+    assert.equal((await adm('POST', `${S}/${s1}/status`, { status: 'AWAITING_DECISION', skip: ['TECH_REVIEW', 'COSTING', 'TRIAL'] })).statusCode >= 400, true, 'التخطي بلا سبب مرفوض');
+    assert.equal((await adm('POST', `${S}/${s1}/status`, { status: 'AWAITING_DECISION', skip: ['TECH_REVIEW', 'COSTING', 'TRIAL'], note: 'تخطي إداري موثق' })).statusCode, 200);
 
     // المالية: المبيعات لا تكتب التكلفة ولا ترى السعر؛ المدير يكتب ويرى
     const v1 = (await det(s1)).versions[0].id as string;
@@ -87,7 +93,8 @@ test('samples: numbering, gates, versions, finance hiding, approve, convert to o
     assert.equal(Number(asAdmin.cost_amount), 5); assert.equal(Number(asAdmin.price_amount), 9);
     assert.equal(JSON.stringify((await wkc('GET', S)).json()).includes('cost_amount'), false);
 
-    // الاعتماد يتطلب فحص جودة
+    // تعديل مقصود: لا فحص جودة مستقل إلزامي؛ التجربة غير الناجحة وحدها تمنع الاعتماد
+    assert.equal((await wkc('PUT', `${S}/${s1}/versions/${v1}`, { qaResult: 'FAIL', qaNotes: 'فشلت' })).statusCode, 200);
     assert.equal((await wkc('POST', `${S}/${s1}/versions/${v1}/approve`, { decision: 'APPROVED' })).statusCode, 409);
     assert.equal((await wkc('PUT', `${S}/${s1}/versions/${v1}`, { qaResult: 'PASS', qaNotes: 'ممتاز' })).statusCode, 200);
     assert.equal((await wkc('POST', `${S}/${s1}/versions/${v1}/approve`, { decision: 'APPROVED' })).statusCode, 200);
@@ -113,7 +120,7 @@ test('samples: numbering, gates, versions, finance hiding, approve, convert to o
     assert.equal((await det(drId)).sample.status, 'TECH_REVIEW');
     assert.equal((await wkc('POST', `${S}/${drId}/submit`, {})).statusCode, 409, 'ليست مسودة');
     // اعتماد عينة بلا بيانات فنية مرفوض
-    for (const st of ['TECH_REVIEW', 'AWAITING_DECISION']) assert.equal((await wkc('POST', `${S}/${drId}/status`, { status: st })).statusCode, 200, st);
+    assert.equal((await adm('POST', `${S}/${drId}/status`, { status: 'AWAITING_DECISION', skip: ['TECH_REVIEW'], note: 'تخطي موثق للاختبار' })).statusCode, 200);
     const vE = (await det(drId)).versions[0].id as string;
     assert.equal((await wkc('POST', `${S}/${drId}/versions/${vE}/approve`, { decision: 'APPROVED' })).statusCode, 409, 'عينة فارغة');
 

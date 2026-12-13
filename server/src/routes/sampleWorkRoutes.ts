@@ -65,7 +65,7 @@ export const sampleWorkRoutes: FastifyPluginAsync = async (app) => {
   // إنهاء المهمة وإرسالها للقسم التالي بإجراء واحد
   app.post('/samples/:id/tasks/:tid/complete', async (req, reply) => {
     const { tid } = req.params as { tid: string };
-    const b = z.object({ note: z.string().max(2000).nullable().optional() }).strict().safeParse(req.body ?? {});
+    const b = z.object({ note: z.string().max(2000).nullable().optional(), result: z.enum(['SUCCESS', 'NEEDS_CHANGES', 'FAILED']).optional(), startedAt: date.nullable().optional(), actualDate: date.nullable().optional(), actualQty: z.number().nonnegative().nullable().optional(), actualUnit: z.string().max(20).nullable().optional(), actualSpecNote: z.string().max(2000).nullable().optional() }).strict().safeParse(req.body ?? {});
     if (!ok(sid(req)) || !ok(tid) || !b.success) return bad(reply);
     return run(reply, (db) => completeTask(db, req.user!, sid(req), tid, b.data));
   });

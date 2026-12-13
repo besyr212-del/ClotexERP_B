@@ -247,8 +247,21 @@ const Topbar = () => {
       ],
     },
     { labelKey: 'orders', to: '/orders', icon: ClipboardList },
-    { labelKey: 'samples', to: '/samples', icon: ClipboardList },
-    { labelKey: 'samplesWork', to: '/samples/work', icon: ClipboardList },
+    {
+      labelKey: 'samples',
+      icon: ClipboardList,
+      subItems: [
+        { labelKey: 'samples.overview', to: '/samples/work/overview' },
+        { labelKey: 'samples.registry', to: '/samples' },
+        { labelKey: 'samples.tech', to: '/samples/work/tech' },
+        { labelKey: 'samples.costing', to: '/samples/work/costing' },
+        { labelKey: 'samples.execution', to: '/samples/work/execution' },
+        { labelKey: 'samples.murash', to: '/samples/work/murash' },
+        { labelKey: 'samples.library', to: '/samples/work/library' },
+        { labelKey: 'samples.reports', to: '/samples/work/reports' },
+        { labelKey: 'samples.direct', to: '/samples/work/direct' },
+      ],
+    },
     {
       labelKey: 'parties',
       icon: Users,

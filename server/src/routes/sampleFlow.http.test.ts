@@ -111,8 +111,10 @@ test('sample flow: atomic finish-and-send, pricing studies, permissions, notific
     // نتيجة التجربة مطلوبة
     assert.equal((await exeU('POST', `${W}/samples/${s2}/tasks/${await tk2('TRIAL')}/complete`, {})).statusCode, 409);
     const v2 = (await det(s2)).versions[0].id as string;
-    assert.equal((await sales('PUT', `${S}/${s2}/versions/${v2}`, { qaResult: 'PASS', qaNotes: 'ممتازة' })).statusCode, 200);
-    const r2 = await exeU('POST', `${W}/samples/${s2}/tasks/${await tk2('TRIAL')}/complete`, {});
+    assert.equal(v2.length > 0, true);
+    // تعديل مقصود: نتيجة التجربة تُسجَّل عند الإنهاء (لا فحص جودة مستقل)؛ غير الناجحة تتطلب ملاحظات
+    assert.equal((await exeU('POST', `${W}/samples/${s2}/tasks/${await tk2('TRIAL')}/complete`, { result: 'FAILED' })).statusCode, 409, 'الفشل بلا ملاحظات مرفوض');
+    const r2 = await exeU('POST', `${W}/samples/${s2}/tasks/${await tk2('TRIAL')}/complete`, { result: 'SUCCESS', note: 'ممتازة' });
     assert.equal(r2.statusCode, 200, r2.body);
     assert.deepEqual(r2.json().data.next.map((n: any) => n.stage), ['COSTING']);
     assert.equal((await det(s2)).sample.status, 'COSTING');
@@ -222,6 +224,24 @@ test('sample flow: atomic finish-and-send, pricing studies, permissions, notific
     assert.equal((await gmU('GET', `${W}/kpi/awaiting_tech`)).json().data.length, kp.count);
     assert.equal((await gmU('GET', `${W}/kpi/nonsense`)).statusCode, 400);
     assert.equal((await techU('GET', `${W}/kpi/unapproved_prices`)).statusCode, 403);
+
+    // ── 6ب) تصحيح دورة العمل: نتيجة التجربة «تحتاج تعديلاً» تعيد العينة للمكتب الفني ولا تُحتسب التجربة منجزة
+    const cT = await sales('POST', S, { sourceKind: 'CUSTOMER_PHYSICAL', customerId: cust, purposes: ['TECH_ANALYSIS', 'TRIAL'], materialName: 'خامة تجربة', colors: [{ name: 'رمادي', qty: 20 }], spec: SPEC });
+    const sT = cT.json().data.id as string;
+    const tkT = async (stage: string) => (await q("SELECT id FROM sample_tasks WHERE sample_id=$1 AND stage=$2 AND state NOT IN ('COMPLETED','ON_HOLD')", [sT, stage]))[0]?.id as string;
+    assert.equal((await techU('POST', `${W}/samples/${sT}/tasks/${await tkT('TECH_REVIEW')}/complete`, {})).statusCode, 200);
+    const trialTask = await tkT('TRIAL');
+    assert.equal((await exeU('POST', `${W}/samples/${sT}/tasks/${trialTask}/complete`, {})).statusCode, 409, 'بلا نتيجة لا إنهاء');
+    assert.equal((await exeU('POST', `${W}/samples/${sT}/tasks/${trialTask}/complete`, { result: 'NEEDS_CHANGES' })).statusCode, 409, 'تعديل بلا ملاحظات مرفوض');
+    const rN = await exeU('POST', `${W}/samples/${sT}/tasks/${trialTask}/complete`, { result: 'NEEDS_CHANGES', note: 'العرض أقل من المطلوب' });
+    assert.equal(rN.statusCode, 200, rN.body);
+    assert.equal(rN.json().data.returnedToTech, true);
+    const doneT = (await q('SELECT done_stages FROM sample_requests WHERE id=$1', [sT]))[0].done_stages as string[];
+    assert.equal(doneT.includes('TRIAL'), false, 'التجربة التي تحتاج تعديلاً ليست منجزة');
+    assert.equal((await tasks(sT)).filter((t) => t.stage === 'TECH_REVIEW' && t.state !== 'COMPLETED').length, 1, 'مهمة فنية جديدة واحدة');
+    assert.equal((await q('SELECT qa_result FROM sample_versions WHERE sample_id=$1', [sT]))[0].qa_result, 'CONDITIONAL');
+    assert.equal((await exeU('POST', `${W}/samples/${sT}/tasks/${trialTask}/complete`, { result: 'NEEDS_CHANGES', note: 'تكرار' })).json().data.duplicate, true, 'الضغط المتكرر لا ينشئ مهاماً');
+    assert.equal((await tasks(sT)).filter((t) => t.stage === 'TECH_REVIEW' && t.state !== 'COMPLETED').length, 1, 'لا تكرار للمهام');
 
     // ── 7) مكتبة العينات + إعادة استخدام الدراسة الفنية + ربحية (لمن يملك الهامش فقط)
     const accU = as('ac');

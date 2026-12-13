@@ -33,7 +33,8 @@ export const getQueue = (ws: QueueWs, f: QueueFilter = {}) => {
   for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== '' && v !== false) p.set(k, String(v));
   return data<QueueRow[]>(apiFetch(`${W}/queue/${ws}?${p}`));
 };
-export const completeTaskApi = (sampleId: string, taskId: string, note?: string) => data<{ duplicate: boolean; next: Array<{ stage: string }>; sampleStatus: string }>(apiFetch(`${W}/samples/${sampleId}/tasks/${taskId}/complete`, send('POST', { note: note?.trim() || null })));
+export interface TrialExtra { result?: 'SUCCESS' | 'NEEDS_CHANGES' | 'FAILED'; startedAt?: string | null; actualDate?: string | null; actualQty?: number | null; actualUnit?: string | null; actualSpecNote?: string | null }
+export const completeTaskApi = (sampleId: string, taskId: string, note?: string, extra: TrialExtra = {}) => data<{ duplicate: boolean; next: Array<{ stage: string }>; sampleStatus: string; returnedToTech?: boolean }>(apiFetch(`${W}/samples/${sampleId}/tasks/${taskId}/complete`, send('POST', { note: note?.trim() || null, ...extra })));
 export const returnToTechApi = (sampleId: string, reason: string, from: 'COSTING' | 'TRIAL' | 'CUSTOMER_FOLLOWUP') => data<{ taskId: string }>(apiFetch(`${W}/samples/${sampleId}/return-to-tech`, send('POST', { reason, from })));
 export const reassignTaskApi = (sampleId: string, taskId: string, toUserId: string | null, reason: string) => data<unknown>(apiFetch(`${W}/samples/${sampleId}/tasks/${taskId}/reassign`, send('POST', { toUserId, reason })));
 export const listStudiesApi = (sampleId: string) => data<Study[]>(apiFetch(`${W}/samples/${sampleId}/studies`));

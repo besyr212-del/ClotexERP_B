@@ -149,6 +149,40 @@ const DecisionDialog: React.FC<{ row: QueueRow; onClose: () => void; onDone: () 
 };
 
 /* ───────── طابور مساحة ───────── */
+/** إنهاء التجربة: النتيجة إلزامية؛ «تحتاج تعديلاً» تُعيد العينة للمكتب الفني، وغيرها تُرسل للقسم التالي. لا تُنشأ حركات إنتاج أو مخزون. */
+const TrialDialog: React.FC<{ row: QueueRow; onClose: () => void; onDone: () => void }> = ({ row, onClose, onDone }) => {
+  const { showToast } = useToast();
+  const [result, setResult] = useState<'SUCCESS' | 'NEEDS_CHANGES' | 'FAILED' | ''>(''); const [note, setNote] = useState('');
+  const [startedAt, setStartedAt] = useState(''); const [actualDate, setActualDate] = useState(new Date().toISOString().slice(0, 10));
+  const [qty, setQty] = useState(''); const [unit, setUnit] = useState('m'); const [spec, setSpec] = useState(''); const [busy, setBusy] = useState(false);
+  const needNote = result !== '' && result !== 'SUCCESS';
+  const submit = async () => {
+    if (busy || !result) return; setBusy(true);
+    try {
+      const r = await completeTaskApi(row.sampleId, row.taskId, note, { result, startedAt: startedAt || null, actualDate: actualDate || null, actualQty: num(qty), actualUnit: qty.trim() ? unit : null, actualSpecNote: spec.trim() || null });
+      showToast({ type: 'success', message: r.duplicate ? tx('أُنهيت سابقاً') : r.returnedToTech ? tx('أُعيدت للمكتب الفني للتعديل') : r.next.length ? `${tx('أُنهيت وأُرسلت إلى')}: ${r.next.map((x) => tx(STAGE_AR[x.stage] ?? x.stage)).join('، ')}` : tx('أُنهيت التجربة') });
+      onDone(); onClose();
+    } catch (e) { showToast({ type: 'error', message: msg(e) }); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={`${tx('إنهاء التجربة')} — ${row.sampleNo}`} onClose={onClose}>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="text-sm sm:col-span-2">{tx('نتيجة التجربة (إلزامي)')}
+          <select data-testid="trial-result" className={inputCls} value={result} onChange={(e) => setResult(e.target.value as typeof result)}>
+            <option value="">—</option><option value="SUCCESS">{tx('ناجحة')}</option><option value="NEEDS_CHANGES">{tx('تحتاج تعديلاً (تعود للمكتب الفني)')}</option><option value="FAILED">{tx('غير ناجحة')}</option></select></label>
+        <label className="text-sm">{tx('تاريخ بدء التجربة')}<input type="date" className={inputCls} value={startedAt} onChange={(e) => setStartedAt(e.target.value)} /></label>
+        <label className="text-sm">{tx('تاريخ الإنجاز الفعلي')}<input type="date" className={inputCls} value={actualDate} onChange={(e) => setActualDate(e.target.value)} /></label>
+        <label className="text-sm">{tx('الكمية المنفذة (اختياري)')}<input className={inputCls} value={qty} onChange={(e) => setQty(e.target.value)} /></label>
+        <label className="text-sm">{tx('الوحدة')}<select className={inputCls} value={unit} onChange={(e) => setUnit(e.target.value)}><option value="m">{tx('متر')}</option><option value="kg">{tx('كيلو')}</option><option value="yd">{tx('ياردة')}</option></select></label>
+        <label className="text-sm sm:col-span-2">{tx('المواصفات الفعلية الناتجة / التعديلات أثناء التنفيذ')}<textarea rows={2} className={inputCls} value={spec} onChange={(e) => setSpec(e.target.value)} /></label>
+        <label className="text-sm sm:col-span-2">{needNote ? tx('ملاحظات التنفيذ (إلزامي)') : tx('ملاحظات التنفيذ')}<textarea data-testid="note-input" rows={3} className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+      </div>
+      <div className="mt-3 flex justify-end gap-2"><button type="button" className="rounded-lg border px-3 py-1.5" onClick={onClose}>{tx('إلغاء')}</button>
+        <button type="button" data-testid="note-confirm" disabled={busy || !result || (needNote && !note.trim())} className="rounded-lg bg-indigo-600 px-4 py-1.5 text-white disabled:opacity-50" onClick={() => void submit()}>{tx('إنهاء وإرسال')}</button></div>
+    </Modal>
+  );
+};
+
 const QueueView: React.FC<{ ws: QueueWs; canAct: boolean }> = ({ ws, canAct }) => {
   const { showToast } = useToast();
   const navigate = useNavigate();
@@ -184,7 +218,8 @@ const QueueView: React.FC<{ ws: QueueWs; canAct: boolean }> = ({ ws, canAct }) =
               {ws === 'murash' && <button type="button" data-testid={`decide-${r.sampleNo}`} className="rounded bg-indigo-600 px-2 py-1 text-white" onClick={() => setDlg({ kind: 'decision', row: r })}>{tx('قرار العميل')}</button>}
             </td></tr>))}
           {!rows.length && <tr><td colSpan={8} className="py-8 text-center text-slate-400">{tx('لا عناصر')}</td></tr>}</tbody></table></div>
-      {dlg?.kind === 'complete' && <NoteDialog title={`${tx('إنهاء')} — ${dlg.row.sampleNo}`} label={tx('ملاحظة (اختيارية)')} confirm={tx('إنهاء وإرسال')} onClose={() => setDlg(null)}
+      {dlg?.kind === 'complete' && ws === 'execution' && <TrialDialog row={dlg.row} onClose={() => setDlg(null)} onDone={() => void load()} />}
+      {dlg?.kind === 'complete' && ws !== 'execution' && <NoteDialog title={`${tx('إنهاء')} — ${dlg.row.sampleNo}`} label={tx('ملاحظة (اختيارية)')} confirm={tx('إنهاء وإرسال')} onClose={() => setDlg(null)}
         onSubmit={async (n) => { try { const r = await completeTaskApi(dlg.row.sampleId, dlg.row.taskId, n); showToast({ type: 'success', message: r.duplicate ? tx('أُنهيت سابقاً') : r.next.length ? `${tx('أُنهيت وأُرسلت إلى')}: ${r.next.map((x) => tx(STAGE_AR[x.stage] ?? x.stage)).join('، ')}` : tx('أُنهيت الدراسة') }); setDlg(null); void load(); } catch (e) { showToast({ type: 'error', message: msg(e) }); } }} />}
       {dlg?.kind === 'return' && <NoteDialog title={`${tx('إرجاع للمكتب الفني')} — ${dlg.row.sampleNo}`} label={tx('سبب الإرجاع (إلزامي)')} required confirm={tx('إرجاع')} onClose={() => setDlg(null)}
         onSubmit={async (n) => { try { await returnToTechApi(dlg.row.sampleId, n.trim(), 'TRIAL'); showToast({ type: 'success', message: tx('أُرجعت للمكتب الفني') }); setDlg(null); void load(); } catch (e) { showToast({ type: 'error', message: msg(e) }); } }} />}

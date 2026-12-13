@@ -196,7 +196,9 @@ export function techMissing(purposes: string[], spec: Record<string, unknown>, c
 }
 
 /* ───────── إنهاء المهمة والإرسال للقسم التالي (إجراء واحد ذري) ───────── */
-export interface CompleteInput { note?: string | null }
+export const TRIAL_RESULTS = ['SUCCESS', 'NEEDS_CHANGES', 'FAILED'] as const;
+const QA_OF = { SUCCESS: 'PASS', NEEDS_CHANGES: 'CONDITIONAL', FAILED: 'FAIL' } as const;
+export interface CompleteInput { note?: string | null; result?: (typeof TRIAL_RESULTS)[number]; startedAt?: string | null; actualDate?: string | null; actualQty?: number | null; actualUnit?: string | null; actualSpecNote?: string | null }
 export async function completeTask(db: PoolClient, u: JwtPayload, sampleId: string, taskId: string, input: CompleteInput = {}) {
   const s = await lockSample(db, u, sampleId);
   const t = (await db.query('SELECT * FROM sample_tasks WHERE id=$1 AND sample_id=$2 AND company_id=$3 FOR UPDATE', [taskId, sampleId, u.companyId])).rows[0];
@@ -214,7 +216,15 @@ export async function completeTask(db: PoolClient, u: JwtPayload, sampleId: stri
     const missing = techMissing(s.purposes ?? [], (ver?.spec ?? {}) as Record<string, unknown>, { materialName: s.material_name, description: s.description });
     if (missing.length) fail(`الدراسة الفنية ناقصة بحسب غرض العينة: ${missing.join('، ')}`, 'CONFLICT');
   }
-  if (t.stage === 'TRIAL' && !ver?.qa_result && !input.note?.trim()) fail('سجّل نتيجة التجربة (نتيجة أو ملاحظة) قبل الإنهاء', 'CONFLICT');
+  if (t.stage === 'TRIAL') {
+    const trialResult = input.result; if (!trialResult) return fail('سجّل نتيجة التجربة (ناجحة / تحتاج تعديلاً / غير ناجحة) قبل الإنهاء', 'CONFLICT');
+    if (trialResult !== 'SUCCESS' && !input.note?.trim()) fail('اكتب ملاحظات التنفيذ لسبب التعديل أو الفشل', 'CONFLICT');
+    if (ver) {
+      await db.query(`UPDATE sample_versions SET qa_result=$2,qa_notes=$3,executed_at=COALESCE($4::date,executed_at,current_date),
+          spec=jsonb_set(COALESCE(spec,'{}'::jsonb),'{trial}',$5::jsonb,true),updated_at=clock_timestamp() WHERE id=$1`,
+        [ver.id, QA_OF[trialResult], input.note ?? null, input.actualDate ?? null, JSON.stringify({ result: input.result, startedAt: input.startedAt ?? null, actualDate: input.actualDate ?? null, actualQty: input.actualQty ?? null, actualUnit: input.actualUnit ?? null, actualSpecNote: input.actualSpecNote ?? null })]);
+    }
+  }
   await db.query(`UPDATE sample_tasks SET state='COMPLETED',completed_at=clock_timestamp(),completed_by_user_id=$2,completion_note=$3,received_at=COALESCE(received_at,clock_timestamp()),updated_at=clock_timestamp() WHERE id=$1`, [taskId, u.sub, input.note?.trim() || null]);
   await resolveTaskNotices(db, u.companyId, taskId);
   const done = new Set<string>(s.done_stages ?? []);
@@ -222,6 +232,13 @@ export async function completeTask(db: PoolClient, u: JwtPayload, sampleId: stri
   await db.query('UPDATE sample_requests SET done_stages=$3 WHERE company_id=$1 AND id=$2', [u.companyId, sampleId, [...done]]);
   s.done_stages = [...done];
   await ev(db, u, sampleId, 'TASK_COMPLETED', input.note ?? null, { stage: t.stage });
+  // تجربة تحتاج تعديلاً: تعود إلى المكتب الفني (ولا تُحتسب التجربة منجزة)، ولا تنتقل لمرحلة تالية
+  if (t.stage === 'TRIAL' && input.result === 'NEEDS_CHANGES') {
+    const r = await returnToTech(db, u, sampleId, input.note ?? 'التجربة تحتاج تعديلاً', 'TRIAL');
+    const redone = (s.done_stages ?? []).filter((x: string) => x !== 'TRIAL');
+    await db.query('UPDATE sample_requests SET done_stages=$3 WHERE company_id=$1 AND id=$2', [u.companyId, sampleId, redone]);
+    return { ...(r as object), returnedToTech: true, sampleStatus: s.status };
+  }
   return advance(db, u, s, t.stage, { branchId: t.branch_id, versionId: ver?.id });
 }
 

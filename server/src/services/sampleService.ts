@@ -221,9 +221,9 @@ export async function transitionSample(db: PoolClient, u: JwtPayload, id: string
   }
   const skipped = [...new Set([...s.skipped_stages, ...(input.skip ?? [])])];
   const toIdx = STAGE_ORDER.indexOf(input.status), fromIdx = STAGE_ORDER.indexOf(s.status);
-  // مغادرة مرحلة عمل للأمام = إنجازها (تُحتسب قبل فحص البوابة)
+  // الانتقال بين المراحل لا يعني إنجازها: الإنجاز يُسجَّل فقط عبر إنهاء المهمة/اعتماد التسعير من مساحة القسم (أو تخطٍّ صريح بسبب)
   const done = new Set<string>(s.done_stages);
-  if (WORK_STAGES.includes(s.status) && toIdx > fromIdx && toIdx !== -1) done.add(s.status);
+  void toIdx; void fromIdx;
   const state = { required_stages: s.required_stages, done_stages: [...done], skipped_stages: skipped };
   if (input.status === 'QUOTED') gate(state, ['COSTING']);
   if (input.status === 'AWAITING_DECISION') gate(state, WORK_STAGES);
@@ -322,7 +322,9 @@ export async function decideVersion(db: PoolClient, u: JwtPayload, id: string, v
   if (input.decision === 'APPROVED') {
     gate(s, WORK_STAGES);
     if (!hasTechnicalContent(v) || !(s.material_name?.trim() || s.fabric_item_id || s.cartela_id)) fail('لا يمكن اعتماد عينة بلا بيانات فنية (ألوان أو مواصفات أو مرفقات واسم خامة)', 'CONFLICT');
-    if ((s.required_stages.includes('QC') || s.required_stages.includes('TRIAL')) && v.qa_result !== 'PASS' && v.qa_result !== 'CONDITIONAL') fail('الاعتماد يتطلب نتيجة فحص جودة ناجحة', 'CONFLICT');
+    // نتيجة التجربة تُسجَّل عند إنهاء مهمة التنفيذ؛ لا تُفرض مرحلة جودة مستقلة إلا لعينة طُلبت لها QC صراحةً
+    if (s.required_stages.includes('QC') && v.qa_result !== 'PASS' && v.qa_result !== 'CONDITIONAL') fail('هذه العينة تتطلب تسجيل نتيجة فحص قبل الاعتماد', 'CONFLICT');
+    if (s.required_stages.includes('TRIAL') && v.qa_result === 'FAIL') fail('نتيجة التجربة «غير ناجحة»؛ سجّل تجربة جديدة أو أعد الدراسة قبل الاعتماد', 'CONFLICT');
     status = 'APPROVED';
   } else status = input.decision === 'REJECTED' ? 'REJECTED' : 'REVISION_REQUESTED';
   await db.query(`UPDATE sample_versions SET customer_decision=$3,decision_note=$4,updated_at=clock_timestamp() WHERE id=$1 AND company_id=$2`, [versionId, u.companyId, input.decision, input.note ?? null]);
