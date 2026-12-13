@@ -3,6 +3,7 @@ import { getAuditTrail } from './auditTrailService.js';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { createPurchaseInvoice, confirmPurchaseInvoice } from './purchaseInvoiceService.js';
+import { assertPeriodOpen } from './accountingPeriodLockService.js';
 import { todayYmd, assertMovementDateNotFuture } from '../utils/businessDate.js';
 import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
@@ -457,6 +458,7 @@ export async function createItemCreationSlip(
   input: { companyId: string; userId: string | null; rollIds: string[]; movementDate?: string | null },
 ): Promise<{ id: string; slipNo: string; lineCount: number }> {
   assertMovementDateNotFuture(input.movementDate);
+  await assertPeriodOpen(client, input.companyId, input.movementDate ?? todayYmd());
   const ids = [...new Set(input.rollIds)];
   if (!ids.length) throw Object.assign(new Error('لا أتواب للإرسالية'), { code: 'VALIDATION' });
   if (ids.length > 1000) throw Object.assign(new Error('عدد الأتواب كبير'), { code: 'VALIDATION' });
@@ -514,6 +516,8 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
     if (s.purchase_invoice_id) bad('رُحِّلت لفاتورة شراء؛ لا تعديل بعد الترحيل — استخدم الإلغاء وعكس الأثر');
     if (s.op_status === 'VOID') bad('الإرسالية ملغاة');
     if (s.result_sales_invoice_id) bad('نتج عنها بيع؛ لا تعديل بعد الاعتماد');
+    await assertPeriodOpen(client, companyId, s.movement_date);
+    if (d.movementDate !== undefined) await assertPeriodOpen(client, companyId, d.movementDate);
     const changes: string[] = [];
     const audit: Array<{ field: string; before: unknown; after: unknown }> = [];
     const rollAudit: Array<{ barcode: string; before: string; after: string }> = [];

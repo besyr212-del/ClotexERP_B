@@ -110,6 +110,17 @@ test('intake slip: edit before posting (supplier, meters, kg) with audit; blocke
     assert.equal((await q('SELECT length_m::float l FROM fabric_rolls WHERE id=$1', [ri]))[0].l, 40);
     const hIc = await getSlipHistory(db as unknown as import('pg').Pool, co, IC, { showPrices: false });
     assert.ok(hIc.some((h) => h.label === 'تعديل الإرسالية' && h.changes.some((c) => c.label === 'تاريخ الحركة')));
+    // إقفال الفترات المحاسبية
+    const { setPeriodLock, getPeriodLock } = await import('./accountingPeriodLockService.js');
+    const { createItemCreationSlip } = await import('./intakeDispatchSlipService.js');
+    const lk = await setPeriodLock(pool, co, user, { lockedThrough: '2020-06-30', reason: 'إقفال اختبار' });
+    assert.equal(lk.lockedThrough, '2020-06-30');
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, IC, { rolls: [{ lineId: icLine, gsm: 180 }], reason: 'اختبار' }), /مقفلة/);
+    await assert.rejects(createItemCreationSlip(db as unknown as import('pg').PoolClient, { companyId: co, userId: user, rollIds: [ri], movementDate: '2020-03-01' }), /مقفلة/);
+    await assert.rejects(setPeriodLock(pool, co, user, { lockedThrough: '2020-07-31', reason: '' }), /السبب/);
+    await setPeriodLock(pool, co, user, { lockedThrough: null, reason: 'فتح الفترة' });
+    assert.equal((await getPeriodLock(db as unknown as import('pg').Pool, co)).lockedThrough, null);
+    await editIntakeDispatchSlip(pool, co, user, IC, { rolls: [{ lineId: icLine, gsm: 180 }], reason: 'بعد الفتح' });
     await db.query('ROLLBACK');
   } finally { await db.query('ROLLBACK').catch(() => undefined); await db.end(); }
 });

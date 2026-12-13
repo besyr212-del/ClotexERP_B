@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
+import { assertPeriodOpen } from '../services/accountingPeriodLockService.js';
 import { authenticateRequest, canPrice } from '../middleware/auth.js';
 import { maskMoneyRow } from '../services/pricingQueueService.js';
 import { sendError } from '../middleware/errorHandler.js';
@@ -302,6 +303,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
     if (d.returnDate && d.returnDate.slice(0, 10) > new Date().toISOString().slice(0, 10)) return sendError(reply, 400, 'تاريخ الحركة لا يكون في المستقبل', 'VALIDATION');
     const returnDate = d.returnDate ? new Date(d.returnDate) : new Date();
     const dateStr = returnDate.toISOString().slice(0, 10);
+    try { await assertPeriodOpen(getPool(), req.user!.companyId, dateStr); } catch (e) { return sendError(reply, 400, (e as Error).message, 'VALIDATION'); }
 
     const pool = getPool();
     const client = await pool.connect();
@@ -466,6 +468,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
     if (d.returnDate && d.returnDate.slice(0, 10) > new Date().toISOString().slice(0, 10)) return sendError(reply, 400, 'تاريخ الحركة لا يكون في المستقبل', 'VALIDATION');
     const returnDate = d.returnDate ? new Date(d.returnDate) : new Date();
     const dateStr = returnDate.toISOString().slice(0, 10);
+    try { await assertPeriodOpen(getPool(), req.user!.companyId, dateStr); } catch (e) { return sendError(reply, 400, (e as Error).message, 'VALIDATION'); }
 
     const client = await pool.connect();
     try {

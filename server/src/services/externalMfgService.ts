@@ -1,4 +1,5 @@
-import { assertMovementDateNotFuture } from '../utils/businessDate.js';
+import { assertPeriodOpen } from './accountingPeriodLockService.js';
+import { assertMovementDateNotFuture, todayYmd } from '../utils/businessDate.js';
 import { createHash } from 'node:crypto';
 import { enforcedPricingCurrency } from '../utils/defaultCurrency.js';
 import type { PoolClient } from 'pg';
@@ -268,6 +269,7 @@ export async function createLegacyReceipt(db: PoolClient, companyId: string, use
   }
   for (const jsId of jobServiceIds) await db.query('INSERT INTO external_job_return_services (batch_id, service_id) VALUES ($1,$2)', [batch.id, jsId]);
   assertMovementDateNotFuture(input.movementDate);
+  await assertPeriodOpen(db, companyId, input.movementDate ?? todayYmd());
   const slipNo = await generateSequentialDocumentNo(db, companyId, 'INTAKE_DISPATCH_SLIP');
   const slip = (await db.query(
     `INSERT INTO intake_dispatch_slips (company_id,intake_operation_id,external_job_id,return_batch_id,slip_no,slip_type,warehouse_id,supplier_id,created_by_user_id,movement_date) VALUES ($1,NULL,$2,$3,$4,'EXTERNAL',$5,$6,$7,COALESCE($8::date,CURRENT_DATE)) RETURNING id`,

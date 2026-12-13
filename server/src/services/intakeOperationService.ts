@@ -7,6 +7,7 @@ import { validateAndBuildReturnDraft, type CreateReturnBody } from './returnInvo
 import { getSourceSalesInvoiceForReturn } from './returnInvoiceEligibilityService.js';
 import { snapshotReturnSalesRep } from './salesRepService.js';
 import { createSalesInvoice } from './salesInvoiceService.js';
+import { assertPeriodOpen } from './accountingPeriodLockService.js';
 import { todayYmd, assertMovementDateNotFuture } from '../utils/businessDate.js';
 
 const createIntakeOperationSchema = z.object({
@@ -169,6 +170,7 @@ export async function createIntakeOperation(
   }
 
   assertMovementDateNotFuture(input.movementDate);
+  await assertPeriodOpen(client, companyId, input.movementDate ?? todayYmd());
   const orderNo = await generateSequentialDocumentNo(client, companyId, 'INTAKE_ORDER');
 
   const ins = await client.query<IntakeOperationRow>(
