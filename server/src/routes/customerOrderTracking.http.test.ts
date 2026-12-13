@@ -190,6 +190,26 @@ test('order line tracking: split, stage, dates log, reserved qty, prices hidden,
     const slD = JSON.stringify((await app.inject({ method: 'GET', url: `/api/public/order-status/${(await SL(wkc, {})).json().data.token}` })).json());
     assert.equal(slD.includes('unitPrice'), false); assert.equal(slD.includes('عميل أ'), false);
     // إغلاق الطلبية يمنع التعديل
+    // ── خطة تأمين البند (مختلط): مصادر متعددة لنفس الكمية دون تكرار، وبلا حجز أو حركة مخزنية
+    const SRC = `/api/customer-orders/tracking/lines/${l1}/sourcing`;
+    const invBefore = Number((await q('SELECT COUNT(*) n FROM inventory_movements', []))[0].n), resBefore = Number((await q("SELECT COUNT(*) n FROM fabric_rolls WHERE status='RESERVED'", []))[0].n);
+    assert.equal((await acc('PUT', SRC, { items: [{ method: 'READY_STOCK', qty: 100 }] })).statusCode, 403, 'الاطلاع فقط لا يعدّل');
+    assert.equal((await wkc('PUT', SRC, { items: [{ method: 'READY_STOCK', qty: 600 }, { method: 'MANUFACTURE', qty: 500 }] })).statusCode, 400, 'يتجاوز الكمية المطلوبة');
+    assert.equal((await wkc('PUT', SRC, { items: [{ method: 'READY_STOCK', qty: 100 }, { method: 'READY_STOCK', qty: 50 }] })).statusCode, 400, 'طريقة مكررة');
+    assert.equal((await wkc('PUT', SRC, { items: [{ method: 'MANUFACTURE', qty: 100, supplierId: randomUUID() }] })).statusCode, 400, 'مورد لغير الشراء');
+    const put = await wkc('PUT', SRC, { items: [{ method: 'READY_STOCK', qty: 200 }, { method: 'RAW_STOCK', qty: 300, expectedDate: '2030-03-01' }, { method: 'MANUFACTURE', qty: 400 }, { method: 'EXTERNAL_PURCHASE', qty: 50, arrivalForm: 'RAW' }] });
+    assert.equal(put.statusCode, 200, put.body);
+    assert.equal(put.json().data.planned.total, 950);
+    assert.equal(put.json().data.unplannedM, 50, 'المتبقي غير المخطط');
+    const trk = ((await wkc('GET', '/api/customer-orders/tracking')).json().data.rows as any[]).find((r) => r.lineId === l1);
+    assert.equal(trk.stockQty, 200); assert.equal(trk.manufactureQty, 750, 'الخام+التصنيع+الشراء تُحتسب غير جاهزة');
+    assert.equal(Number((await q('SELECT COUNT(*) n FROM inventory_movements', []))[0].n), invBefore, 'لا حركات مخزنية');
+    assert.equal(Number((await q("SELECT COUNT(*) n FROM fabric_rolls WHERE status='RESERVED'", []))[0].n), resBefore, 'لا حجز تلقائي');
+    assert.equal((await wkc('PUT', SRC, { items: [{ method: 'READY_STOCK', qty: 200 }, { method: 'RAW_STOCK', qty: 300 }, { method: 'MANUFACTURE', qty: 400 }, { method: 'EXTERNAL_PURCHASE', qty: 50, arrivalForm: 'RAW' }] })).statusCode, 200, 'إعادة الحفظ آمنة');
+    assert.equal(Number((await q('SELECT COUNT(*) n FROM customer_order_line_sources WHERE line_id=$1', [l1]))[0].n), 4, 'لا تكرار للصفوف');
+    assert.equal((await wkc('GET', SRC)).json().data.planned.items.length, 4);
+    assert.equal((await wkc('PUT', SRC, { items: [] })).statusCode, 200, 'مسح الخطة');
+    assert.equal((await wkc('GET', SRC)).json().data.unplannedM, 1000);
     await q("UPDATE customer_orders SET status='cancelled' WHERE id=$1", [order]);
     assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { priority: 'LOW' })).statusCode, 409);
   } finally {

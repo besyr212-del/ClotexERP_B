@@ -112,3 +112,13 @@ export interface ShareFields { customerName: boolean; orderNo: boolean; items: b
 export const fetchShareLinks = (orderId: string) => apiFetch<{ ok: boolean; data: ShareLinkRow[] }>(`/api/customer-orders/tracking/orders/${orderId}/share-links`).then((r) => r.data);
 export const createShareLink = (orderId: string, days: number, fields?: Partial<ShareFields>) => apiFetch<{ ok: boolean; data: { id: string; token: string; expiresAt: string } }>(`/api/customer-orders/tracking/orders/${orderId}/share-links`, { method: 'POST', body: JSON.stringify({ days, fields }) }).then((r) => r.data);
 export const revokeShareLink = (id: string) => apiFetch<{ ok: boolean }>(`/api/customer-orders/tracking/share-links/${id}/revoke`, { method: 'POST', body: '{}' });
+
+export type SourceMethod = 'READY_STOCK' | 'RAW_STOCK' | 'MANUFACTURE' | 'EXTERNAL_PURCHASE';
+export const SOURCE_METHOD_LABELS: Record<SourceMethod, string> = {
+  READY_STOCK: 'من المخزون الجاهز', RAW_STOCK: 'من المخزون الخام (يحتاج تجهيزاً)', MANUFACTURE: 'تصنيع جديد', EXTERNAL_PURCHASE: 'شراء خارجي',
+};
+export interface SourcePlanItem { method: SourceMethod; qty: number; expectedDate?: string | null; arrivalForm?: 'RAW' | 'READY' | null; note?: string | null }
+export interface SourcingPlan { lineId: string; orderedM: number; cancelledM: number; planned: { total: number; items: SourcePlanItem[] }; unplannedM: number; note: string }
+export const fetchSourcingPlan = (lineId: string) => apiFetch<{ ok: boolean; data: SourcingPlan }>(`/api/customer-orders/tracking/lines/${lineId}/sourcing`).then((r) => r.data);
+export const saveSourcingPlan = (lineId: string, items: SourcePlanItem[], reason?: string) =>
+  apiFetch<{ ok: boolean; data: SourcingPlan }>(`/api/customer-orders/tracking/lines/${lineId}/sourcing`, { method: 'PUT', body: JSON.stringify({ items, reason }) }).then((r) => r.data);

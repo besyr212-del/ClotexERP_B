@@ -9,6 +9,7 @@ import { murashAction, murashOrders } from '../services/orderMurashService.js';
 import { orderReportSummary } from '../services/orderReportService.js';
 import { createShareLink, listShareLinks, revokeShareLink } from '../services/orderShareLinkService.js';
 import { orderArrivals } from '../services/orderArrivalService.js';
+import { getSourcingPlan, setSourcingPlan, SOURCE_METHODS } from '../services/orderSourcingPlanService.js';
 import { confirmLineDelivery, voidLineDelivery, lineDeliveries, lineExternalJobs, adjustLineCancelledQty, setCustomerTolerance, closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
 
 const bool = z.preprocess((v) => v === 'true' || v === '1' || v === true, z.boolean());
@@ -58,6 +59,37 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
     try {
       await db.query('BEGIN');
       const data = await updateOrderLineTracking(db, req.user!, lineId, body.data);
+      await db.query('COMMIT');
+      return { ok: true, data };
+    } catch (e) {
+      await db.query('ROLLBACK');
+      const err = e as { code?: string; message: string };
+      if (err.code === 'NOT_FOUND') return sendError(reply, 404, err.message, 'NOT_FOUND');
+      if (err.code === 'CONFLICT') return sendError(reply, 409, err.message, 'CONFLICT');
+      if (err.code === 'VALIDATION') return sendError(reply, 400, err.message, 'VALIDATION');
+      throw e;
+    } finally { db.release(); }
+  });
+  // خطة تأمين البند (جاهز / خام / تصنيع / شراء خارجي): خطة مستهدفة بلا حجز ولا حركة مخزنية
+  app.get('/tracking/lines/:lineId/sourcing', async (req, reply) => {
+    const { lineId } = req.params as { lineId: string };
+    if (!z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'معرف غير صالح', 'VALIDATION');
+    const db = await getPool().connect();
+    try { return { ok: true, data: await getSourcingPlan(db, req.user!.companyId, lineId) }; }
+    catch (e) { const err = e as { code?: string; message: string }; if (err.code === 'NOT_FOUND') return sendError(reply, 404, err.message, 'NOT_FOUND'); throw e; }
+    finally { db.release(); }
+  });
+  app.put('/tracking/lines/:lineId/sourcing', async (req, reply) => {
+    const { lineId } = req.params as { lineId: string };
+    const body = z.object({
+      items: z.array(z.object({ method: z.enum(SOURCE_METHODS), qty: z.number().positive(), expectedDate: z.string().date().nullable().optional(), supplierId: z.string().uuid().nullable().optional(), arrivalForm: z.enum(['RAW', 'READY']).nullable().optional(), note: z.string().max(500).nullable().optional() }).strict()).max(4),
+      reason: z.string().max(500).optional(),
+    }).strict().safeParse(req.body ?? {});
+    if (!z.string().uuid().safeParse(lineId).success || !body.success) return sendError(reply, 400, 'بيانات خطة التأمين غير صالحة', 'VALIDATION');
+    const db = await getPool().connect();
+    try {
+      await db.query('BEGIN');
+      const data = await setSourcingPlan(db, req.user!, lineId, body.data.items, body.data.reason);
       await db.query('COMMIT');
       return { ok: true, data };
     } catch (e) {
