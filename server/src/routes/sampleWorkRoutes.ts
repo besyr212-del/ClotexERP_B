@@ -7,6 +7,7 @@ import { setStageOrder, completeTask, listSampleInbox, markSampleNoticeRead, rea
 import { approveStudy, listStudies, repriceStudy, returnStudyToTech, saveDraftStudy } from '../services/sampleStudyService.js';
 import { scanDmLate } from '../services/directMfgService.js';
 import { EXPORT_DOCS, exportSampleXlsx } from '../services/sampleExportService.js';
+import { setRequestSpec, techRequestQueue } from '../services/orderRequestService.js';
 import { libraryList, profitabilityReport, profitabilityXlsx, reuseTechnicalSpec } from '../services/sampleLibraryService.js';
 import { DECISIONS, canEnter, kpiDrill, listDecisions, overview, recordDecision, workspaceQueue } from '../services/sampleWorkspaceService.js';
 
@@ -164,6 +165,18 @@ export const sampleWorkRoutes: FastifyPluginAsync = async (app) => {
     if (!(r as { ok?: boolean }).ok) return r;
     const { buffer, fileName } = (r as unknown as { data: { buffer: Buffer; fileName: string } }).data;
     return reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('Content-Disposition', `attachment; filename="${fileName}"`).send(buffer);
+  });
+
+  // طلبات التصنيع/التجهيز الواردة من الطلبيات إلى المكتب الفني (صلاحيات فنية مستقلة؛ لا بيانات مالية)
+  app.get('/order-requests', async (req, reply) => {
+    if (!canEnter(req.user!, 'tech')) return sendError(reply, 403, 'غير مصرح', 'FORBIDDEN');
+    return run(reply, (db) => techRequestQueue(db, req.user!.companyId), false);
+  });
+  app.post('/order-requests/:id/spec', async (req, reply) => {
+    const b = z.object({ specCardId: uuid.nullable().optional(), techNote: z.string().max(3000).nullable().optional() }).strict().safeParse(req.body ?? {});
+    if (!ok(sid(req)) || !b.success) return bad(reply);
+    if (!(perms.techApprove(req.user!) || req.user!.role === 'admin')) return sendError(reply, 403, 'تحديد المواصفات للمكتب الفني فقط', 'FORBIDDEN');
+    return run(reply, (db) => setRequestSpec(db, req.user!, sid(req), b.data));
   });
 
   // قرارات العميل

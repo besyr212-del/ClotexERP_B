@@ -7,6 +7,7 @@ import { useToast } from '../../../components/NonBlockingToast';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { STATUS_LABELS } from '../../../lib/api/samplesApi';
 import { SampleLibrary, SampleReports } from './SampleLibraryReports';
+import { TechOrderRequests } from './TechOrderRequests';
 import {
   DECISION_LABELS, PRIORITY_AR, STAGE_AR, TASK_STATE_AR, approveStudyApi, completeTaskApi, getAccess, getInbox, getKpiRows, getOverview, getQueue, listDecisionsApi, listStudiesApi, markNoticeRead,
   previewPricing, recordDecisionApi, repriceStudyApi, returnToTechApi, saveStudyApi, type Decision, type Kpi, type KpiRow, type Notice, type QueueRow, type QueueWs, type Study, type WorkspaceKey,
@@ -293,7 +294,8 @@ export const SampleWorkspacesPage: React.FC = () => {
         <button key={t.key} type="button" data-testid={`tab-${t.key}`} onClick={() => navigate(`/samples/work/${t.key}`)} className={`px-3 py-2 text-sm font-bold ${cur.key === t.key ? 'border-b-2 border-indigo-600 text-indigo-700' : 'text-slate-500'}`}>
           {tx(t.label)}{t.key === 'inbox' && unread > 0 && <span className="ms-1 rounded-full bg-rose-600 px-1.5 text-xs text-white" data-testid="inbox-unread"><Bell size={10} className="me-0.5 inline" />{unread}</span>}</button>))}</div>
       {cur.key === 'overview' && <Overview />}
-      {cur.key === 'tech' && <QueueView ws="tech" canAct={has('samples.tech_approve')} />}
+      {cur.key === 'tech' && <><TechOrderRequests canAct={has('samples.tech_approve')} />
+        <QueueView ws="tech" canAct={has('samples.tech_approve')} /></>}
       {cur.key === 'costing' && <QueueView ws="costing" canAct />}
       {cur.key === 'execution' && <QueueView ws="execution" canAct={has('samples.execute')} />}
       {cur.key === 'murash' && <QueueView ws="murash" canAct />}

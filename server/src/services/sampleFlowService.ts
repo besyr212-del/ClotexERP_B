@@ -64,7 +64,7 @@ const resolveTaskNotices = (db: PoolClient, companyId: string, taskId: string) =
 
 export async function listSampleInbox(db: PoolClient, u: JwtPayload, unreadOnly = false) {
   const base = `FROM app_notification_events n JOIN app_notification_recipients r ON r.company_id=n.company_id AND r.notification_id=n.id
-    WHERE r.company_id=$1 AND r.user_id=$2 AND r.revoked_at IS NULL AND n.resolved_at IS NULL AND n.source IN ('sample','direct_mfg')`;
+    WHERE r.company_id=$1 AND r.user_id=$2 AND r.revoked_at IS NULL AND n.resolved_at IS NULL AND n.source IN ('sample','direct_mfg','order_request')`;
   const c = (await db.query<{ unread: number; total: number }>(`SELECT COUNT(*) FILTER(WHERE r.read_at IS NULL)::int AS unread, COUNT(*)::int AS total ${base}`, [u.companyId, u.sub])).rows[0];
   const rows = (await db.query(`SELECT n.id,n.entity_id AS "sampleId",n.event_kind AS kind,n.payload,n.created_at::text AS "createdAt",r.read_at::text AS "readAt" ${base} AND ($3::boolean=false OR r.read_at IS NULL) ORDER BY n.created_at DESC LIMIT 50`, [u.companyId, u.sub, unreadOnly])).rows;
   return { items: rows, unread: c.unread, total: c.total };

@@ -9,6 +9,7 @@ import { murashAction, murashOrders } from '../services/orderMurashService.js';
 import { orderReportSummary } from '../services/orderReportService.js';
 import { createShareLink, listShareLinks, revokeShareLink } from '../services/orderShareLinkService.js';
 import { orderArrivals } from '../services/orderArrivalService.js';
+import { createLineRequest, listLineRequests, setRequestState, REQUEST_KINDS } from '../services/orderRequestService.js';
 import { getSourcingPlan, setSourcingPlan, SOURCE_METHODS } from '../services/orderSourcingPlanService.js';
 import { confirmLineDelivery, voidLineDelivery, lineDeliveries, lineExternalJobs, adjustLineCancelledQty, setCustomerTolerance, closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
 
@@ -100,6 +101,36 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
       if (err.code === 'VALIDATION') return sendError(reply, 400, err.message, 'VALIDATION');
       throw e;
     } finally { db.release(); }
+  });
+  // طلبات التصنيع/التجهيز من البند إلى المكتب الفني (بلا اشتراط بطاقة مواصفات)
+  const uuidP = z.string().uuid();
+  const reqErr = (reply: Parameters<typeof sendError>[0], e: unknown) => {
+    const err = e as { code?: string; message: string };
+    const m: Record<string, number> = { NOT_FOUND: 404, CONFLICT: 409, VALIDATION: 400 };
+    if (err.code && m[err.code]) return sendError(reply, m[err.code], err.message, err.code);
+    throw e;
+  };
+  app.get('/tracking/lines/:lineId/requests', async (req, reply) => {
+    const { lineId } = req.params as { lineId: string };
+    if (!uuidP.safeParse(lineId).success) return sendError(reply, 400, 'معرف غير صالح', 'VALIDATION');
+    const db = await getPool().connect();
+    try { return { ok: true, data: await listLineRequests(db, req.user!.companyId, lineId) }; } finally { db.release(); }
+  });
+  app.post('/tracking/lines/:lineId/requests', async (req, reply) => {
+    const { lineId } = req.params as { lineId: string };
+    const b = z.object({ kind: z.enum(REQUEST_KINDS), qtyM: z.number().positive(), note: z.string().max(1000).nullable().optional(), finishingServices: z.array(z.object({ service: z.string().max(120), notes: z.string().max(300).optional() })).max(20).optional() }).strict().safeParse(req.body ?? {});
+    if (!uuidP.safeParse(lineId).success || !b.success) return sendError(reply, 400, 'بيانات الطلب غير صالحة', 'VALIDATION');
+    const db = await getPool().connect();
+    try { await db.query('BEGIN'); const data = await createLineRequest(db, req.user!, lineId, b.data); await db.query('COMMIT'); return { ok: true, data }; }
+    catch (e) { await db.query('ROLLBACK'); return reqErr(reply, e); } finally { db.release(); }
+  });
+  app.post('/tracking/requests/:id/state', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const b = z.object({ state: z.enum(['IN_PROGRESS', 'DONE', 'CANCELLED']), reason: z.string().max(500).nullable().optional() }).strict().safeParse(req.body ?? {});
+    if (!uuidP.safeParse(id).success || !b.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    const db = await getPool().connect();
+    try { await db.query('BEGIN'); const data = await setRequestState(db, req.user!, id, b.data.state, b.data.reason); await db.query('COMMIT'); return { ok: true, data }; }
+    catch (e) { await db.query('ROLLBACK'); return reqErr(reply, e); } finally { db.release(); }
   });
   app.post('/tracking/lines/:lineId/close-remainder', async (req, reply) => {
     const { lineId } = req.params as { lineId: string };

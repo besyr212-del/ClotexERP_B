@@ -9,6 +9,7 @@ import { useToast } from '../NonBlockingToast';
 import { OrderRawLinkDialog } from './OrderRawLinkDialog';
 import { OrderMurashQueue } from './OrderMurashQueue';
 import { SourcingPlanPanel } from './SourcingPlanPanel';
+import { LineRequestsPanel } from './LineRequestsPanel';
 import { createShareLink, fetchShareLinks, revokeShareLink, type ShareLinkRow, cancelLineQty, confirmLineDelivery, fetchLineDeliveries, voidLineDelivery, fetchLineExternalJobs, type LineDelivery, type LineExternalJob, type ShareFields } from '../../lib/api/orderTrackingApi';
 import { usePermissions } from '../../hooks/usePermissions';
 import { getStoredToken } from '../../lib/api/client';
@@ -353,6 +354,7 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
         </div>
         <div className={`text-xs ${sum > max + 0.0005 ? 'text-rose-700' : 'text-slate-500'}`}>المجموع {fmt(sum)} من {fmt(max)} — غير الموزّع {fmt(Math.max(0, max - sum))}</div>
         <SourcingPlanPanel lineId={row.lineId} canEdit onSaved={(st, mf) => { setStock(String(st)); setManu(String(mf)); }} />
+        <LineRequestsPanel lineId={row.lineId} maxQty={max} />
         <div className="grid grid-cols-2 gap-2">
           <label>{tx('المرحلة (يدوية)')}<select className={fieldCls} value={stage} onChange={(e) => setStage(e.target.value as TrackingStage)}>
             {TRACKING_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}</select></label>

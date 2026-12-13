@@ -122,3 +122,14 @@ export interface SourcingPlan { lineId: string; orderedM: number; cancelledM: nu
 export const fetchSourcingPlan = (lineId: string) => apiFetch<{ ok: boolean; data: SourcingPlan }>(`/api/customer-orders/tracking/lines/${lineId}/sourcing`).then((r) => r.data);
 export const saveSourcingPlan = (lineId: string, items: SourcePlanItem[], reason?: string) =>
   apiFetch<{ ok: boolean; data: SourcingPlan }>(`/api/customer-orders/tracking/lines/${lineId}/sourcing`, { method: 'PUT', body: JSON.stringify({ items, reason }) }).then((r) => r.data);
+
+export interface LineRequest { id: string; orderId: string; lineId: string; kind: 'MANUFACTURE' | 'FINISHING'; qtyM: number; state: 'PENDING_TECH' | 'SPEC_READY' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED'; note: string | null; techNote: string | null; createdAt: string; orderNo: string; materialName: string | null; colorName: string | null; customerName: string; requestedBy: string | null }
+export const REQUEST_STATE_AR: Record<LineRequest['state'], string> = { PENDING_TECH: 'بانتظار المكتب الفني', SPEC_READY: 'المواصفات جاهزة', IN_PROGRESS: 'قيد التنفيذ', DONE: 'منجز', CANCELLED: 'ملغى' };
+export const fetchLineRequests = (lineId: string) => apiFetch<{ ok: boolean; data: LineRequest[] }>(`/api/customer-orders/tracking/lines/${lineId}/requests`).then((r) => r.data);
+export const createLineRequestApi = (lineId: string, b: { kind: 'MANUFACTURE' | 'FINISHING'; qtyM: number; note?: string | null }) =>
+  apiFetch<{ ok: boolean; data: { id: string; duplicate: boolean } }>(`/api/customer-orders/tracking/lines/${lineId}/requests`, { method: 'POST', body: JSON.stringify(b) }).then((r) => r.data);
+export const setLineRequestState = (id: string, state: 'IN_PROGRESS' | 'DONE' | 'CANCELLED', reason?: string) =>
+  apiFetch<{ ok: boolean }>(`/api/customer-orders/tracking/requests/${id}/state`, { method: 'POST', body: JSON.stringify({ state, reason: reason ?? null }) });
+export const fetchTechOrderRequests = () => apiFetch<{ ok: boolean; data: LineRequest[] }>('/api/sample-work/order-requests').then((r) => r.data);
+export const setTechOrderRequestSpec = (id: string, techNote: string) =>
+  apiFetch<{ ok: boolean }>(`/api/sample-work/order-requests/${id}/spec`, { method: 'POST', body: JSON.stringify({ techNote }) });

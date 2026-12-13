@@ -210,6 +210,25 @@ test('order line tracking: split, stage, dates log, reserved qty, prices hidden,
     assert.equal((await wkc('GET', SRC)).json().data.planned.items.length, 4);
     assert.equal((await wkc('PUT', SRC, { items: [] })).statusCode, 200, 'مسح الخطة');
     assert.equal((await wkc('GET', SRC)).json().data.unplannedM, 1000);
+    // ── طلب تصنيع من البند للمكتب الفني: بلا بطاقة مواصفات، طلب مفتوح واحد، والمواصفات من المكتب الفني فقط
+    const REQ = `/api/customer-orders/tracking/lines/${l1}/requests`;
+    const mvBefore = Number((await q('SELECT COUNT(*) n FROM inventory_movements', []))[0].n), woBefore = Number((await q('SELECT COUNT(*) n FROM manufacturing_work_orders', []))[0].n);
+    assert.equal((await acc('POST', REQ, { kind: 'MANUFACTURE', qtyM: 100 })).statusCode, 403);
+    assert.equal((await wkc('POST', REQ, { kind: 'MANUFACTURE', qtyM: 5000 })).statusCode, 400, 'يتجاوز كمية البند');
+    const rq = await wkc('POST', REQ, { kind: 'MANUFACTURE', qtyM: 400, note: 'عاجل' });
+    assert.equal(rq.statusCode, 200, rq.body);
+    const rqId = rq.json().data.id as string;
+    assert.equal((await wkc('POST', REQ, { kind: 'MANUFACTURE', qtyM: 400 })).json().data.duplicate, true, 'لا تكرار');
+    assert.equal((await wkc('GET', REQ)).json().data.length, 1);
+    assert.equal((await wkc('POST', `/api/customer-orders/tracking/requests/${rqId}/state`, { state: 'IN_PROGRESS' })).statusCode, 409, 'لا تنفيذ قبل المواصفات');
+    assert.equal((await wkc('POST', `/api/sample-work/order-requests/${rqId}/spec`, { techNote: 'x' })).statusCode, 403, 'المبيعات لا تحدد المواصفات');
+    assert.equal((await adm('POST', `/api/sample-work/order-requests/${rqId}/spec`, {})).statusCode, 400, 'مواصفات فارغة');
+    assert.equal((await adm('POST', `/api/sample-work/order-requests/${rqId}/spec`, { techNote: 'تويل 180 غرام، عرض 150' })).statusCode, 200);
+    assert.equal((await wkc('GET', REQ)).json().data[0].state, 'SPEC_READY');
+    assert.equal((await wkc('POST', `/api/customer-orders/tracking/requests/${rqId}/state`, { state: 'IN_PROGRESS' })).statusCode, 200);
+    assert.equal((await wkc('POST', `/api/customer-orders/tracking/requests/${rqId}/state`, { state: 'CANCELLED' })).statusCode, 400, 'إلغاء بلا سبب');
+    assert.equal(Number((await q('SELECT COUNT(*) n FROM inventory_movements', []))[0].n), mvBefore, 'لا حركات مخزنية');
+    assert.equal(Number((await q('SELECT COUNT(*) n FROM manufacturing_work_orders', []))[0].n), woBefore, 'لا أوامر إنتاج تلقائية');
     await q("UPDATE customer_orders SET status='cancelled' WHERE id=$1", [order]);
     assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { priority: 'LOW' })).statusCode, 409);
   } finally {
