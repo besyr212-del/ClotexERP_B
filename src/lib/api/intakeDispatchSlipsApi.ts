@@ -7,6 +7,7 @@ export interface ApiIntakeDispatchSlip {
   slip_no: string;
   slip_type: 'STOCK' | 'PURCHASE' | 'EXTERNAL' | 'ITEM_CREATION' | 'RETURN';
   warehouse_id: string;
+  return_batch_id?: string | null;
   supplier_id: string | null;
   warehouse_name: string;
   supplier_name: string | null;

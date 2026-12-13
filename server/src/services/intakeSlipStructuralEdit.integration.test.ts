@@ -90,6 +90,18 @@ test('intake slip: structural edit before posting (add/remove rolls, change item
     assert.ok(labels.some((x) => x.startsWith('التوب B3 — إزالة من الإرسالية')), labels.join('|'));
     assert.ok(labels.some((x) => x.startsWith('المستودع:المستودع الأول>المستودع الثاني')), labels.join('|'));
 
+    // إنشاء مادة (بلا عملية إدخال): إضافة/إزالة/نقل مستودع
+    const ic = (await q("INSERT INTO intake_dispatch_slips(company_id,slip_no,slip_type,warehouse_id) VALUES ($1,'IC1','ITEM_CREATION',$2) RETURNING id", [co, wh1]))[0].id as string;
+    const icRoll = (await q("INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,entry_basis,status) VALUES ($1,'IC-B1',$2,$3,10,'LENGTH','AVAILABLE') RETURNING id", [co, i1, wh1]))[0].id as string;
+    const icLine = (await q('INSERT INTO intake_dispatch_slip_lines(slip_id,fabric_roll_id) VALUES ($1,$2) RETURNING id', [ic, icRoll]))[0].id as string;
+    await editIntakeDispatchSlip(pool, co, user, ic, { addRolls: [{ itemId: i2, lengthM: 25 }], reason: 'توب ناقص' });
+    assert.equal((await q('SELECT count(*)::int n FROM intake_dispatch_slip_lines WHERE slip_id=$1', [ic]))[0].n, 2);
+    await editIntakeDispatchSlip(pool, co, user, ic, { warehouseId: wh2, reason: 'مستودع خاطئ' });
+    assert.equal((await q('SELECT warehouse_id FROM intake_dispatch_slips WHERE id=$1', [ic]))[0].warehouse_id, wh2);
+    assert.equal((await q('SELECT count(*)::int n FROM fabric_rolls WHERE id=$1 AND warehouse_id=$2', [icRoll, wh2]))[0].n, 1);
+    await editIntakeDispatchSlip(pool, co, user, ic, { removeLineIds: [icLine], reason: 'أُضيف بالخطأ' });
+    assert.equal((await q('SELECT status FROM fabric_rolls WHERE id=$1', [icRoll]))[0].status, 'INACTIVE');
+
     // بعد الترحيل/البيع: لا تعديل هيكلي
     await q("UPDATE intake_dispatch_slips SET purchase_invoice_id=NULL WHERE id=$1", [slip]);
     await q("UPDATE intake_operations SET status='VOID' WHERE id=$1", [op]);

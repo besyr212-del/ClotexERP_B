@@ -26,7 +26,8 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
   interface NewRoll { itemId: string; colorId: string; basis: 'LENGTH' | 'WEIGHT'; qty: string; w: string; g: string; lot: string }
   const [newRolls, setNewRolls] = useState<NewRoll[]>([]);
   const setNew = (i: number, patch: Partial<NewRoll>) => setNewRolls((r) => r.map((x, k) => (k === i ? { ...x, ...patch } : x)));
-  const limited = slip.slip_type === 'EXTERNAL' || slip.slip_type === 'ITEM_CREATION';
+  const extBatch = slip.slip_type === 'EXTERNAL' && !!slip.return_batch_id;
+  const limited = slip.slip_type === 'EXTERNAL' && !extBatch;
   const byW = (l: ApiIntakeDispatchSlipLine) => l.entry_basis === 'WEIGHT';
   const cur = (l: ApiIntakeDispatchSlipLine) => (byW(l) ? Number(l.weight_kg) : Number(l.length_m));
   const [attrs, setAttrs] = useState<Record<string, { w?: string; g?: string; lot?: string }>>({});
@@ -69,11 +70,11 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
         <h3 className="text-lg font-black">تعديل الإرسالية {slip.slip_no} <span className="text-xs font-normal text-slate-500">(قبل الترحيل فقط)</span></h3>
         {err && <div role="alert" className="rounded-lg bg-rose-50 p-2 text-sm font-bold text-rose-700">{err}</div>}
         {limited && <p className="rounded bg-slate-50 p-2 text-[11px] text-slate-600">هذا النوع يسمح بتعديل تاريخ الحركة وخصائص الأتواب (العرض، GSM، اللوط) فقط؛ المورد والكميات لها مساراتها.</p>}
-        {!limited && <div className="space-y-1">
+        {!limited && !extBatch && slip.slip_type !== 'ITEM_CREATION' && <div className="space-y-1">
           <span className="text-xs font-bold text-slate-600">المورد / الجهة</span>
           <SmartPartySearch options={suppliers} selectedId={sid} onSelect={(id) => { if (id || slip.slip_type !== 'PURCHASE') setSid(id); }} placeholder="ابحث باسم المورد أو كوده أو هاتفه" />
         </div>}
-        {!limited && <label className="block space-y-1">
+        {!limited && !extBatch && <label className="block space-y-1">
           <span className="text-xs font-bold text-slate-600">المستودع <span className="font-normal text-slate-400">(يُنقل كل أتواب الإرسالية، بحركة تدقيق لكل توب)</span></span>
           <select className="w-full rounded-lg border px-3 py-2 text-sm" value={whId} onChange={(e) => setWhId(e.target.value)}>
             {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
@@ -86,8 +87,8 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
         <table className="w-full text-xs"><thead><tr className="text-right text-slate-500"><th>الباركود</th><th>الخامة</th><th>اللون</th><th>الحالي</th><th>الجديد</th><th>العرض (سم)</th><th>GSM</th><th>اللوط</th>{!limited && <th>إزالة</th>}</tr></thead>
           <tbody>{lines.map((l) => <tr key={l.id} className={`border-t ${removeIds.has(l.id) ? 'bg-rose-50 opacity-60 line-through' : ''}`}>
             <td className="py-1 font-mono font-bold">{l.barcode}</td>
-            <td>{limited ? l.item_name : <select className="w-36 rounded border p-1" aria-label={`خامة ${l.barcode}`} value={itemSel[l.id] ?? l.item_id ?? ''} onChange={(e) => setItemSel({ ...itemSel, [l.id]: e.target.value })}>{!items.some((i) => i.id === (l.item_id ?? '')) && <option value={l.item_id ?? ''}>{l.item_name}</option>}{items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select>}</td>
-            <td>{limited ? (l.color_name_ar ?? '—') : <select className="w-28 rounded border p-1" aria-label={`لون ${l.barcode}`} value={colorSel[l.id] ?? l.color_id ?? ''} onChange={(e) => setColorSel({ ...colorSel, [l.id]: e.target.value })}><option value="">بلا لون</option>{colors.map((c) => <option key={c.id} value={c.id}>{c.name_ar} {c.color_code}</option>)}</select>}</td>
+            <td>{limited || extBatch ? l.item_name : <select className="w-36 rounded border p-1" aria-label={`خامة ${l.barcode}`} value={itemSel[l.id] ?? l.item_id ?? ''} onChange={(e) => setItemSel({ ...itemSel, [l.id]: e.target.value })}>{!items.some((i) => i.id === (l.item_id ?? '')) && <option value={l.item_id ?? ''}>{l.item_name}</option>}{items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select>}</td>
+            <td>{limited || extBatch ? (l.color_name_ar ?? '—') : <select className="w-28 rounded border p-1" aria-label={`لون ${l.barcode}`} value={colorSel[l.id] ?? l.color_id ?? ''} onChange={(e) => setColorSel({ ...colorSel, [l.id]: e.target.value })}><option value="">بلا لون</option>{colors.map((c) => <option key={c.id} value={c.id}>{c.name_ar} {c.color_code}</option>)}</select>}</td>
             <td className="font-mono">{cur(l)} {byW(l) ? 'كغ' : 'م'}</td>
             <td><input type="number" min="0" step="0.01" disabled={limited} className="w-28 rounded border p-1 disabled:opacity-40" aria-label={`قيمة جديدة ${l.barcode}`} value={vals[l.id] ?? ''} onChange={(e) => setVals({ ...vals, [l.id]: e.target.value })} placeholder={byW(l) ? 'الوزن' : 'الطول'} /></td>
             <td><input type="number" min="0" step="0.1" className="w-20 rounded border p-1" aria-label={`عرض ${l.barcode}`} value={attrs[l.id]?.w ?? l.width_cm ?? ''} onChange={(e) => setAttr(l.id, 'w', e.target.value)} /></td>

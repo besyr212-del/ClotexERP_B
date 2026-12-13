@@ -98,16 +98,16 @@ test('intake slip: edit before posting (supplier, meters, kg) with audit; blocke
     await q("INSERT INTO purchase_invoices(id,company_id,invoice_no,supplier_id,invoice_date,currency_code,subtotal,total_amount) VALUES ($1,$2,'P1',$3,current_date,'USD',0,0)", [randomUUID(), co, s1]).catch(() => undefined);
     const inv = (await q('SELECT id FROM purchase_invoices WHERE company_id=$1 LIMIT 1', [co]))[0]?.id;
     if (inv) { await q('UPDATE intake_dispatch_slips SET purchase_invoice_id=$2 WHERE id=$1', [P.slip, inv]); await assert.rejects(editIntakeDispatchSlip(pool, co, user, P.slip, { rolls: [{ lineId: P.lines[0], lengthM: 11 }], reason: 'اختبار' }), /بعد الترحيل/); }
-    // إرسالية «إنشاء مادة» (بلا عملية إدخال): تاريخ + خصائص فقط؛ الكمية والمورد مرفوضان
+    // إرسالية «إنشاء مادة» (بلا عملية إدخال): تعديل الكمية والخصائص والتاريخ مسموح؛ المورد مرفوض (بلا مورد)
     const ri = await roll('B9', 40);
     const IC = (await q("INSERT INTO intake_dispatch_slips(company_id,slip_no,slip_type,warehouse_id) VALUES ($1,$2,'ITEM_CREATION',$3) RETURNING id", [co, 'IC' + randomUUID().slice(0, 6), wh]))[0].id as string;
     const icLine = (await q("INSERT INTO intake_dispatch_slip_lines(slip_id,fabric_roll_id) VALUES ($1,$2) RETURNING id", [IC, ri]))[0].id as string;
-    await assert.rejects(editIntakeDispatchSlip(pool, co, user, IC, { rolls: [{ lineId: icLine, lengthM: 99 }], reason: 'اختبار' }), /لا تُعدَّل من هنا/);
-    await assert.rejects(editIntakeDispatchSlip(pool, co, user, IC, { supplierId: s1, rolls: [], reason: 'اختبار' }), /لا يُعدَّل من هنا/);
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, IC, { supplierId: s1, rolls: [], reason: 'اختبار' }), /بلا مورد/);
+    await editIntakeDispatchSlip(pool, co, user, IC, { rolls: [{ lineId: icLine, lengthM: 99 }], reason: 'تصحيح الطول' });
     await editIntakeDispatchSlip(pool, co, user, IC, { movementDate: '2020-02-02', rolls: [{ lineId: icLine, widthCm: 140, lotNo: 'Z1' }], reason: 'تصحيح' }, { canChangeDate: true });
     assert.equal((await q('SELECT movement_date::text d FROM intake_dispatch_slips WHERE id=$1', [IC]))[0].d, '2020-02-02');
     assert.equal((await q('SELECT length_m::float l, width_cm::float w, lot_no FROM fabric_rolls WHERE id=$1', [ri]))[0].w, 140);
-    assert.equal((await q('SELECT length_m::float l FROM fabric_rolls WHERE id=$1', [ri]))[0].l, 40);
+    assert.equal((await q('SELECT length_m::float l FROM fabric_rolls WHERE id=$1', [ri]))[0].l, 99);
     const hIc = await getSlipHistory(db as unknown as import('pg').Pool, co, IC, { showPrices: false });
     assert.ok(hIc.some((h) => h.label === 'تعديل الإرسالية' && h.changes.some((c) => c.label === 'تاريخ الحركة')));
     // إقفال الفترات المحاسبية

@@ -527,12 +527,17 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
   try {
     await client.query('BEGIN');
     const s = (await client.query(
-      `SELECT s.id, s.slip_no, s.slip_type, s.supplier_id, s.movement_date::text AS movement_date, s.purchase_invoice_id, s.external_job_id, s.intake_operation_id, io.status AS op_status, io.result_sales_invoice_id
+      `SELECT s.id, s.slip_no, s.slip_type, s.supplier_id, s.return_batch_id, s.warehouse_id AS slip_warehouse_id, s.movement_date::text AS movement_date, s.purchase_invoice_id, s.external_job_id, s.intake_operation_id, io.status AS op_status, io.result_sales_invoice_id
          FROM intake_dispatch_slips s LEFT JOIN intake_operations io ON io.id=s.intake_operation_id WHERE s.id=$1 AND s.company_id=$2 FOR UPDATE OF s`, [slipId, companyId])).rows[0];
     if (!s) return bad('الإرسالية غير موجودة', 'NOT_FOUND');
     if (!['STOCK', 'PURCHASE', 'ITEM_CREATION', 'EXTERNAL'].includes(s.slip_type)) bad('هذا النوع لا يُعدَّل من هنا');
     // إرساليات بلا عملية إدخال (استلام خارجي/إنشاء مادة): تاريخ الحركة وخصائص الأتواب فقط؛ المورد والكميات لها مساراتها
-    const limited = !s.intake_operation_id || !!s.external_job_id;
+    // إنشاء مادة: لا عملية إدخال خلفه، لكنه يقبل التعديل الهيكلي؛ المصنعية الخارجية تُعدَّل من مسارها الخاص (ما يخص الاستلام الجديد أدناه)
+    const itemCreation = s.slip_type === 'ITEM_CREATION' && !s.external_job_id;
+    // استلام مصنعية بالدفعات الجديدة: يقبل تعديل الكميات وإضافة/إزالة أتواب مع مزامنة المستلَم/المتبقي؛ الاستلام القديم يبقى محدوداً
+    const extBatch = !!s.external_job_id && !!s.return_batch_id;
+    const limited = !!s.external_job_id || (!s.intake_operation_id && !itemCreation);
+    const extEdits: Array<{ rollId: string; value: number }> = [];
     if (s.purchase_invoice_id) bad('رُحِّلت لفاتورة شراء؛ لا تعديل بعد الترحيل — استخدم الإلغاء وعكس الأثر');
     if (s.op_status === 'VOID') bad('الإرسالية ملغاة');
     if (s.result_sales_invoice_id) bad('نتج عنها بيع؛ لا تعديل بعد الاعتماد');
@@ -548,6 +553,7 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
       audit.push({ field: 'movementDate', before: s.movement_date, after: d.movementDate });
       changes.push('تغيير تاريخ الحركة');
     }
+    if (itemCreation && d.supplierId !== undefined && (d.supplierId ?? null) !== (s.supplier_id ?? null)) bad('إرسالية إنشاء مادة بلا مورد', 'VALIDATION');
     if (limited && d.supplierId !== undefined && d.supplierId !== s.supplier_id) bad('المورد لا يُعدَّل من هنا لهذا النوع من الإرساليات', 'VALIDATION');
     if (d.supplierId !== undefined && d.supplierId !== s.supplier_id) {
       const names = (await client.query<{ id: string; name: string }>('SELECT id, name FROM suppliers WHERE company_id=$1 AND id = ANY($2::uuid[])', [companyId, [s.supplier_id, d.supplierId].filter(Boolean)])).rows;
@@ -560,16 +566,17 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
       changes.push('تغيير المورد');
     }
     const structural = d.addRolls.length > 0 || d.removeLineIds.length > 0 || d.warehouseId !== undefined || d.rolls.some((r) => r.itemId !== undefined || r.colorId !== undefined);
-    if (limited && structural) bad('هذا النوع من الإرساليات لا يقبل إضافة/إزالة أتواب أو تغيير الخامة/اللون/المستودع من هنا', 'VALIDATION');
+    if (extBatch && (d.warehouseId !== undefined || d.rolls.some((r) => r.itemId !== undefined))) bad('لا يُعدَّل مستودع أو خامة استلام المصنعية من هنا', 'VALIDATION');
+    if (limited && structural && !extBatch) bad('هذا النوع من الإرساليات لا يقبل إضافة/إزالة أتواب أو تغيير الخامة/اللون/المستودع من هنا', 'VALIDATION');
     const opMeta = s.intake_operation_id
       ? (await client.query<{ warehouse_id: string; order_no: string }>('SELECT warehouse_id, order_no FROM intake_operations WHERE id=$1 AND company_id=$2 FOR UPDATE', [s.intake_operation_id, companyId])).rows[0]
       : undefined;
-    let curWarehouseId: string | null = opMeta?.warehouse_id ?? null;
+    let curWarehouseId: string | null = opMeta?.warehouse_id ?? (await client.query<{ warehouse_id: string }>('SELECT warehouse_id FROM intake_dispatch_slips WHERE id=$1', [slipId])).rows[0]?.warehouse_id ?? null;
     /** حركات لاحقة (نقل/قص/بيع/حجز/فحص…) تمنع التعديل؛ حركة الإنشاء وتعديلات هذه الإرسالية نفسها مسموحة. */
     const assertNoLaterMovements = async (rollId: string, barcode: string) => {
       const n = (await client.query<{ n: number }>(
         `SELECT count(*)::int AS n FROM inventory_movements
-          WHERE company_id=$1 AND roll_id=$2 AND movement_type <> 'MANUAL_CREATE' AND (reference_type IS DISTINCT FROM 'INTAKE_SLIP' OR reference_id::text IS DISTINCT FROM $3)`,
+          WHERE company_id=$1 AND roll_id=$2 AND movement_type NOT IN ('MANUAL_CREATE','EXTERNAL_JOB_RETURNED') AND (reference_type IS DISTINCT FROM 'INTAKE_SLIP' OR reference_id::text IS DISTINCT FROM $3)`,
         [companyId, rollId, slipId])).rows[0].n;
       if (n > 0) bad(`التوب ${barcode} عليه حركات لاحقة (نقل/قص/بيع/فحص…)؛ لا يُعدَّل من هنا`);
     };
@@ -652,6 +659,7 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
         rollAudit.push({ barcode: `${l.barcode}|${a.label}`, before: String(a.before ?? '—'), after: String(a.after ?? '—') });
       }
       const newVal = byWeight ? r.weightKg : r.lengthM; if (newVal === undefined) continue;
+      if (extBatch && Math.abs(newVal - Number(byWeight ? l.kg : l.len)) >= 0.0005) { extEdits.push({ rollId: l.roll_id, value: newVal }); continue; }
       if (limited && Math.abs(newVal - Number(byWeight ? l.kg : l.len)) >= 0.0005) bad('كمية هذا النوع من الإرساليات لا تُعدَّل من هنا', 'VALIDATION');
       const oldVal = byWeight ? l.kg : l.len;
       if (Math.abs(newVal - Number(oldVal)) < 0.0005) continue;
@@ -670,6 +678,21 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
       rollAudit.push({ barcode: l.barcode, before: `${oldVal} ${byWeight ? 'كغ' : 'م'}`, after: `${newVal} ${byWeight ? 'كغ' : 'م'}` });
       if (l.unit_price != null) audit.push({ field: 'lineTotal', before: `التوب ${l.barcode} (قبل)`, after: `أُعيد حساب الإجمالي` });
     }
+    if (extBatch && (extEdits.length || removing.size || d.addRolls.length)) {
+      const removeRollIds: string[] = [];
+      for (const lineId of removing) {
+        const r = (await client.query<{ roll_id: string }>('SELECT fabric_roll_id AS roll_id FROM intake_dispatch_slip_lines WHERE id=$1 AND slip_id=$2', [lineId, slipId])).rows[0];
+        if (!r) bad('بند غير ضمن الإرسالية', 'VALIDATION');
+        removeRollIds.push(r.roll_id);
+      }
+      const { editManufacturingReceiptRolls } = await import('./externalManufacturingLifecycle.js');
+      const extAudit = await editManufacturingReceiptRolls(client, companyId, userId, {
+        jobId: s.external_job_id, batchId: s.return_batch_id, slipId, slipNo: s.slip_no, warehouseId: s.slip_warehouse_id, reason: d.reason,
+        edits: extEdits, removeRollIds,
+        adds: d.addRolls.map((a) => ({ itemId: a.itemId, colorId: a.colorId ?? null, value: (a.weightKg ?? a.lengthM) as number, widthCm: a.widthCm ?? null, gsm: a.gsm ?? null, lotNo: a.lotNo || null, notes: a.notes || null })),
+      });
+      for (const a of extAudit) { rollAudit.push(a.barcode.includes('|') ? a : { ...a }); changes.push(`${a.barcode.split('|')[0]} ${a.barcode.includes('|') ? a.barcode.split('|')[1] : 'تعديل الكمية'}`); }
+    } else
     for (const lineId of removing) {
       const l = (await client.query<{ id: string; roll_id: string; barcode: string; status: string }>(
         `SELECT l.id, fr.id AS roll_id, fr.barcode, fr.status FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id
@@ -686,7 +709,7 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
       changes.push(`إزالة ${l.barcode}`);
       rollAudit.push({ barcode: `${l.barcode}|إزالة من الإرسالية`, before: 'ضمن الإرسالية', after: 'أُزيل' });
     }
-    if (d.addRolls.length) {
+    if (d.addRolls.length && !extBatch) {
       const supplierNow = d.supplierId !== undefined ? d.supplierId : s.supplier_id;
       const loc = (await client.query<{ location_id: string | null }>(
         `SELECT fr.location_id FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id WHERE l.slip_id=$1 ORDER BY l.id LIMIT 1`, [slipId])).rows[0]?.location_id ?? null;

@@ -50,6 +50,115 @@ async function syncManufacturingSourceBalances(db: Db, companyId: string, userId
   }
 }
 
+/**
+ * تعديل أتواب استلام مصنعية (دفعة استلام جديدة) قبل انتهاء الاستلام المخزوني والإغلاق:
+ * تعديل كمية توب، إزالة توب، أو إضافة توب — مع تحديث المستلَم والمتبقي (التوزيعات + رصيد الأتواب المرسلة) تلقائياً
+ * دون تكرار حركات المخزون. يحرس: التوب متاح وسليم ولا حركات لاحقة عليه، المهمة غير مغلقة ولا منتهية مخزونياً.
+ */
+export async function editManufacturingReceiptRolls(db: Db, companyId: string, userId: string, o: {
+  jobId: string; batchId: string; slipId: string; slipNo: string; warehouseId: string; reason: string;
+  edits: Array<{ rollId: string; value: number }>;
+  removeRollIds: string[];
+  adds: Array<{ itemId?: string; colorId?: string | null; value: number; widthCm?: number | null; gsm?: number | null; lotNo?: string | null; notes?: string | null }>;
+}): Promise<Array<{ barcode: string; before: string; after: string }>> {
+  const job = await lockManufacturingJob(db, companyId, o.jobId);
+  if (job.lifecycle_closed_at) fail('المهمة مغلقة؛ لا تعديل على أتواب الاستلام', 'INVALID_STATE');
+  if (job.inventory_completed_at) fail('انتهى الاستلام المخزوني لهذه المهمة؛ أعد فتحه (صلاحية المحاسب) ثم عدّل', 'INVALID_STATE');
+  const kg = job.qty_unit === 'KG';
+  const audit: Array<{ barcode: string; before: string; after: string }> = [];
+  const unit = kg ? 'كغ' : 'م';
+  const loadLine = async (rollId: string) => {
+    const r = (await db.query(
+      `SELECT rl.id AS return_line_id, rl.defective, rl.length_m AS rl_len, r.id AS roll_id, r.barcode, r.status, r.length_m, r.actual_weight_kg, r.width_cm, r.gsm
+         FROM external_job_return_lines rl JOIN fabric_rolls r ON r.id=rl.result_roll_id AND r.company_id=rl.company_id
+        WHERE rl.company_id=$1 AND rl.batch_id=$2 AND rl.result_roll_id=$3 FOR UPDATE OF r`, [companyId, o.batchId, rollId])).rows[0];
+    if (!r) fail('التوب ليس ضمن استلام هذه الإرسالية', 'VALIDATION');
+    if (r.status !== 'AVAILABLE' || r.defective) fail(`التوب ${r.barcode} حالته ${r.status}${r.defective ? ' (معيب)' : ''}؛ لا يُعدَّل إلا السليم المتاح`, 'INVALID_STATE');
+    const later = Number((await db.query(
+      `SELECT count(*)::int AS n FROM inventory_movements WHERE company_id=$1 AND roll_id=$2 AND movement_type <> 'EXTERNAL_JOB_RETURNED'
+          AND (reference_type IS DISTINCT FROM 'INTAKE_SLIP' OR reference_id::text IS DISTINCT FROM $3)`, [companyId, rollId, o.slipId])).rows[0].n);
+    if (later > 0) fail(`التوب ${r.barcode} عليه حركات لاحقة؛ لا يُعدَّل من هنا`, 'INVALID_STATE');
+    return r;
+  };
+  const remainingOf = async (sourceLineId: string) => {
+    const r = (await db.query(
+      `SELECT l.sent_length_m, l.line_status,
+              COALESCE((SELECT SUM(a.length_m) FROM external_job_return_allocations a WHERE a.company_id=l.company_id AND a.source_line_id=l.id),0) AS received,
+              COALESCE((SELECT SUM(CASE WHEN s.kind='SHORTAGE' THEN s.amount_m ELSE -s.amount_m END) FROM external_job_settlements s WHERE s.company_id=l.company_id AND s.source_line_id=l.id),0) AS settled
+         FROM external_job_lines l WHERE l.id=$1 AND l.company_id=$2`, [sourceLineId, companyId])).rows[0];
+    return milli(r.sent_length_m) - milli(r.received) - milli(r.settled);
+  };
+  const movement = async (rollId: string, oldStatus: string, newStatus: string, delta: number | null, note: string) => db.query(
+    `INSERT INTO inventory_movements(company_id,roll_id,movement_type,old_status,new_status,length_delta_m,reference_type,reference_id,reference_no,notes,created_by_user_id)
+     VALUES ($1,$2,'ADJUSTMENT',$3,$4,$5,'INTAKE_SLIP',$6,$7,$8,$9)`, [companyId, rollId, oldStatus, newStatus, delta, o.slipId, o.slipNo, `${note}. السبب: ${o.reason}`, userId]);
+
+  for (const e of o.edits) {
+    const r = await loadLine(e.rollId);
+    const allocs = (await db.query('SELECT id, source_line_id, length_m FROM external_job_return_allocations WHERE company_id=$1 AND return_line_id=$2 FOR UPDATE', [companyId, r.return_line_id])).rows;
+    if (allocs.length !== 1) fail(`التوب ${r.barcode} موزَّع على أكثر من بند إرسال؛ أزله وأضفه من جديد بدل تعديل كميته`, 'VALIDATION');
+    const oldVal = Number(r.length_m), delta = (milli(e.value) - milli(oldVal)) / 1000;
+    if (!delta) continue;
+    if (delta > 0 && milli(delta) > await remainingOf(allocs[0].source_line_id)) fail(`الكمية الجديدة للتوب ${r.barcode} تتجاوز المتبقي من الإرسال`, 'VALIDATION');
+    await db.query('UPDATE external_job_return_allocations SET length_m=$3 WHERE id=$1 AND company_id=$2', [allocs[0].id, companyId, e.value]);
+    const weight = kg ? e.value : (r.actual_weight_kg == null ? null : r.actual_weight_kg);
+    await db.query('UPDATE external_job_return_lines SET length_m=$3, weight_kg=$4 WHERE id=$1 AND company_id=$2', [r.return_line_id, companyId, e.value, kg ? e.value : (weight)]);
+    await db.query(
+      'UPDATE fabric_rolls SET length_m=$3, actual_weight_kg=$4, calculated_weight_kg=$5, updated_at=now() WHERE id=$1 AND company_id=$2',
+      [r.roll_id, companyId, e.value, kg ? e.value : weight, kg ? null : calcWeight(e.value, r.width_cm == null ? null : Number(r.width_cm), r.gsm == null ? null : Number(r.gsm))]);
+    await movement(r.roll_id, 'AVAILABLE', 'AVAILABLE', delta, `تعديل كمية استلام المصنعية: ${oldVal} ← ${e.value}`);
+    audit.push({ barcode: r.barcode, before: `${oldVal} ${unit}`, after: `${e.value} ${unit}` });
+  }
+
+  for (const rollId of o.removeRollIds) {
+    const r = await loadLine(rollId);
+    await db.query('DELETE FROM external_job_return_line_services WHERE return_line_id=$1', [r.return_line_id]);
+    await db.query('DELETE FROM external_job_return_allocations WHERE company_id=$1 AND return_line_id=$2', [companyId, r.return_line_id]);
+    await db.query('DELETE FROM external_job_return_lines WHERE company_id=$1 AND id=$2', [companyId, r.return_line_id]);
+    await db.query("UPDATE fabric_rolls SET status='INACTIVE', updated_at=now() WHERE id=$1 AND company_id=$2", [r.roll_id, companyId]);
+    await movement(r.roll_id, 'AVAILABLE', 'INACTIVE', -Number(r.length_m), 'إزالة توب من استلام المصنعية');
+    await db.query('DELETE FROM intake_dispatch_slip_lines WHERE slip_id=$1 AND fabric_roll_id=$2', [o.slipId, r.roll_id]);
+    audit.push({ barcode: `${r.barcode}|إزالة من الإرسالية`, before: `${Number(r.length_m)} ${unit}`, after: 'أُزيل (عاد الرصيد للمتبقي)' });
+  }
+
+  if (o.adds.length) {
+    const sourceLines = (await db.query(
+      `SELECT l.*, r.item_id, r.unit_cost, r.currency_code, r.width_cm, r.gsm, r.status AS roll_status FROM external_job_lines l JOIN fabric_rolls r ON r.id=l.roll_id AND r.company_id=l.company_id
+        WHERE l.job_id=$1 AND l.company_id=$2 ORDER BY r.id FOR UPDATE OF l,r`, [o.jobId, companyId])).rows;
+    const fifo = [...sourceLines].sort(byLineOrder);
+    const remaining = new Map<string, number>();
+    for (const sl of sourceLines) remaining.set(sl.id, sl.line_status === 'SENT' && sl.roll_status === 'AT_EXTERNAL_JOB' ? await remainingOf(sl.id) : 0);
+    const services = (await db.query('SELECT service_id FROM external_job_return_services WHERE batch_id=$1', [o.batchId])).rows.map((x) => x.service_id as string);
+    for (const a of o.adds) {
+      const need = milli(a.value);
+      const itemOf = (sl: (typeof sourceLines)[number]) => String(sl.sent_item_id ?? sl.item_id);
+      let pool = fifo.filter((sl) => (remaining.get(sl.id) ?? 0) > 0);
+      if (a.itemId) pool = pool.filter((sl) => itemOf(sl) === a.itemId);
+      if (new Set(pool.map(itemOf)).size > 1) fail('حدّد الخامة للتوب المضاف؛ في المهمة أكثر من خامة');
+      if (!pool.length || need > pool.reduce((n, sl) => n + (remaining.get(sl.id) ?? 0), 0)) fail('الكمية تتجاوز المتبقي من الإرسال', 'VALIDATION');
+      const single = pool.find((sl) => (remaining.get(sl.id) ?? 0) >= need);
+      const slices: Array<{ line: (typeof sourceLines)[number]; milli: number }> = [];
+      if (single) slices.push({ line: single, milli: need });
+      else { let left = need; for (const sl of pool) { const take = Math.min(left, remaining.get(sl.id) ?? 0); if (take > 0) { slices.push({ line: sl, milli: take }); left -= take; } if (!left) break; } }
+      for (const sl of slices) remaining.set(sl.line.id, (remaining.get(sl.line.id) ?? 0) - sl.milli);
+      const source = slices[0].line;
+      const lineCost = (sl: (typeof slices)[number]) => sl.line.sent_unit_cost ?? sl.line.unit_cost;
+      const unitCost = lineCost(slices[0]);
+      const made = await createReturnedRoll(db, { companyId, userId, jobId: o.jobId, jobNo: job.job_no, entryBasis: kg ? 'WEIGHT' : 'LENGTH', supplierId: job.supplier_id, batchId: o.batchId, warehouseId: o.warehouseId,
+        itemId: a.itemId ?? source.sent_item_id ?? source.item_id, colorId: a.colorId ?? null, fallbackColorId: source.sent_color_id ?? null,
+        lotNo: a.lotNo ?? null, lengthM: a.value, widthCm: a.widthCm ?? job.finished_width_cm ?? source.sent_width_cm ?? source.width_cm, gsm: a.gsm ?? job.finished_gsm ?? source.sent_gsm ?? source.gsm,
+        unitCost, currency: source.sent_currency_code ?? source.currency_code, defective: false, notes: a.notes ?? undefined,
+        source: { lineId: source.id, rollId: source.roll_id, barcode: source.sent_barcode } });
+      await db.query('DELETE FROM external_job_return_allocations WHERE company_id=$1 AND return_line_id=$2', [companyId, made.returnLineId]);
+      for (const sl of slices) await db.query('INSERT INTO external_job_return_allocations(company_id,job_id,return_line_id,source_line_id,length_m) VALUES($1,$2,$3,$4,$5)', [companyId, o.jobId, made.returnLineId, sl.line.id, sl.milli / 1000]);
+      for (const sid of services) await db.query('INSERT INTO external_job_return_line_services(return_line_id,service_id) VALUES($1,$2)', [made.returnLineId, sid]);
+      await db.query('INSERT INTO intake_dispatch_slip_lines(slip_id,fabric_roll_id) VALUES($1,$2)', [o.slipId, made.rollId]);
+      audit.push({ barcode: `${made.barcode}|إضافة للإرسالية`, before: '—', after: `${a.value} ${unit}` });
+    }
+  }
+  await syncManufacturingSourceBalances(db, companyId, userId, o.jobId);
+  return audit;
+}
+
 export async function lockManufacturingJob(db: Db, companyId: string, jobId: string) {
   uuid.parse(jobId);
   const r = await db.query('SELECT * FROM external_jobs WHERE company_id=$1 AND id=$2 FOR UPDATE', [companyId, jobId]);
