@@ -60,17 +60,32 @@ test('intake slip: edit before posting (supplier, meters, kg) with audit; blocke
     assert.equal(hist[0].label, 'إنشاء الإرسالية');
     const edits = hist.filter((h) => h.label === 'تعديل الإرسالية');
     assert.equal(edits.length, 2);
-    const first = edits[0].changes.map((c) => c.label + ':' + c.before + '>' + c.after);
+    const main = edits.find((e) => e.reason === 'خطأ إدخال')!;
+    const dateEdit = edits.find((e) => e !== main)!;
+    const first = main.changes.map((c) => c.label + ':' + c.before + '>' + c.after);
     assert.ok(first.includes('المورد:a>b'), first.join('|'));
     assert.ok(first.some((x) => x.startsWith('التوب B1:100 م>120 م')), first.join('|'));
     assert.ok(first.some((x) => x.startsWith('التوب B2:20 كغ>25 كغ')), first.join('|'));
-    assert.equal(edits[0].reason, 'خطأ إدخال');
-    assert.deepEqual(edits[1].changes.map((c) => c.label), ['تاريخ الحركة']);
+    assert.ok(main);
+    assert.deepEqual(dateEdit.changes.map((c) => c.label), ['تاريخ الحركة']);
     assert.ok(hist.every((h) => h.changes.every((c) => !/[{}]/.test(c.before + c.after))));
     // حقل خاطئ لنوع الإدخال
     await assert.rejects(editIntakeDispatchSlip(pool, co, user, A.slip, { rolls: [{ lineId: A.lines[1], lengthM: 10 }], reason: 'اختبار' }), /بالوزن/);
     await assert.rejects(editIntakeDispatchSlip(pool, co, user, A.slip, { rolls: [], reason: 'اختبار' }), /لا توجد تغييرات/);
     await assert.rejects(editIntakeDispatchSlip(pool, co, user, A.slip, { rolls: [{ lineId: A.lines[0], lengthM: 5 }] }), undefined);
+    // خصائص لا تمسّ الكمية: عرض/GSM/لوط/ملاحظات — تُسجَّل بالسجل ولا تنشئ حركة مخزون جديدة
+    const movBefore = Number((await q("SELECT count(*)::int n FROM inventory_movements WHERE reference_id=$1", [A.slip]))[0].n);
+    await editIntakeDispatchSlip(pool, co, user, A.slip, { rolls: [{ lineId: A.lines[0], widthCm: 150, gsm: 200, lotNo: 'L-77', notes: 'فحص أولي' }], reason: 'استكمال بيانات التوب' });
+    const rr = (await q('SELECT width_cm::float w, gsm::float g, lot_no, notes FROM fabric_rolls WHERE id=$1', [ra]))[0];
+    assert.deepEqual([rr.w, rr.g, rr.lot_no, rr.notes], [150, 200, 'L-77', 'فحص أولي']);
+    assert.equal(Number((await q("SELECT count(*)::int n FROM inventory_movements WHERE reference_id=$1", [A.slip]))[0].n), movBefore, 'لا حركة مخزون لتعديل خصائص لا تمسّ الكمية');
+    assert.equal((await q('SELECT length_m::float l FROM fabric_rolls WHERE id=$1', [ra]))[0].l, 120, 'الكمية لم تتغير');
+    const hist2 = await getSlipHistory(db as unknown as import('pg').Pool, co, A.slip, { showPrices: false });
+    const lbls = hist2.filter((h) => h.label === 'تعديل الإرسالية').flatMap((h) => h.changes).map((c) => c.label + ':' + c.before + '>' + c.after);
+    assert.ok(lbls.includes('التوب B1 — العرض (سم):—>150'), lbls.join('|'));
+    assert.ok(lbls.includes('التوب B1 — اللوط:—>L-77'), lbls.join('|'));
+    // لا تغيير فعلي بنفس القيم = لا تعديل
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, A.slip, { rolls: [{ lineId: A.lines[0], widthCm: 150 }], reason: 'اختبار' }), /لا توجد تغييرات/);
     // توب غير متاح
     await q("UPDATE fabric_rolls SET status='SOLD' WHERE id=$1", [ra]);
     await assert.rejects(editIntakeDispatchSlip(pool, co, user, A.slip, { rolls: [{ lineId: A.lines[0], lengthM: 5 }], reason: 'اختبار' }), /SOLD/);

@@ -60,7 +60,7 @@ export async function getAuditTrail(db: Db, companyId: string, refs: Array<{ typ
     if (before && after) {
       for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
         if (JSON.stringify(before[k]) === JSON.stringify(after[k])) continue;
-        changes.push({ field: k, label: k.startsWith('roll:') ? `التوب ${k.slice(5)}` : (FIELD_LABELS[k] ?? k), before: fmtVal(before[k]), after: fmtVal(after[k]) });
+        changes.push({ field: k, label: k.startsWith('roll:') ? `التوب ${k.slice(5).replace('|', ' — ')}` : (FIELD_LABELS[k] ?? k), before: fmtVal(before[k]), after: fmtVal(after[k]) });
       }
     }
     const summary = typeof d.text === 'string' ? d.text : Object.keys(DETAIL_LABELS).filter((k) => d[k] !== undefined && d[k] !== null && typeof d[k] !== 'object' && k !== 'reason').slice(0, 4).map((k) => `${DETAIL_LABELS[k]}: ${d[k]}`).join(' — ');

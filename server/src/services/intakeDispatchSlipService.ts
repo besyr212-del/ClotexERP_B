@@ -484,6 +484,10 @@ const editSlipSchema = z.object({
     lineId: z.string().uuid(),
     lengthM: z.number().positive().max(100000).optional(),
     weightKg: z.number().positive().max(100000).optional(),
+    widthCm: z.number().positive().max(1000).nullable().optional(),
+    gsm: z.number().positive().max(5000).nullable().optional(),
+    lotNo: z.string().trim().max(60).nullable().optional(),
+    notes: z.string().trim().max(500).nullable().optional(),
   }).strict()).max(500).default([]),
   reason: z.string().trim().min(3).max(500),
 }).strict();
@@ -529,12 +533,24 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
     }
     for (const r of d.rolls) {
       const l = (await client.query(
-        `SELECT l.id, l.unit_price, l.price_basis, l.billable_qty, fr.id AS roll_id, fr.barcode, fr.status, fr.entry_basis, fr.length_m::float AS len, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS kg
+        `SELECT l.id, l.unit_price, l.price_basis, l.billable_qty, fr.width_cm::float AS width_cm, fr.gsm::float AS gsm, fr.lot_no, fr.notes AS roll_notes, fr.id AS roll_id, fr.barcode, fr.status, fr.entry_basis, fr.length_m::float AS len, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS kg
            FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id WHERE l.id=$1 AND l.slip_id=$2 FOR UPDATE OF fr`, [r.lineId, slipId])).rows[0];
       if (!l) bad('بند غير ضمن الإرسالية', 'VALIDATION');
       if (l.status !== 'AVAILABLE') bad(`التوب ${l.barcode} حالته ${l.status}؛ لا يُعدَّل إلا المتاح`);
       const byWeight = l.entry_basis === 'WEIGHT';
       if (byWeight ? r.lengthM !== undefined : r.weightKg !== undefined) bad(`التوب ${l.barcode} مُدخل ${byWeight ? 'بالوزن' : 'بالمتر'}؛ عدّل ${byWeight ? 'الوزن' : 'الطول'} فقط`, 'VALIDATION');
+      // خصائص لا تمسّ الكمية (عرض/GSM/لوط/ملاحظات): تُسجَّل بالسجل بالقيمة السابقة والجديدة، بلا حركة مخزون
+      const attrs: Array<{ col: string; label: string; before: unknown; after: unknown; changed: boolean }> = [
+        { col: 'width_cm', label: 'العرض (سم)', before: l.width_cm, after: r.widthCm, changed: r.widthCm !== undefined && (r.widthCm ?? null) !== (l.width_cm ?? null) },
+        { col: 'gsm', label: 'GSM', before: l.gsm, after: r.gsm, changed: r.gsm !== undefined && (r.gsm ?? null) !== (l.gsm ?? null) },
+        { col: 'lot_no', label: 'اللوط', before: l.lot_no, after: r.lotNo === undefined ? undefined : (r.lotNo || null), changed: r.lotNo !== undefined && ((r.lotNo || null) ?? null) !== (l.lot_no ?? null) },
+        { col: 'notes', label: 'ملاحظات التوب', before: l.roll_notes, after: r.notes === undefined ? undefined : (r.notes || null), changed: r.notes !== undefined && ((r.notes || null) ?? null) !== (l.roll_notes ?? null) },
+      ];
+      for (const a of attrs.filter((x) => x.changed)) {
+        await client.query(`UPDATE fabric_rolls SET ${a.col}=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [l.roll_id, companyId, a.after ?? null]);
+        changes.push(`${l.barcode} ${a.label}`);
+        rollAudit.push({ barcode: `${l.barcode}|${a.label}`, before: String(a.before ?? '—'), after: String(a.after ?? '—') });
+      }
       const newVal = byWeight ? r.weightKg : r.lengthM; if (newVal === undefined) continue;
       const oldVal = byWeight ? l.kg : l.len;
       if (Math.abs(newVal - Number(oldVal)) < 0.0005) continue;
