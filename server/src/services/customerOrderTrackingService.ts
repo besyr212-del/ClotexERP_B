@@ -60,7 +60,8 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
              rawl.q AS raw_linked,
              res.q AS reserved,
              del.q AS delivered,
-             dc.q AS delivered_confirmed
+             dc.q AS delivered_confirmed,
+             (SELECT array_agg(s.method ORDER BY s.method) FROM customer_order_line_sources s WHERE s.line_id=l.id AND s.planned_qty>0) AS src_methods
         FROM customer_order_lines l
         JOIN customer_orders o ON o.id=l.order_id AND o.company_id=l.company_id
         JOIN customers c ON c.id=o.customer_id
@@ -119,7 +120,7 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
       lineId: r.line_id, lineNo: r.line_no, materialName: r.material_name, designCode: r.roll_no || r.dsam_number,
       colorCode: r.color_code, colorName: r.color_name, referenceBarcode: r.reference_barcode, unit: r.unit,
       ordered: r.ordered, stockQty: r.stock_qty, manufactureQty: r.manufacture_qty, cancelledQty: r.cancelled_qty,
-      unassigned: r.unassigned, reserved: r.reserved, rawLinked: r.raw_linked,
+      unassigned: r.unassigned, reserved: r.reserved, rawLinked: r.raw_linked, sourcingMethods: (r.src_methods ?? []) as string[],
       sampleRef: r.sample_no ? `${r.sample_no} V${r.sample_version_no ?? 1}` : null,
       awaitingSample: r.awaiting_sample_no ? { sampleNo: r.awaiting_sample_no, status: r.awaiting_sample_status } : null,
       tolerancePct: r.tolerance_pct, toleranceOwn: r.tolerance_own, closedRemainderReason: r.closed_remainder_reason,

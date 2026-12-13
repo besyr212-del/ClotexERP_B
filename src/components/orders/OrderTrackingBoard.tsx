@@ -18,7 +18,7 @@ import { getStoredToken } from '../../lib/api/client';
 import { ORDER_DOC_LABELS, mailtoUrl, orderDocHtml, orderStatusText, whatsappUrl, type OrderDocKind } from '../../lib/orders/orderDocs';
 import { requestTrialSample } from '../../lib/api/samplesApi';
 import {
-  PRIORITY_LABELS, STAGE_LABELS, TRACKING_PRIORITIES, TRACKING_STAGES, fetchOrderLineTrackingLog, fetchOrderTracking,
+  SOURCE_METHOD_LABELS, PRIORITY_LABELS, STAGE_LABELS, TRACKING_PRIORITIES, TRACKING_STAGES, fetchOrderLineTrackingLog, fetchOrderTracking,
   updateOrderLineTracking, closeLineRemainder, createReservationRequest, type TrackingFilters, type TrackingPriority, type TrackingRow, type TrackingStage,
 } from '../../lib/api/orderTrackingApi';
 
@@ -41,6 +41,7 @@ const TABLE_COLS: TableCol[] = [
   { key: 'design', label: 'الدسان', td: (r) => (<td className="px-2 py-1.5">{r.designCode || '—'}</td>) },
   { key: 'color', label: 'اللون', td: (r) => (<td className="px-2 py-1.5">{r.colorName || '—'}{r.colorCode ? <span className="mr-1 text-xs text-slate-400">({r.colorCode})</span> : null}</td>) },
   { key: 'ordered', label: 'المطلوب', td: (r) => (<td className="px-2 py-1.5 font-semibold">{fmt(r.ordered)} {unitLabel(r.unit)}</td>) },
+  { key: 'sourcing', label: 'طريقة التوريد', td: (r) => (<td className="px-2 py-1.5 text-xs">{r.sourcingMethods?.length ? r.sourcingMethods.map((m) => tx(SOURCE_METHOD_LABELS[m as keyof typeof SOURCE_METHOD_LABELS] ?? m)).join(' + ') : <span className="text-slate-400">{tx('لم تُحدد')}</span>}</td>) },
   { key: 'stock', label: 'من المخزون', td: (r) => (<td className="px-2 py-1.5">{fmt(r.stockQty)}</td>) },
   { key: 'manu', label: 'للتصنيع', td: (r) => (<td className="px-2 py-1.5">{fmt(r.manufactureQty)}</td>) },
   { key: 'unassigned', label: 'غير موزّع', td: (r) => (<td className={`px-2 py-1.5 ${r.unassigned > 0.0005 ? 'text-amber-700 font-semibold' : 'text-slate-400'}`}>{fmt(r.unassigned)}</td>) },

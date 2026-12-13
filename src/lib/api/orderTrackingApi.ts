@@ -19,7 +19,7 @@ export interface TrackingRow {
   customerId: string; customerName: string; salesName: string | null;
   lineId: string; lineNo: number; materialName: string; designCode: string; colorCode: string; colorName: string;
   referenceBarcode: string | null; unit: 'meter' | 'kg';
-  ordered: number; stockQty: number; manufactureQty: number; cancelledQty: number; unassigned: number;
+  ordered: number; stockQty: number; manufactureQty: number; cancelledQty: number; unassigned: number; sourcingMethods?: string[];
   reserved: number; rawLinked: number; invoiced: number; delivered: number; deliveredBasis: string; deliveredConfirmed: number; deliveredNotInvoiced: number;
   remainingDelivery: number; remainingSupply: number;
   stage: TrackingStage; stageConfirmed: boolean; priority: TrackingPriority;
