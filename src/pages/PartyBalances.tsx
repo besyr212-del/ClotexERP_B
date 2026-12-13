@@ -4,6 +4,7 @@ import {useSearchParams} from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {Link} from 'react-router-dom';
 import {AlertTriangle,FileSpreadsheet,Loader2,MessageCircle,Printer,RefreshCw,Send,X,ClipboardList,FileText} from 'lucide-react';
+import {exportPdfFromHtmlString} from '../lib/pdfExport';
 import {DateInput} from '../components/common/DateInput';
 import { listSalesReps, type SalesRepCandidate } from '../lib/api/customersApi';
 import {addPartyNote,getPartyBalances,listPartyNotes,savePartyProfile,type BalanceKind,type CurrencyBalance,type PartyBalanceRow,type PartyBalancesResult,type PartyNote} from '../lib/api/partyBalancesApi';
@@ -73,15 +74,23 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
     const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),L.title.slice(0,30));
     XLSX.writeFile(wb,`${kind}-balances-${new Date().toISOString().slice(0,10)}.xlsx`);
   };
-  const print=()=>{
-    const w=window.open('','_blank','width=1100,height=800');if(!w)return;
-    const esc=(v:unknown)=>String(v??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]!));
+  const buildHtml=()=>{
+        const esc=(v:unknown)=>String(v??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]!));
     const cols=12;
     const body=groups.map(g=>g.sections.map(sec=>`<tr><td colspan="${cols}" style="background:#eee;font-weight:bold">${esc(g.ccy)} — ${esc(sideTitle(sec.side))}</td></tr>`+sec.items.map(({r,c})=>`<tr><td>${esc(r.name)}</td><td>${esc(r.code)}</td><td dir="ltr">${esc(c.currency)}</td><td dir="ltr">${nf(c.balance)}</td><td>${esc(sideLabel(c))}</td><td dir="ltr">${nf(c.pendingCheques)}</td><td dir="ltr">${nf(c.expectedBalance)}</td><td dir="ltr">${nf(c.aging.d0_30)}</td><td dir="ltr">${nf(c.aging.d31_60)}</td><td dir="ltr">${nf(c.aging.d61_90)}</td><td dir="ltr">${nf(c.aging.d90plus)}</td><td>${esc(c.lastPaymentDate??'')}</td></tr>`).join('')+`<tr><td colspan="3"><b>إجمالي ${esc(sideTitle(sec.side))}</b></td><td dir="ltr"><b>${nf(sumAbs(sec.items))}</b></td><td colspan="${cols-4}"></td></tr>`).join('')).join('');
     const tot=(data?.totals??[]).map(t=>`<p dir="ltr"><b>${esc(t.currency)}</b> — ${esc(L.total1)}: ${nf(t.owedToUs)} · ${esc(L.total2)}: ${nf(t.weOwe)}</p>`).join('');
-    w.document.write(`<!doctype html><html dir="rtl"><head><meta charset="utf-8"><title>${esc(L.title)}</title><style>body{font:12px Tahoma,Arial}table{width:100%;border-collapse:collapse}th,td{border:1px solid #888;padding:4px;text-align:right}@page{size:A4 landscape;margin:10mm}</style></head><body><h2>${esc(L.title)} — ${fmtDate(new Date())}</h2><table><thead><tr><th>${esc(L.party)}</th><th>الكود</th><th>العملة</th><th>الرصيد</th><th>الجهة</th><th>شيكات معلّقة</th><th>المتوقع</th><th>0-30</th><th>31-60</th><th>61-90</th><th>+90</th><th>آخر دفعة</th></tr></thead><tbody>${body}</tbody></table><h3>الإجماليات النهائية</h3>${tot}<p>${esc(data?.note??'')}</p></body></html>`);
+    return `<div dir="rtl"><style>body{font:12px Tahoma,Arial}table{width:100%;border-collapse:collapse}th,td{border:1px solid #888;padding:4px;text-align:right}@page{size:A4 landscape;margin:10mm}</style><h2>${esc(L.title)} — ${fmtDate(new Date())}</h2><table><thead><tr><th>${esc(L.party)}</th><th>الكود</th><th>العملة</th><th>الرصيد</th><th>الجهة</th><th>شيكات معلّقة</th><th>المتوقع</th><th>0-30</th><th>31-60</th><th>61-90</th><th>+90</th><th>آخر دفعة</th></tr></thead><tbody>${body}</tbody></table><h3>الإجماليات النهائية</h3>${tot}<p>${esc(data?.note??'')}</p></div>`;
+  };
+  const print=()=>{
+    const w=window.open('','_blank','width=1100,height=800');if(!w)return;
+    w.document.write(`<!doctype html><html dir="rtl"><head><meta charset="utf-8"><title>${L.title}</title></head><body>${buildHtml()}</body></html>`);
     w.document.close();w.focus();setTimeout(()=>w.print(),300);
   };
+  const exportPdf=async()=>{
+    try{await exportPdfFromHtmlString(buildHtml(),`${kind}-balances`,{orientation:'landscape',containerWidth:'1100px'});}
+    catch(e){setError(e instanceof Error?e.message:'تعذر تصدير PDF');}
+  };
+
 
   return <div className="space-y-4" dir="rtl">
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -90,14 +99,14 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
         <button type="button" onClick={()=>void load()} className="inline-flex items-center gap-1.5 rounded-xl border bg-white px-3 py-2 text-sm font-bold"><RefreshCw className={`h-4 w-4 ${loading?'animate-spin':''}`}/>تحديث</button>
         <button type="button" onClick={exportExcel} disabled={!rows.length} className="inline-flex items-center gap-1.5 rounded-xl border bg-white px-3 py-2 text-sm font-bold disabled:opacity-40"><FileSpreadsheet className="h-4 w-4"/>Excel</button>
         <button type="button" onClick={print} disabled={!rows.length} className="inline-flex items-center gap-1.5 rounded-xl border bg-white px-3 py-2 text-sm font-bold disabled:opacity-40"><Printer className="h-4 w-4"/>طباعة</button>
+        <button type="button" onClick={()=>void exportPdf()} disabled={!rows.length} className="inline-flex items-center gap-1.5 rounded-xl border bg-white px-3 py-2 text-sm font-bold disabled:opacity-40"><FileText className="h-4 w-4"/>PDF</button>
       </div>
     </div>
 
     <div className="flex flex-wrap items-center gap-2">
       <input value={search} onChange={e=>setSearch(e.target.value)} placeholder={`بحث بالاسم أو الكود أو الهاتف…`} className="min-w-[220px] flex-1 rounded-lg border p-2 text-sm"/>
       <select value={currency} onChange={e=>setCurrency(e.target.value)} className="rounded-lg border p-2 text-sm" aria-label="العملة"><option value="">كل العملات</option>{currencies.map(c=><option key={c} value={c}>{c}</option>)}</select>
-      <select value={sort} onChange={e=>setSort(e.target.value as typeof sort)} className="rounded-lg border p-2 text-sm" aria-label="فرز"><option value="balance">فرز: الرصيد</option><option value="name">فرز: الاسم</option><option value="lastPayment">فرز: آخر دفعة</option><option value="lastOperation">فرز: آخر عملية</option></select>
-      <button type="button" onClick={()=>setDir(d=>d==='asc'?'desc':'asc')} className="rounded-lg border px-3 py-2 text-sm">{dir==='asc'?'تصاعدي ↑':'تنازلي ↓'}</button>
+      <select value={`${sort}:${dir}`} onChange={e=>{const [a,b]=e.target.value.split(':');setSort(a as typeof sort);setDir(b as typeof dir);}} className="rounded-lg border p-2 text-sm" aria-label="فرز"><option value="balance:desc">ترتيب: من الأكبر رصيداً إلى الأصغر</option><option value="balance:asc">ترتيب: من الأصغر رصيداً إلى الأكبر</option><option value="name:asc">ترتيب: الاسم أبجدياً (أ ← ي)</option><option value="name:desc">ترتيب: الاسم أبجدياً (ي ← أ)</option><option value="lastPayment:desc">ترتيب: آخر دفعة (الأحدث)</option><option value="lastOperation:desc">ترتيب: آخر عملية (الأحدث)</option></select>
       {kind==='customers'&&<select value={repId} onChange={e=>setRepId(e.target.value)} className="rounded-lg border p-2 text-sm" aria-label="مندوب المبيعات"><option value="">كل المندوبين</option><option value="none">بلا مندوب</option>{reps.map(r=><option key={r.id} value={r.id}>{r.full_name}</option>)}</select>}
       <label className="flex items-center gap-1.5 text-sm"><input type="checkbox" checked={onlyBal} onChange={e=>setOnlyBal(e.target.checked)}/>من عليه رصيد فقط</label>
       <label className="flex items-center gap-1.5 text-sm"><input type="checkbox" checked={onlyAlerts} onChange={e=>setOnlyAlerts(e.target.checked)}/>التنبيهات فقط</label>
