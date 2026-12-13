@@ -27,6 +27,7 @@ import {
 import { todayYmd } from '../lib/businessDate';
 import { GlAccountPicker } from '../components/accounts/GlAccountPicker';
 import { SearchPicker } from '../components/accounts/SearchPicker';
+import { SmartPartySearch } from '../components/SmartPartySearch';
 import { GlVoucherPanel } from '../components/accounts/GlVoucherPanel';
 
 type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'GL_ACCOUNT' | 'OTHER';
@@ -749,7 +750,7 @@ export const PaymentBonds = () => {
                 {partyKind === 'SUPPLIER' ? (
                   <div className="space-y-2">
                     <label className="block text-sm font-medium text-slate-700">{t('fields.registeredSupplier')}</label>
-                    <SearchPicker value={partyId} onChange={(id) => setPartyId(id)} items={suppliers.map((x) => ({ id: x.id, title: x.name }))} placeholder="ابحث عن مورد بالاسم…" testId="party-search" />
+                    <SmartPartySearch options={suppliers} selectedId={partyId} onSelect={(id: string) => setPartyId(id)} placeholder="ابحث عن مورد بالاسم أو الكود أو الهاتف…" />
                   </div>
                 ) : null}
 
@@ -767,7 +768,7 @@ export const PaymentBonds = () => {
                 {partyKind === 'CUSTOMER' ? (
                   <div className="space-y-2">
                     <label className="block text-sm font-medium text-slate-700">{t('fields.registeredCustomer')}</label>
-                    <SearchPicker value={partyId} onChange={(id) => setPartyId(id)} items={customers.map((x) => ({ id: x.id, title: x.name }))} placeholder="ابحث عن عميل بالاسم…" testId="party-search" />
+                    <SmartPartySearch options={customers} selectedId={partyId} onSelect={(id: string) => setPartyId(id)} placeholder="ابحث عن عميل بالاسم أو الكود أو الهاتف…" />
                   </div>
                 ) : null}
 

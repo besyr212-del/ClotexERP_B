@@ -23,6 +23,7 @@ import { CheckImagesPanel } from '../../components/treasury/CheckImagesPanel';
 import { ChecksPrintDialog } from '../../components/treasury/ChecksPrintDialog';
 import { useDefaultCurrency, savePreferredCurrency } from '../../hooks/useDefaultCurrency';
 import { todayYmd, toYmd, daysUntil } from '../../lib/businessDate';
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 
 const todayStr = () => todayYmd();
 
@@ -585,12 +586,7 @@ export const ChecksVault: React.FC = () => {
                 {form.partyKind === 'OTHER' ? (
                   <input value={form.partyName} onChange={(e) => setForm((f) => ({ ...f, partyName: e.target.value }))} className="w-full border rounded-lg px-3 py-2" />
                 ) : (
-                  <select value={form.partyId} onChange={(e) => setForm((f) => ({ ...f, partyId: e.target.value }))} className="w-full border rounded-lg px-3 py-2 bg-white">
-                    <option value="">{t('form.noSelection')}</option>
-                    {(form.partyKind === 'CUSTOMER' ? customers : suppliers).map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
+                  <SmartPartySearch options={(form.partyKind === 'CUSTOMER' ? customers : suppliers) as Array<{ id: string; name: string; code?: string | null; phone?: string | null }>} selectedId={form.partyId} onSelect={(id: string) => setForm((f) => ({ ...f, partyId: id }))} placeholder={t('form.noSelection')} />
                 )}
               </div>
             </div>
