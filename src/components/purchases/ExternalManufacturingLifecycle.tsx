@@ -40,6 +40,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   const [locationId, setLocationId] = useState('');
   const [rows, setRows] = useState<Row[]>([blank()]);
   const [paper, setPaper] = useState('');
+  const [movementDate, setMovementDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
   const [attachments, setAttachments] = useState('');
   const [completed, setCompleted] = useState<string[]>([]);
@@ -83,7 +84,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   useEffect(() => { let active = true; listFabricItems({ stage: 'FINISHED', status: 'active', pageSize: 500 }).then(r => { if (active) setFinishedItems(r.data); }).catch(() => undefined); return () => { active = false; }; }, []);
   const patch = (i: number, next: Partial<Row>) => setRows(old => old.map((r, j) => i === j ? { ...r, ...next } : r));
   const receive = () => run(async () => {
-    const payload = { destinationWarehouseId: warehouseId, destinationLocationId: locationId || null, dyePaperNo: paper.trim(), notes: notes.trim() || undefined,
+    const payload = { destinationWarehouseId: warehouseId, destinationLocationId: locationId || null, dyePaperNo: paper.trim(), movementDate: movementDate || null, notes: notes.trim() || undefined,
       attachments: attachments.split('\n').map(v => v.trim()).filter(Boolean), completedServiceIds: completed,
       extraServices: extraSel.map(e => ({ serviceId: e.serviceId, reason: e.reason.trim() })),
       lines: rows.map(r => ({ serviceIds: r.serviceIds ?? undefined, extraServiceIds: r.extraServiceIds.length ? r.extraServiceIds : undefined, itemId: r.itemId || undefined, resultItemId: r.resultItemId || undefined, targetRef: targetRefOf(r.targetKey), lengthM: Number(r.lengthM), lotNo: r.lotNo.trim() || undefined, weightKg: r.weightKg === '' ? null : Number(r.weightKg),
@@ -181,6 +182,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
             <label className="text-sm">{lifecycleT('lifecycle.warehouse')}<select aria-label={lifecycleT('lifecycle.warehouse')} className={inputClass} value={warehouseId} onChange={e => setWarehouseId(e.target.value)}><option value="">{lifecycleT('lifecycle.chooseWarehouse')}</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
             <label className="text-sm">{lifecycleT('lifecycle.location')}<select aria-label={lifecycleT('lifecycle.location')} className={inputClass} value={locationId} onChange={e => setLocationId(e.target.value)}><option value="">{lifecycleT('lifecycle.noLocation')}</option>{locations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
             <label className="text-sm">{lifecycleT('lifecycle.dyePaper')}<input aria-label={lifecycleT('lifecycle.dyePaper')} className={inputClass} required value={paper} onChange={e => setPaper(e.target.value)}/></label>
+            <label className="text-sm">تاريخ الحركة<input type="date" className={inputClass} value={movementDate} max={new Date().toISOString().slice(0, 10)} onChange={e => setMovementDate(e.target.value)}/></label>
           </div>
           <button type="button" disabled={!warehouseId || !paper.trim()} onClick={() => { setRows(r => (r.length === 1 && !r[0].lengthM ? [blank(jobDefaults)] : r)); setReceiveStep(2); }} className="bg-indigo-700 text-white px-4 py-2 rounded font-bold disabled:opacity-40">{lifecycleT('lifecycle.continueToRolls')}</button>
           {(!warehouseId || !paper.trim()) && <p className="text-xs text-amber-700">{lifecycleT('lifecycle.step1Hint')}</p>}

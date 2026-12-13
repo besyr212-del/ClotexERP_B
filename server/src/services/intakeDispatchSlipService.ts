@@ -454,7 +454,7 @@ export async function createPurchaseInvoiceFromDispatchSlip(
  */
 export async function createItemCreationSlip(
   client: PoolClient,
-  input: { companyId: string; userId: string | null; rollIds: string[] },
+  input: { companyId: string; userId: string | null; rollIds: string[]; movementDate?: string | null },
 ): Promise<{ id: string; slipNo: string; lineCount: number }> {
   const ids = [...new Set(input.rollIds)];
   if (!ids.length) throw Object.assign(new Error('لا أتواب للإرسالية'), { code: 'VALIDATION' });
@@ -467,9 +467,9 @@ export async function createItemCreationSlip(
   const warehouseId = rolls.rows[0].warehouse_id;
   const slipNo = await generateSequentialDocumentNo(client, input.companyId, 'INTAKE_DISPATCH_SLIP');
   const slip = await client.query<{ id: string }>(
-    `INSERT INTO intake_dispatch_slips (company_id, intake_operation_id, slip_no, slip_type, warehouse_id, supplier_id, created_by_user_id)
-     VALUES ($1, NULL, $2, 'ITEM_CREATION', $3, NULL, $4) RETURNING id`,
-    [input.companyId, slipNo, warehouseId, input.userId],
+    `INSERT INTO intake_dispatch_slips (company_id, intake_operation_id, slip_no, slip_type, warehouse_id, supplier_id, created_by_user_id, movement_date)
+     VALUES ($1, NULL, $2, 'ITEM_CREATION', $3, NULL, $4, COALESCE($5::date, CURRENT_DATE)) RETURNING id`,
+    [input.companyId, slipNo, warehouseId, input.userId, input.movementDate ?? null],
   );
   for (const r of rolls.rows) {
     await client.query('INSERT INTO intake_dispatch_slip_lines (slip_id, fabric_roll_id) VALUES ($1, $2)', [slip.rows[0].id, r.id]);

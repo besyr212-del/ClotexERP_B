@@ -88,10 +88,10 @@ export async function createPurchaseInvoiceFromDispatchSlip(
 }
 
 /** إرسالية «إنشاء مادة جديدة» بعد إضافة الأتواب: تُرجع الإرسالية الجاهزة للطباعة. */
-export async function createItemCreationSlip(rollIds: string[]) {
+export async function createItemCreationSlip(rollIds: string[], movementDate?: string) {
   const res = await apiFetch<{ ok: boolean; data: { id: string; slipNo: string; lineCount: number } }>('/api/intake-dispatch-slips/item-creation', {
     method: 'POST',
-    body: JSON.stringify({ rollIds }),
+    body: JSON.stringify({ rollIds, ...(movementDate ? { movementDate } : {}) }),
   });
   return res.data;
 }

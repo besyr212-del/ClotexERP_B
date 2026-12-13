@@ -37,12 +37,12 @@ export const intakeDispatchSlipRoutes: FastifyPluginAsync = async (app) => {
   // إنشاء مادة جديدة: بعد إضافة الأتواب تُنشأ إرسالية قابلة للطباعة بها.
   app.post('/item-creation', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
-    const parsed = z.object({ rollIds: z.array(z.string().uuid()).min(1).max(1000) }).safeParse(req.body);
+    const parsed = z.object({ rollIds: z.array(z.string().uuid()).min(1).max(1000), movementDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable() }).safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, 'أتواب غير صالحة', 'VALIDATION');
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
-      const data = await createItemCreationSlip(client, { companyId, userId, rollIds: parsed.data.rollIds });
+      const data = await createItemCreationSlip(client, { companyId, userId, rollIds: parsed.data.rollIds, movementDate: parsed.data.movementDate ?? null });
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data });
     } catch (e) {

@@ -391,6 +391,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
   const [locationId, setLocationId] = useState('');
   const [dyePaper, setDyePaper] = useState('');
+  const [movementDate, setMovementDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [receiptNotes, setReceiptNotes] = useState('');
   const [completedServices, setCompletedServices] = useState<string[]>([]);
   // الاستلام من البرنامج القديم: مورد + خدمات منفذة + بيانات الفوترة السابقة (تُحدَّد بالخطوة الأولى)
@@ -1166,7 +1167,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         return;
       }
       const payload = {
-        destinationWarehouseId: warehouseId, destinationLocationId: locationId || null, dyePaperNo: dyePaper.trim(),
+        destinationWarehouseId: warehouseId, destinationLocationId: locationId || null, dyePaperNo: dyePaper.trim(), movementDate: movementDate || null,
         notes: receiptNotes.trim() || undefined, attachments: [] as string[], completedServiceIds: completedServices,
         lines: draftRolls.map((d, i) => ({
           itemId: d.receipt?.itemId || undefined,
@@ -1299,7 +1300,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           setTimeout(() => navigate('/invoices/sales'), 1500);
           return;
         }
-        const slip = await createItemCreationSlip(slipRollIds);
+        const slip = await createItemCreationSlip(slipRollIds, movementDate || undefined);
         setSuccessMessage(t('toast.itemCreationSlip', { defaultValue: 'تم إنشاء الأتواب — إرسالية {{slipNo}} جاهزة للطباعة', slipNo: slip.slipNo }));
         setTimeout(() => navigate(`/inventory/intake-dispatch-slips?print=${slip.id}`), 1200);
       } catch {
@@ -1524,6 +1525,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                 </label>
                 <label className="text-sm font-bold text-slate-700">{tj('lifecycle.dyePaper')}
                   <input className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3" value={dyePaper} onChange={(e) => setDyePaper(e.target.value)} />
+                </label>
+                <label className="text-sm font-bold text-slate-700">تاريخ الحركة
+                  <input type="date" className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3" value={movementDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setMovementDate(e.target.value)} />
                 </label>
               </div>
               {isLegacy && (
