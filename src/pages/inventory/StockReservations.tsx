@@ -6,6 +6,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Bookmark, Plus, Search, Printer, FileDown, FileSpreadsheet, Eye, Pencil, Send, X, RefreshCw, AlertTriangle } from 'lucide-react';
 import { useToast } from '../../components/NonBlockingToast';
 import { DateInput } from '../../components/common/DateInput';
+import { usePromptDialog } from '../../components/common/PromptDialog';
 import { usePermissions } from '../../hooks/usePermissions';
 import { ApiRequestError } from '../../lib/api/client';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
@@ -279,6 +280,7 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
   const [d, setD] = useState<ReservationDetail | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const { ask, dialog: promptDialog } = usePromptDialog();
   const [lines, setLines] = useState<OrderSummary['perLine']>([]);
   const load = useCallback(async () => {
     if (legacyKind) { try { setD(await getLegacyReservation(legacyKind, id)); } catch (e) { showToast({ type: 'error', message: errMsg(e) }); } return; }
@@ -292,7 +294,7 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
   const active = !legacy && !['SOLD', 'CANCELLED'].includes(h.status);
   const warehouseEditable = ['DRAFT', 'RESERVED', 'RETURNED', 'PARTIALLY_SOLD'].includes(h.status);
   const doCancel = async () => {
-    const v = window.prompt(h.status === 'DRAFT' ? 'سبب حذف المسودة' : 'سبب إلغاء الحجز (تُحرَّر الأتواب غير المباعة)'); if (!v?.trim()) return;
+    const v = await ask(h.status === 'DRAFT' ? 'سبب حذف المسودة' : 'سبب إلغاء الحجز (تُحرَّر الأتواب غير المباعة)', '', false); if (!v?.trim()) return;
     const reason = v.trim(); setBusy(true);
     try {
       try { await cancelReservation(h.id, reason); }
@@ -316,6 +318,7 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center overflow-auto p-2 sm:p-6" dir="rtl">
+      {promptDialog}
       <div className="bg-white rounded-2xl w-full max-w-5xl shadow-2xl">
         <div className="flex items-center justify-between p-3 border-b">
           <h3 className="font-bold flex items-center gap-2">حجز {h.reservationNo} <StatusBadge s={h.status} /></h3><button onClick={onClose} aria-label="إغلاق"><X size={18} /></button>
@@ -336,12 +339,13 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
             {legacy && legacyKind === 'ORDER' && <button disabled={busy} className={`${btn} bg-violet-600 text-white border-violet-600`} onClick={() => { if (window.confirm('تحويل حجوزات هذا الأوردر إلى حجز مُدار؟ تبقى نفس الأتواب محجوزة ولا تتغير أسطر الأوردر، ثم تقدر تعدّل الأتواب وترسلها للمحاسبة وتلغي من هنا.')) void run(async () => { const r = await adoptOrderHolds(h.id); showToast({ type: 'success', message: `صار الحجز ${r.reservationNo}` }); onClose(); }, 'تم التحويل'); }}>تحويل إلى حجز مُدار</button>}
             {legacy && legacyKind === 'DRAFT_SALE' && <button disabled={busy} className={`${btn} bg-violet-600 text-white border-violet-600`} onClick={() => { if (window.confirm('تحويل هذه المسودة إلى حجز مُدار؟ يبقى رقم المسودة وأتوابها كما هي ولا تُنشأ فاتورة جديدة.')) void run(async () => { const r = await adoptDraftSale(h.id); showToast({ type: 'success', message: `صار الحجز ${r.reservationNo}` }); onClose(); }, 'تم التحويل'); }}>تحويل إلى حجز مُدار</button>}
             {legacy && h.invoiceId && <Link className={`${btn} bg-white`} to={`/invoices/sales/${h.invoiceId}/edit`}>فتح المسودة</Link>}
+            {active && h.status === 'DRAFT' && <button disabled={busy} className={`${btn} bg-violet-700 text-white border-violet-700`} onClick={() => void run(() => updateReservation(h.id, { confirm: true }), 'تم تأكيد الحجز — يمكنك الآن إرساله للمحاسبة')}>تأكيد الحجز</button>}
             {active && warehouseEditable && <button className={`${btn} bg-white`} onClick={() => onEdit(d)}><Pencil size={13} /> تعديل / أتواب / ربط أوردر</button>}
             {active && warehouseEditable && h.status !== 'DRAFT' && <button disabled={busy} className={`${btn} bg-amber-500 text-white border-amber-500`} onClick={() => void run(() => sendToAccounting(h.id), 'أُرسل للمحاسبة للتسعير والفوترة')}><Send size={13} /> إرسال للمحاسبة للتسعير والفوترة</button>}
-            {active && !['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white`} onClick={() => { const v = window.prompt('تاريخ التمديد الجديد (يوم/شهر/سنة)', fmtDate(h.expiresOn)); const vi = v ? parseDmy(v) : null; if (v && !vi) window.alert('تاريخ غير صالح'); else if (vi) void run(() => extendReservation(h.id, vi, 'تمديد'), 'تم التمديد'); }}>تمديد</button>}
+            {active && !['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white`} onClick={() => void (async () => { const v = await ask('تاريخ التمديد الجديد (يوم/شهر/سنة)', fmtDate(h.expiresOn), false); const vi = v ? parseDmy(v) : null; if (v && !vi) window.alert('تاريخ غير صالح'); else if (vi) void run(() => extendReservation(h.id, vi, 'تمديد'), 'تم التمديد'); })()}>تمديد</button>}
             {h.status === 'PENDING_PRICING' && <button disabled={busy} className={`${btn} bg-sky-600 text-white border-sky-600`} onClick={() => void run(async () => { await startProcessing(h.id); if (h.invoiceId) navigate(`/invoices/sales/${h.invoiceId}/edit`); }, 'بدأت المعالجة')}>بدء المعالجة وفتح الفاتورة</button>}
             {h.status === 'IN_PROCESS' && h.invoiceId && <Link className={`${btn} bg-sky-600 text-white border-sky-600`} to={`/invoices/sales/${h.invoiceId}/edit`}>فتح المسودة للتسعير</Link>}
-            {['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white text-rose-700`} onClick={() => { const v = window.prompt('سبب الإعادة للمخزن (تبقى الأتواب محجوزة وتبقى مسودة الفاتورة بأسعارها)'); if (v?.trim()) void run(() => sendBack(h.id, v.trim()), 'أُعيد للمخزن'); }}>إعادة للمخزن</button>}
+            {['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white text-rose-700`} onClick={() => void (async () => { const v = await ask('سبب الإعادة للمخزن (تبقى الأتواب محجوزة وتبقى مسودة الفاتورة بأسعارها)', '', false); if (v?.trim()) void run(() => sendBack(h.id, v.trim()), 'أُعيد للمخزن'); })()}>إعادة للمخزن</button>}
             {active && <button disabled={busy} className={`${btn} bg-white text-rose-700`} onClick={() => void doCancel()}>{h.status === 'DRAFT' ? 'حذف المسودة' : ['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) ? 'إلغاء / طلب إلغاء' : 'إلغاء الحجز'}</button>}
             <span className="flex-1" />
             <button className={`${btn} bg-white`} onClick={() => printDoc(prefs.docMode)}><Printer size={13} /> مستند</button>

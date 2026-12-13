@@ -199,6 +199,26 @@ test('stock reservation workflow: send to accounting, one linked draft, rolls st
     assert.equal(await status(f1), 'RESERVED', 'لا تحرير تلقائي');
     await q("UPDATE stock_reservations SET expires_on=current_date-1 WHERE id=$1", [r3.id]); // بعد تمديد ثم تأخر مجدداً
     assert.equal(await svc.scanOverdueReservations(client, co, true), 1);
+    // مسودة جديدة (كما RS000004): تأكيد ← إرسال للمحاسبة ← بدء المعالجة بنفس الأتواب دون إعادة إدخال
+    const d9 = await roll('W9');
+    const dr = await svc.createReservation(client, co, wk, { customerId: cust, rollIds: [d9], confirm: false, allowOverOrder: false });
+    assert.equal((await svc.getReservationDetail(client, co, dr.id)).header.status, 'DRAFT');
+    await assert.rejects(svc.sendToAccounting(client, co, wk, dr.id), /أكّد الحجز أولاً/);
+    await svc.updateReservation(client, co, wk, dr.id, { confirm: true });
+    assert.equal((await svc.getReservationDetail(client, co, dr.id)).header.status, 'RESERVED');
+    const ds = await svc.sendToAccounting(client, co, wk, dr.id);
+    assert.ok(ds.invoiceId);
+    const dl = await q('SELECT fabric_roll_id FROM sales_invoice_lines WHERE invoice_id=$1', [ds.invoiceId]);
+    assert.deepEqual(dl.map((x) => x.fabric_roll_id), [d9], 'الأتواب انتقلت للفاتورة تلقائياً');
+    assert.equal((await q('SELECT customer_id FROM sales_invoices WHERE id=$1', [ds.invoiceId]))[0].customer_id, cust);
+    await assert.rejects(svc.sendToAccounting(client, co, wk, dr.id), /هذه الحالة/);
+    assert.equal((await q('SELECT count(*)::int n FROM sales_invoices WHERE stock_reservation_id=$1', [dr.id]))[0].n, 1, 'لا فاتورة مكررة');
+    await svc.startProcessing(client, co, acc, dr.id);
+    assert.equal((await svc.getReservationDetail(client, co, dr.id)).header.status, 'IN_PROCESS');
+    await svc.sendBackToWarehouse(client, co, acc, dr.id, 'تعديل قبل الاعتماد');
+    assert.equal((await svc.getReservationDetail(client, co, dr.id)).header.status, 'RETURNED');
+    const evs = (await svc.getReservationDetail(client, co, dr.id, { events: true })).events.map((e: { type?: string; eventType?: string }) => e.type ?? e.eventType);
+    assert.ok(evs.length >= 4, 'سجل العمليات يغطي كل المراحل');
   } finally {
     await db.query('ROLLBACK').catch(() => undefined);
     await db.end();
