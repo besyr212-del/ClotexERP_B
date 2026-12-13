@@ -16,7 +16,7 @@ type CustomStickerField = {
 };
 
 type PrintMode = 'dialog' | 'silent' | 'pdf';
-type StickerInputMode = 'fields' | 'free';
+type StickerInputMode = 'fields' | 'free' | 'center';
 type StickerTextDirection = 'rtl' | 'ltr';
 
 const FONT_SCALE_MIN = 80;
@@ -160,6 +160,27 @@ function buildCustomStickerHtml(input: {
 </html>`;
 }
 
+/** ستيكر «رقم في المنتصف»: كل رقم بملصق مستقل، يتوسّط الملصق أفقياً وعمودياً، بحجم خط يتكيّف مع المقاس وطول الرقم. */
+function buildCenterNumberHtml(input: { widthMm: number; heightMm: number; codes: string[]; copies: number; fontScale: number }) {
+  const sheets = input.codes
+    .map((code) => {
+      const len = Math.max(1, Array.from(code).length);
+      const byHeight = input.heightMm * 0.62;
+      const byWidth = (input.widthMm - 4) / (len * 0.62);
+      const sizeMm = Math.max(2, Math.min(byHeight, byWidth) * (input.fontScale / 100));
+      const one = `<div class="s"><span style="font-size:${(sizeMm * 2.8346).toFixed(1)}pt">${esc(code)}</span></div>`;
+      return one.repeat(input.copies);
+    })
+    .join('');
+  return `<!doctype html><html lang="ar" dir="ltr"><head><meta charset="utf-8" /><style>
+    @page { size: ${input.widthMm}mm ${input.heightMm}mm; margin: 0; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: #fff; }
+    .s { width: ${input.widthMm}mm; height: ${input.heightMm}mm; display: flex; align-items: center; justify-content: center; overflow: hidden; page-break-after: always; break-after: page; font-family: Arial, Tahoma, sans-serif; font-weight: 900; color: #000; line-height: 1; white-space: nowrap; }
+    @media screen { body { background: #e2e8f0; padding: 8px; } .s { background: #fff; margin-bottom: 6px; box-shadow: 0 6px 18px rgba(15,23,42,.15); } }
+  </style></head><body>${sheets}</body></html>`;
+}
+
 export const CustomStickerPrinting: React.FC = () => {
   const { t } = useTranslation('customStickerPrinting');
   const navigate = useNavigate();
@@ -182,13 +203,17 @@ export const CustomStickerPrinting: React.FC = () => {
   const [widthMm, setWidthMm] = useState(100);
   const [heightMm, setHeightMm] = useState(80);
   const [copies, setCopies] = useState(1);
+  const [centerText, setCenterText] = useState('');
+  const centerCodes = useMemo(() => centerText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean), [centerText]);
   const [fields, setFields] = useState<CustomStickerField[]>(defaultFields);
   const [busy, setBusy] = useState<PrintMode | null>(null);
   const [message, setMessage] = useState('');
 
   const html = useMemo(
-    () => buildCustomStickerHtml({ widthMm, heightMm, useBrandLogo, brandName, subtitle, title, inputMode, freeText, fields, note, footer, textDirection, fontScale }),
-    [brandName, fields, footer, fontScale, freeText, heightMm, inputMode, note, subtitle, textDirection, title, useBrandLogo, widthMm],
+    () => (inputMode === 'center'
+      ? buildCenterNumberHtml({ widthMm, heightMm, codes: centerCodes.length ? centerCodes : ['123'], copies: centerCodes.length ? copies : 1, fontScale: Math.round((fontScale * 100) / FONT_SCALE_DEFAULT) })
+      : buildCustomStickerHtml({ widthMm, heightMm, useBrandLogo, brandName, subtitle, title, inputMode, freeText, fields, note, footer, textDirection, fontScale })),
+    [brandName, centerCodes, copies, fields, footer, fontScale, freeText, heightMm, inputMode, note, subtitle, textDirection, title, useBrandLogo, widthMm],
   );
 
   const updateField = (id: string, patch: Partial<CustomStickerField>) => {
@@ -223,6 +248,7 @@ export const CustomStickerPrinting: React.FC = () => {
   };
 
   const runPrint = async (mode: PrintMode) => {
+    if (inputMode === 'center' && centerCodes.length === 0) { setMessage('اكتب رقماً واحداً على الأقل قبل الطباعة'); return; }
     setBusy(mode);
     setMessage('');
     try {
@@ -247,7 +273,7 @@ export const CustomStickerPrinting: React.FC = () => {
         pageSize: 'label',
         widthMm,
         heightMm,
-        copies,
+        copies: inputMode === 'center' ? 1 : copies,
         silent: mode === 'silent',
         printerName: mode === 'silent' ? settings?.defaultLabelPrinterName || undefined : undefined,
       });
@@ -298,7 +324,31 @@ export const CustomStickerPrinting: React.FC = () => {
 
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(360px,520px)] gap-6 items-start">
         <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-5">
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
+          <div className="space-y-3 rounded-lg border border-indigo-200 bg-indigo-50/50 p-4" data-testid="sticker-kind-card">
+            <div className="flex flex-wrap gap-2">
+              <button type="button" data-testid="kind-center" onClick={() => { setInputMode('center'); setWidthMm(50); setHeightMm(25); setFontScale(FONT_SCALE_DEFAULT); }}
+                className={`rounded-md px-3 py-1.5 text-sm font-bold ${inputMode === 'center' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'}`}>
+                ستيكر رقم بالمنتصف (5×2.5 سم)
+              </button>
+              <button type="button" data-testid="kind-data" onClick={() => { if (inputMode === 'center') { setInputMode('fields'); setWidthMm(100); setHeightMm(80); } }}
+                className={`rounded-md px-3 py-1.5 text-sm font-bold ${inputMode !== 'center' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'}`}>
+                ستيكر بيانات (حقول / نص حر)
+              </button>
+            </div>
+            {inputMode === 'center' && (
+              <div className="space-y-2">
+                <label className="block space-y-1.5">
+                  <span className="text-sm font-bold text-slate-700">الأرقام — رقم واحد، أو عدة أسطر للطباعة الجماعية (سطر لكل ملصق)</span>
+                  <textarea data-testid="center-codes" rows={5} value={centerText} onChange={(e) => setCenterText(e.target.value)} dir="ltr" className={`${inputCls} font-mono text-base`} placeholder={'1001\n1002\n1003'} />
+                </label>
+                <div className="text-xs font-bold text-slate-600" data-testid="center-total">
+                  {centerCodes.length ? `سيُطبع ${centerCodes.length * copies} ملصق (${centerCodes.length} رقم × ${copies} نسخة)` : 'اكتب رقماً واحداً على الأقل — المعاينة تعرض مثالاً (123)'}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className={`rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3 ${inputMode === 'center' ? 'hidden' : ''}`}>
             <label className="flex items-center gap-2 text-sm font-bold text-slate-800 cursor-pointer">
               <input
                 type="checkbox"
@@ -322,7 +372,7 @@ export const CustomStickerPrinting: React.FC = () => {
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className={`grid grid-cols-1 md:grid-cols-2 gap-4 ${inputMode === 'center' ? 'hidden' : ''}`}>
             <label className="space-y-1.5 md:col-span-2">
               <span className="text-sm font-bold text-slate-700">{t('stickerTitleLabel')}</span>
               <input value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} dir={textDirection} />
@@ -340,11 +390,11 @@ export const CustomStickerPrinting: React.FC = () => {
             </label>
             <label className="space-y-1.5">
               <span className="text-sm font-bold text-slate-700">{t('copiesCountLabel')}</span>
-              <input type="number" min={1} max={100} value={copies} onChange={(e) => setCopies(Math.min(100, Math.max(1, Number(e.target.value) || 1)))} className={inputCls} />
+              <input type="number" min={1} max={inputMode === 'center' ? 2000 : 100} value={copies} onChange={(e) => setCopies(Math.min(inputMode === 'center' ? 2000 : 100, Math.max(1, Number(e.target.value) || 1)))} className={inputCls} />
             </label>
           </div>
 
-          <div className="space-y-2">
+          <div className={`space-y-2 ${inputMode === 'center' ? 'hidden' : ''}`}>
             <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
               <Languages className="w-4 h-4 text-indigo-600" />
               {t('textDirectionLabel')}
@@ -401,7 +451,7 @@ export const CustomStickerPrinting: React.FC = () => {
             </div>
           </div>
 
-          <div className="space-y-3">
+          <div className={`space-y-3 ${inputMode === 'center' ? 'hidden' : ''}`}>
             <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-1.5">
               <button
                 type="button"
@@ -468,12 +518,12 @@ export const CustomStickerPrinting: React.FC = () => {
             )}
           </div>
 
-          <label className="space-y-1.5 block">
+          <label className={`space-y-1.5 block ${inputMode === 'center' ? 'hidden' : ''}`}>
             <span className="text-sm font-bold text-slate-700">{t('notesInsideStickerLabel')}</span>
             <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} className={inputCls} dir={textDirection} />
           </label>
 
-          <label className="space-y-1.5 block">
+          <label className={`space-y-1.5 block ${inputMode === 'center' ? 'hidden' : ''}`}>
             <span className="text-sm font-bold text-slate-700">{t('footerLineLabel')}</span>
             <input value={footer} onChange={(e) => setFooter(e.target.value)} className={inputCls} dir={textDirection} />
           </label>
