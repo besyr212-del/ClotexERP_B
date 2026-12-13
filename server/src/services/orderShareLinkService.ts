@@ -64,7 +64,7 @@ export async function publicOrderStatus(db: PoolClient, token: string) {
   const lines = t.rows.map((r: Record<string, unknown>) => {
     const o: Record<string, unknown> = { unit: r.unit };
     if (f.items) Object.assign(o, { materialName: r.materialName, designCode: r.designCode, colorName: r.colorName, colorCode: r.colorCode });
-    if (f.quantities) Object.assign(o, { ordered: r.ordered, ready: r.reserved, delivered: r.delivered, remainingDelivery: r.remainingDelivery });
+    if (f.quantities) Object.assign(o, { ordered: Math.max(0, Number(r.ordered) - Number(r.cancelledQty ?? 0)), ready: r.reserved, delivered: r.delivered, remainingDelivery: r.remainingDelivery });
     if (f.status) o.stage = r.stage;
     if (f.expectedDate) Object.assign(o, { agreedDeliveryDate: r.agreedDeliveryDate, expectedReadyDate: r.expectedReadyDate });
     if (f.prices) {
