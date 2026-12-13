@@ -49,7 +49,7 @@ const css = `
 
 /** صفحة واحدة 50×25 لكل ملصق؛ copies = عدد النسخ لكل لون. */
 export function buildCartelaColorLabelsHtml(cells: CartelaColorLabelCell[], copies = 1): string {
-  const n = Math.max(1, Math.min(20, Math.round(copies) || 1));
+  const n = Math.max(1, Math.min(10000, Math.round(copies) || 1));
   const labels = cells.flatMap((c) => Array.from({ length: n }, () => labelHtml(c))).join('');
   return `<!doctype html><html dir="rtl"><head><meta charset="utf-8"><style>${css}</style></head><body>${labels}</body></html>`;
 }

@@ -87,9 +87,9 @@ export const CartelaColorLabelPrintModal: React.FC<Props> = ({ colors, onClose }
             <input
               type="number"
               min={1}
-              max={20}
+              max={10000}
               value={copies}
-              onChange={(e) => setCopies(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
+              onChange={(e) => setCopies(Math.max(1, Math.min(10000, Number(e.target.value) || 1)))}
               className="w-20 rounded-lg border border-slate-200 px-2 py-1 text-sm"
               dir="ltr"
             />
