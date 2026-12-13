@@ -116,7 +116,7 @@ export async function checkCategoryNode(
     }
     // نفس الكود لونٌ آخر ضمن الدسان نفسه
     const colorSibs = (await db.query<Node>(
-      `SELECT id,parent_id,code,name,is_active FROM fabric_categories WHERE company_id=$1 AND parent_id=$2 AND id<>$3`,
+      `SELECT id,parent_id,code,name,is_active FROM fabric_categories WHERE company_id=$1 AND parent_id=$2 AND id<>$3 AND is_active`, // اللون المعطّل (محذوف منطقياً) لا يحجز أكواده
       [companyId, dsan.id, color.id])).rows;
     for (const cs of colorSibs) {
       const hit = (await db.query<Node>(

@@ -62,6 +62,10 @@ test('category sync builds from live data only; guard blocks duplicate codes but
     const dsan = (await q("SELECT id FROM fabric_categories WHERE company_id=$1 AND name='264400'", [co]))[0].id;
     const red = (await q("INSERT INTO fabric_categories(company_id,parent_id,code,name) VALUES ($1,$2,'احمر','احمر') RETURNING id", [co, dsan]))[0].id;
     assert.equal((await checkCategoryNode(client, co, { parentId: red, name: 'V3' }))?.kind, 'CODE_USED_BY_OTHER_COLOR');
+    // لون معطّل (خطأ إدخال سابق) لا يحجز كوده على لون آخر
+    await q('UPDATE fabric_categories SET is_active=false WHERE id=$1', [cafe]);
+    assert.notEqual((await checkCategoryNode(client, co, { parentId: red, name: 'V3' }))?.kind, 'CODE_USED_BY_OTHER_COLOR');
+    await q('UPDATE fabric_categories SET is_active=true WHERE id=$1', [cafe]);
     assert.equal((await checkCategoryNode(client, co, { parentId: dsan, name: 'كافيه' }))?.kind, 'DUPLICATE_COLOR_NAME');
     assert.equal(await checkCategoryNode(client, co, { parentId: red, name: 'V8' }), null);
     // الأقمشة الخام: «خام» بلا كود أو بالكود 0 متكافئان ولا يمنعهما حارس أكواد الجاهز
