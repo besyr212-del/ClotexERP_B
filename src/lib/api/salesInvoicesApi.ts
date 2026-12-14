@@ -159,13 +159,24 @@ export async function saveInvoiceLineNotes(kind: 'sale' | 'purchase', invoiceId:
 }
 
 export interface SalesPricingViewLine {
-  id: string; lineNo: number; itemId: string | null; itemName: string | null; chain: string[]; colorName: string | null; barcode: string | null;
+  id: string; lineNo: number; itemId: string | null; itemName: string | null; chain: string[]; chainCodes?: Array<string | null>; itemCode?: string | null; colorCode?: string | null; colorName: string | null; barcode: string | null;
   quantity: number; unit: string; weightKg: number | null; unitPrice: number; lineTotal: number;
 }
 export interface SalesPricingView {
   invoiceId: string; invoiceNo: string; status: string; currency: string; customerName: string; totalAmount: number;
+  subtotal: number; discountTotal: number; taxTotal: number; paidAmount: number;
   lines: SalesPricingViewLine[];
   lastPrices: Record<string, { price: number; unit: string; date: string }>;
+}
+export interface DraftPricingPayload {
+  lines: Array<{ lineId: string; unitPrice: number }>;
+  discount?: { mode: 'PERCENT' | 'FIXED'; value: number };
+  tax?: { mode: 'PERCENT' | 'FIXED'; value: number };
+  saleType?: 'credit' | 'cash';
+  note?: string;
+}
+export async function saveSalesDraftPricing(id: string, body: DraftPricingPayload) {
+  return (await apiFetch<{ ok: boolean; data: { subtotal: number; discountTotal: number; taxTotal: number; total: number; paid: number } }>(`/api/sales-invoices/${encodeURIComponent(id)}/draft-pricing`, { method: 'PUT', body: JSON.stringify(body) })).data;
 }
 export async function getSalesPricingView(id: string): Promise<SalesPricingView> {
   const res = await apiFetch<{ ok: boolean; data: SalesPricingView }>(`/api/sales-invoices/${encodeURIComponent(id)}/pricing-view`);

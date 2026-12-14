@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getSalesPricingView, type SalesPricingView, type SalesPricingViewLine } from '../../lib/api/salesInvoicesApi';
-import { applyInvoicePrices } from '../../lib/api/invoicePriceEditApi';
+import { getSalesPricingView, saveSalesDraftPricing, type SalesPricingView, type SalesPricingViewLine } from '../../lib/api/salesInvoicesApi';
+import { listCashboxes } from '../../lib/api/cashboxesApi';
 import { ApiRequestError } from '../../lib/api/client';
 import { useToast } from '../NonBlockingToast';
 
-interface Group { key: string; material: string; dsan: string; color: string; unit: string; lines: SalesPricingViewLine[]; qty: number; kg: number; itemId: string | null }
+interface Group { key: string; material: string; materialCode: string; dsan: string; dsanCode: string; color: string; colorCode: string; unit: string; lines: SalesPricingViewLine[]; qty: number; kg: number; itemId: string | null }
 
 const num = (v: string) => { const n = Number(v.replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : 0; };
 const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -22,7 +22,7 @@ export const SalesInvoicePricingPanel: React.FC<{
   invoiceId: string;
   canConfirm: boolean;
   onChanged: () => void;
-  onConfirm: (id: string) => Promise<void>;
+  onConfirm: (id: string, cashboxId?: string | null) => Promise<void>;
 }> = ({ invoiceId, canConfirm, onChanged, onConfirm }) => {
   const { showToast } = useToast();
   const [view, setView] = useState<SalesPricingView | null>(null);
@@ -30,6 +30,13 @@ export const SalesInvoicePricingPanel: React.FC<{
   const [prices, setPrices] = useState<Record<string, string>>({});
   const [uniform, setUniform] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  // نوع البيع: آجل افتراضياً (حتى للمسودات السابقة)؛ النقدي فقط إن كان للمسودة دفعة مسجّلة أصلاً
+  const [saleType, setSaleType] = useState<'credit' | 'cash'>('credit');
+  const [cashboxId, setCashboxId] = useState('');
+  const [cashboxes, setCashboxes] = useState<{ id: string; name: string; code: string }[]>([]);
+  const [dtOpen, setDtOpen] = useState(false);
+  const [disc, setDisc] = useState<{ mode: 'FIXED' | 'PERCENT'; value: string }>({ mode: 'FIXED', value: '' });
+  const [tax, setTax] = useState<{ mode: 'FIXED' | 'PERCENT'; value: string }>({ mode: 'FIXED', value: '' });
 
   const load = useCallback(async () => {
     try {
@@ -41,10 +48,17 @@ export const SalesInvoicePricingPanel: React.FC<{
         if (first) init[g.key] = String(first.unitPrice);
       }
       setPrices(init);
+      setSaleType(v.paidAmount > 0 ? 'cash' : 'credit');
+      setDisc({ mode: 'FIXED', value: v.discountTotal > 0 ? String(v.discountTotal) : '' });
+      setTax({ mode: 'FIXED', value: v.taxTotal > 0 ? String(v.taxTotal) : '' });
       setErr(null);
     } catch (e) { setErr(e instanceof Error ? e.message : 'تعذر تحميل بنود الفاتورة'); }
   }, [invoiceId]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (saleType !== 'cash' || cashboxes.length) return;
+    void listCashboxes({ active: true }).then((r) => setCashboxes((r.data ?? []).map((c) => ({ id: c.id, name: c.name, code: c.code })))).catch(() => setCashboxes([]));
+  }, [saleType, cashboxes.length]);
 
   const groups = useMemo(() => (view ? groupLines(view.lines) : []), [view]);
   const materials = useMemo(() => {
@@ -55,6 +69,10 @@ export const SalesInvoicePricingPanel: React.FC<{
 
   const groupTotal = (g: Group) => g.lines.reduce((s, l) => s + l.quantity * num(prices[g.key] ?? ''), 0);
   const grand = groups.reduce((s, g) => s + groupTotal(g), 0);
+  // نفس معادلة الخادم: الحسم من المجموع الفرعي، والضريبة على الصافي بعد الحسم
+  const discAmount = (() => { const v = num(disc.value); const raw = disc.mode === 'PERCENT' ? grand * (Math.min(v, 100) / 100) : v; return Math.round(Math.max(0, Math.min(raw, grand)) * 100) / 100; })();
+  const taxAmount = (() => { const v = num(tax.value); const net = Math.max(0, grand - discAmount); return Math.round((tax.mode === 'PERCENT' ? net * (v / 100) : v) * 100) / 100; })();
+  const netTotal = Math.round((grand - discAmount + taxAmount) * 100) / 100;
   const unpricedGroups = groups.filter((g) => num(prices[g.key] ?? '') <= 0).length;
 
   const applyUniform = (material: string, gs: Group[]) => {
@@ -68,16 +86,25 @@ export const SalesInvoicePricingPanel: React.FC<{
       showToast({ type: 'warning', message: `يوجد ${unpricedGroups} مجموعة بلا سعر — سعّرها أولاً` });
       return;
     }
+    if (saleType === 'cash' && andConfirm && !cashboxId) {
+      showToast({ type: 'warning', message: 'البيع النقدي يتطلب اختيار الصندوق' });
+      return;
+    }
     const edits = groups.flatMap((g) => {
       const p = num(prices[g.key] ?? '');
-      return p > 0 ? g.lines.filter((l) => Math.abs(l.unitPrice - p) > 1e-6).map((l) => ({ lineId: l.id, unitPrice: p })) : [];
+      return p > 0 ? g.lines.map((l) => ({ lineId: l.id, unitPrice: p })) : [];
     });
     setBusy(true);
     try {
-      if (edits.length) await applyInvoicePrices('SALES', invoiceId, edits, 'تسعير من قائمة المبيعات');
-      else if (!andConfirm) { showToast({ type: 'info', message: 'لا توجد أسعار جديدة للحفظ' }); return; }
+      await saveSalesDraftPricing(invoiceId, {
+        lines: edits,
+        discount: { mode: disc.mode, value: num(disc.value) },
+        tax: { mode: tax.mode, value: num(tax.value) },
+        saleType,
+        note: 'تسعير من قائمة المبيعات',
+      });
       showToast({ type: 'success', message: 'تم حفظ التسعير' });
-      if (andConfirm) await onConfirm(invoiceId);
+      if (andConfirm) await onConfirm(invoiceId, saleType === 'cash' ? cashboxId : null);
       await load();
       onChanged();
     } catch (e) {
@@ -96,6 +123,17 @@ export const SalesInvoicePricingPanel: React.FC<{
         <span className="text-slate-600">العميل: <b>{view.customerName}</b></span>
         <span className="text-slate-600">العملة: <b>{view.currency}</b> (لا تحويل تلقائي)</span>
         <span className="text-slate-600">{view.lines.length} توب</span>
+        <label className="flex items-center gap-1 text-slate-600">نوع البيع
+          <select value={saleType} onChange={(e) => setSaleType(e.target.value as 'credit' | 'cash')} className="border rounded px-2 py-1 text-xs font-bold">
+            <option value="credit">آجل</option><option value="cash">نقدي</option>
+          </select>
+        </label>
+        {saleType === 'cash' && (
+          <select value={cashboxId} onChange={(e) => setCashboxId(e.target.value)} className="border rounded px-2 py-1 text-xs" aria-label="الصندوق">
+            <option value="">اختر الصندوق…</option>
+            {cashboxes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        )}
         <Link to={`/invoices/sales/${invoiceId}/edit`} className="ms-auto text-xs text-amber-800 bg-amber-50 px-2 py-1 rounded-lg hover:bg-amber-100">تعديل الأتواب/بيانات الفاتورة</Link>
       </div>
 
@@ -103,6 +141,7 @@ export const SalesInvoicePricingPanel: React.FC<{
         <div key={material} className="border border-slate-200 rounded-xl overflow-hidden">
           <div className="flex flex-wrap items-center gap-2 bg-slate-50 px-3 py-2">
             <b className="text-slate-800">{material}</b>
+            {gs[0]?.materialCode && <span className="text-xs font-mono text-slate-500">({gs[0].materialCode})</span>}
             <span className="text-xs text-slate-500">{gs.reduce((s, g) => s + g.lines.length, 0)} توب</span>
             <span className="ms-auto flex items-center gap-1 text-xs">
               <span className="text-slate-600">سعر موحّد لكل الألوان</span>
@@ -113,7 +152,7 @@ export const SalesInvoicePricingPanel: React.FC<{
           </div>
           <table className="w-full text-sm text-right">
             <thead className="text-slate-500 text-xs border-b">
-              <tr><th className="px-3 py-1.5">الدسان</th><th className="px-3 py-1.5">اللون</th><th className="px-3 py-1.5">الأتواب</th><th className="px-3 py-1.5">الأمتار</th><th className="px-3 py-1.5">الكيلو</th>
+              <tr><th className="px-3 py-1.5">الدسان / كوده</th><th className="px-3 py-1.5">اللون / كوده</th><th className="px-3 py-1.5">الأتواب</th><th className="px-3 py-1.5">الأمتار</th><th className="px-3 py-1.5">الكيلو</th>
                 <th className="px-3 py-1.5">آخر سعر للعميل</th><th className="px-3 py-1.5">السعر / {gs[0]?.unit === 'kg' ? 'كغ' : 'متر'}</th><th className="px-3 py-1.5">الإجمالي</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -121,8 +160,8 @@ export const SalesInvoicePricingPanel: React.FC<{
                 const last = g.itemId ? view.lastPrices[g.itemId] : undefined;
                 return (
                   <tr key={g.key}>
-                    <td className="px-3 py-1.5">{g.dsan || '—'}</td>
-                    <td className="px-3 py-1.5 font-semibold">{g.color || '—'}</td>
+                    <td className="px-3 py-1.5">{g.dsan || '—'}{g.dsanCode && <span className="ms-1 text-xs font-mono text-slate-500">{g.dsanCode}</span>}</td>
+                    <td className="px-3 py-1.5 font-semibold">{g.color || '—'}{g.colorCode && <span className="ms-1 text-xs font-mono font-normal text-slate-500">{g.colorCode}</span>}</td>
                     <td className="px-3 py-1.5">{g.lines.length}</td>
                     <td className="px-3 py-1.5">{g.unit === 'kg' ? '—' : fmt(g.qty)}</td>
                     <td className="px-3 py-1.5">{g.kg > 0 ? fmt(g.kg) : '—'}</td>
@@ -145,8 +184,30 @@ export const SalesInvoicePricingPanel: React.FC<{
         </div>
       ))}
 
+      <div>
+        <button type="button" onClick={() => setDtOpen((o) => !o)} aria-expanded={dtOpen} className="text-xs font-bold text-indigo-700 hover:underline">
+          {dtOpen ? '▾' : '◂'} الحسم والضريبة{(discAmount > 0 || taxAmount > 0) && <span className="ms-1 text-slate-500 font-normal">(حسم {fmt(discAmount)} · ضريبة {fmt(taxAmount)})</span>}
+        </button>
+        {dtOpen && (
+          <div className="mt-2 grid gap-2 sm:grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
+            {([['الحسم الممنوح', disc, setDisc], ['الضريبة', tax, setTax]] as const).map(([label, st, set]) => (
+              <div key={label} className="flex items-center gap-2">
+                <span className="w-24 text-slate-700 font-bold">{label}</span>
+                <select value={st.mode} onChange={(e) => set({ ...st, mode: e.target.value as 'FIXED' | 'PERCENT' })} className="border rounded px-2 py-1 text-xs">
+                  <option value="FIXED">مبلغ ثابت</option><option value="PERCENT">نسبة %</option>
+                </select>
+                <input inputMode="decimal" value={st.value} onChange={(e) => set({ ...st, value: e.target.value })} className="w-24 border rounded px-2 py-1 text-center" />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-bold text-slate-800">الإجمالي: {fmt(grand)} {view.currency}</span>
+        <span className="text-slate-700">المجموع: {fmt(grand)}</span>
+        {discAmount > 0 && <span className="text-slate-700">− حسم {fmt(discAmount)}</span>}
+        {taxAmount > 0 && <span className="text-slate-700">+ ضريبة {fmt(taxAmount)}</span>}
+        <span className="font-bold text-slate-800">الصافي: {fmt(netTotal)} {view.currency}</span>
         {unpricedGroups > 0 && <span className="text-xs text-orange-700">{unpricedGroups} مجموعة بلا سعر</span>}
         <span className="ms-auto flex gap-2">
           <button type="button" disabled={busy} onClick={() => void save(false)} className="px-3 py-1.5 rounded-lg bg-slate-700 text-white text-sm font-bold disabled:opacity-50">حفظ التسعير</button>
@@ -164,10 +225,14 @@ function groupLines(lines: SalesPricingViewLine[]): Group[] {
   for (const l of lines) {
     const chain = l.chain ?? [];
     const material = chain[0] || l.itemName || 'بدون خامة';
+    const codes = l.chainCodes ?? [];
     const dsan = chain.length >= 3 ? chain[1] : '';
+    const dsanCode = chain.length >= 3 ? (codes[1] ?? '') : '';
     const color = l.colorName || (chain.length >= 3 ? chain[2] : '') || '';
-    const key = `${material}|${dsan}|${color}|${l.unit}|${l.itemId ?? ''}`;
-    const g = m.get(key) ?? { key, material, dsan, color, unit: l.unit, lines: [], qty: 0, kg: 0, itemId: l.itemId };
+    const colorCode = l.colorCode || (chain.length >= 3 ? (codes[2] ?? '') : '') || '';
+    const materialCode = codes[0] || l.itemCode || '';
+    const key = `${material}|${dsan}|${color}|${colorCode}|${l.unit}|${l.itemId ?? ''}`;
+    const g = m.get(key) ?? { key, material, materialCode, dsan, dsanCode, color, colorCode, unit: l.unit, lines: [], qty: 0, kg: 0, itemId: l.itemId };
     g.lines.push(l);
     g.qty += l.quantity;
     g.kg += l.weightKg ?? (l.unit === 'kg' ? l.quantity : 0);

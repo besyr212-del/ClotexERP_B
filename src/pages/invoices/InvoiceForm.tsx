@@ -645,7 +645,7 @@ export const InvoiceForm = () => {
   /** Tracks in-flight server lookups so a single scan never fires two parallel HTTP calls. */
   const barcodeLookupInFlightRef = useRef<Map<string, Promise<FabricRollDto | null>>>(new Map());
 
-  const [saleType, setSaleType] = useState('cash');
+  const [saleType, setSaleType] = useState(isSales ? 'credit' : 'cash');
   const [paymentAmount, setPaymentAmount] = useState('');
   const [cashboxId, setCashboxId] = useState('');
   const [cashboxOptions, setCashboxOptions] = useState<{ id: string; name: string; code: string }[]>([]);

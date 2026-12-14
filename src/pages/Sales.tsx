@@ -410,8 +410,8 @@ export const Sales = () => {
                             invoiceId={invoice.id}
                             canConfirm
                             onChanged={() => void refresh()}
-                            onConfirm={async (id) => {
-                              await confirmSalesInvoice(id, {});
+                            onConfirm={async (id, cashboxId) => {
+                              await confirmSalesInvoice(id, cashboxId ? { cashboxId } : {});
                               showToast({ type: 'success', message: t('list.confirmedSuccessSale') });
                               setPricingOpenId(null);
                             }}

@@ -66,6 +66,23 @@ test('bulk sale from entry screens: creates a DRAFT unpriced sales invoice (no v
     assert.deepEqual([priced.document_status, priced.t], ['DRAFT', 110 * 2 + 24.75 * 4], 'إجمالي المسودة بعد التسعير');
     assert.equal((await q('SELECT status FROM fabric_rolls WHERE id=$1', [a]))[0].status, 'RESERVED', 'التسعير لا يغيّر حالة التوب');
     assert.equal((await q("SELECT count(*)::int n FROM journal_entries WHERE source_type='SALES_INVOICE'"))[0].n, 0, 'لا قيد بالتسعير قبل الاعتماد');
+    // تسعير شامل: حسم 10% + ضريبة ثابتة 10 + بيع نقدي ثم آجل — على المسودة نفسها دون قيد أو تغيير مخزون
+    const { applyDraftSalesPricing } = await import('./salesInvoiceDraftPricingService.js');
+    const pid = r1.salesInvoice!.id;
+    const full1 = await applyDraftSalesPricing(client, co, user, pid, { lines: [{ lineId: ids[0], unitPrice: 2 }, { lineId: ids[1], unitPrice: 4 }], discount: { mode: 'PERCENT', value: 10 }, tax: { mode: 'FIXED', value: 10 }, saleType: 'cash' });
+    assert.deepEqual([full1.subtotal, full1.discountTotal, full1.taxTotal, full1.total, full1.paid], [319, 31.9, 10, 297.1, 297.1]);
+    const hdr = (await q('SELECT document_status st, payment_status ps, remaining_amount::float rem FROM sales_invoices WHERE id=$1', [pid]))[0];
+    assert.deepEqual([hdr.st, hdr.ps, hdr.rem], ['DRAFT', 'paid', 0]);
+    const ls = await q('SELECT line_discount::float d, line_total::float t FROM sales_invoice_lines WHERE invoice_id=$1', [pid]);
+    assert.equal(Math.round(ls.reduce((x, l) => x + l.d, 0) * 100) / 100, 31.9, 'الحسم موزَّع على البنود');
+    assert.equal(Math.round(ls.reduce((x, l) => x + l.t, 0) * 100) / 100, 287.1, 'صافي البنود بعد الحسم');
+    const cr = await applyDraftSalesPricing(client, co, user, pid, { lines: [], discount: { mode: 'FIXED', value: 0 }, tax: { mode: 'FIXED', value: 0 }, saleType: 'credit' });
+    assert.deepEqual([cr.total, cr.paid, cr.remaining, cr.paymentStatus], [319, 0, 319, 'unpaid']);
+    assert.equal((await q('SELECT status FROM fabric_rolls WHERE id=$1', [a]))[0].status, 'RESERVED');
+    assert.equal((await q("SELECT count(*)::int n FROM journal_entries WHERE source_type='SALES_INVOICE'"))[0].n, 0, 'لا قيد');
+    await db.query('SAVEPOINT s2');
+    await assert.rejects(applyDraftSalesPricing(client, co, user, pid, { lines: [], discount: { mode: 'PERCENT', value: 120 } }), /100/);
+    await db.query('ROLLBACK TO SAVEPOINT s2');
     // PURCHASE: يدعم البيع الجماعي أيضاً
     const op2 = await mkOp('PURCHASE');
     const d = await roll(op2, 'B1', 40), e = await roll(op2, 'B2', 20);
