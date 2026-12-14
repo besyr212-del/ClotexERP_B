@@ -162,11 +162,16 @@ export interface SalesPricingViewLine {
   id: string; lineNo: number; itemId: string | null; itemName: string | null; chain: string[]; chainCodes?: Array<string | null>; itemCode?: string | null; colorCode?: string | null; colorName: string | null; barcode: string | null;
   quantity: number; unit: string; weightKg: number | null; unitPrice: number; lineTotal: number;
 }
+export interface SalesLastPrice {
+  price: number; unit: string; date: string; invoiceNo: string; level: 1 | 2 | 3;
+  materialName: string; dsanName: string; dsanCode: string; colorName: string; colorCode: string;
+}
 export interface SalesPricingView {
   invoiceId: string; invoiceNo: string; status: string; currency: string; customerName: string; totalAmount: number;
   subtotal: number; discountTotal: number; taxTotal: number; paidAmount: number;
   lines: SalesPricingViewLine[];
-  lastPrices: Record<string, { price: number; unit: string; date: string }>;
+  /** آخر سعر بيع معتمد لكل بند (حسب الأولوية: خامة+دسان+لون ← خامة+دسان ← خامة) */
+  lastPriceByLine: Record<string, SalesLastPrice>;
 }
 export interface DraftPricingPayload {
   lines: Array<{ lineId: string; unitPrice: number }>;

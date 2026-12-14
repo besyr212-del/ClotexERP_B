@@ -9,6 +9,7 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { invoiceBodyScopeGuard, invoiceParamScopeGuard } from '../middleware/warehouseScopeGuard.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { applyInvoicePriceEdit, previewInvoicePriceEdit } from '../services/invoicePriceEditService.js';
+import { findLastPrices } from '../services/salesLastPriceService.js';
 import { applyDraftSalesPricing } from '../services/salesInvoiceDraftPricingService.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import {
@@ -103,7 +104,7 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
     const lines = await pool.query(
       `SELECT sil.id, sil.line_no, sil.quantity, sil.unit, sil.unit_price, sil.line_total,
               COALESCE(sil.fabric_item_id, fr.item_id) AS item_id, fi.name AS item_name, fi.internal_code AS item_code, rfc.color_code AS color_code,
-              rfc.name_ar AS color_name, fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS weight_kg,
+              rfc.name_ar AS color_name, fr.barcode, fr.color_id, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS weight_kg,
               (WITH RECURSIVE up AS (
                  SELECT fc.id, fc.parent_id, fc.name, 0 AS depth FROM fabric_categories fc WHERE fc.id = fi.category_id AND fc.company_id = sil.company_id
                  UNION ALL
@@ -119,18 +120,8 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
          LEFT JOIN fabric_items fi ON fi.id = COALESCE(sil.fabric_item_id, fr.item_id) AND fi.company_id = sil.company_id
          LEFT JOIN fabric_colors rfc ON rfc.id = fr.color_id
         WHERE sil.invoice_id=$1 AND sil.company_id=$2 ORDER BY sil.line_no`, [id, companyId]);
-    const itemIds = [...new Set(lines.rows.map((l) => l.item_id).filter(Boolean))];
-    const last: Record<string, { price: number; unit: string; date: string }> = {};
-    if (itemIds.length) {
-      const r = await pool.query(
-        `SELECT DISTINCT ON (l.fabric_item_id) l.fabric_item_id AS item_id, l.unit_price, l.unit, si.invoice_date::text AS d
-           FROM sales_invoice_lines l JOIN sales_invoices si ON si.id = l.invoice_id AND si.company_id = l.company_id
-          WHERE l.company_id=$1 AND si.customer_id=$2 AND si.id <> $3 AND si.document_status='CONFIRMED'
-            AND si.currency_code = $4 AND l.unit_price > 0 AND l.fabric_item_id = ANY($5::uuid[])
-          ORDER BY l.fabric_item_id, si.invoice_date DESC, si.created_at DESC`,
-        [companyId, inv.customer_id, id, inv.currency_code, itemIds]);
-      for (const x of r.rows) last[x.item_id] = { price: Number(x.unit_price), unit: String(x.unit), date: x.d };
-    }
+    const last = await findLastPrices(pool, companyId, inv.customer_id, id, inv.currency_code,
+      lines.rows.map((l) => ({ lineId: l.id, itemId: l.item_id ?? null, itemName: l.item_name ?? null, colorId: l.color_id ?? null, unit: String(l.unit) })));
     return reply.send({ ok: true, data: {
       invoiceId: inv.id, invoiceNo: inv.invoice_no, status: inv.document_status, currency: inv.currency_code, customerName: inv.customer_name,
       totalAmount: Number(inv.total_amount), subtotal: Number(inv.subtotal), discountTotal: Number(inv.discount_total), taxTotal: Number(inv.tax_total), paidAmount: Number(inv.paid_amount),
@@ -138,7 +129,7 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
         id: l.id, lineNo: l.line_no, itemId: l.item_id, itemName: l.item_name, chain: l.chain, chainCodes: l.chain_codes, itemCode: l.item_code, colorCode: l.color_code, colorName: l.color_name, barcode: l.barcode,
         quantity: Number(l.quantity), unit: l.unit, weightKg: l.weight_kg == null ? null : Number(l.weight_kg), unitPrice: Number(l.unit_price), lineTotal: Number(l.line_total),
       })),
-      lastPrices: last,
+      lastPriceByLine: last,
     } });
   });
 

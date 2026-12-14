@@ -7,6 +7,7 @@ import { useToast } from '../NonBlockingToast';
 
 interface Group { key: string; material: string; materialCode: string; dsan: string; dsanCode: string; color: string; colorCode: string; unit: string; lines: SalesPricingViewLine[]; qty: number; kg: number; itemId: string | null }
 
+const LAST_LEVEL: Record<1 | 2 | 3, string> = { 1: 'نفس الخامة والدسان واللون', 2: 'نفس الخامة والدسان (لون مختلف)', 3: 'نفس الخامة فقط (دسان/لون مختلف)' };
 const num = (v: string) => { const n = Number(v.replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : 0; };
 const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 
@@ -35,6 +36,7 @@ export const SalesInvoicePricingPanel: React.FC<{
   const [cashboxId, setCashboxId] = useState('');
   const [cashboxes, setCashboxes] = useState<{ id: string; name: string; code: string }[]>([]);
   const [dtOpen, setDtOpen] = useState(false);
+  const [openLast, setOpenLast] = useState<Record<string, boolean>>({});
   const [disc, setDisc] = useState<{ mode: 'FIXED' | 'PERCENT'; value: string }>({ mode: 'FIXED', value: '' });
   const [tax, setTax] = useState<{ mode: 'FIXED' | 'PERCENT'; value: string }>({ mode: 'FIXED', value: '' });
 
@@ -153,27 +155,43 @@ export const SalesInvoicePricingPanel: React.FC<{
           <table className="w-full text-sm text-right">
             <thead className="text-slate-500 text-xs border-b">
               <tr><th className="px-3 py-1.5">الدسان / كوده</th><th className="px-3 py-1.5">اللون / كوده</th><th className="px-3 py-1.5">الأتواب</th><th className="px-3 py-1.5">الأمتار</th><th className="px-3 py-1.5">الكيلو</th>
-                <th className="px-3 py-1.5">آخر سعر للعميل</th><th className="px-3 py-1.5">السعر / {gs[0]?.unit === 'kg' ? 'كغ' : 'متر'}</th><th className="px-3 py-1.5">الإجمالي</th></tr>
+                <th className="px-3 py-1.5">السعر / آخر سعر للعميل / {gs[0]?.unit === 'kg' ? 'كغ' : 'متر'}</th><th className="px-3 py-1.5">الإجمالي</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {gs.map((g) => {
-                const last = g.itemId ? view.lastPrices[g.itemId] : undefined;
+                const last = view.lastPriceByLine[g.lines[0].id];
                 return (
                   <tr key={g.key}>
-                    <td className="px-3 py-1.5">{g.dsan || '—'}{g.dsanCode && <span className="ms-1 text-xs font-mono text-slate-500">{g.dsanCode}</span>}</td>
+                    <td className="px-3 py-1.5">{g.dsan || (g.dsanCode ? '' : '—')}{g.dsanCode && <span className="ms-1 text-xs font-mono text-slate-500">{g.dsanCode}</span>}</td>
                     <td className="px-3 py-1.5 font-semibold">{g.color || '—'}{g.colorCode && <span className="ms-1 text-xs font-mono font-normal text-slate-500">{g.colorCode}</span>}</td>
                     <td className="px-3 py-1.5">{g.lines.length}</td>
                     <td className="px-3 py-1.5">{g.unit === 'kg' ? '—' : fmt(g.qty)}</td>
                     <td className="px-3 py-1.5">{g.kg > 0 ? fmt(g.kg) : '—'}</td>
-                    <td className="px-3 py-1.5 text-xs">
-                      {last ? (
-                        <button type="button" title={`بتاريخ ${last.date}`} onClick={() => setPrices((p) => ({ ...p, [g.key]: String(last.price) }))}
-                          className="text-indigo-700 underline">{fmt(last.price)} {view.currency}</button>
-                      ) : <span className="text-slate-400">—</span>}
-                    </td>
                     <td className="px-3 py-1.5">
-                      <input inputMode="decimal" value={prices[g.key] ?? ''} onChange={(e) => setPrices((p) => ({ ...p, [g.key]: e.target.value }))}
-                        className="w-24 border rounded px-2 py-1 text-center" />
+                      <div className="flex items-center gap-1.5">
+                        <input inputMode="decimal" value={prices[g.key] ?? ''} onChange={(e) => setPrices((p) => ({ ...p, [g.key]: e.target.value }))}
+                          className="w-24 border rounded px-2 py-1 text-center" />
+                        {last ? (
+                          <>
+                            <button type="button" onClick={() => setPrices((p) => ({ ...p, [g.key]: String(last.price) }))}
+                              title={LAST_LEVEL[last.level] + ' — اضغط لتطبيق السعر'}
+                              className={`rounded-full border px-2 py-0.5 text-xs font-bold ${last.level === 1 ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : 'border-amber-300 bg-amber-50 text-amber-800'}`}>
+                              آخر سعر {fmt(last.price)}{last.level > 1 ? ' *' : ''}
+                            </button>
+                            <button type="button" onClick={() => setOpenLast((o) => ({ ...o, [g.key]: !o[g.key] }))} aria-expanded={!!openLast[g.key]}
+                              aria-label="تفاصيل آخر سعر" className="text-slate-500 hover:text-slate-800 text-xs px-1">{openLast[g.key] ? '▴' : '▾'}</button>
+                          </>
+                        ) : <span className="text-xs text-slate-400">لا سعر سابق</span>}
+                      </div>
+                      {last && openLast[g.key] && (
+                        <div className="mt-1 rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs text-slate-700 space-y-0.5">
+                          <div>{LAST_LEVEL[last.level]}</div>
+                          <div>التاريخ: <b>{last.date}</b> · الفاتورة: <b className="font-mono">{last.invoiceNo}</b></div>
+                          <div>الخامة: <b>{last.materialName || '—'}</b> · الدسان: <b>{last.dsanName || '—'}</b>{last.dsanCode && <span className="font-mono"> ({last.dsanCode})</span>}</div>
+                          <div>اللون: <b>{last.colorName || '—'}</b>{last.colorCode && <span className="font-mono"> ({last.colorCode})</span>}</div>
+                          <div>الوحدة: {last.unit === 'kg' ? 'كغ' : 'متر'} · العملة: {view.currency}</div>
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-1.5 font-bold">{fmt(groupTotal(g))}</td>
                   </tr>
@@ -227,10 +245,11 @@ function groupLines(lines: SalesPricingViewLine[]): Group[] {
     const material = chain[0] || l.itemName || 'بدون خامة';
     const codes = l.chainCodes ?? [];
     const dsan = chain.length >= 3 ? chain[1] : '';
-    const dsanCode = chain.length >= 3 ? (codes[1] ?? '') : '';
+    // بلا تصنيفات: الصنف نفسه هو الدسان وكوده (internal_code) هو كود الدسان
+    const dsanCode = chain.length >= 3 ? (codes[1] ?? '') : (l.itemCode ?? '');
     const color = l.colorName || (chain.length >= 3 ? chain[2] : '') || '';
     const colorCode = l.colorCode || (chain.length >= 3 ? (codes[2] ?? '') : '') || '';
-    const materialCode = codes[0] || l.itemCode || '';
+    const materialCode = chain.length >= 1 ? (codes[0] ?? '') : '';
     const key = `${material}|${dsan}|${color}|${colorCode}|${l.unit}|${l.itemId ?? ''}`;
     const g = m.get(key) ?? { key, material, materialCode, dsan, dsanCode, color, colorCode, unit: l.unit, lines: [], qty: 0, kg: 0, itemId: l.itemId };
     g.lines.push(l);
