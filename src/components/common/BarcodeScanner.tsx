@@ -55,6 +55,8 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
   const dedupe = useRef(createScanDeduper(dedupeMs));
   const onDetectRef = useRef(onDetect);
   onDetectRef.current = onDetect;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const [error, setError] = useState('');
   const [torchOk, setTorchOk] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
@@ -103,7 +105,7 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
                 setFlash({ ok: res.ok, message: res.message ?? (res.ok ? '' : 'غير مقبول') });
                 setRecent((r) => [{ code, ok: res.ok }, ...r].slice(0, 6));
                 window.setTimeout(() => setFlash(null), 900);
-                if (mode === 'single' && res.ok) { stop(); onClose(); }
+                if (mode === 'single' && res.ok) { stop(); onCloseRef.current(); }
               })();
             } else if (err && !(err instanceof NotFoundException)) {
               /* أخطاء فك الترميز العابرة تُتجاهل */
@@ -125,7 +127,7 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
       }
     })();
     return () => { cancelled = true; stop(); };
-  }, [open, mode, dedupeMs, onClose, stop]);
+  }, [open, mode, dedupeMs, stop]);
 
   const toggleTorch = async () => {
     const tr = trackRef.current; if (!tr) return;
