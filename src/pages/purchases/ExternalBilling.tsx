@@ -34,7 +34,7 @@ export const ExternalBilling = () => {
   const [openInv, setOpenInv] = useState<string | null>(null), [invDetail, setInvDetail] = useState<ServiceInvoiceDetail | null>(null);
   // إلغاء الخدمة/اعتماد وترحيل/تفاصيل الأتواب/التصدير
   const [cancelDlg, setCancelDlg] = useState<{ line: BillingLine; reason: string } | null>(null);
-  const [approveDlg, setApproveDlg] = useState<{ key: string; no: string; date: string; notes: string; ack: boolean; ackOpening: boolean; needUnknown?: string; needOpening?: string } | null>(null);
+  const [approveDlg, setApproveDlg] = useState<{ key: string; no: string; date: string; notes: string; dType: 'FIXED' | 'PERCENT'; dVal: string; tType: 'FIXED' | 'PERCENT'; tVal: string; ack: boolean; ackOpening: boolean; needUnknown?: string; needOpening?: string } | null>(null);
   const [created, setCreated] = useState<Array<{ id: string; invoiceNo: string; total: number; currency: string }>>([]);
   const [docSel, setDocSel] = useState<Set<string>>(new Set()), [expMode, setExpMode] = useState<BillingExportMode>('SUMMARY'), [ori, setOri] = useState<BillingOrientation>(() => getBillingOrientation());
   const [rollsByDoc, setRollsByDoc] = useState<Record<string, BillingRoll[]>>({}), [rollsOpen, setRollsOpen] = useState<Set<string>>(new Set());
@@ -128,7 +128,7 @@ export const ExternalBilling = () => {
     await act(async () => {
       await priceBilling(ls.map((l) => { const e = ed(l); const q = Number(e.qty); return { id: l.id, unitPrice: Number(e.price), currencyCode: e.cur, ...(q !== l.billable_qty ? { billableQty: q, overrideReason: e.reason } : {}), saveAsSupplierPrice: e.save }; }));
       let r: Awaited<ReturnType<typeof createInvoices>>;
-      try { r = await createInvoices({ supplierId: g.f.supplier_id, supplierInvoiceNo: approveDlg.no.trim(), supplierInvoiceDate: approveDlg.date, lineIds: ls.map((l) => l.id), notes: approveDlg.notes || undefined, acknowledgeUnknownBilling: approveDlg.ack, acknowledgeOpeningBalance: approveDlg.ackOpening }); } catch (ex) {
+      try { r = await createInvoices({ supplierId: g.f.supplier_id, supplierInvoiceNo: approveDlg.no.trim(), supplierInvoiceDate: approveDlg.date, lineIds: ls.map((l) => l.id), notes: approveDlg.notes || undefined, ...(Number(approveDlg.dVal) > 0 ? { discount: { type: approveDlg.dType, value: Number(approveDlg.dVal) } } : {}), ...(Number(approveDlg.tVal) > 0 ? { tax: { type: approveDlg.tType, value: Number(approveDlg.tVal) } } : {}), acknowledgeUnknownBilling: approveDlg.ack, acknowledgeOpeningBalance: approveDlg.ackOpening }); } catch (ex) {
         const m = ex instanceof Error ? ex.message : '';
         if (m.includes('غير معروفة')) { setApproveDlg((d) => (d ? { ...d, needUnknown: m } : d)); throw new Error('يلزم تأكيد مراجعة الفوترة السابقة أدناه ثم أعد الاعتماد'); }
         if (m.includes('رصيد افتتاحي')) { setApproveDlg((d) => (d ? { ...d, needOpening: m } : d)); throw new Error('يلزم تأكيد مراجعة الرصيد الافتتاحي أدناه ثم أعد الاعتماد'); }
@@ -145,7 +145,7 @@ export const ExternalBilling = () => {
         <span className="rounded bg-slate-100 px-2 py-1 font-bold">إجمالي المستحق للمورد (بدون الملغاة): {due.length ? due.map(([c, v]) => `${nf(v)} ${c}`).join(' + ') : '—'}</span>
         {approvable(g).length > 0 && <span className="rounded bg-indigo-50 px-2 py-1 font-bold text-indigo-900">بعد التسعير الحالي: {approveTotals(g).map(([c, v]) => `${nf(v)} ${c}`).join(' + ') || '—'}</span>}
         <button type="button" disabled={busy || !!blocked} title={blocked || 'تسعير كل البنود ثم إنشاء فاتورة المورد وترحيلها لكشف الحساب'} className="rounded bg-emerald-600 px-3 py-1.5 font-black text-white disabled:opacity-40"
-          onClick={() => setApproveDlg({ key: g.key, no: g.f.supplier_paper_no ?? '', date: new Date().toISOString().slice(0, 10), notes: '', ack: readAck(g.f.job_id, 'unknown'), ackOpening: readAck(g.f.job_id, 'opening') })}>اعتماد وترحيل إلى فاتورة</button>
+          onClick={() => setApproveDlg({ key: g.key, no: g.f.supplier_paper_no ?? '', date: new Date().toISOString().slice(0, 10), notes: '', dType: 'PERCENT', dVal: '', tType: 'PERCENT', tVal: '', ack: readAck(g.f.job_id, 'unknown'), ackOpening: readAck(g.f.job_id, 'opening') })}>اعتماد وترحيل إلى فاتورة</button>
         {blocked && <span className="text-[10px] text-slate-500">{blocked}</span>}
         <button type="button" className="rounded border bg-white px-2 py-1 font-bold" onClick={() => void toggleRolls(g)}>{rollsOpen.has(g.key) ? 'إخفاء تفاصيل الأتواب' : 'تفاصيل الأتواب والألوان'}</button>
         {exportBtns([g])}
@@ -283,6 +283,21 @@ export const ExternalBilling = () => {
         <div className="rounded-lg bg-emerald-50 p-2 text-base font-black text-emerald-900" data-testid="approve-total">إجمالي المستحق للمورد: {tot.map(([c, v]) => nf(v) + ' ' + c).join(' + ') || '—'}</div>
         <input className="w-full rounded border p-2" placeholder="رقم فاتورة المورد * (مقترح: رقم ورقة المورد)" aria-label="رقم فاتورة المورد" value={approveDlg.no} onChange={(e) => setApproveDlg({ ...approveDlg, no: e.target.value })} />
         <DateInput className="w-full rounded border p-2" value={approveDlg.date} onChange={(e) => setApproveDlg({ ...approveDlg, date: e.target.value })} />
+        <details data-testid="approve-adjust" className="rounded border p-2"><summary className="cursor-pointer text-xs font-bold text-slate-700">خصم / ضريبة (اختياري)</summary>
+          <div className="mt-2 grid grid-cols-[auto_1fr_auto] items-center gap-2 text-xs">
+            <span className="font-bold">خصم مكتسب</span>
+            <input type="number" min="0" step="any" aria-label="قيمة الخصم" className="rounded border p-1.5" value={approveDlg.dVal} onChange={(e) => setApproveDlg({ ...approveDlg, dVal: e.target.value })} />
+            <select aria-label="نوع الخصم" className="rounded border p-1.5" value={approveDlg.dType} onChange={(e) => setApproveDlg({ ...approveDlg, dType: e.target.value as 'FIXED' | 'PERCENT' })}><option value="PERCENT">%</option><option value="FIXED">مبلغ ثابت</option></select>
+            <span className="font-bold">ضريبة</span>
+            <input type="number" min="0" step="any" aria-label="قيمة الضريبة" className="rounded border p-1.5" value={approveDlg.tVal} onChange={(e) => setApproveDlg({ ...approveDlg, tVal: e.target.value })} />
+            <select aria-label="نوع الضريبة" className="rounded border p-1.5" value={approveDlg.tType} onChange={(e) => setApproveDlg({ ...approveDlg, tType: e.target.value as 'FIXED' | 'PERCENT' })}><option value="PERCENT">%</option><option value="FIXED">مبلغ ثابت</option></select>
+          </div>
+          {(Number(approveDlg.dVal) > 0 || Number(approveDlg.tVal) > 0) && <div className="mt-2 space-y-0.5 text-xs" data-testid="approve-adjust-totals">
+            {tot.map(([c, v]) => { const d = Number(approveDlg.dVal) > 0 ? Math.round((approveDlg.dType === 'PERCENT' ? v * Number(approveDlg.dVal) / 100 : Number(approveDlg.dVal)) * 100) / 100 : 0; const a = Math.round((v - d) * 100) / 100; const t = Number(approveDlg.tVal) > 0 ? Math.round((approveDlg.tType === 'PERCENT' ? a * Number(approveDlg.tVal) / 100 : Number(approveDlg.tVal)) * 100) / 100 : 0;
+              return <div key={c} className="font-mono">{c}: إجمالي الخدمات {nf(v)} − خصم {nf(d)} = {nf(a)} + ضريبة {nf(t)} = <b>صافي المستحق للمورد {nf(Math.round((a + t) * 100) / 100)}</b></div>; })}
+            {tot.length > 1 && (approveDlg.dType === 'FIXED' || approveDlg.tType === 'FIXED') && <div className="font-bold text-rose-700">المبلغ الثابت لا يصح مع أكثر من عملة؛ استعمل النسبة.</div>}
+          </div>}
+        </details>
         <input className="w-full rounded border p-2" placeholder="ملاحظات" value={approveDlg.notes} onChange={(e) => setApproveDlg({ ...approveDlg, notes: e.target.value })} />
         {approveDlg.needUnknown && <label className="block rounded border border-rose-300 bg-rose-50 p-2 text-xs font-bold text-rose-700"><div className="mb-1 font-normal">{approveDlg.needUnknown}</div><span className="flex items-center gap-1"><input type="checkbox" checked={approveDlg.ack} onChange={(e) => setApproveDlg({ ...approveDlg, ack: e.target.checked })} />أؤكد مراجعة حالة الفوترة السابقة</span></label>}
         {approveDlg.needOpening && <label className="block rounded border border-rose-300 bg-rose-50 p-2 text-xs font-bold text-rose-700"><div className="mb-1 font-normal">{approveDlg.needOpening}</div><span className="flex items-center gap-1"><input type="checkbox" checked={approveDlg.ackOpening} onChange={(e) => setApproveDlg({ ...approveDlg, ackOpening: e.target.checked })} />أؤكد مراجعة الرصيد الافتتاحي للمورد</span></label>}
@@ -304,16 +319,25 @@ function InvoiceDetail({ d }: { d: ServiceInvoiceDetail | null }) {
   const exportCsv = () => {
     const rows = [['الفاتورة', 'مستند الاستلام', 'مرجع المصنعية', 'الخامة', 'كود الدسان', 'الخدمة عند الاستلام', 'الخدمة المعتمدة', 'الكمية', 'الوحدة', 'السعر', 'العملة', 'الإجمالي'],
       ...d.lines.map((l) => [d.invoice.invoice_no, l.receipt_no ?? '', l.job_no, l.item_name ?? '', l.item_design_code ?? '', l.received_service_name, l.billed_service_name, l.billable_qty, UNIT_LABEL[l.pricing_unit], l.unit_price, l.currency_code, l.total]),
-      ...d.direct.map((l) => [d.invoice.invoice_no, '', '', l.description ?? '', '', l.service_name, l.service_name, l.quantity, UNIT_LABEL[l.pricing_unit], l.unit_price, d.invoice.currency_code, l.total])];
+      ...d.direct.map((l) => [d.invoice.invoice_no, '', '', l.description ?? '', '', l.service_name, l.service_name, l.quantity, UNIT_LABEL[l.pricing_unit], l.unit_price, d.invoice.currency_code, l.total]),
+      ...(hasAdj ? [[d.invoice.invoice_no, '', '', 'إجمالي الخدمات', '', '', '', '', '', '', d.invoice.currency_code, d.invoice.subtotal ?? d.invoice.total], [d.invoice.invoice_no, '', '', 'خصم مكتسب', '', '', '', '', '', '', d.invoice.currency_code, -(d.invoice.discount_amount ?? 0)], [d.invoice.invoice_no, '', '', 'ضريبة', '', '', '', '', '', '', d.invoice.currency_code, d.invoice.tax_amount ?? 0], [d.invoice.invoice_no, '', '', 'صافي المستحق للمورد', '', '', '', '', '', '', d.invoice.currency_code, d.invoice.total]] : [])];
     const csv = '\ufeff' + rows.map((r) => r.map((c) => `"${String(c).replaceAll('"', '""')}"`).join(',')).join('\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = `${d.invoice.invoice_no}.csv`; a.click(); URL.revokeObjectURL(a.href);
   };
+  const hasAdj = Number(d.invoice.discount_amount ?? 0) > 0 || Number(d.invoice.tax_amount ?? 0) > 0;
+  const adjLabel = (t?: string | null, v?: number | null) => (t === 'PERCENT' ? ` (${v}%)` : '');
   return <div className="space-y-2 text-xs" data-testid="service-invoice-detail">
     <div className="flex flex-wrap items-center gap-2"><b>فاتورة {d.invoice.invoice_no}</b><span>مورد: {d.invoice.supplier_name} · فاتورة المورد {d.invoice.supplier_invoice_no} · {d.invoice.supplier_invoice_date}</span>
       <button type="button" className="rounded border bg-white px-2 py-1 font-bold" onClick={() => window.print()}>طباعة</button><button type="button" className="rounded border bg-white px-2 py-1 font-bold" onClick={exportCsv}>تصدير CSV</button></div>
     <table className="w-full min-w-[900px] bg-white"><thead className="bg-slate-100"><tr><th className="p-1 text-right">مستند الاستلام</th><th className="p-1 text-right">مرجع المصنعية</th><th className="p-1 text-right">الخامة</th><th className="p-1 text-right">عند الاستلام</th><th className="p-1 text-right">المعتمدة</th><th className="p-1">الكمية</th><th className="p-1">السعر</th><th className="p-1">الإجمالي</th></tr></thead>
       <tbody>{d.lines.map((l) => <tr key={l.id} className={`border-t ${l.service_changed ? 'bg-amber-50' : ''}`}><td className="p-1 font-mono">{l.receipt_no ?? '—'}</td><td className="p-1 font-mono">{l.job_no}</td><td className="p-1">{l.item_name ?? '—'} <span className="font-mono text-[10px] text-slate-500">{l.item_design_code}</span></td><td className="p-1">{l.received_service_name}</td><td className="p-1 font-bold">{l.billed_service_name}{l.service_changed && <span className="ms-1 text-[10px] text-amber-700">(مُصحَّحة: {l.service_change_reason})</span>}</td><td className="p-1 text-center font-mono">{nf(l.billable_qty, 1)} {UNIT_LABEL[l.pricing_unit]}</td><td className="p-1 text-center font-mono">{nf(l.unit_price, 4)} {l.currency_code}</td><td className="p-1 text-center font-mono font-bold">{nf(l.total)}</td></tr>)}
         {d.direct.map((l) => <tr key={l.id} className="border-t"><td className="p-1" colSpan={4}>{l.service_name}{l.description ? ` — ${l.description}` : ''}</td><td className="p-1">{l.service_name}</td><td className="p-1 text-center font-mono">{nf(l.quantity, 1)} {UNIT_LABEL[l.pricing_unit]}</td><td className="p-1 text-center font-mono">{nf(l.unit_price, 4)}</td><td className="p-1 text-center font-mono font-bold">{nf(l.total)}</td></tr>)}</tbody></table>
+    {hasAdj && <div className="w-full max-w-sm space-y-0.5 rounded border bg-white p-2 font-mono" data-testid="service-invoice-adjust">
+      <div className="flex justify-between"><span>إجمالي الخدمات</span><span>{nf(d.invoice.subtotal ?? d.invoice.total)} {d.invoice.currency_code}</span></div>
+      {Number(d.invoice.discount_amount ?? 0) > 0 && <div className="flex justify-between"><span>خصم مكتسب{adjLabel(d.invoice.discount_type, d.invoice.discount_value)}</span><span>− {nf(d.invoice.discount_amount ?? 0)}</span></div>}
+      {Number(d.invoice.tax_amount ?? 0) > 0 && <div className="flex justify-between"><span>ضريبة{adjLabel(d.invoice.tax_type, d.invoice.tax_value)}</span><span>+ {nf(d.invoice.tax_amount ?? 0)}</span></div>}
+      <div className="flex justify-between border-t pt-0.5 font-black"><span>صافي المستحق للمورد</span><span>{nf(d.invoice.total)} {d.invoice.currency_code}</span></div>
+    </div>}
   </div>;
 }
 

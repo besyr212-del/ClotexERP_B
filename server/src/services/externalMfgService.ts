@@ -467,7 +467,7 @@ export async function listBillingServiceChanges(db: Db, companyId: string, lineI
 /** تفاصيل فاتورة خدمات: كل بنودها وخدماتها ومراجع الاستلام المرتبطة (سطر واحد بالسجل، التفاصيل عند الفتح). */
 export async function getServiceInvoiceDetail(db: Db, companyId: string, invoiceId: string) {
   const inv = (await db.query(
-    `SELECT i.id, i.invoice_no, i.source, i.unlinked_reason, i.supplier_id, s.name AS supplier_name, i.supplier_invoice_no, i.supplier_invoice_date::text AS supplier_invoice_date, i.currency_code, i.total::float AS total, i.status, i.attachments, i.notes, i.created_at::text AS created_at
+    `SELECT i.id, i.invoice_no, i.source, i.unlinked_reason, i.supplier_id, s.name AS supplier_name, i.supplier_invoice_no, i.supplier_invoice_date::text AS supplier_invoice_date, i.currency_code, i.total::float AS total, COALESCE(i.subtotal, i.total)::float AS subtotal, i.discount_type, i.discount_value::float AS discount_value, i.discount_amount::float AS discount_amount, i.tax_type, i.tax_value::float AS tax_value, i.tax_amount::float AS tax_amount, i.status, i.attachments, i.notes, i.created_at::text AS created_at
        FROM external_service_invoices i JOIN suppliers s ON s.id=i.supplier_id WHERE i.id=$1 AND i.company_id=$2`, [invoiceId, companyId])).rows[0];
   if (!inv) fail('الفاتورة غير موجودة', 'NOT_FOUND');
   const lines = (await db.query(
@@ -536,7 +536,22 @@ export async function listBillingRolls(db: Db, companyId: string, f: { jobId: st
       WHERE rl.company_id=$1 AND rl.job_id=$2${batch} ORDER BY fr.item_id, fc.name_ar, fr.barcode LIMIT 5000`, params)).rows;
 }
 
+const adjustS = z.object({ type: z.enum(['FIXED', 'PERCENT']), value: z.coerce.number().min(0).max(1e9) });
+type Adjust = z.infer<typeof adjustS>;
+/** إجمالي الخدمات - الخصم (ثابت/نسبة) = بعد الخصم، + الضريبة (ثابتة/نسبة من بعد الخصم) = الصافي المستحق للمورد. */
+export function computeInvoiceAdjust(subtotal: number, discount?: Adjust | null, tax?: Adjust | null) {
+  const sub = round2(subtotal);
+  const d = discount && discount.value > 0 ? round2(discount.type === 'PERCENT' ? (sub * discount.value) / 100 : discount.value) : 0;
+  if (discount?.type === 'PERCENT' && discount.value > 100) fail('نسبة الخصم لا تتجاوز 100%');
+  if (d > sub) fail('الخصم أكبر من إجمالي الخدمات');
+  const after = round2(sub - d);
+  const t = tax && tax.value > 0 ? round2(tax.type === 'PERCENT' ? (after * tax.value) / 100 : tax.value) : 0;
+  const net = round2(after + t);
+  if (!(net > 0)) fail('صافي المستحق يجب أن يكون أكبر من صفر');
+  return { subtotal: sub, discountAmount: d, afterDiscount: after, taxAmount: t, net };
+}
 const invoiceInput = z.object({
+  discount: adjustS.optional(), tax: adjustS.optional(),
   supplierId: uuid, supplierInvoiceNo: z.string().trim().min(1).max(100), supplierInvoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), lineIds: z.array(uuid).min(1).max(1000),
   attachments: z.array(attachmentS).max(10).default([]), notes: z.string().trim().max(1000).optional(), acknowledgeUnknownBilling: z.boolean().optional(), acknowledgeOpeningBalance: z.boolean().optional(),
 }).strict();
@@ -645,19 +660,23 @@ export async function createServiceInvoices(db: PoolClient, companyId: string, u
   const byCur = new Map<string, typeof lines>();
   for (const l of lines) (byCur.get(l.currency_code) ?? byCur.set(l.currency_code, []).get(l.currency_code)!).push(l);
   const out: Array<{ id: string; invoiceNo: string; currency: string; total: number; lines: number; capitalized: number; expensed: number }> = [];
+  if (byCur.size > 1 && (input.discount?.type === 'FIXED' || input.tax?.type === 'FIXED')) fail('الخصم/الضريبة الثابتان لا يصحّان مع أكثر من عملة؛ استعمل النسبة أو أنشئ فاتورة لكل عملة');
   for (const [cur, ls] of byCur) {
-    const total = round2(ls.reduce((n, l) => n + Number(l.total), 0));
+    const subtotal = round2(ls.reduce((n, l) => n + Number(l.total), 0));
+    const adj = computeInvoiceAdjust(subtotal, input.discount, input.tax);
+    const total = adj.net;
+    const factor = subtotal > 0 ? total / subtotal : 1;
     const invoiceNo = await generateSequentialDocumentNo(db, companyId, 'EXTERNAL_SERVICE_INVOICE');
     let inv: { id: string };
     try {
       inv = (await db.query(
-        `INSERT INTO external_service_invoices (company_id,invoice_no,supplier_id,supplier_invoice_no,supplier_invoice_date,currency_code,total,attachments,notes,created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, [companyId, invoiceNo, input.supplierId, input.supplierInvoiceNo, input.supplierInvoiceDate, cur, total, JSON.stringify(input.attachments), input.notes || null, userId])).rows[0];
+        `INSERT INTO external_service_invoices (company_id,invoice_no,supplier_id,supplier_invoice_no,supplier_invoice_date,currency_code,total,attachments,notes,created_by,subtotal,discount_type,discount_value,discount_amount,tax_type,tax_value,tax_amount)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`, [companyId, invoiceNo, input.supplierId, input.supplierInvoiceNo, input.supplierInvoiceDate, cur, total, JSON.stringify(input.attachments), input.notes || null, userId, adj.subtotal, adj.discountAmount > 0 ? input.discount!.type : null, adj.discountAmount > 0 ? input.discount!.value : null, adj.discountAmount, adj.taxAmount > 0 ? input.tax!.type : null, adj.taxAmount > 0 ? input.tax!.value : null, adj.taxAmount])).rows[0];
     } catch (e) {
       if ((e as { code?: string }).code === '23505') fail('فاتورة المورد بهذا الرقم والعملة مسجّلة مسبقاً؛ لا تُكرَّر المديونية', 'DUPLICATE');
       throw e;
     }
-    const plans = await planCostLoads(db, companyId, cur, ls as unknown as BillingRow[]);
+    const plans = await planCostLoads(db, companyId, cur, (ls as unknown as BillingRow[]).map((l) => (factor === 1 ? l : { ...l, total: round2(Number(l.total) * factor) as never })));
     const capitalized = round2(plans.reduce((n, p) => n + p.capInv, 0));
     await postExternalServiceInvoiceToGl(db, { companyId, invoiceId: inv.id, invoiceNo, supplierInvoiceNo: input.supplierInvoiceNo, entryDate: input.supplierInvoiceDate, supplierId: input.supplierId, amount: total, currencyCode: cur, userId, inventoryAmount: capitalized });
     await applyCostLoads(db, companyId, inv.id, cur, plans);
@@ -668,6 +687,7 @@ export async function createServiceInvoices(db: PoolClient, companyId: string, u
 }
 
 const directInput = z.object({
+  discount: adjustS.optional(), tax: adjustS.optional(),
   supplierId: uuid, supplierInvoiceNo: z.string().trim().min(1).max(100), supplierInvoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), currencyCode: z.string().trim().min(2).max(8),
   unlinkedReason: z.string().trim().min(3).max(500), attachments: z.array(attachmentS).max(10).default([]), notes: z.string().trim().max(1000).optional(),
   lines: z.array(z.object({ serviceId: uuid, description: z.string().trim().max(300).optional(), quantity: z.coerce.number().positive().max(1e9), pricingUnit: z.enum(PRICING_UNITS), unitPrice: z.coerce.number().min(0).max(1e9) }).strict()).min(1).max(100),
@@ -681,14 +701,16 @@ export async function createDirectServiceInvoice(db: PoolClient, companyId: stri
   if (!(await db.query('SELECT 1 FROM currencies WHERE code=$1', [cur])).rows.length) fail('العملة غير موجودة');
   const linked = await listSupplierServices(db, companyId, i.supplierId, true);
   for (const l of i.lines) if (!linked.some((x) => x.service_id === l.serviceId)) fail('الخدمة غير مرتبطة بالمورد أو موقوفة');
-  const total = round2(i.lines.reduce((n, l) => n + round2(l.quantity * l.unitPrice), 0));
-  if (!(total > 0)) fail('إجمالي الفاتورة يجب أن يكون أكبر من صفر');
+  const subtotal = round2(i.lines.reduce((n, l) => n + round2(l.quantity * l.unitPrice), 0));
+  if (!(subtotal > 0)) fail('إجمالي الفاتورة يجب أن يكون أكبر من صفر');
+  const adj = computeInvoiceAdjust(subtotal, i.discount, i.tax);
+  const total = adj.net;
   const invoiceNo = await generateSequentialDocumentNo(db, companyId, 'EXTERNAL_SERVICE_INVOICE');
   let inv: { id: string };
   try {
     inv = (await db.query(
-      `INSERT INTO external_service_invoices (company_id,invoice_no,supplier_id,supplier_invoice_no,supplier_invoice_date,currency_code,total,attachments,notes,created_by,source,unlinked_reason)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'DIRECT',$11) RETURNING id`, [companyId, invoiceNo, i.supplierId, i.supplierInvoiceNo, i.supplierInvoiceDate, cur, total, JSON.stringify(i.attachments), i.notes || null, userId, i.unlinkedReason])).rows[0];
+      `INSERT INTO external_service_invoices (company_id,invoice_no,supplier_id,supplier_invoice_no,supplier_invoice_date,currency_code,total,attachments,notes,created_by,source,unlinked_reason,subtotal,discount_type,discount_value,discount_amount,tax_type,tax_value,tax_amount)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'DIRECT',$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`, [companyId, invoiceNo, i.supplierId, i.supplierInvoiceNo, i.supplierInvoiceDate, cur, total, JSON.stringify(i.attachments), i.notes || null, userId, i.unlinkedReason, adj.subtotal, adj.discountAmount > 0 ? i.discount!.type : null, adj.discountAmount > 0 ? i.discount!.value : null, adj.discountAmount, adj.taxAmount > 0 ? i.tax!.type : null, adj.taxAmount > 0 ? i.tax!.value : null, adj.taxAmount])).rows[0];
   } catch (e) {
     if ((e as { code?: string }).code === '23505') fail('فاتورة المورد بهذا الرقم والعملة مسجّلة مسبقاً؛ لا تُكرَّر المديونية', 'DUPLICATE');
     throw e;

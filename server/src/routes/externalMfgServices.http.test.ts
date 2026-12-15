@@ -190,6 +190,7 @@ test('external manufacturing: supplier services, prices, per-roll services, bill
     assert.ok(rest.some((l) => l.status === 'PRICED') && rest.filter((l) => l.status === 'INVOICED').length === 3, 'الخدمات المؤجلة تبقى مسعّرة غير مفوترة');
     const leftover = rest.find((l) => l.status === 'PRICED')!;
     assert.equal((await inv([leftover.id], { supplierInvoiceNo: 'sup-77' })).statusCode, 409, 'نفس فاتورة المورد والعملة لا تُكرَّر مديونية');
+    assert.equal((await inv([leftover.id], { supplierInvoiceNo: 'SUP-ADJ', discount: { type: 'FIXED', value: 999999 } })).statusCode, 400, 'خصم أكبر من الإجمالي مرفوض');
     // منع تسعير المهمة بالمسار القديم بعد بدء فوترتها
     assert.equal((await call('POST', `/api/external-jobs/${job1.id}/lifecycle/service-pricing`, { lines: [] })).statusCode, 400);
     // إلغاء الفاتورة يعيد البنود ويعكس القيد
@@ -197,7 +198,15 @@ test('external manufacturing: supplier services, prices, per-roll services, bill
     assert.equal((await call('POST', `${BL}/invoices/${voidId}/void`, {})).statusCode, 200);
     assert.equal((await q("SELECT count(*)::int AS n FROM journal_entries WHERE source_type='EXTERNAL_JOB_FEE_REVERSAL' AND source_id=$1", [voidId]))[0].n, 1);
     assert.equal((await q("SELECT count(*)::int AS n FROM external_service_billing_lines WHERE invoice_id=$1", [voidId]))[0].n, 0);
-    assert.equal((await inv([leftover.id, strLines[0].id, embLines[0].id], { supplierInvoiceNo: 'SUP-78' })).statusCode, 201, 'إعادة الفوترة بعد الإلغاء');
+    const adjRes = await inv([leftover.id, strLines[0].id, embLines[0].id], { supplierInvoiceNo: 'SUP-78', discount: { type: 'PERCENT', value: 10 }, tax: { type: 'PERCENT', value: 5 } });
+    assert.equal(adjRes.statusCode, 201, 'إعادة الفوترة بعد الإلغاء (مع خصم وضريبة)');
+    for (const x of data<Array<{ id: string; total: number }>>(adjRes)) {
+      const row = (await q('SELECT subtotal::float AS sub, discount_amount::float AS d, tax_amount::float AS t, total::float AS tot FROM external_service_invoices WHERE id=$1', [x.id]))[0];
+      assert.equal(Math.round((row.sub - row.d + row.t) * 100) / 100, row.tot, 'الإجمالي - الخصم + الضريبة = الصافي');
+      assert.ok(row.d > 0 && row.t > 0 && row.tot === x.total);
+      const je = await q(`SELECT sum(credit)::float AS cr, sum(debit)::float AS dr FROM journal_lines jl JOIN journal_entries e ON e.id=jl.entry_id WHERE e.source_type='EXTERNAL_JOB_FEE' AND e.source_id=$1`, [x.id]);
+      assert.equal(je[0].cr, row.tot, 'القيد يرحّل الصافي لذمة المورد'); assert.equal(je[0].dr, row.tot, 'القيد متوازن');
+    }
 
     // ── 9) استلام مصنعية من البرنامج القديم: معطّل افتراضياً، بلا إرسالية ولا حركة خروج ولا خصم ──
     const legacyBody = (extra: Record<string, unknown> = {}) => ({ requestId: randomUUID(), supplierId: s2, serviceIds: [dye.id], supplierReceiptNo: 'OLD-55', legacyDispatchNo: 'OLD-DISP-9', destinationWarehouseId: whFin, billingStatus: 'UNKNOWN',

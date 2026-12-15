@@ -30,7 +30,7 @@ export interface BillingLine {
 }
 export interface ServiceChangeLog { id: string; from_service_name: string; to_service_name: string; reason: string; changed_at: string; by: string | null }
 export interface ServiceInvoiceDetail {
-  invoice: ServiceInvoice & { attachments?: unknown; notes?: string | null; unlinked_reason?: string | null };
+  invoice: ServiceInvoice & { subtotal?: number; discount_type?: 'FIXED' | 'PERCENT' | null; discount_value?: number | null; discount_amount?: number; tax_type?: 'FIXED' | 'PERCENT' | null; tax_value?: number | null; tax_amount?: number; attachments?: unknown; notes?: string | null; unlinked_reason?: string | null };
   lines: Array<{ id: string; job_id: string; job_no: string; job_kind: string; batch_id: string | null; supplier_paper_no: string | null; received_at: string | null; receipt_no: string | null; received_service_name: string; billed_service_name: string; service_changed: boolean; service_change_reason: string | null;
     item_name: string | null; item_design_code: string | null; pricing_unit: PricingUnit; billable_qty: number; unit_price: number; currency_code: string; total: number }>;
   direct: Array<{ id: string; service_name: string; description: string | null; quantity: number; pricing_unit: PricingUnit; unit_price: number; total: number }>;
@@ -67,7 +67,7 @@ export interface BillingRoll { id: string; batch_id: string; item_id: string | n
 export const listBillingRolls = async (jobId: string, batchId?: string | null) =>
   (await apiFetch<{ ok: boolean; data: BillingRoll[] }>(`${B}/rolls?${new URLSearchParams({ jobId, ...(batchId ? { batchId } : {}) })}`)).data;
 export const excludeBilling = (ids: string[], exclude: boolean, note: string) => apiFetch<{ ok: boolean }>(`${B}/lines/exclude`, send('POST', { ids, exclude, note }));
-export const createInvoices = async (b: { supplierId: string; supplierInvoiceNo: string; supplierInvoiceDate: string; lineIds: string[]; attachments?: string[]; notes?: string; acknowledgeUnknownBilling?: boolean; acknowledgeOpeningBalance?: boolean }) =>
+export const createInvoices = async (b: { supplierId: string; supplierInvoiceNo: string; supplierInvoiceDate: string; lineIds: string[]; attachments?: string[]; notes?: string; discount?: { type: 'FIXED' | 'PERCENT'; value: number }; tax?: { type: 'FIXED' | 'PERCENT'; value: number }; acknowledgeUnknownBilling?: boolean; acknowledgeOpeningBalance?: boolean }) =>
   (await apiFetch<{ ok: boolean; data: Array<{ id: string; invoiceNo: string; currency: string; total: number; capitalized: number; expensed: number }> }>(`${B}/invoices`, send('POST', b))).data;
 export const listInvoices = async (supplierId?: string) => (await apiFetch<{ ok: boolean; data: ServiceInvoice[] }>(`${B}/invoices${supplierId ? `?supplierId=${supplierId}` : ''}`)).data;
 export const voidInvoice = (id: string) => apiFetch<{ ok: boolean }>(`${B}/invoices/${id}/void`, send('POST', {}));
