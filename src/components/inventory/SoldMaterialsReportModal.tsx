@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { ExportExcelButton } from '../../components/common/ExportExcelButton';
+import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fmtDate } from '../../lib/dateFormat';
 import { Download, Loader2, Search, X } from 'lucide-react';
 import { listSoldMaterialReport, type SoldMaterialReportRow } from '../../lib/api/soldMaterialsReportApi';
@@ -87,6 +89,7 @@ export function SoldMaterialsReportModal({ open, onClose }: { open: boolean; onC
             {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
             {exporting ? 'جاري التصدير...' : 'تصدير PDF'}
           </button>
+          <ExportExcelButton disabled={exporting || loading} onExport={() => exportHtmlToExcel(renderSoldMaterialsReportA4Html({ rows, searchQuery: search, printedAt: new Date() }), 'تقرير_خامات_مباعة', 'خامات مباعة')} onError={setError} />
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto p-5">

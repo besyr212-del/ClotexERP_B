@@ -1,4 +1,6 @@
 import React from 'react';
+import { ExportExcelButton } from '../common/ExportExcelButton';
+import { exportHtmlToExcel } from '../../lib/excelExport';
 import { Download, Loader2, Printer, X } from 'lucide-react';
 import { exportPrintHtmlToPdf, openDocumentPrintWindow, resolveElectronPdfMargins } from '../../lib/printing/documentPrint';
 import { pdfFileStem } from '../../lib/printing/documentFileNames';
@@ -158,6 +160,7 @@ export const A4PreviewModal: React.FC<A4PreviewModalProps> = ({
               {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               PDF
             </button>
+            <ExportExcelButton disabled={printing || exporting} onExport={() => exportHtmlToExcel(html, pdfFileStem(String(defaultFileName || title || 'document').trim().replace(/[\\/:*?"<>|]+/g, '_')), title)} onError={(m) => showToast({ type: 'error', message: m })} />
             <button
               type="button"
               onClick={() => void handlePrint()}

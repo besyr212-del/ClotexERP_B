@@ -1,4 +1,6 @@
 import React, { useMemo } from 'react';
+import { ExportExcelButton } from '../components/common/ExportExcelButton';
+import { exportHtmlToExcel } from '../lib/excelExport';
 import { Download, Printer, X, Loader2 } from 'lucide-react';
 import type { VoucherRow } from '../lib/api/vouchersApi';
 import { useToast } from './NonBlockingToast';
@@ -206,6 +208,8 @@ export const VoucherPrintModal: React.FC<VoucherPrintModalProps> = ({
               </>
             )}
           </button>
+
+          <ExportExcelButton disabled={printing || exporting} className="w-full border border-emerald-600 bg-white text-emerald-700 py-2.5 rounded-lg hover:bg-emerald-50 transition disabled:opacity-60 flex items-center justify-center gap-2 font-medium" onExport={() => exportHtmlToExcel(buildHtml(), pdfFileStem(buildVoucherFileName(voucher.voucher_type, String(voucher.party_name ?? '').trim() || t('voucherPrintModal.noNameFallback'), String(voucher.voucher_no ?? voucher.id))), String(voucher.voucher_no ?? 'voucher'))} onError={(m) => showToast({ type: 'error', message: m })} />
 
           <button
             type="button"

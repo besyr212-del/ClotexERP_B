@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { ExportExcelButton } from '../../components/common/ExportExcelButton';
+import { exportHtmlToExcel } from '../../lib/excelExport';
 import { Download, Printer, Settings2, X } from 'lucide-react';
 import type { FabricRollDto } from '../../lib/api/fabricRollsApi';
 import {
@@ -73,6 +75,7 @@ export function RollsReportModal({ rolls, filters, onClose }: {
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-black text-white disabled:opacity-50"><Printer className="h-4 w-4" />طباعة مباشرة</button>
             <button type="button" disabled={busy || rolls.length === 0} onClick={() => void downloadPdf()} data-testid="rolls-report-pdf"
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-black text-slate-800 disabled:opacity-50"><Download className="h-4 w-4" />تنزيل PDF</button>
+            <ExportExcelButton disabled={busy || rolls.length === 0} className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600 bg-white px-4 py-2 text-sm font-black text-emerald-700 disabled:opacity-50" onExport={() => exportHtmlToExcel(html, buildRollsReportFileName(settings.kind, printedAt), ROLLS_REPORT_TITLES[settings.kind])} onError={setMsg} />
             <button type="button" onClick={() => setEditing((v) => !v)} aria-expanded={editing} data-testid="rolls-report-edit"
               className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-sm font-black ${editing ? 'border-indigo-500 bg-indigo-50 text-indigo-800' : 'border-slate-300 bg-white text-slate-800'}`}><Settings2 className="h-4 w-4" />تعديل إعدادات الطباعة</button>
             <button type="button" onClick={onClose} className="rounded-lg border p-2" aria-label="إغلاق"><X className="h-4 w-4" /></button>

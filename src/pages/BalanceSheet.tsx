@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ExportExcelButton } from '../components/common/ExportExcelButton';
+import { exportHtmlToExcel } from '../lib/excelExport';
 import { Scale, Printer, FileDown } from 'lucide-react';
 import { useToast } from '../components/NonBlockingToast';
 import { DateInput } from '../components/common/DateInput';
@@ -78,6 +80,7 @@ export const BalanceSheet = () => {
           </select></div>
         <button onClick={() => void doPrint()} className="px-3 py-2.5 border rounded-lg flex items-center gap-2 text-sm"><Printer className="w-4 h-4" />طباعة</button>
         <button onClick={() => void doPdf()} className="px-3 py-2.5 border rounded-lg flex items-center gap-2 text-sm"><FileDown className="w-4 h-4" />PDF</button>
+        <ExportExcelButton className="px-3 py-2.5 border rounded-lg flex items-center gap-2 text-sm" onExport={async () => { const r = await getBalanceSheet(filter, '/export'); exportHtmlToExcel(renderBalanceSheetA4Html(r.data, branch), `balance-sheet-${r.data.asOf}`, 'الميزانية العمومية'); }} onError={(m) => showToast({ type: 'error', message: m })} />
       </div>
       {loading && <p className="text-slate-400 text-center">جارٍ التحميل…</p>}
       {data?.currencies.map((c) => (

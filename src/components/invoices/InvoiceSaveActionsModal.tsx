@@ -1,4 +1,6 @@
 import React from 'react';
+import { ExportExcelButton } from '../../components/common/ExportExcelButton';
+import { exportHtmlToExcel } from '../../lib/excelExport';
 import { Download, FileText, Loader2, Printer, X } from 'lucide-react';
 import type { Invoice } from '../../types';
 import { renderInvoiceStatementA4Html } from '../../lib/printing/renderInvoiceStatementA4';
@@ -149,6 +151,8 @@ export const InvoiceSaveActionsModal: React.FC<InvoiceSaveActionsModalProps> = (
             {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
             <span>{exporting ? 'جاري تجهيز PDF...' : 'تصدير PDF'}</span>
           </button>
+
+          <ExportExcelButton disabled={exporting} className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-600 bg-white px-4 py-3 font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60" onExport={() => exportHtmlToExcel(buildHtml(), pdfFileStem(defaultFileName), savedTitle)} onError={(m) => showToast({ type: 'error', message: m })} />
 
           {isDraft ? (
             <TelegramSendButton
