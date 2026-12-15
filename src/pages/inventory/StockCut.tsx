@@ -39,10 +39,10 @@ export default function StockCut() {
   useEffect(load, [load]);
 
   const rowsRef = useRef(rows); rowsRef.current = rows;
-  const addBarcodes = async (raw: string): Promise<{ ok: boolean; message?: string }> => {
+  const addBarcodes = async (raw: string): Promise<{ ok: boolean; message?: string; meters?: number }> => {
     const codes = [...new Set(raw.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
     if (!codes.length) return { ok: false, message: 'باركود فارغ' };
-    let verdict: { ok: boolean; message?: string } = { ok: true };
+    let verdict: { ok: boolean; message?: string; meters?: number } = { ok: true };
     try {
       const found = await bulkLookupRolls(codes);
       const missing = codes.filter((c) => !found.some((f) => f.barcode.toUpperCase() === c.toUpperCase()));
@@ -51,6 +51,7 @@ export default function StockCut() {
         if (rowsRef.current.some((x) => x.roll.id === f.id)) verdict = { ok: false, message: 'مضاف مسبقاً' };
         else if (f.status !== 'AVAILABLE') verdict = { ok: false, message: `حالته ${f.status} — لا يُقصّ` };
         else if (f.entry_basis === 'WEIGHT') verdict = { ok: false, message: 'مُدخل بالوزن — القص بالمتر فقط' };
+        else verdict = { ok: verdict.ok, message: verdict.message, meters: Number(f.length_m) || 0 };
       }
       setRows((cur) => {
         const next = [...cur];

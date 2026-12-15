@@ -20,7 +20,7 @@ const FORMATS = [
 export { createScanDeduper };
 
 /** نتيجة اختيارية يعيدها المستدعي: ok=false تعني تكراراً/غير موجود/غير صالح لهذه العملية → تنبيه أحمر قصير دون إيقاف القراءة. */
-export type ScanResult = void | { ok: boolean; message?: string } | Promise<void | { ok: boolean; message?: string }>;
+export type ScanResult = void | { ok: boolean; message?: string; meters?: number } | Promise<void | { ok: boolean; message?: string; meters?: number }>;
 
 let audioCtx: AudioContext | null = null;
 function beep(ok: boolean) {
@@ -49,6 +49,7 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
   const [recent, setRecent] = useState<Array<{ code: string; ok: boolean }>>([]);
   const [zoomCaps, setZoomCaps] = useState<{ min: number; max: number; step: number } | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [meters, setMeters] = useState(0);
   const videoRef = useRef<HTMLVideoElement>(null);
   const stopRef = useRef<(() => void) | null>(null);
   const trackRef = useRef<MediaStreamTrack | null>(null);
@@ -76,7 +77,7 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
   useEffect(() => {
     if (!open) return undefined;
     dedupe.current = createScanDeduper(dedupeMs);
-    setError(''); setTorchOn(false); setTorchOk(false); setCount(0); setLast(''); setRecent([]); setFlash(null); setZoomCaps(null);
+    setError(''); setTorchOn(false); setTorchOk(false); setCount(0); setLast(''); setRecent([]); setFlash(null); setZoomCaps(null); setMeters(0);
     if (!navigator.mediaDevices?.getUserMedia) {
       setError('الكاميرا غير متاحة: يلزم فتح النظام عبر HTTPS من متصفح يدعم الكاميرا.');
       return undefined;
@@ -96,10 +97,10 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
               if (!code || !dedupe.current(code)) return;
               setLast(code);
               void (async () => {
-                let res: { ok: boolean; message?: string } = { ok: true };
+                let res: { ok: boolean; message?: string; meters?: number } = { ok: true };
                 try { const r = await onDetectRef.current(code); if (r && typeof r === 'object') res = r; } catch { res = { ok: false, message: 'تعذّر معالجة الباركود' }; }
                 if (cancelled) return;
-                if (res.ok) setCount((c) => c + 1);
+                if (res.ok) { setCount((c) => c + 1); setMeters((m) => m + (Number(res.meters) || 0)); }
                 beep(res.ok);
                 try { navigator.vibrate?.(res.ok ? 60 : [80, 60, 80]); } catch { /* ignore */ }
                 setFlash({ ok: res.ok, message: res.message ?? (res.ok ? '' : 'غير مقبول') });
@@ -157,7 +158,8 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
       <div className="space-y-1 p-3 text-center text-sm">
         {error ? <p className="font-bold text-rose-300" role="alert">{error}</p>
           : <p className="text-slate-200">وجّه الكاميرا نحو الباركود{mode === 'batch' ? ' — يقرأ تباعاً دون تكرار' : ''}</p>}
-        {last && <p className="font-mono text-emerald-300" dir="ltr" data-testid="scan-last">{last}{mode === 'batch' ? `  (${count})` : ''}</p>}
+        {last && <p className="font-mono text-emerald-300" dir="ltr" data-testid="scan-last">{last}</p>}
+        {mode === 'batch' && count > 0 && <p className="font-bold text-emerald-300" data-testid="scan-accepted">المقبول فعلياً: {count} توب{meters > 0 ? ` · ${meters.toLocaleString('en-US', { maximumFractionDigits: 2 })} م` : ''}</p>}
         {zoomCaps && <input type="range" aria-label="تقريب" min={zoomCaps.min} max={zoomCaps.max} step={zoomCaps.step} value={zoom} onChange={(e) => void applyZoom(Number(e.target.value))} className="w-48" />}
         {mode === 'batch' && recent.length > 0 && <ul className="mx-auto max-w-sm space-y-0.5 text-xs" dir="ltr" data-testid="scan-recent">{recent.map((r, i) => <li key={`${r.code}-${i}`} className={r.ok ? 'text-emerald-300' : 'text-rose-300'}>{r.ok ? '✔' : '✖'} {r.code}</li>)}</ul>}
         {mode === 'batch' && <button type="button" onClick={() => { stop(); onClose(); }} className="rounded-lg bg-emerald-600 px-4 py-2 font-bold">تم</button>}

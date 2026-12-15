@@ -134,7 +134,7 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
     return [...m.values()];
   }, [sel]);
   const add = (r: FabricRollDto) => setSel((m) => new Map(m).set(r.id, toPick(r)));
-  const scan = async (code: string): Promise<{ ok: boolean; message?: string }> => {
+  const scan = async (code: string): Promise<{ ok: boolean; message?: string; meters?: number }> => {
     const c = code.trim(); if (!c) return { ok: false, message: 'باركود فارغ' };
     try {
       const r = await listFabricRolls({ barcode: c, pageSize: 5 });
@@ -142,7 +142,7 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
       if (!roll) { showToast({ type: 'error', message: `الباركود ${c} غير موجود` }); return { ok: false, message: 'غير موجود' }; }
       if (roll.status !== 'AVAILABLE' && !original.has(roll.id)) { showToast({ type: 'error', message: `التوب ${c} غير متاح (${roll.reservation_no ? 'محجوز ' + roll.reservation_no : roll.status})` }); return { ok: false, message: roll.reservation_no ? 'محجوز' : 'غير متاح' }; }
       add(roll);
-      return { ok: true };
+      return { ok: true, meters: Number(roll.length_m) || 0 };
     } catch (e) { showToast({ type: 'error', message: errMsg(e) }); return { ok: false, message: 'تعذّر' }; }
   };
 

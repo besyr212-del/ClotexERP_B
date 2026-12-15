@@ -305,7 +305,16 @@ export const ExternalJobReceipt = () => {
               </li>))}
           </ul>
           <div className="flex flex-wrap items-end gap-2">
-            <BarcodeScanButton mode="single" onDetect={(code) => setDraftBarcode(code)} className="inline-flex items-center rounded border border-slate-300 bg-white p-1.5 text-slate-700" />
+            <BarcodeScanButton mode="single" onDetect={async (code) => {
+              try {
+                const res = await listFabricRolls({ barcode: code.trim(), pageSize: 5 });
+                const roll = res.data.find((r) => r.barcode.trim().toLowerCase() === code.trim().toLowerCase());
+                if (!roll) return { ok: false, message: t('draft.notFound') };
+                if (roll.status !== 'AVAILABLE') return { ok: false, message: t('draft.notAvailable') };
+                if (job.lines.some((x) => x.roll_id === roll.id)) return { ok: false, message: 'مضاف مسبقاً' };
+                setDraftBarcode(code); return { ok: true, meters: Number(roll.length_m) || 0 };
+              } catch { return { ok: false, message: 'تعذّر التحقق' }; }
+            }} className="inline-flex items-center rounded border border-slate-300 bg-white p-1.5 text-slate-700" />
             <input value={draftBarcode} onChange={(e) => setDraftBarcode(e.target.value)} placeholder={t('draft.addBarcode')} className="rounded border px-2 py-1 text-sm font-mono" />
             <button type="button" disabled={draftBusy || !draftBarcode.trim()} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold disabled:opacity-50"
               onClick={() => void runDraft(async () => {

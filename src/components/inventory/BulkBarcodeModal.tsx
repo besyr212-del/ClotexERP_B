@@ -61,8 +61,8 @@ export function BulkBarcodeModal({ open, onClose, title, rules, onAdd, precondit
   };
 
   /** قراءة من الكاميرا: تحقق فوري من الباركود وإضافته للقائمة دون إغلاق الكاميرا؛ التكرار/غير الصالح يُنبَّه عليه ولا يوقف القراءة. */
-  const onCamera = (code: string): Promise<{ ok: boolean; message?: string }> => {
-    const job = camQueue.current.then(async (): Promise<{ ok: boolean; message?: string }> => {
+  const onCamera = (code: string): Promise<{ ok: boolean; message?: string; meters?: number }> => {
+    const job = camQueue.current.then(async (): Promise<{ ok: boolean; message?: string; meters?: number }> => {
       const barcode = code.trim();
       if (!barcode) return { ok: false, message: 'باركود فارغ' };
       if (rowsRef.current.some((r) => r.barcode === barcode && r.status !== 'DUPLICATE')) {
@@ -73,7 +73,7 @@ export function BulkBarcodeModal({ open, onClose, title, rules, onAdd, precondit
       if (!row) return { ok: false, message: 'تعذّر التحقق' };
       setRows((prev) => [...prev, row]);
       setMessage(row.status === 'OK' ? `✔ ${barcode}` : `⚠ ${barcode}: ${row.reason}`);
-      return row.status === 'OK' ? { ok: true } : { ok: false, message: row.reason || TONE[row.status].label };
+      return row.status === 'OK' ? { ok: true, meters: row.roll && rollUnitOf(row.roll) === 'm' ? rollQty(row.roll) : 0 } : { ok: false, message: row.reason || TONE[row.status].label };
     });
     camQueue.current = job.then(() => undefined, () => undefined);
     return job;

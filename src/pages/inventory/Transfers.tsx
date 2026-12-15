@@ -249,7 +249,7 @@ export const Transfers = () => {
   }, [t, fromWarehouseId, fromLocationId]);
 
   const camQueue = useRef<Promise<void>>(Promise.resolve());
-  const handleScanCommit = async (override?: string): Promise<{ ok: boolean; message?: string }> => {
+  const handleScanCommit = async (override?: string): Promise<{ ok: boolean; message?: string; meters?: number }> => {
     if (scanBusy || operationLock.current) return { ok: false, message: 'جارٍ المعالجة — أعد المسح' };
     const requestedScope = sourceScope.current;
     const code = (override ?? scanInput).trim();
@@ -283,7 +283,7 @@ export const Transfers = () => {
       addRoll(roll);
       setScanInput('');
       scanRef.current?.focus();
-      return { ok: true };
+      return { ok: true, meters: Number(roll.length_m) || 0 };
     } catch (e) {
       setErr(e instanceof ApiRequestError ? e.message : t('errors.searchFailed'));
       return { ok: false, message: t('errors.searchFailed') };

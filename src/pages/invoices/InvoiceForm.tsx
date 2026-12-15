@@ -19,6 +19,7 @@ import {
   getFabricRoll,
   completeMissingRollFields,
   type FabricRollDto,
+  bulkLookupRolls,
 } from '../../lib/api/fabricRollsApi';
 import { BulkBarcodeModal } from '../../components/inventory/BulkBarcodeModal';
 import { ROLL_STATUS_REASON, type BulkRules } from '../../lib/bulkBarcode';
@@ -2049,6 +2050,21 @@ export const InvoiceForm = () => {
     alreadyInDocument: (roll) => items.some((line) => incomingStockConflictsWithLine(line, -1, roll as unknown as Record<string, unknown>)),
   };
 
+  /** تحقق قبل قبول قراءة الكاميرا في سطر الفاتورة: القبول الأخضر لا يظهر إلا لتوب مقبول فعلاً في هذه العملية. */
+  const verifyLineScan = async (code: string): Promise<{ ok: boolean; message?: string; meters?: number }> => {
+    if (!isSales) return { ok: true };
+    const raw = normalizeScannedPayload(code);
+    const key = parseRollIdentityQrPayload(raw)?.barcode || raw;
+    try {
+      const roll = (await bulkLookupRolls([key]))[0];
+      if (!roll) return { ok: false, message: 'غير موجود في النظام' };
+      if (bulkRules.alreadyInDocument(roll)) return { ok: false, message: 'موجود مسبقاً في الفاتورة' };
+      const why = bulkRules.reject(roll);
+      if (why) return { ok: false, message: why };
+      return { ok: true, meters: Number(roll.length_m) || 0 };
+    } catch { return { ok: false, message: 'تعذّر التحقق من الباركود' }; }
+  };
+
   /** يضيف الأتواب الصالحة كسطور مستقلة بنفس منطق الإدخال الفردي — بلا تأكيد ولا قيد مالي (تبقى مسودة). */
   const addBulkRolls = (rolls: FabricRollDto[]) => {
     if (!rolls.length) return;
@@ -3674,7 +3690,7 @@ export const InvoiceForm = () => {
                             className="w-full bg-white border border-slate-200 rounded pr-9 pl-9 py-1.5 focus:outline-none focus:border-indigo-500 shadow-sm font-mono text-xs"
                             dir="ltr"
                           />
-                          <BarcodeScanButton mode="single" onDetect={(code) => { updateItem(item.id, 'supplierBarcode', code); setLatestScannedLineId(item.id); void handleBarcodeFieldSubmit(item.id, code.trim(), null); }} className="absolute left-1 top-1 inline-flex items-center rounded p-1 text-slate-500 hover:bg-slate-100" />
+                          <BarcodeScanButton mode="single" onDetect={async (code) => { const v = await verifyLineScan(code); if (v.ok) { updateItem(item.id, 'supplierBarcode', code); setLatestScannedLineId(item.id); void handleBarcodeFieldSubmit(item.id, code.trim(), null); } return v; }} className="absolute left-1 top-1 inline-flex items-center rounded p-1 text-slate-500 hover:bg-slate-100" />
                         </div>
                       </td>
                       <td className="p-2">

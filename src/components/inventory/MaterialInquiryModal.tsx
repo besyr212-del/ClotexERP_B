@@ -4,7 +4,7 @@ import { BulkInquiryModal } from './BulkInquiryModal';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Package, Palette, Printer, Search, X } from 'lucide-react';
-import { listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
+import { bulkLookupRolls, listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
 import { getFabricItem, listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
 import { ApiRequestError } from '../../lib/api/client';
 import { lookupCartelaScan, type CartelaColorLookupResult } from '../../lib/api/cartelaColorApi';
@@ -395,7 +395,14 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
               />
             </div>
             <button type="button" data-testid="open-bulk-inquiry" onClick={() => setBulkInqOpen(true)} className="inline-flex items-center justify-center rounded-xl border-2 border-emerald-200 bg-white px-3 text-sm font-black text-emerald-700 hover:bg-emerald-50">استعلام جماعي</button>
-            <BarcodeScanButton onDetect={(code) => { scannedRef.current = true; setQuery(code); void runSearch(code); }} className="inline-flex items-center justify-center rounded-xl border-2 border-emerald-200 bg-white px-3 text-emerald-700 hover:bg-emerald-50" />
+            <BarcodeScanButton onDetect={async (code) => {
+              try {
+                const found = await bulkLookupRolls([code.trim()]);
+                if (!found.length) return { ok: false, message: 'غير موجود في النظام' };
+                scannedRef.current = true; setQuery(code); void runSearch(code);
+                return { ok: true, meters: Number(found[0].length_m) || 0 };
+              } catch { return { ok: false, message: 'تعذّر التحقق' }; }
+            }} className="inline-flex items-center justify-center rounded-xl border-2 border-emerald-200 bg-white px-3 text-emerald-700 hover:bg-emerald-50" />
             </div>
             <p className="mt-1.5 text-xs text-slate-500">
               {loading ? t('search.searching') : t('search.hint')}

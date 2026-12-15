@@ -67,7 +67,7 @@ export function BulkInquiryModal({ open, onClose }: Props) {
     const dup = found.length - fresh.length;
     setRolls((prev) => [...prev, ...fresh]);
     setMissing((prev) => [...new Set([...prev, ...notFound])]);
-    return { added: fresh.length, dup, notFound };
+    return { added: fresh.length, dup, notFound, addedMeters: fresh.reduce((a, r) => a + (rollUnitOf(r) === 'm' ? rollQty(r) : 0), 0) };
   };
 
   const onSearch = async () => {
@@ -83,15 +83,15 @@ export function BulkInquiryModal({ open, onClose }: Props) {
     } finally { setBusy(false); }
   };
 
-  const onCamera = (code: string): Promise<{ ok: boolean; message?: string }> => {
-    const job = queue.current.then(async (): Promise<{ ok: boolean; message?: string }> => {
+  const onCamera = (code: string): Promise<{ ok: boolean; message?: string; meters?: number }> => {
+    const job = queue.current.then(async (): Promise<{ ok: boolean; message?: string; meters?: number }> => {
       const c = code.trim();
       if (!c) return { ok: false, message: 'باركود فارغ' };
       if (rollsRef.current.some((r) => r.barcode === c)) { setMessage(`⚠ مكرر: ${c}`); return { ok: false, message: 'مكرر — موجود في النتائج' }; }
       try {
         const r = await lookup([c]);
         setMessage(r.notFound.length ? `⚠ غير موجود: ${c}` : `✔ ${c}`);
-        return r.notFound.length ? { ok: false, message: 'غير موجود في النظام' } : { ok: true };
+        return r.notFound.length ? { ok: false, message: 'غير موجود في النظام' } : { ok: true, meters: r.addedMeters };
       } catch { setMessage('تعذّر الاستعلام.'); return { ok: false, message: 'تعذّر الاستعلام' }; }
     });
     queue.current = job.then(() => undefined, () => undefined);
