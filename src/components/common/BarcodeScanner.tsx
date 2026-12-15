@@ -19,14 +19,36 @@ const FORMATS = [
 
 export { createScanDeduper };
 
+/** نتيجة اختيارية يعيدها المستدعي: ok=false تعني تكراراً/غير موجود/غير صالح لهذه العملية → تنبيه أحمر قصير دون إيقاف القراءة. */
+export type ScanResult = void | { ok: boolean; message?: string } | Promise<void | { ok: boolean; message?: string }>;
+
+let audioCtx: AudioContext | null = null;
+function beep(ok: boolean) {
+  try {
+    const AC = (window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return;
+    audioCtx = audioCtx ?? new AC();
+    const tone = (freq: number, at: number, dur: number) => {
+      const o = audioCtx!.createOscillator(); const g = audioCtx!.createGain();
+      o.frequency.value = freq; g.gain.value = 0.15; o.connect(g); g.connect(audioCtx!.destination);
+      o.start(audioCtx!.currentTime + at); o.stop(audioCtx!.currentTime + at + dur);
+    };
+    if (ok) tone(1100, 0, 0.1); else { tone(300, 0, 0.14); tone(240, 0.18, 0.18); }
+  } catch { /* الصوت اختياري */ }
+}
+
 export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', dedupeMs = 3000, title = 'مسح الباركود بالكاميرا' }: {
   open: boolean;
   onClose: () => void;
-  onDetect: (code: string) => void;
+  onDetect: (code: string) => ScanResult;
   mode?: BarcodeScanMode;
   dedupeMs?: number;
   title?: string;
 }) {
+  const [flash, setFlash] = useState<{ ok: boolean; message: string } | null>(null);
+  const [recent, setRecent] = useState<Array<{ code: string; ok: boolean }>>([]);
+  const [zoomCaps, setZoomCaps] = useState<{ min: number; max: number; step: number } | null>(null);
+  const [zoom, setZoom] = useState(1);
   const videoRef = useRef<HTMLVideoElement>(null);
   const stopRef = useRef<(() => void) | null>(null);
   const trackRef = useRef<MediaStreamTrack | null>(null);
@@ -52,7 +74,7 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
   useEffect(() => {
     if (!open) return undefined;
     dedupe.current = createScanDeduper(dedupeMs);
-    setError(''); setTorchOn(false); setTorchOk(false); setCount(0); setLast('');
+    setError(''); setTorchOn(false); setTorchOk(false); setCount(0); setLast(''); setRecent([]); setFlash(null); setZoomCaps(null);
     if (!navigator.mediaDevices?.getUserMedia) {
       setError('الكاميرا غير متاحة: يلزم فتح النظام عبر HTTPS من متصفح يدعم الكاميرا.');
       return undefined;
@@ -70,10 +92,19 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
             if (result) {
               const code = result.getText();
               if (!code || !dedupe.current(code)) return;
-              setLast(code); setCount((c) => c + 1);
-              try { navigator.vibrate?.(60); } catch { /* ignore */ }
-              onDetectRef.current(code);
-              if (mode === 'single') { stop(); onClose(); }
+              setLast(code);
+              void (async () => {
+                let res: { ok: boolean; message?: string } = { ok: true };
+                try { const r = await onDetectRef.current(code); if (r && typeof r === 'object') res = r; } catch { res = { ok: false, message: 'تعذّر معالجة الباركود' }; }
+                if (cancelled) return;
+                if (res.ok) setCount((c) => c + 1);
+                beep(res.ok);
+                try { navigator.vibrate?.(res.ok ? 60 : [80, 60, 80]); } catch { /* ignore */ }
+                setFlash({ ok: res.ok, message: res.message ?? (res.ok ? '' : 'غير مقبول') });
+                setRecent((r) => [{ code, ok: res.ok }, ...r].slice(0, 6));
+                window.setTimeout(() => setFlash(null), 900);
+                if (mode === 'single' && res.ok) { stop(); onClose(); }
+              })();
             } else if (err && !(err instanceof NotFoundException)) {
               /* أخطاء فك الترميز العابرة تُتجاهل */
             }
@@ -85,6 +116,8 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
         trackRef.current = track;
         const caps = (track?.getCapabilities?.() ?? {}) as { torch?: boolean };
         setTorchOk(!!caps.torch);
+        const zc = ((track?.getCapabilities?.() ?? {}) as { zoom?: { min: number; max: number; step?: number } }).zoom;
+        if (zc && zc.max > zc.min) { setZoomCaps({ min: zc.min, max: zc.max, step: zc.step || 0.1 }); setZoom(zc.min); }
       } catch (e) {
         const name = (e as { name?: string })?.name;
         setError(name === 'NotAllowedError' ? 'تم رفض إذن الكاميرا. اسمح بالوصول للكاميرا من إعدادات المتصفح ثم أعد المحاولة.'
@@ -99,6 +132,11 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
     try { await tr.applyConstraints({ advanced: [{ torch: !torchOn } as MediaTrackConstraintSet] }); setTorchOn((v) => !v); } catch { setTorchOk(false); }
   };
 
+  const applyZoom = async (z: number) => {
+    setZoom(z);
+    try { await trackRef.current?.applyConstraints({ advanced: [{ zoom: z } as MediaTrackConstraintSet] }); } catch { /* غير مدعوم */ }
+  };
+
   if (!open) return null;
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={title} data-testid="barcode-scanner" className="fixed inset-0 z-[100] flex flex-col bg-black/90 text-white" dir="rtl">
@@ -111,12 +149,15 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
       </div>
       <div className="relative flex-1">
         <video ref={videoRef} className="h-full w-full object-cover" playsInline muted autoPlay />
-        <div className="pointer-events-none absolute inset-x-6 top-1/2 h-32 -translate-y-1/2 rounded-xl border-2 border-emerald-400/90" />
+        <div className={`pointer-events-none absolute inset-x-6 top-1/2 h-32 -translate-y-1/2 rounded-xl border-4 transition-colors ${flash ? (flash.ok ? 'border-emerald-400 bg-emerald-400/25' : 'border-rose-500 bg-rose-500/25') : 'border-emerald-400/90'}`} data-testid="scan-frame" data-state={flash ? (flash.ok ? 'ok' : 'bad') : 'idle'} />
+        {flash && !flash.ok && <div className="pointer-events-none absolute inset-x-6 top-[calc(50%+5rem)] rounded-lg bg-rose-600 px-3 py-2 text-center text-sm font-black" role="alert" data-testid="scan-alert">{flash.message}</div>}
       </div>
       <div className="space-y-1 p-3 text-center text-sm">
         {error ? <p className="font-bold text-rose-300" role="alert">{error}</p>
           : <p className="text-slate-200">وجّه الكاميرا نحو الباركود{mode === 'batch' ? ' — يقرأ تباعاً دون تكرار' : ''}</p>}
         {last && <p className="font-mono text-emerald-300" dir="ltr" data-testid="scan-last">{last}{mode === 'batch' ? `  (${count})` : ''}</p>}
+        {zoomCaps && <input type="range" aria-label="تقريب" min={zoomCaps.min} max={zoomCaps.max} step={zoomCaps.step} value={zoom} onChange={(e) => void applyZoom(Number(e.target.value))} className="w-48" />}
+        {mode === 'batch' && recent.length > 0 && <ul className="mx-auto max-w-sm space-y-0.5 text-xs" dir="ltr" data-testid="scan-recent">{recent.map((r, i) => <li key={`${r.code}-${i}`} className={r.ok ? 'text-emerald-300' : 'text-rose-300'}>{r.ok ? '✔' : '✖'} {r.code}</li>)}</ul>}
         {mode === 'batch' && <button type="button" onClick={() => { stop(); onClose(); }} className="rounded-lg bg-emerald-600 px-4 py-2 font-bold">تم</button>}
       </div>
     </div>,
@@ -126,7 +167,7 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
 
 /** زر أيقونة الكاميرا بجانب حقل البحث — يفتح القارئ الموحّد. */
 export function BarcodeScanButton({ onDetect, mode = 'single', className = '', title = 'مسح الباركود بالكاميرا' }: {
-  onDetect: (code: string) => void; mode?: BarcodeScanMode; className?: string; title?: string;
+  onDetect: (code: string) => ScanResult; mode?: BarcodeScanMode; className?: string; title?: string;
 }) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);

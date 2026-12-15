@@ -61,19 +61,22 @@ export function BulkBarcodeModal({ open, onClose, title, rules, onAdd, precondit
   };
 
   /** قراءة من الكاميرا: تحقق فوري من الباركود وإضافته للقائمة دون إغلاق الكاميرا؛ التكرار/غير الصالح يُنبَّه عليه ولا يوقف القراءة. */
-  const onCamera = (code: string) => {
-    camQueue.current = camQueue.current.then(async () => {
+  const onCamera = (code: string): Promise<{ ok: boolean; message?: string }> => {
+    const job = camQueue.current.then(async (): Promise<{ ok: boolean; message?: string }> => {
       const barcode = code.trim();
-      if (!barcode) return;
+      if (!barcode) return { ok: false, message: 'باركود فارغ' };
       if (rowsRef.current.some((r) => r.barcode === barcode && r.status !== 'DUPLICATE')) {
-        setMessage(`⚠ مكرر: ${barcode} موجود في القائمة`); return;
+        setMessage(`⚠ مكرر: ${barcode} موجود في القائمة`); return { ok: false, message: 'مكرر — موجود في القائمة' };
       }
       const r = await verify(parseBarcodeList(barcode));
       const row = r?.find((x) => x.status !== 'DUPLICATE');
-      if (!row) return;
+      if (!row) return { ok: false, message: 'تعذّر التحقق' };
       setRows((prev) => [...prev, row]);
       setMessage(row.status === 'OK' ? `✔ ${barcode}` : `⚠ ${barcode}: ${row.reason}`);
+      return row.status === 'OK' ? { ok: true } : { ok: false, message: row.reason || TONE[row.status].label };
     });
+    camQueue.current = job.then(() => undefined, () => undefined);
+    return job;
   };
 
   const removeLast = () => setRows((prev) => prev.slice(0, -1));

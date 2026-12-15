@@ -83,16 +83,19 @@ export function BulkInquiryModal({ open, onClose }: Props) {
     } finally { setBusy(false); }
   };
 
-  const onCamera = (code: string) => {
-    queue.current = queue.current.then(async () => {
+  const onCamera = (code: string): Promise<{ ok: boolean; message?: string }> => {
+    const job = queue.current.then(async (): Promise<{ ok: boolean; message?: string }> => {
       const c = code.trim();
-      if (!c) return;
-      if (rollsRef.current.some((r) => r.barcode === c)) { setMessage(`⚠ مكرر: ${c}`); return; }
+      if (!c) return { ok: false, message: 'باركود فارغ' };
+      if (rollsRef.current.some((r) => r.barcode === c)) { setMessage(`⚠ مكرر: ${c}`); return { ok: false, message: 'مكرر — موجود في النتائج' }; }
       try {
         const r = await lookup([c]);
         setMessage(r.notFound.length ? `⚠ غير موجود: ${c}` : `✔ ${c}`);
-      } catch { setMessage('تعذّر الاستعلام.'); }
+        return r.notFound.length ? { ok: false, message: 'غير موجود في النظام' } : { ok: true };
+      } catch { setMessage('تعذّر الاستعلام.'); return { ok: false, message: 'تعذّر الاستعلام' }; }
     });
+    queue.current = job.then(() => undefined, () => undefined);
+    return job;
   };
 
   const removeRoll = (barcode: string) => setRolls((p) => p.filter((r) => r.barcode !== barcode));
