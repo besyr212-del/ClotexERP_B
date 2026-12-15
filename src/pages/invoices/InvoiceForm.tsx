@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser, canEditDirectUser } from '../../lib/priceAccess';
 import { EditRequestBar } from '../../components/EditRequestBar';
@@ -3670,9 +3671,10 @@ export const InvoiceForm = () => {
                               }
                               handleInvoiceLineEnter(e, item);
                             }}
-                            className="w-full bg-white border border-slate-200 rounded pr-9 pl-2 py-1.5 focus:outline-none focus:border-indigo-500 shadow-sm font-mono text-xs"
+                            className="w-full bg-white border border-slate-200 rounded pr-9 pl-9 py-1.5 focus:outline-none focus:border-indigo-500 shadow-sm font-mono text-xs"
                             dir="ltr"
                           />
+                          <BarcodeScanButton mode="single" onDetect={(code) => { updateItem(item.id, 'supplierBarcode', code); setLatestScannedLineId(item.id); void handleBarcodeFieldSubmit(item.id, code.trim(), null); }} className="absolute left-1 top-1 inline-flex items-center rounded p-1 text-slate-500 hover:bg-slate-100" />
                         </div>
                       </td>
                       <td className="p-2">

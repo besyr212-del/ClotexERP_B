@@ -1,4 +1,5 @@
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
+import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { fmtDate } from '../../lib/dateFormat';
 import { fmtDateTime } from '../../lib/dateFormat';
 import { displayItemCode } from '../../lib/importDisplay';
@@ -304,6 +305,7 @@ export const ExternalJobReceipt = () => {
               </li>))}
           </ul>
           <div className="flex flex-wrap items-end gap-2">
+            <BarcodeScanButton mode="single" onDetect={(code) => setDraftBarcode(code)} className="inline-flex items-center rounded border border-slate-300 bg-white p-1.5 text-slate-700" />
             <input value={draftBarcode} onChange={(e) => setDraftBarcode(e.target.value)} placeholder={t('draft.addBarcode')} className="rounded border px-2 py-1 text-sm font-mono" />
             <button type="button" disabled={draftBusy || !draftBarcode.trim()} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold disabled:opacity-50"
               onClick={() => void runDraft(async () => {
