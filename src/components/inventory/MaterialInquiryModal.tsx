@@ -1,5 +1,6 @@
 import { displayItemCode } from '../../lib/importDisplay';
 import { BarcodeScanButton } from '../common/BarcodeScanner';
+import { BulkInquiryModal } from './BulkInquiryModal';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Package, Palette, Printer, Search, X } from 'lucide-react';
@@ -54,6 +55,7 @@ function buildBuckets(rolls: FabricRollDto[], pick: (roll: FabricRollDto) => str
 const qty = (m: number, kg: number) => (m > 0 || kg <= 0 ? `${m.toFixed(2)} م` : `${kg.toFixed(1)} كغ`);
 
 export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
+  const [bulkInqOpen, setBulkInqOpen] = useState(false);
   const { t } = useTranslation('materialInquiry');
   const inputRef = useRef<HTMLInputElement>(null);
   const requestIdRef = useRef(0);
@@ -329,6 +331,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
       role="dialog"
       aria-modal="true"
     >
+    <BulkInquiryModal open={bulkInqOpen} onClose={() => setBulkInqOpen(false)} />
     {printCtx && <InventoryPrintOptionsModal ctx={printCtx} onClose={() => setPrintCtx(null)} />}
     {colorStickersOpen && <ColorInventoryStickersModal rolls={visibleRolls} onClose={() => setColorStickersOpen(false)} />}
       <div className="my-6 w-full max-w-3xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
@@ -391,6 +394,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                 className="w-full rounded-xl border-2 border-emerald-200 bg-white py-3 pr-11 pl-20 text-base font-bold text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/15"
               />
             </div>
+            <button type="button" data-testid="open-bulk-inquiry" onClick={() => setBulkInqOpen(true)} className="inline-flex items-center justify-center rounded-xl border-2 border-emerald-200 bg-white px-3 text-sm font-black text-emerald-700 hover:bg-emerald-50">استعلام جماعي</button>
             <BarcodeScanButton onDetect={(code) => { scannedRef.current = true; setQuery(code); void runSearch(code); }} className="inline-flex items-center justify-center rounded-xl border-2 border-emerald-200 bg-white px-3 text-emerald-700 hover:bg-emerald-50" />
             </div>
             <p className="mt-1.5 text-xs text-slate-500">
