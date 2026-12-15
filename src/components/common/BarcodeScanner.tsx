@@ -22,18 +22,57 @@ export { createScanDeduper };
 /** نتيجة اختيارية يعيدها المستدعي: ok=false تعني تكراراً/غير موجود/غير صالح لهذه العملية → تنبيه أحمر قصير دون إيقاف القراءة. */
 export type ScanResult = void | { ok: boolean; message?: string; meters?: number } | Promise<void | { ok: boolean; message?: string; meters?: number }>;
 
+/**
+ * صوت القبول/الرفض. على iPhone: WebAudio يتبع مفتاح الصامت ويحتاج فتحاً بلمسة، و`navigator.vibrate` غير مدعوم أصلاً؛
+ * لذلك نستعمل عنصر <audio> (يعمل غالباً حتى مع الصامت) بعد «تهيئته» داخل لمسة المستخدم، مع WebAudio كاحتياط،
+ * والإشعار البصري الكبير (إطار + علامة ✔/✖ + نص) هو الضمان الأساسي حين لا يعمل الصوت ولا الاهتزاز.
+ */
 let audioCtx: AudioContext | null = null;
+const wavUrls: { ok?: string; bad?: string } = {};
+const audioEls: { ok?: HTMLAudioElement; bad?: HTMLAudioElement } = {};
+function makeWav(tones: Array<[number, number]>): string {
+  const rate = 22050;
+  const parts: number[] = [];
+  for (const [freq, ms] of tones) {
+    const n = Math.floor((rate * ms) / 1000);
+    for (let k = 0; k < n; k++) parts.push(Math.round(Math.sin((2 * Math.PI * freq * k) / rate) * 0.6 * 32767 * Math.min(1, (n - k) / 400)));
+    for (let k = 0; k < Math.floor(rate * 0.04); k++) parts.push(0);
+  }
+  const buf = new ArrayBuffer(44 + parts.length * 2); const v = new DataView(buf);
+  const w = (o: number, str: string) => { for (let k = 0; k < str.length; k++) v.setUint8(o + k, str.charCodeAt(k)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + parts.length * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, parts.length * 2, true);
+  parts.forEach((x, k) => v.setInt16(44 + k * 2, x, true));
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+/** يُستدعى من داخل لمسة (زر فتح الكاميرا): يهيّئ الصوت لتعمل النغمات لاحقاً على iPhone. */
+export function primeScannerAudio() {
+  try {
+    wavUrls.ok = wavUrls.ok ?? makeWav([[1100, 120]]);
+    wavUrls.bad = wavUrls.bad ?? makeWav([[300, 160], [220, 220]]);
+    for (const k of ['ok', 'bad'] as const) {
+      if (!audioEls[k]) { const a = new Audio(wavUrls[k]); a.preload = 'auto'; audioEls[k] = a; }
+      const a = audioEls[k]!; a.muted = true;
+      void a.play().then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; });
+    }
+    const AC = (window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (AC) { audioCtx = audioCtx ?? new AC(); void audioCtx.resume?.(); }
+  } catch { /* الصوت اختياري */ }
+}
 function beep(ok: boolean) {
   try {
-    const AC = (window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AC) return;
-    audioCtx = audioCtx ?? new AC();
+    const el = audioEls[ok ? 'ok' : 'bad'];
+    if (el) { el.currentTime = 0; void el.play().catch(() => undefined); return; }
+  } catch { /* نكمل للاحتياط */ }
+  try {
+    if (!audioCtx) return;
+    void audioCtx.resume?.();
     const tone = (freq: number, at: number, dur: number) => {
       const o = audioCtx!.createOscillator(); const g = audioCtx!.createGain();
-      o.frequency.value = freq; g.gain.value = 0.15; o.connect(g); g.connect(audioCtx!.destination);
+      o.frequency.value = freq; g.gain.value = 0.2; o.connect(g); g.connect(audioCtx!.destination);
       o.start(audioCtx!.currentTime + at); o.stop(audioCtx!.currentTime + at + dur);
     };
-    if (ok) tone(1100, 0, 0.1); else { tone(300, 0, 0.14); tone(240, 0.18, 0.18); }
+    if (ok) tone(1100, 0, 0.12); else { tone(300, 0, 0.16); tone(220, 0.2, 0.22); }
   } catch { /* الصوت اختياري */ }
 }
 
@@ -105,7 +144,7 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
                 try { navigator.vibrate?.(res.ok ? 60 : [80, 60, 80]); } catch { /* ignore */ }
                 setFlash({ ok: res.ok, message: res.message ?? (res.ok ? '' : 'غير مقبول') });
                 setRecent((r) => [{ code, ok: res.ok }, ...r].slice(0, 6));
-                window.setTimeout(() => setFlash(null), 900);
+                window.setTimeout(() => setFlash(null), 1300);
                 if (mode === 'single' && res.ok) { stop(); onCloseRef.current(); }
               })();
             } else if (err && !(err instanceof NotFoundException)) {
@@ -142,7 +181,7 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
 
   if (!open) return null;
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={title} data-testid="barcode-scanner" className="fixed inset-0 z-[100] flex flex-col bg-black/90 text-white" dir="rtl">
+    <div role="dialog" aria-modal="true" aria-label={title} data-testid="barcode-scanner" className="fixed inset-0 z-[1500] flex flex-col bg-black/90 text-white" dir="rtl">
       <div className="flex items-center justify-between p-3">
         <b>{title}</b>
         <div className="flex items-center gap-2">
@@ -153,7 +192,12 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
       <div className="relative flex-1">
         <video ref={videoRef} className="h-full w-full object-cover" playsInline muted autoPlay />
         <div className={`pointer-events-none absolute inset-x-6 top-1/2 h-32 -translate-y-1/2 rounded-xl border-4 transition-colors ${flash ? (flash.ok ? 'border-emerald-400 bg-emerald-400/25' : 'border-rose-500 bg-rose-500/25') : 'border-emerald-400/90'}`} data-testid="scan-frame" data-state={flash ? (flash.ok ? 'ok' : 'bad') : 'idle'} />
-        {flash && !flash.ok && <div className="pointer-events-none absolute inset-x-6 top-[calc(50%+5rem)] rounded-lg bg-rose-600 px-3 py-2 text-center text-sm font-black" role="alert" data-testid="scan-alert">{flash.message}</div>}
+        {flash && (
+          <div className={`pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 ${flash.ok ? 'bg-emerald-500/45' : 'bg-rose-600/50'}`} role="alert" data-testid={flash.ok ? 'scan-ok-overlay' : 'scan-alert'}>
+            <span className="text-8xl font-black leading-none drop-shadow">{flash.ok ? '✔' : '✖'}</span>
+            <span className="max-w-[85%] rounded-lg bg-black/55 px-4 py-2 text-center text-lg font-black">{flash.ok ? `تمت القراءة${count > 0 ? ` — ${count}` : ''}` : flash.message}</span>
+          </div>
+        )}
       </div>
       <div className="space-y-1 p-3 text-center text-sm">
         {error ? <p className="font-bold text-rose-300" role="alert">{error}</p>
@@ -177,7 +221,7 @@ export function BarcodeScanButton({ onDetect, mode = 'single', className = '', t
   const close = useCallback(() => setOpen(false), []);
   return (
     <>
-      <button type="button" title={title} aria-label={title} data-testid="barcode-scan-btn" onClick={() => setOpen(true)}
+      <button type="button" title={title} aria-label={title} data-testid="barcode-scan-btn" onClick={() => { primeScannerAudio(); setOpen(true); }}
         className={className || 'inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white p-3 text-slate-700 hover:bg-slate-50'}>
         <Camera className="h-5 w-5" />
       </button>

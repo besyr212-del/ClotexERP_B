@@ -4,7 +4,7 @@ import { ClipboardCopy, Loader2, Plus, ScanBarcode, Trash2, X } from 'lucide-rea
 import { bulkLookupRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
 import { classifyBulk, groupBulkRolls, parseBarcodeList, rollQty, rollUnitOf, type BulkRow, type BulkRowStatus, type BulkRules } from '../../lib/bulkBarcode';
 import { ApiRequestError } from '../../lib/api/client';
-import { BarcodeScannerModal } from '../common/BarcodeScanner';
+import { BarcodeScannerModal, primeScannerAudio } from '../common/BarcodeScanner';
 import { Camera } from 'lucide-react';
 
 interface Props {
@@ -142,7 +142,7 @@ export function BulkBarcodeModal({ open, onClose, title, rules, onAdd, precondit
             <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
               <span className="rounded-lg bg-slate-100 px-2 py-1 font-bold">عدد الباركودات: {parsed.total.toLocaleString('en-US')}</span>
               {parsed.total !== parsed.unique.length && <span className="rounded-lg bg-amber-100 px-2 py-1 font-bold text-amber-800">فريد: {parsed.unique.length.toLocaleString('en-US')} — مكرر: {(parsed.total - parsed.unique.length).toLocaleString('en-US')}</span>}
-              <button type="button" onClick={() => setCamOpen(true)} data-testid="bulk-camera" className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 font-bold text-indigo-800 hover:bg-indigo-100"><Camera className="h-4 w-4" />مسح بالكاميرا</button>
+              <button type="button" onClick={() => { primeScannerAudio(); setCamOpen(true); }} data-testid="bulk-camera" className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 font-bold text-indigo-800 hover:bg-indigo-100"><Camera className="h-4 w-4" />مسح بالكاميرا</button>
               {rows.length > 0 && <button type="button" onClick={removeLast} className="inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 font-bold hover:bg-slate-50">تراجع عن آخر قراءة</button>}
               <button type="button" onClick={clearAll} className="inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 font-bold hover:bg-slate-50"><Trash2 className="h-4 w-4" />مسح القائمة</button>
               <button type="button" disabled={busy !== null || !parsed.unique.length} onClick={() => void onVerify()} className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-4 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-50">

@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import { Camera, ChevronDown, ChevronLeft, FileDown, Loader2, Printer, ScanBarcode, Search, Trash2, X } from 'lucide-react';
-import { bulkLookupRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
+import { bulkLookupRolls, listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
+import { lookupCartelaScan } from '../../lib/api/cartelaColorApi';
 import { parseBarcodeList, rollQty, rollUnitOf, ROLL_STATUS_REASON } from '../../lib/bulkBarcode';
 import { ApiRequestError } from '../../lib/api/client';
-import { BarcodeScannerModal } from '../common/BarcodeScanner';
+import { BarcodeScannerModal, primeScannerAudio } from '../common/BarcodeScanner';
 import { exportRowsToExcel } from '../../lib/excelExport';
 import { exportPrintHtmlToPdf, openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { BRAND } from '../../branding';
@@ -58,16 +59,34 @@ export function BulkInquiryModal({ open, onClose }: Props) {
 
   if (!open) return null;
 
+  /** باركود توب، أو ملصق كارتيلة/لون كارتيلة: يُضاف كل متاح من خامتها (ولونها إن كان الملصق للون). */
   const lookup = async (codes: string[]) => {
     const found = await bulkLookupRolls(codes);
     const have = new Set(rollsRef.current.map((r) => r.barcode));
-    const fresh = found.filter((r) => !have.has(r.barcode));
+    const added: FabricRollDto[] = [];
+    for (const r of found) if (!have.has(r.barcode)) { have.add(r.barcode); added.push(r); }
+    let dup = found.length - added.length;
     const foundSet = new Set(found.map((r) => r.barcode));
-    const notFound = codes.filter((c) => !foundSet.has(c));
-    const dup = found.length - fresh.length;
-    setRolls((prev) => [...prev, ...fresh]);
+    const notFound: string[] = [];
+    const cartelaNotes: string[] = [];
+    let cartelaRejected = 0;
+    for (const c of codes.filter((x) => !foundSet.has(x))) {
+      let hit: Awaited<ReturnType<typeof lookupCartelaScan>> | null = null;
+      try { hit = await lookupCartelaScan(c); } catch { hit = null; }
+      if (!hit) { notFound.push(c); continue; }
+      const label = hit.match_type === 'color' && hit.color ? `كارتيلة ${hit.serial_no} · لون ${hit.color.color_code}` : `كارتيلة ${hit.serial_no}`;
+      if (!hit.fabric_item_id) { cartelaRejected += 1; cartelaNotes.push(`${label}: غير مرتبطة بخامة مخزنية`); continue; }
+      const colorId = hit.match_type === 'color' ? hit.color?.fabric_color_id ?? undefined : undefined;
+      const res = await listFabricRolls({ itemId: hit.fabric_item_id, variantId: hit.fabric_variant_id || undefined, colorId, onlyAvailable: true, pageSize: 500 });
+      const fresh = res.data.filter((r) => !have.has(r.barcode));
+      dup += res.data.length - fresh.length;
+      for (const r of fresh) { have.add(r.barcode); added.push(r); }
+      if (!res.data.length) { cartelaRejected += 1; cartelaNotes.push(`${label}: لا مخزون متاح${colorId ? ' من هذا اللون' : ''}`); }
+      else cartelaNotes.push(`${label}: ${fresh.length} توب`);
+    }
+    setRolls((prev) => [...prev, ...added]);
     setMissing((prev) => [...new Set([...prev, ...notFound])]);
-    return { added: fresh.length, dup, notFound, addedMeters: fresh.reduce((a, r) => a + (rollUnitOf(r) === 'm' ? rollQty(r) : 0), 0) };
+    return { added: added.length, dup, notFound, cartelaNotes, cartelaRejected, addedMeters: added.reduce((a, r) => a + (rollUnitOf(r) === 'm' ? rollQty(r) : 0), 0) };
   };
 
   const onSearch = async () => {
@@ -77,7 +96,7 @@ export function BulkInquiryModal({ open, onClose }: Props) {
     try {
       const r = await lookup(list.unique);
       setText('');
-      setMessage(`أُضيف ${r.added} توب${r.dup ? ` — ${r.dup} موجود مسبقاً` : ''}${r.notFound.length ? ` — ${r.notFound.length} غير موجود` : ''}.`);
+      setMessage(`أُضيف ${r.added} توب${r.dup ? ` — ${r.dup} موجود مسبقاً` : ''}${r.notFound.length ? ` — ${r.notFound.length} غير موجود` : ''}${r.cartelaNotes.length ? ` — ${r.cartelaNotes.join('، ')}` : ''}.`);
     } catch (e) {
       setMessage(e instanceof ApiRequestError ? e.message : 'تعذّر الاستعلام.');
     } finally { setBusy(false); }
@@ -90,8 +109,11 @@ export function BulkInquiryModal({ open, onClose }: Props) {
       if (rollsRef.current.some((r) => r.barcode === c)) { setMessage(`⚠ مكرر: ${c}`); return { ok: false, message: 'مكرر — موجود في النتائج' }; }
       try {
         const r = await lookup([c]);
-        setMessage(r.notFound.length ? `⚠ غير موجود: ${c}` : `✔ ${c}`);
-        return r.notFound.length ? { ok: false, message: 'غير موجود في النظام' } : { ok: true, meters: r.addedMeters };
+        if (r.notFound.length) { setMessage(`⚠ غير موجود: ${c}`); return { ok: false, message: 'غير موجود في النظام' }; }
+        if (r.cartelaRejected) { setMessage(`⚠ ${r.cartelaNotes.join('، ')}`); return { ok: false, message: r.cartelaNotes.join('، ') }; }
+        if (r.added === 0) { setMessage(`⚠ مكرر: ${c}`); return { ok: false, message: 'مكرر — موجود في النتائج' }; }
+        setMessage(`✔ ${r.cartelaNotes.length ? r.cartelaNotes.join('، ') : c}`);
+        return { ok: true, meters: r.addedMeters };
       } catch { setMessage('تعذّر الاستعلام.'); return { ok: false, message: 'تعذّر الاستعلام' }; }
     });
     queue.current = job.then(() => undefined, () => undefined);
@@ -141,14 +163,14 @@ ${missing.length ? `<p class="note">باركودات غير موجودة: ${esc(
         <div className="space-y-3 overflow-y-auto p-4">
           <textarea
             dir="ltr" value={text} onChange={(e) => setText(e.target.value)}
-            placeholder="الصق عدة باركودات (سطر لكل باركود) أو فرّغ قارئ Zebra هنا، أو استعمل الكاميرا"
+            placeholder="الصق عدة باركودات أو ملصقات كارتيلات (سطر لكل واحد) أو فرّغ قارئ Zebra هنا، أو استعمل الكاميرا"
             className="h-24 w-full rounded-xl border border-slate-300 p-3 font-mono text-sm outline-none focus:border-emerald-400"
           />
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <button type="button" disabled={busy} onClick={() => void onSearch()} className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-4 py-1.5 font-bold text-white disabled:opacity-50">
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}استعلام
             </button>
-            <button type="button" onClick={() => setCamOpen(true)} data-testid="bulk-inquiry-camera" className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 font-bold text-emerald-800"><Camera className="h-4 w-4" />مسح بالكاميرا</button>
+            <button type="button" onClick={() => { primeScannerAudio(); setCamOpen(true); }} data-testid="bulk-inquiry-camera" className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 font-bold text-emerald-800"><Camera className="h-4 w-4" />مسح بالكاميرا</button>
             <button type="button" onClick={clearAll} className="inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 font-bold hover:bg-slate-50"><Trash2 className="h-4 w-4" />مسح الكل</button>
             {rolls.length > 0 && (<>
               <button type="button" onClick={() => exportRowsToExcel(summaryRows(), `استعلام-ملخص-${stamp()}`, 'ملخص')} className="inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 font-bold hover:bg-slate-50"><FileDown className="h-4 w-4" />Excel ملخص</button>
