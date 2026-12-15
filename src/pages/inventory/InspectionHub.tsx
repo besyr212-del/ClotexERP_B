@@ -173,7 +173,7 @@ function WorkTab({ ask, enums }: { ask: Ask; enums: A.InspEnums | null }) {
       {d && <div className={`${card} space-y-3`}>
         <div className="flex flex-wrap items-center gap-2"><b>{d.dispatch_no}</b>
           {has('inspection.work.create') && <><button type="button" className={btn} onClick={() => void run(() => A.receiveInsp(d.id, { all: true }), 'استُلمت كل الأتواب')}>استلام الكل</button>
-            <BarcodeScanButton mode="batch" onDetect={(code) => { void run(() => A.receiveInsp(d.id, { barcodes: [code] }), 'تم استلام الباركود ' + code); }} className="inline-flex items-center rounded border border-slate-300 bg-white p-1.5 text-slate-700" />
+            <BarcodeScanButton mode="batch" onDetect={async (code) => { try { await A.receiveInsp(d.id, { barcodes: [code] }); showToast({ type: 'success', message: 'تم استلام الباركود ' + code }); await reload(); return { ok: true }; } catch (e) { const m = msg(e); showToast({ type: 'error', message: m }); return { ok: false, message: m }; } }} className="inline-flex items-center rounded border border-slate-300 bg-white p-1.5 text-slate-700" />
             <input value={scan} onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { const c = scan.split(/[\s,;]+/).filter(Boolean); setScan(''); void run(() => A.receiveInsp(d.id, { barcodes: c }), 'تم استلام الباركودات'); } }} placeholder="استلام بالمسح" className={`${inp} w-48`} /></>}
           <StickerPrintButton rollIds={[...new Set(d.lines.flatMap((l) => [l.roll_id, ...l.pieces.map((p) => p.roll_id)]))]} label="طباعة كل الستيكرات" />
         </div>

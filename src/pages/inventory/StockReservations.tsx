@@ -134,15 +134,16 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
     return [...m.values()];
   }, [sel]);
   const add = (r: FabricRollDto) => setSel((m) => new Map(m).set(r.id, toPick(r)));
-  const scan = async (code: string) => {
-    const c = code.trim(); if (!c) return;
+  const scan = async (code: string): Promise<{ ok: boolean; message?: string }> => {
+    const c = code.trim(); if (!c) return { ok: false, message: 'باركود فارغ' };
     try {
       const r = await listFabricRolls({ barcode: c, pageSize: 5 });
       const roll = r.data.find((x) => x.barcode.toLowerCase() === c.toLowerCase());
-      if (!roll) { showToast({ type: 'error', message: `الباركود ${c} غير موجود` }); return; }
-      if (roll.status !== 'AVAILABLE' && !original.has(roll.id)) { showToast({ type: 'error', message: `التوب ${c} غير متاح (${roll.reservation_no ? 'محجوز ' + roll.reservation_no : roll.status})` }); return; }
+      if (!roll) { showToast({ type: 'error', message: `الباركود ${c} غير موجود` }); return { ok: false, message: 'غير موجود' }; }
+      if (roll.status !== 'AVAILABLE' && !original.has(roll.id)) { showToast({ type: 'error', message: `التوب ${c} غير متاح (${roll.reservation_no ? 'محجوز ' + roll.reservation_no : roll.status})` }); return { ok: false, message: roll.reservation_no ? 'محجوز' : 'غير متاح' }; }
       add(roll);
-    } catch (e) { showToast({ type: 'error', message: errMsg(e) }); }
+      return { ok: true };
+    } catch (e) { showToast({ type: 'error', message: errMsg(e) }); return { ok: false, message: 'تعذّر' }; }
   };
 
   const addedIds = [...sel.keys()].filter((id) => !original.has(id));
@@ -217,7 +218,7 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
           <div className="grid md:grid-cols-2 gap-3">
             <div className="border rounded-lg p-2">
               <div className="flex gap-1 mb-2">
-                <BarcodeScanButton mode="batch" onDetect={(code) => { void scan(code); }} className="inline-flex items-center rounded-lg border border-slate-300 bg-white p-2 text-slate-700" />
+                <BarcodeScanButton mode="batch" onDetect={(code) => scan(code)} className="inline-flex items-center rounded-lg border border-slate-300 bg-white p-2 text-slate-700" />
                 <input ref={scanRef} className={`${inputCls} w-40 font-mono`} placeholder="امسح/اكتب الباركود ↵" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void scan((e.target as HTMLInputElement).value); (e.target as HTMLInputElement).value = ''; } }} />
                 <input className={`${inputCls} flex-1`} placeholder="بحث: خامة / لون / لوط / باركود" value={rollQ} onChange={(e) => setRollQ(e.target.value)} />
                 <button type="button" className={`${btn} bg-white whitespace-nowrap`} onClick={() => setBulkOpen((o) => !o)}>باركود جماعي</button>

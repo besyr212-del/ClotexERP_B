@@ -38,13 +38,20 @@ export default function StockCut() {
   const load = useCallback(() => { void listStockCuts(search).then(setList).catch(() => undefined); }, [search]);
   useEffect(load, [load]);
 
-  const addBarcodes = async (raw: string) => {
+  const rowsRef = useRef(rows); rowsRef.current = rows;
+  const addBarcodes = async (raw: string): Promise<{ ok: boolean; message?: string }> => {
     const codes = [...new Set(raw.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
-    if (!codes.length) return;
+    if (!codes.length) return { ok: false, message: 'باركود فارغ' };
+    let verdict: { ok: boolean; message?: string } = { ok: true };
     try {
       const found = await bulkLookupRolls(codes);
       const missing = codes.filter((c) => !found.some((f) => f.barcode.toUpperCase() === c.toUpperCase()));
-      if (missing.length) showToast({ type: 'warning', message: `باركود غير موجود: ${missing.join('، ')}` });
+      if (missing.length) { showToast({ type: 'warning', message: `باركود غير موجود: ${missing.join('، ')}` }); verdict = { ok: false, message: 'غير موجود' }; }
+      for (const f of found) {
+        if (rowsRef.current.some((x) => x.roll.id === f.id)) verdict = { ok: false, message: 'مضاف مسبقاً' };
+        else if (f.status !== 'AVAILABLE') verdict = { ok: false, message: `حالته ${f.status} — لا يُقصّ` };
+        else if (f.entry_basis === 'WEIGHT') verdict = { ok: false, message: 'مُدخل بالوزن — القص بالمتر فقط' };
+      }
       setRows((cur) => {
         const next = [...cur];
         for (const f of found) {
@@ -55,8 +62,9 @@ export default function StockCut() {
         }
         return next;
       });
-    } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر البحث' }); }
+    } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر البحث' }); verdict = { ok: false, message: 'تعذّر البحث' }; }
     setScan(''); scanRef.current?.focus();
+    return verdict;
   };
 
   const plan = useMemo(() => rows.map(({ roll, pieces }) => {
@@ -102,7 +110,7 @@ export default function StockCut() {
       <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap items-end gap-2">
           <label className="flex-1 min-w-[260px] text-xs font-bold text-slate-600">مسح/إدخال باركودات الأتواب (عدة باركودات بمسافة أو سطر)
-            <BarcodeScanButton mode="batch" onDetect={(code) => { void addBarcodes(code); }} className="mt-1 inline-flex items-center rounded-lg border border-slate-300 bg-white p-2 text-slate-700" />
+            <BarcodeScanButton mode="batch" onDetect={(code) => addBarcodes(code)} className="mt-1 inline-flex items-center rounded-lg border border-slate-300 bg-white p-2 text-slate-700" />
             <input ref={scanRef} value={scan} onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addBarcodes(scan); } }} placeholder="امسح الباركود ثم Enter" className="mt-1 w-full rounded-lg border px-3 py-2 text-sm" />
           </label>
           <button type="button" onClick={() => void addBarcodes(scan)} className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-bold text-white">إضافة</button>

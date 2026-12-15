@@ -249,14 +249,14 @@ export const Transfers = () => {
   }, [t, fromWarehouseId, fromLocationId]);
 
   const camQueue = useRef<Promise<void>>(Promise.resolve());
-  const handleScanCommit = async (override?: string) => {
-    if (scanBusy || operationLock.current) return;
+  const handleScanCommit = async (override?: string): Promise<{ ok: boolean; message?: string }> => {
+    if (scanBusy || operationLock.current) return { ok: false, message: 'جارٍ المعالجة — أعد المسح' };
     const requestedScope = sourceScope.current;
     const code = (override ?? scanInput).trim();
-    if (!code) return;
+    if (!code) return { ok: false, message: 'باركود فارغ' };
     if (!fromWarehouseId) {
       setErr(t('errors.chooseSourceFirst'));
-      return;
+      return { ok: false, message: t('errors.chooseSourceFirst') };
     }
     setScanBusy(true);
     setScanHint(null);
@@ -268,23 +268,25 @@ export const Transfers = () => {
         pageSize: 25,
         page: 1,
       });
-      if (requestedScope !== sourceScope.current) return;
+      if (requestedScope !== sourceScope.current) return { ok: false, message: 'تغيّر المستودع المصدر' };
       const roll = findRollInResults(code, res.data);
       if (!roll) {
         setErr(t('errors.rollNotFound'));
-        return;
+        return { ok: false, message: t('errors.rollNotFound') };
       }
       if (selectedIds.has(roll.id)) {
         setScanHint(t('scan.alreadyAdded', { barcode: roll.barcode }));
         setScanInput('');
         scanRef.current?.focus();
-        return;
+        return { ok: false, message: 'مضاف مسبقاً' };
       }
       addRoll(roll);
       setScanInput('');
       scanRef.current?.focus();
+      return { ok: true };
     } catch (e) {
       setErr(e instanceof ApiRequestError ? e.message : t('errors.searchFailed'));
+      return { ok: false, message: t('errors.searchFailed') };
     } finally {
       setScanBusy(false);
     }
@@ -552,7 +554,7 @@ export const Transfers = () => {
                     className="flex-1 p-3 bg-indigo-50/50 border-2 border-indigo-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono text-sm disabled:opacity-50"
                     autoComplete="off"
                   />
-                  <BarcodeScanButton mode="batch" onDetect={(code) => { camQueue.current = camQueue.current.then(() => handleScanCommit(code)).catch(() => undefined); }} className="px-3 py-2 border-2 border-indigo-200 bg-white text-indigo-700 rounded-lg flex items-center" />
+                  <BarcodeScanButton mode="batch" onDetect={(code) => { const job = camQueue.current.then(() => handleScanCommit(code)); camQueue.current = job.then(() => undefined, () => undefined); return job.catch(() => ({ ok: false, message: 'تعذّر' })); }} className="px-3 py-2 border-2 border-indigo-200 bg-white text-indigo-700 rounded-lg flex items-center" />
                   <button
                     type="button"
                     onClick={() => void handleScanCommit()}
