@@ -44,6 +44,8 @@ export type TreeColorSuggestions = {
   /** كارتيلة خارجية مستقلة بحتة: لا اقتراحات ولا ربط ولا تأثر بالشجرة إلا بتحويل صريح. */
   standalone: boolean;
   /** أكثر من تصنيف محتمل (خامة+دسان): لا ربط ولا اقتراح تلقائي — يجب تحديد التصنيف الصحيح (level2Id). */
+  /** كارتيلة مرتبطة بصنف كود دسانه يخالف كود الدسان المحفوظ بالكارتيلة: لا اقتراح ألوان (تفادي ألوان دسان آخر). */
+  identityMismatch: string | null;
   ambiguousMatches: { level1Id: string; level2Id: string; material: string; dsan: string; stage: string | null }[];
 };
 
@@ -99,8 +101,13 @@ async function matchTreeNodes(db: Db, companyId: string, material: string, dsan:
 export async function computeTreeColorSuggestions(db: Db, companyId: string, cartelaId: string, cartela?: CartelaRow, chosenLevel2Id?: string | null): Promise<TreeColorSuggestions> {
   const c = cartela ?? await loadCartela(db, companyId, cartelaId);
   const { material, dsan } = identityOf(c);
-  const base: TreeColorSuggestions = { cartelaId, linked: !!c.fabric_item_id, treeMatched: false, material, dsan, level1Id: null, level2Id: null, candidates: [], blocked: [], alreadyAdded: 0, standalone: !c.fabric_item_id && c.external_kind === 'STANDALONE', ambiguousMatches: [] };
+  const base: TreeColorSuggestions = { cartelaId, linked: !!c.fabric_item_id, treeMatched: false, material, dsan, level1Id: null, level2Id: null, candidates: [], blocked: [], alreadyAdded: 0, standalone: !c.fabric_item_id && c.external_kind === 'STANDALONE', ambiguousMatches: [], identityMismatch: null };
   if (base.standalone) return base;
+  const own = String(c.design_no ?? '').trim();
+  if (c.fabric_item_id && own && dsan && own.toLowerCase() !== dsan.toLowerCase()) {
+    base.identityMismatch = `كود الدسان بالكارتيلة (${own}) لا يطابق كود دسان الصنف المرتبط (${dsan}) — لا تُقترح ألوان حتى يُصحَّح الربط`;
+    return base;
+  }
   const m = await matchTreeNodes(db, companyId, material, dsan, chosenLevel2Id);
   base.ambiguousMatches = m.ambiguous;
   const hit = m.hit;
@@ -179,6 +186,7 @@ export async function addTreeColorsToCartela(client: PoolClient, companyId: stri
   assertNotStandalone(c);
   if (!c.serial_no.trim()) throw new TreeColorError('احفظ الكارتيلة برقم تسلسلي قبل إضافة ألوان', 'VALIDATION');
   const sug = await computeTreeColorSuggestions(client, companyId, cartelaId, c, chosenLevel2Id);
+  if (sug.identityMismatch) throw new TreeColorError(sug.identityMismatch, 'CONFLICT');
   if (sug.ambiguousMatches.length) throw new TreeColorError('يوجد أكثر من تصنيف محتمل لهذه الخامة والدسان — حدّد التصنيف الصحيح أولاً', 'VALIDATION');
   if (!sug.treeMatched) throw new TreeColorError('لا يوجد تطابق مؤكد بين الكارتيلة وشجرة التصنيفات (الخامة + كود الدسان) — اربطيها أو عرّفي التصنيف أولاً', 'VALIDATION');
   const byId = new Map(sug.candidates.map((x) => [x.categoryId, x]));

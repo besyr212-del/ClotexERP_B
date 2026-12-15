@@ -7,6 +7,8 @@ export type CartelaTreeSource = {
   id: string;
   title: string;
   art_code: string;
+  /** كود الدسان الحقيقي (إن وُجد). عند وجوده: art_code = اسم الخامة؛ وعند غيابه (كارتيلات قديمة): title = الخامة وart_code = كود الدسان. */
+  design_no?: string | null;
 };
 
 export type CartelaTreeDesign<T extends CartelaTreeSource> = {
@@ -28,8 +30,10 @@ const keyOf = (v: string) => v.toLocaleLowerCase();
 export function groupCartelasByFabric<T extends CartelaTreeSource>(items: T[]): CartelaTreeFabric<T>[] {
   const fabrics = new Map<string, CartelaTreeFabric<T>>();
   for (const item of items) {
-    const title = norm(item.title);
-    const art = norm(item.art_code);
+    // نفس قاعدة هوية الخادم (identityOf): design_no موجود ⇒ الخامة = art_code (أو title) والدسان = design_no
+    const designNo = norm(item.design_no);
+    const title = designNo ? (norm(item.art_code) || norm(item.title)) : norm(item.title);
+    const art = designNo || norm(item.art_code);
     const fKey = keyOf(title);
     let fabric = fabrics.get(fKey);
     if (!fabric) {

@@ -39,6 +39,18 @@ function testEveryCartelaAppearsExactlyOnce() {
   assert.deepEqual(ids, ['1', '2', '3', '4', '5']);
 }
 
+function testDesignNoDrivesIdentity() {
+  // كارتيلة بلا عنوان: الخامة من art_code والدسان من design_no (لا «بدون اسم خامة» ولا كود دسان = اسم الخامة)
+  const tree = groupCartelasByFabric([
+    { id: 'a', title: '', art_code: 'SHIRT GABARDEEN', design_no: '265002' },
+    { id: 'b', title: 'SHIRT GABARDEEN', art_code: 'SHIRT GABARDEEN', design_no: '265001' },
+  ]);
+  assert.equal(tree.length, 1);
+  assert.equal(tree[0].title, 'SHIRT GABARDEEN');
+  assert.deepEqual(tree[0].designs.map((d) => d.artCode), ['265001', '265002']);
+}
+
+testDesignNoDrivesIdentity();
 testSameFabricNameDifferentDesignCodesShareOneNode();
 testDesignsSortedNaturallyAndFabricsSorted();
 testEmptyTitleAndCodeKeepCartelaVisible();

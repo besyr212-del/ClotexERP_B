@@ -165,6 +165,9 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
           {loading && <div className="flex items-center gap-2 text-sm text-slate-600"><Loader2 className="h-4 w-4 animate-spin" /> جارٍ الاستعلام من شجرة التصنيفات…</div>}
           {err && <p className="rounded-lg bg-rose-50 p-2 text-sm text-rose-700">{err}</p>}
 
+          {data?.identityMismatch && !loading && (
+            <p className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{data.identityMismatch}</p>
+          )}
           {data && data.ambiguousMatches.length > 0 && !loading && (
             <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" data-testid="tree-ambiguous">
               <p className="mb-2 font-bold">يوجد أكثر من تصنيف محتمل لهذه الخامة والدسان — لن يُربط تلقائياً. حدّدي التصنيف الصحيح:</p>
@@ -179,7 +182,7 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
               </ul>
             </div>
           )}
-          {data && !data.treeMatched && data.ambiguousMatches.length === 0 && !loading && (
+          {data && !data.treeMatched && !data.identityMismatch && data.ambiguousMatches.length === 0 && !loading && (
             <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" data-testid="tree-no-match">
               لا يوجد تطابق مؤكد بين هذه الكارتيلة (الخامة + كود الدسان) وشجرة التصنيفات، فلا يُقترح ربط تلقائي. عرّفي الخامة وكود الدسان من «إدارة التصنيفات والألوان» ثم أعيدي الاستعلام.
             </p>

@@ -1247,11 +1247,12 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
 
       const prev = await client.query<{
         serial_no: string;
+        design_no: string | null;
         fabric_item_id: string | null;
         fabric_variant_id: string | null;
         barcode_code: string | null;
       }>(
-        `SELECT serial_no, fabric_item_id, fabric_variant_id, barcode_code
+        `SELECT serial_no, design_no, fabric_item_id, fabric_variant_id, barcode_code
          FROM cartela_labels WHERE id = $1 AND company_id = $2 FOR UPDATE`,
         [id, companyId],
       );
@@ -1315,6 +1316,16 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         }
         fabricItemId = d.fabricItemId;
         fabricVariantId = targetVariantId;
+      }
+
+      // تغيير كود الدسان لكارتيلة مرتبطة بصنف يجب ألا يفصلها عن هوية صنفها (سبب خلط ألوان دسانات مختلفة)
+      if (prevRow.fabric_item_id && cleanCartelaDesignNo(d.designNo) !== cleanCartelaDesignNo(prevRow.design_no)) {
+        const linked = await client.query(`SELECT name, internal_code, supplier_code FROM fabric_items WHERE id=$1 AND company_id=$2`, [prevRow.fabric_item_id, companyId]);
+        const mm = linked.rows.length ? cartelaItemIdentityMismatch(linked.rows[0], d.designNo) : null;
+        if (mm) {
+          await client.query('ROLLBACK');
+          return sendError(reply, 409, mm + ' — الكارتيلة مرتبطة بهذه الخامة؛ لا يمكن تغيير كود الدسان بما يخالف الصنف المرتبط', 'ITEM_IDENTITY_MISMATCH');
+        }
       }
 
       const row = await client.query(
