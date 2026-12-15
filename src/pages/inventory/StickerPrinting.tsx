@@ -46,6 +46,8 @@ import { ElectronPrintAdapter } from '../../lib/printing/electronPrintAdapter';
 import { useElectronSettings } from '../../lib/electron/useElectronSettings';
 import type { PrintResult } from '../../lib/printing/printAdapters';
 import { todayYmd } from '../../lib/businessDate';
+import { exportRowsToExcel } from '../../lib/excelExport';
+import { ExportExcelButton } from '../../components/common/ExportExcelButton';
 
 // â”€â”€â”€ Toast â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -802,6 +804,13 @@ useEffect(() => {
     }
   };
 
+  const handleExcelExport = () => {
+    if (!orderedPreviewRolls.length) return;
+    const head = ['الباركود', 'رقم التوب', 'الخامة', 'كود الصنف', 'اللون', 'كود اللون', 'الطول (م)', 'الوزن الفعلي (كغ)', 'الوزن المحسوب (كغ)', 'العرض (سم)', 'الغرام', 'المورد'];
+    const body = orderedPreviewRolls.map((r) => [r.barcode, r.rollNo, r.itemName, r.internalCode, r.colorNameAr ?? r.colorNameTr, r.colorCode, r.lengthM, r.actualWeightKg, r.calculatedWeightKg, r.widthCm, r.gsm, r.supplierName]);
+    exportRowsToExcel([head, ...body], mode === 'batch' && selectedBatchId ? `labels-batch-${selectedBatchId.slice(0, 8)}` : `labels-${todayYmd()}`, 'اللصاقات');
+  };
+
   // â”€â”€ PDF export â”€â”€
   const handlePdfExport = async () => {
     if (!previewRolls.length) return;
@@ -1326,6 +1335,7 @@ useEffect(() => {
                   : <FileDown className="w-4 h-4" />}
                 {isElectronRenderer() ? t('common.exportPdf') : t('preview.exportPdfPreview')}
               </button>
+              <ExportExcelButton onExport={handleExcelExport} disabled={!previewRolls.length} className="flex items-center gap-2 border border-emerald-600 text-emerald-700 px-4 py-2 rounded-xl font-bold hover:bg-emerald-50 transition disabled:opacity-50 text-sm" />
             </div>
           </div>
 

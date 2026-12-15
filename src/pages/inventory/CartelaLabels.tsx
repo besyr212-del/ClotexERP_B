@@ -1,4 +1,6 @@
 import { commercialItemCode } from '../../lib/importDisplay';
+import { exportRowsToExcel } from '../../lib/excelExport';
+import { ExportExcelButton } from '../../components/common/ExportExcelButton';
 import { fmtDateTime } from '../../lib/dateFormat';
 import { CartelaWarehouseFilter } from '../../components/cartela/CartelaWarehouseFilter';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -1145,6 +1147,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                   {t('registry.bulkPrintSilent')}
                 </button>
               )}
+              <ExportExcelButton disabled={items.length === 0} onExport={() => exportRowsToExcel([['الرقم التسلسلي', 'الخامة', 'كود الدسان', 'الاسم', 'اللون', 'عدد الألوان', 'مرتبطة', 'رولات متاحة'], ...items.filter((i) => selectedCartelaIds.size === 0 || selectedCartelaIds.has(i.id)).map((i) => [i.serial_no, i.art_code, i.design_no, i.title, i.colour, i.color_count ?? 0, i.linked ? 'نعم' : 'لا', i.stock_rolls ?? ''])], 'الكارتيلات', 'الكارتيلات')} className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600 bg-white px-4 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50" />
               {isElectronRenderer() && (
                 <button
                   type="button"
