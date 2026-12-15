@@ -178,6 +178,13 @@ test('external manufacturing: supplier services, prices, per-roll services, bill
       const jl = await q(`SELECT sum(credit)::float AS cr FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id WHERE je.source_type='EXTERNAL_JOB_FEE' AND je.source_id=$1 AND jl.party_type='SUPPLIER' AND jl.party_id=$2`, [x.id, s1]);
       assert.equal(jl[0].cr, x.total, 'ذمة المورد بقيد GL');
     }
+    // المستحق يظهر في كشف حساب المورد مرة واحدة فقط لكل فاتورة (EXTERNAL_JOB_FEE ضمن دفتر المورد)
+    for (const x of invs) {
+      const st = data<{ rows: Array<{ documentNo?: string; description?: string; credit: number }> }>(await call('GET', `/api/suppliers/${s1}/statement?currency=${x.currency}`));
+      const hits = st.rows.filter((r) => `${r.description ?? ''}`.includes('فاتورة خدمات مصنعية') && Number(r.credit) === x.total);
+      assert.equal(hits.length, 1, `فاتورة ${x.currency} تظهر مرة واحدة في كشف المورد`);
+      assert.equal(hits[0].credit, x.total);
+    }
     assert.equal((await inv([dyeB1.id])).statusCode, 409, 'بند مفوتر لا يُفوتر ثانية');
     const rest = data<Array<{ id: string; status: string }>>(await call('GET', `${BL}/lines?supplierId=${s1}`));
     assert.ok(rest.some((l) => l.status === 'PRICED') && rest.filter((l) => l.status === 'INVOICED').length === 3, 'الخدمات المؤجلة تبقى مسعّرة غير مفوترة');

@@ -61,7 +61,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   type Tot=NonNullable<typeof data>['totals'][number];
   const t1=(t:Tot)=>kind==='suppliers'?t.weOwe:t.owedToUs, t2=(t:Tot)=>kind==='suppliers'?t.owedToUs:t.weOwe;
   const sideTitle=(side:string)=>side==='OWES_US'?(kind==='customers'?'أرصدة مدينة (على العملاء)':'أرصدة مدينة (لنا عند المورد)'):side==='WE_OWE'?(kind==='customers'?'أرصدة دائنة (للعميل عندنا)':'أرصدة دائنة (علينا للمورد)'):'أرصدة صفرية';
-  const sumAbs=(items:Array<{c:CurrencyBalance}>)=>items.reduce((a,i)=>a+Math.abs(i.c.balance),0);
+  const sumAbs=(items:Array<{c:CurrencyBalance}>)=>Math.round(items.reduce((a,i)=>a+Math.abs(i.c.balance),0)*100)/100;
   const exportExcel=()=>{
     const aoa:unknown[][]=[[L.party,'الكود','الهاتف','العملة','الرصيد','الجهة','شيكات قيد التحصيل','الرصيد المتوقع','0-30','31-60','61-90','+90','غير مخصص',L.sales,'آخر عملية','آخر دفعة','حد الائتمان','المسؤول',L.promise,L.promised]];
     const line=(r:PartyBalanceRow,c:CurrencyBalance)=>[r.name,r.code??'',r.phone??'',c.currency,c.balance,sideLabel(c),c.pendingCheques,c.expectedBalance,c.aging.d0_30,c.aging.d31_60,c.aging.d61_90,c.aging.d90plus,c.aging.unallocated,c.sales12m,c.lastOperationDate??'',c.lastPaymentDate??'',c.creditLimit??'',r.profile?.ownerName??'',r.profile?.expectedCollectionDate??'',r.profile?.promisedAmount??''];
@@ -73,7 +73,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
       }
     }
     aoa.push([]);aoa.push(['الإجماليات النهائية لكل عملة']);
-    for(const t of data?.totals??[]){if(currency&&t.currency!==currency)continue;aoa.push([L.total1,'','',t.currency,t1(t)]);aoa.push([L.total2,'','',t.currency,t2(t)]);}
+    for(const t of data?.totals??[]){if(currency&&t.currency!==currency)continue;aoa.push([L.total1,'','',t.currency,Math.round(t1(t)*100)/100]);aoa.push([L.total2,'','',t.currency,Math.round(t2(t)*100)/100]);}
     const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),L.title.slice(0,30));
     XLSX.writeFile(wb,`${kind}-balances-${new Date().toISOString().slice(0,10)}.xlsx`);
   };
