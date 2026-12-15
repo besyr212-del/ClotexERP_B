@@ -167,7 +167,7 @@ test('external manufacturing: official cost loading, direct invoice, split permi
     assert.equal((await call('POST', `${SE}/legacy-receipt`, { requestId: randomUUID(), supplierId: s2, serviceIds: [dye.id], supplierReceiptNo: 'OLD-2', destinationWarehouseId: whFin, lines: [{ itemId: itA, lengthM: 5, defective: true }] }, T.keeper)).statusCode, 400, 'نفس تحقق الجودة الحالي');
     const ll = data<Array<{ id: string; job_kind: string }>>(await call('GET', `${BL}/lines?supplierId=${s2}&status=PENDING`)).filter((l) => l.job_kind === 'LEGACY_RECEIPT');
     await call('POST', `${BL}/lines/price`, { lines: ll.map((l) => ({ id: l.id, unitPrice: 2, currencyCode: 'USD' })) });
-    const gl = (await q('SELECT id FROM gl_accounts WHERE company_id=$1 LIMIT 1', [co]))[0].id;
+    const gl = (await q('SELECT id FROM gl_accounts WHERE company_id=$1 AND is_posting ORDER BY code LIMIT 1', [co]))[0].id;
     const je0 = (await q("INSERT INTO journal_entries(company_id,entry_no,source_type,status) VALUES ($1,'OB-1','OPENING','POSTED') RETURNING id", [co]))[0].id;
     await q("INSERT INTO journal_lines(company_id,entry_id,line_no,gl_account_id,party_type,party_id,debit,credit,currency_code) VALUES ($1,$2,1,$3,'SUPPLIER',$4,0,500,'USD')", [co, je0, gl, s2]);
     assert.deepEqual(data<Array<{ balance: number }>>(await call('GET', `${SE}/suppliers/${s2}/opening-balance`)).map((x) => x.balance), [500]);

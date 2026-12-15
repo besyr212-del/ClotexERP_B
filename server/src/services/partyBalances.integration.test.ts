@@ -71,7 +71,7 @@ test('party balances equal the statement for every party/currency; cheques, agin
     await q(`INSERT INTO customer_discounts(company_id,discount_no,discount_date,customer_id,amount,currency_code,exchange_rate_to_usd,amount_usd,status)
              VALUES ($1,'D1',$2,$3,30,'EGP',1,30,'CONFIRMED')`, [c1, ago(2), cust]);
     await ensureCompanyGlCoa(db as never, c1);
-    const acct = (await q('SELECT id FROM gl_accounts WHERE company_id=$1 LIMIT 1', [c1]))[0].id;
+    const acct = (await q('SELECT id FROM gl_accounts WHERE company_id=$1 AND is_posting ORDER BY code LIMIT 1', [c1]))[0].id;
     const je = randomUUID();
     await q(`INSERT INTO journal_entries(id,company_id,entry_no,entry_date,source_type,status) VALUES ($1,$2,'JE1',$3,'OPENING','POSTED')`, [je, c1, ago(200)]);
     await q(`INSERT INTO journal_lines(company_id,entry_id,line_no,gl_account_id,party_type,party_id,debit,credit,currency_code) VALUES ($1,$2,1,$3,'CUSTOMER',$4,200,0,'EGP')`, [c1, je, acct, cust]);
