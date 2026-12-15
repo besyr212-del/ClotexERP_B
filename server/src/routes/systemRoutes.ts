@@ -1,6 +1,6 @@
 import { ACTION_LABELS, PERMISSION_GROUPS, PERMISSION_MODULES } from '../services/permissionCatalog.js';
 import { listUserWarehouses, saveUserWarehouses } from '../services/warehouseAccess.js';
-import { canGrantPermissions, deletePermissionTemplate, grantedMatrixCodes, listPermissionTemplates, savePermissionTemplate, saveUserPermissions } from '../services/userPermissionService.js';
+import { accessAuthority, PRIVILEGED_ROLES, canGrantPermissions, deletePermissionTemplate, grantedMatrixCodes, listPermissionTemplates, savePermissionTemplate, saveUserPermissions } from '../services/userPermissionService.js';
 import bcrypt from 'bcryptjs';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import https from 'node:https';
@@ -273,7 +273,7 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get('/permissions', { preHandler: authenticateRequest }, async (req, reply) => {
-    if (!requirePermission(req.user, 'users.manage')) {
+    if (!canGrantPermissions(req.user)) {
       return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     }
 
@@ -343,7 +343,7 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/users', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
-    if (!requirePermission(req.user, 'users.manage') && !canGrantPermissions(req.user)) {
+    if (!canGrantPermissions(req.user)) {
       return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     }
 
@@ -364,7 +364,7 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
 
   // ───────── حظر/إلغاء حظر/حذف/استعادة المستخدمين + حالة الاتصال وسجل الجلسات ─────────
   const guardTarget = async (req: FastifyRequest, reply: FastifyReply, allowSelf = false) => {
-    if (!requirePermission(req.user, 'users.manage')) { sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN'); return null; }
+    if (!canGrantPermissions(req.user)) { sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN'); return null; }
     const { id } = req.params as { id: string };
     if (!z.string().uuid().safeParse(id).success) { sendError(reply, 400, ArabicErrors.validation, 'VALIDATION'); return null; }
     const isPlatform = requirePlatformAdmin(req.user);
@@ -375,6 +375,7 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
     // مدير المنصة وحسابات «مدير النظام» لا يُحظر/يُحذف إلا بيد مدير نظام (أو مالك المنصة للأول)
     if (row.is_platform_admin && !isPlatform) { sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN'); return null; }
     if (row.role === 'admin' && req.user!.role !== 'admin' && !isPlatform) { sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN'); return null; }
+    if (accessAuthority(req.user) === 'EXPLICIT' && PRIVILEGED_ROLES.includes(row.role)) { sendError(reply, 403, 'لا يجوز لك إدارة هذا الدور؛ للمالك فقط', 'FORBIDDEN'); return null; }
     return row;
   };
   app.post('/users/:id/block', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -409,13 +410,13 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
   });
   const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional();
   app.get('/users-presence', { preHandler: authenticateRequest }, async (req, reply) => {
-    if (!requirePermission(req.user, 'settings.manage') && !requirePermission(req.user, 'users.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    if (!requirePermission(req.user, 'settings.manage') && !canGrantPermissions(req.user)) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const q = z.object({ from: dateOnly, to: dateOnly, includeDeleted: z.enum(['0', '1']).optional() }).safeParse(req.query);
     if (!q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     return reply.send({ ok: true, data: await listPresence(getPool(), req.user!.companyId, { from: q.data.from, to: q.data.to, includeDeleted: q.data.includeDeleted === '1' }) });
   });
   app.get('/session-log', { preHandler: authenticateRequest }, async (req, reply) => {
-    if (!requirePermission(req.user, 'settings.manage') && !requirePermission(req.user, 'users.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    if (!requirePermission(req.user, 'settings.manage') && !canGrantPermissions(req.user)) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const q = z.object({ userId: z.string().uuid().optional(), from: dateOnly, to: dateOnly, limit: z.coerce.number().int().min(1).max(1000).optional() }).safeParse(req.query);
     if (!q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     return reply.send({ ok: true, data: await listSessionLog(getPool(), req.user!.companyId, q.data) });
@@ -423,12 +424,14 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
 
   app.post('/users', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
-    if (!requirePermission(req.user, 'users.manage')) {
+    const authority = accessAuthority(req.user);
+    if (!authority) {
       return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     }
 
     const parsed = userBody.required({ password: true }).safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, userValidationMessage(parsed.error), 'VALIDATION');
+    if (authority === 'EXPLICIT' && PRIVILEGED_ROLES.includes(parsed.data.role)) return sendError(reply, 403, 'لا يجوز لك إنشاء حساب بهذا الدور؛ للمالك فقط', 'FORBIDDEN');
 
     const targetCompanyId =
       requirePlatformAdmin(req.user) && parsed.data.companyId ? parsed.data.companyId : companyId;
@@ -449,6 +452,9 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
           parsed.data.notes || null,
         ],
       );
+      // حساب أنشأه مفوَّض يبدأ بوضع «مخصّص» بلا أي صلاحية (لا صلاحيات افتراضية من الدور)
+      if (authority === 'EXPLICIT') await getPool().query("UPDATE users SET perm_mode='CUSTOM' WHERE id=$1", [row.rows[0].id]);
+      await getPool().query(`INSERT INTO audit_logs(company_id, user_id, action, entity_type, entity_id, details) VALUES($1,$2,'USER_CREATED','user',$3,$4)`, [targetCompanyId, req.user!.sub, row.rows[0].id, JSON.stringify({ username: row.rows[0].username, role: row.rows[0].role, by: req.user!.username, delegated: authority === 'EXPLICIT' })]);
       return reply.status(201).send({ ok: true, data: row.rows[0] });
     } catch (error: unknown) {
       const code = (error as { code?: string }).code;
@@ -464,13 +470,24 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
 
   app.put('/users/:id', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
-    if (!requirePermission(req.user, 'users.manage')) {
+    const authority = accessAuthority(req.user);
+    if (!authority) {
       return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     }
 
     const { id } = req.params as { id: string };
     const parsed = userBody.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, userValidationMessage(parsed.error), 'VALIDATION');
+    const targetRow = (await getPool().query<{ role: string; is_platform_admin: boolean; username: string }>('SELECT role, is_platform_admin, username FROM users WHERE id=$1 AND (company_id=$2 OR $3)', [id, companyId, requirePlatformAdmin(req.user)])).rows[0];
+    if (!targetRow) return sendError(reply, 404, 'المستخدم غير موجود', 'NOT_FOUND');
+    if (authority === 'EXPLICIT') {
+      // المفوَّض: لا يعدّل نفسه ولا مدير نظام ولا الأدوار الواسعة، ولا يرفع أحداً إلى دور واسع
+      if (id === req.user!.sub) return sendError(reply, 400, 'لا يمكنك تعديل حسابك بنفسك', 'VALIDATION');
+      if (targetRow.is_platform_admin || PRIVILEGED_ROLES.includes(targetRow.role) || PRIVILEGED_ROLES.includes(parsed.data.role)) return sendError(reply, 403, 'لا يجوز لك تعديل هذا الدور؛ للمالك فقط', 'FORBIDDEN');
+    }
+    if (targetRow.role !== parsed.data.role) {
+      await getPool().query(`INSERT INTO audit_logs(company_id, user_id, action, entity_type, entity_id, details) VALUES($1,$2,'USER_ROLE_CHANGED','user',$3,$4)`, [companyId, req.user!.sub, id, JSON.stringify({ target: targetRow.username, from: targetRow.role, to: parsed.data.role, by: req.user!.username, delegated: authority === 'EXPLICIT' })]);
+    }
 
     // مدير المنصة يقدر يعدّل مستخدماً بأي فرع (يعرضه أصلاً عبر ?companyId=)،
     // غيره مقيَّد بحسابه فقط — نفس حد الأمان المتبع بباقي المسارات.
@@ -532,13 +549,17 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
-      const res = await saveUserPermissions(client, { companyId: req.user!.companyId, targetUserId: id, changedBy: req.user!.sub, mode: parsed.data.mode, codes: parsed.data.codes });
+      const res = await saveUserPermissions(client, { companyId: req.user!.companyId, targetUserId: id, changedBy: req.user!.sub, mode: parsed.data.mode, codes: parsed.data.codes, actorMatrix: accessAuthority(req.user) === 'EXPLICIT' ? (req.user!.matrix ?? []) : null });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: res });
     } catch (e) {
       await client.query('ROLLBACK');
       const err = e as { code?: string; message?: string };
       if (err.code === 'NOT_FOUND') return sendError(reply, 404, err.message ?? 'غير موجود', 'NOT_FOUND');
+      if (err.code === 'FORBIDDEN') {
+        await getPool().query(`INSERT INTO audit_logs(company_id, user_id, action, entity_type, entity_id, details) VALUES($1,$2,'USER_PERMISSIONS_DENIED','user',$3,$4)`, [req.user!.companyId, req.user!.sub, id, JSON.stringify({ reason: err.message, by: req.user!.username })]).catch(() => undefined);
+        return sendError(reply, 403, err.message ?? ArabicErrors.forbidden, 'FORBIDDEN');
+      }
       if (err.code === 'VALIDATION') return sendError(reply, 400, err.message ?? ArabicErrors.validation, 'VALIDATION');
       throw e;
     } finally {
@@ -559,6 +580,11 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
     const parsed = z.object({ warehouseIds: z.array(z.string().uuid()).max(200) }).safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const { id } = req.params as { id: string };
+    if (accessAuthority(req.user) === 'EXPLICIT') {
+      if (id === req.user!.sub) return sendError(reply, 400, 'لا يمكنك تعديل صلاحياتك بنفسك', 'VALIDATION');
+      const t = (await getPool().query<{ role: string; is_platform_admin: boolean }>('SELECT role, is_platform_admin FROM users WHERE id=$1 AND company_id=$2', [id, req.user!.companyId])).rows[0];
+      if (!t || t.is_platform_admin || PRIVILEGED_ROLES.includes(t.role)) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    }
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');

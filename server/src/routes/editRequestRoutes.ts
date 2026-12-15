@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest, canEditDirect } from '../middleware/auth.js';
+import { accessAuthority } from '../services/userPermissionService.js';
 import { sendError } from '../middleware/errorHandler.js';
 import {
   createEditRequest,
@@ -79,7 +80,7 @@ export const editRequestRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ---- مركز الإعدادات: ربط الموظف بمسؤوله (لمن يملك إدارة المستخدمين)
-  const canManageUsers = (u: { role: string; permissions: string[] } | undefined) => Boolean(u && (u.role === 'admin' || u.permissions.includes('users.manage')));
+  const canManageUsers = (u: Parameters<typeof accessAuthority>[0]) => accessAuthority(u) !== null;
 
   app.get('/supervisors', { preHandler: authenticateRequest }, async (req, reply) => {
     if (!canManageUsers(req.user)) return sendError(reply, 403, 'ليست لديك صلاحية', 'FORBIDDEN');

@@ -6,11 +6,15 @@ import pg from 'pg';
 import { canGrantPermissions, deletePermissionTemplate, listPermissionTemplates, savePermissionTemplate } from './userPermissionService.js';
 import { permissionCode } from './permissionCatalog.js';
 
-test('named permission templates: save/replace/list/delete, company-scoped; only admin/manager/accountant may grant', {
+test('named permission templates: save/replace/list/delete, company-scoped; only the owner or an explicitly delegated user may grant', {
   skip: process.env.CLOTEX_MANUFACTURING_LOCAL_TESTS !== '1',
 }, async () => {
-  assert.ok(canGrantPermissions({ role: 'admin' }) && canGrantPermissions({ role: 'manager' }) && canGrantPermissions({ role: 'accountant' }));
-  assert.ok(!canGrantPermissions({ role: 'viewer' }) && !canGrantPermissions({ role: 'warehouse' }) && !canGrantPermissions(null));
+  // الإصلاح الأمني العاجل: المالك أو المفوَّض صراحةً (مصفوفة مخصّصة) فقط؛ لا دور مدير/محاسب بذاته
+  assert.ok(canGrantPermissions({ role: 'admin' }) && canGrantPermissions({ role: 'x', isPlatformAdmin: true }));
+  assert.ok(!canGrantPermissions({ role: 'manager' }) && !canGrantPermissions({ role: 'accountant' }) && !canGrantPermissions({ role: 'viewer', permissions: ['users.manage'] }));
+  assert.ok(!canGrantPermissions({ role: 'manager', customPerms: true, matrix: ['p:hr.payroll.view'] }));
+  assert.ok(canGrantPermissions({ role: 'manager', customPerms: true, matrix: ['p:system.users.edit'] }));
+  assert.ok(!canGrantPermissions({ role: 'warehouse' }) && !canGrantPermissions(null));
 
   const url = new URL(process.env.CLOTEX_MANUFACTURING_TEST_DATABASE_URL ?? '');
   assert.equal(url.port, '55483');
