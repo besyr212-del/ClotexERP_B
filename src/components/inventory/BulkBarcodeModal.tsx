@@ -4,6 +4,8 @@ import { ClipboardCopy, Loader2, Plus, ScanBarcode, Trash2, X } from 'lucide-rea
 import { bulkLookupRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
 import { classifyBulk, groupBulkRolls, parseBarcodeList, rollQty, rollUnitOf, type BulkRow, type BulkRowStatus, type BulkRules } from '../../lib/bulkBarcode';
 import { ApiRequestError } from '../../lib/api/client';
+import { BarcodeScannerModal } from '../common/BarcodeScanner';
+import { Camera } from 'lucide-react';
 
 interface Props {
   open: boolean;
@@ -34,6 +36,10 @@ export function BulkBarcodeModal({ open, onClose, title, rules, onAdd, precondit
   const [busy, setBusy] = useState<'verify' | 'add' | null>(null);
   const [message, setMessage] = useState('');
   const addingRef = useRef(false);
+  const [camOpen, setCamOpen] = useState(false);
+  const camQueue = useRef<Promise<void>>(Promise.resolve());
+  const rowsRef = useRef<BulkRow[]>([]);
+  rowsRef.current = rows;
 
   const parsed = useMemo(() => parseBarcodeList(text), [text]);
   const okRows = rows.filter((r) => r.status === 'OK' && r.roll);
@@ -53,6 +59,24 @@ export function BulkBarcodeModal({ open, onClose, title, rules, onAdd, precondit
       return null;
     }
   };
+
+  /** قراءة من الكاميرا: تحقق فوري من الباركود وإضافته للقائمة دون إغلاق الكاميرا؛ التكرار/غير الصالح يُنبَّه عليه ولا يوقف القراءة. */
+  const onCamera = (code: string) => {
+    camQueue.current = camQueue.current.then(async () => {
+      const barcode = code.trim();
+      if (!barcode) return;
+      if (rowsRef.current.some((r) => r.barcode === barcode && r.status !== 'DUPLICATE')) {
+        setMessage(`⚠ مكرر: ${barcode} موجود في القائمة`); return;
+      }
+      const r = await verify(parseBarcodeList(barcode));
+      const row = r?.find((x) => x.status !== 'DUPLICATE');
+      if (!row) return;
+      setRows((prev) => [...prev, row]);
+      setMessage(row.status === 'OK' ? `✔ ${barcode}` : `⚠ ${barcode}: ${row.reason}`);
+    });
+  };
+
+  const removeLast = () => setRows((prev) => prev.slice(0, -1));
 
   const onVerify = async () => {
     setBusy('verify'); setMessage('');
@@ -115,6 +139,8 @@ export function BulkBarcodeModal({ open, onClose, title, rules, onAdd, precondit
             <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
               <span className="rounded-lg bg-slate-100 px-2 py-1 font-bold">عدد الباركودات: {parsed.total.toLocaleString('en-US')}</span>
               {parsed.total !== parsed.unique.length && <span className="rounded-lg bg-amber-100 px-2 py-1 font-bold text-amber-800">فريد: {parsed.unique.length.toLocaleString('en-US')} — مكرر: {(parsed.total - parsed.unique.length).toLocaleString('en-US')}</span>}
+              <button type="button" onClick={() => setCamOpen(true)} data-testid="bulk-camera" className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 font-bold text-indigo-800 hover:bg-indigo-100"><Camera className="h-4 w-4" />مسح بالكاميرا</button>
+              {rows.length > 0 && <button type="button" onClick={removeLast} className="inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 font-bold hover:bg-slate-50">تراجع عن آخر قراءة</button>}
               <button type="button" onClick={clearAll} className="inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 font-bold hover:bg-slate-50"><Trash2 className="h-4 w-4" />مسح القائمة</button>
               <button type="button" disabled={busy !== null || !parsed.unique.length} onClick={() => void onVerify()} className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-4 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-50">
                 {busy === 'verify' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanBarcode className="h-4 w-4" />}فرز والتحقق
@@ -215,6 +241,7 @@ export function BulkBarcodeModal({ open, onClose, title, rules, onAdd, precondit
           </button>
         </div>
       </div>
+      <BarcodeScannerModal open={camOpen} onClose={() => setCamOpen(false)} onDetect={onCamera} mode="batch" title="مسح باركودات الأتواب بالكاميرا" />
     </div>
   );
 }
