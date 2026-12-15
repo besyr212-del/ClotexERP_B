@@ -119,9 +119,6 @@ export const ExternalBilling = () => {
   const approvable = (g: { ls: BillingLine[] }) => g.ls.filter((l) => l.status === 'PENDING' || l.status === 'PRICED');
   const approveTotals = (g: { ls: BillingLine[] }) => { const m = new Map<string, number>(); for (const l of approvable(g)) { const e = ed(l); const t = Number(e.qty) * Number(e.price); if (Number.isFinite(t)) m.set(e.cur, (m.get(e.cur) ?? 0) + t); } return [...m]; };
   const approveBlock = (g: { ls: BillingLine[] }) => { const ls = approvable(g); if (!ls.length) return 'لا توجد بنود قابلة للاعتماد'; if (ls.some((l) => { const e = ed(l); return e.price === '' || !(Number(e.price) >= 0) || !(Number(e.qty) >= 0); })) return 'أكمل أسعار كل البنود أو ألغِ الخدمة الخاطئة'; return ''; };
-  const ackKey = (jobId: unknown, k: string) => `billingAck:${String(jobId)}:${k}`;
-  const readAck = (jobId: unknown, k: string) => { try { return localStorage.getItem(ackKey(jobId, k)) === '1'; } catch { return false; } };
-  const rememberAck = (jobId: unknown, k: string, v: boolean) => { try { if (v) localStorage.setItem(ackKey(jobId, k), '1'); } catch { /* ignore */ } };
   const approveDoc = () => approveDlg && (async () => {
     const g = groups.find((x) => x.key === approveDlg.key); if (!g) return;
     const ls = approvable(g);
@@ -130,11 +127,11 @@ export const ExternalBilling = () => {
       let r: Awaited<ReturnType<typeof createInvoices>>;
       try { r = await createInvoices({ supplierId: g.f.supplier_id, supplierInvoiceNo: approveDlg.no.trim(), supplierInvoiceDate: approveDlg.date, lineIds: ls.map((l) => l.id), notes: approveDlg.notes || undefined, ...(Number(approveDlg.dVal) > 0 ? { discount: { type: approveDlg.dType, value: Number(approveDlg.dVal) } } : {}), ...(Number(approveDlg.tVal) > 0 ? { tax: { type: approveDlg.tType, value: Number(approveDlg.tVal) } } : {}), acknowledgeUnknownBilling: approveDlg.ack, acknowledgeOpeningBalance: approveDlg.ackOpening }); } catch (ex) {
         const m = ex instanceof Error ? ex.message : '';
-        if (m.includes('غير معروفة')) { setApproveDlg((d) => (d ? { ...d, needUnknown: m } : d)); throw new Error('يلزم تأكيد مراجعة الفوترة السابقة أدناه ثم أعد الاعتماد'); }
-        if (m.includes('رصيد افتتاحي')) { setApproveDlg((d) => (d ? { ...d, needOpening: m } : d)); throw new Error('يلزم تأكيد مراجعة الرصيد الافتتاحي أدناه ثم أعد الاعتماد'); }
+        const parts = m.split(' | ');
+        const pu = parts.find((x) => x.includes('غير معروفة')), po = parts.find((x) => x.includes('رصيد افتتاحي'));
+        if (pu || po) { setApproveDlg((d) => (d ? { ...d, needUnknown: pu, needOpening: po } : d)); throw new Error('يلزم تأكيد المراجعة أدناه ثم أعد الاعتماد (يُحفظ التأكيد على المستند ولا يُطلب ثانية)'); }
         throw ex;
       }
-      rememberAck(g.f.job_id, 'unknown', approveDlg.ack); rememberAck(g.f.job_id, 'opening', approveDlg.ackOpening);
       setCreated(r.map((x) => ({ id: x.id, invoiceNo: x.invoiceNo, total: x.total, currency: x.currency }))); setApproveDlg(null);
     }, 'اعتُمد التسعير ورُحِّل المستحق إلى فاتورة المورد وكشف حسابه');
   })();
@@ -145,7 +142,7 @@ export const ExternalBilling = () => {
         <span className="rounded bg-slate-100 px-2 py-1 font-bold">إجمالي المستحق للمورد (بدون الملغاة): {due.length ? due.map(([c, v]) => `${nf(v)} ${c}`).join(' + ') : '—'}</span>
         {approvable(g).length > 0 && <span className="rounded bg-indigo-50 px-2 py-1 font-bold text-indigo-900">بعد التسعير الحالي: {approveTotals(g).map(([c, v]) => `${nf(v)} ${c}`).join(' + ') || '—'}</span>}
         <button type="button" disabled={busy || !!blocked} title={blocked || 'تسعير كل البنود ثم إنشاء فاتورة المورد وترحيلها لكشف الحساب'} className="rounded bg-emerald-600 px-3 py-1.5 font-black text-white disabled:opacity-40"
-          onClick={() => setApproveDlg({ key: g.key, no: g.f.supplier_paper_no ?? '', date: new Date().toISOString().slice(0, 10), notes: '', dType: 'PERCENT', dVal: '', tType: 'PERCENT', tVal: '', ack: readAck(g.f.job_id, 'unknown'), ackOpening: readAck(g.f.job_id, 'opening') })}>اعتماد وترحيل إلى فاتورة</button>
+          onClick={() => setApproveDlg({ key: g.key, no: g.f.supplier_paper_no ?? '', date: new Date().toISOString().slice(0, 10), notes: '', dType: 'PERCENT', dVal: '', tType: 'PERCENT', tVal: '', ack: false, ackOpening: false })}>اعتماد وترحيل إلى فاتورة</button>
         {blocked && <span className="text-[10px] text-slate-500">{blocked}</span>}
         <button type="button" className="rounded border bg-white px-2 py-1 font-bold" onClick={() => void toggleRolls(g)}>{rollsOpen.has(g.key) ? 'إخفاء تفاصيل الأتواب' : 'تفاصيل الأتواب والألوان'}</button>
         {exportBtns([g])}

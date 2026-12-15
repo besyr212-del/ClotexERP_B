@@ -651,12 +651,34 @@ export async function createServiceInvoices(db: PoolClient, companyId: string, u
     if (l.supplier_id !== input.supplierId) fail('كل البنود يجب أن تتبع المورد نفسه');
     if (l.status === 'INVOICED') fail('بند مفوتر مسبقاً؛ لا تُكرَّر المديونية', 'DUPLICATE');
     if (l.status !== 'PRICED') fail('سعّر البنود أولاً قبل الفوترة', 'INVALID_STATE');
-    if (l.legacy_billing_status === 'UNKNOWN' && !input.acknowledgeUnknownBilling) fail(`حالة الفوترة السابقة غير معروفة للاستلام المرحّل ${l.job_no}؛ أكّد بعد المراجعة أو استبعد البند`, 'INVALID_STATE');
   }
-  if (lines.some((l) => l.job_kind === 'LEGACY_RECEIPT') && !input.acknowledgeOpeningBalance) {
+  // مراجعات الاعتماد: تُقبل إن وُجدت محفوظة بقاعدة البيانات لنفس المستند وما زالت صالحة، أو تُمرَّر الآن فتُحفظ. وإن لزم أكثر من تأكيد تُعاد معاً في رسالة واحدة.
+  const needs: string[] = [];
+  const toRecord: Array<{ jobId: string; kind: 'UNKNOWN_BILLING' | 'OPENING_BALANCE'; fp: string }> = [];
+  const validAck = async (jobId: string, kind: string, fp: string) => (await db.query(
+    `SELECT 1 FROM external_billing_acks WHERE company_id=$1 AND job_id=$2 AND kind=$3 AND fingerprint=$4 LIMIT 1`, [companyId, jobId, kind, fp])).rows.length > 0;
+  const unknownJobs = new Map<string, string>();
+  for (const l of lines) if (l.legacy_billing_status === 'UNKNOWN') unknownJobs.set(l.job_id, l.job_no);
+  for (const [jobId, jobNo] of unknownJobs) {
+    if (await validAck(jobId, 'UNKNOWN_BILLING', 'UNKNOWN')) continue;
+    if (input.acknowledgeUnknownBilling) toRecord.push({ jobId, kind: 'UNKNOWN_BILLING', fp: 'UNKNOWN' });
+    else needs.push(`حالة الفوترة السابقة غير معروفة للاستلام المرحّل ${jobNo}؛ أكّد بعد المراجعة أو استبعد البند`);
+  }
+  const legacyJobIds = [...new Set(lines.filter((l) => l.job_kind === 'LEGACY_RECEIPT').map((l) => l.job_id as string))];
+  if (legacyJobIds.length) {
     const ob = await supplierOpeningBalance(db, companyId, input.supplierId);
-    if (ob.length) fail(`للمورد رصيد افتتاحي (${ob.map((x) => `${x.balance} ${x.currency}`).join('، ')}) — راجع أنه لا يتضمن مستحقات هذا الاستلام المرحّل ثم أكّد`, 'INVALID_STATE');
+    if (ob.length) {
+      const fp = ob.map((x) => `${x.currency}:${x.balance}`).join('|');
+      for (const jobId of legacyJobIds) {
+        if (await validAck(jobId, 'OPENING_BALANCE', fp)) continue;
+        if (input.acknowledgeOpeningBalance) toRecord.push({ jobId, kind: 'OPENING_BALANCE', fp });
+        else if (!needs.some((n) => n.includes('رصيد افتتاحي'))) needs.push(`للمورد رصيد افتتاحي (${ob.map((x) => `${x.balance} ${x.currency}`).join('، ')}) — راجع أنه لا يتضمن مستحقات هذا الاستلام المرحّل ثم أكّد`);
+      }
+    }
   }
+  if (needs.length) fail(needs.join(' | '), 'INVALID_STATE');
+  for (const r of toRecord) await db.query(
+    `INSERT INTO external_billing_acks (company_id,job_id,kind,fingerprint,reason,acknowledged_by) VALUES ($1,$2,$3,$4,$5,$6)`, [companyId, r.jobId, r.kind, r.fp, input.notes || 'مراجعة عند الاعتماد', userId]);
   const byCur = new Map<string, typeof lines>();
   for (const l of lines) (byCur.get(l.currency_code) ?? byCur.set(l.currency_code, []).get(l.currency_code)!).push(l);
   const out: Array<{ id: string; invoiceNo: string; currency: string; total: number; lines: number; capitalized: number; expensed: number }> = [];

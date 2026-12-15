@@ -247,6 +247,10 @@ test('external manufacturing: supplier services, prices, per-roll services, bill
     assert.equal(rollsRes.statusCode, 200, rollsRes.body);
     assert.ok(Array.isArray(rollsRes.json().data), 'أتواب المصنعية للعرض والتصدير');
     assert.equal((await inv2({ lineIds: [ll[1].id], acknowledgeUnknownBilling: true })).statusCode, 201);
+    const ackRows = await q("SELECT kind, acknowledged_by FROM external_billing_acks WHERE company_id=$1 AND kind='UNKNOWN_BILLING'", [co]);
+    assert.equal(ackRows.length, 1, 'تأكيد المراجعة محفوظ في قاعدة البيانات مع المستخدم');
+    assert.ok(ackRows[0].acknowledged_by);
+    if (ll[2] && ll[2].status !== 'EXCLUDED') assert.equal((await inv2({ supplierInvoiceNo: 'OLD-INV-2', lineIds: [ll[2].id] })).statusCode, 201, 'لا يُطلب التأكيد ثانية لنفس المستند');
     // خدمة غير مصنّفة تُكتب يدوياً: تُقيَّد بالدليل وتُربط بالمصبغة نفسها فقط
     const adhoc = await call('POST', `${SE}/legacy-receipt`, legacyBody({ serviceIds: [], newServices: ['خدمة يدوية اختبار'], supplierReceiptNo: 'OLD-ADHOC' }), T.keeper);
     assert.equal(adhoc.statusCode, 201, adhoc.body);
