@@ -397,10 +397,15 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
             <button type="button" data-testid="open-bulk-inquiry" onClick={() => setBulkInqOpen(true)} className="inline-flex items-center justify-center rounded-xl border-2 border-emerald-200 bg-white px-3 text-sm font-black text-emerald-700 hover:bg-emerald-50">استعلام جماعي</button>
             <BarcodeScanButton onDetect={async (code) => {
               try {
-                const found = await bulkLookupRolls([code.trim()]);
-                if (!found.length) return { ok: false, message: 'غير موجود في النظام' };
+                // الاستعلام يقبل باركود توب أو ملصق كارتيلة أو كود/اسم خامة؛ الرفض فقط إن لم يطابق أياً منها
+                const c = code.trim();
+                const [rollsR, cartelaR, itemsR] = await Promise.allSettled([bulkLookupRolls([c]), lookupCartelaScan(c), listFabricItems({ search: c, pageSize: 1 })]);
+                const roll = rollsR.status === 'fulfilled' ? rollsR.value[0] : undefined;
+                const hit = !!roll || (cartelaR.status === 'fulfilled' && !!cartelaR.value) || (itemsR.status === 'fulfilled' && itemsR.value.data.length > 0);
+                const allFailed = [rollsR, cartelaR, itemsR].every((r) => r.status === 'rejected');
+                if (!hit && !allFailed) return { ok: false, message: 'غير موجود في النظام' };
                 scannedRef.current = true; setQuery(code); void runSearch(code);
-                return { ok: true, meters: Number(found[0].length_m) || 0 };
+                return { ok: true, meters: roll ? Number(roll.length_m) || 0 : 0 };
               } catch { return { ok: false, message: 'تعذّر التحقق' }; }
             }} className="inline-flex items-center justify-center rounded-xl border-2 border-emerald-200 bg-white px-3 text-emerald-700 hover:bg-emerald-50" />
             </div>
