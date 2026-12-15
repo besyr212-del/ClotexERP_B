@@ -8,7 +8,7 @@ import {
 } from '../../lib/api/externalMfgApi';
 import { SUPPORTED_CURRENCIES } from '../../lib/currency';
 import { DateInput } from '../../components/common/DateInput';
-import { billingStatusOf, dueTotals, excelBillingDocs, pdfBillingDocs, pricingStatusOf, printBillingDocs, type BillingExportDoc, type BillingExportMode } from '../../lib/externalBillingExport';
+import { billingStatusOf, dueTotals, excelBillingDocs, getBillingOrientation, pdfBillingDocs, pricingStatusOf, printBillingDocs, setBillingOrientation, type BillingExportDoc, type BillingExportMode, type BillingOrientation } from '../../lib/externalBillingExport';
 
 const nf = (n: unknown, d = 2) => (n == null ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
 const STATUS: Record<string, { t: string; c: string }> = { PENDING: { t: 'بانتظار التسعير', c: 'bg-amber-100 text-amber-800' }, PRICED: { t: 'مسعّر', c: 'bg-sky-100 text-sky-800' }, INVOICED: { t: 'مفوتر', c: 'bg-emerald-100 text-emerald-800' }, EXCLUDED: { t: 'مستبعد', c: 'bg-slate-200 text-slate-700' } };
@@ -34,9 +34,9 @@ export const ExternalBilling = () => {
   const [openInv, setOpenInv] = useState<string | null>(null), [invDetail, setInvDetail] = useState<ServiceInvoiceDetail | null>(null);
   // إلغاء الخدمة/اعتماد وترحيل/تفاصيل الأتواب/التصدير
   const [cancelDlg, setCancelDlg] = useState<{ line: BillingLine; reason: string } | null>(null);
-  const [approveDlg, setApproveDlg] = useState<{ key: string; no: string; date: string; notes: string; ack: boolean; ackOpening: boolean } | null>(null);
+  const [approveDlg, setApproveDlg] = useState<{ key: string; no: string; date: string; notes: string; ack: boolean; ackOpening: boolean; needUnknown?: string; needOpening?: string } | null>(null);
   const [created, setCreated] = useState<Array<{ id: string; invoiceNo: string; total: number; currency: string }>>([]);
-  const [docSel, setDocSel] = useState<Set<string>>(new Set()), [expMode, setExpMode] = useState<BillingExportMode>('SUMMARY');
+  const [docSel, setDocSel] = useState<Set<string>>(new Set()), [expMode, setExpMode] = useState<BillingExportMode>('SUMMARY'), [ori, setOri] = useState<BillingOrientation>(() => getBillingOrientation());
   const [rollsByDoc, setRollsByDoc] = useState<Record<string, BillingRoll[]>>({}), [rollsOpen, setRollsOpen] = useState<Set<string>>(new Set());
   useEffect(() => { void listCatalogServices().then((r) => setCatalog(r.filter((c) => c.is_active))).catch(() => setCatalog([])); }, []);
   const load = useCallback(async () => {
@@ -105,25 +105,36 @@ export const ExternalBilling = () => {
     try {
       const docs: BillingExportDoc[] = [];
       for (const g of gs) docs.push({ key: g.key, lines: g.ls, rolls: expMode === 'DETAILED' ? await fetchRolls(g) : undefined });
-      if (kind === 'print') { if (!printBillingDocs(docs, expMode)) setErr('اسمح بالنوافذ المنبثقة للطباعة'); }
-      else if (kind === 'pdf') await pdfBillingDocs(docs, expMode);
+      if (kind === 'print') { if (!printBillingDocs(docs, expMode, ori)) setErr('اسمح بالنوافذ المنبثقة للطباعة'); }
+      else if (kind === 'pdf') await pdfBillingDocs(docs, expMode, ori);
       else excelBillingDocs(docs, expMode);
     } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التصدير'); } finally { setBusy(false); }
   };
   const exportBtns = (gs: typeof groups) => <span className="inline-flex flex-wrap items-center gap-1" data-testid="billing-export">
     <select aria-label="نوع التقرير" className="rounded border p-1 text-xs" value={expMode} onChange={(e) => setExpMode(e.target.value as BillingExportMode)}><option value="SUMMARY">مختصر</option><option value="DETAILED">تفصيلي (بالأتواب)</option></select>
+    <select aria-label="اتجاه الصفحة" className="rounded border p-1 text-xs" value={ori} onChange={(e) => { const o = e.target.value as BillingOrientation; setOri(o); setBillingOrientation(o); }}><option value="landscape">أفقي</option><option value="portrait">عامودي</option></select>
     <button type="button" disabled={busy} className="rounded border bg-white px-2 py-1 text-xs font-bold" onClick={() => void runExport('print', gs)}>طباعة</button>
     <button type="button" disabled={busy} className="rounded border bg-white px-2 py-1 text-xs font-bold" onClick={() => void runExport('pdf', gs)}>تصدير PDF</button>
     <button type="button" disabled={busy} className="rounded border bg-white px-2 py-1 text-xs font-bold" onClick={() => void runExport('excel', gs)}>تصدير Excel</button></span>;
   const approvable = (g: { ls: BillingLine[] }) => g.ls.filter((l) => l.status === 'PENDING' || l.status === 'PRICED');
   const approveTotals = (g: { ls: BillingLine[] }) => { const m = new Map<string, number>(); for (const l of approvable(g)) { const e = ed(l); const t = Number(e.qty) * Number(e.price); if (Number.isFinite(t)) m.set(e.cur, (m.get(e.cur) ?? 0) + t); } return [...m]; };
   const approveBlock = (g: { ls: BillingLine[] }) => { const ls = approvable(g); if (!ls.length) return 'لا توجد بنود قابلة للاعتماد'; if (ls.some((l) => { const e = ed(l); return e.price === '' || !(Number(e.price) >= 0) || !(Number(e.qty) >= 0); })) return 'أكمل أسعار كل البنود أو ألغِ الخدمة الخاطئة'; return ''; };
+  const ackKey = (jobId: unknown, k: string) => `billingAck:${String(jobId)}:${k}`;
+  const readAck = (jobId: unknown, k: string) => { try { return localStorage.getItem(ackKey(jobId, k)) === '1'; } catch { return false; } };
+  const rememberAck = (jobId: unknown, k: string, v: boolean) => { try { if (v) localStorage.setItem(ackKey(jobId, k), '1'); } catch { /* ignore */ } };
   const approveDoc = () => approveDlg && (async () => {
     const g = groups.find((x) => x.key === approveDlg.key); if (!g) return;
     const ls = approvable(g);
     await act(async () => {
       await priceBilling(ls.map((l) => { const e = ed(l); const q = Number(e.qty); return { id: l.id, unitPrice: Number(e.price), currencyCode: e.cur, ...(q !== l.billable_qty ? { billableQty: q, overrideReason: e.reason } : {}), saveAsSupplierPrice: e.save }; }));
-      const r = await createInvoices({ supplierId: g.f.supplier_id, supplierInvoiceNo: approveDlg.no.trim(), supplierInvoiceDate: approveDlg.date, lineIds: ls.map((l) => l.id), notes: approveDlg.notes || undefined, acknowledgeUnknownBilling: approveDlg.ack, acknowledgeOpeningBalance: approveDlg.ackOpening });
+      let r: Awaited<ReturnType<typeof createInvoices>>;
+      try { r = await createInvoices({ supplierId: g.f.supplier_id, supplierInvoiceNo: approveDlg.no.trim(), supplierInvoiceDate: approveDlg.date, lineIds: ls.map((l) => l.id), notes: approveDlg.notes || undefined, acknowledgeUnknownBilling: approveDlg.ack, acknowledgeOpeningBalance: approveDlg.ackOpening }); } catch (ex) {
+        const m = ex instanceof Error ? ex.message : '';
+        if (m.includes('غير معروفة')) { setApproveDlg((d) => (d ? { ...d, needUnknown: m } : d)); throw new Error('يلزم تأكيد مراجعة الفوترة السابقة أدناه ثم أعد الاعتماد'); }
+        if (m.includes('رصيد افتتاحي')) { setApproveDlg((d) => (d ? { ...d, needOpening: m } : d)); throw new Error('يلزم تأكيد مراجعة الرصيد الافتتاحي أدناه ثم أعد الاعتماد'); }
+        throw ex;
+      }
+      rememberAck(g.f.job_id, 'unknown', approveDlg.ack); rememberAck(g.f.job_id, 'opening', approveDlg.ackOpening);
       setCreated(r.map((x) => ({ id: x.id, invoiceNo: x.invoiceNo, total: x.total, currency: x.currency }))); setApproveDlg(null);
     }, 'اعتُمد التسعير ورُحِّل المستحق إلى فاتورة المورد وكشف حسابه');
   })();
@@ -134,7 +145,7 @@ export const ExternalBilling = () => {
         <span className="rounded bg-slate-100 px-2 py-1 font-bold">إجمالي المستحق للمورد (بدون الملغاة): {due.length ? due.map(([c, v]) => `${nf(v)} ${c}`).join(' + ') : '—'}</span>
         {approvable(g).length > 0 && <span className="rounded bg-indigo-50 px-2 py-1 font-bold text-indigo-900">بعد التسعير الحالي: {approveTotals(g).map(([c, v]) => `${nf(v)} ${c}`).join(' + ') || '—'}</span>}
         <button type="button" disabled={busy || !!blocked} title={blocked || 'تسعير كل البنود ثم إنشاء فاتورة المورد وترحيلها لكشف الحساب'} className="rounded bg-emerald-600 px-3 py-1.5 font-black text-white disabled:opacity-40"
-          onClick={() => setApproveDlg({ key: g.key, no: '', date: new Date().toISOString().slice(0, 10), notes: '', ack: false, ackOpening: false })}>اعتماد وترحيل إلى فاتورة</button>
+          onClick={() => setApproveDlg({ key: g.key, no: g.f.supplier_paper_no ?? '', date: new Date().toISOString().slice(0, 10), notes: '', ack: readAck(g.f.job_id, 'unknown'), ackOpening: readAck(g.f.job_id, 'opening') })}>اعتماد وترحيل إلى فاتورة</button>
         {blocked && <span className="text-[10px] text-slate-500">{blocked}</span>}
         <button type="button" className="rounded border bg-white px-2 py-1 font-bold" onClick={() => void toggleRolls(g)}>{rollsOpen.has(g.key) ? 'إخفاء تفاصيل الأتواب' : 'تفاصيل الأتواب والألوان'}</button>
         {exportBtns([g])}
@@ -234,7 +245,7 @@ export const ExternalBilling = () => {
           <input className="min-w-40 flex-1 rounded border p-2" placeholder="مرفقات (روابط، سطر لكل رابط)" value={inv.attachments} onChange={(e) => setInv({ ...inv, attachments: e.target.value })} />
           <input className="min-w-40 flex-1 rounded border p-2" placeholder="ملاحظات" value={inv.notes} onChange={(e) => setInv({ ...inv, notes: e.target.value })} />
           {hasLegacy && opening.length > 0 && <label className="flex items-center gap-1 text-xs font-bold text-rose-700"><input type="checkbox" checked={inv.ackOpening} onChange={(e) => setInv({ ...inv, ackOpening: e.target.checked })} />للمورد رصيد افتتاحي ({opening.map((o) => `${nf(o.balance)} ${o.currency}`).join('، ')}) — راجعت أنه لا يتضمن هذه المستحقات</label>}
-          {unknownLegacy && <label className="flex items-center gap-1 text-xs font-bold text-rose-700"><input type="checkbox" checked={inv.ack} onChange={(e) => setInv({ ...inv, ack: e.target.checked })} />أؤكد مراجعة حالة الفوترة السابقة (غير معروفة)</label>}
+          {unknownLegacy && <label className="flex items-center gap-1 text-xs font-bold text-rose-700"><input type="checkbox" checked={inv.ack} onChange={(e) => setInv({ ...inv, ack: e.target.checked })} />أؤكد مراجعة حالة الفوترة السابقة</label>}
           <span className="font-bold">الإجمالي: {totals.map(([c, v]) => `${nf(v)} ${c}`).join(' + ')}</span>
           <button type="button" disabled={busy || !oneSupplier || !inv.no.trim() || (unknownLegacy && !inv.ack) || (hasLegacy && opening.length > 0 && !inv.ackOpening)} onClick={() => void createInv()} className="rounded-lg bg-emerald-600 px-4 py-2 font-black text-white disabled:opacity-50">إنشاء الفاتورة</button>
           {!oneSupplier && <span className="text-xs font-bold text-rose-700">اختر بنوداً لمورد واحد.</span>}
@@ -262,13 +273,13 @@ export const ExternalBilling = () => {
         <h3 className="text-base font-black">اعتماد وترحيل إلى فاتورة</h3>
         <p className="text-xs text-slate-600">المورد: <b>{g.f.supplier_name}</b> · مصنعية <b className="font-mono">{g.f.job_no}</b> · استلام <b className="font-mono">{g.f.receipt_no ?? '—'}</b> · {ls.length} بند (الملغاة مستبعدة)</p>
         <div className="rounded-lg bg-emerald-50 p-2 text-base font-black text-emerald-900" data-testid="approve-total">إجمالي المستحق للمورد: {tot.map(([c, v]) => nf(v) + ' ' + c).join(' + ') || '—'}</div>
-        <input className="w-full rounded border p-2" placeholder="رقم فاتورة المورد *" aria-label="رقم فاتورة المورد" value={approveDlg.no} onChange={(e) => setApproveDlg({ ...approveDlg, no: e.target.value })} />
+        <input className="w-full rounded border p-2" placeholder="رقم فاتورة المورد * (مقترح: رقم ورقة المورد)" aria-label="رقم فاتورة المورد" value={approveDlg.no} onChange={(e) => setApproveDlg({ ...approveDlg, no: e.target.value })} />
         <DateInput className="w-full rounded border p-2" value={approveDlg.date} onChange={(e) => setApproveDlg({ ...approveDlg, date: e.target.value })} />
         <input className="w-full rounded border p-2" placeholder="ملاحظات" value={approveDlg.notes} onChange={(e) => setApproveDlg({ ...approveDlg, notes: e.target.value })} />
-        {legacyUnknown && <label className="flex items-center gap-1 text-xs font-bold text-rose-700"><input type="checkbox" checked={approveDlg.ack} onChange={(e) => setApproveDlg({ ...approveDlg, ack: e.target.checked })} />أؤكد مراجعة حالة الفوترة السابقة (غير معروفة)</label>}
-        {hasLegacy && <label className="flex items-center gap-1 text-xs font-bold text-rose-700"><input type="checkbox" checked={approveDlg.ackOpening} onChange={(e) => setApproveDlg({ ...approveDlg, ackOpening: e.target.checked })} />أؤكد مراجعة الرصيد الافتتاحي للمورد (استلام مرحَّل)</label>}
+        {approveDlg.needUnknown && <label className="block rounded border border-rose-300 bg-rose-50 p-2 text-xs font-bold text-rose-700"><div className="mb-1 font-normal">{approveDlg.needUnknown}</div><span className="flex items-center gap-1"><input type="checkbox" checked={approveDlg.ack} onChange={(e) => setApproveDlg({ ...approveDlg, ack: e.target.checked })} />أؤكد مراجعة حالة الفوترة السابقة</span></label>}
+        {approveDlg.needOpening && <label className="block rounded border border-rose-300 bg-rose-50 p-2 text-xs font-bold text-rose-700"><div className="mb-1 font-normal">{approveDlg.needOpening}</div><span className="flex items-center gap-1"><input type="checkbox" checked={approveDlg.ackOpening} onChange={(e) => setApproveDlg({ ...approveDlg, ackOpening: e.target.checked })} />أؤكد مراجعة الرصيد الافتتاحي للمورد</span></label>}
         <p className="text-xs text-slate-500">يُسعَّر المستند، ثم تُنشأ فاتورة الخدمات وتُرحَّل إلى ذمة المورد (كشف حسابه) مرتبطة ببنود الاستلام والمصنعية. لا يُفوتر بند مرتين.</p>
-        <div className="flex gap-2"><button type="button" disabled={busy || !approveDlg.no.trim() || (legacyUnknown && !approveDlg.ack) || (hasLegacy && !approveDlg.ackOpening)} className="rounded bg-emerald-600 px-4 py-2 font-black text-white disabled:opacity-40" onClick={() => void approveDoc()}>اعتماد وترحيل</button><button type="button" className="rounded border px-4 py-2 font-bold" onClick={() => setApproveDlg(null)}>تراجع</button></div>
+        <div className="flex gap-2"><button type="button" disabled={busy || !approveDlg.no.trim() || (!!approveDlg.needUnknown && !approveDlg.ack) || (!!approveDlg.needOpening && !approveDlg.ackOpening)} className="rounded bg-emerald-600 px-4 py-2 font-black text-white disabled:opacity-40" onClick={() => void approveDoc()}>اعتماد وترحيل</button><button type="button" className="rounded border px-4 py-2 font-bold" onClick={() => setApproveDlg(null)}>تراجع</button></div>
       </div></div>; })()}
     {tab === 'direct' && <DirectInvoice onDone={(m) => { setOk(m); setTab('invoices'); void load(); }} />}
     {tab === 'invoices' && <div className="overflow-x-auto rounded-xl border bg-white"><table className="w-full min-w-[800px] text-sm"><thead className="bg-slate-50"><tr><th className="p-2 text-right">الرقم</th><th className="p-2 text-right">المورد</th><th className="p-2">فاتورة المورد</th><th className="p-2">تاريخها</th><th className="p-2">الإجمالي</th><th className="p-2">بنود</th><th className="p-2">الحالة</th><th className="p-2" /></tr></thead>
