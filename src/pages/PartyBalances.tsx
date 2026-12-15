@@ -55,9 +55,12 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
     for(const r of rows)for(const c of r.currencies){if(currency&&c.currency!==currency)continue;const a=byCcy.get(c.currency)??[];a.push({r,c});byCcy.set(c.currency,a);}
     const k=dir==='asc'?1:-1;
     const cmp=(x:{r:PartyBalanceRow;c:CurrencyBalance},y:{r:PartyBalanceRow;c:CurrencyBalance})=>sort==='name'?x.r.name.localeCompare(y.r.name,'ar')*k:sort==='lastPayment'?String(x.c.lastPaymentDate??'').localeCompare(String(y.c.lastPaymentDate??''))*k:sort==='lastOperation'?String(x.c.lastOperationDate??'').localeCompare(String(y.c.lastOperationDate??''))*k:(Math.abs(x.c.balance)-Math.abs(y.c.balance))*k;
-    return [...byCcy.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([ccy,items])=>({ccy,sections:(['OWES_US','WE_OWE','ZERO'] as const).map(side=>({side,items:items.filter(i=>i.c.side===side).sort(cmp)})).filter(sec=>sec.items.length>0)}));
+    return [...byCcy.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([ccy,items])=>({ccy,sections:((kind==='suppliers'?['WE_OWE','OWES_US','ZERO']:['OWES_US','WE_OWE','ZERO']) as Array<'OWES_US'|'WE_OWE'|'ZERO'>).map(side=>({side,items:items.filter(i=>i.c.side===side).sort(cmp)})).filter(sec=>sec.items.length>0)}));
   },[rows,currency,sort,dir]);
-  const sideTitle=(side:string)=>side==='OWES_US'?(kind==='customers'?'أرصدة مدينة (علينا لنا)':'أرصدة مدينة (لنا عند المورد)'):side==='WE_OWE'?(kind==='customers'?'أرصدة دائنة (للعميل عندنا)':'أرصدة دائنة (علينا للمورد)'):'أرصدة صفرية';
+  // بطاقة 1 = الدين الرئيسي: العملاء «مدين على العملاء» (owedToUs)، الموردون «المستحق للموردين علينا» (weOwe). كانت معكوسة للموردين بالعرض فقط.
+  type Tot=NonNullable<typeof data>['totals'][number];
+  const t1=(t:Tot)=>kind==='suppliers'?t.weOwe:t.owedToUs, t2=(t:Tot)=>kind==='suppliers'?t.owedToUs:t.weOwe;
+  const sideTitle=(side:string)=>side==='OWES_US'?(kind==='customers'?'أرصدة مدينة (على العملاء)':'أرصدة مدينة (لنا عند المورد)'):side==='WE_OWE'?(kind==='customers'?'أرصدة دائنة (للعميل عندنا)':'أرصدة دائنة (علينا للمورد)'):'أرصدة صفرية';
   const sumAbs=(items:Array<{c:CurrencyBalance}>)=>items.reduce((a,i)=>a+Math.abs(i.c.balance),0);
   const exportExcel=()=>{
     const aoa:unknown[][]=[[L.party,'الكود','الهاتف','العملة','الرصيد','الجهة','شيكات قيد التحصيل','الرصيد المتوقع','0-30','31-60','61-90','+90','غير مخصص',L.sales,'آخر عملية','آخر دفعة','حد الائتمان','المسؤول',L.promise,L.promised]];
@@ -70,7 +73,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
       }
     }
     aoa.push([]);aoa.push(['الإجماليات النهائية لكل عملة']);
-    for(const t of data?.totals??[]){if(currency&&t.currency!==currency)continue;aoa.push([L.total1,'','',t.currency,t.owedToUs]);aoa.push([L.total2,'','',t.currency,t.weOwe]);}
+    for(const t of data?.totals??[]){if(currency&&t.currency!==currency)continue;aoa.push([L.total1,'','',t.currency,t1(t)]);aoa.push([L.total2,'','',t.currency,t2(t)]);}
     const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),L.title.slice(0,30));
     XLSX.writeFile(wb,`${kind}-balances-${new Date().toISOString().slice(0,10)}.xlsx`);
   };
@@ -78,7 +81,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
         const esc=(v:unknown)=>String(v??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]!));
     const cols=12;
     const body=groups.map(g=>g.sections.map(sec=>`<tr><td colspan="${cols}" style="background:#eee;font-weight:bold">${esc(g.ccy)} — ${esc(sideTitle(sec.side))}</td></tr>`+sec.items.map(({r,c})=>`<tr><td>${esc(r.name)}</td><td>${esc(r.code)}</td><td dir="ltr">${esc(c.currency)}</td><td dir="ltr">${nf(c.balance)}</td><td>${esc(sideLabel(c))}</td><td dir="ltr">${nf(c.pendingCheques)}</td><td dir="ltr">${nf(c.expectedBalance)}</td><td dir="ltr">${nf(c.aging.d0_30)}</td><td dir="ltr">${nf(c.aging.d31_60)}</td><td dir="ltr">${nf(c.aging.d61_90)}</td><td dir="ltr">${nf(c.aging.d90plus)}</td><td>${esc(c.lastPaymentDate??'')}</td></tr>`).join('')+`<tr><td colspan="3"><b>إجمالي ${esc(sideTitle(sec.side))}</b></td><td dir="ltr"><b>${nf(sumAbs(sec.items))}</b></td><td colspan="${cols-4}"></td></tr>`).join('')).join('');
-    const tot=(data?.totals??[]).map(t=>`<p dir="ltr"><b>${esc(t.currency)}</b> — ${esc(L.total1)}: ${nf(t.owedToUs)} · ${esc(L.total2)}: ${nf(t.weOwe)}</p>`).join('');
+    const tot=(data?.totals??[]).map(t=>`<p dir="ltr"><b>${esc(t.currency)}</b> — ${esc(L.total1)}: ${nf(t1(t))} · ${esc(L.total2)}: ${nf(t2(t))}</p>`).join('');
     return `<div dir="rtl"><style>body{font:12px Tahoma,Arial}table{width:100%;border-collapse:collapse}th,td{border:1px solid #888;padding:4px;text-align:right}@page{size:A4 landscape;margin:10mm}</style><h2>${esc(L.title)} — ${fmtDate(new Date())}</h2><table><thead><tr><th>${esc(L.party)}</th><th>الكود</th><th>العملة</th><th>الرصيد</th><th>الجهة</th><th>شيكات معلّقة</th><th>المتوقع</th><th>0-30</th><th>31-60</th><th>61-90</th><th>+90</th><th>آخر دفعة</th></tr></thead><tbody>${body}</tbody></table><h3>الإجماليات النهائية</h3>${tot}<p>${esc(data?.note??'')}</p></div>`;
   };
   const print=()=>{
@@ -116,8 +119,8 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
 
     {data&&<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{data.totals.map(t=><div key={t.currency} className="rounded-xl border bg-white p-3 shadow-sm">
       <div className="mb-1 flex items-center justify-between"><b className="font-mono" dir="ltr">{t.currency}</b><span className="text-xs text-slate-500">{t.parties} {L.party}</span></div>
-      <div className="flex justify-between text-sm"><span className="text-slate-600">{L.total1}</span><b className="font-mono text-rose-700" dir="ltr">{nf(t.owedToUs)}</b></div>
-      <div className="flex justify-between text-sm"><span className="text-slate-600">{L.total2}</span><b className="font-mono text-emerald-700" dir="ltr">{nf(t.weOwe)}</b></div>
+      <div className="flex justify-between text-sm"><span className="text-slate-600">{L.total1}</span><b className="font-mono text-rose-700" dir="ltr">{nf(t1(t))}</b></div>
+      <div className="flex justify-between text-sm"><span className="text-slate-600">{L.total2}</span><b className="font-mono text-emerald-700" dir="ltr">{nf(t2(t))}</b></div>
       {kind==='customers'&&t.pendingCheques>0&&<div className="flex justify-between text-xs text-amber-800"><span>شيكات قيد التحصيل</span><b className="font-mono" dir="ltr">{nf(t.pendingCheques)}</b></div>}
     </div>)}{!data.totals.length&&<p className="text-sm text-slate-500">لا أرصدة مطابقة.</p>}</div>}
 
