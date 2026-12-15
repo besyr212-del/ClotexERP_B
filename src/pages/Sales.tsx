@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { PricingStateBadge, PricingStateFilter, type PricingState } from '../components/common/PricingState';
 import { useStore } from '../store/useStore';
 import { Plus, Search, Filter } from 'lucide-react';
 import { format } from 'date-fns';
@@ -40,6 +41,7 @@ export const Sales = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState(lastSalesSearchTerm);
   const [documentStatus, setDocumentStatus] = useState<DocFilter>('');
+  const [pricingFilter, setPricingFilter] = useState<'' | PricingState>('');
   const [cashboxOptions, setCashboxOptions] = useState<{ id: string; name: string; code: string }[]>([]);
   const [confirmCashboxId, setConfirmCashboxId] = useState('');
   const [confirmTargetId, setConfirmTargetId] = useState<string | null>(null);
@@ -249,6 +251,7 @@ export const Sales = () => {
               <option value="CONFIRMED">{t('terminology:documentStatus.confirmed')}</option>
               <option value="VOIDED">{t('terminology:documentStatus.voided')}</option>
             </select>
+            <PricingStateFilter value={pricingFilter} onChange={setPricingFilter} />
           </div>
         </div>
         <div className="overflow-x-auto">
@@ -278,7 +281,7 @@ export const Sales = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {salesInvoices.map((invoice) => {
+                {salesInvoices.filter((inv) => !pricingFilter || inv.pricingState === pricingFilter).map((invoice) => {
                   const customer = customers.find((c) => c.id === invoice.partyId);
                   const partyName = invoice.partyLabel || customer?.name || '-';
                   const doc = invoice.documentStatus ?? '';
@@ -310,9 +313,7 @@ export const Sales = () => {
                         >
                           {arDocumentStatus(doc)}
                         </span>
-                        {invoice.needsPricing && (
-                          <span className="mt-1 block text-[11px] font-bold text-orange-700">بحاجة إلى تسعير</span>
-                        )}
+                        <PricingStateBadge state={invoice.pricingState} />
                       </td>
                       {showMoney && <td className="px-4 py-4">
                         <span

@@ -1,5 +1,5 @@
 import { findFabricItemByNameAndCode, resolveFabricItemInternalCode } from '../utils/fabricItemIdentity.js';
-import { PURCHASE_NEEDS_PRICING_SQL } from './pricingQueueService.js';
+import { PURCHASE_NEEDS_PRICING_SQL, PURCHASE_PRICING_STATE_SQL } from './pricingQueueService.js';
 import { checkCategoryNode } from './fabricCategoryGuard.js';
 import { commercialColorCode, sameColorCode } from '../utils/colorIdentity.js';
 import { findColorConflictForItem } from '../utils/classificationConflict.js';
@@ -531,7 +531,7 @@ export async function listPurchaseInvoices(
   const where = conds.join(' AND ');
   const [rows, countRow] = await Promise.all([
     db.query(
-      `SELECT pi.*, s.name AS supplier_name, ${PURCHASE_NEEDS_PRICING_SQL} AS needs_pricing
+      `SELECT pi.*, s.name AS supplier_name, ${PURCHASE_NEEDS_PRICING_SQL} AS needs_pricing, ${PURCHASE_PRICING_STATE_SQL} AS pricing_state
        FROM purchase_invoices pi
        INNER JOIN suppliers s ON s.id = pi.supplier_id AND s.company_id = pi.company_id
        WHERE ${where}

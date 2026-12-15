@@ -6,6 +6,16 @@ type Db = Pick<Pool | PoolClient, 'query'>;
 export const SALES_NEEDS_PRICING_SQL = `(si.document_status = 'DRAFT' AND (si.total_amount = 0 OR EXISTS (
     SELECT 1 FROM sales_invoice_lines l WHERE l.invoice_id = si.id AND l.company_id = si.company_id AND l.unit_price = 0)))`;
 
+/** حالة التسعير الموحّدة: WAITING / PARTIAL / FULL للمسودات، APPROVED للمعتمدة (الملغاة بلا حالة). */
+const pricingStateSql = (h: string, l: string, priceCol: string) => `(CASE
+  WHEN ${h}.document_status = 'CONFIRMED' THEN 'APPROVED'
+  WHEN ${h}.document_status <> 'DRAFT' THEN NULL
+  WHEN NOT EXISTS (SELECT 1 FROM ${l} x WHERE x.invoice_id = ${h}.id AND x.company_id = ${h}.company_id AND x.${priceCol} > 0) THEN 'WAITING'
+  WHEN EXISTS (SELECT 1 FROM ${l} x WHERE x.invoice_id = ${h}.id AND x.company_id = ${h}.company_id AND x.${priceCol} = 0) THEN 'PARTIAL'
+  ELSE 'FULL' END)`;
+export const SALES_PRICING_STATE_SQL = pricingStateSql('si', 'sales_invoice_lines', 'unit_price');
+export const PURCHASE_PRICING_STATE_SQL = pricingStateSql('pi', 'purchase_invoice_lines', 'unit_cost');
+
 /** مسودة فاتورة شراء بحاجة إلى تسعير. */
 export const PURCHASE_NEEDS_PRICING_SQL = `(pi.document_status = 'DRAFT' AND (pi.total_amount = 0 OR EXISTS (
     SELECT 1 FROM purchase_invoice_lines l WHERE l.invoice_id = pi.id AND l.company_id = pi.company_id AND l.unit_cost = 0)))`;

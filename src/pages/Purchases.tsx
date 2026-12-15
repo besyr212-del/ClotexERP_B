@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PricingStateBadge, PricingStateFilter, type PricingState } from '../components/common/PricingState';
 import { SalesInvoicePricingPanel } from '../components/sales/SalesInvoicePricingPanel';
 import { useStore } from '../store/useStore';
 import { CheckCircle2, FileUp, Plus, Search, Filter, X, AlertTriangle, History } from 'lucide-react';
@@ -54,6 +55,7 @@ export const Purchases = () => {
   const [piError, setPiError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [documentStatus, setDocumentStatus] = useState<DocFilter>('');
+  const [pricingFilter, setPricingFilter] = useState<'' | PricingState>('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scanInputRef = useRef<HTMLInputElement | null>(null);
   const scanDebounceRef = useRef<number | null>(null);
@@ -464,6 +466,7 @@ export const Purchases = () => {
               <option value="CONFIRMED">{t('terminology:documentStatus.confirmed')}</option>
               <option value="VOIDED">{t('list.docStatusVoidedOnly')}</option>
             </select>
+            <PricingStateFilter value={pricingFilter} onChange={setPricingFilter} />
           </div>
         </div>
         <div className="overflow-x-auto">
@@ -489,7 +492,7 @@ export const Purchases = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {purchaseInvoices.map((invoice) => {
+              {purchaseInvoices.filter((inv) => !pricingFilter || inv.pricingState === pricingFilter).map((invoice) => {
                 const supplier = suppliers.find((s) => s.id === invoice.partyId);
                 const partyName = invoice.partyLabel || supplier?.name || supplier?.company || '-';
                 const doc = invoice.documentStatus ?? '';
@@ -519,9 +522,7 @@ export const Purchases = () => {
                       >
                         {arDocumentStatus(doc)}
                       </span>
-                        {invoice.needsPricing && (
-                          <span className="mt-1 block text-[11px] font-bold text-orange-700">بحاجة إلى تسعير</span>
-                        )}
+                        <PricingStateBadge state={invoice.pricingState} />
                     </td>
                     <td className="px-4 py-4">
                       {(() => {
