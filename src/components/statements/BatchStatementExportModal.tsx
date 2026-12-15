@@ -1,4 +1,6 @@
 import { SmartPartySearch } from '../SmartPartySearch';
+import { ExportExcelButton } from '../common/ExportExcelButton';
+import { exportHtmlToExcel } from '../../lib/excelExport';
 import { DateInput } from '../common/DateInput';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CheckSquare, Download, Loader2, Plus, Send, Trash2, X } from 'lucide-react';
@@ -310,7 +312,7 @@ export function BatchStatementExportModal({
     };
   };
 
-  const exportBatch = async (sendTelegram: boolean) => {
+  const exportBatch = async (sendTelegram: boolean, excel = false) => {
     const validRows = prepared.filter(isRowExportable);
     if (!validRows.length) {
       showToast({ type: 'warning', message: t('batchExport.noExportableStatements') });
@@ -370,7 +372,8 @@ export function BatchStatementExportModal({
                   totals: statement.totals,
                 });
 
-          await exportPrintHtmlToPdf(pdfHtml, fileName.replace(/\.pdf$/i, ''));
+          if (excel) exportHtmlToExcel(pdfHtml, fileName.replace(/\.pdf$/i, ''), 'كشف');
+          else await exportPrintHtmlToPdf(pdfHtml, fileName.replace(/\.pdf$/i, ''));
 
           if (sendTelegram) {
             const closing = statement.totals.closingBalance;
@@ -401,7 +404,8 @@ export function BatchStatementExportModal({
         const exportData = buildExport(item);
         if (!exportData) continue;
         setStatus(t('batchExport.progressLine', { current: index + 1, total: validRows.length, name: exportData.partyName }));
-        await exportPrintHtmlToPdf(exportData.pdfHtml, exportData.fileName.replace(/\.pdf$/i, ''), { orientation: 'portrait' });
+        if (excel) exportHtmlToExcel(exportData.pdfHtml, exportData.fileName.replace(/\.pdf$/i, ''), 'كشف');
+        else await exportPrintHtmlToPdf(exportData.pdfHtml, exportData.fileName.replace(/\.pdf$/i, ''), { orientation: 'portrait' });
         if (sendTelegram) {
           await sendTelegramStatementPdf({
             partyType: type,
@@ -539,6 +543,7 @@ export function BatchStatementExportModal({
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
             <span>{t('batchExport.exportPdf')}</span>
           </button>
+          <ExportExcelButton disabled={busy} onExport={() => exportBatch(false, true)} className="inline-flex items-center gap-2 rounded-lg border border-emerald-600 bg-white px-4 py-2 font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60" />
           <button
             type="button"
             onClick={() => exportBatch(true)}

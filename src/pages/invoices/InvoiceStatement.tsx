@@ -1,4 +1,6 @@
 import { statementQuantity } from '../../lib/invoiceKgLine';
+import { exportHtmlToExcel } from '../../lib/excelExport';
+import { ExportExcelButton } from '../../components/common/ExportExcelButton';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import i18n from '../../i18n/config';
 import { useTranslation } from 'react-i18next';
@@ -688,6 +690,7 @@ export const InvoiceStatement = () => {
             <FileText className="w-4 h-4" />
             <span className="hidden sm:inline">{exportingPdf ? t('actions.exporting') : 'PDF'}</span>
           </button>
+          <ExportExcelButton disabled={!invoice} onExport={() => exportHtmlToExcel(buildA4Html(), pdfFileStem(defaultPdfFileName), 'كشف')} className="bg-white text-emerald-700 border border-emerald-600 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-50 transition shadow-sm font-medium disabled:opacity-50" />
           <button onClick={handlePrint} disabled={!invoice} className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition shadow-sm font-medium disabled:opacity-50">
             <Printer className="w-4 h-4" />
             <span className="hidden sm:inline">{printing ? t('actions.printing') : t('actions.print')}</span>

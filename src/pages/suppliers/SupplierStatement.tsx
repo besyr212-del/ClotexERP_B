@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser, canSeeFinanceUser } from '../../lib/priceAccess';
 import { InvoicePriceEditModal } from '../../components/statements/InvoicePriceEditModal';
@@ -447,6 +448,14 @@ const SupplierStatementInner = () => {
   const displaySupplierBalanceType = (value: 'دائن للمورد' | 'مدين لنا'): string =>
     value === 'دائن للمورد' ? t('labels.creditToSupplier') : t('labels.debitToUs');
 
+  const handleExportExcel = () => {
+    if (!accountStatement?.supplier) { showToast({ type: 'warning', message: t('toast.loadDataOrChooseSupplier') }); return; }
+    exportHtmlToExcel(renderSupplierAccountStatementPdfHtml({
+      supplierCompany: accountStatement.supplier.name, supplierName: null, supplierPhone: accountStatement.supplier.phone ?? null,
+      fromDate, toDate, openingBalance: accountStatement.openingBalance, rows: accountStatement.rows, totals: accountStatement.totals, currencyStripsHtml,
+    }), buildSupplierStatementFileName(accountStatement.supplier.name, fromDate, toDate), 'كشف');
+  };
+
   const handleExportPDF = async () => {
     try {
       if (accountStatement?.supplier) {
@@ -674,7 +683,7 @@ const SupplierStatementInner = () => {
   `;
   };
 
-  const handleExportSupplierDuesPDF = async () => {
+  const handleExportSupplierDuesPDF = async (format: 'pdf' | 'excel' = 'pdf') => {
     setSupplierDuesExporting(true);
     try {
       const res = await listSuppliers({ status: 'active', page: 1, pageSize: 1000 });
@@ -720,7 +729,8 @@ const SupplierStatementInner = () => {
           }
         }),
       );
-      await exportPrintHtmlToPdf(renderSupplierDuesPdfHtml(rows), `${t('fileName.supplierDuesPrefix')}_${toDate}`, { orientation: 'portrait' });
+      if (format === 'excel') exportHtmlToExcel(renderSupplierDuesPdfHtml(rows), `${t('fileName.supplierDuesPrefix')}_${toDate}`, 'الذمم');
+      else await exportPrintHtmlToPdf(renderSupplierDuesPdfHtml(rows), `${t('fileName.supplierDuesPrefix')}_${toDate}`, { orientation: 'portrait' });
       showToast({ type: 'success', message: t('toast.duesExportedSuccess') });
     } catch (error) {
       showToast({ type: 'error', message: error instanceof Error ? error.message : t('toast.duesExportFailed') });
@@ -911,6 +921,7 @@ const SupplierStatementInner = () => {
              {supplierDuesExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
              <span>{t('toolbar.exportDuesPdf')}</span>
            </button>
+           <button type="button" disabled={supplierDuesExporting} onClick={() => void handleExportSupplierDuesPDF('excel')} className="bg-white border border-emerald-600 text-emerald-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-50 transition shadow-sm font-medium disabled:opacity-60">تصدير ذمم Excel</button>
            <button
              type="button"
              className="bg-white border border-rose-200 text-rose-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-rose-50 transition shadow-sm font-medium"

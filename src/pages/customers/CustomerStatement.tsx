@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fmtDate } from '../../lib/dateFormat';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser, canSeeFinanceUser } from '../../lib/priceAccess';
@@ -643,7 +644,7 @@ const CustomerStatementInner = () => {
       },
     });
 
-  const handleExportCustomerDuesPDF = async (mode: 'all' | 'non-zero') => {
+  const handleExportCustomerDuesPDF = async (mode: 'all' | 'non-zero', format: 'pdf' | 'excel' = 'pdf') => {
     setCustomerDuesExportChoiceOpen(false);
     setCustomerDuesExporting(true);
     try {
@@ -673,7 +674,8 @@ const CustomerStatementInner = () => {
         return;
       }
       const fileSuffix = mode === 'non-zero' ? t('fileName.duesOnlySuffix') : t('fileName.comprehensiveSuffix');
-      await exportPrintHtmlToPdf(
+      if (format === 'excel') exportHtmlToExcel(renderCustomerDuesPdfHtml(exportRows), `${t('fileName.customerDuesPrefix')}_${fileSuffix}_${toDate}`, 'الذمم');
+      else await exportPrintHtmlToPdf(
         renderCustomerDuesPdfHtml(exportRows),
         `${t('fileName.customerDuesPrefix')}_${fileSuffix}_${toDate}`,
         { orientation: 'portrait' },
@@ -2054,6 +2056,10 @@ const CustomerStatementInner = () => {
                   <div className="text-sm text-indigo-700">{t('duesExportModal.duesOnlyExportDesc')}</div>
                 </div>
               </button>
+              <div className="grid grid-cols-2 gap-2 border-t pt-3">
+                <button type="button" disabled={customerDuesExporting} onClick={() => void handleExportCustomerDuesPDF('all', 'excel')} className="rounded-xl border border-emerald-600 bg-white px-3 py-2 text-sm font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60" data-testid="dues-excel-all">تصدير Excel — كامل</button>
+                <button type="button" disabled={customerDuesExporting} onClick={() => void handleExportCustomerDuesPDF('non-zero', 'excel')} className="rounded-xl border border-emerald-600 bg-white px-3 py-2 text-sm font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60" data-testid="dues-excel-nonzero">تصدير Excel — الذمم فقط</button>
+              </div>
             </div>
           </div>
         </div>

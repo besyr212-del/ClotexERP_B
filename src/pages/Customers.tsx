@@ -1,4 +1,6 @@
 import { DateInput } from '../components/common/DateInput';
+import { ExportExcelButton } from '../components/common/ExportExcelButton';
+import { exportHtmlToExcel } from '../lib/excelExport';
 import React, { useCallback, useEffect, useState } from 'react';
 /** يبقى آخر نص بحث حياً عبر الملاحة (عند الرجوع من كشف حساب عميل) بدون إعادة كتابته. */
 let lastCustomersSearchTerm = '';
@@ -567,6 +569,7 @@ export const Customers = () => {
             <Download className="w-4 h-4" />
             <span>{t('toolbar.exportPdf')}</span>
           </button>}
+          {canFin && <ExportExcelButton className="bg-white border border-emerald-600 text-emerald-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-50 transition" onExport={() => exportHtmlToExcel(renderCustomersReminderHtml(), `${t('fileName.customerDuesPrefix')}_${reminderDate}`, 'الذمم')} />}
           {canFin && <button
             onClick={handlePrintCustomersA4}
             className="bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition"

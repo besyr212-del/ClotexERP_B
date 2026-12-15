@@ -1,4 +1,5 @@
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { exportHtmlToExcel } from '../../lib/excelExport';
 import { DateInput } from '../../components/common/DateInput';
 import { fmtDate } from '../../lib/dateFormat';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -10,7 +11,7 @@ import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import { fetchUnifiedReport } from '../../lib/api/reportsApi';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
-import { exportReportPdf, printReport } from '../../lib/reports/printReport';
+import { buildPrintableHtml, exportReportPdf, printReport } from '../../lib/reports/printReport';
 import type { UnifiedReportPayload } from '../../lib/reports/types';
 import i18n from '../../i18n/config';
 import { todayYmd } from '../../lib/businessDate';
@@ -179,6 +180,11 @@ export const ProfitDetails = () => {
     const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
     const raw = `profit-details-${fromDate}-${toDate}-${detailLevel}-${groupBy}-p${page}-${stamp}.pdf`;
     return raw.replace(/[^a-zA-Z0-9._-]/g, '_');
+  };
+
+  const handleExportExcel = () => {
+    if (!report) return;
+    exportHtmlToExcel(buildPrintableHtml(report), pdfFileName(), 'الأرباح');
   };
 
   const handleExportPdf = async () => {
@@ -513,6 +519,7 @@ export const ProfitDetails = () => {
             <ReportToolbar
               disabled={loading || !report}
               onExportPdf={report ? handleExportPdf : undefined}
+              onExportExcel={report ? handleExportExcel : undefined}
             />
             <button
               type="button"

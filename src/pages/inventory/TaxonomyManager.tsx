@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fmtDateTime } from '../../lib/dateFormat';
 import { useSearchParams } from 'react-router-dom';
 import { displayItemCode } from '../../lib/importDisplay';
@@ -109,7 +110,8 @@ export default function TaxonomyManager() {
     return [...m.values()].filter((g) => (showHidden || g.state === 'ACTIVE') && (!q || `${g.row.item_name} ${itemCode(g.row)}`.toLowerCase().includes(q)
       || g.colors.some((c) => `${c.name_ar ?? ''} ${c.color_code ?? ''}`.toLowerCase().includes(q))));
   }, [tree, search, showHidden]);
-  const exportTreePdf = () => guard(async () => {
+  const exportTreeExcel = () => guard(async () => { await exportTreePdf(true); });
+  const exportTreePdf = (excel = false) => guard(async () => {
     const stageLabel = stage === 'RAW' ? 'الخام' : stage === 'FINISHED' ? 'الجاهز' : 'الكل';
     const stLabel: Record<string, string> = { ACTIVE: 'فعّالة', EMPTY: 'فارغة', MERGED: 'مدمجة', ARCHIVED: 'مؤرشفة' };
     const html = renderTaxonomyTreeA4Html({
@@ -119,7 +121,8 @@ export default function TaxonomyManager() {
         rolls: g.rolls, meters: g.meters, kg: g.kg, reserved: g.reserved,
         colors: g.colors.map((c) => ({ name: c.name_ar || c.name_tr || '', code: c.color_code || c.supplier_color_code || '', rolls: c.rolls, meters: c.meters, kg: c.kg, reserved: c.reserved ?? 0 })) })),
     });
-    await exportPrintHtmlToPdf(html, 'شجرة_تصنيفات_الخامات');
+    if (excel === true) exportHtmlToExcel(html, 'شجرة_تصنيفات_الخامات', 'الشجرة');
+    else await exportPrintHtmlToPdf(html, 'شجرة_تصنيفات_الخامات');
   });
   const hiddenCount = useMemo(() => {
     const act = new Map<string, boolean>();
@@ -327,6 +330,7 @@ export default function TaxonomyManager() {
             <input className="w-72 rounded border px-2 py-1 text-sm" placeholder="بحث بالاسم أو الكود" value={search} onChange={(e) => setSearch(e.target.value)} />
             <label className="text-xs text-slate-600"><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> إظهار الفارغة والمدمجة والمؤرشفة ({hiddenCount} مخفية)</label>
             <button type="button" className="rounded border bg-white px-3 py-1 text-xs font-bold hover:bg-slate-50" onClick={() => void exportTreePdf()}>تصدير PDF</button>
+            <button type="button" className="rounded border border-emerald-600 bg-white px-3 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50" onClick={() => void exportTreeExcel()}>تصدير Excel</button>
           </div>
           <table className="w-full text-sm">
             <thead><tr className="border-b text-right text-slate-500"><th>الخامة / اللون</th><th>الكود التجاري</th><th>النوع</th><th>أتواب</th><th>متر</th><th>كغ</th><th>محجوز</th><th>إجراءات</th></tr></thead>

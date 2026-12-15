@@ -1,4 +1,6 @@
 import { SmartPartySearch } from '../components/SmartPartySearch';
+import { exportHtmlToExcel } from '../lib/excelExport';
+import { ExportExcelButton } from '../components/common/ExportExcelButton';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Handshake, Plus, Search, Printer, FileDown, Check, Ban, Wallet } from 'lucide-react';
 import { useToast } from '../components/NonBlockingToast';
@@ -194,6 +196,12 @@ export const Partners = () => {
       openDocumentPrintWindow(renderPartnerStatementA4Html(r.data), `كشف حساب ${r.data.partner.name}`);
     } catch (e) { showToast({ type: 'error', message: errMsg(e) }); }
   };
+  const excelStatement = async () => {
+    try {
+      const r = await getPartnerStatement(stId, stFilter, '/export');
+      exportHtmlToExcel(renderPartnerStatementA4Html(r.data), `partner-statement-${r.data.partner.code}`, 'كشف');
+    } catch (e) { showToast({ type: 'error', message: errMsg(e) }); }
+  };
   const pdfStatement = async () => {
     try {
       const r = await getPartnerStatement(stId, stFilter, '/export');
@@ -367,6 +375,7 @@ export const Partners = () => {
               <div className="flex gap-2">
                 <button onClick={() => void printStatement()} className="px-3 py-2 border rounded-lg flex items-center gap-2 text-sm"><Printer className="w-4 h-4" />طباعة</button>
                 <button onClick={() => void pdfStatement()} className="px-3 py-2 border rounded-lg flex items-center gap-2 text-sm"><FileDown className="w-4 h-4" />PDF</button>
+                <ExportExcelButton onExport={() => excelStatement()} className="px-3 py-2 border border-emerald-600 text-emerald-700 rounded-lg flex items-center gap-2 text-sm" />
               </div>
               {st.currencies.map((ccy) => (
                 <div key={ccy} className="space-y-2">
