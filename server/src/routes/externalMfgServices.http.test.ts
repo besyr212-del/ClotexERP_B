@@ -221,6 +221,15 @@ test('external manufacturing: supplier services, prices, per-roll services, bill
     assert.equal((await inv2()).statusCode, 400, 'حالة الفوترة السابقة غير معروفة');
     assert.equal((await call('POST', `${BL}/lines/exclude`, { ids: [ll[0].id], exclude: true, note: '' })).statusCode, 400, 'سبب الاستبعاد مطلوب');
     assert.equal((await call('POST', `${BL}/lines/exclude`, { ids: [ll[0].id], exclude: true, note: 'مفوترة بالبرنامج القديم' })).json().data.updated, 1);
+    // إلغاء الخدمة يُسجَّل في سجل العمليات، ويمكن استعادتها قبل الاعتماد، ولا يمسّ الأتواب
+    assert.equal((await q("SELECT count(*)::int AS n FROM audit_logs WHERE action='EXTERNAL_BILLING_SERVICE_CANCELLED' AND entity_id=$1", [ll[0].id]))[0].n, 1, 'سجل الإلغاء');
+    assert.equal((await call('POST', `${BL}/lines/exclude`, { ids: [ll[0].id], exclude: false, note: '' })).json().data.updated, 1, 'استعادة');
+    assert.equal((await q("SELECT status FROM external_service_billing_lines WHERE id=$1", [ll[0].id]))[0].status, 'PENDING');
+    assert.equal((await q("SELECT count(*)::int AS n FROM audit_logs WHERE action='EXTERNAL_BILLING_SERVICE_RESTORED' AND entity_id=$1", [ll[0].id]))[0].n, 1, 'سجل الاستعادة');
+    assert.equal((await call('POST', `${BL}/lines/exclude`, { ids: [ll[0].id], exclude: true, note: 'مفوترة بالبرنامج القديم' })).json().data.updated, 1);
+    const rollsRes = await call('GET', `${BL}/rolls?jobId=${L.jobId}`);
+    assert.equal(rollsRes.statusCode, 200, rollsRes.body);
+    assert.ok(Array.isArray(rollsRes.json().data), 'أتواب المصنعية للعرض والتصدير');
     assert.equal((await inv2({ lineIds: [ll[1].id], acknowledgeUnknownBilling: true })).statusCode, 201);
     // خدمة غير مصنّفة تُكتب يدوياً: تُقيَّد بالدليل وتُربط بالمصبغة نفسها فقط
     const adhoc = await call('POST', `${SE}/legacy-receipt`, legacyBody({ serviceIds: [], newServices: ['خدمة يدوية اختبار'], supplierReceiptNo: 'OLD-ADHOC' }), T.keeper);

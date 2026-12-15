@@ -10,7 +10,7 @@ import { createYarnJob, getYarnJob, listYarnJobs, receiveYarnJob } from '../serv
 import { closeSellBuyOrder, createSellBuyOrder, getSellBuyOrder, linkSellBuyDoc, listSellBuyOrders, unlinkSellBuyDoc } from '../services/externalSellBuyService.js';
 import {
   addSupplierPrice, bulkLinkSupplierServices, changeBillingService, getServiceInvoiceDetail, listBillingServiceChanges, createDirectServiceInvoice, createLegacyReceipt, listSuppliersWithoutServices, listProcessingSuppliersOverview, supplierOpeningBalance, createServiceInvoices, externalMfgIndicators, getLegacyReceiptEnabled, listBillingLines, listServiceInvoices, listSupplierCategories, listSupplierPrices,
-  listSupplierServices, listJobToothCounts, setJobToothCount, priceBillingLines, saveSupplierCategory, setBillingExcluded, setLegacyReceiptEnabled, setSupplierCategories, setSupplierServices, supplierExternalSummary, voidServiceInvoice,
+  listSupplierServices, listJobToothCounts, setJobToothCount, priceBillingLines, listBillingRolls, saveSupplierCategory, setBillingExcluded, setLegacyReceiptEnabled, setSupplierCategories, setSupplierServices, supplierExternalSummary, voidServiceInvoice,
 } from '../services/externalMfgService.js';
 
 function handle(reply: FastifyReply, e: unknown) {
@@ -257,7 +257,13 @@ export const externalBillingRoutes: FastifyPluginAsync = async (app) => {
     if (!isFinancial(req)) return deny(reply);
     const p = z.object({ ids: z.array(uuid).min(1).max(1000), exclude: z.boolean(), note: z.string().max(500).default('') }).strict().safeParse(req.body);
     if (!p.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
-    try { return reply.send({ ok: true, data: await tx((c) => setBillingExcluded(c, req.user!.companyId, p.data.ids, p.data.exclude, p.data.note)) }); } catch (e) { return handle(reply, e); }
+    try { return reply.send({ ok: true, data: await tx((c) => setBillingExcluded(c, req.user!.companyId, p.data.ids, p.data.exclude, p.data.note, req.user!.sub)) }); } catch (e) { return handle(reply, e); }
+  });
+  app.get('/rolls', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    const q = z.object({ jobId: uuid, batchId: uuid.optional() }).safeParse(req.query);
+    if (!q.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    return reply.send({ ok: true, data: await listBillingRolls(getPool(), req.user!.companyId, q.data) });
   });
   app.get('/invoices', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);

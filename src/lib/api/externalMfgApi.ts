@@ -62,6 +62,10 @@ export const priceBilling = (lines: Array<{ id: string; unitPrice: number; curre
 export const changeBillingService = (b: { lineId: string; serviceId: string; reason: string }) => apiFetch<{ ok: boolean }>(`${B}/lines/service`, send('POST', b));
 export const listBillingServiceChanges = async (lineId: string) => (await apiFetch<{ ok: boolean; data: ServiceChangeLog[] }>(`${B}/lines/${lineId}/service-changes`)).data;
 export const getServiceInvoiceDetail = async (id: string) => (await apiFetch<{ ok: boolean; data: ServiceInvoiceDetail }>(`${B}/invoices/${id}`)).data;
+export interface BillingRoll { id: string; batch_id: string; item_id: string | null; barcode: string; original_barcode: string; length_m: number; weight_kg: number | null; defective: boolean; color_name: string | null; color_code: string | null }
+/** أتواب مستند استلام (أو المصنعية كلها) للعرض التفصيلي والتصدير — للقراءة فقط */
+export const listBillingRolls = async (jobId: string, batchId?: string | null) =>
+  (await apiFetch<{ ok: boolean; data: BillingRoll[] }>(`${B}/rolls?${new URLSearchParams({ jobId, ...(batchId ? { batchId } : {}) })}`)).data;
 export const excludeBilling = (ids: string[], exclude: boolean, note: string) => apiFetch<{ ok: boolean }>(`${B}/lines/exclude`, send('POST', { ids, exclude, note }));
 export const createInvoices = async (b: { supplierId: string; supplierInvoiceNo: string; supplierInvoiceDate: string; lineIds: string[]; attachments?: string[]; notes?: string; acknowledgeUnknownBilling?: boolean; acknowledgeOpeningBalance?: boolean }) =>
   (await apiFetch<{ ok: boolean; data: Array<{ id: string; invoiceNo: string; currency: string; total: number; capitalized: number; expensed: number }> }>(`${B}/invoices`, send('POST', b))).data;

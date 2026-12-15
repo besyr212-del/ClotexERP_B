@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { createReturnedRoll } from './externalReturnRoll.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
+import { insertAuditLog } from './auditLogService.js';
 import { postExternalServiceInvoiceToGl, reverseExternalServiceInvoiceGl } from './glPostingService.js';
 
 type Db = Pick<PoolClient, 'query'>;
@@ -493,12 +494,41 @@ export async function listExternalBillingAlertDocs(db: Db, companyId: string) {
 }
 
 /** استبعاد بنود (مفوترة سابقاً بالبرنامج القديم) أو إعادتها للانتظار. لا يغيّر أي كمية مخزنية. */
-export async function setBillingExcluded(db: Db, companyId: string, ids: string[], exclude: boolean, note: string) {
-  if (exclude && !note.trim()) fail('سبب الاستبعاد مطلوب');
+/**
+ * إلغاء خدمة (استبعادها من التسعير والفوترة) أو استعادتها قبل الاعتماد/الفوترة. سبب الإلغاء إلزامي.
+ * لا أثر على الأتواب المستلمة ولا الكميات المخزنية (يمسّ بند الفوترة فقط). يُسجَّل كل بند في سجل العمليات.
+ */
+export async function setBillingExcluded(db: Db, companyId: string, ids: string[], exclude: boolean, note: string, userId: string | null = null) {
+  if (exclude && note.trim().length < 3) fail('سبب إلغاء الخدمة مطلوب (3 أحرف على الأقل)');
+  const prev = (await db.query(
+    `SELECT b.id, b.status, b.exclude_note, b.job_id, j.job_no, js.name AS service_name, i.name AS item_name, b.received_qty::float AS received_qty
+       FROM external_service_billing_lines b JOIN external_jobs j ON j.id=b.job_id AND j.company_id=b.company_id
+       JOIN external_job_services js ON js.id=b.job_service_id LEFT JOIN fabric_items i ON i.id=b.fabric_item_id
+      WHERE b.company_id=$1 AND b.id = ANY($2::uuid[]) AND b.status IN (${exclude ? `'PENDING','PRICED'` : `'EXCLUDED'`}) FOR UPDATE OF b`, [companyId, ids])).rows;
+  if (!prev.length) return { updated: 0 };
   const r = await db.query(
-    `UPDATE external_service_billing_lines SET status=$3, exclude_note=$4 WHERE company_id=$1 AND id = ANY($2::uuid[]) AND status IN (${exclude ? `'PENDING','PRICED'` : `'EXCLUDED'`}) RETURNING id`,
-    [companyId, ids, exclude ? 'EXCLUDED' : 'PENDING', exclude ? note.trim() : null]);
+    `UPDATE external_service_billing_lines SET status=$3, exclude_note=$4
+      WHERE company_id=$1 AND id = ANY($2::uuid[]) AND status IN (${exclude ? `'PENDING','PRICED'` : `'EXCLUDED'`}) RETURNING id`,
+    [companyId, prev.map((p) => p.id), exclude ? 'EXCLUDED' : 'PENDING', exclude ? note.trim() : null]);
+  for (const p of prev) {
+    await insertAuditLog(db as PoolClient, {
+      companyId, userId, action: exclude ? 'EXTERNAL_BILLING_SERVICE_CANCELLED' : 'EXTERNAL_BILLING_SERVICE_RESTORED', entityType: 'external_service_billing_line', entityId: p.id,
+      details: { jobNo: p.job_no, service: p.service_name, item: p.item_name, receivedQty: p.received_qty, previousStatus: p.status, ...(exclude ? { reason: note.trim() } : { previousCancelReason: p.exclude_note }) },
+    });
+  }
   return { updated: r.rows.length };
+}
+
+/** أتواب مستند استلام (دفعة) أو مصنعية كاملة للعرض التفصيلي والتصدير: للقراءة فقط. */
+export async function listBillingRolls(db: Db, companyId: string, f: { jobId: string; batchId?: string | null }) {
+  const params: unknown[] = [companyId, f.jobId]; let batch = '';
+  if (f.batchId) { params.push(f.batchId); batch = ` AND rl.batch_id=$${params.length}`; }
+  return (await db.query(
+    `SELECT rl.id, rl.batch_id, fr.item_id, fr.barcode, rl.original_barcode, rl.length_m::float AS length_m, rl.weight_kg::float AS weight_kg, rl.defective,
+            fc.name_ar AS color_name, fc.color_code
+       FROM external_job_return_lines rl JOIN fabric_rolls fr ON fr.id=rl.result_roll_id AND fr.company_id=rl.company_id
+       LEFT JOIN fabric_colors fc ON fc.id=fr.color_id
+      WHERE rl.company_id=$1 AND rl.job_id=$2${batch} ORDER BY fr.item_id, fc.name_ar, fr.barcode LIMIT 5000`, params)).rows;
 }
 
 const invoiceInput = z.object({

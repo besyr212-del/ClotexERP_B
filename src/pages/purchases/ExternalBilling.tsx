@@ -3,11 +3,12 @@ import { useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  BASIS_LABEL, changeBillingService, createDirectInvoice, getServiceInvoiceDetail, listCatalogServices, createInvoices, excludeBilling, getOpeningBalance, listBilling, listInvoices, listSupplierServicesApi, priceBilling, putToothCounts, UNIT_LABEL, voidInvoice,
-  type BillingLine, type CatalogService, type PricingUnit, type ServiceInvoice, type ServiceInvoiceDetail, type SupplierServiceLink,
+  BASIS_LABEL, changeBillingService, createDirectInvoice, getServiceInvoiceDetail, listCatalogServices, createInvoices, excludeBilling, getOpeningBalance, listBilling, listBillingRolls, listInvoices, listSupplierServicesApi, priceBilling, putToothCounts, UNIT_LABEL, voidInvoice,
+  type BillingLine, type BillingRoll, type CatalogService, type PricingUnit, type ServiceInvoice, type ServiceInvoiceDetail, type SupplierServiceLink,
 } from '../../lib/api/externalMfgApi';
 import { SUPPORTED_CURRENCIES } from '../../lib/currency';
 import { DateInput } from '../../components/common/DateInput';
+import { billingStatusOf, dueTotals, excelBillingDocs, pdfBillingDocs, pricingStatusOf, printBillingDocs, type BillingExportDoc, type BillingExportMode } from '../../lib/externalBillingExport';
 
 const nf = (n: unknown, d = 2) => (n == null ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
 const STATUS: Record<string, { t: string; c: string }> = { PENDING: { t: 'بانتظار التسعير', c: 'bg-amber-100 text-amber-800' }, PRICED: { t: 'مسعّر', c: 'bg-sky-100 text-sky-800' }, INVOICED: { t: 'مفوتر', c: 'bg-emerald-100 text-emerald-800' }, EXCLUDED: { t: 'مستبعد', c: 'bg-slate-200 text-slate-700' } };
@@ -31,6 +32,12 @@ export const ExternalBilling = () => {
   const [catalog, setCatalog] = useState<CatalogService[]>([]);
   const [svcEdit, setSvcEdit] = useState<{ line: BillingLine; serviceId: string; reason: string } | null>(null);
   const [openInv, setOpenInv] = useState<string | null>(null), [invDetail, setInvDetail] = useState<ServiceInvoiceDetail | null>(null);
+  // إلغاء الخدمة/اعتماد وترحيل/تفاصيل الأتواب/التصدير
+  const [cancelDlg, setCancelDlg] = useState<{ line: BillingLine; reason: string } | null>(null);
+  const [approveDlg, setApproveDlg] = useState<{ key: string; no: string; date: string; notes: string; ack: boolean; ackOpening: boolean } | null>(null);
+  const [created, setCreated] = useState<Array<{ id: string; invoiceNo: string; total: number; currency: string }>>([]);
+  const [docSel, setDocSel] = useState<Set<string>>(new Set()), [expMode, setExpMode] = useState<BillingExportMode>('SUMMARY');
+  const [rollsByDoc, setRollsByDoc] = useState<Record<string, BillingRoll[]>>({}), [rollsOpen, setRollsOpen] = useState<Set<string>>(new Set());
   useEffect(() => { void listCatalogServices().then((r) => setCatalog(r.filter((c) => c.is_active))).catch(() => setCatalog([])); }, []);
   const load = useCallback(async () => {
     setErr('');
@@ -84,10 +91,65 @@ export const ExternalBilling = () => {
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const createInv = () => act(async () => { const r = await createInvoices({ supplierId: invoicable[0].supplier_id, supplierInvoiceNo: inv.no, supplierInvoiceDate: inv.date, lineIds: invoicable.map((l) => l.id), notes: inv.notes || undefined, attachments: inv.attachments.split('\n').map((x) => x.trim()).filter(Boolean), acknowledgeUnknownBilling: inv.ack, acknowledgeOpeningBalance: inv.ackOpening }); setSel(new Set()); setOk(`أُنشئت ${r.length} فاتورة: ${r.map((x) => `${x.invoiceNo} (${nf(x.total)} ${x.currency}) — محمَّل على تكلفة الأتواب ${nf(x.capitalized)} والباقي مصروف ${nf(x.expensed)}`).join(' · ')}`); }, '');
 
+  const fetchRolls = async (g: { key: string; f: BillingLine }) => {
+    if (rollsByDoc[g.key]) return rollsByDoc[g.key];
+    const r = await listBillingRolls(g.f.job_id, g.f.batch_id ?? null); setRollsByDoc((m) => ({ ...m, [g.key]: r })); return r;
+  };
+  const toggleRolls = async (g: { key: string; f: BillingLine }) => {
+    if (rollsOpen.has(g.key)) { setRollsOpen((o) => { const n = new Set(o); n.delete(g.key); return n; }); return; }
+    try { await fetchRolls(g); setRollsOpen((o) => new Set(o).add(g.key)); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر تحميل الأتواب'); }
+  };
+  const runExport = async (kind: 'print' | 'pdf' | 'excel', gs: typeof groups) => {
+    if (!gs.length) { setErr('حدّد مستنداً واحداً على الأقل للتصدير'); return; }
+    setBusy(true); setErr('');
+    try {
+      const docs: BillingExportDoc[] = [];
+      for (const g of gs) docs.push({ key: g.key, lines: g.ls, rolls: expMode === 'DETAILED' ? await fetchRolls(g) : undefined });
+      if (kind === 'print') { if (!printBillingDocs(docs, expMode)) setErr('اسمح بالنوافذ المنبثقة للطباعة'); }
+      else if (kind === 'pdf') await pdfBillingDocs(docs, expMode);
+      else excelBillingDocs(docs, expMode);
+    } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التصدير'); } finally { setBusy(false); }
+  };
+  const exportBtns = (gs: typeof groups) => <span className="inline-flex flex-wrap items-center gap-1" data-testid="billing-export">
+    <select aria-label="نوع التقرير" className="rounded border p-1 text-xs" value={expMode} onChange={(e) => setExpMode(e.target.value as BillingExportMode)}><option value="SUMMARY">مختصر</option><option value="DETAILED">تفصيلي (بالأتواب)</option></select>
+    <button type="button" disabled={busy} className="rounded border bg-white px-2 py-1 text-xs font-bold" onClick={() => void runExport('print', gs)}>طباعة</button>
+    <button type="button" disabled={busy} className="rounded border bg-white px-2 py-1 text-xs font-bold" onClick={() => void runExport('pdf', gs)}>تصدير PDF</button>
+    <button type="button" disabled={busy} className="rounded border bg-white px-2 py-1 text-xs font-bold" onClick={() => void runExport('excel', gs)}>تصدير Excel</button></span>;
+  const approvable = (g: { ls: BillingLine[] }) => g.ls.filter((l) => l.status === 'PENDING' || l.status === 'PRICED');
+  const approveTotals = (g: { ls: BillingLine[] }) => { const m = new Map<string, number>(); for (const l of approvable(g)) { const e = ed(l); const t = Number(e.qty) * Number(e.price); if (Number.isFinite(t)) m.set(e.cur, (m.get(e.cur) ?? 0) + t); } return [...m]; };
+  const approveBlock = (g: { ls: BillingLine[] }) => { const ls = approvable(g); if (!ls.length) return 'لا توجد بنود قابلة للاعتماد'; if (ls.some((l) => { const e = ed(l); return e.price === '' || !(Number(e.price) >= 0) || !(Number(e.qty) >= 0); })) return 'أكمل أسعار كل البنود أو ألغِ الخدمة الخاطئة'; return ''; };
+  const approveDoc = () => approveDlg && (async () => {
+    const g = groups.find((x) => x.key === approveDlg.key); if (!g) return;
+    const ls = approvable(g);
+    await act(async () => {
+      await priceBilling(ls.map((l) => { const e = ed(l); const q = Number(e.qty); return { id: l.id, unitPrice: Number(e.price), currencyCode: e.cur, ...(q !== l.billable_qty ? { billableQty: q, overrideReason: e.reason } : {}), saveAsSupplierPrice: e.save }; }));
+      const r = await createInvoices({ supplierId: g.f.supplier_id, supplierInvoiceNo: approveDlg.no.trim(), supplierInvoiceDate: approveDlg.date, lineIds: ls.map((l) => l.id), notes: approveDlg.notes || undefined, acknowledgeUnknownBilling: approveDlg.ack, acknowledgeOpeningBalance: approveDlg.ackOpening });
+      setCreated(r.map((x) => ({ id: x.id, invoiceNo: x.invoiceNo, total: x.total, currency: x.currency }))); setApproveDlg(null);
+    }, 'اعتُمد التسعير ورُحِّل المستحق إلى فاتورة المورد وكشف حسابه');
+  })();
+  const openCreated = (id: string) => { setCreated([]); setTab('invoices'); void toggleInvoice(id); };
+  const docExtras = (g: (typeof groups)[number]) => { const due = dueTotals(g.ls); const blocked = approveBlock(g); const rolls = rollsByDoc[g.key]; const legacyUnknown = approvable(g).some((l) => l.legacy_billing_status === 'UNKNOWN'); void legacyUnknown;
+    return <div className="space-y-2 border-t bg-white p-2 text-xs" data-testid="doc-extras">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded bg-slate-100 px-2 py-1 font-bold">إجمالي المستحق للمورد (بدون الملغاة): {due.length ? due.map(([c, v]) => `${nf(v)} ${c}`).join(' + ') : '—'}</span>
+        {approvable(g).length > 0 && <span className="rounded bg-indigo-50 px-2 py-1 font-bold text-indigo-900">بعد التسعير الحالي: {approveTotals(g).map(([c, v]) => `${nf(v)} ${c}`).join(' + ') || '—'}</span>}
+        <button type="button" disabled={busy || !!blocked} title={blocked || 'تسعير كل البنود ثم إنشاء فاتورة المورد وترحيلها لكشف الحساب'} className="rounded bg-emerald-600 px-3 py-1.5 font-black text-white disabled:opacity-40"
+          onClick={() => setApproveDlg({ key: g.key, no: '', date: new Date().toISOString().slice(0, 10), notes: '', ack: false, ackOpening: false })}>اعتماد وترحيل إلى فاتورة</button>
+        {blocked && <span className="text-[10px] text-slate-500">{blocked}</span>}
+        <button type="button" className="rounded border bg-white px-2 py-1 font-bold" onClick={() => void toggleRolls(g)}>{rollsOpen.has(g.key) ? 'إخفاء تفاصيل الأتواب' : 'تفاصيل الأتواب والألوان'}</button>
+        {exportBtns([g])}
+      </div>
+      {rollsOpen.has(g.key) && rolls && <div className="overflow-auto rounded border" data-testid="doc-rolls">{(() => { const names = new Map(g.ls.map((l) => [l.fabric_item_id ?? '', l])); const by = new Map<string, BillingRoll[]>(); for (const r of rolls) (by.get(r.item_id ?? '') ?? by.set(r.item_id ?? '', []).get(r.item_id ?? '')!).push(r);
+        return [...by.entries()].map(([id, rs]) => { const l = names.get(id); return <div key={id} className="border-b last:border-b-0"><div className="bg-slate-50 p-1.5 font-bold">{l?.item_name ?? '—'} <span className="font-mono text-slate-500">دسان {l?.item_design_code || l?.item_code || '—'}</span> — {rs.length} توب · {nf(rs.reduce((a, r) => a + r.length_m, 0), 2)} م · {nf(rs.reduce((a, r) => a + (r.weight_kg ?? 0), 0), 2)} كغ</div>
+          <table className="w-full"><thead><tr className="text-slate-500"><th className="p-1 text-right">اللون</th><th className="p-1 text-right">كود اللون</th><th className="p-1 text-right">الباركود</th><th className="p-1 text-right">الأمتار</th><th className="p-1 text-right">الوزن</th><th className="p-1" /></tr></thead>
+            <tbody>{rs.map((r) => <tr key={r.id} className="border-t"><td className="p-1">{r.color_name ?? '—'}</td><td className="p-1 font-mono">{r.color_code ?? '—'}</td><td className="p-1 font-mono" dir="ltr">{r.barcode}</td><td className="p-1 font-mono">{nf(r.length_m, 2)}</td><td className="p-1 font-mono">{r.weight_kg != null ? nf(r.weight_kg, 2) : '—'}</td><td className="p-1">{r.defective ? <span className="rounded bg-rose-100 px-1 text-rose-700">معيب</span> : ''}</td></tr>)}</tbody></table></div>; }); })()}
+        {!rolls.length && <div className="p-2 text-slate-500">لا أتواب مسجلة لهذا المستند.</div>}</div>}
+    </div>; };
+
   const rowOf = (l: BillingLine) => { const e = ed(l); const editable = l.status === 'PENDING' || l.status === 'PRICED'; const total = Number(e.qty) * Number(e.price); const diff = hasDiff(l);
-    return <tr key={l.id} data-testid="billing-line" className={`border-t align-top ${diff ? 'bg-amber-50' : ''} ${sel.has(l.id) ? 'outline outline-1 outline-indigo-300' : ''}`}>
+    return <tr key={l.id} data-testid="billing-line" className={`border-t align-top ${l.status === 'EXCLUDED' ? 'opacity-60' : ''} ${diff ? 'bg-amber-50' : ''} ${sel.has(l.id) ? 'outline outline-1 outline-indigo-300' : ''}`}>
       <td className="p-2"><input type="checkbox" aria-label={`تحديد ${l.service_name}`} checked={sel.has(l.id)} onChange={() => toggle(l.id)} /></td>
-      <td className="p-2">{l.item_name ?? '—'}<div className="font-mono text-[10px] text-slate-500">{l.item_design_code || l.item_code}</div></td>
+      <td className="p-2"><b>{l.item_name ?? '—'}</b><div className="mt-0.5 inline-block rounded bg-slate-100 px-1.5 font-mono text-[11px] font-bold text-slate-700" title="كود الدسان">دسان {l.item_design_code || l.item_code || '—'}</div></td>
       <td className="p-2">{l.sent_service_name ?? <span className="text-[10px] text-slate-500">{l.sent_unknown_legacy ? 'غير معروف — برنامج قديم' : 'أُضيفت عند الاستلام'}</span>}</td>
       <td className="p-2">{l.received_service_name ?? l.service_name}</td>
       <td className="p-2"><b className={l.approved_service_id ? 'text-amber-800' : ''}>{l.billed_service_name ?? l.service_name}</b>{l.approved_service_id && <div className="text-[10px] text-amber-700" title={`${l.service_changed_by_name ?? ''} ${l.service_changed_at?.slice(0, 10) ?? ''}`}>مُصحَّحة محاسبياً: {l.service_change_reason}</div>}
@@ -112,7 +174,9 @@ export const ExternalBilling = () => {
       <td className="p-2">{editable ? <select aria-label="العملة" disabled={branch.locked} className="rounded border p-1" value={e.cur} onChange={(ev) => setE(l, { cur: ev.target.value })}>{SUPPORTED_CURRENCIES.filter((c) => !branch.locked || c.code === branch.currency).map((c) => <option key={c.code}>{c.code}</option>)}</select> : l.currency_code}</td>
       <td className="p-2 text-center font-mono font-bold">{editable ? (Number.isFinite(total) ? nf(total) : '—') : nf(l.total)}</td>
       <td className="p-2 text-[10px] text-slate-600">{l.override_reason && <div className="text-amber-700">كمية معدّلة: {l.override_reason}</div>}{l.exclude_note}{l.job_kind === 'LEGACY_RECEIPT' && <div>فوترة سابقة: <b className={l.legacy_billing_status === 'UNKNOWN' ? 'text-rose-700' : ''}>{LEGACY_STATUS[l.legacy_billing_status ?? ''] ?? '—'}</b></div>}</td>
-      <td className="p-2 text-center"><span className={`rounded px-2 py-0.5 text-[10px] font-bold ${STATUS[l.status].c}`}>{STATUS[l.status].t}</span>{l.invoice_no && <div className="font-mono text-[10px]">{l.invoice_no}</div>}</td>
+      <td className="p-2 text-center"><span className={`rounded px-2 py-0.5 text-[10px] font-bold ${STATUS[l.status].c}`}>{STATUS[l.status].t}</span>{l.invoice_no && <div className="font-mono text-[10px]">{l.invoice_no}</div>}
+        {editable && <button type="button" disabled={busy} className="mt-1 block w-full rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700" onClick={() => setCancelDlg({ line: l, reason: '' })}>إلغاء الخدمة</button>}
+        {l.status === 'EXCLUDED' && <button type="button" disabled={busy} className="mt-1 block w-full rounded border bg-white px-1.5 py-0.5 text-[10px] font-bold text-indigo-700" onClick={() => void act(() => excludeBilling([l.id], false, ''), 'أُعيدت الخدمة للتسعير')}>استعادة الخدمة</button>}</td>
     </tr>; };
 
   return <div className="mx-auto max-w-[1400px] space-y-4" dir="rtl">
@@ -129,12 +193,13 @@ export const ExternalBilling = () => {
         <select className="rounded border p-2" aria-label="الحالة" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">كل الحالات</option><option value="PENDING">بانتظار التسعير</option><option value="PRICED">مسعّر غير مفوتر</option><option value="INVOICED">مفوتر</option><option value="EXCLUDED">مستبعد</option></select>
         <button type="button" className="rounded border px-3 py-2 font-bold" onClick={() => setSel(new Set(priceable.map((l) => l.id)))}>تحديد غير المفوتر</button>
         <button type="button" className="rounded border px-3 py-2 font-bold" onClick={() => setSel(new Set())}>مسح</button>
+        <span className="ms-auto inline-flex items-center gap-1 rounded border bg-slate-50 p-1 text-xs"><b>{docSel.size} مستند للتصدير</b><button type="button" className="rounded border bg-white px-2 py-1 font-bold" onClick={() => setDocSel(new Set(groups.map((x) => x.key)))}>الكل</button><button type="button" className="rounded border bg-white px-2 py-1 font-bold" onClick={() => setDocSel(new Set())}>مسح</button>{exportBtns(groups.filter((x) => docSel.has(x.key)))}</span>
       </div>
       <div className="space-y-3" data-testid="billing-docs">
         {groups.map((g) => { const isOpen = open.has(g.key); const legacy = g.f.job_kind === 'LEGACY_RECEIPT'; const priceable2 = g.ls.filter((l) => l.status === 'PENDING' || l.status === 'PRICED');
           return <div key={g.key} data-testid="billing-doc" className={`overflow-hidden rounded-xl border bg-white ${g.diffs ? 'border-amber-400' : ''}`}>
             <div className="grid gap-2 p-3 text-xs md:grid-cols-[1.2fr_1.2fr_1.4fr_1fr_1fr_auto_auto_auto_auto] md:items-center">
-              <div><div className="text-[10px] text-slate-500">مرجع المصنعية</div><Link className="font-mono font-bold text-indigo-700" to={`/purchases/external-jobs/${g.f.job_id}`}>{g.f.job_no}</Link>{legacy && <span title="مرجع أرشيفي للتتبع فقط — ليس إرسالية تشغيلية ولا يُسعَّر بحدّ ذاته؛ تُسعَّر خدمات الاستلام" className="ms-1 rounded bg-slate-200 px-1 text-[10px]">أرشيفي — تتبع فقط</span>}</div>
+              <div><label className="mb-1 flex items-center gap-1 text-[10px] text-slate-500"><input type="checkbox" aria-label="تحديد المستند للطباعة والتصدير" checked={docSel.has(g.key)} onChange={() => setDocSel((x) => { const n = new Set(x); if (n.has(g.key)) n.delete(g.key); else n.add(g.key); return n; })} />للتصدير</label><div className="text-[10px] text-slate-500">مرجع المصنعية</div><Link className="font-mono font-bold text-indigo-700" to={`/purchases/external-jobs/${g.f.job_id}`}>{g.f.job_no}</Link>{legacy && <span title="مرجع أرشيفي للتتبع فقط — ليس إرسالية تشغيلية ولا يُسعَّر بحدّ ذاته؛ تُسعَّر خدمات الاستلام" className="ms-1 rounded bg-slate-200 px-1 text-[10px]">أرشيفي — تتبع فقط</span>}</div>
               <div><div className="text-[10px] text-slate-500">مستند الاستلام</div><b className="font-mono">{g.f.receipt_no ?? '—'}</b></div>
               <div><div className="text-[10px] text-slate-500">المورد / ورقة المورد</div>{g.f.supplier_name}<span className="ms-1 font-mono text-[10px] text-slate-500">{g.f.supplier_paper_no}</span></div>
               <div><div className="text-[10px] text-slate-500">تاريخ الاستلام</div>{g.f.received_at ? g.f.received_at.slice(0, 10) : '—'}</div>
@@ -147,9 +212,10 @@ export const ExternalBilling = () => {
             {isOpen && <div className="overflow-auto border-t"><table className="w-full min-w-[1700px] text-xs">
               <thead className="bg-slate-50"><tr><th className="p-2" /><th className="p-2 text-right">الخامة / كود الدسان</th><th className="p-2 text-right">الخدمة عند الإرسال</th><th className="p-2 text-right">الخدمة عند الاستلام</th><th className="p-2 text-right">الخدمة المعتمدة (الفوترة)</th><th className="p-2">مرسل</th><th className="p-2">مستلم</th><th className="p-2">مقبول</th><th className="p-2">معيب</th><th className="p-2">وحدة / أساس</th><th className="p-2">الكمية المستحقة</th><th className="p-2">المقترح من دليل المورد</th><th className="p-2">سعر الوحدة</th><th className="p-2">العملة</th><th className="p-2">الإجمالي</th><th className="p-2 text-right">ملاحظات</th><th className="p-2">الحالة</th></tr></thead>
               <tbody>{g.ls.map((l) => rowOf(l))}</tbody></table>
-              <div className="flex flex-wrap items-center gap-2 border-t bg-slate-50 p-2"><button type="button" disabled={busy || !priceable2.length} className="rounded bg-indigo-600 px-3 py-1.5 font-black text-white disabled:opacity-40" onClick={() => void priceGroup(g.ls)}>تسعير كل بنود المستند وحفظها</button>
+              <div className="flex flex-wrap items-center gap-2 border-t bg-slate-50 p-2"><button type="button" disabled={busy || !priceable2.length} className="rounded bg-indigo-600 px-3 py-1.5 font-black text-white disabled:opacity-40" onClick={() => void priceGroup(g.ls)}>حفظ التسعير (دون إصدار فاتورة)</button>
                 <button type="button" className="rounded border bg-white px-3 py-1.5 font-bold" onClick={() => setSel((x) => { const n = new Set(x); priceable2.forEach((l) => n.add(l.id)); return n; })}>تحديد كل البنود للفوترة</button>
                 <button type="button" className="rounded border bg-white px-3 py-1.5 font-bold" onClick={() => setSel((x) => { const n = new Set(x); g.ls.forEach((l) => n.delete(l.id)); return n; })}>إلغاء تحديد المستند</button></div>
+            {docExtras(g)}
             </div>}
           </div>; })}
         {!groups.length && <div className="rounded-xl border bg-white p-6 text-center text-slate-500">لا مصنعيات بانتظار التسعير.</div>}
@@ -184,6 +250,26 @@ export const ExternalBilling = () => {
       <textarea aria-label="سبب التعديل" className="w-full rounded border p-2" rows={2} placeholder="سبب التعديل (مطلوب) — مثلاً: فاتورة المصبغة تثبت أنها صباغة" value={svcEdit.reason} onChange={(e) => setSvcEdit({ ...svcEdit, reason: e.target.value })} />
       <div className="flex gap-2"><button type="button" disabled={busy || !svcEdit.serviceId || svcEdit.reason.trim().length < 3} className="rounded bg-indigo-600 px-4 py-2 font-black text-white disabled:opacity-40" onClick={() => void saveServiceChange()}>اعتماد الخدمة</button><button type="button" className="rounded border px-4 py-2 font-bold" onClick={() => setSvcEdit(null)}>إلغاء</button></div>
     </div></div>}
+    {created.length > 0 && <div role="status" className="space-y-1 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm" data-testid="created-invoices"><b className="text-emerald-800">أُنشئت الفاتورة ورُحِّل المستحق إلى كشف حساب المورد:</b>{created.map((c) => <div key={c.id} className="flex items-center gap-2"><span className="font-mono font-bold">{c.invoiceNo}</span><span>{nf(c.total)} {c.currency}</span><button type="button" className="rounded bg-emerald-600 px-2 py-1 text-xs font-black text-white" onClick={() => openCreated(c.id)}>فتح الفاتورة</button></div>)}<button type="button" className="text-xs underline" onClick={() => setCreated([])}>إخفاء</button></div>}
+    {cancelDlg && <div role="dialog" aria-modal="true" aria-label="إلغاء الخدمة" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><div className="w-full max-w-md space-y-3 rounded-xl bg-white p-4 text-sm shadow-xl">
+      <h3 className="text-base font-black">إلغاء الخدمة</h3>
+      <p className="text-xs text-slate-600">الخدمة: <b>{cancelDlg.line.billed_service_name ?? cancelDlg.line.service_name}</b> — الخامة: <b>{cancelDlg.line.item_name ?? '—'}</b>. تُستبعد من التسعير والفوترة فقط؛ لا تتأثر الأتواب المستلمة ولا الكميات المخزنية، ويمكن استعادتها قبل الاعتماد.</p>
+      <textarea aria-label="سبب الإلغاء" className="w-full rounded border p-2" rows={2} placeholder="سبب الإلغاء (مطلوب) — مثلاً: أضافها موظف المخزن بالخطأ" value={cancelDlg.reason} onChange={(e) => setCancelDlg({ ...cancelDlg, reason: e.target.value })} />
+      <div className="flex gap-2"><button type="button" disabled={busy || cancelDlg.reason.trim().length < 3} className="rounded bg-rose-600 px-4 py-2 font-black text-white disabled:opacity-40" onClick={() => void act(async () => { await excludeBilling([cancelDlg.line.id], true, cancelDlg.reason.trim()); setCancelDlg(null); }, 'أُلغيت الخدمة (يمكن استعادتها قبل الاعتماد)')}>تأكيد الإلغاء</button><button type="button" className="rounded border px-4 py-2 font-bold" onClick={() => setCancelDlg(null)}>تراجع</button></div>
+    </div></div>}
+    {approveDlg && (() => { const g = groups.find((x) => x.key === approveDlg.key); if (!g) return null; const ls = approvable(g); const tot = approveTotals(g); const legacyUnknown = ls.some((l) => l.legacy_billing_status === 'UNKNOWN'); const hasLegacy = ls.some((l) => l.job_kind === 'LEGACY_RECEIPT');
+      return <div role="dialog" aria-modal="true" aria-label="اعتماد وترحيل إلى فاتورة" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><div className="w-full max-w-lg space-y-3 rounded-xl bg-white p-4 text-sm shadow-xl">
+        <h3 className="text-base font-black">اعتماد وترحيل إلى فاتورة</h3>
+        <p className="text-xs text-slate-600">المورد: <b>{g.f.supplier_name}</b> · مصنعية <b className="font-mono">{g.f.job_no}</b> · استلام <b className="font-mono">{g.f.receipt_no ?? '—'}</b> · {ls.length} بند (الملغاة مستبعدة)</p>
+        <div className="rounded-lg bg-emerald-50 p-2 text-base font-black text-emerald-900" data-testid="approve-total">إجمالي المستحق للمورد: {tot.map(([c, v]) => nf(v) + ' ' + c).join(' + ') || '—'}</div>
+        <input className="w-full rounded border p-2" placeholder="رقم فاتورة المورد *" aria-label="رقم فاتورة المورد" value={approveDlg.no} onChange={(e) => setApproveDlg({ ...approveDlg, no: e.target.value })} />
+        <DateInput className="w-full rounded border p-2" value={approveDlg.date} onChange={(e) => setApproveDlg({ ...approveDlg, date: e.target.value })} />
+        <input className="w-full rounded border p-2" placeholder="ملاحظات" value={approveDlg.notes} onChange={(e) => setApproveDlg({ ...approveDlg, notes: e.target.value })} />
+        {legacyUnknown && <label className="flex items-center gap-1 text-xs font-bold text-rose-700"><input type="checkbox" checked={approveDlg.ack} onChange={(e) => setApproveDlg({ ...approveDlg, ack: e.target.checked })} />أؤكد مراجعة حالة الفوترة السابقة (غير معروفة)</label>}
+        {hasLegacy && <label className="flex items-center gap-1 text-xs font-bold text-rose-700"><input type="checkbox" checked={approveDlg.ackOpening} onChange={(e) => setApproveDlg({ ...approveDlg, ackOpening: e.target.checked })} />أؤكد مراجعة الرصيد الافتتاحي للمورد (استلام مرحَّل)</label>}
+        <p className="text-xs text-slate-500">يُسعَّر المستند، ثم تُنشأ فاتورة الخدمات وتُرحَّل إلى ذمة المورد (كشف حسابه) مرتبطة ببنود الاستلام والمصنعية. لا يُفوتر بند مرتين.</p>
+        <div className="flex gap-2"><button type="button" disabled={busy || !approveDlg.no.trim() || (legacyUnknown && !approveDlg.ack) || (hasLegacy && !approveDlg.ackOpening)} className="rounded bg-emerald-600 px-4 py-2 font-black text-white disabled:opacity-40" onClick={() => void approveDoc()}>اعتماد وترحيل</button><button type="button" className="rounded border px-4 py-2 font-bold" onClick={() => setApproveDlg(null)}>تراجع</button></div>
+      </div></div>; })()}
     {tab === 'direct' && <DirectInvoice onDone={(m) => { setOk(m); setTab('invoices'); void load(); }} />}
     {tab === 'invoices' && <div className="overflow-x-auto rounded-xl border bg-white"><table className="w-full min-w-[800px] text-sm"><thead className="bg-slate-50"><tr><th className="p-2 text-right">الرقم</th><th className="p-2 text-right">المورد</th><th className="p-2">فاتورة المورد</th><th className="p-2">تاريخها</th><th className="p-2">الإجمالي</th><th className="p-2">بنود</th><th className="p-2">الحالة</th><th className="p-2" /></tr></thead>
       <tbody>{invoices.map((i) => <Fragment key={i.id}><tr data-testid="service-invoice-row" className="border-t"><td className="p-2 font-mono font-bold">{i.invoice_no}{i.source === 'DIRECT' && <span className="ms-1 rounded bg-slate-200 px-1 text-[10px]" title={i.unlinked_reason ?? ''}>مستقلة</span>}</td><td className="p-2">{i.supplier_name}</td><td className="p-2 text-center font-mono">{i.supplier_invoice_no}</td><td className="p-2 text-center">{i.supplier_invoice_date}</td><td className="p-2 text-center font-mono font-bold">{nf(i.total)} {i.currency_code}</td><td className="p-2 text-center">{i.lines}</td><td className="p-2 text-center">{i.status === 'POSTED' ? 'مرحّلة' : <span className="text-rose-700">ملغاة</span>}</td>
