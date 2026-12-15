@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDateSort } from '../../lib/useDateSort';
 import { DateSortToggle } from '../../components/common/DateSortToggle';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { ArrowRight, ClipboardCheck, FileSpreadsheet, Loader2, Lock, ScanLine } from 'lucide-react';
 import {
   closeStocktake, createStocktake, getStocktake, getStocktakeReport, listStocktakes, scanStocktake,
@@ -108,6 +109,22 @@ export const StocktakeDetailPage = () => {
     } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر المسح'); }
     finally { setBusy(false); }
   };
+  const camQueue = useRef<Promise<void>>(Promise.resolve());
+  /** قراءة بالكاميرا: تسجيل الجرد لكل باركود فوراً؛ غير المعروف/المكرر/من مستودع آخر ينبَّه عليه دون إيقاف القراءة. */
+  const scanCam = (raw: string): Promise<{ ok: boolean; message?: string }> => {
+    const job = camQueue.current.then(async (): Promise<{ ok: boolean; message?: string }> => {
+      const c = raw.trim(); if (!c) return { ok: false, message: 'باركود فارغ' };
+      try {
+        const r = await scanStocktake(id, [c]);
+        setFeed((f) => [...r.results.slice().reverse(), ...f].slice(0, 60));
+        setS(r.summary);
+        const kind = r.results[0]?.result as ScanResultKind | undefined;
+        return kind === 'COUNTED' ? { ok: true } : { ok: false, message: kind ? RESULT_LABEL[kind]?.text ?? kind : 'غير معروف' };
+      } catch (e) { return { ok: false, message: e instanceof Error ? e.message : 'تعذّر المسح' }; }
+    });
+    camQueue.current = job.then(() => undefined, () => undefined);
+    return job;
+  };
   const loadReport = async (avail = availableOnly) => { setBusy(true); try { setReport(await getStocktakeReport(id, { season: classFilterParams(classFilter).season, patternId: classFilterParams(classFilter).patternId, availableOnly: avail })); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التقرير'); } finally { setBusy(false); } };
   const close = async () => {
     if (!window.confirm('إغلاق الجرد؟ لن يمكن المسح بعد الإغلاق.')) return;
@@ -147,6 +164,7 @@ export const StocktakeDetailPage = () => {
           <ScanLine className="h-5 w-5 text-indigo-700" />
           <input ref={inputRef} autoFocus dir="ltr" value={code} onChange={(e) => setCode(e.target.value)} placeholder="اقرأ باركود التوب (أو الصق عدة باركودات) ثم Enter"
             className="min-w-64 flex-1 rounded-lg border p-2 font-mono" disabled={busy} />
+          <BarcodeScanButton mode="batch" onDetect={(c) => scanCam(c)} className="inline-flex items-center rounded-lg border border-indigo-300 bg-white p-2 text-indigo-700" />
           <button type="submit" disabled={busy || !code.trim()} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-black text-white disabled:opacity-50">تعليم كمجرود</button>
         </form>
       )}
