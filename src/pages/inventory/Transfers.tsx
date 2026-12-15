@@ -1,4 +1,5 @@
 import { withStageConfirm } from '../../lib/api/fabricClassificationApi';
+import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDateSort } from '../../lib/useDateSort';
 import { DateSortToggle } from '../../components/common/DateSortToggle';
@@ -247,10 +248,11 @@ export const Transfers = () => {
     setErr(null);
   }, [t, fromWarehouseId, fromLocationId]);
 
-  const handleScanCommit = async () => {
+  const camQueue = useRef<Promise<void>>(Promise.resolve());
+  const handleScanCommit = async (override?: string) => {
     if (scanBusy || operationLock.current) return;
     const requestedScope = sourceScope.current;
-    const code = scanInput.trim();
+    const code = (override ?? scanInput).trim();
     if (!code) return;
     if (!fromWarehouseId) {
       setErr(t('errors.chooseSourceFirst'));
@@ -550,6 +552,7 @@ export const Transfers = () => {
                     className="flex-1 p-3 bg-indigo-50/50 border-2 border-indigo-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono text-sm disabled:opacity-50"
                     autoComplete="off"
                   />
+                  <BarcodeScanButton mode="batch" onDetect={(code) => { camQueue.current = camQueue.current.then(() => handleScanCommit(code)).catch(() => undefined); }} className="px-3 py-2 border-2 border-indigo-200 bg-white text-indigo-700 rounded-lg flex items-center" />
                   <button
                     type="button"
                     onClick={() => void handleScanCommit()}

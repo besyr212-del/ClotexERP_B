@@ -1,4 +1,5 @@
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { useDateSort } from '../../lib/useDateSort';
 import { DateSortToggle } from '../../components/common/DateSortToggle';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -216,6 +217,7 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
           <div className="grid md:grid-cols-2 gap-3">
             <div className="border rounded-lg p-2">
               <div className="flex gap-1 mb-2">
+                <BarcodeScanButton mode="batch" onDetect={(code) => { void scan(code); }} className="inline-flex items-center rounded-lg border border-slate-300 bg-white p-2 text-slate-700" />
                 <input ref={scanRef} className={`${inputCls} w-40 font-mono`} placeholder="امسح/اكتب الباركود ↵" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void scan((e.target as HTMLInputElement).value); (e.target as HTMLInputElement).value = ''; } }} />
                 <input className={`${inputCls} flex-1`} placeholder="بحث: خامة / لون / لوط / باركود" value={rollQ} onChange={(e) => setRollQ(e.target.value)} />
                 <button type="button" className={`${btn} bg-white whitespace-nowrap`} onClick={() => setBulkOpen((o) => !o)}>باركود جماعي</button>

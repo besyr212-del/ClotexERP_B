@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { Scissors } from 'lucide-react';
 import { DateInput } from '../../components/common/DateInput';
 import { usePromptDialog } from '../../components/common/PromptDialog';
@@ -101,6 +102,7 @@ export default function StockCut() {
       <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap items-end gap-2">
           <label className="flex-1 min-w-[260px] text-xs font-bold text-slate-600">مسح/إدخال باركودات الأتواب (عدة باركودات بمسافة أو سطر)
+            <BarcodeScanButton mode="batch" onDetect={(code) => { void addBarcodes(code); }} className="mt-1 inline-flex items-center rounded-lg border border-slate-300 bg-white p-2 text-slate-700" />
             <input ref={scanRef} value={scan} onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addBarcodes(scan); } }} placeholder="امسح الباركود ثم Enter" className="mt-1 w-full rounded-lg border px-3 py-2 text-sm" />
           </label>
           <button type="button" onClick={() => void addBarcodes(scan)} className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-bold text-white">إضافة</button>

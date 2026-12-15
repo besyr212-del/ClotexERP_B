@@ -1,4 +1,5 @@
 import { displayItemCode } from '../../lib/importDisplay';
+import { BarcodeScanButton } from '../common/BarcodeScanner';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Package, Palette, Printer, Search, X } from 'lucide-react';
@@ -351,7 +352,8 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
 
         <div className="space-y-4 p-4">
           <div>
-            <div className="relative">
+            <div className="flex items-stretch gap-2">
+            <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute right-3 top-3 h-5 w-5 text-slate-400" />
               {loading && <Loader2 className="absolute left-11 top-3 h-5 w-5 animate-spin text-emerald-600" />}
               {query && (
@@ -388,6 +390,8 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                 spellCheck={false}
                 className="w-full rounded-xl border-2 border-emerald-200 bg-white py-3 pr-11 pl-20 text-base font-bold text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/15"
               />
+            </div>
+            <BarcodeScanButton onDetect={(code) => { scannedRef.current = true; setQuery(code); void runSearch(code); }} className="inline-flex items-center justify-center rounded-xl border-2 border-emerald-200 bg-white px-3 text-emerald-700 hover:bg-emerald-50" />
             </div>
             <p className="mt-1.5 text-xs text-slate-500">
               {loading ? t('search.searching') : t('search.hint')}
