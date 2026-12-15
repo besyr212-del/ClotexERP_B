@@ -35,7 +35,12 @@ function keysOf(chain: Chain, itemId: string | null, itemName: string | null, co
 export async function findLastPrices(
   pool: Pool, companyId: string, customerId: string, invoiceId: string, currency: string,
   current: Array<{ lineId: string; itemId: string | null; itemName: string | null; colorId: string | null; unit: string }>,
+  kind: 'sales' | 'purchase' = 'sales',
 ): Promise<Record<string, LastPriceInfo>> {
+  // المشتريات: آخر سعر شراء لنفس المورد (بنود الشراء تحمل السعر في unit_cost)
+  const T = kind === 'purchase'
+    ? { lines: 'purchase_invoice_lines', head: 'purchase_invoices', party: 'supplier_id', price: 'unit_cost' }
+    : { lines: 'sales_invoice_lines', head: 'sales_invoices', party: 'customer_id', price: 'unit_price' };
   const out: Record<string, LastPriceInfo> = {};
   const itemIds = [...new Set(current.map((c) => c.itemId).filter(Boolean))] as string[];
   if (!itemIds.length) return out;
@@ -45,16 +50,16 @@ export async function findLastPrices(
   const chainByItem = new Map<string, Chain>(cur.map((r) => [String(r.item_id), r.chain as Chain]));
 
   const cand = (await pool.query(
-    `SELECT l.unit_price, l.unit, si.invoice_no, si.invoice_date::text AS d, fi.id AS item_id, fi.name AS item_name, fi.internal_code,
+    `SELECT l.${T.price} AS unit_price, l.unit, si.invoice_no, si.invoice_date::text AS d, fi.id AS item_id, fi.name AS item_name, fi.internal_code,
             fr.color_id, rfc.name_ar AS color_name, rfc.color_code, ch.chain
-       FROM sales_invoice_lines l
-       JOIN sales_invoices si ON si.id = l.invoice_id AND si.company_id = l.company_id
+       FROM ${T.lines} l
+       JOIN ${T.head} si ON si.id = l.invoice_id AND si.company_id = l.company_id
        LEFT JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id AND fr.company_id = l.company_id
        JOIN fabric_items fi ON fi.id = COALESCE(l.fabric_item_id, fr.item_id) AND fi.company_id = l.company_id
        LEFT JOIN fabric_colors rfc ON rfc.id = fr.color_id,
        ${CHAIN_SQL}
-      WHERE l.company_id=$1 AND si.customer_id=$2 AND si.id <> $3 AND si.document_status='CONFIRMED'
-        AND si.currency_code=$4 AND l.unit_price > 0
+      WHERE l.company_id=$1 AND si.${T.party}=$2 AND si.id <> $3 AND si.document_status='CONFIRMED'
+        AND si.currency_code=$4 AND l.${T.price} > 0
       ORDER BY si.invoice_date DESC, si.created_at DESC, l.line_no
       LIMIT 4000`,
     [companyId, customerId, invoiceId, currency])).rows;

@@ -130,3 +130,11 @@ export async function updatePurchaseInvoiceConfirmed(
     body: JSON.stringify(partial),
   });
 }
+
+export async function getPurchasePricingView(id: string): Promise<import('./salesInvoicesApi').SalesPricingView> {
+  const res = await apiFetch<{ ok: boolean; data: import('./salesInvoicesApi').SalesPricingView }>(`/api/purchase-invoices/${encodeURIComponent(id)}/pricing-view`);
+  return res.data;
+}
+export async function savePurchaseDraftPricing(id: string, body: Omit<import('./salesInvoicesApi').DraftPricingPayload, 'saleType'>) {
+  return (await apiFetch<{ ok: boolean; data: { subtotal: number; discountTotal: number; taxTotal: number; total: number; paid: number } }>(`/api/purchase-invoices/${encodeURIComponent(id)}/draft-pricing`, { method: 'PUT', body: JSON.stringify(body) })).data;
+}

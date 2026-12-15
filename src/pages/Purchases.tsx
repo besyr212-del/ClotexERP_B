@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SalesInvoicePricingPanel } from '../components/sales/SalesInvoicePricingPanel';
 import { useStore } from '../store/useStore';
 import { CheckCircle2, FileUp, Plus, Search, Filter, X, AlertTriangle, History } from 'lucide-react';
 import { format } from 'date-fns';
@@ -46,6 +47,7 @@ export const Purchases = () => {
   useEffect(() => { void fetchMe().then(setMe).catch(() => setMe(null)); }, []);
   // من لا يملك التسعير لا يرى الأعمدة المالية (إجمالي/مدفوع/متبقي/حالة الدفع).
   const showMoney = canPriceUser(me, 'purchases.invoices');
+  const [pricingOpenId, setPricingOpenId] = useState<string | null>(null);
   const { suppliers, importConfirmedPurchaseInvoice } = useStore();
   const [purchaseInvoices, setPurchaseInvoices] = useState<ListedPurchaseInvoice[]>([]);
   const [piLoading, setPiLoading] = useState(true);
@@ -493,7 +495,8 @@ export const Purchases = () => {
                 const doc = invoice.documentStatus ?? '';
                 const ps = payStatus(invoice);
                 return (
-                  <tr key={invoice.id} className={`transition-colors ${invoice.needsPricing ? 'bg-orange-50 hover:bg-orange-100/70 border-s-4 border-orange-400' : 'hover:bg-slate-50/50'}`}>
+                  <React.Fragment key={invoice.id}>
+                  <tr className={`transition-colors ${invoice.needsPricing ? 'bg-orange-50 hover:bg-orange-100/70 border-s-4 border-orange-400' : 'hover:bg-slate-50/50'}`}>
                     <td className="px-6 py-4 font-mono font-medium text-indigo-600">{displayStoredInvoiceNo(invoice.invoiceNumber)}</td>
                     <td className="px-6 py-4 text-slate-500 font-medium">
                       {format(new Date(invoice.date), 'PP', { locale: ar })}
@@ -550,6 +553,15 @@ export const Purchases = () => {
                       <div className="flex flex-wrap gap-1.5 justify-end">
                         {doc === 'DRAFT' ? (
                           <>
+                            {showMoney && (
+                              <button
+                                type="button"
+                                onClick={() => setPricingOpenId((cur) => (cur === invoice.id ? null : invoice.id))}
+                                className="text-white font-bold bg-orange-500 px-2 py-1 rounded-lg hover:bg-orange-600 transition text-xs"
+                              >
+                                {pricingOpenId === invoice.id ? 'إغلاق التسعير' : 'التسعير'}
+                              </button>
+                            )}
                             <Link
                               to={`/invoices/purchases/${invoice.id}/edit`}
                               className="text-amber-800 hover:text-amber-950 font-medium bg-amber-50 px-2 py-1 rounded-lg hover:bg-amber-100 transition text-xs"
@@ -623,6 +635,24 @@ export const Purchases = () => {
                       </div>
                     </td>
                   </tr>
+                  {pricingOpenId === invoice.id && doc === 'DRAFT' && showMoney && (
+                    <tr>
+                      <td colSpan={10} className="p-0">
+                        <SalesInvoicePricingPanel
+                          kind="purchase"
+                          invoiceId={invoice.id}
+                          canConfirm
+                          onChanged={() => void refreshPurchaseList()}
+                          onConfirm={async (id) => {
+                            await confirmPurchaseInvoice(id, {});
+                            showToast({ type: 'success', message: t('list.confirmedSuccessPurchase') });
+                            setPricingOpenId(null);
+                          }}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 );
               })}
               {purchaseInvoices.length === 0 && !piLoading && (

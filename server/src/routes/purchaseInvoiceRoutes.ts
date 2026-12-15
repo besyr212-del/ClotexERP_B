@@ -21,6 +21,8 @@ import {
   voidPurchaseInvoice,
   repairStalePurchaseInvoiceRolls,
 } from '../services/purchaseInvoiceService.js';
+import { applyDraftPurchasePricing } from '../services/purchaseInvoiceDraftPricingService.js';
+import { findLastPrices } from '../services/salesLastPriceService.js';
 import { createCatalogItem, listCatalog, updateCatalogItem } from '../services/purchaseCatalogService.js';
 
 const priceEditBody = z.object({
@@ -168,6 +170,76 @@ export const purchaseInvoiceRoutes: FastifyPluginAsync = async (app) => {
    * تعديل أسعار بنود الشراء (مؤكدة أو مسودة؛ المستورَدة من البرنامج القديم والحالية): السعر وما يترتب عليه حسابياً فقط —
    * الكمية وحركة المخزون لا تتغير. dryRun=true يعيد المعاينة (إجمالي جديد وفرق الرصيد) بلا أي كتابة. يتطلب صلاحية التسعير.
    */
+  // التسعير السريع لمسودة الشراء (نفس تجربة المبيعات): تجميع حسب الخامة/الدسان/اللون + آخر سعر شراء لنفس المورد
+  app.get('/:id/pricing-view', { preHandler: [authenticateRequest, invoiceParamScopeGuard('purchase_invoices')] }, async (req, reply) => {
+    const { companyId } = req.user!;
+    if (!canPrice(req.user, 'purchases.invoices')) return sendError(reply, 403, 'التسعير يتطلب صلاحية التسعير', 'FORBIDDEN');
+    const { id } = req.params as { id: string };
+    const pool = getPool();
+    const h = await pool.query(
+      `SELECT pi.id, pi.invoice_no, pi.document_status, pi.currency_code, pi.supplier_id, pi.total_amount, pi.subtotal, pi.discount_total, pi.tax_total, pi.paid_amount, s.name AS supplier_name
+         FROM purchase_invoices pi JOIN suppliers s ON s.id = pi.supplier_id AND s.company_id = pi.company_id
+        WHERE pi.id=$1 AND pi.company_id=$2`, [id, companyId]);
+    if (!h.rows.length) return sendError(reply, 404, 'فاتورة الشراء غير موجودة', 'NOT_FOUND');
+    const inv = h.rows[0];
+    const lines = await pool.query(
+      `SELECT pil.id, pil.line_no, pil.quantity, pil.unit, pil.unit_cost, pil.line_total, pil.description,
+              COALESCE(pil.fabric_item_id, fr.item_id) AS item_id, fi.name AS item_name, fi.internal_code AS item_code, rfc.color_code AS color_code,
+              rfc.name_ar AS color_name, fr.barcode, fr.color_id, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS weight_kg,
+              (WITH RECURSIVE up AS (
+                 SELECT fc.id, fc.parent_id, fc.name, 0 AS depth FROM fabric_categories fc WHERE fc.id = fi.category_id AND fc.company_id = pil.company_id
+                 UNION ALL
+                 SELECT p.id, p.parent_id, p.name, up.depth + 1 FROM fabric_categories p JOIN up ON p.id = up.parent_id WHERE up.depth < 6)
+               SELECT COALESCE(json_agg(name ORDER BY depth DESC), '[]'::json) FROM up) AS chain,
+              (WITH RECURSIVE up2 AS (
+                 SELECT fc.id, fc.parent_id, fc.code, 0 AS depth FROM fabric_categories fc WHERE fc.id = fi.category_id AND fc.company_id = pil.company_id
+                 UNION ALL
+                 SELECT p.id, p.parent_id, p.code, up2.depth + 1 FROM fabric_categories p JOIN up2 ON p.id = up2.parent_id WHERE up2.depth < 6)
+               SELECT COALESCE(json_agg(code ORDER BY depth DESC), '[]'::json) FROM up2) AS chain_codes
+         FROM purchase_invoice_lines pil
+         LEFT JOIN fabric_rolls fr ON fr.id = pil.fabric_roll_id AND fr.company_id = pil.company_id
+         LEFT JOIN fabric_items fi ON fi.id = COALESCE(pil.fabric_item_id, fr.item_id) AND fi.company_id = pil.company_id
+         LEFT JOIN fabric_colors rfc ON rfc.id = fr.color_id
+        WHERE pil.invoice_id=$1 AND pil.company_id=$2 ORDER BY pil.line_no`, [id, companyId]);
+    const last = await findLastPrices(pool, companyId, inv.supplier_id, id, inv.currency_code,
+      lines.rows.map((l) => ({ lineId: l.id, itemId: l.item_id ?? null, itemName: l.item_name ?? l.description ?? null, colorId: l.color_id ?? null, unit: String(l.unit) })), 'purchase');
+    return reply.send({ ok: true, data: {
+      invoiceId: inv.id, invoiceNo: inv.invoice_no, status: inv.document_status, currency: inv.currency_code, customerName: inv.supplier_name,
+      totalAmount: Number(inv.total_amount), subtotal: Number(inv.subtotal), discountTotal: Number(inv.discount_total), taxTotal: Number(inv.tax_total), paidAmount: Number(inv.paid_amount),
+      lines: lines.rows.map((l) => ({
+        id: l.id, lineNo: l.line_no, itemId: l.item_id, itemName: l.item_name ?? l.description ?? null, chain: l.chain, chainCodes: l.chain_codes, itemCode: l.item_code, colorCode: l.color_code, colorName: l.color_name, barcode: l.barcode,
+        quantity: Number(l.quantity), unit: l.unit, weightKg: l.weight_kg == null ? null : Number(l.weight_kg), unitPrice: Number(l.unit_cost), lineTotal: Number(l.line_total),
+      })),
+      lastPriceByLine: last,
+    } });
+  });
+
+  const draftPricingBody = z.object({
+    lines: z.array(z.object({ lineId: z.string().uuid(), unitPrice: z.coerce.number().nonnegative() })).max(2000).default([]),
+    discount: z.object({ mode: z.enum(['PERCENT', 'FIXED']), value: z.coerce.number().nonnegative() }).optional(),
+    tax: z.object({ mode: z.enum(['PERCENT', 'FIXED']), value: z.coerce.number().nonnegative() }).optional(),
+    note: z.string().trim().max(300).optional(),
+  });
+  app.put('/:id/draft-pricing', { preHandler: [authenticateRequest, invoiceParamScopeGuard('purchase_invoices')] }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    if (!canPrice(req.user, 'purchases.invoices')) return sendError(reply, 403, 'التسعير يتطلب صلاحية التسعير', 'FORBIDDEN');
+    const { id } = req.params as { id: string };
+    const body = draftPricingBody.safeParse(req.body);
+    if (!body.success) return sendError(reply, 400, 'بيانات التسعير غير صالحة', 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await applyDraftPurchasePricing(client, companyId, userId, id, body.data);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      return priceEditError(reply, e);
+    } finally {
+      client.release();
+    }
+  });
+
   app.put('/:id/prices', { preHandler: [authenticateRequest, invoiceParamScopeGuard('purchase_invoices')] }, async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
     if (!canPrice(req.user, 'purchases.invoices')) return sendError(reply, 403, 'تعديل الأسعار يتطلب صلاحية التسعير', 'FORBIDDEN');

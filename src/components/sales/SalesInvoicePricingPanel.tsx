@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { getPurchasePricingView, savePurchaseDraftPricing } from '../../lib/api/purchaseInvoicesApi';
 import { getSalesPricingView, saveSalesDraftPricing, type SalesPricingView, type SalesPricingViewLine } from '../../lib/api/salesInvoicesApi';
 import { listCashboxes } from '../../lib/api/cashboxesApi';
 import { ApiRequestError } from '../../lib/api/client';
@@ -18,13 +19,16 @@ export const pricingStatusOf = (lines: { unitPrice: number }[]) => {
   return { label: 'مسعّرة بالكامل', cls: 'bg-emerald-100 text-emerald-800' };
 };
 
-/** تسعير مسودة فاتورة بيع داخل الصفحة: تجميع حسب الخامة/الدسان/اللون، سعر لكل مجموعة أو موحّد للخامة. */
+/** تسعير مسودة فاتورة (بيع أو شراء) داخل الصفحة: تجميع حسب الخامة/الدسان/اللون، سعر لكل مجموعة أو موحّد للخامة. */
 export const SalesInvoicePricingPanel: React.FC<{
   invoiceId: string;
+  /** نوع المستند: بيع (افتراضي) أو شراء — نفس الواجهة، منطق التسعير الخاص بكل نوع. */
+  kind?: 'sales' | 'purchase';
   canConfirm: boolean;
   onChanged: () => void;
   onConfirm: (id: string, cashboxId?: string | null) => Promise<void>;
-}> = ({ invoiceId, canConfirm, onChanged, onConfirm }) => {
+}> = ({ invoiceId, kind = 'sales', canConfirm, onChanged, onConfirm }) => {
+  const isPurchase = kind === 'purchase';
   const { showToast } = useToast();
   const [view, setView] = useState<SalesPricingView | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -42,7 +46,7 @@ export const SalesInvoicePricingPanel: React.FC<{
 
   const load = useCallback(async () => {
     try {
-      const v = await getSalesPricingView(invoiceId);
+      const v = isPurchase ? await getPurchasePricingView(invoiceId) : await getSalesPricingView(invoiceId);
       setView(v);
       const init: Record<string, string> = {};
       for (const g of groupLines(v.lines)) {
@@ -55,12 +59,12 @@ export const SalesInvoicePricingPanel: React.FC<{
       setTax({ mode: 'FIXED', value: v.taxTotal > 0 ? String(v.taxTotal) : '' });
       setErr(null);
     } catch (e) { setErr(e instanceof Error ? e.message : 'تعذر تحميل بنود الفاتورة'); }
-  }, [invoiceId]);
+  }, [invoiceId, isPurchase]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    if (saleType !== 'cash' || cashboxes.length) return;
+    if (isPurchase || saleType !== 'cash' || cashboxes.length) return;
     void listCashboxes({ active: true }).then((r) => setCashboxes((r.data ?? []).map((c) => ({ id: c.id, name: c.name, code: c.code })))).catch(() => setCashboxes([]));
-  }, [saleType, cashboxes.length]);
+  }, [saleType, cashboxes.length, isPurchase]);
 
   const groups = useMemo(() => (view ? groupLines(view.lines) : []), [view]);
   const materials = useMemo(() => {
@@ -88,7 +92,7 @@ export const SalesInvoicePricingPanel: React.FC<{
       showToast({ type: 'warning', message: `يوجد ${unpricedGroups} مجموعة بلا سعر — سعّرها أولاً` });
       return;
     }
-    if (saleType === 'cash' && andConfirm && !cashboxId) {
+    if (!isPurchase && saleType === 'cash' && andConfirm && !cashboxId) {
       showToast({ type: 'warning', message: 'البيع النقدي يتطلب اختيار الصندوق' });
       return;
     }
@@ -98,15 +102,11 @@ export const SalesInvoicePricingPanel: React.FC<{
     });
     setBusy(true);
     try {
-      await saveSalesDraftPricing(invoiceId, {
-        lines: edits,
-        discount: { mode: disc.mode, value: num(disc.value) },
-        tax: { mode: tax.mode, value: num(tax.value) },
-        saleType,
-        note: 'تسعير من قائمة المبيعات',
-      });
+      const common = { lines: edits, discount: { mode: disc.mode, value: num(disc.value) }, tax: { mode: tax.mode, value: num(tax.value) } };
+      if (isPurchase) await savePurchaseDraftPricing(invoiceId, { ...common, note: 'تسعير من قائمة المشتريات' });
+      else await saveSalesDraftPricing(invoiceId, { ...common, saleType, note: 'تسعير من قائمة المبيعات' });
       showToast({ type: 'success', message: 'تم حفظ التسعير' });
-      if (andConfirm) await onConfirm(invoiceId, saleType === 'cash' ? cashboxId : null);
+      if (andConfirm) await onConfirm(invoiceId, !isPurchase && saleType === 'cash' ? cashboxId : null);
       await load();
       onChanged();
     } catch (e) {
@@ -122,21 +122,21 @@ export const SalesInvoicePricingPanel: React.FC<{
     <div className="p-4 bg-white border-t border-orange-200 space-y-3" dir="rtl">
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span className={`px-2 py-0.5 rounded text-xs font-bold ${st.cls}`}>{st.label}</span>
-        <span className="text-slate-600">العميل: <b>{view.customerName}</b></span>
+        <span className="text-slate-600">{isPurchase ? 'المورد' : 'العميل'}: <b>{view.customerName}</b></span>
         <span className="text-slate-600">العملة: <b>{view.currency}</b> (لا تحويل تلقائي)</span>
         <span className="text-slate-600">{view.lines.length} توب</span>
-        <label className="flex items-center gap-1 text-slate-600">نوع البيع
+        {!isPurchase && <label className="flex items-center gap-1 text-slate-600">نوع البيع
           <select value={saleType} onChange={(e) => setSaleType(e.target.value as 'credit' | 'cash')} className="border rounded px-2 py-1 text-xs font-bold">
             <option value="credit">آجل</option><option value="cash">نقدي</option>
           </select>
-        </label>
-        {saleType === 'cash' && (
+        </label>}
+        {!isPurchase && saleType === 'cash' && (
           <select value={cashboxId} onChange={(e) => setCashboxId(e.target.value)} className="border rounded px-2 py-1 text-xs" aria-label="الصندوق">
             <option value="">اختر الصندوق…</option>
             {cashboxes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         )}
-        <Link to={`/invoices/sales/${invoiceId}/edit`} className="ms-auto text-xs text-amber-800 bg-amber-50 px-2 py-1 rounded-lg hover:bg-amber-100">تعديل الأتواب/بيانات الفاتورة</Link>
+        <Link to={`/invoices/${isPurchase ? 'purchases' : 'sales'}/${invoiceId}/edit`} className="ms-auto text-xs text-amber-800 bg-amber-50 px-2 py-1 rounded-lg hover:bg-amber-100">تعديل الأتواب/بيانات الفاتورة</Link>
       </div>
 
       {materials.map(([material, gs]) => (
@@ -155,7 +155,7 @@ export const SalesInvoicePricingPanel: React.FC<{
           <table className="w-full text-sm text-right">
             <thead className="text-slate-500 text-xs border-b">
               <tr><th className="px-3 py-1.5">الدسان / كوده</th><th className="px-3 py-1.5">اللون / كوده</th><th className="px-3 py-1.5">الأتواب</th><th className="px-3 py-1.5">الأمتار</th><th className="px-3 py-1.5">الكيلو</th>
-                <th className="px-3 py-1.5">السعر / آخر سعر للعميل / {gs[0]?.unit === 'kg' ? 'كغ' : 'متر'}</th><th className="px-3 py-1.5">الإجمالي</th></tr>
+                <th className="px-3 py-1.5">السعر / {isPurchase ? 'آخر سعر للمورد' : 'آخر سعر للعميل'} / {gs[0]?.unit === 'kg' ? 'كغ' : 'متر'}</th><th className="px-3 py-1.5">الإجمالي</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {gs.map((g) => {
