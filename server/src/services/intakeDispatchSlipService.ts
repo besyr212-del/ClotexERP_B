@@ -157,11 +157,36 @@ export async function listDispatchSlips(pool: Pool, companyId: string): Promise<
   return res.rows;
 }
 
+export interface SlipLastPrice { itemName: string; colorName: string | null; level: 1 | 2; unitPrice: number; basis: 'METER' | 'KG'; slipNo: string; date: string }
+/** آخر سعر مسعّر لنفس المورد: مستوى 1 = نفس الخامة/الدسان + اللون، مستوى 2 = نفس الخامة/الدسان. اقتراح فقط، لا يُطبَّق تلقائياً. */
+export async function findSlipLastPrices(pool: Pool, companyId: string, slipId: string, supplierId: string | null): Promise<SlipLastPrice[]> {
+  if (!supplierId) return [];
+  const cur = (await pool.query<{ item_id: string; color_id: string | null; item_name: string; color_name: string | null }>(
+    `SELECT DISTINCT fr.item_id, fr.color_id, fi.name AS item_name, fc.name_ar AS color_name
+       FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id JOIN fabric_items fi ON fi.id=fr.item_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id
+      WHERE l.slip_id=$1`, [slipId])).rows;
+  if (!cur.length) return [];
+  const prev = (await pool.query<{ item_id: string; color_id: string | null; unit_price: string; price_basis: 'METER' | 'KG'; slip_no: string; d: string }>(
+    `SELECT fr.item_id, fr.color_id, l.unit_price::text, l.price_basis, s.slip_no, s.created_at::date::text AS d
+       FROM intake_dispatch_slip_lines l JOIN intake_dispatch_slips s ON s.id=l.slip_id JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id
+      WHERE s.company_id=$1 AND s.supplier_id=$2 AND s.id<>$3 AND l.unit_price IS NOT NULL AND fr.item_id = ANY($4::uuid[])
+      ORDER BY s.created_at DESC, l.id DESC LIMIT 500`, [companyId, supplierId, slipId, [...new Set(cur.map((c) => c.item_id))]])).rows;
+  const out: SlipLastPrice[] = [];
+  for (const c of cur) {
+    const l1 = c.color_id ? prev.find((p) => p.item_id === c.item_id && p.color_id === c.color_id) : undefined;
+    const l2 = prev.find((p) => p.item_id === c.item_id);
+    const hit = l1 ?? l2; if (!hit) continue;
+    out.push({ itemName: c.item_name, colorName: l1 ? c.color_name : null, level: l1 ? 1 : 2, unitPrice: Number(hit.unit_price), basis: hit.price_basis, slipNo: hit.slip_no, date: hit.d });
+  }
+  const seen = new Set<string>();
+  return out.filter((o) => { const k = `${o.itemName}|${o.colorName ?? ''}|${o.level}`; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
 export async function getDispatchSlipWithLines(
   pool: Pool,
   companyId: string,
   id: string,
-): Promise<{ slip: IntakeDispatchSlipRow; lines: IntakeDispatchSlipLineRow[]; suggestedPrices?: Array<{ pricingUnit: 'METER' | 'KG'; unitPrice: number; currency: string; services: string[] }> } | null> {
+): Promise<{ slip: IntakeDispatchSlipRow; lines: IntakeDispatchSlipLineRow[]; suggestedPrices?: Array<{ pricingUnit: 'METER' | 'KG'; unitPrice: number; currency: string; services: string[] }>; lastPrices?: SlipLastPrice[] } | null> {
   const slipRes = await pool.query<IntakeDispatchSlipRow>(
     `SELECT s.*, w.name AS warehouse_name, sup.name AS supplier_name, COALESCE(io.order_no, 'مصنعية ' || ej.job_no, 'إنشاء مادة') AS order_no,
             COALESCE(io.status, 'COMPLETED') AS operation_status,
@@ -197,7 +222,7 @@ export async function getDispatchSlipWithLines(
      ORDER BY fr.barcode`,
     [id],
   );
-  return { slip, lines: linesRes.rows, suggestedPrices: await suggestSlipPrices(pool, companyId, slip.supplier_id, id) };
+  return { slip, lines: linesRes.rows, suggestedPrices: await suggestSlipPrices(pool, companyId, slip.supplier_id, id), lastPrices: await findSlipLastPrices(pool, companyId, id, slip.supplier_id) };
 }
 
 export interface SlipPriceSuggestion { itemName: string; pricingUnit: 'METER' | 'KG'; unitPrice: number; currency: string; services: string[]; itemSpecific: boolean }

@@ -66,9 +66,10 @@ export const intakeDispatchSlipRoutes: FastifyPluginAsync = async (app) => {
     // الأسعار والمبالغ لا تُرسَل لمستخدم بلا صلاحية مالية (الواجهة والمعاينة والطباعة وPDF وExcel كلها تقرأ من هذه الاستجابة)
     const mayPrice = canPrice(req.user, 'purchases.invoices') || canPrice(req.user, 'external.prices') || canPrice(req.user, 'sales.returns');
     if (!mayPrice) {
-      const data = result as unknown as { lines?: Array<Record<string, unknown>>; suggestedPrices?: unknown };
+      const data = result as unknown as { lines?: Array<Record<string, unknown>>; suggestedPrices?: unknown; lastPrices?: unknown };
       if (Array.isArray(data.lines)) data.lines = data.lines.map((l) => ({ ...l, unit_price: null, line_total: null, billable_qty: null, price_basis: undefined }));
       delete data.suggestedPrices;
+      delete data.lastPrices;
     }
     return reply.send({ ok: true, data: result });
   });

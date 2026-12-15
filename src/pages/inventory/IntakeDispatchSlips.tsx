@@ -17,6 +17,7 @@ import {
   voidIntakeDispatchSlip,
   type ApiIntakeDispatchSlip,
   type SuggestedSlipPrice,
+  type SlipLastPrice,
   type ApiIntakeDispatchSlipLine,
 } from '../../lib/api/intakeDispatchSlipsApi';
 import { getIntakeSlipHistory } from '../../lib/api/intakeDispatchSlipsApi';
@@ -43,6 +44,7 @@ export const IntakeDispatchSlips: React.FC = () => {
   const [openSlipId, setOpenSlipId] = useState<string | null>(null);
   const [lines, setLines] = useState<ApiIntakeDispatchSlipLine[]>([]);
   const [prices, setPrices] = useState<Record<string, string>>({});
+  const [lastPrices, setLastPrices] = useState<SlipLastPrice[]>([]);
   // تسعير بالخامة (أساسي) وباللون (اختياري) بدل سعر لكل توب؛ يُحوَّل عند الحفظ إلى سعر لكل سطر.
   const [itemPrice, setItemPrice] = useState<Record<string, string>>({});
   const [colorPrice, setColorPrice] = useState<Record<string, string>>({});
@@ -121,9 +123,10 @@ export const IntakeDispatchSlips: React.FC = () => {
     setOpenSlipId(slipId);
     setDetailLoading(true);
     try {
-      const { lines: ls, suggestedPrices } = await getIntakeDispatchSlip(slipId);
+      const { lines: ls, suggestedPrices, lastPrices: lastPricesRes } = await getIntakeDispatchSlip(slipId);
       setLines(ls);
       setSuggested(suggestedPrices ?? []);
+      setLastPrices(lastPricesRes ?? []);
       setQtyOverride(Object.fromEntries(ls.filter((l) => l.billable_qty != null).map((l) => [l.id, String(Number(l.billable_qty))])));
       setQtyOpen({}); setTotalOverride({});
       setPrices(Object.fromEntries(ls.map((l) => [l.id, l.unit_price ?? ''])));
@@ -499,6 +502,22 @@ export const IntakeDispatchSlips: React.FC = () => {
                         {b === 'KG'
                           ? <p className="mt-2 rounded-lg bg-emerald-50 p-2 text-xs font-bold text-emerald-800">انتبه: السعر هنا للكيلوغرام الواحد (وليس للمتر)؛ الإجمالي = السعر × الكمية المسعّرة ({billTotal.toFixed(2)} كغ){price > 0 ? ` ≈ ${estimate.toLocaleString('en', { maximumFractionDigits: 2 })}` : ''}.</p>
                           : kgTotal > 0 && <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-800">السعر للمتر الواحد. إن كانت الخامة مُدخلة بالوزن فاختر «سعر الكيلو».</p>}
+                        {lastPrices.filter((lp) => lp.itemName === g).length > 0 && (
+                          <details className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs" data-testid="slip-last-price">
+                            <summary className="cursor-pointer font-bold text-amber-900">آخر سعر لنفس المورد ({lastPrices.filter((lp) => lp.itemName === g).length})</summary>
+                            <div className="mt-1 space-y-1">
+                              {lastPrices.filter((lp) => lp.itemName === g).map((lp) => (
+                                <div key={`${lp.colorName ?? ''}|${lp.level}`} className="flex flex-wrap items-center gap-2">
+                                  <span>{lp.level === 1 ? `نفس الخامة واللون (${lp.colorName})` : 'نفس الخامة'} — <b className="font-mono">{lp.unitPrice}</b> / {lp.basis === 'KG' ? 'كغ' : 'م'} · إرسالية {lp.slipNo} · {lp.date}</span>
+                                  <button type="button" className="rounded border border-amber-300 bg-white px-2 py-0.5 font-bold"
+                                    onClick={() => { setBasis((pb) => ({ ...pb, [g]: lp.basis }));
+                                      if (lp.level === 1 && lp.colorName) { setColorOpen((o) => ({ ...o, [g]: true })); setColorPrice((cp) => ({ ...cp, [`${g}|${lp.colorName}`]: String(lp.unitPrice) })); }
+                                      else setItemPrice((ip) => ({ ...ip, [g]: String(lp.unitPrice) })); }}>تطبيق</button>
+                                </div>
+                              ))}
+                            </div>
+                          </details>
+                        )}
                         {colors.length > 1 && (
                           <div className="mt-2">
                             <button type="button" className="text-xs font-bold text-indigo-700" onClick={() => setColorOpen((o) => ({ ...o, [g]: !o[g] }))}>{colorOpen[g] ? 'إخفاء' : 'تسعير حسب اللون (اختياري)'}</button>
