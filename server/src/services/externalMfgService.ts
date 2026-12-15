@@ -382,6 +382,11 @@ export async function listBillingLines(db: Db, companyId: string, f: BillingFilt
             (j.job_kind='LEGACY_RECEIPT') AS sent_unknown_legacy,
             b.approved_service_id, ap.name AS approved_service_name, COALESCE(b.approved_service_id, js.service_id) AS billed_service_catalog_id, COALESCE(ap.name, js.name) AS billed_service_name,
             b.service_changed_at::text AS service_changed_at, b.service_change_reason,
+            (SELECT json_build_object('price', x.unit_price::float, 'currency', x.currency_code, 'unit', x.pricing_unit, 'date', COALESCE(x.priced_at, x.created_at)::date::text, 'invoiceNo', iv.invoice_no, 'itemName', xi.name, 'sameItem', x.fabric_item_id IS NOT DISTINCT FROM b.fabric_item_id)
+               FROM external_service_billing_lines x JOIN external_job_services xjs ON xjs.id=x.job_service_id LEFT JOIN external_service_invoices iv ON iv.id=x.invoice_id LEFT JOIN fabric_items xi ON xi.id=x.fabric_item_id
+              WHERE x.company_id=b.company_id AND x.supplier_id=b.supplier_id AND x.id<>b.id AND x.status='INVOICED' AND x.pricing_unit=b.pricing_unit AND x.unit_price>0
+                AND COALESCE(x.approved_service_id, xjs.service_id) = COALESCE(b.approved_service_id, js.service_id)
+              ORDER BY (x.fabric_item_id IS NOT DISTINCT FROM b.fabric_item_id) DESC, COALESCE(x.priced_at, x.created_at) DESC LIMIT 1) AS last_price,
             (SELECT COALESCE(u.full_name,u.username) FROM users u WHERE u.id=b.service_changed_by) AS service_changed_by_name
        FROM external_service_billing_lines b JOIN external_jobs j ON j.id=b.job_id AND j.company_id=b.company_id JOIN suppliers s ON s.id=b.supplier_id
        JOIN external_job_services js ON js.id=b.job_service_id LEFT JOIN external_job_preparation_types ap ON ap.id=b.approved_service_id LEFT JOIN fabric_items i ON i.id=b.fabric_item_id LEFT JOIN external_job_return_batches bt ON bt.id=b.batch_id LEFT JOIN external_service_invoices inv ON inv.id=b.invoice_id

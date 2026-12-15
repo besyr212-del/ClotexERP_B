@@ -170,6 +170,14 @@ export const ExternalBilling = () => {
       <td className="p-2 text-center">{UNIT_LABEL[l.pricing_unit]}<div className="text-[10px] text-slate-500">{BASIS_LABEL[l.billing_basis]}</div></td>
       <td className="p-2">{editable ? <><input type="number" min="0" step="0.001" aria-label="الكمية المستحقة" className="w-24 rounded border p-1 font-mono" value={e.qty} onChange={(ev) => setE(l, { qty: ev.target.value })} />{Number(e.qty) !== l.billable_qty && <input placeholder="سبب الاختلاف (مطلوب)" className="mt-1 w-full rounded border border-amber-400 p-1" value={e.reason} onChange={(ev) => setE(l, { reason: ev.target.value })} />}</> : <span className="font-mono">{nf(l.billable_qty, 1)}</span>}</td>
       <td className="p-2 text-center font-mono">{l.suggested_price != null ? `${nf(l.suggested_price, 4)} ${l.suggested_currency}` : <span className="text-slate-400">{l.tooth_unit_price != null ? 'أدخل عدد السن' : 'لا سعر بالدليل'}</span>}
+        {l.last_price && (
+          <details className="mt-1 font-sans text-[10px]" data-testid="last-price">
+            <summary className="cursor-pointer list-none">
+              {editable && <button type="button" className={`rounded-full border px-2 py-0.5 font-bold ${l.last_price.sameItem ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : 'border-amber-300 bg-amber-50 text-amber-800'}`} onClick={(e) => { e.preventDefault(); setE(l, { price: String(l.last_price!.price), cur: l.last_price!.currency }); }}>آخر سعر {nf(l.last_price.price, 4)} {l.last_price.currency}{l.last_price.sameItem ? '' : ' *'}</button>} <span className="text-slate-500">▾</span>
+            </summary>
+            <div className="mt-1 rounded border bg-slate-50 p-1 text-slate-700">التاريخ: {l.last_price.date} · الفاتورة: {l.last_price.invoiceNo ?? '—'} · الخامة: {l.last_price.itemName ?? '—'} · الوحدة: {UNIT_LABEL[l.pricing_unit]}{l.last_price.sameItem ? '' : ' (خامة مختلفة، نفس الخدمة والمورد)'}</div>
+          </details>
+        )}
         {l.tooth_unit_price != null && l.fabric_item_id && (
           <div className="mt-1 rounded bg-indigo-50 p-1 font-sans text-[10px] text-indigo-900">
             سعر السن {nf(l.tooth_unit_price, 4)} × عدد السن
