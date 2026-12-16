@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useLiveRefresh } from '../lib/liveSync';
 import { fmtDateTime } from '../lib/dateFormat';
 import {
   Plus, QrCode, Search, RefreshCw, Filter, ChevronDown,
@@ -963,6 +964,7 @@ export const Inventory = () => {
   useEffect(() => {
     fetchRolls();
   }, [fetchRolls]);
+  useLiveRefresh(['inventory', 'reservations', 'sales'], fetchRolls);
 
   useEffect(() => {
     setSelectedRollIds((prev) => {

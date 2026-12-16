@@ -109,18 +109,18 @@ export async function barcodeSaveBlocker(db: DbQuery, companyId: string, barcode
  * الباركود المقترح للشاشات (قبل الحفظ): يُحجز في قاعدة البيانات فوراً وبشكل دائم للمستخدم (لا ينتهي ولا يُعاد منحه) فلا يُعرض على جهاز آخر.
  * طلبان من الجهاز نفسه يعطيان رقمين مختلفين. الحجز لا يغيّر أي باركود موجود.
  */
-export async function reserveNextBarcode(db: DbQuery, companyId: string, userId: string | null): Promise<string> {
+export async function reserveNextBarcode(db: DbQuery, companyId: string, userId: string | null, draftId: string | null = null): Promise<string> {
   // يجب أن يبقى قفل الباركود قائماً حتى يُثبَّت الحجز (COMMIT)، وإلا تسلّل مولّد آخر (استلام/قص) بين الفحص والحجز وأخذ الرقم نفسه.
   // لذلك مع Pool نفتح معاملة قصيرة خاصة بالحجز؛ ومع عميل داخل معاملة قائمة يكفي قفل تلك المعاملة.
   if (typeof (db as Pool).totalCount === 'number') {
     const c = await (db as Pool).connect();
-    try { await c.query('BEGIN'); const b = await reserveNextBarcodeIn(c, companyId, userId); await c.query('COMMIT'); return b; }
+    try { await c.query('BEGIN'); const b = await reserveNextBarcodeIn(c, companyId, userId, draftId); await c.query('COMMIT'); return b; }
     catch (e) { await c.query('ROLLBACK').catch(() => undefined); throw e; }
     finally { c.release(); }
   }
-  return reserveNextBarcodeIn(db, companyId, userId);
+  return reserveNextBarcodeIn(db, companyId, userId, draftId);
 }
-async function reserveNextBarcodeIn(db: DbQuery, companyId: string, userId: string | null): Promise<string> {
+async function reserveNextBarcodeIn(db: DbQuery, companyId: string, userId: string | null, draftId: string | null): Promise<string> {
   const maxSequential = await db.query<{ max_barcode: string | null }>(
     `SELECT GREATEST((SELECT MAX(barcode) FROM fabric_rolls WHERE company_id=$1 AND barcode ~ '^0[0-9]{6}$'),
                     (SELECT MAX(barcode) FROM roll_barcode_reservations WHERE company_id=$1 AND barcode ~ '^0[0-9]{6}$'))::text AS max_barcode`,
@@ -133,10 +133,10 @@ async function reserveNextBarcodeIn(db: DbQuery, companyId: string, userId: stri
     const barcode = String(next).padStart(7, '0');
     if (!(await claimBarcodeIfFree(db, companyId, barcode))) continue;
     const got = await db.query(
-      `INSERT INTO roll_barcode_reservations (company_id, barcode, reserved_by) VALUES ($1,$2,$3)
+      `INSERT INTO roll_barcode_reservations (company_id, barcode, reserved_by, draft_id) VALUES ($1,$2,$3,$4)
        ON CONFLICT (company_id, barcode) DO NOTHING
        RETURNING 1`,
-      [companyId, barcode, userId],
+      [companyId, barcode, userId, draftId],
     );
     if (got.rows.length) return barcode;
   }

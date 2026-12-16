@@ -654,7 +654,8 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
   // الحقيقية المستخدَمة عند إنشاء التوب فعلاً (POST /)، بلا أي حجز/كتابة.
   app.get('/next-barcode', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
-    const barcode = await reserveNextBarcode(getPool(), companyId, req.user!.sub);
+    const dq = (req.query as { draftId?: string }).draftId;
+    const barcode = await reserveNextBarcode(getPool(), companyId, req.user!.sub, dq && /^[0-9a-f-]{36}$/i.test(dq) ? dq : null);
     return reply.send({ ok: true, data: { barcode } });
   });
 

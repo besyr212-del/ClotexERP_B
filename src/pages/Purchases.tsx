@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLiveRefresh } from '../lib/liveSync';
 import { PricingStateBadge, PricingStateFilter, type PricingState } from '../components/common/PricingState';
 import { SalesInvoicePricingPanel } from '../components/sales/SalesInvoicePricingPanel';
 import { useStore } from '../store/useStore';
@@ -182,6 +183,7 @@ export const Purchases = () => {
     const timer = window.setTimeout(() => void refreshPurchaseList(), 320);
     return () => window.clearTimeout(timer);
   }, [refreshPurchaseList]);
+  useLiveRefresh(['purchases', 'suppliers', 'inventory', 'pricing'], refreshPurchaseList);
 
   const confirmedCount = importPreview?.rolls.filter((roll) => roll.confirmed).length || 0;
   const totalImportedCount = importPreview?.rolls.length || 0;

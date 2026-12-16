@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useLiveRefresh } from '../lib/liveSync';
 import { WorkflowStateBadge, WorkflowStateFilter, WorkflowCounters, WORKFLOW_ROW_CLS, type SalesWorkflowState } from '../components/common/PricingState';
 import { useStore } from '../store/useStore';
 import { Plus, Search, Filter } from 'lucide-react';
@@ -78,6 +79,14 @@ export const Sales = () => {
     }, 320);
     return () => window.clearTimeout(timer);
   }, [refresh]);
+  // تحديث حيّ صامت: يستبدل صفوف القائمة فقط، لا يمسح الشاشة ولا ما يكتبه المحاسب بلوحة التسعير
+  const silentRefresh = useCallback(async () => {
+    try {
+      const res = await listSalesInvoices({ search: search.trim() || undefined, pageSize: 200, documentStatus: documentStatus || undefined });
+      setSalesInvoices(res.rows.map((row) => mapSalesListRowToInvoice(row as Record<string, unknown>)));
+    } catch { /* يبقى ما هو معروض */ }
+  }, [search, documentStatus]);
+  useLiveRefresh(['sales', 'pricing', 'reservations', 'inventory'], silentRefresh);
 
   useEffect(() => {
     void listCashboxes({ active: true })

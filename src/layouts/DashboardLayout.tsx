@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { startLiveSync, useLiveRefresh } from '../lib/liveSync';
 import { createPortal } from 'react-dom';
 import { ChatWidget } from '../components/ChatWidget';
 import { AiAssistantLauncher } from '../components/ai/AiAssistantLauncher';
@@ -157,6 +158,13 @@ const Topbar = () => {
     const id = window.setInterval(() => void loadApprovals(), 30 * 1000);
     return () => window.clearInterval(id);
   }, [loadApprovals, location.pathname]);
+  // التحديث الحيّ: اتصال واحد لكل تبويب، وعدّادات الشريط تتحدّث فور عمليات الآخرين
+  useEffect(() => { startLiveSync(); }, []);
+  useLiveRefresh(['pricing', 'sales', 'reservations', 'notifications', 'purchases'], () => {
+    window.dispatchEvent(new Event('clotex:pricing-queue-changed'));
+    void listReservationNotices().then((r) => setReservationUnread(r.unread)).catch(() => undefined);
+    void loadApprovals();
+  }, 3000);
   const decide = async (id: string, approve: boolean) => {
     let note: string | undefined;
     if (!approve) note = window.prompt('سبب الرفض (اختياري)') ?? undefined;

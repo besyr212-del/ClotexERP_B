@@ -1,4 +1,5 @@
 import { DateInput } from '../components/common/DateInput';
+import { useLiveRefresh } from '../lib/liveSync';
 import { fmtDate } from '../lib/dateFormat';
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -89,6 +90,7 @@ export const Journal = () => {
   useEffect(() => {
     void load();
   }, [load]);
+  useLiveRefresh(['accounts'], load);
 
   useEffect(() => {
     const t = window.setTimeout(() => setSearch(searchInput), 380);

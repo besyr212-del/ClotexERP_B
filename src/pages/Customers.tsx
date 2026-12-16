@@ -1,4 +1,5 @@
 import { DateInput } from '../components/common/DateInput';
+import { useLiveRefresh } from '../lib/liveSync';
 import { ExportExcelButton } from '../components/common/ExportExcelButton';
 import { exportHtmlToExcel } from '../lib/excelExport';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -140,6 +141,7 @@ export const Customers = () => {
   }, [search, statusFilter, repFilter, catFilter, debtorOnly, canFin, page]);
 
   useEffect(() => { load(); }, [load]);
+  useLiveRefresh(['customers', 'accounts', 'treasury', 'sales'], load);
 
   const openAdd = () => { setEditTarget(null); setForm(emptyForm()); setSaveError(null); setIsModalOpen(true); };
   const openEdit = (c: ApiCustomer) => {

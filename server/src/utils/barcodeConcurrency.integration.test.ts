@@ -12,7 +12,7 @@ test('تزامن توليد الباركود: معاملتان مفتوحتان 
   await admin.connect();
   await admin.query(`CREATE SCHEMA ${schema}`);
   await admin.query(`CREATE TABLE ${schema}.fabric_rolls (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid NOT NULL, barcode text NOT NULL, status text NOT NULL DEFAULT 'AVAILABLE', length_m numeric, UNIQUE(company_id, barcode))`);
-  await admin.query(`CREATE TABLE ${schema}.roll_barcode_reservations (company_id uuid NOT NULL, barcode text NOT NULL, reserved_by uuid, reserved_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (company_id, barcode))`);
+  await admin.query(`CREATE TABLE ${schema}.roll_barcode_reservations (company_id uuid NOT NULL, barcode text NOT NULL, reserved_by uuid, draft_id uuid, reserved_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (company_id, barcode))`);
   const a = await mk(); const b = await mk();
   try {
     const { generateBarcode, reserveNextBarcode, claimBarcodeIfFree } = await import('./rollHelpers.js');

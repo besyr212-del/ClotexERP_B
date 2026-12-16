@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useMemo,useState} from 'react';
+import { useLiveRefresh } from '../lib/liveSync';
 import { fmtDate } from '../lib/dateFormat';
 import {useSearchParams} from 'react-router-dom';
 import * as XLSX from 'xlsx';
@@ -44,6 +45,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
     finally{setLoading(false);}
   },[kind,search,currency,onlyBal,onlyAlerts,sort,dir,repId]);
   useEffect(()=>{const h=setTimeout(()=>void load(),250);return ()=>clearTimeout(h);},[load]);
+  useLiveRefresh(['customers', 'suppliers', 'accounts', 'treasury', 'sales', 'purchases'], load);
 
   const currencies=useMemo(()=>[...new Set((data?.rows??[]).flatMap(r=>r.currencies.map(c=>c.currency)))].sort(),[data]);
   const rows=data?.rows??[];

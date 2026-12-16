@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { assertFreshVersion } from './realtimeSync.js';
 import { reserveRoll } from './rollReservationService.js';
 
 /**
@@ -12,9 +13,11 @@ import { reserveRoll } from './rollReservationService.js';
  * (يبقى للمخزن للتعديل حتى إعادة الإرسال) برسالة واضحة، فينجح أحد الطرفين فقط.
  */
 export async function lockInvoiceReservation(db: PoolClient, company: string, invoiceId: string, opts: { forPricing?: boolean } = {}): Promise<Record<string, any> | null> {
-  const ref = (await db.query('SELECT stock_reservation_id FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, invoiceId])).rows[0]?.stock_reservation_id;
-  if (!ref) return null;
+  const invHead = (await db.query('SELECT stock_reservation_id, row_version FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, invoiceId])).rows[0];
+  const ref = invHead?.stock_reservation_id;
+  if (!ref) { if (invHead) await assertFreshVersion(db, 'sales_invoices', company, invoiceId, null, true); return null; }
   const res = (await db.query('SELECT * FROM stock_reservations WHERE company_id=$1 AND id=$2 FOR UPDATE', [company, ref])).rows[0] ?? null;
+  await assertFreshVersion(db, 'sales_invoices', company, invoiceId); // الحجز مقفول: لا تعديل متزامن عبر مساره
   if (res && opts.forPricing && ['RESERVED', 'RETURNED'].includes(res.status) && res.sent_to_accounting_at) {
     throw Object.assign(new Error(`الحجز ${res.reservation_no} أُعيد/استُرجع للمخزن للتعديل — لا يمكن التسعير الآن حتى يُعاد إرساله للمحاسبة`), { code: 'INVALID_STATE' });
   }

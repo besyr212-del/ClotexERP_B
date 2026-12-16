@@ -31,6 +31,20 @@ export async function resolveFabricClassification(body: {
   });
 }
 
+/** دفعة واحدة لكل الأتواب (بدل طلب لكل توب): تركيبات مكررة تُحلّ مرة، والنتيجة بترتيب المدخلات. */
+export async function resolveFabricClassificationBatch(items: Array<{
+  level1CategoryId: string; level2CategoryId: string; level3CategoryId?: string; level4CategoryId?: string; widthCm?: number | null; gsm?: number | null;
+}>, common: { fabricStage?: 'RAW' | 'FINISHED' | null; warehouseId?: string | null }): Promise<ResolveClassificationResponse[]> {
+  const clean = items.map((i) => ({ ...i, level3CategoryId: i.level3CategoryId || undefined, level4CategoryId: i.level4CategoryId || undefined }));
+  return withStageConfirm(async (confirmStageMismatch) => {
+    const res = await apiFetch<{ ok: boolean; data: ResolveClassificationResponse[] }>(
+      '/api/inventory/fabric-classification/resolve-batch',
+      { method: 'POST', body: JSON.stringify({ items: clean, ...common, confirmStageMismatch }) },
+    );
+    return res.data;
+  });
+}
+
 /**
  * عند اختلاف نوع القماش المختار عن نوع المستودع يرفض الخادم (409 STAGE_MISMATCH):
  * نعرض التنبيه ونعيد المحاولة بتأكيد صريح (الخادم يتحقق من صلاحية التأكيد).

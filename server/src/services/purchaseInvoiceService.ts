@@ -1,4 +1,5 @@
 import { findFabricItemByNameAndCode, resolveFabricItemInternalCode } from '../utils/fabricItemIdentity.js';
+import { assertFreshVersion } from './realtimeSync.js';
 import { PURCHASE_NEEDS_PRICING_SQL, PURCHASE_PRICING_STATE_SQL } from './pricingQueueService.js';
 import { checkCategoryNode } from './fabricCategoryGuard.js';
 import { commercialColorCode, sameColorCode } from '../utils/colorIdentity.js';
@@ -1093,6 +1094,7 @@ export async function confirmPurchaseInvoice(
   );
   if (!invRow.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
   const inv = invRow.rows[0];
+  await assertFreshVersion(client, 'purchase_invoices', companyId, invoiceId, inv.row_version);
   if (inv.document_status !== 'DRAFT') {
     throw Object.assign(new Error('الفاتورة مؤكدة مسبقاً'), { code: 'INVALID_STATE' });
   }
@@ -1807,6 +1809,7 @@ export async function updatePurchaseInvoiceConfirmed(
   );
   if (!invRow.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
   const inv = invRow.rows[0];
+  await assertFreshVersion(client, 'purchase_invoices', companyId, invoiceId, inv.row_version);
   if (inv.document_status !== 'CONFIRMED') {
     throw Object.assign(new Error('لا يمكن تعديل فاتورة غير مؤكدة من هذا المسار'), { code: 'INVALID_STATE' });
   }
@@ -2092,6 +2095,7 @@ export async function voidPurchaseInvoice(
   );
   if (!invRow.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
   const inv = invRow.rows[0];
+  await assertFreshVersion(client, 'purchase_invoices', companyId, invoiceId, inv.row_version);
   if (inv.document_status !== 'CONFIRMED') {
     throw Object.assign(new Error('يمكن إلغاء الفواتير المؤكدة فقط'), { code: 'INVALID_STATE' });
   }

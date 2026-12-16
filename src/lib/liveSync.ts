@@ -1,0 +1,81 @@
+import { useEffect, useRef } from 'react';
+import { apiFetch, getApiBaseUrl, getStoredToken } from './api/client';
+
+/**
+ * التحديث الحيّ بين النوافذ والأجهزة: اتصال SSE واحد لكل تبويب. الخادم يبثّ «مواضيع تغيّرت» فقط (بلا بيانات)،
+ * وكل شاشة تعيد جلب ما تعرضه بطلباتها المعتادة (صلاحيات وعزل فرع محفوظان). لا يُعاد جلب أي شيء لتبويب مخفي حتى يظهر،
+ * وأحداث النافذة نفسها لا تُعاد عليها. الحقول قيد الإدخال لا تُمسّ: الشاشات تحدّث القوائم/القراءات لا النماذج.
+ */
+export const WINDOW_ID: string = (() => {
+  try {
+    let w = sessionStorage.getItem('clotex.windowId');
+    if (!w) { w = crypto.randomUUID(); sessionStorage.setItem('clotex.windowId', w); }
+    return w;
+  } catch { return crypto.randomUUID(); }
+})();
+
+let started = false;
+let es: EventSource | null = null;
+let retry = 5000;
+const dirty = new Set<string>();
+
+function dispatch(topics: string[]) {
+  window.dispatchEvent(new CustomEvent('clotex:live', { detail: { topics } }));
+}
+
+async function connect() {
+  const base = getApiBaseUrl();
+  if (!base || !getStoredToken()) { window.setTimeout(() => void connect(), 10_000); return; }
+  try {
+    const t = await apiFetch<{ ok: boolean; data: { ticket: string } }>('/api/live/ticket', { method: 'POST', body: '{}' });
+    es = new EventSource(`${base}/api/live/stream?ticket=${encodeURIComponent(t.data.ticket)}&w=${encodeURIComponent(WINDOW_ID)}`);
+    es.addEventListener('hello', () => { retry = 5000; });
+    es.addEventListener('change', (e) => {
+      try {
+        const d = JSON.parse((e as MessageEvent).data) as { topics: string[]; sources?: string[] };
+        if (d.sources?.length === 1 && d.sources[0] === WINDOW_ID) return; // أجرت هذه النافذة العملية وحدّثت نفسها
+        if (document.hidden) { d.topics.forEach((x) => dirty.add(x)); return; }
+        dispatch(d.topics);
+      } catch { /* تجاهل */ }
+    });
+    es.onerror = () => { es?.close(); es = null; window.setTimeout(() => void connect(), retry); retry = Math.min(retry * 2, 60_000); };
+  } catch { window.setTimeout(() => void connect(), retry); retry = Math.min(retry * 2, 60_000); }
+}
+
+export function startLiveSync() {
+  if (started || typeof window === 'undefined') return;
+  started = true;
+  void connect();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && dirty.size) { const t = [...dirty]; dirty.clear(); dispatch(t); }
+  });
+  // تعارض نسخة مستند (409 STALE_DOCUMENT): لافتة واضحة لا تمسح ما أدخله المستخدم
+  window.addEventListener('clotex:stale', (e) => {
+    const msg = (e as CustomEvent<{ message: string }>).detail?.message; if (!msg) return;
+    const el = document.createElement('div');
+    el.setAttribute('role', 'alert'); el.setAttribute('data-testid', 'stale-banner'); el.dir = 'rtl';
+    el.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:100;max-width:640px;background:#fffbeb;border:1px solid #f59e0b;color:#78350f;padding:12px 16px;border-radius:12px;font-weight:700;box-shadow:0 10px 30px rgba(0,0,0,.2)';
+    el.textContent = msg;
+    const x = document.createElement('button'); x.textContent = '×'; x.style.cssText = 'margin-inline-start:12px;font-size:18px'; x.onclick = () => el.remove(); el.appendChild(x);
+    document.body.appendChild(el); window.setTimeout(() => el.remove(), 20_000);
+  });
+}
+
+/** تُعيد استدعاء cb عند تغيّر أي موضوع من topics (مع حدّ أدنى بين استدعاءين كي لا تتراكم الطلبات). */
+export function useLiveRefresh(topics: string[], cb: () => void, minGapMs = 2500) {
+  const cbRef = useRef(cb); cbRef.current = cb;
+  const key = topics.join(',');
+  useEffect(() => {
+    let last = 0; let timer: number | undefined;
+    const h = (e: Event) => {
+      const got = (e as CustomEvent<{ topics: string[] }>).detail.topics;
+      if (!got.some((t) => topics.includes(t))) return;
+      const wait = Math.max(0, last + minGapMs - Date.now());
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { last = Date.now(); cbRef.current(); }, wait);
+    };
+    window.addEventListener('clotex:live', h);
+    return () => { window.removeEventListener('clotex:live', h); window.clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, minGapMs]);
+}

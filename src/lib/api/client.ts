@@ -224,6 +224,16 @@ export function setEditGrant(entityId: string, requestId: string | null): void {
 }
 const UUID_IN_PATH = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
+/** نسخ الصفوف التي رآها هذا التبويب (من ترويسة x-row-version) — تُرسَل مع كل تعديل لمنع الحفظ فوق تعديل أحدث. */
+const rowVersions = new Map<string, string>();
+const VERSIONED_PATH = /\/api\/(sales-invoices|purchase-invoices|stock-reservations|external-jobs)\//;
+const versionKey = (path: string): string | null => {
+  const m = path.split('?')[0].match(VERSIONED_PATH); if (!m) return null;
+  const id = path.split('?')[0].slice((m.index ?? 0) + m[0].length).split('/').find((p) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p));
+  return id ? `${m[1]}:${id.toLowerCase()}` : null;
+};
+function windowId(): string { try { return sessionStorage.getItem('clotex.windowId') ?? ''; } catch { return ''; } }
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit & { skipAuth?: boolean; timeoutMs?: number } = {},
@@ -254,6 +264,9 @@ export async function apiFetch<T>(
 
   headers.set('X-Client-Platform', detectClientPlatform());
   const method = String(options.method ?? 'GET').toUpperCase();
+  const w = windowId(); if (w) headers.set('X-Window-Id', w);
+  const vKey = versionKey(path);
+  if (vKey && method !== 'GET' && rowVersions.has(vKey)) headers.set('X-Expected-Version', rowVersions.get(vKey)!);
   if ((method === 'PUT' || method === 'PATCH') && editGrants.size) {
     const id = path.match(UUID_IN_PATH)?.[0]?.toLowerCase();
     const grant = id ? editGrants.get(id) : undefined;
@@ -293,6 +306,8 @@ export async function apiFetch<T>(
     if (timeoutId != null) globalThis.clearTimeout(timeoutId);
   }
 
+  const rv = response.headers.get('x-row-version');
+  if (vKey && rv) rowVersions.set(vKey, rv);
   const contentType = response.headers.get('content-type') || '';
   const isJson = contentType.includes('application/json');
 
@@ -326,6 +341,10 @@ export async function apiFetch<T>(
       }
     }
 
+    if (response.status === 409 && body?.code === 'STALE_DOCUMENT' && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('clotex:stale', { detail: { message: msg } }));
+      if (vKey) rowVersions.delete(vKey); // التالي يقرأ النسخة الحديثة
+    }
     throw new ApiRequestError(msg, response.status, body);
   }
 

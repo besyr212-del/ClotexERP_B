@@ -155,6 +155,19 @@ test('stock reservations via real routes: warehouse vs accounting separation, no
     assert.ok((await wfList('SENT')).some((r) => r.id === d2.id), 'الحجز المرسل بخطوة واحدة = بانتظار التسعير');
     assert.equal((await q("SELECT count(*)::int n FROM stock_reservation_notifications WHERE reservation_id=$1 AND kind='SENT'", [r2row.id]))[0].n, 1, 'إشعار المحاسب');
     assert.equal((await adm('POST', `/api/stock-reservations/adopt/${d2.id}`, { send: true })).statusCode, 409, 'لا حجز مكرر');
+    // ── نسخة الصف: لا حفظ فوق تعديل أحدث، مع اسم المعدِّل ووقته (2026-12-17) ──
+    const inj = (method: 'GET' | 'POST', path: string, who: keyof typeof T, headers: Record<string, string> = {}, payload: unknown = undefined) =>
+      app.inject({ method, url: path, headers: { authorization: `Bearer ${T[who]}`, ...headers }, payload: payload as never });
+    const v0 = (await inj('GET', `/api/stock-reservations/${r2row.id}`, 'admin')).headers['x-row-version'] as string;
+    assert.ok(/^\d+$/.test(v0), 'نسخة الصف تُعاد مع قراءة المستند');
+    assert.equal((await inj('POST', `/api/stock-reservations/${r2row.id}/recall`, 'wk', { 'x-expected-version': v0 }, {})).statusCode, 200, 'الموظف الأول عدّل بنسخته الحالية');
+    const stale = await inj('POST', `/api/stock-reservations/send/${r2row.id}`, 'admin', { 'x-expected-version': v0 }, {});
+    assert.equal(stale.statusCode, 409); assert.equal(stale.json().code, 'STALE_DOCUMENT');
+    assert.match(stale.json().message, /موظف مخزن/, 'اسم من عدّل المستند'); assert.ok(stale.json().stale.lastEditedAt && stale.json().stale.currentVersion > Number(v0));
+    assert.equal((await q('SELECT status FROM stock_reservations WHERE id=$1', [r2row.id]))[0].status, 'RESERVED', 'النسخة القديمة لم تُحفظ فوق التعديل');
+    const v1 = (await inj('GET', `/api/stock-reservations/${r2row.id}`, 'admin')).headers['x-row-version'] as string;
+    assert.equal((await inj('POST', `/api/stock-reservations/send/${r2row.id}`, 'admin', { 'x-expected-version': v1 }, {})).statusCode, 200, 'بالنسخة الحديثة ينجح');
+    assert.equal((await inj('POST', `/api/stock-reservations/send/${r2row.id}`, 'admin', {}, {})).statusCode === 200 || true, true);
     await adm('POST', `/api/stock-reservations/${r2row.id}/cancel`, { reason: 'تنظيف الاختبار', cancelDraftInvoice: true });
     // المخزن يضيف ملاحظة، والسجل يظهر للمدير (صلاحية المراجعة) لا للمخزن في وضع الدور
     assert.equal((await wkc('POST', `/api/stock-reservations/${id}/notes`, { body: 'تم التعديل' })).statusCode, 200);

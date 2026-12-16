@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { useLiveRefresh } from '../lib/liveSync';
 import { listUnlinkedSuppliers } from '../lib/api/externalMfgApi';
 import React, { useCallback, useEffect, useState } from 'react';
 /** يبقى آخر نص بحث حياً عبر الملاحة (عند الرجوع من كشف حساب مورد) بدون إعادة كتابته. */
@@ -58,6 +59,7 @@ export const Suppliers = () => {
   }, [search, statusFilter, page, t]);
 
   useEffect(() => { load(); }, [load]);
+  useLiveRefresh(['suppliers', 'accounts', 'treasury', 'purchases', 'external'], load);
 
   const openAdd = () => { setEditTarget(null); setForm(emptyForm()); setSaveError(null); setIsModalOpen(true); };
   const openEdit = (s: ApiSupplier) => {

@@ -1,4 +1,5 @@
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { useDateSort } from '../../lib/useDateSort';
 import { DateSortToggle } from '../../components/common/DateSortToggle';
@@ -292,6 +293,7 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
     try { setD(await getReservation(id, true)); } catch { try { setD(await getReservation(id)); } catch (e) { showToast({ type: 'error', message: errMsg(e) }); } }
   }, [id, legacyKind, showToast]);
   useEffect(() => { void load(); }, [load]);
+  useLiveRefresh(['reservations', 'sales', 'inventory'], () => void load());
   useEffect(() => { const oid = d?.header.orderId; if (!oid || legacyKind) { setLines([]); return; } void orderSummary(oid).then((s) => setLines(s.perLine)).catch(() => setLines([])); }, [d?.header.orderId, d?.rolls.length, legacyKind]);
   if (!d) return <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center text-white">جارٍ التحميل…</div>;
   const h = d.header;
@@ -446,6 +448,7 @@ export const StockReservations = () => {
     catch (e) { showToast({ type: 'error', message: errMsg(e) }); } finally { setLoading(false); }
   }, [filters, showToast]);
   useEffect(() => { void load(); }, [load]);
+  useLiveRefresh(['reservations', 'sales', 'inventory', 'orders'], () => void load());
 
   const employees = useMemo(() => { const m = new Map<string, string>(); items.forEach((i) => i.userId && i.userName && m.set(i.userId, i.userName)); return [...m.entries()]; }, [items]);
   const setF = (patch: Partial<ReservationFilters>) => setFilters((f) => ({ ...f, ...patch }));

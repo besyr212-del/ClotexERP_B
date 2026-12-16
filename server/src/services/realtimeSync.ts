@@ -1,0 +1,169 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomBytes } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import type { PoolClient } from 'pg';
+import { getPool } from '../db/pool.js';
+import { authenticateRequest } from '../middleware/auth.js';
+
+/**
+ * (1) تحديث حيّ: بعد كل كتابة ناجحة نبثّ «مواضيع تغيّرت» (بلا بيانات) لكل نوافذ/أجهزة الشركة نفسها عبر SSE؛
+ *     كل نافذة تعيد جلب ما تعرضه فقط بطلباتها المعتادة (فتُحترم الصلاحيات وعزل الفرع). الدمج 400ms يمنع العواصف.
+ * (2) نسخة الصف: المستند الرئيسي يحمل row_version يرتفع بأي تعديل (trigger بقاعدة البيانات)؛ الحفظ بنسخة قديمة يُرفض بـ409 STALE_DOCUMENT
+ *     مع اسم آخر معدِّل ووقته. الفحص الذرّي داخل معاملة الكتابة (assertFreshVersion) فوق قفل الصف.
+ */
+
+// ───────────────────────── SSE ─────────────────────────
+type LiveClient = { write: (s: string) => void; userId: string; windowId: string };
+const clients = new Map<string, Set<LiveClient>>();
+const pending = new Map<string, { topics: Set<string>; source: Set<string> }>();
+let seq = 0;
+const MAX_STREAMS_PER_USER = 8;
+const tickets = new Map<string, { token: string; exp: number }>();
+
+export function publishChange(companyId: string, topics: string[], sourceWindow?: string | null) {
+  if (!topics.length || !clients.get(companyId)?.size) return;
+  let p = pending.get(companyId);
+  if (!p) {
+    p = { topics: new Set(), source: new Set() };
+    pending.set(companyId, p);
+    setTimeout(() => {
+      const cur = pending.get(companyId); pending.delete(companyId);
+      if (!cur) return;
+      const msg = `event: change\ndata: ${JSON.stringify({ seq: ++seq, topics: [...cur.topics], sources: [...cur.source], at: Date.now() })}\n\n`;
+      for (const c of clients.get(companyId) ?? []) { try { c.write(msg); } catch { /* يُنظَّف عند الإغلاق */ } }
+    }, 400).unref?.();
+  }
+  for (const t of topics) p.topics.add(t);
+  if (sourceWindow) p.source.add(sourceWindow);
+}
+
+/** يحوّل مسار كتابة ناجحة إلى المواضيع المتأثرة (ليس بيانات: أسماء وحدات فقط). */
+export function topicsForWrite(method: string, url: string): string[] {
+  if (method === 'GET' || method === 'OPTIONS' || method === 'HEAD') return [];
+  const p = url.split('?')[0];
+  const has = (...x: string[]) => x.some((s) => p.startsWith('/api/' + s));
+  const t = new Set<string>(['notifications']);
+  if (has('live', 'auth', 'chat', 'presence', 'edit-requests')) return [];
+  if (has('sales-invoices', 'sales-returns', 'sales')) ['sales', 'inventory', 'customers', 'accounts', 'pricing', 'reservations'].forEach((x) => t.add(x));
+  else if (has('purchase-invoices', 'purchase')) ['purchases', 'inventory', 'suppliers', 'accounts', 'pricing'].forEach((x) => t.add(x));
+  else if (has('stock-reservations', 'reservations')) ['reservations', 'sales', 'inventory', 'pricing'].forEach((x) => t.add(x));
+  else if (has('customer-orders', 'orders')) ['orders', 'reservations', 'inventory'].forEach((x) => t.add(x));
+  else if (has('supplier-external', 'external', 'intake', 'stock-cuts', 'inspection', 'manufacturing')) ['external', 'inventory', 'suppliers', 'accounts', 'production'].forEach((x) => t.add(x));
+  else if (has('inventory', 'fabric', 'rolls', 'transfers', 'stock')) ['inventory'].forEach((x) => t.add(x));
+  else if (has('vouchers', 'treasury', 'cashbox', 'cash', 'payments', 'receipts', 'expenses')) ['treasury', 'accounts', 'customers', 'suppliers'].forEach((x) => t.add(x));
+  else if (has('customers')) ['customers', 'accounts'].forEach((x) => t.add(x));
+  else if (has('suppliers')) ['suppliers', 'accounts'].forEach((x) => t.add(x));
+  else if (has('accounts', 'journal', 'accounts-tree')) ['accounts'].forEach((x) => t.add(x));
+  else t.add('misc');
+  return [...t];
+}
+
+// ───────────────────────── row_version ─────────────────────────
+const VERSIONED: Array<{ prefix: string; table: string }> = [
+  { prefix: '/api/sales-invoices/', table: 'sales_invoices' },
+  { prefix: '/api/purchase-invoices/', table: 'purchase_invoices' },
+  { prefix: '/api/stock-reservations/', table: 'stock_reservations' },
+  { prefix: '/api/external-jobs/', table: 'external_jobs' },
+];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function versionedTarget(url: string): { table: string; id: string } | null {
+  const p = url.split('?')[0];
+  for (const v of VERSIONED) if (p.startsWith(v.prefix)) { const id = p.slice(v.prefix.length).split('/').find((s) => UUID.test(s)); if (id) return { table: v.table, id }; }
+  return null;
+}
+
+const ctx = new AsyncLocalStorage<{ table: string | null; id: string | null; expected: number | null }>();
+
+/** يُستدعى داخل معاملة الكتابة (بعد قفل الصف أو قبله): يرفض إن كانت نسخة المستند أحدث مما رآه المستخدم. */
+export async function assertFreshVersion(db: Pick<PoolClient, 'query'>, table: string, companyId: string, id: string, rowVersion?: number | null, lock = false): Promise<void> {
+  const st = ctx.getStore();
+  if (!st || st.expected == null || st.table !== table || st.id !== id) return;
+  let current = rowVersion;
+  if (current == null) {
+    const r = await db.query<{ row_version: number }>(`SELECT row_version FROM ${table} WHERE company_id=$1 AND id=$2${lock ? ' FOR UPDATE' : ''}`, [companyId, id]);
+    current = r.rows[0]?.row_version;
+  }
+  if (current == null || current === st.expected) return;
+  const who = await db.query<{ name: string | null; at: string | null }>(
+    `SELECT COALESCE(u.full_name,u.username) AS name, t.last_modified_at::text AS at FROM ${table} t LEFT JOIN users u ON u.id=t.last_modified_by WHERE t.company_id=$1 AND t.id=$2`, [companyId, id]);
+  const name = who.rows[0]?.name ?? null; const at = who.rows[0]?.at ?? null;
+  const when = at ? new Date(at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : null;
+  throw Object.assign(new Error(`عُدّل هذا المستند من ${name ? `الموظف «${name}»` : 'مستخدم آخر'}${when ? ` في ${when}` : ''} بعد أن فتحته؛ لم يُحفظ تعديلك. حدّث الشاشة ثم راجع تعديلاتك (ما أدخلته ما زال أمامك).`),
+    { code: 'STALE_DOCUMENT', statusCode: 409, stale: { currentVersion: current, expectedVersion: st.expected, lastEditor: name, lastEditedAt: at } });
+}
+
+// ───────────────────────── تسجيل الخطاطيف والمسار ─────────────────────────
+export function registerRealtime(app: FastifyInstance) {
+  // النسخة التي رآها العميل (ترويسة X-Expected-Version) تُحمَل لطبقة الخدمات عبر AsyncLocalStorage
+  app.addHook('onRequest', (request, _reply, done) => {
+    const t = request.method === 'GET' ? null : versionedTarget(request.url);
+    const raw = request.headers['x-expected-version'];
+    const expected = t && typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : null;
+    ctx.run({ table: t?.table ?? null, id: t?.id ?? null, expected }, done); // run (لا enterWith): يبقى السياق حتى نهاية المعالج
+  });
+
+  // بعد كل كتابة ناجحة: وسم آخر معدِّل + نسخة الصف في الترويسة + بثّ التغيير
+  app.addHook('onSend', async (request, reply, payload) => {
+    try {
+      const user = request.user;
+      if (!user) return payload;
+      const target = versionedTarget(request.url);
+      if (target && reply.statusCode < 300) {
+        const pool = getPool();
+        if (request.method !== 'GET') {
+          const c = await pool.connect();
+          try {
+            await c.query('BEGIN'); await c.query(`SET LOCAL clotex.skip_bump = 'on'`);
+            await c.query(`UPDATE ${target.table} SET last_modified_by=$3, last_modified_at=now() WHERE company_id=$1 AND id=$2`, [user.companyId, target.id, user.sub]);
+            await c.query(`SET LOCAL clotex.skip_bump = 'off'`); // لا يتسرّب خارج هذه المعاملة
+            await c.query('COMMIT');
+          } catch { await c.query('ROLLBACK').catch(() => undefined); } finally { c.release(); }
+        }
+        const v = await pool.query<{ row_version: number }>(`SELECT row_version FROM ${target.table} WHERE company_id=$1 AND id=$2`, [user.companyId, target.id]);
+        if (v.rows[0]) reply.header('x-row-version', String(v.rows[0].row_version));
+      }
+      if (request.method !== 'GET' && reply.statusCode < 300) {
+        const w = request.headers['x-window-id'];
+        publishChange(user.companyId, topicsForWrite(request.method, request.url), typeof w === 'string' ? w : null);
+      }
+    } catch { /* لا يُعطّل الرد */ }
+    return payload;
+  });
+
+  // تذكرة قصيرة العمر وأحادية الاستعمال بدل وضع التوكن في عنوان الاتصال (كي لا يظهر بسجلات الوسيط)
+  app.post('/api/live/ticket', { preHandler: authenticateRequest }, async (req, reply) => {
+    const bearer = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+    const ticket = randomBytes(24).toString('hex');
+    tickets.set(ticket, { token: bearer, exp: Date.now() + 30_000 });
+    for (const [k, v] of tickets) if (v.exp < Date.now()) tickets.delete(k);
+    return reply.send({ ok: true, data: { ticket } });
+  });
+
+  app.get('/api/live/stream', async (req, reply) => {
+    const q = req.query as { ticket?: string; w?: string };
+    const tk = q.ticket ? tickets.get(q.ticket) : undefined;
+    if (q.ticket) tickets.delete(q.ticket);
+    if (tk && tk.exp > Date.now() && !req.headers.authorization) req.headers.authorization = `Bearer ${tk.token}`;
+    await authenticateRequest(req, reply);
+    if (reply.sent) return reply;
+    const user = req.user!;
+    const set = clients.get(user.companyId) ?? new Set<LiveClient>();
+    clients.set(user.companyId, set);
+    if ([...set].filter((c) => c.userId === user.sub).length >= MAX_STREAMS_PER_USER) {
+      return reply.status(429).send({ ok: false, message: 'عدد النوافذ المفتوحة للتحديث الحيّ تجاوز الحد', code: 'TOO_MANY_STREAMS' });
+    }
+    reply.hijack();
+    const raw = reply.raw;
+    const origin = req.headers.origin;
+    raw.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no',
+      ...(origin ? { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true', vary: 'Origin' } : {}),
+    });
+    raw.write(`retry: 5000\nevent: hello\ndata: {"ok":true}\n\n`);
+    const client: LiveClient = { write: (s) => raw.write(s), userId: user.sub, windowId: q.w ?? '' };
+    set.add(client);
+    const hb = setInterval(() => { try { raw.write(': ping\n\n'); } catch { /* */ } }, 25_000);
+    raw.on('close', () => { clearInterval(hb); set.delete(client); if (!set.size) clients.delete(user.companyId); });
+    return reply;
+  });
+}

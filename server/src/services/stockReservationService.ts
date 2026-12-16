@@ -1,4 +1,5 @@
 import { allowedQty, lineToleranceInfo } from './customerOrderToleranceService.js';
+import { assertFreshVersion } from './realtimeSync.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
@@ -55,6 +56,7 @@ export async function logEvent(db: PoolClient, company: string, user: string | n
 async function loadForUpdate(db: PoolClient, company: string, id: string) {
   const r = (await db.query('SELECT * FROM stock_reservations WHERE company_id=$1 AND id=$2 FOR UPDATE', [company, id])).rows[0];
   if (!r) fail('الحجز غير موجود', 'NOT_FOUND');
+  await assertFreshVersion(db, 'stock_reservations', company, id, r.row_version);
   return r as Record<string, any>;
 }
 

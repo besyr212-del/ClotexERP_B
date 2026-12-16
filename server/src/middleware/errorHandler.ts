@@ -28,6 +28,10 @@ export function globalErrorHandler(
     return sendError(reply, 409, 'تعارض مع عملية أخرى على المستند نفسه في اللحظة ذاتها — لم يُحفظ شيء، أعد المحاولة بعد تحديث الشاشة', 'CONCURRENT_CONFLICT');
   }
 
+  if ((error as { code?: string }).code === 'STALE_DOCUMENT') {
+    return reply.status(409).send({ ok: false, message: error.message, code: 'STALE_DOCUMENT', stale: (error as unknown as { stale?: unknown }).stale });
+  }
+
   if (pgCode === 'STAGE_MISMATCH') {
     return sendError(reply, 409, error.message, 'STAGE_MISMATCH');
   }

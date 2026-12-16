@@ -1,3 +1,5 @@
+import { entryDraftRoutes } from './routes/entryDraftRoutes.js';
+import { registerRealtime } from './services/realtimeSync.js';
 import {manufacturingItemSpecificationRoutes} from './routes/manufacturingItemSpecificationRoutes.js';
 import { publicOrderRoutes } from './routes/publicOrderRoutes.js';
 import cors from '@fastify/cors';
@@ -119,9 +121,11 @@ export async function buildApp() {
           cb(new Error(`Origin not allowed: ${origin}`), false);
         },
     credentials: true,
+    exposedHeaders: ['x-row-version'],
   });
 
   app.setErrorHandler(globalErrorHandler);
+  registerRealtime(app);
 
   // إذن التعديل المعتمد يُستهلك مرة واحدة بعد نجاح الطلب الذي استعمله.
   app.addHook('onResponse', async (request, reply) => {
@@ -200,6 +204,7 @@ export async function buildApp() {
   await app.register(fabricPatternRoutes, { prefix: '/api/fabric/patterns' });
   await app.register(fabricVariantRoutes, { prefix: '/api/fabric/variants' });
   await app.register(fabricClassificationRoutes, { prefix: '/api/inventory/fabric-classification' });
+  await app.register(entryDraftRoutes, { prefix: '/api/entry-drafts' });
 
   // Inventory rolls engine
   await app.register(fabricRollRoutes, { prefix: '/api/inventory/rolls' });

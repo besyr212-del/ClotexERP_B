@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import { useNavigate,useSearchParams } from 'react-router-dom';
@@ -48,6 +49,7 @@ export const ExternalJobs = ({embedded=false}:{embedded?:boolean}) => {
   }, [search, statusFilter, kindFilter, page, showToast, t,manufacturing]);
 
   useEffect(() => { void load(); }, [load]);
+  useLiveRefresh(['external', 'inventory', 'suppliers'], load);
 
   const totalPages = Math.ceil(total / pageSize);
 

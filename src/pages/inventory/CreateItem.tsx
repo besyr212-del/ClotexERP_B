@@ -29,7 +29,9 @@ import { createFabricRoll, getNextRollBarcode } from '../../lib/api/fabricRollsA
 import { createFabricColor, listFabricColors, type ApiFabricColor } from '../../lib/api/fabricColorsApi';
 import { listWarehouses, listLocations, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { getCategoryTree, type ApiCategory } from '../../lib/api/fabricCategoriesApi';
-import { resolveFabricClassification, withStageConfirm } from '../../lib/api/fabricClassificationApi';
+import { resolveFabricClassification, resolveFabricClassificationBatch, withStageConfirm } from '../../lib/api/fabricClassificationApi';
+import { WINDOW_ID } from '../../lib/liveSync';
+import { completeEntryDraft, discardEntryDraft, getEntryDraft, listEntryDrafts, saveEntryDraft, type EntryDraftKind, type EntryDraftSummary } from '../../lib/api/entryDraftsApi';
 import { buildRollQrPayload } from '../../lib/labels/buildRollQrPayload';
 import { getManufacturing, manufacturingAction, type ManufacturingResponse } from '../../lib/api/externalManufacturingApi';
 import { createLegacyReceiptApi, listSupplierServicesApi, type SupplierServiceLink } from '../../lib/api/externalMfgApi';
@@ -282,7 +284,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const generateBarcode = async () => {
     try {
       // كل توب يأخذ رقمه من الخادم فيُحجز في قاعدة البيانات فوراً وبشكل دائم (لا عدّ محلي ولا انتهاء صلاحية).
-      const generated = await getNextRollBarcode();
+      const generated = await getNextRollBarcode(draftIdRef.current);
       autoBarcodesRef.current.add(generated);
       setBarcode(generated);
     } catch {
@@ -413,45 +415,67 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   /** استلام حُفظ لكن مسودة البيع لم تُنشأ: بيانات البيع محفوظة هنا لإعادة المحاولة دون إعادة الإدخال. */
   const [pendingSale, setPendingSale] = useState<{ rollIds: string[]; drafts: DraftRoll[] } | null>(null);
   const [savedDoc, setSavedDoc] = useState<{ no: string; path: string } | null>(null);
-  type StoredDraft = { savedAt: number; draftRolls: DraftRoll[]; dyePaper: string; legacySupplierId: string; legacyServiceIds: string[]; legacyTypedServices: string[]; legacyDispatchNo: string; legacyBilling: string; legacyBillingNote: string; warehouseId: string; locationId: string; movementDate: string; receiptNotes: string; saleCustomerId: string; retry: { payload: string; id: string } | null };
-  const [restoreOffer, setRestoreOffer] = useState<StoredDraft | null>(null);
+  /** معرّف المسودة: يربط الحجوزات والنسخة على الخادم بهذه المسودة تحديداً (لا بالمستخدم فقط) — نوافذ الحساب الواحد لا تتشارك مسودة. */
+  const [draftId, setDraftId] = useState<string>(() => crypto.randomUUID());
+  const draftIdRef = useRef(draftId); draftIdRef.current = draftId;
+  const serverVersionRef = useRef(0);
+  const draftKind: EntryDraftKind = isLegacy ? 'LEGACY_RECEIPT' : receiptJobId ? 'JOB_RECEIPT' : 'ROLL_INTAKE';
+  type SyncState = 'idle' | 'saving' | 'ok' | 'offline' | 'elsewhere' | 'stale';
+  const [syncState, setSyncState] = useState<SyncState>('idle');
+  const [serverOffers, setServerOffers] = useState<EntryDraftSummary[]>([]);
+  type StoredDraft = { draftId?: string; baseVersion?: number; openWindow?: string; openAt?: number; savedAt: number; draftRolls: DraftRoll[]; dyePaper: string; legacySupplierId: string; legacyServiceIds: string[]; legacyTypedServices: string[]; legacyDispatchNo: string; legacyBilling: string; legacyBillingNote: string; warehouseId: string; locationId: string; movementDate: string; receiptNotes: string; saleCustomerId: string; retry: { payload: string; id: string } | null };
+  const [localOffers, setLocalOffers] = useState<StoredDraft[]>([]);
   const errRef = useRef<HTMLDivElement | null>(null);
+  const snapshotRef = useRef<StoredDraft | null>(null);
+  const forceNextPushRef = useRef(false);
   /** خدمات المسودة المستعادة: تُعاد بعد أن يصفّر تأثير تغيّر المورد القائمةَ. */
   const restoredServicesRef = useRef<{ supplierId: string; serviceIds: string[]; typed: string[] } | null>(null);
   const hadDraftsRef = useRef(false);
-  const draftKey = `clotex.intakeDraft.v1:${isLegacy ? 'legacy' : receiptJobId ? 'job-' + receiptJobId : 'intake-' + intakeOperationId}`;
-  const clearStoredDraft = () => { try { localStorage.removeItem(draftKey); } catch { /* ignore */ } hadDraftsRef.current = false; };
+  // كل مسودة بمفتاح خاص بها (draftId): نافذتان بالمتصفح نفسه لا تكتب إحداهما فوق الأخرى
+  const draftPrefix = `clotex.intakeDraft.v2:${isLegacy ? 'legacy' : receiptJobId ? 'job-' + receiptJobId : 'intake-' + intakeOperationId}:`;
+  const draftKey = draftPrefix + draftId;
+  const clearStoredDraft = () => { try { localStorage.removeItem(draftPrefix + draftIdRef.current); } catch { /* ignore */ } hadDraftsRef.current = false; };
   // استعادة مسودة غير محفوظة (إغلاق المتصفح/تحديث الصفحة/فشل الحفظ/انقطاع الاتصال)
   useEffect(() => {
     if (isEditMode) return;
     try {
-      const raw = localStorage.getItem(draftKey);
-      if (!raw) return;
-      const st = JSON.parse(raw) as StoredDraft;
-      if (st?.draftRolls?.length) setRestoreOffer(st);
-    } catch { /* مسودة تالفة: تُتجاهل */ }
+      const found: StoredDraft[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i); if (!k || !k.startsWith(draftPrefix)) continue;
+        try { const st = JSON.parse(localStorage.getItem(k) ?? '') as StoredDraft; if (st?.draftId && st.draftRolls?.length && st.draftId !== draftIdRef.current) found.push(st); } catch { /* تالفة: تُتجاهل */ }
+      }
+      setLocalOffers(found.sort((a, b) => b.savedAt - a.savedAt));
+    } catch { /* ignore */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const applyRestore = (st: StoredDraft) => {
+    if (st.draftId) { draftIdRef.current = st.draftId; setDraftId(st.draftId); serverVersionRef.current = st.baseVersion ?? 0; }
     draftRollsRef.current = st.draftRolls; setDraftRolls(st.draftRolls);
     setDyePaper(st.dyePaper ?? ''); setLegacySupplierId(st.legacySupplierId ?? ''); setLegacyServiceIds(st.legacyServiceIds ?? []); setLegacyTypedServices(st.legacyTypedServices ?? []);
     setLegacyDispatchNo(st.legacyDispatchNo ?? ''); setLegacyBilling(st.legacyBilling ?? 'UNKNOWN'); setLegacyBillingNote(st.legacyBillingNote ?? '');
     if (st.warehouseId) setWarehouseId(st.warehouseId); setLocationId(st.locationId ?? ''); if (st.movementDate) setMovementDate(st.movementDate); setReceiptNotes(st.receiptNotes ?? ''); setSaleCustomerId(st.saleCustomerId ?? '');
     restoredServicesRef.current = st.legacySupplierId ? { supplierId: st.legacySupplierId, serviceIds: st.legacyServiceIds ?? [], typed: st.legacyTypedServices ?? [] } : null;
     if (isReceipt && st.warehouseId && st.dyePaper?.trim()) setReceiptStep(2); // قائمة الأتواب لا تظهر إلا بالخطوة 2
-    retryRef.current = st.retry ?? null; hadDraftsRef.current = true; setRestoreOffer(null);
+    retryRef.current = st.retry ?? null; hadDraftsRef.current = true; setLocalOffers([]); setServerOffers([]);
   };
   // حفظ تلقائي محلي عند كل تغيير (لا يدخل المخزون ولا الحركات المحاسبية: مجرد نسخة في المتصفح)
   useEffect(() => {
     if (isEditMode) return;
-    if (draftRolls.length === 0) { if (hadDraftsRef.current) clearStoredDraft(); return; }
+    if (draftRolls.length === 0) { if (hadDraftsRef.current) { clearStoredDraft(); void discardEntryDraft(draftIdRef.current).catch(() => undefined); } return; }
     hadDraftsRef.current = true;
     try {
-      const st: StoredDraft = { savedAt: Date.now(), draftRolls, dyePaper, legacySupplierId, legacyServiceIds, legacyTypedServices, legacyDispatchNo, legacyBilling, legacyBillingNote, warehouseId, locationId, movementDate, receiptNotes, saleCustomerId, retry: retryRef.current };
+      const st: StoredDraft = { draftId: draftIdRef.current, baseVersion: serverVersionRef.current, savedAt: Date.now(), openWindow: WINDOW_ID, openAt: Date.now(), draftRolls, dyePaper, legacySupplierId, legacyServiceIds, legacyTypedServices, legacyDispatchNo, legacyBilling, legacyBillingNote, warehouseId, locationId, movementDate, receiptNotes, saleCustomerId, retry: retryRef.current };
+      snapshotRef.current = st;
       localStorage.setItem(draftKey, JSON.stringify(st));
     } catch { /* امتلاء التخزين: لا يعطّل الإدخال */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftRolls, dyePaper, legacySupplierId, legacyServiceIds, legacyTypedServices, legacyDispatchNo, legacyBilling, legacyBillingNote, warehouseId, locationId, movementDate, receiptNotes, saleCustomerId]);
+  useEffect(() => {
+    if (isEditMode) return;
+    const t = window.setInterval(() => { const st = snapshotRef.current; if (st && draftRollsRef.current.length) { try { st.openAt = Date.now(); localStorage.setItem(draftPrefix + draftIdRef.current, JSON.stringify(st)); } catch { /* */ } } }, 20_000);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // تحذير قبل إغلاق/تحديث الصفحة وفيها أتواب لم تُحفظ
   useEffect(() => {
     if (draftRolls.length === 0) return;
@@ -459,6 +483,89 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     window.addEventListener('beforeunload', h);
     return () => window.removeEventListener('beforeunload', h);
   }, [draftRolls.length]);
+  // ── مزامنة المسودة مع الخادم: استعادة من جهاز آخر؛ المحلي يستمر عند انقطاع الاتصال وتُرسل النسخة عند عودته ──
+  const pushingRef = useRef(false);
+  const pushAgainRef = useRef(false);
+  const pushDraft = async (force = false): Promise<void> => {
+    // دفعة واحدة في الوقت نفسه (وإلا تسابق طلبان بالنسخة نفسها فيُرفض الثاني كأنه تعارض)؛ الطلب اللاحق يُدمج بدفعة تالية
+    if (pushingRef.current) { pushAgainRef.current = true; if (force) forceNextPushRef.current = true; return; }
+    const snap = snapshotRef.current;
+    if (isEditMode || !snap || draftRollsRef.current.length === 0) return;
+    pushingRef.current = true;
+    setSyncState('saving');
+    try {
+      const r = await saveEntryDraft(draftIdRef.current, {
+        kind: draftKind, title: dyePaper.trim() ? `مصبغة: ${dyePaper.trim()}` : undefined, payload: snap as unknown as Record<string, unknown>, rollCount: snap.draftRolls.length,
+        baseVersion: serverVersionRef.current, windowId: WINDOW_ID, force: force || forceNextPushRef.current || undefined,
+      });
+      forceNextPushRef.current = false; serverVersionRef.current = r.version; setSyncState('ok');
+    } catch (e) {
+      const body = (e as { body?: { code?: string; serverVersion?: number; lastWindow?: string } }).body;
+      const code = body?.code;
+      if (code === 'DRAFT_STALE' && body?.lastWindow === WINDOW_ID && typeof body.serverVersion === 'number') {
+        // الكاتب الأخير هو هذه النافذة نفسها (ضاع الرد بانقطاع الاتصال): ليست نسخة غيري، فنتبنّى رقم الخادم ونعيد
+        serverVersionRef.current = body.serverVersion; pushAgainRef.current = true; setSyncState('saving');
+      } else setSyncState(code === 'DRAFT_OPEN_ELSEWHERE' ? 'elsewhere' : code === 'DRAFT_STALE' ? 'stale' : 'offline');
+    } finally {
+      pushingRef.current = false;
+      if (pushAgainRef.current) { pushAgainRef.current = false; void pushDraft(); }
+    }
+  };
+  useEffect(() => {
+    if (isEditMode || draftRolls.length === 0 || syncState === 'elsewhere' || syncState === 'stale') return;
+    const t = window.setTimeout(() => void pushDraft(), 2500);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftRolls, dyePaper, legacySupplierId, legacyServiceIds, legacyTypedServices, legacyDispatchNo, legacyBilling, legacyBillingNote, warehouseId, locationId, movementDate, receiptNotes, saleCustomerId]);
+  useEffect(() => {
+    if (isEditMode) return;
+    const beat = window.setInterval(() => { if (draftRollsRef.current.length && (syncState === 'ok' || syncState === 'offline')) void pushDraft(); }, 45_000);
+    const online = () => { if (draftRollsRef.current.length && syncState !== 'elsewhere' && syncState !== 'stale') void pushDraft(); };
+    window.addEventListener('online', online);
+    return () => { window.clearInterval(beat); window.removeEventListener('online', online); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncState]);
+  useEffect(() => {
+    if (isEditMode) return;
+    void listEntryDrafts(draftKind).then((l) => setServerOffers(l.filter((x) => x.id !== draftIdRef.current))).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const restoreFromServer = async (o: EntryDraftSummary) => {
+    if (o.openElsewhere && !window.confirm('هذه المسودة مفتوحة الآن في نافذة/جهاز آخر. الاستعادة هنا ستنقل التحرير إليك. متابعة؟')) return;
+    try {
+      const d = await getEntryDraft(o.id);
+      const st = d.payload as unknown as StoredDraft;
+      applyRestore({ ...st, draftId: o.id, baseVersion: d.version });
+      forceNextPushRef.current = true; setServerOffers([]); setSyncState('idle');
+    } catch (e) { setSaveError((e as Error).message || 'تعذّرت استعادة المسودة'); }
+  };
+  type Offer = { id: string; rollCount: number; at: number; title: string | null; local?: StoredDraft; server?: EntryDraftSummary; elsewhere: boolean };
+  const offers: Offer[] = (() => {
+    const m = new Map<string, Offer>();
+    for (const l of localOffers) m.set(l.draftId!, { id: l.draftId!, rollCount: l.draftRolls.length, at: l.savedAt, title: l.dyePaper ? `مصبغة: ${l.dyePaper}` : null, local: l, elsewhere: !!l.openWindow && l.openWindow !== WINDOW_ID && Date.now() - (l.openAt ?? 0) < 60_000 });
+    for (const sv of serverOffers) {
+      const o = m.get(sv.id);
+      const elsewhere = sv.openElsewhere && sv.openWindow !== WINDOW_ID;
+      if (o) { o.server = sv; o.elsewhere = o.elsewhere || elsewhere; if ((o.local?.baseVersion ?? 0) < sv.version) { o.rollCount = sv.rollCount; o.at = new Date(sv.updatedAt).getTime(); } }
+      else m.set(sv.id, { id: sv.id, rollCount: sv.rollCount, at: new Date(sv.updatedAt).getTime(), title: sv.title, server: sv, elsewhere });
+    }
+    return [...m.values()].sort((a, b) => b.at - a.at);
+  })();
+  const restoreOffer = async (o: Offer) => {
+    if (o.elsewhere && !window.confirm('هذه المسودة مفتوحة الآن في نافذة/جهاز آخر. الاستكمال هنا ينقل التحرير إليك. متابعة؟')) return;
+    const localNewer = o.local && (!o.server || (o.local.baseVersion ?? 0) >= o.server.version);
+    if (localNewer && o.local) { applyRestore(o.local); forceNextPushRef.current = true; setSyncState('idle'); return; }
+    if (o.server) await restoreFromServer({ ...o.server, openElsewhere: false });
+  };
+  const discardOffer = (o: Offer) => {
+    try { localStorage.removeItem(draftPrefix + o.id); } catch { /* */ }
+    void discardEntryDraft(o.id).catch(() => undefined);
+    setLocalOffers((l) => l.filter((x) => x.draftId !== o.id)); setServerOffers((l) => l.filter((x) => x.id !== o.id));
+  };
+  const finishServerDraft = () => {
+    void completeEntryDraft(draftIdRef.current).catch(() => undefined);
+    const nid = crypto.randomUUID(); draftIdRef.current = nid; setDraftId(nid); serverVersionRef.current = 0; setSyncState('idle'); snapshotRef.current = null;
+  };
   // الخطأ يظهر دائماً أمام المستخدم (القائمة قد تكون طويلة فيختفي الشريط خارج الشاشة)
   useEffect(() => { if (saveError) errRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [saveError]);
   const reassignConflicts = async () => {
@@ -466,7 +573,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     const set = new Set(conflictBarcodes);
     const next: DraftRoll[] = [];
     for (const d of draftRollsRef.current) {
-      if (set.has(d.barcode)) { const nb = await getNextRollBarcode(); autoBarcodesRef.current.add(nb); next.push({ ...d, barcode: nb }); } else next.push(d);
+      if (set.has(d.barcode)) { const nb = await getNextRollBarcode(draftIdRef.current); autoBarcodesRef.current.add(nb); next.push({ ...d, barcode: nb }); } else next.push(d);
     }
     draftRollsRef.current = next; setDraftRolls(next); setConflictBarcodes([]); setSaveError(''); retryRef.current = null;
   };
@@ -1183,24 +1290,14 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       if (!warehouseId || !dyePaper.trim() || !legacyStep1Ok) { setSaveError(tj('lifecycle.step1Hint')); setReceiptStep(1); return; }
       if (!isLegacy && draftMeters > receiptRemaining + 0.0005) { setSaveError(tj('lifecycle.missing.exceeds')); return; }
       setSaving(true);
-      const resolvedCache = new Map<string, Awaited<ReturnType<typeof resolveFabricClassification>>>();
-      const resolvedFor: Array<Awaited<ReturnType<typeof resolveFabricClassification>>> = [];
+      let resolvedFor: Awaited<ReturnType<typeof resolveFabricClassificationBatch>> = [];
       try {
-        for (const d of draftRolls) {
-          const widthCm = d.rollWidth > 0 ? Number((d.widthUnit === 'cm' ? d.rollWidth : d.rollWidth * 2.54).toFixed(2)) : null;
-          const gsmV = d.weightMultiplier > 0 ? d.weightMultiplier : null;
-          const key = [d.catL1Id, d.catL2Id, d.catL3Id, d.catL4Id, widthCm, gsmV].join('|');
-          let r = resolvedCache.get(key);
-          if (!r) {
-            r = await resolveFabricClassification({
-              level1CategoryId: d.catL1Id, level2CategoryId: d.catL2Id,
-              level3CategoryId: d.catL3Id || undefined, level4CategoryId: d.catL4Id || undefined, widthCm, gsm: gsmV,
-              fabricStage: entryStage || null, warehouseId,
-            });
-            resolvedCache.set(key, r);
-          }
-          resolvedFor.push(r);
-        }
+        // طلب واحد لكل الأتواب (كان طلباً لكل تركيبة = عشرات الطلبات بكل محاولة حفظ)
+        resolvedFor = await resolveFabricClassificationBatch(draftRolls.map((d) => ({
+          level1CategoryId: d.catL1Id, level2CategoryId: d.catL2Id, level3CategoryId: d.catL3Id || undefined, level4CategoryId: d.catL4Id || undefined,
+          widthCm: d.rollWidth > 0 ? Number((d.widthUnit === 'cm' ? d.rollWidth : d.rollWidth * 2.54).toFixed(2)) : null,
+          gsm: d.weightMultiplier > 0 ? d.weightMultiplier : null,
+        })), { fabricStage: entryStage || null, warehouseId });
       } catch (error) {
         setSaveError((error as { message?: string }).message ?? t('errors.saveFailedGeneric'));
         setSaving(false);
@@ -1225,7 +1322,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         try {
           const r = await createLegacyReceiptApi({ ...legacyPayload, requestId: retryRef.current.id });
           // نجاح الاستلام مؤكَّد من الخادم هنا فقط: لا رسالة نجاح قبله ولا تفريغ للحقول قبله.
-          retryRef.current = null; clearStoredDraft(); setConflictBarcodes([]);
+          retryRef.current = null; clearStoredDraft(); finishServerDraft(); setConflictBarcodes([]);
           const rollIds = r.data.rollIds ?? [];
           const snapshot = [...draftRolls];
           setSavedDoc({ no: r.data.jobNo, path: `/purchases/external-jobs/${r.data.jobId}` });
@@ -1268,7 +1365,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       if (!retryRef.current || retryRef.current.payload !== signature) retryRef.current = { payload: signature, id: crypto.randomUUID() };
       try {
         const rr = await manufacturingAction(receiptJobId, 'returns', { ...payload, requestId: retryRef.current.id });
-        retryRef.current = null; clearStoredDraft(); setConflictBarcodes([]);
+        retryRef.current = null; clearStoredDraft(); finishServerDraft(); setConflictBarcodes([]);
         const savedIds = rr.data?.rollIds ?? [];
         const snapshot = [...draftRolls];
         let soldInv: string | null = null;
@@ -1308,30 +1405,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       const draft = rollsToSave[i];
       let result: { printInput: AdHocLabelInput; rollId: string };
       try {
-        let current = draft;
-        for (let attempt = 0; ; attempt += 1) {
-          try {
-            result = await saveRollToServer(current);
-            break;
-          } catch (inner) {
-            const conflict = inner instanceof ApiRequestError && inner.statusCode === 409;
-            // باركود ولّده النظام وتعارض (حُجز/استُعمل من جهاز آخر): رقم حرّ جديد من الخادم ثم إعادة المحاولة. اليدوي لا يُغيَّر.
-            if (!conflict || attempt >= 3 || !autoBarcodesRef.current.has(current.barcode)) throw inner;
-            const taken = new Set(rollsToSave.map((d) => d.barcode));
-            let fresh = '';
-            for (let k = 0; k < 20; k += 1) {
-              const candidate = await getNextRollBarcode();
-              if (!taken.has(candidate)) { fresh = candidate; break; }
-            }
-            if (!fresh) throw inner;
-            autoBarcodesRef.current.add(fresh);
-            const renamed: DraftRoll = { ...current, barcode: fresh };
-            rollsToSave[i] = renamed;
-            draftRollsRef.current = draftRollsRef.current.map((d) => (d.localId === current.localId ? renamed : d));
-            setDraftRolls((prev) => prev.map((d) => (d.localId === current.localId ? renamed : d)));
-            current = renamed;
-          }
-        }
+        // الباركود المخصَّص لا يتغير تلقائياً أبداً (قد يكون طُبع): أي تعارض يظهر للمستخدم باسم التوب والباركود.
+        result = await saveRollToServer(draft);
       } catch (error) {
         const message = (error as { message?: string }).message || t('errors.saveFailedGeneric');
         serverNextBarcodeRef.current = null; // إعادة مزامنة الرقم الحرّ من الخادم عند التوليد التالي
@@ -1523,15 +1598,34 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
 
   return (
     <div className="max-w-5xl mx-auto space-y-6" dir="rtl">
-      {restoreOffer && (
-        <div data-testid="restore-draft" className="fixed top-24 inset-x-0 mx-auto max-w-xl z-[60] bg-amber-50 text-amber-900 p-4 rounded-xl border border-amber-300 font-bold text-center shadow-2xl space-y-2">
-          <div>وُجدت مسودة غير محفوظة ({restoreOffer.draftRolls.length} توب) — آخر حفظ {new Date(restoreOffer.savedAt).toLocaleString('ar')}</div>
-          <div className="flex justify-center gap-2">
-            <button type="button" data-testid="restore-draft-yes" onClick={() => applyRestore(restoreOffer)} className="rounded-lg bg-amber-600 px-4 py-1.5 text-white">استعادة المسودة</button>
-            <button type="button" onClick={() => { clearStoredDraft(); setRestoreOffer(null); }} className="rounded-lg border border-amber-400 bg-white px-4 py-1.5">تجاهل</button>
-          </div>
+      {draftRolls.length === 0 && offers.length > 0 && (
+        <div data-testid="restore-draft" className="fixed top-24 inset-x-0 mx-auto max-w-2xl z-[60] bg-amber-50 text-amber-900 p-4 rounded-xl border border-amber-300 font-bold shadow-2xl space-y-2" dir="rtl">
+          <div>مسودات غير مكتملة (محفوظة على هذا الجهاز و/أو على الخادم) — استكمل أو ألغِ:</div>
+          {offers.map((o) => (
+            <div key={o.id} data-testid="draft-offer" className="flex items-center justify-between gap-2 text-sm">
+              <span>{o.title || 'مسودة'} — {o.rollCount} توب — {new Date(o.at).toLocaleString('ar')}{o.elsewhere ? ' — ⚠ مفتوحة الآن في نافذة/جهاز آخر' : ''}</span>
+              <span className="flex gap-1">
+                <button type="button" data-testid="restore-draft-yes" onClick={() => void restoreOffer(o)} className="rounded-lg bg-amber-600 px-3 py-1 text-white">استكمال</button>
+                <button type="button" data-testid="discard-draft" onClick={() => discardOffer(o)} className="rounded-lg border border-amber-400 bg-white px-3 py-1">إلغاء</button>
+              </span>
+            </div>
+          ))}
         </div>
       )}
+              {draftRolls.length > 0 && !isEditMode && (
+                <div data-testid="sync-state" data-state={syncState} className="fixed bottom-4 left-4 z-[55] rounded-full border bg-white px-3 py-1 text-xs font-bold shadow" dir="rtl">
+                  {syncState === 'ok' ? 'المسودة محفوظة على الخادم ✓' : syncState === 'saving' ? 'جارٍ حفظ المسودة…' : syncState === 'offline' ? 'غير متصل — المسودة محفوظة محلياً وستُزامَن عند عودة الاتصال' : syncState === 'idle' ? 'مسودة محلية' : ''}
+                </div>
+              )}
+              {(syncState === 'elsewhere' || syncState === 'stale') && (
+                <div data-testid="sync-conflict" className="fixed top-24 inset-x-0 mx-auto max-w-xl z-[60] bg-amber-50 text-amber-900 p-4 rounded-xl border border-amber-300 font-bold text-center shadow-2xl space-y-2" dir="rtl">
+                  <div>{syncState === 'elsewhere' ? 'هذه المسودة مفتوحة الآن في نافذة/جهاز آخر؛ لن تُحفظ على الخادم من هنا حتى تستلم التحرير. ما أدخلته هنا محفوظ محلياً.' : 'توجد نسخة أحدث من هذه المسودة على الخادم (عُدّلت من نافذة/جهاز آخر). لم تُستبدل بنسختك الأقدم.'}</div>
+                  <div className="flex justify-center gap-2">
+                    <button type="button" data-testid="sync-take-over" onClick={() => void pushDraft(true)} className="rounded-lg bg-amber-600 px-4 py-1.5 text-white">{syncState === 'elsewhere' ? 'استلام التحرير هنا' : 'الاحتفاظ بنسختي واستبدال نسخة الخادم'}</button>
+                    {syncState === 'stale' && <button type="button" onClick={async () => { try { const d = await getEntryDraft(draftIdRef.current); applyRestore({ ...(d.payload as unknown as StoredDraft), draftId: draftIdRef.current, baseVersion: d.version }); setSyncState('idle'); } catch { /* */ } }} className="rounded-lg border border-amber-400 bg-white px-4 py-1.5">تحميل نسخة الخادم</button>}
+                  </div>
+                </div>
+              )}
       {savedDoc && (
         <div className="fixed bottom-4 right-4 z-[60] flex items-center gap-3 rounded-xl border border-emerald-300 bg-emerald-50 p-3 shadow-2xl" dir="rtl"><span className="text-sm font-bold text-emerald-900">تم حفظ المستند {savedDoc.no}</span><button type="button" data-testid="open-saved-doc" onClick={() => navigate(savedDoc.path)} className="rounded-lg bg-emerald-700 px-4 py-1.5 text-sm font-bold text-white">فتح المستند</button><button type="button" aria-label="إغلاق" onClick={() => setSavedDoc(null)} className="text-emerald-800">×</button></div>
       )}

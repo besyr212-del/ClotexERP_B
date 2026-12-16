@@ -1,4 +1,5 @@
 import { SALES_NEEDS_PRICING_SQL, SALES_PRICING_STATE_SQL, SALES_WORKFLOW_STATE_SQL } from './pricingQueueService.js';
+import { assertFreshVersion } from './realtimeSync.js';
 import { lockInvoiceReservation, onSalesInvoiceConfirmedForReservation, onSalesInvoiceDraftDeletedForReservation, onSalesInvoiceVoidedForReservation } from './stockReservationInvoiceHooks.js';
 import {reserveRoll,releaseRollReservation,getRollReservation,assertReservationForInvoice,consumeRollReservation} from './rollReservationService.js';
 import type { PoolClient } from 'pg';
@@ -1034,6 +1035,7 @@ export async function updateSalesInvoiceDraft(
   invoiceId: string,
   raw: unknown,
 ): Promise<void> {
+  await assertFreshVersion(client, 'sales_invoices', companyId, invoiceId, null, true);
   const parsed = salesInvoiceUpdateDraftSchema.safeParse(raw);
   if (!parsed.success) {
     throw Object.assign(new Error('بيانات الفاتورة غير صالحة'), { code: 'VALIDATION', details: parsed.error.flatten() });

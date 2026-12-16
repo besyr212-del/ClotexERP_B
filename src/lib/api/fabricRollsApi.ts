@@ -372,8 +372,8 @@ export async function getFabricRoll(id: string): Promise<FabricRollDto & { movem
 
 /** معاينة الباركود التسلسلي التالي (يبدأ من 0000001) — نفس التوليد
  * الحقيقي المستخدَم عند الحفظ، بلا حجز. */
-export async function getNextRollBarcode(): Promise<string> {
-  const res = await apiFetch<{ ok: boolean; data: { barcode: string } }>('/api/inventory/rolls/next-barcode');
+export async function getNextRollBarcode(draftId?: string): Promise<string> {
+  const res = await apiFetch<{ ok: boolean; data: { barcode: string } }>(`/api/inventory/rolls/next-barcode${draftId ? `?draftId=${encodeURIComponent(draftId)}` : ''}`);
   return res.data.barcode;
 }
 
