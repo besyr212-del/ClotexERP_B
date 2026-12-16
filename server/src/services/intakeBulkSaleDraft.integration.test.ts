@@ -57,7 +57,7 @@ test('bulk sale from entry screens: creates a DRAFT unpriced sales invoice (no v
     assert.ok(String(ln.roll_barcode ?? '').length > 0, 'roll_barcode');
     assert.ok(String(ln.roll_item_name ?? '').length > 0, 'roll_item_name');
     const queue = await listPricingQueue(client, co);
-    assert.ok(queue.items.some((i) => i.kind === 'SALES' && i.id === r1.salesInvoice!.id), 'تظهر في قائمة التسعير للمحاسب');
+    assert.ok(!queue.items.some((i) => i.kind === 'SALES' && i.id === r1.salesInvoice!.id), 'مسودة لم تُرسل للمحاسبة لا تظهر في طلبات التسعير');
     // تسعير المسودة غير المسعّرة: الإجمالي = كمية × سعر، لا قيد ولا تغيير بالمخزون/الكمية، والحالة تبقى مسودة
     const { applyInvoicePriceEdit } = await import('./invoicePriceEditService.js');
     const ids = (await q('SELECT id FROM sales_invoice_lines WHERE invoice_id=$1 ORDER BY quantity DESC', [r1.salesInvoice!.id])).map((x) => x.id as string);

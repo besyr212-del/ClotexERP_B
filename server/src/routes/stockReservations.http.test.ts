@@ -105,12 +105,27 @@ test('stock reservations via real routes: warehouse vs accounting separation, no
     const adet = (await acc('GET', `/api/stock-reservations/accounting/${id}`)).json().data;
     assert.ok(adet.finance && adet.finance.invoiceNo, 'المحاسب يرى مسودة الفاتورة');
     assert.equal((await acc('POST', `/api/stock-reservations/accounting/${id}/start`, {})).statusCode, 200);
+    // حالات سير الفاتورة: المرسلة فعلياً للمحاسبة فقط تُحسب «مطلوب تسعيرها»، حتى لو سعرها غير صفر
+    const invId = (await q('SELECT sales_invoice_id AS i FROM stock_reservations WHERE id=$1', [id]))[0].i as string;
+    const wfList = async (st: string) => { const r = await adm('GET', `/api/sales-invoices?workflowState=${st}`); assert.equal(r.statusCode, 200, r.body); return r.json().rows; }; type _R = { id: string; needs_pricing: boolean }[];
+    assert.ok((await wfList('SENT')).some((r) => r.id === invId && r.needs_pricing), 'مرسلة للمحاسبة = SENT');
+    const plain = (await q("INSERT INTO sales_invoices(company_id,invoice_no,customer_id,invoice_date,document_status,total_amount) VALUES ($1,'PLAIN-1',$2,current_date,'DRAFT',0) RETURNING id", [co, cust]))[0].id as string;
+    assert.ok((await wfList('DRAFT')).some((r) => r.id === plain && !r.needs_pricing), 'مسودة عادية بإجمالي صفر ليست مطلوبة للتسعير');
+    assert.ok(!(await wfList('SENT')).some((r) => r.id === plain));
     // المخزن لا يعدّل أثناء المعالجة
     assert.equal((await wkc('PATCH', `/api/stock-reservations/rolls/${id}`, { remove: [r2] })).statusCode, 409);
     // إعادة للمخزن بسبب، ثم يصل إشعار للمخزن
     assert.equal((await acc('POST', `/api/stock-reservations/accounting/${id}/send-back`, {})).statusCode, 400, 'السبب مطلوب');
     assert.equal((await acc('POST', `/api/stock-reservations/accounting/${id}/send-back`, { reason: 'راجع الكمية' })).statusCode, 200);
     assert.equal((await wkc('GET', '/api/stock-reservations/notifications')).json().data.items[0].kind, 'RETURNED');
+    // الإعادة للحجز تُخرج الفاتورة من طلبات التسعير تلقائياً حتى إعادة الإرسال
+    assert.ok(!(await wfList('SENT')).some((r) => r.id === invId), 'بعد الإعادة لا تبقى SENT');
+    assert.ok((await wfList('RESERVED')).some((r) => r.id === invId && !r.needs_pricing), 'بعد الإعادة = RESERVED');
+    // تسليم البضاعة قبل الاعتماد: حالة مستقلة ذات أولوية
+    assert.equal((await adm('POST', `/api/sales-invoices/${invId}/goods-delivered`, { delivered: true })).statusCode, 200);
+    assert.ok((await wfList('DELIVERED')).some((r) => r.id === invId && !r.needs_pricing), 'سُلّمت ولم تُعتمد = DELIVERED');
+    assert.equal((await adm('POST', `/api/sales-invoices/${invId}/goods-delivered`, { delivered: false })).statusCode, 200);
+    assert.ok((await wfList('RESERVED')).some((r) => r.id === invId));
     // المخزن يضيف ملاحظة، والسجل يظهر للمدير (صلاحية المراجعة) لا للمخزن في وضع الدور
     assert.equal((await wkc('POST', `/api/stock-reservations/${id}/notes`, { body: 'تم التعديل' })).statusCode, 200);
     // الحجوزات القديمة والمصدر: قائمة المدير

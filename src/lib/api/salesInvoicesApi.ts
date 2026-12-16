@@ -187,3 +187,8 @@ export async function getSalesPricingView(id: string): Promise<SalesPricingView>
   const res = await apiFetch<{ ok: boolean; data: SalesPricingView }>(`/api/sales-invoices/${encodeURIComponent(id)}/pricing-view`);
   return res.data;
 }
+
+/** تسجيل (أو إلغاء) تسليم بضاعة المسودة للعميل قبل اعتماد المحاسبة. */
+export async function setSalesInvoiceGoodsDelivered(id: string, delivered: boolean): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/sales-invoices/${id}/goods-delivered`, { method: 'POST', body: JSON.stringify({ delivered }) });
+}

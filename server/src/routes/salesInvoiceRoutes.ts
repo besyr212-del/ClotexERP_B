@@ -19,6 +19,7 @@ import {
   getSalesInvoiceById,
   getSalesInvoiceEditEligibility,
   listSalesInvoices,
+  setSalesInvoiceGoodsDelivered,
   updateSalesInvoiceDraft,
   updateSalesInvoiceConfirmed,
   voidSalesInvoice,
@@ -64,12 +65,33 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
       dateTo: q.dateTo,
       customerId: q.customerId,
       documentStatus: q.documentStatus,
+      workflowState: q.workflowState,
       page: q.page ? parseInt(q.page, 10) : undefined,
       pageSize: q.pageSize ? parseInt(q.pageSize, 10) : undefined,
       warehouseScope: req.user!.warehouseIds,
     });
     const rows = canPrice(req.user, 'sales.invoices') ? result.rows : (result.rows as Record<string, unknown>[]).map((r) => maskMoneyRow(r, 'header'));
     return reply.send({ ok: true, ...result, rows });
+  });
+
+  // تسجيل/إلغاء تسليم البضاعة للعميل قبل الاعتماد (حالة «سُلّمت ولم تُعتمد»).
+  app.post('/:id/goods-delivered', { preHandler: [authenticateRequest, invoiceParamScopeGuard('sales_invoices')] }, async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    const { id } = req.params as { id: string };
+    const body = z.object({ delivered: z.boolean().default(true) }).safeParse(req.body ?? {});
+    if (!body.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const out = await setSalesInvoiceGoodsDelivered(client, companyId, sub, id, body.data.delivered);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: out });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      return priceEditError(reply, e);
+    } finally {
+      client.release();
+    }
   });
 
   // مسودات بحاجة إلى تسعير (لإشعارات المحاسب/المدير): من لا يملك التسعير يرى قائمة فارغة.

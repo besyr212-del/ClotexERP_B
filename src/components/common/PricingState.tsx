@@ -20,3 +20,39 @@ export const PricingStateFilter: React.FC<{ value: '' | PricingState; onChange: 
     </select>
   </label>
 );
+
+/** حالات سير فاتورة البيع (مشتقة من الإرسال الفعلي للمحاسبة، لا من السعر). */
+export type SalesWorkflowState = 'DRAFT' | 'RESERVED' | 'SENT' | 'DELIVERED' | 'APPROVED';
+export const WORKFLOW_LABEL: Record<SalesWorkflowState, string> = {
+  DRAFT: 'مسودة عادية', RESERVED: 'مرتبطة بحجز (لم تُرسل)', SENT: 'مطلوب تسعيرها', DELIVERED: 'سُلّمت — بانتظار الاعتماد', APPROVED: 'معتمدة',
+};
+const WF_CLS: Record<SalesWorkflowState, string> = {
+  DRAFT: 'bg-slate-100 text-slate-600', RESERVED: 'bg-sky-100 text-sky-800', SENT: 'bg-orange-100 text-orange-800', DELIVERED: 'bg-rose-100 text-rose-800', APPROVED: 'bg-slate-100 text-slate-700',
+};
+export const WORKFLOW_ROW_CLS: Partial<Record<SalesWorkflowState, string>> = {
+  SENT: 'bg-orange-50 hover:bg-orange-100/70 border-s-4 border-orange-400',
+  DELIVERED: 'bg-rose-50 hover:bg-rose-100/70 border-s-4 border-rose-400',
+};
+export const WorkflowStateBadge: React.FC<{ state?: SalesWorkflowState | null }> = ({ state }) =>
+  state && state !== 'APPROVED' ? <span className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[11px] font-bold ${WF_CLS[state]}`} data-testid="workflow-state">{WORKFLOW_LABEL[state]}</span> : null;
+
+export const WorkflowStateFilter: React.FC<{ value: '' | SalesWorkflowState; onChange: (v: '' | SalesWorkflowState) => void }> = ({ value, onChange }) => (
+  <label className="flex items-center gap-1 text-sm font-bold text-slate-700 whitespace-nowrap">حالة الفاتورة
+    <select value={value} onChange={(e) => onChange(e.target.value as '' | SalesWorkflowState)} aria-label="حالة الفاتورة" className="text-sm font-medium text-slate-800 bg-transparent border-none outline-none cursor-pointer">
+      <option value="">الكل</option>
+      {(Object.keys(WORKFLOW_LABEL) as SalesWorkflowState[]).map((k) => <option key={k} value={k}>{WORKFLOW_LABEL[k]}</option>)}
+    </select>
+  </label>
+);
+
+/** عدّادان مستقلان بأولوية العرض: مطلوب تسعيرها · سُلّمت ولم تُعتمد. */
+export const WorkflowCounters: React.FC<{ sent: number; delivered: number; active: '' | SalesWorkflowState; onPick: (v: '' | SalesWorkflowState) => void }> = ({ sent, delivered, active, onPick }) => (
+  <div className="flex flex-wrap gap-2" data-testid="workflow-counters">
+    <button type="button" onClick={() => onPick(active === 'SENT' ? '' : 'SENT')} className={`rounded-lg border px-3 py-1.5 text-sm font-bold ${active === 'SENT' ? 'bg-orange-500 text-white border-orange-500' : 'bg-orange-50 text-orange-800 border-orange-200'}`}>
+      مطلوب تسعيرها: <span data-testid="count-sent">{sent}</span>
+    </button>
+    <button type="button" onClick={() => onPick(active === 'DELIVERED' ? '' : 'DELIVERED')} className={`rounded-lg border px-3 py-1.5 text-sm font-bold ${active === 'DELIVERED' ? 'bg-rose-500 text-white border-rose-500' : 'bg-rose-50 text-rose-800 border-rose-200'}`}>
+      سُلّمت ولم تُعتمد: <span data-testid="count-delivered">{delivered}</span>
+    </button>
+  </div>
+);

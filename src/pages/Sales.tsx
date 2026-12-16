@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { PricingStateBadge, PricingStateFilter, type PricingState } from '../components/common/PricingState';
+import { WorkflowStateBadge, WorkflowStateFilter, WorkflowCounters, WORKFLOW_ROW_CLS, type SalesWorkflowState } from '../components/common/PricingState';
 import { useStore } from '../store/useStore';
 import { Plus, Search, Filter } from 'lucide-react';
 import { format } from 'date-fns';
@@ -7,6 +7,7 @@ import { ar } from 'date-fns/locale';
 import { Link } from 'react-router-dom';
 import {
   listSalesInvoices,
+  setSalesInvoiceGoodsDelivered,
   getSalesInvoice,
   confirmSalesInvoice,
   deleteSalesInvoice,
@@ -28,6 +29,8 @@ type DocFilter = '' | 'DRAFT' | 'CONFIRMED' | 'VOIDED';
 
 let lastSalesSearchTerm = '';
 
+const WF_PRIORITY: Record<string, number> = { DELIVERED: 0, SENT: 1 };
+
 export const Sales = () => {
   const { t } = useTranslation('invoices');
   const { showToast } = useToast();
@@ -41,7 +44,7 @@ export const Sales = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState(lastSalesSearchTerm);
   const [documentStatus, setDocumentStatus] = useState<DocFilter>('');
-  const [pricingFilter, setPricingFilter] = useState<'' | PricingState>('');
+  const [pricingFilter, setPricingFilter] = useState<'' | SalesWorkflowState>('');
   const [cashboxOptions, setCashboxOptions] = useState<{ id: string; name: string; code: string }[]>([]);
   const [confirmCashboxId, setConfirmCashboxId] = useState('');
   const [confirmTargetId, setConfirmTargetId] = useState<string | null>(null);
@@ -251,8 +254,16 @@ export const Sales = () => {
               <option value="CONFIRMED">{t('terminology:documentStatus.confirmed')}</option>
               <option value="VOIDED">{t('terminology:documentStatus.voided')}</option>
             </select>
-            <PricingStateFilter value={pricingFilter} onChange={setPricingFilter} />
+            <WorkflowStateFilter value={pricingFilter} onChange={setPricingFilter} />
           </div>
+        </div>
+        <div className="px-6 pb-3">
+          <WorkflowCounters
+            sent={salesInvoices.filter((i) => i.workflowState === 'SENT').length}
+            delivered={salesInvoices.filter((i) => i.workflowState === 'DELIVERED').length}
+            active={pricingFilter}
+            onPick={setPricingFilter}
+          />
         </div>
         <div className="overflow-x-auto">
           {loadError && (
@@ -281,14 +292,15 @@ export const Sales = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {salesInvoices.filter((inv) => !pricingFilter || inv.pricingState === pricingFilter).map((invoice) => {
+                {[...salesInvoices].filter((inv) => !pricingFilter || inv.workflowState === pricingFilter)
+                  .sort((a, b) => (WF_PRIORITY[a.workflowState ?? ''] ?? 9) - (WF_PRIORITY[b.workflowState ?? ''] ?? 9)).map((invoice) => {
                   const customer = customers.find((c) => c.id === invoice.partyId);
                   const partyName = invoice.partyLabel || customer?.name || '-';
                   const doc = invoice.documentStatus ?? '';
                   const ps = payStatus(invoice);
                   return (
                     <React.Fragment key={invoice.id}>
-                    <tr className={`transition-colors ${invoice.needsPricing ? 'bg-orange-50 hover:bg-orange-100/70 border-s-4 border-orange-400' : 'hover:bg-slate-50/50'}`}>
+                    <tr className={`transition-colors ${(invoice.workflowState && WORKFLOW_ROW_CLS[invoice.workflowState]) || 'hover:bg-slate-50/50'}`}>
                       <td className="px-6 py-4 font-mono font-medium text-indigo-600">
                         {displayStoredInvoiceNo(invoice.invoiceNumber)}
                       </td>
@@ -313,7 +325,7 @@ export const Sales = () => {
                         >
                           {arDocumentStatus(doc)}
                         </span>
-                        <PricingStateBadge state={invoice.pricingState} />
+                        <WorkflowStateBadge state={invoice.workflowState} />
                       </td>
                       {showMoney && <td className="px-4 py-4">
                         <span
@@ -332,6 +344,20 @@ export const Sales = () => {
                         <div className="flex flex-wrap gap-1.5 justify-end">
                           {doc === 'DRAFT' ? (
                             <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await setSalesInvoiceGoodsDelivered(invoice.id, invoice.workflowState !== 'DELIVERED');
+                                    void refresh();
+                                  } catch (e) {
+                                    showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر تسجيل التسليم' });
+                                  }
+                                }}
+                                className="text-rose-700 font-bold bg-rose-50 px-2 py-1 rounded-lg hover:bg-rose-100 transition text-xs"
+                              >
+                                {invoice.workflowState === 'DELIVERED' ? 'إلغاء التسليم' : 'تم التسليم'}
+                              </button>
                               {showMoney && (
                                 <button
                                   type="button"

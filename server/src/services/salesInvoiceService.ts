@@ -1,4 +1,4 @@
-import { SALES_NEEDS_PRICING_SQL, SALES_PRICING_STATE_SQL } from './pricingQueueService.js';
+import { SALES_NEEDS_PRICING_SQL, SALES_PRICING_STATE_SQL, SALES_WORKFLOW_STATE_SQL } from './pricingQueueService.js';
 import { onSalesInvoiceConfirmedForReservation, onSalesInvoiceDraftDeletedForReservation, onSalesInvoiceVoidedForReservation } from './stockReservationInvoiceHooks.js';
 import {reserveRoll,releaseRollReservation,getRollReservation,assertReservationForInvoice,consumeRollReservation} from './rollReservationService.js';
 import type { PoolClient } from 'pg';
@@ -704,6 +704,8 @@ export async function listSalesInvoices(
     dateTo?: string;
     customerId?: string;
     documentStatus?: string;
+    /** حالة سير الفاتورة: DRAFT/RESERVED/SENT/DELIVERED/APPROVED */
+    workflowState?: string;
     page?: number;
     pageSize?: number;
     /** N-0034: مستودعات المستخدم المسموحة (null/غير مُمرَّر = بلا تقييد). */
@@ -749,10 +751,16 @@ export async function listSalesInvoices(
     p++;
   }
 
+  if (opts.workflowState && ['DRAFT', 'RESERVED', 'SENT', 'DELIVERED', 'APPROVED'].includes(opts.workflowState)) {
+    conds.push(`${SALES_WORKFLOW_STATE_SQL} = $${p}`);
+    params.push(opts.workflowState);
+    p++;
+  }
+
   const where = conds.join(' AND ');
   const [rows, countRow] = await Promise.all([
     db.query(
-      `SELECT si.*, c.name AS customer_name, ${SALES_NEEDS_PRICING_SQL} AS needs_pricing, ${SALES_PRICING_STATE_SQL} AS pricing_state
+      `SELECT si.*, c.name AS customer_name, ${SALES_NEEDS_PRICING_SQL} AS needs_pricing, ${SALES_PRICING_STATE_SQL} AS pricing_state, ${SALES_WORKFLOW_STATE_SQL} AS workflow_state
        FROM sales_invoices si
        INNER JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
        WHERE ${where}
@@ -2267,4 +2275,19 @@ export async function voidSalesInvoice(
 
   await syncCustomerOrderFulfillmentForInvoice(client, companyId, invoiceId, userId);
   await onSalesInvoiceVoidedForReservation(client, companyId, userId, invoiceId);
+}
+
+/** تسجيل (أو إلغاء) تسليم بضاعة مسودة الفاتورة للعميل قبل اعتماد المحاسبة. لا يغيّر مخزوناً ولا حسابات. */
+export async function setSalesInvoiceGoodsDelivered(
+  client: PoolClient, companyId: string, userId: string | null, invoiceId: string, delivered: boolean,
+): Promise<{ invoiceNo: string; delivered: boolean }> {
+  const r = await client.query('SELECT invoice_no, document_status FROM sales_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE', [invoiceId, companyId]);
+  if (!r.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
+  if (r.rows[0].document_status !== 'DRAFT') throw Object.assign(new Error('تسجيل التسليم متاح للمسودات غير المعتمدة فقط'), { code: 'INVALID_STATE' });
+  if (delivered) {
+    await client.query('UPDATE sales_invoices SET goods_delivered_at = clock_timestamp(), goods_delivered_by = $3 WHERE id=$1 AND company_id=$2', [invoiceId, companyId, userId]);
+  } else {
+    await client.query('UPDATE sales_invoices SET goods_delivered_at = NULL, goods_delivered_by = NULL WHERE id=$1 AND company_id=$2', [invoiceId, companyId]);
+  }
+  return { invoiceNo: r.rows[0].invoice_no as string, delivered };
 }

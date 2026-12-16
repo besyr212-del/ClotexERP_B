@@ -2,9 +2,24 @@ import type { Pool, PoolClient } from 'pg';
 
 type Db = Pick<Pool | PoolClient, 'query'>;
 
-/** مسودة فاتورة بيع بحاجة إلى تسعير: إجماليها صفر أو فيها سطر بلا سعر. */
-export const SALES_NEEDS_PRICING_SQL = `(si.document_status = 'DRAFT' AND (si.total_amount = 0 OR EXISTS (
-    SELECT 1 FROM sales_invoice_lines l WHERE l.invoice_id = si.id AND l.company_id = si.company_id AND l.unit_price = 0)))`;
+/** الفاتورة مرسلة رسمياً للمحاسبة (حجز بحالة PENDING_PRICING/IN_PROCESS مربوط بها) — لا علاقة للسعر أو الإجمالي. */
+const SALES_SENT_SQL = `EXISTS (SELECT 1 FROM stock_reservations sr WHERE sr.company_id = si.company_id AND sr.sales_invoice_id = si.id
+    AND sr.status IN ('PENDING_PRICING','IN_PROCESS'))`;
+
+/**
+ * حالة سير فاتورة البيع: DRAFT مسودة عادية · RESERVED مرتبطة بحجز لم يُرسل للمحاسبة · SENT مرسلة للتسعير والفوترة ·
+ * DELIVERED سُلّمت البضاعة ولم تُعتمد · APPROVED معتمدة. (الملغاة بلا حالة)
+ */
+export const SALES_WORKFLOW_STATE_SQL = `(CASE
+  WHEN si.document_status = 'CONFIRMED' THEN 'APPROVED'
+  WHEN si.document_status <> 'DRAFT' THEN NULL
+  WHEN si.goods_delivered_at IS NOT NULL THEN 'DELIVERED'
+  WHEN ${SALES_SENT_SQL} THEN 'SENT'
+  WHEN si.stock_reservation_id IS NOT NULL THEN 'RESERVED'
+  ELSE 'DRAFT' END)`;
+
+/** مسودة فاتورة بيع مطلوبة للتسعير = أُرسلت فعلاً للمحاسبة ولم تُسلَّم بعد (المسلّمة غير المعتمدة قائمة مستقلة). */
+export const SALES_NEEDS_PRICING_SQL = `(si.document_status = 'DRAFT' AND si.goods_delivered_at IS NULL AND ${SALES_SENT_SQL})`;
 
 /** حالة التسعير الموحّدة: WAITING / PARTIAL / FULL للمسودات، APPROVED للمعتمدة (الملغاة بلا حالة). */
 const pricingStateSql = (h: string, l: string, priceCol: string) => `(CASE

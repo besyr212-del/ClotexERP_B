@@ -287,7 +287,7 @@ export function mapPurchaseInvoiceDetailToInvoice(data: {
   };
 }
 
-export type ListedSaleInvoice = Invoice & { partyLabel?: string; needsPricing?: boolean; pricingState?: 'WAITING' | 'PARTIAL' | 'FULL' | 'APPROVED' | null; moneyHidden?: boolean };
+export type ListedSaleInvoice = Invoice & { workflowState?: 'DRAFT' | 'RESERVED' | 'SENT' | 'DELIVERED' | 'APPROVED' | null; partyLabel?: string; needsPricing?: boolean; pricingState?: 'WAITING' | 'PARTIAL' | 'FULL' | 'APPROVED' | null; moneyHidden?: boolean };
 
 export function mapSalesListRowToInvoice(row: Record<string, unknown>): ListedSaleInvoice {
   const cn = row.customer_name != null ? String(row.customer_name).trim() : '';
@@ -315,6 +315,7 @@ export function mapSalesListRowToInvoice(row: Record<string, unknown>): ListedSa
     partyLabel: row.customer_name ? String(row.customer_name) : undefined,
     needsPricing: Boolean(row.needs_pricing),
     pricingState: (row.pricing_state as 'WAITING' | 'PARTIAL' | 'FULL' | 'APPROVED' | null) ?? null,
+    workflowState: (row.workflow_state as 'DRAFT' | 'RESERVED' | 'SENT' | 'DELIVERED' | 'APPROVED' | null) ?? null,
     moneyHidden: Boolean(row.money_hidden),
   };
 }
