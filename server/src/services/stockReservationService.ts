@@ -371,8 +371,9 @@ export async function cancelReservation(db: PoolClient, company: string, user: s
   for (const r of rolls.sort((a, b) => String(a.roll_id).localeCompare(String(b.roll_id)))) {
     await releaseRollReservation(db, company, user, r.roll_id, { type: 'STOCK_RESERVATION', id, number: res.reservation_no });
   }
-  await db.query('UPDATE stock_reservation_rolls SET removed_at=clock_timestamp(),removed_by_user_id=$3 WHERE reservation_id=$1 AND company_id=$2 AND removed_at IS NULL AND sold_at IS NULL', [id, company, user]);
-  await touch(db, company, user, id, `status='CANCELLED',cancel_reason=$3`, [reason.trim()]);
+  await db.query('UPDATE stock_reservation_rolls SET removed_at=clock_timestamp(),removed_by_user_id=$3,cancelled_with_doc=true WHERE reservation_id=$1 AND company_id=$2 AND removed_at IS NULL AND sold_at IS NULL', [id, company, user]);
+  const invNoSnap = draft?.invoice_no ?? ((res.sales_invoice_id ? (await db.query('SELECT invoice_no FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, res.sales_invoice_id])).rows[0]?.invoice_no : null) as string | null);
+  await touch(db, company, user, id, `status='CANCELLED',cancel_reason=$3,cancelled_at=clock_timestamp(),cancelled_by_user_id=$4,invoice_no_snapshot=COALESCE($5,invoice_no_snapshot)`, [reason.trim(), user, invNoSnap]);
   await logEvent(db, company, user, id, res.status === 'DRAFT' ? 'DRAFT_DELETED' : 'CANCELLED', { reason: reason.trim(), released: rolls.length, previousStatus: res.status, cancelledDraftInvoice: draft?.invoice_no ?? null });
   if (draft) {
     await db.query('INSERT INTO stock_reservation_notes(company_id,reservation_id,body,user_id) VALUES($1,$2,$3,$4)', [company, id, `أُلغيت مسودة الفاتورة ${draft.invoice_no} مع الحجز — السبب: ${reason.trim()}`, user]);
@@ -413,11 +414,11 @@ export async function listReservations(db: PoolClient, company: string, f: ListF
   const unionSql = `
     SELECT 'RESERVATION'::text AS kind, sr.id AS key_id, sr.reservation_no AS no, sr.status, sr.customer_id, c.name AS customer_name,
            sr.customer_order_id AS order_id, o.order_no, sr.external_ref, sr.created_at, sr.updated_at, sr.created_by_user_id AS user_id, u.full_name AS user_name,
-           sr.warehouse_id AS header_wh, sr.expires_on, sr.notes, sr.sales_invoice_id AS invoice_id, si.invoice_no, sr.sent_to_accounting_at,
+           sr.warehouse_id AS header_wh, sr.expires_on, sr.notes, sr.sales_invoice_id AS invoice_id, COALESCE(si.invoice_no, sr.invoice_no_snapshot) AS invoice_no, sr.sent_to_accounting_at,
            agg.rolls, agg.materials, agg.meters, agg.kg, agg.roll_ids, agg.wh
       FROM stock_reservations sr JOIN customers c ON c.id=sr.customer_id
       LEFT JOIN customer_orders o ON o.id=sr.customer_order_id LEFT JOIN users u ON u.id=sr.created_by_user_id LEFT JOIN sales_invoices si ON si.id=sr.sales_invoice_id
-      ${ROLL_AGG(`SELECT roll_id FROM stock_reservation_rolls WHERE reservation_id=sr.id AND removed_at IS NULL`)}
+      ${ROLL_AGG(`SELECT roll_id FROM stock_reservation_rolls WHERE reservation_id=sr.id AND (removed_at IS NULL OR cancelled_with_doc)`)}
      WHERE sr.company_id=$1
     UNION ALL
     SELECT 'DRAFT_SALE', si.id, si.invoice_no, 'RESERVED', si.customer_id, c.name, si.customer_order_id, o.order_no, NULL, si.created_at, si.updated_at, si.created_by_user_id, u.full_name,
@@ -487,20 +488,21 @@ export async function listReservations(db: PoolClient, company: string, f: ListF
 
 export async function getReservationDetail(db: PoolClient, company: string, id: string, opts: { events?: boolean } = {}) {
   const h = (await db.query(
-    `SELECT sr.*,c.name AS customer_name,o.order_no,w.name AS warehouse_name,u.full_name AS user_name,si.invoice_no
+    `SELECT sr.*,c.name AS customer_name,o.order_no,w.name AS warehouse_name,u.full_name AS user_name,COALESCE(si.invoice_no, sr.invoice_no_snapshot) AS invoice_no,cu.full_name AS cancelled_by_name,su.full_name AS sent_by_name
        FROM stock_reservations sr JOIN customers c ON c.id=sr.customer_id LEFT JOIN customer_orders o ON o.id=sr.customer_order_id
        LEFT JOIN warehouses w ON w.id=sr.warehouse_id LEFT JOIN users u ON u.id=sr.created_by_user_id LEFT JOIN sales_invoices si ON si.id=sr.sales_invoice_id
+       LEFT JOIN users cu ON cu.id=sr.cancelled_by_user_id LEFT JOIN users su ON su.id=sr.sent_to_accounting_by
       WHERE sr.company_id=$1 AND sr.id=$2`, [company, id])).rows[0];
   if (!h) fail('الحجز غير موجود', 'NOT_FOUND');
   const rolls = (await db.query(
-    `SELECT rr.seq,rr.roll_id,rr.sold_at,rr.removed_at,rr.order_line_id,fr.barcode,fr.roll_no,fr.batch_no AS lot,fr.entry_basis,fr.length_m::float AS length_m,
+    `SELECT rr.seq,rr.roll_id,rr.sold_at,rr.removed_at,rr.cancelled_with_doc,rr.order_line_id,fr.barcode,fr.roll_no,fr.batch_no AS lot,fr.entry_basis,fr.length_m::float AS length_m,
             COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg)::float AS weight_kg,fi.id AS item_id,fi.name AS material_name,${commercialItemCodeSql('fi')} AS dsam,
             fc.id AS color_id,fc.name_ar AS color_name,fc.color_code
        FROM stock_reservation_rolls rr JOIN fabric_rolls fr ON fr.id=rr.roll_id LEFT JOIN fabric_items fi ON fi.id=fr.item_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id
       WHERE rr.company_id=$1 AND rr.reservation_id=$2 ORDER BY rr.seq`, [company, id])).rows;
   const notes = (await db.query(`SELECT n.id,n.body,n.created_at,u.full_name AS user_name FROM stock_reservation_notes n LEFT JOIN users u ON u.id=n.user_id WHERE n.company_id=$1 AND n.reservation_id=$2 ORDER BY n.created_at`, [company, id])).rows;
   const events = opts.events ? (await db.query(`SELECT e.id,e.event_type,e.details,e.created_at,u.full_name AS user_name FROM stock_reservation_events e LEFT JOIN users u ON u.id=e.user_id WHERE e.company_id=$1 AND e.reservation_id=$2 ORDER BY e.created_at`, [company, id])).rows : undefined;
-  const active = rolls.filter((r) => !r.removed_at);
+  const active = rolls.filter((r) => !r.removed_at || r.cancelled_with_doc);
   const totals = {
     rolls: active.length,
     meters: active.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? 0 : Number(r.length_m)), 0),
@@ -510,11 +512,12 @@ export async function getReservationDetail(db: PoolClient, company: string, id: 
     header: {
       id: h.id, reservationNo: h.reservation_no, status: h.status, customerId: h.customer_id, customerName: h.customer_name, orderId: h.customer_order_id, orderNo: h.order_no,
       externalRef: h.external_ref, warehouseId: h.warehouse_id, warehouseName: h.warehouse_name, expiresOn: h.expires_on ? new Date(h.expires_on).toISOString().slice(0, 10) : null,
-      notes: h.notes, invoiceId: h.sales_invoice_id, invoiceNo: h.invoice_no, sentToAccountingAt: h.sent_to_accounting_at, cancelReason: h.cancel_reason,
+      notes: h.notes, invoiceId: h.sales_invoice_id, invoiceNo: h.invoice_no, sentToAccountingAt: h.sent_to_accounting_at, sentByName: h.sent_by_name ?? null, cancelReason: h.cancel_reason,
+      cancelledAt: h.cancelled_at ?? null, cancelledByName: h.cancelled_by_name ?? null,
       createdAt: h.created_at, updatedAt: h.updated_at, userName: h.user_name,
     },
     rolls: rolls.map((r) => ({ seq: r.seq, rollId: r.roll_id, barcode: r.barcode, rollNo: r.roll_no, lot: r.lot, entryBasis: r.entry_basis, lengthM: r.length_m, weightKg: r.weight_kg,
-      itemId: r.item_id, materialName: r.material_name, dsam: r.dsam, colorId: r.color_id, colorName: r.color_name, colorCode: r.color_code, sold: !!r.sold_at, removed: !!r.removed_at, orderLineId: r.order_line_id })),
+      itemId: r.item_id, materialName: r.material_name, dsam: r.dsam, colorId: r.color_id, colorName: r.color_name, colorCode: r.color_code, sold: !!r.sold_at, removed: !!r.removed_at && !r.cancelled_with_doc, cancelledWithDoc: !!r.cancelled_with_doc, orderLineId: r.order_line_id })),
     totals, notes, events,
   };
 }
@@ -742,11 +745,11 @@ export async function scanOverdueReservations(db: PoolClient, company: string, f
 export async function listNotifications(db: PoolClient, company: string, user: string, isAccounting: boolean) {
   await scanOverdueReservations(db, company);
   const rows = (await db.query(
-    `SELECT n.id,n.reservation_id,n.kind,n.audience,n.title,n.detail,n.created_at,(r.user_id IS NOT NULL) AS read
-       FROM stock_reservation_notifications n LEFT JOIN stock_reservation_notification_reads r ON r.notification_id=n.id AND r.user_id=$2
+    `SELECT n.id,n.reservation_id,n.kind,n.audience,n.title,n.detail,n.created_at,(r.user_id IS NOT NULL) AS read,sr.sales_invoice_id AS invoice_id
+       FROM stock_reservation_notifications n LEFT JOIN stock_reservations sr ON sr.id=n.reservation_id LEFT JOIN stock_reservation_notification_reads r ON r.notification_id=n.id AND r.user_id=$2
       WHERE n.company_id=$1 AND ((n.audience='ACCOUNTING' AND $3::boolean) OR (n.audience='USER' AND n.target_user_id=$2))
       ORDER BY n.created_at DESC LIMIT 50`, [company, user, isAccounting])).rows;
-  return { items: rows.map((r) => ({ id: r.id, reservationId: r.reservation_id, kind: r.kind, audience: r.audience, title: r.title, detail: r.detail, createdAt: r.created_at, read: r.read })), unread: rows.filter((r) => !r.read).length };
+  return { items: rows.map((r) => ({ id: r.id, reservationId: r.reservation_id, invoiceId: r.invoice_id ?? null, kind: r.kind, audience: r.audience, title: r.title, detail: r.detail, createdAt: r.created_at, read: r.read })), unread: rows.filter((r) => !r.read).length };
 }
 
 export async function markNotificationRead(db: PoolClient, company: string, user: string, id: string) {
@@ -758,4 +761,31 @@ export async function getInvoiceFinance(db: PoolClient, company: string, invoice
   if (!invoiceId) return null;
   const r = (await db.query('SELECT id,invoice_no,document_status,total_amount::float AS total,currency_code FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, invoiceId])).rows[0];
   return r ? { id: r.id, invoiceNo: r.invoice_no, status: r.document_status, total: r.total, currency: r.currency_code } : null;
+}
+
+/**
+ * استرجاع الحجز من المحاسبة قبل بدء المعالجة (زر «استرجاع للحجز» لموظف المستودع).
+ * - لم يبدأ المحاسب ولم يُحفظ تسعير: استرجاع مباشر → «محجوز»، الأتواب تبقى محجوزة، والفاتورة والحجز بنفس الرقم، وتُزال من طلبات التسعير.
+ * - بدأت المعالجة أو حُفظ تسعير: لا استرجاع مباشر؛ يُرسل طلب موافقة للمحاسب (ينفّذه بزر «إعادة للمخزن» الحالي).
+ */
+export async function recallToReservation(db: PoolClient, company: string, user: string | null, id: string, reason?: string) {
+  const res = await loadForUpdate(db, company, id);
+  if (res.status === 'RESERVED' || res.status === 'RETURNED') return { mode: 'ALREADY' as const };
+  if (!['PENDING_PRICING', 'IN_PROCESS'].includes(res.status)) fail('الحجز ليس لدى المحاسبة', 'INVALID_STATE');
+  let priced = false;
+  if (res.sales_invoice_id) {
+    priced = (await db.query('SELECT 1 FROM sales_invoice_lines WHERE company_id=$1 AND invoice_id=$2 AND unit_price>0 LIMIT 1', [company, res.sales_invoice_id])).rows.length > 0;
+  }
+  const why = (reason ?? '').trim();
+  if (res.status === 'IN_PROCESS' || priced) {
+    await db.query('INSERT INTO stock_reservation_notes(company_id,reservation_id,body,user_id) VALUES($1,$2,$3,$4)', [company, id, `طلب استرجاع للحجز من المخزن${why ? `: ${why}` : ''}`, user]);
+    await logEvent(db, company, user, id, 'RECALL_REQUESTED', { reason: why, status: res.status });
+    await notifyReservation(db, company, id, 'RECALL_REQUEST', 'ACCOUNTING', null, `طلب استرجاع الحجز ${res.reservation_no} للتعديل`, why || 'بدأت المعالجة أو حُفظ تسعير — يلزم موافقتك: استخدم «إعادة للمخزن»');
+    return { mode: 'REQUESTED' as const };
+  }
+  await touch(db, company, user, id, `status='RESERVED'`);
+  await db.query('INSERT INTO stock_reservation_notes(company_id,reservation_id,body,user_id) VALUES($1,$2,$3,$4)', [company, id, `استرجاع للحجز من المخزن قبل التسعير${why ? `: ${why}` : ''}`, user]);
+  await logEvent(db, company, user, id, 'RECALLED_BY_WAREHOUSE', { reason: why, keptInvoiceId: res.sales_invoice_id });
+  await notifyReservation(db, company, id, 'RECALLED', 'ACCOUNTING', null, `استرجع المخزن الحجز ${res.reservation_no} للتعديل`, 'أُزيل من طلبات التسعير حتى إعادة إرساله');
+  return { mode: 'DIRECT' as const };
 }

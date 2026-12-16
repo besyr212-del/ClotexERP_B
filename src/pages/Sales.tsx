@@ -4,7 +4,8 @@ import { useStore } from '../store/useStore';
 import { Plus, Search, Filter } from 'lucide-react';
 import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { adoptDraftSale, recallReservation } from '../lib/api/stockReservationsApi';
 import {
   listSalesInvoices,
   setSalesInvoiceGoodsDelivered,
@@ -29,7 +30,7 @@ type DocFilter = '' | 'DRAFT' | 'CONFIRMED' | 'VOIDED';
 
 let lastSalesSearchTerm = '';
 
-const WF_PRIORITY: Record<string, number> = { DELIVERED: 0, SENT: 1 };
+const WF_PRIORITY: Record<string, number> = { DELIVERED: 0, SENT: 1, PROCESSING: 1, PRICED: 2 };
 
 export const Sales = () => {
   const { t } = useTranslation('invoices');
@@ -44,7 +45,9 @@ export const Sales = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState(lastSalesSearchTerm);
   const [documentStatus, setDocumentStatus] = useState<DocFilter>('');
-  const [pricingFilter, setPricingFilter] = useState<'' | SalesWorkflowState>('');
+  const [pricingFilter, setPricingFilter] = useState<'' | SalesWorkflowState | 'NEEDS_PRICING'>('');
+  const [searchParams] = useSearchParams();
+  const deepInvoice = searchParams.get('invoice');
   const [cashboxOptions, setCashboxOptions] = useState<{ id: string; name: string; code: string }[]>([]);
   const [confirmCashboxId, setConfirmCashboxId] = useState('');
   const [confirmTargetId, setConfirmTargetId] = useState<string | null>(null);
@@ -90,6 +93,22 @@ export const Sales = () => {
       })
       .catch(() => setCashboxOptions([]));
   }, []);
+
+  const runReservationAction = async (fn: () => Promise<string>) => {
+    try {
+      showToast({ type: 'success', message: await fn() });
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر تنفيذ العملية' });
+    }
+    void refresh();
+  };
+
+  // الفتح المباشر من إشعار المحاسب: ?invoice=<id> يفتح لوحة التسعير ويُظهر الصف
+  useEffect(() => {
+    if (!deepInvoice || !salesInvoices.some((i) => i.id === deepInvoice)) return;
+    setPricingOpenId(deepInvoice);
+    window.setTimeout(() => document.getElementById(`inv-row-${deepInvoice}`)?.scrollIntoView({ block: 'center' }), 50);
+  }, [deepInvoice, salesInvoices]);
 
   const payStatus = (inv: ListedSaleInvoice) => inv.paymentStatus ?? inv.status;
 
@@ -259,7 +278,7 @@ export const Sales = () => {
         </div>
         <div className="px-6 pb-3">
           <WorkflowCounters
-            sent={salesInvoices.filter((i) => i.workflowState === 'SENT').length}
+            sent={salesInvoices.filter((i) => i.needsPricing).length}
             delivered={salesInvoices.filter((i) => i.workflowState === 'DELIVERED').length}
             active={pricingFilter}
             onPick={setPricingFilter}
@@ -292,7 +311,7 @@ export const Sales = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {[...salesInvoices].filter((inv) => !pricingFilter || inv.workflowState === pricingFilter)
+                {[...salesInvoices].filter((inv) => !pricingFilter || (pricingFilter === 'NEEDS_PRICING' ? !!inv.needsPricing : inv.workflowState === pricingFilter))
                   .sort((a, b) => (WF_PRIORITY[a.workflowState ?? ''] ?? 9) - (WF_PRIORITY[b.workflowState ?? ''] ?? 9)).map((invoice) => {
                   const customer = customers.find((c) => c.id === invoice.partyId);
                   const partyName = invoice.partyLabel || customer?.name || '-';
@@ -300,7 +319,7 @@ export const Sales = () => {
                   const ps = payStatus(invoice);
                   return (
                     <React.Fragment key={invoice.id}>
-                    <tr className={`transition-colors ${(invoice.workflowState && WORKFLOW_ROW_CLS[invoice.workflowState]) || 'hover:bg-slate-50/50'}`}>
+                    <tr id={`inv-row-${invoice.id}`} className={`transition-colors ${(invoice.workflowState && WORKFLOW_ROW_CLS[invoice.workflowState]) || 'hover:bg-slate-50/50'}`}>
                       <td className="px-6 py-4 font-mono font-medium text-indigo-600">
                         {displayStoredInvoiceNo(invoice.invoiceNumber)}
                       </td>
@@ -326,6 +345,12 @@ export const Sales = () => {
                           {arDocumentStatus(doc)}
                         </span>
                         <WorkflowStateBadge state={invoice.workflowState} />
+                        {invoice.reservationNo && (
+                          <div className="mt-1 text-[11px] text-slate-600" data-testid="sent-info">
+                            <Link className="font-bold text-indigo-700" to={`/inventory/reservations?open=${invoice.reservationId}`}>حجز {invoice.reservationNo}</Link>
+                            {invoice.sentAt && ['SENT', 'PROCESSING', 'PRICED', 'DELIVERED'].includes(invoice.workflowState ?? '') ? ` · أُرسل ${format(new Date(invoice.sentAt), 'dd/MM/yyyy HH:mm')}${invoice.sentByName ? ` · ${invoice.sentByName}` : ''}` : ''}
+                          </div>
+                        )}
                       </td>
                       {showMoney && <td className="px-4 py-4">
                         <span
@@ -344,6 +369,18 @@ export const Sales = () => {
                         <div className="flex flex-wrap gap-1.5 justify-end">
                           {doc === 'DRAFT' ? (
                             <>
+                              {invoice.workflowState === 'DRAFT' && (
+                                <>
+                                  <button type="button" data-testid="adopt-btn" className="text-violet-700 font-bold bg-violet-50 px-2 py-1 rounded-lg hover:bg-violet-100 transition text-xs"
+                                    onClick={() => void runReservationAction(async () => { const r = await adoptDraftSale(invoice.id, false); return `تم التحويل إلى حجز مُدار ${r.reservationNo}`; })}>تحويل إلى حجز مُدار</button>
+                                  <button type="button" data-testid="adopt-send-btn" className="text-white font-bold bg-amber-500 px-2 py-1 rounded-lg hover:bg-amber-600 transition text-xs"
+                                    onClick={() => void runReservationAction(async () => { const r = await adoptDraftSale(invoice.id, true); return `تم الحجز ${r.reservationNo} وأُرسل للمحاسبة`; })}>حجز وإرسال للمحاسبة</button>
+                                </>
+                              )}
+                              {invoice.reservationId && ['SENT', 'PROCESSING', 'PRICED'].includes(invoice.workflowState ?? '') && (
+                                <button type="button" data-testid="recall-btn" className="text-violet-700 font-bold bg-violet-50 px-2 py-1 rounded-lg hover:bg-violet-100 transition text-xs"
+                                  onClick={() => void runReservationAction(async () => { const r = await recallReservation(invoice.reservationId!); return r.mode === 'DIRECT' ? 'تم الاسترجاع للحجز — أُزيلت من طلبات التسعير' : 'بدأت المعالجة: أُرسل طلب استرجاع للمحاسب'; })}>استرجاع للحجز</button>
+                              )}
                               <button
                                 type="button"
                                 onClick={async () => {

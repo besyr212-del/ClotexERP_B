@@ -287,7 +287,7 @@ export function mapPurchaseInvoiceDetailToInvoice(data: {
   };
 }
 
-export type ListedSaleInvoice = Invoice & { workflowState?: 'DRAFT' | 'RESERVED' | 'SENT' | 'DELIVERED' | 'APPROVED' | null; partyLabel?: string; needsPricing?: boolean; pricingState?: 'WAITING' | 'PARTIAL' | 'FULL' | 'APPROVED' | null; moneyHidden?: boolean };
+export type ListedSaleInvoice = Invoice & { workflowState?: 'DRAFT' | 'RESERVED' | 'SENT' | 'PROCESSING' | 'PRICED' | 'DELIVERED' | 'APPROVED' | null; reservationId?: string | null; reservationNo?: string | null; sentAt?: string | null; sentByName?: string | null; partyLabel?: string; needsPricing?: boolean; pricingState?: 'WAITING' | 'PARTIAL' | 'FULL' | 'APPROVED' | null; moneyHidden?: boolean };
 
 export function mapSalesListRowToInvoice(row: Record<string, unknown>): ListedSaleInvoice {
   const cn = row.customer_name != null ? String(row.customer_name).trim() : '';
@@ -315,7 +315,11 @@ export function mapSalesListRowToInvoice(row: Record<string, unknown>): ListedSa
     partyLabel: row.customer_name ? String(row.customer_name) : undefined,
     needsPricing: Boolean(row.needs_pricing),
     pricingState: (row.pricing_state as 'WAITING' | 'PARTIAL' | 'FULL' | 'APPROVED' | null) ?? null,
-    workflowState: (row.workflow_state as 'DRAFT' | 'RESERVED' | 'SENT' | 'DELIVERED' | 'APPROVED' | null) ?? null,
+    workflowState: (row.workflow_state as ListedSaleInvoice['workflowState']) ?? null,
+    reservationId: row.reservation_id ? String(row.reservation_id) : null,
+    reservationNo: row.reservation_no ? String(row.reservation_no) : null,
+    sentAt: row.sent_at ? String(row.sent_at) : null,
+    sentByName: row.sent_by_name ? String(row.sent_by_name) : null,
     moneyHidden: Boolean(row.money_hidden),
   };
 }

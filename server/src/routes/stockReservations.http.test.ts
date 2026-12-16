@@ -108,10 +108,10 @@ test('stock reservations via real routes: warehouse vs accounting separation, no
     // حالات سير الفاتورة: المرسلة فعلياً للمحاسبة فقط تُحسب «مطلوب تسعيرها»، حتى لو سعرها غير صفر
     const invId = (await q('SELECT sales_invoice_id AS i FROM stock_reservations WHERE id=$1', [id]))[0].i as string;
     const wfList = async (st: string) => { const r = await adm('GET', `/api/sales-invoices?workflowState=${st}`); assert.equal(r.statusCode, 200, r.body); return r.json().rows; }; type _R = { id: string; needs_pricing: boolean }[];
-    assert.ok((await wfList('SENT')).some((r) => r.id === invId && r.needs_pricing), 'مرسلة للمحاسبة = SENT');
+    assert.ok((await wfList('PROCESSING')).some((r) => r.id === invId && r.needs_pricing), 'مرسلة للمحاسبة وبدأت معالجتها = PROCESSING');
     const plain = (await q("INSERT INTO sales_invoices(company_id,invoice_no,customer_id,invoice_date,document_status,total_amount) VALUES ($1,'PLAIN-1',$2,current_date,'DRAFT',0) RETURNING id", [co, cust]))[0].id as string;
     assert.ok((await wfList('DRAFT')).some((r) => r.id === plain && !r.needs_pricing), 'مسودة عادية بإجمالي صفر ليست مطلوبة للتسعير');
-    assert.ok(!(await wfList('SENT')).some((r) => r.id === plain));
+    assert.ok(!(await wfList('PROCESSING')).some((r) => r.id === plain));
     // المخزن لا يعدّل أثناء المعالجة
     assert.equal((await wkc('PATCH', `/api/stock-reservations/rolls/${id}`, { remove: [r2] })).statusCode, 409);
     // إعادة للمخزن بسبب، ثم يصل إشعار للمخزن
@@ -126,6 +126,40 @@ test('stock reservations via real routes: warehouse vs accounting separation, no
     assert.ok((await wfList('DELIVERED')).some((r) => r.id === invId && !r.needs_pricing), 'سُلّمت ولم تُعتمد = DELIVERED');
     assert.equal((await adm('POST', `/api/sales-invoices/${invId}/goods-delivered`, { delivered: false })).statusCode, 200);
     assert.ok((await wfList('RESERVED')).some((r) => r.id === invId));
+    // استرجاع للحجز: مباشر قبل بدء المعالجة، يحفظ نفس الحجز/الفاتورة/الأتواب ويُخرج الفاتورة من طلبات التسعير
+    const resNo = (await q('SELECT reservation_no FROM stock_reservations WHERE id=$1', [id]))[0].reservation_no as string;
+    assert.equal((await wkc('POST', `/api/stock-reservations/send/${id}`, {})).statusCode, 200);
+    assert.ok((await wfList('SENT')).some((r) => r.id === invId && r.needs_pricing));
+    const sentRow = (await adm('GET', '/api/sales-invoices?workflowState=SENT')).json().rows.find((r: { id: string }) => r.id === invId);
+    assert.equal(sentRow.reservation_no, resNo, 'رقم الحجز في قائمة الفواتير'); assert.ok(sentRow.sent_at && sentRow.sent_by_name, 'تاريخ الإرسال والموظف');
+    const rc = await wkc('POST', `/api/stock-reservations/${id}/recall`, { reason: 'تعديل أتواب' });
+    assert.equal(rc.statusCode, 200, rc.body); assert.equal(rc.json().data.mode, 'DIRECT');
+    assert.equal((await q('SELECT status FROM stock_reservations WHERE id=$1', [id]))[0].status, 'RESERVED');
+    assert.equal((await q('SELECT sales_invoice_id AS i FROM stock_reservations WHERE id=$1', [id]))[0].i, invId, 'نفس الفاتورة');
+    assert.equal((await q("SELECT count(*)::int n FROM sales_invoices WHERE company_id=$1 AND stock_reservation_id=$2", [co, id]))[0].n, 1, 'بلا فاتورة مكررة');
+    assert.equal((await q('SELECT status FROM fabric_rolls WHERE id=$1', [r1]))[0].status, 'RESERVED', 'الأتواب تبقى محجوزة');
+    assert.ok(!(await wfList('SENT')).some((r) => r.id === invId), 'أُزيلت من طلبات التسعير');
+    assert.equal((await q("SELECT count(*)::int n FROM stock_reservation_notifications WHERE reservation_id=$1 AND kind='RECALLED'", [id]))[0].n, 1, 'إشعار المحاسب');
+    assert.equal((await wkc('PATCH', `/api/stock-reservations/rolls/${id}`, { remove: [r2] })).statusCode, 200, 'قابل للتعديل بعد الاسترجاع');
+    assert.equal((await adm('PATCH', `/api/stock-reservations/rolls/${id}`, { add: [r2], allowOverOrder: true })).statusCode, 200);
+    // بعد بدء المعالجة: لا استرجاع مباشر بل طلب موافقة
+    assert.equal((await wkc('POST', `/api/stock-reservations/send/${id}`, {})).statusCode, 200);
+    assert.equal((await acc('POST', `/api/stock-reservations/accounting/${id}/start`, {})).statusCode, 200);
+    assert.equal((await wkc('POST', `/api/stock-reservations/${id}/recall`, {})).json().data.mode, 'REQUESTED');
+    assert.equal((await q('SELECT status FROM stock_reservations WHERE id=$1', [id]))[0].status, 'IN_PROCESS', 'لا يتغير الوضع قبل موافقة المحاسب');
+    assert.ok((await wfList('PROCESSING')).some((r) => r.id === invId), 'قيد المعالجة');
+    assert.equal((await acc('POST', `/api/stock-reservations/accounting/${id}/send-back`, { reason: 'موافقة على الاسترجاع' })).statusCode, 200);
+    // «حجز وإرسال للمحاسبة» بعملية واحدة من مسودة فاتورة حاجزة
+    const { createDraftSalesInvoiceForRolls } = await import('../services/draftSaleFromRollsService.js');
+    const d2 = await createDraftSalesInvoiceForRolls(fakeClient as never, co, user, { customerId: cust, rolls: [{ rollId: r3 }], notes: 'x' });
+    const ad = await adm('POST', `/api/stock-reservations/adopt/${d2.id}`, { send: true });
+    assert.equal(ad.statusCode, 200, ad.body); assert.equal(ad.json().data.sent, true);
+    const r2row = (await q("SELECT id,status,sent_to_accounting_by FROM stock_reservations WHERE sales_invoice_id=$1", [d2.id]))[0];
+    assert.equal(r2row.status, 'PENDING_PRICING'); assert.equal(r2row.sent_to_accounting_by, user);
+    assert.ok((await wfList('SENT')).some((r) => r.id === d2.id), 'الحجز المرسل بخطوة واحدة = بانتظار التسعير');
+    assert.equal((await q("SELECT count(*)::int n FROM stock_reservation_notifications WHERE reservation_id=$1 AND kind='SENT'", [r2row.id]))[0].n, 1, 'إشعار المحاسب');
+    assert.equal((await adm('POST', `/api/stock-reservations/adopt/${d2.id}`, { send: true })).statusCode, 409, 'لا حجز مكرر');
+    await adm('POST', `/api/stock-reservations/${r2row.id}/cancel`, { reason: 'تنظيف الاختبار', cancelDraftInvoice: true });
     // المخزن يضيف ملاحظة، والسجل يظهر للمدير (صلاحية المراجعة) لا للمخزن في وضع الدور
     assert.equal((await wkc('POST', `/api/stock-reservations/${id}/notes`, { body: 'تم التعديل' })).statusCode, 200);
     // الحجوزات القديمة والمصدر: قائمة المدير
@@ -144,6 +178,17 @@ test('stock reservations via real routes: warehouse vs accounting separation, no
     assert.equal(noConfirm.statusCode, 409); assert.equal(noConfirm.json().code ?? noConfirm.json().error?.code, 'DRAFT_INVOICE_LINKED', 'تحذير: مسودة فاتورة مرتبطة');
     assert.equal((await wkc('POST', `/api/stock-reservations/${id}/cancel`, { reason: 'انتهى', cancelDraftInvoice: true })).statusCode, 200);
     for (const r of [r1, r2, r3]) assert.equal((await q('SELECT status FROM fabric_rolls WHERE id=$1', [r]))[0].status, 'AVAILABLE');
+    // الإلغاء يلغي الأثر لا التاريخ: الأتواب والكميات والعميل ورقم الفاتورة وسبب الإلغاء وفاعله تبقى
+    const cd = (await adm('GET', `/api/stock-reservations/${id}`)).json().data;
+    assert.equal(cd.header.status, 'CANCELLED'); assert.equal(cd.header.cancelReason, 'انتهى');
+    assert.ok(cd.header.cancelledAt && cd.header.cancelledByName !== undefined, 'تاريخ الإلغاء وفاعله');
+    assert.ok(cd.rolls.length >= 2 && cd.rolls.every((x: { cancelledWithDoc: boolean; removed: boolean }) => x.cancelledWithDoc || x.removed));
+    assert.ok(cd.rolls.filter((x: { removed: boolean }) => !x.removed).length >= 2, 'أتواب الحجز الملغى ظاهرة');
+    assert.ok(cd.totals.rolls >= 2 && cd.totals.meters >= 200, 'الإجماليات الأصلية لا تُصفَّر');
+    assert.ok(cd.header.invoiceNo, 'رقم الفاتورة المرتبطة محفوظ');
+    const cl = (await adm('GET', '/api/stock-reservations?search=' + cd.header.reservationNo)).json().data.items[0];
+    assert.ok(cl.rolls >= 2 && cl.invoiceNo, 'القائمة تعرض أتواب الملغى ورقم الفاتورة');
+    assert.equal((await adm('GET', '/api/stock-reservations')).json().data.summary.activeCount >= 0, true);
   } finally {
     setPoolOverrideForTests(null as never);
     await db.query('ROLLBACK').catch(() => undefined);

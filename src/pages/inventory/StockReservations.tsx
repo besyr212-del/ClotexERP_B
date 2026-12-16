@@ -16,7 +16,7 @@ import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { bulkLookupRolls, listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
 import {
-  STATUS_COLOR, STATUS_LABEL, adoptDraftSale, adoptOrderHolds, addReservationNote, assignRollLine, cancelReservation, requestCancellation, getLegacyReservation, changeRolls, createReservation, extendReservation, getReservation, linkOrder, listReservations,
+  STATUS_COLOR, STATUS_LABEL, adoptDraftSale, recallReservation, adoptOrderHolds, addReservationNote, assignRollLine, cancelReservation, requestCancellation, getLegacyReservation, changeRolls, createReservation, extendReservation, getReservation, linkOrder, listReservations,
   orderSummary, searchOrders, sendBack, sendToAccounting, startProcessing, updateReservation,
   type OrderSummary, type ReservationDetail, type ReservationFilters, type ReservationRow, type ReservationSummary,
 } from '../../lib/api/stockReservationsApi';
@@ -337,7 +337,8 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
             <div><span className="text-slate-500">مرجع خارجي:</span> {h.externalRef ?? '—'}</div>
             <div><span className="text-slate-500">فاتورة البيع:</span> {h.invoiceId ? <Link className="text-indigo-700 font-bold" to={`/invoices/sales/${h.invoiceId}/edit`}>{h.invoiceNo}</Link> : '—'}</div>
             {d.finance && <div><span className="text-slate-500">إجمالي المسودة:</span> <b>{n2(d.finance.total)} {d.finance.currency}</b></div>}
-            {h.cancelReason && <div className="col-span-2 text-rose-700">سبب الإلغاء: {h.cancelReason}</div>}
+            {h.sentToAccountingAt && <div className="col-span-2"><span className="text-slate-500">أُرسل للمحاسبة:</span> {dtShort(h.sentToAccountingAt)}{h.sentByName ? ` — ${h.sentByName}` : ''}</div>}
+            {h.status === 'CANCELLED' && <div className="col-span-2 md:col-span-4 rounded border border-rose-200 bg-rose-50 p-2 text-rose-800 font-bold" data-testid="cancel-info">مستند ملغى — السبب: {h.cancelReason ?? '—'} · التاريخ: {h.cancelledAt ? dtShort(h.cancelledAt) : '—'} · بواسطة: {h.cancelledByName ?? '—'}</div>}
           </div>
           {legacy && <p className="text-xs bg-amber-50 border border-amber-200 rounded p-2">حجز قديم ({legacyKind === 'DRAFT_SALE' ? 'مسودة بيع حاجزة' : 'حجز سطور أوردر'}) — يُعرض كما هو دون تغيير رقمه أو روابطه. {legacyKind === 'DRAFT_SALE' ? 'للتعديل والإرسال للمحاسبة والإلغاء حوّله إلى حجز مُدار (نفس المسودة، بلا نسخ).' : 'للتعديل (إضافة/إزالة أتواب) والإرسال للمحاسبة والإلغاء حوّله إلى حجز مُدار — نفس الأتواب ونفس أسطر الأوردر.'}</p>}
           <div className="flex flex-wrap gap-1.5">
@@ -350,6 +351,7 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
             {active && !['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white`} onClick={() => void (async () => { const v = await ask('تاريخ التمديد الجديد (يوم/شهر/سنة)', fmtDate(h.expiresOn), false); const vi = v ? parseDmy(v) : null; if (v && !vi) window.alert('تاريخ غير صالح'); else if (vi) void run(() => extendReservation(h.id, vi, 'تمديد'), 'تم التمديد'); })()}>تمديد</button>}
             {h.status === 'PENDING_PRICING' && <button disabled={busy} className={`${btn} bg-sky-600 text-white border-sky-600`} onClick={() => void run(async () => { await startProcessing(h.id); if (h.invoiceId) navigate(`/invoices/sales/${h.invoiceId}/edit`); }, 'بدأت المعالجة')}>بدء المعالجة وفتح الفاتورة</button>}
             {h.status === 'IN_PROCESS' && h.invoiceId && <Link className={`${btn} bg-sky-600 text-white border-sky-600`} to={`/invoices/sales/${h.invoiceId}/edit`}>فتح المسودة للتسعير</Link>}
+            {['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} data-testid="recall-btn" className={`${btn} bg-white text-violet-700`} onClick={() => void (async () => { const v = await ask('استرجاع للحجز لتعديل الأتواب (سبب اختياري). إن بدأ المحاسب المعالجة أو حُفظ تسعير يُرسل طلب موافقة له', '', true); if (v === null) return; setBusy(true); try { const r = await recallReservation(h.id, v.trim() || undefined); showToast({ type: 'success', message: r.mode === 'DIRECT' ? 'تم الاسترجاع للحجز — يمكنك التعديل ثم إعادة الإرسال' : 'بدأت المعالجة: أُرسل طلب استرجاع للمحاسب' }); await load(); onChanged(); } catch (e) { showToast({ type: 'error', message: errMsg(e) }); } finally { setBusy(false); } })()}>استرجاع للحجز</button>}
             {['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white text-rose-700`} onClick={() => void (async () => { const v = await ask('سبب الإعادة للمخزن (تبقى الأتواب محجوزة وتبقى مسودة الفاتورة بأسعارها)', '', false); if (v?.trim()) void run(() => sendBack(h.id, v.trim()), 'أُعيد للمخزن'); })()}>إعادة للمخزن</button>}
             {active && <button disabled={busy} className={`${btn} bg-white text-rose-700`} onClick={() => void doCancel()}>{h.status === 'DRAFT' ? 'حذف المسودة' : ['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) ? 'إلغاء / طلب إلغاء' : 'إلغاء الحجز'}</button>}
             <span className="flex-1" />

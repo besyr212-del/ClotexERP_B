@@ -43,7 +43,7 @@ export function exportReservationExcel(d: ReservationDetail) {
   }
   agg.push({ 'اسم الخامة': 'الإجمالي العام', 'كود الدسان': '', 'كود اللون': '', 'اسم اللون': '', 'عدد الأتواب': grand.rolls, 'المتر': Number(grand.meters.toFixed(2)), 'الكيلو': Number(grand.kg.toFixed(2)) });
   const head = [
-    ['رقم الحجز', d.header.reservationNo], ['العميل', d.header.customerName], ['الأوردر', d.header.orderNo ?? ''], ['الحالة', STATUS_LABEL[d.header.status]],
+    ['رقم الحجز', d.header.reservationNo], ['العميل', d.header.customerName], ['الأوردر', d.header.orderNo ?? ''], ['الحالة', STATUS_LABEL[d.header.status]], ...(d.header.status === 'CANCELLED' ? [['سبب الإلغاء', d.header.cancelReason ?? ''], ['تاريخ الإلغاء', dt(d.header.cancelledAt ?? '')], ['ألغاه', d.header.cancelledByName ?? '']] : []), ['فاتورة البيع', d.header.invoiceNo ?? ''],
     ['التاريخ', dt(d.header.createdAt)], ['الموظف', d.header.userName ?? ''], ['ملاحظات', d.header.notes ?? ''], [],
     ['إجمالي الأتواب', grand.rolls], ['إجمالي الأمتار', Number(grand.meters.toFixed(2))], ['إجمالي الوزن الفعلي (كجم)', Number(grand.kg.toFixed(2))], ['منها كمية معتمدة بالكيلو (أتواب الوزن)', Number(grand.kgUnit.toFixed(2))],
   ];

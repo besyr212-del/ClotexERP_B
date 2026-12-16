@@ -124,7 +124,9 @@ function docHtml(d: ReservationDetail, mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH'
     invoiceTypeLabel: mode === 'DISPATCH' ? 'إرسالية حجز بضاعة' : 'حجز بضاعة',
     docLabels: { docNo: 'رقم الحجز', docType: 'نوع المستند', docNoAndDate: 'رقم الحجز والتاريخ', statement: 'الحالة والمرجع', address: 'المستودع', summaryTitle: 'ملخص الأتواب' },
     omitSalesTerms: true,
-    notice: mode === 'DISPATCH' ? 'إرسالية حجز بضاعة — ليست إذن تسليم ولا فاتورة بيع' : undefined,
+    notice: h.status === 'CANCELLED'
+      ? `مستند ملغى — السبب: ${h.cancelReason ?? '—'} — التاريخ: ${dt(h.cancelledAt)} — بواسطة: ${h.cancelledByName ?? '—'}${h.invoiceNo ? ` — الفاتورة المرتبطة: ${h.invoiceNo}` : ''}`
+      : mode === 'DISPATCH' ? 'إرسالية حجز بضاعة — ليست إذن تسليم ولا فاتورة بيع' : undefined,
     signatureLabels: mode === 'DISPATCH' ? ['أمين المستودع', 'المستلم', 'المراجع'] : ['أمين المستودع', 'المراجع'],
     summaryOnly: mode === 'SUMMARY',
     partyAddress: h.warehouseName ?? '—',

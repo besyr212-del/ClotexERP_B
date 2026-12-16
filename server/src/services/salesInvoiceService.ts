@@ -2,6 +2,8 @@ import { SALES_NEEDS_PRICING_SQL, SALES_PRICING_STATE_SQL, SALES_WORKFLOW_STATE_
 import { onSalesInvoiceConfirmedForReservation, onSalesInvoiceDraftDeletedForReservation, onSalesInvoiceVoidedForReservation } from './stockReservationInvoiceHooks.js';
 import {reserveRoll,releaseRollReservation,getRollReservation,assertReservationForInvoice,consumeRollReservation} from './rollReservationService.js';
 import type { PoolClient } from 'pg';
+import { logEvent } from './stockReservationService.js';
+import { notifyReservation } from './stockReservationInvoiceHooks.js';
 import { z } from 'zod';
 import { assertNoQualityHold } from './externalJobQualityHold.js';
 
@@ -751,17 +753,25 @@ export async function listSalesInvoices(
     p++;
   }
 
-  if (opts.workflowState && ['DRAFT', 'RESERVED', 'SENT', 'DELIVERED', 'APPROVED'].includes(opts.workflowState)) {
-    conds.push(`${SALES_WORKFLOW_STATE_SQL} = $${p}`);
-    params.push(opts.workflowState);
-    p++;
+  if (opts.workflowState && ['DRAFT', 'RESERVED', 'SENT', 'PROCESSING', 'PRICED', 'DELIVERED', 'APPROVED', 'NEEDS_PRICING'].includes(opts.workflowState)) {
+    if (opts.workflowState === 'NEEDS_PRICING') {
+      conds.push(SALES_NEEDS_PRICING_SQL);
+    } else {
+      conds.push(`${SALES_WORKFLOW_STATE_SQL} = $${p}`);
+      params.push(opts.workflowState);
+      p++;
+    }
   }
 
   const where = conds.join(' AND ');
   const [rows, countRow] = await Promise.all([
     db.query(
-      `SELECT si.*, c.name AS customer_name, ${SALES_NEEDS_PRICING_SQL} AS needs_pricing, ${SALES_PRICING_STATE_SQL} AS pricing_state, ${SALES_WORKFLOW_STATE_SQL} AS workflow_state
+      `SELECT si.*, c.name AS customer_name, ${SALES_NEEDS_PRICING_SQL} AS needs_pricing, ${SALES_PRICING_STATE_SQL} AS pricing_state, ${SALES_WORKFLOW_STATE_SQL} AS workflow_state,
+              rsv.id AS reservation_id, rsv.reservation_no, rsv.sent_to_accounting_at AS sent_at, rsv.sent_by_name
        FROM sales_invoices si
+       LEFT JOIN LATERAL (SELECT sr.id, sr.reservation_no, sr.sent_to_accounting_at, su.full_name AS sent_by_name FROM stock_reservations sr
+          LEFT JOIN users su ON su.id = sr.sent_to_accounting_by
+          WHERE sr.company_id = si.company_id AND sr.sales_invoice_id = si.id AND sr.status <> 'CANCELLED' ORDER BY sr.created_at DESC LIMIT 1) rsv ON true
        INNER JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
        WHERE ${where}
        ORDER BY si.invoice_date DESC, si.created_at DESC
@@ -2288,6 +2298,13 @@ export async function setSalesInvoiceGoodsDelivered(
     await client.query('UPDATE sales_invoices SET goods_delivered_at = clock_timestamp(), goods_delivered_by = $3 WHERE id=$1 AND company_id=$2', [invoiceId, companyId, userId]);
   } else {
     await client.query('UPDATE sales_invoices SET goods_delivered_at = NULL, goods_delivered_by = NULL WHERE id=$1 AND company_id=$2', [invoiceId, companyId]);
+  }
+  if (delivered) {
+    const rs = (await client.query("SELECT id, reservation_no FROM stock_reservations WHERE company_id=$1 AND sales_invoice_id=$2 AND status <> 'CANCELLED' ORDER BY created_at DESC LIMIT 1", [companyId, invoiceId])).rows[0];
+    if (rs) {
+      await logEvent(client, companyId, userId, rs.id, 'GOODS_DELIVERED', { invoiceNo: r.rows[0].invoice_no });
+      await notifyReservation(client, companyId, rs.id, 'DELIVERED', 'ACCOUNTING', null, `سُلّمت بضاعة الفاتورة ${r.rows[0].invoice_no} ولم تُعتمد`, `الحجز ${rs.reservation_no} — يلزم استكمال التسعير والفوترة`);
+    }
   }
   return { invoiceNo: r.rows[0].invoice_no as string, delivered };
 }

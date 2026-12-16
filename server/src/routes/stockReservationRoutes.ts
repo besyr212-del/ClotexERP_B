@@ -5,7 +5,7 @@ import { authenticateRequest, canPrice, userCan } from '../middleware/auth.js';
 import { getAvailability } from '../services/inventoryAvailabilityService.js';
 import { sendError } from '../middleware/errorHandler.js';
 import {
-  addNote, addRolls, adoptDraftSale, adoptOrderHolds, getLegacyDetail, assignRollToOrderLine, cancelReservation, requestCancellation, getInvoiceFinance, listNotifications, markNotificationRead, sendBackToWarehouse, sendToAccounting, startProcessing,
+  addNote, addRolls, adoptDraftSale, recallToReservation, adoptOrderHolds, getLegacyDetail, assignRollToOrderLine, cancelReservation, requestCancellation, getInvoiceFinance, listNotifications, markNotificationRead, sendBackToWarehouse, sendToAccounting, startProcessing,
   createReservation, extendReservation, getOrderReservationSummary, getReservationDetail, getRollReservationInfo,
   linkOrder, listReservations, removeRolls, reservationCreateSchema, reservationUpdateSchema, RESERVATION_STATUSES, updateReservation,
 } from '../services/stockReservationService.js';
@@ -175,6 +175,13 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
     const { companyId, sub } = req.user!;
     try { return { ok: true, data: await tx((c) => sendToAccounting(c, companyId, sub, (req.params as { id: string }).id)) }; } catch (e) { return handle(reply, e); }
   });
+  // استرجاع للحجز: مباشر قبل بدء المعالجة، وإلا طلب موافقة للمحاسب
+  app.post('/:id/recall', async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    const body = z.object({ reason: z.string().trim().max(500).optional() }).strict().safeParse(req.body ?? {});
+    if (!body.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    try { return { ok: true, data: await tx((c) => recallToReservation(c, companyId, sub, (req.params as { id: string }).id, body.data.reason)) }; } catch (e) { return handle(reply, e); }
+  });
   app.post('/:id/notes', async (req, reply) => {
     const { companyId, sub } = req.user!;
     const body = z.object({ body: z.string().trim().min(1).max(1000) }).strict().safeParse(req.body);
@@ -264,7 +271,16 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
     const { companyId, sub } = req.user!;
     const invoiceId = (req.params as { invoiceId: string }).invoiceId;
     if (!uuid.safeParse(invoiceId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
-    try { return { ok: true, data: await tx((c) => adoptDraftSale(c, companyId, sub, invoiceId)) }; }
+    const body = z.object({ send: z.boolean().optional() }).strict().safeParse(req.body ?? {});
+    if (!body.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    try {
+      // «حجز وإرسال للمحاسبة»: التحويل والإرسال بعملية واحدة (نفس الحجز ونفس الفاتورة، بلا خطوة ثانية)
+      return { ok: true, data: await tx(async (c) => {
+        const a = await adoptDraftSale(c, companyId, sub, invoiceId);
+        if (body.data.send) await sendToAccounting(c, companyId, sub, a.id);
+        return { ...a, sent: !!body.data.send };
+      }) };
+    }
     catch (e) { return handle(reply, e); }
   });
 

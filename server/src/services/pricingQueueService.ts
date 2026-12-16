@@ -2,24 +2,29 @@ import type { Pool, PoolClient } from 'pg';
 
 type Db = Pick<Pool | PoolClient, 'query'>;
 
-/** الفاتورة مرسلة رسمياً للمحاسبة (حجز بحالة PENDING_PRICING/IN_PROCESS مربوط بها) — لا علاقة للسعر أو الإجمالي. */
-const SALES_SENT_SQL = `EXISTS (SELECT 1 FROM stock_reservations sr WHERE sr.company_id = si.company_id AND sr.sales_invoice_id = si.id
-    AND sr.status IN ('PENDING_PRICING','IN_PROCESS'))`;
+/** حالة الحجز المُدار المرتبط بالفاتورة وهو لدى المحاسب (بانتظار التسعير / قيد المعالجة) — لا علاقة للسعر أو الإجمالي. */
+const SALES_RES_ACC_STATUS = `(SELECT sr.status FROM stock_reservations sr WHERE sr.company_id = si.company_id AND sr.sales_invoice_id = si.id
+    AND sr.status IN ('PENDING_PRICING','IN_PROCESS') LIMIT 1)`;
+const SALES_UNPRICED_LINE = `EXISTS (SELECT 1 FROM sales_invoice_lines l WHERE l.invoice_id = si.id AND l.company_id = si.company_id AND l.unit_price = 0)`;
 
 /**
- * حالة سير فاتورة البيع: DRAFT مسودة عادية · RESERVED مرتبطة بحجز لم يُرسل للمحاسبة · SENT مرسلة للتسعير والفوترة ·
- * DELIVERED سُلّمت البضاعة ولم تُعتمد · APPROVED معتمدة. (الملغاة بلا حالة)
+ * حالة سير فاتورة البيع، متزامنة مع حالة الحجز المرتبط (لا حالات مكررة):
+ * DRAFT مسودة عادية · RESERVED محجوزة (مرتبطة بحجز لم يُرسل) · SENT بانتظار التسعير · PROCESSING قيد المعالجة ·
+ * PRICED مسعّرة بانتظار الاعتماد · APPROVED معتمدة. DELIVERED علامة تسليم مستقلة لها أولوية العرض. (الملغاة بلا حالة)
  */
 export const SALES_WORKFLOW_STATE_SQL = `(CASE
   WHEN si.document_status = 'CONFIRMED' THEN 'APPROVED'
   WHEN si.document_status <> 'DRAFT' THEN NULL
   WHEN si.goods_delivered_at IS NOT NULL THEN 'DELIVERED'
-  WHEN ${SALES_SENT_SQL} THEN 'SENT'
+  WHEN ${SALES_RES_ACC_STATUS} = 'PENDING_PRICING' THEN 'SENT'
+  WHEN ${SALES_RES_ACC_STATUS} = 'IN_PROCESS' AND ${SALES_UNPRICED_LINE} THEN 'PROCESSING'
+  WHEN ${SALES_RES_ACC_STATUS} = 'IN_PROCESS' THEN 'PRICED'
   WHEN si.stock_reservation_id IS NOT NULL THEN 'RESERVED'
   ELSE 'DRAFT' END)`;
 
-/** مسودة فاتورة بيع مطلوبة للتسعير = أُرسلت فعلاً للمحاسبة ولم تُسلَّم بعد (المسلّمة غير المعتمدة قائمة مستقلة). */
-export const SALES_NEEDS_PRICING_SQL = `(si.document_status = 'DRAFT' AND si.goods_delivered_at IS NULL AND ${SALES_SENT_SQL})`;
+/** مسودة فاتورة بيع مطلوبة للتسعير = أُرسلت فعلاً للمحاسب (بانتظار التسعير أو قيد المعالجة بسطور غير مسعّرة) ولم تُسلَّم بعد. */
+export const SALES_NEEDS_PRICING_SQL = `(si.document_status = 'DRAFT' AND si.goods_delivered_at IS NULL AND ${SALES_RES_ACC_STATUS} IS NOT NULL
+  AND (${SALES_RES_ACC_STATUS} = 'PENDING_PRICING' OR ${SALES_UNPRICED_LINE}))`;
 
 /** حالة التسعير الموحّدة: WAITING / PARTIAL / FULL للمسودات، APPROVED للمعتمدة (الملغاة بلا حالة). */
 const pricingStateSql = (h: string, l: string, priceCol: string) => `(CASE

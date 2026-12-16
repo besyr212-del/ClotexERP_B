@@ -30,13 +30,14 @@ export interface ReservationFilters {
 export interface ReservationRoll {
   seq: number; rollId: string; barcode: string; rollNo: string | null; lot: string | null; entryBasis: string | null; lengthM: number; weightKg: number | null;
   itemId: string; materialName: string | null; dsam: string | null; colorId: string | null; colorName: string | null; colorCode: string | null;
-  sold: boolean; removed: boolean; orderLineId: string | null;
+  sold: boolean; removed: boolean; cancelledWithDoc?: boolean; orderLineId: string | null;
 }
 export interface ReservationDetail {
   header: {
     id: string; reservationNo: string; status: ReservationStatus; customerId: string; customerName: string; orderId: string | null; orderNo: string | null;
     externalRef: string | null; warehouseId: string | null; warehouseName: string | null; expiresOn: string | null; notes: string | null; invoiceId: string | null;
-    invoiceNo: string | null; sentToAccountingAt: string | null; cancelReason: string | null; createdAt: string; updatedAt: string; userName: string | null;
+    invoiceNo: string | null; sentToAccountingAt: string | null; sentByName?: string | null; cancelReason: string | null; cancelledAt?: string | null; cancelledByName?: string | null;
+    createdAt: string; updatedAt: string; userName: string | null;
   };
   rolls: ReservationRoll[]; totals: { rolls: number; meters: number; kg: number };
   notes: Array<{ id: string; body: string; created_at: string; user_name: string | null }>;
@@ -56,7 +57,7 @@ export interface AvailabilityTotals {
   rolls: { physical: number; reserved: number; available: number }; meters: { physical: number; reserved: number; available: number };
   kg: { physical: number; reserved: number; available: number }; reservedBy: { reservation: number; draftSale: number; order: number };
 }
-export interface ReservationNotice { id: string; reservationId: string; kind: string; audience: string; title: string; detail: string | null; createdAt: string; read: boolean }
+export interface ReservationNotice { id: string; reservationId: string; invoiceId?: string | null; kind: string; audience: string; title: string; detail: string | null; createdAt: string; read: boolean }
 
 const B = '/api/stock-reservations';
 const json = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) });
@@ -91,7 +92,9 @@ export const cancelReservation = (id: string, reason: string, cancelDraftInvoice
   apiFetch<{ ok: boolean; data: { released: number; cancelledDraftInvoice: string | null } }>(`${B}/${id}/cancel`, json({ reason, ...(cancelDraftInvoice ? { cancelDraftInvoice: true } : {}) }));
 export const requestCancellation = (id: string, reason: string) => apiFetch<{ ok: boolean }>(`${B}/${id}/cancel-request`, json({ reason }));
 export const getLegacyReservation = (kind: 'DRAFT_SALE' | 'ORDER', id: string) => apiFetch<{ ok: boolean; data: ReservationDetail }>(`${B}/legacy/${kind}/${id}`).then((r) => r.data);
-export const adoptDraftSale = (invoiceId: string) => apiFetch<{ ok: boolean; data: { id: string; reservationNo: string; invoiceNo: string } }>(`${B}/adopt/${invoiceId}`, json({})).then((r) => r.data);
+export const adoptDraftSale = (invoiceId: string, send = false) => apiFetch<{ ok: boolean; data: { id: string; reservationNo: string; invoiceNo: string; sent?: boolean } }>(`${B}/adopt/${invoiceId}`, json(send ? { send: true } : {})).then((r) => r.data);
+/** استرجاع للحجز: مباشر قبل بدء المعالجة (DIRECT) وإلا طلب موافقة للمحاسب (REQUESTED). */
+export const recallReservation = (id: string, reason?: string) => apiFetch<{ ok: boolean; data: { mode: 'DIRECT' | 'REQUESTED' | 'ALREADY' } }>(`${B}/${id}/recall`, json(reason ? { reason } : {})).then((r) => r.data);
 export const adoptOrderHolds = (orderId: string) => apiFetch<{ ok: boolean; data: { id: string; reservationNo: string; orderNo: string } }>(`${B}/adopt-order/${orderId}`, json({})).then((r) => r.data);
 export const assignRollLine = (id: string, rollId: string, orderLineId: string | null) => apiFetch<{ ok: boolean }>(`${B}/order-link/${id}/roll`, patch({ rollId, orderLineId }));
 export const getAvailability = (q: { itemId?: string; colorId?: string; warehouseId?: string; barcode?: string; lot?: string } = {}) => {
