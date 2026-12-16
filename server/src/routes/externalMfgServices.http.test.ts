@@ -290,6 +290,15 @@ test('external manufacturing: supplier services, prices, per-roll services, bill
     assert.equal(/costByService|costByItem|invoiced|prices|pendingAmounts/.test(keeperSummary), false, 'كشف المصنعية بلا مبالغ لمسؤول المخزون');
     const accSummary = data<{ costByService: Array<{ service: string }>; invoices: unknown[] }>(await call('GET', `${SE}/suppliers/${s1}/summary`));
     assert.ok(accSummary.costByService.length >= 1 && accSummary.invoices.length >= 1);
+    // باركود مقترح من الشاشة تعارض مع توب حُفظ من جهاز آخر: الاستلام لا ينهار كله — يُستبدل بالمقترح الحرّ؛ واليدوي يُرفض باسم الباركود.
+    const usedBc = (await q("SELECT r.barcode FROM external_job_return_lines l JOIN fabric_rolls r ON r.id=l.result_roll_id WHERE l.job_id=$1 ORDER BY r.length_m DESC LIMIT 1", [L.jobId]))[0].barcode as string;
+    const clash = legacyBody({ supplierReceiptNo: 'OLD-CLASH', lines: [{ itemId: itA, lengthM: 10, colorId: c1, barcode: usedBc, barcodeAuto: true }, { itemId: itA, lengthM: 11, colorId: c1 }] });
+    const okClash = await call('POST', `${SE}/legacy-receipt`, clash, T.keeper);
+    assert.equal(okClash.statusCode, 201, okClash.body);
+    const newBcs = (await q("SELECT r.barcode FROM external_job_return_lines l JOIN fabric_rolls r ON r.id=l.result_roll_id WHERE l.job_id=$1", [data<{ jobId: string }>(okClash).jobId])).map((r) => r.barcode);
+    assert.equal(newBcs.length, 2); assert.ok(!newBcs.includes(usedBc), 'استُبدل الباركود المتعارض'); assert.equal(new Set(newBcs).size, 2);
+    const manual = await call('POST', `${SE}/legacy-receipt`, legacyBody({ supplierReceiptNo: 'OLD-MAN', lines: [{ itemId: itA, lengthM: 10, colorId: c1, barcode: usedBc }] }), T.keeper);
+    assert.equal(manual.statusCode, 409); assert.ok(manual.body.includes(usedBc), 'الرسالة تسمّي الباركود');
     setPoolOverrideForTests(null);
     await app.close();
   } finally {

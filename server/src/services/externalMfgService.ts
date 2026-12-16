@@ -202,7 +202,7 @@ const legacySchema = z.object({
   billingStatus: z.enum(['UNBILLED', 'PARTIAL', 'FULL', 'UNKNOWN']).default('UNKNOWN'), billingNote: z.string().trim().max(500).nullable().optional(),
   destinationWarehouseId: uuid, destinationLocationId: uuid.nullable().optional(),
   lines: z.array(z.object({
-    itemId: uuid, variantId: uuid.nullable().optional(), lengthM: amountS, weightKg: amountS.nullable().optional(), barcode: z.string().trim().min(1).max(200).optional(), lotNo: z.string().trim().max(120).nullable().optional(), entryBasis: z.enum(['LENGTH', 'WEIGHT']).default('LENGTH'),
+    itemId: uuid, variantId: uuid.nullable().optional(), lengthM: amountS, weightKg: amountS.nullable().optional(), barcode: z.string().trim().min(1).max(200).optional(), barcodeAuto: z.boolean().optional(), lotNo: z.string().trim().max(120).nullable().optional(), entryBasis: z.enum(['LENGTH', 'WEIGHT']).default('LENGTH'),
     colorId: uuid.nullable().optional(), colorName: z.string().trim().max(200).optional(), colorCode: z.string().trim().max(100).optional(),
     widthCm: amountS.nullable().optional(), gsm: amountS.nullable().optional(), defective: z.boolean().default(false), defectReason: z.enum(['DYE_HOUSE', 'INTERNAL_KNITTING', 'OTHER']).optional(),
     responsibleParty: z.string().trim().max(2000).optional(), notes: z.string().trim().max(2000).optional(), serviceIds: z.array(uuid).max(30).optional(),
@@ -263,7 +263,7 @@ export async function createLegacyReceipt(db: PoolClient, companyId: string, use
     for (const sid of lineSvc) if (!byCatalog.has(sid)) fail('خدمة التوب ليست ضمن خدمات الاستلام');
     // نفس منطق الاستلام التفصيلي الحالي تماماً (باركود/جودة/لون/خامة/مستودع/حركة)، لكن بلا سطر إرسال أصل ولا خصم.
     const made = await createReturnedRoll(db, { companyId, userId, jobId: job.id, jobNo, supplierId: input.supplierId, batchId: batch.id, warehouseId: input.destinationWarehouseId, locationId: input.destinationLocationId || null,
-      itemId: l.itemId, variantId: l.variantId ?? null, colorId: l.colorId ?? null, colorName: l.colorName, colorCode: l.colorCode, barcode: l.barcode, lotNo: l.lotNo ?? null, entryBasis: l.entryBasis, lengthM: l.lengthM, weightKg: l.weightKg ?? null,
+      itemId: l.itemId, variantId: l.variantId ?? null, colorId: l.colorId ?? null, colorName: l.colorName, colorCode: l.colorCode, barcode: l.barcode, autoBarcode: l.barcodeAuto, lotNo: l.lotNo ?? null, entryBasis: l.entryBasis, lengthM: l.lengthM, weightKg: l.weightKg ?? null,
       widthCm: l.widthCm ?? null, gsm: l.gsm ?? null, unitCost: null, currency: null, defective: l.defective, defectReason: l.defectReason, responsibleParty: l.responsibleParty, notes: l.notes, source: null });
     newRollIds.push(made.rollId);
     for (const sid of new Set(lineSvc)) await db.query('INSERT INTO external_job_return_line_services (return_line_id, service_id) VALUES ($1,$2)', [made.returnLineId, byCatalog.get(sid)]);

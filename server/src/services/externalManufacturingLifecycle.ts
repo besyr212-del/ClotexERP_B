@@ -331,7 +331,7 @@ const returnSchema = z.object({
     resultItemId: uuid.optional(), resultVariantId: uuid.nullable().optional(),
     targetRef: z.object({ customerOrderId: uuid.nullable(), customerOrderLineId: uuid.nullable() }).strict().optional(),
     lengthM: amount, weightKg: optionalAmount, entryBasis: z.enum(['LENGTH', 'WEIGHT']).optional(),
-    barcode: z.string().trim().min(1).max(200).optional(), lotNo: z.string().trim().max(120).nullable().optional(), colorId: uuid.nullable().optional(),
+    barcode: z.string().trim().min(1).max(200).optional(), barcodeAuto: z.boolean().optional(), lotNo: z.string().trim().max(120).nullable().optional(), colorId: uuid.nullable().optional(),
     colorName: z.string().trim().max(200).optional(), colorCode: z.string().trim().max(100).optional(),
     widthCm: optionalAmount, gsm: optionalAmount,
     defective: z.boolean().default(false), defectReason: z.enum(['DYE_HOUSE', 'INTERNAL_KNITTING', 'OTHER']).optional(),
@@ -434,7 +434,7 @@ export async function receiveManufacturingBatch(db: Db, companyId: string, userI
     if (kgJob !== (l.entryBasis === 'WEIGHT')) fail(kgJob ? 'هذه المهمة بوحدة الكيلو: أدخل الأتواب الراجعة بالوزن (كغ)' : 'هذه المهمة بالأمتار: لا يمكن استلام أتواب بالوزن عليها');
     const made = await createReturnedRoll(db, { companyId, userId, jobId, jobNo: job.job_no, entryBasis: kgJob ? 'WEIGHT' : 'LENGTH', supplierId: job.supplier_id, batchId: batch.id, warehouseId: input.destinationWarehouseId, locationId: input.destinationLocationId || null,
       itemId: l.resultItemId ?? source.sent_item_id ?? source.item_id, variantId: l.resultVariantId ?? null, colorId: l.colorId ?? null, colorName: l.colorName, colorCode: l.colorCode, fallbackColorId: source.sent_color_id,
-      barcode: l.barcode, lotNo: l.lotNo ?? null, lengthM: l.lengthM, weightKg: l.weightKg ?? null, widthCm: width, gsm, unitCost, currency: source.sent_currency_code ?? source.currency_code,
+      barcode: l.barcode, autoBarcode: l.barcodeAuto, lotNo: l.lotNo ?? null, lengthM: l.lengthM, weightKg: l.weightKg ?? null, widthCm: width, gsm, unitCost, currency: source.sent_currency_code ?? source.currency_code,
       defective: l.defective, defectReason: l.defectReason, responsibleParty: l.responsibleParty, notes: l.notes, source: { lineId: source.id, rollId: source.roll_id, barcode: source.sent_barcode } });
     const roll = { id: made.rollId };
     newRollIds.push(roll.id);
