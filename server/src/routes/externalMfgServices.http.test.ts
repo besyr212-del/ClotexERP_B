@@ -290,15 +290,27 @@ test('external manufacturing: supplier services, prices, per-roll services, bill
     assert.equal(/costByService|costByItem|invoiced|prices|pendingAmounts/.test(keeperSummary), false, 'كشف المصنعية بلا مبالغ لمسؤول المخزون');
     const accSummary = data<{ costByService: Array<{ service: string }>; invoices: unknown[] }>(await call('GET', `${SE}/suppliers/${s1}/summary`));
     assert.ok(accSummary.costByService.length >= 1 && accSummary.invoices.length >= 1);
-    // باركود مقترح من الشاشة تعارض مع توب حُفظ من جهاز آخر: الاستلام لا ينهار كله — يُستبدل بالمقترح الحرّ؛ واليدوي يُرفض باسم الباركود.
+    // تعارض باركود: يُرفض الاستلام كله قبل أي كتابة، ويُسمّى كل توب متعارض (لا استبدال صامت)، وغير المتعارض لا يُحفظ جزئياً.
     const usedBc = (await q("SELECT r.barcode FROM external_job_return_lines l JOIN fabric_rolls r ON r.id=l.result_roll_id WHERE l.job_id=$1 ORDER BY r.length_m DESC LIMIT 1", [L.jobId]))[0].barcode as string;
-    const clash = legacyBody({ supplierReceiptNo: 'OLD-CLASH', lines: [{ itemId: itA, lengthM: 10, colorId: c1, barcode: usedBc, barcodeAuto: true }, { itemId: itA, lengthM: 11, colorId: c1 }] });
-    const okClash = await call('POST', `${SE}/legacy-receipt`, clash, T.keeper);
-    assert.equal(okClash.statusCode, 201, okClash.body);
-    const newBcs = (await q("SELECT r.barcode FROM external_job_return_lines l JOIN fabric_rolls r ON r.id=l.result_roll_id WHERE l.job_id=$1", [data<{ jobId: string }>(okClash).jobId])).map((r) => r.barcode);
-    assert.equal(newBcs.length, 2); assert.ok(!newBcs.includes(usedBc), 'استُبدل الباركود المتعارض'); assert.equal(new Set(newBcs).size, 2);
-    const manual = await call('POST', `${SE}/legacy-receipt`, legacyBody({ supplierReceiptNo: 'OLD-MAN', lines: [{ itemId: itA, lengthM: 10, colorId: c1, barcode: usedBc }] }), T.keeper);
-    assert.equal(manual.statusCode, 409); assert.ok(manual.body.includes(usedBc), 'الرسالة تسمّي الباركود');
+    const before = (await q("SELECT count(*)::int n FROM fabric_rolls WHERE company_id=$1", [co]))[0].n;
+    const clash = await call('POST', `${SE}/legacy-receipt`, legacyBody({ supplierReceiptNo: 'OLD-CLASH', lines: [{ itemId: itA, lengthM: 10, colorId: c1, barcode: usedBc }, { itemId: itA, lengthM: 11, colorId: c1, barcode: '0999991' }, { itemId: itA, lengthM: 12, colorId: c1, barcode: '0999991' }] }), T.keeper);
+    assert.equal(clash.statusCode, 409);
+    assert.equal(clash.json().code, 'BARCODE_CONFLICT');
+    assert.deepEqual(clash.json().conflicts.map((c: { index: number; reason: string }) => [c.index, c.reason]), [[0, 'EXISTS'], [2, 'DUPLICATE_IN_REQUEST']]);
+    assert.ok(clash.body.includes(usedBc), 'الرسالة تسمّي الباركود');
+    assert.equal((await q("SELECT count(*)::int n FROM fabric_rolls WHERE company_id=$1", [co]))[0].n, before, 'لم يُحفظ أي توب');
+    // الحجز دائم: باركود محجوز لمستخدم آخر منذ ساعتين يبقى محجوزاً ولا يُعاد منحه، والإدخال اليدوي له يُرفض.
+    const { reserveNextBarcode, generateBarcode } = await import('../utils/rollHelpers.js');
+    const rc = db;
+    {
+      const resvA = await reserveNextBarcode(rc as never, co, null);
+      await rc.query("UPDATE roll_barcode_reservations SET reserved_at = now() - interval '2 hours' WHERE company_id=$1 AND barcode=$2", [co, resvA]);
+      const gen = await generateBarcode(rc as never, co);
+      assert.notEqual(gen, resvA, 'الحجز القديم لا يُعاد منحه');
+      assert.ok(Number(gen) > Number(resvA));
+      const manualReserved = await call('POST', `${SE}/legacy-receipt`, legacyBody({ supplierReceiptNo: 'OLD-RSV', lines: [{ itemId: itA, lengthM: 10, colorId: c1, barcode: resvA }] }), T.keeper);
+      assert.equal(manualReserved.statusCode, 409); assert.equal(manualReserved.json().conflicts[0].reason, 'RESERVED');
+    }
     setPoolOverrideForTests(null);
     await app.close();
   } finally {

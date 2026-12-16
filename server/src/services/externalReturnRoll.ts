@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import { generateBarcode, calcWeight } from '../utils/rollHelpers.js';
+import { generateBarcode, calcWeight, collectBarcodeConflicts, barcodeConflictError } from '../utils/rollHelpers.js';
 import { findOrCreateColor } from './purchaseInvoiceService.js';
 
 const fail = (message: string, code = 'VALIDATION'): never => { throw Object.assign(new Error(message), { code }); };
@@ -9,7 +9,7 @@ export interface ReturnedRollInput {
   warehouseId: string; locationId?: string | null;
   itemId: string; variantId?: string | null;
   colorId?: string | null; colorName?: string; colorCode?: string; fallbackColorId?: string | null;
-  barcode?: string; /** الباركود اقتراح من النظام (لا مسح/إدخال يدوي): عند تعارضه مع توب موجود يُستبدل برقم حرّ بدل فشل الاستلام كله. */ autoBarcode?: boolean; lotNo?: string | null; /** WEIGHT: lengthM هو الكيلوغرامات نفسها (مهمة بوحدة الكيلو). */ entryBasis?: 'LENGTH' | 'WEIGHT'; lengthM: number; weightKg?: number | null; widthCm?: number | string | null; gsm?: number | string | null;
+  barcode?: string; lotNo?: string | null; /** WEIGHT: lengthM هو الكيلوغرامات نفسها (مهمة بوحدة الكيلو). */ entryBasis?: 'LENGTH' | 'WEIGHT'; lengthM: number; weightKg?: number | null; widthCm?: number | string | null; gsm?: number | string | null;
   unitCost?: number | string | null; currency?: string | null;
   defective: boolean; defectReason?: 'DYE_HOUSE' | 'INTERNAL_KNITTING' | 'OTHER'; responsibleParty?: string; notes?: string;
   /** سطر الإرسال الأصل؛ null للاستلام المرحّل من البرنامج القديم (لا إرسالية سابقة). */
@@ -26,13 +26,10 @@ export async function createReturnedRoll(db: Pick<PoolClient, 'query'>, i: Retur
   if (i.colorId && !(await db.query('SELECT 1 FROM fabric_colors WHERE company_id=$1 AND id=$2', [companyId, i.colorId])).rows.length) fail('اللون غير صالح');
   if (!(await db.query('SELECT 1 FROM fabric_items WHERE company_id=$1 AND id=$2', [companyId, i.itemId])).rows.length) fail('الخامة غير صالحة');
   if (i.variantId && !(await db.query('SELECT 1 FROM fabric_item_variants WHERE company_id=$1 AND id=$2 AND item_id=$3', [companyId, i.variantId, i.itemId])).rows.length) fail('فاريانت الخامة غير صالح');
-  let barcode = i.barcode || await generateBarcode(db as PoolClient, companyId);
-  const taken = async (b: string) => (await db.query('SELECT 1 FROM fabric_rolls WHERE company_id=$1 AND barcode=$2', [companyId, b])).rows.length > 0;
-  if (await taken(barcode)) {
-    if (i.autoBarcode) barcode = await generateBarcode(db as PoolClient, companyId);
-    else fail(`الباركود ${barcode} مستخدم لتوب آخر؛ اختر باركوداً جديداً مع الاحتفاظ بارتباطه بالأصلي`, 'DUPLICATE');
-    if (await taken(barcode)) fail(`تعذّر توليد باركود حرّ بدل ${i.barcode}`, 'DUPLICATE');
-  }
+  const barcode = i.barcode || await generateBarcode(db as PoolClient, companyId);
+  // الباركود لا يُستبدل تلقائياً أبداً بعد تخصيصه (قد يكون طُبع): التعارض يُرفض باسم الباركود.
+  const clash = await collectBarcodeConflicts(db as PoolClient, companyId, i.userId, [barcode]);
+  if (clash.length) throw barcodeConflictError(clash);
   const status = i.defective ? 'RESERVED' : 'AVAILABLE';
   const colorId = i.colorName || i.colorCode ? await findOrCreateColor(db as PoolClient, companyId, i.colorName || '', i.colorCode || '', i.itemId) : i.colorId ?? i.fallbackColorId ?? null;
   const width = i.widthCm == null ? null : Number(i.widthCm), gsm = i.gsm == null ? null : Number(i.gsm);

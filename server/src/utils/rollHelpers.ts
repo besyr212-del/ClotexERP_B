@@ -45,9 +45,9 @@ export async function claimBarcodeIfFree(db: DbQuery, companyId: string, barcode
     [companyId, barcode],
   );
   if (rows.length === 0) {
-    // محجوز لمستخدم آخر عبر «الباركود التالي» (خلال 30 دقيقة)؟ صاحب الحجز وحده يستعمله.
+    // محجوز عبر «الباركود التالي»؟ الحجز دائم (لا ينتهي ولا يُعاد منحه): صاحبه وحده يستعمله، ويبقى محجوزاً حتى لو أُلغيت العملية.
     const res = await db.query<{ reserved_by: string | null }>(
-      `SELECT reserved_by FROM roll_barcode_reservations WHERE company_id=$1 AND barcode=$2 AND reserved_at > now() - interval '30 minutes'`,
+      `SELECT reserved_by FROM roll_barcode_reservations WHERE company_id=$1 AND barcode=$2`,
       [companyId, barcode],
     );
     if (res.rows.length && !(userId && res.rows[0].reserved_by === userId)) return false;
@@ -63,26 +63,67 @@ export async function claimBarcodeIfFree(db: DbQuery, companyId: string, barcode
  */
 export type BarcodeBlocker =
   | { reason: 'EXISTS'; rollId: string; status: string; lengthM: number; itemName: string | null; createdAt: string }
+  | { reason: 'RESERVED'; reservedAt: string }
   | { reason: 'BUSY' };
-export async function barcodeSaveBlocker(db: DbQuery, companyId: string, barcode: string): Promise<BarcodeBlocker | null> {
+export interface BarcodeConflict { index: number; barcode: string; reason: 'EXISTS' | 'RESERVED' | 'DUPLICATE_IN_REQUEST'; itemName?: string | null; status?: string; createdAt?: string }
+/** يفحص كل الباركودات المُدخلة دفعة واحدة قبل أي كتابة: يعيد كل التعارضات (لا أولها فقط) ليُعالَج التوب المتعارض دون فقدان بقية الأتواب. */
+export async function collectBarcodeConflicts(db: DbQuery, companyId: string, userId: string | null, barcodes: Array<string | null | undefined>): Promise<BarcodeConflict[]> {
+  const out: BarcodeConflict[] = []; const seen = new Map<string, number>();
+  for (let i = 0; i < barcodes.length; i++) {
+    const b = barcodes[i]?.trim(); if (!b) continue;
+    const key = b.toUpperCase();
+    if (seen.has(key)) { out.push({ index: i, barcode: b, reason: 'DUPLICATE_IN_REQUEST' }); continue; }
+    seen.set(key, i);
+    const { rows } = await db.query<{ status: string; name: string | null; created_at: string }>(
+      `SELECT r.status, i.name, r.created_at::text AS created_at FROM fabric_rolls r LEFT JOIN fabric_items i ON i.id=r.item_id AND i.company_id=r.company_id
+        WHERE r.company_id=$1 AND upper(btrim(r.barcode))=upper(btrim($2)) LIMIT 1`, [companyId, b]);
+    if (rows.length) { out.push({ index: i, barcode: b, reason: 'EXISTS', itemName: rows[0].name, status: rows[0].status, createdAt: rows[0].created_at }); continue; }
+    const rs = await db.query<{ reserved_by: string | null }>('SELECT reserved_by FROM roll_barcode_reservations WHERE company_id=$1 AND barcode=$2', [companyId, b]);
+    if (rs.rows.length && !(userId && rs.rows[0].reserved_by === userId)) out.push({ index: i, barcode: b, reason: 'RESERVED' });
+  }
+  return out;
+}
+export function barcodeConflictError(conflicts: BarcodeConflict[]) {
+  const first = conflicts[0];
+  const why = (c: BarcodeConflict) => c.reason === 'EXISTS' ? `مستخدم لتوب موجود (${c.itemName ?? '—'}، ${c.status ?? ''})` : c.reason === 'RESERVED' ? 'محجوز لمستخدم آخر' : 'مكرر ضمن الأتواب المُدخلة';
+  const list = conflicts.slice(0, 5).map((c) => `التوب رقم ${c.index + 1} — الباركود ${c.barcode}: ${why(c)}`).join('؛ ');
+  return Object.assign(new Error(`لم يُحفظ شيء — ${conflicts.length} توب بباركود متعارض: ${list}${conflicts.length > 5 ? '…' : ''}. بياناتك محفوظة على الشاشة؛ عدّل الباركود المحدد أو اطلب تخصيص أرقام جديدة له.`), { code: 'BARCODE_CONFLICT', conflicts, firstBarcode: first.barcode });
+}
+export async function barcodeSaveBlocker(db: DbQuery, companyId: string, barcode: string, userId?: string | null): Promise<BarcodeBlocker | null> {
   const lock = await db.query<{ ok: boolean }>(`SELECT pg_try_advisory_xact_lock(hashtextextended($1::text, 0)) AS ok`, [`roll-barcode:${companyId}:${barcode}`]);
   if (lock.rows[0] && lock.rows[0].ok === false) return { reason: 'BUSY' };
   const { rows } = await db.query<{ id: string; status: string; length_m: string | null; name: string | null; created_at: string }>(
     `SELECT r.id, r.status, r.length_m, i.name, r.created_at::text AS created_at
        FROM fabric_rolls r LEFT JOIN fabric_items i ON i.id=r.item_id AND i.company_id=r.company_id
       WHERE r.company_id=$1 AND upper(btrim(r.barcode))=upper(btrim($2)) LIMIT 1`, [companyId, barcode]);
-  if (!rows.length) return null;
+  if (!rows.length) {
+    // محجوز لمستخدم آخر (مسودة/شاشة مفتوحة عنده): لا يُستعمل بإدخال يدوي كي لا يفشل حفظه لاحقاً.
+    const rs = await db.query<{ reserved_by: string | null; reserved_at: string }>('SELECT reserved_by, reserved_at::text FROM roll_barcode_reservations WHERE company_id=$1 AND barcode=$2', [companyId, barcode]);
+    if (rs.rows.length && !(userId && rs.rows[0].reserved_by === userId)) return { reason: 'RESERVED', reservedAt: rs.rows[0].reserved_at };
+    return null;
+  }
   return { reason: 'EXISTS', rollId: rows[0].id, status: rows[0].status, lengthM: Number(rows[0].length_m ?? 0), itemName: rows[0].name, createdAt: rows[0].created_at };
 }
 
 /**
- * الباركود المقترح للشاشات (قبل الحفظ): يُحجز للمستخدم 30 دقيقة فلا يُعرض على جهاز آخر.
+ * الباركود المقترح للشاشات (قبل الحفظ): يُحجز في قاعدة البيانات فوراً وبشكل دائم للمستخدم (لا ينتهي ولا يُعاد منحه) فلا يُعرض على جهاز آخر.
  * طلبان من الجهاز نفسه يعطيان رقمين مختلفين. الحجز لا يغيّر أي باركود موجود.
  */
 export async function reserveNextBarcode(db: DbQuery, companyId: string, userId: string | null): Promise<string> {
+  // يجب أن يبقى قفل الباركود قائماً حتى يُثبَّت الحجز (COMMIT)، وإلا تسلّل مولّد آخر (استلام/قص) بين الفحص والحجز وأخذ الرقم نفسه.
+  // لذلك مع Pool نفتح معاملة قصيرة خاصة بالحجز؛ ومع عميل داخل معاملة قائمة يكفي قفل تلك المعاملة.
+  if (typeof (db as Pool).totalCount === 'number') {
+    const c = await (db as Pool).connect();
+    try { await c.query('BEGIN'); const b = await reserveNextBarcodeIn(c, companyId, userId); await c.query('COMMIT'); return b; }
+    catch (e) { await c.query('ROLLBACK').catch(() => undefined); throw e; }
+    finally { c.release(); }
+  }
+  return reserveNextBarcodeIn(db, companyId, userId);
+}
+async function reserveNextBarcodeIn(db: DbQuery, companyId: string, userId: string | null): Promise<string> {
   const maxSequential = await db.query<{ max_barcode: string | null }>(
-    `SELECT MAX(barcode)::text AS max_barcode FROM fabric_rolls
-      WHERE company_id=$1 AND barcode ~ '^0[0-9]{6}$'`,
+    `SELECT GREATEST((SELECT MAX(barcode) FROM fabric_rolls WHERE company_id=$1 AND barcode ~ '^0[0-9]{6}$'),
+                    (SELECT MAX(barcode) FROM roll_barcode_reservations WHERE company_id=$1 AND barcode ~ '^0[0-9]{6}$'))::text AS max_barcode`,
     [companyId],
   );
   const current = Number(maxSequential.rows[0]?.max_barcode ?? 0);
@@ -93,8 +134,7 @@ export async function reserveNextBarcode(db: DbQuery, companyId: string, userId:
     if (!(await claimBarcodeIfFree(db, companyId, barcode))) continue;
     const got = await db.query(
       `INSERT INTO roll_barcode_reservations (company_id, barcode, reserved_by) VALUES ($1,$2,$3)
-       ON CONFLICT (company_id, barcode) DO UPDATE SET reserved_by=EXCLUDED.reserved_by, reserved_at=now()
-       WHERE roll_barcode_reservations.reserved_at < now() - interval '30 minutes'
+       ON CONFLICT (company_id, barcode) DO NOTHING
        RETURNING 1`,
       [companyId, barcode, userId],
     );
@@ -105,10 +145,8 @@ export async function reserveNextBarcode(db: DbQuery, companyId: string, userId:
 
 export async function generateBarcode(db: DbQuery, companyId: string): Promise<string> {
   const maxSequential = await db.query<{ max_barcode: string | null }>(
-    `SELECT MAX(barcode)::text AS max_barcode
-       FROM fabric_rolls
-      WHERE company_id=$1
-        AND barcode ~ '^0[0-9]{6}$'`,
+    `SELECT GREATEST((SELECT MAX(barcode) FROM fabric_rolls WHERE company_id=$1 AND barcode ~ '^0[0-9]{6}$'),
+                    (SELECT MAX(barcode) FROM roll_barcode_reservations WHERE company_id=$1 AND barcode ~ '^0[0-9]{6}$'))::text AS max_barcode`,
     [companyId],
   );
   const current = Number(maxSequential.rows[0]?.max_barcode ?? 0);

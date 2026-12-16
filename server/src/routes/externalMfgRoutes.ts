@@ -16,8 +16,13 @@ import {
 function handle(reply: FastifyReply, e: unknown) {
   const err = e as { code?: string; message?: string; issues?: unknown };
   const map: Record<string, number> = { NOT_FOUND: 404, INVALID_STATE: 400, VALIDATION: 400, DUPLICATE: 409, FORBIDDEN: 403 };
+  if (err.code === 'BARCODE_CONFLICT') return reply.status(409).send({ ok: false, message: err.message, code: 'BARCODE_CONFLICT', conflicts: (e as { conflicts?: unknown }).conflicts });
   if (err.code && map[err.code]) return sendError(reply, map[err.code], err.message || 'خطأ', err.code);
-  if (err.issues) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+  if (err.issues) {
+    const first = (err.issues as Array<{ path?: Array<string | number>; message?: string }>)[0];
+    const where = first?.path?.length ? ` — الحقل: ${first.path.map((p) => (typeof p === 'number' ? `السطر ${p + 1}` : p)).join(' › ')}${first.message ? ` (${first.message})` : ''}` : '';
+    return sendError(reply, 400, `بيانات غير صالحة${where}`, 'VALIDATION');
+  }
   throw e;
 }
 /** الأسعار والتكاليف والفوترة: المحاسب أو المدير فقط (نفس قاعدة تسعير المصنعية الحالية) — يفرضها الخادم لا الواجهة. */

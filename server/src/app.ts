@@ -130,6 +130,20 @@ export async function buildApp() {
     }
   });
 
+  // لا فشل صامت: كل عملية كتابة مرفوضة تُسجَّل بالمستخدم والعملية والسبب ومعرّف الطلب والباركودات المتعارضة (دون نسخ الجسم كاملاً).
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (request.method === 'GET' || request.method === 'OPTIONS' || reply.statusCode < 400 || reply.statusCode === 401) return payload;
+    try {
+      const res = typeof payload === 'string' ? JSON.parse(payload) as { code?: string; message?: string; conflicts?: Array<{ barcode: string }> } : {};
+      const body = (request.body ?? {}) as { requestId?: string };
+      request.log.warn({
+        event: 'WRITE_FAILED', userId: request.user?.sub ?? null, username: request.user?.username ?? null, method: request.method, url: request.url.split('?')[0],
+        status: reply.statusCode, code: res.code ?? null, reason: res.message ?? null, requestId: body.requestId ?? null, conflictingBarcodes: res.conflicts?.map((c) => c.barcode) ?? undefined,
+      }, 'write rejected');
+    } catch { /* لا يُعطّل الرد */ }
+    return payload;
+  });
+
   app.addHook('onRequest', async (request, reply) => {
     if (!getEnv().ACTIVATION_REQUIRE_ACTIVE) return;
     const url = request.url.split('?')[0];

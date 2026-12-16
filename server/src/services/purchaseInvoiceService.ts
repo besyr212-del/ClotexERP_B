@@ -2349,8 +2349,8 @@ export async function receiveFabricRoll(client: PoolClient, companyId: string, u
   await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode, stage);
   let barcode = cleanText(p.barcode);
   if (barcode) {
-    const blocked = await barcodeSaveBlocker(client, companyId, barcode);
-    if (blocked) throw Object.assign(new Error(blocked.reason === 'EXISTS' ? `الباركود ${barcode} مستعمل فعلاً لتوب موجود` : `الباركود ${barcode} قيد الحفظ من عملية أخرى؛ أعد المحاولة`), { code: 'VALIDATION' });
+    const blocked = await barcodeSaveBlocker(client, companyId, barcode, userId);
+    if (blocked) throw Object.assign(new Error(blocked.reason === 'EXISTS' ? `الباركود ${barcode} مستعمل فعلاً لتوب موجود` : blocked.reason === 'RESERVED' ? `الباركود ${barcode} محجوز لمستخدم آخر (شاشة مفتوحة عنده)؛ استعمل رقماً آخر أو اترك الخانة ليُولَّد تلقائياً` : `الباركود ${barcode} قيد الحفظ من عملية أخرى؛ أعد المحاولة`), { code: 'VALIDATION' });
   }
   if (!barcode) barcode = await generateBarcode(client, companyId);
   const lengthM = p.byWeight ? Math.max(0, Number(p.weightKg) || 0) : Math.max(0, Number(p.lengthM) || 0);

@@ -281,18 +281,12 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const autoBarcodesRef = useRef<Set<string>>(new Set());
   const generateBarcode = async () => {
     try {
-      if (serverNextBarcodeRef.current == null) {
-        serverNextBarcodeRef.current = Number(await getNextRollBarcode());
-      }
-      const used = new Set(draftRollsRef.current.map((d) => Number(d.barcode)).filter((n) => Number.isFinite(n)));
-      let next = serverNextBarcodeRef.current;
-      while (used.has(next)) next += 1;
-      const generated = String(next).padStart(7, '0');
+      // كل توب يأخذ رقمه من الخادم فيُحجز في قاعدة البيانات فوراً وبشكل دائم (لا عدّ محلي ولا انتهاء صلاحية).
+      const generated = await getNextRollBarcode();
       autoBarcodesRef.current.add(generated);
       setBarcode(generated);
     } catch {
-      // احتياطي صامت — الخانة تبقى كما هي؛ التوليد التسلسلي الحقيقي بالخادم
-      // يعمل بأي حال عند الحفظ لو تُركت فارغة.
+      // احتياطي صامت — الخانة تبقى كما هي؛ التوليد التسلسلي الحقيقي بالخادم يعمل عند الحفظ لو تُركت فارغة.
     }
   };
 
@@ -414,6 +408,78 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [rResponsible, setRResponsible] = useState('');
   const [rLineNotes, setRLineNotes] = useState('');
   const retryRef = useRef<{ payload: string; id: string } | null>(null);
+  /** باركودات رفضها الخادم (تعارض): تُلوَّن صفوفها ويُحتفظ بباقي البيانات. */
+  const [conflictBarcodes, setConflictBarcodes] = useState<string[]>([]);
+  /** استلام حُفظ لكن مسودة البيع لم تُنشأ: بيانات البيع محفوظة هنا لإعادة المحاولة دون إعادة الإدخال. */
+  const [pendingSale, setPendingSale] = useState<{ rollIds: string[]; drafts: DraftRoll[] } | null>(null);
+  const [savedDoc, setSavedDoc] = useState<{ no: string; path: string } | null>(null);
+  type StoredDraft = { savedAt: number; draftRolls: DraftRoll[]; dyePaper: string; legacySupplierId: string; legacyServiceIds: string[]; legacyTypedServices: string[]; legacyDispatchNo: string; legacyBilling: string; legacyBillingNote: string; warehouseId: string; locationId: string; movementDate: string; receiptNotes: string; saleCustomerId: string; retry: { payload: string; id: string } | null };
+  const [restoreOffer, setRestoreOffer] = useState<StoredDraft | null>(null);
+  const errRef = useRef<HTMLDivElement | null>(null);
+  /** خدمات المسودة المستعادة: تُعاد بعد أن يصفّر تأثير تغيّر المورد القائمةَ. */
+  const restoredServicesRef = useRef<{ supplierId: string; serviceIds: string[]; typed: string[] } | null>(null);
+  const hadDraftsRef = useRef(false);
+  const draftKey = `clotex.intakeDraft.v1:${isLegacy ? 'legacy' : receiptJobId ? 'job-' + receiptJobId : 'intake-' + intakeOperationId}`;
+  const clearStoredDraft = () => { try { localStorage.removeItem(draftKey); } catch { /* ignore */ } hadDraftsRef.current = false; };
+  // استعادة مسودة غير محفوظة (إغلاق المتصفح/تحديث الصفحة/فشل الحفظ/انقطاع الاتصال)
+  useEffect(() => {
+    if (isEditMode) return;
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (!raw) return;
+      const st = JSON.parse(raw) as StoredDraft;
+      if (st?.draftRolls?.length) setRestoreOffer(st);
+    } catch { /* مسودة تالفة: تُتجاهل */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const applyRestore = (st: StoredDraft) => {
+    draftRollsRef.current = st.draftRolls; setDraftRolls(st.draftRolls);
+    setDyePaper(st.dyePaper ?? ''); setLegacySupplierId(st.legacySupplierId ?? ''); setLegacyServiceIds(st.legacyServiceIds ?? []); setLegacyTypedServices(st.legacyTypedServices ?? []);
+    setLegacyDispatchNo(st.legacyDispatchNo ?? ''); setLegacyBilling(st.legacyBilling ?? 'UNKNOWN'); setLegacyBillingNote(st.legacyBillingNote ?? '');
+    if (st.warehouseId) setWarehouseId(st.warehouseId); setLocationId(st.locationId ?? ''); if (st.movementDate) setMovementDate(st.movementDate); setReceiptNotes(st.receiptNotes ?? ''); setSaleCustomerId(st.saleCustomerId ?? '');
+    restoredServicesRef.current = st.legacySupplierId ? { supplierId: st.legacySupplierId, serviceIds: st.legacyServiceIds ?? [], typed: st.legacyTypedServices ?? [] } : null;
+    if (isReceipt && st.warehouseId && st.dyePaper?.trim()) setReceiptStep(2); // قائمة الأتواب لا تظهر إلا بالخطوة 2
+    retryRef.current = st.retry ?? null; hadDraftsRef.current = true; setRestoreOffer(null);
+  };
+  // حفظ تلقائي محلي عند كل تغيير (لا يدخل المخزون ولا الحركات المحاسبية: مجرد نسخة في المتصفح)
+  useEffect(() => {
+    if (isEditMode) return;
+    if (draftRolls.length === 0) { if (hadDraftsRef.current) clearStoredDraft(); return; }
+    hadDraftsRef.current = true;
+    try {
+      const st: StoredDraft = { savedAt: Date.now(), draftRolls, dyePaper, legacySupplierId, legacyServiceIds, legacyTypedServices, legacyDispatchNo, legacyBilling, legacyBillingNote, warehouseId, locationId, movementDate, receiptNotes, saleCustomerId, retry: retryRef.current };
+      localStorage.setItem(draftKey, JSON.stringify(st));
+    } catch { /* امتلاء التخزين: لا يعطّل الإدخال */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftRolls, dyePaper, legacySupplierId, legacyServiceIds, legacyTypedServices, legacyDispatchNo, legacyBilling, legacyBillingNote, warehouseId, locationId, movementDate, receiptNotes, saleCustomerId]);
+  // تحذير قبل إغلاق/تحديث الصفحة وفيها أتواب لم تُحفظ
+  useEffect(() => {
+    if (draftRolls.length === 0) return;
+    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', h);
+    return () => window.removeEventListener('beforeunload', h);
+  }, [draftRolls.length]);
+  // الخطأ يظهر دائماً أمام المستخدم (القائمة قد تكون طويلة فيختفي الشريط خارج الشاشة)
+  useEffect(() => { if (saveError) errRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [saveError]);
+  const reassignConflicts = async () => {
+    // إجراء صريح من المستخدم: أرقام جديدة محجوزة بالخادم للأتواب المتعارضة فقط (لم تُطبع ولم تُحفظ بعد)
+    const set = new Set(conflictBarcodes);
+    const next: DraftRoll[] = [];
+    for (const d of draftRollsRef.current) {
+      if (set.has(d.barcode)) { const nb = await getNextRollBarcode(); autoBarcodesRef.current.add(nb); next.push({ ...d, barcode: nb }); } else next.push(d);
+    }
+    draftRollsRef.current = next; setDraftRolls(next); setConflictBarcodes([]); setSaveError(''); retryRef.current = null;
+  };
+  const retryPendingSale = async () => {
+    if (!pendingSale || saving) return;
+    setSaving(true); setSaveError('');
+    try {
+      const inv = await createSaleDraftFor(pendingSale.rollIds, pendingSale.drafts);
+      setPendingSale(null);
+      setSuccessMessage(`تم إنشاء مسودة البيع ${inv ?? ''} بانتظار التسعير`);
+    } catch (e) { setSaveError(`تعذّر إنشاء مسودة البيع: ${(e as Error).message}. بيانات البيع ما زالت محفوظة؛ أعد المحاولة أو أنشئ الفاتورة يدوياً.`); }
+    finally { setSaving(false); }
+  };
 
   useEffect(() => {
     if (!receiptJobId) return;
@@ -435,7 +501,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     void listSuppliers({ isProcessingParty: true } as never).then((r) => setLegacySuppliers((r as unknown as { data: ApiSupplier[] }).data)).catch(() => setLegacySuppliers([]));
   }, [isLegacy]);
   useEffect(() => {
-    setLegacyServiceIds([]); setLegacyServices([]); setLegacyTypedServices([]);
+    const rs = restoredServicesRef.current;
+    if (rs && rs.supplierId === legacySupplierId) { setLegacyServiceIds(rs.serviceIds); setLegacyTypedServices(rs.typed); setLegacyServices([]); restoredServicesRef.current = null; }
+    else { setLegacyServiceIds([]); setLegacyServices([]); setLegacyTypedServices([]); }
     if (!isLegacy || !legacySupplierId) return;
     let active = true;
     void listSupplierServicesApi(legacySupplierId, true).then((r) => { if (active) setLegacyServices(r.filter((x) => x.domain !== 'YARN')); }).catch(() => {});
@@ -1088,8 +1156,13 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   };
 
   /** "حفظ كل الأتواب" — يحوّل كل سطور المسودة لسجلات فعلية بالخادم بالتتابع. */
+  const savingRef = useRef(false);
   const handleFinalSave = async () => {
-    if (saving) return;
+    if (saving || savingRef.current) return;
+    savingRef.current = true;
+    try { await handleFinalSaveInner(); } finally { savingRef.current = false; }
+  };
+  const handleFinalSaveInner = async () => {
     setSaveError('');
     setPrintWarning('');
 
@@ -1140,7 +1213,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           destinationWarehouseId: warehouseId, destinationLocationId: locationId || null,
           lines: draftRolls.map((d, i) => ({
             itemId: resolvedFor[i].itemId, variantId: resolvedFor[i].variantId ?? null, colorId: resolvedFor[i].colorId ?? null,
-            lengthM: d.byWeight ? Number(d.weight) : Number(toMeters(d).toFixed(3)), entryBasis: d.byWeight ? 'WEIGHT' as const : 'LENGTH' as const, weightKg: d.weight > 0 ? d.weight : null, barcode: d.barcode.trim() || undefined, barcodeAuto: autoBarcodesRef.current.has(d.barcode) || undefined, lotNo: d.lotNumber.trim() || null,
+            lengthM: d.byWeight ? Number(d.weight) : Number(toMeters(d).toFixed(3)), entryBasis: d.byWeight ? 'WEIGHT' as const : 'LENGTH' as const, weightKg: d.weight > 0 ? d.weight : null, barcode: d.barcode.trim() || undefined, lotNo: d.lotNumber.trim() || null,
             widthCm: d.rollWidth > 0 ? Number((d.widthUnit === 'cm' ? d.rollWidth : d.rollWidth * 2.54).toFixed(2)) : null,
             gsm: d.weightMultiplier > 0 ? d.weightMultiplier : null,
             defective: Boolean(d.receipt?.defective), defectReason: d.receipt?.defective ? d.receipt.defectReason : undefined,
@@ -1151,15 +1224,27 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         if (!retryRef.current || retryRef.current.payload !== sig) retryRef.current = { payload: sig, id: crypto.randomUUID() };
         try {
           const r = await createLegacyReceiptApi({ ...legacyPayload, requestId: retryRef.current.id });
-          retryRef.current = null;
-          const soldInv = await createSaleDraftFor(r.data.rollIds ?? [], draftRolls).catch((e) => { setSaveError((e as Error).message); return null; });
+          // نجاح الاستلام مؤكَّد من الخادم هنا فقط: لا رسالة نجاح قبله ولا تفريغ للحقول قبله.
+          retryRef.current = null; clearStoredDraft(); setConflictBarcodes([]);
+          const rollIds = r.data.rollIds ?? [];
+          const snapshot = [...draftRolls];
+          setSavedDoc({ no: r.data.jobNo, path: `/purchases/external-jobs/${r.data.jobId}` });
+          let soldInv: string | null = null;
+          if (snapshot.some((d) => d.forSale) && saleCustomerId) {
+            try { soldInv = await createSaleDraftFor(rollIds, snapshot); }
+            catch (e) {
+              setPendingSale({ rollIds, drafts: snapshot });
+              setSaveError(`حُفظ الاستلام ${r.data.jobNo} بنجاح، لكن تعذّر إنشاء مسودة البيع: ${(e as Error).message}. بيانات البيع محفوظة — اضغط «إعادة محاولة إنشاء فاتورة البيع».`);
+            }
+          }
           setDraftRolls([]);
           setSuccessMessage(`تم الاستلام — المرجع الداخلي ${r.data.jobNo}${soldInv ? ` — مسودة بيع ${soldInv} بانتظار التسعير` : ''}`);
-          // لا انتقال تلقائي: يبقى شريط طباعة الستيكرات ظاهراً حتى يضغط المستخدم «العودة لملف المورد»
-          setSessionRollIds(r.data.rollIds ?? []);
+          setSessionRollIds(rollIds);
           setLegacyDoneSupplier(legacySupplierId);
-          void autoPrintRollStickers(r.data.rollIds ?? []);
+          void autoPrintRollStickers(rollIds);
         } catch (error) {
+          const body = (error as { body?: { code?: string; conflicts?: Array<{ barcode: string }> } }).body;
+          if (body?.code === 'BARCODE_CONFLICT') setConflictBarcodes((body.conflicts ?? []).map((c) => c.barcode));
           setSaveError((error as { message?: string }).message ?? t('errors.saveFailedGeneric'));
         } finally {
           setSaving(false);
@@ -1172,7 +1257,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         lines: draftRolls.map((d, i) => ({
           itemId: d.receipt?.itemId || undefined,
           resultItemId: resolvedFor[i].itemId, colorId: resolvedFor[i].colorId, resultVariantId: resolvedFor[i].variantId, lengthM: d.byWeight ? Number(d.weight) : Number(toMeters(d).toFixed(3)), entryBasis: d.byWeight ? 'WEIGHT' as const : 'LENGTH' as const,
-          weightKg: d.weight > 0 ? d.weight : null, barcode: d.barcode.trim() || undefined, barcodeAuto: autoBarcodesRef.current.has(d.barcode) || undefined, lotNo: d.lotNumber.trim() || null,
+          weightKg: d.weight > 0 ? d.weight : null, barcode: d.barcode.trim() || undefined, lotNo: d.lotNumber.trim() || null,
           widthCm: d.rollWidth > 0 ? Number((d.widthUnit === 'cm' ? d.rollWidth : d.rollWidth * 2.54).toFixed(2)) : null,
           gsm: d.weightMultiplier > 0 ? d.weightMultiplier : null,
           defective: Boolean(d.receipt?.defective), defectReason: d.receipt?.defective ? d.receipt.defectReason : undefined,
@@ -1183,15 +1268,22 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       if (!retryRef.current || retryRef.current.payload !== signature) retryRef.current = { payload: signature, id: crypto.randomUUID() };
       try {
         const rr = await manufacturingAction(receiptJobId, 'returns', { ...payload, requestId: retryRef.current.id });
-        retryRef.current = null;
+        retryRef.current = null; clearStoredDraft(); setConflictBarcodes([]);
         const savedIds = rr.data?.rollIds ?? [];
-        const soldInv = await createSaleDraftFor(savedIds, draftRolls).catch((e) => { setSaveError((e as Error).message); return null; });
+        const snapshot = [...draftRolls];
+        let soldInv: string | null = null;
+        if (snapshot.some((d) => d.forSale) && saleCustomerId) {
+          try { soldInv = await createSaleDraftFor(savedIds, snapshot); }
+          catch (e) { setPendingSale({ rollIds: savedIds, drafts: snapshot }); setSaveError(`حُفظ الاستلام بنجاح، لكن تعذّر إنشاء مسودة البيع: ${(e as Error).message}. بيانات البيع محفوظة — اضغط «إعادة محاولة إنشاء فاتورة البيع».`); }
+        }
         setDraftRolls([]);
         setSuccessMessage(tj('lifecycle.returnSaved') + (soldInv ? ` — مسودة بيع ${soldInv} بانتظار التسعير` : ''));
         setSessionRollIds(savedIds);
         if (autoStickers && savedIds.length) { await autoPrintRollStickers(savedIds); setTimeout(() => navigate(`/purchases/external-jobs/${receiptJobId}`), 2500); }
         else if (!savedIds.length) setTimeout(() => navigate(`/purchases/external-jobs/${receiptJobId}`), 900);
       } catch (error) {
+        const body = (error as { body?: { code?: string; conflicts?: Array<{ barcode: string }> } }).body;
+        if (body?.code === 'BARCODE_CONFLICT') setConflictBarcodes((body.conflicts ?? []).map((c) => c.barcode));
         setSaveError((error as { message?: string }).message ?? t('errors.saveFailedGeneric'));
       } finally {
         setSaving(false);
@@ -1431,6 +1523,30 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
 
   return (
     <div className="max-w-5xl mx-auto space-y-6" dir="rtl">
+      {restoreOffer && (
+        <div data-testid="restore-draft" className="fixed top-24 inset-x-0 mx-auto max-w-xl z-[60] bg-amber-50 text-amber-900 p-4 rounded-xl border border-amber-300 font-bold text-center shadow-2xl space-y-2">
+          <div>وُجدت مسودة غير محفوظة ({restoreOffer.draftRolls.length} توب) — آخر حفظ {new Date(restoreOffer.savedAt).toLocaleString('ar')}</div>
+          <div className="flex justify-center gap-2">
+            <button type="button" data-testid="restore-draft-yes" onClick={() => applyRestore(restoreOffer)} className="rounded-lg bg-amber-600 px-4 py-1.5 text-white">استعادة المسودة</button>
+            <button type="button" onClick={() => { clearStoredDraft(); setRestoreOffer(null); }} className="rounded-lg border border-amber-400 bg-white px-4 py-1.5">تجاهل</button>
+          </div>
+        </div>
+      )}
+      {savedDoc && (
+        <div className="fixed bottom-4 right-4 z-[60] flex items-center gap-3 rounded-xl border border-emerald-300 bg-emerald-50 p-3 shadow-2xl" dir="rtl"><span className="text-sm font-bold text-emerald-900">تم حفظ المستند {savedDoc.no}</span><button type="button" data-testid="open-saved-doc" onClick={() => navigate(savedDoc.path)} className="rounded-lg bg-emerald-700 px-4 py-1.5 text-sm font-bold text-white">فتح المستند</button><button type="button" aria-label="إغلاق" onClick={() => setSavedDoc(null)} className="text-emerald-800">×</button></div>
+      )}
+      {saveError && (
+        <div ref={errRef} role="alert" data-testid="save-error" className="fixed bottom-4 inset-x-0 mx-auto max-w-3xl z-[60] bg-rose-50 text-rose-700 p-4 rounded-xl border border-rose-300 font-bold text-center shadow-2xl space-y-2" dir="rtl">
+          <button type="button" aria-label="إغلاق" onClick={() => setSaveError('')} className="absolute left-3 top-2 text-rose-700">×</button>
+          <div>{saveError}</div>
+          {conflictBarcodes.length > 0 && (
+            <button type="button" data-testid="reassign-conflicts" onClick={() => void reassignConflicts()} className="rounded-lg bg-rose-600 px-4 py-1.5 text-white">تخصيص أرقام جديدة للأتواب المتعارضة ({conflictBarcodes.length}) فقط</button>
+          )}
+          {pendingSale && (
+            <button type="button" data-testid="retry-sale" disabled={saving} onClick={() => void retryPendingSale()} className="rounded-lg bg-indigo-600 px-4 py-1.5 text-white disabled:opacity-50">إعادة محاولة إنشاء فاتورة البيع</button>
+          )}
+        </div>
+      )}
       <div className="flex justify-between items-end">
         <div className="flex items-center gap-4">
           <button onClick={() => navigate(-1)} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">
@@ -1751,11 +1867,6 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                 <button type="button" onClick={() => navigate(`/suppliers/${legacyDoneSupplier}/external`)} className="mx-auto block rounded-lg bg-slate-800 px-5 py-2 text-sm font-bold text-white">العودة لملف المورد</button>
               )}
 
-              {saveError && (
-                <div className="bg-rose-50 text-rose-700 p-4 rounded-xl border border-rose-200 font-bold text-center shadow-sm">
-                  {saveError}
-                </div>
-              )}
 
               {printWarning && (
                 <div className="bg-amber-50 text-amber-900 p-4 rounded-xl border border-amber-200 text-sm font-medium text-center shadow-sm">
@@ -2155,6 +2266,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
             showForSale={saleCapable}
             onToggleForSale={handleToggleForSale}
             onToggleAllForSale={handleToggleAllForSale}
+            conflictBarcodes={conflictBarcodes}
           />
         )}
         {isReceipt && receiptStep === 2 && (
@@ -2187,6 +2299,7 @@ const DraftRollsPanel = ({
   showForSale = false,
   onToggleForSale,
   onToggleAllForSale,
+  conflictBarcodes = [],
 }: {
   draftRolls: DraftRoll[];
   categoryApiTree: ApiCategory[];
@@ -2195,6 +2308,7 @@ const DraftRollsPanel = ({
   showForSale?: boolean;
   onToggleForSale?: (localId: string) => void;
   onToggleAllForSale?: () => void;
+  conflictBarcodes?: string[];
 }) => {
   const { t } = useTranslation('createItem');
   const allForSale = draftRolls.length > 0 && draftRolls.every((d) => d.forSale);
@@ -2279,7 +2393,7 @@ const DraftRollsPanel = ({
             </thead>
             <tbody>
               {displayedDraftRolls.map((draft, index) => (
-                <tr key={draft.localId} className={`border-t border-slate-100 ${draft.forSale ? 'bg-emerald-50/50' : ''}`}>
+                <tr key={draft.localId} data-conflict={conflictBarcodes.includes(draft.barcode) ? '1' : undefined} className={`border-t border-slate-100 ${conflictBarcodes.includes(draft.barcode) ? 'bg-rose-100 ring-1 ring-rose-400' : draft.forSale ? 'bg-emerald-50/50' : ''}`}>
                   <td className="px-3 py-2 text-slate-500 font-mono">{index + 1}</td>
                   <td className="px-3 py-2 font-mono text-left" dir="ltr">{draft.barcode || '—'}</td>
                   <td className="px-3 py-2">{materialName(draft) || '—'}</td>

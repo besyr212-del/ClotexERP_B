@@ -55,11 +55,14 @@ test('roll barcode save: reservation by another user never blocks; real duplicat
     const save = (barcode: string, len = 50) => adm('POST', '/api/inventory/rolls', { barcode, itemId: item, warehouseId: wh, lengthM: len });
     // 1) normal flow: suggest then save
     const b1 = await next(); assert.equal((await save(b1)).statusCode, 201);
-    // 2) a suggestion reserved by ANOTHER user must not block saving (it used to answer 409 "already exists")
+    // 2) الحجز دائم (2026-12-16): باركود محجوز لمستخدم آخر لا يُستعمل بإدخال يدوي (409 BARCODE_RESERVED)، وصاحب الحجز نفسه يحفظه.
     const other = randomUUID();
     await q("INSERT INTO users(id,company_id,username,password_hash,role,is_active) VALUES ($1,$2,'o','x','admin',true)", [other, co]);
     await q("INSERT INTO roll_barcode_reservations(company_id,barcode,reserved_by) VALUES ($1,'0000777',$2)", [co, other]);
-    assert.equal((await save('0000777')).statusCode, 201, 'reservation by another user must not block');
+    const blockedByOther = await save('0000777');
+    assert.equal(blockedByOther.statusCode, 409); assert.equal(blockedByOther.json().code, 'BARCODE_RESERVED');
+    await q("INSERT INTO roll_barcode_reservations(company_id,barcode,reserved_by) VALUES ($1,'0000778',$2)", [co, user]);
+    assert.equal((await save('0000778')).statusCode, 201, 'صاحب الحجز يحفظ رقمه');
     // 3) a really existing roll: 409 with the true reason
     const dup = await save(b1);
     assert.equal(dup.statusCode, 409); assert.equal(dup.json().code, 'DUPLICATE');

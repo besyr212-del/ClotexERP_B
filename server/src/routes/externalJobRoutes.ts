@@ -34,6 +34,7 @@ function handleServiceError(reply: FastifyReply, e: unknown) {
   if (err.code === 'INVALID_STATE') return sendError(reply, 400, err.message || 'حالة غير صالحة', 'INVALID_STATE');
   if (err.code === 'INVALID_STOCK') return sendError(reply, 400, err.message || 'مخزون غير صالح', 'INVALID_STOCK');
   if (err.code === 'VALIDATION') return sendError(reply, 400, err.message || 'بيانات غير صالحة', 'VALIDATION');
+  if (err.code === 'BARCODE_CONFLICT') return reply.status(409).send({ ok: false, message: err.message, code: 'BARCODE_CONFLICT', conflicts: (e as { conflicts?: unknown }).conflicts });
   if (err.code === 'DUPLICATE') return sendError(reply, 409, err.message || 'مكرَّر', 'DUPLICATE');
   if (err.code === 'PASSWORD_INVALID') return sendError(reply, 403, 'كلمة المرور غير صحيحة', 'PASSWORD_INVALID');
   if (err.code === 'REAUTH_RATE_LIMITED') return sendError(reply, 429, err.message || 'محاولات كثيرة جداً', 'REAUTH_RATE_LIMITED');

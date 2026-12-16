@@ -1452,7 +1452,10 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     if (!barcode) {
       barcode = await generateBarcode(pool, companyId);
     } else {
-      const blocked = await barcodeSaveBlocker(pool, companyId, barcode);
+      const blocked = await barcodeSaveBlocker(pool, companyId, barcode, req.user!.sub);
+      if (blocked?.reason === 'RESERVED') {
+        return sendError(reply, 409, `الباركود ${barcode} محجوز لمستخدم آخر (شاشة مفتوحة عنده)؛ استعمل رقماً آخر أو اترك الخانة ليُولَّد تلقائياً`, 'BARCODE_RESERVED');
+      }
       if (blocked?.reason === 'EXISTS') {
         return sendError(reply, 409,
           `الباركود ${barcode} مستعمل فعلاً لتوب موجود${blocked.itemName ? ` (${blocked.itemName})` : ''} بطول ${blocked.lengthM} وحالته ${blocked.status}`, 'DUPLICATE');

@@ -19,7 +19,7 @@ function createFakeDb(existingBarcodes: string[]) {
   const rolls: Row[] = existingBarcodes.map((barcode, i) => ({ id: `roll-${i}`, company_id: 'co-1', barcode }));
   const query = async (text: string, params: unknown[] = []): Promise<{ rows: Row[] }> => {
     const sql = norm(text);
-    if (sql.includes('select max(barcode)::text as max_barcode') && sql.includes("barcode ~ '^0[0-9]{6}$'")) {
+    if (sql.includes('as max_barcode') && sql.includes("barcode ~ '^0[0-9]{6}$'")) {
       const [companyId] = params as [string];
       const matching = rolls
         .filter((r) => r.company_id === companyId && /^0[0-9]{6}$/.test(String(r.barcode)))
@@ -30,6 +30,12 @@ function createFakeDb(existingBarcodes: string[]) {
       const [companyId, barcode] = params as [string, string];
       const exists = rolls.some((r) => r.company_id === companyId && r.barcode === barcode);
       return { rows: exists ? [{ id: 'x' }] : [] };
+    }
+    if (sql.includes('pg_try_advisory_xact_lock')) return { rows: [{ ok: true }] };
+    if (sql.includes('from roll_barcode_reservations')) return { rows: [] };
+    if (sql.includes('from fabric_rolls where company_id=$1 and upper(btrim(barcode))')) {
+      const [companyId, barcode] = params as [string, string];
+      return { rows: rolls.some((r) => r.company_id === companyId && String(r.barcode).toUpperCase() === String(barcode).toUpperCase()) ? [{ id: 'x', status: 'AVAILABLE', length_m: '1' }] : [] };
     }
     throw new Error(`Unhandled fake query: ${sql}`);
   };
