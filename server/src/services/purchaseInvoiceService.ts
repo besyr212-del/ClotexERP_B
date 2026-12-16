@@ -819,6 +819,18 @@ export async function updatePurchaseInvoiceDraft(
   }
 }
 
+/** إلغاء مسودة فاتورة شراء (بدل حذفها): تبقى مستنداً ملغى VOIDED بكامل تفاصيلها ورقمها الأصلي. */
+export async function cancelPurchaseInvoiceDraft(client: PoolClient, companyId: string, userId: string | null, invoiceId: string, reason: string): Promise<{ invoiceNo: string }> {
+  const cur = await client.query<{ document_status: string; invoice_no: string }>(
+    `SELECT document_status, invoice_no FROM purchase_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`, [invoiceId, companyId]);
+  if (!cur.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
+  if (cur.rows[0].document_status !== 'DRAFT') throw Object.assign(new Error('لا يمكن إلغاء فاتورة مؤكدة من هنا.'), { code: 'INVALID_STATE' });
+  await client.query(
+    `UPDATE purchase_invoices SET document_status='VOIDED', voided_at=now(), void_reason=$3, voided_by_user_id=$4, updated_at=now() WHERE id=$1 AND company_id=$2`,
+    [invoiceId, companyId, reason.trim() || 'إلغاء مسودة', userId]);
+  return { invoiceNo: cur.rows[0].invoice_no };
+}
+
 export async function deletePurchaseInvoiceDraft(client: PoolClient, companyId: string, invoiceId: string): Promise<void> {
   const cur = await client.query<{ document_status: string }>(
     `SELECT document_status FROM purchase_invoices WHERE id=$1 AND company_id=$2`,

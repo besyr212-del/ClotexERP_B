@@ -150,7 +150,7 @@ test('stock reservation workflow: send to accounting, one linked draft, rolls st
     assert.equal((await svc.listNotifications(client, co, acc, true)).items[0].kind, 'CANCEL_REQUEST');
     const done = await svc.cancelReservation(client, co, acc, r2.id, 'ألغى العميل', { cancelDraftInvoice: true, canAccount: true });
     assert.equal(done.cancelledDraftInvoice != null, true);
-    assert.equal((await q('SELECT count(*)::int n FROM sales_invoices WHERE id=$1', [sx.invoiceId]))[0].n, 0, 'المسودة أُلغيت');
+    assert.equal((await q('SELECT document_status FROM sales_invoices WHERE id=$1', [sx.invoiceId]))[0]?.document_status, 'VOIDED', 'المسودة تبقى مستنداً ملغى لا تُحذف');
     assert.equal(await status(e1), 'AVAILABLE');
     assert.equal((await q("SELECT count(*)::int n FROM inventory_roll_reservations WHERE roll_id=$1 AND released_at IS NULL", [e1]))[0].n, 0);
     det = await svc.getReservationDetail(client, co, r2.id, { events: true });

@@ -121,10 +121,6 @@ test('stock reservations via real routes: warehouse vs accounting separation, no
     // الإعادة للحجز تُخرج الفاتورة من طلبات التسعير تلقائياً حتى إعادة الإرسال
     assert.ok(!(await wfList('SENT')).some((r) => r.id === invId), 'بعد الإعادة لا تبقى SENT');
     assert.ok((await wfList('RESERVED')).some((r) => r.id === invId && !r.needs_pricing), 'بعد الإعادة = RESERVED');
-    // تسليم البضاعة قبل الاعتماد: حالة مستقلة ذات أولوية
-    assert.equal((await adm('POST', `/api/sales-invoices/${invId}/goods-delivered`, { delivered: true })).statusCode, 200);
-    assert.ok((await wfList('DELIVERED')).some((r) => r.id === invId && !r.needs_pricing), 'سُلّمت ولم تُعتمد = DELIVERED');
-    assert.equal((await adm('POST', `/api/sales-invoices/${invId}/goods-delivered`, { delivered: false })).statusCode, 200);
     assert.ok((await wfList('RESERVED')).some((r) => r.id === invId));
     // استرجاع للحجز: مباشر قبل بدء المعالجة، يحفظ نفس الحجز/الفاتورة/الأتواب ويُخرج الفاتورة من طلبات التسعير
     const resNo = (await q('SELECT reservation_no FROM stock_reservations WHERE id=$1', [id]))[0].reservation_no as string;
@@ -179,6 +175,14 @@ test('stock reservations via real routes: warehouse vs accounting separation, no
     assert.equal((await wkc('POST', `/api/stock-reservations/${id}/cancel`, { reason: 'انتهى', cancelDraftInvoice: true })).statusCode, 200);
     for (const r of [r1, r2, r3]) assert.equal((await q('SELECT status FROM fabric_rolls WHERE id=$1', [r]))[0].status, 'AVAILABLE');
     // الإلغاء يلغي الأثر لا التاريخ: الأتواب والكميات والعميل ورقم الفاتورة وسبب الإلغاء وفاعله تبقى
+    // مسودة الفاتورة لا تُحذف: تبقى مستنداً ملغى بكامل سطورها ورقمها ومرتبطة بالحجز
+    const vi = (await q('SELECT invoice_no, document_status, void_reason, voided_by_user_id, stock_reservation_id FROM sales_invoices WHERE id=$1', [invId]))[0];
+    assert.ok(vi, 'المسودة موجودة'); assert.equal(vi.document_status, 'VOIDED'); assert.equal(vi.stock_reservation_id, id); assert.ok(vi.void_reason.includes('انتهى')); assert.equal(vi.voided_by_user_id, wk);
+    assert.ok((await q('SELECT count(*)::int n FROM sales_invoice_lines WHERE invoice_id=$1', [invId]))[0].n >= 1, 'سطور المسودة الملغاة محفوظة');
+    assert.equal((await q("SELECT count(*)::int n FROM journal_entries WHERE source_type='SALES_INVOICE' AND source_id=$1", [invId]))[0].n, 0, 'لا قيود');
+    assert.equal((await q("SELECT count(*)::int n FROM inventory_roll_reservations WHERE reference_type='DRAFT_SALE' AND reference_id=$1 AND released_at IS NULL", [invId]))[0].n, 0, 'أقفال الأتواب محررة');
+    assert.ok(!(await wfList('DRAFT')).some((r) => r.id === invId) && !(await wfList('RESERVED')).some((r) => r.id === invId), 'الملغاة خارج الحالات الفعالة');
+    assert.ok(((await adm('GET', '/api/sales-invoices?documentStatus=VOIDED')).json().rows as { id: string }[]).some((r) => r.id === invId), 'تظهر ضمن الملغاة');
     const cd = (await adm('GET', `/api/stock-reservations/${id}`)).json().data;
     assert.equal(cd.header.status, 'CANCELLED'); assert.equal(cd.header.cancelReason, 'انتهى');
     assert.ok(cd.header.cancelledAt && cd.header.cancelledByName !== undefined, 'تاريخ الإلغاء وفاعله');

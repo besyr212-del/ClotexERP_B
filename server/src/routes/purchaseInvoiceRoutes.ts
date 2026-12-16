@@ -11,7 +11,7 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import {
   confirmPurchaseInvoice,
   createPurchaseInvoice,
-  deletePurchaseInvoiceDraft,
+  cancelPurchaseInvoiceDraft,
   purgeVoidedPurchaseInvoice,
   getPurchaseInvoiceById,
   listPurchaseInvoices,
@@ -352,7 +352,7 @@ export const purchaseInvoiceRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      await deletePurchaseInvoiceDraft(client, companyId, id);
+      await cancelPurchaseInvoiceDraft(client, companyId, req.user!.sub, id, String((req.query as Record<string, string>).reason ?? ''));
       await client.query('COMMIT');
       return reply.send({ ok: true });
     } catch (e: unknown) {

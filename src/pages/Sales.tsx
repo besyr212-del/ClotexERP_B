@@ -5,10 +5,9 @@ import { Plus, Search, Filter } from 'lucide-react';
 import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import { Link, useSearchParams } from 'react-router-dom';
-import { adoptDraftSale, recallReservation } from '../lib/api/stockReservationsApi';
+import { adoptDraftSale, recallReservation, sendToAccounting } from '../lib/api/stockReservationsApi';
 import {
   listSalesInvoices,
-  setSalesInvoiceGoodsDelivered,
   getSalesInvoice,
   confirmSalesInvoice,
   deleteSalesInvoice,
@@ -180,7 +179,7 @@ export const Sales = () => {
   const handleDeleteDraft = async (id: string) => {
     if (
       !window.confirm(
-        t('list.confirmDeleteDraft'),
+        'سيُلغى المسودة وتبقى محفوظة كمستند ملغى بكامل تفاصيلها ورقمها، وتُحرَّر أتوابها. متابعة؟',
       )
     ) {
       return;
@@ -377,24 +376,14 @@ export const Sales = () => {
                                     onClick={() => void runReservationAction(async () => { const r = await adoptDraftSale(invoice.id, true); return `تم الحجز ${r.reservationNo} وأُرسل للمحاسبة`; })}>حجز وإرسال للمحاسبة</button>
                                 </>
                               )}
+                              {invoice.reservationId && invoice.workflowState === 'RESERVED' && (
+                                <button type="button" data-testid="send-btn" className="text-white font-bold bg-amber-500 px-2 py-1 rounded-lg hover:bg-amber-600 transition text-xs"
+                                  onClick={() => void runReservationAction(async () => { await sendToAccounting(invoice.reservationId!); return 'أُرسل للمحاسبة للتسعير والفوترة'; })}>إرسال للمحاسبة</button>
+                              )}
                               {invoice.reservationId && ['SENT', 'PROCESSING', 'PRICED'].includes(invoice.workflowState ?? '') && (
                                 <button type="button" data-testid="recall-btn" className="text-violet-700 font-bold bg-violet-50 px-2 py-1 rounded-lg hover:bg-violet-100 transition text-xs"
                                   onClick={() => void runReservationAction(async () => { const r = await recallReservation(invoice.reservationId!); return r.mode === 'DIRECT' ? 'تم الاسترجاع للحجز — أُزيلت من طلبات التسعير' : 'بدأت المعالجة: أُرسل طلب استرجاع للمحاسب'; })}>استرجاع للحجز</button>
                               )}
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  try {
-                                    await setSalesInvoiceGoodsDelivered(invoice.id, invoice.workflowState !== 'DELIVERED');
-                                    void refresh();
-                                  } catch (e) {
-                                    showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر تسجيل التسليم' });
-                                  }
-                                }}
-                                className="text-rose-700 font-bold bg-rose-50 px-2 py-1 rounded-lg hover:bg-rose-100 transition text-xs"
-                              >
-                                {invoice.workflowState === 'DELIVERED' ? 'إلغاء التسليم' : 'تم التسليم'}
-                              </button>
                               {showMoney && (
                                 <button
                                   type="button"

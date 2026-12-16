@@ -6,7 +6,7 @@ import { todayYmd } from '../utils/businessDate.js';
 import { releaseRollReservation, reserveRoll } from './rollReservationService.js';
 import { createDraftSalesInvoiceForRolls } from './draftSaleFromRollsService.js';
 import { getOrderLineFulfilledMeters } from './customerOrderFulfillmentService.js';
-import { deleteSalesInvoiceDraft, reconcileDraftInvoiceWithRolls } from './salesInvoiceService.js';
+import { cancelSalesInvoiceDraft, reconcileDraftInvoiceWithRolls } from './salesInvoiceService.js';
 import { notifyReservation } from './stockReservationInvoiceHooks.js';
 import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
 
@@ -362,12 +362,12 @@ export async function cancelReservation(db: PoolClient, company: string, user: s
     const inv = (await db.query('SELECT id,invoice_no,document_status FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, res.sales_invoice_id])).rows[0];
     if (inv?.document_status === 'CONFIRMED') fail('الحجز مرتبط بفاتورة بيع معتمدة؛ لا يُلغى من الحجز — تُلغى الفاتورة من شاشة الفواتير', 'INVOICE_CONFIRMED');
     if (inv?.document_status === 'DRAFT') {
-      if (!opts.cancelDraftInvoice) fail(`الحجز مرتبط بمسودة فاتورة ${inv.invoice_no}؛ الإلغاء سيحذف المسودة ويحرر الأتواب غير المباعة. أكّد الإلغاء`, 'DRAFT_INVOICE_LINKED');
+      if (!opts.cancelDraftInvoice) fail(`الحجز مرتبط بمسودة فاتورة ${inv.invoice_no}؛ الإلغاء سيُبقي المسودة كمستند ملغى ويحرر الأتواب غير المباعة. أكّد الإلغاء`, 'DRAFT_INVOICE_LINKED');
       draft = { id: inv.id, invoice_no: inv.invoice_no };
     }
   }
   const rolls = (await db.query('SELECT roll_id FROM stock_reservation_rolls WHERE reservation_id=$1 AND removed_at IS NULL AND sold_at IS NULL', [id])).rows;
-  if (draft) await deleteSalesInvoiceDraft(db, company, draft.id); // يفك الارتباط ويحرر أقفال DRAFT_SALE (إن وُجدت)
+  if (draft) await cancelSalesInvoiceDraft(db, company, user, draft.id, `إلغاء الحجز ${res.reservation_no}: ${reason.trim()}`, { keepReservationLink: true }); // تبقى مسودة ملغاة بكامل سطورها ومرتبطة بالحجز
   for (const r of rolls.sort((a, b) => String(a.roll_id).localeCompare(String(b.roll_id)))) {
     await releaseRollReservation(db, company, user, r.roll_id, { type: 'STOCK_RESERVATION', id, number: res.reservation_no });
   }
@@ -376,7 +376,7 @@ export async function cancelReservation(db: PoolClient, company: string, user: s
   await touch(db, company, user, id, `status='CANCELLED',cancel_reason=$3,cancelled_at=clock_timestamp(),cancelled_by_user_id=$4,invoice_no_snapshot=COALESCE($5,invoice_no_snapshot)`, [reason.trim(), user, invNoSnap]);
   await logEvent(db, company, user, id, res.status === 'DRAFT' ? 'DRAFT_DELETED' : 'CANCELLED', { reason: reason.trim(), released: rolls.length, previousStatus: res.status, cancelledDraftInvoice: draft?.invoice_no ?? null });
   if (draft) {
-    await db.query('INSERT INTO stock_reservation_notes(company_id,reservation_id,body,user_id) VALUES($1,$2,$3,$4)', [company, id, `أُلغيت مسودة الفاتورة ${draft.invoice_no} مع الحجز — السبب: ${reason.trim()}`, user]);
+    await db.query('INSERT INTO stock_reservation_notes(company_id,reservation_id,body,user_id) VALUES($1,$2,$3,$4)', [company, id, `أُلغيت مسودة الفاتورة ${draft.invoice_no} (محفوظة كمستند ملغى) مع الحجز — السبب: ${reason.trim()}`, user]);
     await notifyReservation(db, company, id, 'CANCELLED', 'ACCOUNTING', null, `أُلغي الحجز ${res.reservation_no} ومسودته ${draft.invoice_no}`, reason.trim());
   }
   if (res.created_by_user_id && res.created_by_user_id !== user) {
@@ -488,7 +488,7 @@ export async function listReservations(db: PoolClient, company: string, f: ListF
 
 export async function getReservationDetail(db: PoolClient, company: string, id: string, opts: { events?: boolean } = {}) {
   const h = (await db.query(
-    `SELECT sr.*,c.name AS customer_name,o.order_no,w.name AS warehouse_name,u.full_name AS user_name,COALESCE(si.invoice_no, sr.invoice_no_snapshot) AS invoice_no,cu.full_name AS cancelled_by_name,su.full_name AS sent_by_name
+    `SELECT sr.*,c.name AS customer_name,o.order_no,w.name AS warehouse_name,u.full_name AS user_name,COALESCE(si.invoice_no, sr.invoice_no_snapshot) AS invoice_no,COALESCE(cu.full_name,cu.username) AS cancelled_by_name,COALESCE(su.full_name,su.username) AS sent_by_name
        FROM stock_reservations sr JOIN customers c ON c.id=sr.customer_id LEFT JOIN customer_orders o ON o.id=sr.customer_order_id
        LEFT JOIN warehouses w ON w.id=sr.warehouse_id LEFT JOIN users u ON u.id=sr.created_by_user_id LEFT JOIN sales_invoices si ON si.id=sr.sales_invoice_id
        LEFT JOIN users cu ON cu.id=sr.cancelled_by_user_id LEFT JOIN users su ON su.id=sr.sent_to_accounting_by
