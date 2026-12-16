@@ -1,4 +1,5 @@
 import { withStageConfirm } from '../../lib/api/fabricClassificationApi';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDateSort } from '../../lib/useDateSort';
@@ -111,6 +112,7 @@ export const Transfers = () => {
       setBus((b) => ({ ...b, list: false }));
     }
   }, [search, listFromWarehouseId, listToWarehouseId, dateSort, t]);
+  useLiveRefresh(['inventory'], () => void loadList());
 
   useEffect(() => {
     void (async () => {

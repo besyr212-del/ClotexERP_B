@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useLiveRefresh } from '../../../lib/liveSync';
 import { Link } from 'react-router-dom';
 import { X } from 'lucide-react';
 import { fmtDate } from '../../../lib/dateFormat';
@@ -102,6 +103,7 @@ const DetailDialog: React.FC<{ id: string; onClose: () => void; onChanged: () =>
   const [d, setD] = useState<DmDetail | null>(null); const [reason, setReason] = useState<'hold' | 'cancel' | 'return' | null>(null);
   const [spec, setSpec] = useState<Record<string, string>>({}); const [ready, setReady] = useState(''); const [busy, setBusy] = useState(false);
   const load = useCallback(async () => { const x = await getDirectMfg(id); setD(x); setSpec(Object.fromEntries(Object.entries((x.order.spec as Record<string, unknown>) ?? {}).map(([k, v]) => [k, String(v ?? '')]))); setReady(String(x.order.expectedReadyDate ?? x.order.expected_ready_date ?? '').slice(0, 10)); }, [id]);
+  useLiveRefresh(['samples', 'production'], () => void load());
   useEffect(() => { void load().catch((e) => showToast({ type: 'error', message: msg(e) })); }, [load, showToast]);
   const act = async (fn: () => Promise<unknown>, ok: string) => { if (busy) return; setBusy(true); try { await fn(); showToast({ type: 'success', message: ok }); await load(); onChanged(); } catch (e) { showToast({ type: 'error', message: msg(e) }); } finally { setBusy(false); } };
   if (!d) return <Modal title="تحميل…" onClose={onClose}><p className="text-sm text-slate-500">…</p></Modal>;
@@ -137,6 +139,7 @@ export const DirectMfgPage: React.FC = () => {
   const [rows, setRows] = useState<DmRow[]>([]); const [status, setStatus] = useState(''); const [q, setQ] = useState(''); const [overdue, setOverdue] = useState(false);
   const [create, setCreate] = useState(false); const [open, setOpen] = useState<string | null>(null); const [loading, setLoading] = useState(true);
   const load = useCallback(async () => { setLoading(true); try { setRows(await listDirectMfg({ status, q, overdue })); } catch (e) { showToast({ type: 'error', message: msg(e) }); } finally { setLoading(false); } }, [status, q, overdue, showToast]);
+  useLiveRefresh(['samples', 'production'], () => void load());
   useEffect(() => { void load(); }, [load]);
   return (
     <div className="space-y-3 p-2 sm:p-4" dir="rtl">

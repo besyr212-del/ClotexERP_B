@@ -1449,22 +1449,8 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     }
 
     // Resolve barcode
-    let barcode = normalizeSevenDigitBarcode(d.barcode);
-    if (!barcode) {
-      barcode = await generateBarcode(pool, companyId);
-    } else {
-      const blocked = await barcodeSaveBlocker(pool, companyId, barcode, req.user!.sub);
-      if (blocked?.reason === 'RESERVED') {
-        return sendError(reply, 409, `الباركود ${barcode} محجوز لمستخدم آخر (شاشة مفتوحة عنده)؛ استعمل رقماً آخر أو اترك الخانة ليُولَّد تلقائياً`, 'BARCODE_RESERVED');
-      }
-      if (blocked?.reason === 'EXISTS') {
-        return sendError(reply, 409,
-          `الباركود ${barcode} مستعمل فعلاً لتوب موجود${blocked.itemName ? ` (${blocked.itemName})` : ''} بطول ${blocked.lengthM} وحالته ${blocked.status}`, 'DUPLICATE');
-      }
-      if (blocked?.reason === 'BUSY') {
-        return sendError(reply, 409, `الباركود ${barcode} قيد الحفظ من عملية أخرى الآن؛ أعد المحاولة`, 'BARCODE_BUSY');
-      }
-    }
+    let barcode: string | null | undefined = normalizeSevenDigitBarcode(d.barcode);
+    const needGenerate = !barcode;
 
     // Calculate weight
     const calcWt = d.entryBasis === 'WEIGHT' ? null : calcWeight(d.lengthM, d.widthCm ?? null, d.gsm ?? null);
@@ -1472,6 +1458,18 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      // الباركود يُولَّد/يُفحص داخل معاملة الحفظ نفسها: قفل الباركود يبقى حتى COMMIT فلا يأخذ طلبان متزامنان الرقم نفسه
+      if (needGenerate) {
+        barcode = await generateBarcode(client, companyId);
+      } else {
+        const blocked = await barcodeSaveBlocker(client, companyId, barcode!, req.user!.sub);
+        if (blocked) {
+          await client.query('ROLLBACK');
+          if (blocked.reason === 'RESERVED') return sendError(reply, 409, `الباركود ${barcode} محجوز لمستخدم آخر (شاشة مفتوحة عنده)؛ استعمل رقماً آخر أو اترك الخانة ليُولَّد تلقائياً`, 'BARCODE_RESERVED');
+          if (blocked.reason === 'EXISTS') return sendError(reply, 409, `الباركود ${barcode} مستعمل فعلاً لتوب موجود${blocked.itemName ? ` (${blocked.itemName})` : ''} بطول ${blocked.lengthM} وحالته ${blocked.status}`, 'DUPLICATE');
+          return sendError(reply, 409, `الباركود ${barcode} قيد الحفظ من عملية أخرى الآن؛ أعد المحاولة`, 'BARCODE_BUSY');
+        }
+      }
 
       const rollRow = await client.query(
         `INSERT INTO fabric_rolls

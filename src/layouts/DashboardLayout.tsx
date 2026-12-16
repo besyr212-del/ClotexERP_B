@@ -164,7 +164,7 @@ const Topbar = () => {
     window.dispatchEvent(new Event('clotex:pricing-queue-changed'));
     void listReservationNotices().then((r) => setReservationUnread(r.unread)).catch(() => undefined);
     void loadApprovals();
-  }, 3000);
+  }, 6000);
   const decide = async (id: string, approve: boolean) => {
     let note: string | undefined;
     if (!approve) note = window.prompt('سبب الرفض (اختياري)') ?? undefined;

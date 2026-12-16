@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useLiveRefresh } from '../lib/liveSync';
 import { useTranslation } from 'react-i18next';
 import { FolderTree, Search, ChevronDown, ChevronLeft, Folder, FileText, RefreshCw } from 'lucide-react';
 import { fetchChartOfAccounts, type ChartAccountRow } from '../lib/api/financeApi';
@@ -122,6 +123,7 @@ export const Accounting = () => {
       setLoading(false);
     }
   }, []);
+  useLiveRefresh(['accounts', 'treasury'], () => void load());
 
   useEffect(() => {
     void load();

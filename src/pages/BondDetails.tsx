@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useLiveRefresh } from '../lib/liveSync';
 import { fmtDate } from '../lib/dateFormat';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -61,6 +62,7 @@ export const BondDetails = () => {
       setLoading(false);
     }
   }, [id]);
+  useLiveRefresh(['treasury', 'accounts'], () => void load());
 
   useEffect(() => {
     void load();

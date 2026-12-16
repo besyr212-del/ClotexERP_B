@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { tx } from '../../lib/orders/orderI18n';
 import { murashOrderAction } from '../../lib/api/orderTrackingApi';
 import { listOrderMetadataOptions, type OrderMetadataOptions } from '../../lib/api/customerOrdersApi';
@@ -135,17 +136,20 @@ export function CustomerOrdersPage() {
   }, []);
 
   useEffect(() => { setOrderPage(1); }, [search,metadataFilters]);
+  // تحديث حيّ: يعيد جلب الصفحة الحالية بالفلاتر والبحث نفسها دون إظهار تحميل ولا تغيير مكان التمرير
+  const [liveTick, setLiveTick] = useState(0);
+  useLiveRefresh(['orders', 'reservations'], () => setLiveTick((t) => t + 1));
   useEffect(() => {
     let active=true;
     const timer=window.setTimeout(()=>{
-      setLoading(true); setError('');
+      if (liveTick === 0) { setLoading(true); setError(''); }
       listCustomerOrders({search,...metadataFilters,page:orderPage}).then(result=>{
         if(active) {setCustomerOrders(result.data);setOrderTotal(Number.isFinite(Number(result.total))&&Number(result.total)>=result.data.length?Number(result.total):result.data.length);}
       }).catch(error=>{if(active)setError(error instanceof Error?error.message:'تعذر تحميل الأوردرات');})
         .finally(()=>{if(active)setLoading(false);});
     },250);
     return ()=>{active=false;window.clearTimeout(timer);};
-  },[search,metadataFilters,orderPage]);
+  },[search,metadataFilters,orderPage,liveTick]);
   const filteredOrders = customerOrders;
   const filterDirectories: Record<string,{id:string;name:string}[]> = {
     receivedOfficeId:metadataOptions.offices,takenByEmployeeId:metadataOptions.employees,

@@ -1,4 +1,5 @@
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { StageBadge } from '../../components/common/StageBadge';
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
 import { previewRollLabels } from '../../lib/api/labelsApi';
 import { printRollLabels } from '../../lib/printing/printRollLabels';
@@ -420,7 +421,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const draftIdRef = useRef(draftId); draftIdRef.current = draftId;
   const serverVersionRef = useRef(0);
   const draftKind: EntryDraftKind = isLegacy ? 'LEGACY_RECEIPT' : receiptJobId ? 'JOB_RECEIPT' : 'ROLL_INTAKE';
-  type SyncState = 'idle' | 'saving' | 'ok' | 'offline' | 'elsewhere' | 'stale';
+  type SyncState = 'idle' | 'saving' | 'ok' | 'offline' | 'elsewhere' | 'stale' | 'failed';
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+  const [justSynced, setJustSynced] = useState(false);
+  const wasOfflineRef = useRef(false);
   const [syncState, setSyncState] = useState<SyncState>('idle');
   const [serverOffers, setServerOffers] = useState<EntryDraftSummary[]>([]);
   type StoredDraft = { draftId?: string; baseVersion?: number; openWindow?: string; openAt?: number; savedAt: number; draftRolls: DraftRoll[]; dyePaper: string; legacySupplierId: string; legacyServiceIds: string[]; legacyTypedServices: string[]; legacyDispatchNo: string; legacyBilling: string; legacyBillingNote: string; warehouseId: string; locationId: string; movementDate: string; receiptNotes: string; saleCustomerId: string; retry: { payload: string; id: string } | null };
@@ -498,14 +502,20 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         kind: draftKind, title: dyePaper.trim() ? `مصبغة: ${dyePaper.trim()}` : undefined, payload: snap as unknown as Record<string, unknown>, rollCount: snap.draftRolls.length,
         baseVersion: serverVersionRef.current, windowId: WINDOW_ID, force: force || forceNextPushRef.current || undefined,
       });
-      forceNextPushRef.current = false; serverVersionRef.current = r.version; setSyncState('ok');
+      forceNextPushRef.current = false; serverVersionRef.current = r.version; setSyncState('ok'); setLastSavedAt(Date.now());
+      if (wasOfflineRef.current) { wasOfflineRef.current = false; setJustSynced(true); window.setTimeout(() => setJustSynced(false), 6000); }
     } catch (e) {
       const body = (e as { body?: { code?: string; serverVersion?: number; lastWindow?: string } }).body;
       const code = body?.code;
       if (code === 'DRAFT_STALE' && body?.lastWindow === WINDOW_ID && typeof body.serverVersion === 'number') {
         // الكاتب الأخير هو هذه النافذة نفسها (ضاع الرد بانقطاع الاتصال): ليست نسخة غيري، فنتبنّى رقم الخادم ونعيد
         serverVersionRef.current = body.serverVersion; pushAgainRef.current = true; setSyncState('saving');
-      } else setSyncState(code === 'DRAFT_OPEN_ELSEWHERE' ? 'elsewhere' : code === 'DRAFT_STALE' ? 'stale' : 'offline');
+      } else {
+        const status = (e as { statusCode?: number }).statusCode ?? 0;
+        const next: SyncState = code === 'DRAFT_OPEN_ELSEWHERE' ? 'elsewhere' : code === 'DRAFT_STALE' ? 'stale' : status === 0 ? 'offline' : 'failed';
+        if (next === 'offline') wasOfflineRef.current = true;
+        setSyncState(next);
+      }
     } finally {
       pushingRef.current = false;
       if (pushAgainRef.current) { pushAgainRef.current = false; void pushDraft(); }
@@ -519,7 +529,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   }, [draftRolls, dyePaper, legacySupplierId, legacyServiceIds, legacyTypedServices, legacyDispatchNo, legacyBilling, legacyBillingNote, warehouseId, locationId, movementDate, receiptNotes, saleCustomerId]);
   useEffect(() => {
     if (isEditMode) return;
-    const beat = window.setInterval(() => { if (draftRollsRef.current.length && (syncState === 'ok' || syncState === 'offline')) void pushDraft(); }, 45_000);
+    const beat = window.setInterval(() => { if (draftRollsRef.current.length && (syncState === 'ok' || syncState === 'offline' || syncState === 'failed')) void pushDraft(); }, 45_000);
     const online = () => { if (draftRollsRef.current.length && syncState !== 'elsewhere' && syncState !== 'stale') void pushDraft(); };
     window.addEventListener('online', online);
     return () => { window.clearInterval(beat); window.removeEventListener('online', online); };
@@ -1614,7 +1624,15 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       )}
               {draftRolls.length > 0 && !isEditMode && (
                 <div data-testid="sync-state" data-state={syncState} className="fixed bottom-4 left-4 z-[55] rounded-full border bg-white px-3 py-1 text-xs font-bold shadow" dir="rtl">
-                  {syncState === 'ok' ? 'المسودة محفوظة على الخادم ✓' : syncState === 'saving' ? 'جارٍ حفظ المسودة…' : syncState === 'offline' ? 'غير متصل — المسودة محفوظة محلياً وستُزامَن عند عودة الاتصال' : syncState === 'idle' ? 'مسودة محلية' : ''}
+                  {(() => {
+                    const at = lastSavedAt ? new Date(lastSavedAt).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit' }) : '';
+                    if (syncState === 'saving') return 'جارٍ حفظ المسودة…';
+                    if (syncState === 'offline') return 'محفوظ محلياً بانتظار الاتصال';
+                    if (syncState === 'failed') return 'تعذّر الحفظ على الخادم — محفوظ محلياً';
+                    if (syncState === 'ok') return justSynced ? `تمت المزامنة ✓ ${at}` : `تم حفظ المسودة ✓ ${at}`;
+                    if (syncState === 'idle') return 'مسودة محلية';
+                    return '';
+                  })()}
                 </div>
               )}
               {(syncState === 'elsewhere' || syncState === 'stale') && (
@@ -2361,6 +2379,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
             onToggleForSale={handleToggleForSale}
             onToggleAllForSale={handleToggleAllForSale}
             conflictBarcodes={conflictBarcodes}
+            stageHint={entryStage || null}
           />
         )}
         {isReceipt && receiptStep === 2 && (
@@ -2394,6 +2413,7 @@ const DraftRollsPanel = ({
   onToggleForSale,
   onToggleAllForSale,
   conflictBarcodes = [],
+  stageHint = null,
 }: {
   draftRolls: DraftRoll[];
   categoryApiTree: ApiCategory[];
@@ -2403,6 +2423,7 @@ const DraftRollsPanel = ({
   onToggleForSale?: (localId: string) => void;
   onToggleAllForSale?: () => void;
   conflictBarcodes?: string[];
+  stageHint?: 'RAW' | 'FINISHED' | null;
 }) => {
   const { t } = useTranslation('createItem');
   const allForSale = draftRolls.length > 0 && draftRolls.every((d) => d.forSale);
@@ -2489,7 +2510,7 @@ const DraftRollsPanel = ({
               {displayedDraftRolls.map((draft, index) => (
                 <tr key={draft.localId} data-conflict={conflictBarcodes.includes(draft.barcode) ? '1' : undefined} className={`border-t border-slate-100 ${conflictBarcodes.includes(draft.barcode) ? 'bg-rose-100 ring-1 ring-rose-400' : draft.forSale ? 'bg-emerald-50/50' : ''}`}>
                   <td className="px-3 py-2 text-slate-500 font-mono">{index + 1}</td>
-                  <td className="px-3 py-2 font-mono text-left" dir="ltr">{draft.barcode || '—'}</td>
+                  <td className="px-3 py-2 font-mono text-left" dir="ltr">{draft.barcode || '—'}{stageHint ? <StageBadge stage={stageHint} /> : null}</td>
                   <td className="px-3 py-2">{materialName(draft) || '—'}</td>
                   <td className="px-3 py-2 font-mono text-left" dir="ltr">{materialCode(draft) || '—'}</td>
                   <td className="px-3 py-2">{colorName(draft) || '—'}</td>

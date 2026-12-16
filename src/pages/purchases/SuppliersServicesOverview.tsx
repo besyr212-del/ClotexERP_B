@@ -1,4 +1,5 @@
 import { useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
@@ -77,6 +78,7 @@ export const SuppliersServicesOverview = () => {
   };
   const [err, setErr] = useState(''); const [ok, setOk] = useState('');
   const load = useCallback(async () => { try { const [r, c] = await Promise.all([listSuppliersOverview(), listCatalogServices()]); setRows(r); setCatalog(c.filter((x) => x.is_active && x.domain !== 'YARN')); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التحميل'); } }, []);
+  useLiveRefresh(['external', 'suppliers'], () => void load());
   useEffect(() => { void load(); }, [load]);
   const act = async (fn: () => Promise<unknown>, msg: string) => { setErr(''); setOk(''); try { await fn(); setOk(msg); await load(); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التنفيذ'); } };
   const dk = (sid: string, svc: string) => `${sid}|${svc}`;

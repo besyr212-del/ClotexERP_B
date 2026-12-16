@@ -1,4 +1,5 @@
 import { externalLineReferenceSchema, validateExternalReferences, saveExternalReferences } from './externalJobTraceability.js';
+import { assertFreshVersion } from './realtimeSync.js';
 import {mixedExternalOrigins,registerMixedCost,assertExternalCostUnfrozen} from './mixedExternalCostService.js';
 import type { PoolClient } from 'pg';
 import { reserveRoll, releaseRollReservation, getRollReservation, consumeRollReservation } from './rollReservationService.js';
@@ -311,6 +312,7 @@ export async function confirmExternalJob(
     `SELECT * FROM external_jobs WHERE id=$1 AND company_id=$2 FOR UPDATE`,
     [jobId, companyId],
   );
+  if (jobRow.rows[0]) await assertFreshVersion(client, 'external_jobs', companyId, jobId, jobRow.rows[0].row_version);
   if (!jobRow.rows.length) throw Object.assign(new Error('المهمة غير موجودة'), { code: 'NOT_FOUND' });
   const job = jobRow.rows[0];
   if (job.document_status !== 'DRAFT') {
@@ -568,6 +570,7 @@ export async function postExternalJobFee(
     `SELECT * FROM external_jobs WHERE id=$1 AND company_id=$2 FOR UPDATE`,
     [jobId, companyId],
   );
+  if (jobRow.rows[0]) await assertFreshVersion(client, 'external_jobs', companyId, jobId, jobRow.rows[0].row_version);
   if (!jobRow.rows.length) throw Object.assign(new Error('المهمة غير موجودة'), { code: 'NOT_FOUND' });
   const job = jobRow.rows[0];
   if (job.document_status !== 'CONFIRMED') {
@@ -614,6 +617,7 @@ export async function voidExternalJob(
     `SELECT * FROM external_jobs WHERE id=$1 AND company_id=$2 FOR UPDATE`,
     [jobId, companyId],
   );
+  if (jobRow.rows[0]) await assertFreshVersion(client, 'external_jobs', companyId, jobId, jobRow.rows[0].row_version);
   if (!jobRow.rows.length) throw Object.assign(new Error('المهمة غير موجودة'), { code: 'NOT_FOUND' });
   const job = jobRow.rows[0];
   if (job.document_status === 'VOIDED') {
@@ -1026,6 +1030,7 @@ export async function editProcessingExternalJob(
     `SELECT * FROM external_jobs WHERE id=$1 AND company_id=$2 FOR UPDATE`,
     [jobId, companyId],
   );
+  if (jobRow.rows[0]) await assertFreshVersion(client, 'external_jobs', companyId, jobId, jobRow.rows[0].row_version);
   if (!jobRow.rows.length) throw Object.assign(new Error('المهمة غير موجودة'), { code: 'NOT_FOUND' });
   const job = jobRow.rows[0];
   if (job.job_kind !== 'PROCESSING') {

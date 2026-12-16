@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fmtDate } from '../../lib/dateFormat';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
@@ -98,6 +99,8 @@ const CustomerStatementInner = () => {
   const [partyVouchers, setPartyVouchers] = useState<VoucherRow[]>([]);
   const [vouchersLoading, setVouchersLoading] = useState(false);
   const [voucherRefreshTick, setVoucherRefreshTick] = useState(0);
+  // تحديث حيّ لكشف الحساب (حدّ أدنى 20ث: كشف ثقيل) مع بقاء العميل والتواريخ المختارة
+  useLiveRefresh(['customers', 'accounts', 'treasury', 'sales'], () => setVoucherRefreshTick((n) => n + 1), 20000);
   // تعديل أسعار الفواتير من الكشف (يتطلب صلاحية التسعير؛ الخادم يتحقق أيضاً)
   const [priceMe, setPriceMe] = useState<AuthUser | null>(null);
   useEffect(() => { void fetchMe().then(setPriceMe).catch(() => setPriceMe(null)); }, []);

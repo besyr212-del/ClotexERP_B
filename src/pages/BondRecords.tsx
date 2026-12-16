@@ -1,4 +1,5 @@
 import { DateInput } from '../components/common/DateInput';
+import { useLiveRefresh } from '../lib/liveSync';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Search, Filter, ArrowUpRight, ArrowDownRight, Loader2, Printer, X } from 'lucide-react';
@@ -67,6 +68,7 @@ export const BondRecords = () => {
       setLoading(false);
     }
   }, [searchDebounced, typeFilter, statusFilter, purposeFilter, partyFilter, dateFrom, dateTo]);
+  useLiveRefresh(['treasury', 'accounts', 'customers', 'suppliers'], () => void load());
 
   useEffect(() => {
     void load();

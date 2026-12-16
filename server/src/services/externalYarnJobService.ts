@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { assertFreshVersion } from './realtimeSync.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
@@ -81,6 +82,7 @@ export async function receiveYarnJob(db: Db, companyId: string, userId: string, 
   }
   const job = (await db.query('SELECT * FROM external_jobs WHERE id=$1 AND company_id=$2 FOR UPDATE', [jobId, companyId])).rows[0];
   if (!job || job.job_kind !== 'YARN_JOB') fail('مهمة النسيج غير موجودة', 'NOT_FOUND');
+  await assertFreshVersion(db, 'external_jobs', companyId, jobId, job.row_version);
   if (job.document_status !== 'CONFIRMED') fail('المهمة غير مؤكدة');
   if (job.fee_posted_at) fail('تم ترحيل أجرة المهمة؛ لا استلام جديد');
   const wh = await db.query('SELECT 1 FROM warehouses WHERE id=$1 AND company_id=$2 AND is_active=true', [input.destinationWarehouseId, companyId]);

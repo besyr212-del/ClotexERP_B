@@ -13,12 +13,22 @@ import { authenticateRequest } from '../middleware/auth.js';
  */
 
 // ───────────────────────── SSE ─────────────────────────
-type LiveClient = { write: (s: string) => void; userId: string; windowId: string };
+type LiveClient = { write: (s: string) => void; end: () => void; userId: string; windowId: string };
 const clients = new Map<string, Set<LiveClient>>();
 const pending = new Map<string, { topics: Set<string>; source: Set<string> }>();
 let seq = 0;
 const MAX_STREAMS_PER_USER = 8;
 const tickets = new Map<string, { token: string; exp: number }>();
+
+/** ذاكرة قصيرة (single-flight) لاستعلامات تخص الشركة كلها لا المستخدم (مثل عدّاد التسعير بالشريط): عشرات الشاشات المحدَّثة معاً تقرأ نتيجة واحدة. تُبطَل بأي كتابة ناجحة للشركة. معطّلة بالاختبارات. */
+const memo = new Map<string, { exp: number; p: Promise<unknown> }>();
+export function memoCompany<T>(companyId: string, key: string, ttlMs: number, fn: () => Promise<T>): Promise<T> {
+  if (process.env.CLOTEX_MANUFACTURING_LOCAL_TESTS === '1') return fn();
+  const k = `${companyId}:${key}`; const hit = memo.get(k);
+  if (hit && hit.exp > Date.now()) return hit.p as Promise<T>;
+  const p = fn(); memo.set(k, { exp: Date.now() + ttlMs, p }); p.catch(() => memo.delete(k)); return p;
+}
+export function invalidateCompany(companyId: string) { for (const k of memo.keys()) if (k.startsWith(companyId + ':')) memo.delete(k); }
 
 export function publishChange(companyId: string, topics: string[], sourceWindow?: string | null) {
   if (!topics.length || !clients.get(companyId)?.size) return;
@@ -41,20 +51,23 @@ export function publishChange(companyId: string, topics: string[], sourceWindow?
 export function topicsForWrite(method: string, url: string): string[] {
   if (method === 'GET' || method === 'OPTIONS' || method === 'HEAD') return [];
   const p = url.split('?')[0];
-  const has = (...x: string[]) => x.some((s) => p.startsWith('/api/' + s));
+  const has = (...x: string[]) => x.some((e) => p.startsWith('/api/' + e));
+  if (has('live', 'auth', 'chat', 'presence', 'edit-requests', 'entry-drafts', 'ai', 'v1/ai', 'platform', 'system', 'activation')) return [];
   const t = new Set<string>(['notifications']);
-  if (has('live', 'auth', 'chat', 'presence', 'edit-requests')) return [];
-  if (has('sales-invoices', 'sales-returns', 'sales')) ['sales', 'inventory', 'customers', 'accounts', 'pricing', 'reservations'].forEach((x) => t.add(x));
-  else if (has('purchase-invoices', 'purchase')) ['purchases', 'inventory', 'suppliers', 'accounts', 'pricing'].forEach((x) => t.add(x));
-  else if (has('stock-reservations', 'reservations')) ['reservations', 'sales', 'inventory', 'pricing'].forEach((x) => t.add(x));
-  else if (has('customer-orders', 'orders')) ['orders', 'reservations', 'inventory'].forEach((x) => t.add(x));
-  else if (has('supplier-external', 'external', 'intake', 'stock-cuts', 'inspection', 'manufacturing')) ['external', 'inventory', 'suppliers', 'accounts', 'production'].forEach((x) => t.add(x));
-  else if (has('inventory', 'fabric', 'rolls', 'transfers', 'stock')) ['inventory'].forEach((x) => t.add(x));
-  else if (has('vouchers', 'treasury', 'cashbox', 'cash', 'payments', 'receipts', 'expenses')) ['treasury', 'accounts', 'customers', 'suppliers'].forEach((x) => t.add(x));
-  else if (has('customers')) ['customers', 'accounts'].forEach((x) => t.add(x));
-  else if (has('suppliers')) ['suppliers', 'accounts'].forEach((x) => t.add(x));
-  else if (has('accounts', 'journal', 'accounts-tree')) ['accounts'].forEach((x) => t.add(x));
-  else t.add('misc');
+  const add = (...x: string[]) => x.forEach((e) => t.add(e));
+  if (has('sales-invoices', 'returns', 'customer-discounts')) add('sales', 'inventory', 'customers', 'accounts', 'pricing', 'reservations', 'treasury');
+  else if (has('purchase-invoices', 'purchase-receiving', 'purchases')) add('purchases', 'inventory', 'suppliers', 'accounts', 'pricing', 'treasury');
+  else if (has('stock-reservations')) add('reservations', 'sales', 'inventory', 'pricing');
+  else if (has('customer-orders')) add('orders', 'reservations', 'inventory', 'customers');
+  else if (has('samples', 'sample-work', 'direct-mfg')) add('samples', 'orders', 'production', 'inventory');
+  else if (has('supplier-external', 'external-jobs', 'external-billing', 'external-job-matching', 'intake-operations', 'intake-dispatch-slips', 'stock-cuts', 'inspection', 'inventory-movements-log', 'manufacturing')) add('external', 'inventory', 'suppliers', 'accounts', 'production', 'pricing');
+  else if (has('cashboxes', 'cashbox-transfers', 'vouchers', 'checks', 'check-images', 'expenses', 'custody', 'custody-settlements', 'partner-accounts', 'exchange-rates', 'finance')) add('treasury', 'accounts', 'customers', 'suppliers');
+  else if (has('payroll', 'attendance')) add('hr', 'treasury', 'accounts');
+  else if (has('inventory', 'warehouses', 'warehouse-locations', 'warehouse-zones', 'stocktake', 'fabric', 'yarn', 'labels', 'cartela', 'cartela-custody')) add('inventory');
+  else if (has('customers', 'party-logs')) add('customers', 'accounts');
+  else if (has('suppliers')) add('suppliers', 'accounts');
+  else if (has('accounts-tree', 'accounting-reports', 'accounting-period-lock', 'financial-audit', 'reports')) add('accounts');
+  else add('misc');
   return [...t];
 }
 
@@ -64,6 +77,10 @@ const VERSIONED: Array<{ prefix: string; table: string }> = [
   { prefix: '/api/purchase-invoices/', table: 'purchase_invoices' },
   { prefix: '/api/stock-reservations/', table: 'stock_reservations' },
   { prefix: '/api/external-jobs/', table: 'external_jobs' },
+  { prefix: '/api/supplier-external/', table: 'external_jobs' },
+  { prefix: '/api/customers/', table: 'customers' },
+  { prefix: '/api/suppliers/', table: 'suppliers' },
+  { prefix: '/api/customer-orders/', table: 'customer_orders' },
 ];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function versionedTarget(url: string): { table: string; id: string } | null {
@@ -73,6 +90,11 @@ function versionedTarget(url: string): { table: string; id: string } | null {
 }
 
 const ctx = new AsyncLocalStorage<{ table: string | null; id: string | null; expected: number | null }>();
+
+/** النسخة التي رآها العميل لهذا الصف (للتعبيرات الشرطية ذات الجملة الواحدة UPDATE ... WHERE row_version=...). */
+export function expectedVersionFor(table: string, id: string): number | null {
+  const st = ctx.getStore(); return st && st.table === table && st.id === id ? st.expected : null;
+}
 
 /** يُستدعى داخل معاملة الكتابة (بعد قفل الصف أو قبله): يرفض إن كانت نسخة المستند أحدث مما رآه المستخدم. */
 export async function assertFreshVersion(db: Pick<PoolClient, 'query'>, table: string, companyId: string, id: string, rowVersion?: number | null, lock = false): Promise<void> {
@@ -94,6 +116,8 @@ export async function assertFreshVersion(db: Pick<PoolClient, 'query'>, table: s
 
 // ───────────────────────── تسجيل الخطاطيف والمسار ─────────────────────────
 export function registerRealtime(app: FastifyInstance) {
+  // إيقاف الخادم بسلاسة: إنهاء كل اتصالات البث (المتصفحات تعيد الاتصال تلقائياً وتجلب ما فاتها)
+  app.addHook('onClose', async () => { for (const set of clients.values()) for (const c of set) c.end(); clients.clear(); });
   // النسخة التي رآها العميل (ترويسة X-Expected-Version) تُحمَل لطبقة الخدمات عبر AsyncLocalStorage
   app.addHook('onRequest', (request, _reply, done) => {
     const t = request.method === 'GET' ? null : versionedTarget(request.url);
@@ -123,6 +147,7 @@ export function registerRealtime(app: FastifyInstance) {
         if (v.rows[0]) reply.header('x-row-version', String(v.rows[0].row_version));
       }
       if (request.method !== 'GET' && reply.statusCode < 300) {
+        invalidateCompany(user.companyId);
         const w = request.headers['x-window-id'];
         publishChange(user.companyId, topicsForWrite(request.method, request.url), typeof w === 'string' ? w : null);
       }
@@ -160,10 +185,13 @@ export function registerRealtime(app: FastifyInstance) {
       ...(origin ? { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true', vary: 'Origin' } : {}),
     });
     raw.write(`retry: 5000\nevent: hello\ndata: {"ok":true}\n\n`);
-    const client: LiveClient = { write: (s) => raw.write(s), userId: user.sub, windowId: q.w ?? '' };
+    const client: LiveClient = { write: (s) => raw.write(s), end: () => { try { raw.end(); } catch { /* */ } }, userId: user.sub, windowId: q.w ?? '' };
     set.add(client);
     const hb = setInterval(() => { try { raw.write(': ping\n\n'); } catch { /* */ } }, 25_000);
     raw.on('close', () => { clearInterval(hb); set.delete(client); if (!set.size) clients.delete(user.companyId); });
     return reply;
   });
 }
+
+/** للمراقبة والاختبارات: عدد اتصالات البث المفتوحة حالياً. */
+export function liveClientCount(): number { let n = 0; for (const s of clients.values()) n += s.size; return n; }

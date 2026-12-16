@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Loader2, Plus } from 'lucide-react';
@@ -56,6 +57,7 @@ export const WarehouseZones: React.FC = () => {
       setLoading(false);
     }
   }, [warehouseId, source, showToast, t]);
+  useLiveRefresh(['inventory'], () => void reload());
 
   useEffect(() => { void reload(); setSelected({}); setItemId(''); setColorKey(''); }, [reload]);
 

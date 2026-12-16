@@ -1,4 +1,5 @@
 import type {PoolClient} from 'pg';
+import { assertFreshVersion } from './realtimeSync.js';
 import type {JwtPayload} from '../middleware/auth.js';
 import {getOrderLineFulfilledMeters} from './customerOrderFulfillmentService.js';
 import {releaseOrderLine} from './customerOrderWorkflowService.js';
@@ -8,6 +9,7 @@ const fail=(message:string,code='CONFLICT'):never=>{throw Object.assign(new Erro
 export async function changeCustomerOrderStatus(db:PoolClient,user:JwtPayload,id:string,status:string,reason?:string){
   const previous=(await db.query('SELECT * FROM customer_orders WHERE company_id=$1 AND id=$2 FOR UPDATE',[user.companyId,id])).rows[0];
   if(!previous)fail('الأوردر غير موجود','NOT_FOUND');
+  await assertFreshVersion(db,'customer_orders',user.companyId,id,previous.row_version);
   if(previous.status===status)return;
   if(['cancelled','completed'].includes(previous.status)&&status!=='pending_supply')fail('إعادة الفتح تكون إلى قيد المتابعة فقط');
   if(['cancelled','completed'].includes(previous.status)&&(user.role!=='admin'||!reason?.trim()))fail('إعادة الفتح تتطلب مسؤولاً وسبباً مسجلاً');

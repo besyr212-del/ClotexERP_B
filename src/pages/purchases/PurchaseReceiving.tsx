@@ -1,4 +1,5 @@
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fmtDate, fmtDateTime } from '../../lib/dateFormat';
 import { FilePlus2, Link2, Loader2, PackagePlus, RefreshCw, X } from 'lucide-react';
@@ -39,6 +40,7 @@ export function PurchaseReceiving() {
     setLoading(true); setErr('');
     try { setRows(await api.listReceivingInvoices(f)); setPending(await api.listReceipts(true)); } catch (e) { setErr(msg(e)); } finally { setLoading(false); }
   }, [f]);
+  useLiveRefresh(['purchases', 'inventory'], () => void load());
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { void listWarehouses({}).then(setWh).catch(() => undefined); void listSuppliers({ pageSize: 500 }).then((r) => setSup(r.data)).catch(() => undefined); }, []);
   const expand = async (id: string) => { if (open === id) { setOpen(null); return; } setOpen(id); try { setDetail((await api.getReceivingInvoice(id)).receipts); } catch { setDetail([]); } };

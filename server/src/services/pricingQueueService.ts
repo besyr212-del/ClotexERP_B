@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import { memoCompany } from './realtimeSync.js';
 
 type Db = Pick<Pool | PoolClient, 'query'>;
 
@@ -75,7 +76,11 @@ export interface PricingQueueItem {
 }
 
 /** مسودات الشراء والبيع المنتظرة تسعير المحاسب (لإشعارات الجرس). */
-export async function listPricingQueue(db: Db, companyId: string): Promise<{ total: number; items: PricingQueueItem[] }> {
+export function listPricingQueue(db: Db, companyId: string): Promise<{ total: number; items: PricingQueueItem[] }> {
+  return memoCompany(companyId, 'pricing-queue', 3000, () => listPricingQueueUncached(db, companyId));
+}
+
+async function listPricingQueueUncached(db: Db, companyId: string): Promise<{ total: number; items: PricingQueueItem[] }> {
   const sales = await db.query(
     `SELECT si.id, si.invoice_no, si.invoice_date::text AS invoice_date, c.name AS party
        FROM sales_invoices si JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id

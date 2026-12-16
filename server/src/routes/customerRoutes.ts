@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { assertFreshVersion, expectedVersionFor } from '../services/realtimeSync.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
@@ -924,11 +925,11 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
            telegram_chat_id=$8,telegram_enabled=$9,telegram_label=$10,
            sales_rep_id = CASE WHEN $11 THEN $12::uuid ELSE sales_rep_id END,
            updated_at=now()
-         WHERE id=$1 AND company_id=$2
+         WHERE id=$1 AND company_id=$2 AND ($13::int IS NULL OR row_version=$13)
          RETURNING id,code,name,phone,email,address,notes,telegram_chat_id,telegram_enabled,telegram_label,is_active,updated_at,sales_rep_id`,
-        [id, companyId, d.name, d.phone, d.email || null, d.address, d.notes, d.telegramChatId || null, d.telegramEnabled, d.telegramLabel || null, repProvided, d.salesRepId ?? null],
+        [id, companyId, d.name, d.phone, d.email || null, d.address, d.notes, d.telegramChatId || null, d.telegramEnabled, d.telegramLabel || null, repProvided, d.salesRepId ?? null, expectedVersionFor('customers', id)],
       );
-      if (!row.rows.length) return sendError(reply, 404, 'العميل غير موجود', 'NOT_FOUND');
+      if (!row.rows.length) { await assertFreshVersion(pool, 'customers', companyId, id); return sendError(reply, 404, 'العميل غير موجود', 'NOT_FOUND'); }
       if (d.categoryIds !== undefined) await setCustomerCategories(pool, companyId, req.user!.sub, id, d.categoryIds);
       const repChanged = repProvided && (d.salesRepId ?? null) !== prevRep;
       try {

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import { Search, Filter, Truck, Loader2 } from 'lucide-react';
@@ -24,6 +25,7 @@ export const SuppliersLog = () => {
       setLoading(false);
     }
   }, [t]);
+  useLiveRefresh(['suppliers'], () => void load());
 
   useEffect(() => {
     void load();

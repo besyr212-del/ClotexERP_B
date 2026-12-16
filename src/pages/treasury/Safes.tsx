@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { fmtDate } from '../../lib/dateFormat';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -86,6 +87,7 @@ export const Safes = () => {
   useEffect(() => {
     void load();
   }, [load]);
+  useLiveRefresh(['treasury', 'accounts'], () => void load());
 
   useEffect(() => {
     if (!fromCashboxId && activeSafes[0]) setFromCashboxId(activeSafes[0].id);

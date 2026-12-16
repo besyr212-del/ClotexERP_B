@@ -1,4 +1,5 @@
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -43,6 +44,7 @@ export const ExternalBilling = () => {
     setErr('');
     try { setLines(await listBilling({ status, search, supplierId })); setInvoices(await listInvoices(supplierId || undefined)); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التحميل'); }
   }, [status, search, supplierId]);
+  useLiveRefresh(['external', 'suppliers', 'accounts', 'pricing'], () => void load());
   useEffect(() => { const t = setTimeout(() => void load(), 250); return () => clearTimeout(t); }, [load]);
 
   // تجميع على مستوى مستند الاستلام (دفعة الاستلام)؛ لا تُدمج مستندات استلام مستقلة لمجرد تبعيتها لإرسالية واحدة.

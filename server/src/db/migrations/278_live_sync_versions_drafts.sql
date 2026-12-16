@@ -29,7 +29,7 @@ END $$ LANGUAGE plpgsql;
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['sales_invoices','purchase_invoices','stock_reservations','external_jobs'] LOOP
+  FOREACH t IN ARRAY ARRAY['sales_invoices','purchase_invoices','stock_reservations','external_jobs','customers','suppliers','customer_orders'] LOOP
     EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS row_version integer NOT NULL DEFAULT 1', t);
     EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS last_modified_by uuid', t);
     EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS last_modified_at timestamptz', t);

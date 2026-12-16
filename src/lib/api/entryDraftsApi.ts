@@ -1,6 +1,6 @@
 import { apiFetch } from './client';
 
-export type EntryDraftKind = 'LEGACY_RECEIPT' | 'JOB_RECEIPT' | 'ROLL_INTAKE';
+export type EntryDraftKind = 'LEGACY_RECEIPT' | 'JOB_RECEIPT' | 'ROLL_INTAKE' | 'SALES_INVOICE' | 'PURCHASE_INVOICE' | 'DISPATCH_SLIP' | 'CUSTOMER_ORDER' | 'RETURN_INVOICE' | 'MANUFACTURING';
 export interface EntryDraftSummary { id: string; kind: EntryDraftKind; title: string | null; rollCount: number; version: number; updatedAt: string; openElsewhere: boolean; openWindow: string | null }
 
 export const listEntryDrafts = async (kind?: EntryDraftKind) =>

@@ -1,4 +1,5 @@
 import type React from 'react';
+import { useLiveRefresh } from '../lib/liveSync';
 import { DocLink } from '../components/accounts/DocLink';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronLeft, FileSpreadsheet, History, Maximize2, Plus, Printer, Search, Sparkles } from 'lucide-react';
@@ -39,6 +40,7 @@ export function ChartOfAccounts() {
     try { setNodes(await fetchAccountTree()); } catch (e) { toast(errMsg(e), 'error'); } finally { setLoading(false); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useLiveRefresh(['accounts'], () => void load(), 30000);
   useEffect(() => { void load(); }, [load]);
 
   const children = useMemo(() => {

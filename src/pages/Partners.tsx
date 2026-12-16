@@ -1,4 +1,5 @@
 import { SmartPartySearch } from '../components/SmartPartySearch';
+import { useLiveRefresh } from '../lib/liveSync';
 import { exportHtmlToExcel } from '../lib/excelExport';
 import { ExportExcelButton } from '../components/common/ExportExcelButton';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -77,6 +78,7 @@ export const Partners = () => {
       setLoading(false);
     }
   }, [kindFilter, search, showInactive, showToast]);
+  useLiveRefresh(['accounts', 'treasury'], () => void load());
   useEffect(() => { void load(); }, [load]);
 
   // ───── إنشاء حساب ─────

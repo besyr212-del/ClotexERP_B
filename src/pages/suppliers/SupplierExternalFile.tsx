@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { fmtDate } from '../../lib/dateFormat';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowRight, Download, Printer } from 'lucide-react';
@@ -19,6 +20,7 @@ export const SupplierExternalFile = () => {
   const [file, setFile] = useState<SupplierFile | null>(null), [catalog, setCatalog] = useState<CatalogService[]>([]);
   const [tab, setTab] = useState<Tab>('services'), [err, setErr] = useState(''), [ok, setOk] = useState(''), [busy, setBusy] = useState(false);
   const load = useCallback(async () => { try { setFile(await getSupplierFile(id)); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التحميل'); } }, [id]);
+  useLiveRefresh(['external', 'suppliers', 'accounts'], () => void load());
   useEffect(() => { void load(); void listCatalogServices().then(setCatalog).catch(() => setCatalog([])); }, [load]);
   if (!file) return <div className="p-8 text-center text-slate-500" dir="rtl">{err || 'جارٍ التحميل…'}</div>;
   const tabs: Array<[Tab, string]> = [['services', 'التصنيفات وخدمات المصنعية'], ...(file.canPrice ? [['prices', 'أسعار خدمات المصنعية'] as [Tab, string]] : []), ['external', 'المصنعية الخارجية (كشف)']];

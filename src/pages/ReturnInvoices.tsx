@@ -1,4 +1,5 @@
 import { SmartPartySearch } from '../components/SmartPartySearch';
+import { useLiveRefresh } from '../lib/liveSync';
 import { displayImportedColorCode, displayImportedColorName, displayItemCode } from '../lib/importDisplay';
 import { fmtDate } from '../lib/dateFormat';
 import { fmtDateTime } from '../lib/dateFormat';
@@ -218,6 +219,7 @@ export const ReturnInvoices = () => {
       setLoading(false);
     }
   }, [listSearch, listType, listStatus, listDateFrom, listDateTo, listPage]);
+  useLiveRefresh(['sales', 'purchases', 'inventory', 'accounts'], () => void load());
 
   useEffect(() => {
     void load();

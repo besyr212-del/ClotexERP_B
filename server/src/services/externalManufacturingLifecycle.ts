@@ -1,4 +1,5 @@
 import { assertPeriodOpen } from './accountingPeriodLockService.js';
+import { assertFreshVersion } from './realtimeSync.js';
 import { assertMovementDateNotFuture, todayYmd } from '../utils/businessDate.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import type { PoolClient } from 'pg';
@@ -63,6 +64,7 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
 }): Promise<Array<{ barcode: string; before: string; after: string }>> {
   uuid.parse(o.jobId);
   const job = (await db.query('SELECT * FROM external_jobs WHERE company_id=$1 AND id=$2 FOR UPDATE', [companyId, o.jobId])).rows[0];
+  if (job) await assertFreshVersion(db, 'external_jobs', companyId, o.jobId, job.row_version);
   if (!job || job.document_status !== 'CONFIRMED') fail('المهمة غير موجودة أو غير مؤكدة', 'NOT_FOUND');
   // الاستلام القديم (LEGACY_RECEIPT): بلا أرصدة إرسال؛ يُعدَّل ما دامت الفوترة لم تبدأ. الجديد: قبل انتهاء الاستلام المخزوني.
   const legacy = job.job_kind === 'LEGACY_RECEIPT';
@@ -181,6 +183,7 @@ export async function lockManufacturingJob(db: Db, companyId: string, jobId: str
   const r = await db.query('SELECT * FROM external_jobs WHERE company_id=$1 AND id=$2 FOR UPDATE', [companyId, jobId]);
   const job = r.rows[0];
   if (!job) fail('المهمة غير موجودة', 'NOT_FOUND');
+  await assertFreshVersion(db, 'external_jobs', companyId, jobId, job.row_version);
   if (job.job_kind !== 'PROCESSING' || job.document_status !== 'CONFIRMED') fail('يلزم مهمة مصنعية مؤكدة');
   return job;
 }

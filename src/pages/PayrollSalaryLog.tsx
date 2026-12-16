@@ -1,4 +1,5 @@
 import { DateInput } from '../components/common/DateInput';
+import { useLiveRefresh } from '../lib/liveSync';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { format } from 'date-fns';
@@ -50,6 +51,7 @@ export const PayrollSalaryLog = () => {
       setLoading(false);
     }
   }, [search, dateFrom, dateTo, sortBy, paymentType]);
+  useLiveRefresh(['hr', 'treasury'], () => void load());
 
   useEffect(() => {
     void load();

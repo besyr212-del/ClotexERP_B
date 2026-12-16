@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { useTranslation } from 'react-i18next';
 import { Download, Loader2 } from 'lucide-react';
 import { fetchAnnualReport, type AnnualEmployee } from '../../lib/api/hrInsightsApi';
@@ -29,6 +30,7 @@ export const HrAnnualReports: React.FC = () => {
       setLoading(false);
     }
   }, [year, t]);
+  useLiveRefresh(['hr'], () => void load(), 30000);
 
   useEffect(() => { void load(); }, [load]);
 

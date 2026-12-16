@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useLiveRefresh } from '../lib/liveSync';
 import { ExportExcelButton } from '../components/common/ExportExcelButton';
 import { exportHtmlToExcel } from '../lib/excelExport';
 import { Scale, Printer, FileDown } from 'lucide-react';
@@ -49,6 +50,7 @@ export const BalanceSheet = () => {
     catch (e) { showToast({ type: 'error', message: errMsg(e) }); }
     finally { setLoading(false); }
   }, [asOf, currency, showToast]);
+  useLiveRefresh(['accounts'], () => void load(), 30000);
   useEffect(() => { void load(); }, [load]);
 
   const doPrint = async () => {

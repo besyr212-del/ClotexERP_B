@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useLiveRefresh } from '../../lib/liveSync';
 import {
   DISPOSITION_LABEL, decideCompensationApi, getJobRollsApi, listCompensationRollsApi, releaseCompensationHoldApi, listCompensationsApi, lookupJobApi, proposeCompensationApi, suggestCompensationApi,
   type CompensationRoll, type CompensationRow, type Disposition, type JobMeta, type JobRoll,
@@ -15,6 +16,7 @@ export const ExternalCompensations = () => {
   const [amount, setAmount] = useState(''); const [cur, setCur] = useState('USD'); const [reason, setReason] = useState(''); const [hint, setHint] = useState('');
   const [appr, setAppr] = useState<{ id: string; rolls: CompensationRoll[]; sel: Record<string, Disposition> } | null>(null);
   const load = useCallback(async () => { try { setRows(await listCompensationsApi()); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التحميل'); } }, []);
+  useLiveRefresh(['external'], () => void load());
   useEffect(() => { void load(); }, [load]);
   const run = async (fn: () => Promise<void>, msg: string) => { setErr(''); setOk(''); try { await fn(); setOk(msg); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التنفيذ'); } };
   const find = () => run(async () => { const j = await lookupJobApi(jobNo.trim()); const r = await getJobRollsApi(j.id); setJob(r.job); setRolls(r.rolls); setPick(new Set()); setHint(''); }, 'تم تحميل أتواب الإرسالية');

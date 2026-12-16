@@ -1,4 +1,5 @@
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { fmtDate } from '../../lib/dateFormat';
 import { fmtDateTime } from '../../lib/dateFormat';
@@ -106,6 +107,7 @@ export const ExternalJobReceipt = () => {
       setLoading(false);
     }
   }, [id, showToast, t]);
+  useLiveRefresh(['external', 'inventory'], () => void load());
 
   useEffect(() => { void load(); }, [load]);
   // الوصول من إشعار «بحاجة إلى تسعير» (?tab=pricing): ننزل مباشرة إلى بطاقة التسعير/الأجرة في المستند نفسه

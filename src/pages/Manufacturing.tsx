@@ -1,4 +1,5 @@
 import { DateInput } from '../components/common/DateInput';
+import { useLiveRefresh } from '../lib/liveSync';
 import {ExecutionTrackingLauncher} from '../components/manufacturing/ExecutionTrackingLauncher';
 import {ManufacturingItemSpecificationMapping} from '../components/manufacturing/ManufacturingItemSpecificationMapping';
 import {SpecCardsPanel} from '../components/manufacturing/SpecCardsPanel';
@@ -86,6 +87,7 @@ export const Manufacturing = () => {
       setLoading(false);
     }
   }, [t,tab,group,user]);
+  useLiveRefresh(['production', 'inventory', 'external'], () => void load());
   useEffect(() => {
     void load();
   }, [load]);
@@ -297,6 +299,7 @@ function WorkOrdersPanel({ t, canManage, canRelease }: { t: any; canManage: bool
       setBusy(false);
     }
   }, [t]);
+  useLiveRefresh(['production', 'inventory', 'external'], () => void load());
   useEffect(() => {
     void load();
   }, [load]);

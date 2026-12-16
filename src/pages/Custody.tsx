@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLiveRefresh } from '../lib/liveSync';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FileSpreadsheet, History, Paperclip, Plus, Printer } from 'lucide-react';
 import { useToast } from '../components/NonBlockingToast';
@@ -46,6 +47,7 @@ export function Custody() {
     } catch (e) { toast(errMsg(e), 'error'); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter]);
+  useLiveRefresh(['treasury', 'accounts'], () => void reload());
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => {
     if (tab === 'reports') { personBalances().then(setPersons).catch((e) => toast(errMsg(e), 'error')); purposeReport().then(setPurposes).catch(() => undefined); }

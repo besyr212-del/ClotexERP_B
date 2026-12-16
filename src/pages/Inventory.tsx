@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { StageBadge } from '../components/common/StageBadge';
 import { useLiveRefresh } from '../lib/liveSync';
 import { fmtDateTime } from '../lib/dateFormat';
 import {
@@ -244,7 +245,7 @@ const StatusModal = ({ roll, onClose, onSave }: StatusModalProps) => {
       <div className="bg-white rounded-xl shadow-xl w-full max-w-md" dir="rtl">
         <div className="p-5 border-b border-slate-200">
           <h3 className="font-bold text-slate-900 text-lg">{t('modal.status.title')}</h3>
-          <p className="text-sm text-slate-500 mt-1">{t('modal.status.barcodePrefix')}<span className="font-mono">{roll.barcode}</span></p>
+          <p className="text-sm text-slate-500 mt-1">{t('modal.status.barcodePrefix')}<span className="font-mono">{roll.barcode}</span><StageBadge stage={roll.item_fabric_stage} /></p>
         </div>
         <div className="p-5 space-y-4">
           <div>
@@ -1707,7 +1708,7 @@ return (
                     <td className="py-2.5 px-4 text-center font-mono text-xs text-slate-500">{rollIdx + 1}</td>
                     <td className="py-2.5 px-4 whitespace-nowrap">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs text-slate-800">{roll.barcode}</span>
+                        <span className="font-mono text-xs text-slate-800">{roll.barcode}</span><StageBadge stage={roll.item_fabric_stage} />
                         {inDraftSale && (
                           roll.draft_sales_invoice_id ? (
                             <Link

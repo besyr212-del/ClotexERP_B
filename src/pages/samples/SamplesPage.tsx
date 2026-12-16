@@ -1,4 +1,5 @@
 import { usePromptDialog } from '../../components/common/PromptDialog';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { ColorsTable } from '../../components/common/ColorsTable';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -45,6 +46,7 @@ export const SamplesPage: React.FC = () => {
     try { const d = await listSamples({ q: q.trim(), status, openOnly, overdueFollowUp: overdueOnly }); setRows(d.rows); setTotal(d.total); }
     catch (e) { showToast({ type: 'error', message: msg(e) }); }
   }, [q, status, openOnly, overdueOnly, showToast]);
+  useLiveRefresh(['samples', 'orders', 'production'], () => void load());
   useEffect(() => { const h = setTimeout(() => void load(), 200); return () => clearTimeout(h); }, [load]);
   // المحافظة على الفلاتر عند الرجوع
   useEffect(() => {
@@ -316,6 +318,7 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; canEditFile: bool
   const [d, setD] = useState<SampleDetail | null>(null);
   const [tab, setTab] = useState<'overview' | 'file' | 'branches' | 'tasks' | 'flow' | 'contacts' | 'custody' | 'history'>('overview');
   const reload = useCallback(async () => { try { setD(await getSample(id)); } catch (e) { showToast({ type: 'error', message: msg(e) }); } }, [id, showToast]);
+  useLiveRefresh(['samples', 'orders', 'production'], () => void reload());
   useEffect(() => { void reload(); }, [reload]);
   const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); showToast({ type: 'success', message: ok }); await reload(); } catch (e) { showToast({ type: 'error', message: msg(e) }); } };
   if (!d) return <Modal title={tx('العينة')} onClose={onClose}><div className="text-sm text-slate-500">{tx('جارٍ التحميل…')}</div></Modal>;

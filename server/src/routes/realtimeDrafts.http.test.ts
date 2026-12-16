@@ -76,6 +76,20 @@ test('realtime stream + server drafts', { skip: process.env.CLOTEX_MANUFACTURING
     assert.ok(w2.events.length - n <= 2, `5 كتابات متقاربة تُدمج برسالة/اثنتين لا 5 (جاء ${w2.events.length - n})`);
     w1.close(); w2.close(); w3.close();
 
+    // ── منع الحفظ فوق تعديل أحدث: بيانات العميل والمورد (UPDATE شرطي ذرّي) ──
+    for (const [kind, table] of [['customers', 'customers'], ['suppliers', 'suppliers']] as const) {
+      const created = await (await fetch(`${base}/api/${kind}`, { method: 'POST', headers: hdr('a'), body: JSON.stringify({ name: 'قديم ' + kind, code: 'V' + kind.slice(0, 3).toUpperCase() }) })).json();
+      const cid = (created.data ?? created).id as string; assert.ok(cid, 'أُنشئ ' + kind);
+      const g0 = await fetch(`${base}/api/${kind}/${cid}`, { headers: hdr('b') }); const v0 = g0.headers.get('x-row-version'); assert.ok(v0, 'ترويسة النسخة عند القراءة');
+      const body = (n: string) => JSON.stringify({ name: n, phone: '', address: '', notes: '', country: '', email: '', isProcessingParty: false, telegramEnabled: false });
+      const e1 = await fetch(`${base}/api/${kind}/${cid}`, { method: 'PUT', headers: hdr('a', { 'x-expected-version': v0! }), body: body('عدّله أحمد') }); assert.equal(e1.status, 200, kind + ' أول تعديل ' + (await e1.clone().text()));
+      const e2 = await fetch(`${base}/api/${kind}/${cid}`, { method: 'PUT', headers: hdr('b', { 'x-expected-version': v0! }), body: body('عدّله باسل بنسخة قديمة') });
+      const j2 = await e2.json(); assert.equal(e2.status, 409, kind + ' تعديل بنسخة قديمة'); assert.equal(j2.code, 'STALE_DOCUMENT'); assert.match(j2.message, /أحمد/, 'اسم من عدّل');
+      assert.equal((await q(`SELECT name FROM ${table} WHERE id=$1`, [cid]))[0].name, 'عدّله أحمد', 'لم يُستبدل بالنسخة القديمة');
+      const v1 = (await fetch(`${base}/api/${kind}/${cid}`, { headers: hdr('b') })).headers.get('x-row-version');
+      assert.equal((await fetch(`${base}/api/${kind}/${cid}`, { method: 'PUT', headers: hdr('b', { 'x-expected-version': v1! }), body: body('بالنسخة الحديثة') })).status, 200);
+    }
+
     // ── مسودات الخادم ──
     const D = randomUUID(); const put = (who: keyof typeof T, body: Record<string, unknown>, id = D) => fetch(`${base}/api/entry-drafts/${id}`, { method: 'PUT', headers: hdr(who), body: JSON.stringify({ kind: 'LEGACY_RECEIPT', rollCount: 3, payload: { draftRolls: [1, 2, 3], dyePaper: 'X-1' }, ...body }) });
     let r = await put('a', { baseVersion: 0, windowId: 'win-A-1111' }); assert.equal(r.status, 200); assert.equal((await r.json()).data.version, 1);

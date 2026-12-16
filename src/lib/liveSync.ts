@@ -17,37 +17,54 @@ export const WINDOW_ID: string = (() => {
 let started = false;
 let es: EventSource | null = null;
 let retry = 5000;
+let connectedOnce = false;
 const dirty = new Set<string>();
+// قناة بين تبويبات المتصفح نفسه: تبويب «قائد» واحد يفتح SSE (عبر Web Locks) ويعيد بثّ الأحداث لبقية التبويبات
+// فلا يتضاعف الاتصال ولا الطلبات بعدد التبويبات المفتوحة.
+const chan: BroadcastChannel | null = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('clotex-live') : null;
 
-function dispatch(topics: string[]) {
+function deliver(topics: string[]) {
+  if (document.hidden) { topics.forEach((x) => dirty.add(x)); return; }   // التبويب المخفي لا يجلب شيئاً حتى يظهر
   window.dispatchEvent(new CustomEvent('clotex:live', { detail: { topics } }));
 }
+chan?.addEventListener('message', (e) => { const d = e.data as { topics?: string[] }; if (d?.topics) deliver(d.topics); });
 
-async function connect() {
+function announce(topics: string[], sources?: string[]) {
+  if (sources?.length === 1 && sources[0] === WINDOW_ID) return;           // أجرت هذه النافذة العملية وحدّثت نفسها
+  chan?.postMessage({ topics });
+  deliver(topics);
+}
+
+async function connect(leaderAlive: () => boolean) {
+  if (!leaderAlive()) return;
   const base = getApiBaseUrl();
-  if (!base || !getStoredToken()) { window.setTimeout(() => void connect(), 10_000); return; }
+  if (!base || !getStoredToken()) { window.setTimeout(() => void connect(leaderAlive), 10_000); return; }
   try {
     const t = await apiFetch<{ ok: boolean; data: { ticket: string } }>('/api/live/ticket', { method: 'POST', body: '{}' });
     es = new EventSource(`${base}/api/live/stream?ticket=${encodeURIComponent(t.data.ticket)}&w=${encodeURIComponent(WINDOW_ID)}`);
-    es.addEventListener('hello', () => { retry = 5000; });
-    es.addEventListener('change', (e) => {
-      try {
-        const d = JSON.parse((e as MessageEvent).data) as { topics: string[]; sources?: string[] };
-        if (d.sources?.length === 1 && d.sources[0] === WINDOW_ID) return; // أجرت هذه النافذة العملية وحدّثت نفسها
-        if (document.hidden) { d.topics.forEach((x) => dirty.add(x)); return; }
-        dispatch(d.topics);
-      } catch { /* تجاهل */ }
+    es.addEventListener('hello', () => {
+      retry = 5000;
+      // بعد انقطاع/إعادة تشغيل الخادم قد فاتتنا تحديثات: نعتبر كل المواضيع متغيّرة مرة واحدة
+      if (connectedOnce) announce(['*']);
+      connectedOnce = true;
     });
-    es.onerror = () => { es?.close(); es = null; window.setTimeout(() => void connect(), retry); retry = Math.min(retry * 2, 60_000); };
-  } catch { window.setTimeout(() => void connect(), retry); retry = Math.min(retry * 2, 60_000); }
+    es.addEventListener('change', (e) => {
+      try { const d = JSON.parse((e as MessageEvent).data) as { topics: string[]; sources?: string[] }; announce(d.topics, d.sources); } catch { /* تجاهل */ }
+    });
+    es.onerror = () => { es?.close(); es = null; window.setTimeout(() => void connect(leaderAlive), retry + Math.random() * 1500); retry = Math.min(retry * 2, 60_000); };
+  } catch { window.setTimeout(() => void connect(leaderAlive), retry + Math.random() * 1500); retry = Math.min(retry * 2, 60_000); }
 }
 
 export function startLiveSync() {
   if (started || typeof window === 'undefined') return;
   started = true;
-  void connect();
+  let leader = false;
+  if (typeof navigator !== 'undefined' && 'locks' in navigator) {
+    // القائد: من يحصل على القفل يبقى ممسكاً به ما دام تبويبه مفتوحاً؛ إن أُغلق يتولى تبويب آخر
+    void navigator.locks.request('clotex-live-leader', () => new Promise<void>(() => { leader = true; void connect(() => leader); }));
+  } else { leader = true; void connect(() => leader); }
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && dirty.size) { const t = [...dirty]; dirty.clear(); dispatch(t); }
+    if (!document.hidden && dirty.size) { const t = [...dirty]; dirty.clear(); deliver(t); }
   });
   // تعارض نسخة مستند (409 STALE_DOCUMENT): لافتة واضحة لا تمسح ما أدخله المستخدم
   window.addEventListener('clotex:stale', (e) => {
@@ -62,17 +79,18 @@ export function startLiveSync() {
 }
 
 /** تُعيد استدعاء cb عند تغيّر أي موضوع من topics (مع حدّ أدنى بين استدعاءين كي لا تتراكم الطلبات). */
-export function useLiveRefresh(topics: string[], cb: () => void, minGapMs = 2500) {
+export function useLiveRefresh(topics: string[], cb: () => void, minGapMs = 6000) {
   const cbRef = useRef(cb); cbRef.current = cb;
   const key = topics.join(',');
   useEffect(() => {
     let last = 0; let timer: number | undefined;
     const h = (e: Event) => {
       const got = (e as CustomEvent<{ topics: string[] }>).detail.topics;
-      if (!got.some((t) => topics.includes(t))) return;
-      const wait = Math.max(0, last + minGapMs - Date.now());
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => { last = Date.now(); cbRef.current(); }, wait);
+      if (!got.includes('*') && !got.some((t) => topics.includes(t))) return;
+      if (timer !== undefined) return;                                   // جلب مجدول بالفعل: الأحداث الإضافية تُدمج فيه
+      // أول حدث بعد هدوء: بعد 0.3–1.5ث عشوائياً (لا تتزامن عشرات الشاشات)، وما بعده لا يتجاوز مرة كل minGapMs
+      const wait = Math.max(300 + Math.random() * 1200, last + minGapMs - Date.now());
+      timer = window.setTimeout(() => { timer = undefined; last = Date.now(); cbRef.current(); }, wait);
     };
     window.addEventListener('clotex:live', h);
     return () => { window.removeEventListener('clotex:live', h); window.clearTimeout(timer); };

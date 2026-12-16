@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { Loader2, Save } from 'lucide-react';
@@ -73,6 +74,7 @@ export const CartelaStock: React.FC = () => {
       setLoading(false);
     }
   }, [search, showToast, t]);
+  useLiveRefresh(['inventory'], () => void load());
 
   const valueOf = (r: StockRow) => drafts[rowKey(r)] ?? baseValue(r);
   const setDraft = (r: StockRow, v: string) => setDrafts((d) => ({ ...d, [rowKey(r)]: v }));

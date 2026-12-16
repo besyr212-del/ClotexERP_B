@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import { Search, Filter, ArrowUpRight, ArrowDownRight, Loader2 } from 'lucide-react';
@@ -84,6 +85,7 @@ export const TreasuryLog = () => {
   useEffect(() => {
     void load();
   }, [load]);
+  useLiveRefresh(['treasury', 'accounts'], () => void load());
 
   const isIn = (direction: string) => direction === 'IN';
 

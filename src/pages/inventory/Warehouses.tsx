@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { Building2, Check, Loader2, MapPin, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
@@ -57,6 +58,7 @@ export const Warehouses = () => {
       setError(e instanceof Error ? e.message : t('loadError'));
     } finally { setLoading(false); }
   }, [search, statusFilter]);
+  useLiveRefresh(['inventory'], () => void load());
 
   useEffect(() => { load(); }, [load]);
 

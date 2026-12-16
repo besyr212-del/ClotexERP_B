@@ -1,4 +1,5 @@
 import { renderEmployeesListA4Html } from '../lib/printing/renderEmployeesListA4';
+import { useLiveRefresh } from '../lib/liveSync';
 import { fmtDateTime } from '../lib/dateFormat';
 import { DateInput } from '../components/common/DateInput';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -282,6 +283,7 @@ export const Salaries = () => {
       setLoading(false);
     }
   }, []);
+  useLiveRefresh(['hr', 'treasury'], () => void load());
 
   useEffect(() => {
     void load();

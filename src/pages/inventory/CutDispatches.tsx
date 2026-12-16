@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { fmtDateTime } from '../../lib/dateFormat';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowRight, Download, FileSpreadsheet, FileText, Loader2, Printer, Scissors, Tag } from 'lucide-react';
@@ -109,6 +110,7 @@ export const CutDispatchDetailPage = () => {
     try { setD(await getCutDispatch(id)); }
     catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر تحميل الإرسالية'); }
   }, [id]);
+  useLiveRefresh(['inventory', 'sales', 'external'], () => void load());
   useEffect(() => { void load(); }, [load]);
 
   const groups = useMemo(() => (d ? groupDispatchLines(d) : []), [d]);

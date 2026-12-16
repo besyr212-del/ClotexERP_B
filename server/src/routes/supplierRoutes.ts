@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { assertFreshVersion, expectedVersionFor } from '../services/realtimeSync.js';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest, canSeeFinance, requireEditOrGrant } from '../middleware/auth.js';
@@ -120,7 +121,7 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
        FROM suppliers WHERE id=$1 AND company_id=$2`,
       [id, companyId],
     );
-    if (!row.rows.length) return sendError(reply, 404, 'المورد غير موجود', 'NOT_FOUND');
+    if (!row.rows.length) { await assertFreshVersion(pool, 'suppliers', companyId, id); return sendError(reply, 404, 'المورد غير موجود', 'NOT_FOUND'); }
     return reply.send({ ok: true, data: row.rows[0] });
   });
 
@@ -179,11 +180,11 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
       const row = await pool.query(
         `UPDATE suppliers SET name=$3,phone=$4,email=$5,address=$6,country=$7,notes=$8,is_processing_party=$9,
            telegram_chat_id=$10,telegram_enabled=$11,telegram_label=$12,updated_at=now()
-         WHERE id=$1 AND company_id=$2
+         WHERE id=$1 AND company_id=$2 AND ($13::int IS NULL OR row_version=$13)
          RETURNING id,code,name,phone,email,address,country,notes,is_processing_party,telegram_chat_id,telegram_enabled,telegram_label,is_active,updated_at`,
-        [id, companyId, d.name, d.phone, d.email || null, d.address, d.country, d.notes, d.isProcessingParty, d.telegramChatId || null, d.telegramEnabled, d.telegramLabel || null],
+        [id, companyId, d.name, d.phone, d.email || null, d.address, d.country, d.notes, d.isProcessingParty, d.telegramChatId || null, d.telegramEnabled, d.telegramLabel || null, expectedVersionFor('suppliers', id)],
       );
-      if (!row.rows.length) return sendError(reply, 404, 'المورد غير موجود', 'NOT_FOUND');
+      if (!row.rows.length) { await assertFreshVersion(pool, 'suppliers', companyId, id); return sendError(reply, 404, 'المورد غير موجود', 'NOT_FOUND'); }
       try {
         await insertPartyActivityLog(pool, {
           companyId,

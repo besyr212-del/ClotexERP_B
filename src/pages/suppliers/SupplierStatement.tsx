@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser, canSeeFinanceUser } from '../../lib/priceAccess';
@@ -88,6 +89,8 @@ const SupplierStatementInner = () => {
   const [cashboxes, setCashboxes] = useState<CashboxDto[]>([]);
   const [payCashboxId, setPayCashboxId] = useState('');
   const [statementRefreshTick, setStatementRefreshTick] = useState(0);
+  // تحديث حيّ لكشف الحساب (حدّ أدنى 20ث بين تحديثين: كشف ثقيل) مع بقاء التواريخ والمورد المختار
+  useLiveRefresh(['suppliers', 'accounts', 'treasury', 'purchases', 'external'], () => setStatementRefreshTick((n) => n + 1), 20000);
   const [accountStatement, setAccountStatement] = useState<PartyStatementData | null>(null);
   // تعديل أسعار الفواتير من الكشف (يتطلب صلاحية التسعير؛ الخادم يتحقق أيضاً)
   const [priceMe, setPriceMe] = useState<AuthUser | null>(null);

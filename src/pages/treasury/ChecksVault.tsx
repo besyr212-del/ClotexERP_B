@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { useLiveRefresh } from '../../lib/liveSync';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -108,6 +109,8 @@ export const ChecksVault: React.FC = () => {
   }, [status, kind, search, sortBy]);
 
   useEffect(() => { void load(); }, [load]);
+  // تحديث حيّ صامت: يحدّث الصفوف فقط (لا يُعيد فتح الشيك المطلوب من الرابط ولا يمسح التحميل)
+  useLiveRefresh(['treasury', 'accounts', 'customers', 'suppliers'], () => { void listChecks({ status: status || undefined, kind: kind || undefined, search: search || undefined, sortBy, pageSize: 100 }).then((res) => { setRows(res.rows); setTotal(res.total); }).catch(() => undefined); });
 
   useEffect(() => {
     void (async () => {

@@ -1,4 +1,5 @@
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { DateInput } from '../../components/common/DateInput';
 import { fmtDate } from '../../lib/dateFormat';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -66,6 +67,7 @@ export const CartelaCustody: React.FC = () => {
       setLoading(false);
     }
   }, [customerId, search, from, to, status, showToast, t]);
+  useLiveRefresh(['inventory'], () => void load());
 
   useEffect(() => { void listCustomers({ status: 'active', pageSize: 500 }).then((r) => setCustomers(r.data ?? [])).catch(() => undefined); }, []);
   useEffect(() => { void load(); }, [load]);

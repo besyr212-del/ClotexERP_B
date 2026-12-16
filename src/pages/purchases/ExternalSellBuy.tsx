@@ -1,4 +1,5 @@
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { useCallback, useEffect, useState } from 'react';
 import { fmtDate } from '../../lib/dateFormat';
 import {
@@ -20,6 +21,7 @@ export const ExternalSellBuy = () => {
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]); const [sid, setSid] = useState(''); const [kind, setKind] = useState('CIRCULAR'); const [notes, setNotes] = useState('');
   const [salesNo, setSalesNo] = useState(''); const [buyNo, setBuyNo] = useState('');
   const load = useCallback(async () => { try { setRows(await listSellBuy()); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التحميل'); } }, []);
+  useLiveRefresh(['external', 'purchases'], () => void load());
   useEffect(() => { void load(); void listSuppliers({ status: 'active' }).then((r) => setSuppliers(r.data)).catch(() => undefined); }, [load]);
   const open = async (id: string) => { try { setD(await getSellBuy(id)); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر الفتح'); } };
   const run = async (fn: () => Promise<void>, msg: string) => { setErr(''); setOk(''); try { await fn(); setOk(msg); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التنفيذ'); } };

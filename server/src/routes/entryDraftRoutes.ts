@@ -12,7 +12,7 @@ import { sendError } from '../middleware/errorHandler.js';
  * المسودة تخص صاحبها فقط (user_id).
  */
 const uuid = z.string().uuid();
-const KINDS = z.enum(['LEGACY_RECEIPT', 'JOB_RECEIPT', 'ROLL_INTAKE']);
+const KINDS = z.enum(['LEGACY_RECEIPT', 'JOB_RECEIPT', 'ROLL_INTAKE', 'SALES_INVOICE', 'PURCHASE_INVOICE', 'DISPATCH_SLIP', 'CUSTOMER_ORDER', 'RETURN_INVOICE', 'MANUFACTURING']);
 const putBody = z.object({
   kind: KINDS, title: z.string().max(200).optional(), payload: z.record(z.any()), rollCount: z.number().int().min(0).max(5000).default(0),
   baseVersion: z.number().int().min(0).default(0), windowId: z.string().min(8).max(80), force: z.boolean().optional(),
