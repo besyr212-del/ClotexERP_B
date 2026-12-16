@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import { CUSTOMER_LEDGER, SUPPLIER_LEDGER } from './partyBalancesService.js';
 import { insertPartyActivityLog } from './partyActivityLogService.js';
 import { GL_KEYS, getGlAccountIdByKey } from './glCoaService.js';
+import { lockInvoiceReservation } from './stockReservationInvoiceHooks.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 export type PriceEditKind = 'SALES' | 'PURCHASE';
@@ -114,6 +115,10 @@ export async function applyInvoicePriceEdit(
   client: PoolClient, companyId: string, userId: string | null, kind: PriceEditKind, invoiceId: string, edits: PriceEditLineInput[], note?: string,
 ): Promise<PriceEditPreview> {
   const c = CFG[kind];
+  if (kind === 'SALES') {
+    const st = (await client.query<{ document_status: string }>('SELECT document_status FROM sales_invoices WHERE id=$1 AND company_id=$2', [invoiceId, companyId])).rows[0]?.document_status;
+    if (st === 'DRAFT') await lockInvoiceReservation(client, companyId, invoiceId, { forPricing: true });
+  }
   const pv = await previewInvoicePriceEdit(client, companyId, kind, invoiceId, edits, { forUpdate: true });
   const changed = pv.lines.filter((l) => l.changed);
   if (!changed.length) fail('لا تغيير بالأسعار', 'VALIDATION');

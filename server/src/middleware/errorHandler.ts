@@ -24,6 +24,10 @@ export function globalErrorHandler(
     return sendError(reply, 409, error.message, 'CLASSIFICATION_CONFLICT');
   }
 
+  if (pgCode === '40P01' || pgCode === '40001' || pgCode === '55P03') {
+    return sendError(reply, 409, 'تعارض مع عملية أخرى على المستند نفسه في اللحظة ذاتها — لم يُحفظ شيء، أعد المحاولة بعد تحديث الشاشة', 'CONCURRENT_CONFLICT');
+  }
+
   if (pgCode === 'STAGE_MISMATCH') {
     return sendError(reply, 409, error.message, 'STAGE_MISMATCH');
   }

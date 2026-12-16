@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { lockInvoiceReservation } from './stockReservationInvoiceHooks.js';
 import { allocateHeaderDiscountToLines, grossLineTotal, round2 } from './invoiceAmountHelpers.js';
 import { paymentStatuses } from './salesInvoiceService.js';
 import { insertPartyActivityLog } from './partyActivityLogService.js';
@@ -34,6 +35,7 @@ export function computeDraftTotals(subtotal: number, discount?: { mode: AmountMo
 export async function applyDraftSalesPricing(
   client: PoolClient, companyId: string, userId: string | null, invoiceId: string, input: DraftPricingInput,
 ) {
+  await lockInvoiceReservation(client, companyId, invoiceId, { forPricing: true });
   const inv = (await client.query<Record<string, any>>(
     `SELECT * FROM sales_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`, [invoiceId, companyId])).rows[0];
   if (!inv) fail('فاتورة المبيعات غير موجودة', 'NOT_FOUND');

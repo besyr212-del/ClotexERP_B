@@ -100,7 +100,7 @@ test('external job draft: reserve without stock movement, edit rolls, independen
     assert.equal(await st(r2), 'RESERVED');
     const vd = await call('POST', `/api/external-jobs/${d2.id}/void`, { reason: 'تجربة' }, maker);
     assert.equal(vd.statusCode, 200, vd.body);
-    assert.equal(await st(r2), 'AVAILABLE'); assert.equal((await q('SELECT count(*)::int n FROM external_jobs WHERE id=$1', [d2.id]))[0].n, 0);
+    assert.equal(await st(r2), 'AVAILABLE'); assert.equal((await q('SELECT document_status FROM external_jobs WHERE id=$1', [d2.id]))[0].document_status, 'VOIDED', 'المسودة الملغاة تبقى مستنداً'); assert.equal((await q('SELECT count(*)::int n FROM external_job_lines WHERE job_id=$1', [d2.id]))[0].n, 1, 'سطورها محفوظة');
     // إرسال مباشر بصلاحية الاعتماد يبقى كما كان
     const direct = await call('POST', '/api/external-jobs/processing', body([r2]), maker); // البند 19: صاحب الإنشاء يرسل مباشرة بلا اعتماد إضافي
     assert.equal(direct.statusCode, 201, direct.body);

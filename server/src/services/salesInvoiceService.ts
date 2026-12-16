@@ -1,5 +1,5 @@
 import { SALES_NEEDS_PRICING_SQL, SALES_PRICING_STATE_SQL, SALES_WORKFLOW_STATE_SQL } from './pricingQueueService.js';
-import { onSalesInvoiceConfirmedForReservation, onSalesInvoiceDraftDeletedForReservation, onSalesInvoiceVoidedForReservation } from './stockReservationInvoiceHooks.js';
+import { lockInvoiceReservation, onSalesInvoiceConfirmedForReservation, onSalesInvoiceDraftDeletedForReservation, onSalesInvoiceVoidedForReservation } from './stockReservationInvoiceHooks.js';
 import {reserveRoll,releaseRollReservation,getRollReservation,assertReservationForInvoice,consumeRollReservation} from './rollReservationService.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -1610,6 +1610,7 @@ export async function cancelSalesInvoiceDraft(
   client: PoolClient, companyId: string, userId: string | null, invoiceId: string, reason: string,
   opts: { keepReservationLink?: boolean } = {},
 ): Promise<{ invoiceNo: string }> {
+  await lockInvoiceReservation(client, companyId, invoiceId);
   const cur = await client.query<{ document_status: string; invoice_no: string }>(
     `SELECT document_status, invoice_no FROM sales_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`, [invoiceId, companyId]);
   if (!cur.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
@@ -1631,14 +1632,18 @@ export async function confirmSalesInvoice(
   invoiceId: string,
   opts: { cashboxId?: string | null; partyNameForVoucher?: string | null } = {},
 ): Promise<void> {
+  await lockInvoiceReservation(client, companyId, invoiceId);
   const invRow = await client.query(
     `SELECT * FROM sales_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`,
     [invoiceId, companyId],
   );
   if (!invRow.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
   const inv = invRow.rows[0];
+  if (inv.document_status === 'VOIDED') {
+    throw Object.assign(new Error('الفاتورة أُلغيت من مستخدم آخر ولا يمكن اعتمادها'), { code: 'INVALID_STATE' });
+  }
   if (inv.document_status !== 'DRAFT') {
-    throw Object.assign(new Error('الفاتورة مؤكدة مسبقاً'), { code: 'INVALID_STATE' });
+    throw Object.assign(new Error('الفاتورة مؤكدة مسبقاً (اعتمدها مستخدم آخر)'), { code: 'INVALID_STATE' });
   }
 
   await assertInvoiceOrderRemaining(client,companyId,invoiceId);
@@ -2165,6 +2170,7 @@ export async function voidSalesInvoice(
   userId: string | null,
   invoiceId: string,
 ): Promise<void> {
+  await lockInvoiceReservation(client, companyId, invoiceId);
   const invRow = await client.query(
     `SELECT * FROM sales_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`,
     [invoiceId, companyId],
@@ -2172,7 +2178,7 @@ export async function voidSalesInvoice(
   if (!invRow.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
   const inv = invRow.rows[0];
   if (inv.document_status !== 'CONFIRMED') {
-    throw Object.assign(new Error('يمكن إلغاء الفواتير المؤكدة فقط'), { code: 'INVALID_STATE' });
+    throw Object.assign(new Error('يمكن إلغاء الفواتير المؤكدة فقط (الفاتورة ليست مؤكدة — ربما أُلغيت من مستخدم آخر)'), { code: 'INVALID_STATE' });
   }
 
   // فاتورة مرتبطة بحجز: لا نُرجع بضاعة للمخزون/الحجز إن وُجد مرتجع مؤكد أو حركة لاحقة على أي توب

@@ -6,6 +6,21 @@ import { reserveRoll } from './rollReservationService.js';
  * - اعتماد الفاتورة: الأتواب المباعة تُوسَم مباعة بالحجز، ويصير «محولاً جزئياً/كلياً»، ويصل إشعار لموظف المخزن. لا خصم مخزون هنا: الخصم من آلية البيع نفسها.
  * - حذف مسودة الفاتورة: يُفك الارتباط ويعود الحجز «معاد للمخزن» وتبقى الأتواب محجوزة.
  */
+/**
+ * ترتيب أقفال موحّد (الحجز ثم الفاتورة) لكل عملية تمسّ فاتورة مرتبطة بحجز: يمنع الجمود والتداخل بين المخزن والمحاسب.
+ * يقفل صف الحجز المرتبط بالفاتورة (إن وُجد) ويعيده. forPricing: يرفض التسعير إن استرجع المخزن الحجز بعد إرساله
+ * (يبقى للمخزن للتعديل حتى إعادة الإرسال) برسالة واضحة، فينجح أحد الطرفين فقط.
+ */
+export async function lockInvoiceReservation(db: PoolClient, company: string, invoiceId: string, opts: { forPricing?: boolean } = {}): Promise<Record<string, any> | null> {
+  const ref = (await db.query('SELECT stock_reservation_id FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, invoiceId])).rows[0]?.stock_reservation_id;
+  if (!ref) return null;
+  const res = (await db.query('SELECT * FROM stock_reservations WHERE company_id=$1 AND id=$2 FOR UPDATE', [company, ref])).rows[0] ?? null;
+  if (res && opts.forPricing && ['RESERVED', 'RETURNED'].includes(res.status) && res.sent_to_accounting_at) {
+    throw Object.assign(new Error(`الحجز ${res.reservation_no} أُعيد/استُرجع للمخزن للتعديل — لا يمكن التسعير الآن حتى يُعاد إرساله للمحاسبة`), { code: 'INVALID_STATE' });
+  }
+  return res;
+}
+
 export async function notifyReservation(db: PoolClient, company: string, reservationId: string, kind: string, audience: 'ACCOUNTING' | 'USER', targetUserId: string | null, title: string, detail: string | null) {
   await db.query(`INSERT INTO stock_reservation_notifications(company_id,reservation_id,kind,audience,target_user_id,title,detail) VALUES($1,$2,$3,$4,$5,$6,$7)`,
     [company, reservationId, kind, audience, targetUserId, title, detail]);

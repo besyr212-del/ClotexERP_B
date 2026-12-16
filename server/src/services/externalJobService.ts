@@ -626,8 +626,8 @@ export async function voidExternalJob(
   if (job.document_status === 'DRAFT') {
     const dl = await client.query<{ roll_id: string }>('SELECT roll_id FROM external_job_lines WHERE job_id=$1 AND company_id=$2', [jobId, companyId]);
     for (const r of dl.rows) await releaseRollReservation(client, companyId, userId, r.roll_id, { type: 'EXTERNAL_JOB_DRAFT', id: jobId, number: String(job.job_no) });
-    await client.query(`DELETE FROM external_job_lines WHERE job_id=$1 AND company_id=$2`, [jobId, companyId]);
-    await client.query(`DELETE FROM external_jobs WHERE id=$1 AND company_id=$2`, [jobId, companyId]);
+    // المسودة الملغاة تبقى مستنداً VOIDED بسطورها وأتوابها ورقمها (لا حذف)؛ تُحرَّر أقفال الأتواب فقط.
+    await client.query(`UPDATE external_jobs SET document_status='VOIDED', notes=COALESCE($3, notes), updated_at=now() WHERE id=$1 AND company_id=$2`, [jobId, companyId, reason ? `ملغاة: ${reason}` : null]);
     return;
   }
 
@@ -920,7 +920,8 @@ export async function createProcessingExternalJob(
       throw Object.assign(new Error(`الثوب ${roll.barcode} بطول صفر — لا يمكن إرساله`), { code: 'INVALID_STOCK' });
     }
     const openLine = await client.query(
-      `SELECT 1 FROM external_job_lines WHERE company_id=$1 AND roll_id=$2 AND line_status='SENT'`,
+      `SELECT 1 FROM external_job_lines l JOIN external_jobs ej ON ej.id=l.job_id AND ej.company_id=l.company_id
+        WHERE l.company_id=$1 AND l.roll_id=$2 AND l.line_status='SENT' AND ej.document_status<>'VOIDED'`,
       [companyId, rollId],
     );
     if (openLine.rows.length) {

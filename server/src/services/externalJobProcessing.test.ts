@@ -84,7 +84,7 @@ function createFakeDb() {
       const [companyId, ids] = params as [string, string[]];
       return { rows: fabricRolls.filter((r) => r.company_id === companyId && ids.includes(r.id as string)) };
     }
-    if (sql.includes("from external_job_lines where company_id=$1 and roll_id=$2 and line_status='sent'")) {
+    if (sql.includes("from external_job_lines where company_id=$1 and roll_id=$2 and line_status='sent'") || (sql.includes('from external_job_lines l join external_jobs ej') && sql.includes("l.line_status='sent'"))) {
       const [companyId, rollId] = params as [string, string];
       const rows = externalJobLines.filter((l) => l.company_id === companyId && l.roll_id === rollId && l.line_status === 'SENT');
       return { rows };
