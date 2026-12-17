@@ -22,6 +22,7 @@ import {
   type AdHocLabelInput,
   type LabelConfig,
 } from '../../components/labels/LabelCard';
+import { flushPendingPrintLog, logAdHocStart, logPrintResult, type PrintContext } from './stickerPrintLog';
 import { ElectronPrintAdapter } from './electronPrintAdapter';
 import { generateQrSvg } from './qrGenerator';
 import type { AppSettings } from '../../electron-env.d';
@@ -40,6 +41,8 @@ export interface AutoPrintResult {
 
 export interface AutoPrintOptions {
   input: AdHocLabelInput;
+  /** سياق سجل الطباعة (المصدر/المستند/المسودة). */
+  log?: PrintContext;
   /** Loaded electron settings; can be null if not yet ready. */
   settings: AppSettings | null;
   /** Optional template overrides — falls back to defaults from settings. */
@@ -74,6 +77,16 @@ function resolveLabelSize(settings: AppSettings | null, opts: AutoPrintOptions) 
  * current environment. Silent-when-possible, dialog-as-fallback.
  */
 export async function autoPrintLabel(opts: AutoPrintOptions): Promise<AutoPrintResult> {
+  // سجل الطباعة الموحّد (طلب ثم نتيجة)، لا يعطّل الطباعة ولا يطلب تأكيداً
+  void flushPendingPrintLog();
+  const h = await logAdHocStart(opts.input, { printerName: opts.settings?.defaultLabelPrinterName ?? null, ...(opts.log ?? {}) });
+  let res: AutoPrintResult;
+  try { res = await autoPrintLabelInner(opts); } catch (e) { void logPrintResult(h, 'FAILED', e instanceof Error ? e.message : 'خطأ'); throw e; }
+  void logPrintResult(h, res.ok ? 'SENT' : 'FAILED', res.ok ? null : res.error ?? null);
+  return res;
+}
+
+async function autoPrintLabelInner(opts: AutoPrintOptions): Promise<AutoPrintResult> {
   const { widthMm, heightMm } = resolveLabelSize(opts.settings, opts);
   const inElectron = Boolean(typeof window !== 'undefined' && window.fabricApp?.isElectron);
   const rollLayout = inElectron && widthMm > heightMm ? 'auto' : 'normal';

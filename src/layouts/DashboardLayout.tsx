@@ -216,6 +216,7 @@ const Topbar = () => {
         { labelKey: 'stickers.labels', to: '/inventory/labels' },
         { labelKey: 'stickers.customLabel', to: '/inventory/custom-label' },
         { labelKey: 'stickers.printJobs', to: '/inventory/print-jobs' },
+        { labelKey: 'stickers.printLog', to: '/inventory/print-log' },
       ],
     },
     // قائمة مستقلة للكارتيلات (ملاحظة بشير): المكتبة والمخزون والتسليم والعهدة.
@@ -337,7 +338,7 @@ const Topbar = () => {
     if (to === '/') return location.pathname === '/';
     if (to === '/inventory-hub') {
       const p = location.pathname;
-      const isSticker = ['/inventory/labels', '/inventory/custom-label', '/inventory/print-jobs', '/inventory/intake-dispatch-slips'].some((x) => p === x || p.startsWith(`${x}/`));
+      const isSticker = ['/inventory/labels', '/inventory/custom-label', '/inventory/print-jobs', '/inventory/print-log', '/inventory/intake-dispatch-slips'].some((x) => p === x || p.startsWith(`${x}/`));
       return p === to || (!isSticker && (p === '/inventory' || p.startsWith('/inventory/') || p.startsWith('/purchases/intake-operations')));
     }
     return location.pathname === to || location.pathname.startsWith(`${to}/`);

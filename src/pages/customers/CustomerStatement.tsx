@@ -655,6 +655,7 @@ const CustomerStatementInner = () => {
       const customers = res.data;
       const perCustomer: DuesRow[][] = new Array(customers.length);
       let failedCount = 0;
+      const failedIdx: number[] = [];
       // على دفعات صغيرة حتى لا نُغرق الخادم بمئات الطلبات المتزامنة
       const BATCH = 3;
       for (let i = 0; i < customers.length; i += BATCH) {
@@ -664,11 +665,24 @@ const CustomerStatementInner = () => {
               const statementRes = await getCustomerStatement(customer.id, { toDate });
               perCustomer[i + j] = buildCustomerDuesRows(customer, statementRes.data.rows);
             } catch {
-              failedCount += 1;
+              failedCount += 1; failedIdx.push(i + j);
               perCustomer[i + j] = [failedDuesRow(customer)];
             }
           }),
         );
+      }
+      // إعادة محاولة الكشوف الفاشلة فقط (خادم مشغول/انقطاع): جولتان بعد انتظار، ولا يُعاد ما نجح
+      for (let round = 1; round <= 2 && failedIdx.length; round += 1) {
+        showToast({ type: 'info', message: `تعذّر ${failedIdx.length} كشف مؤقتاً (الخادم مشغول) — إعادة محاولة الكشوف الفاشلة فقط (${round}/2)…` });
+        await new Promise((r) => window.setTimeout(r, 4000 * round));
+        const stillFailed: number[] = [];
+        for (let k = 0; k < failedIdx.length; k += 2) {
+          await Promise.all(failedIdx.slice(k, k + 2).map(async (idx) => {
+            try { const sr = await getCustomerStatement(customers[idx].id, { toDate }); perCustomer[idx] = buildCustomerDuesRows(customers[idx], sr.data.rows); failedCount -= 1; }
+            catch { stillFailed.push(idx); }
+          }));
+        }
+        failedIdx.length = 0; failedIdx.push(...stillFailed);
       }
       const rows = perCustomer.flat();
       const exportRows = mode === 'non-zero' ? rows.filter(isNonZeroDuesRow) : rows;

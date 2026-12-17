@@ -71,6 +71,13 @@ export function startLiveSync() {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && dirty.size) { const t = [...dirty]; dirty.clear(); deliver(t); }
   });
+  // انتظار بوابة الطلبات الثقيلة: لافتة صغيرة غير مزعجة (لا شيء يُفقد؛ إعادة المحاولة تلقائية)
+  window.addEventListener('clotex:busy', (e) => {
+    const d = (e as CustomEvent<{ attempt: number; of: number; message: string }>).detail; if (!d) return;
+    let el = document.querySelector('[data-testid=busy-banner]') as HTMLElement | null;
+    if (!el) { el = document.createElement('div'); el.setAttribute('data-testid', 'busy-banner'); el.setAttribute('role', 'status'); el.dir = 'rtl'; el.style.cssText = 'position:fixed;bottom:56px;left:16px;z-index:90;background:#eff6ff;border:1px solid #60a5fa;color:#1e3a8a;padding:8px 12px;border-radius:10px;font-weight:700;font-size:12px;box-shadow:0 6px 20px rgba(0,0,0,.15)'; document.body.appendChild(el); }
+    el.textContent = `${d.message} (${d.attempt}/${d.of})`; window.setTimeout(() => el?.remove(), 12_000);
+  });
   // تعارض نسخة مستند (409 STALE_DOCUMENT): لافتة واضحة لا تمسح ما أدخله المستخدم
   window.addEventListener('clotex:stale', (e) => {
     const msg = (e as CustomEvent<{ message: string }>).detail?.message; if (!msg) return;

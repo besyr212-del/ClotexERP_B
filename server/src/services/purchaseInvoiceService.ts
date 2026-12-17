@@ -716,6 +716,7 @@ export async function updatePurchaseInvoiceDraft(
     [invoiceId, companyId],
   );
   if (!cur.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
+  await assertFreshVersion(client, 'purchase_invoices', companyId, invoiceId);
   if (cur.rows[0].document_status !== 'DRAFT') {
     throw Object.assign(new Error('لا يمكن تعديل فاتورة مؤكدة أو ملغاة'), { code: 'INVALID_STATE' });
   }
@@ -838,6 +839,7 @@ export async function deletePurchaseInvoiceDraft(client: PoolClient, companyId: 
     [invoiceId, companyId],
   );
   if (!cur.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
+  await assertFreshVersion(client, 'purchase_invoices', companyId, invoiceId);
   if (cur.rows[0].document_status !== 'DRAFT') {
     throw Object.assign(new Error('لا يمكن حذف فاتورة مؤكدة.'), { code: 'INVALID_STATE' });
   }
@@ -856,6 +858,7 @@ export async function purgeVoidedPurchaseInvoice(
     [invoiceId, companyId],
   );
   if (!cur.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
+  await assertFreshVersion(client, 'purchase_invoices', companyId, invoiceId);
   if (cur.rows[0].document_status !== 'VOIDED') {
     throw Object.assign(new Error('يمكن الحذف النهائي للفواتير الملغاة فقط (تنظيف تجارب)'), { code: 'INVALID_STATE' });
   }

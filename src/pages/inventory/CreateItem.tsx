@@ -788,7 +788,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   }, [length, lengthType]);
 
   const printLabel = async (input: AdHocLabelInput) => {
-    await autoPrintLabel({ settings, input });
+    await autoPrintLabel({ settings, input, log: { source: 'INTAKE_AUTO', draftId: draftIdRef.current } });
   };
 
   /**

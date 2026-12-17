@@ -1,4 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { heavyStats } from '../services/heavyRequestGate.js';
+import { getPool } from '../db/pool.js';
+const poolStats = () => { const p = getPool(); return { total: p.totalCount, idle: p.idleCount, waiting: p.waitingCount }; };
 import { dbHealthCheck } from '../db/pool.js';
 
 export const healthRoutes: FastifyPluginAsync = async (app) => {
@@ -27,6 +30,9 @@ export const healthRoutes: FastifyPluginAsync = async (app) => {
       ok: healthy,
       service: 'fabric-warehouse-api',
       database,
+      // مراقبة البوابة والمجمّع (أعداد فقط، بلا بيانات): الطلبات النشطة/المنتظرة/المرفوضة ومدة الانتظار
+      heavyGate: heavyStats(),
+      dbPool: poolStats(),
       time: new Date().toISOString(),
     });
   });

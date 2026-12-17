@@ -1,5 +1,6 @@
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useState, useEffect, useCallback } from 'react';
+import { RollPrintHistory } from './StickerPrintLog';
 import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import {
@@ -387,6 +388,7 @@ export const RollDetails = () => {
   const [showEdit, setShowEdit] = useState(false);
   const [showMove, setShowMove] = useState(false);
   const [showStatus, setShowStatus] = useState(false);
+  const [rollTab, setRollTab] = useState<'movements' | 'print'>('movements');
 
   const loadRoll = useCallback(async () => {
     if (!id) return;
@@ -531,8 +533,13 @@ export const RollDetails = () => {
         </div>
       </div>
 
+      <div className="flex gap-1" role="tablist">
+        <button type="button" role="tab" onClick={() => setRollTab('movements')} className={`rounded-t-lg px-4 py-1.5 text-sm font-bold ${rollTab === 'movements' ? 'bg-white border border-b-0 border-slate-200 text-slate-900' : 'text-slate-500'}`}>الحركات</button>
+        <button type="button" role="tab" data-testid="tab-print-log" onClick={() => setRollTab('print')} className={`rounded-t-lg px-4 py-1.5 text-sm font-bold ${rollTab === 'print' ? 'bg-white border border-b-0 border-slate-200 text-slate-900' : 'text-slate-500'}`}>سجل الطباعة</button>
+      </div>
+      {rollTab === 'print' && <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"><RollPrintHistory rollId={roll.id} /></div>}
       {/* Movement history */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      {rollTab === 'movements' && <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-5 border-b border-slate-200">
           <h3 className="font-bold text-slate-800">{t('page.movementHistoryTitle')}</h3>
           <p className="text-sm text-slate-500 mt-0.5">{t('page.movementsCount', { count: roll.movements.length })}</p>
@@ -585,7 +592,7 @@ export const RollDetails = () => {
             </table>
           </div>
         )}
-      </div>
+      </div>}
 
       {showEdit && <EditModal roll={roll} suppliers={suppliers} warehouses={warehouses} onClose={() => setShowEdit(false)} onSaved={handleSaved} />}
       {showMove && <MoveModal roll={roll} warehouses={warehouses} onClose={() => setShowMove(false)} onSaved={handleSaved} />}

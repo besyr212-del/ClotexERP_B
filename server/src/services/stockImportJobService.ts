@@ -716,7 +716,8 @@ export async function advanceStockImportBatch(
             `SELECT id FROM fabric_rolls WHERE company_id=$1 AND barcode=$2 LIMIT 1`,
             [companyId, barcode],
           );
-          if (dup.rows.length) barcode = '';
+          // باركود الملف مستخدم لتوب موجود: لا يُستبدل برقم جديد بصمت (قد يكون ستيكره الورقي مطبوعاً)؛ يُرفض الصف بسبب واضح ويكمل الباقي
+          if (dup.rows.length) throw Object.assign(new Error(`الباركود ${barcode} مستخدم لتوب موجود — لم يُستورد هذا الصف ولم يُغيَّر الباركود؛ صحّح الرقم أو احذفه ليُولَّد تلقائياً`), { code: 'DUPLICATE' });
         }
         if (!barcode) barcode = await generateBarcode(client, companyId);
         const notes = [

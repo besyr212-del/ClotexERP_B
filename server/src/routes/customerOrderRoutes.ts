@@ -87,6 +87,7 @@ const templateLineSchema = z.object({
   rollNo: z.string().optional().default(''),
   colorCode: z.string().optional().default(''),
   colorName: z.string().optional().default(''),
+  isUndistributed: z.boolean().optional().default(false),
   length: z.coerce.number().nonnegative().default(0),
   widthCm: z.coerce.number().nonnegative().default(0),
   gsm: z.coerce.number().nonnegative().default(0),
@@ -371,7 +372,7 @@ async function listTemplates(client: PoolClient, companyId: string) {
              'rollNo', l.roll_no,
              'colorCode', l.color_code,
              'colorName', l.color_name,
-             'isUndistributed', false, -- أسطر القوالب لا تحمل العمود (كان يسبب 500 بشاشة القوالب)
+             'isUndistributed', l.is_undistributed,
              'length', l.length::float,
              'widthCm', l.width_cm::float,
              'gsm', l.gsm::float,
@@ -554,9 +555,9 @@ export const customerOrderRoutes: FastifyPluginAsync = async (app) => {
         await client.query(
           `INSERT INTO customer_order_template_lines (
              company_id, template_id, line_no, material_name, dsam_number, roll_no,
-             color_code, color_name, length, width_cm, gsm, price, note
+             color_code, color_name, length, width_cm, gsm, price, note, is_undistributed
            )
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
           [
             companyId,
             templateId,
@@ -571,6 +572,7 @@ export const customerOrderRoutes: FastifyPluginAsync = async (app) => {
             line.gsm,
             line.price,
             line.note || null,
+            line.isUndistributed === true,
           ],
         );
       }

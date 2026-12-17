@@ -144,6 +144,7 @@ export const PERMISSION_MODULES: PermissionModule[] = [
     legacy: { view: W('inventory.view'), create: W('inventory.manage'), edit: W('inventory.manage'), approve: W('inventory.manage') } },
   { code: 'inventory.warehouses', name: 'المستودعات والمواقع والمناطق', group: 'inventory', actions: ['view', 'create', 'edit', 'delete'], prefixes: ['/api/warehouses', '/api/warehouse-locations', '/api/warehouse-zones'], legacyAny: ['inventory.view', 'inventory.manage'], openRead: true,
     legacy: { create: W('inventory.manage'), edit: W('inventory.manage'), delete: W('inventory.manage') } },
+  { code: 'inventory.print_log', name: 'سجل طباعة الستيكرات', group: 'inventory', actions: ['view', 'export'], prefixes: ['/api/labels/print-log'] },
   { code: 'inventory.movements', name: 'سجل حركة المخزون', group: 'inventory', actions: ['view', 'print', 'export'], prefixes: ['/api/inventory-movements-log'] },
 
   { code: 'treasury.cashboxes', name: 'الصناديق والتحويلات بينها', group: 'treasury', financial: true, actions: ['view', 'create', 'edit', 'delete', 'print', 'export'], prefixes: ['/api/cashboxes', '/api/cashbox-transfers', '/api/reports/cashbox-summary'] },

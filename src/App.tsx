@@ -207,6 +207,7 @@ import { Categories } from './pages/inventory/Categories';
 import { FabricMasterData } from './pages/inventory/FabricMasterData';
 import { CreateRoll } from './pages/inventory/CreateRoll';
 import { RollDetails } from './pages/inventory/RollDetails';
+import { StickerPrintLog } from './pages/inventory/StickerPrintLog';
 import { RollUnitChange } from './pages/inventory/RollUnitChange';
 import { ImportExcel } from './pages/purchases/ImportExcel';
 import { ImportBatches } from './pages/purchases/ImportBatches';
@@ -364,6 +365,7 @@ export default function App() {
 
             {/* Label printing routes */}
             <Route path="inventory/print-jobs" element={<PrintJobs />} />
+            <Route path="inventory/print-log" element={<StickerPrintLog />} />
 
             <Route path="invoices/sales" element={<Sales />} />
             <Route path="invoices/sales/new" element={<InvoiceForm />} />

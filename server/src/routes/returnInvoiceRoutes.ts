@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { assertFreshVersion } from '../services/realtimeSync.js';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { assertPeriodOpen } from '../services/accountingPeriodLockService.js';
@@ -473,6 +474,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      try { await assertFreshVersion(client, 'return_invoices', companyId, id, null, true); } catch (e) { await client.query('ROLLBACK'); throw e; }
       let validated;
       try {
         validated = await validateAndBuildReturnDraft(client, companyId, d, { excludeReturnId: id });
@@ -622,6 +624,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         return sendError(reply, 404, 'فاتورة المرتجع غير موجودة', 'NOT_FOUND');
       }
       const r = row.rows[0] as Record<string, unknown>;
+      try { await assertFreshVersion(client, 'return_invoices', companyId, id, r.row_version as number); } catch (e) { await client.query('ROLLBACK'); throw e; }
       if (r.status !== 'DRAFT') {
         await client.query('ROLLBACK');
         return sendError(reply, 400, 'لا يمكن التأكيد في هذه الحالة', 'INVALID_STATE');
@@ -806,6 +809,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         await client.query('ROLLBACK');
         return sendError(reply, 404, 'فاتورة المرتجع غير موجودة', 'NOT_FOUND');
       }
+      try { await assertFreshVersion(client, 'return_invoices', companyId, id); } catch (e) { await client.query('ROLLBACK'); throw e; }
       const inv = cur.rows[0] as {
         status: string;
         return_no: string;

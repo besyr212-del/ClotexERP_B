@@ -345,6 +345,15 @@ export async function apiFetch<T>(
       window.dispatchEvent(new CustomEvent('clotex:stale', { detail: { message: msg } }));
       if (vKey) rowVersions.delete(vKey); // التالي يقرأ النسخة الحديثة
     }
+    // بوابة الطلبات الثقيلة: انتظار مؤقت لا فشل. نعيد المحاولة تلقائياً (3 مرات) مع تنبيه ظاهر، ثم نُظهر خطأً واضحاً قابلاً للإعادة.
+    if (response.status === 503 && body?.code === 'BUSY' && method === 'GET' && (options as { _busyTry?: number })._busyTry !== 99) {
+      const tryNo = ((options as { _busyTry?: number })._busyTry ?? 0) + 1;
+      if (tryNo <= 3 && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('clotex:busy', { detail: { attempt: tryNo, of: 3, message: 'الخادم مشغول بتقارير ثقيلة — جارٍ إعادة المحاولة تلقائياً…' } }));
+        await new Promise((r) => globalThis.setTimeout(r, [3000, 6000, 10000][tryNo - 1]));
+        return apiFetch<T>(path, { ...options, _busyTry: tryNo } as never);
+      }
+    }
     throw new ApiRequestError(msg, response.status, body);
   }
 

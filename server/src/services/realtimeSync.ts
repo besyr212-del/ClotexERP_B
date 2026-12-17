@@ -97,6 +97,7 @@ const VERSIONED: Array<{ prefix: string; table: string }> = [
   { prefix: '/api/stock-reservations/', table: 'stock_reservations' },
   { prefix: '/api/external-jobs/', table: 'external_jobs' },
   { prefix: '/api/supplier-external/', table: 'external_jobs' },
+  { prefix: '/api/returns/', table: 'return_invoices' },
   { prefix: '/api/vouchers/', table: 'vouchers' },
   { prefix: '/api/checks/', table: 'checks' },
   { prefix: '/api/expenses/', table: 'operating_expenses' },
