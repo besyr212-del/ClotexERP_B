@@ -172,8 +172,8 @@ test('external manufacturing: official cost loading, direct invoice, split permi
     await q("INSERT INTO journal_lines(company_id,entry_id,line_no,gl_account_id,party_type,party_id,debit,credit,currency_code) VALUES ($1,$2,1,$3,'SUPPLIER',$4,0,500,'USD')", [co, je0, gl, s2]);
     assert.deepEqual(data<Array<{ balance: number }>>(await call('GET', `${SE}/suppliers/${s2}/opening-balance`)).map((x) => x.balance), [500]);
     const invL = (extra: Record<string, unknown> = {}) => call('POST', `${BL}/invoices`, { supplierId: s2, supplierInvoiceNo: 'L-1', supplierInvoiceDate: '2026-11-30', lineIds: ll.map((l) => l.id), ...extra });
-    assert.equal((await invL()).statusCode, 400, 'رصيد افتتاحي للمورد يلزم تأكيد مراجعته');
-    const ok = await invL({ acknowledgeOpeningBalance: true }); assert.equal(ok.statusCode, 201, ok.body);
+    // الاستلام مصرَّح «غير مفوتر» → لا تأكيد روتيني لمجرد وجود رصيد افتتاحي أو أنه مرحَّل من القديم
+    const ok = await invL(); assert.equal(ok.statusCode, 201, ok.body);
     assert.equal(data<Array<{ capitalized: number }>>(ok)[0].capitalized, 0, 'لا تحميل على توب بلا أصل إرسال/تكلفة أساس');
     setPoolOverrideForTests(null);
     await app.close();

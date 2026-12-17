@@ -131,7 +131,7 @@ export const ExternalBilling = () => {
         const m = ex instanceof Error ? ex.message : '';
         const parts = m.split(' | ');
         const pu = parts.find((x) => x.includes('غير معروفة')), po = parts.find((x) => x.includes('رصيد افتتاحي'));
-        if (pu || po) { setApproveDlg((d) => (d ? { ...d, needUnknown: pu, needOpening: po } : d)); throw new Error('يلزم تأكيد المراجعة أدناه ثم أعد الاعتماد (يُحفظ التأكيد على المستند ولا يُطلب ثانية)'); }
+        if (pu || po) { setApproveDlg((d) => (d ? { ...d, needUnknown: pu, needOpening: po === pu ? undefined : po } : d)); throw new Error('يلزم تأكيد المراجعة أدناه ثم أعد الاعتماد (يُحفظ التأكيد على المستند ولا يُطلب ثانية)'); }
         throw ex;
       }
       setCreated(r.map((x) => ({ id: x.id, invoiceNo: x.invoiceNo, total: x.total, currency: x.currency }))); setApproveDlg(null);
@@ -251,10 +251,9 @@ export const ExternalBilling = () => {
           <DateInput className="rounded border p-2" value={inv.date} onChange={(e) => setInv({ ...inv, date: e.target.value })} />
           <input className="min-w-40 flex-1 rounded border p-2" placeholder="مرفقات (روابط، سطر لكل رابط)" value={inv.attachments} onChange={(e) => setInv({ ...inv, attachments: e.target.value })} />
           <input className="min-w-40 flex-1 rounded border p-2" placeholder="ملاحظات" value={inv.notes} onChange={(e) => setInv({ ...inv, notes: e.target.value })} />
-          {hasLegacy && opening.length > 0 && <label className="flex items-center gap-1 text-xs font-bold text-rose-700"><input type="checkbox" checked={inv.ackOpening} onChange={(e) => setInv({ ...inv, ackOpening: e.target.checked })} />للمورد رصيد افتتاحي ({opening.map((o) => `${nf(o.balance)} ${o.currency}`).join('، ')}) — راجعت أنه لا يتضمن هذه المستحقات</label>}
-          {unknownLegacy && <label className="flex items-center gap-1 text-xs font-bold text-rose-700"><input type="checkbox" checked={inv.ack} onChange={(e) => setInv({ ...inv, ack: e.target.checked })} />أؤكد مراجعة حالة الفوترة السابقة</label>}
+          {/(غير معروفة|رصيد افتتاحي|مفوتر سابقاً)/.test(err) && <label className="flex items-center gap-1 text-xs font-bold text-rose-700"><input type="checkbox" checked={inv.ack} onChange={(e) => setInv({ ...inv, ack: e.target.checked, ackOpening: e.target.checked })} />أؤكد المراجعة (تُحفظ على المستند ولا تُطلب ثانية)</label>}
           <span className="font-bold">الإجمالي: {totals.map(([c, v]) => `${nf(v)} ${c}`).join(' + ')}</span>
-          <button type="button" disabled={busy || !oneSupplier || !inv.no.trim() || (unknownLegacy && !inv.ack) || (hasLegacy && opening.length > 0 && !inv.ackOpening)} onClick={() => void createInv()} className="rounded-lg bg-emerald-600 px-4 py-2 font-black text-white disabled:opacity-50">إنشاء الفاتورة</button>
+          <button type="button" disabled={busy || !oneSupplier || !inv.no.trim() || false} onClick={() => void createInv()} className="rounded-lg bg-emerald-600 px-4 py-2 font-black text-white disabled:opacity-50">إنشاء الفاتورة</button>
           {!oneSupplier && <span className="text-xs font-bold text-rose-700">اختر بنوداً لمورد واحد.</span>}
           <span className="w-full text-xs text-slate-500">يُنشأ قيد مستقل لكل عملة على ذمة المورد؛ البنود غير المحددة تبقى مؤجلة. لا يُفوتر بند مرتين.</span>
         </div>}

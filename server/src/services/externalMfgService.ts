@@ -634,7 +634,7 @@ async function applyCostLoads(db: PoolClient, companyId: string, invoiceId: stri
 /** الأرصدة الافتتاحية للمورد (قيود OPENING على ذمته) لمراجعتها قبل مديونية جديدة من استلام مرحّل. */
 export async function supplierOpeningBalance(db: Db, companyId: string, supplierId: string) {
   return (await db.query(
-    `SELECT jl.currency_code AS currency, round(sum(jl.credit - jl.debit),2)::float AS balance FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id
+    `SELECT jl.currency_code AS currency, round(sum(jl.credit - jl.debit),2)::float AS balance, max(je.entry_date)::text AS as_of FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id
       WHERE je.company_id=$1 AND je.source_type='OPENING' AND je.status='POSTED' AND jl.party_type='SUPPLIER' AND jl.party_id=$2 GROUP BY 1 HAVING sum(jl.credit - jl.debit) <> 0 ORDER BY 1`, [companyId, supplierId])).rows;
 }
 
@@ -659,22 +659,37 @@ export async function createServiceInvoices(db: PoolClient, companyId: string, u
   const toRecord: Array<{ jobId: string; kind: 'UNKNOWN_BILLING' | 'OPENING_BALANCE'; fp: string }> = [];
   const validAck = async (jobId: string, kind: string, fp: string) => (await db.query(
     `SELECT 1 FROM external_billing_acks WHERE company_id=$1 AND job_id=$2 AND kind=$3 AND fingerprint=$4 LIMIT 1`, [companyId, jobId, kind, fp])).rows.length > 0;
-  const unknownJobs = new Map<string, string>();
-  for (const l of lines) if (l.legacy_billing_status === 'UNKNOWN') unknownJobs.set(l.job_id, l.job_no);
-  for (const [jobId, jobNo] of unknownJobs) {
-    if (await validAck(jobId, 'UNKNOWN_BILLING', 'UNKNOWN')) continue;
-    if (input.acknowledgeUnknownBilling) toRecord.push({ jobId, kind: 'UNKNOWN_BILLING', fp: 'UNKNOWN' });
-    else needs.push(`حالة الفوترة السابقة غير معروفة للاستلام المرحّل ${jobNo}؛ أكّد بعد المراجعة أو استبعد البند`);
+  // لا تأكيدات روتينية لمجرد أن الاستلام مرحَّل من البرنامج القديم أو أن للمورد رصيداً افتتاحياً.
+  // يُطلب التأكيد فقط عند تعارض/عدم يقين فعلي: (أ) الاستلام مفوتر سابقاً كلياً/جزئياً، أو (ب) حالته غير معروفة ولدى المورد رصيد افتتاحي بتاريخ لا يسبق تاريخ الاستلام
+  // (فقد يكون الرصيد شاملاً له). الاستلام الأحدث من تاريخ الرصيد الافتتاحي لا يتضمنه الرصيد. حماية التكرار (بند مفوتر/رقم فاتورة المورد) تبقى كما هي.
+  const legacyJobs = new Map<string, { jobNo: string; status: string | null; sentDate: string | null }>();
+  for (const l of lines) if (l.job_kind === 'LEGACY_RECEIPT' || l.legacy_billing_status === 'FULL' || l.legacy_billing_status === 'PARTIAL') {
+    legacyJobs.set(l.job_id, { jobNo: l.job_no, status: l.legacy_billing_status ?? null, sentDate: null });
   }
-  const legacyJobIds = [...new Set(lines.filter((l) => l.job_kind === 'LEGACY_RECEIPT').map((l) => l.job_id as string))];
-  if (legacyJobIds.length) {
+  if (legacyJobs.size) {
+    const dates = await db.query<{ id: string; sent_date: string | null }>('SELECT id, sent_date::text AS sent_date FROM external_jobs WHERE company_id=$1 AND id = ANY($2::uuid[])', [companyId, [...legacyJobs.keys()]]);
+    for (const d of dates.rows) legacyJobs.get(d.id)!.sentDate = d.sent_date;
     const ob = await supplierOpeningBalance(db, companyId, input.supplierId);
-    if (ob.length) {
-      const fp = ob.map((x) => `${x.currency}:${x.balance}`).join('|');
-      for (const jobId of legacyJobIds) {
-        if (await validAck(jobId, 'OPENING_BALANCE', fp)) continue;
-        if (input.acknowledgeOpeningBalance) toRecord.push({ jobId, kind: 'OPENING_BALANCE', fp });
-        else if (!needs.some((n) => n.includes('رصيد افتتاحي'))) needs.push(`للمورد رصيد افتتاحي (${ob.map((x) => `${x.balance} ${x.currency}`).join('، ')}) — راجع أنه لا يتضمن مستحقات هذا الاستلام المرحّل ثم أكّد`);
+    const fp = ob.map((x) => `${x.currency}:${x.balance}`).join('|');
+    for (const [jobId, j] of legacyJobs) {
+      if (j.status === 'FULL' || j.status === 'PARTIAL') {
+        const k = j.status;
+        if (await validAck(jobId, 'UNKNOWN_BILLING', k)) continue;
+        if (input.acknowledgeUnknownBilling) toRecord.push({ jobId, kind: 'UNKNOWN_BILLING', fp: k });
+        else needs.push(`الاستلام المرحّل ${j.jobNo} مفوتر سابقاً (${k === 'FULL' ? 'كلياً' : 'جزئياً'}) في البرنامج القديم؛ أكّد أن هذا الجزء غير مُحتسَب على المورد أو استبعد البند`);
+        continue;
+      }
+      if (j.status !== 'UNKNOWN' && j.status != null) continue;
+      const conflict = ob.filter((x) => !j.sentDate || !x.as_of || x.as_of >= j.sentDate);
+      if (!conflict.length) continue; // الرصيد الافتتاحي أسبق من الاستلام: لا يتضمنه
+      const okUnknown = await validAck(jobId, 'UNKNOWN_BILLING', 'UNKNOWN');
+      const okOpening = await validAck(jobId, 'OPENING_BALANCE', fp);
+      if (okUnknown && okOpening) continue;
+      if (input.acknowledgeUnknownBilling || input.acknowledgeOpeningBalance) {
+        if (!okUnknown) toRecord.push({ jobId, kind: 'UNKNOWN_BILLING', fp: 'UNKNOWN' });
+        if (!okOpening) toRecord.push({ jobId, kind: 'OPENING_BALANCE', fp });
+      } else if (!needs.some((n) => n.includes('رصيد افتتاحي'))) {
+        needs.push(`حالة الفوترة السابقة للاستلام ${j.jobNo} غير معروفة، وللمورد رصيد افتتاحي (${conflict.map((x) => `${x.balance} ${x.currency}`).join('، ')}) بتاريخ ${conflict[0]!.as_of ?? '—'} لا يسبق تاريخ الاستلام — راجع أنه لا يتضمن مستحقات هذا الاستلام`);
       }
     }
   }

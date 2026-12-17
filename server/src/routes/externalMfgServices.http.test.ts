@@ -234,7 +234,12 @@ test('external manufacturing: supplier services, prices, per-roll services, bill
     assert.ok(ll.length === 2 && ll.every((l) => l.status === 'PENDING' && l.job_id === L.jobId));
     assert.equal((await call('POST', `${BL}/lines/price`, { lines: ll.map((l) => ({ id: l.id, unitPrice: 3, currencyCode: 'USD' })) })).statusCode, 200);
     const inv2 = (extra: Record<string, unknown> = {}) => call('POST', `${BL}/invoices`, { supplierId: s2, supplierInvoiceNo: 'OLD-INV', supplierInvoiceDate: '2026-11-30', lineIds: ll.map((l) => l.id), ...extra });
-    assert.equal((await inv2()).statusCode, 400, 'حالة الفوترة السابقة غير معروفة');
+    // بلا رصيد افتتاحي: حالة «غير معروفة» وحدها لا تستدعي تأكيداً (لا تأكيد روتيني للمرحَّل)
+    // مع رصيد افتتاحي بتاريخ لا يسبق الاستلام → تعارض/عدم يقين فعلي يلزم مراجعته
+    const glx = (await q('SELECT id FROM gl_accounts WHERE company_id=$1 AND is_posting ORDER BY code LIMIT 1', [co]))[0].id;
+    const jex = (await q("INSERT INTO journal_entries(company_id,entry_no,source_type,status,entry_date) VALUES ($1,'OB-ACK','OPENING','POSTED','2099-01-01') RETURNING id", [co]))[0].id;
+    await q("INSERT INTO journal_lines(company_id,entry_id,line_no,gl_account_id,party_type,party_id,debit,credit,currency_code) VALUES ($1,$2,1,$3,'SUPPLIER',$4,0,500,'USD')", [co, jex, glx, s2]);
+    assert.equal((await inv2()).statusCode, 400, 'حالة الفوترة السابقة غير معروفة مع رصيد افتتاحي لا يسبق الاستلام');
     assert.equal((await call('POST', `${BL}/lines/exclude`, { ids: [ll[0].id], exclude: true, note: '' })).statusCode, 400, 'سبب الاستبعاد مطلوب');
     assert.equal((await call('POST', `${BL}/lines/exclude`, { ids: [ll[0].id], exclude: true, note: 'مفوترة بالبرنامج القديم' })).json().data.updated, 1);
     // إلغاء الخدمة يُسجَّل في سجل العمليات، ويمكن استعادتها قبل الاعتماد، ولا يمسّ الأتواب
