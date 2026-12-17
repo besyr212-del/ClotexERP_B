@@ -48,6 +48,7 @@ import { exchangeRateRoutes } from './routes/exchangeRateRoutes.js';
 import { voucherRoutes } from './routes/voucherRoutes.js';
 import { checksRoutes } from './routes/checksRoutes.js';
 import { payrollRoutes } from './routes/payrollRoutes.js';
+import { leaveBalanceRoutes } from './routes/leaveBalanceRoutes.js';
 import { getPool } from './db/pool.js';
 import { chatRoutes } from './routes/chatRoutes.js';
 import { editRequestRoutes } from './routes/editRequestRoutes.js';
@@ -235,6 +236,7 @@ export async function buildApp() {
   await app.register(voucherRoutes, { prefix: '/api/vouchers' });
   await app.register(checksRoutes, { prefix: '/api/checks' });
   await app.register(payrollRoutes, { prefix: '/api/payroll' });
+  await app.register(leaveBalanceRoutes, { prefix: '/api/payroll/leave-ledger' });
   await app.register(chatRoutes, { prefix: '/api/chat' });
   await app.register(editRequestRoutes, { prefix: '/api/edit-requests' });
   await app.register(checkImagesRoutes, { prefix: '/api/check-images' });

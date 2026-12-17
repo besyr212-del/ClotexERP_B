@@ -18,6 +18,7 @@ import {
   validatePayrollItems,
 } from '../services/hr/payrollLineItems.js';
 import { computeAnnualLeaveBalance, tenYearsInsuranceDateFrom } from '../services/hr/leaveBalance.js';
+import { computeEmployeeLeaveSummary } from '../services/hr/leaveBalanceImport.js';
 import { todayYmd } from '../utils/businessDate.js';
 import { computeWageStructure, ageOn, pickEffectiveWage } from '../services/hr/wageStructure.js';
 import { applyDueWageChanges, recordWageChange } from '../services/hr/employeeWageService.js';
@@ -275,6 +276,10 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       [companyId, year],
     );
     const adjByEmp = new Map(adjRes.rows.map((r) => [r.employee_id, Number(r.d)]));
+    // رصيد مستورد معتمد لهذه السنة (أساس افتتاحي) يحلّ محلّ الحسبة النظامية للموظف؛ الباقون كما كانوا.
+    const impIds = await getPool().query<{ employee_id: string }>(`SELECT employee_id FROM employee_leave_balances WHERE company_id=$1 AND year=$2 AND status='APPROVED'`, [companyId, year]);
+    const impMap = new Map<string, Awaited<ReturnType<typeof computeEmployeeLeaveSummary>>>();
+    for (const r of impIds.rows) impMap.set(r.employee_id, await computeEmployeeLeaveSummary(getPool(), companyId, r.employee_id, year));
     const data = rows.rows.map((e) => {
       const hire = e.hire_date?.slice(0, 10) ?? null;
       const validHire = hire && hire >= '1990-01-01' ? hire : null;
@@ -285,7 +290,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       const bal = validHire
         ? computeAnnualLeaveBalance({ hireDate: validHire, year, birthDate: birth, tenYearsInsuranceDate: tenYears })
         : null;
-      return {
+      const base = {
         employeeId: e.id,
         employeeCode: e.employee_code,
         fullName: e.full_name,
@@ -301,6 +306,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         // لا يمكن تقييم شريحة الـ30 يوماً (عمر>50 أو 10 سنوات تأمين) دون تاريخ الميلاد/بداية التأمين.
         seniorTierUnverified: !birth && !insStart,
       };
+      return { ...base, ...(impMap.has(e.id) ? (() => { const s = impMap.get(e.id)!; return { importedBalance: true, days: s.totalEntitlement, usedDays: s.usedAnnual + s.usedCasual, remainingDays: s.remaining, carriedAnnual: s.carriedAnnual, entitlementAnnual: s.entitlementAnnual, entitlementCasual: s.entitlementCasual, usedAnnual: s.usedAnnual, usedCasual: s.usedCasual, approvalDate: s.approvalDate }; })() : { importedBalance: false }) };
     });
     return reply.send({ ok: true, data: { year, rows: data } });
   });

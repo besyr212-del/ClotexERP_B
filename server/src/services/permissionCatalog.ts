@@ -169,6 +169,9 @@ export const PERMISSION_MODULES: PermissionModule[] = [
   { code: 'hr.advances', name: 'السلف والأقساط', group: 'hr', financial: true, actions: ['view', 'create', 'edit', 'approve', 'disburse', 'review', 'print', 'export'],
     prefixes: ['/api/payroll/advances', '/api/payroll/advance-installments'], needsView: ['hr.payroll'],
     legacy: { view: W('advances.view'), create: W('advances.create'), edit: W('advances.edit'), approve: W('advances.approve'), disburse: W('advances.disburse'), review: W('advances.review') } },
+  // أرصدة الإجازات: عرض / استيراد (create) / تعديل / اعتماد / تراجع عن دفعة (delete) / طباعة / تصدير — مستقلة عن الرواتب.
+  { code: 'hr.leave_balances', name: 'أرصدة الإجازات', group: 'hr', financial: true, actions: ['view', 'create', 'edit', 'approve', 'delete', 'print', 'export'], prefixes: ['/api/payroll/leave-ledger'], needsView: ['hr.payroll'],
+    legacy: { view: W('leave_balances.view'), create: W('leave_balances.create'), edit: W('leave_balances.edit'), approve: W('leave_balances.approve'), delete: W('leave_balances.delete'), print: W('leave_balances.view'), export: W('leave_balances.view') } },
   { code: 'hr.attendance', name: 'الحضور والانصراف', group: 'hr', actions: ['view', 'create', 'edit', 'delete', 'approve', 'review', 'print', 'export'], prefixes: ['/api/attendance'], legacyAny: ['attendance.manage'],
     legacy: { create: W('attendance.manage'), edit: W('attendance.manage'), delete: W('attendance.manage'), approve: W('attendance.approve'), review: W('attendance.review') } },
 

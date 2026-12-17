@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { sqlIsWeeklyRest } from './hr/weeklyRest.js';
 import { summarizeMonthlyStatuses, type MonthlyStatusSummary } from './hr/attendanceStatus.js';
 import { computeMonthlyOvertime, type OvertimeMonthResult } from './hr/overtime.js';
 import { getPool } from '../db/pool.js';
@@ -151,7 +152,7 @@ export async function listAttendanceRecords(
   const res = await pool.query(
     `SELECT ar.id, ar.employee_id, e.employee_code, e.full_name, ar.attendance_date,
             ar.check_in_time, ar.check_out_time, ar.late_minutes, ar.permission_minutes,
-            ar.total_hours, ar.day_type, ar.status_code,
+            ar.total_hours, ar.day_type, ar.status_code, ${sqlIsWeeklyRest('ar.attendance_date')} AS is_weekly_rest,
             ar.ot_day_hours, ar.ot_night_hours, ar.ot_holiday1_hours, ar.ot_holiday2_hours, ar.source, ar.source_file, ar.edited_at, ar.edit_reason,
             u.username AS edited_by
      FROM attendance_daily_records ar
@@ -509,6 +510,11 @@ export async function setAttendanceStatus(
   const approvalError = validateLeaveApproval({ statusCode: input.statusCode, date: input.date, approvedBy: input.approvedBy, approvedOn: input.approvedOn });
   if (approvalError) fail(approvalError, 'VALIDATION');
 
+  // الراحة الأسبوعية لا تُحتسب إجازة ولا غياباً ولا تُخصم من الرصيد
+  if (input.statusCode && ['ANNUAL', 'CASUAL', 'PERMITTED_ABSENCE', 'UNAUTH_ABSENCE'].includes(input.statusCode)) {
+    const rest = await client.query<{ r: boolean }>(`SELECT ${sqlIsWeeklyRest('$3::date')} AS r FROM payroll_employees e WHERE e.id=$1 AND e.company_id=$2`, [input.employeeId, input.companyId, input.date]);
+    if (rest.rows[0]?.r) fail('هذا اليوم راحة أسبوعية للموظف — لا يُحتسب إجازة ولا غياباً ولا يُخصم من الرصيد', 'VALIDATION');
+  }
   const d = new Date(`${input.date}T00:00:00Z`);
   const month = d.getUTCMonth() + 1;
   const year = d.getUTCFullYear();

@@ -1,3 +1,4 @@
+import { sqlIsWeeklyRest } from './weeklyRest.js';
 import { getPool } from '../../db/pool.js';
 
 /**
@@ -45,7 +46,7 @@ export async function computeDailyAlerts(companyId: string, date: string, pool: 
   const emp = await pool.query(
     `SELECT e.id, e.employee_code, e.full_name, e.department,
             r.id AS rec_id, r.check_in_time, r.check_out_time, r.late_minutes::float AS late_minutes,
-            r.day_type, r.status_code
+            r.day_type, r.status_code, ${sqlIsWeeklyRest('$2::date')} AS is_weekly_rest
        FROM payroll_employees e
        LEFT JOIN attendance_daily_records r
               ON r.company_id = e.company_id AND r.employee_id = e.id AND r.attendance_date = $2::date
@@ -56,6 +57,7 @@ export async function computeDailyAlerts(companyId: string, date: string, pool: 
   const out: DailyAlerts = { date, activeEmployees: emp.rows.length, notRecorded: [], absent: [], missingCheckout: [], late: [], onLeave: [] };
   for (const r of emp.rows) {
     if (!r.rec_id) {
+      if (r.is_weekly_rest) continue; // راحة أسبوعية: ليس «غير مسجَّل» ولا غياب
       out.notRecorded.push(mapRow(r));
       continue;
     }
@@ -65,7 +67,7 @@ export async function computeDailyAlerts(companyId: string, date: string, pool: 
     }
     if (r.status_code === 'REST' || r.status_code === 'OFFICIAL_HOLIDAY' || r.day_type !== 'WORK') continue;
     const noPunch = !r.check_in_time && !r.check_out_time;
-    if (r.status_code === 'UNAUTH_ABSENCE' || (!r.status_code && noPunch)) {
+    if (r.status_code === 'UNAUTH_ABSENCE' || (!r.status_code && noPunch && !r.is_weekly_rest)) {
       out.absent.push(mapRow(r));
       continue;
     }
@@ -111,7 +113,7 @@ export async function computeAnnualReport(companyId: string, year: number, emplo
             EXTRACT(MONTH FROM r.attendance_date)::int AS month,
             COUNT(*) FILTER (WHERE r.day_type = 'WORK' AND r.status_code IS NULL AND (r.check_in_time IS NOT NULL OR r.total_hours > 0))::int AS worked,
             COUNT(*) FILTER (WHERE r.status_code = 'UNAUTH_ABSENCE'
-                              OR (r.day_type = 'WORK' AND r.status_code IS NULL AND r.check_in_time IS NULL AND r.check_out_time IS NULL AND r.total_hours = 0))::int AS absent,
+                              OR (r.day_type = 'WORK' AND r.status_code IS NULL AND r.check_in_time IS NULL AND r.check_out_time IS NULL AND r.total_hours = 0 AND NOT ${sqlIsWeeklyRest('r.attendance_date')}))::int AS absent,
             COUNT(*) FILTER (WHERE r.status_code = ANY($${params.length + 1}::text[]))::int AS leave_days,
             COALESCE(SUM(r.late_minutes),0)::float AS late_min,
             COALESCE(SUM(r.permission_minutes),0)::float AS perm_min,

@@ -617,7 +617,7 @@ export function Attendance() {
                   <td className="p-3 text-end">{Number(r.total_hours).toFixed(2)}</td>
                   <td className="p-3 text-end">{Number(r.late_minutes).toFixed(0)}</td>
                   <td className="p-3 text-end">{Number(r.permission_minutes).toFixed(0)}</td>
-                  <td className="p-3">{t(`dayType.${r.day_type}`)}</td>
+                  <td className="p-3">{r.is_weekly_rest && !r.status_code ? ((r.check_in_time || r.check_out_time) ? <span className="font-bold text-amber-700">عمل في يوم راحة أسبوعية</span> : <span className="font-bold text-sky-700">راحة أسبوعية</span>) : t(`dayType.${r.day_type}`)}</td>
                   <td className="p-3 text-xs">{attendanceStatusLabel(r.status_code)}</td>
                   <td className="p-3">
                     <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${r.source === 'MANUAL' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>

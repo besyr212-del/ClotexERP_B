@@ -13,6 +13,7 @@ export interface AttendanceRecordDto {
   permission_minutes: string;
   total_hours: string;
   day_type: 'WORK' | 'REST' | 'HOLIDAY';
+  is_weekly_rest?: boolean;
   /** TASK 013: رمز حالة اليوم (غ، س، ع…) إن سُجّل. */
   status_code: string | null;
   /** TASK 018: ساعات الإضافي اليومية بفئات ورقة الانتظام. */

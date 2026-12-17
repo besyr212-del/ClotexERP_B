@@ -6,6 +6,8 @@ import { computeAnnualLeaveBalance, tenYearsInsuranceDateFrom } from './leaveBal
 import { computeWageStructure, pickEffectiveWage, ageOn, type WageStructure } from './wageStructure.js';
 import { isWithinService, proratedComprehensive, serviceInMonth } from './servicePeriod.js';
 import { loadWageHistories } from './employeeWageService.js';
+import { computeEmployeeLeaveSummary } from './leaveBalanceImport.js';
+import { isWeeklyRestDate, resolveRestDay } from './weeklyRest.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 
@@ -18,6 +20,7 @@ type EmpRow = {
   base_salary: string; hire_date: string | null; termination_date: string | null; birth_date: string | null; insurance_start_date: string | null;
   base_share_percent: string | null; workday_hours: string | null; wage_mode: string; transport_allowance: string; other_allowances: string;
   basic_wage: string | null; regularity_incentive: string | null; quality_incentive: string | null; national_id: string | null;
+  weekly_rest_day: number | null; branch_rest_day: number | null;
 };
 
 type DayRow = {
@@ -34,7 +37,8 @@ async function loadEmployee(db: Db, companyId: string, employeeId: string): Prom
             insurance_start_date::text AS insurance_start_date, base_share_percent::text AS base_share_percent,
             workday_hours::text AS workday_hours, wage_mode, transport_allowance::text AS transport_allowance,
             other_allowances::text AS other_allowances, basic_wage::text AS basic_wage,
-            regularity_incentive::text AS regularity_incentive, quality_incentive::text AS quality_incentive, national_id
+            regularity_incentive::text AS regularity_incentive, quality_incentive::text AS quality_incentive, national_id,
+            weekly_rest_day, (SELECT hs.default_weekly_rest_day FROM hr_settings hs WHERE hs.company_id = $2) AS branch_rest_day
        FROM payroll_employees WHERE id=$1 AND company_id=$2`,
     [employeeId, companyId],
   );
@@ -79,7 +83,7 @@ export type MonthDetail = {
   leaves: Array<{ date: string; code: string; reason: string | null; approvedBy: string | null; approvedOn: string | null }>;
   absence: { unauthorizedDays: number; dates: string[]; rule: string; wageDeduction: number; penaltyDeduction: number; totalDeduction: number };
   halfPay: { days: number; deduction: number };
-  leaveBalance: { annualEntitlement: number | null; usedBefore: number; usedThisMonth: number; remainingBefore: number | null; remainingAfter: number | null };
+  leaveBalance: { annualEntitlement: number | null; usedBefore: number; usedThisMonth: number; remainingBefore: number | null; remainingAfter: number | null; importedBalance?: boolean };
   totals: { totalDeductions: number; additions: number; remainingComprehensive: number; netEntitlement: number };
 };
 
@@ -135,7 +139,23 @@ export async function computeMonthDetail(db: Db, companyId: string, employeeId: 
   const baseEntitlement = hire
     ? computeAnnualLeaveBalance({ hireDate: hire, year, birthDate: e.birth_date?.slice(0, 10) ?? null, tenYearsInsuranceDate: tenYearsInsuranceDateFrom(e.insurance_start_date?.slice(0, 10) ?? null) }).days
     : null;
-  const entitlement = baseEntitlement == null ? null : baseEntitlement + adjustment;
+  let entitlement = baseEntitlement == null ? null : baseEntitlement + adjustment;
+  let usedBeforeFinal = usedBefore;
+  let usedThisMonthFinal = usedThisMonth;
+  // رصيد مستورد معتمد لهذه السنة: يحلّ محلّ حسبة الاستحقاق؛ الحركات المستوردة حتى history_through والحضور بعده فقط (بلا خصم مزدوج).
+  const imp = await computeEmployeeLeaveSummary(db, companyId, employeeId, year);
+  if (imp.imported) {
+    const histThrough = imp.historyThrough ?? `${year - 1}-12-31`;
+    let impBefore = 0, impThis = 0;
+    for (let m = 1; m <= 12; m++) { const x = imp.monthlyUsed[String(m)]; const v = (x?.a ?? 0) + (x?.c ?? 0); if (m < month) impBefore += v; else if (m === month) impThis = v; }
+    const sysCount = async (fromD: string, toD: string) => Number((await db.query<{ n: string }>(
+      `SELECT COUNT(*)::text AS n FROM attendance_daily_records WHERE company_id=$1 AND employee_id=$2 AND status_code = ANY($3::text[]) AND attendance_date > $4::date AND attendance_date >= $5::date AND attendance_date < $6::date`,
+      [companyId, employeeId, LEAVE_BALANCE_CODES, histThrough, fromD, toD])).rows[0]?.n ?? 0);
+    const nextMonthStart = month === 12 ? `${year + 1}-01-01` : `${year}-${pad(month + 1)}-01`;
+    usedBeforeFinal = impBefore + (await sysCount(yearStart, from));
+    usedThisMonthFinal = impThis + (await sysCount(from, nextMonthStart));
+    entitlement = imp.totalEntitlement;
+  }
 
   const prorationLoss = clip ? 0 : r2(effective - prorated);
   const attendanceDeductions = r2(absWage + absPenalty + halfDeduction);
@@ -158,8 +178,8 @@ export async function computeMonthDetail(db: Db, companyId: string, employeeId: 
     },
     halfPay: { days: halfDays, deduction: halfDeduction },
     leaveBalance: {
-      annualEntitlement: entitlement, usedBefore, usedThisMonth,
-      remainingBefore: entitlement == null ? null : entitlement - usedBefore, remainingAfter: entitlement == null ? null : entitlement - usedBefore - usedThisMonth,
+      annualEntitlement: entitlement, usedBefore: usedBeforeFinal, usedThisMonth: usedThisMonthFinal, importedBalance: imp.imported,
+      remainingBefore: entitlement == null ? null : entitlement - usedBeforeFinal, remainingAfter: entitlement == null ? null : entitlement - usedBeforeFinal - usedThisMonthFinal,
     },
     totals: { totalDeductions, additions: ot.totalAmount, remainingComprehensive: remaining, netEntitlement: r2(remaining + ot.totalAmount) },
   };
@@ -173,7 +193,7 @@ export type PeriodSummary = {
     leaveUsed: number; leaveRemaining: number | null; unauthorizedAbsenceDays: number; absenceWageDeduction: number; penaltyDeduction: number; halfPayDeduction: number;
   };
   months: Array<{ year: number; month: number; daysPresent: number; unauthorizedDays: number; absenceWage: number; penalty: number; overtimeAmount: number }>;
-  daily: Array<{ date: string; checkIn: string | null; checkOut: string | null; hours: number; late: number; permission: number; dayType: string; status: string | null; overtimeHours: number; note: string | null }>;
+  daily: Array<{ date: string; checkIn: string | null; checkOut: string | null; hours: number; late: number; permission: number; dayType: string; status: string | null; weeklyRest: boolean; overtimeHours: number; note: string | null }>;
 };
 
 /** ملخص موظف لفترة: بطاقات + تفصيل شهري + السجل اليومي (يُجمَّع شهراً بشهر لأن الجزاء المتدرّج يبدأ من جديد كل شهر). */
@@ -211,6 +231,7 @@ export async function computeEmployeePeriodSummary(db: Db, companyId: string, em
     daily: rows.map((d) => ({
       date: d.attendance_date.slice(0, 10), checkIn: d.check_in_time?.slice(0, 5) ?? null, checkOut: d.check_out_time?.slice(0, 5) ?? null, hours: Number(d.total_hours),
       late: Number(d.late_minutes), permission: Number(d.permission_minutes), dayType: d.day_type, status: d.status_code,
+      weeklyRest: isWeeklyRestDate(d.attendance_date, resolveRestDay(e.weekly_rest_day, e.branch_rest_day)),
       overtimeHours: r2(Number(d.ot_day_hours) + Number(d.ot_night_hours) + Number(d.ot_holiday1_hours) + Number(d.ot_holiday2_hours)), note: d.leave_reason ?? d.edit_reason,
     })),
   };

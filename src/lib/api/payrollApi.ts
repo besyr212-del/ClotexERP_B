@@ -453,6 +453,12 @@ export interface LeaveBalanceRow {
   remainingDays: number | null;
   rawDays: number | null;
   adjustmentDays?: number;
+  importedBalance?: boolean;
+  carriedAnnual?: number;
+  entitlementAnnual?: number;
+  entitlementCasual?: number;
+  usedAnnual?: number;
+  usedCasual?: number;
   usableFrom: string | null;
   missingHireDate: boolean;
   seniorTierUnverified: boolean;
@@ -635,3 +641,36 @@ export async function applyDueInstallmentsToRun(runId: string) {
     { method: 'POST', body: JSON.stringify({}) },
   );
 }
+
+// ───── أرصدة الإجازات المستوردة (سجل الإجازات) ─────
+const LL = '/api/payroll/leave-ledger';
+export interface LeaveImportPreviewRow {
+  row: { rowNo: number; code: number | null; department: string; name: string; carried: number; entAnnual: number; entCasual: number; total: number; final: number | null; monthly: Array<{ a: number; c: number }> };
+  status: 'VALID' | 'DISCREPANCY' | 'CONFLICT' | 'UNMATCHED';
+  employeeId: string | null; employeeName: string | null; employeeDepartment: string | null; issues: string[]; warnings: string[];
+}
+export interface LeaveImportPreview { summary: { total: number; valid: number; discrepancy: number; conflict: number; unmatched: number }; rows: LeaveImportPreviewRow[] }
+export interface LeaveBatch { id: string; year: number; file_name: string | null; history_through: string; rows_total: number; rows_imported: number; status: 'PENDING' | 'APPROVED' | 'ROLLED_BACK'; approval_date: string | null; created_at: string; created_by: string | null; approved_by: string | null; note: string | null; rollback_reason: string | null }
+export interface EmployeeLeaveSummary {
+  year: number; imported: boolean; status: string | null; approvalDate: string | null; historyThrough: string | null;
+  carriedAnnual: number; entitlementAnnual: number; entitlementCasual: number; adjustments: number; totalEntitlement: number;
+  importedUsedAnnual: number; importedUsedCasual: number; systemUsedAnnual: number; systemUsedCasual: number; usedAnnual: number; usedCasual: number;
+  remaining: number; declaredRemaining: number | null; monthlyUsed: Record<string, { a: number; c: number }>;
+}
+export interface EmployeeLeaveLedger {
+  summary: EmployeeLeaveSummary;
+  newLeaves: Array<{ date: string; code: string; reason: string | null; approved_by: string | null; approved_on: string | null; entered_by: string | null }>;
+  audit: Array<{ action: string; previous_balance: string | null; new_balance: string | null; reason: string | null; created_at: string; by_user: string | null }>;
+}
+export const previewLeaveImport = (body: { year: number; historyThrough: string; aoa: unknown[][] }) =>
+  apiFetch<{ ok: boolean; data: LeaveImportPreview }>(`${LL}/preview`, { method: 'POST', body: JSON.stringify(body) });
+export const importLeaveBalances = (body: { year: number; historyThrough: string; aoa: unknown[][]; fileName?: string; acceptDiscrepancyRows: number[]; note?: string }) =>
+  apiFetch<{ ok: boolean; data: { batchId: string; imported: number; skipped: number } }>(`${LL}/import`, { method: 'POST', body: JSON.stringify(body) });
+export const listLeaveBatches = () => apiFetch<{ ok: boolean; data: LeaveBatch[] }>(`${LL}/batches`);
+export const approveLeaveBatch = (id: string, approvalDate: string) => apiFetch<{ ok: boolean }>(`${LL}/batches/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({ approvalDate }) });
+export const rollbackLeaveBatch = (id: string, reason: string) => apiFetch<{ ok: boolean }>(`${LL}/batches/${encodeURIComponent(id)}/rollback`, { method: 'POST', body: JSON.stringify({ reason }) });
+export const getEmployeeLeaveLedger = (employeeId: string, year: number) => apiFetch<{ ok: boolean; data: EmployeeLeaveLedger }>(`${LL}/employee/${encodeURIComponent(employeeId)}?year=${year}`);
+export const editEmployeeLeaveBalance = (employeeId: string, year: number, body: { carriedAnnual: number; entitlementAnnual: number; entitlementCasual: number; reason: string }) =>
+  apiFetch<{ ok: boolean }>(`${LL}/employee/${encodeURIComponent(employeeId)}/${year}`, { method: 'PUT', body: JSON.stringify(body) });
+export const getWeeklyRest = () => apiFetch<{ ok: boolean; data: { defaultDay: number | null; overrides: Array<{ id: string; employee_code: string; full_name: string; weekly_rest_day: number }> } }>(`${LL}/weekly-rest`);
+export const setWeeklyRest = (body: { defaultDay?: number | null; employeeId?: string; employeeDay?: number | null }) => apiFetch<{ ok: boolean }>(`${LL}/weekly-rest`, { method: 'PUT', body: JSON.stringify(body) });

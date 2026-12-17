@@ -3,6 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 import { adjustLeaveBalance, getLeaveBalances, type LeaveBalanceRow } from '../../lib/api/payrollApi';
 import { usePermissions } from '../../hooks/usePermissions';
+import * as XLSX from 'xlsx';
+import { LeaveImportModal } from './LeaveImportModal';
+import { EmployeeLeaveLedgerModal } from './EmployeeLeaveLedgerModal';
 
 type Props = { onClose: () => void };
 
@@ -23,6 +26,12 @@ export const LeaveBalancesModal: React.FC<Props> = ({ onClose }) => {
   const [adjDays, setAdjDays] = useState('');
   const [adjReason, setAdjReason] = useState('');
   const [adjBusy, setAdjBusy] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [ledgerFor, setLedgerFor] = useState<LeaveBalanceRow | null>(null);
+  const [search, setSearch] = useState('');
+  const [dept, setDept] = useState('');
+  const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
+  const [showOnly, setShowOnly] = useState<'all' | 'zero' | 'negative'>('all');
 
   const saveAdjust = async (employeeId: string) => {
     setAdjBusy(true);
@@ -59,10 +68,21 @@ export const LeaveBalancesModal: React.FC<Props> = ({ onClose }) => {
   }, [year, t, reloadTick]);
 
   const missing = rows.filter((r) => r.missingHireDate).length;
+  const depts = [...new Set(rows.map((r) => r.department).filter((d): d is string => !!d))].sort();
+  const q = search.trim().toLowerCase();
+  const view = rows
+    .filter((r) => (!dept || r.department === dept) && (!q || r.fullName.toLowerCase().includes(q) || r.employeeCode.toLowerCase().includes(q))
+      && (showOnly === 'all' || (showOnly === 'zero' ? r.remainingDays === 0 : (r.remainingDays ?? 0) < 0)))
+    .sort((a, b) => ((a.remainingDays ?? -1e9) - (b.remainingDays ?? -1e9)) * (sortDir === 'desc' ? -1 : 1));
+  const sum = (f: (r: LeaveBalanceRow) => number) => view.reduce((n, r) => n + f(r), 0);
+  const exportXlsx = () => {
+    const data = view.map((r) => ({ 'الكود': r.employeeCode, 'الاسم': r.fullName, 'القسم': r.department ?? '', 'الاستحقاق': r.days ?? '', 'المستخدم': r.usedDays, 'المتبقي': r.remainingDays ?? '' }));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), 'أرصدة الإجازات'); XLSX.writeFile(wb, `leave-balances-${year}.xlsx`);
+  };
 
   return (
     <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-slate-950/55 p-4" dir="rtl">
-      <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl bg-white shadow-2xl">
+      <div className="max-h-[90vh] w-full max-w-6xl overflow-y-auto rounded-xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
           <h3 className="text-base font-black text-slate-900">{t('leaveBalances.title')}</h3>
           <button type="button" onClick={onClose} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100">✕</button>
@@ -79,6 +99,13 @@ export const LeaveBalancesModal: React.FC<Props> = ({ onClose }) => {
               className="w-24 rounded-lg border border-slate-300 px-2 py-1.5"
               dir="ltr"
             />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث بالاسم أو الكود" className="w-48 rounded-lg border border-slate-300 px-2 py-1.5" />
+            <select value={dept} onChange={(e) => setDept(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1.5"><option value="">كل الأقسام</option>{depts.map((d) => <option key={d} value={d}>{d}</option>)}</select>
+            <select value={showOnly} onChange={(e) => setShowOnly(e.target.value as 'all' | 'zero' | 'negative')} className="rounded-lg border border-slate-300 px-2 py-1.5"><option value="all">كل الأرصدة</option><option value="zero">الأرصدة الصفرية</option><option value="negative">الأرصدة السالبة</option></select>
+            <button type="button" onClick={() => setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))} className="rounded-lg border px-2 py-1.5 text-xs font-bold">{sortDir === 'desc' ? 'الأكبر ← الأصغر' : 'الأصغر ← الأكبر'}</button>
+            <button type="button" onClick={exportXlsx} className="rounded-lg border px-2 py-1.5 text-xs font-bold">Excel</button>
+            <button type="button" onClick={() => window.print()} className="rounded-lg border px-2 py-1.5 text-xs font-bold">طباعة / PDF</button>
+            {has('leave_balances.create') && <button type="button" onClick={() => setImportOpen(true)} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white">استيراد أرصدة الإجازات</button>}
           </div>
           <p className="text-xs text-slate-500">{t('leaveBalances.hint')}</p>
           {missing > 0 && <p className="text-xs font-bold text-amber-700">{t('leaveBalances.missingHire', { count: missing })}</p>}
@@ -98,11 +125,11 @@ export const LeaveBalancesModal: React.FC<Props> = ({ onClose }) => {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
+                {view.map((r) => (
                   <tr key={r.employeeId} className="border-t border-slate-100">
                     <td className="p-2">
                       <span className="font-mono text-xs text-slate-500">{r.employeeCode}</span>{' '}
-                      <span className="font-bold text-slate-800">{r.fullName}</span>
+                      <button type="button" onClick={() => setLedgerFor(r)} className="font-bold text-indigo-800 hover:underline">{r.fullName}</button>{r.importedBalance && <span className="mr-1 rounded bg-indigo-50 px-1 text-[10px] text-indigo-600">مستورد</span>}
                     </td>
                     <td className="p-2" dir="ltr">{r.hireDate ?? '—'}</td>
                     <td className="p-2 font-bold text-indigo-700">{r.days ?? '—'}</td>
@@ -128,8 +155,11 @@ export const LeaveBalancesModal: React.FC<Props> = ({ onClose }) => {
                   </tr>
                 ))}
               </tbody>
+              <tfoot className="border-t-2 bg-slate-50 font-black"><tr><td className="p-2">الإجمالي ({view.length} موظف)</td><td /><td className="p-2">{sum((r) => r.days ?? 0)}</td><td className="p-2">{sum((r) => r.usedDays)}</td><td className="p-2">{sum((r) => r.remainingDays ?? 0)}</td><td /></tr></tfoot>
             </table>
           )}
+          {importOpen && <LeaveImportModal onClose={() => setImportOpen(false)} onChanged={() => setReloadTick((n) => n + 1)} />}
+          {ledgerFor && <EmployeeLeaveLedgerModal employeeId={ledgerFor.employeeId} employeeName={ledgerFor.fullName} year={year} onClose={() => setLedgerFor(null)} onChanged={() => setReloadTick((n) => n + 1)} />}
         </div>
       </div>
     </div>
