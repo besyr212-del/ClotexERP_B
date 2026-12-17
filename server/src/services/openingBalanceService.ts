@@ -254,7 +254,7 @@ export async function listOpeningBalances(
 export type CustomerOpeningImportRow = { name: string; amount: number; side: OpeningSide };
 export type CustomerOpeningImportStatus =
   | 'READY' | 'CREATE'
-  | 'SKIP_DUPLICATE_IN_FILE' | 'SKIP_ZERO' | 'SKIP_INVALID' | 'SKIP_NOT_FOUND'
+  | 'SKIP_DUPLICATE_IN_FILE' | 'SKIP_ZERO' | 'SKIP_INVALID' | 'SKIP_NOT_FOUND' | 'SKIP_TOTAL_ROW'
   | 'SKIP_HAS_OPENING' | 'SKIP_HAS_LEGACY_OPENING' | 'SKIP_NO_CREATE_PERMISSION';
 export type CustomerOpeningImportLine = {
   index: number; name: string; amount: number; side: OpeningSide; status: CustomerOpeningImportStatus; customerId?: string;
@@ -264,6 +264,14 @@ export type CustomerOpeningImportResult = {
   lines: CustomerOpeningImportLine[];
   totals: { rows: number; ready: number; toCreate: number; skipped: number; debit: number; credit: number; currency: string };
 };
+
+/** صفوف الإجماليات/المجاميع الفرعية/الصافي (مثل «الاجمالى» بملف الموردين) ليست أطرافاً ولا تُستورد أبداً. */
+export function isTotalsRowName(raw: string): boolean {
+  const n = String(raw ?? '').replace(/[\u064B-\u0652\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!n) return false;
+  if (/^(grand |sub ?)?(total|totals|sum|net|balance)( .*)?$/.test(n)) return true;
+  return /^(ال)?(اجمالي|مجموع|مجاميع|صافي)( (ال)?(كلي|كل|عام|فرعي|دائنين|مدينين|موردين|عملاء|رصيد|ارصده|مستحق|مستحقات|دائن|مدين|حساب|حسابات))*$/.test(n);
+}
 
 const normName = (v: string) => String(v ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -309,6 +317,7 @@ export async function importCustomerOpeningBalances(
     const amount = Math.round((Number(r.amount) || 0) * 100) / 100;
     const base = { index: i + 1, name, amount, side: r.side };
     const key = normName(name);
+    if (isTotalsRowName(name)) return void lines.push({ ...base, status: 'SKIP_TOTAL_ROW' });
     if (!name || !Number.isFinite(Number(r.amount))) return void lines.push({ ...base, status: 'SKIP_INVALID' });
     if (amount === 0) return void lines.push({ ...base, status: 'SKIP_ZERO' });
     if (amount < 0) return void lines.push({ ...base, status: 'SKIP_INVALID' });

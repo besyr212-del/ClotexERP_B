@@ -4,7 +4,7 @@ export type OpeningSide = 'DEBIT' | 'CREDIT';
 export interface CustomersImportRow { name: string; amount: number; side: OpeningSide }
 export type CustomersImportStatus =
   | 'READY' | 'CREATE'
-  | 'SKIP_DUPLICATE_IN_FILE' | 'SKIP_ZERO' | 'SKIP_INVALID' | 'SKIP_NOT_FOUND'
+  | 'SKIP_DUPLICATE_IN_FILE' | 'SKIP_ZERO' | 'SKIP_INVALID' | 'SKIP_NOT_FOUND' | 'SKIP_TOTAL_ROW'
   | 'SKIP_HAS_OPENING' | 'SKIP_HAS_LEGACY_OPENING' | 'SKIP_NO_CREATE_PERMISSION';
 export interface CustomersImportLine { index: number; name: string; amount: number; side: OpeningSide; status: CustomersImportStatus; customerId?: string }
 export interface CustomersImportResult {
@@ -20,6 +20,7 @@ export const IMPORT_STATUS_LABEL: Record<CustomersImportStatus, string> = {
   SKIP_ZERO: 'رصيد صفر — يُتخطّى',
   SKIP_INVALID: 'اسم أو مبلغ غير صالح — يُتخطّى',
   SKIP_NOT_FOUND: 'غير موجود — يُتخطّى',
+  SKIP_TOTAL_ROW: 'صف إجمالي/مجموع/صافي وليس طرفاً — لا يُستورد',
   SKIP_HAS_OPENING: 'له رصيد افتتاحي فعّال بنفس العملة — يُتخطّى',
   SKIP_HAS_LEGACY_OPENING: 'له قيد افتتاحي سابق بنفس العملة — يُتخطّى',
   SKIP_NO_CREATE_PERMISSION: 'لا صلاحية للإنشاء — يُتخطّى',

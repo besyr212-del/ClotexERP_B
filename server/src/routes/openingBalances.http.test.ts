@@ -161,6 +161,9 @@ test('opening balances: journal-linked, no duplicates, statements/balances/trial
     // بلا إنشاء زبائن: غير الموجود يُتخطى
     const noCreate = await call('POST', IMP, tok, { currencyCode: 'EGP', asOfDate: '2026-11-26', createMissing: false, dryRun: true, rows: [{ name: 'زبون غير موجود', amount: 5, side: 'DEBIT' }] });
     assert.equal(noCreate.json().data.lines[0].status, 'SKIP_NOT_FOUND');
+    { const { isTotalsRowName } = await import('../services/openingBalanceService.js');
+      for (const n of ['الاجمالى', 'الإجمالي', 'إجمالي', 'المجموع', 'مجموع كلي', 'الصافي', 'صافي', 'الاجمالي العام', 'Total', 'Grand Total', 'Net']) assert.equal(isTotalsRowName(n), true, n);
+      for (const n of ['مصنع قدسي للغزول', 'مجموعة النور', 'شركة الإجماليات التجارية', 'صافيناز', 'Netex']) assert.equal(isTotalsRowName(n), false, n); }
     // مستخدم بلا صلاحية إنشاء زبائن: لا يُنشئ
     const noPerm = await call('POST', IMP, plainTok, { currencyCode: 'EGP', asOfDate: '2026-11-26', createMissing: true, dryRun: true, rows: [{ name: 'زبون جديد تماماً', amount: 5, side: 'DEBIT' }] });
     assert.equal(noPerm.json().data.lines[0].status, 'SKIP_NO_CREATE_PERMISSION');
