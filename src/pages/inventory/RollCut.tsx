@@ -269,7 +269,7 @@ export const RollCut: React.FC = () => {
         showToast({ type: 'warning', message: t('chooseCopies') });
         return;
       }
-      const r = await printRollLabels(rolls, { template: labels.template });
+      const r = await printRollLabels(rolls, { log: { source: 'ROLL_CUT' }, template: labels.template });
       showToast({ type: r.ok ? 'success' : 'error', message: r.ok ? t('printSent') : r.error || t('printFailed') });
     } catch (e) {
       showToast({ type: 'error', message: e instanceof Error ? e.message : t('printFailed') });
@@ -286,7 +286,7 @@ export const RollCut: React.FC = () => {
     if (!copies) { showToast({ type: 'warning', message: t('chooseCopies') }); return; }
     setBatchPrinting(which);
     try {
-      const r = await printRollLabels(list.flatMap((l) => repeatRollLabel(l, copies)), { template: batchDone.template });
+      const r = await printRollLabels(list.flatMap((l) => repeatRollLabel(l, copies)), { log: { source: 'ROLL_CUT' }, template: batchDone.template });
       showToast({ type: r.ok ? 'success' : 'error', message: r.ok ? t('printSent') : r.error || t('printFailed') });
     } catch (e) {
       showToast({ type: 'error', message: e instanceof Error ? e.message : t('printFailed') });

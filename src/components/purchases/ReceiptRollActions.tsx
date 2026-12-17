@@ -22,7 +22,7 @@ export function ReceiptRollActions({ receipt }: { receipt: ReceiptView }) {
       const pv = await previewRollLabels(rollIds);
       if (!pv.data.length) { setErr('لا أتواب متاحة لهذا الإيصال (قد تكون بيعت أو نُقلت).'); return; }
       if (action === 'print') {
-        const r = await printRollLabels(pv.data, { template: pv.template });
+        const r = await printRollLabels(pv.data, { log: { source: 'PURCHASE_RECEIPT' }, template: pv.template });
         if (!r.ok) setErr(r.error ?? 'تعذّرت الطباعة');
       } else if (action === 'slip') {
         const ok = openDocumentPrintWindow(renderReceiptRollsA4Html({ receiptNo: receipt.receiptNo, supplierName: receipt.supplierName, invoiceNo: receipt.invoiceNo, warehouseName: receipt.warehouseName, createdAt: receipt.createdAt, createdBy: receipt.createdBy, rolls: pv.data }), `إرسالية استلام ${receipt.receiptNo}`);

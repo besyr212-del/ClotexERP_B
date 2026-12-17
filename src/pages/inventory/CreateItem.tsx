@@ -334,7 +334,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     if (!autoStickers || !ids.length) return;
     try {
       const pv = await previewRollLabels(ids);
-      if (pv.data.length) await printRollLabels(pv.data, { template: pv.template });
+      if (pv.data.length) await printRollLabels(pv.data, { log: { source: 'INTAKE_AUTO' }, template: pv.template });
     } catch { /* الشريط اليدوي يبقى متاحاً */ }
   };
   const [printWarning, setPrintWarning] = useState('');

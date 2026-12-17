@@ -188,7 +188,7 @@ export const CutDispatchDetailPage = () => {
         if (cut) all.push({ ...cut, destination: d.customerName ?? null });
       }
       if (!all.length) { showToast({ type: 'warning', message: 'لا لصاقات للطباعة.' }); return; }
-      const out = await printRollLabels(all, { template });
+      const out = await printRollLabels(all, { log: { source: 'ROLL_CUT' }, template });
       showToast({ type: out.ok ? 'success' : 'error', message: out.ok ? 'أُرسلت اللصاقات للطباعة.' : out.error || 'تعذّرت الطباعة' });
     } catch (e) {
       showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّرت الطباعة' });

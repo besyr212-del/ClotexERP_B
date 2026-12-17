@@ -2,6 +2,7 @@ import type { RollLabelPreviewDto, LabelTemplateDto } from '../api/labelsApi';
 import { buildPrintDocument, type LabelConfig } from '../../components/labels/LabelCard';
 import { generateQrSvgMap } from './qrGenerator';
 import { getPrintAdapter } from './printAdapters';
+import { flushPendingPrintLog, logPrintResult, logPrintStart, type PrintContext } from './stickerPrintLog';
 
 export type RollLabelPrintResult = { ok: boolean; error?: string };
 
@@ -20,9 +21,14 @@ export async function printRollLabels(
     pageSize?: 'label' | 'A4' | 'A4_SHEET_6';
     silent?: boolean;
     printerName?: string;
+    /** سياق السجل الموحّد: مصدر الطباعة والمستند المرتبط. */
+    log?: PrintContext;
   } = {},
 ): Promise<RollLabelPrintResult> {
   if (!rolls.length) return { ok: false, error: 'لا لصاقات للطباعة' };
+  // سجل الطباعة: طلب (REQUESTED) قبل الطباعة ثم نتيجتها؛ لا يعطّل الطباعة عند فشله
+  void flushPendingPrintLog();
+  const logH = await logPrintStart(rolls, { printerName: opts.printerName ?? null, templateId: opts.template?.id ?? null, ...(opts.log ?? {}) });
   const widthMm = opts.widthMm ?? opts.template?.width_mm ?? 100;
   const heightMm = opts.heightMm ?? opts.template?.height_mm ?? 80;
   const qrSvgs = await generateQrSvgMap(rolls);
@@ -43,6 +49,7 @@ export async function printRollLabels(
     printerName: opts.printerName,
     silent: opts.silent ?? false,
   });
+  void logPrintResult(logH, result.ok ? 'SENT' : 'FAILED', result.ok ? null : result.error ?? null);
   return { ok: result.ok, error: result.ok ? undefined : result.error };
 }
 

@@ -21,7 +21,7 @@ export function PrintRollsBar({ rollIds, title = 'الأتواب المُدخل�
     try {
       const pv = await previewRollLabels(rollIds);
       if (!pv.data.length) { setMsg('لا أتواب متاحة للطباعة.'); return; }
-      const r = await printRollLabels(pv.data, { template: pv.template });
+      const r = await printRollLabels(pv.data, { log: { source: 'AFTER_SAVE' }, template: pv.template });
       setMsg(r.ok ? `أُرسلت ${pv.data.length} لصاقة للطباعة.` : r.error || 'تعذّرت الطباعة');
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'تعذّرت الطباعة');

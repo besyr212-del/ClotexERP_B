@@ -25,7 +25,7 @@ export const SlipStickersModal = ({ slip, onClose }: { slip: ApiIntakeDispatchSl
     try {
       const pv = await previewRollLabels(rollIds, undefined, { reprint: true });
       if (!pv.data.length) { setErr('لا أتواب للطباعة.'); return; }
-      const r = await printRollLabels(pv.data, { template: pv.template });
+      const r = await printRollLabels(pv.data, { log: { source: 'DISPATCH_SLIP' }, template: pv.template });
       if (r.ok) setMsg(`أُرسلت ${pv.data.length} لصاقة للطباعة.`); else setErr(r.error || 'تعذّرت الطباعة');
     } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّرت الطباعة'); } finally { setBusy(false); }
   };

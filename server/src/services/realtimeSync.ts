@@ -13,7 +13,22 @@ import { authenticateRequest } from '../middleware/auth.js';
  */
 
 // ───────────────────────── SSE ─────────────────────────
-type LiveClient = { write: (s: string) => void; end: () => void; userId: string; windowId: string };
+type LiveClient = { write: (s: string) => void; end: () => void; userId: string; windowId: string; canSee: (topic: string) => boolean };
+
+/** الموضوع → وحدات الصلاحيات التي تكفي إحداها لرؤيته (للحسابات «المخصّصة»). المدير وحسابات الدور يرون الكل. بلا بيانات: اسم الموضوع نفسه معلومة نحجبها عمّن لا يملك العرض. */
+const TOPIC_MODULES: Record<string, string[]> = {
+  sales: ['sales.invoices', 'sales.returns'], purchases: ['purchases.invoices', 'purchases.receiving', 'purchases.import'], inventory: ['inventory.rolls', 'inventory.transfers', 'inventory.stock_cut', 'inventory.items'],
+  reservations: ['inventory.reservations'], orders: ['orders'], customers: ['customers', 'customers.finance', 'customers.balances'], suppliers: ['suppliers', 'suppliers.balances'],
+  accounts: ['finance.accounts', 'finance.ledger', 'finance.account_balances', 'finance.gl_reports', 'customers.finance', 'suppliers.balances'],
+  treasury: ['treasury.cashboxes', 'treasury.vouchers', 'treasury.checks', 'finance.expenses', 'finance.custody'], hr: ['hr.payroll', 'hr.advances', 'hr.attendance'],
+  external: ['external.jobs', 'external.entry', 'external.billing'], production: ['manufacturing.workorders', 'manufacturing.dashboard', 'external.jobs'],
+  samples: ['samples', 'directmfg'], pricing: ['sales.invoices', 'purchases.invoices', 'external.billing'],
+};
+function topicFilter(user: { role?: string; customPerms?: boolean; matrix?: string[] }): (t: string) => boolean {
+  if (user.role === 'admin' || !user.customPerms) return () => true;
+  const m = new Set(user.matrix ?? []);
+  return (t) => { const mods = TOPIC_MODULES[t]; if (!mods) return t === 'notifications'; return mods.some((x) => m.has(`p:${x}.view`)); };
+}
 const clients = new Map<string, Set<LiveClient>>();
 const pending = new Map<string, { topics: Set<string>; source: Set<string> }>();
 let seq = 0;
@@ -39,8 +54,12 @@ export function publishChange(companyId: string, topics: string[], sourceWindow?
     setTimeout(() => {
       const cur = pending.get(companyId); pending.delete(companyId);
       if (!cur) return;
-      const msg = `event: change\ndata: ${JSON.stringify({ seq: ++seq, topics: [...cur.topics], sources: [...cur.source], at: Date.now() })}\n\n`;
-      for (const c of clients.get(companyId) ?? []) { try { c.write(msg); } catch { /* يُنظَّف عند الإغلاق */ } }
+      const s = ++seq;
+      for (const c of clients.get(companyId) ?? []) {
+        const topics = [...cur.topics].filter((t) => c.canSee(t));
+        if (!topics.length) continue;
+        try { c.write(`event: change\ndata: ${JSON.stringify({ seq: s, topics, sources: [...cur.source], at: Date.now() })}\n\n`); } catch { /* يُنظَّف عند الإغلاق */ }
+      }
     }, 400).unref?.();
   }
   for (const t of topics) p.topics.add(t);
@@ -195,7 +214,7 @@ export function registerRealtime(app: FastifyInstance) {
       ...(origin ? { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true', vary: 'Origin' } : {}),
     });
     raw.write(`retry: 5000\nevent: hello\ndata: {"ok":true}\n\n`);
-    const client: LiveClient = { write: (s) => raw.write(s), end: () => { try { raw.end(); } catch { /* */ } }, userId: user.sub, windowId: q.w ?? '' };
+    const client: LiveClient = { write: (s) => raw.write(s), end: () => { try { raw.end(); } catch { /* */ } }, userId: user.sub, windowId: q.w ?? '', canSee: topicFilter(user as never) };
     set.add(client);
     const hb = setInterval(() => { try { raw.write(': ping\n\n'); } catch { /* */ } }, 25_000);
     raw.on('close', () => { clearInterval(hb); set.delete(client); if (!set.size) clients.delete(user.companyId); });

@@ -371,7 +371,7 @@ async function listTemplates(client: PoolClient, companyId: string) {
              'rollNo', l.roll_no,
              'colorCode', l.color_code,
              'colorName', l.color_name,
-             'isUndistributed', l.is_undistributed,
+             'isUndistributed', false, -- أسطر القوالب لا تحمل العمود (كان يسبب 500 بشاشة القوالب)
              'length', l.length::float,
              'widthCm', l.width_cm::float,
              'gsm', l.gsm::float,

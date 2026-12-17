@@ -12,7 +12,7 @@ export function StickerPrintButton({ rollIds, onPrinted, label = 'طباعة ا�
     setBusy(true);
     try {
       const { data, template } = await previewRollLabels(rollIds);
-      const r = await printRollLabels(data, { template });
+      const r = await printRollLabels(data, { log: { source: 'INSPECTION' }, template });
       if (!r.ok) { showToast({ type: 'error', message: r.error || 'تعذّرت الطباعة' }); return; }
       await onPrinted?.();
       showToast({ type: 'success', message: `طُبع ${data.length} ستيكر` });

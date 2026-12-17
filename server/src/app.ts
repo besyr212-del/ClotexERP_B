@@ -1,3 +1,4 @@
+import { registerHeavyGate } from './services/heavyRequestGate.js';
 import { entryDraftRoutes } from './routes/entryDraftRoutes.js';
 import { registerRealtime } from './services/realtimeSync.js';
 import {manufacturingItemSpecificationRoutes} from './routes/manufacturingItemSpecificationRoutes.js';
@@ -126,6 +127,7 @@ export async function buildApp() {
 
   app.setErrorHandler(globalErrorHandler);
   registerRealtime(app);
+  registerHeavyGate(app);
 
   // إذن التعديل المعتمد يُستهلك مرة واحدة بعد نجاح الطلب الذي استعمله.
   app.addHook('onResponse', async (request, reply) => {

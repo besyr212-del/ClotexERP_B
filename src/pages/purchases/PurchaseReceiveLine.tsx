@@ -103,7 +103,7 @@ export function PurchaseReceiveLine() {
     setPrinting(true); setPrintMsg('');
     try {
       const pv = await previewRollLabels(saved.rollIds);
-      const r = await printRollLabels(pv.data, { template: pv.template });
+      const r = await printRollLabels(pv.data, { log: { source: 'PURCHASE_RECEIPT' }, template: pv.template });
       setPrintMsg(r.ok ? 'أُرسلت الستيكرات للطباعة' : r.error || 'تعذرت الطباعة');
     } catch (e) { setPrintMsg(e instanceof Error ? e.message : 'تعذرت الطباعة'); } finally { setPrinting(false); }
   };

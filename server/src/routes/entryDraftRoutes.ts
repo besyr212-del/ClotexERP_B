@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
-import { authenticateRequest } from '../middleware/auth.js';
+import { authenticateRequest, userCan } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 
 /**
@@ -17,6 +17,12 @@ const putBody = z.object({
   kind: KINDS, title: z.string().max(200).optional(), payload: z.record(z.any()), rollCount: z.number().int().min(0).max(5000).default(0),
   baseVersion: z.number().int().min(0).default(0), windowId: z.string().min(8).max(80), force: z.boolean().optional(),
 });
+/** نوع المسودة → (وحدة، إجراء) يلزم امتلاكه بوضع «مخصّص» لإنشاء/تعديل مسودة من هذا النوع. وحسابات الدور: ما عدا «مشاهد». */
+const KIND_PERM: Record<string, [string, string]> = {
+  LEGACY_RECEIPT: ['external.entry', 'create'], JOB_RECEIPT: ['external.entry', 'create'], ROLL_INTAKE: ['inventory.rolls', 'create'],
+  SALES_INVOICE: ['sales.invoices', 'create'], PURCHASE_INVOICE: ['purchases.invoices', 'create'], CUSTOMER_ORDER: ['orders', 'create'],
+  RETURN_INVOICE: ['sales.returns', 'create'], DISPATCH_SLIP: ['inventory.rolls', 'create'], MANUFACTURING: ['manufacturing.workorders', 'create'],
+};
 const WINDOW_TTL = "interval '90 seconds'";
 
 export const entryDraftRoutes: FastifyPluginAsync = async (app) => {
@@ -45,6 +51,8 @@ export const entryDraftRoutes: FastifyPluginAsync = async (app) => {
     const p = putBody.safeParse(req.body);
     if (!p.success) return sendError(reply, 400, 'بيانات المسودة غير صالحة', 'VALIDATION');
     const d = p.data;
+    const need = KIND_PERM[d.kind];
+    if (req.user!.role === 'viewer' || (need && !userCan(req.user, need[0], need[1]))) return sendError(reply, 403, 'ليست لديك صلاحية حفظ مسودة من هذا النوع', 'FORBIDDEN');
     const c = await getPool().connect();
     try {
       await c.query('BEGIN');

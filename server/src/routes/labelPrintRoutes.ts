@@ -5,6 +5,7 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { displayMaterialCode } from '../utils/displayMaterialCode.js';
+import { logPrintRequest, setPrintResult } from '../services/stickerPrintLog.js';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -348,6 +349,8 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
         }
       }
 
+      const lg = await logPrintRequest(client, companyId, userId, { rolls: rollIds.map((rollId) => ({ rollId })), source: 'STICKER_SCREEN', contextType: sourceType ?? null, contextId: sourceId && /^[0-9a-f-]{36}$/i.test(sourceId) ? sourceId : null, templateId: templateId ?? null, printerName: printerName ?? null, jobId: job.id });
+      await client.query('UPDATE sticker_print_events SET job_id=$2 WHERE batch_id=$1', [lg.batchId, job.id]);
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data: { jobId: job.id, rollCount: rollIds.length } });
     } catch (e) {
@@ -381,6 +384,7 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
        WHERE id=$3`,
       [status, errorMessage ?? null, id],
     );
+    if (status === 'PRINTED' || status === 'FAILED') await pool.query(`UPDATE sticker_print_events SET status=$3, result_at=now(), error=$4 WHERE company_id=$1 AND job_id=$2 AND status IN ('REQUESTED','SENT')`, [companyId, id, status === 'PRINTED' ? 'CONFIRMED' : 'FAILED', errorMessage ?? null]);
     return reply.send({ ok: true });
   });
 
@@ -436,5 +440,43 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
       [id],
     );
     return reply.send({ ok: true, data: { ...row.rows[0], labels: labels.rows } });
+  });
+
+  // ── سجل الطباعة الموحّد (كل مسارات الستيكرات: فردي/جماعي/بعد الحفظ/القص/الفحص/الإرسالية) ──
+  const logBody = z.object({
+    rolls: z.array(z.object({ rollId: z.string().uuid(), copies: z.number().int().min(1).max(99).optional() })).min(1).max(2000),
+    source: z.string().max(40).optional(), contextType: z.string().max(40).nullable().optional(), contextId: z.string().uuid().nullable().optional(), contextNo: z.string().max(80).nullable().optional(),
+    templateId: z.string().uuid().nullable().optional(), printerName: z.string().max(120).nullable().optional(), jobId: z.string().uuid().nullable().optional(),
+  });
+  app.post('/print-log', { preHandler: authenticateRequest }, async (req, reply) => {
+    const p = logBody.safeParse(req.body);
+    if (!p.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const r = await logPrintRequest(getPool(), req.user!.companyId, req.user!.sub, p.data);
+    return reply.status(201).send({ ok: true, data: r });
+  });
+  app.post('/print-log/:batchId/result', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { batchId } = req.params as { batchId: string };
+    const p = z.object({ status: z.enum(['SENT', 'FAILED', 'CONFIRMED']), error: z.string().max(500).nullable().optional() }).safeParse(req.body);
+    if (!p.success || !/^[0-9a-f-]{36}$/i.test(batchId)) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    return reply.send({ ok: true, data: { updated: await setPrintResult(getPool(), req.user!.companyId, batchId, p.data.status, p.data.error) } });
+  });
+  app.get('/print-log', { preHandler: authenticateRequest }, async (req, reply) => {
+    const q = req.query as Record<string, string>;
+    const page = Math.max(1, parseInt(q.page) || 1); const pageSize = Math.min(200, Math.max(1, parseInt(q.pageSize) || 50));
+    const conds = ['e.company_id=$1']; const params: unknown[] = [req.user!.companyId];
+    const add = (sql: string, v: unknown) => { params.push(v); conds.push(sql.replace('?', '$' + params.length)); };
+    if (q.barcode?.trim()) add('e.barcode ILIKE ?', '%' + q.barcode.trim() + '%');
+    if (q.rollId && /^[0-9a-f-]{36}$/i.test(q.rollId)) add('e.roll_id=?', q.rollId);
+    if (q.userId && /^[0-9a-f-]{36}$/i.test(q.userId)) add('e.printed_by_user_id=?', q.userId);
+    if (q.from) add('e.requested_at >= ?::date', q.from);
+    if (q.to) add('e.requested_at < (?::date + 1)', q.to);
+    if (q.reprint === '1') conds.push('e.is_reprint');
+    const where = conds.join(' AND ');
+    const rows = await getPool().query(
+      `SELECT e.id, e.batch_id, e.roll_id, e.barcode, e.requested_at, e.result_at, e.status, e.copies, e.is_reprint, e.source, e.context_type, e.context_id, e.context_no, e.printer_name, e.error, e.snapshot,
+              COALESCE(u.full_name,u.username) AS printed_by
+         FROM sticker_print_events e LEFT JOIN users u ON u.id=e.printed_by_user_id WHERE ${where} ORDER BY e.requested_at DESC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`, params);
+    const total = await getPool().query(`SELECT count(*)::int n FROM sticker_print_events e WHERE ${where}`, params);
+    return reply.send({ ok: true, data: rows.rows, total: total.rows[0].n, page, pageSize });
   });
 };
