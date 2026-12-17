@@ -1111,13 +1111,13 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
         if (barcode) {
           const liveBarcode = await client.query<{ id: string }>(
             `SELECT id FROM fabric_rolls
-             WHERE company_id=$1 AND barcode=$2 AND status IN ('AVAILABLE', 'RESERVED')
+             WHERE company_id=$1 AND (upper(btrim(barcode))=upper(btrim($2)) OR barcode LIKE $2 || '~VOID~%')
              LIMIT 1`,
             [companyId, barcode],
           );
           if (liveBarcode.rows.length) {
             throw Object.assign(
-              new Error(`باركود موجود في مخزون حي ولا يمكن استيراده: ${barcode}`),
+              new Error(`الباركود ${barcode} مستخدم لتوب موجود أو سابق (حتى الملغى) ولا يُعاد استعماله؛ صحّح الرقم أو احذفه ليُولَّد تلقائياً`),
               { code: 'DUPLICATE' },
             );
           }
@@ -1130,7 +1130,8 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
         const actualWt = cleanNumber(nd.actualWeightKg);
         const calcWt = calcWeight(lengthM, widthCm, gsm);
 
-        const reusableRoll = barcode
+        // سياسة 2026-12-18: لا يُعاد استعمال باركود توب ملغى/سابق أبداً — لا إعادة تفعيل لتوب INACTIVE بباركوده
+        const reusableRoll = false && barcode
           ? await client.query<{ id: string }>(
               `SELECT id FROM fabric_rolls
                WHERE company_id=$1 AND barcode=$2 AND status='INACTIVE' AND COALESCE(length_m, 0) <= 0

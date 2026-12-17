@@ -41,7 +41,7 @@ export async function claimBarcodeIfFree(db: DbQuery, companyId: string, barcode
   const lock = await db.query<{ ok: boolean }>(`SELECT pg_try_advisory_xact_lock(hashtextextended($1::text, 0)) AS ok`, [`roll-barcode:${companyId}:${barcode}`]);
   if (lock.rows[0] && lock.rows[0].ok === false) return false;
   const { rows } = await db.query<{ id: string; status: string; length_m: string | null }>(
-    'SELECT id, status, length_m FROM fabric_rolls WHERE company_id=$1 AND upper(btrim(barcode))=upper(btrim($2))',
+    "SELECT id, status, length_m FROM fabric_rolls WHERE company_id=$1 AND (upper(btrim(barcode))=upper(btrim($2)) OR barcode LIKE $2 || '~VOID~%')",
     [companyId, barcode],
   );
   if (rows.length === 0) {
@@ -76,7 +76,7 @@ export async function collectBarcodeConflicts(db: DbQuery, companyId: string, us
     seen.set(key, i);
     const { rows } = await db.query<{ status: string; name: string | null; created_at: string }>(
       `SELECT r.status, i.name, r.created_at::text AS created_at FROM fabric_rolls r LEFT JOIN fabric_items i ON i.id=r.item_id AND i.company_id=r.company_id
-        WHERE r.company_id=$1 AND upper(btrim(r.barcode))=upper(btrim($2)) LIMIT 1`, [companyId, b]);
+        WHERE r.company_id=$1 AND (upper(btrim(r.barcode))=upper(btrim($2)) OR r.barcode LIKE $2 || '~VOID~%') LIMIT 1`, [companyId, b]);
     if (rows.length) { out.push({ index: i, barcode: b, reason: 'EXISTS', itemName: rows[0].name, status: rows[0].status, createdAt: rows[0].created_at }); continue; }
     const rs = await db.query<{ reserved_by: string | null }>('SELECT reserved_by FROM roll_barcode_reservations WHERE company_id=$1 AND barcode=$2', [companyId, b]);
     if (rs.rows.length && !(userId && rs.rows[0].reserved_by === userId)) out.push({ index: i, barcode: b, reason: 'RESERVED' });
@@ -95,7 +95,7 @@ export async function barcodeSaveBlocker(db: DbQuery, companyId: string, barcode
   const { rows } = await db.query<{ id: string; status: string; length_m: string | null; name: string | null; created_at: string }>(
     `SELECT r.id, r.status, r.length_m, i.name, r.created_at::text AS created_at
        FROM fabric_rolls r LEFT JOIN fabric_items i ON i.id=r.item_id AND i.company_id=r.company_id
-      WHERE r.company_id=$1 AND upper(btrim(r.barcode))=upper(btrim($2)) LIMIT 1`, [companyId, barcode]);
+      WHERE r.company_id=$1 AND (upper(btrim(r.barcode))=upper(btrim($2)) OR r.barcode LIKE $2 || '~VOID~%') LIMIT 1`, [companyId, barcode]);
   if (!rows.length) {
     // محجوز لمستخدم آخر (مسودة/شاشة مفتوحة عنده): لا يُستعمل بإدخال يدوي كي لا يفشل حفظه لاحقاً.
     const rs = await db.query<{ reserved_by: string | null; reserved_at: string }>('SELECT reserved_by, reserved_at::text FROM roll_barcode_reservations WHERE company_id=$1 AND barcode=$2', [companyId, barcode]);

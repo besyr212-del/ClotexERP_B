@@ -713,7 +713,7 @@ export async function advanceStockImportBatch(
         let barcode = cleanString(original.barcode);
         if (barcode) {
           const dup = await client.query<{ id: string }>(
-            `SELECT id FROM fabric_rolls WHERE company_id=$1 AND barcode=$2 LIMIT 1`,
+            `SELECT id FROM fabric_rolls WHERE company_id=$1 AND (barcode=$2 OR barcode LIKE $2 || '~VOID~%') LIMIT 1`,
             [companyId, barcode],
           );
           // باركود الملف مستخدم لتوب موجود: لا يُستبدل برقم جديد بصمت (قد يكون ستيكره الورقي مطبوعاً)؛ يُرفض الصف بسبب واضح ويكمل الباقي

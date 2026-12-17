@@ -33,7 +33,7 @@ function createFakeDb(existingBarcodes: string[]) {
     }
     if (sql.includes('pg_try_advisory_xact_lock')) return { rows: [{ ok: true }] };
     if (sql.includes('from roll_barcode_reservations')) return { rows: [] };
-    if (sql.includes('from fabric_rolls where company_id=$1 and upper(btrim(barcode))')) {
+    if (sql.includes('from fabric_rolls where company_id=$1 and (upper(btrim(barcode))')) {
       const [companyId, barcode] = params as [string, string];
       return { rows: rolls.some((r) => r.company_id === companyId && String(r.barcode).toUpperCase() === String(barcode).toUpperCase()) ? [{ id: 'x', status: 'AVAILABLE', length_m: '1' }] : [] };
     }
