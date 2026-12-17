@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { sqlIsWeeklyRest } from '../services/hr/weeklyRest.js';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
@@ -146,6 +147,43 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
       });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: row });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      const err = error as { code?: string; message?: string };
+      if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      return sendError(reply, 500, ArabicErrors.server, 'SERVER');
+    } finally {
+      client.release();
+    }
+  });
+
+  // إجازة ممتدة لعدة أيام: أيام الراحة الأسبوعية تُستبعد تلقائياً (لا يُرفض الطلب كاملاً) ولا تُحتسب ولا تُخصم.
+  app.put('/status-range', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!requirePermission(req.user, 'attendance.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const { companyId, sub: userId } = req.user!;
+    const parsed = setStatusBody.omit({ date: true }).extend({ from: setStatusBody.shape.date, to: setStatusBody.shape.date }).safeParse(req.body);
+    if (!parsed.success) return sendError(reply, 400, parsed.error.issues[0]?.message || ArabicErrors.validation, 'VALIDATION');
+    const d = parsed.data;
+    if (d.to < d.from) return sendError(reply, 400, 'تاريخ النهاية قبل البداية', 'VALIDATION');
+    const days: string[] = [];
+    for (let t = new Date(d.from + 'T00:00:00Z').getTime(); t <= new Date(d.to + 'T00:00:00Z').getTime(); t += 86400000) days.push(new Date(t).toISOString().slice(0, 10));
+    if (days.length > 62) return sendError(reply, 400, 'الفترة أطول من 62 يوماً', 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const restRows = await client.query<{ r: boolean }>(
+        `SELECT ${sqlIsWeeklyRest('x.d::date')} AS r FROM unnest($3::text[]) WITH ORDINALITY AS x(d, n) CROSS JOIN payroll_employees e WHERE e.id=$1 AND e.company_id=$2 ORDER BY x.n`, [d.employeeId, companyId, days]);
+      if (!restRows.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 404, 'الموظف غير موجود', 'NOT_FOUND'); }
+      const skippedRest: string[] = []; const applied: string[] = [];
+      for (let i = 0; i < days.length; i++) {
+        if (d.statusCode && restRows.rows[i]?.r && ['ANNUAL', 'CASUAL', 'PERMITTED_ABSENCE', 'UNAUTH_ABSENCE'].includes(d.statusCode)) { skippedRest.push(days[i]!); continue; }
+        await setAttendanceStatus(client, { companyId, userId, employeeId: d.employeeId, date: days[i]!, statusCode: d.statusCode, reason: d.reason ?? null, approvedBy: d.approvedBy ?? null, approvedOn: d.approvedOn ?? null });
+        applied.push(days[i]!);
+      }
+      await insertAuditLog(client, { companyId, userId, action: 'ATTENDANCE_STATUS_RANGE_SET', entityType: 'payroll_employee', entityId: d.employeeId, details: { from: d.from, to: d.to, statusCode: d.statusCode, applied: applied.length, skippedRest } });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: { applied: applied.length, skippedRest } });
     } catch (error) {
       await client.query('ROLLBACK');
       const err = error as { code?: string; message?: string };

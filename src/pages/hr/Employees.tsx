@@ -22,6 +22,8 @@ import { ApiRequestError } from '../../lib/api/client';
 import { listShiftTypes, type ShiftTypeDto } from '../../lib/api/attendanceApi';
 import { usePermissions } from '../../hooks/usePermissions';
 import { EmployeeFinanceFields, emptyFinance, type FinanceFormState } from '../../components/hr/EmployeeFinanceFields';
+import { EmployeeLeaveLedgerPanel } from '../../components/hr/EmployeeLeaveLedgerModal';
+import { EmployeeRestDay } from '../../components/hr/EmployeeRestDay';
 import { WageChangeModal } from '../../components/hr/WageChangeModal';
 
 type EmployeeFormState = {
@@ -135,6 +137,7 @@ export function Employees() {
   const [filters, setFilters] = useState<EmployeeFilters>({ sort: 'NAME' });
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [profileTab, setProfileTab] = useState<'data' | 'leave'>('data');
   const [form, setForm] = useState<EmployeeFormState>(() => emptyForm());
   const splitPreview = previewWageSplit(Number(form.baseSalary), Number(form.baseSharePercent));
   const [saving, setSaving] = useState(false);
@@ -176,6 +179,7 @@ export function Employees() {
 
   function openCreate() {
     setEditingId(null);
+    setProfileTab('data');
     setForm(emptyForm());
     setFin(emptyFinance());
     setError(null);
@@ -184,6 +188,7 @@ export function Employees() {
 
   function openEdit(emp: PayrollEmployeeDto) {
     setEditingId(emp.id);
+    setProfileTab('data');
     setForm(formFromEmployee(emp));
     setFin({
       nationalId: emp.national_id ?? '', insuranceNo: emp.insurance_no ?? '', nationality: emp.nationality ?? '',
@@ -460,7 +465,20 @@ export function Employees() {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="space-y-4 p-5">
+            {editingId && (
+              <div className="flex gap-1 border-b border-slate-200 px-5 pt-2">
+                {([['data', 'بيانات الموظف'], ['leave', 'رصيد وسجل الإجازات']] as const).map(([k, label]) => (
+                  <button key={k} type="button" onClick={() => setProfileTab(k)} className={`rounded-t-lg px-4 py-2 text-sm font-bold ${profileTab === k ? 'border-b-2 border-indigo-600 text-indigo-700' : 'text-slate-500'}`}>{label}</button>
+                ))}
+              </div>
+            )}
+            {editingId && profileTab === 'leave' && (
+              <div className="space-y-4 p-5" dir="rtl">
+                <EmployeeRestDay employeeId={editingId} />
+                <EmployeeLeaveLedgerPanel employeeId={editingId} year={new Date().getFullYear()} />
+              </div>
+            )}
+            <div className={`space-y-4 p-5 ${editingId && profileTab === 'leave' ? 'hidden' : ''}`}>
               {error && <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div>}
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <Field label={t('modal.fields.employeeCode')}>

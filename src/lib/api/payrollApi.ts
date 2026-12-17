@@ -454,6 +454,7 @@ export interface LeaveBalanceRow {
   rawDays: number | null;
   adjustmentDays?: number;
   importedBalance?: boolean;
+  balanceStatus?: 'APPROVED' | 'PENDING' | null;
   carriedAnnual?: number;
   entitlementAnnual?: number;
   entitlementCasual?: number;
@@ -674,3 +675,12 @@ export const editEmployeeLeaveBalance = (employeeId: string, year: number, body:
   apiFetch<{ ok: boolean }>(`${LL}/employee/${encodeURIComponent(employeeId)}/${year}`, { method: 'PUT', body: JSON.stringify(body) });
 export const getWeeklyRest = () => apiFetch<{ ok: boolean; data: { defaultDay: number | null; overrides: Array<{ id: string; employee_code: string; full_name: string; weekly_rest_day: number }> } }>(`${LL}/weekly-rest`);
 export const setWeeklyRest = (body: { defaultDay?: number | null; employeeId?: string; employeeDay?: number | null }) => apiFetch<{ ok: boolean }>(`${LL}/weekly-rest`, { method: 'PUT', body: JSON.stringify(body) });
+
+export interface LeaveBalanceFormBody { carriedAnnual: number; entitlementAnnual: number; entitlementCasual: number; monthlyUsed: Record<string, { a: number; c: number }>; historyThrough: string; reason: string }
+export const addEmployeeLeaveBalance = (employeeId: string, year: number, body: LeaveBalanceFormBody) =>
+  apiFetch<{ ok: boolean }>(`${LL}/employee/${encodeURIComponent(employeeId)}/${year}`, { method: 'POST', body: JSON.stringify(body) });
+export interface CarryForwardRow { employeeId: string; code: string; name: string; remainingPrev: number; carriedAnnual: number; entitlementAnnual: number; entitlementCasual: number; exists: boolean }
+export const carryForwardPreview = (fromYear: number, overrides: Record<string, Partial<Pick<CarryForwardRow, 'carriedAnnual' | 'entitlementAnnual' | 'entitlementCasual'>>> = {}) =>
+  apiFetch<{ ok: boolean; data: { fromYear: number; toYear: number; rows: CarryForwardRow[] } }>(`${LL}/carry-forward`, { method: 'POST', body: JSON.stringify({ fromYear, preview: true, overrides }) });
+export const carryForwardCommit = (fromYear: number, overrides: Record<string, Partial<Pick<CarryForwardRow, 'carriedAnnual' | 'entitlementAnnual' | 'entitlementCasual'>>>) =>
+  apiFetch<{ ok: boolean; data: { batchId: string; rows: number } }>(`${LL}/carry-forward`, { method: 'POST', body: JSON.stringify({ fromYear, overrides }) });

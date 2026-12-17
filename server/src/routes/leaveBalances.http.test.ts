@@ -130,6 +130,27 @@ test('leave balances: preview/import/approve/no double count/weekly rest/rollbac
     assert.equal((await call('GET', `${P}/employee/${A}?year=2026`)).json.data.summary.imported, false);
     assert.equal((await q('SELECT count(*)::int n FROM attendance_daily_records WHERE employee_id=$1', [A]))[0].n, 3, 'التراجع لا يمسّ الحضور');
     assert.equal((await call('POST', `${P}/import`, { year: 2026, historyThrough: '2026-01-31', aoa })).json.data.imported, 1);
+    // إجازة ممتدة: الجمعة تُستبعد تلقائياً دون رفض الطلب
+    const rng = await call('PUT', '/api/attendance/status-range', { employeeId: A, from: '2026-04-06', to: '2026-04-12', statusCode: 'ANNUAL', reason: 'ممتدة', approvedBy: 'المدير', approvedOn: '2026-04-01' });
+    assert.equal(rng.status, 200, JSON.stringify(rng.json));
+    assert.equal(rng.json.data.applied, 6); assert.deepEqual(rng.json.data.skippedRest, ['2026-04-10']);
+    // إضافة رصيد يدوي مع استخدام شهري
+    const man = await call('POST', `${P}/employee/${B}/2026`, { carriedAnnual: 3, entitlementAnnual: 21, entitlementCasual: 0, monthlyUsed: { 1: { a: 2 }, 2: { a: 1 } }, historyThrough: '2026-02-28', reason: 'إدخال يدوي' });
+    assert.equal(man.status, 201, JSON.stringify(man.json)); assert.equal(man.json.data.remaining, 21);
+    assert.equal((await call('POST', `${P}/employee/${B}/2026`, { historyThrough: '2026-02-28', reason: 'تكرار' })).status, 409);
+    assert.equal((await call('POST', `${P}/employee/${B}/2027`, { historyThrough: '2026-12-31', reason: 'x' }, t2)).status, 403);
+    const lst = (await call('GET', '/api/payroll/leave-balances?year=2026')).json.data.rows;
+    assert.equal(lst.find((r: { employeeId: string }) => r.employeeId === B).balanceStatus, 'APPROVED');
+    assert.equal(lst.find((r: { employeeId: string }) => r.employeeId === A).balanceStatus, 'PENDING');
+    // ترحيل للسنة الجديدة: معاينة ثم تعديل ثم دفعة معلّقة
+    const cp = await call('POST', `${P}/carry-forward`, { fromYear: 2026, preview: true });
+    assert.equal(cp.json.data.rows.length, 1); assert.equal(cp.json.data.rows[0].carriedAnnual, 21);
+    assert.equal((await q('SELECT count(*)::int n FROM employee_leave_balances WHERE year=2027'))[0].n, 0, 'المعاينة لا تكتب');
+    const cc = await call('POST', `${P}/carry-forward`, { fromYear: 2026, overrides: { [B]: { carriedAnnual: 5 } } });
+    assert.equal(cc.status, 201); assert.equal(cc.json.data.rows, 1);
+    const r27 = (await q("SELECT carried_annual::float c, status FROM employee_leave_balances WHERE year=2027"))[0];
+    assert.deepEqual(r27, { c: 5, status: 'PENDING' });
+    assert.equal((await call('POST', `${P}/batches/${cc.json.data.batchId}/approve`, { approvalDate: '2027-01-02' })).status, 200);
     // لا أثر على الرواتب
     assert.equal((await q('SELECT count(*)::int n FROM payroll_employees WHERE company_id=$1', [co]))[0].n, 2);
     await app.close(); setPoolOverrideForTests(null as never);

@@ -6,6 +6,7 @@ import { Loader2 } from 'lucide-react';
 import {
   getMonthlyStatusEffects,
   setAttendanceStatus,
+  setAttendanceStatusRange,
   type MonthlyEffectsRowDto,
 } from '../../lib/api/attendanceApi';
 import { listPayrollEmployees, type PayrollEmployeeDto } from '../../lib/api/payrollApi';
@@ -33,6 +34,7 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
   const [employees, setEmployees] = useState<PayrollEmployeeDto[]>([]);
   const [employeeId, setEmployeeId] = useState('');
   const [date, setDate] = useState(todayIso());
+  const [toDate, setToDate] = useState('');
   const [statusCode, setStatusCode] = useState('');
   const [reason, setReason] = useState('');
   const [approvedBy, setApprovedBy] = useState('');
@@ -91,11 +93,16 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
     }
     setSaving(true);
     try {
-      await setAttendanceStatus({
-        employeeId, date, statusCode: statusCode || null, reason: reason.trim() || null,
-        approvedBy: needsApproval ? approvedBy.trim() : null, approvedOn: needsApproval ? approvedOn : null,
-      });
-      showToast({ type: 'success', message: statusCode ? t('status.saved') : t('status.cleared') });
+      const common = { employeeId, statusCode: statusCode || null, reason: reason.trim() || null, approvedBy: needsApproval ? approvedBy.trim() : null, approvedOn: needsApproval ? approvedOn : null };
+      if (toDate && toDate > date) {
+        const r = await setAttendanceStatusRange({ ...common, from: date, to: toDate });
+        const skipped = r.data.skippedRest.length;
+        showToast({ type: 'success', message: `تم تسجيل ${r.data.applied} يوم${skipped ? ` — استُبعد ${skipped} يوم راحة أسبوعية (${r.data.skippedRest.join('، ')})` : ''}` });
+        setToDate('');
+      } else {
+        await setAttendanceStatus({ ...common, date });
+        showToast({ type: 'success', message: statusCode ? t('status.saved') : t('status.cleared') });
+      }
       setReason('');
       setApprovedBy('');
       setApprovedOn('');
@@ -127,6 +134,10 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
         <label className="block text-xs font-bold text-slate-600">
           {t('table.date')}
           <DateInput value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} />
+        </label>
+        <label className="block text-xs font-bold text-slate-600">
+          إلى تاريخ (إجازة ممتدة — تُستبعد الراحة الأسبوعية تلقائياً)
+          <DateInput value={toDate} onChange={(e) => setToDate(e.target.value)} className={inputCls} />
         </label>
         <label className="block text-xs font-bold text-slate-600">
           {t('status.dayStatus')}

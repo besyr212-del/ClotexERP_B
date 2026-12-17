@@ -277,7 +277,9 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     );
     const adjByEmp = new Map(adjRes.rows.map((r) => [r.employee_id, Number(r.d)]));
     // رصيد مستورد معتمد لهذه السنة (أساس افتتاحي) يحلّ محلّ الحسبة النظامية للموظف؛ الباقون كما كانوا.
-    const impIds = await getPool().query<{ employee_id: string }>(`SELECT employee_id FROM employee_leave_balances WHERE company_id=$1 AND year=$2 AND status='APPROVED'`, [companyId, year]);
+    const impIds = await getPool().query<{ employee_id: string }>(`SELECT employee_id FROM employee_leave_balances WHERE company_id=$1 AND year=$2 AND status='APPROVED'`, [companyId, year]);
+    const pendIds = await getPool().query<{ employee_id: string }>(`SELECT employee_id FROM employee_leave_balances WHERE company_id=$1 AND year=$2 AND status='PENDING'`, [companyId, year]);
+    const pendSet = new Set(pendIds.rows.map((r) => r.employee_id));
     const impMap = new Map<string, Awaited<ReturnType<typeof computeEmployeeLeaveSummary>>>();
     for (const r of impIds.rows) impMap.set(r.employee_id, await computeEmployeeLeaveSummary(getPool(), companyId, r.employee_id, year));
     const data = rows.rows.map((e) => {
@@ -306,7 +308,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         // لا يمكن تقييم شريحة الـ30 يوماً (عمر>50 أو 10 سنوات تأمين) دون تاريخ الميلاد/بداية التأمين.
         seniorTierUnverified: !birth && !insStart,
       };
-      return { ...base, ...(impMap.has(e.id) ? (() => { const s = impMap.get(e.id)!; return { importedBalance: true, days: s.totalEntitlement, usedDays: s.usedAnnual + s.usedCasual, remainingDays: s.remaining, carriedAnnual: s.carriedAnnual, entitlementAnnual: s.entitlementAnnual, entitlementCasual: s.entitlementCasual, usedAnnual: s.usedAnnual, usedCasual: s.usedCasual, approvalDate: s.approvalDate }; })() : { importedBalance: false }) };
+      return { ...base, balanceStatus: impMap.has(e.id) ? 'APPROVED' : pendSet.has(e.id) ? 'PENDING' : null, ...(impMap.has(e.id) ? (() => { const s = impMap.get(e.id)!; return { importedBalance: true, days: s.totalEntitlement, usedDays: s.usedAnnual + s.usedCasual, remainingDays: s.remaining, carriedAnnual: s.carriedAnnual, entitlementAnnual: s.entitlementAnnual, entitlementCasual: s.entitlementCasual, usedAnnual: s.usedAnnual, usedCasual: s.usedCasual, approvalDate: s.approvalDate }; })() : { importedBalance: false }) };
     });
     return reply.send({ ok: true, data: { year, rows: data } });
   });

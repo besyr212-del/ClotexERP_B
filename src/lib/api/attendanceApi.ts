@@ -231,3 +231,10 @@ export async function getMonthDetail(employeeId: string, year: number, month: nu
 export async function reviewMonthlyAttendance(payload: { employeeId: string; periodMonth: number; periodYear: number }) {
   return apiFetch<{ ok: boolean }>('/api/attendance/monthly-review/review', { method: 'POST', body: JSON.stringify(payload) });
 }
+
+export async function setAttendanceStatusRange(payload: {
+  employeeId: string; from: string; to: string; statusCode: string | null;
+  reason?: string | null; approvedBy?: string | null; approvedOn?: string | null;
+}) {
+  return apiFetch<{ ok: boolean; data: { applied: number; skippedRest: string[] } }>('/api/attendance/status-range', { method: 'PUT', body: JSON.stringify(payload) });
+}

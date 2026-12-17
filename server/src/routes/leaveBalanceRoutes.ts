@@ -5,6 +5,7 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { insertAuditLog } from '../services/auditLogService.js';
+import { computeAnnualLeaveBalance, tenYearsInsuranceDateFrom } from '../services/hr/leaveBalance.js';
 import { computeEmployeeLeaveSummary, parseLeaveSheet, previewLeaveImport } from '../services/hr/leaveBalanceImport.js';
 
 type LbAction = 'view' | 'create' | 'edit' | 'approve' | 'delete';
@@ -16,6 +17,8 @@ function can(user: { role: string; permissions: string[]; customPerms?: boolean 
   return !user.customPerms && user.permissions.includes(LEGACY[a]);
 }
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const monthlyUsedSchema = z.record(z.string().regex(/^(?:[1-9]|1[0-2])$/), z.object({ a: z.coerce.number().min(0).max(31).default(0), c: z.coerce.number().min(0).max(31).default(0) }));
+const normMonthly = (m: Record<string, { a: number; c: number }>) => { const o: Record<string, { a: number; c: number }> = {}; for (let i = 1; i <= 12; i++) o[String(i)] = { a: m[String(i)]?.a ?? 0, c: m[String(i)]?.c ?? 0 }; return o; };
 const aoaSchema = z.array(z.array(z.any()).max(60)).min(3).max(2000);
 
 export const leaveBalanceRoutes: FastifyPluginAsync = async (app) => {
@@ -140,11 +143,41 @@ export const leaveBalanceRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, data: { summary, newLeaves: leaves.rows, audit: audit.rows } });
   });
 
+  // إضافة رصيد يدوياً لموظف (استحقاق + مرحَّل + مستخدم سابقاً حسب الشهر). من يملك «اعتماد» يُعتمد رصيده فوراً، وغيره يبقى بانتظار الاعتماد.
+  app.post('/employee/:employeeId/:year', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!can(req.user, 'create')) return deny(reply);
+    const { employeeId, year: y } = req.params as { employeeId: string; year: string };
+    const p = z.object({ carriedAnnual: z.coerce.number().min(-1000).max(1000).default(0), entitlementAnnual: z.coerce.number().min(0).max(1000).default(0), entitlementCasual: z.coerce.number().min(0).max(1000).default(0),
+      monthlyUsed: monthlyUsedSchema.default({}), historyThrough: ymd, reason: z.string().trim().min(3).max(500) }).safeParse(req.body);
+    const year = Number.parseInt(y, 10);
+    if (!p.success || !z.string().uuid().safeParse(employeeId).success || !(year >= 2000 && year <= 2100)) return sendError(reply, 400, p.success ? ArabicErrors.validation : (p.error.issues[0]?.message || ArabicErrors.validation), 'VALIDATION');
+    const { companyId, sub: userId } = req.user!;
+    const client = await pool().connect();
+    try {
+      await client.query('BEGIN');
+      const emp = await client.query(`SELECT 1 FROM payroll_employees WHERE id=$1 AND company_id=$2`, [employeeId, companyId]);
+      if (!emp.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 404, 'الموظف غير موجود', 'NOT_FOUND'); }
+      const ex = await client.query(`SELECT 1 FROM employee_leave_balances WHERE company_id=$1 AND employee_id=$2 AND year=$3 AND status<>'ROLLED_BACK'`, [companyId, employeeId, year]);
+      if (ex.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 409, 'يوجد رصيد مسجَّل لهذا الموظف في هذه السنة — استخدم التعديل', 'CONFLICT'); }
+      const approveNow = can(req.user, 'approve');
+      await client.query(
+        `INSERT INTO employee_leave_balances (company_id, employee_id, year, carried_annual, entitlement_annual, entitlement_casual, monthly_used, history_through, status, source, approval_date, approved_by_user_id, approved_at, discrepancy_note, created_by_user_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,'MANUAL',$10,$11,$12,$13,$14)`,
+        [companyId, employeeId, year, p.data.carriedAnnual, p.data.entitlementAnnual, p.data.entitlementCasual, JSON.stringify(normMonthly(p.data.monthlyUsed)), p.data.historyThrough,
+          approveNow ? 'APPROVED' : 'PENDING', approveNow ? new Date().toISOString().slice(0, 10) : null, approveNow ? userId : null, approveNow ? new Date().toISOString() : null, p.data.reason, userId]);
+      const after = await computeEmployeeLeaveSummary(client, companyId, employeeId, year);
+      await client.query(`INSERT INTO leave_balance_audit (company_id, employee_id, year, action, new_balance, reason, user_id) VALUES ($1,$2,$3,'MANUAL_ADD',$4,$5,$6)`, [companyId, employeeId, year, after.remaining, p.data.reason, userId]);
+      await insertAuditLog(client, { companyId, userId, action: 'LEAVE_BALANCE_MANUAL_ADDED', entityType: 'payroll_employee', entityId: employeeId, details: { year, remaining: after.remaining, approved: approveNow } });
+      await client.query('COMMIT');
+      return reply.status(201).send({ ok: true, data: after });
+    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
+  });
+
   // تعديل رصيد معتمد/معلّق (سبب إلزامي؛ يُسجَّل الرصيد قبل/بعد)
   app.put('/employee/:employeeId/:year', { preHandler: authenticateRequest }, async (req, reply) => {
     if (!can(req.user, 'edit')) return deny(reply);
     const { employeeId, year: y } = req.params as { employeeId: string; year: string };
-    const p = z.object({ carriedAnnual: z.coerce.number().min(-1000).max(1000), entitlementAnnual: z.coerce.number().min(0).max(1000), entitlementCasual: z.coerce.number().min(0).max(1000), reason: z.string().trim().min(3).max(500) }).safeParse(req.body);
+    const p = z.object({ carriedAnnual: z.coerce.number().min(-1000).max(1000), entitlementAnnual: z.coerce.number().min(0).max(1000), entitlementCasual: z.coerce.number().min(0).max(1000), monthlyUsed: monthlyUsedSchema.optional(), historyThrough: ymd.optional(), reason: z.string().trim().min(3).max(500) }).safeParse(req.body);
     const year = Number.parseInt(y, 10);
     if (!p.success || !z.string().uuid().safeParse(employeeId).success || !(year >= 2000)) return sendError(reply, 400, p.success ? ArabicErrors.validation : (p.error.issues[0]?.message || ArabicErrors.validation), 'VALIDATION');
     const { companyId, sub: userId } = req.user!;
@@ -153,8 +186,8 @@ export const leaveBalanceRoutes: FastifyPluginAsync = async (app) => {
       await client.query('BEGIN');
       const before = await computeEmployeeLeaveSummary(client, companyId, employeeId, year);
       if (!before.status) { await client.query('ROLLBACK'); return sendError(reply, 404, 'لا يوجد رصيد مسجَّل لهذا الموظف في هذه السنة', 'NOT_FOUND'); }
-      await client.query(`UPDATE employee_leave_balances SET carried_annual=$4, entitlement_annual=$5, entitlement_casual=$6, updated_at=now() WHERE company_id=$1 AND employee_id=$2 AND year=$3 AND status<>'ROLLED_BACK'`,
-        [companyId, employeeId, year, p.data.carriedAnnual, p.data.entitlementAnnual, p.data.entitlementCasual]);
+      await client.query(`UPDATE employee_leave_balances SET carried_annual=$4, entitlement_annual=$5, entitlement_casual=$6, monthly_used=COALESCE($7::jsonb, monthly_used), history_through=COALESCE($8::date, history_through), updated_at=now() WHERE company_id=$1 AND employee_id=$2 AND year=$3 AND status<>'ROLLED_BACK'`,
+        [companyId, employeeId, year, p.data.carriedAnnual, p.data.entitlementAnnual, p.data.entitlementCasual, p.data.monthlyUsed ? JSON.stringify(normMonthly(p.data.monthlyUsed)) : null, p.data.historyThrough ?? null]);
       const after = await computeEmployeeLeaveSummary(client, companyId, employeeId, year);
       await client.query(`INSERT INTO leave_balance_audit (company_id, employee_id, year, action, previous_balance, new_balance, reason, user_id) VALUES ($1,$2,$3,'EDIT',$4,$5,$6,$7)`, [companyId, employeeId, year, before.remaining, after.remaining, p.data.reason, userId]);
       await insertAuditLog(client, { companyId, userId, action: 'LEAVE_BALANCE_EDITED', entityType: 'payroll_employee', entityId: employeeId, details: { year, before: before.remaining, after: after.remaining, reason: p.data.reason } });
@@ -163,30 +196,40 @@ export const leaveBalanceRoutes: FastifyPluginAsync = async (app) => {
     } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
   });
 
-  // ترحيل رصيد سنة إلى التالية: يُنشئ دفعة PENDING (الرصيد السنوي المتبقي فقط) تحتاج مراجعة واعتماد
+  // ترحيل رصيد سنة إلى التالية: معاينة (preview) ثم إنشاء دفعة PENDING بقيم قابلة للتعديل (overrides) قبل الاعتماد.
+  // المقترح: المرحَّل = المتبقي السنوي (لا يقل عن صفر)، والاستحقاق السنوي من قاعدة الاستحقاق النظامية (تاريخ التعيين) — كلاهما مقترح ويُعدَّل.
   app.post('/carry-forward', { preHandler: authenticateRequest }, async (req, reply) => {
     if (!can(req.user, 'create')) return deny(reply);
-    const p = z.object({ fromYear: z.coerce.number().int().min(2000).max(2099) }).safeParse(req.body);
+    const p = z.object({ fromYear: z.coerce.number().int().min(2000).max(2099), preview: z.boolean().default(false),
+      overrides: z.record(z.string().uuid(), z.object({ carriedAnnual: z.coerce.number().min(-1000).max(1000).optional(), entitlementAnnual: z.coerce.number().min(0).max(1000).optional(), entitlementCasual: z.coerce.number().min(0).max(1000).optional() })).default({}) }).safeParse(req.body);
     if (!p.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
-    const { companyId, sub: userId } = req.user!; const from = p.data.fromYear;
+    const { companyId, sub: userId } = req.user!; const from = p.data.fromYear; const to = from + 1;
     const client = await pool().connect();
     try {
       await client.query('BEGIN');
-      const src = await client.query<{ employee_id: string }>(`SELECT employee_id FROM employee_leave_balances WHERE company_id=$1 AND year=$2 AND status='APPROVED'`, [companyId, from]);
-      const b = await client.query<{ id: string }>(`INSERT INTO leave_balance_import_batches (company_id, year, file_name, history_through, note, created_by_user_id) VALUES ($1,$2,'ترحيل رصيد',make_date($3,1,1) - 1,$4,$5) RETURNING id`, [companyId, from + 1, from + 1, `ترحيل من ${from}`, userId]);
-      let n = 0;
+      const src = await client.query<{ employee_id: string; employee_code: string; full_name: string; hire_date: string | null; birth_date: string | null; insurance_start_date: string | null }>(
+        `SELECT b.employee_id, e.employee_code, e.full_name, e.hire_date::text AS hire_date, e.birth_date::text AS birth_date, e.insurance_start_date::text AS insurance_start_date
+            FROM employee_leave_balances b JOIN payroll_employees e ON e.id=b.employee_id WHERE b.company_id=$1 AND b.year=$2 AND b.status='APPROVED' ORDER BY e.employee_code`, [companyId, from]);
+      const rows: Array<{ employeeId: string; code: string; name: string; remainingPrev: number; carriedAnnual: number; entitlementAnnual: number; entitlementCasual: number; exists: boolean }> = [];
       for (const s of src.rows) {
-        const exists = await client.query(`SELECT 1 FROM employee_leave_balances WHERE company_id=$1 AND employee_id=$2 AND year=$3 AND status<>'ROLLED_BACK'`, [companyId, s.employee_id, from + 1]);
-        if (exists.rows.length) continue;
+        const exists = (await client.query(`SELECT 1 FROM employee_leave_balances WHERE company_id=$1 AND employee_id=$2 AND year=$3 AND status<>'ROLLED_BACK'`, [companyId, s.employee_id, to])).rows.length > 0;
         const sm = await computeEmployeeLeaveSummary(client, companyId, s.employee_id, from);
-        const carry = Math.max(0, sm.entitlementAnnual + sm.carriedAnnual + sm.adjustments - sm.usedAnnual);
-        await client.query(`INSERT INTO employee_leave_balances (company_id, employee_id, year, carried_annual, history_through, status, source, batch_id, created_by_user_id) VALUES ($1,$2,$3,$4,make_date($3,1,1) - 1,'PENDING','CARRY_FORWARD',$5,$6)`, [companyId, s.employee_id, from + 1, carry, b.rows[0]!.id, userId]);
-        await client.query(`INSERT INTO leave_balance_audit (company_id, employee_id, year, action, batch_id, previous_balance, new_balance, reason, user_id) VALUES ($1,$2,$3,'CARRY_FORWARD',$4,$5,$6,$7,$8)`, [companyId, s.employee_id, from + 1, b.rows[0]!.id, sm.remaining, carry, `ترحيل من ${from}`, userId]);
-        n++;
+        const hire = s.hire_date && s.hire_date >= '1990-01-01' ? s.hire_date.slice(0, 10) : null;
+        const ent = hire ? computeAnnualLeaveBalance({ hireDate: hire, year: to, birthDate: s.birth_date?.slice(0, 10) ?? null, tenYearsInsuranceDate: tenYearsInsuranceDateFrom(s.insurance_start_date?.slice(0, 10) ?? null) }).days : 0;
+        const o = p.data.overrides[s.employee_id] ?? {};
+        rows.push({ employeeId: s.employee_id, code: s.employee_code, name: s.full_name, remainingPrev: sm.remaining,
+          carriedAnnual: o.carriedAnnual ?? Math.max(0, sm.entitlementAnnual + sm.carriedAnnual + sm.adjustments - sm.usedAnnual), entitlementAnnual: o.entitlementAnnual ?? ent, entitlementCasual: o.entitlementCasual ?? 0, exists });
       }
-      await client.query(`UPDATE leave_balance_import_batches SET rows_total=$2, rows_imported=$2 WHERE id=$1`, [b.rows[0]!.id, n]);
+      if (p.data.preview) { await client.query('ROLLBACK'); return reply.send({ ok: true, data: { fromYear: from, toYear: to, rows } }); }
+      const todo = rows.filter((r) => !r.exists);
+      const b = await client.query<{ id: string }>(`INSERT INTO leave_balance_import_batches (company_id, year, file_name, history_through, rows_total, rows_imported, note, created_by_user_id) VALUES ($1,$2,'ترحيل رصيد',make_date($3,1,1) - 1,$4,$4,$5,$6) RETURNING id`, [companyId, to, to, todo.length, `ترحيل من ${from}`, userId]);
+      for (const r of todo) {
+        await client.query(`INSERT INTO employee_leave_balances (company_id, employee_id, year, carried_annual, entitlement_annual, entitlement_casual, history_through, status, source, batch_id, created_by_user_id) VALUES ($1,$2,$3,$4,$5,$6,make_date($3,1,1) - 1,'PENDING','CARRY_FORWARD',$7,$8)`, [companyId, r.employeeId, to, r.carriedAnnual, r.entitlementAnnual, r.entitlementCasual, b.rows[0]!.id, userId]);
+        await client.query(`INSERT INTO leave_balance_audit (company_id, employee_id, year, action, batch_id, previous_balance, new_balance, reason, user_id) VALUES ($1,$2,$3,'CARRY_FORWARD',$4,$5,$6,$7,$8)`, [companyId, r.employeeId, to, b.rows[0]!.id, r.remainingPrev, r.carriedAnnual + r.entitlementAnnual + r.entitlementCasual, `ترحيل من ${from}`, userId]);
+      }
+      await insertAuditLog(client, { companyId, userId, action: 'LEAVE_BALANCE_CARRY_FORWARD', entityType: 'leave_balance_batch', entityId: b.rows[0]!.id, details: { from, to, rows: todo.length } });
       await client.query('COMMIT');
-      return reply.status(201).send({ ok: true, data: { batchId: b.rows[0]!.id, rows: n } });
+      return reply.status(201).send({ ok: true, data: { batchId: b.rows[0]!.id, rows: todo.length } });
     } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
   });
 

@@ -5,6 +5,7 @@ import {
   approveLeaveBatch, importLeaveBalances, listLeaveBatches, previewLeaveImport, rollbackLeaveBatch,
   type LeaveBatch, type LeaveImportPreview,
 } from '../../lib/api/payrollApi';
+import { LeaveCarryForwardSection } from './LeaveCarryForwardSection';
 import { usePermissions } from '../../hooks/usePermissions';
 
 const STATUS_AR: Record<string, string> = { VALID: 'سليم', DISCREPANCY: 'فرق حسابي', CONFLICT: 'مستورد سابقاً', UNMATCHED: 'موظف غير مطابَق' };
@@ -104,8 +105,9 @@ export const LeaveImportModal: React.FC<{ onClose: () => void; onChanged: () => 
               </button>
             </div>
           )}
+          {has('leave_balances.create') && <LeaveCarryForwardSection onDone={() => { loadBatches(); onChanged(); }} />}
           <div className="space-y-2">
-            <h4 className="font-black text-slate-800">دفعات الاستيراد</h4>
+            <h4 className="font-black text-slate-800">دفعات الاستيراد والترحيل</h4>
             <table className="w-full text-xs">
               <thead className="bg-slate-50"><tr><th className="p-2 text-right">السنة</th><th className="p-2 text-right">الملف</th><th className="p-2 text-right">تغطية حتى</th><th className="p-2 text-right">الصفوف</th><th className="p-2 text-right">الحالة</th><th className="p-2 text-right">اعتماد</th><th className="p-2" /></tr></thead>
               <tbody>
