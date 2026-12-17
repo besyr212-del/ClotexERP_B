@@ -52,7 +52,12 @@ async function connect(leaderAlive: () => boolean) {
       try { const d = JSON.parse((e as MessageEvent).data) as { topics: string[]; sources?: string[] }; announce(d.topics, d.sources); } catch { /* تجاهل */ }
     });
     es.onerror = () => { es?.close(); es = null; window.setTimeout(() => void connect(leaderAlive), retry + Math.random() * 1500); retry = Math.min(retry * 2, 60_000); };
-  } catch { window.setTimeout(() => void connect(leaderAlive), retry + Math.random() * 1500); retry = Math.min(retry * 2, 60_000); }
+  } catch (e) {
+    // 401/403: لن يتغيّر بالتكرار — لا نُغرق الخادم بمحاولات؛ نعيد بعد 10 دقائق فقط
+    const code = (e as { statusCode?: number }).statusCode;
+    if (code === 401 || code === 403) { window.setTimeout(() => void connect(leaderAlive), 10 * 60_000); return; }
+    window.setTimeout(() => void connect(leaderAlive), retry + Math.random() * 1500); retry = Math.min(retry * 2, 60_000);
+  }
 }
 
 export function startLiveSync() {

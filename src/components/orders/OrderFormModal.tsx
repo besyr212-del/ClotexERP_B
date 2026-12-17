@@ -1,4 +1,5 @@
 import { SmartPartySearch } from '../SmartPartySearch';
+import { useServerDraft, DraftSyncUI } from '../../lib/useServerDraft';
 import { DateInput } from '../common/DateInput';
 import { tx } from '../../lib/orders/orderI18n';
 import { OrderMetadataFields } from './OrderMetadataFields';
@@ -320,6 +321,23 @@ export function OrderFormModal({
   const [fmDelivery, setFmDelivery] = useState('');
   const [fmPriority, setFmPriority] = useState('');
   const [fmTol, setFmTol] = useState('');
+  // ── حفظ تلقائي للمسودة (محلي + خادم) للأوردر الجديد فقط. صور الأسطر (base64) لا تدخل المسودة كي لا تتضخّم ──
+  const orderDraftSnapshot = {
+    metadata, date, orderNumber, partyId, warehouse, shippingMethod, currency, notes, expectedDate, advancePayment, status, templateId: templateId ?? null,
+    items: items.map((l) => ({ ...l, imageUrl: undefined })), fmDelivery, fmPriority, fmTol,
+  };
+  const orderHasContent = open && !editingOrder && (Boolean(partyId) || items.some((l) => Boolean(l.materialName || l.dsamNumber || l.colorName || l.colorCode || l.scanBarcode)));
+  const orderDraft = useServerDraft<Record<string, unknown>>({
+    kind: 'CUSTOMER_ORDER', scope: 'new', enabled: open && !editingOrder, hasContent: orderHasContent, snapshot: orderDraftSnapshot as Record<string, unknown>,
+    countOf: (x) => ((x.items as unknown[]) ?? []).length, title: 'أوردر',
+    onRestore: (d) => {
+      const x = d as typeof orderDraftSnapshot;
+      setMetadata(x.metadata ?? {}); setDate(x.date); setOrderNumber(x.orderNumber); setPartyId(x.partyId); setWarehouse(x.warehouse); setShippingMethod(x.shippingMethod);
+      setCurrency(x.currency); setNotes(x.notes); setExpectedDate(x.expectedDate); setAdvancePayment(x.advancePayment); setStatus(x.status);
+      setTemplateId(x.templateId ?? undefined); setItems(x.items?.length ? (x.items as typeof items) : [emptyLine()]);
+      setFmDelivery(x.fmDelivery ?? ''); setFmPriority(x.fmPriority ?? ''); setFmTol(x.fmTol ?? '');
+    },
+  });
   const addBulkLines = (rows: BulkLine[]) => {
     const made = rows.map((r) => syncLineQuantities({
       ...emptyLine(), materialName: r.materialName, dsamNumber: r.dsamNumber, fabricCode: r.dsamNumber,
@@ -730,6 +748,7 @@ export function OrderFormModal({
         });
       }
       setFmDelivery(''); setFmPriority(''); setFmTol('');
+      if (!editingOrder) orderDraft.finish(); // نجح حفظ المستند فعلاً
       onClose();
     } catch (e) {
       showToast({
@@ -785,6 +804,7 @@ export function OrderFormModal({
       className="fixed inset-0 z-[200] flex items-stretch justify-center p-2 sm:p-3 md:p-4 bg-slate-900/55 backdrop-blur-[2px]"
       dir="rtl"
     >
+      <DraftSyncUI draft={orderDraft} hasContent={orderHasContent} label="مسودة أوردر" />
       <div className="relative flex min-h-0 w-full max-w-[1600px] flex-1 flex-col h-[calc(100dvh-1rem)] sm:h-[calc(100dvh-1.5rem)] md:h-[calc(100dvh-2rem)] bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden mx-auto">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 border-b border-slate-200 bg-gradient-to-l from-indigo-50/80 to-white shrink-0">
           <div className="flex items-start gap-3 min-w-0">

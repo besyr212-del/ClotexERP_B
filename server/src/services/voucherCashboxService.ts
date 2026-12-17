@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { assertFreshVersion } from './realtimeSync.js';
 import { generateDocumentNo, generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { insertPartyActivityLog } from './partyActivityLogService.js';
 import { postVoucherToGl, reverseVoucherGl } from './glPostingService.js';
@@ -395,6 +396,7 @@ export async function cancelConfirmedVoucher(
   );
   if (!v.rows.length) return;
   const row = v.rows[0];
+  await assertFreshVersion(client, 'vouchers', input.companyId, input.voucherId, row.row_version);
   if (row.status === 'CANCELLED') return;
 
   if (row.status === 'CONFIRMED' && row.cashbox_id) {

@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { assertFreshVersion } from './realtimeSync.js';
 import { getPool } from '../db/pool.js';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { todayYmd, daysUntilYmd } from '../utils/businessDate.js';
@@ -216,6 +217,7 @@ export async function listChecks(
 async function lockCheck(client: PoolClient, companyId: string, checkId: string): Promise<CheckRow> {
   const row = await client.query<CheckRow>(`${CHECK_SELECT} WHERE id=$1 AND company_id=$2 FOR UPDATE`, [checkId, companyId]);
   if (!row.rows.length) fail('الشيك غير موجود', 'NOT_FOUND');
+  await assertFreshVersion(client, 'checks', companyId, checkId);
   return row.rows[0];
 }
 

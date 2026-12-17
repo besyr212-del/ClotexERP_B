@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { assertFreshVersion } from './realtimeSync.js';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
@@ -361,6 +362,7 @@ export async function cancelOperatingExpense(
       throw Object.assign(new Error('المصروف غير موجود'), { code: 'NOT_FOUND' });
     }
     const expense = row.rows[0];
+    await assertFreshVersion(client, 'operating_expenses', companyId, expenseId);
     if (expense.status === 'CANCELLED') {
       throw Object.assign(new Error('المصروف ملغى مسبقاً'), { code: 'INVALID_STATE' });
     }

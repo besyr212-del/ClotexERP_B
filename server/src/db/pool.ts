@@ -36,6 +36,8 @@ export function getPool(): pg.Pool {
       connectionTimeoutMillis: 30_000,
     });
 
+    // مراقبة اختيارية للمجمّع (اختبارات الضغط/التشخيص): CLOTEX_POOL_DEBUG=1 يطبع الإجمالي/الخامل/المنتظر كل ثانية
+    if (process.env.CLOTEX_POOL_DEBUG === '1') setInterval(() => console.log(`[pool] total=${pool!.totalCount} idle=${pool!.idleCount} waiting=${pool!.waitingCount}`), 1000).unref();
     pool.on('error', (err) => {
       console.error('[db] خطأ غير متوقع في مجمع الاتصالات:', err.message);
     });

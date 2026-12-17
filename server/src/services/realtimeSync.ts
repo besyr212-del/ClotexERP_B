@@ -78,6 +78,9 @@ const VERSIONED: Array<{ prefix: string; table: string }> = [
   { prefix: '/api/stock-reservations/', table: 'stock_reservations' },
   { prefix: '/api/external-jobs/', table: 'external_jobs' },
   { prefix: '/api/supplier-external/', table: 'external_jobs' },
+  { prefix: '/api/vouchers/', table: 'vouchers' },
+  { prefix: '/api/checks/', table: 'checks' },
+  { prefix: '/api/expenses/', table: 'operating_expenses' },
   { prefix: '/api/customers/', table: 'customers' },
   { prefix: '/api/suppliers/', table: 'suppliers' },
   { prefix: '/api/customer-orders/', table: 'customer_orders' },
@@ -89,7 +92,7 @@ function versionedTarget(url: string): { table: string; id: string } | null {
   return null;
 }
 
-const ctx = new AsyncLocalStorage<{ table: string | null; id: string | null; expected: number | null }>();
+const ctx = new AsyncLocalStorage<{ table: string | null; id: string | null; expected: number | null; stale?: { message: string; info: unknown } }>();
 
 /** النسخة التي رآها العميل لهذا الصف (للتعبيرات الشرطية ذات الجملة الواحدة UPDATE ... WHERE row_version=...). */
 export function expectedVersionFor(table: string, id: string): number | null {
@@ -110,8 +113,10 @@ export async function assertFreshVersion(db: Pick<PoolClient, 'query'>, table: s
     `SELECT COALESCE(u.full_name,u.username) AS name, t.last_modified_at::text AS at FROM ${table} t LEFT JOIN users u ON u.id=t.last_modified_by WHERE t.company_id=$1 AND t.id=$2`, [companyId, id]);
   const name = who.rows[0]?.name ?? null; const at = who.rows[0]?.at ?? null;
   const when = at ? new Date(at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : null;
-  throw Object.assign(new Error(`عُدّل هذا المستند من ${name ? `الموظف «${name}»` : 'مستخدم آخر'}${when ? ` في ${when}` : ''} بعد أن فتحته؛ لم يُحفظ تعديلك. حدّث الشاشة ثم راجع تعديلاتك (ما أدخلته ما زال أمامك).`),
-    { code: 'STALE_DOCUMENT', statusCode: 409, stale: { currentVersion: current, expectedVersion: st.expected, lastEditor: name, lastEditedAt: at } });
+  const message = `عُدّل هذا المستند من ${name ? `الموظف «${name}»` : 'مستخدم آخر'}${when ? ` في ${when}` : ''} بعد أن فتحته؛ لم يُحفظ تعديلك. حدّث الشاشة ثم راجع تعديلاتك (ما أدخلته ما زال أمامك).`;
+  const info = { currentVersion: current, expectedVersion: st.expected, lastEditor: name, lastEditedAt: at };
+  st.stale = { message, info }; // تضمن onSend أن يبقى الرد 409 حتى لو حوّل معالج المسار الخطأ إلى 500
+  throw Object.assign(new Error(message), { code: 'STALE_DOCUMENT', statusCode: 409, stale: info });
 }
 
 // ───────────────────────── تسجيل الخطاطيف والمسار ─────────────────────────
@@ -128,6 +133,11 @@ export function registerRealtime(app: FastifyInstance) {
 
   // بعد كل كتابة ناجحة: وسم آخر معدِّل + نسخة الصف في الترويسة + بثّ التغيير
   app.addHook('onSend', async (request, reply, payload) => {
+    const stale = ctx.getStore()?.stale;
+    if (stale && reply.statusCode >= 400 && reply.statusCode !== 409) {
+      reply.code(409).header('content-type', 'application/json; charset=utf-8');
+      payload = JSON.stringify({ ok: false, message: stale.message, code: 'STALE_DOCUMENT', stale: stale.info });
+    }
     try {
       const user = request.user;
       if (!user) return payload;

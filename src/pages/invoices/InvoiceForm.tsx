@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { useServerDraft, DraftSyncUI } from '../../lib/useServerDraft';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser, canEditDirectUser } from '../../lib/priceAccess';
@@ -672,6 +673,29 @@ export const InvoiceForm = () => {
   const [savedInvoiceActions, setSavedInvoiceActions] = useState<{ invoice: Invoice; partyName: string } | null>(null);
   const [partyStatementBalance, setPartyStatementBalance] = useState<number | null>(null);
   const [partyStatementBalanceLoading, setPartyStatementBalanceLoading] = useState(false);
+
+  // ── حفظ تلقائي للمسودة (محلي + خادم) للفاتورة الجديدة فقط؛ لا يُنشئ مستنداً ولا يمسّ المخزون/المحاسبة ──
+  const invoiceDraftSnapshot = {
+    date, partyId, invoiceUnitMode, kgCommodity, warehouse, manualRate, exchangeRateToUsd, items, saleType, paymentAmount, cashboxId,
+    discount, discountMode, taxValue, taxMode, headerNotes, supplierInvoiceNo, receiveViaWarehouse, customerOrderId, linkedOrderNumber,
+  };
+  const invoiceHasContent = !editInvoiceId && (Boolean(partyId) || items.some((it) => Boolean(it.materialName || it.length || it.supplierBarcode || it.internalRollId || it.price || it.weight)));
+  const invoiceDraft = useServerDraft<Record<string, unknown>>({
+    kind: isSales ? 'SALES_INVOICE' : 'PURCHASE_INVOICE', scope: isSales ? 'sales' : 'purchase', enabled: !editInvoiceId, hasContent: invoiceHasContent,
+    snapshot: invoiceDraftSnapshot as Record<string, unknown>, countOf: (x) => ((x.items as unknown[]) ?? []).length,
+    title: isSales ? 'فاتورة بيع' : 'فاتورة شراء',
+    onRestore: (d) => {
+      const x = d as typeof invoiceDraftSnapshot;
+      setDate(x.date); setPartyId(x.partyId); setInvoiceUnitMode(x.invoiceUnitMode); setKgCommodity(x.kgCommodity); setWarehouse(x.warehouse);
+      setManualRate(x.manualRate); setExchangeRateToUsd(x.exchangeRateToUsd); setItems(x.items?.length ? x.items : [emptyItem()]);
+      setSaleType(x.saleType); setPaymentAmount(x.paymentAmount); setCashboxId(x.cashboxId); setDiscount(x.discount); setDiscountMode(x.discountMode);
+      setTaxValue(x.taxValue); setTaxMode(x.taxMode); setHeaderNotes(x.headerNotes); setSupplierInvoiceNo(x.supplierInvoiceNo);
+      setReceiveViaWarehouse(x.receiveViaWarehouse); setCustomerOrderId(x.customerOrderId); setLinkedOrderNumber(x.linkedOrderNumber);
+    },
+  });
+  // نجاح حفظ المستند الفعلي (بأي مسار من مسارات الحفظ) = إغلاق المسودة
+  useEffect(() => { if (savedInvoiceActions) invoiceDraft.finish(); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedInvoiceActions]);
 
   useEffect(() => {
     if (editInvoiceId) return;
@@ -3198,6 +3222,7 @@ export const InvoiceForm = () => {
 
   return (
     <div className={`max-w-7xl mx-auto space-y-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
+      <DraftSyncUI draft={invoiceDraft} hasContent={invoiceHasContent} label="مسودة فاتورة" />
       <InvoiceSaveActionsModal
         isOpen={Boolean(savedInvoiceActions)}
         invoice={savedInvoiceActions?.invoice ?? null}

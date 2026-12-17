@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { assertFreshVersion } from '../services/realtimeSync.js';
 import { z } from 'zod';
 import {validateCustomerOrderVoucherLink} from '../services/customerOrderVoucherLink.js';
 import { getPool } from '../db/pool.js';
@@ -519,10 +520,11 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
     try {
       await client.query('BEGIN');
       const cur = await client.query<{ status: string }>(
-        `SELECT status FROM vouchers WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+        `SELECT status, row_version FROM vouchers WHERE id=$1 AND company_id=$2 FOR UPDATE`,
         [id, companyId],
       );
       if (!cur.rows.length) return sendError(reply, 404, 'السند غير موجود', 'NOT_FOUND');
+      await assertFreshVersion(client, 'vouchers', companyId, id, (cur.rows[0] as { row_version?: number }).row_version);
       if (cur.rows[0].status !== 'DRAFT') {
         return sendError(reply, 400, 'لا يمكن التعديل إلا في حالة مسودة', 'INVALID_STATE');
       }
@@ -633,6 +635,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
         await client.query('ROLLBACK');
         return sendError(reply, 404, 'السند غير موجود', 'NOT_FOUND');
       }
+      try { await assertFreshVersion(client, 'vouchers', companyId, id, v.rows[0].row_version); } catch (e) { await client.query('ROLLBACK'); throw e; }
       const row = v.rows[0];
       if (row.status !== 'DRAFT') {
         await client.query('ROLLBACK');
@@ -826,6 +829,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
         await client.query('ROLLBACK');
         return sendError(reply, 404, 'السند غير موجود', 'NOT_FOUND');
       }
+      try { await assertFreshVersion(client, 'vouchers', companyId, id, v.rows[0].row_version); } catch (e) { await client.query('ROLLBACK'); throw e; }
       const row = v.rows[0];
       if (row.status === 'CANCELLED') {
         await client.query('ROLLBACK');
