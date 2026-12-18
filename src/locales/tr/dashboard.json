@@ -36,5 +36,9 @@
   "operations.inventoryMovements": "Stok Hareketleri",
   "operations.vouchers": "Fişler",
   "operations.returns": "İadeler",
-  "operations.transfers": "Depolar Arası Transfer"
+  "operations.transfers": "Depolar Arası Transfer",
+  "cards.reservationsActive": "Aktif rezervasyonlar",
+  "cards.reservationsOverdue": "Geciken rezervasyonlar",
+  "cards.draftSales": "Taslak satış faturaları",
+  "customizeDashboard": "Panoyu özelleştir"
 }

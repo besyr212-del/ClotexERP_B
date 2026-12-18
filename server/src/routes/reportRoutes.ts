@@ -27,6 +27,8 @@ const SUMMARY_FIELD_MODULES: Array<[string, string[]]> = [
   ['treasury.cashboxes', ['cashboxes_count', 'total_cash_by_currency']],
   ['treasury.vouchers', ['vouchers_count', 'receipt_by_currency', 'payment_by_currency']],
   ['sales.returns', ['return_invoices_count']],
+  ['inventory.reservations', ['reservations_active_count', 'reservations_overdue_count']],
+  ['sales.invoices', ['draft_sales_count']],
 ];
 function maskSummaryFields(req: FastifyRequest, data: Record<string, unknown>) {
   for (const [mod, fields] of SUMMARY_FIELD_MODULES) {

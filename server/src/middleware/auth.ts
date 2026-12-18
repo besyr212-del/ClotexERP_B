@@ -23,6 +23,8 @@ export const CUSTOM_OPEN_API_ROOTS = [
   '/api/live', '/api/entry-drafts',
   // الوصول السريع الشخصي: بيانات المستخدم نفسه فقط (روابط شاشات بلا بيانات مالية)
   '/api/quick-access',
+  // تخطيط لوحة التحكم الشخصي: ترتيب/إخفاء مؤشرات فقط؛ البيانات نفسها تُحجب من ملخص اللوحة بحسب الصلاحية
+  '/api/dashboard-layout',
 ];
 
 export type JwtPayload = {

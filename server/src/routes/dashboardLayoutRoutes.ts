@@ -1,0 +1,40 @@
+import type { FastifyPluginAsync } from 'fastify';
+import { z } from 'zod';
+import { getPool } from '../db/pool.js';
+import { authenticateRequest } from '../middleware/auth.js';
+import { sendError } from '../middleware/errorHandler.js';
+
+/** معرّفات مؤشرات اللوحة المعروفة (القائمة المرجعية الوحيدة؛ الواجهة تعرّف شكل كل مؤشر وصلاحيته). */
+export const DASHBOARD_WIDGET_IDS = [
+  'card.customers', 'card.suppliers', 'card.totalRolls', 'card.activeRolls', 'card.totalMeters', 'card.totalWeightKg',
+  'card.receiptVouchers', 'card.paymentVouchers', 'card.reservationsActive', 'card.reservationsOverdue', 'card.draftSales',
+  'op.warehouses', 'op.importBatches', 'op.inventoryMovements', 'op.vouchers', 'op.returns', 'op.transfers',
+  'panel.cashboxes', 'panel.damaged',
+] as const;
+
+const putBody = z.object({
+  widgets: z.array(z.object({ id: z.enum(DASHBOARD_WIDGET_IDS), visible: z.boolean() }).strict()).max(DASHBOARD_WIDGET_IDS.length),
+}).strict().refine((b) => new Set(b.widgets.map((w) => w.id)).size === b.widgets.length, 'مؤشر مكرر');
+
+/** تخطيط لوحة التحكم الشخصي (ترتيب + إخفاء). بيانات المستخدم نفسه فقط. */
+export const dashboardLayoutRoutes: FastifyPluginAsync = async (app) => {
+  app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    const r = await getPool().query('SELECT widgets FROM user_dashboard_layout WHERE company_id=$1 AND user_id=$2', [companyId, sub]);
+    return reply.send({ ok: true, data: { customized: r.rows.length > 0, widgets: r.rows[0]?.widgets ?? [], knownIds: DASHBOARD_WIDGET_IDS } });
+  });
+  app.put('/', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    const b = putBody.safeParse(req.body);
+    if (!b.success) return sendError(reply, 400, b.error.issues[0]?.message || 'بيانات غير صالحة', 'VALIDATION');
+    await getPool().query(
+      `INSERT INTO user_dashboard_layout(user_id,company_id,widgets) VALUES ($1,$2,$3::jsonb)
+       ON CONFLICT (user_id) DO UPDATE SET widgets=EXCLUDED.widgets, updated_at=now()`, [sub, companyId, JSON.stringify(b.data.widgets)]);
+    return reply.send({ ok: true });
+  });
+  app.post('/reset', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    await getPool().query('DELETE FROM user_dashboard_layout WHERE company_id=$1 AND user_id=$2', [companyId, sub]);
+    return reply.send({ ok: true });
+  });
+};

@@ -27,6 +27,10 @@ import { usePermissions } from '../hooks/usePermissions';
 import { canAccessRoute, canViewModule } from '../lib/permissionNav';
 import { MaterialInquiryModal } from '../components/inventory/MaterialInquiryModal';
 import { useQuickAccess } from '../hooks/useQuickAccess';
+import { useLiveRefresh } from '../lib/liveSync';
+import { useDashboardLayout } from '../hooks/useDashboardLayout';
+import { DashboardCustomizeModal } from '../components/dashboard/DashboardCustomizeModal';
+import { WIDGET_BY_ID } from '../lib/dashboardWidgets';
 import { QuickAccessCustomizeModal, labelOf } from '../components/quickAccess/QuickAccessCustomizeModal';
 import { defaultItems, iconOf, pathOnly, type QuickItem } from '../lib/quickAccessCatalog';
 
@@ -65,21 +69,23 @@ export const Dashboard = () => {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [inquiryOpen, setInquiryOpen] = useState(false);
 
-  const loadSummary = async () => {
-    setLoading(true);
-    setError(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  /** silent: تحديث تلقائي بلا وميض ولا مسح للأرقام الحالية عند فشل عابر. */
+  const loadSummary = async (silent = false) => {
+    if (!silent) { setLoading(true); setError(null); }
     try {
       const res = await getDashboardSummary();
-      setSummary(res.data);
+      setSummary(res.data); setLastUpdated(new Date()); setError(null);
     } catch (e) {
-      setSummary(null);
-      setError(e instanceof Error ? e.message : t('loadError'));
+      if (!silent) { setSummary(null); setError(e instanceof Error ? e.message : t('loadError')); }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => { void loadSummary(); }, []);
+  // التحديث التلقائي عبر آلية البث الحيّ الموحّدة (لا استطلاع دوري): تتحدّث الأرقام فور تغيّر البيانات من أي مستخدم/نافذة.
+  useLiveRefresh(['inventory', 'sales', 'treasury', 'reservations', 'customers', 'suppliers', 'purchases'], () => void loadSummary(true), 8000);
 
   /** المعروض: المسموح بصلاحيات المستخدم فقط، المثبّت أولاً ثم الترتيب اليدوي، مجمّعاً بالمجموعات. */
   const visibleItems = useMemo(() => {
@@ -92,34 +98,21 @@ export const Dashboard = () => {
     return [...m.entries()].sort((a, b) => (a[0] === '' ? -1 : b[0] === '' ? 1 : 0));
   }, [visibleItems]);
 
-  const cards = useMemo(() => {
-    const d = summary;
-    return [
-      { key: 'cards.customers', module: 'customers', value: fmtNumber(d?.customers_count, numberLocale), icon: Users, bg: 'bg-indigo-50', color: 'text-indigo-700' },
-      { key: 'cards.suppliers', module: 'suppliers', value: fmtNumber(d?.suppliers_count, numberLocale), icon: TrendingUp, bg: 'bg-amber-50', color: 'text-amber-700' },
-      { key: 'cards.totalRolls', module: 'inventory.rolls', value: fmtNumber(d?.fabric_rolls_count, numberLocale), icon: Package, bg: 'bg-indigo-50', color: 'text-indigo-700' },
-      { key: 'cards.activeRolls', module: 'inventory.rolls', value: fmtNumber(d?.active_fabric_rolls_count, numberLocale), icon: Package, bg: 'bg-indigo-50', color: 'text-indigo-700' },
-      { key: 'cards.totalMeters', module: 'inventory.rolls', value: fmtNumber(d?.total_roll_length_m, numberLocale, 2), icon: Layers, bg: 'bg-indigo-50', color: 'text-indigo-700' },
-      { key: 'cards.totalWeightKg', module: 'inventory.rolls', value: fmtNumber(d?.total_roll_weight_kg, numberLocale, 2), icon: Layers, bg: 'bg-indigo-50', color: 'text-indigo-700' },
-      { key: 'cards.receiptVouchers', module: 'treasury.vouchers', value: fmtMoneyByCurrency(d?.receipt_by_currency, numberLocale), icon: ArrowDownToLine, bg: 'bg-green-50', color: 'text-green-700' },
-      { key: 'cards.paymentVouchers', module: 'treasury.vouchers', value: fmtMoneyByCurrency(d?.payment_by_currency, numberLocale), icon: ArrowUpFromLine, bg: 'bg-rose-50', color: 'text-rose-700' },
-    ].filter((c) => canMod(c.module));
-  }, [summary, numberLocale, user]);
-
-  const operations = useMemo(
-    () => [
-      { key: 'operations.warehouses', module: 'inventory.warehouses', value: fmtNumber(summary?.warehouses_count, numberLocale), path: '/inventory/warehouses' },
-      { key: 'operations.importBatches', module: 'inventory.rolls', value: fmtNumber(summary?.purchase_import_batches_count, numberLocale), path: '/purchases/import-batches' },
-      { key: 'operations.inventoryMovements', module: 'inventory.rolls', value: fmtNumber(summary?.inventory_movements_count, numberLocale), path: '/reports' },
-      { key: 'operations.vouchers', module: 'treasury.vouchers', value: fmtNumber(summary?.vouchers_count, numberLocale), path: '/bonds/records' },
-      { key: 'operations.returns', module: 'sales.returns', value: fmtNumber(summary?.return_invoices_count, numberLocale), path: '/invoices/returns' },
-      { key: 'operations.transfers', module: 'inventory.transfers', value: fmtNumber(summary?.transfers_count, numberLocale), path: '/inventory/transfers' },
-    ].filter((o) => canMod(o.module) && canAccessRoute(user, o.path)),
-    [summary, numberLocale, user],
+  // مؤشرات اللوحة: التخطيط الشخصي (ترتيب/إخفاء) محفوظ في الحساب، ولا يظهر إلا المسموح؛ والخادم يحجب بيانات غير المسموح أصلاً.
+  const layout = useDashboardLayout();
+  const fmt = useMemo(() => ({ num: (v: unknown, digits = 0) => fmtNumber(v, numberLocale, digits), money: (rows: { currency_code: string; total: string }[] | undefined) => fmtMoneyByCurrency(rows, numberLocale) }), [numberLocale]);
+  const widgetAllowed = (id: string) => { const w = WIDGET_BY_ID.get(id); return !!w && canMod(w.module) && (!w.path || canAccessRoute(user, pathOnly(w.path))); };
+  const shownWidgets = useMemo(
+    () => layout.widgets.filter((p) => p.visible && widgetAllowed(p.id)).map((p) => WIDGET_BY_ID.get(p.id)!),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [layout.widgets, user],
   );
-
+  const cardWidgets = shownWidgets.filter((w) => w.kind === 'card');
+  const opWidgets = shownWidgets.filter((w) => w.kind === 'op');
+  const panelWidgets = shownWidgets.filter((w) => w.kind === 'panel');
   const cashRows = canMod('treasury.cashboxes') ? (summary?.total_cash_by_currency ?? []) : [];
   const damagedRolls = numberValue(summary?.damaged_or_waste_rolls_count);
+  const [dashSettingsOpen, setDashSettingsOpen] = useState(false);
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
@@ -191,62 +184,83 @@ export const Dashboard = () => {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {cards.map((card) => (
-          <div key={card.key} className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className={`rounded-2xl p-4 ${card.bg}`}>
-              <card.icon className={`h-6 w-6 ${card.color}`} />
-            </div>
-            <div>
-              <p className="text-sm font-bold text-slate-500">{t(card.key)}</p>
-              <p className="mt-1 whitespace-pre-line text-2xl font-black text-slate-950">{loading ? '...' : card.value}</p>
-            </div>
-          </div>
-        ))}
+      <div className="flex items-center justify-between gap-2" data-testid="dash-toolbar">
+        <p className="text-xs text-slate-500" data-testid="dash-updated">{lastUpdated ? `آخر تحديث: ${lastUpdated.toLocaleTimeString(numberLocale)} — يتحدّث تلقائياً` : ''}</p>
+        <button type="button" data-testid="dash-customize" onClick={() => setDashSettingsOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-bold text-slate-600 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700">
+          <Settings className="h-4 w-4" />{t('customizeDashboard')}
+        </button>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-2">
-          <h3 className="mb-4 text-lg font-black text-slate-900">{t('operationalIndicators')}</h3>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {operations.map((item) => (
-              <Link key={item.key} to={item.path} className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 px-4 py-3 transition hover:border-indigo-200 hover:bg-indigo-50">
-                <span className="font-bold text-slate-700">{t(item.key)}</span>
-                <span className="font-mono text-lg font-black text-slate-950">{loading ? '...' : item.value}</span>
-              </Link>
-            ))}
-          </div>
+      {cardWidgets.length > 0 && (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4" data-testid="dash-cards">
+          {cardWidgets.map((w) => {
+            const inner = (
+              <>
+                <div className={`rounded-2xl p-4 ${w.bg}`}><w.icon className={`h-6 w-6 ${w.color}`} /></div>
+                <div>
+                  <p className="text-sm font-bold text-slate-500">{t(w.labelKey)}</p>
+                  <p className="mt-1 whitespace-pre-line text-2xl font-black text-slate-950">{loading && !summary ? '...' : w.value!((summary ?? {}) as never, fmt)}</p>
+                </div>
+              </>
+            );
+            const cls = 'flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm';
+            return w.path ? <Link key={w.id} to={w.path} data-testid="dash-card" data-widget={w.id} className={`${cls} transition hover:border-indigo-200 hover:shadow-md`}>{inner}</Link> : <div key={w.id} data-testid="dash-card" data-widget={w.id} className={cls}>{inner}</div>;
+          })}
         </div>
+      )}
 
-        <div className="space-y-4">
-          {canMod('treasury.cashboxes') && <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h3 className="mb-4 text-lg font-black text-slate-900">{t('cashboxBalances')}</h3>
-            {cashRows.length === 0 ? (
-              <div className="rounded-xl bg-slate-50 p-4 text-center text-sm font-bold text-slate-500">{t('noActiveCashboxes')}</div>
-            ) : (
-              <div className="space-y-2">
-                {cashRows.map((row) => (
-                  <div key={row.currency_code} className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3">
-                    <span className="font-black text-slate-700">{row.currency_code}</span>
-                    <span className="font-mono text-lg font-black text-emerald-700">{fmtMoney(row.total, numberLocale, row.currency_code)}</span>
-                  </div>
+      {(opWidgets.length > 0 || panelWidgets.length > 0) && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {opWidgets.length > 0 && (
+            <div className={`rounded-2xl border border-slate-200 bg-white p-5 shadow-sm ${panelWidgets.length > 0 ? 'lg:col-span-2' : 'lg:col-span-3'}`} data-testid="dash-ops">
+              <h3 className="mb-4 text-lg font-black text-slate-900">{t('operationalIndicators')}</h3>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {opWidgets.map((w) => (
+                  <Link key={w.id} to={w.path!} data-testid="dash-op" data-widget={w.id} className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 px-4 py-3 transition hover:border-indigo-200 hover:bg-indigo-50">
+                    <span className="font-bold text-slate-700">{t(w.labelKey)}</span>
+                    <span className="font-mono text-lg font-black text-slate-950">{loading && !summary ? '...' : w.value!((summary ?? {}) as never, fmt)}</span>
+                  </Link>
                 ))}
               </div>
-            )}
-          </div>}
-
-          {canMod('inventory.rolls') && <div className={`rounded-2xl border p-5 shadow-sm ${damagedRolls > 0 ? 'border-rose-200 bg-rose-50' : 'border-emerald-200 bg-emerald-50'}`}>
-            <div className="flex items-center gap-3">
-              <AlertTriangle className={`h-6 w-6 ${damagedRolls > 0 ? 'text-rose-600' : 'text-emerald-600'}`} />
-              <div>
-                <p className="text-sm font-bold text-slate-600">{t('damagedRolls')}</p>
-                <p className={`text-2xl font-black ${damagedRolls > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{loading ? '...' : fmtNumber(damagedRolls, numberLocale)}</p>
-              </div>
             </div>
-          </div>}
+          )}
+          {panelWidgets.length > 0 && (
+            <div className={`space-y-4 ${opWidgets.length === 0 ? 'lg:col-span-3 lg:grid lg:grid-cols-2 lg:gap-4 lg:space-y-0' : ''}`} data-testid="dash-panels">
+              {panelWidgets.map((w) => w.id === 'panel.cashboxes' ? (
+                <div key={w.id} data-testid="dash-panel" data-widget={w.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <h3 className="mb-4 text-lg font-black text-slate-900">{t('cashboxBalances')}</h3>
+                  {cashRows.length === 0 ? (
+                    <div className="rounded-xl bg-slate-50 p-4 text-center text-sm font-bold text-slate-500">{t('noActiveCashboxes')}</div>
+                  ) : (
+                    <div className="space-y-2">
+                      {cashRows.map((row) => (
+                        <div key={row.currency_code} className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3">
+                          <span className="font-black text-slate-700">{row.currency_code}</span>
+                          <span className="font-mono text-lg font-black text-emerald-700">{fmtMoney(row.total, numberLocale, row.currency_code)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div key={w.id} data-testid="dash-panel" data-widget={w.id} className={`rounded-2xl border p-5 shadow-sm ${damagedRolls > 0 ? 'border-rose-200 bg-rose-50' : 'border-emerald-200 bg-emerald-50'}`}>
+                  <div className="flex items-center gap-3">
+                    <AlertTriangle className={`h-6 w-6 ${damagedRolls > 0 ? 'text-rose-600' : 'text-emerald-600'}`} />
+                    <div>
+                      <p className="text-sm font-bold text-slate-600">{t('damagedRolls')}</p>
+                      <p className={`text-2xl font-black ${damagedRolls > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{loading && !summary ? '...' : fmtNumber(damagedRolls, numberLocale)}</p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-      </div>
+      )}
 
+      {dashSettingsOpen && (
+        <DashboardCustomizeModal initial={layout.widgets} allowed={widgetAllowed} onClose={() => setDashSettingsOpen(false)} onSave={layout.save} onReset={layout.reset} />
+      )}
 
       {/* بانر الهوية (الشعار الترويجي) */}
       <div className="relative overflow-hidden rounded-2xl p-6 text-white shadow-md sm:p-8" style={{ background: 'linear-gradient(120deg, #1d0e45 0%, #2e1856 55%, #5b34a3 100%)' }}>

@@ -36,5 +36,9 @@
   "operations.inventoryMovements": "حركات المخزون",
   "operations.vouchers": "السندات",
   "operations.returns": "المرتجعات",
-  "operations.transfers": "النقل بين المستودعات"
+  "operations.transfers": "النقل بين المستودعات",
+  "cards.reservationsActive": "الحجوزات النشطة",
+  "cards.reservationsOverdue": "حجوزات متأخرة",
+  "cards.draftSales": "مسودات فواتير البيع",
+  "customizeDashboard": "تخصيص اللوحة"
 }
