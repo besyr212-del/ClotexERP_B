@@ -10,6 +10,7 @@ export const DASHBOARD_WIDGET_IDS = [
   'card.receiptVouchers', 'card.paymentVouchers', 'card.reservationsActive', 'card.reservationsOverdue', 'card.draftSales',
   'op.warehouses', 'op.importBatches', 'op.inventoryMovements', 'op.vouchers', 'op.returns', 'op.transfers',
   'panel.cashboxes', 'panel.damaged',
+  'card.hrEmployees', 'card.hrPresentToday', 'card.hrLateToday',
 ] as const;
 
 const putBody = z.object({

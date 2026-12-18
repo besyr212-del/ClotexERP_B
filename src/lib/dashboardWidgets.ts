@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, ArrowDownToLine, ArrowUpFromLine, ClipboardList, FileText, Layers, Package, TrendingUp, Users, Wallet,
+  AlertTriangle, ArrowDownToLine, ArrowUpFromLine, ClipboardList, Clock, FileText, Layers, Package, TrendingUp, UserCheck, Users, Wallet,
 } from 'lucide-react';
 import type React from 'react';
 import type { DashboardSummary } from './api/reportsApi';
@@ -8,7 +8,7 @@ export type WidgetKind = 'card' | 'op' | 'panel';
 export type WidgetDef = {
   id: string; kind: WidgetKind; labelKey: string;
   /** وحدة الصلاحيات المطلوبة للعرض (الخادم يحجب الحقول نفسها عمّن لا يملكها). */
-  module: string;
+  module: string | string[];
   icon: React.ComponentType<{ className?: string }>;
   bg?: string; color?: string;
   /** شاشة التفصيل عند الضغط (قد تحمل فلتراً في الرابط). */
@@ -18,7 +18,7 @@ export type WidgetDef = {
 };
 
 type S = Partial<DashboardSummary> & Record<string, unknown>;
-const c = (id: string, key: string, module: string, icon: WidgetDef['icon'], bg: string, color: string, path: string | undefined, value: WidgetDef['value']): WidgetDef =>
+const c = (id: string, key: string, module: string | string[], icon: WidgetDef['icon'], bg: string, color: string, path: string | undefined, value: WidgetDef['value']): WidgetDef =>
   ({ id: `card.${id}`, kind: 'card', labelKey: `cards.${key}`, module, icon, bg, color, path, value });
 const o = (id: string, module: string, path: string, value: WidgetDef['value']): WidgetDef => ({ id: `op.${id}`, kind: 'op', labelKey: `operations.${id}`, module, icon: Layers, path, value });
 
@@ -41,18 +41,24 @@ export const DASHBOARD_WIDGETS: WidgetDef[] = [
   o('vouchers', 'treasury.vouchers', '/bonds/records', (d, f) => f.num(d.vouchers_count)),
   o('returns', 'sales.returns', '/invoices/returns', (d, f) => f.num(d.return_invoices_count)),
   o('transfers', 'inventory.transfers', '/inventory/transfers', (d, f) => f.num(d.transfers_count)),
+  c('hrEmployees', 'hrEmployees', ['hr.payroll', 'hr.attendance'], Users, 'bg-sky-50', 'text-sky-700', '/hr/employees', (d, f) => f.num(d.hr_active_employees_count)),
+  c('hrPresentToday', 'hrPresentToday', 'hr.attendance', UserCheck, 'bg-emerald-50', 'text-emerald-700', '/hr/attendance', (d, f) => f.num(d.hr_present_today_count)),
+  c('hrLateToday', 'hrLateToday', 'hr.attendance', Clock, 'bg-amber-50', 'text-amber-700', '/hr/attendance', (d, f) => f.num(d.hr_late_today_count)),
   { id: 'panel.cashboxes', kind: 'panel', labelKey: 'cashboxBalances', module: 'treasury.cashboxes', icon: Wallet, path: '/treasury/safes' },
   { id: 'panel.damaged', kind: 'panel', labelKey: 'damagedRolls', module: 'inventory.rolls', icon: AlertTriangle, path: '/inventory' },
 ];
 export const WIDGET_BY_ID = new Map(DASHBOARD_WIDGETS.map((w) => [w.id, w]));
 
 export type WidgetPref = { id: string; visible: boolean };
-/** يدمج التخطيط المحفوظ مع التعريف الحالي: المحفوظ أولاً بترتيبه، والمؤشرات الجديدة تُلحق ظاهرة، والمعرّفات المجهولة تُهمل. */
-export function resolveLayout(saved: WidgetPref[] | null | undefined): WidgetPref[] {
+/**
+ * يدمج التخطيط المحفوظ مع التعريف الحالي: المحفوظ أولاً بترتيبه والمعرّفات المجهولة تُهمل.
+ * المؤشرات التي أُضيفت بعد الحفظ تُلحق ظاهرة لمن لم يخصّص، ومخفيّة لمن خصّص (لا يتغيّر ما اختاره؛ يفعّلها من «تخصيص»).
+ */
+export function resolveLayout(saved: WidgetPref[] | null | undefined, customized = false): WidgetPref[] {
   const known = new Set(DASHBOARD_WIDGETS.map((w) => w.id));
   const out: WidgetPref[] = [];
   const seen = new Set<string>();
   for (const s of saved ?? []) if (known.has(s.id) && !seen.has(s.id)) { out.push({ id: s.id, visible: s.visible !== false }); seen.add(s.id); }
-  for (const w of DASHBOARD_WIDGETS) if (!seen.has(w.id)) out.push({ id: w.id, visible: true });
+  for (const w of DASHBOARD_WIDGETS) if (!seen.has(w.id)) out.push({ id: w.id, visible: !customized });
   return out;
 }

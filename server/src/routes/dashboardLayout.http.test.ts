@@ -31,10 +31,10 @@ test('dashboard layout + summary masking', { skip: process.env.CLOTEX_MANUFACTUR
     };
     setPoolOverrideForTests({ connect: async () => fakeClient, query: (sql: string, params?: unknown[]) => db.query(sql, params), on: () => undefined });
     const q = async (sql: string, p: unknown[] = []) => (await db.query(sql, p)).rows;
-    const co = randomUUID(), adm = randomUUID(), lim = randomUUID(), fin = randomUUID(), u2 = randomUUID();
+    const co = randomUUID(), adm = randomUUID(), lim = randomUUID(), fin = randomUUID(), u2 = randomUUID(), hrAtt = randomUUID();
     await q("INSERT INTO companies(id,code,name,is_active) VALUES ($1,'A','فرع',true)", [co]);
-    await q("INSERT INTO users(id,company_id,username,password_hash,role,is_active,perm_mode) VALUES ($1,$5,'adm','x','admin',true,'ROLE'),($2,$5,'lim','x','viewer',true,'CUSTOM'),($3,$5,'fin','x','viewer',true,'CUSTOM'),($4,$5,'u2','x','accountant',true,'ROLE')", [adm, lim, fin, u2, co]);
-    for (const [u, codes] of [[lim, ['p:customers.view']], [fin, ['p:customers.view', 'p:treasury.vouchers.view', 'p:inventory.reservations.view']]] as Array<[string, string[]]>)
+    await q("INSERT INTO users(id,company_id,username,password_hash,role,is_active,perm_mode) VALUES ($1,$5,'adm','x','admin',true,'ROLE'),($2,$5,'lim','x','viewer',true,'CUSTOM'),($3,$5,'fin','x','viewer',true,'CUSTOM'),($4,$5,'u2','x','accountant',true,'ROLE'),($6,$5,'hratt','x','viewer',true,'CUSTOM')", [adm, lim, fin, u2, co, hrAtt]);
+    for (const [u, codes] of [[lim, ['p:customers.view']], [fin, ['p:customers.view', 'p:treasury.vouchers.view', 'p:inventory.reservations.view']], [hrAtt, ['p:hr.attendance.view']]] as Array<[string, string[]]>)
       for (const c of codes) await q('INSERT INTO user_permission_grants(user_id,company_id,permission_code) VALUES ($1,$2,$3)', [u, co, c]);
     const cust = randomUUID();
     await q("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'C1','عميل')", [cust, co]);
@@ -45,7 +45,7 @@ test('dashboard layout + summary masking', { skip: process.env.CLOTEX_MANUFACTUR
     const app = await buildApp();
     const tok = (sub: string, role: string) => signAuthToken({ sub, companyId: co, username: 'u', role, permissions: [], isPlatformAdmin: false } as never);
     const call = (t: string, method: 'GET' | 'PUT' | 'POST', path: string, payload?: unknown) => app.inject({ method, url: path, headers: { authorization: `Bearer ${t}` }, payload: payload as never });
-    const A = tok(adm, 'admin'), L = tok(lim, 'viewer'), F = tok(fin, 'viewer'), B = tok(u2, 'accountant');
+    const A = tok(adm, 'admin'), L = tok(lim, 'viewer'), F = tok(fin, 'viewer'), B = tok(u2, 'accountant'), H = tok(hrAtt, 'viewer');
 
     // تخطيط: غير مخصّص ← حفظ ← ترتيب محفوظ ← عزل ← رفض معرّف مجهول/مكرر ← استعادة
     assert.deepEqual((await call(A, 'GET', '/api/dashboard-layout')).json().data.widgets, []);
@@ -70,6 +70,12 @@ test('dashboard layout + summary masking', { skip: process.env.CLOTEX_MANUFACTUR
     for (const k of ['receipt_by_currency', 'payment_by_currency', 'total_cash_by_currency', 'vouchers_count', 'reservations_active_count', 'reservations_overdue_count', 'draft_sales_count', 'fabric_rolls_count', 'suppliers_count']) assert.ok(!(k in sl), 'محجوب عن المقيَّد: ' + k);
     assert.ok('receipt_by_currency' in sf && 'reservations_active_count' in sf, 'يرى ما مُنح من مالية وحجوزات');
     assert.ok(!('total_cash_by_currency' in sf) && !('draft_sales_count' in sf), 'ولا يرى ما لم يُمنح');
+    // الموارد البشرية: تُحجب عن غير المخوَّل، ويرى حساب الحضور حقول الحضور والموظفين فقط (لا الرواتب)
+    const sh = await sum(H);
+    for (const k of ['hr_active_employees_count', 'hr_present_today_count', 'hr_late_today_count', 'payroll_employees_count']) assert.ok(k in sa, 'المدير يرى ' + k);
+    for (const k of ['hr_active_employees_count', 'hr_present_today_count', 'hr_late_today_count', 'payroll_employees_count', 'payroll_runs_count']) { assert.ok(!(k in sl), 'محجوب عن المقيَّد: ' + k); assert.ok(!(k in sf), 'محجوب عن المالية: ' + k); }
+    for (const k of ['hr_active_employees_count', 'hr_present_today_count', 'hr_late_today_count']) assert.ok(k in sh, 'حساب الحضور يرى ' + k);
+    assert.ok(!('payroll_runs_count' in sh) && !('payroll_employees_count' in sh) && !('customers_count' in sh) && !('total_cash_by_currency' in sh), 'ولا يرى الرواتب ولا غير الحضور');
     assert.equal((await app.inject({ method: 'GET', url: '/api/dashboard-layout' })).statusCode, 401);
   } finally {
     setPoolOverrideForTests(null as never);

@@ -30,9 +30,17 @@ const SUMMARY_FIELD_MODULES: Array<[string, string[]]> = [
   ['inventory.reservations', ['reservations_active_count', 'reservations_overdue_count']],
   ['sales.invoices', ['draft_sales_count']],
 ];
+/** حقول الموارد البشرية: تُحذف إن لم يملك الحساب أيّاً من الوحدات المذكورة (أيّها كفى). */
+const SUMMARY_FIELD_ANY_MODULES: Array<[string[], string[]]> = [
+  [['hr.payroll', 'hr.attendance'], ['hr_active_employees_count']],
+  [['hr.attendance'], ['hr_present_today_count', 'hr_late_today_count']],
+];
 function maskSummaryFields(req: FastifyRequest, data: Record<string, unknown>) {
   for (const [mod, fields] of SUMMARY_FIELD_MODULES) {
     if (!canViewModule(req, mod)) for (const f of fields) delete data[f];
+  }
+  for (const [mods, fields] of SUMMARY_FIELD_ANY_MODULES) {
+    if (!mods.some((m) => canViewModule(req, m))) for (const f of fields) delete data[f];
   }
 }
 const EXECUTIVE_LABEL_MODULES: Array<[string, string[]]> = [

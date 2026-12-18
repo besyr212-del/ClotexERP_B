@@ -6,7 +6,7 @@ import { resolveLayout, type WidgetPref } from '../lib/dashboardWidgets';
 export function useDashboardLayout() {
   const [widgets, setWidgets] = useState<WidgetPref[]>(() => resolveLayout(null));
   const load = useCallback(async () => {
-    try { const r = await getDashboardLayout(); setWidgets(resolveLayout(r.customized ? r.widgets : null)); } catch { setWidgets(resolveLayout(null)); }
+    try { const r = await getDashboardLayout(); setWidgets(resolveLayout(r.customized ? r.widgets : null, r.customized)); } catch { setWidgets(resolveLayout(null)); }
   }, []);
   useEffect(() => { void load(); }, [load]);
   const save = useCallback(async (w: WidgetPref[]) => { await saveDashboardLayout(w); await load(); }, [load]);

@@ -3,6 +3,8 @@ import {
   PlusCircle, ScrollText, Settings, ShoppingCart, Star, Tags, TrendingUp, Users, Wallet, Scale, Network, Handshake,
 } from 'lucide-react';
 import type React from 'react';
+import { canAccessRoute } from './permissionNav';
+import type { AuthUser } from './api/authApi';
 
 export type QuickIcon = React.ComponentType<{ className?: string; strokeWidth?: number }>;
 export const QUICK_ICONS: Record<string, QuickIcon> = {
@@ -37,7 +39,41 @@ export const LEGACY_DEFAULTS: Array<{ id: string; labelKey: string; path: string
 ];
 export const DEFAULT_LEGACY_IDS = ['create_item', 'inventory', 'warehouses', 'sales', 'purchases', 'bonds_in', 'bonds_out', 'cartela', 'orders'];
 export const toItem = (d: { labelKey: string; path: string; icon: string }): QuickItem => ({ labelKey: d.labelKey, path: d.path, icon: d.icon, pinned: false });
-export const defaultItems = (): QuickItem[] => DEFAULT_LEGACY_IDS.map((id) => toItem(LEGACY_DEFAULTS.find((d) => d.id === id)!));
+const legacyDefaultItems = (): QuickItem[] => DEFAULT_LEGACY_IDS.map((id) => toItem(LEGACY_DEFAULTS.find((d) => d.id === id)!));
+
+/** اختصارات مقترحة حسب طبيعة عمل المستخدم (تُستعمل لتكملة الافتراضي بما يملكه فعلاً، لمن لم يخصّص بعد). */
+const ROLE_PROFILES: string[][] = [
+  // الموارد البشرية
+  ['/hr/employees', '/hr/attendance', '/hr/monthly-review', '/salaries', '/salaries/log', '/hr/annual-reports'],
+  // المخازن
+  ['/inventory', '/inventory/create', '/inventory/warehouses', '/inventory/transfers', '/inventory/roll-cut', '/inventory/stocktake', '/inventory/reservations', '/inventory/cut-dispatches', '/inventory/zones'],
+  // المحاسبة والخزينة
+  ['/journal', '/bonds/collection', '/bonds/payment', '/treasury/safes', '/customers/statement', '/suppliers/statement', '/expenses', '/customers/balances', '/accounting-reports', '/chart-of-accounts'],
+];
+const DEFAULT_TARGET = 9;
+const fromCatalog = (path: string): QuickItem | null => {
+  const c = SCREEN_CATALOG.find((x) => x.path === path);
+  return c ? { labelKey: c.labelKey ?? null, label: c.label ?? null, path: c.path, icon: c.icon, pinned: false } : null;
+};
+/**
+ * الافتراضي للمستخدم الذي لم يخصّص بعد: الاختصارات العامة المسموحة له فقط، وتُكمَّل بشاشات عمله الفعلي
+ * (موارد بشرية/مخازن/محاسبة) حتى 9 اختصارات. بلا مستخدم: القائمة العامة كما كانت. لا يمسّ من خصّص قبلاً.
+ */
+export const defaultItems = (user?: AuthUser | null): QuickItem[] => {
+  const base = legacyDefaultItems();
+  if (!user) return base;
+  const out = base.filter((i) => canAccessRoute(user, pathOnly(i.path)));
+  for (const profile of ROLE_PROFILES) {
+    if (out.length >= DEFAULT_TARGET) break;
+    for (const p of profile) {
+      if (out.length >= DEFAULT_TARGET) break;
+      if (out.some((i) => pathOnly(i.path) === p) || !canAccessRoute(user, p)) continue;
+      const it = fromCatalog(p);
+      if (it) out.push(it);
+    }
+  }
+  return out;
+};
 /** ترحيل قائمة معرّفات التخزين المحلي القديم إلى اختصارات. المعرّفات المجهولة تُهمل. */
 export const itemsFromLegacyIds = (ids: unknown): QuickItem[] =>
   Array.isArray(ids) ? ids.map((id) => LEGACY_DEFAULTS.find((d) => d.id === id)).filter((d): d is NonNullable<typeof d> => Boolean(d)).map(toItem) : [];
@@ -78,6 +114,41 @@ export const SCREEN_CATALOG: CatalogEntry[] = [
   e('accountingMenu', 'balanceSheet', '/balance-sheet', 'scale'), e('accountingMenu', 'custody', '/custody', 'briefcase'),
   e('manufacturing', 'manufacturing', '/manufacturing', 'factory'), e('partners', 'partners', '/partners', 'handshake'),
   e('adminMenu', 'branchManagement', '/management', 'network'), e('adminMenu', 'permissions', '/permissions', 'settings'), e('adminMenu', 'settings', '/settings', 'settings'),
+  // بقية شاشات النظام (غير الموجودة كعناصر مباشرة في القائمة العلوية): تُفلتر دائماً بصلاحيات المستخدم عند العرض.
+  { section: 'nav:inventory', label: 'الأتواب (قائمة المخزون)', path: '/inventory', icon: 'package' },
+  { section: 'nav:inventory', label: 'المستودعات', path: '/inventory/warehouses', icon: 'layers' },
+  { section: 'nav:inventory', label: 'إنشاء توب جديد', path: '/inventory/rolls/new', icon: 'plus' },
+  { section: 'nav:inventory', label: 'قص التوب', path: '/inventory/roll-cut', icon: 'layers' },
+  { section: 'nav:inventory', label: 'قص المخزون', path: '/inventory/stock-cut', icon: 'layers' },
+  { section: 'nav:inventory', label: 'تغيير وحدة التوب', path: '/inventory/roll-unit', icon: 'scale' },
+  { section: 'nav:inventory', label: 'المناقلات', path: '/inventory/transfers', icon: 'layers' },
+  { section: 'nav:inventory', label: 'الجرد', path: '/inventory/stocktake', icon: 'clipboard' },
+  { section: 'nav:inventory', label: 'مناطق المستودع', path: '/inventory/zones', icon: 'layers' },
+  { section: 'nav:inventory', label: 'الفحص والجودة', path: '/inventory/inspection', icon: 'clipboard' },
+  { section: 'nav:inventory', label: 'سجل حركات المخزون', path: '/inventory/movements-log', icon: 'book' },
+  { section: 'nav:inventory', label: 'التسعير الجماعي', path: '/inventory/bulk-pricing', icon: 'tags' },
+  { section: 'nav:inventory', label: 'الإهلاك', path: '/inventory/depreciation', icon: 'trending' },
+  { section: 'nav:inventory', label: 'تصنيفات الخامات', path: '/inventory/categories', icon: 'tags' },
+  { section: 'nav:inventory', label: 'البيانات الأساسية للأقمشة', path: '/inventory/fabric-master-data', icon: 'package' },
+  { section: 'nav:inventory', label: 'التصنيف (موسم/نقشة)', path: '/inventory/taxonomy', icon: 'tags' },
+  { section: 'nav:inventory', label: 'إدارة الخيوط', path: '/inventory/yarn', icon: 'layers' },
+  { section: 'nav:inventory', label: 'تدقيق الاستيراد', path: '/inventory/import-audit', icon: 'file' },
+  { section: 'nav:inventory', label: 'إعدادات المخزون', path: '/inventory/settings', icon: 'settings' },
+  { section: 'nav:invoices.group.sales', label: 'فاتورة بيع جديدة', path: '/invoices/sales/new', icon: 'plus' },
+  { section: 'nav:invoices.group.purchases', label: 'فاتورة شراء جديدة (نموذج)', path: '/invoices/purchases/new', icon: 'plus' },
+  { section: 'nav:invoices.group.purchases', label: 'دفعات الاستيراد', path: '/purchases/import-batches', icon: 'file' },
+  { section: 'nav:invoices.group.purchases', label: 'استيراد Excel', path: '/purchases/import-excel', icon: 'file' },
+  { section: 'nav:invoices.group.purchases', label: 'عملية إدخال جديدة', path: '/purchases/intake-operations/new', icon: 'plus' },
+  { section: 'nav:invoices.group.external', label: 'مصنعية خارجية جديدة', path: '/purchases/external-jobs/processing/new', icon: 'plus' },
+  { section: 'nav:hr', label: 'الموظفون', path: '/hr/employees', icon: 'users' },
+  { section: 'nav:hr', label: 'الحضور والانصراف', path: '/hr/attendance', icon: 'clipboard' },
+  { section: 'nav:hr', label: 'المراجعة الشهرية للحضور', path: '/hr/monthly-review', icon: 'clipboard' },
+  { section: 'nav:hr', label: 'التقارير السنوية', path: '/hr/annual-reports', icon: 'chart' },
+  { section: 'nav:hr', label: 'الرواتب', path: '/salaries', icon: 'wallet' },
+  { section: 'nav:hr', label: 'سجل الرواتب', path: '/salaries/log', icon: 'book' },
+  { section: 'nav:accountingMenu', label: 'قفل الفترة المحاسبية', path: '/accounting-period-lock', icon: 'settings' },
+  { section: 'nav:adminMenu', label: 'مركز الموافقات', path: '/approvals-center', icon: 'settings' },
+  { section: 'nav:adminMenu', label: 'إعدادات سطح المكتب', path: '/settings/desktop', icon: 'settings' },
   // شاشات مباشرة مفيدة (إنشاء وحجوزات) غير موجودة كعناصر في القائمة العلوية
   { section: 'nav:inventory', labelKey: 'dashboard:quickLinks.createItem', path: '/inventory/create', icon: 'plus' },
   { section: 'nav:inventory', label: 'حجوزات البضاعة', path: '/inventory/reservations', icon: 'layers' },

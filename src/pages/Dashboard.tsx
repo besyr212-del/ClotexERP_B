@@ -32,7 +32,7 @@ import { useDashboardLayout } from '../hooks/useDashboardLayout';
 import { DashboardCustomizeModal } from '../components/dashboard/DashboardCustomizeModal';
 import { WIDGET_BY_ID } from '../lib/dashboardWidgets';
 import { QuickAccessCustomizeModal, labelOf } from '../components/quickAccess/QuickAccessCustomizeModal';
-import { defaultItems, iconOf, pathOnly, type QuickItem } from '../lib/quickAccessCatalog';
+import { iconOf, pathOnly, type QuickItem } from '../lib/quickAccessCatalog';
 
 function numberValue(value: unknown): number {
   const n = typeof value === 'number' ? value : Number(String(value ?? '0').replace(/,/g, ''));
@@ -101,7 +101,7 @@ export const Dashboard = () => {
   // مؤشرات اللوحة: التخطيط الشخصي (ترتيب/إخفاء) محفوظ في الحساب، ولا يظهر إلا المسموح؛ والخادم يحجب بيانات غير المسموح أصلاً.
   const layout = useDashboardLayout();
   const fmt = useMemo(() => ({ num: (v: unknown, digits = 0) => fmtNumber(v, numberLocale, digits), money: (rows: { currency_code: string; total: string }[] | undefined) => fmtMoneyByCurrency(rows, numberLocale) }), [numberLocale]);
-  const widgetAllowed = (id: string) => { const w = WIDGET_BY_ID.get(id); return !!w && canMod(w.module) && (!w.path || canAccessRoute(user, pathOnly(w.path))); };
+  const widgetAllowed = (id: string) => { const w = WIDGET_BY_ID.get(id); return !!w && (Array.isArray(w.module) ? w.module.some(canMod) : canMod(w.module)) && (!w.path || canAccessRoute(user, pathOnly(w.path))); };
   const shownWidgets = useMemo(
     () => layout.widgets.filter((p) => p.visible && widgetAllowed(p.id)).map((p) => WIDGET_BY_ID.get(p.id)!),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -192,18 +192,18 @@ export const Dashboard = () => {
       </div>
 
       {cardWidgets.length > 0 && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4" data-testid="dash-cards">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4" data-testid="dash-cards">
           {cardWidgets.map((w) => {
             const inner = (
               <>
-                <div className={`rounded-2xl p-4 ${w.bg}`}><w.icon className={`h-6 w-6 ${w.color}`} /></div>
+                <div className={`rounded-2xl p-3 sm:p-4 ${w.bg}`}><w.icon className={`h-5 w-5 sm:h-6 sm:w-6 ${w.color}`} /></div>
                 <div>
-                  <p className="text-sm font-bold text-slate-500">{t(w.labelKey)}</p>
-                  <p className="mt-1 whitespace-pre-line text-2xl font-black text-slate-950">{loading && !summary ? '...' : w.value!((summary ?? {}) as never, fmt)}</p>
+                  <p className="text-xs font-bold text-slate-500 sm:text-sm">{t(w.labelKey)}</p>
+                  <p className="mt-1 whitespace-pre-line text-xl font-black text-slate-950 sm:text-2xl">{loading && !summary ? '...' : w.value!((summary ?? {}) as never, fmt)}</p>
                 </div>
               </>
             );
-            const cls = 'flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm';
+            const cls = 'flex flex-col items-start gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:flex-row sm:items-center sm:gap-4 sm:p-5';
             return w.path ? <Link key={w.id} to={w.path} data-testid="dash-card" data-widget={w.id} className={`${cls} transition hover:border-indigo-200 hover:shadow-md`}>{inner}</Link> : <div key={w.id} data-testid="dash-card" data-widget={w.id} className={cls}>{inner}</div>;
           })}
         </div>
@@ -273,7 +273,7 @@ export const Dashboard = () => {
       </div>
 
       {isSettingsOpen && (
-        <QuickAccessCustomizeModal user={user} initial={qa.initialized ? qa.items : defaultItems()} onClose={() => setIsSettingsOpen(false)} onSave={qa.save} onReset={qa.reset} />
+        <QuickAccessCustomizeModal user={user} initial={qa.items} onClose={() => setIsSettingsOpen(false)} onSave={qa.save} onReset={qa.reset} />
       )}
     </div>
   );

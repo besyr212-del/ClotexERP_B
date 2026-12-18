@@ -40,5 +40,8 @@
   "cards.reservationsActive": "Aktif rezervasyonlar",
   "cards.reservationsOverdue": "Geciken rezervasyonlar",
   "cards.draftSales": "Taslak satış faturaları",
+  "cards.hrEmployees": "Aktif çalışanlar",
+  "cards.hrPresentToday": "Bugün gelenler",
+  "cards.hrLateToday": "Bugün geç kalanlar",
   "customizeDashboard": "Panoyu özelleştir"
 }

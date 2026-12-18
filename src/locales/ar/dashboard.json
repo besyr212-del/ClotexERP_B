@@ -40,5 +40,8 @@
   "cards.reservationsActive": "الحجوزات النشطة",
   "cards.reservationsOverdue": "حجوزات متأخرة",
   "cards.draftSales": "مسودات فواتير البيع",
+  "cards.hrEmployees": "الموظفون النشطون",
+  "cards.hrPresentToday": "حاضرون اليوم",
+  "cards.hrLateToday": "متأخرون اليوم",
   "customizeDashboard": "تخصيص اللوحة"
 }

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePermissions } from './usePermissions';
 import { getQuickAccess, resetQuickAccess, saveQuickAccess } from '../lib/api/quickAccessApi';
 import { defaultItems, itemsFromLegacyIds, type QuickItem } from '../lib/quickAccessCatalog';
 
@@ -11,7 +12,9 @@ const LEGACY_DONE = 'erp_quick_links_migrated';
  * - لديه قائمة قديمة في هذا المتصفح (erp_quick_links): تُرحَّل مرة واحدة إلى حسابه ثم تُعلَّم مرحَّلة.
  */
 export function useQuickAccess() {
-  const [items, setItems] = useState<QuickItem[]>([]);
+  const { user } = usePermissions();
+  /** ما حفظه المستخدم فعلاً؛ الافتراضي يُحسب لاحقاً بحسب صلاحياته ولا يُحفظ. */
+  const [savedItems, setItems] = useState<QuickItem[]>([]);
   const [initialized, setInitialized] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -30,19 +33,21 @@ export function useQuickAccess() {
         try { localStorage.setItem(LEGACY_DONE, '1'); } catch { /* لا شيء */ }
         const again = await getQuickAccess();
         setItems(again.items); setInitialized(true);
-      } else { setItems(defaultItems()); setInitialized(false); }
+      } else { setItems([]); setInitialized(false); }
       setError(null);
     } catch (e) {
-      setItems(defaultItems()); setError(e instanceof Error ? e.message : 'تعذّر تحميل الوصول السريع');
+      setItems([]); setError(e instanceof Error ? e.message : 'تعذّر تحميل الوصول السريع');
     } finally { setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+
+  const items = useMemo(() => (initialized ? savedItems : defaultItems(user)), [initialized, savedItems, user]);
 
   const save = useCallback(async (next: QuickItem[]) => { await saveQuickAccess(next); await load(); }, [load]);
   const reset = useCallback(async () => { await resetQuickAccess(); await load(); }, [load]);
   /** يضيف شاشة (أو شاشة بفلاتر) في آخر القائمة إن لم تكن موجودة. */
   const add = useCallback(async (item: QuickItem) => {
-    const base = items.length || initialized ? items : defaultItems();
+    const base = items;
     if (base.some((i) => i.path === item.path)) return false;
     await save([...base, item]);
     return true;
