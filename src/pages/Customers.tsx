@@ -3,6 +3,7 @@ import { useLiveRefresh } from '../lib/liveSync';
 import { ExportExcelButton } from '../components/common/ExportExcelButton';
 import { exportHtmlToExcel } from '../lib/excelExport';
 import React, { useCallback, useEffect, useState } from 'react';
+import { useScreenPage } from '../lib/navState';
 /** يبقى آخر نص بحث حياً عبر الملاحة (عند الرجوع من كشف حساب عميل) بدون إعادة كتابته. */
 let lastCustomersSearchTerm = '';
 import { useTranslation } from 'react-i18next';
@@ -82,7 +83,7 @@ export const Customers = () => {
   const loadCats = useCallback(() => { void listCustomerCategories().then(setCatsData).catch(() => setCatsData(null)); }, []);
   useEffect(() => { loadCats(); }, [loadCats]);
   useEffect(() => { void listSalesReps().then(setSalesReps).catch(() => setSalesReps([])); }, []);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useScreenPage('page', 1);
   const pageSize = 20;
   const [reminderDate, setReminderDate] = useState<string>(() => todayYmd());
 

@@ -12,10 +12,40 @@ export function useUnsavedChanges(dirty: boolean, label = 'لديك تعديلا
     return () => { dirtySources.delete(id); window.removeEventListener('beforeunload', onUnload); };
   }, [dirty, label]);
 }
+/** تعديلات تُكتشف مركزياً في شاشات الإدخال/التعديل (NavigationManager) دون ربط كل شاشة. */
+let genericDirty = false;
+export function setGenericDirty(v: boolean) { genericDirty = v; }
+export function isDirty(): boolean { return genericDirty || dirtySources.size > 0; }
 /** true = يُسمح بالمغادرة (لا تعديلات، أو أكّد المستخدم). */
 export function confirmLeave(): boolean {
-  const first = [...dirtySources.values()][0];
-  return !first || window.confirm(first);
+  if (!isDirty()) return true;
+  const first = [...dirtySources.values()][0] ?? 'لديك تعديلات غير محفوظة. هل تريد المغادرة وفقدانها؟';
+  const ok = window.confirm(first);
+  if (ok) genericDirty = false;
+  return ok;
+}
+
+/* ───────── حارس رجوع المتصفح/الهاتف مع تعديلات غير محفوظة ─────────
+ * يُسجَّل عند تحميل الوحدة (قبل مستمع الراوتر) ليعترض popstate قبل أن تُفكَّك الشاشة. */
+export const guardState = { sentinel: false, revert: false, bypass: false, lastIdx: typeof window !== 'undefined' ? ((window.history.state as { idx?: number } | null)?.idx ?? 0) : 0 };
+function onPopGuard(e: PopStateEvent) {
+  if (guardState.bypass) return;
+  const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
+  if (guardState.revert) { guardState.revert = false; e.stopImmediatePropagation(); return; }
+  if (guardState.sentinel || !isDirty()) { guardState.lastIdx = idx; return; }
+  e.stopImmediatePropagation();
+  const delta = idx - guardState.lastIdx;
+  if (confirmLeave()) {
+    guardState.bypass = true;
+    try { window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state })); } finally { guardState.bypass = false; }
+  } else if (delta !== 0) {
+    guardState.revert = true; window.history.go(-delta);
+  }
+}
+if (typeof window !== 'undefined') {
+  const w = window as unknown as { __clotexPopGuard?: (e: PopStateEvent) => void };
+  if (w.__clotexPopGuard) window.removeEventListener('popstate', w.__clotexPopGuard, true);
+  w.__clotexPopGuard = onPopGuard; window.addEventListener('popstate', onPopGuard, true);
 }
 
 /* ───────── النوافذ المنبثقة ───────── */

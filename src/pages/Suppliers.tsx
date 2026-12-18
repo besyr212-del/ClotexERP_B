@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { useLiveRefresh } from '../lib/liveSync';
 import { listUnlinkedSuppliers } from '../lib/api/externalMfgApi';
 import React, { useCallback, useEffect, useState } from 'react';
+import { useScreenPage } from '../lib/navState';
 /** يبقى آخر نص بحث حياً عبر الملاحة (عند الرجوع من كشف حساب مورد) بدون إعادة كتابته. */
 let lastSuppliersSearchTerm = '';
 import { useTranslation } from 'react-i18next';
@@ -52,7 +53,7 @@ export const Suppliers = () => {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState(new URLSearchParams(window.location.search).get('search') ?? lastSuppliersSearchTerm);
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useScreenPage('page', 1);
   const [isOpeningImportOpen, setIsOpeningImportOpen] = useState(false);
   const [fileTarget, setFileTarget] = useState<ApiSupplier | null>(null);
   const [sortMode, setSortMode] = useState<'name' | 'balDesc' | 'balAsc'>('name');

@@ -60,7 +60,7 @@ export const Dashboard = () => {
   const numberLocale = i18n.language === 'tr' ? 'tr-TR' : 'ar-SY';
   const { user } = usePermissions();
   // حساب مقيَّد: لا يظهر له إلا ما مُنح (اختصارات ومؤشرات وصناديق)، دون طلبات مرفوضة أو أخطاء.
-  const canMod = (m: string) => canViewModule(user, m);
+  const canMod = (m: string) => !!user && canViewModule(user, m);
 
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -89,7 +89,7 @@ export const Dashboard = () => {
 
   /** المعروض: المسموح بصلاحيات المستخدم فقط، المثبّت أولاً ثم الترتيب اليدوي، مجمّعاً بالمجموعات. */
   const visibleItems = useMemo(() => {
-    const ok = qa.items.filter((i) => canAccessRoute(user, pathOnly(i.path)));
+    const ok = !user ? [] : qa.items.filter((i) => canAccessRoute(user, pathOnly(i.path)));
     return [...ok.filter((i) => i.pinned), ...ok.filter((i) => !i.pinned)];
   }, [qa.items, user]);
   const quickGroups = useMemo(() => {

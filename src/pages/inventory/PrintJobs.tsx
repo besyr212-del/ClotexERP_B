@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { listPrintJobs, type PrintJobDto } from '../../lib/api/labelsApi';
+import { useScreenPage } from '../../lib/navState';
 
 const JOB_STATUS_COLOR: Record<string, string> = {
   CREATED:   'bg-blue-100 text-blue-700 border-blue-200',
@@ -39,7 +40,7 @@ export const PrintJobs: React.FC = () => {
   const navigate = useNavigate();
   const [jobs, setJobs] = useState<PrintJobDto[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useScreenPage('page', 1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const PAGE_SIZE = 20;

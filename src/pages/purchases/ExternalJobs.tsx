@@ -10,6 +10,7 @@ import {
 } from '../../lib/api/externalJobsApi';
 import { useToast } from '../../components/NonBlockingToast';
 import { ApiRequestError } from '../../lib/api/client';
+import { useScreenPage } from '../../lib/navState';
 
 export const ExternalJobs = ({embedded=false}:{embedded?:boolean}) => {
   const { t: lifecycleT, i18n: lifecycleI18n } = useTranslation('externalJobs');
@@ -26,7 +27,7 @@ export const ExternalJobs = ({embedded=false}:{embedded?:boolean}) => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'' | 'DRAFT' | 'CONFIRMED' | 'VOIDED'>('');
   const [kindFilter, setKindFilter] = useState<'' | ExternalJobKind>('');
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useScreenPage('page', 1);
   const pageSize = 20;
 
   const load = useCallback(async () => {

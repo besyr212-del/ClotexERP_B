@@ -12,6 +12,9 @@ import {
   type JournalLineRow,
 } from '../lib/api/financeApi';
 import { ApiRequestError } from '../lib/api/client';
+import { routeForSource } from '../lib/docRoutes';
+import { canAccessRoute } from '../lib/permissionNav';
+import { usePermissions } from '../hooks/usePermissions';
 
 const SOURCE_TYPE_KEYS: Record<string, string> = {
   VOUCHER: 'sourceType.voucher',
@@ -38,6 +41,7 @@ function todayIsoDate(): string {
 
 export const Journal = () => {
   const { t, i18n } = useTranslation('journal');
+  const { user } = usePermissions();
   const dateLocale = i18n.language === 'ar' ? 'ar-u-ca-gregory-nu-latn' : 'tr-TR';
   const formatSourceType = useCallback(
     (st: string | null | undefined): string => {
@@ -302,6 +306,7 @@ export const Journal = () => {
                   return (
                     <tr
                       key={`${line.entry_id}-${line.line_no}-${line.account_id}`}
+                      data-open-path={(() => { const p = routeForSource(line.source_type, line.source_id); return p && canAccessRoute(user, p) ? p : undefined; })()}
                       className={`hover:bg-slate-50 transition-colors bg-white ${
                         isSameEntry ? 'border-t-0 bg-slate-50/30' : 'border-t-2 border-slate-200'
                       }`}

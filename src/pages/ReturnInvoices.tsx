@@ -811,6 +811,7 @@ export const ReturnInvoices = () => {
                     <td className="px-4 py-3 whitespace-nowrap flex flex-wrap gap-2 justify-end">
                       <button
                         type="button"
+                        data-open-doc
                         onClick={() => void openDetail(invoice.id)}
                         className="text-slate-600 hover:text-indigo-600 inline-flex items-center gap-1"
                         title={t('table.detailsTitle')}

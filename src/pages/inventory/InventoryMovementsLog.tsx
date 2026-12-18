@@ -3,6 +3,8 @@ import { fmtDateTime } from '../../lib/dateFormat';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import { usePermissions } from '../../hooks/usePermissions';
+import { canAccessRoute } from '../../lib/permissionNav';
 import { Loader2, Search, ArrowUpRight, ArrowRight } from 'lucide-react';
 import {
   listInventoryMovementsLog,
@@ -15,6 +17,7 @@ import {
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { ApiRequestError } from '../../lib/api/client';
 import { useToast } from '../../components/NonBlockingToast';
+import { useScreenPage } from '../../lib/navState';
 
 const KIND_BADGE_COLORS: Record<MovementKind, string> = {
   PURCHASE: 'bg-blue-100 text-blue-700',
@@ -47,6 +50,7 @@ type DocFilter = { referenceType: string; referenceId: string; docNo: string };
 export const InventoryMovementsLog: React.FC = () => {
   const { t } = useTranslation('inventoryMovementsLog');
   const navigate = useNavigate();
+  const { user: permUser } = usePermissions();
   const { showToast } = useToast();
 
   const [viewMode, setViewMode] = useState<ViewMode>('documents');
@@ -59,7 +63,7 @@ export const InventoryMovementsLog: React.FC = () => {
   const [search, setSearch] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useScreenPage('page', 1);
 
   // عرض المستندات (الافتراضي)
   const [docKind, setDocKind] = useState('');
@@ -369,8 +373,8 @@ export const InventoryMovementsLog: React.FC = () => {
                 {rows.map((row) => (
                   <tr
                     key={row.id}
-                    onClick={() => navigate(row.source_link)}
-                    className="border-t border-slate-100 hover:bg-indigo-50/60 cursor-pointer"
+                    onClick={row.source_link && canAccessRoute(permUser, row.source_link.split(/[?#]/)[0]) ? () => navigate(row.source_link) : undefined}
+                    className={`border-t border-slate-100 hover:bg-indigo-50/60 ${row.source_link && canAccessRoute(permUser, row.source_link.split(/[?#]/)[0]) ? 'cursor-pointer' : ''}`}
                   >
                     <td className="p-3 font-mono font-bold text-slate-700">#{row.movement_no}</td>
                     <td className="p-3 text-slate-600 text-xs">{fmtDateTime(new Date(row.movement_at))}</td>

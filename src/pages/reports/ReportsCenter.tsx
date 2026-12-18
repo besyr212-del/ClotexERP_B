@@ -37,7 +37,7 @@ import { exportReportPdf } from '../../lib/reports/printReport';
 import { ReportViewer } from '../../components/reports/ReportViewer';
 import { ReportToolbar } from '../../components/reports/ReportToolbar';
 import { listSalesReps, type SalesRepCandidate } from '../../lib/api/customersApi';
-import { useScreenState } from '../../lib/navState';
+import { useScreenPage, useScreenState } from '../../lib/navState';
 
 type TabId = 'executive' | 'financial' | 'sales' | 'purchases' | 'inventory' | 'customers' | 'suppliers' | 'textile';
 
@@ -288,7 +288,7 @@ export const ReportsCenter = () => {
   const [repErr, setRepErr] = useState<string | null>(null);
   const [exporting, setExporting] = useState<null | 'excel' | 'pdf'>(null);
   const [exportNotice, setExportNotice] = useState<null | { type: 'info' | 'success' | 'error'; text: string }>(null);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useScreenPage('page', 1);
 
   const tabs = [
     { id: 'executive' as const, name: t('tabs.executive'), icon: Activity },

@@ -5,6 +5,7 @@
  */
 import { useCallback, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import { getStoredToken } from './api/client';
 
 export type ScrollerSnap = { i: number; t: number; l: number };
 export type ScreenSnap = {
@@ -15,10 +16,21 @@ export type ScreenSnap = {
 };
 
 const STORE_KEY = 'clotex:navsnap:v1';
+const SCOPE_KEY = 'clotex:navsnap:scope';
+const TRAIL_KEY = 'clotex:route-trail:v1';
+
+/** بصمة الجلسة الحالية: تغيّر المستخدم أو الفرع (توكن مختلف) تُسقط كل حالة الشاشات المحفوظة. */
+function scopeNow(): string { const t = getStoredToken() ?? ''; return t ? t.slice(-24) : 'anon'; }
+/** يمسح كل حالة التنقل المحفوظة (تسجيل خروج/دخول/تبديل فرع). */
+export function clearNavState() {
+  mem = {};
+  try { sessionStorage.removeItem(STORE_KEY); sessionStorage.removeItem(TRAIL_KEY); sessionStorage.setItem(SCOPE_KEY, scopeNow()); } catch { /* */ }
+}
 const MAX_ENTRIES = 80;
 
 let mem: Record<string, ScreenSnap> | null = null;
 function load(): Record<string, ScreenSnap> {
+  try { if (sessionStorage.getItem(SCOPE_KEY) !== scopeNow()) { clearNavState(); } } catch { /* */ }
   if (mem) return mem;
   try { mem = JSON.parse(sessionStorage.getItem(STORE_KEY) || '{}') as Record<string, ScreenSnap>; } catch { mem = {}; }
   return mem!;
@@ -61,6 +73,19 @@ export function useScreenState<T>(name: string, initial: T | (() => T)): [T, (v:
     });
   }, [name]);
   return [val, set];
+}
+
+/** رقم صفحة الجدول: يُستعاد عند الرجوع، ونتجاهل أي «رجوع للصفحة 1» تلقائي من الشاشة نفسها أثناء الاستعادة. */
+export function useScreenPage(name = 'page', initial = 1): [number, (v: number | ((p: number) => number)) => void] {
+  const { key } = useLocation();
+  const hadSaved = useRef(getSnap(key)?.states?.[name] !== undefined);
+  const mountedAt = useRef(Date.now());
+  const [v, set] = useScreenState<number>(name, initial);
+  const guarded = useCallback((next: number | ((p: number) => number)) => {
+    if (hadSaved.current && Date.now() - mountedAt.current < 1800 && typeof next === 'number' && next === initial) return;
+    set(next);
+  }, [set, initial]);
+  return [v, guarded];
 }
 
 /* ───────── التقاط/استعادة DOM (للصفحات غير المسجَّلة) ───────── */

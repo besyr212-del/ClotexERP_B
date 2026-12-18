@@ -206,6 +206,7 @@ export async function getGlJournalLines(
     credit: Number(r.credit),
     currency_code: String(r.currency_code || 'USD'),
     source_type: r.source_type ? String(r.source_type) : null,
+    source_id: r.source_id ? String(r.source_id) : null,
   }));
 }
 

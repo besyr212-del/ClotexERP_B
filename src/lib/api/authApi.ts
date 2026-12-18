@@ -1,3 +1,4 @@
+import { clearNavState } from '../navState';
 import { apiFetch, setStoredToken } from './client';
 import { setBranchPrintInfo, type BranchPrintInfo } from '../printing/branchPrintInfo';
 
@@ -57,6 +58,7 @@ export async function loginApi(username: string, password: string, companyId?: s
   if (data.token) {
     setStoredToken(data.token);
   }
+  clearNavState();
   setBranchPrintInfo(data.user?.branchPrint);
   return data;
 }
@@ -66,6 +68,7 @@ export async function logoutApi(): Promise<void> {
     await apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST', skipAuth: true });
   } finally {
     setStoredToken(null);
+    clearNavState();
   }
 }
 
@@ -84,6 +87,7 @@ export async function switchCompanyApi(companyId: string): Promise<AuthUser> {
   if (data.token) {
     setStoredToken(data.token);
   }
+  clearNavState();
   setBranchPrintInfo(data.user.branchPrint);
   return data.user;
 }

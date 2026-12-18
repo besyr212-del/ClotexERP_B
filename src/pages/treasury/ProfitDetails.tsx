@@ -15,6 +15,7 @@ import { buildPrintableHtml, exportReportPdf, printReport } from '../../lib/repo
 import type { UnifiedReportPayload } from '../../lib/reports/types';
 import i18n from '../../i18n/config';
 import { todayYmd } from '../../lib/businessDate';
+import { useScreenPage } from '../../lib/navState';
 
 type DetailLevel = 'invoice' | 'line';
 type GroupBy = 'none' | 'customer' | 'material' | 'supplier' | 'date';
@@ -102,7 +103,7 @@ export const ProfitDetails = () => {
   const [materialCode, setMaterialCode] = useState('');
   const [supplierId, setSupplierId] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useScreenPage('page', 1);
   const [pageSize, setPageSize] = useState(100);
 
   const [customers, setCustomers] = useState<ApiCustomer[]>([]);

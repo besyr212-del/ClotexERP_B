@@ -11,6 +11,7 @@ import {
   type PurchaseImportBatchDto, type BatchStatus,
 } from '../../lib/api/purchaseImportApi';
 import { useToast } from '../../components/NonBlockingToast';
+import { useScreenPage } from '../../lib/navState';
 
 // ─── Status helpers ───────────────────────────────────────────────────────────
 
@@ -60,7 +61,7 @@ export const ImportBatches = () => {
   const navigate = useNavigate();
   const [batches, setBatches] = useState<PurchaseImportBatchDto[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useScreenPage('page', 1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [pendingCancelId, setPendingCancelId] = useState<string | null>(null);

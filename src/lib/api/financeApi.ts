@@ -30,6 +30,7 @@ export interface JournalLineRow {
   credit: number;
   currency_code: string;
   source_type?: string | null;
+  source_id?: string | null;
 }
 
 export async function fetchChartOfAccounts() {

@@ -38,7 +38,7 @@ import {
 import { type ApiSupplier, listSuppliers } from '../../lib/api/suppliersApi';
 import { parseCompositionLines } from '../../lib/api/cartelaApi';
 import { compositionSum, validateCompositionLines, type CartelaCompositionLine } from '../../lib/cartela/careSymbols';
-import { useScreenState } from '../../lib/navState';
+import { useScreenPage, useScreenState } from '../../lib/navState';
 
 type Tab = 'items' | 'colors' | 'variants';
 
@@ -54,7 +54,7 @@ function ItemsTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useScreenPage('page1', 1);
   const pageSize = 20;
   // التصنيف الموسمي (داخلي): فلتر + تحديد جماعي + إجماليات لكل موسم
   const [seasonFilter, setSeasonFilter] = useState<FabricSeason | ''>('');
@@ -492,7 +492,7 @@ function ColorsTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useScreenPage('page2', 1);
   const pageSize = 20;
 
   const [isOpen, setIsOpen] = useState(false);
@@ -691,7 +691,7 @@ function VariantsTab({ onOpenBulkBarcode }: VariantsTabProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useScreenPage('page3', 1);
   const pageSize = 20;
 
   const [fabricItems, setFabricItems] = useState<ApiFabricItem[]>([]);
