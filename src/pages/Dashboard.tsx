@@ -100,7 +100,7 @@ export const Dashboard = () => {
 
   // مؤشرات اللوحة: التخطيط الشخصي (ترتيب/إخفاء) محفوظ في الحساب، ولا يظهر إلا المسموح؛ والخادم يحجب بيانات غير المسموح أصلاً.
   const layout = useDashboardLayout();
-  const fmt = useMemo(() => ({ num: (v: unknown, digits = 0) => fmtNumber(v, numberLocale, digits), money: (rows: { currency_code: string; total: string }[] | undefined) => fmtMoneyByCurrency(rows, numberLocale) }), [numberLocale]);
+  const fmt = useMemo(() => ({ num: (v: unknown, digits = 0) => fmtNumber(v, numberLocale, digits), money: (rows: { currency_code: string; total: string }[] | undefined) => fmtMoneyByCurrency(rows, numberLocale), noData: t('noAttendanceData') as string }), [numberLocale, t]);
   const widgetAllowed = (id: string) => { const w = WIDGET_BY_ID.get(id); return !!w && (Array.isArray(w.module) ? w.module.some(canMod) : canMod(w.module)) && (!w.path || canAccessRoute(user, pathOnly(w.path))); };
   const shownWidgets = useMemo(
     () => layout.widgets.filter((p) => p.visible && widgetAllowed(p.id)).map((p) => WIDGET_BY_ID.get(p.id)!),
@@ -194,12 +194,13 @@ export const Dashboard = () => {
       {cardWidgets.length > 0 && (
         <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4" data-testid="dash-cards">
           {cardWidgets.map((w) => {
+            const val = loading && !summary ? '...' : w.value!((summary ?? {}) as never, fmt);
             const inner = (
               <>
                 <div className={`rounded-2xl p-3 sm:p-4 ${w.bg}`}><w.icon className={`h-5 w-5 sm:h-6 sm:w-6 ${w.color}`} /></div>
                 <div>
                   <p className="text-xs font-bold text-slate-500 sm:text-sm">{t(w.labelKey)}</p>
-                  <p className="mt-1 whitespace-pre-line text-xl font-black text-slate-950 sm:text-2xl">{loading && !summary ? '...' : w.value!((summary ?? {}) as never, fmt)}</p>
+                  <p className={`mt-1 whitespace-pre-line font-black text-slate-950 ${val === fmt.noData ? 'text-sm text-slate-500 sm:text-base' : 'text-xl sm:text-2xl'}`}>{val}</p>
                 </div>
               </>
             );

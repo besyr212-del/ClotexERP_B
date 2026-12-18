@@ -14,7 +14,7 @@ export type WidgetDef = {
   /** شاشة التفصيل عند الضغط (قد تحمل فلتراً في الرابط). */
   path?: string;
   /** يستخرج القيمة المعروضة؛ المبالغ لكل عملة على حدة. */
-  value?: (d: Partial<DashboardSummary> & Record<string, unknown>, f: { num: (v: unknown, digits?: number) => string; money: (rows: { currency_code: string; total: string }[] | undefined) => string }) => string;
+  value?: (d: Partial<DashboardSummary> & Record<string, unknown>, f: { num: (v: unknown, digits?: number) => string; money: (rows: { currency_code: string; total: string }[] | undefined) => string; noData: string }) => string;
 };
 
 type S = Partial<DashboardSummary> & Record<string, unknown>;
@@ -42,8 +42,8 @@ export const DASHBOARD_WIDGETS: WidgetDef[] = [
   o('returns', 'sales.returns', '/invoices/returns', (d, f) => f.num(d.return_invoices_count)),
   o('transfers', 'inventory.transfers', '/inventory/transfers', (d, f) => f.num(d.transfers_count)),
   c('hrEmployees', 'hrEmployees', ['hr.payroll', 'hr.attendance'], Users, 'bg-sky-50', 'text-sky-700', '/hr/employees', (d, f) => f.num(d.hr_active_employees_count)),
-  c('hrPresentToday', 'hrPresentToday', 'hr.attendance', UserCheck, 'bg-emerald-50', 'text-emerald-700', '/hr/attendance', (d, f) => f.num(d.hr_present_today_count)),
-  c('hrLateToday', 'hrLateToday', 'hr.attendance', Clock, 'bg-amber-50', 'text-amber-700', '/hr/attendance', (d, f) => f.num(d.hr_late_today_count)),
+  c('hrPresentToday', 'hrPresentToday', 'hr.attendance', UserCheck, 'bg-emerald-50', 'text-emerald-700', '/hr/attendance', (d, f) => (d.hr_present_today_count == null ? f.noData : f.num(d.hr_present_today_count))),
+  c('hrLateToday', 'hrLateToday', 'hr.attendance', Clock, 'bg-amber-50', 'text-amber-700', '/hr/attendance', (d, f) => (d.hr_late_today_count == null ? f.noData : f.num(d.hr_late_today_count))),
   { id: 'panel.cashboxes', kind: 'panel', labelKey: 'cashboxBalances', module: 'treasury.cashboxes', icon: Wallet, path: '/treasury/safes' },
   { id: 'panel.damaged', kind: 'panel', labelKey: 'damagedRolls', module: 'inventory.rolls', icon: AlertTriangle, path: '/inventory' },
 ];

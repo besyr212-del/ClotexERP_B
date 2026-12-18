@@ -43,5 +43,6 @@
   "cards.hrEmployees": "الموظفون النشطون",
   "cards.hrPresentToday": "حاضرون اليوم",
   "cards.hrLateToday": "متأخرون اليوم",
+  "noAttendanceData": "لم تُستورد بيانات اليوم",
   "customizeDashboard": "تخصيص اللوحة"
 }

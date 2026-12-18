@@ -33,7 +33,7 @@ const SUMMARY_FIELD_MODULES: Array<[string, string[]]> = [
 /** حقول الموارد البشرية: تُحذف إن لم يملك الحساب أيّاً من الوحدات المذكورة (أيّها كفى). */
 const SUMMARY_FIELD_ANY_MODULES: Array<[string[], string[]]> = [
   [['hr.payroll', 'hr.attendance'], ['hr_active_employees_count']],
-  [['hr.attendance'], ['hr_present_today_count', 'hr_late_today_count']],
+  [['hr.attendance'], ['hr_present_today_count', 'hr_late_today_count', 'hr_attendance_recorded_today', 'hr_attendance_date']],
 ];
 function maskSummaryFields(req: FastifyRequest, data: Record<string, unknown>) {
   for (const [mod, fields] of SUMMARY_FIELD_MODULES) {

@@ -9,6 +9,17 @@ export function assertMovementDateNotFuture(d: string | null | undefined): void 
   if (d && d > todayYmd()) throw Object.assign(new Error('تاريخ الحركة لا يكون في المستقبل'), { code: 'VALIDATION' });
 }
 
+/** تاريخ اليوم بمنطقة زمنية محددة (منطقة الفرع)؛ منطقة غير صالحة/فارغة ← المنطقة الافتراضية للنظام. */
+export function todayYmdInZone(zone: string | null | undefined, now: Date = new Date()): string {
+  const z = zone?.trim();
+  if (!z) return todayYmd(now);
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  } catch {
+    return todayYmd(now);
+  }
+}
+
 export function todayYmd(now: Date = new Date()): string {
   try {
     return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);

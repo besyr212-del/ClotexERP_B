@@ -43,5 +43,6 @@
   "cards.hrEmployees": "Aktif çalışanlar",
   "cards.hrPresentToday": "Bugün gelenler",
   "cards.hrLateToday": "Bugün geç kalanlar",
+  "noAttendanceData": "Bugünün verisi aktarılmadı",
   "customizeDashboard": "Panoyu özelleştir"
 }

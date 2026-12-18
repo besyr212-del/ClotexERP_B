@@ -4,6 +4,7 @@ import { getPool } from '../db/pool.js';
 import type { UnifiedReportPayload } from './reportTypes.js';
 import { nowIso } from './reportTypes.js';
 import { DRAFT_SALE_LATERAL_JOIN } from '../utils/salesDraftRollLinkSql.js';
+import { todayYmdInZone } from '../utils/businessDate.js';
 
 const MAX_PAGE = 10000;
 
@@ -40,9 +41,6 @@ export async function fetchExtendedDashboardSummary(companyId: string): Promise<
          (SELECT COUNT(*)::int FROM return_invoices WHERE company_id = $1) AS return_invoices_count,
          (SELECT COUNT(*)::int FROM payroll_employees WHERE company_id = $1) AS payroll_employees_count,
          (SELECT COUNT(*)::int FROM payroll_runs WHERE company_id = $1) AS payroll_runs_count,
-         (SELECT COUNT(*)::int FROM payroll_employees WHERE company_id = $1 AND is_active AND status = 'ACTIVE') AS hr_active_employees_count,
-         (SELECT COUNT(*)::int FROM attendance_daily_records WHERE company_id = $1 AND attendance_date = current_date AND check_in_time IS NOT NULL) AS hr_present_today_count,
-         (SELECT COUNT(*)::int FROM attendance_daily_records WHERE company_id = $1 AND attendance_date = current_date AND late_minutes > 0) AS hr_late_today_count,
          (SELECT COUNT(*)::int FROM inventory_transfers WHERE company_id = $1) AS transfers_count,
          (SELECT COUNT(*)::int FROM inventory_waste_records WHERE company_id = $1) AS waste_records_count,
          (SELECT COALESCE(SUM(CASE WHEN entry_basis='WEIGHT' THEN 0 ELSE length_m END), 0)::numeric FROM fabric_rolls WHERE company_id = $1) AS total_roll_length_m,
@@ -77,7 +75,40 @@ export async function fetchExtendedDashboardSummary(companyId: string): Promise<
     currency_code: r.currency_code,
     total: r.total,
   }));
+  Object.assign(row, await fetchHrTodaySummary(companyId));
   return row;
+}
+
+/**
+ * مؤشرات الموارد البشرية «اليوم» بتاريخ الفرع المحلي (companies.timezone، وإلا المنطقة الافتراضية).
+ * سجل الحضور واحد لكل (موظف، يوم) سواء جاء من البصمة أو الإدخال اليدوي (قيد فريد) فلا تكرار بين المصدرين.
+ * إن لم يوجد أي سجل حضور لليوم فالحاضرون/المتأخرون null (غير مستورد) لا صفر؛ الصفر يعني بيانات موجودة ولا حاضر.
+ * يُحجب الحقل في الخادم عمّن لا يملك صلاحيته (reportRoutes).
+ */
+export async function fetchHrTodaySummary(companyId: string): Promise<Record<string, unknown>> {
+  const pool = getPool();
+  const tz = (await pool.query<{ timezone: string | null }>('SELECT timezone FROM companies WHERE id = $1', [companyId])).rows[0]?.timezone ?? null;
+  const today = todayYmdInZone(tz);
+  const r = await pool.query<{ active: number; recorded: number; present: number; late: number }>(
+    `SELECT
+       (SELECT COUNT(*)::int FROM payroll_employees WHERE company_id = $1 AND is_active AND status = 'ACTIVE') AS active,
+       COUNT(*)::int AS recorded,
+       COUNT(*) FILTER (WHERE a.check_in_time IS NOT NULL)::int AS present,
+       COUNT(*) FILTER (WHERE a.late_minutes > 0)::int AS late
+     FROM attendance_daily_records a
+     JOIN payroll_employees e ON e.id = a.employee_id AND e.company_id = a.company_id AND e.is_active AND e.status = 'ACTIVE'
+     WHERE a.company_id = $1 AND a.attendance_date = $2::date`,
+    [companyId, today],
+  );
+  const x = r.rows[0];
+  const hasData = x.recorded > 0;
+  return {
+    hr_active_employees_count: x.active,
+    hr_attendance_date: today,
+    hr_attendance_recorded_today: x.recorded,
+    hr_present_today_count: hasData ? x.present : null,
+    hr_late_today_count: hasData ? x.late : null,
+  };
 }
 
 export async function reportInventoryRolls(

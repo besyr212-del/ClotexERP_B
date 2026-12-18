@@ -76,6 +76,23 @@ test('dashboard layout + summary masking', { skip: process.env.CLOTEX_MANUFACTUR
     for (const k of ['hr_active_employees_count', 'hr_present_today_count', 'hr_late_today_count', 'payroll_employees_count', 'payroll_runs_count']) { assert.ok(!(k in sl), 'محجوب عن المقيَّد: ' + k); assert.ok(!(k in sf), 'محجوب عن المالية: ' + k); }
     for (const k of ['hr_active_employees_count', 'hr_present_today_count', 'hr_late_today_count']) assert.ok(k in sh, 'حساب الحضور يرى ' + k);
     assert.ok(!('payroll_runs_count' in sh) && !('payroll_employees_count' in sh) && !('customers_count' in sh) && !('total_cash_by_currency' in sh), 'ولا يرى الرواتب ولا غير الحضور');
+    // الحضور: «غير مستورد» (null) ≠ «صفر حاضر»؛ التاريخ بمنطقة الفرع؛ سجل واحد لكل موظف/يوم من أي مصدر؛ الموظف غير النشط لا يُحتسب
+    assert.equal(sh.hr_present_today_count, null, 'لا سجلات اليوم ← غير مستورد لا صفر');
+    assert.equal(sh.hr_attendance_recorded_today, 0);
+    const { todayYmdInZone } = await import('../utils/businessDate.js');
+    await q("UPDATE companies SET timezone='Pacific/Kiritimati' WHERE id=$1", [co]);
+    const localDay = todayYmdInZone('Pacific/Kiritimati'), otherDay = todayYmdInZone('Pacific/Pago_Pago');
+    assert.notEqual(localDay, otherDay);
+    const e1 = randomUUID(), e2 = randomUUID(), e3 = randomUUID();
+    await q("INSERT INTO payroll_employees(id,company_id,employee_code,full_name,is_active,status) VALUES ($1,$4,'E1','موظف1',true,'ACTIVE'),($2,$4,'E2','موظف2',true,'ACTIVE'),($3,$4,'E3','موظف3',true,'TERMINATED')", [e1, e2, e3, co]);
+    await q("INSERT INTO attendance_daily_records(company_id,employee_id,attendance_date,check_in_time,late_minutes,source) VALUES ($1,$2,$5,'08:00',15,'IMPORTED'),($1,$3,$5,'08:00',0,'MANUAL'),($1,$4,$5,'08:00',30,'IMPORTED'),($1,$2,$6,'08:00',0,'IMPORTED')", [co, e1, e2, e3, localDay, otherDay]);
+    const sh2 = await sum(H);
+    assert.equal(sh2.hr_attendance_date, localDay);
+    assert.equal(sh2.hr_present_today_count, 2, 'بصمة + يدوي، دون الموظف غير النشط ودون يوم منطقة أخرى');
+    assert.equal(sh2.hr_late_today_count, 1);
+    assert.equal(sh2.hr_active_employees_count, 2);
+    assert.ok(!('hr_present_today_count' in await sum(F)) && !('hr_attendance_date' in await sum(L)), 'لا تصل لغير المخوَّل');
+    const raw = JSON.stringify(await sum(H)); assert.ok(!/payroll|salary|base_salary/.test(raw), 'لا بيانات رواتب لحساب الحضور');
     assert.equal((await app.inject({ method: 'GET', url: '/api/dashboard-layout' })).statusCode, 401);
   } finally {
     setPoolOverrideForTests(null as never);
