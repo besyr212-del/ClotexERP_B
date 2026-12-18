@@ -7,7 +7,7 @@ import { authenticateRequest, canSeeCustomerFinance, canSeeFinance, requireEditO
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { sendError } from '../middleware/errorHandler.js';
-import { insertPartyActivityLog } from '../services/partyActivityLogService.js';
+import { describePartyChanges, insertPartyActivityLog } from '../services/partyActivityLogService.js';
 import { getCustomerStatement, getCustomerStatementByCurrency } from '../services/partyStatementService.js';
 import { previewCustomerPurge, purgeCustomerAccount } from '../services/purgeCustomerService.js';
 import { assertSalesRep, createSalesRep, listSalesRepCandidates, updateSalesRep } from '../services/salesRepService.js';
@@ -263,6 +263,8 @@ async function assertTelegramChatAvailable(companyId: string, chatId: string, ta
     throw Object.assign(new Error(`هذا Chat ID مرتبط مسبقاً بـ ${duplicate.rows[0].target_name}.`), { code: 'TELEGRAM_DUPLICATE' });
   }
 }
+
+const CUSTOMER_FIELD_LABELS: Record<string, string> = { name: 'الاسم', phone: 'الهاتف', email: 'البريد', address: 'العنوان', notes: 'الملاحظات', telegram_label: 'اسم تيليغرام' };
 
 export const customerRoutes: FastifyPluginAsync = async (app) => {
   // موظفون يصلحون مندوبين (للاختيار ببطاقة الزبون وفلاتر التقارير) — بلا أي بيانات أجور
@@ -911,6 +913,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     const pool = getPool();
     try {
       await assertTelegramChatAvailable(companyId, d.telegramChatId, id);
+      const beforeRow = (await pool.query('SELECT name,phone,email,address,notes,telegram_label FROM customers WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0];
       const repProvided = d.salesRepId !== undefined;
       const prevRep = repProvided
         ? (await pool.query<{ sales_rep_id: string | null }>(`SELECT sales_rep_id FROM customers WHERE id=$1 AND company_id=$2`, [id, companyId])).rows[0]?.sales_rep_id ?? null
@@ -939,7 +942,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
           partyId: id,
           partyName: row.rows[0].name,
           activityType: 'UPDATED',
-          description: repChanged ? 'تحديث بيانات العميل وتغيير مندوب المبيعات (المبيعات السابقة تبقى للمندوب السابق)' : 'تحديث بيانات العميل',
+          description: ((diff, base) => (diff ? `${base} — ${diff}` : base))(describePartyChanges(beforeRow, row.rows[0], CUSTOMER_FIELD_LABELS), repChanged ? 'تحديث بيانات العميل وتغيير مندوب المبيعات (المبيعات السابقة تبقى للمندوب السابق)' : 'تحديث بيانات العميل'),
           userId: req.user!.sub,
         });
       } catch {
@@ -966,6 +969,10 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
       [id, companyId],
     );
     if (!row.rows.length) return sendError(reply, 404, 'العميل غير موجود', 'NOT_FOUND');
+    try {
+      const nm = (await pool.query('SELECT name FROM customers WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0]?.name ?? '';
+      await insertPartyActivityLog(pool, { companyId, partyType: 'CUSTOMER', partyId: id, partyName: nm, activityType: row.rows[0].is_active ? 'ACTIVATED' : 'DEACTIVATED', description: row.rows[0].is_active ? 'تفعيل العميل' : 'إيقاف العميل', userId: req.user!.sub });
+    } catch { /* سجل فقط */ }
     return reply.send({ ok: true, data: row.rows[0] });
   });
 

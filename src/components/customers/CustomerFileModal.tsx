@@ -1,3 +1,4 @@
+import { PartyProfileExtras } from '../parties/PartyProfileExtras';
 import React, { useEffect, useState } from 'react';
 import { Check, FileText, Loader2, Truck, X } from 'lucide-react';
 import { setCustomerCategories, type ApiCustomer, type CustomerCategory } from '../../lib/api/customersApi';
@@ -88,6 +89,7 @@ export const CustomerFileModal: React.FC<{
                 </button>
               )}
             </div>
+            <PartyProfileExtras kind="customers" partyId={customer.id} />
             {canSeeFinance && (
               <div className="rounded-xl border border-slate-200 p-4" data-testid="file-finance">
                 <p className="mb-2 font-bold text-slate-700">المعلومات المالية (لكل عملة على حدة)</p>

@@ -14,3 +14,12 @@ export const addPartyLocation = (kind: PartyKindPath, partyId: string, b: { name
   apiFetch<{ ok: boolean; data: PartyLocation }>(`/api/${kind}/${partyId}/locations`, send('POST', b));
 export const updatePartyLocation = (kind: PartyKindPath, partyId: string, locationId: string, b: { name?: string; mapsUrl?: string; isPrimary?: boolean; isActive?: boolean }) =>
   apiFetch<{ ok: boolean }>(`/api/${kind}/${partyId}/locations/${locationId}`, send('PATCH', b));
+
+export interface PartyAttachment { id: string; title: string; url: string; created_at: string; by_user: string | null }
+export interface PartyHistoryRow { id: string; activity_type: string; description: string; created_at: string; by_user: string | null; amount?: number | null; currency_code?: string | null }
+export interface PartyProfileExtras { attachments: PartyAttachment[]; history: PartyHistoryRow[]; canWrite: boolean; canSeeFinance: boolean }
+export const getPartyProfileExtras = async (kind: PartyKindPath, partyId: string) =>
+  (await apiFetch<{ ok: boolean; data: PartyProfileExtras }>(`/api/${kind}/${partyId}/profile-extras`)).data;
+export const addPartyNote = (kind: PartyKindPath, partyId: string, text: string) => apiFetch<{ ok: boolean }>(`/api/${kind}/${partyId}/notes`, send('POST', { text }));
+export const addPartyAttachment = (kind: PartyKindPath, partyId: string, b: { title: string; url: string }) => apiFetch<{ ok: boolean }>(`/api/${kind}/${partyId}/attachments`, send('POST', b));
+export const removePartyAttachment = (kind: PartyKindPath, partyId: string, attId: string) => apiFetch<{ ok: boolean }>(`/api/${kind}/${partyId}/attachments/${attId}/remove`, send('POST', {}));

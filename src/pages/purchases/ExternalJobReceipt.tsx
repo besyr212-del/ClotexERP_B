@@ -7,6 +7,7 @@ import { displayItemCode } from '../../lib/importDisplay';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams,useSearchParams } from 'react-router-dom';
+import { ShareLocationButton } from '../../components/parties/ShareLocationButton';
 import { ArrowRight, CheckCircle2, Loader2, Lock, Pencil, Printer, XCircle } from 'lucide-react';
 import {
   getExternalJob, confirmExternalJob, updateExternalJobDraftRolls, receiveExternalJobLine, setExternalJobFee, postExternalJobFee, voidExternalJob,
@@ -283,7 +284,8 @@ export const ExternalJobReceipt = () => {
             <p className="text-slate-500 mt-1 text-sm">{job.supplier_name} — {fmtDate(job.sent_date)}</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <ShareLocationButton name={job.dispatch_location_name} url={job.dispatch_location_url} partyName={job.supplier_name} docNo={job.job_no} />
           <button onClick={handlePrint} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-700 text-sm font-bold hover:bg-slate-50 transition">
             <Printer className="w-4 h-4" /> {t('processingNew.print')}
           </button>

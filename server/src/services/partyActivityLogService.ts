@@ -43,3 +43,15 @@ export async function insertPartyActivityLog(
     ],
   );
 }
+
+const clip = (v: unknown) => { const s = v == null || v === '' ? '—' : String(v); return s.length > 60 ? `${s.slice(0, 57)}…` : s; };
+/** وصف مختصر لما تغيّر بين صورتين من بيانات الطرف (للسجل). حقول الاتصال/الأساسية فقط، بلا أي قيمة مالية أو معرّف تيليغرام. */
+export function describePartyChanges(before: Record<string, unknown> | undefined, after: Record<string, unknown>, labels: Record<string, string>): string {
+  if (!before) return '';
+  const parts: string[] = [];
+  for (const [k, label] of Object.entries(labels)) {
+    const a = before[k] ?? null, b = after[k] ?? null;
+    if (String(a ?? '') !== String(b ?? '')) parts.push(`${label}: ${clip(a)} ← ${clip(b)}`);
+  }
+  return parts.join('؛ ');
+}

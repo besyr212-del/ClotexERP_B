@@ -14,6 +14,7 @@ import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { getPartyBalances, type PartyBalanceRow, type PartyBalancesResult } from '../lib/api/partyBalancesApi';
 import { canEditDirectUser, canSeeFinanceUser } from '../lib/priceAccess';
 import { CustomerOpeningImportModal } from '../components/customers/CustomerOpeningImportModal';
+import { CustomerCategoriesModal } from '../components/customers/CustomerCategoriesModal';
 import {
   type ApiSupplier,
   type SupplierPayload,
@@ -56,6 +57,8 @@ export const Suppliers = () => {
   const [fileTarget, setFileTarget] = useState<ApiSupplier | null>(null);
   const [sortMode, setSortMode] = useState<'name' | 'balDesc' | 'balAsc'>('name');
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [catFilter, setCatFilter] = useState('');
+  const [catsOpen, setCatsOpen] = useState(false);
   const [balances, setBalances] = useState<Record<string, PartyBalanceRow>>({});
   const [balTotals, setBalTotals] = useState<PartyBalancesResult['totals']>([]);
   const pageSize = sortMode === 'name' ? 20 : 500;
@@ -133,7 +136,9 @@ export const Suppliers = () => {
   const totalPages = sortMode === 'name' ? Math.ceil(total / pageSize) : 1;
   // الرصيد الأساسي للترتيب: عملة أكبر قيمة مطلقة، موجب = علينا (دائن للمورد)
   const sortKey = (id: string) => { const c = (balances[id]?.currencies ?? []).slice().sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance))[0]; return !c ? 0 : c.side === 'WE_OWE' ? Math.abs(c.balance) : c.side === 'OWES_US' ? -Math.abs(c.balance) : 0; };
-  const displayed = sortMode === 'name' ? suppliers : suppliers.slice().sort((a, b) => sortMode === 'balDesc' ? sortKey(b.id) - sortKey(a.id) : sortKey(a.id) - sortKey(b.id));
+  const sortedAll = sortMode === 'name' ? suppliers : suppliers.slice().sort((a, b) => sortMode === 'balDesc' ? sortKey(b.id) - sortKey(a.id) : sortKey(a.id) - sortKey(b.id));
+  const catOptions = Array.from(new Map(Object.values(meta).flatMap((m) => m.categories ?? []).map((c) => [c.id, c.name])).entries());
+  const displayed = catFilter ? sortedAll.filter((x) => (meta[x.id]?.categories ?? []).some((c) => c.id === catFilter)) : sortedAll;
   const toggleSel = (id: string) => setSelected((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const allSelected = displayed.length > 0 && displayed.every((x) => selected.has(x.id));
   const balanceText = (id: string) => (balances[id]?.currencies ?? []).filter((c) => c.side !== 'ZERO').map((c) => `${Math.abs(c.balance).toLocaleString(undefined, { minimumFractionDigits: 2 })} ${c.currency} ${c.side === 'WE_OWE' ? 'علينا' : 'لنا'}`);
@@ -191,6 +196,13 @@ export const Suppliers = () => {
               <option value="balAsc">الرصيد: الأصغر أولاً</option>
             </select>
           )}
+          {catOptions.length > 0 && (
+            <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} data-testid="suppliers-cat-filter" className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white">
+              <option value="">كل التصنيفات</option>
+              {catOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          )}
+          {canEditParty && <button type="button" onClick={() => setCatsOpen(true)} data-testid="suppliers-manage-cats" className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white hover:bg-slate-50">إدارة التصنيفات</button>}
           {selected.size > 0 && <span className="text-xs text-slate-600">محدد: {selected.size}</span>}
           <button type="button" onClick={() => void exportSelected()} data-testid="suppliers-export" className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white hover:bg-slate-50">تصدير Excel{selected.size > 0 ? ' (المحدد)' : ' (الكل)'}</button>
         </div>
@@ -405,6 +417,7 @@ export const Suppliers = () => {
           </div>
         </div>
       )}
+      <CustomerCategoriesModal kind="supplier" open={catsOpen} onClose={() => setCatsOpen(false)} onChanged={() => { loadMeta(); }} />
       <SupplierFileModal supplier={fileTarget} canSeeFinance={canFin} canEdit={canEditParty} branchName={me?.companyName ?? ''} initialLocationCount={fileTarget ? (meta[fileTarget.id]?.locationCount ?? 0) : 0} onClose={() => setFileTarget(null)} onSaved={loadMeta} />
     </div>
   );

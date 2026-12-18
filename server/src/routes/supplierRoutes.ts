@@ -5,7 +5,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest, canSeeFinance, requireEditOrGrant } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
-import { insertPartyActivityLog } from '../services/partyActivityLogService.js';
+import { describePartyChanges, insertPartyActivityLog } from '../services/partyActivityLogService.js';
 import { getSupplierStatement, getSupplierStatementByCurrency } from '../services/partyStatementService.js';
 import { getSupplierServiceInvoiceDetails } from '../services/supplierServiceInvoiceDetails.js';
 import { formatZodValidationMessage, supplierBodySchema } from '../utils/partyBodySchema.js';
@@ -30,6 +30,8 @@ async function assertTelegramChatAvailable(companyId: string, chatId: string, ta
     throw Object.assign(new Error(`هذا Chat ID مرتبط مسبقاً بـ ${duplicate.rows[0].target_name}.`), { code: 'TELEGRAM_DUPLICATE' });
   }
 }
+
+const SUPPLIER_FIELD_LABELS: Record<string, string> = { name: 'الاسم', phone: 'الهاتف', email: 'البريد', address: 'العنوان', country: 'الدولة', notes: 'الملاحظات', is_processing_party: 'جهة تصنيع', telegram_label: 'اسم تيليغرام' };
 
 export const supplierRoutes: FastifyPluginAsync = async (app) => {
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -188,6 +190,7 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
     const pool = getPool();
     try {
       await assertTelegramChatAvailable(companyId, d.telegramChatId, id);
+      const before = (await pool.query('SELECT name,phone,email,address,country,notes,is_processing_party,telegram_label FROM suppliers WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0];
       const row = await pool.query(
         `UPDATE suppliers SET name=$3,phone=$4,email=$5,address=$6,country=$7,notes=$8,is_processing_party=$9,
            telegram_chat_id=$10,telegram_enabled=$11,telegram_label=$12,updated_at=now()
@@ -203,7 +206,7 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
           partyId: id,
           partyName: row.rows[0].name,
           activityType: 'UPDATED',
-          description: 'تحديث بيانات المورد',
+          description: ((diff) => (diff ? `تحديث بيانات المورد — ${diff}` : 'تحديث بيانات المورد'))(describePartyChanges(before, row.rows[0], SUPPLIER_FIELD_LABELS)),
           userId: req.user!.sub,
         });
       } catch {
@@ -229,6 +232,10 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
       [id, companyId],
     );
     if (!row.rows.length) return sendError(reply, 404, 'المورد غير موجود', 'NOT_FOUND');
+    try {
+      const nm = (await pool.query('SELECT name FROM suppliers WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0]?.name ?? '';
+      await insertPartyActivityLog(pool, { companyId, partyType: 'SUPPLIER', partyId: id, partyName: nm, activityType: row.rows[0].is_active ? 'ACTIVATED' : 'DEACTIVATED', description: row.rows[0].is_active ? 'تفعيل المورد' : 'إيقاف المورد', userId: req.user!.sub });
+    } catch { /* سجل فقط */ }
     return reply.send({ ok: true, data: row.rows[0] });
   });
 };

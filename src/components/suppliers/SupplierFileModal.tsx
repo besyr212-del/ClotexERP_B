@@ -9,6 +9,7 @@ import { renderCustomerFileA4Html, type CustomerFileMode } from '../../lib/print
 import { A4PreviewModal } from '../printing/A4PreviewModal';
 import { WhatsAppButton } from '../customers/WhatsAppButton';
 import { PartyLocations } from '../parties/PartyLocations';
+import { PartyProfileExtras } from '../parties/PartyProfileExtras';
 
 const money = (n: number) => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -115,6 +116,7 @@ export const SupplierFileModal: React.FC<{
                 </button>
               )}
             </div>
+            <PartyProfileExtras kind="suppliers" partyId={supplier.id} />
             {canSeeFinance && (
               <div className="rounded-xl border border-slate-200 p-4" data-testid="sfile-finance">
                 <p className="mb-2 font-bold text-slate-700">الأرصدة (لكل عملة على حدة)</p>

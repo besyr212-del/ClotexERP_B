@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
-import { authenticateRequest, canEditDirect } from '../middleware/auth.js';
+import { authenticateRequest, canEditDirect, canSeeCustomerFinance, canSeeFinance } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { insertPartyActivityLog } from '../services/partyActivityLogService.js';
 
@@ -25,6 +25,13 @@ const locBody = z.object({
   mapsUrl: z.string().trim().min(1, 'رابط Google Maps مطلوب').max(1000),
   isPrimary: z.boolean().optional(),
 }).strict();
+const attBody = z.object({
+  title: z.string().trim().min(1, 'اسم المرفق مطلوب').max(150),
+  url: z.string().trim().min(1, 'رابط المرفق مطلوب').max(1000).refine((v) => /^https:\/\//i.test(v) || /^\/uploads\//.test(v), 'رابط مرفق غير صالح (https أو /uploads/)'),
+}).strict();
+const noteBody = z.object({ text: z.string().trim().min(1, 'نص الملاحظة مطلوب').max(2000) }).strict();
+/** أنواع السجل غير المالية: وحدها تُعرض لمن لا يملك صلاحية المالية. */
+const SAFE_LOG_TYPES = ['CREATED', 'UPDATED', 'ACTIVATED', 'DEACTIVATED', 'NOTE', 'LOCATION_ADDED', 'LOCATION_UPDATED', 'LOCATION_REMOVED', 'ATTACHMENT_ADDED', 'ATTACHMENT_REMOVED'];
 const locPatch = locBody.partial().extend({ isActive: z.boolean().optional() }).strict();
 
 /**
@@ -57,6 +64,68 @@ export function partyMetaRoutes(kind: Kind): FastifyPluginAsync {
       }
       for (const r of locs.rows) { const s = slot(r.party_id); s.locationCount = r.cnt; s.primaryUrl = r.primary_url; s.primaryName = r.primary_name; }
       return reply.send({ ok: true, data: out });
+    });
+
+    const canFin = (req: { user?: Parameters<typeof canSeeFinance>[0] }) => (kind === 'CUSTOMER' ? canSeeCustomerFinance(req.user) : canSeeFinance(req.user, 'suppliers'));
+
+    // ── ملف الطرف: ملاحظات ومرفقات وسجل تعديلات (غير مالية؛ سجل الحركات المالية لا يظهر لغير المخوّل) ──
+    app.get('/:id/profile-extras', { preHandler: authenticateRequest }, async (req, reply) => {
+      const { companyId } = req.user!; const id = idP.safeParse((req.params as { id: string }).id);
+      if (!id.success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+      if (!(await assertParty(companyId, id.data))) return sendError(reply, 404, kind === 'CUSTOMER' ? 'العميل غير موجود' : 'المورد غير موجود', 'NOT_FOUND');
+      const fin = canFin(req);
+      const pool = getPool();
+      const [att, log] = await Promise.all([
+        pool.query(`SELECT a.id, a.title, a.url, a.created_at::text AS created_at, COALESCE(u.full_name,u.username) AS by_user FROM party_attachments a LEFT JOIN users u ON u.id=a.created_by
+                      WHERE a.company_id=$1 AND a.party_kind=$2 AND a.party_id=$3 AND a.removed_at IS NULL ORDER BY a.created_at DESC`, [companyId, kind, id.data]),
+        pool.query(`SELECT l.id, l.activity_type, l.description, l.created_at::text AS created_at, COALESCE(u.full_name,u.username) AS by_user${fin ? ', l.amount::float AS amount, l.currency_code' : ''}
+                      FROM party_activity_logs l LEFT JOIN users u ON u.id=l.created_by_user_id
+                     WHERE l.company_id=$1 AND l.party_type=$2 AND l.party_id=$3 ${fin ? '' : 'AND l.activity_type = ANY($4::text[]) AND l.amount IS NULL'}
+                     ORDER BY l.created_at DESC LIMIT 200`, fin ? [companyId, kind, id.data] : [companyId, kind, id.data, SAFE_LOG_TYPES])]);
+      return reply.send({ ok: true, data: { attachments: att.rows, history: log.rows, canWrite: canWrite(req), canSeeFinance: fin } });
+    });
+    app.post('/:id/notes', { preHandler: authenticateRequest }, async (req, reply) => {
+      if (!canWrite(req)) return sendError(reply, 403, 'إضافة الملاحظات ليست ضمن صلاحياتك', 'FORBIDDEN');
+      const { companyId, sub } = req.user!; const id = idP.safeParse((req.params as { id: string }).id); const p = noteBody.safeParse(req.body);
+      if (!id.success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+      if (!p.success) return sendError(reply, 400, p.error.issues[0]?.message ?? 'بيانات غير صالحة', 'VALIDATION');
+      const party = await assertParty(companyId, id.data);
+      if (!party) return sendError(reply, 404, kind === 'CUSTOMER' ? 'العميل غير موجود' : 'المورد غير موجود', 'NOT_FOUND');
+      await insertPartyActivityLog(getPool(), { companyId, partyType: kind, partyId: id.data, partyName: party.name, activityType: 'NOTE', description: p.data.text, userId: sub });
+      return reply.code(201).send({ ok: true });
+    });
+    app.post('/:id/attachments', { preHandler: authenticateRequest }, async (req, reply) => {
+      if (!canWrite(req)) return sendError(reply, 403, 'إدارة المرفقات ليست ضمن صلاحياتك', 'FORBIDDEN');
+      const { companyId, sub } = req.user!; const id = idP.safeParse((req.params as { id: string }).id); const p = attBody.safeParse(req.body);
+      if (!id.success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+      if (!p.success) return sendError(reply, 400, p.error.issues[0]?.message ?? 'بيانات غير صالحة', 'VALIDATION');
+      const party = await assertParty(companyId, id.data);
+      if (!party) return sendError(reply, 404, kind === 'CUSTOMER' ? 'العميل غير موجود' : 'المورد غير موجود', 'NOT_FOUND');
+      const client = await getPool().connect();
+      try {
+        await client.query('BEGIN');
+        const r = await client.query('INSERT INTO party_attachments (company_id, party_kind, party_id, title, url, created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [companyId, kind, id.data, p.data.title, p.data.url, sub]);
+        await insertPartyActivityLog(client, { companyId, partyType: kind, partyId: id.data, partyName: party.name, activityType: 'ATTACHMENT_ADDED', description: `إضافة مرفق «${p.data.title}»`, userId: sub });
+        await client.query('COMMIT');
+        return reply.code(201).send({ ok: true, data: { id: r.rows[0].id } });
+      } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
+    });
+    app.post('/:id/attachments/:aid/remove', { preHandler: authenticateRequest }, async (req, reply) => {
+      if (!canWrite(req)) return sendError(reply, 403, 'إدارة المرفقات ليست ضمن صلاحياتك', 'FORBIDDEN');
+      const { companyId, sub } = req.user!; const pr = req.params as { id: string; aid: string };
+      const id = idP.safeParse(pr.id), aid = idP.safeParse(pr.aid);
+      if (!id.success || !aid.success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+      const party = await assertParty(companyId, id.data);
+      if (!party) return sendError(reply, 404, kind === 'CUSTOMER' ? 'العميل غير موجود' : 'المورد غير موجود', 'NOT_FOUND');
+      const client = await getPool().connect();
+      try {
+        await client.query('BEGIN');
+        const r = await client.query('UPDATE party_attachments SET removed_at=now(), removed_by=$5 WHERE id=$1 AND company_id=$2 AND party_kind=$3 AND party_id=$4 AND removed_at IS NULL RETURNING title', [aid.data, companyId, kind, id.data, sub]);
+        if (!r.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 404, 'المرفق غير موجود', 'NOT_FOUND'); }
+        await insertPartyActivityLog(client, { companyId, partyType: kind, partyId: id.data, partyName: party.name, activityType: 'ATTACHMENT_REMOVED', description: `إزالة مرفق «${r.rows[0].title}»`, userId: sub });
+        await client.query('COMMIT');
+        return reply.send({ ok: true });
+      } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
     });
 
     // ── مواقع طرف محدد ──
