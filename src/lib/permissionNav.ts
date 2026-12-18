@@ -6,6 +6,7 @@ import type { AuthUser } from './api/authApi';
  */
 const PATH_MODULES: [string, string[]][] = [
   ['/inventory/print-log', ['inventory.print_log']],
+  ['/accounting-period-lock', ['finance.period_lock']],
   ['/inventory/stock-cut', ['inventory.stock_cut']],
   ['/inventory/inspection', ['inspection.send', 'inspection.work', 'inspection.approve', 'inspection.disposal', 'inspection.settings', 'inspection.reports']],
   ['/inventory/taxonomy', ['inventory.taxonomy']],
