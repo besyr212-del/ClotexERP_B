@@ -6,6 +6,7 @@ import { assertNoQualityHold } from './externalJobQualityHold.js';
 import { generateBarcode } from '../utils/rollHelpers.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { validateRollCut } from './rollCutMath.js';
+import { copyLocationToInvoice, setDocumentDeliveryLocation } from './documentDeliveryLocation.js';
 
 /**
  * TASK 009 (بشير): قص التوب والبيع المباشر — يعيد استخدام محرك البيع الجزئي الحالي دون بناء محرك جديد.
@@ -339,6 +340,7 @@ export const rollCutBatchSchema = z.object({
   })).min(1).max(50),
   currencyCode: z.string().min(1).default('USD'),
   notes: z.string().optional().nullable(),
+  deliveryLocationId: z.string().uuid().optional().nullable(),
 });
 
 /**
@@ -369,6 +371,7 @@ export async function cutAndSellBatch(
     [companyId, dispatchNo, d.customerId, firstRoll.rows[0]?.warehouse_id ?? null, d.currencyCode, d.notes ?? null, userId],
   );
   const dispatch = { id: ins.rows[0].id, no: dispatchNo };
+  if (d.deliveryLocationId) await setDocumentDeliveryLocation(client, companyId, 'cutDispatch', dispatch.id, d.deliveryLocationId);
   const results: RollCutResult[] = [];
   for (let i = 0; i < d.cuts.length; i++) {
     const c = d.cuts[i];
@@ -425,6 +428,7 @@ export type CutDispatchDetail = {
   salesInvoiceId: string | null;
   salesInvoiceNo: string | null;
   createdBy: string | null;
+  deliveryLocation: { id: string; name: string; url: string } | null;
   lines: CutDispatchLine[];
   /** سعر المتر لكل مجموعة (خامة+لون) بعد التسعير — من سطور الفاتورة. */
   groupPrices: Array<{ itemId: string; colorId: string | null; unitPrice: number }>;
@@ -448,7 +452,7 @@ const DISPATCH_LINES_SQL = `
 export async function getCutDispatch(client: PoolClient, companyId: string, id: string): Promise<CutDispatchDetail> {
   const h = await client.query<Record<string, unknown>>(
     `SELECT d.id, d.dispatch_no, d.status, d.created_at, d.priced_at, d.customer_id, c.name AS customer_name, w.name AS warehouse_name,
-            d.currency_code, d.notes, d.sales_invoice_id, d.sales_invoice_no, COALESCE(u.full_name, u.username) AS created_by
+            d.currency_code, d.notes, d.sales_invoice_id, d.sales_invoice_no, d.delivery_location_id, d.delivery_location_name, d.delivery_location_url, COALESCE(u.full_name, u.username) AS created_by
        FROM roll_cut_dispatches d
        LEFT JOIN customers c ON c.id = d.customer_id
        LEFT JOIN warehouses w ON w.id = d.warehouse_id
@@ -486,6 +490,7 @@ export async function getCutDispatch(client: PoolClient, companyId: string, id: 
     currencyCode: String(r.currency_code), notes: (r.notes as string | null) ?? null,
     salesInvoiceId: (r.sales_invoice_id as string | null) ?? null, salesInvoiceNo: (r.sales_invoice_no as string | null) ?? null,
     createdBy: (r.created_by as string | null) ?? null, lines, groupPrices,
+    deliveryLocation: r.delivery_location_id ? { id: String(r.delivery_location_id), name: String(r.delivery_location_name ?? ''), url: String(r.delivery_location_url ?? '') } : null,
   };
 }
 
@@ -620,6 +625,7 @@ export async function priceCutDispatch(
       WHERE company_id=$1 AND dispatch_id=$2`,
     [companyId, d.dispatchId, invoice.id, invoice.invoiceNo],
   );
+  await copyLocationToInvoice(client, companyId, 'cutDispatch', d.dispatchId, invoice.id);
   await client.query(
     `UPDATE roll_cut_dispatches SET status='PRICED', sales_invoice_id=$3, sales_invoice_no=$4, currency_code=$5, priced_at=now(), priced_by_user_id=$6
       WHERE id=$1 AND company_id=$2`,

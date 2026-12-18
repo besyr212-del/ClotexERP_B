@@ -38,6 +38,7 @@ export interface ReservationDetail {
     externalRef: string | null; warehouseId: string | null; warehouseName: string | null; expiresOn: string | null; notes: string | null; invoiceId: string | null;
     invoiceNo: string | null; sentToAccountingAt: string | null; sentByName?: string | null; cancelReason: string | null; cancelledAt?: string | null; cancelledByName?: string | null;
     createdAt: string; updatedAt: string; userName: string | null;
+    deliveryLocationId?: string | null; deliveryLocationName?: string | null; deliveryLocationUrl?: string | null;
   };
   rolls: ReservationRoll[]; totals: { rolls: number; meters: number; kg: number };
   notes: Array<{ id: string; body: string; created_at: string; user_name: string | null }>;
@@ -80,7 +81,7 @@ export const getReservation = (id: string, accounting = false) =>
   apiFetch<{ ok: boolean; data: ReservationDetail }>(`${B}${accounting ? '/accounting' : ''}/${id}`).then((r) => r.data);
 export const createReservation = (body: {
   customerId: string; customerOrderId?: string | null; externalRef?: string | null; warehouseId?: string | null; expiresOn?: string | null;
-  notes?: string | null; rollIds: string[]; confirm: boolean; allowOverOrder?: boolean;
+  notes?: string | null; rollIds: string[]; confirm: boolean; allowOverOrder?: boolean; deliveryLocationId?: string | null;
 }) => apiFetch<{ ok: boolean; data: { id: string; reservationNo: string; status: string; overOrder: boolean } }>(B, json(body)).then((r) => r.data);
 export const updateReservation = (id: string, body: Record<string, unknown>) => apiFetch<{ ok: boolean }>(`${B}/${id}`, patch(body));
 export const changeRolls = (id: string, body: { add?: string[]; remove?: string[]; orderLineId?: string | null; allowOverOrder?: boolean }) =>

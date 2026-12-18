@@ -22,7 +22,9 @@ import {
   type OrderSummary, type ReservationDetail, type ReservationFilters, type ReservationRow, type ReservationSummary,
 } from '../../lib/api/stockReservationsApi';
 import { exportPrintHtmlToPdf, openDocumentPrintWindow } from '../../lib/printing/documentPrint';
-import { renderReservationDocsHtml, renderReservationsListHtml, ALL_LIST_COLS, LIST_COLUMNS, type ListColKey, type Orientation } from '../../lib/printing/renderReservationDocs';
+import { DeliveryLocationField } from '../../components/parties/DeliveryLocationField';
+import { ShareLocationButton } from '../../components/parties/ShareLocationButton';
+import { reservationLocationQrs, renderReservationDocsHtml, renderReservationsListHtml, ALL_LIST_COLS, LIST_COLUMNS, type ListColKey, type Orientation } from '../../lib/printing/renderReservationDocs';
 import { exportReservationExcel, exportReservationsListExcel } from '../../lib/reservationExport';
 import { groupRollRows, rollDisplayRowsFromReservation, ROLL_COLUMNS } from '../../lib/rolls/rollDisplay';
 import { rollTotalsSummaryText } from '../../lib/printing/rollTableBlock';
@@ -75,6 +77,7 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
   const [warehouseId, setWarehouseId] = useState(h?.warehouseId ?? '');
   const [expiresOn, setExpiresOn] = useState(h?.expiresOn ?? '');
   const [externalRef, setExternalRef] = useState(h?.externalRef ?? '');
+  const [locationId, setLocationId] = useState<string | null>(h?.deliveryLocationId ?? null);
   const [notes, setNotes] = useState(h?.notes ?? '');
   const [sel, setSel] = useState<Map<string, PickRoll>>(() => new Map((detail?.rolls ?? []).filter((r) => !r.removed && !r.sold).map((r) => [r.rollId, {
     id: r.rollId, barcode: r.barcode, name: r.materialName ?? '', code: r.dsam ?? '', color: r.colorName ?? '', colorCode: r.colorCode ?? '', lot: r.lot ?? '',
@@ -157,12 +160,12 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
       if (!detail) {
         const r = await createReservation({
           customerId, customerOrderId: orderId, externalRef: externalRef || null, warehouseId: warehouseId || null, expiresOn: expiresOn || null,
-          notes: notes || null, rollIds: [...sel.keys()], confirm, allowOverOrder: allowOver,
+          notes: notes || null, rollIds: [...sel.keys()], confirm, allowOverOrder: allowOver, deliveryLocationId: locationId,
         });
         showToast({ type: 'success', message: `تم ${confirm ? 'حفظ الحجز' : 'حفظ المسودة'} ${r.reservationNo}${r.overOrder ? ' — تنبيه: تجاوز كمية الأوردر' : ''}` });
         onSaved(r.id);
       } else {
-        await updateReservation(detail.header.id, { externalRef: externalRef || null, notes: notes || null, expiresOn: expiresOn || null, warehouseId: warehouseId || null, ...(customerId !== h!.customerId ? { customerId } : {}), ...(confirm && h!.status === 'DRAFT' ? { confirm: true } : {}) });
+        await updateReservation(detail.header.id, { externalRef: externalRef || null, deliveryLocationId: locationId, notes: notes || null, expiresOn: expiresOn || null, warehouseId: warehouseId || null, ...(customerId !== h!.customerId ? { customerId } : {}), ...(confirm && h!.status === 'DRAFT' ? { confirm: true } : {}) });
         if (orderId !== (h!.orderId ?? null)) await linkOrder(detail.header.id, orderId, allowOver);
         if (addedIds.length || removedIds.length) await changeRolls(detail.header.id, { add: addedIds, remove: removedIds, allowOverOrder: allowOver });
         showToast({ type: 'success', message: 'تم حفظ التعديل' });
@@ -213,6 +216,7 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
               </div></label>
             <label className="text-xs">رقم مرجعي خارجي / طلب العميل<input className={`${inputCls} w-full`} value={externalRef} maxLength={120} onChange={(e) => setExternalRef(e.target.value)} /></label>
           </div>
+          <DeliveryLocationField customerId={customerId} value={locationId} onChange={setLocationId} autoPrimary={!detail} snapshot={h ? { name: h.deliveryLocationName ?? null, url: h.deliveryLocationUrl ?? null } : null} testId="res-delivery-location" className="max-w-sm" />
           {orderBlock}
           <label className="text-xs block">ملاحظات<textarea className={`${inputCls} w-full`} rows={2} maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
 
@@ -286,6 +290,7 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
   const [d, setD] = useState<ReservationDetail | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [withQr, setWithQr] = useState(false);
   const { ask, dialog: promptDialog } = usePromptDialog();
   const [lines, setLines] = useState<OrderSummary['perLine']>([]);
   const load = useCallback(async () => {
@@ -318,8 +323,9 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
     setBusy(true);
     try { await fn(); showToast({ type: 'success', message: ok }); await load(); onChanged(); } catch (e) { showToast({ type: 'error', message: errMsg(e) }); } finally { setBusy(false); }
   };
-  const printDoc = (mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH') => openDocumentPrintWindow(renderReservationDocsHtml([d], mode, prefs.orientation, branch), mode === 'DISPATCH' ? 'إرسالية حجز بضاعة' : 'مستند حجز');
-  const pdfDoc = (mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH') => exportPrintHtmlToPdf(renderReservationDocsHtml([d], mode, prefs.orientation, branch), `${mode === 'DISPATCH' ? 'إرسالية' : 'حجز'}_${h.reservationNo}`).catch((e) => showToast({ type: 'error', message: errMsg(e) }));
+  const docHtmlFor = async (mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH') => renderReservationDocsHtml([d], mode, prefs.orientation, branch, mode === 'DISPATCH' && withQr ? await reservationLocationQrs([d]) : undefined);
+  const printDoc = (mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH') => void docHtmlFor(mode).then((html) => openDocumentPrintWindow(html, mode === 'DISPATCH' ? 'إرسالية حجز بضاعة' : 'مستند حجز')).catch((e) => showToast({ type: 'error', message: errMsg(e) }));
+  const pdfDoc = (mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH') => docHtmlFor(mode).then((html) => exportPrintHtmlToPdf(html, `${mode === 'DISPATCH' ? 'إرسالية' : 'حجز'}_${h.reservationNo}`)).catch((e) => showToast({ type: 'error', message: errMsg(e) }));
   const rollById = new Map(d.rolls.map((x) => [x.rollId, x]));
   const viewGroups = groupRollRows(rollDisplayRowsFromReservation(d.rolls));
 
@@ -337,6 +343,15 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
             <div><span className="text-slate-500">التاريخ:</span> {dtShort(h.createdAt)}</div><div><span className="text-slate-500">الموظف:</span> {h.userName ?? '—'}</div>
             <div><span className="text-slate-500">المستودع:</span> {h.warehouseName ?? '—'}</div><div><span className="text-slate-500">ينتهي:</span> {h.expiresOn ?? '—'}</div>
             <div><span className="text-slate-500">مرجع خارجي:</span> {h.externalRef ?? '—'}</div>
+            {!legacy && (
+              <div className="col-span-2 md:col-span-4 flex flex-wrap items-end gap-2 rounded-lg border border-emerald-200 bg-emerald-50/50 p-2" data-testid="res-location-box">
+                <DeliveryLocationField customerId={h.customerId} value={h.deliveryLocationId ?? null} snapshot={{ name: h.deliveryLocationName ?? null, url: h.deliveryLocationUrl ?? null }}
+                  disabled={busy || !active || ['PENDING_PRICING', 'IN_PROCESS'].includes(h.status)} testId="res-detail-location" className="w-64"
+                  onChange={(id) => void run(() => updateReservation(h.id, { deliveryLocationId: id }), 'تم تحديث موقع التسليم')} />
+                <ShareLocationButton name={h.deliveryLocationName} url={h.deliveryLocationUrl} partyName={h.customerName} docNo={h.reservationNo} docLabel="حجز" />
+                {h.deliveryLocationUrl && <label className="inline-flex items-center gap-1 text-xs"><input type="checkbox" data-testid="res-print-qr" checked={withQr} onChange={(e) => setWithQr(e.target.checked)} />QR الموقع على الإرسالية المطبوعة</label>}
+              </div>
+            )}
             <div><span className="text-slate-500">فاتورة البيع:</span> {h.invoiceId ? <Link className="text-indigo-700 font-bold" to={`/invoices/sales/${h.invoiceId}/edit`}>{h.invoiceNo}</Link> : '—'}</div>
             {d.finance && <div><span className="text-slate-500">إجمالي المسودة:</span> <b>{n2(d.finance.total)} {d.finance.currency}</b></div>}
             {h.sentToAccountingAt && <div className="col-span-2"><span className="text-slate-500">أُرسل للمحاسبة:</span> {dtShort(h.sentToAccountingAt)}{h.sentByName ? ` — ${h.sentByName}` : ''}</div>}

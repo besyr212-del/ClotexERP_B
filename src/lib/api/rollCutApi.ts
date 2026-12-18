@@ -58,6 +58,7 @@ export interface RollCutBatchPayload {
   cuts: Array<{ originalRollId: string; cutLengthM: number }>;
   currencyCode?: string;
   notes?: string | null;
+  deliveryLocationId?: string | null;
 }
 
 /** إنشاء «إرسالية قص» لعدة خامات لنفس الزبون (ذرّي): قصوص معلّقة تُسعَّر لاحقاً من داخل الإرسالية. */
@@ -80,9 +81,13 @@ export interface CutDispatchDetail {
   id: string; dispatchNo: string; status: 'UNPRICED' | 'PRICED'; createdAt: string; pricedAt: string | null;
   customerId: string; customerName: string | null; warehouseName: string | null; currencyCode: string; notes: string | null;
   salesInvoiceId: string | null; salesInvoiceNo: string | null; createdBy: string | null;
+  deliveryLocation?: { id: string; name: string; url: string } | null;
   lines: CutDispatchLine[];
   groupPrices: Array<{ itemId: string; colorId: string | null; unitPrice: number }>;
 }
+
+export const setCutDispatchLocation = (id: string, locationId: string | null) =>
+  apiFetch<{ ok: boolean }>(`/api/inventory/rolls/cut-dispatches/${id}/delivery-location`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ locationId }) });
 
 export interface CutDispatchListRow {
   id: string; dispatchNo: string; status: 'UNPRICED' | 'PRICED'; createdAt: string; customerName: string | null;

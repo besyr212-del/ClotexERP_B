@@ -2,6 +2,7 @@ import { BRAND } from '../../branding';
 import { rollDisplayRowsFromReservation } from '../rolls/rollDisplay';
 import { renderInvoiceStatementA4Html } from './renderInvoiceStatementA4';
 import type { Invoice, InvoiceItem } from '../../types';
+import { generateQrSvg } from './qrGenerator';
 import { STATUS_LABEL, type ReservationDetail, type ReservationRow, type ReservationSummary } from '../api/stockReservationsApi';
 
 /**
@@ -115,10 +116,24 @@ function reservationAsInvoice(d: ReservationDetail): Invoice {
   } as Invoice;
 }
 
-function docHtml(d: ReservationDetail, mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH'): string {
+/** QR لموقع التسليم (اختياري عند طباعة الإرسالية): مفتاحه رقم الحجز. لا يحمل سوى رابط الخريطة. */
+export async function reservationLocationQrs(details: ReservationDetail[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const d of details) if (d.header.deliveryLocationUrl) out[d.header.id] = await generateQrSvg(d.header.deliveryLocationUrl, { size: 110, margin: 1 });
+  return out;
+}
+
+function locationBlock(d: ReservationDetail, qr?: Record<string, string>): string {
+  const h = d.header;
+  if (!h.deliveryLocationUrl) return '';
+  const svg = qr?.[h.id];
+  return `<div style="margin-top:3mm;border:0.3mm solid #999;border-radius:2mm;padding:2mm 3mm;font-size:9.5pt;display:flex;align-items:center;gap:4mm;page-break-inside:avoid" data-testid="print-location"><div style="flex:1"><b>موقع التسليم:</b> ${esc(h.deliveryLocationName ?? '')}<div style="direction:ltr;text-align:right;font-size:8pt;color:#444;word-break:break-all">${esc(h.deliveryLocationUrl)}</div></div>${svg ? `<div data-testid="print-location-qr" style="width:28mm;height:28mm">${svg}</div>` : ''}</div>`;
+}
+
+function docHtml(d: ReservationDetail, mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH', qr?: Record<string, string>): string {
   const title = mode === 'DISPATCH' ? 'إرسالية حجز بضاعة' : mode === 'SUMMARY' ? 'مستند حجز بضاعة — إجمالي' : 'مستند حجز بضاعة — تفصيلي';
   const h = d.header;
-  return renderInvoiceStatementA4Html({
+  const html = renderInvoiceStatementA4Html({
     invoice: reservationAsInvoice(d), partyName: h.customerName, partyLabel: 'العميل', hideFinancialColumns: true,
     title, subtitle: [STATUS_LABEL[h.status], h.orderNo ? `الأوردر ${h.orderNo}` : '', h.externalRef ? `مرجع ${h.externalRef}` : '', h.expiresOn ? `ينتهي ${dmy(h.expiresOn)}` : ''].filter(Boolean).join(' — ') || '—',
     invoiceTypeLabel: mode === 'DISPATCH' ? 'إرسالية حجز بضاعة' : 'حجز بضاعة',
@@ -131,10 +146,13 @@ function docHtml(d: ReservationDetail, mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH'
     summaryOnly: mode === 'SUMMARY',
     partyAddress: h.warehouseName ?? '—',
   });
+  if (mode !== 'DISPATCH') return html;
+  const block = locationBlock(d, qr);
+  return block ? html.replace(/<\/body>\s*<\/html>\s*$/, `${block}</body></html>`) : html;
 }
 
-export function renderReservationDocsHtml(details: ReservationDetail[], mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH', _orientation: Orientation = 'portrait', _branch?: string): string {
-  const docs = details.map((d) => docHtml(d, mode));
+export function renderReservationDocsHtml(details: ReservationDetail[], mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH', _orientation: Orientation = 'portrait', _branch?: string, qr?: Record<string, string>): string {
+  const docs = details.map((d) => docHtml(d, mode, qr));
   if (docs.length === 1) return docs[0];
   // طباعة جماعية: رأس القالب (CSS) مرة واحدة وجسم كل مستند بصفحة جديدة
   const body = (html: string) => /<body>([\s\S]*)<\/body>/.exec(html)?.[1] ?? '';

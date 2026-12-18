@@ -35,6 +35,7 @@ import {
   getSalesInvoice,
   getSalesInvoiceEditEligibility,
   updateSalesInvoice,
+  setSalesInvoiceDeliveryLocation,
   updateSalesInvoiceConfirmed,
   confirmSalesInvoice,
 } from '../../lib/api/salesInvoicesApi';
@@ -55,6 +56,8 @@ import { focusNextFormControl } from '../../lib/forms/enterNavigation';
 import { useToast } from '../../components/NonBlockingToast';
 import { InvoiceSaveActionsModal } from '../../components/invoices/InvoiceSaveActionsModal';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { DeliveryLocationField } from '../../components/parties/DeliveryLocationField';
+import { ShareLocationButton } from '../../components/parties/ShareLocationButton';
 import { listExchangeRates, type ExchangeRateDto } from '../../lib/api/exchangeRatesApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import {
@@ -649,6 +652,8 @@ export const InvoiceForm = () => {
   const barcodeLookupInFlightRef = useRef<Map<string, Promise<FabricRollDto | null>>>(new Map());
 
   const [saleType, setSaleType] = useState(isSales ? 'credit' : 'cash');
+  const [deliveryLocId, setDeliveryLocId] = useState<string | null>(null);
+  const [deliveryLocSnap, setDeliveryLocSnap] = useState<{ name: string | null; url: string | null } | null>(null);
   const [paymentAmount, setPaymentAmount] = useState('');
   const [cashboxId, setCashboxId] = useState('');
   const [cashboxOptions, setCashboxOptions] = useState<{ id: string; name: string; code: string }[]>([]);
@@ -768,6 +773,10 @@ export const InvoiceForm = () => {
         setDate(String(h.invoice_date ?? '').slice(0, 10) || format(new Date(), 'yyyy-MM-dd'));
         setInvoiceNumber(normalizeStoredInvoiceNo(h.invoice_no) || INVOICE_NUMBER_MISSING_LABEL);
         setPartyId(isSales ? String(h.customer_id ?? '') : String(h.supplier_id ?? ''));
+        if (isSales) {
+          setDeliveryLocId(h.delivery_location_id ? String(h.delivery_location_id) : null);
+          setDeliveryLocSnap({ name: (h.delivery_location_name as string | null) ?? null, url: (h.delivery_location_url as string | null) ?? null });
+        }
         const whs =
           apiWarehouses.length > 0 ? apiWarehouses : await listWarehouses({ status: 'active' });
         if (!cancelled && apiWarehouses.length === 0) setApiWarehouses(whs);
@@ -2965,6 +2974,10 @@ export const InvoiceForm = () => {
             cashboxId: status === 'final' && paidAmount > 0 ? cashboxId || null : null,
             partyNameForVoucher,
           });
+          if (deliveryLocId) {
+            try { await setSalesInvoiceDeliveryLocation(created.data.id, deliveryLocId); }
+            catch { showToast({ type: 'warning', message: 'حُفظت الفاتورة لكن تعذّر حفظ موقع التسليم — اخترْه من الفاتورة.' }); }
+          }
           const newNo = created.data.invoiceNo?.trim() || '';
           if (!newNo) {
             showToast({ type: 'error', message: t('toast.invoiceNoMissing') });
@@ -3388,6 +3401,28 @@ export const InvoiceForm = () => {
               placeholder={isSales ? t('party.partyPlaceholder') : t('party.supplierPlaceholder')}
               emptyLabel={isSales ? t('party.partyEmpty') : t('party.supplierEmpty')}
             />
+            {isSales && partyId ? (
+              <div className="flex flex-wrap items-end gap-2" data-testid="inv-location-box">
+                <DeliveryLocationField
+                  customerId={partyId}
+                  value={deliveryLocId}
+                  snapshot={deliveryLocSnap}
+                  autoPrimary={!editInvoiceId}
+                  testId="inv-delivery-location"
+                  className="w-60"
+                  onChange={(id, loc) => {
+                    setDeliveryLocId(id);
+                    setDeliveryLocSnap(loc ? { name: loc.name, url: loc.maps_url } : null);
+                    if (editInvoiceId) {
+                      void setSalesInvoiceDeliveryLocation(editInvoiceId, id)
+                        .then(() => showToast({ type: 'success', message: 'تم تحديث موقع التسليم' }))
+                        .catch((e) => showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر تحديث موقع التسليم' }));
+                    }
+                  }}
+                />
+                <ShareLocationButton name={deliveryLocSnap?.name} url={deliveryLocSnap?.url} docNo={invoiceNumber || undefined} docLabel="فاتورة" />
+              </div>
+            ) : null}
             {/* الرصيد السابق مالي: لا يظهر لمن لا يملك التسعير (محاسب/مدير). */}
             {partyId && selectedParty && canPostInvoice ? (
               <p className={`text-xs font-bold font-mono px-0.5 ${balanceColor}`}>

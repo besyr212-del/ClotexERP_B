@@ -95,8 +95,36 @@ test('stock reservations via real routes: warehouse vs accounting separation, no
     // الإرسال للمحاسبة: لا يظهر للمحاسب قبله، ويظهر بعده مع إشعار
     assert.equal((await acc('GET', '/api/stock-reservations/accounting/queue')).json().data.items.length, 0);
     assert.equal((await acc('GET', '/api/stock-reservations/notifications')).json().data.unread, 0);
+    // ── موقع تسليم العميل: اختياري، يُنقل من الحجز للفاتورة، ويبقى تاريخياً ──
+    const mapsA = 'https://maps.app.goo.gl/AAA', mapsB = 'https://maps.app.goo.gl/BBB';
+    const locA = (await q("INSERT INTO party_locations(company_id,party_kind,party_id,name,maps_url,is_primary) VALUES ($1,'CUSTOMER',$2,'المعرض',$3,true) RETURNING id", [co, cust, mapsA]))[0].id as string;
+    const locB = (await q("INSERT INTO party_locations(company_id,party_kind,party_id,name,maps_url) VALUES ($1,'CUSTOMER',$2,'المستودع',$3) RETURNING id", [co, cust, mapsB]))[0].id as string;
+    const locOther = (await q("INSERT INTO party_locations(company_id,party_kind,party_id,name,maps_url) VALUES ($1,'CUSTOMER',$2,'غريب','https://maps.app.goo.gl/ZZZ') RETURNING id", [co, cust2]))[0].id as string;
+    assert.equal((await wkc('GET', `/api/stock-reservations/${id}`)).json().data.header.deliveryLocationId, null, 'بلا موقع افتراضياً (اختياري)');
+    assert.equal((await wkc('PATCH', `/api/stock-reservations/${id}`, { deliveryLocationId: locOther })).statusCode, 400, 'موقع عميل آخر مرفوض');
+    assert.equal((await wkc('PATCH', `/api/stock-reservations/${id}`, { deliveryLocationId: locA })).statusCode, 200);
+    const hdr = (await wkc('GET', `/api/stock-reservations/${id}`)).json().data.header;
+    assert.equal(hdr.deliveryLocationUrl, mapsA); assert.equal(hdr.deliveryLocationName, 'المعرض');
+    assert.ok(!JSON.stringify(hdr).match(/price|amount|total/i), 'ترويسة الحجز بلا بيانات مالية');
     const sent = await wkc('POST', `/api/stock-reservations/send/${id}`, {});
     assert.equal(sent.statusCode, 200, sent.body);
+    // انتقل الموقع للمسودة عند الإرسال للمحاسبة
+    const invL = (await q('SELECT si.delivery_location_id AS l, si.delivery_location_url AS u FROM stock_reservations sr JOIN sales_invoices si ON si.id=sr.sales_invoice_id WHERE sr.id=$1', [id]))[0];
+    assert.equal(invL.l, locA); assert.equal(invL.u, mapsA);
+    // تغيير موقع الحجز يتبع المسودة (لم تُعدَّل يدوياً)
+    assert.equal((await wkc('PATCH', `/api/stock-reservations/${id}`, { deliveryLocationId: locB })).statusCode, 200);
+    const invId0 = (await q('SELECT sales_invoice_id AS i FROM stock_reservations WHERE id=$1', [id]))[0].i as string;
+    assert.equal((await q('SELECT delivery_location_id AS l FROM sales_invoices WHERE id=$1', [invId0]))[0].l, locB);
+    // المحاسب يغيّر موقع الفاتورة يدوياً؛ بعدها لا يُستبدل من الحجز
+    assert.equal((await adm('PATCH', `/api/sales-invoices/${invId0}/delivery-location`, { locationId: locA })).statusCode, 200);
+    assert.equal((await wkc('PATCH', `/api/stock-reservations/${id}`, { deliveryLocationId: null })).statusCode, 200);
+    assert.equal((await q('SELECT delivery_location_id AS l FROM sales_invoices WHERE id=$1', [invId0]))[0].l, locA, 'اختيار المحاسب لا يُستبدل');
+    // اللقطة تاريخية: تعديل رابط موقع العميل لاحقاً لا يغيّر المستند
+    await q('UPDATE party_locations SET maps_url=$2, is_active=false WHERE id=$1', [locA, 'https://maps.app.goo.gl/CHANGED']);
+    assert.equal((await q('SELECT delivery_location_url AS u FROM sales_invoices WHERE id=$1', [invId0]))[0].u, mapsA);
+    assert.equal((await adm('GET', `/api/sales-invoices/${invId0}`)).json().data.header.delivery_location_url, mapsA);
+    assert.equal((await adm('PATCH', `/api/sales-invoices/${invId0}/delivery-location`, { locationId: locA })).statusCode, 400, 'موقع ملغى لا يُختار');
+    assert.equal((await adm('PATCH', `/api/sales-invoices/${invId0}/delivery-location`, { locationId: null })).statusCode, 200, 'يمكن المسح');
     const q1 = (await acc('GET', '/api/stock-reservations/accounting/queue')).json().data;
     assert.equal(q1.items.length, 1); assert.equal(q1.items[0].status, 'PENDING_PRICING');
     assert.equal((await acc('GET', '/api/stock-reservations/notifications')).json().data.unread, 1);

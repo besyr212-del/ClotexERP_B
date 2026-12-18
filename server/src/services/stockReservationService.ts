@@ -10,6 +10,7 @@ import { getOrderLineFulfilledMeters } from './customerOrderFulfillmentService.j
 import { cancelSalesInvoiceDraft, reconcileDraftInvoiceWithRolls } from './salesInvoiceService.js';
 import { notifyReservation } from './stockReservationInvoiceHooks.js';
 import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
+import { copyLocationToInvoice, setDocumentDeliveryLocation } from './documentDeliveryLocation.js';
 
 /**
  * حجوزات البضاعة: ترويسة (stock_reservations) فوق قفل الأتواب الحالي (inventory_roll_reservations، مالك STOCK_RESERVATION).
@@ -34,6 +35,7 @@ export const reservationCreateSchema = z.object({
   warehouseId: uuid.nullish(),
   expiresOn: ymd.nullish(),
   notes: z.string().trim().max(1000).nullish(),
+  deliveryLocationId: uuid.nullish(),
   rollIds: z.array(uuid).max(500).default([]),
   confirm: z.boolean().default(true),
   allowOverOrder: z.boolean().default(false),
@@ -45,6 +47,7 @@ export const reservationUpdateSchema = z.object({
   warehouseId: uuid.nullish(),
   expiresOn: ymd.nullish(),
   notes: z.string().trim().max(1000).nullish(),
+  deliveryLocationId: uuid.nullish(),
   confirm: z.boolean().optional(),
 }).strict();
 
@@ -249,6 +252,7 @@ export async function createReservation(db: PoolClient, company: string, user: s
     `INSERT INTO stock_reservations(company_id,reservation_no,customer_id,customer_order_id,external_ref,warehouse_id,status,expires_on,notes,created_by_user_id,updated_by_user_id)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10) RETURNING *`,
     [company, no, input.customerId, input.customerOrderId ?? null, input.externalRef || null, input.warehouseId ?? null, status, input.expiresOn ?? null, input.notes || null, user])).rows[0];
+  if (input.deliveryLocationId) await setDocumentDeliveryLocation(db, company, 'reservation', row.id, input.deliveryLocationId);
   await attachRolls(db, company, user, row, input.rollIds);
   await autoAssignRollsToOrderLines(db, company, row);
   const ov = await checkOverOrder(db, company, input.customerOrderId ?? null, input.allowOverOrder);
@@ -321,6 +325,11 @@ export async function updateReservation(db: PoolClient, company: string, user: s
     set('warehouse_id', 'warehouseId', input.warehouseId ?? null);
   }
   if (input.confirm && res.status === 'DRAFT') set('status', 'status', 'RESERVED');
+  if (input.deliveryLocationId !== undefined && (input.deliveryLocationId ?? null) !== (res.delivery_location_id ?? null)) {
+    const r = await setDocumentDeliveryLocation(db, company, 'reservation', id, input.deliveryLocationId ?? null);
+    before.deliveryLocation = res.delivery_location_name ?? null; after.deliveryLocation = r.location?.name ?? null;
+    if (!sets.length) { await logEvent(db, company, user, id, 'UPDATED', { before, after }); return; }
+  }
   if (!sets.length) return;
   await touch(db, company, user, id, sets.join(','), params);
   await logEvent(db, company, user, id, 'UPDATED', { before, after });
@@ -514,6 +523,7 @@ export async function getReservationDetail(db: PoolClient, company: string, id: 
     header: {
       id: h.id, reservationNo: h.reservation_no, status: h.status, customerId: h.customer_id, customerName: h.customer_name, orderId: h.customer_order_id, orderNo: h.order_no,
       externalRef: h.external_ref, warehouseId: h.warehouse_id, warehouseName: h.warehouse_name, expiresOn: h.expires_on ? new Date(h.expires_on).toISOString().slice(0, 10) : null,
+      deliveryLocationId: h.delivery_location_id ?? null, deliveryLocationName: h.delivery_location_name ?? null, deliveryLocationUrl: h.delivery_location_url ?? null,
       notes: h.notes, invoiceId: h.sales_invoice_id, invoiceNo: h.invoice_no, sentToAccountingAt: h.sent_to_accounting_at, sentByName: h.sent_by_name ?? null, cancelReason: h.cancel_reason,
       cancelledAt: h.cancelled_at ?? null, cancelledByName: h.cancelled_by_name ?? null,
       createdAt: h.created_at, updatedAt: h.updated_at, userName: h.user_name,
@@ -658,7 +668,9 @@ export async function sendToAccounting(db: PoolClient, company: string, user: st
       rolls: rolls.map((r) => ({ rollId: r.roll_id, customerOrderLineId: r.order_line_id })),
     });
     invoiceId = inv.id; invoiceNo = inv.invoiceNo;
+    await copyLocationToInvoice(db, company, 'reservation', id, inv.id);
   } else {
+    await copyLocationToInvoice(db, company, 'reservation', id, invoiceId);
     invoiceNo = (await db.query('SELECT invoice_no FROM sales_invoices WHERE id=$1', [invoiceId])).rows[0]?.invoice_no ?? null;
     await reconcileLinkedDraft(db, company, user, res);
   }

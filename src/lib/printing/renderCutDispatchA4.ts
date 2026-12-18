@@ -40,7 +40,9 @@ export function groupDispatchLines(d: CutDispatchDetail): CutDispatchGroup[] {
 }
 
 /** إرسالية قص A4: الخامات المقصوصة لنفس الزبون بتفاصيل كل قطعة، ومجموعاتها وأسعارها بعد التسعير. */
-export function renderCutDispatchA4Html(d: CutDispatchDetail): string {
+export function renderCutDispatchA4Html(d: CutDispatchDetail, opts: { locationQrSvg?: string } = {}): string {
+  const loc = d.deliveryLocation;
+  const locBlock = loc?.url ? `<div data-testid="print-location" style="margin-top:8px;border:1px solid #999;border-radius:6px;padding:6px 10px;font-size:11px;display:flex;align-items:center;gap:12px;break-inside:avoid"><div style="flex:1"><b>موقع التسليم:</b> ${esc(loc.name)}<div dir="ltr" style="text-align:right;font-size:9px;color:#444;word-break:break-all">${esc(loc.url)}</div></div>${opts.locationQrSvg ? `<div data-testid="print-location-qr" style="width:90px;height:90px">${opts.locationQrSvg}</div>` : ''}</div>` : '';
   const color = BRAND.primaryColor;
   const groups = groupDispatchLines(d);
   const priced = d.status === 'PRICED';
@@ -84,6 +86,7 @@ ${renderRollTableBlockHtml(rollRows, { lang: 'ar', extraColumns: [{ label: 'با
 <table><thead><tr><th>الخامة</th><th>كودها</th><th>اللون</th><th>كود اللون</th><th>القصات</th><th>الأمتار</th>${priced ? '<th>سعر المتر</th><th>الإجمالي</th>' : ''}</tr></thead><tbody>${groupRows}</tbody></table>
 <div class="tot"><span>الإجمالي — ${d.lines.length} قصة</span><span class="mono">${nf(totM)} m${priced ? ` &nbsp;|&nbsp; ${nf(totAmount)} ${esc(d.currencyCode)}` : ''}</span></div>
 ${d.notes ? `<p style="margin-top:8px;font-size:11px"><b>ملاحظات:</b> ${esc(d.notes)}</p>` : ''}
+${locBlock}
 <div class="sign"><div>أمين المستودع</div><div>المستلم</div></div>
 </div>${renderDocumentFooterHtml('invoice')}</div></body></html>`;
 }

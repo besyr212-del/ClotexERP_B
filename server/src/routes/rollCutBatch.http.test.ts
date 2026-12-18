@@ -53,7 +53,9 @@ test('cut dispatch: several materials for one customer, priced inside as one sal
     const len = async (id: string) => Number((await q('SELECT length_m FROM fabric_rolls WHERE id=$1', [id]))[0].length_m);
 
     // 1) إنشاء الإرسالية: ثلاث خامات لنفس الزبون → إرسالية CQ… واحدة، ثلاثة قصوص معلّقة بلا فواتير، والمخزون يُخصم الآن
-    const ok = await call('POST', '/api/inventory/rolls/cut-batch', { customerId: cust, currencyCode: 'USD', cuts: [
+    const locX = (await q("INSERT INTO party_locations(company_id,party_kind,party_id,name,maps_url,is_primary) VALUES ($1,'CUSTOMER',$2,'المعرض','https://maps.app.goo.gl/X1',true) RETURNING id", [co, cust]))[0].id as string;
+    const locY = (await q("INSERT INTO party_locations(company_id,party_kind,party_id,name,maps_url) VALUES ($1,'CUSTOMER',$2,'المستودع','https://maps.app.goo.gl/Y1') RETURNING id", [co, cust]))[0].id as string;
+    const ok = await call('POST', '/api/inventory/rolls/cut-batch', { customerId: cust, currencyCode: 'USD', deliveryLocationId: locX, cuts: [
       { originalRollId: rA, cutLengthM: 10 }, { originalRollId: rB, cutLengthM: 20 }, { originalRollId: rC, cutLengthM: 5.5 }, { originalRollId: rA, cutLengthM: 4 },
     ] });
     assert.equal(ok.statusCode, 201, ok.body);
@@ -70,6 +72,9 @@ test('cut dispatch: several materials for one customer, priced inside as one sal
     // 2) تفاصيل الإرسالية والقائمة
     const det = (await call('GET', `/api/inventory/rolls/cut-dispatches/${data.dispatch.id}`)).json().data;
     assert.equal(det.status, 'UNPRICED');
+    assert.equal(det.deliveryLocation.url, 'https://maps.app.goo.gl/X1');
+    assert.equal((await call('PATCH', `/api/inventory/rolls/cut-dispatches/${data.dispatch.id}/delivery-location`, { locationId: locY })).statusCode, 200, 'تغيير الموقع قبل التسليم');
+    assert.equal((await call('GET', `/api/inventory/rolls/cut-dispatches/${data.dispatch.id}`)).json().data.deliveryLocation.name, 'المستودع');
     assert.equal(det.customerName, 'عميل');
     assert.equal(det.lines.length, 4);
     assert.deepEqual(det.lines.map((l: { cutLengthM: number }) => l.cutLengthM).sort((a: number, b: number) => a - b), [4, 5.5, 10, 20]);
@@ -90,6 +95,7 @@ test('cut dispatch: several materials for one customer, priced inside as one sal
     const invId = priced.json().data.invoice.id as string;
     const invs = await q("SELECT id, total_amount::float AS t, customer_id, document_status, notes FROM sales_invoices WHERE company_id=$1", [co]);
     assert.equal(invs.length, 1, 'فاتورة بيع واحدة للإرسالية');
+    assert.equal((await q('SELECT delivery_location_url AS u FROM sales_invoices WHERE id=$1', [invId]))[0].u, 'https://maps.app.goo.gl/Y1', 'الموقع انتقل للفاتورة عند التسعير');
     assert.equal(invs[0].document_status, 'CONFIRMED');
     assert.equal(invs[0].customer_id, cust);
     assert.equal(invs[0].t, (10 + 4) * 5 + 20 * 6 + 5.5 * 7, 'مجموع السطور بحسب سعر مجموعة كل خامة');

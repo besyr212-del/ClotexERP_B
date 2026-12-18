@@ -99,6 +99,14 @@ export async function createSalesInvoice(
   });
 }
 
+export async function setSalesInvoiceDeliveryLocation(id: string, locationId: string | null): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/sales-invoices/${id}/delivery-location`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ locationId }),
+  });
+}
+
 export async function updateSalesInvoice(id: string, partial: Partial<SalesInvoiceCreatePayload>): Promise<{ ok: boolean }> {
   return apiFetch(`/api/sales-invoices/${id}`, {
     method: 'PUT',

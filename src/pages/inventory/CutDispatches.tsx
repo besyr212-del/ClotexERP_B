@@ -16,6 +16,10 @@ import { openDocumentPrintWindow, exportPrintHtmlToPdf } from '../../lib/printin
 import { groupDispatchLines, renderCutDispatchA4Html } from '../../lib/printing/renderCutDispatchA4';
 import { appendDeliveryPageToDocument } from '../../lib/printing/renderCustomerFileA4';
 import { getCustomer } from '../../lib/api/customersApi';
+import { DeliveryLocationField } from '../../components/parties/DeliveryLocationField';
+import { ShareLocationButton } from '../../components/parties/ShareLocationButton';
+import { generateQrSvg } from '../../lib/printing/qrGenerator';
+import { setCutDispatchLocation } from '../../lib/api/rollCutApi';
 import { fetchMe } from '../../lib/api/authApi';
 import { useToast } from '../../components/NonBlockingToast';
 import { usePermissions } from '../../hooks/usePermissions';
@@ -134,8 +138,14 @@ export const CutDispatchDetailPage = () => {
 
   /** إرسالية + (اختيارياً) صفحة «بيانات التسليم» للزبون كصفحة إضافية خلف الإرسالية — بلا أي أرقام مالية. */
   const [withDeliveryPage, setWithDeliveryPage] = useState(false);
+  const [withQr, setWithQr] = useState(false);
+  const changeLocation = async (locId: string | null) => {
+    if (!d) return;
+    try { await setCutDispatchLocation(d.id, locId); showToast({ type: 'success', message: 'تم تحديث موقع التسليم' }); await load(); }
+    catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر تحديث الموقع' }); }
+  };
   const buildDispatchHtml = async (): Promise<string> => {
-    const base = renderCutDispatchA4Html(d!);
+    const base = renderCutDispatchA4Html(d!, { locationQrSvg: withQr && d!.deliveryLocation?.url ? await generateQrSvg(d!.deliveryLocation.url, { size: 90, margin: 1 }) : undefined });
     if (!withDeliveryPage || !d!.customerId) return base;
     try {
       const [c, me] = await Promise.all([getCustomer(d!.customerId), fetchMe().catch(() => null)]);
@@ -230,6 +240,11 @@ export const CutDispatchDetailPage = () => {
         <div><span className="text-slate-500">عدد القصات: </span><b>{d.lines.length}</b></div>
         <div><span className="text-slate-500">فاتورة البيع: </span>{d.salesInvoiceNo ? <b className="font-mono" dir="ltr">{d.salesInvoiceNo}</b> : <b>بانتظار التسعير</b>}</div>
         {d.notes && <div className="sm:col-span-3"><span className="text-slate-500">ملاحظات: </span>{d.notes}</div>}
+        <div className="sm:col-span-3 flex flex-wrap items-end gap-2 rounded-lg border border-emerald-200 bg-emerald-50/50 p-2" data-testid="cut-location-box">
+          <DeliveryLocationField customerId={d.customerId} value={d.deliveryLocation?.id ?? null} snapshot={d.deliveryLocation ? { name: d.deliveryLocation.name, url: d.deliveryLocation.url } : null} onChange={(id) => void changeLocation(id)} testId="cut-detail-location" className="w-64" />
+          <ShareLocationButton name={d.deliveryLocation?.name} url={d.deliveryLocation?.url} partyName={d.customerName ?? undefined} docNo={d.dispatchNo} docLabel="إرسالية قص" />
+          {d.deliveryLocation?.url && <label className="inline-flex items-center gap-1 text-xs"><input type="checkbox" data-testid="cut-print-qr" checked={withQr} onChange={(e) => setWithQr(e.target.checked)} />QR الموقع على الإرسالية المطبوعة</label>}
+        </div>
       </div>
 
       <section className="rounded-xl border bg-white">

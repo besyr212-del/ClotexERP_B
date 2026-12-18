@@ -13,6 +13,7 @@ import { confirmPurchaseInvoice, createPurchaseInvoice } from '../services/purch
 import { repairRollStuckAfterVoidedSale } from '../services/salesInvoiceService.js';
 import { cutAndSellBatch, cutAndSellRoll, getCutDispatch, listCutDispatches, listRollCuts, priceCutDispatch, priceRollCut } from '../services/rollCutService.js';
 import type { FastifyRequest } from 'fastify';
+import { setDocumentDeliveryLocation } from '../services/documentDeliveryLocation.js';
 
 function canPriceInvoices(req: FastifyRequest): boolean {
   return req.user?.role === 'admin' || !!req.user?.permissions?.includes('invoices.price');
@@ -293,6 +294,27 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     } catch (e: unknown) {
       const err = e as { code?: string; message?: string };
       if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      throw e;
+    } finally { client.release(); }
+  });
+
+  // موقع تسليم الإرسالية (اختياري، يُغيَّر قبل التسليم؛ لا بيانات مالية).
+  app.patch('/cut-dispatches/:id/delivery-location', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    const b = z.object({ locationId: z.string().uuid().nullable() }).safeParse(req.body);
+    if (!b.success || !z.string().uuid().safeParse(id).success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const out = await setDocumentDeliveryLocation(client, companyId, 'cutDispatch', id, b.data.locationId);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: out });
+    } catch (e: unknown) {
+      await client.query('ROLLBACK').catch(() => {});
+      const err = e as { code?: string; message?: string };
+      if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      if (err?.code === 'VALIDATION' || err?.code === 'INVALID_STATE') return sendError(reply, 400, err.message || ArabicErrors.validation, err.code);
       throw e;
     } finally { client.release(); }
   });

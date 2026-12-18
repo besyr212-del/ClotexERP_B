@@ -21,6 +21,7 @@ import { printRollLabels, repeatRollLabel } from '../../lib/printing/printRollLa
 import { useToast } from '../../components/NonBlockingToast';
 import { useCurrencyWithBranchDefault } from '../../hooks/useDefaultCurrency';
 import { usePermissions } from '../../hooks/usePermissions';
+import { DeliveryLocationField } from '../../components/parties/DeliveryLocationField';
 
 const num = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -62,6 +63,7 @@ export const RollCut: React.FC = () => {
 
   // قص عدة خامات لنفس الزبون: قائمة قصات تُنفَّذ دفعة واحدة (ذرّياً) بنفس محرك القص.
   const [batch, setBatch] = useState<Array<{ roll: FabricRollDto; cutLengthM: number }>>([]);
+  const [batchLocationId, setBatchLocationId] = useState<string | null>(null);
   const [batchOwner, setBatchOwner] = useState<{ customerId: string; currency: string } | null>(null);
   const [batchSaving, setBatchSaving] = useState(false);
   // نتيجة آخر قص جماعي: ستيكرات القطع المقصوصة (المطلوبة) منفصلة عن ستيكرات الأثواب المتبقية
@@ -219,7 +221,9 @@ export const RollCut: React.FC = () => {
         cuts: batch.map((b) => ({ originalRollId: b.roll.id, cutLengthM: b.cutLengthM })),
         currencyCode: batchOwner.currency,
         notes: notes || null,
+        deliveryLocationId: batchLocationId,
       });
+      setBatchLocationId(null);
       setBatch([]);
       setBatchOwner(null);
       showToast({ type: 'success', message: `أُنشئت الإرسالية ${out.dispatch.dispatchNo} (${out.results.length} قصة) — سعّرها من داخلها.` });
@@ -468,6 +472,7 @@ export const RollCut: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {batchOwner && <DeliveryLocationField customerId={batchOwner.customerId} value={batchLocationId} onChange={setBatchLocationId} autoPrimary testId="cut-new-location" className="max-w-sm" />}
           <p className="text-xs text-slate-500">تُنشأ إرسالية واحدة بكل القصات (إن فشلت قصة تُلغى كلها) ويُخصم المخزون الآن، ثم تُسعَّر من داخل الإرسالية بفاتورة بيع واحدة (سعر لكل خامة ولون)، ويبقى سجل القص بلا تسعير.</p>
           <button type="button" onClick={() => void submitBatch()} disabled={batchSaving || !batchOwner}
             className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-violet-700 disabled:opacity-50">

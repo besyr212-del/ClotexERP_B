@@ -5,10 +5,10 @@ import { Check, MapPin, Share2 } from 'lucide-react';
  * مشاركة موقع الإرسالية مع السائق: مشاركة النظام (الهاتف) ثم واتساب كبديل، ونسخ الرابط وفتحه في الخرائط.
  * الموقع هو لقطة الإرسالية التاريخية (لا يتأثر بتعديل مواقع الطرف لاحقاً). لا يرسل شيئاً تلقائياً.
  */
-export const ShareLocationButton: React.FC<{ name: string | null | undefined; url: string | null | undefined; partyName?: string; docNo?: string }> = ({ name, url, partyName, docNo }) => {
+export const ShareLocationButton: React.FC<{ name: string | null | undefined; url: string | null | undefined; partyName?: string; docNo?: string; docLabel?: string }> = ({ name, url, partyName, docNo, docLabel = 'إرسالية' }) => {
   const [copied, setCopied] = useState(false);
   if (!url) return null;
-  const text = [docNo ? `إرسالية ${docNo}` : '', partyName ? `إلى: ${partyName}` : '', `الموقع${name ? ` (${name})` : ''}: ${url}`].filter(Boolean).join('\n');
+  const text = [docNo ? `${docLabel} ${docNo}` : '', partyName ? `إلى: ${partyName}` : '', `الموقع${name ? ` (${name})` : ''}: ${url}`].filter(Boolean).join('\n');
   const share = async () => {
     if (typeof navigator.share === 'function') { try { await navigator.share({ title: name || 'موقع', text, url }); return; } catch { /* يرجع للواتساب */ } }
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');

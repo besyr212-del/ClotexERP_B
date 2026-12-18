@@ -8,6 +8,7 @@ import { listPricingQueue, maskMoneyRow, unpricedInvoiceBody } from '../services
 import { authenticateRequest } from '../middleware/auth.js';
 import { invoiceBodyScopeGuard, invoiceParamScopeGuard } from '../middleware/warehouseScopeGuard.js';
 import { sendError } from '../middleware/errorHandler.js';
+import { setDocumentDeliveryLocation } from '../services/documentDeliveryLocation.js';
 import { applyInvoicePriceEdit, previewInvoicePriceEdit } from '../services/invoicePriceEditService.js';
 import { findLastPrices } from '../services/salesLastPriceService.js';
 import { applyDraftSalesPricing } from '../services/salesInvoiceDraftPricingService.js';
@@ -187,6 +188,27 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ملاحظة يدوية لكل سطر (مثل موديل القص): وصفية فقط، مسموحة بعد الاعتماد (عدا الملغاة)
+  /** موقع التسليم على الفاتورة (مسودة أو معتمدة): بيانات غير مالية، تُغيَّر قبل التسليم، واللقطة تبقى تاريخية. */
+  app.patch('/:id/delivery-location', { preHandler: [authenticateRequest, invoiceParamScopeGuard('sales_invoices')] }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    const b = z.object({ locationId: z.string().uuid().nullable() }).safeParse(req.body);
+    if (!b.success || !z.string().uuid().safeParse(id).success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const out = await setDocumentDeliveryLocation(client, companyId, 'invoice', id, b.data.locationId);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: out });
+    } catch (e: unknown) {
+      await client.query('ROLLBACK').catch(() => {});
+      const err = e as { code?: string; message?: string };
+      if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      if (err?.code === 'VALIDATION' || err?.code === 'INVALID_STATE') return sendError(reply, 400, err.message || ArabicErrors.validation, err.code);
+      throw e;
+    } finally { client.release(); }
+  });
+
   app.patch('/:id/line-notes', { preHandler: [authenticateRequest, invoiceParamScopeGuard('sales_invoices')] }, async (req, reply) => {
     const { companyId } = req.user!;
     const { id } = req.params as { id: string };
