@@ -294,8 +294,17 @@ export const externalBillingRoutes: FastifyPluginAsync = async (app) => {
     if (!isFinancial(req)) return deny(reply);
     try { return reply.send({ ok: true, data: await listInvoiceRevisions(getPool(), req.user!.companyId, idParam(req)) }); } catch (e) { return handle(reply, e); }
   });
+  app.post('/invoices/:id/void', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    try { await tx((c) => voidServiceInvoice(c, req.user!.companyId, req.user!.sub, idParam(req))); return reply.send({ ok: true }); } catch (e) { return handle(reply, e); }
+  });
+};
+
+/** مسار مستقل للتعديل بقيد تسوية: صلاحيته المركزية external.invoice_edit (لا تتطلب «إنشاء» على الفوترة)، وإلغاء/استعادة الخدمات تُفحص داخل المعالج. */
+export const externalInvoiceRevisionRoutes: FastifyPluginAsync = async (app) => {
+  const auth = { preHandler: authenticateRequest };
   // تعديل فاتورة معتمدة بقيد تسوية (يبقى رقمها). dryRun=true: معاينة الأثر كاملاً ثم تراجع بلا حفظ.
-  app.post('/invoices/:id/revise', auth, async (req, reply) => {
+  app.post('/:id/revise', auth, async (req, reply) => {
     if (!isFinancial(req) || !canReviseServiceInvoice(req.user)) return deny(reply);
     const { dryRun, ...body } = (req.body ?? {}) as Record<string, unknown>;
     const perms = { canCancel: canCancelInvoiceService(req.user) };
@@ -311,10 +320,6 @@ export const externalBillingRoutes: FastifyPluginAsync = async (app) => {
       }
       return reply.send({ ok: true, data: await tx((c) => reviseServiceInvoice(c, req.user!.companyId, req.user!.sub, idParam(req), body, perms)) });
     } catch (e) { return handle(reply, e); }
-  });
-  app.post('/invoices/:id/void', auth, async (req, reply) => {
-    if (!isFinancial(req)) return deny(reply);
-    try { await tx((c) => voidServiceInvoice(c, req.user!.companyId, req.user!.sub, idParam(req))); return reply.send({ ok: true }); } catch (e) { return handle(reply, e); }
   });
 };
 

@@ -180,7 +180,7 @@ export const ServiceInvoiceEditModal: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4" dir="rtl" data-testid="svc-edit-modal">
+    <div className="fixed inset-0 z-[1200] flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4" dir="rtl" data-testid="svc-edit-modal">
       <div className="flex max-h-[96vh] w-full max-w-4xl flex-col rounded-t-2xl bg-white shadow-xl sm:rounded-2xl">
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
           <div>

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildServiceDetailGroups, summarizeServiceInvoices } from './supplierStatementServiceDetail';
+import { applyOperationalView, buildServiceDetailGroups, summarizeServiceInvoices } from './supplierStatementServiceDetail';
 import type { ServiceInvoiceDetail, ServiceInvoiceLineDetail } from './api/partyStatementsApi';
 
 const line = (o: Partial<ServiceInvoiceLineDetail>): ServiceInvoiceLineDetail => ({
@@ -36,4 +36,28 @@ test('التجميع حسب الخامة/اللون يحسب الفعلي مرة
   assert.equal(g.length, 1);
   assert.equal(g[0].rolls, 12);
   assert.equal(g[0].services.length, 2);
+});
+
+test('applyOperationalView: دمج التسوية بسطر الفاتورة مع بقاء الرصيد الختامي، وإبقاء تسوية فاتورة سابقة للفترة', () => {
+  const mk = (documentNo: string, credit: number, debit: number, balance: number, sourceType: string) => ({
+    date: '2026-12-10', type: 'SUPPLIER_JOURNAL', typeLabel: 'x', documentNo, description: '', debit, credit, balance, currency: 'EGP', sourceType, sourceId: documentNo, status: 'POSTED', notes: null,
+  });
+  const inv = (invoiceNo: string, entryNo: string, adj: string) => ({
+    invoiceId: invoiceNo, invoiceNo, supplierInvoiceNo: '', supplierInvoiceDate: '2026-12-01', currency: 'EGP', entryNo, subtotal: 0, discountAmount: 0, taxAmount: 0, total: 0, status: 'POSTED',
+    revisionNo: 1, adjustments: [{ revisionNo: 1, entryNo: adj, entryDate: '2026-12-12', amount: -360, reason: 'r' }], lines: [],
+  });
+  // الأصل داخل الفترة: JE1 (25460) ثم تسوية −360 ثم دفعة 1000
+  const st = {
+    openingBalance: 100, period: { from: null, to: null },
+    rows: [mk('JE1', 25460, 0, 25560, 'EXTERNAL_JOB_FEE'), mk('JE2', 0, 360, 25200, 'EXTERNAL_JOB_FEE_ADJUSTMENT'), mk('V1', 0, 1000, 24200, 'PAYMENT_VOUCHER')],
+    totals: { debit: 1360, credit: 25460, closingBalance: 24200 },
+  };
+  const out = applyOperationalView(st as never, [inv('XI1', 'JE1', 'JE2')] as never);
+  assert.deepEqual(out.rows.map((r) => [r.documentNo, r.credit, r.debit, r.balance]), [['JE1', 25100, 0, 25200], ['V1', 0, 1000, 24200]]);
+  assert.deepEqual([out.totals.debit, out.totals.credit, out.totals.closingBalance], [1000, 25100, 24200]);
+  // الأصل قبل الفترة: لا يوجد سطر JE1، فيبقى سطر التسوية باسم الفاتورة
+  const st2 = { ...st, rows: [st.rows[1], st.rows[2]], totals: { debit: 1360, credit: 0, closingBalance: 24200 }, openingBalance: 25560 };
+  const out2 = applyOperationalView(st2 as never, [inv('XI1', 'JE1', 'JE2')] as never);
+  assert.equal(out2.rows.length, 2); assert.match(out2.rows[0].typeLabel, /XI1/);
+  assert.equal(applyOperationalView(st as never, []), st);
 });

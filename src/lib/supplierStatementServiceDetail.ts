@@ -1,4 +1,4 @@
-import type { ServiceInvoiceDetail, ServiceInvoiceLineDetail } from './api/partyStatementsApi';
+import type { PartyStatementData, PartyStatementRow, ServiceInvoiceDetail, ServiceInvoiceLineDetail } from './api/partyStatementsApi';
 
 /**
  * منطق واحد لتفاصيل المصنعيات داخل كشف المورد، تستعمله الشاشة والطباعة وPDF وExcel والمشاركة (واتساب/تيليغرام)
@@ -96,4 +96,48 @@ export function serviceSummaryWhatsAppLines(sum: ServiceStatementSummary, mode: 
     }
   }
   return out;
+}
+
+/**
+ * «العرض الحالي» للكشف: تُدمَج قيود التسوية (EXTERNAL_JOB_FEE_ADJUSTMENT) في سطر الفاتورة الأصلية متى كان سطرها ضمن الكشف نفسه،
+ * فتظهر الفاتورة بقيمتها المعدّلة دون سطور تسوية، وتُعاد الأرصدة المتسلسلة. إن كانت الفاتورة الأصلية خارج الفترة (قبلها) يبقى سطر التسوية
+ * ظاهراً باسم الفاتورة لأن رصيد الافتتاح يحمل قيمتها الأصلية. الرصيد الختامي لا يتغيّر أبداً، والقيود كلها باقية في الدفتر وسجل العمليات.
+ * «العرض التفصيلي» لا يمرّ من هنا: يعرض الأصلي وكل تسوية على حدة.
+ */
+export function applyOperationalView(st: PartyStatementData, allInvoices: ServiceInvoiceDetail[]): PartyStatementData {
+  const adjByEntry = new Map<string, { inv: ServiceInvoiceDetail; revisionNo: number }>();
+  for (const iv of allInvoices) for (const a of iv.adjustments ?? []) if (a.entryNo) adjByEntry.set(a.entryNo, { inv: iv, revisionNo: a.revisionNo });
+  if (!adjByEntry.size || !st.rows?.length) return st;
+  const isAdj = (r: PartyStatementRow) => adjByEntry.has(r.documentNo) && /FEE_ADJUSTMENT/.test(r.sourceType ?? '');
+  if (!st.rows.some(isAdj)) return st;
+  const rows: PartyStatementRow[] = st.rows.map((r) => ({ ...r }));
+  const byDoc = new Map<string, number>();
+  rows.forEach((r, i) => { if (!isAdj(r)) byDoc.set(r.documentNo, i); });
+  const drop = new Set<number>();
+  rows.forEach((r, i) => {
+    if (!isAdj(r)) return;
+    const { inv, revisionNo } = adjByEntry.get(r.documentNo)!;
+    const ti = inv.entryNo ? byDoc.get(inv.entryNo) : undefined;
+    if (ti === undefined) { // الأصل قبل الفترة: يبقى سطر التسوية باسم الفاتورة
+      r.typeLabel = `تسوية فاتورة ${inv.invoiceNo}`;
+      r.description = `تسوية (تعديل ${revisionNo}) على فاتورة المصنعية ${inv.invoiceNo}`;
+      return;
+    }
+    const t = rows[ti];
+    const net = r2((t.credit - t.debit) + (r.credit - r.debit));
+    t.credit = net > 0 ? net : 0; t.debit = net < 0 ? -net : 0;
+    t.notes = [t.notes, `معدّلة (تعديل ${revisionNo})`].filter(Boolean).join(' — ');
+    drop.add(i);
+  });
+  const out = rows.filter((_, i) => !drop.has(i));
+  let bal = st.openingBalance;
+  for (const r of out) { bal = r2(bal + r.credit - r.debit); r.balance = bal; }
+  // تحقّق أمان: الرصيد الختامي يجب ألا يتغيّر وإلا نُرجع الكشف الأصلي كما هو
+  const origEnd = st.rows[st.rows.length - 1].balance;
+  if (Math.abs(bal - origEnd) > 0.01) return st;
+  const sum = (xs: PartyStatementRow[], k: 'debit' | 'credit') => xs.reduce((n, r) => n + r[k], 0);
+  return {
+    ...st, rows: out,
+    totals: { ...st.totals, debit: r2(st.totals.debit - sum(st.rows, 'debit') + sum(out, 'debit')), credit: r2(st.totals.credit - sum(st.rows, 'credit') + sum(out, 'credit')) },
+  };
 }

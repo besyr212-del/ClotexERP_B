@@ -11,6 +11,8 @@ export type ServiceInvoiceDetail = {
   invoiceId: string; invoiceNo: string; supplierInvoiceNo: string; supplierInvoiceDate: string; currency: string;
   entryNo: string | null; subtotal: number; discountAmount: number; taxAmount: number; total: number; status: string;
   revisionNo: number;
+  /** تسويات بتاريخ بعد نهاية الفترة: لا تُحتسب في إجمالي الفاتورة المعروض لهذه الفترة (قيمتها الموقَّعة). */
+  laterAdjustments: number;
   /** قيود التسوية (موجب = زيادة على المورد). */
   adjustments: Array<{ revisionNo: number; entryNo: string | null; entryDate: string | null; amount: number; reason: string }>;
   lines: ServiceInvoiceLineDetail[];
@@ -62,10 +64,12 @@ export async function getSupplierServiceInvoiceDetails(
   const revs = (await pool.query(
     `SELECT r.invoice_id, r.revision_no, r.reason, je.entry_no, je.entry_date::text AS entry_date, COALESCE((SELECT sum(jl.credit - jl.debit) FROM journal_lines jl WHERE jl.entry_id=je.id AND jl.party_type='SUPPLIER'),0)::float AS amount
        FROM external_service_invoice_revisions r LEFT JOIN journal_entries je ON je.id=r.entry_id WHERE r.company_id=$1 AND r.invoice_id = ANY($2::uuid[]) ORDER BY r.revision_no`, [companyId, ids])).rows;
+  const later = (id: string) => f.toDate ? Math.round(revs.filter((x) => x.invoice_id === id && x.entry_date && x.entry_date > f.toDate!).reduce((n, x) => n + Number(x.amount), 0) * 100) / 100 : 0;
   return inv.map((r) => ({
     invoiceId: r.id, invoiceNo: r.invoice_no, supplierInvoiceNo: r.supplier_invoice_no, supplierInvoiceDate: r.sdate, currency: r.currency_code,
     entryNo: r.entry_no ?? null, revisionNo: r.revision_no,
-    adjustments: revs.filter((x) => x.invoice_id === r.id).map((x) => ({ revisionNo: x.revision_no, entryNo: x.entry_no ?? null, entryDate: x.entry_date ?? null, amount: x.amount, reason: x.reason })), subtotal: r.subtotal, discountAmount: r.discount_amount, taxAmount: r.tax_amount, total: r.total, status: r.status,
+    laterAdjustments: later(r.id),
+    adjustments: revs.filter((x) => x.invoice_id === r.id).map((x) => ({ revisionNo: x.revision_no, entryNo: x.entry_no ?? null, entryDate: x.entry_date ?? null, amount: x.amount, reason: x.reason })), subtotal: Math.round((r.subtotal - later(r.id)) * 100) / 100, discountAmount: r.discount_amount, taxAmount: r.tax_amount, total: Math.round((r.total - later(r.id)) * 100) / 100, status: r.status,
     lines: [...lines.filter((l) => l.invoice_id === r.id).map((l) => ({
       lineId: l.id, jobNo: l.job_no, dyePaperNo: l.dye_paper_no ?? null, receivedAt: l.received_at ?? null,
       fabricId: l.fabric_item_id ?? null, fabricName: l.fabric_name ?? null, designCode: l.design_code ?? null, internalCode: l.internal_code ?? null,

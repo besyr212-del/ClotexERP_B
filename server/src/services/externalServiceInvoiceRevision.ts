@@ -144,6 +144,7 @@ export async function reviseServiceInvoice(
   };
   const oldEff = units.map(effTotal);
   const beforeActive = new Map(units.map((u) => [u.id, u.active]));
+  const origUnit = new Map(units.map((u) => [u.id, u.unit]));
   const beforeTotals = new Map(units.map((u) => [u.id, effTotal(u)]));
 
   // ── تطبيق تعديلات البنود (بالذاكرة ثم الحفظ) ──
@@ -232,15 +233,37 @@ export async function reviseServiceInvoice(
   for (let i = 0; i < all.length; i += 1) {
     const u = all[i];
     const d = round2(newEff[i] - oldEffAll[i]);
-    if (d === 0) continue;
+    const unitSwitched = u.kind === 'BILLING' && u.unit !== origUnit.get(u.id) && u.active;
+    if (d === 0 && !unitSwitched) continue;
     const ls = u.kind === 'BILLING' ? loads.filter((l) => l.billing_line_id === u.id) : [];
     if (!ls.length) { glExpense = round2(glExpense + d); continue; }
     const wts = ls.map((l) => { const cs = l.share0 + l.adj_share; return cs > 0 ? cs : l.share0 > 0 ? l.share0 : 1; });
     const W = wts.reduce((n, x) => n + x, 0);
+    // تغيير وحدة التسعير يغيّر أساس توزيع القيمة على الأتواب (توب = متساوٍ، كغ = الوزن، متر = الطول): تُعاد الحصص من أساس الوحدة الجديدة
+    // ثم يُحسب فرق كل توب عن حصته الحالية؛ ويبقى التوزيع النسبي القديم لتغيير السعر/الكمية فقط.
+    let targetDl: number[] | null = null;
+    if (u.kind === 'BILLING' && u.unit !== origUnit.get(u.id) && u.active) {
+      const rb = (await db.query<{ job_id: string; batch_id: string | null; fabric_item_id: string | null; svc: string }>(
+        'SELECT job_id, batch_id, fabric_item_id, job_service_id AS svc FROM external_service_billing_lines WHERE id=$1 AND company_id=$2', [u.id, companyId])).rows[0];
+      const rows = rb ? (await db.query<{ roll_id: string; len: string; kg: string | null }>(
+        `SELECT q.result_roll_id AS roll_id, q.length_m AS len, q.weight_kg AS kg
+           FROM external_job_return_lines q JOIN fabric_rolls r ON r.id=q.result_roll_id AND r.company_id=q.company_id
+          WHERE q.company_id=$1 AND q.job_id=$2 AND ($3::uuid IS NULL OR q.batch_id=$3) AND ($4::uuid IS NULL OR r.item_id=$4)`,
+        [companyId, rb.job_id, rb.batch_id, rb.fabric_item_id])).rows : [];
+      const m = new Map(rows.map((r) => [r.roll_id, { len: Number(r.len), kg: r.kg == null ? null : Number(r.kg) }]));
+      if (ls.every((l) => m.has(l.roll_id))) {
+        const useKg = u.unit === 'KG' && ls.every((l) => (m.get(l.roll_id)!.kg ?? 0) > 0);
+        const w = ls.map((l) => (u.unit === 'ROLL' ? 1 : useKg ? m.get(l.roll_id)!.kg! : m.get(l.roll_id)!.len));
+        const tgt = allocate(newEff[i], w);
+        targetDl = ls.map((l, k) => round2(tgt[k] - (l.share0 + l.adj_share)));
+        // فرق التقريب بين مجموع فروق الأتواب وفرق البند يُحمَّل على آخر توب
+        targetDl[ls.length - 1] = round2(targetDl[ls.length - 1] + (d - targetDl.reduce((n, x) => n + x, 0)));
+      }
+    }
     let left = d;
     for (let k = 0; k < ls.length; k += 1) {
       const l = ls[k];
-      const dl = k === ls.length - 1 ? left : round2((d * wts[k]) / W);
+      const dl = targetDl ? targetDl[k] : k === ls.length - 1 ? left : round2((d * wts[k]) / W);
       left = round2(left - dl);
       if (dl === 0) continue;
       const r0 = l.share0 > 0 ? Math.min(1, l.cap0 / l.share0) : 0;

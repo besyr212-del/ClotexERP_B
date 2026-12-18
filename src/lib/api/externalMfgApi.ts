@@ -101,7 +101,7 @@ export interface InvoiceRevisionRow { id: string; revision_no: number; reason: s
 export const getInvoiceEditContext = async (id: string) => (await apiFetch<{ ok: boolean; data: InvoiceEditContext }>(`${B}/invoices/${id}/edit-context`)).data;
 /** معاينة (dryRun) أو تنفيذ تعديل فاتورة معتمدة بقيد تسوية مع بقاء رقمها. */
 export const reviseServiceInvoiceApi = async (id: string, b: ReviseInvoiceBody, dryRun: boolean) =>
-  (await apiFetch<{ ok: boolean; data: ReviseInvoiceResult }>(`${B}/invoices/${id}/revise`, send('POST', dryRun ? { ...b, dryRun: true } : b))).data;
+  (await apiFetch<{ ok: boolean; data: ReviseInvoiceResult }>(`/api/external-invoice-revisions/${id}/revise`, send('POST', dryRun ? { ...b, dryRun: true } : b))).data;
 export const listInvoiceRevisionsApi = async (id: string) =>
   (await apiFetch<{ ok: boolean; data: { revisions: InvoiceRevisionRow[]; entries: Array<{ entry_no: string; entry_date: string; source_type: string; description: string | null; supplier_credit: number }> } }>(`${B}/invoices/${id}/revisions`)).data;
 export const getExternalIndicators = async () => (await apiFetch<{ ok: boolean; data: Record<string, any> }>('/api/management/external-mfg')).data;

@@ -67,7 +67,7 @@ import { salesInvoiceRoutes } from './routes/salesInvoiceRoutes.js';
 import { purchaseInvoiceRoutes } from './routes/purchaseInvoiceRoutes.js';
 import { purchaseReceivingRoutes } from './routes/purchaseReceivingRoutes.js';
 import { externalJobRoutes } from './routes/externalJobRoutes.js';
-import { externalBillingRoutes, supplierExternalRoutes } from './routes/externalMfgRoutes.js';
+import { externalBillingRoutes, externalInvoiceRevisionRoutes, supplierExternalRoutes } from './routes/externalMfgRoutes.js';
 import { intakeOperationRoutes } from './routes/intakeOperationRoutes.js';
 import { stockCutRoutes } from './routes/stockCutRoutes.js';
 import { inspectionRoutes } from './routes/inspectionRoutes.js';
@@ -258,6 +258,7 @@ export async function buildApp() {
   await app.register(externalJobRoutes, { prefix: '/api/external-jobs' });
   await app.register(supplierExternalRoutes, { prefix: '/api/supplier-external' });
   await app.register(externalBillingRoutes, { prefix: '/api/external-billing' });
+  await app.register(externalInvoiceRevisionRoutes, { prefix: '/api/external-invoice-revisions' });
   await app.register(intakeOperationRoutes, { prefix: '/api/intake-operations' });
   await app.register(intakeDispatchSlipRoutes, { prefix: '/api/intake-dispatch-slips' });
   await app.register(stockCutRoutes, { prefix: '/api/stock-cuts' });

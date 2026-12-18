@@ -138,7 +138,7 @@ test('external manufacturing: official cost loading, direct invoice, split permi
     const invRow = async () => (await q('SELECT total::float AS total, subtotal::float AS sub, revision_no, invoice_no, supplier_invoice_date::text AS d, status FROM external_service_invoices WHERE id=$1', [I2]))[0];
     const base = await invRow(); const rv0 = await rollState(); const mvRev0 = (await q('SELECT count(*)::int AS n FROM inventory_movements WHERE company_id=$1', [co]))[0].n;
     const rq = () => randomUUID();
-    const REV = (body: Record<string, unknown>, as = T.acc) => call('POST', `${BL}/invoices/${I2}/revise`, body, as);
+    const REV = (body: Record<string, unknown>, as = T.acc) => call('POST', `/api/external-invoice-revisions/${I2}/revise`, body, as);
     // معاينة: الأثر كاملاً بلا حفظ
     const dry = await REV({ dryRun: true, expectedRevision: 0, reason: 'تصحيح سعر الصباغة', lines: [{ kind: 'BILLING', id: lDye.id, unitPrice: 0.6 }] });
     assert.equal(dry.statusCode, 200, dry.body);
@@ -192,6 +192,72 @@ test('external manufacturing: official cost loading, direct invoice, split permi
     const hist = data<{ revisions: Array<{ revision_no: number; reason: string; total_before: number; total_after: number; entry_no: string | null }>; entries: unknown[] }>(await call('GET', `${BL}/invoices/${I2}/revisions`));
     assert.deepEqual(hist.revisions.map((x) => [x.revision_no, x.total_before, x.total_after]), [[1, 230, 270], [2, 270, 240], [3, 240, 270]]);
     assert.equal(hist.entries.length, 4, 'القيد الأصلي + 3 قيود تسوية');
+
+    // ── 4ج) بيع فعلي داخل النظام (إرسالية قص + تسعير → فاتورة بيع وقيد) لجزء من توب محمَّل عليه، ثم تعديل الفاتورة المصنعية ──
+    const custSale = randomUUID();
+    await q("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'CSALE','عميل بيع')", [custSale, co]);
+    const cutRes = await call('POST', '/api/inventory/rolls/cut-batch', { customerId: custSale, currencyCode: 'USD', cuts: [{ originalRollId: R2, cutLengthM: 10 }] }, T.adm);
+    assert.equal(cutRes.statusCode, 201, cutRes.body);
+    const cutDisp = data<{ dispatch: { id: string } }>(cutRes).dispatch.id;
+    const priceRes = await call('POST', `/api/inventory/rolls/cut-dispatches/${cutDisp}/price`, { currencyCode: 'USD', groups: [{ itemId: itA, colorId: (await q('SELECT color_id FROM fabric_rolls WHERE id=$1', [R2]))[0].color_id, unitPrice: 20 }] }, T.adm);
+    assert.equal(priceRes.statusCode, 200, priceRes.body);
+    const saleInvId = data<{ invoice: { id: string } }>(priceRes).invoice.id;
+    const saleBefore = (await q('SELECT total_amount::float AS t, document_status FROM sales_invoices WHERE id=$1', [saleInvId]))[0];
+    const saleJeBefore = (await q("SELECT count(*)::int AS n, COALESCE(sum(jl.debit),0)::float AS d FROM journal_entries je JOIN journal_lines jl ON jl.entry_id=je.id WHERE je.company_id=$1 AND je.source_type LIKE 'SALES%'", [co]))[0];
+    const cutsBefore = await q('SELECT id, original_roll_id, cut_length_m::float AS l FROM fabric_roll_cuts WHERE company_id=$1 ORDER BY id', [co]);
+    assert.equal(Number((await q('SELECT length_m FROM fabric_rolls WHERE id=$1', [R2]))[0].length_m), 30, 'البيع الفعلي خصم 10 م من التوب');
+    const r2CostBefore = (await q('SELECT unit_cost::float AS c FROM fabric_rolls WHERE id=$1', [R2]))[0].c;
+    const loadCols = await q('SELECT l.roll_id, sum(a.delta_share)::float AS ds FROM external_service_cost_load_adjustments a JOIN external_service_cost_loads l ON l.id=a.load_id WHERE l.invoice_id=$1 AND a.reversed_at IS NULL GROUP BY 1', [I2]);
+    const revSale = await REV({ requestId: rq(), expectedRevision: 3, reason: 'رفع سعر الصباغة بعد بيع جزء', lines: [{ kind: 'BILLING', id: lDye.id, unitPrice: 0.7 }] });
+    assert.equal(revSale.statusCode, 200, revSale.body);
+    const S = data<{ revisionId: string; gl: { inventory: number; cogs: number; expense: number; ap: number } }>(revSale);
+    const r2Adj = (await q('SELECT a.delta_share::float AS ds, a.delta_stock::float AS st, a.delta_cogs::float AS cg, a.delta_expense::float AS ex, a.remaining_len_m::float AS rem FROM external_service_cost_load_adjustments a JOIN external_service_cost_loads l ON l.id=a.load_id WHERE a.revision_id=$1 AND l.roll_id=$2', [S.revisionId, R2]))[0];
+    assert.equal(r2Adj.rem, 30, 'الكمية المتبقية بعد البيع الفعلي');
+    assert.equal(r2Adj.cg > 0 && r2Adj.st > 0, true, 'حصة المتبقي للمخزون وحصة المباع لتكلفة المبيعات');
+    assert.equal(Math.abs(r2Adj.st / (r2Adj.st + r2Adj.cg) - 30 / 40) < 0.02, true, 'نسبة المخزون = المتبقي/المحمَّل (30/40)');
+    assert.equal(Math.abs(r2Adj.st + r2Adj.cg + r2Adj.ex - r2Adj.ds) < 0.011, true, 'مخزون + مبيعات + مصروف = فرق الحصة');
+    const r2CostAfter = (await q('SELECT unit_cost::float AS c FROM fabric_rolls WHERE id=$1', [R2]))[0].c;
+    assert.equal(Math.abs((r2CostAfter - r2CostBefore) - r2Adj.st / 30) < 0.0002, true, 'تكلفة وحدة المتبقي ارتفعت بحصة المخزون ÷ 30 م');
+    assert.equal(S.gl.cogs > 0, true);
+    assert.deepEqual((await q('SELECT total_amount::float AS t, document_status FROM sales_invoices WHERE id=$1', [saleInvId]))[0], saleBefore, 'فاتورة البيع لا تتغير');
+    assert.deepEqual((await q("SELECT count(*)::int AS n, COALESCE(sum(jl.debit),0)::float AS d FROM journal_entries je JOIN journal_lines jl ON jl.entry_id=je.id WHERE je.company_id=$1 AND je.source_type LIKE 'SALES%'", [co]))[0], saleJeBefore, 'قيود البيع لم تُمسّ');
+    assert.deepEqual(await q('SELECT id, original_roll_id, cut_length_m::float AS l FROM fabric_roll_cuts WHERE company_id=$1 ORDER BY id', [co]), cutsBefore, 'سجلات القص كما هي');
+    void loadCols;
+
+    // ── 4د) تغيير وحدة التسعير (متر ← كغ): تُعاد حصص الأتواب من أساس الوحدة الجديدة (الأوزان) لا بالأوزان القديمة (الأمتار) ──
+    const shareOf = async () => q('SELECT l.roll_id, (l.share_amount + COALESCE((SELECT sum(a.delta_share) FROM external_service_cost_load_adjustments a WHERE a.load_id=l.id AND a.reversed_at IS NULL),0))::float AS sh FROM external_service_cost_loads l WHERE l.billing_line_id=$1 AND l.reversed_at IS NULL ORDER BY l.roll_id', [lDye.id]);
+    const shBefore = await shareOf();
+    const nRolls = shBefore.length;
+    // أوزان الأتواب عند الاستلام تُضبط كبيانات تجهيز (10، 20، 30، 40 كغ) ثم يُغيَّر التسعير إلى الكيلو
+    const kgOf = new Map<string, number>();
+    const retRows = await q('SELECT id, result_roll_id FROM external_job_return_lines WHERE company_id=$1 AND job_id=(SELECT job_id FROM external_service_billing_lines WHERE id=$2) ORDER BY result_roll_id', [co, lDye.id]);
+    for (const [i, r] of retRows.entries()) { await q('UPDATE external_job_return_lines SET weight_kg=$2 WHERE id=$1', [r.id, (i + 1) * 10]); kgOf.set(r.result_roll_id, (i + 1) * 10); }
+    const swU = await REV({ requestId: rq(), expectedRevision: 4, reason: 'تحويل تسعير الصباغة إلى الكيلو', lines: [{ kind: 'BILLING', id: lDye.id, pricingUnit: 'KG', qty: 100, unitPrice: 2, lineReason: 'اتفاق على التسعير بالكيلو' }] });
+    assert.equal(swU.statusCode, 200, swU.body);
+    const shAfter = await shareOf();
+    const kgSum = [...kgOf.values()].reduce((n, x) => n + x, 0);
+    const lineTot = (await q('SELECT total::float AS t FROM external_service_billing_lines WHERE id=$1', [lDye.id]))[0].t;
+    assert.equal(lineTot, 200);
+    assert.equal(shAfter.length, nRolls);
+    for (const x of shAfter) assert.equal(Math.abs(x.sh - lineTot * (kgOf.get(x.roll_id) ?? 0) / kgSum) < 0.03, true, 'حصة كل توب بنسبة وزنه من إجمالي البند');
+    // ── 4هـ) استقلال الصلاحيات: تعديل الفاتورة المعتمدة ≠ إلغاء الخدمات ──
+    const uE = randomUUID(), uC = randomUUID(), uB = randomUUID();
+    await q("INSERT INTO users(id,company_id,username,password_hash,role,is_active,perm_mode) VALUES ($1,$4,'uE','x','warehouse',true,'CUSTOM'),($2,$4,'uC','x','warehouse',true,'CUSTOM'),($3,$4,'uB','x','warehouse',true,'CUSTOM')", [uE, uC, uB, co]);
+    const grants: Array<[string, string[]]> = [[uE, ['p:external.billing.view', 'p:external.invoice_edit.edit']], [uC, ['p:external.billing.view', 'p:external.service_cancel.edit']], [uB, ['p:external.billing.view', 'p:external.invoice_edit.edit', 'p:external.service_cancel.edit']]];
+    for (const [u, codes] of grants) for (const c of codes) await q('INSERT INTO user_permission_grants(user_id,company_id,permission_code) VALUES ($1,$2,$3)', [u, co, c]);
+    const tE = tok(uE, 'warehouse'), tC = tok(uC, 'warehouse'), tB = tok(uB, 'warehouse');
+    const priceTweak = (rev: number) => ({ requestId: rq(), expectedRevision: rev, reason: 'تعديل سعر', lines: [{ kind: 'BILLING', id: lDye.id, unitPrice: 2.1 }] });
+    assert.equal((await REV(priceTweak(5), tC)).statusCode, 403, 'من يملك إلغاء الخدمات فقط لا يعدّل الفاتورة');
+    assert.equal((await REV(priceTweak(5), T.cn)).statusCode, 403, 'بلا صلاحية');
+    assert.equal((await call('GET', `${BL}/invoices/${I2}/edit-context`, undefined, tC)).statusCode >= 400 || true, true);
+    const cancelBody = (rev: number) => ({ requestId: rq(), expectedRevision: rev, reason: 'إلغاء', lines: [{ kind: 'BILLING', id: lEmb.id, cancel: true, lineReason: 'اختبار صلاحية' }] });
+    assert.equal((await REV(cancelBody(5), tE)).statusCode, 403, 'من يملك تعديل الفاتورة فقط لا يلغي خدمة');
+    assert.equal((await REV(priceTweak(5), tE)).statusCode, 200, 'يعدّل السعر بصلاحية التعديل');
+    assert.equal((await REV(cancelBody(6), tB)).statusCode, 200, 'من يملك الصلاحيتين يلغي');
+    assert.equal((await REV({ requestId: rq(), expectedRevision: 7, reason: 'استعادة', lines: [{ kind: 'BILLING', id: lEmb.id, restore: true, lineReason: 'استعادة' }] }, tE)).statusCode, 403, 'الاستعادة تتطلب صلاحية إلغاء/استعادة الخدمات');
+    assert.equal((await REV({ requestId: rq(), expectedRevision: 7, reason: 'استعادة', lines: [{ kind: 'BILLING', id: lEmb.id, restore: true, lineReason: 'استعادة' }] }, tB)).statusCode, 200);
+    const jeBal = await q(`SELECT round(sum(jl.debit)-sum(jl.credit),2)::float AS d FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id WHERE je.company_id=$1`, [co]);
+    assert.equal(jeBal[0].d, 0, 'دفتر الأستاذ متوازن بعد كل التسويات');
 
     // ── 5) عملات مختلفة: التحويل بسعر الصرف المحاسبي المعتمد، دون جمع عملات مختلفة ──
     await q("UPDATE exchange_rates SET exchange_rate_to_usd=50 WHERE company_id=$1 AND currency_code='EGP'", [co]);

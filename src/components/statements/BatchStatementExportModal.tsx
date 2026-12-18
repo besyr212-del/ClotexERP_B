@@ -16,7 +16,7 @@ import { buildFabricRowsFromSaleInvoices } from '../../lib/customerStatementFilt
 import { sendTelegramAccountStatementPdf, sendTelegramStatementPdf } from '../../lib/telegramStatement';
 import { useToast } from '../NonBlockingToast';
 import { getCustomerStatement, getSupplierServiceInvoiceDetails, getSupplierStatement, getSupplierStatementByCurrency } from '../../lib/api/partyStatementsApi';
-import type { StatementViewMode } from '../../lib/supplierStatementServiceDetail';
+import { applyOperationalView, type StatementViewMode } from '../../lib/supplierStatementServiceDetail';
 import { runInBatches } from '../../lib/runInBatches';
 import { loadCustomerSaleInvoiceDetails } from '../../lib/customerStatementInvoiceDetails';
 import i18n from '../../i18n/config';
@@ -343,11 +343,12 @@ export function BatchStatementExportModal({
               ? await getCustomerStatement(item.party.id, { fromDate: item.fromDate, toDate: item.toDate })
               : await getSupplierStatement(item.party.id, { fromDate: item.fromDate, toDate: item.toDate, ...(nativeCur ? { currency: nativeCur } : {}) });
 
-          const statement = statementRes.data;
-          const serviceInvoices = type === 'supplier'
-            ? ((await getSupplierServiceInvoiceDetails(item.party.id, { fromDate: item.fromDate, toDate: item.toDate }).catch(() => null))?.data ?? [])
-                .filter((iv) => iv.supplierInvoiceDate >= item.fromDate && iv.supplierInvoiceDate <= item.toDate)
+          // كل فواتير المورد حتى نهاية الفترة (لقيود التسوية)، ثم تُقيَّد فواتير العرض بالفترة
+          const allSvc = type === 'supplier'
+            ? ((await getSupplierServiceInvoiceDetails(item.party.id, { toDate: item.toDate }).catch(() => null))?.data ?? [])
             : [];
+          const statement = type === 'supplier' && viewMode === 'current' ? applyOperationalView(statementRes.data, allSvc) : statementRes.data;
+          const serviceInvoices = allSvc.filter((iv) => iv.supplierInvoiceDate >= item.fromDate && iv.supplierInvoiceDate <= item.toDate);
           const partyName =
             type === 'customer'
               ? statement.customer?.name || (item.party as Customer).name

@@ -564,6 +564,8 @@ function renderAccountStatementHtml(options: {
         small(`مرجع المورد: ${safeText(inv.supplierInvoiceNo)}`),
         info.papers.filter((p) => p !== inv.supplierInvoiceNo).length ? small(`مصبغة: ${safeText(info.papers.filter((p) => p !== inv.supplierInvoiceNo).join('، '))}`) : '',
         small(`قيد: ${safeText(row.documentNo)}`),
+        (inv.revisionNo ?? 0) > 0 ? small(`<b>معدّلة × ${inv.revisionNo}</b> — القيمة الحالية ${cur} ${fmt(inv.total)}${options.viewMode === 'detail' ? ' (التسويات سطور مستقلة أدناه)' : ''}`) : '',
+        (inv.laterAdjustments ?? 0) !== 0 ? small(`تسويات لاحقة بعد نهاية الفترة (${fmt(inv.laterAdjustments!)}) غير محتسبة هنا`) : '',
       ].join('');
       const fabricCell = (info.fabrics.length ? safeText(info.fabrics.join('، ')) : DASH) + (info.designs.length ? small(`دسان: ${safeText(info.designs.join('، '))}`) : '');
       const priceCell = info.singlePrice != null ? `${fmt(info.singlePrice)} <span style="font-size:8px;color:#64748b;">${cur}</span>` : 'متعدد';

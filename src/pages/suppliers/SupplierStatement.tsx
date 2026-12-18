@@ -3,7 +3,7 @@ import { useLiveRefresh } from '../../lib/liveSync';
 import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser, canSeeFinanceUser } from '../../lib/priceAccess';
-import { buildServiceDetailGroups, serviceSummaryWhatsAppLines, summarizeServiceInvoices } from '../../lib/supplierStatementServiceDetail';
+import { applyOperationalView, buildServiceDetailGroups, serviceSummaryWhatsAppLines, summarizeServiceInvoices } from '../../lib/supplierStatementServiceDetail';
 import { InvoicePriceEditModal } from '../../components/statements/InvoicePriceEditModal';
 import { ServiceInvoiceEditModal } from '../../components/statements/ServiceInvoiceEditModal';
 import React, { useMemo, useState, useEffect } from 'react';
@@ -94,7 +94,7 @@ const SupplierStatementInner = () => {
   const [statementRefreshTick, setStatementRefreshTick] = useState(0);
   // تحديث حيّ لكشف الحساب (حدّ أدنى 20ث بين تحديثين: كشف ثقيل) مع بقاء التواريخ والمورد المختار
   useLiveRefresh(['suppliers', 'accounts', 'treasury', 'purchases', 'external'], () => setStatementRefreshTick((n) => n + 1), 20000);
-  const [accountStatement, setAccountStatement] = useState<PartyStatementData | null>(null);
+  const [rawAccountStatement, setAccountStatement] = useState<PartyStatementData | null>(null);
   // تعديل أسعار الفواتير من الكشف (يتطلب صلاحية التسعير؛ الخادم يتحقق أيضاً)
   const [priceMe, setPriceMe] = useState<AuthUser | null>(null);
   useEffect(() => { void fetchMe().then(setPriceMe).catch(() => setPriceMe(null)); }, []);
@@ -345,6 +345,11 @@ const SupplierStatementInner = () => {
     };
   }, [selectedSupplierId, fromDate, toDate, statementRefreshTick]);
 
+  // العرض الحالي يدمج قيود التسوية بسطر الفاتورة؛ كل المخرجات (شاشة/طباعة/PDF/Excel/مشاركة) تقرأ من هذا الكشف نفسه
+  const accountStatement = useMemo(
+    () => (rawAccountStatement && statementViewMode === 'current' ? applyOperationalView(rawAccountStatement, serviceInvoices) : rawAccountStatement),
+    [rawAccountStatement, serviceInvoices, statementViewMode],
+  );
   const stmtCur = nativeFetchCurrency ?? 'USD';
   const invoiceByEntryNo = useMemo(() => {
     const mp = new Map<string, ServiceInvoiceDetail>();
@@ -1324,6 +1329,9 @@ const SupplierStatementInner = () => {
                     </div>
                     {svcInv && (
                       <div>
+                        <button type="button" data-testid="statement-edit-svc-m" onClick={() => setSvcEditInvoiceId(svcInv.invoiceId)}
+                          className="ml-1 rounded bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800">تعديل</button>
+                        {(svcInv.revisionNo ?? 0) > 0 && <span data-testid="statement-svc-revised-m" className="ml-1 rounded bg-amber-100 px-1.5 py-1 text-[10px] font-bold text-amber-800">معدّلة × {svcInv.revisionNo}</span>}
                         <button type="button" data-testid="statement-expand-svc-m" className="rounded bg-indigo-50 px-2 py-1 text-[11px] font-bold text-indigo-700"
                           onClick={() => setExpandedEntryNos((prev) => { const n = new Set(prev); if (n.has(row.documentNo)) n.delete(row.documentNo); else n.add(row.documentNo); return n; })}>
                           {open ? 'إخفاء التفاصيل' : 'تفاصيل الفاتورة'}
