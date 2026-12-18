@@ -75,6 +75,7 @@
   "table.colFabric": "الخامة",
   "table.colFabricCode": "كود الخامة",
   "table.colColor": "اللون",
+  "table.colColorCode": "كود اللون",
   "table.colLength": "الطول",
   "table.colStickerPrint": "طباعة الستيكر",
   "table.colWarehouse": "المستودع",

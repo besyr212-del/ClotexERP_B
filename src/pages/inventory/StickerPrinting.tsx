@@ -267,6 +267,7 @@ const RollRow = ({
       }) || '—'}
     </td>
     <td className="py-2 px-3 text-slate-500">{roll.color_name_ar ?? roll.color_name_tr ?? '—'}</td>
+    <td className="py-2 px-3 font-mono text-xs text-slate-600">{roll.color_code || '—'}</td>
     <td className="py-2 px-3 font-mono text-slate-600">
       {roll.length_m ? `${parseFloat(roll.length_m).toFixed(2)} ${t('units.meterAbbr')}` : '—'}
     </td>
@@ -1108,6 +1109,7 @@ useEffect(() => {
                           {sortBy === 'color_name_ar' && (sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
                         </button>
                       </th>
+                      <th className="text-right py-2 px-3 font-bold text-slate-600">{t('table.colColorCode')}</th>
                       <th className="text-right py-2 px-3 font-bold text-slate-600">{t('table.colLength')}</th>
                       <th className="text-right py-2 px-3 font-bold text-slate-600">{t('table.colStickerPrint')}</th>
                       <th className="text-right py-2 px-3 font-bold text-slate-600">اللوط</th>
@@ -1117,10 +1119,10 @@ useEffect(() => {
                   </thead>
                   <tbody>
                     {rollsLoading && (
-                      <tr><td colSpan={10} className="py-8 text-center text-slate-400"><RefreshCw className="w-5 h-5 animate-spin mx-auto" /></td></tr>
+                      <tr><td colSpan={11} className="py-8 text-center text-slate-400"><RefreshCw className="w-5 h-5 animate-spin mx-auto" /></td></tr>
                     )}
                     {!rollsLoading && visibleRolls.length === 0 && (
-                      <tr><td colSpan={10} className="py-8 text-center text-slate-400">{t('table.noRolls')}</td></tr>
+                      <tr><td colSpan={11} className="py-8 text-center text-slate-400">{t('table.noRolls')}</td></tr>
                     )}
                     {!rollsLoading && visibleRolls.map(r => (
                       <RollRow key={r.id} roll={r} selected={selectedIds.has(r.id)} onToggle={() => toggleRoll(r.id)} />

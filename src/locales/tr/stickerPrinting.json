@@ -75,6 +75,7 @@
   "table.colFabric": "Kumaş",
   "table.colFabricCode": "Kumaş Kodu",
   "table.colColor": "Renk",
+  "table.colColorCode": "Renk Kodu",
   "table.colLength": "Uzunluk",
   "table.colStickerPrint": "Etiket Baskısı",
   "table.colWarehouse": "Depo",
