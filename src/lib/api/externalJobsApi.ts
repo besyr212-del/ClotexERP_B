@@ -59,6 +59,8 @@ export interface PreparationType {
 export interface CreateProcessingJobPayload {
   /** حفظ كمسودة: تحجز الأتواب دون إخراجها من المخزون ويؤكدها من يملك صلاحية التأكيد. */
   saveAsDraft?: boolean;
+  /** موقع المورد للإرسالية (اختياري). */
+  locationId?: string | null;
   previousJobId?: string | null;
   /** إعادة إرسال لنفس الجهة (بنوع يختاره المستخدم صراحةً): مجانية/تبديل/مدفوعة. */
   reworkKind?: 'FREE_REDO' | 'REPLACEMENT' | 'PAID_REDO' | null;
@@ -131,6 +133,10 @@ export interface ExternalJobLine {
 export interface ExternalJobDetail extends ExternalJob {
   lines: ExternalJobLine[];
   supplier_phone?: string | null;
+  /** موقع الإرسالية المختار (لقطة تاريخية وقت الإنشاء). */
+  dispatch_location_id?: string | null;
+  dispatch_location_name?: string | null;
+  dispatch_location_url?: string | null;
   preparation_type_default_waste_pct?: string | number | null;
 }
 

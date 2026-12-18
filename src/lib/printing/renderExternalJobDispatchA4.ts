@@ -26,6 +26,8 @@ function formatNum(n: unknown, digits = 2): string {
 export function renderExternalJobDispatchA4Html(opts: {
   job: ExternalJobDetail;
   lang: 'ar' | 'tr';
+  /** QR جاهز (SVG) لرابط موقع الإرسالية؛ يُولَّد في المستدعي لأن توليد QR غير متزامن. */
+  locationQrSvg?: string;
 }): string {
   const { job, lang } = opts;
   const dir = lang === 'ar' ? 'rtl' : 'ltr';
@@ -111,6 +113,7 @@ export function renderExternalJobDispatchA4Html(opts: {
       <div class="row"><span class="lbl">${t('print.date')}:</span><span class="val">${escapeHtml(job.sent_date)}</span></div>
       <div class="row"><span class="lbl">${t('print.party')}:</span><span class="val">${escapeHtml(job.supplier_name)}</span></div>
       <div class="row"><span class="lbl">${t('print.phone')}:</span><span class="val mono">${escapeHtml(job.supplier_phone || '—')}</span></div>
+      ${job.dispatch_location_url ? `<div class="row"><span class="lbl">${lang === 'ar' ? 'الموقع' : 'Konum'}:</span><span class="val">${escapeHtml(job.dispatch_location_name || '')} — <a href="${escapeHtml(job.dispatch_location_url)}" style="color:#1d4ed8">${escapeHtml(job.dispatch_location_url)}</a>${opts.locationQrSvg ? `<span style="display:inline-block;width:70px;height:70px;vertical-align:middle;margin-inline-start:8px">${opts.locationQrSvg}</span>` : ''}</span></div>` : ''}
       ${isProcessing ? `
       <div class="row"><span class="lbl">${t('print.preparationType')}:</span><span class="val">${escapeHtml(job.preparation_type_name || '—')}</span></div>
       <div class="row"><span class="lbl">${t('processingNew.summaryOrderNo')}:</span><span class="val mono">#${escapeHtml(job.supplier_order_no ?? '—')}</span></div>

@@ -1,4 +1,5 @@
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { listPartyLocations, type PartyLocation } from '../../lib/api/partyMetaApi';
 import { ExternalOrderLinePicker } from '../../components/purchases/ExternalOrderLinePicker';
 import { ExternalReworkPanel } from '../../components/purchases/ExternalReworkPanel';
 import type { ReworkKind } from '../../lib/api/externalMfgApi';
@@ -47,6 +48,15 @@ export const ExternalJobProcessingNew = () => {
 
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]);
   const [supplierId, setSupplierId] = useState('');
+  const [supplierLocations, setSupplierLocations] = useState<PartyLocation[]>([]);
+  const [locationId, setLocationId] = useState('');
+  useEffect(() => {
+    setLocationId(''); setSupplierLocations([]);
+    if (!supplierId) return;
+    let cancelled = false;
+    void listPartyLocations('suppliers', supplierId).then((r) => { if (cancelled) return; setSupplierLocations(r); const p = r.find((x) => x.is_primary); if (p) setLocationId(p.id); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [supplierId]);
   const [supplierSearch, setSupplierSearch] = useState('');
 
   const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
@@ -246,6 +256,7 @@ export const ExternalJobProcessingNew = () => {
         previousJobId: previousJobId.trim() || null,
         ...(previousJobId.trim() && reworkKind ? { reworkKind, reworkReason: reworkReason.trim() } : {}),
         supplierId,
+        ...(locationId ? { locationId } : {}),
         fabricStage,
         preparationTypeId: preparationTypeId || undefined,
         services: hasServices ? servicesPayload(pickerVal, pickerRolls) : undefined,
@@ -351,6 +362,15 @@ export const ExternalJobProcessingNew = () => {
                 <SmartPartySearch options={filteredSuppliers} selectedId={supplierId} onSelect={(id: string) => { setSupplierId(id); }} placeholder={t('processingNew.chooseParty')} className="min-w-[180px]" />
                 {suppliers.length === 0 && (
                   <p className="text-xs text-amber-700">{t('processingNew.noSuppliersAtAll')}</p>
+                )}
+                {supplierLocations.length > 0 && (
+                  <div className="pt-1" data-testid="dispatch-location-field">
+                    <label className="text-xs font-bold text-slate-600">موقع الإرسالية (اختياري)</label>
+                    <select value={locationId} onChange={(e) => setLocationId(e.target.value)} className="mt-0.5 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs">
+                      <option value="">بدون موقع</option>
+                      {supplierLocations.map((l) => <option key={l.id} value={l.id}>{l.name}{l.is_primary ? ' (رئيسي)' : ''}</option>)}
+                    </select>
+                  </div>
                 )}
               </div>
               <div className="space-y-1.5">

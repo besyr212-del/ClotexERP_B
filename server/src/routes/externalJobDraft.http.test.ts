@@ -105,6 +105,18 @@ test('external job draft: reserve without stock movement, edit rolls, independen
     const direct = await call('POST', '/api/external-jobs/processing', body([r2]), maker); // البند 19: صاحب الإنشاء يرسل مباشرة بلا اعتماد إضافي
     assert.equal(direct.statusCode, 201, direct.body);
     assert.equal((await q('SELECT document_status s FROM external_jobs WHERE id=$1', [data<{ id: string }>(direct).id]))[0].s, 'CONFIRMED');
+    // موقع الإرسالية (اختياري): لقطة الاسم والرابط على المستند؛ موقع مورد آخر أو غير موجود مرفوض
+    const rx = await mkRoll(itA, 30, 6);
+    const [locOk] = await q("INSERT INTO party_locations(company_id,party_kind,party_id,name,maps_url,is_primary) VALUES ($1,'SUPPLIER',$2,'المصبغة','https://maps.app.goo.gl/abc',true) RETURNING id", [co, s1]);
+    const [locOther] = await q("INSERT INTO party_locations(company_id,party_kind,party_id,name,maps_url) VALUES ($1,'SUPPLIER',$2,'آخر','https://maps.app.goo.gl/zzz') RETURNING id", [co, randomUUID()]);
+    assert.ok((await call('POST', '/api/external-jobs/processing', body([rx], { saveAsDraft: true, locationId: locOther.id }), maker)).statusCode >= 400, 'موقع مورد آخر مرفوض');
+    assert.ok((await call('POST', '/api/external-jobs/processing', body([rx], { saveAsDraft: true, locationId: randomUUID() }), maker)).statusCode >= 400, 'موقع غير موجود مرفوض');
+    const withLoc = await call('POST', '/api/external-jobs/processing', body([rx], { saveAsDraft: true, locationId: locOk.id }), maker);
+    assert.equal(withLoc.statusCode, 201, withLoc.body);
+    const jl = (await q('SELECT dispatch_location_id, dispatch_location_name, dispatch_location_url FROM external_jobs WHERE id=$1', [data<{ id: string }>(withLoc).id]))[0];
+    assert.deepEqual([jl.dispatch_location_id, jl.dispatch_location_name, jl.dispatch_location_url], [locOk.id, 'المصبغة', 'https://maps.app.goo.gl/abc']);
+    await q("UPDATE party_locations SET name='اسم جديد', maps_url='https://maps.app.goo.gl/changed' WHERE id=$1", [locOk.id]);
+    assert.equal((await q('SELECT dispatch_location_name n FROM external_jobs WHERE id=$1', [data<{ id: string }>(withLoc).id]))[0].n, 'المصبغة', 'اللقطة التاريخية لا تتأثر بتعديل الموقع');
     setPoolOverrideForTests(null as never);
   } finally {
     await db.query('ROLLBACK').catch(() => undefined);

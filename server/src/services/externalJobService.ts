@@ -796,6 +796,8 @@ const processingCreateSchema = z.object({
   traceabilityOnly: z.boolean().default(false),
   /** قرار بشير: حفظ كمسودة (تحجز الأتواب بلا حركة مخزون) أو إرسال مباشر. */
   saveAsDraft: z.boolean().optional(),
+  /** موقع المورد المختار للإرسالية (اختياري): تُحفظ لقطة الاسم والرابط على المستند. */
+  locationId: z.string().uuid().nullable().optional(),
 });
 
 export async function createProcessingExternalJob(
@@ -970,6 +972,13 @@ export async function createProcessingExternalJob(
     ],
   );
   const jobId = ins.rows[0].id;
+  if (input.locationId) {
+    const loc = await client.query<{ id: string; name: string; maps_url: string }>(
+      `SELECT id, name, maps_url FROM party_locations WHERE id=$1 AND company_id=$2 AND party_kind='SUPPLIER' AND party_id=$3 AND is_active`,
+      [input.locationId, companyId, input.supplierId]);
+    if (!loc.rows.length) throw Object.assign(new Error('موقع المورد المختار غير صالح'), { code: 'VALIDATION' });
+    await client.query(`UPDATE external_jobs SET dispatch_location_id=$2, dispatch_location_name=$3, dispatch_location_url=$4 WHERE id=$1`, [jobId, loc.rows[0].id, loc.rows[0].name, loc.rows[0].maps_url]);
+  }
 
   let totalM = 0;
   let totalKg = 0;

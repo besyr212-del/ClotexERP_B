@@ -206,10 +206,14 @@ export const ExternalJobReceipt = () => {
     }
   };
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     if (!job) return;
     const lang: 'ar' | 'tr' = i18n.language === 'tr' ? 'tr' : 'ar';
-    const html = renderExternalJobDispatchA4Html({ job, lang });
+    let locationQrSvg: string | undefined;
+    if (job.dispatch_location_url) {
+      try { locationQrSvg = await (await import('../../lib/printing/qrGenerator')).generateQrSvg(job.dispatch_location_url, { size: 70, margin: 1 }); } catch { /* يُطبع الرابط بلا QR */ }
+    }
+    const html = renderExternalJobDispatchA4Html({ job, lang, locationQrSvg });
     const ok = openDocumentPrintWindow(html, job.job_no);
     if (!ok) showToast({ type: 'error', message: t('processingNew.printPopupBlocked') });
   };
