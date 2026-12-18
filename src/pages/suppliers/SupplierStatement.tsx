@@ -3,6 +3,7 @@ import { useLiveRefresh } from '../../lib/liveSync';
 import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser, canSeeFinanceUser } from '../../lib/priceAccess';
+import { buildServiceDetailGroups, serviceSummaryWhatsAppLines, summarizeServiceInvoices } from '../../lib/supplierStatementServiceDetail';
 import { InvoicePriceEditModal } from '../../components/statements/InvoicePriceEditModal';
 import { ServiceInvoiceEditModal } from '../../components/statements/ServiceInvoiceEditModal';
 import React, { useMemo, useState, useEffect } from 'react';
@@ -351,24 +352,13 @@ const SupplierStatementInner = () => {
     return mp;
   }, [serviceInvoices]);
 
-  // العرض التفصيلي: تجميع حسب الخامة/الدسان/اللون ثم الخدمة؛ الأتواب والأمتار الفعلية مرة واحدة لكل (استلام، خامة).
-  const detailGroups = useMemo(() => {
-    const groups = new Map<string, { key: string; fabric: string; design: string; colors: string; rolls: number; meters: number; seen: Set<string>; services: Map<string, { service: string; qty: number; total: number; unit: string; currency: string }> }>();
-    for (const iv of serviceInvoices) {
-      if (iv.supplierInvoiceDate < fromDate || iv.supplierInvoiceDate > toDate) continue;
-      for (const l of iv.lines) {
-        const key = [l.fabricId ?? '', l.designCode ?? '', l.colors].join('|');
-        let g = groups.get(key);
-        if (!g) { g = { key, fabric: l.fabricName ?? '—', design: l.designCode || l.internalCode || '', colors: l.colors, rolls: 0, meters: 0, seen: new Set(), services: new Map() }; groups.set(key, g); }
-        const phys = `${l.jobNo}|${l.dyePaperNo ?? ''}|${l.fabricId ?? ''}`;
-        if (!g.seen.has(phys)) { g.seen.add(phys); g.rolls += l.physicalRolls; g.meters += l.physicalMeters; }
-        const sk = `${l.service}|${l.currency ?? ''}|${l.pricingUnit}`;
-        const sv = g.services.get(sk) ?? { service: l.service, qty: 0, total: 0, unit: l.pricingUnit === 'METER' ? 'م' : l.pricingUnit === 'KG' ? 'كغ' : l.pricingUnit === 'ROLL' ? 'توب' : '', currency: l.currency ?? iv.currency };
-        sv.qty += l.qty; sv.total += l.total; g.services.set(sk, sv);
-      }
-    }
-    return Array.from(groups.values()).map((g) => ({ ...g, services: Array.from(g.services.values()) }));
-  }, [serviceInvoices, fromDate, toDate]);
+  // فواتير المصنعية ضمن الفترة + تفصيلها: منطق مشترك مع الطباعة/PDF/Excel/المشاركة (supplierStatementServiceDetail).
+  const periodServiceInvoices = useMemo(
+    () => serviceInvoices.filter((iv) => iv.supplierInvoiceDate >= fromDate && iv.supplierInvoiceDate <= toDate),
+    [serviceInvoices, fromDate, toDate],
+  );
+  const detailGroups = useMemo(() => buildServiceDetailGroups(periodServiceInvoices), [periodServiceInvoices]);
+  const serviceSummary = useMemo(() => summarizeServiceInvoices(periodServiceInvoices), [periodServiceInvoices]);
 
   const currencyStrips = useMemo(() => {
     const rates: Record<string, number> = {};
@@ -513,31 +503,24 @@ const SupplierStatementInner = () => {
   const displaySupplierBalanceType = (value: 'دائن للمورد' | 'مدين لنا'): string =>
     value === 'دائن للمورد' ? t('labels.creditToSupplier') : t('labels.debitToUs');
 
+  const buildAccountHtml = () => renderSupplierAccountStatementPdfHtml({
+    supplierCompany: accountStatement!.supplier!.name, supplierName: null, supplierPhone: accountStatement!.supplier!.phone ?? null,
+    fromDate, toDate, openingBalance: accountStatement!.openingBalance, rows: accountStatement!.rows, totals: accountStatement!.totals, currencyStripsHtml,
+    serviceInvoices: periodServiceInvoices, viewMode: statementViewMode,
+  });
+
   const handleExportExcel = () => {
     if (!accountStatement?.supplier) { showToast({ type: 'warning', message: t('toast.loadDataOrChooseSupplier') }); return; }
-    exportHtmlToExcel(renderSupplierAccountStatementPdfHtml({
-      supplierCompany: accountStatement.supplier.name, supplierName: null, supplierPhone: accountStatement.supplier.phone ?? null,
-      fromDate, toDate, openingBalance: accountStatement.openingBalance, rows: accountStatement.rows, totals: accountStatement.totals, currencyStripsHtml,
-    }), buildSupplierStatementFileName(accountStatement.supplier.name, fromDate, toDate), 'كشف');
+    exportHtmlToExcel(buildAccountHtml(), buildSupplierStatementFileName(accountStatement.supplier.name, fromDate, toDate) + (statementViewMode === 'detail' ? '_تفصيلي' : ''), 'كشف');
   };
 
   const handleExportPDF = async () => {
     try {
       if (accountStatement?.supplier) {
-        const pdfHtml = renderSupplierAccountStatementPdfHtml({
-          supplierCompany: accountStatement.supplier.name,
-          supplierName: null,
-          supplierPhone: accountStatement.supplier.phone ?? null,
-          fromDate,
-          toDate,
-          openingBalance: accountStatement.openingBalance,
-          rows: accountStatement.rows,
-          totals: accountStatement.totals,
-          currencyStripsHtml,
-        });
+        const pdfHtml = buildAccountHtml();
         await exportPrintHtmlToPdf(
           pdfHtml,
-          buildSupplierStatementFileName(accountStatement.supplier.name, fromDate, toDate),
+          buildSupplierStatementFileName(accountStatement.supplier.name, fromDate, toDate) + (statementViewMode === 'detail' ? '_تفصيلي' : ''),
         );
         return;
       }
@@ -566,19 +549,7 @@ const SupplierStatementInner = () => {
   };
 
   const buildStatementPrintHtml = () => {
-    if (accountStatement?.supplier) {
-      return renderSupplierAccountStatementPdfHtml({
-        supplierCompany: accountStatement.supplier.name,
-        supplierName: null,
-        supplierPhone: accountStatement.supplier.phone ?? null,
-        fromDate,
-        toDate,
-        openingBalance: accountStatement.openingBalance,
-        rows: accountStatement.rows,
-        totals: accountStatement.totals,
-        currencyStripsHtml,
-      });
-    }
+    if (accountStatement?.supplier) return buildAccountHtml();
     if (!selectedSupplier) return '';
     return renderSupplierStatementPdfHtml({
       supplierName: selectedSupplier.name,
@@ -597,7 +568,7 @@ const SupplierStatementInner = () => {
     selectedSupplier?.company || selectedSupplier?.name || accountStatement?.supplier?.name || t('labels.supplierFallback'),
     fromDate,
     toDate,
-  )}.pdf`;
+  )}${statementViewMode === 'detail' ? '_تفصيلي' : ''}.pdf`;
 
   const formatDuesMoney = (value: number) =>
     Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -805,22 +776,36 @@ const SupplierStatementInner = () => {
   };
 
   const handleShareWhatsApp = () => {
-    if (!selectedSupplier || visibleItems.length === 0) {
+    const hasAccount = Boolean(accountStatement?.supplier);
+    if (!selectedSupplier || (visibleItems.length === 0 && !hasAccount)) {
       showToast({ type: 'warning', message: t('toast.loadStatementDataFirst') });
       return;
     }
 
     const loc = i18n.language === 'ar' ? 'ar' : 'tr';
+    const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const stmt = accountStatement;
+    const closing = stmt?.totals.closingBalance ?? 0;
     const message = [
       t('whatsapp.supplierStatementHeader', { ns: 'terminology', company: selectedSupplier.company }),
       ...(sameNameAs(selectedSupplier.name, selectedSupplier.company) ? [] : [t('whatsapp.supplierRepresentative', { ns: 'terminology', name: selectedSupplier.name })]),
       t('whatsapp.periodRange', { ns: 'terminology', from: fromDate, to: toDate }),
-      t('whatsapp.itemsLineCount', { ns: 'terminology', count: totals.itemCount }),
-      t('whatsapp.totalRolls', { ns: 'terminology', count: totals.totalRolls.toLocaleString(loc) }),
-      t('whatsapp.totalQuantitiesLengths', { ns: 'terminology', amount: totals.totalQuantity.toLocaleString(loc) }),
-      t('whatsapp.totalPurchases', { ns: 'terminology', amount: totals.totalAmount.toLocaleString(loc) }),
-      t('whatsapp.totalSettlement', { ns: 'terminology', amount: totals.totalPayments.toLocaleString(loc) }),
-      t('whatsapp.balanceWithType', { ns: 'terminology', type: displaySupplierBalanceType(balance.type), amount: balance.amount.toLocaleString(loc) }),
+      `العرض: ${statementViewMode === 'detail' ? 'تفصيلي' : 'الحالي'}`,
+      // الأرقام المالية من كشف الحساب نفسه (بعملته الأصلية) — لا من جدول المشتريات وحده
+      ...(stmt ? [
+        `الرصيد الافتتاحي: ${money(stmt.openingBalance)} ${stmtCur}`,
+        `إجمالي المدين: ${money(stmt.totals.debit)} ${stmtCur}`,
+        `إجمالي الدائن: ${money(stmt.totals.credit)} ${stmtCur}`,
+        `الرصيد النهائي (${displaySupplierBalanceType(closing >= 0 ? 'دائن للمورد' : 'مدين لنا')}): ${money(Math.abs(closing))} ${stmtCur}`,
+      ] : []),
+      ...(visibleItems.length > 0 ? [
+        t('whatsapp.itemsLineCount', { ns: 'terminology', count: totals.itemCount }),
+        t('whatsapp.totalRolls', { ns: 'terminology', count: totals.totalRolls.toLocaleString(loc) }),
+        t('whatsapp.totalQuantitiesLengths', { ns: 'terminology', amount: totals.totalQuantity.toLocaleString(loc) }),
+        t('whatsapp.totalPurchases', { ns: 'terminology', amount: totals.totalAmount.toLocaleString(loc) }),
+        t('whatsapp.totalSettlement', { ns: 'terminology', amount: totals.totalPayments.toLocaleString(loc) }),
+      ] : []),
+      ...serviceSummaryWhatsAppLines(serviceSummary, statementViewMode, detailGroups),
       t('whatsapp.generatedByBrand', { ns: 'terminology', brand: BRAND.name, tagline: BRAND.tagline, descriptionAr: BRAND.descriptionAr }),
     ].join('\n');
 
@@ -841,17 +826,7 @@ const SupplierStatementInner = () => {
       if (accountStatement?.supplier) {
         const closing = accountStatement.totals.closingBalance;
         const closingLabel = closing >= 0 ? displaySupplierBalanceType('دائن للمورد') : displaySupplierBalanceType('مدين لنا');
-        const pdfHtml = renderSupplierAccountStatementPdfHtml({
-          supplierCompany: accountStatement.supplier.name,
-          supplierName: null,
-          supplierPhone: accountStatement.supplier.phone ?? null,
-          fromDate,
-          toDate,
-          openingBalance: accountStatement.openingBalance,
-          rows: accountStatement.rows,
-          totals: accountStatement.totals,
-          currencyStripsHtml,
-        });
+        const pdfHtml = buildAccountHtml();
         await sendTelegramAccountStatementPdf({
           partyType: 'supplier',
           partyId: accountStatement.supplier.id,
@@ -866,7 +841,7 @@ const SupplierStatementInner = () => {
           currency: accountStatement.rows[0]?.currency ?? 'USD',
           rowsCount: accountStatement.rows.length,
           pdfHtml,
-          fileName: `supplier-account-statement-${accountStatement.supplier.id}-${fromDate}-${toDate}.pdf`,
+          fileName: `supplier-account-statement-${accountStatement.supplier.id}-${fromDate}-${toDate}${statementViewMode === 'detail' ? '-detailed' : ''}.pdf`,
         });
         showToast({ type: 'success', message: t('toast.telegramSent') });
         return;
@@ -1183,23 +1158,49 @@ const SupplierStatementInner = () => {
                       </div>
                     </>
                   )}
-                  <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
-                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalQuantity')}</p>
-                    <p className="text-2xl font-bold text-blue-600">{totals.totalQuantity.toLocaleString()}</p>
-                    <p className="text-[11px] text-slate-400 mt-1">{t('summary.quantityFromPurchasesSuffix')}</p>
-                  </div>
-                  <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
-                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalRolls')}</p>
-                    <p className="text-2xl font-bold text-violet-600">{totals.totalRolls.toLocaleString()}</p>
-                    <p className="text-[11px] text-slate-400 mt-1">{t('summary.rollsFromPurchasesSuffix')}</p>
-                  </div>
+                  {visibleItems.length > 0 && (
+                    <>
+                      <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
+                        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalQuantity')}</p>
+                        <p className="text-2xl font-bold text-blue-600">{totals.totalQuantity.toLocaleString()}</p>
+                        <p className="text-[11px] text-slate-400 mt-1">{t('summary.quantityFromPurchasesSuffix')}</p>
+                      </div>
+                      <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
+                        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalRolls')}</p>
+                        <p className="text-2xl font-bold text-violet-600">{totals.totalRolls.toLocaleString()}</p>
+                        <p className="text-[11px] text-slate-400 mt-1">{t('summary.rollsFromPurchasesSuffix')}</p>
+                      </div>
+                    </>
+                  )}
+                  {serviceSummary.invoiceCount > 0 && (
+                    <>
+                      <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm" data-testid="svc-sum-rolls">
+                        <p className="text-xs font-semibold text-slate-500 mb-2">أتواب المصنعيات (فعلي)</p>
+                        <p className="text-2xl font-bold text-violet-600">{serviceSummary.rolls.toLocaleString()}</p>
+                        <p className="text-[11px] text-slate-400 mt-1">{serviceSummary.invoiceCount} فاتورة — بلا تكرار بتعدد الخدمات</p>
+                      </div>
+                      <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm" data-testid="svc-sum-meters">
+                        <p className="text-xs font-semibold text-slate-500 mb-2">أمتار المصنعيات (فعلي)</p>
+                        <p className="text-2xl font-bold text-blue-600">{serviceSummary.meters.toLocaleString()}</p>
+                        <p className="text-[11px] text-slate-400 mt-1">م</p>
+                      </div>
+                      {!hideFinancialColumns && (
+                        <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm" data-testid="svc-sum-total">
+                          <p className="text-xs font-semibold text-slate-500 mb-2">إجمالي المصنعيات</p>
+                          <p className="text-2xl font-bold text-emerald-600">{serviceSummary.net.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+                          <p className="text-[11px] text-slate-400 mt-1">{serviceSummary.currency}{serviceSummary.discount > 0 || serviceSummary.tax > 0 ? ' — صافي بعد الحسم/الضريبة' : ''}</p>
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
             )}
           </>
         )}
 
-        <div className="overflow-x-auto">
+        {/* جدول مشتريات الخامات: يُخفى كلياً عند عدم وجود مشتريات (كشف مصنعيات فقط) */}
+        {visibleItems.length > 0 && <div className="overflow-x-auto">
           <table className="w-full text-right text-sm">
             <thead className="bg-slate-800 text-slate-100 font-medium">
               <tr>
@@ -1242,7 +1243,7 @@ const SupplierStatementInner = () => {
               )}
             </tbody>
           </table>
-        </div>
+        </div>}
 
         <div className="border-t border-slate-200 bg-white">
           <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
