@@ -71,14 +71,39 @@ export const createInvoices = async (b: { supplierId: string; supplierInvoiceNo:
   (await apiFetch<{ ok: boolean; data: Array<{ id: string; invoiceNo: string; currency: string; total: number; capitalized: number; expensed: number }> }>(`${B}/invoices`, send('POST', b))).data;
 export const listInvoices = async (supplierId?: string) => (await apiFetch<{ ok: boolean; data: ServiceInvoice[] }>(`${B}/invoices${supplierId ? `?supplierId=${supplierId}` : ''}`)).data;
 export const voidInvoice = (id: string) => apiFetch<{ ok: boolean }>(`${B}/invoices/${id}/void`, send('POST', {}));
-export interface EditServiceInvoiceBody {
-  reason: string; supplierInvoiceNo?: string; supplierInvoiceDate?: string; notes?: string;
-  discount?: { type: 'FIXED' | 'PERCENT'; value: number } | null; tax?: { type: 'FIXED' | 'PERCENT'; value: number } | null;
-  prices?: Array<{ lineId: string; unitPrice: number }>;
+export type InvoiceLineKind = 'BILLING' | 'DIRECT' | 'EXTRA';
+export interface InvoiceEditLine {
+  id: string; kind: InvoiceLineKind; job_no?: string | null; dye_paper_no?: string | null; fabric_name?: string | null; design_code?: string | null; internal_code?: string | null;
+  colors?: string | null; color_codes?: string | null; physical_rolls?: number; physical_meters?: number; physical_kg?: number;
+  service_id: string; service_name: string; received_service_name?: string | null; description?: string | null; pricing_unit: PricingUnit;
+  received_qty?: number; accepted_qty?: number; billable_qty: number; unit_price: number; total: number; active: boolean; cancel_reason: string | null;
 }
-/** تعديل فاتورة مصنعية: إلغاء القديمة (قيد عكسي) وإصدار جديدة بالقيم المعدّلة في عملية واحدة. */
-export const editServiceInvoiceApi = async (id: string, b: EditServiceInvoiceBody) =>
-  (await apiFetch<{ ok: boolean; data: { id: string; invoiceNo: string; total: number; currency: string; replacedInvoiceNo: string; totalBefore: number } }>(`${B}/invoices/${id}/edit`, send('POST', b))).data;
+export interface InvoiceEditContext {
+  invoice: { id: string; invoice_no: string; source: string; status: string; revision_no: number; supplier_name: string; supplier_invoice_no: string; supplier_invoice_date: string; currency_code: string;
+    subtotal: number; discount_type: 'FIXED' | 'PERCENT' | null; discount_value: number | null; discount_amount: number; tax_type: 'FIXED' | 'PERCENT' | null; tax_value: number | null; tax_amount: number; total: number; notes: string | null };
+  lines: InvoiceEditLine[]; services: Array<{ id: string; name: string }>; canRevise?: boolean; canCancelService?: boolean;
+}
+export interface ReviseInvoiceBody {
+  requestId?: string; expectedRevision: number; reason: string; supplierInvoiceNo?: string; notes?: string;
+  discount?: { type: 'FIXED' | 'PERCENT'; value: number } | null; tax?: { type: 'FIXED' | 'PERCENT'; value: number } | null;
+  lines: Array<{ kind: InvoiceLineKind; id: string; unitPrice?: number; qty?: number; pricingUnit?: PricingUnit; serviceId?: string; cancel?: boolean; restore?: boolean; lineReason?: string }>;
+  addServices?: Array<{ serviceId: string; qty: number; pricingUnit: PricingUnit; unitPrice: number; description?: string }>;
+}
+export interface ReviseInvoiceResult {
+  invoiceId: string; invoiceNo: string; revisionNo: number; currency: string; duplicate?: boolean; preview?: boolean;
+  before: { subtotal: number; discount: number; tax: number; total: number }; after: { subtotal: number; discount: number; tax: number; total: number };
+  delta: number; entryNo: string | null; balance: { before: number; after: number; side: 'CREDIT_TO_SUPPLIER' | 'DEBIT_TO_US' | 'ZERO' };
+  gl: { inventory: number; cogs: number; expense: number; ap: number };
+  rolls: Array<{ rollId: string; deltaStock: number; deltaCogs: number; deltaExpense: number; unitCostBefore: number | null; unitCostAfter: number | null }>;
+  lines: Array<{ kind: string; id: string; service: string; totalBefore: number; totalAfter: number; activeBefore: boolean; activeAfter: boolean }>;
+}
+export interface InvoiceRevisionRow { id: string; revision_no: number; reason: string; created_at: string; by_user: string | null; total_before: number; total_after: number; entry_no: string | null; entry_date: string | null; effects: ReviseInvoiceResult | null }
+export const getInvoiceEditContext = async (id: string) => (await apiFetch<{ ok: boolean; data: InvoiceEditContext }>(`${B}/invoices/${id}/edit-context`)).data;
+/** معاينة (dryRun) أو تنفيذ تعديل فاتورة معتمدة بقيد تسوية مع بقاء رقمها. */
+export const reviseServiceInvoiceApi = async (id: string, b: ReviseInvoiceBody, dryRun: boolean) =>
+  (await apiFetch<{ ok: boolean; data: ReviseInvoiceResult }>(`${B}/invoices/${id}/revise`, send('POST', dryRun ? { ...b, dryRun: true } : b))).data;
+export const listInvoiceRevisionsApi = async (id: string) =>
+  (await apiFetch<{ ok: boolean; data: { revisions: InvoiceRevisionRow[]; entries: Array<{ entry_no: string; entry_date: string; source_type: string; description: string | null; supplier_credit: number }> } }>(`${B}/invoices/${id}/revisions`)).data;
 export const getExternalIndicators = async () => (await apiFetch<{ ok: boolean; data: Record<string, any> }>('/api/management/external-mfg')).data;
 
 export interface UnlinkedSupplier { id: string; name: string; code: string; open_jobs: number }

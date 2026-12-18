@@ -10,6 +10,7 @@ import { collectBarcodeConflicts, barcodeConflictError } from '../utils/rollHelp
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { insertAuditLog } from './auditLogService.js';
 import { postExternalServiceInvoiceToGl, reverseExternalServiceInvoiceGl } from './glPostingService.js';
+import { reverseInvoiceRevisions } from './externalServiceInvoiceRevision.js';
 
 type Db = Pick<PoolClient, 'query'>;
 const fail = (message: string, code = 'VALIDATION'): never => { throw Object.assign(new Error(message), { code }); };
@@ -774,74 +775,14 @@ export async function voidServiceInvoice(db: PoolClient, companyId: string, user
        FROM external_service_cost_loads l JOIN fabric_rolls r ON r.id=l.roll_id WHERE l.company_id=$1 AND l.invoice_id=$2 AND l.reversed_at IS NULL FOR UPDATE OF r`, [companyId, invoiceId])).rows;
   for (const l of loads) if (l.cap > 0 && (!CAP_STATUSES.includes(l.status) || Math.abs(l.cur_len - l.rem) > 0.0005)) fail('بيع أو تغيّر جزء من البضاعة المحمَّل عليها بعد تحميل التكلفة؛ لا يمكن إلغاء الفاتورة تلقائياً (استخدم تسوية يدوية)', 'INVALID_STATE');
   await reverseExternalServiceInvoiceGl(db, { companyId, invoiceId, invoiceNo: inv.invoice_no, userId });
+  // تسويات التعديل السابقة (إن وُجدت): تُعكس قيودها وتُعاد تكلفة الأتواب التي عدّلتها
+  await reverseInvoiceRevisions(db, companyId, userId, invoiceId, inv.invoice_no);
   for (const l of loads) {
     if (l.cap > 0 && l.delta > 0) await db.query('UPDATE fabric_rolls SET unit_cost=GREATEST(0, unit_cost-$3), updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, l.delta]);
     await db.query('UPDATE external_service_cost_loads SET reversed_at=now() WHERE id=$1', [l.id]);
   }
   await db.query(`UPDATE external_service_invoices SET status='VOIDED', voided_by=$3, voided_at=now() WHERE id=$1 AND company_id=$2`, [invoiceId, companyId, userId]);
-  await db.query(`UPDATE external_service_billing_lines SET status='PRICED', invoice_id=NULL WHERE company_id=$1 AND invoice_id=$2`, [companyId, invoiceId]);
-}
-
-const editInvoiceInput = z.object({
-  reason: z.string().trim().min(3, 'سبب التعديل مطلوب').max(500),
-  supplierInvoiceNo: z.string().trim().min(1).max(100).optional(),
-  supplierInvoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  notes: z.string().trim().max(1000).optional(),
-  discount: adjustS.nullish(), tax: adjustS.nullish(),
-  /** فاتورة مرتبطة باستلام: أسعار جديدة لبنود محددة (الكمية لا تتغير). */
-  prices: z.array(z.object({ lineId: uuid, unitPrice: z.coerce.number().min(0).max(1e9) }).strict()).max(500).default([]),
-  /** فاتورة مباشرة: بنودها كاملة بعد التعديل. */
-  directLines: z.array(z.object({ serviceId: uuid, description: z.string().trim().max(300).optional(), quantity: z.coerce.number().positive().max(1e9), pricingUnit: z.enum(PRICING_UNITS), unitPrice: z.coerce.number().min(0).max(1e9) }).strict()).min(1).max(100).optional(),
-}).strict();
-/**
- * تعديل فاتورة خدمات مرحّلة من كشف المورد: عملية ذرّية واحدة = إلغاء الفاتورة القديمة (قيد عكسي ظاهر بالكشف) ثم إصدار فاتورة جديدة بالقيم المعدّلة.
- * لا تعديل صامت لقيد قائم: الفاتورة القديمة تبقى «ملغاة» والجديدة تحمل رقماً جديداً، ويُسجَّل الربط والسبب والقيم قبل/بعد في سجل التدقيق.
- * إن كان قد بيع جزء من البضاعة المحمَّل عليها التكلفة يفشل الإلغاء كاملاً (وتُلغى العملية) بنفس قاعدة الإلغاء العادية.
- */
-export async function editServiceInvoice(db: PoolClient, companyId: string, userId: string, invoiceId: string, raw: unknown) {
-  const input = editInvoiceInput.parse(raw);
-  const before = await getServiceInvoiceDetail(db, companyId, invoiceId);
-  const inv = before.invoice;
-  if (inv.status !== 'POSTED') fail('الفاتورة ملغاة؛ لا يمكن تعديلها', 'INVALID_STATE');
-  const supplierInvoiceNo = input.supplierInvoiceNo ?? inv.supplier_invoice_no;
-  const supplierInvoiceDate = input.supplierInvoiceDate ?? inv.supplier_invoice_date;
-  await assertPeriodOpen(db, companyId, supplierInvoiceDate);
-  const discount = input.discount === undefined ? (inv.discount_type ? { type: inv.discount_type as 'FIXED' | 'PERCENT', value: Number(inv.discount_value) } : null) : input.discount;
-  const tax = input.tax === undefined ? (inv.tax_type ? { type: inv.tax_type as 'FIXED' | 'PERCENT', value: Number(inv.tax_value) } : null) : input.tax;
-  const notes = input.notes ?? inv.notes ?? undefined;
-  const attachments = Array.isArray(inv.attachments) ? inv.attachments : [];
-  await voidServiceInvoice(db, companyId, userId, invoiceId);
-  let created: { id: string; invoiceNo: string; total: number; currency: string };
-  if (inv.source === 'DIRECT') {
-    const lines = input.directLines ?? (await db.query<{ service_id: string; description: string | null; quantity: string; pricing_unit: string; unit_price: string }>(
-      `SELECT service_id, description, quantity, pricing_unit, unit_price FROM external_service_direct_lines WHERE company_id=$1 AND invoice_id=$2 ORDER BY id`, [companyId, invoiceId])).rows
-      .map((d) => ({ serviceId: d.service_id, description: d.description ?? undefined, quantity: Number(d.quantity), pricingUnit: d.pricing_unit as (typeof PRICING_UNITS)[number], unitPrice: Number(d.unit_price) }));
-    const r = await createDirectServiceInvoice(db, companyId, userId, {
-      supplierId: inv.supplier_id, supplierInvoiceNo, supplierInvoiceDate, currencyCode: inv.currency_code,
-      unlinkedReason: inv.unlinked_reason || 'تعديل فاتورة', attachments, notes, discount: discount ?? undefined, tax: tax ?? undefined,
-      lines,
-    });
-    created = r;
-  } else {
-    const lineIds = before.lines.map((l) => l.id as string);
-    if (!lineIds.length) fail('الفاتورة بلا بنود قابلة للتعديل', 'INVALID_STATE');
-    const own = new Set(lineIds);
-    for (const p of input.prices) if (!own.has(p.lineId)) fail('بند لا يتبع هذه الفاتورة');
-    if (input.prices.length) {
-      const cur = new Map(before.lines.map((l) => [l.id as string, l.currency_code as string]));
-      await priceBillingLines(db, companyId, userId, { lines: input.prices.map((p) => ({ id: p.lineId, unitPrice: p.unitPrice, currencyCode: cur.get(p.lineId) ?? inv.currency_code })) });
-    }
-    const r = await createServiceInvoices(db, companyId, userId, {
-      supplierId: inv.supplier_id, supplierInvoiceNo, supplierInvoiceDate, lineIds, attachments, notes,
-      discount: discount ?? undefined, tax: tax ?? undefined, acknowledgeUnknownBilling: true, acknowledgeOpeningBalance: true,
-    });
-    created = r[0]!;
-  }
-  await insertAuditLog(db, {
-    companyId, userId, action: 'SERVICE_INVOICE_EDITED', entityType: 'external_service_invoice', entityId: created.id,
-    details: { reason: input.reason, replacedInvoiceId: invoiceId, replacedInvoiceNo: inv.invoice_no, newInvoiceNo: created.invoiceNo, totalBefore: inv.total, totalAfter: created.total, currency: created.currency, priceChanges: input.prices, supplierInvoiceNoBefore: inv.supplier_invoice_no, supplierInvoiceNoAfter: supplierInvoiceNo },
-  });
-  return { id: created.id, invoiceNo: created.invoiceNo, total: created.total, currency: created.currency, replacedInvoiceNo: inv.invoice_no as string, totalBefore: inv.total as number };
+  await db.query(`UPDATE external_service_billing_lines SET status='PRICED', invoice_id=NULL, invoice_excluded_at=NULL, invoice_excluded_by=NULL, invoice_excluded_reason=NULL WHERE company_id=$1 AND invoice_id=$2`, [companyId, invoiceId]);
 }
 
 // ───────────── الموردون الحاليون: تنبيه وربط جماعي (بلا ربط تلقائي بالتخمين) ─────────────

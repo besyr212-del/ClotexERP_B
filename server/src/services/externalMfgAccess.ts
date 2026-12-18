@@ -13,3 +13,7 @@ export const canSeeFinancial = (u: U) => can(u, 'external.billing', 'view');
 export const canPrices = (u: U, action: 'view' | 'create') => can(u, 'external.prices', action);
 /** تعديل نوع الخدمة محاسبياً على بند الفوترة: صلاحية «تعديل» على مصنعيات بانتظار التسعير (يفرضها الخادم). */
 export const canEditBilling = (u: U) => can(u, 'external.billing', 'edit');
+/** تعديل فاتورة مصنعية معتمدة بقيد تسوية (صلاحية مستقلة). */
+export const canReviseServiceInvoice = (u: U) => can(u, 'external.invoice_edit', 'edit');
+/** إلغاء/استعادة خدمة داخل فاتورة مصنعية معتمدة (صلاحية مستقلة). */
+export const canCancelInvoiceService = (u: U) => can(u, 'external.service_cancel', 'edit');

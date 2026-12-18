@@ -202,6 +202,9 @@ export async function getEntrySource(db: Db, companyId: string, entryId: string)
     } else if (st === 'PARTNER_TXN' || st === 'PARTNER_TXN_REVERSAL') {
       const r = await one(`SELECT txn_no, txn_date, txn_type, amount, currency_code, status, description FROM partner_transactions WHERE id=$1 AND company_id=$2`);
       if (r) summary = { docNo: r.txn_no, date: d10(r.txn_date), party: null, amount: Number(r.amount), currency: r.currency_code, status: r.status, description: `${r.txn_type ?? ''} ${r.description ?? ''}`.trim(), openPath: '/partners' };
+    } else if (st === 'EXTERNAL_JOB_FEE_ADJUSTMENT') {
+      const r = await one(`SELECT i.invoice_no, i.supplier_invoice_date, r.total_after, r.currency_code, r.reason FROM external_service_invoice_revisions r JOIN external_service_invoices i ON i.id=r.invoice_id WHERE r.id=$1 AND r.company_id=$2`);
+      if (r) summary = { docNo: r.invoice_no, date: d10(r.supplier_invoice_date), party: null, amount: Number(r.total_after), currency: r.currency_code, status: 'POSTED', description: `تسوية فاتورة مصنعية — ${r.reason ?? ''}`, openPath: null };
     } else if (st === 'EXTERNAL_JOB_FEE' || st === 'EXTERNAL_JOB_FEE_REVERSAL') {
       const r = await one(`SELECT job_no, sent_date, fee_amount, fee_currency_code, document_status, notes FROM external_jobs WHERE id=$1 AND company_id=$2`);
       if (r) summary = { docNo: r.job_no, date: d10(r.sent_date), party: null, amount: r.fee_amount == null ? null : Number(r.fee_amount), currency: r.fee_currency_code, status: r.document_status, description: r.notes, openPath: `/purchases/external-jobs/${sid}` };

@@ -3,19 +3,21 @@ import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
-import { canEditBilling, canManageCatalog, canPrices, canSeeFinancial } from '../services/externalMfgAccess.js';
+import { canCancelInvoiceService, canEditBilling, canManageCatalog, canPrices, canReviseServiceInvoice, canSeeFinancial } from '../services/externalMfgAccess.js';
+import { randomUUID } from 'node:crypto';
+import { getInvoiceEditContext, listInvoiceRevisions, reviseServiceInvoice } from '../services/externalServiceInvoiceRevision.js';
 import { canYarn } from '../services/yarnPermissions.js';
 import { approveCompensation, listCompensationRolls, releaseCompensationHold, cancelCompensation, getJobRollsForCompensation, listCompensations, lookupJobByNo, proposeCompensation, rejectCompensation, suggestCompensation } from '../services/externalCompensationService.js';
 import { createYarnJob, getYarnJob, listYarnJobs, receiveYarnJob } from '../services/externalYarnJobService.js';
 import { closeSellBuyOrder, createSellBuyOrder, getSellBuyOrder, linkSellBuyDoc, listSellBuyOrders, unlinkSellBuyDoc } from '../services/externalSellBuyService.js';
 import {
   addSupplierPrice, bulkLinkSupplierServices, changeBillingService, getServiceInvoiceDetail, listBillingServiceChanges, createDirectServiceInvoice, createLegacyReceipt, listSuppliersWithoutServices, listProcessingSuppliersOverview, supplierOpeningBalance, createServiceInvoices, externalMfgIndicators, getLegacyReceiptEnabled, listBillingLines, listServiceInvoices, listSupplierCategories, listSupplierPrices,
-  listSupplierServices, listJobToothCounts, setJobToothCount, priceBillingLines, listBillingRolls, saveSupplierCategory, setBillingExcluded, setLegacyReceiptEnabled, setSupplierCategories, setSupplierServices, supplierExternalSummary, voidServiceInvoice, editServiceInvoice,
+  listSupplierServices, listJobToothCounts, setJobToothCount, priceBillingLines, listBillingRolls, saveSupplierCategory, setBillingExcluded, setLegacyReceiptEnabled, setSupplierCategories, setSupplierServices, supplierExternalSummary, voidServiceInvoice,
 } from '../services/externalMfgService.js';
 
 function handle(reply: FastifyReply, e: unknown) {
   const err = e as { code?: string; message?: string; issues?: unknown };
-  const map: Record<string, number> = { NOT_FOUND: 404, INVALID_STATE: 400, VALIDATION: 400, DUPLICATE: 409, FORBIDDEN: 403 };
+  const map: Record<string, number> = { NOT_FOUND: 404, INVALID_STATE: 400, VALIDATION: 400, DUPLICATE: 409, FORBIDDEN: 403, CONFLICT: 409 };
   if (err.code === 'BARCODE_CONFLICT') return reply.status(409).send({ ok: false, message: err.message, code: 'BARCODE_CONFLICT', conflicts: (e as { conflicts?: unknown }).conflicts });
   if (err.code && map[err.code]) return sendError(reply, map[err.code], err.message || 'خطأ', err.code);
   if (err.issues) {
@@ -283,9 +285,32 @@ export const externalBillingRoutes: FastifyPluginAsync = async (app) => {
     if (!isFinancial(req)) return deny(reply);
     try { return reply.status(201).send({ ok: true, data: await tx((c) => createDirectServiceInvoice(c, req.user!.companyId, req.user!.sub, req.body)) }); } catch (e) { return handle(reply, e); }
   });
-  app.post('/invoices/:id/edit', auth, async (req, reply) => {
+  // سياق تعديل الفاتورة المعتمدة (بنودها بخاماتها وألوانها وكمياتها) وسجل عملياتها
+  app.get('/invoices/:id/edit-context', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);
-    try { return reply.send({ ok: true, data: await tx((c) => editServiceInvoice(c, req.user!.companyId, req.user!.sub, idParam(req), req.body)) }); } catch (e) { return handle(reply, e); }
+    try { return reply.send({ ok: true, data: { ...(await getInvoiceEditContext(getPool(), req.user!.companyId, idParam(req))), canRevise: canReviseServiceInvoice(req.user), canCancelService: canCancelInvoiceService(req.user) } }); } catch (e) { return handle(reply, e); }
+  });
+  app.get('/invoices/:id/revisions', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    try { return reply.send({ ok: true, data: await listInvoiceRevisions(getPool(), req.user!.companyId, idParam(req)) }); } catch (e) { return handle(reply, e); }
+  });
+  // تعديل فاتورة معتمدة بقيد تسوية (يبقى رقمها). dryRun=true: معاينة الأثر كاملاً ثم تراجع بلا حفظ.
+  app.post('/invoices/:id/revise', auth, async (req, reply) => {
+    if (!isFinancial(req) || !canReviseServiceInvoice(req.user)) return deny(reply);
+    const { dryRun, ...body } = (req.body ?? {}) as Record<string, unknown>;
+    const perms = { canCancel: canCancelInvoiceService(req.user) };
+    try {
+      if (dryRun === true) {
+        const c = await getPool().connect();
+        try {
+          await c.query('BEGIN');
+          const r = await reviseServiceInvoice(c, req.user!.companyId, req.user!.sub, idParam(req), { ...body, requestId: randomUUID() }, perms);
+          await c.query('ROLLBACK');
+          return reply.send({ ok: true, data: { ...r, preview: true } });
+        } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
+      }
+      return reply.send({ ok: true, data: await tx((c) => reviseServiceInvoice(c, req.user!.companyId, req.user!.sub, idParam(req), body, perms)) });
+    } catch (e) { return handle(reply, e); }
   });
   app.post('/invoices/:id/void', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);

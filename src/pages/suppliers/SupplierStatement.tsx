@@ -1330,7 +1330,7 @@ const SupplierStatementInner = () => {
                         </button>
                         {open && (
                           <div className="mt-2 space-y-2">
-                            <div className="text-[11px] text-slate-600">فاتورة {svcInv.invoiceNo} · مرجع المورد {svcInv.supplierInvoiceNo} · الصافي <b>{svcInv.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} {svcInv.currency}</b></div>
+                            <div className="text-[11px] text-slate-600">فاتورة {svcInv.invoiceNo} · مرجع المورد {svcInv.supplierInvoiceNo} · الصافي <b>{svcInv.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} {svcInv.currency}</b>{(svcInv.revisionNo ?? 0) > 0 && (<span data-testid="statement-svc-revised" className="mr-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">معدّلة × {svcInv.revisionNo} — القيمة الحالية بعد التسويات {svcInv.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} (التسويات: {(svcInv.adjustments ?? []).map((x) => `${x.entryNo ?? ''} ${x.amount > 0 ? '+' : ''}${x.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}`).join('، ')})</span>)}</div>
                             {svcInv.lines.map((l) => (
                               <div key={l.lineId} className="rounded border border-slate-200 bg-slate-50 p-2 text-[11px] space-y-0.5">
                                 <div className="font-bold">{l.service} — {l.fabricName ?? '—'}</div>

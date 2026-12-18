@@ -10,6 +10,9 @@ export type ServiceInvoiceLineDetail = {
 export type ServiceInvoiceDetail = {
   invoiceId: string; invoiceNo: string; supplierInvoiceNo: string; supplierInvoiceDate: string; currency: string;
   entryNo: string | null; subtotal: number; discountAmount: number; taxAmount: number; total: number; status: string;
+  revisionNo: number;
+  /** قيود التسوية (موجب = زيادة على المورد). */
+  adjustments: Array<{ revisionNo: number; entryNo: string | null; entryDate: string | null; amount: number; reason: string }>;
   lines: ServiceInvoiceLineDetail[];
 };
 
@@ -31,7 +34,7 @@ export async function getSupplierServiceInvoiceDetails(
   if (f.toDate) { params.push(f.toDate); cond += ` AND i.supplier_invoice_date <= $${params.length}`; }
   const inv = (await pool.query(
     `SELECT i.id, i.invoice_no, i.supplier_invoice_no, i.supplier_invoice_date::text AS sdate, i.currency_code, i.total::float AS total,
-            COALESCE(i.subtotal, i.total)::float AS subtotal, COALESCE(i.discount_amount,0)::float AS discount_amount, COALESCE(i.tax_amount,0)::float AS tax_amount, i.status,
+            COALESCE(i.subtotal, i.total)::float AS subtotal, COALESCE(i.discount_amount,0)::float AS discount_amount, COALESCE(i.tax_amount,0)::float AS tax_amount, i.status, COALESCE(i.revision_no,0)::int AS revision_no,
             (SELECT je.entry_no FROM journal_entries je WHERE je.company_id=i.company_id AND je.source_type='EXTERNAL_JOB_FEE' AND je.source_id=i.id ORDER BY je.created_at LIMIT 1) AS entry_no
        FROM external_service_invoices i WHERE i.company_id=$1 AND i.supplier_id=$2 AND i.status='POSTED'${cond} ORDER BY i.supplier_invoice_date, i.invoice_no`, params)).rows;
   if (!inv.length) return [];
@@ -50,16 +53,29 @@ export async function getSupplierServiceInvoiceDetails(
        JOIN external_job_services js ON js.id=b.job_service_id
        LEFT JOIN external_job_return_batches bt ON bt.id=b.batch_id
        LEFT JOIN fabric_items fi ON fi.id=b.fabric_item_id
-      WHERE b.company_id=$1 AND b.invoice_id = ANY($2::uuid[]) ORDER BY j.job_no, fi.name, js.name`, [companyId, ids])).rows;
+      WHERE b.company_id=$1 AND b.invoice_id = ANY($2::uuid[]) AND b.invoice_excluded_at IS NULL ORDER BY j.job_no, fi.name, js.name`, [companyId, ids])).rows;
+  // بنود مباشرة/مضافة بالتعديل تظهر كسطور خدمة بلا أتواب فعلية
+  const extra = (await pool.query(
+    `SELECT d.invoice_id, d.id, p.name AS service, d.pricing_unit, d.quantity::float AS qty, d.unit_price::float AS unit_price, d.total::float AS total FROM external_service_direct_lines d JOIN external_job_preparation_types p ON p.id=d.service_id WHERE d.company_id=$1 AND d.invoice_id = ANY($2::uuid[]) AND d.cancelled_at IS NULL
+     UNION ALL
+     SELECT e.invoice_id, e.id, p.name, e.pricing_unit, e.quantity::float, e.unit_price::float, e.total::float FROM external_service_invoice_extra_lines e JOIN external_job_preparation_types p ON p.id=e.service_id WHERE e.company_id=$1 AND e.invoice_id = ANY($2::uuid[]) AND e.cancelled_at IS NULL`, [companyId, ids])).rows;
+  const revs = (await pool.query(
+    `SELECT r.invoice_id, r.revision_no, r.reason, je.entry_no, je.entry_date::text AS entry_date, COALESCE((SELECT sum(jl.credit - jl.debit) FROM journal_lines jl WHERE jl.entry_id=je.id AND jl.party_type='SUPPLIER'),0)::float AS amount
+       FROM external_service_invoice_revisions r LEFT JOIN journal_entries je ON je.id=r.entry_id WHERE r.company_id=$1 AND r.invoice_id = ANY($2::uuid[]) ORDER BY r.revision_no`, [companyId, ids])).rows;
   return inv.map((r) => ({
     invoiceId: r.id, invoiceNo: r.invoice_no, supplierInvoiceNo: r.supplier_invoice_no, supplierInvoiceDate: r.sdate, currency: r.currency_code,
-    entryNo: r.entry_no ?? null, subtotal: r.subtotal, discountAmount: r.discount_amount, taxAmount: r.tax_amount, total: r.total, status: r.status,
-    lines: lines.filter((l) => l.invoice_id === r.id).map((l) => ({
+    entryNo: r.entry_no ?? null, revisionNo: r.revision_no,
+    adjustments: revs.filter((x) => x.invoice_id === r.id).map((x) => ({ revisionNo: x.revision_no, entryNo: x.entry_no ?? null, entryDate: x.entry_date ?? null, amount: x.amount, reason: x.reason })), subtotal: r.subtotal, discountAmount: r.discount_amount, taxAmount: r.tax_amount, total: r.total, status: r.status,
+    lines: [...lines.filter((l) => l.invoice_id === r.id).map((l) => ({
       lineId: l.id, jobNo: l.job_no, dyePaperNo: l.dye_paper_no ?? null, receivedAt: l.received_at ?? null,
       fabricId: l.fabric_item_id ?? null, fabricName: l.fabric_name ?? null, designCode: l.design_code ?? null, internalCode: l.internal_code ?? null,
       colors: l.colors, colorCodes: l.color_codes, service: l.service, pricingUnit: l.pricing_unit, rolls: Number(l.rolls) || 0,
       qty: l.qty, unitPrice: l.unit_price, total: l.total, currency: l.currency_code ?? r.currency_code,
       physicalRolls: l.p_rolls, physicalMeters: l.p_m, physicalKg: l.p_kg,
-    })),
+    })), ...extra.filter((x) => x.invoice_id === r.id).map((x) => ({
+      lineId: x.id, jobNo: '', dyePaperNo: null, receivedAt: null, fabricId: null, fabricName: null, designCode: null, internalCode: null,
+      colors: '', colorCodes: '', service: x.service, pricingUnit: x.pricing_unit, rolls: 0, qty: x.qty, unitPrice: x.unit_price, total: x.total, currency: r.currency_code,
+      physicalRolls: 0, physicalMeters: 0, physicalKg: 0,
+    }))],
   }));
 }

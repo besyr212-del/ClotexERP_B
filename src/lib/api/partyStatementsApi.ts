@@ -91,6 +91,7 @@ export interface ServiceInvoiceLineDetail {
 export interface ServiceInvoiceDetail {
   invoiceId: string; invoiceNo: string; supplierInvoiceNo: string; supplierInvoiceDate: string; currency: string;
   entryNo: string | null; subtotal: number; discountAmount: number; taxAmount: number; total: number; status: string;
+  revisionNo?: number; adjustments?: Array<{ revisionNo: number; entryNo: string | null; entryDate: string | null; amount: number; reason: string }>;
   lines: ServiceInvoiceLineDetail[];
 }
 /** تفاصيل فواتير الخدمات المصنعية المرحّلة داخل كشف المورد (قراءة فقط). */

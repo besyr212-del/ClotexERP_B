@@ -131,6 +131,68 @@ test('external manufacturing: official cost loading, direct invoice, split permi
     await q('UPDATE fabric_rolls SET length_m=60 WHERE id=$1', [R1]);
     assert.equal((await call('POST', `${BL}/invoices/${I2}/void`, {})).statusCode, 400);
 
+    // ── 4ب) تعديل فاتورة معتمدة بقيد تسوية مع بقاء رقمها: تكلفة موزّعة بين مخزون متبقٍ ومباع ومصروف ──
+    const rollState = async () => q('SELECT id, barcode, status, length_m::float AS len, unit_cost::float AS cost FROM fabric_rolls WHERE id = ANY($1::uuid[]) ORDER BY id', [[R1, R2, R3, R4]]);
+    const costOf = (rows: Array<{ id: string; cost: number | null }>, id: string) => rows.find((r) => r.id === id)!.cost;
+    const jeSum = async (type: string, sid: string) => (await q(`SELECT a.system_key AS k, round(sum(jl.debit),2)::float AS d, round(sum(jl.credit),2)::float AS c FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id JOIN gl_accounts a ON a.id=jl.gl_account_id WHERE je.source_type=$1 AND je.source_id=$2 GROUP BY 1`, [type, sid]));
+    const invRow = async () => (await q('SELECT total::float AS total, subtotal::float AS sub, revision_no, invoice_no, supplier_invoice_date::text AS d, status FROM external_service_invoices WHERE id=$1', [I2]))[0];
+    const base = await invRow(); const rv0 = await rollState(); const mvRev0 = (await q('SELECT count(*)::int AS n FROM inventory_movements WHERE company_id=$1', [co]))[0].n;
+    const rq = () => randomUUID();
+    const REV = (body: Record<string, unknown>, as = T.acc) => call('POST', `${BL}/invoices/${I2}/revise`, body, as);
+    // معاينة: الأثر كاملاً بلا حفظ
+    const dry = await REV({ dryRun: true, expectedRevision: 0, reason: 'تصحيح سعر الصباغة', lines: [{ kind: 'BILLING', id: lDye.id, unitPrice: 0.6 }] });
+    assert.equal(dry.statusCode, 200, dry.body);
+    const D = data<{ delta: number; gl: { inventory: number; cogs: number; expense: number; ap: number }; balance: { before: number; after: number }; preview?: boolean }>(dry);
+    assert.deepEqual([D.delta, D.gl.inventory, D.gl.cogs, D.gl.expense, D.gl.ap], [40, 10, 4, 26, 40], 'توزيع الفرق: 10 مخزون متبقٍ + 4 تكلفة مبيعات (حصة المباع) + 26 مصروف');
+    assert.equal(D.balance.after - D.balance.before, 40);
+    assert.deepEqual(await invRow(), base, 'المعاينة لا تحفظ شيئاً');
+    assert.equal((await q('SELECT count(*)::int AS n FROM external_service_invoice_revisions WHERE invoice_id=$1', [I2]))[0].n, 0);
+    assert.deepEqual(await rollState(), rv0);
+    // صلاحيات وحماية
+    assert.equal((await REV({ requestId: rq(), expectedRevision: 0, reason: 'x', lines: [] }, T.keeper)).statusCode, 403, 'أمين المستودع لا يعدّل فاتورة معتمدة');
+    assert.equal((await REV({ requestId: rq(), expectedRevision: 0, reason: 'xx', lines: [{ kind: 'BILLING', id: lDye.id, unitPrice: 0.6 }] })).statusCode, 400, 'سبب التعديل 3 أحرف على الأقل');
+    assert.equal((await REV({ requestId: rq(), expectedRevision: 0, reason: 'لا تغيير', lines: [] })).statusCode, 400, 'لا تغييرات');
+    // تعديل فعلي
+    const r1id = rq();
+    const rev1 = await REV({ requestId: r1id, expectedRevision: 0, reason: 'تصحيح سعر الصباغة', lines: [{ kind: 'BILLING', id: lDye.id, unitPrice: 0.6 }] });
+    assert.equal(rev1.statusCode, 200, rev1.body);
+    const R = data<{ invoiceId: string; invoiceNo: string; revisionId: string; revisionNo: number; entryNo: string }>(rev1);
+    assert.equal(R.invoiceId, I2); assert.equal(R.invoiceNo, base.invoice_no, 'رقم الفاتورة نفسه');
+    const inv1 = await invRow();
+    assert.deepEqual([inv1.total, inv1.sub, inv1.revision_no, inv1.d, inv1.status], [270, 270, 1, base.d, 'POSTED'], 'القيمة المحدّثة بالفاتورة نفسها وتاريخها الأصلي');
+    assert.deepEqual(Object.fromEntries((await jeSum('EXTERNAL_JOB_FEE_ADJUSTMENT', R.revisionId)).map((x) => [x.k, [x.d, x.c]])), { GL_AP: [0, 40], GL_INVENTORY: [10, 0], GL_COGS: [4, 0], GL_EXTERNAL_JOB_FEE_EXPENSE: [26, 0] }, 'قيد تسوية متوازن بتوزيع التكلفة');
+    assert.equal((await q("SELECT count(*)::int AS n FROM journal_entries WHERE source_type='EXTERNAL_JOB_FEE' AND source_id=$1", [I2]))[0].n, 1, 'القيد الأصلي بلا حذف ولا تكرار');
+    assert.equal((await q("SELECT count(*)::int AS n FROM journal_entries WHERE source_type='EXTERNAL_JOB_FEE_REVERSAL' AND source_id=$1", [I2]))[0].n, 0, 'لا عكس للقيد الأصلي');
+    const rollsAfter1 = await rollState();
+    assert.deepEqual([Math.round((costOf(rollsAfter1, R1)! - costOf(rv0, R1)!) * 1e4) / 1e4, Math.round((costOf(rollsAfter1, R2)! - costOf(rv0, R2)!) * 1e4) / 1e4, costOf(rollsAfter1, R3), costOf(rollsAfter1, R4)], [0.1, 0.1, costOf(rv0, R3), costOf(rv0, R4)], 'تكلفة وحدة التوب المتبقي فقط (R1: 6/60، R2: 4/40)؛ المباع/بلا تكلفة أساس لا يُمس');
+    assert.deepEqual(rollsAfter1.map(({ id, barcode, status, len }) => [id, barcode, status, len]), rv0.map(({ id, barcode, status, len }) => [id, barcode, status, len]), 'لا تغيير في الأتواب والباركودات وحالتها وأطوالها');
+    assert.equal((await q('SELECT count(*)::int AS n FROM inventory_movements WHERE company_id=$1', [co]))[0].n, mvRev0, 'لا حركة مخزنية');
+    // تكرار الطلب نفسه وتعديل متزامن بنسخة قديمة
+    const again = await REV({ requestId: r1id, expectedRevision: 0, reason: 'تصحيح سعر الصباغة', lines: [{ kind: 'BILLING', id: lDye.id, unitPrice: 0.6 }] });
+    assert.equal(again.statusCode, 200); assert.equal(data<{ duplicate?: boolean }>(again).duplicate, true, 'نفس الطلب لا يُنفَّذ مرتين');
+    assert.equal((await q("SELECT count(*)::int AS n FROM journal_entries WHERE source_type='EXTERNAL_JOB_FEE_ADJUSTMENT' AND source_id=$1", [R.revisionId]))[0].n, 1);
+    assert.equal((await REV({ requestId: rq(), expectedRevision: 0, reason: 'نسخة قديمة', lines: [{ kind: 'BILLING', id: lDye.id, unitPrice: 0.7 }] })).statusCode, 409, 'تعديل على نسخة قديمة مرفوض');
+    // إلغاء خدمة كاملة بسبب إلزامي ثم استعادتها
+    assert.equal((await REV({ requestId: rq(), expectedRevision: 1, reason: 'إلغاء التطريز', lines: [{ kind: 'BILLING', id: lEmb.id, cancel: true }] })).statusCode, 400, 'سبب الإلغاء لكل خدمة مطلوب');
+    const canc = await REV({ requestId: rq(), expectedRevision: 1, reason: 'إلغاء التطريز', lines: [{ kind: 'BILLING', id: lEmb.id, cancel: true, lineReason: 'لم تُنفَّذ الخدمة' }] });
+    assert.equal(canc.statusCode, 200, canc.body);
+    assert.equal((await invRow()).total, 240, 'استُبعدت قيمة الخدمة من الإجمالي');
+    assert.deepEqual(await q('SELECT status, invoice_id, (invoice_excluded_at IS NOT NULL) AS excl, invoice_excluded_reason FROM external_service_billing_lines WHERE id=$1', [lEmb.id]), [{ status: 'INVOICED', invoice_id: I2, excl: true, invoice_excluded_reason: 'لم تُنفَّذ الخدمة' }], 'سجل الخدمة باقٍ ومستبعد بسببه');
+    assert.equal(costOf(await rollState(), R1)! < costOf(rollsAfter1, R1)!, true, 'خُفّضت تكلفة التوب المتبقي بحصة الخدمة الملغاة');
+    const rest = await REV({ requestId: rq(), expectedRevision: 2, reason: 'استعادة التطريز', lines: [{ kind: 'BILLING', id: lEmb.id, restore: true, lineReason: 'نُفّذت فعلاً' }] });
+    assert.equal(rest.statusCode, 200, rest.body);
+    const inv3 = await invRow();
+    assert.deepEqual([inv3.total, inv3.revision_no], [270, 3], 'الاستعادة تعيد القيمة دون تكرار');
+    const rollsAfter3 = await rollState();
+    assert.equal(Math.abs(costOf(rollsAfter3, R1)! - costOf(rollsAfter1, R1)!) < 1e-6, true, 'الاستعادة تعيد تكلفة التوب كما كانت');
+    const net = (await q(`SELECT round(sum(jl.credit - jl.debit),2)::float AS n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id WHERE jl.party_type='SUPPLIER' AND je.company_id=$1 AND ((je.source_type='EXTERNAL_JOB_FEE' AND je.source_id=$2) OR (je.source_type='EXTERNAL_JOB_FEE_ADJUSTMENT' AND je.source_id IN (SELECT id FROM external_service_invoice_revisions WHERE invoice_id=$2)))`, [co, I2]))[0].n;
+    assert.equal(net, 270, 'ذمة المورد من الفاتورة + كل التسويات = القيمة الحالية 270 بلا مضاعفة');
+    // لا يجوز إفراغ الفاتورة بالإلغاء، وسجل العمليات
+    assert.equal((await REV({ requestId: rq(), expectedRevision: 3, reason: 'إلغاء الكل', lines: [{ kind: 'BILLING', id: lDye.id, cancel: true, lineReason: 'اختبار' }, { kind: 'BILLING', id: lEmb.id, cancel: true, lineReason: 'اختبار' }] })).statusCode, 400);
+    const hist = data<{ revisions: Array<{ revision_no: number; reason: string; total_before: number; total_after: number; entry_no: string | null }>; entries: unknown[] }>(await call('GET', `${BL}/invoices/${I2}/revisions`));
+    assert.deepEqual(hist.revisions.map((x) => [x.revision_no, x.total_before, x.total_after]), [[1, 230, 270], [2, 270, 240], [3, 240, 270]]);
+    assert.equal(hist.entries.length, 4, 'القيد الأصلي + 3 قيود تسوية');
+
     // ── 5) عملات مختلفة: التحويل بسعر الصرف المحاسبي المعتمد، دون جمع عملات مختلفة ──
     await q("UPDATE exchange_rates SET exchange_rate_to_usd=50 WHERE company_id=$1 AND currency_code='EGP'", [co]);
     const r5 = await mkRoll(100, 10);
