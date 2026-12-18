@@ -32,6 +32,8 @@ import { focusNextFormControl } from '../lib/forms/enterNavigation';
 import { useNavigate } from 'react-router-dom';
 import { getCustomerStatement } from '../lib/api/partyStatementsApi';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
+import { PartyLocations } from '../components/parties/PartyLocations';
+import { getPartyMetaSummary, type PartyMetaSummaryRow } from '../lib/api/partyMetaApi';
 import { canEditDirectUser, canSeeCustomerFinanceUser, canSeeFinanceUser } from '../lib/priceAccess';
 import { EditRequestBar } from '../components/EditRequestBar';
 import { exportPrintHtmlToPdf } from '../lib/printing/documentPrint';
@@ -94,6 +96,9 @@ export const Customers = () => {
   // الحساب بلا صلاحية مالية لا يرى كشف الحساب ولا الأرصدة؛ وبلا تعديل مباشر يحتاج إذن المسؤول للتعديل.
   const [me, setMe] = useState<AuthUser | null>(null);
   useEffect(() => { void fetchMe().then(setMe).catch(() => setMe(null)); }, []);
+  const [partyMeta, setPartyMeta] = useState<Record<string, PartyMetaSummaryRow>>({});
+  const loadPartyMeta = useCallback(() => { void getPartyMetaSummary('customers').then(setPartyMeta).catch(() => setPartyMeta({})); }, []);
+  useEffect(() => { loadPartyMeta(); }, [loadPartyMeta]);
   const showFinance = canSeeFinanceUser(me, 'customers');
   // «عرض المعلومات المالية للعملاء»: صلاحية مستقلة (الخادم لا يرسل المالية لغير المخوَّل أصلاً)
   const canFin = canSeeCustomerFinanceUser(me);
@@ -926,6 +931,7 @@ export const Customers = () => {
                   <th className="px-3 py-3">الهاتف</th>
                   <th className="px-3 py-3">العنوان</th>
                   <th className="px-3 py-3">التصنيف</th>
+                  <th className="px-3 py-3">المواقع</th>
                   <th className="px-3 py-3">المندوب</th>
                   {canFin && <th className="px-3 py-3">الرصيد السابق</th>}
                   {canFin && <th className="px-3 py-3">قيمة الطلبات</th>}
@@ -936,9 +942,9 @@ export const Customers = () => {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
-                  <tr><td colSpan={13} className="px-4 py-8 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-slate-400" /></td></tr>
+                  <tr><td colSpan={14} className="px-4 py-8 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-slate-400" /></td></tr>
                 ) : customers.length === 0 ? (
-                  <tr><td colSpan={13} className="px-4 py-8 text-center text-slate-400">{t('table.noCustomers')}</td></tr>
+                  <tr><td colSpan={14} className="px-4 py-8 text-center text-slate-400">{t('table.noCustomers')}</td></tr>
                 ) : customers.map((c) => (
                   <tr key={c.id} data-testid="customer-row" className={`hover:bg-indigo-50/30 ${selectedIds.has(c.id) ? 'bg-indigo-50/50' : ''} ${c.is_active ? '' : 'opacity-60'}`}>
                     <td className="px-3 py-3"><input type="checkbox" checked={selectedIds.has(c.id)} onChange={() => toggleSelected(c.id)} aria-label={`تحديد ${c.name}`} className="accent-indigo-600" /></td>
@@ -958,6 +964,7 @@ export const Customers = () => {
                     </td>
                     <td className="max-w-[180px] px-3 py-3 text-xs text-slate-600"><span className="line-clamp-2" title={c.address}>{c.address || '—'}</span></td>
                     <td className="px-3 py-3">{categoryBadges(c)}</td>
+                    <td className="px-3 py-3"><PartyLocations kind="customers" partyId={c.id} initialCount={partyMeta[c.id]?.locationCount ?? 0} canEdit={editDirect} onChanged={loadPartyMeta} /></td>
                     <td className="px-3 py-3 text-xs text-slate-600">{c.sales_rep_name || '—'}</td>
                     {canFin && <td className="px-3 py-3 text-xs font-semibold text-slate-700">{financeCol(c, 'previousBalance')}</td>}
                     {canFin && <td className="px-3 py-3 text-xs font-semibold text-slate-700">{financeCol(c, 'ordersValue')}</td>}

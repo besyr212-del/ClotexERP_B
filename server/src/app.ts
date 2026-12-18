@@ -32,6 +32,7 @@ import { fabricVariantRoutes } from './routes/fabricVariantRoutes.js';
 import { fabricClassificationRoutes } from './routes/fabricClassificationRoutes.js';
 import { healthRoutes } from './routes/healthRoutes.js';
 import { supplierRoutes } from './routes/supplierRoutes.js';
+import { partyMetaRoutes } from './routes/partyMetaRoutes.js';
 import { systemRoutes } from './routes/systemRoutes.js';
 import { telegramRoutes } from './routes/telegramRoutes.js';
 import { warehouseLocationRoutes, warehouseRoutes } from './routes/warehouseRoutes.js';
@@ -195,6 +196,8 @@ export async function buildApp() {
   // Master data routes
   await app.register(supplierRoutes, { prefix: '/api/suppliers' });
   await app.register(customerRoutes, { prefix: '/api/customers' });
+  await app.register(partyMetaRoutes('SUPPLIER'), { prefix: '/api/suppliers' });
+  await app.register(partyMetaRoutes('CUSTOMER'), { prefix: '/api/customers' });
   await app.register(customerLegacyImportRoutes, { prefix: '/api/customers' });
   await app.register(warehouseRoutes, { prefix: '/api/warehouses' });
   await app.register(warehouseLocationRoutes, { prefix: '/api/warehouse-locations' });

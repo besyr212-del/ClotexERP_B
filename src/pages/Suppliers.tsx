@@ -5,7 +5,11 @@ import React, { useCallback, useEffect, useState } from 'react';
 /** يبقى آخر نص بحث حياً عبر الملاحة (عند الرجوع من كشف حساب مورد) بدون إعادة كتابته. */
 let lastSuppliersSearchTerm = '';
 import { useTranslation } from 'react-i18next';
-import { Check, FileUp, Loader2, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { Check, FileText, FileUp, Loader2, MessageCircle, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { PartyLocations } from '../components/parties/PartyLocations';
+import { getPartyMetaSummary, type PartyMetaSummaryRow } from '../lib/api/partyMetaApi';
+import { fetchMe, type AuthUser } from '../lib/api/authApi';
+import { canEditDirectUser, canSeeFinanceUser } from '../lib/priceAccess';
 import { CustomerOpeningImportModal } from '../components/customers/CustomerOpeningImportModal';
 import {
   type ApiSupplier,
@@ -28,6 +32,14 @@ export const Suppliers = () => {
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]);
   const [total, setTotal] = useState(0);
   const [unlinked, setUnlinked] = useState<Set<string>>(new Set());
+  const [me, setMe] = useState<AuthUser | null>(null);
+  useEffect(() => { void fetchMe().then(setMe).catch(() => setMe(null)); }, []);
+  const canEditParty = canEditDirectUser(me, 'suppliers');
+  const canFin = canSeeFinanceUser(me, 'suppliers');
+  const [meta, setMeta] = useState<Record<string, PartyMetaSummaryRow>>({});
+  const loadMeta = useCallback(() => { void getPartyMetaSummary('suppliers').then(setMeta).catch(() => setMeta({})); }, []);
+  useEffect(() => { loadMeta(); }, [loadMeta]);
+  const waLink = (phone: string) => { const d = String(phone ?? '').replace(/\D/g, '').replace(/^00/, ''); return d ? `https://wa.me/${d}` : null; };
   useEffect(() => { void listUnlinkedSuppliers().then((r) => setUnlinked(new Set(r.map((x) => x.id)))).catch(() => undefined); }, []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -151,7 +163,26 @@ export const Suppliers = () => {
           <div className="m-4 p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 text-sm">{error}</div>
         )}
 
-        <div className="overflow-x-auto">
+        <div className="md:hidden divide-y divide-slate-100" data-testid="suppliers-mobile-cards">
+          {!loading && suppliers.map((s) => (
+            <div key={s.id} className="p-3 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0"><div className="font-bold text-slate-900 break-words">{s.name}</div><div className="font-mono text-[11px] text-slate-500">{s.code}</div></div>
+                <button onClick={() => handleToggle(s.id)} className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-bold ${s.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{s.is_active ? t('table.statusActive') : t('table.statusInactive')}</button>
+              </div>
+              {s.phone && <div className="text-xs text-slate-600" dir="ltr">{s.phone}</div>}
+              {(meta[s.id]?.categories ?? []).length > 0 && <div className="flex flex-wrap gap-1">{meta[s.id].categories.map((c) => <span key={c.id} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">{c.name}</span>)}</div>}
+              <div className="flex items-center gap-1.5">
+                <PartyLocations kind="suppliers" partyId={s.id} initialCount={meta[s.id]?.locationCount ?? 0} canEdit={canEditParty} onChanged={loadMeta} />
+                {waLink(s.phone) && <a href={waLink(s.phone)!} target="_blank" rel="noopener noreferrer" className="p-1.5 text-emerald-600 bg-emerald-50 rounded-lg" title="واتساب"><MessageCircle className="w-4 h-4" /></a>}
+                {canFin && <Link to={`/suppliers/statement?supplierId=${s.id}`} className="p-1.5 text-indigo-600 bg-indigo-50 rounded-lg" title="كشف الحساب"><FileText className="w-4 h-4" /></Link>}
+                <button onClick={() => openEdit(s)} className="p-1.5 text-slate-500 bg-slate-100 rounded-lg" title={t('table.editActionTitle')}><Pencil className="w-4 h-4" /></button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="overflow-x-auto hidden md:block">
           <table className="w-full text-right text-sm">
             <thead className="bg-slate-50 text-slate-600 font-medium border-b border-slate-200">
               <tr>
@@ -159,23 +190,27 @@ export const Suppliers = () => {
                 <th className="px-4 py-3">{t('table.colName')}</th>
                 <th className="px-4 py-3">{t('table.colPhone')}</th>
                 <th className="px-4 py-3">{t('table.colCountry')}</th>
+                <th className="px-4 py-3">التصنيفات</th>
+                <th className="px-4 py-3">المواقع</th>
                 <th className="px-4 py-3">{t('table.colStatus')}</th>
                 <th className="px-4 py-3">{t('table.colActions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? (
-                <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-500">
                   <Loader2 className="w-5 h-5 animate-spin mx-auto" />
                 </td></tr>
               ) : suppliers.length === 0 ? (
-                <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">{t('table.noSuppliers')}</td></tr>
+                <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-400">{t('table.noSuppliers')}</td></tr>
               ) : suppliers.map(s => (
                 <tr key={s.id} className="hover:bg-slate-50/50">
                   <td className="px-4 py-3 font-mono text-xs text-slate-500">{s.code}</td>
                   <td className="px-4 py-3 font-semibold text-slate-900">{s.name}</td>
                   <td className="px-4 py-3 text-slate-600" dir="ltr">{s.phone || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{s.country || '—'}</td>
+                  <td className="px-4 py-3"><div className="flex flex-wrap gap-1">{(meta[s.id]?.categories ?? []).length ? meta[s.id].categories.map((c) => <span key={c.id} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">{c.name}</span>) : <span className="text-slate-300 text-xs">—</span>}</div></td>
+                  <td className="px-4 py-3"><PartyLocations kind="suppliers" partyId={s.id} initialCount={meta[s.id]?.locationCount ?? 0} canEdit={canEditParty} onChanged={loadMeta} /></td>
                   <td className="px-4 py-3">
                     <button onClick={() => handleToggle(s.id)}
                       className={`px-2.5 py-1 rounded-full text-xs font-bold transition ${s.is_active ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}>
@@ -184,6 +219,8 @@ export const Suppliers = () => {
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1">
+                      {waLink(s.phone) && <a href={waLink(s.phone)!} target="_blank" rel="noopener noreferrer" title="واتساب" className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg"><MessageCircle className="w-4 h-4" /></a>}
+                      {canFin && <Link to={`/suppliers/statement?supplierId=${s.id}`} title="كشف الحساب" className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg"><FileText className="w-4 h-4" /></Link>}
                       {s.is_processing_party && <Link to={`/suppliers/${s.id}/external`} className="rounded-lg bg-indigo-50 px-2 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100">المصنعية</Link>}
                       {s.is_processing_party && unlinked.has(s.id) && <span className="rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-800" title="لم تُربط به خدمات مصنعية بعد">بلا خدمات</span>}
                       <button onClick={() => openEdit(s)} title={t('table.editActionTitle')} className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition">
