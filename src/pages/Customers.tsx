@@ -1002,6 +1002,7 @@ export const Customers = () => {
                   <div className="col-span-2"><span className="text-slate-400">العنوان: </span>{c.address || '—'}</div>
                 </div>
                 <div>{categoryBadges(c)}</div>
+                <div><PartyLocations kind="customers" partyId={c.id} initialCount={partyMeta[c.id]?.locationCount ?? 0} canEdit={editDirect} onChanged={loadPartyMeta} /></div>
                 {canFin && (
                   <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2 text-[11px]">
                     <div><div className="text-slate-400">الرصيد السابق</div><div className="font-bold">{financeCol(c, 'previousBalance')}</div></div>
