@@ -1240,7 +1240,10 @@ export const InvoiceForm = () => {
   const summary = useMemo(
     () =>
       calculateFabricInvoiceSummary(
-        items.map((item) => ({
+        items
+          // الأسطر الفارغة (بلا خامة أو كمية) لا تُحتسب أتواباً في الملخص
+          .filter((item) => Boolean(String(item.materialName ?? '').trim()) || Number(item.length) > 0 || Number(item.weight) > 0 || Boolean(String(item.rollNo ?? '').trim()))
+          .map((item) => ({
           unit: item.unit,
           materialName: item.materialName,
           designCode: item.dsamNumber,

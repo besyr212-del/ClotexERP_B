@@ -112,7 +112,7 @@ const buildSupplierRows = (
           fabricCode: item.designCode || item.colorCode || item.fabricId,
           rollsCount,
           quantity: item.quantity,
-          unit: item.unitType === 'meter' ? t('batchExport.unitMeter') : t('batchExport.unitYard'),
+          unit: item.unitType === 'kg' ? 'كغ' : item.unitType === 'meter' ? t('batchExport.unitMeter') : t('batchExport.unitYard'),
           unitPrice: item.unitPrice,
           total: item.total,
           payments: paymentShare,

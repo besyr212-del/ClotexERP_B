@@ -38,13 +38,15 @@ export function formatTelegramInvoiceMessage({ invoice, invoiceType, partyName }
       : invoice.remainingAmountUsd ?? (exchangeRateToUsd > 0 ? invoice.remainingAmount / exchangeRateToUsd : undefined);
   const summary = calculateFabricInvoiceSummary(
     invoice.items.map((item) => ({
+      unit: item.unitType === 'kg' ? 'kg' as const : 'meter' as const,
       materialName: item.materialName || item.fabricName,
       designCode: item.designCode,
       colorCode: item.colorCode,
       colorName: item.colorName,
       rollNo: item.rollNo || item.rollNumber,
-      lengthMeters: item.quantity,
-      weightKg: item.weightKg ?? item.weight,
+      lengthMeters: item.unitType === 'kg' ? 0 : item.quantity,
+      quantity: item.quantity,
+      weightKg: item.unitType === 'kg' ? item.quantity : item.weightKg ?? item.weight,
       pricePerMeter: item.unitPrice,
       lineTotal: item.total,
     })),
@@ -72,16 +74,16 @@ export function formatTelegramInvoiceMessage({ invoice, invoiceType, partyName }
       design,
       color,
       roll,
-      meters: formatNumber(item.quantity),
-      weight: formatNumber(item.weightKg ?? item.weight ?? 0),
-      price: formatMoney(item.unitPrice, currency),
+      meters: item.unitType === 'kg' ? '—' : formatNumber(item.quantity),
+      weight: formatNumber(item.unitType === 'kg' ? item.quantity : item.weightKg ?? item.weight ?? 0),
+      price: formatMoney(item.unitPrice, currency) + (item.unitType === 'kg' ? ' / كغ' : ''),
       total: formatMoney(item.total, currency),
     });
   });
 
   const groupLines = summary.groups.map((group) =>
     t('telegramInvoice.groupLine', {
-      material: group.materialName,
+      material: group.unit === 'kg' ? `${group.materialName} (كغ)` : group.materialName,
       design: group.designCode,
       colorCount: group.colorCount,
       rollCount: group.rollCount,

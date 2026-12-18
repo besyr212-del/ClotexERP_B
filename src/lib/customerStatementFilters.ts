@@ -12,7 +12,7 @@ export interface StatementFabricRow {
   fabricCode: string;
   rollsCount: number;
   quantity: number;
-  unit: 'متر' | 'يارد';
+  unit: 'متر' | 'يارد' | 'كغ';
   unitPrice: number;
   total: number;
   payments: number;
@@ -171,7 +171,7 @@ export function buildFabricRowsFromSaleInvoices(
         fabricCode: line.designCode || '',
         rollsCount: rolls,
         quantity: line.quantity,
-        unit: line.unitType === 'yard' ? 'يارد' : 'متر',
+        unit: line.unitType === 'yard' ? 'يارد' : line.unitType === 'kg' ? 'كغ' : 'متر',
         unitPrice: line.unitPrice,
         total,
         payments,

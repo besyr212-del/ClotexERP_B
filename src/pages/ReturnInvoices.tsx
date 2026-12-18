@@ -108,7 +108,7 @@ function mapReturnToPrintableInvoice(detail: ReturnInvoiceDetail): Invoice {
     items: detail.lines.map((line) => ({
       fabricId: line.fabric_item_id || line.id,
       quantity: Number(line.quantity) || 0,
-      unitType: line.unit === 'yard' ? 'yard' : 'meter',
+      unitType: line.unit === 'yard' ? 'yard' : line.unit === 'kg' ? 'kg' : 'meter',
       unitPrice: Number(line.unit_price) || 0,
       total: Number(line.line_total) || 0,
       fabricName: line.item_name || line.description,
