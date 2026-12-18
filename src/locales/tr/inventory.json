@@ -135,6 +135,7 @@
   "main.colWarehouse": "Depo",
   "main.colActions": "İşlemler",
   "main.loading": "Yükleniyor...",
+  "main.showMoreRows": "Daha fazla göster ({{count}} kaldı)",
   "main.emptyTitle": "Envanterde top yok",
   "main.emptyHintFiltered": "Arama kriterlerini veya görünüm kapsamını değiştirmeyi deneyin",
   "main.emptyHintDefault": "Başlamak için ilk Excel dosyanızı içe aktarın",

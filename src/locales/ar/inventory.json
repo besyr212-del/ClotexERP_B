@@ -135,6 +135,7 @@
   "main.colWarehouse": "المستودع",
   "main.colActions": "إجراءات",
   "main.loading": "جاري التحميل...",
+  "main.showMoreRows": "عرض المزيد ({{count}} متبقٍّ)",
   "main.emptyTitle": "لا توجد أتواب في المخزون",
   "main.emptyHintFiltered": "جرب تعديل معايير البحث أو نطاق العرض",
   "main.emptyHintDefault": "استورد أول ملف Excel للبدء",

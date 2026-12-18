@@ -769,8 +769,21 @@ export const Inventory = () => {
   const navigate = useNavigate();
 
   const [rolls, setRolls] = useState<FabricRollDto[]>([]);
+  /** عرض تدريجي: نرسم أول دفعة صفوف فقط ونزيد عند الوصول لآخر الجدول (الإجماليات/التصدير/الاختيار تعمل على كل `rolls`). */
+  const RENDER_CHUNK = 300;
+  const [renderLimit, setRenderLimit] = useState(RENDER_CHUNK);
+  const [loadMoreEl, setLoadMoreEl] = useState<HTMLElement | null>(null);
+  useEffect(() => { setRenderLimit(RENDER_CHUNK); }, [rolls]);
+  useEffect(() => {
+    if (!loadMoreEl) return undefined;
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) setRenderLimit((n) => n + RENDER_CHUNK);
+    }, { rootMargin: '600px' });
+    io.observe(loadMoreEl);
+    return () => io.disconnect();
+  }, [loadMoreEl, renderLimit]);
   const [total, setTotal] = useState(0);
-  const PAGE_SIZE = 500;
+  const PAGE_SIZE = 2000;
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -861,10 +874,7 @@ export const Inventory = () => {
       setLoading(true);
       setError('');
       try {
-        const allRows: FabricRollDto[] = [];
-        let currentPage = 1;
-        let expectedTotal = 0;
-        for (;;) {
+        const buildFilters = (pageNo: number): FabricRollListFilters => {
           const filters: FabricRollListFilters = {
             search: requestedSearch || undefined,
             warehouseId: filterWarehouseId || undefined,
@@ -873,7 +883,7 @@ export const Inventory = () => {
             stage: stageView || undefined,
             season: classFilter.season || undefined,
             patternId: classFilter.patternId || undefined,
-            page: currentPage,
+            page: pageNo,
             pageSize: PAGE_SIZE,
           };
           if (inventoryScope === 'available') {
@@ -883,13 +893,29 @@ export const Inventory = () => {
           } else if (inventoryScope === 'inactive') {
             filters.status = 'INACTIVE';
           }
-          const res = await listFabricRolls(filters);
-          expectedTotal = res.total;
-          allRows.push(...res.data);
-          // الخادم قد يقصّ حجم الصفحة (200 لغير «المتاح»): لا نتوقف إلا عند فراغ الصفحة أو اكتمال العدد
-          if (res.data.length === 0 || allRows.length >= expectedTotal) break;
-          currentPage += 1;
-        }
+          return filters;
+        };
+        // الصفحة الأولى تحدّد الإجمالي وحجم الصفحة الفعلي (الخادم قد يقصّه إلى 200 لغير «المتاح»)،
+        // ثم تُجلب بقية الصفحات بالتوازي (4 طلبات كحدّ أقصى) بدل طلب واحد تلو الآخر.
+        const first = await listFabricRolls(buildFilters(1));
+        const expectedTotal = first.total;
+        const effectivePageSize = Math.max(1, first.pageSize || first.data.length || 1);
+        const pageCount = first.data.length === 0 ? 1 : Math.ceil(expectedTotal / effectivePageSize);
+        const pagesData: FabricRollDto[][] = [first.data];
+        const restPages: number[] = [];
+        for (let pn = 2; pn <= pageCount; pn += 1) restPages.push(pn);
+        const CONCURRENCY = 4;
+        let nextIdx = 0;
+        const worker = async () => {
+          while (nextIdx < restPages.length) {
+            if (requestId !== rollsRequestIdRef.current) return;
+            const pn = restPages[nextIdx++];
+            const res = await listFabricRolls(buildFilters(pn));
+            pagesData[pn - 1] = res.data;
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(CONCURRENCY, restPages.length) }, worker));
+        const allRows: FabricRollDto[] = pagesData.flat();
 
         const materialSearch = requestedSearch.toLocaleLowerCase();
         const optionsByCode = new Map<string, { materialName: string; code: string; rollCount: number; totalMeters: number }>();
@@ -1646,7 +1672,7 @@ return (
                   </td>
                 </tr>
               )}
-              {!loading && rolls.length > 0 && rolls.map((roll, rollIdx) => {
+              {!loading && rolls.length > 0 && rolls.slice(0, renderLimit).map((roll, rollIdx) => {
                 const weight = roll.actual_weight_kg ?? roll.calculated_weight_kg ?? '0';
                 const isSelected = selectedRollIds.has(roll.id);
                 const canSelect = roll.status !== 'INACTIVE';
@@ -1810,6 +1836,20 @@ return (
                   </tr>
                 );
               })}
+              {!loading && rolls.length > renderLimit && (
+                <tr>
+                  <td colSpan={bulkDeleteMode ? 11 : 10} className="py-3 text-center">
+                    <button
+                      ref={setLoadMoreEl}
+                      type="button"
+                      onClick={() => setRenderLimit((n) => n + RENDER_CHUNK)}
+                      className="text-xs font-bold text-indigo-600 hover:text-indigo-800"
+                    >
+                      {t('main.showMoreRows', { count: rolls.length - renderLimit })}
+                    </button>
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

@@ -29,7 +29,7 @@ import {
   validateStatusTransition,
   type RollStatus,
 } from '../utils/rollHelpers.js';
-import { DRAFT_SALE_LATERAL_JOIN } from '../utils/salesDraftRollLinkSql.js';
+import { DRAFT_SALE_LATERAL_JOIN, DRAFT_SALE_LATERAL_JOIN_FAST, DRAFT_SALE_LINES_CTE } from '../utils/salesDraftRollLinkSql.js';
 import { sanitizeRollDtoRow, sanitizeRollDtoRows } from '../utils/inventoryDisplayValues.js';
 import { todayYmd } from '../utils/businessDate.js';
 
@@ -195,6 +195,43 @@ const ROLL_COLUMNS = `
            ELSE CASE draft_sale.draft_line_unit WHEN 'meter' THEN draft_sale.draft_line_qty WHEN 'yard' THEN draft_sale.draft_line_qty * 0.9144 END
       END, 0), fr.length_m))
   ELSE 0 END AS reserved_qty
+`;
+
+/** الربطات اللازمة للفلترة/الترتيب فقط (fi, fc, pl) — تُستخدم في العدّ وفي الاستعلام الداخلي للصفحة. */
+const ROLL_FILTER_JOINS = `
+  FROM fabric_rolls fr
+  LEFT JOIN fabric_items         fi  ON fi.id  = fr.item_id
+  LEFT JOIN fabric_colors        fc  ON fc.id  = fr.color_id
+  LEFT JOIN LATERAL (
+    SELECT SUM(print_count)::int AS label_print_count, MAX(last_printed_at) AS last_label_printed_at
+    FROM printed_labels printed
+    WHERE printed.company_id = fr.company_id AND printed.roll_id = fr.id
+  ) pl ON true
+`;
+
+/** ربطات العرض لصفوف الصفحة المختارة فقط (fr هنا = نتيجة الاستعلام الداخلي). */
+const ROLL_DISPLAY_JOINS = `
+  LEFT JOIN fabric_items         fi  ON fi.id  = fr.item_id
+  LEFT JOIN fabric_colors        fc  ON fc.id  = fr.color_id
+  LEFT JOIN fabric_item_variants fiv ON fiv.id = fr.variant_id
+  LEFT JOIN suppliers            s   ON s.id   = fr.supplier_id
+  LEFT JOIN warehouses           w   ON w.id   = fr.warehouse_id
+  LEFT JOIN warehouse_locations  wl  ON wl.id  = fr.location_id
+  LEFT JOIN LATERAL (
+    SELECT SUM(print_count)::int AS label_print_count, MAX(last_printed_at) AS last_label_printed_at
+    FROM printed_labels printed
+    WHERE printed.company_id = fr.company_id AND printed.roll_id = fr.id
+  ) pl ON true
+  ${DRAFT_SALE_LATERAL_JOIN_FAST}
+  LEFT JOIN LATERAL (
+    SELECT sr.id AS reservation_id, sr.reservation_no, rc.name AS reservation_customer_name, ro.order_no AS reservation_order_no
+      FROM inventory_roll_reservations irr
+      JOIN stock_reservations sr ON sr.id = irr.reference_id AND sr.company_id = irr.company_id
+      JOIN customers rc ON rc.id = sr.customer_id
+      LEFT JOIN customer_orders ro ON ro.id = sr.customer_order_id
+     WHERE irr.company_id = fr.company_id AND irr.roll_id = fr.id AND irr.released_at IS NULL AND irr.reference_type = 'STOCK_RESERVATION'
+     LIMIT 1
+  ) stock_res ON true
 `;
 
 const ROLL_JOINS = `
@@ -530,14 +567,24 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
               ? `fr.created_at ${dirSql}`
               : `fr.created_at DESC`;
 
+    // أداء: الفلترة والترتيب والترقيم تتمّ أولاً على fabric_rolls + (fi, fc, pl) فقط؛ الربطات الجانبية الثقيلة
+    // (مسودة البيع، الحجز…) تُنفَّذ فقط على صفوف الصفحة المختارة، وعدّ الإجمالي لا يمسّها (لا تؤثر في الفلترة).
     const [rows, countRow] = await Promise.all([
       pool.query(
-        `SELECT ${ROLL_COLUMNS} ${ROLL_JOINS} WHERE ${where}
-         ORDER BY ${orderExpr}, fr.id ASC LIMIT $${p} OFFSET $${p + 1}`,
+        `${DRAFT_SALE_LINES_CTE}
+         SELECT ${ROLL_COLUMNS}
+         FROM (
+           SELECT fr.*
+           ${ROLL_FILTER_JOINS}
+           WHERE ${where}
+           ORDER BY ${orderExpr}, fr.id ASC LIMIT $${p} OFFSET $${p + 1}
+         ) fr
+         ${ROLL_DISPLAY_JOINS}
+         ORDER BY ${orderExpr}, fr.id ASC`,
         [...params, pageSize, offset],
       ),
       pool.query(
-        `SELECT COUNT(*)::int AS total ${ROLL_JOINS} WHERE ${where}`,
+        `SELECT COUNT(*)::int AS total ${ROLL_FILTER_JOINS} WHERE ${where}`,
         params,
       ),
     ]);
