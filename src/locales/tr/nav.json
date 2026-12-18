@@ -116,5 +116,11 @@
   "importAudit": "İçe aktarma denetimi",
   "taxonomy": "Sınıflandırma yönetimi",
   "rollUnit": "Top birimi değiştir",
-  "invoices.dispatchSlips": "Stok ve satın alma sevkiyatları"
+  "invoices.dispatchSlips": "Stok ve satın alma sevkiyatları",
+  "invoices.group.sales": "Satış ve Faturalar",
+  "invoices.group.purchases": "Alış ve Teslim Alma",
+  "invoices.group.external": "Dış Fason İşler",
+  "invoices.group.exchange": "Çıkış (Değişim)",
+  "accountingMenu": "Muhasebe",
+  "adminMenu": "Yönetim ve Ayarlar"
 }

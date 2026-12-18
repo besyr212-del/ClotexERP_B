@@ -116,5 +116,11 @@
   "importAudit": "تدقيق الاستيرادات",
   "taxonomy": "إدارة التصنيفات",
   "rollUnit": "تغيير وحدة التوب",
-  "invoices.dispatchSlips": "إرساليات المخزون والشراء"
+  "invoices.dispatchSlips": "إرساليات المخزون والشراء",
+  "invoices.group.sales": "المبيعات والفواتير",
+  "invoices.group.purchases": "المشتريات والاستلام",
+  "invoices.group.external": "المصنعيات الخارجية",
+  "invoices.group.exchange": "الصرف",
+  "accountingMenu": "المحاسبة",
+  "adminMenu": "الإدارة والإعدادات"
 }

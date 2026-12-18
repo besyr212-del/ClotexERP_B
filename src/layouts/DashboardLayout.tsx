@@ -11,7 +11,10 @@ import {
   ClipboardList,
   CreditCard,
   Factory,
+  ArrowRightLeft,
   FileText,
+  PackageCheck,
+  ShoppingCart,
   Handshake,
   Home,
   Layers,
@@ -74,13 +77,18 @@ function selectNearPickupOrders(orders: CustomerOrder[]): CustomerOrder[] {
   });
 }
 
-type NavSubItem = { labelKey: string; to: string };
+type NavIcon = React.ComponentType<{ className?: string; strokeWidth?: number }>;
+/** group: مفتاح مجموعة داخل القائمة الفرعية (تُعرض كقسم قابل للطيّ، مطويّ افتراضياً عدا قسم الصفحة الحالية). */
+type NavSubItem = { labelKey: string; to: string; group?: string };
+type NavGroup = { key: string; labelKey: string; icon: NavIcon };
+type NavParent = { labelKey: string; icon: NavIcon; subItems: NavSubItem[]; groups?: NavGroup[] };
 type NavItem =
   | { labelKey: string; to: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }
   | {
       labelKey: string;
       icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
       subItems: NavSubItem[];
+      groups?: NavGroup[];
     };
 
 /** سهم رجوع ثابت أعلى كل صفحة داخلية (عدا الرئيسية): يرجع للصفحة السابقة، وإن لم توجد سابقة (فتح رابط مباشر) يذهب للرئيسية. */
@@ -204,9 +212,6 @@ const Topbar = () => {
 
   const navItemsAll: NavItem[] = [
     { labelKey: 'home', to: '/', icon: Home },
-    // لوحة المالك: لمدير المنصة فقط (نظرة موحّدة على كل الفروع).
-    ...(navUser?.isPlatformAdmin ? [{ labelKey: 'platform', to: '/platform', icon: Network } as NavItem] : []),
-    ...(navUser?.role === 'admin' || (navUser?.permMode === 'CUSTOM' ? (navUser?.permMatrix ?? []).includes('p:management.view') : (navUser?.permissions ?? []).includes('management.view')) ? [{ labelKey: 'branchManagement', to: '/management', icon: Network } as NavItem] : []),
     // المخزون: شاشة واحدة بشريط أيقونات أفقي (المخزون / المستودعات والتنظيم / الإعدادات) بدل القائمة المنسدلة.
     { labelKey: 'inventory', to: '/inventory-hub', icon: Package },
     {
@@ -235,24 +240,30 @@ const Topbar = () => {
     {
       labelKey: 'invoices',
       icon: FileText,
+      groups: [
+        { key: 'sales', labelKey: 'invoices.group.sales', icon: ShoppingCart },
+        { key: 'purchases', labelKey: 'invoices.group.purchases', icon: PackageCheck },
+        { key: 'external', labelKey: 'invoices.group.external', icon: Factory },
+        { key: 'exchange', labelKey: 'invoices.group.exchange', icon: ArrowRightLeft },
+      ],
       subItems: [
-        { labelKey: 'invoices.sales', to: '/invoices/sales' },
-        { labelKey: 'invoices.purchases', to: '/invoices/purchases' },
-        { labelKey: 'invoices.dispatchSlips', to: '/inventory/intake-dispatch-slips' },
-        { labelKey: 'invoices.purchaseReceiving', to: '/purchases/receiving' },
-        { labelKey: 'invoices.operatingWarehouses', to: '/purchases/operating-warehouses' },
-        { labelKey: 'invoices.purchaseNew', to: '/purchases/new-invoice' },
-        { labelKey: 'invoices.externalJobs', to: '/purchases/external-jobs' },
-        { labelKey: 'invoices.externalJobMatching', to: '/purchases/external-job-matching' },
-        { labelKey: 'invoices.externalBilling', to: '/purchases/external-billing' },
-        { labelKey: 'invoices.externalLegacyReceipt', to: '/purchases/external-legacy-receipt' },
-        { labelKey: 'invoices.externalYarnJobs', to: '/purchases/external-yarn-jobs' },
-        { labelKey: 'invoices.externalSellBuy', to: '/purchases/external-sell-buy' },
-        { labelKey: 'invoices.externalCompensations', to: '/purchases/external-compensations' },
-        { labelKey: 'invoices.externalServices', to: '/purchases/external-services' },
-        { labelKey: 'invoices.exchange', to: '/invoices/exchange' },
-        { labelKey: 'invoices.returns', to: '/invoices/returns' },
-        { labelKey: 'invoices.statement', to: '/invoices/statement' },
+        { group: 'sales', labelKey: 'invoices.sales', to: '/invoices/sales' },
+        { group: 'sales', labelKey: 'invoices.returns', to: '/invoices/returns' },
+        { group: 'sales', labelKey: 'invoices.statement', to: '/invoices/statement' },
+        { group: 'purchases', labelKey: 'invoices.purchases', to: '/invoices/purchases' },
+        { group: 'purchases', labelKey: 'invoices.purchaseNew', to: '/purchases/new-invoice' },
+        { group: 'purchases', labelKey: 'invoices.purchaseReceiving', to: '/purchases/receiving' },
+        { group: 'purchases', labelKey: 'invoices.operatingWarehouses', to: '/purchases/operating-warehouses' },
+        { group: 'purchases', labelKey: 'invoices.dispatchSlips', to: '/inventory/intake-dispatch-slips' },
+        { group: 'external', labelKey: 'invoices.externalJobs', to: '/purchases/external-jobs' },
+        { group: 'external', labelKey: 'invoices.externalJobMatching', to: '/purchases/external-job-matching' },
+        { group: 'external', labelKey: 'invoices.externalBilling', to: '/purchases/external-billing' },
+        { group: 'external', labelKey: 'invoices.externalLegacyReceipt', to: '/purchases/external-legacy-receipt' },
+        { group: 'external', labelKey: 'invoices.externalYarnJobs', to: '/purchases/external-yarn-jobs' },
+        { group: 'external', labelKey: 'invoices.externalSellBuy', to: '/purchases/external-sell-buy' },
+        { group: 'external', labelKey: 'invoices.externalCompensations', to: '/purchases/external-compensations' },
+        { group: 'external', labelKey: 'invoices.externalServices', to: '/purchases/external-services' },
+        { group: 'exchange', labelKey: 'invoices.exchange', to: '/invoices/exchange' },
       ],
     },
     { labelKey: 'orders', to: '/orders', icon: ClipboardList },
@@ -309,16 +320,31 @@ const Topbar = () => {
     // HR: صفحة رئيسية مستقلة تدخل منها الأقسام (بدل القائمة المنسدلة).
     { labelKey: 'hr', to: '/hr', icon: Briefcase },
     { labelKey: 'reports', to: '/reports', icon: PieChart },
-    { labelKey: 'chartOfAccounts', to: '/chart-of-accounts', icon: Network },
-    { labelKey: 'custody', to: '/custody', icon: Briefcase },
-    { labelKey: 'accountingReports', to: '/accounting-reports', icon: BookOpen },
-    { labelKey: 'balanceSheet', to: '/balance-sheet', icon: Scale },
-    { labelKey: 'journal', to: '/journal', icon: BookOpen },
+    {
+      labelKey: 'accountingMenu',
+      icon: BookOpen,
+      subItems: [
+        { labelKey: 'chartOfAccounts', to: '/chart-of-accounts' },
+        { labelKey: 'journal', to: '/journal' },
+        { labelKey: 'accountingReports', to: '/accounting-reports' },
+        { labelKey: 'balanceSheet', to: '/balance-sheet' },
+        { labelKey: 'custody', to: '/custody' },
+      ],
+    },
     { labelKey: 'manufacturing', to: '/manufacturing', icon: Factory },
     { labelKey: 'partners', to: '/partners', icon: Handshake },
-    ...(navUser && (navUser.role === 'admin' || navUser.isPlatformAdmin || (navUser.permMode === 'CUSTOM' && (navUser.permMatrix ?? []).includes('p:system.users.edit'))) ? [{ labelKey: 'permissions', to: '/permissions', icon: ShieldCheck } as NavItem] : []),
-    ...(navUser && (navUser.role === 'admin' || navUser.isPlatformAdmin || (navUser.permMode === 'CUSTOM' && (navUser.permMatrix ?? []).includes('p:system.users.edit'))) ? [{ labelKey: 'approvalsCenter', to: '/approvals-center', icon: ShieldCheck } as NavItem] : []),
-    { labelKey: 'settings', to: '/settings', icon: Settings },
+    // الإدارة والإعدادات: قائمة واحدة بدل خمسة أزرار (نفس الشروط السابقة لكل عنصر؛ تُخفى القائمة كلها إن لم يبقَ فيها شيء).
+    {
+      labelKey: 'adminMenu',
+      icon: Settings,
+      subItems: [
+        // لوحة المالك: لمدير المنصة فقط (نظرة موحّدة على كل الفروع).
+        ...(navUser?.isPlatformAdmin ? [{ labelKey: 'platform', to: '/platform' }] : []),
+        ...(navUser?.role === 'admin' || (navUser?.permMode === 'CUSTOM' ? (navUser?.permMatrix ?? []).includes('p:management.view') : (navUser?.permissions ?? []).includes('management.view')) ? [{ labelKey: 'branchManagement', to: '/management' }] : []),
+        ...(navUser && (navUser.role === 'admin' || navUser.isPlatformAdmin || (navUser.permMode === 'CUSTOM' && (navUser.permMatrix ?? []).includes('p:system.users.edit'))) ? [{ labelKey: 'permissions', to: '/permissions' }, { labelKey: 'approvalsCenter', to: '/approvals-center' }] : []),
+        { labelKey: 'settings', to: '/settings' },
+      ],
+    },
   ];
   const navItems: NavItem[] = navItemsAll.flatMap((item): NavItem[] => {
     if ('subItems' in item && item.subItems) {
@@ -384,6 +410,54 @@ const Topbar = () => {
         ? 'bg-[var(--ui-accent-soft-bg)] text-[var(--ui-accent)] font-medium'
         : 'text-[var(--text-muted)] hover:bg-[var(--ui-dropdown-hover-bg)] hover:text-[var(--ui-accent-hover)]'
     }`;
+
+  // أقسام القائمة الفرعية (مثل الفواتير): مطويّة افتراضياً، وقسم الصفحة الحالية مفتوح تلقائياً. null = تلقائي، '' = الكل مطوي.
+  const [desktopGroup, setDesktopGroup] = useState<string | null>(null);
+  const [mobileGroup, setMobileGroup] = useState<string | null>(null);
+  useEffect(() => { setDesktopGroup(null); setMobileGroup(null); }, [location.pathname]);
+  const groupsOf = (item: NavParent) => (item.groups ?? []).map((g) => ({ ...g, subs: item.subItems.filter((s) => s.group === g.key) })).filter((g) => g.subs.length > 0);
+  const groupActive = (item: NavParent, subs: NavSubItem[]) => subs.some((s) => isSubActive(item.subItems, s.to));
+  const openGroupKey = (chosen: string | null, item: NavParent, groups: ReturnType<typeof groupsOf>) => (chosen !== null ? chosen : groups.find((g) => groupActive(item, g.subs))?.key ?? '');
+  const renderGroups = (item: NavParent, variant: 'desktop' | 'mobile') => {
+    const groups = groupsOf(item);
+    const chosen = variant === 'desktop' ? desktopGroup : mobileGroup;
+    const setChosen = variant === 'desktop' ? setDesktopGroup : setMobileGroup;
+    const open = openGroupKey(chosen, item, groups);
+    return groups.map((g) => {
+      const isOpen = open === g.key;
+      const gActive = groupActive(item, g.subs);
+      return (
+        <div key={g.key} data-testid={`nav-group-${g.key}`}>
+          <button
+            type="button"
+            aria-expanded={isOpen}
+            data-testid={`nav-group-toggle-${g.key}`}
+            onClick={() => setChosen(isOpen ? '' : g.key)}
+            className={`flex w-full items-center gap-2 px-4 py-2.5 text-sm font-bold text-right transition-colors ${gActive ? 'bg-[var(--ui-accent-soft-bg)] text-[var(--ui-accent)]' : 'text-[var(--text-heading)] hover:bg-[var(--ui-dropdown-hover-bg)]'}`}
+          >
+            <g.icon className={`h-4 w-4 shrink-0 ${gActive ? 'text-[var(--ui-accent)]' : 'text-[var(--ui-accent-muted)]'}`} strokeWidth={2} />
+            <span className="flex-1">{t(g.labelKey, { ns: 'nav' })}</span>
+            <span className="rounded-full bg-[var(--border-subtle)] px-1.5 text-[10px] font-bold text-[var(--text-muted)]">{g.subs.length}</span>
+            <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+          </button>
+          {isOpen && (
+            <div className="mb-1 ms-6 flex flex-col border-s-2 border-[var(--border-subtle)]">
+              {g.subs.map((sub) => (
+                <Link
+                  key={sub.to}
+                  to={sub.to}
+                  onClick={variant === 'mobile' ? () => setMobileMenuOpen(false) : undefined}
+                  className={`${variant === 'mobile' ? 'block py-2.5 ' : ''}${subLinkCls(isSubActive(item.subItems, sub.to))}`}
+                >
+                  {t(sub.labelKey, { ns: 'nav' })}
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    });
+  };
 
   useEffect(() => {
     if (!mobileMenuOpen) {
@@ -634,8 +708,8 @@ const Topbar = () => {
                   <span>{t(item.labelKey, { ns: 'nav' })}</span>
                   <ChevronDown className={chevronCls(parentActive)} />
                 </button>
-                <div className="absolute end-0 mt-1 w-56 bg-[var(--surface-header)] border border-[var(--border-default)] shadow-xl rounded-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-[100] flex flex-col py-1">
-                  {item.subItems.map((sub, sIdx) => {
+                <div className={`absolute end-0 mt-1 ${item.groups ? 'w-72' : 'w-56'} bg-[var(--surface-header)] border border-[var(--border-default)] shadow-xl rounded-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-[100] flex flex-col py-1`} data-testid={`nav-dropdown-${item.labelKey}`}>
+                  {item.groups ? renderGroups(item, 'desktop') : item.subItems.map((sub, sIdx) => {
                     const isActive = isSubActive(item.subItems, sub.to);
                     return (
                       <Link key={sIdx} to={sub.to} className={subLinkCls(isActive)}>
@@ -704,7 +778,7 @@ const Topbar = () => {
                       </button>
                       {expanded && (
                         <div className="border-t border-[var(--border-subtle)] bg-[var(--surface-muted-nav)] py-1">
-                          {item.subItems.map((sub, sIdx) => {
+                          {item.groups ? renderGroups(item, 'mobile') : item.subItems.map((sub, sIdx) => {
                             const isActive = isSubActive(item.subItems, sub.to);
                             return (
                               <Link
