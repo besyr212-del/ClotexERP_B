@@ -74,7 +74,7 @@ export const ServiceInvoiceEditModal: React.FC<{
       }
     }
     const addServices = adds.filter((a) => a.serviceId && Number(a.qty) > 0 && a.price !== '' && Number(a.price) >= 0)
-      .map((a) => ({ serviceId: a.serviceId, qty: Number(a.qty), pricingUnit: a.unit, unitPrice: Number(a.price) }));
+      .map((a) => ({ serviceId: a.serviceId, quantity: Number(a.qty), pricingUnit: a.unit, unitPrice: Number(a.price) }));
     const i = ctx.invoice;
     const body: ReviseInvoiceBody = { expectedRevision: i.revision_no, reason: reason.trim(), lines, addServices };
     if (refNo !== (i.supplier_invoice_no ?? '')) body.supplierInvoiceNo = refNo;

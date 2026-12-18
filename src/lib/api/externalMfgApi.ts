@@ -87,7 +87,7 @@ export interface ReviseInvoiceBody {
   requestId?: string; expectedRevision: number; reason: string; supplierInvoiceNo?: string; notes?: string;
   discount?: { type: 'FIXED' | 'PERCENT'; value: number } | null; tax?: { type: 'FIXED' | 'PERCENT'; value: number } | null;
   lines: Array<{ kind: InvoiceLineKind; id: string; unitPrice?: number; qty?: number; pricingUnit?: PricingUnit; serviceId?: string; cancel?: boolean; restore?: boolean; lineReason?: string }>;
-  addServices?: Array<{ serviceId: string; qty: number; pricingUnit: PricingUnit; unitPrice: number; description?: string }>;
+  addServices?: Array<{ serviceId: string; quantity: number; pricingUnit: PricingUnit; unitPrice: number; description?: string }>;
 }
 export interface ReviseInvoiceResult {
   invoiceId: string; invoiceNo: string; revisionNo: number; currency: string; duplicate?: boolean; preview?: boolean;

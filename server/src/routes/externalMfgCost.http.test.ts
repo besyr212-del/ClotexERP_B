@@ -256,6 +256,16 @@ test('external manufacturing: official cost loading, direct invoice, split permi
     assert.equal((await REV(cancelBody(6), tB)).statusCode, 200, 'من يملك الصلاحيتين يلغي');
     assert.equal((await REV({ requestId: rq(), expectedRevision: 7, reason: 'استعادة', lines: [{ kind: 'BILLING', id: lEmb.id, restore: true, lineReason: 'استعادة' }] }, tE)).statusCode, 403, 'الاستعادة تتطلب صلاحية إلغاء/استعادة الخدمات');
     assert.equal((await REV({ requestId: rq(), expectedRevision: 7, reason: 'استعادة', lines: [{ kind: 'BILLING', id: lEmb.id, restore: true, lineReason: 'استعادة' }] }, tB)).statusCode, 200);
+    // إضافة خدمة جديدة للفاتورة (بند مضاف يُحمَّل مصروف مصنعية) ثم إلغاؤها
+    const newSvc = (await q('SELECT id FROM external_job_preparation_types WHERE company_id=$1 AND is_active LIMIT 1', [co]))[0].id;
+    const totBefore = (await invRow()).total;
+    const addRes = await REV({ requestId: rq(), expectedRevision: 8, reason: 'إضافة خدمة نقل', addServices: [{ serviceId: newSvc, quantity: 10, pricingUnit: 'METER', unitPrice: 3 }], lines: [] });
+    assert.equal(addRes.statusCode, 200, addRes.body);
+    assert.equal((await invRow()).total, totBefore + 30, 'الخدمة المضافة تزيد الإجمالي');
+    assert.equal(data<{ gl: { expense: number; ap: number } }>(addRes).gl.expense, 30, 'تُحمَّل مصروف مصنعية (لا أتواب مرتبطة)');
+    const extraId = (await q('SELECT id FROM external_service_invoice_extra_lines WHERE invoice_id=$1', [I2]))[0].id;
+    assert.equal((await REV({ requestId: rq(), expectedRevision: 9, reason: 'إلغاء الخدمة المضافة', lines: [{ kind: 'EXTRA', id: extraId, cancel: true, lineReason: 'اختبار' }] })).statusCode, 200);
+    assert.equal((await invRow()).total, totBefore, 'إلغاء الخدمة المضافة يعيد الإجمالي');
     const jeBal = await q(`SELECT round(sum(jl.debit)-sum(jl.credit),2)::float AS d FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id WHERE je.company_id=$1`, [co]);
     assert.equal(jeBal[0].d, 0, 'دفتر الأستاذ متوازن بعد كل التسويات');
 
