@@ -655,10 +655,6 @@ export async function assertSaleUnitMatchesItem(
   const itemUnit = normalizeItemUnit(r.rows[0]?.unit);
   if (!itemUnit) return;
   const sold = lineSaleUnit(lineUnit);
-  // بيع بالكيلو لا يكون إلا لتوب مُدخل بالوزن (توب الطول بالكيلو يُفسد استرجاع المرتجع فيُمنع)
-  if (sold === 'kg' && itemUnit === 'kg' && r.rows[0]?.entry_basis !== 'WEIGHT') {
-    throw Object.assign(new Error('خامة بالكيلو لكن التوب مُدخل بالطول: أعد إدخاله بالوزن أو صحّح وحدة الخامة قبل بيعه'), { code: 'VALIDATION' });
-  }
   if (sold !== itemUnit) {
     const name = r.rows[0]?.item_name ? ` «${r.rows[0].item_name}»` : '';
     throw Object.assign(new Error(`وحدة بيع الخامة${name} هي ${itemUnit === 'kg' ? 'الكيلو' : 'المتر'} ولا يجوز بيعها ${sold === 'kg' ? 'بالكيلو' : 'بالمتر'}: صحّح بيانات الخامة/التوب أو الوحدة`), { code: 'VALIDATION' });
@@ -1813,7 +1809,8 @@ export async function confirmSalesInvoice(
       unit_cost: string | null;
       currency_code: string | null;
       entry_basis: string | null;
-    }>(`SELECT id, length_m, status, unit_cost, currency_code, entry_basis FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`, [
+      actual_weight_kg: string | null;
+    }>(`SELECT id, length_m, status, unit_cost, currency_code, entry_basis, actual_weight_kg FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`, [
       rollId,
       companyId,
     ]);
@@ -1838,16 +1835,24 @@ export async function confirmSalesInvoice(
       if (!(qtyM > EPS)) throw Object.assign(new Error('كمية الكيلو يجب أن تكون أكبر من صفر'), { code: 'VALIDATION' });
       if (qtyM > len + EPS) throw Object.assign(new Error('الكمية المباعة أكبر من رصيد الكيلو على الثوب'), { code: 'INVALID_STOCK' });
     } else if (isFabricKg) {
-      // نطاق هذه المرحلة: بيع الثوب كاملاً بالكيلو فقط — الكمية المدخلة
-      // بالفاتورة هي الوزن لأغراض التسعير حصراً، ولا تُستخدَم لتحديد كمية
-      // الاستهلاك من الثوب (التي تبقى دائماً طوله الكامل).
+      // توب مُدخل بالطول لخامة بالكيلو: يُباع كاملاً بوزنه الصافي الفعلي (الكمية = الوزن للتسعير)،
+      // ويُخصم طوله كاملاً. الوزن المسجّل (إن وُجد) يجب أن يطابق الكمية، وإلا يُسجَّل الوزن المُدخل فعلياً.
+      const kgQty = Number(ln.quantity);
+      if (!(kgQty > EPS)) throw Object.assign(new Error('الوزن الصافي مطلوب لبيع هذا التوب بالكيلو'), { code: 'VALIDATION' });
+      const recorded = Number(roll.actual_weight_kg) || 0;
+      if (recorded > EPS && Math.abs(kgQty - recorded) > Math.max(0.05, recorded * 0.01)) {
+        throw Object.assign(new Error(`التوب يُباع كاملاً بالكيلو: الكمية ${kgQty} لا تطابق وزنه المسجّل ${recorded} كغ`), { code: 'VALIDATION' });
+      }
+      if (!(recorded > EPS)) {
+        await client.query(`UPDATE fabric_rolls SET actual_weight_kg=$3 WHERE id=$1 AND company_id=$2`, [rollId, companyId, kgQty]);
+      }
       qtyM = len;
     } else if (qtyM > len + EPS) {
       throw Object.assign(new Error('الكمية المباعة أكبر من رصيد المتر على الثوب'), { code: 'INVALID_STOCK' });
     }
 
     const uc = roll.unit_cost != null ? Number(roll.unit_cost) : null;
-    const costSnapshot = await buildSalesLineCostSnapshot(
+    let costSnapshot = await buildSalesLineCostSnapshot(
       client,
       companyId,
       qtyM,
@@ -1857,6 +1862,15 @@ export async function confirmSalesInvoice(
       exchangeRateToUsd,
     );
     linesForCogs.push({ quantityMeters: qtyM, unitCostPerMeter: costSnapshot.costUnitPriceUsd ?? uc });
+    // سطر بالكيلو من توب طول: تكلفة الوحدة المحفوظة = تكلفة الكيلو (إجمالي التكلفة ÷ الكيلوغرامات) لا تكلفة المتر
+    if (isFabricKg && roll.entry_basis !== 'WEIGHT' && costSnapshot.costTotal != null && Number(ln.quantity) > EPS) {
+      const kgQ = Number(ln.quantity);
+      costSnapshot = {
+        ...costSnapshot,
+        costUnitPrice: round4(costSnapshot.costTotal / kgQ),
+        costUnitPriceUsd: costSnapshot.costTotalUsd != null ? computeUsd4(costSnapshot.costTotalUsd, kgQ) : costSnapshot.costUnitPriceUsd,
+      };
+    }
 
     const soldQty = Math.min(qtyM, len);
     const newLen = round2(len - soldQty);

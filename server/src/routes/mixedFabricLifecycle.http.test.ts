@@ -68,9 +68,10 @@ test('mixed meter/kg fabric invoice lifecycle: reservation, pricing, confirm, pa
       return { rolls, gl, ar, lines };
     };
 
+    const tx = async <T>(fn: () => Promise<T>): Promise<T> => { await db.query('SAVEPOINT tx1'); try { const r = await fn(); await db.query('RELEASE SAVEPOINT tx1'); return r; } catch (e) { await db.query('ROLLBACK TO SAVEPOINT tx1'); throw e; } };
     // ───── 1) الحجز ثم التحويل لفاتورة: وحدة كل سطر من تعريف الخامة، والتعارض يُمنع ─────
     // التحويل لفاتورة (الإرسال للمحاسبة) يرفض التعارض ولا يبدّل الوحدة تلقائياً
-    for (const [roll, why] of [[rBad, 'توب خامة بالمتر مُدخل بالوزن'], [rNoW, 'خامة كيلو وتوبها مُدخل بالطول']] as const) {
+    for (const [roll, why] of [[rBad, 'توب خامة بالمتر مُدخل بالوزن'], [rNoW, 'خامة كيلو وتوبها بالطول بلا وزن مسجّل']] as const) {
       const r0 = await call('POST', '/api/stock-reservations', { customerId: cust, rollIds: [roll], confirm: true });
       assert.equal(r0.statusCode, 201, r0.body);
       const s0 = await call('POST', `/api/stock-reservations/send/${r0.json().data.id}`, {});
@@ -148,6 +149,41 @@ test('mixed meter/kg fabric invoice lifecycle: reservation, pricing, confirm, pa
     assert.equal(afterFull.ar, 0, 'رصيد العميل صفر بعد إرجاع كل شيء');
     assert.equal(afterFull.rolls.find((r: { barcode: string }) => r.barcode === '0004001')!.len, 100);
     assert.equal(afterFull.rolls.find((r: { barcode: string }) => r.barcode === '0004003')!.len, 40);
+    // ───── 6) خامة بالكيلو وتوبها مُدخل بالطول (60 م، وزنه 18 كغ، تكلفة المتر 3): يُباع كاملاً بوزنه، وتكلفة الكيلو = التكلفة الكلية ÷ الوزن ─────
+    const rKL = await mk({ itemId: itK, lengthM: 60, actualWeightKg: 18, barcode: '0004007', unitCost: 3 });
+    const cr2 = await call('POST', '/api/stock-reservations', { customerId: cust, rollIds: [rKL], confirm: true });
+    assert.equal(cr2.statusCode, 201, cr2.body);
+    assert.equal((await call('POST', `/api/stock-reservations/send/${cr2.json().data.id}`, {})).statusCode, 200);
+    const inv2 = (await q('SELECT sales_invoice_id AS i FROM stock_reservations WHERE id=$1', [cr2.json().data.id]))[0].i as string;
+    const l2 = (await q('SELECT id, unit, quantity::float AS qty FROM sales_invoice_lines WHERE invoice_id=$1', [inv2]))[0] as { id: string; unit: string; qty: number };
+    assert.deepEqual([l2.unit, l2.qty], ['kg', 18], 'سطر كيلو بوزن التوب الفعلي');
+    assert.equal((await call('PUT', `/api/sales-invoices/${inv2}/draft-pricing`, { lines: [{ lineId: l2.id, unitPrice: 10 }] })).statusCode, 200);
+    // كمية لا تطابق وزن التوب المسجّل تُرفض (التوب يُباع كاملاً)
+    await q('UPDATE sales_invoice_lines SET quantity=10, line_total=100 WHERE id=$1', [l2.id]);
+    await assert.rejects(() => tx(() => confirmSalesInvoice(fakeClient as never, co, adm, inv2)), /لا تطابق وزنه المسجّل/);
+    await q('UPDATE sales_invoice_lines SET quantity=18, line_total=180 WHERE id=$1', [l2.id]);
+    await confirmSalesInvoice(fakeClient as never, co, adm, inv2);
+    const sl2 = (await q('SELECT cost_unit_price::float AS cu, cost_total::float AS ct FROM sales_invoice_lines WHERE id=$1', [l2.id]))[0] as { cu: number; ct: number };
+    console.log('kg-on-length-roll cost', JSON.stringify(sl2));
+    assert.equal(sl2.ct, 180, 'تكلفة التوب الكاملة (60 م × 3)'); assert.equal(sl2.cu, 10, 'تكلفة الكيلو = 180 ÷ 18');
+    assert.equal((await q("SELECT status, length_m::float AS l FROM fabric_rolls WHERE barcode='0004007'"))[0].status, 'SOLD');
+    const mkReturn2 = async (qty: number) => {
+      const r = await call('POST', '/api/returns', { returnType: 'SALES_RETURN', customerId: cust, originalSalesInvoiceId: inv2, currencyCode: 'USD', settlementType: 'CREDIT_BALANCE', lines: [{
+        description: 'مرتجع', quantity: qty, unit: 'kg', unitPrice: 10, fabricRollId: rKL, fabricItemId: itK, originalSalesInvoiceLineId: l2.id }] });
+      assert.equal(r.statusCode, 201, r.body);
+      const c = await call('PATCH', `/api/returns/${r.json().data.id ?? r.json().data.returnId}/confirm`, {});
+      assert.equal(c.statusCode, 200, c.body);
+    };
+    const glNet = async (k: string) => Number((await q(`SELECT COALESCE(SUM(jl.debit-jl.credit),0)::float AS n FROM journal_lines jl JOIN gl_accounts ga ON ga.id=jl.gl_account_id WHERE jl.company_id=$1 AND ga.system_key=$2`, [co, k]))[0].n);
+    const cogsBefore = await glNet('GL_COGS');
+    await mkReturn2(6); // ثلث الوزن ⇒ ثلث الطول (20 م) وثلث التكلفة (60)
+    assert.equal(Number((await q("SELECT length_m FROM fabric_rolls WHERE barcode='0004007'"))[0].length_m), 20, 'استُعيد 20 م (تناسبياً) لا 6 م');
+    assert.equal(Math.round((cogsBefore - (await glNet('GL_COGS'))) * 100) / 100, 60, 'عُكست تكلفة 60');
+    await mkReturn2(12);
+    assert.equal(Number((await q("SELECT length_m FROM fabric_rolls WHERE barcode='0004007'"))[0].length_m), 60, 'عاد التوب كاملاً 60 م');
+    assert.equal(Math.round((cogsBefore - (await glNet('GL_COGS'))) * 100) / 100, 180, 'عُكست كامل التكلفة 180');
+    console.log('after kg-on-length returns: roll 60 m, COGS reversed 180');
+
     // تجاوز المرتجع للمباع مرفوض لكل وحدة
     const over = await call('POST', '/api/returns', { returnType: 'SALES_RETURN', customerId: cust, originalSalesInvoiceId: invId, currencyCode: 'USD', lines: [{ description: 'زيادة', quantity: 1, unit: 'kg', unitPrice: 10, fabricRollId: rK1, fabricItemId: itK, originalSalesInvoiceLineId: sline(rK1).id }] });
     assert.ok(over.statusCode >= 400, 'لا مرتجع فوق المباع: ' + over.body);

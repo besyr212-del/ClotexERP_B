@@ -51,9 +51,8 @@ export function resolveRollSaleUnit(i: RollSaleUnitInput): RollSaleUnitResult {
     const q = pos(i.lengthM);
     return { unit, quantity: q || null, blocked: false, warning: q ? null : 'طول هذا التوب غير مسجّل: أدخل الطول لإتمام البيع بالمتر. لم تُبدَّل الوحدة تلقائياً.' };
   }
-  // خامة بالكيلو: لا يُباع إلا توب مُدخل بالوزن (كميته length_m = كغ). توب الطول لخامة بالكيلو تعارض بيانات: يُمنع (لا تبديل تلقائي).
-  if (!byWeight) return { unit, quantity: null, blocked: true, warning: 'وحدة هذه الخامة «كيلو» لكن التوب مُدخل بالطول: أعد إدخاله بالوزن أو صحّح وحدة الخامة قبل بيعه. لم تُبدَّل الوحدة تلقائياً.' };
-  const q = pos(i.lengthM);
+  // خامة بالكيلو: توب الوزن كميته length_m (كغ). توب الطول يُباع كاملاً بوزنه الصافي الفعلي (أو المحسوب)، ويُخصم طوله كاملاً.
+  const q = byWeight ? pos(i.lengthM) : pos(i.actualWeightKg) || pos(i.calculatedWeightKg);
   return { unit, quantity: q || null, blocked: false, warning: q ? null : 'وزن هذا التوب غير مسجّل: أدخل الوزن الصافي لإتمام البيع بالكيلو. لم تُبدَّل الوحدة تلقائياً.' };
 }
 

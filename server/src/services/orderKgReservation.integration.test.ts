@@ -28,13 +28,15 @@ test('أوردر بالكيلو: يُحجز له توب الوزن فقط، وس
     await q("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'C1','عميل')", [cust, co]);
     await q("INSERT INTO warehouses(id,company_id,code,name,fabric_stage) VALUES ($1,$2,'W1','جاهز','FINISHED')", [wh, co]);
     await q("INSERT INTO fabric_items(id,company_id,internal_code,name) VALUES ($1,$2,'I1','قماش')", [item, co]);
+    const kgItem = randomUUID(); // توب الوزن لخامة بالكيلو (وحدة الحجز من تعريف الخامة)
+    await q("INSERT INTO fabric_items(id,company_id,internal_code,name,unit) VALUES ($1,$2,'I2','قماش كيلو','kg')", [kgItem, co]);
     const mk = async (bc: string, len: number, basis: string) => (await q(
       "INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,unit_cost,currency_code,status,entry_basis) VALUES ($1,$2,$3,$4,$5,4,'USD','AVAILABLE',$6) RETURNING id",
-      [co, bc, item, wh, len, basis]))[0].id as string;
+      [co, bc, basis === 'WEIGHT' ? kgItem : item, wh, len, basis]))[0].id as string;
     const kg = await mk('K1', 50, 'WEIGHT'), m = await mk('M1', 80, 'LENGTH');
     const order = (await q("INSERT INTO customer_orders(company_id,order_no,customer_id,status) VALUES ($1,'O1',$2,'pending_supply') RETURNING id", [co, cust]))[0].id as string;
     const line = async (no: number, len: number, unit: string) => (await q(
-      "INSERT INTO customer_order_lines(company_id,order_id,line_no,material_name,length,unit_type) VALUES ($1,$2,$3,'قماش',$4,$5) RETURNING id", [co, order, no, len, unit]))[0].id as string;
+      "INSERT INTO customer_order_lines(company_id,order_id,line_no,material_name,length,unit_type) VALUES ($1,$2,$3,$6,$4,$5) RETURNING id", [co, order, no, len, unit, unit === 'kg' ? 'قماش كيلو' : 'قماش']))[0].id as string;
     const lKg = await line(1, 30, 'kg'), lM = await line(2, 60, 'meter');
     const own = (id: string) => ({ type: 'CUSTOMER_ORDER_LINE' as const, id, number: 'O1' });
     await assert.rejects(reserveRoll(client, co, user, m, own(lKg)), /بالكيلو/);

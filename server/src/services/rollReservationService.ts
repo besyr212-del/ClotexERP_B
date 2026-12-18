@@ -1,4 +1,5 @@
 import type {PoolClient} from 'pg';
+import { rollIsKg } from '../utils/saleUnit.js';
 import { assertNoQualityHold } from './externalJobQualityHold.js';
 
 export type ReservationOwner={type:'DRAFT_SALE'|'CUSTOMER_ORDER_LINE'|'STOCK_RESERVATION'|'EXTERNAL_JOB_DRAFT';id:string;number:string};
@@ -9,13 +10,15 @@ export async function getRollReservation(db:PoolClient,company:string,roll:strin
 }
 
 export async function reserveRoll(db:PoolClient,company:string,user:string|null,roll:string,owner:ReservationOwner){
-  const r=(await db.query('SELECT status, entry_basis FROM fabric_rolls WHERE company_id=$1 AND id=$2 FOR UPDATE',[company,roll])).rows[0];
+  const r=(await db.query('SELECT status, entry_basis, (SELECT fi.unit FROM fabric_items fi WHERE fi.id=fabric_rolls.item_id) AS item_unit FROM fabric_rolls WHERE company_id=$1 AND id=$2 FOR UPDATE',[company,roll])).rows[0];
   if(!r)throw invalid('الرول غير موجود');
   await assertNoQualityHold(db,company,roll);
   // طلبات العملاء بالأمتار؛ توب الوزن (كيلو) لا يُحجز لها كي لا تُحتسب كيلوغراماته أمتاراً محجوزة (حجز مسودات البيع بالكيلو يبقى مسموحاً)
   if(owner.type==='CUSTOMER_ORDER_LINE'){
     // الوحدتان لا تختلطان: سطر الأوردر بالكيلو يُحجز له توب وزن فقط، والمتر/الياردة لتوب المتر فقط
     const u=(await db.query('SELECT unit_type FROM customer_order_lines WHERE company_id=$1 AND id=$2',[company,owner.id])).rows[0]?.unit_type;
+    // نفس منطق وحدة البيع: وحدة الخامة المعرّفة يجب أن توافق أساس إدخال التوب، وإلا فتعارض بيانات لا يُحجز (المحاسبة الكمية للأوردرات تتبع أساس الإدخال)
+    if(rollIsKg(r.item_unit,r.entry_basis)!==(r.entry_basis==='WEIGHT'))throw invalid(r.entry_basis==='WEIGHT'?'هذا التوب مُدخل بالوزن لكن وحدة خامته «متر»: صحّح بيانات الخامة أو التوب قبل حجزه':'هذا التوب مُدخل بالطول لكن وحدة خامته «كيلو»: أعد إدخاله بالوزن أو صحّح وحدة الخامة قبل حجزه');
     if((u==='kg')!==(r.entry_basis==='WEIGHT'))throw invalid(u==='kg'?'سطر الأوردر بالكيلو — لا يُحجز له توب مُدخل بالمتر':'هذا التوب مُدخل بالوزن (كيلو) — لا يُحجز لسطر أوردر بالمتر. اجعل السطر بالكيلو');
   }
   const current=await getRollReservation(db,company,roll);

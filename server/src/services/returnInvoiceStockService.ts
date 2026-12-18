@@ -11,6 +11,8 @@ export type ReturnLineStockInput = {
   fabricRollId: string | null;
   quantity: number;
   unit: 'meter' | 'yard' | 'kg';
+  /** سطر البيع الأصلي: يلزم لإرجاع كيلو من توب مُدخل بالطول (الأمتار المستعادة تناسبياً). */
+  originalSalesInvoiceLineId?: string | null;
 };
 
 export type CogsLineForReturn = { quantityMeters: number; unitCostPerMeter: number | null };
@@ -55,7 +57,7 @@ export async function applyReturnInvoiceInventory(
 
   for (const ln of input.lines) {
     if (!ln.fabricRollId || ln.quantity <= EPS) continue;
-    const qtyM = round3(quantityToMeters(ln.quantity, ln.unit === 'kg' ? 'meter' : ln.unit)); // كمية التوب بالكيلو: تُعاد كما هي
+    let qtyM = round3(quantityToMeters(ln.quantity, ln.unit === 'kg' ? 'meter' : ln.unit)); // كمية التوب بالكيلو: تُعاد كما هي (توب الوزن)
     if (qtyM <= EPS) continue;
 
     const rr = await client.query<{
@@ -64,7 +66,8 @@ export async function applyReturnInvoiceInventory(
       status: string;
       unit_cost: string | null;
       barcode: string;
-    }>(`SELECT id, length_m, status, unit_cost, barcode FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`, [
+      entry_basis: string | null;
+    }>(`SELECT id, length_m, status, unit_cost, barcode, entry_basis FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`, [
       ln.fabricRollId,
       input.companyId,
     ]);
@@ -72,6 +75,23 @@ export async function applyReturnInvoiceInventory(
       throw Object.assign(new Error('التوب غير موجود'), { code: 'NOT_FOUND' });
     }
     const roll = rr.rows[0];
+    // كيلو من توب مُدخل بالطول (بيع كامل بالوزن): تُستعاد أمتار التوب تناسبياً مع الكيلوغرامات المرتجعة، لا كيلوغرامات كأمتار
+    if (input.returnType === 'SALES_RETURN' && ln.unit === 'kg' && roll.entry_basis !== 'WEIGHT') {
+      if (!ln.originalSalesInvoiceLineId) {
+        throw Object.assign(new Error(`مرتجع كيلو للتوب ${roll.barcode} (مُدخل بالطول) يتطلب ربطه بسطر فاتورة البيع الأصلية`), { code: 'VALIDATION' });
+      }
+      const o = await client.query<{ quantity: string; metadata: unknown }>(
+        `SELECT quantity, metadata FROM sales_invoice_lines WHERE id=$1 AND company_id=$2`,
+        [ln.originalSalesInvoiceLineId, input.companyId],
+      );
+      const meta = (typeof o.rows[0]?.metadata === 'string' ? JSON.parse(o.rows[0].metadata as string) : o.rows[0]?.metadata) as { inventory?: { qty_sold_m?: number } } | null;
+      const soldM = Number(meta?.inventory?.qty_sold_m);
+      const soldKg = Number(o.rows[0]?.quantity);
+      if (!(soldM > EPS) || !(soldKg > EPS)) {
+        throw Object.assign(new Error(`تعذّر تحديد الأمتار المباعة للتوب ${roll.barcode} من سطر الفاتورة الأصلي`), { code: 'VALIDATION' });
+      }
+      qtyM = round3((soldM * ln.quantity) / soldKg);
+    }
     const curLen = Number(roll.length_m);
     const curStatus = roll.status;
     const uc = roll.unit_cost != null ? Number(roll.unit_cost) : null;

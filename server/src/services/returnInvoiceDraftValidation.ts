@@ -309,6 +309,7 @@ export async function validateAndBuildReturnDraft(
     fabricRollId: l.fabricRollId,
     quantity: l.quantity,
     unit: l.unit,
+    originalSalesInvoiceLineId: l.originalSalesInvoiceLineId ?? null,
   }));
 
   if (!linked) {

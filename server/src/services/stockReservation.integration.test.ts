@@ -28,9 +28,11 @@ test('stock reservations: standalone/order-linked, add/remove rolls, double-book
     await q("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'C1','عميل أ'),($3,$2,'C2','عميل ب')", [cust, co, cust2]);
     await q("INSERT INTO warehouses(id,company_id,code,name) VALUES ($1,$2,'W','مستودع')", [wh, co]);
     await q("INSERT INTO fabric_items(id,company_id,internal_code,name) VALUES ($1,$2,'D100','POPLIN')", [item, co]);
+    const kgItem = randomUUID(); // توب الوزن لخامة بالكيلو بنفس الكود (وحدة الحجز من تعريف الخامة)
+    await q("INSERT INTO fabric_items(id,company_id,internal_code,name,unit) VALUES ($1,$2,'D100K','POPLIN','kg')", [kgItem, co]);
     await q("INSERT INTO fabric_colors(id,color_code,name_ar) VALUES ($1,'RED1','أحمر')", [color]);
     const roll = async (bc: string, len: number, basis = 'LENGTH', kg: number | null = null) =>
-      (await q("INSERT INTO fabric_rolls(company_id,barcode,item_id,color_id,warehouse_id,length_m,actual_weight_kg,entry_basis,status,batch_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'AVAILABLE','LOT7') RETURNING id", [co, bc, item, color, wh, len, kg, basis]))[0].id as string;
+      (await q("INSERT INTO fabric_rolls(company_id,barcode,item_id,color_id,warehouse_id,length_m,actual_weight_kg,entry_basis,status,batch_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'AVAILABLE','LOT7') RETURNING id", [co, bc, basis === 'WEIGHT' ? kgItem : item, color, wh, len, kg, basis]))[0].id as string;
     const r = { a: await roll('B1', 100), b: await roll('B2', 100), c: await roll('B3', 100), d: await roll('B4', 100), k: await roll('B5', 40, 'WEIGHT', 24.5), legacy: await roll('B6', 60) };
     // الفشل في المسار الحقيقي يتراجع بكل المعاملة؛ نحاكيه بنقطة حفظ
     const rej = async (fn: Promise<unknown> | (() => Promise<unknown>), re: RegExp) => { await q('SAVEPOINT s'); try { await assert.rejects(typeof fn === 'function' ? fn() : fn, re); } finally { await q('ROLLBACK TO SAVEPOINT s'); } };
@@ -146,7 +148,7 @@ test('stock reservations: standalone/order-linked, add/remove rolls, double-book
     // 6) ربط التوب بسطر الأوردر: مطابقة آلية بالخامة/اللون/الوحدة، عدّ واحد، وربط يدوي مقيَّد بالمطابقة
     const order2 = (await q("INSERT INTO customer_orders(company_id,order_no,customer_id,status,created_by_user_id) VALUES ($1,'2',$2,'pending_supply',$3) RETURNING id", [co, cust, user]))[0].id as string;
     const lnRed = (await q("INSERT INTO customer_order_lines(company_id,order_id,line_no,material_name,roll_no,color_code,length,unit_type) VALUES ($1,$2,1,'POPLIN','D100','RED1',150,'meter') RETURNING id", [co, order2]))[0].id as string;
-    const lnKg = (await q("INSERT INTO customer_order_lines(company_id,order_id,line_no,material_name,roll_no,color_code,length,unit_type) VALUES ($1,$2,2,'POPLIN','D100','RED1',50,'kg') RETURNING id", [co, order2]))[0].id as string;
+    const lnKg = (await q("INSERT INTO customer_order_lines(company_id,order_id,line_no,material_name,roll_no,color_code,length,unit_type) VALUES ($1,$2,2,'POPLIN','D100K','RED1',50,'kg') RETURNING id", [co, order2]))[0].id as string;
     const lnOther = (await q("INSERT INTO customer_order_lines(company_id,order_id,line_no,material_name,roll_no,color_code,length,unit_type) VALUES ($1,$2,3,'POPLIN','D100','BLUE9',10,'meter') RETURNING id", [co, order2]))[0].id as string;
     const m1 = await roll('M1', 100), m2 = await roll('M2', 100), kk = await roll('K1', 40, 'WEIGHT', 20);
     const s6 = await svc.createReservation(client, co, user, { customerId: cust, customerOrderId: order2, rollIds: [m1, m2, kk], confirm: true, allowOverOrder: true });

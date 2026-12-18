@@ -1,4 +1,5 @@
 import { allowedQty, lineToleranceInfo } from './customerOrderToleranceService.js';
+import { rollIsKgSql } from '../utils/saleUnit.js';
 import { assertFreshVersion } from './realtimeSync.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -82,6 +83,8 @@ async function matchingOrderLines(db: PoolClient, company: string, orderId: stri
        LEFT JOIN fabric_colors c ON c.id=r.color_id
       WHERE l.company_id=$1 AND l.order_id=$2 AND r.company_id=$1 AND r.id=$3
         AND ((l.unit_type='kg')=(r.entry_basis='WEIGHT'))
+        -- نفس منطق وحدة البيع: وحدة الخامة المعرّفة يجب أن توافق أساس إدخال التوب، وإلا فتعارض لا يُسند لأي سطر
+        AND (${rollIsKgSql('r')} = (r.entry_basis='WEIGHT'))
         AND ((NULLIF(l.roll_no,'') IS NOT NULL AND f.internal_code=l.roll_no) OR (NULLIF(l.dsam_number,'') IS NOT NULL AND f.internal_code=l.dsam_number)
              OR (COALESCE(l.roll_no,'')='' AND COALESCE(l.dsam_number,'')='' AND f.name=l.material_name))
         AND ((NULLIF(l.color_code,'') IS NOT NULL AND c.color_code=l.color_code) OR (COALESCE(l.color_code,'')='' AND NULLIF(l.color_name,'') IS NOT NULL AND c.name_ar=l.color_name)
