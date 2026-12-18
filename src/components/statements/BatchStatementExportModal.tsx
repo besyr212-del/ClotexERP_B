@@ -15,7 +15,8 @@ import {
 import { buildFabricRowsFromSaleInvoices } from '../../lib/customerStatementFilters';
 import { sendTelegramAccountStatementPdf, sendTelegramStatementPdf } from '../../lib/telegramStatement';
 import { useToast } from '../NonBlockingToast';
-import { getCustomerStatement, getSupplierStatement } from '../../lib/api/partyStatementsApi';
+import { getCustomerStatement, getSupplierServiceInvoiceDetails, getSupplierStatement, getSupplierStatementByCurrency } from '../../lib/api/partyStatementsApi';
+import type { StatementViewMode } from '../../lib/supplierStatementServiceDetail';
 import { runInBatches } from '../../lib/runInBatches';
 import { loadCustomerSaleInvoiceDetails } from '../../lib/customerStatementInvoiceDetails';
 import i18n from '../../i18n/config';
@@ -148,6 +149,8 @@ export function BatchStatementExportModal({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [apiPreviews, setApiPreviews] = useState<Record<string, RowApiPreview>>({});
+  // وضع العرض لكشوف الموردين (نفس خيار شاشة الكشف): يُطبَّق على PDF وExcel وتيليغرام
+  const [viewMode, setViewMode] = useState<StatementViewMode>('current');
 
   useEffect(() => {
     let cancelled = false;
@@ -327,12 +330,24 @@ export function BatchStatementExportModal({
         if (isUuid(item.party.id)) {
           setStatus(t('batchExport.progressLine', { current: index + 1, total: validRows.length, name: type === 'customer' ? (item.party as Customer).name : (item.party as Supplier).company }));
 
+          // مورد بعملة واحدة غير الدولار: كشفه بعملته الأصلية (كما شاشة الكشف) لا محوّلاً للدولار
+          let nativeCur: string | null = null;
+          if (type === 'supplier') {
+            try {
+              const byCur = (await getSupplierStatementByCurrency(item.party.id, { fromDate: item.fromDate, toDate: item.toDate })).data.byCurrency ?? [];
+              if (byCur.length === 1 && String(byCur[0].currency).toUpperCase() !== 'USD') nativeCur = String(byCur[0].currency).toUpperCase();
+            } catch { nativeCur = null; }
+          }
           const statementRes =
             type === 'customer'
               ? await getCustomerStatement(item.party.id, { fromDate: item.fromDate, toDate: item.toDate })
-              : await getSupplierStatement(item.party.id, { fromDate: item.fromDate, toDate: item.toDate });
+              : await getSupplierStatement(item.party.id, { fromDate: item.fromDate, toDate: item.toDate, ...(nativeCur ? { currency: nativeCur } : {}) });
 
           const statement = statementRes.data;
+          const serviceInvoices = type === 'supplier'
+            ? ((await getSupplierServiceInvoiceDetails(item.party.id, { fromDate: item.fromDate, toDate: item.toDate }).catch(() => null))?.data ?? [])
+                .filter((iv) => iv.supplierInvoiceDate >= item.fromDate && iv.supplierInvoiceDate <= item.toDate)
+            : [];
           const partyName =
             type === 'customer'
               ? statement.customer?.name || (item.party as Customer).name
@@ -345,7 +360,7 @@ export function BatchStatementExportModal({
 
           const fileName = type === 'customer'
             ? `${buildCustomerStatementFileName(partyName, item.fromDate, item.toDate)}.pdf`
-            : `${buildSupplierStatementFileName(partyName, item.fromDate, item.toDate)}.pdf`;
+            : `${buildSupplierStatementFileName(partyName, item.fromDate, item.toDate)}${viewMode === 'detail' ? '_تفصيلي' : ''}.pdf`;
           const pdfHtml =
             type === 'customer'
               ? buildTelegramCustomerAccountStatementHtml({
@@ -370,6 +385,8 @@ export function BatchStatementExportModal({
                   openingBalance: statement.openingBalance,
                   rows: statement.rows,
                   totals: statement.totals,
+                  serviceInvoices,
+                  viewMode,
                 });
 
           if (excel) exportHtmlToExcel(pdfHtml, fileName.replace(/\.pdf$/i, ''), 'كشف');
@@ -392,7 +409,7 @@ export function BatchStatementExportModal({
               creditTotal: statement.totals.credit,
               closingLabel,
               closingAmount: Math.abs(closing),
-              currency: statement.rows[0]?.currency ?? 'USD',
+              currency: statement.rows[0]?.currency ?? nativeCur ?? 'USD',
               rowsCount: statement.rows.length,
               pdfHtml,
               fileName,
@@ -443,6 +460,15 @@ export function BatchStatementExportModal({
         </div>
 
         <div className="max-h-[70vh] overflow-auto p-6">
+          {type === 'supplier' && (
+            <div className="mb-3 flex items-center gap-2 text-sm" data-testid="batch-view-mode">
+              <span className="font-bold text-slate-600">وضع العرض:</span>
+              <div className="flex overflow-hidden rounded-lg border border-slate-200 font-bold">
+                <button type="button" onClick={() => setViewMode('current')} className={`px-3 py-1.5 ${viewMode === 'current' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>العرض الحالي</button>
+                <button type="button" onClick={() => setViewMode('detail')} className={`px-3 py-1.5 ${viewMode === 'detail' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>العرض التفصيلي</button>
+              </div>
+            </div>
+          )}
           <table className="w-full min-w-[820px] text-right text-sm">
             <thead className="bg-slate-800 text-white">
               <tr>
