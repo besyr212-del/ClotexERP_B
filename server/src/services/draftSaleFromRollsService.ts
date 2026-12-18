@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { createSalesInvoice } from './salesInvoiceService.js';
 import { todayYmd } from '../utils/businessDate.js';
 import { effectiveDefaultCurrency } from '../utils/defaultCurrency.js';
+import { draftRollSale } from '../utils/saleUnit.js';
 
 const fail = (message: string, code = 'VALIDATION'): never => { throw Object.assign(new Error(message), { code }); };
 
@@ -20,8 +21,9 @@ export async function createDraftSalesInvoiceForRolls(
   const cust = await client.query('SELECT 1 FROM customers WHERE id=$1 AND company_id=$2', [input.customerId, companyId]);
   if (!cust.rows.length) fail('العميل غير موجود', 'NOT_FOUND');
   const rows = (await client.query(
-    `SELECT id, barcode, status, warehouse_id, entry_basis, length_m::float AS length_m, COALESCE(actual_weight_kg, calculated_weight_kg)::float AS kg
-       FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`, [companyId, input.rolls.map((r) => r.rollId)])).rows;
+    `SELECT fr.id, fr.barcode, fr.status, fr.warehouse_id, fr.entry_basis, fr.length_m::float AS length_m, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS kg,
+            (SELECT fi.unit FROM fabric_items fi WHERE fi.id = fr.item_id) AS item_unit
+       FROM fabric_rolls fr WHERE fr.company_id=$1 AND fr.id = ANY($2::uuid[]) FOR UPDATE OF fr`, [companyId, input.rolls.map((r) => r.rollId)])).rows;
   if (rows.length !== input.rolls.length) fail('أحد الأتواب غير موجود', 'NOT_FOUND');
   const ownHeld = new Map<string, boolean>();
   if (input.stockReservationId) {
@@ -33,8 +35,10 @@ export async function createDraftSalesInvoiceForRolls(
     const r = rows.find((y) => y.id === x.rollId)!;
     const heldByOwnReservation = r.status === 'RESERVED' && !!input.stockReservationId && !!ownHeld.get(r.id);
     if (r.status !== 'AVAILABLE' && !heldByOwnReservation) fail(`التوب ${r.barcode} غير متاح للبيع (الحالة: ${r.status})`, 'INVALID_STATE');
-    const kg = r.entry_basis === 'WEIGHT';
-    const quantity = kg ? Number(r.kg) || 0 : Number(r.length_m) || 0;
+    // وحدة وكمية السطر من تعريف الخامة (لا تبديل تلقائي؛ التعارض/نقص الوزن = خطأ واضح)
+    const sale = draftRollSale(r);
+    const kg = sale.unit === 'kg';
+    const quantity = sale.quantity;
     const unitPrice = price.get(r.id) ?? 0;
     return {
       fabricRollId: r.id, ...(lineOf.get(r.id) ? { customerOrderLineId: lineOf.get(r.id) } : {}), quantity, unit: (kg ? 'kg' : 'meter') as 'kg' | 'meter', ...(kg ? { commodityType: 'FABRIC' as const } : {}),

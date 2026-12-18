@@ -1,4 +1,4 @@
-import { normalizeItemUnit, lineSaleUnit } from '../utils/saleUnit.js';
+import { normalizeItemUnit, lineSaleUnit, draftRollSale } from '../utils/saleUnit.js';
 import { SALES_NEEDS_PRICING_SQL, SALES_PRICING_STATE_SQL, SALES_WORKFLOW_STATE_SQL } from './pricingQueueService.js';
 import { assertFreshVersion } from './realtimeSync.js';
 import { lockInvoiceReservation, onSalesInvoiceConfirmedForReservation, onSalesInvoiceDraftDeletedForReservation, onSalesInvoiceVoidedForReservation } from './stockReservationInvoiceHooks.js';
@@ -648,13 +648,17 @@ export async function assertSaleUnitMatchesItem(
   rollId: string,
   lineUnit: string | null | undefined,
 ): Promise<void> {
-  const r = await client.query<{ unit: string | null; item_name: string | null }>(
-    `SELECT fi.unit, fi.name AS item_name FROM fabric_rolls fr JOIN fabric_items fi ON fi.id = fr.item_id WHERE fr.id = $1 AND fr.company_id = $2`,
+  const r = await client.query<{ unit: string | null; item_name: string | null; entry_basis: string | null }>(
+    `SELECT fi.unit, fi.name AS item_name, fr.entry_basis FROM fabric_rolls fr JOIN fabric_items fi ON fi.id = fr.item_id WHERE fr.id = $1 AND fr.company_id = $2`,
     [rollId, companyId],
   );
   const itemUnit = normalizeItemUnit(r.rows[0]?.unit);
   if (!itemUnit) return;
   const sold = lineSaleUnit(lineUnit);
+  // بيع بالكيلو لا يكون إلا لتوب مُدخل بالوزن (توب الطول بالكيلو يُفسد استرجاع المرتجع فيُمنع)
+  if (sold === 'kg' && itemUnit === 'kg' && r.rows[0]?.entry_basis !== 'WEIGHT') {
+    throw Object.assign(new Error('خامة بالكيلو لكن التوب مُدخل بالطول: أعد إدخاله بالوزن أو صحّح وحدة الخامة قبل بيعه'), { code: 'VALIDATION' });
+  }
   if (sold !== itemUnit) {
     const name = r.rows[0]?.item_name ? ` «${r.rows[0].item_name}»` : '';
     throw Object.assign(new Error(`وحدة بيع الخامة${name} هي ${itemUnit === 'kg' ? 'الكيلو' : 'المتر'} ولا يجوز بيعها ${sold === 'kg' ? 'بالكيلو' : 'بالمتر'}: صحّح بيانات الخامة/التوب أو الوحدة`), { code: 'VALIDATION' });
@@ -1014,20 +1018,22 @@ export async function reconcileDraftInvoiceWithRolls(
   const added: DraftReconcileResult['addedLines'] = [];
   if (toAdd.length) {
     const rolls = (await client.query(
-      `SELECT id, barcode, item_id, entry_basis, length_m::float AS length_m, COALESCE(actual_weight_kg, calculated_weight_kg)::float AS kg
-         FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[])`, [companyId, toAdd])).rows;
+      `SELECT fr.id, fr.barcode, fr.item_id, fr.entry_basis, fr.length_m::float AS length_m, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS kg,
+              (SELECT fi.unit FROM fabric_items fi WHERE fi.id = fr.item_id) AS item_unit
+         FROM fabric_rolls fr WHERE fr.company_id=$1 AND fr.id = ANY($2::uuid[])`, [companyId, toAdd])).rows;
     const kept = lines.filter((l) => !removed.includes(l));
     const newLines = toAdd.map((rid) => {
       const r = rolls.find((x) => x.id === rid);
       if (!r) throw Object.assign(new Error('أحد الأتواب غير موجود'), { code: 'NOT_FOUND' });
-      const kg = r.entry_basis === 'WEIGHT';
-      const unit = (kg ? 'kg' : 'meter') as 'kg' | 'meter';
+      const sale = draftRollSale(r);
+      const kg = sale.unit === 'kg';
+      const unit = sale.unit;
       const sib = kept.find((l) => l.item_id && l.item_id === r.item_id && l.unit === unit && l.price > 0);
       const suggested = sib ? sib.price : null;
       added.push({ rollId: rid, barcode: r.barcode, suggestedUnitPrice: suggested });
       return {
         fabricRollId: rid, ...(orderLineByRoll.get(rid) ? { customerOrderLineId: orderLineByRoll.get(rid) as string } : {}),
-        quantity: kg ? Number(r.kg) || 0 : Number(r.length_m) || 0, unit, ...(kg ? { commodityType: 'FABRIC' as const } : {}),
+        quantity: sale.quantity, unit, ...(kg ? { commodityType: 'FABRIC' as const } : {}),
         unitPrice: 0, lineDiscount: 0, lineTax: 0, lineTotal: 0,
         metadata: { addedByWarehouseReconcile: true, ...(suggested != null ? { suggestedUnitPrice: suggested } : {}) },
       };

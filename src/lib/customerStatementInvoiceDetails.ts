@@ -14,6 +14,10 @@ export interface StatementFabricGroup {
   totalQuantity: number;
   unitPrice: number;
   totalAmount: number;
+  /** وحدة التسعير (سطر الكيلو يختلف عن المتر)؛ الغياب = متر. */
+  unit?: 'meter' | 'kg';
+  /** فاتورة مختلطة (متر + كيلو): نص الكمية بوحدات كل جزء بدل جمع الأمتار بالكيلوغرامات. */
+  quantityLabel?: string;
   /** تاريخ البند الأصلي من استيراد كشف Excel */
   lineDate?: string;
 }
@@ -268,6 +272,17 @@ export function aggregateInvoiceFabricGroups(groups: StatementFabricGroup[]): St
   const fabricName = fabricNames.length === 1 ? fabricNames[0] : fabricNames.join(' / ');
 
   const rollsCount = groups.reduce((sum, g) => sum + g.rollsCount, 0);
+  const meterQty = groups.filter((g) => g.unit !== 'kg').reduce((sum, g) => sum + g.totalQuantity, 0);
+  const kgQty = groups.filter((g) => g.unit === 'kg').reduce((sum, g) => sum + g.totalQuantity, 0);
+  if (meterQty > 0 && kgQty > 0) {
+    const fmt = (n: number) => n.toLocaleString('ar', { maximumFractionDigits: 3 });
+    return {
+      fabricName, rollsCount, totalQuantity: meterQty, unitPrice: 0,
+      totalAmount: groups.reduce((sum, g) => sum + g.totalAmount, 0),
+      quantityLabel: `${fmt(meterQty)} م + ${fmt(kgQty)} كغ`,
+    };
+  }
+  const allKg = kgQty > 0;
   const totalQuantity = groups.reduce((sum, g) => sum + g.totalQuantity, 0);
   const totalAmount = groups.reduce((sum, g) => sum + g.totalAmount, 0);
   const unitPrice =
@@ -275,7 +290,7 @@ export function aggregateInvoiceFabricGroups(groups: StatementFabricGroup[]): St
       ? totalAmount / totalQuantity
       : groups.reduce((sum, g) => sum + g.unitPrice, 0) / groups.length;
 
-  return { fabricName, rollsCount, totalQuantity, unitPrice, totalAmount };
+  return { fabricName, rollsCount, totalQuantity, unitPrice, totalAmount, ...(allKg ? { unit: 'kg' as const } : {}) };
 }
 
 export function groupInvoiceLinesByFabric(invoice: Invoice): StatementFabricGroup[] {
@@ -301,6 +316,7 @@ export function groupInvoiceLinesByFabric(invoice: Invoice): StatementFabricGrou
       totalQuantity: quantity,
       unitPrice,
       totalAmount: lineTotal,
+      ...(item.unitType === 'kg' ? { unit: 'kg' as const } : {}),
       lineDate: item.lineDate,
     };
   });

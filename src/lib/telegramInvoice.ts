@@ -44,8 +44,7 @@ export function formatTelegramInvoiceMessage({ invoice, invoiceType, partyName }
       colorCode: item.colorCode,
       colorName: item.colorName,
       rollNo: item.rollNo || item.rollNumber,
-      lengthMeters: item.unitType === 'kg' ? 0 : item.quantity,
-      quantity: item.quantity,
+      lengthMeters: item.quantity, // وحدة السطر (unit) تحدد: متر أو كيلو
       weightKg: item.unitType === 'kg' ? item.quantity : item.weightKg ?? item.weight,
       pricePerMeter: item.unitPrice,
       lineTotal: item.total,

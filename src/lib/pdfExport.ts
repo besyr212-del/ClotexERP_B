@@ -427,6 +427,8 @@ type AccountStatementInvoiceDetail = {
   totalQuantity: number;
   unitPrice: number;
   totalAmount: number;
+  unit?: 'meter' | 'kg';
+  quantityLabel?: string;
 };
 
 type AccountStatementTotals = {
@@ -521,8 +523,8 @@ function renderAccountStatementHtml(options: {
     ${td(cols.typeLabel, rowEmphasis)}
     ${td(detailCell, rowEmphasis)}
     ${td(cols.fabric ? cols.fabric.rollsCount.toLocaleString(arLocale()) : DASH, rowEmphasis)}
-    ${td(cols.fabric ? fmt(cols.fabric.totalQuantity) : DASH, rowEmphasis)}
-    ${td(cols.fabric ? `${fmt(cols.fabric.unitPrice)} <span style="font-size:8px;color:#64748b;">${safeText(cols.currency || options.currency)}</span>` : DASH, rowEmphasis)}
+    ${td(cols.fabric ? (cols.fabric.quantityLabel ?? `${fmt(cols.fabric.totalQuantity)}${cols.fabric.unit === 'kg' ? ' كغ' : ''}`) : DASH, rowEmphasis)}
+    ${td(cols.fabric ? (cols.fabric.quantityLabel ? DASH : `${fmt(cols.fabric.unitPrice)}${cols.fabric.unit === 'kg' ? ' / كغ' : ''} <span style="font-size:8px;color:#64748b;">${safeText(cols.currency || options.currency)}</span>`) : DASH, rowEmphasis)}
     ${td(cols.fabric ? `${safeText(cols.currency || options.currency)} ${fmt(cols.fabric.totalAmount)}` : DASH, `font-weight:600;${rowEmphasis}`)}
     ${td(cols.debit != null && cols.debit > 0 ? fmt(cols.debit) : DASH, emphasize ? rowEmphasis : `color:${GREEN};font-weight:700;`)}
     ${td(cols.credit != null && cols.credit > 0 ? fmt(cols.credit) : DASH, emphasize ? rowEmphasis : `color:${RED};font-weight:700;`)}
@@ -620,7 +622,7 @@ function renderAccountStatementHtml(options: {
         totalFabricAmount += row.fabric.totalAmount;
         const rowCur = (row.currency || options.currency || 'USD').trim().toUpperCase();
         fabricTotalsByCurrency.set(rowCur, (fabricTotalsByCurrency.get(rowCur) ?? 0) + row.fabric.totalAmount);
-        totalFabricLength += row.fabric.totalQuantity;
+        if (row.fabric.unit !== 'kg') totalFabricLength += row.fabric.totalQuantity; // الكيلو لا يُجمع مع الأمتار
         totalFabricRolls += row.fabric.rollsCount;
       }
       const evBg = row.isCustomerDiscount

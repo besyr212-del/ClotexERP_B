@@ -112,9 +112,9 @@ export function SoldMaterialsReportModal({ open, onClose }: { open: boolean; onC
                     <td className="px-3 py-3 font-bold text-slate-800">{row.material_name}</td>
                     <td className="px-3 py-3 font-mono text-xs text-slate-600">{row.material_code || '—'}</td>
                     <td className="px-3 py-3">{row.customer_name}</td>
-                    <td className="px-3 py-3 text-center font-mono">{formatNumber(row.quantity, 3)} {row.unit === 'yard' ? 'ياردة' : 'متر'}</td>
+                    <td className="px-3 py-3 text-center font-mono">{formatNumber(row.quantity, 3)} {row.unit === 'yard' ? 'ياردة' : row.unit === 'kg' ? 'كغ' : 'متر'}</td>
                     <td className="px-3 py-3 text-center font-mono">{formatNumber(row.meters, 3)}</td>
-                    <td className="px-3 py-3 text-center font-mono">{formatNumber(row.unit_price)} {row.currency_code}</td>
+                    <td className="px-3 py-3 text-center font-mono">{formatNumber(row.unit_price)} {row.currency_code}{row.unit === 'kg' ? ' / كغ' : ''}</td>
                     <td className="px-3 py-3 text-center font-mono">{row.invoice_no}</td>
                     <td className="px-3 py-3 text-center font-mono">{fmtDate(row.invoice_date)}</td>
                   </tr>

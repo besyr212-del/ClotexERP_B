@@ -2153,6 +2153,10 @@ export const InvoiceForm = () => {
     void added;
   };
 
+  /** توب مرفوض (تعارض وحدة/غير متاح): يُمسح الباركود من السطر الفارغ ويبقى التنبيه ظاهراً. */
+  const clearRejectedScanLine = (lineId: number) =>
+    setItems((prev) => prev.map((it) => (it.id === lineId && !it.materialName.trim() ? { ...it, supplierBarcode: '', printBarcode: '', rawBarcodePayload: '', rollNo: '' } : it)));
+
   const handleDedicatedScanSubmit = async (value = scanInput) => {
     const raw = normalizeScannedPayload(value);
     if (!raw) return;
@@ -2163,8 +2167,10 @@ export const InvoiceForm = () => {
       const rollIdentityQr = parseRollIdentityQrPayload(raw);
       const applied = await handleScannedValueOnMaterialField(targetLine.id, raw);
       if (applied) setScanMessage(t('scanBox.qrParsedSuccess'));
-      else if (isSales && rollIdentityQr)
-        setScanMessage(t('scanBox.salesRollUnavailable'));
+      else {
+        if (isSales && rollIdentityQr) setScanMessage(t('scanBox.salesRollUnavailable'));
+        clearRejectedScanLine(targetLine.id);
+      }
       setScanInput('');
       return;
     }
@@ -2176,6 +2182,7 @@ export const InvoiceForm = () => {
       if (applied) {
         setScanMessage(t('scanBox.barcodeParsedSuccess'));
       } else {
+        clearRejectedScanLine(targetLine.id);
         setScanMessage(
           isSales
             ? t('scanBox.salesRollNotFound')

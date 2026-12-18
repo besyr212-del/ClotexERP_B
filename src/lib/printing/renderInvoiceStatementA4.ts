@@ -593,7 +593,7 @@ export function renderInvoiceStatementA4Html(opts: {
               <th>${t('invoiceStatement.colColorsCount')}</th>
               <th>${t('invoiceStatement.colMeter')}</th>
               <th>${t('invoiceStatement.colKg')}</th>
-              ${hideFinancialColumns ? '' : `<th>${t('invoiceStatement.colPricePerMeter')}</th><th>${AR_INVOICE_STATEMENT.total}</th>`}
+              ${hideFinancialColumns ? '' : `<th>${hasKgLines ? 'السعر (للوحدة)' : t('invoiceStatement.colPricePerMeter')}</th><th>${AR_INVOICE_STATEMENT.total}</th>`}
             </tr>
           </thead>
           <tbody>

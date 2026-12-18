@@ -463,7 +463,8 @@ export const InvoiceStatement = () => {
         rollNumber: item.rollNumber,
         barcode: item.barcode,
         unit: item.unitType === 'kg' ? 'kg' : 'meter',
-        lengthMeters: statementQuantity(item).meters,
+        // سطر الكيلو: الكمية = الوزن (الملخص يعدّها كيلوغرامات لا أمتاراً)
+        lengthMeters: item.unitType === 'kg' ? item.quantity : statementQuantity(item).meters,
         weightKg: statementQuantity(item).kg,
         pricePerMeter: item.unitPrice,
         lineTotal: item.total,
@@ -970,7 +971,7 @@ export const InvoiceStatement = () => {
                     <th className="p-2 border border-slate-200 text-right">{t('packingSummary.colColorsCount')}</th>
                     <th className="p-2 border border-slate-200 text-right">{t('packingSummary.colRollsCount')}</th>
                     <th className="p-2 border border-slate-200 text-right">{t('packingSummary.colTotalMeters')}</th>
-                    {!hideFinancialColumns && <th className="p-2 border border-slate-200 text-right">{t('packingSummary.colPricePerMeter')}</th>}
+                    {!hideFinancialColumns && <th className="p-2 border border-slate-200 text-right">{summary.totals.soldKg > 0 ? 'السعر (للوحدة)' : t('packingSummary.colPricePerMeter')}</th>}
                     {!hideFinancialColumns && <th className="p-2 border border-slate-200 text-right">{t('packingSummary.colTotal', { currency })}</th>}
                     <th className="p-2 border border-slate-200 text-right">{t('packingSummary.colTotalWeight')}</th>
                   </tr>

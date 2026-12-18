@@ -27,9 +27,11 @@ test('قص وبيع جزئي لتوب بالكيلو: يُخصم الكيلو ف
     await q("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'C1','عميل')", [cust, company]);
     await q("INSERT INTO warehouses(id,company_id,code,name) VALUES ($1,$2,'W1','مخزن')", [wh, company]);
     await q("INSERT INTO fabric_items(id,company_id,internal_code,name) VALUES ($1,$2,'I1','قماش')", [item, company]);
+    const kgItem = randomUUID(); // خامة بالكيلو لتوب الوزن (وحدة البيع من تعريف الخامة)
+    await q("INSERT INTO fabric_items(id,company_id,internal_code,name,unit) VALUES ($1,$2,'I2','قماش كيلو','kg')", [kgItem, company]);
     const mk = async (bc: string, len: number, basis: string) => (await q(
       "INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,unit_cost,currency_code,status,entry_basis) VALUES ($1,$2,$3,$4,$5,4,'USD','AVAILABLE',$6) RETURNING id",
-      [company, bc, item, wh, len, basis]))[0].id as string;
+      [company, bc, basis === 'WEIGHT' ? kgItem : item, wh, len, basis]))[0].id as string;
     const kgRoll = await mk('K1', 50, 'WEIGHT'), mRoll = await mk('M1', 80, 'LENGTH');
     const base = { customerId: cust, currencyCode: 'USD', paidAmount: 0 };
 

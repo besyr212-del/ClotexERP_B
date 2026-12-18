@@ -17,15 +17,13 @@ test('meter item: length × price, weight-entered roll is blocked (never auto-sw
   assert.equal(mismatch.blocked, true); assert.equal(mismatch.unit, 'meter');
 });
 
-test('kg item: net weight × price; weight-basis roll uses its kg quantity; missing weight keeps kg and warns', () => {
+test('kg item: net weight × price; weight-basis roll uses its kg quantity; missing weight keeps kg and warns; length-basis roll blocked', () => {
   const w = resolveRollSaleUnit({ itemUnit: 'kg', entryBasis: 'WEIGHT', lengthM: '25.4' });
   assert.deepEqual([w.unit, w.quantity, w.blocked], ['kg', 25.4, false]);
-  const l = resolveRollSaleUnit({ itemUnit: 'kg', entryBasis: 'LENGTH', lengthM: 60, actualWeightKg: '18.2', calculatedWeightKg: '20' });
-  assert.deepEqual([l.unit, l.quantity], ['kg', 18.2]);
-  const calc = resolveRollSaleUnit({ itemUnit: 'kg', entryBasis: 'LENGTH', lengthM: 60, calculatedWeightKg: '20' });
-  assert.equal(calc.quantity, 20);
-  const none = resolveRollSaleUnit({ itemUnit: 'kg', entryBasis: 'LENGTH', lengthM: 60 });
-  assert.equal(none.unit, 'kg'); assert.equal(none.quantity, null); assert.ok(none.warning);
+  const l = resolveRollSaleUnit({ itemUnit: 'kg', entryBasis: 'LENGTH', lengthM: 60, actualWeightKg: '18.2' });
+  assert.equal(l.blocked, true); assert.equal(l.quantity, null); assert.match(l.warning!, /بالطول/); // خامة كيلو + توب طول = تعارض يُمنع
+  const none = resolveRollSaleUnit({ itemUnit: 'kg', entryBasis: 'WEIGHT', lengthM: 0 });
+  assert.equal(none.unit, 'kg'); assert.equal(none.blocked, false); assert.equal(none.quantity, null); assert.ok(none.warning);
 });
 
 test('undefined item unit blocks with a clear warning', () => {

@@ -589,14 +589,16 @@ const CustomerStatementInner = () => {
   const totals = useMemo(() => {
     return fabricItems.reduce(
       (acc, item) => ({
-        totalQuantity: acc.totalQuantity + item.quantity,
+        // الأمتار لا تشمل أسطر الكيلو (تُجمع منفصلة)
+        totalQuantity: acc.totalQuantity + (item.unit === 'كغ' ? 0 : item.quantity),
+        totalKg: acc.totalKg + (item.unit === 'كغ' ? item.quantity : 0),
         totalRolls: acc.totalRolls + item.rollsCount,
         totalAmount: acc.totalAmount + item.total,
         totalPayments: acc.totalPayments + item.payments,
         totalRemaining: acc.totalRemaining + item.remaining,
         itemCount: acc.itemCount + 1
       }),
-      { totalQuantity: 0, totalRolls: 0, totalAmount: 0, totalPayments: 0, totalRemaining: 0, itemCount: 0 }
+      { totalQuantity: 0, totalKg: 0, totalRolls: 0, totalAmount: 0, totalPayments: 0, totalRemaining: 0, itemCount: 0 }
     );
   }, [fabricItems]);
 
@@ -1426,6 +1428,14 @@ const CustomerStatementInner = () => {
                     <p className="text-[11px] text-slate-400 mt-1">{t('summary.metersFromSalesSuffix')}</p>
                   </div>
 
+                  {totals.totalKg > 0 && (
+                    <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
+                      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">إجمالي الكيلوغرامات</p>
+                      <p className="text-2xl font-bold text-amber-600">{totals.totalKg.toLocaleString(undefined, { maximumFractionDigits: 3 })}</p>
+                      <p className="text-[11px] text-slate-400 mt-1">أسطر الكيلو (منفصلة عن الأمتار)</p>
+                    </div>
+                  )}
+
                   <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
                     <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalRolls')}</p>
                     <p className="text-2xl font-bold text-violet-600">{totals.totalRolls.toLocaleString()}</p>
@@ -1623,7 +1633,9 @@ const CustomerStatementInner = () => {
                                 {/* إجمالي الفاتورة وسعر المتر بعملة الفاتورة الأصلية، لا بعملة عرض الكشف */}
                                 {row.fabric.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {row.currency || statementCurrency}
                                 <span className="block text-xs text-slate-600">
-                                  {row.fabric.totalQuantity.toLocaleString('ar')} {t('statementTable.meterAbbr')} × {row.fabric.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })} {row.currency || statementCurrency}
+                                  {row.fabric.quantityLabel
+                                    ? row.fabric.quantityLabel
+                                    : <>{row.fabric.totalQuantity.toLocaleString('ar')} {row.fabric.unit === 'kg' ? 'كغ' : t('statementTable.meterAbbr')} × {row.fabric.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })} {row.currency || statementCurrency}{row.fabric.unit === 'kg' ? ' / كغ' : ''}</>}
                                 </span>
                               </>
                             )

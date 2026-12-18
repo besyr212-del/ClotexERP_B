@@ -37,6 +37,7 @@ export function renderSoldMaterialsReportA4Html(opts: {
   const rows = opts.rows ?? [];
   const printedAt = opts.printedAt ?? new Date();
   const totalMeters = rows.reduce((sum, row) => sum + (Number(row.meters) || 0), 0);
+  const totalKg = rows.reduce((sum, row) => sum + (Number(row.kg) || 0), 0);
   const totalSales = rows.reduce((sum, row) => sum + (Number(row.line_total) || 0), 0);
   const subtitle = opts.searchQuery?.trim()
     ? t('soldMaterialsReport.searchResults', { query: opts.searchQuery.trim() })
@@ -53,9 +54,9 @@ export function renderSoldMaterialsReportA4Html(opts: {
           <td>${escapeHtml(row.material_name || '—')}</td>
           <td class="center mono">${escapeHtml(row.material_code || '—')}</td>
           <td>${escapeHtml(row.customer_name || '—')}</td>
-          <td class="center mono">${formatNumber(row.quantity, 3)} ${row.unit === 'yard' ? t('soldMaterialsReport.yard') : t('soldMaterialsReport.meter')}</td>
+          <td class="center mono">${formatNumber(row.quantity, 3)} ${row.unit === 'yard' ? t('soldMaterialsReport.yard') : row.unit === 'kg' ? 'كغ' : t('soldMaterialsReport.meter')}</td>
           <td class="center mono">${formatNumber(row.meters, 3)}</td>
-          <td class="center mono">${formatNumber(row.unit_price, 2)} ${escapeHtml(row.currency_code || 'USD')}</td>
+          <td class="center mono">${formatNumber(row.unit_price, 2)} ${escapeHtml(row.currency_code || 'USD')}${row.unit === 'kg' ? ' / كغ' : ''}</td>
           <td class="center mono">${escapeHtml(row.invoice_no || '—')}</td>
           <td class="center mono">${escapeHtml(formatDate(row.invoice_date))}</td>
         </tr>`).join('')
@@ -103,6 +104,7 @@ export function renderSoldMaterialsReportA4Html(opts: {
         <div>${t('soldMaterialsReport.printedAt')} <span class="mono">${escapeHtml(printedAtText)}</span></div>
         <div>${t('soldMaterialsReport.soldItemsCount')} <span class="mono">${rows.length.toLocaleString('en-US')}</span></div>
         <div>${t('soldMaterialsReport.totalMeters')} <span class="mono">${formatNumber(totalMeters, 3)}</span></div>
+        ${totalKg > 0 ? `<div>إجمالي الكيلوغرامات: <span class="mono">${formatNumber(totalKg, 3)}</span></div>` : ''}
       </div>
       <table>
         <thead><tr>

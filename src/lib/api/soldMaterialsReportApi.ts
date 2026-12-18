@@ -6,8 +6,10 @@ export interface SoldMaterialReportRow {
   material_code: string | null;
   customer_name: string;
   quantity: string;
-  unit: 'meter' | 'yard';
+  unit: 'meter' | 'yard' | 'kg';
   meters: string;
+  /** الكمية المباعة بالكيلو (أسطر الكيلو فقط)؛ الأمتار لا تشملها. */
+  kg?: string;
   unit_price: string;
   line_total: string;
   currency_code: string;

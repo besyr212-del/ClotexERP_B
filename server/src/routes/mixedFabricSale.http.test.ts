@@ -52,7 +52,7 @@ test('mixed meter/kg fabric sale: per-line unit from item definition, stock + to
     const rM = await mk({ itemId: itM, lengthM: 100, barcode: '0003001' });
     const rMA = await mk({ itemId: itMA, lengthM: 50, barcode: '0003002' });
     const rKw = await mk({ itemId: itK, entryBasis: 'WEIGHT', lengthM: 40, actualWeightKg: 40, barcode: '0003003' });
-    const rKl = await mk({ itemId: itK, lengthM: 60, actualWeightKg: 18.2, barcode: '0003004' });
+    const rKl = await mk({ itemId: itK, entryBasis: 'WEIGHT', lengthM: 18.2, actualWeightKg: 18.2, barcode: '0003004' });
     const rMw = await mk({ itemId: itM, entryBasis: 'WEIGHT', lengthM: 30, actualWeightKg: 30, barcode: '0003005' }); // خامة بالمتر وتوبها بالوزن: تعارض
     const rKm = await mk({ itemId: itK, lengthM: 20, barcode: '0003006' }); // خامة بالكيلو وتوبها بالطول: بيعه بالمتر مرفوض
     const st = async (id: string) => (await q('SELECT length_m::float AS len, status FROM fabric_rolls WHERE id=$1', [id]))[0] as { len: number; status: string };
@@ -86,7 +86,7 @@ test('mixed meter/kg fabric sale: per-line unit from item definition, stock + to
       line(rM, itM, 100, 'meter', 4),     // 400
       line(rMA, itMA, 50, 'meter', 3.5),  // 175
       line(rKw, itK, 25, 'kg', 10),       // 250 (بيع جزئي بالكيلو)
-      line(rKl, itK, 18.2, 'kg', 8),      // 145.6 (التوب كاملاً بوزنه الصافي)
+      line(rKl, itK, 18.2, 'kg', 8),      // 145.6 (التوب بالوزن يُباع كاملاً)
     ];
     const total = 400 + 175 + 250 + 145.6;
     const created = await inv(lines, total);
