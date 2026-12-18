@@ -447,6 +447,15 @@ const SupplierStatementInner = () => {
   const balance = totals.totalRemaining >= 0
     ? { amount: totals.totalRemaining, type: 'دائن للمورد' as const, color: 'rose' }
     : { amount: Math.abs(totals.totalRemaining), type: 'مدين لنا' as const, color: 'emerald' };
+  // الرصيد النهائي بعملة التعامل الأصلية من كشف الحساب نفسه (لا تحويل للدولار ولا صفر مضلل)
+  const headerBalances = useMemo(() => {
+    const list = statementByCurrency?.byCurrency ?? [];
+    return list.map((c) => ({
+      currency: c.currency,
+      amount: Math.abs(c.totals.closingBalance),
+      isCredit: c.totals.closingBalance >= 0,
+    }));
+  }, [statementByCurrency]);
 
   const displaySupplierBalanceType = (value: 'دائن للمورد' | 'مدين لنا'): string =>
     value === 'دائن للمورد' ? t('labels.creditToSupplier') : t('labels.debitToUs');
@@ -1025,11 +1034,19 @@ const SupplierStatementInner = () => {
 
               {!hideFinancialColumns && <div className="text-left">
                 <p className="text-sm text-slate-500 mb-1">{t('supplierCard.finalPurchaseBalance')}</p>
+                {headerBalances.length > 0 ? headerBalances.map((hb) => (
+                  <p key={hb.currency} className={`text-3xl font-bold ${hb.isCredit ? 'text-rose-600' : 'text-emerald-600'}`}>
+                    {hb.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    <span className="text-sm font-normal text-slate-500 mx-1">{hb.currency}</span>
+                    <span className={`text-xs ${hb.isCredit ? 'text-rose-600' : 'text-emerald-600'}`}>({displaySupplierBalanceType(hb.isCredit ? 'دائن للمورد' : 'مدين لنا')})</span>
+                  </p>
+                )) : (
                 <p className={`text-3xl font-bold ${balance.color === 'rose' ? 'text-rose-600' : 'text-emerald-600'}`}>
                   {balance.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                  <span className="text-sm font-normal text-slate-500 mx-1">$</span>
+                  <span className="text-sm font-normal text-slate-500 mx-1">{accountStatement?.rows[0]?.currency ?? ''}</span>
                   <span className={`text-xs ${balance.color === 'rose' ? 'text-rose-600' : 'text-emerald-600'}`}>({displaySupplierBalanceType(balance.type)})</span>
                 </p>
+                )}
               </div>}
             </div>
 
@@ -1236,19 +1253,19 @@ const SupplierStatementInner = () => {
                       <td className="px-4 py-3 font-mono text-slate-700">
                         {row.fabric ? (
                           <>
-                            {row.fabric.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {row.currency || 'USD'}
+                            {row.fabric.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {row.currency || ''}
                             <span className="block text-xs text-slate-500">
                               {row.fabric.rollsCount} {t('itemsTable.colRollsCount')} ·{' '}
                               {row.fabric.totalQuantity.toLocaleString('ar')} {t('statementTable.meterAbbr')} ×{' '}
-                              {row.fabric.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })} {row.currency || 'USD'}
+                              {row.fabric.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })} {row.currency || ''}
                             </span>
                           </>
                         ) : row.debit > 0 ? (
-                          t('statementTable.debitCell', { amount: row.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }), currency: 'USD' })
+                          t('statementTable.debitCell', { amount: row.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }), currency: row.currency || '' })
                         ) : row.credit > 0 ? (
-                          t('statementTable.creditCell', { amount: row.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }), currency: 'USD' })
+                          t('statementTable.creditCell', { amount: row.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }), currency: row.currency || '' })
                         ) : (
-                          '— USD'
+                          `— ${row.currency || ''}`
                         )}
                       </td>
                       <td className="px-4 py-3 font-mono text-blue-700">

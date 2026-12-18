@@ -356,7 +356,8 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
     ${dateCondition('r', 'return_date')}
 
     UNION ALL
-    SELECT je.entry_date AS row_date, je.created_at, 'SUPPLIER_JOURNAL' AS type, 'قيد مالي' AS type_label,
+    SELECT je.entry_date AS row_date, je.created_at, 'SUPPLIER_JOURNAL' AS type,
+           CASE je.source_type WHEN 'OPENING' THEN 'رصيد افتتاحي' WHEN 'EXTERNAL_JOB_FEE' THEN 'فاتورة مصنعية' WHEN 'EXTERNAL_JOB_FEE_REVERSAL' THEN 'عكس فاتورة مصنعية' WHEN 'CUSTODY_SETTLEMENT' THEN 'تسوية عهدة' WHEN 'CUSTODY_SETTLEMENT_REVERSAL' THEN 'عكس تسوية عهدة' WHEN 'MANUAL' THEN 'قيد يدوي' ELSE 'تسوية' END AS type_label,
            je.entry_no AS document_no, COALESCE(jl.description, je.description, 'قيد مالي على ذمة المورد') AS description,
            jl.debit AS debit, jl.credit AS credit, jl.currency_code,
            jl.debit AS debit_usd, jl.credit AS credit_usd,
