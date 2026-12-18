@@ -61,7 +61,7 @@ export const PartyLocations: React.FC<{
         <MapPin className="h-3.5 w-3.5 text-rose-600" /><span>{count}</span>
       </button>
       {open && pos && createPortal(
-        <div style={{ position: 'fixed', top: pos.top, left: pos.left, maxHeight: '70vh', overflowY: 'auto' }} className="z-[100] w-72 max-w-[85vw] rounded-xl border border-slate-200 bg-white p-2 text-right shadow-xl" dir="rtl" data-testid="party-locations-panel">
+        <div style={{ position: 'fixed', top: pos.top, left: pos.left, maxHeight: '70vh', overflowY: 'auto' }} className="z-[1300] w-72 max-w-[85vw] rounded-xl border border-slate-200 bg-white p-2 text-right shadow-xl" dir="rtl" data-testid="party-locations-panel">
           {err && <div className="mb-1 rounded bg-rose-50 px-2 py-1 text-[11px] text-rose-700">{err}</div>}
           {items === null ? <div className="p-2 text-xs text-slate-400">جارٍ التحميل…</div> : items.length === 0 ? (
             <div className="p-2 text-xs text-slate-400">لا توجد مواقع</div>

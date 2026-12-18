@@ -11,6 +11,12 @@ const money = (n: number) => (Math.round((Number(n) || 0) * 100) / 100).toLocale
 export type CustomerFileMode = 'full' | 'delivery';
 
 export interface CustomerFileInput {
+  /** افتراضياً عميل؛ «مورد» يبدّل العناوين ويخفي المندوب. */
+  partyKind?: 'CUSTOMER' | 'SUPPLIER';
+  /** مواقع الطرف (اسم + رابط) — بيانات غير مالية تُطبع في الملفين. */
+  locations?: Array<{ name: string; url: string }>;
+  /** أرصدة المورد لكل عملة (للملف الكامل فقط ولمن يملك الصلاحية). */
+  supplierBalances?: Array<{ currency: string; amount: number; side: 'WE_OWE' | 'OWES_US' | 'ZERO' }>;
   customer: RegisterPrintRow;
   branchName: string;
   dateText: string;
@@ -52,16 +58,23 @@ function head(title: string, input: CustomerFileInput): string {
   </div><div class="gold"></div>`;
 }
 
+function locationsHtml(input: CustomerFileInput): string {
+  const l = input.locations ?? [];
+  if (!l.length) return '';
+  return `<div class="f wide"><span class="k">المواقع</span><span class="v">${l.map((x) => `${esc(x.name)}: <span class="ltr">${esc(x.url)}</span>`).join('<br/>')}</span></div>`;
+}
+
 /** بيانات التسليم فقط (الاسم/الهاتف/العنوان/الملاحظات) — بلا أي معلومة مالية ولا تصنيفات. جسم الصفحة قابل للإلحاق خلف الإرسالية. */
 export function renderCustomerDeliveryBodyHtml(input: CustomerFileInput): string {
   const c = input.customer;
   return `<section class="delivery-page">
     ${head('بيانات التسليم', input)}
     <div class="grid big">
-      <div class="f wide"><span class="k">اسم العميل</span><span class="v">${esc(c.name)}</span></div>
+      <div class="f wide"><span class="k">${input.partyKind === 'SUPPLIER' ? 'اسم المورد' : 'اسم العميل'}</span><span class="v">${esc(c.name)}</span></div>
       <div class="f"><span class="k">الهاتف</span><span class="v ltr">${esc(c.phone || '—')}</span></div>
-      <div class="f"><span class="k">كود العميل</span><span class="v ltr">${esc(c.code)}</span></div>
+      <div class="f"><span class="k">${input.partyKind === 'SUPPLIER' ? 'كود المورد' : 'كود العميل'}</span><span class="v ltr">${esc(c.code)}</span></div>
       <div class="f wide"><span class="k">العنوان</span><span class="v">${esc(c.address || '—')}</span></div>
+      ${locationsHtml(input)}
       <div class="f wide notes"><span class="k">ملاحظات</span><span class="v">${esc(c.notes || '—')}</span></div>
     </div>
     <div class="foot">${esc(BRAND.name)}</div>
@@ -76,13 +89,17 @@ export function deliveryPageStyles(): string {
 export function renderCustomerFullBodyHtml(input: CustomerFileInput): string {
   const c = input.customer;
   const fin = c.finance;
+  const sb = input.supplierBalances;
+  const supplierFinance = sb
+    ? `<h3>الأرصدة (لكل عملة على حدة)</h3><table><thead><tr><th>العملة</th><th>الرصيد</th><th>الاتجاه</th></tr></thead><tbody>${sb.length ? sb.map((x) => `<tr><td>${esc(x.currency)}</td><td>${money(Math.abs(x.amount))}</td><td>${x.side === 'WE_OWE' ? 'علينا' : x.side === 'OWES_US' ? 'لنا' : '—'}</td></tr>`).join('') : '<tr><td colspan="3">لا أرصدة</td></tr>'}</tbody></table>`
+    : '';
   const finance = fin
     ? `<h3>المعلومات المالية (لكل عملة على حدة)</h3>
        <table><thead><tr><th>العملة</th><th>الرصيد السابق</th><th>قيمة الطلبات</th><th>المدفوعات</th><th>الرصيد المتبقي</th></tr></thead>
        <tbody>${fin.length ? fin.map((x) => `<tr><td>${esc(x.currency)}</td><td>${money(x.previousBalance)}</td><td>${money(x.ordersValue)}</td><td>${money(x.payments)}</td><td>${money(x.remaining)}</td></tr>`).join('') : '<tr><td colspan="5">لا توجد حركات مالية</td></tr>'}</tbody></table>`
     : '';
   return `<section class="file-page">
-    ${head('ملف العميل', input)}
+    ${head(input.partyKind === 'SUPPLIER' ? 'ملف المورد' : 'ملف العميل', input)}
     <h3>البيانات الأساسية</h3>
     <div class="grid">
       <div class="f wide"><span class="k">الاسم</span><span class="v">${esc(c.name)}</span></div>
@@ -92,10 +109,11 @@ export function renderCustomerFullBodyHtml(input: CustomerFileInput): string {
       <div class="f"><span class="k">البريد الإلكتروني</span><span class="v ltr">${esc(c.email || '—')}</span></div>
       <div class="f wide"><span class="k">العنوان</span><span class="v">${esc(c.address || '—')}</span></div>
       <div class="f"><span class="k">التصنيف</span><span class="v">${c.categories.length ? c.categories.map((x) => esc(x.name)).join('، ') : 'غير مصنف'}</span></div>
-      <div class="f"><span class="k">مندوب المبيعات</span><span class="v">${esc(c.salesRepName || '—')}</span></div>
+      ${input.partyKind === 'SUPPLIER' ? '' : `<div class="f"><span class="k">مندوب المبيعات</span><span class="v">${esc(c.salesRepName || '—')}</span></div>`}
+      ${locationsHtml(input)}
       <div class="f wide"><span class="k">ملاحظات</span><span class="v">${esc(c.notes || '—')}</span></div>
     </div>
-    ${finance}
+    ${finance}${supplierFinance}
     <div class="foot">${esc(BRAND.name)}</div>
   </section>`;
 }

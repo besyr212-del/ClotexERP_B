@@ -7,6 +7,8 @@ let lastSuppliersSearchTerm = '';
 import { useTranslation } from 'react-i18next';
 import { Check, FileText, FileUp, Loader2, MessageCircle, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { PartyLocations } from '../components/parties/PartyLocations';
+import { SupplierFileModal } from '../components/suppliers/SupplierFileModal';
+import { WhatsAppButton } from '../components/customers/WhatsAppButton';
 import { getPartyMetaSummary, type PartyMetaSummaryRow } from '../lib/api/partyMetaApi';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { getPartyBalances, type PartyBalanceRow, type PartyBalancesResult } from '../lib/api/partyBalancesApi';
@@ -44,7 +46,6 @@ export const Suppliers = () => {
   }, [canFin, suppliers]);
   const loadMeta = useCallback(() => { void getPartyMetaSummary('suppliers').then(setMeta).catch(() => setMeta({})); }, []);
   useEffect(() => { loadMeta(); }, [loadMeta]);
-  const waLink = (phone: string) => { const d = String(phone ?? '').replace(/\D/g, '').replace(/^00/, ''); return d ? `https://wa.me/${d}` : null; };
   useEffect(() => { void listUnlinkedSuppliers().then((r) => setUnlinked(new Set(r.map((x) => x.id)))).catch(() => undefined); }, []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +53,7 @@ export const Suppliers = () => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [page, setPage] = useState(1);
   const [isOpeningImportOpen, setIsOpeningImportOpen] = useState(false);
+  const [fileTarget, setFileTarget] = useState<ApiSupplier | null>(null);
   const [sortMode, setSortMode] = useState<'name' | 'balDesc' | 'balAsc'>('name');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [balances, setBalances] = useState<Record<string, PartyBalanceRow>>({});
@@ -215,8 +217,9 @@ export const Suppliers = () => {
               {(meta[s.id]?.categories ?? []).length > 0 && <div className="flex flex-wrap gap-1">{meta[s.id].categories.map((c) => <span key={c.id} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">{c.name}</span>)}</div>}
               <div className="flex items-center gap-1.5">
                 <PartyLocations kind="suppliers" partyId={s.id} initialCount={meta[s.id]?.locationCount ?? 0} canEdit={canEditParty} onChanged={loadMeta} />
-                {waLink(s.phone) && <a href={waLink(s.phone)!} target="_blank" rel="noopener noreferrer" className="p-1.5 text-emerald-600 bg-emerald-50 rounded-lg" title="واتساب"><MessageCircle className="w-4 h-4" /></a>}
+                <WhatsAppButton phone={s.phone} compact />
                 {canFin && <Link to={`/suppliers/statement?supplierId=${s.id}`} className="p-1.5 text-indigo-600 bg-indigo-50 rounded-lg" title="كشف الحساب"><FileText className="w-4 h-4" /></Link>}
+                <button onClick={() => setFileTarget(s)} data-testid="supplier-file-open" className="px-2 py-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 rounded-lg">الملف</button>
                 <button onClick={() => openEdit(s)} className="p-1.5 text-slate-500 bg-slate-100 rounded-lg" title={t('table.editActionTitle')}><Pencil className="w-4 h-4" /></button>
               </div>
             </div>
@@ -264,10 +267,11 @@ export const Suppliers = () => {
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1">
-                      {waLink(s.phone) && <a href={waLink(s.phone)!} target="_blank" rel="noopener noreferrer" title="واتساب" className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg"><MessageCircle className="w-4 h-4" /></a>}
+                      <WhatsAppButton phone={s.phone} compact />
                       {canFin && <Link to={`/suppliers/statement?supplierId=${s.id}`} title="كشف الحساب" className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg"><FileText className="w-4 h-4" /></Link>}
                       {s.is_processing_party && <Link to={`/suppliers/${s.id}/external`} className="rounded-lg bg-indigo-50 px-2 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100">المصنعية</Link>}
                       {s.is_processing_party && unlinked.has(s.id) && <span className="rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-800" title="لم تُربط به خدمات مصنعية بعد">بلا خدمات</span>}
+                      <button onClick={() => setFileTarget(s)} data-testid="supplier-file-open" className="px-2 py-1 text-xs font-bold text-indigo-700 bg-indigo-50 rounded-lg hover:bg-indigo-100">الملف</button>
                       <button onClick={() => openEdit(s)} title={t('table.editActionTitle')} className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition">
                         <Pencil className="w-4 h-4" />
                       </button>
@@ -401,6 +405,7 @@ export const Suppliers = () => {
           </div>
         </div>
       )}
+      <SupplierFileModal supplier={fileTarget} canSeeFinance={canFin} canEdit={canEditParty} branchName={me?.companyName ?? ''} initialLocationCount={fileTarget ? (meta[fileTarget.id]?.locationCount ?? 0) : 0} onClose={() => setFileTarget(null)} onSaved={loadMeta} />
     </div>
   );
 };
