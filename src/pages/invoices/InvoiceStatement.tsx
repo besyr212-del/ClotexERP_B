@@ -462,6 +462,7 @@ export const InvoiceStatement = () => {
         rollNo: item.rollNo ?? item.rollNumber,
         rollNumber: item.rollNumber,
         barcode: item.barcode,
+        unit: item.unitType === 'kg' ? 'kg' : 'meter',
         lengthMeters: statementQuantity(item).meters,
         weightKg: statementQuantity(item).kg,
         pricePerMeter: item.unitPrice,
@@ -891,7 +892,7 @@ export const InvoiceStatement = () => {
               </thead>
               <tbody>
                 {rowsByGroup.map(({ group, rows }) => (
-                  <React.Fragment key={`${group.materialName}-${group.designCode}-${group.pricePerMeter}`}>
+                  <React.Fragment key={`${group.materialName}-${group.designCode}-${group.unit}-${group.pricePerMeter}`}>
                     <tr className="bg-slate-100">
                       <td colSpan={hideFinancialColumns ? 9 : 11} className="p-2 border border-slate-300 font-black">
                         {group.materialName} | {group.designCode} | {t('groupHeader.colorsCount', { count: group.colorCount })}
@@ -996,7 +997,7 @@ export const InvoiceStatement = () => {
                           </div>
                         )}
                       </td>
-                      {!hideFinancialColumns && <td className="p-2 border border-slate-200 text-right font-mono">{formatMoney(group.pricePerMeter, currency)}</td>}
+                      {!hideFinancialColumns && <td className="p-2 border border-slate-200 text-right font-mono">{formatMoney(group.pricePerMeter, currency)}{summary.totals.soldKg > 0 && <span className="text-[10px] text-slate-500" data-testid="price-unit"> / {group.unit === 'kg' ? 'كغ' : 'م'}</span>}</td>}
                       {!hideFinancialColumns && <td className="p-2 border border-slate-200 text-right font-bold font-mono">{formatMoney(group.totalAmount, currency)}</td>}
                       <td className="p-2 border border-slate-200 text-right font-mono">{formatNumber(group.totalKg)}</td>
                     </tr>

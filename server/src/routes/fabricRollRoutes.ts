@@ -172,6 +172,7 @@ const ROLL_COLUMNS = `
   fi.internal_code AS internal_code,
   fi.supplier_code AS supplier_code_item,
   fi.fabric_stage AS item_fabric_stage,
+  fi.unit          AS item_unit,
   fc.name_ar       AS color_name_ar,
   fc.name_tr       AS color_name_tr,
   fc.color_code    AS color_code,

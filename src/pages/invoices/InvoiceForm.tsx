@@ -26,6 +26,7 @@ import { BulkBarcodeModal } from '../../components/inventory/BulkBarcodeModal';
 import { ROLL_STATUS_REASON, type BulkRules } from '../../lib/bulkBarcode';
 import { getRollLengthMeters, isFabricRollStockRow, isRollApplicableToSalesInvoice, isRollAvailableForSale, rollNeedsLengthCompletionFromInvoice } from '../../lib/inventory/rollAvailability';
 import { listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
+import { normalizeItemUnit, resolveRollSaleUnit, unitLabelAr } from '../../lib/saleUnit';
 import { listYarnLots, getYarnLot, type YarnLotDto } from '../../lib/api/yarnLotsApi';
 import { getYarnLotWeightKg, isYarnLotAvailableForSale } from '../../lib/inventory/yarnLotAvailability';
 import { ApiRequestError } from '../../lib/api/client';
@@ -322,7 +323,7 @@ function stockPrintBarcodeValue(stock: any, fallbackContext: Array<unknown> = []
 }
 
 /** تعبئة سطر فاتورة من توب المخزون — مشتركة بين الإدخال الفردي (applyStockToLine) والجماعي (باركودات بالجملة). */
-function mergeStockIntoLine(line: InvoiceFormItem, stock: any): InvoiceFormItem {
+function mergeStockIntoLine(line: InvoiceFormItem, stock: any, mixedFabric = false): InvoiceFormItem {
   const lengthM = stock.length_m ?? stock.meters ?? stock.length ?? '';
   const updated = {
     ...line,
@@ -342,6 +343,16 @@ function mergeStockIntoLine(line: InvoiceFormItem, stock: any): InvoiceFormItem 
     printBarcode: stockPrintBarcodeValue(stock, [line.supplierBarcode, line.rawBarcodePayload]) || line.printBarcode,
     internalRollId: stock.id || stock.internalRollId || line.internalRollId,
   };
+  // بيع أقمشة (متر/كيلو معاً): وحدة السطر من تعريف الخامة؛ توب الكيلو كميته وزنه الصافي. لا تبديل تلقائي للوحدة عند نقص الطول/الوزن.
+  if (mixedFabric && stock && 'item_unit' in stock) {
+    const isRoll = Boolean(stock.barcode) || stock.entry_basis != null || stock.length_m != null;
+    const r = resolveRollSaleUnit({ itemUnit: stock.item_unit, entryBasis: stock.entry_basis, lengthM: stock.length_m, actualWeightKg: stock.actual_weight_kg, calculatedWeightKg: stock.calculated_weight_kg });
+    if (r.unit) updated.unit = r.unit;
+    if (isRoll && r.unit) {
+      updated.length = r.quantity != null ? r.quantity.toFixed(2) : '';
+      if (r.unit === 'kg') updated.weight = '';
+    }
+  }
   return sanitizeInvoiceFormItemBarcode(updated);
 }
 
@@ -614,6 +625,8 @@ export const InvoiceForm = () => {
    * YARN للحفاظ التام على سلوك الفاتورة الحالي عند عدم التغيير. */
   const [kgCommodity, setKgCommodity] = useState<'FABRIC' | 'YARN'>('YARN');
   const isYarnMode = invoiceUnitMode === 'kg' && kgCommodity === 'YARN';
+  /** بيع أقمشة: فاتورة واحدة تجمع أسطراً بالمتر وأسطراً بالكيلو؛ وحدة كل سطر من تعريف خامته (مبيعات فقط، الخيوط مستقلة). */
+  const isMixedFabric = isSales && invoiceUnitMode === 'meter';
   const [warehouse, setWarehouse] = useState('');
   const [apiWarehouses, setApiWarehouses] = useState<ApiWarehouse[]>([]);
   const [warehousesLoading, setWarehousesLoading] = useState(true);
@@ -825,7 +838,9 @@ export const InvoiceForm = () => {
             ? drafts.map((d, i) => ({ ...emptyItem(), ...d, id: Date.now() + i }))
             : [emptyItem()],
         );
-        if (drafts.some((d) => d.unit === 'kg')) {
+        const hasYarnKgLine = res.data.lines.some((ln) => ln.unit === 'kg' && ln.fabric_roll_id == null);
+        // مبيعات: أسطر القماش بالكيلو تُعرض ضمن «بيع أقمشة» (فاتورة مختلطة)؛ الخيوط وحدها تبقى وضع الخيوط.
+        if (drafts.some((d) => d.unit === 'kg') && !(isSales && !hasYarnKgLine)) {
           setInvoiceUnitMode('kg');
           // عند تحميل فاتورة قائمة للتعديل: استنتج هل كانت "قماش بالكيلو" أم
           // "خيوط بالكيلو" من البيانات الفعلية المحفوظة (fabric_roll_id مقابل
@@ -1048,6 +1063,8 @@ export const InvoiceForm = () => {
 
      const itemsForSuggest = isYarnMode
        ? allFabricItems.filter((it) => it.unit === 'kg')
+       : isMixedFabric
+       ? allFabricItems
        : allFabricItems.filter((it) => it.unit !== 'kg');
 
       const buildOptionFromStock = (stock: any): MaterialSuggestOption => {
@@ -1096,6 +1113,7 @@ export const InvoiceForm = () => {
            color_code: undefined,
            barcode: undefined,
            length_m: undefined,
+           item_unit: item.unit,
          } as any,
        };
      };
@@ -1576,7 +1594,12 @@ export const InvoiceForm = () => {
       return false;
     }
     // توب مُدخل بالوزن: كميته كيلوغرامات (لا أمتار) فيُباع بوضع «قماش بالكيلو» فقط
-    if (isSales && isFabricRollStockRow(row) && row.entry_basis === 'WEIGHT' && (invoiceUnitMode !== 'kg' || isYarnMode)) {
+    if (isMixedFabric && isFabricRollStockRow(row)) {
+      const sale = resolveRollSaleUnit({ itemUnit: row.item_unit, entryBasis: row.entry_basis as string | null, lengthM: row.length_m, actualWeightKg: row.actual_weight_kg, calculatedWeightKg: row.calculated_weight_kg });
+      if (sale.blocked) { playWarningBeep(); showToast({ type: 'warning', message: sale.warning ?? 'لا يمكن بيع هذا التوب' }); return false; }
+      if (sale.warning && sale.unit === 'kg') showToast({ type: 'warning', message: sale.warning });
+    }
+    if (!isMixedFabric && isSales && isFabricRollStockRow(row) && row.entry_basis === 'WEIGHT' && (invoiceUnitMode !== 'kg' || isYarnMode)) {
       showToast({ type: 'warning', message: 'هذا التوب مُدخل بالوزن (كيلو): غيّر وحدة الفاتورة إلى «كيلو — قماش» لبيعه، لأن كميته بالكيلوغرام وليست بالمتر.' });
       return false;
     }
@@ -1597,10 +1620,10 @@ export const InvoiceForm = () => {
       }
       return prev.map((line) => {
         if (line.id !== lineId) return sanitizeInvoiceFormItemBarcode(line);
-        return mergeStockIntoLine(line, stock);
+        return mergeStockIntoLine(line, stock, isMixedFabric);
       });
     });
-    if (needsLengthCompletion) {
+    if (needsLengthCompletion && !(isMixedFabric && normalizeItemUnit(row.item_unit) === 'kg')) {
       queueMicrotask(() => {
         showToast({
           type: 'info',
@@ -2074,7 +2097,10 @@ export const InvoiceForm = () => {
   const bulkRules: BulkRules = {
     reject: (roll) => {
       if (!isRollApplicableToSalesInvoice(roll)) return ROLL_STATUS_REASON[String(roll.status)] ?? `غير متاح (${roll.status})`;
-      if (roll.entry_basis === 'WEIGHT' && (invoiceUnitMode !== 'kg' || isYarnMode)) return 'توب مُدخل بالكيلو: غيّر وحدة الفاتورة إلى «كيلو — قماش»';
+      if (isMixedFabric) {
+        const sale = resolveRollSaleUnit({ itemUnit: roll.item_unit, entryBasis: roll.entry_basis, lengthM: roll.length_m, actualWeightKg: roll.actual_weight_kg, calculatedWeightKg: roll.calculated_weight_kg });
+        if (sale.blocked) return sale.warning;
+      } else if (roll.entry_basis === 'WEIGHT' && (invoiceUnitMode !== 'kg' || isYarnMode)) return 'توب مُدخل بالكيلو: غيّر وحدة الفاتورة إلى «كيلو — قماش»';
       const draftId = String(roll.draft_sales_invoice_id ?? '').trim();
       if (draftId && draftId !== String(routeInvoiceId ?? '')) return `محجوز في مسودة فاتورة ${roll.draft_sales_invoice_no ?? ''}`.trim();
       return null;
@@ -2109,7 +2135,7 @@ export const InvoiceForm = () => {
       rolls.forEach((roll, i) => {
         if (next.some((line) => incomingStockConflictsWithLine(line, -1, roll as unknown as Record<string, unknown>))) return;
         const base: InvoiceFormItem = { ...emptyItem(), id: stamp + i, unit: invoiceUnitMode, supplierBarcode: roll.barcode, rawBarcodePayload: roll.barcode };
-        next.push(mergeStockIntoLine(base, roll));
+        next.push(mergeStockIntoLine(base, roll, isMixedFabric));
         added += 1;
       });
       return [...next, { ...emptyItem(), unit: invoiceUnitMode }];
@@ -2161,11 +2187,13 @@ export const InvoiceForm = () => {
   };
 
   const groupText = (value: string) => value.trim() || t('misc.unknown');
-  const updateGroupPrice = (materialName: string, designCode: string, _pricePerMeter: number, price: string) => {
+  // مجموعة التسعير = خامة + دسان + وحدة + سعر: التعديل يمسّ أسطر المجموعة نفسها فقط ولا يدمج مجموعات بوحدة أو سعر مختلف.
+  const updateGroupPrice = (materialName: string, designCode: string, unit: 'meter' | 'kg', pricePerUnit: number, price: string) => {
     setItems((prev) =>
       prev.map((item) =>
         sanitizeInvoiceFormItemBarcode(
-          groupText(item.materialName) === materialName && groupText(item.dsamNumber) === designCode
+          groupText(item.materialName) === materialName && groupText(item.dsamNumber) === designCode &&
+          (item.unit === 'kg' ? 'kg' : 'meter') === unit && Math.max(0, numberValue(item.price)) === pricePerUnit
             ? { ...item, price }
             : item,
         ),
@@ -2348,6 +2376,11 @@ export const InvoiceForm = () => {
     // restore/repost transaction. They must never enter the missing-fields
     // completion flow, because sold rolls legitimately have length_m = 0.
     if (!isSales || salesConfirmedEdit) return 'noop';
+    // سطر بالكيلو ضمن فاتورة الأقمشة: الكمية المدخلة وزن؛ لا تُكتب أبداً كطول للتوب.
+    if (item.unit === 'kg' && isMixedFabric) {
+      if (opts.field === 'weight') return 'noop';
+      opts = { ...opts, field: 'weight', weightInput: opts.lengthInput ?? item.length, lengthInput: undefined };
+    }
     const rollId = String(item.internalRollId || '').trim();
     if (!INVOICE_LINE_UUID_RE.test(rollId)) return 'noop';
 
@@ -2387,6 +2420,7 @@ export const InvoiceForm = () => {
       }
     }
 
+    if (item.unit === 'kg' && isMixedFabric && roll.entry_basis === 'WEIGHT') return 'noop';
     const lenStr = opts.lengthInput ?? item.length;
     const wStr = opts.weightInput ?? item.weight;
     const lenVal = Number(String(lenStr).replace(',', '.'));
@@ -2759,7 +2793,7 @@ export const InvoiceForm = () => {
           printBarcode: item.printBarcode || printableShortBarcode(item.supplierBarcode) || printableShortBarcode(item.rawBarcodePayload) || '',
           rollNo: item.rollNo,
           rollNumber: item.rollNo,
-          weightKg: Math.max(0, numberValue(item.weight)),
+          weightKg: item.unit === 'kg' ? quantity : Math.max(0, numberValue(item.weight)),
           widthCm: Math.max(0, numberValue(item.widthCm)),
           gsm: Math.max(0, numberValue(item.gsm)),
           rawQrPayload: item.rawQrPayload || undefined,
@@ -3444,9 +3478,8 @@ export const InvoiceForm = () => {
               }}
               className="w-full sm:w-48 bg-white border border-slate-200 rounded-lg px-4 py-2 text-slate-900 font-bold focus:outline-none focus:border-indigo-500"
             >
-              <option value="meter">{t('typeField.meterOption')}</option>
-              {isSales && <option value="kg_fabric">{t('typeField.kgFabricOption')}</option>}
-              <option value="kg_yarn">{t('typeField.kgYarnOption')}</option>
+              <option value="meter">{isSales ? t('typeField.fabricSaleOption') : t('typeField.meterOption')}</option>
+              <option value="kg_yarn">{isSales ? t('typeField.kgYarnSaleOption') : t('typeField.kgYarnOption')}</option>
             </select>
           </div>
         </div>
@@ -3686,7 +3719,7 @@ export const InvoiceForm = () => {
                   <th className="p-3 font-bold min-w-[120px]">{isYarnMode ? t('table.colSackCount') : t('table.colMaterialCode')}</th>
                   <th className="p-3 font-bold min-w-[130px]">{t('table.colColor')}</th>
                   {!isYarnMode && <th className="p-3 font-bold min-w-[120px]">{t('table.colColorCode')}</th>}
-                  <th className="p-3 font-bold w-24">{invoiceUnitMode === 'kg' ? t('table.colQuantityKg') : t('table.colQuantityMeter')}</th>
+                  <th className="p-3 font-bold w-24">{invoiceUnitMode === 'kg' ? t('table.colQuantityKg') : isMixedFabric ? t('table.colQuantityMixed') : t('table.colQuantityMeter')}</th>
                   <th className="hidden p-3 font-bold w-24">{t('table.colWidthCm')}</th>
                   <th className="hidden p-3 font-bold w-20">GSM</th>
                   {invoiceUnitMode !== 'kg' && <th className="p-3 font-bold w-24">{t('table.colWeightKg')}</th>}
@@ -3877,12 +3910,12 @@ export const InvoiceForm = () => {
                       {!isYarnMode && (
                         <td className="p-2"><input data-invoice-field-index={4} type="text" value={item.colorCode} onChange={(e) => updateItem(item.id, 'colorCode', e.target.value)} onBlur={() => warnIfDuplicateLine(item.id)} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} className={`${inputClass()} font-mono text-xs`} dir="ltr" placeholder="#000" /></td>
                       )}
-                      <td className="p-2"><input data-invoice-field-index={5} type="number" min="0.01" value={item.length} onChange={(e) => updateItem(item.id, 'length', e.target.value)} onBlur={(e) => { if (isSales) { void syncMissingRollPhysicalFromInvoiceLine(item, apiRolls, mergeRollIntoApiRolls, { field: 'length', lengthInput: e.currentTarget.value, toastOnSuccess: true, toastOnError: false }); } }} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} title={lengthError} className={inputClass(Boolean(lengthError))} /></td>
+                      <td className="p-2"><div className="flex items-center gap-1"><input data-invoice-field-index={5} type="number" min="0.01" value={item.length} onChange={(e) => updateItem(item.id, 'length', e.target.value)} onBlur={(e) => { if (isSales) { void syncMissingRollPhysicalFromInvoiceLine(item, apiRolls, mergeRollIntoApiRolls, { field: 'length', lengthInput: e.currentTarget.value, toastOnSuccess: true, toastOnError: false }); } }} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} title={lengthError} className={inputClass(Boolean(lengthError))} />{isMixedFabric && (item.materialName.trim() || item.internalRollId) ? <span data-testid="line-unit" title={item.unit === 'kg' ? 'وحدة الخامة: كيلو (وزن صافي)' : 'وحدة الخامة: متر (طول)'} className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-black ${item.unit === 'kg' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>{unitLabelAr(item.unit)}</span> : null}</div></td>
                       <td className="hidden p-2"><input type="number" min="0" value={item.widthCm} onChange={(e) => updateItem(item.id, 'widthCm', e.target.value)} className={inputClass()} /></td>
                       <td className="hidden p-2"><input type="number" min="0" value={item.gsm} onChange={(e) => updateItem(item.id, 'gsm', e.target.value)} className={inputClass()} /></td>
-                      {invoiceUnitMode !== 'kg' && (
+                      {invoiceUnitMode !== 'kg' && (isMixedFabric && item.unit === 'kg' ? <td className="p-2 text-center text-slate-400" title="مباع بالكيلو: الكمية هي الوزن">—</td> : (
                         <td className="p-2"><input data-invoice-field-index={6} type="number" min="0" value={item.weight} onChange={(e) => updateItem(item.id, 'weight', e.target.value)} onBlur={(e) => { if (isSales) { void syncMissingRollPhysicalFromInvoiceLine(item, apiRolls, mergeRollIntoApiRolls, { field: 'weight', weightInput: e.currentTarget.value, toastOnSuccess: true, toastOnError: false }); } }} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} title={weightError} className={inputClass(Boolean(weightError))} /></td>
-                      )}
+                      ))}
                       {invoiceUnitMode === 'kg' && (
                         <td className="p-2">
                           <input
@@ -3912,7 +3945,7 @@ export const InvoiceForm = () => {
                   <td colSpan={6} className="p-3 text-left">{t('table.footerTotal')}</td>
                   <td className="p-3 font-mono">{summary.totals.totalMeters.toFixed(2)}</td>
                   <td colSpan={2}></td>
-                  <td className="p-3 font-mono">{t('table.footerKgSuffix', { value: summary.totals.totalKg.toFixed(2) })}</td>
+                  <td className="p-3 font-mono">{t('table.footerKgSuffix', { value: (isMixedFabric ? summary.totals.soldKg : summary.totals.totalKg).toFixed(2) })}</td>
                   <td className="p-3 font-mono text-indigo-700">{money(totalAmount, currency)}</td>
                   <td></td>
                 </tr>
@@ -3942,20 +3975,22 @@ export const InvoiceForm = () => {
                       <th className="p-3">{t('summary.colDesignCode')}</th>
                       <th className="p-3">{t('summary.colColorCount')}</th>
                       <th className="p-3">{isYarnMode ? t('summary.colBatchCount') : t('summary.colRollCount')}</th>
-                      <th className="p-3">{invoiceUnitMode === 'kg' ? t('summary.colTotalWeightKg') : t('summary.colTotalMeters')}</th>
-                      <th className="p-3">{invoiceUnitMode === 'kg' ? t('summary.colPricePerKilo') : t('summary.colPricePerMeter')}</th>
+                      {isMixedFabric && <th className="p-3">{t('summary.colUnit')}</th>}
+                      <th className="p-3">{invoiceUnitMode === 'kg' ? t('summary.colTotalWeightKg') : isMixedFabric ? t('summary.colQuantityByUnit') : t('summary.colTotalMeters')}</th>
+                      <th className="p-3">{invoiceUnitMode === 'kg' ? t('summary.colPricePerKilo') : isMixedFabric ? t('summary.colPricePerUnit') : t('summary.colPricePerMeter')}</th>
                       <th className="p-3">{t('summary.colTotal')}</th>
                       {invoiceUnitMode !== 'kg' && <th className="p-3">{t('summary.colTotalWeight')}</th>}
                     </tr>
                   </thead>
                   <tbody>
                     {summary.groups.map((group) => (
-                      <tr key={`${group.materialName}-${group.designCode}`} className="border-t border-slate-100">
+                      <tr key={`${group.materialName}-${group.designCode}-${group.unit}-${group.pricePerMeter}`} className="border-t border-slate-100" data-summary-unit={group.unit}>
                         <td className="p-3 font-bold">{group.materialName}</td>
                         <td className="p-3 font-mono text-xs">{group.designCode}</td>
                         <td className="p-3">{group.colorCount}</td>
                         <td className="p-3">{group.rollCount}</td>
-                        <td className="p-3 font-mono">{(invoiceUnitMode === 'kg' ? group.totalKg : group.totalMeters).toFixed(2)}</td>
+                        {isMixedFabric && <td className="p-3"><span className={`rounded px-1.5 py-0.5 text-xs font-black ${group.unit === 'kg' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>{group.unit === 'kg' ? t('summary.unitKg') : t('summary.unitMeter')}</span></td>}
+                        <td className="p-3 font-mono">{(invoiceUnitMode === 'kg' || group.unit === 'kg' ? (isMixedFabric ? group.soldKg : group.totalKg) : group.totalMeters).toFixed(2)}</td>
                         <td className="p-3">
                           {(() => {
                             // Match the summary engine's normalized material/design/price key.
@@ -3965,6 +4000,7 @@ export const InvoiceForm = () => {
                                 (row.materialName.trim() || UNKNOWN_FABRIC_VALUE) === group.materialName &&
                                 (row.dsamNumber.trim() || UNKNOWN_FABRIC_VALUE) === group.designCode &&
                                 Math.max(0, numberValue(row.price)) === group.pricePerMeter &&
+                                (row.unit === 'kg' ? 'kg' : 'meter') === group.unit &&
                                 row.orderReferencePrice != null,
                               )
                               .map((row) => row.orderReferencePrice))];
@@ -3977,9 +4013,10 @@ export const InvoiceForm = () => {
                                 data-invoice-summary-price
                                 data-summary-material={group.materialName}
                                 data-summary-design={group.designCode}
+                                data-summary-unit={group.unit}
                                 value={group.pricePerMeter === 0 ? '' : group.pricePerMeter}
                                 onChange={(event) =>
-                                  updateGroupPrice(group.materialName, group.designCode, group.pricePerMeter, event.target.value)
+                                  updateGroupPrice(group.materialName, group.designCode, group.unit, group.pricePerMeter, event.target.value)
                                 }
                                 onKeyDown={(ev) => {
                                   if (ev.key !== 'Enter' || ev.nativeEvent.isComposing) return;
@@ -4006,14 +4043,15 @@ export const InvoiceForm = () => {
                   </tbody>
                 </table>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+              <div className={`grid grid-cols-2 gap-3 ${isMixedFabric ? 'md:grid-cols-6' : 'md:grid-cols-5'}`}>
                 <SummaryStat label={isYarnMode ? t('summary.statTotalBatches') : t('summary.statTotalRolls')} value={summary.totals.rollCount.toString()} />
                 {invoiceUnitMode === 'kg' ? (
                   <SummaryStat label={t('summary.statTotalWeightKg')} value={summary.totals.totalKg.toFixed(2)} />
                 ) : (
                   <>
                     <SummaryStat label={t('summary.statTotalMeters')} value={summary.totals.totalMeters.toFixed(2)} />
-                    <SummaryStat label={t('summary.statTotalWeight')} value={summary.totals.totalKg.toFixed(2)} />
+                    {isMixedFabric && <SummaryStat label={t('summary.statSoldKg')} value={summary.totals.soldKg.toFixed(2)} />}
+                    <SummaryStat label={isMixedFabric ? t('summary.statMeterRollsWeight') : t('summary.statTotalWeight')} value={(isMixedFabric ? summary.totals.totalKg - summary.totals.soldKg : summary.totals.totalKg).toFixed(2)} />
                   </>
                 )}
                 <SummaryStat label={t('summary.statTotalCurrency', { currency })} value={money(summary.totals.totalAmount, currency)} />

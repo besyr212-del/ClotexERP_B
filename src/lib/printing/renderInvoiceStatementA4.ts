@@ -192,6 +192,8 @@ export function renderInvoiceStatementA4Html(opts: {
     /** سطر بيع بالكيلو: الكمية المرتجعة بالكيلو (لا تدخل عمود الأمتار). */
     returnedKg: number;
     isReturned: boolean;
+    /** وحدة تسعير السطر: تفصل المجموعات والمجاميع بين المتر والكيلو في الفاتورة المختلطة. */
+    unit: 'meter' | 'kg';
   };
 
   const RETURN_EPSILON = 1e-4;
@@ -218,6 +220,7 @@ export function renderInvoiceStatementA4Html(opts: {
       colorName: normalizeText(item.colorName, ''),
       total: Number(item.total || 0),
       returnedMeters,
+      unit: item.unitType === 'kg' ? 'kg' : 'meter',
       returnedKg: item.unitType === 'kg' ? Math.min(q.kg, Math.max(0, Number(item.returnedQuantity || 0))) : 0,
       // سطر الكيلو: يُعلَّم مرتجعاً بالكمية المرتجعة (بالكيلو) دون إدخالها في عمود الأمتار
       isReturned: item.unitType === 'kg' ? Number(item.returnedQuantity || 0) > RETURN_EPSILON : returnedMeters > RETURN_EPSILON,
@@ -246,7 +249,7 @@ export function renderInvoiceStatementA4Html(opts: {
 
   const groupMap = new Map<string, Line[]>();
   for (const line of lines) {
-    const key = `${line.materialName}||${line.designCode}||${line.colorCode || line.colorName || '—'}`;
+    const key = `${line.materialName}||${line.designCode}||${line.colorCode || line.colorName || '—'}||${line.unit}`;
     const existing = groupMap.get(key);
     if (existing) existing.push(line);
     else groupMap.set(key, [line]);
@@ -265,6 +268,7 @@ export function renderInvoiceStatementA4Html(opts: {
       designCode: first.designCode,
       colorCode: first.colorCode,
       colorName: first.colorName,
+      unit: first.unit,
       rows,
       totalMeters,
       totalKg,
@@ -292,6 +296,7 @@ export function renderInvoiceStatementA4Html(opts: {
     {
       materialName: string;
       designCode: string;
+      unit: 'meter' | 'kg';
       meters: number;
       kg: number;
       returnedKg: number;
@@ -304,11 +309,12 @@ export function renderInvoiceStatementA4Html(opts: {
   >();
 
   for (const group of groups) {
-    const key = `${group.materialName}||${group.designCode}`;
+    const key = `${group.materialName}||${group.designCode}||${group.unit}`;
     const current =
       summaryMap.get(key) ?? {
         materialName: group.materialName,
         designCode: group.designCode,
+        unit: group.unit,
         meters: 0,
         kg: 0,
         returnedKg: 0,
@@ -469,15 +475,16 @@ export function renderInvoiceStatementA4Html(opts: {
     });
   }
 
+  const hasKgLines = lines.some((l) => l.unit === 'kg');
   const summaryRows = summaryRowsData
     .map((row) => {
       // خامة بالكيلو فقط (بلا أمتار): السعر للكيلو وليس للمتر
-      const kgOnly = row.meters <= 0 && row.kg > 0;
+      const kgOnly = row.unit === 'kg' || (row.meters <= 0 && row.kg > 0);
       const meterPrice = row.meters > 0 ? row.totalAmount / row.meters : kgOnly ? row.totalAmount / row.kg : 0;
       const colorLabel = `${row.colors.size} ${t('invoiceStatement.colorUnit')}`;
       const priceCell = hideFinancialColumns
         ? ''
-        : `<td class="cell num">${formatAr(meterPrice)} ${escapeHtml(currency)}${kgOnly ? ' / kg' : ''}</td>`;
+        : `<td class="cell num">${formatAr(meterPrice)} ${escapeHtml(currency)}${kgOnly ? ' / kg' : hasKgLines ? ' / m' : ''}</td>`;
       const amountCell = hideFinancialColumns
         ? ''
         : `<td class="cell num">${formatAr(row.totalAmount)} ${escapeHtml(currency)}</td>`;

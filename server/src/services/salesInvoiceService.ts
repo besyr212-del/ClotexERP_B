@@ -1,3 +1,4 @@
+import { normalizeItemUnit, lineSaleUnit } from '../utils/saleUnit.js';
 import { SALES_NEEDS_PRICING_SQL, SALES_PRICING_STATE_SQL, SALES_WORKFLOW_STATE_SQL } from './pricingQueueService.js';
 import { assertFreshVersion } from './realtimeSync.js';
 import { lockInvoiceReservation, onSalesInvoiceConfirmedForReservation, onSalesInvoiceDraftDeletedForReservation, onSalesInvoiceVoidedForReservation } from './stockReservationInvoiceHooks.js';
@@ -637,6 +638,29 @@ export async function releaseAllDraftSalesInvoiceRollReservations(
   }
 }
 
+/**
+ * وحدة بيع سطر قماش مرتبط بتوب = وحدة تعريف الخامة (meter/kg) ولا تُبدَّل تلقائياً: الفاتورة قد تجمع أسطراً بالمتر وأسطراً بالكيلو،
+ * لكن كل سطر بوحدة خامته. وحدة غير معرّفة/بصيغة مجهولة لا تُمنع هنا (تنبيه الواجهة فقط) حفاظاً على الفواتير والبيانات التاريخية.
+ */
+export async function assertSaleUnitMatchesItem(
+  client: Pick<PoolClient, 'query'>,
+  companyId: string,
+  rollId: string,
+  lineUnit: string | null | undefined,
+): Promise<void> {
+  const r = await client.query<{ unit: string | null; item_name: string | null }>(
+    `SELECT fi.unit, fi.name AS item_name FROM fabric_rolls fr JOIN fabric_items fi ON fi.id = fr.item_id WHERE fr.id = $1 AND fr.company_id = $2`,
+    [rollId, companyId],
+  );
+  const itemUnit = normalizeItemUnit(r.rows[0]?.unit);
+  if (!itemUnit) return;
+  const sold = lineSaleUnit(lineUnit);
+  if (sold !== itemUnit) {
+    const name = r.rows[0]?.item_name ? ` «${r.rows[0].item_name}»` : '';
+    throw Object.assign(new Error(`وحدة بيع الخامة${name} هي ${itemUnit === 'kg' ? 'الكيلو' : 'المتر'} ولا يجوز بيعها ${sold === 'kg' ? 'بالكيلو' : 'بالمتر'}: صحّح بيانات الخامة/التوب أو الوحدة`), { code: 'VALIDATION' });
+  }
+}
+
 async function insertLines(
   client: PoolClient,
   companyId: string,
@@ -656,6 +680,7 @@ async function insertLines(
         metadata: ln.metadata ?? {},
       });
     }
+    if (!isYarnLine && fabricRollId) await assertSaleUnitMatchesItem(client, companyId, fabricRollId, ln.unit);
     const yarnLotId = isYarnLine ? ln.yarnLotId ?? null : null;
     const unitPriceUsd = (exchangeRateToUsd > 0 ? ln.unitPriceUsd : 0) ?? computeUsd4(ln.unitPrice, exchangeRateToUsd);
     const lineDiscountUsd = (exchangeRateToUsd > 0 ? ln.lineDiscountUsd : 0) ?? computeUsd(ln.lineDiscount, exchangeRateToUsd);
@@ -1790,6 +1815,7 @@ export async function confirmSalesInvoice(
       throw Object.assign(new Error('الثوب غير موجود'), { code: 'NOT_FOUND' });
     }
     const roll = rollRow.rows[0];
+    await assertSaleUnitMatchesItem(client, companyId, rollId, ln.unit);
     await assertNoQualityHold(client, companyId, rollId);
     if (roll.status !== 'AVAILABLE' && roll.status !== 'RESERVED') {
       throw Object.assign(new Error(`الثوب ${rollId} غير متاح للبيع`), { code: 'INVALID_STOCK' });

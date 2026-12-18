@@ -88,6 +88,7 @@ assert.deepEqual(summary.totals, {
   returnedMeters: 0,
   netMeters: 1172.7,
   totalKg: 160.5,
+  soldKg: 0,
   totalAmount: 2662.9,
 });
 
@@ -142,3 +143,23 @@ assert.equal(withReturns.totals.returnedMeters, 150);
 assert.equal(withReturns.totals.netMeters, 200);
 
 console.log('fabricInvoiceSummary tests passed');
+
+import { test as mixedTest } from 'node:test';
+mixedTest('mixed meter/kg invoice: groups split by unit and price, totals stay independent, one financial total', () => {
+  const s = calculateFabricInvoiceSummary([
+    { unit: 'meter', materialName: 'قطن', designCode: 'D1', colorCode: 'A', lengthMeters: 50, weightKg: 12, pricePerMeter: 4 },
+    { unit: 'meter', materialName: 'قطن', designCode: 'D1', colorCode: 'B', lengthMeters: 30, weightKg: 7, pricePerMeter: 4 },
+    { unit: 'kg', materialName: 'قطن', designCode: 'D1', colorCode: 'C', lengthMeters: 20, pricePerMeter: 4 },
+    { unit: 'kg', materialName: 'بوليستر', designCode: 'D2', colorCode: 'A', lengthMeters: 18.5, pricePerMeter: 10 },
+    { unit: 'meter', materialName: 'قطن', designCode: 'D1', colorCode: 'D', lengthMeters: 10, weightKg: 2, pricePerMeter: 5 },
+  ]);
+  assert.equal(s.groups.length, 4, 'خامة+دسان+وحدة+سعر');
+  const kgCotton = s.groups.find((g) => g.unit === 'kg' && g.materialName === 'قطن')!;
+  assert.equal(kgCotton.soldKg, 20); assert.equal(kgCotton.totalMeters, 0); assert.equal(kgCotton.totalAmount, 80);
+  const m4 = s.groups.find((g) => g.unit === 'meter' && g.pricePerMeter === 4)!;
+  assert.equal(m4.totalMeters, 80); assert.equal(m4.totalAmount, 320); assert.equal(m4.rollCount, 2);
+  assert.equal(s.totals.totalMeters, 90, 'أمتار الأسطر بالمتر فقط');
+  assert.equal(s.totals.soldKg, 38.5, 'وزن الأسطر بالكيلو فقط');
+  assert.equal(s.totals.rollCount, 5);
+  assert.equal(s.totals.totalAmount, 320 + 80 + 185 + 50, 'إجمالي مالي واحد = متر×سعر + كغ×سعر');
+});

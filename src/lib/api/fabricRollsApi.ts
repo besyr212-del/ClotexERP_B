@@ -48,6 +48,8 @@ export interface FabricRollDto {
   internal_code?: string;
   supplier_code_item?: string;
   item_fabric_stage?: 'RAW' | 'FINISHED' | null;
+  /** وحدة بيع الخامة المعرّفة (meter/kg؛ قد تكون بصيغ قديمة كـ«متر») — استعمل normalizeItemUnit. */
+  item_unit?: string | null;
   color_name_ar?: string;
   color_name_tr?: string;
   color_code?: string;

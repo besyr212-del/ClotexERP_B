@@ -29,6 +29,8 @@ export interface FabricInvoiceSummaryLine {
 
 export interface FabricInvoiceSummaryGroup {
   materialName: string;
+  /** وحدة تسعير المجموعة: متر (الطول × سعر المتر) أو كيلو (الوزن الصافي × سعر الكيلو). المجموعات تنفصل بالوحدة. */
+  unit: 'meter' | 'kg';
   designCode: string;
   pricePerMeter: number;
   colorCount: number;
@@ -44,6 +46,8 @@ export interface FabricInvoiceSummaryGroup {
   /** أمتار صافية بعد خصم المرتجع = totalMeters - returnedMeters. */
   netMeters: number;
   totalKg: number;
+  /** وزن الأسطر المباعة بالكيلو فقط (أساس تسعيرها) — منفصل عن وزن أتواب المتر المعلوماتي ضمن totalKg. */
+  soldKg: number;
   totalAmount: number;
 }
 
@@ -58,6 +62,7 @@ export interface FabricInvoiceSummary {
     returnedMeters: number;
     netMeters: number;
     totalKg: number;
+    soldKg: number;
     totalAmount: number;
   };
 }
@@ -107,9 +112,11 @@ export function calculateFabricInvoiceSummary(lines: FabricInvoiceSummaryLine[])
     const returnedQuantity = Math.min(quantity, Math.max(0, toNumber(line.returnedQuantity)));
     const returnedMeters = isYarnLine ? 0 : returnedQuantity;
     const lineReturned = isLineReturned(returnedQuantity);
-    const key = `${materialName}|||${designCode}|||${pricePerMeter}`;
+    const unit: 'meter' | 'kg' = isYarnLine ? 'kg' : 'meter';
+    const key = `${materialName}|||${designCode}|||${unit}|||${pricePerMeter}`;
     const group = groupsByKey.get(key) ?? {
       materialName,
+      unit,
       designCode,
       pricePerMeter,
       colorCount: 0,
@@ -120,6 +127,7 @@ export function calculateFabricInvoiceSummary(lines: FabricInvoiceSummaryLine[])
       returnedMeters: 0,
       netMeters: 0,
       totalKg: 0,
+      soldKg: 0,
       totalAmount: 0,
       colorKeys: new Set<string>(),
     };
@@ -127,6 +135,7 @@ export function calculateFabricInvoiceSummary(lines: FabricInvoiceSummaryLine[])
     group.rollCount += 1;
     group.totalMeters += totalMeters;
     group.totalKg += totalKg;
+    if (isYarnLine) group.soldKg += quantity;
     group.totalAmount += totalAmount;
     if (lineReturned) group.returnedRollCount += 1;
     group.returnedMeters += returnedMeters;
@@ -147,6 +156,7 @@ export function calculateFabricInvoiceSummary(lines: FabricInvoiceSummaryLine[])
     returnedMeters: roundMoney(group.returnedMeters),
     netMeters: roundMoney(group.totalMeters - group.returnedMeters),
     totalKg: roundMoney(group.totalKg),
+    soldKg: roundMoney(group.soldKg),
     totalAmount: roundMoney(group.totalAmount),
   }));
 
@@ -158,9 +168,10 @@ export function calculateFabricInvoiceSummary(lines: FabricInvoiceSummaryLine[])
       totalMeters: sum.totalMeters + group.totalMeters,
       returnedMeters: sum.returnedMeters + group.returnedMeters,
       totalKg: sum.totalKg + group.totalKg,
+      soldKg: sum.soldKg + group.soldKg,
       totalAmount: sum.totalAmount + group.totalAmount,
     }),
-    { groupCount: 0, rollCount: 0, returnedRollCount: 0, totalMeters: 0, returnedMeters: 0, totalKg: 0, totalAmount: 0 },
+    { groupCount: 0, rollCount: 0, returnedRollCount: 0, totalMeters: 0, returnedMeters: 0, totalKg: 0, soldKg: 0, totalAmount: 0 },
   );
 
   return {
@@ -174,6 +185,7 @@ export function calculateFabricInvoiceSummary(lines: FabricInvoiceSummaryLine[])
       returnedMeters: roundMoney(totals.returnedMeters),
       netMeters: roundMoney(totals.totalMeters - totals.returnedMeters),
       totalKg: roundMoney(totals.totalKg),
+      soldKg: roundMoney(totals.soldKg),
       totalAmount: roundMoney(totals.totalAmount),
     },
   };
