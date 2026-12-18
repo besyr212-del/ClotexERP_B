@@ -57,6 +57,7 @@ import { fetchPricingQueue, type PricingQueueItem } from '../lib/api/pricingQueu
 import { pendingEditRequests, decideEditRequestApi, entityPath, ENTITY_AR, type EditRequestDto } from '../lib/api/editRequestsApi';
 import { canPriceUser, canSeeFinanceUser, canApproveUser } from '../lib/priceAccess';
 import { listInventoryWaste } from '../lib/api/inventoryWasteApi';
+import { PinScreenButton } from '../components/quickAccess/PinScreenButton';
 import { applyCompanyDefaultLanguage } from '../i18n/applyCompanyLanguage';
 
 /** أيام حتى موعد التوريد المتوقع (تاريخ محلي) */
@@ -867,7 +868,7 @@ export const DashboardLayout = () => {
       <main className={mainClass}>
         <ToastProvider>
           <SessionPresenceTracker />
-          <BackButton />
+          <div className="flex flex-wrap items-center"><BackButton /><PinScreenButton /></div>
           {guardUser && !canAccessRoute(guardUser, location.pathname) ? (
             <div role="alert" className="mx-auto mt-16 max-w-md rounded-2xl border border-rose-200 bg-rose-50 p-8 text-center">
               <p className="text-lg font-black text-rose-800">ليست لديك صلاحية على هذه الصفحة</p>

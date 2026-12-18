@@ -44,8 +44,12 @@ export const Sales = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState(lastSalesSearchTerm);
-  const [documentStatus, setDocumentStatus] = useState<DocFilter>('');
-  const [pricingFilter, setPricingFilter] = useState<'' | SalesWorkflowState | 'NEEDS_PRICING'>('');
+  // فلاتر من الرابط (اختصارات الوصول السريع): ?doc=DRAFT|CONFIRMED|VOIDED و?wf=NEEDS_PRICING|<حالة سير>
+  const [urlParams] = useSearchParams();
+  const urlDoc = urlParams.get('doc');
+  const urlWf = urlParams.get('wf');
+  const [documentStatus, setDocumentStatus] = useState<DocFilter>(urlDoc === 'DRAFT' || urlDoc === 'CONFIRMED' || urlDoc === 'VOIDED' ? urlDoc : '');
+  const [pricingFilter, setPricingFilter] = useState<'' | SalesWorkflowState | 'NEEDS_PRICING'>(urlWf ? (urlWf as SalesWorkflowState | 'NEEDS_PRICING') : '');
   const [searchParams] = useSearchParams();
   const deepInvoice = searchParams.get('invoice');
   const [cashboxOptions, setCashboxOptions] = useState<{ id: string; name: string; code: string }[]>([]);

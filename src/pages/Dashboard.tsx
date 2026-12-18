@@ -8,6 +8,7 @@ import {
   FileText,
   Layers,
   Package,
+  Pin,
   ClipboardList,
   PlusCircle,
   RefreshCw,
@@ -25,23 +26,9 @@ import { getDashboardSummary, type DashboardSummary } from '../lib/api/reportsAp
 import { usePermissions } from '../hooks/usePermissions';
 import { canAccessRoute, canViewModule } from '../lib/permissionNav';
 import { MaterialInquiryModal } from '../components/inventory/MaterialInquiryModal';
-
-const defaultLinkIds = ['create_item', 'inventory', 'warehouses', 'sales', 'purchases', 'bonds_in', 'bonds_out', 'cartela', 'orders'];
-
-const quickLinkDefs = [
-  { id: 'create_item', labelKey: 'quickLinks.createItem', path: '/inventory/create', icon: PlusCircle, color: 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100' },
-  { id: 'inventory', labelKey: 'quickLinks.rolls', path: '/inventory', icon: Package, color: 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100' },
-  { id: 'warehouses', labelKey: 'quickLinks.warehouses', path: '/inventory/warehouses', icon: Layers, color: 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100' },
-  { id: 'sales', labelKey: 'quickLinks.salesInvoice', path: '/invoices/sales', icon: ShoppingCart, color: 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100' },
-  { id: 'purchases', labelKey: 'quickLinks.purchaseInvoice', path: '/invoices/purchases', icon: FileText, color: 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100' },
-  { id: 'bonds_in', labelKey: 'quickLinks.receiptVoucher', path: '/bonds/collection', icon: ArrowDownToLine, color: 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100' },
-  { id: 'bonds_out', labelKey: 'quickLinks.paymentVoucher', path: '/bonds/payment', icon: ArrowUpFromLine, color: 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100' },
-  { id: 'customers', labelKey: 'quickLinks.customers', path: '/customers', icon: Users, color: 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100' },
-  { id: 'suppliers', labelKey: 'quickLinks.suppliers', path: '/suppliers', icon: TrendingUp, color: 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100' },
-  { id: 'safes', labelKey: 'quickLinks.safes', path: '/treasury/safes', icon: Wallet, color: 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100' },
-  { id: 'cartela', labelKey: 'quickLinks.cartela', path: '/cartela', icon: ScrollText, color: 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100' },
-  { id: 'orders', labelKey: 'quickLinks.orders', path: '/orders', icon: ClipboardList, color: 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' },
-];
+import { useQuickAccess } from '../hooks/useQuickAccess';
+import { QuickAccessCustomizeModal, labelOf } from '../components/quickAccess/QuickAccessCustomizeModal';
+import { defaultItems, iconOf, pathOnly, type QuickItem } from '../lib/quickAccessCatalog';
 
 function numberValue(value: unknown): number {
   const n = typeof value === 'number' ? value : Number(String(value ?? '0').replace(/,/g, ''));
@@ -65,7 +52,7 @@ function fmtMoneyByCurrency(rows: { currency_code: string; total: string }[] | u
 }
 
 export const Dashboard = () => {
-  const { t, i18n } = useTranslation(['dashboard', 'common']);
+  const { t, i18n } = useTranslation(['dashboard', 'common', 'nav']);
   const numberLocale = i18n.language === 'tr' ? 'tr-TR' : 'ar-SY';
   const { user } = usePermissions();
   // حساب مقيَّد: لا يظهر له إلا ما مُنح (اختصارات ومؤشرات وصناديق)، دون طلبات مرفوضة أو أخطاء.
@@ -74,8 +61,7 @@ export const Dashboard = () => {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selectedLinkIds, setSelectedLinkIds] = useState<string[]>(defaultLinkIds);
-  const [tempSelected, setTempSelected] = useState<string[]>([]);
+  const qa = useQuickAccess();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [inquiryOpen, setInquiryOpen] = useState(false);
 
@@ -93,21 +79,18 @@ export const Dashboard = () => {
     }
   };
 
-  useEffect(() => {
-    const stored = localStorage.getItem('erp_quick_links');
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) setSelectedLinkIds(parsed);
-      } catch {
-        setSelectedLinkIds(defaultLinkIds);
-      }
-    }
-    void loadSummary();
-  }, []);
+  useEffect(() => { void loadSummary(); }, []);
 
-  const allowedLinkDefs = quickLinkDefs.filter((link) => canAccessRoute(user, link.path));
-  const activeLinks = allowedLinkDefs.filter((link) => selectedLinkIds.includes(link.id));
+  /** المعروض: المسموح بصلاحيات المستخدم فقط، المثبّت أولاً ثم الترتيب اليدوي، مجمّعاً بالمجموعات. */
+  const visibleItems = useMemo(() => {
+    const ok = qa.items.filter((i) => canAccessRoute(user, pathOnly(i.path)));
+    return [...ok.filter((i) => i.pinned), ...ok.filter((i) => !i.pinned)];
+  }, [qa.items, user]);
+  const quickGroups = useMemo(() => {
+    const m = new Map<string, QuickItem[]>();
+    for (const i of visibleItems) { const g = i.group?.trim() || ''; m.set(g, [...(m.get(g) ?? []), i]); }
+    return [...m.entries()].sort((a, b) => (a[0] === '' ? -1 : b[0] === '' ? 1 : 0));
+  }, [visibleItems]);
 
   const cards = useMemo(() => {
     const d = summary;
@@ -137,12 +120,6 @@ export const Dashboard = () => {
 
   const cashRows = canMod('treasury.cashboxes') ? (summary?.total_cash_by_currency ?? []) : [];
   const damagedRolls = numberValue(summary?.damaged_or_waste_rolls_count);
-
-  const handleSaveSettings = () => {
-    setSelectedLinkIds(tempSelected);
-    localStorage.setItem('erp_quick_links', JSON.stringify(tempSelected));
-    setIsSettingsOpen(false);
-  };
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
@@ -183,33 +160,34 @@ export const Dashboard = () => {
         </div>
       )}
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" data-testid="quick-access">
         <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2">
             <h3 className="text-lg font-black text-slate-900">{t('quickAccess')}</h3>
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-500">
-              {t('shortcutsCount', { count: activeLinks.length })}
-            </span>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-500">{t('shortcutsCount', { count: visibleItems.length })}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setTempSelected(selectedLinkIds);
-              setIsSettingsOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-bold text-slate-600 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
-          >
+          <button type="button" data-testid="qa-customize" onClick={() => setIsSettingsOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-bold text-slate-600 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700">
             <Settings className="h-4 w-4" />
             {t('customize')}
           </button>
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-          {activeLinks.map((link) => (
-            <Link key={link.id} to={link.path} className={`flex flex-col items-center justify-center gap-2 rounded-xl border p-3 text-center shadow-sm transition ${link.color}`}>
-              <link.icon className="h-6 w-6" />
-              <span className="text-sm font-black">{t(link.labelKey)}</span>
-            </Link>
+        {qa.error && <p className="mb-2 text-xs font-bold text-amber-700">{qa.error}</p>}
+        <div className="space-y-3">
+          {quickGroups.map(([group, its]) => (
+            <div key={group || '_'}>
+              {group && <p className="mb-1.5 text-xs font-black text-slate-500" data-testid="qa-group-title">{group}</p>}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+                {its.map((it) => { const Icon = iconOf(it.icon); return (
+                  <Link key={it.path} to={it.path} data-testid="qa-tile" className={`relative flex flex-col items-center justify-center gap-2 rounded-xl border p-3 text-center shadow-sm transition ${it.pinned ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'}`}>
+                    {it.pinned && <Pin className="absolute end-1.5 top-1.5 h-3 w-3" />}
+                    <Icon className="h-6 w-6" />
+                    <span className="text-sm font-black">{labelOf((k) => t(k) as string, it)}</span>
+                  </Link>
+                ); })}
+              </div>
+            </div>
           ))}
+          {!qa.loading && visibleItems.length === 0 && <p className="text-sm font-bold text-slate-500">لا اختصارات ظاهرة. اضغط «تخصيص» لإضافة شاشاتك.</p>}
         </div>
       </div>
 
@@ -281,48 +259,7 @@ export const Dashboard = () => {
       </div>
 
       {isSettingsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 p-4">
-              <h3 className="flex items-center gap-2 text-lg font-black text-slate-800">
-                <Settings className="h-5 w-5 text-indigo-600" />
-                {t('customizeTitle')}
-              </h3>
-              <button type="button" onClick={() => setIsSettingsOpen(false)} className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600">
-                <X className="h-6 w-6" />
-              </button>
-            </div>
-            <div className="grid max-h-[60vh] grid-cols-1 gap-3 overflow-y-auto p-5 sm:grid-cols-2">
-              {allowedLinkDefs.map((link) => {
-                const selected = tempSelected.includes(link.id);
-                return (
-                  <button
-                    key={link.id}
-                    type="button"
-                    onClick={() => setTempSelected((prev) => (prev.includes(link.id) ? prev.filter((id) => id !== link.id) : [...prev, link.id]))}
-                    className={`flex items-center justify-between rounded-xl border p-3 text-start transition ${
-                      selected ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="flex items-center gap-3 font-black">
-                      <link.icon className="h-5 w-5" />
-                      {t(link.labelKey)}
-                    </span>
-                    {selected && <Check className="h-5 w-5 text-indigo-600" />}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="flex justify-end gap-3 border-t border-slate-100 bg-slate-50 p-4">
-              <button type="button" onClick={() => setIsSettingsOpen(false)} className="rounded-xl px-4 py-2 text-sm font-bold text-slate-600 hover:bg-white">
-                {t('cancel', { ns: 'common' })}
-              </button>
-              <button type="button" onClick={handleSaveSettings} className="rounded-xl bg-indigo-600 px-5 py-2 text-sm font-black text-white hover:bg-indigo-700">
-                {t('save', { ns: 'common' })}
-              </button>
-            </div>
-          </div>
-        </div>
+        <QuickAccessCustomizeModal user={user} initial={qa.initialized ? qa.items : defaultItems()} onClose={() => setIsSettingsOpen(false)} onSave={qa.save} onReset={qa.reset} />
       )}
     </div>
   );

@@ -21,6 +21,8 @@ export const CUSTOM_OPEN_API_ROOTS = [
   '/api/sample-work', '/api/direct-mfg',
   // البث الحيّ (مواضيع بلا بيانات) ومسودات الإدخال (تخص صاحبها فقط): لكل مستخدم مسجَّل، وإلا رُفض الموظفون بصلاحيات مخصّصة (403)
   '/api/live', '/api/entry-drafts',
+  // الوصول السريع الشخصي: بيانات المستخدم نفسه فقط (روابط شاشات بلا بيانات مالية)
+  '/api/quick-access',
 ];
 
 export type JwtPayload = {

@@ -1,0 +1,51 @@
+import { useCallback, useEffect, useState } from 'react';
+import { getQuickAccess, resetQuickAccess, saveQuickAccess } from '../lib/api/quickAccessApi';
+import { defaultItems, itemsFromLegacyIds, type QuickItem } from '../lib/quickAccessCatalog';
+
+const LEGACY_KEY = 'erp_quick_links';
+const LEGACY_DONE = 'erp_quick_links_migrated';
+
+/**
+ * الوصول السريع الشخصي من قاعدة البيانات (يظهر من أي جهاز).
+ * - لم يخصّص بعد: يُعرض الافتراضي دون حفظ.
+ * - لديه قائمة قديمة في هذا المتصفح (erp_quick_links): تُرحَّل مرة واحدة إلى حسابه ثم تُعلَّم مرحَّلة.
+ */
+export function useQuickAccess() {
+  const [items, setItems] = useState<QuickItem[]>([]);
+  const [initialized, setInitialized] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const s = await getQuickAccess();
+      if (s.initialized) { setItems(s.items); setInitialized(true); setError(null); return; }
+      let legacy: QuickItem[] = [];
+      try {
+        const raw = localStorage.getItem(LEGACY_KEY);
+        if (raw && !localStorage.getItem(LEGACY_DONE)) legacy = itemsFromLegacyIds(JSON.parse(raw));
+      } catch { legacy = []; }
+      if (legacy.length) {
+        await saveQuickAccess(legacy, 'LOCAL_MIGRATION');
+        try { localStorage.setItem(LEGACY_DONE, '1'); } catch { /* لا شيء */ }
+        const again = await getQuickAccess();
+        setItems(again.items); setInitialized(true);
+      } else { setItems(defaultItems()); setInitialized(false); }
+      setError(null);
+    } catch (e) {
+      setItems(defaultItems()); setError(e instanceof Error ? e.message : 'تعذّر تحميل الوصول السريع');
+    } finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const save = useCallback(async (next: QuickItem[]) => { await saveQuickAccess(next); await load(); }, [load]);
+  const reset = useCallback(async () => { await resetQuickAccess(); await load(); }, [load]);
+  /** يضيف شاشة (أو شاشة بفلاتر) في آخر القائمة إن لم تكن موجودة. */
+  const add = useCallback(async (item: QuickItem) => {
+    const base = items.length || initialized ? items : defaultItems();
+    if (base.some((i) => i.path === item.path)) return false;
+    await save([...base, item]);
+    return true;
+  }, [items, initialized, save]);
+  return { items, initialized, loading, error, save, reset, add, reload: load };
+}

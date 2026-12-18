@@ -436,7 +436,15 @@ export const StockReservations = () => {
   const [params, setParams] = useSearchParams();
   const branch = (user as { companyName?: string } | null)?.companyName;
   const [savedSort, setSavedSort] = useDateSort('stock-reservations');
-  const [filters, setFilters] = useState<ReservationFilters>(() => { try { return { ...(JSON.parse(sessionStorage.getItem(FILTERS_KEY) ?? '{}') as ReservationFilters), sort: savedSort }; } catch { return { sort: savedSort }; } });
+  // فلاتر من الرابط (اختصارات الوصول السريع): ?status=A,B&overdue=1&pending=1 — تتقدّم على الفلاتر المحفوظة بالجلسة.
+  const [filters, setFilters] = useState<ReservationFilters>(() => {
+    const fromUrl: ReservationFilters = {};
+    const st = params.get('status'); if (st) fromUrl.status = st.split(',').filter(Boolean);
+    if (params.get('overdue') === '1') fromUrl.overdue = true;
+    if (params.get('pending') === '1') fromUrl.pendingAccounting = true;
+    const hasUrl = Object.keys(fromUrl).length > 0;
+    try { return { ...(hasUrl ? {} : (JSON.parse(sessionStorage.getItem(FILTERS_KEY) ?? '{}') as ReservationFilters)), ...fromUrl, sort: savedSort }; } catch { return { ...fromUrl, sort: savedSort }; }
+  });
   const [items, setItems] = useState<ReservationRow[]>([]);
   const [summary, setSummary] = useState<ReservationSummary | null>(null);
   const [loading, setLoading] = useState(false);
