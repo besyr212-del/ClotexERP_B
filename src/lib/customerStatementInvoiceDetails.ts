@@ -119,6 +119,8 @@ export function flattenAccountStatementDisplayRows(args: {
   invoiceDetailsByDocumentNo?: InvoiceDetailsByDocumentNo;
   isInvoiceRow?: (row: AccountStatementSourceRow) => boolean;
   defaultTypeLabel?: string;
+  /** كشف مورد: الرصيد التراكمي موجب للدائن (له) = دائن − مدين، بنفس اتفاقية الخادم. افتراضياً مدين − دائن (العميل). */
+  creditPositive?: boolean;
 }): AccountStatementDisplayRow[] {
   const pending: Array<AccountStatementDisplayRow & { sortDate: string; sortKey: string }> = [];
   const seenSalesKeys = new Set<string>();
@@ -212,7 +214,7 @@ export function flattenAccountStatementDisplayRows(args: {
 
   let running = args.openingBalance;
   return pending.map((row) => {
-    running = Math.round((running + row.debit - row.credit) * 100) / 100;
+    running = Math.round((running + (args.creditPositive ? row.credit - row.debit : row.debit - row.credit)) * 100) / 100;
     const { sortDate: _sortDate, sortKey: _sortKey, ...display } = row;
     return { ...display, balance: running };
   });

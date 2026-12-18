@@ -81,6 +81,25 @@ export async function getSupplierStatement(
   );
 }
 
+export interface ServiceInvoiceLineDetail {
+  lineId: string; jobNo: string; dyePaperNo: string | null; receivedAt: string | null;
+  fabricId: string | null; fabricName: string | null; designCode: string | null; internalCode: string | null;
+  colors: string; colorCodes: string; service: string; pricingUnit: string;
+  rolls: number; qty: number; unitPrice: number; total: number; currency: string | null;
+  physicalRolls: number; physicalMeters: number; physicalKg: number;
+}
+export interface ServiceInvoiceDetail {
+  invoiceId: string; invoiceNo: string; supplierInvoiceNo: string; supplierInvoiceDate: string; currency: string;
+  entryNo: string | null; subtotal: number; discountAmount: number; taxAmount: number; total: number; status: string;
+  lines: ServiceInvoiceLineDetail[];
+}
+/** تفاصيل فواتير الخدمات المصنعية المرحّلة داخل كشف المورد (قراءة فقط). */
+export async function getSupplierServiceInvoiceDetails(supplierId: string, params: { fromDate?: string; toDate?: string }) {
+  return apiFetch<{ ok: boolean; data: ServiceInvoiceDetail[] }>(
+    `/api/suppliers/${supplierId}/service-invoice-details${buildStatementByCurrencyQuery(params)}`,
+  );
+}
+
 /** سياسة العملات (بشير) — البند 2: رصيد مستقل لكل عملة فعلية للعميل/المورّد. */
 export interface PartyStatementByCurrencyEntry {
   currency: string;

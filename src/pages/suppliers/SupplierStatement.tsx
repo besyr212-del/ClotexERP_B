@@ -45,6 +45,7 @@ import { listExchangeRates, type ExchangeRateDto } from '../../lib/api/exchangeR
 import { ExchangeRatePopupButton } from '../../components/treasury/ExchangeRatePopupButton';
 import { CurrencyStripsPanel } from '../../components/statements/CurrencyStripsPanel';
 import { buildCurrencyStrips } from '../../lib/statements/currencySummary';
+import { getSupplierServiceInvoiceDetails, type ServiceInvoiceDetail } from '../../lib/api/partyStatementsApi';
 import { buildCurrencyStripsHtmlForStatement } from '../../lib/printing/currencyStripsForStatement';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
@@ -105,6 +106,15 @@ const SupplierStatementInner = () => {
   const [displayChoice, setDisplayChoice] = useState<string>('NONE');
   const [statementByCurrency, setStatementByCurrency] = useState<PartyStatementByCurrencyData | null>(null);
   const [statementByCurrencyLoading, setStatementByCurrencyLoading] = useState(false);
+  // مورد بعملة واحدة غير الدولار (مثل الجنيه): يُعرض كشفه بعملته الأصلية كما سُجّل، بلا تحويل للدولار.
+  const nativeCurrency = useMemo(() => {
+    const list = statementByCurrency?.byCurrency ?? [];
+    return list.length === 1 && String(list[0].currency).toUpperCase() !== 'USD' ? String(list[0].currency).toUpperCase() : null;
+  }, [statementByCurrency]);
+  const nativeFetchCurrency = displayChoice === 'NONE' ? nativeCurrency : null;
+  const [statementViewMode, setStatementViewMode] = useState<'current' | 'detail'>('current');
+  const [serviceInvoices, setServiceInvoices] = useState<ServiceInvoiceDetail[]>([]);
+  const [expandedEntryNos, setExpandedEntryNos] = useState<Set<string>>(new Set());
   const [statementByCurrencyError, setStatementByCurrencyError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -260,7 +270,7 @@ const SupplierStatementInner = () => {
     setAccountStatementError(null);
     void (async () => {
       try {
-        const res = await getSupplierStatement(selectedSupplierId, { fromDate, toDate });
+        const res = await getSupplierStatement(selectedSupplierId, { fromDate, toDate, ...(nativeFetchCurrency ? { currency: nativeFetchCurrency } : {}) });
         if (cancelled) return;
         setAccountStatement(res.data);
       } catch (e) {
@@ -274,7 +284,21 @@ const SupplierStatementInner = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedSupplierId, fromDate, toDate, statementRefreshTick]);
+  }, [selectedSupplierId, fromDate, toDate, statementRefreshTick, nativeFetchCurrency]);
+
+  useEffect(() => {
+    if (!selectedSupplierId || !isUuid(selectedSupplierId)) { setServiceInvoices([]); return; }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await getSupplierServiceInvoiceDetails(selectedSupplierId, { fromDate: undefined, toDate });
+        if (!cancelled) setServiceInvoices(res.data ?? []);
+      } catch {
+        if (!cancelled) setServiceInvoices([]);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [selectedSupplierId, toDate, statementRefreshTick]);
 
   useEffect(() => {
     let cancelled = false;
@@ -317,6 +341,32 @@ const SupplierStatementInner = () => {
       cancelled = true;
     };
   }, [selectedSupplierId, fromDate, toDate, statementRefreshTick]);
+
+  const stmtCur = nativeFetchCurrency ?? 'USD';
+  const invoiceByEntryNo = useMemo(() => {
+    const mp = new Map<string, ServiceInvoiceDetail>();
+    for (const iv of serviceInvoices) if (iv.entryNo) mp.set(iv.entryNo, iv);
+    return mp;
+  }, [serviceInvoices]);
+
+  // العرض التفصيلي: تجميع حسب الخامة/الدسان/اللون ثم الخدمة؛ الأتواب والأمتار الفعلية مرة واحدة لكل (استلام، خامة).
+  const detailGroups = useMemo(() => {
+    const groups = new Map<string, { key: string; fabric: string; design: string; colors: string; rolls: number; meters: number; seen: Set<string>; services: Map<string, { service: string; qty: number; total: number; unit: string; currency: string }> }>();
+    for (const iv of serviceInvoices) {
+      if (iv.supplierInvoiceDate < fromDate || iv.supplierInvoiceDate > toDate) continue;
+      for (const l of iv.lines) {
+        const key = [l.fabricId ?? '', l.designCode ?? '', l.colors].join('|');
+        let g = groups.get(key);
+        if (!g) { g = { key, fabric: l.fabricName ?? '—', design: l.designCode || l.internalCode || '', colors: l.colors, rolls: 0, meters: 0, seen: new Set(), services: new Map() }; groups.set(key, g); }
+        const phys = `${l.jobNo}|${l.dyePaperNo ?? ''}|${l.fabricId ?? ''}`;
+        if (!g.seen.has(phys)) { g.seen.add(phys); g.rolls += l.physicalRolls; g.meters += l.physicalMeters; }
+        const sk = `${l.service}|${l.currency ?? ''}|${l.pricingUnit}`;
+        const sv = g.services.get(sk) ?? { service: l.service, qty: 0, total: 0, unit: l.pricingUnit === 'METER' ? 'م' : l.pricingUnit === 'KG' ? 'كغ' : l.pricingUnit === 'ROLL' ? 'توب' : '', currency: l.currency ?? iv.currency };
+        sv.qty += l.qty; sv.total += l.total; g.services.set(sk, sv);
+      }
+    }
+    return Array.from(groups.values()).map((g) => ({ ...g, services: Array.from(g.services.values()) }));
+  }, [serviceInvoices, fromDate, toDate]);
 
   const currencyStrips = useMemo(() => {
     const rates: Record<string, number> = {};
@@ -364,6 +414,7 @@ const SupplierStatementInner = () => {
       invoiceDetailsByDocumentNo,
       isInvoiceRow: isStatementPurchaseInvoiceRow,
       defaultTypeLabel: 'فاتورة شراء',
+      creditPositive: true,
     });
   }, [accountStatement, dbPurchaseInvoicesFromApi, invoiceDetailsBySourceId, invoiceDetailsByDocumentNo]);
 
@@ -1198,7 +1249,96 @@ const SupplierStatementInner = () => {
             <div className="px-4 py-3 text-sm text-rose-700 bg-rose-50 border-b border-rose-200">{accountStatementError}</div>
           )}
 
-          <div className="overflow-x-auto">
+          <div className="px-4 py-2 border-b border-slate-200 bg-white flex items-center justify-end">
+            <div className="flex rounded-lg border border-slate-200 overflow-hidden text-sm font-bold">
+              <button type="button" data-testid="stmt-view-current" onClick={() => setStatementViewMode('current')} className={`px-3 py-1.5 ${statementViewMode === 'current' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>العرض الحالي</button>
+              <button type="button" data-testid="stmt-view-detail" onClick={() => setStatementViewMode('detail')} className={`px-3 py-1.5 ${statementViewMode === 'detail' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>العرض التفصيلي</button>
+            </div>
+          </div>
+          {statementViewMode === 'detail' && (
+            <div className="bg-white" data-testid="stmt-detail-panel">
+              <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
+                <h4 className="text-sm font-bold text-slate-800">تفصيل المصنعيات حسب الخامة والدسان واللون والخدمة</h4>
+                <p className="text-[11px] text-slate-500 mt-1">الأتواب والأمتار الفعلية تُحسب مرة واحدة لكل خامة ولون ولا تتضاعف بتعدد الخدمات.</p>
+              </div>
+              {!detailGroups.length ? (
+                <div className="p-6 text-center text-slate-500 text-sm">لا توجد فواتير مصنعية مرحّلة ضمن الفترة.</div>
+              ) : (
+                <div className="overflow-x-auto"><table className="w-full text-right text-xs">
+                  <thead className="bg-slate-100 text-slate-700"><tr>
+                    <th className="px-3 py-2">الخامة</th><th className="px-3 py-2">الدسان</th><th className="px-3 py-2">اللون</th><th className="px-3 py-2">الأتواب (فعلي)</th><th className="px-3 py-2">الأمتار (فعلي)</th>
+                    <th className="px-3 py-2">الخدمة</th><th className="px-3 py-2">الكمية المحتسبة</th><th className="px-3 py-2">الإجمالي</th>
+                  </tr></thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {detailGroups.map((g) => g.services.map((sv, i) => (
+                      <tr key={g.key + sv.service} className="bg-white">
+                        {i === 0 && <>
+                          <td rowSpan={g.services.length} className="px-3 py-2 align-top font-bold">{g.fabric}</td>
+                          <td rowSpan={g.services.length} className="px-3 py-2 align-top font-mono">{g.design || '—'}</td>
+                          <td rowSpan={g.services.length} className="px-3 py-2 align-top">{g.colors || '—'}</td>
+                          <td rowSpan={g.services.length} className="px-3 py-2 align-top font-mono">{g.rolls}</td>
+                          <td rowSpan={g.services.length} className="px-3 py-2 align-top font-mono">{g.meters.toLocaleString()}</td>
+                        </>}
+                        <td className="px-3 py-2 font-bold">{sv.service}</td>
+                        <td className="px-3 py-2 font-mono">{sv.qty.toLocaleString()} {sv.unit}</td>
+                        <td className="px-3 py-2 font-mono">{sv.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} {sv.currency}</td>
+                      </tr>
+                    )))}
+                  </tbody>
+                </table></div>
+              )}
+            </div>
+          )}
+          {statementViewMode === 'current' && (
+            <div className="md:hidden divide-y divide-slate-100 bg-white" data-testid="stmt-mobile-cards">
+              {!accountStatementDisplayRows.length ? (
+                <div className="px-4 py-8 text-center text-slate-500 text-sm">{t('statementTable.noMovements')}</div>
+              ) : accountStatementDisplayRows.map((row, idx) => {
+                const svcInv = row.type === 'SUPPLIER_JOURNAL' ? invoiceByEntryNo.get(row.documentNo) : undefined;
+                const open = expandedEntryNos.has(row.documentNo);
+                return (
+                  <div key={`stmt-card-${idx}-${row.documentNo}`} className="p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-slate-800">{row.typeLabel}</span>
+                      <span className="text-slate-500">{row.date}</span>
+                    </div>
+                    <div className="text-xs font-mono break-all">
+                      {row.sourceType && row.sourceId ? (
+                        <button type="button" className="text-indigo-700 underline text-right" onClick={() => openAccountStatementSource({ sourceType: row.sourceType, sourceId: row.sourceId, documentNo: row.documentNo })}>{row.documentNo}</button>
+                      ) : row.documentNo}
+                    </div>
+                    {(row.fabric?.fabricName || row.detailText) && <div className="text-xs text-slate-600 break-words">{row.fabric?.fabricName || row.detailText}</div>}
+                    <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                      <div className="rounded bg-blue-50 p-1.5"><div className="text-[10px] text-slate-500">مدين</div><div className="font-mono text-blue-700">{row.debit > 0 ? row.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '—'}</div></div>
+                      <div className="rounded bg-emerald-50 p-1.5"><div className="text-[10px] text-slate-500">دائن</div><div className="font-mono text-emerald-700">{row.credit > 0 ? row.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '—'}</div></div>
+                      <div className="rounded bg-slate-100 p-1.5"><div className="text-[10px] text-slate-500">الرصيد ({stmtCur})</div><div className="font-mono text-slate-900">{row.balance.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div></div>
+                    </div>
+                    {svcInv && (
+                      <div>
+                        <button type="button" data-testid="statement-expand-svc-m" className="rounded bg-indigo-50 px-2 py-1 text-[11px] font-bold text-indigo-700"
+                          onClick={() => setExpandedEntryNos((prev) => { const n = new Set(prev); if (n.has(row.documentNo)) n.delete(row.documentNo); else n.add(row.documentNo); return n; })}>
+                          {open ? 'إخفاء التفاصيل' : 'تفاصيل الفاتورة'}
+                        </button>
+                        {open && (
+                          <div className="mt-2 space-y-2">
+                            <div className="text-[11px] text-slate-600">فاتورة {svcInv.invoiceNo} · مرجع المورد {svcInv.supplierInvoiceNo} · الصافي <b>{svcInv.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} {svcInv.currency}</b></div>
+                            {svcInv.lines.map((l) => (
+                              <div key={l.lineId} className="rounded border border-slate-200 bg-slate-50 p-2 text-[11px] space-y-0.5">
+                                <div className="font-bold">{l.service} — {l.fabricName ?? '—'}</div>
+                                <div className="text-slate-600">{l.jobNo}{l.dyePaperNo ? ` · ${l.dyePaperNo}` : ''} · {l.designCode || l.internalCode || '—'} · {l.colors || '—'}</div>
+                                <div className="font-mono">{l.rolls} توب · {l.qty.toLocaleString()} × {l.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })} = <b>{l.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} {l.currency ?? ''}</b></div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {statementViewMode === 'current' && <div className="overflow-x-auto hidden md:block">
             <table className="w-full text-right text-sm">
               <thead className="bg-slate-700 text-slate-100 font-medium">
                 <tr>
@@ -1207,9 +1347,9 @@ const SupplierStatementInner = () => {
                   <th className="px-4 py-3">{t('statementTable.colNumber')}</th>
                   <th className="px-4 py-3">{t('statementTable.colStatement')}</th>
                   <th className="px-4 py-3">{t('statementTable.colAmountCurrency')}</th>
-                  <th className="px-4 py-3">{t('statementTable.colDebitUsd')}</th>
-                  <th className="px-4 py-3">{t('statementTable.colCreditUsd')}</th>
-                  <th className="px-4 py-3">{t('statementTable.colBalanceUsd')}</th>
+                  <th className="px-4 py-3">{`مدين (${stmtCur})`}</th>
+                  <th className="px-4 py-3">{`دائن (${stmtCur})`}</th>
+                  <th className="px-4 py-3">{`الرصيد (${stmtCur})`}</th>
                   {canEditPrices && <th className="px-4 py-3">الأسعار</th>}
                 </tr>
               </thead>
@@ -1223,7 +1363,9 @@ const SupplierStatementInner = () => {
                 ) : (
                   accountStatementDisplayRows.map((row, idx) => {
                     const tintClass = statementRowTintClass(row.type);
+                    const svcInv = row.type === 'SUPPLIER_JOURNAL' ? invoiceByEntryNo.get(row.documentNo) : undefined;
                     return (
+                    <React.Fragment key={`stmt-frag-${idx}-${row.documentNo}-${row.date}`}>
                     <tr
                       key={`stmt-row-${idx}-${row.documentNo}-${row.date}`}
                       className={tintClass ? `${tintClass} hover:brightness-95` : 'bg-white hover:bg-slate-50'}
@@ -1242,6 +1384,12 @@ const SupplierStatementInner = () => {
                           </button>
                         ) : (
                           row.documentNo
+                        )}
+                        {svcInv && (
+                          <button type="button" data-testid="statement-expand-svc" className="mr-2 rounded bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
+                            onClick={() => setExpandedEntryNos((prev) => { const n = new Set(prev); if (n.has(row.documentNo)) n.delete(row.documentNo); else n.add(row.documentNo); return n; })}>
+                            {expandedEntryNos.has(row.documentNo) ? 'إخفاء التفاصيل' : 'تفاصيل الفاتورة'}
+                          </button>
                         )}
                       </td>
                       <td
@@ -1287,19 +1435,53 @@ const SupplierStatementInner = () => {
                       )}
                     
                     </tr>
+                    {svcInv && expandedEntryNos.has(row.documentNo) && (
+                      <tr className="bg-indigo-50/40"><td colSpan={9} className="px-4 py-3">
+                        <div className="text-xs text-slate-600 mb-2 flex flex-wrap gap-x-4 gap-y-1">
+                          <span>فاتورة المصنعية: <b>{svcInv.invoiceNo}</b></span><span>مرجع المورد/ورقة المصبغة: <b>{svcInv.supplierInvoiceNo}</b></span>
+                          <span>التاريخ: {svcInv.supplierInvoiceDate}</span>
+                          <span>الإجمالي: {svcInv.subtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })} {svcInv.currency}</span>
+                          {svcInv.discountAmount > 0 && <span>الحسم: {svcInv.discountAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>}
+                          {svcInv.taxAmount > 0 && <span>الضريبة: {svcInv.taxAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>}
+                          <span>صافي المستحق: <b>{svcInv.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} {svcInv.currency}</b></span>
+                        </div>
+                        <div className="overflow-x-auto"><table className="w-full text-right text-xs bg-white border border-slate-200">
+                          <thead className="bg-slate-100 text-slate-700"><tr>
+                            <th className="px-2 py-1.5">الاستلام/المصنعية</th><th className="px-2 py-1.5">الخامة</th><th className="px-2 py-1.5">الدسان</th><th className="px-2 py-1.5">اللون</th>
+                            <th className="px-2 py-1.5">الخدمة</th><th className="px-2 py-1.5">الأتواب</th><th className="px-2 py-1.5">الكمية</th><th className="px-2 py-1.5">السعر</th><th className="px-2 py-1.5">الإجمالي</th>
+                          </tr></thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {svcInv.lines.map((l) => (
+                              <tr key={l.lineId}>
+                                <td className="px-2 py-1.5 font-mono">{l.jobNo}{l.dyePaperNo ? ` · ${l.dyePaperNo}` : ''}</td>
+                                <td className="px-2 py-1.5">{l.fabricName ?? '—'}</td>
+                                <td className="px-2 py-1.5 font-mono">{l.designCode || l.internalCode || '—'}</td>
+                                <td className="px-2 py-1.5">{l.colors || '—'}{l.colorCodes ? ` (${l.colorCodes})` : ''}</td>
+                                <td className="px-2 py-1.5 font-bold">{l.service}</td>
+                                <td className="px-2 py-1.5">{l.rolls}</td>
+                                <td className="px-2 py-1.5 font-mono">{l.qty.toLocaleString()} {l.pricingUnit === 'METER' ? 'م' : l.pricingUnit === 'KG' ? 'كغ' : l.pricingUnit === 'ROLL' ? 'توب' : ''}</td>
+                                <td className="px-2 py-1.5 font-mono">{l.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
+                                <td className="px-2 py-1.5 font-mono">{l.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} {l.currency ?? ''}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table></div>
+                      </td></tr>
+                    )}
+                    </React.Fragment>
                     );
                   })
                 )}
               </tbody>
             </table>
-          </div>
+          </div>}
 
           {accountStatement && (
             <div className="px-4 py-3 border-t border-slate-200 bg-white text-xs text-slate-600 flex flex-wrap gap-4">
-              <span>{t('statementTable.openingBalance', { amount: accountStatement.openingBalance.toLocaleString(undefined, { minimumFractionDigits: 2 }) })}</span>
-              <span>{t('statementTable.totalDebit', { amount: accountStatement.totals.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }) })}</span>
-              <span>{t('statementTable.totalCredit', { amount: accountStatement.totals.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }) })}</span>
-              <span>{t('statementTable.finalBalance', { amount: accountStatement.totals.closingBalance.toLocaleString(undefined, { minimumFractionDigits: 2 }) })}</span>
+              <span>{t('statementTable.openingBalance', { amount: accountStatement.openingBalance.toLocaleString(undefined, { minimumFractionDigits: 2 }) }).replace('(USD)', `(${stmtCur})`)}</span>
+              <span>{t('statementTable.totalDebit', { amount: accountStatement.totals.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }) }).replace('(USD)', `(${stmtCur})`)}</span>
+              <span>{t('statementTable.totalCredit', { amount: accountStatement.totals.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }) }).replace('(USD)', `(${stmtCur})`)}</span>
+              <span>{t('statementTable.finalBalance', { amount: accountStatement.totals.closingBalance.toLocaleString(undefined, { minimumFractionDigits: 2 }) }).replace('(USD)', `(${stmtCur})`)}</span>
             </div>
           )}
         </div>

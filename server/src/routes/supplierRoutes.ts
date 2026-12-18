@@ -7,6 +7,7 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { insertPartyActivityLog } from '../services/partyActivityLogService.js';
 import { getSupplierStatement, getSupplierStatementByCurrency } from '../services/partyStatementService.js';
+import { getSupplierServiceInvoiceDetails } from '../services/supplierServiceInvoiceDetails.js';
 import { formatZodValidationMessage, supplierBodySchema } from '../utils/partyBodySchema.js';
 
 const supplierBody = supplierBodySchema;
@@ -90,6 +91,16 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
       }
       throw e;
     }
+  });
+
+  /** تفاصيل فواتير الخدمات المصنعية المرحّلة داخل كشف المورد (قراءة فقط، مالية). */
+  app.get('/:id/service-invoice-details', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canSeeFinance(req.user, 'suppliers')) return sendError(reply, 403, 'كشف الحساب والأمور المالية ليست ضمن صلاحياتك', 'FORBIDDEN');
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    const q = req.query as Record<string, string>;
+    const data = await getSupplierServiceInvoiceDetails(companyId, id, { fromDate: q.fromDate?.trim() || undefined, toDate: q.toDate?.trim() || undefined });
+    return reply.send({ ok: true, data });
   });
 
   /** سياسة العملات (بشير) — البند 2، بنفس منطق مسار العميل المقابل. */
