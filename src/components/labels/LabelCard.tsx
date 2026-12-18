@@ -34,7 +34,7 @@ import { useTranslation } from 'react-i18next';
 import { generateQrSvgMap } from '../../lib/printing/qrGenerator';
 import type { RollLabelPreviewDto } from '../../lib/api/labelsApi';
 import { BRAND } from '../../branding';
-import { displayLabelMaterialCode } from '../../lib/importDisplay';
+import { displayLabelMaterialCode, colorLabelText } from '../../lib/importDisplay';
 import { thermalBrandLogoHtml } from '../../lib/printing/thermalBrandLogo';
 import { labelT } from '../../lib/labelCardI18n';
 
@@ -385,14 +385,11 @@ export function buildPrintDocument(
     const weightMain = roll.entryBasis === 'WEIGHT';
     const lot    = pickLot(roll);
     const lotValue = lot === '-' ? '—' : lot.replace(/^lot\s*/i, '');
-    const color  = pickColorName(roll);
+    const color  = cfg.showColorCode ? colorLabelText(pickColorName(roll), roll.colorCode) : pickColorName(roll);
     const printableBarcode = pickPrintableBarcode(roll);
     const barcodeSvg = cfg.showBarcode && printableBarcode ? buildCode128Svg(printableBarcode, BARCODE_PRINT_H) : '';
     const qrSvg = cfg.showQr ? (qrSvgs[roll.rollId] ?? '') : '';
-    const colorCode = String(roll.colorCode ?? '').trim();
-    const colorCodeHtml = cfg.showColorCode && colorCode
-      ? `<span class="cc"><span class="cc-k">${escHtml(labelT('labelCard.colorCodeLabel'))}:</span> <bdi dir="ltr">${escHtml(colorCode)}</bdi></span>`
-      : '';
+    const colorCodeHtml = ''; // الكود التجاري صار جزءاً من نص خانة اللون («اسم — كود») بدل خانة مستقلة
     const dest = destinationText(roll);
     const mainText = weightMain ? weight : meters;
     const mainFit = fitTextSizeMm(mainText, (pageSize === 'label' ? widthMm : 94) - 2 * safeMm - (cfg.showQr ? num(25) : 4) - 8, { max: num(9.5), minOneLine: num(6), minTwoLines: num(6) });

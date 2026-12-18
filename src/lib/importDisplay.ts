@@ -132,6 +132,25 @@ export function displayImportedColorCode(code?: string | null): string {
 }
 
 /**
+ * كود اللون التجاري للطباعة على اللصاقة (من شجرة التصنيفات، fabric_colors.color_code): يُعاد '' إن لم يوجد كود حقيقي —
+ * أي فارغ/صفر/#000000/بادئة استيراد L3_ أو كود يكرّر اسم اللون نفسه.
+ */
+export function commercialColorCodeForLabel(code?: string | null, colorName?: string | null): string {
+  const shown = displayImportedColorCode(code);
+  if (!shown || shown === EMPTY_INVENTORY_FIELD || /^[0\s.\-#_]+$/.test(shown)) return '';
+  const norm = (v: string) => v.normalize('NFKC').replace(/[\s\-_]+/g, '').toLowerCase();
+  if (colorName && norm(String(colorName)) === norm(shown)) return '';
+  return shown;
+}
+
+/** نص خانة اللون على اللصاقة: «اسم — كود» أو الاسم وحده عند عدم وجود كود حقيقي. */
+export function colorLabelText(name?: string | null, code?: string | null): string {
+  const n = String(name ?? '').trim();
+  const c = commercialColorCodeForLabel(code, n);
+  return n && c ? `${n} — ${c}` : n || c;
+}
+
+/**
  * كود الدسان التجاري للخامة (يطابق commercialItemCode بالخادم): supplier_code المُعرَّف بشجرة التصنيفات أولاً،
  * وإلا الكود المستخرج من internal_code بلا بادئات/معرفات تقنية. لا يُعرض internal_code الخام أبداً.
  */
