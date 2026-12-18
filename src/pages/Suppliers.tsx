@@ -9,6 +9,7 @@ import { Check, FileText, FileUp, Loader2, MessageCircle, Pencil, Plus, RefreshC
 import { PartyLocations } from '../components/parties/PartyLocations';
 import { getPartyMetaSummary, type PartyMetaSummaryRow } from '../lib/api/partyMetaApi';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
+import { getPartyBalances, type PartyBalanceRow, type PartyBalancesResult } from '../lib/api/partyBalancesApi';
 import { canEditDirectUser, canSeeFinanceUser } from '../lib/priceAccess';
 import { CustomerOpeningImportModal } from '../components/customers/CustomerOpeningImportModal';
 import {
@@ -37,6 +38,10 @@ export const Suppliers = () => {
   const canEditParty = canEditDirectUser(me, 'suppliers');
   const canFin = canSeeFinanceUser(me, 'suppliers');
   const [meta, setMeta] = useState<Record<string, PartyMetaSummaryRow>>({});
+  useEffect(() => {
+    if (!canFin) { setBalances({}); setBalTotals([]); return; }
+    void getPartyBalances('suppliers').then((r) => { setBalances(Object.fromEntries(r.rows.map((x) => [x.id, x]))); setBalTotals(r.totals); }).catch(() => undefined);
+  }, [canFin, suppliers]);
   const loadMeta = useCallback(() => { void getPartyMetaSummary('suppliers').then(setMeta).catch(() => setMeta({})); }, []);
   useEffect(() => { loadMeta(); }, [loadMeta]);
   const waLink = (phone: string) => { const d = String(phone ?? '').replace(/\D/g, '').replace(/^00/, ''); return d ? `https://wa.me/${d}` : null; };
@@ -47,7 +52,11 @@ export const Suppliers = () => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [page, setPage] = useState(1);
   const [isOpeningImportOpen, setIsOpeningImportOpen] = useState(false);
-  const pageSize = 20;
+  const [sortMode, setSortMode] = useState<'name' | 'balDesc' | 'balAsc'>('name');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [balances, setBalances] = useState<Record<string, PartyBalanceRow>>({});
+  const [balTotals, setBalTotals] = useState<PartyBalancesResult['totals']>([]);
+  const pageSize = sortMode === 'name' ? 20 : 500;
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<ApiSupplier | null>(null);
@@ -119,7 +128,23 @@ export const Suppliers = () => {
     await handleToggle(supplier.id);
   };
 
-  const totalPages = Math.ceil(total / pageSize);
+  const totalPages = sortMode === 'name' ? Math.ceil(total / pageSize) : 1;
+  // الرصيد الأساسي للترتيب: عملة أكبر قيمة مطلقة، موجب = علينا (دائن للمورد)
+  const sortKey = (id: string) => { const c = (balances[id]?.currencies ?? []).slice().sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance))[0]; return !c ? 0 : c.side === 'WE_OWE' ? Math.abs(c.balance) : c.side === 'OWES_US' ? -Math.abs(c.balance) : 0; };
+  const displayed = sortMode === 'name' ? suppliers : suppliers.slice().sort((a, b) => sortMode === 'balDesc' ? sortKey(b.id) - sortKey(a.id) : sortKey(a.id) - sortKey(b.id));
+  const toggleSel = (id: string) => setSelected((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const allSelected = displayed.length > 0 && displayed.every((x) => selected.has(x.id));
+  const balanceText = (id: string) => (balances[id]?.currencies ?? []).filter((c) => c.side !== 'ZERO').map((c) => `${Math.abs(c.balance).toLocaleString(undefined, { minimumFractionDigits: 2 })} ${c.currency} ${c.side === 'WE_OWE' ? 'علينا' : 'لنا'}`);
+  const exportSelected = async () => {
+    const rows = displayed.filter((x) => selected.size === 0 || selected.has(x.id)).map((x) => ({
+      'الكود': x.code, 'الاسم': x.name, 'الهاتف': x.phone, 'الدولة': x.country, 'الحالة': x.is_active ? 'نشط' : 'غير نشط',
+      'التصنيفات': (meta[x.id]?.categories ?? []).map((c) => c.name).join('، '), 'عدد المواقع': meta[x.id]?.locationCount ?? 0,
+      ...(canFin ? { 'الرصيد': balanceText(x.id).join(' | ') } : {}),
+    }));
+    const XLSX = await import('xlsx');
+    const ws = XLSX.utils.json_to_sheet(rows); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'الموردون');
+    XLSX.writeFile(wb, `suppliers-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -157,20 +182,36 @@ export const Suppliers = () => {
             <option value="active">{t('table.statusActive')}</option>
             <option value="inactive">{t('table.statusInactive')}</option>
           </select>
+          {canFin && (
+            <select value={sortMode} onChange={(e) => { setSortMode(e.target.value as typeof sortMode); setPage(1); }} data-testid="suppliers-sort" className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white">
+              <option value="name">الترتيب: الاسم</option>
+              <option value="balDesc">الرصيد: الأكبر أولاً</option>
+              <option value="balAsc">الرصيد: الأصغر أولاً</option>
+            </select>
+          )}
+          {selected.size > 0 && <span className="text-xs text-slate-600">محدد: {selected.size}</span>}
+          <button type="button" onClick={() => void exportSelected()} data-testid="suppliers-export" className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white hover:bg-slate-50">تصدير Excel{selected.size > 0 ? ' (المحدد)' : ' (الكل)'}</button>
         </div>
+        {canFin && balTotals.length > 0 && (
+          <div className="px-4 py-2 border-b border-slate-100 bg-slate-50 flex flex-wrap gap-x-6 gap-y-1 text-xs" data-testid="suppliers-totals">
+            {balTotals.map((tt) => (<span key={tt.currency}><b>{tt.currency}</b>: علينا <b className="text-rose-700">{tt.weOwe.toLocaleString(undefined, { minimumFractionDigits: 2 })}</b> · لنا <b className="text-emerald-700">{tt.owedToUs.toLocaleString(undefined, { minimumFractionDigits: 2 })}</b></span>))}
+          </div>
+        )}
 
         {error && (
           <div className="m-4 p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 text-sm">{error}</div>
         )}
 
         <div className="md:hidden divide-y divide-slate-100" data-testid="suppliers-mobile-cards">
-          {!loading && suppliers.map((s) => (
+          {!loading && displayed.map((s) => (
             <div key={s.id} className="p-3 space-y-2">
               <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0"><div className="font-bold text-slate-900 break-words">{s.name}</div><div className="font-mono text-[11px] text-slate-500">{s.code}</div></div>
+                <input type="checkbox" checked={selected.has(s.id)} onChange={() => toggleSel(s.id)} aria-label={`تحديد ${s.name}`} className="mt-1" />
+                <div className="min-w-0 flex-1"><div className="font-bold text-slate-900 break-words">{s.name}</div><div className="font-mono text-[11px] text-slate-500">{s.code}</div></div>
                 <button onClick={() => handleToggle(s.id)} className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-bold ${s.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{s.is_active ? t('table.statusActive') : t('table.statusInactive')}</button>
               </div>
               {s.phone && <div className="text-xs text-slate-600" dir="ltr">{s.phone}</div>}
+              {canFin && balanceText(s.id).length > 0 && <div className="text-xs font-bold text-slate-800">{balanceText(s.id).join(' | ')}</div>}
               {(meta[s.id]?.categories ?? []).length > 0 && <div className="flex flex-wrap gap-1">{meta[s.id].categories.map((c) => <span key={c.id} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">{c.name}</span>)}</div>}
               <div className="flex items-center gap-1.5">
                 <PartyLocations kind="suppliers" partyId={s.id} initialCount={meta[s.id]?.locationCount ?? 0} canEdit={canEditParty} onChanged={loadMeta} />
@@ -186,31 +227,35 @@ export const Suppliers = () => {
           <table className="w-full text-right text-sm">
             <thead className="bg-slate-50 text-slate-600 font-medium border-b border-slate-200">
               <tr>
+                <th className="px-3 py-3 w-8"><input type="checkbox" checked={allSelected} onChange={() => setSelected(allSelected ? new Set() : new Set(displayed.map((x) => x.id)))} aria-label="تحديد الكل" /></th>
                 <th className="px-4 py-3">{t('table.colCode')}</th>
                 <th className="px-4 py-3">{t('table.colName')}</th>
                 <th className="px-4 py-3">{t('table.colPhone')}</th>
                 <th className="px-4 py-3">{t('table.colCountry')}</th>
                 <th className="px-4 py-3">التصنيفات</th>
                 <th className="px-4 py-3">المواقع</th>
+                {canFin && <th className="px-4 py-3">الرصيد</th>}
                 <th className="px-4 py-3">{t('table.colStatus')}</th>
                 <th className="px-4 py-3">{t('table.colActions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? (
-                <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-500">
+                <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-500">
                   <Loader2 className="w-5 h-5 animate-spin mx-auto" />
                 </td></tr>
-              ) : suppliers.length === 0 ? (
-                <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-400">{t('table.noSuppliers')}</td></tr>
-              ) : suppliers.map(s => (
+              ) : displayed.length === 0 ? (
+                <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-400">{t('table.noSuppliers')}</td></tr>
+                            ) : displayed.map(s => (
                 <tr key={s.id} className="hover:bg-slate-50/50">
+                  <td className="px-3 py-3"><input type="checkbox" checked={selected.has(s.id)} onChange={() => toggleSel(s.id)} aria-label={`تحديد ${s.name}`} /></td>
                   <td className="px-4 py-3 font-mono text-xs text-slate-500">{s.code}</td>
                   <td className="px-4 py-3 font-semibold text-slate-900">{s.name}</td>
                   <td className="px-4 py-3 text-slate-600" dir="ltr">{s.phone || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{s.country || '—'}</td>
                   <td className="px-4 py-3"><div className="flex flex-wrap gap-1">{(meta[s.id]?.categories ?? []).length ? meta[s.id].categories.map((c) => <span key={c.id} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">{c.name}</span>) : <span className="text-slate-300 text-xs">—</span>}</div></td>
                   <td className="px-4 py-3"><PartyLocations kind="suppliers" partyId={s.id} initialCount={meta[s.id]?.locationCount ?? 0} canEdit={canEditParty} onChanged={loadMeta} /></td>
+                  {canFin && <td className="px-4 py-3 text-xs font-semibold text-slate-800">{balanceText(s.id).length ? balanceText(s.id).map((x) => <div key={x}>{x}</div>) : <span className="text-slate-300">—</span>}</td>}
                   <td className="px-4 py-3">
                     <button onClick={() => handleToggle(s.id)}
                       className={`px-2.5 py-1 rounded-full text-xs font-bold transition ${s.is_active ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}>
