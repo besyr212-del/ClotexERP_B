@@ -16,6 +16,7 @@ import {
 } from '../lib/api/partnerAccountsApi';
 import { exportPrintHtmlToPdf, openDocumentPrintWindow } from '../lib/printing/documentPrint';
 import { renderPartnerStatementA4Html } from '../lib/printing/renderPartnerStatementA4';
+import { useScreenState } from '../lib/navState';
 
 const KIND_AR: Record<PartnerKind, string> = { PARTNER: 'شريك', MANAGEMENT: 'إدارة', FINANCER: 'ممول / مقرض' };
 const CLASS_AR: Record<string, string> = { EQUITY_CURRENT: 'جاري حقوق ملكية', MANAGEMENT_CURRENT: 'جاري الإدارة', LOAN: 'تمويل / قرض' };
@@ -55,7 +56,7 @@ type Tab = 'accounts' | 'ops' | 'statement';
 
 export const Partners = () => {
   const { showToast } = useToast();
-  const [tab, setTab] = useState<Tab>('accounts');
+  const [tab, setTab] = useScreenState<Tab>('tab', 'accounts');
   const [accounts, setAccounts] = useState<PartnerAccount[]>([]);
   const [summary, setSummary] = useState<PartnerSummary | null>(null);
   const [kindFilter, setKindFilter] = useState('');

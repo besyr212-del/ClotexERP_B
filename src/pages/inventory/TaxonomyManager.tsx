@@ -11,6 +11,7 @@ import { listWarehouses } from '../../lib/api/warehousesApi';
 import { SearchSelect } from './taxonomy/SearchSelect';
 import { InfoCard, BeforeAfterBox, stateBadge } from './taxonomy/InfoCard';
 import { ConflictsTab } from './taxonomy/ConflictsTab';
+import { useScreenState } from '../../lib/navState';
 
 type Tab = 'tree' | 'audit' | 'conflicts' | 'correction' | 'reclass' | 'log';
 type Action =
@@ -39,7 +40,7 @@ const PLAN_LABEL: Record<string, string> = {
 };
 
 export default function TaxonomyManager() {
-  const [tab, setTab] = useState<Tab>('tree');
+  const [tab, setTab] = useScreenState<Tab>('tab', 'tree');
   const [stage, setStage] = useState<StageFilter>('ALL');
   const [rawWhs, setRawWhs] = useState<Array<{ id: string; name: string }>>([]);
   const [reclassWh, setReclassWh] = useState('');

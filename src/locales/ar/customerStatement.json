@@ -188,5 +188,6 @@
   "fileName.duesOnlySuffix": "ذمم_فقط",
   "fileName.comprehensiveSuffix": "شامل",
   "fileName.customerDuesPrefix": "ذمم_العملاء",
-  "toast.duesExportedWithFailures": "تم التصدير لكن تعذّر جلب كشف {{count}} عميل — ظهروا بسطر «تعذّر جلب الكشف»، يُرجى إعادة المحاولة."
+  "toast.duesExportedWithFailures": "تم التصدير لكن تعذّر جلب كشف {{count}} عميل — ظهروا بسطر «تعذّر جلب الكشف»، يُرجى إعادة المحاولة.",
+  "statementTable.openDocumentTitle": "فتح المستند"
 }

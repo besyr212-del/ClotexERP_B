@@ -13,6 +13,7 @@ import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { useDateSort } from '../../lib/useDateSort';
 import { DateSortToggle } from '../../components/common/DateSortToggle';
 import { renderInspectionReceiptHtml, renderInspectionSendHtml } from '../../lib/printing/renderStockInspectionDocs';
+import { useScreenState } from '../../lib/navState';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const num = (s: string) => (s.trim() === '' ? undefined : Number(s));
@@ -34,7 +35,7 @@ export default function InspectionHub() {
     ['reports', 'التقارير والتتبع', has('inspection.reports.view')], ['settings', 'أنواع العيوب', has('inspection.settings.view')],
   ];
   const visible = tabs.filter((t) => t[2]);
-  const [tab, setTab] = useState<Tab | null>(null);
+  const [tab, setTab] = useScreenState<Tab | null>('tab', null);
   const cur = tab ?? visible[0]?.[0] ?? null;
   const { ask, dialog } = usePromptDialog();
   const [enums, setEnums] = useState<A.InspEnums | null>(null);

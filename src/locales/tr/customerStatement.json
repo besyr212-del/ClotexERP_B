@@ -188,5 +188,6 @@
   "fileName.duesOnlySuffix": "Sadece_Alacaklar",
   "fileName.comprehensiveSuffix": "Kapsamli",
   "fileName.customerDuesPrefix": "Musteri_Alacaklari",
-  "toast.duesExportedWithFailures": "Dışa aktarıldı ancak {{count}} müşterinin ekstresi alınamadı — \"Ekstre alınamadı\" satırıyla gösterildi, tekrar deneyin."
+  "toast.duesExportedWithFailures": "Dışa aktarıldı ancak {{count}} müşterinin ekstresi alınamadı — \"Ekstre alınamadı\" satırıyla gösterildi, tekrar deneyin.",
+  "statementTable.openDocumentTitle": "Belgeyi Aç"
 }

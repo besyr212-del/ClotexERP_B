@@ -12,6 +12,7 @@ import { ReceiptRollActions } from '../../components/purchases/ReceiptRollAction
 import { PrintRollsBar } from '../../components/inventory/PrintRollsBar';
 import { listCatalog, listOperatingWarehouses, type CatalogItem, type OperatingWarehouse } from '../../lib/api/purchaseCatalogApi';
 import { DateInput } from '../../components/common/DateInput';
+import { useScreenState } from '../../lib/navState';
 
 const nf = (n: number, d = 3) => n.toLocaleString('en-US', { maximumFractionDigits: d });
 const UNIT: Record<string, string> = { meter: 'م', yard: 'ياردة', kg: 'كغ', package: 'طرد', piece: 'قطعة' };
@@ -28,7 +29,7 @@ type Draft = { invoice?: ReceivingInvoice; line?: ReceivingLine; pending?: boole
 /** استلام المشتريات (للمخزن): بنود الفاتورة والكميات المطلوبة والمستلمة والمتبقية — بلا أسعار أو إجماليات أو دفع (الخادم لا يرسلها). */
 export function PurchaseReceiving() {
   const nav = useNavigate();
-  const [tab, setTab] = useState<'invoices' | 'pending'>('invoices');
+  const [tab, setTab] = useScreenState<'invoices' | 'pending'>('tab', 'invoices');
   const [rows, setRows] = useState<ReceivingInvoice[]>([]), [pending, setPending] = useState<ReceiptView[]>([]), [loading, setLoading] = useState(true), [err, setErr] = useState('');
   const [wh, setWh] = useState<ApiWarehouse[]>([]), [sup, setSup] = useState<ApiSupplier[]>([]);
   const [f, setF] = useState<api.ReceivingFilters>({}), [open, setOpen] = useState<string | null>(null), [detail, setDetail] = useState<ReceiptView[]>([]);

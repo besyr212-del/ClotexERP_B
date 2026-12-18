@@ -12,6 +12,7 @@ import {
   type ScanResultKind, type StocktakeReport, type StocktakeScanResult, type StocktakeSummary,
 } from '../../lib/api/stocktakeApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
+import { useScreenState } from '../../lib/navState';
 
 const nf = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 const when = (s: string) => fmtDateTime(new Date(s));
@@ -91,7 +92,7 @@ export const StocktakeDetailPage = () => {
   const [report, setReport] = useState<StocktakeReport | null>(null);
   const [availableOnly, setAvailableOnly] = useState(false);
   const [classFilter, setClassFilter] = useState<ClassFilter>(EMPTY_CLASS_FILTER);
-  const [tab, setTab] = useState<'missing' | 'extras' | 'counted'>('missing');
+  const [tab, setTab] = useScreenState<'missing' | 'extras' | 'counted'>('tab', 'missing');
   const inputRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(() => { void getStocktake(id).then(setS).catch((e) => setErr(e instanceof Error ? e.message : 'تعذّر التحميل')); }, [id]);

@@ -25,6 +25,7 @@ import { ChecksPrintDialog } from '../../components/treasury/ChecksPrintDialog';
 import { useDefaultCurrency, savePreferredCurrency } from '../../hooks/useDefaultCurrency';
 import { todayYmd, toYmd, daysUntil } from '../../lib/businessDate';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { useScreenState } from '../../lib/navState';
 
 const todayStr = () => todayYmd();
 
@@ -58,7 +59,7 @@ export const ChecksVault: React.FC = () => {
   const [sortBy, setSortBy] = useState<CheckSortBy>('dueDate');
 
   const [addOpen, setAddOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<'table' | 'gallery'>('table');
+  const [viewMode, setViewMode] = useScreenState<'table' | 'gallery'>('viewMode', 'table');
   const [viewing, setViewing] = useState<CheckDto | null>(null);
   const [formImage, setFormImage] = useState<string | null>(null);
   const [makeDefaultCurrency, setMakeDefaultCurrency] = useState(false);

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronLeft, ListTree, Loader2, Printer, Search, Table2 } from 'lucide-react';
 import { listCartelaColorsIndex, type CartelaColorIndexRow } from '../../lib/api/cartelaColorApi';
 import { CartelaColorLabelPrintModal } from '../../components/cartela/CartelaColorLabelPrintModal';
+import { useScreenState } from '../../lib/navState';
 
 type View = 'table' | 'tree';
 
@@ -9,7 +10,7 @@ const displayName = (r: CartelaColorIndexRow) => r.name_ar || r.name_tr || '—'
 
 /** ألوان كل الكارتيلات في شاشة واحدة: جدول بحث + شجرة (الخامة ← الكارتيلة ← الألوان) مع تحديد وطباعة ملصقات 5×2.5. */
 export const CartelaColorsIndex: React.FC = () => {
-  const [view, setView] = useState<View>('table');
+  const [view, setView] = useScreenState<View>('view', 'table');
   const [search, setSearch] = useState('');
   const [allRows, setAllRows] = useState<CartelaColorIndexRow[]>([]);
   const [loading, setLoading] = useState(false);

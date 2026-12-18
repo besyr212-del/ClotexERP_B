@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useUnsavedChanges } from './smartBack';
 import { WINDOW_ID } from './liveSync';
 import {
   completeEntryDraft, discardEntryDraft, getEntryDraft, listEntryDrafts, saveEntryDraft,
@@ -147,6 +148,8 @@ export function useServerDraft<T extends Record<string, unknown>>(opts: {
     try { const d = await getEntryDraft(idRef.current); const p = d.payload as unknown as { data?: T }; if (p?.data) applyRestore(idRef.current, d.version, p.data); } catch { /* */ }
   }, [applyRestore]);
 
+  // رجوع/مغادرة بينما المسودة لم تُحفظ على الخادم بعد: تحذير موحّد.
+  useUnsavedChanges(enabled && hasContent && ['saving', 'offline', 'failed', 'stale', 'elsewhere'].includes(state), 'مسودة هذه الشاشة لم تُحفظ على الخادم بعد. هل تريد المغادرة؟');
   return { state, lastSavedAt, justSynced, offers, restoreOffer, discardOffer, finish, takeOver, loadServerCopy, draftId };
 }
 

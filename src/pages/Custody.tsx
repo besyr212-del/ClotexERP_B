@@ -15,6 +15,7 @@ import {
   searchHolders, settlementStatusLabel, type CustodyDetail, type CustodyRow, type CustodySummary, type HolderOption, type InvoiceOption, type PersonBalance,
 } from '../lib/api/custodyApi';
 import { exportRowsToXlsx, fmtMoney, printTable } from '../lib/accountsExport';
+import { useScreenState } from '../lib/navState';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'حدث خطأ');
 const today = () => new Date().toISOString().slice(0, 10);
@@ -29,7 +30,7 @@ const StatusBadge = ({ status, overdue }: { status: string; overdue?: boolean })
 export function Custody() {
   const { showToast } = useToast();
   const toast: Toast = (message, type = 'success') => showToast({ message, type });
-  const [tab, setTab] = useState<Tab>('list');
+  const [tab, setTab] = useScreenState<Tab>('tab', 'list');
   const [rows, setRows] = useState<CustodyRow[]>([]);
   const [summary, setSummary] = useState<CustodySummary | null>(null);
   const [filter, setFilter] = useState({ status: '', overdue: false, search: '' });

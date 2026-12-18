@@ -1606,7 +1606,13 @@ const CustomerStatementInner = () => {
                     >
                       <td className={cellBase}>{row.date}</td>
                       <td className={cellBase}>{row.typeLabel}</td>
-                      <td className={`${cellBase} font-mono text-xs`}>{row.documentNo}</td>
+                      <td className={`${cellBase} font-mono text-xs`}>
+                        {row.sourceType && row.sourceId ? (
+                          <button type="button" onClick={() => openAccountStatementSource({ sourceType: row.sourceType, sourceId: row.sourceId, documentNo: row.documentNo })} className="text-indigo-700 hover:underline" title={t('statementTable.openDocumentTitle')}>
+                            {row.documentNo}
+                          </button>
+                        ) : row.documentNo}
+                      </td>
                       <td className={`${cellBase} max-w-xl truncate`} title={row.detailText || row.fabric?.fabricName || row.typeLabel}>
                         {row.fabric?.fabricName || row.detailText || row.typeLabel}
                       </td>

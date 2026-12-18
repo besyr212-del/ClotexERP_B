@@ -169,6 +169,7 @@ function BrowserBackNavigation() {
   return null;
 }
 import { DashboardLayout } from './layouts/DashboardLayout';
+import { NavigationManager } from './components/navigation/NavigationManager';
 import { Dashboard } from './pages/Dashboard';
 import { Inventory } from './pages/Inventory';
 import { CreateItem } from './pages/inventory/CreateItem';
@@ -285,6 +286,7 @@ export default function App() {
       <RouterComponent>
         <BrowserBackNavigation />
         <EscapeBackNavigation />
+        <NavigationManager />
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/share/order/:token" element={<PublicOrderStatus />} />

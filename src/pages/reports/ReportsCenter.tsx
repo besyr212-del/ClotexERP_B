@@ -37,6 +37,7 @@ import { exportReportPdf } from '../../lib/reports/printReport';
 import { ReportViewer } from '../../components/reports/ReportViewer';
 import { ReportToolbar } from '../../components/reports/ReportToolbar';
 import { listSalesReps, type SalesRepCandidate } from '../../lib/api/customersApi';
+import { useScreenState } from '../../lib/navState';
 
 type TabId = 'executive' | 'financial' | 'sales' | 'purchases' | 'inventory' | 'customers' | 'suppliers' | 'textile';
 
@@ -261,7 +262,7 @@ export const ReportsCenter = () => {
   const navigate = useNavigate();
   const getReportTitle = useCallback((id: string) => t(`reportTypes.${id}.title`), [t]);
   const getReportDesc = useCallback((id: string) => t(`reportTypes.${id}.desc`), [t]);
-  const [activeTab, setActiveTab] = useState<TabId>('executive');
+  const [activeTab, setActiveTab] = useScreenState<TabId>('activeTab', 'executive');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
   const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);

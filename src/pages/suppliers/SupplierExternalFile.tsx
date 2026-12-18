@@ -10,6 +10,7 @@ import {
 import { SUPPORTED_CURRENCIES } from '../../lib/currency';
 import { listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
 import { DateInput } from '../../components/common/DateInput';
+import { useScreenState } from '../../lib/navState';
 
 const nf = (n: unknown, d = 2) => (n == null || n === '' ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
 type Tab = 'services' | 'prices' | 'external';
@@ -18,7 +19,7 @@ type Tab = 'services' | 'prices' | 'external';
 export const SupplierExternalFile = () => {
   const { id = '' } = useParams();
   const [file, setFile] = useState<SupplierFile | null>(null), [catalog, setCatalog] = useState<CatalogService[]>([]);
-  const [tab, setTab] = useState<Tab>('services'), [err, setErr] = useState(''), [ok, setOk] = useState(''), [busy, setBusy] = useState(false);
+  const [tab, setTab] = useScreenState<Tab>('tab', 'services'), [err, setErr] = useState(''), [ok, setOk] = useState(''), [busy, setBusy] = useState(false);
   const load = useCallback(async () => { try { setFile(await getSupplierFile(id)); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التحميل'); } }, [id]);
   useLiveRefresh(['external', 'suppliers', 'accounts'], () => void load());
   useEffect(() => { void load(); void listCatalogServices().then(setCatalog).catch(() => setCatalog([])); }, [load]);

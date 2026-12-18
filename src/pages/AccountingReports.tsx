@@ -11,6 +11,7 @@ import {
 } from '../lib/api/accountingReportsApi';
 import { exportRowsToXlsx, fmtMoney, printTable } from '../lib/accountsExport';
 import type { AccountStatement } from '../lib/api/accountsApi';
+import { useScreenState } from '../lib/navState';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'حدث خطأ');
 type Tab = 'tb' | 'pl' | 'gl' | 'others';
@@ -30,7 +31,7 @@ function Filters({ f, setF, onRun, extra }: { f: { fromDate: string; toDate: str
 export function AccountingReports() {
   const { showToast } = useToast();
   const toast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'error') => showToast({ message, type }), [showToast]);
-  const [tab, setTab] = useState<Tab>('tb');
+  const [tab, setTab] = useScreenState<Tab>('tab', 'tb');
   const [f, setF] = useState({ fromDate: '', toDate: '', currency: '' });
   const [accounts, setAccounts] = useState<AccountNode[]>([]);
   useEffect(() => { fetchAccountStructure().then(setAccounts).catch(() => undefined); }, []);
@@ -56,7 +57,7 @@ export function AccountingReports() {
 type TabProps = { f: { fromDate: string; toDate: string; currency: string }; setF: (v: { fromDate: string; toDate: string; currency: string }) => void; toast: (m: string, t?: 'success' | 'error' | 'info') => void };
 
 function TrialBalanceTab({ f, setF, toast }: TabProps) {
-  const [mode, setMode] = useState<'detail' | 'tree'>('detail');
+  const [mode, setMode] = useScreenState<'detail' | 'tree'>('mode', 'detail');
   const [data, setData] = useState<{ rows: TbLine[]; totals: TbTotal[] } | null>(null);
   const run = useCallback(() => { fetchTrialBalance({ ...f, mode }).then(setData).catch((e) => toast(errMsg(e))); }, [f, mode, toast]);
   useEffect(() => { run(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [mode]);

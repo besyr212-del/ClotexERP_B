@@ -261,3 +261,7 @@ html[data-appearance='dark'] .shadow-sm {
     0 1px 2px 0 rgb(0 0 0 / 0.45),
     0 1px 3px 0 rgb(0 0 0 / 0.35);
 }
+
+/* تنقل: تحديد الصف بنقرة، والمؤشر يدل على إمكان فتح المستند بنقرتين */
+main tbody tr[data-nav-selected] > td { background-color: rgba(99, 102, 241, 0.10) !important; }
+main tbody tr[data-nav-openable] { cursor: pointer; }

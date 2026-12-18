@@ -10,6 +10,7 @@ import {
 import { SUPPORTED_CURRENCIES } from '../../lib/currency';
 import { DateInput } from '../../components/common/DateInput';
 import { billingStatusOf, dueTotals, excelBillingDocs, getBillingOrientation, pdfBillingDocs, pricingStatusOf, printBillingDocs, setBillingOrientation, type BillingExportDoc, type BillingExportMode, type BillingOrientation } from '../../lib/externalBillingExport';
+import { useScreenState } from '../../lib/navState';
 
 const nf = (n: unknown, d = 2) => (n == null ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
 const STATUS: Record<string, { t: string; c: string }> = { PENDING: { t: 'بانتظار التسعير', c: 'bg-amber-100 text-amber-800' }, PRICED: { t: 'مسعّر', c: 'bg-sky-100 text-sky-800' }, INVOICED: { t: 'مفوتر', c: 'bg-emerald-100 text-emerald-800' }, EXCLUDED: { t: 'مستبعد', c: 'bg-slate-200 text-slate-700' } };
@@ -27,7 +28,7 @@ export const ExternalBilling = () => {
   const [inv, setInv] = useState({ no: '', date: new Date().toISOString().slice(0, 10), notes: '', attachments: '', ack: false, ackOpening: false });
   const [opening, setOpening] = useState<Array<{ currency: string; balance: number }>>([]);
   const [tooth, setTooth] = useState<Record<string, string>>({});
-  const [tab, setTab] = useState<'lines' | 'invoices' | 'direct'>('lines'), [err, setErr] = useState(''), [ok, setOk] = useState(''), [busy, setBusy] = useState(false);
+  const [tab, setTab] = useScreenState<'lines' | 'invoices' | 'direct'>('tab', 'lines'), [err, setErr] = useState(''), [ok, setOk] = useState(''), [busy, setBusy] = useState(false);
   const [params] = useSearchParams();
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [catalog, setCatalog] = useState<CatalogService[]>([]);

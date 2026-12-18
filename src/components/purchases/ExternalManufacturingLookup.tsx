@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Eye, Loader2 } from 'lucide-react';
 import { getExternalJob, listExternalJobs, type ExternalJob } from '../../lib/api/externalJobsApi';
+import { useScreenState } from '../../lib/navState';
 
 type Preview = { loading: boolean; error?: string; materials: Array<{ name: string; rolls: number; meters: number; remaining: number; kg: number }>; prep?: string | null; desc?: string | null; notes?: string | null; supplierOrderNo?: number | null };
 const stateOf = (j: ExternalJob): { label: string; cls: string } => {
@@ -21,7 +22,7 @@ export function ExternalManufacturingLookup() {
   const [search, setSearch] = useState('');
   const [jobs, setJobs] = useState<ExternalJob[]>([]);
   const [page, setPage] = useState(1);
-  const [view, setView] = useState<'open' | 'archive'>('open');
+  const [view, setView] = useScreenState<'open' | 'archive'>('view', 'open');
   const [total, setTotal] = useState(0);
   const [error, setError] = useState('');
   const latest = useRef(0);

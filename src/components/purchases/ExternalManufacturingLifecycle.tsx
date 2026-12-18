@@ -14,6 +14,7 @@ import { postExternalJobFee } from '../../lib/api/externalJobsApi';
 import { renderExternalManufacturingBatch } from '../../lib/printing/renderExternalManufacturingBatch';
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { listSupplierServicesApi, type SupplierServiceLink } from '../../lib/api/externalMfgApi';
+import { useScreenState } from '../../lib/navState';
 
 type Row = { resultItemId: string; serviceIds: string[] | null; extraServiceIds: string[]; itemId: string; targetKey: string; lengthM: string; weightKg: string; barcode: string; lotNo: string; colorName: string; colorCode: string; widthCm: string; gsm: string; defective: boolean; defectReason: 'DYE_HOUSE' | 'INTERNAL_KNITTING' | 'OTHER'; responsibleParty: string; notes: string };
 const blank = (defaults: { widthCm?: string | null; gsm?: string | null; lotNo?: string } = {}): Row => ({ resultItemId: '', lotNo: defaults.lotNo ?? '', serviceIds: null, extraServiceIds: [], itemId: '', targetKey: '', lengthM: '', weightKg: '', barcode: '', colorName: '', colorCode: '', widthCm: defaults.widthCm ?? '', gsm: defaults.gsm ?? '', defective: false, defectReason: 'DYE_HOUSE', responsibleParty: '', notes: '' });
@@ -53,7 +54,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
     listSupplierServicesApi(sid, true).then((r) => setSupplierSvcs(r.filter((x) => x.domain !== 'YARN'))).catch(() => setSupplierSvcs([]));
   }, [response?.data.job]);
   const [receiveStep, setReceiveStep] = useState<1 | 2>(1);
-  const [tab, setTab] = useState<'overview'|'receive'|'quality'|'settlements'|'pricing'>(initialTab || (['overview','receive','quality','settlements','pricing'].includes(query.get('tab') ?? '') ? (query.get('tab') as 'overview'|'receive'|'quality'|'settlements'|'pricing') : (query.get('quality')==='1'?'quality':'overview')));
+  const [tab, setTab] = useScreenState<'overview'|'receive'|'quality'|'settlements'|'pricing'>('tab', initialTab || (['overview','receive','quality','settlements','pricing'].includes(query.get('tab') ?? '') ? (query.get('tab') as 'overview'|'receive'|'quality'|'settlements'|'pricing') : (query.get('quality')==='1'?'quality':'overview')));
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);

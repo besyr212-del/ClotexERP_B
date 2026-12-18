@@ -38,6 +38,7 @@ import {
 import { type ApiSupplier, listSuppliers } from '../../lib/api/suppliersApi';
 import { parseCompositionLines } from '../../lib/api/cartelaApi';
 import { compositionSum, validateCompositionLines, type CartelaCompositionLine } from '../../lib/cartela/careSymbols';
+import { useScreenState } from '../../lib/navState';
 
 type Tab = 'items' | 'colors' | 'variants';
 
@@ -1073,7 +1074,7 @@ function VariantsTab({ onOpenBulkBarcode }: VariantsTabProps) {
      { id: 'colors', label: t('tabs.colors'), icon: <Palette className="w-4 h-4" /> },
      { id: 'variants', label: t('tabs.variants'), icon: <Shapes className="w-4 h-4" /> },
    ];
-   const [activeTab, setActiveTab] = useState<Tab>('items');
+   const [activeTab, setActiveTab] = useScreenState<Tab>('activeTab', 'items');
    const [, setRefreshKey] = useState(0);
    const [showBulkBarcodeModal, setShowBulkBarcodeModal] = useState(false);
 

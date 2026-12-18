@@ -57,6 +57,7 @@ import { fetchPricingQueue, type PricingQueueItem } from '../lib/api/pricingQueu
 import { pendingEditRequests, decideEditRequestApi, entityPath, ENTITY_AR, type EditRequestDto } from '../lib/api/editRequestsApi';
 import { canPriceUser, canSeeFinanceUser, canApproveUser } from '../lib/priceAccess';
 import { listInventoryWaste } from '../lib/api/inventoryWasteApi';
+import { useSmartBack } from '../lib/smartBack';
 import { PinScreenButton } from '../components/quickAccess/PinScreenButton';
 import { applyCompanyDefaultLanguage } from '../i18n/applyCompanyLanguage';
 
@@ -92,18 +93,18 @@ type NavItem =
       groups?: NavGroup[];
     };
 
-/** سهم رجوع ثابت أعلى كل صفحة داخلية (عدا الرئيسية): يرجع للصفحة السابقة، وإن لم توجد سابقة (فتح رابط مباشر) يذهب للرئيسية. */
+/** سهم رجوع موحّد أعلى كل صفحة داخلية: يغلق النافذة المنبثقة أولاً، يحذّر من التعديلات غير المحفوظة، ثم يرجع للشاشة السابقة الفعلية (أو القسم المرتبط عند الدخول برابط مباشر). */
 const BackButton: React.FC = () => {
-  const navigate = useNavigate();
   const { pathname } = useLocation();
   const { i18n } = useTranslation();
+  const smartBack = useSmartBack();
   if (pathname === '/') return null;
   const rtl = i18n.dir() === 'rtl';
-  const canGoBack = typeof window !== 'undefined' && (window.history.state?.idx ?? 0) > 0;
   return (
     <button
       type="button"
-      onClick={() => (canGoBack ? navigate(-1) : navigate('/'))}
+      data-testid="smart-back"
+      onClick={smartBack}
       className="mb-3 inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-bold text-slate-700 shadow-sm hover:bg-slate-50 print:hidden"
     >
       <ArrowRight className={`h-4 w-4 ${rtl ? '' : 'rotate-180'}`} />
