@@ -306,6 +306,10 @@ export async function apiFetch<T>(
     if (timeoutId != null) globalThis.clearTimeout(timeoutId);
   }
 
+  if (method !== 'GET' && method !== 'HEAD' && typeof window !== 'undefined') {
+    // إشارة نجاح/فشل عمليات الكتابة: طبقة التنقل تعتمدها لإسقاط تحذير «تعديلات غير محفوظة» فقط عند نجاح الحفظ فعلاً.
+    window.dispatchEvent(new CustomEvent('clotex:api-write', { detail: { ok: response.ok, path, method } }));
+  }
   const rv = response.headers.get('x-row-version');
   if (vKey && rv) rowVersions.set(vKey, rv);
   const contentType = response.headers.get('content-type') || '';

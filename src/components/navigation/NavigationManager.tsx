@@ -56,6 +56,7 @@ export function NavigationManager() {
   const ignorePop = useRef(false);
   const ignoredModal = useRef<Element | null>(null);
   const navLock = useRef(0);
+  const lastClickPos = useRef<{ x: number; y: number } | null>(null);
 
   // تغيّر إدخال السجل: نتوقف عن الالتقاط لحظة لئلا يُحفظ تمرير الصفحة الجديدة على القديمة، ثم نستعيد عند الرجوع.
   useLayoutEffect(() => {
@@ -111,8 +112,15 @@ export function NavigationManager() {
       lastOpen = Date.now(); op.click(); return true;
     };
     // (1) قفل النقر بعد الانتقال: النقرة الثانية من النقر المزدوج تُبتلع
-    const lock = (e: Event) => { if (e.isTrusted && Date.now() < navLock.current) { e.stopPropagation(); e.preventDefault(); } };
-    ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart'].forEach((ev) => window.addEventListener(ev, lock, true));
+    // يُبتلع فقط ما كان تتمّة نقرة مزدوجة: نفس الموضع تقريباً (≤12px) وخلال 450ms من النقرة التي سبّبت الانتقال؛ أي نقرة أخرى تمرّ طبيعياً.
+    const lock = (e: Event) => {
+      if (!e.isTrusted || Date.now() >= navLock.current) return;
+      const m = e as MouseEvent; const c = lastClickPos.current;
+      if (c && Math.hypot((m.clientX ?? 0) - c.x, (m.clientY ?? 0) - c.y) <= 12) { e.stopPropagation(); e.preventDefault(); }
+    };
+    const trackClick = (e: MouseEvent) => { if (e.isTrusted && Date.now() >= navLock.current) lastClickPos.current = { x: e.clientX, y: e.clientY }; };
+    window.addEventListener('click', trackClick, true);
+    ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup'].forEach((ev) => window.addEventListener(ev, lock, true));
     // (2) توحيد: صف يفتح بنقرة واحدة يصير «نقرة تحدّد، نقرتان تفتح» على الحاسوب
     const onClickCapture = (e: MouseEvent) => {
       if (replaying || !e.isTrusted || coarse()) return;
@@ -160,7 +168,8 @@ export function NavigationManager() {
     document.addEventListener('dblclick', onDbl);
     document.addEventListener('mouseover', onOver);
     return () => {
-      ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart'].forEach((ev) => window.removeEventListener(ev, lock, true));
+      ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup'].forEach((ev) => window.removeEventListener(ev, lock, true));
+      window.removeEventListener('click', trackClick, true);
       window.removeEventListener('click', onClickCapture, true); window.removeEventListener('click', onAnchor, true);
       document.removeEventListener('click', onClick); document.removeEventListener('dblclick', onDbl); document.removeEventListener('mouseover', onOver);
     };
@@ -175,14 +184,24 @@ export function NavigationManager() {
       if (el.type === 'search' || SEARCHY.test(sig) || el.type === 'file' || el.type === 'password') return;
       setGenericDirty(true);
     };
+    // الحفظ: لا نُسقط التحذير بمجرد الضغط؛ نسقطه فقط عند نجاح طلب كتابة بعد الضغط (فشل الحفظ يُبقيه).
+    let saveClickAt = 0;
     const onSave = (e: MouseEvent) => {
       if (!e.isTrusted) return;
       const b = (e.target as Element).closest?.('button'); if (!b) return;
-      if (SAVE_LABEL.test((b.textContent || '').trim()) || b.getAttribute('type') === 'submit') setGenericDirty(false);
+      if (SAVE_LABEL.test((b.textContent || '').trim()) || b.getAttribute('type') === 'submit') saveClickAt = Date.now();
     };
+    const onWrite = (e: Event) => {
+      const d = (e as CustomEvent<{ ok: boolean; path: string }>).detail;
+      if (!d?.ok || !saveClickAt || Date.now() - saveClickAt > 30000) return;
+      if (/entry-drafts|quick-access|dashboard-layout|presence|chat|live/.test(d.path)) return; // كتابات خلفية لا تُعدّ حفظاً
+      saveClickAt = 0; setGenericDirty(false);
+    };
+    window.addEventListener('clotex:api-write', onWrite);
     document.addEventListener('input', onEdit, true); document.addEventListener('change', onEdit, true); document.addEventListener('click', onSave, true);
     return () => {
       document.removeEventListener('input', onEdit, true); document.removeEventListener('change', onEdit, true); document.removeEventListener('click', onSave, true);
+      window.removeEventListener('clotex:api-write', onWrite);
     };
   }, []);
 
