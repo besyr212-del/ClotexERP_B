@@ -41,3 +41,8 @@ export const rollIsKgSql = (fr: string): string => {
   const u = `lower(trim((SELECT fiu.unit FROM fabric_items fiu WHERE fiu.id=${fr}.item_id)))`;
   return `(CASE WHEN ${u} IN (${KG_LIST}) THEN true WHEN ${u} IN (${METER_LIST}) THEN false ELSE ${fr}.entry_basis='WEIGHT' END)`;
 };
+
+/** كمية التوب بالأمتار لحسابات الأوردرات/الحجوزات: توب الوزن أو توب لخامة تُباع بالكيلو لا يُحتسب أمتاراً. */
+export const orderMetersSql = (a: string): string => `CASE WHEN ${a}.entry_basis='WEIGHT' OR ${rollIsKgSql(a)} THEN 0 ELSE ${a}.length_m END`;
+/** كمية التوب بالكيلو: توب الوزن (length_m=كغ)، أو توب طول لخامة بالكيلو بوزنه المسجّل (فعلي ثم محسوب؛ بلا وزن = 0). */
+export const orderKgSql = (a: string): string => `CASE WHEN ${a}.entry_basis='WEIGHT' THEN COALESCE(${a}.actual_weight_kg,${a}.calculated_weight_kg,${a}.length_m) WHEN ${rollIsKgSql(a)} THEN COALESCE(${a}.actual_weight_kg,${a}.calculated_weight_kg,0) ELSE 0 END`;

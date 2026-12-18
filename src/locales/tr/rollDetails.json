@@ -100,5 +100,11 @@
   "page.cmAbbrev": "cm",
   "page.kgAbbrev": "kg",
   "page.loadFailed": "Top bilgileri yüklenemedi",
-  "page.lotNoLabel": "Lot"
+  "page.lotNoLabel": "Lot",
+  "netWeight.button": "Net ağırlık gir",
+  "netWeight.title": "Top için net ağırlık",
+  "netWeight.hint": "Yalnızca ağırlık kaydedilir; barkod, metre ve maliyet değişmez.",
+  "netWeight.invalid": "Sıfırdan büyük bir ağırlık girin",
+  "netWeight.cancel": "İptal",
+  "netWeight.save": "Ağırlığı kaydet"
 }

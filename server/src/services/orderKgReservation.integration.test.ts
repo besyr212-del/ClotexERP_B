@@ -40,12 +40,29 @@ test('أوردر بالكيلو: يُحجز له توب الوزن فقط، وس
     const lKg = await line(1, 30, 'kg'), lM = await line(2, 60, 'meter');
     const own = (id: string) => ({ type: 'CUSTOMER_ORDER_LINE' as const, id, number: 'O1' });
     await assert.rejects(reserveRoll(client, co, user, m, own(lKg)), /بالكيلو/);
-    await assert.rejects(reserveRoll(client, co, user, kg, own(lM)), /بالوزن/);
+    await assert.rejects(reserveRoll(client, co, user, kg, own(lM)), /يُباع بالكيلو/);
     await reserveRoll(client, co, user, kg, own(lKg)); await reserveRoll(client, co, user, m, own(lM));
     const wf = await orderInventoryWorkflow(client, co, order);
     const a = wf.lines.find((x: { id: string }) => x.id === lKg)!, b = wf.lines.find((x: { id: string }) => x.id === lM)!;
     assert.deepEqual([a.unit, a.reservedMeters, a.rolls.length], ['kg', 50, 1]);
     assert.deepEqual([b.unit, b.reservedMeters, b.rolls.length], ['meter', 80, 1]);
+
+    // توب مُدخل بالطول لخامة بالكيلو: لا يُحجز بلا وزن، وبعد تسجيل وزنه يُحجز لسطر الكيلو بكيلوغراماته (لا بأمتاره)
+    const lenKg = async (bc: string, len: number, w: number | null) => (await q(
+      "INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,actual_weight_kg,unit_cost,currency_code,status,entry_basis) VALUES ($1,$2,$3,$4,$5,$6,4,'USD','AVAILABLE','LENGTH') RETURNING id",
+      [co, bc, kgItem, wh, len, w]))[0].id as string;
+    const kNoW = await lenKg('KL0', 40, null), kW = await lenKg('KL1', 40, 8.5);
+    const lKg2 = await line(3, 100, 'kg');
+    const own2 = own(lKg2);
+    await assert.rejects(reserveRoll(client, co, user, kNoW, own2), /وزن التوب KL0 غير مسجّل/);
+    await assert.rejects(reserveRoll(client, co, user, kW, own(lM)), /يُباع بالكيلو/);
+    await reserveRoll(client, co, user, kW, own2);
+    await q("UPDATE fabric_rolls SET actual_weight_kg=6 WHERE id=$1", [kNoW]);
+    await reserveRoll(client, co, user, kNoW, own2);
+    const wf2 = await orderInventoryWorkflow(client, co, order);
+    const c = wf2.lines.find((x: { id: string }) => x.id === lKg2)!;
+    assert.deepEqual([c.unit, c.reservedMeters, c.rolls.length], ['kg', 14.5, 3], 'الكيلوغرامات المحجوزة = أوزان التوبين لا أطوالهما (80 م)');
+    assert.equal(wf2.lines.find((x: { id: string }) => x.id === lM)!.reservedMeters, 80, 'سطر المتر لا يتأثر');
     await db.query('ROLLBACK');
   } finally { await db.end(); }
 });

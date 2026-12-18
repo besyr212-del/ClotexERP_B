@@ -12,6 +12,7 @@ import {
   getFabricRoll,
   updateFabricRoll,
   updateFabricRollStatus,
+  completeMissingRollFields,
   moveFabricRoll,
   type FabricRollDto,
   type InventoryMovementDto,
@@ -321,6 +322,36 @@ interface StatusModalProps {
   onClose: () => void;
   onSaved: () => void;
 }
+const NetWeightModal = ({ roll, onClose, onSaved }: { roll: FabricRollDto; onClose: () => void; onSaved: () => void }) => {
+  const { t } = useTranslation('rollDetails');
+  const [w, setW] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  const save = async () => {
+    const n = parseFloat(w);
+    if (!(n > 0)) { setErr(t('netWeight.invalid')); return; }
+    setSaving(true); setErr('');
+    try { await completeMissingRollFields(roll.id, { weightKg: n }); onSaved(); }
+    catch (e: unknown) { setErr((e as { message?: string }).message ?? t('editModal.genericError')); }
+    finally { setSaving(false); }
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onClick={onClose}>
+      <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl space-y-3" onClick={e => e.stopPropagation()}>
+        <h3 className="font-bold text-slate-800">{t('netWeight.title')}</h3>
+        <p className="text-xs text-slate-500">{t('netWeight.hint')}</p>
+        <input autoFocus type="number" step="0.001" min="0" value={w} onChange={e => setW(e.target.value)} dir="ltr" data-testid="net-weight-input"
+          className="w-full rounded-xl border border-emerald-300 px-3 py-3 text-center font-mono text-2xl font-black focus:outline-none" />
+        {err && <p className="text-sm text-red-600">{err}</p>}
+        <div className="flex gap-2 justify-end">
+          <button onClick={onClose} className="px-3 py-2 rounded-lg border border-slate-200 text-sm">{t('netWeight.cancel')}</button>
+          <button onClick={save} disabled={saving} data-testid="net-weight-save" className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-bold disabled:opacity-50">{t('netWeight.save')}</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const StatusModal = ({ roll, onClose, onSaved }: StatusModalProps) => {
   const { t } = useTranslation('rollDetails');
   const [status, setStatus] = useState<RollStatus>(roll.status);
@@ -386,6 +417,7 @@ export const RollDetails = () => {
   const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]);
   const [showEdit, setShowEdit] = useState(false);
+  const [showNetWeight, setShowNetWeight] = useState(false);
   const [showMove, setShowMove] = useState(false);
   const [showStatus, setShowStatus] = useState(false);
   const [rollTab, setRollTab] = useState<'movements' | 'print'>('movements');
@@ -463,6 +495,11 @@ export const RollDetails = () => {
           <button onClick={() => setShowEdit(true)} className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 transition text-sm font-medium">
             <Pencil className="w-4 h-4" /> {t('page.editButton')}
           </button>
+          {roll.entry_basis !== 'WEIGHT' && !(parseFloat(String(roll.actual_weight_kg ?? '')) > 0) && roll.status !== 'SOLD' && roll.status !== 'INACTIVE' && (
+            <button onClick={() => setShowNetWeight(true)} data-testid="net-weight-open" className="flex items-center gap-2 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-700 hover:bg-emerald-100 transition text-sm font-medium">
+              <Save className="w-4 h-4" /> {t('netWeight.button')}
+            </button>
+          )}
           <button onClick={() => setShowMove(true)} className="flex items-center gap-2 px-3 py-2 bg-blue-50 border border-blue-200 rounded-lg text-blue-700 hover:bg-blue-100 transition text-sm font-medium">
             <MoveRight className="w-4 h-4" /> {t('page.moveButton')}
           </button>
@@ -595,6 +632,7 @@ export const RollDetails = () => {
       </div>}
 
       {showEdit && <EditModal roll={roll} suppliers={suppliers} warehouses={warehouses} onClose={() => setShowEdit(false)} onSaved={handleSaved} />}
+      {showNetWeight && <NetWeightModal roll={roll} onClose={() => setShowNetWeight(false)} onSaved={() => { setShowNetWeight(false); handleSaved(); }} />}
       {showMove && <MoveModal roll={roll} warehouses={warehouses} onClose={() => setShowMove(false)} onSaved={handleSaved} />}
       {showStatus && <StatusModal roll={roll} onClose={() => setShowStatus(false)} onSaved={handleSaved} />}
     </div>

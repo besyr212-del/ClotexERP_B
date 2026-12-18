@@ -72,11 +72,9 @@ test('mixed meter/kg fabric invoice lifecycle: reservation, pricing, confirm, pa
     // ───── 1) الحجز ثم التحويل لفاتورة: وحدة كل سطر من تعريف الخامة، والتعارض يُمنع ─────
     // التحويل لفاتورة (الإرسال للمحاسبة) يرفض التعارض ولا يبدّل الوحدة تلقائياً
     for (const [roll, why] of [[rBad, 'توب خامة بالمتر مُدخل بالوزن'], [rNoW, 'خامة كيلو وتوبها بالطول بلا وزن مسجّل']] as const) {
-      const r0 = await call('POST', '/api/stock-reservations', { customerId: cust, rollIds: [roll], confirm: true });
-      assert.equal(r0.statusCode, 201, r0.body);
-      const s0 = await call('POST', `/api/stock-reservations/send/${r0.json().data.id}`, {});
-      assert.ok(s0.statusCode >= 400, why + ' لا يتحوّل لفاتورة: ' + s0.body);
-      console.log('رفض (' + why + '):', JSON.parse(s0.body).message);
+      const r0 = await tx(() => call('POST', '/api/stock-reservations', { customerId: cust, rollIds: [roll], confirm: true }));
+      assert.ok(r0.statusCode >= 400, why + ' لا يُحجز: ' + r0.body);
+      console.log('رفض (' + why + '):', JSON.parse(r0.body).message);
     }
     const cr = await call('POST', '/api/stock-reservations', { customerId: cust, rollIds: [rM1, rM2, rK1, rK2], confirm: true });
     assert.equal(cr.statusCode, 201, cr.body);
@@ -89,7 +87,7 @@ test('mixed meter/kg fabric invoice lifecycle: reservation, pricing, confirm, pa
     assert.deepEqual([byRoll(rM1).unit, byRoll(rM2).unit, byRoll(rK1).unit, byRoll(rK2).unit], ['meter', 'meter', 'kg', 'kg']);
     assert.deepEqual([byRoll(rM1).qty, byRoll(rM2).qty, byRoll(rK1).qty, byRoll(rK2).qty], [100, 60, 40, 18], 'الكيلو = الوزن الصافي، والمتر = الطول');
     const before = await snap('بعد الحجز (قبل الاعتماد)', invId);
-    assert.deepEqual(before.rolls.map((r: { status: string }) => r.status), ['RESERVED', 'RESERVED', 'RESERVED', 'RESERVED', 'RESERVED', 'RESERVED']);
+    assert.deepEqual(before.rolls.map((r: { status: string }) => r.status), ['RESERVED', 'RESERVED', 'RESERVED', 'RESERVED', 'AVAILABLE', 'AVAILABLE']);
     assert.equal(before.ar, 0);
 
     // ───── 2) تسعير: متر × سعر المتر + كيلو × سعر الكيلو، إجمالي واحد ─────
@@ -187,6 +185,23 @@ test('mixed meter/kg fabric invoice lifecycle: reservation, pricing, confirm, pa
     // تجاوز المرتجع للمباع مرفوض لكل وحدة
     const over = await call('POST', '/api/returns', { returnType: 'SALES_RETURN', customerId: cust, originalSalesInvoiceId: invId, currencyCode: 'USD', lines: [{ description: 'زيادة', quantity: 1, unit: 'kg', unitPrice: 10, fabricRollId: rK1, fabricItemId: itK, originalSalesInvoiceLineId: sline(rK1).id }] });
     assert.ok(over.statusCode >= 400, 'لا مرتجع فوق المباع: ' + over.body);
+
+    // ───── 7) إدخال الوزن الصافي لتوب الطول (خامة كيلو): لا يغيّر الباركود/الطول/التكلفة، ثم يصبح قابلاً للحجز والبيع ─────
+    const before7 = (await q('SELECT barcode, length_m::float AS len, unit_cost::float AS uc, status FROM fabric_rolls WHERE id=$1', [rNoW]))[0];
+    const w1 = await call('PATCH', `/api/inventory/rolls/${rNoW}/missing-fields`, { weightKg: 9.5 });
+    assert.equal(w1.statusCode, 200, w1.body);
+    const after7 = (await q('SELECT barcode, length_m::float AS len, unit_cost::float AS uc, status, actual_weight_kg::float AS w FROM fabric_rolls WHERE id=$1', [rNoW]))[0];
+    assert.deepEqual([after7.barcode, after7.len, after7.uc, after7.status], [before7.barcode, before7.len, before7.uc, before7.status]);
+    assert.equal(after7.w, 9.5);
+    const w2 = await call('PATCH', `/api/inventory/rolls/${rNoW}/missing-fields`, { weightKg: 12 });
+    assert.ok(w2.statusCode >= 400, 'لا استبدال لوزن مسجّل: ' + w2.body);
+    assert.equal((await q("SELECT count(*)::int AS n FROM audit_logs WHERE entity_id=$1 AND action='ROLL_MISSING_FIELD_FILLED'", [rNoW]))[0].n, 1);
+    const r7 = await call('POST', '/api/stock-reservations', { customerId: cust, rollIds: [rNoW], confirm: true });
+    assert.equal(r7.statusCode, 201, r7.body);
+    const s7 = await call('POST', `/api/stock-reservations/send/${r7.json().data.id}`, {});
+    assert.equal(s7.statusCode, 200, s7.body);
+    const l7 = (await q('SELECT unit, quantity::float AS qty FROM sales_invoice_lines WHERE invoice_id=(SELECT sales_invoice_id FROM stock_reservations WHERE id=$1)', [r7.json().data.id]))[0];
+    assert.deepEqual([l7.unit, l7.qty], ['kg', 9.5], 'يُباع التوب بوزنه المسجّل بالكيلو');
   } finally {
     setPoolOverrideForTests(null as never);
     await db.query('ROLLBACK').catch(() => undefined);

@@ -10,16 +10,19 @@ export async function getRollReservation(db:PoolClient,company:string,roll:strin
 }
 
 export async function reserveRoll(db:PoolClient,company:string,user:string|null,roll:string,owner:ReservationOwner){
-  const r=(await db.query('SELECT status, entry_basis, (SELECT fi.unit FROM fabric_items fi WHERE fi.id=fabric_rolls.item_id) AS item_unit FROM fabric_rolls WHERE company_id=$1 AND id=$2 FOR UPDATE',[company,roll])).rows[0];
+  const r=(await db.query('SELECT status, entry_basis, actual_weight_kg, calculated_weight_kg, barcode, (SELECT fi.unit FROM fabric_items fi WHERE fi.id=fabric_rolls.item_id) AS item_unit FROM fabric_rolls WHERE company_id=$1 AND id=$2 FOR UPDATE',[company,roll])).rows[0];
   if(!r)throw invalid('الرول غير موجود');
   await assertNoQualityHold(db,company,roll);
-  // طلبات العملاء بالأمتار؛ توب الوزن (كيلو) لا يُحجز لها كي لا تُحتسب كيلوغراماته أمتاراً محجوزة (حجز مسودات البيع بالكيلو يبقى مسموحاً)
+  // وحدة بيع الخامة (fabric_items.unit) هي المرجع: لا حجز لتوب وزنه بيانات متعارضة أو ناقصة (لا تبديل تلقائي للوحدة)
+  if(owner.type!=='EXTERNAL_JOB_DRAFT'){
+    const kg=rollIsKg(r.item_unit,r.entry_basis);
+    if(r.entry_basis==='WEIGHT'&&!kg)throw invalid('هذا التوب مُدخل بالوزن لكن وحدة خامته «متر»: صحّح بيانات الخامة أو التوب قبل حجزه');
+    if(r.entry_basis!=='WEIGHT'&&kg&&!(Number(r.actual_weight_kg)>0||Number(r.calculated_weight_kg)>0))throw invalid(`وزن التوب ${r.barcode??''} غير مسجّل وخامته تُباع بالكيلو: أدخل الوزن الصافي من تفاصيل التوب قبل حجزه`);
+  }
   if(owner.type==='CUSTOMER_ORDER_LINE'){
-    // الوحدتان لا تختلطان: سطر الأوردر بالكيلو يُحجز له توب وزن فقط، والمتر/الياردة لتوب المتر فقط
+    // الوحدتان لا تختلطان: سطر الأوردر بالكيلو يُحجز له توب يُباع بالكيلو فقط (توب وزن أو توب طول بوزن مسجّل)، والمتر/الياردة لتوب المتر فقط
     const u=(await db.query('SELECT unit_type FROM customer_order_lines WHERE company_id=$1 AND id=$2',[company,owner.id])).rows[0]?.unit_type;
-    // نفس منطق وحدة البيع: وحدة الخامة المعرّفة يجب أن توافق أساس إدخال التوب، وإلا فتعارض بيانات لا يُحجز (المحاسبة الكمية للأوردرات تتبع أساس الإدخال)
-    if(rollIsKg(r.item_unit,r.entry_basis)!==(r.entry_basis==='WEIGHT'))throw invalid(r.entry_basis==='WEIGHT'?'هذا التوب مُدخل بالوزن لكن وحدة خامته «متر»: صحّح بيانات الخامة أو التوب قبل حجزه':'هذا التوب مُدخل بالطول لكن وحدة خامته «كيلو»: أعد إدخاله بالوزن أو صحّح وحدة الخامة قبل حجزه');
-    if((u==='kg')!==(r.entry_basis==='WEIGHT'))throw invalid(u==='kg'?'سطر الأوردر بالكيلو — لا يُحجز له توب مُدخل بالمتر':'هذا التوب مُدخل بالوزن (كيلو) — لا يُحجز لسطر أوردر بالمتر. اجعل السطر بالكيلو');
+    if((u==='kg')!==rollIsKg(r.item_unit,r.entry_basis))throw invalid(u==='kg'?'سطر الأوردر بالكيلو — لا يُحجز له توب خامته تُباع بالمتر':'هذا التوب يُباع بالكيلو — لا يُحجز لسطر أوردر بالمتر. اجعل السطر بالكيلو');
   }
   const current=await getRollReservation(db,company,roll);
   if(current){

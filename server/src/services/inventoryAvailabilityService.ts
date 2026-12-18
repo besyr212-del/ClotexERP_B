@@ -1,3 +1,4 @@
+import { orderKgSql, orderMetersSql } from '../utils/saleUnit.js';
 import type { PoolClient, Pool } from 'pg';
 
 /**
@@ -10,8 +11,8 @@ export type AvailabilityFilters = {
   warehouseIds?: string[] | null; groupBy?: 'none' | 'item' | 'item_color' | 'item_color_lot';
 };
 
-const M = `CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END`;
-const KG = `CASE WHEN fr.entry_basis='WEIGHT' THEN COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg,fr.length_m) ELSE 0 END`;
+const M = orderMetersSql('fr');
+const KG = orderKgSql('fr');
 
 export async function getAvailability(db: PoolClient | Pool, company: string, f: AvailabilityFilters) {
   const params: unknown[] = [company];

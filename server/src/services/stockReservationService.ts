@@ -1,5 +1,5 @@
 import { allowedQty, lineToleranceInfo } from './customerOrderToleranceService.js';
-import { rollIsKgSql } from '../utils/saleUnit.js';
+import { rollIsKgSql, orderMetersSql, orderKgSql } from '../utils/saleUnit.js';
 import { assertFreshVersion } from './realtimeSync.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -70,8 +70,8 @@ async function touch(db: PoolClient, company: string, user: string | null, id: s
 
 /** كمية التوب: متر لتوب المتر، وكيلو لتوب الوزن. */
 const QTY_SQL = {
-  meters: `CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END`,
-  kg: `CASE WHEN fr.entry_basis='WEIGHT' THEN COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg,fr.length_m) ELSE 0 END`,
+  meters: orderMetersSql('fr'),
+  kg: orderKgSql('fr'),
 };
 
 // ───────────────────────── ملخص الأوردر (الطلب / المحجوز / المباع / المتبقي) ─────────────────────────
@@ -82,9 +82,10 @@ async function matchingOrderLines(db: PoolClient, company: string, orderId: stri
        JOIN fabric_items f ON f.id=r.item_id AND f.company_id=r.company_id
        LEFT JOIN fabric_colors c ON c.id=r.color_id
       WHERE l.company_id=$1 AND l.order_id=$2 AND r.company_id=$1 AND r.id=$3
-        AND ((l.unit_type='kg')=(r.entry_basis='WEIGHT'))
+        AND ((l.unit_type='kg')=${rollIsKgSql('r')})
         -- نفس منطق وحدة البيع: وحدة الخامة المعرّفة يجب أن توافق أساس إدخال التوب، وإلا فتعارض لا يُسند لأي سطر
-        AND (${rollIsKgSql('r')} = (r.entry_basis='WEIGHT'))
+        AND (r.entry_basis<>'WEIGHT' OR ${rollIsKgSql('r')})
+        AND (r.entry_basis='WEIGHT' OR NOT ${rollIsKgSql('r')} OR COALESCE(r.actual_weight_kg,r.calculated_weight_kg,0)>0)
         AND ((NULLIF(l.roll_no,'') IS NOT NULL AND f.internal_code=l.roll_no) OR (NULLIF(l.dsam_number,'') IS NOT NULL AND f.internal_code=l.dsam_number)
              OR (COALESCE(l.roll_no,'')='' AND COALESCE(l.dsam_number,'')='' AND f.name=l.material_name))
         AND ((NULLIF(l.color_code,'') IS NOT NULL AND c.color_code=l.color_code) OR (COALESCE(l.color_code,'')='' AND NULLIF(l.color_name,'') IS NOT NULL AND c.name_ar=l.color_name)
@@ -510,7 +511,7 @@ export async function getReservationDetail(db: PoolClient, company: string, id: 
   if (!h) fail('الحجز غير موجود', 'NOT_FOUND');
   const rolls = (await db.query(
     `SELECT rr.seq,rr.roll_id,rr.sold_at,rr.removed_at,rr.cancelled_with_doc,rr.order_line_id,fr.barcode,fr.roll_no,fr.batch_no AS lot,fr.entry_basis,fr.length_m::float AS length_m,
-            COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg)::float AS weight_kg,fi.id AS item_id,fi.name AS material_name,${commercialItemCodeSql('fi')} AS dsam,
+            COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg)::float AS weight_kg,${rollIsKgSql('fr')} AS sold_by_kg,fi.id AS item_id,fi.name AS material_name,${commercialItemCodeSql('fi')} AS dsam,
             fc.id AS color_id,fc.name_ar AS color_name,fc.color_code
        FROM stock_reservation_rolls rr JOIN fabric_rolls fr ON fr.id=rr.roll_id LEFT JOIN fabric_items fi ON fi.id=fr.item_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id
       WHERE rr.company_id=$1 AND rr.reservation_id=$2 ORDER BY rr.seq`, [company, id])).rows;
@@ -519,8 +520,8 @@ export async function getReservationDetail(db: PoolClient, company: string, id: 
   const active = rolls.filter((r) => !r.removed_at || r.cancelled_with_doc);
   const totals = {
     rolls: active.length,
-    meters: active.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? 0 : Number(r.length_m)), 0),
-    kg: active.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? Number(r.weight_kg ?? r.length_m) : 0), 0),
+    meters: active.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' || r.sold_by_kg ? 0 : Number(r.length_m)), 0),
+    kg: active.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? Number(r.weight_kg ?? r.length_m) : r.sold_by_kg ? Number(r.weight_kg ?? 0) : 0), 0),
   };
   return {
     header: {
@@ -562,14 +563,14 @@ export async function getLegacyDetail(db: PoolClient, company: string, kind: 'DR
   }
   const rolls = (await db.query(
     `SELECT h.order_line_id,fr.id AS roll_id,fr.barcode,fr.roll_no,fr.batch_no AS lot,fr.entry_basis,fr.length_m::float AS length_m,
-            COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg)::float AS weight_kg,fi.id AS item_id,fi.name AS material_name,${commercialItemCodeSql('fi')} AS dsam,
+            COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg)::float AS weight_kg,${rollIsKgSql('fr')} AS sold_by_kg,fi.id AS item_id,fi.name AS material_name,${commercialItemCodeSql('fi')} AS dsam,
             fc.id AS color_id,fc.name_ar AS color_name,fc.color_code
        FROM (${holdSql}) h JOIN fabric_rolls fr ON fr.id=h.roll_id LEFT JOIN fabric_items fi ON fi.id=fr.item_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id
       ORDER BY fr.barcode`, holdParams)).rows;
   const totals = {
     rolls: rolls.length,
-    meters: rolls.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? 0 : Number(r.length_m)), 0),
-    kg: rolls.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? Number(r.weight_kg ?? r.length_m) : 0), 0),
+    meters: rolls.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' || r.sold_by_kg ? 0 : Number(r.length_m)), 0),
+    kg: rolls.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? Number(r.weight_kg ?? r.length_m) : r.sold_by_kg ? Number(r.weight_kg ?? 0) : 0), 0),
   };
   return {
     header,

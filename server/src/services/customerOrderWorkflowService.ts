@@ -1,3 +1,4 @@
+import { rollIsKgSql } from '../utils/saleUnit.js';
 import {generateManufacturingWorkOrderNo} from './manufacturingWorkOrderService.js';
 import {externalOrderLineSummaries} from './externalOrderTraceabilitySummary.js';
 import type {PoolClient} from 'pg';
@@ -13,7 +14,7 @@ export async function orderInventoryWorkflow(db:PoolClient,company:string,orderI
   const result=[];
   for(const line of lines){
     const allRolls=(await db.query(`SELECT r.id,r.barcode,r.length_m::float,w.id AS warehouse_id,w.name AS warehouse_name,w.fabric_stage,
-      r.status,r.entry_basis,c.color_code,c.name_ar AS color_name,f.name AS material_name,r.created_at,
+      r.status,r.entry_basis,${rollIsKgSql('r')} AS sold_by_kg,COALESCE(r.actual_weight_kg,r.calculated_weight_kg)::float AS weight_kg,c.color_code,c.name_ar AS color_name,f.name AS material_name,r.created_at,
       own.reference_type,own.reference_id,
       EXISTS(SELECT 1 FROM external_job_return_lines q WHERE q.company_id=r.company_id AND q.result_roll_id=r.id AND q.defective AND q.resolution IS NULL) AS quality_hold,
       EXISTS(SELECT 1 FROM external_job_lines e WHERE e.company_id=r.company_id AND e.roll_id=r.id AND e.line_status='SENT') AS external_pending
@@ -28,7 +29,7 @@ export async function orderInventoryWorkflow(db:PoolClient,company:string,orderI
         OR ($5='' AND $6='' AND r.color_id IS NULL)) ORDER BY r.created_at,r.id`,
       [company,line.roll_no??'',line.dsam_number??'',line.material_name,line.color_code??'',line.color_name??''])).rows;
     // وحدتان منفصلتان: سطر بالكيلو يرى أتواب الوزن فقط، وسطر المتر/الياردة يرى أتواب المتر فقط (لا خلط ولا تحويل)
-    const rolls=allRolls.filter(r=>(line.unit_type==='kg')===(r.entry_basis==='WEIGHT'));
+    const rolls=allRolls.filter(r=>line.unit_type==='kg'?(r.entry_basis==='WEIGHT'||(r.sold_by_kg&&Number(r.weight_kg)>0)):(r.entry_basis!=='WEIGHT'&&!r.sold_by_kg)).map(r=>r.entry_basis!=='WEIGHT'&&r.sold_by_kg?{...r,length_m:Number(r.weight_kg)}:r);
     const sum=(filter:(r:typeof rolls[number])=>boolean)=>Math.round(rolls.filter(filter).reduce((n,r)=>n+Number(r.length_m),0)*1000)/1000;
     const ready=(r:typeof rolls[number])=>!r.quality_hold&&!r.external_pending&&r.fabric_stage==='FINISHED';
     const available=sum(r=>ready(r)&&r.status==='AVAILABLE'&&!r.reference_id);

@@ -100,5 +100,11 @@
   "page.cmAbbrev": "سم",
   "page.kgAbbrev": "كجم",
   "page.loadFailed": "تعذر تحميل بيانات الثوب",
-  "page.lotNoLabel": "اللوط"
+  "page.lotNoLabel": "اللوط",
+  "netWeight.button": "إدخال الوزن الصافي",
+  "netWeight.title": "إدخال الوزن الصافي للتوب",
+  "netWeight.hint": "يُحفظ الوزن فقط دون تغيير الباركود أو الطول أو التكلفة. لا يمكن تعديله لاحقاً من هنا.",
+  "netWeight.invalid": "أدخل وزناً أكبر من صفر",
+  "netWeight.cancel": "إلغاء",
+  "netWeight.save": "حفظ الوزن"
 }

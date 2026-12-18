@@ -15,7 +15,7 @@ export async function getOrderLineFulfilledMeters(
   const row = await client.query<{ fulfilled: string }>(
     `SELECT COALESCE(SUM(
        CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144
-         WHEN sil.unit='kg' AND sil.commodity_type='FABRIC' THEN COALESCE(fr.length_m,0)
+         WHEN sil.unit='kg' AND sil.commodity_type='FABRIC' THEN (CASE WHEN fr.entry_basis='WEIGHT' THEN COALESCE(fr.length_m,0) ELSE sil.quantity END)
          WHEN sil.unit='kg' THEN 0 ELSE sil.quantity END
      ), 0)::float AS fulfilled
      FROM sales_invoice_lines sil

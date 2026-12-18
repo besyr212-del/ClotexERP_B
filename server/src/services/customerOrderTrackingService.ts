@@ -1,3 +1,4 @@
+import { orderKgSql, orderMetersSql } from '../utils/saleUnit.js';
 import type { PoolClient } from 'pg';
 import type { JwtPayload } from '../middleware/auth.js';
 
@@ -72,19 +73,19 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
         LEFT JOIN sample_requests sm ON sm.id=t.sample_id
         LEFT JOIN sample_requests aw ON aw.id=t.awaiting_sample_id
         LEFT JOIN LATERAL (
-          SELECT COALESCE(SUM(CASE WHEN l.unit_type='kg' THEN (CASE WHEN fr.entry_basis='WEIGHT' THEN COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg,fr.length_m) ELSE 0 END)
-                                   ELSE (CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END) END),0)::float AS q
+          SELECT COALESCE(SUM(CASE WHEN l.unit_type='kg' THEN (${orderKgSql('fr')})
+                                   ELSE (${orderMetersSql('fr')}) END),0)::float AS q
             FROM order_line_raw_links k JOIN fabric_rolls fr ON fr.id=k.roll_id WHERE k.line_id=l.id AND k.unlinked_at IS NULL AND fr.status='AVAILABLE'
         ) rawl ON true
         LEFT JOIN LATERAL (
           SELECT COALESCE(SUM(q),0)::float AS q FROM (
-            SELECT CASE WHEN l.unit_type='kg' THEN (CASE WHEN fr.entry_basis='WEIGHT' THEN COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg,fr.length_m) ELSE 0 END)
-                        ELSE (CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END) END AS q
+            SELECT CASE WHEN l.unit_type='kg' THEN (${orderKgSql('fr')})
+                        ELSE (${orderMetersSql('fr')}) END AS q
               FROM stock_reservation_rolls rr JOIN stock_reservations sr ON sr.id=rr.reservation_id JOIN fabric_rolls fr ON fr.id=rr.roll_id
              WHERE rr.order_line_id=l.id AND rr.removed_at IS NULL AND rr.sold_at IS NULL AND sr.status<>'CANCELLED'
             UNION ALL
-            SELECT CASE WHEN l.unit_type='kg' THEN (CASE WHEN fr.entry_basis='WEIGHT' THEN COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg,fr.length_m) ELSE 0 END)
-                        ELSE (CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END) END
+            SELECT CASE WHEN l.unit_type='kg' THEN (${orderKgSql('fr')})
+                        ELSE (${orderMetersSql('fr')}) END
               FROM inventory_roll_reservations ir JOIN fabric_rolls fr ON fr.id=ir.roll_id
              WHERE ir.company_id=l.company_id AND ir.reference_type='CUSTOMER_ORDER_LINE' AND ir.reference_id=l.id AND ir.released_at IS NULL
           ) x

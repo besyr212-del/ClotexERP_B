@@ -1378,6 +1378,10 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
       }
 
       if (weightKg != null) {
+        if (row.status === 'SOLD' || row.status === 'INACTIVE') {
+          await client.query('ROLLBACK');
+          return sendError(reply, 400, 'لا يمكن إدخال وزن لتوب مباع أو غير نشط', 'FIELD_EXISTS');
+        }
         if (!rollActualWeightIsFillableDb(row.actual_weight_kg)) {
           await client.query('ROLLBACK');
           return sendError(reply, 400, 'لا يمكن تعديل وزن الرول من الفاتورة لأنه موجود مسبقاً في المخزون', 'FIELD_EXISTS');
@@ -1403,6 +1407,13 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
         `UPDATE fabric_rolls SET ${sets.join(', ')} WHERE id=$1 AND company_id=$2`,
         params,
       );
+      if (newActualWt != null || newLength != null) {
+        await client.query(
+          `INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details)
+           VALUES($1,$2,'ROLL_MISSING_FIELD_FILLED','fabric_roll',$3,$4::jsonb)`,
+          [companyId, req.user!.sub, id, JSON.stringify({ lengthM: newLength, actualWeightKg: newActualWt })],
+        );
+      }
       await client.query('COMMIT');
 
       const fullRow = await pool.query(

@@ -1,3 +1,4 @@
+import { orderKgSql, orderMetersSql } from '../utils/saleUnit.js';
 import type { PoolClient } from 'pg';
 import type { JwtPayload } from '../middleware/auth.js';
 import { listOrderLineTracking } from './customerOrderTrackingService.js';
@@ -43,8 +44,8 @@ export async function orderArrivals(db: PoolClient, companyId: string, sinceDays
               COALESCE(SUM(q) FILTER (WHERE created_at >= now() - ($7::int * interval '1 day')),0)::float AS new_qty,
               COUNT(*) FILTER (WHERE created_at >= now() - ($7::int * interval '1 day'))::int AS new_rolls
          FROM (SELECT r.created_at,
-                 CASE WHEN $2='kg' THEN (CASE WHEN r.entry_basis='WEIGHT' THEN COALESCE(r.actual_weight_kg,r.calculated_weight_kg,r.length_m) ELSE 0 END)
-                      ELSE (CASE WHEN r.entry_basis='WEIGHT' THEN 0 ELSE r.length_m END) END AS q
+                 CASE WHEN $2='kg' THEN (${orderKgSql('r')})
+                      ELSE (${orderMetersSql('r')}) END AS q
                  FROM fabric_rolls r JOIN fabric_items f ON f.company_id=r.company_id AND f.id=r.item_id
                  JOIN warehouses w ON w.company_id=r.company_id AND w.id=r.warehouse_id
                  LEFT JOIN fabric_colors c ON c.id=r.color_id AND c.company_id=r.company_id
