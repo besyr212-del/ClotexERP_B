@@ -10,7 +10,7 @@ import { createYarnJob, getYarnJob, listYarnJobs, receiveYarnJob } from '../serv
 import { closeSellBuyOrder, createSellBuyOrder, getSellBuyOrder, linkSellBuyDoc, listSellBuyOrders, unlinkSellBuyDoc } from '../services/externalSellBuyService.js';
 import {
   addSupplierPrice, bulkLinkSupplierServices, changeBillingService, getServiceInvoiceDetail, listBillingServiceChanges, createDirectServiceInvoice, createLegacyReceipt, listSuppliersWithoutServices, listProcessingSuppliersOverview, supplierOpeningBalance, createServiceInvoices, externalMfgIndicators, getLegacyReceiptEnabled, listBillingLines, listServiceInvoices, listSupplierCategories, listSupplierPrices,
-  listSupplierServices, listJobToothCounts, setJobToothCount, priceBillingLines, listBillingRolls, saveSupplierCategory, setBillingExcluded, setLegacyReceiptEnabled, setSupplierCategories, setSupplierServices, supplierExternalSummary, voidServiceInvoice,
+  listSupplierServices, listJobToothCounts, setJobToothCount, priceBillingLines, listBillingRolls, saveSupplierCategory, setBillingExcluded, setLegacyReceiptEnabled, setSupplierCategories, setSupplierServices, supplierExternalSummary, voidServiceInvoice, editServiceInvoice,
 } from '../services/externalMfgService.js';
 
 function handle(reply: FastifyReply, e: unknown) {
@@ -282,6 +282,10 @@ export const externalBillingRoutes: FastifyPluginAsync = async (app) => {
   app.post('/direct-invoices', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);
     try { return reply.status(201).send({ ok: true, data: await tx((c) => createDirectServiceInvoice(c, req.user!.companyId, req.user!.sub, req.body)) }); } catch (e) { return handle(reply, e); }
+  });
+  app.post('/invoices/:id/edit', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    try { return reply.send({ ok: true, data: await tx((c) => editServiceInvoice(c, req.user!.companyId, req.user!.sub, idParam(req), req.body)) }); } catch (e) { return handle(reply, e); }
   });
   app.post('/invoices/:id/void', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);

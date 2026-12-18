@@ -4,6 +4,7 @@ import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser, canSeeFinanceUser } from '../../lib/priceAccess';
 import { InvoicePriceEditModal } from '../../components/statements/InvoicePriceEditModal';
+import { ServiceInvoiceEditModal } from '../../components/statements/ServiceInvoiceEditModal';
 import React, { useMemo, useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store/useStore';
@@ -98,6 +99,7 @@ const SupplierStatementInner = () => {
   useEffect(() => { void fetchMe().then(setPriceMe).catch(() => setPriceMe(null)); }, []);
   const canEditPrices = canPriceUser(priceMe, 'purchases.invoices');
   const [priceEditInvoiceId, setPriceEditInvoiceId] = useState<string | null>(null);
+  const [svcEditInvoiceId, setSvcEditInvoiceId] = useState<string | null>(null);
 
   const [accountStatementLoading, setAccountStatementLoading] = useState(false);
   const [accountStatementError, setAccountStatementError] = useState<string | null>(null);
@@ -948,6 +950,12 @@ const SupplierStatementInner = () => {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
+      <ServiceInvoiceEditModal
+        open={Boolean(svcEditInvoiceId)}
+        invoiceId={svcEditInvoiceId}
+        onClose={() => setSvcEditInvoiceId(null)}
+        onSaved={(msg) => { setSvcEditInvoiceId(null); setStatementRefreshTick((n) => n + 1); window.alert(msg); }}
+      />
       <InvoicePriceEditModal
         open={Boolean(priceEditInvoiceId)}
         kind="PURCHASE"
@@ -1390,6 +1398,10 @@ const SupplierStatementInner = () => {
                             onClick={() => setExpandedEntryNos((prev) => { const n = new Set(prev); if (n.has(row.documentNo)) n.delete(row.documentNo); else n.add(row.documentNo); return n; })}>
                             {expandedEntryNos.has(row.documentNo) ? 'إخفاء التفاصيل' : 'تفاصيل الفاتورة'}
                           </button>
+                        )}
+                        {svcInv && (
+                          <button type="button" data-testid="statement-edit-svc" onClick={() => setSvcEditInvoiceId(svcInv.invoiceId)}
+                            className="mr-1 rounded bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800 hover:bg-amber-100">تعديل</button>
                         )}
                       </td>
                       <td

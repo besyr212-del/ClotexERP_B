@@ -71,6 +71,14 @@ export const createInvoices = async (b: { supplierId: string; supplierInvoiceNo:
   (await apiFetch<{ ok: boolean; data: Array<{ id: string; invoiceNo: string; currency: string; total: number; capitalized: number; expensed: number }> }>(`${B}/invoices`, send('POST', b))).data;
 export const listInvoices = async (supplierId?: string) => (await apiFetch<{ ok: boolean; data: ServiceInvoice[] }>(`${B}/invoices${supplierId ? `?supplierId=${supplierId}` : ''}`)).data;
 export const voidInvoice = (id: string) => apiFetch<{ ok: boolean }>(`${B}/invoices/${id}/void`, send('POST', {}));
+export interface EditServiceInvoiceBody {
+  reason: string; supplierInvoiceNo?: string; supplierInvoiceDate?: string; notes?: string;
+  discount?: { type: 'FIXED' | 'PERCENT'; value: number } | null; tax?: { type: 'FIXED' | 'PERCENT'; value: number } | null;
+  prices?: Array<{ lineId: string; unitPrice: number }>;
+}
+/** تعديل فاتورة مصنعية: إلغاء القديمة (قيد عكسي) وإصدار جديدة بالقيم المعدّلة في عملية واحدة. */
+export const editServiceInvoiceApi = async (id: string, b: EditServiceInvoiceBody) =>
+  (await apiFetch<{ ok: boolean; data: { id: string; invoiceNo: string; total: number; currency: string; replacedInvoiceNo: string; totalBefore: number } }>(`${B}/invoices/${id}/edit`, send('POST', b))).data;
 export const getExternalIndicators = async () => (await apiFetch<{ ok: boolean; data: Record<string, any> }>('/api/management/external-mfg')).data;
 
 export interface UnlinkedSupplier { id: string; name: string; code: string; open_jobs: number }

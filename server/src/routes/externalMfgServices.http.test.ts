@@ -207,6 +207,25 @@ test('external manufacturing: supplier services, prices, per-roll services, bill
       const je = await q(`SELECT sum(credit)::float AS cr, sum(debit)::float AS dr FROM journal_lines jl JOIN journal_entries e ON e.id=jl.entry_id WHERE e.source_type='EXTERNAL_JOB_FEE' AND e.source_id=$1`, [x.id]);
       assert.equal(je[0].cr, row.tot, 'القيد يرحّل الصافي لذمة المورد'); assert.equal(je[0].dr, row.tot, 'القيد متوازن');
     }
+    // تعديل فاتورة مرحّلة من الكشف: إلغاء بقيد عكسي + إصدار جديدة بنفس العملية، بسبب إلزامي وسجل تدقيق
+    const editTarget = data<Array<{ id: string; total: number; currency: string }>>(adjRes)[0];
+    const editLines = await q('SELECT id, unit_price::float AS p, billable_qty::float AS qty FROM external_service_billing_lines WHERE invoice_id=$1 ORDER BY id', [editTarget.id]);
+    assert.equal((await call('POST', `${BL}/invoices/${editTarget.id}/edit`, { reason: 'x' })).statusCode, 400, 'سبب التعديل مطلوب (3 أحرف على الأقل)');
+    assert.equal((await call('POST', `${BL}/invoices/${editTarget.id}/edit`, { reason: 'تصحيح سعر', prices: [] }, T.keeper)).statusCode, 403, 'أمين المستودع لا يعدّل فواتير');
+    const ed = await call('POST', `${BL}/invoices/${editTarget.id}/edit`, { reason: 'تصحيح سعر من ورقة المصبغة', supplierInvoiceNo: 'SUP-78B', prices: [{ lineId: editLines[0].id, unitPrice: editLines[0].p + 1 }], discount: null });
+    assert.equal(ed.statusCode, 200, ed.body);
+    const edr = data<{ id: string; invoiceNo: string; total: number; totalBefore: number }>(ed);
+    assert.notEqual(edr.id, editTarget.id);
+    assert.equal((await q('SELECT status FROM external_service_invoices WHERE id=$1', [editTarget.id]))[0].status, 'VOIDED', 'القديمة ملغاة');
+    assert.equal((await q("SELECT count(*)::int AS n FROM journal_entries WHERE source_type='EXTERNAL_JOB_FEE_REVERSAL' AND source_id=$1", [editTarget.id]))[0].n, 1, 'قيد عكسي ظاهر');
+    const newInv = (await q('SELECT status, supplier_invoice_no, subtotal::float AS sub, total::float AS tot, discount_amount::float AS d, tax_amount::float AS t FROM external_service_invoices WHERE id=$1', [edr.id]))[0];
+    assert.equal(newInv.status, 'POSTED'); assert.equal(newInv.supplier_invoice_no, 'SUP-78B'); assert.equal(newInv.d, 0, 'الحسم أُزيل');
+    assert.equal(Math.round((newInv.sub + newInv.t) * 100) / 100, newInv.tot);
+    assert.equal((await q('SELECT count(*)::int AS n FROM external_service_billing_lines WHERE invoice_id=$1 AND status=\'INVOICED\'', [edr.id]))[0].n, editLines.length, 'نفس البنود على الفاتورة الجديدة');
+    const edJe = await q(`SELECT sum(credit)::float AS cr, sum(debit)::float AS dr FROM journal_lines jl JOIN journal_entries e ON e.id=jl.entry_id WHERE e.source_type='EXTERNAL_JOB_FEE' AND e.source_id=$1`, [edr.id]);
+    assert.equal(edJe[0].cr, newInv.tot); assert.equal(edJe[0].dr, newInv.tot);
+    assert.equal((await q("SELECT count(*)::int AS n FROM audit_logs WHERE action='SERVICE_INVOICE_EDITED' AND entity_id=$1", [edr.id]))[0].n, 1, 'سجل تدقيق بالسبب والقيم');
+    assert.equal((await call('POST', `${BL}/invoices/${editTarget.id}/edit`, { reason: 'تعديل ثانٍ' })).statusCode, 400, 'الملغاة لا تُعدَّل');
 
     // ── 9) استلام مصنعية من البرنامج القديم: معطّل افتراضياً، بلا إرسالية ولا حركة خروج ولا خصم ──
     const legacyBody = (extra: Record<string, unknown> = {}) => ({ requestId: randomUUID(), supplierId: s2, serviceIds: [dye.id], supplierReceiptNo: 'OLD-55', legacyDispatchNo: 'OLD-DISP-9', destinationWarehouseId: whFin, billingStatus: 'UNKNOWN',
