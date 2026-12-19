@@ -21,7 +21,9 @@ export function globalErrorHandler(
 
   const pgCode = (error as { code?: string }).code;
   if (pgCode === 'P0001' && String(error.message).startsWith('تعارض تصنيف')) {
-    return sendError(reply, 409, error.message, 'CLASSIFICATION_CONFLICT');
+    let conflict: unknown = null;
+    try { const d = (error as { detail?: string }).detail; if (d) conflict = JSON.parse(d); } catch { conflict = null; }
+    return reply.status(409).send({ ok: false, message: error.message, code: 'CLASSIFICATION_CONFLICT', conflict });
   }
 
   if (pgCode === '40P01' || pgCode === '40001' || pgCode === '55P03') {

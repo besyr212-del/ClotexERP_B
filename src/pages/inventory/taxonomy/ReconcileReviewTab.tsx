@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { apiFetch } from '../../../lib/api/client';
 import { approveStockReconcile, fetchReconcileSummary, type ReconcileSummaryRow } from '../../../lib/api/cartelaApi';
 import { CartelaStockReconcileModal, REVIEW_META } from '../../../components/cartela/CartelaStockReconcileModal';
 
@@ -11,12 +12,17 @@ export function ReconcileReviewTab({ active, onMsg }: { active: boolean; onMsg: 
   const [filter, setFilter] = useState<'open' | 'all'>('open');
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [openId, setOpenId] = useState<string | null>(null);
+  type Draft = { id: string; method: string; path: string; message: string; note: string | null; created_at: string; user_name: string | null; conflict: { colorName?: string; colorCode?: string; treeCodes?: string } | null };
+  const [drafts, setDrafts] = useState<Draft[]>([]);
   const msgRef = useRef(onMsg);
   msgRef.current = onMsg;
 
   const load = useCallback(async () => {
     setBusy(true);
-    try { setRows(await fetchReconcileSummary()); } catch (e) { msgRef.current(e instanceof Error ? e.message : 'تعذّر تحميل المراجعة'); } finally { setBusy(false); }
+    try {
+      setRows(await fetchReconcileSummary());
+      setDrafts((await apiFetch<{ data: Draft[] }>('/api/entry-conflicts/drafts?status=PENDING')).data);
+    } catch (e) { msgRef.current(e instanceof Error ? e.message : 'تعذّر تحميل المراجعة'); } finally { setBusy(false); }
   }, []);
   useEffect(() => { if (active) void load(); }, [active, load]);
 
@@ -24,6 +30,10 @@ export function ReconcileReviewTab({ active, onMsg }: { active: boolean; onMsg: 
   const approvable = (r: ReconcileSummaryRow) => r.remaining === 0 && r.state !== 'APPROVED';
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
+  const closeDraft = async (id: string, status: 'RESOLVED' | 'DISCARDED') => {
+    try { await apiFetch(`/api/entry-conflicts/drafts/${id}/status`, { method: 'POST', body: JSON.stringify({ status }) }); await load(); }
+    catch (e) { msgRef.current(e instanceof Error ? e.message : 'تعذّر التنفيذ'); }
+  };
   const approveSelected = async () => {
     const ids = shown.filter((r) => sel.has(r.cartelaId) && approvable(r)).map((r) => r.cartelaId);
     if (!ids.length) return;
@@ -65,6 +75,22 @@ export function ReconcileReviewTab({ active, onMsg }: { active: boolean; onMsg: 
           </tbody>
         </table>
       </div>
+      <section className="space-y-2" data-testid="entry-conflict-drafts">
+        <h4 className="font-bold">مسودات التعارض عند الإدخال ({drafts.length})</h4>
+        <p className="text-xs text-slate-500">عمليات إدخال رُفضت لتعارضها مع الشجرة وحُفظت كما أُدخلت. صحّح التصنيف أو أضف الدرجة، ثم أعد إدخال العملية من شاشتها الأصلية وأغلق المسودة.</p>
+        {drafts.map((x) => (
+          <div key={x.id} className="rounded border p-2 text-sm">
+            <div className="font-mono text-xs text-slate-500">{x.method} {x.path} — {x.user_name ?? ''} — {new Date(x.created_at).toLocaleString('ar')}</div>
+            <div>{x.conflict?.colorName ? `اللون «${x.conflict.colorName} / ${x.conflict.colorCode}» — الشجرة: ${x.conflict.treeCodes ?? ''}` : x.message}</div>
+            {x.note && <div className="text-slate-600">ملاحظة: {x.note}</div>}
+            <div className="mt-1 flex gap-2">
+              <button type="button" className="rounded border px-2 py-0.5" onClick={() => void closeDraft(x.id, 'RESOLVED')}>تمت المعالجة</button>
+              <button type="button" className="rounded border px-2 py-0.5 text-red-700" onClick={() => void closeDraft(x.id, 'DISCARDED')}>تجاهل</button>
+            </div>
+          </div>
+        ))}
+        {!drafts.length && <p className="text-sm text-slate-400">لا مسودات معلّقة</p>}
+      </section>
       {openId && <CartelaStockReconcileModal cartelaId={openId} onClose={() => setOpenId(null)} onChanged={() => void load()} />}
     </div>
   );

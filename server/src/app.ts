@@ -44,6 +44,7 @@ import { partyActivityLogRoutes } from './routes/partyActivityLogRoutes.js';
 import { cashboxRoutes } from './routes/cashboxRoutes.js';
 import { cashboxTransferRoutes } from './routes/cashboxTransferRoutes.js';
 import { cartelaRoutes } from './routes/cartelaRoutes.js';
+import { entryConflictRoutes } from './routes/entryConflictRoutes.js';
 import { cartelaCustodyRoutes } from './routes/cartelaCustodyRoutes.js';
 import { exchangeRateRoutes } from './routes/exchangeRateRoutes.js';
 import { voucherRoutes } from './routes/voucherRoutes.js';
@@ -230,6 +231,7 @@ export async function buildApp() {
   // Label printing engine
   await app.register(labelPrintRoutes, { prefix: '/api/labels' });
   await app.register(cartelaRoutes, { prefix: '/api/cartela' });
+  await app.register(entryConflictRoutes, { prefix: '/api/entry-conflicts' });
   await app.register(cartelaCustodyRoutes, { prefix: '/api/cartela-custody' });
 
   // Financial / logs / payroll / reports (MVP cloud entities)

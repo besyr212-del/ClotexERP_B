@@ -349,6 +349,13 @@ export async function apiFetch<T>(
       window.dispatchEvent(new CustomEvent('clotex:stale', { detail: { message: msg } }));
       if (vKey) rowVersions.delete(vKey); // التالي يقرأ النسخة الحديثة
     }
+    if (response.status === 409 && body?.code === 'CLASSIFICATION_CONFLICT' && typeof window !== 'undefined' && !path.includes('/api/entry-conflicts')) {
+      // نافذة خيارات معالجة تعارض الإدخال (حدث عام): المدخلات تبقى في الشاشة ولا يُفقد منها شيء.
+      const raw = typeof options.body === 'string' ? options.body : null;
+      window.dispatchEvent(new CustomEvent('clotex:classification-conflict', {
+        detail: { message: msg, conflict: (body as { conflict?: unknown }).conflict ?? null, method, path: path.replace(/^https?:\/\/[^/]+/, ''), body: raw },
+      }));
+    }
     // بوابة الطلبات الثقيلة: انتظار مؤقت لا فشل. نعيد المحاولة تلقائياً (3 مرات) مع تنبيه ظاهر، ثم نُظهر خطأً واضحاً قابلاً للإعادة.
     if (response.status === 503 && body?.code === 'BUSY' && method === 'GET' && (options as { _busyTry?: number })._busyTry !== 99) {
       const tryNo = ((options as { _busyTry?: number })._busyTry ?? 0) + 1;

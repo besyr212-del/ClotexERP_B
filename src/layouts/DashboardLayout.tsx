@@ -1,3 +1,4 @@
+import { EntryConflictDialog } from '../components/common/EntryConflictDialog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { startLiveSync, useLiveRefresh } from '../lib/liveSync';
 import { createPortal } from 'react-dom';
@@ -883,6 +884,7 @@ export const DashboardLayout = () => {
               <p className="mt-2 text-sm text-rose-700">راجع المدير إن كنت تحتاجها.</p>
             </div>
           ) : <Outlet />}
+          <EntryConflictDialog />
           <ChatWidget />
           <AiAssistantLauncher />
         </ToastProvider>
