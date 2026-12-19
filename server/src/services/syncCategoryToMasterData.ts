@@ -1,4 +1,6 @@
 import type { PoolClient } from 'pg';
+import { randomUUID } from 'node:crypto';
+import { applyRelink } from './fabricTaxonomyService.js';
 import {
   buildColorBarcodeCode,
   normalizeColorCode,
@@ -67,6 +69,58 @@ async function categoryDepth(client: PoolClient, companyId: string, categoryId: 
 }
 
 /** Propagate fabric_categories edits to fabric_items / fabric_colors shown on rolls. */
+
+/**
+ * اللون الرئيسي (fabric_colors) كتالوج مشترك بين عشرات الخامات. تعديل كود/اسم لون بشجرة خامة واحدة لا يجوز أن يُغيّر السجل المشترك
+ * (كان يغيّر كود اللون بكل الخامات الأخرى بصمت). إن كان اللون مستعملاً بخامات أخرى: نربط أتواب هذه الخامة (وألوان كارتيلاتها) بلون رئيسي
+ * مطابق (اسم+كود) يُوجَد أو يُنشأ، ويبقى السجل القديم لغيرها؛ وإلا يُعدَّل السجل نفسه.
+ * ربط الأتواب يتم عبر applyRelink فيُسجَّل ويُتراجع عنه من سجل عمليات التصنيف.
+ */
+async function retargetItemColors(
+  client: PoolClient, companyId: string, itemIds: string[], colorIds: string[], patch: { name?: string; code?: string }, reason: string,
+): Promise<{ updated: number; cartelaColors: number; detached: number }> {
+  let updated = 0, cartelaColors = 0, detached = 0;
+  if (!itemIds.length) return { updated, cartelaColors, detached };
+  for (const colorId of colorIds) {
+    const cur = (await client.query<{ id: string; name_ar: string | null; name_tr: string | null; color_code: string | null; hex_color: string | null; is_active: boolean }>(
+      `SELECT id, name_ar, name_tr, color_code, hex_color, is_active FROM fabric_colors WHERE id=$1 AND company_id=$2 FOR UPDATE`, [colorId, companyId])).rows[0];
+    if (!cur) continue;
+    const newName = patch.name !== undefined ? patch.name : String(cur.name_ar ?? '');
+    const newCode = patch.code !== undefined ? patch.code : String(cur.color_code ?? '');
+    const shared = (await client.query<{ n: number }>(
+      `SELECT (
+          (SELECT count(*) FROM fabric_rolls WHERE company_id=$1 AND color_id=$2 AND item_id <> ALL($3::uuid[]))
+        + (SELECT count(*) FROM fabric_item_variants WHERE company_id=$1 AND color_id=$2 AND item_id <> ALL($3::uuid[]))
+        + (SELECT count(*) FROM cartela_label_colors c JOIN cartela_labels cl ON cl.id=c.cartela_label_id AND cl.company_id=c.company_id
+            WHERE c.company_id=$1 AND c.fabric_color_id=$2 AND (cl.fabric_item_id IS NULL OR cl.fabric_item_id <> ALL($3::uuid[])))
+        )::int AS n`, [companyId, colorId, itemIds])).rows[0].n;
+    if (!shared) {
+      await client.query(`UPDATE fabric_colors SET name_ar=$3, color_code=$4, updated_at=now() WHERE id=$1 AND company_id=$2`, [colorId, companyId, newName, newCode]);
+      updated += 1; continue;
+    }
+    // مشترك: لون هدف مطابق أو جديد، ثم إعادة ربط هذه الخامة فقط
+    let target = (await client.query<{ id: string }>(
+      `SELECT id FROM fabric_colors WHERE company_id=$1 AND id<>$2 AND is_active AND lower(btrim(coalesce(name_ar,'')))=lower(btrim($3)) AND lower(btrim(coalesce(color_code,'')))=lower(btrim($4)) ORDER BY created_at LIMIT 1`,
+      [companyId, colorId, newName, newCode])).rows[0]?.id;
+    if (!target) target = (await client.query<{ id: string }>(
+      `INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,hex_color,is_active) VALUES ($1,$2,$3,$4,$5,true) RETURNING id`,
+      [companyId, newName, patch.name !== undefined ? '' : String(cur.name_tr ?? ''), newCode || null, cur.hex_color])).rows[0].id;
+    for (const itemId of itemIds) {
+      const rolls = (await client.query<{ id: string }>(`SELECT id FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND color_id=$3`, [companyId, itemId, colorId])).rows.map((r) => r.id);
+      if (rolls.length) {
+        await applyRelink(client as never, { companyId, userId: null, rollIds: rolls, targetItemId: itemId, targetColorId: target, reason, requestKey: `tree-edit:${randomUUID()}`, opType: 'TREE_EDIT_DETACH', allowStageCrossing: true });
+        detached += rolls.length;
+      }
+      const cc = await client.query(
+        `UPDATE cartela_label_colors c SET fabric_color_id=$4, updated_at=now() FROM cartela_labels cl
+          WHERE cl.id=c.cartela_label_id AND cl.company_id=c.company_id AND c.company_id=$1 AND c.fabric_color_id=$2 AND cl.fabric_item_id=$3`, [companyId, colorId, itemId, target]);
+      cartelaColors += cc.rowCount ?? 0;
+    }
+    updated += 1;
+  }
+  return { updated, cartelaColors, detached };
+}
+
 export async function syncCategoryUpdateToMasterData(
   client: PoolClient,
   companyId: string,
@@ -127,33 +181,10 @@ export async function syncCategoryUpdateToMasterData(
       const materialName = path[0];
       const materialCode = path[1];
       if (materialName && materialCode) {
-        const res = await client.query(
-          `UPDATE fabric_colors fc
-           SET name_ar = $4, updated_at = now()
-           WHERE fc.company_id = $1
-             AND trim(lower(coalesce(fc.name_ar, ''))) = trim(lower($3::text))
-             AND fc.id IN (
-               SELECT DISTINCT fr.color_id
-               FROM fabric_rolls fr
-               INNER JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
-               WHERE fr.company_id = $1
-                 AND fr.color_id IS NOT NULL
-                 AND trim(lower(fi.internal_code)) = trim(lower($5::text))
-                 AND (
-                   fi.category_id = $2
-                   OR fi.category_id IN (
-                     SELECT id FROM fabric_categories WHERE company_id = $1 AND parent_id IS NULL
-                   )
-                 )
-             )`,
-          [
-            companyId,
-            materialName.id,
-            oldColorName,
-            newColorName,
-            materialCodeFromCategory(materialCode),
-          ],
-        );
+        const ids = (await client.query<{ id: string }>(`SELECT id FROM fabric_items WHERE company_id=$1 AND trim(lower(name))=trim(lower($2::text)) AND trim(lower(internal_code))=trim(lower($3::text))`, [companyId, String(materialName.name ?? ''), materialCodeFromCategory(materialCode)])).rows.map((r) => r.id);
+        const cols = (await client.query<{ id: string }>(`SELECT DISTINCT fr.color_id AS id FROM fabric_rolls fr JOIN fabric_colors fc ON fc.id=fr.color_id WHERE fr.company_id=$1 AND fr.item_id = ANY($2::uuid[]) AND trim(lower(coalesce(fc.name_ar,'')))=trim(lower($3::text))`, [companyId, ids, oldColorName])).rows.map((r) => r.id);
+        const r2 = await retargetItemColors(client, companyId, ids, cols, { name: newColorName }, `تعديل اسم لون بالشجرة: ${oldColorName} → ${newColorName}`);
+        const res = { rowCount: r2.updated };
         colorsUpdated = res.rowCount ?? 0;
         // الألوان الفرعية داخل الكارتيلات (نفس الخامة+الدسان فقط): الاسم يتبع الشجرة؛ الكود والباركود لا يتغيران
         const cres = await client.query(
@@ -183,32 +214,10 @@ export async function syncCategoryUpdateToMasterData(
     const materialCode = path[1];
     const colorName = path[2];
     if (materialName && materialCode && colorName) {
-      const res = await client.query(
-        `UPDATE fabric_colors fc
-         SET color_code = $4, updated_at = now()
-         WHERE fc.company_id = $1
-           AND trim(lower(coalesce(fc.color_code, ''))) = trim(lower($3::text))
-           AND trim(lower(coalesce(fc.name_ar, ''))) = trim(lower($5::text))
-           AND fc.id IN (
-             SELECT DISTINCT fr.color_id
-             FROM fabric_rolls fr
-             INNER JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
-             WHERE fr.company_id = $1
-               AND fr.color_id IS NOT NULL
-               AND trim(lower(fi.internal_code)) = trim(lower($6::text))
-               AND trim(lower(fi.name)) = trim(lower($7::text))
-           )
-           AND $2::uuid IS NOT NULL`,
-        [
-          companyId,
-          materialName.id,
-          oldColorCode,
-          newColorCode,
-          colorNameFromCategory(colorName),
-          materialCodeFromCategory(materialCode),
-          String(materialName.name ?? ''),
-        ],
-      );
+      const ids = (await client.query<{ id: string }>(`SELECT id FROM fabric_items WHERE company_id=$1 AND trim(lower(name))=trim(lower($2::text)) AND trim(lower(internal_code))=trim(lower($3::text))`, [companyId, String(materialName.name ?? ''), materialCodeFromCategory(materialCode)])).rows.map((r) => r.id);
+      const cols = (await client.query<{ id: string }>(`SELECT DISTINCT fr.color_id AS id FROM fabric_rolls fr JOIN fabric_colors fc ON fc.id=fr.color_id WHERE fr.company_id=$1 AND fr.item_id = ANY($2::uuid[]) AND trim(lower(coalesce(fc.name_ar,'')))=trim(lower($3::text)) AND trim(lower(coalesce(fc.color_code,'')))=trim(lower($4::text))`, [companyId, ids, colorNameFromCategory(colorName), oldColorCode])).rows.map((r) => r.id);
+      const r3 = await retargetItemColors(client, companyId, ids, cols, { code: newColorCode }, `تعديل كود لون بالشجرة: ${colorNameFromCategory(colorName)} ${oldColorCode} → ${newColorCode}`);
+      const res = { rowCount: r3.updated };
       colorsUpdated = res.rowCount ?? 0;
 
       const cartelaRows = await client.query<{ id: string; cartela_label_id: string; serial_no: string }>(

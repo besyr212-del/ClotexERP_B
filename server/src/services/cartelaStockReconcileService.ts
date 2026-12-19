@@ -397,9 +397,11 @@ export async function resolveReconcile(client: PoolClient, ctx: { companyId: str
         : `SELECT id, name_ar, color_code FROM fabric_colors WHERE company_id=$1 AND lower(btrim(name_ar))=lower(btrim($2)) AND $3::text IS NOT NULL`,
       [companyId, sameName ? target.treeName : b.name, sameName ? b.code : ''])).rows;
     await client.query(`UPDATE fabric_categories SET name=$3, code=$4, updated_at=now() WHERE id=$1 AND company_id=$2`, [node, companyId, after.name, after.code]);
+    const opsBefore = new Set((await client.query<{ id: string }>(`SELECT id FROM taxonomy_operations WHERE company_id=$1 AND op_type='TREE_EDIT_DETACH'`, [companyId])).rows.map((r) => r.id));
     const sync = await syncCategoryUpdateToMasterData(client, companyId, b, { id: b.id, parent_id: b.parent_id, code: after.code, name: after.name });
+    const detachOps = (await client.query<{ id: string }>(`SELECT id FROM taxonomy_operations WHERE company_id=$1 AND op_type='TREE_EDIT_DETACH'`, [companyId])).rows.map((r) => r.id).filter((id) => !opsBefore.has(id));
     await restoreBarcodes(client, companyId, keep); // الباركودات المطبوعة تبقى كما هي (المعرّف الدائم للّون بالكارتيلة)
-    return done({ ...sum, sync, preservedBarcodes: keep.length }, { before: { ...sum.before, cartelaColors: keep, masters: masterSnap }, after: sum.after });
+    return done({ ...sum, sync, preservedBarcodes: keep.length }, { before: { ...sum.before, cartelaColors: keep, masters: masterSnap, detachOps }, after: sum.after });
   }
   throw new ReconcileError('إجراء غير معروف', 'VALIDATION');
 }
@@ -421,7 +423,8 @@ export async function undoReconcileAction(client: PoolClient, ctx: { companyId: 
     if (!cur) throw new ReconcileError('عقدة الشجرة لم تعد موجودة', 'CONFLICT');
     if (cur.code !== af.code || cur.name !== af.name) throw new ReconcileError('تغيّر تعريف الشجرة بعد هذه العملية؛ لا يمكن التراجع تلقائياً', 'CONFLICT');
     await client.query(`UPDATE fabric_categories SET name=$3, code=$4, updated_at=now() WHERE id=$1 AND company_id=$2`, [b.node, ctx.companyId, b.name, b.code]);
-    const bs = a.before_state as { cartelaColors?: Array<{ id: string; barcode_code: string; color_code: string }>; masters?: Array<{ id: string; name_ar: string | null; color_code: string | null }> };
+    const bs = a.before_state as { detachOps?: string[]; cartelaColors?: Array<{ id: string; barcode_code: string; color_code: string }>; masters?: Array<{ id: string; name_ar: string | null; color_code: string | null }> };
+    for (const id of (bs as { detachOps?: string[] }).detachOps ?? []) await undoOperation(client as never, ctx.companyId, id, ctx.userId);
     // نعيد اللقطات المسجَّلة فقط (لا مزامنة عكسية: كانت ستلمس ألوان المخزون الحاملة للكود الجديد)
     for (const m of bs.masters ?? []) await client.query(`UPDATE fabric_colors SET name_ar=$3, color_code=$4, updated_at=now() WHERE id=$1 AND company_id=$2`, [m.id, ctx.companyId, m.name_ar, m.color_code]);
     for (const c of bs.cartelaColors ?? []) await client.query(`UPDATE cartela_label_colors SET color_code=$3, barcode_code=$4, updated_at=now() WHERE id=$1 AND company_id=$2`, [c.id, ctx.companyId, c.color_code, c.barcode_code]);
