@@ -61,6 +61,13 @@ test('intake finalize needs only rolls.create (draft for accountant), GET expose
     const opId = op.json().data.id as string;
     await q(`INSERT INTO fabric_rolls(company_id,item_id,warehouse_id,barcode,length_m,width_cm,gsm,status,intake_operation_id) VALUES ($1,$2,$3,'0009901',40,150,200,'AVAILABLE',$4)`, [co, it, wh, opId]);
 
+    // قائمة العمليات غير المنتهية من داخل النظام (بلا رابط يدوي)
+    const pend = await call('GET', '/api/intake-operations', store);
+    assert.equal(pend.statusCode, 200, pend.body);
+    assert.deepEqual(pend.json().data.map((r: { id: string; rolls_count: number }) => [r.id, r.rolls_count]), [[opId, 1]]);
+    const rollsBefore = Number((await q('SELECT count(*)::int AS n FROM fabric_rolls WHERE company_id=$1', [co]))[0].n);
+    const movBefore = Number((await q('SELECT count(*)::int AS n FROM inventory_movements WHERE company_id=$1', [co]))[0].n);
+
     const got = await call('GET', `/api/intake-operations/${opId}`, store);
     assert.equal(got.statusCode, 200, got.body);
     assert.equal(got.json().data.rolls_count, 1);
@@ -73,6 +80,17 @@ test('intake finalize needs only rolls.create (draft for accountant), GET expose
     assert.equal(fin.statusCode, 200, fin.body);
     const ret = (await q('SELECT status FROM return_invoices WHERE id=$1', [fin.json().data.returnInvoice.id]))[0];
     assert.equal(ret.status, 'DRAFT', 'مسودة غير مرحّلة للمحاسب');
+    // لا تكرار: نفس الأتواب وبلا حركات مخزون جديدة وإرجاع واحد فقط
+    assert.equal(Number((await q('SELECT count(*)::int AS n FROM fabric_rolls WHERE company_id=$1', [co]))[0].n), rollsBefore);
+    assert.equal(Number((await q('SELECT count(*)::int AS n FROM inventory_movements WHERE company_id=$1', [co]))[0].n), movBefore);
+    assert.equal(Number((await q('SELECT count(*)::int AS n FROM return_invoices WHERE company_id=$1', [co]))[0].n), 1);
+    assert.equal((await q('SELECT status FROM fabric_rolls WHERE barcode=\'0009901\'', []))[0].status, 'AVAILABLE');
+    // إشعار المحاسب: المسودة تظهر بقائمة التسعير/المراجعة
+    const { listPricingQueue } = await import('../services/pricingQueueService.js');
+    const queue = await listPricingQueue({ query: (s: string, p?: unknown[]) => db.query(s, p) } as never, co);
+    assert.ok(queue.items.some((i) => i.kind === 'RETURN' && i.id === fin.json().data.returnInvoice.id), 'مسودة المرتجع في إشعارات المحاسب');
+    const lst = await call('GET', '/api/intake-operations', store);
+    assert.equal(lst.json().data.length, 0, 'بعد الإنهاء لا تبقى بالقائمة غير المنتهية');
     const again = await call('POST', `/api/intake-operations/${opId}/finalize`, store, {});
     assert.notEqual(again.statusCode, 200, 'لا إنهاء مرتين');
     setPoolOverrideForTests(null);

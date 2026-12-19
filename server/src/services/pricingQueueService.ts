@@ -64,7 +64,7 @@ export function maskMoneyRow<T extends Record<string, unknown>>(row: T, kind: 'h
 
 
 export interface PricingQueueItem {
-  kind: 'SALES' | 'PURCHASE' | 'EXTERNAL';
+  kind: 'SALES' | 'PURCHASE' | 'EXTERNAL' | 'RETURN';
   id: string;
   invoiceNo: string;
   invoiceDate: string;
@@ -95,12 +95,23 @@ async function listPricingQueueUncached(db: Db, companyId: string): Promise<{ to
       ORDER BY pi.invoice_date DESC, pi.created_at DESC LIMIT 50`,
     [companyId],
   );
+  // مسودات مرتجع مبيعات (مثلاً من إنهاء عملية إدخال مخزن) بحاجة إلى تسعير ثم اعتماد المحاسب.
+  const returns = await db.query(
+    `SELECT ri.id, ri.return_no, ri.return_date::text AS return_date, c.name AS party
+       FROM return_invoices ri JOIN customers c ON c.id = ri.customer_id AND c.company_id = ri.company_id
+      WHERE ri.company_id = $1 AND ri.return_type = 'SALES_RETURN' AND ri.status = 'DRAFT'
+        AND EXISTS (SELECT 1 FROM return_invoice_lines l WHERE l.return_invoice_id = ri.id AND l.company_id = ri.company_id AND l.unit_price = 0)
+      ORDER BY ri.created_at DESC LIMIT 50`,
+    [companyId],
+  );
   // مصنعيات مستلمة تحتاج تسعيراً/فوترة: مبنية على بنود الخدمات المستلمة فعلياً (لا على الإرسالية) ومجمّعة بمستند الاستلام.
   // مراجع LX الأرشيفية لا تظهر كمرجع بحدّ ذاته — تظهر فقط خدمات استلامها.
   // استيراد ديناميكي لتفادي دورة استيراد مع خدمات الفواتير.
   let externalDocs: Awaited<ReturnType<typeof import('./externalMfgService.js').listExternalBillingAlertDocs>> = [];
   try { externalDocs = await (await import('./externalMfgService.js')).listExternalBillingAlertDocs(db, companyId); } catch { externalDocs = []; }
   const items: PricingQueueItem[] = [
+    // مسودات المرتجع أولاً كي لا تُدفن خلف مصنعيات قديمة (الجرس يعرض أول 8 فقط)
+    ...returns.rows.map((r) => ({ kind: 'RETURN' as const, id: r.id, invoiceNo: r.return_no, invoiceDate: r.return_date, partyName: r.party, label: 'مسودة مرتجع بانتظار المراجعة والتسعير', href: `/invoices/returns?search=${encodeURIComponent(r.return_no)}` })),
     ...externalDocs.map((d) => {
       const n = d.pending > 0 ? d.pending : d.priced;
       const label = d.pending > 0 ? (d.partial ? 'مصنعية مستلمة جزئياً بحاجة إلى تسعير' : 'مصنعية مستلمة بحاجة إلى تسعير') : 'مصنعية مسعّرة بانتظار الفوترة';

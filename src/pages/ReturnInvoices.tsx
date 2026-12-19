@@ -142,7 +142,7 @@ export const ReturnInvoices = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [listSearch, setListSearch] = useState('');
+  const [listSearch, setListSearch] = useState(() => new URLSearchParams(window.location.search).get('search') ?? '');
   const [listType, setListType] = useState<'' | ReturnType>('');
   const [listStatus, setListStatus] = useState<'' | ReturnStatus>('');
   const [listDateFrom, setListDateFrom] = useState('');

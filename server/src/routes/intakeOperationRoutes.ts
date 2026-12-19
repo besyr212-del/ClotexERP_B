@@ -6,6 +6,7 @@ import {
   createIntakeOperation,
   finalizeIntakeOperation,
   getIntakeOperationById,
+  listIntakeOperations,
 } from '../services/intakeOperationService.js';
 
 function handleServiceError(reply: FastifyReply, e: unknown) {
@@ -19,6 +20,17 @@ function handleServiceError(reply: FastifyReply, e: unknown) {
 }
 
 export const intakeOperationRoutes: FastifyPluginAsync = async (app) => {
+  app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const scope = (req.query as { scope?: string }).scope === 'all' ? 'all' : 'pending';
+    const client = await getPool().connect();
+    try {
+      return reply.send({ ok: true, data: await listIntakeOperations(client, companyId, scope) });
+    } finally {
+      client.release();
+    }
+  });
+
   app.get('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const { id } = req.params as { id: string };

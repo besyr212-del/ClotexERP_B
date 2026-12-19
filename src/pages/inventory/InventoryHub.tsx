@@ -38,6 +38,7 @@ const SECTIONS: Section[] = [
       { to: '/inventory', icon: Boxes, labelKey: 'inventory.rolls' },
       // «إنشاء مادة جديدة» مخفي من الواجهة: تحلّ محلّه «عملية إدخال خامة جديدة» (المسار /inventory/create يبقى لأنها تستخدمه داخلياً)
       { to: '/purchases/intake-operations/new', icon: PackagePlus, labelKey: 'inventory.intakeOperationNew' },
+      { to: '/purchases/intake-operations', icon: ClipboardCheck, labelKey: 'inventory.intakeOperations' },
       { to: '/inventory/movements-log', icon: History, labelKey: 'inventory.movementsLog' },
       { to: '/inventory/roll-cut', icon: Scissors, labelKey: 'inventory.rollCut' },
       { to: '/inventory/stock-cut', icon: Scissors, labelKey: 'inventory.stockCut' },

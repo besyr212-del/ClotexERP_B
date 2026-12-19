@@ -94,6 +94,7 @@ export const SCREEN_CATALOG: CatalogEntry[] = [
   e('invoices.group.purchases', 'invoices.purchases', '/invoices/purchases', 'file'), e('invoices.group.purchases', 'invoices.purchaseNew', '/purchases/new-invoice', 'plus'),
   e('invoices.group.purchases', 'invoices.purchaseReceiving', '/purchases/receiving', 'package'), e('invoices.group.purchases', 'invoices.operatingWarehouses', '/purchases/operating-warehouses', 'layers'),
   e('invoices.group.purchases', 'invoices.dispatchSlips', '/inventory/intake-dispatch-slips', 'file'),
+  e('invoices.group.purchases', 'invoices.intakeOperations', '/purchases/intake-operations', 'package'),
   e('invoices.group.external', 'invoices.externalJobs', '/purchases/external-jobs', 'factory'), e('invoices.group.external', 'invoices.externalJobMatching', '/purchases/external-job-matching', 'factory'),
   e('invoices.group.external', 'invoices.externalBilling', '/purchases/external-billing', 'factory'), e('invoices.group.external', 'invoices.externalLegacyReceipt', '/purchases/external-legacy-receipt', 'factory'),
   e('invoices.group.external', 'invoices.externalYarnJobs', '/purchases/external-yarn-jobs', 'factory'), e('invoices.group.external', 'invoices.externalSellBuy', '/purchases/external-sell-buy', 'factory'),

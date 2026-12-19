@@ -202,6 +202,32 @@ export async function getIntakeOperationById(
   return res.rows[0] ?? null;
 }
 
+export interface IntakeOperationListRow {
+  id: string; order_no: string; action_type: string; status: string; movement_date: string | null; created_at: string;
+  warehouse_name: string | null; party_name: string | null; created_by_name: string | null; rolls_count: number;
+  result_return_invoice_id: string | null; result_dispatch_slip_id: string | null; result_sales_invoice_id: string | null; result_external_job_id: string | null;
+}
+
+/** عمليات الإدخال: الافتراضي «غير المنتهية» (مسودة وفيها أتواب)، أو الكل (آخر 200). */
+export async function listIntakeOperations(client: PoolClient, companyId: string, scope: 'pending' | 'all'): Promise<IntakeOperationListRow[]> {
+  const res = await client.query<IntakeOperationListRow>(
+    `SELECT o.id, o.order_no, o.action_type, o.status, o.movement_date::text AS movement_date, o.created_at::text AS created_at,
+            w.name AS warehouse_name, COALESCE(c.name, s.name) AS party_name, COALESCE(u.full_name, u.username) AS created_by_name,
+            (SELECT count(*)::int FROM fabric_rolls r WHERE r.intake_operation_id = o.id AND r.company_id = o.company_id) AS rolls_count,
+            o.result_return_invoice_id, o.result_dispatch_slip_id, o.result_sales_invoice_id, o.result_external_job_id
+       FROM intake_operations o
+       LEFT JOIN warehouses w ON w.id = o.warehouse_id
+       LEFT JOIN customers c ON c.id = o.customer_id
+       LEFT JOIN suppliers s ON s.id = o.supplier_id
+       LEFT JOIN users u ON u.id = o.created_by_user_id
+      WHERE o.company_id = $1
+        AND ($2::text = 'all' OR (o.status = 'DRAFT' AND EXISTS (SELECT 1 FROM fabric_rolls r WHERE r.intake_operation_id = o.id AND r.company_id = o.company_id)))
+      ORDER BY o.created_at DESC LIMIT 200`,
+    [companyId, scope],
+  );
+  return res.rows;
+}
+
 type FinalizeResult = {
   operation: IntakeOperationRow;
   externalJob?: { id: string; jobNo: string };

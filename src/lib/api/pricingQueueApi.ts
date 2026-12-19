@@ -1,7 +1,7 @@
 import { apiFetch } from './client';
 
 export interface PricingQueueItem {
-  kind: 'SALES' | 'PURCHASE' | 'EXTERNAL';
+  kind: 'SALES' | 'PURCHASE' | 'EXTERNAL' | 'RETURN';
   id: string;
   invoiceNo: string;
   invoiceDate: string;

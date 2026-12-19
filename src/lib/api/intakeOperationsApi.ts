@@ -77,3 +77,16 @@ export async function finalizeIntakeOperation(
   );
   return res.data;
 }
+
+export interface IntakeOperationListRow {
+  id: string; order_no: string; action_type: IntakeActionType; status: 'DRAFT' | 'COMPLETED' | 'VOID';
+  movement_date: string | null; created_at: string; warehouse_name: string | null; party_name: string | null;
+  created_by_name: string | null; rolls_count: number;
+  result_return_invoice_id: string | null; result_dispatch_slip_id: string | null; result_sales_invoice_id: string | null; result_external_job_id: string | null;
+}
+
+/** عمليات الإدخال: «pending» = مسودة فيها أتواب لم تُنهَ (الافتراضي)، «all» = آخر 200. */
+export async function listIntakeOperations(scope: 'pending' | 'all' = 'pending'): Promise<IntakeOperationListRow[]> {
+  const r = await apiFetch<{ ok: boolean; data: IntakeOperationListRow[] }>(`/api/intake-operations?scope=${scope}`);
+  return r.data;
+}

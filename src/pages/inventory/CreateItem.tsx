@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { Save, FileText, ArrowRight, ScanLine, ImagePlus, Upload, X, Printer } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { canAccessRoute } from '../../lib/permissionNav';
 import { getIntakeOperation, finalizeIntakeOperation, type ApiIntakeOperation } from '../../lib/api/intakeOperationsApi';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import { createDraftSaleFromRolls } from '../../lib/api/salesInvoicesApi';
@@ -1519,7 +1520,11 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       setTimeout(() => navigate('/inventory/intake-dispatch-slips'), 1500);
     } else if (result.returnInvoice) {
       setSuccessMessage(t('intakeContext.finalizedReturn', { returnNo: result.returnInvoice.returnNo }));
-      setTimeout(() => navigate('/invoices/returns'), 1500);
+      // مستخدم المخزن لا يملك شاشة المرتجعات: يعود لقائمة عمليات الإدخال بدل صفحة «ليست لديك صلاحية».
+      void fetchMe().catch(() => null).then((me) => {
+        const target = canAccessRoute(me, '/invoices/returns') ? '/invoices/returns' : '/purchases/intake-operations';
+        setTimeout(() => navigate(target), 1500);
+      });
     }
   };
 

@@ -259,6 +259,7 @@ const Topbar = () => {
         { group: 'purchases', labelKey: 'invoices.purchaseReceiving', to: '/purchases/receiving' },
         { group: 'purchases', labelKey: 'invoices.operatingWarehouses', to: '/purchases/operating-warehouses' },
         { group: 'purchases', labelKey: 'invoices.dispatchSlips', to: '/inventory/intake-dispatch-slips' },
+        { group: 'purchases', labelKey: 'invoices.intakeOperations', to: '/purchases/intake-operations' },
         { group: 'external', labelKey: 'invoices.externalJobs', to: '/purchases/external-jobs' },
         { group: 'external', labelKey: 'invoices.externalJobMatching', to: '/purchases/external-job-matching' },
         { group: 'external', labelKey: 'invoices.externalBilling', to: '/purchases/external-billing' },
