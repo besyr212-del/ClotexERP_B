@@ -23,6 +23,8 @@
   "intakeContext.chooseSaleCustomer": "— اختر العميل —",
   "intakeContext.finalizedReturn": "تم إنشاء فاتورة المرتجع {{returnNo}} كمسودة — أكمل التسعير والتأكيد من شاشة المرتجعات",
   "intakeContext.finalizeFailed": "تم حفظ الأتواب لكن تعذر تنفيذ إجراء العملية — راجعي عملية الإدخال",
+  "intakeContext.pendingFinalize": "عملية الإدخال لم تُنهَ بعد — فيها {{count}} توب بلا مستند",
+  "intakeContext.finalizeExisting": "إنهاء العملية (حفظ كمسودة للمحاسب)",
   "page.dataSectionTitle": "بيانات الخامة",
 
   "draftList.title": "الأتواب المُدخلة ({{count}})",

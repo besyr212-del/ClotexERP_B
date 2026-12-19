@@ -27,7 +27,8 @@ export const intakeOperationRoutes: FastifyPluginAsync = async (app) => {
     try {
       const op = await getIntakeOperationById(client, companyId, id);
       if (!op) return sendError(reply, 404, 'عملية الإدخال غير موجودة', 'NOT_FOUND');
-      return reply.send({ ok: true, data: op });
+      const cnt = await client.query<{ n: string }>('SELECT count(*)::text AS n FROM fabric_rolls WHERE intake_operation_id=$1 AND company_id=$2', [id, companyId]);
+      return reply.send({ ok: true, data: { ...op, rolls_count: Number(cnt.rows[0]?.n ?? 0) } });
     } finally {
       client.release();
     }

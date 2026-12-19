@@ -19,6 +19,8 @@ assert.equal(p('/api/vouchers/:id', 'DELETE').code, permissionCode('treasury.vou
 assert.equal(p('/api/checks/:id/deposit', 'POST').code, permissionCode('treasury.checks', 'approve'));
 assert.equal(p('/api/external-jobs/:id/lifecycle/inventory-complete', 'POST').code, permissionCode('external.jobs', 'approve'));
 assert.equal(p('/api/sales-invoices/search', 'POST').code, permissionCode('sales.invoices', 'view'), 'POST search is a read');
+// إنهاء عملية الإدخال ينشئ مسودات فقط: يكفي «إضافة» الأتواب لا «اعتماد» (قرار المالك 2026-12-19)
+assert.equal(p('/api/intake-operations/:id/finalize', 'POST').code, permissionCode('inventory.rolls', 'create'));
 // الأطول يربح: التصنيع
 assert.equal(p('/api/manufacturing/costing/:id', 'GET').module.code, 'manufacturing.costing');
 assert.equal(p('/api/manufacturing/warping', 'GET').module.code, 'manufacturing.warping');

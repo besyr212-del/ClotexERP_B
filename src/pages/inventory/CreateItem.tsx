@@ -1491,24 +1491,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       try {
         const salePayload = soldLines.length > 0 ? { customerId: saleCustomerId, lines: soldLines } : undefined;
         const result = await finalizeIntakeOperation(intakeOperationId, salePayload);
-        if (result.externalJob) {
-          setSuccessMessage(t('intakeContext.finalizedProcessing', { jobNo: result.externalJob.jobNo }));
-          setTimeout(() => navigate(`/purchases/external-jobs/${result.externalJob!.id}`), 1500);
-        } else if (result.salesInvoice && result.dispatchSlip) {
-          setSuccessMessage(t('intakeContext.finalizedSaleAndSlip', {
-            invoiceNo: result.salesInvoice.invoiceNo, slipNo: result.dispatchSlip.slipNo,
-          }));
-          setTimeout(() => navigate('/invoices/sales'), 1500);
-        } else if (result.salesInvoice) {
-          setSuccessMessage(t('intakeContext.finalizedSale', { invoiceNo: result.salesInvoice.invoiceNo }));
-          setTimeout(() => navigate('/invoices/sales'), 1500);
-        } else if (result.dispatchSlip) {
-          setSuccessMessage(t('intakeContext.finalizedSlip', { slipNo: result.dispatchSlip.slipNo }));
-          setTimeout(() => navigate('/inventory/intake-dispatch-slips'), 1500);
-        } else if (result.returnInvoice) {
-          setSuccessMessage(t('intakeContext.finalizedReturn', { returnNo: result.returnInvoice.returnNo }));
-          setTimeout(() => navigate('/invoices/returns'), 1500);
-        }
+        showFinalizeResult(result);
       } catch (error) {
         setSaveError(
           error instanceof ApiRequestError ? error.message : t('intakeContext.finalizeFailed'),
@@ -1516,6 +1499,41 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       } finally {
         setFinalizing(false);
       }
+    }
+  };
+
+  const showFinalizeResult = (result: Awaited<ReturnType<typeof finalizeIntakeOperation>>) => {
+    if (result.externalJob) {
+      setSuccessMessage(t('intakeContext.finalizedProcessing', { jobNo: result.externalJob.jobNo }));
+      setTimeout(() => navigate(`/purchases/external-jobs/${result.externalJob!.id}`), 1500);
+    } else if (result.salesInvoice && result.dispatchSlip) {
+      setSuccessMessage(t('intakeContext.finalizedSaleAndSlip', {
+        invoiceNo: result.salesInvoice.invoiceNo, slipNo: result.dispatchSlip.slipNo,
+      }));
+      setTimeout(() => navigate('/invoices/sales'), 1500);
+    } else if (result.salesInvoice) {
+      setSuccessMessage(t('intakeContext.finalizedSale', { invoiceNo: result.salesInvoice.invoiceNo }));
+      setTimeout(() => navigate('/invoices/sales'), 1500);
+    } else if (result.dispatchSlip) {
+      setSuccessMessage(t('intakeContext.finalizedSlip', { slipNo: result.dispatchSlip.slipNo }));
+      setTimeout(() => navigate('/inventory/intake-dispatch-slips'), 1500);
+    } else if (result.returnInvoice) {
+      setSuccessMessage(t('intakeContext.finalizedReturn', { returnNo: result.returnInvoice.returnNo }));
+      setTimeout(() => navigate('/invoices/returns'), 1500);
+    }
+  };
+
+  // إنهاء عملية إدخال مسودة أُدخلت أتوابها سابقاً (فشل الإنهاء التلقائي أو أُغلقت الصفحة): تُحفظ كمسودة للمحاسب.
+  const handleFinalizeExisting = async () => {
+    if (!intakeOperationId) return;
+    setFinalizing(true);
+    setSaveError('');
+    try {
+      showFinalizeResult(await finalizeIntakeOperation(intakeOperationId));
+    } catch (error) {
+      setSaveError(error instanceof ApiRequestError ? error.message : t('intakeContext.finalizeFailed'));
+    } finally {
+      setFinalizing(false);
     }
   };
 
@@ -1709,6 +1727,20 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           <span className="text-indigo-700">
             {activeWarehouses.find((w) => w.id === intakeOperation.warehouse_id)?.name}
           </span>
+          {intakeOperation.status === 'DRAFT' && (intakeOperation.rolls_count ?? 0) > 0 && (
+            <>
+              <span className="text-amber-800 font-bold">{t('intakeContext.pendingFinalize', { count: intakeOperation.rolls_count })}</span>
+              <button
+                type="button"
+                data-testid="intake-finalize-existing"
+                onClick={() => void handleFinalizeExisting()}
+                disabled={finalizing || saving}
+                className="rounded-lg bg-indigo-600 px-3 py-1.5 font-black text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {finalizing ? t('intakeContext.finalizing') : t('intakeContext.finalizeExisting')}
+              </button>
+            </>
+          )}
         </div>
       )}
 

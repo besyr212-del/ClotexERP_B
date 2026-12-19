@@ -20,6 +20,8 @@ export interface ApiIntakeOperation {
   result_sales_invoice_id: string | null;
   created_at: string;
   updated_at: string;
+  /** عدد الأتواب المُدخلة بالعملية (من GET فقط). */
+  rolls_count?: number;
 }
 
 export interface CreateIntakeOperationPayload {

@@ -23,6 +23,8 @@
   "intakeContext.chooseSaleCustomer": "— Müşteri seçin —",
   "intakeContext.finalizedReturn": "{{returnNo}} iade faturası taslak olarak oluşturuldu — fiyatlandırma ve onayı iadeler ekranından tamamlayın",
   "intakeContext.finalizeFailed": "Toplar kaydedildi ancak işlem gerçekleştirilemedi — giriş işlemini kontrol edin",
+  "intakeContext.pendingFinalize": "Giriş işlemi tamamlanmadı — {{count}} top için belge yok",
+  "intakeContext.finalizeExisting": "İşlemi bitir (muhasebe için taslak olarak kaydet)",
   "page.dataSectionTitle": "Malzeme Bilgileri",
 
   "draftList.title": "Eklenen Toplar ({{count}})",
