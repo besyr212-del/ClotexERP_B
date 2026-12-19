@@ -93,6 +93,17 @@ test('purchase receiving: invoice-first/partial/over receipts, kg weight entry, 
     assert.deepEqual(keysOf(detail.json()).filter((k) => /price|cost|total|discount|tax|paid|amount|payment|balance|rate/i.test(k)), []);
     const L = invoices[0].lines; const [lFab, lKg, lYarn, lPack] = L;
 
+    // ── مسار «استلام المشتريات»: لون يخالف الشجرة المعتمدة ← 409 CLASSIFICATION_CONFLICT ولا يُدخَل أي توب (ثم تُزال الشجرة المؤقتة) ──
+    {
+      const mk = async (parent: string | null, code: string, name: string) =>
+        (await q('INSERT INTO fabric_categories(company_id,parent_id,code,name,fabric_stage) VALUES ($1,$2,$3,$4,$5) RETURNING id', [a, parent, code, name, 'FINISHED']))[0].id as string;
+      const t1 = await mk(null, '', 'كتان'), t2 = await mk(t1, 'K1', ''), t3 = await mk(t2, '', 'أبيض'), t4 = await mk(t3, 'W9', 'W9');
+      const rc = await call('POST', '/api/purchase-receiving/receipts', tWk, { invoiceId: inv.id, warehouseId: wh, lines: [{ invoiceLineId: lFab.id, unit: 'meter', rolls: [{ lengthM: 10, barcode: 'RC-CONFLICT' }] }] });
+      assert.equal(rc.statusCode, 409, rc.body); assert.equal(rc.json().code, 'CLASSIFICATION_CONFLICT');
+      assert.equal((await q("SELECT count(*)::int AS n FROM fabric_rolls WHERE company_id=$1 AND barcode='RC-CONFLICT'", [a]))[0].n, 0, 'لا توب أُدخل');
+      await q('DELETE FROM fabric_categories WHERE id = ANY($1::uuid[])', [[t4, t3, t2, t1]]);
+    }
+
     // ── استلام جزئي للقماش بالمتر ثم زيادة (فرق للمراجعة بلا تغيير الفاتورة) ──
     const r1 = await call('POST', '/api/purchase-receiving/receipts', tWk, { invoiceId: inv.id, warehouseId: wh, lines: [{ invoiceLineId: lFab.id, unit: 'meter', rolls: [{ lengthM: 60, barcode: 'RC-A' }, { lengthM: 30 }] }] });
     assert.equal(r1.statusCode, 201, r1.body);

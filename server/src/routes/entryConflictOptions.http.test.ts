@@ -83,6 +83,23 @@ test('entry conflict options: structured detail, shade (permission-gated), draft
     assert.equal((await adm('POST', `/api/entry-conflicts/drafts/${dr.json().data.id}/status`, { status: 'RESOLVED' })).statusCode, 200);
     assert.equal((await adm('GET', '/api/entry-conflicts/drafts')).json().data.length, 0);
 
+    // 4) استكمال مسودة: حجز حصري، تعديل المحتوى، ولا تنفيذ مزدوج
+    const d2 = (await wkr('POST', '/api/entry-conflicts/drafts', { method: 'POST', path: '/api/inventory/rolls', body: { barcode: 'X2', lengthM: 5 }, message: msg, conflict: detail })).json().data.id as string;
+    assert.equal((await as('nb')('POST', `/api/entry-conflicts/drafts/${d2}/claim`)).statusCode, 403);
+    const c1 = await adm('POST', `/api/entry-conflicts/drafts/${d2}/claim`);
+    assert.equal(c1.statusCode, 200); assert.equal(c1.json().data.attempts, 1);
+    assert.equal((await adm('POST', `/api/entry-conflicts/drafts/${d2}/claim`)).statusCode, 409, 'second claim blocked while resubmitting');
+    assert.equal((await wkr('POST', `/api/entry-conflicts/drafts/${d2}/claim`)).statusCode, 409);
+    // فشل التنفيذ: تُحرَّر المسودة مع سبب الفشل وتعديل المدخلات
+    assert.equal((await adm('POST', `/api/entry-conflicts/drafts/${d2}/release`, { error: 'لا يزال متعارضاً', body: { barcode: 'X2', lengthM: 5, colorId: 'fixed' } })).statusCode, 200);
+    const again = (await adm('GET', '/api/entry-conflicts/drafts')).json().data.find((x: any) => x.id === d2);
+    assert.equal(again.status, 'PENDING'); assert.equal(again.last_error, 'لا يزال متعارضاً'); assert.equal(again.body.colorId, 'fixed');
+    // نجاح التنفيذ: تُغلق ولا يمكن حجزها ثانية
+    assert.equal((await adm('POST', `/api/entry-conflicts/drafts/${d2}/claim`)).statusCode, 200);
+    assert.equal((await wkr('POST', `/api/entry-conflicts/drafts/${d2}/release`, { resolved: true })).statusCode, 409, 'only the claimer may close');
+    assert.equal((await adm('POST', `/api/entry-conflicts/drafts/${d2}/release`, { resolved: true })).statusCode, 200);
+    assert.equal((await adm('POST', `/api/entry-conflicts/drafts/${d2}/claim`)).statusCode, 409, 'closed draft cannot be re-run');
+
     await app.close(); setPoolOverrideForTests(null as never);
     await db.query('ROLLBACK');
   } finally { await db.end(); }

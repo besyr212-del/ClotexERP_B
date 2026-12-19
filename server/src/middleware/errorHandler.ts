@@ -20,7 +20,7 @@ export function globalErrorHandler(
   }
 
   const pgCode = (error as { code?: string }).code;
-  if (pgCode === 'P0001' && String(error.message).startsWith('تعارض تصنيف')) {
+  if ((pgCode === 'P0001' && String(error.message).startsWith('تعارض تصنيف')) || pgCode === 'CLASSIFICATION_CONFLICT') {
     let conflict: unknown = null;
     try { const d = (error as { detail?: string }).detail; if (d) conflict = JSON.parse(d); } catch { conflict = null; }
     return reply.status(409).send({ ok: false, message: error.message, code: 'CLASSIFICATION_CONFLICT', conflict });

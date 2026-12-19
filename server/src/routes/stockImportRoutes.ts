@@ -5,6 +5,9 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import {
   advanceStockImportBatch,
+  driveStockImportBatchInBackground,
+  listStockImportErrorRows,
+  reopenStockImportErrorRows,
   backgroundImportEnabled,
   isStockImportBatchDriven,
   resumeStalledStockImportBatches,
@@ -131,6 +134,30 @@ export const stockImportRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
+  // صفوف الدفعة المرفوضة (محفوظة كاملة) + استكمالها بعد التصحيح دون إعادة رفع الملف ودون تكرار ما استُورد
+  app.get('/:batchId/error-rows', { preHandler: authenticateRequest }, async (req, reply) => {
+    const parsed = batchIdParams.safeParse(req.params);
+    if (!parsed.success) return sendError(reply, 400, 'معرّف دفعة الاستيراد غير صالح', 'VALIDATION');
+    return reply.send({ ok: true, data: await listStockImportErrorRows(req.user!.companyId, parsed.data.batchId) });
+  });
+  app.post('/:batchId/retry-errors', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const parsed = batchIdParams.safeParse(req.params);
+    const body = z.object({
+      rowIds: z.array(z.string().uuid()).max(2000).optional(),
+      fixes: z.array(z.object({ rowId: z.string().uuid(), colorName: z.string().max(200).optional(), colorCode: z.string().max(100).optional() })).max(2000).default([]),
+    }).safeParse(req.body ?? {});
+    if (!parsed.success || !body.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    try {
+      const r = await reopenStockImportErrorRows(companyId, parsed.data.batchId, body.data.fixes, body.data.rowIds);
+      if (r.reopened) void driveStockImportBatchInBackground(app.log, companyId, parsed.data.batchId);
+      return reply.send({ ok: true, data: r });
+    } catch (err) {
+      const e = err as { statusCode?: number; message?: string };
+      if (e.statusCode) return sendError(reply, e.statusCode, e.message ?? 'خطأ', e.statusCode === 404 ? 'NOT_FOUND' : 'CONFLICT');
+      throw err;
+    }
+  });
   app.get('/:batchId/status', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const parsed = batchIdParams.safeParse(req.params);

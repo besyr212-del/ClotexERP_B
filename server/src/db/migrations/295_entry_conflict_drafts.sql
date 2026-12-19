@@ -85,7 +85,11 @@ CREATE TABLE IF NOT EXISTS entry_conflict_drafts (
   message text NOT NULL,
   conflict jsonb,
   note text,
-  status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','RESOLVED','DISCARDED')),
+  status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','RESUBMITTING','RESOLVED','DISCARDED')),
+  claimed_by uuid,
+  claimed_at timestamptz,
+  attempts int NOT NULL DEFAULT 0,
+  last_error text,
   created_at timestamptz NOT NULL DEFAULT now(),
   resolved_at timestamptz,
   resolved_by uuid

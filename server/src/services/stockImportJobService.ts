@@ -973,3 +973,50 @@ export async function runStockImportBatchToCompletion(
   }
   throw new Error('انتهت محاولات استيراد الدفعة قبل اكتمالها');
 }
+
+/** صفوف دفعة استيراد رُفضت (مثلاً لتعارض تصنيف) وما زالت محفوظة بكامل بياناتها للتصحيح واستكمال الاستيراد. */
+export async function listStockImportErrorRows(companyId: string, batchId: string) {
+  const r = await getPool().query<{ id: string; row_no: number; data: Record<string, unknown> | null; errors: unknown }>(
+    `SELECT id, row_no, coalesce(normalized_data, raw_data) AS data, errors FROM purchase_import_rows
+      WHERE company_id=$1 AND batch_id=$2 AND status='ERROR' ORDER BY row_no LIMIT 2000`, [companyId, batchId]);
+  return r.rows.map((x) => ({
+    rowId: x.id, rowNo: x.row_no, errors: x.errors,
+    itemName: String(x.data?.itemName ?? x.data?.materialName ?? ''), itemCode: String(x.data?.itemCode ?? ''),
+    colorName: String(x.data?.colorName ?? ''), colorCode: String(x.data?.colorCode ?? ''), quantity: Number(x.data?.quantity ?? x.data?.lengthM ?? 0) || 0,
+  }));
+}
+
+/**
+ * إعادة فتح صفوف ERROR فقط (بعد تصحيح لون/كود اختيارياً) واستكمالها: الصفوف المستوردة سابقاً لا تُمس (لا تكرار أتواب ولا حركات)،
+ * والدفعة تعود لحالة المعالجة فتُستكمل بنفس المسار الأصلي (بما فيه حارس التصنيف).
+ */
+export async function reopenStockImportErrorRows(
+  companyId: string, batchId: string, fixes: Array<{ rowId: string; colorName?: string; colorCode?: string }>, onlyRowIds?: string[],
+): Promise<{ reopened: number }> {
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const b = (await client.query<{ status: string }>(`SELECT status FROM purchase_import_batches WHERE id=$1 AND company_id=$2 FOR UPDATE`, [batchId, companyId])).rows[0];
+    if (!b) throw Object.assign(new Error('دفعة الاستيراد غير موجودة'), { statusCode: 404 });
+    if (b.status !== 'PARTIALLY_CONFIRMED') throw Object.assign(new Error('الدفعة ليست بحالة «مؤكدة جزئياً» — لا صفوف قابلة للاستكمال'), { statusCode: 409 });
+    const rows = (await client.query<{ id: string; normalized_data: Record<string, unknown> | null; raw_data: Record<string, unknown> | null }>(
+      `SELECT id, normalized_data, raw_data FROM purchase_import_rows WHERE company_id=$1 AND batch_id=$2 AND status='ERROR'
+        AND ($3::uuid[] IS NULL OR id = ANY($3::uuid[])) FOR UPDATE`, [companyId, batchId, onlyRowIds?.length ? onlyRowIds : null])).rows;
+    const fixById = new Map(fixes.map((f) => [f.rowId, f]));
+    for (const r of rows) {
+      const base = { ...(r.normalized_data ?? r.raw_data ?? {}) } as Record<string, unknown>;
+      const f = fixById.get(r.id);
+      if (f?.colorName !== undefined) base.colorName = f.colorName.trim();
+      if (f?.colorCode !== undefined) base.colorCode = f.colorCode.trim();
+      await client.query(`UPDATE purchase_import_rows SET status='PENDING', errors='[]'::jsonb, normalized_data=$3::jsonb, updated_at=now() WHERE id=$1 AND company_id=$2`,
+        [r.id, companyId, JSON.stringify(base)]);
+    }
+    if (rows.length) {
+      await client.query(
+        `UPDATE purchase_import_batches SET status='CONFIRMING', failed_count=greatest(failed_count-$3,0), confirmed_at=NULL, updated_at=now() WHERE id=$1 AND company_id=$2`,
+        [batchId, companyId, rows.length]);
+    }
+    await client.query('COMMIT');
+    return { reopened: rows.length };
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+}

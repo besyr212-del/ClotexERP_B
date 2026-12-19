@@ -96,3 +96,12 @@ export async function getStockImportStatus(batchId: string): Promise<StockImport
   );
   return res.data;
 }
+
+export interface StockImportErrorRow { rowId: string; rowNo: number; errors: unknown; itemName: string; itemCode: string; colorName: string; colorCode: string; quantity: number }
+/** صفوف الدفعة المرفوضة (محفوظة كاملة على الخادم) لتصحيحها واستكمال الاستيراد دون إعادة رفع الملف. */
+export async function listStockImportErrorRows(batchId: string): Promise<StockImportErrorRow[]> {
+  return (await apiFetch<{ ok: boolean; data: StockImportErrorRow[] }>(`/api/inventory/stock-import/${encodeURIComponent(batchId)}/error-rows`)).data;
+}
+export async function retryStockImportErrors(batchId: string, fixes: Array<{ rowId: string; colorName?: string; colorCode?: string }>): Promise<{ reopened: number }> {
+  return (await apiFetch<{ ok: boolean; data: { reopened: number } }>(`/api/inventory/stock-import/${encodeURIComponent(batchId)}/retry-errors`, { method: 'POST', body: JSON.stringify({ fixes }) })).data;
+}

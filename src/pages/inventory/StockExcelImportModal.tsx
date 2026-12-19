@@ -28,6 +28,7 @@ import {
   type StockImportRow,
 } from '../../lib/api/stockImportApi';
 import { ApiRequestError, getApiBaseUrl } from '../../lib/api/client';
+import { StockImportErrorRows } from './StockImportErrorRows';
 import { SeasonImportPanel, seasonGroupKey, type ImportClass } from './SeasonImportPanel';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -621,6 +622,9 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                     ))}
                   </ul>
                 </div>
+              )}
+              {importResult.batchId && importResult.errorCount > 0 && (
+                <StockImportErrorRows batchId={importResult.batchId} onUpdated={(r) => setImportResult({ ...importResult, ...r, errors: r.errors ?? [] })} />
               )}
             </div>
           )}

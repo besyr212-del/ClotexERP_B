@@ -44,15 +44,45 @@ export const entryConflictRoutes: FastifyPluginAsync = async (app) => {
   // المراجع يرى مسودات الشركة؛ غيره يرى مسوداته فقط.
   app.get('/drafts', { preHandler: authenticateRequest }, async (req, reply) => {
     const u = req.user!;
-    const status = z.enum(['PENDING', 'RESOLVED', 'DISCARDED']).default('PENDING').parse((req.query as Record<string, string>).status ?? 'PENDING');
+    const status = z.enum(['PENDING', 'RESUBMITTING', 'RESOLVED', 'DISCARDED']).default('PENDING').parse((req.query as Record<string, string>).status ?? 'PENDING');
     const all = canTaxonomy(u, 'edit');
     const r = await getPool().query(
-      `SELECT d.id, d.method, d.path, d.body, d.message, d.conflict, d.note, d.status, d.created_at, d.resolved_at,
+      `SELECT d.id, d.method, d.path, d.body, d.message, d.conflict, d.note, d.status, d.created_at, d.resolved_at, d.attempts, d.last_error,
               coalesce(nullif(us.full_name,''), us.username) AS user_name
          FROM entry_conflict_drafts d LEFT JOIN users us ON us.id = d.user_id
         WHERE d.company_id=$1 AND d.status=$2 AND ($3::boolean OR d.user_id=$4) ORDER BY d.created_at DESC LIMIT 300`,
       [u.companyId, status, all, u.sub]);
     return reply.send({ ok: true, data: r.rows, canReview: all });
+  });
+
+  // استكمال مسودة: حجز حصري (يمنع التنفيذ المزدوج) ثم يعيد العميل الطلب بصلاحيات المستخدم نفسه، فينجح أو تُحرَّر المسودة مع سبب الفشل.
+  const canTouch = (u: { sub: string; role?: string; permissions?: string[]; matrix?: string[] }, ownerId: string | null) =>
+    canTaxonomy(u as never, 'edit') || ownerId === u.sub;
+  app.post('/drafts/:id/claim', { preHandler: authenticateRequest }, async (req, reply) => {
+    const u = req.user!;
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const cur = await getPool().query<{ user_id: string | null }>(`SELECT user_id FROM entry_conflict_drafts WHERE id=$1 AND company_id=$2`, [id, u.companyId]);
+    if (!cur.rowCount) return sendError(reply, 404, 'المسودة غير موجودة', 'NOT_FOUND');
+    if (!canTouch(u, cur.rows[0].user_id)) return sendError(reply, 403, 'لا تملك صلاحية استكمال هذه المسودة', 'FORBIDDEN');
+    const r = await getPool().query(
+      `UPDATE entry_conflict_drafts SET status='RESUBMITTING', claimed_by=$3, claimed_at=now(), attempts=attempts+1
+        WHERE id=$1 AND company_id=$2 AND (status='PENDING' OR (status='RESUBMITTING' AND claimed_at < now() - interval '5 minutes'))
+        RETURNING id, method, path, body, message, conflict, note, attempts`, [id, u.companyId, u.sub]);
+    if (!r.rowCount) return sendError(reply, 409, 'المسودة قيد التنفيذ من مستخدم آخر أو أُغلقت', 'CONFLICT');
+    return reply.send({ ok: true, data: r.rows[0] });
+  });
+  app.post('/drafts/:id/release', { preHandler: authenticateRequest }, async (req, reply) => {
+    const u = req.user!;
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const p = z.object({ error: z.string().max(2000).optional(), body: z.unknown().optional(), resolved: z.boolean().optional() }).parse(req.body ?? {});
+    const bodyText = p.body === undefined ? null : JSON.stringify(p.body);
+    if (bodyText && Buffer.byteLength(bodyText) > MAX_BODY_BYTES) return sendError(reply, 413, 'حجم العملية كبير', 'TOO_LARGE');
+    const r = await getPool().query(
+      `UPDATE entry_conflict_drafts SET status=CASE WHEN $6::boolean THEN 'RESOLVED' ELSE 'PENDING' END, last_error=$3,
+              body=COALESCE($4::jsonb, body), claimed_by=NULL, resolved_at=CASE WHEN $6::boolean THEN now() END, resolved_by=CASE WHEN $6::boolean THEN $5::uuid END
+        WHERE id=$1 AND company_id=$2 AND status='RESUBMITTING' AND claimed_by=$5`, [id, u.companyId, p.error ?? null, bodyText, u.sub, p.resolved === true]);
+    if (!r.rowCount) return sendError(reply, 409, 'المسودة ليست محجوزة لك', 'CONFLICT');
+    return reply.send({ ok: true });
   });
 
   app.post('/drafts/:id/status', { preHandler: authenticateRequest }, async (req, reply) => {
