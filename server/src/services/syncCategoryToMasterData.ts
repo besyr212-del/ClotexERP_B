@@ -76,7 +76,7 @@ async function categoryDepth(client: PoolClient, companyId: string, categoryId: 
  * مطابق (اسم+كود) يُوجَد أو يُنشأ، ويبقى السجل القديم لغيرها؛ وإلا يُعدَّل السجل نفسه.
  * ربط الأتواب يتم عبر applyRelink فيُسجَّل ويُتراجع عنه من سجل عمليات التصنيف.
  */
-async function retargetItemColors(
+export async function retargetItemColors(
   client: PoolClient, companyId: string, itemIds: string[], colorIds: string[], patch: { name?: string; code?: string }, reason: string,
 ): Promise<{ updated: number; cartelaColors: number; detached: number }> {
   let updated = 0, cartelaColors = 0, detached = 0;
