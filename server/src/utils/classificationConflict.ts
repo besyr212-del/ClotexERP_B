@@ -25,6 +25,10 @@ export async function findColorConflictForItem(
      WHERE fr.company_id = $1 AND fr.item_id = $2 AND NOT (fr.id = ANY($3::uuid[]))`,
     [companyId, itemId, ignoreRollIds],
   );
+  // درجات معتمدة صراحةً (لون واحد بأكواد متعددة) لا تُعدّ تعارضاً
+  const shades = await db.query<{ name_norm: string; code_norm: string }>(`SELECT name_norm, code_norm FROM fabric_color_shades WHERE company_id=$1 AND item_id=$2`, [companyId, itemId]).catch(() => ({ rows: [] as { name_norm: string; code_norm: string }[] }));
+  const shadeSet = new Set(shades.rows.map((s) => `${s.name_norm}|${s.code_norm}`));
+  const isShade = (n: string, c: string) => shadeSet.has(`${n.normalize('NFKC').trim().toLowerCase()}|${c.normalize('NFKC').trim().toLowerCase()}`);
   for (const c of r.rows) {
     const names = [normText(c.name_ar), normText(c.name_tr)].filter(Boolean);
     const existingCode = normCode(c.color_code);
@@ -37,7 +41,7 @@ export async function findColorConflictForItem(
       continue;
     }
     if (!existingCode) continue;
-    if (names.includes(name) && existingCode !== code) {
+    if (names.includes(name) && existingCode !== code && !(isShade(colorName, colorCode) && isShade(colorName, String(c.color_code ?? '')))) {
       return `اللون «${colorName}» مستخدم ضمن هذه الخامة بكود «${c.color_code}» — الكود «${colorCode}» يخالف قاعدة: لكل لون كود واحد`;
     }
     if (existingCode === code && names.length && !names.includes(name)) {

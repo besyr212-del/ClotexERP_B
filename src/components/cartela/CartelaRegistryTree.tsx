@@ -24,6 +24,9 @@ type Props = {
   /** المرحلة 2: عدد الألوان الجديدة المتاحة لكل كارتيلة + فتح نافذة الاقتراح مباشرة (دون دخول وضع التعديل) */
   suggestCounts?: Record<string, number>;
   onSuggestColors?: (cartelaId: string) => void;
+  /** حالة مراجعة المطابقة مع المخزون لكل كارتيلة + فتح نافذة المطابقة */
+  reviewMap?: Record<string, { label: string; cls: string; remaining: number }>;
+  onReconcile?: (cartelaId: string) => void;
 };
 
 /**
@@ -40,6 +43,8 @@ export const CartelaRegistryTree: React.FC<Props> = ({
   onPreviewCartela,
   suggestCounts,
   onSuggestColors,
+  reviewMap,
+  onReconcile,
 }) => {
   const { t } = useTranslation('cartelaLabels');
   const { showToast } = useToast();
@@ -192,6 +197,12 @@ export const CartelaRegistryTree: React.FC<Props> = ({
                                     )}
                                   </button>
                                   <span className="flex-1" />
+                                  {onReconcile && (
+                                    <button type="button" onClick={() => onReconcile(cartela.id)} className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100" data-testid="library-reconcile">
+                                      مطابقة مع المخزون
+                                      {reviewMap?.[cartela.id] && <span className={`rounded-full px-1.5 text-[11px] ${reviewMap[cartela.id].cls}`}>{reviewMap[cartela.id].label}{reviewMap[cartela.id].remaining ? ` · ${reviewMap[cartela.id].remaining}` : ''}</span>}
+                                    </button>
+                                  )}
                                   {onSuggestColors && (
                                     <button
                                       type="button"

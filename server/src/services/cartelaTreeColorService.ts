@@ -282,7 +282,7 @@ function assertNotStandalone(c: CartelaRow) {
 
 export async function addColorToTreeFromCartela(
   client: PoolClient, companyId: string, cartelaId: string,
-  input: { name: string; code: string; level2Id?: string | null; addToCartela?: boolean },
+  input: { name: string; code: string; level2Id?: string | null; addToCartela?: boolean; /** درجة لونية جديدة بقرار صريح من المطابقة */ allowShade?: boolean },
 ): Promise<{ categoryId: string; codeCategoryId: string; createdColour: boolean; createdCode: boolean; added: AddTreeColorsResult | null }> {
   const name = input.name.trim(); const code = input.code.trim();
   if (!name) throw new TreeColorError('اسم اللون مطلوب', 'VALIDATION');
@@ -315,7 +315,7 @@ export async function addColorToTreeFromCartela(
   let l4 = exCode.rows[0]?.id ?? ''; let createdCode = false;
   if (!l4) {
     const stage4 = await stageForNewNode(client as never, companyId, l3, null);
-    const conflict = await checkCategoryNode(client as never, companyId, { parentId: l3, name: code, code, stage: stage4 });
+    const conflict = await checkCategoryNode(client as never, companyId, { parentId: l3, name: code, code, stage: stage4, allowShade: input.allowShade });
     if (conflict) throw new TreeColorError(conflict.message, 'CONFLICT');
     l4 = (await client.query<{ id: string }>(`INSERT INTO fabric_categories(company_id,parent_id,code,name,fabric_stage) VALUES ($1,$2,$3,'',$4) RETURNING id`, [companyId, l3, code, stage4])).rows[0].id;
     createdCode = true;

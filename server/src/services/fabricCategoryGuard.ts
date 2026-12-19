@@ -53,7 +53,7 @@ async function rollsOnPath(db: Db, companyId: string, p: { material: string; dsa
  */
 export async function checkCategoryNode(
   db: Db, companyId: string,
-  p: { parentId: string | null; name: string; code?: string | null; excludeId?: string | null; stage?: Stage | null },
+  p: { parentId: string | null; name: string; code?: string | null; excludeId?: string | null; stage?: Stage | null; /** درجة لونية جديدة بقرار صريح (لون واحد بأكواد متعددة) */ allowShade?: boolean },
 ): Promise<CategoryConflict | null> {
   if (!p.parentId) return null;
   const chain = await ancestry(db, companyId, p.parentId);
@@ -82,7 +82,7 @@ export async function checkCategoryNode(
     // الأقمشة الخام: اللون «خام» يُسمح بلا كود، والكود الفارغ يعادل 0 — لا تُطبَّق عليه قواعد أكواد الجاهز
     if (norm(nm(color)) === 'خام' && (label === '0' || !label)) return null;
     // التعديل (excludeId) تصحيح مسموح؛ يُفحص الإنشاء فقط حتى لا يُمنع إصلاح كودين موروثين
-    const other = p.excludeId ? undefined : sibs.find((s) => s.is_active && norm(s.name) !== label);
+    const other = p.excludeId || p.allowShade ? undefined : sibs.find((s) => s.is_active && norm(s.name) !== label);
     if (other) {
       const used = await rollsOnPath(db, companyId, { material: nm(mat), dsan: nm(dsan), color: nm(color), code: other.name });
       return {
@@ -92,7 +92,7 @@ export async function checkCategoryNode(
       };
     }
     // الاتساق مع المخزون: ألوان (fabric_colors) مستعملة بأتواب هذه الخامة والدسان بنفس اسم اللون
-    if (!p.excludeId && label !== '0') {
+    if (!p.excludeId && !p.allowShade && label !== '0') {
       const used = (await db.query<{ id: string; color_code: string | null; name_ar: string | null; name_tr: string | null; n: string }>(
         `SELECT c.id, c.color_code, c.name_ar, c.name_tr, count(*)::text n FROM fabric_rolls r
            JOIN fabric_items i ON i.id=r.item_id AND i.company_id=r.company_id JOIN fabric_colors c ON c.id=r.color_id

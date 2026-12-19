@@ -15,12 +15,13 @@ import { listOrderLineTracking } from './customerOrderTrackingService.js';
 import { orderArrivals } from './orderArrivalService.js';
 import type { JwtPayload } from '../middleware/auth.js';
 import { dmy } from '../utils/dateFormat.js';
+import { computeReconcile } from './cartelaStockReconcileService.js';
 export const ALERT_TYPES: Array<{ type: string; label: string; dept: string; optional?: boolean }> = [
   { type: 'CHEQUE_OVERDUE', label: 'شيك متأخر التحصيل', dept: 'المالية' }, { type: 'CHEQUE_DUE_SOON', label: 'شيك يستحق قريباً', dept: 'المالية' },
   { type: 'CREDIT_LIMIT', label: 'تجاوز حد الائتمان', dept: 'المالية' }, { type: 'PROMISE_OVERDUE', label: 'تجاوز موعد التحصيل/السداد', dept: 'المالية' },
   { type: 'PRICING_WAITING', label: 'مستند بانتظار التسعير', dept: 'المشتريات والمبيعات' }, { type: 'DRAFT_STALE', label: 'مسودة فاتورة متأخرة', dept: 'المشتريات والمبيعات' },
   { type: 'ORDER_LATE', label: 'طلبية متأخرة', dept: 'المبيعات' }, { type: 'EXTERNAL_LATE', label: 'مصنعية خارجية متأخرة', dept: 'التصنيع' },
-  { type: 'WORKORDER_LATE', label: 'أمر إنتاج متأخر', dept: 'التصنيع' }, { type: 'CARTELA_NEW_COLORS', label: 'ألوان جديدة بالتصنيفات غير مضافة للكارتيلة', dept: 'الكارتيلات' }, { type: 'TRANSFER_STALE', label: 'مناقلة معلّقة قديمة', dept: 'المخزون' },
+  { type: 'WORKORDER_LATE', label: 'أمر إنتاج متأخر', dept: 'التصنيع' }, { type: 'CARTELA_STOCK_DIFFERENCES', label: 'اختلافات جديدة بمطابقة الكارتيلة مع المخزون بعد الاعتماد', dept: 'المخزون' }, { type: 'CARTELA_NEW_COLORS', label: 'ألوان جديدة بالتصنيفات غير مضافة للكارتيلة', dept: 'الكارتيلات' }, { type: 'TRANSFER_STALE', label: 'مناقلة معلّقة قديمة', dept: 'المخزون' },
   { type: 'ORDER_STOCK_ARRIVAL', label: 'وصول بضاعة مطابقة لطلبية مفتوحة', dept: 'المرش' }, { type: 'ORDER_AT_RISK', label: 'احتمال تأخر تسليم بند', dept: 'المرش' },
   { type: 'ORDER_STAGE_STALE', label: 'مرحلة بند لم تُحدَّث منذ مدة', dept: 'المرش' }, { type: 'ORDER_OUT_OF_TOLERANCE', label: 'كمية بند خارج السماحية', dept: 'المرش' },
   { type: 'ORDER_AWAITING_MURASH', label: 'طلبية جديدة بانتظار مراجعة المرش', dept: 'المرش' }, { type: 'RESERVATION_REQUEST', label: 'طلب حجز من المرش بانتظار المخزن', dept: 'المخزون' }, { type: 'SAMPLE_FOLLOWUP_DUE', label: 'حان موعد متابعة عينة مع العميل', dept: 'العينات' }, { type: 'SAMPLE_PENDING', label: 'عينة تنتظر إجراءً', dept: 'العينات والتطوير' },
@@ -124,6 +125,18 @@ export async function computeAlerts(db: Db, companyId: string, s: AlertSettings)
     for (const r of await q<{ id: string; work_order_no: string; planned_end_date: string }>(
       `SELECT id, work_order_no, planned_end_date::text FROM manufacturing_work_orders WHERE company_id=$1 AND status IN ('RELEASED','IN_PROGRESS') AND planned_end_date < current_date ORDER BY planned_end_date LIMIT 200`)) {
       out.push({ key: `WORKORDER_LATE:${r.id}`, type: 'WORKORDER_LATE', severity: 'MEDIUM', title: `أمر إنتاج متأخر ${r.work_order_no}`, detail: `النهاية المخططة ${dmy(r.planned_end_date)}`, href: '/manufacturing' });
+    }
+  }
+  if (enabled('CARTELA_STOCK_DIFFERENCES')) {
+    // كارتيلات معتمدة المطابقة دخل لها لون جديد بالمخزون (أو ظهر اختلاف) بعد الاعتماد
+    const approved = await q<{ cartela_id: string }>(`SELECT cartela_id FROM cartela_stock_reviews WHERE company_id=$1 AND approved ORDER BY approved_at DESC LIMIT 200`);
+    for (const a of approved) {
+      try {
+        const r = await computeReconcile(db as never, companyId, a.cartela_id);
+        if (r.review.state !== 'NEW_DIFFERENCES') continue;
+        out.push({ key: `CARTELA_STOCK_DIFFERENCES:${a.cartela_id}`, type: 'CARTELA_STOCK_DIFFERENCES', severity: 'MEDIUM', title: `لون/اختلاف جديد بالمخزون للكارتيلة ${r.serialNo}`,
+          detail: `${r.material} ${r.dsan} — ${r.review.newKeys.length} لون جديد بالمخزون و${r.remaining} اختلاف متبقٍ بعد الاعتماد`, href: `/cartela/library?cartela=${a.cartela_id}&reconcile=1` } as never);
+      } catch { /* تُهمل كارتيلة بلا هوية صالحة */ }
     }
   }
   if (enabled('CARTELA_NEW_COLORS')) {

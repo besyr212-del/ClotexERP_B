@@ -3,6 +3,7 @@ import { exportRowsToExcel } from '../../lib/excelExport';
 import { ExportExcelButton } from '../../components/common/ExportExcelButton';
 import { fmtDateTime } from '../../lib/dateFormat';
 import { CartelaWarehouseFilter } from '../../components/cartela/CartelaWarehouseFilter';
+import { CartelaStockReconcileModal, REVIEW_META } from '../../components/cartela/CartelaStockReconcileModal';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -39,6 +40,9 @@ import {
   generateCartelaLabel,
   fetchTreeColorSuggestions,
   fetchTreeColorSummary,
+  fetchReconcileSummary,
+  type ReconcileSummaryRow,
+  type ReviewState,
   linkCartelaToTree,
   deleteCartelaFiberType,
   deleteCartelaLabel,
@@ -197,13 +201,16 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     () => [...new Set(allItems.map((i) => (i.title ?? '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar')),
     [allItems],
   );
+  const [reconcileModal, setReconcileModal] = useState<{ cartelaId: string } | null>(null);
+  const [reviewRows, setReviewRows] = useState<Record<string, ReconcileSummaryRow>>({});
+  const [reviewFilter, setReviewFilter] = useState<'' | ReviewState>('');
   const codeOptions = useMemo(
     () => [...new Set(allItems.filter((i) => !fabricFilter || (i.title ?? '').trim() === fabricFilter).map((i) => (i.art_code ?? '').trim()).filter(Boolean))].sort(),
     [allItems, fabricFilter],
   );
   const items = useMemo(
-    () => allItems.filter((i) => (!fabricFilter || (i.title ?? '').trim() === fabricFilter) && (!codeFilter || (i.art_code ?? '').trim() === codeFilter)),
-    [allItems, fabricFilter, codeFilter],
+    () => allItems.filter((i) => (!fabricFilter || (i.title ?? '').trim() === fabricFilter) && (!codeFilter || (i.art_code ?? '').trim() === codeFilter) && (!reviewFilter || (reviewRows[i.id]?.state ?? 'NOT_REVIEWED') === reviewFilter)),
+    [allItems, fabricFilter, codeFilter, reviewFilter, reviewRows],
   );
   // TASK 010 (بشير): الشجرة (خامة ← دسان ← ألوان) هي العرض الافتراضي؛ الجدول المسطح يبقى للتحديد الجماعي.
   const [registryView, setRegistryView] = useState<'tree' | 'table'>(savedLib.registryView ?? 'tree');
@@ -230,6 +237,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
   const [registryPreview, setRegistryPreview] = useState<{ id: string; html: string } | null>(null);
   /** نافذة اقتراح الألوان الفرعية من الشجرة (واحدة لكل المسارات). تخطّيها يغلقها فقط ويبقى الزر الدائم. */
   const [treeModal, setTreeModal] = useState<{ cartelaId: string } | null>(null);
+  /** نافذة «مطابقة مع المخزون» وحالات المراجعة بالمكتبة */
   /** كارتيلة رئيسية موجودة بنفس الخامة+الدسان (رفض 409 CARTELA_DUPLICATE من الخادم) */
   const [dupInfo, setDupInfo] = useState<{ id: string; serialNo: string; message: string } | null>(null);
   const reportSaveError = (e: unknown, fallback: string) => {
@@ -256,6 +264,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
   useEffect(() => {
     const c = searchParams.get('cartela');
     if (c && searchParams.get('suggest') === '1') setTreeModal({ cartelaId: c });
+    if (c && searchParams.get('reconcile') === '1') setReconcileModal({ cartelaId: c });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // أعداد الألوان المتاحة لكل كارتيلة (المكتبة) — تتحدّث بعد أي إضافة أو تعديل بالتصنيفات
@@ -265,6 +274,11 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     fetchTreeColorSummary()
       .then((rows) => { if (!cancelled) setSuggestCounts(Object.fromEntries(rows.map((r) => [r.cartelaId, r.available]))); })
       .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [treeTick]);
+  useEffect(() => {
+    let cancelled = false;
+    fetchReconcileSummary().then((rows) => { if (!cancelled) setReviewRows(Object.fromEntries(rows.map((r) => [r.cartelaId, r]))); }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [treeTick]);
   useEffect(() => {
@@ -1083,6 +1097,14 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
             </div>
           )}
           <CartelaWarehouseFilter selected={whFilter} onChange={setWhFilter} />
+          <div className="mx-2.5 my-1.5 flex flex-wrap items-center gap-2 text-xs" data-testid="review-filter">
+            <span className="font-bold text-slate-600">حالة تدقيق المخزون:</span>
+            <select value={reviewFilter} onChange={(e) => setReviewFilter(e.target.value as '' | ReviewState)} className="rounded border border-slate-300 px-2 py-1">
+              <option value="">الكل</option>
+              {(Object.keys(REVIEW_META) as ReviewState[]).map((s) => <option key={s} value={s}>{REVIEW_META[s].label} ({Object.values(reviewRows).filter((r) => r.state === s).length})</option>)}
+            </select>
+            <span className="text-slate-500">اختلافات متبقية بالمكتبة: {Object.values(reviewRows).reduce((a, r) => a + r.remaining, 0)}</span>
+          </div>
           {registryView === 'tree' ? (
             listLoading ? (
               <div className="p-6 text-center text-slate-500">{t('registry.loading')}</div>
@@ -1098,6 +1120,8 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                 onPreviewCartela={(id) => void handleRegistryPreview(id)}
                 suggestCounts={suggestCounts}
                 onSuggestColors={(id) => setTreeModal({ cartelaId: id })}
+                onReconcile={(id) => setReconcileModal({ cartelaId: id })}
+                reviewMap={Object.fromEntries(Object.values(reviewRows).map((r) => [r.cartelaId, { label: REVIEW_META[r.state].label, cls: REVIEW_META[r.state].cls, remaining: r.remaining }]))}
               />
             )
           ) : (
@@ -1192,6 +1216,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                   <th className="p-2 text-right font-bold">المخزون</th>
                   <th className="p-2 text-right font-bold">{t('registry.colColors')}</th>
                   <th className="p-2 text-right font-bold">ألوان جديدة</th>
+                  <th className="p-2 text-right font-bold">تدقيق المخزون</th>
                   <th className="p-2 text-right font-bold">{t('registry.colUpdatedAt')}</th>
                   <th className="p-3 text-right font-bold w-52">{t('registry.colActions')}</th>
                 </tr>
@@ -1252,11 +1277,15 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                       )}
                     </td>
                     <td className="p-2" data-testid="cartela-new-colors"><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${(suggestCounts[item.id] ?? 0) > 0 ? 'bg-amber-300 text-slate-900' : 'bg-slate-100 text-slate-500'}`}>{suggestCounts[item.id] ?? 0}</span></td>
+                    <td className="p-2 text-xs" data-testid="cartela-review-status">
+                      {(() => { const rv = reviewRows[item.id]; const st = rv?.state ?? 'NOT_REVIEWED'; return (<><span className={`rounded-full px-2 py-0.5 font-bold ${REVIEW_META[st].cls}`}>{REVIEW_META[st].label}{rv?.remaining ? ` · ${rv.remaining}` : ''}</span>{rv?.reviewedBy && <div className="mt-0.5 text-[11px] text-slate-500">{rv.reviewedBy}{rv.reviewedAt ? ' — ' + new Date(rv.reviewedAt).toLocaleDateString('en-GB') : ''}</div>}</>); })()}
+                    </td>
                     <td className="p-2 text-slate-500 text-xs">
                       {fmtDateTime(new Date(item.updated_at))}
                     </td>
                     <td className="p-3">
                       <div className="flex flex-wrap gap-1.5">
+                        <button type="button" onClick={() => setReconcileModal({ cartelaId: item.id })} className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100">مطابقة مع المخزون</button>
                         <button
                           type="button"
                           onClick={() => setTreeModal({ cartelaId: item.id })}
@@ -1857,6 +1886,12 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                 </button>
               </>
             )}
+            {selectedId && (
+              <button type="button" onClick={() => setReconcileModal({ cartelaId: selectedId })} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-bold text-white hover:bg-emerald-700" data-testid="reconcile-btn">
+                مطابقة مع المخزون
+                {reviewRows[selectedId] && <span className="rounded-full bg-white/25 px-2 py-0.5 text-[11px]">{REVIEW_META[reviewRows[selectedId].state].label}</span>}
+              </button>
+            )}
             {selectedId && (linkedItemLabel || selectedKind === 'TREE' || selectedKind === null) && (
               <button type="button" onClick={() => setTreeModal({ cartelaId: selectedId })} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-bold text-white hover:bg-indigo-700" data-testid="suggest-colors-btn">
                 اقتراح الألوان الفرعية
@@ -1995,6 +2030,9 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
             </div>
           </div>
         </div>
+      )}
+      {reconcileModal && (
+        <CartelaStockReconcileModal cartelaId={reconcileModal.cartelaId} onClose={() => { setReconcileModal(null); setTreeTick((n) => n + 1); }} onChanged={() => { void loadList(); setTreeTick((n) => n + 1); setColorsReload((n) => n + 1); }} />
       )}
       {treeModal && (
         <CartelaTreeColorsModal

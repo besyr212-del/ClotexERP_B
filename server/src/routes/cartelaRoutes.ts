@@ -4,6 +4,8 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError, globalErrorHandler } from '../middleware/errorHandler.js';
+import { canTaxonomy } from './fabricTaxonomyRoutes.js';
+import { ReconcileError, approveReconcile, computeReconcile, reconcileLibrarySummary, resolveReconcile, rollsOfStockRow, undoReconcileAction } from '../services/cartelaStockReconcileService.js';
 import { CartelaDuplicateError, assertNoDuplicateCartela, translateIdentityDbError } from '../services/cartelaIdentityService.js';
 import { allocateCartelaSerialNo, resolveCartelaSerialNo, validateManualCartelaSerialNo } from '../services/cartelaSerialService.js';
 import { TreeColorError, addColorToTreeFromCartela, addTreeColorsToCartela, computeTreeColorSuggestions, convertCartelaToTree, linkCartelaToTree, previewConvertToTree, treeColorSummary } from '../services/cartelaTreeColorService.js';
@@ -770,6 +772,104 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     } catch (err) {
       await client.query('ROLLBACK');
       if (treeErr(reply, err)) return reply;
+      throw err;
+    } finally { client.release(); }
+  });
+
+  // ───── «مطابقة مع المخزون»: شجرة ⟷ مخزون ⟷ كارتيلة (قراءة لكل من يرى الكارتيلات؛ المعالجة بصلاحيات إدارة التصنيفات) ─────
+  const reconcileErr = (reply: import('fastify').FastifyReply, err: unknown) => {
+    if (err instanceof ReconcileError) { sendError(reply, err.code === 'NOT_FOUND' ? 404 : err.code === 'CONFLICT' ? 409 : 400, err.message, err.code); return true; }
+    const e = err as { code?: string; message?: string };
+    if (e?.code === 'VALIDATION' || e?.code === 'CONFLICT' || e?.code === 'NOT_FOUND') { sendError(reply, e.code === 'NOT_FOUND' ? 404 : e.code === 'CONFLICT' ? 409 : 400, e.message ?? '', e.code); return true; }
+    return treeErr(reply, err);
+  };
+  app.get('/stock-reconcile-summary', { preHandler: authenticateRequest }, async (req, reply) =>
+    reply.send({ ok: true, data: await reconcileLibrarySummary(getPool(), req.user!.companyId) }));
+  app.get('/:cartelaId/stock-reconcile', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { cartelaId } = req.params as { cartelaId: string };
+    if (!z.string().uuid().safeParse(cartelaId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    const lv2 = z.string().uuid().safeParse((req.query as Record<string, string>).level2Id);
+    try {
+      const data = await computeReconcile(getPool(), req.user!.companyId, cartelaId, lv2.success ? lv2.data : null);
+      const u = req.user!;
+      return reply.send({ ok: true, data, permissions: { move: canTaxonomy(u, 'move'), edit: canTaxonomy(u, 'edit'), undo: canTaxonomy(u, 'undo') } });
+    } catch (err) { if (reconcileErr(reply, err)) return reply; throw err; }
+  });
+  app.get('/:cartelaId/stock-reconcile/rolls', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { cartelaId } = req.params as { cartelaId: string };
+    const q = z.object({ rowKey: z.string().min(1).max(300) }).safeParse(req.query);
+    if (!z.string().uuid().safeParse(cartelaId).success || !q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try { return reply.send({ ok: true, data: await rollsOfStockRow(getPool(), req.user!.companyId, cartelaId, q.data.rowKey) }); }
+    catch (err) { if (reconcileErr(reply, err)) return reply; throw err; }
+  });
+  app.get('/:cartelaId/stock-reconcile/actions', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { cartelaId } = req.params as { cartelaId: string };
+    if (!z.string().uuid().safeParse(cartelaId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    const r = await getPool().query(
+      `SELECT a.id, a.action, a.color_key, a.note, a.reason, a.status, a.created_at, a.undone_at, a.taxonomy_operation_id, a.before_state, a.after_state,
+              (SELECT coalesce(nullif(full_name,''), username) FROM users WHERE id=a.user_id) AS user_name
+         FROM cartela_reconcile_actions a WHERE a.cartela_id=$1 AND a.company_id=$2 ORDER BY a.created_at DESC LIMIT 200`, [cartelaId, req.user!.companyId]);
+    return reply.send({ ok: true, data: r.rows });
+  });
+  app.post('/:cartelaId/stock-reconcile/resolve', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { cartelaId } = req.params as { cartelaId: string };
+    const b = z.object({
+      action: z.enum(['ADOPT_TREE', 'ADOPT_STOCK', 'ADD_SHADE', 'CARTELA_ONLY', 'DEFER']), rowKey: z.string().min(1).max(300),
+      targetCodeCategoryId: z.string().uuid().nullable().optional(), rollIds: z.array(z.string().uuid()).max(5000).optional(),
+      reason: z.string().trim().min(3).max(500), note: z.string().trim().max(1000).nullable().optional(),
+      requestKey: z.string().trim().min(8).max(100), preview: z.boolean().default(true),
+    }).safeParse(req.body);
+    if (!z.string().uuid().safeParse(cartelaId).success || !b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const u = req.user!; const a = b.data.action;
+    const allowed = a === 'ADOPT_TREE' ? canTaxonomy(u, 'move')
+      : a === 'ADOPT_STOCK' ? canTaxonomy(u, 'edit')
+      : a === 'ADD_SHADE' ? canTaxonomy(u, 'move') && canTaxonomy(u, 'edit') : true;
+    if (!allowed) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await resolveReconcile(client, { companyId, userId: userId ?? null, cartelaId }, b.data);
+      await client.query(b.data.preview ? 'ROLLBACK' : 'COMMIT');
+      return reply.status(b.data.preview ? 200 : 201).send({ ok: true, data });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      if (reconcileErr(reply, err)) return reply;
+      throw err;
+    } finally { client.release(); }
+  });
+  app.post('/:cartelaId/stock-reconcile/undo', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { cartelaId } = req.params as { cartelaId: string };
+    const b = z.object({ actionId: z.string().uuid() }).safeParse(req.body);
+    if (!z.string().uuid().safeParse(cartelaId).success || !b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    if (!canTaxonomy(req.user, 'undo')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await undoReconcileAction(client, { companyId, userId: userId ?? null, cartelaId }, b.data.actionId);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      if (reconcileErr(reply, err)) return reply;
+      throw err;
+    } finally { client.release(); }
+  });
+  app.post('/:cartelaId/stock-reconcile/approve', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { cartelaId } = req.params as { cartelaId: string };
+    if (!z.string().uuid().safeParse(cartelaId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    if (!canTaxonomy(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await approveReconcile(client, { companyId, userId: userId ?? null, cartelaId });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      if (reconcileErr(reply, err)) return reply;
       throw err;
     } finally { client.release(); }
   });

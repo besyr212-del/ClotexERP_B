@@ -363,3 +363,47 @@ export async function listCartelaWarehouses(): Promise<CartelaWarehouse[]> {
 export async function saveCartelaWarehouses(warehouseIds: string[]): Promise<void> {
   await apiFetch('/api/cartela/warehouses', { method: 'PUT', body: JSON.stringify({ warehouseIds }) });
 }
+
+// ───── «مطابقة مع المخزون»: شجرة ⟷ مخزون ⟷ كارتيلة ─────
+export type ReconcileStatus = 'MATCHED' | 'TREE_STOCK_NOT_IN_CARTELA' | 'STOCK_NOT_IN_TREE' | 'DIFFERS' | 'TREE_NO_STOCK' | 'CARTELA_NOT_IN_TREE';
+export type ReviewState = 'NOT_REVIEWED' | 'NEEDS_RECONCILE' | 'PARTIAL' | 'APPROVED' | 'NEW_DIFFERENCES';
+export type ReconcileAction = 'ADOPT_TREE' | 'ADOPT_STOCK' | 'ADD_SHADE' | 'CARTELA_ONLY' | 'DEFER';
+export interface ReconcileQty { rolls: number; meters: number; kg: number; availableRolls: number; reservedRolls: number; availableMeters: number; reservedMeters: number; availableKg: number; reservedKg: number }
+export interface ReconcileRow {
+  key: string; colorName: string;
+  treeName: string | null; treeCode: string | null; treeCategoryId: string | null; treeCodeCategoryId: string | null;
+  stockName: string | null; stockCode: string | null; stockColorIds: string[];
+  cartelaName: string | null; cartelaCode: string | null; cartelaColorId: string | null;
+  qty: ReconcileQty; status: ReconcileStatus; related: { source: 'TREE' | 'STOCK' | 'CARTELA'; name: string; code: string }[];
+  suggestedAction: string; deferredNote: string | null; allowedActions: ReconcileAction[];
+}
+export interface ReconcileResult {
+  cartelaId: string; serialNo: string; material: string; dsan: string; treeMatched: boolean; level1Id: string | null; level2Id: string | null;
+  rows: ReconcileRow[]; counts: Record<ReconcileStatus, number>; remaining: number; totals: { rolls: number; meters: number; kg: number };
+  review: { state: ReviewState; approved: boolean; reviewedAt: string | null; reviewedBy: string | null; approvedAt: string | null; approvedBy: string | null; newKeys: string[] };
+}
+export interface ReconcileRoll { id: string; barcode: string; qty: number; entry_basis: string | null; status: string; warehouse: string | null; lot_no: string | null }
+export interface ReconcileResolveResult { action: ReconcileAction; preview: boolean; applied: boolean; summary: Record<string, any>; warnings: string[]; actionId?: string; operationId?: string | null }
+export interface ReconcileActionLog { id: string; action: string; color_key: string | null; note: string | null; reason: string | null; status: string; created_at: string; user_name: string | null }
+export async function fetchStockReconcile(cartelaId: string): Promise<{ data: ReconcileResult; permissions: { move: boolean; edit: boolean; undo: boolean } }> {
+  return await apiFetch(`/api/cartela/${cartelaId}/stock-reconcile`);
+}
+export async function fetchReconcileRolls(cartelaId: string, rowKey: string): Promise<ReconcileRoll[]> {
+  return (await apiFetch<{ ok: boolean; data: { rolls: ReconcileRoll[] } }>(`/api/cartela/${cartelaId}/stock-reconcile/rolls?rowKey=${encodeURIComponent(rowKey)}`)).data.rolls;
+}
+export async function fetchReconcileActions(cartelaId: string): Promise<ReconcileActionLog[]> {
+  return (await apiFetch<{ ok: boolean; data: ReconcileActionLog[] }>(`/api/cartela/${cartelaId}/stock-reconcile/actions`)).data;
+}
+export async function resolveStockReconcile(cartelaId: string, body: { action: ReconcileAction; rowKey: string; targetCodeCategoryId?: string | null; rollIds?: string[]; reason: string; note?: string | null; requestKey: string; preview: boolean }): Promise<ReconcileResolveResult> {
+  return (await apiFetch<{ ok: boolean; data: ReconcileResolveResult }>(`/api/cartela/${cartelaId}/stock-reconcile/resolve`, { method: 'POST', body: JSON.stringify(body) })).data;
+}
+export async function undoStockReconcile(cartelaId: string, actionId: string): Promise<void> {
+  await apiFetch(`/api/cartela/${cartelaId}/stock-reconcile/undo`, { method: 'POST', body: JSON.stringify({ actionId }) });
+}
+export async function approveStockReconcile(cartelaId: string): Promise<ReconcileResult> {
+  return (await apiFetch<{ ok: boolean; data: ReconcileResult }>(`/api/cartela/${cartelaId}/stock-reconcile/approve`, { method: 'POST', body: '{}' })).data;
+}
+export interface ReconcileSummaryRow { cartelaId: string; state: ReviewState; remaining: number; reviewedBy: string | null; reviewedAt: string | null; newKeys: number }
+export async function fetchReconcileSummary(): Promise<ReconcileSummaryRow[]> {
+  return (await apiFetch<{ ok: boolean; data: ReconcileSummaryRow[] }>('/api/cartela/stock-reconcile-summary')).data;
+}
