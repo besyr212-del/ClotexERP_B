@@ -58,8 +58,13 @@ test('cartela stock reconcile: MOSOLIN LINEN 2601 — compare, resolve (all opti
     const cBeige4 = await fc('بيج', 'V4'), cBlue7 = await fc('لبني', 'v7'), cYellow6 = await fc('أصفر', 'V6');
     const wh = (await q("INSERT INTO warehouses(company_id,code,name,fabric_stage) VALUES ($1,'FW','الجاهز','FINISHED') RETURNING id", [co]))[0].id as string;
     let bc = 3960;
-    const roll = async (color: string, qty: number, status = 'AVAILABLE', basis = 'LENGTH') =>
-      (await q("INSERT INTO fabric_rolls(id,company_id,barcode,item_id,color_id,warehouse_id,length_m,status,entry_basis) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id", [randomUUID(), co, String(++bc).padStart(7, '0'), item, color, wh, qty, status, basis]))[0].id as string;
+    const roll = async (color: string, qty: number, status = 'AVAILABLE', basis = 'LENGTH', bypass = true) => {
+      // يحاكي بيانات قديمة متعارضة مع الشجرة (حارس 294 يمنع الإدخال الجديد المتعارض عادةً)
+      if (bypass) await db.query("SET LOCAL app.taxonomy_bulk = 'on'");
+      let rid: string;
+      try { rid = (await q("INSERT INTO fabric_rolls(id,company_id,barcode,item_id,color_id,warehouse_id,length_m,status,entry_basis) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id", [randomUUID(), co, String(++bc).padStart(7, '0'), item, color, wh, qty, status, basis]))[0].id as string; } finally { if (bypass) await db.query("SET LOCAL app.taxonomy_bulk = 'off'"); }
+      return rid;
+    };
     const beigeRolls: string[] = [];
     for (let i = 0; i < 5; i++) beigeRolls.push(await roll(cBeige4, 100 + i));
     beigeRolls.push(await roll(cBeige4, 90, 'RESERVED'));
@@ -123,7 +128,7 @@ test('cartela stock reconcile: MOSOLIN LINEN 2601 — compare, resolve (all opti
     const cBlue2 = await fc('لبني', 'V2');
     await q("SELECT set_config('app.taxonomy_bulk','off',true)"); // الاختبار كله معاملة واحدة؛ بالإنتاج لكل طلب معاملته
     await q('SAVEPOINT g1');
-    await assert.rejects(roll(cBlue2, 10), /تعارض تصنيف/);
+    await assert.rejects(roll(cBlue2, 10, 'AVAILABLE', 'LENGTH', false), /تعارض تصنيف/);
     await q('ROLLBACK TO SAVEPOINT g1');
     const bl = rowOf(r, 'لبني', 'V7');
     const sh = await adm('POST', `/api/cartela/${cid}/stock-reconcile/resolve`, { action: 'ADD_SHADE', rowKey: bl.key, reason: 'درجة لبني مستقلة بعد مراجعة البضاعة', requestKey: 'k-shade-0001', preview: false });
