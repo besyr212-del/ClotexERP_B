@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { DecimalDraftInput } from '../../components/common/DecimalDraftInput';
 import { useServerDraft, DraftSyncUI } from '../../lib/useServerDraft';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
@@ -3993,8 +3994,8 @@ export const InvoiceForm = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {summary.groups.map((group) => (
-                      <tr key={`${group.materialName}-${group.designCode}-${group.unit}-${group.pricePerMeter}`} className="border-t border-slate-100" data-summary-unit={group.unit}>
+                    {summary.groups.map((group, groupIdx) => (
+                      <tr key={`${group.materialName}-${group.designCode}-${group.unit}-${groupIdx}`} className="border-t border-slate-100" data-summary-unit={group.unit}>
                         <td className="p-3 font-bold">{group.materialName}</td>
                         <td className="p-3 font-mono text-xs">{group.designCode}</td>
                         <td className="p-3">{group.colorCount}</td>
@@ -4017,16 +4018,14 @@ export const InvoiceForm = () => {
                             const summaryPriceError =
                               isSales && group.pricePerMeter <= 0 ? t('summary.priceRequired') : '';
                             return (
-                              <div><input
-                                type="number"
-                                min={isSales ? '0.01' : '0'}
+                              <div><DecimalDraftInput
                                 data-invoice-summary-price
                                 data-summary-material={group.materialName}
                                 data-summary-design={group.designCode}
                                 data-summary-unit={group.unit}
                                 value={group.pricePerMeter === 0 ? '' : group.pricePerMeter}
-                                onChange={(event) =>
-                                  updateGroupPrice(group.materialName, group.designCode, group.unit, group.pricePerMeter, event.target.value)
+                                onCommit={(next) =>
+                                  updateGroupPrice(group.materialName, group.designCode, group.unit, group.pricePerMeter, next)
                                 }
                                 onKeyDown={(ev) => {
                                   if (ev.key !== 'Enter' || ev.nativeEvent.isComposing) return;
