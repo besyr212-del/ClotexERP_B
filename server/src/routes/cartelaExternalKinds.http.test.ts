@@ -71,7 +71,10 @@ test('two kinds of external cartelas: TREE linked explicitly, STANDALONE untouch
     await adm('PUT', `/api/fabric/categories/${red}`, { name: 'احمر غامق', code: '', parent_id: d });
     assert.equal((await q('SELECT name_ar FROM cartela_label_colors WHERE cartela_label_id=$1', [stId]))[0].name_ar, 'احمر');
 
-    // 2) مرتبطة بالشجرة عند الإنشاء: تُربط صراحةً وتجلب الألوان بلا مخزون
+        // كارتيلة رئيسية واحدة لكل خامة+دسان: الثانية مرفوضة ما دامت المستقلة بالهوية نفسها
+    const dupG = await gen({ externalKind: 'TREE', treeLevel2Id: d }); assert.equal(dupG.statusCode, 409, dupG.body); assert.equal(dupG.json().code, 'CARTELA_DUPLICATE'); assert.equal(dupG.json().existing.id, stId);
+    await q("UPDATE cartela_labels SET design_no='OLD-300000' WHERE id=$1", [stId]);
+// 2) مرتبطة بالشجرة عند الإنشاء: تُربط صراحةً وتجلب الألوان بلا مخزون
     const tr = await gen({ externalKind: 'TREE', treeLevel2Id: d }); assert.equal(tr.statusCode, 201, tr.body);
     const trId = tr.json().data.id as string;
     assert.ok((await q('SELECT fabric_item_id FROM cartela_labels WHERE id=$1', [trId]))[0].fabric_item_id);
@@ -83,11 +86,19 @@ test('two kinds of external cartelas: TREE linked explicitly, STANDALONE untouch
     assert.equal((await q('SELECT count(*)::int n FROM cartela_labels'))[0].n, cnt);
 
     // 3) قديمة (بلا نوع) وتطابق تام: لا تُربط تلقائياً بالإنشاء ولا بالتعديل
-    const legacy = (await adm('POST', '/api/cartela', { artCode: 'SATIN K', designNo: '300000', title: 'old', colour: 'cOld' })).json().data;
+    // (التكرار القديم موجود بالإنتاج؛ يُحاكى بتعطيل الحارس داخل معاملة الاختبار لأن الإنشاء الجديد صار مرفوضاً)
+    await q('ALTER TABLE cartela_labels DISABLE TRIGGER trg_cartela_labels_identity_guard');
+    const legacyRes = await adm('POST', '/api/cartela', { artCode: 'SATIN K', designNo: '300000', title: 'old', colour: 'cOld' });
+    assert.equal(legacyRes.statusCode, 409, 'الإنشاء العادي مرفوض بالتكرار تطبيقياً قبل الحارس');
+    await q("INSERT INTO cartela_labels(company_id,title,art_code,design_no,serial_no) VALUES ($1,'old','SATIN K','300000','9990')", [co]);
+    await q('ALTER TABLE cartela_labels ENABLE TRIGGER trg_cartela_labels_identity_guard');
+    const legacy = { id: (await q("SELECT id FROM cartela_labels WHERE serial_no='9990'"))[0].id as string };
     assert.equal((await q('SELECT fabric_item_id,external_kind FROM cartela_labels WHERE id=$1', [legacy.id]))[0].fabric_item_id, null);
 
     // 4) التحويل الصريح: معاينة ثم تأكيد؛ الرقم/الباركود/الكود/الاسم/الترتيب لا تتغير
-    const lg = (await adm('POST', '/api/cartela/generate', { title: 'L', artCode: 'SATIN K', designNo: '300000', colour: 'cL', externalKind: 'STANDALONE' })).json().data;
+    await q('ALTER TABLE cartela_labels DISABLE TRIGGER trg_cartela_labels_identity_guard');
+    const lg = (await q("INSERT INTO cartela_labels(company_id,title,art_code,design_no,serial_no,external_kind) VALUES ($1,'L','SATIN K','300000','9991','STANDALONE') RETURNING *", [co]))[0];
+    await q('ALTER TABLE cartela_labels ENABLE TRIGGER trg_cartela_labels_identity_guard');
     for (const [no, code, nm] of [[1, 'V2', 'ازرق'], [2, 'V1', 'احمر'], [3, 'V5', 'اصفر']] as const)
       await q("INSERT INTO cartela_label_colors(company_id,cartela_label_id,color_no,color_code,barcode_code,name_ar,sort_order) VALUES ($1,$2,$3,$4,$5,$6,$3)", [co, lg.id, no, code, `${lg.serial_no}-${code}`, nm]);
     const snap = async () => (await q('SELECT color_no,color_code,barcode_code,name_ar,sort_order FROM cartela_label_colors WHERE cartela_label_id=$1 ORDER BY color_no', [lg.id]));

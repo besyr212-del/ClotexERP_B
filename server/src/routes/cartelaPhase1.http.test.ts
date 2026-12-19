@@ -76,7 +76,11 @@ test('cartela routes: exact link matching, taxonomy color source, historical ref
     const badLink = await adm('PUT', `/api/cartela/${none.id}`, { artCode: 'SHIRT GABARDEEN', designNo: '999999', fabricItemId: items['265003'], serialNo: none.serial_no });
     assert.equal(badLink.statusCode, 409);
 
-    // 3) ربط صحيح بدسان بلا مخزون أصلاً
+        // كارتيلة رئيسية واحدة لكل خامة+دسان: الكارتيلة الخارجية القديمة تمنع الإنشاء الثاني
+    const dupTry = await adm('POST', '/api/cartela/generate', { artCode: 'SHIRT GABARDEEN', designNo: '265002', fabricItemId: items['265002'] });
+    assert.equal(dupTry.statusCode, 409); assert.equal(dupTry.json().code, 'CARTELA_DUPLICATE'); assert.equal(dupTry.json().existing.id, ext.id);
+    await q("UPDATE cartela_labels SET design_no='OLD-265002' WHERE id=$1", [ext.id]);
+// 3) ربط صحيح بدسان بلا مخزون أصلاً
     const ok = await adm('POST', '/api/cartela/generate', { artCode: 'SHIRT GABARDEEN', designNo: '265002', fabricItemId: items['265002'] });
     assert.equal(ok.statusCode, 201);
     const cart = ok.json().data; const serial = cart.serial_no ?? cart.serialNo;

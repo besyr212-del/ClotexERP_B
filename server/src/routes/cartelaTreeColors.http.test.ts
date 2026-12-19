@@ -53,7 +53,7 @@ test('cartela phase 2: colour suggestions from the tree, stock only for quantiti
     const l1 = await cat(null, '', 'GABARDEEN POPLIN'), l2 = await cat(l1, '264400', '');
     const colour = async (name: string, codes: string[], active = true) => { const c3 = await cat(l2, '', name, active); for (const k of codes) await cat(c3, k, ''); return c3; };
     const cV1 = await colour('ابيض', ['V1']), cV2 = await colour('ازرق', ['V2']), cV10 = await colour('بيج', ['V10']);
-    await colour('مكرر الكود', ['V3', 'V4']); await colour('بلا كود', []); await colour('خامل', ['V5'], false);
+    const cMulti = await colour('مكرر الكود', ['V3', 'V4']); await colour('بلا كود', []); await colour('خامل', ['V5'], false);
     // مخزون لـ ابيض V1 فقط (كميات)
     const item = (await q("INSERT INTO fabric_items(company_id,internal_code,supplier_code,name,fabric_stage) VALUES ($1,'IMP-GABARDEEN-POPLIN-264400','264400','GABARDEEN POPLIN','FINISHED') RETURNING id", [co]))[0].id;
     const fcw = (await q("INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,is_active) VALUES ($1,'ابيض','','V1',true) RETURNING id", [co]))[0].id;
@@ -66,10 +66,10 @@ test('cartela phase 2: colour suggestions from the tree, stock only for quantiti
     const other = (await adm('POST', '/api/cartela', { artCode: 'GABARDEEN POPLIN', designNo: '264401', title: 'y' })).json().data;
     const sug = async (id: string) => (await adm('GET', `/api/cartela/${id}/color-suggestions`)).json().data;
     let s = await sug(ext.id);
-    assert.equal(s.treeMatched, true); assert.deepEqual(s.candidates.map((c: any) => c.colorCode), ['V1', 'V2', 'V10'], 'ترتيب طبيعي V2 قبل V10، بلا الخامل');
-    assert.deepEqual(s.candidates.map((c: any) => c.source), ['STOCK', 'TREE', 'TREE'], 'المخزون مصدر كميات فقط');
+    assert.equal(s.treeMatched, true); assert.deepEqual(s.candidates.map((c: any) => c.colorCode), ['V1', 'V2', 'V3', 'V4', 'V10'], 'ترتيب طبيعي V2 قبل V10، بلا الخامل؛ اللون بعدة أكواد (V3/V4) يظهر كل كود كدرجة مستقلة');
+    assert.deepEqual(s.candidates.map((c: any) => c.source), ['STOCK', 'TREE', 'TREE', 'TREE', 'TREE'], 'المخزون مصدر كميات فقط');
     assert.equal(s.candidates[0].stockRolls, 1); assert.equal(s.candidates[0].stockMeters, 113);
-    assert.deepEqual(s.blocked.map((b: any) => b.reason).sort(), ['MULTIPLE_CODES', 'NO_CODE']);
+    assert.deepEqual(s.blocked.map((b: any) => b.reason).sort(), ['NO_CODE']);
     s = await sug(other.id);
     assert.equal(s.treeMatched, false); assert.equal(s.candidates.length, 0, 'دسان مختلف: لا اقتراح');
 
@@ -81,7 +81,7 @@ test('cartela phase 2: colour suggestions from the tree, stock only for quantiti
     assert.equal((await q('SELECT fabric_item_id FROM cartela_labels WHERE id=$1', [other.id]))[0].fabric_item_id, null, 'بلا تطابق: تبقى خارجية');
     const ls = (await adm('GET', '/api/cartela/link-suggestions')).json().data as Array<Record<string, any>>;
     const a1 = ls.find((x) => x.cartela_id === ext.id)!, a2 = ls.find((x) => x.cartela_id === treeOnly.id)!;
-    assert.equal(a1.tree_colors_count, 3); assert.equal(a1.tree_colors_in_stock, 1);
+    assert.equal(a1.tree_colors_count, 5); assert.equal(a1.tree_colors_in_stock, 1);
     assert.equal(a2.rolls_in_stock, 0); assert.equal(a2.tree_colors_count, 1); assert.equal(a2.tree_colors_in_stock, 0);
     assert.ok(!ls.some((x) => x.cartela_id === other.id), 'دسان غير موجود بالشجرة: لا اقتراح');
     const lk2 = await adm('POST', `/api/cartela/${treeOnly.id}/link-tree`, {}); assert.equal(lk2.statusCode, 200, lk2.body);
@@ -101,13 +101,19 @@ test('cartela phase 2: colour suggestions from the tree, stock only for quantiti
     assert.ok(created.every((c: any) => c.barcodeCode.startsWith(`${ext.serial_no}-`)), 'باركود مستقل بنظام الترقيم الحالي');
     const again = await adm('POST', `/api/cartela/${ext.id}/color-suggestions`, { categoryIds: [cV1] });
     assert.equal(again.json().data.created.length, 0, 'لا إضافة مكررة'); assert.equal(again.json().data.skipped.length, 1);
-    s = await sug(ext.id); assert.deepEqual(s.candidates.map((c: any) => c.colorCode), ['V10']); assert.equal(s.alreadyAdded, 2);
+    s = await sug(ext.id); assert.deepEqual(s.candidates.map((c: any) => c.colorCode), ['V3', 'V4', 'V10']); assert.equal(s.alreadyAdded, 2);
 
     // نقرتان متتاليتان لنفس اللون (القفل FOR UPDATE + قيد الفرادة يحميان التزامن الفعلي): لون واحد فقط
     const p1 = await adm('POST', `/api/cartela/${ext.id}/color-suggestions`, { categoryIds: [cV10] }); const p2 = await adm('POST', `/api/cartela/${ext.id}/color-suggestions`, { categoryIds: [cV10] });
     assert.equal(p1.json().data.created.length + p2.json().data.created.length, 1, 'نقرة مزدوجة لا تكرر اللون');
-    assert.equal((await q('SELECT count(*)::int n FROM cartela_label_colors WHERE cartela_label_id=$1', [ext.id]))[0].n, 3);
-    assert.equal((await q('SELECT count(DISTINCT barcode_code)::int n FROM cartela_label_colors WHERE cartela_label_id=$1', [ext.id]))[0].n, 3, 'لا تكرار باركودات');
+    // لون بدرجتين (V3/V4): اختيار معرّف اللون الملتبس لا يضيف شيئاً؛ واختيار معرّفي الكودين يضيف الدرجتين (لبني V2 لا يخفي لبني V7)
+    const amb = await adm('POST', `/api/cartela/${ext.id}/color-suggestions`, { categoryIds: [cMulti] });
+    assert.equal(amb.json().data.created.length, 0, 'معرّف لون بعدة أكواد ملتبس: لا إضافة');
+    const multiCodes = (await q('SELECT id FROM fabric_categories WHERE parent_id=$1 ORDER BY code', [cMulti])).map((r: any) => r.id as string);
+    const addM = await adm('POST', `/api/cartela/${ext.id}/color-suggestions`, { categoryIds: multiCodes });
+    assert.deepEqual(addM.json().data.created.map((c: any) => c.colorCode), ['V3', 'V4'], 'الدرجتان بكودين مختلفين لنفس اسم اللون');
+    assert.equal((await q('SELECT count(*)::int n FROM cartela_label_colors WHERE cartela_label_id=$1', [ext.id]))[0].n, 5);
+    assert.equal((await q('SELECT count(DISTINCT barcode_code)::int n FROM cartela_label_colors WHERE cartela_label_id=$1', [ext.id]))[0].n, 5, 'لا تكرار باركودات');
 
     // تعريف لون جديد بالشجرة بعد الحفظ => يظهر فوراً كاقتراح، ثم يُلغى بخموله
     const cNew = await colour('اخضر', ['V11']);

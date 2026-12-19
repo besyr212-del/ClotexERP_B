@@ -45,7 +45,7 @@ export function TaxonomyManagerModal({ focusCategoryId, onClose, onSaveAndAdd }:
   );
 }
 
-const key = (c: { categoryId: string }) => c.categoryId;
+const key = (c: { categoryId: string; codeCategoryId?: string }) => c.codeCategoryId || c.categoryId;
 const stockText = (c: { stockRolls: number; stockMeters: number }) => `${c.stockRolls} توب — ${Math.round(c.stockMeters * 100) / 100} م`;
 
 /**
@@ -210,7 +210,7 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
                 </div>
                 <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-1" data-testid="tree-candidates">
                   {candidates.map((c) => (
-                    <li key={c.categoryId}>
+                    <li key={key(c)}>
                       <label className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50">
                         <input type="checkbox" checked={picked.has(key(c))} onChange={() => toggle(key(c))} />
                         <span className="font-mono font-bold text-slate-900" dir="ltr">{c.colorCode}</span>
@@ -225,6 +225,21 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
                 </ul>
               </>
             )
+          )}
+
+          {data && (data.stockUnmapped?.length ?? 0) > 0 && (
+            <details className="rounded-lg border border-violet-200 bg-violet-50 p-2 text-xs text-violet-900" data-testid="stock-unmapped">
+              <summary className="cursor-pointer font-bold">{data.stockUnmapped!.length} لون بالمخزون غير معرّف بالشجرة (للمراجعة)</summary>
+              <ul className="mt-1 space-y-1">
+                {data.stockUnmapped!.map((u) => (
+                  <li key={`${u.colorName}|${u.colorCode}`} className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold" dir="ltr">{u.colorCode}</span>
+                    <span className="flex-1">{u.colorName} — {u.reason === 'CODE_DIFFERS' ? `الكود يختلف عن الشجرة (${u.treeCodes.join('، ')})` : u.reason === 'NAME_DIFFERS' ? `الاسم يختلف عن الشجرة (${u.treeNames.join('، ')})` : 'غير موجود بالشجرة'} · {stockText(u)}</span>
+                    <button type="button" disabled={busy || !data.level2Id} className="rounded bg-violet-600 px-2 py-1 font-bold text-white disabled:opacity-50" onClick={async () => { setBusy(true); try { await addColorToTreeFromCartela(cartelaId, { name: u.colorName, code: u.colorCode, level2Id: data.level2Id }); onChanged(); await load(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّرت الإضافة للشجرة' }); } finally { setBusy(false); } }}>إضافة للشجرة</button>
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
 
           {data && data.blocked.length > 0 && (

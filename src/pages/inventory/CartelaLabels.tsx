@@ -230,6 +230,16 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
   const [registryPreview, setRegistryPreview] = useState<{ id: string; html: string } | null>(null);
   /** نافذة اقتراح الألوان الفرعية من الشجرة (واحدة لكل المسارات). تخطّيها يغلقها فقط ويبقى الزر الدائم. */
   const [treeModal, setTreeModal] = useState<{ cartelaId: string } | null>(null);
+  /** كارتيلة رئيسية موجودة بنفس الخامة+الدسان (رفض 409 CARTELA_DUPLICATE من الخادم) */
+  const [dupInfo, setDupInfo] = useState<{ id: string; serialNo: string; message: string } | null>(null);
+  const reportSaveError = (e: unknown, fallback: string) => {
+    const body = (e as { body?: { code?: string; existing?: { id?: string; serialNo?: string } } })?.body;
+    if (body?.code === 'CARTELA_DUPLICATE' && body.existing?.id) {
+      setDupInfo({ id: body.existing.id, serialNo: body.existing.serialNo ?? '', message: e instanceof Error ? e.message : '' });
+      return;
+    }
+    showToast({ type: 'error', message: e instanceof Error ? e.message : fallback });
+  };
   /** نافذة «إدارة التصنيفات والألوان» من شاشة الكارتيلة (شجرة /inventory/categories نفسها) */
   const [taxonomyOpen, setTaxonomyOpen] = useState(false);
   // عدد الألوان الجديدة المتاحة للكارتيلة المحددة (من شجرة التصنيفات الفعالة) — يُحدَّث فوراً عند أي تعديل بالتصنيفات
@@ -735,7 +745,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
         }
       }
     } catch (e) {
-      showToast({ type: 'error', message: e instanceof Error ? e.message : t('toast.generateFailed') });
+      reportSaveError(e, t('toast.generateFailed'));
     } finally {
       setSaving(false);
     }
@@ -791,7 +801,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       showToast({ type: 'success', message: t('toast.updateSaved') });
       scrollToColorsPanel();
     } catch (e) {
-      showToast({ type: 'error', message: e instanceof Error ? e.message : t('toast.updateSaveFailed') });
+      reportSaveError(e, t('toast.updateSaveFailed'));
     } finally {
       setSaving(false);
     }
@@ -818,7 +828,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
         }),
       });
     } catch (e) {
-      showToast({ type: 'error', message: e instanceof Error ? e.message : t('toast.saveAsNewFailed') });
+      reportSaveError(e, t('toast.saveAsNewFailed'));
     } finally {
       setSaving(false);
     }
@@ -1970,6 +1980,18 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
               {convertPv.treeMatched && (
                 <button type="button" disabled={convertBusy} data-testid="convert-confirm" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" onClick={async () => { setConvertBusy(true); try { const r = await convertCartelaToTree(selectedId); setConvertPv(null); showToast({ type: 'success', message: `تم التحويل وربط ${r.linkedColours} لوناً مطابقاً` }); await loadOne(selectedId); await loadList(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'فشل التحويل' }); } finally { setConvertBusy(false); } }}>تأكيد التحويل</button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+      {dupInfo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" data-testid="cartela-dup-dialog">
+          <div className="w-full max-w-md rounded-xl bg-white p-4 shadow-xl">
+            <h3 className="mb-2 text-base font-bold text-rose-700">كارتيلة مكررة</h3>
+            <p className="mb-4 text-sm text-slate-700">{dupInfo.message}</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700" onClick={() => setDupInfo(null)}>إغلاق</button>
+              <button type="button" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white" data-testid="cartela-dup-open" onClick={() => { const id = dupInfo.id; setDupInfo(null); void loadOne(id); setTreeModal({ cartelaId: id }); }}>فتح الكارتيلة الأصلية وإضافة الألوان إليها</button>
             </div>
           </div>
         </div>

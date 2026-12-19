@@ -1,6 +1,7 @@
 import { cleanCartelaDesignNo } from '../utils/cartelaDesignNo.js';
 import type { PoolClient } from 'pg';
 import { validateManualCartelaSerialNo } from './cartelaSerialService.js';
+import { findCartelaByIdentity } from './cartelaIdentityService.js';
 
 type OrderLineCartelaHint = {
   referenceBarcode?: string | null;
@@ -52,6 +53,8 @@ export async function ensureCartelaDraftsFromOrderLines(
     const designNo = cleanCartelaDesignNo(line.rollNo);
     const artCode = (line.dsamNumber ?? '').trim() || (line.materialName ?? '').trim() || designNo;
     const title = (line.materialName ?? '').trim() || artCode || serial;
+    // كارتيلة رئيسية موجودة لنفس الخامة والدسان: لا مسودة مكررة (تُستخدم الأصلية)
+    if (await findCartelaByIdentity(client, companyId, { artCode: artCode || title, designNo })) continue;
 
     await client.query(
       `INSERT INTO cartela_labels (

@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
-import { sendError } from '../middleware/errorHandler.js';
+import { sendError, globalErrorHandler } from '../middleware/errorHandler.js';
+import { CartelaDuplicateError, assertNoDuplicateCartela, translateIdentityDbError } from '../services/cartelaIdentityService.js';
 import { allocateCartelaSerialNo, resolveCartelaSerialNo, validateManualCartelaSerialNo } from '../services/cartelaSerialService.js';
 import { TreeColorError, addColorToTreeFromCartela, addTreeColorsToCartela, computeTreeColorSuggestions, convertCartelaToTree, linkCartelaToTree, previewConvertToTree, treeColorSummary } from '../services/cartelaTreeColorService.js';
 import { SiblingError, cloneCartelaToSiblings, listSiblingColors } from '../services/cartelaSiblingService.js';
@@ -195,6 +196,15 @@ function mapCartelaDbError(reply: FastifyReply, err: unknown): boolean {
 }
 
 export const cartelaRoutes: FastifyPluginAsync = async (app) => {
+  // تكرار الكارتيلة الرئيسية (خامة+دسان): 409 برسالة ومعرّف الكارتيلة الأصلية لفتحها وإضافة الألوان إليها — من فحص التطبيق أو من حارس قاعدة البيانات.
+  app.setErrorHandler(async (error, request, reply) => {
+    const dup = error instanceof CartelaDuplicateError ? error : await translateIdentityDbError(getPool(), error).catch(() => null);
+    if (dup) {
+      return reply.status(409).send({ ok: false, message: dup.message, code: 'CARTELA_DUPLICATE', existing: dup.existing });
+    }
+    return globalErrorHandler(error as never, request, reply);
+  });
+
   app.get('/fiber-types', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     try {
@@ -457,34 +467,10 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       } else if (resolvedVariantId || d.fabricColorId) {
         await client.query('ROLLBACK');
         return sendError(reply, 400, 'اللون/الفاريانت يتطلب اختيار الخامة أولاً', 'VALIDATION');
-      } else {
-        // كارتيله خارجية غير مرتبطة بخامة — لا يوجد قيد قاعدة بيانات يمنع
-        // تكرارها (كود التصميم حر نصياً)؛ نفس اسم الخامة/كود التصميم/اللون
-        // معاً يُعتبَر "نفس الكارتيله موجودة أصلاً" ويُمنَع تكرارها بتحذير
-        // واضح، لا إنشاء صامت لنسخة مكررة.
-        const art = d.artCode.trim();
-        const design = cleanCartelaDesignNo(d.designNo);
-        const colour = d.colour.trim();
-        if (art) {
-          const dupExternal = await client.query(
-            `SELECT id FROM cartela_labels
-              WHERE company_id=$1 AND fabric_item_id IS NULL
-                AND lower(trim(art_code))=lower($2)
-                AND lower(trim(design_no))=lower($3)
-                AND lower(trim(colour))=lower($4)`,
-            [companyId, art, design, colour],
-          );
-          if (dupExternal.rows.length) {
-            await client.query('ROLLBACK');
-            return sendError(
-              reply,
-              409,
-              'يوجد كارتيله بنفس كود التصميم ورقم الدسان واللون مسبقاً — عدّلي أحدها أو استخدمي الكارتيله الموجودة',
-              'DUPLICATE',
-            );
-          }
-        }
       }
+
+      // كارتيلة رئيسية واحدة لكل (الفرع + الخامة + الدسان): مرتبطة أو خارجية؛ اختلاف اللون/المواصفات لا يبرر كارتيلة ثانية.
+      await assertNoDuplicateCartela(client, companyId, { fabricItemId: d.fabricItemId ?? null, artCode: d.artCode.trim(), designNo: cleanCartelaDesignNo(d.designNo), fabricVariantId: resolvedVariantId }, null);
 
       const autoSerial = await allocateCartelaSerialNo(client, companyId);
       const serialNo = resolveCartelaSerialNo(d.serialNo, autoSerial);
@@ -609,6 +595,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         const title = d.title.trim() || d.artCode.trim() || resolvedSerial;
         const artCode = d.artCode.trim() || title;
         const designNo = cleanCartelaDesignNo(d.designNo);
+        await assertNoDuplicateCartela(client, companyId, { artCode, designNo }, null);
 
         const row = await client.query(
           `INSERT INTO cartela_labels (
@@ -636,6 +623,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         client.release();
       }
     } catch (err) {
+      if (err instanceof CartelaDuplicateError) throw err;
       if (mapCartelaDbError(reply, err)) return reply;
       throw err;
     }
@@ -1178,6 +1166,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
+      await assertNoDuplicateCartela(client, companyId, { artCode: d.artCode.trim(), designNo: cleanCartelaDesignNo(d.designNo) }, null);
       const autoSerial = await allocateCartelaSerialNo(client, companyId);
       const serialNo = resolveCartelaSerialNo(d.serialNo, autoSerial);
       const row = await client.query(

@@ -29,6 +29,14 @@ export type TreeColorCandidate = {
 
 export type TreeColorBlocked = { categoryId: string; colorName: string; reason: 'NO_CODE' | 'MULTIPLE_CODES' | 'INVALID_CODE'; codes: string[] };
 
+/** لون بالمخزون (اسم+كود) غير معرّف بالشجرة تحت هذه الخامة+الدسان: للمراجعة (إضافته للشجرة والكارتيلة أو تصحيح ارتباطه). */
+export type StockUnmappedColor = {
+  colorName: string; colorCode: string; stockRolls: number; stockMeters: number;
+  reason: 'CODE_DIFFERS' | 'NAME_DIFFERS' | 'NOT_IN_TREE';
+  /** أكواد الشجرة لنفس اسم اللون (CODE_DIFFERS) */ treeCodes: string[];
+  /** أسماء الشجرة لنفس الكود (NAME_DIFFERS) */ treeNames: string[];
+};
+
 export type TreeColorSuggestions = {
   cartelaId: string;
   linked: boolean;
@@ -40,6 +48,8 @@ export type TreeColorSuggestions = {
   level2Id: string | null;
   candidates: TreeColorCandidate[];
   blocked: TreeColorBlocked[];
+  /** ألوان بالمخزون غير معرّفة بالشجرة (للمراجعة) — لا تُضاف تلقائياً. */
+  stockUnmapped: StockUnmappedColor[];
   alreadyAdded: number;
   /** كارتيلة خارجية مستقلة بحتة: لا اقتراحات ولا ربط ولا تأثر بالشجرة إلا بتحويل صريح. */
   standalone: boolean;
@@ -101,7 +111,7 @@ async function matchTreeNodes(db: Db, companyId: string, material: string, dsan:
 export async function computeTreeColorSuggestions(db: Db, companyId: string, cartelaId: string, cartela?: CartelaRow, chosenLevel2Id?: string | null): Promise<TreeColorSuggestions> {
   const c = cartela ?? await loadCartela(db, companyId, cartelaId);
   const { material, dsan } = identityOf(c);
-  const base: TreeColorSuggestions = { cartelaId, linked: !!c.fabric_item_id, treeMatched: false, material, dsan, level1Id: null, level2Id: null, candidates: [], blocked: [], alreadyAdded: 0, standalone: !c.fabric_item_id && c.external_kind === 'STANDALONE', ambiguousMatches: [], identityMismatch: null };
+  const base: TreeColorSuggestions = { cartelaId, linked: !!c.fabric_item_id, treeMatched: false, material, dsan, level1Id: null, level2Id: null, candidates: [], blocked: [], stockUnmapped: [], alreadyAdded: 0, standalone: !c.fabric_item_id && c.external_kind === 'STANDALONE', ambiguousMatches: [], identityMismatch: null };
   if (base.standalone) return base;
   const own = String(c.design_no ?? '').trim();
   if (c.fabric_item_id && own && dsan && own.toLowerCase() !== dsan.toLowerCase()) {
@@ -143,17 +153,36 @@ export async function computeTreeColorSuggestions(db: Db, companyId: string, car
         AND lower(btrim(fi.name)) = lower($2) AND lower(${commercialItemCodeSql('fi')}) = lower($3)
       GROUP BY 1, 2`, [companyId, material || (await db.query('SELECT name FROM fabric_categories WHERE id=$1', [hit.l1])).rows[0]?.name || '', dsan]);
   const stockKey = (colour: string, code: string) => `${colour.toLowerCase()}|${normalizeColorCode(code)}`;
+  const treeKeys = new Set<string>();
   const stockMap = new Map(stock.rows.map((s) => [stockKey(String(s.colour), String(s.code)), { rolls: Number(s.rolls), meters: Number(s.meters) }]));
 
   for (const [l3, e] of byColour) {
     if (!e.codes.length) { base.blocked.push({ categoryId: l3, colorName: e.name, reason: 'NO_CODE', codes: [] }); continue; }
-    if (e.codes.length > 1) { base.blocked.push({ categoryId: l3, colorName: e.name, reason: 'MULTIPLE_CODES', codes: e.codes.map((k) => k.code) }); continue; }
-    const k = e.codes[0];
-    if (validateColorCode(k.code)) { base.blocked.push({ categoryId: l3, colorName: e.name, reason: 'INVALID_CODE', codes: [k.code] }); continue; }
-    if (added.has(normalizeColorCode(k.code))) { base.alreadyAdded += 1; continue; }
-    const st = stockMap.get(stockKey(e.name, k.code));
-    base.candidates.push({ categoryId: l3, codeCategoryId: k.id, colorName: e.name, colorCode: k.code, source: st && st.rolls > 0 ? 'STOCK' : 'TREE', stockRolls: st?.rolls ?? 0, stockMeters: st?.meters ?? 0 });
+    // درجات متعددة لنفس اسم اللون بأكواد مختلفة (لبني V2 / لبني V7): كل كود لون مستقل؛ وجود أحدها لا يخفي الآخر.
+    for (const k of e.codes) {
+      if (validateColorCode(k.code)) { base.blocked.push({ categoryId: l3, colorName: e.name, reason: 'INVALID_CODE', codes: [k.code] }); continue; }
+      treeKeys.add(stockKey(e.name, k.code));
+      if (added.has(normalizeColorCode(k.code))) { base.alreadyAdded += 1; continue; }
+      const st = stockMap.get(stockKey(e.name, k.code));
+      base.candidates.push({ categoryId: l3, codeCategoryId: k.id, colorName: e.name, colorCode: k.code, source: st && st.rolls > 0 ? 'STOCK' : 'TREE', stockRolls: st?.rolls ?? 0, stockMeters: st?.meters ?? 0 });
+    }
   }
+  // ألوان المخزون غير المعرّفة بالشجرة (اسم+كود) وغير المضافة للكارتيلة: تُعرض للمراجعة لا تُهمل.
+  const treeNamesByCode = new Map<string, Set<string>>(); const treeCodesByName = new Map<string, Set<string>>();
+  for (const e of byColour.values()) for (const k of e.codes) {
+    const nc = normalizeColorCode(k.code); const nn = e.name.toLowerCase();
+    (treeNamesByCode.get(nc) ?? treeNamesByCode.set(nc, new Set()).get(nc)!).add(e.name);
+    (treeCodesByName.get(nn) ?? treeCodesByName.set(nn, new Set()).get(nn)!).add(k.code);
+  }
+  for (const s of stock.rows) {
+    const name = String(s.colour ?? '').trim(); const code = normalizeColorCode(String(s.code ?? ''));
+    if (!name && !code) continue;
+    if (treeKeys.has(stockKey(name, code))) continue;
+    if (code && added.has(code)) continue;
+    const tn = [...(treeNamesByCode.get(code) ?? [])]; const tc = [...(treeCodesByName.get(name.toLowerCase()) ?? [])];
+    base.stockUnmapped.push({ colorName: name, colorCode: code, stockRolls: Number(s.rolls), stockMeters: Number(s.meters), reason: tc.length ? 'CODE_DIFFERS' : tn.length ? 'NAME_DIFFERS' : 'NOT_IN_TREE', treeCodes: tc, treeNames: tn });
+  }
+  base.stockUnmapped.sort((a, b) => naturalCmp(a.colorCode || a.colorName, b.colorCode || b.colorName));
   base.candidates.sort((a, b) => naturalCmp(a.colorCode, b.colorCode));
   return base;
 }
@@ -189,11 +218,17 @@ export async function addTreeColorsToCartela(client: PoolClient, companyId: stri
   if (sug.identityMismatch) throw new TreeColorError(sug.identityMismatch, 'CONFLICT');
   if (sug.ambiguousMatches.length) throw new TreeColorError('يوجد أكثر من تصنيف محتمل لهذه الخامة والدسان — حدّد التصنيف الصحيح أولاً', 'VALIDATION');
   if (!sug.treeMatched) throw new TreeColorError('لا يوجد تطابق مؤكد بين الكارتيلة وشجرة التصنيفات (الخامة + كود الدسان) — اربطيها أو عرّفي التصنيف أولاً', 'VALIDATION');
-  const byId = new Map(sug.candidates.map((x) => [x.categoryId, x]));
+  // المعرّف المعتمد = معرّف عقدة الكود (المستوى 4) لأن اللون الواحد قد يحمل عدة أكواد؛ ويُقبل معرّف اللون (المستوى 3) القديم إن كان له كود واحد فقط.
+  const byId = new Map<string, (typeof sug.candidates)[number]>(sug.candidates.map((x) => [x.codeCategoryId, x]));
+  const perL3 = new Map<string, number>(); for (const x of sug.candidates) perL3.set(x.categoryId, (perL3.get(x.categoryId) ?? 0) + 1);
+  for (const x of sug.candidates) if (perL3.get(x.categoryId) === 1) byId.set(x.categoryId, x);
   const out: AddTreeColorsResult = { created: [], skipped: [] };
   const stage = c.item_stage === 'RAW' || c.item_stage === 'FINISHED' ? c.item_stage : 'FINISHED';
+  const seenCand = new Set<string>();
   for (const id of [...new Set(categoryIds)]) {
     const cand = byId.get(id);
+    if (cand && seenCand.has(cand.codeCategoryId)) continue;
+    if (cand) seenCand.add(cand.codeCategoryId);
     if (!cand) { out.skipped.push({ colorCode: '', colorName: '', message: 'اللون غير متاح للإضافة (مضاف مسبقاً أو غير فعّال أو غير مطابق)' }); continue; }
     await client.query('SAVEPOINT tree_color');
     try {
@@ -285,7 +320,7 @@ export async function addColorToTreeFromCartela(
     l4 = (await client.query<{ id: string }>(`INSERT INTO fabric_categories(company_id,parent_id,code,name,fabric_stage) VALUES ($1,$2,$3,'',$4) RETURNING id`, [companyId, l3, code, stage4])).rows[0].id;
     createdCode = true;
   }
-  const added = input.addToCartela === false ? null : await addTreeColorsToCartela(client, companyId, cartelaId, [l3], l2);
+  const added = input.addToCartela === false ? null : await addTreeColorsToCartela(client, companyId, cartelaId, [l4], l2);
   return { categoryId: l3, codeCategoryId: l4, createdColour, createdCode, added };
 }
 

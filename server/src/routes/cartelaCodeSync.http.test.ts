@@ -58,7 +58,10 @@ test('tree colour-code edit reaches only the cartelas of the same material+dsan 
     const B = await mk('MAT B', '270000', 'احمر', 'V1');
     const item = (await q("INSERT INTO fabric_items(company_id,internal_code,supplier_code,name) VALUES ($1,'265000','265000','MAT A') RETURNING id", [co]))[0].id as string;
     const linked = (await q("INSERT INTO cartela_labels(company_id,title,art_code,design_no,serial_no,fabric_item_id) VALUES ($1,'a','MAT A','265000','0001',$2) RETURNING id", [co, item]))[0].id as string;
+    // تكرار قديم (خارجية بهوية المرتبطة نفسها) موجود فعلياً بالإنتاج: نُنشئه بتعطيل حارس الهوية داخل معاملة الاختبار فقط
+    await q('ALTER TABLE cartela_labels DISABLE TRIGGER trg_cartela_labels_identity_guard');
     const external = (await q("INSERT INTO cartela_labels(company_id,title,art_code,design_no,serial_no) VALUES ($1,'e','MAT A','265000','0002') RETURNING id", [co]))[0].id as string;
+    await q('ALTER TABLE cartela_labels ENABLE TRIGGER trg_cartela_labels_identity_guard');
     const otherMat = (await q("INSERT INTO cartela_labels(company_id,title,art_code,design_no,serial_no) VALUES ($1,'b','MAT B','270000','0003') RETURNING id", [co]))[0].id as string;
     for (const [c, s] of [[linked, '0001'], [external, '0002'], [otherMat, '0003']]) await q("INSERT INTO cartela_label_colors(company_id,cartela_label_id,color_no,color_code,barcode_code,name_ar,sort_order) VALUES ($1,$2,1,'V1',$3,'احمر',1)", [co, c, `${s}-V1`]);
     const code = async (id: string) => (await q('SELECT color_code,barcode_code FROM cartela_label_colors WHERE cartela_label_id=$1', [id]))[0];
