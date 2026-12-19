@@ -458,12 +458,12 @@ export async function approveReconcile(client: PoolClient, ctx: { companyId: str
 
 /** ملخص حالة المراجعة لكل كارتيلة (مكتبة الكارتيلات). */
 export async function reconcileLibrarySummary(db: Db, companyId: string) {
-  const cs = await db.query<{ id: string }>(`SELECT id FROM cartela_labels WHERE company_id=$1 ORDER BY updated_at DESC LIMIT 1000`, [companyId]);
-  const out: Array<{ cartelaId: string; state: ReviewState; remaining: number; reviewedBy: string | null; reviewedAt: string | null; newKeys: number }> = [];
+  const cs = await db.query<{ id: string; serial_no: string }>(`SELECT id, serial_no FROM cartela_labels WHERE company_id=$1 ORDER BY updated_at DESC LIMIT 1000`, [companyId]);
+  const out: Array<{ serialNo: string; cartelaId: string; state: ReviewState; remaining: number; reviewedBy: string | null; reviewedAt: string | null; newKeys: number }> = [];
   for (const c of cs.rows) {
     try {
       const r = await computeReconcile(db, companyId, c.id);
-      out.push({ cartelaId: c.id, state: r.review.state, remaining: r.remaining, reviewedBy: r.review.reviewedBy, reviewedAt: r.review.reviewedAt, newKeys: r.review.newKeys.length });
+      out.push({ serialNo: c.serial_no, cartelaId: c.id, state: r.review.state, remaining: r.remaining, reviewedBy: r.review.reviewedBy, reviewedAt: r.review.reviewedAt, newKeys: r.review.newKeys.length });
     } catch { /* كارتيلة بلا هوية صالحة: تُهمل */ }
   }
   return out;

@@ -403,7 +403,7 @@ export async function undoStockReconcile(cartelaId: string, actionId: string): P
 export async function approveStockReconcile(cartelaId: string): Promise<ReconcileResult> {
   return (await apiFetch<{ ok: boolean; data: ReconcileResult }>(`/api/cartela/${cartelaId}/stock-reconcile/approve`, { method: 'POST', body: '{}' })).data;
 }
-export interface ReconcileSummaryRow { cartelaId: string; state: ReviewState; remaining: number; reviewedBy: string | null; reviewedAt: string | null; newKeys: number }
+export interface ReconcileSummaryRow { serialNo?: string; cartelaId: string; state: ReviewState; remaining: number; reviewedBy: string | null; reviewedAt: string | null; newKeys: number }
 export async function fetchReconcileSummary(): Promise<ReconcileSummaryRow[]> {
   return (await apiFetch<{ ok: boolean; data: ReconcileSummaryRow[] }>('/api/cartela/stock-reconcile-summary')).data;
 }

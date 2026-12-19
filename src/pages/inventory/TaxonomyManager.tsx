@@ -11,9 +11,10 @@ import { listWarehouses } from '../../lib/api/warehousesApi';
 import { SearchSelect } from './taxonomy/SearchSelect';
 import { InfoCard, BeforeAfterBox, stateBadge } from './taxonomy/InfoCard';
 import { ConflictsTab } from './taxonomy/ConflictsTab';
+import { ReconcileReviewTab } from './taxonomy/ReconcileReviewTab';
 import { useScreenState } from '../../lib/navState';
 
-type Tab = 'tree' | 'audit' | 'conflicts' | 'correction' | 'reclass' | 'log';
+type Tab = 'tree' | 'audit' | 'conflicts' | 'reconcile' | 'correction' | 'reclass' | 'log';
 type Action =
   | { kind: 'edit-item'; itemId: string; name: string; code: string }
   | { kind: 'edit-color'; colorId: string; itemId: string; nameAr: string; code: string }
@@ -226,7 +227,7 @@ export default function TaxonomyManager() {
         ))}
       </div>
       <div className="flex gap-2 border-b">
-        {([['tree', 'الشجرة'], ['audit', 'تدقيق التصنيفات'], ['conflicts', 'قرارات التعارض'], ['correction', 'تصحيح من تدقيق الاستيراد'], ['reclass', 'معاينة إعادة تصنيف مستودع خام'], ['log', 'سجل العمليات']] as const).map(([k, l]) => (
+        {([['tree', 'الشجرة'], ['audit', 'تدقيق التصنيفات'], ['conflicts', 'قرارات التعارض'], ['reconcile', 'مراجعة تعارض الشجرة/المخزون'], ['correction', 'تصحيح من تدقيق الاستيراد'], ['reclass', 'معاينة إعادة تصنيف مستودع خام'], ['log', 'سجل العمليات']] as const).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setTab(k)} className={`px-3 py-2 text-sm ${tab === k ? 'border-b-2 border-blue-600 font-semibold' : 'text-slate-500'}`}>{l}</button>
         ))}
         {busy && <Loader2 className="mt-2 h-4 w-4 animate-spin" />}
@@ -424,6 +425,8 @@ export default function TaxonomyManager() {
       <div hidden={tab !== 'conflicts'}>
         <ConflictsTab stage={stage} active={tab === 'conflicts'} warehouses={allWhs} onMsg={setMsg} onChanged={() => void loadTree()} />
       </div>
+
+      <div hidden={tab !== 'reconcile'}><ReconcileReviewTab active={tab === 'reconcile'} onMsg={(text) => setMsg({ ok: true, text })} /></div>
 
       {tab === 'correction' && (
         <div className="space-y-3 text-sm">
