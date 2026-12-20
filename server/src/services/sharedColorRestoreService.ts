@@ -52,12 +52,27 @@ export async function planSharedColorRestore(db: Db, companyId: string, evidence
 }
 
 export async function applySharedColorRestore(client: PoolClient, companyId: string, cases: RestoreCase[], approvalNote: string) {
-  const done: Array<{ colorId: string; itemIds: string[]; detached: number }> = [];
+  const done: Array<{ colorId: string; itemIds: string[]; detached: number; variants: Array<{ variantId: string; variantCode: string; itemId: string; fromColorId: string; toColorId: string }> }> = [];
   for (const k of cases) {
     if (!k.items.length) continue;
     const reason = `استعادة لون مشترك تضرر بخلل الألوان المشتركة: ${k.colorName} ${k.currentCode} → ${k.oldCode} (الدليل: ${k.source}). ${approvalNote}`;
     const r = await retargetItemColors(client, companyId, k.items.map((i) => i.itemId), [k.colorId], { code: k.oldCode }, reason);
-    done.push({ colorId: k.colorId, itemIds: k.items.map((i) => i.itemId), detached: r.detached });
+    // تعريفات الـvariant لنفس الخامات تتبع اللون المستعاد أيضاً (لا يغطيها retargetItemColors): فقط إن بقي الماستر المشترك بكوده الحالي
+    // (أي جرى فصل لا تعديل في مكانه) ووُجد الهدف المطابق (الاسم + الكود القديم). كل variant يُسجَّل بقيمه القديمة للعكس اليدوي.
+    const variants: Array<{ variantId: string; variantCode: string; itemId: string; fromColorId: string; toColorId: string }> = [];
+    const master = (await client.query<{ color_code: string | null }>(`SELECT color_code FROM fabric_colors WHERE id=$1 AND company_id=$2`, [k.colorId, companyId])).rows[0];
+    if (master && String(master.color_code ?? '').trim().toLowerCase() === String(k.currentCode).trim().toLowerCase()) {
+      const target = (await client.query<{ id: string }>(
+        `SELECT id FROM fabric_colors WHERE company_id=$1 AND id<>$2 AND is_active AND lower(btrim(coalesce(name_ar,'')))=lower(btrim($3)) AND lower(btrim(coalesce(color_code,'')))=lower(btrim($4)) ORDER BY created_at LIMIT 1`,
+        [companyId, k.colorId, k.colorName, k.oldCode])).rows[0]?.id;
+      if (target) {
+        const moved = await client.query<{ id: string; variant_code: string; item_id: string }>(
+          `UPDATE fabric_item_variants SET color_id=$4, updated_at=now() WHERE company_id=$1 AND color_id=$2 AND item_id = ANY($3::uuid[]) RETURNING id, variant_code, item_id`,
+          [companyId, k.colorId, k.items.map((i) => i.itemId), target]);
+        for (const v of moved.rows) variants.push({ variantId: v.id, variantCode: v.variant_code, itemId: v.item_id, fromColorId: k.colorId, toColorId: target });
+      }
+    }
+    done.push({ colorId: k.colorId, itemIds: k.items.map((i) => i.itemId), detached: r.detached, variants });
   }
   return done;
 }

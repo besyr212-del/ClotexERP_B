@@ -42,7 +42,7 @@ export function EntryConflictDialog() {
   });
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-3" role="dialog" aria-modal="true" dir="rtl" data-testid="entry-conflict-dialog">
+    <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-3" role="dialog" aria-modal="true" dir="rtl" data-testid="entry-conflict-dialog">
       <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-4 shadow-xl">
         <h3 className="mb-2 text-lg font-bold text-red-700">تعارض مع التصنيف المعتمد</h3>
         <p className="mb-3 rounded bg-red-50 p-2 text-sm text-red-900">{d.message}</p>

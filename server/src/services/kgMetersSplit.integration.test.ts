@@ -38,7 +38,7 @@ test('meters and kg are separated in sales/customer reports, inventory reports a
     const rm = randomUUID(), rk = randomUUID();
     await q("INSERT INTO companies(id,code,name,is_active) VALUES ($1,'A','فرع',true)", [co]);
     await q("INSERT INTO warehouses(id,company_id,code,name) VALUES ($1,$2,'W1','الرئيسي')", [wh, co]);
-    await q("INSERT INTO fabric_items(id,company_id,name,internal_code,is_active) VALUES ($1,$2,'samre','K22',true)", [item, co]);
+    await q("INSERT INTO fabric_items(id,company_id,name,internal_code,unit,is_active) VALUES ($1,$2,'samre','K22','',true)", [item, co]);
     await q("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'C1','عميل')", [cust, co]);
     await q("INSERT INTO suppliers(id,company_id,code,name) VALUES ($1,$2,'S1','مورد')", [sup, co]);
     // توب بالمتر 80م وتوب بالوزن 1000كغ (الكمية = الكيلو)
@@ -84,7 +84,11 @@ test('meters and kg are separated in sales/customer reports, inventory reports a
     assert.ok(ok.id, 'توب المتر يُرسل كما كان');
     // حجز لطلب عميل مرفوض لتوب الوزن ومسموح لمسودة بيع
     const { reserveRoll } = await import('./rollReservationService.js');
-    await assert.rejects(() => reserveRoll(fake as never, co, null, rk, { type: 'CUSTOMER_ORDER_LINE', id: randomUUID(), number: 'O1' }), /بالوزن/);
+    await assert.rejects(() => reserveRoll(fake as never, co, null, rk, { type: 'CUSTOMER_ORDER_LINE', id: randomUUID(), number: 'O1' }), /بالكيلو/);
+    // وحدة الخامة هي المرجع: خامة معرّفة بالمتر ترفض حجز توب مُدخل بالوزن حتى لمسودة بيع (لا تبديل تلقائي)
+    await q("UPDATE fabric_items SET unit='meter' WHERE id=$1", [item]);
+    await assert.rejects(() => reserveRoll(fake as never, co, null, rk, { type: 'DRAFT_SALE', id: randomUUID(), number: 'D0' }), /وحدة خامته «متر»/);
+    await q("UPDATE fabric_items SET unit='' WHERE id=$1", [item]);
     await reserveRoll(fake as never, co, null, rk, { type: 'DRAFT_SALE', id: randomUUID(), number: 'D1' });
     assert.equal((await q('SELECT status FROM fabric_rolls WHERE id=$1', [rk]))[0].status, 'RESERVED');
 

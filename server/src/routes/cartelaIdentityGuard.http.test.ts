@@ -96,7 +96,10 @@ test('cartela identity guard: one main cartela per material+dsan on every creati
     // لون مخزون بكود لا يعرّفه الشجرة => قائمة المراجعة
     const fc = (await q("INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,is_active) VALUES ($1,'بيج','','V9',true) RETURNING id", [co]))[0].id as string;
     const wh = (await q("INSERT INTO warehouses(company_id,code,name,fabric_stage) VALUES ($1,'FW','الجاهز','FINISHED') RETURNING id", [co]))[0].id as string;
+    // توب قديم متعارض مع الشجرة (بيانات تاريخية): يتجاوز حارس الإدخال الجديد بآلية التجاوز الرسمية فقط لهذا الإدخال
+    await q("SELECT set_config('app.taxonomy_bulk','on',true)");
     await q("INSERT INTO fabric_rolls(id,company_id,barcode,item_id,color_id,warehouse_id,length_m,status,entry_basis) VALUES ($1,$2,'RZ1',$3,$4,$5,50,'AVAILABLE','LENGTH')", [randomUUID(), co, item, fc, wh]);
+    await q("SELECT set_config('app.taxonomy_bulk','off',true)");
     const s2 = (await adm('GET', '/api/cartela/' + orig.id + '/color-suggestions')).json().data;
     assert.ok(Array.isArray(s2.stockUnmapped) && s2.stockUnmapped.some((u: any) => u.colorCode === 'V9' && u.reason === 'CODE_DIFFERS'), JSON.stringify(s2.stockUnmapped));
     // إضافة بمعرّفات الأكواد: الدرجتان معاً بلا تكرار اسم+كود داخل الكارتيلة

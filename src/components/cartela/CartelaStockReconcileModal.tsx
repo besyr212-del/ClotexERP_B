@@ -103,7 +103,7 @@ export function CartelaStockReconcileModal({ cartelaId, onClose, onChanged }: { 
   const needsReason = reason.trim().length >= 3;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 p-0 md:items-center md:p-4" role="dialog" aria-modal="true" data-testid="stock-reconcile-modal">
+    <div className="fixed inset-0 z-[1200] flex items-stretch justify-center bg-black/50 p-0 md:items-center md:p-4" role="dialog" aria-modal="true" data-testid="stock-reconcile-modal">
       <div className="flex h-full w-full max-w-6xl flex-col bg-white md:h-auto md:max-h-[94vh] md:rounded-xl" dir="rtl">
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 p-3">
           <div>

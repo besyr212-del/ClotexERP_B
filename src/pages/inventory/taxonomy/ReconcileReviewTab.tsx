@@ -20,8 +20,10 @@ export function ReconcileReviewTab({ active, onMsg }: { active: boolean; onMsg: 
   const load = useCallback(async () => {
     setBusy(true);
     try {
-      setRows(await fetchReconcileSummary());
-      setDrafts((await apiFetch<{ data: Draft[] }>('/api/entry-conflicts/drafts?status=PENDING')).data);
+      // المسودات تُجلب بالتوازي: ملخص الكارتيلات بطيء ولا يجوز أن يؤخّر ظهور المسودات أو اختفاءها.
+      const draftsReq = apiFetch<{ data: Draft[] }>('/api/entry-conflicts/drafts?status=PENDING').then((r) => setDrafts(r.data));
+      const rowsReq = fetchReconcileSummary().then((r) => setRows(r));
+      await Promise.all([draftsReq, rowsReq]);
     } catch (e) { msgRef.current(e instanceof Error ? e.message : 'تعذّر تحميل المراجعة'); } finally { setBusy(false); }
   }, []);
   useEffect(() => { if (active) void load(); }, [active, load]);
@@ -53,6 +55,8 @@ export function ReconcileReviewTab({ active, onMsg }: { active: boolean; onMsg: 
     try {
       await apiFetch(edit!.path, { method: edit!.method, body: JSON.stringify(p.v) });
       await release({ resolved: true, body: p.v });
+      const doneId = edit!.id;
+      setDrafts((d) => d.filter((x) => x.id !== doneId));
       setEdit(null); msgRef.current('اعتُمدت المسودة ونُفِّذت العملية'); await load();
     } catch (e) {
       const m = e instanceof Error ? e.message : 'فشل التنفيذ';
@@ -124,7 +128,7 @@ export function ReconcileReviewTab({ active, onMsg }: { active: boolean; onMsg: 
         {!drafts.length && <p className="text-sm text-slate-400">لا مسودات معلّقة</p>}
       </section>
       {edit && (
-        <div className="fixed inset-0 z-[150] flex items-center justify-center bg-black/40 p-3" role="dialog" data-testid="draft-editor" dir="rtl">
+        <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-3" role="dialog" data-testid="draft-editor" dir="rtl">
           <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-4 shadow-xl">
             <h4 className="mb-1 font-bold">استكمال مسودة تعارض</h4>
             <p className="mb-2 font-mono text-xs text-slate-500">{edit.method} {edit.path}</p>
