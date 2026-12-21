@@ -143,8 +143,8 @@ export function SlipAddRollsEntry({ stage: initialStage, warehouseId, rolls, onC
             <thead className="bg-slate-50 text-slate-600"><tr className="text-right"><th className="p-1.5">#</th><th>الخامة</th><th>كود الخامة</th><th>اللون</th><th>كود اللون</th><th>الكمية</th><th>العرض</th><th>GSM</th><th>اللوط</th><th>ملاحظات</th><th /></tr></thead>
             <tbody>{rolls.map((r, i) => (
               <tr key={r.key} className="border-t">
-                <td className="p-1.5">{i + 1}</td><td className="font-bold">{r.material}</td><td className="font-mono" dir="ltr">{r.dsan}</td><td>{r.colorName || '—'}</td><td className="font-mono" dir="ltr">{r.colorCode || '—'}</td>
-                <td>{n(r.qty)} {r.basis === 'WEIGHT' ? 'كغ' : 'م'}</td><td>{r.widthCm ?? '—'}</td><td>{r.gsm ?? '—'}</td><td>{r.lotNo || '—'}</td><td className="max-w-[140px] truncate">{r.notes || '—'}</td>
+                <td className="p-1.5">{i + 1}</td><td className="px-2 font-bold">{r.material}</td><td className="px-2 font-mono"><bdi>{r.dsan}</bdi></td><td className="px-2">{r.colorName || '—'}</td><td className="px-2 font-mono"><bdi>{r.colorCode || '—'}</bdi></td>
+                <td className="px-2 whitespace-nowrap">{n(r.qty)} {r.basis === 'WEIGHT' ? 'كغ' : 'م'}</td><td>{r.widthCm ?? '—'}</td><td>{r.gsm ?? '—'}</td><td>{r.lotNo || '—'}</td><td className="max-w-[140px] truncate">{r.notes || '—'}</td>
                 <td className="whitespace-nowrap"><button type="button" className="px-1 text-indigo-700" onClick={() => edit(r)}>تعديل</button><button type="button" className="px-1 text-rose-700" aria-label="إزالة التوب الجديد" onClick={() => onChange(rolls.filter((x) => x.key !== r.key))}>✕</button></td>
               </tr>))}
             </tbody>
