@@ -69,6 +69,9 @@ test('cartela reconcile: SAFIR/102N/0162 — same code under a different name is
     typoRolls.push(await roll(item, cTypo, 40, 'RESERVED')); typoRolls.push(await roll(item, cTypo, 25.5, 'AVAILABLE', 'WEIGHT'));
     await roll(item, cBlack, 90);
     const otherRoll = await roll(other, cTypo, 77); // نفس اللون الرئيسي لكن دسان آخر: يجب ألا يتأثر أبداً
+    // كما بالإنتاج: أتواب «حينز» عليها تعريف خامة-لون خاص بها
+    const typoVariant = (await q("INSERT INTO fabric_item_variants(company_id,item_id,color_id,variant_code,is_active) VALUES ($1,$2,$3,'TYPO-V1',true) RETURNING id", [co, item, cTypo]))[0].id as string;
+    await db.query("SET LOCAL app.taxonomy_bulk = 'on'"); await q("UPDATE fabric_rolls SET variant_id=$1 WHERE item_id=$2 AND color_id=$3", [typoVariant, item, cTypo]);
     const snapshot = async () => (await q("SELECT barcode, length_m::float qty, status, entry_basis, item_id FROM fabric_rolls WHERE company_id=$1 ORDER BY barcode", [co]));
     const before = await snapshot();
 
@@ -116,6 +119,46 @@ test('cartela reconcile: SAFIR/102N/0162 — same code under a different name is
     assert.deepEqual(await snapshot(), before);
     assert.equal((await q('SELECT count(*)::int n FROM fabric_rolls WHERE company_id=$1 AND color_id=$2', [co, cTypo]))[0].n, 10);
     r = await get(); assert.equal(rowOf(r, 'حينز').qty.rolls, 9);
+
+
+    // 5) دمج «حينز» في «جينز» من نافذة المطابقة: قرار صريح، بصلاحية الدمج، ويُعطَّل الخاطئ بعد التأكد من خلوّه
+    const mergeBody = (extra: object) => ({ action: 'MERGE_INTO', rowKey: rowOf(r, 'حينز').key, targetCodeCategoryId: jeans.l4, reason: 'جينز هو الصحيح (خطأ إملائي بالحاء)', ...extra });
+    const resolveUrl = `/api/cartela/${cid}/stock-reconcile/resolve`;
+    assert.equal((await wkr('POST', resolveUrl, mergeBody({ requestKey: 'k-m-deny-001', preview: true }))).statusCode, 403, 'موظف بلا صلاحية الدمج');
+    assert.equal((await adm('POST', resolveUrl, mergeBody({ targetCodeCategoryId: black.l4, requestKey: 'k-m-code-0001', preview: true }))).statusCode, 400, 'لا دمج لمجرد اختلاف الكود: يلزم الكود نفسه');
+    const stateOff = async () => (await q('SELECT id, is_active FROM fabric_categories WHERE id = ANY($1::uuid[])', [[typo.l3, typo.l4, jeans.l3, jeans.l4]])).map((x: any) => x.id + x.is_active).sort();
+    const offBefore = await stateOff();
+    const mp = await adm('POST', resolveUrl, mergeBody({ requestKey: 'k-m-prev-0001', preview: true }));
+    assert.equal(mp.statusCode, 200, mp.body); assert.equal(mp.json().data.summary.merge.willDeactivate, true); assert.equal(mp.json().data.summary.after.rolls, 9);
+    assert.deepEqual(await snapshot(), before); assert.deepEqual(await stateOff(), offBefore, 'المعاينة لا تعطّل شيئاً');
+    const cartelaBefore = await q('SELECT id, name_ar, color_code, barcode_code, fabric_color_id FROM cartela_label_colors WHERE cartela_label_id=$1 ORDER BY color_no', [cid]);
+    const mg = await adm('POST', resolveUrl, mergeBody({ requestKey: 'k-m-apply-001', preview: false }));
+    assert.equal(mg.statusCode, 201, mg.body); const mact = mg.json().data.actionId as string;
+    assert.deepEqual(await snapshot(), before, 'الباركودات والكميات والحالات لا تتغير');
+    assert.deepEqual(await q('SELECT id, name_ar, color_code, barcode_code, fabric_color_id FROM cartela_label_colors WHERE cartela_label_id=$1 ORDER BY color_no', [cid]), cartelaBefore, 'الكارتيلة وباركوداتها كما هي');
+    assert.equal((await q('SELECT count(*)::int n FROM fabric_rolls WHERE company_id=$1 AND color_id=$2', [co, cJeans]))[0].n, 9);
+    assert.equal((await q('SELECT is_active FROM fabric_categories WHERE id=$1', [typo.l4]))[0].is_active, false);
+    assert.equal((await q('SELECT is_active FROM fabric_categories WHERE id=$1', [typo.l3]))[0].is_active, false);
+    assert.equal((await q('SELECT is_active FROM fabric_item_variants WHERE item_id=$1 AND color_id=$2', [item, cTypo]))[0].is_active, false);
+    assert.equal((await q('SELECT is_active FROM fabric_categories WHERE id=$1', [jeans.l4]))[0].is_active, true);
+    assert.equal((await q('SELECT color_id FROM fabric_rolls WHERE id=$1', [otherRoll]))[0].color_id, cTypo, 'دسان آخر لم يتأثر');
+    assert.equal((await q('SELECT count(*)::int n FROM fabric_colors WHERE company_id=$1', [co]))[0].n, 3);
+    r = await get();
+    assert.equal(r.rows.filter((x: any) => x.treeCode === 'V1' || x.stockCode === 'V1' || x.cartelaCode === 'V1').length, 1, 'اللون بسطر واحد بعد المعالجة');
+    assert.equal(rowOf(r, 'جينز').status, 'MATCHED'); assert.equal(rowOf(r, 'جينز').qty.rolls, 9);
+    // تراجع كامل
+    assert.equal((await adm('POST', `/api/cartela/${cid}/stock-reconcile/undo`, { actionId: mact })).statusCode, 200);
+    assert.deepEqual(await stateOff(), offBefore); assert.deepEqual(await snapshot(), before);
+    assert.equal((await q('SELECT count(*)::int n FROM fabric_rolls WHERE company_id=$1 AND color_id=$2', [co, cJeans]))[0].n, 0);
+    assert.equal((await q('SELECT is_active FROM fabric_item_variants WHERE item_id=$1 AND color_id=$2', [item, cTypo]))[0].is_active, true);
+
+    // 6) بقاء ارتباط تاريخي (توب مباع على «حينز»): يُنقل المتاح لكن لا يُعطَّل التعريف الخاطئ، والسبب يُعرض
+    await roll(item, cTypo, 33, 'SOLD');
+    r = await get();
+    const mp2 = await adm('POST', resolveUrl, { ...mergeBody({ requestKey: 'k-m-hist-0001', preview: false }), rowKey: rowOf(r, 'حينز').key });
+    assert.equal(mp2.statusCode, 201, mp2.body); assert.equal(mp2.json().data.summary.merge.willDeactivate, false); assert.ok(mp2.json().data.warnings.some((w: string) => w.includes('لم يُعطَّل')));
+    assert.equal((await q('SELECT is_active FROM fabric_categories WHERE id=$1', [typo.l4]))[0].is_active, true);
+    assert.equal((await q("SELECT count(*)::int n FROM fabric_rolls WHERE company_id=$1 AND color_id=$2 AND status<>'SOLD'", [co, cJeans]))[0].n, 9);
 
     await app.close(); setPoolOverrideForTests(null as never);
     await db.query('ROLLBACK');

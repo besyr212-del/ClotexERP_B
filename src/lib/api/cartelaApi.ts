@@ -367,7 +367,7 @@ export async function saveCartelaWarehouses(warehouseIds: string[]): Promise<voi
 // ───── «مطابقة مع المخزون»: شجرة ⟷ مخزون ⟷ كارتيلة ─────
 export type ReconcileStatus = 'MATCHED' | 'TREE_STOCK_NOT_IN_CARTELA' | 'STOCK_NOT_IN_TREE' | 'DIFFERS' | 'TREE_NO_STOCK' | 'CARTELA_NOT_IN_TREE';
 export type ReviewState = 'NOT_REVIEWED' | 'NEEDS_RECONCILE' | 'PARTIAL' | 'APPROVED' | 'NEW_DIFFERENCES';
-export type ReconcileAction = 'ADOPT_TREE' | 'ADOPT_STOCK' | 'ADD_SHADE' | 'CARTELA_ONLY' | 'DEFER';
+export type ReconcileAction = 'ADOPT_TREE' | 'ADOPT_STOCK' | 'ADD_SHADE' | 'CARTELA_ONLY' | 'MERGE_INTO' | 'DEFER';
 export interface ReconcileQty { rolls: number; meters: number; kg: number; availableRolls: number; reservedRolls: number; availableMeters: number; reservedMeters: number; availableKg: number; reservedKg: number }
 export interface ReconcileRow {
   key: string; colorName: string;
@@ -389,7 +389,7 @@ export interface ReconcileResult {
 export interface ReconcileRoll { id: string; barcode: string; qty: number; entry_basis: string | null; status: string; warehouse: string | null; lot_no: string | null }
 export interface ReconcileResolveResult { action: ReconcileAction; preview: boolean; applied: boolean; summary: Record<string, any>; warnings: string[]; actionId?: string; operationId?: string | null }
 export interface ReconcileActionLog { id: string; action: string; color_key: string | null; note: string | null; reason: string | null; status: string; created_at: string; user_name: string | null }
-export async function fetchStockReconcile(cartelaId: string): Promise<{ data: ReconcileResult; permissions: { move: boolean; edit: boolean; undo: boolean } }> {
+export async function fetchStockReconcile(cartelaId: string): Promise<{ data: ReconcileResult; permissions: { move: boolean; edit: boolean; undo: boolean; merge: boolean } }> {
   return await apiFetch(`/api/cartela/${cartelaId}/stock-reconcile`);
 }
 export async function fetchReconcileRolls(cartelaId: string, rowKey: string): Promise<ReconcileRoll[]> {

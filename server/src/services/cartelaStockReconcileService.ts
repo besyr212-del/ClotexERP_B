@@ -38,7 +38,7 @@ export type ReconcileRow = {
   blockedReason: string | null;
   /** عقدة كود الشجرة للون الموجود بالكارتيلة بالكود نفسه (هدف مقترح لنقل الأتواب) */
   suggestedTargetCodeCategoryId: string | null;
-  allowedActions: Array<'ADOPT_TREE' | 'ADOPT_STOCK' | 'ADD_SHADE' | 'CARTELA_ONLY' | 'DEFER'>;
+  allowedActions: Array<'ADOPT_TREE' | 'ADOPT_STOCK' | 'ADD_SHADE' | 'CARTELA_ONLY' | 'MERGE_INTO' | 'DEFER'>;
 };
 
 export type ReconcileResult = {
@@ -187,6 +187,7 @@ export async function computeReconcile(db: Db, companyId: string, cartelaId: str
     if (!blockedReason && (status === 'TREE_STOCK_NOT_IN_CARTELA' || (status === 'TREE_NO_STOCK' && !C))) allowed.push('CARTELA_ONLY');
     if (!blockedReason && status === 'DIFFERS' && T && !C) allowed.push('CARTELA_ONLY');
     if (blockedReason && S && T && suggestedTarget) allowed.push('ADOPT_TREE');
+    if (blockedReason && T && suggestedTarget) allowed.push('MERGE_INTO');
     if ((status === 'DIFFERS' || status === 'STOCK_NOT_IN_TREE') && S && !T) {
       if (nameRel) allowed.push('ADOPT_TREE', 'ADOPT_STOCK');
       allowed.push('ADD_SHADE');
@@ -268,7 +269,7 @@ async function restoreBarcodes(db: Db, companyId: string, rows: Array<{ id: stri
 }
 
 // ───────────────────────── المعالجة ─────────────────────────
-export type ResolveAction = 'ADOPT_TREE' | 'ADOPT_STOCK' | 'ADD_SHADE' | 'CARTELA_ONLY' | 'DEFER';
+export type ResolveAction = 'ADOPT_TREE' | 'ADOPT_STOCK' | 'ADD_SHADE' | 'CARTELA_ONLY' | 'MERGE_INTO' | 'DEFER';
 export type ResolveInput = {
   action: ResolveAction; rowKey: string;
   /** اعتماد الشجرة: عقدة كود الشجرة (المستوى 4) المطلوب ربط الأتواب بها */
@@ -337,6 +338,65 @@ export async function resolveReconcile(client: PoolClient, ctx: { companyId: str
     const res = await addTreeColorsToCartela(client, companyId, cartelaId, [row.treeCodeCategoryId], cur.level2Id);
     if (!res.created.length) throw new ReconcileError(res.skipped[0]?.message ?? 'تعذّرت الإضافة', 'CONFLICT');
     return done({ created: res.created }, { before: { cartelaColors: null }, after: { createdColorIds: res.created.map((c) => c.id) } });
+  }
+
+  if (input.action === 'MERGE_INTO') {
+    // دمج لونين بالكود التجاري نفسه بقرار صريح: نقل أتواب اللون الخاطئ إلى اللون الصحيح ثم تعطيل التعريف الخاطئ إن خلا من كل الارتباطات
+    const t = input.targetCodeCategoryId ? cur.rows.find((r) => r.treeCodeCategoryId === input.targetCodeCategoryId) : undefined;
+    if (!t?.treeCodeCategoryId || !t.treeCategoryId) throw new ReconcileError('اختر اللون الصحيح الذي يُدمج فيه هذا اللون', 'VALIDATION');
+    if (t.key === row.key || !row.treeCodeCategoryId || !row.treeCategoryId) throw new ReconcileError('لا يوجد تعريف مختلف بالشجرة للدمج', 'VALIDATION');
+    if (normalizeColorCode(t.treeCode ?? '') !== normalizeColorCode(row.treeCode ?? '')) throw new ReconcileError('الدمج متاح بين لونين بالكود التجاري نفسه فقط', 'VALIDATION');
+    const resolved = await resolveFabricClassificationWithClient(client, { companyId, level1CategoryId: cur.level1Id!, level2CategoryId: cur.level2Id!, level3CategoryId: t.treeCategoryId, level4CategoryId: t.treeCodeCategoryId, widthCm: null, gsm: null, stage: 'FINISHED' });
+    type RollLite = { id: string; barcode: string; qty: number; entry_basis: string | null; status: string; item_id: string };
+    const allRolls = row.stockColorIds.length ? (await rollsOfStockRow(client, companyId, cartelaId, row.key)).rolls as RollLite[] : [];
+    let moved = { rolls: 0, meters: 0, kg: 0, reserved: 0 }; let operationId: string | null = null; let relinkSummary: unknown = null; let partial = false; let barcodes: string[] = [];
+    if (allRolls.length) {
+      const pickedRolls = await selectRolls(client, companyId, cartelaId, row, input.rollIds) as RollLite[];
+      if (!pickedRolls.length) throw new ReconcileError('لا أتواب للمعالجة', 'VALIDATION');
+      moved = sumQty(pickedRolls); partial = pickedRolls.length < allRolls.length; barcodes = pickedRolls.slice(0, 50).map((x) => x.barcode);
+      if (moved.reserved) warnings.push(`${moved.reserved} من الأتواب المحددة محجوزة: يبقى الحجز كما هو، ويتغير لونها المصنّف فقط.`);
+      // أتواب اللون الخاطئ كلها (حتى التاريخية غير المنقولة) مستثناة من فحص تعارض الكود: ستبقى ظاهرة كارتباط يمنع التعطيل
+      const wrongAll = (await client.query<{ id: string }>(`SELECT id FROM fabric_rolls WHERE company_id=$1 AND item_id = ANY($2::uuid[]) AND color_id = ANY($3::uuid[])`, [companyId, [...new Set<string>([resolved.itemId, ...allRolls.map((x) => x.item_id)])], row.stockColorIds])).rows.map((x) => x.id);
+      const conflict = await findColorConflictForItem(client as never, companyId, resolved.itemId, t.treeName!, t.treeCode!, wrongAll);
+      if (conflict) throw new ReconcileError(conflict, 'CONFLICT');
+      const relink = await applyRelink(client as never, {
+        companyId, userId, rollIds: pickedRolls.map((x) => x.id), targetItemId: resolved.itemId, targetColorId: resolved.colorId,
+        reason: `${input.reason.trim()} (دمج «${row.colorName}» في «${t.colorName}» — كارتيلة ${cur.serialNo})`, requestKey: input.preview ? `preview:${input.requestKey}` : input.requestKey, opType: 'MOVE_ROLLS',
+      });
+      operationId = relink.operationId; relinkSummary = relink.summary;
+      if (partial) warnings.push(`دمج جزئي: يبقى ${allRolls.length - pickedRolls.length} توباً على «${row.colorName}» ولن يُعطَّل تعريفه.`);
+    }
+    // ── فحص الخلوّ من الارتباطات قبل تعطيل التعريف الخاطئ ──
+    const wc = new Set<string>(row.stockColorIds);
+    for (const m of (await client.query<{ id: string }>(`SELECT id FROM fabric_colors WHERE company_id=$1 AND lower(btrim(name_ar))=lower(btrim($2)) AND upper(btrim(coalesce(color_code,'')))=upper(btrim($3))`, [companyId, row.treeName, row.treeCode])).rows) wc.add(m.id);
+    if (resolved.colorId) wc.delete(resolved.colorId);
+    const wrongColors = [...wc];
+    const itemIds = [...new Set<string>([resolved.itemId, ...allRolls.map((x) => x.item_id)])];
+    const blockers: string[] = [];
+    const remain = (await client.query<{ n: number }>(`SELECT count(*)::int n FROM fabric_rolls WHERE company_id=$1 AND item_id = ANY($2::uuid[]) AND color_id = ANY($3::uuid[])`, [companyId, itemIds, wrongColors])).rows[0].n;
+    if (remain) blockers.push(`${remain} توباً (متاحاً أو تاريخياً) ما زال مرتبطاً بهذا اللون`);
+    const cc = (await client.query<{ n: number }>(`SELECT count(*)::int n FROM cartela_label_colors k JOIN cartela_labels cl ON cl.id=k.cartela_label_id WHERE cl.company_id=$1 AND cl.fabric_item_id = ANY($2::uuid[]) AND k.fabric_color_id = ANY($3::uuid[])`, [companyId, itemIds, wrongColors])).rows[0].n;
+    if (cc) blockers.push(`${cc} لون كارتيلة مرتبط به`);
+    const variantIds = (await client.query<{ id: string }>(`SELECT id FROM fabric_item_variants WHERE company_id=$1 AND item_id = ANY($2::uuid[]) AND color_id = ANY($3::uuid[]) AND is_active`, [companyId, itemIds, wrongColors])).rows.map((x) => x.id);
+    if (variantIds.length) {
+      const fks = (await client.query<{ tbl: string; col: string }>(`SELECT c.conrelid::regclass::text AS tbl, a.attname AS col FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=c.conkey[1] WHERE c.contype='f' AND c.confrelid='fabric_item_variants'::regclass`)).rows;
+      for (const fk of fks) {
+        const n = (await client.query<{ n: number }>(`SELECT count(*)::int n FROM ${fk.tbl} WHERE "${fk.col}" = ANY($1::uuid[])`, [variantIds])).rows[0].n;
+        if (n) blockers.push(`${n} سجلاً بجدول ${fk.tbl.replace(/^public\./, '')} مرتبطاً بتعريف الخامة-اللون الخاطئ`);
+      }
+    }
+    const l3Others = (await client.query<{ n: number }>(`SELECT count(*)::int n FROM fabric_categories WHERE company_id=$1 AND parent_id=$2 AND id<>$3 AND is_active`, [companyId, row.treeCategoryId, row.treeCodeCategoryId])).rows[0].n;
+    const nodesToOff = l3Others ? [row.treeCodeCategoryId] : [row.treeCodeCategoryId, row.treeCategoryId];
+    const canDeactivate = blockers.length === 0 && !partial;
+    const deactivated = { categories: [] as string[], variants: [] as string[] };
+    if (canDeactivate && !input.preview) {
+      deactivated.categories = (await client.query<{ id: string }>(`UPDATE fabric_categories SET is_active=false, updated_at=now() WHERE company_id=$1 AND id = ANY($2::uuid[]) AND is_active RETURNING id`, [companyId, nodesToOff])).rows.map((x) => x.id);
+      if (variantIds.length) deactivated.variants = (await client.query<{ id: string }>(`UPDATE fabric_item_variants SET is_active=false, updated_at=now() WHERE company_id=$1 AND id = ANY($2::uuid[]) AND is_active RETURNING id`, [companyId, variantIds])).rows.map((x) => x.id);
+    }
+    if (!canDeactivate && blockers.length) warnings.push(`لم يُعطَّل تعريف «${row.colorName}» لوجود ارتباطات: ${blockers.join('؛ ')}.`);
+    const before = { color: { name: row.colorName, code: row.treeCode }, rolls: moved.rolls, meters: moved.meters, kg: moved.kg };
+    const after = { color: { name: t.colorName, code: t.treeCode }, rolls: moved.rolls, meters: moved.meters, kg: moved.kg, itemId: resolved.itemId, colorId: resolved.colorId, deactivated };
+    return done({ before, after, relink: relinkSummary, barcodes, totalsUnchanged: true, merge: { willDeactivate: canDeactivate, nodes: canDeactivate ? nodesToOff.length : 0, variants: canDeactivate ? variantIds.length : 0, blockers } }, { operationId, before, after });
   }
 
   // الإجراءات التي تمس المخزون/الشجرة تحتاج صف مخزون
@@ -435,6 +495,12 @@ export async function undoReconcileAction(client: PoolClient, ctx: { companyId: 
   if (a.action === 'DEFER') {
     await client.query(`UPDATE cartela_reconcile_actions SET status='CLEARED', undone_at=now(), undone_by=$2 WHERE id=$1`, [actionId, ctx.userId]);
     return { undone: 'DEFER' };
+  }
+  if (a.action === 'MERGE_INTO') {
+    // إعادة تفعيل ما عُطّل بالدمج (فقط ما كان قد عُطّل بهذه العملية) قبل التراجع عن نقل الأتواب
+    const d = (a.after_state as { deactivated?: { categories?: string[]; variants?: string[] } } | null)?.deactivated;
+    if (d?.categories?.length) await client.query(`UPDATE fabric_categories SET is_active=true, updated_at=now() WHERE company_id=$1 AND id = ANY($2::uuid[]) AND NOT is_active`, [ctx.companyId, d.categories]);
+    if (d?.variants?.length) await client.query(`UPDATE fabric_item_variants SET is_active=true, updated_at=now() WHERE company_id=$1 AND id = ANY($2::uuid[]) AND NOT is_active`, [ctx.companyId, d.variants]);
   }
   if (a.taxonomy_operation_id) await undoOperation(client as never, ctx.companyId, a.taxonomy_operation_id, ctx.userId);
   if (a.action === 'ADOPT_STOCK') {

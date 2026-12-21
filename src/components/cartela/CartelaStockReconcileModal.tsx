@@ -22,7 +22,7 @@ export const REVIEW_META: Record<ReviewState, { label: string; cls: string }> = 
   NEW_DIFFERENCES: { label: 'اختلافات جديدة بعد الاعتماد', cls: 'bg-red-200 text-red-900' },
 };
 const ACTION_LABEL: Record<ReconcileAction, string> = {
-  ADOPT_TREE: 'اعتماد تصنيف الشجرة', ADOPT_STOCK: 'اعتماد تصنيف المخزون', ADD_SHADE: 'إضافة درجة لونية جديدة', CARTELA_ONLY: 'إضافة للكارتيلة فقط', DEFER: 'تأجيل المراجعة',
+  ADOPT_TREE: 'اعتماد تصنيف الشجرة', ADOPT_STOCK: 'اعتماد تصنيف المخزون', ADD_SHADE: 'إضافة درجة لونية جديدة', MERGE_INTO: 'دمج في اللون الصحيح وتعطيل الخاطئ', CARTELA_ONLY: 'إضافة للكارتيلة فقط', DEFER: 'تأجيل المراجعة',
 };
 const num = (n: number) => Number(n).toLocaleString('en', { maximumFractionDigits: 3 });
 const qtyText = (r: ReconcileRow) => r.qty.rolls ? `${r.qty.rolls} توب` : '—';
@@ -32,7 +32,7 @@ const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `k-${Date.now()}-${Ma
 export function CartelaStockReconcileModal({ cartelaId, onClose, onChanged }: { cartelaId: string; onClose: () => void; onChanged: () => void }) {
   const { showToast } = useToast();
   const [data, setData] = useState<ReconcileResult | null>(null);
-  const [perm, setPerm] = useState({ move: false, edit: false, undo: false });
+  const [perm, setPerm] = useState({ move: false, edit: false, undo: false, merge: false });
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [filter, setFilter] = useState<'ALL' | ReconcileStatus>('ALL');
@@ -67,7 +67,7 @@ export function CartelaStockReconcileModal({ cartelaId, onClose, onChanged }: { 
     if (r.stockColorIds.length) { try { setRolls(await fetchReconcileRolls(cartelaId, r.key)); } catch { setRolls([]); } }
   };
   const body = (previewFlag: boolean, key: string) => ({
-    action: action!, rowKey: row!.key, targetCodeCategoryId: action === 'ADOPT_TREE' ? target || null : null,
+    action: action!, rowKey: row!.key, targetCodeCategoryId: action === 'ADOPT_TREE' || action === 'MERGE_INTO' ? target || null : null,
     rollIds: picked.size ? [...picked] : undefined, reason: reason.trim(), note: note.trim() || null, requestKey: key, preview: previewFlag,
   });
   const [reqKey, setReqKey] = useState(newKey());
@@ -99,7 +99,7 @@ export function CartelaStockReconcileModal({ cartelaId, onClose, onChanged }: { 
     catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر الاعتماد' }); }
     finally { setBusy(false); }
   };
-  const allowedForUser = (a: ReconcileAction) => a === 'ADOPT_TREE' ? perm.move : a === 'ADOPT_STOCK' ? perm.edit : a === 'ADD_SHADE' ? perm.move && perm.edit : true;
+  const allowedForUser = (a: ReconcileAction) => a === 'ADOPT_TREE' ? perm.move : a === 'ADOPT_STOCK' ? perm.edit : a === 'ADD_SHADE' ? perm.move && perm.edit : a === 'MERGE_INTO' ? perm.move && perm.merge : true;
   const needsReason = reason.trim().length >= 3;
 
   return (
@@ -192,8 +192,8 @@ export function CartelaStockReconcileModal({ cartelaId, onClose, onChanged }: { 
                   </div>
                   {action && (
                     <div className="space-y-2 rounded border border-slate-200 bg-white p-2 text-sm">
-                      {action === 'ADOPT_TREE' && (
-                        <label className="flex flex-col text-xs font-bold">لون الشجرة المعتمد (ترتبط به الأتواب)
+                      {(action === 'ADOPT_TREE' || action === 'MERGE_INTO') && (
+                        <label className="flex flex-col text-xs font-bold">{action === 'MERGE_INTO' ? 'اللون الصحيح الذي يُدمج فيه (تنتقل إليه الأتواب ويبقى وحده بسطر واحد)' : 'لون الشجرة المعتمد (ترتبط به الأتواب)'}
                           <select value={target} onChange={(e) => { setTarget(e.target.value); setPreview(null); }} className="mt-1 rounded border border-slate-300 p-1 text-sm font-normal" data-testid="reconcile-target">
                             <option value="">— اختر —</option>
                             {targetOptions.map((r) => <option key={r.treeCodeCategoryId!} value={r.treeCodeCategoryId!}>{r.treeName} — {r.treeCode}</option>)}
@@ -203,8 +203,8 @@ export function CartelaStockReconcileModal({ cartelaId, onClose, onChanged }: { 
                       {action === 'DEFER' && <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="ملاحظة للعودة إليها لاحقاً" className="w-full rounded border border-slate-300 p-1.5 text-sm" data-testid="reconcile-note" />}
                       <input value={reason} onChange={(e) => { setReason(e.target.value); }} placeholder="سبب القرار (مطلوب — مثلاً: راجعنا البضاعة بالمستودع)" className="w-full rounded border border-slate-300 p-1.5 text-sm" data-testid="reconcile-reason" />
                       <div className="flex flex-wrap gap-2">
-                        {action !== 'DEFER' && action !== 'CARTELA_ONLY' && <button type="button" disabled={busy || !needsReason || (action === 'ADOPT_TREE' && !target)} onClick={() => void doPreview()} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-bold disabled:opacity-40" data-testid="reconcile-preview">معاينة قبل التنفيذ</button>}
-                        <button type="button" disabled={busy || !needsReason || (action === 'ADOPT_TREE' && !target) || (action !== 'DEFER' && action !== 'CARTELA_ONLY' && !preview)} onClick={() => void doApply()} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40" data-testid="reconcile-apply">{busy ? 'جارٍ…' : 'تنفيذ القرار'}</button>
+                        {action !== 'DEFER' && action !== 'CARTELA_ONLY' && <button type="button" disabled={busy || !needsReason || ((action === 'ADOPT_TREE' || action === 'MERGE_INTO') && !target)} onClick={() => void doPreview()} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-bold disabled:opacity-40" data-testid="reconcile-preview">معاينة قبل التنفيذ</button>}
+                        <button type="button" disabled={busy || !needsReason || ((action === 'ADOPT_TREE' || action === 'MERGE_INTO') && !target) || (action !== 'DEFER' && action !== 'CARTELA_ONLY' && !preview)} onClick={() => void doApply()} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40" data-testid="reconcile-apply">{busy ? 'جارٍ…' : 'تنفيذ القرار'}</button>
                       </div>
                       {preview && (
                         <div className="rounded bg-slate-50 p-2 text-xs" data-testid="reconcile-preview-box">
@@ -214,6 +214,7 @@ export function CartelaStockReconcileModal({ cartelaId, onClose, onChanged }: { 
                           {(preview.summary.before as any)?.rolls !== undefined && <div>الأتواب: {String((preview.summary.before as any).rolls)} — {num(Number((preview.summary.before as any).meters))} م — {num(Number((preview.summary.before as any).kg))} كغ (الإجماليات بعد التنفيذ مطابقة)</div>}
                           {preview.summary.affectedCartelaColors !== undefined && <div>ألوان كارتيلات متأثرة: {String(preview.summary.affectedCartelaColors)} — ألوان رئيسية: {String(preview.summary.affectedMasterColors)}</div>}
                           {Array.isArray(preview.summary.barcodes) && <div className="text-slate-600" dir="ltr">{(preview.summary.barcodes as string[]).slice(0, 12).join(' · ')}{(preview.summary.barcodes as string[]).length > 12 ? ' …' : ''}</div>}
+                          {(preview.summary as any).merge && <div className={(preview.summary as any).merge.willDeactivate ? 'mt-1 text-emerald-800' : 'mt-1 text-amber-800'}>{(preview.summary as any).merge.willDeactivate ? `بعد الدمج يُعطَّل التعريف الخاطئ (${(preview.summary as any).merge.nodes} عقدة بالشجرة، ${(preview.summary as any).merge.variants} تعريف خامة-لون) ويبقى اللون بسطر واحد.` : `لن يُعطَّل التعريف الخاطئ: ${((preview.summary as any).merge.blockers as string[]).join('؛ ') || 'دمج جزئي'}`}</div>}
                           {preview.warnings.map((w) => <div key={w} className="mt-1 text-amber-800">⚠ {w}</div>)}
                         </div>
                       )}

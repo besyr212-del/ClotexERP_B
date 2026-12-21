@@ -792,7 +792,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     try {
       const data = await computeReconcile(getPool(), req.user!.companyId, cartelaId, lv2.success ? lv2.data : null);
       const u = req.user!;
-      return reply.send({ ok: true, data, permissions: { move: canTaxonomy(u, 'move'), edit: canTaxonomy(u, 'edit'), undo: canTaxonomy(u, 'undo') } });
+      return reply.send({ ok: true, data, permissions: { move: canTaxonomy(u, 'move'), edit: canTaxonomy(u, 'edit'), undo: canTaxonomy(u, 'undo'), merge: canTaxonomy(u, 'merge') } });
     } catch (err) { if (reconcileErr(reply, err)) return reply; throw err; }
   });
   app.get('/:cartelaId/stock-reconcile/rolls', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -815,7 +815,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     const { companyId, sub: userId } = req.user!;
     const { cartelaId } = req.params as { cartelaId: string };
     const b = z.object({
-      action: z.enum(['ADOPT_TREE', 'ADOPT_STOCK', 'ADD_SHADE', 'CARTELA_ONLY', 'DEFER']), rowKey: z.string().min(1).max(300),
+      action: z.enum(['ADOPT_TREE', 'ADOPT_STOCK', 'ADD_SHADE', 'CARTELA_ONLY', 'MERGE_INTO', 'DEFER']), rowKey: z.string().min(1).max(300),
       targetCodeCategoryId: z.string().uuid().nullable().optional(), rollIds: z.array(z.string().uuid()).max(5000).optional(),
       reason: z.string().trim().min(3).max(500), note: z.string().trim().max(1000).nullable().optional(),
       requestKey: z.string().trim().min(8).max(100), preview: z.boolean().default(true),
@@ -824,7 +824,8 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     const u = req.user!; const a = b.data.action;
     const allowed = a === 'ADOPT_TREE' ? canTaxonomy(u, 'move')
       : a === 'ADOPT_STOCK' ? canTaxonomy(u, 'edit')
-      : a === 'ADD_SHADE' ? canTaxonomy(u, 'move') && canTaxonomy(u, 'edit') : true;
+      : a === 'ADD_SHADE' ? canTaxonomy(u, 'move') && canTaxonomy(u, 'edit')
+      : a === 'MERGE_INTO' ? canTaxonomy(u, 'move') && canTaxonomy(u, 'merge') : true;
     if (!allowed) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const client = await getPool().connect();
     try {
