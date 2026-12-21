@@ -376,6 +376,10 @@ export interface ReconcileRow {
   cartelaName: string | null; cartelaCode: string | null; cartelaColorId: string | null;
   qty: ReconcileQty; status: ReconcileStatus; related: { source: 'TREE' | 'STOCK' | 'CARTELA'; name: string; code: string }[];
   suggestedAction: string; deferredNote: string | null; allowedActions: ReconcileAction[];
+  /** سبب فعلي يمنع «إضافة للكارتيلة» (من الخادم) */
+  blockedReason: string | null;
+  /** عقدة كود الشجرة للون الموجود بالكارتيلة بالكود نفسه (هدف مقترح لنقل الأتواب) */
+  suggestedTargetCodeCategoryId: string | null;
 }
 export interface ReconcileResult {
   cartelaId: string; serialNo: string; material: string; dsan: string; treeMatched: boolean; level1Id: string | null; level2Id: string | null;

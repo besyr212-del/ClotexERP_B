@@ -63,7 +63,7 @@ export function CartelaStockReconcileModal({ cartelaId, onClose, onChanged }: { 
 
   const openRow = async (r: ReconcileRow) => {
     setOpen(r.key); setAction(null); setPreview(null); setPicked(new Set()); setReason(''); setNote(''); setRolls(null);
-    setTarget(data?.rows.find((x) => x.treeCodeCategoryId && x.colorName === r.colorName && x.key !== r.key)?.treeCodeCategoryId ?? '');
+    setTarget(r.suggestedTargetCodeCategoryId ?? data?.rows.find((x) => x.treeCodeCategoryId && x.colorName === r.colorName && x.key !== r.key)?.treeCodeCategoryId ?? '');
     if (r.stockColorIds.length) { try { setRolls(await fetchReconcileRolls(cartelaId, r.key)); } catch { setRolls([]); } }
   };
   const body = (previewFlag: boolean, key: string) => ({
@@ -168,6 +168,7 @@ export function CartelaStockReconcileModal({ cartelaId, onClose, onChanged }: { 
                     <b>{row.colorName} — {STATUS_META[row.status].icon} {STATUS_META[row.status].label}</b>
                     <button type="button" className="text-xs text-slate-500" onClick={() => setOpen(null)}>إخفاء</button>
                   </div>
+                  {row.blockedReason && <p className="rounded border border-amber-300 bg-amber-50 p-2 text-xs font-bold text-amber-900" data-testid="reconcile-blocked">⚠ {row.blockedReason}{row.suggestedTargetCodeCategoryId && row.stockColorIds.length > 0 ? ' — الحل: نقل أتواب هذا اللون إلى اللون الموجود بالكارتيلة (يُحدَّد تلقائياً أدناه).' : ''}</p>}
                   {row.related.length > 0 && <p className="text-xs text-slate-700">أكواد/أسماء مقابلة: {row.related.map((x) => `${x.source === 'TREE' ? 'الشجرة' : x.source === 'STOCK' ? 'المخزون' : 'الكارتيلة'}: ${x.name} ${x.code}`).join('، ')}</p>}
                   {rolls && rolls.length > 0 && (
                     <details open={rolls.length <= 12} className="rounded border border-slate-200 bg-white p-2 text-xs">
@@ -185,7 +186,7 @@ export function CartelaStockReconcileModal({ cartelaId, onClose, onChanged }: { 
                   <div className="flex flex-wrap gap-1.5">
                     {row.allowedActions.map((a) => (
                       <button key={a} type="button" disabled={!allowedForUser(a)} title={allowedForUser(a) ? '' : 'يتطلب صلاحية إدارة التصنيفات'} onClick={() => { setAction(a); setPreview(null); setReqKey(newKey()); }}
-                        className={`rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-40 ${action === a ? 'bg-indigo-600 text-white' : 'border border-indigo-300 bg-white text-indigo-800'}`} data-testid={`act-${a}`}>{ACTION_LABEL[a]}</button>
+                        className={`rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-40 ${action === a ? 'bg-indigo-600 text-white' : 'border border-indigo-300 bg-white text-indigo-800'}`} data-testid={`act-${a}`}>{a === 'ADOPT_TREE' && row.blockedReason ? 'نقل الأتواب إلى اللون الموجود بالكارتيلة' : ACTION_LABEL[a]}</button>
                     ))}
                     {row.allowedActions.length === 0 && <span className="text-xs text-slate-500">لا إجراء مطلوب لهذا اللون.</span>}
                   </div>

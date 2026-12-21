@@ -210,6 +210,35 @@ export type AddTreeColorsResult = {
  * ويُعاد حساب الاقتراحات داخل المعاملة فلا يُقبل لون غير فعّال أو مضاف مسبقاً أو غير مطابق (تحقق الخادم).
  * على المستدعي فتح المعاملة.
  */
+/**
+ * سبب فعلي لعدم إضافة لون الشجرة للكارتيلة (بدل رسالة عامة): مضاف مسبقاً بالكود نفسه (ولو باسم مختلف)، غير فعّال،
+ * لا يتبع الخامة/الدسان، أو لا كود صالحاً له. يستعمل المصدر نفسه الذي يبني المرشَّحين فلا يتناقض مع الواجهة.
+ */
+async function explainNotAddable(db: Db, companyId: string, cartelaId: string, categoryId: string, sug: TreeColorSuggestions): Promise<{ name: string; code: string; message: string }> {
+  const generic = { name: '', code: '', message: 'اللون غير موجود بشجرة تصنيفات هذه الخامة والدسان' };
+  const n = (await db.query(`SELECT id, parent_id, name, code, is_active FROM fabric_categories WHERE id=$1 AND company_id=$2`, [categoryId, companyId])).rows[0];
+  if (!n) return generic;
+  const parent = n.parent_id ? (await db.query(`SELECT id, parent_id, name FROM fabric_categories WHERE id=$1 AND company_id=$2`, [n.parent_id, companyId])).rows[0] : null;
+  const isCode = !!parent && parent.parent_id === sug.level2Id;
+  const isColour = n.parent_id === sug.level2Id;
+  if (!isCode && !isColour) return { ...generic, name: String(n.name ?? ''), message: 'هذا التصنيف لا يتبع الخامة والدسان الخاصَّين بهذه الكارتيلة' };
+  const name = String(isCode ? parent!.name : n.name).trim(); const code = String(isCode ? n.code : '').trim();
+  if (!n.is_active) return { name, code, message: `«${name}» ${code} غير فعّال بشجرة التصنيفات` };
+  const cc = (await db.query(`SELECT name_ar, color_code FROM cartela_label_colors WHERE cartela_label_id=$1 AND company_id=$2`, [cartelaId, companyId])).rows;
+  const codes = isCode ? [code] : (await db.query(`SELECT code FROM fabric_categories WHERE parent_id=$1 AND company_id=$2`, [categoryId, companyId])).rows.map((r) => String(r.code ?? ''));
+  for (const k of codes) {
+    if (!k.trim()) continue;
+    const hit = cc.find((x) => normalizeColorCode(String(x.color_code ?? '')) === normalizeColorCode(k));
+    if (hit) {
+      const same = String(hit.name_ar ?? '').trim().toLowerCase() === name.toLowerCase();
+      return { name, code: k, message: same ? `«${name}» ${k} مضاف للكارتيلة مسبقاً` : `الكود ${k} مضاف للكارتيلة مسبقاً باسم «${String(hit.name_ar ?? '').trim()}» — لا يتكرر الكود داخل الكارتيلة؛ صحّح ربط اللون أو انقل الأتواب إلى اللون الموجود` };
+    }
+    if (validateColorCode(k)) return { name, code: k, message: `كود اللون «${k}» غير صالح للكارتيلة: ${validateColorCode(k)}` };
+  }
+  if (!codes.some((k) => k.trim())) return { name, code, message: `«${name}» بلا كود تجاري بالشجرة` };
+  return { name, code, message: 'اللون غير متاح للإضافة بحالة التصنيف الحالية' };
+}
+
 export async function addTreeColorsToCartela(client: PoolClient, companyId: string, cartelaId: string, categoryIds: string[], chosenLevel2Id?: string | null): Promise<AddTreeColorsResult> {
   const c = await loadCartela(client, companyId, cartelaId, true);
   assertNotStandalone(c);
@@ -229,7 +258,7 @@ export async function addTreeColorsToCartela(client: PoolClient, companyId: stri
     const cand = byId.get(id);
     if (cand && seenCand.has(cand.codeCategoryId)) continue;
     if (cand) seenCand.add(cand.codeCategoryId);
-    if (!cand) { out.skipped.push({ colorCode: '', colorName: '', message: 'اللون غير متاح للإضافة (مضاف مسبقاً أو غير فعّال أو غير مطابق)' }); continue; }
+    if (!cand) { const why = await explainNotAddable(client, companyId, cartelaId, id, sug); out.skipped.push({ colorCode: why.code, colorName: why.name, message: why.message }); continue; }
     await client.query('SAVEPOINT tree_color');
     try {
       // اللون الرئيسي (تعريف فقط): يُوجَد أو يُنشأ ليظهر الاسم/الكود نفسه عند إدخال البضاعة. لا أتواب ولا مخزون.

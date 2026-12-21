@@ -34,6 +34,10 @@ export type ReconcileRow = {
   related: RelatedCode[];
   suggestedAction: string;
   deferredNote: string | null;
+  /** سبب فعلي يمنع «إضافة للكارتيلة» (نفس فحص الخادم): لا يُقترح الإجراء ما دام السبب قائماً */
+  blockedReason: string | null;
+  /** عقدة كود الشجرة للون الموجود بالكارتيلة بالكود نفسه (هدف مقترح لنقل الأتواب) */
+  suggestedTargetCodeCategoryId: string | null;
   allowedActions: Array<'ADOPT_TREE' | 'ADOPT_STOCK' | 'ADD_SHADE' | 'CARTELA_ONLY' | 'DEFER'>;
 };
 
@@ -139,6 +143,8 @@ export async function computeReconcile(db: Db, companyId: string, cartelaId: str
     `SELECT DISTINCT ON (color_key) color_key, note, status FROM cartela_reconcile_actions WHERE cartela_id=$1 AND company_id=$2 AND action='DEFER' ORDER BY color_key, created_at DESC`, [cartelaId, companyId]);
   for (const d of dlatest.rows) if (d.status === 'DEFERRED') deferred.set(d.color_key, d.note ?? '');
 
+  // نفس مصدر قرار الخادم عند الإضافة: لا يُقترح إلا ما هو مرشَّح فعلاً (computeTreeColorSuggestions.candidates)
+  const candIds = new Set<string>(sug.candidates.map((c) => c.codeCategoryId));
   const keys = new Set<string>([...treeBy.keys(), ...stock.keys(), ...cartela.keys()]);
   const rows: ReconcileRow[] = [];
   for (const k of keys) {
@@ -166,10 +172,21 @@ export async function computeReconcile(db: Db, companyId: string, cartelaId: str
     // لون كارتيلة غير معرّف بالشجرة وبلا اسم/كود مقابل: بنفسجي (ويشمل ما له مخزون بلا شجرة معروفة)
     if (!T && C && !S && !treeConflictsHere) status = 'CARTELA_NOT_IN_TREE';
 
+    // سبب منع الإضافة للكارتيلة: الكود مضاف مسبقاً باسم آخر (الكود لا يتكرر داخل الكارتيلة) أو سبب آخر بالتصنيف
+    let blockedReason: string | null = null; let suggestedTarget: string | null = null; let takenName = '';
+    if (T && !C && !candIds.has(T.l4)) {
+      const taken = [...cartela.entries()].find(([ck, cv]) => ck !== k && normalizeColorCode(cv.code) === normalizeColorCode(T.code));
+      if (taken) {
+        takenName = taken[1].name; suggestedTarget = treeBy.get(taken[0])?.l4 ?? null;
+        blockedReason = `الكود ${T.code} مضاف للكارتيلة مسبقاً باسم «${taken[1].name}» — لا يتكرر الكود داخل الكارتيلة، فلا يمكن إضافة «${T.name}» ${T.code}.`;
+      } else blockedReason = 'لا يمكن إضافة هذا اللون للكارتيلة بحالة الشجرة الحالية (كود غير صالح أو تعريف غير فعّال أو هوية الكارتيلة لا تطابق التصنيف).';
+      if (S && status === 'TREE_STOCK_NOT_IN_CARTELA') status = 'DIFFERS';
+    }
     const nameRel = related.some((x) => x.source === 'TREE');
     const allowed: ReconcileRow['allowedActions'] = [];
-    if (status === 'TREE_STOCK_NOT_IN_CARTELA' || (status === 'TREE_NO_STOCK' && !C)) allowed.push('CARTELA_ONLY');
-    if (status === 'DIFFERS' && T && !C) allowed.push('CARTELA_ONLY');
+    if (!blockedReason && (status === 'TREE_STOCK_NOT_IN_CARTELA' || (status === 'TREE_NO_STOCK' && !C))) allowed.push('CARTELA_ONLY');
+    if (!blockedReason && status === 'DIFFERS' && T && !C) allowed.push('CARTELA_ONLY');
+    if (blockedReason && S && T && suggestedTarget) allowed.push('ADOPT_TREE');
     if ((status === 'DIFFERS' || status === 'STOCK_NOT_IN_TREE') && S && !T) {
       if (nameRel) allowed.push('ADOPT_TREE', 'ADOPT_STOCK');
       allowed.push('ADD_SHADE');
@@ -183,7 +200,9 @@ export async function computeReconcile(db: Db, companyId: string, cartelaId: str
       stockName: S?.name ?? null, stockCode: S ? S.code : null, stockColorIds: S ? [...S.colorIds] : [],
       cartelaName: C?.name ?? null, cartelaCode: C?.code ?? null, cartelaColorId: C?.id ?? null,
       qty: S ? { ...S.qty, meters: r3(S.qty.meters), kg: r3(S.qty.kg), availableMeters: r3(S.qty.availableMeters), reservedMeters: r3(S.qty.reservedMeters), availableKg: r3(S.qty.availableKg), reservedKg: r3(S.qty.reservedKg) } : emptyQty(),
-      status, related, suggestedAction: ACTIONS_TEXT[status], deferredNote: deferred.get(k) ?? null, allowedActions: allowed,
+      status, related,
+      suggestedAction: blockedReason ? (S && suggestedTarget ? `اسم مختلف لنفس الكود: انقل أتواب «${name}» إلى اللون الموجود بالكارتيلة «${takenName}» ${code} (الكميات والباركودات لا تتغير)` : blockedReason) : ACTIONS_TEXT[status],
+      deferredNote: deferred.get(k) ?? null, blockedReason, suggestedTargetCodeCategoryId: suggestedTarget, allowedActions: allowed,
     });
   }
   rows.sort((a, b) => naturalCmp(a.colorName, b.colorName) || naturalCmp(a.treeCode ?? a.stockCode ?? a.cartelaCode ?? '', b.treeCode ?? b.stockCode ?? b.cartelaCode ?? ''));
@@ -288,6 +307,7 @@ export async function resolveReconcile(client: PoolClient, ctx: { companyId: str
   const cur = await computeReconcile(client, companyId, cartelaId);
   const row = cur.rows.find((r) => r.key === input.rowKey);
   if (!row) throw new ReconcileError('الصف غير موجود (ربما تغيّر الوضع) — أعد تحميل المطابقة', 'NOT_FOUND');
+  if (input.action === 'CARTELA_ONLY' && row.blockedReason) throw new ReconcileError(row.blockedReason, 'CONFLICT');
   if (!row.allowedActions.includes(input.action)) throw new ReconcileError('هذا الإجراء غير متاح لحالة هذا اللون', 'VALIDATION');
   const warnings: string[] = [];
   const done = async (summary: ResolveResult['summary'], extra: { operationId?: string | null; before?: unknown; after?: unknown; status?: string } = {}): Promise<ResolveResult> => {
