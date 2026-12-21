@@ -8,6 +8,8 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
 import { listFabricColors, type ApiFabricColor } from '../../lib/api/fabricColorsApi';
+import { SlipAddRollsEntry, type SlipNewRoll } from './SlipAddRollsEntry';
+import { PrintRollsBar } from './PrintRollsBar';
 
 /** تعديل إرسالية قبل الترحيل: المورد (مع بحث) وأطوال/أوزان الأتواب. بعد الترحيل أو الإلغاء لا تعديل (الإلغاء وعكس الأثر فقط). */
 export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntakeDispatchSlip; onClose: () => void; onSaved: () => void }) => {
@@ -25,9 +27,9 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
   const [whId, setWhId] = useState(slip.warehouse_id ?? '');
   const [itemSel, setItemSel] = useState<Record<string, string>>({}); const [colorSel, setColorSel] = useState<Record<string, string>>({});
   const [removeIds, setRemoveIds] = useState<Set<string>>(new Set());
-  interface NewRoll { itemId: string; colorId: string; basis: 'LENGTH' | 'WEIGHT'; qty: string; w: string; g: string; lot: string }
-  const [newRolls, setNewRolls] = useState<NewRoll[]>([]);
-  const setNew = (i: number, patch: Partial<NewRoll>) => setNewRolls((r) => r.map((x, k) => (k === i ? { ...x, ...patch } : x)));
+  const [newRolls, setNewRolls] = useState<SlipNewRoll[]>([]);
+  const [addOpen, setAddOpen] = useState(false);
+  const [printIds, setPrintIds] = useState<string[] | null>(null);
   const posted = Boolean(slip.purchase_invoice_id);
   const { has } = usePermissions();
   // بعد الترحيل: تاريخ وبيانات أتواب فقط، بصلاحية الاعتماد أو بإذن تعديل معتمد من المسؤول
@@ -54,20 +56,27 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
   const supplierChanged = (sid || null) !== (slip.supplier_id ?? null);
   const dateChanged = movementDate !== (slip.movement_date ?? slip.created_at).slice(0, 10);
   const whChanged = !!whId && whId !== (slip.warehouse_id ?? '');
-  const validNew = newRolls.filter((n) => n.itemId && Number(n.qty) > 0);
+  const validNew = newRolls;
   const anyChange = changed.length > 0 || supplierChanged || dateChanged || whChanged || removeIds.size > 0 || validNew.length > 0;
   const save = async () => {
     setErr(''); setBusy(true);
     try {
-      await editIntakeDispatchSlip(slip.id, {
+      const res = await editIntakeDispatchSlip(slip.id, {
         ...(supplierChanged ? { supplierId: sid || null } : {}),
         ...(dateChanged ? { movementDate } : {}),
         ...(whChanged ? { warehouseId: whId } : {}),
         ...(removeIds.size ? { removeLineIds: [...removeIds] } : {}),
-        ...(validNew.length ? { addRolls: validNew.map((n) => ({ itemId: n.itemId, colorId: n.colorId || null, ...(n.basis === 'WEIGHT' ? { weightKg: Number(n.qty) } : { lengthM: Number(n.qty) }), ...(n.w ? { widthCm: Number(n.w) } : {}), ...(n.g ? { gsm: Number(n.g) } : {}), ...(n.lot.trim() ? { lotNo: n.lot.trim() } : {}) })) } : {}),
+                ...(validNew.length ? { addRolls: validNew.map((n) => ({ itemId: n.itemId, colorId: n.colorId || null, variantId: n.variantId, ...(n.basis === 'WEIGHT' ? { weightKg: n.qty } : { lengthM: n.qty }), ...(n.widthCm ? { widthCm: n.widthCm } : {}), ...(n.gsm ? { gsm: n.gsm } : {}), ...(n.lotNo ? { lotNo: n.lotNo } : {}), ...(n.notes ? { notes: n.notes } : {}) })) } : {}),
         rolls: changed.map((l) => ({ lineId: l.id, ...attrPayload(l), ...(itemChanged(l) ? { itemId: itemSel[l.id] } : {}), ...(colorChanged(l) ? { colorId: colorSel[l.id] || null } : {}), ...(lengthChanged.includes(l) ? (byW(l) ? { weightKg: Number(vals[l.id]) } : { lengthM: Number(vals[l.id]) }) : {}) })),
         reason: reason.trim(),
       });
+      const added = res.changes.map((c) => /^إضافة (\S+)$/.exec(c)?.[1]).filter((x): x is string => !!x);
+      if (added.length) {
+        // الأتواب المضافة تُطبع ستيكراتها بعد الحفظ مباشرة (يبقى النموذج مفتوحاً حتى الإغلاق)
+        const fresh = await getIntakeDispatchSlip(slip.id).catch(() => null);
+        const ids = (fresh?.lines ?? []).filter((l) => added.includes(l.barcode)).map((l) => l.fabric_roll_id);
+        if (ids.length) { setPrintIds(ids); setNewRolls([]); return; }
+      }
       onSaved();
     } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر الحفظ'); } finally { setBusy(false); }
   };
@@ -105,23 +114,15 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
             {!limited && <td><input type="checkbox" aria-label={`إزالة ${l.barcode}`} checked={removeIds.has(l.id)} onChange={(e) => setRemoveIds((p) => { const n = new Set(p); if (e.target.checked) n.add(l.id); else n.delete(l.id); return n; })} /></td>}
           </tr>)}</tbody></table>
         {!limited && <div className="space-y-2 rounded-lg border border-dashed p-2">
-          <div className="flex items-center justify-between"><b className="text-xs text-slate-700">إضافة أتواب جديدة (تأخذ باركوداً جديداً وتُسجَّل بحركة إدخال)</b>
-            <button type="button" className="rounded border px-2 py-1 text-xs font-bold" onClick={() => setNewRolls((r) => [...r, { itemId: '', colorId: '', basis: 'LENGTH', qty: '', w: '', g: '', lot: '' }])}>+ توب</button></div>
-          {newRolls.map((n, i) => <div key={i} className="flex flex-wrap items-center gap-1 text-xs">
-            <select className="w-36 rounded border p-1" aria-label="خامة جديدة" value={n.itemId} onChange={(e) => setNew(i, { itemId: e.target.value })}><option value="">— الخامة —</option>{items.map((it) => <option key={it.id} value={it.id}>{it.name}</option>)}</select>
-            <select className="w-28 rounded border p-1" aria-label="لون جديد" value={n.colorId} onChange={(e) => setNew(i, { colorId: e.target.value })}><option value="">بلا لون</option>{colors.map((c) => <option key={c.id} value={c.id}>{c.name_ar} {c.color_code}</option>)}</select>
-            <select className="rounded border p-1" aria-label="أساس الإدخال" value={n.basis} onChange={(e) => setNew(i, { basis: e.target.value as 'LENGTH' | 'WEIGHT' })}><option value="LENGTH">متر</option><option value="WEIGHT">كغ</option></select>
-            <input type="number" min="0" step="0.01" className="w-20 rounded border p-1" aria-label="الكمية" placeholder="الكمية" value={n.qty} onChange={(e) => setNew(i, { qty: e.target.value })} />
-            <input type="number" min="0" className="w-16 rounded border p-1" aria-label="عرض" placeholder="عرض" value={n.w} onChange={(e) => setNew(i, { w: e.target.value })} />
-            <input type="number" min="0" className="w-16 rounded border p-1" aria-label="GSM" placeholder="GSM" value={n.g} onChange={(e) => setNew(i, { g: e.target.value })} />
-            <input className="w-20 rounded border p-1" aria-label="لوط" placeholder="لوط" value={n.lot} onChange={(e) => setNew(i, { lot: e.target.value })} />
-            <button type="button" className="text-rose-700" aria-label="حذف الصف" onClick={() => setNewRolls((r) => r.filter((_, k) => k !== i))}>✕</button>
-          </div>)}
+          <div className="flex items-center justify-between"><b className="text-xs text-slate-700">إضافة أتواب جديدة إلى هذه الإرسالية (باركود جديد لكل توب، وتُحفظ في نفس رقم الإرسالية)</b>
+            <button type="button" className="rounded border px-2 py-1 text-xs font-bold" onClick={() => setAddOpen((v) => !v)}>{addOpen ? 'إخفاء' : '+ توب'}</button></div>
+          {(addOpen || newRolls.length > 0) && <SlipAddRollsEntry stage={warehouses.find((w) => w.id === whId)?.fabric_stage === 'RAW' ? 'RAW' : 'FINISHED'} warehouseId={whId || null} rolls={newRolls} onChange={setNewRolls} />}
         </div>}
+        {printIds && <div className="space-y-2 rounded-lg bg-emerald-50 p-2"><p className="text-sm font-bold text-emerald-800">تم الحفظ في نفس رقم الإرسالية {slip.slip_no}.</p><PrintRollsBar rollIds={printIds} title="الأتواب المضافة" /><button type="button" className="rounded-lg border px-4 py-2 text-sm" onClick={onSaved}>إغلاق</button></div>}
         <textarea className="w-full rounded border p-2 text-sm" rows={2} placeholder="سبب التعديل (مطلوب، يُسجَّل بحركة مخزون لكل توب)" value={reason} onChange={(e) => setReason(e.target.value)} />
         <p className="text-[11px] text-slate-500">الأسطر المسعّرة تُعاد حساب إجمالياتها تلقائياً بالسعر نفسه. بعد الترحيل لفاتورة شراء أو الاعتماد لا يُسمح بالتعديل.</p>
         <div className="flex gap-2">
-          <button type="button" disabled={busy || reason.trim().length < 3 || !anyChange || (posted && !canDirectPosted && !postedAllowed)} className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-40" onClick={() => void save()}>حفظ التعديل</button>
+          <button type="button" disabled={busy || !!printIds || reason.trim().length < 3 || !anyChange || (posted && !canDirectPosted && !postedAllowed)} className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-40" onClick={() => void save()}>حفظ التعديل</button>
           <button type="button" className="rounded-lg border px-4 py-2 text-sm" onClick={onClose}>إغلاق</button>
         </div>
       </div>

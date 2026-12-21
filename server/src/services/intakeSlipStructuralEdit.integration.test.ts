@@ -56,6 +56,17 @@ test('intake slip: structural edit before posting (add/remove rolls, change item
     assert.deepEqual(added.map((r) => r.entry_basis).sort(), ['LENGTH', 'WEIGHT']);
     await assert.rejects(editIntakeDispatchSlip(pool, co, user, slip, { addRolls: [{ itemId: i1 }], reason: 'اختبار' }), /الطول أو الوزن/);
 
+    // إضافة توب بتصنيف محلول من الشجرة: يُحفظ variant_id والملاحظات، وتعريف يتبع خامة أخرى يُرفض، ولا تتكرر حركة/سطر
+    const v1 = (await q("INSERT INTO fabric_item_variants(company_id,item_id,color_id,variant_code) VALUES ($1,$2,$3,'V-I1-R1') RETURNING id", [co, i1, c1]))[0].id as string;
+    const mv = await movCount();
+    await editIntakeDispatchSlip(pool, co, user, slip, { addRolls: [{ itemId: i1, colorId: c1, variantId: v1, lengthM: 33, lotNo: 'L9', notes: 'عيب بسيط' }], reason: 'توب بتصنيف' });
+    const vr = (await q("SELECT variant_id, color_id, notes, lot_no FROM fabric_rolls WHERE company_id=$1 AND notes='عيب بسيط'", [co]))[0];
+    assert.deepEqual([vr.variant_id, vr.color_id, vr.lot_no], [v1, c1, 'L9']);
+    assert.equal(await movCount(), mv + 1);
+    const lc = Number((await q('SELECT count(*)::int n FROM intake_dispatch_slip_lines WHERE slip_id=$1', [slip]))[0].n);
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, slip, { addRolls: [{ itemId: i2, variantId: v1, lengthM: 5 }], reason: 'تعريف خاطئ' }), /تعريف الصنف/);
+    assert.equal(Number((await q('SELECT count(*)::int n FROM intake_dispatch_slip_lines WHERE slip_id=$1', [slip]))[0].n), lc);
+
     // إزالة توب أُضيف بالخطأ: يُعطَّل ويُحذف سطره ويبقى باركوده
     await editIntakeDispatchSlip(pool, co, user, slip, { removeLineIds: [c.line], reason: 'أُضيف بالخطأ' });
     assert.equal((await q('SELECT status FROM fabric_rolls WHERE id=$1', [c.id]))[0].status, 'INACTIVE');
@@ -72,10 +83,10 @@ test('intake slip: structural edit before posting (add/remove rolls, change item
     // نقل الإرسالية لمستودع آخر: كل الأتواب النشطة + العملية + حركة لكل توب
     const m0 = await movCount();
     await editIntakeDispatchSlip(pool, co, user, slip, { warehouseId: wh2, reason: 'مستودع خاطئ' });
-    assert.equal((await q('SELECT count(*)::int n FROM fabric_rolls WHERE company_id=$1 AND warehouse_id=$2 AND status=$3', [co, wh2, 'AVAILABLE']))[0].n, 4);
+    assert.equal((await q('SELECT count(*)::int n FROM fabric_rolls WHERE company_id=$1 AND warehouse_id=$2 AND status=$3', [co, wh2, 'AVAILABLE']))[0].n, 5);
     assert.equal((await q('SELECT warehouse_id FROM intake_operations WHERE id=$1', [op]))[0].warehouse_id, wh2);
     assert.equal((await q('SELECT warehouse_id FROM intake_dispatch_slips WHERE id=$1', [slip]))[0].warehouse_id, wh2);
-    assert.equal(await movCount(), m0 + 4);
+    assert.equal(await movCount(), m0 + 5);
 
     // توب غير متاح (محجوز) يمنع
     await q("UPDATE fabric_rolls SET status='RESERVED' WHERE id=$1", [b.id]);

@@ -517,6 +517,8 @@ const editSlipSchema = z.object({
   addRolls: z.array(z.object({
     itemId: z.string().uuid(),
     colorId: z.string().uuid().nullable().optional(),
+    /** تعريف الصنف (خامة+دسان+لون+كود) كما حلّته شجرة التصنيفات؛ يُتحقق أنه يتبع الخامة نفسها. */
+    variantId: z.string().uuid().nullable().optional(),
     lengthM: z.number().positive().max(100000).optional(),
     weightKg: z.number().positive().max(100000).optional(),
     widthCm: z.number().positive().max(1000).nullable().optional(),
@@ -746,6 +748,7 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
         const item = (await client.query<{ fabric_stage: string | null; name: string }>('SELECT fabric_stage, name FROM fabric_items WHERE id=$1 AND company_id=$2', [a.itemId, companyId])).rows[0];
         if (!item) bad('الخامة غير موجودة', 'VALIDATION');
         if (a.colorId && !(await client.query('SELECT 1 FROM fabric_colors WHERE id=$1 AND (company_id=$2 OR company_id IS NULL)', [a.colorId, companyId])).rows.length) bad('اللون غير موجود', 'VALIDATION');
+        if (a.variantId && !(await client.query('SELECT 1 FROM fabric_item_variants WHERE id=$1 AND item_id=$2 AND company_id=$3', [a.variantId, a.itemId, companyId])).rows.length) bad('تعريف الصنف لا يتبع الخامة المختارة', 'VALIDATION');
         await checkStage(item.fabric_stage, curWarehouseId);
         const byWeight = a.weightKg !== undefined;
         const lengthM = byWeight ? a.weightKg! : a.lengthM!;
@@ -753,10 +756,10 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
         const calc = byWeight ? null : calcWeight(lengthM, a.widthCm ?? null, a.gsm ?? null);
         const ins = (await client.query<{ id: string }>(
           `INSERT INTO fabric_rolls (company_id, barcode, item_id, color_id, supplier_id, warehouse_id, location_id, length_m, width_cm, gsm,
-              calculated_weight_kg, actual_weight_kg, lot_no, notes, created_by_user_id, intake_operation_id, entry_basis)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+              calculated_weight_kg, actual_weight_kg, lot_no, notes, created_by_user_id, intake_operation_id, entry_basis, variant_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
           [companyId, barcode, a.itemId, a.colorId ?? null, supplierNow ?? null, curWarehouseId, loc, lengthM, a.widthCm ?? null, a.gsm ?? null,
-            calc, byWeight ? a.weightKg : null, a.lotNo || null, a.notes || null, userId, s.intake_operation_id, byWeight ? 'WEIGHT' : 'LENGTH'])).rows[0];
+            calc, byWeight ? a.weightKg : null, a.lotNo || null, a.notes || null, userId, s.intake_operation_id, byWeight ? 'WEIGHT' : 'LENGTH', a.variantId ?? null])).rows[0];
         await client.query(
           `INSERT INTO inventory_movements(company_id, roll_id, movement_type, to_warehouse_id, to_location_id, new_status, notes, created_by_user_id, reference_type, reference_id, reference_no)
            VALUES ($1,$2,'MANUAL_CREATE',$3,$4,'AVAILABLE',$5,$6,'INTAKE_OPERATION',$7,$8)`,
