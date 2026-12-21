@@ -22,6 +22,7 @@ export type PrintableCheck = {
   image_data: string | null;
   /** حقول اختيارية لقسم «معلومات القبض/التسليم» (وضع الكروت مع الخيار). */
   account_holder_name?: string | null;
+  beneficiary_name?: string | null;
   received_date?: string | null;
   status?: string;
   delivered_at?: string | null;
@@ -48,6 +49,7 @@ export function renderChecksSheetA4Html(opts: { checks: PrintableCheck[]; lang: 
         <div><span class="lbl">${t('col.party')}:</span> ${escapeHtml(c.party_name || '—')}</div>
         <div><span class="lbl">${t('col.amount')}:</span> <span class="mono">${Number(c.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })} ${escapeHtml(c.currency_code)}</span></div>
         <div><span class="lbl">${t('col.dueDate')}:</span> ${escapeHtml(c.due_date)}</div>
+        ${c.beneficiary_name ? `<div><span class="lbl">${t('form.beneficiaryName')}:</span> ${escapeHtml(c.beneficiary_name)}</div>` : ''}
       </div>
       ${opts.includeInfo ? buildCheckInfoHtml(c) : ''}
     </div>`,

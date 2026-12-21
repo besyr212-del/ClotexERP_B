@@ -17,7 +17,7 @@ export interface VoucherLineInput {
   /** دفع بشيك مستلَم سابقاً — سند دفع فقط. */
   checkId?: string | null;
   /** شيك جديد يُستلَم بسند القبض (يُنشأ سجله عند التأكيد). */
-  checkDetails?: { checkNo: string; bankName: string; accountHolderName?: string | null; dueDate: string; imageData?: string | null } | null;
+  checkDetails?: { checkNo: string; bankName: string; accountHolderName?: string | null; beneficiaryName?: string | null; dueDate: string; imageData?: string | null } | null;
 }
 
 export interface VoucherLineRow {
@@ -34,7 +34,7 @@ export interface VoucherLineRow {
   sort_order: number;
   check_id?: string | null;
   check_no?: string | null;
-  check_details?: { checkNo: string; bankName: string; accountHolderName?: string | null; dueDate: string } | null;
+  check_details?: { checkNo: string; bankName: string; accountHolderName?: string | null; beneficiaryName?: string | null; dueDate: string } | null;
 }
 
 export interface VoucherRow {

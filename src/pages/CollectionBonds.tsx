@@ -328,6 +328,7 @@ export const CollectionBonds = () => {
         checkNo: d.checkNo.trim(),
         bankName: d.bankName.trim(),
         accountHolderName: d.accountHolderName.trim() || null,
+        beneficiaryName: d.beneficiaryName?.trim() || null,
         dueDate: d.dueDate,
         imageData: d.imageData,
       });

@@ -11,6 +11,7 @@ export interface CheckPrintInfo {
   bank_name: string;
   party_name: string | null;
   account_holder_name?: string | null;
+  beneficiary_name?: string | null;
   amount: string;
   currency_code: string;
   received_date?: string | null;
@@ -47,6 +48,7 @@ export function buildCheckInfoHtml(info: CheckPrintInfo): string {
         ['البنك', esc(info.bank_name)],
         ['القيمة', `<span class="mono">${amount}</span>`],
         ['تاريخ الاستحقاق', esc(ymd(info.due_date))],
+        ...(info.beneficiary_name ? ([['اسم المستفيد', esc(info.beneficiary_name)]] as [string, string][]) : []),
       ]
     : [
         ['تم استلام الشيك من', party],
@@ -55,6 +57,7 @@ export function buildCheckInfoHtml(info: CheckPrintInfo): string {
         ['البنك', esc(info.bank_name)],
         ['القيمة', `<span class="mono">${amount}</span>`],
         ['تاريخ الاستحقاق', esc(ymd(info.due_date))],
+        ...(info.beneficiary_name ? ([['اسم المستفيد', esc(info.beneficiary_name)]] as [string, string][]) : []),
       ];
   return `<div class="info">${cells.map(([l, v]) => `<div><span class="lbl">${l}:</span> ${v}</div>`).join('')}</div>`;
 }

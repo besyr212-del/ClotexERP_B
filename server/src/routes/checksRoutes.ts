@@ -12,6 +12,7 @@ import {
   listChecks,
   markCheckCleared,
   returnCheck,
+  updateCheckBeneficiary,
   type CheckStatus,
 } from '../services/checksService.js';
 
@@ -19,6 +20,7 @@ const createBody = z.object({
   checkNo: z.string().min(1, 'رقم الشيك مطلوب'),
   bankName: z.string().min(1, 'اسم البنك مطلوب'),
   accountHolderName: z.string().optional().nullable(),
+  beneficiaryName: z.string().trim().max(120).optional().nullable(),
   partyType: z.enum(['CUSTOMER', 'SUPPLIER', 'OTHER']).optional().nullable(),
   partyId: z.string().uuid().optional().nullable(),
   partyName: z.string().optional().nullable(),
@@ -97,6 +99,7 @@ export const checksRoutes: FastifyPluginAsync = async (app) => {
         checkNo: d.checkNo,
         bankName: d.bankName,
         accountHolderName: d.accountHolderName,
+        beneficiaryName: d.beneficiaryName,
         partyType: d.partyType,
         partyId: d.partyId,
         partyName: d.partyName,
@@ -119,6 +122,22 @@ export const checksRoutes: FastifyPluginAsync = async (app) => {
       return sendError(reply, 500, ArabicErrors.server, 'SERVER');
     } finally {
       client.release();
+    }
+  });
+
+  // تعديل اسم المستفيد (محاسب/مدير): حقل وصفي فقط، لا أثر على الحالة أو القيود أو الأرصدة.
+  app.patch('/:id/beneficiary', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    if (!isAccountant(req.user!.role)) return sendError(reply, 403, 'تعديل اسم المستفيد من صلاحية المحاسب أو المدير', 'FORBIDDEN');
+    const body = z.object({ beneficiaryName: z.string().trim().max(120).nullable() }).safeParse(req.body);
+    if (!z.string().uuid().safeParse(id).success || !body.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      return reply.send({ ok: true, data: await updateCheckBeneficiary(companyId, userId, id, body.data.beneficiaryName) });
+    } catch (error) {
+      const err = error as { code?: string; message?: string };
+      if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      return sendError(reply, 500, ArabicErrors.server, 'SERVER');
     }
   });
 

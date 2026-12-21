@@ -22,6 +22,7 @@ export type CheckRow = {
   check_no: string;
   bank_name: string;
   account_holder_name: string | null;
+  beneficiary_name: string | null;
   party_type: string | null;
   party_id: string | null;
   party_name: string | null;
@@ -46,7 +47,7 @@ export type CheckRow = {
 };
 
 const CHECK_SELECT = `
-  SELECT id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
+  SELECT id, check_no, bank_name, account_holder_name, beneficiary_name, party_type, party_id, party_name,
          amount, currency_code, received_date, due_date, NULL::text AS image_data, (image_data IS NOT NULL) AS has_image,
          (SELECT v.voucher_no FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.source_voucher_line_id) AS voucher_no,
          (SELECT v.id FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.source_voucher_line_id) AS voucher_id,
@@ -72,6 +73,7 @@ export type CreateCheckInput = {
   checkNo: string;
   bankName: string;
   accountHolderName?: string | null;
+  beneficiaryName?: string | null;
   partyType?: 'CUSTOMER' | 'SUPPLIER' | 'OTHER' | null;
   partyId?: string | null;
   partyName?: string | null;
@@ -108,11 +110,11 @@ export async function createCheck(client: PoolClient, input: CreateCheckInput): 
 
   const row = await client.query<CheckRow>(
     `INSERT INTO checks (
-       company_id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
+       company_id, check_no, bank_name, account_holder_name, beneficiary_name, party_type, party_id, party_name,
        amount, currency_code, received_date, due_date, image_data, status,
        source_voucher_line_id, needs_review, created_by_user_id, check_kind, opening_pre_deducted
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10,current_date),$11,$12,'RECEIVED',$13,$14,$15,$16,$17)
-     RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
+     ) VALUES ($1,$2,$3,$4,$18,$5,$6,$7,$8,$9,COALESCE($10,current_date),$11,$12,'RECEIVED',$13,$14,$15,$16,$17)
+     RETURNING id, check_no, bank_name, account_holder_name, beneficiary_name, party_type, party_id, party_name,
                amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted,
                created_at, updated_at`,
     [
@@ -133,6 +135,7 @@ export async function createCheck(client: PoolClient, input: CreateCheckInput): 
       input.userId,
       kind,
       kind === 'OPENING' ? input.openingPreDeducted : null,
+      input.beneficiaryName?.trim() || null,
     ],
   );
   const check = row.rows[0];
@@ -183,7 +186,7 @@ export async function listChecks(
     p++;
   }
   if (filters.search) {
-    conditions.push(`(check_no ILIKE $${p} OR bank_name ILIKE $${p} OR COALESCE(party_name,'') ILIKE $${p} OR COALESCE(account_holder_name,'') ILIKE $${p})`);
+    conditions.push(`(check_no ILIKE $${p} OR bank_name ILIKE $${p} OR COALESCE(party_name,'') ILIKE $${p} OR COALESCE(account_holder_name,'') ILIKE $${p} OR COALESCE(beneficiary_name,'') ILIKE $${p})`);
     params.push(`%${filters.search}%`);
     p++;
   }
@@ -265,7 +268,7 @@ async function depositOpeningCheck(
   });
   const updated = await client.query<CheckRow>(
     `UPDATE checks SET status='DEPOSITED', deposited_to_cashbox_id=$3, updated_at=now() WHERE id=$1 AND company_id=$2
-     RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
+     RETURNING id, check_no, bank_name, account_holder_name, beneficiary_name, party_type, party_id, party_name,
                amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
     [check.id, input.companyId, input.bankCashboxId],
   );
@@ -305,7 +308,7 @@ async function returnOpeningCheck(
   });
   const updated = await client.query<CheckRow>(
     `UPDATE checks SET status='RETURNED', updated_at=now() WHERE id=$1 AND company_id=$2
-     RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
+     RETURNING id, check_no, bank_name, account_holder_name, beneficiary_name, party_type, party_id, party_name,
                amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
     [check.id, input.companyId],
   );
@@ -330,7 +333,7 @@ export async function depositCheck(
   }
   const updated = await client.query<CheckRow>(
     `UPDATE checks SET status='DEPOSITED', deposited_to_cashbox_id=$3, updated_at=now() WHERE id=$1 AND company_id=$2
-     RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
+     RETURNING id, check_no, bank_name, account_holder_name, beneficiary_name, party_type, party_id, party_name,
                amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
     [check.id, input.companyId, input.bankCashboxId],
   );
@@ -394,7 +397,7 @@ export async function markCheckCleared(
 
   const updated = await client.query<CheckRow>(
     `UPDATE checks SET status='CLEARED', updated_at=now() WHERE id=$1 AND company_id=$2
-     RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
+     RETURNING id, check_no, bank_name, account_holder_name, beneficiary_name, party_type, party_id, party_name,
                amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
     [check.id, input.companyId],
   );
@@ -417,7 +420,7 @@ export async function returnCheck(
     // شيك مُعطى لمورد وارتدّ: يُقفل كمرتجع ويُعلَّم للمراجعة. لا قيد آلي هنا؛ المحاسب يسوّي ذمة المورد/العميل يدوياً.
     const closed = await client.query<CheckRow>(
       `UPDATE checks SET status='RETURNED', needs_review=true, updated_at=now() WHERE id=$1 AND company_id=$2
-       RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
+       RETURNING id, check_no, bank_name, account_holder_name, beneficiary_name, party_type, party_id, party_name,
                  amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
       [check.id, input.companyId],
     );
@@ -440,7 +443,7 @@ export async function returnCheck(
   if (!deductedAtReceipt && !inBank) {
     const closed = await client.query<CheckRow>(
       `UPDATE checks SET status='RETURNED', updated_at=now() WHERE id=$1 AND company_id=$2
-       RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
+       RETURNING id, check_no, bank_name, account_holder_name, beneficiary_name, party_type, party_id, party_name,
                  amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
       [check.id, input.companyId],
     );
@@ -499,7 +502,7 @@ export async function returnCheck(
 
   const updated = await client.query<CheckRow>(
     `UPDATE checks SET status='RETURNED', updated_at=now() WHERE id=$1 AND company_id=$2
-     RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
+     RETURNING id, check_no, bank_name, account_holder_name, beneficiary_name, party_type, party_id, party_name,
                amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
     [check.id, input.companyId],
   );
@@ -508,6 +511,24 @@ export async function returnCheck(
 }
 
 /** صورة الشيك (base64 data URL) — تُجلب منفصلة لتخفيف القوائم. */
+/** تعديل «اسم المستفيد» فقط (بيانات وصفية): لا يمسّ الحالة ولا المبلغ ولا القيود. يُسجَّل بسجل التدقيق. */
+export async function updateCheckBeneficiary(companyId: string, userId: string, checkId: string, beneficiaryName: string | null): Promise<{ id: string; beneficiary_name: string | null }> {
+  const name = beneficiaryName?.trim() ? beneficiaryName.trim().slice(0, 120) : null;
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const cur = (await client.query<{ check_no: string; beneficiary_name: string | null }>('SELECT check_no, beneficiary_name FROM checks WHERE id=$1 AND company_id=$2 FOR UPDATE', [checkId, companyId])).rows[0];
+    if (!cur) throw Object.assign(new Error('الشيك غير موجود'), { code: 'NOT_FOUND' });
+    if ((cur.beneficiary_name ?? null) !== name) {
+      await client.query('UPDATE checks SET beneficiary_name=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [checkId, companyId, name]);
+      const { insertAuditLog } = await import('./auditLogService.js');
+      await insertAuditLog(client, { companyId, userId, action: 'CHECK_BENEFICIARY_EDITED', entityType: 'check', entityId: checkId, details: { checkNo: cur.check_no, before: { beneficiaryName: cur.beneficiary_name }, after: { beneficiaryName: name } } });
+    }
+    await client.query('COMMIT');
+    return { id: checkId, beneficiary_name: name };
+  } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
+}
+
 export async function getCheckImage(companyId: string, checkId: string): Promise<string | null> {
   const r = await getPool().query<{ image_data: string | null }>(
     `SELECT image_data FROM checks WHERE id = $1 AND company_id = $2`,

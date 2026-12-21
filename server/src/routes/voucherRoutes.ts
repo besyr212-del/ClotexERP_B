@@ -65,6 +65,7 @@ const voucherLineSchema = z.object({
     checkNo: z.string().trim().min(1, 'رقم الشيك مطلوب').max(60),
     bankName: z.string().trim().min(1, 'اسم البنك مطلوب').max(120),
     accountHolderName: z.string().trim().max(120).optional().nullable(),
+    beneficiaryName: z.string().trim().max(120).optional().nullable(),
     dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'تاريخ استحقاق الشيك غير صالح'),
     imageData: z.string().max(900_000, 'صورة الشيك كبيرة جداً').optional().nullable(),
   }).optional().nullable(),
@@ -731,7 +732,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       // استلام شيكات جديدة بسند القبض: يُنشأ سجل كل شيك بحالة «مستلم» عند التأكيد فقط، ويُربَط بالبند.
       if (row.voucher_type === 'RECEIPT') {
         const pendingChecks = await client.query<{ id: string; amount: string; check_details: {
-          checkNo: string; bankName: string; accountHolderName?: string | null; dueDate: string; imageData?: string | null;
+          checkNo: string; bankName: string; accountHolderName?: string | null; beneficiaryName?: string | null; dueDate: string; imageData?: string | null;
         } }>(
           `SELECT id, amount, check_details FROM voucher_lines
             WHERE company_id=$1 AND voucher_id=$2 AND check_details IS NOT NULL AND check_id IS NULL
@@ -746,6 +747,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
             checkNo: cd.checkNo,
             bankName: cd.bankName,
             accountHolderName: cd.accountHolderName ?? null,
+            beneficiaryName: cd.beneficiaryName ?? null,
             partyType: row.party_type === 'CUSTOMER' || row.party_type === 'SUPPLIER' ? row.party_type : 'OTHER',
             partyId: row.party_id ?? null,
             partyName: row.party_name,

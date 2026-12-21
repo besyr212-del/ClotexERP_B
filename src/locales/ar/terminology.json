@@ -558,6 +558,7 @@
   "voucher.payMethodLabel": "طريقة الدفع",
   "voucher.checkBankLabel": "البنك",
   "voucher.checkHolderLabel": "صاحب الحساب",
+  "voucher.checkBeneficiaryLabel": "المستفيد",
   "voucher.convertedLine": "ما يعادل {{amount}} بسعر صرف {{rate}}",
   "duesReport.lineCount": "عدد الأسطر:",
   "duesReport.colBalance": "الرصيد",

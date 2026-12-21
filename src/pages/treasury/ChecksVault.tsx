@@ -2,11 +2,13 @@ import { DateInput } from '../../components/common/DateInput';
 import { useLiveRefresh } from '../../lib/liveSync';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { fetchMe } from '../../lib/api/authApi';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Search, Loader2, AlertTriangle, Banknote, CheckCircle2, Undo2, Printer, ArrowUp, ArrowDown, X, LayoutGrid, Table2 } from 'lucide-react';
 import {
   listChecks,
   createCheck,
+  updateCheckBeneficiary,
   depositCheck,
   markCheckCleared,
   returnCheck,
@@ -69,9 +71,24 @@ export const ChecksVault: React.FC = () => {
   const [depositBankId, setDepositBankId] = useState('');
   const [selectedChecks, setSelectedChecks] = useState<CheckDto[]>([]);
   const [printOpen, setPrintOpen] = useState(false);
+  const [editingBen, setEditingBen] = useState<string | null>(null);
+  const [savingBen, setSavingBen] = useState(false);
+  const [meRole, setMeRole] = useState('');
+  useEffect(() => { void fetchMe().then((u) => setMeRole(u.role)).catch(() => undefined); }, []);
+  const canEditBeneficiary = meRole === 'admin' || meRole === 'accountant';
+  const saveBeneficiary = async () => {
+    if (!viewing || editingBen === null) return;
+    setSavingBen(true);
+    try {
+      const r = await updateCheckBeneficiary(viewing.id, editingBen.trim() || null);
+      setViewing({ ...viewing, beneficiary_name: r.beneficiary_name });
+      setEditingBen(null);
+      void load();
+    } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر الحفظ' }); } finally { setSavingBen(false); }
+  };
 
   const [form, setForm] = useState({
-    checkNo: '', bankName: '', accountHolderName: '',
+    checkNo: '', bankName: '', accountHolderName: '', beneficiaryName: '',
     partyKind: 'CUSTOMER' as PartyKind, partyId: '', partyName: '',
     amount: '', currencyCode: 'USD', receivedDate: todayStr(), dueDate: '',
     checkKind: 'NORMAL' as 'NORMAL' | 'OPENING', openingPreDeducted: '' as '' | 'YES' | 'NO',
@@ -142,7 +159,7 @@ export const ChecksVault: React.FC = () => {
   };
 
   const resetForm = () => setForm({
-    checkNo: '', bankName: '', accountHolderName: '',
+    checkNo: '', bankName: '', accountHolderName: '', beneficiaryName: '',
     partyKind: 'CUSTOMER', partyId: '', partyName: '',
     amount: '', currencyCode: defaultCurrency, receivedDate: todayStr(), dueDate: '',
     checkKind: 'NORMAL', openingPreDeducted: '',
@@ -168,6 +185,7 @@ export const ChecksVault: React.FC = () => {
         checkNo: form.checkNo.trim(),
         bankName: form.bankName.trim(),
         accountHolderName: form.accountHolderName.trim() || null,
+        beneficiaryName: form.beneficiaryName.trim() || null,
         partyType: form.partyKind,
         partyId: form.partyKind === 'OTHER' ? null : form.partyId || null,
         partyName: partyName || null,
@@ -404,6 +422,7 @@ export const ChecksVault: React.FC = () => {
               <div><span className="text-slate-500">{t('col.checkNo')}: </span><b className="font-mono" dir="ltr">{viewing.check_no}</b>{viewing.check_kind === 'OPENING' && <span className="ms-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">افتتاحي — {viewing.opening_pre_deducted ? 'مخصوم مسبقاً من رصيد العميل' : 'غير مخصوم من رصيد العميل'}</span>}</div>
               <div><span className="text-slate-500">{t('col.bank')}: </span><b>{viewing.bank_name}</b></div>
               <div><span className="text-slate-500">{t('col.party')}: </span><b>{viewing.party_name || viewing.account_holder_name || '—'}</b></div>
+              <div className="col-span-2"><span className="text-slate-500">{t('form.beneficiaryName')}: </span>{editingBen === null ? (<><b>{viewing.beneficiary_name || '—'}</b>{canEditBeneficiary && <button type="button" className="ms-2 text-xs font-bold text-indigo-700 hover:underline" onClick={() => setEditingBen(viewing.beneficiary_name ?? '')}>{t('form.editBeneficiary')}</button>}</>) : (<span className="inline-flex items-center gap-2"><input value={editingBen} maxLength={120} onChange={(e) => setEditingBen(e.target.value)} className="rounded-lg border px-2 py-1 text-sm" aria-label={t('form.beneficiaryName')} /><button type="button" disabled={savingBen} className="rounded-lg bg-indigo-700 px-3 py-1 text-xs font-bold text-white disabled:opacity-40" onClick={() => void saveBeneficiary()}>{t('form.saveBeneficiary')}</button><button type="button" className="rounded-lg border px-3 py-1 text-xs" onClick={() => setEditingBen(null)}>{t('gallery.close')}</button></span>)}</div>
               <div><span className="text-slate-500">{t('col.amount')}: </span><b className="font-mono">{Number(viewing.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })} {viewing.currency_code}</b></div>
               <div><span className="text-slate-500">{t('gallery.received')}: </span><b>{toYmd(viewing.received_date)}</b></div>
               <div><span className="text-slate-500">{t('gallery.due')}: </span><b>{toYmd(viewing.due_date)}{daysLeft(viewing) !== null ? ` · ${countdownText(viewing)}` : ''}</b></div>
@@ -423,6 +442,7 @@ export const ChecksVault: React.FC = () => {
                 <th className="p-3 text-right font-bold">{t('col.checkNo')}</th>
                 <th className="p-3 text-right font-bold">{t('col.bank')}</th>
                 <th className="p-3 text-right font-bold">{t('col.party')}</th>
+                <th className="p-3 text-right font-bold">{t('form.beneficiaryName')}</th>
                 <th className="p-3 text-right font-bold">{t('col.amount')}</th>
                 <th className="p-3 text-right font-bold">{t('col.receivedDate')}</th>
                 <th className="p-3 text-right font-bold">{t('col.dueDate')}</th>
@@ -446,6 +466,7 @@ export const ChecksVault: React.FC = () => {
                   <td className="p-3 font-mono font-bold text-slate-700">{c.check_no}{c.check_kind === 'OPENING' && <span className="ms-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">افتتاحي</span>}</td>
                   <td className="p-3 text-slate-700">{c.bank_name}</td>
                   <td className="p-3 text-slate-700">{c.party_name || c.account_holder_name || '—'}</td>
+                  <td className="p-3 text-slate-700">{c.beneficiary_name || '—'}</td>
                   <td className="p-3 font-mono text-slate-800">{Number(c.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })} {c.currency_code}</td>
                   <td className="p-3 text-slate-600 text-xs">{toYmd(c.received_date)}</td>
                   <td className="p-3 text-xs">
@@ -568,9 +589,15 @@ export const ChecksVault: React.FC = () => {
                 <input value={form.bankName} onChange={(e) => setForm((f) => ({ ...f, bankName: e.target.value }))} className="w-full border rounded-lg px-3 py-2" />
               </div>
             </div>
-            <div className="space-y-1">
-              <label className="text-sm text-slate-700">{t('form.accountHolderName')}</label>
-              <input value={form.accountHolderName} onChange={(e) => setForm((f) => ({ ...f, accountHolderName: e.target.value }))} className="w-full border rounded-lg px-3 py-2" />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-sm text-slate-700">{t('form.accountHolderName')}</label>
+                <input value={form.accountHolderName} onChange={(e) => setForm((f) => ({ ...f, accountHolderName: e.target.value }))} className="w-full border rounded-lg px-3 py-2" />
+              </div>
+              <div className="space-y-1">
+                <label className="text-sm text-slate-700">{t('form.beneficiaryName')}</label>
+                <input value={form.beneficiaryName} maxLength={120} onChange={(e) => setForm((f) => ({ ...f, beneficiaryName: e.target.value }))} className="w-full border rounded-lg px-3 py-2" />
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">

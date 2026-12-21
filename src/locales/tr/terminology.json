@@ -558,6 +558,7 @@
   "voucher.payMethodLabel": "Ödeme yöntemi",
   "voucher.checkBankLabel": "Banka",
   "voucher.checkHolderLabel": "Hesap sahibi",
+  "voucher.checkBeneficiaryLabel": "Lehtar",
   "voucher.convertedLine": "Karşılığı {{amount}} — kur {{rate}}",
   "duesReport.lineCount": "Satır Sayısı:",
   "duesReport.colBalance": "Bakiye",

@@ -11,11 +11,13 @@ export interface CheckDraft {
   checkNo: string;
   bankName: string;
   accountHolderName: string;
+  /** اسم المستفيد — اختياري. */
+  beneficiaryName?: string;
   dueDate: string;
   imageData: string | null;
 }
 
-export const emptyCheckDraft = (): CheckDraft => ({ checkNo: '', bankName: '', accountHolderName: '', dueDate: '', imageData: null });
+export const emptyCheckDraft = (): CheckDraft => ({ checkNo: '', bankName: '', accountHolderName: '', beneficiaryName: '', dueDate: '', imageData: null });
 
 export const isCheckDraftComplete = (d: CheckDraft | undefined | null): boolean =>
   !!d && !!d.checkNo.trim() && !!d.bankName.trim() && /^\d{4}-\d{2}-\d{2}$/.test(d.dueDate);
@@ -111,6 +113,10 @@ export const CheckEntryFields: React.FC<{ value: CheckDraft; onChange: (v: Check
         <div className="space-y-1">
           <label className="text-sm text-slate-700">{t('form.accountHolderName')}</label>
           <input value={value.accountHolderName} onChange={(e) => onChange({ ...value, accountHolderName: e.target.value })} className={input} />
+        </div>
+        <div className="space-y-1">
+          <label className="text-sm text-slate-700">{t('form.beneficiaryName')}</label>
+          <input value={value.beneficiaryName ?? ''} onChange={(e) => onChange({ ...value, beneficiaryName: e.target.value })} className={input} maxLength={120} />
         </div>
         <div className="space-y-1">
           <label className="text-sm text-slate-700">{t('form.dueDate')}</label>

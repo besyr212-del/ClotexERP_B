@@ -7,6 +7,8 @@ export interface CheckDto {
   check_no: string;
   bank_name: string;
   account_holder_name: string | null;
+  /** اسم المستفيد (نص حر اختياري؛ الشيكات السابقة null). */
+  beneficiary_name?: string | null;
   party_type: string | null;
   party_id: string | null;
   party_name: string | null;
@@ -59,6 +61,7 @@ export async function createCheck(payload: {
   checkNo: string;
   bankName: string;
   accountHolderName?: string | null;
+  beneficiaryName?: string | null;
   partyType?: 'CUSTOMER' | 'SUPPLIER' | 'OTHER' | null;
   partyId?: string | null;
   partyName?: string | null;
@@ -106,4 +109,10 @@ export async function getCheckImage(id: string): Promise<string | null> {
 export interface CheckDueItem { id: string; check_no: string; bank_name: string; party_name: string | null; amount: string; currency_code: string; due_date: string; status: CheckStatus; days_remaining: number }
 export async function getCheckDueSummary() {
   return apiFetch<{ ok: boolean; data: { overdue: number; dueSoon: number; items: CheckDueItem[] } }>('/api/checks/due-summary');
+}
+
+/** تعديل اسم المستفيد فقط (محاسب/مدير): لا أثر على الحالة أو القيود أو الأرصدة. */
+export async function updateCheckBeneficiary(id: string, beneficiaryName: string | null): Promise<{ id: string; beneficiary_name: string | null }> {
+  const res = await apiFetch<{ ok: boolean; data: { id: string; beneficiary_name: string | null } }>(`/api/checks/${id}/beneficiary`, { method: 'PATCH', body: JSON.stringify({ beneficiaryName }) });
+  return res.data;
 }
