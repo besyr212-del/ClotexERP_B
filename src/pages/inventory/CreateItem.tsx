@@ -1735,6 +1735,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           {intakeOperation.status === 'DRAFT' && (intakeOperation.rolls_count ?? 0) > 0 && (
             <>
               <span className="text-amber-800 font-bold">{t('intakeContext.pendingFinalize', { count: intakeOperation.rolls_count })}</span>
+              <Link to={`/purchases/intake-operations/${intakeOperation.id}`} className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 font-black text-indigo-700 hover:bg-indigo-50" data-testid="intake-review-link">مراجعة الأتواب المدخلة</Link>
               <button
                 type="button"
                 data-testid="intake-finalize-existing"

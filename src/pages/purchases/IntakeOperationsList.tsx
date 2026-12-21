@@ -88,8 +88,8 @@ export const IntakeOperationsList: React.FC = () => {
                   <td className="px-3 py-2">{resultLabel(r)}</td>
                   <td className="px-3 py-2 text-end">
                     {r.status === 'DRAFT' && r.rolls_count > 0 && (
-                      <Link to={`/inventory/create?intakeOperationId=${r.id}`} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-black text-white hover:bg-indigo-700" data-testid={`intake-op-open-${r.order_no}`}>
-                        فتح وإنهاء
+                      <Link to={`/purchases/intake-operations/${r.id}`} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-black text-white hover:bg-indigo-700" data-testid={`intake-op-open-${r.order_no}`}>
+                        مراجعة وإنهاء
                       </Link>
                     )}
                   </td>

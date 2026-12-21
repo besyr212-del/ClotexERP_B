@@ -8,6 +8,12 @@ import {
   getIntakeOperationById,
   listIntakeOperations,
 } from '../services/intakeOperationService.js';
+import {
+  assertExpectedRollsCount,
+  getIntakeOperationReview,
+  removeIntakeOperationRoll,
+  updateIntakeOperationRoll,
+} from '../services/intakeOperationReviewService.js';
 
 function handleServiceError(reply: FastifyReply, e: unknown) {
   const err = e as { code?: string; message?: string; issues?: unknown };
@@ -46,6 +52,54 @@ export const intakeOperationRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
+  /** مراجعة العملية: بياناتها + كل أتوابها (بلا بيانات مالية). */
+  app.get('/:id/rolls', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    const client = await getPool().connect();
+    try {
+      return reply.send({ ok: true, data: await getIntakeOperationReview(client, companyId, id) });
+    } catch (e: unknown) {
+      return handleServiceError(reply, e);
+    } finally {
+      client.release();
+    }
+  });
+
+  app.patch('/:id/rolls/:rollId', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { id, rollId } = req.params as { id: string; rollId: string };
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const result = await updateIntakeOperationRoll(client, companyId, userId, id, rollId, req.body);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: result });
+    } catch (e: unknown) {
+      await client.query('ROLLBACK');
+      return handleServiceError(reply, e);
+    } finally {
+      client.release();
+    }
+  });
+
+  app.delete('/:id/rolls/:rollId', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { id, rollId } = req.params as { id: string; rollId: string };
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const result = await removeIntakeOperationRoll(client, companyId, userId, id, rollId, req.body);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: result });
+    } catch (e: unknown) {
+      await client.query('ROLLBACK');
+      return handleServiceError(reply, e);
+    } finally {
+      client.release();
+    }
+  });
+
   app.post('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
     const pool = getPool();
@@ -70,6 +124,7 @@ export const intakeOperationRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      await assertExpectedRollsCount(client, companyId, id, (req.body as { expectedRollsCount?: unknown } | undefined)?.expectedRollsCount);
       const result = await finalizeIntakeOperation(client, companyId, userId, id, req.body, canPrice(req.user, 'sales.invoices'));
       await client.query('COMMIT');
       return reply.send({ ok: true, data: result });

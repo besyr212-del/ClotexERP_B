@@ -14,6 +14,6 @@ export const exportPrintLog = (f: PrintLogFilters) => apiFetch<{ ok: boolean; da
 
 export const SOURCE_LABEL: Record<string, string> = {
   AFTER_SAVE: 'بعد حفظ الأتواب', INTAKE_AUTO: 'طباعة تلقائية عند الإدخال', STICKER_SCREEN: 'شاشة طباعة الستيكرات', DISPATCH_SLIP: 'إرسالية', PURCHASE_RECEIPT: 'استلام مشتريات',
-  INSPECTION: 'الفحص', ROLL_CUT: 'القص', ADHOC: 'لصاقة منفردة', GENERIC: 'أخرى',
+  INTAKE_REVIEW: 'مراجعة عملية إدخال', INSPECTION: 'الفحص', ROLL_CUT: 'القص', ADHOC: 'لصاقة منفردة', GENERIC: 'أخرى',
 };
 export const STATUS_LABEL: Record<string, string> = { REQUESTED: 'طُلبت (بلا نتيجة)', SENT: 'أُرسلت للطابعة', FAILED: 'فشلت', CONFIRMED: 'مؤكَّدة' };

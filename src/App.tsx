@@ -217,6 +217,7 @@ import { ExternalJobReceipt } from './pages/purchases/ExternalJobReceipt';
 import { ExternalJobProcessingNew } from './pages/purchases/ExternalJobProcessingNew';
 import { IntakeOperationsList } from './pages/purchases/IntakeOperationsList';
 import { IntakeOperationNew } from './pages/purchases/IntakeOperationNew';
+import { IntakeOperationReview } from './pages/purchases/IntakeOperationReview';
 import { ExternalJobMatching } from './pages/purchases/ExternalJobMatching';
 import { PrintJobs } from './pages/inventory/PrintJobs';
 import { Sales } from './pages/Sales';
@@ -364,6 +365,7 @@ export default function App() {
             <Route path="purchases/external-jobs/processing/new" element={<ExternalJobProcessingNew />} />
             <Route path="purchases/intake-operations" element={<IntakeOperationsList />} />
             <Route path="purchases/intake-operations/new" element={<IntakeOperationNew />} />
+            <Route path="purchases/intake-operations/:id" element={<IntakeOperationReview />} />
             <Route path="purchases/external-job-matching" element={<ExternalJobMatching />} />
             <Route path="purchases/external-jobs/:id" element={<ExternalJobReceipt />} />
 
