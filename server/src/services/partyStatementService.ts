@@ -13,7 +13,7 @@ export const CHECK_NO_VOUCHER = `NOT EXISTS (SELECT 1 FROM voucher_lines vl WHER
 /** مبلغ الشيك بالدولار بآخر سعر صرف للعملة (الشيك المسجَّل بلا سند لا يحمل سعراً محفوظاً). */
 export const CHECK_AMOUNT_USD = `(CASE WHEN c.currency_code='USD' THEN c.amount ELSE c.amount / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id=c.company_id AND er.currency_code=c.currency_code), 0) END)`;
 
-const VOUCHER_CHECK_SUFFIX = `COALESCE((SELECT ' — شيك رقم ' || string_agg(c.check_no || ' / ' || c.bank_name || ' / استحقاق ' || to_char(c.due_date,'YYYY-MM-DD') || COALESCE(' / ' || NULLIF(c.account_holder_name,''), ''), '، ') FROM voucher_lines vl JOIN checks c ON c.id = vl.check_id WHERE vl.voucher_id = v.id AND vl.company_id = v.company_id), '')`;
+const VOUCHER_CHECK_SUFFIX = `COALESCE((SELECT ' — شيك رقم ' || string_agg(c.check_no || ' / ' || c.bank_name || ' / استحقاق ' || to_char(c.due_date,'YYYY-MM-DD') || ' / القيمة ' || trim(to_char(c.amount,'FM999999999990.00')) || ' ' || c.currency_code || ' / ' || (CASE c.status WHEN 'RECEIVED' THEN 'قيد التحصيل (مستلم)' WHEN 'DEPOSITED' THEN 'قيد التحصيل (مودع بالبنك)' WHEN 'CLEARED' THEN 'محصَّل' WHEN 'RETURNED' THEN 'مرتجع' WHEN 'PAID_OUT' THEN 'مصروف' ELSE c.status END) || COALESCE(' / ' || NULLIF(c.account_holder_name,''), '') || COALESCE(' / المستفيد ' || NULLIF(c.beneficiary_name,''), ''), '، ') FROM voucher_lines vl JOIN checks c ON c.id = vl.check_id WHERE vl.voucher_id = v.id AND vl.company_id = v.company_id), '')`;
 
 
 /** مجموع بنود الشيكات في سند القبض (تُستثنى من صف السند وتُحتسب عند التحصيل). */

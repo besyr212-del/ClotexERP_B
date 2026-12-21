@@ -51,6 +51,7 @@ import { listExchangeRates, type ExchangeRateDto } from '../../lib/api/exchangeR
 import { ExchangeRatePopupButton } from '../../components/treasury/ExchangeRatePopupButton';
 import { CurrencyStripsPanel } from '../../components/statements/CurrencyStripsPanel';
 import { buildCurrencyStrips } from '../../lib/statements/currencySummary';
+import { buildPendingChecksSummary, renderPendingChecksSummaryHtml } from '../../lib/statements/pendingChecksSummary';
 import { buildCurrencyStripsHtmlForStatement } from '../../lib/printing/currencyStripsForStatement';
 import { listSalesByItemColorForCustomer, type CustomerItemColorSalesRow } from '../../lib/api/reportsApi';
 import { ApiRequestError } from '../../lib/api/client';
@@ -474,7 +475,10 @@ const CustomerStatementInner = () => {
         debit: accountStatement.totals.debit * displayRate,
         credit: accountStatement.totals.credit * displayRate,
         closingBalance: accountStatement.totals.closingBalance * displayRate,
+        pendingChecksTotal: (accountStatement.totals.pendingChecksTotal ?? 0) * displayRate,
+        expectedBalance: (accountStatement.totals.expectedBalance ?? accountStatement.totals.closingBalance) * displayRate,
       },
+      pendingChecks: (accountStatement.pendingChecks ?? []).map((c) => ({ ...c, amount: c.amount * displayRate, amountUsd: c.amountUsd * displayRate })),
       rows: accountStatement.rows.map((row) => ({
         ...row,
         debit: row.debit * displayRate,
@@ -496,9 +500,12 @@ const CustomerStatementInner = () => {
       rates,
     );
   }, [statementByCurrency, displayChoice, exchangeRates]);
+  // ملخص الشيكات قيد التحصيل: يظهر دائماً للعميل عند وجود شيكات؛ وإن ظهر شريط العملات المتعددة فهو يحمله فلا نكرره بالشاشة.
+  const stripsPanelShown = currencyStrips.length >= 2 || currencyStrips.some((s) => s.conversion || s.missingRate);
+  const pendingChecksSummary = useMemo(() => buildPendingChecksSummary(displayAccountStatement, statementCurrency), [displayAccountStatement, statementCurrency]);
   const currencyStripsHtml = useMemo(
-    () => buildCurrencyStripsHtmlForStatement(currencyStrips),
-    [currencyStrips],
+    () => buildCurrencyStripsHtmlForStatement(currencyStrips) + (stripsPanelShown ? '' : renderPendingChecksSummaryHtml(pendingChecksSummary, { debit: arAccountingDebitSide(), credit: arAccountingCreditSide() })),
+    [currencyStrips, stripsPanelShown, pendingChecksSummary],
   );
 
   const paymentFormCurrency =
@@ -1349,6 +1356,23 @@ const CustomerStatementInner = () => {
                 loading={statementByCurrencyLoading}
                 error={statementByCurrencyError}
               />
+            )}
+
+            {!hideFinancialColumns && !stripsPanelShown && pendingChecksSummary && (
+              <div className="p-6 border-b border-slate-200 bg-white" data-testid="pending-checks-summary">
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                  <div className="font-bold mb-1">الشيكات قيد التحصيل — لا تُخصم من الرصيد حتى تأكيد تحصيلها فعلياً</div>
+                  <div className="flex flex-wrap gap-x-6 gap-y-1">
+                    <span>الرصيد الحالي: <b className="font-mono">{Math.abs(pendingChecksSummary.currentBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b> <span className="text-[11px]">({pendingChecksSummary.currentBalance >= 0 ? arAccountingDebitSide() : arAccountingCreditSide()})</span></span>
+                    <span>إجمالي الشيكات قيد التحصيل: <b className="font-mono">{pendingChecksSummary.pendingTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b></span>
+                    <span>الرصيد المتوقع بعد التحصيل: <b className="font-mono">{Math.abs(pendingChecksSummary.expectedBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b> <span className="text-[11px]">({pendingChecksSummary.expectedBalance >= 0 ? arAccountingDebitSide() : arAccountingCreditSide()})</span></span>
+                  </div>
+                  <div className="overflow-x-auto mt-2">
+                    <table className="w-full text-xs"><thead><tr className="text-right text-amber-800"><th className="p-1">رقم الشيك</th><th>البنك</th><th>الاستحقاق</th><th>السند</th><th>الحالة</th><th>القيمة</th></tr></thead>
+                      <tbody>{pendingChecksSummary.checks.map((c) => (<tr key={c.checkNo + c.voucherNo} className="border-t border-amber-200"><td className="p-1 font-mono">{c.checkNo}</td><td>{c.bankName}</td><td>{c.dueDate}</td><td>{c.voucherNo}</td><td>{c.statusLabel}</td><td className="font-mono">{c.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</td></tr>))}</tbody></table>
+                  </div>
+                </div>
+              </div>
             )}
 
             <div className="p-6 border-b border-slate-200 bg-gradient-to-r from-slate-50 to-blue-50">
