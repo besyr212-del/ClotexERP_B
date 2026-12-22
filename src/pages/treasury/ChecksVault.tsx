@@ -115,7 +115,8 @@ export const ChecksVault: React.FC = () => {
     setForm((f) => (f.amount || f.checkNo ? f : { ...f, currencyCode: defaultCurrency }));
   }, [defaultCurrency]);
 
-  const bankCashboxes = useMemo(() => cashboxes.filter((c) => c.account_kind === 'BANK'), [cashboxes]);
+  // الإيداع/التحصيل: حساب بنكي، أو صندوق نقدي عند صرف الشيك نقداً (تحصيل نقدي).
+  const bankCashboxes = useMemo(() => cashboxes.filter((c) => c.account_kind === 'BANK' || c.account_kind === 'CASH'), [cashboxes]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -559,8 +560,8 @@ export const ChecksVault: React.FC = () => {
                               className="text-xs rounded border border-slate-200 px-1.5 py-1"
                             >
                               <option value="">{t('deposit.chooseBank')}</option>
-                              {bankCashboxes.map((b) => (
-                                <option key={b.id} value={b.id}>{b.name}</option>
+                              {bankCashboxes.filter((b) => b.currency_code === c.currency_code).map((b) => (
+                                <option key={b.id} value={b.id}>{b.name} ({b.account_kind === 'CASH' ? 'صندوق نقدي' : 'بنك'})</option>
                               ))}
                             </select>
                             <button type="button" onClick={() => void confirmDeposit(c.id)} className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded border border-blue-100">
@@ -570,7 +571,7 @@ export const ChecksVault: React.FC = () => {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => { setDepositingId(c.id); setDepositBankId(bankCashboxes[0]?.id || ''); }}
+                            onClick={() => { setDepositingId(c.id); setDepositBankId(bankCashboxes.find((b) => b.currency_code === c.currency_code)?.id || ''); }}
                             className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded border border-blue-100 flex items-center gap-1"
                           >
                             <Banknote className="w-3.5 h-3.5" /> {t('deposit.button')}

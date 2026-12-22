@@ -538,7 +538,13 @@ export async function syncCustomerAdvances(
     const net = round2(ar - adv);            // موجب = ذمة مدينة صافية، سالب = رصيد دائن للعميل
     // رصيد دائن سابق قيد المراجعة (customer_credit_holds) لا يُرحَّل تلقائياً — فقط الزيادة عنه.
     const holdQ = await client.query<{ amount: string }>(`SELECT amount FROM customer_credit_holds WHERE company_id=$1 AND customer_id=$2 AND currency_code=$3`, [companyId, p.partyId, p.currency]);
-    const hold = round2(Number(holdQ.rows[0]?.amount ?? 0));
+    let hold = round2(Number(holdQ.rows[0]?.amount ?? 0));
+    // الحجز لا يتجاوز الرصيد الدائن القائم: حين يُستهلك الرصيد القديم يتقلص الحجز فتعمل المزامنة على الجديد بالكامل.
+    const creditNow = net < 0 ? round2(-net) : 0;
+    if (hold > creditNow + 0.004) {
+      hold = creditNow;
+      await client.query(`UPDATE customer_credit_holds SET amount=$4 WHERE company_id=$1 AND customer_id=$2 AND currency_code=$3`, [companyId, p.partyId, p.currency, hold]);
+    }
     const advTarget = net < 0 ? Math.max(0, round2(-net - hold)) : 0;
     const delta = round2(advTarget - adv);   // موجب = نقل إضافي إلى الدفعات المقدّمة
     if (Math.abs(delta) < 0.005) continue;

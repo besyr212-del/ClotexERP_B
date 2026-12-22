@@ -173,8 +173,9 @@ export async function auditLegacyCustomerCredits(client: PoolClient, companyId: 
 }
 
 /**
- * إعادة تصنيف لمرة واحدة (موافقة نبيل 2026-12-22): ينقل «الدفعة المقدمة المثبتة» فقط إلى 2196 بقيد لكل عميل/عملة،
- * ويحجز المتبقي (للمراجعة) في customer_credit_holds كي لا يُرحَّل تلقائياً عند الحركة القادمة. dryRun افتراضي، وإعادة التشغيل لا تكرر.
+ * إعادة تصنيف لمرة واحدة — **معلّقة بقرار المحاسب (نبيل 2026-12-22: لا تُنفَّذ الآن)**. تبقى الإمكانية قائمة لاحقاً:
+ * تنقل «الدفعة المقدمة المثبتة» فقط إلى 2196 بقيد لكل عميل/عملة وتخفض الحجز بمقدار المنقول. dryRun افتراضي، وإعادة التشغيل لا تكرر.
+ * الأرصدة السابقة محجوزة أصلاً بـ customer_credit_holds (الترحيل 303) فلا تُنقل تلقائياً.
  */
 export async function reclassExistingCustomerCredits(
   client: PoolClient,
@@ -188,10 +189,6 @@ export async function reclassExistingCustomerCredits(
     await ensureChequePolicyAccounts(client, opts.companyId);
     const advId = await getGlAccountIdByKey(client, opts.companyId, GL_KEYS.CUSTOMER_ADVANCES);
     for (const r of rows) {
-      await client.query(
-        `INSERT INTO customer_credit_holds (company_id, customer_id, currency_code, amount, reason, created_by_user_id) VALUES ($1,$2,$3,$4,$5,$6)
-         ON CONFLICT (company_id, customer_id, currency_code) DO NOTHING`,
-        [opts.companyId, r.customerId, r.currency, r.forReview, 'رصيد دائن سابق قيد المراجعة (غير مثبت كدفعة مقدمة)', opts.userId ?? null]);
       const already = await client.query<{ s: string }>(
         `SELECT COALESCE(SUM(l.credit - l.debit),0) s FROM journal_lines l WHERE l.company_id=$1 AND l.gl_account_id=$2 AND l.party_type='CUSTOMER' AND l.party_id=$3 AND l.currency_code=$4`,
         [opts.companyId, advId, r.customerId, r.currency]);
@@ -205,6 +202,8 @@ export async function reclassExistingCustomerCredits(
           { glAccountId: advId, debit: 0, credit: delta, currencyCode: r.currency, description: desc, partyType: 'CUSTOMER', partyId: r.customerId },
         ],
       });
+      // الجزء المنقول يخرج من الحجز (صار مصنَّفاً دفعة مقدمة بقرار).
+      await client.query(`UPDATE customer_credit_holds SET amount = GREATEST(0, amount - $4) WHERE company_id=$1 AND customer_id=$2 AND currency_code=$3`, [opts.companyId, r.customerId, r.currency, delta]);
       applied++;
     }
   }

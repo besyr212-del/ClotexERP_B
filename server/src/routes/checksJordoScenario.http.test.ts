@@ -91,8 +91,28 @@ test('Jordo scenario: 5.5M advance, invoices 2M then 4M, cheque returns before/p
     await ret(j2);
     assert.equal(await bal(J, 'GL_CUSTOMER_ADVANCES'), 0); assert.equal(await bal(J, 'GL_AR'), 2500000, 'الدفعة المرتجعة بعد الاستهلاك صارت ذمة');
     assert.equal(await net(J), 2500000);
+    // عميل لديه رصيد دائن قديم 100k (محجوز) ثم شيك جديد 50k ثم فاتورة 30k ثم ارتجاع الشيك
+    const L = await mkCust('L');
+    const arL = await getGlAccountIdByKey(fakeClient as never, co, 'GL_AR');
+    const revL = (await q("SELECT id FROM gl_accounts WHERE company_id=$1 AND account_type='REVENUE' AND is_posting=true LIMIT 1", [co]))[0].id as string;
+    await insertBalancedJournal(fakeClient as never, { companyId: co, entryDate: '2026-01-01', description: 'رصيد افتتاحي دائن قديم', sourceType: 'OPENING', sourceId: randomUUID(), userId: user, skipAdvanceSync: true,
+      lines: [{ glAccountId: revL, debit: 100000, credit: 0, currencyCode: 'USD' }, { glAccountId: arL, partyType: 'CUSTOMER', partyId: L, debit: 0, credit: 100000, currencyCode: 'USD' }] } as never);
+    await db.query(await readFile(new URL('../db/migrations/303_hold_existing_customer_credits.sql', import.meta.url), 'utf8'));
+    assert.equal(await bal(L, 'GL_AR'), -100000);
+    const l1 = await recv(L, 'L1', 50000);
+    assert.equal(await bal(L, 'GL_CUSTOMER_ADVANCES'), -50000, 'الجديد فقط يُفصل'); assert.equal(await bal(L, 'GL_AR'), -100000, 'القديم يبقى كما هو على 1120');
+    await invoice(L, 30000);
+    assert.equal(await bal(L, 'GL_CUSTOMER_ADVANCES'), -20000, 'الفاتورة تستهلك من الجديد أولاً'); assert.equal(await bal(L, 'GL_AR'), -100000);
+    assert.equal(await net(L), -120000, 'لا ازدواج ولا إهمال: 100k + 50k − 30k');
+    await ret(l1);
+    assert.equal(await net(L), -70000); assert.equal(await bal(L, 'GL_AR'), -70000, 'بعد الارتجاع يبقى الرصيد القديم المتبقي فقط'); assert.equal(await bal(L, 'GL_CUSTOMER_ADVANCES'), 0);
+    // استلام جديد بعد تقلّص الحجز يُفصل كاملاً
+    await recv(L, 'L2', 10000);
+    assert.equal(await bal(L, 'GL_CUSTOMER_ADVANCES'), -10000); assert.equal(await bal(L, 'GL_AR'), -70000);
+    // الرصيد القديم لم يُنقل تلقائياً أبداً
+    assert.equal(Number((await q('SELECT amount FROM customer_credit_holds WHERE customer_id=$1', [L]))[0].amount), 70000);
     // لا أثر مزدوج: 1104 = الشيكات القائمة فقط (J1 + J3 + A2 + B2)
-    assert.equal(Number((await q("SELECT COALESCE(SUM(jl.debit-jl.credit),0) n FROM journal_lines jl JOIN gl_accounts ga ON ga.id=jl.gl_account_id WHERE jl.company_id=$1 AND ga.system_key='GL_CHECKS_RECEIVABLE'", [co]))[0].n), 1500000 + 2000000 + 4000000 + 4000000);
+    assert.equal(Number((await q("SELECT COALESCE(SUM(jl.debit-jl.credit),0) n FROM journal_lines jl JOIN gl_accounts ga ON ga.id=jl.gl_account_id WHERE jl.company_id=$1 AND ga.system_key='GL_CHECKS_RECEIVABLE'", [co]))[0].n), 1500000 + 2000000 + 4000000 + 4000000 + 10000 + 0);
     void j1; void j3;
     const tb = (await q('SELECT COALESCE(SUM(debit),0) d, COALESCE(SUM(credit),0) c FROM journal_lines WHERE company_id=$1', [co]))[0];
     assert.equal(Number(tb.d), Number(tb.c));
