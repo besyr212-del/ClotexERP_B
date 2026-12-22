@@ -66,13 +66,14 @@ export async function computeAlerts(db: Db, companyId: string, s: AlertSettings)
   const q = async <T extends Record<string, unknown>>(sql: string, params: unknown[] = []) => (await db.query<T>(sql, [companyId, ...params])).rows;
 
   if (enabled('CHEQUE_OVERDUE') || enabled('CHEQUE_DUE_SOON')) {
-    for (const r of await q<{ id: string; check_no: string; party_name: string | null; amount: string; currency_code: string; due_date: string; late: boolean }>(
-      `SELECT id, check_no, party_name, amount, currency_code, due_date::text, (due_date < current_date) AS late FROM checks
-        WHERE company_id=$1 AND status IN ('RECEIVED','DEPOSITED') AND party_type='CUSTOMER' AND due_date <= current_date + $2::int ORDER BY due_date LIMIT 200`, [s.chequeDueSoonDays])) {
+    for (const r of await q<{ id: string; check_no: string; party_name: string | null; amount: string; currency_code: string; due_date: string; late: boolean; status: string; endorsed_to: string | null }>(
+      `SELECT id, check_no, party_name, amount, currency_code, due_date::text, (due_date < current_date) AS late, status,
+              (SELECT v.party_name FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.used_in_voucher_line_id) AS endorsed_to FROM checks
+        WHERE company_id=$1 AND status IN ('RECEIVED','DEPOSITED','PAID_OUT') AND party_type='CUSTOMER' AND due_date <= current_date + $2::int ORDER BY due_date LIMIT 200`, [s.chequeDueSoonDays])) {
       const type = r.late ? 'CHEQUE_OVERDUE' : 'CHEQUE_DUE_SOON';
       if (!enabled(type)) continue;
       out.push({ key: `${type}:${r.id}`, type, severity: r.late ? 'HIGH' : 'MEDIUM', title: `${r.late ? 'شيك متأخر' : 'شيك يستحق قريباً'} ${r.check_no}${r.party_name ? ` — ${r.party_name}` : ''}`,
-        detail: `${Number(r.amount).toLocaleString('en-US')} ${r.currency_code} · الاستحقاق ${dmy(r.due_date)}`, href: `/treasury/checks-vault?check=${r.id}&search=${encodeURIComponent(r.check_no)}` });
+        detail: `${Number(r.amount).toLocaleString('en-US')} ${r.currency_code} · الاستحقاق ${dmy(r.due_date)}${r.status === 'PAID_OUT' ? ` · مظهّر${r.endorsed_to ? ` إلى ${r.endorsed_to}` : ''} (غير محصّل بعد)` : ''}`, href: `/treasury/checks-vault?check=${r.id}&search=${encodeURIComponent(r.check_no)}` });
     }
   }
   if (enabled('CREDIT_LIMIT') || enabled('PROMISE_OVERDUE')) {

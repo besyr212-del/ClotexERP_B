@@ -505,6 +505,7 @@ export const ChecksVault: React.FC = () => {
                   </td>
                   <td className="p-3">
                     <div className="flex items-center gap-1.5 flex-wrap">
+                      <button type="button" onClick={() => setViewing(c)} className="text-xs bg-slate-50 text-slate-700 px-2 py-1 rounded border border-slate-200" data-testid="check-details-btn">التفاصيل والسجل</button>
                       {c.status === 'RECEIVED' && canDeposit && (
                         depositingId === c.id ? (
                           <div className="flex items-center gap-1">

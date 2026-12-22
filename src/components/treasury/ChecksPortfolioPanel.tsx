@@ -56,7 +56,7 @@ export function CheckTimeline({ checkId }: { checkId: string }) {
         <div key={i} className="flex gap-2">
           <span className="font-mono text-slate-400 shrink-0" dir="ltr">{e.at.slice(0, 16).replace('T', ' ')}</span>
           <span className="shrink-0 rounded bg-slate-100 px-1 text-slate-600">{KIND_LABEL[e.kind]}</span>
-          <span className="text-slate-800">{e.label}{e.ref ? ` (${e.ref})` : ''}{e.user ? ` — ${e.user}` : ''}</span>
+          <span className="text-slate-800">{e.label.replace(/\b(RECEIVED|DEPOSITED|PAID_OUT|CLEARED|RETURNED)\b/g, (m) => LABEL[m as CheckStatus])}{e.ref ? ` (${e.ref})` : ''}{e.user ? ` — ${e.user}` : ''}</span>
         </div>
       ))}
     </div>
