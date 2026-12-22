@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { ensureChecksPendingCustomerAccount, getGlAccountIdByKey, GL_KEYS } from './glCoaService.js';
+import { ensureChecksPendingCustomerAccount, getGlAccountIdByKey, GL_KEYS, ensureChequePolicyAccounts } from './glCoaService.js';
 import { insertBalancedJournal, syncCustomerAdvances } from './glPostingService.js';
 
 /**
@@ -122,31 +123,90 @@ export async function migrateChequesToPolicyV2(
   return { dryRun, companyId, asOf, rows, balances, gl2195Before, gl2195After: projected2195, appliedEntries: applied, skipped };
 }
 
-export type AdvanceReclassRow = { customerId: string; customerName: string; currency: string; credit: number };
+export type LegacyCreditCategory = 'receipts' | 'salesReturns' | 'purchaseOffsets' | 'openingCredit' | 'salesInvoices' | 'openingDebit' | 'otherDebit';
+export type LegacyCreditRow = {
+  customerId: string; customerCode: string; customerName: string; currency: string; credit: number; creditSince: string | null;
+  firstEntryDate: string | null; lastEntryDate: string | null;
+  composition: Record<LegacyCreditCategory, number>;
+  /** الجزء المثبت كدفعة مقدمة = الرصيد الدائن ناقص (مرتجع بيع + افتتاحي دائن + مقاصة فاتورة شراء)، محدوداً بصافي التحصيلات. */
+  provenAdvance: number;
+  /** الباقي: يُعرض للمراجعة ولا يُحوَّل تلقائياً. */
+  forReview: number;
+};
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** تدقيق قراءة فقط: العملاء ذوو الرصيد الدائن على حساب الذمم 1120 (صافي القيود المرحّلة) وتكوين الرصيد حسب مصدر القيد/وصفه. */
+export async function auditLegacyCustomerCredits(client: PoolClient, companyId: string): Promise<LegacyCreditRow[]> {
+  const ar = await getGlAccountIdByKey(client, companyId, GL_KEYS.AR);
+  const q = await client.query<{ party_id: string; code: string; name: string; currency_code: string; entry_date: string; source_type: string; description: string; debit: string; credit: string }>(
+    `SELECT l.party_id, cu.code, cu.name, l.currency_code, to_char(je.entry_date,'YYYY-MM-DD') AS entry_date, je.source_type, je.description, l.debit, l.credit
+       FROM journal_lines l JOIN journal_entries je ON je.id = l.entry_id AND je.company_id = l.company_id JOIN customers cu ON cu.id = l.party_id
+      WHERE l.company_id=$1 AND je.status='POSTED' AND l.party_type='CUSTOMER' AND l.gl_account_id=$2
+      ORDER BY l.party_id, l.currency_code, je.entry_date, je.created_at`, [companyId, ar]);
+  const groups = new Map<string, typeof q.rows>();
+  for (const r of q.rows) { const k = `${r.party_id}|${r.currency_code}`; (groups.get(k) ?? groups.set(k, []).get(k)!).push(r); }
+  const out: LegacyCreditRow[] = [];
+  for (const list of groups.values()) {
+    const net = list.reduce((s, r) => s + Number(r.debit) - Number(r.credit), 0);
+    if (net >= -0.005) continue;
+    const comp: Record<LegacyCreditCategory, number> = { receipts: 0, salesReturns: 0, purchaseOffsets: 0, openingCredit: 0, salesInvoices: 0, openingDebit: 0, otherDebit: 0 };
+    let run = 0; let since: string | null = null;
+    for (const r of list) {
+      const d = Number(r.debit), c = Number(r.credit);
+      if (r.source_type === 'OPENING') { if (c > 0) comp.openingCredit += c - d; else comp.openingDebit += d; }
+      else if (r.source_type === 'SALES_INVOICE') comp.salesInvoices += d - c;
+      else if (/مرتجع/.test(r.description)) comp.salesReturns += c - d;
+      else if (/فاتورة شراء/.test(r.description)) comp.purchaseOffsets += c - d;
+      else if (c > 0 || d > 0) { if (c >= d) comp.receipts += c - d; else comp.otherDebit += d - c; }
+      run += d - c;
+      if (run < -0.005) { since = since ?? r.entry_date; } else since = null;
+    }
+    const credit = r2(-net);
+    const nonAdvance = Math.max(0, comp.salesReturns) + Math.max(0, comp.openingCredit) + Math.max(0, comp.purchaseOffsets);
+    const proven = r2(Math.max(0, Math.min(Math.max(0, comp.receipts), credit - Math.min(credit, nonAdvance))));
+    for (const k of Object.keys(comp) as LegacyCreditCategory[]) comp[k] = r2(comp[k]);
+    out.push({ customerId: list[0].party_id, customerCode: list[0].code, customerName: list[0].name, currency: list[0].currency_code, credit, creditSince: since,
+      firstEntryDate: list[0].entry_date, lastEntryDate: list[list.length - 1].entry_date, composition: comp, provenAdvance: proven, forReview: r2(credit - proven) });
+  }
+  return out.sort((a, b) => b.credit - a.credit);
+}
 
 /**
- * تصنيف لمرة واحدة (موافقة نبيل 2026-12-22): العملاء الذين رصيدهم دائن أصلاً على حساب الذمم 1120 يُنقل دائنهم إلى «دفعات مقدّمة من العملاء».
- * قيد تصنيف واحد لكل عميل/عملة، لا يغيّر كشوف الحساب التشغيلية (تُحسب من المستندات)، ولا يكرَّر عند إعادة التشغيل. dryRun افتراضي.
+ * إعادة تصنيف لمرة واحدة (موافقة نبيل 2026-12-22): ينقل «الدفعة المقدمة المثبتة» فقط إلى 2196 بقيد لكل عميل/عملة،
+ * ويحجز المتبقي (للمراجعة) في customer_credit_holds كي لا يُرحَّل تلقائياً عند الحركة القادمة. dryRun افتراضي، وإعادة التشغيل لا تكرر.
  */
 export async function reclassExistingCustomerCredits(
   client: PoolClient,
   opts: { companyId: string; dryRun?: boolean; userId?: string | null; asOf?: string },
-): Promise<{ dryRun: boolean; rows: AdvanceReclassRow[]; appliedEntries: number }> {
+): Promise<{ dryRun: boolean; rows: LegacyCreditRow[]; appliedEntries: number }> {
   const dryRun = opts.dryRun !== false;
-  const ar = await getGlAccountIdByKey(client, opts.companyId, GL_KEYS.AR);
-  const r = await client.query<{ customer_id: string; name: string; currency_code: string; net: string }>(
-    `SELECT l.party_id AS customer_id, c.name, l.currency_code, SUM(l.debit - l.credit) AS net
-       FROM journal_lines l JOIN journal_entries je ON je.id = l.entry_id AND je.company_id = l.company_id
-       JOIN customers c ON c.id = l.party_id
-      WHERE l.company_id=$1 AND je.status='POSTED' AND l.party_type='CUSTOMER' AND l.gl_account_id=$2
-      GROUP BY l.party_id, c.name, l.currency_code HAVING SUM(l.debit - l.credit) < -0.005
-      ORDER BY SUM(l.debit - l.credit)`,
-    [opts.companyId, ar],
-  );
-  const rows = r.rows.map((x) => ({ customerId: x.customer_id, customerName: x.name, currency: x.currency_code, credit: round2(-Number(x.net)) }));
+  const rows = await auditLegacyCustomerCredits(client, opts.companyId);
   let applied = 0;
-  if (!dryRun && rows.length) {
-    applied = await syncCustomerAdvances(client, opts.companyId, rows.map((x) => ({ partyId: x.customerId, currency: x.currency })), { entryDate: opts.asOf, userId: opts.userId ?? null });
+  if (!dryRun) {
+    const arId = await getGlAccountIdByKey(client, opts.companyId, GL_KEYS.AR);
+    await ensureChequePolicyAccounts(client, opts.companyId);
+    const advId = await getGlAccountIdByKey(client, opts.companyId, GL_KEYS.CUSTOMER_ADVANCES);
+    for (const r of rows) {
+      await client.query(
+        `INSERT INTO customer_credit_holds (company_id, customer_id, currency_code, amount, reason, created_by_user_id) VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (company_id, customer_id, currency_code) DO NOTHING`,
+        [opts.companyId, r.customerId, r.currency, r.forReview, 'رصيد دائن سابق قيد المراجعة (غير مثبت كدفعة مقدمة)', opts.userId ?? null]);
+      const already = await client.query<{ s: string }>(
+        `SELECT COALESCE(SUM(l.credit - l.debit),0) s FROM journal_lines l WHERE l.company_id=$1 AND l.gl_account_id=$2 AND l.party_type='CUSTOMER' AND l.party_id=$3 AND l.currency_code=$4`,
+        [opts.companyId, advId, r.customerId, r.currency]);
+      const delta = r2(r.provenAdvance - Number(already.rows[0]?.s ?? 0));
+      if (delta <= 0.005) continue;
+      const desc = 'إعادة تصنيف لمرة واحدة: دفعة مقدمة مثبتة من رصيد دائن سابق';
+      await insertBalancedJournal(client, {
+        companyId: opts.companyId, entryDate: opts.asOf ?? new Date().toISOString().slice(0, 10), description: desc, sourceType: 'CUSTOMER_ADVANCE_RECLASS', sourceId: randomUUID(), userId: opts.userId ?? null, skipAdvanceSync: true,
+        lines: [
+          { glAccountId: arId, debit: delta, credit: 0, currencyCode: r.currency, description: desc, partyType: 'CUSTOMER', partyId: r.customerId },
+          { glAccountId: advId, debit: 0, credit: delta, currencyCode: r.currency, description: desc, partyType: 'CUSTOMER', partyId: r.customerId },
+        ],
+      });
+      applied++;
+    }
   }
   return { dryRun, rows, appliedEntries: applied };
 }
