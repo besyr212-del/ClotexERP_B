@@ -95,6 +95,13 @@ export interface CurrencyBalance {
   /** شيكات غير محصّلة تجاوز استحقاقها، ومرتجعة (قيمتها)، وإجمالي حركة المدين/الدائن (CHEQUE_POLICY_V2). */
   overdueCheques: number;
   returnedCheques: number;
+  /** تفصيل الشيكات غير المحصّلة بلا تداخل: بحوزتنا + مودَعة + مظهّرة = pendingCheques. المستحقة اليوم/المتأخرة مجموعتان جزئيتان منها. */
+  inHandCheques: number;
+  depositedCheques: number;
+  endorsedCheques: number;
+  dueTodayCheques: number;
+  /** التعرض الائتماني الفعلي = max(0, الرصيد + الشيكات غير المحصّلة). الرصيد الدائن لا يظهر تعرضاً سالباً ولا يُضاعف مع الشيكات. */
+  exposure: number;
   totalDebit: number;
   totalCredit: number;
   expectedBalance: number;
@@ -104,6 +111,8 @@ export interface CurrencyBalance {
   sales12m: number;
   lastOperationDate: string | null;
   lastPaymentDate: string | null;
+  /** قيمة آخر دفعة (بعملة هذا الرصيد). */
+  lastPaymentAmount: number;
   creditLimit: number | null;
   limitExceeded: boolean;
 }
@@ -115,6 +124,8 @@ export interface PartyBalanceRow {
   alerts: { promiseOverdue: boolean; limitExceeded: boolean };
   lastOperationDate: string | null;
   lastPaymentDate: string | null;
+  /** آخر ملاحظة متابعة. */
+  lastNote: string | null;
 }
 export interface PartyBalancesResult {
   agingBasis: 'INVOICE_DATE';
@@ -123,7 +134,26 @@ export interface PartyBalancesResult {
   rows: PartyBalanceRow[];
   /** إجمالي الأرصدة لكل عملة منفصلاً: ما هو على الأطراف وما هو لهم، دون تحويل بين العملات. */
   totals: Array<{ currency: string; owedToUs: number; weOwe: number; pendingCheques: number; exposure: number; parties: number }>;
+  /** بطاقات الملخص لكل عملة على حدة، محسوبة على نفس الصفوف المعروضة (تتبع الفلاتر). كل شيك يُحتسب مرة واحدة. */
+  summary: PartyBalancesSummary[];
 }
+export interface PartyBalancesSummary {
+  currency: string;
+  parties: number;
+  debtors: number;
+  creditors: number;
+  /** صافي الرصيد الحالي = المدين − الدائن. */
+  net: number;
+  pendingCheques: number;
+  endorsedCheques: number;
+  overdueCheques: number;
+  returnedCheques: number;
+  /** صافي الرصيد المحتمل عند ارتجاع كل الشيكات غير المحصّلة = الصافي + غير المحصّل. */
+  potentialNet: number;
+  exposure: number;
+}
+export type ChequeFilter = 'any' | 'inHand' | 'deposited' | 'endorsed' | 'dueToday' | 'overdue' | 'returned';
+export type SideFilter = 'debtors' | 'creditors';
 
 const num = (v: unknown) => Number(v ?? 0);
 const EPS = 0.005;
@@ -133,7 +163,7 @@ export async function getPartyBalances(
   db: Db,
   companyId: string,
   kind: PartyKind,
-  opts: { search?: string; currency?: string; onlyWithBalance?: boolean; onlyAlerts?: boolean; salesRepId?: string; sort?: 'name' | 'balance' | 'lastPayment' | 'lastOperation'; dir?: 'asc' | 'desc' } = {},
+  opts: { search?: string; currency?: string; side?: SideFilter; cheque?: ChequeFilter; onlyWithBalance?: boolean; onlyAlerts?: boolean; salesRepId?: string; sort?: 'name' | 'balance' | 'lastPayment' | 'lastOperation'; dir?: 'asc' | 'desc' } = {},
 ): Promise<PartyBalancesResult> {
   const sign = kind === 'CUSTOMER' ? 1 : -1; // رصيد العميل = مدين − دائن، والمورد = دائن − مدين
   const ledger = kind === 'CUSTOMER' ? CUSTOMER_LEDGER : SUPPLIER_LEDGER;
@@ -141,21 +171,29 @@ export async function getPartyBalances(
   const table = kind === 'CUSTOMER' ? 'customers' : 'suppliers';
   const partyType = kind;
 
-  const ledgerRows = (await db.query<{ party_id: string; currency_code: string; d: string; c: string; last_op: string | null; last_pay: string | null }>(
+  const ledgerRows = (await db.query<{ party_id: string; currency_code: string; d: string; c: string; last_op: string | null; last_pay: string | null; last_pay_amt: string | null }>(
     `SELECT party_id, currency_code, COALESCE(SUM(debit),0) AS d, COALESCE(SUM(credit),0) AS c,
-            MAX(row_date)::text AS last_op, MAX(row_date) FILTER (WHERE kind IN ${paymentKinds})::text AS last_pay
+            MAX(row_date)::text AS last_op, MAX(row_date) FILTER (WHERE kind IN ${paymentKinds})::text AS last_pay,
+            (array_agg(GREATEST(credit, debit) ORDER BY row_date DESC) FILTER (WHERE kind IN ${paymentKinds}))[1]::text AS last_pay_amt
        FROM (${ledger}) l WHERE party_id IS NOT NULL GROUP BY party_id, currency_code`, [companyId])).rows;
 
+  // كل شيك مرة واحدة (DISTINCT ON) حتى لو تكرر ربطه بسندات؛ التصنيف حسب حالته الحالية.
   const pending = kind === 'CUSTOMER'
-    ? (await db.query<{ party_id: string; currency_code: string; amount: string; overdue: string; returned: string }>(
-        `SELECT v.party_id, v.currency_code,
-                SUM(vl.amount) FILTER (WHERE c.status IN ('RECEIVED','DEPOSITED','PAID_OUT')) AS amount,
-                COALESCE(SUM(vl.amount) FILTER (WHERE c.status IN ('RECEIVED','DEPOSITED','PAID_OUT') AND c.due_date < current_date),0) AS overdue,
-                COALESCE(SUM(vl.amount) FILTER (WHERE c.status = 'RETURNED'),0) AS returned
-           FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
-           JOIN checks c ON c.id = vl.check_id AND c.company_id = vl.company_id
-          WHERE v.company_id=$1 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED' AND c.status IN ('RECEIVED','DEPOSITED','PAID_OUT','RETURNED')
-          GROUP BY v.party_id, v.currency_code`, [companyId])).rows
+    ? (await db.query<{ party_id: string; currency_code: string; amount: string; in_hand: string; deposited: string; endorsed: string; overdue: string; due_today: string; returned: string }>(
+        `SELECT x.party_id, x.currency_code,
+                COALESCE(SUM(x.amt) FILTER (WHERE x.status IN ('RECEIVED','DEPOSITED','PAID_OUT')),0) AS amount,
+                COALESCE(SUM(x.amt) FILTER (WHERE x.status = 'RECEIVED'),0) AS in_hand,
+                COALESCE(SUM(x.amt) FILTER (WHERE x.status = 'DEPOSITED'),0) AS deposited,
+                COALESCE(SUM(x.amt) FILTER (WHERE x.status = 'PAID_OUT'),0) AS endorsed,
+                COALESCE(SUM(x.amt) FILTER (WHERE x.status IN ('RECEIVED','DEPOSITED','PAID_OUT') AND x.due_date < current_date),0) AS overdue,
+                COALESCE(SUM(x.amt) FILTER (WHERE x.status IN ('RECEIVED','DEPOSITED','PAID_OUT') AND x.due_date = current_date),0) AS due_today,
+                COALESCE(SUM(x.amt) FILTER (WHERE x.status = 'RETURNED'),0) AS returned
+           FROM (SELECT DISTINCT ON (c.id) c.id, v.party_id, v.currency_code, vl.amount AS amt, c.status, c.due_date
+                   FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
+                   JOIN checks c ON c.id = vl.check_id AND c.company_id = vl.company_id
+                  WHERE v.company_id=$1 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED' AND c.status IN ('RECEIVED','DEPOSITED','PAID_OUT','RETURNED')
+                  ORDER BY c.id, v.voucher_date DESC) x
+          GROUP BY x.party_id, x.currency_code`, [companyId])).rows
     : [];
 
   const invTable = kind === 'CUSTOMER' ? 'sales_invoices' : 'purchase_invoices';
@@ -178,6 +216,10 @@ export async function getPartyBalances(
     `SELECT p.party_id, p.owner_user_id, COALESCE(u.full_name, u.username) AS owner_name, p.credit_limit, p.credit_limit_currency, p.expected_collection_date::text, p.promised_amount, p.promised_currency
        FROM party_collection_profiles p LEFT JOIN users u ON u.id = p.owner_user_id WHERE p.company_id=$1 AND p.party_type=$2`, [companyId, partyType])).rows;
 
+  const notes = (await db.query<{ party_id: string; note: string }>(
+    `SELECT DISTINCT ON (party_id) party_id, note FROM party_collection_notes WHERE company_id=$1 AND party_type=$2 ORDER BY party_id, created_at DESC`, [companyId, partyType])).rows;
+  const noteM = new Map(notes.map((n) => [n.party_id, n.note]));
+
   const parties = (await db.query<{ id: string; code: string | null; name: string; phone: string | null; is_active: boolean; telegram_enabled: boolean | null; telegram_chat_id: string | null }>(
     `SELECT id, code, name, phone, is_active, telegram_enabled, telegram_chat_id FROM ${table} WHERE company_id=$1${kind === 'SUPPLIER' ? " AND COALESCE(code,'') NOT LIKE 'LEGACY-SUP-%'" : ''}`, [companyId])).rows;
 
@@ -185,6 +227,8 @@ export async function getPartyBalances(
   const pendM = new Map(pending.map((r) => [key(r.party_id, r.currency_code), num(r.amount)]));
   const overdueM = new Map(pending.map((r) => [key(r.party_id, r.currency_code), num(r.overdue)]));
   const returnedM = new Map(pending.map((r) => [key(r.party_id, r.currency_code), num(r.returned)]));
+  const pm = (f: 'in_hand' | 'deposited' | 'endorsed' | 'due_today') => new Map(pending.map((r) => [key(r.party_id, r.currency_code), num(r[f])]));
+  const inHandM = pm('in_hand'), depositedM = pm('deposited'), endorsedM = pm('endorsed'), dueTodayM = pm('due_today');
   const openM = new Map(open.map((r) => [key(r.party_id, r.currency_code), r]));
   const s12M = new Map(s12.map((r) => [key(r.party_id, r.currency_code), num(r.total)]));
   const profM = new Map(profiles.map((r) => [r.party_id, r]));
@@ -210,6 +254,11 @@ export async function getPartyBalances(
         pendingCheques: pend,
         overdueCheques: overdueM.get(key(p.id, ccy)) ?? 0,
         returnedCheques: returnedM.get(key(p.id, ccy)) ?? 0,
+        inHandCheques: inHandM.get(key(p.id, ccy)) ?? 0,
+        depositedCheques: depositedM.get(key(p.id, ccy)) ?? 0,
+        endorsedCheques: endorsedM.get(key(p.id, ccy)) ?? 0,
+        dueTodayCheques: dueTodayM.get(key(p.id, ccy)) ?? 0,
+        exposure: kind === 'CUSTOMER' ? Math.max(0, balance + pend) : 0,
         totalDebit: num(l?.d),
         totalCredit: num(l?.c),
         // إجمالي التعرض: الرصيد + الشيكات غير المحصّلة (للعميل فقط).
@@ -219,6 +268,7 @@ export async function getPartyBalances(
         sales12m: s12M.get(key(p.id, ccy)) ?? 0,
         lastOperationDate: ymd(l?.last_op),
         lastPaymentDate: ymd(l?.last_pay),
+        lastPaymentAmount: num(l?.last_pay_amt),
         creditLimit: limit,
         limitExceeded: kind === 'CUSTOMER' && limit != null && balance > limit + EPS,
       };
@@ -236,6 +286,7 @@ export async function getPartyBalances(
       alerts: { promiseOverdue, limitExceeded: cur.some((c) => c.limitExceeded) },
       lastOperationDate: cur.map((c) => c.lastOperationDate).filter(Boolean).sort().pop() ?? null,
       lastPaymentDate: cur.map((c) => c.lastPaymentDate).filter(Boolean).sort().pop() ?? null,
+      lastNote: noteM.get(p.id) ?? null,
     };
   });
 
@@ -243,8 +294,17 @@ export async function getPartyBalances(
   const q = opts.search?.trim().toLowerCase();
   if (q) rows = rows.filter((r) => r.name.toLowerCase().includes(q) || (r.code ?? '').toLowerCase().includes(q) || (r.phone ?? '').includes(q));
   if (opts.currency) rows = rows.filter((r) => r.currencies.some((c) => c.currency === opts.currency));
-  if (opts.onlyWithBalance) rows = rows.filter((r) => r.currencies.some((c) => (!opts.currency || c.currency === opts.currency) && Math.abs(c.balance) > EPS));
+  if (opts.onlyWithBalance && !opts.cheque) rows = rows.filter((r) => r.currencies.some((c) => (!opts.currency || c.currency === opts.currency) && Math.abs(c.balance) > EPS));
   if (opts.onlyAlerts) rows = rows.filter((r) => r.alerts.promiseOverdue || r.alerts.limitExceeded);
+  // فلاتر على مستوى (طرف × عملة): تُبقي فقط العملات المطابقة، فتتّسق الجداول والبطاقات والتصدير.
+  const chqTest: Record<ChequeFilter, (c: CurrencyBalance) => boolean> = {
+    any: (c) => c.pendingCheques > EPS, inHand: (c) => c.inHandCheques > EPS, deposited: (c) => c.depositedCheques > EPS,
+    endorsed: (c) => c.endorsedCheques > EPS, dueToday: (c) => c.dueTodayCheques > EPS, overdue: (c) => c.overdueCheques > EPS, returned: (c) => c.returnedCheques > EPS,
+  };
+  const sideTest = (c: CurrencyBalance) => opts.side === 'debtors' ? c.side === (kind === 'CUSTOMER' ? 'OWES_US' : 'WE_OWE') : c.side === (kind === 'CUSTOMER' ? 'WE_OWE' : 'OWES_US');
+  if (kind === 'CUSTOMER' && (opts.side || opts.cheque)) {
+    rows = rows.map((r) => ({ ...r, currencies: r.currencies.filter((c) => (!opts.side || sideTest(c)) && (!opts.cheque || chqTest[opts.cheque](c))) })).filter((r) => r.currencies.length > 0);
+  }
   // فلتر المندوب (للعملاء): زبائن المندوب الحاليون. مبيعاته التاريخية في تقرير «المبيعات حسب المندوب» وفق لقطة كل فاتورة.
   if (kind === 'CUSTOMER' && opts.salesRepId) {
     const ids = new Set((await db.query<{ id: string }>(
@@ -278,12 +338,26 @@ export async function getPartyBalances(
     if (Math.abs(c.balance) > EPS) t.parties += 1;
     tot.set(c.currency, t);
   }
+  const sumM = new Map<string, PartyBalancesSummary>();
+  for (const r of rows) for (const c of r.currencies) {
+    if (opts.currency && c.currency !== opts.currency) continue;
+    const t = sumM.get(c.currency) ?? { currency: c.currency, parties: 0, debtors: 0, creditors: 0, net: 0, pendingCheques: 0, endorsedCheques: 0, overdueCheques: 0, returnedCheques: 0, potentialNet: 0, exposure: 0 };
+    const owes = kind === 'CUSTOMER' ? c.side === 'OWES_US' : c.side === 'WE_OWE';
+    if (owes) t.debtors += Math.abs(c.balance); else if (c.side !== 'ZERO') t.creditors += Math.abs(c.balance);
+    t.net += owes ? Math.abs(c.balance) : c.side === 'ZERO' ? 0 : -Math.abs(c.balance);
+    t.pendingCheques += c.pendingCheques; t.endorsedCheques += c.endorsedCheques; t.overdueCheques += c.overdueCheques; t.returnedCheques += c.returnedCheques;
+    t.exposure += c.exposure; t.parties += 1;
+    sumM.set(c.currency, t);
+  }
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const summary = [...sumM.values()].map((t) => ({ ...t, debtors: r2(t.debtors), creditors: r2(t.creditors), net: r2(t.net), pendingCheques: r2(t.pendingCheques), endorsedCheques: r2(t.endorsedCheques), overdueCheques: r2(t.overdueCheques), returnedCheques: r2(t.returnedCheques), potentialNet: r2(t.net + (kind === 'CUSTOMER' ? t.pendingCheques : 0)), exposure: r2(t.exposure) })).sort((a, b) => a.currency.localeCompare(b.currency));
   return {
     agingBasis: 'INVOICE_DATE',
     dueDatesAvailable: false,
     note: 'لا توجد تواريخ استحقاق مخزَّنة بالفواتير، فالتقادم محسوب من تاريخ الفاتورة على المتبقي الفعلي لكل فاتورة (بعد الدفعات المرتبطة بها). «غير مخصص» = ما لا تفسّره فواتير مفتوحة (دفعات/خصومات غير مرتبطة بفاتورة، أو رصيد افتتاحي).',
     rows,
     totals: [...tot.values()].sort((a, b) => a.currency.localeCompare(b.currency)),
+    summary,
   };
 }
 
@@ -323,4 +397,33 @@ export async function listPartyNotes(db: Db, companyId: string, kind: PartyKind,
     `SELECT n.id, n.note, n.created_at::text AS created_at, COALESCE(u.full_name, u.username) AS author
        FROM party_collection_notes n LEFT JOIN users u ON u.id = n.created_by_user_id
       WHERE n.company_id=$1 AND n.party_type=$2 AND n.party_id=$3 ORDER BY n.created_at DESC LIMIT 100`, [companyId, kind, partyId])).rows;
+}
+
+export interface PartyChequeRow {
+  checkId: string; checkNo: string; bankName: string; amount: number; currency: string; dueDate: string; status: string;
+  bucket: 'IN_HAND' | 'DEPOSITED' | 'ENDORSED' | 'RETURNED'; overdue: boolean; dueToday: boolean;
+  receiptVoucherId: string | null; receiptVoucherNo: string | null; paymentVoucherId: string | null; paymentVoucherNo: string | null; endorsedTo: string | null;
+}
+/** شيكات عميل: غير المحصّلة + المرتجعة (كل شيك مرة واحدة)، مع سند القبض وسند الدفع (للمظهّر). */
+export async function listPartyCheques(db: Db, companyId: string, partyId: string): Promise<PartyChequeRow[]> {
+  const r = await db.query<Record<string, string | null>>(
+    `SELECT DISTINCT ON (c.id) c.id, c.check_no, c.bank_name, vl.amount, v.currency_code, c.due_date::text AS due_date, c.status,
+            v.id AS rv_id, v.voucher_no AS rv_no, pv.id AS pv_id, pv.voucher_no AS pv_no, pv.party_name AS endorsed_to
+       FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
+       JOIN checks c ON c.id = vl.check_id AND c.company_id = vl.company_id
+       LEFT JOIN voucher_lines pvl ON pvl.id = c.used_in_voucher_line_id
+       LEFT JOIN vouchers pv ON pv.id = pvl.voucher_id AND c.status = 'PAID_OUT'
+      WHERE v.company_id=$1 AND v.party_id=$2 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED' AND c.status IN ('RECEIVED','DEPOSITED','PAID_OUT','RETURNED')
+      ORDER BY c.id, v.voucher_date DESC`, [companyId, partyId]);
+  const today = new Date().toISOString().slice(0, 10);
+  return r.rows.map((x) => {
+    const status = String(x.status); const due = String(x.due_date).slice(0, 10);
+    const pending = status !== 'RETURNED';
+    return {
+      checkId: String(x.id), checkNo: String(x.check_no), bankName: String(x.bank_name ?? ''), amount: num(x.amount), currency: String(x.currency_code), dueDate: due, status,
+      bucket: status === 'RECEIVED' ? 'IN_HAND' : status === 'DEPOSITED' ? 'DEPOSITED' : status === 'PAID_OUT' ? 'ENDORSED' : 'RETURNED',
+      overdue: pending && due < today, dueToday: pending && due === today,
+      receiptVoucherId: x.rv_id, receiptVoucherNo: x.rv_no, paymentVoucherId: x.pv_id, paymentVoucherNo: x.pv_no, endorsedTo: x.endorsed_to,
+    } as PartyChequeRow;
+  }).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 }

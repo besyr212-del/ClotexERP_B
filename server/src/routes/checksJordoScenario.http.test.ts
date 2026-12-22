@@ -116,6 +116,35 @@ test('Jordo scenario: 5.5M advance, invoices 2M then 4M, cheque returns before/p
     void j1; void j3;
     const tb = (await q('SELECT COALESCE(SUM(debit),0) d, COALESCE(SUM(credit),0) c FROM journal_lines WHERE company_id=$1', [co]))[0];
     assert.equal(Number(tb.d), Number(tb.c));
+    // N-0225: تقرير الذمم يطابق الأستاذ العام ولا يضاعف الشيكات، والبطاقات تتبع الفلاتر
+    // مثال جوردو: 5.5M شيكات فقط ⇒ رصيد 5.5M دائن، غير محصّل 5.5M، المحتمل 0، تعرض 0
+    const K = await mkCust('K'); await recv(K, 'K1', 3000000); await recv(K, 'K2', 2500000);
+    const pb = async (qs = '') => (await call('GET', `/api/party-balances/customers?onlyWithBalance=false${qs}`)).json().data as { rows: Array<{ id: string; currencies: Array<Record<string, number | string>> }>; summary: Array<Record<string, number | string>> };
+    const all = await pb();
+    for (const id of [J, A, B, L]) {
+      const c = all.rows.find((r) => r.id === id)!.currencies[0];
+      assert.equal(Number(c.exposure), Math.max(0, Number(c.balance) + Number(c.pendingCheques)), 'التعرض لا يكون سالباً ولا يضاعف الدائن');
+      assert.equal(Math.round((Number(c.inHandCheques) + Number(c.depositedCheques) + Number(c.endorsedCheques)) * 100), Math.round(Number(c.pendingCheques) * 100), 'التفصيل بلا تداخل');
+    }
+    const kc = all.rows.find((r) => r.id === K)!.currencies[0];
+    assert.equal(Number(kc.balance), -5500000); assert.equal(Number(kc.pendingCheques), 5500000); assert.equal(Number(kc.expectedBalance), 0); assert.equal(Number(kc.exposure), 0); assert.equal(Number(kc.inHandCheques), 5500000);
+    const sm = all.summary.find((x) => x.currency === 'USD')!;
+    const rowsUsd = all.rows.flatMap((r) => r.currencies.filter((c) => c.currency === 'USD'));
+    assert.equal(Math.round(Number(sm.net) * 100), Math.round(rowsUsd.reduce((t, c) => t + Number(c.balance), 0) * 100));
+    assert.equal(Math.round(Number(sm.pendingCheques) * 100), Math.round(rowsUsd.reduce((t, c) => t + Number(c.pendingCheques), 0) * 100));
+    assert.equal(Math.round(Number(sm.potentialNet) * 100), Math.round((Number(sm.net) + Number(sm.pendingCheques)) * 100));
+    assert.equal(Math.round((Number(sm.debtors) - Number(sm.creditors)) * 100), Math.round(Number(sm.net) * 100));
+    const cred = await pb('&side=creditors'); assert.ok(cred.rows.length > 0);
+    for (const r of cred.rows) for (const c of r.currencies) assert.ok(Number(c.balance) < 0, 'فلتر الدائنين');
+    const deb = await pb('&side=debtors'); for (const r of deb.rows) for (const c of r.currencies) assert.ok(Number(c.balance) > 0, 'فلتر المدينين');
+    const withChq = await pb('&cheque=any'); for (const r of withChq.rows) assert.ok(r.currencies.every((c) => Number(c.pendingCheques) > 0));
+    assert.equal(Number(withChq.summary.find((x) => x.currency === 'USD')!.pendingCheques), Number(sm.pendingCheques), 'فلتر الشيكات لا يغيّر إجمالي غير المحصّل');
+    const cl = (await call('GET', `/api/party-balances/customers/${J}/cheques`)).json().data as Array<{ checkId: string; bucket: string; receiptVoucherId: string | null }>;
+    assert.equal(new Set(cl.map((x) => x.checkId)).size, cl.length, 'كل شيك مرة واحدة');
+    assert.ok(cl.every((x) => x.receiptVoucherId), 'سند القبض مرتبط');
+    const jc = all.rows.find((r) => r.id === J)!.currencies[0];
+    assert.equal(Math.round(cl.filter((x) => x.bucket !== 'RETURNED').reduce((t, x) => t + (x as unknown as { amount: number }).amount, 0) * 100), Math.round(Number(jc.pendingCheques) * 100));
+
     await app.close(); setPoolOverrideForTests(null as never);
     await db.query('ROLLBACK');
   } finally { await db.end(); }

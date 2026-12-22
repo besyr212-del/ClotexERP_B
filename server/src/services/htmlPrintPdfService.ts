@@ -212,7 +212,7 @@ function attr(html: string, name: string): string {
 
 /** كشف الذمم: تذييل بالتاريخ ورقم الصفحة «صفحة x من y» (الهوامش من @page بالمستند). */
 export function buildPartyDuesFooter(html: string): string | null {
-  if (!/data-clotex-doc\s*=\s*["']party-dues-a4["']/.test(html.slice(0, 600))) return null;
+  if (!/data-clotex-doc\s*=\s*["'](party-dues-a4|party-balances)["']/.test(html.slice(0, 600))) return null;
   const page = attr(html, 'data-page-label') || 'Page';
   const of = attr(html, 'data-of-label') || '/';
   // التاريخ مرة واحدة بأعلى المستند؛ هنا رقم الصفحة فقط، أسفل اليسار.

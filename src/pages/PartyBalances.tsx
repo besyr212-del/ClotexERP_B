@@ -4,31 +4,31 @@ import { fmtDate } from '../lib/dateFormat';
 import {useSearchParams} from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {Link} from 'react-router-dom';
-import {AlertTriangle,FileSpreadsheet,Loader2,MessageCircle,Printer,RefreshCw,Send,X,ClipboardList,FileText} from 'lucide-react';
-import {exportPdfFromHtmlString} from '../lib/pdfExport';
+import {AlertTriangle,FileSpreadsheet,Loader2,MessageCircle,Printer,RefreshCw,Send,Settings2,X,ClipboardList,FileText} from 'lucide-react';
+import {downloadPrintPdf} from '../lib/api/documentPdfApi';
+import {fetchMe,type AuthUser} from '../lib/api/authApi';
+import {canViewModule} from '../lib/permissionNav';
+import {BRAND} from '../branding';
+import {buildExcelAoa,buildGroups,CHEQUE_FILTER_OPTIONS,cellText,columnsFor,filtersText,nf,sideWord,summaryCards,visibleColumns,type ColDef,type ReportMode} from '../lib/partyBalancesReportModel';
+import {renderPartyBalancesReportHtml} from '../lib/printing/renderPartyBalancesReport';
 import {DateInput} from '../components/common/DateInput';
 import { listSalesReps, type SalesRepCandidate } from '../lib/api/customersApi';
-import {addPartyNote,getPartyBalances,listPartyNotes,savePartyProfile,type BalanceKind,type CurrencyBalance,type PartyBalanceRow,type PartyBalancesResult,type PartyNote} from '../lib/api/partyBalancesApi';
+import {addPartyNote,getPartyBalances,listPartyCheques,listPartyNotes,savePartyProfile,type BalanceKind,type PartyBalanceRow,type PartyBalancesResult,type PartyChequeRow,type PartyNote} from '../lib/api/partyBalancesApi';
 import {fetchChatPeers,type ChatPeer} from '../lib/api/chatApi';
 import {getCustomerStatementByCurrency,getSupplierStatementByCurrency} from '../lib/api/partyStatementsApi';
 import {sendTelegramDocument} from '../lib/api/telegramApi';
-import {listChecks,type CheckDto} from '../lib/api/checksApi';
 
-const nf=(n:number)=>n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const T={
   customers:{title:'أرصدة العملاء',sub:'الرصيد الحقيقي المطابق لكشف الحساب، لكل عملة على حدة. العميل: مدين = عليه، دائن = له.',owes:'عليه',owed:'له',total1:'إجمالي المدين (على العملاء)',total2:'إجمالي الدائن (للعملاء)',statement:'/customers/statement?customerId=',sales:'مبيعات 12 شهراً',party:'العميل',pay:'آخر دفعة منه',promise:'موعد التحصيل',promised:'المبلغ الموعود بتحصيله'},
   suppliers:{title:'أرصدة الموردين',sub:'الرصيد الحقيقي المطابق لكشف الحساب، لكل عملة على حدة. المورد: دائن = علينا له، مدين = لنا عنده.',owes:'علينا له',owed:'لنا عنده',total1:'إجمالي المستحق للموردين',total2:'إجمالي المدفوع زيادة (لنا)',statement:'/suppliers/statement?supplierId=',sales:'مشتريات 12 شهراً',party:'المورد',pay:'آخر دفعة له',promise:'موعد السداد',promised:'المبلغ الموعود بسداده'},
 } as const;
 
-function Stack({row,pick,cls=''}:{row:PartyBalanceRow;pick:(c:CurrencyBalance)=>React.ReactNode;cls?:string}){
-  if(!row.currencies.length)return <span className="text-slate-300">—</span>;
-  return <div className="flex flex-col gap-0.5" dir="ltr">{row.currencies.map(c=><span key={c.currency} className={`font-mono text-xs ${cls}`}>{pick(c)}</span>)}</div>;
-}
-
 export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   const L=T[kind];
   const [data,setData]=useState<PartyBalancesResult|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
   const [urlParams]=useSearchParams();
+  const [me,setMe]=useState<AuthUser|null>(null);
+  useEffect(()=>{void fetchMe().then(setMe).catch(()=>setMe(null));},[]);
   // الروابط القادمة من اللوحة/التنبيهات تطبّق البحث والفلاتر تلقائياً (?search= &currency= &alerts=1 &all=1)
   const [search,setSearch]=useState(urlParams.get('search')??''),[currency,setCurrency]=useState(urlParams.get('currency')??''),[onlyBal,setOnlyBal]=useState(urlParams.get('all')!=='1'),[onlyAlerts,setOnlyAlerts]=useState(urlParams.get('alerts')==='1');
   const [repId,setRepId]=useState(''),[reps,setReps]=useState<SalesRepCandidate[]>([]);
@@ -39,140 +39,168 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   useEffect(()=>{try{localStorage.setItem(sortKey,JSON.stringify({sort,dir}));}catch{/* ignore */}},[sortKey,sort,dir]);
   const [follow,setFollow]=useState<PartyBalanceRow|null>(null),[share,setShare]=useState<PartyBalanceRow|null>(null);
 
+  // إعدادات العرض والطباعة تُحفظ لكل مستخدم (على هذا الجهاز): الوضع، الأعمدة، اتجاه الطباعة.
+  const prefKey=me?`partyBalancesPrefs:${me.id}:${kind}`:null;
+  const [mode,setMode]=useState<ReportMode>('compact'),[colsSel,setColsSel]=useState<string[]|null>(null),[orientation,setOrientation]=useState<'portrait'|'landscape'>('portrait'),[showSettings,setShowSettings]=useState(false);
+  useEffect(()=>{if(!prefKey)return;try{const p=JSON.parse(localStorage.getItem(prefKey)??'{}') as {mode?:ReportMode;cols?:string[]|null;orientation?:'portrait'|'landscape'};if(p.mode==='detailed'||p.mode==='compact')setMode(p.mode);if(Array.isArray(p.cols))setColsSel(p.cols);if(p.orientation==='landscape'||p.orientation==='portrait')setOrientation(p.orientation);}catch{/* ignore */}},[prefKey]);
+  const savePrefs=(next:{mode?:ReportMode;cols?:string[]|null;orientation?:'portrait'|'landscape'})=>{
+    const m=next.mode??mode,c=next.cols===undefined?colsSel:next.cols,o=next.orientation??orientation;
+    setMode(m);setColsSel(c);setOrientation(o);
+    if(prefKey)try{localStorage.setItem(prefKey,JSON.stringify({mode:m,cols:c,orientation:o}));}catch{/* ignore */}
+  };
+
+  const [scope,setScope]=useState('all');
+  const scopeOpt=CHEQUE_FILTER_OPTIONS.find(o=>o.value===scope)!;
   const load=useCallback(async()=>{
     setLoading(true);setError('');
-    try{setData(await getPartyBalances(kind,{search:search.trim()||undefined,currency:currency||undefined,onlyWithBalance:onlyBal,onlyAlerts,sort,dir,salesRepId:kind==='customers'&&repId?repId:undefined}));}
+    try{setData(await getPartyBalances(kind,{search:search.trim()||undefined,currency:currency||undefined,onlyWithBalance:onlyBal,onlyAlerts,sort,dir,salesRepId:kind==='customers'&&repId?repId:undefined,side:kind==='customers'?scopeOpt.side:undefined,cheque:kind==='customers'?scopeOpt.cheque:undefined}));}
     catch(e){setError(e instanceof Error?e.message:'تعذر تحميل الأرصدة');}
     finally{setLoading(false);}
-  },[kind,search,currency,onlyBal,onlyAlerts,sort,dir,repId]);
+  },[kind,search,currency,onlyBal,onlyAlerts,sort,dir,repId,scopeOpt]);
   useEffect(()=>{const h=setTimeout(()=>void load(),250);return ()=>clearTimeout(h);},[load]);
   useLiveRefresh(['customers', 'suppliers', 'accounts', 'treasury', 'sales', 'purchases'], load);
 
-  const currencies=useMemo(()=>[...new Set((data?.rows??[]).flatMap(r=>r.currencies.map(c=>c.currency)))].sort(),[data]);
-  const [chqFilter,setChqFilter]=useState<''|'unc'|'overdue'|'returned'>(''),[chqRow,setChqRow]=useState<PartyBalanceRow|null>(null);
-  const rows=useMemo(()=>{const all=data?.rows??[];if(kind!=='customers'||!chqFilter)return all;return all.filter(r=>r.currencies.some(c=>chqFilter==='unc'?c.pendingCheques>0:chqFilter==='overdue'?c.overdueCheques>0:c.returnedCheques>0));},[data,kind,chqFilter]);
-  const sideLabel=(c:CurrencyBalance)=>c.side==='ZERO'?'':c.side==='OWES_US'?(kind==='customers'?L.owes:L.owed):(kind==='customers'?L.owed:L.owes);
+  const [chqRow,setChqRow]=useState<PartyBalanceRow|null>(null);
+  const rows=data?.rows??[];
+  const currencies=useMemo(()=>[...new Set(rows.flatMap(r=>r.currencies.map(c=>c.currency)))].sort(),[rows]);
+  const allCols=useMemo(()=>columnsFor(kind),[kind]);
+  const cols=useMemo(()=>visibleColumns(kind,mode,colsSel),[kind,mode,colsSel]);
+  const groups=useMemo(()=>buildGroups(kind,rows,cols,{currency:currency||undefined,sort,dir}),[kind,rows,cols,currency,sort,dir]);
+  const summary=useMemo(()=>(data?.summary??[]).filter(s=>!currency||s.currency===currency),[data,currency]);
+  const filterText=filtersText([['العملة',currency||undefined],['النطاق',kind==='customers'&&scope!=='all'?scopeOpt.label:undefined],['البحث',search.trim()||undefined],['من عليه رصيد فقط',onlyBal?'نعم':undefined],['التنبيهات فقط',onlyAlerts?'نعم':undefined],['المندوب',repId?(repId==='none'?'بلا مندوب':reps.find(r=>r.id===repId)?.full_name):undefined]]);
+  const company=me?.companyName??'';
+  const dateTxt=fmtDate(new Date());
+  const printHtml=(browserPrint:boolean)=>renderPartyBalancesReportHtml({kind,mode,orientation,title:L.title,company,date:dateTxt,filters:filterText,logoSrc:BRAND.logoInline,cols,groups,summary,browserPrint});
 
-  // ترتيب التصدير/الطباعة: كل عملة مستقلة، المدينون ثم الدائنون ثم الأصفار، والفرز ضمن كل مجموعة (لا خلط عملات)
-  const groups=useMemo(()=>{
-    const byCcy=new Map<string,Array<{r:PartyBalanceRow;c:CurrencyBalance}>>();
-    for(const r of rows)for(const c of r.currencies){if(currency&&c.currency!==currency)continue;const a=byCcy.get(c.currency)??[];a.push({r,c});byCcy.set(c.currency,a);}
-    const k=dir==='asc'?1:-1;
-    const cmp=(x:{r:PartyBalanceRow;c:CurrencyBalance},y:{r:PartyBalanceRow;c:CurrencyBalance})=>sort==='name'?x.r.name.localeCompare(y.r.name,'ar')*k:sort==='lastPayment'?String(x.c.lastPaymentDate??'').localeCompare(String(y.c.lastPaymentDate??''))*k:sort==='lastOperation'?String(x.c.lastOperationDate??'').localeCompare(String(y.c.lastOperationDate??''))*k:(Math.abs(x.c.balance)-Math.abs(y.c.balance))*k;
-    return [...byCcy.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([ccy,items])=>({ccy,sections:((kind==='suppliers'?['WE_OWE','OWES_US','ZERO']:['OWES_US','WE_OWE','ZERO']) as Array<'OWES_US'|'WE_OWE'|'ZERO'>).map(side=>({side,items:items.filter(i=>i.c.side===side).sort(cmp)})).filter(sec=>sec.items.length>0)}));
-  },[rows,currency,sort,dir]);
-  // بطاقة 1 = الدين الرئيسي: العملاء «مدين على العملاء» (owedToUs)، الموردون «المستحق للموردين علينا» (weOwe). كانت معكوسة للموردين بالعرض فقط.
-  type Tot=NonNullable<typeof data>['totals'][number];
-  const t1=(t:Tot)=>kind==='suppliers'?t.weOwe:t.owedToUs, t2=(t:Tot)=>kind==='suppliers'?t.owedToUs:t.weOwe;
-  const sideTitle=(side:string)=>side==='OWES_US'?(kind==='customers'?'أرصدة مدينة (على العملاء)':'أرصدة مدينة (لنا عند المورد)'):side==='WE_OWE'?(kind==='customers'?'أرصدة دائنة (للعميل عندنا)':'أرصدة دائنة (علينا للمورد)'):'أرصدة صفرية';
-  const sumAbs=(items:Array<{c:CurrencyBalance}>)=>Math.round(items.reduce((a,i)=>a+Math.abs(i.c.balance),0)*100)/100;
   const exportExcel=()=>{
-    const aoa:unknown[][]=[[L.party,'الكود','الهاتف','العملة','الرصيد','الجهة','شيكات غير محصّلة','متأخرة','مرتجعة','إجمالي مدين','إجمالي دائن','إجمالي التعرض','0-30','31-60','61-90','+90','غير مخصص',L.sales,'آخر عملية','آخر دفعة','حد الائتمان','المسؤول',L.promise,L.promised]];
-    const line=(r:PartyBalanceRow,c:CurrencyBalance)=>[r.name,r.code??'',r.phone??'',c.currency,c.balance,sideLabel(c),c.pendingCheques,c.overdueCheques,c.returnedCheques,c.totalDebit,c.totalCredit,c.expectedBalance,c.aging.d0_30,c.aging.d31_60,c.aging.d61_90,c.aging.d90plus,c.aging.unallocated,c.sales12m,c.lastOperationDate??'',c.lastPaymentDate??'',c.creditLimit??'',r.profile?.ownerName??'',r.profile?.expectedCollectionDate??'',r.profile?.promisedAmount??''];
-    for(const g of groups){
-      for(const sec of g.sections){
-        aoa.push([]);aoa.push([`${g.ccy} — ${sideTitle(sec.side)}`]);
-        for(const i of sec.items)aoa.push(line(i.r,i.c));
-        aoa.push(['إجمالي '+sideTitle(sec.side),'','',g.ccy,sumAbs(sec.items)]);
-      }
-    }
-    aoa.push([]);aoa.push(['الإجماليات النهائية لكل عملة']);
-    for(const t of data?.totals??[]){if(currency&&t.currency!==currency)continue;aoa.push([L.total1,'','',t.currency,Math.round(t1(t)*100)/100]);aoa.push([L.total2,'','',t.currency,Math.round(t2(t)*100)/100]);}
+    const aoa=buildExcelAoa(kind,groups,cols,summary,{title:L.title,company,date:dateTxt,filters:filterText,mode});
     const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),L.title.slice(0,30));
     XLSX.writeFile(wb,`${kind}-balances-${new Date().toISOString().slice(0,10)}.xlsx`);
   };
-  const buildHtml=()=>{
-        const esc=(v:unknown)=>String(v??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]!));
-    const cols=16;
-    const body=groups.map(g=>g.sections.map(sec=>`<tr><td colspan="${cols}" style="background:#eee;font-weight:bold">${esc(g.ccy)} — ${esc(sideTitle(sec.side))}</td></tr>`+sec.items.map(({r,c})=>`<tr><td>${esc(r.name)}</td><td>${esc(r.code)}</td><td dir="ltr">${esc(c.currency)}</td><td dir="ltr">${nf(c.balance)}</td><td>${esc(sideLabel(c))}</td><td dir="ltr">${nf(c.totalDebit)}</td><td dir="ltr">${nf(c.totalCredit)}</td><td dir="ltr">${nf(c.pendingCheques)}</td><td dir="ltr">${nf(c.overdueCheques)}</td><td dir="ltr">${nf(c.returnedCheques)}</td><td dir="ltr">${nf(c.expectedBalance)}</td><td dir="ltr">${nf(c.aging.d0_30)}</td><td dir="ltr">${nf(c.aging.d31_60)}</td><td dir="ltr">${nf(c.aging.d61_90)}</td><td dir="ltr">${nf(c.aging.d90plus)}</td><td>${esc(c.lastPaymentDate??'')}</td></tr>`).join('')+`<tr><td colspan="3"><b>إجمالي ${esc(sideTitle(sec.side))}</b></td><td dir="ltr"><b>${nf(sumAbs(sec.items))}</b></td><td colspan="${cols-4}"></td></tr>`).join('')).join('');
-    const tot=(data?.totals??[]).map(t=>`<p dir="ltr"><b>${esc(t.currency)}</b> — ${esc(L.total1)}: ${nf(t1(t))} · ${esc(L.total2)}: ${nf(t2(t))}</p>`).join('');
-    return `<div dir="rtl"><style>body{font:12px Tahoma,Arial}table{width:100%;border-collapse:collapse}th,td{border:1px solid #888;padding:4px;text-align:right}@page{size:A4 landscape;margin:10mm}</style><h2>${esc(L.title)} — ${fmtDate(new Date())}</h2><table><thead><tr><th>${esc(L.party)}</th><th>الكود</th><th>العملة</th><th>الرصيد</th><th>الجهة</th><th>إجمالي مدين</th><th>إجمالي دائن</th><th>شيكات غير محصّلة</th><th>متأخرة</th><th>مرتجعة</th><th>إجمالي التعرض</th><th>0-30</th><th>31-60</th><th>61-90</th><th>+90</th><th>آخر دفعة</th></tr></thead><tbody>${body}</tbody></table><h3>الإجماليات النهائية</h3>${tot}<p>${esc(data?.note??'')}</p></div>`;
-  };
   const print=()=>{
     const w=window.open('','_blank','width=1100,height=800');if(!w)return;
-    w.document.write(`<!doctype html><html dir="rtl"><head><meta charset="utf-8"><title>${L.title}</title></head><body>${buildHtml()}</body></html>`);
-    w.document.close();w.focus();setTimeout(()=>w.print(),300);
+    w.document.write(printHtml(true));w.document.close();w.focus();setTimeout(()=>w.print(),400);
   };
   const exportPdf=async()=>{
-    try{await exportPdfFromHtmlString(buildHtml(),`${kind}-balances`,{orientation:'landscape',containerWidth:'1100px'});}
+    try{await downloadPrintPdf(printHtml(false),`${kind}-balances-${new Date().toISOString().slice(0,10)}`);}
     catch(e){setError(e instanceof Error?e.message:'تعذر تصدير PDF');}
   };
 
+  const toneCls=(c:ColDef,side:string)=>c.tone==='pending'?'text-orange-700 font-bold':c.tone==='danger'?'text-red-700 font-bold':(c.type==='bal'||c.type==='signed')?(side==='OWES_US'?'text-rose-700 font-bold':side==='WE_OWE'?'text-emerald-700 font-bold':'text-slate-400'):'';
+  const isNum=(c:ColDef)=>c.type==='num'||c.type==='bal'||c.type==='signed';
+  const chequeCols=new Set(['pending','endorsed','overdue','returned']);
+  const cardCls=(t:string)=>t==='pending'?'border-orange-300 bg-orange-50 text-orange-800':t==='danger'?'border-red-300 bg-red-50 text-red-800':t==='net'?'border-indigo-300 bg-indigo-50 text-indigo-900':t==='debit'?'border-sky-200 bg-white text-sky-900':t==='credit'?'border-emerald-200 bg-white text-emerald-800':'bg-white text-slate-900';
 
   return <div className="space-y-4" dir="rtl">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-2xl font-black text-slate-950">{L.title}</h1><p className="text-sm text-slate-500">{L.sub}</p></div>
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={()=>void load()} className="inline-flex items-center gap-1.5 rounded-xl border bg-white px-3 py-2 text-sm font-bold"><RefreshCw className={`h-4 w-4 ${loading?'animate-spin':''}`}/>تحديث</button>
-        <button type="button" onClick={exportExcel} disabled={!rows.length} className="inline-flex items-center gap-1.5 rounded-xl border bg-white px-3 py-2 text-sm font-bold disabled:opacity-40"><FileSpreadsheet className="h-4 w-4"/>Excel</button>
-        <button type="button" onClick={print} disabled={!rows.length} className="inline-flex items-center gap-1.5 rounded-xl border bg-white px-3 py-2 text-sm font-bold disabled:opacity-40"><Printer className="h-4 w-4"/>طباعة</button>
-        <button type="button" onClick={()=>void exportPdf()} disabled={!rows.length} className="inline-flex items-center gap-1.5 rounded-xl border bg-white px-3 py-2 text-sm font-bold disabled:opacity-40"><FileText className="h-4 w-4"/>PDF</button>
+        <button type="button" data-testid="pb-settings" onClick={()=>setShowSettings(v=>!v)} className="inline-flex items-center gap-1.5 rounded-xl border bg-white px-3 py-2 text-sm font-bold"><Settings2 className="h-4 w-4"/>العرض والطباعة</button>
+        <button type="button" onClick={exportExcel} disabled={!groups.length} className="inline-flex items-center gap-1.5 rounded-xl border bg-white px-3 py-2 text-sm font-bold disabled:opacity-40"><FileSpreadsheet className="h-4 w-4"/>Excel</button>
+        <button type="button" onClick={print} disabled={!groups.length} className="inline-flex items-center gap-1.5 rounded-xl border bg-white px-3 py-2 text-sm font-bold disabled:opacity-40"><Printer className="h-4 w-4"/>طباعة</button>
+        <button type="button" onClick={()=>void exportPdf()} disabled={!groups.length} className="inline-flex items-center gap-1.5 rounded-xl border bg-white px-3 py-2 text-sm font-bold disabled:opacity-40"><FileText className="h-4 w-4"/>PDF</button>
       </div>
     </div>
+
+    {showSettings&&<div data-testid="pb-settings-panel" className="space-y-3 rounded-xl border bg-white p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-4">
+        <div className="flex items-center gap-2 font-bold">وضع العرض والطباعة:
+          <label className="flex items-center gap-1 font-normal"><input type="radio" name="pbmode" checked={mode==='compact'} onChange={()=>{savePrefs({mode:'compact',cols:null,orientation:'portrait'});}}/>مختصر (افتراضي)</label>
+          <label className="flex items-center gap-1 font-normal"><input type="radio" name="pbmode" checked={mode==='detailed'} onChange={()=>{savePrefs({mode:'detailed',cols:null,orientation:'landscape'});}}/>تفصيلي</label></div>
+        <label className="flex items-center gap-2 font-bold">اتجاه الطباعة/PDF:
+          <select value={orientation} onChange={e=>savePrefs({orientation:e.target.value as 'portrait'|'landscape'})} className="rounded border p-1 font-normal"><option value="portrait">عمودي</option><option value="landscape">أفقي</option></select></label>
+      </div>
+      <div><div className="mb-1 font-bold">الأعمدة (تنطبق على الشاشة والطباعة وPDF وExcel):</div>
+        <div className="flex flex-wrap gap-x-4 gap-y-1">{allCols.filter(c=>c.key!=='serial'&&c.key!=='name').map(c=>{const on=cols.some(x=>x.key===c.key);return <label key={c.key} className="flex items-center gap-1"><input type="checkbox" checked={on} onChange={()=>{const cur=cols.map(x=>x.key);const next=on?cur.filter(k=>k!==c.key):[...cur,c.key];savePrefs({cols:next});}}/>{c.label}</label>;})}</div>
+        <button type="button" className="mt-2 text-xs text-indigo-700 underline" onClick={()=>savePrefs({cols:null})}>إعادة الأعمدة الافتراضية للوضع</button>
+        <p className="mt-1 text-[11px] text-slate-500">تُحفظ الإعدادات لحسابك على هذا الجهاز.</p></div>
+    </div>}
 
     <div className="flex flex-wrap items-center gap-2">
       <input value={search} onChange={e=>setSearch(e.target.value)} placeholder={`بحث بالاسم أو الكود أو الهاتف…`} className="min-w-[220px] flex-1 rounded-lg border p-2 text-sm"/>
       <select value={currency} onChange={e=>setCurrency(e.target.value)} className="rounded-lg border p-2 text-sm" aria-label="العملة"><option value="">كل العملات</option>{currencies.map(c=><option key={c} value={c}>{c}</option>)}</select>
-      <select value={`${sort}:${dir}`} onChange={e=>{const [a,b]=e.target.value.split(':');setSort(a as typeof sort);setDir(b as typeof dir);}} className="rounded-lg border p-2 text-sm" aria-label="فرز"><option value="balance:desc">ترتيب: من الأكبر رصيداً إلى الأصغر</option><option value="balance:asc">ترتيب: من الأصغر رصيداً إلى الأكبر</option><option value="name:asc">ترتيب: الاسم أبجدياً (أ ← ي)</option><option value="name:desc">ترتيب: الاسم أبجدياً (ي ← أ)</option><option value="lastPayment:desc">ترتيب: آخر دفعة (الأحدث)</option><option value="lastOperation:desc">ترتيب: آخر عملية (الأحدث)</option></select>
+      <select value={`${sort}:${dir}`} onChange={e=>{const [a,b]=e.target.value.split(':');setSort(a as typeof sort);setDir(b as typeof dir);}} className="rounded-lg border p-2 text-sm" aria-label="فرز"><option value="balance:desc">ترتيب: من الأكبر رصيداً إلى الأصغر</option><option value="balance:asc">ترتيب: من الأصغر رصيداً إلى الأكبر</option><option value="name:asc">ترتيب: الاسم (أ ← ي)</option><option value="lastPayment:desc">ترتيب: أحدث دفعة</option><option value="lastPayment:asc">ترتيب: أقدم دفعة</option><option value="lastOperation:desc">ترتيب: أحدث عملية</option></select>
       {kind==='customers'&&<select value={repId} onChange={e=>setRepId(e.target.value)} className="rounded-lg border p-2 text-sm" aria-label="مندوب المبيعات"><option value="">كل المندوبين</option><option value="none">بلا مندوب</option>{reps.map(r=><option key={r.id} value={r.id}>{r.full_name}</option>)}</select>}
-      {kind==='customers'&&<select value={chqFilter} onChange={e=>setChqFilter(e.target.value as typeof chqFilter)} className="rounded-lg border p-2 text-sm" aria-label="فلتر الشيكات"><option value="">كل العملاء</option><option value="unc">لديهم شيكات غير محصّلة</option><option value="overdue">شيكات حان موعدها/متأخرة</option><option value="returned">لديهم شيكات مرتجعة</option></select>}
+      {kind==='customers'&&<select data-testid="pb-scope" value={scope} onChange={e=>setScope(e.target.value)} className="rounded-lg border p-2 text-sm" aria-label="نطاق العرض">{CHEQUE_FILTER_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>}
       <label className="flex items-center gap-1.5 text-sm"><input type="checkbox" checked={onlyBal} onChange={e=>setOnlyBal(e.target.checked)}/>من عليه رصيد فقط</label>
       <label className="flex items-center gap-1.5 text-sm"><input type="checkbox" checked={onlyAlerts} onChange={e=>setOnlyAlerts(e.target.checked)}/>التنبيهات فقط</label>
     </div>
 
     {error&&<p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm font-bold text-rose-700">{error}</p>}
-
-    {data&&<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{data.totals.map(t=><div key={t.currency} className="rounded-xl border bg-white p-3 shadow-sm">
-      <div className="mb-1 flex items-center justify-between"><b className="font-mono" dir="ltr">{t.currency}</b><span className="text-xs text-slate-500">{t.parties} {L.party}</span></div>
-      <div className="flex justify-between text-sm"><span className="text-slate-600">{L.total1}</span><b className="font-mono text-rose-700" dir="ltr">{nf(t1(t))}</b></div>
-      <div className="flex justify-between text-sm"><span className="text-slate-600">{L.total2}</span><b className="font-mono text-emerald-700" dir="ltr">{nf(t2(t))}</b></div>
-      {kind==='customers'&&t.pendingCheques>0&&<div className="flex justify-between text-xs text-amber-800"><span>شيكات قيد التحصيل</span><b className="font-mono" dir="ltr">{nf(t.pendingCheques)}</b></div>}
-    </div>)}{!data.totals.length&&<p className="text-sm text-slate-500">لا أرصدة مطابقة.</p>}</div>}
-
     {data&&<p className="flex items-start gap-2 rounded-lg bg-sky-50 p-2.5 text-xs text-sky-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0"/>{data.note}</p>}
 
     {loading&&!data?<div className="p-8 text-center text-slate-500"><Loader2 className="inline h-5 w-5 animate-spin"/></div>:
-    <div className="overflow-x-auto rounded-xl border bg-white"><table className="w-full min-w-[1200px] text-right text-sm"><thead className="bg-slate-50 text-xs font-bold text-slate-500"><tr>
-      <th className="p-2">{L.party}</th><th className="p-2">الرصيد</th>{kind==='customers'&&<><th className="p-2">إجمالي مدين</th><th className="p-2">إجمالي دائن</th><th className="p-2">شيكات غير محصّلة</th><th className="p-2">متأخرة</th><th className="p-2">مرتجعة</th><th className="p-2">إجمالي التعرض</th></>}
-      <th className="p-2">0-30</th><th className="p-2">31-60</th><th className="p-2">61-90</th><th className="p-2">+90</th><th className="p-2">غير مخصص</th><th className="p-2">{L.sales}</th>
-      <th className="p-2">آخر عملية</th><th className="p-2">{L.pay}</th><th className="p-2">المسؤول</th><th className="p-2">{L.promise}</th><th className="p-2">تنبيه</th><th className="p-2"/></tr></thead><tbody>
-      {rows.map(r=><tr key={r.id} className="border-t align-top hover:bg-slate-50">
-        <td className="p-2"><div className="font-bold">{r.name}</div><div className="font-mono text-xs text-slate-400" dir="ltr">{r.code}</div></td>
-        <td className="p-2"><div className="flex flex-col gap-0.5" dir="ltr">{r.currencies.map(c=><span key={c.currency} className={`font-mono text-xs font-bold ${c.side==='OWES_US'?(kind==='customers'?'text-rose-700':'text-rose-700'):c.side==='WE_OWE'?'text-emerald-700':'text-slate-400'}`}>{nf(c.balance)} {c.currency} <span className="font-sans font-normal text-slate-500">{sideLabel(c)}</span></span>)}</div></td>
-        {kind==='customers'&&<><td className="p-2"><Stack row={r} pick={c=>nf(c.totalDebit)}/></td><td className="p-2"><Stack row={r} pick={c=>nf(c.totalCredit)}/></td><td className="p-2">{r.currencies.some(c=>c.pendingCheques>0)?<button type="button" onClick={()=>setChqRow(r)} className="text-right underline decoration-dotted" title="عرض تفاصيل الشيكات"><Stack row={r} pick={c=>c.pendingCheques>0?nf(c.pendingCheques):'—'} cls="text-amber-800"/></button>:<span className="text-slate-300">—</span>}</td><td className="p-2"><Stack row={r} pick={c=>c.overdueCheques>0?nf(c.overdueCheques):'—'} cls="text-rose-700"/></td><td className="p-2"><Stack row={r} pick={c=>c.returnedCheques>0?nf(c.returnedCheques):'—'} cls="text-rose-700"/></td><td className="p-2"><Stack row={r} pick={c=>nf(c.expectedBalance)}/></td></>}
-        <td className="p-2"><Stack row={r} pick={c=>nf(c.aging.d0_30)}/></td><td className="p-2"><Stack row={r} pick={c=>nf(c.aging.d31_60)}/></td>
-        <td className="p-2"><Stack row={r} pick={c=>nf(c.aging.d61_90)}/></td><td className="p-2"><Stack row={r} pick={c=>nf(c.aging.d90plus)} cls="text-rose-700"/></td>
-        <td className="p-2"><Stack row={r} pick={c=>nf(c.aging.unallocated)} cls="text-slate-500"/></td>
-        <td className="p-2"><Stack row={r} pick={c=>c.sales12m>0?`${nf(c.sales12m)}`:'—'}/></td>
-        <td className="p-2 whitespace-nowrap text-xs">{r.lastOperationDate?fmtDate(r.lastOperationDate):'—'}</td><td className="p-2 whitespace-nowrap text-xs">{r.lastPaymentDate??'—'}</td>
-        <td className="p-2 text-xs">{r.profile?.ownerName??'—'}</td>
-        <td className="p-2 text-xs"><div>{r.profile?.expectedCollectionDate?fmtDate(r.profile?.expectedCollectionDate):'—'}</div>{r.profile?.promisedAmount!=null&&<div className="font-mono text-slate-500" dir="ltr">{nf(r.profile.promisedAmount)} {r.profile.promisedCurrency}</div>}</td>
-        <td className="p-2"><div className="flex flex-col gap-1 text-[11px] font-bold">{r.alerts.promiseOverdue&&<span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-900">تجاوز موعد {kind==='customers'?'التحصيل':'السداد'}</span>}{r.alerts.limitExceeded&&<span className="rounded bg-rose-100 px-1.5 py-0.5 text-rose-800">تجاوز حد الائتمان</span>}</div></td>
-        <td className="p-2"><div className="flex flex-wrap gap-1">
-          <Link to={`${L.statement}${r.id}`} className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-bold"><FileText className="h-3.5 w-3.5"/>كشف</Link>
-          <button type="button" onClick={()=>setFollow(r)} className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-bold"><ClipboardList className="h-3.5 w-3.5"/>متابعة</button>
-          <button type="button" onClick={()=>setShare(r)} className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-bold"><Send className="h-3.5 w-3.5"/>مشاركة</button>
-        </div></td>
-      </tr>)}
-      {!rows.length&&!loading&&<tr><td colSpan={21} className="p-8 text-center text-slate-400">لا توجد نتائج.</td></tr>}
-    </tbody></table></div>}
+    !groups.length?<p className="rounded-xl border bg-white p-8 text-center text-slate-400">لا توجد نتائج.</p>:
+    groups.map(g=>{
+      const s=summary.find(x=>x.currency===g.currency);
+      const netWord=Math.abs(g.net)<0.005?'':g.net>0?'مدين':'دائن';
+      return <section key={g.currency} data-testid={`pb-group-${g.currency}`} className="space-y-3">
+        <h2 className="text-lg font-black">العملة: <span dir="ltr" className="font-mono">{g.currency}</span></h2>
+        {s&&<div data-testid="pb-cards" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">{summaryCards(kind,s).map(c=><div key={c.key} data-testid={`pb-card-${c.key}`} className={`rounded-xl border p-3 shadow-sm ${cardCls(c.tone)}`}><div className="text-xs font-bold opacity-80">{c.label}</div><div className="mt-1 font-mono text-lg font-black" dir="ltr" style={{textAlign:'right'}}>{c.value}</div>{c.hint&&<div className="text-[10px] opacity-70">{c.hint}</div>}</div>)}</div>}
+        <div className="overflow-x-auto rounded-xl border bg-white">
+          <table className="w-full min-w-[700px] text-right text-sm">
+            <thead className="bg-slate-50 text-xs font-bold text-slate-500"><tr>{cols.map(c=><th key={c.key} className="p-2">{c.label}</th>)}<th className="p-2">تنبيه</th><th className="p-2"/></tr></thead>
+            {g.sections.map(sec=><tbody key={sec.side} data-testid={`pb-sec-${sec.side}`}>
+              <tr><td colSpan={cols.length+2} className={`p-2 text-center text-base font-black tracking-wide ${sec.side==='OWES_US'?'bg-blue-100 text-blue-900':sec.side==='WE_OWE'?'bg-emerald-100 text-emerald-800':'bg-slate-200 text-slate-700'}`}>{sec.band}</td></tr>
+              {sec.items.map((e,idx)=><tr key={`${e.r.id}|${e.c.currency}`} className="border-t align-top hover:bg-slate-50">
+                {cols.map(c=>{
+                  const txt=cellText(c,e,idx+1);
+                  const zero=c.tone&&c.tone!=='debit'&&isNum(c)&&txt==='0.00';
+                  const clickable=kind==='customers'&&chequeCols.has(c.key)&&!zero;
+                  return <td key={c.key} className={`p-2 ${isNum(c)?'whitespace-nowrap font-mono text-xs':''} ${c.key==='name'?'font-bold':''} ${zero?'text-slate-400':toneCls(c,e.c.side)}`} dir={isNum(c)?'ltr':undefined} style={isNum(c)?{textAlign:'right'}:undefined}>
+                    {clickable?<button type="button" data-testid={`pb-cheques-${c.key}`} onClick={()=>setChqRow(e.r)} className="underline decoration-dotted">{txt}</button>:c.key==='name'?<><div>{txt}</div></>:txt}
+                  </td>;})}
+                <td className="p-2"><div className="flex flex-col gap-1 text-[11px] font-bold">{e.r.alerts.promiseOverdue&&<span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-900">تجاوز موعد {kind==='customers'?'التحصيل':'السداد'}</span>}{e.c.limitExceeded&&<span className="rounded bg-rose-100 px-1.5 py-0.5 text-rose-800">تجاوز حد الائتمان</span>}</div></td>
+                <td className="p-2"><div className="flex flex-wrap gap-1">
+                  <Link to={`${L.statement}${e.r.id}`} className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-bold"><FileText className="h-3.5 w-3.5"/>كشف</Link>
+                  <button type="button" onClick={()=>setFollow(e.r)} className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-bold"><ClipboardList className="h-3.5 w-3.5"/>متابعة</button>
+                  <button type="button" onClick={()=>setShare(e.r)} className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-bold"><Send className="h-3.5 w-3.5"/>مشاركة</button>
+                </div></td>
+              </tr>)}
+              <tr className="border-t-2 border-slate-400 bg-slate-100 font-black" data-testid={`pb-total-${sec.side}`}>
+                {cols.map((c,idx)=>{
+                  if(idx===0)return <td key={c.key} colSpan={Math.min(2,cols.length)} className="p-2">{sec.subtotalLabel}</td>;
+                  if(idx===1&&cols.length>1)return null;
+                  const t=sec.totals[c.key];
+                  const txt=t===undefined?'':c.type==='bal'?`${nf(t)} ${sideWord(sec.side)}`:c.type==='signed'?`${nf(Math.abs(t))} ${t>0?'مدين':t<0?'دائن':''}`:nf(t);
+                  return <td key={c.key} className={`whitespace-nowrap p-2 font-mono text-xs ${t===undefined?'':toneCls(c,sec.side)}`} dir="ltr" style={{textAlign:'right'}}>{txt}</td>;
+                })}
+                <td colSpan={2}/>
+              </tr>
+            </tbody>)}
+          </table>
+        </div>
+        <div data-testid="pb-net" className="flex items-center justify-between rounded-xl border-2 border-slate-800 bg-white px-4 py-3 text-lg font-black"><span>صافي الرصيد النهائي ({g.currency})</span><span className="font-mono" dir="ltr">{nf(Math.abs(g.net))} {netWord}</span></div>
+      </section>;})}
 
-    {chqRow&&<PartyChecksModal row={chqRow} onClose={()=>setChqRow(null)}/>}
+    {chqRow&&<PartyChecksModal row={chqRow} me={me} onClose={()=>setChqRow(null)}/>}
     {follow&&<FollowUp kind={kind} row={follow} L={L} onClose={()=>setFollow(null)} onSaved={()=>{setFollow(null);void load();}}/>}
     {share&&<ShareModal kind={kind} row={share} onClose={()=>setShare(null)}/>}
   </div>;
 }
 
-/* ───── تفاصيل شيكات العميل غير المحصّلة (بحوزتنا/مودَع/مظهّر) والمرتجعة ───── */
-const CHQ_STATUS:Record<string,string>={RECEIVED:'بحوزتنا',DEPOSITED:'مودع — قيد التحصيل',PAID_OUT:'مظهّر لطرف',CLEARED:'محصّل',RETURNED:'مرتجع'};
-function PartyChecksModal({row,onClose}:{row:PartyBalanceRow;onClose:()=>void}){
-  const [list,setList]=useState<CheckDto[]|null>(null);
-  useEffect(()=>{void listChecks({search:row.name,pageSize:200}).then(r=>setList(r.rows.filter(c=>c.party_id===row.id&&c.status!=='CLEARED'))).catch(()=>setList([]));},[row]);
-  return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-3" role="dialog" aria-modal="true"><div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl" dir="rtl">
+/* ───── تفاصيل شيكات العميل: بحوزتنا / مودعة / مظهّرة / مرتجعة مع روابط الشيك والسندات وكشف الحساب (حسب الصلاحيات) ───── */
+const BUCKET:Record<string,{label:string;cls:string}>={IN_HAND:{label:'بحوزتنا',cls:'bg-orange-100 text-orange-800'},DEPOSITED:{label:'مودع بالبنك',cls:'bg-orange-100 text-orange-800'},ENDORSED:{label:'مظهّر للمورد',cls:'bg-orange-100 text-orange-800'},RETURNED:{label:'مرتجع',cls:'bg-red-100 text-red-800'}};
+function PartyChecksModal({row,me,onClose}:{row:PartyBalanceRow;me:AuthUser|null;onClose:()=>void}){
+  const [list,setList]=useState<PartyChequeRow[]|null>(null),[err,setErr]=useState('');
+  useEffect(()=>{void listPartyCheques(row.id).then(setList).catch(e=>{setErr(e instanceof Error?e.message:'تعذر تحميل الشيكات');setList([]);});},[row]);
+  const canChk=canViewModule(me,'treasury.checks'),canVou=canViewModule(me,'treasury.vouchers');
+  return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-3" role="dialog" aria-modal="true" data-testid="pb-cheques-modal"><div className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl" dir="rtl">
     <div className="mb-3 flex items-center justify-between"><h3 className="text-lg font-black">شيكات {row.name}</h3><button type="button" onClick={onClose} aria-label="إغلاق"><X className="h-5 w-5"/></button></div>
-    {list===null?<Loader2 className="h-5 w-5 animate-spin"/>:!list.length?<p className="text-sm text-slate-500">لا شيكات غير محصّلة.</p>:
-    <table className="w-full text-right text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="p-2">رقم الشيك</th><th className="p-2">البنك</th><th className="p-2">القيمة</th><th className="p-2">الاستحقاق</th><th className="p-2">الحالة</th><th className="p-2">سند</th></tr></thead>
-    <tbody>{list.map(c=><tr key={c.id} className="border-t"><td className="p-2 font-mono" dir="ltr">{c.check_no}</td><td className="p-2">{c.bank_name}</td><td className="p-2 font-mono" dir="ltr">{nf(Number(c.amount))} {c.currency_code}</td><td className="p-2">{c.due_date.slice(0,10)}</td><td className="p-2">{CHQ_STATUS[c.status]??c.status}{c.endorsed_to_name?` ← ${c.endorsed_to_name}`:''}</td><td className="p-2">{c.voucher_id?<Link to={`/bonds/records/${c.voucher_id}`} className="text-indigo-700 underline">{c.voucher_no}</Link>:'—'}</td></tr>)}</tbody></table>}
+    {err&&<p role="alert" className="mb-2 rounded bg-rose-50 p-2 text-sm text-rose-700">{err}</p>}
+    {list===null?<Loader2 className="h-5 w-5 animate-spin"/>:!list.length?<p className="text-sm text-slate-500">لا توجد شيكات غير محصلة أو مرتجعة.</p>:
+    <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-right text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="p-2">رقم الشيك</th><th className="p-2">البنك</th><th className="p-2">القيمة</th><th className="p-2">الاستحقاق</th><th className="p-2">الحالة</th><th className="p-2">سند القبض</th><th className="p-2">سند الدفع / المظهّر له</th><th className="p-2">الانتقال</th></tr></thead>
+    <tbody>{list.map(c=>{const b=BUCKET[c.bucket];return <tr key={c.checkId} className="border-t">
+      <td className="p-2 font-mono" dir="ltr">{c.checkNo}</td><td className="p-2">{c.bankName}</td>
+      <td className={`p-2 font-mono ${c.bucket==='RETURNED'?'text-red-700':'text-orange-700'} font-bold`} dir="ltr" style={{textAlign:'right'}}>{nf(c.amount)} {c.currency}</td>
+      <td className={`p-2 whitespace-nowrap ${c.overdue?'font-bold text-red-700':''}`}>{c.dueDate}{c.overdue?' — متأخر':c.dueToday?' — مستحق اليوم':''}</td>
+      <td className="p-2"><span className={`rounded px-1.5 py-0.5 text-xs font-bold ${b.cls}`}>{b.label}</span></td>
+      <td className="p-2">{c.receiptVoucherId?(canVou?<Link to={`/bonds/records/${c.receiptVoucherId}`} className="font-bold text-indigo-700 hover:underline">{c.receiptVoucherNo}</Link>:<span>{c.receiptVoucherNo}</span>):'—'}</td>
+      <td className="p-2 text-xs">{c.paymentVoucherId?(canVou?<Link to={`/bonds/records/${c.paymentVoucherId}`} className="font-bold text-indigo-700 hover:underline">{c.paymentVoucherNo}</Link>:<span>{c.paymentVoucherNo}</span>):'—'}{c.endorsedTo?<div className="text-slate-500">{c.endorsedTo}</div>:null}</td>
+      <td className="p-2">{canChk?<Link to={`/treasury/checks-vault?check=${c.checkId}`} className="rounded border px-2 py-1 text-xs font-bold">فتح الشيك</Link>:<span className="text-xs text-slate-400">—</span>}</td>
+    </tr>;})}</tbody></table></div>}
+    <div className="mt-3 flex justify-end"><Link to={`/customers/statement?customerId=${row.id}`} className="inline-flex items-center gap-1 rounded border px-3 py-1.5 text-sm font-bold"><FileText className="h-4 w-4"/>كشف حساب العميل</Link></div>
   </div></div>;
 }
 

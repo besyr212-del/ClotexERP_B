@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest, canSeeFinance } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
-import { addPartyNote, getPartyBalances, listPartyNotes, savePartyProfile, type PartyKind } from '../services/partyBalancesService.js';
+import { addPartyNote, getPartyBalances, listPartyCheques, listPartyNotes, savePartyProfile, type PartyKind } from '../services/partyBalancesService.js';
 
 /** أرصدة العملاء والموردين: بيانات مالية، فتلزم «الأمور المالية» للعملاء/الموردين (يطبّقها الخادم لا الواجهة). */
 const KINDS: Record<string, { kind: PartyKind; module: 'customers' | 'suppliers' }> = {
@@ -43,6 +43,8 @@ export const partyBalanceRoutes: FastifyPluginAsync = async (app) => {
           search: q.search, currency: q.currency?.toUpperCase() || undefined,
           onlyWithBalance: q.onlyWithBalance === 'true', onlyAlerts: q.onlyAlerts === 'true',
           salesRepId: q.salesRepId === 'none' || /^[0-9a-f-]{36}$/i.test(q.salesRepId ?? '') ? q.salesRepId : undefined,
+          side: q.side === 'debtors' || q.side === 'creditors' ? q.side : undefined,
+          cheque: (['any', 'inHand', 'deposited', 'endorsed', 'dueToday', 'overdue', 'returned'] as const).find((x) => x === q.cheque),
           sort, dir: q.dir === 'asc' ? 'asc' : 'desc',
         }),
       };
@@ -61,6 +63,8 @@ export const partyBalanceRoutes: FastifyPluginAsync = async (app) => {
         return { ok: true };
       } catch (e) { return handle(reply, e); }
     });
+
+    if (kind === 'CUSTOMER') app.get(`/${seg}/:id/cheques`, async (req) => ({ ok: true, data: await listPartyCheques(getPool(), req.user!.companyId, (req.params as { id: string }).id) }));
 
     app.get(`/${seg}/:id/notes`, async (req) => ({ ok: true, data: await listPartyNotes(getPool(), req.user!.companyId, kind, (req.params as { id: string }).id) }));
 
