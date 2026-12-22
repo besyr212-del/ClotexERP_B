@@ -420,6 +420,21 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
     };
   });
 
+  // تفاصيل الشيكات المظهّرة داخل سندات الدفع للمورد: رقم الشيك، البنك، القيمة، الاستحقاق، العميل مصدر الشيك، تاريخ التسليم، والحالة.
+  if (kind === 'SUPPLIER') {
+    const vIds = rows.filter((r) => r.sourceType === 'VOUCHER' && r.type === 'PAYMENT_VOUCHER').map((r) => r.sourceId);
+    if (vIds.length) {
+      const cq = await pool.query<{ voucher_id: string; check_no: string; bank_name: string; amount: string; due_date: string; status: string; customer_name: string | null; delivery_date: string }>(
+        `SELECT vl.voucher_id, c.check_no, c.bank_name, vl.amount::text AS amount, c.due_date::text AS due_date, c.status, c.party_name AS customer_name, v.voucher_date::text AS delivery_date
+           FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id JOIN checks c ON c.id = vl.check_id AND c.company_id = vl.company_id
+          WHERE vl.company_id=$1 AND vl.voucher_id = ANY($2::uuid[]) ORDER BY c.due_date, c.check_no`, [companyId, vIds]);
+      const byV = new Map<string, Array<Record<string, unknown>>>();
+      for (const x of cq.rows) (byV.get(x.voucher_id) ?? byV.set(x.voucher_id, []).get(x.voucher_id)!).push({
+        checkNo: x.check_no, bankName: x.bank_name, amount: Number(x.amount), dueDate: x.due_date.slice(0, 10), status: x.status, customerName: x.customer_name, deliveryDate: x.delivery_date.slice(0, 10) });
+      for (const r of rows) { const d = byV.get(r.sourceId); if (d) (r as Record<string, unknown>).cheques = d; }
+    }
+  }
+
   // شيكات العميل قيد التحصيل (مستلمة/مودعة ولم تُحصَّل): مخصومة من الرصيد الحالي أصلاً (CHEQUE_POLICY_V2)،
   // وتُعرض مع «إجمالي التعرض المالي».
   let pendingChecks: PendingCheckRow[] = [];

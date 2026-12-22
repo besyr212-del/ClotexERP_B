@@ -83,7 +83,13 @@ export type AccountStatementSourceRow = {
   notes?: string | null;
   /** عملة الحركة الأصلية (الفاتورة/السند) كما يرسلها الخادم. */
   currency?: string;
+  /** شيكات مظهّرة داخل سند الدفع للمورد (CHEQUE_POLICY_V2). */
+  cheques?: Array<{ checkNo: string; bankName: string; amount: number; dueDate: string; status: string; customerName: string | null; deliveryDate: string }>;
 };
+
+const CHEQUE_STATUS_AR: Record<string, string> = { RECEIVED: 'بحوزتنا', DEPOSITED: 'مودَع بالبنك', CLEARED: 'محصّل', RETURNED: 'مرتجع', PAID_OUT: 'لدى المورد (لم يُحصَّل بعد)', CANCELLED: 'ملغى' };
+const chequesText = (list: NonNullable<AccountStatementSourceRow['cheques']>) =>
+  list.map((c) => `شيك ${c.checkNo} — ${c.bankName} — ${c.amount.toLocaleString('en-US')} — استحقاق ${c.dueDate}${c.customerName ? ' — من العميل ' + c.customerName : ''} — تسليم ${c.deliveryDate} — ${CHEQUE_STATUS_AR[c.status] ?? c.status}`).join(' ؛ ');
 
 export type AccountStatementDisplayRow = {
   date: string;
@@ -192,7 +198,7 @@ export function flattenAccountStatementDisplayRows(args: {
         row.type === 'CUSTOMER_DISCOUNT'
           ? t('customerDiscountLabel')
           : row.typeLabel || row.description || '',
-      detailText: row.type === 'CUSTOMER_DISCOUNT' ? String(row.description || row.notes || '').trim() || undefined : undefined,
+      detailText: row.type === 'CUSTOMER_DISCOUNT' ? String(row.description || row.notes || '').trim() || undefined : row.cheques?.length ? chequesText(row.cheques) : undefined,
       fabric: null,
       currency: row.currency,
       debit: Number(row.debit || 0),

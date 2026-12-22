@@ -1414,7 +1414,7 @@ const SupplierStatementInner = () => {
                         )}
                       </td>
                       <td
-                        className="px-4 py-3 text-slate-700 max-w-xl truncate"
+                        className={`px-4 py-3 text-slate-700 max-w-xl ${row.detailText && !row.isCustomerDiscount ? 'whitespace-normal text-xs' : 'truncate'}`}
                         title={row.fabric?.fabricName || row.detailText || row.typeLabel}
                       >
                         {row.fabric?.fabricName || row.detailText || row.typeLabel}

@@ -88,6 +88,8 @@ test('endorsed cheque returned: customer and supplier dues restored once, 1104 n
     assert.ok(custRows.some((x) => x.type === 'CHECK_RETURN'), 'صف شيك مرتجع بكشف العميل');
     const supRows = (await call('GET', `/api/suppliers/${sup}/statement`)).json().data.rows as Array<Record<string, any>>;
     assert.ok(supRows.some((x) => x.type === 'SUPPLIER_JOURNAL' && x.source_type !== 'VOUCHER' || String(x.typeLabel ?? x.type_label).includes('مرتجع')), 'صف إعادة الذمة بكشف المورد');
+    const pvRow = supRows.find((x) => x.type === 'PAYMENT_VOUCHER');
+    assert.ok(pvRow?.cheques?.length === 1 && pvRow.cheques[0].checkNo === 'E1' && pvRow.cheques[0].customerName !== undefined, 'تفاصيل الشيك بصف سند الدفع للمورد');
     assert.notEqual(supBefore, await stClose(`/api/suppliers/${sup}/statement`), 'كشف المورد تغيّر');
     const tl = (await call('GET', `/api/checks/${chk}/timeline`)).json().data;
     const kinds = tl.events.map((e: any) => e.kind);
