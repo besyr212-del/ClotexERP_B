@@ -105,6 +105,12 @@ test('advance consumed by invoice then cheque returns, fees by bearer, collectio
     assert.equal(fee, 10, 'عمولة التحصيل بحسابها المستقل');
     const tb = (await q('SELECT COALESCE(SUM(debit),0) d, COALESCE(SUM(credit),0) c FROM journal_lines WHERE company_id=$1', [co]))[0];
     assert.equal(Number(tb.d), Number(tb.c));
+    const st = await call('GET' as never, '/api/checks/accounting-settings'); assert.equal(st.statusCode, 200, st.body);
+    const sd = st.json().data; assert.ok(sd.collectionFeeAccountId && sd.expenseAccounts.length > 0);
+    const put = await app.inject({ method: 'PUT', url: '/api/checks/accounting-settings', headers: { authorization: `Bearer ${token}` }, payload: { collectionFeeAccountId: sd.expenseAccounts[0].id, returnFeeAccountId: null } });
+    assert.equal(put.statusCode, 200, put.body);
+    const bad = await app.inject({ method: 'PUT', url: '/api/checks/accounting-settings', headers: { authorization: `Bearer ${token}` }, payload: { collectionFeeAccountId: arId, returnFeeAccountId: null } });
+    assert.equal(bad.statusCode, 400, 'حساب غير مصروف مرفوض');
     await app.close(); setPoolOverrideForTests(null as never);
     await db.query('ROLLBACK');
   } finally { await db.end(); }

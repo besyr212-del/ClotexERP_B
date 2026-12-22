@@ -90,17 +90,17 @@ export async function depositCheck(id: string, bankCashboxId: string, depositDat
   });
 }
 
-export async function markCheckCleared(id: string) {
+export async function markCheckCleared(id: string, opts?: { collectDate?: string | null; note?: string | null; collectionFee?: { amount: number; reason?: string | null } | null }) {
   return apiFetch<{ ok: boolean; data: CheckDto }>(`/api/checks/${id}/clear`, {
     method: 'POST',
-    body: '{}',
+    body: JSON.stringify({ collectDate: opts?.collectDate || undefined, note: opts?.note ?? null, collectionFee: opts?.collectionFee ?? null }),
   });
 }
 
-export async function returnCheck(id: string, note?: string | null) {
+export async function returnCheck(id: string, note?: string | null, fee?: { amount: number; bearer: 'COMPANY' | 'CUSTOMER' | 'SUPPLIER' | 'NONE'; reason?: string | null; cashboxId?: string | null } | null) {
   return apiFetch<{ ok: boolean; data: CheckDto }>(`/api/checks/${id}/return`, {
     method: 'POST',
-    body: JSON.stringify({ note: note ?? null }),
+    body: JSON.stringify({ note: note ?? null, fee: fee ?? null }),
   });
 }
 

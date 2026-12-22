@@ -28,6 +28,7 @@ import { ChecksPortfolioCards, CheckTimeline } from '../../components/treasury/C
 import { ChecksPrintDialog } from '../../components/treasury/ChecksPrintDialog';
 import { useDefaultCurrency, savePreferredCurrency } from '../../hooks/useDefaultCurrency';
 import { todayYmd, toYmd, daysUntil } from '../../lib/businessDate';
+import { CheckActionModal, type CheckActionResult } from '../../components/treasury/CheckActionModal';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { useScreenState } from '../../lib/navState';
 
@@ -235,7 +236,31 @@ export const ChecksVault: React.FC = () => {
     }
   };
 
+  const [actionModal, setActionModal] = useState<{ kind: 'return' | 'clear'; check: CheckDto; afterClear?: boolean } | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const submitAction = async (r: CheckActionResult) => {
+    if (!actionModal) return;
+    setActionBusy(true);
+    try {
+      if (r.kind === 'return') {
+        await returnCheck(actionModal.check.id, r.note, r.fee);
+        showToast({ type: 'success', message: t('return.success') });
+      } else {
+        await markCheckCleared(actionModal.check.id, { collectDate: r.collectDate, note: r.note, collectionFee: r.collectionFee });
+        showToast({ type: 'success', message: t('clear.success') });
+      }
+      setActionModal(null);
+      await load();
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : t('return.failed') });
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const clear = async (checkId: string) => {
+    const chk = rows.find((x) => x.id === checkId);
+    if (chk) { setActionModal({ kind: 'clear', check: chk }); return; }
     try {
       await markCheckCleared(checkId);
       showToast({ type: 'success', message: t('clear.success') });
@@ -246,6 +271,8 @@ export const ChecksVault: React.FC = () => {
   };
 
   const doReturn = async (checkId: string, afterClear = false) => {
+    const chk = rows.find((x) => x.id === checkId);
+    if (chk) { setActionModal({ kind: 'return', check: chk, afterClear }); return; }
     if (!window.confirm(afterClear ? t('returnAfterClear.confirmPrompt') : t('return.confirmPrompt'))) return;
     try {
       await returnCheck(checkId);
@@ -677,6 +704,9 @@ export const ChecksVault: React.FC = () => {
           onRemove={removeSelected}
           onClose={() => setPrintOpen(false)}
         />
+      )}
+      {actionModal && (
+        <CheckActionModal kind={actionModal.kind} check={actionModal.check} cashboxes={cashboxes} busy={actionBusy} onCancel={() => setActionModal(null)} onSubmit={(r) => void submitAction(r)} />
       )}
     </div>
   );

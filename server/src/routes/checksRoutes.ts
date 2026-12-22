@@ -82,6 +82,38 @@ export const checksRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, data: await checksPortfolioSummary(companyId) });
   });
 
+  /** إعدادات حسابات الشيكات: حساب عمولات التحصيل وحساب رسوم الارتجاع (افتراضيهما 6231 و6232). */
+  app.get('/accounting-settings', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const pool = getPool();
+    const st = await pool.query(`SELECT collection_fee_account_id, return_fee_account_id FROM check_accounting_settings WHERE company_id=$1`, [companyId]);
+    const defaults = await pool.query(`SELECT system_key, id FROM gl_accounts WHERE company_id=$1 AND system_key IN ('GL_CHECK_COLLECTION_FEES','GL_CHECK_RETURN_FEES')`, [companyId]);
+    const expenses = await pool.query(`SELECT id, code, name FROM gl_accounts WHERE company_id=$1 AND account_type='EXPENSE' AND is_posting=true AND is_active=true ORDER BY code`, [companyId]);
+    const def = (k: string) => defaults.rows.find((r) => r.system_key === k)?.id ?? null;
+    return reply.send({ ok: true, data: {
+      collectionFeeAccountId: st.rows[0]?.collection_fee_account_id ?? def('GL_CHECK_COLLECTION_FEES'),
+      returnFeeAccountId: st.rows[0]?.return_fee_account_id ?? def('GL_CHECK_RETURN_FEES'),
+      expenseAccounts: expenses.rows,
+    } });
+  });
+
+  app.put('/accounting-settings', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const p = z.object({ collectionFeeAccountId: z.string().uuid().nullable(), returnFeeAccountId: z.string().uuid().nullable() }).safeParse(req.body);
+    if (!p.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const pool = getPool();
+    for (const id of [p.data.collectionFeeAccountId, p.data.returnFeeAccountId]) {
+      if (!id) continue;
+      const ok = await pool.query(`SELECT 1 FROM gl_accounts WHERE id=$1 AND company_id=$2 AND account_type='EXPENSE' AND is_posting=true`, [id, companyId]);
+      if (!ok.rows.length) return sendError(reply, 400, 'الحساب المختار يجب أن يكون حساب مصروف قابلاً للترحيل', 'VALIDATION');
+    }
+    await pool.query(
+      `INSERT INTO check_accounting_settings (company_id, collection_fee_account_id, return_fee_account_id) VALUES ($1,$2,$3)
+       ON CONFLICT (company_id) DO UPDATE SET collection_fee_account_id=EXCLUDED.collection_fee_account_id, return_fee_account_id=EXCLUDED.return_fee_account_id, updated_at=now()`,
+      [companyId, p.data.collectionFeeAccountId, p.data.returnFeeAccountId]);
+    return reply.send({ ok: true });
+  });
+
   app.get('/:id/timeline', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const { id } = req.params as { id: string };
