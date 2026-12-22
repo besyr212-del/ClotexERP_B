@@ -92,17 +92,18 @@ test('party balances equal the statement for every party/currency; cheques, agin
     const A = res.rows.find((r) => r.id === cust)!;
     const egp = A.currencies.find((c) => c.currency === 'EGP')!;
     // 1000+500+300+200(افتتاحي) − (400+100) نقد/محصّل − 70 مرتجع − 30 حسم + 20 رد = 1420 ... الشيك المعلّق والمرتد لا يُخصمان
-    assert.equal(egp.balance, 1000 + 500 + 300 + 200 - 400 - 100 - 70 - 30 + 20);
+    // CHEQUE_POLICY_V2: الشيك المعلّق (300) يُخصم فوراً أيضاً؛ المرتجع يعود بصف مدين
+    assert.equal(egp.balance, 1000 + 500 + 300 + 200 - 400 - 300 - 100 - 70 - 30 + 20);
     assert.equal(egp.pendingCheques, 300);
-    assert.equal(egp.expectedBalance, egp.balance - 300);
+    assert.equal(egp.expectedBalance, egp.balance + 300, 'إجمالي التعرض = الرصيد + الشيك غير المحصّل');
     assert.equal(egp.side, 'OWES_US');
     assert.equal(A.currencies.find((c) => c.currency === 'USD')!.balance, 50, 'العملات منفصلة');
     assert.equal(egp.sales12m, 1000 + 500 + 300);
     // التقادم: المتبقي الفعلي لكل فاتورة بحسب عمرها، و«غير مخصص» يفسّر الباقي
-    assert.deepEqual([egp.aging.d0_30, egp.aging.d31_60, egp.aging.d61_90, egp.aging.d90plus], [600, 500, 0, 300]);
-    assert.equal(egp.aging.unallocated, egp.balance - 1400);
+    assert.deepEqual([egp.aging.d0_30, egp.aging.d31_60, egp.aging.d61_90, egp.aging.d90plus], [600, 500, 0, 20]);
+    assert.equal(egp.aging.unallocated, egp.balance - 1120);
     assert.equal(egp.openInvoices, 3);
-    assert.equal(egp.lastPaymentDate, ago(0), 'آخر دفعة: التحصيل الفعلي الأحدث (تاريخ تحصيل الشيك لا تاريخ السند)');
+    assert.equal(egp.lastPaymentDate, ago(6), 'CHEQUE_POLICY_V2: آخر دفعة = تاريخ سند القبض (الشيك يُخصم عند السند)');
     assert.equal(res.dueDatesAvailable, false);
 
     // الإجماليات منفصلة لكل عملة (العميل الثاني مسدد بالكامل = صفر)

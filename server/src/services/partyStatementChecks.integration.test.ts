@@ -56,15 +56,17 @@ test('customer statement: cheque is deducted only after clearing; pending shown 
     await receipt('R4', 50, 50, 'RETURNED');     // شيك مرتجع
 
     const st = await svc.getCustomerStatement(company, cust, { currency: 'USD' });
-    // 1000 - 300 نقد - 100 شيك محصّل = 600 (الشيك قيد التحصيل 400 والمرتجع 50 لا يُخصمان)
-    assert.equal(st.totals.closingBalance, 600);
+    // CHEQUE_POLICY_V2: الشيك يُخصم فور تثبيت السند، والمرتجع يعود بصف مدين مستقل:
+    // 1000 - 300 نقد - 400 - 100 - 50 + 50 (مرتجع) = 200
+    assert.equal(st.totals.closingBalance, 200);
     assert.equal(st.totals.pendingChecksTotal, 400);
-    assert.equal(st.totals.expectedBalance, 200);
+    assert.equal(st.totals.expectedBalance, 600); // إجمالي التعرض = 200 + 400 غير محصّل
     assert.equal(st.pendingChecks.length, 1);
     assert.equal(st.pendingChecks[0].checkNo, 'CHR2');
-    assert.ok(st.rows.some((r) => r.type === 'CHECK_COLLECTION' && r.credit === 100));
+    assert.ok(!st.rows.some((r) => r.type === 'CHECK_COLLECTION'), 'لا صف تحصيل منفصل: الخصم حصل عند السند');
+    assert.ok(st.rows.some((r) => r.type === 'CHECK_RETURN' && r.debit === 50), 'المرتجع يعيد القيمة بصف مستقل');
 
-    // بعد تحصيل الشيك المعلّق يتحول إلى خصم فعلي
+    // تحصيل الشيك المعلّق لا يغيّر رصيد العميل (خُصم سابقاً) — ينتقل من «غير محصّل» فقط
     await q(`UPDATE checks SET status='CLEARED' WHERE check_no='CHR2'`);
     await q(`INSERT INTO check_status_history(check_id,from_status,to_status) SELECT id,'DEPOSITED','CLEARED' FROM checks WHERE check_no='CHR2'`);
     const st2 = await svc.getCustomerStatement(company, cust, { currency: 'USD' });

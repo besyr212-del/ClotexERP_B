@@ -85,17 +85,16 @@ test('cheque collection in statement, bounce after clearing, GL/statement/bank a
     };
 
     // A: شيك بسند 1000 USD — تحصيل ثم ارتداد
-    const a = await voucherCheque('A1'); await agree('A استلام', -1000);
+    const a = await voucherCheque('A1'); assert.equal(await glAr('USD'), -1000, 'CHEQUE_POLICY_V2: الذمة تنخفض فور السند'); await agree('A استلام', 0);
     await clear(a, bank); await agree('A تحصيل');
     let rows = await stRows();
-    assert.ok(rows.some((r) => r.type === 'CHECK_COLLECTION' && String(r.documentNo ?? r.document_no) === 'A1'), 'تحصيل شيك السند ظاهر بالكشف');
+    assert.ok(!rows.some((r) => r.type === 'CHECK_COLLECTION' && String(r.documentNo ?? r.document_no) === 'A1'), 'لا صف تحصيل لشيك السند: الخصم عند السند');
     assert.equal(await glAr('USD'), -1000);
     let r = await call('POST', `/api/checks/${a}/return`, { note: 'ارتد بعد التحصيل' }); assert.equal(r.statusCode, 200, r.body);
     await agree('A ارتداد بعد التحصيل');
     assert.equal(await glAr('USD'), 0, 'عادت المديونية بعد الارتداد'); assert.equal(await boxBal(bank), 0, 'خرج المبلغ من البنك');
     rows = await stRows();
     assert.ok(rows.some((x) => x.type === 'CHECK_RETURN' && Number(x.debitOriginal ?? x.debit) === 1000), 'صف ارتداد مدين بالكشف');
-    assert.ok(rows.some((x) => x.type === 'CHECK_COLLECTION'), 'صف التحصيل يبقى كأثر تاريخي');
     r = await call('POST', `/api/checks/${a}/return`, {}); assert.notEqual(r.statusCode, 200, 'لا ارتداد ثانٍ');
     assert.equal((await q("SELECT count(*)::int n FROM journal_entries WHERE company_id=$1 AND source_type='CHECK_RETURN' AND source_id=$2", [co, a]))[0].n, 1, 'لا تكرار قيد الارتداد');
 

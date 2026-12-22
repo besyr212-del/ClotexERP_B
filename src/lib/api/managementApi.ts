@@ -11,7 +11,7 @@ export interface BranchMetrics{
   inactiveCustomers:{thresholdDays:number;count:number;items:Array<{id:string;name:string;lastPurchase:string}>};
   orders:{inPreparation:number;awaitingDelivery:number;open:number;late:number};
   samples:{open:number;overdueFollowUp:number;approvedNotConverted:number;overdueTasks:number};
-  balances:{customers:Array<{currency:string;owedToUs:number;weOwe:number;pendingCheques:number}>;suppliers:Array<{currency:string;owedToUs:number;weOwe:number}>;customerAlerts:{promiseOverdue:number;limitExceeded:number};supplierPromiseOverdue:number};
+  balances:{customers:Array<{currency:string;owedToUs:number;weOwe:number;pendingCheques:number;exposure:number}>;suppliers:Array<{currency:string;owedToUs:number;weOwe:number}>;customerAlerts:{promiseOverdue:number;limitExceeded:number};supplierPromiseOverdue:number};
   cash:Money[];
   cheques:{pending:number;overdue:number;pendingByCurrency:Money[]};
   inventory:{available:{rolls:number;meters:number;kg?:number};reserved:{rolls:number;meters:number;kg?:number};quarantined:{rolls:number;meters:number};withoutLocation:number;slowMoving:{thresholdDays:number;rolls:number;meters:number};pendingTransfers:number};

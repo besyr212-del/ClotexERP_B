@@ -125,13 +125,13 @@ test('opening cheques: no effect on registration, once-only collection/return, p
     const base = await snap();
     const va = await voucherCheck('NV-A');
     const rcv = await snap();
-    assert.deepEqual([rcv.ar, rcv.g, rcv.cb], [base.ar, base.g + 100, base.cb + 100], 'الاستلام بسند: الذمة بلا أثر (مقابل الوسيط 2195) و1104 +100');
+    assert.deepEqual([rcv.ar, rcv.g, rcv.cb], [base.ar - 100, base.g + 100, base.cb + 100], 'CHEQUE_POLICY_V2 الاستلام بسند: الذمة -100 فوراً و1104 +100');
     await depositCheck(client, { companyId: co, checkId: va.id, bankCashboxId: bank, depositDate: '2026-12-02', userId: user });
     assert.deepEqual(await snap(), rcv, 'إيداع شيك بسند: لا أثر محاسبي ولا حركة صندوق (تحت التحصيل)');
     await assert.rejects(() => depositCheck(client, { companyId: co, checkId: va.id, bankCashboxId: bank, userId: user }), /مستلم/, 'لا إيداع مكرر');
     await markCheckCleared(client, { companyId: co, checkId: va.id, userId: user });
     const dep = await snap();
-    assert.deepEqual([dep.ar, dep.g, dep.cb, dep.bb, dep.gb], [rcv.ar - 100, base.g, base.cb, rcv.bb + 100, rcv.gb + 100], 'التحصيل: نقل 1104→البنك وتنخفض الذمة عندها فقط');
+    assert.deepEqual([dep.ar, dep.g, dep.cb, dep.bb, dep.gb], [rcv.ar, base.g, base.cb, rcv.bb + 100, rcv.gb + 100], 'التحصيل: نقل 1104→البنك بلا أي أثر ثانٍ على الذمة');
     await assert.rejects(() => markCheckCleared(client, { companyId: co, checkId: va.id, userId: user }), /مودَع/, 'لا تحصيل مكرر');
 
     // مودَع ولم يُحصَّل ثم ارتدّ: الذمة لا تتأثر (لم تتأثر أصلاً)، يخرج الشيك من 1104/خزينة الشيكات، لا يمس البنك
@@ -140,7 +140,7 @@ test('opening cheques: no effect on registration, once-only collection/return, p
     const d2 = await snap();
     await returnCheck(client, { companyId: co, checkId: va2.id, userId: user });
     const r2 = await snap();
-    assert.deepEqual([r2.ar, r2.bb, r2.gb, r2.g, r2.cb], [d2.ar, d2.bb, d2.gb, d2.g - 100, d2.cb - 100], 'ارتجاع شيك بسند بعد الإيداع وقبل التحصيل: الذمة بلا أثر، والبنك لا يتأثر');
+    assert.deepEqual([r2.ar, r2.bb, r2.gb, r2.g, r2.cb], [d2.ar + 100, d2.bb, d2.gb, d2.g - 100, d2.cb - 100], 'ارتجاع شيك بسند بعد الإيداع وقبل التحصيل: تعود الذمة +100، والبنك لا يتأثر');
     await assert.rejects(() => returnCheck(client, { companyId: co, checkId: va2.id, userId: user }), /بهذه الحالة/, 'لا ارتجاع مكرر');
 
     // (ب) شيك بسند ارتدّ قبل الإيداع: تعود الذمة ويخرج من 1104 وخزينة الشيكات

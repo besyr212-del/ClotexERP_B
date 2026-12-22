@@ -14,7 +14,7 @@ export interface PartyBalanceRow{
 }
 export interface PartyBalancesResult{
   agingBasis:'INVOICE_DATE';dueDatesAvailable:false;note:string;rows:PartyBalanceRow[];
-  totals:Array<{currency:string;owedToUs:number;weOwe:number;pendingCheques:number;parties:number}>;
+  totals:Array<{currency:string;owedToUs:number;weOwe:number;pendingCheques:number;exposure:number;parties:number}>;
 }
 export interface BalanceQuery{search?:string;currency?:string;onlyWithBalance?:boolean;onlyAlerts?:boolean;sort?:'name'|'balance'|'lastPayment'|'lastOperation';dir?:'asc'|'desc';salesRepId?:string}
 export interface ProfileInput{

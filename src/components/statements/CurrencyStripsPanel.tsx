@@ -52,7 +52,7 @@ export const CurrencyStripsPanel: React.FC<Props> = ({ strips, loading, error, i
                   <div className="mt-1.5 rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-[12px] text-amber-900" data-testid="pending-checks">
                     <div>
                       شيكات قيد التحصيل: <b className="font-mono">{money(s.pendingChecksTotal)} {s.currency}</b>
-                      {' — '}الرصيد المتوقع بعد التحصيل: <b className="font-mono">{money(Math.abs(s.expectedBalance))} {s.currency}</b>
+                      {' — '}إجمالي التعرض المالي: <b className="font-mono">{money(Math.abs(s.expectedBalance))} {s.currency}</b>
                       <span className="text-[11px] text-amber-700"> ({s.expectedBalance >= 0 ? debitSide : creditSide})</span>
                     </div>
                     <div className="mt-0.5 text-[11px] text-amber-800">

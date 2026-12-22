@@ -65,7 +65,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   const sideTitle=(side:string)=>side==='OWES_US'?(kind==='customers'?'أرصدة مدينة (على العملاء)':'أرصدة مدينة (لنا عند المورد)'):side==='WE_OWE'?(kind==='customers'?'أرصدة دائنة (للعميل عندنا)':'أرصدة دائنة (علينا للمورد)'):'أرصدة صفرية';
   const sumAbs=(items:Array<{c:CurrencyBalance}>)=>Math.round(items.reduce((a,i)=>a+Math.abs(i.c.balance),0)*100)/100;
   const exportExcel=()=>{
-    const aoa:unknown[][]=[[L.party,'الكود','الهاتف','العملة','الرصيد','الجهة','شيكات قيد التحصيل','الرصيد المتوقع','0-30','31-60','61-90','+90','غير مخصص',L.sales,'آخر عملية','آخر دفعة','حد الائتمان','المسؤول',L.promise,L.promised]];
+    const aoa:unknown[][]=[[L.party,'الكود','الهاتف','العملة','الرصيد','الجهة','شيكات قيد التحصيل','إجمالي التعرض','0-30','31-60','61-90','+90','غير مخصص',L.sales,'آخر عملية','آخر دفعة','حد الائتمان','المسؤول',L.promise,L.promised]];
     const line=(r:PartyBalanceRow,c:CurrencyBalance)=>[r.name,r.code??'',r.phone??'',c.currency,c.balance,sideLabel(c),c.pendingCheques,c.expectedBalance,c.aging.d0_30,c.aging.d31_60,c.aging.d61_90,c.aging.d90plus,c.aging.unallocated,c.sales12m,c.lastOperationDate??'',c.lastPaymentDate??'',c.creditLimit??'',r.profile?.ownerName??'',r.profile?.expectedCollectionDate??'',r.profile?.promisedAmount??''];
     for(const g of groups){
       for(const sec of g.sections){
@@ -205,7 +205,7 @@ function ShareModal({kind,row,onClose}:{kind:BalanceKind;row:PartyBalanceRow;onC
         for(const r of e.rows.slice(-8))lines.push(`${r.date} · ${r.typeLabel} ${r.documentNo} · ${r.debit?`مدين ${nf(r.debit)}`:''}${r.credit?`دائن ${nf(r.credit)}`:''} · الرصيد ${nf(r.balance)}`);
         const c=row.currencies.find(x=>x.currency===e.currency);
         lines.push(`الرصيد الحالي: ${nf(e.totals.closingBalance)} ${e.currency}`);
-        if(c&&kind==='customers'&&c.pendingCheques>0)lines.push(`شيكات قيد التحصيل: ${nf(c.pendingCheques)} — الرصيد المتوقع بعد التحصيل: ${nf(c.expectedBalance)} ${e.currency}`);
+        if(c&&kind==='customers'&&c.pendingCheques>0)lines.push(`شيكات قيد التحصيل: ${nf(c.pendingCheques)} — إجمالي التعرض المالي: ${nf(c.expectedBalance)} ${e.currency}`);
         lines.push('');
       }
       setText(lines.join('\n'));

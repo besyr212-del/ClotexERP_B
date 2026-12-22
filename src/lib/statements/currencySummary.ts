@@ -32,7 +32,7 @@ export type CurrencyStrip = {
   credit: number;
   /** الرصيد الختامي موقّعاً: موجب = مدين، سالب = دائن (نفس اصطلاح الخادم). */
   closingBalance: number;
-  /** شيكات قيد التحصيل (لا تُخصم من الرصيد) والرصيد المتوقع بعد تحصيلها. */
+  /** شيكات قيد التحصيل (مخصومة من الرصيد أصلاً) وإجمالي التعرض المالي. */
   pendingChecksTotal: number;
   expectedBalance: number;
   pendingChecks: { checkNo: string; bankName: string; dueDate: string; amount: number }[];

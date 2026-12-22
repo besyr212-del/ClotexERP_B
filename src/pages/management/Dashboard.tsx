@@ -107,7 +107,7 @@ export function MetricsDashboard({ m, linked, prefs, attention, analytics, liqui
       show('supDebit') && <Tile key="supDebit" label="الموردون — علينا لهم" href="/suppliers/balances" wide={sup.length > 1}><MoneyLines rows={sup.map((r) => ({ currency: r.currency, total: r.weOwe }))} /></Tile>,
       show('supCredit') && <Tile key="supCredit" label="الموردون — لنا عندهم" href="/suppliers/balances" wide={sup.length > 1}><MoneyLines rows={sup.map((r) => ({ currency: r.currency, total: r.owedToUs }))} /></Tile>,
       show('chequePending') && <Tile key="chequePending" label="شيكات العملاء قيد التحصيل" href="/customers/balances" wide={cust.length > 1}><MoneyLines rows={cust.map((r) => ({ currency: r.currency, total: r.pendingCheques }))} /></Tile>,
-      show('custExpected') && <Tile key="custExpected" label="الرصيد المتوقع بعد التحصيل (مدين − شيكات)" href="/customers/balances" wide={cust.length > 1} hint="تقدير: لا يعني تحصيلاً مؤكداً"><MoneyLines rows={cust.map((r) => ({ currency: r.currency, total: r.owedToUs - r.pendingCheques }))} /></Tile>,
+      show('custExpected') && <Tile key="custExpected" label="إجمالي التعرض المالي (الرصيد + شيكات غير محصّلة)" href="/customers/balances" wide={cust.length > 1} hint="تقدير: لا يعني تحصيلاً مؤكداً"><MoneyLines rows={cust.map((r) => ({ currency: r.currency, total: r.exposure }))} /></Tile>,
     ],
     sales: [
       show('openOrders') && <Tile key="openOrders" label="طلبيات مفتوحة" href="/orders" value={m.orders.open} hint={m.orders.late ? `متأخرة: ${m.orders.late}` : undefined} tone={m.orders.late ? 'warn' : 'neutral'} />,

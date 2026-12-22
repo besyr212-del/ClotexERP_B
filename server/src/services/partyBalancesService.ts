@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { VOUCHER_CHECK_AMOUNT, CHECK_WAS_CLEARED, CHECK_EVENT_DATE, CHECK_NO_VOUCHER } from './partyStatementService.js';
+import { CHECK_WAS_CLEARED, CHECK_EVENT_DATE, CHECK_NO_VOUCHER } from './partyStatementService.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 export type PartyKind = 'CUSTOMER' | 'SUPPLIER';
@@ -41,16 +41,8 @@ export const CUSTOMER_LEDGER = `
   SELECT si.customer_id AS party_id, si.invoice_date AS row_date, 'INVOICE' AS kind, si.currency_code, si.total_amount AS debit, 0::numeric AS credit
     FROM sales_invoices si WHERE si.company_id=$1 AND si.document_status='CONFIRMED'
   UNION ALL
-  SELECT v.party_id, v.voucher_date, 'RECEIPT', v.currency_code, 0::numeric, GREATEST(v.amount - ${VOUCHER_CHECK_AMOUNT}, 0)
+  SELECT v.party_id, v.voucher_date, 'RECEIPT', v.currency_code, 0::numeric, v.amount
     FROM vouchers v WHERE v.company_id=$1 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED'
-  UNION ALL
-  SELECT v.party_id,
-         COALESCE((SELECT max(h.changed_at)::date FROM check_status_history h WHERE h.check_id = c.id AND h.to_status = 'CLEARED'), c.updated_at::date),
-         'CHECK_COLLECTION', v.currency_code, 0::numeric, vl.amount
-    FROM voucher_lines vl
-    JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
-    JOIN checks c ON c.id = vl.check_id AND c.company_id = vl.company_id
-   WHERE v.company_id=$1 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED' AND c.status IN ('CLEARED','RETURNED') AND ${CHECK_WAS_CLEARED}
   UNION ALL
   SELECT c.party_id, ${CHECK_EVENT_DATE('CLEARED')}, 'CHECK_COLLECTION', c.currency_code, 0::numeric, c.amount
     FROM checks c
@@ -60,8 +52,8 @@ export const CUSTOMER_LEDGER = `
     FROM checks c
     LEFT JOIN voucher_lines vl ON vl.check_id = c.id AND vl.company_id = c.company_id
     LEFT JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED'
-   WHERE c.company_id=$1 AND c.status='RETURNED' AND c.check_kind='NORMAL' AND ${CHECK_WAS_CLEARED}
-     AND ((c.party_type='CUSTOMER' AND vl.id IS NULL) OR v.id IS NOT NULL)
+   WHERE c.company_id=$1 AND c.status='RETURNED' AND c.check_kind='NORMAL'
+     AND ((${CHECK_WAS_CLEARED} AND c.party_type='CUSTOMER' AND vl.id IS NULL) OR v.id IS NOT NULL)
   UNION ALL
   SELECT v.party_id, v.voucher_date, 'PAYMENT', v.currency_code, v.amount, 0::numeric
     FROM vouchers v WHERE v.company_id=$1 AND v.party_type='CUSTOMER' AND v.voucher_type='PAYMENT' AND v.status='CONFIRMED'
@@ -125,7 +117,7 @@ export interface PartyBalancesResult {
   note: string;
   rows: PartyBalanceRow[];
   /** إجمالي الأرصدة لكل عملة منفصلاً: ما هو على الأطراف وما هو لهم، دون تحويل بين العملات. */
-  totals: Array<{ currency: string; owedToUs: number; weOwe: number; pendingCheques: number; parties: number }>;
+  totals: Array<{ currency: string; owedToUs: number; weOwe: number; pendingCheques: number; exposure: number; parties: number }>;
 }
 
 const num = (v: unknown) => Number(v ?? 0);
@@ -206,8 +198,8 @@ export async function getPartyBalances(
         currency: ccy, balance,
         side: balance > EPS ? (kind === 'CUSTOMER' ? 'OWES_US' : 'WE_OWE') : balance < -EPS ? (kind === 'CUSTOMER' ? 'WE_OWE' : 'OWES_US') : 'ZERO',
         pendingCheques: pend,
-        // الرصيد المتوقع بعد تحصيل الشيكات المعلّقة (للعميل فقط).
-        expectedBalance: kind === 'CUSTOMER' ? balance - pend : balance,
+        // إجمالي التعرض: الرصيد + الشيكات غير المحصّلة (للعميل فقط).
+        expectedBalance: kind === 'CUSTOMER' ? balance + pend : balance, // إجمالي التعرض المالي (CHEQUE_POLICY_V2)
         aging: ageOpenInvoices({ d0_30: num(o?.b1), d31_60: num(o?.b2), d61_90: num(o?.b3), d90plus: num(o?.b4) }, balance),
         openInvoices: num(o?.n),
         sales12m: s12M.get(key(p.id, ccy)) ?? 0,
@@ -261,13 +253,14 @@ export async function getPartyBalances(
   });
 
   // إجمالي المدين والدائن منفصلين لكل عملة (على الصفوف المعروضة)
-  const tot = new Map<string, { currency: string; owedToUs: number; weOwe: number; pendingCheques: number; parties: number }>();
+  const tot = new Map<string, { currency: string; owedToUs: number; weOwe: number; pendingCheques: number; exposure: number; parties: number }>();
   for (const r of rows) for (const c of r.currencies) {
     if (opts.currency && c.currency !== opts.currency) continue;
-    const t = tot.get(c.currency) ?? { currency: c.currency, owedToUs: 0, weOwe: 0, pendingCheques: 0, parties: 0 };
+    const t = tot.get(c.currency) ?? { currency: c.currency, owedToUs: 0, weOwe: 0, pendingCheques: 0, exposure: 0, parties: 0 };
     if (c.side === 'OWES_US') t.owedToUs += Math.abs(c.balance);
     else if (c.side === 'WE_OWE') t.weOwe += Math.abs(c.balance);
     t.pendingCheques += c.pendingCheques;
+    t.exposure += Math.max(0, c.expectedBalance); // إجمالي التعرض المالي للعملاء المدينين فعلياً (CHEQUE_POLICY_V2)
     if (Math.abs(c.balance) > EPS) t.parties += 1;
     tot.set(c.currency, t);
   }

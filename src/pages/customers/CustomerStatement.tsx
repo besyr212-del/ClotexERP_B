@@ -1361,11 +1361,11 @@ const CustomerStatementInner = () => {
             {!hideFinancialColumns && !stripsPanelShown && pendingChecksSummary && (
               <div className="p-6 border-b border-slate-200 bg-white" data-testid="pending-checks-summary">
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                  <div className="font-bold mb-1">الشيكات قيد التحصيل — لا تُخصم من الرصيد حتى تأكيد تحصيلها فعلياً</div>
+                  <div className="font-bold mb-1">الشيكات قيد التحصيل — مخصومة من الرصيد وما زالت غير محصّلة فعلياً</div>
                   <div className="flex flex-wrap gap-x-6 gap-y-1">
                     <span>الرصيد الحالي: <b className="font-mono">{Math.abs(pendingChecksSummary.currentBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b> <span className="text-[11px]">({pendingChecksSummary.currentBalance >= 0 ? arAccountingDebitSide() : arAccountingCreditSide()})</span></span>
                     <span>إجمالي الشيكات قيد التحصيل: <b className="font-mono">{pendingChecksSummary.pendingTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b></span>
-                    <span>الرصيد المتوقع بعد التحصيل: <b className="font-mono">{Math.abs(pendingChecksSummary.expectedBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b> <span className="text-[11px]">({pendingChecksSummary.expectedBalance >= 0 ? arAccountingDebitSide() : arAccountingCreditSide()})</span></span>
+                    <span>إجمالي التعرض المالي: <b className="font-mono">{Math.abs(pendingChecksSummary.expectedBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b> <span className="text-[11px]">({pendingChecksSummary.expectedBalance >= 0 ? arAccountingDebitSide() : arAccountingCreditSide()})</span></span>
                   </div>
                   <div className="overflow-x-auto mt-2">
                     <table className="w-full text-xs"><thead><tr className="text-right text-amber-800"><th className="p-1">رقم الشيك</th><th>البنك</th><th>الاستحقاق</th><th>السند</th><th>الحالة</th><th>القيمة</th></tr></thead>

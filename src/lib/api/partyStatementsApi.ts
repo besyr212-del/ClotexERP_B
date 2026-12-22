@@ -48,7 +48,7 @@ export interface PartyStatementData {
     debit: number;
     credit: number;
     closingBalance: number;
-    /** شيكات قيد التحصيل (لا تُخصم من الرصيد الحالي) والرصيد المتوقع بعد تحصيلها. */
+    /** شيكات قيد التحصيل (مخصومة من الرصيد أصلاً) وإجمالي التعرض المالي. */
     pendingChecksTotal?: number;
     expectedBalance?: number;
   };

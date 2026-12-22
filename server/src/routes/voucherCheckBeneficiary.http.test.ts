@@ -63,15 +63,15 @@ test('receipt voucher with cheque + beneficiary: save, confirm, cheque created w
     const chk = (await q('SELECT status, beneficiary_name, account_holder_name FROM checks'))[0];
     assert.deepEqual([chk.status, chk.beneficiary_name, chk.account_holder_name], ['RECEIVED', 'مؤسسة الأمل', 'الدافع']);
 
-    // الكشف: الشيك لا يُخصم من الرصيد، ويظهر بقيمته وحالته وتفاصيله ضمن حركات الكشف، وقيد التحصيل/المتوقع صحيحان
+    // الكشف: الشيك يُخصم من الرصيد فوراً، ويظهر بقيمته وحالته وتفاصيله ضمن حركات الكشف، وقيد التحصيل/المتوقع صحيحان
     const st = await getCustomerStatement(co, cust, { currency: 'USD' });
-    assert.equal(st.totals.closingBalance, 1000, 'الرصيد الحالي لا ينقص بالشيك قيد التحصيل');
+    assert.equal(st.totals.closingBalance, 600, 'CHEQUE_POLICY_V2: الشيك يُخصم فور تثبيت السند');
     assert.equal(st.totals.pendingChecksTotal, 400);
-    assert.equal(st.totals.expectedBalance, 600);
+    assert.equal(st.totals.expectedBalance, 1000, 'إجمالي التعرض = الرصيد + الشيك غير المحصّل');
     assert.equal(st.pendingChecks.length, 1);
     const row = st.rows.find((r) => r.documentNo === v.voucher_no);
     assert.ok(row, 'حركة السند ظاهرة بالكشف');
-    assert.equal(row.credit, 0, 'لا خصم من الذمة');
+    assert.equal(row.credit, 400, 'الخصم من الذمة فور السند');
     for (const part of ['VB-1', 'بنك مصر', 'القيمة 400.00 USD', 'قيد التحصيل (مستلم)', 'استحقاق 2027-01-20', 'المستفيد مؤسسة الأمل']) assert.ok(row.description.includes(part), `${part} ← ${row.description}`);
 
     await app.close(); setPoolOverrideForTests(null as never);
