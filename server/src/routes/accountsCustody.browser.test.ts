@@ -165,7 +165,7 @@ test('accounts tree + custody screens in a real browser', { skip: process.env.CL
     // سند صرف: بحث تفاعلي عن العميل/المورد
     await page.goto('http://127.0.0.1:51823/accounts-screens-check.tmp.html#payment', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' });
     await page.waitForSelector('select');
-    assert.equal(await page.evaluate(() => document.querySelector('[data-testid="party-search-input"]') !== null), true, 'حقل بحث المورد موجود');
+    assert.equal(await page.evaluate(() => document.querySelector('input[role="combobox"]') !== null), true, 'حقل بحث المورد (SmartPartySearch) موجود');
     assert.deepEqual(errors, []);
     assert.deepEqual(failures, []);
     console.log('accounts tree + custody browser: create account, statement, custody disburse/settle/approve passed');
