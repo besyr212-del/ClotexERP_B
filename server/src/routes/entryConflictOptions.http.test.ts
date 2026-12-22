@@ -80,7 +80,7 @@ test('entry conflict options: structured detail, shade (permission-gated), draft
     const listAdm = (await adm('GET', '/api/entry-conflicts/drafts')).json();
     assert.equal(listAdm.data.length, 1); assert.deepEqual(listAdm.data[0].body, { barcode: 'X1', lengthM: 12 });
     assert.equal((await as('nb')('GET', '/api/entry-conflicts/drafts')).json().data?.length ?? 0, 0);
-    assert.equal((await adm('POST', `/api/entry-conflicts/drafts/${dr.json().data.id}/status`, { status: 'RESOLVED' })).statusCode, 200);
+    assert.equal((await adm('POST', `/api/entry-conflicts/drafts/${dr.json().data.id}/status`, { status: 'RESOLVED', reason: 'تم التصحيح يدوياً' })).statusCode, 200);
     assert.equal((await adm('GET', '/api/entry-conflicts/drafts')).json().data.length, 0);
 
     // 4) استكمال مسودة: حجز حصري، تعديل المحتوى، ولا تنفيذ مزدوج
@@ -99,6 +99,30 @@ test('entry conflict options: structured detail, shade (permission-gated), draft
     assert.equal((await wkr('POST', `/api/entry-conflicts/drafts/${d2}/release`, { resolved: true })).statusCode, 409, 'only the claimer may close');
     assert.equal((await adm('POST', `/api/entry-conflicts/drafts/${d2}/release`, { resolved: true })).statusCode, 200);
     assert.equal((await adm('POST', `/api/entry-conflicts/drafts/${d2}/claim`)).statusCode, 409, 'closed draft cannot be re-run');
+
+    // N-0226: قرارات المسودات بسبب مسجَّل + صلاحيات مستقلة + سجل تدقيق
+    const mk = async (n: string) => (await wkr('POST', '/api/entry-conflicts/drafts', { method: 'POST', path: '/api/inventory/rolls', body: { barcode: n }, message: msg, conflict: detail })).json().data.id as string;
+    const d3 = await mk('X3'), d4 = await mk('X4'), d5 = await mk('X5');
+    assert.equal((await adm('POST', `/api/entry-conflicts/drafts/${d3}/status`, { status: 'DISCARDED' })).statusCode, 400, 'رفض مسودة غيره يحتاج سبباً');
+    assert.equal((await adm('POST', `/api/entry-conflicts/drafts/${d3}/status`, { status: 'DISCARDED', reason: 'بيانات غير صحيحة' })).statusCode, 200);
+    assert.equal((await as('ac')('POST', `/api/entry-conflicts/drafts/${d4}/status`, { status: 'RESOLVED', reason: 'محاولة' })).statusCode, 403, 'المحاسب بلا صلاحية اعتماد التعارضات');
+    assert.equal((await as('ac')('GET', '/api/entry-conflicts/drafts')).json().canReview, false);
+    assert.equal((await as('ac')('POST', '/api/entry-conflicts/shade', payload)).statusCode, 403);
+    assert.equal((await wkr('POST', `/api/entry-conflicts/drafts/${d4}/status`, { status: 'DISCARDED' })).statusCode, 200, 'صاحب المسودة يلغيها بلا سبب');
+    assert.equal((await wkr('POST', `/api/entry-conflicts/drafts/${d4}/status`, { status: 'DISCARDED' })).statusCode, 404, 'لا تنفيذ/إغلاق مرتين');
+    assert.equal((await wkr('GET', '/api/entry-conflicts/log')).statusCode, 403);
+    const lg = (await adm('GET', '/api/entry-conflicts/log')).json().data as Array<{ action: string; details: { reason?: string } }>;
+    for (const a of ['ENTRY_CONFLICT_SHADE_ADDED', 'ENTRY_CONFLICT_DRAFT_CREATED', 'ENTRY_CONFLICT_DRAFT_REJECTED', 'ENTRY_CONFLICT_DRAFT_APPROVED', 'ENTRY_CONFLICT_DRAFT_CLAIMED', 'ENTRY_CONFLICT_DRAFT_EXECUTED']) assert.ok(lg.some((x) => x.action === a), a);
+    assert.equal(lg.find((x) => x.action === 'ENTRY_CONFLICT_DRAFT_REJECTED')?.details.reason, 'بيانات غير صحيحة');
+    void d5;
+    // مصفوفة الصلاحيات: كل مسار يُحكم بإجراء صريح
+    const { resolveRoutePolicy } = await import('../services/permissionCatalog.js');
+    const pol = (u: string, mth: string) => { const p = resolveRoutePolicy(u, mth); return p ? `${p.module.code}:${p.action}` : null; };
+    assert.equal(pol('/api/entry-conflicts/drafts', 'GET'), 'inventory.entry_conflicts:view');
+    assert.equal(pol('/api/entry-conflicts/drafts', 'POST'), 'inventory.entry_conflicts:create');
+    assert.equal(pol('/api/entry-conflicts/shade', 'POST'), 'inventory.entry_conflicts:approve');
+    assert.equal(pol('/api/entry-conflicts/drafts/x/release', 'POST'), 'inventory.entry_conflicts:edit');
+    assert.equal(pol('/api/entry-conflicts/drafts/x/claim', 'POST'), 'inventory.entry_conflicts:edit');
 
     await app.close(); setPoolOverrideForTests(null as never);
     await db.query('ROLLBACK');

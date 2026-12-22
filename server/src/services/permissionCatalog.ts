@@ -131,6 +131,11 @@ export const PERMISSION_MODULES: PermissionModule[] = [
   // حذف = تعطيل التعريفات غير المستخدمة؛ مراجعة = تدقيق الاستيرادات السابقة.
   { code: 'inventory.taxonomy', name: 'إدارة تصنيفات الخامات (تعديل/دمج/نقل/تعارضات)', group: 'inventory', actions: ['view', 'edit', 'approve', 'delete', 'review'], prefixes: [],
     legacy: { view: W('taxonomy.audit', 'taxonomy.view_log'), edit: W('taxonomy.edit', 'taxonomy.move'), approve: W('taxonomy.merge', 'taxonomy.approve_bulk', 'taxonomy.undo'), delete: W('taxonomy.delete'), review: W('taxonomy.audit_imports') } },
+  // N-0226 تعارضات التصنيفات: عرض = مشاهدة التعارضات ومسوداته الخاصة؛ إضافة = إنشاء مسودة وتصحيح بيانات الإدخال؛ تعديل = استكمال/تعديل مسودته؛
+  // اعتماد = إضافة درجة لونية جديدة + استكمال مسودات الآخرين؛ مراجعة = مشاهدة مسودات جميع الموظفين وسجل العمليات؛ حذف = رفض/إلغاء مسودات الآخرين.
+  // التراجع عن التصحيح وشجرة التصنيف تبقى بصلاحية inventory.taxonomy (لا تُكرَّر هنا).
+  { code: 'inventory.entry_conflicts', name: 'تعارضات التصنيفات (مسودات وتصحيح الإدخال)', group: 'inventory', actions: ['view', 'create', 'edit', 'approve', 'review', 'delete'], prefixes: ['/api/entry-conflicts'],
+    legacy: { approve: W('taxonomy.edit'), review: W('taxonomy.edit'), delete: W('taxonomy.edit') } },
   // تغيير وحدة التوب (متر/كيلو): تعديل = تغيير الوحدة؛ حذف/إلغاء = التراجع.
   { code: 'inventory.roll_unit', name: 'تغيير وحدة قياس التوب (متر/كيلو)', group: 'inventory', actions: ['view', 'edit', 'delete'], prefixes: [],
     legacy: { edit: W('inventory.change_roll_unit'), delete: W('inventory.undo_roll_unit') } },
@@ -291,6 +296,10 @@ export function resolveRoutePolicy(routeUrl: string, method: string): RoutePolic
     action = 'view';
   } else if (verb === 'DELETE' || CANCEL_PARTS.test(rest)) {
     action = 'delete';
+  } else if (prefix === '/api/entry-conflicts' && /^\/shade\/?$/i.test(rest)) {
+    action = 'approve';
+  } else if (prefix === '/api/entry-conflicts' && /^\/drafts\/[^/]+\/(claim|release|status)\/?$/i.test(rest)) {
+    action = 'edit'; // التمييز بين مسودته ومسودة غيره داخل المسار نفسه
   } else if (prefix === '/api/checks' && /^\/(accounting-settings)\/?$/i.test(rest)) {
     action = 'settings';
   } else if (prefix === '/api/checks' && /^\/[^/]+\/replace\/?$/i.test(rest)) {

@@ -65,7 +65,9 @@ export function ReconcileReviewTab({ active, onMsg }: { active: boolean; onMsg: 
     }
   };
   const closeDraft = async (id: string, status: 'RESOLVED' | 'DISCARDED') => {
-    try { await apiFetch(`/api/entry-conflicts/drafts/${id}/status`, { method: 'POST', body: JSON.stringify({ status }) }); await load(); }
+    const why = window.prompt(status === 'RESOLVED' ? 'سبب الاعتماد (مطلوب لمسودات الآخرين)' : 'سبب الرفض/الإلغاء (مطلوب لمسودات الآخرين)', '');
+    if (why === null) return;
+    try { await apiFetch(`/api/entry-conflicts/drafts/${id}/status`, { method: 'POST', body: JSON.stringify({ status, reason: why.trim() || undefined }) }); await load(); }
     catch (e) { msgRef.current(e instanceof Error ? e.message : 'تعذّر التنفيذ'); }
   };
   const approveSelected = async () => {
