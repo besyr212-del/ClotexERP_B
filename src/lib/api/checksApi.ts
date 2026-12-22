@@ -130,7 +130,7 @@ export async function getChecksPortfolioSummary() {
   return (await apiFetch<{ ok: boolean; data: ChecksPortfolioSummary }>('/api/checks/summary')).data;
 }
 
-export interface CheckTimelineEvent { at: string; kind: 'STATUS' | 'RECEIPT' | 'ENDORSE' | 'GL'; label: string; ref?: string | null; user?: string | null }
+export interface CheckTimelineEvent { at: string; kind: 'STATUS' | 'RECEIPT' | 'ENDORSE' | 'GL' | 'FEE' | 'REPLACEMENT'; label: string; ref?: string | null; user?: string | null }
 export async function getCheckTimeline(id: string) {
   return (await apiFetch<{ ok: boolean; data: { events: CheckTimelineEvent[] } }>(`/api/checks/${id}/timeline`)).data.events;
 }

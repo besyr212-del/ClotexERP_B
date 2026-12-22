@@ -204,8 +204,33 @@ export async function checkTimeline(companyId: string, checkId: string) {
     `SELECT created_at::text AS at, entry_no, source_type, description FROM journal_entries
       WHERE company_id=$1 AND source_id=$2 AND source_type IN ('CHECK_DEPOSIT','CHECK_RETURN','CHEQUE_POLICY_V2_MIGRATION','OPENING_CHECK_DEPOSIT','OPENING_CHECK_RETURN')`, [companyId, checkId]);
   for (const j of je.rows) events.push({ at: j.at, kind: 'GL', label: `قيد محاسبي (${j.source_type})${j.description ? ' — ' + j.description : ''}`, ref: j.entry_no });
+  const fees = await pool.query<{ at: string; amount: string; currency_code: string; bearer: string; reason: string | null }>(
+    `SELECT created_at::text AS at, amount, currency_code, bearer, reason FROM check_return_fees WHERE check_id=$1 AND company_id=$2`, [checkId, companyId]);
+  const bearerAr: Record<string, string> = { COMPANY: 'الشركة', CUSTOMER: 'العميل', SUPPLIER: 'المورد', NONE: 'بلا رسوم' };
+  for (const f of fees.rows) events.push({ at: f.at, kind: 'FEE', label: `رسم ارتجاع ${Number(f.amount).toLocaleString('en-US')} ${f.currency_code} — يتحمّله: ${bearerAr[f.bearer] ?? f.bearer}${f.reason ? ' — ' + f.reason : ''}` });
+  const rep = await pool.query<{ at: string; kind: string; note: string | null }>(
+    `SELECT created_at::text AS at, kind, note FROM check_replacements WHERE returned_check_id=$1 AND company_id=$2`, [checkId, companyId]);
+  for (const r of rep.rows) events.push({ at: r.at, kind: 'REPLACEMENT', label: `معالجة الشيك المرتجع: ${REPLACEMENT_LABELS[r.kind] ?? r.kind}${r.note ? ' — ' + r.note : ''}` });
   events.sort((a, b) => a.at.localeCompare(b.at));
   return { check: c.rows[0], events };
+}
+
+export const REPLACEMENT_LABELS: Record<string, string> = { CHEQUE: 'استُبدل بشيك جديد', CASH: 'سُدِّد نقداً', BANK_TRANSFER: 'سُدِّد بتحويل بنكي', LEFT_ON_CUSTOMER: 'أُبقي على ذمة العميل' };
+
+/** معالجة الشيك المرتجع: استبدال بشيك جديد/نقد/تحويل، أو إبقاؤه على ذمة العميل. لا قيد محاسبي هنا — السداد الفعلي يتم بسند قبض مستقل. */
+export async function replaceReturnedCheck(
+  client: PoolClient,
+  input: { companyId: string; checkId: string; kind: 'CHEQUE' | 'CASH' | 'BANK_TRANSFER' | 'LEFT_ON_CUSTOMER'; referenceType?: string | null; referenceId?: string | null; note?: string | null; userId: string | null },
+): Promise<void> {
+  const check = await lockCheck(client, input.companyId, input.checkId);
+  if (check.status !== 'RETURNED') fail('الاستبدال لا يكون إلا لشيك مرتجع', 'INVALID_STATE');
+  if (input.kind !== 'LEFT_ON_CUSTOMER' && !input.referenceId && !input.note?.trim()) fail('اذكر مرجع السداد (سند/شيك جديد) أو ملاحظة', 'VALIDATION');
+  const dup = await client.query(`SELECT 1 FROM check_replacements WHERE company_id=$1 AND returned_check_id=$2`, [input.companyId, input.checkId]);
+  if (dup.rows.length) fail('سُجّلت معالجة لهذا الشيك مسبقاً', 'CONFLICT');
+  await client.query(
+    `INSERT INTO check_replacements (company_id, returned_check_id, kind, reference_type, reference_id, note, created_by_user_id) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    [input.companyId, input.checkId, input.kind, input.referenceType ?? null, input.referenceId ?? null, input.note?.trim() || null, input.userId]);
+  await insertStatusHistory(client, { checkId: input.checkId, fromStatus: 'RETURNED', toStatus: 'RETURNED', note: `${REPLACEMENT_LABELS[input.kind]}${input.note ? ' — ' + input.note : ''}`, userId: input.userId });
 }
 
 export async function listChecks(

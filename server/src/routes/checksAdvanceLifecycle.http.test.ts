@@ -105,6 +105,11 @@ test('advance consumed by invoice then cheque returns, fees by bearer, collectio
     assert.equal(fee, 10, 'عمولة التحصيل بحسابها المستقل');
     const tb = (await q('SELECT COALESCE(SUM(debit),0) d, COALESCE(SUM(credit),0) c FROM journal_lines WHERE company_id=$1', [co]))[0];
     assert.equal(Number(tb.d), Number(tb.c));
+    const rp = await call('POST', `/api/checks/${A}/replace`, { kind: 'LEFT_ON_CUSTOMER', note: 'يبقى على الذمة' }); assert.equal(rp.statusCode, 200, rp.body);
+    assert.equal((await call('POST', `/api/checks/${A}/replace`, { kind: 'CASH', note: 'x' })).statusCode, 400, 'لا معالجة ثانية');
+    assert.equal((await call('POST', `/api/checks/${C}/replace`, { kind: 'CASH', note: 'x' })).statusCode, 400, 'الاستبدال لشيك مرتجع فقط');
+    const tl = (await call('GET', `/api/checks/${A}/timeline`)).json().data.events.map((e: any) => e.kind);
+    assert.ok(tl.includes('FEE') && tl.includes('REPLACEMENT'), 'الخط الزمني يحوي الرسم والمعالجة');
     const st = await call('GET' as never, '/api/checks/accounting-settings'); assert.equal(st.statusCode, 200, st.body);
     const sd = st.json().data; assert.ok(sd.collectionFeeAccountId && sd.expenseAccounts.length > 0);
     const put = await app.inject({ method: 'PUT', url: '/api/checks/accounting-settings', headers: { authorization: `Bearer ${token}` }, payload: { collectionFeeAccountId: sd.expenseAccounts[0].id, returnFeeAccountId: null } });

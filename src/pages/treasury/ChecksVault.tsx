@@ -29,6 +29,7 @@ import { ChecksPrintDialog } from '../../components/treasury/ChecksPrintDialog';
 import { useDefaultCurrency, savePreferredCurrency } from '../../hooks/useDefaultCurrency';
 import { todayYmd, toYmd, daysUntil } from '../../lib/businessDate';
 import { CheckActionModal, type CheckActionResult } from '../../components/treasury/CheckActionModal';
+import { EndorseModal, ReplaceModal, CheckAccountingSettingsModal } from '../../components/treasury/CheckExtraModals';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { useScreenState } from '../../lib/navState';
 
@@ -84,6 +85,12 @@ export const ChecksVault: React.FC = () => {
   const canDeposit = canMatrix(meUser as never, 'treasury.checks', 'deposit');
   const canCollect = canMatrix(meUser as never, 'treasury.checks', 'collect');
   const canRecordReturn = canMatrix(meUser as never, 'treasury.checks', 'recordReturn');
+  const canEndorse = canMatrix(meUser as never, 'treasury.checks', 'endorse');
+  const canReplace = canMatrix(meUser as never, 'treasury.checks', 'replace');
+  const canSettings = canMatrix(meUser as never, 'treasury.checks', 'settings');
+  const [extra, setExtra] = useState<{ kind: 'endorse' | 'replace'; check: CheckDto } | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const checksBoxId = cashboxes.find((c) => c.account_kind === 'CHECKS')?.id ?? null;
   const canEditBeneficiary = meRole === 'admin' || meRole === 'accountant';
   const saveBeneficiary = async () => {
     if (!viewing || editingBen === null) return;
@@ -318,6 +325,9 @@ export const ChecksVault: React.FC = () => {
             <LayoutGrid className="w-4 h-4" />{t('view.gallery')}
           </button>
         </div>
+        {canSettings && (
+          <button type="button" onClick={() => setSettingsOpen(true)} className="border border-slate-300 bg-white text-slate-700 px-3 py-2 rounded-lg text-sm" data-testid="check-settings-btn">إعدادات حسابات الشيكات</button>
+        )}
         <button
           type="button"
           onClick={() => navigate('/bonds/collection?method=check')}
@@ -534,6 +544,12 @@ export const ChecksVault: React.FC = () => {
                   <td className="p-3">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <button type="button" onClick={() => setViewing(c)} className="text-xs bg-slate-50 text-slate-700 px-2 py-1 rounded border border-slate-200" data-testid="check-details-btn">التفاصيل والسجل</button>
+                      {c.status === 'RECEIVED' && canEndorse && c.party_type === 'CUSTOMER' && (
+                        <button type="button" onClick={() => setExtra({ kind: 'endorse', check: c })} className="text-xs bg-violet-50 text-violet-700 px-2 py-1 rounded border border-violet-100" data-testid="endorse-btn">تظهير لمورد</button>
+                      )}
+                      {c.status === 'RETURNED' && canReplace && (
+                        <button type="button" onClick={() => setExtra({ kind: 'replace', check: c })} className="text-xs bg-slate-100 text-slate-700 px-2 py-1 rounded border border-slate-200" data-testid="replace-btn">معالجة المرتجع</button>
+                      )}
                       {c.status === 'RECEIVED' && canDeposit && (
                         depositingId === c.id ? (
                           <div className="flex items-center gap-1">
@@ -704,6 +720,15 @@ export const ChecksVault: React.FC = () => {
           onRemove={removeSelected}
           onClose={() => setPrintOpen(false)}
         />
+      )}
+      {extra?.kind === 'endorse' && (
+        <EndorseModal check={extra.check} suppliers={suppliers} checksBoxId={checksBoxId} onClose={() => setExtra(null)} onError={(m) => showToast({ type: 'error', message: m })} onDone={() => { setExtra(null); showToast({ type: 'success', message: 'تم تظهير الشيك' }); void load(); }} />
+      )}
+      {extra?.kind === 'replace' && (
+        <ReplaceModal check={extra.check} onClose={() => setExtra(null)} onError={(m) => showToast({ type: 'error', message: m })} onDone={() => { setExtra(null); showToast({ type: 'success', message: 'سُجّلت المعالجة' }); void load(); }} />
+      )}
+      {settingsOpen && (
+        <CheckAccountingSettingsModal onClose={() => setSettingsOpen(false)} onError={(m) => showToast({ type: 'error', message: m })} onDone={() => { setSettingsOpen(false); showToast({ type: 'success', message: 'حُفظت الإعدادات' }); }} />
       )}
       {actionModal && (
         <CheckActionModal kind={actionModal.kind} check={actionModal.check} cashboxes={cashboxes} busy={actionBusy} onCancel={() => setActionModal(null)} onSubmit={(r) => void submitAction(r)} />

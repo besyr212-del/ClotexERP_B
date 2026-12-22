@@ -7,7 +7,7 @@
  * بما ظُلِّل له في المصفوفة فقط (والمدير admin لا يُقيَّد أبداً).
  */
 
-export type ActionKey = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'print' | 'export' | 'price' | 'costView' | 'margin' | 'disburse' | 'review' | 'deposit' | 'collect' | 'recordReturn';
+export type ActionKey = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'print' | 'export' | 'price' | 'costView' | 'margin' | 'disburse' | 'review' | 'deposit' | 'collect' | 'recordReturn' | 'endorse' | 'replace' | 'settings';
 
 export const ACTION_LABELS: Record<ActionKey, string> = {
   view: 'عرض',
@@ -25,6 +25,9 @@ export const ACTION_LABELS: Record<ActionKey, string> = {
   deposit: 'إيداع بنكي',
   collect: 'تأكيد التحصيل',
   recordReturn: 'تسجيل ارتجاع',
+  endorse: 'تظهير للمورد',
+  replace: 'استبدال شيك مرتجع',
+  settings: 'إعدادات حسابات الشيكات',
 };
 
 export type PermissionModule = {
@@ -152,7 +155,7 @@ export const PERMISSION_MODULES: PermissionModule[] = [
 
   { code: 'treasury.cashboxes', name: 'الصناديق والتحويلات بينها', group: 'treasury', financial: true, actions: ['view', 'create', 'edit', 'delete', 'print', 'export'], prefixes: ['/api/cashboxes', '/api/cashbox-transfers', '/api/reports/cashbox-summary'] },
   { code: 'treasury.vouchers', name: 'سندات القبض والصرف', group: 'treasury', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'print', 'export'], prefixes: ['/api/vouchers', '/api/reports/vouchers-summary'], needsView: ['customers', 'suppliers', 'treasury.cashboxes'] },
-  { code: 'treasury.checks', name: 'خزينة الشيكات', group: 'treasury', financial: true, actions: ['view', 'create', 'edit', 'approve', 'deposit', 'collect', 'recordReturn', 'print', 'export'], prefixes: ['/api/checks'], needsView: ['treasury.cashboxes'] },
+  { code: 'treasury.checks', name: 'خزينة الشيكات', group: 'treasury', financial: true, actions: ['view', 'create', 'edit', 'approve', 'deposit', 'collect', 'recordReturn', 'endorse', 'replace', 'settings', 'print', 'export'], prefixes: ['/api/checks'], needsView: ['treasury.cashboxes'] },
   { code: 'treasury.check_images', name: 'صور الشيكات', group: 'treasury', financial: true, actions: ['view', 'create', 'edit', 'delete'], prefixes: ['/api/check-images'], needsView: ['treasury.checks'] },
   { code: 'treasury.exchange', name: 'أسعار الصرف', group: 'treasury', financial: true, actions: ['view', 'edit'], prefixes: ['/api/exchange-rates'], openRead: true },
   { code: 'treasury.partners', name: 'الشركاء والتمويل (حسابات جارية)', group: 'treasury', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'print', 'export'], prefixes: ['/api/partner-accounts'], needsView: ['treasury.cashboxes', 'treasury.vouchers'] },
@@ -288,6 +291,10 @@ export function resolveRoutePolicy(routeUrl: string, method: string): RoutePolic
     action = 'view';
   } else if (verb === 'DELETE' || CANCEL_PARTS.test(rest)) {
     action = 'delete';
+  } else if (prefix === '/api/checks' && /^\/(accounting-settings)\/?$/i.test(rest)) {
+    action = 'settings';
+  } else if (prefix === '/api/checks' && /^\/[^/]+\/replace\/?$/i.test(rest)) {
+    action = 'replace';
   } else if (prefix === '/api/checks' && /^\/[^/]+\/(deposit|clear|return)\/?$/i.test(rest)) {
     // CHEQUE_POLICY_V2: إيداع / تأكيد تحصيل / ارتجاع كلٌّ بصلاحيته المستقلة
     action = /\/deposit/i.test(rest) ? 'deposit' : /\/clear/i.test(rest) ? 'collect' : 'recordReturn';

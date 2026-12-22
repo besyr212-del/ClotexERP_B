@@ -41,7 +41,7 @@ export function ChecksPortfolioCards({ refreshKey }: { refreshKey?: unknown }) {
   );
 }
 
-const KIND_LABEL: Record<CheckTimelineEvent['kind'], string> = { STATUS: 'حالة', RECEIPT: 'استلام', ENDORSE: 'تظهير', GL: 'قيد' };
+const KIND_LABEL: Record<CheckTimelineEvent['kind'], string> = { STATUS: 'حالة', RECEIPT: 'استلام', ENDORSE: 'تظهير', GL: 'قيد', FEE: 'رسم', REPLACEMENT: 'معالجة' };
 
 /** الخط الزمني الكامل للشيك: استلام/تظهير/تغيّر الحالات/القيود، مع المستخدم والوقت. */
 export function CheckTimeline({ checkId }: { checkId: string }) {

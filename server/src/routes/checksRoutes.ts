@@ -13,6 +13,7 @@ import {
   checkTimeline,
   listChecks,
   markCheckCleared,
+  replaceReturnedCheck,
   returnCheck,
   updateCheckBeneficiary,
   type CheckStatus,
@@ -268,6 +269,31 @@ export const checksRoutes: FastifyPluginAsync = async (app) => {
       if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
       if (err?.code === 'INVALID_STATE') return sendError(reply, 400, err.message || 'حالة غير صالحة', 'INVALID_STATE');
       if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      return sendError(reply, 500, ArabicErrors.server, 'SERVER');
+    } finally {
+      client.release();
+    }
+  });
+
+  app.post('/:id/replace', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    const p = z.object({
+      kind: z.enum(['CHEQUE', 'CASH', 'BANK_TRANSFER', 'LEFT_ON_CUSTOMER']),
+      referenceType: z.string().max(40).optional().nullable(), referenceId: z.string().uuid().optional().nullable(), note: z.string().trim().max(300).optional().nullable(),
+    }).safeParse(req.body);
+    if (!p.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      await replaceReturnedCheck(client, { companyId, checkId: id, ...p.data, userId });
+      await client.query('COMMIT');
+      return reply.send({ ok: true });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      const err = error as { code?: string; message?: string };
+      if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      if (err?.code === 'INVALID_STATE' || err?.code === 'VALIDATION' || err?.code === 'CONFLICT') return sendError(reply, 400, err.message || 'طلب غير صالح', err.code);
       return sendError(reply, 500, ArabicErrors.server, 'SERVER');
     } finally {
       client.release();

@@ -17,7 +17,7 @@ import {
 } from '../../lib/api/settingsApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 
-const ACTION_ORDER = ['view', 'create', 'edit', 'delete', 'approve', 'disburse', 'review', 'deposit', 'collect', 'recordReturn', 'price', 'costView', 'margin', 'print', 'export'] as const;
+const ACTION_ORDER = ['view', 'create', 'edit', 'delete', 'approve', 'disburse', 'review', 'deposit', 'collect', 'recordReturn', 'endorse', 'replace', 'settings', 'price', 'costView', 'margin', 'print', 'export'] as const;
 
 const TEXT = {
   ar: {
