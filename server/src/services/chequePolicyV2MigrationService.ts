@@ -121,3 +121,32 @@ export async function migrateChequesToPolicyV2(
   const projected2195 = dryRun ? round2(gl2195Before - rows.filter((x) => !x.alreadyMigrated).reduce((s, x) => s + x.amount, 0)) : gl2195After;
   return { dryRun, companyId, asOf, rows, balances, gl2195Before, gl2195After: projected2195, appliedEntries: applied, skipped };
 }
+
+export type AdvanceReclassRow = { customerId: string; customerName: string; currency: string; credit: number };
+
+/**
+ * تصنيف لمرة واحدة (موافقة نبيل 2026-12-22): العملاء الذين رصيدهم دائن أصلاً على حساب الذمم 1120 يُنقل دائنهم إلى «دفعات مقدّمة من العملاء».
+ * قيد تصنيف واحد لكل عميل/عملة، لا يغيّر كشوف الحساب التشغيلية (تُحسب من المستندات)، ولا يكرَّر عند إعادة التشغيل. dryRun افتراضي.
+ */
+export async function reclassExistingCustomerCredits(
+  client: PoolClient,
+  opts: { companyId: string; dryRun?: boolean; userId?: string | null; asOf?: string },
+): Promise<{ dryRun: boolean; rows: AdvanceReclassRow[]; appliedEntries: number }> {
+  const dryRun = opts.dryRun !== false;
+  const ar = await getGlAccountIdByKey(client, opts.companyId, GL_KEYS.AR);
+  const r = await client.query<{ customer_id: string; name: string; currency_code: string; net: string }>(
+    `SELECT l.party_id AS customer_id, c.name, l.currency_code, SUM(l.debit - l.credit) AS net
+       FROM journal_lines l JOIN journal_entries je ON je.id = l.entry_id AND je.company_id = l.company_id
+       JOIN customers c ON c.id = l.party_id
+      WHERE l.company_id=$1 AND je.status='POSTED' AND l.party_type='CUSTOMER' AND l.gl_account_id=$2
+      GROUP BY l.party_id, c.name, l.currency_code HAVING SUM(l.debit - l.credit) < -0.005
+      ORDER BY SUM(l.debit - l.credit)`,
+    [opts.companyId, ar],
+  );
+  const rows = r.rows.map((x) => ({ customerId: x.customer_id, customerName: x.name, currency: x.currency_code, credit: round2(-Number(x.net)) }));
+  let applied = 0;
+  if (!dryRun && rows.length) {
+    applied = await syncCustomerAdvances(client, opts.companyId, rows.map((x) => ({ partyId: x.customerId, currency: x.currency })), { entryDate: opts.asOf, userId: opts.userId ?? null });
+  }
+  return { dryRun, rows, appliedEntries: applied };
+}
