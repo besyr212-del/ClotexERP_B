@@ -3,7 +3,7 @@ import { assertFreshVersion } from './realtimeSync.js';
 import { getPool } from '../db/pool.js';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { todayYmd, daysUntilYmd } from '../utils/businessDate.js';
-import { postCheckDepositToGl, postCheckReturnToGl, postOpeningCheckDepositToGl, postOpeningCheckReturnToGl } from './glPostingService.js';
+import { postCheckDepositToGl, postCheckReturnToGl, postEndorsedCheckReturnToGl, postOpeningCheckDepositToGl, postOpeningCheckReturnToGl } from './glPostingService.js';
 
 type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'INVALID_STATE' | 'CONFLICT';
 
@@ -417,14 +417,41 @@ export async function returnCheck(
   const check = await lockCheck(client, input.companyId, input.checkId);
   if (check.check_kind === 'OPENING') return returnOpeningCheck(client, check, input);
   if (check.status === 'PAID_OUT') {
-    // شيك مُعطى لمورد وارتدّ: يُقفل كمرتجع ويُعلَّم للمراجعة. لا قيد آلي هنا؛ المحاسب يسوّي ذمة المورد/العميل يدوياً.
-    const closed = await client.query<CheckRow>(
-      `UPDATE checks SET status='RETURNED', needs_review=true, updated_at=now() WHERE id=$1 AND company_id=$2
-       RETURNING id, check_no, bank_name, account_holder_name, beneficiary_name, party_type, party_id, party_name,
-                 amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
+    // CHEQUE_POLICY_V2 (سيناريو 2): شيك مظهّر لمورد/طرف بسند دفع مؤكد وارتدّ ⇒ تعود ذمة العميل الأصلي وذمة الطرف المستلم بقيد واحد
+    // وبصفّين في الكشفين، ثم يُقفل مرتجعاً. إن تعذّر تحديد العميل الأصلي أو الطرف يبقى السلوك القديم (إقفال + «يحتاج مراجعة»).
+    const endorse = await client.query<{ party_type: string | null; party_id: string | null; voucher_no: string }>(
+      `SELECT v.party_type, v.party_id, v.voucher_no
+         FROM checks c JOIN voucher_lines vl ON vl.id = c.used_in_voucher_line_id AND vl.company_id = c.company_id
+         JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
+        WHERE c.id=$1 AND c.company_id=$2 AND v.voucher_type='PAYMENT' AND v.status='CONFIRMED'`,
       [check.id, input.companyId],
     );
-    await insertStatusHistory(client, { checkId: check.id, fromStatus: 'PAID_OUT', toStatus: 'RETURNED', note: input.note ?? 'إقفال: ارتدّ الشيك المُعطى للمستفيد', userId: input.userId });
+    const ep = endorse.rows[0];
+    const payeeOk = ep && ep.party_id && (ep.party_type === 'SUPPLIER' || ep.party_type === 'CUSTOMER');
+    const origin = await client.query<{ party_id: string | null }>(
+      `SELECT COALESCE(c.party_id, rv.party_id) AS party_id
+         FROM checks c
+         LEFT JOIN voucher_lines rl ON rl.check_id = c.id AND rl.company_id = c.company_id AND rl.id IS DISTINCT FROM c.used_in_voucher_line_id
+         LEFT JOIN vouchers rv ON rv.id = rl.voucher_id AND rv.company_id = rl.company_id AND rv.voucher_type='RECEIPT' AND rv.party_type='CUSTOMER' AND rv.status='CONFIRMED'
+        WHERE c.id=$1 AND c.company_id=$2 AND (c.party_type='CUSTOMER' OR rv.id IS NOT NULL)`,
+      [check.id, input.companyId],
+    );
+    const customerId = origin.rows[0]?.party_id ?? null;
+    const posted = !!(payeeOk && customerId);
+    if (posted) {
+      await postEndorsedCheckReturnToGl(client, {
+        companyId: input.companyId, checkId: check.id, checkNo: check.check_no, returnDate: input.returnDate ?? todayYmd(),
+        amount: Number(check.amount), currencyCode: check.currency_code, customerId: customerId!, payeeType: ep!.party_type as 'SUPPLIER' | 'CUSTOMER',
+        payeeId: ep!.party_id!, userId: input.userId,
+      });
+    }
+    const closed = await client.query<CheckRow>(
+      `UPDATE checks SET status='RETURNED', needs_review=$3, updated_at=now() WHERE id=$1 AND company_id=$2
+       RETURNING id, check_no, bank_name, account_holder_name, beneficiary_name, party_type, party_id, party_name,
+                 amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
+      [check.id, input.companyId, !posted],
+    );
+    await insertStatusHistory(client, { checkId: check.id, fromStatus: 'PAID_OUT', toStatus: 'RETURNED', note: input.note ?? (posted ? 'ارتدّ الشيك المظهّر: أُعيدت ذمة العميل والمورد' : 'إقفال: ارتدّ الشيك المُعطى للمستفيد'), userId: input.userId });
     return closed.rows[0];
   }
   // ارتداد بعد التحصيل النهائي: مسموح لشيك حُصِّل فعلاً في البنك (حركة CHECK_DEPOSIT) — يُعاد دين العميل ويُخرَج المبلغ من البنك.

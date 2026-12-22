@@ -438,6 +438,36 @@ export async function postOpeningCheckReturnToGl(
   return true;
 }
 
+/**
+ * ارتجاع شيك مظهّر (مُعطى لمورد بسند دفع) — CHEQUE_POLICY_V2 سيناريو 2:
+ * تعود ذمة العميل الأصلي (مدين) وتعود ذمة المورد (دائن) بقيد واحد؛ حساب 1104 بلا أثر صافٍ
+ * (التظهير أخرج الشيك منه، والارتجاع يلغي عدّه) فلا ازدواج. المصدر CHECK_RETURN فريد لكل شيك.
+ */
+export async function postEndorsedCheckReturnToGl(
+  client: PoolClient,
+  input: {
+    companyId: string; checkId: string; checkNo: string; returnDate: string; amount: number; currencyCode: string;
+    customerId: string; payeeType: 'SUPPLIER' | 'CUSTOMER'; payeeId: string; userId: string | null;
+  },
+): Promise<void> {
+  await ensureCompanyGlCoa(client, input.companyId);
+  const dup = await client.query(`SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='CHECK_RETURN' AND source_id=$2`, [input.companyId, input.checkId]);
+  if (dup.rows.length) return;
+  const amt = round2(input.amount);
+  if (amt <= 0) return;
+  const ar = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.AR);
+  const payeeAcc = await getGlAccountIdByKey(client, input.companyId, input.payeeType === 'SUPPLIER' ? GL_KEYS.AP : GL_KEYS.AR);
+  const ccy = String(input.currencyCode).trim().toUpperCase();
+  const desc = `ارتجاع شيك مظهّر ${input.checkNo} — إعادة ذمة العميل والمورد`;
+  await insertBalancedJournal(client, {
+    companyId: input.companyId, entryDate: input.returnDate.slice(0, 10), description: desc, sourceType: 'CHECK_RETURN', sourceId: input.checkId, userId: input.userId,
+    lines: [
+      { glAccountId: ar, debit: amt, credit: 0, currencyCode: ccy, description: desc, partyType: 'CUSTOMER', partyId: input.customerId },
+      { glAccountId: payeeAcc, debit: 0, credit: amt, currencyCode: ccy, description: desc, partyType: input.payeeType, partyId: input.payeeId },
+    ],
+  });
+}
+
 export async function reverseVoucherGl(
   client: PoolClient,
   input: {
