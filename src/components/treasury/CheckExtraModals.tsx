@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../../lib/api/client';
 import type { CheckDto } from '../../lib/api/checksApi';
-import type { ApiSupplier } from '../../lib/api/suppliersApi';
+import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { createVoucher, confirmVoucher } from '../../lib/api/vouchersApi';
 import { SmartPartySearch } from '../SmartPartySearch';
 
@@ -26,18 +26,17 @@ export function EndorseModal(props: { check: CheckDto; suppliers: ApiSupplier[];
   const [before, setBefore] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const amount = Number(check.amount);
-  const supplier = props.suppliers.find((s) => s.id === supplierId);
+  // بحث الموردين من الخادم (القائمة المحمّلة قد تُقتطع في الشركات الكبيرة).
+  const [fetched, setFetched] = useState<ApiSupplier[]>([]);
+  const supplier = [...fetched, ...props.suppliers].find((s) => s.id === supplierId);
+  const fetchSuppliers = async (q: string) => { const res = await listSuppliers({ search: q || undefined, pageSize: 30 }); setFetched((prev) => { const m = new Map(prev.map((x) => [x.id, x])); res.data.forEach((x) => m.set(x.id, x)); return [...m.values()]; }); return res.data as unknown as Array<{ id: string; name: string; code?: string | null; phone?: string | null }>; };
 
   useEffect(() => {
     setBefore(null);
     if (!supplierId) return;
-    void apiFetch<{ ok: boolean; data: { rows?: Array<{ balance: number | string }>; byCurrency?: Array<{ currency: string; totals?: { closingBalance?: number } }> } }>(`/api/suppliers/${supplierId}/statement`)
-      .then((r) => {
-        const by = r.data.byCurrency?.find((x) => x.currency === check.currency_code);
-        if (by?.totals?.closingBalance != null) return setBefore(Number(by.totals.closingBalance));
-        const rows = r.data.rows ?? [];
-        setBefore(rows.length ? Number(rows[rows.length - 1].balance) : 0);
-      }).catch(() => setBefore(null));
+    void apiFetch<{ ok: boolean; data: { byCurrency?: Array<{ currency: string; totals?: { closingBalance?: number } }> } }>(`/api/suppliers/${supplierId}/statement-by-currency`)
+      .then((r) => { const by = r.data.byCurrency?.find((x) => x.currency === check.currency_code); setBefore(by?.totals?.closingBalance != null ? Number(by.totals.closingBalance) : 0); })
+      .catch(() => setBefore(null));
   }, [supplierId, check.currency_code]);
 
   const submit = async () => {
@@ -60,7 +59,7 @@ export function EndorseModal(props: { check: CheckDto; suppliers: ApiSupplier[];
       <p className="text-xs text-slate-500">{fmt(amount)} {check.currency_code}{check.party_name ? ` — من ${check.party_name}` : ''} — استحقاق {String(check.due_date).slice(0, 10)}</p>
       <div className="space-y-1">
         <div className="text-sm">المورد</div>
-        <SmartPartySearch options={props.suppliers as Array<{ id: string; name: string; code?: string | null; phone?: string | null }>} selectedId={supplierId} onSelect={(id: string) => setSupplierId(id)} placeholder="ابحث عن المورد" />
+        <SmartPartySearch options={props.suppliers as Array<{ id: string; name: string; code?: string | null; phone?: string | null }>} selectedId={supplierId} onSelect={(id: string) => setSupplierId(id)} placeholder="ابحث عن المورد" fetchOptions={(q) => fetchSuppliers(q)} />
       </div>
       {supplier && (
         <div className="rounded-lg bg-slate-50 p-2 text-sm" data-testid="endorse-balance">
