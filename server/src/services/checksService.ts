@@ -36,6 +36,10 @@ export type CheckRow = {
   /** سند القبض الذي استُلم به الشيك (إن كان بسند). */
   voucher_no?: string | null;
   voucher_id?: string | null;
+  /** CHEQUE_POLICY_V2: بيانات التظهير (للشيك المُعطى لطرف بسند دفع). */
+  endorsed_to_name?: string | null;
+  endorsed_voucher_no?: string | null;
+  endorsed_date?: string | null;
   status: CheckStatus;
   needs_review: boolean;
   /** NORMAL | OPENING (شيك افتتاحي مستورد من نظام سابق). */
@@ -51,6 +55,9 @@ const CHECK_SELECT = `
          amount, currency_code, received_date, due_date, NULL::text AS image_data, (image_data IS NOT NULL) AS has_image,
          (SELECT v.voucher_no FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.source_voucher_line_id) AS voucher_no,
          (SELECT v.id FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.source_voucher_line_id) AS voucher_id,
+         (SELECT v.party_name FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.used_in_voucher_line_id) AS endorsed_to_name,
+         (SELECT v.voucher_no FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.used_in_voucher_line_id) AS endorsed_voucher_no,
+         (SELECT v.voucher_date::text FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.used_in_voucher_line_id) AS endorsed_date,
          status, needs_review, check_kind, opening_pre_deducted,
          created_at, updated_at
   FROM checks
@@ -151,6 +158,52 @@ export async function createCheck(client: PoolClient, input: CreateCheckInput): 
     );
   }
   return check;
+}
+
+/** CHEQUE_POLICY_V2: إجماليات المحفظة لكل حالة وعملة (بلا تحويل بين العملات) + «غير محصّل» = بحوزتنا + مودَع + مظهّر. */
+export async function checksPortfolioSummary(companyId: string) {
+  const r = await getPool().query<{ status: string; currency_code: string; n: string; total: string }>(
+    `SELECT status, currency_code, COUNT(*)::int AS n, COALESCE(SUM(amount),0) AS total
+       FROM checks WHERE company_id=$1 GROUP BY status, currency_code ORDER BY currency_code, status`,
+    [companyId],
+  );
+  const byStatus = r.rows.map((x) => ({ status: x.status as CheckStatus, currency: x.currency_code, count: Number(x.n), total: Number(x.total) }));
+  const uncollected = new Map<string, { currency: string; count: number; total: number }>();
+  for (const x of byStatus) {
+    if (x.status !== 'RECEIVED' && x.status !== 'DEPOSITED' && x.status !== 'PAID_OUT') continue;
+    const u = uncollected.get(x.currency) ?? { currency: x.currency, count: 0, total: 0 };
+    u.count += x.count; u.total = Math.round((u.total + x.total) * 100) / 100; uncollected.set(x.currency, u);
+  }
+  return { byStatus, uncollected: [...uncollected.values()] };
+}
+
+/** الخط الزمني للشيك: تغيّرات الحالة + سند الاستلام + سند التظهير + القيود المحاسبية المرتبطة، مرتبة زمنياً. */
+export async function checkTimeline(companyId: string, checkId: string) {
+  const pool = getPool();
+  const c = await pool.query(
+    `SELECT c.id, c.check_no, c.bank_name, c.account_holder_name, c.beneficiary_name, c.party_name, c.amount, c.currency_code, c.received_date::text, c.due_date::text, c.status,
+            (c.image_data IS NOT NULL) AS has_image
+       FROM checks c WHERE c.id=$1 AND c.company_id=$2`, [checkId, companyId]);
+  if (!c.rows.length) fail('الشيك غير موجود', 'NOT_FOUND');
+  const events: Array<{ at: string; kind: string; label: string; ref?: string | null; user?: string | null }> = [];
+  const hist = await pool.query<{ at: string; from_status: string | null; to_status: string; note: string | null; user_name: string | null }>(
+    `SELECT h.changed_at::text AS at, h.from_status, h.to_status, h.note, u.username AS user_name
+       FROM check_status_history h LEFT JOIN users u ON u.id = h.changed_by_user_id WHERE h.check_id=$1 ORDER BY h.changed_at`, [checkId]);
+  for (const h of hist.rows) events.push({ at: h.at, kind: 'STATUS', label: `${h.from_status ?? '—'} ← ${h.to_status}${h.note ? ' — ' + h.note : ''}`, user: h.user_name });
+  const vs = await pool.query<{ at: string; voucher_no: string; voucher_type: string; party_name: string | null; party_type: string | null; usr: string | null; is_use: boolean }>(
+    `SELECT COALESCE(v.confirmed_at, v.created_at)::text AS at, v.voucher_no, v.voucher_type, v.party_name, v.party_type, u.username AS usr,
+            (vl.id = c.used_in_voucher_line_id) AS is_use
+       FROM checks c JOIN voucher_lines vl ON vl.check_id = c.id AND vl.company_id = c.company_id
+       JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
+       LEFT JOIN users u ON u.id = v.created_by_user_id
+      WHERE c.id=$1 AND c.company_id=$2 AND v.status='CONFIRMED'`, [checkId, companyId]);
+  for (const v of vs.rows) events.push({ at: v.at, kind: v.is_use ? 'ENDORSE' : 'RECEIPT', label: v.is_use ? `تظهير/دفع بالشيك إلى ${v.party_name ?? '—'}` : `استلام بسند قبض من ${v.party_name ?? '—'}`, ref: v.voucher_no, user: v.usr });
+  const je = await pool.query<{ at: string; entry_no: string; source_type: string; description: string | null }>(
+    `SELECT created_at::text AS at, entry_no, source_type, description FROM journal_entries
+      WHERE company_id=$1 AND source_id=$2 AND source_type IN ('CHECK_DEPOSIT','CHECK_RETURN','CHEQUE_POLICY_V2_MIGRATION','OPENING_CHECK_DEPOSIT','OPENING_CHECK_RETURN')`, [companyId, checkId]);
+  for (const j of je.rows) events.push({ at: j.at, kind: 'GL', label: `قيد محاسبي (${j.source_type})${j.description ? ' — ' + j.description : ''}`, ref: j.entry_no });
+  events.sort((a, b) => a.at.localeCompare(b.at));
+  return { check: c.rows[0], events };
 }
 
 export async function listChecks(

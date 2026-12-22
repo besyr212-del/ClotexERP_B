@@ -22,6 +22,10 @@ export interface CheckDto {
   /** سند القبض الذي استُلم به الشيك (إن كان بسند). */
   voucher_no?: string | null;
   voucher_id?: string | null;
+  /** تظهير: الطرف الذي سُلّم له الشيك بسند دفع + رقم السند وتاريخه. */
+  endorsed_to_name?: string | null;
+  endorsed_voucher_no?: string | null;
+  endorsed_date?: string | null;
   status: CheckStatus;
   needs_review: boolean;
   /** NORMAL | OPENING (شيك افتتاحي). */
@@ -115,4 +119,18 @@ export async function getCheckDueSummary() {
 export async function updateCheckBeneficiary(id: string, beneficiaryName: string | null): Promise<{ id: string; beneficiary_name: string | null }> {
   const res = await apiFetch<{ ok: boolean; data: { id: string; beneficiary_name: string | null } }>(`/api/checks/${id}/beneficiary`, { method: 'PATCH', body: JSON.stringify({ beneficiaryName }) });
   return res.data;
+}
+
+/** CHEQUE_POLICY_V2: إجماليات المحفظة (لكل حالة وعملة) و«غير المحصّل» (بحوزتنا + مودَع + مظهّر). */
+export interface ChecksPortfolioSummary {
+  byStatus: Array<{ status: CheckStatus; currency: string; count: number; total: number }>;
+  uncollected: Array<{ currency: string; count: number; total: number }>;
+}
+export async function getChecksPortfolioSummary() {
+  return (await apiFetch<{ ok: boolean; data: ChecksPortfolioSummary }>('/api/checks/summary')).data;
+}
+
+export interface CheckTimelineEvent { at: string; kind: 'STATUS' | 'RECEIPT' | 'ENDORSE' | 'GL'; label: string; ref?: string | null; user?: string | null }
+export async function getCheckTimeline(id: string) {
+  return (await apiFetch<{ ok: boolean; data: { events: CheckTimelineEvent[] } }>(`/api/checks/${id}/timeline`)).data.events;
 }

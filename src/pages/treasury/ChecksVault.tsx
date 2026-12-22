@@ -23,6 +23,7 @@ import { ApiRequestError } from '../../lib/api/client';
 import { useToast } from '../../components/NonBlockingToast';
 import { CheckImage, CheckImageInput } from '../../components/treasury/CheckEntryFields';
 import { CheckImagesPanel } from '../../components/treasury/CheckImagesPanel';
+import { ChecksPortfolioCards, CheckTimeline } from '../../components/treasury/ChecksPortfolioPanel';
 import { ChecksPrintDialog } from '../../components/treasury/ChecksPrintDialog';
 import { useDefaultCurrency, savePreferredCurrency } from '../../hooks/useDefaultCurrency';
 import { todayYmd, toYmd, daysUntil } from '../../lib/businessDate';
@@ -300,6 +301,8 @@ export const ChecksVault: React.FC = () => {
         </button>
       </div>
 
+      <ChecksPortfolioCards refreshKey={rows} />
+
       <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap gap-3 items-end">
         <div className="flex-1 min-w-[180px] space-y-1">
           <label className="text-xs font-bold text-slate-600">{t('filters.status')}</label>
@@ -427,7 +430,9 @@ export const ChecksVault: React.FC = () => {
               <div><span className="text-slate-500">{t('gallery.received')}: </span><b>{toYmd(viewing.received_date)}</b></div>
               <div><span className="text-slate-500">{t('gallery.due')}: </span><b>{toYmd(viewing.due_date)}{daysLeft(viewing) !== null ? ` · ${countdownText(viewing)}` : ''}</b></div>
               {viewing.voucher_id && <div className="col-span-2"><span className="text-slate-500">{t('col.voucher')}: </span><Link to={`/bonds/records/${viewing.voucher_id}`} className="font-bold text-indigo-700 hover:underline">{viewing.voucher_no}</Link></div>}
+              {viewing.endorsed_to_name && <div className="col-span-2"><span className="text-slate-500">تظهير: </span><b>{viewing.endorsed_to_name}</b>{viewing.endorsed_voucher_no ? ` — سند دفع ${viewing.endorsed_voucher_no}` : ''}{viewing.endorsed_date ? ` — ${toYmd(viewing.endorsed_date)}` : ''}</div>}
             </div>
+            <CheckTimeline checkId={viewing.id} />
             <div className="flex justify-end"><button type="button" onClick={() => setViewing(null)} className="rounded-lg border px-4 py-2 text-sm">{t('gallery.close')}</button></div>
           </div>
         </div>

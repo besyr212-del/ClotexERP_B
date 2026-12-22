@@ -9,6 +9,8 @@ import {
   depositCheck,
   getCheckImage,
   dueSummary,
+  checksPortfolioSummary,
+  checkTimeline,
   listChecks,
   markCheckCleared,
   returnCheck,
@@ -61,6 +63,21 @@ export const checksRoutes: FastifyPluginAsync = async (app) => {
   app.get('/due-summary', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     return reply.send({ ok: true, data: await dueSummary(companyId, 7) });
+  });
+
+  app.get('/summary', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    return reply.send({ ok: true, data: await checksPortfolioSummary(companyId) });
+  });
+
+  app.get('/:id/timeline', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    try {
+      return reply.send({ ok: true, data: await checkTimeline(companyId, id) });
+    } catch (e) {
+      return sendError(reply, 404, e instanceof Error ? e.message : 'الشيك غير موجود', 'NOT_FOUND');
+    }
   });
 
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {

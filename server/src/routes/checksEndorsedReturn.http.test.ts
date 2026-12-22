@@ -86,6 +86,14 @@ test('endorsed cheque returned: customer and supplier dues restored once, 1104 n
     const supRows = (await call('GET', `/api/suppliers/${sup}/statement`)).json().data.rows as Array<Record<string, any>>;
     assert.ok(supRows.some((x) => x.type === 'SUPPLIER_JOURNAL' && x.source_type !== 'VOUCHER' || String(x.typeLabel ?? x.type_label).includes('مرتجع')), 'صف إعادة الذمة بكشف المورد');
     assert.notEqual(supBefore, await stClose(`/api/suppliers/${sup}/statement`), 'كشف المورد تغيّر');
+    const tl = (await call('GET', `/api/checks/${chk}/timeline`)).json().data;
+    const kinds = tl.events.map((e: any) => e.kind);
+    for (const k of ['RECEIPT', 'ENDORSE', 'STATUS', 'GL']) assert.ok(kinds.includes(k), 'الخط الزمني يحوي ' + k);
+    const sm = (await call('GET', '/api/checks/summary')).json().data;
+    assert.deepEqual(sm.byStatus.map((x: any) => [x.status, x.count, x.total]), [['RETURNED', 1, 1000]]);
+    assert.deepEqual(sm.uncollected, []);
+    const listed = (await call('GET', '/api/checks')).json().rows[0];
+    assert.equal(listed.endorsed_to_name, 'مورد الأقمشة');
     await app.close(); setPoolOverrideForTests(null as never);
     await db.query('ROLLBACK');
   } finally { await db.end(); }
