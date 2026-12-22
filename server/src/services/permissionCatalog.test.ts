@@ -16,7 +16,9 @@ assert.equal(p('/api/vouchers/:id', 'PUT').code, permissionCode('treasury.vouche
 assert.equal(p('/api/vouchers/:id/confirm', 'PATCH').code, permissionCode('treasury.vouchers', 'approve'));
 assert.equal(p('/api/vouchers/:id/cancel', 'PATCH').code, permissionCode('treasury.vouchers', 'delete'));
 assert.equal(p('/api/vouchers/:id', 'DELETE').code, permissionCode('treasury.vouchers', 'delete'));
-assert.equal(p('/api/checks/:id/deposit', 'POST').code, permissionCode('treasury.checks', 'approve'));
+assert.equal(p('/api/checks/:id/deposit', 'POST').code, permissionCode('treasury.checks', 'deposit'));
+assert.equal(p('/api/checks/:id/clear', 'POST').code, permissionCode('treasury.checks', 'collect'));
+assert.equal(p('/api/checks/:id/return', 'POST').code, permissionCode('treasury.checks', 'recordReturn'));
 assert.equal(p('/api/external-jobs/:id/lifecycle/inventory-complete', 'POST').code, permissionCode('external.jobs', 'approve'));
 assert.equal(p('/api/sales-invoices/search', 'POST').code, permissionCode('sales.invoices', 'view'), 'POST search is a read');
 // إنهاء عملية الإدخال ينشئ مسودات فقط: يكفي «إضافة» الأتواب لا «اعتماد» (قرار المالك 2026-12-19)

@@ -3,6 +3,7 @@ import { useLiveRefresh } from '../../lib/liveSync';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fetchMe } from '../../lib/api/authApi';
+import { canMatrix } from '../../lib/api/checkImagesApi';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Search, Loader2, AlertTriangle, Banknote, CheckCircle2, Undo2, Printer, ArrowUp, ArrowDown, X, LayoutGrid, Table2 } from 'lucide-react';
 import {
@@ -75,7 +76,12 @@ export const ChecksVault: React.FC = () => {
   const [editingBen, setEditingBen] = useState<string | null>(null);
   const [savingBen, setSavingBen] = useState(false);
   const [meRole, setMeRole] = useState('');
-  useEffect(() => { void fetchMe().then((u) => setMeRole(u.role)).catch(() => undefined); }, []);
+  const [meUser, setMeUser] = useState<Awaited<ReturnType<typeof fetchMe>> | null>(null);
+  useEffect(() => { void fetchMe().then((u) => { setMeRole(u.role); setMeUser(u); }).catch(() => undefined); }, []);
+  // CHEQUE_POLICY_V2: صلاحيات مستقلة لكل إجراء (الخادم يفرضها أيضاً)
+  const canDeposit = canMatrix(meUser as never, 'treasury.checks', 'deposit');
+  const canCollect = canMatrix(meUser as never, 'treasury.checks', 'collect');
+  const canRecordReturn = canMatrix(meUser as never, 'treasury.checks', 'recordReturn');
   const canEditBeneficiary = meRole === 'admin' || meRole === 'accountant';
   const saveBeneficiary = async () => {
     if (!viewing || editingBen === null) return;
@@ -499,7 +505,7 @@ export const ChecksVault: React.FC = () => {
                   </td>
                   <td className="p-3">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      {c.status === 'RECEIVED' && (
+                      {c.status === 'RECEIVED' && canDeposit && (
                         depositingId === c.id ? (
                           <div className="flex items-center gap-1">
                             <select
@@ -526,22 +532,22 @@ export const ChecksVault: React.FC = () => {
                           </button>
                         )
                       )}
-                      {c.status === 'DEPOSITED' && (
+                      {c.status === 'DEPOSITED' && canCollect && (
                         <button type="button" onClick={() => void clear(c.id)} className="text-xs bg-emerald-50 text-emerald-700 px-2 py-1 rounded border border-emerald-100 flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5" /> {t('clear.button')}
                         </button>
                       )}
-                      {c.status === 'PAID_OUT' && (
+                      {c.status === 'PAID_OUT' && canCollect && (
                         <button type="button" onClick={() => void clear(c.id)} className="text-xs bg-emerald-50 text-emerald-700 px-2 py-1 rounded border border-emerald-100 flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5" /> {t('closePaid.button')}
                         </button>
                       )}
-                      {c.status === 'CLEARED' && c.party_type === 'CUSTOMER' && c.check_kind !== 'OPENING' && (
+                      {c.status === 'CLEARED' && canRecordReturn && c.party_type === 'CUSTOMER' && c.check_kind !== 'OPENING' && (
                         <button type="button" onClick={() => void doReturn(c.id, true)} className="text-xs bg-rose-50 text-rose-700 px-2 py-1 rounded border border-rose-100 flex items-center gap-1" data-testid="return-after-clear">
                           <Undo2 className="w-3.5 h-3.5" /> {t('returnAfterClear.button')}
                         </button>
                       )}
-                      {(c.status === 'RECEIVED' || c.status === 'DEPOSITED' || c.status === 'PAID_OUT') && (
+                      {(c.status === 'RECEIVED' || c.status === 'DEPOSITED' || c.status === 'PAID_OUT') && canRecordReturn && (
                         <button type="button" onClick={() => void doReturn(c.id)} className="text-xs bg-rose-50 text-rose-700 px-2 py-1 rounded border border-rose-100 flex items-center gap-1">
                           <Undo2 className="w-3.5 h-3.5" /> {c.status === 'PAID_OUT' ? t('closeReturn.button') : t('return.button')}
                         </button>
