@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { ensureChecksPendingCustomerAccount, getGlAccountIdByKey, GL_KEYS } from './glCoaService.js';
-import { insertBalancedJournal } from './glPostingService.js';
+import { insertBalancedJournal, syncCustomerAdvances } from './glPostingService.js';
 
 /**
  * ترحيل الشيكات القائمة إلى سياسة CHEQUE_POLICY_V2 (الشيك يُخصم من العميل فور تثبيت سند القبض).
@@ -91,7 +91,7 @@ export async function migrateChequesToPolicyV2(
       const desc = `ترحيل سياسة الشيكات الجديدة — شيك ${r.checkNo} (سند ${r.voucherNo})`;
       await insertBalancedJournal(client, {
         companyId, entryDate: asOf, description: desc, sourceType: 'CHEQUE_POLICY_V2_MIGRATION', sourceId: r.checkId,
-        userId: opts.userId ?? null,
+        userId: opts.userId ?? null, skipAdvanceSync: true,
         lines: [
           { glAccountId: acc2195, debit: r.amount, credit: 0, currencyCode: r.currency, description: desc },
           { glAccountId: ar, debit: 0, credit: r.amount, currencyCode: r.currency, description: desc, partyType: 'CUSTOMER', partyId: r.customerId },
@@ -99,6 +99,9 @@ export async function migrateChequesToPolicyV2(
       });
       applied++;
     }
+    // فصل الدفعات المقدّمة (قرار المحاسب): دائن العميل الزائد يُنقل إلى «دفعات مقدّمة من العملاء» بقيد واحد لكل عميل/عملة.
+    const pairs = [...new Map(rows.filter((x) => !x.alreadyMigrated).map((x) => [`${x.customerId}|${x.currency}`, { partyId: x.customerId, currency: x.currency }])).values()];
+    if (pairs.length) await syncCustomerAdvances(client, companyId, pairs, { entryDate: asOf, userId: opts.userId ?? null });
   }
 
   const after = custIds.length ? await arBalances(client, companyId, custIds) : [];
