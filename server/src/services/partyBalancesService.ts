@@ -92,6 +92,11 @@ export interface CurrencyBalance {
   balance: number;
   side: 'OWES_US' | 'WE_OWE' | 'ZERO';
   pendingCheques: number;
+  /** شيكات غير محصّلة تجاوز استحقاقها، ومرتجعة (قيمتها)، وإجمالي حركة المدين/الدائن (CHEQUE_POLICY_V2). */
+  overdueCheques: number;
+  returnedCheques: number;
+  totalDebit: number;
+  totalCredit: number;
   expectedBalance: number;
   /** تقادم الفواتير المفتوحة حسب تاريخ الفاتورة (لا تواريخ استحقاق مخزَّنة) + «غير مخصص» = ما لا تفسّره فواتير مفتوحة. */
   aging: AgingBuckets;
@@ -142,11 +147,14 @@ export async function getPartyBalances(
        FROM (${ledger}) l WHERE party_id IS NOT NULL GROUP BY party_id, currency_code`, [companyId])).rows;
 
   const pending = kind === 'CUSTOMER'
-    ? (await db.query<{ party_id: string; currency_code: string; amount: string }>(
-        `SELECT v.party_id, v.currency_code, SUM(vl.amount) AS amount
+    ? (await db.query<{ party_id: string; currency_code: string; amount: string; overdue: string; returned: string }>(
+        `SELECT v.party_id, v.currency_code,
+                SUM(vl.amount) FILTER (WHERE c.status IN ('RECEIVED','DEPOSITED','PAID_OUT')) AS amount,
+                COALESCE(SUM(vl.amount) FILTER (WHERE c.status IN ('RECEIVED','DEPOSITED','PAID_OUT') AND c.due_date < current_date),0) AS overdue,
+                COALESCE(SUM(vl.amount) FILTER (WHERE c.status = 'RETURNED'),0) AS returned
            FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
            JOIN checks c ON c.id = vl.check_id AND c.company_id = vl.company_id
-          WHERE v.company_id=$1 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED' AND c.status IN ('RECEIVED','DEPOSITED')
+          WHERE v.company_id=$1 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED' AND c.status IN ('RECEIVED','DEPOSITED','PAID_OUT','RETURNED')
           GROUP BY v.party_id, v.currency_code`, [companyId])).rows
     : [];
 
@@ -175,6 +183,8 @@ export async function getPartyBalances(
 
   const key = (p: string, c: string) => `${p}|${c}`;
   const pendM = new Map(pending.map((r) => [key(r.party_id, r.currency_code), num(r.amount)]));
+  const overdueM = new Map(pending.map((r) => [key(r.party_id, r.currency_code), num(r.overdue)]));
+  const returnedM = new Map(pending.map((r) => [key(r.party_id, r.currency_code), num(r.returned)]));
   const openM = new Map(open.map((r) => [key(r.party_id, r.currency_code), r]));
   const s12M = new Map(s12.map((r) => [key(r.party_id, r.currency_code), num(r.total)]));
   const profM = new Map(profiles.map((r) => [r.party_id, r]));
@@ -198,6 +208,10 @@ export async function getPartyBalances(
         currency: ccy, balance,
         side: balance > EPS ? (kind === 'CUSTOMER' ? 'OWES_US' : 'WE_OWE') : balance < -EPS ? (kind === 'CUSTOMER' ? 'WE_OWE' : 'OWES_US') : 'ZERO',
         pendingCheques: pend,
+        overdueCheques: overdueM.get(key(p.id, ccy)) ?? 0,
+        returnedCheques: returnedM.get(key(p.id, ccy)) ?? 0,
+        totalDebit: num(l?.d),
+        totalCredit: num(l?.c),
         // إجمالي التعرض: الرصيد + الشيكات غير المحصّلة (للعميل فقط).
         expectedBalance: kind === 'CUSTOMER' ? balance + pend : balance, // إجمالي التعرض المالي (CHEQUE_POLICY_V2)
         aging: ageOpenInvoices({ d0_30: num(o?.b1), d31_60: num(o?.b2), d61_90: num(o?.b3), d90plus: num(o?.b4) }, balance),

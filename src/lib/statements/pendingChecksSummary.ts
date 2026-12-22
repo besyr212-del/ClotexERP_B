@@ -10,7 +10,7 @@ export interface PendingChecksSummary {
 }
 
 export const pendingCheckStatusLabel = (status: string): string =>
-  status === 'DEPOSITED' ? 'مودع بالبنك — قيد التحصيل' : status === 'RECEIVED' ? 'مستلم — قيد التحصيل' : status;
+  status === 'PAID_OUT' ? 'مظهّر لطرف — لم يُحصَّل بعد' : status === 'DEPOSITED' ? 'مودع بالبنك — قيد التحصيل' : status === 'RECEIVED' ? 'مستلم — قيد التحصيل' : status;
 
 export function buildPendingChecksSummary(st: PartyStatementData | null | undefined, currency: string): PendingChecksSummary | null {
   const list = st?.pendingChecks ?? [];

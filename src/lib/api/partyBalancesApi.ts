@@ -3,7 +3,7 @@ import {apiFetch} from './client';
 export type BalanceKind='customers'|'suppliers';
 export interface Aging{d0_30:number;d31_60:number;d61_90:number;d90plus:number;unallocated:number}
 export interface CurrencyBalance{
-  currency:string;balance:number;side:'OWES_US'|'WE_OWE'|'ZERO';pendingCheques:number;expectedBalance:number;aging:Aging;
+  currency:string;balance:number;side:'OWES_US'|'WE_OWE'|'ZERO';pendingCheques:number;overdueCheques:number;returnedCheques:number;totalDebit:number;totalCredit:number;expectedBalance:number;aging:Aging;
   openInvoices:number;sales12m:number;lastOperationDate:string|null;lastPaymentDate:string|null;creditLimit:number|null;limitExceeded:boolean;
 }
 export interface PartyBalanceRow{

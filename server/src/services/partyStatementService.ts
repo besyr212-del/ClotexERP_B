@@ -436,7 +436,7 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
          JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
          JOIN checks c ON c.id = vl.check_id AND c.company_id = vl.company_id
         WHERE v.company_id=$1 AND v.party_id=$2 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT'
-          AND v.status='CONFIRMED' AND c.status IN ('RECEIVED','DEPOSITED')${pendCond}
+          AND v.status='CONFIRMED' AND c.status IN ('RECEIVED','DEPOSITED','PAID_OUT')${pendCond}
         ORDER BY c.due_date ASC, c.check_no ASC`,
       pendParams,
     );

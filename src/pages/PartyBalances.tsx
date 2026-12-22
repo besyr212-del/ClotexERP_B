@@ -12,6 +12,7 @@ import {addPartyNote,getPartyBalances,listPartyNotes,savePartyProfile,type Balan
 import {fetchChatPeers,type ChatPeer} from '../lib/api/chatApi';
 import {getCustomerStatementByCurrency,getSupplierStatementByCurrency} from '../lib/api/partyStatementsApi';
 import {sendTelegramDocument} from '../lib/api/telegramApi';
+import {listChecks,type CheckDto} from '../lib/api/checksApi';
 
 const nf=(n:number)=>n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const T={
@@ -48,7 +49,8 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   useLiveRefresh(['customers', 'suppliers', 'accounts', 'treasury', 'sales', 'purchases'], load);
 
   const currencies=useMemo(()=>[...new Set((data?.rows??[]).flatMap(r=>r.currencies.map(c=>c.currency)))].sort(),[data]);
-  const rows=data?.rows??[];
+  const [chqFilter,setChqFilter]=useState<''|'unc'|'overdue'|'returned'>(''),[chqRow,setChqRow]=useState<PartyBalanceRow|null>(null);
+  const rows=useMemo(()=>{const all=data?.rows??[];if(kind!=='customers'||!chqFilter)return all;return all.filter(r=>r.currencies.some(c=>chqFilter==='unc'?c.pendingCheques>0:chqFilter==='overdue'?c.overdueCheques>0:c.returnedCheques>0));},[data,kind,chqFilter]);
   const sideLabel=(c:CurrencyBalance)=>c.side==='ZERO'?'':c.side==='OWES_US'?(kind==='customers'?L.owes:L.owed):(kind==='customers'?L.owed:L.owes);
 
   // ترتيب التصدير/الطباعة: كل عملة مستقلة، المدينون ثم الدائنون ثم الأصفار، والفرز ضمن كل مجموعة (لا خلط عملات)
@@ -65,8 +67,8 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   const sideTitle=(side:string)=>side==='OWES_US'?(kind==='customers'?'أرصدة مدينة (على العملاء)':'أرصدة مدينة (لنا عند المورد)'):side==='WE_OWE'?(kind==='customers'?'أرصدة دائنة (للعميل عندنا)':'أرصدة دائنة (علينا للمورد)'):'أرصدة صفرية';
   const sumAbs=(items:Array<{c:CurrencyBalance}>)=>Math.round(items.reduce((a,i)=>a+Math.abs(i.c.balance),0)*100)/100;
   const exportExcel=()=>{
-    const aoa:unknown[][]=[[L.party,'الكود','الهاتف','العملة','الرصيد','الجهة','شيكات قيد التحصيل','إجمالي التعرض','0-30','31-60','61-90','+90','غير مخصص',L.sales,'آخر عملية','آخر دفعة','حد الائتمان','المسؤول',L.promise,L.promised]];
-    const line=(r:PartyBalanceRow,c:CurrencyBalance)=>[r.name,r.code??'',r.phone??'',c.currency,c.balance,sideLabel(c),c.pendingCheques,c.expectedBalance,c.aging.d0_30,c.aging.d31_60,c.aging.d61_90,c.aging.d90plus,c.aging.unallocated,c.sales12m,c.lastOperationDate??'',c.lastPaymentDate??'',c.creditLimit??'',r.profile?.ownerName??'',r.profile?.expectedCollectionDate??'',r.profile?.promisedAmount??''];
+    const aoa:unknown[][]=[[L.party,'الكود','الهاتف','العملة','الرصيد','الجهة','شيكات غير محصّلة','متأخرة','مرتجعة','إجمالي مدين','إجمالي دائن','إجمالي التعرض','0-30','31-60','61-90','+90','غير مخصص',L.sales,'آخر عملية','آخر دفعة','حد الائتمان','المسؤول',L.promise,L.promised]];
+    const line=(r:PartyBalanceRow,c:CurrencyBalance)=>[r.name,r.code??'',r.phone??'',c.currency,c.balance,sideLabel(c),c.pendingCheques,c.overdueCheques,c.returnedCheques,c.totalDebit,c.totalCredit,c.expectedBalance,c.aging.d0_30,c.aging.d31_60,c.aging.d61_90,c.aging.d90plus,c.aging.unallocated,c.sales12m,c.lastOperationDate??'',c.lastPaymentDate??'',c.creditLimit??'',r.profile?.ownerName??'',r.profile?.expectedCollectionDate??'',r.profile?.promisedAmount??''];
     for(const g of groups){
       for(const sec of g.sections){
         aoa.push([]);aoa.push([`${g.ccy} — ${sideTitle(sec.side)}`]);
@@ -84,7 +86,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
     const cols=12;
     const body=groups.map(g=>g.sections.map(sec=>`<tr><td colspan="${cols}" style="background:#eee;font-weight:bold">${esc(g.ccy)} — ${esc(sideTitle(sec.side))}</td></tr>`+sec.items.map(({r,c})=>`<tr><td>${esc(r.name)}</td><td>${esc(r.code)}</td><td dir="ltr">${esc(c.currency)}</td><td dir="ltr">${nf(c.balance)}</td><td>${esc(sideLabel(c))}</td><td dir="ltr">${nf(c.pendingCheques)}</td><td dir="ltr">${nf(c.expectedBalance)}</td><td dir="ltr">${nf(c.aging.d0_30)}</td><td dir="ltr">${nf(c.aging.d31_60)}</td><td dir="ltr">${nf(c.aging.d61_90)}</td><td dir="ltr">${nf(c.aging.d90plus)}</td><td>${esc(c.lastPaymentDate??'')}</td></tr>`).join('')+`<tr><td colspan="3"><b>إجمالي ${esc(sideTitle(sec.side))}</b></td><td dir="ltr"><b>${nf(sumAbs(sec.items))}</b></td><td colspan="${cols-4}"></td></tr>`).join('')).join('');
     const tot=(data?.totals??[]).map(t=>`<p dir="ltr"><b>${esc(t.currency)}</b> — ${esc(L.total1)}: ${nf(t1(t))} · ${esc(L.total2)}: ${nf(t2(t))}</p>`).join('');
-    return `<div dir="rtl"><style>body{font:12px Tahoma,Arial}table{width:100%;border-collapse:collapse}th,td{border:1px solid #888;padding:4px;text-align:right}@page{size:A4 landscape;margin:10mm}</style><h2>${esc(L.title)} — ${fmtDate(new Date())}</h2><table><thead><tr><th>${esc(L.party)}</th><th>الكود</th><th>العملة</th><th>الرصيد</th><th>الجهة</th><th>شيكات معلّقة</th><th>المتوقع</th><th>0-30</th><th>31-60</th><th>61-90</th><th>+90</th><th>آخر دفعة</th></tr></thead><tbody>${body}</tbody></table><h3>الإجماليات النهائية</h3>${tot}<p>${esc(data?.note??'')}</p></div>`;
+    return `<div dir="rtl"><style>body{font:12px Tahoma,Arial}table{width:100%;border-collapse:collapse}th,td{border:1px solid #888;padding:4px;text-align:right}@page{size:A4 landscape;margin:10mm}</style><h2>${esc(L.title)} — ${fmtDate(new Date())}</h2><table><thead><tr><th>${esc(L.party)}</th><th>الكود</th><th>العملة</th><th>الرصيد</th><th>الجهة</th><th>شيكات غير محصّلة</th><th>إجمالي التعرض</th><th>0-30</th><th>31-60</th><th>61-90</th><th>+90</th><th>آخر دفعة</th></tr></thead><tbody>${body}</tbody></table><h3>الإجماليات النهائية</h3>${tot}<p>${esc(data?.note??'')}</p></div>`;
   };
   const print=()=>{
     const w=window.open('','_blank','width=1100,height=800');if(!w)return;
@@ -113,6 +115,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
       <select value={currency} onChange={e=>setCurrency(e.target.value)} className="rounded-lg border p-2 text-sm" aria-label="العملة"><option value="">كل العملات</option>{currencies.map(c=><option key={c} value={c}>{c}</option>)}</select>
       <select value={`${sort}:${dir}`} onChange={e=>{const [a,b]=e.target.value.split(':');setSort(a as typeof sort);setDir(b as typeof dir);}} className="rounded-lg border p-2 text-sm" aria-label="فرز"><option value="balance:desc">ترتيب: من الأكبر رصيداً إلى الأصغر</option><option value="balance:asc">ترتيب: من الأصغر رصيداً إلى الأكبر</option><option value="name:asc">ترتيب: الاسم أبجدياً (أ ← ي)</option><option value="name:desc">ترتيب: الاسم أبجدياً (ي ← أ)</option><option value="lastPayment:desc">ترتيب: آخر دفعة (الأحدث)</option><option value="lastOperation:desc">ترتيب: آخر عملية (الأحدث)</option></select>
       {kind==='customers'&&<select value={repId} onChange={e=>setRepId(e.target.value)} className="rounded-lg border p-2 text-sm" aria-label="مندوب المبيعات"><option value="">كل المندوبين</option><option value="none">بلا مندوب</option>{reps.map(r=><option key={r.id} value={r.id}>{r.full_name}</option>)}</select>}
+      {kind==='customers'&&<select value={chqFilter} onChange={e=>setChqFilter(e.target.value as typeof chqFilter)} className="rounded-lg border p-2 text-sm" aria-label="فلتر الشيكات"><option value="">كل العملاء</option><option value="unc">لديهم شيكات غير محصّلة</option><option value="overdue">شيكات حان موعدها/متأخرة</option><option value="returned">لديهم شيكات مرتجعة</option></select>}
       <label className="flex items-center gap-1.5 text-sm"><input type="checkbox" checked={onlyBal} onChange={e=>setOnlyBal(e.target.checked)}/>من عليه رصيد فقط</label>
       <label className="flex items-center gap-1.5 text-sm"><input type="checkbox" checked={onlyAlerts} onChange={e=>setOnlyAlerts(e.target.checked)}/>التنبيهات فقط</label>
     </div>
@@ -130,13 +133,13 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
 
     {loading&&!data?<div className="p-8 text-center text-slate-500"><Loader2 className="inline h-5 w-5 animate-spin"/></div>:
     <div className="overflow-x-auto rounded-xl border bg-white"><table className="w-full min-w-[1200px] text-right text-sm"><thead className="bg-slate-50 text-xs font-bold text-slate-500"><tr>
-      <th className="p-2">{L.party}</th><th className="p-2">الرصيد</th>{kind==='customers'&&<><th className="p-2">شيكات معلّقة</th><th className="p-2">المتوقع</th></>}
+      <th className="p-2">{L.party}</th><th className="p-2">الرصيد</th>{kind==='customers'&&<><th className="p-2">إجمالي مدين</th><th className="p-2">إجمالي دائن</th><th className="p-2">شيكات غير محصّلة</th><th className="p-2">متأخرة</th><th className="p-2">مرتجعة</th><th className="p-2">إجمالي التعرض</th></>}
       <th className="p-2">0-30</th><th className="p-2">31-60</th><th className="p-2">61-90</th><th className="p-2">+90</th><th className="p-2">غير مخصص</th><th className="p-2">{L.sales}</th>
       <th className="p-2">آخر عملية</th><th className="p-2">{L.pay}</th><th className="p-2">المسؤول</th><th className="p-2">{L.promise}</th><th className="p-2">تنبيه</th><th className="p-2"/></tr></thead><tbody>
       {rows.map(r=><tr key={r.id} className="border-t align-top hover:bg-slate-50">
         <td className="p-2"><div className="font-bold">{r.name}</div><div className="font-mono text-xs text-slate-400" dir="ltr">{r.code}</div></td>
         <td className="p-2"><div className="flex flex-col gap-0.5" dir="ltr">{r.currencies.map(c=><span key={c.currency} className={`font-mono text-xs font-bold ${c.side==='OWES_US'?(kind==='customers'?'text-rose-700':'text-rose-700'):c.side==='WE_OWE'?'text-emerald-700':'text-slate-400'}`}>{nf(c.balance)} {c.currency} <span className="font-sans font-normal text-slate-500">{sideLabel(c)}</span></span>)}</div></td>
-        {kind==='customers'&&<><td className="p-2"><Stack row={r} pick={c=>c.pendingCheques>0?nf(c.pendingCheques):'—'} cls="text-amber-800"/></td><td className="p-2"><Stack row={r} pick={c=>nf(c.expectedBalance)}/></td></>}
+        {kind==='customers'&&<><td className="p-2"><Stack row={r} pick={c=>nf(c.totalDebit)}/></td><td className="p-2"><Stack row={r} pick={c=>nf(c.totalCredit)}/></td><td className="p-2">{r.currencies.some(c=>c.pendingCheques>0)?<button type="button" onClick={()=>setChqRow(r)} className="text-right underline decoration-dotted" title="عرض تفاصيل الشيكات"><Stack row={r} pick={c=>c.pendingCheques>0?nf(c.pendingCheques):'—'} cls="text-amber-800"/></button>:<span className="text-slate-300">—</span>}</td><td className="p-2"><Stack row={r} pick={c=>c.overdueCheques>0?nf(c.overdueCheques):'—'} cls="text-rose-700"/></td><td className="p-2"><Stack row={r} pick={c=>c.returnedCheques>0?nf(c.returnedCheques):'—'} cls="text-rose-700"/></td><td className="p-2"><Stack row={r} pick={c=>nf(c.expectedBalance)}/></td></>}
         <td className="p-2"><Stack row={r} pick={c=>nf(c.aging.d0_30)}/></td><td className="p-2"><Stack row={r} pick={c=>nf(c.aging.d31_60)}/></td>
         <td className="p-2"><Stack row={r} pick={c=>nf(c.aging.d61_90)}/></td><td className="p-2"><Stack row={r} pick={c=>nf(c.aging.d90plus)} cls="text-rose-700"/></td>
         <td className="p-2"><Stack row={r} pick={c=>nf(c.aging.unallocated)} cls="text-slate-500"/></td>
@@ -151,12 +154,26 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
           <button type="button" onClick={()=>setShare(r)} className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-bold"><Send className="h-3.5 w-3.5"/>مشاركة</button>
         </div></td>
       </tr>)}
-      {!rows.length&&!loading&&<tr><td colSpan={16} className="p-8 text-center text-slate-400">لا توجد نتائج.</td></tr>}
+      {!rows.length&&!loading&&<tr><td colSpan={21} className="p-8 text-center text-slate-400">لا توجد نتائج.</td></tr>}
     </tbody></table></div>}
 
+    {chqRow&&<PartyChecksModal row={chqRow} onClose={()=>setChqRow(null)}/>}
     {follow&&<FollowUp kind={kind} row={follow} L={L} onClose={()=>setFollow(null)} onSaved={()=>{setFollow(null);void load();}}/>}
     {share&&<ShareModal kind={kind} row={share} onClose={()=>setShare(null)}/>}
   </div>;
+}
+
+/* ───── تفاصيل شيكات العميل غير المحصّلة (بحوزتنا/مودَع/مظهّر) والمرتجعة ───── */
+const CHQ_STATUS:Record<string,string>={RECEIVED:'بحوزتنا',DEPOSITED:'مودع — قيد التحصيل',PAID_OUT:'مظهّر لطرف',CLEARED:'محصّل',RETURNED:'مرتجع'};
+function PartyChecksModal({row,onClose}:{row:PartyBalanceRow;onClose:()=>void}){
+  const [list,setList]=useState<CheckDto[]|null>(null);
+  useEffect(()=>{void listChecks({search:row.name,pageSize:200}).then(r=>setList(r.rows.filter(c=>c.party_id===row.id&&c.status!=='CLEARED'))).catch(()=>setList([]));},[row]);
+  return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-3" role="dialog" aria-modal="true"><div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl" dir="rtl">
+    <div className="mb-3 flex items-center justify-between"><h3 className="text-lg font-black">شيكات {row.name}</h3><button type="button" onClick={onClose} aria-label="إغلاق"><X className="h-5 w-5"/></button></div>
+    {list===null?<Loader2 className="h-5 w-5 animate-spin"/>:!list.length?<p className="text-sm text-slate-500">لا شيكات غير محصّلة.</p>:
+    <table className="w-full text-right text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="p-2">رقم الشيك</th><th className="p-2">البنك</th><th className="p-2">القيمة</th><th className="p-2">الاستحقاق</th><th className="p-2">الحالة</th><th className="p-2">سند</th></tr></thead>
+    <tbody>{list.map(c=><tr key={c.id} className="border-t"><td className="p-2 font-mono" dir="ltr">{c.check_no}</td><td className="p-2">{c.bank_name}</td><td className="p-2 font-mono" dir="ltr">{nf(Number(c.amount))} {c.currency_code}</td><td className="p-2">{c.due_date.slice(0,10)}</td><td className="p-2">{CHQ_STATUS[c.status]??c.status}{c.endorsed_to_name?` ← ${c.endorsed_to_name}`:''}</td><td className="p-2">{c.voucher_id?<Link to={`/bonds/records/${c.voucher_id}`} className="text-indigo-700 underline">{c.voucher_no}</Link>:'—'}</td></tr>)}</tbody></table>}
+  </div></div>;
 }
 
 /* ───── متابعة التحصيل: مسؤول، حد ائتمان اختياري، موعد، مبلغ موعود، ملاحظات ───── */

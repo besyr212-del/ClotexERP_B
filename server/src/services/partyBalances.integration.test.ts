@@ -95,6 +95,9 @@ test('party balances equal the statement for every party/currency; cheques, agin
     // CHEQUE_POLICY_V2: الشيك المعلّق (300) يُخصم فوراً أيضاً؛ المرتجع يعود بصف مدين
     assert.equal(egp.balance, 1000 + 500 + 300 + 200 - 400 - 300 - 100 - 70 - 30 + 20);
     assert.equal(egp.pendingCheques, 300);
+    assert.ok(egp.totalDebit > 0 && egp.totalCredit > 0, 'إجمالي المدين والدائن ظاهران');
+    assert.equal(egp.overdueCheques >= 0 && egp.overdueCheques <= egp.pendingCheques, true);
+    assert.equal(A.currencies.reduce((n, c) => n + c.returnedCheques, 0), 50, 'قيمة الشيك المرتجع');
     assert.equal(egp.expectedBalance, egp.balance + 300, 'إجمالي التعرض = الرصيد + الشيك غير المحصّل');
     assert.equal(egp.side, 'OWES_US');
     assert.equal(A.currencies.find((c) => c.currency === 'USD')!.balance, 50, 'العملات منفصلة');
