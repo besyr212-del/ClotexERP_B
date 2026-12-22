@@ -45,7 +45,19 @@ const depositBody = z.object({
 const returnBody = z.object({
   note: z.string().optional().nullable(),
   returnDate: z.string().optional(),
+  fee: z.object({
+    amount: z.number().min(0),
+    bearer: z.enum(['COMPANY', 'CUSTOMER', 'SUPPLIER', 'NONE']),
+    reason: z.string().trim().max(300).optional().nullable(),
+    cashboxId: z.string().uuid().optional().nullable(),
+  }).optional().nullable(),
 });
+
+const clearBody = z.object({
+  collectDate: z.string().optional(),
+  note: z.string().trim().max(300).optional().nullable(),
+  collectionFee: z.object({ amount: z.number().min(0), reason: z.string().trim().max(300).optional().nullable() }).optional().nullable(),
+}).optional().nullable();
 
 function isAccountant(role: string | undefined) {
   return role === 'admin' || role === 'accountant';
@@ -213,7 +225,9 @@ export const checksRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const check = await markCheckCleared(client, { companyId, checkId: id, userId });
+      const cb = clearBody.safeParse(req.body ?? {});
+      if (!cb.success) { await client.query('ROLLBACK'); return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION'); }
+      const check = await markCheckCleared(client, { companyId, checkId: id, userId, collectDate: cb.data?.collectDate, note: cb.data?.note ?? null, collectionFee: cb.data?.collectionFee ?? null });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: check });
     } catch (error) {
@@ -221,6 +235,7 @@ export const checksRoutes: FastifyPluginAsync = async (app) => {
       const err = error as { code?: string; message?: string };
       if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
       if (err?.code === 'INVALID_STATE') return sendError(reply, 400, err.message || 'حالة غير صالحة', 'INVALID_STATE');
+      if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
       return sendError(reply, 500, ArabicErrors.server, 'SERVER');
     } finally {
       client.release();
@@ -245,6 +260,7 @@ export const checksRoutes: FastifyPluginAsync = async (app) => {
         note: d.note,
         returnDate: d.returnDate,
         userId,
+        fee: d.fee ?? null,
       });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: check });

@@ -39,6 +39,7 @@ const STATUS_BADGE: Record<CheckStatus, string> = {
   CLEARED: 'bg-emerald-100 text-emerald-700',
   RETURNED: 'bg-rose-100 text-rose-700',
   PAID_OUT: 'bg-violet-100 text-violet-700',
+  CANCELLED: 'bg-slate-200 text-slate-500',
 };
 
 type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'OTHER';

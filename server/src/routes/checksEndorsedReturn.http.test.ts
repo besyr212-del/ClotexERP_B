@@ -51,7 +51,7 @@ test('endorsed cheque returned: customer and supplier dues restored once, 1104 n
     const cust = randomUUID(), sup = randomUUID();
     await q("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'C1','عميل الشيكات')", [cust, co]);
     await q("INSERT INTO suppliers(id,company_id,code,name) VALUES ($1,$2,'S1','مورد الأقمشة')", [sup, co]);
-    const glNet = async (key: string, party: string) => Number((await q(`SELECT COALESCE(SUM(jl.debit-jl.credit),0) AS n FROM journal_lines jl JOIN gl_accounts ga ON ga.id=jl.gl_account_id WHERE jl.company_id=$1 AND ga.system_key=$2 AND jl.party_id=$3`, [co, key, party]))[0].n);
+    const glNet = async (key: string, party: string) => Number((await q(`SELECT COALESCE(SUM(jl.debit-jl.credit),0) AS n FROM journal_lines jl JOIN gl_accounts ga ON ga.id=jl.gl_account_id WHERE jl.company_id=$1 AND ga.system_key = ANY(string_to_array($2, ',')) AND jl.party_id=$3`, [co, key, party]))[0].n);
     const sysNet = async (key: string) => Number((await q(`SELECT COALESCE(SUM(jl.debit-jl.credit),0) AS n FROM journal_lines jl JOIN gl_accounts ga ON ga.id=jl.gl_account_id WHERE jl.company_id=$1 AND ga.system_key=$2`, [co, key]))[0].n);
     const stClose = async (url: string) => { const r = (await call('GET', url)).json().data.rows as Array<Record<string, any>>; return r.length ? Number(r[r.length - 1].balance) : 0; };
     // سند قبض بشيك 1000 من العميل
@@ -60,7 +60,7 @@ test('endorsed cheque returned: customer and supplier dues restored once, 1104 n
     assert.equal(v.statusCode, 201, v.body);
     assert.equal((await call('PATCH', `/api/vouchers/${v.json().data.id}/confirm`, {})).statusCode, 200);
     const chk = (await q('SELECT id FROM checks WHERE company_id=$1 AND check_no=$2', [co, 'E1']))[0].id as string;
-    assert.equal(await glNet('GL_AR', cust), -1000, 'العميل خُصم فوراً');
+    assert.equal(await glNet('GL_AR,GL_CUSTOMER_ADVANCES', cust), -1000, 'العميل خُصم فوراً');
     // تظهير الشيك لمورد بسند دفع
     const checksBox = (await q("SELECT id FROM cashboxes WHERE company_id=$1 AND account_kind='CHECKS'", [co]))[0].id as string;
     const pv = await call('POST', '/api/vouchers', { voucherType: 'PAYMENT', partyType: 'SUPPLIER', partyId: sup, partyName: 'مورد الأقمشة', amount: 1000, currencyCode: 'USD', paymentMethod: 'OTHER',
@@ -68,15 +68,18 @@ test('endorsed cheque returned: customer and supplier dues restored once, 1104 n
     assert.equal(pv.statusCode, 201, pv.body);
     const pc = await call('PATCH', `/api/vouchers/${pv.json().data.id}/confirm`, {}); assert.equal(pc.statusCode, 200, pc.body);
     assert.equal((await q('SELECT status FROM checks WHERE id=$1', [chk]))[0].status, 'PAID_OUT');
+    assert.equal(await sysNet('GL_CHECKS_ENDORSED'), -1000, 'شيكات مظهّرة: دائن 1000 (مقابل 1104 المدين)');
+    assert.equal(await sysNet('GL_CHECKS_RECEIVABLE'), 1000, '1104 ما زال يحمل الشيك حتى تحصيله لدى المورد');
     const apAfterEndorse = await glNet('GL_AP', sup);
     assert.equal(apAfterEndorse, 1000, 'ذمة المورد انخفضت بالتظهير (مدين 1000 على AP)');
     const supBefore = await stClose(`/api/suppliers/${sup}/statement`);
     // ارتجاع الشيك المظهّر
     const r = await call('POST', `/api/checks/${chk}/return`, { note: 'ارتد بعد التظهير' }); assert.equal(r.statusCode, 200, r.body);
     assert.equal((await q('SELECT status, needs_review FROM checks WHERE id=$1', [chk]))[0].needs_review, false);
-    assert.equal(await glNet('GL_AR', cust), 0, 'عادت ذمة العميل');
+    assert.equal(await glNet('GL_AR,GL_CUSTOMER_ADVANCES', cust), 0, 'عادت ذمة العميل');
     assert.equal(await glNet('GL_AP', sup), 0, 'عادت ذمة المورد');
     assert.equal(await sysNet('GL_CHECKS_RECEIVABLE'), 0, '1104 صفر بلا ازدواج');
+    assert.equal(await sysNet('GL_CHECKS_ENDORSED'), 0, 'شيكات مظهّرة صفر بعد الارتجاع');
     const tb = (await q('SELECT COALESCE(SUM(debit),0) d, COALESCE(SUM(credit),0) c FROM journal_lines WHERE company_id=$1', [co]))[0];
     assert.equal(Number(tb.d), Number(tb.c), 'ميزان متوازن');
     const r2 = await call('POST', `/api/checks/${chk}/return`, {}); assert.notEqual(r2.statusCode, 200, 'لا ارتجاع ثانٍ');

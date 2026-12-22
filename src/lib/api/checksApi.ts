@@ -1,6 +1,6 @@
 import { apiFetch } from './client';
 
-export type CheckStatus = 'RECEIVED' | 'DEPOSITED' | 'CLEARED' | 'RETURNED' | 'PAID_OUT';
+export type CheckStatus = 'RECEIVED' | 'DEPOSITED' | 'CLEARED' | 'RETURNED' | 'PAID_OUT' | 'CANCELLED';
 
 export interface CheckDto {
   id: string;

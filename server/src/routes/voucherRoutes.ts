@@ -897,10 +897,10 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       }
 
       for (const c of receivedChecks) {
-        await client.query(`UPDATE checks SET status='RETURNED', updated_at=now() WHERE id=$1 AND company_id=$2 AND status='RECEIVED'`, [c.id, companyId]);
+        await client.query(`UPDATE checks SET status='CANCELLED', updated_at=now() WHERE id=$1 AND company_id=$2 AND status='RECEIVED'`, [c.id, companyId]);
         await client.query(
           `INSERT INTO check_status_history (check_id, from_status, to_status, note, changed_by_user_id)
-           VALUES ($1,'RECEIVED','RETURNED',$2,$3)`,
+           VALUES ($1,'RECEIVED','CANCELLED',$2,$3)`,
           [c.id, `إلغاء سند قبض ${row.voucher_no}`, userId],
         );
       }

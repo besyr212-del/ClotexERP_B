@@ -3,7 +3,9 @@ import { assertFreshVersion } from './realtimeSync.js';
 import { getPool } from '../db/pool.js';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { todayYmd, daysUntilYmd } from '../utils/businessDate.js';
-import { postCheckDepositToGl, postCheckReturnToGl, postEndorsedCheckReturnToGl, postOpeningCheckDepositToGl, postOpeningCheckReturnToGl } from './glPostingService.js';
+import { postCheckDepositToGl, postCheckReturnToGl, postEndorsedCheckReturnToGl, postEndorsedCheckCollectedToGl, postOpeningCheckDepositToGl, postOpeningCheckReturnToGl } from './glPostingService.js';
+
+import { postCollectionFee, postReturnFee, resolveCheckParties, type FeeBearer } from './checkFeesService.js';
 
 type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'INVALID_STATE' | 'CONFLICT';
 
@@ -15,7 +17,7 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-export type CheckStatus = 'RECEIVED' | 'DEPOSITED' | 'CLEARED' | 'RETURNED' | 'PAID_OUT';
+export type CheckStatus = 'RECEIVED' | 'DEPOSITED' | 'CLEARED' | 'RETURNED' | 'PAID_OUT' | 'CANCELLED';
 
 export type CheckRow = {
   id: string;
@@ -436,7 +438,13 @@ async function settleCollection(client: PoolClient, check: CheckRow, bankBoxIdIn
 /** تأكيد التحصيل الفعلي بعد الإيداع — هنا فقط يتحرك الرصيد: خزينة الشيكات → البنك، والقيد (بنك/عميل أو 1104). */
 export async function markCheckCleared(
   client: PoolClient,
-  input: { companyId: string; checkId: string; collectDate?: string; userId: string | null },
+  input: {
+    companyId: string; checkId: string; collectDate?: string; userId: string | null;
+    /** تأكيد تحصيل مظهّر لدى المورد: ملاحظة/إثبات اختياريان تُسجَّلان بسجل الشيك. */
+    note?: string | null;
+    /** عمولة تحصيل بنكي (تُخصم من البنك المودَع به، وتُقيَّد بـ«عمولات تحصيل الشيكات») — منفصلة عن ذمة العميل. */
+    collectionFee?: { amount: number; reason?: string | null } | null;
+  },
 ): Promise<CheckRow> {
   const check = await lockCheck(client, input.companyId, input.checkId);
   // شيك مودَع بالبنك، أو شيك مُعطى لمورد (PAID_OUT) يقرر المحاسب إقفاله بعد أن اندفع.
@@ -446,6 +454,19 @@ export async function markCheckCleared(
     const bankId = dep.rows[0]?.deposited_to_cashbox_id;
     if (!bankId) fail('تعذّر تحديد الحساب الذي أُودع به الشيك', 'VALIDATION');
     await settleCollection(client, check, bankId, input.collectDate ?? todayYmd(), input.companyId, input.userId);
+    if (input.collectionFee && input.collectionFee.amount > 0) {
+      await postCollectionFee(client, { companyId: input.companyId, checkId: check.id, checkNo: check.check_no, currency: check.currency_code, amount: input.collectionFee.amount, bankCashboxId: bankId, date: input.collectDate, reason: input.collectionFee.reason ?? null, userId: input.userId });
+    }
+  }
+  if (check.status === 'PAID_OUT' && check.check_kind !== 'OPENING') {
+    // تحصيل لدى المورد: يُقفل «شيكات مظهّرة» مقابل 1104 فقط إن كان التظهير مقيَّداً بالحساب الجديد (لا لمس للعميل/المورد: لا خصم مزدوج).
+    const viaEndorsed = await client.query(
+      `SELECT 1 FROM checks c JOIN voucher_lines vl ON vl.id = c.used_in_voucher_line_id JOIN journal_entries je ON je.company_id = c.company_id AND je.source_type='VOUCHER' AND je.source_id = vl.voucher_id
+         JOIN journal_lines l ON l.entry_id = je.id JOIN gl_accounts g ON g.id = l.gl_account_id AND g.system_key='GL_CHECKS_ENDORSED' WHERE c.id=$1 AND c.company_id=$2 LIMIT 1`,
+      [check.id, input.companyId]);
+    if (viaEndorsed.rows.length) {
+      await postEndorsedCheckCollectedToGl(client, { companyId: input.companyId, checkId: check.id, checkNo: check.check_no, collectDate: input.collectDate ?? todayYmd(), amount: Number(check.amount), currencyCode: check.currency_code, userId: input.userId });
+    }
   }
 
   const updated = await client.query<CheckRow>(
@@ -456,7 +477,7 @@ export async function markCheckCleared(
   );
   await insertStatusHistory(client, {
     checkId: check.id, fromStatus: check.status, toStatus: 'CLEARED',
-    note: check.status === 'PAID_OUT' ? 'إقفال: اندفع الشيك المُعطى للمستفيد' : null, userId: input.userId,
+    note: check.status === 'PAID_OUT' ? `تحصيل لدى المورد: اندفع الشيك المظهّر${input.note ? ' — ' + input.note : ''}` : null, userId: input.userId,
   });
   return updated.rows[0];
 }
@@ -464,6 +485,29 @@ export async function markCheckCleared(
 /** ارتجاع شيك — من حالة مستلم أو مودَع فقط (لا بعد التحصيل النهائي) — يعيد
  * أثره على ذمة العميل ويُخرجه من خزينة الشيكات/الحساب البنكي حسب حالته الحالية. */
 export async function returnCheck(
+  client: PoolClient,
+  input: {
+    companyId: string; checkId: string; note?: string | null; returnDate?: string; userId: string | null;
+    /** رسم الارتجاع: القيمة والجهة المتحملة (شركة/عميل/مورد/بلا) والسبب، وحساب الدفع إن لم يكن الشيك مودَعاً ببنك. */
+    fee?: { amount: number; bearer: FeeBearer; reason?: string | null; cashboxId?: string | null } | null;
+  },
+): Promise<CheckRow> {
+  const pre = await lockCheck(client, input.companyId, input.checkId);
+  const depBox = (await client.query<{ b: string | null }>(`SELECT deposited_to_cashbox_id AS b FROM checks WHERE id=$1 AND company_id=$2`, [input.checkId, input.companyId])).rows[0]?.b ?? null;
+  const wasInBank = !!depBox && (pre.status === 'CLEARED' || (pre.status === 'DEPOSITED' && (await isCollectionSettled(client, input.companyId, input.checkId))));
+  const result = await returnCheckCore(client, input);
+  if (input.fee) {
+    const parties = await resolveCheckParties(client, input.companyId, input.checkId);
+    await postReturnFee(client, {
+      companyId: input.companyId, checkId: input.checkId, checkNo: pre.check_no, currency: pre.currency_code, amount: input.fee.amount, bearer: input.fee.bearer,
+      reason: input.fee.reason ?? null, payerCashboxId: input.fee.cashboxId ?? (wasInBank ? depBox : null),
+      customerId: parties.customerId, supplierId: parties.payeeType === 'SUPPLIER' ? parties.payeeId : null, date: input.returnDate, userId: input.userId,
+    });
+  }
+  return result;
+}
+
+async function returnCheckCore(
   client: PoolClient,
   input: { companyId: string; checkId: string; note?: string | null; returnDate?: string; userId: string | null },
 ): Promise<CheckRow> {

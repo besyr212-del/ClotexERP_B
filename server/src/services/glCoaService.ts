@@ -2,6 +2,13 @@ import type { PoolClient } from 'pg';
 
 /** Stable keys for system-posted accounts (per company). */
 export const GL_KEYS = {
+  /** CHEQUE_POLICY_V2: دفعات مقدّمة من العملاء (خصوم) — تُفصل تلقائياً عن ذمم العملاء عند الرصيد الدائن. */
+  CUSTOMER_ADVANCES: 'GL_CUSTOMER_ADVANCES',
+  /** CHEQUE_POLICY_V2: شيكات مظهّرة للموردين (مقابل مدين 1104 «بحوزتنا» حتى التحصيل لدى المورد — صافيهما الأصل الفعلي). */
+  CHECKS_ENDORSED: 'GL_CHECKS_ENDORSED',
+  BANK_FEES_GROUP: 'GL_BANK_FEES_GROUP',
+  CHECK_COLLECTION_FEES: 'GL_CHECK_COLLECTION_FEES',
+  CHECK_RETURN_FEES: 'GL_CHECK_RETURN_FEES',
   CASH: 'GL_CASH',
   AR: 'GL_AR',
   AP: 'GL_AP',
@@ -389,6 +396,33 @@ export async function ensureChecksPendingCustomerAccount(client: PoolClient, com
     [companyId, GL_KEYS.CHECKS_PENDING_CUSTOMER],
   );
   return getGlAccountIdByKey(client, companyId, GL_KEYS.CHECKS_PENDING_CUSTOMER);
+}
+
+/** حسابات سياسة الشيكات الجديدة (idempotent): دفعات مقدّمة، شيكات مظهّرة، ومصاريف بنكية (عمولات تحصيل/رسوم ارتجاع). */
+export async function ensureChequePolicyAccounts(client: PoolClient, companyId: string): Promise<void> {
+  await ensureCompanyGlCoa(client, companyId);
+  const defs: Array<{ key: string; code: string; name: string; type: string; parent: string; posting: boolean; sort: number }> = [
+    { key: GL_KEYS.CUSTOMER_ADVANCES, code: '2196', name: 'دفعات مقدّمة من العملاء', type: 'LIABILITY', parent: '21', posting: true, sort: 79 },
+    { key: GL_KEYS.CHECKS_ENDORSED, code: '1105', name: 'شيكات مظهّرة للموردين', type: 'ASSET', parent: '11', posting: true, sort: 33 },
+    { key: GL_KEYS.BANK_FEES_GROUP, code: '6230', name: 'مصاريف بنكية', type: 'EXPENSE', parent: '5', posting: false, sort: 160 },
+    { key: GL_KEYS.CHECK_COLLECTION_FEES, code: '6231', name: 'عمولات تحصيل الشيكات', type: 'EXPENSE', parent: '6230', posting: true, sort: 161 },
+    { key: GL_KEYS.CHECK_RETURN_FEES, code: '6232', name: 'رسوم ارتجاع الشيكات', type: 'EXPENSE', parent: '6230', posting: true, sort: 162 },
+  ];
+  for (const d of defs) {
+    const ex = await client.query(`SELECT 1 FROM gl_accounts WHERE company_id=$1 AND system_key=$2`, [companyId, d.key]);
+    if (ex.rows.length) continue;
+    let code = d.code;
+    for (let i = 0; i < 50; i++) {
+      const taken = await client.query(`SELECT 1 FROM gl_accounts WHERE company_id=$1 AND code=$2`, [companyId, code]);
+      if (!taken.rows.length) break;
+      code = String(Number(d.code) + i + 1);
+    }
+    await client.query(
+      `INSERT INTO gl_accounts (company_id, code, name, account_type, parent_id, is_posting, system_key, sort_order)
+       VALUES ($1,$2,$3,$4,(SELECT id FROM gl_accounts p WHERE p.company_id=$1 AND p.code=$5 LIMIT 1),$6,$7,$8)`,
+      [companyId, code, d.name, d.type, d.parent, d.posting, d.key, d.sort],
+    );
+  }
 }
 
 /** معرّف حساب GL المناسب لصندوق خزينة مُحدَّد حسب نوعه (account_kind) — يضمن

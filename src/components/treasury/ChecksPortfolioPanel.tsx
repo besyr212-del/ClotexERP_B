@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { getChecksPortfolioSummary, getCheckTimeline, type ChecksPortfolioSummary, type CheckTimelineEvent, type CheckStatus } from '../../lib/api/checksApi';
 
 const LABEL: Record<CheckStatus, string> = {
-  RECEIVED: 'بحوزتنا', DEPOSITED: 'مودع بالبنك (قيد التحصيل)', PAID_OUT: 'مظهّر ومسلّم لطرف', CLEARED: 'محصّل', RETURNED: 'مرتجع',
+  RECEIVED: 'بحوزتنا', CANCELLED: 'ملغى', DEPOSITED: 'مودع بالبنك (قيد التحصيل)', PAID_OUT: 'مظهّر ومسلّم لطرف', CLEARED: 'محصّل', RETURNED: 'مرتجع',
 };
-const ORDER: CheckStatus[] = ['RECEIVED', 'DEPOSITED', 'PAID_OUT', 'CLEARED', 'RETURNED'];
+const ORDER: CheckStatus[] = ['RECEIVED', 'DEPOSITED', 'PAID_OUT', 'CLEARED', 'RETURNED', 'CANCELLED'];
 const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** إجماليات محفظة الشيكات لكل حالة وعملة (بلا تحويل بين العملات) + إجمالي غير المحصّل. */

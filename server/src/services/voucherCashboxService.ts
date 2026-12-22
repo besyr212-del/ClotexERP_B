@@ -264,7 +264,7 @@ export async function applyVoucherConfirmation(
     voucherType: input.voucherType,
     currencyCode: input.currencyCode,
     ledgerCurrency: input.usdConverted === false ? String(input.currencyCode).trim().toUpperCase() : undefined,
-    cashboxLines: lines.map((l) => ({ cashboxId: l.cashboxId, amountUsd: input.usdConverted === false ? l.amount : l.amountUsd })),
+    cashboxLines: lines.map((l) => ({ cashboxId: l.cashboxId, amountUsd: input.usdConverted === false ? l.amount : l.amountUsd, endorsedCheque: input.voucherType === 'PAYMENT' && !!l.checkId })),
     partyType: input.partyType,
     partyId: input.partyId,
     description: input.description,

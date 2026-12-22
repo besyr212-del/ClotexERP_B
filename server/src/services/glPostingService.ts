@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
-import { ensureCompanyGlCoa, ensureChecksPendingCustomerAccount, ensureCompanyOpeningBalanceGlAccount, ensureCompanyInvoiceGlAccounts, ensureCompanyOperatingExpenseCoa, ensureCompanyExternalJobCoa, getGlAccountIdByKey, resolveCashboxGlAccountId, GL_KEYS } from './glCoaService.js';
+import { ensureCompanyGlCoa, ensureChequePolicyAccounts, ensureChecksPendingCustomerAccount, ensureCompanyOpeningBalanceGlAccount, ensureCompanyInvoiceGlAccounts, ensureCompanyOperatingExpenseCoa, ensureCompanyExternalJobCoa, getGlAccountIdByKey, resolveCashboxGlAccountId, GL_KEYS } from './glCoaService.js';
 import { todayYmd } from '../utils/businessDate.js';
 
 function round2(n: number): number {
@@ -37,7 +37,7 @@ export async function postVoucherToGl(
     /** بند خزينة واحد لكل حساب فعلياً استُخدم — سند قديم بلا تقسيم يُمرَّر هنا
      * كمصفوفة من عنصر واحد (توافق خلفي كامل، نفس الناتج المحاسبي السابق
      * بالضبط). المجموع هو إجمالي السند؛ لا تحقّق هنا — يحدث بالـroute. */
-    cashboxLines: Array<{ cashboxId: string; amountUsd: number }>;
+    cashboxLines: Array<{ cashboxId: string; amountUsd: number; /** سند دفع بشيك مستلَم (تظهير): يُقيَّد دائناً على «شيكات مظهّرة للموردين» بدل 1104. */ endorsedCheque?: boolean }>;
     currencyCode: string;
     /** عملة القيد: غير مُمرَّرة = USD (السلوك القديم). عند تمريرها (سند بلا سعر صرف)
      * يحمل amountUsd مبلغ السند بعملته الأصلية ويُرحَّل القيد بها دون أي تحويل. */
@@ -91,11 +91,17 @@ export async function postVoucherToGl(
   const kindByCashboxId = new Map(cashboxKindRows.rows.map((r) => [r.id, r.account_kind]));
   const treasuryLines: Array<{ cashboxId: string; amountUsd: number; glAccountId: string }> = [];
   for (const l of input.cashboxLines) {
-    const glAccountId = await resolveCashboxGlAccountId(
-      client,
-      input.companyId,
-      kindByCashboxId.get(l.cashboxId) ?? 'CASH',
-    );
+    let glAccountId: string;
+    if (l.endorsedCheque && input.voucherType === 'PAYMENT') {
+      await ensureChequePolicyAccounts(client, input.companyId);
+      glAccountId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.CHECKS_ENDORSED);
+    } else {
+      glAccountId = await resolveCashboxGlAccountId(
+        client,
+        input.companyId,
+        kindByCashboxId.get(l.cashboxId) ?? 'CASH',
+      );
+    }
     treasuryLines.push({ cashboxId: l.cashboxId, amountUsd: round2(l.amountUsd), glAccountId });
   }
 
@@ -455,17 +461,102 @@ export async function postEndorsedCheckReturnToGl(
   if (dup.rows.length) return;
   const amt = round2(input.amount);
   if (amt <= 0) return;
+  await ensureChequePolicyAccounts(client, input.companyId);
   const ar = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.AR);
   const payeeAcc = await getGlAccountIdByKey(client, input.companyId, input.payeeType === 'SUPPLIER' ? GL_KEYS.AP : GL_KEYS.AR);
+  const endorsedAcc = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.CHECKS_ENDORSED);
+  const checksAcc = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.CHECKS_RECEIVABLE);
   const ccy = String(input.currencyCode).trim().toUpperCase();
   const desc = `ارتجاع شيك مظهّر ${input.checkNo} — إعادة ذمة العميل والمورد`;
   await insertBalancedJournal(client, {
     companyId: input.companyId, entryDate: input.returnDate.slice(0, 10), description: desc, sourceType: 'CHECK_RETURN', sourceId: input.checkId, userId: input.userId,
     lines: [
-      { glAccountId: ar, debit: amt, credit: 0, currencyCode: ccy, description: desc, partyType: 'CUSTOMER', partyId: input.customerId },
+      // إلغاء التظهير: مدين «شيكات مظهّرة» / دائن ذمة الطرف المستلم (تعود ذمته)
+      { glAccountId: endorsedAcc, debit: amt, credit: 0, currencyCode: ccy, description: desc },
       { glAccountId: payeeAcc, debit: 0, credit: amt, currencyCode: ccy, description: desc, partyType: input.payeeType, partyId: input.payeeId },
+      // ارتجاع الشيك: مدين ذمة العميل / دائن 1104
+      { glAccountId: ar, debit: amt, credit: 0, currencyCode: ccy, description: desc, partyType: 'CUSTOMER', partyId: input.customerId },
+      { glAccountId: checksAcc, debit: 0, credit: amt, currencyCode: ccy, description: desc },
     ],
   });
+}
+
+/** تأكيد تحصيل شيك مظهّر لدى المورد: إقفال «شيكات مظهّرة» مقابل 1104 (يخرج الشيك نهائياً من الأصول)؛ بلا أي أثر على العميل أو المورد (لا خصم مزدوج). */
+export async function postEndorsedCheckCollectedToGl(
+  client: PoolClient,
+  input: { companyId: string; checkId: string; checkNo: string; collectDate: string; amount: number; currencyCode: string; userId: string | null },
+): Promise<void> {
+  await ensureCompanyGlCoa(client, input.companyId);
+  await ensureChequePolicyAccounts(client, input.companyId);
+  const dup = await client.query(`SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='CHECK_DEPOSIT' AND source_id=$2`, [input.companyId, input.checkId]);
+  if (dup.rows.length) return;
+  const amt = round2(input.amount);
+  if (amt <= 0) return;
+  const endorsedAcc = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.CHECKS_ENDORSED);
+  const checksAcc = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.CHECKS_RECEIVABLE);
+  const ccy = String(input.currencyCode).trim().toUpperCase();
+  const desc = `تحصيل شيك مظهّر ${input.checkNo} لدى المورد`;
+  await insertBalancedJournal(client, {
+    companyId: input.companyId, entryDate: input.collectDate.slice(0, 10), description: desc, sourceType: 'CHECK_DEPOSIT', sourceId: input.checkId, userId: input.userId,
+    lines: [
+      { glAccountId: endorsedAcc, debit: amt, credit: 0, currencyCode: ccy, description: desc },
+      { glAccountId: checksAcc, debit: 0, credit: amt, currencyCode: ccy, description: desc },
+    ],
+  });
+}
+
+/**
+ * فصل الدفعات المقدّمة عن ذمم العملاء تلقائياً (قرار المحاسب 2026-12-22): لكل (عميل، عملة) يُحسب صافي ذمته على 1120 ناقص ما سبق نقله
+ * لـ«دفعات مقدّمة من العملاء». إن كان الصافي دائناً ينتقل الزائد لحساب الدفعات المقدّمة (خصوم)، وإن عاد مديناً (فاتورة جديدة/ارتجاع شيك/عكس سند)
+ * يُسدَّد الرصيد المقدّم أولاً ثم يبقى الفائض ذمة مدينة. قيد تسوية واحد فقط بمقدار الفرق (دالة صافية: تكرار الاستدعاء لا يضيف شيئاً).
+ * الكشف التشغيلي للعميل موحّد ولا يتأثر (يُبنى من المستندات لا من هذه القيود).
+ */
+export async function syncCustomerAdvances(
+  client: PoolClient,
+  companyId: string,
+  pairs: Array<{ partyId: string; currency: string }>,
+  opts: { entryDate?: string; userId?: string | null } = {},
+): Promise<number> {
+  let posted = 0;
+  const seen = new Set<string>();
+  for (const p of pairs) {
+    const k = `${p.partyId}|${p.currency}`;
+    if (seen.has(k)) continue; seen.add(k);
+    await ensureChequePolicyAccounts(client, companyId);
+    const arId = await getGlAccountIdByKey(client, companyId, GL_KEYS.AR);
+    const advId = await getGlAccountIdByKey(client, companyId, GL_KEYS.CUSTOMER_ADVANCES);
+    const r = await client.query<{ ar: string; adv: string }>(
+      `SELECT COALESCE(SUM(l.debit - l.credit) FILTER (WHERE l.gl_account_id = $2),0) AS ar,
+              COALESCE(SUM(l.credit - l.debit) FILTER (WHERE l.gl_account_id = $3),0) AS adv
+         FROM journal_lines l JOIN journal_entries je ON je.id = l.entry_id AND je.company_id = l.company_id
+        WHERE l.company_id=$1 AND je.status='POSTED' AND l.party_type='CUSTOMER' AND l.party_id=$4 AND l.currency_code=$5
+          AND l.gl_account_id IN ($2,$3)`,
+      [companyId, arId, advId, p.partyId, p.currency],
+    );
+    const ar = round2(Number(r.rows[0]?.ar ?? 0));
+    const adv = round2(Number(r.rows[0]?.adv ?? 0));
+    const net = round2(ar - adv);            // موجب = ذمة مدينة صافية، سالب = رصيد دائن للعميل
+    const advTarget = net < 0 ? round2(-net) : 0;
+    const delta = round2(advTarget - adv);   // موجب = نقل إضافي إلى الدفعات المقدّمة
+    if (Math.abs(delta) < 0.005) continue;
+    const desc = delta > 0 ? 'ترصيد الدفعات المقدّمة من العميل (رصيد دائن)' : 'تسوية الدفعات المقدّمة مقابل ذمة العميل';
+    const amt = Math.abs(delta);
+    await insertBalancedJournal(client, {
+      companyId, entryDate: opts.entryDate ?? todayYmd(), description: desc, sourceType: 'CUSTOMER_ADVANCE_RECLASS', sourceId: randomUUID(), userId: opts.userId ?? null,
+      skipAdvanceSync: true,
+      lines: delta > 0
+        ? [
+            { glAccountId: arId, debit: amt, credit: 0, currencyCode: p.currency, description: desc, partyType: 'CUSTOMER', partyId: p.partyId },
+            { glAccountId: advId, debit: 0, credit: amt, currencyCode: p.currency, description: desc, partyType: 'CUSTOMER', partyId: p.partyId },
+          ]
+        : [
+            { glAccountId: advId, debit: amt, credit: 0, currencyCode: p.currency, description: desc, partyType: 'CUSTOMER', partyId: p.partyId },
+            { glAccountId: arId, debit: 0, credit: amt, currencyCode: p.currency, description: desc, partyType: 'CUSTOMER', partyId: p.partyId },
+          ],
+    });
+    posted++;
+  }
+  return posted;
 }
 
 export async function reverseVoucherGl(
@@ -1029,6 +1120,8 @@ export async function insertBalancedJournal(
     sourceType: string;
     sourceId: string;
     userId: string | null;
+    /** true = لا مزامنة تلقائية للدفعات المقدّمة بعد هذا القيد (قيد التسوية نفسه، أو ترحيل يجري مزامنته دفعة واحدة). */
+    skipAdvanceSync?: boolean;
     lines: Array<{
       glAccountId: string;
       debit: number;
@@ -1085,6 +1178,12 @@ export async function insertBalancedJournal(
         ln.currencyCode,
       ],
     );
+  }
+  if (!params.skipAdvanceSync && params.sourceType !== 'CUSTOMER_ADVANCE_RECLASS') {
+    const arRow = await client.query<{ id: string }>(`SELECT id FROM gl_accounts WHERE company_id=$1 AND system_key=$2`, [params.companyId, GL_KEYS.AR]);
+    const arId = arRow.rows[0]?.id;
+    const pairs = params.lines.filter((l) => l.partyType === 'CUSTOMER' && l.partyId && l.glAccountId === arId).map((l) => ({ partyId: l.partyId as string, currency: l.currencyCode }));
+    if (pairs.length) await syncCustomerAdvances(client, params.companyId, pairs, { entryDate: params.entryDate, userId: params.userId });
   }
   return entryId;
 }
@@ -1160,6 +1259,10 @@ export async function reverseJournalBySource(
       ],
     );
   }
+  const arRev = await client.query<{ id: string }>(`SELECT id FROM gl_accounts WHERE company_id=$1 AND system_key=$2`, [input.companyId, GL_KEYS.AR]);
+  const arRevId = arRev.rows[0]?.id;
+  const revPairs = lines.rows.filter((l) => l.party_type === 'CUSTOMER' && l.party_id && l.gl_account_id === arRevId).map((l) => ({ partyId: l.party_id as string, currency: l.currency_code as string }));
+  if (revPairs.length) await syncCustomerAdvances(client, input.companyId, revPairs, { entryDate, userId: input.userId });
 }
 
 export type ManualJournalLineInput = {

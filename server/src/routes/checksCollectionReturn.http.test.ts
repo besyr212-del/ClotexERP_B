@@ -56,7 +56,7 @@ test('cheque collection in statement, bounce after clearing, GL/statement/bank a
       const rows = (await stRows()).filter((r) => String(r.currency ?? r.currencyCode ?? '').toUpperCase() === ccy);
       return Math.round(rows.reduce((s, r) => s + Number(r.debitOriginal ?? r.debit ?? 0) - Number(r.creditOriginal ?? r.credit ?? 0), 0) * 100) / 100;
     };
-    const glAr = async (ccy: string) => Number((await q(`SELECT COALESCE(SUM(jl.debit-jl.credit),0) AS n FROM journal_lines jl JOIN gl_accounts ga ON ga.id=jl.gl_account_id WHERE jl.company_id=$1 AND ga.system_key='GL_AR' AND jl.party_id=$2 AND jl.currency_code=$3`, [co, cust, ccy]))[0].n);
+    const glAr = async (ccy: string) => Number((await q(`SELECT COALESCE(SUM(jl.debit-jl.credit),0) AS n FROM journal_lines jl JOIN gl_accounts ga ON ga.id=jl.gl_account_id WHERE jl.company_id=$1 AND ga.system_key IN ('GL_AR','GL_CUSTOMER_ADVANCES') AND jl.party_id=$2 AND jl.currency_code=$3`, [co, cust, ccy]))[0].n);
     const glBank = async (box: string) => Number((await q(`SELECT COALESCE(SUM(jl.debit-jl.credit),0) AS n FROM journal_lines jl WHERE jl.company_id=$1 AND jl.cashbox_id=$2`, [co, box]))[0].n);
     const boxBal = async (box: string) => Number((await q('SELECT current_balance FROM cashboxes WHERE id=$1', [box]))[0].current_balance);
     const sys = async (key: string) => Number((await q(`SELECT COALESCE(SUM(jl.debit-jl.credit),0) AS n FROM journal_lines jl JOIN gl_accounts ga ON ga.id=jl.gl_account_id WHERE jl.company_id=$1 AND ga.system_key=$2`, [co, key]))[0].n);
