@@ -251,7 +251,7 @@ export async function findOrCreateColor(
         }
       }
     } else if (cands.length) {
-      // بلا كود في المستند: إن كانت هناك خامة محددة، نفضل لون الخامة المستقل أو لوناً غير مستعمل إطلاقاً دون مشاركة مع خامة أخرى
+      // بلا كود في المستند: إن كانت هناك خامة محددة، نفضل لون الخامة المستقل أو لوناً غير مستعمل إطلاقاً ضمن الشركة فقط دون مشاركة مع خامة أخرى
       if (itemId) {
         const isolatedNoCode = await resolveIsolatedColorForItem(client, {
           companyId,
@@ -262,6 +262,16 @@ export async function findOrCreateColor(
           matchCodeAsCommercial: false,
         });
         if (isolatedNoCode.id) return isolatedNoCode.id;
+        const companyCands = (await client.query<{ id: string; color_code: string | null; name_ar: string | null; name_tr: string | null }>(
+          `SELECT id, color_code, name_ar, name_tr FROM fabric_colors
+            WHERE company_id=$1 AND is_active
+              AND (lower(trim(coalesce(name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(name_tr,'')))=lower(trim($2)))
+            ORDER BY created_at`,
+          [companyId, colorName],
+        )).rows;
+        if (!companyCands.length) {
+          return (await resolveIsolatedColorForItem(client, { companyId, itemId, nameAr: colorName, colorCode: '', allowCreate: true, matchCodeAsCommercial: false })).id;
+        }
         const ownCands = (await client.query<{ id: string; color_code: string | null; name_ar: string | null; name_tr: string | null }>(
           `SELECT DISTINCT fc.id, fc.color_code, fc.name_ar, fc.name_tr FROM fabric_colors fc
             WHERE fc.company_id=$1 AND fc.is_active
@@ -269,7 +279,7 @@ export async function findOrCreateColor(
               AND EXISTS (SELECT 1 FROM fabric_rolls r WHERE r.company_id=$1 AND r.item_id=$3 AND r.color_id=fc.id)`,
           [companyId, colorName, itemId],
         )).rows;
-        const pool = ownCands.length ? ownCands : cands;
+        const pool = ownCands.length ? ownCands : companyCands;
         const distinct = new Set(pool.map((c) => realCode(c).toLowerCase()));
         if (distinct.size === 1) {
           const onlyCode = realCode(pool[0]);

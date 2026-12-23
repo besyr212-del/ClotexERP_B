@@ -45,17 +45,71 @@ const qty = (r: { length_m: unknown; entry_basis: string | null }) => ({
 
 const colorLabelSql = `COALESCE(NULLIF(c.name_ar,''), c.name_tr, '') AS cname, COALESCE(NULLIF(c.color_code,''), c.supplier_color_code, '') AS ccode`;
 
-/** أتواب الخامة الفعّالة مع لونها الحالي ومصدرها الأصلي (إن وُجد — عبر created_roll_id فقط دون تخمين بالكميات). */
+/**
+ * أتواب الخامة الفعّالة مع لونها الحالي ومصدرها الأصلي الموثوق (قراءة فقط):
+ * - يقرأ جميع مصادر الاستيراد القديمة الموثوقة كما في «تدقيق الاستيراد»:
+ *   1) purchase_import_rows المرتبطة بـ created_roll_id (أو تطابق الباركود الدقيق داخل نفس import_batch_id).
+ *   2) حقول raw_data (استيراد المخزون: colorName / colorNameTr / colorCode) وnormalized_data (استيراد فواتير المشتريات: colorName / colorNameTr / colorCode / supplierColorCode).
+ *   3) لقطة purchase_invoice_lines.metadata الأصلية فقط (قبل أي تعديل تصنيف — بلا taxonomySnapshotAt).
+ * - ممنوع قطعياً التخمين أو المطابقة بالأمتار أو الأوزان أو الكميات؛ عند غياب المرجع الموثوق يُعاد NULL ويُعرض «غير متوفر».
+ */
 export async function itemRolls(db: Db, companyId: string, itemId: string) {
   const r = await db.query(
     `SELECT r.id, r.barcode, r.roll_no, r.lot_no, r.status, r.length_m, r.actual_weight_kg, r.entry_basis, r.color_id, r.variant_id, r.warehouse_id, w.name AS warehouse_name, ${colorLabelSql},
             c.name_tr AS cname_tr, c.is_active AS color_active, c.company_id AS color_company_id,
-            pr.raw_data->>'colorName' AS orig_name, pr.raw_data->>'colorCode' AS orig_code, b.file_name AS source_file
+            COALESCE(
+              NULLIF(btrim(pr.raw_data->>'colorName'), ''),
+              NULLIF(btrim(pr.raw_data->>'colorNameTr'), ''),
+              NULLIF(btrim(pr.normalized_data->>'colorName'), ''),
+              NULLIF(btrim(pr.normalized_data->>'colorNameTr'), ''),
+              CASE WHEN pil.id IS NOT NULL THEN COALESCE(NULLIF(btrim(pil.metadata->>'colorName'), ''), NULLIF(btrim(pil.metadata->>'colorNameTr'), '')) ELSE NULL END
+            ) AS orig_name,
+            COALESCE(
+              NULLIF(btrim(pr.raw_data->>'colorCode'), ''),
+              NULLIF(btrim(pr.normalized_data->>'colorCode'), ''),
+              NULLIF(btrim(pr.normalized_data->>'supplierColorCode'), ''),
+              CASE WHEN pil.id IS NOT NULL THEN COALESCE(NULLIF(btrim(pil.metadata->>'colorCode'), ''), NULLIF(btrim(pil.metadata->>'supplierColorCode'), '')) ELSE NULL END
+            ) AS orig_code,
+            COALESCE(b.file_name, CASE WHEN pil.id IS NOT NULL THEN 'فاتورة استيراد' ELSE NULL END) AS source_file
        FROM fabric_rolls r
        LEFT JOIN fabric_colors c ON c.id=r.color_id
        LEFT JOIN warehouses w ON w.id=r.warehouse_id
-       LEFT JOIN LATERAL (SELECT x.raw_data, x.batch_id FROM purchase_import_rows x WHERE x.created_roll_id=r.id AND x.company_id=$1 ORDER BY x.row_no LIMIT 1) pr ON true
-       LEFT JOIN purchase_import_batches b ON b.id=pr.batch_id
+       LEFT JOIN LATERAL (
+         SELECT x.raw_data, x.normalized_data, x.batch_id
+           FROM purchase_import_rows x
+          WHERE x.company_id=$1
+            AND (
+              x.created_roll_id=r.id
+              OR (
+                r.import_batch_id IS NOT NULL
+                AND x.batch_id=r.import_batch_id
+                AND x.created_roll_id IS NULL
+                AND r.barcode IS NOT NULL AND btrim(r.barcode)<>''
+                AND (
+                  lower(btrim(COALESCE(x.raw_data->>'barcode','')))=lower(btrim(r.barcode))
+                  OR lower(btrim(COALESCE(x.normalized_data->>'barcode','')))=lower(btrim(r.barcode))
+                )
+              )
+            )
+          ORDER BY COALESCE(x.created_roll_id=r.id, false) DESC, x.row_no
+          LIMIT 1
+       ) pr ON true
+       LEFT JOIN purchase_import_batches b ON b.id=pr.batch_id AND b.company_id=$1
+       LEFT JOIN LATERAL (
+         SELECT l.id, l.metadata
+           FROM purchase_invoice_lines l
+          WHERE l.company_id=$1
+            AND l.fabric_roll_id=r.id
+            AND NOT (COALESCE(l.metadata, '{}'::jsonb) ? 'taxonomySnapshotAt')
+            AND (
+              NULLIF(btrim(COALESCE(l.metadata->>'colorName','')), '') IS NOT NULL
+              OR NULLIF(btrim(COALESCE(l.metadata->>'colorNameTr','')), '') IS NOT NULL
+              OR NULLIF(btrim(COALESCE(l.metadata->>'colorCode','')), '') IS NOT NULL
+              OR NULLIF(btrim(COALESCE(l.metadata->>'supplierColorCode','')), '') IS NOT NULL
+            )
+          ORDER BY l.created_at
+          LIMIT 1
+       ) pil ON pr.batch_id IS NULL
       WHERE r.company_id=$1 AND r.item_id=$2 AND r.status<>'INACTIVE'
       ORDER BY r.barcode`, [companyId, itemId]);
   return r.rows;
