@@ -3,6 +3,8 @@
  * لا تغيّر أي بيانات: لا باركود ولا كميات ولا تكلفة ولا مستودع ولا حالة. التنفيذ الفعلي غير متاح عمداً
  * قبل اعتماد المعاينة من المالك (يُبنى لاحقاً فوق applyRelink المسجَّل والقابل للتراجع).
  */
+import { allocateUniqueInternalCode } from '../utils/importItemCodes.js';
+
 type Db = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 
 export type ReclassPlan = 'ALREADY_RAW' | 'SET_ITEM_STAGE' | 'MOVE_TO_EXISTING_RAW_TWIN' | 'MOVE_TO_NEW_RAW_TWIN';
@@ -88,8 +90,7 @@ export async function applyRawWarehouseReclass(
         let createdTwin = false;
         if (!twinId) {
           const base = `${src.internal_code}-RAW`;
-          let internal = base;
-          for (let n = 2; (await client.query(`SELECT 1 FROM fabric_items WHERE company_id=$1 AND internal_code=$2`, [input.companyId, internal])).rows.length; n++) internal = `${base}${n}`;
+          const internal = await allocateUniqueInternalCode(client, input.companyId, base, { stage: 'RAW' });
           twinId = (await client.query(
             `INSERT INTO fabric_items(company_id, category_id, supplier_id, internal_code, supplier_code, name, fabric_type, unit, notes, season, pattern_id, fabric_stage)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'RAW') RETURNING id`,

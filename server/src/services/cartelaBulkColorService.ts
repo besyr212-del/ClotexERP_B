@@ -18,6 +18,12 @@ import { getColorSharingSummaryMap, resolveIsolatedColorForItem, type ColorShari
 import { compareColorCodes, compareColorNames } from '../utils/colorCodeSort.js';
 import { insertAuditLog } from './auditLogService.js';
 import { normCode, normText } from './fabricImportAuditCore.js';
+import {
+  computeItemAuditFingerprint,
+  getLatestApprovedDecisionsByItem,
+  snapshotNonTargetState,
+  type ApprovedDecisionRecord,
+} from './taxonomyApprovedDecisions.js';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -40,6 +46,19 @@ export interface BulkOriginalEntry {
   files: string[];
 }
 
+export interface BulkItemOriginals {
+  hasSource: boolean;
+  hasConflictingSources: boolean;
+  names: string[];
+  codes: string[];
+  entries: BulkOriginalEntry[];
+}
+
+export interface BulkItemPatchInput {
+  name?: string | null;
+  code?: string | null;
+}
+
 export interface BulkColorRow {
   rowKey: string;
   sourceKind: BulkRowSourceKind;
@@ -48,6 +67,7 @@ export interface BulkColorRow {
   variantActive: boolean | null;
   originalImport: {
     hasSource: boolean;
+    hasConflictingSources?: boolean;
     label: string;
     entries: BulkOriginalEntry[];
     noSourceRolls: number;
@@ -73,6 +93,7 @@ export interface BulkColorRow {
     code: string;
     barcodeCode: string;
     fabricColorId: string | null;
+    serialNo?: string;
   } | null;
   isEmpty: boolean;
   isShared: boolean;
@@ -88,7 +109,7 @@ export interface BulkColorRow {
 
 export interface BulkColorTableResult {
   cartela: { id: string; serialNo: string; title: string };
-  item: { id: string | null; name: string; dsan: string; stage: 'FINISHED'; branchName: string };
+  item: { id: string | null; name: string; dsan: string; stage: 'RAW' | 'FINISHED' | null; branchName: string };
   treeMatched: boolean;
   level1Id: string | null;
   level2Id: string | null;
@@ -106,6 +127,9 @@ export interface BulkColorTableResult {
     conflicts: number;
   };
   previewToken: string;
+  itemOriginals?: BulkItemOriginals;
+  approvedDecision?: ApprovedDecisionRecord | null;
+  auditFingerprint?: string;
 }
 
 export interface BulkEditRowInput {
@@ -124,6 +148,8 @@ export interface BulkTargetsInput {
   cartelaIds?: string[];
   preserveBarcodes?: boolean;
   regenerateBarcodes?: boolean;
+  autoIsolateShared?: boolean;
+  isolateAllShared?: boolean;
 }
 
 export interface BulkRollDetail {
@@ -138,16 +164,19 @@ export interface BulkRollDetail {
   warehouse: string | null;
   origName: string | null;
   origCode: string | null;
+  origItemName?: string | null;
+  origItemCode?: string | null;
+  hasConflictingSources?: boolean;
   sourceFile: string | null;
 }
 
-interface InternalContext {
+export interface InternalBulkContext {
   table: BulkColorTableResult;
   rolls: any[];
   variants: Array<{ id: string; color_id: string; width_cm: string | null; gsm: string | null; is_active: boolean; name_ar: string | null; name_tr: string | null; color_code: string | null; color_active: boolean | null }>;
   treeNodes: Array<{ l3Id: string; l4Id: string; name: string; code: string; isActive: boolean; l3Active: boolean }>;
   cartelaColors: Array<{ id: string; cartela_label_id: string; serial_no: string; title: string; color_no: number; name_ar: string; color_code: string; barcode_code: string; fabric_color_id: string | null }>;
-  curCartelaColors: Array<{ id: string; color_no: number; name_ar: string; color_code: string; barcode_code: string; fabric_color_id: string | null }>;
+  curCartelaColors: Array<{ id: string; color_no: number; name_ar: string; color_code: string; barcode_code: string; fabric_color_id: string | null; serial_no?: string }>;
 }
 
 const emptySharing = (): ColorSharingSummary => ({
@@ -167,9 +196,12 @@ const STATUS_AR: Record<BulkRowStatus, string> = {
   CARTELA_ONLY: 'بالكارتيلة فقط',
 };
 
-function computeFingerprint(ctx: InternalContext): string {
+function computeFingerprint(ctx: InternalBulkContext): string {
   const payload = {
     itemId: ctx.table.item.id,
+    name: ctx.table.item.name,
+    dsan: ctx.table.item.dsan,
+    stage: ctx.table.item.stage,
     rolls: ctx.rolls.map((r) => [r.id, r.color_id, r.variant_id, r.status, String(r.length_m ?? '')]).sort(),
     variants: ctx.variants.map((v) => [v.id, v.color_id, v.is_active]).sort(),
     tree: ctx.treeNodes.map((t) => [t.l3Id, t.l4Id, t.name, t.code, t.isActive, t.l3Active]).sort(),
@@ -178,34 +210,138 @@ function computeFingerprint(ctx: InternalContext): string {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 24);
 }
 
-async function loadInternalContext(
+/** مطابقة عقدتَي الشجرة L1 (اسم الخامة) وL2 (كود الدسان) حسب مرحلة الخامة (خام/جاهز/غير محدد). */
+export async function findItemTreeMatch(
   db: Db,
   companyId: string,
-  cartelaId: string,
-  chosenItemId?: string | null,
-): Promise<InternalContext> {
-  const rec = await computeReconcile(db, companyId, cartelaId, null, chosenItemId ?? null);
-  const cartRow = (await db.query<{ id: string; serial_no: string; title: string }>(
-    `SELECT id, serial_no, title FROM cartela_labels WHERE id=$1 AND company_id=$2`,
-    [cartelaId, companyId],
-  )).rows[0];
-  if (!cartRow) throw new BulkColorError('الكارتيلة غير موجودة', 'NOT_FOUND');
+  itemName: string,
+  itemCode: string,
+  stage: 'RAW' | 'FINISHED' | null,
+): Promise<{ level1Id: string | null; level2Id: string | null }> {
+  const nName = normText(itemName);
+  const nCode = normCode(itemCode);
+  if (!nName) return { level1Id: null, level2Id: null };
+  const l1Res = await db.query<{ id: string; name: string }>(
+    `SELECT id, name FROM fabric_categories
+      WHERE company_id = $1 AND parent_id IS NULL AND is_active = true
+        AND ($2::text IS NULL OR fabric_stage IS NULL OR fabric_stage = $2::text)
+        AND lower(btrim(name)) = lower(btrim($3))
+      ORDER BY (fabric_stage = $2::text) DESC NULLS LAST, created_at
+      LIMIT 5`,
+    [companyId, stage, itemName.trim()],
+  );
+  const l1 = l1Res.rows.find((r) => normText(r.name) === nName) ?? l1Res.rows[0] ?? null;
+  if (!l1) return { level1Id: null, level2Id: null };
+  const l2Res = await db.query<{ id: string; code: string; name: string }>(
+    `SELECT id, code, name FROM fabric_categories
+      WHERE company_id = $1 AND parent_id = $2 AND is_active = true
+        AND ($3::text IS NULL OR fabric_stage IS NULL OR fabric_stage = $3::text)
+      ORDER BY (fabric_stage = $3::text) DESC NULLS LAST, created_at`,
+    [companyId, l1.id, stage],
+  );
+  let l2 = null as { id: string; code: string; name: string } | null;
+  if (nCode) {
+    l2 = l2Res.rows.find((r) => normCode(r.code) === nCode || normCode(r.name) === nCode) ?? null;
+  } else {
+    l2 = l2Res.rows.find((r) => !normCode(r.code) || normCode(r.code) === 'PLAIN' || l2Res.rows.length === 1) ?? null;
+  }
+  return { level1Id: l1.id, level2Id: l2?.id ?? null };
+}
 
-  const itemId = rec.fabricItemId;
+export async function loadItemInternalContext(
+  db: Db,
+  companyId: string,
+  ref: { cartelaId?: string | null; itemId?: string | null; chosenItemId?: string | null },
+): Promise<InternalBulkContext> {
+  const isCartelaMode = Boolean(ref.cartelaId);
+  let itemId: string | null = null;
+  let itemName = '';
+  let itemDsan = '';
+  let itemStage: 'RAW' | 'FINISHED' | null = null;
+  let branchName = '';
+  let treeMatched = false;
+  let level1Id: string | null = null;
+  let level2Id: string | null = null;
+  let ambiguousItems: BulkColorTableResult['ambiguousItems'] = [];
+  let linkedCartelas: LinkedCartelaInfo[] = [];
+  let cartelaInfo: BulkColorTableResult['cartela'] = { id: '', serialNo: '', title: '' };
+
+  if (isCartelaMode) {
+    const cartelaId = ref.cartelaId!;
+    const rec = await computeReconcile(db, companyId, cartelaId, null, ref.chosenItemId ?? null);
+    const cartRow = (await db.query<{ id: string; serial_no: string; title: string }>(
+      `SELECT id, serial_no, title FROM cartela_labels WHERE id=$1 AND company_id=$2`,
+      [cartelaId, companyId],
+    )).rows[0];
+    if (!cartRow) throw new BulkColorError('الكارتيلة غير موجودة', 'NOT_FOUND');
+    cartelaInfo = { id: cartRow.id, serialNo: String(cartRow.serial_no ?? ''), title: String(cartRow.title ?? '') };
+    itemId = rec.fabricItemId;
+    itemName = rec.material;
+    itemDsan = rec.dsan;
+    itemStage = 'FINISHED';
+    branchName = rec.branchName;
+    treeMatched = rec.treeMatched;
+    level1Id = rec.level1Id;
+    level2Id = rec.level2Id;
+    ambiguousItems = rec.ambiguousItems;
+    linkedCartelas = rec.linkedCartelas;
+  } else {
+    const targetId = ref.itemId ?? ref.chosenItemId ?? null;
+    if (!targetId) throw new BulkColorError('معرّف الخامة مطلوب', 'VALIDATION');
+    const itRes = (await db.query<{
+      id: string; name: string; supplier_code: string | null; internal_code: string; fabric_stage: string | null;
+      company_name: string;
+    }>(
+      `SELECT fi.id, fi.name, fi.supplier_code, fi.internal_code, fi.fabric_stage, c.name AS company_name
+         FROM fabric_items fi
+         JOIN companies c ON c.id = fi.company_id
+        WHERE fi.id = $1 AND fi.company_id = $2`,
+      [targetId, companyId],
+    )).rows[0];
+    if (!itRes) throw new BulkColorError('الخامة غير موجودة ضمن هذه الشركة', 'NOT_FOUND');
+    itemId = itRes.id;
+    itemName = String(itRes.name ?? '').trim();
+    const rawSup = String(itRes.supplier_code ?? '').trim();
+    const rawInt = String(itRes.internal_code ?? '').trim();
+    itemDsan = rawSup || (/^(IMP|AUTO)-/i.test(rawInt) ? '' : rawInt);
+    itemStage = itRes.fabric_stage === 'RAW' ? 'RAW' : itRes.fabric_stage === 'FINISHED' ? 'FINISHED' : null;
+    branchName = String(itRes.company_name ?? '');
+
+    const lcRes = await db.query<{ id: string; serial_no: string; title: string; approved: boolean | null }>(
+      `SELECT cl.id, cl.serial_no, cl.title, r.approved
+         FROM cartela_labels cl
+         LEFT JOIN cartela_stock_reviews r ON r.company_id = cl.company_id AND r.cartela_id = cl.id
+        WHERE cl.company_id = $1 AND cl.fabric_item_id = $2
+        ORDER BY cl.serial_no`,
+      [companyId, itemId],
+    );
+    linkedCartelas = lcRes.rows.map((r) => ({
+      id: r.id,
+      serialNo: String(r.serial_no ?? ''),
+      title: String(r.title ?? ''),
+      approved: Boolean(r.approved),
+      colorCount: 0,
+    }));
+    const tm = await findItemTreeMatch(db, companyId, itemName, itemDsan, itemStage);
+    level1Id = tm.level1Id;
+    level2Id = tm.level2Id;
+    treeMatched = Boolean(level2Id);
+  }
+
   const baseTable: BulkColorTableResult = {
-    cartela: { id: cartRow.id, serialNo: String(cartRow.serial_no ?? ''), title: String(cartRow.title ?? '') },
-    item: { id: itemId, name: rec.material, dsan: rec.dsan, stage: 'FINISHED', branchName: rec.branchName },
-    treeMatched: rec.treeMatched,
-    level1Id: rec.level1Id,
-    level2Id: rec.level2Id,
-    ambiguousItems: rec.ambiguousItems,
-    linkedCartelas: rec.linkedCartelas,
+    cartela: cartelaInfo,
+    item: { id: itemId, name: itemName, dsan: itemDsan, stage: itemStage, branchName },
+    treeMatched,
+    level1Id,
+    level2Id,
+    ambiguousItems,
+    linkedCartelas,
     rows: [],
     totals: { rows: 0, emptyRows: 0, sharedRows: 0, rolls: 0, meters: 0, kg: 0, reserved: 0, conflicts: 0 },
     previewToken: '',
   };
 
-  if (rec.ambiguousItems.length > 0 || !itemId) {
+  if (ambiguousItems.length > 0 || !itemId) {
     return { table: baseTable, rolls: [], variants: [], treeNodes: [], cartelaColors: [], curCartelaColors: [] };
   }
 
@@ -224,8 +360,8 @@ async function loadInternalContext(
     [companyId, itemId],
   )).rows;
 
-  const treeNodes: InternalContext['treeNodes'] = [];
-  if (rec.treeMatched && rec.level2Id) {
+  const treeNodes: InternalBulkContext['treeNodes'] = [];
+  if (treeMatched && level2Id) {
     const tRes = await db.query<{ l3: string; cname: string; l3_active: boolean; l4: string; ccode: string; l4_active: boolean }>(
       `SELECT c3.id AS l3, c3.name AS cname, c3.is_active AS l3_active,
               c4.id AS l4, c4.code AS ccode, c4.is_active AS l4_active
@@ -233,9 +369,9 @@ async function loadInternalContext(
          JOIN fabric_categories c4 ON c4.parent_id = c3.id AND c4.company_id = c3.company_id
         WHERE c3.company_id = $1 AND c3.parent_id = $2
           AND c3.is_active = true AND c4.is_active = true
-          AND (c3.fabric_stage IS NULL OR c3.fabric_stage = 'FINISHED')
-          AND (c4.fabric_stage IS NULL OR c4.fabric_stage = 'FINISHED')`,
-      [companyId, rec.level2Id],
+          AND ($3::text IS NULL OR c3.fabric_stage IS NULL OR c3.fabric_stage = $3::text)
+          AND ($3::text IS NULL OR c4.fabric_stage IS NULL OR c4.fabric_stage = $3::text)`,
+      [companyId, level2Id, itemStage],
     );
     for (const n of tRes.rows) {
       const name = String(n.cname ?? '').trim();
@@ -256,15 +392,57 @@ async function loadInternalContext(
        FROM cartela_label_colors c
        JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
       WHERE c.company_id = $1 AND cl.fabric_item_id = $2
-      ORDER BY (cl.id = $3) DESC, cl.serial_no, c.sort_order, c.color_no`,
-    [companyId, itemId, cartelaId],
+      ORDER BY (cl.id::text = $3) DESC, cl.serial_no, c.sort_order, c.color_no`,
+    [companyId, itemId, ref.cartelaId ?? ''],
   )).rows;
 
-  const curCartelaColors = cartelaColors
-    .filter((c) => c.cartela_label_id === cartelaId)
-    .map(({ id, color_no, name_ar, color_code, barcode_code, fabric_color_id }) => ({
-      id, color_no, name_ar, color_code, barcode_code, fabric_color_id,
-    }));
+  const curCartelaColors = isCartelaMode
+    ? cartelaColors
+        .filter((c) => c.cartela_label_id === ref.cartelaId)
+        .map(({ id, color_no, name_ar, color_code, barcode_code, fabric_color_id, serial_no }) => ({
+          id, color_no, name_ar, color_code, barcode_code, fabric_color_id, serial_no,
+        }))
+    : cartelaColors.map(({ id, color_no, name_ar, color_code, barcode_code, fabric_color_id, serial_no }) => ({
+        id, color_no, name_ar, color_code, barcode_code, fabric_color_id, serial_no,
+      }));
+
+  // تحديث عدد الألوان في linkedCartelas بوضع الخامة
+  if (!isCartelaMode && linkedCartelas.length > 0) {
+    const cntByCart = new Map<string, number>();
+    for (const cc of cartelaColors) cntByCart.set(cc.cartela_label_id, (cntByCart.get(cc.cartela_label_id) ?? 0) + 1);
+    linkedCartelas = linkedCartelas.map((lc) => ({ ...lc, colorCount: cntByCart.get(lc.id) ?? 0 }));
+    baseTable.linkedCartelas = linkedCartelas;
+  }
+
+  // تجميع بيانات الخامة الأصلية عند الاستيراد (بدون أي تخمين بالأمتار/الأوزان)
+  const itemOrigMap = new Map<string, { name: string; code: string; rolls: number; files: Set<string> }>();
+  const itemOrigNames = new Set<string>();
+  const itemOrigCodes = new Set<string>();
+  let itemHasConflictingSources = false;
+  for (const r of rolls) {
+    if (r.has_conflicting_sources) itemHasConflictingSources = true;
+    const oin = String(r.orig_item_name ?? '').trim();
+    const oic = String(r.orig_item_code ?? '').trim();
+    if (oin || oic) {
+      if (oin) itemOrigNames.add(oin);
+      if (oic) itemOrigCodes.add(oic);
+      const ok = `${normText(oin)}|${normCode(oic)}`;
+      const entry = itemOrigMap.get(ok) ?? { name: oin, code: oic, rolls: 0, files: new Set<string>() };
+      entry.rolls += 1;
+      if (r.source_file) entry.files.add(String(r.source_file));
+      itemOrigMap.set(ok, entry);
+    }
+  }
+  baseTable.itemOriginals = {
+    hasSource: itemOrigMap.size > 0,
+    hasConflictingSources: itemHasConflictingSources || itemOrigMap.size > 1,
+    names: [...itemOrigNames],
+    codes: [...itemOrigCodes],
+    entries: [...itemOrigMap.values()].map((o) => ({ name: o.name, code: o.code, rolls: o.rolls, files: [...o.files] })),
+  };
+
+  const approvedDecisions = await getLatestApprovedDecisionsByItem(db, companyId);
+  baseTable.approvedDecision = approvedDecisions.get(itemId) ?? null;
 
   const allColorIds = [
     ...rolls.map((r) => r.color_id).filter(Boolean),
@@ -360,14 +538,16 @@ async function loadInternalContext(
     const origEntries = [...s.originals.values()].map((o) => ({ name: o.name, code: o.code, rolls: o.rolls, files: [...o.files] }));
     const srcRollSum = origEntries.reduce((sum, o) => sum + o.rolls, 0);
     const hasSource = origEntries.length > 0;
+    const rowHasConflictingSources = origEntries.length > 1 || rolls.some((r) => String(r.color_id) === s.colorId && r.has_conflicting_sources);
     const origLabel = hasSource
       ? origEntries.map((o) => `${o.name || '—'} ${o.code || ''}`.trim() + (origEntries.length > 1 ? ` (${o.rolls})` : '')).join('، ')
       : 'غير متوفر';
     const sharing = sharingMap.get(s.colorId) ?? emptySharing();
     const isEmpty = s.rolls === 0;
+    const hasLinkedCartelas = linkedCartelas.length > 0;
     let status: BulkRowStatus;
-    if (matchedTree && s.rolls > 0 && matchedCc) status = 'MATCHED';
-    else if (matchedTree && s.rolls > 0 && !matchedCc) status = 'MISSING_IN_CARTELA';
+    if (matchedTree && s.rolls > 0 && (matchedCc || !hasLinkedCartelas)) status = 'MATCHED';
+    else if (matchedTree && s.rolls > 0 && hasLinkedCartelas && !matchedCc) status = 'MISSING_IN_CARTELA';
     else if (!matchedTree && s.rolls > 0) status = 'STOCK_NOT_IN_TREE';
     else status = 'EMPTY_DEF';
 
@@ -377,7 +557,7 @@ async function loadInternalContext(
       colorId: s.colorId,
       variantIds: s.variantIds,
       variantActive: s.variantActive,
-      originalImport: { hasSource, label: origLabel, entries: origEntries, noSourceRolls: Math.max(0, s.rolls - srcRollSum) },
+      originalImport: { hasSource, hasConflictingSources: rowHasConflictingSources, label: origLabel, entries: origEntries, noSourceRolls: Math.max(0, s.rolls - srcRollSum) },
       tree: matchedTree ? { l3Id: matchedTree.l3Id, l4Id: matchedTree.l4Id, name: matchedTree.name, code: matchedTree.code, isActive: matchedTree.isActive } : null,
       stock: {
         colorId: s.colorId, name: s.name, code: s.code,
@@ -388,6 +568,7 @@ async function loadInternalContext(
       cartela: matchedCc ? {
         id: matchedCc.id, colorNo: matchedCc.color_no, name: matchedCc.name_ar,
         code: matchedCc.color_code, barcodeCode: matchedCc.barcode_code, fabricColorId: matchedCc.fabric_color_id,
+        serialNo: matchedCc.serial_no,
       } : null,
       isEmpty,
       isShared: sharing.isShared,
@@ -397,7 +578,7 @@ async function loadInternalContext(
       conflicts: [],
       defaultTargetName: s.name || matchedTree?.name || matchedCc?.name_ar || '',
       defaultTargetCode: s.code || matchedTree?.code || matchedCc?.color_code || '',
-      canAddToCartela: !matchedCc && (s.rolls > 0 || Boolean(matchedTree)),
+      canAddToCartela: hasLinkedCartelas && !matchedCc && (s.rolls > 0 || Boolean(matchedTree)),
       canDeactivateEmpty: isEmpty && (s.variantIds.length > 0 || Boolean(matchedTree)) && !matchedCc,
     });
   }
@@ -414,12 +595,13 @@ async function loadInternalContext(
       colorId: null,
       variantIds: [],
       variantActive: null,
-      originalImport: { hasSource: false, label: 'غير متوفر', entries: [], noSourceRolls: 0 },
+      originalImport: { hasSource: false, hasConflictingSources: false, label: 'غير متوفر', entries: [], noSourceRolls: 0 },
       tree: { l3Id: t.l3Id, l4Id: t.l4Id, name: t.name, code: t.code, isActive: t.isActive },
       stock: null,
       cartela: matchedCc ? {
         id: matchedCc.id, colorNo: matchedCc.color_no, name: matchedCc.name_ar,
         code: matchedCc.color_code, barcodeCode: matchedCc.barcode_code, fabricColorId: matchedCc.fabric_color_id,
+        serialNo: matchedCc.serial_no,
       } : null,
       isEmpty: true,
       isShared: sharing.isShared,
@@ -429,7 +611,7 @@ async function loadInternalContext(
       conflicts: [],
       defaultTargetName: t.name,
       defaultTargetCode: t.code,
-      canAddToCartela: !matchedCc,
+      canAddToCartela: linkedCartelas.length > 0 && !matchedCc,
       canDeactivateEmpty: !matchedCc,
     });
   }
@@ -443,12 +625,13 @@ async function loadInternalContext(
       colorId: null,
       variantIds: [],
       variantActive: null,
-      originalImport: { hasSource: false, label: 'غير متوفر', entries: [], noSourceRolls: 0 },
+      originalImport: { hasSource: false, hasConflictingSources: false, label: 'غير متوفر', entries: [], noSourceRolls: 0 },
       tree: null,
       stock: null,
       cartela: {
         id: c.id, colorNo: c.color_no, name: c.name_ar,
         code: c.color_code, barcodeCode: c.barcode_code, fabricColorId: c.fabric_color_id,
+        serialNo: c.serial_no,
       },
       isEmpty: true,
       isShared: sharing.isShared,
@@ -510,9 +693,29 @@ async function loadInternalContext(
     conflicts: conflictRowCount,
   };
 
-  const ctx: InternalContext = { table: baseTable, rolls, variants, treeNodes, cartelaColors, curCartelaColors };
+  const ctx: InternalBulkContext = { table: baseTable, rolls, variants, treeNodes, cartelaColors, curCartelaColors };
   baseTable.previewToken = computeFingerprint(ctx);
+  if (itemId) {
+    baseTable.auditFingerprint = computeItemAuditFingerprint({
+      itemId,
+      itemName: baseTable.item.name,
+      itemCode: baseTable.item.dsan,
+      itemStage: baseTable.item.stage,
+      rolls,
+      variants,
+      treeNodes,
+      cartelaColors,
+    });
+  }
   return ctx;
+}
+
+export async function loadItemBulkColorTable(
+  db: Db,
+  companyId: string,
+  itemId: string,
+): Promise<BulkColorTableResult> {
+  return (await loadItemInternalContext(db, companyId, { itemId })).table;
 }
 
 export async function loadBulkColorTable(
@@ -521,7 +724,17 @@ export async function loadBulkColorTable(
   cartelaId: string,
   chosenItemId?: string | null,
 ): Promise<BulkColorTableResult> {
-  return (await loadInternalContext(db, companyId, cartelaId, chosenItemId)).table;
+  return (await loadItemInternalContext(db, companyId, { cartelaId, chosenItemId })).table;
+}
+
+export async function loadItemBulkRowRolls(
+  db: Db,
+  companyId: string,
+  itemId: string,
+  rowKey: string,
+): Promise<BulkRollDetail[]> {
+  const ctx = await loadItemInternalContext(db, companyId, { itemId });
+  return mapRowRolls(ctx, rowKey);
 }
 
 export async function loadBulkRowRolls(
@@ -531,7 +744,11 @@ export async function loadBulkRowRolls(
   rowKey: string,
   chosenItemId?: string | null,
 ): Promise<BulkRollDetail[]> {
-  const ctx = await loadInternalContext(db, companyId, cartelaId, chosenItemId);
+  const ctx = await loadItemInternalContext(db, companyId, { cartelaId, chosenItemId });
+  return mapRowRolls(ctx, rowKey);
+}
+
+function mapRowRolls(ctx: InternalBulkContext, rowKey: string): BulkRollDetail[] {
   if (!ctx.table.item.id) return [];
   const row = ctx.table.rows.find((r) => r.rowKey === rowKey);
   if (!row || !row.colorId) return [];
@@ -549,16 +766,23 @@ export async function loadBulkRowRolls(
       warehouse: r.warehouse_name ? String(r.warehouse_name) : null,
       origName: r.orig_name ? String(r.orig_name) : null,
       origCode: r.orig_code ? String(r.orig_code) : null,
+      origItemName: r.orig_item_name ? String(r.orig_item_name) : null,
+      origItemCode: r.orig_item_code ? String(r.orig_item_code) : null,
+      hasConflictingSources: Boolean(r.has_conflicting_sources),
       sourceFile: r.source_file ? String(r.source_file) : null,
     }));
 }
 
 interface BulkPlan {
-  ctx: InternalContext;
+  ctx: InternalBulkContext;
   itemId: string;
+  cartelaId: string | null;
   updateStock: boolean;
   updateTree: boolean;
   preserveBarcodes: boolean;
+  autoIsolateShared: boolean;
+  needsTreeChainCreate: boolean;
+  itemPatch: { oldName: string; oldCode: string; newName: string; newCode: string; changed: boolean } | null;
   selectedCartelaIds: string[];
   rollAssign: Map<string, { name: string; code: string; sourceRow: BulkColorRow }>;
   changedRollIds: string[];
@@ -577,7 +801,7 @@ interface BulkPlan {
     nameAr: string; colorCode: string; previewBarcode: string;
   }>;
   excludedCartelas: Array<{ id: string; serialNo: string; title: string; approved: boolean }>;
-  sharedIsolations: Array<{ rowKey: string; label: string; targetName: string; targetCode: string; otherItems: string[]; isGlobal: boolean; unlinkedCartelas: number }>;
+  sharedIsolations: Array<{ rowKey: string; label: string; targetName: string; targetCode: string; otherItems: string[]; isGlobal: boolean; unlinkedCartelas: number; oldColorId: string | null }>;
   targetKeys: Array<{ name: string; code: string; isolateForce: boolean }>;
   conflicts: string[];
   remainingConflicts: string[];
@@ -592,14 +816,19 @@ interface BulkPlan {
 async function buildBulkPlan(
   db: Db,
   companyId: string,
-  cartelaId: string,
+  ref: { cartelaId?: string | null; itemId?: string | null },
   input: {
     chosenItemId?: string | null;
     rows: BulkEditRowInput[];
     targets?: BulkTargetsInput;
+    itemPatch?: BulkItemPatchInput | null;
   },
 ): Promise<BulkPlan> {
-  const ctx = await loadInternalContext(db, companyId, cartelaId, input.chosenItemId);
+  const ctx = await loadItemInternalContext(db, companyId, {
+    cartelaId: ref.cartelaId ?? null,
+    itemId: ref.itemId ?? null,
+    chosenItemId: input.chosenItemId ?? null,
+  });
   if (ctx.table.ambiguousItems.length > 0) {
     throw new BulkColorError('يوجد أكثر من خامة تحمل الاسم والدسان نفسيهما — اختر الخامة الصحيحة قبل المتابعة', 'CONFLICT');
   }
@@ -611,16 +840,43 @@ async function buildBulkPlan(
   const updateStock = input.targets?.stock !== false;
   const updateTree = input.targets?.tree !== false;
   const preserveBarcodes = input.targets?.regenerateBarcodes ? false : input.targets?.preserveBarcodes !== false;
+  const autoIsolateShared = input.targets?.autoIsolateShared !== false;
+  const isolateAllShared = Boolean(input.targets?.isolateAllShared);
   const linkedIds = new Set(ctx.table.linkedCartelas.map((c) => c.id));
-  const rawSelected = Array.isArray(input.targets?.cartelaIds) ? input.targets!.cartelaIds! : [cartelaId];
+  const defaultSelected = ref.cartelaId ? [ref.cartelaId] : ctx.table.linkedCartelas.map((c) => c.id);
+  const rawSelected = Array.isArray(input.targets?.cartelaIds) ? input.targets!.cartelaIds! : defaultSelected;
   const selectedCartelaIds = [...new Set(rawSelected.filter((id) => linkedIds.has(id)))];
   const selectedSet = new Set(selectedCartelaIds);
+
+  // تعديل هوية الخامة (الاسم / كود الدسان) اختياري في وضع تدقيق الاستيراد
+  let itemPatch: BulkPlan['itemPatch'] = null;
+  if (input.itemPatch && (input.itemPatch.name != null || input.itemPatch.code != null)) {
+    const oldName = ctx.table.item.name.trim();
+    const oldCode = ctx.table.item.dsan.trim();
+    const newName = (input.itemPatch.name ?? oldName).trim();
+    const newCode = (input.itemPatch.code ?? oldCode).trim();
+    if (!newName) throw new BulkColorError('اسم الخامة مطلوب');
+    const changed = normText(newName) !== normText(oldName) || normCode(newCode) !== normCode(oldCode);
+    if (changed) itemPatch = { oldName, oldCode, newName, newCode, changed: true };
+  }
 
   const rowMap = new Map(ctx.table.rows.map((r) => [r.rowKey, r]));
   const editByKey = new Map<string, BulkEditRowInput[]>();
   for (const er of input.rows) {
     if (!rowMap.has(er.rowKey)) throw new BulkColorError('صف غير موجود ضمن ألوان هذه الخامة', 'NOT_FOUND');
     (editByKey.get(er.rowKey) ?? editByKey.set(er.rowKey, []).get(er.rowKey)!).push(er);
+  }
+  if (isolateAllShared) {
+    for (const r of ctx.table.rows) {
+      if (r.isShared && !editByKey.has(r.rowKey) && !r.isEmpty) {
+        editByKey.set(r.rowKey, [{
+          rowKey: r.rowKey,
+          targetName: r.defaultTargetName,
+          targetCode: r.defaultTargetCode,
+          isolateShared: true,
+        }]);
+      }
+    }
   }
 
   const blockers: string[] = [];
@@ -652,8 +908,8 @@ async function buildBulkPlan(
       if (splitEdits.length) throw new BulkColorError(`لا يمكن تعطيل «${row.defaultTargetName} ${row.defaultTargetCode}» مع وجود تقسيم أتواب عليه`);
       if (!row.isEmpty) {
         blockers.push(`لا يمكن تعطيل «${row.defaultTargetName} ${row.defaultTargetCode}»: يوجد ${row.stock?.rolls ?? 0} توباً مرتبطاً`);
-      } else if (row.cartela && !selectedSet.has(cartelaId)) {
-        blockers.push(`لا يمكن تعطيل «${row.defaultTargetName} ${row.defaultTargetCode}» لارتباطه بالكارتيلة الحالية`);
+      } else if (row.cartela && (!ref.cartelaId || !selectedSet.has(ref.cartelaId))) {
+        blockers.push(`لا يمكن تعطيل «${row.defaultTargetName} ${row.defaultTargetCode}» لارتباطه بكارتيلة غير محددة`);
       } else {
         deactivatedRowKeys.add(row.rowKey);
       }
@@ -676,14 +932,15 @@ async function buildBulkPlan(
         rollAssign.set(rid, { name, code, sourceRow: row });
       }
       const changed = normText(name) !== normText(row.defaultTargetName) || normCode(code) !== normCode(row.defaultTargetCode);
-      addTarget(name, code, row.isShared && (changed || Boolean(se.isolateShared)));
-      if (row.isShared && (changed || se.isolateShared)) {
+      addTarget(name, code, row.isShared && (changed || autoIsolateShared || Boolean(se.isolateShared)));
+      if (row.isShared && (changed || autoIsolateShared || se.isolateShared)) {
         sharedIsolations.push({
           rowKey: row.rowKey, label: `${row.defaultTargetName} ${row.defaultTargetCode}`,
           targetName: name, targetCode: code,
           otherItems: row.sharing.otherItems.map((o) => `${o.name}${o.code ? ` (${o.code})` : ''}`),
           isGlobal: row.sharing.isGlobal,
           unlinkedCartelas: row.sharing.unlinkedCartelas,
+          oldColorId: row.colorId,
         });
       }
     }
@@ -697,8 +954,8 @@ async function buildBulkPlan(
       if (codeErr && (changed || wholeEdit.addToCartela) && (updateTree || selectedCartelaIds.length || wholeEdit.addToCartela)) {
         blockers.push(`كود غير صالح «${wholeEdit.targetCode}»: ${codeErr}`);
       }
-      const forceIso = row.isShared && (changed || Boolean(wholeEdit.isolateShared));
-      rowTarget.set(row.rowKey, { name, code, addToCartela: Boolean(wholeEdit.addToCartela), isolateShared: Boolean(wholeEdit.isolateShared), changed });
+      const forceIso = row.isShared && (changed || autoIsolateShared || Boolean(wholeEdit.isolateShared));
+      rowTarget.set(row.rowKey, { name, code, addToCartela: Boolean(wholeEdit.addToCartela), isolateShared: Boolean(wholeEdit.isolateShared || forceIso), changed });
       if (row.colorId && (changed || forceIso)) {
         const remRolls = ctx.rolls.filter((x) => String(x.color_id) === row.colorId && !splitRollIds.has(x.id));
         for (const r of remRolls) rollAssign.set(r.id, { name, code, sourceRow: row });
@@ -718,6 +975,7 @@ async function buildBulkPlan(
           otherItems: row.sharing.otherItems.map((o) => `${o.name}${o.code ? ` (${o.code})` : ''}`),
           isGlobal: row.sharing.isGlobal,
           unlinkedCartelas: row.sharing.unlinkedCartelas,
+          oldColorId: row.colorId,
         });
       }
     } else {
@@ -867,7 +1125,25 @@ async function buildBulkPlan(
         treeCreates.push({ name: se.targetName.trim(), code });
       }
     }
+  } else if (updateTree && !ctx.table.treeMatched) {
+    const queuedCreates = new Set<string>();
+    for (const row of ctx.table.rows) {
+      if (deactivatedRowKeys.has(row.rowKey)) continue;
+      const rt = rowTarget.get(row.rowKey);
+      if (!rt) continue;
+      if ((rt.changed || rt.addToCartela || (row.stock?.rolls ?? 0) > 0) && row.sourceKind !== 'CARTELA_ONLY') {
+        const name = rt.name.trim();
+        const code = normalizeColorCode(rt.code);
+        if (!name || !code) continue;
+        const fk = keyOf(name, code);
+        if (!queuedCreates.has(fk)) {
+          queuedCreates.add(fk);
+          treeCreates.push({ name, code });
+        }
+      }
+    }
   }
+  const needsTreeChainCreate = updateTree && !ctx.table.treeMatched && (treeCreates.length > 0 || Boolean(itemPatch?.changed));
 
   // خطة الكارتيلات المرتبطة (المحدّدة فقط تُحدَّث؛ المستبعدة تتحول إلى NEW_DIFFERENCES)
   const cartelaUpdates: BulkPlan['cartelaUpdates'] = [];
@@ -981,7 +1257,8 @@ async function buildBulkPlan(
   }
 
   const hasAnyChange =
-    (updateStock && changedRollIds.length > 0)
+    Boolean(itemPatch?.changed)
+    || (updateStock && changedRollIds.length > 0)
     || deactivatedVariants.length > 0
     || (updateTree && (treeMoves.length > 0 || treeDeactivations.length > 0 || treeCreates.length > 0))
     || cartelaUpdates.length > 0
@@ -990,9 +1267,13 @@ async function buildBulkPlan(
   return {
     ctx,
     itemId,
+    cartelaId: ref.cartelaId ?? null,
     updateStock,
     updateTree,
     preserveBarcodes,
+    autoIsolateShared,
+    needsTreeChainCreate,
+    itemPatch,
     selectedCartelaIds,
     rollAssign,
     changedRollIds,
@@ -1023,6 +1304,8 @@ function serializePreview(plan: BulkPlan) {
     previewToken: plan.ctx.table.previewToken,
     item: plan.ctx.table.item,
     cartela: plan.ctx.table.cartela,
+    itemPatch: plan.itemPatch,
+    needsTreeChainCreate: plan.needsTreeChainCreate,
     preserveBarcodes: plan.preserveBarcodes,
     totals: plan.totals,
     breakdown: plan.breakdown,
@@ -1044,13 +1327,26 @@ function serializePreview(plan: BulkPlan) {
   };
 }
 
+export async function previewItemBulkColorCorrection(
+  db: Db,
+  companyId: string,
+  itemId: string,
+  input: { rows: BulkEditRowInput[]; targets?: BulkTargetsInput; itemPatch?: BulkItemPatchInput | null },
+) {
+  const plan = await buildBulkPlan(db, companyId, { itemId }, {
+    ...input,
+    targets: { autoIsolateShared: true, ...input.targets },
+  });
+  return serializePreview(plan);
+}
+
 export async function previewBulkColorCorrection(
   db: Db,
   companyId: string,
   cartelaId: string,
   input: { chosenItemId?: string | null; rows: BulkEditRowInput[]; targets?: BulkTargetsInput },
 ) {
-  const plan = await buildBulkPlan(db, companyId, cartelaId, input);
+  const plan = await buildBulkPlan(db, companyId, { cartelaId }, input);
   return serializePreview(plan);
 }
 
@@ -1061,6 +1357,27 @@ export async function applyBulkColorCorrection(
     chosenItemId?: string | null;
     rows: BulkEditRowInput[];
     targets?: BulkTargetsInput;
+    previewToken?: string | null;
+    reason: string;
+    requestKey: string;
+  },
+) {
+  return applyItemBulkColorCorrection(client, {
+    companyId: ctxMeta.companyId,
+    userId: ctxMeta.userId,
+    cartelaId: ctxMeta.cartelaId,
+    source: 'CARTELA',
+  }, input);
+}
+
+export async function applyItemBulkColorCorrection(
+  client: PoolClient,
+  ctxMeta: { companyId: string; userId: string | null; itemId?: string | null; cartelaId?: string | null; source?: 'CARTELA' | 'IMPORT_AUDIT' },
+  input: {
+    chosenItemId?: string | null;
+    rows: BulkEditRowInput[];
+    targets?: BulkTargetsInput;
+    itemPatch?: BulkItemPatchInput | null;
     previewToken?: string | null;
     reason: string;
     requestKey: string;
@@ -1081,7 +1398,18 @@ export async function applyBulkColorCorrection(
     return { operationId: dup.rows[0].id, duplicate: true, summary: dup.rows[0].summary };
   }
 
-  const plan = await buildBulkPlan(client, ctxMeta.companyId, ctxMeta.cartelaId, input);
+  const plan = await buildBulkPlan(
+    client,
+    ctxMeta.companyId,
+    { cartelaId: ctxMeta.cartelaId ?? null, itemId: ctxMeta.itemId ?? null },
+    {
+      ...input,
+      targets: {
+        autoIsolateShared: true,
+        ...input.targets,
+      },
+    },
+  );
   if (input.previewToken && input.previewToken !== plan.ctx.table.previewToken) {
     throw new BulkColorError('تغيّرت البيانات بعد فتح المعاينة — أعد تحميل المعاينة قبل الاعتماد', 'STALE_PREVIEW');
   }
@@ -1097,6 +1425,13 @@ export async function applyBulkColorCorrection(
 
   // أقفال استشارية مرتبة لتفادي deadlock عند التزامن
   await acquireTaxonomyLock(client, `bulk-item|${ctxMeta.companyId}|${plan.itemId}`);
+
+  // لقطة تحقق قبل التنفيذ لضمان عدم المساس بأي خامة أو كارتيلة غير مستهدفة أو لون مشترك
+  const watchedSharedColorIds = [...new Set(
+    plan.sharedIsolations.map((si) => si.oldColorId).filter((x): x is string => Boolean(x)),
+  )];
+  const beforeNonTarget = await snapshotNonTargetState(client, ctxMeta.companyId, plan.itemId, watchedSharedColorIds);
+
   const sortedTargets = [...plan.targetKeys].sort((a, b) => keyOf(a.name, a.code).localeCompare(keyOf(b.name, b.code)));
   const colorOf = new Map<string, string>();
   const isolatedColorIds: string[] = [];
@@ -1110,16 +1445,33 @@ export async function applyBulkColorCorrection(
       throwOnInactive: true,
       matchCodeAsCommercial: false,
     });
-    colorOf.set(keyOf(t.name, t.code), resolved.id!);
-    if (resolved.created) isolatedColorIds.push(resolved.id!);
+    const resolvedId = resolved.id!;
+    // تحقق برمجي صارم: إذا كانت العملية تعزل لوناً مشتركاً، يُمنع أن يظل الهدف نفسه لوناً مشتركاً مع خامة/شركة أخرى
+    if (t.isolateForce && watchedSharedColorIds.includes(resolvedId)) {
+      throw new BulkColorError('تعذّر ضمان عزل اللون المشترك للخامة المستهدفة — أُلغيت العملية بالكامل', 'CONFLICT');
+    }
+    if (t.isolateForce) {
+      const shareCheck = await getColorSharingSummaryMap(client, ctxMeta.companyId, plan.itemId, [resolvedId]);
+      if (shareCheck.get(resolvedId)?.isShared) {
+        throw new BulkColorError('تعذّر ضمان عزل اللون المشترك (السجل الهدف مشترك مع خامة أخرى) — أُلغيت العملية بالكامل', 'CONFLICT');
+      }
+    }
+    colorOf.set(keyOf(t.name, t.code), resolvedId);
+    if (resolved.created) isolatedColorIds.push(resolvedId);
   }
+
+  const isImportAudit = ctxMeta.source === 'IMPORT_AUDIT' || !ctxMeta.cartelaId;
+  const opType = isImportAudit ? 'IMPORT_AUDIT_BULK_CORRECTION' : 'BULK_COLOR_CORRECTION';
+  const opReason = ctxMeta.cartelaId && plan.ctx.table.cartela.serialNo
+    ? `${input.reason.trim()} (كارتيلة ${plan.ctx.table.cartela.serialNo})`
+    : `${input.reason.trim()} (${plan.ctx.table.item.name}${plan.ctx.table.item.dsan ? ` / ${plan.ctx.table.item.dsan}` : ''})`;
 
   const opId = await logOperation(
     client as never,
     ctxMeta.companyId,
-    'BULK_COLOR_CORRECTION',
+    opType,
     input.requestKey,
-    `${input.reason.trim()} (كارتيلة ${plan.ctx.table.cartela.serialNo})`,
+    opReason,
     ctxMeta.userId,
   );
 
@@ -1143,6 +1495,28 @@ export async function applyBulkColorCorrection(
   const movedFromColorIds = new Set<string>();
 
   await withScopedBulkGuard(client, async () => {
+    // 0) تحديث اسم/كود الخامة (عند تعديله في تدقيق الاستيراد) مع تسجيله للتراجع الكامل
+    if (plan.itemPatch?.changed) {
+      const prevItem = (await client.query<{ name: string; supplier_code: string | null; internal_code: string }>(
+        `SELECT name, supplier_code, internal_code FROM fabric_items WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+        [plan.itemId, ctxMeta.companyId],
+      )).rows[0];
+      if (!prevItem) throw new BulkColorError('الخامة غير موجودة', 'NOT_FOUND');
+      const nextSupCode = plan.itemPatch.newCode || null;
+      await client.query(
+        `UPDATE fabric_items SET name=$3, supplier_code=$4, updated_at=now() WHERE id=$1 AND company_id=$2`,
+        [plan.itemId, ctxMeta.companyId, plan.itemPatch.newName, nextSupCode],
+      );
+      await logChange(
+        client as never,
+        opId,
+        'item',
+        plan.itemId,
+        { name: prevItem.name, supplier_code: prevItem.supplier_code },
+        { name: plan.itemPatch.newName, supplier_code: nextSupCode },
+      );
+    }
+
     // 1) إعادة ربط الأتواب مع حفظ لقطة الفواتير التاريخية (بلا أي تغيير على الباركود أو الكميات أو التكلفة أو الحجوزات)
     if (plan.updateStock && plan.changedRollIds.length > 0) {
       await snapshotHistoricalInvoiceLinesForRolls(client, ctxMeta.companyId, plan.changedRollIds);
@@ -1241,9 +1615,63 @@ export async function applyBulkColorCorrection(
       cartelaAdded += 1;
     }
 
-    // 4) تحديث شجرة التصنيفات (مرحلتان لتفادي تعارض الأكواد أثناء التبديل، وتعطيل الفارغ المتعارض بأمان)
-    if (plan.updateTree && plan.ctx.table.level2Id) {
-      const l2Id = plan.ctx.table.level2Id;
+    // 4) تحديث شجرة التصنيفات (مرحلتان لتفادي تعارض الأكواد أثناء التبديل، وإنشاء L1/L2 للخامات غير المرتبطة بالشجرة بعد، وتعطيل الفارغ المتعارض بأمان)
+    const stageForTree = plan.ctx.table.item.stage ?? 'FINISHED';
+    let activeL1Id = plan.ctx.table.level1Id;
+    let activeL2Id = plan.ctx.table.level2Id;
+    if (plan.updateTree && plan.itemPatch?.changed && activeL1Id) {
+      const prevL1 = (await client.query<{ name: string; code: string }>(
+        `SELECT name, code FROM fabric_categories WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+        [activeL1Id, ctxMeta.companyId],
+      )).rows[0];
+      if (prevL1 && normText(prevL1.name) !== normText(plan.itemPatch.newName)) {
+        const otherL1 = (await client.query<{ id: string }>(
+          `SELECT id FROM fabric_categories WHERE company_id=$1 AND parent_id IS NULL AND is_active=true AND id<>$2 AND lower(btrim(name))=lower(btrim($3)) AND ($4::text IS NULL OR fabric_stage IS NULL OR fabric_stage=$4::text) LIMIT 1`,
+          [ctxMeta.companyId, activeL1Id, plan.itemPatch.newName, plan.ctx.table.item.stage],
+        )).rows[0];
+        if (!otherL1) {
+          await client.query(`UPDATE fabric_categories SET name=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [activeL1Id, ctxMeta.companyId, plan.itemPatch.newName]);
+          mergeCatLog(activeL1Id, { name: prevL1.name }, { name: plan.itemPatch.newName });
+        }
+      }
+      if (activeL2Id && normCode(plan.itemPatch.newCode) !== normCode(plan.itemPatch.oldCode) && plan.itemPatch.newCode) {
+        const prevL2 = (await client.query<{ name: string; code: string }>(
+          `SELECT name, code FROM fabric_categories WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+          [activeL2Id, ctxMeta.companyId],
+        )).rows[0];
+        if (prevL2) {
+          await client.query(`UPDATE fabric_categories SET code=$3, name=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [activeL2Id, ctxMeta.companyId, plan.itemPatch.newCode]);
+          mergeCatLog(activeL2Id, { code: prevL2.code, name: prevL2.name }, { code: plan.itemPatch.newCode, name: plan.itemPatch.newCode });
+        }
+      }
+    }
+    if (plan.updateTree && !activeL2Id && plan.needsTreeChainCreate) {
+      const targetItemName = plan.itemPatch?.newName ?? plan.ctx.table.item.name;
+      const targetItemCode = (plan.itemPatch?.newCode ?? plan.ctx.table.item.dsan) || 'PLAIN';
+      if (!activeL1Id) {
+        const foundL1 = (await client.query<{ id: string }>(
+          `SELECT id FROM fabric_categories WHERE company_id=$1 AND parent_id IS NULL AND is_active=true AND lower(btrim(name))=lower(btrim($2)) AND ($3::text IS NULL OR fabric_stage IS NULL OR fabric_stage=$3::text) LIMIT 1`,
+          [ctxMeta.companyId, targetItemName, plan.ctx.table.item.stage],
+        )).rows[0];
+        if (foundL1) activeL1Id = foundL1.id;
+        else {
+          const ins1 = await client.query<{ id: string }>(
+            `INSERT INTO fabric_categories(company_id, parent_id, code, name, is_active, fabric_stage) VALUES ($1,NULL,$2,$2,true,$3) RETURNING id`,
+            [ctxMeta.companyId, targetItemName, stageForTree],
+          );
+          activeL1Id = ins1.rows[0].id;
+          createdCategoryIds.push(activeL1Id);
+        }
+      }
+      const ins2 = await client.query<{ id: string }>(
+        `INSERT INTO fabric_categories(company_id, parent_id, code, name, is_active, fabric_stage) VALUES ($1,$2,$3,$3,true,$4) RETURNING id`,
+        [ctxMeta.companyId, activeL1Id, targetItemCode, stageForTree],
+      );
+      activeL2Id = ins2.rows[0].id;
+      createdCategoryIds.push(activeL2Id);
+    }
+    if (plan.updateTree && activeL2Id) {
+      const l2Id = activeL2Id;
       const affectedL4Ids = [...new Set([...plan.treeMoves.map((t) => t.l4Id), ...plan.treeDeactivations.map((t) => t.l4Id)])];
       if (affectedL4Ids.length) {
         await client.query(`SELECT id FROM fabric_categories WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`, [ctxMeta.companyId, affectedL4Ids]);
@@ -1322,8 +1750,8 @@ export async function applyBulkColorCorrection(
         )).rows[0];
         if (!l3) {
           const ins3 = await client.query<{ id: string }>(
-            `INSERT INTO fabric_categories(company_id, parent_id, code, name, is_active, fabric_stage) VALUES ($1,$2,$3,$3,true,'FINISHED') RETURNING id`,
-            [ctxMeta.companyId, l2Id, colorName],
+            `INSERT INTO fabric_categories(company_id, parent_id, code, name, is_active, fabric_stage) VALUES ($1,$2,$3,$3,true,$4) RETURNING id`,
+            [ctxMeta.companyId, l2Id, colorName, stageForTree],
           );
           l3 = ins3.rows[0];
           createdCategoryIds.push(l3.id);
@@ -1334,8 +1762,8 @@ export async function applyBulkColorCorrection(
         )).rows[0];
         if (!l4) {
           const ins4 = await client.query<{ id: string }>(
-            `INSERT INTO fabric_categories(company_id, parent_id, code, name, is_active, fabric_stage) VALUES ($1,$2,$3,$3,true,'FINISHED') RETURNING id`,
-            [ctxMeta.companyId, l3.id, colorCode],
+            `INSERT INTO fabric_categories(company_id, parent_id, code, name, is_active, fabric_stage) VALUES ($1,$2,$3,$3,true,$4) RETURNING id`,
+            [ctxMeta.companyId, l3.id, colorCode, stageForTree],
           );
           createdCategoryIds.push(ins4.rows[0].id);
           treeUpdated += 1;
@@ -1360,10 +1788,10 @@ export async function applyBulkColorCorrection(
         [ctxMeta.companyId],
       );
       if (leftoverTree.rows.length) throw new BulkColorError('خطأ داخلي: بقي كود مؤقت بالشجرة — أُلغيت العملية بالكامل', 'CONFLICT');
+    }
 
-      for (const [catId, pair] of catLogMap) {
-        await logChange(client as never, opId, 'category', catId, pair.before, pair.after);
-      }
+    for (const [catId, pair] of catLogMap) {
+      await logChange(client as never, opId, 'category', catId, pair.before, pair.after);
     }
 
     // 5) تعطيل المتغيرات الفارغة المحددة فقط بعد التأكد من عدم بقاء أي توب أو كارتيلة مرتبطة
@@ -1419,9 +1847,57 @@ export async function applyBulkColorCorrection(
     }
   });
 
+  // 7) تحقق برمجي بعد التنفيذ: يُمنع تغيّر أي توب أو كارتيلة غير مستهدفة أو أي سجل لون مشترك
+  const afterNonTarget = await snapshotNonTargetState(client, ctxMeta.companyId, plan.itemId, watchedSharedColorIds);
+  if (
+    afterNonTarget.otherRollsHash !== beforeNonTarget.otherRollsHash
+    || afterNonTarget.otherCartelasHash !== beforeNonTarget.otherCartelasHash
+    || afterNonTarget.watchedColorsHash !== beforeNonTarget.watchedColorsHash
+  ) {
+    throw new BulkColorError('فشل التحقق البرمجي من العزل: تأثرت بيانات خامة غير مستهدفة أو لون مشترك — أُلغيت العملية بالكامل', 'CONFLICT');
+  }
+
+  // 8) تسجيل قرار التصحيح المعتمد ببصمة الحالة الجديدة لمنع عودة التعارض المحسوم عند إعادة التدقيق أو المزامنة
+  const postCtx = await loadItemInternalContext(client, ctxMeta.companyId, {
+    itemId: plan.itemId,
+    cartelaId: ctxMeta.cartelaId ?? null,
+  });
+  const approvedRollIds = [...new Set([...plan.changedRollIds, ...postCtx.rolls.map((r) => String(r.id))])];
+  const differsFromImportOriginal = postCtx.rolls.some((r) => {
+    const on = normText(r.orig_name);
+    const oc = normCode(r.orig_code);
+    const oin = normText(r.orig_item_name);
+    const oic = normCode(r.orig_item_code);
+    return (
+      (on && on !== normText(r.cname))
+      || (oc && oc !== normCode(r.ccode))
+      || (oin && oin !== normText(postCtx.table.item.name))
+      || (oic && oic !== normCode(postCtx.table.item.dsan))
+    );
+  });
+  const approvedDecision = {
+    version: 1,
+    itemId: plan.itemId,
+    decidedAt: new Date().toISOString(),
+    decidedByUserId: ctxMeta.userId,
+    reason: input.reason.trim(),
+    approvedFingerprint: postCtx.table.auditFingerprint ?? '',
+    approvedRollIds,
+    resolvedConflictKinds: [...new Set([
+      ...(plan.itemPatch?.changed ? ['ITEM_IDENTITY_MISMATCH'] : []),
+      ...(plan.sharedIsolations.length ? ['SHARED_OR_DUPLICATE_COLOR'] : []),
+      ...(plan.deactivatedVariants.length || plan.treeDeactivations.length ? ['EMPTY_DEF'] : []),
+      ...(plan.treeCreates.length || plan.cartelaAdditions.length ? ['MISSING_IN_TREE_OR_CARTELA'] : []),
+      ...(plan.changedRollIds.length || plan.treeMoves.length || plan.cartelaUpdates.length ? ['COLOR_NAME_OR_CODE_MISMATCH', 'STOCK_TREE_CARTELA_DIFF'] : []),
+    ])],
+    differsFromImportOriginal,
+  };
+
   const summary = {
     itemId: plan.itemId,
-    cartelaId: ctxMeta.cartelaId,
+    cartelaId: ctxMeta.cartelaId ?? null,
+    source: isImportAudit ? 'IMPORT_AUDIT' : 'CARTELA',
+    itemPatch: plan.itemPatch,
     rolls: movedRolls,
     meters: plan.totals.meters,
     kg: plan.totals.kg,
@@ -1431,38 +1907,42 @@ export async function applyBulkColorCorrection(
     variantsDeactivated,
     preservedBarcodes: plan.preserveBarcodes ? cartelaUpdated : 0,
     isolatedColorsCount: isolatedColorIds.length,
-    isolatedColors: plan.sharedIsolations,
+    isolatedColors: plan.sharedIsolations.map(({ oldColorId: _omit, ...rest }) => rest),
+    nonTargetIsolationVerified: true,
     excludedCartelas: plan.excludedCartelas.map((c) => c.serialNo),
     excludedCartelaPrevApproved: plan.excludedCartelas.map((c) => ({ cartelaId: c.id, approved: c.approved })),
     cartelaChanges: cartelaChangesLog,
     addedCartelaColorIds,
     variantChanges: variantChangesLog,
     createdCategoryIds,
+    approvedDecision,
   };
 
   await client.query(`UPDATE taxonomy_operations SET summary=$2::jsonb WHERE id=$1`, [opId, JSON.stringify(summary)]);
 
-  await client.query(
-    `INSERT INTO cartela_reconcile_actions(company_id,cartela_id,action,color_key,reason,user_id,before_state,after_state,taxonomy_operation_id,status)
-     VALUES ($1,$2,'BULK_COLOR_CORRECTION','BULK',$3,$4,$5::jsonb,$6::jsonb,$7,'APPLIED')`,
-    [
-      ctxMeta.companyId,
-      ctxMeta.cartelaId,
-      input.reason.trim(),
-      ctxMeta.userId,
-      JSON.stringify({ previewToken: plan.ctx.table.previewToken, rolls: movedRolls, isolated: plan.sharedIsolations.length }),
-      JSON.stringify(summary),
-      opId,
-    ],
-  );
+  if (ctxMeta.cartelaId) {
+    await client.query(
+      `INSERT INTO cartela_reconcile_actions(company_id,cartela_id,action,color_key,reason,user_id,before_state,after_state,taxonomy_operation_id,status)
+       VALUES ($1,$2,'BULK_COLOR_CORRECTION','BULK',$3,$4,$5::jsonb,$6::jsonb,$7,'APPLIED')`,
+      [
+        ctxMeta.companyId,
+        ctxMeta.cartelaId,
+        input.reason.trim(),
+        ctxMeta.userId,
+        JSON.stringify({ previewToken: plan.ctx.table.previewToken, rolls: movedRolls, isolated: plan.sharedIsolations.length }),
+        JSON.stringify(summary),
+        opId,
+      ],
+    );
+  }
 
   await insertAuditLog(client as never, {
     companyId: ctxMeta.companyId,
     userId: ctxMeta.userId,
-    action: 'CARTELA_BULK_COLOR_CORRECTION',
-    entityType: 'cartela_label',
-    entityId: ctxMeta.cartelaId,
-    details: { operationId: opId, itemId: plan.itemId, rolls: movedRolls, treeUpdated, cartelaUpdated, cartelaAdded, variantsDeactivated },
+    action: isImportAudit ? 'IMPORT_AUDIT_BULK_CORRECTION' : 'CARTELA_BULK_COLOR_CORRECTION',
+    entityType: isImportAudit ? 'fabric_item' : 'cartela_label',
+    entityId: isImportAudit ? plan.itemId : ctxMeta.cartelaId!,
+    details: { operationId: opId, itemId: plan.itemId, rolls: movedRolls, treeUpdated, cartelaUpdated, cartelaAdded, variantsDeactivated, nonTargetIsolationVerified: true },
   });
 
   return { operationId: opId, duplicate: false, summary };

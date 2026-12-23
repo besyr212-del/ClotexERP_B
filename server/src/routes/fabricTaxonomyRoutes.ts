@@ -10,6 +10,18 @@ import { applyDecision, listConflictGroups, previewDecision } from '../services/
 import { applyColorTable, colorInfo, infoRolls, itemInfo, loadColorTable, previewColorTable, resolvedLog, suggestOriginals } from '../services/fabricTaxonomyColorTableService.js';
 import { applyRawWarehouseReclass, previewRawWarehouseReclass } from '../services/fabricStageReclassService.js';
 import { applyCorrection, planCorrection } from '../services/fabricTaxonomyCorrectionService.js';
+import {
+  applyItemBulkColorCorrection,
+  loadItemBulkColorTable,
+  loadItemBulkRowRolls,
+  previewItemBulkColorCorrection,
+} from '../services/cartelaBulkColorService.js';
+import {
+  applyBatchImportAuditCorrection,
+  previewBatchImportAuditCorrection,
+  scanImportAuditItems,
+  type ImportAuditConflictType,
+} from '../services/importAuditBulkService.js';
 
 export type TaxonomyAction = 'edit' | 'merge' | 'move' | 'delete' | 'audit' | 'audit_imports' | 'approve_bulk' | 'view_log' | 'undo';
 
@@ -184,6 +196,154 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
     if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     try {
       const data = await withTx((c) => applyCorrection(c, { companyId: req.user!.companyId, userId: req.user!.sub, ...b.data }));
+      return reply.send({ ok: true, data });
+    } catch (e) { return fail(reply, e); }
+  });
+
+  // ── N-0235: تصحيح من تدقيق الاستيراد بالاعتماد الكامل على محرك التصحيح الجماعي N-0231 ──
+  const importAuditPerms = (user: JwtPayload | undefined) => ({
+    edit: canTaxonomy(user, 'edit'),
+    merge: canTaxonomy(user, 'merge'),
+    move: canTaxonomy(user, 'move'),
+    undo: canTaxonomy(user, 'undo'),
+    audit: canTaxonomy(user, 'audit') || canTaxonomy(user, 'audit_imports'),
+    approveBulk: canTaxonomy(user, 'approve_bulk'),
+  });
+  const bulkEditRowSchema = z.object({
+    rowKey: z.string().trim().min(1).max(160),
+    rollIds: z.array(uuid).max(5000).optional(),
+    targetName: z.string().trim().max(200),
+    targetCode: z.string().trim().max(100),
+    addToCartela: z.boolean().optional(),
+    deactivateEmpty: z.boolean().optional(),
+    isolateShared: z.boolean().optional(),
+  });
+  const bulkTargetsSchema = z.object({
+    stock: z.boolean().optional(),
+    tree: z.boolean().optional(),
+    cartelaIds: z.array(uuid).max(200).optional(),
+    preserveBarcodes: z.boolean().optional(),
+    regenerateBarcodes: z.boolean().optional(),
+    autoIsolateShared: z.boolean().optional(),
+    isolateAllShared: z.boolean().optional(),
+  }).optional();
+  const itemPatchSchema = z.object({
+    name: z.string().trim().max(200).nullable().optional(),
+    code: z.string().trim().max(100).nullable().optional(),
+  }).nullable().optional();
+
+  app.get('/import-audit/items', { preHandler: guard('audit_imports') }, async (req, reply) => {
+    const q = z.object({
+      q: z.string().max(150).optional(),
+      stage: z.enum(['ALL', 'RAW', 'FINISHED']).optional(),
+      conflictType: z.enum([
+        'ITEM_IDENTITY_MISMATCH', 'COLOR_NAME_OR_CODE_MISMATCH', 'CODE_SWAP_OR_INTERNAL_CONFLICT',
+        'STOCK_TREE_CARTELA_DIFF', 'SHARED_OR_DUPLICATE_COLOR', 'EMPTY_DEF',
+        'MISSING_IN_TREE_OR_CARTELA', 'CONFLICTING_IMPORT_SOURCES',
+      ]).optional(),
+      status: z.enum(['ALL', 'OPEN', 'MANUAL_REVIEW', 'APPROVED_RESOLVED', 'REOPENED', 'CLEAN']).optional(),
+      sort: z.enum(['conflicts', 'rolls', 'meters', 'name']).optional(),
+    }).safeParse(req.query);
+    if (!q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      const data = await scanImportAuditItems(getPool() as never, req.user!.companyId, {
+        q: q.data.q,
+        stage: q.data.stage,
+        conflictType: (q.data.conflictType ?? '') as ImportAuditConflictType | '',
+        status: q.data.status,
+        sort: q.data.sort,
+      });
+      return reply.send({ ok: true, data, permissions: importAuditPerms(req.user) });
+    } catch (e) { return fail(reply, e); }
+  });
+
+  app.get('/import-audit/items/:itemId/bulk-table', { preHandler: guard('audit_imports') }, async (req, reply) => {
+    const p = z.object({ itemId: uuid }).safeParse(req.params);
+    if (!p.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      const data = await loadItemBulkColorTable(getPool() as never, req.user!.companyId, p.data.itemId);
+      return reply.send({ ok: true, data, permissions: importAuditPerms(req.user) });
+    } catch (e) { return fail(reply, e); }
+  });
+
+  app.get('/import-audit/items/:itemId/bulk-rolls', { preHandler: guard('audit_imports') }, async (req, reply) => {
+    const p = z.object({ itemId: uuid }).safeParse(req.params);
+    const q = z.object({ rowKey: z.string().trim().min(1).max(160) }).safeParse(req.query);
+    if (!p.success || !q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      const rolls = await loadItemBulkRowRolls(getPool() as never, req.user!.companyId, p.data.itemId, q.data.rowKey);
+      return reply.send({ ok: true, data: { rolls } });
+    } catch (e) { return fail(reply, e); }
+  });
+
+  app.post('/import-audit/items/:itemId/bulk-preview', { preHandler: guard('audit_imports') }, async (req, reply) => {
+    const p = z.object({ itemId: uuid }).safeParse(req.params);
+    const b = z.object({
+      rows: z.array(bulkEditRowSchema).max(500),
+      targets: bulkTargetsSchema,
+      itemPatch: itemPatchSchema,
+    }).safeParse(req.body ?? {});
+    if (!p.success || !b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      const data = await previewItemBulkColorCorrection(getPool() as never, req.user!.companyId, p.data.itemId, {
+        rows: b.data.rows,
+        targets: { ...b.data.targets, autoIsolateShared: true },
+        itemPatch: b.data.itemPatch,
+      });
+      return reply.send({ ok: true, data });
+    } catch (e) { return fail(reply, e); }
+  });
+
+  app.post('/import-audit/items/:itemId/bulk-apply', { preHandler: guard('approve_bulk') }, async (req, reply) => {
+    const p = z.object({ itemId: uuid }).safeParse(req.params);
+    const b = z.object({
+      rows: z.array(bulkEditRowSchema).max(500),
+      targets: bulkTargetsSchema,
+      itemPatch: itemPatchSchema,
+      previewToken: z.string().trim().max(120).nullable().optional(),
+      reason,
+      requestKey: key,
+    }).safeParse(req.body ?? {});
+    if (!p.success || !b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      const data = await withTx((c) => applyItemBulkColorCorrection(
+        c as never,
+        { companyId: req.user!.companyId, userId: req.user!.sub, itemId: p.data.itemId, source: 'IMPORT_AUDIT' },
+        {
+          rows: b.data.rows,
+          targets: { ...b.data.targets, autoIsolateShared: true },
+          itemPatch: b.data.itemPatch,
+          previewToken: b.data.previewToken,
+          reason: b.data.reason,
+          requestKey: b.data.requestKey,
+        },
+      ));
+      return reply.send({ ok: true, data });
+    } catch (e) { return fail(reply, e); }
+  });
+
+  app.post('/import-audit/batch-preview', { preHandler: guard('audit_imports') }, async (req, reply) => {
+    const b = z.object({ itemIds: z.array(uuid).min(1).max(200) }).safeParse(req.body ?? {});
+    if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      const data = await previewBatchImportAuditCorrection(getPool() as never, req.user!.companyId, b.data.itemIds);
+      return reply.send({ ok: true, data });
+    } catch (e) { return fail(reply, e); }
+  });
+
+  app.post('/import-audit/batch-apply', { preHandler: guard('approve_bulk') }, async (req, reply) => {
+    const b = z.object({
+      items: z.array(z.object({ itemId: uuid, previewToken: z.string().trim().max(120).nullable().optional() })).min(1).max(200),
+      reason,
+      requestKey: key,
+    }).safeParse(req.body ?? {});
+    if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      const data = await withTx((c) => applyBatchImportAuditCorrection(
+        c as never,
+        { companyId: req.user!.companyId, userId: req.user!.sub },
+        b.data,
+      ));
       return reply.send({ ok: true, data });
     } catch (e) { return fail(reply, e); }
   });

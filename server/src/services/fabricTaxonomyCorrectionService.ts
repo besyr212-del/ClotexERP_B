@@ -10,6 +10,7 @@ import { findFabricItemByNameAndCode, resolveFabricItemInternalCode } from '../u
 import { findColorConflictForItem } from '../utils/classificationConflict.js';
 import { applyRelink } from './fabricTaxonomyService.js';
 import { resolveIsolatedColorForItem } from '../utils/isolatedColorResolver.js';
+import { getApprovedCorrectionRollIds } from './taxonomyApprovedDecisions.js';
 
 type Db = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 
@@ -24,6 +25,7 @@ export interface CorrectionPlan { groups: PlanGroup[]; excluded: ExcludedRow[]; 
 
 export async function planCorrection(companyId: string, opts: { batchIds?: string[]; onlyRollIds?: string[] }, db: Db): Promise<CorrectionPlan> {
   const report = await runImportAudit(companyId, { batchIds: opts.batchIds ?? [], files: [] }, db as never);
+  const approvedRollIds = await getApprovedCorrectionRollIds(db, companyId);
   const only = opts.onlyRollIds?.length ? new Set(opts.onlyRollIds) : null;
   const excluded: ExcludedRow[] = [];
   const ex = (r: AuditRowOut, reason: string) => excluded.push({ rollId: r.rollId, barcode: r.barcode, batchId: r.batchId, rowNo: r.rowNo, reason, category: r.category, confidence: r.confidence });
@@ -44,6 +46,7 @@ export async function planCorrection(companyId: string, opts: { batchIds?: strin
   for (const r of report.rows) {
     if (r.category === 'MATCH') continue;
     if (only && (!r.rollId || !only.has(r.rollId))) continue;
+    if (r.rollId && approvedRollIds.has(r.rollId)) { ex(r, 'مشمول بقرار تصحيح معتمد — لا يُعاد لقيمة الاستيراد القديمة'); continue; }
     if (r.category === 'UNDETERMINED') { ex(r, 'تعذّر تحديد المصدر'); continue; }
     if (r.category === 'FORMAT_ONLY') { ex(r, 'اختلاف تنسيق فقط — يحتاج قراراً'); continue; }
     if (r.confidence !== 'HIGH') { ex(r, 'ثقة غير عالية (المصدر غير مؤكد)'); continue; }

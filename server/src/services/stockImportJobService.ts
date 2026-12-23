@@ -11,7 +11,7 @@ import {
   applyPurchaseImportMaterialCodes,
   ensureFabricCategoryChainFromImport,
 } from '../utils/purchaseImportMaterialCodes.js';
-import { buildAutoInternalCode } from '../utils/importItemCodes.js';
+import { allocateUniqueInternalCode, buildAutoInternalCode } from '../utils/importItemCodes.js';
 import {
   resolveStockImportItemCodes,
   type StockImportLayout,
@@ -502,7 +502,7 @@ export async function ensureItem(
       await client.query(`UPDATE fabric_items SET fabric_stage=$3 WHERE id=$1 AND company_id=$2 AND fabric_stage IS NULL`, [found.id, companyId, prepared.fabricStage]);
     }
     if (found) return { id: found.id, created: false };
-    internalCode = await resolveFabricItemInternalCode(client, companyId, materialName, matCode);
+    internalCode = await resolveFabricItemInternalCode(client, companyId, materialName, matCode, prepared.fabricStage ?? null);
   } else {
     const existingByName = await client.query<{ id: string }>(
       `SELECT id FROM fabric_items
@@ -519,15 +519,8 @@ export async function ensureItem(
     }
   }
 
-  // internal_code فريد بالشركة (حتى للمعطّلة): نضمن عدم الاصطدام دون المساس بكود المورّد التجاري.
-  for (let n = 0; ; n += 1) {
-    const candidate = n === 0 ? internalCode : `${internalCode}-${n + 1}`;
-    const taken = await client.query(
-      `SELECT 1 FROM fabric_items WHERE company_id = $1 AND lower(btrim(internal_code)) = lower(btrim($2)) LIMIT 1`,
-      [companyId, candidate],
-    );
-    if (!taken.rows.length) { internalCode = candidate; break; }
-  }
+  // internal_code فريد بالشركة (مع احترام المرحلة خام/جاهز وحتى المعطّلة): نضمن عدم الاصطدام دون المساس بكود المورّد التجاري.
+  internalCode = await allocateUniqueInternalCode(client, companyId, internalCode, { stage: prepared.fabricStage ?? null });
 
   const supplierCode = prepared.materialCode.trim() || null;
   const inserted = await client.query<{ id: string }>(

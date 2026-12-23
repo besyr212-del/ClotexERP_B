@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { looksLikeUniqueDesignSku } from './importMaterialCodeResolver.js';
-import { buildAutoInternalCode } from './importItemCodes.js';
+import { allocateUniqueInternalCode, buildAutoInternalCode } from './importItemCodes.js';
 
 function norm(value: string): string {
   return value.trim().toLowerCase();
@@ -77,17 +77,17 @@ export function buildFabricItemInternalCode(materialName: string, designCode: st
   return `${name}::${code}`;
 }
 
-/** When plain code is taken by another name, use IMP-prefixed code. */
+/** When plain code is taken by another name or stage, generate a unique internal_code without changing supplier_code. */
 export async function resolveFabricItemInternalCode(
   db: Pick<PoolClient, 'query'>,
   companyId: string,
   materialName: string,
   designCode: string,
+  stage?: 'RAW' | 'FINISHED' | null,
 ): Promise<string> {
   const preferred = buildFabricItemInternalCode(materialName, designCode);
   const collision = await findFabricItemCodeCollision(db, companyId, materialName, designCode);
-  if (!collision) return preferred;
-
   const slug = materialName.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 32).toUpperCase();
-  return `IMP-${slug}-${designCode.trim().toUpperCase()}`;
+  const base = collision ? `IMP-${slug}-${designCode.trim().toUpperCase()}` : preferred;
+  return allocateUniqueInternalCode(db, companyId, base, { stage: stage ?? null });
 }

@@ -1,4 +1,5 @@
-import { findFabricItemByNameAndCode, resolveFabricItemInternalCode } from '../utils/fabricItemIdentity.js';
+import { findFabricItemByNameAndCode, resolveFabricItemInternalCode, stageMatchSql } from '../utils/fabricItemIdentity.js';
+import { allocateUniqueInternalCode } from '../utils/importItemCodes.js';
 import { assertFreshVersion } from './realtimeSync.js';
 import { PURCHASE_NEEDS_PRICING_SQL, PURCHASE_PRICING_STATE_SQL } from './pricingQueueService.js';
 import { checkCategoryNode } from './fabricCategoryGuard.js';
@@ -97,34 +98,29 @@ async function findOrCreateFabricItem(
   } else if (designCode) {
     const byCode = await client.query<{ id: string }>(
       `SELECT id FROM fabric_items
-       WHERE company_id=$1 AND (lower(trim(internal_code))=lower(trim($2)) OR lower(trim(coalesce(supplier_code,'')))=lower(trim($2)))
-       ORDER BY created_at LIMIT 1`,
-      [companyId, designCode],
+       WHERE company_id=$1
+         AND (lower(trim(internal_code))=lower(trim($2)) OR lower(trim(coalesce(supplier_code,'')))=lower(trim($2)))
+         AND ${stageMatchSql(3)}
+       ORDER BY (fabric_stage IS NULL), created_at LIMIT 1`,
+      [companyId, designCode, stage],
     );
     if (byCode.rows.length) return byCode.rows[0].id;
   } else if (materialName) {
     const byName = await client.query<{ id: string }>(
       `SELECT id FROM fabric_items
        WHERE company_id=$1 AND lower(trim(name))=lower(trim($2))
-       ORDER BY created_at LIMIT 1`,
-      [companyId, materialName],
+         AND ${stageMatchSql(3)}
+       ORDER BY (fabric_stage IS NULL), created_at LIMIT 1`,
+      [companyId, materialName, stage],
     );
     if (byName.rows.length) return byName.rows[0].id;
   }
 
   let internalCode = materialName && designCode
-    ? await resolveFabricItemInternalCode(client, companyId, materialName, designCode)
+    ? await resolveFabricItemInternalCode(client, companyId, materialName, designCode, stage)
     : (designCode || `AUTO-${slugCode(materialName || 'ITEM')}`);
-  // internal_code فريد بالشركة: لا نصطدم بخامة أخرى (حتى المعطّلة) ولا نغيّر الكود التجاري المحفوظ بـ supplier_code
-  const stageSuffix = stage === 'RAW' ? '-RAW' : stage === 'FINISHED' ? '-FIN' : '';
-  for (let n = 0; ; n += 1) {
-    const candidate = n === 0 ? internalCode : n === 1 && stageSuffix ? `${internalCode}${stageSuffix}` : `${internalCode}-${n + 1}`;
-    const taken = await client.query(
-      `SELECT 1 FROM fabric_items WHERE company_id=$1 AND lower(trim(internal_code))=lower(trim($2)) LIMIT 1`,
-      [companyId, candidate],
-    );
-    if (!taken.rows.length) { internalCode = candidate; break; }
-  }
+  // internal_code فريد بالشركة (مع احترام المرحلة خام/جاهز وحتى المعطّلة): لا نصطدم بخامة أخرى ولا نغيّر الكود التجاري المحفوظ بـ supplier_code
+  internalCode = await allocateUniqueInternalCode(client, companyId, internalCode, { stage });
   const ins = await client.query<{ id: string }>(
     `INSERT INTO fabric_items (company_id, name, internal_code, supplier_code, is_active, fabric_stage)
      VALUES ($1,$2,$3,$4,true,$5)
