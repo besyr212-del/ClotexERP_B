@@ -231,7 +231,7 @@ export const ExternalBilling = () => {
 
     {tab === 'lines' && <>
       <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-white p-2 text-sm">
-        <input className="min-w-48 flex-1 rounded border p-2" placeholder="بحث: إرسالية / مورد / ورقة المورد / خامة" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className="min-w-48 flex-1 rounded border p-2" placeholder="بحث: مستند الاستلام (DS0000012 أو 12) / إرسالية / مورد / ورقة المورد / خامة" value={search} onChange={(e) => setSearch(e.target.value)} />
         <SmartPartySearch options={suppliers.map(([id, n]) => ({ id: String(id), name: String(n ?? '') }))} selectedId={supplierId} onSelect={(id: string) => { setSupplierId(id); }} placeholder="كل الموردين" className="min-w-[200px]" />
         <select className="rounded border p-2" aria-label="الحالة" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">كل الحالات</option><option value="PENDING">بانتظار التسعير</option><option value="PRICED">مسعّر غير مفوتر</option><option value="INVOICED">مفوتر</option><option value="EXCLUDED">مستبعد</option></select>
         <button type="button" className="rounded border px-3 py-2 font-bold" onClick={() => setSel(new Set(priceable.map((l) => l.id)))}>تحديد غير المفوتر</button>
