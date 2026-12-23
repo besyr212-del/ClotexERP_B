@@ -1322,7 +1322,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, data });
   });
 
-  /** N-0233: معاينة وتنفيذ التعطيل الجماعي أو إعادة التفعيل للأتواب (ذري بالكامل + سبب إلزامي + سجل تدقيق). */
+  /** N-0234: معاينة وتنفيذ التعطيل الجماعي أو إعادة التفعيل للأتواب (ذري بالكامل + سبب إلزامي + سجل تدقيق). */
   const bulkStatusPreviewSchema = z.object({
     rollIds: z.array(z.string().uuid('معرّف التوب غير صالح')).min(1, 'يجب تحديد توب واحد على الأقل').max(500),
     action: z.enum(['DEACTIVATE', 'REACTIVATE']),
