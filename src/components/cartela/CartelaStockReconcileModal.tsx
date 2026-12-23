@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, CheckCircle2, RotateCcw, Settings2, X } from 'lucide-react';
+import { ArrowLeftRight, CheckCircle2, Layers, RotateCcw, Settings2, X } from 'lucide-react';
 import {
   approveStockReconcile,
   fetchReconcileActions,
@@ -20,6 +20,7 @@ import {
 } from '../../lib/api/cartelaApi';
 import { useToast } from '../NonBlockingToast';
 import { TaxonomyAuditModal } from './CartelaTreeColorsModal';
+import { CartelaBulkColorModal } from './CartelaBulkColorModal';
 import type { TaxonomyScope } from '../../pages/inventory/TaxonomyManager';
 import { ColorSortSelect } from './ColorSortSelect';
 import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
@@ -39,7 +40,7 @@ export const REVIEW_META: Record<ReviewState, { label: string; cls: string }> = 
   APPROVED: { label: 'معتمدة', cls: 'bg-emerald-100 text-emerald-800' },
   NEW_DIFFERENCES: { label: 'ظهرت اختلافات جديدة', cls: 'bg-red-100 text-red-800' },
 };
-const ACTION_LABEL: Record<ReconcileAction, string> = {
+const ACTION_LABEL: Record<string, string> = {
   ADOPT_TREE: 'اعتماد تصنيف الشجرة',
   ADOPT_STOCK: 'اعتماد تصنيف المخزون',
   ADOPT_CARTELA: 'اعتماد الكارتيلة',
@@ -48,6 +49,7 @@ const ACTION_LABEL: Record<ReconcileAction, string> = {
   MERGE_INTO: 'دمج في اللون الصحيح وتعطيل الخاطئ',
   CARTELA_ONLY: 'إضافة للكارتيلة فقط',
   SWAP_CODES: 'تبديل الأكواد بين لونين',
+  BULK_COLOR_CORRECTION: 'التصحيح الجماعي للألوان والأكواد',
   DEFER: 'تأجيل المراجعة',
 };
 const num = (n: number) => Number(n).toLocaleString('en', { maximumFractionDigits: 3 });
@@ -158,6 +160,7 @@ export function CartelaStockReconcileModal({ cartelaId, onClose, onChanged }: { 
   const [colorSort, setColorSort] = useState<ColorSortMode>(DEFAULT_COLOR_SORT_MODE);
   const [refreshing, setRefreshing] = useState(false);
   const [auditScope, setAuditScope] = useState<TaxonomyScope | null>(null);
+  const [showBulkModal, setShowBulkModal] = useState(false);
   const auditMutatedRef = useRef(false);
   const [reqKey, setReqKey] = useState(newKey());
 
@@ -364,6 +367,17 @@ export function CartelaStockReconcileModal({ cartelaId, onClose, onChanged }: { 
                 data-testid="open-swap-codes"
               >
                 <ArrowLeftRight className="h-3.5 w-3.5" /> تبديل كودين
+              </button>
+            )}
+            {data && (
+              <button
+                type="button"
+                onClick={() => setShowBulkModal(true)}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                title={perm.approveBulk ? 'فتح التصحيح الجماعي لكل ألوان الخامة والأكواد في جدول واحد' : 'عرض جدول التصحيح الجماعي (اعتماد التغييرات يتطلب taxonomy.approve_bulk)'}
+                data-testid="open-bulk-color-correction"
+              >
+                <Layers className="h-3.5 w-3.5" /> التصحيح الجماعي للألوان والأكواد
               </button>
             )}
             {data && (
@@ -610,6 +624,14 @@ export function CartelaStockReconcileModal({ cartelaId, onClose, onChanged }: { 
         </div>
       </div>
       {auditScope && <TaxonomyAuditModal scope={auditScope} onClose={() => void closeAudit()} />}
+      {showBulkModal && (
+        <CartelaBulkColorModal
+          cartelaId={cartelaId}
+          chosenItemId={data?.fabricItemId ?? chosenItemId}
+          onClose={() => setShowBulkModal(false)}
+          onApplied={async () => { onChanged(); await load(true); }}
+        />
+      )}
     </div>
   );
 }

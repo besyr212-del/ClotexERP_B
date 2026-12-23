@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { cleanString } from './importColumnDetector.js';
 import { commercialColorCode } from './colorIdentity.js';
+import { resolveIsolatedColorForItem } from './isolatedColorResolver.js';
 
 export function isPlaceholderColorCode(code: string): boolean {
   const c = cleanString(code).toLowerCase();
@@ -37,11 +38,26 @@ export async function resolveFabricColorForImport(
     colorCode?: unknown;
     supplierColorCode?: unknown;
   },
-  opts: { createIfMissing: boolean; rowNo?: number },
+  opts: { createIfMissing: boolean; rowNo?: number; itemId?: string | null },
 ): Promise<{ id: string | null; created: boolean }> {
   const { nameAr, nameTr, colorCode, supplierColorCode } = resolveImportColorLabels(nd);
   if (!nameAr && !nameTr && !colorCode && !supplierColorCode) {
     return { id: null, created: false };
+  }
+
+  // عند تمرير معرّف الخامة الفعلي: عزل صارم لكل خامة حتى لا تعيد عمليات الاستيراد ربط الألوان بين خامتين
+  if (opts.itemId) {
+    const isolated = await resolveIsolatedColorForItem(client, {
+      companyId,
+      itemId: opts.itemId,
+      nameAr,
+      nameTr,
+      colorCode,
+      supplierColorCode,
+      allowCreate: opts.createIfMissing,
+      matchCodeAsCommercial: true,
+    });
+    return { id: isolated.id, created: isolated.created };
   }
 
   const tryFind = async (sql: string, value: string, extra?: string): Promise<string | null> => {

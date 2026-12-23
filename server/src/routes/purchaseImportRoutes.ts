@@ -1061,6 +1061,7 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
           {
             createIfMissing: batch.import_mode === 'CREATE_MISSING_MASTER_DATA',
             rowNo: row.row_no,
+            itemId,
           },
         );
         const colorId = colorResolved.id;

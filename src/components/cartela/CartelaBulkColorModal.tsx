@@ -1,0 +1,908 @@
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Eye, Layers, RefreshCw, ShieldAlert, Sparkles, X } from 'lucide-react';
+import {
+  applyBulkColors,
+  fetchBulkColorTable,
+  fetchBulkRowRolls,
+  previewBulkColors,
+  type BulkColorRow,
+  type BulkColorTableResult,
+  type BulkEditRowInput,
+  type BulkPreviewResult,
+  type BulkRollDetail,
+  type ReconcilePermissions,
+} from '../../lib/api/cartelaApi';
+import { useToast } from '../NonBlockingToast';
+import { ColorSortSelect } from './ColorSortSelect';
+import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
+
+type BulkFilter = 'ALL' | 'CONFLICTS' | 'SHARED' | 'EMPTY' | 'MISSING_CARTELA' | 'EDITED';
+
+interface DraftRow {
+  targetName: string;
+  targetCode: string;
+  addToCartela: boolean;
+  deactivateEmpty: boolean;
+  isolateShared: boolean;
+}
+
+const num = (n: number) => Number(n || 0).toLocaleString('en', { maximumFractionDigits: 3 });
+const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `bk-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
+const ROLL_STATUS_AR: Record<string, string> = {
+  AVAILABLE: 'متاح',
+  RESERVED: 'محجوز',
+  SOLD: 'مباع',
+  AT_EXTERNAL_JOB: 'مصنعية خارجية',
+  INACTIVE: 'غير فعال',
+};
+
+const ROW_STATUS_CLS: Record<BulkColorRow['status'], string> = {
+  MATCHED: 'bg-emerald-100 text-emerald-800',
+  DIFFERS: 'bg-red-100 text-red-800',
+  MISSING_IN_CARTELA: 'bg-amber-100 text-amber-800',
+  STOCK_NOT_IN_TREE: 'bg-orange-100 text-orange-800',
+  EMPTY_DEF: 'bg-sky-100 text-sky-800',
+  CARTELA_ONLY: 'bg-purple-100 text-purple-800',
+};
+
+function isDraftChanged(row: BulkColorRow, d?: DraftRow): boolean {
+  if (!d) return false;
+  return (
+    d.targetName.trim() !== row.defaultTargetName.trim()
+    || d.targetCode.trim().toUpperCase() !== row.defaultTargetCode.trim().toUpperCase()
+    || d.addToCartela
+    || d.deactivateEmpty
+    || d.isolateShared
+  );
+}
+
+export function CartelaBulkColorModal({
+  cartelaId,
+  chosenItemId,
+  onClose,
+  onApplied,
+}: {
+  cartelaId: string;
+  chosenItemId?: string | null;
+  onClose: () => void;
+  onApplied: () => void | Promise<void>;
+}) {
+  const { showToast } = useToast();
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [err, setErr] = useState('');
+  const [data, setData] = useState<BulkColorTableResult | null>(null);
+  const [perm, setPerm] = useState<ReconcilePermissions>({ move: false, edit: false, undo: false, merge: false, audit: false, approveBulk: false });
+  const [pickedItemId, setPickedItemId] = useState<string | null>(chosenItemId ?? null);
+  const [drafts, setDrafts] = useState<Record<string, DraftRow>>({});
+  const [filter, setFilter] = useState<BulkFilter>('ALL');
+  const [search, setSearch] = useState('');
+  const [colorSort, setColorSort] = useState<ColorSortMode>(DEFAULT_COLOR_SORT_MODE);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [rollsCache, setRollsCache] = useState<Record<string, BulkRollDetail[]>>({});
+  const [rollsLoadingKey, setRollsLoadingKey] = useState<string | null>(null);
+  const [updateStock, setUpdateStock] = useState(true);
+  const [updateTree, setUpdateTree] = useState(true);
+  const [selectedCartelas, setSelectedCartelas] = useState<Set<string>>(new Set([cartelaId]));
+  const [reason, setReason] = useState('');
+  const [preview, setPreview] = useState<BulkPreviewResult | null>(null);
+  const [showAllBarcodes, setShowAllBarcodes] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [reqKey, setReqKey] = useState(newKey);
+
+  const canApply = Boolean(perm.approveBulk);
+  const canPreview = Boolean(perm.audit || perm.edit || perm.approveBulk);
+
+  const initDrafts = (rows: BulkColorRow[]) => {
+    const next: Record<string, DraftRow> = {};
+    for (const r of rows) {
+      next[r.rowKey] = {
+        targetName: r.defaultTargetName,
+        targetCode: r.defaultTargetCode,
+        addToCartela: false,
+        deactivateEmpty: false,
+        isolateShared: false,
+      };
+    }
+    return next;
+  };
+
+  const load = useCallback(async (background = false, explicitItemId?: string | null) => {
+    setErr('');
+    if (background) setRefreshing(true);
+    else setLoading(true);
+    try {
+      const targetItem = explicitItemId !== undefined ? explicitItemId : pickedItemId;
+      const res = await fetchBulkColorTable(cartelaId, targetItem);
+      setData(res.data);
+      setPerm(res.permissions);
+      setDrafts(initDrafts(res.data.rows));
+      setRollsCache({});
+      setExpandedKey(null);
+      setPreview(null);
+      setSelectedCartelas(new Set((res.data.linkedCartelas ?? []).map((c) => c.id)));
+      setReqKey(newKey());
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'تعذّر تحميل جدول التصحيح الجماعي');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [cartelaId, pickedItemId]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const updateDraft = (rowKey: string, patch: Partial<DraftRow>) => {
+    setPreview(null);
+    setReqKey(newKey());
+    setDrafts((prev) => {
+      const cur = prev[rowKey];
+      if (!cur) return prev;
+      return { ...prev, [rowKey]: { ...cur, ...patch } };
+    });
+  };
+
+  const toggleRolls = async (row: BulkColorRow) => {
+    if (expandedKey === row.rowKey) {
+      setExpandedKey(null);
+      return;
+    }
+    setExpandedKey(row.rowKey);
+    if (!row.colorId || rollsCache[row.rowKey]) return;
+    setRollsLoadingKey(row.rowKey);
+    try {
+      const rolls = await fetchBulkRowRolls(cartelaId, row.rowKey, data?.item.id ?? pickedItemId);
+      setRollsCache((prev) => ({ ...prev, [row.rowKey]: rolls }));
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر جلب تفاصيل الأتواب' });
+    } finally {
+      setRollsLoadingKey(null);
+    }
+  };
+
+  const editedCount = useMemo(
+    () => (data?.rows ?? []).filter((r) => isDraftChanged(r, drafts[r.rowKey])).length,
+    [data, drafts],
+  );
+
+  const visibleRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = (data?.rows ?? []).filter((r) => {
+      if (filter === 'CONFLICTS' && !r.conflicts.length) return false;
+      if (filter === 'SHARED' && !r.isShared) return false;
+      if (filter === 'EMPTY' && !r.isEmpty) return false;
+      if (filter === 'MISSING_CARTELA' && !r.canAddToCartela) return false;
+      if (filter === 'EDITED' && !isDraftChanged(r, drafts[r.rowKey])) return false;
+      if (!q) return true;
+      const hay = [
+        r.originalImport.label,
+        r.tree?.name, r.tree?.code,
+        r.stock?.name, r.stock?.code,
+        r.cartela?.name, r.cartela?.code, r.cartela?.barcodeCode,
+        drafts[r.rowKey]?.targetName, drafts[r.rowKey]?.targetCode,
+      ].filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+    return sortColorEntries(
+      list,
+      (r) => drafts[r.rowKey]?.targetCode ?? r.defaultTargetCode,
+      (r) => drafts[r.rowKey]?.targetName ?? r.defaultTargetName,
+      colorSort,
+      (r) => r.rowKey,
+    );
+  }, [data, filter, search, drafts, colorSort]);
+
+  const fillFrom = (mode: 'CARTELA' | 'TREE' | 'ORIGINAL') => {
+    if (!data) return;
+    setPreview(null);
+    setReqKey(newKey());
+    setDrafts((prev) => {
+      const next = { ...prev };
+      let touched = 0;
+      for (const r of data.rows) {
+        const cur = next[r.rowKey];
+        if (!cur) continue;
+        if (mode === 'CARTELA' && r.cartela) {
+          next[r.rowKey] = { ...cur, targetName: r.cartela.name, targetCode: r.cartela.code };
+          touched += 1;
+        } else if (mode === 'TREE' && r.tree) {
+          next[r.rowKey] = { ...cur, targetName: r.tree.name, targetCode: r.tree.code };
+          touched += 1;
+        } else if (mode === 'ORIGINAL' && r.originalImport.hasSource && r.originalImport.entries.length === 1) {
+          const oe = r.originalImport.entries[0];
+          if (oe.name && oe.code) {
+            next[r.rowKey] = { ...cur, targetName: oe.name, targetCode: oe.code };
+            touched += 1;
+          }
+        }
+      }
+      if (touched === 0) showToast({ type: 'info', message: 'لا توجد صفوف مؤهّلة لهذه التعبئة' });
+      else showToast({ type: 'success', message: `تمت تعبئة ${touched} صفاً للمراجعة (لم يُحفظ شيء بعد)` });
+      return next;
+    });
+  };
+
+  const buildPayloadRows = (): BulkEditRowInput[] => {
+    if (!data) return [];
+    const out: BulkEditRowInput[] = [];
+    for (const r of data.rows) {
+      const d = drafts[r.rowKey];
+      if (!d) continue;
+      if (!isDraftChanged(r, d)) continue;
+      out.push({
+        rowKey: r.rowKey,
+        targetName: d.targetName.trim() || r.defaultTargetName,
+        targetCode: d.targetCode.trim() || r.defaultTargetCode,
+        addToCartela: d.addToCartela || undefined,
+        deactivateEmpty: d.deactivateEmpty || undefined,
+        isolateShared: d.isolateShared || undefined,
+      });
+    }
+    return out;
+  };
+
+  const doPreview = async () => {
+    if (!data) return;
+    const rows = buildPayloadRows();
+    if (!rows.length) {
+      showToast({ type: 'info', message: 'عدّل لوناً واحداً على الأقل أو اختر إضافة/تعطيل/عزل قبل المعاينة' });
+      return;
+    }
+    setBusy(true);
+    setPreview(null);
+    setShowAllBarcodes(false);
+    try {
+      const pv = await previewBulkColors(cartelaId, {
+        chosenItemId: data.item.id ?? pickedItemId,
+        rows,
+        targets: {
+          stock: updateStock,
+          tree: updateTree,
+          cartelaIds: [...selectedCartelas],
+          preserveBarcodes: true,
+        },
+      });
+      setPreview(pv);
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّرت المعاينة' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doApply = async () => {
+    if (!data || !preview?.ok) return;
+    const rows = buildPayloadRows();
+    if (!rows.length) return;
+    setBusy(true);
+    try {
+      const res = await applyBulkColors(cartelaId, {
+        chosenItemId: data.item.id ?? pickedItemId,
+        rows,
+        targets: {
+          stock: updateStock,
+          tree: updateTree,
+          cartelaIds: [...selectedCartelas],
+          preserveBarcodes: true,
+        },
+        previewToken: preview.previewToken,
+        reason: reason.trim(),
+        requestKey: reqKey,
+      });
+      const s = res.summary ?? {};
+      showToast({
+        type: 'success',
+        message: `تم اعتماد التصحيح الجماعي (${s.rolls ?? 0} توب · ${s.treeNodesUpdated ?? 0} عقدة شجرة · ${s.cartelaColorsUpdated ?? 0} لون محدّث · ${s.cartelaColorsAdded ?? 0} مضاف للكارتيلة) — قابل للتراجع من سجل الإجراءات`,
+      });
+      setReason('');
+      await onApplied();
+      await load(true);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'تعذّر اعتماد التصحيح الجماعي';
+      showToast({ type: 'error', message: msg });
+      if (/تغيّرت البيانات|STALE_PREVIEW/.test(msg)) {
+        setPreview(null);
+        await load(true);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderRollDetailsPanel = (r: BulkColorRow) => {
+    const rolls = rollsCache[r.rowKey];
+    const loadingHere = rollsLoadingKey === r.rowKey;
+    return (
+      <div className="space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/50 p-2.5 text-xs" data-testid={`bulk-rolls-panel-${r.rowKey}`}>
+        {r.isShared && (
+          <div className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
+            <b>⚠ لون مشترك مع خامات/سجلات أخرى (سيُعزل تلقائياً لهذه الخامة فقط):</b>{' '}
+            {r.sharing.isGlobal && <span className="mr-1 font-bold">تعريف عام بلا شركة · </span>}
+            {r.sharing.unlinkedCartelas > 0 && <span className="mr-1">{r.sharing.unlinkedCartelas} كارتيلة غير مرتبطة · </span>}
+            {r.sharing.otherItems.map((o) => `${o.name}${o.code ? ` (${o.code})` : ''} — ${o.rolls} توب${o.otherCompany ? ' [فرع آخر]' : ''}`).join(' · ')}
+          </div>
+        )}
+        {r.originalImport.noSourceRolls > 0 && (
+          <div className="text-[11px] text-slate-600">
+            ملاحظة: {r.originalImport.noSourceRolls} من أتواب هذا اللون بدون مرجع استيراد أصلي مرتبط بـ <span className="font-mono">created_roll_id</span> (لا يتم التخمين بالكميات أو الأمتار).
+          </div>
+        )}
+        {!r.colorId ? (
+          <div className="text-slate-600">تعريف بلا سجل مخزون مرتبط حالياً (0 توب).</div>
+        ) : loadingHere ? (
+          <div className="text-indigo-700">جارٍ تحميل تفاصيل الأتواب…</div>
+        ) : !rolls?.length ? (
+          <div className="text-slate-600">لا توجد أتواب فعالة مرتبطة بهذا اللون في هذه الخامة (0 توب).</div>
+        ) : (
+          <div className="max-h-52 overflow-auto rounded border border-slate-200 bg-white">
+            <table className="w-full min-w-[520px] text-right text-[11px]">
+              <thead className="sticky top-0 bg-slate-100 text-slate-700">
+                <tr>
+                  <th className="p-1.5">الباركود</th>
+                  <th className="p-1.5">رقم التوب / اللوط</th>
+                  <th className="p-1.5">الكمية</th>
+                  <th className="p-1.5">الحالة</th>
+                  <th className="p-1.5">المستودع</th>
+                  <th className="p-1.5">الأصل من الاستيراد</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rolls.map((x) => (
+                  <tr key={x.id} className="border-t border-slate-100">
+                    <td className="p-1.5 font-mono" dir="ltr">{x.barcode}</td>
+                    <td className="p-1.5">{[x.rollNo, x.lotNo].filter(Boolean).join(' / ') || '—'}</td>
+                    <td className="p-1.5 font-bold">{num(x.quantity)} {x.unit === 'kg' ? 'كغ' : 'م'}</td>
+                    <td className="p-1.5">{ROLL_STATUS_AR[x.status] ?? x.status}</td>
+                    <td className="p-1.5">{x.warehouse ?? '—'}</td>
+                    <td className="p-1.5">
+                      {x.origName || x.origCode
+                        ? <span>{x.origName ?? '—'} <span className="font-mono" dir="ltr">{x.origCode ?? ''}</span>{x.sourceFile ? <span className="text-slate-400"> ({x.sourceFile})</span> : ''}</span>
+                        : <span className="text-slate-400">غير متوفر</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[1280] flex items-stretch justify-center bg-black/60 p-0 md:items-center md:p-3"
+      role="dialog"
+      aria-modal="true"
+      data-testid="bulk-color-modal"
+    >
+      <div className="flex h-full w-full max-w-[1400px] flex-col overflow-hidden bg-white md:h-[95vh] md:rounded-xl" dir="rtl">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2.5">
+          <div className="min-w-0">
+            <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900 sm:text-base">
+              <Layers className="h-4 w-4 shrink-0 text-indigo-600" />
+              <span>التصحيح الجماعي للألوان والأكواد</span>
+            </h3>
+            <p className="truncate text-xs text-slate-600">
+              {data ? `${data.item.name} / ${data.item.dsan} · كارتيلة ${data.cartela.serialNo}${data.item.branchName ? ` · ${data.item.branchName}` : ''}` : 'جارٍ التحميل…'}
+              {data?.item.id && <span className="mr-1 font-mono text-[10px] text-slate-400" dir="ltr">({data.item.id.slice(0, 8)})</span>}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {refreshing && <span className="text-xs text-indigo-600">تحديث…</span>}
+            <button
+              type="button"
+              onClick={() => void load(true)}
+              disabled={loading || refreshing || busy}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+              data-testid="bulk-refresh"
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> تحديث
+            </button>
+            <button type="button" onClick={onClose} aria-label="إغلاق" className="rounded-lg p-1.5 hover:bg-slate-200" data-testid="bulk-close">
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden p-3">
+          {loading && <p className="text-sm text-slate-500">جارٍ تحميل جدول الألوان…</p>}
+          {err && <div className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-sm text-red-800">{err}</div>}
+
+          {data && data.ambiguousItems.length > 0 && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
+              <div className="font-bold text-amber-900">⚠ توجد أكثر من خامة تحمل الاسم والدسان نفسيهما — اختر الخامة الصحيحة:</div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {data.ambiguousItems.map((it) => (
+                  <button
+                    key={it.id}
+                    type="button"
+                    onClick={() => { setPickedItemId(it.id); void load(false, it.id); }}
+                    className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                  >
+                    {it.name} / {it.code} ({it.rolls} توب) — {it.id.slice(0, 8)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {data && data.item.id && (
+            <>
+              {!canApply && (
+                <div className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900" data-testid="bulk-readonly-banner">
+                  <ShieldAlert className="h-4 w-4 shrink-0" />
+                  <span>وضع القراءة فقط — اعتماد التصحيح الجماعي يتطلب صلاحية <b className="font-mono">taxonomy.approve_bulk</b>.</span>
+                </div>
+              )}
+
+              {/* KPI Strip */}
+              <div className="grid grid-cols-2 gap-1.5 text-xs sm:grid-cols-4 lg:grid-cols-8">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">الصفوف: <b>{data.totals.rows}</b></div>
+                <div className={`rounded-lg border p-2 ${data.totals.conflicts ? 'border-red-300 bg-red-50 text-red-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>تعارضات: <b>{data.totals.conflicts}</b></div>
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-amber-900">مشترك: <b>{data.totals.sharedRows}</b></div>
+                <div className="rounded-lg border border-sky-200 bg-sky-50 p-2 text-sky-900">فارغ (0): <b>{data.totals.emptyRows}</b></div>
+                <div className="rounded-lg border border-slate-200 bg-white p-2">أتواب: <b>{data.totals.rolls}</b></div>
+                <div className="rounded-lg border border-slate-200 bg-white p-2">أمتار: <b>{num(data.totals.meters)} م</b></div>
+                <div className="rounded-lg border border-slate-200 bg-white p-2">كغ: <b>{num(data.totals.kg)} كغ</b></div>
+                <div className="rounded-lg border border-slate-200 bg-white p-2">محجوز: <b>{data.totals.reserved}</b></div>
+              </div>
+
+              {/* Filter & Quick Fill Toolbar */}
+              <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  {([
+                    ['ALL', `الكل (${data.rows.length})`],
+                    ['CONFLICTS', `تعارض (${data.totals.conflicts})`],
+                    ['SHARED', `مشترك (${data.totals.sharedRows})`],
+                    ['EMPTY', `فارغ (${data.totals.emptyRows})`],
+                    ['MISSING_CARTELA', `ناقص بالكارتيلة (${data.rows.filter((r) => r.canAddToCartela).length})`],
+                    ['EDITED', `معدّل (${editedCount})`],
+                  ] as Array<[BulkFilter, string]>).map(([f, lbl]) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setFilter(f)}
+                      className={`rounded-full px-2.5 py-1 font-bold ${filter === f ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
+                      data-testid={`bulk-filter-${f}`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="بحث باللون / الكود / الباركود / الأصل…"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs sm:w-56"
+                    data-testid="bulk-search"
+                  />
+                  <ColorSortSelect value={colorSort} onChange={setColorSort} />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-bold text-slate-700">تعبئة مساعدة (لا تحفظ تلقائياً):</span>
+                  <button type="button" disabled={!canApply} onClick={() => fillFrom('CARTELA')} className="rounded border border-purple-300 bg-white px-2 py-1 font-bold text-purple-800 hover:bg-purple-50 disabled:opacity-40" data-testid="bulk-fill-cartela">من الكارتيلة</button>
+                  <button type="button" disabled={!canApply} onClick={() => fillFrom('TREE')} className="rounded border border-indigo-300 bg-white px-2 py-1 font-bold text-indigo-800 hover:bg-indigo-50 disabled:opacity-40" data-testid="bulk-fill-tree">من الشجرة</button>
+                  <button type="button" disabled={!canApply} onClick={() => fillFrom('ORIGINAL')} className="rounded border border-teal-300 bg-white px-2 py-1 font-bold text-teal-800 hover:bg-teal-50 disabled:opacity-40" data-testid="bulk-fill-original">من الأصل الموثّق</button>
+                  <button
+                    type="button"
+                    onClick={() => { setDrafts(initDrafts(data.rows)); setPreview(null); }}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 font-bold text-slate-700 hover:bg-slate-100"
+                    data-testid="bulk-reset"
+                  >
+                    إعادة ضبط
+                  </button>
+                </div>
+                <span className="text-[11px] text-slate-600">
+                  التبديلات الثنائية والدائرية (مثل <span className="font-mono" dir="ltr">V1→V2→V3→V1</span>) تُقيَّم على الحالة النهائية لجميع التعديلات معاً.
+                </span>
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden overflow-x-auto rounded-lg border border-slate-200 md:block">
+                <table className="w-full min-w-[1120px] text-right text-xs" data-testid="bulk-color-table">
+                  <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
+                    <tr>
+                      <th className="p-2">الأصل عند الاستيراد<div className="text-[10px] font-normal text-slate-500">للقراءة فقط</div></th>
+                      <th className="p-2">الشجرة</th>
+                      <th className="p-2">المخزون</th>
+                      <th className="p-2">الكارتيلة</th>
+                      <th className="p-2">أتواب / أمتار / كغ / محجوز</th>
+                      <th className="p-2 w-40">الاسم الصحيح</th>
+                      <th className="p-2 w-28">الكود الصحيح</th>
+                      <th className="p-2">خيارات</th>
+                      <th className="p-2">الحالة والتعارض</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleRows.map((r) => {
+                      const d = drafts[r.rowKey] ?? { targetName: r.defaultTargetName, targetCode: r.defaultTargetCode, addToCartela: false, deactivateEmpty: false, isolateShared: false };
+                      const edited = isDraftChanged(r, d);
+                      const isExp = expandedKey === r.rowKey;
+                      return (
+                        <Fragment key={r.rowKey}>
+                          <tr
+                            className={`border-t border-slate-200 align-top ${d.deactivateEmpty ? 'bg-slate-100 opacity-70' : edited ? 'bg-indigo-50/40' : ''}`}
+                            data-testid={`bulk-row-${r.rowKey}`}
+                          >
+                            <td className="p-2">
+                              {r.originalImport.hasSource
+                                ? <div className="font-medium text-teal-900">{r.originalImport.label}</div>
+                                : <span className="text-slate-400">غير متوفر</span>}
+                            </td>
+                            <td className="p-2">
+                              {r.tree
+                                ? <div><b>{r.tree.name}</b> <span className="font-mono text-indigo-700" dir="ltr">{r.tree.code}</span></div>
+                                : <span className="text-slate-400">—</span>}
+                            </td>
+                            <td className="p-2">
+                              {r.stock ? (
+                                <div className="space-y-0.5">
+                                  <div><b>{r.stock.name}</b> <span className="font-mono text-slate-700" dir="ltr">{r.stock.code}</span></div>
+                                  {r.isShared && (
+                                    <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900" data-testid={`bulk-shared-badge-${r.rowKey}`}>
+                                      <AlertTriangle className="h-2.5 w-2.5" /> مشترك (يُعزل تلقائياً)
+                                    </span>
+                                  )}
+                                  {r.sourceKind === 'EMPTY_VARIANT' && r.variantActive === false && (
+                                    <span className="inline-block rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">متغير معطّل</span>
+                                  )}
+                                </div>
+                              ) : <span className="text-slate-400">—</span>}
+                            </td>
+                            <td className="p-2">
+                              {r.cartela ? (
+                                <div>
+                                  <div><b>{r.cartela.name}</b> <span className="font-mono text-purple-700" dir="ltr">{r.cartela.code}</span></div>
+                                  <div className="font-mono text-[10px] text-slate-500" dir="ltr">{r.cartela.barcodeCode}</div>
+                                </div>
+                              ) : <span className="text-slate-400">—</span>}
+                            </td>
+                            <td className="p-2 whitespace-nowrap">
+                              <div className="flex flex-col gap-0.5 text-[11px]">
+                                <span><b>{r.stock?.rolls ?? 0}</b> توب {r.stock?.reserved ? <span className="text-amber-700">(محجوز: {r.stock.reserved})</span> : null}</span>
+                                <span className="text-slate-600">{num(r.stock?.meters ?? 0)} م · {num(r.stock?.kg ?? 0)} كغ</span>
+                              </div>
+                            </td>
+                            <td className="p-2">
+                              <input
+                                value={d.targetName}
+                                disabled={!canApply || d.deactivateEmpty}
+                                onChange={(e) => updateDraft(r.rowKey, { targetName: e.target.value })}
+                                className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs disabled:bg-slate-100"
+                                data-testid={`bulk-name-${r.rowKey}`}
+                              />
+                            </td>
+                            <td className="p-2">
+                              <input
+                                value={d.targetCode}
+                                disabled={!canApply || d.deactivateEmpty}
+                                onChange={(e) => updateDraft(r.rowKey, { targetCode: e.target.value })}
+                                dir="ltr"
+                                className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs disabled:bg-slate-100"
+                                data-testid={`bulk-code-${r.rowKey}`}
+                              />
+                            </td>
+                            <td className="p-2 space-y-1 text-[11px]">
+                              {r.canAddToCartela && (
+                                <label className="flex items-center gap-1 whitespace-nowrap">
+                                  <input
+                                    type="checkbox"
+                                    checked={d.addToCartela}
+                                    disabled={!canApply || d.deactivateEmpty}
+                                    onChange={(e) => updateDraft(r.rowKey, { addToCartela: e.target.checked })}
+                                    data-testid={`bulk-add-cartela-${r.rowKey}`}
+                                  />
+                                  <span>إضافة للكارتيلة</span>
+                                </label>
+                              )}
+                              {r.canDeactivateEmpty && (
+                                <label className="flex items-center gap-1 whitespace-nowrap text-red-800">
+                                  <input
+                                    type="checkbox"
+                                    checked={d.deactivateEmpty}
+                                    disabled={!canApply}
+                                    onChange={(e) => updateDraft(r.rowKey, { deactivateEmpty: e.target.checked, addToCartela: false })}
+                                    data-testid={`bulk-deactivate-${r.rowKey}`}
+                                  />
+                                  <span>تعطيل الفارغ</span>
+                                </label>
+                              )}
+                              {r.isShared && (
+                                <label className="flex items-center gap-1 whitespace-nowrap text-amber-900">
+                                  <input
+                                    type="checkbox"
+                                    checked={d.isolateShared}
+                                    disabled={!canApply || d.deactivateEmpty}
+                                    onChange={(e) => updateDraft(r.rowKey, { isolateShared: e.target.checked })}
+                                    data-testid={`bulk-isolate-${r.rowKey}`}
+                                  />
+                                  <span>عزل الآن</span>
+                                </label>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void toggleRolls(r)}
+                                className="inline-flex items-center gap-0.5 font-bold text-indigo-700 hover:underline"
+                                data-testid={`bulk-details-${r.rowKey}`}
+                              >
+                                {isExp ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                                <span>تفاصيل ({r.stock?.rolls ?? 0})</span>
+                              </button>
+                            </td>
+                            <td className="p-2">
+                              <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${ROW_STATUS_CLS[r.status]}`}>{r.statusLabel}</span>
+                              {r.conflicts.length > 0 && (
+                                <ul className="mt-1 space-y-0.5 text-[10px] text-red-700">
+                                  {r.conflicts.map((msg) => <li key={msg}>• {msg}</li>)}
+                                </ul>
+                              )}
+                            </td>
+                          </tr>
+                          {isExp && (
+                            <tr className="border-t border-indigo-100">
+                              <td colSpan={9} className="p-2">{renderRollDetailsPanel(r)}</td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Cards */}
+              <div className="space-y-2 md:hidden" data-testid="bulk-color-cards">
+                {visibleRows.map((r) => {
+                  const d = drafts[r.rowKey] ?? { targetName: r.defaultTargetName, targetCode: r.defaultTargetCode, addToCartela: false, deactivateEmpty: false, isolateShared: false };
+                  const edited = isDraftChanged(r, d);
+                  const isExp = expandedKey === r.rowKey;
+                  return (
+                    <div
+                      key={r.rowKey}
+                      className={`space-y-2 rounded-xl border p-2.5 text-xs ${d.deactivateEmpty ? 'border-slate-300 bg-slate-100 opacity-75' : edited ? 'border-indigo-400 bg-indigo-50/40' : 'border-slate-200 bg-white'}`}
+                      data-testid={`bulk-card-${r.rowKey}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900">
+                            {r.defaultTargetName} <span className="font-mono text-indigo-700" dir="ltr">{r.defaultTargetCode}</span>
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-600">
+                            الأصل: {r.originalImport.hasSource ? r.originalImport.label : <span className="text-slate-400">غير متوفر</span>}
+                          </div>
+                        </div>
+                        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${ROW_STATUS_CLS[r.status]}`}>{r.statusLabel}</span>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-50 p-1.5 text-[11px]">
+                        <div><div className="text-slate-400">الشجرة</div><div>{r.tree ? `${r.tree.name} ${r.tree.code}` : '—'}</div></div>
+                        <div><div className="text-slate-400">المخزون</div><div>{r.stock ? `${r.stock.name} ${r.stock.code}` : '—'}</div></div>
+                        <div><div className="text-slate-400">الكارتيلة</div><div>{r.cartela ? `${r.cartela.name} ${r.cartela.code}` : '—'}</div></div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span><b>{r.stock?.rolls ?? 0}</b> توب</span>
+                        <span>{num(r.stock?.meters ?? 0)} م</span>
+                        <span>{num(r.stock?.kg ?? 0)} كغ</span>
+                        <span>محجوز: <b>{r.stock?.reserved ?? 0}</b></span>
+                        {r.isShared && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">مشترك — يُعزل تلقائياً</span>}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <label className="flex flex-col text-[10px] font-bold text-slate-700">الاسم الصحيح
+                          <input value={d.targetName} disabled={!canApply || d.deactivateEmpty} onChange={(e) => updateDraft(r.rowKey, { targetName: e.target.value })} className="mt-0.5 rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-normal disabled:bg-slate-100" />
+                        </label>
+                        <label className="flex flex-col text-[10px] font-bold text-slate-700">الكود الصحيح
+                          <input value={d.targetCode} disabled={!canApply || d.deactivateEmpty} onChange={(e) => updateDraft(r.rowKey, { targetCode: e.target.value })} dir="ltr" className="mt-0.5 rounded border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs font-normal disabled:bg-slate-100" />
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                        {r.canAddToCartela && (
+                          <label className="inline-flex items-center gap-1"><input type="checkbox" checked={d.addToCartela} disabled={!canApply || d.deactivateEmpty} onChange={(e) => updateDraft(r.rowKey, { addToCartela: e.target.checked })} /> إضافة للكارتيلة</label>
+                        )}
+                        {r.canDeactivateEmpty && (
+                          <label className="inline-flex items-center gap-1 text-red-800"><input type="checkbox" checked={d.deactivateEmpty} disabled={!canApply} onChange={(e) => updateDraft(r.rowKey, { deactivateEmpty: e.target.checked, addToCartela: false })} /> تعطيل الفارغ</label>
+                        )}
+                        {r.isShared && (
+                          <label className="inline-flex items-center gap-1 text-amber-900"><input type="checkbox" checked={d.isolateShared} disabled={!canApply || d.deactivateEmpty} onChange={(e) => updateDraft(r.rowKey, { isolateShared: e.target.checked })} /> عزل الآن</label>
+                        )}
+                        <button type="button" onClick={() => void toggleRolls(r)} className="mr-auto font-bold text-indigo-700">
+                          {isExp ? 'إخفاء التفاصيل' : `تفاصيل الأتواب (${r.stock?.rolls ?? 0})`}
+                        </button>
+                      </div>
+
+                      {r.conflicts.length > 0 && <div className="text-[11px] text-red-700">{r.conflicts.join(' · ')}</div>}
+                      {isExp && renderRollDetailsPanel(r)}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Targets + Reason + Preview/Apply */}
+              <div className="space-y-2.5 rounded-xl border border-slate-300 bg-slate-50 p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="font-bold text-slate-800">الجهات المستهدفة:</span>
+                    <label className="inline-flex items-center gap-1"><input type="checkbox" checked={updateStock} onChange={(e) => { setUpdateStock(e.target.checked); setPreview(null); }} /> المخزون (الأتواب)</label>
+                    <label className="inline-flex items-center gap-1"><input type="checkbox" checked={updateTree} onChange={(e) => { setUpdateTree(e.target.checked); setPreview(null); }} /> شجرة التصنيفات</label>
+                  </div>
+                  <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-900">
+                    الباركودات المطبوعة محفوظة وثابتة ولن تتغيّر
+                  </span>
+                </div>
+
+                {data.linkedCartelas.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-slate-700">الكارتيلات المرتبطة:</span>
+                    {data.linkedCartelas.map((c) => (
+                      <label key={c.id} className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5">
+                        <input
+                          type="checkbox"
+                          checked={selectedCartelas.has(c.id)}
+                          onChange={() => {
+                            setPreview(null);
+                            setSelectedCartelas((prev) => {
+                              const n = new Set(prev);
+                              if (n.has(c.id)) n.delete(c.id); else n.add(c.id);
+                              return n;
+                            });
+                          }}
+                          data-testid={`bulk-cartela-${c.serialNo}`}
+                        />
+                        <span>كارتيلة <b>{c.serialNo}</b>{c.approved ? ' ✓' : ''}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+
+                <input
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  disabled={!canApply}
+                  placeholder="سبب التصحيح الجماعي (مطلوب — 3 أحرف على الأقل، مثال: توحيد الألوان مع الكارتيلة الفعلية 0188)"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs disabled:bg-slate-100"
+                  data-testid="bulk-reason"
+                />
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy || !canPreview || editedCount === 0}
+                    onClick={() => void doPreview()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-400 bg-white px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-50 disabled:opacity-40"
+                    data-testid="bulk-preview-btn"
+                  >
+                    <Eye className="h-3.5 w-3.5" /> معاينة قبل وبعد ({editedCount} صف معدّل)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || !canApply || !preview?.ok || reason.trim().length < 3}
+                    onClick={() => void doApply()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-40"
+                    data-testid="bulk-apply-btn"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" /> {busy ? 'جارٍ التنفيذ…' : 'اعتماد وتنفيذ التصحيح'}
+                  </button>
+                </div>
+
+                {/* Preview Box */}
+                {preview && (
+                  <div className="space-y-2 rounded-lg border border-slate-300 bg-white p-3 text-xs" data-testid="bulk-preview-box">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                        <Sparkles className="h-4 w-4 text-indigo-600" />
+                        <span>معاينة الأثر النهائي (لم يُنفَّذ شيء بعد)</span>
+                      </div>
+                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px]" dir="ltr">token: {preview.previewToken.slice(0, 10)}</span>
+                    </div>
+
+                    {preview.conflicts.length > 0 || preview.blockers.length > 0 ? (
+                      <div className="rounded-lg border border-red-300 bg-red-50 p-2 text-red-900" data-testid="bulk-preview-conflicts">
+                        <div className="font-bold">⛔ يمنع الاعتماد وجود التعارضات/العوائق التالية في الحالة النهائية:</div>
+                        <ul className="mt-1 list-disc pr-4 space-y-0.5">
+                          {[...preview.blockers, ...preview.conflicts].map((m) => <li key={m}>{m}</li>)}
+                        </ul>
+                      </div>
+                    ) : preview.hasAnyChange ? (
+                      <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-2 font-bold text-emerald-900" data-testid="bulk-preview-ok">
+                        ✅ صفر تعارضات في الحالة النهائية — جاهز للاعتماد ضمن معاملة ذرية واحدة.
+                      </div>
+                    ) : null}
+
+                    {preview.warnings.length > 0 && (
+                      <ul className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-amber-900 list-disc pr-4 space-y-0.5">
+                        {preview.warnings.map((w) => <li key={w}>{w}</li>)}
+                      </ul>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                      <div className="rounded border border-slate-200 bg-slate-50 p-1.5">الأتواب المتأثرة: <b>{preview.totals.changedRolls}</b></div>
+                      <div className="rounded border border-slate-200 bg-slate-50 p-1.5">الأمتار: <b>{num(preview.totals.meters)} م</b></div>
+                      <div className="rounded border border-slate-200 bg-slate-50 p-1.5">الأوزان: <b>{num(preview.totals.kg)} كغ</b></div>
+                      <div className="rounded border border-slate-200 bg-slate-50 p-1.5">عزل ألوان مشتركة: <b>{preview.sharedIsolations.length}</b></div>
+                    </div>
+
+                    {preview.sharedIsolations.length > 0 && (
+                      <div className="rounded border border-amber-200 bg-amber-50/70 p-2">
+                        <div className="font-bold text-amber-900">الألوان المشتركة التي ستُعزل تلقائياً:</div>
+                        <ul className="mt-1 space-y-0.5 text-amber-950">
+                          {preview.sharedIsolations.map((si) => (
+                            <li key={si.rowKey}>• <b>{si.label}</b> ← <b>{si.targetName} {si.targetCode}</b> (تبقى دون تغيير: {si.otherItems.join('، ') || (si.isGlobal ? 'سجل عام' : 'كارتيلة غير مرتبطة')})</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {(preview.treeMoves.length > 0 || preview.treeCreates.length > 0 || preview.treeDeactivations.length > 0) && (
+                      <div className="rounded border border-indigo-200 bg-indigo-50/50 p-2 space-y-1">
+                        <div className="font-bold text-indigo-900">تغييرات شجرة التصنيفات:</div>
+                        {preview.treeMoves.map((m) => (
+                          <div key={m.l4Id}>• تعديل: {m.oldName} <span className="font-mono" dir="ltr">{m.oldCode}</span> ← <b>{m.newName} <span className="font-mono" dir="ltr">{m.newCode}</span></b></div>
+                        ))}
+                        {preview.treeCreates.map((c) => (
+                          <div key={`${c.name}|${c.code}`} className="text-emerald-800">• إنشاء عقدة: <b>{c.name} <span className="font-mono" dir="ltr">{c.code}</span></b></div>
+                        ))}
+                        {preview.treeDeactivations.map((d) => (
+                          <div key={d.l4Id} className="text-amber-800">• تعطيل فارغ: {d.oldName} <span className="font-mono" dir="ltr">{d.oldCode}</span></div>
+                        ))}
+                      </div>
+                    )}
+
+                    {preview.variantDeactivations.length > 0 && (
+                      <div className="rounded border border-amber-200 bg-amber-50/50 p-2">
+                        <b>تعطيل متغيرات فارغة (0 توب):</b> {preview.variantDeactivations.map((v) => v.label).join('، ')}
+                      </div>
+                    )}
+
+                    {(preview.cartelaUpdates.length > 0 || preview.cartelaAdditions.length > 0) && (
+                      <div className="rounded border border-purple-200 bg-purple-50/50 p-2 space-y-1">
+                        <div className="font-bold text-purple-900">تغييرات الكارتيلات (الباركود المطبوع ثابت):</div>
+                        {preview.cartelaUpdates.map((u) => (
+                          <div key={u.cartelaColorId}>
+                            • كارتيلة <b>{u.serialNo}</b>: {u.oldName} <span className="font-mono" dir="ltr">{u.oldCode}</span> ← <b>{u.newName} <span className="font-mono" dir="ltr">{u.newCode}</span></b>{' '}
+                            <span className="text-[10px] text-slate-600">(باركود محفوظ: <span className="font-mono" dir="ltr">{u.oldBarcode}</span>)</span>
+                          </div>
+                        ))}
+                        {preview.cartelaAdditions.map((a) => (
+                          <div key={`${a.cartelaId}-${a.colorCode}`} className="text-emerald-800">
+                            • إضافة لكارتيلة <b>{a.serialNo}</b>: <b>{a.nameAr} <span className="font-mono" dir="ltr">{a.colorCode}</span></b>{' '}
+                            <span className="text-[10px] text-slate-600">(باركود جديد: <span className="font-mono" dir="ltr">{a.previewBarcode}</span>)</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {preview.barcodes.length > 0 && (
+                      <div className="rounded border border-slate-200 bg-slate-50 p-2">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold">باركودات الأتواب المتأثرة ({preview.totalBarcodes})</span>
+                          {preview.barcodes.length > 12 && (
+                            <button type="button" onClick={() => setShowAllBarcodes((v) => !v)} className="text-indigo-700 underline">
+                              {showAllBarcodes ? 'طي' : `عرض الكل (${preview.barcodes.length})`}
+                            </button>
+                          )}
+                        </div>
+                        <div className="mt-1 max-h-24 overflow-y-auto font-mono text-[10px] text-slate-700" dir="ltr">
+                          {(showAllBarcodes ? preview.barcodes : preview.barcodes.slice(0, 12)).join(' · ')}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

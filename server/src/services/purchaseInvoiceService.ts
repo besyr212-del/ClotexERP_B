@@ -4,6 +4,7 @@ import { PURCHASE_NEEDS_PRICING_SQL, PURCHASE_PRICING_STATE_SQL } from './pricin
 import { checkCategoryNode } from './fabricCategoryGuard.js';
 import { commercialColorCode, sameColorCode } from '../utils/colorIdentity.js';
 import { findColorConflictForItem } from '../utils/classificationConflict.js';
+import { resolveIsolatedColorForItem } from '../utils/isolatedColorResolver.js';
 import type { PoolClient } from 'pg';
 import { findNodeForStage } from './fabricCategoryStage.js';
 import { resolveEntryStage, type FabricStage } from '../utils/fabricStageResolve.js';
@@ -193,6 +194,45 @@ export async function findOrCreateColor(
   // كود اللون التجاري = عقدة المستوى الرابع فقط؛ لا يُنسخ الاسم إلى الكود، والكود 0/الفارغ = بلا كود.
   const code = commercialColorCode(colorCode, colorName);
   if (colorName) {
+    if (itemId && code) {
+      const conflict = await findColorConflictForItem(client, companyId, itemId, colorName, code);
+      if (conflict) throw Object.assign(new Error(`تعارض تصنيف: ${conflict}`), { code: 'CLASSIFICATION_CONFLICT', statusCode: 409 });
+      const isolated = await resolveIsolatedColorForItem(client, {
+        companyId,
+        itemId,
+        nameAr: colorName,
+        colorCode: code,
+        allowCreate: false,
+        matchCodeAsCommercial: false,
+      });
+      if (isolated.id) return isolated.id;
+      // ربط الكود لاحقاً بلا تكرار: لون ضمن نفس الشركة بلا كود غير مستعمل إطلاقاً (لا أتواب/متغيرات/كارتيلات/خيوط)
+      const candsNoCode = (await client.query<{ id: string; color_code: string | null; name_ar: string | null; name_tr: string | null }>(
+        `SELECT id, color_code, name_ar, name_tr FROM fabric_colors
+          WHERE company_id=$1 AND is_active
+            AND (lower(trim(coalesce(name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(name_tr,'')))=lower(trim($2)))
+          ORDER BY created_at`, [companyId, colorName])).rows;
+      const realCode = (c: { color_code: string | null; name_ar: string | null; name_tr: string | null }) => commercialColorCode(c.color_code, c.name_ar, c.name_tr);
+      for (const c of candsNoCode.filter((x) => !realCode(x))) {
+        const used = (await client.query<{ n: string }>(
+          `SELECT ((SELECT count(*) FROM fabric_rolls WHERE color_id=$1) + (SELECT count(*) FROM fabric_item_variants WHERE color_id=$1)
+                 + (SELECT count(*) FROM cartela_label_colors WHERE fabric_color_id=$1) + (SELECT count(*) FROM yarn_lots WHERE color_id=$1))::text AS n`, [c.id])).rows[0];
+        if (Number(used?.n ?? 0) === 0) {
+          await client.query(`UPDATE fabric_colors SET color_code=$2, updated_at=now() WHERE id=$1 AND company_id=$3`, [c.id, code, companyId]);
+          return c.id;
+        }
+      }
+      const created = await resolveIsolatedColorForItem(client, {
+        companyId,
+        itemId,
+        nameAr: colorName,
+        colorCode: code,
+        allowCreate: true,
+        matchCodeAsCommercial: false,
+      });
+      return created.id;
+    }
+
     const cands = (await client.query<{ id: string; color_code: string | null; name_ar: string | null; name_tr: string | null }>(
       `SELECT id, color_code, name_ar, name_tr FROM fabric_colors
         WHERE (company_id=$1 OR company_id IS NULL) AND is_active
@@ -202,35 +242,73 @@ export async function findOrCreateColor(
     if (code) {
       const hit = cands.find((c) => sameColorCode(realCode(c), code));
       if (hit) return hit.id;
-      if (itemId) {
-        const conflict = await findColorConflictForItem(client, companyId, itemId, colorName, code);
-        if (conflict) throw Object.assign(new Error(`تعارض تصنيف: ${conflict}`), { code: 'CLASSIFICATION_CONFLICT', statusCode: 409 });
-      }
-      // ربط الكود لاحقاً بلا تكرار: لون بلا كود بالاسم نفسه غير مستعمل إطلاقاً (لا أتواب/متغيرات/كارتيلات) يُكمَّل كوده بدل إنشاء لون ثانٍ
       for (const c of cands.filter((x) => !realCode(x))) {
         const used = (await client.query<{ n: string }>(
           `SELECT ((SELECT count(*) FROM fabric_rolls WHERE color_id=$1) + (SELECT count(*) FROM fabric_item_variants WHERE color_id=$1)
-                 + (SELECT count(*) FROM cartela_label_colors WHERE fabric_color_id=$1))::text AS n`, [c.id])).rows[0];
-        if (Number(used?.n ?? 0) === 0) {
-          await client.query(`UPDATE fabric_colors SET color_code=$2, updated_at=now() WHERE id=$1`, [c.id, code]);
+                 + (SELECT count(*) FROM cartela_label_colors WHERE fabric_color_id=$1) + (SELECT count(*) FROM yarn_lots WHERE color_id=$1))::text AS n`, [c.id])).rows[0];
+        if (Number(used?.n ?? 0) === 0 && (await client.query(`UPDATE fabric_colors SET color_code=$2, updated_at=now() WHERE id=$1 AND company_id=$3 RETURNING id`, [c.id, code, companyId])).rows.length) {
           return c.id;
         }
       }
     } else if (cands.length) {
-      // بلا كود في المستند: يُفضَّل اللون بلا كود؛ وإلا لون الخامة نفسها؛ وعند وجود أكثر من كود محتمل لا يختار النظام.
+      // بلا كود في المستند: إن كانت هناك خامة محددة، نفضل لون الخامة المستقل أو لوناً غير مستعمل إطلاقاً دون مشاركة مع خامة أخرى
+      if (itemId) {
+        const isolatedNoCode = await resolveIsolatedColorForItem(client, {
+          companyId,
+          itemId,
+          nameAr: colorName,
+          colorCode: '',
+          allowCreate: false,
+          matchCodeAsCommercial: false,
+        });
+        if (isolatedNoCode.id) return isolatedNoCode.id;
+        const ownCands = (await client.query<{ id: string; color_code: string | null; name_ar: string | null; name_tr: string | null }>(
+          `SELECT DISTINCT fc.id, fc.color_code, fc.name_ar, fc.name_tr FROM fabric_colors fc
+            WHERE fc.company_id=$1 AND fc.is_active
+              AND (lower(trim(coalesce(fc.name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(fc.name_tr,'')))=lower(trim($2)))
+              AND EXISTS (SELECT 1 FROM fabric_rolls r WHERE r.company_id=$1 AND r.item_id=$3 AND r.color_id=fc.id)`,
+          [companyId, colorName, itemId],
+        )).rows;
+        const pool = ownCands.length ? ownCands : cands;
+        const distinct = new Set(pool.map((c) => realCode(c).toLowerCase()));
+        if (distinct.size === 1) {
+          const onlyCode = realCode(pool[0]);
+          if (onlyCode) {
+            return (await resolveIsolatedColorForItem(client, { companyId, itemId, nameAr: colorName, colorCode: onlyCode, allowCreate: true, matchCodeAsCommercial: false })).id;
+          }
+          const usedOther = Number((await client.query<{ n: string }>(
+            `SELECT (
+               (SELECT count(*) FROM fabric_rolls WHERE color_id=$1 AND (company_id<>$2 OR item_id<>$3))
+               + (SELECT count(*) FROM fabric_item_variants WHERE color_id=$1 AND (company_id<>$2 OR item_id<>$3))
+               + (SELECT count(*) FROM cartela_label_colors c LEFT JOIN cartela_labels cl ON cl.id=c.cartela_label_id
+                   WHERE c.fabric_color_id=$1 AND (c.company_id<>$2 OR cl.fabric_item_id IS NULL OR cl.fabric_item_id<>$3))
+               + (SELECT count(*) FROM yarn_lots WHERE color_id=$1)
+             )::text AS n`,
+            [pool[0].id, companyId, itemId],
+          )).rows[0]?.n ?? '0');
+          if (usedOther === 0 && pool[0].id) return pool[0].id;
+          return (await resolveIsolatedColorForItem(client, { companyId, itemId, nameAr: colorName, colorCode: '', allowCreate: true, matchCodeAsCommercial: false })).id;
+        }
+        throw Object.assign(new Error(`اللون «${colorName}» له أكثر من كود تجاري محتمل (${[...new Set(pool.map((c) => realCode(c)))].join(' / ')}) — حدّد كود اللون ولن يختار النظام أحدها تلقائياً`), { code: 'AMBIGUOUS_COLOR_CODE', statusCode: 409 });
+      }
       const noCode = cands.filter((c) => !realCode(c));
       if (noCode.length) return noCode[0].id;
-      let pool = cands;
-      if (itemId) {
-        const used = (await client.query<{ color_id: string }>(
-          `SELECT DISTINCT color_id FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND color_id = ANY($3::uuid[])`, [companyId, itemId, cands.map((c) => c.id)])).rows.map((r) => r.color_id);
-        if (used.length) pool = cands.filter((c) => used.includes(c.id));
-      }
-      const distinct = new Set(pool.map((c) => realCode(c).toLowerCase()));
-      if (distinct.size === 1) return pool[0].id;
-      throw Object.assign(new Error(`اللون «${colorName}» له أكثر من كود تجاري محتمل (${[...new Set(pool.map((c) => realCode(c)))].join(' / ')}) — حدّد كود اللون ولن يختار النظام أحدها تلقائياً`), { code: 'AMBIGUOUS_COLOR_CODE', statusCode: 409 });
+      const distinct = new Set(cands.map((c) => realCode(c).toLowerCase()));
+      if (distinct.size === 1) return cands[0].id;
+      throw Object.assign(new Error(`اللون «${colorName}» له أكثر من كود تجاري محتمل (${[...new Set(cands.map((c) => realCode(c)))].join(' / ')}) — حدّد كود اللون ولن يختار النظام أحدها تلقائياً`), { code: 'AMBIGUOUS_COLOR_CODE', statusCode: 409 });
     }
   } else if (code) {
+    if (itemId) {
+      const isolatedByCode = await resolveIsolatedColorForItem(client, {
+        companyId,
+        itemId,
+        nameAr: '',
+        colorCode: code,
+        allowCreate: true,
+        matchCodeAsCommercial: false,
+      });
+      return isolatedByCode.id;
+    }
     const byColorCode = await client.query<{ id: string }>(
       `SELECT id FROM fabric_colors
        WHERE (company_id=$1 OR company_id IS NULL) AND lower(trim(color_code))=lower(trim($2))

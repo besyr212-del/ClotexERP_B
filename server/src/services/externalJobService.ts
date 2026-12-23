@@ -404,7 +404,7 @@ export async function receiveExternalJobLine(
   }
 
   const rollRow = await client.query(
-    `SELECT id, barcode, status, length_m FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+    `SELECT id, item_id, barcode, status, length_m FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`,
     [line.roll_id, companyId],
   );
   if (!rollRow.rows.length) throw Object.assign(new Error('الثوب غير موجود'), { code: 'NOT_FOUND' });
@@ -418,6 +418,7 @@ export async function receiveExternalJobLine(
     companyId,
     cleanText(input.newColorName),
     cleanText(input.newColorCode),
+    roll.item_id,
   );
 
   let newBarcode: string | null = null;

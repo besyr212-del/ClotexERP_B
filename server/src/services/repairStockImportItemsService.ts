@@ -371,7 +371,7 @@ export async function repairStockImportItems(
                 colorNameTr: payload.colorNameTr,
                 colorCode: payload.colorCode,
               },
-              { createIfMissing: true, rowNo: rowRec.row_no },
+              { createIfMissing: true, rowNo: rowRec.row_no, itemId: target.id },
             );
             if (color.id && color.id !== roll.color_id) {
               await client.query(

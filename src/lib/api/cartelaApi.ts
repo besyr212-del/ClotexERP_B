@@ -446,3 +446,120 @@ export interface ReconcileSummaryRow { serialNo?: string; cartelaId: string; sta
 export async function fetchReconcileSummary(): Promise<ReconcileSummaryRow[]> {
   return (await apiFetch<{ ok: boolean; data: ReconcileSummaryRow[] }>('/api/cartela/stock-reconcile-summary')).data;
 }
+
+// ───── N-0231: التصحيح الجماعي للألوان والأكواد داخل نافذة المطابقة ─────
+export type BulkRowSourceKind = 'STOCK' | 'EMPTY_VARIANT' | 'TREE_ONLY' | 'CARTELA_ONLY';
+export type BulkRowStatus = 'MATCHED' | 'DIFFERS' | 'MISSING_IN_CARTELA' | 'STOCK_NOT_IN_TREE' | 'EMPTY_DEF' | 'CARTELA_ONLY';
+export interface BulkOriginalEntry { name: string; code: string; rolls: number; files: string[] }
+export interface BulkColorSharing {
+  isShared: boolean; isGlobal: boolean; unlinkedCartelas: number; otherCompany: boolean;
+  otherItems: Array<{ itemId: string; name: string; code: string; rolls: number; variants: number; cartelaColors: number; otherCompany: boolean }>;
+}
+export interface BulkColorRow {
+  rowKey: string;
+  sourceKind: BulkRowSourceKind;
+  colorId: string | null;
+  variantIds: string[];
+  variantActive: boolean | null;
+  originalImport: { hasSource: boolean; label: string; entries: BulkOriginalEntry[]; noSourceRolls: number };
+  tree: { l3Id: string; l4Id: string; name: string; code: string; isActive: boolean } | null;
+  stock: {
+    colorId: string | null; name: string; code: string;
+    rolls: number; meters: number; kg: number; reserved: number; available: number; sold: number; externalMfg: number;
+    colorActive: boolean | null;
+  } | null;
+  cartela: { id: string; colorNo: number; name: string; code: string; barcodeCode: string; fabricColorId: string | null } | null;
+  isEmpty: boolean;
+  isShared: boolean;
+  sharing: BulkColorSharing;
+  status: BulkRowStatus;
+  statusLabel: string;
+  conflicts: string[];
+  defaultTargetName: string;
+  defaultTargetCode: string;
+  canAddToCartela: boolean;
+  canDeactivateEmpty: boolean;
+}
+export interface BulkColorTableResult {
+  cartela: { id: string; serialNo: string; title: string };
+  item: { id: string | null; name: string; dsan: string; stage: 'FINISHED'; branchName: string };
+  treeMatched: boolean;
+  level1Id: string | null;
+  level2Id: string | null;
+  ambiguousItems: Array<{ id: string; name: string; code: string; stage: string | null; rolls: number }>;
+  linkedCartelas: LinkedCartelaInfo[];
+  rows: BulkColorRow[];
+  totals: { rows: number; emptyRows: number; sharedRows: number; rolls: number; meters: number; kg: number; reserved: number; conflicts: number };
+  previewToken: string;
+}
+export interface BulkRollDetail {
+  id: string; barcode: string; rollNo: string | null; lotNo: string | null;
+  quantity: number; unit: 'm' | 'kg'; actualWeightKg: number | null;
+  status: string; warehouse: string | null;
+  origName: string | null; origCode: string | null; sourceFile: string | null;
+}
+export interface BulkEditRowInput {
+  rowKey: string;
+  rollIds?: string[];
+  targetName: string;
+  targetCode: string;
+  addToCartela?: boolean;
+  deactivateEmpty?: boolean;
+  isolateShared?: boolean;
+}
+export interface BulkPreviewResult {
+  ok: boolean;
+  previewToken: string;
+  item: BulkColorTableResult['item'];
+  cartela: BulkColorTableResult['cartela'];
+  preserveBarcodes: boolean;
+  totals: { changedRolls: number; meters: number; kg: number };
+  breakdown: ReconcileBreakdown;
+  barcodes: string[];
+  totalBarcodes: number;
+  sharedIsolations: Array<{ rowKey: string; label: string; targetName: string; targetCode: string; otherItems: string[]; isGlobal: boolean; unlinkedCartelas: number }>;
+  treeMoves: Array<{ l3Id: string; l4Id: string; oldName: string; oldCode: string; newName: string; newCode: string }>;
+  treeDeactivations: Array<{ l3Id: string; l4Id: string; oldName: string; oldCode: string }>;
+  treeCreates: Array<{ name: string; code: string }>;
+  variantDeactivations: Array<{ id: string; colorId: string; label: string }>;
+  cartelaUpdates: Array<{ cartelaColorId: string; cartelaId: string; serialNo: string; title: string; oldName: string; oldCode: string; oldBarcode: string; newName: string; newCode: string; newBarcode: string }>;
+  cartelaAdditions: Array<{ cartelaId: string; serialNo: string; title: string; nameAr: string; colorCode: string; previewBarcode: string }>;
+  excludedCartelas: Array<{ id: string; serialNo: string; title: string; approved: boolean }>;
+  conflicts: string[];
+  remainingConflicts: string[];
+  blockers: string[];
+  warnings: string[];
+  hasAnyChange: boolean;
+}
+export async function fetchBulkColorTable(
+  cartelaId: string,
+  itemId?: string | null,
+): Promise<{ data: BulkColorTableResult; permissions: ReconcilePermissions }> {
+  const qs = itemId ? `?itemId=${encodeURIComponent(itemId)}` : '';
+  return await apiFetch(`/api/cartela/${cartelaId}/stock-reconcile/bulk-table${qs}`);
+}
+export async function fetchBulkRowRolls(cartelaId: string, rowKey: string, itemId?: string | null): Promise<BulkRollDetail[]> {
+  const qs = itemId ? `&itemId=${encodeURIComponent(itemId)}` : '';
+  return (await apiFetch<{ ok: boolean; data: { rolls: BulkRollDetail[] } }>(
+    `/api/cartela/${cartelaId}/stock-reconcile/bulk-rolls?rowKey=${encodeURIComponent(rowKey)}${qs}`,
+  )).data.rolls;
+}
+export async function previewBulkColors(
+  cartelaId: string,
+  body: { chosenItemId?: string | null; rows: BulkEditRowInput[]; targets?: { stock?: boolean; tree?: boolean; cartelaIds?: string[]; preserveBarcodes?: boolean } },
+): Promise<BulkPreviewResult> {
+  return (await apiFetch<{ ok: boolean; data: BulkPreviewResult }>(
+    `/api/cartela/${cartelaId}/stock-reconcile/bulk-preview`,
+    { method: 'POST', body: JSON.stringify(body) },
+  )).data;
+}
+export async function applyBulkColors(
+  cartelaId: string,
+  body: { chosenItemId?: string | null; rows: BulkEditRowInput[]; targets?: { stock?: boolean; tree?: boolean; cartelaIds?: string[]; preserveBarcodes?: boolean }; previewToken?: string | null; reason: string; requestKey: string },
+): Promise<{ operationId: string; duplicate: boolean; summary: Record<string, any> }> {
+  return (await apiFetch<{ ok: boolean; data: { operationId: string; duplicate: boolean; summary: Record<string, any> } }>(
+    `/api/cartela/${cartelaId}/stock-reconcile/bulk-apply`,
+    { method: 'POST', body: JSON.stringify(body) },
+  )).data;
+}
+
