@@ -15,3 +15,49 @@ export function buildAutoInternalCode(slug: string): string {
     .toUpperCase();
   return `${AUTO_INTERNAL_CODE_PREFIX}${base || 'ITEM'}`;
 }
+
+export interface UniqueInternalCodeOptions {
+  excludeItemId?: string | null;
+  stage?: 'RAW' | 'FINISHED' | null;
+}
+
+type QueryableDb = { query: (sql: string, params?: unknown[]) => Promise<{ rows: unknown[] }> };
+
+/**
+ * Allocates a unique internal_code within a company (case-insensitive, trim-safe,
+ * including inactive items). Never modifies the user-visible commercial/design code.
+ * Prefers -RAW / -FIN suffixes on collision when fabric_stage is known.
+ */
+export async function allocateUniqueInternalCode(
+  db: QueryableDb,
+  companyId: string,
+  base: string,
+  opts: UniqueInternalCodeOptions = {},
+): Promise<string> {
+  const cleanBase = String(base ?? '').trim() || `${AUTO_INTERNAL_CODE_PREFIX}ITEM`;
+  const stageSuffix = opts.stage === 'RAW' ? '-RAW' : opts.stage === 'FINISHED' ? '-FIN' : '';
+  const hasStageSuffix = Boolean(stageSuffix) && cleanBase.toUpperCase().endsWith(stageSuffix);
+  const excludeId = opts.excludeItemId ?? null;
+
+  for (let n = 0; n < 500; n += 1) {
+    let candidate: string;
+    if (n === 0) {
+      candidate = cleanBase;
+    } else if (stageSuffix && !hasStageSuffix) {
+      candidate = n === 1 ? `${cleanBase}${stageSuffix}` : `${cleanBase}${stageSuffix}-${n}`;
+    } else {
+      candidate = `${cleanBase}-${n + 1}`;
+    }
+    const taken = await db.query(
+      `SELECT 1 FROM fabric_items
+       WHERE company_id = $1
+         AND lower(btrim(internal_code)) = lower(btrim($2))
+         AND ($3::uuid IS NULL OR id <> $3::uuid)
+       LIMIT 1`,
+      [companyId, candidate, excludeId],
+    );
+    if (!taken.rows.length) return candidate;
+  }
+  throw new Error('تعذّر توليد معرّف داخلي فريد للخامة');
+}
+

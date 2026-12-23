@@ -2,7 +2,8 @@ import type { Pool, PoolClient } from 'pg';
 import { cleanString } from '../utils/importColumnDetector.js';
 import { resolveFabricColorForImport } from '../utils/importColorResolver.js';
 import { getApprovedCorrectionRollIds } from './taxonomyApprovedDecisions.js';
-import { buildAutoInternalCode } from '../utils/importItemCodes.js';
+import { allocateUniqueInternalCode, buildAutoInternalCode } from '../utils/importItemCodes.js';
+import { stageMatchSql } from '../utils/fabricItemIdentity.js';
 import {
   applyPurchaseImportMaterialCodes,
   ensureFabricCategoryChainFromImport,
@@ -105,6 +106,7 @@ async function ensureCorrectItem(
   rawItemCode: string,
   importLayout: string,
   dryRun: boolean,
+  stage: 'RAW' | 'FINISHED' | null = null,
 ): Promise<{ id: string; name: string; internalCode: string; created: boolean }> {
   const codes = resolveStockImportItemCodes(materialName, rawItemCode, importLayout);
 
@@ -113,12 +115,15 @@ async function ensureCorrectItem(
       `SELECT id, name, internal_code
        FROM fabric_items
        WHERE company_id = $1
+         AND lower(btrim(name)) = lower(btrim($4))
          AND (
            lower(btrim(internal_code)) = lower(btrim($2))
            OR lower(btrim(coalesce(supplier_code, ''))) = lower(btrim($2))
          )
+         AND ${stageMatchSql(3)}
+       ORDER BY (fabric_stage IS NULL), created_at
        LIMIT 1`,
-      [companyId, codes.matchByCode],
+      [companyId, codes.matchByCode, stage, materialName],
     );
     if (byCode.rows[0]?.id) {
       return {
@@ -133,9 +138,10 @@ async function ensureCorrectItem(
       `SELECT id, name, internal_code
        FROM fabric_items
        WHERE company_id = $1 AND lower(btrim(name)) = lower(btrim($2))
-       ORDER BY created_at
+         AND ${stageMatchSql(3)}
+       ORDER BY (fabric_stage IS NULL), created_at
        LIMIT 1`,
-      [companyId, materialName],
+      [companyId, materialName, stage],
     );
     if (byName.rows[0]?.id) {
       return {
@@ -149,26 +155,28 @@ async function ensureCorrectItem(
 
   if (dryRun) {
     return {
-      id: `dry-run-${materialName}-${codes.internalCode}`,
+      id: `dry-run-${materialName}-${codes.internalCode}-${stage ?? 'ANY'}`,
       name: materialName,
       internalCode: codes.internalCode,
       created: true,
     };
   }
 
+  const uniqueInternal = await allocateUniqueInternalCode(client, companyId, codes.internalCode, { stage });
   const inserted = await client.query<{ id: string; name: string; internal_code: string }>(
     `INSERT INTO fabric_items
-       (company_id, supplier_id, internal_code, supplier_code, name, unit, notes)
-     VALUES ($1,$2,$3,$4,$5,$6,$7)
+       (company_id, supplier_id, internal_code, supplier_code, name, unit, notes, fabric_stage)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
      RETURNING id, name, internal_code`,
     [
       companyId,
       supplierId,
-      codes.internalCode,
+      uniqueInternal,
       codes.supplierCode,
       materialName,
       'meter',
       'تم إنشاؤه تلقائياً عبر إصلاح استيراد وارد Excel',
+      stage,
     ],
   );
   return {
@@ -328,11 +336,14 @@ export async function repairStockImportItems(
           status: string;
           item_name: string;
           internal_code: string;
+          fabric_stage: 'RAW' | 'FINISHED' | null;
         }>(
           `SELECT fr.id, fr.barcode, fr.item_id, fr.color_id, fr.status,
-                  fi.name AS item_name, fi.internal_code
+                  fi.name AS item_name, fi.internal_code,
+                  COALESCE(fi.fabric_stage, w.fabric_stage) AS fabric_stage
            FROM fabric_rolls fr
            JOIN fabric_items fi ON fi.id = fr.item_id
+           LEFT JOIN warehouses w ON w.id = fr.warehouse_id
            WHERE fr.id = $1 AND fr.company_id = $2`,
           [rowRec.created_roll_id, options.companyId],
         );
@@ -341,6 +352,7 @@ export async function repairStockImportItems(
           continue;
         }
         const roll = rollQ.rows[0];
+        const rollStage = roll.fabric_stage ?? null;
 
         const target = await ensureCorrectItem(
           client,
@@ -350,6 +362,7 @@ export async function repairStockImportItems(
           payload.itemCode,
           importLayout,
           dryRun,
+          rollStage,
         );
         if (target.created) report.itemsCreated += 1;
 
@@ -364,7 +377,7 @@ export async function repairStockImportItems(
 
         if (!dryRun && !target.id.startsWith('dry-run')) {
           await applyPurchaseImportMaterialCodes(client, options.companyId, target.id, importNd);
-          const cat = await ensureFabricCategoryChainFromImport(client, options.companyId, importNd);
+          const cat = await ensureFabricCategoryChainFromImport(client, options.companyId, importNd, undefined, rollStage);
           report.categoriesCreated += cat;
 
           if (options.fixColors) {

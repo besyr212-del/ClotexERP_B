@@ -10,6 +10,8 @@ import { planCorrection } from '../services/fabricTaxonomyCorrectionService.js';
 import { repairImportRollColors } from '../services/repairImportRollColorsService.js';
 import { repairStockImportItems } from '../services/repairStockImportItemsService.js';
 import { repairImportMaterialCodes } from '../services/repairImportMaterialCodesService.js';
+import { ensureItem } from '../services/stockImportJobService.js';
+import { resolveFabricItemInternalCode } from '../utils/fabricItemIdentity.js';
 
 const testDbUrl = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL || 'postgresql://postgres@127.0.0.1:55483/clotex_manufacturing_test';
 
@@ -555,8 +557,63 @@ test('N-0235 import audit bulk correction: auto-scan, shared isolation across 25
     const stockRepair = await repairStockImportItems(poolAdapter as never, { companyId: coEG, batchId: batch1, dryRun: false });
     assert.ok(!stockRepair.rows.some((x: any) => x.barcode === 'OC-R1' && x.action === 'RELOCATED'), 'repairStockImportItems must NOT revert approved roll');
 
-    const codeRepair = await repairImportMaterialCodes(poolAdapter as never, { companyId: coEG, batchId: batch1, materialNameContains: 'ONE CARTELA FABRIC', dryRun: false });
+    // Seed two genuine color-mistake dual-stage items sharing the same name (internal_code '8' RAW & '9' FINISHED)
+    const brokenRaw = await mkItem('BROKEN DUAL', '8', '505', 'RAW');
+    const brokenFin = await mkItem('BROKEN DUAL', '9', '505', 'FINISHED');
+    const cBrk = await fc('رملي', 'B1');
+    const rBrkRaw = await mkRoll('BRK-R1', brokenRaw, cBrk, 15);
+    const rBrkFin = await mkRoll('BRK-F1', brokenFin, cBrk, 20);
+
+    // Run repairImportMaterialCodes across the ENTIRE company (NO materialNameContains narrowing!)
+    const codeRepair = await repairImportMaterialCodes(poolAdapter as never, { companyId: coEG, batchId: batch1, dryRun: false });
     assert.ok(!codeRepair.rows.some((x: any) => x.barcode === 'OC-R1' && x.action === 'FIXED'), 'repairImportMaterialCodes must NOT revert approved roll');
+
+    // Valid existing dual-stage items MUST keep their exact internal_code and commercial supplier_code='505'
+    const dsAfter = await q('SELECT id, internal_code, supplier_code, fabric_stage FROM fabric_items WHERE id = ANY($1::uuid[]) ORDER BY fabric_stage', [[itemRaw, itemFin]]);
+    assert.deepEqual(dsAfter.map((x) => [x.fabric_stage, x.internal_code, x.supplier_code]), [
+      ['FINISHED', 'DS-505-F', '505'],
+      ['RAW', 'DS-505-R', '505'],
+    ]);
+
+    // Genuine color-mistake dual-stage items MUST both get repaired with DISTINCT unique internal_codes and NEVER merge
+    const brkAfter = await q('SELECT id, internal_code, supplier_code, fabric_stage FROM fabric_items WHERE id = ANY($1::uuid[]) ORDER BY fabric_stage', [[brokenRaw, brokenFin]]);
+    assert.equal(brkAfter.length, 2);
+    assert.notEqual(brkAfter[0].internal_code, brkAfter[1].internal_code, 'dual-stage repaired items must have unique internal codes');
+    assert.match(brkAfter[0].internal_code, /^IMP-AUTO-BROKEN-DUAL/);
+    assert.match(brkAfter[1].internal_code, /^IMP-AUTO-BROKEN-DUAL/);
+    assert.equal(brkAfter[0].supplier_code, '505', 'commercial supplier_code must be preserved');
+    assert.equal(brkAfter[1].supplier_code, '505', 'commercial supplier_code must be preserved');
+    const brkRolls = await q('SELECT barcode, item_id FROM fabric_rolls WHERE id = ANY($1::uuid[]) ORDER BY barcode', [[rBrkRaw, rBrkFin]]);
+    assert.deepEqual(brkRolls.map((x) => [x.barcode, x.item_id]), [['BRK-F1', brokenFin], ['BRK-R1', brokenRaw]]);
+
+    // Dual-stage import & re-import across all 3 branches (EG, TR, SY) with identical name + commercial/design code
+    for (const [label, cid] of [['EG', coEG], ['TR', coTR], ['SY', coSY]] as const) {
+      const mkPrep = (stage: 'RAW' | 'FINISHED') => ({
+        materialName: 'DUAL IMPORT TEST',
+        materialCode: '505',
+        matchByCode: '505',
+        resolvedInternalCode: '505',
+        fabricStage: stage,
+        unit: 'meter',
+      });
+      const r1 = await ensureItem(fakeClient as never, cid, null, mkPrep('RAW') as never, 1);
+      const f1 = await ensureItem(fakeClient as never, cid, null, mkPrep('FINISHED') as never, 2);
+      assert.equal(r1.created, true, `${label} RAW created`);
+      assert.equal(f1.created, true, `${label} FINISHED created`);
+      assert.notEqual(r1.id, f1.id, `${label} RAW and FINISHED must never merge`);
+      const rowsStage = await q('SELECT id, internal_code, supplier_code, fabric_stage FROM fabric_items WHERE id = ANY($1::uuid[]) ORDER BY fabric_stage', [[r1.id, f1.id]]);
+      assert.notEqual(rowsStage[0].internal_code, rowsStage[1].internal_code, `${label} internal codes must be unique`);
+      assert.equal(rowsStage[0].supplier_code, '505', `${label} FINISHED keeps commercial code 505`);
+      assert.equal(rowsStage[1].supplier_code, '505', `${label} RAW keeps commercial code 505`);
+      // Re-importing each stage hits its OWN item (zero merge, zero collision)
+      const r2 = await ensureItem(fakeClient as never, cid, null, mkPrep('RAW') as never, 3);
+      const f2 = await ensureItem(fakeClient as never, cid, null, mkPrep('FINISHED') as never, 4);
+      assert.equal(r2.id, r1.id, `${label} re-import RAW hits RAW`);
+      assert.equal(f2.id, f1.id, `${label} re-import FINISHED hits FINISHED`);
+      // Direct resolver check for a third stage-aware candidate
+      const nextCode = await resolveFabricItemInternalCode(fakeClient as never, cid, 'DUAL IMPORT TEST', '505', 'RAW');
+      assert.ok(nextCode && nextCode !== rowsStage[0].internal_code && nextCode !== rowsStage[1].internal_code, `${label} resolveFabricItemInternalCode must stay collision-free`);
+    }
 
     // Verify roll r1C stayed «ابيض معتمد V7» with status RESERVED, barcode OC-R1, cost 111.50
     const r1Check = (await q(
