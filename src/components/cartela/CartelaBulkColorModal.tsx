@@ -15,6 +15,7 @@ import {
 import { useToast } from '../NonBlockingToast';
 import { ColorSortSelect } from './ColorSortSelect';
 import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
+import { taxonomyApi } from '../../lib/api/taxonomyApi';
 
 type BulkFilter = 'ALL' | 'CONFLICTS' | 'SHARED' | 'EMPTY' | 'MISSING_CARTELA' | 'EDITED';
 
@@ -59,23 +60,28 @@ function isDraftChanged(row: BulkColorRow, d?: DraftRow): boolean {
 
 export function CartelaBulkColorModal({
   cartelaId,
+  itemId: propItemId,
   chosenItemId,
   onClose,
   onApplied,
 }: {
-  cartelaId: string;
+  cartelaId?: string | null;
+  itemId?: string | null;
   chosenItemId?: string | null;
   onClose: () => void;
   onApplied: () => void | Promise<void>;
 }) {
+  const isItemMode = !cartelaId && Boolean(propItemId);
   const { showToast } = useToast();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [err, setErr] = useState('');
   const [data, setData] = useState<BulkColorTableResult | null>(null);
   const [perm, setPerm] = useState<ReconcilePermissions>({ move: false, edit: false, undo: false, merge: false, audit: false, approveBulk: false });
-  const [pickedItemId, setPickedItemId] = useState<string | null>(chosenItemId ?? null);
+  const [pickedItemId, setPickedItemId] = useState<string | null>(chosenItemId ?? propItemId ?? null);
   const [drafts, setDrafts] = useState<Record<string, DraftRow>>({});
+  const [itemNameDraft, setItemNameDraft] = useState('');
+  const [itemCodeDraft, setItemCodeDraft] = useState('');
   const [filter, setFilter] = useState<BulkFilter>('ALL');
   const [search, setSearch] = useState('');
   const [colorSort, setColorSort] = useState<ColorSortMode>(DEFAULT_COLOR_SORT_MODE);
@@ -84,7 +90,7 @@ export function CartelaBulkColorModal({
   const [rollsLoadingKey, setRollsLoadingKey] = useState<string | null>(null);
   const [updateStock, setUpdateStock] = useState(true);
   const [updateTree, setUpdateTree] = useState(true);
-  const [selectedCartelas, setSelectedCartelas] = useState<Set<string>>(new Set([cartelaId]));
+  const [selectedCartelas, setSelectedCartelas] = useState<Set<string>>(new Set(cartelaId ? [cartelaId] : []));
   const [reason, setReason] = useState('');
   const [preview, setPreview] = useState<BulkPreviewResult | null>(null);
   const [showAllBarcodes, setShowAllBarcodes] = useState(false);
@@ -114,10 +120,14 @@ export function CartelaBulkColorModal({
     else setLoading(true);
     try {
       const targetItem = explicitItemId !== undefined ? explicitItemId : pickedItemId;
-      const res = await fetchBulkColorTable(cartelaId, targetItem);
+      const res = isItemMode && propItemId
+        ? await taxonomyApi.fetchImportAuditBulkTable(propItemId)
+        : await fetchBulkColorTable(cartelaId!, targetItem);
       setData(res.data);
       setPerm(res.permissions);
       setDrafts(initDrafts(res.data.rows));
+      setItemNameDraft(res.data.item.name);
+      setItemCodeDraft(res.data.item.dsan);
       setRollsCache({});
       setExpandedKey(null);
       setPreview(null);
@@ -129,7 +139,7 @@ export function CartelaBulkColorModal({
       setLoading(false);
       setRefreshing(false);
     }
-  }, [cartelaId, pickedItemId]);
+  }, [cartelaId, isItemMode, propItemId, pickedItemId]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -152,7 +162,9 @@ export function CartelaBulkColorModal({
     if (!row.colorId || rollsCache[row.rowKey]) return;
     setRollsLoadingKey(row.rowKey);
     try {
-      const rolls = await fetchBulkRowRolls(cartelaId, row.rowKey, data?.item.id ?? pickedItemId);
+      const rolls = isItemMode && propItemId
+        ? await taxonomyApi.fetchImportAuditBulkRolls(propItemId, row.rowKey)
+        : await fetchBulkRowRolls(cartelaId!, row.rowKey, data?.item.id ?? pickedItemId);
       setRollsCache((prev) => ({ ...prev, [row.rowKey]: rolls }));
     } catch (e) {
       showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر جلب تفاصيل الأتواب' });
@@ -161,9 +173,16 @@ export function CartelaBulkColorModal({
     }
   };
 
+  const itemIdentityChanged = Boolean(
+    isItemMode && data && (
+      itemNameDraft.trim() !== data.item.name.trim()
+      || itemCodeDraft.trim().toUpperCase() !== data.item.dsan.trim().toUpperCase()
+    ),
+  );
+
   const editedCount = useMemo(
-    () => (data?.rows ?? []).filter((r) => isDraftChanged(r, drafts[r.rowKey])).length,
-    [data, drafts],
+    () => (data?.rows ?? []).filter((r) => isDraftChanged(r, drafts[r.rowKey])).length + (itemIdentityChanged ? 1 : 0),
+    [data, drafts, itemIdentityChanged],
   );
 
   const visibleRows = useMemo(() => {
@@ -200,6 +219,7 @@ export function CartelaBulkColorModal({
     setDrafts((prev) => {
       const next = { ...prev };
       let touched = 0;
+      let skippedConflict = 0;
       for (const r of data.rows) {
         const cur = next[r.rowKey];
         if (!cur) continue;
@@ -209,7 +229,11 @@ export function CartelaBulkColorModal({
         } else if (mode === 'TREE' && r.tree) {
           next[r.rowKey] = { ...cur, targetName: r.tree.name, targetCode: r.tree.code };
           touched += 1;
-        } else if (mode === 'ORIGINAL' && r.originalImport.hasSource && r.originalImport.entries.length === 1) {
+        } else if (mode === 'ORIGINAL' && r.originalImport.hasSource) {
+          if (r.originalImport.hasConflictingSources || r.originalImport.entries.length !== 1) {
+            skippedConflict += 1;
+            continue;
+          }
           const oe = r.originalImport.entries[0];
           if (oe.name && oe.code) {
             next[r.rowKey] = { ...cur, targetName: oe.name, targetCode: oe.code };
@@ -217,8 +241,33 @@ export function CartelaBulkColorModal({
           }
         }
       }
-      if (touched === 0) showToast({ type: 'info', message: 'لا توجد صفوف مؤهّلة لهذه التعبئة' });
-      else showToast({ type: 'success', message: `تمت تعبئة ${touched} صفاً للمراجعة (لم يُحفظ شيء بعد)` });
+      if (touched === 0) {
+        showToast({ type: 'info', message: skippedConflict > 0 ? `تُخطّيت ${skippedConflict} صفوف بسبب تعارض مصادر الاستيراد — راجعها يدوياً` : 'لا توجد صفوف مؤهّلة لهذه التعبئة' });
+      } else {
+        showToast({ type: 'success', message: `تمت تعبئة ${touched} صفاً للمراجعة (لم يُحفظ شيء بعد)${skippedConflict > 0 ? ` — تُخطّيت ${skippedConflict} صفوف متعارضة المصدر` : ''}` });
+      }
+      return next;
+    });
+  };
+
+  const markAllSharedForIsolation = () => {
+    if (!data) return;
+    setPreview(null);
+    setReqKey(newKey());
+    setDrafts((prev) => {
+      const next = { ...prev };
+      let count = 0;
+      for (const r of data.rows) {
+        if (!r.isShared || r.isEmpty) continue;
+        const cur = next[r.rowKey];
+        if (!cur) continue;
+        next[r.rowKey] = { ...cur, isolateShared: true };
+        count += 1;
+      }
+      showToast({
+        type: count > 0 ? 'success' : 'info',
+        message: count > 0 ? `حُدّد ${count} لوناً مشتركاً للعزل التلقائي (اضغط معاينة ثم اعتماد)` : 'لا توجد ألوان مشتركة ذات أتواب فعّالة',
+      });
       return next;
     });
   };
@@ -236,33 +285,50 @@ export function CartelaBulkColorModal({
         targetCode: d.targetCode.trim() || r.defaultTargetCode,
         addToCartela: d.addToCartela || undefined,
         deactivateEmpty: d.deactivateEmpty || undefined,
-        isolateShared: d.isolateShared || undefined,
+        isolateShared: r.isShared ? true : (d.isolateShared || undefined),
       });
     }
     return out;
   };
 
+  const buildItemPatch = () => (
+    itemIdentityChanged ? { name: itemNameDraft.trim(), code: itemCodeDraft.trim() || null } : null
+  );
+
   const doPreview = async () => {
     if (!data) return;
     const rows = buildPayloadRows();
-    if (!rows.length) {
-      showToast({ type: 'info', message: 'عدّل لوناً واحداً على الأقل أو اختر إضافة/تعطيل/عزل قبل المعاينة' });
+    const itemPatch = buildItemPatch();
+    if (!rows.length && !itemPatch) {
+      showToast({ type: 'info', message: 'عدّل لوناً أو هوية الخامة أو اختر إضافة/تعطيل/عزل قبل المعاينة' });
       return;
     }
     setBusy(true);
     setPreview(null);
     setShowAllBarcodes(false);
     try {
-      const pv = await previewBulkColors(cartelaId, {
-        chosenItemId: data.item.id ?? pickedItemId,
-        rows,
-        targets: {
-          stock: updateStock,
-          tree: updateTree,
-          cartelaIds: [...selectedCartelas],
-          preserveBarcodes: true,
-        },
-      });
+      const pv = isItemMode && propItemId
+        ? await taxonomyApi.previewImportAuditBulk(propItemId, {
+            rows,
+            itemPatch,
+            targets: {
+              stock: updateStock,
+              tree: updateTree,
+              cartelaIds: [...selectedCartelas],
+              preserveBarcodes: true,
+              autoIsolateShared: true,
+            },
+          })
+        : await previewBulkColors(cartelaId!, {
+            chosenItemId: data.item.id ?? pickedItemId,
+            rows,
+            targets: {
+              stock: updateStock,
+              tree: updateTree,
+              cartelaIds: [...selectedCartelas],
+              preserveBarcodes: true,
+            },
+          });
       setPreview(pv);
     } catch (e) {
       showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّرت المعاينة' });
@@ -274,26 +340,42 @@ export function CartelaBulkColorModal({
   const doApply = async () => {
     if (!data || !preview?.ok) return;
     const rows = buildPayloadRows();
-    if (!rows.length) return;
+    const itemPatch = buildItemPatch();
+    if (!rows.length && !itemPatch) return;
     setBusy(true);
     try {
-      const res = await applyBulkColors(cartelaId, {
-        chosenItemId: data.item.id ?? pickedItemId,
-        rows,
-        targets: {
-          stock: updateStock,
-          tree: updateTree,
-          cartelaIds: [...selectedCartelas],
-          preserveBarcodes: true,
-        },
-        previewToken: preview.previewToken,
-        reason: reason.trim(),
-        requestKey: reqKey,
-      });
+      const res = isItemMode && propItemId
+        ? await taxonomyApi.applyImportAuditBulk(propItemId, {
+            rows,
+            itemPatch,
+            targets: {
+              stock: updateStock,
+              tree: updateTree,
+              cartelaIds: [...selectedCartelas],
+              preserveBarcodes: true,
+              autoIsolateShared: true,
+            },
+            previewToken: preview.previewToken,
+            reason: reason.trim(),
+            requestKey: reqKey,
+          })
+        : await applyBulkColors(cartelaId!, {
+            chosenItemId: data.item.id ?? pickedItemId,
+            rows,
+            targets: {
+              stock: updateStock,
+              tree: updateTree,
+              cartelaIds: [...selectedCartelas],
+              preserveBarcodes: true,
+            },
+            previewToken: preview.previewToken,
+            reason: reason.trim(),
+            requestKey: reqKey,
+          });
       const s = res.summary ?? {};
       showToast({
         type: 'success',
-        message: `تم اعتماد التصحيح الجماعي (${s.rolls ?? 0} توب · ${s.treeNodesUpdated ?? 0} عقدة شجرة · ${s.cartelaColorsUpdated ?? 0} لون محدّث · ${s.cartelaColorsAdded ?? 0} مضاف للكارتيلة) — قابل للتراجع من سجل الإجراءات`,
+        message: `تم اعتماد التصحيح الجماعي (${s.rolls ?? 0} توب · ${s.treeNodesUpdated ?? 0} عقدة شجرة · ${s.cartelaColorsUpdated ?? 0} لون كارتيلة محدّث · ${s.cartelaColorsAdded ?? 0} مضاف${s.isolatedColorsCount ? ` · عزل ${s.isolatedColorsCount} مشترك` : ''}) — قابل للتراجع من سجل العمليات`,
       });
       setReason('');
       await onApplied();
@@ -386,7 +468,14 @@ export function CartelaBulkColorModal({
               <span>التصحيح الجماعي للألوان والأكواد</span>
             </h3>
             <p className="truncate text-xs text-slate-600">
-              {data ? `${data.item.name} / ${data.item.dsan} · كارتيلة ${data.cartela.serialNo}${data.item.branchName ? ` · ${data.item.branchName}` : ''}` : 'جارٍ التحميل…'}
+              {data ? (
+                <>
+                  {data.item.name} / {data.item.dsan || '—'}
+                  {data.item.stage ? ` · ${data.item.stage === 'RAW' ? 'خام' : 'جاهز'}` : ''}
+                  {data.cartela?.serialNo ? ` · كارتيلة ${data.cartela.serialNo}` : data.linkedCartelas.length > 0 ? ` · ${data.linkedCartelas.length} كارتيلة مرتبطة` : ' · دون كارتيلة'}
+                  {data.item.branchName ? ` · ${data.item.branchName}` : ''}
+                </>
+              ) : 'جارٍ التحميل…'}
               {data?.item.id && <span className="mr-1 font-mono text-[10px] text-slate-400" dir="ltr">({data.item.id.slice(0, 8)})</span>}
             </p>
           </div>
@@ -439,6 +528,77 @@ export function CartelaBulkColorModal({
                 </div>
               )}
 
+              {data.approvedDecision && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-50 p-2 text-xs text-emerald-900" data-testid="bulk-approved-decision-banner">
+                  <div className="flex items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>
+                      <b>قرار تصحيح معتمد سابقاً</b> — السبب: «{data.approvedDecision.reason}».
+                      البيانات الأصلية عند الاستيراد محفوظة أدناه للمقارنة فقط ولن يُعاد فتح التعارض ما لم يظهر اختلاف جديد.
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {isItemMode && (
+                <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-2.5 text-xs space-y-2" data-testid="bulk-item-identity-box">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-indigo-950">هوية الخامة (الاسم وكود الدسان)</div>
+                    {data.itemOriginals?.hasSource && !data.itemOriginals.hasConflictingSources && data.itemOriginals.entries.length === 1 && (
+                      <button
+                        type="button"
+                        disabled={!canApply}
+                        onClick={() => {
+                          const oe = data.itemOriginals!.entries[0];
+                          setPreview(null);
+                          if (oe.name) setItemNameDraft(oe.name);
+                          if (oe.code !== undefined) setItemCodeDraft(oe.code);
+                        }}
+                        className="rounded border border-teal-300 bg-white px-2 py-0.5 font-bold text-teal-800 hover:bg-teal-50 disabled:opacity-40"
+                      >
+                        تعبئة هوية الخامة من الأصل
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                    <div className="rounded border border-slate-200 bg-white p-1.5">
+                      <div className="text-[10px] text-slate-500">الأصل عند الاستيراد (للقراءة فقط)</div>
+                      {data.itemOriginals?.hasSource ? (
+                        <div className="font-medium text-teal-900">
+                          {data.itemOriginals.entries.map((o) => `${o.name || '—'} / ${o.code || '—'}`).join(' · ')}
+                          {data.itemOriginals.hasConflictingSources && (
+                            <span className="mr-1 inline-block rounded bg-amber-100 px-1 text-[10px] font-bold text-amber-900">مصادر متعارضة</span>
+                          )}
+                        </div>
+                      ) : <span className="text-slate-400">غير متوفر</span>}
+                    </div>
+                    <div className="rounded border border-slate-200 bg-white p-1.5">
+                      <div className="text-[10px] text-slate-500">الحالي بالنظام</div>
+                      <div className="font-bold text-slate-900">{data.item.name} / <span className="font-mono" dir="ltr">{data.item.dsan || '—'}</span></div>
+                    </div>
+                    <label className="flex flex-col text-[10px] font-bold text-slate-700">اسم الخامة الصحيح
+                      <input
+                        value={itemNameDraft}
+                        disabled={!canApply}
+                        onChange={(e) => { setItemNameDraft(e.target.value); setPreview(null); setReqKey(newKey()); }}
+                        className="mt-0.5 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-normal disabled:bg-slate-100"
+                        data-testid="bulk-item-name-input"
+                      />
+                    </label>
+                    <label className="flex flex-col text-[10px] font-bold text-slate-700">كود الخامة / الدسان الصحيح
+                      <input
+                        value={itemCodeDraft}
+                        disabled={!canApply}
+                        onChange={(e) => { setItemCodeDraft(e.target.value); setPreview(null); setReqKey(newKey()); }}
+                        dir="ltr"
+                        className="mt-0.5 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs font-normal disabled:bg-slate-100"
+                        data-testid="bulk-item-code-input"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
               {/* KPI Strip */}
               <div className="grid grid-cols-2 gap-1.5 text-xs sm:grid-cols-4 lg:grid-cols-8">
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">الصفوف: <b>{data.totals.rows}</b></div>
@@ -488,12 +648,17 @@ export function CartelaBulkColorModal({
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-bold text-slate-700">تعبئة مساعدة (لا تحفظ تلقائياً):</span>
-                  <button type="button" disabled={!canApply} onClick={() => fillFrom('CARTELA')} className="rounded border border-purple-300 bg-white px-2 py-1 font-bold text-purple-800 hover:bg-purple-50 disabled:opacity-40" data-testid="bulk-fill-cartela">من الكارتيلة</button>
+                  <button type="button" disabled={!canApply || !data.linkedCartelas.length} onClick={() => fillFrom('CARTELA')} className="rounded border border-purple-300 bg-white px-2 py-1 font-bold text-purple-800 hover:bg-purple-50 disabled:opacity-40" data-testid="bulk-fill-cartela">من الكارتيلة</button>
                   <button type="button" disabled={!canApply} onClick={() => fillFrom('TREE')} className="rounded border border-indigo-300 bg-white px-2 py-1 font-bold text-indigo-800 hover:bg-indigo-50 disabled:opacity-40" data-testid="bulk-fill-tree">من الشجرة</button>
                   <button type="button" disabled={!canApply} onClick={() => fillFrom('ORIGINAL')} className="rounded border border-teal-300 bg-white px-2 py-1 font-bold text-teal-800 hover:bg-teal-50 disabled:opacity-40" data-testid="bulk-fill-original">من الأصل الموثّق</button>
+                  {data.totals.sharedRows > 0 && (
+                    <button type="button" disabled={!canApply} onClick={markAllSharedForIsolation} className="rounded border border-amber-400 bg-amber-50 px-2 py-1 font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-40" data-testid="bulk-isolate-all-shared">
+                      تحديد عزل المشتركة ({data.totals.sharedRows})
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => { setDrafts(initDrafts(data.rows)); setPreview(null); }}
+                    onClick={() => { setDrafts(initDrafts(data.rows)); setItemNameDraft(data.item.name); setItemCodeDraft(data.item.dsan); setPreview(null); }}
                     className="rounded border border-slate-300 bg-white px-2 py-1 font-bold text-slate-700 hover:bg-slate-100"
                     data-testid="bulk-reset"
                   >
@@ -533,7 +698,14 @@ export function CartelaBulkColorModal({
                             data-testid={`bulk-row-${r.rowKey}`}
                           >
                             <td className="p-2">
-                              {r.originalImport.hasSource
+                              {r.originalImport.hasConflictingSources ? (
+                                <div className="space-y-0.5">
+                                  <div className="font-medium text-amber-900">{r.originalImport.label || 'تعارض مصادر'}</div>
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900" data-testid={`bulk-conflict-src-${r.rowKey}`}>
+                                    <AlertTriangle className="h-2.5 w-2.5" /> مصادر متضاربة — مراجعة يدوية
+                                  </span>
+                                </div>
+                              ) : r.originalImport.hasSource
                                 ? <div className="font-medium text-teal-900">{r.originalImport.label}</div>
                                 : <span className="text-slate-400">غير متوفر</span>}
                             </td>
@@ -562,6 +734,9 @@ export function CartelaBulkColorModal({
                                 <div>
                                   <div><b>{r.cartela.name}</b> <span className="font-mono text-purple-700" dir="ltr">{r.cartela.code}</span></div>
                                   <div className="font-mono text-[10px] text-slate-500" dir="ltr">{r.cartela.barcodeCode}</div>
+                                  {isItemMode && data.linkedCartelas.length > 1 && (
+                                    <div className="text-[10px] font-bold text-purple-800">كارتيلة {r.cartela.serialNo}</div>
+                                  )}
                                 </div>
                               ) : <span className="text-slate-400">—</span>}
                             </td>
@@ -616,7 +791,7 @@ export function CartelaBulkColorModal({
                                 </label>
                               )}
                               {r.isShared && (
-                                <label className="flex items-center gap-1 whitespace-nowrap text-amber-900">
+                                <label className="flex items-center gap-1 whitespace-nowrap text-amber-900" title="أي تعديل يعزل اللون تلقائياً؛ فعّل الخيار لعزله حتى دون تغيير الاسم أو الكود">
                                   <input
                                     type="checkbox"
                                     checked={d.isolateShared}
@@ -624,7 +799,7 @@ export function CartelaBulkColorModal({
                                     onChange={(e) => updateDraft(r.rowKey, { isolateShared: e.target.checked })}
                                     data-testid={`bulk-isolate-${r.rowKey}`}
                                   />
-                                  <span>عزل الآن</span>
+                                  <span>عزل حتى بدون تعديل</span>
                                 </label>
                               )}
                               <button
@@ -676,7 +851,12 @@ export function CartelaBulkColorModal({
                             {r.defaultTargetName} <span className="font-mono text-indigo-700" dir="ltr">{r.defaultTargetCode}</span>
                           </div>
                           <div className="mt-0.5 text-[11px] text-slate-600">
-                            الأصل: {r.originalImport.hasSource ? r.originalImport.label : <span className="text-slate-400">غير متوفر</span>}
+                            الأصل:{' '}
+                            {r.originalImport.hasConflictingSources ? (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                                <AlertTriangle className="h-2.5 w-2.5" /> مصادر متضاربة ({r.originalImport.label || 'مراجعة يدوية'})
+                              </span>
+                            ) : r.originalImport.hasSource ? r.originalImport.label : <span className="text-slate-400">غير متوفر</span>}
                           </div>
                         </div>
                         <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${ROW_STATUS_CLS[r.status]}`}>{r.statusLabel}</span>
@@ -685,7 +865,13 @@ export function CartelaBulkColorModal({
                       <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-50 p-1.5 text-[11px]">
                         <div><div className="text-slate-400">الشجرة</div><div>{r.tree ? `${r.tree.name} ${r.tree.code}` : '—'}</div></div>
                         <div><div className="text-slate-400">المخزون</div><div>{r.stock ? `${r.stock.name} ${r.stock.code}` : '—'}</div></div>
-                        <div><div className="text-slate-400">الكارتيلة</div><div>{r.cartela ? `${r.cartela.name} ${r.cartela.code}` : '—'}</div></div>
+                        <div>
+                          <div className="text-slate-400">الكارتيلة</div>
+                          <div>
+                            {r.cartela ? `${r.cartela.name} ${r.cartela.code}` : '—'}
+                            {r.cartela && isItemMode && data.linkedCartelas.length > 1 ? ` (#${r.cartela.serialNo})` : ''}
+                          </div>
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -713,7 +899,7 @@ export function CartelaBulkColorModal({
                           <label className="inline-flex items-center gap-1 text-red-800"><input type="checkbox" checked={d.deactivateEmpty} disabled={!canApply} onChange={(e) => updateDraft(r.rowKey, { deactivateEmpty: e.target.checked, addToCartela: false })} /> تعطيل الفارغ</label>
                         )}
                         {r.isShared && (
-                          <label className="inline-flex items-center gap-1 text-amber-900"><input type="checkbox" checked={d.isolateShared} disabled={!canApply || d.deactivateEmpty} onChange={(e) => updateDraft(r.rowKey, { isolateShared: e.target.checked })} /> عزل الآن</label>
+                          <label className="inline-flex items-center gap-1 text-amber-900"><input type="checkbox" checked={d.isolateShared} disabled={!canApply || d.deactivateEmpty} onChange={(e) => updateDraft(r.rowKey, { isolateShared: e.target.checked })} /> عزل حتى بدون تعديل</label>
                         )}
                         <button type="button" onClick={() => void toggleRolls(r)} className="mr-auto font-bold text-indigo-700">
                           {isExp ? 'إخفاء التفاصيل' : `تفاصيل الأتواب (${r.stock?.rolls ?? 0})`}
@@ -830,6 +1016,23 @@ export function CartelaBulkColorModal({
                       <div className="rounded border border-slate-200 bg-slate-50 p-1.5">الأوزان: <b>{num(preview.totals.kg)} كغ</b></div>
                       <div className="rounded border border-slate-200 bg-slate-50 p-1.5">عزل ألوان مشتركة: <b>{preview.sharedIsolations.length}</b></div>
                     </div>
+
+                    {preview.itemPatch && (
+                      <div className="rounded border border-teal-200 bg-teal-50/70 p-2 text-teal-950" data-testid="bulk-preview-item-patch">
+                        <div className="font-bold">تعديل هوية الخامة:</div>
+                        <div>
+                          {preview.itemPatch.oldName} <span className="font-mono" dir="ltr">{preview.itemPatch.oldCode}</span>
+                          {' ← '}
+                          <b>{preview.itemPatch.newName} <span className="font-mono" dir="ltr">{preview.itemPatch.newCode}</span></b>
+                        </div>
+                      </div>
+                    )}
+
+                    {preview.needsTreeChainCreate && (
+                      <div className="rounded border border-indigo-200 bg-indigo-50/70 p-2 font-medium text-indigo-950" data-testid="bulk-preview-tree-chain">
+                        سيتم إنشاء سلسلة الخامة الناقصة في شجرة التصنيفات (L1/L2) تلقائياً ضمن نفس المعاملة.
+                      </div>
+                    )}
 
                     {preview.sharedIsolations.length > 0 && (
                       <div className="rounded border border-amber-200 bg-amber-50/70 p-2">

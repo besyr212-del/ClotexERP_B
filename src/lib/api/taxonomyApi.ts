@@ -114,4 +114,132 @@ export const taxonomyApi = {
   applyCorrection: (reason: string, excludeRollIds: string[], batchIds?: string[]) =>
     post<{ operations: Array<{ operationId: string; rolls: number }>; skipped: Array<{ barcode: string; reason: string }>; excluded: ExcludedRow[] }>(
       '/correction/apply', { reason, excludeRollIds, batchIds, requestKey: reqKey() }),
+  // ── N-0235: تصحيح من تدقيق الاستيراد (يعيد استخدام محرك N-0231) ──
+  scanImportAuditItems: (filters: ImportAuditScanFilters = {}) =>
+    apiFetch<{
+      ok: boolean;
+      data: { items: ImportAuditItemSummary[]; totals: ImportAuditScanTotals; conflictTypeCounts: Record<string, number> };
+      permissions: { edit: boolean; merge: boolean; move: boolean; undo: boolean; audit: boolean; approveBulk: boolean };
+    }>(`${base}/import-audit/items${qs({
+      q: filters.q?.trim(),
+      stage: filters.stage && filters.stage !== 'ALL' ? filters.stage : undefined,
+      conflictType: filters.conflictType || undefined,
+      status: filters.status && filters.status !== 'ALL' ? filters.status : undefined,
+      sort: filters.sort,
+    })}`),
+  fetchImportAuditBulkTable: (itemId: string) =>
+    apiFetch<{
+      ok: boolean;
+      data: import('./cartelaApi').BulkColorTableResult;
+      permissions: import('./cartelaApi').ReconcilePermissions;
+    }>(`${base}/import-audit/items/${itemId}/bulk-table`),
+  fetchImportAuditBulkRolls: async (itemId: string, rowKey: string) =>
+    (await apiFetch<{ ok: boolean; data: { rolls: import('./cartelaApi').BulkRollDetail[] } }>(
+      `${base}/import-audit/items/${itemId}/bulk-rolls?rowKey=${encodeURIComponent(rowKey)}`,
+    )).data.rolls,
+  previewImportAuditBulk: (
+    itemId: string,
+    body: {
+      rows: import('./cartelaApi').BulkEditRowInput[];
+      targets?: { stock?: boolean; tree?: boolean; cartelaIds?: string[]; preserveBarcodes?: boolean; autoIsolateShared?: boolean; isolateAllShared?: boolean };
+      itemPatch?: import('./cartelaApi').BulkItemPatchInput | null;
+    },
+  ) => post<import('./cartelaApi').BulkPreviewResult>(`/import-audit/items/${itemId}/bulk-preview`, body),
+  applyImportAuditBulk: (
+    itemId: string,
+    body: {
+      rows: import('./cartelaApi').BulkEditRowInput[];
+      targets?: { stock?: boolean; tree?: boolean; cartelaIds?: string[]; preserveBarcodes?: boolean; autoIsolateShared?: boolean; isolateAllShared?: boolean };
+      itemPatch?: import('./cartelaApi').BulkItemPatchInput | null;
+      previewToken?: string | null;
+      reason: string;
+      requestKey: string;
+    },
+  ) => post<{ operationId: string; duplicate: boolean; summary: Record<string, any> }>(`/import-audit/items/${itemId}/bulk-apply`, body),
+  previewImportAuditBatch: (itemIds: string[]) =>
+    post<ImportAuditBatchPreviewResult>('/import-audit/batch-preview', { itemIds }),
+  applyImportAuditBatch: (items: Array<{ itemId: string; previewToken?: string | null }>, reason: string, requestKey?: string) =>
+    post<{ applied: Array<{ itemId: string; operationId: string; rolls: number; isolated: number; duplicate: boolean }>; totalItems: number; totalRolls: number }>(
+      '/import-audit/batch-apply', { items, reason, requestKey: requestKey ?? reqKey() },
+    ),
 };
+
+export type ImportAuditConflictType =
+  | 'ITEM_IDENTITY_MISMATCH'
+  | 'COLOR_NAME_OR_CODE_MISMATCH'
+  | 'CODE_SWAP_OR_INTERNAL_CONFLICT'
+  | 'STOCK_TREE_CARTELA_DIFF'
+  | 'SHARED_OR_DUPLICATE_COLOR'
+  | 'EMPTY_DEF'
+  | 'MISSING_IN_TREE_OR_CARTELA'
+  | 'CONFLICTING_IMPORT_SOURCES';
+
+export type ImportAuditStatus = 'OPEN' | 'MANUAL_REVIEW' | 'APPROVED_RESOLVED' | 'REOPENED' | 'CLEAN';
+
+export interface ImportAuditScanFilters {
+  q?: string;
+  stage?: StageFilter;
+  conflictType?: ImportAuditConflictType | '';
+  status?: 'ALL' | ImportAuditStatus;
+  sort?: 'conflicts' | 'rolls' | 'meters' | 'name';
+}
+
+export interface ImportAuditItemSummary {
+  itemId: string;
+  itemName: string;
+  itemCode: string;
+  stage: 'RAW' | 'FINISHED' | null;
+  colorCount: number;
+  rollCount: number;
+  meters: number;
+  kg: number;
+  reservedRolls: number;
+  sharedColorCount: number;
+  emptyDefCount: number;
+  linkedCartelas: Array<{ id: string; serialNo: string; title: string; approved: boolean }>;
+  hasImportSource: boolean;
+  conflictTypes: ImportAuditConflictType[];
+  conflictCount: number;
+  conflictLabels: string[];
+  auditStatus: ImportAuditStatus;
+  auditStatusLabel: string;
+  canBatchCorrect: boolean;
+  batchPlanSummary: string | null;
+  approvedDecision: import('./cartelaApi').BulkApprovedDecision | null;
+}
+
+export interface ImportAuditScanTotals {
+  totalScanned: number;
+  conflicted: number;
+  manualReview: number;
+  approvedResolved: number;
+  reopened: number;
+  remaining: number;
+  clean: number;
+}
+
+export interface ImportAuditBatchPreviewItem {
+  itemId: string;
+  itemName: string;
+  itemCode: string;
+  eligible: boolean;
+  skipReason: string | null;
+  previewToken: string | null;
+  changedRolls: number;
+  meters: number;
+  kg: number;
+  sharedIsolations: number;
+  treeChanges: number;
+  cartelaChanges: number;
+  conflicts: string[];
+  blockers: string[];
+}
+
+export interface ImportAuditBatchPreviewResult {
+  ok: boolean;
+  items: ImportAuditBatchPreviewItem[];
+  eligibleCount: number;
+  excludedCount: number;
+  totalRolls: number;
+  totalSharedIsolations: number;
+}

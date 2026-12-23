@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { cleanString } from '../utils/importColumnDetector.js';
 import { resolveFabricColorForImport } from '../utils/importColorResolver.js';
+import { getApprovedCorrectionRollIds } from './taxonomyApprovedDecisions.js';
 import {
   internalCodeLooksLikeImportedColorMistake,
   materialCodeFieldsLookLikeColorMistake,
@@ -275,10 +276,18 @@ async function repairInventoryItemsDirect(
   );
 
   const seenItemIds = new Set<string>();
+  const approvedRollIds = await getApprovedCorrectionRollIds(client, options.companyId);
 
   for (const item of items.rows) {
     if (seenItemIds.has(item.id)) continue;
     seenItemIds.add(item.id);
+    if (approvedRollIds.size > 0) {
+      const hasApprovedRoll = (await client.query(
+        `SELECT 1 FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND id = ANY($3::uuid[]) LIMIT 1`,
+        [options.companyId, item.id, [...approvedRollIds]],
+      )).rows.length;
+      if (hasApprovedRoll > 0) continue;
+    }
 
     const check = materialCodeFieldsLookLikeColorMistake({
       internalCode: item.internal_code,
@@ -462,8 +471,14 @@ export async function repairImportMaterialCodes(
         [options.companyId, batchId],
       );
 
+      const approvedRollIds = await getApprovedCorrectionRollIds(client, options.companyId);
+
       for (const rowRec of rows.rows) {
         report.scannedRows += 1;
+        if (rowRec.created_roll_id && approvedRollIds.has(rowRec.created_roll_id)) {
+          report.skipped += 1;
+          continue;
+        }
         const corrected = extractCorrectedFields(rowRec.normalized_data ?? rowRec.raw_data);
         if (!corrected.materialName) {
           report.skipped += 1;

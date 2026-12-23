@@ -5,13 +5,14 @@ import { useSearchParams } from 'react-router-dom';
 import { displayItemCode } from '../../lib/importDisplay';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, Loader2, RotateCcw } from 'lucide-react';
 import {
-  taxonomyApi, type MergePreview, type RelinkPreviewData, type InfoState, type CorrectionPlan, type Finding, type Operation, type RollRow, type TreeRow, type StageFilter, type ReclassPreview,
+  taxonomyApi, type MergePreview, type RelinkPreviewData, type InfoState, type Finding, type Operation, type RollRow, type TreeRow, type StageFilter, type ReclassPreview,
 } from '../../lib/api/taxonomyApi';
 import { listWarehouses } from '../../lib/api/warehousesApi';
 import { SearchSelect } from './taxonomy/SearchSelect';
 import { InfoCard, BeforeAfterBox, stateBadge } from './taxonomy/InfoCard';
 import { ConflictsTab } from './taxonomy/ConflictsTab';
 import { ReconcileReviewTab } from './taxonomy/ReconcileReviewTab';
+import { ImportAuditCorrectionTab } from './taxonomy/ImportAuditCorrectionTab';
 import { useScreenState } from '../../lib/navState';
 import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
 import { ColorSortSelect } from '../../components/cartela/ColorSortSelect';
@@ -79,8 +80,6 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
   const [tree, setTree] = useState<TreeRow[]>([]);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [ops, setOps] = useState<Operation[]>([]);
-  const [plan, setPlan] = useState<CorrectionPlan | null>(null);
-  const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
@@ -581,33 +580,12 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
       <div hidden={tab !== 'reconcile'}><ReconcileReviewTab active={tab === 'reconcile'} onMsg={(text) => setMsg({ ok: true, text })} /></div>
 
       {tab === 'correction' && (
-        <div className="space-y-3 text-sm">
-          <p>يُحسب من تدقيق الاستيراد: الحالات المؤكدة فقط (ثقة عالية، بلا تعارض في المصدر). لا يُغيَّر أي باركود أو كمية أو تكلفة.</p>
-          <Btn onClick={() => void guard(async () => { setPlan(await taxonomyApi.plan()); setExcluded(new Set()); })}>حساب الخطة</Btn>
-          {plan && (
-            <>
-              <div>مؤهل للتصحيح: <b>{plan.eligibleRolls}</b> توب في {plan.groups.length} مجموعة — مستبعد: <b>{plan.excluded.length}</b></div>
-              <div className="max-h-72 overflow-auto rounded border">
-                {plan.groups.map((g) => (
-                  <label key={g.key} className="flex gap-3 border-b px-2 py-1">
-                    <input type="checkbox" checked={!g.rollIds.every((id) => excluded.has(id))} onChange={(e) => { const n = new Set(excluded); g.rollIds.forEach((id) => (e.target.checked ? n.delete(id) : n.add(id))); setExcluded(n); }} />
-                    <span className="flex-1">{g.itemName} / {g.itemCode} — {g.colorName} / {g.colorCode}</span>
-                    <span className="text-slate-500">من: {g.fromItems.join('، ')}</span><span>{g.rollIds.length} توب — {fmt(g.meters)} م</span>
-                  </label>
-                ))}
-              </div>
-              <input className="w-full rounded border px-2 py-1" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="سبب التصحيح (إلزامي)" />
-              <Btn onClick={() => void guard(async () => {
-                if (reason.trim().length < 3) throw new Error('اكتب سبب العملية');
-                const r = await taxonomyApi.applyCorrection(reason, [...excluded]);
-                setMsg({ ok: true, text: `نُفّذت ${r.operations.length} عملية؛ تخطّي ${r.skipped.length}` });
-                setPlan(await taxonomyApi.plan());
-              })}>اعتماد وتنفيذ المحدَّد</Btn>
-              <details><summary>المستبعدة ({plan.excluded.length})</summary>
-                {plan.excluded.slice(0, 500).map((e, i) => <div key={i} className="border-b py-0.5">{e.barcode} — {e.reason}</div>)}</details>
-            </>
-          )}
-        </div>
+        <ImportAuditCorrectionTab
+          stage={stage}
+          active={tab === 'correction'}
+          onMsg={setMsg}
+          onChanged={() => { notifyTaxonomyChanged(); scope?.onMutated?.(); void loadTree(); }}
+        />
       )}
 
       {tab === 'log' && (

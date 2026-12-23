@@ -70,12 +70,53 @@ export async function itemRolls(db: Db, companyId: string, itemId: string) {
               NULLIF(btrim(pr.normalized_data->>'supplierColorCode'), ''),
               CASE WHEN pil.id IS NOT NULL THEN COALESCE(NULLIF(btrim(pil.metadata->>'colorCode'), ''), NULLIF(btrim(pil.metadata->>'supplierColorCode'), '')) ELSE NULL END
             ) AS orig_code,
+            COALESCE(
+              NULLIF(btrim(pr.raw_data->>'itemName'), ''),
+              NULLIF(btrim(pr.raw_data->>'materialName'), ''),
+              NULLIF(btrim(pr.normalized_data->>'itemName'), ''),
+              NULLIF(btrim(pr.normalized_data->>'materialName'), ''),
+              CASE WHEN pil.id IS NOT NULL THEN COALESCE(NULLIF(btrim(pil.metadata->>'itemName'), ''), NULLIF(btrim(pil.metadata->>'materialName'), '')) ELSE NULL END
+            ) AS orig_item_name,
+            COALESCE(
+              NULLIF(btrim(pr.raw_data->>'itemCode'), ''),
+              NULLIF(btrim(pr.raw_data->>'materialCode'), ''),
+              NULLIF(btrim(pr.raw_data->>'supplierMaterialCode'), ''),
+              NULLIF(btrim(pr.normalized_data->>'supplierMaterialCode'), ''),
+              NULLIF(btrim(pr.normalized_data->>'itemCode'), ''),
+              CASE WHEN pil.id IS NOT NULL THEN COALESCE(NULLIF(btrim(pil.metadata->>'supplierMaterialCode'), ''), NULLIF(btrim(pil.metadata->>'itemCode'), '')) ELSE NULL END
+            ) AS orig_item_code,
+            COALESCE(pr.src_variants, 0) > 1 AS has_conflicting_sources,
             COALESCE(b.file_name, CASE WHEN pil.id IS NOT NULL THEN 'فاتورة استيراد' ELSE NULL END) AS source_file
        FROM fabric_rolls r
        LEFT JOIN fabric_colors c ON c.id=r.color_id
        LEFT JOIN warehouses w ON w.id=r.warehouse_id
        LEFT JOIN LATERAL (
-         SELECT x.raw_data, x.normalized_data, x.batch_id
+         SELECT x.raw_data, x.normalized_data, x.batch_id,
+                (SELECT count(DISTINCT (
+                    lower(btrim(COALESCE(NULLIF(y.raw_data->>'itemName',''), NULLIF(y.raw_data->>'materialName',''), NULLIF(y.normalized_data->>'itemName',''), NULLIF(y.normalized_data->>'materialName',''), '')))
+                    || '|' ||
+                    upper(btrim(COALESCE(NULLIF(y.raw_data->>'itemCode',''), NULLIF(y.raw_data->>'supplierMaterialCode',''), NULLIF(y.normalized_data->>'supplierMaterialCode',''), NULLIF(y.normalized_data->>'itemCode',''), '')))
+                    || '|' ||
+                    lower(btrim(COALESCE(NULLIF(y.raw_data->>'colorName',''), NULLIF(y.raw_data->>'colorNameTr',''), NULLIF(y.normalized_data->>'colorName',''), NULLIF(y.normalized_data->>'colorNameTr',''), '')))
+                    || '|' ||
+                    upper(btrim(COALESCE(NULLIF(y.raw_data->>'colorCode',''), NULLIF(y.normalized_data->>'colorCode',''), NULLIF(y.normalized_data->>'supplierColorCode',''), '')))
+                  ))::int
+                   FROM purchase_import_rows y
+                  WHERE y.company_id=$1
+                    AND (
+                      y.created_roll_id=r.id
+                      OR (
+                        r.import_batch_id IS NOT NULL
+                        AND y.batch_id=r.import_batch_id
+                        AND y.created_roll_id IS NULL
+                        AND r.barcode IS NOT NULL AND btrim(r.barcode)<>''
+                        AND (
+                          lower(btrim(COALESCE(y.raw_data->>'barcode','')))=lower(btrim(r.barcode))
+                          OR lower(btrim(COALESCE(y.normalized_data->>'barcode','')))=lower(btrim(r.barcode))
+                        )
+                      )
+                    )
+                ) AS src_variants
            FROM purchase_import_rows x
           WHERE x.company_id=$1
             AND (

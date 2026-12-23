@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { cleanString } from '../utils/importColumnDetector.js';
 import { resolveFabricColorForImport } from '../utils/importColorResolver.js';
+import { getApprovedCorrectionRollIds } from './taxonomyApprovedDecisions.js';
 
 export interface RepairImportColorsOptions {
   companyId: string;
@@ -421,8 +422,24 @@ export async function repairImportRollColors(
   const client = useClient ? await (db as Pool).connect() : (db as PoolClient);
   try {
     if (useClient) await client.query('BEGIN');
+    const approvedRollIds = await getApprovedCorrectionRollIds(client, opts.companyId);
 
     for (const row of candidates) {
+      if (approvedRollIds.has(row.rollId)) {
+        report.skipped += 1;
+        report.rows.push({
+          rollId: row.rollId,
+          barcode: row.barcode,
+          rowNo: row.rowNo,
+          batchId: row.batchId,
+          matchVia: row.matchVia,
+          fromColor: colorLabel(row.currentNameAr, row.currentNameTr, row.currentColorCode),
+          toColor: null,
+          colorLabel: '',
+          skipped: 'مشمول بقرار تصحيح معتمد — لا يُعاد لقيمة الاستيراد القديمة',
+        });
+        continue;
+      }
       const colorFields = extractColorFields(row.normalizedData, row.rawData, row.invoiceMetadata);
       const label = colorLabel(colorFields.colorName ?? null, colorFields.colorNameTr ?? null, colorFields.colorCode ?? null);
 

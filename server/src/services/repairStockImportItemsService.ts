@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { cleanString } from '../utils/importColumnDetector.js';
 import { resolveFabricColorForImport } from '../utils/importColorResolver.js';
+import { getApprovedCorrectionRollIds } from './taxonomyApprovedDecisions.js';
 import { buildAutoInternalCode } from '../utils/importItemCodes.js';
 import {
   applyPurchaseImportMaterialCodes,
@@ -290,8 +291,14 @@ export async function repairStockImportItems(
         [options.companyId, batchId],
       );
 
+      const approvedRollIds = await getApprovedCorrectionRollIds(client, options.companyId);
+
       for (const rowRec of rows.rows) {
         report.scannedRows += 1;
+        if (rowRec.created_roll_id && approvedRollIds.has(rowRec.created_roll_id)) {
+          report.skipped += 1;
+          continue;
+        }
         const payload = parseImportRowPayload(rowRec.normalized_data ?? rowRec.raw_data);
         if (!payload.itemName) {
           report.skipped += 1;
