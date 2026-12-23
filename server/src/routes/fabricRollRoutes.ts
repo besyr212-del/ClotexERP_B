@@ -15,6 +15,12 @@ import { cutAndSellBatch, cutAndSellRoll, getCutDispatch, listCutDispatches, lis
 import type { FastifyRequest } from 'fastify';
 import { setDocumentDeliveryLocation } from '../services/documentDeliveryLocation.js';
 import { searchRollsTaxonomyStatus } from '../services/rollSearchTaxonomyStatusService.js';
+import {
+  applyBulkRollStatusChange,
+  BulkRollStatusError,
+  listBulkRollStatusAudit,
+  previewBulkRollStatusChange,
+} from '../services/rollBulkStatusService.js';
 
 function canPriceInvoices(req: FastifyRequest): boolean {
   return req.user?.role === 'admin' || !!req.user?.permissions?.includes('invoices.price');
@@ -1313,6 +1319,68 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
       authorizedWarehouseIds: req.user!.warehouseIds ?? null,
       limit: q.limit,
     });
+    return reply.send({ ok: true, data });
+  });
+
+  /** N-0233: معاينة وتنفيذ التعطيل الجماعي أو إعادة التفعيل للأتواب (ذري بالكامل + سبب إلزامي + سجل تدقيق). */
+  const bulkStatusPreviewSchema = z.object({
+    rollIds: z.array(z.string().uuid('معرّف التوب غير صالح')).min(1, 'يجب تحديد توب واحد على الأقل').max(500),
+    action: z.enum(['DEACTIVATE', 'REACTIVATE']),
+  });
+  const bulkStatusApplySchema = bulkStatusPreviewSchema.extend({
+    reason: z.string().trim().min(3, 'سبب العملية إلزامي (3 أحرف على الأقل)').max(500, 'السبب طويل جداً'),
+  });
+
+  app.post('/bulk-status/preview', { preHandler: authenticateRequest }, async (req, reply) => {
+    const parsed = bulkStatusPreviewSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, parsed.error.issues[0]?.message ?? 'بيانات غير صالحة', 'VALIDATION');
+    }
+    try {
+      const data = await previewBulkRollStatusChange(getPool(), req.user!.companyId, {
+        rollIds: parsed.data.rollIds,
+        action: parsed.data.action,
+        authorizedWarehouseIds: req.user!.warehouseIds ?? null,
+      });
+      return reply.send({ ok: true, data });
+    } catch (err) {
+      if (err instanceof BulkRollStatusError) {
+        return reply.status(err.statusCode).send({ ok: false, error: { code: err.code, message: err.message }, preview: err.preview });
+      }
+      throw err;
+    }
+  });
+
+  app.post('/bulk-status', { preHandler: authenticateRequest }, async (req, reply) => {
+    const parsed = bulkStatusApplySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, parsed.error.issues[0]?.message ?? 'بيانات غير صالحة', 'VALIDATION');
+    }
+    try {
+      const data = await applyBulkRollStatusChange(
+        getPool(),
+        req.user!.companyId,
+        { userId: req.user!.sub, username: req.user!.username },
+        {
+          rollIds: parsed.data.rollIds,
+          action: parsed.data.action,
+          reason: parsed.data.reason,
+          authorizedWarehouseIds: req.user!.warehouseIds ?? null,
+        },
+      );
+      return reply.send({ ok: true, data });
+    } catch (err) {
+      if (err instanceof BulkRollStatusError) {
+        return reply.status(err.statusCode).send({ ok: false, error: { code: err.code, message: err.message }, preview: err.preview });
+      }
+      throw err;
+    }
+  });
+
+  app.get('/bulk-status/audit', { preHandler: authenticateRequest }, async (req, reply) => {
+    const q = req.query as { limit?: string };
+    const limit = q.limit ? Number(q.limit) : 50;
+    const data = await listBulkRollStatusAudit(getPool(), req.user!.companyId, req.user!.warehouseIds ?? null, limit);
     return reply.send({ ok: true, data });
   });
 
