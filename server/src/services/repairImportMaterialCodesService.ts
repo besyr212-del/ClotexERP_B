@@ -315,7 +315,7 @@ async function repairInventoryItemsDirect(
             colorCode: fixed.colorCodeCandidate,
             colorName: fixed.colorCodeCandidate,
           },
-          { createIfMissing: true },
+          { createIfMissing: true, itemId: item.id },
         );
         if (color.id && color.id !== roll.color_id) {
           await client.query(
@@ -608,7 +608,7 @@ export async function repairImportMaterialCodes(
               client,
               options.companyId,
               importNd,
-              { createIfMissing: true, rowNo: rowRec.row_no },
+              { createIfMissing: true, rowNo: rowRec.row_no, itemId: target.id },
             );
             if (color.id && color.id !== roll.color_id) {
               await client.query(

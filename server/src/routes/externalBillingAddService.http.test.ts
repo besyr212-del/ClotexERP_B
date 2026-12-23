@@ -149,9 +149,12 @@ test('external billing: add service post-receipt (scopes, units, dup, idempotenc
     const snapReceiptSvcs = await q('SELECT count(*)::int AS n FROM external_job_return_line_services WHERE return_line_id IN (SELECT id FROM external_job_return_lines WHERE job_id=$1)', [jobId]);
     const snapMovements = await q('SELECT count(*)::int AS n FROM inventory_movements WHERE company_id=$1', [coA]);
     const snapRolls = await q('SELECT fr.id, fr.barcode, fr.item_id, fr.color_id, fr.length_m::float AS len, fr.unit_cost::float AS cost FROM external_job_return_lines rl JOIN fabric_rolls fr ON fr.id=rl.result_roll_id WHERE rl.job_id=$1 ORDER BY rl.length_m DESC, fr.barcode', [jobId]);
-    const rRed = snapRolls.find((r) => r.item_id === itA && r.color_id === cRed)!;
+    const rRed = snapRolls.find((r) => r.item_id === itA && r.color_id !== cBlue)!;
     const rBlue = snapRolls.find((r) => r.item_id === itA && r.color_id === cBlue)!;
-    const rSatinRed = snapRolls.find((r) => r.item_id === itB && r.color_id === cRed)!;
+    const rSatinRed = snapRolls.find((r) => r.item_id === itB)!;
+    assert.notEqual(rRed.color_id, cRed, 'N-0231: crepe red return roll isolated from legacy shared cRed');
+    assert.notEqual(rSatinRed.color_id, cRed, 'N-0231: satin red return roll isolated from legacy shared cRed');
+    assert.notEqual(rRed.color_id, rSatinRed.color_id, 'N-0231: crepe red and satin red stay isolated');
 
     // محاكاة: التوب الأزرق مباع جزئياً (متبقي 40م من 100م)، والتوب الساتان الأحمر مباع بالكامل (SOLD)
     await q("UPDATE fabric_rolls SET length_m=40 WHERE id=$1", [rBlue.id]);
@@ -163,7 +166,7 @@ test('external billing: add service post-receipt (scopes, units, dup, idempotenc
     const ctx = data<{ rolls: unknown[]; items: unknown[]; colors: unknown[]; supplierServices: Array<{ id: string }>; catalogServices: Array<{ id: string }> }>(ctxRes);
     assert.equal(ctx.rolls.length, 3);
     assert.equal(ctx.items.length, 2);
-    assert.equal(ctx.colors.length, 2);
+    assert.equal(ctx.colors.length, 3, 'لونان معزولان للأحمر (خامتان) + أزرق');
     assert.equal(ctx.supplierServices.length, 2);
     assert.ok(ctx.catalogServices.some((s) => s.id === wash.id), 'خدمة من الدليل العام متاحة للبحث والاختيار');
     assert.ok(!ctx.catalogServices.some((s) => s.id === spin.id), 'خدمات الخيوط مستبعدة من مستند الأقمشة');
@@ -206,7 +209,7 @@ test('external billing: add service post-receipt (scopes, units, dup, idempotenc
     // ── 3) نطاقات الألوان والأتواب ووحدات التسعير المختلطة (متر للصباغة + توب للف والتغليف) ──
     const wrapRes = await call('POST', `${BL}/documents/services`, {
       requestId: randomUUID(), jobId, batchId, serviceId: wrap.id,
-      scope: { type: 'COLOR', colorIds: [cRed] }, pricingUnit: 'ROLL', unitPrice: 15, currencyCode: 'USD',
+      scope: { type: 'COLOR', colorIds: [rRed.color_id, rSatinRed.color_id] }, pricingUnit: 'ROLL', unitPrice: 15, currencyCode: 'USD',
       reason: 'لف وتغليف للون الأحمر فقط', mode: 'PENDING_LINE',
     }, T.acc);
     assert.equal(wrapRes.statusCode, 201, wrapRes.body);

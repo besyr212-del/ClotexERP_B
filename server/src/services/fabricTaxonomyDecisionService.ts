@@ -8,6 +8,7 @@ import { normCode, normText } from './fabricImportAuditCore.js';
 import { findColorConflictForItem } from '../utils/classificationConflict.js';
 import { commercialColorCode } from '../utils/colorIdentity.js';
 import { compareColorCodes, compareColorNames } from '../utils/colorCodeSort.js';
+import { resolveIsolatedColorForItem } from '../utils/isolatedColorResolver.js';
 
 type Db = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 const err = (message: string, code = 'VALIDATION') => Object.assign(new Error(message), { code });
@@ -85,7 +86,7 @@ async function listConflictGroupsRaw(companyId: string, db: Db, stage: 'RAW' | '
 
 export type DecisionTarget = { colorId: string } | { name: string; code: string };
 
-async function resolveTarget(c: Db, companyId: string, groupColorIds: string[], t: DecisionTarget) {
+async function resolveTarget(c: Db, companyId: string, itemId: string, groupColorIds: string[], t: DecisionTarget, allowCreate: boolean) {
   if ('colorId' in t) {
     if (!groupColorIds.includes(t.colorId)) throw err('اللون المختار ليس ضمن المجموعة');
     const r = await c.query(`SELECT id, COALESCE(NULLIF(name_ar,''), name_tr) AS name, COALESCE(NULLIF(color_code,''), supplier_color_code) AS code FROM fabric_colors WHERE id=$1`, [t.colorId]);
@@ -93,11 +94,16 @@ async function resolveTarget(c: Db, companyId: string, groupColorIds: string[], 
   }
   const name = t.name.trim(), code = t.code.trim();
   if (!name || !code) throw err('اسم اللون وكوده مطلوبان');
-  const f = await c.query(
-    `SELECT id FROM fabric_colors WHERE (company_id=$1 OR company_id IS NULL) AND is_active=true
-       AND (lower(trim(coalesce(name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(name_tr,'')))=lower(trim($2)))
-       AND lower(trim(coalesce(color_code,'')))=lower(trim($3)) LIMIT 1`, [companyId, name, code]);
-  return { id: (f.rows[0]?.id ?? null) as string | null, name, code, create: !f.rows[0] };
+  const isolated = await resolveIsolatedColorForItem(c as never, {
+    companyId,
+    itemId,
+    nameAr: name,
+    colorCode: code,
+    allowCreate,
+    throwOnInactive: true,
+    matchCodeAsCommercial: false,
+  });
+  return { id: isolated.id, name, code, create: isolated.created || !isolated.id };
 }
 
 async function groupRolls(c: Db, companyId: string, itemId: string, colorIds: string[]) {
@@ -107,7 +113,7 @@ async function groupRolls(c: Db, companyId: string, itemId: string, colorIds: st
 export async function previewDecision(c: Db, input: { companyId: string; itemId: string; colorIds: string[]; target: DecisionTarget }) {
   const rolls = await groupRolls(c, input.companyId, input.itemId, input.colorIds);
   if (!rolls.length) throw err('لا أتواب في هذه المجموعة', 'NOT_FOUND');
-  const t = await resolveTarget(c, input.companyId, input.colorIds, input.target);
+  const t = await resolveTarget(c, input.companyId, input.itemId, input.colorIds, input.target, false);
   const conflict = await findColorConflictForItem(c as never, input.companyId, input.itemId, t.name, t.code, rolls.map((r) => r.id));
   const already = t.id ? (await c.query(`SELECT count(*)::int n FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND color_id=$3 AND id = ANY($4::uuid[])`, [input.companyId, input.itemId, t.id, rolls.map((r) => r.id)])).rows[0].n : 0;
   return { target: { name: t.name, code: t.code, willCreate: t.create }, rolls: rolls.length - already, alreadyOnTarget: already,
@@ -117,13 +123,10 @@ export async function previewDecision(c: Db, input: { companyId: string; itemId:
 export async function applyDecision(c: Db, input: { companyId: string; userId: string | null; itemId: string; colorIds: string[]; target: DecisionTarget; reason: string; requestKey: string }) {
   const rolls = await groupRolls(c, input.companyId, input.itemId, input.colorIds);
   if (!rolls.length) throw err('لا أتواب في هذه المجموعة', 'NOT_FOUND');
-  const t = await resolveTarget(c, input.companyId, input.colorIds, input.target);
-  const conflict = await findColorConflictForItem(c as never, input.companyId, input.itemId, t.name, t.code, rolls.map((r) => r.id));
+  const pre = await resolveTarget(c, input.companyId, input.itemId, input.colorIds, input.target, false);
+  const conflict = await findColorConflictForItem(c as never, input.companyId, input.itemId, pre.name, pre.code, rolls.map((r) => r.id));
   if (conflict) throw err(conflict, 'CONFLICT');
-  let colorId = t.id;
-  if (!colorId) {
-    colorId = (await c.query(`INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,is_active) VALUES ($1,$2,'',$3,true) RETURNING id`, [input.companyId, t.name, t.code])).rows[0].id;
-  }
-  return applyRelink(c as never, { companyId: input.companyId, userId: input.userId, rollIds: rolls.map((r) => r.id), targetItemId: input.itemId, targetColorId: colorId,
+  const t = pre.id ? pre : await resolveTarget(c, input.companyId, input.itemId, input.colorIds, input.target, true);
+  return applyRelink(c as never, { companyId: input.companyId, userId: input.userId, rollIds: rolls.map((r) => r.id), targetItemId: input.itemId, targetColorId: t.id!,
     reason: input.reason, requestKey: input.requestKey, opType: 'DECISION_COLOR' });
 }

@@ -7,6 +7,7 @@ import { sendError, globalErrorHandler } from '../middleware/errorHandler.js';
 import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 import { compareColorCodes, compareColorNames } from '../utils/colorCodeSort.js';
 import { ReconcileError, approveReconcile, computeReconcile, reconcileLibrarySummary, resolveReconcile, rollsOfStockRow, undoReconcileAction } from '../services/cartelaStockReconcileService.js';
+import { BulkColorError, applyBulkColorCorrection, loadBulkColorTable, loadBulkRowRolls, previewBulkColorCorrection } from '../services/cartelaBulkColorService.js';
 import { CartelaDuplicateError, assertNoDuplicateCartela, translateIdentityDbError } from '../services/cartelaIdentityService.js';
 import { allocateCartelaSerialNo, resolveCartelaSerialNo, validateManualCartelaSerialNo } from '../services/cartelaSerialService.js';
 import { TreeColorError, addColorToTreeFromCartela, addTreeColorsToCartela, computeTreeColorSuggestions, convertCartelaToTree, linkCartelaToTree, previewConvertToTree, treeColorSummary } from '../services/cartelaTreeColorService.js';
@@ -936,6 +937,109 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     } catch (err) {
       await client.query('ROLLBACK').catch(() => undefined);
       if (reconcileErr(reply, err)) return reply;
+      throw err;
+    } finally { client.release(); }
+  });
+
+  // ── N-0231: التصحيح الجماعي للألوان والأكواد داخل نافذة المطابقة ──
+  const bulkRowsSchema = z.array(z.object({
+    rowKey: z.string().min(1).max(300),
+    rollIds: z.array(z.string().uuid()).max(5000).optional(),
+    targetName: z.string().trim().min(1).max(200),
+    targetCode: z.string().trim().min(1).max(100),
+    addToCartela: z.boolean().optional(),
+    deactivateEmpty: z.boolean().optional(),
+    isolateShared: z.boolean().optional(),
+  })).min(1).max(500);
+  const bulkTargetsSchema = z.object({
+    stock: z.boolean().optional(),
+    tree: z.boolean().optional(),
+    cartelaIds: z.array(z.string().uuid()).max(200).optional(),
+    preserveBarcodes: z.boolean().optional(),
+    regenerateBarcodes: z.boolean().optional(),
+  }).optional();
+  const bulkErr = (reply: FastifyReply, err: unknown) => {
+    if (err instanceof BulkColorError) {
+      const code = err.code === 'NOT_FOUND' ? 404 : err.code === 'CONFLICT' || err.code === 'STALE_PREVIEW' ? 409 : 400;
+      sendError(reply, code, err.message, err.code);
+      return true;
+    }
+    return reconcileErr(reply, err);
+  };
+  app.get('/:cartelaId/stock-reconcile/bulk-table', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { cartelaId } = req.params as { cartelaId: string };
+    if (!z.string().uuid().safeParse(cartelaId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    const qs = (req.query as Record<string, string>) ?? {};
+    const chosenItem = z.string().uuid().safeParse(qs.itemId);
+    const u = req.user!;
+    try {
+      const data = await loadBulkColorTable(getPool() as never, u.companyId, cartelaId, chosenItem.success ? chosenItem.data : null);
+      return reply.send({
+        ok: true,
+        data,
+        permissions: {
+          audit: canTaxonomy(u, 'audit'),
+          edit: canTaxonomy(u, 'edit'),
+          move: canTaxonomy(u, 'move'),
+          undo: canTaxonomy(u, 'undo'),
+          approveBulk: canTaxonomy(u, 'approve_bulk'),
+        },
+      });
+    } catch (err) { if (bulkErr(reply, err)) return reply; throw err; }
+  });
+  app.get('/:cartelaId/stock-reconcile/bulk-rolls', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { cartelaId } = req.params as { cartelaId: string };
+    const q = z.object({ rowKey: z.string().min(1).max(300), itemId: z.string().uuid().optional() }).safeParse(req.query);
+    if (!z.string().uuid().safeParse(cartelaId).success || !q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      const rolls = await loadBulkRowRolls(getPool() as never, req.user!.companyId, cartelaId, q.data.rowKey, q.data.itemId ?? null);
+      return reply.send({ ok: true, data: { rolls } });
+    } catch (err) { if (bulkErr(reply, err)) return reply; throw err; }
+  });
+  app.post('/:cartelaId/stock-reconcile/bulk-preview', { preHandler: authenticateRequest }, async (req, reply) => {
+    const u = req.user!;
+    if (!canTaxonomy(u, 'audit') && !canTaxonomy(u, 'edit') && !canTaxonomy(u, 'approve_bulk')) {
+      return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    }
+    const { cartelaId } = req.params as { cartelaId: string };
+    const b = z.object({
+      chosenItemId: z.string().uuid().nullable().optional(),
+      rows: bulkRowsSchema,
+      targets: bulkTargetsSchema,
+    }).safeParse(req.body);
+    if (!z.string().uuid().safeParse(cartelaId).success || !b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    if (b.data.targets?.regenerateBarcodes && !canTaxonomy(u, 'approve_bulk')) {
+      return sendError(reply, 403, 'إعادة توليد الباركود تتطلب صلاحية مستقلة وموافقة صريحة', 'FORBIDDEN');
+    }
+    try {
+      const data = await previewBulkColorCorrection(getPool() as never, u.companyId, cartelaId, b.data);
+      return reply.send({ ok: true, data });
+    } catch (err) { if (bulkErr(reply, err)) return reply; throw err; }
+  });
+  app.post('/:cartelaId/stock-reconcile/bulk-apply', { preHandler: authenticateRequest }, async (req, reply) => {
+    const u = req.user!;
+    if (!canTaxonomy(u, 'approve_bulk')) {
+      return sendError(reply, 403, 'اعتماد التصحيح الجماعي يتطلب صلاحية taxonomy.approve_bulk', 'FORBIDDEN');
+    }
+    const { cartelaId } = req.params as { cartelaId: string };
+    const b = z.object({
+      chosenItemId: z.string().uuid().nullable().optional(),
+      rows: bulkRowsSchema,
+      targets: bulkTargetsSchema,
+      previewToken: z.string().trim().max(120).nullable().optional(),
+      reason: z.string().trim().min(3).max(500),
+      requestKey: z.string().trim().min(8).max(100),
+    }).safeParse(req.body);
+    if (!z.string().uuid().safeParse(cartelaId).success || !b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await applyBulkColorCorrection(client, { companyId: u.companyId, userId: u.sub ?? null, cartelaId }, b.data);
+      await client.query('COMMIT');
+      return reply.status(201).send({ ok: true, data });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      if (bulkErr(reply, err)) return reply;
       throw err;
     } finally { client.release(); }
   });

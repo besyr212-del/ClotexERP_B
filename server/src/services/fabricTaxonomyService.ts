@@ -253,8 +253,43 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
       throw Object.assign(err('لا يمكن التراجع: حالة تعريف خامة-لون تغيّرت بعد العملية', 'CONFLICT'), { conflicts: [vc.id] });
     }
   }
+  const addedCc = Array.isArray((op.rows[0].summary as any)?.addedCartelaColorIds)
+    ? ((op.rows[0].summary as any).addedCartelaColorIds as Array<{ id: string; cartelaId: string; colorCode: string; nameAr: string; barcodeCode: string; fabricColorId?: string | null }>)
+    : [];
+  for (const ac of addedCc) {
+    const cur = await client.query(
+      `SELECT id, color_code, name_ar, barcode_code FROM cartela_label_colors WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+      [ac.id, companyId],
+    );
+    if (!cur.rows.length) {
+      throw Object.assign(err('لا يمكن التراجع: لون مضاف للكارتيلة حُذف بعد العملية', 'CONFLICT'), { conflicts: [ac.id] });
+    }
+    const row = cur.rows[0];
+    if (String(row.color_code ?? '') !== ac.colorCode || String(row.name_ar ?? '') !== ac.nameAr || String(row.barcode_code ?? '') !== ac.barcodeCode) {
+      throw Object.assign(err('لا يمكن التراجع: لون مضاف للكارتيلة عُدّل بعد العملية', 'CONFLICT'), { conflicts: [ac.id] });
+    }
+    const used = await client.query(
+      `SELECT 1 FROM cartela_copies WHERE color_id=$1 UNION ALL SELECT 1 FROM cartela_stock_levels WHERE color_id=$1 LIMIT 1`,
+      [ac.id],
+    );
+    if (used.rows.length) {
+      throw Object.assign(err('لا يمكن التراجع: لون مضاف للكارتيلة استُخدم بعد العملية (عهدة/رصيد)', 'CONFLICT'), { conflicts: [ac.id] });
+    }
+  }
+  const createdCatIds = Array.isArray((op.rows[0].summary as any)?.createdCategoryIds)
+    ? ((op.rows[0].summary as any).createdCategoryIds as string[])
+    : [];
+  const excludedCartelaPrev = Array.isArray((op.rows[0].summary as any)?.excludedCartelaPrevApproved)
+    ? ((op.rows[0].summary as any).excludedCartelaPrevApproved as Array<{ cartelaId: string; approved: boolean }>)
+    : [];
   await withScopedBulkGuard(client, async () => {
-    // مرحلتان لقيم cartela_color (color_code/barcode_code) لتفادي تعارض الفهرس الفريد عند التراجع عن التبديل
+    if (addedCc.length) {
+      await client.query(
+        `DELETE FROM cartela_label_colors WHERE company_id=$1 AND id = ANY($2::uuid[])`,
+        [companyId, addedCc.map((x) => x.id)],
+      );
+    }
+    // مرحلتان لقيم category.code و cartela_color (color_code/barcode_code) لتفادي تعارض الفهرس الفريد عند التراجع عن التبديل
     const catChanges = changes.filter((c) => c.entity_type === 'category' && 'code' in (c.before_data ?? {}));
     if (catChanges.length > 1) {
       for (const c of catChanges) {
@@ -287,9 +322,23 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
         `UPDATE fabric_rolls SET item_id=$1,color_id=$2,variant_id=$3 WHERE id=$4 AND company_id=$5`,
         [x.before_item_id, x.before_color_id, x.before_variant_id, x.roll_id, companyId]);
     }
+    for (const cid of [...createdCatIds].reverse()) {
+      const hasChild = await client.query(`SELECT 1 FROM fabric_categories WHERE company_id=$1 AND parent_id=$2 LIMIT 1`, [companyId, cid]);
+      if (!hasChild.rows.length) {
+        await client.query(`DELETE FROM fabric_categories WHERE id=$1 AND company_id=$2`, [cid, companyId]);
+      }
+    }
+    for (const prev of excludedCartelaPrev) {
+      if (prev.approved) {
+        await client.query(
+          `UPDATE cartela_stock_reviews SET approved=true WHERE company_id=$1 AND cartela_id=$2`,
+          [companyId, prev.cartelaId],
+        );
+      }
+    }
   });
   await client.query(`UPDATE taxonomy_operations SET status='UNDONE', undone_at=now(), undone_by=$2 WHERE id=$1`, [operationId, userId]);
-  return { operationId, rolls: rows.rows.length, changes: changes.length + variantChanges.length };
+  return { operationId, rolls: rows.rows.length, changes: changes.length + variantChanges.length + addedCc.length + createdCatIds.length };
 }
 
 export async function listOperations(db: Db, companyId: string, limit = 100) {

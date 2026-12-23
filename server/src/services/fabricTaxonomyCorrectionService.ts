@@ -9,6 +9,7 @@ import { normText, normCode } from './fabricImportAuditCore.js';
 import { findFabricItemByNameAndCode, resolveFabricItemInternalCode } from '../utils/fabricItemIdentity.js';
 import { findColorConflictForItem } from '../utils/classificationConflict.js';
 import { applyRelink } from './fabricTaxonomyService.js';
+import { resolveIsolatedColorForItem } from '../utils/isolatedColorResolver.js';
 
 type Db = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 
@@ -87,17 +88,16 @@ async function resolveItem(c: PoolClient, companyId: string, g: PlanGroup) {
 }
 
 async function resolveColor(c: PoolClient, companyId: string, itemId: string, g: PlanGroup) {
-  const r = await c.query(
-    `SELECT id FROM fabric_colors WHERE (company_id=$1 OR company_id IS NULL) AND is_active=true
-       AND (lower(trim(coalesce(name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(name_tr,'')))=lower(trim($2)))
-       AND ($3::text='' OR lower(trim(coalesce(color_code,'')))=lower(trim($3)))
-     ORDER BY (lower(trim(coalesce(color_code,'')))=lower(trim($3))) DESC, created_at LIMIT 1`,
-    [companyId, g.colorName, g.colorCode]);
-  if (r.rows.length) return r.rows[0].id as string;
-  const ins = await c.query(
-    `INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,is_active) VALUES ($1,$2,'',$3,true) RETURNING id`,
-    [companyId, g.colorName, g.colorCode || null]);
-  return ins.rows[0].id as string;
+  const isolated = await resolveIsolatedColorForItem(c as never, {
+    companyId,
+    itemId,
+    nameAr: g.colorName,
+    colorCode: g.colorCode,
+    allowCreate: true,
+    throwOnInactive: true,
+    matchCodeAsCommercial: false,
+  });
+  return isolated.id!;
 }
 
 export interface ApplyCorrectionInput {

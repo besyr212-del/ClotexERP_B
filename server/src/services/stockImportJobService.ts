@@ -706,7 +706,7 @@ export async function advanceStockImportBatch(
             colorNameTr: prepared.colorNameTr,
             colorCode: prepared.colorCode,
           },
-          { createIfMissing: true, rowNo: rowRec.row_no },
+          { createIfMissing: true, rowNo: rowRec.row_no, itemId: item.id },
         );
         if (color.created) createdColors += 1;
 

@@ -18,6 +18,7 @@ import {
   snapshotHistoricalInvoiceLinesForItem,
   withScopedBulkGuard,
 } from './taxonomyHistorySnapshot.js';
+import { resolveIsolatedColorForItem } from '../utils/isolatedColorResolver.js';
 
 type CatSnapshot = {
   id: string;
@@ -308,25 +309,41 @@ export async function retargetItemColors(
       continue;
     }
 
-    // مشترك: لون هدف فعّال مطابق أو جديد (مع قفل لمنع التكرار المتزامن، ومنع إعادة استخدام معطّل تلقائياً)
-    await acquireTaxonomyLock(client, `color|${companyId}|${norm(newName)}|${norm(newCode)}`);
-    let target = (await client.query<{ id: string; is_active: boolean }>(
-      `SELECT id, is_active FROM fabric_colors
-        WHERE company_id=$1 AND id<>$2
-          AND lower(btrim(coalesce(name_ar,'')))=lower(btrim($3))
-          AND lower(btrim(coalesce(color_code,'')))=lower(btrim($4))
-        ORDER BY is_active DESC, created_at LIMIT 1`,
-      [companyId, colorId, newName, newCode],
-    )).rows[0];
-    if (target && !target.is_active && !opts.reactivateInactive) {
-      throw conflictErr(`يوجد تعريف لون معطّل مطابق («${newName} / ${newCode}») — أعد تفعيله صراحةً أولاً`, 'CONFLICT');
-    }
-    let targetId = target?.id;
-    if (target && !target.is_active && opts.reactivateInactive) {
-      await client.query(`UPDATE fabric_colors SET is_active=true, updated_at=now() WHERE id=$1 AND company_id=$2`, [target.id, companyId]);
-    }
-    if (!targetId) {
-      targetId = (await client.query<{ id: string }>(
+    // مشترك: لون هدف فعّال معزول لهذه الخامة (أو جديد عند التداخل مع خامات أخرى)
+    let targetId: string;
+    if (itemIds.length === 1) {
+      const isolated = await resolveIsolatedColorForItem(client, {
+        companyId,
+        itemId: itemIds[0],
+        nameAr: newName,
+        nameTr: nameChanged ? '' : String(cur.name_tr ?? ''),
+        colorCode: newCode,
+        hexColor: cur.hex_color,
+        excludeColorId: colorId,
+        allowCreate: true,
+        reactivateInactive: opts.reactivateInactive,
+        throwOnInactive: true,
+        matchCodeAsCommercial: false,
+      });
+      targetId = isolated.id!;
+    } else {
+      await acquireTaxonomyLock(client, `color|${companyId}|${norm(newName)}|${norm(newCode)}`);
+      const target = (await client.query<{ id: string; is_active: boolean }>(
+        `SELECT fc.id, fc.is_active FROM fabric_colors fc
+          WHERE fc.company_id=$1 AND fc.id<>$2
+            AND lower(btrim(coalesce(fc.name_ar,'')))=lower(btrim($3))
+            AND lower(btrim(coalesce(fc.color_code,'')))=lower(btrim($4))
+            AND NOT EXISTS (SELECT 1 FROM fabric_rolls r WHERE r.color_id=fc.id AND (r.company_id<>$1 OR NOT (r.item_id = ANY($5::uuid[]))))
+          ORDER BY fc.is_active DESC, fc.created_at LIMIT 1`,
+        [companyId, colorId, newName, newCode, itemIds],
+      )).rows[0];
+      if (target && !target.is_active && !opts.reactivateInactive) {
+        throw conflictErr(`يوجد تعريف لون معطّل مطابق («${newName} / ${newCode}») — أعد تفعيله صراحةً أولاً`, 'CONFLICT');
+      }
+      if (target && !target.is_active && opts.reactivateInactive) {
+        await client.query(`UPDATE fabric_colors SET is_active=true, updated_at=now() WHERE id=$1 AND company_id=$2`, [target.id, companyId]);
+      }
+      targetId = target?.id ?? (await client.query<{ id: string }>(
         `INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,hex_color,is_active)
          VALUES ($1,$2,$3,$4,$5,true) RETURNING id`,
         [companyId, newName, nameChanged ? '' : String(cur.name_tr ?? ''), newCode || null, cur.hex_color],

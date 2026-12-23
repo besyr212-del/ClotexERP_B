@@ -42,6 +42,7 @@ export interface RepairDiagnosis {
 
 interface RepairCandidate {
   rollId: string;
+  itemId: string;
   barcode: string | null;
   batchId: string | null;
   rowNo: number;
@@ -259,6 +260,7 @@ async function discoverCandidates(
 
   const rollsQ = await db.query<{
     id: string;
+    item_id: string;
     barcode: string | null;
     import_batch_id: string | null;
     length_m: string;
@@ -271,6 +273,7 @@ async function discoverCandidates(
   }>(
     `SELECT
        fr.id,
+       fr.item_id,
        fr.barcode,
        fr.import_batch_id,
        fr.length_m::text,
@@ -366,6 +369,7 @@ async function discoverCandidates(
     const picked = pickImportRow(roll, importRows);
     candidates.push({
       rollId: roll.id,
+      itemId: roll.item_id,
       barcode: roll.barcode,
       batchId: picked?.row.batch_id ?? roll.import_batch_id,
       rowNo: picked?.row.row_no ?? 0,
@@ -441,6 +445,7 @@ export async function repairImportRollColors(
       const resolved = await resolveFabricColorForImport(client, opts.companyId, colorFields, {
         createIfMissing: true,
         rowNo: row.rowNo || undefined,
+        itemId: row.itemId,
       });
 
       if (!resolved.id) {

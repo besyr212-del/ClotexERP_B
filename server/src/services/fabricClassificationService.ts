@@ -17,6 +17,7 @@ import {
   findFabricItemByNameAndCode,
   resolveFabricItemInternalCode,
 } from '../utils/fabricItemIdentity.js';
+import { resolveIsolatedColorForItem } from '../utils/isolatedColorResolver.js';
 
 export type ResolveClassificationInput = {
   companyId: string;
@@ -195,47 +196,18 @@ export async function resolveFabricClassificationWithClient(
     colorNameAr = colorNameFromCategory(c3);
     colorCodeVal = colorCodeFromCategories(c3, c4);
 
-    const colorRes = colorCodeVal
-      ? await client.query<{ id: string }>(
-          `SELECT id FROM fabric_colors
-           WHERE company_id = $1
-             AND trim(lower(coalesce(name_ar, ''))) = trim(lower($2::text))
-             AND (
-               trim(lower(coalesce(color_code, ''))) = trim(lower($3::text))
-               OR trim(lower(coalesce(color_code, ''))) = trim(lower($4::text))
-             )
-           LIMIT 1`,
-          [companyId, colorNameAr, colorCodeVal, c4.code.trim()],
-        )
-      : await client.query<{ id: string }>(
-          `SELECT id FROM fabric_colors
-           WHERE company_id = $1
-             AND trim(lower(coalesce(name_ar, ''))) = trim(lower($2::text))
-             AND coalesce(nullif(trim(color_code), ''), '0') IN ('', '0')
-           LIMIT 1`,
-          [companyId, colorNameAr],
-        );
-
-    if (!colorRes.rows.length) {
-      const insC = await client.query<{ id: string }>(
-        `INSERT INTO fabric_colors (company_id, name_ar, name_tr, color_code, supplier_color_code, notes)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING id`,
-        [
-          companyId,
-          colorNameAr,
-          '',
-          colorCodeVal,
-          '',
-          'أُنشئ تلقائياً من تصنيف الأقمشة (اسم خامة → كود خامة → لون → كود لون)',
-        ],
-      );
-      colorId = insC.rows[0].id;
-      createdColor = true;
-    } else {
-      // Relink only — never mutate a shared fabric_color that other rolls use.
-      colorId = colorRes.rows[0].id;
-    }
+    const isolated = await resolveIsolatedColorForItem(client, {
+      companyId,
+      itemId,
+      nameAr: colorNameAr,
+      colorCode: colorCodeVal || c4.code.trim(),
+      allowCreate: true,
+      throwOnInactive: true,
+      matchCodeAsCommercial: false,
+      notes: 'أُنشئ تلقائياً من تصنيف الأقمشة (اسم خامة → كود خامة → لون → كود لون)',
+    });
+    colorId = isolated.id;
+    createdColor = isolated.created;
   }
 
   let variantId: string | null = null;

@@ -9,8 +9,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { ensureVariant, logChange, logOperation, norm } from './fabricTaxonomyService.js';
 import { buildColorBarcodeCode, normalizeColorCode } from './cartelaColorService.js';
 import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
-import { acquireTaxonomyLock, snapshotHistoricalInvoiceLinesForRolls, withScopedBulkGuard } from './taxonomyHistorySnapshot.js';
+import { snapshotHistoricalInvoiceLinesForRolls, withScopedBulkGuard } from './taxonomyHistorySnapshot.js';
 import { compareColorCodes, compareColorNames } from '../utils/colorCodeSort.js';
+import { resolveIsolatedColorForItem } from '../utils/isolatedColorResolver.js';
 
 type Db = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount?: number | null }> };
 const err = (message: string, code = 'VALIDATION') => Object.assign(new Error(message), { code });
@@ -44,15 +45,71 @@ const qty = (r: { length_m: unknown; entry_basis: string | null }) => ({
 
 const colorLabelSql = `COALESCE(NULLIF(c.name_ar,''), c.name_tr, '') AS cname, COALESCE(NULLIF(c.color_code,''), c.supplier_color_code, '') AS ccode`;
 
-/** أتواب الخامة الفعّالة مع لونها الحالي ومصدرها الأصلي (إن وُجد). */
-async function itemRolls(db: Db, companyId: string, itemId: string) {
+/**
+ * أتواب الخامة الفعّالة مع لونها الحالي ومصدرها الأصلي الموثوق (قراءة فقط):
+ * - يقرأ جميع مصادر الاستيراد القديمة الموثوقة كما في «تدقيق الاستيراد»:
+ *   1) purchase_import_rows المرتبطة بـ created_roll_id (أو تطابق الباركود الدقيق داخل نفس import_batch_id).
+ *   2) حقول raw_data (استيراد المخزون: colorName / colorNameTr / colorCode) وnormalized_data (استيراد فواتير المشتريات: colorName / colorNameTr / colorCode / supplierColorCode).
+ *   3) لقطة purchase_invoice_lines.metadata الأصلية فقط (قبل أي تعديل تصنيف — بلا taxonomySnapshotAt).
+ * - ممنوع قطعياً التخمين أو المطابقة بالأمتار أو الأوزان أو الكميات؛ عند غياب المرجع الموثوق يُعاد NULL ويُعرض «غير متوفر».
+ */
+export async function itemRolls(db: Db, companyId: string, itemId: string) {
   const r = await db.query(
-    `SELECT r.id, r.barcode, r.status, r.length_m, r.entry_basis, r.color_id, r.warehouse_id, ${colorLabelSql},
-            pr.raw_data->>'colorName' AS orig_name, pr.raw_data->>'colorCode' AS orig_code, b.file_name AS source_file
+    `SELECT r.id, r.barcode, r.roll_no, r.lot_no, r.status, r.length_m, r.actual_weight_kg, r.entry_basis, r.color_id, r.variant_id, r.warehouse_id, w.name AS warehouse_name, ${colorLabelSql},
+            c.name_tr AS cname_tr, c.is_active AS color_active, c.company_id AS color_company_id,
+            COALESCE(
+              NULLIF(btrim(pr.raw_data->>'colorName'), ''),
+              NULLIF(btrim(pr.raw_data->>'colorNameTr'), ''),
+              NULLIF(btrim(pr.normalized_data->>'colorName'), ''),
+              NULLIF(btrim(pr.normalized_data->>'colorNameTr'), ''),
+              CASE WHEN pil.id IS NOT NULL THEN COALESCE(NULLIF(btrim(pil.metadata->>'colorName'), ''), NULLIF(btrim(pil.metadata->>'colorNameTr'), '')) ELSE NULL END
+            ) AS orig_name,
+            COALESCE(
+              NULLIF(btrim(pr.raw_data->>'colorCode'), ''),
+              NULLIF(btrim(pr.normalized_data->>'colorCode'), ''),
+              NULLIF(btrim(pr.normalized_data->>'supplierColorCode'), ''),
+              CASE WHEN pil.id IS NOT NULL THEN COALESCE(NULLIF(btrim(pil.metadata->>'colorCode'), ''), NULLIF(btrim(pil.metadata->>'supplierColorCode'), '')) ELSE NULL END
+            ) AS orig_code,
+            COALESCE(b.file_name, CASE WHEN pil.id IS NOT NULL THEN 'فاتورة استيراد' ELSE NULL END) AS source_file
        FROM fabric_rolls r
        LEFT JOIN fabric_colors c ON c.id=r.color_id
-       LEFT JOIN LATERAL (SELECT x.raw_data, x.batch_id FROM purchase_import_rows x WHERE x.created_roll_id=r.id AND x.company_id=$1 ORDER BY x.row_no LIMIT 1) pr ON true
-       LEFT JOIN purchase_import_batches b ON b.id=pr.batch_id
+       LEFT JOIN warehouses w ON w.id=r.warehouse_id
+       LEFT JOIN LATERAL (
+         SELECT x.raw_data, x.normalized_data, x.batch_id
+           FROM purchase_import_rows x
+          WHERE x.company_id=$1
+            AND (
+              x.created_roll_id=r.id
+              OR (
+                r.import_batch_id IS NOT NULL
+                AND x.batch_id=r.import_batch_id
+                AND x.created_roll_id IS NULL
+                AND r.barcode IS NOT NULL AND btrim(r.barcode)<>''
+                AND (
+                  lower(btrim(COALESCE(x.raw_data->>'barcode','')))=lower(btrim(r.barcode))
+                  OR lower(btrim(COALESCE(x.normalized_data->>'barcode','')))=lower(btrim(r.barcode))
+                )
+              )
+            )
+          ORDER BY COALESCE(x.created_roll_id=r.id, false) DESC, x.row_no
+          LIMIT 1
+       ) pr ON true
+       LEFT JOIN purchase_import_batches b ON b.id=pr.batch_id AND b.company_id=$1
+       LEFT JOIN LATERAL (
+         SELECT l.id, l.metadata
+           FROM purchase_invoice_lines l
+          WHERE l.company_id=$1
+            AND l.fabric_roll_id=r.id
+            AND NOT (COALESCE(l.metadata, '{}'::jsonb) ? 'taxonomySnapshotAt')
+            AND (
+              NULLIF(btrim(COALESCE(l.metadata->>'colorName','')), '') IS NOT NULL
+              OR NULLIF(btrim(COALESCE(l.metadata->>'colorNameTr','')), '') IS NOT NULL
+              OR NULLIF(btrim(COALESCE(l.metadata->>'colorCode','')), '') IS NOT NULL
+              OR NULLIF(btrim(COALESCE(l.metadata->>'supplierColorCode','')), '') IS NOT NULL
+            )
+          ORDER BY l.created_at
+          LIMIT 1
+       ) pil ON pr.batch_id IS NULL
       WHERE r.company_id=$1 AND r.item_id=$2 AND r.status<>'INACTIVE'
       ORDER BY r.barcode`, [companyId, itemId]);
   return r.rows;
@@ -116,7 +173,7 @@ interface Plan {
   changedRolls: number;
 }
 
-function conflictsOf(keys: Array<{ name: string; code: string; label: string }>, mustInvolve: Set<string> | null) {
+export function conflictsOf(keys: Array<{ name: string; code: string; label: string }>, mustInvolve: Set<string> | null) {
   const out: string[] = [], inv: string[] = [];
   const uniq = new Map(keys.map((k) => [`${norm(k.name)}|${norm(k.code)}`, k]));
   const list = [...uniq.entries()];
@@ -171,14 +228,16 @@ async function buildPlan(db: Db, companyId: string, itemId: string, rows: ColorT
     tg.set(key, t);
   }
   for (const t of tg.values()) {
-    const f = await db.query(
-      `SELECT id, is_active FROM fabric_colors c WHERE (c.company_id=$1 OR c.company_id IS NULL)
-         AND (lower(trim(coalesce(c.name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(c.name_tr,'')))=lower(trim($2)))
-         AND lower(trim(coalesce(c.color_code,'')))=lower(trim($3)) ORDER BY c.is_active DESC, (c.company_id IS NULL), c.created_at LIMIT 1`, [companyId, t.name, t.code]);
-    if (f.rows[0] && f.rows[0].is_active === false) {
-      throw err(`يوجد تعريف لون معطّل مطابق («${t.name} / ${t.code}») — أعد تفعيله بقرار صريح قبل استخدامه`, 'CONFLICT');
-    }
-    t.colorId = f.rows[0]?.id ?? null; t.willCreate = !t.colorId;
+    const isolated = await resolveIsolatedColorForItem(db, {
+      companyId,
+      itemId,
+      nameAr: t.name,
+      colorCode: t.code,
+      allowCreate: false,
+      throwOnInactive: true,
+      matchCodeAsCommercial: false,
+    });
+    t.colorId = isolated.id; t.willCreate = !t.colorId;
   }
   const c = conflictsOf(finalKeys, touched);
   return { assign, rolls, targets: [...tg.values()], conflicts: c.blocking, remainingConflicts: c.other, changedRolls: changed };
@@ -329,16 +388,18 @@ export async function applyColorTable(client: Db, input: { companyId: string; us
   }
   const colorOf = new Map<string, string>();
   for (const t of p.targets) {
-    await acquireTaxonomyLock(client, `color|${input.companyId}|${norm(t.name)}|${norm(t.code)}`);
     let id = t.colorId;
     if (!id) {
-      const found = (await client.query(
-        `SELECT id, is_active FROM fabric_colors WHERE company_id=$1
-            AND (lower(trim(coalesce(name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(name_tr,'')))=lower(trim($2)))
-            AND lower(trim(coalesce(color_code,'')))=lower(trim($3)) ORDER BY is_active DESC, created_at LIMIT 1`,
-        [input.companyId, t.name, t.code])).rows[0];
-      if (found && !found.is_active) throw err(`تعريف اللون «${t.name} / ${t.code}» معطّل — أعد تفعيله صراحةً أولاً`, 'CONFLICT');
-      id = found?.id ?? (await client.query(`INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,is_active) VALUES ($1,$2,'',$3,true) RETURNING id`, [input.companyId, t.name, t.code])).rows[0].id as string;
+      const isolated = await resolveIsolatedColorForItem(client, {
+        companyId: input.companyId,
+        itemId: input.itemId,
+        nameAr: t.name,
+        colorCode: t.code,
+        allowCreate: true,
+        throwOnInactive: true,
+        matchCodeAsCommercial: false,
+      });
+      id = isolated.id!;
     }
     colorOf.set(`${norm(t.name)}|${norm(t.code)}`, id!);
   }
