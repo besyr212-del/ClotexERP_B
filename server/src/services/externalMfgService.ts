@@ -370,8 +370,22 @@ export async function listBillingLines(db: Db, companyId: string, f: BillingFilt
   if (f.from) add('COALESCE(bt.received_at::date, j.sent_date) >= ?::date', f.from);
   if (f.to) add('COALESCE(bt.received_at::date, j.sent_date) <= ?::date', f.to);
   if (f.search?.trim()) {
-    params.push(`%${f.search.trim()}%`); const n = params.length;
-    where.push(`(j.job_no ILIKE $${n} OR s.name ILIKE $${n} OR bt.dye_paper_no ILIKE $${n} OR j.legacy_dispatch_no ILIKE $${n} OR i.name ILIKE $${n})`);
+    const rawSearch = f.search.trim();
+    params.push(`%${rawSearch}%`); const n = params.length;
+    const pureDigits = /^\d+$/.test(rawSearch) ? (rawSearch.replace(/^0+/, '') || '0') : null;
+    const dsMatch = pureDigits === null ? rawSearch.match(/^DS[-_ ]*(\d+)$/i) : null;
+    const dsDigits = dsMatch ? (dsMatch[1].replace(/^0+/, '') || '0') : null;
+    let receiptCond: string;
+    if (pureDigits !== null) {
+      params.push(pureDigits); const m = params.length;
+      receiptCond = `EXISTS (SELECT 1 FROM intake_dispatch_slips sl WHERE sl.return_batch_id=b.batch_id AND sl.company_id=b.company_id AND sl.slip_no ~ '[0-9]+$' AND COALESCE(NULLIF(ltrim(substring(sl.slip_no FROM '[0-9]+$'), '0'), ''), '0') = $${m})`;
+    } else if (dsDigits !== null) {
+      params.push(dsDigits); const m = params.length;
+      receiptCond = `EXISTS (SELECT 1 FROM intake_dispatch_slips sl WHERE sl.return_batch_id=b.batch_id AND sl.company_id=b.company_id AND (sl.slip_no ILIKE $${n} OR (sl.slip_no ~* '^DS[-_ ]*[0-9]+$' AND COALESCE(NULLIF(ltrim(substring(sl.slip_no FROM '[0-9]+$'), '0'), ''), '0') = $${m})))`;
+    } else {
+      receiptCond = `EXISTS (SELECT 1 FROM intake_dispatch_slips sl WHERE sl.return_batch_id=b.batch_id AND sl.company_id=b.company_id AND sl.slip_no ILIKE $${n})`;
+    }
+    where.push(`(j.job_no ILIKE $${n} OR s.name ILIKE $${n} OR bt.dye_paper_no ILIKE $${n} OR j.legacy_dispatch_no ILIKE $${n} OR i.name ILIKE $${n} OR ${receiptCond})`);
   }
   return (await db.query(
     `SELECT b.id, b.status, b.supplier_id, s.name AS supplier_name, b.job_id, j.job_no, j.job_kind, j.legacy_dispatch_no, j.legacy_billing_status, j.legacy_billing_note, bt.id AS batch_id, bt.dye_paper_no AS supplier_paper_no, bt.received_at::text AS received_at,
