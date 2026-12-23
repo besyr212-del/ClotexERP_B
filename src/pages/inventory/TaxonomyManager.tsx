@@ -215,10 +215,25 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
   const run = () => guard(async () => {
     if (!action) return;
     if (reason.trim().length < 3) throw new Error('اكتب سبب العملية');
+    let savedMsg: { ok: boolean; text: string } | null = null;
     if (action.kind === 'edit-item' || action.kind === 'edit-color') {
+      if (!f1.trim()) throw new Error(action.kind === 'edit-item' ? 'اكتب اسم الخامة' : 'اكتب اسم اللون');
       try {
-        if (action.kind === 'edit-item') await taxonomyApi.edit('item', action.itemId, { name: f1.trim(), supplier_code: f2.trim() || null }, reason);
-        else await taxonomyApi.edit('color', action.colorId, { name_ar: f1.trim(), color_code: f2.trim() || null }, reason);
+        if (action.kind === 'edit-item') {
+          await taxonomyApi.edit('item', action.itemId, { name: f1.trim(), supplier_code: f2.trim() || null }, reason);
+          savedMsg = { ok: true, text: 'تم تعديل الخامة بنجاح.' };
+        } else {
+          const r = await taxonomyApi.edit('color', action.colorId, { name_ar: f1.trim(), color_code: f2.trim() || null }, reason, { withinItemId: action.itemId });
+          const iso = Boolean(r?.summary?.isolatedItemId);
+          const detached = Number(r?.summary?.detachedRolls ?? 0);
+          const cartelaCnt = Number(r?.summary?.cartelaColorsUpdated ?? 0);
+          savedMsg = {
+            ok: true,
+            text: iso
+              ? `تم عزل اللون وتعديله للخامة «${itemName(action.itemId)}» فقط (${detached} توب${cartelaCnt > 0 ? `، ${cartelaCnt} لون كارتيلة` : ''}) — بقيت الخامات الأخرى والباركودات المطبوعة دون تغيير.`
+              : 'تم تعديل اللون بنجاح (بقيت الباركودات المطبوعة دون تغيير).',
+          };
+        }
       } catch (e) {
         const body = (e as { body?: { code?: string; duplicateId?: string } }).body;
         if (body?.code === 'DUPLICATE' && body.duplicateId) {
@@ -234,25 +249,26 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
     else if (action.kind === 'merge-item') {
       if (!targetItem) throw new Error('اختر الخامة الهدف');
       const r = await taxonomyApi.merge('item', action.itemId, targetItem, reason);
-      setMsg({ ok: true, text: `تم الدمج: ${r.summary.movedRolls} توب${r.summary.deactivatedSource ? ' — وعُطّلت الخامة المصدر' : ''}` });
+      savedMsg = { ok: true, text: `تم الدمج: ${r.summary.movedRolls} توب${r.summary.deactivatedSource ? ' — وعُطّلت الخامة المصدر' : ''}` };
     } else if (action.kind === 'merge-color') {
       if (!targetColor && !f2.trim()) throw new Error('اختر الكود البديل أو اكتب كوداً جديداً');
       if (targetColor) {
         const r = await taxonomyApi.merge('color', action.colorId, targetColor, reason, action.itemId);
-        setMsg({ ok: true, text: `نُقل ${r.summary.movedRolls} توب إلى الكود البديل${r.summary.deactivatedSource ? ' وعُطّل الكود الزائد' : ''}` });
+        savedMsg = { ok: true, text: `نُقل ${r.summary.movedRolls} توب إلى الكود البديل${r.summary.deactivatedSource ? ' وعُطّل الكود الزائد' : ''}` };
       } else {
         const r = await taxonomyApi.applyDecision(action.itemId, [action.colorId], { name: action.name, code: f2.trim() }, reason);
-        setMsg({ ok: true, text: `نُقل ${r.summary.rolls} توب إلى الكود الجديد «${f2.trim()}»` });
+        savedMsg = { ok: true, text: `نُقل ${r.summary.rolls} توب إلى الكود الجديد «${f2.trim()}»` };
       }
     } else if (action.kind === 'move-rolls') {
       if (!targetItem || rollSel.size === 0) throw new Error('اختر الأتواب والخامة الهدف');
       await taxonomyApi.relink([...rollSel], targetItem, targetColor || null, reason);
-      setMsg({ ok: true, text: `تم نقل ${rollSel.size} توب (لم تتغير الكميات ولا الباركود)` });
+      savedMsg = { ok: true, text: `تم نقل ${rollSel.size} توب (لم تتغير الكميات ولا الباركود)` };
     }
     setAction(null);
     notifyTaxonomyChanged();
     scope?.onMutated?.();
     await loadTree();
+    if (savedMsg) setMsg(savedMsg);
   });
 
   const doMergePreview = () => guard(async () => {
@@ -349,9 +365,16 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
         <div className={`${embedded ? 'sticky inset-x-0 bottom-0 z-40' : 'fixed inset-x-0 bottom-0 z-40'} max-h-[70vh] space-y-2 overflow-auto border-t-2 border-blue-600 bg-slate-50 p-3 text-sm shadow-2xl`}>
           <div className="font-semibold">{{ 'edit-item': 'تعديل خامة', 'edit-color': 'تعديل لون', 'merge-item': `دمج الخامة «${(action as { name?: string }).name}» في خامة أخرى`, 'merge-color': `حذف/استبدال كود اللون «${(action as { name?: string }).name}» — تُنقل كل أتواب هذا الكود إلى الكود البديل ثم يُعطَّل الكود الزائد`, 'move-rolls': 'نقل أتواب مختارة', deactivate: `تعطيل «${(action as { name?: string }).name}» (غير مستخدم)` }[action.kind]}</div>
           {(action.kind === 'edit-item' || action.kind === 'edit-color') && (
-            <div className="flex gap-2">
-              <input className="rounded border px-2 py-1" value={f1} onChange={(e) => setF1(e.target.value)} placeholder="الاسم" />
-              <input className="rounded border px-2 py-1" value={f2} onChange={(e) => setF2(e.target.value)} placeholder="الكود التجاري" />
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap gap-2">
+                <input className="rounded border px-2 py-1" value={f1} onChange={(e) => setF1(e.target.value)} placeholder="الاسم" />
+                <input className="rounded border px-2 py-1" value={f2} onChange={(e) => setF2(e.target.value)} placeholder="الكود التجاري" />
+              </div>
+              {action.kind === 'edit-color' && (
+                <div className="text-xs text-indigo-800" data-testid="edit-color-isolation-note">
+                  سيُطبَّق التعديل على الخامة «<b>{itemName(action.itemId)}</b>» فقط؛ إن كان اللون مشتركاً مع خامات أخرى يُفصل تلقائياً لها وحدها مع حفظ الباركودات المطبوعة وبقية الخامات دون تغيير.
+                </div>
+              )}
             </div>
           )}
           {(action.kind === 'merge-item' || action.kind === 'move-rolls') && (
@@ -464,7 +487,7 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
                           <td className="space-x-1 space-x-reverse">
                             {c.color_id ? (
                               <>
-                                <Btn onClick={() => startAction({ kind: 'edit-color', colorId: c.color_id!, itemId: g.row.item_id, nameAr: c.name_ar ?? '', code: c.color_code ?? '' })}>تعديل</Btn>
+                                <Btn onClick={() => startAction({ kind: 'edit-color', colorId: c.color_id!, itemId: g.row.item_id, nameAr: c.name_ar || c.name_tr || '', code: c.color_code || c.supplier_color_code || '' })}>تعديل</Btn>
                                 <Btn onClick={() => startAction({ kind: 'merge-color', colorId: c.color_id!, itemId: g.row.item_id, name: c.name_ar ?? '' })}>حذف/استبدال الكود</Btn>
                                 <Btn onClick={() => startAction({ kind: 'move-rolls', itemId: g.row.item_id, colorId: c.color_id })}>عرض/نقل الأتواب</Btn>
                                 {isEmpty && c.color_active !== false && <Btn danger onClick={() => startAction({ kind: 'deactivate', entity: 'color', id: c.color_id!, name: `${c.name_ar ?? ''} ${cCode}`.trim() })}>تعطيل</Btn>}

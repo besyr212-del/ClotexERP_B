@@ -330,6 +330,121 @@ test('N-0229 full taxonomy safety: P0 G-01..G-04, isolation, barcode policy, P1 
     assert.equal(dupVarBlocked, true, '306 MUST block duplicate active variant with identical width_cm/gsm');
     await db.query('ROLLBACK TO SAVEPOINT sp_mig306');
 
+    // ── 13) Exact photo-1 regression: shared color auto-isolation WITH withinItemId, name_tr/barcode preservation, variant deactivation, full atomic undo, intra-item conflict, global/unlinked/0-roll/single-item ──
+    const svItem = (await q("INSERT INTO fabric_items(company_id,internal_code,supplier_code,name,fabric_stage) VALUES ($1,'266005','266005','SUMMER VELOURA','FINISHED') RETURNING id", [co]))[0].id as string;
+    const ssItem = (await q("INSERT INTO fabric_items(company_id,internal_code,supplier_code,name,fabric_stage) VALUES ($1,'261902','261902','SIMLI SANEL','FINISHED') RETURNING id", [co]))[0].id as string;
+    const rtItem = (await q("INSERT INTO fabric_items(company_id,internal_code,supplier_code,name,fabric_stage) VALUES ($1,'IMP-AUTO-RT','مقلم','RUTINA','FINISHED') RETURNING id", [co]))[0].id as string;
+    const cWhiteV6 = (await q("INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,is_active) VALUES ($1,'ابيض','BEYAZ','V6',true) RETURNING id", [co]))[0].id as string;
+    const vSvOld = (await q("INSERT INTO fabric_item_variants(company_id,item_id,color_id,variant_code,is_active) VALUES ($1,$2,$3,'SV-V6',true) RETURNING id", [co, svItem, cWhiteV6]))[0].id as string;
+    const rSv1 = (await q("INSERT INTO fabric_rolls(company_id,warehouse_id,item_id,color_id,variant_id,roll_no,barcode,length_m,status,entry_basis) VALUES ($1,$2,$3,$4,$5,'1','SV-R001',116.75,'AVAILABLE','LENGTH') RETURNING id, barcode", [co, wh, svItem, cWhiteV6, vSvOld]))[0];
+    const rSv2 = (await q("INSERT INTO fabric_rolls(company_id,warehouse_id,item_id,color_id,variant_id,roll_no,barcode,length_m,status,entry_basis) VALUES ($1,$2,$3,$4,$5,'2','SV-R002',116.75,'AVAILABLE','LENGTH') RETURNING id, barcode", [co, wh, svItem, cWhiteV6, vSvOld]))[0];
+    const rSsIds: string[] = [];
+    for (let i = 0; i < 11; i++) rSsIds.push((await addRoll(ssItem, cWhiteV6, 50)).id);
+    const rRt = await addRoll(rtItem, cWhiteV6, 80);
+    const svCartId = (await q("INSERT INTO cartela_labels(company_id,title,art_code,design_no,fabric_item_id,colour,serial_no) VALUES ($1,'SUMMER VELOURA','SUMMER VELOURA','266005',$2,'x','266005') RETURNING id", [co, svItem]))[0].id as string;
+    const svCcId = (await q("INSERT INTO cartela_label_colors(company_id,cartela_label_id,color_no,color_code,barcode_code,name_ar,sort_order,fabric_color_id) VALUES ($1,$2,1,'V6','266005-V6','ابيض',1,$3) RETURNING id", [co, svCartId, cWhiteV6]))[0].id as string;
+
+    // Without withinItemId -> MUST still reject 409 SHARED_COLOR
+    const svNoScope = await adm('POST', '/api/inventory/taxonomy/edit', { entity: 'color', id: cWhiteV6, patch: { name_ar: 'ابيض', color_code: 'V1' }, reason: 'must block', requestKey: 'n229-s13-noscope' });
+    assert.equal(svNoScope.statusCode, 409);
+    assert.equal(svNoScope.json().code, 'SHARED_COLOR');
+
+    // WITH withinItemId -> auto-isolates ONLY SUMMER VELOURA, preserves SIMLI SANEL (11), RUTINA (1), name_tr 'BEYAZ', printed barcodes!
+    const svIso = await adm('POST', '/api/inventory/taxonomy/edit', { entity: 'color', id: cWhiteV6, withinItemId: svItem, patch: { name_ar: 'ابيض', color_code: 'V1' }, reason: 'تصحيح كود ابيض لخامة SUMMER VELOURA فقط', requestKey: 'n229-s13-iso1' });
+    assert.equal(svIso.statusCode, 200, svIso.body);
+    const svSum = svIso.json().data.summary;
+    assert.equal(svSum.isolatedItemId, svItem);
+    assert.equal(svSum.detachedRolls, 2);
+    assert.equal(svSum.cartelaColorsUpdated, 1);
+    assert.equal(svSum.deactivatedVariants, 1);
+    const svOpId = svIso.json().data.operationId as string;
+    assert.ok(svOpId);
+
+    const svAfter = await q('SELECT r.id, r.barcode, r.length_m::float, fc.id AS cid, fc.name_ar, fc.name_tr, fc.color_code FROM fabric_rolls r JOIN fabric_colors fc ON fc.id=r.color_id WHERE r.item_id=$1 ORDER BY r.barcode', [svItem]);
+    assert.equal(svAfter.length, 2);
+    assert.equal(svAfter[0].barcode, rSv1.barcode);
+    assert.equal(svAfter[1].barcode, rSv2.barcode);
+    assert.equal(svAfter[0].color_code, 'V1');
+    assert.equal(svAfter[1].color_code, 'V1');
+    assert.equal(svAfter[0].name_tr, 'BEYAZ', 'unchanged Arabic name MUST preserve Turkish name_tr on fork!');
+    assert.notEqual(svAfter[0].cid, cWhiteV6);
+    assert.equal(svAfter[0].length_m + svAfter[1].length_m, 233.5);
+    assert.equal((await q('SELECT color_code FROM fabric_colors WHERE id=$1', [cWhiteV6]))[0].color_code, 'V6', 'shared master record MUST remain untouched!');
+    assert.equal((await q('SELECT count(*)::int n FROM fabric_rolls WHERE id = ANY($1::uuid[]) AND color_id=$2', [rSsIds, cWhiteV6]))[0].n, 11, 'SIMLI SANEL 11 rolls MUST remain on V6!');
+    assert.equal((await q('SELECT color_id FROM fabric_rolls WHERE id=$1', [rRt.id]))[0].color_id, cWhiteV6, 'RUTINA 1 roll MUST remain on V6!');
+    const svCcAfter = (await q('SELECT fabric_color_id, color_code, name_ar, barcode_code FROM cartela_label_colors WHERE id=$1', [svCcId]))[0];
+    assert.equal(svCcAfter.fabric_color_id, svAfter[0].cid);
+    assert.equal(svCcAfter.color_code, 'V1');
+    assert.equal(svCcAfter.barcode_code, '266005-V6', 'printed cartela barcode MUST be preserved!');
+    assert.equal((await q('SELECT is_active FROM fabric_item_variants WHERE id=$1', [vSvOld]))[0].is_active, false, 'empty old source variant MUST be deactivated!');
+
+    // Atomic undo restores rolls + original variant_id + variant is_active + cartela link/code/barcode!
+    const svUndo = await adm('POST', `/api/inventory/taxonomy/operations/${svOpId}/undo`, {});
+    assert.equal(svUndo.statusCode, 200, svUndo.body);
+    const svRestored = await q('SELECT id, color_id, variant_id FROM fabric_rolls WHERE item_id=$1 ORDER BY barcode', [svItem]);
+    assert.equal(svRestored[0].color_id, cWhiteV6);
+    assert.equal(svRestored[0].variant_id, vSvOld);
+    assert.equal((await q('SELECT is_active FROM fabric_item_variants WHERE id=$1', [vSvOld]))[0].is_active, true);
+    const svCcUndone = (await q('SELECT fabric_color_id, color_code, barcode_code FROM cartela_label_colors WHERE id=$1', [svCcId]))[0];
+    assert.equal(svCcUndone.fabric_color_id, cWhiteV6);
+    assert.equal(svCcUndone.color_code, 'V6');
+    assert.equal(svCcUndone.barcode_code, '266005-V6');
+
+    // Intra-item conflict guard WITH withinItemId -> 409 CONFLICT, nothing mutated!
+    const cCreamV1 = await fc('كريمي', 'V1');
+    await addRoll(svItem, cCreamV1, 20);
+    const svClash = await adm('POST', '/api/inventory/taxonomy/edit', { entity: 'color', id: cWhiteV6, withinItemId: svItem, patch: { name_ar: 'ابيض', color_code: 'V1' }, reason: 'clash test', requestKey: 'n229-s13-clash' });
+    assert.equal(svClash.statusCode, 409);
+    assert.equal((await q('SELECT color_id FROM fabric_rolls WHERE id=$1', [rSv1.id]))[0].color_id, cWhiteV6);
+    // PUT /api/fabric/colors/:id parity: intra-item conflict also returns 409
+    assert.equal((await adm('PUT', `/api/fabric/colors/${cWhiteV6}`, { name_ar: 'ابيض', color_code: 'V1', withinItemId: svItem, reason: 'clash put' })).statusCode, 409);
+
+    // Unlinked cartela (fabric_item_id IS NULL) sharing a color -> MUST be treated as shared and NOT mutated!
+    const ulItem = (await q("INSERT INTO fabric_items(company_id,internal_code,supplier_code,name,fabric_stage) VALUES ($1,'266099','266099','SINGLE ITEM','FINISHED') RETURNING id", [co]))[0].id as string;
+    const cUl = await fc('بنفسجي', 'V5');
+    const rUl = await addRoll(ulItem, cUl, 30);
+    const ulCart = (await q("INSERT INTO cartela_labels(company_id,title,art_code,design_no,fabric_item_id,colour,serial_no) VALUES ($1,'EXT','EXT','9999',NULL,'x','9999') RETURNING id", [co]))[0].id as string;
+    const ulCc = (await q("INSERT INTO cartela_label_colors(company_id,cartela_label_id,color_no,color_code,barcode_code,name_ar,sort_order,fabric_color_id) VALUES ($1,$2,1,'V5','9999-V5','بنفسجي',1,$3) RETURNING id", [co, ulCart, cUl]))[0].id as string;
+    assert.equal((await adm('POST', '/api/inventory/taxonomy/edit', { entity: 'color', id: cUl, patch: { name_ar: 'بنفسجي', color_code: 'V7' }, reason: 'must block ul', requestKey: 'n229-s13-ul1' })).statusCode, 409);
+    const ulIso = await adm('POST', '/api/inventory/taxonomy/edit', { entity: 'color', id: cUl, withinItemId: ulItem, patch: { name_ar: 'بنفسجي', color_code: 'V7' }, reason: 'fork ul', requestKey: 'n229-s13-ul2' });
+    assert.equal(ulIso.statusCode, 200, ulIso.body);
+    assert.equal((await q('SELECT color_code FROM fabric_colors WHERE id=$1', [cUl]))[0].color_code, 'V5');
+    assert.equal((await q('SELECT color_code FROM cartela_label_colors WHERE id=$1', [ulCc]))[0].color_code, 'V5', 'unlinked cartela MUST NOT be mutated!');
+    assert.equal((await q('SELECT fc.color_code FROM fabric_rolls r JOIN fabric_colors fc ON fc.id=r.color_id WHERE r.id=$1', [rUl.id]))[0].color_code, 'V7');
+
+    // Global color (company_id IS NULL) used by 1 item -> still treated as shared (never mutate NULL-company master row!)
+    const cGlobal = (await q("INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,is_active) VALUES (NULL,'عالمي','','V10',true) RETURNING id"))[0].id as string;
+    const rGlob = await addRoll(ulItem, cGlobal, 15);
+    assert.equal((await adm('POST', '/api/inventory/taxonomy/edit', { entity: 'color', id: cGlobal, patch: { name_ar: 'عالمي', color_code: 'V11' }, reason: 'block global', requestKey: 'n229-s13-g1' })).statusCode, 409);
+    const gIso = await adm('POST', '/api/inventory/taxonomy/edit', { entity: 'color', id: cGlobal, withinItemId: ulItem, patch: { name_ar: 'عالمي', color_code: 'V11' }, reason: 'fork global', requestKey: 'n229-s13-g2' });
+    assert.equal(gIso.statusCode, 200, gIso.body);
+    assert.equal((await q('SELECT color_code FROM fabric_colors WHERE id=$1', [cGlobal]))[0].color_code, 'V10', 'global color row MUST stay unchanged!');
+    assert.equal((await q('SELECT fc.color_code FROM fabric_rolls r JOIN fabric_colors fc ON fc.id=r.color_id WHERE r.id=$1', [rGlob.id]))[0].color_code, 'V11');
+
+    // 0-roll cartela/variant-only shared color isolation -> creates undoable op and preserves barcode!
+    const zItem = (await q("INSERT INTO fabric_items(company_id,internal_code,supplier_code,name,fabric_stage) VALUES ($1,'266088','266088','ZERO ROLL','FINISHED') RETURNING id", [co]))[0].id as string;
+    const zVar = (await q("INSERT INTO fabric_item_variants(company_id,item_id,color_id,variant_code,is_active) VALUES ($1,$2,$3,'ZR-V6',true) RETURNING id", [co, zItem, cWhiteV6]))[0].id as string;
+    const zCart = (await q("INSERT INTO cartela_labels(company_id,title,art_code,design_no,fabric_item_id,colour,serial_no) VALUES ($1,'ZERO','ZERO','266088',$2,'x','266088') RETURNING id", [co, zItem]))[0].id as string;
+    const zCc = (await q("INSERT INTO cartela_label_colors(company_id,cartela_label_id,color_no,color_code,barcode_code,name_ar,sort_order,fabric_color_id) VALUES ($1,$2,1,'V6','266088-V6','ابيض',1,$3) RETURNING id", [co, zCart, cWhiteV6]))[0].id as string;
+    const zIso = await adm('POST', '/api/inventory/taxonomy/edit', { entity: 'color', id: cWhiteV6, withinItemId: zItem, patch: { name_ar: 'ابيض', color_code: 'V9' }, reason: 'zero roll isolate', requestKey: 'n229-s13-z1' });
+    assert.equal(zIso.statusCode, 200, zIso.body);
+    const zOpId = zIso.json().data.operationId as string;
+    assert.ok(zOpId, '0-roll isolation MUST log an undoable operation!');
+    assert.equal((await q('SELECT is_active FROM fabric_item_variants WHERE id=$1', [zVar]))[0].is_active, false);
+    assert.equal((await q('SELECT color_code FROM cartela_label_colors WHERE id=$1', [zCc]))[0].color_code, 'V9');
+    assert.equal((await q('SELECT barcode_code FROM cartela_label_colors WHERE id=$1', [zCc]))[0].barcode_code, '266088-V6');
+    assert.equal((await adm('POST', `/api/inventory/taxonomy/operations/${zOpId}/undo`, {})).statusCode, 200);
+    assert.equal((await q('SELECT is_active FROM fabric_item_variants WHERE id=$1', [zVar]))[0].is_active, true);
+    assert.equal((await q('SELECT color_code FROM cartela_label_colors WHERE id=$1', [zCc]))[0].color_code, 'V6');
+
+    // Non-shared single-item color WITH withinItemId -> uses standard EDIT_COLOR path (not detach)!
+    const cSolo = await fc('زيتوني فريد', 'V40');
+    await addRoll(zItem, cSolo, 12);
+    const soloRes = await adm('POST', '/api/inventory/taxonomy/edit', { entity: 'color', id: cSolo, withinItemId: zItem, patch: { name_ar: 'زيتوني فريد', color_code: 'V41' }, reason: 'solo edit', requestKey: 'n229-s13-solo1' });
+    assert.equal(soloRes.statusCode, 200, soloRes.body);
+    assert.equal(soloRes.json().data.summary.isolatedItemId, undefined, 'non-shared color MUST use standard EDIT_COLOR path!');
+    assert.equal((await q('SELECT op_type FROM taxonomy_operations WHERE id=$1', [soloRes.json().data.operationId]))[0].op_type, 'EDIT_COLOR');
+
     await app.close();
   } finally {
     await db.query('ROLLBACK').catch(() => undefined);

@@ -36,6 +36,18 @@ export type CategoryMasterSyncResult = {
   preservedBarcodes?: number;
 };
 
+export type CartelaColorChange = {
+  id: string;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+};
+
+export type VariantActiveChange = {
+  id: string;
+  before: { is_active: boolean };
+  after: { is_active: boolean };
+};
+
 export type RetargetOptions = {
   preserveBarcodes?: boolean;
   updateCartelaText?: boolean;
@@ -46,6 +58,7 @@ export type RetargetOptions = {
   oldName?: string;
   oldCode?: string;
   migrateVariants?: boolean;
+  deactivateEmptySourceVariants?: boolean;
 };
 
 export type CategorySyncOptions = {
@@ -116,10 +129,10 @@ async function syncCartelaColorRows(
   match: { oldColorId?: string | null; oldName?: string | null; oldCode?: string | null },
   next: { colorId?: string | null; name?: string | null; code?: string | null },
   opts: { preserveBarcodes: boolean; targetCartelaIds?: string[] | null },
-): Promise<{ updated: number; preservedBarcodes: number }> {
-  if (!itemIds.length) return { updated: 0, preservedBarcodes: 0 };
+): Promise<{ updated: number; preservedBarcodes: number; changes: CartelaColorChange[] }> {
+  if (!itemIds.length) return { updated: 0, preservedBarcodes: 0, changes: [] };
   const filterCartelas = Array.isArray(opts.targetCartelaIds);
-  if (filterCartelas && opts.targetCartelaIds!.length === 0) return { updated: 0, preservedBarcodes: 0 };
+  if (filterCartelas && opts.targetCartelaIds!.length === 0) return { updated: 0, preservedBarcodes: 0, changes: [] };
 
   const conds = ['c.company_id = $1', 'cl.fabric_item_id = ANY($2::uuid[])'];
   const params: unknown[] = [companyId, itemIds];
@@ -140,8 +153,8 @@ async function syncCartelaColorRows(
       conds.push(`lower(btrim(coalesce(c.color_code, ''))) = lower(btrim($${params.length}::text))`);
     }
   }
-  const rows = (await client.query<{ id: string; cartela_label_id: string; serial_no: string; color_code: string; name_ar: string; barcode_code: string }>(
-    `SELECT c.id, c.cartela_label_id, cl.serial_no, c.color_code, c.name_ar, c.barcode_code
+  const rows = (await client.query<{ id: string; cartela_label_id: string; serial_no: string; fabric_color_id: string | null; color_code: string; name_ar: string; barcode_code: string }>(
+    `SELECT c.id, c.cartela_label_id, cl.serial_no, c.fabric_color_id, c.color_code, c.name_ar, c.barcode_code
        FROM cartela_label_colors c
        JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
       WHERE ${conds.join(' AND ')}
@@ -151,35 +164,56 @@ async function syncCartelaColorRows(
 
   let updated = 0;
   let preservedBarcodes = 0;
+  const changes: CartelaColorChange[] = [];
   for (const row of rows) {
-    const sets: string[] = ['updated_at = now()'];
+    const sets: string[] = [];
     const uParams: unknown[] = [row.id, companyId];
-    if (next.colorId !== undefined && next.colorId !== null) {
+    const beforeData: Record<string, unknown> = {};
+    const afterData: Record<string, unknown> = {};
+    if (next.colorId !== undefined && next.colorId !== null && next.colorId !== row.fabric_color_id) {
       uParams.push(next.colorId);
       sets.push(`fabric_color_id = $${uParams.length}`);
+      beforeData.fabric_color_id = row.fabric_color_id ?? null;
+      afterData.fabric_color_id = next.colorId;
     }
     if (next.name !== undefined && next.name !== null) {
-      uParams.push(next.name.trim());
-      sets.push(`name_ar = $${uParams.length}`);
+      const nextName = next.name.trim();
+      if (nextName !== (row.name_ar ?? '')) {
+        uParams.push(nextName);
+        sets.push(`name_ar = $${uParams.length}`);
+        beforeData.name_ar = row.name_ar ?? null;
+        afterData.name_ar = nextName;
+      }
     }
     if (next.code !== undefined && next.code !== null) {
       const nextCode = normalizeColorCode(next.code);
-      uParams.push(nextCode);
-      sets.push(`color_code = $${uParams.length}`);
+      if (nextCode !== (row.color_code ?? '')) {
+        uParams.push(nextCode);
+        sets.push(`color_code = $${uParams.length}`);
+        beforeData.color_code = row.color_code ?? null;
+        afterData.color_code = nextCode;
+      }
       if (opts.preserveBarcodes) {
         preservedBarcodes += 1;
       } else {
         const serial = row.serial_no?.trim();
         if (!serial) throw conflictErr('تعذّر إعادة توليد الباركود: الكارتيلة بلا رقم تسلسلي');
         const nextBarcode = buildColorBarcodeCode(serial, nextCode);
-        uParams.push(nextBarcode);
-        sets.push(`barcode_code = $${uParams.length}`);
+        if (nextBarcode !== (row.barcode_code ?? '')) {
+          uParams.push(nextBarcode);
+          sets.push(`barcode_code = $${uParams.length}`);
+          beforeData.barcode_code = row.barcode_code ?? null;
+          afterData.barcode_code = nextBarcode;
+        }
       }
     }
+    if (!sets.length) continue;
+    sets.push('updated_at = now()');
     try {
       await withScopedBulkGuard(client, () =>
         client.query(`UPDATE cartela_label_colors SET ${sets.join(', ')} WHERE id = $1 AND company_id = $2`, uParams),
       );
+      changes.push({ id: row.id, before: beforeData, after: afterData });
       updated += 1;
     } catch (e: unknown) {
       const pgCode = (e as { code?: string; constraint?: string }).code;
@@ -192,7 +226,7 @@ async function syncCartelaColorRows(
       throw e;
     }
   }
-  return { updated, preservedBarcodes };
+  return { updated, preservedBarcodes, changes };
 }
 
 /**
@@ -215,12 +249,13 @@ export async function retargetItemColors(
   operationIds: string[];
   preservedBarcodes: number;
   targetColorIds: string[];
+  deactivatedVariants?: number;
 }> {
   const preserveBarcodes = opts.preserveBarcodes !== false;
-  let updated = 0, cartelaColors = 0, detached = 0, preservedBarcodes = 0;
+  let updated = 0, cartelaColors = 0, detached = 0, preservedBarcodes = 0, deactivatedVariants = 0;
   const operationIds: string[] = [];
   const targetColorIds: string[] = [];
-  if (!itemIds.length) return { updated, cartelaColors, detached, operationIds, preservedBarcodes, targetColorIds };
+  if (!itemIds.length) return { updated, cartelaColors, detached, operationIds, preservedBarcodes, targetColorIds, deactivatedVariants };
 
   const itemSet = new Set(itemIds);
   for (const colorId of colorIds) {
@@ -232,8 +267,10 @@ export async function retargetItemColors(
       [colorId, companyId],
     )).rows[0];
     if (!cur) continue;
-    const newName = patch.name !== undefined ? patch.name : String(cur.name_ar ?? '');
-    const newCode = patch.code !== undefined ? patch.code : String(cur.color_code ?? '');
+    const oldName = String(cur.name_ar ?? '').trim();
+    const newName = (patch.name !== undefined ? patch.name : String(cur.name_ar ?? '')).trim();
+    const newCode = (patch.code !== undefined ? patch.code : String(cur.color_code ?? '')).trim();
+    const nameChanged = norm(newName) !== norm(oldName);
 
     const sharing = await listColorSharingItems(client, companyId, colorId);
     const sharedOutside =
@@ -292,7 +329,7 @@ export async function retargetItemColors(
       targetId = (await client.query<{ id: string }>(
         `INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,hex_color,is_active)
          VALUES ($1,$2,$3,$4,$5,true) RETURNING id`,
-        [companyId, newName, patch.name !== undefined ? '' : String(cur.name_tr ?? ''), newCode || null, cur.hex_color],
+        [companyId, newName, nameChanged ? '' : String(cur.name_tr ?? ''), newCode || null, cur.hex_color],
       )).rows[0].id;
     }
     for (const itemId of itemIds) {
@@ -314,6 +351,8 @@ export async function retargetItemColors(
         `SELECT id FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND color_id=$3`,
         [companyId, itemId, colorId],
       )).rows.map((r) => r.id);
+      let opId: string | null = null;
+      let isDupOp = false;
       if (rolls.length) {
         const rl = await applyRelink(client as never, {
           companyId,
@@ -327,8 +366,10 @@ export async function retargetItemColors(
           allowStageCrossing: true,
           reactivateInactive: opts.reactivateInactive,
         });
+        opId = rl.operationId;
+        isDupOp = Boolean(rl.duplicate);
         operationIds.push(rl.operationId);
-        detached += rolls.length;
+        if (!isDupOp) detached += rolls.length;
       } else {
         // إن كان هناك variant فعال بدون أتواب نضمن وجود variant فعال للّون الجديد
         const hasVar = await client.query(
@@ -339,25 +380,84 @@ export async function retargetItemColors(
           await ensureVariant(client as never, companyId, itemId, targetId, { reactivateInactive: opts.reactivateInactive });
         }
       }
-      const synced = await syncCartelaColorRows(
-        client,
-        companyId,
-        [itemId],
-        { oldColorId: colorId },
-        {
-          colorId: targetId,
-          name: opts.updateCartelaText ? patch.name : undefined,
-          code: opts.updateCartelaText ? patch.code : undefined,
-        },
-        { preserveBarcodes, targetCartelaIds: opts.targetCartelaIds },
-      );
+      const synced = isDupOp
+        ? { updated: 0, preservedBarcodes: 0, changes: [] as CartelaColorChange[] }
+        : await syncCartelaColorRows(
+            client,
+            companyId,
+            [itemId],
+            { oldColorId: colorId },
+            {
+              colorId: targetId,
+              name: opts.updateCartelaText ? (patch.name !== undefined ? newName : undefined) : undefined,
+              code: opts.updateCartelaText ? (patch.code !== undefined ? newCode : undefined) : undefined,
+            },
+            { preserveBarcodes, targetCartelaIds: opts.targetCartelaIds },
+          );
       cartelaColors += synced.updated;
       preservedBarcodes += synced.preservedBarcodes;
+
+      const variantChanges: VariantActiveChange[] = [];
+      if (!isDupOp && opts.deactivateEmptySourceVariants && !opts.migrateVariants && targetId !== colorId) {
+        const leftUse = (await client.query<{ n: string }>(
+          `SELECT (
+             (SELECT count(*) FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND color_id=$3)
+             + (SELECT count(*) FROM cartela_label_colors c JOIN cartela_labels cl ON cl.id=c.cartela_label_id AND cl.company_id=c.company_id
+                 WHERE c.company_id=$1 AND cl.fabric_item_id=$2 AND c.fabric_color_id=$3)
+           )::text AS n`,
+          [companyId, itemId, colorId],
+        )).rows[0]?.n ?? '1';
+        if (Number(leftUse) === 0) {
+          const oldVars = (await client.query<{ id: string }>(
+            `SELECT id FROM fabric_item_variants WHERE company_id=$1 AND item_id=$2 AND color_id=$3 AND is_active=true FOR UPDATE`,
+            [companyId, itemId, colorId],
+          )).rows;
+          for (const ov of oldVars) {
+            await client.query(`UPDATE fabric_item_variants SET is_active=false, updated_at=now() WHERE id=$1 AND company_id=$2`, [ov.id, companyId]);
+            variantChanges.push({ id: ov.id, before: { is_active: true }, after: { is_active: false } });
+            deactivatedVariants += 1;
+          }
+        }
+      }
+
+      if (!isDupOp && opId && (synced.changes.length || variantChanges.length)) {
+        const patchSummary = JSON.stringify({
+          ...(synced.changes.length ? { cartelaChanges: synced.changes } : {}),
+          ...(variantChanges.length ? { variantChanges } : {}),
+        });
+        await client.query(
+          `UPDATE taxonomy_operations SET summary = COALESCE(summary, '{}'::jsonb) || $2::jsonb WHERE id=$1 AND company_id=$3`,
+          [opId, patchSummary, companyId],
+        );
+      } else if (!opId && (synced.changes.length || variantChanges.length)) {
+        const emptyKey = opts.requestKey ? `${opts.requestKey}:${itemId}:${colorId}:empty` : `tree-edit:${randomUUID()}`;
+        const prev = await client.query<{ id: string }>(`SELECT id FROM taxonomy_operations WHERE company_id=$1 AND request_key=$2`, [companyId, emptyKey]);
+        if (prev.rows.length) {
+          operationIds.push(prev.rows[0].id);
+        } else {
+          const summary = {
+            rolls: 0,
+            alreadyCorrect: 0,
+            meters: 0,
+            kg: 0,
+            targetItemId: itemId,
+            targetColorId: targetId,
+            ...(synced.changes.length ? { cartelaChanges: synced.changes } : {}),
+            ...(variantChanges.length ? { variantChanges } : {}),
+          };
+          const insOp = await client.query<{ id: string }>(
+            `INSERT INTO taxonomy_operations(company_id,op_type,request_key,reason,user_id,summary)
+             VALUES ($1,'TREE_EDIT_DETACH',$2,$3,$4,$5::jsonb) RETURNING id`,
+            [companyId, emptyKey, reason.trim() || 'عزل لون مشترك', opts.userId ?? null, JSON.stringify(summary)],
+          );
+          operationIds.push(insOp.rows[0].id);
+        }
+      }
     }
     targetColorIds.push(targetId);
     updated += 1;
   }
-  return { updated, cartelaColors, detached, operationIds, preservedBarcodes, targetColorIds };
+  return { updated, cartelaColors, detached, operationIds, preservedBarcodes, targetColorIds, deactivatedVariants };
 }
 
 function stageCond(alias: string, stage: string | null | undefined): string {

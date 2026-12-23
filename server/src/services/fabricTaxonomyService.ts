@@ -244,6 +244,15 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
       throw Object.assign(err('لا يمكن التراجع: تعريف تغيّر بعد العملية', 'CONFLICT'), { conflicts: [c.entity_id] });
     }
   }
+  const variantChanges = Array.isArray((op.rows[0].summary as any)?.variantChanges)
+    ? ((op.rows[0].summary as any).variantChanges as Array<{ id: string; before: { is_active: boolean }; after: { is_active: boolean } }>)
+    : [];
+  for (const vc of variantChanges) {
+    const vr = await client.query(`SELECT is_active FROM fabric_item_variants WHERE id=$1 AND company_id=$2 FOR UPDATE`, [vc.id, companyId]);
+    if (!vr.rows.length || vr.rows[0].is_active !== vc.after.is_active) {
+      throw Object.assign(err('لا يمكن التراجع: حالة تعريف خامة-لون تغيّرت بعد العملية', 'CONFLICT'), { conflicts: [vc.id] });
+    }
+  }
   await withScopedBulkGuard(client, async () => {
     // مرحلتان لقيم cartela_color (color_code/barcode_code) لتفادي تعارض الفهرس الفريد عند التراجع عن التبديل
     const catChanges = changes.filter((c) => c.entity_type === 'category' && 'code' in (c.before_data ?? {}));
@@ -270,6 +279,9 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
       }
     }
     for (const c of changes) await writeDefinition(client, companyId, c.entity_type, c.entity_id, c.before_data);
+    for (const vc of variantChanges) {
+      await client.query(`UPDATE fabric_item_variants SET is_active=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [vc.id, companyId, vc.before.is_active]);
+    }
     for (const x of rows.rows) {
       await client.query(
         `UPDATE fabric_rolls SET item_id=$1,color_id=$2,variant_id=$3 WHERE id=$4 AND company_id=$5`,
@@ -277,7 +289,7 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
     }
   });
   await client.query(`UPDATE taxonomy_operations SET status='UNDONE', undone_at=now(), undone_by=$2 WHERE id=$1`, [operationId, userId]);
-  return { operationId, rolls: rows.rows.length, changes: changes.length };
+  return { operationId, rolls: rows.rows.length, changes: changes.length + variantChanges.length };
 }
 
 export async function listOperations(db: Db, companyId: string, limit = 100) {
@@ -423,11 +435,33 @@ export async function editDefinition(client: Db, input: DefinitionEdit) {
   const colorIdentityChanged = input.entity === 'color' && ('name_ar' in patch || 'name_tr' in patch || 'color_code' in patch || 'supplier_color_code' in patch);
   if (input.entity === 'color' && colorIdentityChanged) {
     await acquireTaxonomyLock(client, `color|${input.companyId}|${norm(after.name_ar || after.name_tr)}|${norm(after.color_code || after.supplier_color_code)}`);
+    const colorMeta = (await client.query(`SELECT company_id FROM fabric_colors WHERE id=$1`, [input.id])).rows[0] as { company_id: string | null } | undefined;
+    const unlinkedCc = Number((await client.query(
+      `SELECT count(*)::text n FROM cartela_label_colors c
+         JOIN cartela_labels cl ON cl.id=c.cartela_label_id AND cl.company_id=c.company_id
+        WHERE c.company_id=$1 AND c.fabric_color_id=$2 AND cl.fabric_item_id IS NULL`,
+      [input.companyId, input.id],
+    )).rows[0]?.n ?? 0);
     const sharing = await listColorSharingItems(client, input.companyId, input.id);
     const sameCoItems = sharing.filter((x) => !x.otherCompany);
-    const isShared = sharing.some((x) => x.otherCompany) || sameCoItems.length > 1;
-    // G-01: عند تحديد الخامة يُفصل اللون بأمان لها وحدها؛ وإلا يُرفض تعديل أي لون مشترك مباشرةً
-    if (input.withinItemId && (isShared || sameCoItems.length === 1)) {
+    const outsideItem = Boolean(input.withinItemId) && sameCoItems.some((x) => x.itemId !== input.withinItemId);
+    const isShared = colorMeta?.company_id === null
+      || unlinkedCc > 0
+      || sharing.some((x) => x.otherCompany)
+      || sameCoItems.length > 1
+      || outsideItem;
+    // G-01: عند تحديد الخامة يُفصل اللون المشترك بأمان لها وحدها؛ وإلا يُرفض تعديل أي لون مشترك مباشرةً
+    if (input.withinItemId && isShared) {
+      const nameChanged = 'name_ar' in patch && norm(patch.name_ar) !== norm(before.name_ar);
+      const codeChanged = 'color_code' in patch && norm(patch.color_code) !== norm(before.color_code);
+      const extraIdentityOnly = !nameChanged && !codeChanged && ('name_tr' in patch || 'supplier_color_code' in patch);
+      if (extraIdentityOnly) {
+        throw Object.assign(
+          err('اللون مشترك بين عدة خامات — عزل اللون يدعم تعديل الاسم العربي أو كود اللون التجاري للخامة المحددة فقط.', 'CONFLICT'),
+          { conflictKind: 'SHARED_COLOR', affectedItems: sharing },
+        );
+      }
+      await assertColorEditNoConflictWithinItem(client, input.companyId, input.withinItemId, input.id, colorKey(after as never));
       const { retargetItemColors } = await import('./syncCategoryToMasterData.js');
       const rt = await retargetItemColors(
         client as PoolClient,
@@ -435,8 +469,8 @@ export async function editDefinition(client: Db, input: DefinitionEdit) {
         [input.withinItemId],
         [input.id],
         {
-          name: 'name_ar' in patch ? String(patch.name_ar ?? '') : undefined,
-          code: 'color_code' in patch ? String(patch.color_code ?? '') : undefined,
+          name: nameChanged ? String(patch.name_ar ?? '').trim() : undefined,
+          code: 'color_code' in patch ? String(patch.color_code ?? '').trim() : undefined,
         },
         input.reason,
         {
@@ -446,6 +480,7 @@ export async function editDefinition(client: Db, input: DefinitionEdit) {
           userId: input.userId,
           requestKey: input.requestKey,
           reactivateInactive: input.reactivateInactive,
+          deactivateEmptySourceVariants: true,
         },
       );
       return {
@@ -457,6 +492,7 @@ export async function editDefinition(client: Db, input: DefinitionEdit) {
           isolatedItemId: input.withinItemId,
           detachedRolls: rt.detached,
           cartelaColorsUpdated: rt.cartelaColors,
+          deactivatedVariants: rt.deactivatedVariants ?? 0,
           preservedBarcodes: rt.preservedBarcodes,
           targetColorIds: rt.targetColorIds,
         },
@@ -649,5 +685,24 @@ export async function assertColorEditNoConflict(db: Db, companyId: string, color
   for (const row of r.rows) {
     const b = colorKey(row);
     if (clash(next, b)) throw Object.assign(err(`لا يمكن التعديل: التعريف الجديد «${next.label}» يتعارض مع «${b.label}» داخل خامة تستخدمه`, 'CONFLICT'), {});
+  }
+}
+
+/** قبل عزل وتعديل لون مشترك لخامة محددة: يتحقق من وجود الخامة ضمن الشركة وعدم تعارض الاسم/الكود الجديد مع ألوان أخرى فيها. */
+export async function assertColorEditNoConflictWithinItem(db: Db, companyId: string, itemId: string, sourceColorId: string, next: ColorKey) {
+  const exists = await db.query(`SELECT 1 FROM fabric_items WHERE id=$1 AND company_id=$2`, [itemId, companyId]);
+  if (!exists.rows.length) throw err('الخامة المحددة غير موجودة ضمن هذه الشركة', 'NOT_FOUND');
+  const r = await db.query(
+    `SELECT DISTINCT c.name_ar, c.name_tr, c.color_code, c.supplier_color_code
+       FROM fabric_rolls r
+       JOIN fabric_colors c ON c.id=r.color_id
+      WHERE r.company_id=$1 AND r.item_id=$2 AND r.color_id<>$3`,
+    [companyId, itemId, sourceColorId],
+  );
+  for (const row of r.rows) {
+    const b = colorKey(row);
+    if (clash(next, b)) {
+      throw Object.assign(err(`لا يمكن التعديل: التعريف الجديد «${next.label}» يتعارض مع «${b.label}» داخل الخامة المحددة`, 'CONFLICT'), {});
+    }
   }
 }

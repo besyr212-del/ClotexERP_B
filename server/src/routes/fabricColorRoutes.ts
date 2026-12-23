@@ -1,6 +1,6 @@
 import { normCode, normText } from '../services/fabricImportAuditCore.js';
 import { DUPLICATE_HINT, findColorDuplicate } from '../utils/taxonomyDuplicateGuard.js';
-import { assertColorEditNoConflict } from '../services/fabricTaxonomyService.js';
+import { assertColorEditNoConflict, assertColorEditNoConflictWithinItem, norm } from '../services/fabricTaxonomyService.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
@@ -116,16 +116,34 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
       const changedC = curC.name_ar !== d.name_ar || (curC.name_tr ?? '') !== (d.name_tr ?? '') || (curC.color_code ?? '') !== (d.color_code ?? '') || (curC.supplier_color_code ?? '') !== (d.supplier_color_code ?? '');
       if (changedC) {
         await acquireTaxonomyLock(client, `color|${companyId}|${normText(d.name_ar || d.name_tr)}|${normCode(d.color_code || d.supplier_color_code)}`);
+        const unlinkedCc = Number((await client.query<{ n: string }>(
+          `SELECT count(*)::text n FROM cartela_label_colors c
+             JOIN cartela_labels cl ON cl.id=c.cartela_label_id AND cl.company_id=c.company_id
+            WHERE c.company_id=$1 AND c.fabric_color_id=$2 AND cl.fabric_item_id IS NULL`,
+          [companyId, id],
+        )).rows[0]?.n ?? 0);
         const sharing = await listColorSharingItems(client, companyId, id);
         const sameCoItems = sharing.filter((x) => !x.otherCompany);
-        const isShared = sharing.some((x) => x.otherCompany) || sameCoItems.length > 1;
+        const outsideItem = Boolean(withinItemId) && sameCoItems.some((x) => x.itemId !== withinItemId);
+        const isShared = unlinkedCc > 0 || sharing.some((x) => x.otherCompany) || sameCoItems.length > 1 || outsideItem;
         if (isShared && !withinItemId) {
           await client.query('ROLLBACK');
           const names = sameCoItems.map((x) => `${x.name}${x.code ? ` (${x.code})` : ''} — ${x.rolls} توب`).join('، ');
           return reply.status(409).send({ ok: false, message: `اللون مشترك بين عدة خامات (${names || 'عدة شركات'}) — لا يُعدَّل السجل المشترك مباشرةً. حدّد الخامة المطلوبة لعزله لها وحدها.`, code: 'SHARED_COLOR', affectedItems: sharing });
         }
         if (isShared && withinItemId) {
-          const rt = await retargetItemColors(client, companyId, [withinItemId], [id], { name: d.name_ar, code: d.color_code ?? '' }, rawExtra.reason || 'تعديل لون مشترك لخامة محددة', { preserveBarcodes: true, updateCartelaText: true, userId: userId ?? null });
+          await assertColorEditNoConflictWithinItem(client, companyId, withinItemId, id, {
+            name: norm(d.name_ar || d.name_tr),
+            code: norm(d.color_code || d.supplier_color_code),
+            label: `${d.name_ar || d.name_tr} / ${d.color_code || d.supplier_color_code}`,
+          });
+          const nameChanged = norm(d.name_ar) !== norm(curC.name_ar);
+          const rt = await retargetItemColors(
+            client, companyId, [withinItemId], [id],
+            { name: nameChanged ? d.name_ar.trim() : undefined, code: (d.color_code ?? '').trim() },
+            rawExtra.reason || 'تعديل لون مشترك لخامة محددة',
+            { preserveBarcodes: true, updateCartelaText: true, userId: userId ?? null, deactivateEmptySourceVariants: true },
+          );
           const nextId = rt.targetColorIds[0] ?? id;
           const out = (await client.query('SELECT id,name_ar,name_tr,color_code,supplier_color_code,hex_color,notes,is_active,updated_at FROM fabric_colors WHERE id=$1 AND company_id=$2', [nextId, companyId])).rows[0];
           await client.query('COMMIT');
