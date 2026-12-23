@@ -6,7 +6,7 @@ import {
   Plus, QrCode, Search, RefreshCw, Filter, ChevronDown,
   Eye, Pencil, MoveRight, ToggleLeft, Printer,
   Package, Ruler, Weight, FileSpreadsheet, Trash2,
-  ArrowUp, ArrowDown, Barcode, X, Loader2, FileText, Layers, Check,
+  ArrowUp, ArrowDown, Barcode, X, Loader2, FileText, Layers, Check, History, RotateCcw, PowerOff,
 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -18,6 +18,7 @@ import {
   type FabricRollDto,
   type FabricRollListFilters,
   type RollStatus,
+  type BulkRollStatusAction,
 } from '../lib/api/fabricRollsApi';
 import { listWarehouses, type ApiWarehouse } from '../lib/api/warehousesApi';
 import { listFabricItems, updateFabricItem, type ApiFabricItem } from '../lib/api/fabricItemsApi';
@@ -33,7 +34,7 @@ import {
 } from '../lib/fabricCategoryLevels';
 import { StockExcelImportModal } from './inventory/StockExcelImportModal';
 import { ClassificationFilter, EMPTY_CLASS_FILTER, type ClassFilter } from '../components/inventory/ClassificationFilter';
-import { restoreAccidentalInteractionLocks } from '../components/NonBlockingToast';
+import { restoreAccidentalInteractionLocks, useToast } from '../components/NonBlockingToast';
 import {
   displayImportedColorCode,
   displayImportedColorName,
@@ -46,6 +47,8 @@ import { listPatterns, SEASON_LABELS, type FabricPattern } from '../lib/api/seas
 import { RepairVoidedPurchaseRollsButton } from '../components/purchases/RepairVoidedPurchaseRollsButton';
 import { SoldMaterialsReportModal } from '../components/inventory/SoldMaterialsReportModal';
 import { RollTaxonomySearchResults } from '../components/inventory/RollTaxonomySearchResults';
+import { RollBulkStatusAuditModal, RollBulkStatusModal } from '../components/inventory/RollBulkStatusModal';
+import { usePermissions } from '../hooks/usePermissions';
 import { useTranslation } from 'react-i18next';
 
 // ─── Status helpers ──────────────────────────────────────────────────────────
@@ -803,6 +806,7 @@ export const Inventory = () => {
    const [materialCodePickerOpen, setMaterialCodePickerOpen] = useState(false);
    const searchInputRef = useRef((searchParams.get('search') ?? savedView.search ?? '').trim());
    const rollsRequestIdRef = useRef(0);
+   const suppressPickerOnceRef = useRef(false);
    const [inventoryScope, setInventoryScope] = useState<InventoryScope>(savedView.inventoryScope ?? 'available');
    const [filterWarehouseId, setFilterWarehouseId] = useState(savedView.filterWarehouseId ?? '');
   const [classFilter, setClassFilter] = useState<ClassFilter>(savedView.classFilter ?? EMPTY_CLASS_FILTER);
@@ -856,9 +860,41 @@ export const Inventory = () => {
     if (!filterWarehouseId) return t('main.defaultWarehouseLabel');
     return warehouses.find((w) => w.id === filterWarehouseId)?.name?.trim() || t('main.dash');
   }, [filterWarehouseId, warehouses]);
-  const deletableRolls = rolls.filter((roll) => roll.status !== 'INACTIVE');
-  const selectedRolls = rolls.filter((roll) => selectedRollIds.has(roll.id) && roll.status !== 'INACTIVE');
-  const allVisibleSelected = deletableRolls.length > 0 && deletableRolls.every((roll) => selectedRollIds.has(roll.id));
+   const { user: permUser } = usePermissions();
+   const { showToast } = useToast();
+   const canBulkStatus = Boolean(
+     permUser && (
+       permUser.role === 'admin'
+       || (permUser.permMode === 'CUSTOM'
+         ? (permUser.permMatrix ?? []).includes('p:inventory.rolls.edit')
+         : permUser.permissions.includes('inventory.manage') || (permUser.permMatrix ?? []).includes('p:inventory.rolls.edit'))
+     ),
+   );
+   const [bulkAuditOpen, setBulkAuditOpen] = useState(false);
+   const bulkAction: BulkRollStatusAction = inventoryScope === 'inactive' ? 'REACTIVATE' : 'DEACTIVATE';
+   const deletableRolls = bulkAction === 'REACTIVATE'
+     ? rolls.filter((roll) => roll.status === 'INACTIVE')
+     : rolls.filter((roll) => roll.status !== 'INACTIVE');
+   const selectedRolls = bulkAction === 'REACTIVATE'
+     ? rolls.filter((roll) => selectedRollIds.has(roll.id) && roll.status === 'INACTIVE')
+     : rolls.filter((roll) => selectedRollIds.has(roll.id) && roll.status !== 'INACTIVE');
+   const allVisibleSelected = deletableRolls.length > 0 && deletableRolls.every((roll) => selectedRollIds.has(roll.id));
+   const selectedTotals = useMemo(() => {
+     let meters = 0;
+     let kg = 0;
+     for (const r of selectedRolls) {
+       if (r.entry_basis === 'WEIGHT') {
+         kg += parseFloat(r.length_m || r.actual_weight_kg || r.calculated_weight_kg || '0') || 0;
+       } else {
+         meters += parseFloat(r.length_m || '0') || 0;
+         kg += parseFloat(r.actual_weight_kg ?? r.calculated_weight_kg ?? '0') || 0;
+       }
+     }
+     return { meters, kg };
+   }, [selectedRolls]);
+   useEffect(() => {
+     setSelectedRollIds(new Set());
+   }, [inventoryScope]);
 
   const fetchWarehouses = useCallback(async () => {
     try {
@@ -937,7 +973,9 @@ export const Inventory = () => {
           .sort((a, b) => a.materialName.localeCompare(b.materialName, undefined, { sensitivity: 'base' })
             || a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' }));
         setMaterialCodeOptions(nextMaterialCodeOptions);
-        if (requestedSearch && !selectedMaterialCode && !selectedMaterialName && nextMaterialCodeOptions.length > 0) {
+        const suppressPicker = suppressPickerOnceRef.current;
+        suppressPickerOnceRef.current = false;
+        if (!suppressPicker && requestedSearch && !selectedMaterialCode && !selectedMaterialName && nextMaterialCodeOptions.length > 0) {
           setMaterialCodePickerOpen(true);
         }
 
@@ -1226,19 +1264,44 @@ return (
               {t('main.printLabelsButton')}
             </Link>
           )}
-          {false && (
-            <button
-              type="button"
-              onClick={bulkDeleteMode ? cancelBulkDeleteMode : startBulkDeleteMode}
-              className={`px-4 py-2 rounded-lg flex items-center gap-2 transition font-bold text-sm shadow-sm ${
-                bulkDeleteMode
-                  ? 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-                  : 'bg-rose-600 text-white hover:bg-rose-700'
-              }`}
-            >
-              {bulkDeleteMode ? <X className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
-              {bulkDeleteMode ? t('main.cancelBulkDeleteButton') : t('main.bulkDeleteButton')}
-            </button>
+          {canBulkStatus && (
+            <>
+              <button
+                type="button"
+                onClick={bulkDeleteMode ? cancelBulkDeleteMode : startBulkDeleteMode}
+                data-testid="btn-toggle-bulk-mode"
+                className={`px-3.5 py-2 rounded-lg flex items-center gap-2 transition font-bold text-sm shadow-sm ${
+                  bulkDeleteMode
+                    ? 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'
+                    : bulkAction === 'REACTIVATE'
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-rose-600 text-white hover:bg-rose-700'
+                }`}
+              >
+                {bulkDeleteMode ? (
+                  <X className="w-4 h-4" />
+                ) : bulkAction === 'REACTIVATE' ? (
+                  <RotateCcw className="w-4 h-4" />
+                ) : (
+                  <PowerOff className="w-4 h-4" />
+                )}
+                {bulkDeleteMode
+                  ? 'إغلاق التحديد'
+                  : bulkAction === 'REACTIVATE'
+                    ? 'إعادة تفعيل جماعية'
+                    : 'تعطيل الأتواب المحددة'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkAuditOpen(true)}
+                data-testid="btn-open-bulk-audit"
+                className="bg-white border border-slate-200 text-slate-700 px-3 py-2 rounded-lg flex items-center gap-1.5 hover:bg-slate-50 transition font-bold text-sm"
+                title="سجل التعطيل وإعادة التفعيل الجماعية"
+              >
+                <History className="w-4 h-4" />
+                سجل التعطيل
+              </button>
+            </>
           )}
           {/*
             "إضافة ثوب جديد" مُخفي حسب طلب المالك (مكرر مع تدفق الاستيراد).
@@ -1539,12 +1602,23 @@ return (
         </div>
       )}
 
-      {bulkDeleteMode && (
-        <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div className="text-sm text-rose-950">
-            <p className="font-black">{t('main.bulkModeActiveTitle')}</p>
-            <p className="mt-0.5 text-rose-700">
-              {t('main.bulkModeInstructions', { count: selectedRolls.length.toLocaleString('en-US') })}
+      {bulkDeleteMode && canBulkStatus && (
+        <div
+          className={`rounded-xl border p-3 flex flex-col gap-3 md:flex-row md:items-center md:justify-between ${
+            bulkAction === 'REACTIVATE'
+              ? 'bg-emerald-50 border-emerald-200'
+              : 'bg-rose-50 border-rose-200'
+          }`}
+          data-testid="bulk-selection-toolbar"
+        >
+          <div className={`text-sm ${bulkAction === 'REACTIVATE' ? 'text-emerald-950' : 'text-rose-950'}`}>
+            <p className="font-black">
+              {bulkAction === 'REACTIVATE' ? 'وضع إعادة التفعيل الجماعية مفعّل' : 'وضع التعطيل الجماعي مفعّل'}
+            </p>
+            <p className={`mt-0.5 text-xs sm:text-sm ${bulkAction === 'REACTIVATE' ? 'text-emerald-800' : 'text-rose-800'}`}>
+              المحدد: <b>{selectedRolls.length}</b> من <b>{deletableRolls.length}</b> توب
+              {selectedTotals.meters > 0 ? ` · ${selectedTotals.meters.toFixed(2)} م` : ''}
+              {selectedTotals.kg > 0 ? ` · ${selectedTotals.kg.toFixed(2)} كجم` : ''}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -1552,24 +1626,34 @@ return (
               type="button"
               onClick={toggleAllVisibleRolls}
               disabled={deletableRolls.length === 0}
-              className="px-4 py-2 bg-white border border-rose-200 text-rose-800 rounded-lg hover:bg-rose-100 transition text-sm font-bold disabled:opacity-50"
+              data-testid="btn-select-all-results"
+              className="px-3.5 py-2 bg-white border border-slate-300 text-slate-800 rounded-lg hover:bg-slate-50 transition text-xs sm:text-sm font-bold disabled:opacity-50"
             >
-              {allVisibleSelected ? t('main.deselectAllVisible') : t('main.selectAllVisible')}
+              {allVisibleSelected
+                ? 'إلغاء تحديد جميع النتائج'
+                : `تحديد جميع نتائج البحث (${deletableRolls.length})`}
             </button>
             <button
               type="button"
               onClick={() => setBulkDeactivateOpen(true)}
               disabled={selectedRolls.length === 0}
-              className="px-4 py-2 bg-rose-600 text-white rounded-lg hover:bg-rose-700 transition text-sm font-bold disabled:opacity-50"
+              data-testid="btn-open-bulk-status-modal"
+              className={`px-3.5 py-2 text-white rounded-lg transition text-xs sm:text-sm font-bold disabled:opacity-50 ${
+                bulkAction === 'REACTIVATE'
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-rose-600 hover:bg-rose-700'
+              }`}
             >
-              {t('main.confirmDeleteButton', { count: selectedRolls.length.toLocaleString('en-US') })}
+              {bulkAction === 'REACTIVATE'
+                ? `إعادة تفعيل الأتواب المحددة (${selectedRolls.length})`
+                : `تعطيل الأتواب المحددة (${selectedRolls.length})`}
             </button>
             <button
               type="button"
               onClick={cancelBulkDeleteMode}
-              className="px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition text-sm font-bold"
+              className="px-3.5 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition text-xs sm:text-sm font-bold"
             >
-              {t('main.cancelButton')}
+              إلغاء
             </button>
           </div>
         </div>
@@ -1703,7 +1787,7 @@ return (
               {!loading && rolls.length > 0 && rolls.slice(0, renderLimit).map((roll, rollIdx) => {
                 const weight = roll.actual_weight_kg ?? roll.calculated_weight_kg ?? '0';
                 const isSelected = selectedRollIds.has(roll.id);
-                const canSelect = roll.status !== 'INACTIVE';
+                const canSelect = bulkAction === 'REACTIVATE' ? roll.status === 'INACTIVE' : roll.status !== 'INACTIVE';
                 const inDraftSale = isRollInDraftSalesInvoice(roll);
                 const colorName = displayImportedColorName(roll.color_name_ar || roll.color_name_tr);
                 const colorSwatch = rollColorSwatch(roll);
@@ -1714,7 +1798,9 @@ return (
                     key={roll.id}
                     className={`border-b transition ${
                       isSelected
-                        ? 'border-slate-100 bg-rose-50/60'
+                        ? bulkAction === 'REACTIVATE'
+                          ? 'border-slate-100 bg-emerald-50/70'
+                          : 'border-slate-100 bg-rose-50/60'
                         : inDraftSale
                           ? 'border-amber-200/80 bg-amber-50/90 ring-1 ring-inset ring-amber-200/70 hover:bg-amber-50'
                           : roll.status === 'SOLD' || parseFloat(roll.length_m || '0') <= 0
@@ -1920,20 +2006,38 @@ return (
         />
       )}
 
-      {bulkDeactivateOpen && (
-        <BulkDeactivateRollsModal
-          count={selectedRolls.length}
-          saving={bulkDeactivateSaving}
-          error={bulkDeactivateError}
-          onClose={() => {
-            if (bulkDeactivateSaving) return;
-            setBulkDeactivateOpen(false);
-            setBulkDeactivateError('');
-            window.setTimeout(restoreAccidentalInteractionLocks, 0);
-          }}
-          onConfirm={confirmBulkDeactivateRolls}
-        />
-      )}
+      <RollBulkStatusModal
+        open={bulkDeactivateOpen}
+        action={bulkAction}
+        rollIds={selectedRolls.map((r) => r.id)}
+        onClose={() => {
+          setBulkDeactivateOpen(false);
+          window.setTimeout(restoreAccidentalInteractionLocks, 0);
+        }}
+        onExcludeBlocked={(eligibleIds) => {
+          setSelectedRollIds(new Set(eligibleIds));
+        }}
+        onCompleted={async (res) => {
+          setBulkDeactivateOpen(false);
+          setBulkDeleteMode(false);
+          setSelectedRollIds(new Set());
+          showToast({
+            type: 'success',
+            message: res.action === 'DEACTIVATE'
+              ? `تم تعطيل ${res.updatedCount} توب بنجاح (المرجع: ${res.referenceNo})`
+              : `تمت إعادة تفعيل ${res.updatedCount} توب بنجاح (المرجع: ${res.referenceNo})`,
+          });
+          suppressPickerOnceRef.current = true;
+          await fetchRolls();
+          setTaxonomyRefreshTick((n) => n + 1);
+          window.setTimeout(restoreAccidentalInteractionLocks, 0);
+        }}
+      />
+
+      <RollBulkStatusAuditModal
+        open={bulkAuditOpen}
+        onClose={() => setBulkAuditOpen(false)}
+      />
 
       {/* Excel import modal */}
       <StockExcelImportModal

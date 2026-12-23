@@ -576,3 +576,115 @@ export async function searchRollsTaxonomyStatus(
   return res.data;
 }
 
+export type BulkRollStatusAction = 'DEACTIVATE' | 'REACTIVATE';
+
+export interface BulkRollStatusRollReport {
+  id: string;
+  barcode: string;
+  rollNo: string | null;
+  itemId: string;
+  itemName: string;
+  itemCode: string;
+  stage: 'RAW' | 'FINISHED' | null;
+  colorName: string;
+  colorCode: string;
+  warehouseId: string;
+  warehouseName: string;
+  status: RollStatus;
+  entryBasis: 'LENGTH' | 'WEIGHT';
+  lengthM: number;
+  weightKg: number;
+  eligible: boolean;
+  blockingReasons: string[];
+  hasOpeningImportHistory: boolean;
+}
+
+export interface BulkRollStatusPreviewResult {
+  action: BulkRollStatusAction;
+  targetStatus: 'INACTIVE' | 'AVAILABLE';
+  canExecuteAll: boolean;
+  missingIds: string[];
+  unauthorizedCount: number;
+  summary: {
+    requestedCount: number;
+    foundCount: number;
+    eligibleCount: number;
+    blockedCount: number;
+    totalMeters: number;
+    totalKg: number;
+    eligibleMeters: number;
+    eligibleKg: number;
+    openingImportCount: number;
+  };
+  rolls: BulkRollStatusRollReport[];
+}
+
+export interface BulkRollStatusApplyResult {
+  batchId: string;
+  referenceNo: string;
+  action: BulkRollStatusAction;
+  targetStatus: 'INACTIVE' | 'AVAILABLE';
+  updatedCount: number;
+  totalMeters: number;
+  totalKg: number;
+  reason: string;
+  executedAt: string;
+  barcodes: string[];
+}
+
+export interface BulkRollStatusAuditEntry {
+  id: string;
+  action: string;
+  batchId: string | null;
+  referenceNo: string | null;
+  reason: string;
+  username: string;
+  fullName: string | null;
+  createdAt: string;
+  rollCount: number;
+  totalMeters: number;
+  totalKg: number;
+  barcodes: string[];
+  itemSummary: string[];
+}
+
+/** N-0233: معاينة أهلية وتفاصيل التعطيل أو إعادة التفعيل الجماعية (قراءة فقط). */
+export async function previewBulkRollStatus(
+  rollIds: string[],
+  action: BulkRollStatusAction,
+): Promise<BulkRollStatusPreviewResult> {
+  const res = await apiFetch<{ ok: boolean; data: BulkRollStatusPreviewResult }>(
+    '/api/inventory/rolls/bulk-status/preview',
+    {
+      method: 'POST',
+      body: JSON.stringify({ rollIds, action }),
+    },
+  );
+  return res.data;
+}
+
+/** N-0233: تنفيذ التعطيل أو إعادة التفعيل الجماعية ذرياً (الكل أو لا شيء) مع سبب إلزامي وسجل تدقيق. */
+export async function applyBulkRollStatus(
+  rollIds: string[],
+  action: BulkRollStatusAction,
+  reason: string,
+): Promise<BulkRollStatusApplyResult> {
+  const res = await apiFetch<{ ok: boolean; data: BulkRollStatusApplyResult }>(
+    '/api/inventory/rolls/bulk-status',
+    {
+      method: 'POST',
+      body: JSON.stringify({ rollIds, action, reason }),
+    },
+  );
+  return res.data;
+}
+
+/** N-0233: عرض سجل عمليات التعطيل وإعادة التفعيل الجماعية ضمن نطاق الفرع والمستودعات. */
+export async function listBulkRollStatusAudit(limit = 50): Promise<BulkRollStatusAuditEntry[]> {
+  const res = await apiFetch<{ ok: boolean; data: BulkRollStatusAuditEntry[] }>(
+    `/api/inventory/rolls/bulk-status/audit?limit=${limit}`,
+  );
+  return res.data;
+}
+
+
