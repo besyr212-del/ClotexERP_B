@@ -4,7 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import pg from 'pg';
 
-test('N-0233: atomic bulk roll deactivate/reactivate, eligibility guards, audit log, permissions & 3-branch isolation', {
+test('N-0234: atomic bulk roll deactivate/reactivate, eligibility guards, audit log, permissions & 3-branch isolation', {
   skip: process.env.CLOTEX_MANUFACTURING_LOCAL_TESTS !== '1',
 }, async () => {
   const url = new URL(process.env.CLOTEX_MANUFACTURING_TEST_DATABASE_URL ?? '');
@@ -14,7 +14,7 @@ test('N-0233: atomic bulk roll deactivate/reactivate, eligibility guards, audit 
   const { setPoolOverrideForTests } = await import('../db/pool.js');
   try {
     await db.query('BEGIN');
-    const schema = 'n0233_' + randomUUID().replaceAll('-', '');
+    const schema = 'n0234_' + randomUUID().replaceAll('-', '');
     await db.query(`CREATE SCHEMA ${schema}`);
     await db.query(`SET LOCAL search_path TO ${schema},public`);
     const dir = new URL('../db/migrations/', import.meta.url);

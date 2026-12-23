@@ -648,7 +648,7 @@ export interface BulkRollStatusAuditEntry {
   itemSummary: string[];
 }
 
-/** N-0233: معاينة أهلية وتفاصيل التعطيل أو إعادة التفعيل الجماعية (قراءة فقط). */
+/** N-0234: معاينة أهلية وتفاصيل التعطيل أو إعادة التفعيل الجماعية (قراءة فقط). */
 export async function previewBulkRollStatus(
   rollIds: string[],
   action: BulkRollStatusAction,
@@ -663,7 +663,7 @@ export async function previewBulkRollStatus(
   return res.data;
 }
 
-/** N-0233: تنفيذ التعطيل أو إعادة التفعيل الجماعية ذرياً (الكل أو لا شيء) مع سبب إلزامي وسجل تدقيق. */
+/** N-0234: تنفيذ التعطيل أو إعادة التفعيل الجماعية ذرياً (الكل أو لا شيء) مع سبب إلزامي وسجل تدقيق. */
 export async function applyBulkRollStatus(
   rollIds: string[],
   action: BulkRollStatusAction,
@@ -679,7 +679,7 @@ export async function applyBulkRollStatus(
   return res.data;
 }
 
-/** N-0233: عرض سجل عمليات التعطيل وإعادة التفعيل الجماعية ضمن نطاق الفرع والمستودعات. */
+/** N-0234: عرض سجل عمليات التعطيل وإعادة التفعيل الجماعية ضمن نطاق الفرع والمستودعات. */
 export async function listBulkRollStatusAudit(limit = 50): Promise<BulkRollStatusAuditEntry[]> {
   const res = await apiFetch<{ ok: boolean; data: BulkRollStatusAuditEntry[] }>(
     `/api/inventory/rolls/bulk-status/audit?limit=${limit}`,
