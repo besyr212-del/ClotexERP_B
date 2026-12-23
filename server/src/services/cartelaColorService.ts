@@ -25,6 +25,26 @@ export function buildColorBarcodeCode(serialNo: string, colorCode: string): stri
   return barcode;
 }
 
+
+/** Allocate a unique Code128 barcode for a NEW color without altering any existing preserved printed barcode. */
+export async function allocateUniqueColorBarcode(
+  client: PoolClient,
+  companyId: string,
+  serialNo: string,
+  colorCode: string,
+): Promise<string> {
+  const base = buildColorBarcodeCode(serialNo, colorCode);
+  const exists = async (candidate: string) =>
+    (await client.query("SELECT 1 FROM cartela_label_colors WHERE company_id=$1 AND upper(barcode_code)=upper($2) LIMIT 1", [companyId, candidate])).rows.length > 0;
+  if (!(await exists(base))) return base;
+  for (let n = 2; n <= 999; n++) {
+    const suffix = `-${n}`;
+    const candidate = (base.slice(0, 48 - suffix.length) + suffix).replace(/-+$/, "");
+    if (BARCODE_CODE_RE.test(candidate) && !(await exists(candidate))) return candidate;
+  }
+  throw Object.assign(new Error("تعذّر توليد باركود فريد غير متعارض لهذا اللون"), { code: "CONFLICT" });
+}
+
 export function validateColorCode(raw: string): string | null {
   const normalized = normalizeColorCode(raw);
   if (!normalized) return 'كود اللون مطلوب';
@@ -99,9 +119,10 @@ type CartelaColorLookupRow = {
 };
 
 export async function lookupCartelaColorByScan(
-  db: { query: PoolClient['query'] },
+  db: { query: PoolClient["query"] },
   companyId: string,
   rawScan: string,
+  options?: { barcodeOnly?: boolean },
 ): Promise<CartelaColorLookupRow | null> {
   const scan = normalizeCartelaScanInput(rawScan);
   if (!scan) return null;
@@ -116,6 +137,7 @@ export async function lookupCartelaColorByScan(
      JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
     WHERE c.company_id = $1`;
 
+  // 1) Strict exact barcode match (read-only — NEVER mutates barcode_code!)
   let hit = await fetchHit(`${baseSql} AND upper(c.barcode_code) = $2 LIMIT 1`, [companyId, scan]);
   if (hit) return hit;
 
@@ -125,32 +147,16 @@ export async function lookupCartelaColorByScan(
   );
   if (hit) return hit;
 
+  if (options?.barcodeOnly) return null;
+
+  // 2) Legacy compatibility fallback (strictly read-only — NEVER overwrites printed barcode_code!)
   hit = await fetchHit(
     `${baseSql} AND upper(trim(cl.serial_no) || '-' || trim(c.color_code)) = $2 LIMIT 1`,
     [companyId, scan],
   );
-  if (hit) {
-    const color = hit.color as { id: string; color_code: string };
-    const cartela = hit.cartela as { serial_no: string };
-    const serial = String(cartela.serial_no ?? '').trim();
-    if (serial && color.color_code) {
-      try {
-        const expected = buildColorBarcodeCode(serial, color.color_code);
-        if (expected !== String((hit.color as { barcode_code?: string }).barcode_code ?? '')) {
-          await db.query(
-            `UPDATE cartela_label_colors SET barcode_code = $3, updated_at = now() WHERE id = $1 AND company_id = $2`,
-            [color.id, companyId, expected],
-          );
-          (hit.color as { barcode_code: string }).barcode_code = expected;
-        }
-      } catch {
-        // keep hit
-      }
-    }
-    return hit;
-  }
+  if (hit) return hit;
 
-  const dashIdx = scan.indexOf('-');
+  const dashIdx = scan.indexOf("-");
   if (dashIdx > 0) {
     const serial = scan.slice(0, dashIdx);
     const colorPart = scan.slice(dashIdx + 1);

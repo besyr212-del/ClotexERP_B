@@ -5,6 +5,9 @@ import {
   taxonomyApi, type ColorTableData, type ColorTableInput, type ColorTablePreview, type ConflictGroup, type InfoRoll, type ResolvedEntry, type StageFilter,
 } from '../../../lib/api/taxonomyApi';
 import { InfoCard } from './InfoCard';
+import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../../lib/cartela/colorCodeSort';
+import { ColorSortSelect } from '../../../components/cartela/ColorSortSelect';
+import { notifyTaxonomyChanged } from '../../../lib/api/fabricCategoriesApi';
 
 const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 const norm = (v: string) => v.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -21,7 +24,7 @@ function draftsFrom(t: ColorTableData): Draft[] {
 }
 
 /** جدول تصحيح خامة كاملة: كل ألوانها وأكوادها الحالية والأصلية، تعديل مستقل، اقتراح الأصل، معاينة ثم اعتماد. */
-function ItemCorrection({ itemId, onApplied, onMsg }: { itemId: string; onApplied: () => void; onMsg: (m: { ok: boolean; text: string }) => void }) {
+function ItemCorrection({ itemId, colorSort, onApplied, onMsg }: { itemId: string; colorSort: ColorSortMode; onApplied: () => void; onMsg: (m: { ok: boolean; text: string }) => void }) {
   const [table, setTable] = useState<ColorTableData | null>(null);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [preview, setPreview] = useState<{ sig: string; data: ColorTablePreview } | null>(null);
@@ -39,6 +42,20 @@ function ItemCorrection({ itemId, onApplied, onMsg }: { itemId: string; onApplie
     colorId: d.rollIds ? undefined : d.colorId, rollIds: d.rollIds, name: d.name.trim(), code: d.code.trim(),
   })), [drafts]);
   const sig = JSON.stringify(rowsOut);
+  const sortedDrafts = useMemo(() => {
+    const parents: Draft[] = [];
+    const childrenByParent = new Map<string, Draft[]>();
+    for (const d of drafts) {
+      const m = d.key.match(/^([^:]+):/);
+      if (m && d.key !== m[1] && drafts.some((x) => x.key === m[1])) {
+        (childrenByParent.get(m[1]) ?? childrenByParent.set(m[1], []).get(m[1])!).push(d);
+      } else {
+        parents.push(d);
+      }
+    }
+    const orderedParents = sortColorEntries(parents, (d) => d.curCode, (d) => d.curName, colorSort, (d) => d.key);
+    return orderedParents.flatMap((p) => [p, ...(childrenByParent.get(p.key) ?? [])]);
+  }, [drafts, colorSort]);
   const upd = (key: string, patch: Partial<Draft>) => setDrafts((ds) => ds.map((d) => (d.key === key ? { ...d, ...patch } : d)));
   const guard = async (fn: () => Promise<void>) => { setBusy(true); try { await fn(); } catch (e) { onMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); } };
 
@@ -87,7 +104,7 @@ function ItemCorrection({ itemId, onApplied, onMsg }: { itemId: string; onApplie
     if (!preview.data.ok) throw new Error('المعاينة تُظهر تعارضاً أو لا تغييراً — عالجه أولاً');
     const r = await taxonomyApi.applyColorTable(itemId, rowsOut, reason.trim(), taxonomyApi.newRequestKey());
     onMsg({ ok: true, text: `اعتُمد التصحيح: ${r.summary.rolls} توب أُعيد ربطه (الباركود والكميات والحجوزات كما هي، وقابل للتراجع من السجل)` });
-    setReason(''); await load(); onApplied();
+    setReason(''); await load(); notifyTaxonomyChanged(); onApplied();
   });
 
   if (!table) return <div className="p-2 text-xs text-slate-400"><Loader2 className="inline h-3 w-3 animate-spin" /> تحميل جدول الخامة…</div>;
@@ -104,7 +121,7 @@ function ItemCorrection({ itemId, onApplied, onMsg }: { itemId: string; onApplie
       <table className="w-full text-xs">
         <thead><tr className="border-b text-right text-slate-500"><th>الحالي</th><th>الأصل (مصدر الاستيراد)</th><th>الجديد: الاسم</th><th>الجديد: الكود</th><th>أتواب</th><th>متر/كغ</th><th>محجوز</th><th /></tr></thead>
         <tbody>
-          {drafts.map((d) => (
+          {sortedDrafts.map((d) => (
             <>
               <tr key={d.key} className={`border-b align-top ${changed(d) ? 'bg-amber-50' : ''}`}>
                 <td className="py-1">{d.curName} / <b>{d.curCode}</b>{d.rollIds && <span className="mr-1 text-slate-400">(أتواب محددة)</span>}</td>
@@ -160,10 +177,14 @@ function ItemCorrection({ itemId, onApplied, onMsg }: { itemId: string; onApplie
 
 const KIND: Record<string, string> = { COLOR_MULTI_CODES: 'لون بعدة أكواد', CODE_MULTI_COLORS: 'كود لعدة ألوان' };
 
-export function ConflictsTab({ stage, active, warehouses, onMsg, onChanged }: {
+export function ConflictsTab({ stage, active, warehouses, onMsg, onChanged, colorSort: externalSort, onColorSortChange, scopedItemIds }: {
   stage: StageFilter; active: boolean; warehouses: Array<{ id: string; name: string }>;
   onMsg: (m: { ok: boolean; text: string }) => void; onChanged: () => void;
+  colorSort?: ColorSortMode; onColorSortChange?: (m: ColorSortMode) => void; scopedItemIds?: string[] | null;
 }) {
+  const [localSort, setLocalSort] = useState<ColorSortMode>(DEFAULT_COLOR_SORT_MODE);
+  const colorSort = externalSort ?? localSort;
+  const setColorSort = onColorSortChange ?? setLocalSort;
   const [view, setView] = useState<'open' | 'resolved'>('open');
   const [q, setQ] = useState(''); const [kind, setKind] = useState(''); const [wh, setWh] = useState(''); const [sort, setSort] = useState<'rolls' | 'quantity'>('rolls');
   const [groups, setGroups] = useState<ConflictGroup[]>([]);
@@ -181,11 +202,28 @@ export function ConflictsTab({ stage, active, warehouses, onMsg, onChanged }: {
   }, [view, stage, q, kind, wh, sort]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!active) return; const t = setTimeout(() => void reload(), q ? 300 : 0); return () => clearTimeout(t); }, [active, reload, q]);
 
+  const scopedSet = useMemo(() => (scopedItemIds?.length ? new Set(scopedItemIds) : null), [scopedItemIds]);
+  const [showAllItems, setShowAllItems] = useState(false);
   const byItem = useMemo(() => {
     const m = new Map<string, ConflictGroup[]>();
-    for (const g of groups) (m.get(g.itemId) ?? m.set(g.itemId, []).get(g.itemId)!).push(g);
+    for (const g of groups) {
+      if (scopedSet && !showAllItems && !scopedSet.has(g.itemId)) continue;
+      (m.get(g.itemId) ?? m.set(g.itemId, []).get(g.itemId)!).push({
+        ...g,
+        options: sortColorEntries(g.options, (o) => o.code, (o) => o.name, colorSort, (o) => o.colorId),
+      });
+    }
     return [...m.values()];
-  }, [groups]);
+  }, [groups, scopedSet, showAllItems, colorSort]);
+  useEffect(() => {
+    if (scopedSet && byItem.length > 0) {
+      setOpen((prev) => {
+        const next = new Set(prev);
+        for (const gs of byItem) next.add(gs[0].itemId);
+        return next;
+      });
+    }
+  }, [scopedSet, byItem.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="space-y-2 text-sm">
@@ -205,8 +243,12 @@ export function ConflictsTab({ stage, active, warehouses, onMsg, onChanged }: {
             <option value="">كل المستودعات</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
           </select>
           <select className="rounded border px-1 py-1" value={sort} onChange={(e) => setSort(e.target.value as 'rolls' | 'quantity')}>
-            <option value="rolls">ترتيب: عدد الأتواب</option><option value="quantity">ترتيب: الكمية الإجمالية</option>
+            <option value="rolls">ترتيب الخامات: عدد الأتواب</option><option value="quantity">ترتيب الخامات: الكمية الإجمالية</option>
           </select>
+          <ColorSortSelect value={colorSort} onChange={setColorSort} />
+          {scopedSet && (
+            <label className="text-xs text-slate-600"><input type="checkbox" checked={showAllItems} onChange={(e) => setShowAllItems(e.target.checked)} /> عرض بقية الخامات</label>
+          )}
         </>}
         {loading && <Loader2 className="h-4 w-4 animate-spin" />}
       </div>
@@ -222,9 +264,9 @@ export function ConflictsTab({ stage, active, warehouses, onMsg, onChanged }: {
                   onClick={() => setOpen((s) => { const n = new Set(s); if (n.has(g0.itemId)) n.delete(g0.itemId); else n.add(g0.itemId); return n; })}>
                   <span className="font-medium">{isOpen ? '▾' : '◂'} {g0.itemName} / {g0.itemCode || '—'}</span>
                   <span className="text-slate-500">({Math.max(...gs.map((x) => x.totalRolls))} توب، {fmt(Math.max(...gs.map((x) => x.totalMeters)))} م)</span>
-                  <span className="text-xs text-amber-800">{gs.map((x) => `${KIND[x.kind]}: ${x.label}`).join(' | ')}</span>
+                  <span className="text-xs text-amber-800">{gs.map((x) => `${KIND[x.kind]}: ${x.options.map((o) => `${o.name} ${o.code || 'بلا كود'}`).join(' / ')}`).join(' | ')}</span>
                 </button>
-                {isOpen && <ItemCorrection itemId={g0.itemId} onMsg={onMsg} onApplied={() => { void reload(); onChanged(); }} />}
+                {isOpen && <ItemCorrection itemId={g0.itemId} colorSort={colorSort} onMsg={onMsg} onApplied={() => { void reload(); onChanged(); }} />}
               </div>
             );
           })}

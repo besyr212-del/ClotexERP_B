@@ -5,8 +5,12 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   BASIS_LABEL, changeBillingService, createDirectInvoice, getServiceInvoiceDetail, listCatalogServices, createInvoices, excludeBilling, getOpeningBalance, listBilling, listBillingRolls, listInvoices, listSupplierServicesApi, priceBilling, putToothCounts, UNIT_LABEL, voidInvoice,
-  type BillingLine, type BillingRoll, type CatalogService, type PricingUnit, type ServiceInvoice, type ServiceInvoiceDetail, type SupplierServiceLink,
+  type BillingLine, type BillingRoll, type CatalogService, type PricingUnit, type ServiceInvoice, type ServiceInvoiceDetail, type SoldCostPolicy, type SupplierServiceLink,
 } from '../../lib/api/externalMfgApi';
+import { fetchMe, type AuthUser } from '../../lib/api/authApi';
+import { canMatrix } from '../../lib/api/checkImagesApi';
+import { ExternalBillingAddServiceModal } from '../../components/purchases/ExternalBillingAddServiceModal';
+import { ServiceInvoiceEditModal } from '../../components/statements/ServiceInvoiceEditModal';
 import { SUPPORTED_CURRENCIES } from '../../lib/currency';
 import { DateInput } from '../../components/common/DateInput';
 import { billingStatusOf, dueTotals, excelBillingDocs, getBillingOrientation, pdfBillingDocs, pricingStatusOf, printBillingDocs, setBillingOrientation, type BillingExportDoc, type BillingExportMode, type BillingOrientation } from '../../lib/externalBillingExport';
@@ -35,8 +39,14 @@ export const ExternalBilling = () => {
   const [svcEdit, setSvcEdit] = useState<{ line: BillingLine; serviceId: string; reason: string } | null>(null);
   const [openInv, setOpenInv] = useState<string | null>(null), [invDetail, setInvDetail] = useState<ServiceInvoiceDetail | null>(null);
   // إلغاء الخدمة/اعتماد وترحيل/تفاصيل الأتواب/التصدير
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  useEffect(() => { void fetchMe().then(setCurrentUser).catch(() => setCurrentUser(null)); }, []);
+  const canAddSvc = canMatrix(currentUser, 'external.billing', 'edit');
+  const canReviseInv = canMatrix(currentUser, 'external.invoice_edit', 'edit');
+  const [addSvcDlg, setAddSvcDlg] = useState<{ jobId: string; batchId: string | null } | null>(null);
+  const [editInvId, setEditInvId] = useState<string | null>(null);
   const [cancelDlg, setCancelDlg] = useState<{ line: BillingLine; reason: string } | null>(null);
-  const [approveDlg, setApproveDlg] = useState<{ key: string; no: string; date: string; notes: string; dType: 'FIXED' | 'PERCENT'; dVal: string; tType: 'FIXED' | 'PERCENT'; tVal: string; ack: boolean; ackOpening: boolean; needUnknown?: string; needOpening?: string } | null>(null);
+  const [approveDlg, setApproveDlg] = useState<{ key: string; no: string; date: string; notes: string; dType: 'FIXED' | 'PERCENT'; dVal: string; tType: 'FIXED' | 'PERCENT'; tVal: string; soldPolicy: SoldCostPolicy; ack: boolean; ackOpening: boolean; needUnknown?: string; needOpening?: string } | null>(null);
   const [created, setCreated] = useState<Array<{ id: string; invoiceNo: string; total: number; currency: string }>>([]);
   const [docSel, setDocSel] = useState<Set<string>>(new Set()), [expMode, setExpMode] = useState<BillingExportMode>('SUMMARY'), [ori, setOri] = useState<BillingOrientation>(() => getBillingOrientation());
   const [rollsByDoc, setRollsByDoc] = useState<Record<string, BillingRoll[]>>({}), [rollsOpen, setRollsOpen] = useState<Set<string>>(new Set());
@@ -128,7 +138,7 @@ export const ExternalBilling = () => {
     await act(async () => {
       await priceBilling(ls.map((l) => { const e = ed(l); const q = Number(e.qty); return { id: l.id, unitPrice: Number(e.price), currencyCode: e.cur, ...(q !== l.billable_qty ? { billableQty: q, overrideReason: e.reason } : {}), saveAsSupplierPrice: e.save }; }));
       let r: Awaited<ReturnType<typeof createInvoices>>;
-      try { r = await createInvoices({ supplierId: g.f.supplier_id, supplierInvoiceNo: approveDlg.no.trim(), supplierInvoiceDate: approveDlg.date, lineIds: ls.map((l) => l.id), notes: approveDlg.notes || undefined, ...(Number(approveDlg.dVal) > 0 ? { discount: { type: approveDlg.dType, value: Number(approveDlg.dVal) } } : {}), ...(Number(approveDlg.tVal) > 0 ? { tax: { type: approveDlg.tType, value: Number(approveDlg.tVal) } } : {}), acknowledgeUnknownBilling: approveDlg.ack, acknowledgeOpeningBalance: approveDlg.ackOpening }); } catch (ex) {
+      try { r = await createInvoices({ supplierId: g.f.supplier_id, supplierInvoiceNo: approveDlg.no.trim(), supplierInvoiceDate: approveDlg.date, lineIds: ls.map((l) => l.id), notes: approveDlg.notes || undefined, soldPolicy: approveDlg.soldPolicy, ...(Number(approveDlg.dVal) > 0 ? { discount: { type: approveDlg.dType, value: Number(approveDlg.dVal) } } : {}), ...(Number(approveDlg.tVal) > 0 ? { tax: { type: approveDlg.tType, value: Number(approveDlg.tVal) } } : {}), acknowledgeUnknownBilling: approveDlg.ack, acknowledgeOpeningBalance: approveDlg.ackOpening }); } catch (ex) {
         const m = ex instanceof Error ? ex.message : '';
         const parts = m.split(' | ');
         const pu = parts.find((x) => x.includes('غير معروفة')), po = parts.find((x) => x.includes('رصيد افتتاحي'));
@@ -144,8 +154,13 @@ export const ExternalBilling = () => {
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded bg-slate-100 px-2 py-1 font-bold">إجمالي المستحق للمورد (بدون الملغاة): {due.length ? due.map(([c, v]) => `${nf(v)} ${c}`).join(' + ') : '—'}</span>
         {approvable(g).length > 0 && <span className="rounded bg-indigo-50 px-2 py-1 font-bold text-indigo-900">بعد التسعير الحالي: {approveTotals(g).map(([c, v]) => `${nf(v)} ${c}`).join(' + ') || '—'}</span>}
+        {canAddSvc && (
+          <button type="button" disabled={busy} data-testid="doc-add-service-btn"
+            className="rounded border border-indigo-400 bg-indigo-50 px-3 py-1.5 font-black text-indigo-800 hover:bg-indigo-100 disabled:opacity-40"
+            onClick={() => setAddSvcDlg({ jobId: g.f.job_id, batchId: g.f.batch_id ?? null })}>+ إضافة خدمة</button>
+        )}
         <button type="button" disabled={busy || !!blocked} title={blocked || 'تسعير كل البنود ثم إنشاء فاتورة المورد وترحيلها لكشف الحساب'} className="rounded bg-emerald-600 px-3 py-1.5 font-black text-white disabled:opacity-40"
-          onClick={() => setApproveDlg({ key: g.key, no: g.f.supplier_paper_no ?? '', date: new Date().toISOString().slice(0, 10), notes: '', dType: 'PERCENT', dVal: '', tType: 'PERCENT', tVal: '', ack: false, ackOpening: false })}>اعتماد وترحيل إلى فاتورة</button>
+          onClick={() => setApproveDlg({ key: g.key, no: g.f.supplier_paper_no ?? '', date: new Date().toISOString().slice(0, 10), notes: '', dType: 'PERCENT', dVal: '', tType: 'PERCENT', tVal: '', soldPolicy: 'EXPENSE', ack: false, ackOpening: false })}>اعتماد وترحيل إلى فاتورة</button>
         {blocked && <span className="text-[10px] text-slate-500">{blocked}</span>}
         <button type="button" className="rounded border bg-white px-2 py-1 font-bold" onClick={() => void toggleRolls(g)}>{rollsOpen.has(g.key) ? 'إخفاء تفاصيل الأتواب' : 'تفاصيل الأتواب والألوان'}</button>
         {exportBtns([g])}
@@ -160,9 +175,18 @@ export const ExternalBilling = () => {
   const rowOf = (l: BillingLine) => { const e = ed(l); const editable = l.status === 'PENDING' || l.status === 'PRICED'; const total = Number(e.qty) * Number(e.price); const diff = hasDiff(l);
     return <tr key={l.id} data-testid="billing-line" className={`border-t align-top ${l.status === 'EXCLUDED' ? 'opacity-60' : ''} ${diff ? 'bg-amber-50' : ''} ${sel.has(l.id) ? 'outline outline-1 outline-indigo-300' : ''}`}>
       <td className="p-2"><input type="checkbox" aria-label={`تحديد ${l.service_name}`} checked={sel.has(l.id)} onChange={() => toggle(l.id)} /></td>
-      <td className="p-2"><b>{l.item_name ?? '—'}</b><div className="mt-0.5 inline-block rounded bg-slate-100 px-1.5 font-mono text-[11px] font-bold text-slate-700" title="كود الدسان">دسان {l.item_design_code || l.item_code || '—'}</div></td>
-      <td className="p-2">{l.sent_service_name ?? <span className="text-[10px] text-slate-500">{l.sent_unknown_legacy ? 'غير معروف — برنامج قديم' : 'أُضيفت عند الاستلام'}</span>}</td>
-      <td className="p-2">{l.received_service_name ?? l.service_name}</td>
+      <td className="p-2"><b>{l.item_name ?? (l.origin === 'BILLING_ADDED' ? (l.scope_type === 'DOC' ? 'كامل المستند' : l.scope_type === 'COLOR' ? 'متعدد الخامات (حسب اللون)' : 'متعدد الخامات') : '—')}</b>{l.item_name ? <div className="mt-0.5 inline-block rounded bg-slate-100 px-1.5 font-mono text-[11px] font-bold text-slate-700" title="كود الدسان">دسان {l.item_design_code || l.item_code || '—'}</div> : null}</td>
+      <td className="p-2">{l.sent_service_name ?? <span className="text-[10px] text-slate-500">{l.origin === 'BILLING_ADDED' ? 'أُضيفت بعد الاستلام' : l.sent_unknown_legacy ? 'غير معروف — برنامج قديم' : 'أُضيفت عند الاستلام'}</span>}</td>
+      <td className="p-2">{l.origin === 'BILLING_ADDED'
+        ? <div className="space-y-0.5 text-[10px]">
+            <span className="inline-block rounded bg-indigo-100 px-1.5 py-0.5 font-bold text-indigo-800">مضافة بالفوترة</span>
+            {l.is_manual_service && <span className="ms-1 inline-block rounded bg-slate-200 px-1 font-bold text-slate-700">يدوية</span>}
+            {l.duplicate_confirmed && <span className="ms-1 inline-block rounded bg-amber-100 px-1 font-bold text-amber-800">تكرار مؤكَّد</span>}
+            <div className="text-slate-600">{l.scope_type === 'DOC' ? 'كامل المستند' : l.scope_type === 'ITEM' ? 'خامة محددة' : l.scope_type === 'COLOR' ? `ألوان: ${l.selected_colors ?? '—'}` : `${l.roll_count_selected ?? 0} توب محدد`}{l.roll_count_selected ? ` (${l.roll_count_selected} توب)` : ''}</div>
+            {l.selected_barcodes && <details className="text-[9px] text-slate-500"><summary className="cursor-pointer font-bold">الباركودات</summary><div className="font-mono" dir="ltr">{l.selected_barcodes}</div></details>}
+            {l.added_reason && <div className="text-slate-500">السبب: {l.added_reason}</div>}
+          </div>
+        : (l.received_service_name ?? l.service_name)}</td>
       <td className="p-2"><b className={l.approved_service_id ? 'text-amber-800' : ''}>{l.billed_service_name ?? l.service_name}</b>{l.approved_service_id && <div className="text-[10px] text-amber-700" title={`${l.service_changed_by_name ?? ''} ${l.service_changed_at?.slice(0, 10) ?? ''}`}>مُصحَّحة محاسبياً: {l.service_change_reason}</div>}
         {editable && <button type="button" className="mt-1 block rounded border bg-white px-1.5 py-0.5 text-[10px] font-bold text-indigo-700" onClick={() => setSvcEdit({ line: l, serviceId: '', reason: '' })}>تغيير الخدمة</button>}
         {diff && <div className="mt-1 rounded bg-amber-200 px-1 text-[10px] font-bold text-amber-900">اختلاف — راجع</div>}</td>
@@ -297,6 +321,13 @@ export const ExternalBilling = () => {
             {tot.length > 1 && (approveDlg.dType === 'FIXED' || approveDlg.tType === 'FIXED') && <div className="font-bold text-rose-700">المبلغ الثابت لا يصح مع أكثر من عملة؛ استعمل النسبة.</div>}
           </div>}
         </details>
+        <div className="rounded border bg-slate-50 p-2 text-xs">
+          <b className="mb-1 block">سياسة معالجة الجزء المباع من الأتواب:</b>
+          <div className="flex flex-wrap gap-3">
+            <label className="flex items-center gap-1"><input type="radio" name="appSoldPol" checked={approveDlg.soldPolicy === 'EXPENSE'} onChange={() => setApproveDlg({ ...approveDlg, soldPolicy: 'EXPENSE' })} />مصروف أجرة (EXPENSE)</label>
+            <label className="flex items-center gap-1"><input type="radio" name="appSoldPol" checked={approveDlg.soldPolicy === 'COGS'} onChange={() => setApproveDlg({ ...approveDlg, soldPolicy: 'COGS' })} />تكلفة المبيعات (COGS)</label>
+          </div>
+        </div>
         <input className="w-full rounded border p-2" placeholder="ملاحظات" value={approveDlg.notes} onChange={(e) => setApproveDlg({ ...approveDlg, notes: e.target.value })} />
         {approveDlg.needUnknown && <label className="block rounded border border-rose-300 bg-rose-50 p-2 text-xs font-bold text-rose-700"><div className="mb-1 font-normal">{approveDlg.needUnknown}</div><span className="flex items-center gap-1"><input type="checkbox" checked={approveDlg.ack} onChange={(e) => setApproveDlg({ ...approveDlg, ack: e.target.checked })} />أؤكد مراجعة حالة الفوترة السابقة</span></label>}
         {approveDlg.needOpening && <label className="block rounded border border-rose-300 bg-rose-50 p-2 text-xs font-bold text-rose-700"><div className="mb-1 font-normal">{approveDlg.needOpening}</div><span className="flex items-center gap-1"><input type="checkbox" checked={approveDlg.ackOpening} onChange={(e) => setApproveDlg({ ...approveDlg, ackOpening: e.target.checked })} />أؤكد مراجعة الرصيد الافتتاحي للمورد</span></label>}
@@ -305,10 +336,28 @@ export const ExternalBilling = () => {
       </div></div>; })()}
     {tab === 'direct' && <DirectInvoice onDone={(m) => { setOk(m); setTab('invoices'); void load(); }} />}
     {tab === 'invoices' && <div className="overflow-x-auto rounded-xl border bg-white"><table className="w-full min-w-[800px] text-sm"><thead className="bg-slate-50"><tr><th className="p-2 text-right">الرقم</th><th className="p-2 text-right">المورد</th><th className="p-2">فاتورة المورد</th><th className="p-2">تاريخها</th><th className="p-2">الإجمالي</th><th className="p-2">بنود</th><th className="p-2">الحالة</th><th className="p-2" /></tr></thead>
-      <tbody>{invoices.map((i) => <Fragment key={i.id}><tr data-testid="service-invoice-row" className="border-t"><td className="p-2 font-mono font-bold">{i.invoice_no}{i.source === 'DIRECT' && <span className="ms-1 rounded bg-slate-200 px-1 text-[10px]" title={i.unlinked_reason ?? ''}>مستقلة</span>}</td><td className="p-2">{i.supplier_name}</td><td className="p-2 text-center font-mono">{i.supplier_invoice_no}</td><td className="p-2 text-center">{i.supplier_invoice_date}</td><td className="p-2 text-center font-mono font-bold">{nf(i.total)} {i.currency_code}</td><td className="p-2 text-center">{i.lines}</td><td className="p-2 text-center">{i.status === 'POSTED' ? 'مرحّلة' : <span className="text-rose-700">ملغاة</span>}</td>
-        <td className="flex gap-1 p-2"><button type="button" onClick={() => void toggleInvoice(i.id)} className="rounded border px-2 py-1 text-xs font-bold">{openInv === i.id ? 'إخفاء' : 'فتح'}</button>{i.status === 'POSTED' && <button type="button" disabled={busy} onClick={() => { if (window.confirm('إلغاء الفاتورة؟ يُعكس القيد وتعود بنودها «مسعّرة».')) void act(() => voidInvoice(i.id), 'أُلغيت الفاتورة'); }} className="rounded border px-2 py-1 text-xs font-bold text-rose-700">إلغاء</button>}</td></tr>
+      <tbody>{invoices.map((i) => <Fragment key={i.id}><tr data-testid="service-invoice-row" className="border-t"><td className="p-2 font-mono font-bold">{i.invoice_no}{i.source === 'DIRECT' && <span className="ms-1 rounded bg-slate-200 px-1 text-[10px]" title={i.unlinked_reason ?? ''}>مستقلة</span>}{i.parent_invoice_no && <span className="ms-1 rounded bg-indigo-100 px-1 text-[10px] font-sans text-indigo-800">تكميلية لـ {i.parent_invoice_no}</span>}{(i.revision_no ?? 0) > 0 && <span className="ms-1 rounded bg-amber-100 px-1 text-[10px] font-sans text-amber-800">معدّلة #{i.revision_no}</span>}</td><td className="p-2">{i.supplier_name}</td><td className="p-2 text-center font-mono">{i.supplier_invoice_no}</td><td className="p-2 text-center">{i.supplier_invoice_date}</td><td className="p-2 text-center font-mono font-bold">{nf(i.total)} {i.currency_code}</td><td className="p-2 text-center">{i.lines}</td><td className="p-2 text-center">{i.status === 'POSTED' ? 'مرحّلة' : <span className="text-rose-700">ملغاة</span>}</td>
+        <td className="flex flex-wrap gap-1 p-2"><button type="button" onClick={() => void toggleInvoice(i.id)} className="rounded border px-2 py-1 text-xs font-bold">{openInv === i.id ? 'إخفاء' : 'فتح'}</button>{i.status === 'POSTED' && canReviseInv && <button type="button" disabled={busy} onClick={() => setEditInvId(i.id)} className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-bold text-amber-900">تعديل (تسوية)</button>}{i.status === 'POSTED' && <button type="button" disabled={busy} onClick={() => { if (window.confirm('إلغاء الفاتورة؟ يُعكس القيد وتعود بنودها «مسعّرة».')) void act(() => voidInvoice(i.id), 'أُلغيت الفاتورة'); }} className="rounded border px-2 py-1 text-xs font-bold text-rose-700">إلغاء</button>}</td></tr>
         {openInv === i.id && <tr className="border-t bg-slate-50"><td colSpan={8} className="p-3"><InvoiceDetail d={invDetail} /></td></tr>}</Fragment>)}
         {!invoices.length && <tr><td colSpan={8} className="p-6 text-center text-slate-500">لا فواتير.</td></tr>}</tbody></table></div>}
+    <ExternalBillingAddServiceModal
+      open={Boolean(addSvcDlg)}
+      jobId={addSvcDlg?.jobId ?? null}
+      batchId={addSvcDlg?.batchId ?? null}
+      onClose={() => setAddSvcDlg(null)}
+      onDone={(msg, createdInvoiceId) => {
+        setOk(msg);
+        if (createdInvoiceId) setCreated([{ id: createdInvoiceId, invoiceNo: 'عرض الفاتورة', total: 0, currency: '' }]);
+        void load();
+        window.dispatchEvent(new Event('clotex:pricing-queue-changed'));
+      }}
+    />
+    <ServiceInvoiceEditModal
+      open={Boolean(editInvId)}
+      invoiceId={editInvId}
+      onClose={() => setEditInvId(null)}
+      onSaved={(msg) => { setOk(msg); setEditInvId(null); void load(); if (openInv) void getServiceInvoiceDetail(openInv).then(setInvDetail).catch(() => undefined); }}
+    />
   </div>;
 };
 
@@ -326,10 +375,10 @@ function InvoiceDetail({ d }: { d: ServiceInvoiceDetail | null }) {
   const hasAdj = Number(d.invoice.discount_amount ?? 0) > 0 || Number(d.invoice.tax_amount ?? 0) > 0;
   const adjLabel = (t?: string | null, v?: number | null) => (t === 'PERCENT' ? ` (${v}%)` : '');
   return <div className="space-y-2 text-xs" data-testid="service-invoice-detail">
-    <div className="flex flex-wrap items-center gap-2"><b>فاتورة {d.invoice.invoice_no}</b><span>مورد: {d.invoice.supplier_name} · فاتورة المورد {d.invoice.supplier_invoice_no} · {d.invoice.supplier_invoice_date}</span>
+    <div className="flex flex-wrap items-center gap-2"><b>فاتورة {d.invoice.invoice_no}</b>{d.invoice.parent_invoice_no && <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800">تكميلية مرتبطة بـ {d.invoice.parent_invoice_no}</span>}<span>مورد: {d.invoice.supplier_name} · فاتورة المورد {d.invoice.supplier_invoice_no} · {d.invoice.supplier_invoice_date}</span>
       <button type="button" className="rounded border bg-white px-2 py-1 font-bold" onClick={() => window.print()}>طباعة</button><button type="button" className="rounded border bg-white px-2 py-1 font-bold" onClick={exportCsv}>تصدير CSV</button></div>
     <table className="w-full min-w-[900px] bg-white"><thead className="bg-slate-100"><tr><th className="p-1 text-right">مستند الاستلام</th><th className="p-1 text-right">مرجع المصنعية</th><th className="p-1 text-right">الخامة</th><th className="p-1 text-right">عند الاستلام</th><th className="p-1 text-right">المعتمدة</th><th className="p-1">الكمية</th><th className="p-1">السعر</th><th className="p-1">الإجمالي</th></tr></thead>
-      <tbody>{d.lines.map((l) => <tr key={l.id} className={`border-t ${l.service_changed ? 'bg-amber-50' : ''}`}><td className="p-1 font-mono">{l.receipt_no ?? '—'}</td><td className="p-1 font-mono">{l.job_no}</td><td className="p-1">{l.item_name ?? '—'} <span className="font-mono text-[10px] text-slate-500">{l.item_design_code}</span></td><td className="p-1">{l.received_service_name}</td><td className="p-1 font-bold">{l.billed_service_name}{l.service_changed && <span className="ms-1 text-[10px] text-amber-700">(مُصحَّحة: {l.service_change_reason})</span>}</td><td className="p-1 text-center font-mono">{nf(l.billable_qty, 1)} {UNIT_LABEL[l.pricing_unit]}</td><td className="p-1 text-center font-mono">{nf(l.unit_price, 4)} {l.currency_code}</td><td className="p-1 text-center font-mono font-bold">{nf(l.total)}</td></tr>)}
+      <tbody>{d.lines.map((l) => <tr key={l.id} className={`border-t ${l.service_changed ? 'bg-amber-50' : ''}`}><td className="p-1 font-mono">{l.receipt_no ?? '—'}</td><td className="p-1 font-mono">{l.job_no}</td><td className="p-1">{l.item_name ?? '—'} <span className="font-mono text-[10px] text-slate-500">{l.item_design_code}</span></td><td className="p-1">{l.origin === 'BILLING_ADDED' ? <span className="rounded bg-indigo-100 px-1 text-[10px] font-bold text-indigo-800">مضافة بعد الاستلام{l.roll_count_selected ? ` (${l.roll_count_selected} توب)` : ''}</span> : (l.received_service_name ?? '—')}{l.selected_barcodes && <div className="mt-0.5 block text-right font-mono text-[9px] text-slate-500" dir="ltr">{l.selected_barcodes}</div>}</td><td className="p-1 font-bold">{l.billed_service_name}{l.service_changed && <span className="ms-1 text-[10px] text-amber-700">(مُصحَّحة: {l.service_change_reason})</span>}</td><td className="p-1 text-center font-mono">{nf(l.billable_qty, 1)} {UNIT_LABEL[l.pricing_unit]}</td><td className="p-1 text-center font-mono">{nf(l.unit_price, 4)} {l.currency_code}</td><td className="p-1 text-center font-mono font-bold">{nf(l.total)}</td></tr>)}
         {d.direct.map((l) => <tr key={l.id} className="border-t"><td className="p-1" colSpan={4}>{l.service_name}{l.description ? ` — ${l.description}` : ''}</td><td className="p-1">{l.service_name}</td><td className="p-1 text-center font-mono">{nf(l.quantity, 1)} {UNIT_LABEL[l.pricing_unit]}</td><td className="p-1 text-center font-mono">{nf(l.unit_price, 4)}</td><td className="p-1 text-center font-mono font-bold">{nf(l.total)}</td></tr>)}</tbody></table>
     {hasAdj && <div className="w-full max-w-sm space-y-0.5 rounded border bg-white p-2 font-mono" data-testid="service-invoice-adjust">
       <div className="flex justify-between"><span>إجمالي الخدمات</span><span>{nf(d.invoice.subtotal ?? d.invoice.total)} {d.invoice.currency_code}</span></div>

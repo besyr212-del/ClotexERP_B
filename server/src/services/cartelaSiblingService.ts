@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import { allocateNextColorNo, buildColorBarcodeCode, normalizeColorCode, validateColorCode } from './cartelaColorService.js';
+import { allocateNextColorNo, allocateUniqueColorBarcode, normalizeColorCode, validateColorCode } from './cartelaColorService.js';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -160,7 +160,7 @@ export async function cloneCartelaToSiblings(
         [cartelaId, colorCode],
       );
       if (taken.rows.length) colorCode = `C-${String(colorNo).padStart(2, '0')}`;
-      const barcode = buildColorBarcodeCode(serialNo, colorCode);
+      const barcode = await allocateUniqueColorBarcode(client, companyId, serialNo, colorCode);
       const ins = await client.query(
         `INSERT INTO cartela_label_colors (
            company_id, cartela_label_id, color_no, color_code, barcode_code, name_ar, name_tr, fabric_color_id, sort_order

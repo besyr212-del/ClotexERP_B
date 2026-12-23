@@ -3,6 +3,8 @@ import { ChevronDown, ChevronLeft, ListTree, Loader2, Printer, Search, Table2 } 
 import { listCartelaColorsIndex, type CartelaColorIndexRow } from '../../lib/api/cartelaColorApi';
 import { CartelaColorLabelPrintModal } from '../../components/cartela/CartelaColorLabelPrintModal';
 import { useScreenState } from '../../lib/navState';
+import { compareColorCodes, DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
+import { ColorSortSelect } from '../../components/cartela/ColorSortSelect';
 
 type View = 'table' | 'tree';
 
@@ -20,6 +22,7 @@ export const CartelaColorsIndex: React.FC = () => {
   const [printing, setPrinting] = useState<CartelaColorIndexRow[] | null>(null);
   const [fabricFilter, setFabricFilter] = useState('');
   const [codeFilter, setCodeFilter] = useState('');
+  const [colorSort, setColorSort] = useState<ColorSortMode>(DEFAULT_COLOR_SORT_MODE);
 
   const load = useCallback(async (term: string) => {
     setLoading(true);
@@ -41,13 +44,22 @@ export const CartelaColorsIndex: React.FC = () => {
 
   const fabricOptions = useMemo(() => [...new Set(allRows.map((r) => r.fabric_name).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar')), [allRows]);
   const codeOptions = useMemo(
-    () => [...new Set(allRows.filter((r) => !fabricFilter || r.fabric_name === fabricFilter).map((r) => r.dsan_code ?? '').filter(Boolean))].sort(),
+    () => [...new Set(allRows.filter((r) => !fabricFilter || r.fabric_name === fabricFilter).map((r) => r.dsan_code ?? '').filter(Boolean))].sort((a, b) => compareColorCodes(a, b, 'asc')),
     [allRows, fabricFilter],
   );
-  const rows = useMemo(
-    () => allRows.filter((r) => (!fabricFilter || r.fabric_name === fabricFilter) && (!codeFilter || (r.dsan_code ?? '') === codeFilter)),
-    [allRows, fabricFilter, codeFilter],
-  );
+  const rows = useMemo(() => {
+    const filtered = allRows.filter((r) => (!fabricFilter || r.fabric_name === fabricFilter) && (!codeFilter || (r.dsan_code ?? '') === codeFilter));
+    const groups = new Map<string, CartelaColorIndexRow[]>();
+    for (const r of filtered) {
+      const gk = `${r.fabric_name}|${r.dsan_code ?? ''}|${r.cartela_label_id}`;
+      (groups.get(gk) ?? groups.set(gk, []).get(gk)!).push(r);
+    }
+    const out: CartelaColorIndexRow[] = [];
+    for (const list of groups.values()) {
+      out.push(...sortColorEntries(list, (r) => r.color_code, (r) => displayName(r), colorSort, (r) => r.id));
+    }
+    return out;
+  }, [allRows, fabricFilter, codeFilter, colorSort]);
 
   const tree = useMemo(() => {
     const fabrics = new Map<string, Map<string, { title: string; serial: string; material: string; colors: CartelaColorIndexRow[] }>>();
@@ -136,6 +148,7 @@ export const CartelaColorsIndex: React.FC = () => {
           <option value="">كل أكواد الخامة</option>
           {codeOptions.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
+        <ColorSortSelect value={colorSort} onChange={setColorSort} />
         <span className="text-xs text-slate-500">
           {loading ? <Loader2 className="inline h-4 w-4 animate-spin" /> : `${rows.length} لون`}
           {picked.size > 0 && ` — المحدد ${picked.size}`}
@@ -236,7 +249,7 @@ export const CartelaColorsIndex: React.FC = () => {
         </div>
       )}
 
-      {printing && <CartelaColorLabelPrintModal colors={printing} onClose={() => setPrinting(null)} />}
+      {printing && <CartelaColorLabelPrintModal colors={printing} initialSortMode={colorSort} onClose={() => setPrinting(null)} />}
     </div>
   );
 };

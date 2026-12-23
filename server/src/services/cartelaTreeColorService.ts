@@ -1,11 +1,12 @@
 import type { PoolClient } from 'pg';
 import { operationalNodeSql } from '../utils/operationalNodeSql.js';
 import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
-import { allocateNextColorNo, buildColorBarcodeCode, normalizeColorCode, validateColorCode } from './cartelaColorService.js';
+import { allocateNextColorNo, allocateUniqueColorBarcode, normalizeColorCode, validateColorCode } from './cartelaColorService.js';
 import { resolveFabricClassificationWithClient } from './fabricClassificationService.js';
 import { checkCategoryNode } from './fabricCategoryGuard.js';
 import { stageForNewNode } from './fabricCategoryStage.js';
 import { insertAuditLog } from './auditLogService.js';
+import { compareColorCodes, compareColorNames } from '../utils/colorCodeSort.js';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -53,6 +54,7 @@ export type TreeColorSuggestions = {
   alreadyAdded: number;
   /** كارتيلة خارجية مستقلة بحتة: لا اقتراحات ولا ربط ولا تأثر بالشجرة إلا بتحويل صريح. */
   standalone: boolean;
+  ambiguousItems?: Array<{ id: string; name: string; code: string; stage: string | null; rolls: number }>;
   /** أكثر من تصنيف محتمل (خامة+دسان): لا ربط ولا اقتراح تلقائي — يجب تحديد التصنيف الصحيح (level2Id). */
   /** كارتيلة مرتبطة بصنف كود دسانه يخالف كود الدسان المحفوظ بالكارتيلة: لا اقتراح ألوان (تفادي ألوان دسان آخر). */
   identityMismatch: string | null;
@@ -63,7 +65,6 @@ export class TreeColorError extends Error {
   constructor(message: string, public code: 'NOT_FOUND' | 'VALIDATION' | 'CONFLICT') { super(message); }
 }
 
-const naturalCmp = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
 
 type CartelaRow = { id: string; art_code: string; design_no: string; serial_no: string; external_kind: string | null; fabric_item_id: string | null; item_name: string | null; item_code: string | null; item_stage: string | null };
 
@@ -108,7 +109,7 @@ async function matchTreeNodes(db: Db, companyId: string, material: string, dsan:
   return { hit: { l1: all[0].level1Id, l2: all[0].level2Id }, ambiguous: [] };
 }
 
-export async function computeTreeColorSuggestions(db: Db, companyId: string, cartelaId: string, cartela?: CartelaRow, chosenLevel2Id?: string | null): Promise<TreeColorSuggestions> {
+export async function computeTreeColorSuggestions(db: Db, companyId: string, cartelaId: string, cartela?: CartelaRow, chosenLevel2Id?: string | null, chosenItemId?: string | null): Promise<TreeColorSuggestions> {
   const c = cartela ?? await loadCartela(db, companyId, cartelaId);
   const { material, dsan } = identityOf(c);
   const base: TreeColorSuggestions = { cartelaId, linked: !!c.fabric_item_id, treeMatched: false, material, dsan, level1Id: null, level2Id: null, candidates: [], blocked: [], stockUnmapped: [], alreadyAdded: 0, standalone: !c.fabric_item_id && c.external_kind === 'STANDALONE', ambiguousMatches: [], identityMismatch: null };
@@ -143,15 +144,42 @@ export async function computeTreeColorSuggestions(db: Db, companyId: string, car
   const existing = await db.query(`SELECT color_code FROM cartela_label_colors WHERE cartela_label_id = $1 AND company_id = $2`, [cartelaId, companyId]);
   const added = new Set(existing.rows.map((r) => normalizeColorCode(String(r.color_code ?? ''))));
 
-  // المخزون: كميات فقط (لا تعريف). مطابقة باسم الخامة + الدسان + اسم اللون + كود اللون
-  const stock = await db.query(
-    `SELECT btrim(fc.name_ar) AS colour, upper(btrim(coalesce(fc.color_code,''))) AS code, count(*)::int AS rolls, COALESCE(sum(r.length_m),0)::float AS meters
-       FROM fabric_rolls r
-       JOIN fabric_items fi ON fi.id = r.item_id AND fi.company_id = r.company_id
-       JOIN fabric_colors fc ON fc.id = r.color_id
-      WHERE r.company_id = $1 AND r.status IN ('AVAILABLE','RESERVED')
-        AND lower(btrim(fi.name)) = lower($2) AND lower(${commercialItemCodeSql('fi')}) = lower($3)
-      GROUP BY 1, 2`, [companyId, material || (await db.query('SELECT name FROM fabric_categories WHERE id=$1', [hit.l1])).rows[0]?.name || '', dsan]);
+  // المخزون: كميات فقط (لا تعريف). عزل صارم بالمعرّف الفعلي للخامة عند الارتباط أو الاختيار؛ وإلا كشف الغموض دون خلط خامتين.
+  const effectiveItemId = c.fabric_item_id ?? chosenItemId ?? null;
+  const matName = material || (await db.query('SELECT name FROM fabric_categories WHERE id=$1', [hit.l1])).rows[0]?.name || '';
+  let stockRows: Array<{ colour: string; code: string; rolls: number; meters: number }> = [];
+  if (effectiveItemId) {
+    stockRows = (await db.query(
+      `SELECT btrim(fc.name_ar) AS colour, upper(btrim(coalesce(fc.color_code,''))) AS code, count(*)::int AS rolls, COALESCE(sum(r.length_m),0)::float AS meters
+         FROM fabric_rolls r
+         JOIN fabric_items fi ON fi.id = r.item_id AND fi.company_id = r.company_id
+         JOIN fabric_colors fc ON fc.id = r.color_id
+        WHERE r.company_id = $1 AND r.status IN ('AVAILABLE','RESERVED')
+          AND r.item_id = $2 AND fi.fabric_stage IS DISTINCT FROM 'RAW'
+        GROUP BY 1, 2`, [companyId, effectiveItemId])).rows;
+  } else {
+    const matches = (await db.query(
+      `SELECT fi.id, fi.name, ${commercialItemCodeSql('fi')} AS code, fi.fabric_stage AS stage,
+              (SELECT count(*)::int FROM fabric_rolls r WHERE r.company_id=fi.company_id AND r.item_id=fi.id AND r.status IN ('AVAILABLE','RESERVED')) AS rolls
+         FROM fabric_items fi
+        WHERE fi.company_id=$1 AND lower(btrim(fi.name))=lower($2) AND lower(${commercialItemCodeSql('fi')})=lower($3)
+          AND fi.fabric_stage IS DISTINCT FROM 'RAW' AND fi.is_active
+        ORDER BY fi.created_at LIMIT 20`, [companyId, matName, dsan])).rows;
+    if (matches.length > 1) {
+      base.ambiguousItems = matches.map((x: any) => ({ id: x.id, name: x.name, code: x.code, stage: x.stage, rolls: Number(x.rolls) }));
+      stockRows = [];
+    } else if (matches.length === 1) {
+      stockRows = (await db.query(
+        `SELECT btrim(fc.name_ar) AS colour, upper(btrim(coalesce(fc.color_code,''))) AS code, count(*)::int AS rolls, COALESCE(sum(r.length_m),0)::float AS meters
+           FROM fabric_rolls r
+           JOIN fabric_items fi ON fi.id = r.item_id AND fi.company_id = r.company_id
+           JOIN fabric_colors fc ON fc.id = r.color_id
+          WHERE r.company_id = $1 AND r.status IN ('AVAILABLE','RESERVED')
+            AND r.item_id = $2 AND fi.fabric_stage IS DISTINCT FROM 'RAW'
+          GROUP BY 1, 2`, [companyId, matches[0].id])).rows;
+    }
+  }
+  const stock = { rows: stockRows };
   const stockKey = (colour: string, code: string) => `${colour.toLowerCase()}|${normalizeColorCode(code)}`;
   const treeKeys = new Set<string>();
   const stockMap = new Map(stock.rows.map((s) => [stockKey(String(s.colour), String(s.code)), { rolls: Number(s.rolls), meters: Number(s.meters) }]));
@@ -182,8 +210,9 @@ export async function computeTreeColorSuggestions(db: Db, companyId: string, car
     const tn = [...(treeNamesByCode.get(code) ?? [])]; const tc = [...(treeCodesByName.get(name.toLowerCase()) ?? [])];
     base.stockUnmapped.push({ colorName: name, colorCode: code, stockRolls: Number(s.rolls), stockMeters: Number(s.meters), reason: tc.length ? 'CODE_DIFFERS' : tn.length ? 'NAME_DIFFERS' : 'NOT_IN_TREE', treeCodes: tc, treeNames: tn });
   }
-  base.stockUnmapped.sort((a, b) => naturalCmp(a.colorCode || a.colorName, b.colorCode || b.colorName));
-  base.candidates.sort((a, b) => naturalCmp(a.colorCode, b.colorCode));
+  base.stockUnmapped.sort((a, b) => compareColorCodes(a.colorCode, b.colorCode, 'asc') || compareColorNames(a.colorName, b.colorName));
+  base.candidates.sort((a, b) => compareColorCodes(a.colorCode, b.colorCode, 'asc') || compareColorNames(a.colorName, b.colorName));
+  base.blocked.sort((a, b) => compareColorCodes(a.codes[0] ?? '', b.codes[0] ?? '', 'asc') || compareColorNames(a.colorName, b.colorName));
   return base;
 }
 
@@ -268,7 +297,7 @@ export async function addTreeColorsToCartela(client: PoolClient, companyId: stri
       });
       const colorCode = normalizeColorCode(cand.colorCode);
       const colorNo = await allocateNextColorNo(client, cartelaId);
-      const barcodeCode = buildColorBarcodeCode(c.serial_no.trim(), colorCode);
+      const barcodeCode = await allocateUniqueColorBarcode(client, companyId, c.serial_no.trim(), colorCode);
       const ins = await client.query(
         `INSERT INTO cartela_label_colors (company_id, cartela_label_id, color_no, color_code, barcode_code, name_ar, name_tr, notes, image_url, fabric_color_id, sort_order)
          VALUES ($1,$2,$3,$4,$5,$6,'',NULL,NULL,$7,$3) RETURNING id`,
@@ -339,8 +368,11 @@ export async function addColorToTreeFromCartela(
     createdColour = true;
   }
   // الكود (المستوى 4)
-  const exCode = await client.query<{ id: string }>(
-    `SELECT id FROM fabric_categories WHERE company_id=$1 AND parent_id=$2 AND lower(btrim(code))=lower($3) ORDER BY created_at LIMIT 1`, [companyId, l3, code]);
+  const exCode = await client.query<{ id: string; is_active: boolean }>(
+    `SELECT id, is_active FROM fabric_categories WHERE company_id=$1 AND parent_id=$2 AND lower(btrim(code))=lower($3) ORDER BY is_active DESC, created_at LIMIT 1`, [companyId, l3, code]);
+  if (exCode.rows[0] && exCode.rows[0].is_active === false) {
+    throw new TreeColorError(`يوجد تعريف كود اللون «${code}» معطّلاً تحت «${name}» — أعد تفعيله بقرار صريح قبل إعادة استخدامه`, 'CONFLICT');
+  }
   let l4 = exCode.rows[0]?.id ?? ''; let createdCode = false;
   if (!l4) {
     const stage4 = await stageForNewNode(client as never, companyId, l3, null);

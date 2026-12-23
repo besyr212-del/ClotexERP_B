@@ -191,8 +191,8 @@ export async function getSourceSalesInvoiceForReturn(
             sil.unit_price::text, sil.line_total::text,
             sil.fabric_roll_id, sil.fabric_item_id,
             fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS roll_weight_kg,
-            fi.name AS item_name, fi.internal_code,
-            fc.name_ar AS color_name_ar
+            COALESCE(NULLIF(btrim(sil.metadata->>'materialName'), ''), fi.name) AS item_name, fi.internal_code,
+            COALESCE(NULLIF(btrim(sil.metadata->>'colorName'), ''), fc.name_ar) AS color_name_ar
      FROM sales_invoice_lines sil
      LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
      LEFT JOIN fabric_items fi ON fi.id = sil.fabric_item_id AND fi.company_id = sil.company_id

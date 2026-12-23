@@ -26,10 +26,10 @@ const reason = z.string().trim().min(3).max(500);
 const key = z.string().trim().min(8).max(100);
 
 function fail(reply: FastifyReply, e: unknown) {
-  const x = e as { code?: string; message?: string; conflicts?: string[]; duplicateId?: string };
-  const status = x.code === 'NOT_FOUND' ? 404 : x.code === 'CONFLICT' || x.code === 'DUPLICATE' ? 409 : x.code === 'VALIDATION' ? 400 : 500;
+  const x = e as { code?: string; message?: string; conflicts?: string[]; duplicateId?: string; conflictKind?: string; affectedItems?: unknown[]; blockers?: string[] };
+  const status = x.code === 'NOT_FOUND' ? 404 : x.code === 'CONFLICT' || x.code === 'DUPLICATE' || x.code === 'STALE_PREVIEW' ? 409 : x.code === 'VALIDATION' ? 400 : 500;
   if (status === 500) return sendError(reply, 500, ArabicErrors.server ?? 'خطأ داخلي', 'SERVER_ERROR');
-  return reply.status(status).send({ ok: false, message: x.message, code: x.code, conflicts: x.conflicts, duplicateId: x.duplicateId });
+  return reply.status(status).send({ ok: false, message: x.message, code: x.conflictKind || x.code, conflicts: x.conflicts, duplicateId: x.duplicateId, affectedItems: x.affectedItems, blockers: x.blockers });
 }
 
 export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
@@ -40,10 +40,29 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
   };
 
   const stageQ = z.object({ stage: z.enum(['RAW', 'FINISHED']).optional() });
+  const treeQ = stageQ.extend({
+    itemId: uuid.optional(),
+    itemIds: z.string().max(4000).optional(),
+    includeEmpty: z.enum(['0', '1', 'true', 'false']).optional(),
+  });
   app.get('/tree', { preHandler: guard('audit') }, async (req, reply) => {
-    const q = stageQ.safeParse(req.query);
+    const q = treeQ.safeParse(req.query);
     if (!q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
-    return reply.send({ ok: true, data: await loadTaxonomyTree(req.user!.companyId, undefined, q.data.stage ?? null) });
+    const parsedIds = q.data.itemIds
+      ? q.data.itemIds.split(',').map((s) => s.trim()).filter(Boolean)
+      : undefined;
+    if (parsedIds && parsedIds.some((id) => !uuid.safeParse(id).success)) {
+      return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    }
+    const includeEmptyColors = q.data.includeEmpty === '1' || q.data.includeEmpty === 'true';
+    return reply.send({
+      ok: true,
+      data: await loadTaxonomyTree(req.user!.companyId, undefined, q.data.stage ?? null, {
+        itemId: q.data.itemId ?? null,
+        itemIds: parsedIds ?? null,
+        includeEmptyColors,
+      }),
+    });
   });
 
   // معاينة فقط: إعادة تصنيف أتواب مستودع خام كـ«خام» — لا تنفيذ قبل اعتماد المالك
@@ -108,7 +127,7 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post('/edit', { preHandler: guard('edit') }, async (req, reply) => {
-    const b = z.object({ entity: z.enum(['item', 'color']), id: uuid, patch: z.record(z.unknown()), reason, requestKey: key }).safeParse(req.body);
+    const b = z.object({ entity: z.enum(['item', 'color']), id: uuid, patch: z.record(z.unknown()), reason, requestKey: key, withinItemId: uuid.nullable().optional(), updateCartelaText: z.boolean().optional(), preserveBarcodes: z.boolean().optional(), targetCartelaIds: z.array(uuid).max(200).nullable().optional(), reactivateInactive: z.boolean().optional() }).safeParse(req.body);
     if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     // التعطيل يتطلب صلاحية الحذف
     if ('is_active' in b.data.patch && !canTaxonomy(req.user, 'delete')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
@@ -135,7 +154,7 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post('/merge', { preHandler: guard('merge') }, async (req, reply) => {
-    const b = z.object({ entity: z.enum(['item', 'color']), sourceId: uuid, targetId: uuid, withinItemId: uuid.optional(), reason, requestKey: key }).safeParse(req.body);
+    const b = z.object({ entity: z.enum(['item', 'color']), sourceId: uuid, targetId: uuid, withinItemId: uuid.optional(), reason, requestKey: key, reactivateInactive: z.boolean().optional() }).safeParse(req.body);
     if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     try {
       const data = await withTx((c) => mergeDefinitions(c as never, { companyId: req.user!.companyId, userId: req.user!.sub, ...b.data }));
@@ -185,7 +204,9 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
 
   // ── جدول تصحيح الخامة (مستوى الخامة كاملة) ──
   const tableRows = z.array(z.object({ colorId: uuid.nullable().optional(), rollIds: z.array(uuid).max(5000).optional(),
+    fromName: z.string().trim().max(200).nullable().optional(), fromCode: z.string().trim().max(100).nullable().optional(),
     name: z.string().trim().min(1).max(200), code: z.string().trim().min(1).max(100) })).min(1).max(500);
+  const tableTargets = z.object({ stock: z.boolean().optional(), tree: z.boolean().optional(), cartelaIds: z.array(uuid).max(200).optional(), preserveBarcodes: z.boolean().optional(), regenerateBarcodes: z.boolean().optional() }).optional();
   app.get('/color-table', { preHandler: guard('audit') }, async (req, reply) => {
     const q = z.object({ itemId: uuid }).safeParse(req.query);
     if (!q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
@@ -199,13 +220,13 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
     catch (e) { return fail(reply, e); }
   });
   app.post('/color-table/preview', { preHandler: guard('audit') }, async (req, reply) => {
-    const b = z.object({ itemId: uuid, rows: tableRows }).safeParse(req.body);
+    const b = z.object({ itemId: uuid, rows: tableRows, targets: tableTargets }).safeParse(req.body);
     if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     try { return reply.send({ ok: true, data: await previewColorTable(getPool() as never, { companyId: req.user!.companyId, ...b.data }) }); }
     catch (e) { return fail(reply, e); }
   });
   app.post('/color-table/apply', { preHandler: guard('approve_bulk') }, async (req, reply) => {
-    const b = z.object({ itemId: uuid, rows: tableRows, reason, requestKey: key }).safeParse(req.body);
+    const b = z.object({ itemId: uuid, rows: tableRows, targets: tableTargets, previewToken: z.string().trim().max(120).nullable().optional(), reason, requestKey: key }).safeParse(req.body);
     if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     try {
       const data = await withTx((c) => applyColorTable(c as never, { companyId: req.user!.companyId, userId: req.user!.sub, ...b.data }));

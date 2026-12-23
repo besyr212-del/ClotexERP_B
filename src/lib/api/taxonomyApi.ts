@@ -10,6 +10,8 @@ export interface TreeRow {
   item_id: string; item_name: string; internal_code: string; supplier_code: string | null; item_active: boolean;
   color_id: string | null; name_ar: string | null; name_tr: string | null; color_code: string | null; supplier_color_code: string | null;
   rolls: number; meters: number; kg: number; fabric_stage?: 'RAW' | 'FINISHED' | null; merged_into?: string | null; reserved?: number;
+  source?: 'ROLL' | 'VARIANT' | 'CATEGORY' | null; color_active?: boolean | null; variant_active?: boolean | null;
+  category_l3_id?: string | null; category_l4_id?: string | null; category_active?: boolean | null;
 }
 export type StageFilter = 'ALL' | 'RAW' | 'FINISHED';
 const stageQs = (s?: StageFilter) => (s && s !== 'ALL' ? `?stage=${s}` : '');
@@ -76,7 +78,15 @@ export const taxonomyApi = {
   previewDecision: (itemId: string, colorIds: string[], target: DecisionTarget) => post<DecisionPreview>('/conflicts/preview', { itemId, colorIds, target }),
   applyDecision: (itemId: string, colorIds: string[], target: DecisionTarget, reason: string) =>
     post<{ summary: { rolls: number } }>('/conflicts/apply', { itemId, colorIds, target, reason, requestKey: reqKey() }),
-  tree: (stage?: StageFilter) => get<TreeRow[]>(`/tree${stageQs(stage)}`),
+  tree: (stage?: StageFilter, opts?: { itemId?: string | null; itemIds?: string[] | null; includeEmpty?: boolean }) => {
+    const p = new URLSearchParams();
+    if (stage && stage !== 'ALL') p.set('stage', stage);
+    if (opts?.itemId) p.set('itemId', opts.itemId);
+    if (opts?.itemIds?.length) p.set('itemIds', opts.itemIds.join(','));
+    if (opts?.includeEmpty) p.set('includeEmpty', '1');
+    const qstr = p.toString();
+    return get<TreeRow[]>(`/tree${qstr ? `?${qstr}` : ''}`);
+  },
   audit: () => get<{ findings: Finding[]; counts: Record<string, number>; items: number; colors: number }>('/audit'),
   rolls: (itemId: string, colorId?: string | null) => get<RollRow[]>(`/rolls?itemId=${itemId}${colorId ? `&colorId=${colorId}` : ''}`),
   operations: () => get<Operation[]>('/operations'),

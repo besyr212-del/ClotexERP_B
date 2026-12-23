@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Settings2, X } from 'lucide-react';
 import { Categories } from '../../pages/inventory/Categories';
 import { TAXONOMY_CHANGED_EVENT } from '../../lib/api/fabricCategoriesApi';
@@ -10,6 +10,11 @@ import {
   type TreeColorSuggestions,
 } from '../../lib/api/cartelaApi';
 import { useToast } from '../NonBlockingToast';
+import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
+import { ColorSortSelect } from './ColorSortSelect';
+import type { TaxonomyScope } from '../../pages/inventory/TaxonomyManager';
+
+const LazyTaxonomyManager = lazy(() => import('../../pages/inventory/TaxonomyManager'));
 
 /**
  * نافذة «إدارة التصنيفات والألوان»: نفس مكوّن شجرة /inventory/categories (لا شجرة منفصلة) داخل نافذة،
@@ -22,7 +27,7 @@ export function TaxonomyManagerModal({ focusCategoryId, onClose, onSaveAndAdd }:
   onSaveAndAdd?: () => void;
 }) {
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-2 sm:p-4" role="dialog" aria-modal="true" data-testid="taxonomy-modal">
+    <div className="fixed inset-0 z-[1250] flex items-center justify-center bg-black/50 p-2 sm:p-4" role="dialog" aria-modal="true" data-testid="taxonomy-modal">
       <div className="flex h-[92vh] w-full max-w-[1500px] flex-col overflow-hidden rounded-2xl bg-slate-50 shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2">
           <h3 className="flex items-center gap-2 text-base font-black text-slate-900"><Settings2 className="h-5 w-5 text-indigo-600" /> إدارة التصنيفات والألوان</h3>
@@ -46,6 +51,33 @@ export function TaxonomyManagerModal({ focusCategoryId, onClose, onSaveAndAdd }:
 }
 
 const key = (c: { categoryId: string; codeCategoryId?: string }) => c.codeCategoryId || c.categoryId;
+/** نافذة «تدقيق التصنيفات»: تعيد استخدام شاشة TaxonomyManager الأصلية فوق نافذة المطابقة دون تكرار المنطق البرمجي. */
+export function TaxonomyAuditModal({ scope, onClose }: {
+  scope: TaxonomyScope;
+  onClose: () => void;
+}) {
+  const titleSuffix = (scope.itemName ? ` — ${scope.itemName}` : "") + (scope.designCode ? ` (${scope.designCode})` : "");
+  return (
+    <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/60 p-1.5 sm:p-4" role="dialog" aria-modal="true" data-testid="taxonomy-audit-modal" dir="rtl">
+      <div className="flex h-[94vh] w-full max-w-[1520px] flex-col overflow-hidden rounded-2xl bg-slate-50 shadow-2xl">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2">
+          <h3 className="flex items-center gap-2 text-base font-black text-slate-900">
+            <Settings2 className="h-5 w-5 text-indigo-600" /> تدقيق التصنيفات{titleSuffix}
+          </h3>
+          <button type="button" onClick={onClose} className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold text-slate-700 hover:bg-slate-100" data-testid="taxonomy-audit-close">
+            <X className="inline h-4 w-4" /> إغلاق<span className="hidden sm:inline"> والعودة للمطابقة</span>
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-slate-500">جارٍ تحميل شاشة تدقيق التصنيفات…</div>}>
+            <LazyTaxonomyManager embedded scope={scope} />
+          </Suspense>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const stockText = (c: { stockRolls: number; stockMeters: number }) => `${c.stockRolls} توب — ${Math.round(c.stockMeters * 100) / 100} م`;
 
 /**
@@ -70,6 +102,7 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
   const [chosenL2, setChosenL2] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [newCode, setNewCode] = useState('');
+  const [colorSort, setColorSort] = useState<ColorSortMode>(DEFAULT_COLOR_SORT_MODE);
   const known = useRef<Set<string> | null>(null);
   const autoPickNew = useRef(false);
 
@@ -103,7 +136,9 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
     return () => { window.removeEventListener(TAXONOMY_CHANGED_EVENT, h); if (t) clearTimeout(t); };
   }, [load]);
 
-  const candidates = data?.candidates ?? [];
+  const candidates = useMemo(() => sortColorEntries(data?.candidates ?? [], (c) => c.colorCode, (c) => c.colorName, colorSort, (c) => key(c)), [data?.candidates, colorSort]);
+  const stockUnmapped = useMemo(() => sortColorEntries(data?.stockUnmapped ?? [], (u) => u.colorCode, (u) => u.colorName, colorSort), [data?.stockUnmapped, colorSort]);
+  const blocked = useMemo(() => sortColorEntries(data?.blocked ?? [], (b) => b.codes[0] ?? '', (b) => b.colorName, colorSort, (b) => b.categoryId), [data?.blocked, colorSort]);
   const inStock = candidates.filter((c) => c.source === 'STOCK').length;
   const toggle = (k: string) => setPicked((p) => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const allPicked = candidates.length > 0 && candidates.every((c) => picked.has(key(c)));
@@ -204,9 +239,12 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
                 <p className="text-sm font-bold text-slate-800">
                   تم العثور على {candidates.length} لون فعال غير مضاف — {inStock} بالمخزون و{candidates.length - inStock} من شجرة التصنيفات فقط
                 </p>
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <button type="button" className="font-bold text-indigo-700" onClick={() => setPicked(allPicked ? new Set() : new Set(candidates.map(key)))}>تحديد/إلغاء الكل</button>
-                  <span className="text-slate-500">المحدد: {picked.size}</span>
+                  <div className="flex items-center gap-3">
+                    <ColorSortSelect value={colorSort} onChange={setColorSort} compact />
+                    <span className="text-slate-500">المحدد: {picked.size}</span>
+                  </div>
                 </div>
                 <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-1" data-testid="tree-candidates">
                   {candidates.map((c) => (
@@ -231,7 +269,7 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
             <details className="rounded-lg border border-violet-200 bg-violet-50 p-2 text-xs text-violet-900" data-testid="stock-unmapped">
               <summary className="cursor-pointer font-bold">{data.stockUnmapped!.length} لون بالمخزون غير معرّف بالشجرة (للمراجعة)</summary>
               <ul className="mt-1 space-y-1">
-                {data.stockUnmapped!.map((u) => (
+                {stockUnmapped.map((u) => (
                   <li key={`${u.colorName}|${u.colorCode}`} className="flex flex-wrap items-center gap-2">
                     <span className="font-mono font-bold" dir="ltr">{u.colorCode}</span>
                     <span className="flex-1">{u.colorName} — {u.reason === 'CODE_DIFFERS' ? `الكود يختلف عن الشجرة (${u.treeCodes.join('، ')})` : u.reason === 'NAME_DIFFERS' ? `الاسم يختلف عن الشجرة (${u.treeNames.join('، ')})` : 'غير موجود بالشجرة'} · {stockText(u)}</span>
@@ -246,7 +284,7 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
             <details className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
               <summary className="cursor-pointer font-bold">{data.blocked.length} لون يحتاج مراجعة بالشجرة (لا يُقترح)</summary>
               <ul className="mt-1 space-y-0.5">
-                {data.blocked.map((b) => (
+                {blocked.map((b) => (
                   <li key={b.categoryId}>{b.colorName}: {b.reason === 'NO_CODE' ? 'بلا كود لون' : b.reason === 'MULTIPLE_CODES' ? `أكثر من كود (${b.codes.join('، ')})` : `كود غير صالح (${b.codes.join('، ')})`}</li>
                 ))}
               </ul>

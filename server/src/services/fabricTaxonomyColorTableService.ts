@@ -5,7 +5,12 @@
  * - إعادة ربط فقط (color_id/variant_id): لا يمس الباركود/الكميات/التكلفة/الحجوزات/الحركات. لا تعطيل ولا حذف للألوان القديمة.
  * - قابل للتراجع (taxonomy_operation_rolls) ومفتاح الطلب idempotent. لا شيء يُطبَّق دون اعتماد صريح.
  */
-import { ensureVariant, logOperation, norm } from './fabricTaxonomyService.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { ensureVariant, logChange, logOperation, norm } from './fabricTaxonomyService.js';
+import { buildColorBarcodeCode, normalizeColorCode } from './cartelaColorService.js';
+import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
+import { acquireTaxonomyLock, snapshotHistoricalInvoiceLinesForRolls, withScopedBulkGuard } from './taxonomyHistorySnapshot.js';
+import { compareColorCodes, compareColorNames } from '../utils/colorCodeSort.js';
 
 type Db = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount?: number | null }> };
 const err = (message: string, code = 'VALIDATION') => Object.assign(new Error(message), { code });
@@ -15,8 +20,21 @@ export interface ColorTableRow {
   colorId?: string | null;
   /** تحديد أتواب بعينها (تقسيم لون على عدة أكواد) */
   rollIds?: string[];
+  /** تحديد الاسم/الكود الحالي عند عدم وجود أتواب (تبديل شجرة/كارتيلة فقط) */
+  fromName?: string | null;
+  fromCode?: string | null;
   name: string;
   code: string;
+}
+
+export interface ColorTableTargets {
+  stock?: boolean;
+  tree?: boolean;
+  /** تحديد الكارتيلات المرتبطة التي تُحدَّث ذرياً (عند تمرير [] لا تُحدَّث أي كارتيلة) */
+  cartelaIds?: string[];
+  /** افتراضياً true: الباركود المطبوع معرّف ثابت لا يتغيّر */
+  preserveBarcodes?: boolean;
+  regenerateBarcodes?: boolean;
 }
 
 const qty = (r: { length_m: unknown; entry_basis: string | null }) => ({
@@ -61,7 +79,7 @@ export async function loadColorTable(db: Db, companyId: string, itemId: string) 
   const rows = [...byColor.values()].map((r) => ({
     ...r, originals: [...r.originals.values()].map((o: any) => ({ ...o, files: [...o.files] })),
     noSource: r.rolls - [...r.originals.values()].reduce((s: number, o: any) => s + o.rolls, 0),
-  })).sort((a, b) => b.rolls - a.rolls);
+  })).sort((a, b) => compareColorCodes(a.code, b.code, 'asc') || compareColorNames(a.name, b.name));
   return {
     item: { id: item.id, name: item.name, code: item.supplier_code || '', stage: item.fabric_stage },
     rows, totalRolls: rolls.length,
@@ -154,61 +172,275 @@ async function buildPlan(db: Db, companyId: string, itemId: string, rows: ColorT
   }
   for (const t of tg.values()) {
     const f = await db.query(
-      `SELECT id FROM fabric_colors c WHERE (c.company_id=$1 OR c.company_id IS NULL)
+      `SELECT id, is_active FROM fabric_colors c WHERE (c.company_id=$1 OR c.company_id IS NULL)
          AND (lower(trim(coalesce(c.name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(c.name_tr,'')))=lower(trim($2)))
-         AND lower(trim(coalesce(c.color_code,'')))=lower(trim($3)) ORDER BY (c.company_id IS NULL), c.created_at LIMIT 1`, [companyId, t.name, t.code]);
+         AND lower(trim(coalesce(c.color_code,'')))=lower(trim($3)) ORDER BY c.is_active DESC, (c.company_id IS NULL), c.created_at LIMIT 1`, [companyId, t.name, t.code]);
+    if (f.rows[0] && f.rows[0].is_active === false) {
+      throw err(`يوجد تعريف لون معطّل مطابق («${t.name} / ${t.code}») — أعد تفعيله بقرار صريح قبل استخدامه`, 'CONFLICT');
+    }
     t.colorId = f.rows[0]?.id ?? null; t.willCreate = !t.colorId;
   }
   const c = conflictsOf(finalKeys, touched);
   return { assign, rolls, targets: [...tg.values()], conflicts: c.blocking, remainingConflicts: c.other, changedRolls: changed };
 }
 
-export async function previewColorTable(db: Db, input: { companyId: string; itemId: string; rows: ColorTableRow[] }) {
+
+interface ExtraTargetsPlan {
+  item: { id: string; name: string; code: string; stage: string | null; branchName: string };
+  treeChanges: Array<{ l3Id: string; l4Id: string; oldName: string; oldCode: string; newName: string; newCode: string }>;
+  cartelaChanges: Array<{ cartelaColorId: string; cartelaId: string; serialNo: string; title: string; oldName: string; oldCode: string; oldBarcode: string; newName: string; newCode: string; newBarcode: string; willUpdate: boolean; willConflict: boolean }>;
+  breakdown: { available: number; reserved: number; sold: number; externalMfg: number };
+  barcodes: string[];
+  previewToken: string;
+}
+
+async function computeExtraPlan(db: Db, companyId: string, itemId: string, rows: ColorTableRow[], assignRolls: any[], targets?: ColorTableTargets): Promise<ExtraTargetsPlan> {
+  const itemRow = (await db.query(
+    `SELECT fi.id, fi.name, ${commercialItemCodeSql('fi')} AS code, fi.fabric_stage AS stage, COALESCE(co.name,'') AS branch_name
+       FROM fabric_items fi LEFT JOIN companies co ON co.id=fi.company_id WHERE fi.id=$1 AND fi.company_id=$2`, [itemId, companyId])).rows[0];
+  if (!itemRow) throw err('الخامة غير موجودة ضمن هذه الشركة', 'NOT_FOUND');
+
+  // خريطة (الاسم/الكود الحالي) → (الاسم/الكود الجديد) من الأتواب المخصصة أو من fromName/fromCode
+  const transitions = new Map<string, { oldName: string; oldCode: string; newName: string; newCode: string }>();
+  for (const r of assignRolls) {
+    if (r._target && (norm(r._target.name) !== norm(r.cname) || norm(r._target.code) !== norm(r.ccode))) {
+      const k = `${norm(r.cname)}|${norm(r.ccode)}`;
+      transitions.set(k, { oldName: String(r.cname ?? '').trim(), oldCode: String(r.ccode ?? '').trim(), newName: r._target.name, newCode: r._target.code });
+    }
+  }
+  for (const row of rows) {
+    if (row.fromName && row.fromCode && (norm(row.fromName) !== norm(row.name) || norm(row.fromCode) !== norm(row.code))) {
+      const k = `${norm(row.fromName)}|${norm(row.fromCode)}`;
+      transitions.set(k, { oldName: row.fromName.trim(), oldCode: row.fromCode.trim(), newName: row.name.trim(), newCode: row.code.trim() });
+    }
+  }
+
+  // تفصيل حالات الأتواب المتأثرة (المتاح/المحجوز/المباع/المصنعية الخارجية)
+  const breakdown = { available: 0, reserved: 0, sold: 0, externalMfg: 0 };
+  const barcodes: string[] = [];
+  for (const r of assignRolls) {
+    barcodes.push(String(r.barcode ?? ''));
+    if (r.status === 'AVAILABLE') breakdown.available += 1;
+    else if (r.status === 'RESERVED') breakdown.reserved += 1;
+    else if (r.status === 'SOLD') breakdown.sold += 1;
+    else if (r.status === 'AT_EXTERNAL_JOB') breakdown.externalMfg += 1;
+  }
+
+  // عقد الشجرة المقابلة (نفس الاسم + الدسان + المرحلة)
+  const treeChanges: ExtraTargetsPlan['treeChanges'] = [];
+  if (targets?.tree && transitions.size && itemRow.code) {
+    const stageSql = itemRow.stage === 'RAW' ? `COALESCE(c2.fabric_stage,c1.fabric_stage)='RAW'` : `COALESCE(c2.fabric_stage,c1.fabric_stage) IS DISTINCT FROM 'RAW'`;
+    const nodes = (await db.query(
+      `SELECT c3.id AS l3, c3.name AS cname, c4.id AS l4, c4.code AS ccode
+         FROM fabric_categories c1
+         JOIN fabric_categories c2 ON c2.parent_id=c1.id AND c2.company_id=c1.company_id AND c2.is_active AND lower(btrim(c2.code))=lower(btrim($3))
+         JOIN fabric_categories c3 ON c3.parent_id=c2.id AND c3.company_id=c2.company_id AND c3.is_active
+         JOIN fabric_categories c4 ON c4.parent_id=c3.id AND c4.company_id=c3.company_id AND c4.is_active
+        WHERE c1.company_id=$1 AND c1.parent_id IS NULL AND c1.is_active AND lower(btrim(c1.name))=lower(btrim($2)) AND ${stageSql}`,
+      [companyId, itemRow.name, itemRow.code])).rows;
+    for (const n of nodes) {
+      const k = `${norm(n.cname)}|${norm(n.ccode)}`;
+      const tr = transitions.get(k);
+      if (tr) treeChanges.push({ l3Id: n.l3, l4Id: n.l4, oldName: n.cname, oldCode: n.ccode, newName: tr.newName, newCode: tr.newCode });
+    }
+  }
+
+  // الكارتيلات المرتبطة بهذا المعرّف الفعلي للخامة حصراً (لا تُمس كارتيلات خامات أخرى أو مستقلة)
+  const cartelaChanges: ExtraTargetsPlan['cartelaChanges'] = [];
+  const selectedSet = Array.isArray(targets?.cartelaIds) ? new Set(targets!.cartelaIds!) : null;
+  const preserveBarcodes = targets?.regenerateBarcodes ? false : targets?.preserveBarcodes !== false;
+  if (transitions.size) {
+    const cRows = (await db.query(
+      `SELECT c.id, c.cartela_label_id, cl.serial_no, cl.title, c.name_ar, c.color_code, c.barcode_code
+         FROM cartela_label_colors c
+         JOIN cartela_labels cl ON cl.id=c.cartela_label_id AND cl.company_id=c.company_id
+        WHERE c.company_id=$1 AND cl.fabric_item_id=$2
+        ORDER BY cl.serial_no, c.color_no`, [companyId, itemId])).rows;
+    for (const cr of cRows) {
+      const k = `${norm(cr.name_ar)}|${norm(cr.color_code)}`;
+      const tr = transitions.get(k);
+      if (!tr) continue;
+      const willUpdate = selectedSet !== null ? selectedSet.has(cr.cartela_label_id) : false;
+      const nextCode = normalizeColorCode(tr.newCode);
+      const nextBarcode = preserveBarcodes ? String(cr.barcode_code) : buildColorBarcodeCode(String(cr.serial_no || '').trim(), nextCode);
+      cartelaChanges.push({
+        cartelaColorId: cr.id, cartelaId: cr.cartela_label_id, serialNo: String(cr.serial_no || ''), title: String(cr.title || ''),
+        oldName: String(cr.name_ar || ''), oldCode: String(cr.color_code || ''), oldBarcode: String(cr.barcode_code || ''),
+        newName: tr.newName, newCode: nextCode, newBarcode: nextBarcode,
+        willUpdate, willConflict: !willUpdate,
+      });
+    }
+  }
+
+  const fingerprintPayload = JSON.stringify({
+    itemId,
+    rolls: assignRolls.map((r) => [r.id, r.color_id, r.status, r.length_m]).sort(),
+    tree: treeChanges.map((t) => [t.l4Id, t.oldName, t.oldCode]).sort(),
+    cartelas: cartelaChanges.map((c) => [c.cartelaColorId, c.oldName, c.oldCode, c.oldBarcode]).sort(),
+  });
+  const previewToken = createHash('sha256').update(fingerprintPayload).digest('hex').slice(0, 24);
+  return {
+    item: { id: itemRow.id, name: itemRow.name, code: itemRow.code, stage: itemRow.stage, branchName: itemRow.branch_name },
+    treeChanges, cartelaChanges, breakdown, barcodes, previewToken,
+  };
+}
+
+export async function previewColorTable(db: Db, input: { companyId: string; itemId: string; rows: ColorTableRow[]; targets?: ColorTableTargets }) {
   const p = await buildPlan(db, input.companyId, input.itemId, input.rows);
-  const sum = (f: (r: any) => number) => p.rolls.filter((r) => p.assign.has(r.id)).reduce((s, r) => s + f(r), 0);
+  const assignedRolls = p.rolls.filter((r) => p.assign.has(r.id)).map((r) => ({ ...r, _target: p.assign.get(r.id) }));
+  const extra = await computeExtraPlan(db, input.companyId, input.itemId, input.rows, assignedRolls, input.targets);
+  const sum = (f: (r: any) => number) => assignedRolls.reduce((s, r) => s + f(r), 0);
+  const hasAnyChange = p.changedRolls > 0 || extra.treeChanges.length > 0 || extra.cartelaChanges.some((c) => c.willUpdate);
   return {
     changedRolls: p.changedRolls,
     selectedRolls: p.assign.size,
     meters: sum((r) => qty(r).m), kg: sum((r) => qty(r).kg),
     targets: p.targets, conflicts: p.conflicts, remainingConflicts: p.remainingConflicts,
-    ok: p.conflicts.length === 0 && p.changedRolls > 0,
+    ok: p.conflicts.length === 0 && hasAnyChange,
+    item: extra.item,
+    barcodes: extra.barcodes,
+    totalBarcodes: extra.barcodes.length,
+    breakdown: extra.breakdown,
+    treeNodesAffected: extra.treeChanges,
+    affectedCartelas: extra.cartelaChanges,
+    previewToken: extra.previewToken,
   };
 }
 
-export async function applyColorTable(client: Db, input: { companyId: string; userId: string | null; itemId: string; rows: ColorTableRow[]; reason: string; requestKey: string }) {
+export async function applyColorTable(client: Db, input: { companyId: string; userId: string | null; itemId: string; rows: ColorTableRow[]; reason: string; requestKey: string; targets?: ColorTableTargets; previewToken?: string | null; opType?: string }) {
   if (!input.reason?.trim()) throw err('سبب العملية مطلوب');
   if (!input.requestKey?.trim()) throw err('مفتاح الطلب مطلوب');
   const dup = await client.query(`SELECT id, summary FROM taxonomy_operations WHERE company_id=$1 AND request_key=$2`, [input.companyId, input.requestKey]);
   if (dup.rows.length) return { operationId: dup.rows[0].id as string, duplicate: true, summary: dup.rows[0].summary };
-  await client.query("SELECT set_config('app.taxonomy_bulk','on',true)");
+  const updateStock = input.targets?.stock !== false;
+  const updateTree = input.targets?.tree === true;
+  const preserveBarcodes = input.targets?.regenerateBarcodes ? false : input.targets?.preserveBarcodes !== false;
+
   const p = await buildPlan(client, input.companyId, input.itemId, input.rows);
+  const assignedRolls = p.rolls.filter((r) => p.assign.has(r.id)).map((r) => ({ ...r, _target: p.assign.get(r.id) }));
+  const extra = await computeExtraPlan(client, input.companyId, input.itemId, input.rows, assignedRolls, input.targets);
+  if (input.previewToken && input.previewToken !== extra.previewToken) {
+    throw err('تغيّرت البيانات بعد فتح المعاينة — أعد تحميل المعاينة قبل التنفيذ', 'STALE_PREVIEW');
+  }
   if (p.conflicts.length) throw err(`لا يمكن الاعتماد: تعارض في الحالة النهائية — ${p.conflicts.join('، ')}`, 'CONFLICT');
-  if (!p.changedRolls) throw err('لا يوجد تغيير فعلي (كل الأتواب على هذه الأسماء/الأكواد مسبقاً)');
-  const ids = [...p.assign.keys()];
-  const locked = await client.query(
-    `SELECT id, barcode, item_id, color_id, variant_id FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`, [input.companyId, ids]);
+  const selectedCartelas = extra.cartelaChanges.filter((c) => c.willUpdate);
+  if ((!updateStock || !p.changedRolls) && !extra.treeChanges.length && !selectedCartelas.length) {
+    throw err('لا يوجد تغيير فعلي (كل الأتواب/العقد/الكارتيلات على هذه الأسماء والأكواد مسبقاً)');
+  }
   const colorOf = new Map<string, string>();
   for (const t of p.targets) {
+    await acquireTaxonomyLock(client, `color|${input.companyId}|${norm(t.name)}|${norm(t.code)}`);
     let id = t.colorId;
-    if (!id) id = (await client.query(`INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,is_active) VALUES ($1,$2,'',$3,true) RETURNING id`, [input.companyId, t.name, t.code])).rows[0].id as string;
+    if (!id) {
+      const found = (await client.query(
+        `SELECT id, is_active FROM fabric_colors WHERE company_id=$1
+            AND (lower(trim(coalesce(name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(name_tr,'')))=lower(trim($2)))
+            AND lower(trim(coalesce(color_code,'')))=lower(trim($3)) ORDER BY is_active DESC, created_at LIMIT 1`,
+        [input.companyId, t.name, t.code])).rows[0];
+      if (found && !found.is_active) throw err(`تعريف اللون «${t.name} / ${t.code}» معطّل — أعد تفعيله صراحةً أولاً`, 'CONFLICT');
+      id = found?.id ?? (await client.query(`INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,is_active) VALUES ($1,$2,'',$3,true) RETURNING id`, [input.companyId, t.name, t.code])).rows[0].id as string;
+    }
     colorOf.set(`${norm(t.name)}|${norm(t.code)}`, id!);
   }
-  const opId = await logOperation(client, input.companyId, 'COLOR_TABLE', input.requestKey, input.reason, input.userId);
-  const vCache = new Map<string, string>();
+  const opId = await logOperation(client, input.companyId, input.opType || 'COLOR_TABLE', input.requestKey, input.reason, input.userId);
   let moved = 0;
-  for (const x of locked.rows) {
-    const a = p.assign.get(x.id)!;
-    const colorId = colorOf.get(`${norm(a.name)}|${norm(a.code)}`)!;
-    if (colorId === x.color_id) continue;
-    if (!vCache.has(colorId)) vCache.set(colorId, await ensureVariant(client, input.companyId, input.itemId, colorId));
-    const variantId = vCache.get(colorId)!;
-    await client.query(
-      `INSERT INTO taxonomy_operation_rolls(operation_id,roll_id,barcode,before_item_id,before_color_id,before_variant_id,after_item_id,after_color_id,after_variant_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [opId, x.id, x.barcode, x.item_id, x.color_id, x.variant_id, input.itemId, colorId, variantId]);
-    await client.query(`UPDATE fabric_rolls SET color_id=$1, variant_id=$2 WHERE id=$3 AND company_id=$4`, [colorId, variantId, x.id, input.companyId]);
-    moved += 1;
-  }
-  const summary = { itemId: input.itemId, rolls: moved, targets: p.targets.map((t) => ({ name: t.name, code: t.code, rolls: t.rolls, from: t.fromLabels })) };
+  let treeUpdated = 0;
+  let cartelaUpdated = 0;
+  let preservedBarcodesCount = 0;
+  const cartelaChangesLog: Array<{ id: string; before: Record<string, unknown>; after: Record<string, unknown> }> = [];
+
+  await withScopedBulkGuard(client, async () => {
+    if (updateStock && p.changedRolls > 0) {
+      const ids = [...p.assign.keys()];
+      await snapshotHistoricalInvoiceLinesForRolls(client, input.companyId, ids);
+      const locked = await client.query(
+        `SELECT id, barcode, item_id, color_id, variant_id FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`, [input.companyId, ids]);
+      const vCache = new Map<string, string>();
+      for (const x of locked.rows) {
+        const a = p.assign.get(x.id)!;
+        const colorId = colorOf.get(`${norm(a.name)}|${norm(a.code)}`)!;
+        if (colorId === x.color_id) continue;
+        if (!vCache.has(colorId)) vCache.set(colorId, await ensureVariant(client, input.companyId, input.itemId, colorId));
+        const variantId = vCache.get(colorId)!;
+        await client.query(
+          `INSERT INTO taxonomy_operation_rolls(operation_id,roll_id,barcode,before_item_id,before_color_id,before_variant_id,after_item_id,after_color_id,after_variant_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [opId, x.id, x.barcode, x.item_id, x.color_id, x.variant_id, input.itemId, colorId, variantId]);
+        await client.query(`UPDATE fabric_rolls SET color_id=$1, variant_id=$2 WHERE id=$3 AND company_id=$4`, [colorId, variantId, x.id, input.companyId]);
+        moved += 1;
+      }
+    }
+
+    // تحديث عقد الشجرة ذرياً بمرحلتين لتفادي تعارض الأكواد المؤقت أثناء التبديل (V2↔V3)
+    if (updateTree && extra.treeChanges.length) {
+      const l4Ids = extra.treeChanges.map((t) => t.l4Id);
+      await client.query(`SELECT id FROM fabric_categories WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`, [input.companyId, l4Ids]);
+      for (const tc of extra.treeChanges) {
+        await client.query(`UPDATE fabric_categories SET code=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [tc.l4Id, input.companyId, `__SW_${randomUUID().slice(0, 12)}__`]);
+      }
+      for (const tc of extra.treeChanges) {
+        await client.query(`UPDATE fabric_categories SET code=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [tc.l4Id, input.companyId, tc.newCode]);
+        await logChange(client, opId, 'category', tc.l4Id, { code: tc.oldCode }, { code: tc.newCode });
+        treeUpdated += 1;
+        if (norm(tc.oldName) !== norm(tc.newName)) {
+          await client.query(`UPDATE fabric_categories SET name=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [tc.l3Id, input.companyId, tc.newName]);
+          await logChange(client, opId, 'category', tc.l3Id, { name: tc.oldName }, { name: tc.newName });
+        }
+      }
+      const leftoverTree = await client.query(`SELECT 1 FROM fabric_categories WHERE company_id=$1 AND code LIKE '__SW_%' LIMIT 1`, [input.companyId]);
+      if (leftoverTree.rows.length) throw err('خطأ داخلي: بقي كود مؤقت بالشجرة — أُلغيت العملية بالكامل', 'CONFLICT');
+    }
+
+    // تحديث الكارتيلات المحددة ذرياً بمرحلتين مع الحفاظ على الباركود المطبوع افتراضياً
+    if (selectedCartelas.length) {
+      const ccIds = selectedCartelas.map((c) => c.cartelaColorId);
+      await client.query(`SELECT id FROM cartela_label_colors WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`, [input.companyId, ccIds]);
+      for (const cc of selectedCartelas) {
+        await client.query(`UPDATE cartela_label_colors SET color_code=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [cc.cartelaColorId, input.companyId, `__SW_${randomUUID().slice(0, 12)}__`]);
+        if (!preserveBarcodes && cc.newBarcode !== cc.oldBarcode) {
+          await client.query(`UPDATE cartela_label_colors SET barcode_code=$3 WHERE id=$1 AND company_id=$2`, [cc.cartelaColorId, input.companyId, `__UBC_${randomUUID().slice(0, 12)}__`]);
+        }
+      }
+      for (const cc of selectedCartelas) {
+        const nextColorId = colorOf.get(`${norm(cc.newName)}|${norm(cc.newCode)}`) ?? null;
+        const beforeData = await client.query(`SELECT name_ar, color_code, barcode_code, fabric_color_id FROM cartela_label_colors WHERE id=$1 AND company_id=$2`, [cc.cartelaColorId, input.companyId]);
+        const curFc = beforeData.rows[0]?.fabric_color_id ?? null;
+        try {
+          await client.query(
+            `UPDATE cartela_label_colors
+                SET name_ar=$3, color_code=$4, barcode_code=$5,
+                    fabric_color_id=COALESCE($6::uuid, fabric_color_id), updated_at=now()
+              WHERE id=$1 AND company_id=$2`,
+            [cc.cartelaColorId, input.companyId, cc.newName, cc.newCode, cc.newBarcode, nextColorId],
+          );
+        } catch (e: unknown) {
+          if ((e as { code?: string }).code === '23505') {
+            throw err(`تعارض عند تحديث الكارتيلة «${cc.serialNo}»: الكود أو الباركود مستخدم مسبقاً — أُلغيت العملية بالكامل`, 'CONFLICT');
+          }
+          throw e;
+        }
+        cartelaChangesLog.push({
+          id: cc.cartelaColorId,
+          before: { name_ar: cc.oldName, color_code: cc.oldCode, barcode_code: cc.oldBarcode, fabric_color_id: curFc },
+          after: { name_ar: cc.newName, color_code: cc.newCode, barcode_code: cc.newBarcode, fabric_color_id: nextColorId ?? curFc },
+        });
+        cartelaUpdated += 1;
+        if (preserveBarcodes) preservedBarcodesCount += 1;
+      }
+      const leftoverCc = await client.query(`SELECT 1 FROM cartela_label_colors WHERE company_id=$1 AND (color_code LIKE '__SW_%' OR barcode_code LIKE '__UBC_%') LIMIT 1`, [input.companyId]);
+      if (leftoverCc.rows.length) throw err('خطأ داخلي: بقي كود مؤقت بالكارتيلة — أُلغيت العملية بالكامل', 'CONFLICT');
+    }
+  });
+
+  const summary = {
+    itemId: input.itemId,
+    rolls: moved,
+    treeNodesUpdated: treeUpdated,
+    cartelaColorsUpdated: cartelaUpdated,
+    preservedBarcodes: preservedBarcodesCount,
+    excludedCartelas: extra.cartelaChanges.filter((c) => !c.willUpdate).map((c) => c.serialNo),
+    cartelaChanges: cartelaChangesLog,
+    targets: p.targets.map((t) => ({ name: t.name, code: t.code, rolls: t.rolls, from: t.fromLabels })),
+  };
   await client.query(`UPDATE taxonomy_operations SET summary=$2::jsonb WHERE id=$1`, [opId, JSON.stringify(summary)]);
   return { operationId: opId, duplicate: false, summary };
 }

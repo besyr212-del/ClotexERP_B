@@ -94,7 +94,9 @@ test('color table: swap codes in one op, split by rolls, suggestions not applied
     }
 
     // فلاتر التعارض (بوجود تعارض فعلي: لون «اسود» بكود V3 لتوب جديد)
+    await q("SELECT set_config('app.taxonomy_bulk','on',true)");
     const dupC = await col('اسود', 'V3'); await mk('Z9', dupC);
+    await q("SELECT set_config('app.taxonomy_bulk','off',true)");
     assert.equal((await listConflictGroups(co, db)).length, 1);
     assert.equal((await listConflictGroups(co, db, null, { q: 'MASSIMO' })).length, 1);
     assert.equal((await listConflictGroups(co, db, null, { q: 'Z9' })).length, 1, 'barcode search');

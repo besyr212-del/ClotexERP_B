@@ -5,6 +5,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest, canSeeFinance } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
+import { checkItemActiveUsage, snapshotHistoricalInvoiceLinesForItem } from '../services/taxonomyHistorySnapshot.js';
 import { resolveEntryStage } from '../utils/fabricStageResolve.js';
 import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 
@@ -159,6 +160,7 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
    * و patternId=null يعني «غير مصنف». لا حركات ولا قيود، ويُسجَّل في سجل التدقيق.
    */
   app.patch('/classify', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canTaxonomy(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { companyId, sub: userId } = req.user!;
     const parsed = z.object({
       ids: z.array(z.string().uuid()).min(1).max(2000),
@@ -255,6 +257,7 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
 
   /** تصنيف فردي/جماعي: لا يمسّ إلا عمود الموسم (بلا حركات أو قيود)، ويُسجَّل في سجل التدقيق. */
   app.patch('/season', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canTaxonomy(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { companyId, sub: userId } = req.user!;
     const parsed = z.object({ ids: z.array(z.string().uuid()).min(1).max(2000), season: seasonEnum }).safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
@@ -335,6 +338,7 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
 
   app.post('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
+    if (!canTaxonomy(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const parsed = itemBody.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const d = parsed.data;
@@ -373,6 +377,7 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
 
   app.put('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
+    if (!canTaxonomy(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { id } = req.params as { id: string };
     const parsed = itemBody.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
@@ -386,6 +391,7 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     const changed = !cur || cur.name !== d.name || (cur.supplier_code ?? '') !== (d.supplier_code ?? '');
     const dupI = changed ? await findItemDuplicate(pool, companyId, id, d.name, d.supplier_code ?? '') : null;
     if (dupI) return reply.status(409).send({ ok: false, message: DUPLICATE_HINT, code: 'DUPLICATE_DEFINITION', duplicateId: dupI.id });
+    if (changed) await snapshotHistoricalInvoiceLinesForItem(pool, companyId, id);
     try {
       const row = await pool.query(
         `UPDATE fabric_items
@@ -417,14 +423,27 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
 
   app.patch('/:id/toggle-status', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
+    if (!canTaxonomy(req.user, 'delete')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { id } = req.params as { id: string };
-    const pool = getPool();
-    const row = await pool.query(
-      `UPDATE fabric_items SET is_active=NOT is_active,updated_at=now()
-       WHERE id=$1 AND company_id=$2 RETURNING id,is_active`,
-      [id, companyId],
-    );
-    if (!row.rows.length) return sendError(reply, 404, 'الخامة غير موجودة', 'NOT_FOUND');
-    return reply.send({ ok: true, data: row.rows[0] });
+    if (!z.string().uuid().safeParse(id).success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const cur = await client.query<{ is_active: boolean }>('SELECT is_active FROM fabric_items WHERE id=$1 AND company_id=$2 FOR UPDATE', [id, companyId]);
+      if (!cur.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 404, 'الخامة غير موجودة', 'NOT_FOUND'); }
+      if (cur.rows[0].is_active) {
+        const usage = await checkItemActiveUsage(client, companyId, id);
+        if (usage.used) {
+          await client.query('ROLLBACK');
+          return reply.status(409).send({ ok: false, message: `لا يمكن تعطيل الخامة: ${usage.blockers.join('؛ ')}`, code: 'CONFLICT', blockers: usage.blockers });
+        }
+      }
+      const row = await client.query(`UPDATE fabric_items SET is_active=NOT is_active,updated_at=now() WHERE id=$1 AND company_id=$2 RETURNING id,is_active`, [id, companyId]);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: row.rows[0] });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally { client.release(); }
   });
 };

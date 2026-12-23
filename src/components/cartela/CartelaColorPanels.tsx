@@ -26,6 +26,8 @@ import { InventoryPrintOptionsModal, type InventoryPrintContext } from '../inven
 import { getPrintAdapter } from '../../lib/printing/printAdapters';
 import { useToast } from '../NonBlockingToast';
 import { CartelaColorLabelPrintModal } from './CartelaColorLabelPrintModal';
+import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
+import { ColorSortSelect } from './ColorSortSelect';
 
 type ColorForm = {
   colorCode: string;
@@ -507,6 +509,7 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
   const [form, setForm] = useState<ColorForm>(() => emptyColorForm());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchOpen, setBatchOpen] = useState(false);
+  const [colorSort, setColorSort] = useState<ColorSortMode>(DEFAULT_COLOR_SORT_MODE);
 
   // ربط اختياري بلون حقيقي من كتالوج fabric_colors — بدل رابط صورة نصي حر.
   const [pickedFabricColorId, setPickedFabricColorId] = useState<string | null>(null);
@@ -552,9 +555,17 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
     setColorResults([]);
   };
 
+  const sortedRows = useMemo(
+    () => sortColorEntries(rows, (r) => r.color_code, (r) => cartelaColorDisplayName(r), colorSort, (r) => r.id),
+    [rows, colorSort],
+  );
+  const sortedColorResults = useMemo(
+    () => sortColorEntries(colorResults, (c) => c.color_code, (c) => c.name_ar || c.name_tr || '', colorSort, (c) => c.id),
+    [colorResults, colorSort],
+  );
   const selectedColors = useMemo(
-    () => rows.filter((row) => selectedIds.has(row.id)),
-    [rows, selectedIds],
+    () => sortedRows.filter((row) => selectedIds.has(row.id)),
+    [sortedRows, selectedIds],
   );
 
   const load = useCallback(async () => {
@@ -707,6 +718,7 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <ColorSortSelect value={colorSort} onChange={setColorSort} compact />
           <button
             type="button"
             onClick={openBatchPrint}
@@ -780,7 +792,7 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
                 </td>
               </tr>
             )}
-            {rows.map((row) => (
+            {sortedRows.map((row) => (
               <tr key={row.id} className="border-t border-slate-100 hover:bg-slate-50/70">
                 <td className="p-3 text-center">
                   <input
@@ -839,7 +851,7 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
       </div>
 
       {batchOpen && (
-        <CartelaColorLabelPrintModal colors={selectedColors} onClose={() => setBatchOpen(false)} />
+        <CartelaColorLabelPrintModal colors={selectedColors} initialSortMode={colorSort} onClose={() => setBatchOpen(false)} />
       )}
 
       {formOpen && (
@@ -902,7 +914,7 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
                     )}
                     {colorResults.length > 0 && (
                       <div className="mt-1.5 max-h-48 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white shadow-sm">
-                        {colorResults.map((c) => (
+                        {sortedColorResults.map((c) => (
                           <button
                             key={c.id}
                             type="button"

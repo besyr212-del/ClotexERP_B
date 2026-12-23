@@ -9,6 +9,8 @@ import {
 } from '../../lib/api/cartelaColorApi';
 import { groupCartelasByFabric } from '../../lib/cartela/cartelaTree';
 import { CartelaColorLabelPrintModal } from './CartelaColorLabelPrintModal';
+import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
+import { ColorSortSelect } from './ColorSortSelect';
 import { useToast } from '../NonBlockingToast';
 
 type Props = {
@@ -58,6 +60,7 @@ export const CartelaRegistryTree: React.FC<Props> = ({
   const [loadingColors, setLoadingColors] = useState<Set<string>>(new Set());
   const [pickedColorIds, setPickedColorIds] = useState<Set<string>>(new Set());
   const [printColors, setPrintColors] = useState<CartelaColorSwatchDto[] | null>(null);
+  const [colorSort, setColorSort] = useState<ColorSortMode>(DEFAULT_COLOR_SORT_MODE);
 
   const isOpen = (key: string) => searchActive || openKeys.has(key);
 
@@ -113,7 +116,7 @@ export const CartelaRegistryTree: React.FC<Props> = ({
     });
 
   const printPickedOf = (cartelaId: string) => {
-    const colors = (colorsByCartela[cartelaId] ?? []).filter((c) => pickedColorIds.has(c.id));
+    const colors = sortColorEntries((colorsByCartela[cartelaId] ?? []).filter((c) => pickedColorIds.has(c.id)), (c) => c.color_code, (c) => cartelaColorDisplayName(c), colorSort, (c) => c.id);
     if (!colors.length) {
       showToast({ type: 'warning', message: t('tree.pickColorsFirst') });
       return;
@@ -168,7 +171,8 @@ export const CartelaRegistryTree: React.FC<Props> = ({
                         <div className="px-3 pb-3 space-y-2">
                           {design.cartelas.map((cartela) => {
                             const cKey = `c:${cartela.id}`;
-                            const colors = colorsByCartela[cartela.id];
+                            const rawColors = colorsByCartela[cartela.id];
+                            const colors = rawColors ? sortColorEntries(rawColors, (c) => c.color_code, (c) => cartelaColorDisplayName(c), colorSort, (c) => c.id) : rawColors;
                             return (
                               <div key={cartela.id} className="rounded-md border border-slate-200 bg-white">
                                 <div className="flex flex-wrap items-center gap-2 px-3 py-2">
@@ -276,6 +280,7 @@ export const CartelaRegistryTree: React.FC<Props> = ({
                                               ? t('tree.clearColors')
                                               : t('tree.selectAllColors')}
                                           </button>
+                                          <ColorSortSelect value={colorSort} onChange={setColorSort} compact />
                                           <button
                                             type="button"
                                             onClick={() => printPickedOf(cartela.id)}
@@ -334,7 +339,7 @@ export const CartelaRegistryTree: React.FC<Props> = ({
       })}
 
       {printColors && (
-        <CartelaColorLabelPrintModal colors={printColors} onClose={() => setPrintColors(null)} />
+        <CartelaColorLabelPrintModal colors={printColors} initialSortMode={colorSort} onClose={() => setPrintColors(null)} />
       )}
     </div>
   );

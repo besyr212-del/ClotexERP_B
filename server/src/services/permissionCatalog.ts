@@ -311,6 +311,9 @@ export function resolveRoutePolicy(routeUrl: string, method: string): RoutePolic
     action = 'review';
   } else if (DISBURSE_PARTS.test(rest)) {
     action = 'disburse';
+  } else if (prefix === '/api/external-billing' && /^\/documents\/services(\/preview)?\/?$/i.test(rest)) {
+    // إضافة خدمة ناقصة بعد الاستلام (ومعاينتها) بصلاحية «تعديل» على الفوترة، مع إبقاء إصدار الفواتير وتعديل الفواتير المعتمدة مستقلّين.
+    action = 'edit';
   } else if (prefix === '/api/intake-operations' && /^\/[^/]+\/finalize\/?$/i.test(rest)) {
     // إنهاء عملية الإدخال ينشئ مسودات فقط (إرسالية/مسودة مرتجع أو بيع) يحاسب عليها المحاسب لاحقاً؛ يكفي مَن يُدخل الأتواب (قرار المالك 2026-12-19).
     action = 'create';

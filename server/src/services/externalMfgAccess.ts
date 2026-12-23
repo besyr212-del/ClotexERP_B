@@ -11,8 +11,10 @@ export const canManageCatalog = (u: U) => can(u, 'external.service_catalog', 'ed
 export const canSeeFinancial = (u: U) => can(u, 'external.billing', 'view');
 /** أسعار خدمات المورد: صلاحية مالية مستقلة. */
 export const canPrices = (u: U, action: 'view' | 'create') => can(u, 'external.prices', action);
-/** تعديل نوع الخدمة محاسبياً على بند الفوترة: صلاحية «تعديل» على مصنعيات بانتظار التسعير (يفرضها الخادم). */
+/** تعديل نوع الخدمة محاسبياً أو إضافة خدمة ناقصة بعد الاستلام: صلاحية «تعديل» على مصنعيات بانتظار التسعير (يفرضها الخادم). */
 export const canEditBilling = (u: U) => can(u, 'external.billing', 'edit');
+/** إصدار/ترحيل فاتورة خدمات (بما فيها الفاتورة التكميلية): صلاحية «إنشاء» أو «اعتماد» على الفوترة. */
+export const canCreateBillingInvoice = (u: U) => can(u, 'external.billing', 'create') || can(u, 'external.billing', 'approve');
 /** تعديل فاتورة مصنعية معتمدة بقيد تسوية (صلاحية مستقلة). */
 export const canReviseServiceInvoice = (u: U) => can(u, 'external.invoice_edit', 'edit');
 /** إلغاء/استعادة خدمة داخل فاتورة مصنعية معتمدة (صلاحية مستقلة). */

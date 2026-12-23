@@ -134,6 +134,7 @@ export const ServiceInvoiceEditModal: React.FC<{
             </div>
             {(l.colors || l.color_codes) && <div>اللون: {l.colors || '—'}{l.color_codes ? ` — كود اللون: ${l.color_codes}` : ''}</div>}
             {l.job_no && <div>الاستلام: {l.job_no}{l.dye_paper_no ? ` · ورقة ${l.dye_paper_no}` : ''}</div>}
+            {l.kind === 'BILLING' && l.origin === 'BILLING_ADDED' && <div className="mt-0.5 text-[11px] font-bold text-indigo-800">أُضيفت بعد الاستلام ({l.roll_count_selected ?? 0} توب){l.selected_barcodes ? <span className="ms-1 font-mono font-normal text-slate-600" dir="ltr">[{l.selected_barcodes}]</span> : null}{l.added_reason ? <span className="ms-1 font-normal text-slate-500">— {l.added_reason}</span> : null}</div>}
             {l.kind === 'BILLING' && <div>الفعلي: {l.physical_rolls ?? 0} توب — {fmt(l.physical_meters ?? 0)} م{l.physical_kg ? ` — ${fmt(l.physical_kg)} كغ` : ''} · المستلم {fmt(l.received_qty ?? 0)} · المقبول {fmt(l.accepted_qty ?? 0)}</div>}
             {inactive && l.cancel_reason && <div className="text-rose-700">سبب الإلغاء: {l.cancel_reason}</div>}
           </div>

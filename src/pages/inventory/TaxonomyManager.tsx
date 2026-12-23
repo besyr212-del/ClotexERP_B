@@ -13,6 +13,9 @@ import { InfoCard, BeforeAfterBox, stateBadge } from './taxonomy/InfoCard';
 import { ConflictsTab } from './taxonomy/ConflictsTab';
 import { ReconcileReviewTab } from './taxonomy/ReconcileReviewTab';
 import { useScreenState } from '../../lib/navState';
+import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
+import { ColorSortSelect } from '../../components/cartela/ColorSortSelect';
+import { notifyTaxonomyChanged } from '../../lib/api/fabricCategoriesApi';
 
 type Tab = 'tree' | 'audit' | 'conflicts' | 'reconcile' | 'correction' | 'reclass' | 'log';
 type Action =
@@ -40,9 +43,34 @@ const PLAN_LABEL: Record<string, string> = {
   MOVE_TO_NEW_RAW_TWIN: 'إنشاء خامة «خام» مقابلة ونقل أتواب المستودع إليها',
 };
 
-export default function TaxonomyManager() {
-  const [tab, setTab] = useScreenState<Tab>('tab', 'tree');
-  const [stage, setStage] = useState<StageFilter>('ALL');
+export interface TaxonomyScope {
+  branchName?: string | null;
+  itemId?: string | null;
+  itemIds?: string[];
+  itemName?: string | null;
+  designCode?: string | null;
+  stage?: 'RAW' | 'FINISHED' | '';
+  colorFilters?: Array<{ name?: string | null; code?: string | null }>;
+  initialTab?: 'tree' | 'audit' | 'conflicts' | 'log';
+  hideReconcileTab?: boolean;
+  onMutated?: () => void;
+}
+
+const normScopeText = (v: string | null | undefined) => String(v ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+const normScopeCode = (v: string | null | undefined) => String(v ?? '').normalize('NFKC').toUpperCase().replace(/\s+/g, '').trim();
+
+export default function TaxonomyManager({ embedded = false, scope }: { embedded?: boolean; scope?: TaxonomyScope } = {}) {
+  const [screenTab, setScreenTab] = useScreenState<Tab>('tab', 'tree');
+  const [localTab, setLocalTab] = useState<Tab>(scope?.initialTab ?? 'tree');
+  const tab = embedded ? localTab : screenTab;
+  const setTab = embedded ? setLocalTab : setScreenTab;
+  const [stage, setStage] = useState<StageFilter>(scope?.stage ? scope.stage : 'ALL');
+  const [colorSort, setColorSort] = useState<ColorSortMode>(DEFAULT_COLOR_SORT_MODE);
+  const [onlyScopedColor, setOnlyScopedColor] = useState<boolean>(Boolean(scope?.colorFilters?.length));
+  const [onlyScopedAudit, setOnlyScopedAudit] = useState<boolean>(Boolean(scope?.itemId || scope?.itemIds?.length));
+  const scopedIdsKey = scope?.itemId ? scope.itemId : (scope?.itemIds ?? []).join(',');
+  const scopedItemIds = useMemo(() => (scopedIdsKey ? scopedIdsKey.split(',').filter(Boolean) : null), [scopedIdsKey]);
+  const [useFullCompanyTree, setUseFullCompanyTree] = useState(false);
   const [rawWhs, setRawWhs] = useState<Array<{ id: string; name: string }>>([]);
   const [reclassWh, setReclassWh] = useState('');
   const [reclass, setReclass] = useState<ReclassPreview | null>(null);
@@ -66,7 +94,7 @@ export default function TaxonomyManager() {
   const [preview, setPreview] = useState('');
   const [mergePv, setMergePv] = useState<MergePreview | null>(null);
   const [relinkPv, setRelinkPv] = useState<RelinkPreviewData | null>(null);
-  const [showHidden, setShowHidden] = useState(false); // إظهار الفارغ/المدمج/المؤرشف
+  const [showHidden, setShowHidden] = useState(Boolean(scope)); // إظهار الفارغ/المدمج/المؤرشف (مفعّل تلقائياً عند التدقيق من المطابقة)
   const [allWhs, setAllWhs] = useState<Array<{ id: string; name: string }>>([]);
   const [params] = useSearchParams();
   const preselected = useRef(false);
@@ -76,7 +104,12 @@ export default function TaxonomyManager() {
     setBusy(true); setMsg(null);
     try { await fn(); } catch (e) { const m = (e as Error).message || 'فشلت العملية'; setMsg({ ok: false, text: /403|forbidden|غير مصرح|صلاحية/i.test(m) ? `${m} — حسابك لا يملك صلاحيات «إدارة التصنيفات» (taxonomy.*). ادخل بحساب مدير النظام أو اطلب منحك الصلاحية من شاشة الصلاحيات.` : m }); } finally { setBusy(false); }
   };
-  const loadTree = useCallback(() => guard(async () => setTree(await taxonomyApi.tree(stage))), [stage]);
+  const loadTree = useCallback(() => guard(async () => {
+    const opts = scopedItemIds && !useFullCompanyTree
+      ? { itemId: scopedItemIds.length === 1 ? scopedItemIds[0] : null, itemIds: scopedItemIds.length > 1 ? scopedItemIds : null, includeEmpty: true }
+      : undefined;
+    setTree(await taxonomyApi.tree(stage, opts));
+  }), [stage, scopedItemIds, useFullCompanyTree]);
   useEffect(() => { void loadTree(); }, [loadTree]);
   useEffect(() => {
     if (tab === 'log') void guard(async () => setOps(await taxonomyApi.operations()));
@@ -89,6 +122,8 @@ export default function TaxonomyManager() {
   useEffect(() => {
     if (preselected.current || tree.length === 0) return;
     preselected.current = true;
+    if (scopedItemIds?.length) { setOpen(new Set(scopedItemIds)); return; }
+    if (embedded) return;
     const itemId = params.get('itemId'), q = params.get('q');
     if (itemId) {
       const row = tree.find((r) => r.item_id === itemId);
@@ -97,21 +132,44 @@ export default function TaxonomyManager() {
       setSearch(q);
       setOpen(new Set(tree.filter((r) => `${r.name_ar ?? ''} ${r.color_code ?? ''}`.toLowerCase().includes(q.toLowerCase())).map((r) => r.item_id)));
     }
-  }, [tree, params]);
+  }, [tree, params, scopedItemIds, embedded]);
+
+  const scopedColorMatch = useCallback((c: TreeRow) => {
+    if (!scope?.colorFilters?.length || !onlyScopedColor) return true;
+    const cn = normScopeText(c.name_ar || c.name_tr || '');
+    const cc = normScopeCode(c.color_code || c.supplier_color_code || '');
+    return scope.colorFilters.some((f) => {
+      const fn = normScopeText(f.name);
+      const fc = normScopeCode(f.code);
+      return (fn && cn === fn) || (fc && cc === fc);
+    });
+  }, [scope?.colorFilters, onlyScopedColor]);
 
   const items = useMemo(() => {
-    const m = new Map<string, { row: TreeRow; colors: TreeRow[]; rolls: number; meters: number; kg: number; reserved: number; state: InfoState }>();
+    const m = new Map<string, { row: TreeRow; colors: TreeRow[]; totalColors: number; rolls: number; meters: number; kg: number; reserved: number; state: InfoState }>();
     for (const r of tree) {
-      const g = m.get(r.item_id) ?? { row: r, colors: [], rolls: 0, meters: 0, kg: 0, reserved: 0, state: 'ACTIVE' as InfoState };
-      if (r.color_id) g.colors.push(r);
+      const g = m.get(r.item_id) ?? { row: r, colors: [], totalColors: 0, rolls: 0, meters: 0, kg: 0, reserved: 0, state: 'ACTIVE' as InfoState };
+      if (r.color_id || r.source === 'CATEGORY' || r.category_l3_id) {
+        g.totalColors += 1;
+        if (scopedColorMatch(r)) g.colors.push(r);
+      }
       g.rolls += r.rolls; g.meters += r.meters; g.kg += r.kg; g.reserved += r.reserved ?? 0;
       m.set(r.item_id, g);
     }
-    for (const g of m.values()) g.state = g.rolls === 0 && g.row.merged_into ? 'MERGED' : g.row.item_active === false ? 'ARCHIVED' : g.rolls === 0 ? 'EMPTY' : 'ACTIVE';
+    for (const g of m.values()) {
+      g.state = g.rolls === 0 && g.row.merged_into ? 'MERGED' : g.row.item_active === false ? 'ARCHIVED' : g.rolls === 0 ? 'EMPTY' : 'ACTIVE';
+      g.colors = sortColorEntries(
+        g.colors,
+        (c) => c.color_code || c.supplier_color_code || '',
+        (c) => c.name_ar || c.name_tr || '',
+        colorSort,
+        (c) => c.color_id || c.category_l4_id || c.category_l3_id || '',
+      );
+    }
     const q = search.trim().toLowerCase();
-    return [...m.values()].filter((g) => (showHidden || g.state === 'ACTIVE') && (!q || `${g.row.item_name} ${itemCode(g.row)}`.toLowerCase().includes(q)
+    return [...m.values()].filter((g) => (showHidden || Boolean(scopedItemIds?.length) || g.state === 'ACTIVE') && (!q || `${g.row.item_name} ${itemCode(g.row)}`.toLowerCase().includes(q)
       || g.colors.some((c) => `${c.name_ar ?? ''} ${c.color_code ?? ''}`.toLowerCase().includes(q))));
-  }, [tree, search, showHidden]);
+  }, [tree, search, showHidden, colorSort, scopedColorMatch, scopedItemIds]);
   const exportTreeExcel = () => guard(async () => { await exportTreePdf(true); });
   const exportTreePdf = (excel = false) => guard(async () => {
     const stageLabel = stage === 'RAW' ? 'الخام' : stage === 'FINISHED' ? 'الجاهز' : 'الكل';
@@ -144,7 +202,7 @@ export default function TaxonomyManager() {
     return allItems.filter((r) => (!excludeSrc || r.item_id !== src) && (showHidden || liveItem(r.item_id)))
       .map((r) => ({ value: r.item_id, label: `${r.item_name} / ${itemCode(r)}`, hint: `${r.fabric_stage === 'RAW' ? 'خام' : r.fabric_stage === 'FINISHED' ? 'جاهز' : ''}${liveItem(r.item_id) ? '' : ' (فارغة/غير فعّالة)'}` }));
   }, [allItems, action, showHidden, liveItem]);
-  const colorsOfTarget = useMemo(() => tree.filter((r) => r.item_id === targetItem && r.color_id), [tree, targetItem]);
+  const colorsOfTarget = useMemo(() => sortColorEntries(tree.filter((r) => r.item_id === targetItem && r.color_id), (c) => c.color_code || c.supplier_color_code || '', (c) => c.name_ar || c.name_tr || '', colorSort, (c) => c.color_id), [tree, targetItem, colorSort]);
 
   const startAction = (a: Action) => {
     setAction(a); setReason(''); setPreview(''); setMergePv(null); setRelinkPv(null); setTargetItem(''); setTargetColor(''); setRolls(null); setRollSel(new Set());
@@ -192,6 +250,8 @@ export default function TaxonomyManager() {
       setMsg({ ok: true, text: `تم نقل ${rollSel.size} توب (لم تتغير الكميات ولا الباركود)` });
     }
     setAction(null);
+    notifyTaxonomyChanged();
+    scope?.onMutated?.();
     await loadTree();
   });
 
@@ -217,7 +277,40 @@ export default function TaxonomyManager() {
   );
 
   return (
-    <div className="space-y-4 p-4" dir="rtl">
+    <div className={embedded ? 'relative h-full space-y-3 overflow-y-auto p-3' : 'space-y-4 p-4'} dir="rtl" data-testid={embedded ? 'taxonomy-manager-embedded' : 'taxonomy-manager-page'}>
+      {scope && (
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-950" data-testid="taxonomy-scope-banner">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {scope.branchName && <span>الفرع: <b>{scope.branchName}</b></span>}
+              <span>الخامة: <b>{scope.itemName || '—'}</b></span>
+              <span>الدسان: <b dir="ltr">{scope.designCode || '—'}</b></span>
+              <span>المرحلة: <b>{scope.stage === 'RAW' ? 'خام' : scope.stage === 'FINISHED' ? 'جاهز' : 'الكل'}</b></span>
+              {scopedItemIds?.length === 1 && <span className="font-mono text-[11px] text-indigo-700" dir="ltr">ID: {scopedItemIds[0].slice(0, 8)}</span>}
+              {scopedItemIds && scopedItemIds.length > 1 && <span className="rounded bg-amber-100 px-1.5 py-0.5 font-bold text-amber-900">{scopedItemIds.length} أصناف مطابقة — لا تُدمج تلقائياً</span>}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {scope.colorFilters?.length ? (
+                <button type="button" onClick={() => setOnlyScopedColor((v) => !v)} className="rounded border border-indigo-300 bg-white px-2 py-0.5 font-bold text-indigo-800 hover:bg-indigo-100" data-testid="toggle-scoped-color">
+                  {onlyScopedColor ? 'إظهار كل ألوان الخامة' : 'العودة للون المحدد وطرف التعارض'}
+                </button>
+              ) : null}
+              {scopedItemIds?.length ? (
+                <button type="button" onClick={() => setUseFullCompanyTree((v) => !v)} className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-700 hover:bg-slate-100">
+                  {useFullCompanyTree ? 'تقييد بالخامة الحالية فقط' : 'عرض كل خامات الفرع'}
+                </button>
+              ) : null}
+            </div>
+          </div>
+          {scope.colorFilters?.length && onlyScopedColor ? (
+            <p className="mt-1 text-[11px] text-indigo-800">
+              نطاق اللون: <b>{scope.colorFilters.map((f) => [f.name, f.code].filter(Boolean).join(' ')).filter((v, i, a) => a.indexOf(v) === i).join(' · ')}</b> — يُعرض طرفا التعارض معاً بما في ذلك التعريفات الفارغة (0 توب)؛ الربط بمعرّف الخامة الفعلي لمنع اختلاط الدسانات المشتركة.
+            </p>
+          ) : (
+            <p className="mt-1 text-[11px] text-indigo-800">التقييد يتم بمعرّف الخامة الفعلي فقط (لا بالاسم أو الدسان وحدهما)، مع إظهار التعريفات الفارغة (0 توب) والمتعارضة معاً.</p>
+          )}
+        </div>
+      )}
       <h1 className="text-xl font-bold">إدارة تصنيفات الخامات</h1>
       <p className="text-sm text-slate-600">الهرمية: اسم الخامة ← كود الخامة ← اسم اللون ← كود اللون. كل العمليات تعيد الربط فقط (لا تغيّر الباركود ولا الكميات ولا التكلفة) وتُسجَّل وقابلة للتراجع.</p>
       <div className="flex gap-1" role="tablist" aria-label="نوع القماش">
@@ -226,14 +319,14 @@ export default function TaxonomyManager() {
             className={`rounded-full border px-4 py-1 text-sm ${stage === k ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 text-slate-600'}`}>{l}</button>
         ))}
       </div>
-      <div className="flex gap-2 border-b">
-        {([['tree', 'الشجرة'], ['audit', 'تدقيق التصنيفات'], ['conflicts', 'قرارات التعارض'], ['reconcile', 'مراجعة تعارض الشجرة/المخزون'], ['correction', 'تصحيح من تدقيق الاستيراد'], ['reclass', 'معاينة إعادة تصنيف مستودع خام'], ['log', 'سجل العمليات']] as const).map(([k, l]) => (
-          <button key={k} type="button" onClick={() => setTab(k)} className={`px-3 py-2 text-sm ${tab === k ? 'border-b-2 border-blue-600 font-semibold' : 'text-slate-500'}`}>{l}</button>
+      <div className="flex gap-1 overflow-x-auto border-b">
+        {([['tree', 'الشجرة'], ['audit', 'تدقيق التصنيفات'], ['conflicts', 'قرارات التعارض'], ['reconcile', 'مراجعة تعارض الشجرة/المخزون'], ['correction', 'تصحيح من تدقيق الاستيراد'], ['reclass', 'معاينة إعادة تصنيف مستودع خام'], ['log', 'سجل العمليات']] as const).filter(([k]) => !(scope?.hideReconcileTab && k === 'reconcile')).map(([k, l]) => (
+          <button key={k} type="button" onClick={() => setTab(k)} className={`shrink-0 whitespace-nowrap px-3 py-2 text-sm ${tab === k ? 'border-b-2 border-blue-600 font-semibold' : 'text-slate-500'}`}>{l}</button>
         ))}
         {busy && <Loader2 className="mt-2 h-4 w-4 animate-spin" />}
       </div>
       {msg && (
-        <div className={`fixed bottom-4 left-4 z-50 max-w-md rounded border p-2 text-sm shadow-lg ${msg.ok ? 'border-green-300 bg-green-50 text-green-800' : 'border-red-300 bg-red-50 text-red-800'}`}>
+        <div className={`${embedded ? 'sticky bottom-2 z-50 mr-auto' : 'fixed bottom-4 left-4 z-50'} max-w-md rounded border p-2 text-sm shadow-lg ${msg.ok ? 'border-green-300 bg-green-50 text-green-800' : 'border-red-300 bg-red-50 text-red-800'}`}>
           {msg.text} <button type="button" className="mr-2 underline" onClick={() => setMsg(null)}>إغلاق</button>
         </div>
       )}
@@ -245,7 +338,7 @@ export default function TaxonomyManager() {
             <Btn onClick={() => void guard(async () => {
               const r = await taxonomyApi.merge(dupSuggest.entity, dupSuggest.sourceId, dupSuggest.targetId, reason || 'دمج بعد اكتشاف تعريف مطابق', dupSuggest.itemId);
               setMsg({ ok: true, text: `تم الدمج: ${r.summary.movedRolls} توب` });
-              setDupSuggest(null); setAction(null); await loadTree();
+              setDupSuggest(null); setAction(null); notifyTaxonomyChanged(); scope?.onMutated?.(); await loadTree();
             })}>دمج في الموجود</Btn>
             <Btn onClick={() => setDupSuggest(null)}>تجاهل</Btn>
           </div>
@@ -253,7 +346,7 @@ export default function TaxonomyManager() {
       )}
 
       {action && (
-        <div className="fixed inset-x-0 bottom-0 z-40 max-h-[75vh] space-y-2 overflow-auto border-t-2 border-blue-600 bg-slate-50 p-3 text-sm shadow-2xl">
+        <div className={`${embedded ? 'sticky inset-x-0 bottom-0 z-40' : 'fixed inset-x-0 bottom-0 z-40'} max-h-[70vh] space-y-2 overflow-auto border-t-2 border-blue-600 bg-slate-50 p-3 text-sm shadow-2xl`}>
           <div className="font-semibold">{{ 'edit-item': 'تعديل خامة', 'edit-color': 'تعديل لون', 'merge-item': `دمج الخامة «${(action as { name?: string }).name}» في خامة أخرى`, 'merge-color': `حذف/استبدال كود اللون «${(action as { name?: string }).name}» — تُنقل كل أتواب هذا الكود إلى الكود البديل ثم يُعطَّل الكود الزائد`, 'move-rolls': 'نقل أتواب مختارة', deactivate: `تعطيل «${(action as { name?: string }).name}» (غير مستخدم)` }[action.kind]}</div>
           {(action.kind === 'edit-item' || action.kind === 'edit-color') && (
             <div className="flex gap-2">
@@ -276,8 +369,8 @@ export default function TaxonomyManager() {
           )}
           {action.kind === 'merge-color' && (
             <SearchSelect className="w-72" placeholder="ابحث عن الكود/اللون البديل الموجود…" value={targetColor}
-              options={tree.filter((c) => c.item_id === action.itemId && c.color_id && c.color_id !== action.colorId && c.rolls > 0)
-                .map((c) => ({ value: c.color_id!, label: `${c.name_ar || c.name_tr || ''} / ${c.color_code || c.supplier_color_code || ''}`, hint: `${c.rolls} توب` }))}
+              options={sortColorEntries(tree.filter((c) => c.item_id === action.itemId && c.color_id && c.color_id !== action.colorId && (showHidden || Boolean(scope) || c.rolls > 0)), (c) => c.color_code || c.supplier_color_code || '', (c) => c.name_ar || c.name_tr || '', colorSort, (c) => c.color_id)
+                .map((c) => ({ value: c.color_id!, label: `${c.name_ar || c.name_tr || ''} / ${c.color_code || c.supplier_color_code || ''}`, hint: c.rolls > 0 ? `${c.rolls} توب` : '0 توب — تعريف فارغ' }))}
               onChange={(v) => { setTargetColor(v); setMergePv(null); }} />
           )}
           {action.kind === 'merge-color' && <input className="rounded border px-2 py-1" value={f2} onChange={(e) => setF2(e.target.value)} placeholder="أو كود جديد للاستبدال" />}
@@ -330,11 +423,12 @@ export default function TaxonomyManager() {
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-3">
             <input className="w-72 rounded border px-2 py-1 text-sm" placeholder="بحث بالاسم أو الكود" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <ColorSortSelect value={colorSort} onChange={setColorSort} />
             <label className="text-xs text-slate-600"><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> إظهار الفارغة والمدمجة والمؤرشفة ({hiddenCount} مخفية)</label>
             <button type="button" className="rounded border bg-white px-3 py-1 text-xs font-bold hover:bg-slate-50" onClick={() => void exportTreePdf()}>تصدير PDF</button>
             <button type="button" className="rounded border border-emerald-600 bg-white px-3 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50" onClick={() => void exportTreeExcel()}>تصدير Excel</button>
           </div>
-          <table className="w-full text-sm">
+          <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm">
             <thead><tr className="border-b text-right text-slate-500"><th>الخامة / اللون</th><th>الكود التجاري</th><th>النوع</th><th>أتواب</th><th>متر</th><th>كغ</th><th>محجوز</th><th>إجراءات</th></tr></thead>
             <tbody>
               {items.map((g) => {
@@ -351,21 +445,42 @@ export default function TaxonomyManager() {
                         {g.rolls === 0 && g.row.item_active && <Btn danger onClick={() => startAction({ kind: 'deactivate', entity: 'item', id: g.row.item_id, name: g.row.item_name })}>تعطيل</Btn>}
                       </td>
                     </tr>
-                    {isOpen && g.colors.map((c) => (
-                      <tr key={`${g.row.item_id}-${c.color_id}`} className="border-b">
-                        <td className="pr-8">{c.name_ar || c.name_tr}</td><td>{c.color_code || c.supplier_color_code}</td><td>{c.rolls}</td><td>{fmt(c.meters)}</td><td>{fmt(c.kg)}</td><td>{c.reserved ?? 0}</td>
-                        <td className="space-x-1 space-x-reverse">
-                          <Btn onClick={() => startAction({ kind: 'edit-color', colorId: c.color_id!, itemId: g.row.item_id, nameAr: c.name_ar ?? '', code: c.color_code ?? '' })}>تعديل</Btn>
-                          <Btn onClick={() => startAction({ kind: 'merge-color', colorId: c.color_id!, itemId: g.row.item_id, name: c.name_ar ?? '' })}>حذف/استبدال الكود</Btn>
-                          <Btn onClick={() => startAction({ kind: 'move-rolls', itemId: g.row.item_id, colorId: c.color_id })}>عرض/نقل الأتواب</Btn>
-                        </td>
-                      </tr>
-                    ))}
+                    {isOpen && g.colors.map((c) => {
+                      const cCode = c.color_code || c.supplier_color_code || '';
+                      const isEmpty = c.rolls === 0;
+                      const isCatOnly = c.source === 'CATEGORY';
+                      const isInactive = c.color_active === false || c.category_active === false || c.variant_active === false;
+                      return (
+                        <tr key={`${g.row.item_id}-${c.color_id ?? c.category_l4_id ?? c.category_l3_id ?? cCode}`} className={`border-b ${isEmpty ? 'bg-amber-50/40' : ''} ${isInactive ? 'opacity-60' : ''}`} data-testid="taxonomy-color-row">
+                          <td className="pr-8">
+                            {c.name_ar || c.name_tr}
+                            {isCatOnly && <span className="mr-1.5 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">من الشجرة فقط</span>}
+                            {!isCatOnly && isEmpty && <span className="mr-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">تعريف فارغ (0 توب)</span>}
+                            {isInactive && <span className="mr-1.5 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">معطّل</span>}
+                          </td>
+                          <td className="px-2 py-1.5 text-center font-mono" dir="ltr">{cCode || '—'}</td>
+                          <td className="px-2 py-1.5 text-center text-slate-400">—</td>
+                          <td>{c.rolls}</td><td>{fmt(c.meters)}</td><td>{fmt(c.kg)}</td><td>{c.reserved ?? 0}</td>
+                          <td className="space-x-1 space-x-reverse">
+                            {c.color_id ? (
+                              <>
+                                <Btn onClick={() => startAction({ kind: 'edit-color', colorId: c.color_id!, itemId: g.row.item_id, nameAr: c.name_ar ?? '', code: c.color_code ?? '' })}>تعديل</Btn>
+                                <Btn onClick={() => startAction({ kind: 'merge-color', colorId: c.color_id!, itemId: g.row.item_id, name: c.name_ar ?? '' })}>حذف/استبدال الكود</Btn>
+                                <Btn onClick={() => startAction({ kind: 'move-rolls', itemId: g.row.item_id, colorId: c.color_id })}>عرض/نقل الأتواب</Btn>
+                                {isEmpty && c.color_active !== false && <Btn danger onClick={() => startAction({ kind: 'deactivate', entity: 'color', id: c.color_id!, name: `${c.name_ar ?? ''} ${cCode}`.trim() })}>تعطيل</Btn>}
+                              </>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">عقدة بالشجرة فقط — بلا سجل لون بالمخزون</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </Fragment>
                 );
               })}
             </tbody>
-          </table>
+          </table></div>
         </div>
       )}
 
@@ -408,10 +523,23 @@ export default function TaxonomyManager() {
         </div>
       )}
 
-      {tab === 'audit' && (
-        <div className="space-y-1 text-sm">
-          {findings.length === 0 && !busy && <div className="flex items-center gap-2 text-green-700"><CheckCircle2 className="h-4 w-4" /> لا ملاحظات</div>}
-          {findings.map((f, i) => (
+      {tab === 'audit' && (() => {
+        const visibleFindings = sortColorEntries(
+          findings.filter((f) => !scopedItemIds?.length || !onlyScopedAudit || f.itemIds.some((id) => scopedItemIds.includes(id))),
+          (f) => f.message.match(/\b([Vv][0-9]+|[A-Za-z]*\d+[A-Za-z0-9-]*)\b/)?.[1] ?? '',
+          (f) => f.message,
+          colorSort,
+        );
+        return (
+        <div className="space-y-2 text-sm">
+          <div className="flex flex-wrap items-center gap-3">
+            <ColorSortSelect value={colorSort} onChange={setColorSort} />
+            {scopedItemIds?.length ? (
+              <label className="text-xs text-slate-600"><input type="checkbox" checked={onlyScopedAudit} onChange={(e) => setOnlyScopedAudit(e.target.checked)} /> ملاحظات هذا النطاق فقط</label>
+            ) : null}
+          </div>
+          {visibleFindings.length === 0 && !busy && <div className="flex items-center gap-2 text-green-700"><CheckCircle2 className="h-4 w-4" /> لا ملاحظات</div>}
+          {visibleFindings.map((f, i) => (
             <div key={i} className="flex items-center gap-2 border-b py-1">
               <AlertTriangle className={`h-4 w-4 ${f.severity === 'conflict' ? 'text-red-600' : f.severity === 'review' ? 'text-amber-600' : 'text-slate-400'}`} />
               <span className="w-48 text-slate-500">{KIND_LABEL[f.kind] ?? f.kind}</span><span className="flex-1">{f.message}</span><span>{f.rolls} توب</span>
@@ -420,10 +548,11 @@ export default function TaxonomyManager() {
             </div>
           ))}
         </div>
-      )}
+        );
+      })()}
 
       <div hidden={tab !== 'conflicts'}>
-        <ConflictsTab stage={stage} active={tab === 'conflicts'} warehouses={allWhs} onMsg={setMsg} onChanged={() => void loadTree()} />
+        <ConflictsTab stage={stage} active={tab === 'conflicts'} warehouses={allWhs} colorSort={colorSort} onColorSortChange={setColorSort} scopedItemIds={useFullCompanyTree ? null : scopedItemIds} onMsg={setMsg} onChanged={() => { notifyTaxonomyChanged(); scope?.onMutated?.(); void loadTree(); }} />
       </div>
 
       <div hidden={tab !== 'reconcile'}><ReconcileReviewTab active={tab === 'reconcile'} onMsg={(text) => setMsg({ ok: true, text })} /></div>
@@ -467,7 +596,7 @@ export default function TaxonomyManager() {
                 <td>{fmtDateTime(new Date(o.created_at))}</td><td>{o.op_type}</td><td>{o.reason}</td>
                 <td>{String((o.summary as { rolls?: number; movedRolls?: number }).rolls ?? (o.summary as { movedRolls?: number }).movedRolls ?? '')}</td>
                 <td>{o.status === 'UNDONE' ? 'متراجَع عنها' : 'منفّذة'}</td>
-                <td>{o.status === 'APPLIED' && <Btn onClick={() => void guard(async () => { await taxonomyApi.undo(o.id); setOps(await taxonomyApi.operations()); await loadTree(); setMsg({ ok: true, text: 'تم التراجع' }); })}><RotateCcw className="inline h-3 w-3" /> تراجع</Btn>}</td>
+                <td>{o.status === 'APPLIED' && <Btn onClick={() => void guard(async () => { await taxonomyApi.undo(o.id); setOps(await taxonomyApi.operations()); notifyTaxonomyChanged(); scope?.onMutated?.(); await loadTree(); setMsg({ ok: true, text: 'تم التراجع' }); })}><RotateCcw className="inline h-3 w-3" /> تراجع</Btn>}</td>
               </tr>
             ))}
           </tbody>

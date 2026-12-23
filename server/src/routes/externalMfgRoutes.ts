@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
-import { canCancelInvoiceService, canEditBilling, canManageCatalog, canPrices, canReviseServiceInvoice, canSeeFinancial } from '../services/externalMfgAccess.js';
+import { canCancelInvoiceService, canCreateBillingInvoice, canEditBilling, canManageCatalog, canPrices, canReviseServiceInvoice, canSeeFinancial } from '../services/externalMfgAccess.js';
+import { addBillingService, addBillingServiceSchema, getBillingDocumentContext, previewAddedService } from '../services/externalBillingAddService.js';
 import { randomUUID } from 'node:crypto';
 import { getInvoiceEditContext, listInvoiceRevisions, reviseServiceInvoice } from '../services/externalServiceInvoiceRevision.js';
 import { canYarn } from '../services/yarnPermissions.js';
@@ -19,6 +20,7 @@ function handle(reply: FastifyReply, e: unknown) {
   const err = e as { code?: string; message?: string; issues?: unknown };
   const map: Record<string, number> = { NOT_FOUND: 404, INVALID_STATE: 400, VALIDATION: 400, DUPLICATE: 409, FORBIDDEN: 403, CONFLICT: 409 };
   if (err.code === 'BARCODE_CONFLICT') return reply.status(409).send({ ok: false, message: err.message, code: 'BARCODE_CONFLICT', conflicts: (e as { conflicts?: unknown }).conflicts });
+  if (err.code === 'DUPLICATE_SERVICE_WARNING') return reply.status(409).send({ ok: false, message: err.message, code: 'DUPLICATE_SERVICE_WARNING', existingLines: (e as { existingLines?: unknown }).existingLines });
   if (err.code && map[err.code]) return sendError(reply, map[err.code], err.message || 'خطأ', err.code);
   if (err.issues) {
     const first = (err.issues as Array<{ path?: Array<string | number>; message?: string }>)[0];
@@ -272,12 +274,118 @@ export const externalBillingRoutes: FastifyPluginAsync = async (app) => {
     if (!q.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
     return reply.send({ ok: true, data: await listBillingRolls(getPool(), req.user!.companyId, q.data) });
   });
+  // سياق إضافة خدمة بعد الاستلام: الأتواب والألوان والخامات والفواتير المعتمدة والخدمات المتاحة والصلاحيات
+  app.get('/documents/context', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    const q = z.object({ jobId: uuid, batchId: uuid.optional() }).safeParse(req.query);
+    if (!q.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    try { return reply.send({ ok: true, data: await getBillingDocumentContext(getPool(), req.user!.companyId, req.user!, q.data) }); } catch (e) { return handle(reply, e); }
+  });
+  // معاينة الأثر المالي والمخزني (قيد GL + تكلفة كل توب قبل/بعد + التحذير من التكرار) بلا حفظ
+  app.post('/documents/services/preview', auth, async (req, reply) => {
+    if (!isFinancial(req) || !canEditBilling(req.user)) return deny(reply);
+    const c = await getPool().connect();
+    try {
+      await c.query('BEGIN');
+      const parsed = addBillingServiceSchema.safeParse(req.body);
+      if (!parsed.success) { await c.query('ROLLBACK'); throw parsed.error; }
+      const preview = await previewAddedService(c, req.user!.companyId, req.user!, parsed.data);
+      let revisionPreview = null;
+      if (parsed.data.mode === 'REVISE_INVOICE' && parsed.data.targetInvoiceId) {
+        if (!canReviseServiceInvoice(req.user)) { await c.query('ROLLBACK'); return deny(reply); }
+        if (parsed.data.unitPrice == null || parsed.data.unitPrice < 0) throw Object.assign(new Error('أدخل سعر الوحدة لمعاينة تسوية الفاتورة'), { code: 'VALIDATION' });
+        if (parsed.data.expectedRevision == null) throw Object.assign(new Error('رقم تعديل الفاتورة مطلوب'), { code: 'VALIDATION' });
+        const spRev = 'sp_rev_prev_' + randomUUID().replaceAll('-', '').slice(0, 10);
+        await c.query(`SAVEPOINT ${spRev}`);
+        try {
+          revisionPreview = await reviseServiceInvoice(c, req.user!.companyId, req.user!.sub, parsed.data.targetInvoiceId, {
+            requestId: randomUUID(),
+            expectedRevision: parsed.data.expectedRevision,
+            reason: parsed.data.reason,
+            lines: [],
+            addServices: [{
+              serviceId: parsed.data.serviceId ?? null,
+              manualServiceName: parsed.data.manualServiceName ?? null,
+              saveToCatalog: parsed.data.saveToCatalog,
+              jobId: parsed.data.jobId,
+              batchId: parsed.data.batchId ?? null,
+              scope: parsed.data.scope,
+              pricingUnit: parsed.data.pricingUnit,
+              quantity: parsed.data.billableQty ?? null,
+              unitPrice: parsed.data.unitPrice,
+              overrideReason: parsed.data.overrideReason ?? null,
+              addedReason: parsed.data.reason,
+              confirmDuplicate: true,
+              soldPolicy: parsed.data.soldPolicy ?? 'COGS',
+            }],
+          }, {
+            canCancel: canCancelInvoiceService(req.user),
+            canManageCatalog: canManageCatalog(req.user),
+            role: req.user!.role,
+            customPerms: req.user!.customPerms,
+            matrix: req.user!.matrix,
+          });
+        } finally {
+          await c.query(`ROLLBACK TO SAVEPOINT ${spRev}`);
+          await c.query(`RELEASE SAVEPOINT ${spRev}`);
+        }
+      }
+      await c.query('ROLLBACK');
+      return reply.send({ ok: true, data: { ...preview, revisionPreview } });
+    } catch (e) { await c.query('ROLLBACK').catch(() => undefined); return handle(reply, e); } finally { c.release(); }
+  });
+  // إضافة خدمة ناقصة بعد الاستلام: بند غير مفوتر، فاتورة تكميلية مرتبطة، أو تعديل فاتورة معتمدة بقيد تسوية
+  app.post('/documents/services', auth, async (req, reply) => {
+    if (!isFinancial(req) || !canEditBilling(req.user)) return deny(reply);
+    try {
+      const parsed = addBillingServiceSchema.safeParse(req.body);
+      if (!parsed.success) throw parsed.error;
+      const d = parsed.data;
+      if (d.mode === 'REVISE_INVOICE') {
+        if (!canReviseServiceInvoice(req.user)) return deny(reply);
+        if (!d.targetInvoiceId) return sendError(reply, 400, 'اختر الفاتورة المعتمدة المراد إضافة الخدمة إليها', 'VALIDATION');
+        if (d.expectedRevision == null) return sendError(reply, 400, 'رقم تعديل الفاتورة مطلوب', 'VALIDATION');
+        if (d.unitPrice == null || d.unitPrice < 0) return sendError(reply, 400, 'سعر الوحدة مطلوب لتسوية الفاتورة المعتمدة', 'VALIDATION');
+        const rev = await tx((c) => reviseServiceInvoice(c, req.user!.companyId, req.user!.sub, d.targetInvoiceId!, {
+          requestId: d.requestId ?? randomUUID(),
+          expectedRevision: d.expectedRevision,
+          reason: d.reason,
+          lines: [],
+          addServices: [{
+            serviceId: d.serviceId ?? null,
+            manualServiceName: d.manualServiceName ?? null,
+            saveToCatalog: d.saveToCatalog,
+            jobId: d.jobId,
+            batchId: d.batchId ?? null,
+            scope: d.scope,
+            pricingUnit: d.pricingUnit,
+            quantity: d.billableQty ?? null,
+            unitPrice: d.unitPrice,
+            overrideReason: d.overrideReason ?? null,
+            addedReason: d.reason,
+            confirmDuplicate: d.confirmDuplicate,
+            soldPolicy: d.soldPolicy ?? 'COGS',
+          }],
+        }, {
+          canCancel: canCancelInvoiceService(req.user),
+          canManageCatalog: canManageCatalog(req.user),
+          role: req.user!.role,
+          customPerms: req.user!.customPerms,
+          matrix: req.user!.matrix,
+        }));
+        return reply.status(rev.duplicate ? 200 : 201).send({ ok: true, data: { mode: 'REVISE_INVOICE', duplicate: Boolean(rev.duplicate), revision: rev } });
+      }
+      if (d.mode === 'SUPPLEMENTAL_INVOICE' && !canCreateBillingInvoice(req.user)) return deny(reply);
+      const out = await tx((c) => addBillingService(c, req.user!.companyId, req.user!, d));
+      return reply.status(out.duplicate ? 200 : 201).send({ ok: true, data: { mode: d.mode, ...out } });
+    } catch (e) { return handle(reply, e); }
+  });
   app.get('/invoices', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);
     return reply.send({ ok: true, data: await listServiceInvoices(getPool(), req.user!.companyId, (req.query as Record<string, string>).supplierId || null) });
   });
   app.post('/invoices', auth, async (req, reply) => {
-    if (!isFinancial(req)) return deny(reply);
+    if (!isFinancial(req) || !canCreateBillingInvoice(req.user)) return deny(reply);
     try { return reply.status(201).send({ ok: true, data: await tx((c) => createServiceInvoices(c, req.user!.companyId, req.user!.sub, req.body)) }); } catch (e) { return handle(reply, e); }
   });
   // فاتورة خدمات مصنعية مستقلة (بلا إرسالية أو استلام): لا حركة مخزنية ولا صنف وهمي
@@ -288,7 +396,7 @@ export const externalBillingRoutes: FastifyPluginAsync = async (app) => {
   // سياق تعديل الفاتورة المعتمدة (بنودها بخاماتها وألوانها وكمياتها) وسجل عملياتها
   app.get('/invoices/:id/edit-context', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);
-    try { return reply.send({ ok: true, data: { ...(await getInvoiceEditContext(getPool(), req.user!.companyId, idParam(req))), canRevise: canReviseServiceInvoice(req.user), canCancelService: canCancelInvoiceService(req.user) } }); } catch (e) { return handle(reply, e); }
+    try { return reply.send({ ok: true, data: { ...(await getInvoiceEditContext(getPool(), req.user!.companyId, idParam(req))), canRevise: canReviseServiceInvoice(req.user), canCancelService: canCancelInvoiceService(req.user), canManageCatalog: canManageCatalog(req.user) } }); } catch (e) { return handle(reply, e); }
   });
   app.get('/invoices/:id/revisions', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);
@@ -307,7 +415,7 @@ export const externalInvoiceRevisionRoutes: FastifyPluginAsync = async (app) => 
   app.post('/:id/revise', auth, async (req, reply) => {
     if (!isFinancial(req) || !canReviseServiceInvoice(req.user)) return deny(reply);
     const { dryRun, ...body } = (req.body ?? {}) as Record<string, unknown>;
-    const perms = { canCancel: canCancelInvoiceService(req.user) };
+    const perms = { canCancel: canCancelInvoiceService(req.user), canManageCatalog: canManageCatalog(req.user), role: req.user!.role, customPerms: req.user!.customPerms, matrix: req.user!.matrix };
     try {
       if (dryRun === true) {
         const c = await getPool().connect();

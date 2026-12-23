@@ -12,6 +12,7 @@ import { resolveNodeStages, stageForNewNode, visibleIdsForStage } from '../servi
 import { operationalNodeSql } from '../utils/operationalNodeSql.js';
 import { parseFabricStage } from '../utils/fabricStageResolve.js';
 import { deleteCategoryNode } from '../services/fabricCategoryDeleteService.js';
+import { acquireTaxonomyLock, checkCategoryActiveUsage } from '../services/taxonomyHistorySnapshot.js';
 import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 
 const categoryBody = z.object({
@@ -103,6 +104,7 @@ const OPERATIONAL_NODE_SQL = operationalNodeSql('c');
 
 export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
   app.post('/sync-from-materials', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canTaxonomy(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { companyId } = req.user!;
     const client = await getPool().connect();
     try {
@@ -258,6 +260,7 @@ export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
 
   app.post('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
+    if (!canTaxonomy(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const parsed = categoryBody.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const d = parsed.data;
@@ -332,6 +335,7 @@ export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
 
   app.put('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
+    if (!canTaxonomy(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { id } = req.params as { id: string };
     const parsed = categoryBody.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
@@ -410,11 +414,27 @@ export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
           name: row.rows[0]!.name as string,
         };
 
-        const syncResult = await syncCategoryUpdateToMasterData(client, companyId, before, after);
+        const rawBody = (req.body ?? {}) as { regenerateBarcode?: boolean; targetItemIds?: string[]; targetCartelaIds?: string[]; updateStock?: boolean; updateCartelas?: boolean };
+        const regen = rawBody.regenerateBarcode === true;
+        if (regen && !canTaxonomy(req.user, 'approve_bulk')) {
+          await client.query('ROLLBACK').catch(() => undefined);
+          return sendError(reply, 403, 'إعادة توليد الباركود تتطلب صلاحية مستقلة وموافقة صريحة', 'FORBIDDEN');
+        }
+        const syncResult = await syncCategoryUpdateToMasterData(client, companyId, before, after, {
+          preserveBarcodes: !regen,
+          targetItemIds: Array.isArray(rawBody.targetItemIds) ? rawBody.targetItemIds : undefined,
+          targetCartelaIds: Array.isArray(rawBody.targetCartelaIds) ? rawBody.targetCartelaIds : undefined,
+          updateStock: rawBody.updateStock,
+          updateCartelas: rawBody.updateCartelas,
+          userId: req.user!.sub ?? null,
+        });
         await client.query('COMMIT');
         return reply.send({ ok: true, data: { ...row.rows[0], sync: syncResult } });
       } catch (e) {
         await client.query('ROLLBACK').catch(() => undefined);
+        const x = e as { code?: string; message?: string };
+        if (x.code === 'CONFLICT' || x.code === '23505' || x.code === 'P0001') return sendError(reply, 409, x.message || 'تعارض تصنيف', 'CONFLICT');
+        if (x.code === 'VALIDATION') return sendError(reply, 400, x.message || ArabicErrors.validation, 'VALIDATION');
         throw e;
       } finally {
         client.release();
@@ -448,14 +468,31 @@ export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
 
   app.patch('/:id/toggle-status', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
+    if (!canTaxonomy(req.user, 'delete')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { id } = req.params as { id: string };
-    const pool = getPool();
-    const row = await pool.query(
-      `UPDATE fabric_categories SET is_active=NOT is_active,updated_at=now()
-       WHERE id=$1 AND company_id=$2 RETURNING id,is_active`,
-      [id, companyId],
-    );
-    if (!row.rows.length) return sendError(reply, 404, 'التصنيف غير موجود', 'NOT_FOUND');
-    return reply.send({ ok: true, data: row.rows[0] });
+    if (!z.string().uuid().safeParse(id).success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      await acquireTaxonomyLock(client, `cat|${companyId}|${id}`);
+      const cur = await client.query<{ is_active: boolean }>('SELECT is_active FROM fabric_categories WHERE id=$1 AND company_id=$2 FOR UPDATE', [id, companyId]);
+      if (!cur.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 404, 'التصنيف غير موجود', 'NOT_FOUND'); }
+      if (cur.rows[0].is_active) {
+        const usage = await checkCategoryActiveUsage(client, companyId, id, { activeRollsOnly: true });
+        if (usage.used) {
+          await client.query('ROLLBACK');
+          return reply.status(409).send({ ok: false, error: `لا يمكن تعطيل التصنيف: ${usage.blockers.join('؛ ')}`, message: `لا يمكن تعطيل التصنيف: ${usage.blockers.join('؛ ')}`, code: 'CONFLICT', blockers: usage.blockers });
+        }
+      }
+      const row = await client.query(
+        `UPDATE fabric_categories SET is_active=NOT is_active,updated_at=now() WHERE id=$1 AND company_id=$2 RETURNING id,is_active`,
+        [id, companyId],
+      );
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: row.rows[0] });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally { client.release(); }
   });
 };

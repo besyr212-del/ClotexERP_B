@@ -294,7 +294,7 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
               r.item_id, s.id AS svc_id, s.service_id AS svc_catalog, s.basis AS svc_basis,
               (SELECT sum(a.length_m)::float FROM external_job_return_allocations a WHERE a.return_line_id=q.id) AS sent_m
          FROM external_job_return_lines q JOIN fabric_rolls r ON r.id=q.result_roll_id AND r.company_id=q.company_id
-         JOIN external_job_services s ON s.job_id=q.job_id AND s.company_id=q.company_id
+         JOIN external_job_services s ON s.job_id=q.job_id AND s.company_id=q.company_id AND COALESCE(s.added_at_billing, false) = false
         WHERE q.company_id=$1 AND ($2::uuid IS NULL OR q.job_id=$2)
           AND (EXISTS (SELECT 1 FROM external_job_return_line_services x WHERE x.return_line_id=q.id AND x.service_id=s.id)
                OR (NOT EXISTS (SELECT 1 FROM external_job_return_line_services x2 WHERE x2.return_line_id=q.id)
@@ -380,9 +380,14 @@ export async function listBillingLines(db: Db, companyId: string, f: BillingFilt
             b.suggested_price::float AS suggested_price, b.suggested_currency, b.unit_price::float AS unit_price, b.currency_code, b.total::float AS total, b.exclude_note, b.invoice_id, inv.invoice_no AS invoice_no, inv.supplier_invoice_no,
             j.sent_date::text AS sent_date, i.design_code AS item_design_code,
             (SELECT sl.slip_no FROM intake_dispatch_slips sl WHERE sl.return_batch_id=b.batch_id AND sl.company_id=b.company_id ORDER BY sl.created_at LIMIT 1) AS receipt_no,
-            js.name AS received_service_name,
-            CASE WHEN j.job_kind='LEGACY_RECEIPT' OR js.added_at_receipt THEN NULL ELSE js.name END AS sent_service_name,
+            CASE WHEN js.added_at_billing THEN NULL ELSE js.name END AS received_service_name,
+            CASE WHEN j.job_kind='LEGACY_RECEIPT' OR js.added_at_receipt OR js.added_at_billing THEN NULL ELSE js.name END AS sent_service_name,
             (j.job_kind='LEGACY_RECEIPT') AS sent_unknown_legacy,
+            b.origin, b.scope_type, b.added_reason, b.added_at::text AS added_at, b.is_manual_service, b.duplicate_confirmed, b.roll_count_selected, b.sold_cost_policy, j.qty_unit,
+            inv.parent_invoice_id, (SELECT pi.invoice_no FROM external_service_invoices pi WHERE pi.id=inv.parent_invoice_id) AS parent_invoice_no,
+            (SELECT array_agg(br.roll_id) FROM external_service_billing_rolls br WHERE br.billing_line_id=b.id) AS selected_roll_ids,
+            (SELECT string_agg(DISTINCT r.barcode, '، ' ORDER BY r.barcode) FROM external_service_billing_rolls br JOIN fabric_rolls r ON r.id=br.roll_id WHERE br.billing_line_id=b.id) AS selected_barcodes,
+            (SELECT string_agg(DISTINCT fc.name_ar, '، ') FROM external_service_billing_rolls br JOIN fabric_rolls r ON r.id=br.roll_id LEFT JOIN fabric_colors fc ON fc.id=r.color_id WHERE br.billing_line_id=b.id) AS selected_colors,
             b.approved_service_id, ap.name AS approved_service_name, COALESCE(b.approved_service_id, js.service_id) AS billed_service_catalog_id, COALESCE(ap.name, js.name) AS billed_service_name,
             b.service_changed_at::text AS service_changed_at, b.service_change_reason,
             (SELECT json_build_object('price', x.unit_price::float, 'currency', x.currency_code, 'unit', x.pricing_unit, 'date', COALESCE(x.priced_at, x.created_at)::date::text, 'invoiceNo', iv.invoice_no, 'itemName', xi.name, 'sameItem', x.fabric_item_id IS NOT DISTINCT FROM b.fabric_item_id)
@@ -470,14 +475,17 @@ export async function listBillingServiceChanges(db: Db, companyId: string, lineI
 /** تفاصيل فاتورة خدمات: كل بنودها وخدماتها ومراجع الاستلام المرتبطة (سطر واحد بالسجل، التفاصيل عند الفتح). */
 export async function getServiceInvoiceDetail(db: Db, companyId: string, invoiceId: string) {
   const inv = (await db.query(
-    `SELECT i.id, i.invoice_no, i.source, i.unlinked_reason, i.supplier_id, s.name AS supplier_name, i.supplier_invoice_no, i.supplier_invoice_date::text AS supplier_invoice_date, i.currency_code, i.total::float AS total, COALESCE(i.subtotal, i.total)::float AS subtotal, i.discount_type, i.discount_value::float AS discount_value, i.discount_amount::float AS discount_amount, i.tax_type, i.tax_value::float AS tax_value, i.tax_amount::float AS tax_amount, i.status, i.attachments, i.notes, i.created_at::text AS created_at
+    `SELECT i.id, i.invoice_no, i.source, i.unlinked_reason, i.supplier_id, s.name AS supplier_name, i.supplier_invoice_no, i.supplier_invoice_date::text AS supplier_invoice_date, i.currency_code, i.total::float AS total, COALESCE(i.subtotal, i.total)::float AS subtotal, i.discount_type, i.discount_value::float AS discount_value, i.discount_amount::float AS discount_amount, i.tax_type, i.tax_value::float AS tax_value, i.tax_amount::float AS tax_amount, i.status, i.revision_no, i.parent_invoice_id, (SELECT pi.invoice_no FROM external_service_invoices pi WHERE pi.id=i.parent_invoice_id) AS parent_invoice_no, i.supplemental_for_job_id, i.supplemental_for_batch_id, i.attachments, i.notes, i.created_at::text AS created_at
        FROM external_service_invoices i JOIN suppliers s ON s.id=i.supplier_id WHERE i.id=$1 AND i.company_id=$2`, [invoiceId, companyId])).rows[0];
   if (!inv) fail('الفاتورة غير موجودة', 'NOT_FOUND');
   const lines = (await db.query(
     `SELECT b.id, b.job_id, j.job_no, j.job_kind, bt.id AS batch_id, bt.dye_paper_no AS supplier_paper_no, bt.received_at::text AS received_at,
             (SELECT sl.slip_no FROM intake_dispatch_slips sl WHERE sl.return_batch_id=b.batch_id AND sl.company_id=b.company_id ORDER BY sl.created_at LIMIT 1) AS receipt_no,
             js.name AS received_service_name, COALESCE(ap.name, js.name) AS billed_service_name, (b.approved_service_id IS NOT NULL) AS service_changed, b.service_change_reason,
-            i.name AS item_name, i.design_code AS item_design_code, b.pricing_unit, b.billable_qty::float AS billable_qty, b.unit_price::float AS unit_price, b.currency_code, b.total::float AS total
+            i.name AS item_name, i.design_code AS item_design_code, b.pricing_unit, b.billable_qty::float AS billable_qty, b.unit_price::float AS unit_price, b.currency_code, b.total::float AS total,
+            b.origin, b.scope_type, b.added_reason, b.roll_count_selected, b.is_manual_service, b.duplicate_confirmed,
+            (SELECT string_agg(DISTINCT r.barcode, '، ' ORDER BY r.barcode) FROM external_service_billing_rolls br JOIN fabric_rolls r ON r.id=br.roll_id WHERE br.billing_line_id=b.id) AS selected_barcodes,
+            (SELECT string_agg(DISTINCT fc.name_ar, '، ') FROM external_service_billing_rolls br JOIN fabric_rolls r ON r.id=br.roll_id LEFT JOIN fabric_colors fc ON fc.id=r.color_id WHERE br.billing_line_id=b.id) AS selected_colors
        FROM external_service_billing_lines b JOIN external_jobs j ON j.id=b.job_id JOIN external_job_services js ON js.id=b.job_service_id
        LEFT JOIN external_job_preparation_types ap ON ap.id=b.approved_service_id LEFT JOIN fabric_items i ON i.id=b.fabric_item_id LEFT JOIN external_job_return_batches bt ON bt.id=b.batch_id
       WHERE b.company_id=$1 AND b.invoice_id=$2 ORDER BY j.job_no, bt.received_at, js.name, i.name`, [companyId, invoiceId])).rows;
@@ -553,15 +561,26 @@ export function computeInvoiceAdjust(subtotal: number, discount?: Adjust | null,
   if (!(net > 0)) fail('صافي المستحق يجب أن يكون أكبر من صفر');
   return { subtotal: sub, discountAmount: d, afterDiscount: after, taxAmount: t, net };
 }
+export type SoldCostPolicy = 'EXPENSE' | 'COGS';
 const invoiceInput = z.object({
   discount: adjustS.optional(), tax: adjustS.optional(),
   supplierId: uuid, supplierInvoiceNo: z.string().trim().min(1).max(100), supplierInvoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), lineIds: z.array(uuid).min(1).max(1000),
   attachments: z.array(attachmentS).max(10).default([]), notes: z.string().trim().max(1000).optional(), acknowledgeUnknownBilling: z.boolean().optional(), acknowledgeOpeningBalance: z.boolean().optional(),
+  soldPolicy: z.enum(['EXPENSE', 'COGS']).optional(),
+  parentInvoiceId: uuid.optional().nullable(),
+  supplementalForJobId: uuid.optional().nullable(),
+  supplementalForBatchId: uuid.optional().nullable(),
 }).strict();
 // ───────────── تحميل تكلفة الخدمات المفوترة على الأتواب المستفيدة (التكلفة الرسمية) ─────────────
 const CAP_STATUSES = ['AVAILABLE', 'RESERVED', 'DAMAGED'];
-interface LoadPlan { lineId: string; rollId: string; share: number; capInv: number; expInv: number; reason: string | null; rollCcy: string | null; rate: number | null; remaining: number | null; before: number | null; after: number | null; delta: number }
-type BillingRow = { id: string; job_id: string; job_service_id: string; fabric_item_id: string | null; batch_id: string | null; pricing_unit: PricingUnit; total: string; currency_code: string };
+export interface LoadPlan {
+  lineId: string; rollId: string; barcode?: string; itemName?: string | null; colorName?: string | null;
+  share: number; capInv: number; cogsInv: number; expInv: number; soldPolicy: SoldCostPolicy;
+  reason: string | null; rollCcy: string | null; rate: number | null;
+  originalQty: number; remaining: number | null; soldPct: number;
+  before: number | null; after: number | null; delta: number;
+}
+export type BillingRow = { id: string; job_id: string; job_service_id: string; fabric_item_id: string | null; batch_id: string | null; pricing_unit: PricingUnit; total: string; currency_code: string; origin?: string | null; sold_cost_policy?: SoldCostPolicy | null };
 
 async function unitsPerUsd(db: PoolClient, companyId: string, ccy: string): Promise<number | null> {
   if (ccy === 'USD') return 1;
@@ -569,28 +588,55 @@ async function unitsPerUsd(db: PoolClient, companyId: string, ccy: string): Prom
   return r && r > 0 ? Number(r) : null;
 }
 /**
- * يوزّع قيمة كل بند فوترة على الأتواب التي نُفّذت عليها الخدمة فعلاً (لكل توب خدماته؛ ليس كل الإرسالية)، بنسبة كمية التسعير (متر/كيلو/توب/متر للمبلغ الثابت).
- * الجزء الخاص بالمتبقي من الأتواب في المخزون يُحمَّل على تكلفتها الرسمية (بتحويل معتمد من أسعار الصرف المحاسبية عند اختلاف العملة)؛
- * وما بيع منه أو شُطب أو لا تكلفة أساس معلومة له أو لا سعر صرف له يُرحَّل لمصروف الأجرة (لا تعديل لتكاليف تاريخية ولا اختلاق).
+ * يوزّع قيمة كل بند فوترة على الأتواب التي نُفّذت عليها الخدمة فعلاً (للخدمات المضافة بعد الاستلام من external_service_billing_rolls،
+ * ولخدمات الاستلام الأصلية من external_job_return_line_services)، بنسبة كمية التسعير (متر/كيلو/توب/مقدار المهمة للمبلغ الثابت).
+ * الجزء الخاص بالمتبقي من الأتواب في المخزون يُحمَّل على تكلفتها الرسمية (بتحويل معتمد عند اختلاف العملة)؛
+ * وما بيع منه أو استُهلك جزئياً يُعالج حسب السياسة المعتمدة (EXPENSE: مصروف أجرة، أو COGS: تكلفة المبيعات).
  */
-async function planCostLoads(db: PoolClient, companyId: string, invoiceCcy: string, lines: BillingRow[]): Promise<LoadPlan[]> {
+export async function planCostLoads(
+  db: PoolClient, companyId: string, invoiceCcy: string, lines: BillingRow[],
+  opts: { soldPolicy?: SoldCostPolicy; forUpdate?: boolean } = {},
+): Promise<LoadPlan[]> {
   const out: LoadPlan[] = [];
   const rateCache = new Map<string, number | null>();
   const rate = async (c: string) => { if (!rateCache.has(c)) rateCache.set(c, await unitsPerUsd(db, companyId, c)); return rateCache.get(c)!; };
+  const lockSql = opts.forUpdate === false ? '' : ' FOR UPDATE OF r';
   for (const l of lines) {
-    const svc = (await db.query<{ id: string }>('SELECT id FROM external_job_services WHERE id=$1', [l.job_service_id])).rows[0];
-    const ben = (await db.query<{ roll_id: string; len: number; kg: number | null; status: string; cur_len: number; unit_cost: number | null; ccy: string | null }>(
-      `SELECT q.result_roll_id AS roll_id, q.length_m::float AS len, q.weight_kg::float AS kg, r.status, r.length_m::float AS cur_len, r.unit_cost::float AS unit_cost, r.currency_code AS ccy
-         FROM external_job_return_lines q JOIN fabric_rolls r ON r.id=q.result_roll_id AND r.company_id=q.company_id
-        WHERE q.company_id=$1 AND q.job_id=$2 AND ($3::uuid IS NULL OR q.batch_id=$3) AND ($4::uuid IS NULL OR r.item_id=$4)
-          AND (EXISTS (SELECT 1 FROM external_job_return_line_services x WHERE x.return_line_id=q.id AND x.service_id=$5)
-               OR (NOT EXISTS (SELECT 1 FROM external_job_return_line_services x2 WHERE x2.return_line_id=q.id)
-                   AND EXISTS (SELECT 1 FROM external_job_return_services bs WHERE bs.batch_id=q.batch_id AND bs.service_id=$5)))
-        ORDER BY q.id
-        FOR UPDATE OF r`, [companyId, l.job_id, l.batch_id, l.fabric_item_id, svc?.id ?? l.job_service_id])).rows;
+    const jobRow = (await db.query<{ qty_unit: string }>('SELECT qty_unit FROM external_jobs WHERE id=$1 AND company_id=$2', [l.job_id, companyId])).rows[0];
+    const isKgJob = jobRow?.qty_unit === 'KG';
+    const soldPolicy: SoldCostPolicy = opts.soldPolicy ?? (l.sold_cost_policy === 'COGS' ? 'COGS' : 'EXPENSE');
+    let ben: Array<{ roll_id: string; barcode: string; item_name: string | null; color_name: string | null; len: number; kg: number | null; status: string; cur_len: number; unit_cost: number | null; ccy: string | null }>;
+    if (l.origin === 'BILLING_ADDED') {
+      ben = (await db.query(
+        `SELECT br.roll_id, r.barcode, fi.name AS item_name, fc.name_ar AS color_name,
+                COALESCE(q.length_m, r.length_m)::float AS len, q.weight_kg::float AS kg,
+                r.status, r.length_m::float AS cur_len, r.unit_cost::float AS unit_cost, r.currency_code AS ccy
+           FROM external_service_billing_rolls br
+           JOIN fabric_rolls r ON r.id=br.roll_id AND r.company_id=br.company_id
+           LEFT JOIN external_job_return_lines q ON q.id=br.return_line_id AND q.company_id=br.company_id
+           LEFT JOIN fabric_items fi ON fi.id=r.item_id
+           LEFT JOIN fabric_colors fc ON fc.id=r.color_id
+          WHERE br.company_id=$1 AND br.billing_line_id=$2
+          ORDER BY r.barcode, br.id${lockSql}`, [companyId, l.id])).rows;
+    } else {
+      const svc = (await db.query<{ id: string }>('SELECT id FROM external_job_services WHERE id=$1', [l.job_service_id])).rows[0];
+      ben = (await db.query(
+        `SELECT q.result_roll_id AS roll_id, r.barcode, fi.name AS item_name, fc.name_ar AS color_name,
+                q.length_m::float AS len, q.weight_kg::float AS kg,
+                r.status, r.length_m::float AS cur_len, r.unit_cost::float AS unit_cost, r.currency_code AS ccy
+           FROM external_job_return_lines q
+           JOIN fabric_rolls r ON r.id=q.result_roll_id AND r.company_id=q.company_id
+           LEFT JOIN fabric_items fi ON fi.id=r.item_id
+           LEFT JOIN fabric_colors fc ON fc.id=r.color_id
+          WHERE q.company_id=$1 AND q.job_id=$2 AND ($3::uuid IS NULL OR q.batch_id=$3) AND ($4::uuid IS NULL OR r.item_id=$4)
+            AND (EXISTS (SELECT 1 FROM external_job_return_line_services x WHERE x.return_line_id=q.id AND x.service_id=$5)
+                 OR (NOT EXISTS (SELECT 1 FROM external_job_return_line_services x2 WHERE x2.return_line_id=q.id)
+                     AND EXISTS (SELECT 1 FROM external_job_return_services bs WHERE bs.batch_id=q.batch_id AND bs.service_id=$5)))
+          ORDER BY q.id${lockSql}`, [companyId, l.job_id, l.batch_id, l.fabric_item_id, svc?.id ?? l.job_service_id])).rows;
+    }
     if (!ben.length) continue;
-    const useKg = l.pricing_unit === 'KG' && ben.every((b) => b.kg != null && b.kg > 0);
-    const w = ben.map((b) => (l.pricing_unit === 'ROLL' ? 1 : useKg ? b.kg! : b.len));
+    const useKg = l.pricing_unit === 'KG' && !isKgJob && ben.every((b) => b.kg != null && b.kg > 0);
+    const w = ben.map((b) => (l.pricing_unit === 'ROLL' ? 1 : useKg ? b.kg! : (b.len > 0 ? b.len : 1)));
     const W = w.reduce((n, x) => n + x, 0) || 1;
     const total = Number(l.total);
     let left = round2(total);
@@ -601,6 +647,7 @@ async function planCostLoads(db: PoolClient, companyId: string, invoiceCcy: stri
     });
     for (const b of ben as Array<(typeof ben)[number] & { share: number }>) {
       let frac = CAP_STATUSES.includes(b.status) && b.len > 0 ? Math.min(1, b.cur_len / b.len) : 0;
+      const origFrac = frac;
       let reason: string | null = frac === 0 ? (b.status === 'INACTIVE' ? 'WRITTEN_OFF' : 'SOLD') : frac < 1 ? 'PARTIAL_SOLD' : null;
       let rr: number | null = null;
       if (frac > 0 && (b.unit_cost == null || !b.ccy)) { frac = 0; reason = 'NO_BASE_COST'; }
@@ -608,15 +655,27 @@ async function planCostLoads(db: PoolClient, companyId: string, invoiceCcy: stri
         const ri = await rate(invoiceCcy), rb = await rate(String(b.ccy));
         if (!ri || !rb) { frac = 0; reason = 'NO_RATE'; } else rr = rb / ri;
       }
-      const capInv = round2(b.share * frac), expInv = round2(b.share - capInv);
+      const capInv = round2(b.share * frac);
+      const nonCap = round2(b.share - capInv);
+      const isSoldReason = reason === 'SOLD' || reason === 'PARTIAL_SOLD';
+      const cogsInv = isSoldReason && soldPolicy === 'COGS' ? nonCap : 0;
+      const expInv = round2(nonCap - cogsInv);
       const capRoll = capInv * (rr ?? 1);
       const delta = frac > 0 && b.cur_len > 0 ? capRoll / b.cur_len : 0;
-      out.push({ lineId: l.id, rollId: b.roll_id, share: b.share, capInv, expInv, reason, rollCcy: b.ccy, rate: rr, remaining: b.cur_len, before: b.unit_cost, after: frac > 0 && b.unit_cost != null ? Math.round((b.unit_cost + delta) * 10000) / 10000 : b.unit_cost, delta });
+      out.push({
+        lineId: l.id, rollId: b.roll_id, barcode: b.barcode, itemName: b.item_name, colorName: b.color_name,
+        share: b.share, capInv, cogsInv, expInv, soldPolicy, reason, rollCcy: b.ccy, rate: rr,
+        originalQty: b.len, remaining: b.cur_len, soldPct: Math.round((1 - origFrac) * 10000) / 100,
+        before: b.unit_cost, after: frac > 0 && b.unit_cost != null ? Math.round((b.unit_cost + delta) * 10000) / 10000 : b.unit_cost, delta,
+      });
     }
   }
   return out;
 }
-async function applyCostLoads(db: PoolClient, companyId: string, invoiceId: string, ccy: string, plans: LoadPlan[]) {
+export async function applyCostLoads(
+  db: PoolClient, companyId: string, invoiceId: string, ccy: string, plans: LoadPlan[],
+  opts: { createdInRevisionId?: string | null } = {},
+) {
   for (const p of plans) {
     // أكثر من خدمة على التوب نفسه بفاتورة واحدة: تتراكم فوق التكلفة الحالية (لا تُستبدل)
     let before = p.before, after = p.after;
@@ -627,8 +686,9 @@ async function applyCostLoads(db: PoolClient, companyId: string, invoiceId: stri
       if (after != null) await db.query('UPDATE fabric_rolls SET unit_cost=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [p.rollId, companyId, after]);
     }
     await db.query(
-      `INSERT INTO external_service_cost_loads (company_id,invoice_id,billing_line_id,roll_id,share_amount,invoice_currency,capitalized_amount,expensed_amount,expense_reason,roll_currency,rate_used,remaining_len_m,unit_cost_before,unit_cost_after,delta_per_m)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, [companyId, invoiceId, p.lineId, p.rollId, p.share, ccy, p.capInv, p.expInv, p.reason, p.rollCcy, p.rate, p.remaining, before, after, p.delta]);
+      `INSERT INTO external_service_cost_loads (company_id,invoice_id,billing_line_id,roll_id,share_amount,invoice_currency,capitalized_amount,cogs_amount,expensed_amount,sold_policy,expense_reason,roll_currency,rate_used,remaining_len_m,unit_cost_before,unit_cost_after,delta_per_m,created_in_revision_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+      [companyId, invoiceId, p.lineId, p.rollId, p.share, ccy, p.capInv, p.cogsInv, p.expInv, p.soldPolicy, p.reason, p.rollCcy, p.rate, p.remaining, before, after, p.delta, opts.createdInRevisionId ?? null]);
   }
 }
 
@@ -699,7 +759,12 @@ export async function createServiceInvoices(db: PoolClient, companyId: string, u
     `INSERT INTO external_billing_acks (company_id,job_id,kind,fingerprint,reason,acknowledged_by) VALUES ($1,$2,$3,$4,$5,$6)`, [companyId, r.jobId, r.kind, r.fp, input.notes || 'مراجعة عند الاعتماد', userId]);
   const byCur = new Map<string, typeof lines>();
   for (const l of lines) (byCur.get(l.currency_code) ?? byCur.set(l.currency_code, []).get(l.currency_code)!).push(l);
-  const out: Array<{ id: string; invoiceNo: string; currency: string; total: number; lines: number; capitalized: number; expensed: number }> = [];
+  if (input.parentInvoiceId) {
+    const pInv = (await db.query('SELECT supplier_id FROM external_service_invoices WHERE id=$1 AND company_id=$2', [input.parentInvoiceId, companyId])).rows[0];
+    if (!pInv) fail('الفاتورة الأصلية المرتبطة غير موجودة', 'NOT_FOUND');
+    if (pInv.supplier_id !== input.supplierId) fail('الفاتورة الأصلية المرتبطة تتبع مورداً آخر');
+  }
+  const out: Array<{ id: string; invoiceNo: string; currency: string; total: number; lines: number; capitalized: number; cogs: number; expensed: number; parentInvoiceId: string | null; rolls: LoadPlan[] }> = [];
   if (byCur.size > 1 && (input.discount?.type === 'FIXED' || input.tax?.type === 'FIXED')) fail('الخصم/الضريبة الثابتان لا يصحّان مع أكثر من عملة؛ استعمل النسبة أو أنشئ فاتورة لكل عملة');
   for (const [cur, ls] of byCur) {
     const subtotal = round2(ls.reduce((n, l) => n + Number(l.total), 0));
@@ -710,18 +775,21 @@ export async function createServiceInvoices(db: PoolClient, companyId: string, u
     let inv: { id: string };
     try {
       inv = (await db.query(
-        `INSERT INTO external_service_invoices (company_id,invoice_no,supplier_id,supplier_invoice_no,supplier_invoice_date,currency_code,total,attachments,notes,created_by,subtotal,discount_type,discount_value,discount_amount,tax_type,tax_value,tax_amount)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`, [companyId, invoiceNo, input.supplierId, input.supplierInvoiceNo, input.supplierInvoiceDate, cur, total, JSON.stringify(input.attachments), input.notes || null, userId, adj.subtotal, adj.discountAmount > 0 ? input.discount!.type : null, adj.discountAmount > 0 ? input.discount!.value : null, adj.discountAmount, adj.taxAmount > 0 ? input.tax!.type : null, adj.taxAmount > 0 ? input.tax!.value : null, adj.taxAmount])).rows[0];
+        `INSERT INTO external_service_invoices (company_id,invoice_no,supplier_id,supplier_invoice_no,supplier_invoice_date,currency_code,total,attachments,notes,created_by,subtotal,discount_type,discount_value,discount_amount,tax_type,tax_value,tax_amount,parent_invoice_id,supplemental_for_job_id,supplemental_for_batch_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
+        [companyId, invoiceNo, input.supplierId, input.supplierInvoiceNo, input.supplierInvoiceDate, cur, total, JSON.stringify(input.attachments), input.notes || null, userId, adj.subtotal, adj.discountAmount > 0 ? input.discount!.type : null, adj.discountAmount > 0 ? input.discount!.value : null, adj.discountAmount, adj.taxAmount > 0 ? input.tax!.type : null, adj.taxAmount > 0 ? input.tax!.value : null, adj.taxAmount, input.parentInvoiceId ?? null, input.supplementalForJobId ?? null, input.supplementalForBatchId ?? null])).rows[0];
     } catch (e) {
       if ((e as { code?: string }).code === '23505') fail('فاتورة المورد بهذا الرقم والعملة مسجّلة مسبقاً؛ لا تُكرَّر المديونية', 'DUPLICATE');
       throw e;
     }
-    const plans = await planCostLoads(db, companyId, cur, (ls as unknown as BillingRow[]).map((l) => (factor === 1 ? l : { ...l, total: round2(Number(l.total) * factor) as never })));
+    const plans = await planCostLoads(db, companyId, cur, (ls as unknown as BillingRow[]).map((l) => (factor === 1 ? l : { ...l, total: round2(Number(l.total) * factor) as never })), { soldPolicy: input.soldPolicy });
     const capitalized = round2(plans.reduce((n, p) => n + p.capInv, 0));
-    await postExternalServiceInvoiceToGl(db, { companyId, invoiceId: inv.id, invoiceNo, supplierInvoiceNo: input.supplierInvoiceNo, entryDate: input.supplierInvoiceDate, supplierId: input.supplierId, amount: total, currencyCode: cur, userId, inventoryAmount: capitalized });
+    const cogs = round2(plans.reduce((n, p) => n + p.cogsInv, 0));
+    const expensed = round2(total - capitalized - cogs);
+    await postExternalServiceInvoiceToGl(db, { companyId, invoiceId: inv.id, invoiceNo, supplierInvoiceNo: input.supplierInvoiceNo, entryDate: input.supplierInvoiceDate, supplierId: input.supplierId, amount: total, currencyCode: cur, userId, inventoryAmount: capitalized, cogsAmount: cogs });
     await applyCostLoads(db, companyId, inv.id, cur, plans);
-    await db.query(`UPDATE external_service_billing_lines SET status='INVOICED', invoice_id=$2 WHERE company_id=$1 AND id = ANY($3::uuid[])`, [companyId, inv.id, ls.map((l) => l.id)]);
-    out.push({ id: inv.id, invoiceNo, currency: cur, total, lines: ls.length, capitalized, expensed: round2(total - capitalized) });
+    await db.query(`UPDATE external_service_billing_lines SET status='INVOICED', invoice_id=$2, sold_cost_policy=COALESCE($4::text, sold_cost_policy) WHERE company_id=$1 AND id = ANY($3::uuid[])`, [companyId, inv.id, ls.map((l) => l.id), input.soldPolicy ?? null]);
+    out.push({ id: inv.id, invoiceNo, currency: cur, total, lines: ls.length, capitalized, cogs, expensed, parentInvoiceId: input.parentInvoiceId ?? null, rolls: plans });
   }
   return out;
 }
@@ -824,7 +892,7 @@ export async function bulkLinkSupplierServices(db: Db, companyId: string, userId
 
 export async function listServiceInvoices(db: Db, companyId: string, supplierId?: string | null) {
   return (await db.query(
-    `SELECT i.id, i.invoice_no, i.source, i.unlinked_reason, i.supplier_id, s.name AS supplier_name, i.supplier_invoice_no, i.supplier_invoice_date::text AS supplier_invoice_date, i.currency_code, i.total::float AS total, i.status, i.attachments, i.notes, i.created_at::text AS created_at,
+    `SELECT i.id, i.invoice_no, i.source, i.unlinked_reason, i.supplier_id, s.name AS supplier_name, i.supplier_invoice_no, i.supplier_invoice_date::text AS supplier_invoice_date, i.currency_code, i.total::float AS total, i.status, i.revision_no, i.parent_invoice_id, (SELECT pi.invoice_no FROM external_service_invoices pi WHERE pi.id=i.parent_invoice_id) AS parent_invoice_no, i.supplemental_for_job_id, i.supplemental_for_batch_id, i.attachments, i.notes, i.created_at::text AS created_at,
             (SELECT count(*)::int FROM external_service_billing_lines b WHERE b.invoice_id=i.id) AS lines
        FROM external_service_invoices i JOIN suppliers s ON s.id=i.supplier_id WHERE i.company_id=$1 AND ($2::uuid IS NULL OR i.supplier_id=$2) ORDER BY i.created_at DESC LIMIT 300`, [companyId, supplierId ?? null])).rows;
 }

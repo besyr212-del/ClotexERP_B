@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Eye, Loader2, Printer, VolumeX, X } from 'lucide-react';
-import type { CartelaColorSwatchDto } from '../../lib/api/cartelaColorApi';
+import { cartelaColorDisplayName, type CartelaColorSwatchDto } from '../../lib/api/cartelaColorApi';
+import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
+import { ColorSortSelect } from './ColorSortSelect';
 import {
   buildCartelaColorLabelsHtml,
   buildCartelaColorLabelsPreviewHtml,
@@ -14,10 +16,11 @@ import { useToast } from '../NonBlockingToast';
 type Props = {
   colors: CartelaColorSwatchDto[];
   onClose: () => void;
+  initialSortMode?: ColorSortMode;
 };
 
 /** طباعة ملصقات الألوان الفرعية 5×2.5 سم: كود الخامة + كود اللون + باركود (بلا اسم الخامة). */
-export const CartelaColorLabelPrintModal: React.FC<Props> = ({ colors, onClose }) => {
+export const CartelaColorLabelPrintModal: React.FC<Props> = ({ colors, onClose, initialSortMode }) => {
   const { showToast } = useToast();
   const { settings: electronSettings } = useElectronSettings();
   const canSilent = canUseSilentLabelPrinting({
@@ -26,10 +29,15 @@ export const CartelaColorLabelPrintModal: React.FC<Props> = ({ colors, onClose }
   });
   const [copies, setCopies] = useState(1);
   const [busy, setBusy] = useState<'dialog' | 'silent' | null>(null);
+  const [sortMode, setSortMode] = useState<ColorSortMode>(initialSortMode ?? DEFAULT_COLOR_SORT_MODE);
 
+  const sortedColors = useMemo(
+    () => sortColorEntries(colors, (c) => c.color_code, (c) => cartelaColorDisplayName(c), sortMode, (c) => c.id),
+    [colors, sortMode],
+  );
   const cells = useMemo(
-    () => colors.map((c) => ({ materialCode: c.material_code ?? '', colorCode: c.color_code, barcodeCode: c.barcode_code })),
-    [colors],
+    () => sortedColors.map((c) => ({ materialCode: c.material_code ?? '', colorCode: c.color_code, barcodeCode: c.barcode_code })),
+    [sortedColors],
   );
   const preview = useMemo(() => buildCartelaColorLabelsPreviewHtml(cells), [cells]);
   const missingMaterial = cells.filter((c) => !c.materialCode.trim()).length;
@@ -59,7 +67,7 @@ export const CartelaColorLabelPrintModal: React.FC<Props> = ({ colors, onClose }
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4" dir="rtl">
+    <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/45 p-4" dir="rtl">
       <div className="flex max-h-[95vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-violet-50 px-5 py-4">
           <div>
@@ -73,10 +81,16 @@ export const CartelaColorLabelPrintModal: React.FC<Props> = ({ colors, onClose }
           </button>
         </div>
         <div className="space-y-3 overflow-y-auto p-5">
-          <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
-            <Eye className="h-4 w-4 text-violet-600" /> معاينة {cells.length > 12 ? '(أول 12 ملصقاً)' : ''}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
+              <Eye className="h-4 w-4 text-violet-600" /> معاينة {cells.length > 12 ? '(أول 12 ملصقاً)' : ''}
+            </div>
+            <ColorSortSelect value={sortMode} onChange={setSortMode} />
           </div>
           <iframe title="معاينة الملصقات" srcDoc={preview} className="h-[240px] w-full rounded-lg border border-slate-200 bg-white" />
+          <div className="flex flex-wrap gap-1.5 text-[11px] font-mono text-slate-600" dir="ltr" data-testid="print-color-order">
+            {sortedColors.map((c) => <span key={c.id} className="rounded bg-slate-100 px-1.5 py-0.5">{c.color_code || '—'}</span>)}
+          </div>
           {missingMaterial > 0 && (
             <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
               {missingMaterial} ملصق بلا كود خامة (كود الدسان فارغ في الكارتيلة) — يُطبع السطر الأول فارغاً.

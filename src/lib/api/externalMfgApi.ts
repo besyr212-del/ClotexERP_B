@@ -27,15 +27,22 @@ export interface BillingLine {
   /** الخدمة عند الإرسال (null = غير معروفة — برنامج قديم أو أُضيفت عند الاستلام)، عند الاستلام، والمعتمدة محاسبياً عند الفوترة */
   sent_service_name?: string | null; sent_unknown_legacy?: boolean; received_service_name?: string; approved_service_id?: string | null; approved_service_name?: string | null;
   billed_service_catalog_id?: string | null; billed_service_name?: string; service_changed_at?: string | null; service_change_reason?: string | null; service_changed_by_name?: string | null;
+  origin?: 'RECEIPT' | 'BILLING_ADDED'; scope_type?: 'DOC' | 'ITEM' | 'COLOR' | 'ROLLS'; added_reason?: string | null; added_at?: string | null;
+  is_manual_service?: boolean; duplicate_confirmed?: boolean; roll_count_selected?: number | null; sold_cost_policy?: SoldCostPolicy | null;
+  qty_unit?: 'M' | 'KG'; parent_invoice_id?: string | null; parent_invoice_no?: string | null;
+  selected_roll_ids?: string[] | null; selected_barcodes?: string | null; selected_colors?: string | null;
 }
+export type SoldCostPolicy = 'EXPENSE' | 'COGS';
+export type ServiceScopeType = 'DOC' | 'ITEM' | 'COLOR' | 'ROLLS';
 export interface ServiceChangeLog { id: string; from_service_name: string; to_service_name: string; reason: string; changed_at: string; by: string | null }
 export interface ServiceInvoiceDetail {
-  invoice: ServiceInvoice & { subtotal?: number; discount_type?: 'FIXED' | 'PERCENT' | null; discount_value?: number | null; discount_amount?: number; tax_type?: 'FIXED' | 'PERCENT' | null; tax_value?: number | null; tax_amount?: number; attachments?: unknown; notes?: string | null; unlinked_reason?: string | null };
-  lines: Array<{ id: string; job_id: string; job_no: string; job_kind: string; batch_id: string | null; supplier_paper_no: string | null; received_at: string | null; receipt_no: string | null; received_service_name: string; billed_service_name: string; service_changed: boolean; service_change_reason: string | null;
-    item_name: string | null; item_design_code: string | null; pricing_unit: PricingUnit; billable_qty: number; unit_price: number; currency_code: string; total: number }>;
+  invoice: ServiceInvoice & { subtotal?: number; discount_type?: 'FIXED' | 'PERCENT' | null; discount_value?: number | null; discount_amount?: number; tax_type?: 'FIXED' | 'PERCENT' | null; tax_value?: number | null; tax_amount?: number; attachments?: unknown; notes?: string | null; unlinked_reason?: string | null; revision_no?: number; parent_invoice_id?: string | null; parent_invoice_no?: string | null };
+  lines: Array<{ id: string; job_id: string; job_no: string; job_kind: string; batch_id: string | null; supplier_paper_no: string | null; received_at: string | null; receipt_no: string | null; received_service_name: string | null; billed_service_name: string; service_changed: boolean; service_change_reason: string | null;
+    item_name: string | null; item_design_code: string | null; pricing_unit: PricingUnit; billable_qty: number; unit_price: number; currency_code: string; total: number;
+    origin?: 'RECEIPT' | 'BILLING_ADDED'; scope_type?: ServiceScopeType; added_reason?: string | null; roll_count_selected?: number | null; is_manual_service?: boolean; duplicate_confirmed?: boolean; selected_barcodes?: string | null; selected_colors?: string | null }>;
   direct: Array<{ id: string; service_name: string; description: string | null; quantity: number; pricing_unit: PricingUnit; unit_price: number; total: number }>;
 }
-export interface ServiceInvoice { id: string; invoice_no: string; source?: 'BILLING' | 'DIRECT'; unlinked_reason?: string | null; supplier_id: string; supplier_name: string; supplier_invoice_no: string; supplier_invoice_date: string; currency_code: string; total: number; status: 'POSTED' | 'VOIDED'; lines: number; created_at: string }
+export interface ServiceInvoice { id: string; invoice_no: string; source?: 'BILLING' | 'DIRECT'; unlinked_reason?: string | null; supplier_id: string; supplier_name: string; supplier_invoice_no: string; supplier_invoice_date: string; currency_code: string; total: number; status: 'POSTED' | 'VOIDED'; revision_no?: number; parent_invoice_id?: string | null; parent_invoice_no?: string | null; supplemental_for_job_id?: string | null; supplemental_for_batch_id?: string | null; lines: number; created_at: string }
 
 const send = (method: 'POST' | 'PUT', body: unknown) => ({ method, body: JSON.stringify(body) });
 const P = '/api/supplier-external', B = '/api/external-billing';
@@ -67,8 +74,8 @@ export interface BillingRoll { id: string; batch_id: string; item_id: string | n
 export const listBillingRolls = async (jobId: string, batchId?: string | null) =>
   (await apiFetch<{ ok: boolean; data: BillingRoll[] }>(`${B}/rolls?${new URLSearchParams({ jobId, ...(batchId ? { batchId } : {}) })}`)).data;
 export const excludeBilling = (ids: string[], exclude: boolean, note: string) => apiFetch<{ ok: boolean }>(`${B}/lines/exclude`, send('POST', { ids, exclude, note }));
-export const createInvoices = async (b: { supplierId: string; supplierInvoiceNo: string; supplierInvoiceDate: string; lineIds: string[]; attachments?: string[]; notes?: string; discount?: { type: 'FIXED' | 'PERCENT'; value: number }; tax?: { type: 'FIXED' | 'PERCENT'; value: number }; acknowledgeUnknownBilling?: boolean; acknowledgeOpeningBalance?: boolean }) =>
-  (await apiFetch<{ ok: boolean; data: Array<{ id: string; invoiceNo: string; currency: string; total: number; capitalized: number; expensed: number }> }>(`${B}/invoices`, send('POST', b))).data;
+export const createInvoices = async (b: { supplierId: string; supplierInvoiceNo: string; supplierInvoiceDate: string; lineIds: string[]; attachments?: string[]; notes?: string; discount?: { type: 'FIXED' | 'PERCENT'; value: number }; tax?: { type: 'FIXED' | 'PERCENT'; value: number }; acknowledgeUnknownBilling?: boolean; acknowledgeOpeningBalance?: boolean; soldPolicy?: SoldCostPolicy; parentInvoiceId?: string | null; supplementalForJobId?: string | null; supplementalForBatchId?: string | null }) =>
+  (await apiFetch<{ ok: boolean; data: Array<{ id: string; invoiceNo: string; currency: string; total: number; capitalized: number; cogs?: number; expensed: number; parentInvoiceId?: string | null }> }>(`${B}/invoices`, send('POST', b))).data;
 export const listInvoices = async (supplierId?: string) => (await apiFetch<{ ok: boolean; data: ServiceInvoice[] }>(`${B}/invoices${supplierId ? `?supplierId=${supplierId}` : ''}`)).data;
 export const voidInvoice = (id: string) => apiFetch<{ ok: boolean }>(`${B}/invoices/${id}/void`, send('POST', {}));
 export type InvoiceLineKind = 'BILLING' | 'DIRECT' | 'EXTRA';
@@ -77,6 +84,7 @@ export interface InvoiceEditLine {
   colors?: string | null; color_codes?: string | null; physical_rolls?: number; physical_meters?: number; physical_kg?: number;
   service_id: string; service_name: string; received_service_name?: string | null; description?: string | null; pricing_unit: PricingUnit;
   received_qty?: number; accepted_qty?: number; billable_qty: number; unit_price: number; total: number; active: boolean; cancel_reason: string | null;
+  origin?: 'RECEIPT' | 'BILLING_ADDED'; scope_type?: ServiceScopeType; added_reason?: string | null; roll_count_selected?: number | null; selected_barcodes?: string | null; selected_colors?: string | null;
 }
 export interface InvoiceEditContext {
   invoice: { id: string; invoice_no: string; source: string; status: string; revision_no: number; supplier_name: string; supplier_invoice_no: string; supplier_invoice_date: string; currency_code: string;
@@ -112,6 +120,95 @@ export const bulkLinkServices = (supplierIds: string[], serviceIds: string[]) =>
 export const getOpeningBalance = async (supplierId: string) => (await apiFetch<{ ok: boolean; data: Array<{ currency: string; balance: number }> }>(`${P}/suppliers/${supplierId}/opening-balance`)).data;
 export const createDirectInvoice = async (b: { supplierId: string; supplierInvoiceNo: string; supplierInvoiceDate: string; currencyCode: string; unlinkedReason: string; notes?: string; attachments?: string[]; lines: Array<{ serviceId: string; description?: string; quantity: number; pricingUnit: PricingUnit; unitPrice: number }> }) =>
   (await apiFetch<{ ok: boolean; data: { id: string; invoiceNo: string; currency: string; total: number } }>(`${B}/direct-invoices`, send('POST', b))).data;
+
+// ───── إضافة خدمة ناقصة بعد الاستلام (مستند غير مفوتر / فاتورة تكميلية / تعديل فاتورة معتمدة) ─────
+export interface DocContextRoll {
+  id: string; return_line_id: string; batch_id: string; barcode: string; original_barcode: string | null;
+  item_id: string; item_name: string; design_code: string | null; internal_code: string | null;
+  color_id: string | null; color_name: string | null; color_code: string | null;
+  original_len_m: number; weight_kg: number | null; current_len_m: number; status: string;
+  unit_cost: number | null; currency_code: string | null; defective: boolean; lot_no: string | null;
+}
+export interface DuplicateMatch {
+  id: string; serviceName: string; status: string; origin: string; scopeType: string;
+  pricingUnit: PricingUnit; billableQty: number; unitPrice: number | null; currencyCode: string | null;
+  total: number | null; invoiceId: string | null; invoiceNo: string | null; excludeNote: string | null;
+  addedReason: string | null; overlapRollCount: number; overlapBarcodes: string[];
+}
+export interface BillingDocumentContext {
+  document: {
+    jobId: string; jobNo: string; jobKind: string; qtyUnit: 'M' | 'KG';
+    supplierId: string; supplierName: string; batchId: string | null; receiptNo: string | null;
+    supplierPaperNo: string | null; receivedAt: string | null;
+    legacyBillingStatus: string | null; legacyBillingNote: string | null;
+    postedInvoices: Array<{ id: string; invoice_no: string; supplier_invoice_no: string; supplier_invoice_date: string; currency_code: string; total: number; revision_no: number; status: string; parent_invoice_id: string | null; parent_invoice_no: string | null }>;
+  };
+  rolls: DocContextRoll[];
+  items: Array<{ itemId: string; itemName: string; designCode: string | null; internalCode: string | null; rollCount: number; totalQty: number; totalWeightKg: number }>;
+  colors: Array<{ colorId: string | null; colorName: string; colorCode: string | null; itemIds: string[]; rollCount: number; totalQty: number; totalWeightKg: number }>;
+  existingLines: Array<{ id: string; status: string; origin: string; scopeType: string; serviceName: string; serviceCatalogId: string | null; pricingUnit: PricingUnit; billableQty: number; unitPrice: number | null; currencyCode: string | null; total: number | null; invoiceId: string | null; invoiceNo: string | null; excludeNote: string | null; addedReason: string | null; isManualService: boolean; duplicateConfirmed: boolean; rollIds: string[]; rollCount: number }>;
+  supplierServices: Array<{ id: string; name: string; domain: MaterialDomain }>;
+  catalogServices: Array<{ id: string; name: string; code: string | null; domain: MaterialDomain }>;
+  openingBalances: Array<{ currency: string; balance: number }>;
+  permissions: { canAddService: boolean; canCreateInvoice: boolean; canManageCatalog: boolean; canReviseInvoice: boolean; canCancelService: boolean };
+}
+export interface AddBillingServicePayload {
+  requestId?: string;
+  jobId: string;
+  batchId?: string | null;
+  serviceId?: string | null;
+  manualServiceName?: string | null;
+  saveToCatalog?: boolean;
+  scope: { type: ServiceScopeType; itemIds?: string[]; colorIds?: string[]; includeNoColor?: boolean; rollIds?: string[]; barcodes?: string[] };
+  pricingUnit: PricingUnit;
+  billableQty?: number | null;
+  overrideReason?: string | null;
+  unitPrice?: number | null;
+  currencyCode?: string | null;
+  saveAsSupplierPrice?: boolean;
+  reason: string;
+  confirmDuplicate?: boolean;
+  soldPolicy?: SoldCostPolicy;
+  mode: 'PENDING_LINE' | 'SUPPLEMENTAL_INVOICE' | 'REVISE_INVOICE';
+  parentInvoiceId?: string | null;
+  supplierInvoiceNo?: string | null;
+  supplierInvoiceDate?: string | null;
+  invoiceNotes?: string | null;
+  discount?: { type: 'FIXED' | 'PERCENT'; value: number } | null;
+  tax?: { type: 'FIXED' | 'PERCENT'; value: number } | null;
+  acknowledgeUnknownBilling?: boolean;
+  acknowledgeOpeningBalance?: boolean;
+  targetInvoiceId?: string | null;
+  expectedRevision?: number | null;
+}
+export interface AddServiceGlSummary { inventory: number; cogs: number; expense: number; ap: number }
+export interface AddServicePreviewResult {
+  okToProceed: boolean;
+  qtyWarning: string | null;
+  service: { serviceId: string | null; name: string; isManual: boolean };
+  qtyUnit?: 'M' | 'KG';
+  targetRollCount: number;
+  computedQty: number | null;
+  billableQty?: number;
+  currency?: string;
+  unitPrice?: number;
+  subtotal?: number;
+  total?: number;
+  soldPolicy?: SoldCostPolicy;
+  duplicates: DuplicateMatch[];
+  suggestedPrice: { unitPrice: number; currencyCode: string; pricingUnit: string; billingBasis: string } | null;
+  glExpensePolicy: AddServiceGlSummary | null;
+  glCogsPolicy: AddServiceGlSummary | null;
+  gl?: AddServiceGlSummary;
+  rollsPreview: Array<{ rollId: string; barcode: string; itemName: string | null; colorName: string | null; originalQty: number; remainingLenM: number | null; soldPct: number; share: number; capInv: number; cogsInv: number; expInv: number; reason: string | null; rollCurrency: string | null; rateUsed: number | null; unitCostBefore: number | null; unitCostAfter: number | null; deltaPerM: number }>;
+  revisionPreview?: ReviseInvoiceResult | null;
+}
+export const getBillingDocumentContextApi = async (jobId: string, batchId?: string | null) =>
+  (await apiFetch<{ ok: boolean; data: BillingDocumentContext }>(`${B}/documents/context?${new URLSearchParams({ jobId, ...(batchId ? { batchId } : {}) })}`)).data;
+export const previewAddedBillingServiceApi = async (b: AddBillingServicePayload) =>
+  (await apiFetch<{ ok: boolean; data: AddServicePreviewResult }>(`${B}/documents/services/preview`, send('POST', b))).data;
+export const addBillingServiceApi = async (b: AddBillingServicePayload) =>
+  (await apiFetch<{ ok: boolean; data: { mode: string; duplicate: boolean; billingLineId?: string; serviceName?: string; rollCount?: number; billableQty?: number; total?: number | null; currencyCode?: string | null; status?: string; invoice?: { id: string; invoiceNo: string; currency: string; total: number; capitalized: number; cogs?: number; expensed: number } | null; revision?: ReviseInvoiceResult } }>(`${B}/documents/services`, send('POST', b))).data;
 
 export interface SupplierOverviewService { service_id: string; name: string; code: string | null; linked_active: boolean; price?: SupplierOverviewPrice | null; item_prices?: Array<SupplierOverviewPrice & { fabric_item_id: string; item_name: string }> }
 export interface SupplierOverviewPrice { unit_price: number; currency_code: string; pricing_unit: PriceUnit; billing_basis: BillingBasis; effective_from: string }

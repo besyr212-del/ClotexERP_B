@@ -39,6 +39,7 @@ import { type ApiSupplier, listSuppliers } from '../../lib/api/suppliersApi';
 import { parseCompositionLines } from '../../lib/api/cartelaApi';
 import { compositionSum, validateCompositionLines, type CartelaCompositionLine } from '../../lib/cartela/careSymbols';
 import { useScreenPage, useScreenState } from '../../lib/navState';
+import { usePermissions } from '../../hooks/usePermissions';
 
 type Tab = 'items' | 'colors' | 'variants';
 
@@ -48,6 +49,7 @@ const emptyCompositionLine = (): CartelaCompositionLine => ({ percent: 0, fiberT
 // Items Tab
 // ─────────────────────────────────────────────────────────────────────────────
 function ItemsTab() {
+  const { has } = usePermissions(); const canEdit = has('taxonomy.edit'); const canDel = has('taxonomy.delete');
   const { t } = useTranslation('fabricMasterData');
   const [items, setItems] = useState<ApiFabricItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -209,7 +211,7 @@ function ItemsTab() {
           </div>
           <button onClick={load} className="p-2 text-slate-500 hover:text-indigo-600 rounded-lg"><RefreshCw className="w-4 h-4" /></button>
         </div>
-        <button onClick={openAdd} className="bg-indigo-600 text-white px-3 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition text-sm">
+        <button onClick={openAdd} disabled={!canEdit} title={canEdit ? '' : 'يتطلب صلاحية taxonomy.edit'} className="bg-indigo-600 text-white px-3 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition text-sm disabled:opacity-40">
           <Plus className="w-4 h-4" /><span>{t('items.addItem')}</span>
         </button>
       </div>
@@ -314,13 +316,13 @@ function ItemsTab() {
                 <td className="px-4 py-3 text-slate-500">{it.category_name || '—'}</td>
                 <td className="px-4 py-3 text-slate-500">{it.supplier_name || '—'}</td>
                 <td className="px-4 py-3">
-                  <button onClick={() => toggle(it.id)}
+                  <button disabled={!canDel} title={canDel ? '' : 'يتطلب صلاحية taxonomy.delete'} onClick={() => toggle(it.id)}
                     className={`px-2.5 py-1 rounded-full text-xs font-bold ${it.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
                     {it.is_active ? t('common.active') : t('common.inactive')}
                   </button>
                 </td>
                 <td className="px-4 py-3">
-                  <button onClick={() => openEdit(it)} className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg"><Pencil className="w-3.5 h-3.5" /></button>
+                  <button disabled={!canEdit} title={canEdit ? '' : 'يتطلب صلاحية taxonomy.edit'} onClick={() => openEdit(it)} className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg disabled:opacity-30"><Pencil className="w-3.5 h-3.5" /></button>
                   <Link to={`/inventory/taxonomy?itemId=${it.id}`} className="mr-1 rounded border border-indigo-200 px-1.5 py-0.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-50" title="دمج / نقل / توحيد الأكواد / عرض الأتواب">إدارة التصنيف</Link>
                 </td>
               </tr>
@@ -486,6 +488,7 @@ function ItemsTab() {
 // Colors Tab
 // ─────────────────────────────────────────────────────────────────────────────
 function ColorsTab() {
+  const { has } = usePermissions(); const canEdit = has('taxonomy.edit'); const canDel = has('taxonomy.delete');
   const { t } = useTranslation('fabricMasterData');
   const [colors, setColors] = useState<ApiFabricColor[]>([]);
   const [total, setTotal] = useState(0);
@@ -555,7 +558,7 @@ function ColorsTab() {
           </div>
           <button onClick={load} className="p-2 text-slate-500 hover:text-indigo-600 rounded-lg"><RefreshCw className="w-4 h-4" /></button>
         </div>
-        <button onClick={openAdd} className="bg-indigo-600 text-white px-3 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition text-sm">
+        <button onClick={openAdd} disabled={!canEdit} title={canEdit ? '' : 'يتطلب صلاحية taxonomy.edit'} className="bg-indigo-600 text-white px-3 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition text-sm disabled:opacity-40">
           <Plus className="w-4 h-4" /><span>{t('colors.addColor')}</span>
         </button>
       </div>
@@ -591,13 +594,13 @@ function ColorsTab() {
                 <td className="px-4 py-3 font-mono text-xs text-slate-500">{c.color_code}</td>
                 <td className="px-4 py-3 text-slate-500">{c.supplier_color_code || '—'}</td>
                 <td className="px-4 py-3">
-                  <button onClick={() => toggle(c.id)}
+                  <button disabled={!canDel} title={canDel ? '' : 'يتطلب صلاحية taxonomy.delete'} onClick={() => toggle(c.id)}
                     className={`px-2.5 py-1 rounded-full text-xs font-bold ${c.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
                     {c.is_active ? t('common.active') : t('common.inactive')}
                   </button>
                 </td>
                 <td className="px-4 py-3">
-                  <button onClick={() => openEdit(c)} className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg"><Pencil className="w-3.5 h-3.5" /></button>
+                  <button disabled={!canEdit} title={canEdit ? '' : 'يتطلب صلاحية taxonomy.edit'} onClick={() => openEdit(c)} className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg disabled:opacity-30"><Pencil className="w-3.5 h-3.5" /></button>
                   <Link to={`/inventory/taxonomy?q=${encodeURIComponent(c.name_ar ?? '')}`} className="mr-1 rounded border border-indigo-200 px-1.5 py-0.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-50" title="دمج / حذف الكود الزائد / نقل الأتواب">إدارة التصنيف</Link>
                 </td>
               </tr>
@@ -685,6 +688,7 @@ interface VariantsTabProps {
 }
 
 function VariantsTab({ onOpenBulkBarcode }: VariantsTabProps) {
+  const { has } = usePermissions(); const canEdit = has('taxonomy.edit');
   const { t } = useTranslation('fabricMasterData');
   const [variants, setVariants] = useState<ApiFabricVariant[]>([]);
   const [total, setTotal] = useState(0);
@@ -762,7 +766,7 @@ function VariantsTab({ onOpenBulkBarcode }: VariantsTabProps) {
           </div>
           <button onClick={load} className="p-2 text-slate-500 hover:text-indigo-600 rounded-lg"><RefreshCw className="w-4 h-4" /></button>
         </div>
-        <button onClick={openAdd} className="bg-indigo-600 text-white px-3 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition text-sm">
+        <button onClick={openAdd} disabled={!canEdit} title={canEdit ? '' : 'يتطلب صلاحية taxonomy.edit'} className="bg-indigo-600 text-white px-3 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition text-sm disabled:opacity-40">
           <Plus className="w-4 h-4" /><span>{t('variants.addVariant')}</span>
         </button>
       </div>
@@ -799,7 +803,7 @@ function VariantsTab({ onOpenBulkBarcode }: VariantsTabProps) {
                className="w-full pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
            </div>
            <button onClick={load} className="p-2 text-slate-500 hover:text-indigo-600 rounded-lg"><RefreshCw className="w-4 h-4" /></button>
-           <button onClick={openAdd} className="bg-indigo-600 text-white px-3 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition text-sm">
+           <button onClick={openAdd} disabled={!canEdit} title={canEdit ? '' : 'يتطلب صلاحية taxonomy.edit'} className="bg-indigo-600 text-white px-3 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition text-sm disabled:opacity-40">
              <Plus className="w-4 h-4" /><span>{t('items.addItem')}</span>
            </button>
            <button onClick={onOpenBulkBarcode} className="bg-emerald-600 text-white px-3 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition text-sm">

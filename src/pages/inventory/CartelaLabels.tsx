@@ -96,6 +96,7 @@ import { useElectronSettings } from '../../lib/electron/useElectronSettings';
 import { useToast } from '../../components/NonBlockingToast';
 import { loadLastCartelaDefaults, saveLastCartelaDefaults } from '../../lib/cartela/cartelaDefaults';
 import { CartelaTreeColorsModal, TaxonomyManagerModal } from '../../components/cartela/CartelaTreeColorsModal';
+import { sortColorEntries } from '../../lib/cartela/colorCodeSort';
 import { TAXONOMY_CHANGED_EVENT } from '../../lib/api/fabricCategoriesApi';
 import { CartelaColorScanPanel, CartelaColorSwatchesPanel } from '../../components/cartela/CartelaColorPanels';
 import {
@@ -1502,7 +1503,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                         className={inputCls}
                       >
                         <option value="">{t('form.linkVariantPlaceholder')}</option>
-                        {[...itemColors].sort((a, b) => (a.color_code ?? '').localeCompare(b.color_code ?? '', 'en', { numeric: true, sensitivity: 'base' })).map((c) => (
+                        {sortColorEntries(itemColors, (c) => c.color_code, (c) => c.name_ar || c.color_code, 'CODE_ASC', (c) => c.color_id).map((c) => (
                           <option key={c.color_id} value={c.color_id}>
                             {c.color_code ? `${c.color_code} — ` : ''}{c.name_ar || c.color_code}
                             {' — '}

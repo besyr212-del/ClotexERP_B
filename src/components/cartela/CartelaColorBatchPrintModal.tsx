@@ -21,6 +21,8 @@ import {
 import { canUseSilentLabelPrinting, getPrintAdapter, isElectronRenderer } from '../../lib/printing/printAdapters';
 import { useElectronSettings } from '../../lib/electron/useElectronSettings';
 import { useToast } from '../NonBlockingToast';
+import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
+import { ColorSortSelect } from './ColorSortSelect';
 
 type PrintMode = 'dialog' | 'silent';
 
@@ -29,6 +31,7 @@ type Props = {
   onClose: () => void;
   /** مقاس جاهز لهذه الطباعة فقط (مثل 2.5×5) فوق إعدادات المستخدم المحفوظة، دون حفظه. */
   presetSettings?: Partial<CartelaColorPrintSettings>;
+  initialSortMode?: ColorSortMode;
 };
 
 function PreviewFrame({ html, title }: { html: string; title: string }) {
@@ -44,7 +47,7 @@ function PreviewFrame({ html, title }: { html: string; title: string }) {
   );
 }
 
-export const CartelaColorBatchPrintModal: React.FC<Props> = ({ colors, onClose, presetSettings }) => {
+export const CartelaColorBatchPrintModal: React.FC<Props> = ({ colors, onClose, presetSettings, initialSortMode }) => {
   const { t } = useTranslation('cartelaLabels');
   const { showToast } = useToast();
   const { settings: electronSettings } = useElectronSettings();
@@ -57,15 +60,21 @@ export const CartelaColorBatchPrintModal: React.FC<Props> = ({ colors, onClose, 
     normalizeCartelaColorPrintSettings({ ...loadCartelaColorPrintSettings(), ...presetSettings }),
   );
   const [busy, setBusy] = useState<PrintMode | null>(null);
+  const [sortMode, setSortMode] = useState<ColorSortMode>(initialSortMode ?? DEFAULT_COLOR_SORT_MODE);
+
+  const sortedColors = useMemo(
+    () => sortColorEntries(colors, (c) => c.color_code, (c) => cartelaColorDisplayName(c), sortMode, (c) => c.id),
+    [colors, sortMode],
+  );
 
   const cells = useMemo<CartelaColorStickerCell[]>(
     () =>
-      colors.map((color) => ({
+      sortedColors.map((color) => ({
         barcodeCode: color.barcode_code,
         displayCode: color.color_code,
         subtitle: printSettings.showColorName ? cartelaColorDisplayName(color) : undefined,
       })),
-    [colors, printSettings.showColorName],
+    [sortedColors, printSettings.showColorName],
   );
 
   const rows = useMemo(() => chunkCartelaColorCells(cells), [cells]);
@@ -257,16 +266,19 @@ export const CartelaColorBatchPrintModal: React.FC<Props> = ({ colors, onClose, 
           </div>
 
           <div className="space-y-3">
-            <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
-              <Eye className="w-4 h-4 text-violet-600" />
-              {t('batchPrintModal.previewHeading')}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                <Eye className="w-4 h-4 text-violet-600" />
+                {t('batchPrintModal.previewHeading')}
+              </div>
+              <ColorSortSelect value={sortMode} onChange={setSortMode} />
             </div>
             <PreviewFrame html={previewHtml} title={t('batchPrintModal.previewIframeTitle')} />
             <p className="text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
               {t('batchPrintModal.zebraHint')}
             </p>
             <ul className="text-xs text-slate-600 space-y-1 max-h-28 overflow-y-auto">
-              {colors.map((color) => (
+              {sortedColors.map((color) => (
                 <li key={color.id} className="font-mono" dir="ltr">
                   {color.color_code} → {color.barcode_code}
                 </li>

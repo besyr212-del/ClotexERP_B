@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
+import { ColorSortSelect } from '../../components/cartela/ColorSortSelect';
 import { Check, ChevronLeft, Loader2, Maximize2, Minimize2, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { usePermissions } from '../../hooks/usePermissions';
 import { usePromptDialog } from '../../components/common/PromptDialog';
@@ -108,6 +110,7 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
   // التصنيف الداخلي (موسم/نمط): فلترة الشجرة دون تغيير المستويات الأربعة، وتصنيف الكود/الخامة المحددة دون فقد المسار
   const [seasonF, setSeasonF] = useState<FabricSeason | ''>('');
   const [patternF, setPatternF] = useState(''); // '' = الكل، 'none' = غير مصنف، أو معرّف نمط
+  const [colorSort, setColorSort] = useState<ColorSortMode>(DEFAULT_COLOR_SORT_MODE);
   const [patterns, setPatterns] = useState<FabricPattern[]>([]);
   const [classif, setClassif] = useState<TreeClassification | null>(null);
   const [applySeason, setApplySeason] = useState<FabricSeason | ''>('');
@@ -537,7 +540,7 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
       level: 3,
       title: `${COLUMN_LABELS[3]} — ${categoryUiTitle(selectedPath[2], 3)}`,
       parentId: selectedPath[2].id,
-      nodes: childrenCache[cacheKey(selectedPath[2].id)] ?? [],
+      nodes: sortColorEntries(childrenCache[cacheKey(selectedPath[2].id)] ?? [], (n) => stripImportLevelPrefix(n.code) || stripImportLevelPrefix(n.name), (n) => stripImportLevelPrefix(n.name), colorSort, (n) => n.id),
     });
   }
 
@@ -587,7 +590,7 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
             onClick={() => {
               void syncCategoriesFromImportedItems();
             }}
-            disabled={autoSyncing}
+            disabled={autoSyncing || !has('taxonomy.edit')}
             className="px-3 py-2 rounded-lg text-sm font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 transition"
             title={t('syncFromMaterialsTitle')}
           >
@@ -691,7 +694,7 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
           {(seasonF || patternF) && (
             <button type="button" onClick={() => { setSeasonF(''); setPatternF(''); }} className="rounded-lg bg-slate-800 px-3 py-1 font-bold text-white">عرض الجميع (إلغاء الفلاتر)</button>
           )}
-          <span className="mr-auto"><PatternManager onChanged={loadPatterns} /></span>
+          <span className="mr-auto flex flex-wrap items-center gap-2"><ColorSortSelect value={colorSort} onChange={setColorSort} compact /><PatternManager onChanged={loadPatterns} /></span>
         </div>
         {classTarget && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg bg-indigo-50 p-2">
@@ -800,6 +803,7 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
                           <div className="flex items-center gap-1">
                             {!isSelected && (
                               <div className="flex opacity-0 group-hover:opacity-100 transition-all">
+                                {has('taxonomy.edit') && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -811,6 +815,8 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
                                 </button>
+                                )}
+                                {has('taxonomy.delete') && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -822,6 +828,7 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
                                 >
                                   {node.is_active ? <X className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
                                 </button>
+                                )}
                                 {has('taxonomy.delete') && (
                                   <button
                                     type="button"

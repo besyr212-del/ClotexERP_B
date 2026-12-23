@@ -9,6 +9,9 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { commercialColorCode } from '../utils/colorIdentity.js';
 import { ColorCodeError, assignColorCode, revertColorCodeAssignment } from '../services/colorCodeAssignmentService.js';
+import { canTaxonomy } from './fabricTaxonomyRoutes.js';
+import { acquireTaxonomyLock, checkColorActiveUsage, listColorSharingItems, snapshotHistoricalInvoiceLinesForColor } from '../services/taxonomyHistorySnapshot.js';
+import { retargetItemColors } from '../services/syncCategoryToMasterData.js';
 
 const hexRegex = /^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/;
 
@@ -78,6 +81,7 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
 
   app.post('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
+    if (!canTaxonomy(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const parsed = colorBody.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const d = parsed.data;
@@ -95,45 +99,83 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.put('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId } = req.user!;
+    const { companyId, sub: userId } = req.user!;
+    if (!canTaxonomy(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { id } = req.params as { id: string };
     const parsed = colorBody.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const rawExtra = (req.body ?? {}) as { withinItemId?: string | null; reason?: string };
+    const withinItemId = rawExtra.withinItemId && z.string().uuid().safeParse(rawExtra.withinItemId).success ? rawExtra.withinItemId : null;
     const d = parsed.data;
     d.color_code = commercialColorCode(d.color_code, d.name_ar, d.name_tr);
-    const pool = getPool();
-    const curC = (await pool.query('SELECT name_ar, name_tr, color_code, supplier_color_code FROM fabric_colors WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0];
-    const changedC = !curC || curC.name_ar !== d.name_ar || (curC.name_tr ?? '') !== (d.name_tr ?? '') || (curC.color_code ?? '') !== (d.color_code ?? '') || (curC.supplier_color_code ?? '') !== (d.supplier_color_code ?? '');
-    const dupC = changedC ? await findColorDuplicate(pool, companyId, id, d.name_ar, d.name_tr ?? '', d.color_code ?? '') : null;
-    if (dupC) return reply.status(409).send({ ok: false, message: DUPLICATE_HINT, code: 'DUPLICATE_DEFINITION', duplicateId: dupC.id });
+    const client = await getPool().connect();
     try {
-      if (changedC) await assertColorEditNoConflict(pool, companyId, id, {
-        name: normText(d.name_ar || d.name_tr), code: normCode(d.color_code || d.supplier_color_code), label: `${d.name_ar || d.name_tr} / ${d.color_code || d.supplier_color_code}` });
+      await client.query('BEGIN');
+      const curC = (await client.query('SELECT id, company_id, name_ar, name_tr, color_code, supplier_color_code, is_active FROM fabric_colors WHERE id=$1 AND company_id=$2 FOR UPDATE', [id, companyId])).rows[0];
+      if (!curC) { await client.query('ROLLBACK'); return sendError(reply, 404, 'اللون غير موجود', 'NOT_FOUND'); }
+      const changedC = curC.name_ar !== d.name_ar || (curC.name_tr ?? '') !== (d.name_tr ?? '') || (curC.color_code ?? '') !== (d.color_code ?? '') || (curC.supplier_color_code ?? '') !== (d.supplier_color_code ?? '');
+      if (changedC) {
+        await acquireTaxonomyLock(client, `color|${companyId}|${normText(d.name_ar || d.name_tr)}|${normCode(d.color_code || d.supplier_color_code)}`);
+        const sharing = await listColorSharingItems(client, companyId, id);
+        const sameCoItems = sharing.filter((x) => !x.otherCompany);
+        const isShared = sharing.some((x) => x.otherCompany) || sameCoItems.length > 1;
+        if (isShared && !withinItemId) {
+          await client.query('ROLLBACK');
+          const names = sameCoItems.map((x) => `${x.name}${x.code ? ` (${x.code})` : ''} — ${x.rolls} توب`).join('، ');
+          return reply.status(409).send({ ok: false, message: `اللون مشترك بين عدة خامات (${names || 'عدة شركات'}) — لا يُعدَّل السجل المشترك مباشرةً. حدّد الخامة المطلوبة لعزله لها وحدها.`, code: 'SHARED_COLOR', affectedItems: sharing });
+        }
+        if (isShared && withinItemId) {
+          const rt = await retargetItemColors(client, companyId, [withinItemId], [id], { name: d.name_ar, code: d.color_code ?? '' }, rawExtra.reason || 'تعديل لون مشترك لخامة محددة', { preserveBarcodes: true, updateCartelaText: true, userId: userId ?? null });
+          const nextId = rt.targetColorIds[0] ?? id;
+          const out = (await client.query('SELECT id,name_ar,name_tr,color_code,supplier_color_code,hex_color,notes,is_active,updated_at FROM fabric_colors WHERE id=$1 AND company_id=$2', [nextId, companyId])).rows[0];
+          await client.query('COMMIT');
+          return reply.send({ ok: true, data: out, isolated: true, operationIds: rt.operationIds });
+        }
+        const dupC = await findColorDuplicate(client, companyId, id, d.name_ar, d.name_tr ?? '', d.color_code ?? '');
+        if (dupC) { await client.query('ROLLBACK'); return reply.status(409).send({ ok: false, message: DUPLICATE_HINT, code: 'DUPLICATE_DEFINITION', duplicateId: dupC.id }); }
+        await assertColorEditNoConflict(client, companyId, id, {
+          name: normText(d.name_ar || d.name_tr), code: normCode(d.color_code || d.supplier_color_code), label: `${d.name_ar || d.name_tr} / ${d.color_code || d.supplier_color_code}` });
+        await snapshotHistoricalInvoiceLinesForColor(client, companyId, id);
+      }
+      const row = await client.query(
+        `UPDATE fabric_colors SET name_ar=$3,name_tr=$4,color_code=$5,supplier_color_code=$6,hex_color=$7,notes=$8,updated_at=now() WHERE id=$1 AND company_id=$2 RETURNING id,name_ar,name_tr,color_code,supplier_color_code,hex_color,notes,is_active,updated_at`,
+        [id, companyId, d.name_ar, d.name_tr, d.color_code, d.supplier_color_code, d.hex_color || null, d.notes],
+      );
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: row.rows[0] });
     } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      const x = e as { code?: string; message?: string };
+      if (x.code === 'CONFLICT' || x.code === '23505') return reply.status(409).send({ ok: false, message: x.message || 'تعارض تصنيف', code: 'CLASSIFICATION_CONFLICT' });
+      if (x.code === 'VALIDATION') return sendError(reply, 400, x.message || ArabicErrors.validation, 'VALIDATION');
       return reply.status(409).send({ ok: false, message: (e as Error).message, code: 'CLASSIFICATION_CONFLICT' });
-    }
-    const row = await pool.query(
-      `UPDATE fabric_colors
-       SET name_ar=$3,name_tr=$4,color_code=$5,supplier_color_code=$6,hex_color=$7,notes=$8,updated_at=now()
-       WHERE id=$1 AND company_id=$2
-       RETURNING id,name_ar,name_tr,color_code,supplier_color_code,hex_color,notes,is_active,updated_at`,
-      [id, companyId, d.name_ar, d.name_tr, d.color_code, d.supplier_color_code, d.hex_color || null, d.notes],
-    );
-    if (!row.rows.length) return sendError(reply, 404, 'اللون غير موجود', 'NOT_FOUND');
-    return reply.send({ ok: true, data: row.rows[0] });
+    } finally { client.release(); }
   });
 
   app.patch('/:id/toggle-status', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
+    if (!canTaxonomy(req.user, 'delete')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { id } = req.params as { id: string };
-    const pool = getPool();
-    const row = await pool.query(
-      `UPDATE fabric_colors SET is_active=NOT is_active,updated_at=now()
-       WHERE id=$1 AND company_id=$2 RETURNING id,is_active`,
-      [id, companyId],
-    );
-    if (!row.rows.length) return sendError(reply, 404, 'اللون غير موجود', 'NOT_FOUND');
-    return reply.send({ ok: true, data: row.rows[0] });
+    if (!z.string().uuid().safeParse(id).success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const cur = await client.query<{ is_active: boolean }>('SELECT is_active FROM fabric_colors WHERE id=$1 AND company_id=$2 FOR UPDATE', [id, companyId]);
+      if (!cur.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 404, 'اللون غير موجود', 'NOT_FOUND'); }
+      if (cur.rows[0].is_active) {
+        const usage = await checkColorActiveUsage(client, companyId, id);
+        if (usage.used) {
+          await client.query('ROLLBACK');
+          return reply.status(409).send({ ok: false, message: `لا يمكن تعطيل اللون: ${usage.blockers.join('؛ ')}`, code: 'CONFLICT', blockers: usage.blockers });
+        }
+      }
+      const row = await client.query(`UPDATE fabric_colors SET is_active=NOT is_active,updated_at=now() WHERE id=$1 AND company_id=$2 RETURNING id,is_active`, [id, companyId]);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: row.rows[0] });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally { client.release(); }
   });
   /** إضافة كود تجاري للون موجود (حتى لو مستعمل) على السجل نفسه — مع تدقيق وتراجع. */
   const codeErr = (reply: import('fastify').FastifyReply, e: unknown) => {
@@ -142,19 +184,22 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
   };
   app.post('/:id/assign-code', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
+    if (!canTaxonomy(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { id } = req.params as { id: string };
     const body = z.object({ code: z.string().min(1).max(60) }).safeParse(req.body);
     if (!body.success || !z.string().uuid().safeParse(id).success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
-      const data = await assignColorCode(client, { companyId, userId: userId ?? null, colorId: id, code: body.data.code });
+      const withinItemId = (req.body as { withinItemId?: string | null } | undefined)?.withinItemId ?? null;
+      const data = await assignColorCode(client, { companyId, userId: userId ?? null, colorId: id, code: body.data.code, withinItemId });
       await client.query('COMMIT');
       return reply.send({ ok: true, data });
     } catch (e) { await client.query('ROLLBACK'); if (codeErr(reply, e)) return reply; throw e; } finally { client.release(); }
   });
   app.post('/assign-code/:auditId/revert', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
+    if (!canTaxonomy(req.user, 'undo')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { auditId } = req.params as { auditId: string };
     if (!z.string().uuid().safeParse(auditId).success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const client = await getPool().connect();
