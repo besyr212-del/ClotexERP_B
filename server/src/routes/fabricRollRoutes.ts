@@ -14,6 +14,7 @@ import { repairRollStuckAfterVoidedSale } from '../services/salesInvoiceService.
 import { cutAndSellBatch, cutAndSellRoll, getCutDispatch, listCutDispatches, listRollCuts, priceCutDispatch, priceRollCut } from '../services/rollCutService.js';
 import type { FastifyRequest } from 'fastify';
 import { setDocumentDeliveryLocation } from '../services/documentDeliveryLocation.js';
+import { searchRollsTaxonomyStatus } from '../services/rollSearchTaxonomyStatusService.js';
 
 function canPriceInvoices(req: FastifyRequest): boolean {
   return req.user?.role === 'admin' || !!req.user?.permissions?.includes('invoices.price');
@@ -1281,6 +1282,38 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     } finally {
       client.release();
     }
+  });
+
+  /** N-0232: بحث موحّد لحالة الخامات في المخزون وشجرة التصنيفات وسجل الحركات (قراءة فقط). */
+  app.get('/taxonomy-search-status', { preHandler: authenticateRequest }, async (req, reply) => {
+    const parsed = z.object({
+      search: z.string().max(160).optional().default(''),
+      warehouseId: z.string().uuid().optional().or(z.literal('')),
+      stage: z.enum(['RAW', 'FINISHED']).optional().or(z.literal('')),
+      scope: z.enum(['available', 'sold', 'inactive', 'all']).optional(),
+      colorId: z.string().max(400).optional(),
+      lotNo: z.string().max(120).optional(),
+      season: z.string().max(40).optional(),
+      patternId: z.string().max(80).optional(),
+      limit: z.coerce.number().int().min(1).max(100).optional(),
+    }).safeParse(req.query);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'معايير البحث غير صالحة', 'VALIDATION');
+    }
+    const q = parsed.data;
+    const data = await searchRollsTaxonomyStatus(getPool(), req.user!.companyId, {
+      search: q.search,
+      warehouseId: q.warehouseId || null,
+      stage: q.stage || null,
+      scope: q.scope ?? 'available',
+      colorId: q.colorId?.trim() || null,
+      lotNo: q.lotNo?.trim() || null,
+      season: q.season?.trim() || null,
+      patternId: q.patternId?.trim() || null,
+      authorizedWarehouseIds: req.user!.warehouseIds ?? null,
+      limit: q.limit,
+    });
+    return reply.send({ ok: true, data });
   });
 
   app.get('/:id', { preHandler: [authenticateRequest, rollParamScopeGuard] }, async (req, reply) => {

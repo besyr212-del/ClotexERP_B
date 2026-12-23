@@ -2,10 +2,10 @@ import { DateInput } from '../../components/common/DateInput';
 import { fmtDateTime } from '../../lib/dateFormat';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { usePermissions } from '../../hooks/usePermissions';
 import { canAccessRoute } from '../../lib/permissionNav';
-import { Loader2, Search, ArrowUpRight, ArrowRight } from 'lucide-react';
+import { Loader2, Search, ArrowUpRight, ArrowRight, X } from 'lucide-react';
 import {
   listInventoryMovementsLog,
   listInventoryMovementDocuments,
@@ -46,21 +46,30 @@ const DOC_KIND_OPTIONS: DocKind[] = ['INTAKE_STOCK', 'INTAKE_PURCHASE', 'INTAKE_
 type ViewMode = 'documents' | 'detail';
 
 type DocFilter = { referenceType: string; referenceId: string; docNo: string };
+type ItemFilter = { id: string; name: string };
 
 export const InventoryMovementsLog: React.FC = () => {
   const { t } = useTranslation('inventoryMovementsLog');
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user: permUser } = usePermissions();
   const { showToast } = useToast();
 
-  const [viewMode, setViewMode] = useState<ViewMode>('documents');
+  const [itemFilter, setItemFilter] = useState<ItemFilter | null>(() => {
+    const id = searchParams.get('itemId')?.trim();
+    if (!id) return null;
+    return { id, name: searchParams.get('itemName')?.trim() || '' };
+  });
+  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+    searchParams.get('view') === 'detail' || searchParams.get('itemId') ? 'detail' : 'documents',
+  );
   const [docFilter, setDocFilter] = useState<DocFilter | null>(null);
 
   const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
 
   // فلاتر مشتركة
   const [warehouseId, setWarehouseId] = useState('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useScreenPage('page', 1);
@@ -89,6 +98,7 @@ export const InventoryMovementsLog: React.FC = () => {
       const res = await listInventoryMovementDocuments({
         docKind: (docKind as DocKind) || undefined,
         warehouseId: warehouseId || undefined,
+        itemId: itemFilter?.id || undefined,
         search: search || undefined,
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
@@ -110,6 +120,7 @@ export const InventoryMovementsLog: React.FC = () => {
       const res = await listInventoryMovementsLog({
         movementKind: (movementKind as MovementKind) || undefined,
         warehouseId: warehouseId || undefined,
+        itemId: itemFilter?.id || undefined,
         search: search || undefined,
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
@@ -134,7 +145,16 @@ export const InventoryMovementsLog: React.FC = () => {
       void loadDetail(docFilter);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewMode, docKind, movementKind, warehouseId, dateFrom, dateTo, page, docFilter]);
+  }, [viewMode, docKind, movementKind, warehouseId, itemFilter, dateFrom, dateTo, page, docFilter]);
+
+  const clearItemFilter = () => {
+    setItemFilter(null);
+    setPage(1);
+    const next = new URLSearchParams(searchParams);
+    next.delete('itemId');
+    next.delete('itemName');
+    setSearchParams(next, { replace: true });
+  };
 
   const runSearch = () => {
     setPage(1);
@@ -192,6 +212,25 @@ export const InventoryMovementsLog: React.FC = () => {
           </div>
         )}
       </div>
+
+      {itemFilter && (
+        <div
+          className="rounded-lg bg-sky-50 border border-sky-200 px-3.5 py-2 text-sm font-bold text-sky-900 flex items-center justify-between gap-2"
+          data-testid="movements-item-filter-badge"
+        >
+          <span>
+            حركات الخامة المحددة: <span className="text-sky-950">{itemFilter.name || itemFilter.id}</span>
+          </span>
+          <button
+            type="button"
+            onClick={clearItemFilter}
+            className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-white px-2 py-1 text-xs font-bold text-sky-800 hover:bg-sky-100"
+          >
+            <X className="w-3.5 h-3.5" />
+            إزالة التصفية
+          </button>
+        </div>
+      )}
 
       {viewMode === 'detail' && docFilter && (
         <div className="rounded-lg bg-indigo-50 border border-indigo-100 px-4 py-2 text-sm font-bold text-indigo-800">

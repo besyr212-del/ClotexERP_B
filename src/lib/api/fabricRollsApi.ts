@@ -453,3 +453,126 @@ export async function listRollLots(params: { search?: string; warehouseId?: stri
   const res = await apiFetch<{ ok: boolean; data: RollLotOption[] }>(`/api/inventory/rolls/lots${q.toString() ? `?${q}` : ''}`);
   return res.data;
 }
+
+export type RollTaxonomyItemStatus =
+  | 'AVAILABLE'
+  | 'FULLY_RESERVED'
+  | 'UNAVAILABLE_BALANCE'
+  | 'OUT_OF_STOCK'
+  | 'DEFINED_NO_HISTORY';
+
+export interface RollTaxonomyColorDetail {
+  colorId: string | null;
+  name: string;
+  code: string;
+  hexColor: string | null;
+  isActive: boolean;
+  rollCount: number;
+  availableRolls: number;
+  reservedRolls: number;
+  meters: number;
+  kg: number;
+  source: 'VARIANT' | 'ROLL' | 'TREE';
+}
+
+export interface RollTaxonomyOtherWarehouse {
+  warehouseId: string;
+  warehouseName: string;
+  rolls: number;
+  availableRolls: number;
+  reservedRolls: number;
+  externalJobRolls: number;
+  otherUnavailableRolls: number;
+  meters: number;
+  kg: number;
+}
+
+export interface RollTaxonomyStatusItem {
+  key: string;
+  source: 'FABRIC_ITEM' | 'CATEGORY_TREE';
+  itemId: string | null;
+  categoryNodeId: string | null;
+  name: string;
+  commercialCode: string;
+  internalCode: string;
+  designCode: string;
+  stage: 'RAW' | 'FINISHED' | null;
+  season: string | null;
+  status: RollTaxonomyItemStatus;
+  statusLabel: string;
+  message: string;
+  balance: {
+    availableRolls: number;
+    availableMeters: number;
+    availableKg: number;
+    reservedRolls: number;
+    reservedMeters: number;
+    reservedKg: number;
+    externalJobRolls: number;
+    externalJobMeters: number;
+    externalJobKg: number;
+    otherUnavailableRolls: number;
+    otherUnavailableMeters: number;
+    otherUnavailableKg: number;
+    soldRolls: number;
+    inactiveRolls: number;
+    totalPhysicalRolls: number;
+  };
+  visibleUnderFilters: {
+    rolls: number;
+    availableRolls: number;
+    reservedRolls: number;
+  };
+  hiddenReasons: string[];
+  otherAuthorizedWarehouses: RollTaxonomyOtherWarehouse[];
+  history: {
+    hasHistory: boolean;
+    movementCount: number;
+    lastMovementAt: string | null;
+    lastMovementType: string | null;
+    lastMovementRefNo: string | null;
+    lastRollActivityAt: string | null;
+  };
+  colors: RollTaxonomyColorDetail[];
+}
+
+export interface RollTaxonomyStatusResponse {
+  query: string;
+  totalMatched: number;
+  truncated: boolean;
+  emptyMessage: string | null;
+  items: RollTaxonomyStatusItem[];
+}
+
+export interface RollTaxonomyStatusParams {
+  search: string;
+  warehouseId?: string;
+  stage?: 'RAW' | 'FINISHED';
+  scope?: 'available' | 'sold' | 'inactive' | 'all';
+  colorId?: string;
+  lotNo?: string;
+  season?: string;
+  patternId?: string;
+  limit?: number;
+}
+
+/** N-0232: بحث موحّد لحالة الخامات عبر المخزون وشجرة التصنيفات وسجل الحركات (قراءة فقط). */
+export async function searchRollsTaxonomyStatus(
+  params: RollTaxonomyStatusParams,
+): Promise<RollTaxonomyStatusResponse> {
+  const q = new URLSearchParams();
+  q.set('search', params.search);
+  if (params.warehouseId) q.set('warehouseId', params.warehouseId);
+  if (params.stage) q.set('stage', params.stage);
+  if (params.scope) q.set('scope', params.scope);
+  if (params.colorId) q.set('colorId', params.colorId);
+  if (params.lotNo) q.set('lotNo', params.lotNo);
+  if (params.season) q.set('season', params.season);
+  if (params.patternId) q.set('patternId', params.patternId);
+  if (params.limit) q.set('limit', String(params.limit));
+  const res = await apiFetch<{ ok: boolean; data: RollTaxonomyStatusResponse }>(
+    `/api/inventory/rolls/taxonomy-search-status?${q.toString()}`,
+  );
+  return res.data;
+}
+
