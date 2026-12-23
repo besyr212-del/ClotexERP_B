@@ -91,8 +91,17 @@ export const taxonomyApi = {
   rolls: (itemId: string, colorId?: string | null) => get<RollRow[]>(`/rolls?itemId=${itemId}${colorId ? `&colorId=${colorId}` : ''}`),
   operations: () => get<Operation[]>('/operations'),
   undo: (id: string) => post<{ rolls: number }>(`/operations/${id}/undo`, {}),
-  edit: (entity: 'item' | 'color', id: string, patch: Record<string, unknown>, reason: string) =>
-    post('/edit', { entity, id, patch, reason, requestKey: reqKey() }),
+  edit: (
+    entity: 'item' | 'color',
+    id: string,
+    patch: Record<string, unknown>,
+    reason: string,
+    opts?: { withinItemId?: string | null; updateCartelaText?: boolean; preserveBarcodes?: boolean; targetCartelaIds?: string[] | null; reactivateInactive?: boolean },
+  ) =>
+    post<{ operationId: string | null; operationIds?: string[]; duplicate?: boolean; summary?: Record<string, unknown> }>(
+      '/edit',
+      { entity, id, patch, reason, requestKey: reqKey(), ...(opts?.withinItemId ? { withinItemId: opts.withinItemId } : {}), ...(opts?.updateCartelaText !== undefined ? { updateCartelaText: opts.updateCartelaText } : {}), ...(opts?.preserveBarcodes !== undefined ? { preserveBarcodes: opts.preserveBarcodes } : {}), ...(opts?.targetCartelaIds !== undefined ? { targetCartelaIds: opts.targetCartelaIds } : {}), ...(opts?.reactivateInactive !== undefined ? { reactivateInactive: opts.reactivateInactive } : {}) },
+    ),
   previewMerge: (entity: 'item' | 'color', sourceId: string, targetId: string, withinItemId?: string) =>
     post<MergePreview>('/preview-merge', { entity, sourceId, targetId, withinItemId }),
   merge: (entity: 'item' | 'color', sourceId: string, targetId: string, reason: string, withinItemId?: string) =>
