@@ -18,6 +18,7 @@ export interface InventoryMovementDocumentRow {
 export interface InventoryMovementDocumentsParams {
   docKind?: DocKind;
   warehouseId?: string;
+  itemId?: string;
   search?: string;
   dateFrom?: string;
   dateTo?: string;
@@ -38,6 +39,7 @@ export async function listInventoryMovementDocuments(
   const q = new URLSearchParams();
   if (params.docKind) q.set('docKind', params.docKind);
   if (params.warehouseId) q.set('warehouseId', params.warehouseId);
+  if (params.itemId) q.set('itemId', params.itemId);
   if (params.search) q.set('search', params.search);
   if (params.dateFrom) q.set('dateFrom', params.dateFrom);
   if (params.dateTo) q.set('dateTo', params.dateTo);
@@ -71,6 +73,7 @@ export interface InventoryMovementLogRow {
 export interface InventoryMovementsLogParams {
   movementKind?: MovementKind;
   warehouseId?: string;
+  itemId?: string;
   search?: string;
   dateFrom?: string;
   dateTo?: string;
@@ -93,6 +96,7 @@ export async function listInventoryMovementsLog(
   const q = new URLSearchParams();
   if (params.movementKind) q.set('movementKind', params.movementKind);
   if (params.warehouseId) q.set('warehouseId', params.warehouseId);
+  if (params.itemId) q.set('itemId', params.itemId);
   if (params.search) q.set('search', params.search);
   if (params.dateFrom) q.set('dateFrom', params.dateFrom);
   if (params.dateTo) q.set('dateTo', params.dateTo);

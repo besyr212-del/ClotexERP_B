@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
 import { ColorSortSelect } from '../../components/cartela/ColorSortSelect';
@@ -81,6 +82,12 @@ function sortCategories(list: ApiCategory[]): ApiCategory[] {
 
 export const Categories = ({ embedded = false, focusCategoryId = null }: { embedded?: boolean; focusCategoryId?: string | null } = {}) => {
   const { t } = useTranslation('categories');
+  const [searchParams] = useSearchParams();
+  const urlFocusCategoryId = !embedded ? searchParams.get('focusCategoryId')?.trim() || null : null;
+  const urlStageParam = !embedded ? searchParams.get('stage')?.trim() || '' : '';
+  const initialUrlStage: '' | 'RAW' | 'FINISHED' =
+    urlStageParam === 'RAW' || urlStageParam === 'FINISHED' ? urlStageParam : '';
+  const effectiveFocusCategoryId = focusCategoryId ?? urlFocusCategoryId;
   const { has } = usePermissions();
   const { ask, dialog } = usePromptDialog();
   const COLUMN_LABELS = [
@@ -123,8 +130,8 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
   }, [seasonF, patternF]);
 
   // شجرتان مستقلتان: الكل / الخام / الجاهز (الجذر الجديد يُنشأ بمرحلة التبويب المختار)
-  const [stageTab, setStageTab] = useState<'' | 'RAW' | 'FINISHED'>('');
-  const stageRef = useRef<'' | 'RAW' | 'FINISHED'>('');
+  const [stageTab, setStageTab] = useState<'' | 'RAW' | 'FINISHED'>(initialUrlStage);
+  const stageRef = useRef<'' | 'RAW' | 'FINISHED'>(initialUrlStage);
   stageRef.current = stageTab;
   // الشجرة التشغيلية افتراضياً: بلا معطّل/مؤرشف/أكواد تقنية؛ التبديل لشاشة الإدارة فقط
   const [showInactive, setShowInactive] = useState(false);
@@ -251,13 +258,13 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
     }
   }, [ensureChildren, loadRoots, selectedPath]);
 
-  // داخل نافذة الكارتيلة: تحديد الخامة والكود المرتبطين تلقائياً بعد تحميل الجذور
+  // داخل نافذة الكارتيلة أو عبر رابط ?focusCategoryId=: تحديد الخامة والكود المرتبطين تلقائياً بعد تحميل الجذور
   const focusedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!focusCategoryId || initialLoading || focusedRef.current === focusCategoryId) return;
-    focusedRef.current = focusCategoryId;
-    void expandToCategory(focusCategoryId);
-  }, [focusCategoryId, initialLoading, expandToCategory]);
+    if (!effectiveFocusCategoryId || initialLoading || focusedRef.current === effectiveFocusCategoryId) return;
+    focusedRef.current = effectiveFocusCategoryId;
+    void expandToCategory(effectiveFocusCategoryId);
+  }, [effectiveFocusCategoryId, initialLoading, expandToCategory]);
 
   const syncCategoriesFromImportedItems = useCallback(async () => {
     if (autoSyncing) return;

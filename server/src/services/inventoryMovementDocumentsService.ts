@@ -21,6 +21,8 @@ export type InventoryMovementDocumentRow = {
 export type InventoryMovementDocumentsFilters = {
   docKind?: DocKind;
   warehouseId?: string;
+  itemId?: string;
+  authorizedWarehouseIds?: string[] | null;
   search?: string;
   dateFrom?: string;
   dateTo?: string;
@@ -41,6 +43,17 @@ export async function listInventoryMovementDocuments(
   const params: unknown[] = [companyId];
   let p = 2;
 
+  let itemRollCond = '';
+  if (filters.itemId) {
+    itemRollCond = ` AND fr.item_id = $${p}::uuid`;
+    params.push(filters.itemId);
+    p++;
+  }
+  if (filters.authorizedWarehouseIds) {
+    conditions.push(`d.warehouse_id = ANY($${p}::uuid[])`);
+    params.push(filters.authorizedWarehouseIds);
+    p++;
+  }
   if (filters.docKind) {
     conditions.push(`d.doc_kind = $${p}`);
     params.push(filters.docKind);
@@ -83,7 +96,7 @@ export async function listInventoryMovementDocuments(
         MAX(COALESCE(im.to_warehouse_id, im.from_warehouse_id)::text)::uuid AS warehouse_id
       FROM inventory_movements im
       JOIN fabric_rolls fr ON fr.id = im.roll_id AND fr.company_id = im.company_id
-      WHERE im.company_id = $1 AND im.reference_type IN ('INTAKE_OPERATION', 'SALES_INVOICE')
+      WHERE im.company_id = $1 AND im.reference_type IN ('INTAKE_OPERATION', 'SALES_INVOICE')${itemRollCond}
       GROUP BY im.reference_type, im.reference_id
     ),
     d AS (

@@ -72,6 +72,10 @@ export type InventoryMovementsLogFilters = {
    * من الشاشة المجمَّعة بالمستندات (كل سطر = مستند، لا توب). */
   referenceType?: string;
   referenceId?: string;
+  /** تصفية دقيقة لحركات خامة واحدة بمعرّفها الفعلي (N-0232). */
+  itemId?: string;
+  /** نطاق مستودعات المستخدم المصرّح بها (null = كل المستودعات). */
+  authorizedWarehouseIds?: string[] | null;
   page?: number;
   pageSize?: number;
 };
@@ -92,6 +96,11 @@ export async function listInventoryMovementsLog(
   const params: unknown[] = [companyId];
   let p = 2;
 
+  if (filters.authorizedWarehouseIds) {
+    conditions.push(`(n.from_warehouse_id = ANY($${p}::uuid[]) OR n.to_warehouse_id = ANY($${p}::uuid[]) OR fr.warehouse_id = ANY($${p}::uuid[]))`);
+    params.push(filters.authorizedWarehouseIds);
+    p++;
+  }
   if (filters.movementKind) {
     conditions.push(`n.movement_kind = $${p}`);
     params.push(filters.movementKind);
@@ -100,6 +109,11 @@ export async function listInventoryMovementsLog(
   if (filters.warehouseId) {
     conditions.push(`(n.from_warehouse_id = $${p} OR n.to_warehouse_id = $${p})`);
     params.push(filters.warehouseId);
+    p++;
+  }
+  if (filters.itemId) {
+    conditions.push(`fr.item_id = $${p}::uuid`);
+    params.push(filters.itemId);
     p++;
   }
   if (filters.dateFrom) {

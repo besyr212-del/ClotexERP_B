@@ -45,6 +45,7 @@ import { RollsReportModal } from '../components/inventory/RollsReportModal';
 import { listPatterns, SEASON_LABELS, type FabricPattern } from '../lib/api/seasonApi';
 import { RepairVoidedPurchaseRollsButton } from '../components/purchases/RepairVoidedPurchaseRollsButton';
 import { SoldMaterialsReportModal } from '../components/inventory/SoldMaterialsReportModal';
+import { RollTaxonomySearchResults } from '../components/inventory/RollTaxonomySearchResults';
 import { useTranslation } from 'react-i18next';
 
 // ─── Status helpers ──────────────────────────────────────────────────────────
@@ -991,7 +992,12 @@ export const Inventory = () => {
   useEffect(() => {
     fetchRolls();
   }, [fetchRolls]);
-  useLiveRefresh(['inventory', 'reservations', 'sales'], fetchRolls);
+  const [taxonomyRefreshTick, setTaxonomyRefreshTick] = useState(0);
+  const handleLiveInventoryRefresh = useCallback(() => {
+    void fetchRolls();
+    setTaxonomyRefreshTick((n) => n + 1);
+  }, [fetchRolls]);
+  useLiveRefresh(['inventory', 'reservations', 'sales'], handleLiveInventoryRefresh);
 
   useEffect(() => {
     setSelectedRollIds((prev) => {
@@ -1569,6 +1575,21 @@ return (
         </div>
       )}
 
+      {/* N-0232: نتائج البحث الموحّد في شجرة التصنيفات والمخزون وسجل الحركات (لا تظهر في العرض الافتراضي بلا بحث، ولا تؤثر على الإجماليات أو الطباعة أو التصدير) */}
+      <RollTaxonomySearchResults
+        search={debouncedSearch}
+        warehouseId={filterWarehouseId || undefined}
+        stage={stageView}
+        scope={inventoryScope}
+        colorId={filterColorId || undefined}
+        lotNo={filterLot || undefined}
+        season={classFilter.season || undefined}
+        patternId={classFilter.patternId || undefined}
+        visibleRollsCount={rolls.length}
+        visibleRollsLoading={loading}
+        refreshTick={taxonomyRefreshTick}
+      />
+
       {/* Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
@@ -1649,7 +1670,14 @@ return (
                   </td>
                 </tr>
               )}
-               {!loading && rolls.length === 0 && (
+               {!loading && rolls.length === 0 && debouncedSearch && (
+                 <tr>
+                   <td colSpan={bulkDeleteMode ? 11 : 10} className="py-8 text-center text-xs text-slate-500">
+                     لا توجد أتواب ظاهرة في الجدول وفق الفلاتر الحالية — راجع بطاقات حالة شجرة التصنيفات أعلاه.
+                   </td>
+                 </tr>
+               )}
+               {!loading && rolls.length === 0 && !debouncedSearch && (
                  <tr>
                    <td colSpan={bulkDeleteMode ? 11 : 10} className="py-16 text-center">
                      <Package className="w-10 h-10 text-slate-300 mx-auto mb-3" />
