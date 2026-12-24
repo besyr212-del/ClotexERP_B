@@ -518,10 +518,20 @@ export async function syncCustomerAdvances(
   opts: { entryDate?: string; userId?: string | null } = {},
 ): Promise<number> {
   let posted = 0;
-  const seen = new Set<string>();
-  for (const p of pairs) {
-    const k = `${p.partyId}|${p.currency}`;
-    if (seen.has(k)) continue; seen.add(k);
+  const uniquePairs = new Map<string, { partyId: string; currency: string }>();
+  for (const raw of pairs) {
+    if (!raw.partyId) continue;
+    const currency = String(raw.currency || 'USD').trim().toUpperCase() || 'USD';
+    const k = `${raw.partyId}|${currency}`;
+    if (!uniquePairs.has(k)) uniquePairs.set(k, { partyId: raw.partyId, currency });
+  }
+  const ordered = [...uniquePairs.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  for (const [, p] of ordered) {
+    // قفل معاملة على مستوى (الشركة، العميل، العملة) لمنع تداخل قيدَي تسوية متزامنَين وتكرار إعادة التصنيف أو قلب حساب 2196 مديناً.
+    await client.query(
+      `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`,
+      [companyId, `${p.partyId}|${p.currency}`],
+    );
     await ensureChequePolicyAccounts(client, companyId);
     const arId = await getGlAccountIdByKey(client, companyId, GL_KEYS.AR);
     const advId = await getGlAccountIdByKey(client, companyId, GL_KEYS.CUSTOMER_ADVANCES);
@@ -529,7 +539,8 @@ export async function syncCustomerAdvances(
       `SELECT COALESCE(SUM(l.debit - l.credit) FILTER (WHERE l.gl_account_id = $2),0) AS ar,
               COALESCE(SUM(l.credit - l.debit) FILTER (WHERE l.gl_account_id = $3),0) AS adv
          FROM journal_lines l JOIN journal_entries je ON je.id = l.entry_id AND je.company_id = l.company_id
-        WHERE l.company_id=$1 AND je.status='POSTED' AND l.party_type='CUSTOMER' AND l.party_id=$4 AND l.currency_code=$5
+        WHERE l.company_id=$1 AND je.status='POSTED' AND l.party_type='CUSTOMER' AND l.party_id=$4
+          AND COALESCE(NULLIF(UPPER(TRIM(l.currency_code)),''),'USD')=$5
           AND l.gl_account_id IN ($2,$3)`,
       [companyId, arId, advId, p.partyId, p.currency],
     );
@@ -1191,7 +1202,9 @@ export async function insertBalancedJournal(
   if (!params.skipAdvanceSync && params.sourceType !== 'CUSTOMER_ADVANCE_RECLASS') {
     const arRow = await client.query<{ id: string }>(`SELECT id FROM gl_accounts WHERE company_id=$1 AND system_key=$2`, [params.companyId, GL_KEYS.AR]);
     const arId = arRow.rows[0]?.id;
-    const pairs = params.lines.filter((l) => l.partyType === 'CUSTOMER' && l.partyId && l.glAccountId === arId).map((l) => ({ partyId: l.partyId as string, currency: l.currencyCode }));
+    const pairs = params.lines
+      .filter((l) => l.partyType === 'CUSTOMER' && l.partyId && l.glAccountId === arId)
+      .map((l) => ({ partyId: l.partyId as string, currency: String(l.currencyCode || 'USD').trim().toUpperCase() || 'USD' }));
     if (pairs.length) await syncCustomerAdvances(client, params.companyId, pairs, { entryDate: params.entryDate, userId: params.userId });
   }
   return entryId;
@@ -1270,7 +1283,9 @@ export async function reverseJournalBySource(
   }
   const arRev = await client.query<{ id: string }>(`SELECT id FROM gl_accounts WHERE company_id=$1 AND system_key=$2`, [input.companyId, GL_KEYS.AR]);
   const arRevId = arRev.rows[0]?.id;
-  const revPairs = lines.rows.filter((l) => l.party_type === 'CUSTOMER' && l.party_id && l.gl_account_id === arRevId).map((l) => ({ partyId: l.party_id as string, currency: l.currency_code as string }));
+  const revPairs = lines.rows
+    .filter((l) => l.party_type === 'CUSTOMER' && l.party_id && l.gl_account_id === arRevId)
+    .map((l) => ({ partyId: l.party_id as string, currency: String(l.currency_code || 'USD').trim().toUpperCase() || 'USD' }));
   if (revPairs.length) await syncCustomerAdvances(client, input.companyId, revPairs, { entryDate, userId: input.userId });
 }
 

@@ -8,6 +8,7 @@ import {
 } from './glCoaService.js';
 import { assertImportCurrencyMatchesBranch } from './nativeLedgerPolicy.js';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
+import { syncCustomerAdvances } from './glPostingService.js';
 
 /**
  * الأرصدة الافتتاحية الموحّدة. كل رصيد = سجل في opening_balances + قيد يومية حقيقي
@@ -65,6 +66,12 @@ async function insertEntry(
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [p.companyId, entryId, n, l.gl, l.cashboxId ?? null, l.partyType ?? null, l.partyId ?? null, l.description, l.debit, l.credit, p.currency],
     );
+  }
+  const custLines = p.lines.filter((l) => l.partyType === 'CUSTOMER' && l.partyId);
+  if (custLines.length) {
+    const arId = await getGlAccountIdByKey(client, p.companyId, GL_KEYS.AR);
+    const pairs = custLines.filter((l) => l.gl === arId).map((l) => ({ partyId: l.partyId as string, currency: p.currency }));
+    if (pairs.length) await syncCustomerAdvances(client, p.companyId, pairs, { entryDate: p.date, userId: p.userId });
   }
   return entryId;
 }
