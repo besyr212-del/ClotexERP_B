@@ -82,6 +82,7 @@ export function CartelaBulkColorModal({
   const [drafts, setDrafts] = useState<Record<string, DraftRow>>({});
   const [itemNameDraft, setItemNameDraft] = useState('');
   const [itemCodeDraft, setItemCodeDraft] = useState('');
+  const [itemDesignNoDraft, setItemDesignNoDraft] = useState('');
   const [filter, setFilter] = useState<BulkFilter>('ALL');
   const [search, setSearch] = useState('');
   const [colorSort, setColorSort] = useState<ColorSortMode>(DEFAULT_COLOR_SORT_MODE);
@@ -128,6 +129,7 @@ export function CartelaBulkColorModal({
       setDrafts(initDrafts(res.data.rows));
       setItemNameDraft(res.data.item.name);
       setItemCodeDraft(res.data.item.dsan);
+      setItemDesignNoDraft(res.data.item.designNo ?? '');
       setRollsCache({});
       setExpandedKey(null);
       setPreview(null);
@@ -177,6 +179,7 @@ export function CartelaBulkColorModal({
     isItemMode && data && (
       itemNameDraft.trim() !== data.item.name.trim()
       || itemCodeDraft.trim().toUpperCase() !== data.item.dsan.trim().toUpperCase()
+      || itemDesignNoDraft.trim().toUpperCase() !== (data.item.designNo ?? '').trim().toUpperCase()
     ),
   );
 
@@ -292,7 +295,13 @@ export function CartelaBulkColorModal({
   };
 
   const buildItemPatch = () => (
-    itemIdentityChanged ? { name: itemNameDraft.trim(), code: itemCodeDraft.trim() || null } : null
+    itemIdentityChanged
+      ? {
+          name: itemNameDraft.trim(),
+          code: itemCodeDraft.trim() || null,
+          designNo: itemDesignNoDraft.trim() || null,
+        }
+      : null
   );
 
   const doPreview = async () => {
@@ -312,9 +321,8 @@ export function CartelaBulkColorModal({
             rows,
             itemPatch,
             targets: {
-              stock: updateStock,
-              tree: updateTree,
-              cartelaIds: [...selectedCartelas],
+              stock: true,
+              tree: true,
               preserveBarcodes: true,
               autoIsolateShared: true,
             },
@@ -349,9 +357,8 @@ export function CartelaBulkColorModal({
             rows,
             itemPatch,
             targets: {
-              stock: updateStock,
-              tree: updateTree,
-              cartelaIds: [...selectedCartelas],
+              stock: true,
+              tree: true,
               preserveBarcodes: true,
               autoIsolateShared: true,
             },
@@ -560,7 +567,7 @@ export function CartelaBulkColorModal({
                       </button>
                     )}
                   </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
                     <div className="rounded border border-slate-200 bg-white p-1.5">
                       <div className="text-[10px] text-slate-500">الأصل عند الاستيراد (للقراءة فقط)</div>
                       {data.itemOriginals?.hasSource ? (
@@ -574,7 +581,10 @@ export function CartelaBulkColorModal({
                     </div>
                     <div className="rounded border border-slate-200 bg-white p-1.5">
                       <div className="text-[10px] text-slate-500">الحالي بالنظام</div>
-                      <div className="font-bold text-slate-900">{data.item.name} / <span className="font-mono" dir="ltr">{data.item.dsan || '—'}</span></div>
+                      <div className="font-bold text-slate-900">
+                        {data.item.name} / <span className="font-mono" dir="ltr">{data.item.dsan || '—'}</span>
+                        {data.item.designNo ? <div className="text-[10px] font-normal text-slate-600">الدسان: <span className="font-mono" dir="ltr">{data.item.designNo}</span></div> : null}
+                      </div>
                     </div>
                     <label className="flex flex-col text-[10px] font-bold text-slate-700">اسم الخامة الصحيح
                       <input
@@ -585,7 +595,7 @@ export function CartelaBulkColorModal({
                         data-testid="bulk-item-name-input"
                       />
                     </label>
-                    <label className="flex flex-col text-[10px] font-bold text-slate-700">كود الخامة / الدسان الصحيح
+                    <label className="flex flex-col text-[10px] font-bold text-slate-700">كود الخامة التجاري الصحيح
                       <input
                         value={itemCodeDraft}
                         disabled={!canApply}
@@ -593,6 +603,16 @@ export function CartelaBulkColorModal({
                         dir="ltr"
                         className="mt-0.5 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs font-normal disabled:bg-slate-100"
                         data-testid="bulk-item-code-input"
+                      />
+                    </label>
+                    <label className="flex flex-col text-[10px] font-bold text-slate-700">الدسان (design_no)
+                      <input
+                        value={itemDesignNoDraft}
+                        disabled={!canApply}
+                        onChange={(e) => { setItemDesignNoDraft(e.target.value); setPreview(null); setReqKey(newKey()); }}
+                        dir="ltr"
+                        className="mt-0.5 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs font-normal disabled:bg-slate-100"
+                        data-testid="bulk-item-design-input"
                       />
                     </label>
                   </div>
@@ -917,9 +937,20 @@ export function CartelaBulkColorModal({
               <div className="space-y-2.5 rounded-xl border border-slate-300 bg-slate-50 p-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-3">
-                    <span className="font-bold text-slate-800">الجهات المستهدفة:</span>
-                    <label className="inline-flex items-center gap-1"><input type="checkbox" checked={updateStock} onChange={(e) => { setUpdateStock(e.target.checked); setPreview(null); }} /> المخزون (الأتواب)</label>
-                    <label className="inline-flex items-center gap-1"><input type="checkbox" checked={updateTree} onChange={(e) => { setUpdateTree(e.target.checked); setPreview(null); }} /> شجرة التصنيفات</label>
+                    <span className="font-bold text-slate-800">{isItemMode ? 'مزامنة إلزامية:' : 'الجهات المستهدفة:'}</span>
+                    <label className="inline-flex items-center gap-1">
+                      <input type="checkbox" checked={isItemMode ? true : updateStock} disabled={isItemMode} onChange={(e) => { setUpdateStock(e.target.checked); setPreview(null); }} />
+                      المخزون (الأتواب)
+                    </label>
+                    <label className="inline-flex items-center gap-1">
+                      <input type="checkbox" checked={isItemMode ? true : updateTree} disabled={isItemMode} onChange={(e) => { setUpdateTree(e.target.checked); setPreview(null); }} />
+                      شجرة التصنيفات
+                    </label>
+                    {isItemMode && data.linkedCartelas.length > 0 && (
+                      <span className="rounded bg-purple-100 px-2 py-0.5 text-[11px] font-bold text-purple-900">
+                        + جميع الكارتيلات المرتبطة ({data.linkedCartelas.length}) بما فيها الترويسة
+                      </span>
+                    )}
                   </div>
                   <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-900">
                     الباركودات المطبوعة محفوظة وثابتة ولن تتغيّر
@@ -933,8 +964,10 @@ export function CartelaBulkColorModal({
                       <label key={c.id} className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5">
                         <input
                           type="checkbox"
-                          checked={selectedCartelas.has(c.id)}
+                          checked={isItemMode ? true : selectedCartelas.has(c.id)}
+                          disabled={isItemMode}
                           onChange={() => {
+                            if (isItemMode) return;
                             setPreview(null);
                             setSelectedCartelas((prev) => {
                               const n = new Set(prev);
@@ -1021,10 +1054,26 @@ export function CartelaBulkColorModal({
                       <div className="rounded border border-teal-200 bg-teal-50/70 p-2 text-teal-950" data-testid="bulk-preview-item-patch">
                         <div className="font-bold">تعديل هوية الخامة:</div>
                         <div>
-                          {preview.itemPatch.oldName} <span className="font-mono" dir="ltr">{preview.itemPatch.oldCode}</span>
+                          {preview.itemPatch.oldName} <span className="font-mono" dir="ltr">{preview.itemPatch.oldCode || '—'}</span>
+                          {preview.itemPatch.designNoChanged ? <> (دسان: <span className="font-mono" dir="ltr">{preview.itemPatch.oldDesignNo || '—'}</span>)</> : null}
                           {' ← '}
-                          <b>{preview.itemPatch.newName} <span className="font-mono" dir="ltr">{preview.itemPatch.newCode}</span></b>
+                          <b>{preview.itemPatch.newName} <span className="font-mono" dir="ltr">{preview.itemPatch.newCode || '—'}</span></b>
+                          {preview.itemPatch.designNoChanged ? <> (دسان: <b className="font-mono" dir="ltr">{preview.itemPatch.newDesignNo || '—'}</b>)</> : null}
                         </div>
+                      </div>
+                    )}
+
+                    {preview.cartelaHeaderUpdates && preview.cartelaHeaderUpdates.length > 0 && (
+                      <div className="rounded border border-purple-200 bg-purple-50/70 p-2 text-purple-950 space-y-1" data-testid="bulk-preview-cartela-headers">
+                        <div className="font-bold">تحديث ترويسة الكارتيلات المرتبطة ({preview.cartelaHeaderUpdates.length}):</div>
+                        {preview.cartelaHeaderUpdates.map((hu) => (
+                          <div key={hu.cartelaId} className="text-[11px]">
+                            • كارتيلة <b className="font-mono" dir="ltr">#{hu.serialNo}</b>:{' '}
+                            {hu.oldTitle !== hu.newTitle ? <span>الاسم: {hu.oldTitle || '—'} ← <b>{hu.newTitle || '—'}</b> · </span> : null}
+                            {hu.oldArtCode !== hu.newArtCode ? <span>art: <span className="font-mono" dir="ltr">{hu.oldArtCode || '—'}</span> ← <b className="font-mono" dir="ltr">{hu.newArtCode || '—'}</b> · </span> : null}
+                            {hu.oldDesignNo !== hu.newDesignNo ? <span>الدسان: <span className="font-mono" dir="ltr">{hu.oldDesignNo || '—'}</span> ← <b className="font-mono" dir="ltr">{hu.newDesignNo || '—'}</b></span> : null}
+                          </div>
+                        ))}
                       </div>
                     )}
 

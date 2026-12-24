@@ -36,6 +36,7 @@ const CONFLICT_TYPE_LABEL: Record<ImportAuditConflictType, string> = {
   EMPTY_DEF: 'تعريفات فارغة',
   MISSING_IN_TREE_OR_CARTELA: 'ناقص بالشجرة/الكارتيلة',
   CONFLICTING_IMPORT_SOURCES: 'مصادر استيراد متضاربة',
+  MISSING_COLOR_DATA: 'بيانات ألوان ناقصة',
 };
 
 const STATUS_BADGE: Record<ImportAuditStatus, { label: string; cls: string }> = {
@@ -55,6 +56,7 @@ const EMPTY_TOTALS: ImportAuditScanTotals = {
   totalScanned: 0,
   conflicted: 0,
   manualReview: 0,
+  missingData: 0,
   approvedResolved: 0,
   reopened: 0,
   remaining: 0,
@@ -84,7 +86,7 @@ export function ImportAuditCorrectionTab({
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState<StageFilter>(parentStage);
   const [conflictType, setConflictType] = useState<ImportAuditConflictType | ''>('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | ImportAuditStatus>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | ImportAuditStatus | 'MISSING_DATA'>('ALL');
   const [sort, setSort] = useState<'conflicts' | 'rolls' | 'meters' | 'name'>('conflicts');
 
   // Reused N-0231 modal target
@@ -193,7 +195,8 @@ export function ImportAuditCorrectionTab({
         eligible.map((i) => ({ itemId: i.itemId, previewToken: i.previewToken })),
         batchReason.trim(),
       );
-      const okMsg = `تم تنفيذ التصحيح الجماعي على ${res.totalItems} خامة (${res.totalRolls} توب) مع العزل التلقائي للألوان المشتركة.`;
+      const skippedTxt = res.skippedCount ? ` (استُبعدت ${res.skippedCount} خامة لبيانات ناقصة/غير موثوقة)` : '';
+      const okMsg = `تم تنفيذ التصحيح الجماعي على ${res.totalItems} خامة (${res.totalRolls} توب) مع العزل التلقائي للألوان المشتركة${skippedTxt}.`;
       showToast({ message: okMsg, type: 'success' });
       onMsg({ ok: true, text: okMsg });
       setBatchModalOpen(false);
@@ -212,9 +215,10 @@ export function ImportAuditCorrectionTab({
   };
 
   const openOnly = Math.max(0, totals.conflicted - totals.manualReview - totals.reopened);
-  const kpiCards: Array<{ key: 'ALL' | ImportAuditStatus; label: string; value: number; cls: string }> = [
+  const kpiCards: Array<{ key: 'ALL' | ImportAuditStatus | 'MISSING_DATA'; label: string; value: number; cls: string }> = [
     { key: 'ALL', label: 'المفحوصة', value: totals.totalScanned, cls: 'border-slate-200 bg-white text-slate-900' },
     { key: 'OPEN', label: 'تعارضات مفتوحة', value: openOnly, cls: 'border-red-200 bg-red-50 text-red-900' },
+    { key: 'MISSING_DATA', label: 'بيانات ناقصة', value: totals.missingData, cls: 'border-rose-200 bg-rose-50 text-rose-900' },
     { key: 'MANUAL_REVIEW', label: 'مراجعة يدوية', value: totals.manualReview, cls: 'border-amber-200 bg-amber-50 text-amber-900' },
     { key: 'REOPENED', label: 'أُعيد فتحها', value: totals.reopened, cls: 'border-orange-200 bg-orange-50 text-orange-900' },
     { key: 'APPROVED_RESOLVED', label: 'تم التصحيح والاعتماد', value: totals.approvedResolved, cls: 'border-emerald-200 bg-emerald-50 text-emerald-900' },
@@ -228,11 +232,11 @@ export function ImportAuditCorrectionTab({
         <div className="space-y-0.5 text-xs text-indigo-950">
           <div className="flex items-center gap-1.5 font-bold text-indigo-900">
             <ShieldCheck className="h-4 w-4" />
-            <span>تصحيح من تدقيق الاستيراد (محرك N-0231 الموحّد مع العزل التلقائي الإلزامي)</span>
+            <span>تصحيح من تدقيق الاستيراد (محرك N-0231 الموحّد مع العزل التلقائي والمزامنة الإلزامية)</span>
           </div>
           <p className="text-indigo-800">
-            يقارن تلقائياً جميع الخامات (بما فيها المنتهية الرصيد أو بدون كارتيلات) بين: الأصل عند الاستيراد، الشجرة، المخزون، والكارتيلات المرتبطة.
-            الباركودات والكميات والأرصدة والحجوزات والتكاليف والمستندات التاريخية محمية بالكامل، وكل تعديل على لون مشترك يُعزل تلقائياً دون المساس بالخامات الأخرى.
+            يقارن تلقائياً جميع الخامات (بما فيها المنتهية الرصيد أو بدون كارتيلات) بين: الأصل عند الاستيراد، الشجرة، المخزون، والكارتيلات المرتبطة (بما فيها الترويسة).
+            يُستبعد تلقائياً من التصحيح الجماعي أي خامة ذات بيانات ألوان ناقصة أو بدون مصدر استيراد موثوق لتُعالَج يدوياً دون إيقاف بقية الدفعة.
           </p>
         </div>
         <button
@@ -248,7 +252,7 @@ export function ImportAuditCorrectionTab({
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" data-testid="import-audit-kpis">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7" data-testid="import-audit-kpis">
         {kpiCards.map((k) => {
           const activeCard = statusFilter === k.key;
           return (
@@ -268,7 +272,7 @@ export function ImportAuditCorrectionTab({
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
         <span>
-          المتبقي للمعالجة: <b className="text-red-700">{totals.remaining}</b> خامة · تم التصحيح والاعتماد: <b className="text-emerald-700">{totals.approvedResolved}</b>
+          المتبقي للمعالجة: <b className="text-red-700">{totals.remaining}</b> خامة · بيانات ناقصة: <b className="text-rose-700">{totals.missingData}</b> · تم التصحيح والاعتماد: <b className="text-emerald-700">{totals.approvedResolved}</b>
         </span>
         {!canApprove && (
           <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
@@ -318,12 +322,13 @@ export function ImportAuditCorrectionTab({
         <div className="flex gap-1.5">
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'ALL' | ImportAuditStatus)}
+            onChange={(e) => setStatusFilter(e.target.value as 'ALL' | ImportAuditStatus | 'MISSING_DATA')}
             className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
             data-testid="import-audit-status"
           >
             <option value="ALL">كل الحالات</option>
             <option value="OPEN">تعارضات مفتوحة</option>
+            <option value="MISSING_DATA">بيانات ناقصة ({totals.missingData})</option>
             <option value="MANUAL_REVIEW">مراجعة يدوية</option>
             <option value="REOPENED">أُعيد فتحها</option>
             <option value="APPROVED_RESOLVED">تم التصحيح والاعتماد</option>
@@ -447,6 +452,20 @@ export function ImportAuditCorrectionTab({
                             بلا مرجع استيراد
                           </span>
                         )}
+                        {item.hasMissingColorData && (
+                          <span
+                            className="mt-0.5 mr-1 inline-block rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-800"
+                            title={item.missingColorReasons.join(' · ')}
+                            data-testid={`import-audit-missing-${item.itemId}`}
+                          >
+                            بيانات ناقصة ({item.missingColorDataCount})
+                          </span>
+                        )}
+                        {!item.canBatchCorrect && item.batchExcludeReason && (
+                          <div className="mt-0.5 max-w-[240px] truncate text-[10px] text-slate-500" title={item.batchExcludeReason}>
+                            مستبعد من الجماعي: {item.batchExcludeReason}
+                          </div>
+                        )}
                       </td>
                       <td className="p-2.5 whitespace-nowrap">
                         <span className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold ${stageBadge.cls}`}>
@@ -471,7 +490,13 @@ export function ImportAuditCorrectionTab({
                               {item.conflictTypes.map((ct) => (
                                 <span
                                   key={ct}
-                                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${ct === 'CONFLICTING_IMPORT_SOURCES' ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-700'}`}
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                    ct === 'CONFLICTING_IMPORT_SOURCES'
+                                      ? 'bg-amber-100 text-amber-900'
+                                      : ct === 'MISSING_COLOR_DATA'
+                                        ? 'bg-rose-100 text-rose-900'
+                                        : 'bg-slate-100 text-slate-700'
+                                  }`}
                                 >
                                   {CONFLICT_TYPE_LABEL[ct]}
                                 </span>
@@ -579,12 +604,23 @@ export function ImportAuditCorrectionTab({
                     {item.sharedColorCount > 0 && (
                       <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">مشترك: {item.sharedColorCount}</span>
                     )}
+                    {item.hasMissingColorData && (
+                      <span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
+                        بيانات ناقصة ({item.missingColorDataCount})
+                      </span>
+                    )}
                     {item.linkedCartelas.map((c) => (
                       <span key={c.id} className="rounded bg-purple-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-purple-800" dir="ltr">
                         #{c.serialNo}
                       </span>
                     ))}
                   </div>
+
+                  {!item.canBatchCorrect && item.batchExcludeReason && (
+                    <div className="rounded bg-slate-50 px-2 py-1 text-[10px] text-slate-600">
+                      مستبعد من الجماعي: {item.batchExcludeReason}
+                    </div>
+                  )}
 
                   {item.conflictTypes.length > 0 && (
                     <div className="flex flex-wrap gap-1">
@@ -746,7 +782,7 @@ export function ImportAuditCorrectionTab({
                 <>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2">مؤهلة: <b>{batchPreview.eligibleCount}</b></div>
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-2">مستبعدة: <b>{batchPreview.excludedCount}</b></div>
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-2">مستبعدة: <b>{batchPreview.excludedCount}</b>{(batchPreview.missingDataCount ?? 0) > 0 ? <span className="text-rose-800"> (ناقصة: {batchPreview.missingDataCount})</span> : null}</div>
                     <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">الأتواب المتأثرة: <b>{batchPreview.totalRolls}</b></div>
                     <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-2">عزل ألوان مشتركة: <b>{batchPreview.totalSharedIsolations}</b></div>
                   </div>

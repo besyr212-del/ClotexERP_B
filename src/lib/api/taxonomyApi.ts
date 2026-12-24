@@ -159,7 +159,13 @@ export const taxonomyApi = {
   previewImportAuditBatch: (itemIds: string[]) =>
     post<ImportAuditBatchPreviewResult>('/import-audit/batch-preview', { itemIds }),
   applyImportAuditBatch: (items: Array<{ itemId: string; previewToken?: string | null }>, reason: string, requestKey?: string) =>
-    post<{ applied: Array<{ itemId: string; operationId: string; rolls: number; isolated: number; duplicate: boolean }>; totalItems: number; totalRolls: number }>(
+    post<{
+      applied: Array<{ itemId: string; operationId: string; rolls: number; isolated: number; duplicate: boolean }>;
+      skipped?: Array<{ itemId: string; reason: string; kind: string }>;
+      totalItems: number;
+      skippedCount?: number;
+      totalRolls: number;
+    }>(
       '/import-audit/batch-apply', { items, reason, requestKey: requestKey ?? reqKey() },
     ),
 };
@@ -172,7 +178,8 @@ export type ImportAuditConflictType =
   | 'SHARED_OR_DUPLICATE_COLOR'
   | 'EMPTY_DEF'
   | 'MISSING_IN_TREE_OR_CARTELA'
-  | 'CONFLICTING_IMPORT_SOURCES';
+  | 'CONFLICTING_IMPORT_SOURCES'
+  | 'MISSING_COLOR_DATA';
 
 export type ImportAuditStatus = 'OPEN' | 'MANUAL_REVIEW' | 'APPROVED_RESOLVED' | 'REOPENED' | 'CLEAN';
 
@@ -180,7 +187,7 @@ export interface ImportAuditScanFilters {
   q?: string;
   stage?: StageFilter;
   conflictType?: ImportAuditConflictType | '';
-  status?: 'ALL' | ImportAuditStatus;
+  status?: 'ALL' | ImportAuditStatus | 'MISSING_DATA';
   sort?: 'conflicts' | 'rolls' | 'meters' | 'name';
 }
 
@@ -196,6 +203,9 @@ export interface ImportAuditItemSummary {
   reservedRolls: number;
   sharedColorCount: number;
   emptyDefCount: number;
+  hasMissingColorData: boolean;
+  missingColorDataCount: number;
+  missingColorReasons: string[];
   linkedCartelas: Array<{ id: string; serialNo: string; title: string; approved: boolean }>;
   hasImportSource: boolean;
   conflictTypes: ImportAuditConflictType[];
@@ -205,6 +215,7 @@ export interface ImportAuditItemSummary {
   auditStatusLabel: string;
   canBatchCorrect: boolean;
   batchPlanSummary: string | null;
+  batchExcludeReason: string | null;
   approvedDecision: import('./cartelaApi').BulkApprovedDecision | null;
 }
 
@@ -212,6 +223,7 @@ export interface ImportAuditScanTotals {
   totalScanned: number;
   conflicted: number;
   manualReview: number;
+  missingData: number;
   approvedResolved: number;
   reopened: number;
   remaining: number;
@@ -224,6 +236,7 @@ export interface ImportAuditBatchPreviewItem {
   itemCode: string;
   eligible: boolean;
   skipReason: string | null;
+  skipKind?: 'MISSING_DATA' | 'UNTRUSTED_SOURCE' | 'CONFLICT' | 'VALIDATION' | null;
   previewToken: string | null;
   changedRolls: number;
   meters: number;
@@ -240,6 +253,7 @@ export interface ImportAuditBatchPreviewResult {
   items: ImportAuditBatchPreviewItem[];
   eligibleCount: number;
   excludedCount: number;
+  missingDataCount?: number;
   totalRolls: number;
   totalSharedIsolations: number;
 }
