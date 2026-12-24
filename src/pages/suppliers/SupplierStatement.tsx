@@ -19,6 +19,8 @@ import {
 } from '../../lib/pdfExport';
 import { buildSupplierStatementFileName } from '../../lib/printing/documentFileNames';
 import { BatchStatementExportModal } from '../../components/statements/BatchStatementExportModal';
+import { StatementPeriodControl } from '../../components/statements/StatementPeriodControl';
+import { StatementShareModal } from '../../components/statements/StatementShareModal';
 import { A4PreviewModal } from '../../components/printing/A4PreviewModal';
 import { BRAND } from '../../branding';
 import i18n from '../../i18n/config';
@@ -40,6 +42,8 @@ import { createVoucher, confirmVoucher } from '../../lib/api/vouchersApi';
 import {
   getSupplierStatement,
   getSupplierStatementByCurrency,
+  getPartyStatementRange,
+  type PartyStatementRange,
   type PartyStatementData,
   type PartyStatementByCurrencyData,
 } from '../../lib/api/partyStatementsApi';
@@ -80,6 +84,9 @@ const SupplierStatementInner = () => {
   const [fromDate, setFromDate] = useState<string>(() => format(new Date(new Date().getFullYear(), new Date().getMonth(), 1), 'yyyy-MM-dd'));
   const [toDate, setToDate] = useState<string>(() => format(new Date(), 'yyyy-MM-dd'));
   const [dateAutoRange, setDateAutoRange] = useState(true);
+  const [statementRange, setStatementRange] = useState<PartyStatementRange | null>(null);
+  const [statementRangeLoading, setStatementRangeLoading] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [hideFinancialColumns, setHideFinancialColumns] = useState(false);
   const [batchExportOpen, setBatchExportOpen] = useState(false);
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
@@ -178,17 +185,31 @@ const SupplierStatementInner = () => {
   }, [searchParams, supplierOptions]);
 
   useEffect(() => {
+    if (!selectedSupplierId || !/^[0-9a-f-]{36}$/i.test(selectedSupplierId)) {
+      setStatementRange(null);
+      return;
+    }
     if (!dateAutoRange) return;
-    if (!selectedSupplierId) return;
-    const s = supplierOptions.find((x) => x.id === selectedSupplierId);
-    if (!s) return;
-    const createdAt = String((s as SupplierWithCreatedAt).created_at || '').slice(0, 10);
-    const safeCreated = /^\d{4}-\d{2}-\d{2}$/.test(createdAt)
-      ? createdAt
-      : format(new Date(new Date().getFullYear(), 0, 1), 'yyyy-MM-dd');
-    setFromDate(safeCreated);
-    setToDate(format(new Date(), 'yyyy-MM-dd'));
-  }, [dateAutoRange, selectedSupplierId, supplierOptions]);
+    let cancelled = false;
+    setStatementRangeLoading(true);
+    void getPartyStatementRange('supplier', selectedSupplierId)
+      .then((res) => {
+        if (cancelled) return;
+        setStatementRange(res.data);
+        setFromDate(res.data.fullFrom);
+        setToDate(res.data.fullTo);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setStatementRange(null);
+      })
+      .finally(() => {
+        if (!cancelled) setStatementRangeLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dateAutoRange, selectedSupplierId, statementRefreshTick]);
 
   const selectedSupplier = supplierOptions.find((supplier) => supplier.id === selectedSupplierId);
 
@@ -273,7 +294,7 @@ const SupplierStatementInner = () => {
     setAccountStatementError(null);
     void (async () => {
       try {
-        const res = await getSupplierStatement(selectedSupplierId, { fromDate, toDate, ...(nativeFetchCurrency ? { currency: nativeFetchCurrency } : {}) });
+        const res = await getSupplierStatement(selectedSupplierId, { ...(dateAutoRange ? { period: 'full' as const } : { fromDate, toDate }), ...(nativeFetchCurrency ? { currency: nativeFetchCurrency } : {}) });
         if (cancelled) return;
         setAccountStatement(res.data);
       } catch (e) {
@@ -287,7 +308,7 @@ const SupplierStatementInner = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedSupplierId, fromDate, toDate, statementRefreshTick, nativeFetchCurrency]);
+  }, [selectedSupplierId, fromDate, toDate, dateAutoRange, statementRefreshTick, nativeFetchCurrency]);
 
   useEffect(() => {
     if (!selectedSupplierId || !isUuid(selectedSupplierId)) { setServiceInvoices([]); return; }
@@ -330,7 +351,7 @@ const SupplierStatementInner = () => {
     setStatementByCurrencyError(null);
     void (async () => {
       try {
-        const res = await getSupplierStatementByCurrency(selectedSupplierId, { fromDate, toDate });
+        const res = await getSupplierStatementByCurrency(selectedSupplierId, dateAutoRange ? { period: 'full' } : { fromDate, toDate });
         if (!cancelled) setStatementByCurrency(res.data);
       } catch (e) {
         if (cancelled) return;
@@ -343,7 +364,7 @@ const SupplierStatementInner = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedSupplierId, fromDate, toDate, statementRefreshTick]);
+  }, [selectedSupplierId, fromDate, toDate, dateAutoRange, statementRefreshTick]);
 
   // العرض الحالي يدمج قيود التسوية بسطر الفاتورة؛ كل المخرجات (شاشة/طباعة/PDF/Excel/مشاركة) تقرأ من هذا الكشف نفسه
   const accountStatement = useMemo(
@@ -511,7 +532,7 @@ const SupplierStatementInner = () => {
   const buildAccountHtml = () => renderSupplierAccountStatementPdfHtml({
     supplierCompany: accountStatement!.supplier!.name, supplierName: null, supplierPhone: accountStatement!.supplier!.phone ?? null,
     fromDate, toDate, openingBalance: accountStatement!.openingBalance, rows: accountStatement!.rows, totals: accountStatement!.totals, currencyStripsHtml,
-    serviceInvoices: periodServiceInvoices, viewMode: statementViewMode,
+    serviceInvoices: periodServiceInvoices, viewMode: statementViewMode, currency: stmtCur,
   });
 
   const handleExportExcel = () => {
@@ -992,11 +1013,29 @@ const SupplierStatementInner = () => {
            >
              <span>{hideFinancialColumns ? t('toolbar.showAmounts') : t('toolbar.hideAmounts')}</span>
            </button>
-           <button className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition shadow-sm font-medium" onClick={handleShareWhatsApp}>
+           <button
+             type="button"
+             disabled={!selectedSupplierId}
+             className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition shadow-sm font-medium disabled:opacity-40"
+             onClick={() => {
+               if (selectedSupplierId && /^[0-9a-f-]{36}$/i.test(selectedSupplierId)) setShareOpen(true);
+               else handleShareWhatsApp();
+             }}
+             data-testid="supplier-statement-share"
+           >
              <MessageCircle className="w-4 h-4" />
              <span>{t('toolbar.shareWhatsApp')}</span>
            </button>
-           <button className="bg-sky-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-sky-700 transition shadow-sm font-medium" onClick={() => void handleSendTelegram()}>
+           <button
+             type="button"
+             disabled={!selectedSupplierId}
+             className="bg-sky-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-sky-700 transition shadow-sm font-medium disabled:opacity-40"
+             onClick={() => {
+               if (selectedSupplierId && /^[0-9a-f-]{36}$/i.test(selectedSupplierId)) setShareOpen(true);
+               else void handleSendTelegram();
+             }}
+             data-testid="supplier-statement-telegram"
+           >
              <MessageCircle className="w-4 h-4" />
              <span>{t('toolbar.sendTelegram')}</span>
            </button>
@@ -1026,33 +1065,33 @@ const SupplierStatementInner = () => {
               }}
             />
           </div>
-          <div className="space-y-1 w-full lg:w-auto min-w-[200px]">
-            <label className="block text-xs font-bold text-slate-600">{t('filters.fromDateLabel')}</label>
-            <div className="relative">
-              <Calendar className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
-              <DateInput
-                value={fromDate}
-                onChange={(event) => {
+          <div className="w-full lg:w-auto min-w-[280px]">
+            <StatementPeriodControl
+              compact
+              mode={dateAutoRange ? 'full' : 'custom'}
+              fromDate={fromDate}
+              toDate={toDate}
+              fullFrom={statementRange?.fullFrom}
+              fullTo={statementRange?.fullTo}
+              loading={statementRangeLoading}
+              onModeChange={(m) => {
+                if (m === 'full') {
+                  setDateAutoRange(true);
+                  if (statementRange) {
+                    setFromDate(statementRange.fullFrom);
+                    setToDate(statementRange.fullTo);
+                  }
+                } else {
                   setDateAutoRange(false);
-                  setFromDate(event.target.value);
-                }}
-                className="w-full pr-9 pl-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm text-slate-700 text-sm"
-              />
-            </div>
-          </div>
-          <div className="space-y-1 w-full lg:w-auto min-w-[200px]">
-            <label className="block text-xs font-bold text-slate-600">{t('filters.toDateLabel')}</label>
-            <div className="relative">
-              <Calendar className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
-              <DateInput
-                value={toDate}
-                onChange={(event) => {
-                  setDateAutoRange(false);
-                  setToDate(event.target.value);
-                }}
-                className="w-full pr-9 pl-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm text-slate-700 text-sm"
-              />
-            </div>
+                }
+              }}
+              onRangeChange={(f, tVal) => {
+                setDateAutoRange(false);
+                setFromDate(f);
+                setToDate(tVal);
+              }}
+              testIdPrefix="supplier-period"
+            />
           </div>
         </div>
 
@@ -1604,6 +1643,21 @@ const SupplierStatementInner = () => {
             </div>
           </div>
         </div>
+      )}
+      {shareOpen && selectedSupplierId && (
+        <StatementShareModal
+          kind="supplier"
+          partyId={selectedSupplierId}
+          partyName={accountStatement?.supplier?.name || selectedSupplier?.company || selectedSupplier?.name}
+          partyPhone={accountStatement?.supplier?.phone || selectedSupplier?.phone}
+          telegramEnabled={accountStatement?.supplier?.telegram_enabled}
+          initialMode={dateAutoRange ? 'full' : 'custom'}
+          initialFrom={fromDate}
+          initialTo={toDate}
+          initialCurrency={nativeFetchCurrency ?? (displayChoice !== 'NONE' ? displayChoice : undefined)}
+          viewMode={statementViewMode}
+          onClose={() => setShareOpen(false)}
+        />
       )}
       {batchExportOpen && (
         <BatchStatementExportModal

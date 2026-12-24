@@ -35,8 +35,7 @@ import {DateInput} from '../components/common/DateInput';
 import { listSalesReps, type SalesRepCandidate } from '../lib/api/customersApi';
 import {addPartyNote,getPartyBalances,listPartyCheques,listPartyNotes,savePartyProfile,type BalanceKind,type ChequeFilter,type PartyBalanceRow,type PartyBalancesResult,type PartyChequeRow,type PartyNote,type SideFilter} from '../lib/api/partyBalancesApi';
 import {fetchChatPeers,type ChatPeer} from '../lib/api/chatApi';
-import {getCustomerStatementByCurrency,getSupplierStatementByCurrency} from '../lib/api/partyStatementsApi';
-import {sendTelegramDocument} from '../lib/api/telegramApi';
+import {StatementShareModal} from '../components/statements/StatementShareModal';
 import {useUserUiPref} from '../lib/useUserUiPref';
 import {PartyScreenHeader} from '../components/parties/PartyScreenHeader';
 import {PartyKpiCard} from '../components/parties/PartyKpiCard';
@@ -563,7 +562,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
     />
     {chqRow&&<PartyChecksModal row={chqRow} me={me} onClose={()=>setChqRow(null)}/>}
     {follow&&<FollowUp kind={kind} row={follow} L={L} onClose={()=>setFollow(null)} onSaved={()=>{setFollow(null);void load();}}/>}
-    {share&&<ShareModal kind={kind} row={share} onClose={()=>setShare(null)}/>}
+    {share&&<StatementShareModal kind={kind==='customers'?'customer':'supplier'} partyId={share.id} partyName={share.name} partyPhone={share.phone} telegramEnabled={share.telegramEnabled} onClose={()=>setShare(null)}/>}
   </div>;
 }
 
@@ -620,46 +619,5 @@ function FollowUp({kind,row,L,onClose,onSaved}:{kind:BalanceKind;row:PartyBalanc
     <h4 className="mb-2 mt-5 font-black">ملاحظات المتابعة</h4>
     <div className="flex gap-2"><input value={note} onChange={e=>setNote(e.target.value)} placeholder="أضف ملاحظة (اتصال، وعد، سبب تأخير…)" className="min-w-0 flex-1 rounded border p-2 text-sm"/><button type="button" disabled={busy||!note.trim()} onClick={()=>void addNote()} className="rounded border px-3 py-2 text-sm font-bold disabled:opacity-40">إضافة</button></div>
     <ul className="mt-3 space-y-2 text-sm">{notes.map(n=><li key={n.id} className="rounded-lg bg-slate-50 p-2"><div className="whitespace-pre-wrap">{n.note}</div><div className="mt-1 text-xs text-slate-400">{n.author??'—'} · {new Date(n.created_at).toLocaleString('en-GB',{dateStyle:'short',timeStyle:'short'})}</div></li>)}{!notes.length&&<li className="text-slate-400">لا ملاحظات بعد.</li>}</ul>
-  </div></div>;
-}
-
-/* ───── مشاركة كشف الحساب: معاينة نصية قابلة للتعديل ثم واتساب أو تيليغرام ───── */
-function ShareModal({kind,row,onClose}:{kind:BalanceKind;row:PartyBalanceRow;onClose:()=>void}){
-  const [text,setText]=useState('جارٍ تجهيز الكشف…'),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
-  useEffect(()=>{
-    let active=true;
-    void (kind==='customers'?getCustomerStatementByCurrency(row.id,{}):getSupplierStatementByCurrency(row.id,{})).then(r0=>{
-      if(!active)return;
-      const res=r0.data;
-      const lines:string[]=[`كشف حساب — ${row.name}`,fmtDate(new Date()),''];
-      for(const e of res.byCurrency){
-        lines.push(`العملة ${e.currency}`);
-        for(const r of e.rows.slice(-8))lines.push(`${r.date} · ${r.typeLabel} ${r.documentNo} · ${r.debit?`مدين ${nf(r.debit)}`:''}${r.credit?`دائن ${nf(r.credit)}`:''} · الرصيد ${nf(r.balance)}`);
-        const c=row.currencies.find(x=>x.currency===e.currency);
-        lines.push(`الرصيد الحالي: ${nf(e.totals.closingBalance)} ${e.currency}`);
-        if(c&&kind==='customers'&&c.pendingCheques>0)lines.push(`شيكات قيد التحصيل: ${nf(c.pendingCheques)} — إجمالي التعرض المالي: ${nf(c.expectedBalance)} ${e.currency}`);
-        lines.push('');
-      }
-      setText(lines.join('\n'));
-    }).catch(()=>{if(active)setText(`كشف حساب — ${row.name}\n`+row.currencies.map(c=>`الرصيد ${nf(c.balance)} ${c.currency}`).join('\n'));});
-    return ()=>{active=false;};
-  },[kind,row]);
-  const phone=(row.phone??'').replace(/[^\d]/g,'');
-  const whatsapp=()=>window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`,'_blank','noopener,noreferrer');
-  const telegram=async()=>{
-    setBusy(true);setMsg('');
-    try{await sendTelegramDocument({documentType:'STATEMENT',partyType:kind==='customers'?'customer':'supplier',partyId:row.id,message:text,eventType:'BALANCE_SHARE'});setMsg('أُرسل عبر تيليغرام');}
-    catch(e){setMsg(e instanceof Error?e.message:'تعذر الإرسال عبر تيليغرام');}finally{setBusy(false);}
-  };
-  return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-3" role="dialog" aria-modal="true"><div className="w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl" dir="rtl">
-    <div className="mb-2 flex items-center justify-between"><h3 className="text-lg font-black">مشاركة كشف الحساب — معاينة</h3><button type="button" onClick={onClose} aria-label="إغلاق"><X className="h-5 w-5"/></button></div>
-    <p className="mb-2 text-xs text-slate-500">راجع النص وعدّله إن شئت قبل الإرسال. لا يُرسل شيء حتى تضغط أحد الزرين.</p>
-    <textarea value={text} onChange={e=>setText(e.target.value)} rows={14} className="w-full rounded-lg border p-2 font-mono text-xs" dir="auto"/>
-    {msg&&<p role="status" className="mt-2 text-sm font-bold text-indigo-700">{msg}</p>}
-    <div className="mt-3 flex flex-wrap gap-2">
-      <button type="button" onClick={whatsapp} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white"><MessageCircle className="h-4 w-4"/>واتساب{phone?'':' (بلا رقم: اختر المحادثة)'}</button>
-      <button type="button" disabled={busy||!row.telegramEnabled} onClick={()=>void telegram()} title={row.telegramEnabled?'':'تيليغرام غير مفعّل لهذا الطرف'} className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-40"><Send className="h-4 w-4"/>تيليغرام</button>
-      <button type="button" onClick={onClose} className="rounded-lg border px-4 py-2 text-sm">إغلاق</button>
-    </div>
   </div></div>;
 }

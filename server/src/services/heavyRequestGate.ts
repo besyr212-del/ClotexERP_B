@@ -12,6 +12,8 @@ const HEAVY: RegExp[] = [
   /^\/api\/finance\/(trial|balance|ledger|reports)/,
   PARTY_LOG_EXPORT_RE,
 ];
+/** N-0244: طلبات POST ثقيلة القراءة (نطاقات كشوف الحساب الجماعية) تمر بنفس البوابة. */
+const HEAVY_POST: RegExp[] = [/^\/api\/(?:customers|suppliers)\/statement-ranges$/];
 const MAX = Math.max(1, Number(process.env.HEAVY_MAX ?? 5));
 const MAX_PARTY_EXPORT = Math.max(1, Number(process.env.PARTY_LOG_EXPORT_MAX ?? (MAX >= 5 ? MAX - 2 : MAX - 1)));
 const MAX_WAIT_MS = Math.max(100, Number(process.env.HEAVY_MAX_WAIT_MS ?? 25_000));
@@ -63,7 +65,9 @@ export function registerHeavyGate(app: FastifyInstance) {
   setInterval(() => { const s = heavyStats(); if (s.queuedEver || s.rejected) console.log('[heavy-gate]', JSON.stringify(s)); }, 60_000).unref();
   app.addHook('onRequest', async (request, reply) => {
     const cleanUrl = request.url.split('?')[0];
-    if (request.method !== 'GET' || !HEAVY.some((r) => r.test(cleanUrl))) return;
+    const heavyGet = request.method === 'GET' && HEAVY.some((r) => r.test(cleanUrl));
+    const heavyPost = request.method === 'POST' && HEAVY_POST.some((r) => r.test(cleanUrl));
+    if (!heavyGet && !heavyPost) return;
     const isPartyExport = PARTY_LOG_EXPORT_RE.test(cleanUrl);
     const t0 = Date.now(); stat.total++;
     const release = await acquire(isPartyExport);

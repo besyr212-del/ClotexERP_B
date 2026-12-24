@@ -20,6 +20,8 @@ import { buildCustomerDuesRows, failedDuesRow, isNonZeroDuesRow, type DuesRow } 
 import { buildCustomerStatementFileName } from '../../lib/printing/documentFileNames';
 import { sendTelegramAccountStatementPdf, sendTelegramStatementPdf } from '../../lib/telegramStatement';
 import { BatchStatementExportModal } from '../../components/statements/BatchStatementExportModal';
+import { StatementPeriodControl } from '../../components/statements/StatementPeriodControl';
+import { StatementShareModal } from '../../components/statements/StatementShareModal';
 import { CustomerLegacyImportModal } from '../../components/customers/CustomerLegacyImportModal';
 import { A4PreviewModal } from '../../components/printing/A4PreviewModal';
 import { BRAND } from '../../branding';
@@ -29,6 +31,8 @@ import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
 import {
   getCustomerStatement,
   getCustomerStatementByCurrency,
+  getPartyStatementRange,
+  type PartyStatementRange,
   type PartyStatementData,
   type PartyStatementByCurrencyData,
 } from '../../lib/api/partyStatementsApi';
@@ -85,6 +89,9 @@ const CustomerStatementInner = () => {
   const [fromDate, setFromDate] = useState<string>(() => format(new Date(new Date().getFullYear(), new Date().getMonth(), 1), 'yyyy-MM-dd'));
   const [toDate, setToDate] = useState<string>(() => format(new Date(), 'yyyy-MM-dd'));
   const [dateAutoRange, setDateAutoRange] = useState(true);
+  const [statementRange, setStatementRange] = useState<PartyStatementRange | null>(null);
+  const [statementRangeLoading, setStatementRangeLoading] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [hideFinancialColumns, setHideFinancialColumns] = useState(false);
   const [batchExportOpen, setBatchExportOpen] = useState(false);
   const [customerDuesExporting, setCustomerDuesExporting] = useState(false);
@@ -204,17 +211,31 @@ const CustomerStatementInner = () => {
   }, [searchParams, customerOptions]);
 
   useEffect(() => {
+    if (!selectedCustomerId || !/^[0-9a-f-]{36}$/i.test(selectedCustomerId)) {
+      setStatementRange(null);
+      return;
+    }
     if (!dateAutoRange) return;
-    if (!selectedCustomerId) return;
-    const c = customerOptions.find((x) => x.id === selectedCustomerId);
-    if (!c) return;
-    const createdAt = String((c as CustomerWithCreatedAt).created_at || '').slice(0, 10);
-    const safeCreated = /^\d{4}-\d{2}-\d{2}$/.test(createdAt)
-      ? createdAt
-      : format(new Date(new Date().getFullYear(), 0, 1), 'yyyy-MM-dd');
-    setFromDate(safeCreated);
-    setToDate(format(new Date(), 'yyyy-MM-dd'));
-  }, [dateAutoRange, selectedCustomerId, customerOptions]);
+    let cancelled = false;
+    setStatementRangeLoading(true);
+    void getPartyStatementRange('customer', selectedCustomerId)
+      .then((res) => {
+        if (cancelled) return;
+        setStatementRange(res.data);
+        setFromDate(res.data.fullFrom);
+        setToDate(res.data.fullTo);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setStatementRange(null);
+      })
+      .finally(() => {
+        if (!cancelled) setStatementRangeLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dateAutoRange, selectedCustomerId, voucherRefreshTick]);
 
   useEffect(() => {
     let cancelled = false;
@@ -370,7 +391,7 @@ const CustomerStatementInner = () => {
     setAccountStatementError(null);
     void (async () => {
       try {
-        const res = await getCustomerStatement(selectedCustomerId, { fromDate, toDate, ...(nativeFetchCurrency ? { currency: nativeFetchCurrency } : {}) });
+        const res = await getCustomerStatement(selectedCustomerId, { ...(dateAutoRange ? { period: 'full' as const } : { fromDate, toDate }), ...(nativeFetchCurrency ? { currency: nativeFetchCurrency } : {}) });
         if (cancelled) return;
         setAccountStatement(res.data);
       } catch (e) {
@@ -384,7 +405,7 @@ const CustomerStatementInner = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedCustomerId, fromDate, toDate, voucherRefreshTick, nativeFetchCurrency]);
+  }, [selectedCustomerId, fromDate, toDate, dateAutoRange, voucherRefreshTick, nativeFetchCurrency]);
 
   // سياسة العملات (بشير) — البند 2: جلب مستقل تماماً عن accountStatement
   // أعلاه (TASK 004) — نفس محفّزات التحميل (العميل/الفترة/تحديث السندات)
@@ -401,7 +422,7 @@ const CustomerStatementInner = () => {
     setStatementByCurrencyError(null);
     void (async () => {
       try {
-        const res = await getCustomerStatementByCurrency(selectedCustomerId, { fromDate, toDate });
+        const res = await getCustomerStatementByCurrency(selectedCustomerId, dateAutoRange ? { period: 'full' } : { fromDate, toDate });
         if (cancelled) return;
         setStatementByCurrency(res.data);
       } catch (e) {
@@ -415,7 +436,7 @@ const CustomerStatementInner = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedCustomerId, fromDate, toDate, voucherRefreshTick]);
+  }, [selectedCustomerId, fromDate, toDate, dateAutoRange, voucherRefreshTick]);
 
   const legacyLocalSaleInvoices = useMemo(
     () =>
@@ -1102,6 +1123,16 @@ const CustomerStatementInner = () => {
            </button>
            <button
              type="button"
+             disabled={!statementPrintHtml}
+             className="bg-white border border-emerald-600 text-emerald-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-50 transition shadow-sm font-medium disabled:opacity-40"
+             onClick={() => exportHtmlToExcel(statementPrintHtml, buildCustomerStatementFileName(displayAccountStatement?.customer?.name || selectedCustomer?.name || 'عميل', fromDate, toDate), 'كشف')}
+             data-testid="customer-statement-excel"
+           >
+             <Download className="w-4 h-4" />
+             <span>Excel</span>
+           </button>
+           <button
+             type="button"
              disabled={customerDuesExporting}
              className="bg-white border border-slate-200 text-slate-800 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition shadow-sm font-medium disabled:opacity-60"
              onClick={() => setCustomerDuesExportChoiceOpen(true)}
@@ -1128,11 +1159,29 @@ const CustomerStatementInner = () => {
            >
              <span>{hideFinancialColumns ? t('toolbar.showAmounts') : t('toolbar.hideAmounts')}</span>
            </button>
-           <button className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition shadow-sm font-medium" onClick={handleShareWhatsApp}>
+           <button
+             type="button"
+             disabled={!selectedCustomerId}
+             className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition shadow-sm font-medium disabled:opacity-40"
+             onClick={() => {
+               if (selectedCustomerId && /^[0-9a-f-]{36}$/i.test(selectedCustomerId)) setShareOpen(true);
+               else handleShareWhatsApp();
+             }}
+             data-testid="customer-statement-share"
+           >
              <MessageCircle className="w-4 h-4" />
              <span>{t('toolbar.shareWhatsApp')}</span>
            </button>
-           <button className="bg-sky-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-sky-700 transition shadow-sm font-medium" onClick={() => void handleSendTelegram()}>
+           <button
+             type="button"
+             disabled={!selectedCustomerId}
+             className="bg-sky-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-sky-700 transition shadow-sm font-medium disabled:opacity-40"
+             onClick={() => {
+               if (selectedCustomerId && /^[0-9a-f-]{36}$/i.test(selectedCustomerId)) setShareOpen(true);
+               else void handleSendTelegram();
+             }}
+             data-testid="customer-statement-telegram"
+           >
              <MessageCircle className="w-4 h-4" />
              <span>{t('toolbar.sendTelegram')}</span>
            </button>
@@ -1239,33 +1288,33 @@ const CustomerStatementInner = () => {
                  </select>
                </div>
              )}
-             <div className="space-y-1 w-full lg:w-auto min-w-[200px]">
-               <label className="block text-xs font-bold text-slate-600">{t('filters.fromDateLabel')}</label>
-               <div className="relative">
-                 <Calendar className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
-                 <DateInput
-                   value={fromDate}
-                   onChange={(e) => {
+             <div className="w-full lg:w-auto min-w-[280px]">
+               <StatementPeriodControl
+                 compact
+                 mode={dateAutoRange ? 'full' : 'custom'}
+                 fromDate={fromDate}
+                 toDate={toDate}
+                 fullFrom={statementRange?.fullFrom}
+                 fullTo={statementRange?.fullTo}
+                 loading={statementRangeLoading}
+                 onModeChange={(m) => {
+                   if (m === 'full') {
+                     setDateAutoRange(true);
+                     if (statementRange) {
+                       setFromDate(statementRange.fullFrom);
+                       setToDate(statementRange.fullTo);
+                     }
+                   } else {
                      setDateAutoRange(false);
-                     setFromDate(e.target.value);
-                   }}
-                   className="w-full pr-9 pl-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm text-slate-700 text-sm"
-                 />
-               </div>
-             </div>
-             <div className="space-y-1 w-full lg:w-auto min-w-[200px]">
-               <label className="block text-xs font-bold text-slate-600">{t('filters.toDateLabel')}</label>
-               <div className="relative">
-                 <Calendar className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
-                 <DateInput
-                   value={toDate}
-                   onChange={(e) => {
-                     setDateAutoRange(false);
-                     setToDate(e.target.value);
-                   }}
-                   className="w-full pr-9 pl-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm text-slate-700 text-sm"
-                 />
-               </div>
+                   }
+                 }}
+                 onRangeChange={(f, tVal) => {
+                   setDateAutoRange(false);
+                   setFromDate(f);
+                   setToDate(tVal);
+                 }}
+                 testIdPrefix="customer-period"
+               />
              </div>
            </div>
 
@@ -2122,6 +2171,21 @@ const CustomerStatementInner = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {shareOpen && selectedCustomerId && (
+        <StatementShareModal
+          kind="customer"
+          partyId={selectedCustomerId}
+          partyName={displayAccountStatement?.customer?.name || selectedCustomer?.name}
+          partyPhone={displayAccountStatement?.customer?.phone || selectedCustomer?.phone}
+          telegramEnabled={displayAccountStatement?.customer?.telegram_enabled}
+          initialMode={dateAutoRange ? 'full' : 'custom'}
+          initialFrom={fromDate}
+          initialTo={toDate}
+          initialCurrency={nativeFetchCurrency ?? (displayChoice !== 'NONE' ? displayChoice : undefined)}
+          onClose={() => setShareOpen(false)}
+        />
       )}
 
       {batchExportOpen && (

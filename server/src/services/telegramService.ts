@@ -4,6 +4,7 @@ import https from 'node:https';
 import { getEnv } from '../config/env.js';
 import { getPool } from '../db/pool.js';
 import { renderHtmlToPrintPdf } from './htmlPrintPdfService.js';
+import { getRenderJobPdf } from './pdfRenderJobService.js';
 
 export type TelegramTargetType = 'USER' | 'CUSTOMER' | 'SUPPLIER' | 'EMPLOYEE' | 'OTHER';
 
@@ -37,6 +38,11 @@ export interface TelegramDocumentPayload {
   fileName?: string;
   caption?: string;
   eventType?: string;
+  renderJobId?: string;
+  /** صاحب مهمة التحويل (المستخدم الحالي) — لا يُقبل ملف مهمة مستخدم آخر. */
+  renderJobOwner?: string;
+  recipientMode?: 'party' | 'other';
+  chatLinkId?: string;
 }
 
 export class TelegramDuplicateError extends Error {
@@ -623,6 +629,23 @@ async function resolveTelegramTargets(companyId: string, payload: TelegramDocume
     targets.push({ ...target, chatId: key });
   };
 
+  // N-0244: «مشاركة مع شخص آخر» — محادثة واحدة محددة (مدير/محاسب/شريك) فقط: لا محادثة الطرف ولا نسخ تلقائية.
+  if (payload.recipientMode === 'other') {
+    if (payload.chatLinkId) {
+      const link = await getPool().query<{ id: string; chat_id: string; target_name: string; target_type: TelegramTargetType; target_id: string | null }>(
+        `SELECT id, chat_id, target_name, target_type, target_id FROM telegram_chat_links
+          WHERE company_id=$1 AND id=$2 AND is_active=true AND target_type IN ('USER','OTHER','EMPLOYEE')`,
+        [companyId, payload.chatLinkId],
+      );
+      const row = link.rows[0];
+      if (!row) throw new Error('المحادثة المختارة غير موجودة أو غير مفعّلة أو تخص طرفاً (عميل/مورد)');
+      pushTarget({ chatId: row.chat_id, chatLinkId: row.id, targetType: row.target_type, targetId: row.target_id, targetName: row.target_name, copyRole: 'primary' });
+    }
+    // لا يُقبل chatId خام هنا: قد يكون محادثة الطرف نفسه — فقط ربط محادثة مفعّل لغير العملاء/الموردين.
+    if (!targets.length) throw new Error('اختر المحادثة التي تريد مشاركة الكشف معها');
+    return targets;
+  }
+
   if (payload.chatId?.trim()) {
     pushTarget({
       chatId: payload.chatId.trim(),
@@ -726,7 +749,10 @@ export async function sendTelegramDocumentMessage(companyId: string, payload: Te
   if (!payload.message.trim()) throw new Error('نص رسالة تيليغرام مطلوب');
 
   const targets = await resolveTelegramTargets(companyId, payload);
-  const pdf = payload.pdfHtml?.trim() ? await renderHtmlToPrintPdf(payload.pdfHtml) : null;
+  // N-0244: ملف مهمة التحويل الجاهز (نفس ملف المعاينة/التنزيل) — بلا إعادة رفع أو تحويل.
+  const pdf = payload.renderJobId
+    ? getRenderJobPdf(companyId, payload.renderJobOwner ?? userId, payload.renderJobId).pdf
+    : payload.pdfHtml?.trim() ? await renderHtmlToPrintPdf(payload.pdfHtml) : null;
   const sent: Array<{ chatId: string; telegramMessageId: string | null; documentMessageId: string | null; copyRole?: string }> = [];
   const failures: string[] = [];
 

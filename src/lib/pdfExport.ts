@@ -1026,6 +1026,8 @@ export function renderSupplierAccountStatementPdfHtml(data: {
   currencyStripsHtml?: string;
   serviceInvoices?: ServiceInvoiceDetail[];
   viewMode?: StatementViewMode;
+  /** N-0244: عملة الكشف الفعلية (كشف بلا حركات بالفترة لا يُفترض دولاراً). */
+  currency?: string;
 }) {
   const closing = data.totals.closingBalance;
   const closingLabel = closing >= 0 ? t('accountStatement.creditToSupplier') : t('accountStatement.debitToUs');
@@ -1044,7 +1046,7 @@ export function renderSupplierAccountStatementPdfHtml(data: {
     totals: data.totals,
     closingLabel,
     closingAmount: Math.abs(closing),
-    currency: data.rows[0]?.currency ?? 'USD',
+    currency: data.currency ?? data.rows[0]?.currency ?? 'USD',
     currencyStripsHtml: data.currencyStripsHtml,
   });
 }
