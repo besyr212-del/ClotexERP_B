@@ -27,11 +27,15 @@ export type PartyAuditStatus =
   | 'INACTIVE'
   | 'DELETED';
 
+export type PartyAuditAmountKind = 'PRICED' | 'PENDING_PRICING' | 'UNSPECIFIED' | 'NON_FINANCIAL' | 'REDACTED';
+
 export type PartyAuditKpiKey =
   | 'all'
   | 'accountsCreated'
   | 'financialOps'
+  | 'priceEdits'
   | 'modifications'
+  | 'returns'
   | 'cancellations'
   | 'deletionsAndDisabled';
 
@@ -97,6 +101,7 @@ export type PartyAuditLogRow = {
   status: string;
   statusLabelAr: string;
   amount: number | null;
+  amountKind: PartyAuditAmountKind;
   currencyCode: string | null;
   financialDelta: number | null;
   actorUserId: string | null;
@@ -115,7 +120,9 @@ export type PartyAuditSummary = {
   total: number;
   accountsCreated: number;
   financialOps: number;
+  priceEdits: number;
   modifications: number;
+  returns: number;
   cancellations: number;
   deletionsAndDisabled: number;
   currencyTotals: Array<{ currencyCode: string; totalAmount: number; count: number }>;
@@ -346,6 +353,8 @@ const FINANCIAL_OBJECT_KEYS = new Set<string>([
   'totalCredit',
   'totalBefore',
   'totalAfter',
+  'pricingStatus',
+  'amountKind',
   'gl',
 ]);
 
@@ -538,7 +547,7 @@ function normalizeAuditActionForStorage(raw: string): string {
 }
 
 const SENSITIVE_FINANCIAL_KEY_RE =
-  /amount|price|cost|limit|balance|currency|rate|total|debit|credit|tax|discount|delta|paid|remaining|subtotal|fee|net|gross|promised|cashbox|settlement|payment|money|value|wage/i;
+  /amount|price|cost|limit|balance|currency|rate|total|debit|credit|tax|discount|delta|paid|remaining|subtotal|fee|net|gross|promised|cashbox|settlement|payment|money|value|wage|pricingStatus|amountKind/i;
 const TEXT_SENSITIVE_KEY_RE = /^(note|notes|reason|cancellationReason|voidReason|description|memo)$/i;
 
 function containsFinancialText(value: unknown): boolean {
@@ -546,7 +555,7 @@ function containsFinancialText(value: unknown): boolean {
   const s = value.trim();
   if (!s) return false;
   if (/\b(?:USD|EGP|TRY|SYP|EUR|SAR|AED|GBP|TL|LE)\b/i.test(s)) return true;
-  if (/دولار|جنيه|ليرة|يورو|ريال|درهم|مبلغ|رصيد|سعر|تكلفة|إجمالي|خصم|حسم|مدفوع|متبقي|شيك|ضريبة|سداد|دفعة|مستحق|دائن|مدين|سقف|ائتمان|أجرة|أجور/i.test(s)) {
+  if (/دولار|جنيه|ليرة|يورو|ريال|درهم|مبلغ|رصيد|سعر|تكلفة|إجمالي|خصم|حسم|مدفوع|متبقي|شيك|ضريبة|سداد|دفعة|مستحق|دائن|مدين|سقف|ائتمان|أجرة|أجور|بانتظار التسعير|PENDING_PRICING/i.test(s)) {
     return true;
   }
   if (/(?:[$€£₺]|\d+(?:[.,]\d+)?\s*%)/.test(s)) return true;
@@ -646,6 +655,7 @@ export function redactRowForNonFinancialViewer(row: PartyAuditLogRow): PartyAudi
   return {
     ...row,
     amount: null,
+    amountKind: hadMoney ? 'REDACTED' : row.amountKind,
     currencyCode: null,
     financialDelta: null,
     targetPath,
@@ -657,11 +667,22 @@ export function redactRowForNonFinancialViewer(row: PartyAuditLogRow): PartyAudi
   };
 }
 
+const RETURN_KPI_TYPES = new Set<string>([
+  'RETURN_CREATED',
+  'RETURN_UPDATED',
+  'RETURN_CONFIRMED',
+  'RETURN',
+  'RETURN_CANCELLED',
+  'RETURN_INVOICE_REVERSAL',
+]);
+
 function matchesKpi(row: PartyAuditLogRow, kpi?: PartyAuditKpiKey): boolean {
   if (!kpi || kpi === 'all') return true;
   if (kpi === 'accountsCreated') return ACCOUNTS_CREATED_TYPES.has(row.activityType);
   if (kpi === 'financialOps') return row.categoryGroup === 'FINANCIAL';
+  if (kpi === 'priceEdits') return row.activityType === 'PRICE_EDIT';
   if (kpi === 'modifications') return MODIFICATION_TYPES.has(row.activityType);
+  if (kpi === 'returns') return RETURN_KPI_TYPES.has(row.activityType);
   if (kpi === 'cancellations') return CANCELLATION_RETURN_TYPES.has(row.activityType) || row.status === 'VOIDED' || row.status === 'CANCELLED';
   if (kpi === 'deletionsAndDisabled') return DELETION_DISABLED_TYPES.has(row.activityType) || row.status === 'DELETED' || row.status === 'INACTIVE';
   return true;
@@ -671,14 +692,18 @@ export function computeAuditSummary(rows: PartyAuditLogRow[], canSeeCost: boolea
   const byCurrency = new Map<string, { currencyCode: string; totalAmount: number; count: number }>();
   let accountsCreated = 0;
   let financialOps = 0;
+  let priceEdits = 0;
   let modifications = 0;
+  let returns = 0;
   let cancellations = 0;
   let deletionsAndDisabled = 0;
 
   for (const r of rows) {
     if (matchesKpi(r, 'accountsCreated')) accountsCreated++;
     if (matchesKpi(r, 'financialOps')) financialOps++;
+    if (matchesKpi(r, 'priceEdits')) priceEdits++;
     if (matchesKpi(r, 'modifications')) modifications++;
+    if (matchesKpi(r, 'returns')) returns++;
     if (matchesKpi(r, 'cancellations')) cancellations++;
     if (matchesKpi(r, 'deletionsAndDisabled')) deletionsAndDisabled++;
 
@@ -694,7 +719,9 @@ export function computeAuditSummary(rows: PartyAuditLogRow[], canSeeCost: boolea
     total: rows.length,
     accountsCreated,
     financialOps,
+    priceEdits,
     modifications,
+    returns,
     cancellations,
     deletionsAndDisabled,
     currencyTotals: canSeeCost ? [...byCurrency.values()].sort((a, b) => a.currencyCode.localeCompare(b.currencyCode)) : [],

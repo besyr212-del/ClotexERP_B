@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
+import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 import { z } from 'zod';
 import { getSourcePurchaseInvoiceForReturn, getSourceSalesInvoiceForReturn } from './returnInvoiceEligibilityService.js';
 import { assertQtyWithinAvailable, returnQtyToMeters } from './returnInvoiceQtyHelpers.js';
@@ -40,7 +41,7 @@ export const createReturnBodySchema = z.object({
   originalPurchaseInvoiceId: z.string().uuid().optional().nullable(),
   originalInvoiceNo: z.string().optional().nullable(),
   returnDate: z.string().optional(),
-  currencyCode: z.string().min(1).default('USD'),
+  currencyCode: z.string().min(1).optional(),
   exchangeRateToUsd: z.coerce.number().optional(),
   /** false (مع عملة غير الدولار، مرتجع بلا فاتورة أصلية) = بعملته فقط بلا معادل دولار. */
   convertToUsd: z.boolean().optional(),
@@ -126,7 +127,9 @@ export async function validateAndBuildReturnDraft(
     throw Object.assign(new Error('مرتجع المشتريات المرتبط يتطلب فاتورة شراء أصلية'), { code: 'VALIDATION' });
   }
 
-  let currencyCode = String(data.currencyCode || 'USD').trim().toUpperCase();
+  let currencyCode = data.currencyCode?.trim()
+    ? data.currencyCode.trim().toUpperCase()
+    : await resolveCompanyDefaultCurrency(client, companyId);
   let exchangeRateToUsd = data.exchangeRateToUsd != null ? Number(data.exchangeRateToUsd) : NaN;
   // يرث المرتجع المرتبط قاعدة فاتورته الأصلية؛ غير المرتبط: حسب اختيار المستخدم.
   let usdConverted = !(currencyCode !== 'USD' && (await effectiveConvertToUsd(client, companyId, currencyCode, data.convertToUsd)) === false);

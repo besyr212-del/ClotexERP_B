@@ -19,7 +19,9 @@ const ALLOWED_KPIS = new Set<PartyAuditKpiKey>([
   'all',
   'accountsCreated',
   'financialOps',
+  'priceEdits',
   'modifications',
+  'returns',
   'cancellations',
   'deletionsAndDisabled',
 ]);

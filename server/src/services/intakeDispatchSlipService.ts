@@ -9,6 +9,7 @@ import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { generateBarcode, calcWeight } from '../utils/rollHelpers.js';
 import { resolveEntryStage, StageMismatchError } from '../utils/fabricStageResolve.js';
+import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 
 export type IntakeDispatchSlipRow = {
   id: string;
@@ -448,13 +449,14 @@ export async function createPurchaseInvoiceFromDispatchSlip(
     lineTotal: Number(l.line_total ?? Number(l.unit_price) * Number(l.length_m)),
   }));
   const subtotal = Math.round(lines.reduce((sum, l) => sum + l.lineTotal, 0) * 100) / 100;
+  const currencyCode = await resolveCompanyDefaultCurrency(client, companyId);
 
   const created = await createPurchaseInvoice(client, companyId, userId, {
     invoiceNo: 'AUTO',
     invoiceDate: todayYmd(),
     supplierId: slip.supplier_id,
     warehouseId: slip.warehouse_id,
-    currencyCode: 'USD',
+    currencyCode,
     subtotal,
     discountTotal: 0,
     taxTotal: 0,

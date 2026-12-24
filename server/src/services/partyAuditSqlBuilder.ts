@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import type { PartyType } from './partyActivityLogService.js';
 import type {
+  PartyAuditAmountKind,
   PartyAuditCategoryGroup,
   PartyAuditFilterOptions,
   PartyAuditKpiKey,
@@ -123,18 +124,28 @@ const NON_FIN_ADMIN_DESC_SQL_LIST = [
   'EXTERNAL_JOB_VOIDED',
 ] as const;
 
+const RETURN_TYPES_SQL_LIST = [
+  'RETURN_CREATED',
+  'RETURN_UPDATED',
+  'RETURN_CONFIRMED',
+  'RETURN',
+  'RETURN_CANCELLED',
+  'RETURN_INVOICE_REVERSAL',
+] as const;
+
 const FIN_TYPES_SET = new Set<string>(FIN_TYPES_SQL_LIST);
 const MOD_TYPES_SET = new Set<string>(MOD_TYPES_SQL_LIST);
 const CANCEL_TYPES_SET = new Set<string>(CANCEL_TYPES_SQL_LIST);
 const DEL_TYPES_SET = new Set<string>(DEL_TYPES_SQL_LIST);
+const RETURN_TYPES_SET = new Set<string>(RETURN_TYPES_SQL_LIST);
 const NON_FIN_ADMIN_DESC_SET = new Set<string>(NON_FIN_ADMIN_DESC_SQL_LIST);
 
 // يطابق containsFinancialText في partyAuditLogService.ts تماماً (بتوافق POSIX regex لـ PostgreSQL)
 const PG_FINANCIAL_TEXT_RE =
-  '(\\y(USD|EGP|TRY|SYP|EUR|SAR|AED|GBP|TL|LE)\\y|دولار|جنيه|ليرة|يورو|ريال|درهم|مبلغ|رصيد|سعر|تكلفة|إجمالي|خصم|حسم|مدفوع|متبقي|شيك|ضريبة|سداد|دفعة|مستحق|دائن|مدين|سقف|ائتمان|أجرة|أجور|[$€£₺]|[0-9]+([.,][0-9]+)?[[:space:]]*%)';
+  '(\\y(USD|EGP|TRY|SYP|EUR|SAR|AED|GBP|TL|LE)\\y|دولار|جنيه|ليرة|يورو|ريال|درهم|مبلغ|رصيد|سعر|تكلفة|إجمالي|خصم|حسم|مدفوع|متبقي|شيك|ضريبة|سداد|دفعة|مستحق|دائن|مدين|سقف|ائتمان|أجرة|أجور|بانتظار التسعير|PENDING_PRICING|[$€£₺]|[0-9]+([.,][0-9]+)?[[:space:]]*%)';
 
 const PG_FINANCIAL_JSONB_RE =
-  '(\\y(USD|EGP|TRY|SYP|EUR|SAR|AED|GBP|TL|LE)\\y|دولار|جنيه|ليرة|يورو|ريال|درهم|مبلغ|رصيد|سعر|تكلفة|إجمالي|خصم|حسم|مدفوع|متبقي|شيك|ضريبة|سداد|دفعة|مستحق|دائن|مدين|سقف|ائتمان|أجرة|أجور|[$€£₺]|[0-9]+([.,][0-9]+)?[[:space:]]*%|amount|price|cost|limit|balance|currency|rate|total|debit|credit|tax|discount|delta|paid|remaining|subtotal|fee|net|gross|promised|cashbox|settlement|payment|money|value|wage)';
+  '(\\y(USD|EGP|TRY|SYP|EUR|SAR|AED|GBP|TL|LE)\\y|دولار|جنيه|ليرة|يورو|ريال|درهم|مبلغ|رصيد|سعر|تكلفة|إجمالي|خصم|حسم|مدفوع|متبقي|شيك|ضريبة|سداد|دفعة|مستحق|دائن|مدين|سقف|ائتمان|أجرة|أجور|بانتظار التسعير|PENDING_PRICING|pricingStatus|amountKind|amount|price|cost|limit|balance|currency|rate|total|debit|credit|tax|discount|delta|paid|remaining|subtotal|fee|net|gross|promised|cashbox|settlement|payment|money|value|wage)';
 
 function sqlQuote(s: string): string {
   return `'${s.replace(/'/g, "''")}'`;
@@ -254,6 +265,7 @@ type ArmSqlParts = {
   referenceNoExpr: string;
   statusExpr: string;
   amountExpr: string;
+  amountKindExpr?: string;
   currencyExpr: string;
   financialDeltaExpr: string;
   actorUserIdExpr: string;
@@ -566,7 +578,29 @@ const ARMS: readonly ArmDef[] = [
       const actExpr = AUDIT_UNIFIED_ACT_EXPR;
       const catExpr = `COALESCE(NULLIF(UPPER(BTRIM(al.details->>'categoryGroup')), ''), CASE WHEN (${actExpr}) IN (${sqlInList(FIN_TYPES_SQL_LIST)}) THEN 'FINANCIAL' ELSE 'ADMIN' END)`;
       const stExpr = `CASE COALESCE(NULLIF(UPPER(BTRIM(al.details->>'status')), ''), 'CONFIRMED') WHEN 'POSTED' THEN 'CONFIRMED' ELSE COALESCE(NULLIF(UPPER(BTRIM(al.details->>'status')), ''), 'CONFIRMED') END`;
-      const amtExpr = `ROUND((NULLIF(BTRIM(al.details->>'amount'), ''))::numeric, 2)::float8`;
+      const rawAmtExpr = `ROUND((NULLIF(BTRIM(al.details->>'amount'), ''))::numeric, 2)::float8`;
+      const pendingUnifiedCond = `(
+        UPPER(BTRIM(COALESCE(al.details->>'amountKind', ''))) = 'PENDING_PRICING'
+        OR (
+          (${rawAmtExpr}) = 0
+          AND (${actExpr}) IN ('INVOICE_CREATED', 'INVOICE_DRAFT_UPDATED', 'RETURN_CREATED', 'RETURN_UPDATED')
+          AND (${stExpr}) = 'DRAFT'
+          AND COALESCE((NULLIF(BTRIM(al.details->'after'->>'subtotal'), ''))::numeric, 0) = 0
+          AND COALESCE((NULLIF(BTRIM(al.details->'after'->>'discountTotal'), ''))::numeric, 0) = 0
+          AND COALESCE((NULLIF(BTRIM(al.details->'after'->>'taxTotal'), ''))::numeric, 0) = 0
+          AND COALESCE(al.details->'after'->>'settlementType', '') <> 'NO_FINANCIAL_EFFECT'
+        )
+      )`;
+      const amtExpr = `CASE WHEN UPPER(BTRIM(COALESCE(al.details->>'amountKind', ''))) IN ('PENDING_PRICING', 'NON_FINANCIAL') OR (${pendingUnifiedCond}) THEN NULL::float8 ELSE ${rawAmtExpr} END`;
+      const amtKindExpr = `COALESCE(
+        NULLIF(UPPER(BTRIM(al.details->>'amountKind')), ''),
+        CASE
+          WHEN (${catExpr}) = 'ADMIN' THEN 'NON_FINANCIAL'
+          WHEN (${pendingUnifiedCond}) THEN 'PENDING_PRICING'
+          WHEN (${rawAmtExpr}) IS NOT NULL THEN 'PRICED'
+          ELSE 'UNSPECIFIED'
+        END
+      )`;
       const curExpr = `NULLIF(UPPER(BTRIM(COALESCE(NULLIF(al.details->>'currencyCode', ''), NULLIF(al.details->>'currency', ''), ''))), '')`;
 
       const joins: string[] = [];
@@ -628,6 +662,7 @@ const ARMS: readonly ArmDef[] = [
         referenceNoExpr: `NULLIF(BTRIM(al.details->>'referenceNo'), '')`,
         statusExpr: stExpr,
         amountExpr: amtExpr,
+        amountKindExpr: amtKindExpr,
         currencyExpr: curExpr,
         financialDeltaExpr: `ROUND((NULLIF(BTRIM(al.details->>'financialDelta'), ''))::numeric, 2)::float8`,
         actorUserIdExpr: 'al.user_id',
@@ -635,7 +670,11 @@ const ARMS: readonly ArmDef[] = [
         approverUserIdExpr: `NULLIF(BTRIM(al.details->>'approvedByUserId'), '')::uuid`,
         approverNameExpr: ctx.needUserJoins ? `COALESCE(ua.full_name, ua.username)` : 'NULL::text',
         reasonExpr: `NULLIF(BTRIM(al.details->>'reason'), '')`,
-        descriptionExpr: `COALESCE(NULLIF(BTRIM(al.details->>'description'), ''), ${buildSqlCaseActivityLabel(actExpr)})`,
+        descriptionExpr: `CASE
+          WHEN (${pendingUnifiedCond}) AND COALESCE(NULLIF(BTRIM(al.details->>'description'), ''), '') NOT LIKE '%بانتظار التسعير%'
+            THEN COALESCE(NULLIF(BTRIM(al.details->>'description'), ''), ${buildSqlCaseActivityLabel(actExpr)}) || ' — بانتظار التسعير'
+          ELSE COALESCE(NULLIF(BTRIM(al.details->>'description'), ''), ${buildSqlCaseActivityLabel(actExpr)})
+        END`,
         sourceExpr: `'audit_logs'`,
         sourcePkExpr: 'al.id',
         extraFinancialLeakSql: () => `((al.details->'before')::text ~* ${ctx.getFinJsonbRegex()} OR (al.details->'after')::text ~* ${ctx.getFinJsonbRegex()})`,
@@ -854,15 +893,50 @@ const ARMS: readonly ArmDef[] = [
     sides: ['CUSTOMER', 'SUPPLIER'],
     staticCategory: 'FINANCIAL',
     staticActivityTypes: ['INVOICE_CREATED'],
-    staticStatuses: ['DRAFT', 'CONFIRMED', 'VOIDED'],
+    staticStatuses: ['DRAFT'],
     hasAmountAlwaysNull: false,
     orderEventAtExpr: 'inv.created_at',
     build: (ctx) => {
       const tbl = ctx.isCust ? 'sales_invoices' : 'purchase_invoices';
+      const lineTbl = ctx.isCust ? 'sales_invoice_lines' : 'purchase_invoice_lines';
+      const priceCol = ctx.isCust ? 'unit_price' : 'unit_cost';
       const pTbl = ctx.isCust ? 'customers' : 'suppliers';
       const pCol = ctx.isCust ? 'customer_id' : 'supplier_id';
       const ek = `'${ctx.isCust ? 'SI' : 'PI'}_CR:' || inv.id::text`;
-      const amtExpr = `ROUND(inv.total_amount::numeric, 2)::float8`;
+      const invPendingSql = `(
+        (
+          inv.document_status = 'DRAFT'
+          AND inv.total_amount = 0
+          AND inv.subtotal = 0
+          AND inv.discount_total = 0
+          AND inv.tax_total = 0
+          AND NOT EXISTS (
+            SELECT 1 FROM ${lineTbl} ln0
+            WHERE ln0.invoice_id = inv.id AND ln0.company_id = inv.company_id AND ln0.${priceCol} > 0
+          )
+        )
+        OR (
+          EXISTS (
+            SELECT 1 FROM ${lineTbl} lnp
+            WHERE lnp.invoice_id = inv.id
+              AND lnp.company_id = inv.company_id
+              AND jsonb_typeof(lnp.metadata->'priceEdits') = 'array'
+              AND jsonb_array_length(lnp.metadata->'priceEdits') > 0
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM ${lineTbl} ln2
+            WHERE ln2.invoice_id = inv.id
+              AND ln2.company_id = inv.company_id
+              AND (CASE
+                WHEN jsonb_typeof(ln2.metadata->'priceEdits') = 'array' AND jsonb_array_length(ln2.metadata->'priceEdits') > 0
+                  THEN COALESCE(NULLIF(ln2.metadata->'priceEdits'->0->>'from', '')::numeric, 0)
+                ELSE ln2.${priceCol}
+              END) > 0
+          )
+        )
+      )`;
+      const amtExpr = `CASE WHEN (${invPendingSql}) THEN NULL::float8 ELSE ROUND(inv.total_amount::numeric, 2)::float8 END`;
+      const amtKindExpr = `CASE WHEN (${invPendingSql}) THEN 'PENDING_PRICING' ELSE 'PRICED' END`;
       const joins: string[] = [];
       if (ctx.needPartyJoins || ctx.needSalesRepFilter || (ctx.mode === 'AGG' && !ctx.searchCtx) || (ctx.hasSearch && !ctx.searchCtx)) {
         joins.push(`JOIN ${pTbl} p ON p.id = inv.${pCol} AND p.company_id = inv.company_id`);
@@ -897,8 +971,9 @@ const ARMS: readonly ArmDef[] = [
         referenceTypeExpr: ctx.isCust ? `'SALE_INVOICE'` : `'PURCHASE_INVOICE'`,
         referenceIdExpr: 'inv.id',
         referenceNoExpr: 'inv.invoice_no',
-        statusExpr: `CASE WHEN inv.document_status = 'DRAFT' THEN 'DRAFT' WHEN inv.confirmed_at IS NOT NULL THEN 'CONFIRMED' ELSE 'VOIDED' END`,
+        statusExpr: `'DRAFT'`,
         amountExpr: amtExpr,
+        amountKindExpr: amtKindExpr,
         currencyExpr: 'inv.currency_code',
         financialDeltaExpr: 'NULL::float8',
         actorUserIdExpr: 'inv.created_by_user_id',
@@ -906,7 +981,7 @@ const ARMS: readonly ArmDef[] = [
         approverUserIdExpr: 'NULL::uuid',
         approverNameExpr: 'NULL::text',
         reasonExpr: 'NULL::text',
-        descriptionExpr: `'إنشاء مسودة فاتورة ${ctx.isCust ? 'بيع' : 'شراء'} رقم ' || inv.invoice_no`,
+        descriptionExpr: `'إنشاء مسودة فاتورة ${ctx.isCust ? 'بيع' : 'شراء'} رقم ' || inv.invoice_no || CASE WHEN (${invPendingSql}) THEN ' — بانتظار التسعير' ELSE '' END`,
         sourceExpr: sqlQuote(tbl),
         sourcePkExpr: 'inv.id',
       };
@@ -1239,7 +1314,7 @@ const ARMS: readonly ArmDef[] = [
     sides: ['CUSTOMER', 'SUPPLIER'],
     staticCategory: 'FINANCIAL',
     staticActivityTypes: ['RETURN_CREATED'],
-    staticStatuses: ['DRAFT', 'CONFIRMED'],
+    staticStatuses: ['DRAFT'],
     hasAmountAlwaysNull: false,
     orderEventAtExpr: 'ri.created_at',
     build: (ctx) => {
@@ -1247,7 +1322,20 @@ const ARMS: readonly ArmDef[] = [
       const pCol = ctx.isCust ? 'customer_id' : 'supplier_id';
       const rType = ctx.isCust ? "'SALES_RETURN'" : "'PURCHASE_RETURN'";
       const ek = `'RT_CR:' || ri.id::text`;
-      const amtExpr = `ROUND(ri.total_amount::numeric, 2)::float8`;
+      const rtNoFinExpr = `(ri.settlement_type = 'NO_FINANCIAL_EFFECT')`;
+      const rtPendingExpr = `(
+        ri.settlement_type <> 'NO_FINANCIAL_EFFECT'
+        AND ri.total_amount = 0
+        AND ri.subtotal = 0
+        AND ri.discount_total = 0
+        AND ri.tax_total = 0
+        AND NOT EXISTS (
+          SELECT 1 FROM return_invoice_lines ril
+          WHERE ril.return_invoice_id = ri.id AND ril.company_id = ri.company_id AND ril.unit_price > 0
+        )
+      )`;
+      const amtExpr = `CASE WHEN (${rtNoFinExpr}) OR (${rtPendingExpr}) THEN NULL::float8 ELSE ROUND(ri.total_amount::numeric, 2)::float8 END`;
+      const amtKindExpr = `CASE WHEN (${rtNoFinExpr}) THEN 'NON_FINANCIAL' WHEN (${rtPendingExpr}) THEN 'PENDING_PRICING' ELSE 'PRICED' END`;
       const joins: string[] = [];
       if (ctx.needPartyJoins || ctx.needSalesRepFilter || (ctx.mode === 'AGG' && !ctx.searchCtx) || (ctx.hasSearch && !ctx.searchCtx)) {
         joins.push(`JOIN ${pTbl} p ON p.id = ri.${pCol} AND p.company_id = ri.company_id`);
@@ -1281,8 +1369,9 @@ const ARMS: readonly ArmDef[] = [
         referenceTypeExpr: `'RETURN_INVOICE'`,
         referenceIdExpr: 'ri.id',
         referenceNoExpr: 'ri.return_no',
-        statusExpr: `CASE WHEN ri.status = 'DRAFT' THEN 'DRAFT' ELSE 'CONFIRMED' END`,
+        statusExpr: `'DRAFT'`,
         amountExpr: amtExpr,
+        amountKindExpr: amtKindExpr,
         currencyExpr: 'ri.currency_code',
         financialDeltaExpr: 'NULL::float8',
         actorUserIdExpr: 'ri.created_by_user_id',
@@ -1290,7 +1379,7 @@ const ARMS: readonly ArmDef[] = [
         approverUserIdExpr: 'NULL::uuid',
         approverNameExpr: 'NULL::text',
         reasonExpr: 'ri.reason',
-        descriptionExpr: `'إنشاء مسودة مرتجع رقم ' || ri.return_no || CASE WHEN NULLIF(ri.original_invoice_no,'') IS NOT NULL THEN ' (فاتورة ' || ri.original_invoice_no || ')' ELSE '' END`,
+        descriptionExpr: `'إنشاء مسودة مرتجع رقم ' || ri.return_no || CASE WHEN NULLIF(ri.original_invoice_no,'') IS NOT NULL THEN ' (فاتورة ' || ri.original_invoice_no || ')' ELSE '' END || CASE WHEN (${rtNoFinExpr}) THEN ' (بدون أثر مالي)' WHEN (${rtPendingExpr}) THEN ' — بانتظار التسعير' ELSE '' END`,
         sourceExpr: `'return_invoices'`,
         sourcePkExpr: 'ri.id',
       };
@@ -1311,7 +1400,9 @@ const ARMS: readonly ArmDef[] = [
       const pCol = ctx.isCust ? 'customer_id' : 'supplier_id';
       const rType = ctx.isCust ? "'SALES_RETURN'" : "'PURCHASE_RETURN'";
       const ek = `'RT_CF:' || ri.id::text`;
-      const amtExpr = `ROUND(ri.total_amount::numeric, 2)::float8`;
+      const rtNoFinExpr = `(ri.settlement_type = 'NO_FINANCIAL_EFFECT')`;
+      const amtExpr = `CASE WHEN (${rtNoFinExpr}) THEN NULL::float8 ELSE ROUND(ri.total_amount::numeric, 2)::float8 END`;
+      const amtKindExpr = `CASE WHEN (${rtNoFinExpr}) THEN 'NON_FINANCIAL' ELSE 'PRICED' END`;
       const joins: string[] = [];
       if (ctx.needPartyJoins || ctx.needSalesRepFilter || (ctx.mode === 'AGG' && !ctx.searchCtx) || (ctx.hasSearch && !ctx.searchCtx)) {
         joins.push(`JOIN ${pTbl} p ON p.id = ri.${pCol} AND p.company_id = ri.company_id`);
@@ -1347,6 +1438,7 @@ const ARMS: readonly ArmDef[] = [
         referenceNoExpr: 'ri.return_no',
         statusExpr: `'CONFIRMED'`,
         amountExpr: amtExpr,
+        amountKindExpr: amtKindExpr,
         currencyExpr: 'ri.currency_code',
         financialDeltaExpr: `CASE WHEN ri.settlement_type = 'CREDIT_BALANCE' THEN (${ctx.isCust ? `-(${amtExpr})` : amtExpr}) ELSE 0::float8 END`,
         actorUserIdExpr: 'ri.created_by_user_id',
@@ -1354,7 +1446,7 @@ const ARMS: readonly ArmDef[] = [
         approverUserIdExpr: 'ri.created_by_user_id',
         approverNameExpr: ctx.needUserJoins ? `COALESCE(u.full_name, u.username)` : 'NULL::text',
         reasonExpr: 'ri.reason',
-        descriptionExpr: `'اعتماد مرتجع ${ctx.isCust ? 'مبيعات' : 'مشتريات'} رقم ' || ri.return_no || ' (' || COALESCE((${amtExpr})::text, '0') || ' ' || ri.currency_code || ')'`,
+        descriptionExpr: `'اعتماد مرتجع ${ctx.isCust ? 'مبيعات' : 'مشتريات'} رقم ' || ri.return_no || CASE WHEN (${rtNoFinExpr}) THEN ' (بدون أثر مالي)' ELSE ' (' || COALESCE((${amtExpr})::text, '0') || ' ' || ri.currency_code || ')' END`,
         sourceExpr: `'return_invoices'`,
         sourcePkExpr: 'ri.id',
       };
@@ -1375,7 +1467,9 @@ const ARMS: readonly ArmDef[] = [
       const pCol = ctx.isCust ? 'customer_id' : 'supplier_id';
       const rType = ctx.isCust ? "'SALES_RETURN'" : "'PURCHASE_RETURN'";
       const ek = `'RT_CA:' || ri.id::text`;
-      const amtExpr = `ROUND(ri.total_amount::numeric, 2)::float8`;
+      const rtNoFinExpr = `(ri.settlement_type = 'NO_FINANCIAL_EFFECT')`;
+      const amtExpr = `CASE WHEN (${rtNoFinExpr}) THEN NULL::float8 ELSE ROUND(ri.total_amount::numeric, 2)::float8 END`;
+      const amtKindExpr = `CASE WHEN (${rtNoFinExpr}) THEN 'NON_FINANCIAL' ELSE 'PRICED' END`;
       const joins: string[] = [];
       if (ctx.needPartyJoins || ctx.needSalesRepFilter || (ctx.mode === 'AGG' && !ctx.searchCtx) || (ctx.hasSearch && !ctx.searchCtx)) {
         joins.push(`JOIN ${pTbl} p ON p.id = ri.${pCol} AND p.company_id = ri.company_id`);
@@ -1411,6 +1505,7 @@ const ARMS: readonly ArmDef[] = [
         referenceNoExpr: 'ri.return_no',
         statusExpr: `'CANCELLED'`,
         amountExpr: amtExpr,
+        amountKindExpr: amtKindExpr,
         currencyExpr: 'ri.currency_code',
         financialDeltaExpr: 'NULL::float8',
         actorUserIdExpr: 'ri.created_by_user_id',
@@ -1418,7 +1513,7 @@ const ARMS: readonly ArmDef[] = [
         approverUserIdExpr: 'NULL::uuid',
         approverNameExpr: 'NULL::text',
         reasonExpr: 'ri.cancellation_reason',
-        descriptionExpr: `'إلغاء مرتجع رقم ' || ri.return_no || CASE WHEN NULLIF(ri.cancellation_reason,'') IS NOT NULL THEN ' — ' || ri.cancellation_reason ELSE '' END`,
+        descriptionExpr: `'إلغاء مرتجع رقم ' || ri.return_no || CASE WHEN (${rtNoFinExpr}) THEN ' (بدون أثر مالي)' ELSE '' END || CASE WHEN NULLIF(ri.cancellation_reason,'') IS NOT NULL THEN ' — ' || ri.cancellation_reason ELSE '' END`,
         sourceExpr: `'return_invoices'`,
         sourcePkExpr: 'ri.id',
       };
@@ -2030,7 +2125,7 @@ const ARMS: readonly ArmDef[] = [
         referenceNoExpr: 'b.file_name',
         statusExpr: `'CONFIRMED'`,
         amountExpr: amtExpr,
-        currencyExpr: `COALESCE(NULLIF(BTRIM(b.currency_code), ''), 'USD')`,
+        currencyExpr: `COALESCE(NULLIF(BTRIM(b.currency_code), ''), (SELECT NULLIF(UPPER(BTRIM(co.default_currency_code)), '') FROM companies co WHERE co.id = b.company_id), 'USD')`,
         financialDeltaExpr: 'NULL::float8',
         actorUserIdExpr: 'b.imported_by_user_id',
         actorNameExpr: ctx.needUserJoins ? `COALESCE(u.full_name, u.username)` : 'NULL::text',
@@ -2517,8 +2612,14 @@ function armMatchesStaticPrune(
     if (filters.kpiFilter === 'accountsCreated' && arm.staticActivityTypes) {
       if (!arm.staticActivityTypes.some((t) => t === 'PARTY_CREATED' || t === 'CREATED')) return false;
     }
+    if (filters.kpiFilter === 'priceEdits' && arm.staticActivityTypes) {
+      if (!arm.staticActivityTypes.includes('PRICE_EDIT')) return false;
+    }
     if (filters.kpiFilter === 'modifications' && arm.staticActivityTypes) {
       if (!arm.staticActivityTypes.some((t) => MOD_TYPES_SET.has(t))) return false;
+    }
+    if (filters.kpiFilter === 'returns' && arm.staticActivityTypes) {
+      if (!arm.staticActivityTypes.some((t) => RETURN_TYPES_SET.has(t))) return false;
     }
     if (filters.kpiFilter === 'cancellations' && arm.staticActivityTypes && arm.staticStatuses) {
       const okAct = arm.staticActivityTypes.some((t) => CANCEL_TYPES_SET.has(t));
@@ -2565,8 +2666,12 @@ function buildArmWherePredicate(arm: ArmDef, parts: ArmSqlParts, ctx: BuildConte
       conds.push(`(${parts.activityTypeExpr}) IN ('PARTY_CREATED', 'CREATED')`);
     } else if (ctx.kpiFilter === 'financialOps') {
       if (!arm.staticCategory) conds.push(`(${parts.categoryGroupExpr}) = 'FINANCIAL'`);
+    } else if (ctx.kpiFilter === 'priceEdits') {
+      conds.push(`(${parts.activityTypeExpr}) = 'PRICE_EDIT'`);
     } else if (ctx.kpiFilter === 'modifications') {
       conds.push(`(${parts.activityTypeExpr}) IN (${sqlInList(MOD_TYPES_SQL_LIST)})`);
+    } else if (ctx.kpiFilter === 'returns') {
+      conds.push(`(${parts.activityTypeExpr}) IN (${sqlInList(RETURN_TYPES_SQL_LIST)})`);
     } else if (ctx.kpiFilter === 'cancellations') {
       conds.push(`((${parts.activityTypeExpr}) IN (${sqlInList(CANCEL_TYPES_SQL_LIST)}) OR (${parts.statusExpr}) IN ('VOIDED', 'CANCELLED'))`);
     } else if (ctx.kpiFilter === 'deletionsAndDisabled') {
@@ -3176,6 +3281,11 @@ export function buildPaginatedListQuery(input: {
     const parts = arm.build(ctx);
     const whereSql = buildArmWherePredicate(arm, parts, ctx);
     const actLblExpr = buildSqlCaseActivityLabel(parts.activityTypeExpr);
+    const amtKindExpr = parts.amountKindExpr ?? `CASE
+      WHEN (${parts.categoryGroupExpr}) = 'ADMIN' AND (${parts.amountExpr}) IS NULL THEN 'NON_FINANCIAL'
+      WHEN (${parts.amountExpr}) IS NOT NULL THEN 'PRICED'
+      ELSE 'UNSPECIFIED'
+    END`;
     const orderByInner = buildOrderBySql(sortBy, ctx.canSeeCost, true, parts);
     return `(
       SELECT
@@ -3197,6 +3307,7 @@ export function buildPaginatedListQuery(input: {
         ${parts.referenceNoExpr} AS reference_no,
         ${parts.statusExpr} AS status,
         ${parts.amountExpr} AS amount,
+        ${amtKindExpr} AS amount_kind,
         ${parts.currencyExpr} AS currency_code,
         ${parts.financialDeltaExpr} AS financial_delta,
         ${parts.actorUserIdExpr} AS actor_user_id,
@@ -3320,7 +3431,9 @@ export function summarizeFromAggRows(rows: AggDbRow[], canSeeCost: boolean): Par
   let total = 0;
   let accountsCreated = 0;
   let financialOps = 0;
+  let priceEdits = 0;
   let modifications = 0;
+  let returns = 0;
   let cancellations = 0;
   let deletionsAndDisabled = 0;
   const byCurrency = new Map<string, { currencyCode: string; totalAmount: number; count: number }>();
@@ -3335,7 +3448,9 @@ export function summarizeFromAggRows(rows: AggDbRow[], canSeeCost: boolean): Par
 
     if (act === 'PARTY_CREATED' || act === 'CREATED') accountsCreated += c;
     if (cat === 'FINANCIAL') financialOps += c;
+    if (act === 'PRICE_EDIT') priceEdits += c;
     if (MOD_TYPES_SET.has(act)) modifications += c;
+    if (RETURN_TYPES_SET.has(act)) returns += c;
     if (CANCEL_TYPES_SET.has(act) || st === 'VOIDED' || st === 'CANCELLED') cancellations += c;
     if (DEL_TYPES_SET.has(act) || st === 'DELETED' || st === 'INACTIVE') deletionsAndDisabled += c;
 
@@ -3351,7 +3466,9 @@ export function summarizeFromAggRows(rows: AggDbRow[], canSeeCost: boolean): Par
     total,
     accountsCreated,
     financialOps,
+    priceEdits,
     modifications,
+    returns,
     cancellations,
     deletionsAndDisabled,
     currencyTotals: canSeeCost ? [...byCurrency.values()].sort((a, b) => a.currencyCode.localeCompare(b.currencyCode)) : [],
@@ -3490,6 +3607,7 @@ export type DbRawPageRow = {
   reference_no: string | null;
   status: string;
   amount: number | string | null;
+  amount_kind: string | null;
   currency_code: string | null;
   financial_delta: number | string | null;
   actor_user_id: string | null;
@@ -3802,11 +3920,43 @@ export async function hydrateRowsBeforeAfter(
     }
   }
 
+  const invCreatedIds = rawRows
+    .filter((r) => (r.source === 'sales_invoices' || r.source === 'purchase_invoices') && r.activity_type === 'INVOICE_CREATED' && r.source_pk)
+    .map((r) => r.source_pk!);
+  const invInitialMap = new Map<string, number | null>();
+  if (invCreatedIds.length > 0) {
+    const firstModRes = await client.query<{ entity_id: string; before_total: string | null }>(
+      `SELECT DISTINCT ON (entity_id) entity_id,
+              NULLIF(BTRIM(details->'before'->>'totalAmount'), '') AS before_total
+       FROM audit_logs
+       WHERE company_id = $1
+         AND entity_id = ANY($2::uuid[])
+         AND action IN ('PRICE_EDIT', 'INVOICE_DRAFT_UPDATED', 'INVOICE_CONFIRMED_UPDATED')
+       ORDER BY entity_id, created_at ASC, id ASC`,
+      [companyId, invCreatedIds],
+    );
+    for (const m of firstModRes.rows) {
+      invInitialMap.set(m.entity_id, round2OrNull(m.before_total));
+    }
+  }
+
   return rawRows.map((r) => {
     let before: Record<string, unknown> | null = null;
     let after: Record<string, unknown> | null = null;
     let actorName = r.actor_name;
     const pk = r.source_pk;
+    const catGroup: PartyAuditCategoryGroup = r.category_group === 'FINANCIAL' ? 'FINANCIAL' : 'ADMIN';
+    let rowAmount = round2OrNull(r.amount);
+    const rawKind = String(r.amount_kind ?? '').trim().toUpperCase();
+    let amountKind: PartyAuditAmountKind =
+      rawKind === 'PENDING_PRICING' || rawKind === 'NON_FINANCIAL' || rawKind === 'UNSPECIFIED' || rawKind === 'REDACTED' || rawKind === 'PRICED'
+        ? (rawKind as PartyAuditAmountKind)
+        : catGroup === 'ADMIN' && rowAmount === null
+          ? 'NON_FINANCIAL'
+          : rowAmount !== null
+            ? 'PRICED'
+            : 'UNSPECIFIED';
+    let description = r.description;
 
     if (r.source === 'audit_logs' && pk) {
       const a = auditMap.get(pk);
@@ -3821,7 +3971,23 @@ export async function hydrateRowsBeforeAfter(
       const d = invMap.get(pk);
       if (d) {
         if (r.activity_type === 'INVOICE_CREATED') {
-          after = { invoiceNo: d.invoiceNo, totalAmount: d.totalAmount, currencyCode: d.currencyCode };
+          const histTotal = invInitialMap.get(pk);
+          if (amountKind === 'PENDING_PRICING') {
+            rowAmount = null;
+            after = { invoiceNo: d.invoiceNo, totalAmount: null, pricingStatus: 'PENDING_PRICING', currencyCode: d.currencyCode };
+          } else if (histTotal !== undefined && histTotal !== null) {
+            if (histTotal === 0) {
+              amountKind = 'PENDING_PRICING';
+              rowAmount = null;
+              if (!description.includes('بانتظار التسعير')) description = `${description} — بانتظار التسعير`;
+              after = { invoiceNo: d.invoiceNo, totalAmount: null, pricingStatus: 'PENDING_PRICING', currencyCode: d.currencyCode };
+            } else {
+              rowAmount = histTotal;
+              after = { invoiceNo: d.invoiceNo, totalAmount: histTotal, currencyCode: d.currencyCode };
+            }
+          } else {
+            after = { invoiceNo: d.invoiceNo, totalAmount: d.totalAmount, currencyCode: d.currencyCode };
+          }
         } else if (r.activity_type === 'INVOICE_CONFIRMED') {
           after = { invoiceNo: d.invoiceNo, documentStatus: 'CONFIRMED', totalAmount: d.totalAmount, currencyCode: d.currencyCode };
         } else if (r.activity_type === 'INVOICE_VOIDED') {
@@ -3845,13 +4011,31 @@ export async function hydrateRowsBeforeAfter(
     } else if (r.source === 'return_invoices' && pk) {
       const d = rtMap.get(pk);
       if (d) {
+        const isNoFin = d.settlementType === 'NO_FINANCIAL_EFFECT';
         if (r.activity_type === 'RETURN_CREATED') {
-          after = { returnNo: d.returnNo, settlementType: d.settlementType, totalAmount: d.totalAmount, currencyCode: d.currencyCode };
+          if (isNoFin) {
+            amountKind = 'NON_FINANCIAL';
+            rowAmount = null;
+            after = { returnNo: d.returnNo, settlementType: d.settlementType, totalAmount: null, currencyCode: d.currencyCode };
+          } else if (amountKind === 'PENDING_PRICING') {
+            rowAmount = null;
+            after = { returnNo: d.returnNo, settlementType: d.settlementType, totalAmount: null, pricingStatus: 'PENDING_PRICING', currencyCode: d.currencyCode };
+          } else {
+            after = { returnNo: d.returnNo, settlementType: d.settlementType, totalAmount: d.totalAmount, currencyCode: d.currencyCode };
+          }
         } else if (r.activity_type === 'RETURN_CONFIRMED') {
+          if (isNoFin) {
+            amountKind = 'NON_FINANCIAL';
+            rowAmount = null;
+          }
           before = { status: 'DRAFT' };
-          after = { status: 'CONFIRMED', totalAmount: d.totalAmount, currencyCode: d.currencyCode, settlementType: d.settlementType };
+          after = { status: 'CONFIRMED', totalAmount: isNoFin ? null : d.totalAmount, currencyCode: d.currencyCode, settlementType: d.settlementType };
         } else if (r.activity_type === 'RETURN_CANCELLED') {
-          before = { status: 'CONFIRMED', totalAmount: d.totalAmount, currencyCode: d.currencyCode };
+          if (isNoFin) {
+            amountKind = 'NON_FINANCIAL';
+            rowAmount = null;
+          }
+          before = { status: 'CONFIRMED', totalAmount: isNoFin ? null : d.totalAmount, currencyCode: d.currencyCode };
           after = { status: 'CANCELLED' };
         }
       }
@@ -3913,7 +4097,6 @@ export async function hydrateRowsBeforeAfter(
       }
     }
 
-    const catGroup: PartyAuditCategoryGroup = r.category_group === 'FINANCIAL' ? 'FINANCIAL' : 'ADMIN';
     const lp = options?.hydrateParty && r.party_id ? livePartyMap.get(r.party_id) : undefined;
     const partyName = lp?.name ?? r.party_name ?? '—';
     const partyCode = lp?.code ?? r.party_code;
@@ -3955,7 +4138,8 @@ export async function hydrateRowsBeforeAfter(
       targetPath: resolvePartyAuditTargetPath(partyType, r.party_id, r.reference_type, r.reference_id, referenceNo, r.activity_type),
       status: r.status,
       statusLabelAr: labelForStatus(r.status),
-      amount: round2OrNull(r.amount),
+      amount: rowAmount,
+      amountKind,
       currencyCode: r.currency_code,
       financialDelta: round2OrNull(r.financial_delta),
       actorUserId: r.actor_user_id,
@@ -3963,7 +4147,7 @@ export async function hydrateRowsBeforeAfter(
       approverUserId: r.approver_user_id,
       approverName: effectiveApproverName,
       reason: r.reason,
-      description: r.description,
+      description,
       before,
       after,
       financialRedacted: false,
@@ -4092,6 +4276,11 @@ export async function querySingleEventDetail(
   const armSelects = arms.map((arm) => {
     const parts = arm.build(ctx);
     const actLblExpr = buildSqlCaseActivityLabel(parts.activityTypeExpr);
+    const amtKindExpr = parts.amountKindExpr ?? `CASE
+      WHEN (${parts.categoryGroupExpr}) = 'ADMIN' AND (${parts.amountExpr}) IS NULL THEN 'NON_FINANCIAL'
+      WHEN (${parts.amountExpr}) IS NOT NULL THEN 'PRICED'
+      ELSE 'UNSPECIFIED'
+    END`;
     let innerFastPredicate = `((${parts.eventKeyExpr}) = ${pKey} OR (${parts.rowIdExpr}) = ${pKey})`;
     if (arm.key === 'audit_unified') {
       if (key.startsWith('AUD:') || UUID_RE.test(key)) {
@@ -4137,6 +4326,7 @@ export async function querySingleEventDetail(
         ${parts.referenceNoExpr} AS reference_no,
         ${parts.statusExpr} AS status,
         ${parts.amountExpr} AS amount,
+        ${amtKindExpr} AS amount_kind,
         ${parts.currencyExpr} AS currency_code,
         ${parts.financialDeltaExpr} AS financial_delta,
         ${parts.actorUserIdExpr} AS actor_user_id,

@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, CheckCircle2, ExternalLink, Eye, Loader2, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ExternalLink, Eye, FileText, Loader2, ShieldCheck, X } from 'lucide-react';
 import { fmtDateTime } from '../../lib/dateFormat';
 import { canAccessRoute } from '../../lib/permissionNav';
+import { canSeeFinanceUser } from '../../lib/priceAccess';
 import type { AuthUser } from '../../lib/api/authApi';
 import { getPartyAuditDetailApi, type PartyAuditLogRow, type PartyAuditSide } from '../../lib/api/partyLogsApi';
 
@@ -136,6 +137,12 @@ export const PartyAuditDetailModal: React.FC<PartyAuditDetailModalProps> = ({
   const diffKeys = Array.from(new Set([...Object.keys(beforeObj), ...Object.keys(afterObj)]));
 
   const targetBasePath = row.targetPath ? row.targetPath.split(/[?#]/)[0] : null;
+  const statementRoute = side === 'customers' ? '/customers/statement' : '/suppliers/statement';
+  const canOpenStatement =
+    !row.partyDeleted &&
+    canAccessRoute(me, statementRoute) &&
+    canSeeFinanceUser(me, side);
+  const statementHref = `${statementRoute}?${side === 'customers' ? 'customerId' : 'supplierId'}=${encodeURIComponent(row.partyId)}`;
   const canOpenTarget = Boolean(
     row.targetPath &&
       targetBasePath &&
@@ -145,7 +152,7 @@ export const PartyAuditDetailModal: React.FC<PartyAuditDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-xs"
+      className="fixed inset-0 z-[1200] flex items-center justify-center bg-slate-900/55 p-3 backdrop-blur-xs"
       data-testid="audit-detail-modal"
       onClick={onClose}
     >
@@ -247,12 +254,27 @@ export const PartyAuditDetailModal: React.FC<PartyAuditDetailModalProps> = ({
             )}
           </div>
 
-          {canSeeCost && !row.financialRedacted ? (
+          {canSeeCost && !row.financialRedacted && row.amountKind !== 'REDACTED' ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3">
                 <div className="text-[11px] font-bold text-[#4C3890]">{t('modal.amount')}</div>
-                <div className="mt-0.5 text-base font-black text-slate-900" dir="ltr">
-                  {moneyFmt(row.amount, row.currencyCode)}
+                <div className="mt-0.5 text-base font-black text-slate-900">
+                  {row.amountKind === 'PENDING_PRICING' ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-[#4C3890]/25 bg-white px-2 py-0.5 text-xs font-bold text-[#4C3890]">
+                      {t('amountState.pendingPricing')}
+                      {row.currencyCode && <span className="font-mono text-[10px] text-slate-500">({row.currencyCode})</span>}
+                    </span>
+                  ) : row.amountKind === 'NON_FINANCIAL' ? (
+                    <span className="inline-flex rounded-md bg-slate-200/80 px-2 py-0.5 text-xs font-bold text-slate-700">
+                      {t('amountState.nonFinancial')}
+                    </span>
+                  ) : row.amountKind === 'UNSPECIFIED' || row.amount === null ? (
+                    <span className="inline-flex rounded-md bg-slate-200/80 px-2 py-0.5 text-xs font-medium text-slate-600">
+                      {t('amountState.unspecified')}
+                    </span>
+                  ) : (
+                    <span dir="ltr">{moneyFmt(row.amount, row.currencyCode)}</span>
+                  )}
                 </div>
               </div>
               <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3">
@@ -332,7 +354,7 @@ export const PartyAuditDetailModal: React.FC<PartyAuditDetailModalProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
-          <div>
+          <div className="flex flex-wrap items-center gap-2">
             {canOpenTarget && row.targetPath ? (
               <button
                 type="button"
@@ -349,11 +371,25 @@ export const PartyAuditDetailModal: React.FC<PartyAuditDetailModalProps> = ({
             ) : row.targetPath && !row.partyDeleted ? (
               <span className="text-xs font-medium text-slate-500">{t('modal.noDocLinkPermission')}</span>
             ) : null}
+            {canOpenStatement && (
+              <button
+                type="button"
+                data-testid="audit-open-statement-btn"
+                onClick={() => {
+                  onClose();
+                  navigate(statementHref);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#4C3890]/30 bg-white px-3 py-2 text-xs font-bold text-[#4C3890] transition hover:bg-[#f6f3fc]"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                {t('actions.openStatement')}
+              </button>
+            )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
+            className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
           >
             {t('actions.close')}
           </button>

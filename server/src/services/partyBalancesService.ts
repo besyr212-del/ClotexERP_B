@@ -302,9 +302,9 @@ export async function getPartyBalances(
     any: (c) => c.pendingCheques > EPS, inHand: (c) => c.inHandCheques > EPS, deposited: (c) => c.depositedCheques > EPS,
     endorsed: (c) => c.endorsedCheques > EPS, dueToday: (c) => c.dueTodayCheques > EPS, overdue: (c) => c.overdueCheques > EPS, returned: (c) => c.returnedCheques > EPS,
   };
-  const sideTest = (c: CurrencyBalance) => opts.side === 'debtors' ? c.side === (kind === 'CUSTOMER' ? 'OWES_US' : 'WE_OWE') : c.side === (kind === 'CUSTOMER' ? 'WE_OWE' : 'OWES_US');
-  if (kind === 'CUSTOMER' && (opts.side || opts.cheque)) {
-    rows = rows.map((r) => ({ ...r, currencies: r.currencies.filter((c) => (!opts.side || sideTest(c)) && (!opts.cheque || chqTest[opts.cheque](c))) })).filter((r) => r.currencies.length > 0);
+  const sideTest = (c: CurrencyBalance) => opts.side === 'debtors' ? c.side === 'OWES_US' : c.side === 'WE_OWE';
+  if (opts.side || (kind === 'CUSTOMER' && opts.cheque)) {
+    rows = rows.map((r) => ({ ...r, currencies: r.currencies.filter((c) => (!opts.side || sideTest(c)) && (kind !== 'CUSTOMER' || !opts.cheque || chqTest[opts.cheque](c))) })).filter((r) => r.currencies.length > 0);
   }
   // فلتر المندوب (للعملاء): زبائن المندوب الحاليون. مبيعاته التاريخية في تقرير «المبيعات حسب المندوب» وفق لقطة كل فاتورة.
   if (kind === 'CUSTOMER' && opts.salesRepId) {
@@ -450,6 +450,13 @@ export interface PartyChequeRow {
   bucket: 'IN_HAND' | 'DEPOSITED' | 'ENDORSED' | 'RETURNED'; overdue: boolean; dueToday: boolean;
   receiptVoucherId: string | null; receiptVoucherNo: string | null; paymentVoucherId: string | null; paymentVoucherNo: string | null; endorsedTo: string | null;
 }
+
+export interface BranchChequeRow extends PartyChequeRow {
+  customerId: string;
+  customerName: string;
+  customerCode: string | null;
+}
+
 /** شيكات عميل: غير المحصّلة + المرتجعة (كل شيك مرة واحدة)، مع سند القبض وسند الدفع (للمظهّر). */
 export async function listPartyCheques(db: Db, companyId: string, partyId: string): Promise<PartyChequeRow[]> {
   const r = await db.query<Record<string, string | null>>(
@@ -472,4 +479,113 @@ export async function listPartyCheques(db: Db, companyId: string, partyId: strin
       receiptVoucherId: x.rv_id, receiptVoucherNo: x.rv_no, paymentVoucherId: x.pv_id, paymentVoucherNo: x.pv_no, endorsedTo: x.endorsed_to,
     } as PartyChequeRow;
   }).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+}
+
+/** شيكات الفرع المطابقة لفلاتر شاشة الأرصدة ولمؤشر شيكات محدد (مطابقة ١:١ لمجاميع بطاقات المؤشرات). */
+export async function listFilteredCustomerCheques(
+  db: Db,
+  companyId: string,
+  opts: {
+    bucket: ChequeFilter;
+    search?: string;
+    currency?: string;
+    side?: SideFilter;
+    onlyWithBalance?: boolean;
+    onlyAlerts?: boolean;
+    salesRepId?: string;
+  },
+): Promise<{ rows: BranchChequeRow[]; totalsByCurrency: Array<{ currency: string; amount: number; count: number }> }> {
+  const balances = await getPartyBalances(db, companyId, 'CUSTOMER', {
+    search: opts.search,
+    currency: opts.currency,
+    side: opts.side,
+    onlyWithBalance: opts.onlyWithBalance,
+    onlyAlerts: opts.onlyAlerts,
+    salesRepId: opts.salesRepId,
+    cheque: opts.bucket,
+  });
+  const allowedPartyCurrencies = new Set<string>();
+  const partyMeta = new Map<string, { name: string; code: string | null }>();
+  for (const r of balances.rows) {
+    partyMeta.set(r.id, { name: r.name, code: r.code });
+    for (const c of r.currencies) {
+      if (opts.currency && c.currency !== opts.currency) continue;
+      allowedPartyCurrencies.add(`${r.id}|${c.currency}`);
+    }
+  }
+  if (allowedPartyCurrencies.size === 0) return { rows: [], totalsByCurrency: [] };
+
+  const res = await db.query<Record<string, string | null>>(
+    `SELECT DISTINCT ON (c.id)
+            c.id, c.check_no, c.bank_name, vl.amount, v.currency_code, c.due_date::text AS due_date, c.status,
+            v.party_id AS customer_id,
+            v.id AS rv_id, v.voucher_no AS rv_no, pv.id AS pv_id, pv.voucher_no AS pv_no, pv.party_name AS endorsed_to
+       FROM voucher_lines vl
+       JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
+       JOIN checks c ON c.id = vl.check_id AND c.company_id = vl.company_id
+       LEFT JOIN voucher_lines pvl ON pvl.id = c.used_in_voucher_line_id
+       LEFT JOIN vouchers pv ON pv.id = pvl.voucher_id AND c.status = 'PAID_OUT'
+      WHERE v.company_id=$1 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED'
+        AND c.status IN ('RECEIVED','DEPOSITED','PAID_OUT','RETURNED')
+      ORDER BY c.id, v.voucher_date DESC`,
+    [companyId],
+  );
+
+  const today = new Date().toISOString().slice(0, 10);
+  const rows: BranchChequeRow[] = [];
+  const totMap = new Map<string, { currency: string; amount: number; count: number }>();
+
+  for (const x of res.rows) {
+    const cid = String(x.customer_id ?? '');
+    const ccy = String(x.currency_code ?? '');
+    if (!allowedPartyCurrencies.has(`${cid}|${ccy}`)) continue;
+    const status = String(x.status);
+    const due = String(x.due_date ?? '').slice(0, 10);
+    const pending = status !== 'RETURNED';
+    const overdue = pending && due < today;
+    const dueToday = pending && due === today;
+    const matchesBucket =
+      opts.bucket === 'any' ? pending :
+      opts.bucket === 'inHand' ? status === 'RECEIVED' :
+      opts.bucket === 'deposited' ? status === 'DEPOSITED' :
+      opts.bucket === 'endorsed' ? status === 'PAID_OUT' :
+      opts.bucket === 'overdue' ? overdue :
+      opts.bucket === 'dueToday' ? dueToday :
+      opts.bucket === 'returned' ? status === 'RETURNED' :
+      false;
+    if (!matchesBucket) continue;
+
+    const amt = num(x.amount);
+    const meta = partyMeta.get(cid);
+    rows.push({
+      checkId: String(x.id),
+      checkNo: String(x.check_no),
+      bankName: String(x.bank_name ?? ''),
+      amount: amt,
+      currency: ccy,
+      dueDate: due,
+      status,
+      bucket: status === 'RECEIVED' ? 'IN_HAND' : status === 'DEPOSITED' ? 'DEPOSITED' : status === 'PAID_OUT' ? 'ENDORSED' : 'RETURNED',
+      overdue,
+      dueToday,
+      receiptVoucherId: x.rv_id,
+      receiptVoucherNo: x.rv_no,
+      paymentVoucherId: x.pv_id,
+      paymentVoucherNo: x.pv_no,
+      endorsedTo: x.endorsed_to,
+      customerId: cid,
+      customerName: meta?.name ?? '—',
+      customerCode: meta?.code ?? null,
+    });
+    const cur = totMap.get(ccy) ?? { currency: ccy, amount: 0, count: 0 };
+    cur.amount = Math.round((cur.amount + amt) * 100) / 100;
+    cur.count += 1;
+    totMap.set(ccy, cur);
+  }
+
+  rows.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.customerName.localeCompare(b.customerName, 'ar'));
+  return {
+    rows,
+    totalsByCurrency: [...totMap.values()].sort((a, b) => a.currency.localeCompare(b.currency)),
+  };
 }

@@ -426,14 +426,32 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
 
       const rPartyType = d.returnType === 'SALES_RETURN' ? 'CUSTOMER' : 'SUPPLIER';
       const rPartyId = (rPartyType === 'CUSTOMER' ? d.customerId : d.supplierId) ?? null;
+      const isNoFinCreate = validated.settlementType === 'NO_FINANCIAL_EFFECT';
+      const isPendingCreate =
+        !isNoFinCreate &&
+        validated.totalAmount === 0 &&
+        validated.subtotal === 0 &&
+        validated.discountTotal === 0 &&
+        validated.taxTotal === 0 &&
+        validated.lines.every((l) => Number(l.unitPrice || 0) === 0);
       await recordPartyAuditEvent(client, {
         companyId, userId, partyType: rPartyType, partyId: rPartyId,
         action: 'RETURN_CREATED', categoryGroup: 'FINANCIAL', entityType: 'return_invoice', entityId: ins.rows[0].id,
         referenceType: 'RETURN_INVOICE', referenceId: ins.rows[0].id, referenceNo: returnNo,
-        status: 'DRAFT', amount: validated.totalAmount, currencyCode: validated.currencyCode,
+        status: 'DRAFT',
+        amount: (isNoFinCreate || isPendingCreate) ? null : validated.totalAmount,
+        currencyCode: validated.currencyCode,
         reason: d.reason ?? null,
-        description: `إنشاء مسودة مرتجع رقم ${returnNo}${originalInvoiceNo ? ` (فاتورة ${originalInvoiceNo})` : ''}`,
-        after: { returnNo, returnType: d.returnType, settlementType: validated.settlementType, totalAmount: validated.totalAmount, currencyCode: validated.currencyCode },
+        description: `إنشاء مسودة مرتجع رقم ${returnNo}${originalInvoiceNo ? ` (فاتورة ${originalInvoiceNo})` : ''}${isNoFinCreate ? ' (بدون أثر مالي)' : isPendingCreate ? ' — بانتظار التسعير' : ''}`,
+        after: {
+          returnNo,
+          returnType: d.returnType,
+          settlementType: validated.settlementType,
+          totalAmount: (isNoFinCreate || isPendingCreate) ? null : validated.totalAmount,
+          ...(isPendingCreate ? { pricingStatus: 'PENDING_PRICING' } : {}),
+          currencyCode: validated.currencyCode,
+        },
+        extra: { amountKind: isNoFinCreate ? 'NON_FINANCIAL' : isPendingCreate ? 'PENDING_PRICING' : 'PRICED' },
         eventKey: `RT_CR:${ins.rows[0].id}`,
       });
 
@@ -617,6 +635,14 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       }
       const rPartyType = d.returnType === 'SALES_RETURN' ? 'CUSTOMER' : 'SUPPLIER';
       const rPartyId = (rPartyType === 'CUSTOMER' ? d.customerId : d.supplierId) ?? null;
+      const isNoFinUpdate = validated.settlementType === 'NO_FINANCIAL_EFFECT';
+      const isPendingUpdate =
+        !isNoFinUpdate &&
+        validated.totalAmount === 0 &&
+        validated.subtotal === 0 &&
+        validated.discountTotal === 0 &&
+        validated.taxTotal === 0 &&
+        validated.lines.every((l) => Number(l.unitPrice || 0) === 0);
       await recordPartyAuditEvent(client, {
         companyId,
         userId,
@@ -630,10 +656,10 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         referenceId: id,
         referenceNo: beforeReturn?.return_no ?? null,
         status: 'DRAFT',
-        amount: validated.totalAmount,
+        amount: (isNoFinUpdate || isPendingUpdate) ? null : validated.totalAmount,
         currencyCode: validated.currencyCode,
         reason: validated.reason ?? null,
-        description: `تعديل مسودة مرتجع رقم ${beforeReturn?.return_no ?? ''} (${validated.totalAmount} ${validated.currencyCode})`,
+        description: `تعديل مسودة مرتجع رقم ${beforeReturn?.return_no ?? ''} ${isNoFinUpdate ? '(بدون أثر مالي)' : isPendingUpdate ? `— بانتظار التسعير (${validated.currencyCode})` : `(${validated.totalAmount} ${validated.currencyCode})`}`,
         before: beforeReturn
           ? {
               settlementType: beforeReturn.settlement_type,
@@ -644,10 +670,12 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
           : null,
         after: {
           settlementType: validated.settlementType,
-          totalAmount: validated.totalAmount,
+          totalAmount: (isNoFinUpdate || isPendingUpdate) ? null : validated.totalAmount,
+          ...(isPendingUpdate ? { pricingStatus: 'PENDING_PRICING' } : {}),
           currencyCode: validated.currencyCode,
           reason: validated.reason,
         },
+        extra: { amountKind: isNoFinUpdate ? 'NON_FINANCIAL' : isPendingUpdate ? 'PENDING_PRICING' : 'PRICED' },
       });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: { id, updated: true } });
@@ -836,13 +864,14 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
           referenceId: id,
           referenceNo: r.return_no as string,
           status: 'CONFIRMED',
-          amount: totalAmt,
+          amount: settlementType === 'NO_FINANCIAL_EFFECT' ? null : totalAmt,
           currencyCode: String(r.currency_code || 'USD'),
           financialDelta: settlementType === 'CREDIT_BALANCE' ? (confirmPartyType === 'CUSTOMER' ? -totalAmt : totalAmt) : 0,
           reason: (r.reason as string | null) ?? null,
-          description: `اعتماد مرتجع رقم ${r.return_no} (${totalAmt} ${r.currency_code})`,
+          description: `اعتماد مرتجع رقم ${r.return_no} ${settlementType === 'NO_FINANCIAL_EFFECT' ? '(بدون أثر مالي)' : `(${totalAmt} ${r.currency_code})`}`,
           before: { status: 'DRAFT' },
-          after: { status: 'CONFIRMED', settlementType, totalAmount: totalAmt, currencyCode: r.currency_code },
+          after: { status: 'CONFIRMED', settlementType, totalAmount: settlementType === 'NO_FINANCIAL_EFFECT' ? null : totalAmt, currencyCode: r.currency_code },
+          extra: { amountKind: settlementType === 'NO_FINANCIAL_EFFECT' ? 'NON_FINANCIAL' : 'PRICED' },
           eventKey: `RT_CF:${id}`,
           partyLogId,
         });
@@ -959,10 +988,11 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         await refreshPurchaseInvoiceReturnFulfillment(client, companyId, inv.original_purchase_invoice_id);
       }
 
+      const isNoFinCancel = String(inv.settlement_type ?? '') === 'NO_FINANCIAL_EFFECT';
       const cancelPartyType: 'CUSTOMER' | 'SUPPLIER' = inv.return_type === 'SALES_RETURN' ? 'CUSTOMER' : 'SUPPLIER';
       const cancelPartyId = (cancelPartyType === 'CUSTOMER' ? inv.customer_id : inv.supplier_id) as string | null;
       const cancelPartyName = (cancelPartyType === 'CUSTOMER' ? inv.cname : inv.sname) ?? null;
-      const cancelAmt = inv.total_amount != null ? Number(inv.total_amount) : null;
+      const cancelAmt = isNoFinCancel ? null : (inv.total_amount != null ? Number(inv.total_amount) : null);
       const cancelCur = inv.currency_code ?? 'USD';
       if (cancelPartyId) {
         await recordPartyAuditEvent(client, {
@@ -985,9 +1015,10 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
             ? (cancelPartyType === 'CUSTOMER' ? cancelAmt : -cancelAmt)
             : 0,
           reason: typeof cancellationReason === 'string' ? cancellationReason : cancellationReason ? String((cancellationReason as { reason?: string }).reason ?? '') || null : null,
-          description: `إلغاء مرتجع رقم ${inv.return_no}`,
+          description: `إلغاء مرتجع رقم ${inv.return_no}${isNoFinCancel ? ' (بدون أثر مالي)' : ''}`,
           before: { status: 'CONFIRMED', totalAmount: cancelAmt, currencyCode: cancelCur },
           after: { status: 'CANCELLED' },
+          extra: { amountKind: isNoFinCancel ? 'NON_FINANCIAL' : 'PRICED' },
           eventKey: `RT_CA:${id}`,
         });
       }
