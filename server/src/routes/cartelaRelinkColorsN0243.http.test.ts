@@ -409,9 +409,51 @@ test(
           ).rows;
           assert.ok(copiesBefore.length >= 2);
 
-          // Delete cartela-level stock temporarily? No! Test BOTH: first verify cartela-level pool stock = 10 preserved!
-          // Note: when cartela-level stock=10 exists, vOld9 and vV2 resolved in poolMode (creating KC... copies).
-          // Let's also create a real direct swatch copy '0500-OLD9' with an open loan so we test direct archived swatch return!
+          // Also seed a direct settled pre-310 copy '0500-V2' (no line snapshot row) to verify relink backfill for settled loans.
+          const oldV2SwatchId = (
+            await pool.query<{ id: string }>(
+              `SELECT id FROM cartela_label_colors WHERE company_id=$1 AND cartela_label_id=$2 AND color_code='V2'`,
+              [co, cartId],
+            )
+          ).rows[0].id;
+          const directV2Copy = (
+            await pool.query<{ id: string }>(
+              `INSERT INTO cartela_copies(company_id,cartela_label_id,color_id,barcode) VALUES ($1,$2,$3,'0500-V2') RETURNING id`,
+              [co, cartId, oldV2SwatchId],
+            )
+          ).rows[0].id;
+          const vDirectV2 = (
+            await pool.query<{ id: string }>(
+              `INSERT INTO cartela_custody_vouchers(company_id,voucher_no,customer_id,delivery_date) VALUES ($1,'CV000999',$2,'2026-12-19') RETURNING id`,
+              [co, custId],
+            )
+          ).rows[0].id;
+          await pool.query(
+            `INSERT INTO cartela_custody_lines(company_id,voucher_id,customer_id,copy_id,returned_on) VALUES ($1,$2,$3,$4,'2026-12-20')`,
+            [co, vDirectV2, custId, directV2Copy],
+          );
+
+          // Note 2 setup: generate 2 KC... copies tied to old color V1 WITH NO color-level cartela_stock_levels row.
+          const genKcRes = await req('POST', '/api/cartela-custody/copies/generate', tAdm, {
+            cartelaId: cartId,
+            colorId: oldV1SwatchId,
+            count: 2,
+          });
+          assert.equal(genKcRes.statusCode, 201, genKcRes.body);
+          const [kcOpen, kcFree] = genKcRes.json().data.barcodes as string[];
+          assert.match(kcOpen, /^KC\d+$/);
+          assert.match(kcFree, /^KC\d+$/);
+          const vKcOpen = await req('POST', '/api/cartela-custody/vouchers', tAdm, {
+            customerId: custId,
+            deliveryDate: '2026-12-20',
+            lines: [{ barcode: kcOpen, quantity: 1 }],
+          });
+          assert.equal(vKcOpen.statusCode, 201, vKcOpen.body);
+          const vKcOpenId = vKcOpen.json().data.voucherId as string;
+          const poolCopyBarcode = vPool.json().data.lines[0].barcode as string;
+          const vPoolId = vPool.json().data.voucherId as string;
+
+          // Delete cartela-level stock? No! Test pool stock = 10 preserved while direct '0500-OLD9' & KC copies exist.
           const old9SwatchId = (
             await pool.query<{ id: string }>(
               `SELECT id FROM cartela_label_colors WHERE company_id=$1 AND cartela_label_id=$2 AND color_code='OLD9'`,
@@ -435,10 +477,10 @@ test(
             [co, vDirect, custId, old9Copy],
           );
 
-          // Count open pool copies right before relink (vPool + vOld9 = 2 pool copies; vDirect = direct '0500-OLD9').
+          // Count open pool copies right before relink (vPool + vOld9 = 2 pool copies; vDirect & kcOpen have color_id != NULL).
           const poolStockBefore = (await req('GET', '/api/cartela-custody/stock?search=0500', tAdm)).json().data[0];
           assert.equal(poolStockBefore.quantity, 10);
-          assert.equal(poolStockBefore.held, 2); // vPool + vOld9 (KC... with color_id IS NULL); vDirect has color_id=old9SwatchId
+          assert.equal(poolStockBefore.held, 2);
 
           // === PRIMARY RELINK: ALPHA/A100 (3 colors) -> BETA/B200 (5 active colors incl. 3 zero-stock, 1 inactive excluded) ===
           const relink1 = await req('POST', `/api/cartela/${cartId}/lifecycle/correct`, tAdm, {
@@ -481,6 +523,7 @@ test(
 
           // Exactly 5 active colors sorted naturally, V99 excluded, overlapping V1 issued as 0500-V1-2.
           const colors1 = (await req('GET', `/api/cartela/${cartId}/colors`, tAdm)).json().data as Array<{
+            id: string;
             color_code: string;
             name_ar: string;
             barcode_code: string;
@@ -514,21 +557,61 @@ test(
           });
           assert.equal(resBlock.statusCode, 409);
 
-          // Custody checks after relink:
-          // - Direct archived swatch copy '0500-OLD9' MUST NOT inflate cartela-level held count (held=2, NOT 3!).
+          // Custody checks after relink (Notes 1, 2, 3):
+          // - Direct archived swatch copy '0500-OLD9' AND archived KC copy kcOpen MUST NOT inflate cartela-level held count (held=2).
           const poolStockAfter = (await req('GET', '/api/cartela-custody/stock?search=0500', tAdm)).json().data[0];
           assert.equal(poolStockAfter.quantity, 10);
           assert.equal(poolStockAfter.held, 2);
           assert.equal(poolStockAfter.available, 8);
 
-          // - Custody rows still display historical colorCode='OLD9' and colorName='رمادي قديم'!
+          // - Note 2: free archived KC copy cannot be scanned/delivered directly and is never allocated from pool.
+          assert.equal((await req('GET', `/api/cartela-custody/scan?barcode=${kcFree}`, tAdm)).statusCode, 400);
+          const badKcFreeDel = await req('POST', '/api/cartela-custody/vouchers', tAdm, {
+            customerId: custId,
+            lines: [{ barcode: kcFree, quantity: 1 }],
+          });
+          assert.equal(badKcFreeDel.statusCode, 400);
+          assert.match(badKcFreeDel.json().message, /مفصول ومؤرشف/);
+
+          // - Allocate 1 new BETA pool unit; must issue a fresh KC barcode (never kcFree).
+          const vBetaPool = await req('POST', '/api/cartela-custody/vouchers', tAdm, {
+            customerId: custId,
+            deliveryDate: '2026-12-22',
+            lines: [{ barcode: '0500', quantity: 1 }],
+          });
+          assert.equal(vBetaPool.statusCode, 201, vBetaPool.body);
+          const betaPoolBarcode = vBetaPool.json().data.lines[0].barcode as string;
+          assert.notEqual(betaPoolBarcode, kcFree);
+          assert.notEqual(betaPoolBarcode, kcOpen);
+
+          // - Issue a real BETA KC copy tied to new swatch 0500-V1-2 for Note 3 tracking across relink #2.
+          const betaV1SwatchId = colors1.find((c) => c.color_code === 'V1')!.id;
+          const betaKcRes = await req('POST', '/api/cartela-custody/copies/generate', tAdm, {
+            cartelaId: cartId,
+            colorId: betaV1SwatchId,
+            count: 1,
+          });
+          assert.equal(betaKcRes.statusCode, 201, betaKcRes.body);
+          const betaKcOpen = betaKcRes.json().data.barcodes[0] as string;
+          const vBetaKc = await req('POST', '/api/cartela-custody/vouchers', tAdm, {
+            customerId: custId,
+            deliveryDate: '2026-12-22',
+            lines: [{ barcode: betaKcOpen, quantity: 1 }],
+          });
+          assert.equal(vBetaKc.statusCode, 201, vBetaKc.body);
+
+          // - Custody rows still display historical ALPHA / A100 / OLD9 / رمادي قديم!
           const rowsRes = (await req('GET', '/api/cartela-custody/rows?search=0500-OLD9', tAdm)).json().data as Array<{
             barcode: string;
+            cartelaTitle: string;
+            artCode: string;
             colorCode: string;
             colorName: string;
             returnedOn: string | null;
           }>;
           assert.equal(rowsRes.length, 1);
+          assert.equal(rowsRes[0].cartelaTitle, 'ALPHA');
+          assert.equal(rowsRes[0].artCode, 'A100');
           assert.equal(rowsRes[0].colorCode, 'OLD9');
           assert.equal(rowsRes[0].colorName, 'رمادي قديم');
           assert.equal(rowsRes[0].returnedOn, null);
@@ -549,6 +632,69 @@ test(
           });
           assert.equal(retOld9.statusCode, 200, retOld9.body);
           assert.equal(retOld9.json().data.returned[0].voucherNo, 'CV999100');
+
+          // - Note 1: Repeat return in SEPARATE requests for already-returned '0500-OLD9', '500-OLD9', and never-delivered '0500-V1'
+          //   while the same customer holds open pool copies (held=3) AND open betaKcOpen!
+          const openBeforeRetry = Number(
+            (
+              await pool.query<{ n: string }>(
+                `SELECT count(*)::text n FROM cartela_custody_lines WHERE company_id=$1 AND customer_id=$2 AND returned_on IS NULL`,
+                [co, custId],
+              )
+            ).rows[0].n,
+          );
+          for (const repeatScan of ['0500-OLD9', '500-OLD9', '0500-V1']) {
+            const retryRes = await req('POST', '/api/cartela-custody/returns', tAdm, {
+              customerId: custId,
+              barcodes: [repeatScan],
+              returnedOn: '2026-12-22',
+            });
+            assert.equal(retryRes.statusCode, 409, `expected 409 for ${repeatScan}: ${retryRes.body}`);
+          }
+          const openAfterRetry = Number(
+            (
+              await pool.query<{ n: string }>(
+                `SELECT count(*)::text n FROM cartela_custody_lines WHERE company_id=$1 AND customer_id=$2 AND returned_on IS NULL`,
+                [co, custId],
+              )
+            ).rows[0].n,
+          );
+          assert.equal(openAfterRetry, openBeforeRetry);
+          assert.equal((await req('GET', '/api/cartela-custody/stock?search=0500', tAdm)).json().data[0].held, 3);
+
+          // - Note 2: archived open KC copy preserves ALPHA/A100/V1 identity, settles once, rejects repeat return (409) & re-delivery (400).
+          const kcRowBefore = (await req('GET', `/api/cartela-custody/rows?search=${kcOpen}`, tAdm)).json().data[0];
+          assert.equal(kcRowBefore.cartelaTitle, 'ALPHA');
+          assert.equal(kcRowBefore.artCode, 'A100');
+          assert.equal(kcRowBefore.colorCode, 'V1');
+          assert.equal(kcRowBefore.colorName, 'احمر قديم');
+          assert.equal(kcRowBefore.returnedOn, null);
+          const retKcOpen = await req('POST', '/api/cartela-custody/returns', tAdm, {
+            customerId: custId,
+            barcodes: [kcOpen],
+            returnedOn: '2026-12-22',
+          });
+          assert.equal(retKcOpen.statusCode, 200, retKcOpen.body);
+          assert.equal(
+            (
+              await req('POST', '/api/cartela-custody/returns', tAdm, {
+                customerId: custId,
+                barcodes: [kcOpen],
+                returnedOn: '2026-12-22',
+              })
+            ).statusCode,
+            409,
+          );
+          assert.equal(
+            (
+              await req('POST', '/api/cartela-custody/vouchers', tAdm, {
+                customerId: custId,
+                lines: [{ barcode: kcOpen, quantity: 1 }],
+              })
+            ).statusCode,
+            400,
+          );
+          assert.equal((await req('GET', '/api/cartela-custody/stock?search=0500', tAdm)).json().data[0].held, 3);
 
           // - New custody delivery on newly issued barcode 0500-V1-2 succeeds!
           const goodDel = await req('POST', '/api/cartela-custody/vouchers', tAdm, {
@@ -599,6 +745,7 @@ test(
           });
           assert.equal(relink2.statusCode, 200, relink2.body);
           const colors2 = (await req('GET', `/api/cartela/${cartId}/colors`, tAdm)).json().data as Array<{
+            id: string;
             color_code: string;
             barcode_code: string;
           }>;
@@ -612,6 +759,91 @@ test(
           // Both previous V1 barcodes stay archived.
           assert.equal((await req('GET', '/api/cartela/lookup?scan=0500-V1', tAdm)).json().data.lifecycle, 'cancelled');
           assert.equal((await req('GET', '/api/cartela/lookup?scan=0500-V1-2', tAdm)).json().data.lifecycle, 'cancelled');
+
+          // === Note 3: verify historical custody identity across ALL open & settled loans after TWO relinks ===
+          const gammaG8Id = colors2.find((c) => c.color_code === 'G8')!.id;
+          const gammaKc = (
+            await req('POST', '/api/cartela-custody/copies/generate', tAdm, {
+              cartelaId: cartId,
+              colorId: gammaG8Id,
+              count: 1,
+            })
+          ).json().data.barcodes[0] as string;
+          assert.equal(
+            (
+              await req('POST', '/api/cartela-custody/vouchers', tAdm, {
+                customerId: custId,
+                deliveryDate: '2026-12-23',
+                lines: [{ barcode: gammaKc, quantity: 1 }],
+              })
+            ).statusCode,
+            201,
+          );
+
+          const stmtRows = (await req('GET', `/api/cartela-custody/customers/${custId}/statement`, tAdm)).json().data
+            .rows as Array<{
+            voucherId: string;
+            barcode: string;
+            cartelaTitle: string;
+            artCode: string;
+            colorCode: string | null;
+            colorName: string | null;
+            returnedOn: string | null;
+          }>;
+          const byBc = (bc: string) => stmtRows.find((r) => r.barcode === bc)!;
+          const byVoucher = (vid: string) => stmtRows.find((r) => r.voucherId === vid)!;
+          const vOld9Id = vOld9.json().data.voucherId as string;
+          const vBetaPoolId = vBetaPool.json().data.voucherId as string;
+          // Settled pre-310 backfilled ALPHA loans
+          assert.deepEqual(
+            [byBc('0500-V2').cartelaTitle, byBc('0500-V2').artCode, byBc('0500-V2').colorCode, byBc('0500-V2').colorName],
+            ['ALPHA', 'A100', 'V2', 'ازرق قديم'],
+          );
+          assert.deepEqual(
+            [byBc('0500-OLD9').cartelaTitle, byBc('0500-OLD9').artCode, byBc('0500-OLD9').colorCode, byBc('0500-OLD9').colorName],
+            ['ALPHA', 'A100', 'OLD9', 'رمادي قديم'],
+          );
+          // Settled archived KC copy from ALPHA
+          assert.deepEqual(
+            [byBc(kcOpen).cartelaTitle, byBc(kcOpen).artCode, byBc(kcOpen).colorCode, byBc(kcOpen).colorName],
+            ['ALPHA', 'A100', 'V1', 'احمر قديم'],
+          );
+          // Settled ALPHA pool voucher (vPoolId) AND still-open ALPHA pool voucher (vOld9Id) AND reused BETA pool voucher (vBetaPoolId)
+          // each keep their own independent frozen identity even if the same general KC copy was reused after return!
+          assert.deepEqual(
+            [byVoucher(vPoolId).cartelaTitle, byVoucher(vPoolId).artCode, byVoucher(vPoolId).returnedOn],
+            ['ALPHA', 'A100', '2026-12-21'],
+          );
+          assert.deepEqual(
+            [byVoucher(vOld9Id).cartelaTitle, byVoucher(vOld9Id).artCode, byVoucher(vOld9Id).returnedOn],
+            ['ALPHA', 'A100', null],
+          );
+          assert.deepEqual(
+            [byVoucher(vBetaPoolId).cartelaTitle, byVoucher(vBetaPoolId).artCode, byVoucher(vBetaPoolId).returnedOn],
+            ['BETA', 'B200', null],
+          );
+          // Still-open BETA color KC loan (must NOT flip to GAMMA!)
+          assert.deepEqual(
+            [byBc(betaKcOpen).cartelaTitle, byBc(betaKcOpen).artCode, byBc(betaKcOpen).colorCode, byBc(betaKcOpen).colorName, byBc(betaKcOpen).returnedOn],
+            ['BETA', 'B200', 'V1', 'احمر جديد', null],
+          );
+          // New GAMMA loan reflects GAMMA / G300 / G8
+          assert.deepEqual(
+            [byBc(gammaKc).cartelaTitle, byBc(gammaKc).artCode, byBc(gammaKc).colorCode, byBc(gammaKc).colorName],
+            ['GAMMA', 'G300', 'G8', 'كحلي جاما'],
+          );
+          // Voucher detail endpoint and historical search also return frozen ALPHA / A100 identity.
+          const vPoolDetail = (await req('GET', `/api/cartela-custody/vouchers/${vPoolId}`, tAdm)).json().data.lines[0];
+          assert.equal(vPoolDetail.cartelaTitle, 'ALPHA');
+          assert.equal(vPoolDetail.artCode, 'A100');
+          const vKcDetail = (await req('GET', `/api/cartela-custody/vouchers/${vKcOpenId}`, tAdm)).json().data.lines[0];
+          assert.equal(vKcDetail.cartelaTitle, 'ALPHA');
+          assert.equal(vKcDetail.artCode, 'A100');
+          assert.equal(vKcDetail.colorCode, 'V1');
+          const alphaSearchRows = (await req('GET', '/api/cartela-custody/rows?search=ALPHA', tAdm)).json().data;
+          assert.ok(alphaSearchRows.some((r: { barcode: string }) => r.barcode === poolCopyBarcode));
+          assert.ok(alphaSearchRows.some((r: { barcode: string }) => r.barcode === '0500-OLD9'));
+          assert.ok((await req('GET', '/api/cartela-custody/rows?search=A100', tAdm)).json().data.length >= 4);
 
           // === DUPLICATE PRIMARY CARTELA GUARD (active & paused block, cancelled allows) ===
           const dupSrc = (

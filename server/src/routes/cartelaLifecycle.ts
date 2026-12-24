@@ -9,6 +9,7 @@ import {
   normalizeColorCode,
   validateColorCode,
 } from '../services/cartelaColorService.js';
+import { freezeCartelaCustodyBeforeRelink } from '../services/cartelaCustodyService.js';
 import { assertNoDuplicateCartela } from '../services/cartelaIdentityService.js';
 import { resolveFabricClassificationWithClient } from '../services/fabricClassificationService.js';
 import { cleanCartelaDesignNo } from '../utils/cartelaDesignNo.js';
@@ -253,6 +254,7 @@ export function registerLifecycle(app: FastifyInstance) {
               { fabricItemId: null, artCode: nextArt, designNo: nextDesign, fabricVariantId: null },
               id,
             );
+            await freezeCartelaCustodyBeforeRelink(db, co, id, { archiveColorCopies: false });
             await db.query(
               `UPDATE cartela_labels
                   SET fabric_variant_id = NULL, fabric_item_id = NULL, art_code = $3, design_no = $4,
@@ -487,6 +489,10 @@ export function registerLifecycle(app: FastifyInstance) {
                 compareColorCodes(a.colorCode, b.colorCode, 'asc') ||
                 compareColorNames(a.nameAr || a.nameTr, b.nameAr || b.nameTr),
             );
+
+            // Freeze historical custody identity and archive all color-associated copies (including KC...)
+            // BEFORE DELETE FROM cartela_label_colors triggers ON DELETE SET NULL on cartela_copies.color_id.
+            await freezeCartelaCustodyBeforeRelink(db, co, id, { archiveColorCopies: true });
 
             // Detach and archive all previous swatches first so their tokens lock in cartela_withdrawn_swatches.
             if (old.length > 0) {
