@@ -461,8 +461,22 @@ export function ImportAuditCorrectionTab({
                             بيانات ناقصة ({item.missingColorDataCount})
                           </span>
                         )}
+                        {item.canBatchCorrect && (
+                          <div className="mt-1 inline-block rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800" data-testid={`import-audit-eligible-${item.itemId}`}>
+                            مؤهل للتصحيح الجماعي
+                          </div>
+                        )}
                         {!item.canBatchCorrect && item.batchExcludeReason && (
-                          <div className="mt-0.5 max-w-[240px] truncate text-[10px] text-slate-500" title={item.batchExcludeReason}>
+                          <div
+                            className={`mt-1 max-w-[280px] break-words rounded border px-1.5 py-0.5 text-[10px] leading-relaxed ${
+                              item.batchExcludeKind === 'MISSING_DATA'
+                                ? 'border-rose-200 bg-rose-50 text-rose-900'
+                                : item.batchExcludeKind === 'UNTRUSTED_SOURCE'
+                                  ? 'border-amber-200 bg-amber-50 text-amber-900'
+                                  : 'border-orange-200 bg-orange-50 text-orange-900'
+                            }`}
+                            data-testid={`import-audit-exclude-${item.itemId}`}
+                          >
                             مستبعد من الجماعي: {item.batchExcludeReason}
                           </div>
                         )}
@@ -616,8 +630,21 @@ export function ImportAuditCorrectionTab({
                     ))}
                   </div>
 
+                  {item.canBatchCorrect && (
+                    <div className="inline-block rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                      مؤهل للتصحيح الجماعي
+                    </div>
+                  )}
                   {!item.canBatchCorrect && item.batchExcludeReason && (
-                    <div className="rounded bg-slate-50 px-2 py-1 text-[10px] text-slate-600">
+                    <div
+                      className={`break-words rounded border px-2 py-1 text-[10px] leading-relaxed ${
+                        item.batchExcludeKind === 'MISSING_DATA'
+                          ? 'border-rose-200 bg-rose-50 text-rose-900'
+                          : item.batchExcludeKind === 'UNTRUSTED_SOURCE'
+                            ? 'border-amber-200 bg-amber-50 text-amber-900'
+                            : 'border-orange-200 bg-orange-50 text-orange-900'
+                      }`}
+                    >
                       مستبعد من الجماعي: {item.batchExcludeReason}
                     </div>
                   )}

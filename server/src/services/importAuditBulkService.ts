@@ -9,13 +9,16 @@
 import type { Pool, PoolClient } from 'pg';
 import { normCode, normText } from './fabricImportAuditCore.js';
 import { compareColorCodes } from '../utils/colorCodeSort.js';
+import { conflictsOf } from './fabricTaxonomyColorTableService.js';
+import { normalizeColorCode, validateColorCode } from './cartelaColorService.js';
 import {
   applyItemBulkColorCorrection,
   BulkColorError,
-  loadItemBulkColorTable,
+  loadItemInternalContext,
   previewItemBulkColorCorrection,
   type BulkEditRowInput,
   type BulkItemPatchInput,
+  type InternalBulkContext,
 } from './cartelaBulkColorService.js';
 import {
   computeItemAuditFingerprint,
@@ -25,6 +28,8 @@ import {
 import { insertAuditLog } from './auditLogService.js';
 
 type Db = Pool | PoolClient;
+
+export type BatchExcludeKind = 'MISSING_DATA' | 'UNTRUSTED_SOURCE' | 'CONFLICT' | 'VALIDATION';
 
 export type ImportAuditConflictType =
   | 'ITEM_IDENTITY_MISMATCH'
@@ -64,6 +69,7 @@ export interface ImportAuditItemSummary {
   canBatchCorrect: boolean;
   batchPlanSummary: string | null;
   batchExcludeReason: string | null;
+  batchExcludeKind: BatchExcludeKind | null;
   approvedDecision: ApprovedDecisionRecord | null;
 }
 
@@ -109,12 +115,402 @@ export interface ScanFilters {
   sort?: 'conflicts' | 'rolls' | 'meters' | 'name';
 }
 
+export interface BatchPlanEvalRow {
+  rowKey: string;
+  sourceKind: 'STOCK' | 'EMPTY_VARIANT' | 'TREE_ONLY' | 'CARTELA_ONLY';
+  colorId: string | null;
+  variantActive: boolean | null;
+  isEmpty: boolean;
+  isShared: boolean;
+  rollCount: number;
+  hasTree: boolean;
+  treeName?: string;
+  treeCode?: string;
+  cartelaId?: string | null;
+  defaultTargetName: string;
+  defaultTargetCode: string;
+  canAddToCartela: boolean;
+  originalImport: {
+    hasSource: boolean;
+    hasConflictingSources?: boolean;
+    entries: Array<{ name: string; code: string }>;
+  };
+}
+
+export interface BatchPlanEvalInput {
+  itemOriginals: { hasSource: boolean; hasConflictingSources: boolean };
+  rows: BatchPlanEvalRow[];
+  rolls: Array<{ id: string; colorId: string | null; name: string; code: string }>;
+  cartelaColors: Array<{ id: string; cartelaId: string; serialNo: string; name: string; code: string }>;
+  linkedCartelas: Array<{ id: string; serialNo: string }>;
+  treeMatched: boolean;
+  inactiveUnsharedColorKeys?: Set<string> | null;
+  hasMissingColorData?: boolean;
+  missingColorReasons?: string[];
+  hasItemIdentityMismatch?: boolean;
+  hasInternalConflict?: boolean;
+}
+
+export interface BatchPlanEvalResult {
+  eligible: boolean;
+  rows: BulkEditRowInput[];
+  itemPatch: BulkItemPatchInput | null;
+  planSummary: string | null;
+  skipReason: string | null;
+  skipKind: BatchExcludeKind | null;
+  missingData: boolean;
+  untrustedSource: boolean;
+}
+
+/**
+ * منطق التحقق المشترك الموحّد بين scanImportAuditItems (أهلية الجدول)
+ * وpreviewBatchImportAuditCorrection / applyBatchImportAuditCorrection (المعاينة والتنفيذ الفعلي).
+ * - دالة نقية بالكامل (بلا استعلامات DB) للحفاظ على سرعة الفحص المجمّع.
+ * - تتحقق من: تضارب/غياب المصدر، البيانات الناقصة (بالمخزون أو الاستيراد أو المشترك)،
+ *   اختلاف هوية الخامة، التعارضات الداخلية، صلاحية الأكواد، التعارضات النهائية (conflictsOf)،
+ *   تصادم الأكواد داخل الكارتيلات المرتبطة، وجود لون معطّل غير مشترك مطابق، ووجود تغيير فعلي.
+ */
+export function evaluateConfirmedBatchPlan(input: BatchPlanEvalInput): BatchPlanEvalResult {
+  const reject = (
+    skipKind: BatchExcludeKind,
+    skipReason: string,
+    extra?: { missingData?: boolean; untrustedSource?: boolean },
+  ): BatchPlanEvalResult => ({
+    eligible: false,
+    rows: [],
+    itemPatch: null,
+    planSummary: null,
+    skipReason,
+    skipKind,
+    missingData: Boolean(extra?.missingData ?? skipKind === 'MISSING_DATA'),
+    untrustedSource: Boolean(extra?.untrustedSource ?? skipKind === 'UNTRUSTED_SOURCE'),
+  });
+
+  if (input.itemOriginals.hasConflictingSources) {
+    return reject('UNTRUSTED_SOURCE', 'مصادر استيراد متعارضة — تتطلب مراجعة يدوية', { untrustedSource: true });
+  }
+
+  if (input.hasMissingColorData) {
+    const detail = input.missingColorReasons?.length ? ` (${input.missingColorReasons.join(' · ')})` : '';
+    return reject('MISSING_DATA', `بيانات ألوان ناقصة${detail} — عالجها يدوياً من «مراجعة وتصحيح»`, { missingData: true });
+  }
+
+  for (const r of input.rows) {
+    if (!r.isEmpty && (!r.defaultTargetName.trim() || !r.defaultTargetCode.trim())) {
+      return reject(
+        'MISSING_DATA',
+        `بيانات لون ناقصة («${r.defaultTargetName.trim() || '—'}» / «${r.defaultTargetCode.trim() || '—'}») — عالجها يدوياً من «مراجعة وتصحيح»`,
+        { missingData: true },
+      );
+    }
+  }
+
+  const hasAnyTrustedSource = Boolean(
+    input.itemOriginals.hasSource || input.rows.some((r) => r.originalImport.hasSource),
+  );
+  if (!hasAnyTrustedSource) {
+    return reject(
+      'UNTRUSTED_SOURCE',
+      'لا يوجد مصدر استيراد موثوق — يمنع التصحيح الجماعي التلقائي، عالجها يدوياً من «مراجعة وتصحيح»',
+      { untrustedSource: true },
+    );
+  }
+
+  if (input.hasItemIdentityMismatch) {
+    return reject('CONFLICT', 'اختلاف اسم/كود الخامة عن الاستيراد — راجع الترويسة يدوياً');
+  }
+
+  if (input.hasInternalConflict) {
+    return reject('CONFLICT', 'تبديل/تعارض أكواد داخلي — راجع يدوياً');
+  }
+
+  const editRows: BulkEditRowInput[] = [];
+  const rowTarget = new Map<string, { name: string; code: string; addToCartela: boolean; isolateShared: boolean; changed: boolean }>();
+  const transitionsByOldKey = new Map<string, { oldName: string; oldCode: string; newName: string; newCode: string }>();
+  const rollAssign = new Map<string, { name: string; code: string; isShared: boolean }>();
+  const touchedTargets = new Map<string, { name: string; code: string }>();
+  let changedColorCount = 0;
+  let isolateCount = 0;
+
+  for (const r of input.rows) {
+    if (r.originalImport.hasConflictingSources) {
+      return reject('UNTRUSTED_SOURCE', `تعارض في مصادر استيراد اللون «${r.defaultTargetName || '—'}»`, { untrustedSource: true });
+    }
+    let edit: BulkEditRowInput | null = null;
+    if (r.originalImport.hasSource && r.originalImport.entries.length === 1) {
+      const oe = r.originalImport.entries[0];
+      const oeName = oe.name.trim();
+      const oeCode = oe.code.trim();
+      const curName = r.defaultTargetName.trim();
+      const curCode = r.defaultTargetCode.trim();
+      if (!oeName || !oeCode) {
+        return reject(
+          'MISSING_DATA',
+          `بيانات لون ناقصة في مصدر الاستيراد («${oeName || curName || '—'}» / «${oeCode || curCode || '—'}») — عالجها يدوياً من «مراجعة وتصحيح»`,
+          { missingData: true },
+        );
+      }
+      const normTargetCode = normalizeColorCode(oeCode);
+      const differs = normText(oeName) !== normText(curName) || normCode(normTargetCode) !== normCode(curCode);
+      if (differs || r.isShared) {
+        edit = {
+          rowKey: r.rowKey,
+          targetName: oeName,
+          targetCode: normTargetCode,
+          isolateShared: r.isShared || undefined,
+          addToCartela: r.canAddToCartela || undefined,
+        };
+      }
+    } else if (r.isShared && !r.isEmpty) {
+      const curName = r.defaultTargetName.trim();
+      const curCode = r.defaultTargetCode.trim();
+      if (!curName || !curCode) {
+        return reject(
+          'MISSING_DATA',
+          `بيانات لون ناقصة للون المشترك («${curName || '—'}» / «${curCode || '—'}») — عالجها يدوياً من «مراجعة وتصحيح»`,
+          { missingData: true },
+        );
+      }
+      edit = {
+        rowKey: r.rowKey,
+        targetName: curName,
+        targetCode: normalizeColorCode(curCode),
+        isolateShared: true,
+      };
+    }
+
+    if (edit) {
+      const targetName = edit.targetName.trim();
+      const targetCode = normalizeColorCode(edit.targetCode);
+      if (!targetName || !targetCode) {
+        return reject('MISSING_DATA', 'اسم اللون والكود مطلوبان لكل صف — عالجها يدوياً من «مراجعة وتصحيح»', { missingData: true });
+      }
+      const changed = normText(targetName) !== normText(r.defaultTargetName) || normCode(targetCode) !== normCode(r.defaultTargetCode);
+      const codeErr = validateColorCode(targetCode);
+      if (codeErr && (changed || edit.addToCartela)) {
+        return reject('CONFLICT', `كود غير صالح «${edit.targetCode}»: ${codeErr}`);
+      }
+      const forceIso = r.isShared;
+      if (changed) changedColorCount += 1;
+      if (forceIso) isolateCount += 1;
+      editRows.push(edit);
+      rowTarget.set(r.rowKey, { name: targetName, code: targetCode, addToCartela: Boolean(edit.addToCartela), isolateShared: forceIso, changed });
+      if (r.colorId && (changed || forceIso)) {
+        for (const roll of input.rolls) {
+          if (roll.colorId && String(roll.colorId) === r.colorId) {
+            rollAssign.set(roll.id, { name: targetName, code: targetCode, isShared: r.isShared });
+          }
+        }
+      }
+      if (changed || edit.addToCartela || forceIso) {
+        touchedTargets.set(keyOf(targetName, targetCode), { name: targetName, code: targetCode });
+      }
+      if (changed) {
+        transitionsByOldKey.set(keyOf(r.defaultTargetName, r.defaultTargetCode), {
+          oldName: r.defaultTargetName,
+          oldCode: r.defaultTargetCode,
+          newName: targetName,
+          newCode: targetCode,
+        });
+      }
+    } else {
+      rowTarget.set(r.rowKey, {
+        name: r.defaultTargetName,
+        code: r.defaultTargetCode,
+        addToCartela: false,
+        isolateShared: false,
+        changed: false,
+      });
+    }
+  }
+
+  if (!editRows.length) {
+    return reject('CONFLICT', 'لا توجد خطة مؤكدة آلياً — راجع الخامة يدوياً');
+  }
+
+  // التحقق من التعارضات على الحالة النهائية (مطابق تماماً لـ buildBulkPlan -> conflictsOf)
+  const finalKeys: Array<{ name: string; code: string; label: string }> = [];
+  const touchedFinalKeys = new Set<string>();
+  let changedRollsCount = 0;
+
+  for (const roll of input.rolls) {
+    const a = rollAssign.get(roll.id);
+    const curName = String(roll.name ?? '').trim();
+    const curCode = normalizeColorCode(String(roll.code ?? '').trim());
+    const name = a ? a.name : curName;
+    const finalCode = a ? a.code : curCode;
+    if (name && finalCode) finalKeys.push({ name, code: finalCode, label: `${name} / ${finalCode}` });
+    if (a) {
+      touchedFinalKeys.add(keyOf(name, finalCode));
+      const isDiff = normText(a.name) !== normText(roll.name) || normCode(a.code) !== normCode(roll.code) || a.isShared;
+      if (isDiff) changedRollsCount += 1;
+    }
+  }
+
+  for (const row of input.rows) {
+    if (row.sourceKind === 'EMPTY_VARIANT' && row.variantActive === false) continue;
+    const rt = rowTarget.get(row.rowKey);
+    if (!rt) continue;
+    if (!row.rollCount) {
+      const fName = rt.name.trim();
+      const fCode = normalizeColorCode(rt.code);
+      if (fName && fCode) {
+        finalKeys.push({ name: fName, code: fCode, label: `${fName} / ${fCode}` });
+        if (rt.changed || rt.addToCartela) touchedFinalKeys.add(keyOf(fName, fCode));
+      }
+    }
+  }
+
+  const cRes = conflictsOf(finalKeys, touchedFinalKeys);
+  if (cRes.blocking.length > 0) {
+    return reject('CONFLICT', cRes.blocking.join(' · '));
+  }
+
+  // فحص عدم وجود تعريف لون معطّل غير مشترك مطابق لأي هدف (مطابق لـ resolveIsolatedColorForItem throwOnInactive)
+  if (input.inactiveUnsharedColorKeys?.size) {
+    for (const t of touchedTargets.values()) {
+      const tk = keyOf(t.name, t.code);
+      if (input.inactiveUnsharedColorKeys.has(tk)) {
+        const label = [t.name, t.code].filter(Boolean).join(' / ');
+        return reject('CONFLICT', `يوجد تعريف لون معطّل مطابق («${label}») — أعد تفعيله بقرار صريح قبل استخدامه`);
+      }
+    }
+  }
+
+  // فحص تصادم الأكواد داخل كل كارتيلة مرتبطة (مطابق تماماً لـ buildBulkPlan -> finalCodesByCartela)
+  const finalCodesByCartela = new Map<string, Map<string, string>>();
+  const cartelaConflicts: string[] = [];
+  let cartelaUpdatesCount = 0;
+
+  for (const cc of input.cartelaColors) {
+    const oldKey = keyOf(cc.name, cc.code);
+    const matchedRow = input.rows.find((r) => r.cartelaId && r.cartelaId === cc.id);
+    const tr = matchedRow && rowTarget.get(matchedRow.rowKey)?.changed
+      ? {
+          newName: rowTarget.get(matchedRow.rowKey)!.name,
+          newCode: normalizeColorCode(rowTarget.get(matchedRow.rowKey)!.code),
+        }
+      : transitionsByOldKey.get(oldKey)
+        ? {
+            newName: transitionsByOldKey.get(oldKey)!.newName,
+            newCode: normalizeColorCode(transitionsByOldKey.get(oldKey)!.newCode),
+          }
+        : null;
+    const finalName = tr ? tr.newName : cc.name;
+    const finalCode = tr ? tr.newCode : normalizeColorCode(cc.code);
+    const cmap = finalCodesByCartela.get(cc.cartelaId) ?? new Map<string, string>();
+    const prevName = cmap.get(finalCode);
+    if (prevName !== undefined && normText(prevName) !== normText(finalName)) {
+      cartelaConflicts.push(`تعارض داخل الكارتيلة ${cc.serialNo}: الكود ${finalCode} مكرر للونين «${prevName}» و«${finalName}»`);
+    }
+    cmap.set(finalCode, finalName);
+    finalCodesByCartela.set(cc.cartelaId, cmap);
+
+    const rowForceIso = matchedRow ? Boolean(rowTarget.get(matchedRow.rowKey)?.isolateShared && matchedRow.isShared) : false;
+    if (tr || rowForceIso) cartelaUpdatesCount += 1;
+  }
+
+  if (cartelaConflicts.length > 0) {
+    return reject('CONFLICT', [...new Set(cartelaConflicts)].join(' · '));
+  }
+
+  // فحص إضافة الألوان الناقصة للكارتيلات المرتبطة (مطابق لـ buildBulkPlan)
+  let cartelaAdditionsCount = 0;
+  for (const row of input.rows) {
+    const rt = rowTarget.get(row.rowKey);
+    if (!rt?.addToCartela) continue;
+    const targetName = rt.name.trim();
+    const targetCode = normalizeColorCode(rt.code);
+    for (const cInfo of input.linkedCartelas) {
+      if (!cInfo.serialNo.trim()) {
+        return reject('CONFLICT', 'تعذّر إضافة لون لكارتيلة بلا رقم تسلسلي');
+      }
+      const cmap = finalCodesByCartela.get(cInfo.id) ?? new Map<string, string>();
+      if (cmap.has(targetCode)) continue;
+      const codeErr = validateColorCode(targetCode);
+      if (codeErr) {
+        return reject('CONFLICT', `لا يمكن إضافة «${targetName} ${targetCode}» للكارتيلة ${cInfo.serialNo}: ${codeErr}`);
+      }
+      cmap.set(targetCode, targetName);
+      finalCodesByCartela.set(cInfo.id, cmap);
+      cartelaAdditionsCount += 1;
+    }
+  }
+
+  // حساب وجود تغيير فعلي في الشجرة أو المخزون أو الكارتيلات (مطابق لـ hasAnyChange في buildBulkPlan)
+  let treeChangesCount = 0;
+  if (input.treeMatched) {
+    const finalTreeKeys = new Set<string>();
+    const movedRows = new Set<string>();
+    for (const row of input.rows) {
+      if (!row.hasTree) continue;
+      const rt = rowTarget.get(row.rowKey);
+      if (rt?.changed) {
+        treeChangesCount += 1;
+        movedRows.add(row.rowKey);
+        finalTreeKeys.add(keyOf(rt.name, rt.code));
+      } else if (row.treeName && row.treeCode) {
+        finalTreeKeys.add(keyOf(row.treeName, row.treeCode));
+      }
+    }
+    const queuedCreates = new Set<string>();
+    for (const row of input.rows) {
+      if (movedRows.has(row.rowKey)) continue;
+      const rt = rowTarget.get(row.rowKey);
+      if (!rt) continue;
+      if (!row.hasTree && (rt.changed || rt.addToCartela) && row.sourceKind !== 'CARTELA_ONLY') {
+        const fk = keyOf(rt.name, rt.code);
+        if (!finalTreeKeys.has(fk) && !queuedCreates.has(fk)) {
+          queuedCreates.add(fk);
+          treeChangesCount += 1;
+        }
+      }
+    }
+  } else {
+    const queuedCreates = new Set<string>();
+    for (const row of input.rows) {
+      const rt = rowTarget.get(row.rowKey);
+      if (!rt) continue;
+      if ((rt.changed || rt.addToCartela || row.rollCount > 0) && row.sourceKind !== 'CARTELA_ONLY') {
+        const name = rt.name.trim();
+        const code = normalizeColorCode(rt.code);
+        if (!name || !code) continue;
+        const fk = keyOf(name, code);
+        if (!queuedCreates.has(fk)) {
+          queuedCreates.add(fk);
+          treeChangesCount += 1;
+        }
+      }
+    }
+  }
+
+  const hasAnyChange = changedRollsCount > 0 || treeChangesCount > 0 || cartelaUpdatesCount > 0 || cartelaAdditionsCount > 0;
+  if (!hasAnyChange) {
+    return reject('CONFLICT', 'لا يوجد تغيير فعلي للتنفيذ');
+  }
+
+  const planSummary = changedColorCount > 0
+    ? 'تطبيق ألوان الاستيراد الموثّقة كاملة الاسم والكود مع عزل تلقائي للألوان المشتركة'
+    : `عزل ${isolateCount} لون مشترك تلقائياً دون تغيير الأسماء أو الأكواد`;
+
+  return {
+    eligible: true,
+    rows: editRows,
+    itemPatch: null,
+    planSummary,
+    skipReason: null,
+    skipKind: null,
+    missingData: false,
+    untrustedSource: false,
+  };
+}
+
 export async function scanImportAuditItems(
   db: Db,
   companyId: string,
   filters: ScanFilters = {},
 ): Promise<{ items: ImportAuditItemSummary[]; totals: ImportAuditScanTotals; conflictTypeCounts: Record<string, number> }> {
-  const [itemsRes, rollsRawRes, importRowsRes, invoiceLinesRes, varsRes, catsRes, cartRes, ccRes, approvedByItem] = await Promise.all([
+  const [itemsRes, rollsRawRes, importRowsRes, invoiceLinesRes, varsRes, catsRes, cartRes, ccRes, inactiveColorsRes, approvedByItem] = await Promise.all([
     db.query(
       `SELECT id, name, internal_code, supplier_code, fabric_stage
          FROM fabric_items
@@ -220,12 +616,40 @@ export async function scanImportAuditItems(
       [companyId],
     ),
     db.query(
-      `SELECT c.id, c.cartela_label_id, cl.fabric_item_id,
+      `SELECT c.id, c.cartela_label_id, cl.fabric_item_id, cl.serial_no,
               COALESCE(c.name_ar,'') AS name_ar, COALESCE(c.color_code,'') AS color_code,
               c.fabric_color_id
          FROM cartela_label_colors c
          JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
         WHERE c.company_id = $1 AND cl.fabric_item_id IS NOT NULL`,
+      [companyId],
+    ),
+    db.query(
+      `SELECT fc.id, fc.name_ar, fc.name_tr,
+              COALESCE(NULLIF(fc.color_code,''), fc.supplier_color_code, '') AS ccode,
+              ARRAY(
+                SELECT DISTINCT x.item_id::text FROM (
+                  SELECT item_id FROM fabric_rolls WHERE company_id = $1 AND color_id = fc.id
+                  UNION
+                  SELECT item_id FROM fabric_item_variants WHERE company_id = $1 AND color_id = fc.id AND is_active = true
+                  UNION
+                  SELECT cl.fabric_item_id AS item_id
+                    FROM cartela_label_colors c
+                    JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
+                   WHERE c.company_id = $1 AND c.fabric_color_id = fc.id AND cl.fabric_item_id IS NOT NULL
+                ) x
+              ) AS owner_items,
+              (
+                EXISTS (SELECT 1 FROM fabric_rolls r WHERE r.color_id = fc.id AND r.company_id <> $1)
+                OR EXISTS (SELECT 1 FROM fabric_item_variants v WHERE v.color_id = fc.id AND v.company_id <> $1)
+                OR EXISTS (
+                  SELECT 1 FROM cartela_label_colors c LEFT JOIN cartela_labels cl ON cl.id = c.cartela_label_id
+                   WHERE c.fabric_color_id = fc.id AND (c.company_id <> $1 OR cl.fabric_item_id IS NULL)
+                )
+                OR EXISTS (SELECT 1 FROM yarn_lots y WHERE y.color_id = fc.id)
+              ) AS used_externally
+         FROM fabric_colors fc
+        WHERE fc.company_id = $1 AND fc.is_active = false`,
       [companyId],
     ),
     getLatestApprovedDecisionsByItem(db, companyId),
@@ -397,6 +821,22 @@ export async function scanImportAuditItems(
   for (const cc of ccRes.rows) {
     (ccsByItem.get(String(cc.fabric_item_id)) ?? ccsByItem.set(String(cc.fabric_item_id), []).get(String(cc.fabric_item_id))!).push(cc);
   }
+  // فهرسة الألوان المعطّلة غير المشتركة لكل خامة (لمطابقة حارس throwOnInactive في resolveIsolatedColorForItem)
+  const inactiveUnsharedByItem = new Map<string, Set<string>>();
+  for (const ic of inactiveColorsRes.rows) {
+    if (ic.used_externally) continue;
+    const owners: string[] = Array.isArray(ic.owner_items) ? ic.owner_items.map(String).filter(Boolean) : [];
+    if (owners.length !== 1) continue;
+    const ownerId = owners[0];
+    const set = inactiveUnsharedByItem.get(ownerId) ?? new Set<string>();
+    const code = normalizeColorCode(String(ic.ccode ?? '').trim());
+    const nAr = String(ic.name_ar ?? '').trim();
+    const nTr = String(ic.name_tr ?? '').trim();
+    if (nAr) set.add(keyOf(nAr, code));
+    if (nTr) set.add(keyOf(nTr, code));
+    if (!nAr && !nTr && code) set.add(keyOf('', code));
+    inactiveUnsharedByItem.set(ownerId, set);
+  }
 
   const allSummaries: ImportAuditItemSummary[] = [];
   const totals: ImportAuditScanTotals = {
@@ -426,6 +866,7 @@ export async function scanImportAuditItems(
     const rollColorSet = new Set<string>();
     const activeColorIds = new Set<string>();
     const colorOrigMap = new Map<string, Set<string>>();
+    const colorOrigEntries = new Map<string, Map<string, { name: string; code: string }>>();
     const colorOrigDetails = new Map<string, { hasBlankName: boolean; hasBlankCode: boolean }>();
     const origItemSet = new Set<string>();
     let hasImportSource = false;
@@ -462,9 +903,13 @@ export async function scanImportAuditItems(
       }
       if (r.color_id && (on || oc)) {
         const cid = String(r.color_id);
+        const origKey = `${normText(on)}|${normCode(oc)}`;
         const s = colorOrigMap.get(cid) ?? new Set<string>();
-        s.add(`${normText(on)}|${normCode(oc)}`);
+        s.add(origKey);
         colorOrigMap.set(cid, s);
+        const em = colorOrigEntries.get(cid) ?? new Map<string, { name: string; code: string }>();
+        if (!em.has(origKey)) em.set(origKey, { name: on, code: oc });
+        colorOrigEntries.set(cid, em);
         const det = colorOrigDetails.get(cid) ?? { hasBlankName: false, hasBlankCode: false };
         if (!on) det.hasBlankName = true;
         if (!oc) det.hasBlankCode = true;
@@ -482,6 +927,17 @@ export async function scanImportAuditItems(
     // الألوان النشطة والمتغيرات الفارغة والمشتركة + رصد بيانات الألوان الناقصة (اسم أو كود فارغ)
     const activeEntries: Array<{ key: string; name: string; code: string; colorId: string | null }> = [];
     const seenStockColorIds = new Set<string>();
+    const rollCountByColor = new Map<string, number>();
+    for (const r of rolls) {
+      if (!r.color_id) continue;
+      const cid = String(r.color_id);
+      rollCountByColor.set(cid, (rollCountByColor.get(cid) ?? 0) + 1);
+    }
+    const rollHasConflictByColor = new Set<string>();
+    for (const r of rolls) {
+      if (r.color_id && r.has_conflicting_sources) rollHasConflictByColor.add(String(r.color_id));
+    }
+
     let emptyDefCount = 0;
     let sharedColorCount = 0;
     const sharedColorIds = new Set<string>();
@@ -507,6 +963,7 @@ export async function scanImportAuditItems(
         const od = colorOrigDetails.get(cid);
         if (od?.hasBlankName || od?.hasBlankCode) {
           // مصدر الاستيراد موجود لكن ناقص الاسم أو الكود — لا يجوز التخمين أو التوليد الوهمي
+          missingColorDataCount += 1;
           missingColorReasonsSet.add(od.hasBlankCode ? 'مصدر الاستيراد بلا كود لون' : 'مصدر الاستيراد بلا اسم لون');
         }
       }
@@ -636,38 +1093,130 @@ export async function scanImportAuditItems(
       visibleConflicts = [];
     }
 
-    // أهلية التصحيح الجماعي المؤكد (N-0237):
-    // يُمنع التصحيح الجماعي عند: غياب مصدر استيراد موثوق، تضارب المصادر، بيانات ألوان ناقصة (اسم/كود فارغ)، أو تعارض داخلي/هوية.
+    // أهلية التصحيح الجماعي المؤكد — عبر نفس دالة التحقق المشتركة مع المعاينة الفعلية (صفر N+1)
     let canBatchCorrect = false;
     let batchPlanSummary: string | null = null;
     let batchExcludeReason: string | null = null;
-    if (auditStatus === 'OPEN' || auditStatus === 'REOPENED') {
-      if (hasConflictingSources) {
-        batchExcludeReason = 'مصادر استيراد متعارضة — مراجعة يدوية';
-      } else if (hasMissingColorData) {
-        batchExcludeReason = `بيانات ألوان ناقصة (${missingColorReasons.join(' · ')}) — عالجها يدوياً`;
-      } else if (!hasImportSource) {
-        batchExcludeReason = 'لا يوجد مصدر استيراد موثوق — يمنع التصحيح التلقائي';
-      } else if (hasItemIdentityMismatch) {
-        batchExcludeReason = 'اختلاف اسم/كود الخامة — راجع الترويسة يدوياً';
-      } else if (hasInternalConflict) {
-        batchExcludeReason = 'تبديل/تعارض أكواد داخلي — راجع يدوياً';
-      } else if (hasColorOrigMismatch) {
-        const allSingleCompleteOrig = [...seenStockColorIds].every((cid) => {
-          const s = colorOrigMap.get(cid);
-          const od = colorOrigDetails.get(cid);
-          return Boolean(s && s.size === 1 && !od?.hasBlankName && !od?.hasBlankCode);
-        });
-        if (allSingleCompleteOrig) {
-          canBatchCorrect = true;
-          batchPlanSummary = 'تطبيق ألوان الاستيراد الموثّقة كاملة الاسم والكود مع عزل تلقائي للألوان المشتركة';
-        } else {
-          batchExcludeReason = 'أحد ألوان المخزون يفتقد مصدر استيراد مكتمل (اسم/كود) — راجع يدوياً';
-        }
-      } else if (sharedColorCount > 0) {
-        canBatchCorrect = true;
-        batchPlanSummary = `عزل ${sharedColorCount} لون مشترك تلقائياً دون تغيير الأسماء أو الأكواد`;
+    let batchExcludeKind: BatchExcludeKind | null = null;
+    if (auditStatus === 'OPEN' || auditStatus === 'REOPENED' || auditStatus === 'MANUAL_REVIEW') {
+      const usedTree = new Set<string>();
+      const usedCartela = new Set<string>();
+      const hasLinkedCartelas = carts.length > 0;
+      const evalRows: BatchPlanEvalRow[] = [];
+
+      // ترتيب الألوان ذات الأتواب أولاً (مطابق تماماً لـ loadItemInternalContext)
+      const activeVariantByColor = new Map<string, boolean>();
+      for (const v of vars) {
+        const cid = String(v.color_id);
+        activeVariantByColor.set(cid, activeVariantByColor.get(cid) === true || Boolean(v.is_active));
       }
+      const orderedEntries = [...activeEntries].sort((a, b) => {
+        const ar = a.colorId && rollCountByColor.get(a.colorId) ? 1 : 0;
+        const br = b.colorId && rollCountByColor.get(b.colorId) ? 1 : 0;
+        return br - ar;
+      });
+      for (const e of orderedEntries) {
+        const cid = e.colorId;
+        const rCnt = cid ? (rollCountByColor.get(cid) ?? 0) : 0;
+        const matchedTree = treeNodes.find((t) => !usedTree.has(t.l4Id) && keyOf(t.name, t.code) === e.key) ?? null;
+        if (matchedTree) usedTree.add(matchedTree.l4Id);
+        const matchedCc = ccs.find((c) => !usedCartela.has(String(c.id)) && keyOf(String(c.name_ar ?? ''), String(c.color_code ?? '')) === e.key) ?? null;
+        if (matchedCc) usedCartela.add(String(matchedCc.id));
+        const origEntries = cid ? [...(colorOrigEntries.get(cid)?.values() ?? [])] : [];
+        const hasSrc = origEntries.length > 0;
+        const rowConflicting = origEntries.length > 1 || Boolean(cid && rollHasConflictByColor.has(cid));
+        evalRows.push({
+          rowKey: `c:${cid ?? e.key}`,
+          sourceKind: rCnt > 0 ? 'STOCK' : 'EMPTY_VARIANT',
+          colorId: cid,
+          variantActive: cid ? (activeVariantByColor.get(cid) ?? null) : null,
+          isEmpty: rCnt === 0,
+          isShared: Boolean(cid && isColorShared(cid)),
+          rollCount: rCnt,
+          hasTree: Boolean(matchedTree),
+          treeName: matchedTree?.name,
+          treeCode: matchedTree?.code,
+          cartelaId: matchedCc ? String(matchedCc.id) : null,
+          defaultTargetName: e.name || matchedTree?.name || String(matchedCc?.name_ar ?? '').trim(),
+          defaultTargetCode: e.code || matchedTree?.code || String(matchedCc?.color_code ?? '').trim(),
+          canAddToCartela: hasLinkedCartelas && !matchedCc && (rCnt > 0 || Boolean(matchedTree)),
+          originalImport: { hasSource: hasSrc, hasConflictingSources: rowConflicting, entries: origEntries },
+        });
+      }
+      for (const t of treeNodes) {
+        if (usedTree.has(t.l4Id)) continue;
+        const tk = keyOf(t.name, t.code);
+        const matchedCc = ccs.find((c) => !usedCartela.has(String(c.id)) && keyOf(String(c.name_ar ?? ''), String(c.color_code ?? '')) === tk) ?? null;
+        if (matchedCc) usedCartela.add(String(matchedCc.id));
+        evalRows.push({
+          rowKey: `t:${t.l4Id}`,
+          sourceKind: 'TREE_ONLY',
+          colorId: null,
+          variantActive: null,
+          isEmpty: true,
+          isShared: Boolean(matchedCc?.fabric_color_id && isColorShared(String(matchedCc.fabric_color_id))),
+          rollCount: 0,
+          hasTree: true,
+          treeName: t.name,
+          treeCode: t.code,
+          cartelaId: matchedCc ? String(matchedCc.id) : null,
+          defaultTargetName: t.name,
+          defaultTargetCode: t.code,
+          canAddToCartela: hasLinkedCartelas && !matchedCc,
+          originalImport: { hasSource: false, hasConflictingSources: false, entries: [] },
+        });
+      }
+      for (const c of ccs) {
+        if (usedCartela.has(String(c.id))) continue;
+        evalRows.push({
+          rowKey: `k:${c.id}`,
+          sourceKind: 'CARTELA_ONLY',
+          colorId: null,
+          variantActive: null,
+          isEmpty: true,
+          isShared: Boolean(c.fabric_color_id && isColorShared(String(c.fabric_color_id))),
+          rollCount: 0,
+          hasTree: false,
+          cartelaId: String(c.id),
+          defaultTargetName: String(c.name_ar ?? ''),
+          defaultTargetCode: String(c.color_code ?? ''),
+          canAddToCartela: false,
+          originalImport: { hasSource: false, hasConflictingSources: false, entries: [] },
+        });
+      }
+
+      const evalRes = evaluateConfirmedBatchPlan({
+        itemOriginals: { hasSource: hasImportSource, hasConflictingSources },
+        rows: evalRows,
+        rolls: rolls.map((r) => ({
+          id: String(r.id),
+          colorId: r.color_id ? String(r.color_id) : null,
+          name: String(r.cname ?? ''),
+          code: String(r.ccode ?? ''),
+        })),
+        cartelaColors: ccs.map((c) => ({
+          id: String(c.id),
+          cartelaId: String(c.cartela_label_id),
+          serialNo: String(c.serial_no ?? ''),
+          name: String(c.name_ar ?? ''),
+          code: String(c.color_code ?? ''),
+        })),
+        linkedCartelas: carts.map((cl) => ({
+          id: String(cl.id),
+          serialNo: String(cl.serial_no ?? ''),
+        })),
+        treeMatched,
+        inactiveUnsharedColorKeys: inactiveUnsharedByItem.get(itemId) ?? null,
+        hasMissingColorData,
+        missingColorReasons,
+        hasItemIdentityMismatch,
+        hasInternalConflict,
+      });
+
+      canBatchCorrect = evalRes.eligible;
+      batchPlanSummary = evalRes.planSummary;
+      batchExcludeReason = evalRes.skipReason;
+      batchExcludeKind = evalRes.skipKind;
     }
 
     totals.totalScanned += 1;
@@ -712,6 +1261,7 @@ export async function scanImportAuditItems(
       canBatchCorrect,
       batchPlanSummary,
       batchExcludeReason,
+      batchExcludeKind,
       approvedDecision: decision,
     });
   }
@@ -751,97 +1301,180 @@ export async function scanImportAuditItems(
   return { items: filtered, totals, conflictTypeCounts };
 }
 
-/** بناء خطة تلقائية مؤكدة لخامة واحدة (للتصحيح الجماعي لعدة خامات) دون تخمين أو توليد أسماء/أكواد وهمية. */
+/** بناء خطة تلقائية مؤكدة لخامة واحدة عبر نفس دالة التحقق المشتركة مع جدول التدقيق (صفر اختلاف بين الجدول والمعاينة). */
 async function buildConfirmedPlanForItem(
   db: Db,
   companyId: string,
   itemId: string,
-  preloadedTable?: Awaited<ReturnType<typeof loadItemBulkColorTable>>,
+  preloadedCtx?: InternalBulkContext,
 ): Promise<{
   rows: BulkEditRowInput[];
   itemPatch: BulkItemPatchInput | null;
   skipReason: string | null;
+  skipKind: BatchExcludeKind | null;
   missingData?: boolean;
   untrustedSource?: boolean;
 }> {
-  const table = preloadedTable ?? await loadItemBulkColorTable(db, companyId, itemId);
-  if (table.itemOriginals?.hasConflictingSources) {
-    return { rows: [], itemPatch: null, skipReason: 'مصادر استيراد متعارضة — تتطلب مراجعة يدوية', untrustedSource: true };
-  }
-  for (const r of table.rows) {
-    if (!r.isEmpty && (!r.defaultTargetName.trim() || !r.defaultTargetCode.trim())) {
-      return {
-        rows: [],
-        itemPatch: null,
-        skipReason: `بيانات لون ناقصة («${r.defaultTargetName.trim() || '—'}» / «${r.defaultTargetCode.trim() || '—'}») — عالجها يدوياً من «مراجعة وتصحيح»`,
-        missingData: true,
-      };
+  const ctx = preloadedCtx ?? await loadItemInternalContext(db, companyId, { itemId });
+  const t = ctx.table;
+  const itemName = String(t.item.name ?? '').trim();
+  const itemCode = String(t.item.dsan ?? '').trim();
+
+  // نفس فحص هوية الخامة المستخدم في scanImportAuditItems
+  let hasItemIdentityMismatch = false;
+  for (const r of ctx.rolls) {
+    const oin = String(r.orig_item_name ?? '').trim();
+    const oic = String(r.orig_item_code ?? '').trim();
+    if ((oin && normText(oin) !== normText(itemName)) || (oic && normCode(oic) !== normCode(itemCode))) {
+      hasItemIdentityMismatch = true;
+      break;
     }
   }
-  const hasAnyTrustedSource = Boolean(
-    table.itemOriginals?.hasSource || table.rows.some((r) => r.originalImport.hasSource),
-  );
-  if (!hasAnyTrustedSource) {
+
+  // نفس فحص البيانات الناقصة المستخدم في scanImportAuditItems
+  let missingColorDataCount = 0;
+  const missingReasonsSet = new Set<string>();
+  const uncoloredCount = ctx.rolls.filter((r) => !r.color_id).length;
+  if (uncoloredCount > 0) {
+    missingColorDataCount += uncoloredCount;
+    missingReasonsSet.add(`${uncoloredCount} توب غير مرتبط بلون`);
+  }
+  const colorOrigDetails = new Map<string, { hasBlankName: boolean; hasBlankCode: boolean }>();
+  for (const r of ctx.rolls) {
+    if (!r.color_id) continue;
+    const on = String(r.orig_name ?? '').trim();
+    const oc = String(r.orig_code ?? '').trim();
+    if (on || oc) {
+      const cid = String(r.color_id);
+      const det = colorOrigDetails.get(cid) ?? { hasBlankName: false, hasBlankCode: false };
+      if (!on) det.hasBlankName = true;
+      if (!oc) det.hasBlankCode = true;
+      colorOrigDetails.set(cid, det);
+    }
+  }
+  const seenStockColorIds = new Set<string>();
+  for (const r of ctx.rolls) {
+    if (!r.color_id) continue;
+    const cid = String(r.color_id);
+    if (seenStockColorIds.has(cid)) continue;
+    seenStockColorIds.add(cid);
+    const name = String(r.cname ?? '').trim();
+    const code = String(r.ccode ?? '').trim();
+    if (!name || !code) {
+      missingColorDataCount += 1;
+      if (!name && !code) missingReasonsSet.add('لون بالمخزون بلا اسم وكود');
+      else if (!name) missingReasonsSet.add('لون بالمخزون بلا اسم');
+      else missingReasonsSet.add('لون بالمخزون بلا كود تجاري');
+    } else {
+      const od = colorOrigDetails.get(cid);
+      if (od?.hasBlankName || od?.hasBlankCode) {
+        missingColorDataCount += 1;
+        missingReasonsSet.add(od.hasBlankCode ? 'مصدر الاستيراد بلا كود لون' : 'مصدر الاستيراد بلا اسم لون');
+      }
+    }
+  }
+  for (const v of ctx.variants) {
+    if (!v.is_active) continue;
+    const cid = String(v.color_id);
+    if (seenStockColorIds.has(cid)) continue;
+    const vn = String(v.name_ar || v.name_tr || '').trim();
+    const vc = String(v.color_code ?? '').trim();
+    if (!vn || !vc) {
+      missingColorDataCount += 1;
+      missingReasonsSet.add(!vc ? 'تعريف فارغ بلا كود لون' : 'تعريف فارغ بلا اسم لون');
+    }
+  }
+  for (const cc of ctx.cartelaColors) {
+    const cn = String(cc.name_ar ?? '').trim();
+    const cd = String(cc.color_code ?? '').trim();
+    if (!cn || !cd) {
+      missingColorDataCount += 1;
+      missingReasonsSet.add(!cd ? 'لون بكارتيلة بلا كود' : 'لون بكارتيلة بلا اسم');
+    }
+  }
+
+  // نفس فحص التعارضات الداخلية المستخدم في scanImportAuditItems
+  const byName = new Map<string, Set<string>>();
+  const byCode = new Map<string, Set<string>>();
+  const activeKeyRows: Array<{ name: string; code: string }> = [
+    ...t.rows
+      .filter((r) => !(r.sourceKind === 'EMPTY_VARIANT' && r.variantActive === false) && (r.sourceKind === 'STOCK' || r.sourceKind === 'EMPTY_VARIANT'))
+      .map((r) => ({ name: r.stock?.name ?? r.defaultTargetName, code: r.stock?.code ?? r.defaultTargetCode })),
+    ...ctx.treeNodes.map((tn) => ({ name: tn.name, code: tn.code })),
+    ...ctx.cartelaColors.map((cc) => ({ name: String(cc.name_ar ?? '').trim(), code: String(cc.color_code ?? '').trim() })),
+  ];
+  for (const x of activeKeyRows) {
+    const nn = normText(x.name), nc = normCode(x.code);
+    if (nn && nc) {
+      (byName.get(nn) ?? byName.set(nn, new Set()).get(nn)!).add(nc);
+      (byCode.get(nc) ?? byCode.set(nc, new Set()).get(nc)!).add(nn);
+    }
+  }
+  let hasInternalConflict = false;
+  for (const s of byName.values()) if (s.size > 1) hasInternalConflict = true;
+  for (const s of byCode.values()) if (s.size > 1) hasInternalConflict = true;
+
+  const evalRes = evaluateConfirmedBatchPlan({
+    itemOriginals: {
+      hasSource: Boolean(t.itemOriginals?.hasSource),
+      hasConflictingSources: Boolean(t.itemOriginals?.hasConflictingSources),
+    },
+    rows: t.rows.map((r) => ({
+      rowKey: r.rowKey,
+      sourceKind: r.sourceKind,
+      colorId: r.colorId,
+      variantActive: r.variantActive,
+      isEmpty: r.isEmpty,
+      isShared: r.isShared,
+      rollCount: r.stock?.rolls ?? 0,
+      hasTree: Boolean(r.tree),
+      treeName: r.tree?.name,
+      treeCode: r.tree?.code,
+      cartelaId: r.cartela?.id ?? null,
+      defaultTargetName: r.defaultTargetName,
+      defaultTargetCode: r.defaultTargetCode,
+      canAddToCartela: r.canAddToCartela,
+      originalImport: {
+        hasSource: r.originalImport.hasSource,
+        hasConflictingSources: r.originalImport.hasConflictingSources,
+        entries: r.originalImport.entries.map((e) => ({ name: e.name, code: e.code })),
+      },
+    })),
+    rolls: ctx.rolls.map((r) => ({
+      id: String(r.id),
+      colorId: r.color_id ? String(r.color_id) : null,
+      name: String(r.cname ?? ''),
+      code: String(r.ccode ?? ''),
+    })),
+    cartelaColors: ctx.cartelaColors.map((cc) => ({
+      id: String(cc.id),
+      cartelaId: String(cc.cartela_label_id),
+      serialNo: String(cc.serial_no ?? ''),
+      name: String(cc.name_ar ?? ''),
+      code: String(cc.color_code ?? ''),
+    })),
+    linkedCartelas: t.linkedCartelas.map((lc) => ({
+      id: String(lc.id),
+      serialNo: String(lc.serialNo ?? ''),
+    })),
+    treeMatched: t.treeMatched,
+    hasMissingColorData: missingColorDataCount > 0,
+    missingColorReasons: [...missingReasonsSet],
+    hasItemIdentityMismatch,
+    hasInternalConflict,
+  });
+
+  if (!evalRes.eligible) {
     return {
       rows: [],
       itemPatch: null,
-      skipReason: 'لا يوجد مصدر استيراد موثوق — يمنع التصحيح الجماعي التلقائي، عالجها يدوياً من «مراجعة وتصحيح»',
-      untrustedSource: true,
+      skipReason: evalRes.skipReason,
+      skipKind: evalRes.skipKind,
+      missingData: evalRes.missingData,
+      untrustedSource: evalRes.untrustedSource,
     };
   }
-  const rows: BulkEditRowInput[] = [];
-  for (const r of table.rows) {
-    if (r.originalImport.hasConflictingSources) {
-      return { rows: [], itemPatch: null, skipReason: `تعارض في مصادر استيراد اللون «${r.defaultTargetName || '—'}»`, untrustedSource: true };
-    }
-    if (r.originalImport.hasSource && r.originalImport.entries.length === 1) {
-      const oe = r.originalImport.entries[0];
-      const oeName = oe.name.trim();
-      const oeCode = oe.code.trim();
-      const curName = r.defaultTargetName.trim();
-      const curCode = r.defaultTargetCode.trim();
-      if (!oeName || !oeCode) {
-        return {
-          rows: [],
-          itemPatch: null,
-          skipReason: `بيانات لون ناقصة في مصدر الاستيراد («${oeName || curName || '—'}» / «${oeCode || curCode || '—'}») — عالجها يدوياً من «مراجعة وتصحيح»`,
-          missingData: true,
-        };
-      }
-      const differs = normText(oeName) !== normText(curName) || normCode(oeCode) !== normCode(curCode);
-      if (differs || r.isShared) {
-        rows.push({
-          rowKey: r.rowKey,
-          targetName: oeName,
-          targetCode: oeCode,
-          isolateShared: r.isShared || undefined,
-          addToCartela: r.canAddToCartela || undefined,
-        });
-        continue;
-      }
-    } else if (r.isShared && !r.isEmpty) {
-      const curName = r.defaultTargetName.trim();
-      const curCode = r.defaultTargetCode.trim();
-      if (!curName || !curCode) {
-        return {
-          rows: [],
-          itemPatch: null,
-          skipReason: `بيانات لون ناقصة للون المشترك («${curName || '—'}» / «${curCode || '—'}») — عالجها يدوياً من «مراجعة وتصحيح»`,
-          missingData: true,
-        };
-      }
-      rows.push({
-        rowKey: r.rowKey,
-        targetName: curName,
-        targetCode: curCode,
-        isolateShared: true,
-      });
-    }
-  }
-  if (!rows.length) {
-    return { rows: [], itemPatch: null, skipReason: 'لا توجد خطة مؤكدة آلياً — راجع الخامة يدوياً' };
-  }
-  return { rows, itemPatch: null, skipReason: null };
+  return { rows: evalRes.rows, itemPatch: null, skipReason: null, skipKind: null };
 }
 
 export interface BatchPreviewItem {
@@ -850,7 +1483,7 @@ export interface BatchPreviewItem {
   itemCode: string;
   eligible: boolean;
   skipReason: string | null;
-  skipKind?: 'MISSING_DATA' | 'UNTRUSTED_SOURCE' | 'CONFLICT' | 'VALIDATION' | null;
+  skipKind?: BatchExcludeKind | null;
   previewToken: string | null;
   changedRolls: number;
   meters: number;
@@ -879,17 +1512,18 @@ export async function previewBatchImportAuditCorrection(
   const out: BatchPreviewItem[] = [];
   let missingDataCount = 0;
   for (const itemId of uniq) {
-    let t: Awaited<ReturnType<typeof loadItemBulkColorTable>> | null = null;
+    let ctx: InternalBulkContext | null = null;
     try {
-      t = await loadItemBulkColorTable(db, companyId, itemId);
-      const plan = await buildConfirmedPlanForItem(db, companyId, itemId, t);
+      ctx = await loadItemInternalContext(db, companyId, { itemId });
+      const t = ctx.table;
+      const plan = await buildConfirmedPlanForItem(db, companyId, itemId, ctx);
       if (plan.skipReason) {
         if (plan.missingData) missingDataCount += 1;
         out.push({
           itemId, itemName: t.item.name, itemCode: t.item.dsan,
           eligible: false,
           skipReason: plan.skipReason,
-          skipKind: plan.missingData ? 'MISSING_DATA' : plan.untrustedSource ? 'UNTRUSTED_SOURCE' : 'CONFLICT',
+          skipKind: plan.skipKind ?? (plan.missingData ? 'MISSING_DATA' : plan.untrustedSource ? 'UNTRUSTED_SOURCE' : 'CONFLICT'),
           previewToken: null,
           changedRolls: 0, meters: 0, kg: 0, sharedIsolations: 0, treeChanges: 0, cartelaChanges: 0,
           conflicts: [], blockers: [],
@@ -918,15 +1552,18 @@ export async function previewBatchImportAuditCorrection(
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذّر فحص الخامة';
+      const errCode = (err as { code?: string; statusCode?: number } | null)?.code;
+      const errStatus = (err as { statusCode?: number } | null)?.statusCode;
       const isMissing = /اسم اللون والكود مطلوبان|بيانات لون ناقصة/.test(msg);
+      const isConflict = errCode === 'CONFLICT' || errStatus === 409;
       if (isMissing) missingDataCount += 1;
       out.push({
         itemId,
-        itemName: t?.item.name ?? itemId.slice(0, 8),
-        itemCode: t?.item.dsan ?? '',
+        itemName: ctx?.table.item.name ?? itemId.slice(0, 8),
+        itemCode: ctx?.table.item.dsan ?? '',
         eligible: false,
         skipReason: isMissing ? `${msg} — عالجها يدوياً من «مراجعة وتصحيح»` : msg,
-        skipKind: isMissing ? 'MISSING_DATA' : 'VALIDATION',
+        skipKind: isMissing ? 'MISSING_DATA' : isConflict ? 'CONFLICT' : 'VALIDATION',
         previewToken: null,
         changedRolls: 0, meters: 0, kg: 0, sharedIsolations: 0, treeChanges: 0, cartelaChanges: 0,
         conflicts: [], blockers: [msg],
