@@ -13,6 +13,8 @@ test('heavy gate: caps concurrency, queues the rest, rejects clearly on timeout,
   app.get('/api/reports/slow', async () => { cur++; peak = Math.max(peak, cur); await new Promise((r) => setTimeout(r, 500)); cur--; return { ok: true }; });
   app.get('/api/sales-invoices', async () => ({ ok: true, daily: true }));
   app.post('/api/reports/slow', async () => ({ ok: true })); // الكتابة لا تدخل البوابة
+  app.get('/api/party-logs/customers/export', async () => { await new Promise((r) => setTimeout(r, 400)); return { ok: true }; });
+  app.get('/api/customers/c1/statement', async () => ({ ok: true }));
   await app.ready();
   // 12 كشفاً ثقيلاً معاً + عمل يومي أثناء ذلك
   const heavy = Array.from({ length: 12 }, () => app.inject({ method: 'GET', url: '/api/reports/slow' }));
@@ -36,5 +38,16 @@ test('heavy gate: caps concurrency, queues the rest, rejects clearly on timeout,
   assert.equal(st.rejected, busy.length); assert.ok(st.queuedEver >= 6 && st.maxQueueLength >= 5 && st.maxObservedWaitMs > 300);
   // بعد الانتهاء: الإعادة تنجح فوراً (لا حالة عالقة)
   assert.equal((await app.inject({ method: 'GET', url: '/api/reports/slow' })).statusCode, 200);
+
+  // تصدير سجل الأطراف لا يحجز كامل البوابة أمام كشوف الحساب (MAX=3 => MAX_PARTY_EXPORT=2، يبقى 1 لكشف الحساب)
+  const exportsFlood = Array.from({ length: 4 }, () => app.inject({ method: 'GET', url: '/api/party-logs/customers/export' }));
+  await new Promise((r) => setTimeout(r, 50));
+  const tStmt = Date.now();
+  const stmtRes = await app.inject({ method: 'GET', url: '/api/customers/c1/statement' });
+  const stmtMs = Date.now() - tStmt;
+  assert.equal(stmtRes.statusCode, 200);
+  assert.ok(stmtMs < 150, `كشف الحساب لا ينتظر طابور التصدير (${stmtMs}ms)`);
+  await Promise.all(exportsFlood);
+
   await app.close();
 });

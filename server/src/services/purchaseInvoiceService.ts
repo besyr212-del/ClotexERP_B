@@ -25,6 +25,7 @@ import {
   INVOICE_AMOUNT_EPS,
   validateInvoiceLineAmounts,
 } from './invoiceAmountHelpers.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 type DbQuery = Pick<PoolClient, 'query'>;
 
@@ -761,6 +762,26 @@ export async function createPurchaseInvoice(
       cashboxId: d.cashboxId ?? null,
       partyNameForVoucher: d.partyNameForVoucher?.trim() || null,
     });
+  } else {
+    await recordPartyAuditEvent(client, {
+      companyId,
+      userId,
+      partyType: 'SUPPLIER',
+      partyId: d.supplierId,
+      action: 'INVOICE_CREATED',
+      categoryGroup: 'FINANCIAL',
+      entityType: 'purchase_invoice',
+      entityId: invoiceId,
+      referenceType: 'PURCHASE_INVOICE',
+      referenceId: invoiceId,
+      referenceNo: invoiceNo,
+      status: 'DRAFT',
+      amount: d.totalAmount,
+      currencyCode,
+      description: `إنشاء مسودة فاتورة شراء رقم ${invoiceNo}`,
+      after: { invoiceNo, subtotal: d.subtotal, discountTotal: d.discountTotal, taxTotal: d.taxTotal, totalAmount: d.totalAmount, currencyCode },
+      eventKey: `PI_CR:${invoiceId}`,
+    });
   }
 
   const st = await client.query<{ document_status: string }>(`SELECT document_status FROM purchase_invoices WHERE id=$1`, [
@@ -783,6 +804,8 @@ export async function updatePurchaseInvoiceDraft(
 
   const cur = await client.query<{
     document_status: string;
+    invoice_no: string;
+    supplier_id: string;
     currency_code: string;
     exchange_rate_to_usd: string;
     usd_converted: boolean;
@@ -793,7 +816,7 @@ export async function updatePurchaseInvoiceDraft(
     paid_amount: string;
     remaining_amount: string;
   }>(
-    `SELECT document_status, currency_code, exchange_rate_to_usd, usd_converted, subtotal, discount_total, tax_total, total_amount, paid_amount, remaining_amount
+    `SELECT document_status, invoice_no, supplier_id, currency_code, exchange_rate_to_usd, usd_converted, subtotal, discount_total, tax_total, total_amount, paid_amount, remaining_amount
      FROM purchase_invoices
      WHERE id=$1 AND company_id=$2
      FOR UPDATE`,
@@ -903,23 +926,82 @@ export async function updatePurchaseInvoiceDraft(
     await client.query(`DELETE FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2`, [invoiceId, companyId]);
     await insertPurchaseLines(client, companyId, invoiceId, nextRate, linesToSave);
   }
+
+  const nextInvoiceNo = d.invoiceNo?.trim() || current.invoice_no;
+  const nextSupplierId = d.supplierId ?? current.supplier_id;
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: 'SUPPLIER',
+    partyId: nextSupplierId,
+    action: 'INVOICE_DRAFT_UPDATED',
+    categoryGroup: 'FINANCIAL',
+    entityType: 'purchase_invoice',
+    entityId: invoiceId,
+    referenceType: 'PURCHASE_INVOICE',
+    referenceId: invoiceId,
+    referenceNo: nextInvoiceNo,
+    status: 'DRAFT',
+    amount: nextTotal,
+    currencyCode: nextCurrency,
+    financialDelta: Math.round(-(nextTotal - Number(current.total_amount)) * 100) / 100,
+    description: `تعديل مسودة فاتورة شراء رقم ${nextInvoiceNo} (${nextTotal} ${nextCurrency})`,
+    before: {
+      invoiceNo: current.invoice_no,
+      subtotal: Number(current.subtotal),
+      discountTotal: Number(current.discount_total),
+      taxTotal: Number(current.tax_total),
+      totalAmount: Number(current.total_amount),
+      currencyCode: current.currency_code,
+    },
+    after: {
+      invoiceNo: nextInvoiceNo,
+      subtotal: nextSubtotal,
+      discountTotal: nextDiscount,
+      taxTotal: nextTax,
+      totalAmount: nextTotal,
+      currencyCode: nextCurrency,
+    },
+  });
 }
 
 /** إلغاء مسودة فاتورة شراء (بدل حذفها): تبقى مستنداً ملغى VOIDED بكامل تفاصيلها ورقمها الأصلي. */
 export async function cancelPurchaseInvoiceDraft(client: PoolClient, companyId: string, userId: string | null, invoiceId: string, reason: string): Promise<{ invoiceNo: string }> {
-  const cur = await client.query<{ document_status: string; invoice_no: string }>(
-    `SELECT document_status, invoice_no FROM purchase_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`, [invoiceId, companyId]);
+  const cur = await client.query<{ document_status: string; invoice_no: string; supplier_id: string; total_amount: string; currency_code: string }>(
+    `SELECT document_status, invoice_no, supplier_id, total_amount, currency_code FROM purchase_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`, [invoiceId, companyId]);
   if (!cur.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
   if (cur.rows[0].document_status !== 'DRAFT') throw Object.assign(new Error('لا يمكن إلغاء فاتورة مؤكدة من هنا.'), { code: 'INVALID_STATE' });
   await client.query(
     `UPDATE purchase_invoices SET document_status='VOIDED', voided_at=now(), void_reason=$3, voided_by_user_id=$4, updated_at=now() WHERE id=$1 AND company_id=$2`,
     [invoiceId, companyId, reason.trim() || 'إلغاء مسودة', userId]);
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: 'SUPPLIER',
+    partyId: cur.rows[0].supplier_id,
+    action: 'INVOICE_VOIDED',
+    categoryGroup: 'FINANCIAL',
+    entityType: 'purchase_invoice',
+    entityId: invoiceId,
+    referenceType: 'PURCHASE_INVOICE',
+    referenceId: invoiceId,
+    referenceNo: cur.rows[0].invoice_no,
+    status: 'VOIDED',
+    amount: Number(cur.rows[0].total_amount),
+    currencyCode: cur.rows[0].currency_code,
+    financialDelta: 0,
+    reason: reason.trim() || 'إلغاء مسودة',
+    description: `إلغاء مسودة فاتورة شراء رقم ${cur.rows[0].invoice_no}`,
+    before: { documentStatus: 'DRAFT', totalAmount: Number(cur.rows[0].total_amount), currencyCode: cur.rows[0].currency_code },
+    after: { documentStatus: 'VOIDED' },
+    eventKey: `PI_VD:${invoiceId}`,
+  });
   return { invoiceNo: cur.rows[0].invoice_no };
 }
 
-export async function deletePurchaseInvoiceDraft(client: PoolClient, companyId: string, invoiceId: string): Promise<void> {
-  const cur = await client.query<{ document_status: string }>(
-    `SELECT document_status FROM purchase_invoices WHERE id=$1 AND company_id=$2`,
+export async function deletePurchaseInvoiceDraft(client: PoolClient, companyId: string, invoiceId: string, userId: string | null = null): Promise<void> {
+  const cur = await client.query<{ document_status: string; invoice_no: string; supplier_id: string; total_amount: string; currency_code: string }>(
+    `SELECT document_status, invoice_no, supplier_id, total_amount, currency_code FROM purchase_invoices WHERE id=$1 AND company_id=$2`,
     [invoiceId, companyId],
   );
   if (!cur.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
@@ -928,6 +1010,26 @@ export async function deletePurchaseInvoiceDraft(client: PoolClient, companyId: 
     throw Object.assign(new Error('لا يمكن حذف فاتورة مؤكدة.'), { code: 'INVALID_STATE' });
   }
   await client.query(`DELETE FROM purchase_invoices WHERE id=$1 AND company_id=$2`, [invoiceId, companyId]);
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: 'SUPPLIER',
+    partyId: cur.rows[0].supplier_id,
+    action: 'INVOICE_DRAFT_DELETED',
+    categoryGroup: 'FINANCIAL',
+    entityType: 'purchase_invoice',
+    entityId: invoiceId,
+    referenceType: 'PURCHASE_INVOICE',
+    referenceId: invoiceId,
+    referenceNo: cur.rows[0].invoice_no,
+    status: 'DELETED',
+    amount: Number(cur.rows[0].total_amount),
+    currencyCode: cur.rows[0].currency_code,
+    financialDelta: 0,
+    description: `حذف مسودة فاتورة شراء رقم ${cur.rows[0].invoice_no}`,
+    before: { documentStatus: 'DRAFT', invoiceNo: cur.rows[0].invoice_no, totalAmount: Number(cur.rows[0].total_amount), currencyCode: cur.rows[0].currency_code },
+    after: { documentStatus: 'DELETED' },
+  });
 }
 
 /** Permanent removal of a VOIDED purchase invoice (test cleanup). */
@@ -1504,6 +1606,29 @@ export async function confirmPurchaseInvoice(
      WHERE id=$1 AND company_id=$2`,
     [invoiceId, companyId, pay.remaining, pay.paymentStatus, voucherIdOut, userId, remainingUsd, totalUsd, paidUsd],
   );
+
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    approvedByUserId: userId,
+    partyType: 'SUPPLIER',
+    partyId: String(inv.supplier_id),
+    action: 'INVOICE_CONFIRMED',
+    categoryGroup: 'FINANCIAL',
+    entityType: 'purchase_invoice',
+    entityId: invoiceId,
+    referenceType: 'PURCHASE_INVOICE',
+    referenceId: invoiceId,
+    referenceNo: String(inv.invoice_no),
+    status: 'CONFIRMED',
+    amount: totalAmt,
+    currencyCode: ccy,
+    financialDelta: -totalAmt,
+    description: `اعتماد فاتورة شراء رقم ${inv.invoice_no} بقيمة ${totalAmt} ${ccy}`,
+    before: { documentStatus: 'DRAFT' },
+    after: { documentStatus: 'CONFIRMED', totalAmount: totalAmt, paidAmount: paidAmt, currencyCode: ccy },
+    eventKey: `PI_CF:${invoiceId}`,
+  });
 }
 
 async function collectPurchaseInvoiceRollIds(
@@ -2099,6 +2224,27 @@ export async function updatePurchaseInvoiceConfirmed(
 
   const refreshed = await client.query(`SELECT * FROM purchase_invoices WHERE id=$1 AND company_id=$2`, [invoiceId, companyId]);
   await repostPurchaseInvoiceGl(client, companyId, userId, invoiceId, refreshed.rows[0]);
+  const updatedRow = refreshed.rows[0] as Record<string, unknown>;
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: 'SUPPLIER',
+    partyId: String(updatedRow.supplier_id ?? inv.supplier_id),
+    action: 'INVOICE_CONFIRMED_UPDATED',
+    categoryGroup: 'FINANCIAL',
+    entityType: 'purchase_invoice',
+    entityId: invoiceId,
+    referenceType: 'PURCHASE_INVOICE',
+    referenceId: invoiceId,
+    referenceNo: invoiceNo,
+    status: 'CONFIRMED',
+    amount: nextTotal,
+    currencyCode: nextCurrency,
+    financialDelta: Math.round(-(nextTotal - Number(inv.total_amount)) * 100) / 100,
+    description: `تعديل فاتورة شراء مؤكدة رقم ${invoiceNo} (${Number(inv.total_amount)} ← ${nextTotal} ${nextCurrency})`,
+    before: { totalAmount: Number(inv.total_amount), subtotal: Number(inv.subtotal), discountTotal: Number(inv.discount_total), taxTotal: Number(inv.tax_total), currencyCode: inv.currency_code },
+    after: { totalAmount: nextTotal, subtotal: nextSubtotal, discountTotal: nextDiscount, taxTotal: nextTax, currencyCode: nextCurrency },
+  });
 }
 
 export async function checkPurchaseInvoiceStockEditable(
@@ -2281,6 +2427,29 @@ export async function voidPurchaseInvoice(
      WHERE id=$1 AND company_id=$2`,
     [invoiceId, companyId, userId],
   );
+
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: 'SUPPLIER',
+    partyId: String(inv.supplier_id),
+    action: 'INVOICE_VOIDED',
+    categoryGroup: 'FINANCIAL',
+    entityType: 'purchase_invoice',
+    entityId: invoiceId,
+    referenceType: 'PURCHASE_INVOICE',
+    referenceId: invoiceId,
+    referenceNo: invoiceNo,
+    status: 'VOIDED',
+    amount: Number(inv.total_amount),
+    currencyCode: String(inv.currency_code || 'USD'),
+    financialDelta: Number(inv.total_amount),
+    reason: inv.void_reason ? String(inv.void_reason) : null,
+    description: `إلغاء فاتورة شراء مؤكدة رقم ${invoiceNo} (${inv.total_amount} ${inv.currency_code})`,
+    before: { documentStatus: 'CONFIRMED', totalAmount: Number(inv.total_amount), currencyCode: inv.currency_code },
+    after: { documentStatus: 'VOIDED' },
+    eventKey: `PI_VD:${invoiceId}`,
+  });
 }
 
 type VoucherPaymentRef = {

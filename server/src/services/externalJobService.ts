@@ -12,6 +12,7 @@ import { postExternalJobFeeToGl, reverseExternalJobFeeGl } from './glPostingServ
 import { verifyCurrentUserPassword } from '../utils/reauthGuard.js';
 import { assertNoServiceBilling } from './externalMfgService.js';
 import { initializeManufacturing, assertNoLifecycleReturns, assertNoQualityHold, assertLegacyPricing, assertLegacyReceiptAllowed } from './externalManufacturingLifecycle.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 type DbQuery = Pick<PoolClient, 'query'>;
 
@@ -369,6 +370,24 @@ export async function confirmExternalJob(
     `UPDATE external_jobs SET document_status='CONFIRMED', ${isProc ? 'sent_date=current_date, ' : ''}updated_at=now() WHERE id=$1 AND company_id=$2`,
     [jobId, companyId],
   );
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: 'SUPPLIER',
+    partyId: String(job.supplier_id),
+    action: 'EXTERNAL_JOB_CONFIRMED',
+    categoryGroup: 'ADMIN',
+    entityType: 'external_job',
+    entityId: jobId,
+    referenceType: 'EXTERNAL_JOB',
+    referenceId: jobId,
+    referenceNo: String(job.job_no),
+    status: 'CONFIRMED',
+    description: `اعتماد مهمة مصنعية رقم ${job.job_no} (${rollIdsAll.length} ثوب)`,
+    before: { documentStatus: 'DRAFT' },
+    after: { documentStatus: 'CONFIRMED', rolls: rollIdsAll.length },
+    eventKey: `EJ_CF:${jobId}`,
+  });
   if (isProc) {
     if (job.traceability_only) await registerMixedCost(client, companyId, jobId, procMixed);
     await initializeManufacturing(client, companyId, jobId, job.draft_payload ?? {});
@@ -605,6 +624,26 @@ export async function postExternalJobFee(
     `UPDATE external_jobs SET fee_posted_at=now(), updated_at=now() WHERE id=$1 AND company_id=$2`,
     [jobId, companyId],
   );
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: 'SUPPLIER',
+    partyId: String(job.supplier_id),
+    action: 'EXTERNAL_JOB_FEE_POSTED',
+    categoryGroup: 'FINANCIAL',
+    entityType: 'external_job',
+    entityId: jobId,
+    referenceType: 'EXTERNAL_JOB',
+    referenceId: jobId,
+    referenceNo: String(job.job_no),
+    status: 'CONFIRMED',
+    amount: Number(job.fee_amount),
+    currencyCode: feeCcy,
+    financialDelta: -Number(job.fee_amount),
+    description: `ترحيل أجرة مهمة مصنعية ${job.job_no} — ${job.fee_amount} ${feeCcy}`,
+    after: { jobNo: job.job_no, amount: Number(job.fee_amount), currencyCode: feeCcy },
+    eventKey: `EJ_FEE:${jobId}`,
+  });
 }
 
 export async function voidExternalJob(
@@ -633,6 +672,25 @@ export async function voidExternalJob(
     for (const r of dl.rows) await releaseRollReservation(client, companyId, userId, r.roll_id, { type: 'EXTERNAL_JOB_DRAFT', id: jobId, number: String(job.job_no) });
     // المسودة الملغاة تبقى مستنداً VOIDED بسطورها وأتوابها ورقمها (لا حذف)؛ تُحرَّر أقفال الأتواب فقط.
     await client.query(`UPDATE external_jobs SET document_status='VOIDED', notes=COALESCE($3, notes), updated_at=now() WHERE id=$1 AND company_id=$2`, [jobId, companyId, reason ? `ملغاة: ${reason}` : null]);
+    await recordPartyAuditEvent(client, {
+      companyId,
+      userId,
+      partyType: 'SUPPLIER',
+      partyId: String(job.supplier_id),
+      action: 'EXTERNAL_JOB_VOIDED',
+      categoryGroup: 'ADMIN',
+      entityType: 'external_job',
+      entityId: jobId,
+      referenceType: 'EXTERNAL_JOB',
+      referenceId: jobId,
+      referenceNo: String(job.job_no),
+      status: 'VOIDED',
+      reason: reason ?? null,
+      description: `إلغاء مسودة مهمة مصنعية رقم ${job.job_no}${reason ? ` — ${reason}` : ''}`,
+      before: { documentStatus: 'DRAFT' },
+      after: { documentStatus: 'VOIDED' },
+      eventKey: `EJ_VD:${jobId}`,
+    });
     return;
   }
 
@@ -678,6 +736,28 @@ export async function voidExternalJob(
     `UPDATE external_jobs SET document_status='VOIDED', notes=COALESCE($3, notes), updated_at=now() WHERE id=$1 AND company_id=$2`,
     [jobId, companyId, reason ? `ملغاة: ${reason}` : null],
   );
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: 'SUPPLIER',
+    partyId: String(job.supplier_id),
+    action: 'EXTERNAL_JOB_VOIDED',
+    categoryGroup: 'ADMIN',
+    entityType: 'external_job',
+    entityId: jobId,
+    referenceType: 'EXTERNAL_JOB',
+    referenceId: jobId,
+    referenceNo: String(job.job_no),
+    status: 'VOIDED',
+    amount: job.fee_posted_at && job.fee_amount != null ? Number(job.fee_amount) : null,
+    currencyCode: job.fee_posted_at ? (job.fee_currency_code ?? null) : null,
+    financialDelta: job.fee_posted_at && job.fee_amount != null ? Number(job.fee_amount) : null,
+    reason: reason ?? null,
+    description: `إلغاء مهمة مصنعية رقم ${job.job_no}${reason ? ` — ${reason}` : ''}`,
+    before: { documentStatus: 'CONFIRMED' },
+    after: { documentStatus: 'VOIDED' },
+    eventKey: `EJ_VD:${jobId}`,
+  });
 }
 
 // ─── "مصنعية" (Processing) — نفس جدول external_jobs، job_kind='PROCESSING' ─────
@@ -1000,6 +1080,23 @@ export async function createProcessingExternalJob(
   await saveExternalReferences(client, companyId, jobId, refs);
   if (refs.length || input.traceabilityOnly) await insertAuditLog(client, companyId, userId, 'EXTERNAL_JOB_TRACEABILITY', jobId, { refs, traceabilityOnly: input.traceabilityOnly });
   if (input.traceabilityOnly) await client.query('UPDATE external_jobs SET traceability_only=true WHERE company_id=$1 AND id=$2', [companyId, jobId]);
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: 'SUPPLIER',
+    partyId: input.supplierId,
+    action: 'EXTERNAL_JOB_CREATED',
+    categoryGroup: 'ADMIN',
+    entityType: 'external_job',
+    entityId: jobId,
+    referenceType: 'EXTERNAL_JOB',
+    referenceId: jobId,
+    referenceNo: jobNo,
+    status: isDraft ? 'DRAFT' : 'CONFIRMED',
+    description: `${isDraft ? 'إنشاء مسودة مهمة مصنعية' : 'إنشاء واعتماد مهمة مصنعية'} رقم ${jobNo} (${rollIds.length} ثوب — ${round2(totalM)} م)`,
+    after: { jobNo, supplierOrderNo, documentStatus: isDraft ? 'DRAFT' : 'CONFIRMED', rolls: rollIds.length, totalM: round2(totalM), totalKg: round2(totalKg) },
+    eventKey: `EJ_CR:${jobId}`,
+  });
   if (isDraft) return { id: jobId, jobNo, supplierOrderNo, totalRolls: rollIds.length, totalM: round2(totalM), totalKg: round2(totalKg) };
   if(input.traceabilityOnly)await registerMixedCost(client,companyId,jobId,mixedOrigins);
   await initializeManufacturing(client, companyId, jobId, raw);
@@ -1089,7 +1186,20 @@ export async function editProcessingExternalJob(
     ],
   );
 
-  await insertAuditLog(client, companyId, userId, 'EXTERNAL_JOB_PROCESSING_EDIT', jobId, {
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: 'SUPPLIER',
+    partyId: String(job.supplier_id),
+    action: 'EXTERNAL_JOB_EDITED',
+    categoryGroup: 'ADMIN',
+    entityType: 'external_job',
+    entityId: jobId,
+    referenceType: 'EXTERNAL_JOB',
+    referenceId: jobId,
+    referenceNo: String(job.job_no),
+    status: String(job.document_status ?? 'CONFIRMED'),
+    description: `تعديل بيانات مهمة المصنعية ${job.job_no}`,
     before,
     after: {
       processDescription: input.processDescription ?? before.processDescription,

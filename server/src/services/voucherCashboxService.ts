@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { assertFreshVersion } from './realtimeSync.js';
 import { generateDocumentNo, generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { insertPartyActivityLog } from './partyActivityLogService.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 import { postVoucherToGl, reverseVoucherGl } from './glPostingService.js';
 
 const EPS = 1e-4;
@@ -240,7 +241,7 @@ export async function applyVoucherConfirmation(
   }
 
   if (input.partyType === 'CUSTOMER' || input.partyType === 'SUPPLIER') {
-    await insertPartyActivityLog(client, {
+    const partyLogId = await insertPartyActivityLog(client, {
       companyId: input.companyId,
       partyType: input.partyType,
       partyId: input.partyId,
@@ -253,6 +254,34 @@ export async function applyVoucherConfirmation(
       referenceNo: input.voucherNo,
       amount: input.amount,
       currencyCode: input.currencyCode,
+    });
+    const signedDelta =
+      input.voucherType === 'RECEIPT'
+        ? (input.partyType === 'CUSTOMER' ? -input.amount : input.amount)
+        : (input.partyType === 'CUSTOMER' ? input.amount : -input.amount);
+    await recordPartyAuditEvent(client, {
+      companyId: input.companyId,
+      userId: input.userId,
+      approvedByUserId: input.userId,
+      partyType: input.partyType,
+      partyId: input.partyId,
+      partyName: input.partyName,
+      action: 'VOUCHER_CONFIRMED',
+      categoryGroup: 'FINANCIAL',
+      entityType: 'voucher',
+      entityId: input.voucherId,
+      referenceType: 'VOUCHER',
+      referenceId: input.voucherId,
+      referenceNo: input.voucherNo,
+      status: 'CONFIRMED',
+      amount: input.amount,
+      currencyCode: input.currencyCode,
+      financialDelta: signedDelta,
+      description: `${input.voucherType === 'RECEIPT' ? 'اعتماد سند قبض' : 'اعتماد سند صرف'} رقم ${input.voucherNo} — ${input.amount} ${input.currencyCode}`,
+      before: { status: 'DRAFT' },
+      after: { status: 'CONFIRMED', amount: input.amount, currencyCode: input.currencyCode },
+      eventKey: `VC_CF:${input.voucherId}`,
+      partyLogId,
     });
   }
 
@@ -422,4 +451,27 @@ export async function cancelConfirmedVoucher(
     `UPDATE vouchers SET status='CANCELLED', cancelled_at=now(), updated_at=now() WHERE id=$1 AND company_id=$2`,
     [input.voucherId, input.companyId],
   );
+  if (row.party_type === 'CUSTOMER' || row.party_type === 'SUPPLIER') {
+    await recordPartyAuditEvent(client, {
+      companyId: input.companyId,
+      userId: input.userId,
+      partyType: row.party_type,
+      partyId: row.party_id ?? null,
+      partyName: row.party_name,
+      action: 'VOUCHER_CANCELLED',
+      categoryGroup: 'FINANCIAL',
+      entityType: 'voucher',
+      entityId: input.voucherId,
+      referenceType: 'VOUCHER',
+      referenceId: input.voucherId,
+      referenceNo: row.voucher_no,
+      status: 'CANCELLED',
+      amount: Number(row.amount),
+      currencyCode: String(row.currency_code || 'USD').trim().toUpperCase(),
+      description: `إلغاء سند ${row.voucher_type === 'RECEIPT' ? 'قبض' : 'صرف'} رقم ${row.voucher_no}`,
+      before: { status: row.status, amount: Number(row.amount), currencyCode: row.currency_code },
+      after: { status: 'CANCELLED' },
+      eventKey: `VC_CA:${input.voucherId}`,
+    });
+  }
 }

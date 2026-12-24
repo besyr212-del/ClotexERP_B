@@ -8,6 +8,7 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { describePartyChanges, insertPartyActivityLog } from '../services/partyActivityLogService.js';
+import { recordPartyAuditEvent } from '../services/partyAuditLogService.js';
 import { getCustomerStatement, getCustomerStatementByCurrency } from '../services/partyStatementService.js';
 import { previewCustomerPurge, purgeCustomerAccount } from '../services/purgeCustomerService.js';
 import { assertSalesRep, createSalesRep, listSalesRepCandidates, updateSalesRep } from '../services/salesRepService.js';
@@ -249,10 +250,15 @@ async function insertCustomerCreditJournal(
   return true;
 }
 
-async function assertTelegramChatAvailable(companyId: string, chatId: string, targetId?: string) {
+async function assertTelegramChatAvailable(
+  companyId: string,
+  chatId: string,
+  targetId?: string,
+  db: { query: <T = any>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }> } = getPool(),
+) {
   const value = chatId.trim();
   if (!value) return;
-  const duplicate = await getPool().query<{ target_name: string }>(
+  const duplicate = await db.query<{ target_name: string }>(
     `SELECT target_name FROM telegram_chat_links
      WHERE company_id=$1 AND chat_id=$2 AND is_active=true
        AND ($3::uuid IS NULL OR target_id IS DISTINCT FROM $3::uuid)
@@ -403,10 +409,18 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
   app.put('/:id/categories', { preHandler: authenticateRequest }, async (req, reply) => {
     const p = z.object({ categoryIds: z.array(z.string().uuid()).max(50) }).safeParse(req.body);
     if (!p.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    const client = await getPool().connect();
     try {
-      const r = await setCustomerCategories(getPool(), req.user!.companyId, req.user!.sub, (req.params as { id: string }).id, p.data.categoryIds);
+      await client.query('BEGIN');
+      const r = await setCustomerCategories(client, req.user!.companyId, req.user!.sub, (req.params as { id: string }).id, p.data.categoryIds);
+      await client.query('COMMIT');
       return reply.send({ ok: true, data: r });
-    } catch (e) { return catErr(reply, e); }
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      return catErr(reply, e);
+    } finally {
+      client.release();
+    }
   });
 
   /**
@@ -505,40 +519,66 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     }
     const d = parsed.data;
     const code = d.code?.trim() || genCode();
-    const pool = getPool();
+    const client = await getPool().connect();
     try {
-      await assertTelegramChatAvailable(companyId, d.telegramChatId);
+      await client.query('BEGIN');
+      await assertTelegramChatAvailable(companyId, d.telegramChatId, undefined, client);
       if (d.salesRepId) {
-        try { await assertSalesRep(pool, companyId, d.salesRepId, { requireActive: true }); }
-        catch (e) { return sendError(reply, 400, (e as Error).message, 'VALIDATION'); }
+        try { await assertSalesRep(client, companyId, d.salesRepId, { requireActive: true }); }
+        catch (e) {
+          await client.query('ROLLBACK').catch(() => undefined);
+          return sendError(reply, 400, (e as Error).message, 'VALIDATION');
+        }
       }
-      const row = await pool.query(
+      const row = await client.query(
         `INSERT INTO customers(company_id,code,name,phone,email,address,notes,telegram_chat_id,telegram_enabled,telegram_label,sales_rep_id)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          RETURNING id,code,name,phone,email,address,notes,telegram_chat_id,telegram_enabled,telegram_label,is_active,created_at,sales_rep_id`,
         [companyId, code, d.name, d.phone, d.email || null, d.address, d.notes, d.telegramChatId || null, d.telegramEnabled, d.telegramLabel || null, d.salesRepId ?? null],
       );
-      if (d.categoryIds?.length) await setCustomerCategories(pool, companyId, req.user!.sub, row.rows[0].id, d.categoryIds);
-      try {
-        await insertPartyActivityLog(pool, {
-          companyId,
-          partyType: 'CUSTOMER',
-          partyId: row.rows[0].id,
-          partyName: row.rows[0].name,
-          activityType: 'CREATED',
-          description: 'إنشاء عميل جديد',
-          userId: req.user!.sub,
-        });
-      } catch {
-        /* لا نمنع إنشاء العميل إذا فشل السجل */
-      }
+      if (d.categoryIds?.length) await setCustomerCategories(client, companyId, req.user!.sub, row.rows[0].id, d.categoryIds);
+      const partyLogId = await insertPartyActivityLog(client, {
+        companyId,
+        partyType: 'CUSTOMER',
+        partyId: row.rows[0].id,
+        partyName: row.rows[0].name,
+        activityType: 'CREATED',
+        description: 'إنشاء عميل جديد',
+        userId: req.user!.sub,
+      });
+      await recordPartyAuditEvent(client, {
+        companyId,
+        userId: req.user!.sub,
+        partyType: 'CUSTOMER',
+        partyId: row.rows[0].id,
+        partyName: row.rows[0].name,
+        partyCode: row.rows[0].code,
+        partyPhone: row.rows[0].phone,
+        salesRepId: row.rows[0].sales_rep_id ?? null,
+        action: 'PARTY_CREATED',
+        categoryGroup: 'ADMIN',
+        entityType: 'customer',
+        entityId: row.rows[0].id,
+        referenceType: 'CUSTOMER',
+        referenceId: row.rows[0].id,
+        referenceNo: row.rows[0].code,
+        status: 'ACTIVE',
+        description: `إنشاء حساب عميل: ${row.rows[0].name}`,
+        after: { name: row.rows[0].name, code: row.rows[0].code, phone: row.rows[0].phone },
+        eventKey: `PTY_CR:${row.rows[0].id}`,
+        partyLogId,
+      });
+      await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data: row.rows[0] });
     } catch (e: unknown) {
+      await client.query('ROLLBACK').catch(() => undefined);
       if ((e as { code?: string }).code === '23505')
         return sendError(reply, 409, 'كود العميل مستخدم مسبقاً', 'DUPLICATE');
       if ((e as { code?: string }).code === 'TELEGRAM_DUPLICATE')
         return sendError(reply, 409, e instanceof Error ? e.message : 'Chat ID مستخدم مسبقاً', 'TELEGRAM_DUPLICATE_CHAT');
       throw e;
+    } finally {
+      client.release();
     }
   });
 
@@ -553,31 +593,36 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     const { companyId, sub: userId } = req.user!;
     const { supplierId } = req.params as { supplierId: string };
     const pool = getPool();
-
-    const supplierRow = await pool.query<{ name: string; phone: string | null; email: string | null; address: string | null }>(
-      `SELECT name, phone, email, address FROM suppliers WHERE id=$1 AND company_id=$2`,
-      [supplierId, companyId],
-    );
-    if (!supplierRow.rows.length) return sendError(reply, 404, 'المورد غير موجود', 'NOT_FOUND');
-    const sup = supplierRow.rows[0];
-
-    const existing = await pool.query<{ id: string; code: string; name: string }>(
-      `SELECT id, code, name FROM customers WHERE company_id=$1 AND lower(trim(name))=lower(trim($2)) LIMIT 1`,
-      [companyId, sup.name],
-    );
-    if (existing.rows.length) {
-      return reply.send({ ok: true, data: { ...existing.rows[0], created: false } });
-    }
-
-    const code = genCode();
-    const row = await pool.query<{ id: string; code: string; name: string }>(
-      `INSERT INTO customers(company_id,code,name,phone,email,address,notes)
-       VALUES($1,$2,$3,$4,$5,$6,$7)
-       RETURNING id,code,name`,
-      [companyId, code, sup.name, sup.phone, sup.email || null, sup.address, 'أُنشئ تلقائياً من سجل مورّد — نفس الجهة بقسم الموردين'],
-    );
+    const client = await pool.connect();
     try {
-      await insertPartyActivityLog(pool, {
+      await client.query('BEGIN');
+      const supplierRow = await client.query<{ name: string; phone: string | null; email: string | null; address: string | null }>(
+        `SELECT name, phone, email, address FROM suppliers WHERE id=$1 AND company_id=$2`,
+        [supplierId, companyId],
+      );
+      if (!supplierRow.rows.length) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        return sendError(reply, 404, 'المورد غير موجود', 'NOT_FOUND');
+      }
+      const sup = supplierRow.rows[0];
+
+      const existing = await client.query<{ id: string; code: string; name: string }>(
+        `SELECT id, code, name FROM customers WHERE company_id=$1 AND lower(trim(name))=lower(trim($2)) LIMIT 1`,
+        [companyId, sup.name],
+      );
+      if (existing.rows.length) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        return reply.send({ ok: true, data: { ...existing.rows[0], created: false } });
+      }
+
+      const code = genCode();
+      const row = await client.query<{ id: string; code: string; name: string }>(
+        `INSERT INTO customers(company_id,code,name,phone,email,address,notes)
+         VALUES($1,$2,$3,$4,$5,$6,$7)
+         RETURNING id,code,name`,
+        [companyId, code, sup.name, sup.phone, sup.email || null, sup.address, 'أُنشئ تلقائياً من سجل مورّد — نفس الجهة بقسم الموردين'],
+      );
+      const partyLogId = await insertPartyActivityLog(client, {
         companyId,
         partyType: 'CUSTOMER',
         partyId: row.rows[0].id,
@@ -586,10 +631,34 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         description: 'إنشاء عميل تلقائي من مورّد (خانة الجهة)',
         userId,
       });
-    } catch {
-      /* لا نمنع إنشاء العميل إذا فشل السجل */
+      await recordPartyAuditEvent(client, {
+        companyId,
+        userId,
+        partyType: 'CUSTOMER',
+        partyId: row.rows[0].id,
+        partyName: row.rows[0].name,
+        partyCode: row.rows[0].code,
+        action: 'PARTY_CREATED',
+        categoryGroup: 'ADMIN',
+        entityType: 'customer',
+        entityId: row.rows[0].id,
+        referenceType: 'CUSTOMER',
+        referenceId: row.rows[0].id,
+        referenceNo: row.rows[0].code,
+        status: 'ACTIVE',
+        description: `إنشاء عميل تلقائي من مورّد: ${row.rows[0].name}`,
+        after: { name: row.rows[0].name, code: row.rows[0].code, sourceSupplierId: supplierId },
+        eventKey: `PTY_CR:${row.rows[0].id}`,
+        partyLogId,
+      });
+      await client.query('COMMIT');
+      return reply.status(201).send({ ok: true, data: { ...row.rows[0], created: true } });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
     }
-    return reply.status(201).send({ ok: true, data: { ...row.rows[0], created: true } });
   });
 
   app.post('/import-statement', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -861,7 +930,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         }
       }
 
-      await insertPartyActivityLog(client, {
+      const partyLogId = await insertPartyActivityLog(client, {
         companyId,
         partyType: 'CUSTOMER',
         partyId: customer.id,
@@ -873,6 +942,27 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         referenceNo,
         amount: d.sheetBalance ?? d.computedBalance,
         currencyCode,
+      });
+      await recordPartyAuditEvent(client, {
+        companyId,
+        userId,
+        partyType: 'CUSTOMER',
+        partyId: customer.id,
+        partyName: customer.name,
+        partyCode: customer.code,
+        action: 'STATEMENT_IMPORT',
+        categoryGroup: 'FINANCIAL',
+        entityType: 'customer',
+        entityId: customer.id,
+        referenceType: 'CUSTOMER_STATEMENT_IMPORT',
+        referenceId: customer.id,
+        referenceNo,
+        status: 'CONFIRMED',
+        amount: d.sheetBalance ?? d.computedBalance,
+        currencyCode,
+        description: `استيراد كشف حساب عميل من Excel: ${d.fileName}`,
+        after: { fileName: d.fileName, currencyCode, sheetBalance: d.sheetBalance ?? null, computedBalance: d.computedBalance },
+        partyLogId,
       });
 
       await client.query('COMMIT');
@@ -911,19 +1001,24 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     }
     const d = parsed.data;
     const pool = getPool();
+    const client = await pool.connect();
     try {
-      await assertTelegramChatAvailable(companyId, d.telegramChatId, id);
-      const beforeRow = (await pool.query('SELECT name,phone,email,address,notes,telegram_label FROM customers WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0];
+      await client.query('BEGIN');
+      await assertTelegramChatAvailable(companyId, d.telegramChatId, id, client);
+      const beforeRow = (await client.query('SELECT name,phone,email,address,notes,telegram_label FROM customers WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0];
       const repProvided = d.salesRepId !== undefined;
       const prevRep = repProvided
-        ? (await pool.query<{ sales_rep_id: string | null }>(`SELECT sales_rep_id FROM customers WHERE id=$1 AND company_id=$2`, [id, companyId])).rows[0]?.sales_rep_id ?? null
+        ? (await client.query<{ sales_rep_id: string | null }>(`SELECT sales_rep_id FROM customers WHERE id=$1 AND company_id=$2`, [id, companyId])).rows[0]?.sales_rep_id ?? null
         : null;
       // اختيار مندوب جديد يتطلب موظفاً نشطاً؛ إبقاء الحالي كما هو مسموح حتى لو أُوقف
       if (repProvided && d.salesRepId && d.salesRepId !== prevRep) {
-        try { await assertSalesRep(pool, companyId, d.salesRepId, { requireActive: true }); }
-        catch (e) { return sendError(reply, 400, (e as Error).message, 'VALIDATION'); }
+        try { await assertSalesRep(client, companyId, d.salesRepId, { requireActive: true }); }
+        catch (e) {
+          await client.query('ROLLBACK').catch(() => undefined);
+          return sendError(reply, 400, (e as Error).message, 'VALIDATION');
+        }
       }
-      const row = await pool.query(
+      const row = await client.query(
         `UPDATE customers SET name=$3,phone=$4,email=$5,address=$6,notes=$7,
            telegram_chat_id=$8,telegram_enabled=$9,telegram_label=$10,
            sales_rep_id = CASE WHEN $11 THEN $12::uuid ELSE sales_rep_id END,
@@ -932,29 +1027,84 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
          RETURNING id,code,name,phone,email,address,notes,telegram_chat_id,telegram_enabled,telegram_label,is_active,updated_at,sales_rep_id`,
         [id, companyId, d.name, d.phone, d.email || null, d.address, d.notes, d.telegramChatId || null, d.telegramEnabled, d.telegramLabel || null, repProvided, d.salesRepId ?? null, expectedVersionFor('customers', id)],
       );
-      if (!row.rows.length) { await assertFreshVersion(pool, 'customers', companyId, id); return sendError(reply, 404, 'العميل غير موجود', 'NOT_FOUND'); }
-      if (d.categoryIds !== undefined) await setCustomerCategories(pool, companyId, req.user!.sub, id, d.categoryIds);
-      const repChanged = repProvided && (d.salesRepId ?? null) !== prevRep;
-      try {
-        await insertPartyActivityLog(pool, {
-          companyId,
-          partyType: 'CUSTOMER',
-          partyId: id,
-          partyName: row.rows[0].name,
-          activityType: 'UPDATED',
-          description: ((diff, base) => (diff ? `${base} — ${diff}` : base))(describePartyChanges(beforeRow, row.rows[0], CUSTOMER_FIELD_LABELS), repChanged ? 'تحديث بيانات العميل وتغيير مندوب المبيعات (المبيعات السابقة تبقى للمندوب السابق)' : 'تحديث بيانات العميل'),
-          userId: req.user!.sub,
-        });
-      } catch {
-        /* ignore log failure */
+      if (!row.rows.length) {
+        await assertFreshVersion(client, 'customers', companyId, id);
+        await client.query('ROLLBACK').catch(() => undefined);
+        return sendError(reply, 404, 'العميل غير موجود', 'NOT_FOUND');
       }
+      if (d.categoryIds !== undefined) await setCustomerCategories(client, companyId, req.user!.sub, id, d.categoryIds);
+      const repChanged = repProvided && (d.salesRepId ?? null) !== prevRep;
+      const diff = describePartyChanges(beforeRow, row.rows[0], CUSTOMER_FIELD_LABELS);
+      const base = repChanged
+        ? 'تحديث بيانات العميل وتغيير مندوب المبيعات (المبيعات السابقة تبقى للمندوب السابق)'
+        : 'تحديث بيانات العميل';
+      const desc = diff ? `${base} — ${diff}` : base;
+      const repIds = [prevRep, row.rows[0].sales_rep_id].filter((x): x is string => Boolean(x));
+      const repNames = new Map<string, string>();
+      if (repIds.length) {
+        const srRows = await client.query<{ id: string; name: string }>(
+          `SELECT id, full_name AS name FROM sales_reps WHERE company_id=$1 AND id = ANY($2::uuid[])`,
+          [companyId, repIds],
+        );
+        for (const sr of srRows.rows) repNames.set(sr.id, sr.name);
+      }
+      const partyLogId = await insertPartyActivityLog(client, {
+        companyId,
+        partyType: 'CUSTOMER',
+        partyId: id,
+        partyName: row.rows[0].name,
+        activityType: 'UPDATED',
+        description: desc,
+        userId: req.user!.sub,
+      });
+      await recordPartyAuditEvent(client, {
+        companyId,
+        userId: req.user!.sub,
+        partyType: 'CUSTOMER',
+        partyId: id,
+        partyName: row.rows[0].name,
+        partyCode: row.rows[0].code,
+        partyPhone: row.rows[0].phone,
+        salesRepId: row.rows[0].sales_rep_id ?? null,
+        salesRepName: row.rows[0].sales_rep_id ? (repNames.get(row.rows[0].sales_rep_id) ?? null) : null,
+        action: repChanged && !diff ? 'SALES_REP_CHANGED' : 'PARTY_UPDATED',
+        categoryGroup: 'ADMIN',
+        entityType: 'customer',
+        entityId: id,
+        referenceType: 'CUSTOMER',
+        referenceId: id,
+        referenceNo: row.rows[0].code,
+        status: row.rows[0].is_active ? 'ACTIVE' : 'INACTIVE',
+        description: desc,
+        before: beforeRow ? {
+          name: beforeRow.name,
+          phone: beforeRow.phone,
+          email: beforeRow.email,
+          address: beforeRow.address,
+          notes: beforeRow.notes,
+          salesRepName: prevRep ? (repNames.get(prevRep) ?? null) : null,
+        } : null,
+        after: {
+          name: row.rows[0].name,
+          phone: row.rows[0].phone,
+          email: row.rows[0].email,
+          address: row.rows[0].address,
+          notes: row.rows[0].notes,
+          salesRepName: row.rows[0].sales_rep_id ? (repNames.get(row.rows[0].sales_rep_id) ?? null) : null,
+        },
+        partyLogId,
+      });
+      await client.query('COMMIT');
       return reply.send({ ok: true, data: row.rows[0] });
     } catch (e: unknown) {
+      await client.query('ROLLBACK').catch(() => undefined);
       if ((e as { code?: string }).code === '23505')
         return sendError(reply, 409, 'كود العميل مستخدم مسبقاً', 'DUPLICATE');
       if ((e as { code?: string }).code === 'TELEGRAM_DUPLICATE')
         return sendError(reply, 409, e instanceof Error ? e.message : 'Chat ID مستخدم مسبقاً', 'TELEGRAM_DUPLICATE_CHAT');
       throw e;
+    } finally {
+      client.release();
     }
   });
 
@@ -963,17 +1113,55 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     const { id } = req.params as { id: string };
     if (!(await requireEditOrGrant(req, reply, 'customers', id))) return reply;
     const pool = getPool();
-    const row = await pool.query(
-      `UPDATE customers SET is_active = NOT is_active, updated_at=now()
-       WHERE id=$1 AND company_id=$2 RETURNING id,is_active`,
-      [id, companyId],
-    );
-    if (!row.rows.length) return sendError(reply, 404, 'العميل غير موجود', 'NOT_FOUND');
+    const client = await pool.connect();
     try {
-      const nm = (await pool.query('SELECT name FROM customers WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0]?.name ?? '';
-      await insertPartyActivityLog(pool, { companyId, partyType: 'CUSTOMER', partyId: id, partyName: nm, activityType: row.rows[0].is_active ? 'ACTIVATED' : 'DEACTIVATED', description: row.rows[0].is_active ? 'تفعيل العميل' : 'إيقاف العميل', userId: req.user!.sub });
-    } catch { /* سجل فقط */ }
-    return reply.send({ ok: true, data: row.rows[0] });
+      await client.query('BEGIN');
+      const row = await client.query(
+        `UPDATE customers SET is_active = NOT is_active, updated_at=now()
+         WHERE id=$1 AND company_id=$2 RETURNING id,is_active`,
+        [id, companyId],
+      );
+      if (!row.rows.length) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        return sendError(reply, 404, 'العميل غير موجود', 'NOT_FOUND');
+      }
+      const cust = (await client.query<{ name: string; code: string | null; phone: string | null; sales_rep_id: string | null }>(
+        'SELECT name, code, phone, sales_rep_id FROM customers WHERE id=$1 AND company_id=$2',
+        [id, companyId],
+      )).rows[0];
+      const nm = cust?.name ?? '';
+      const active = Boolean(row.rows[0].is_active);
+      const partyLogId = await insertPartyActivityLog(client, { companyId, partyType: 'CUSTOMER', partyId: id, partyName: nm, activityType: active ? 'ACTIVATED' : 'DEACTIVATED', description: active ? 'تفعيل العميل' : 'إيقاف العميل', userId: req.user!.sub });
+      await recordPartyAuditEvent(client, {
+        companyId,
+        userId: req.user!.sub,
+        partyType: 'CUSTOMER',
+        partyId: id,
+        partyName: nm,
+        partyCode: cust?.code ?? null,
+        partyPhone: cust?.phone ?? null,
+        salesRepId: cust?.sales_rep_id ?? null,
+        action: active ? 'PARTY_ACTIVATED' : 'PARTY_DEACTIVATED',
+        categoryGroup: 'ADMIN',
+        entityType: 'customer',
+        entityId: id,
+        referenceType: 'CUSTOMER',
+        referenceId: id,
+        referenceNo: cust?.code ?? null,
+        status: active ? 'ACTIVE' : 'INACTIVE',
+        description: active ? 'تفعيل حساب العميل' : 'تعطيل حساب العميل',
+        before: { isActive: !active },
+        after: { isActive: active },
+        partyLogId,
+      });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: row.rows[0] });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
+    }
   });
 
   app.get('/:id/purge-preview', { preHandler: authenticateRequest }, async (req, reply) => {

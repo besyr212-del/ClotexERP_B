@@ -7,6 +7,7 @@ import {
   resolveCashboxGlAccountId,
 } from './glCoaService.js';
 import { assertImportCurrencyMatchesBranch } from './nativeLedgerPolicy.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 /**
  * الأرصدة الافتتاحية الموحّدة. كل رصيد = سجل في opening_balances + قيد يومية حقيقي
@@ -144,7 +145,30 @@ export async function postOpeningBalance(client: PoolClient, input: PostOpeningI
   const counter: Line = { gl: equity, debit: main.credit, credit: main.debit, description: desc };
   const entryId = await insertEntry(client, { companyId, userId: input.userId, date: input.asOfDate, description: desc, sourceId: id, currency: cur, lines: [main, counter] });
   await client.query(`UPDATE opening_balances SET journal_entry_id=$2 WHERE id=$1`, [id, entryId]);
-  await audit(client, companyId, input.userId, 'OPENING_BALANCE_POSTED', id, { kind: input.kind, subjectId, currency: cur, amount, side: input.side, asOfDate: input.asOfDate });
+  const obDelta = input.side === 'DEBIT' ? amount : -amount;
+  await audit(client, companyId, input.userId, 'OPENING_BALANCE_POSTED', id, {
+    kind: input.kind, subjectId, currency: cur, amount, side: input.side, asOfDate: input.asOfDate,
+    ...(partyType === 'CUSTOMER' || partyType === 'SUPPLIER'
+      ? {
+          _partyAudit: true,
+          partyType,
+          partyId: subjectId,
+          partyName: name,
+          activityType: 'OPENING_BALANCE_POSTED',
+          categoryGroup: 'FINANCIAL',
+          referenceType: 'OPENING_BALANCE',
+          referenceId: id,
+          referenceNo: input.asOfDate,
+          status: 'CONFIRMED',
+          currencyCode: cur,
+          financialDelta: obDelta,
+          reason: input.notes?.trim() || null,
+          description: desc,
+          after: { side: input.side, amount, currencyCode: cur, asOfDate: input.asOfDate },
+          eventKey: `OB_POST:${id}`,
+        }
+      : {}),
+  });
   return { id, journalEntryId: entryId };
 }
 
@@ -200,8 +224,8 @@ export async function voidOpeningBalance(
 ): Promise<{ voidEntryId: string }> {
   const reason = input.reason?.trim();
   if (!reason) fail('سبب الإلغاء/التصحيح مطلوب', 'VALIDATION');
-  const r = await client.query<{ id: string; status: string; journal_entry_id: string | null; as_of_date: string; currency_code: string; kind: string }>(
-    `SELECT id, status, journal_entry_id, as_of_date::text, currency_code, kind FROM opening_balances WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+  const r = await client.query<{ id: string; status: string; journal_entry_id: string | null; as_of_date: string; currency_code: string; kind: string; subject_id: string; amount: string; side: string }>(
+    `SELECT id, status, journal_entry_id, as_of_date::text, currency_code, kind, subject_id, amount::text, side FROM opening_balances WHERE id=$1 AND company_id=$2 FOR UPDATE`,
     [input.id, input.companyId]);
   if (!r.rows.length) fail('الرصيد الافتتاحي غير موجود', 'NOT_FOUND');
   const ob = r.rows[0];
@@ -222,7 +246,30 @@ export async function voidOpeningBalance(
   if (ob.kind === 'INVENTORY') {
     await client.query(`UPDATE fabric_rolls SET opening_balance_id=NULL WHERE company_id=$1 AND opening_balance_id=$2`, [input.companyId, input.id]);
   }
-  await audit(client, input.companyId, input.userId, 'OPENING_BALANCE_VOIDED', input.id, { reason, voidEntryId: entryId });
+  const obVoidAmt = round2(Number(ob.amount));
+  await audit(client, input.companyId, input.userId, 'OPENING_BALANCE_VOIDED', input.id, {
+    reason, voidEntryId: entryId,
+    ...(ob.kind === 'CUSTOMER' || ob.kind === 'SUPPLIER'
+      ? {
+          _partyAudit: true,
+          partyType: ob.kind,
+          partyId: ob.subject_id,
+          activityType: 'OPENING_BALANCE_VOIDED',
+          categoryGroup: 'FINANCIAL',
+          referenceType: 'OPENING_BALANCE',
+          referenceId: input.id,
+          referenceNo: ob.as_of_date,
+          status: 'VOIDED',
+          amount: obVoidAmt,
+          currencyCode: ob.currency_code,
+          financialDelta: ob.side === 'DEBIT' ? -obVoidAmt : obVoidAmt,
+          description: desc,
+          before: { status: 'ACTIVE', amount: obVoidAmt, currencyCode: ob.currency_code, side: ob.side },
+          after: { status: 'VOIDED' },
+          eventKey: `OB_VOID:${input.id}`,
+        }
+      : {}),
+  });
   return { voidEntryId: entryId };
 }
 
@@ -347,6 +394,25 @@ export async function importCustomerOpeningBalances(
           [input.companyId, code, l.name, 'أُنشئ من استيراد الأرصدة الافتتاحية (Excel)']);
         customerId = ins.rows[0].id;
         l.customerId = customerId;
+        await recordPartyAuditEvent(client, {
+          companyId: input.companyId,
+          userId: input.userId,
+          partyType: partyKind,
+          partyId: customerId,
+          partyName: l.name,
+          partyCode: code,
+          action: 'PARTY_CREATED',
+          categoryGroup: 'ADMIN',
+          entityType: partyKind === 'CUSTOMER' ? 'customer' : 'supplier',
+          entityId: customerId,
+          referenceType: partyKind,
+          referenceId: customerId,
+          referenceNo: code,
+          status: 'ACTIVE',
+          description: `إنشاء حساب من استيراد الأرصدة الافتتاحية: ${l.name}`,
+          after: { name: l.name, code },
+          eventKey: `PTY_CR:${customerId}`,
+        });
       }
       await postOpeningBalance(client, {
         companyId: input.companyId, userId: input.userId, kind: partyKind, subjectId: customerId!, currencyCode: cur,

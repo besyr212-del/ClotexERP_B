@@ -20,13 +20,14 @@ export async function insertPartyActivityLog(
     amount?: number | null;
     currencyCode?: string | null;
   },
-): Promise<void> {
-  await db.query(
+): Promise<string> {
+  const res = await db.query<{ id: string }>(
     `INSERT INTO party_activity_logs (
        company_id, party_type, party_id, party_name, activity_type,
        reference_type, reference_id, reference_no, amount, currency_code,
        description, created_by_user_id
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+     RETURNING id`,
     [
       input.companyId,
       input.partyType,
@@ -42,6 +43,7 @@ export async function insertPartyActivityLog(
       input.userId,
     ],
   );
+  return res.rows[0].id;
 }
 
 const clip = (v: unknown) => { const s = v == null || v === '' ? '—' : String(v); return s.length > 60 ? `${s.slice(0, 57)}…` : s; };

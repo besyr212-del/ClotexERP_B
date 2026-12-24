@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 import { CHECK_WAS_CLEARED, CHECK_EVENT_DATE, CHECK_NO_VOUCHER } from './partyStatementService.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
@@ -370,26 +371,71 @@ const fail = (m: string, code = 'VALIDATION') => Object.assign(new Error(m), { c
 
 export async function savePartyProfile(db: Db, companyId: string, userId: string, kind: PartyKind, partyId: string, p: ProfileInput) {
   const table = kind === 'CUSTOMER' ? 'customers' : 'suppliers';
-  if (!(await db.query(`SELECT 1 FROM ${table} WHERE id=$1 AND company_id=$2`, [partyId, companyId])).rows.length) throw fail('الطرف غير موجود', 'NOT_FOUND');
+  const partyRow = (await db.query<{ name: string; code: string | null }>(`SELECT name, code FROM ${table} WHERE id=$1 AND company_id=$2`, [partyId, companyId])).rows[0];
+  if (!partyRow) throw fail('الطرف غير موجود', 'NOT_FOUND');
   if (p.ownerUserId && !(await db.query('SELECT 1 FROM users WHERE id=$1 AND company_id=$2 AND is_active', [p.ownerUserId, companyId])).rows.length) throw fail('مسؤول المتابعة غير صالح');
   const limit = p.creditLimit ?? null, promised = p.promisedAmount ?? null;
   if (limit != null && (!(limit >= 0) || !p.creditLimitCurrency)) throw fail('حد الائتمان يحتاج مبلغاً صالحاً وعملته');
   if (promised != null && (!(promised >= 0) || !p.promisedCurrency)) throw fail('المبلغ الموعود يحتاج قيمة صالحة وعملته');
   if (p.expectedCollectionDate && !/^\d{4}-\d{2}-\d{2}$/.test(p.expectedCollectionDate)) throw fail('تاريخ التحصيل غير صالح');
-  await db.query(
+  const prev = (await db.query<{
+    owner_user_id: string | null; credit_limit: string | null; credit_limit_currency: string | null;
+    expected_collection_date: string | null; promised_amount: string | null; promised_currency: string | null;
+  }>(
+    `SELECT owner_user_id, credit_limit::text, credit_limit_currency, expected_collection_date::text, promised_amount::text, promised_currency
+       FROM party_collection_profiles WHERE company_id=$1 AND party_type=$2 AND party_id=$3`,
+    [companyId, kind, partyId],
+  )).rows[0];
+  const saved = (await db.query<{ sec: string }>(
     `INSERT INTO party_collection_profiles (company_id, party_type, party_id, owner_user_id, credit_limit, credit_limit_currency, expected_collection_date, promised_amount, promised_currency, updated_by_user_id, updated_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8,$9,$10,now())
      ON CONFLICT (company_id, party_type, party_id) DO UPDATE SET owner_user_id=EXCLUDED.owner_user_id, credit_limit=EXCLUDED.credit_limit, credit_limit_currency=EXCLUDED.credit_limit_currency,
-       expected_collection_date=EXCLUDED.expected_collection_date, promised_amount=EXCLUDED.promised_amount, promised_currency=EXCLUDED.promised_currency, updated_by_user_id=EXCLUDED.updated_by_user_id, updated_at=now()`,
-    [companyId, kind, partyId, p.ownerUserId ?? null, limit, limit != null ? p.creditLimitCurrency!.toUpperCase() : null, p.expectedCollectionDate ?? null, promised, promised != null ? p.promisedCurrency!.toUpperCase() : null, userId]);
+       expected_collection_date=EXCLUDED.expected_collection_date, promised_amount=EXCLUDED.promised_amount, promised_currency=EXCLUDED.promised_currency, updated_by_user_id=EXCLUDED.updated_by_user_id, updated_at=now()
+     RETURNING FLOOR(EXTRACT(EPOCH FROM updated_at))::bigint::text AS sec`,
+    [companyId, kind, partyId, p.ownerUserId ?? null, limit, limit != null ? p.creditLimitCurrency!.toUpperCase() : null, p.expectedCollectionDate ?? null, promised, promised != null ? p.promisedCurrency!.toUpperCase() : null, userId])).rows[0];
+  const nextCur = limit != null ? p.creditLimitCurrency!.toUpperCase() : null;
+  await recordPartyAuditEvent(db, {
+    companyId, userId, partyType: kind, partyId, partyName: partyRow.name, partyCode: partyRow.code,
+    action: 'PARTY_PROFILE', categoryGroup: 'ADMIN', entityType: 'party_collection_profile', entityId: partyId,
+    referenceType: kind, referenceId: partyId, referenceNo: partyRow.code, status: 'ACTIVE',
+    amount: limit, currencyCode: nextCur,
+    description: `تحديث ملف المتابعة${limit != null ? ` — سقف الائتمان: ${limit} ${nextCur ?? ''}` : ''}`,
+    before: prev ? {
+      ownerUserId: prev.owner_user_id,
+      creditLimit: prev.credit_limit != null ? Number(prev.credit_limit) : null,
+      creditLimitCurrency: prev.credit_limit_currency,
+      expectedCollectionDate: prev.expected_collection_date,
+      promisedAmount: prev.promised_amount != null ? Number(prev.promised_amount) : null,
+      promisedCurrency: prev.promised_currency,
+    } : null,
+    after: {
+      ownerUserId: p.ownerUserId ?? null,
+      creditLimit: limit,
+      creditLimitCurrency: nextCur,
+      expectedCollectionDate: p.expectedCollectionDate ?? null,
+      promisedAmount: promised,
+      promisedCurrency: promised != null ? p.promisedCurrency!.toUpperCase() : null,
+    },
+    eventKey: `COL_PROF:${partyId}:${saved?.sec ?? Math.floor(Date.now() / 1000)}`,
+  });
 }
 
 export async function addPartyNote(db: Db, companyId: string, userId: string, kind: PartyKind, partyId: string, note: string) {
   const text = note.trim();
   if (!text || text.length > 2000) throw fail('نص الملاحظة مطلوب (حتى 2000 حرف)');
   const table = kind === 'CUSTOMER' ? 'customers' : 'suppliers';
-  if (!(await db.query(`SELECT 1 FROM ${table} WHERE id=$1 AND company_id=$2`, [partyId, companyId])).rows.length) throw fail('الطرف غير موجود', 'NOT_FOUND');
-  await db.query('INSERT INTO party_collection_notes (company_id, party_type, party_id, note, created_by_user_id) VALUES ($1,$2,$3,$4,$5)', [companyId, kind, partyId, text, userId]);
+  const partyRow = (await db.query<{ name: string; code: string | null }>(`SELECT name, code FROM ${table} WHERE id=$1 AND company_id=$2`, [partyId, companyId])).rows[0];
+  if (!partyRow) throw fail('الطرف غير موجود', 'NOT_FOUND');
+  const ins = (await db.query<{ id: string }>(
+    'INSERT INTO party_collection_notes (company_id, party_type, party_id, note, created_by_user_id) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+    [companyId, kind, partyId, text, userId],
+  )).rows[0];
+  await recordPartyAuditEvent(db, {
+    companyId, userId, partyType: kind, partyId, partyName: partyRow.name, partyCode: partyRow.code,
+    action: 'COLLECTION_NOTE', categoryGroup: 'ADMIN', entityType: 'party_collection_note', entityId: ins.id,
+    referenceType: kind, referenceId: partyId, referenceNo: partyRow.code, status: 'ACTIVE',
+    description: text, after: { note: text }, eventKey: `COL_NOTE:${ins.id}`,
+  });
 }
 
 export async function listPartyNotes(db: Db, companyId: string, kind: PartyKind, partyId: string) {

@@ -58,10 +58,18 @@ export const partyBalanceRoutes: FastifyPluginAsync = async (app) => {
         promisedAmount: z.number().nonnegative().nullable().optional(), promisedCurrency: z.string().min(1).max(8).nullable().optional(),
       }).strict().safeParse(req.body);
       if (!parsed.success) return sendError(reply, 400, 'بيانات المتابعة غير صالحة', 'VALIDATION');
+      const client = await getPool().connect();
       try {
-        await savePartyProfile(getPool(), req.user!.companyId, req.user!.sub, kind, (req.params as { id: string }).id, parsed.data);
+        await client.query('BEGIN');
+        await savePartyProfile(client, req.user!.companyId, req.user!.sub, kind, (req.params as { id: string }).id, parsed.data);
+        await client.query('COMMIT');
         return { ok: true };
-      } catch (e) { return handle(reply, e); }
+      } catch (e) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        return handle(reply, e);
+      } finally {
+        client.release();
+      }
     });
 
     if (kind === 'CUSTOMER') app.get(`/${seg}/:id/cheques`, async (req) => ({ ok: true, data: await listPartyCheques(getPool(), req.user!.companyId, (req.params as { id: string }).id) }));
@@ -71,10 +79,18 @@ export const partyBalanceRoutes: FastifyPluginAsync = async (app) => {
     app.post(`/${seg}/:id/notes`, async (req, reply) => {
       const parsed = z.object({ note: z.string().min(1).max(2000) }).strict().safeParse(req.body);
       if (!parsed.success) return sendError(reply, 400, 'نص الملاحظة غير صالح', 'VALIDATION');
+      const client = await getPool().connect();
       try {
-        await addPartyNote(getPool(), req.user!.companyId, req.user!.sub, kind, (req.params as { id: string }).id, parsed.data.note);
+        await client.query('BEGIN');
+        await addPartyNote(client, req.user!.companyId, req.user!.sub, kind, (req.params as { id: string }).id, parsed.data.note);
+        await client.query('COMMIT');
         return reply.code(201).send({ ok: true });
-      } catch (e) { return handle(reply, e); }
+      } catch (e) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        return handle(reply, e);
+      } finally {
+        client.release();
+      }
     });
   }
 };

@@ -4,6 +4,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest, canEditDirect, canSeeCustomerFinance, canSeeFinance } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { insertPartyActivityLog } from '../services/partyActivityLogService.js';
+import { recordPartyAuditEvent } from '../services/partyAuditLogService.js';
 
 type Kind = 'CUSTOMER' | 'SUPPLIER';
 
@@ -91,7 +92,17 @@ export function partyMetaRoutes(kind: Kind): FastifyPluginAsync {
       if (!p.success) return sendError(reply, 400, p.error.issues[0]?.message ?? 'بيانات غير صالحة', 'VALIDATION');
       const party = await assertParty(companyId, id.data);
       if (!party) return sendError(reply, 404, kind === 'CUSTOMER' ? 'العميل غير موجود' : 'المورد غير موجود', 'NOT_FOUND');
-      await insertPartyActivityLog(getPool(), { companyId, partyType: kind, partyId: id.data, partyName: party.name, activityType: 'NOTE', description: p.data.text, userId: sub });
+      const client = await getPool().connect();
+      try {
+        await client.query('BEGIN');
+        const partyLogId = await insertPartyActivityLog(client, { companyId, partyType: kind, partyId: id.data, partyName: party.name, activityType: 'NOTE', description: p.data.text, userId: sub });
+        await recordPartyAuditEvent(client, {
+          companyId, userId: sub, partyType: kind, partyId: id.data, partyName: party.name,
+          action: 'NOTE', categoryGroup: 'ADMIN', entityType: kind === 'CUSTOMER' ? 'customer' : 'supplier', entityId: id.data,
+          status: 'ACTIVE', description: p.data.text, after: { note: p.data.text }, partyLogId,
+        });
+        await client.query('COMMIT');
+      } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
       return reply.code(201).send({ ok: true });
     });
     app.post('/:id/attachments', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -105,7 +116,12 @@ export function partyMetaRoutes(kind: Kind): FastifyPluginAsync {
       try {
         await client.query('BEGIN');
         const r = await client.query('INSERT INTO party_attachments (company_id, party_kind, party_id, title, url, created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [companyId, kind, id.data, p.data.title, p.data.url, sub]);
-        await insertPartyActivityLog(client, { companyId, partyType: kind, partyId: id.data, partyName: party.name, activityType: 'ATTACHMENT_ADDED', description: `إضافة مرفق «${p.data.title}»`, userId: sub });
+        const partyLogId = await insertPartyActivityLog(client, { companyId, partyType: kind, partyId: id.data, partyName: party.name, activityType: 'ATTACHMENT_ADDED', description: `إضافة مرفق «${p.data.title}»`, userId: sub });
+        await recordPartyAuditEvent(client, {
+          companyId, userId: sub, partyType: kind, partyId: id.data, partyName: party.name,
+          action: 'ATTACHMENT_ADDED', categoryGroup: 'ADMIN', entityType: 'party_attachment', entityId: r.rows[0].id,
+          status: 'ACTIVE', description: `إضافة مرفق «${p.data.title}»`, after: { title: p.data.title }, partyLogId,
+        });
         await client.query('COMMIT');
         return reply.code(201).send({ ok: true, data: { id: r.rows[0].id } });
       } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
@@ -122,7 +138,12 @@ export function partyMetaRoutes(kind: Kind): FastifyPluginAsync {
         await client.query('BEGIN');
         const r = await client.query('UPDATE party_attachments SET removed_at=now(), removed_by=$5 WHERE id=$1 AND company_id=$2 AND party_kind=$3 AND party_id=$4 AND removed_at IS NULL RETURNING title', [aid.data, companyId, kind, id.data, sub]);
         if (!r.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 404, 'المرفق غير موجود', 'NOT_FOUND'); }
-        await insertPartyActivityLog(client, { companyId, partyType: kind, partyId: id.data, partyName: party.name, activityType: 'ATTACHMENT_REMOVED', description: `إزالة مرفق «${r.rows[0].title}»`, userId: sub });
+        const partyLogId = await insertPartyActivityLog(client, { companyId, partyType: kind, partyId: id.data, partyName: party.name, activityType: 'ATTACHMENT_REMOVED', description: `إزالة مرفق «${r.rows[0].title}»`, userId: sub });
+        await recordPartyAuditEvent(client, {
+          companyId, userId: sub, partyType: kind, partyId: id.data, partyName: party.name,
+          action: 'ATTACHMENT_REMOVED', categoryGroup: 'ADMIN', entityType: 'party_attachment', entityId: aid.data,
+          status: 'DELETED', description: `إزالة مرفق «${r.rows[0].title}»`, before: { title: r.rows[0].title }, after: { removed: true }, partyLogId,
+        });
         await client.query('COMMIT');
         return reply.send({ ok: true });
       } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
@@ -156,7 +177,12 @@ export function partyMetaRoutes(kind: Kind): FastifyPluginAsync {
           `INSERT INTO party_locations (company_id, party_kind, party_id, name, maps_url, is_primary, sort_order, created_by)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, name, maps_url, is_primary, sort_order`,
           [companyId, kind, id.data, p.data.name, p.data.mapsUrl.trim(), makePrimary, has.rows[0].n + 1, sub]);
-        await insertPartyActivityLog(client, { companyId, partyType: kind, partyId: id.data, partyName: party.name, activityType: 'LOCATION_ADDED', description: `إضافة موقع «${p.data.name}»`, userId: sub });
+        const partyLogId = await insertPartyActivityLog(client, { companyId, partyType: kind, partyId: id.data, partyName: party.name, activityType: 'LOCATION_ADDED', description: `إضافة موقع «${p.data.name}»`, userId: sub });
+        await recordPartyAuditEvent(client, {
+          companyId, userId: sub, partyType: kind, partyId: id.data, partyName: party.name,
+          action: 'LOCATION_ADDED', categoryGroup: 'ADMIN', entityType: 'party_location', entityId: r.rows[0].id,
+          status: 'ACTIVE', description: `إضافة موقع «${p.data.name}»`, after: { name: p.data.name, isPrimary: makePrimary }, partyLogId,
+        });
         await client.query('COMMIT');
         return reply.code(201).send({ ok: true, data: r.rows[0] });
       } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
@@ -173,7 +199,10 @@ export function partyMetaRoutes(kind: Kind): FastifyPluginAsync {
       const client = await getPool().connect();
       try {
         await client.query('BEGIN');
-        const cur = await client.query(`SELECT id, is_primary FROM party_locations WHERE id=$1 AND company_id=$2 AND party_kind=$3 AND party_id=$4 AND is_active FOR UPDATE`, [lid.data, companyId, kind, id.data]);
+        const cur = await client.query<{ id: string; name: string; maps_url: string; is_primary: boolean }>(
+          `SELECT id, name, maps_url, is_primary FROM party_locations WHERE id=$1 AND company_id=$2 AND party_kind=$3 AND party_id=$4 AND is_active FOR UPDATE`,
+          [lid.data, companyId, kind, id.data],
+        );
         if (!cur.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 404, 'الموقع غير موجود', 'NOT_FOUND'); }
         if (p.data.isPrimary === true) await client.query(`UPDATE party_locations SET is_primary=false, updated_at=now() WHERE company_id=$1 AND party_kind=$2 AND party_id=$3 AND is_primary AND id<>$4`, [companyId, kind, id.data, lid.data]);
         const deactivating = p.data.isActive === false;
@@ -183,7 +212,17 @@ export function partyMetaRoutes(kind: Kind): FastifyPluginAsync {
         if (deactivating && cur.rows[0].is_primary) {
           await client.query(`UPDATE party_locations SET is_primary=true, updated_at=now() WHERE id=(SELECT id FROM party_locations WHERE company_id=$1 AND party_kind=$2 AND party_id=$3 AND is_active ORDER BY sort_order, created_at LIMIT 1)`, [companyId, kind, id.data]);
         }
-        await insertPartyActivityLog(client, { companyId, partyType: kind, partyId: id.data, partyName: party.name, activityType: deactivating ? 'LOCATION_REMOVED' : 'LOCATION_UPDATED', description: deactivating ? 'إلغاء موقع' : 'تعديل موقع', userId: sub });
+        const locName = p.data.name ?? cur.rows[0].name;
+        const partyLogId = await insertPartyActivityLog(client, { companyId, partyType: kind, partyId: id.data, partyName: party.name, activityType: deactivating ? 'LOCATION_REMOVED' : 'LOCATION_UPDATED', description: deactivating ? `إلغاء موقع «${cur.rows[0].name}»` : `تعديل موقع «${locName}»`, userId: sub });
+        await recordPartyAuditEvent(client, {
+          companyId, userId: sub, partyType: kind, partyId: id.data, partyName: party.name,
+          action: deactivating ? 'LOCATION_REMOVED' : 'LOCATION_UPDATED', categoryGroup: 'ADMIN',
+          entityType: 'party_location', entityId: lid.data, status: deactivating ? 'INACTIVE' : 'ACTIVE',
+          description: deactivating ? `إلغاء موقع «${cur.rows[0].name}»` : `تعديل موقع «${locName}»`,
+          before: { name: cur.rows[0].name, isPrimary: cur.rows[0].is_primary, isActive: true },
+          after: { name: locName, isPrimary: deactivating ? false : (p.data.isPrimary ?? cur.rows[0].is_primary), isActive: !deactivating },
+          partyLogId,
+        });
         await client.query('COMMIT');
       } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
       return reply.send({ ok: true });

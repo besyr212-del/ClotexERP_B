@@ -31,6 +31,8 @@ import { ApiRequestError } from '../lib/api/client';
 import { useToast } from '../components/NonBlockingToast';
 import { focusNextFormControl } from '../lib/forms/enterNavigation';
 import { useNavigate } from 'react-router-dom';
+import { History } from 'lucide-react';
+import { canAccessRoute } from '../lib/permissionNav';
 import { getCustomerStatement } from '../lib/api/partyStatementsApi';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { PartyLocations } from '../components/parties/PartyLocations';
@@ -497,6 +499,14 @@ export const Customers = () => {
         className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-xs font-bold text-slate-700 transition hover:bg-slate-200">
         <FileText className="h-3.5 w-3.5" /> الملف
       </button>
+      {canAccessRoute(me, '/customers/log') && <button
+        onClick={() => navigate(`/customers/log?partyId=${encodeURIComponent(c.id)}`)}
+        data-testid="customer-audit-log-btn"
+        title="سجل العمليات"
+        className="inline-flex items-center gap-1 rounded-lg bg-purple-50 px-2 py-1 text-xs font-bold text-[#4C3890] transition hover:bg-purple-100"
+      >
+        <History className="h-3.5 w-3.5" /> سجل العمليات
+      </button>}
       {showFinance && <button
         onClick={() => navigate(`/customers/statement?customerId=${encodeURIComponent(c.id)}`)}
         title={t('table.statementActionTitle')}

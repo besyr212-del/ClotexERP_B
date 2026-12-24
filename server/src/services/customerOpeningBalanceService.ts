@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { ensureCompanyOpeningBalanceGlAccount, getGlAccountIdByKey, GL_KEYS } from './glCoaService.js';
 import { assertImportCurrencyMatchesBranch } from './nativeLedgerPolicy.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'DUPLICATE';
 
@@ -104,6 +105,17 @@ export async function postCustomerOpeningBalance(
      VALUES ($1,$2,2,$3,$4,$5,$6,$7)`,
     [input.companyId, entryId, equityId, description, equityDebit, equityCredit, currencyCode],
   );
+
+  await recordPartyAuditEvent(client, {
+    companyId: input.companyId, userId: input.userId, partyType: 'CUSTOMER', partyId: input.customerId, partyName: customerName,
+    action: 'OPENING_BALANCE_POSTED', categoryGroup: 'FINANCIAL', entityType: 'journal_entry', entityId: entryId,
+    referenceType: 'OPENING_BALANCE', referenceId: entryId, referenceNo: entryNo,
+    status: 'CONFIRMED', amount, currencyCode,
+    financialDelta: input.direction === 'DEBIT' ? amount : -amount,
+    description: `${description} (${entryNo}) — ${amount} ${currencyCode}`,
+    after: { entryNo, direction: input.direction, amount, currencyCode, asOfDate: input.asOfDate },
+    eventKey: `CUS_OB:${entryId}`,
+  });
 
   return { journalEntryId: entryId, entryNo };
 }

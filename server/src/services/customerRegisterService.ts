@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { CUSTOMER_LEDGER } from './partyBalancesService.js';
 import { insertPartyActivityLog } from './partyActivityLogService.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 
@@ -132,11 +133,20 @@ export async function setCustomerCategories(
   const fmt = (names: string[]) => (names.length ? names.sort().join('، ') : UNCLASSIFIED_NAME);
   const beforeNames = before.map((b) => b.name);
   const afterNames = valid.map((v) => v.name);
-  await insertPartyActivityLog(db, {
+  const desc = `${opts.bulk ? 'تصنيف جماعي' : 'تعديل تصنيف العميل'}: من «${fmt([...beforeNames])}» إلى «${fmt([...afterNames])}»`;
+  const partyLogId = await insertPartyActivityLog(db, {
     companyId, partyType: 'CUSTOMER', partyId: customerId, partyName: cust.rows[0].name,
     activityType: 'CATEGORY_CHANGED',
-    description: `${opts.bulk ? 'تصنيف جماعي' : 'تعديل تصنيف العميل'}: من «${fmt([...beforeNames])}» إلى «${fmt([...afterNames])}»`,
+    description: desc,
     userId,
+  });
+  await recordPartyAuditEvent(db, {
+    companyId, userId, partyType: 'CUSTOMER', partyId: customerId, partyName: cust.rows[0].name,
+    action: 'CATEGORY_CHANGED', categoryGroup: 'ADMIN', entityType: 'customer', entityId: customerId,
+    referenceType: 'CUSTOMER', referenceId: customerId, status: 'ACTIVE', description: desc,
+    before: { categories: beforeNames },
+    after: { categories: afterNames },
+    partyLogId,
   });
   return { changed: true, before: beforeNames, after: afterNames };
 }

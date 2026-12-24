@@ -9,7 +9,7 @@ const user = (matrix: string[]): U => ({ role: 'manager', permMode: 'CUSTOM', pe
 // كل صفحات التطبيق الفعلية (من App.tsx) — أي صفحة جديدة بلا تصنيف تُكسر هذا الاختبار فيُحسم أمرها صراحةً.
 const routes = [...readFileSync(new URL('../App.tsx', import.meta.url), 'utf8').matchAll(/<Route path="([^"]+)"/g)].map((m) => (m[1].startsWith('/') ? m[1] : '/' + m[1])).filter((p) => p !== '/*' && p !== '/login');
 
-const ALL_MODULES = ['inventory.print_log', 'finance.period_lock', 'samples', 'samples.tech', 'samples.costing', 'samples.execution', 'directmfg', 'purchases.receiving', 'management', 'dashboard', 'reports', 'customers', 'customers.balances', 'suppliers.balances', 'orders', 'sales.invoices', 'sales.returns', 'cartela', 'cartela.custody', 'suppliers', 'purchases.invoices', 'purchases.import', 'inventory.items', 'inventory.rolls', 'inventory.yarn', 'inventory.transfers', 'inventory.stock_cut', 'inspection.send', 'inspection.work', 'inspection.approve', 'inspection.disposal', 'inspection.settings', 'inspection.reports', 'inventory.waste', 'inventory.warehouses', 'inventory.movements', 'treasury.cashboxes', 'treasury.vouchers', 'treasury.checks', 'treasury.exchange', 'finance.expenses', 'finance.ledger', 'finance.accounts', 'finance.account_balances', 'finance.direct_accounts', 'finance.custody', 'finance.custody_settlements', 'finance.gl_reports', 'hr.payroll', 'hr.attendance', 'manufacturing.dashboard', 'manufacturing.reference', 'external.jobs', 'external.entry', 'external.matching', 'external.billing', 'external.supplier_services', 'inventory.taxonomy', 'inventory.entry_conflicts', 'inventory.roll_unit', 'treasury.partners', 'inventory.reservations', 'inventory.reservations_accounting', 'inventory.reservations_send', 'inventory.reservations_rolls', 'inventory.reservations_order', 'inventory.reservations_extend', 'partners', 'system.settings', 'system.users'];
+const ALL_MODULES = ['inventory.print_log', 'finance.period_lock', 'samples', 'samples.tech', 'samples.costing', 'samples.execution', 'directmfg', 'purchases.receiving', 'management', 'dashboard', 'reports', 'customers', 'customers.balances', 'customers.audit_log', 'suppliers.balances', 'suppliers.audit_log', 'orders', 'sales.invoices', 'sales.returns', 'cartela', 'cartela.custody', 'suppliers', 'purchases.invoices', 'purchases.import', 'inventory.items', 'inventory.rolls', 'inventory.yarn', 'inventory.transfers', 'inventory.stock_cut', 'inspection.send', 'inspection.work', 'inspection.approve', 'inspection.disposal', 'inspection.settings', 'inspection.reports', 'inventory.waste', 'inventory.warehouses', 'inventory.movements', 'treasury.cashboxes', 'treasury.vouchers', 'treasury.checks', 'treasury.exchange', 'finance.expenses', 'finance.ledger', 'finance.accounts', 'finance.account_balances', 'finance.direct_accounts', 'finance.custody', 'finance.custody_settlements', 'finance.gl_reports', 'hr.payroll', 'hr.attendance', 'manufacturing.dashboard', 'manufacturing.reference', 'external.jobs', 'external.entry', 'external.matching', 'external.billing', 'external.supplier_services', 'inventory.taxonomy', 'inventory.entry_conflicts', 'inventory.roll_unit', 'treasury.partners', 'inventory.reservations', 'inventory.reservations_accounting', 'inventory.reservations_send', 'inventory.reservations_rolls', 'inventory.reservations_order', 'inventory.reservations_extend', 'partners', 'system.settings', 'system.users'];
 
 test('every app page is either classified or explicitly open (no silent leaks)', () => {
   assert.ok(routes.length > 60, 'تم استخراج المسارات');
@@ -31,7 +31,7 @@ test('account without HR never sees or opens any HR page', () => {
 test('ungranted section never appears: only granted modules are reachable', () => {
   const onlySales = user(['p:sales.invoices.view', 'p:customers.view']);
   assert.equal(canAccessRoute(onlySales, '/invoices/sales'), true);
-  for (const p of ['/treasury/safes', '/bonds/payment', '/expenses', '/manufacturing', '/inventory-hub', '/partners', '/reports', '/chart-of-accounts', '/journal', '/suppliers', '/hr']) {
+  for (const p of ['/treasury/safes', '/bonds/payment', '/expenses', '/manufacturing', '/inventory-hub', '/partners', '/reports', '/chart-of-accounts', '/journal', '/suppliers', '/hr', '/customers/log', '/suppliers/log']) {
     assert.equal(canAccessRoute(onlySales, p), false, p);
   }
   assert.equal(canAccessRoute(onlySales, '/some/unknown/new/page'), false, 'مسار مجهول = رفض افتراضي');
@@ -49,9 +49,9 @@ test('role mode and admin keep the previous behaviour', () => {
 });
 
 test('sticker print log and period lock pages follow their own grants for custom accounts', () => {
-  for (const [path, mod] of [['/inventory/print-log', 'inventory.print_log'], ['/accounting-period-lock', 'finance.period_lock']]) {
+  for (const [path, mod] of [['/inventory/print-log', 'inventory.print_log'], ['/accounting-period-lock', 'finance.period_lock'], ['/customers/log', 'customers.audit_log'], ['/suppliers/log', 'suppliers.audit_log']]) {
     assert.equal(canAccessRoute(user([]), path), false, path + ' بلا منحة');
-    assert.equal(canAccessRoute(user(['p:inventory.rolls.view', 'p:customers.view']), path), false, path + ' بمنح أخرى');
+    assert.equal(canAccessRoute(user(['p:inventory.rolls.view', 'p:customers.view', 'p:suppliers.view']), path), false, path + ' بمنح أخرى');
     assert.equal(canAccessRoute(user([`p:${mod}.view`]), path), true, path + ' بمنحتها');
   }
 });

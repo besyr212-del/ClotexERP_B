@@ -27,6 +27,7 @@ import {
 } from './invoiceAmountHelpers.js';
 import { isStatementImportLineMetadata } from './statementImportSaleLines.js';
 import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 const EPS = INVOICE_AMOUNT_EPS;
 
@@ -958,6 +959,26 @@ export async function createSalesInvoice(
       cashboxId: d.cashboxId ?? null,
       partyNameForVoucher: d.partyNameForVoucher?.trim() || null,
     });
+  } else {
+    await recordPartyAuditEvent(client, {
+      companyId,
+      userId,
+      partyType: 'CUSTOMER',
+      partyId: d.customerId,
+      action: 'INVOICE_CREATED',
+      categoryGroup: 'FINANCIAL',
+      entityType: 'sales_invoice',
+      entityId: invoiceId,
+      referenceType: 'SALE_INVOICE',
+      referenceId: invoiceId,
+      referenceNo: invoiceNo,
+      status: 'DRAFT',
+      amount: d.totalAmount,
+      currencyCode,
+      description: `إنشاء مسودة فاتورة بيع رقم ${invoiceNo}`,
+      after: { invoiceNo, subtotal: d.subtotal, discountTotal: d.discountTotal, taxTotal: d.taxTotal, totalAmount: d.totalAmount, currencyCode },
+      eventKey: `SI_CR:${invoiceId}`,
+    });
   }
 
   const st = await client.query<{ document_status: string }>(
@@ -1061,6 +1082,7 @@ export async function updateSalesInvoiceDraft(
   userId: string | null,
   invoiceId: string,
   raw: unknown,
+  opts: { skipAuditLog?: boolean } = {},
 ): Promise<void> {
   await assertFreshVersion(client, 'sales_invoices', companyId, invoiceId, null, true);
   const parsed = salesInvoiceUpdateDraftSchema.safeParse(raw);
@@ -1070,6 +1092,8 @@ export async function updateSalesInvoiceDraft(
 
   const cur = await client.query<{
     document_status: string;
+    invoice_no: string;
+    customer_id: string;
     currency_code: string;
     exchange_rate_to_usd: string;
     usd_converted: boolean;
@@ -1080,7 +1104,7 @@ export async function updateSalesInvoiceDraft(
     paid_amount: string;
     remaining_amount: string;
   }>(
-    `SELECT document_status, currency_code, exchange_rate_to_usd, usd_converted, subtotal, discount_total, tax_total, total_amount, paid_amount, remaining_amount
+    `SELECT document_status, invoice_no, customer_id, currency_code, exchange_rate_to_usd, usd_converted, subtotal, discount_total, tax_total, total_amount, paid_amount, remaining_amount
      FROM sales_invoices
      WHERE id=$1 AND company_id=$2
      FOR UPDATE`,
@@ -1214,7 +1238,44 @@ export async function updateSalesInvoiceDraft(
     await syncDraftSalesInvoiceRollReservations(client, companyId, userId, invoiceId, { previousRollIds });
   }
 
-  // مسودة: لا يُشترط السعر هنا (يُشترط عند التأكيد).
+  if (!opts.skipAuditLog) {
+    const nextInvoiceNo = d.invoiceNo?.trim() || current.invoice_no;
+    const nextCustomerId = d.customerId ?? current.customer_id;
+    await recordPartyAuditEvent(client, {
+      companyId,
+      userId,
+      partyType: 'CUSTOMER',
+      partyId: nextCustomerId,
+      action: 'INVOICE_DRAFT_UPDATED',
+      categoryGroup: 'FINANCIAL',
+      entityType: 'sales_invoice',
+      entityId: invoiceId,
+      referenceType: 'SALE_INVOICE',
+      referenceId: invoiceId,
+      referenceNo: nextInvoiceNo,
+      status: 'DRAFT',
+      amount: nextTotal,
+      currencyCode: nextCurrency,
+      financialDelta: Math.round((nextTotal - Number(current.total_amount)) * 100) / 100,
+      description: `تعديل مسودة فاتورة بيع رقم ${nextInvoiceNo} (${nextTotal} ${nextCurrency})`,
+      before: {
+        invoiceNo: current.invoice_no,
+        subtotal: Number(current.subtotal),
+        discountTotal: Number(current.discount_total),
+        taxTotal: Number(current.tax_total),
+        totalAmount: Number(current.total_amount),
+        currencyCode: current.currency_code,
+      },
+      after: {
+        invoiceNo: nextInvoiceNo,
+        subtotal: nextSubtotal,
+        discountTotal: nextDiscount,
+        taxTotal: nextTax,
+        totalAmount: nextTotal,
+        currencyCode: nextCurrency,
+      },
+    });
+  }
 }
 
 export type SalesInvoiceEditBlock = {
@@ -1448,6 +1509,14 @@ export async function updateSalesInvoiceConfirmed(
     throw Object.assign(new Error('إجمالي الفاتورة بعد التعديل أقل من المبلغ المقبوض'), { code: 'VALIDATION' });
   }
 
+  const prevSnapshot = {
+    subtotal: Number(inv.subtotal),
+    discountTotal: Number(inv.discount_total),
+    taxTotal: Number(inv.tax_total),
+    totalAmount: Number(inv.total_amount),
+    currencyCode: String(inv.currency_code || 'USD'),
+  };
+
   const invoiceNo = String(inv.invoice_no);
   await restoreConfirmedSalesStockForEdit(client, companyId, userId, invoiceId, invoiceNo);
   await clearAndRepostSalesInvoiceGl(client, companyId, userId, invoiceId, invoiceNo);
@@ -1466,11 +1535,11 @@ export async function updateSalesInvoiceConfirmed(
     customerId: String(inv.customer_id),
     paidAmount: 0,
   };
-  await updateSalesInvoiceDraft(client, companyId, userId, invoiceId, safeUpdate);
-  await confirmSalesInvoice(client, companyId, userId, invoiceId);
+  await updateSalesInvoiceDraft(client, companyId, userId, invoiceId, safeUpdate, { skipAuditLog: true });
+  await confirmSalesInvoice(client, companyId, userId, invoiceId, { skipAuditLog: true });
 
-  const refreshed = await client.query<{ total_amount: string; exchange_rate_to_usd: string; usd_converted: boolean }>(
-    `SELECT total_amount, exchange_rate_to_usd, usd_converted FROM sales_invoices WHERE id=$1 AND company_id=$2`,
+  const refreshed = await client.query<{ total_amount: string; subtotal: string; discount_total: string; tax_total: string; currency_code: string; exchange_rate_to_usd: string; usd_converted: boolean }>(
+    `SELECT total_amount, subtotal, discount_total, tax_total, currency_code, exchange_rate_to_usd, usd_converted FROM sales_invoices WHERE id=$1 AND company_id=$2`,
     [invoiceId, companyId],
   );
   const finalTotal = Number(refreshed.rows[0].total_amount);
@@ -1491,6 +1560,33 @@ export async function updateSalesInvoiceConfirmed(
       userId,
     ],
   );
+
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: 'CUSTOMER',
+    partyId: String(inv.customer_id),
+    action: 'INVOICE_CONFIRMED_UPDATED',
+    categoryGroup: 'FINANCIAL',
+    entityType: 'sales_invoice',
+    entityId: invoiceId,
+    referenceType: 'SALE_INVOICE',
+    referenceId: invoiceId,
+    referenceNo: invoiceNo,
+    status: 'CONFIRMED',
+    amount: finalTotal,
+    currencyCode: refreshed.rows[0].currency_code,
+    financialDelta: Math.round((finalTotal - prevSnapshot.totalAmount) * 100) / 100,
+    description: `تعديل فاتورة مبيعات مؤكدة رقم ${invoiceNo} (${prevSnapshot.totalAmount} ← ${finalTotal} ${refreshed.rows[0].currency_code})`,
+    before: prevSnapshot,
+    after: {
+      subtotal: Number(refreshed.rows[0].subtotal),
+      discountTotal: Number(refreshed.rows[0].discount_total),
+      taxTotal: Number(refreshed.rows[0].tax_total),
+      totalAmount: finalTotal,
+      currencyCode: refreshed.rows[0].currency_code,
+    },
+  });
 }
 
 /**
@@ -1616,18 +1712,38 @@ async function confirmYarnSalesLine(
   return { quantityKg: qtyKg, unitCostPerKg: costSnapshot.costUnitPriceUsd ?? uc };
 }
 
-export async function deleteSalesInvoiceDraft(client: PoolClient, companyId: string, invoiceId: string): Promise<void> {
-  const cur = await client.query<{ document_status: string }>(
-    `SELECT document_status FROM sales_invoices WHERE id=$1 AND company_id=$2`,
+export async function deleteSalesInvoiceDraft(client: PoolClient, companyId: string, invoiceId: string, userId: string | null = null): Promise<void> {
+  const cur = await client.query<{ document_status: string; invoice_no: string; customer_id: string; total_amount: string; currency_code: string }>(
+    `SELECT document_status, invoice_no, customer_id, total_amount, currency_code FROM sales_invoices WHERE id=$1 AND company_id=$2`,
     [invoiceId, companyId],
   );
   if (!cur.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
   if (cur.rows[0].document_status !== 'DRAFT') {
     throw Object.assign(new Error('لا يمكن حذف فاتورة مؤكدة. استخدم الإلغاء.'), { code: 'INVALID_STATE' });
   }
-  await releaseAllDraftSalesInvoiceRollReservations(client, companyId, null, invoiceId);
+  await releaseAllDraftSalesInvoiceRollReservations(client, companyId, userId, invoiceId);
   await onSalesInvoiceDraftDeletedForReservation(client, companyId, invoiceId);
   await client.query(`DELETE FROM sales_invoices WHERE id=$1 AND company_id=$2`, [invoiceId, companyId]);
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: 'CUSTOMER',
+    partyId: cur.rows[0].customer_id,
+    action: 'INVOICE_DRAFT_DELETED',
+    categoryGroup: 'FINANCIAL',
+    entityType: 'sales_invoice',
+    entityId: invoiceId,
+    referenceType: 'SALE_INVOICE',
+    referenceId: invoiceId,
+    referenceNo: cur.rows[0].invoice_no,
+    status: 'DELETED',
+    amount: Number(cur.rows[0].total_amount),
+    currencyCode: cur.rows[0].currency_code,
+    financialDelta: 0,
+    description: `حذف مسودة فاتورة مبيعات رقم ${cur.rows[0].invoice_no}`,
+    before: { documentStatus: 'DRAFT', invoiceNo: cur.rows[0].invoice_no, totalAmount: Number(cur.rows[0].total_amount), currencyCode: cur.rows[0].currency_code },
+    after: { documentStatus: 'DELETED' },
+  });
 }
 
 /**
@@ -1640,8 +1756,8 @@ export async function cancelSalesInvoiceDraft(
   opts: { keepReservationLink?: boolean } = {},
 ): Promise<{ invoiceNo: string }> {
   await lockInvoiceReservation(client, companyId, invoiceId);
-  const cur = await client.query<{ document_status: string; invoice_no: string }>(
-    `SELECT document_status, invoice_no FROM sales_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`, [invoiceId, companyId]);
+  const cur = await client.query<{ document_status: string; invoice_no: string; customer_id: string; total_amount: string; currency_code: string }>(
+    `SELECT document_status, invoice_no, customer_id, total_amount, currency_code FROM sales_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`, [invoiceId, companyId]);
   if (!cur.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
   if (cur.rows[0].document_status !== 'DRAFT') {
     throw Object.assign(new Error('لا يمكن إلغاء فاتورة مؤكدة من هنا. استخدم إلغاء الفاتورة المؤكدة.'), { code: 'INVALID_STATE' });
@@ -1651,6 +1767,28 @@ export async function cancelSalesInvoiceDraft(
   await client.query(
     `UPDATE sales_invoices SET document_status='VOIDED', voided_at=now(), void_reason=$3, voided_by_user_id=$4, goods_delivered_at=NULL, updated_by_user_id=$4, updated_at=now()
       WHERE id=$1 AND company_id=$2`, [invoiceId, companyId, reason.trim() || 'إلغاء مسودة', userId]);
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: 'CUSTOMER',
+    partyId: cur.rows[0].customer_id,
+    action: 'INVOICE_VOIDED',
+    categoryGroup: 'FINANCIAL',
+    entityType: 'sales_invoice',
+    entityId: invoiceId,
+    referenceType: 'SALE_INVOICE',
+    referenceId: invoiceId,
+    referenceNo: cur.rows[0].invoice_no,
+    status: 'VOIDED',
+    amount: Number(cur.rows[0].total_amount),
+    currencyCode: cur.rows[0].currency_code,
+    financialDelta: 0,
+    reason: reason.trim() || 'إلغاء مسودة',
+    description: `إلغاء مسودة فاتورة مبيعات رقم ${cur.rows[0].invoice_no}`,
+    before: { documentStatus: 'DRAFT', totalAmount: Number(cur.rows[0].total_amount), currencyCode: cur.rows[0].currency_code },
+    after: { documentStatus: 'VOIDED' },
+    eventKey: `SI_VD:${invoiceId}`,
+  });
   return { invoiceNo: cur.rows[0].invoice_no };
 }
 
@@ -1659,7 +1797,7 @@ export async function confirmSalesInvoice(
   companyId: string,
   userId: string | null,
   invoiceId: string,
-  opts: { cashboxId?: string | null; partyNameForVoucher?: string | null } = {},
+  opts: { cashboxId?: string | null; partyNameForVoucher?: string | null; skipAuditLog?: boolean } = {},
 ): Promise<void> {
   await lockInvoiceReservation(client, companyId, invoiceId);
   const invRow = await client.query(
@@ -2070,6 +2208,30 @@ export async function confirmSalesInvoice(
 
   await syncCustomerOrderFulfillmentForInvoice(client, companyId, invoiceId, userId);
   await onSalesInvoiceConfirmedForReservation(client, companyId, userId, invoiceId);
+  if (!opts.skipAuditLog) {
+    await recordPartyAuditEvent(client, {
+      companyId,
+      userId,
+      approvedByUserId: userId,
+      partyType: 'CUSTOMER',
+      partyId: String(inv.customer_id),
+      action: 'INVOICE_CONFIRMED',
+      categoryGroup: 'FINANCIAL',
+      entityType: 'sales_invoice',
+      entityId: invoiceId,
+      referenceType: 'SALE_INVOICE',
+      referenceId: invoiceId,
+      referenceNo: String(inv.invoice_no),
+      status: 'CONFIRMED',
+      amount: totalAmt,
+      currencyCode: ccy,
+      financialDelta: totalAmt,
+      description: `اعتماد فاتورة مبيعات رقم ${inv.invoice_no} بقيمة ${totalAmt} ${ccy}`,
+      before: { documentStatus: 'DRAFT' },
+      after: { documentStatus: 'CONFIRMED', totalAmount: totalAmt, paidAmount: paidAmt, currencyCode: ccy },
+      eventKey: `SI_CF:${invoiceId}`,
+    });
+  }
 }
 
 type VoucherReceiptRef = {
@@ -2360,5 +2522,27 @@ export async function voidSalesInvoice(
 
   await syncCustomerOrderFulfillmentForInvoice(client, companyId, invoiceId, userId);
   await onSalesInvoiceVoidedForReservation(client, companyId, userId, invoiceId);
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: 'CUSTOMER',
+    partyId: String(inv.customer_id),
+    action: 'INVOICE_VOIDED',
+    categoryGroup: 'FINANCIAL',
+    entityType: 'sales_invoice',
+    entityId: invoiceId,
+    referenceType: 'SALE_INVOICE',
+    referenceId: invoiceId,
+    referenceNo: String(inv.invoice_no),
+    status: 'VOIDED',
+    amount: Number(inv.total_amount),
+    currencyCode: String(inv.currency_code || 'USD'),
+    financialDelta: -Number(inv.total_amount),
+    reason: inv.void_reason ? String(inv.void_reason) : null,
+    description: `إلغاء فاتورة مبيعات مؤكدة رقم ${inv.invoice_no} (${inv.total_amount} ${inv.currency_code})`,
+    before: { documentStatus: 'CONFIRMED', totalAmount: Number(inv.total_amount), currencyCode: inv.currency_code },
+    after: { documentStatus: 'VOIDED' },
+    eventKey: `SI_VD:${invoiceId}`,
+  });
 }
 

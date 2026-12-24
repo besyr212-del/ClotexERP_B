@@ -19,6 +19,7 @@ import {
   type PricingUnit,
   type SoldCostPolicy,
 } from './externalMfgService.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 type Db = Pick<PoolClient, 'query'>;
 type Actor = { sub: string; companyId: string; role?: string; customPerms?: boolean; matrix?: string[] };
@@ -822,13 +823,29 @@ export async function insertScopedAddedBillingLine(
     );
   }
 
-  await insertAuditLog(db, {
-    companyId, userId: user.sub, action: 'EXTERNAL_BILLING_SERVICE_ADDED', entityType: 'external_service_billing_line', entityId: billingLineId,
-    details: {
+  await recordPartyAuditEvent(db, {
+    companyId,
+    userId: user.sub,
+    partyType: 'SUPPLIER',
+    partyId: opts.supplierId,
+    action: 'BILLING_SERVICE_ADDED',
+    categoryGroup: 'FINANCIAL',
+    entityType: 'external_service_billing_line',
+    entityId: billingLineId,
+    referenceType: opts.invoiceId ? 'EXTERNAL_SERVICE_INVOICE' : 'EXTERNAL_JOB',
+    referenceId: opts.invoiceId ?? opts.jobId,
+    referenceNo: null,
+    status: opts.status === 'INVOICED' ? 'CONFIRMED' : 'ACTIVE',
+    amount: total ?? null,
+    currencyCode: currencyCode ?? null,
+    reason: opts.reason.trim(),
+    description: `إضافة خدمة فوترة «${svc.name}» (${resolved.targetRolls.length} ثوب)`,
+    after: { service: svc.name, pricingUnit: opts.pricingUnit, billableQty: finalQty, unitPrice, currencyCode, total, status: opts.status },
+    extra: {
       jobId: opts.jobId, batchId: opts.batchId, service: svc.name, serviceId: svc.serviceId, isManual: svc.isManual,
       scopeType: opts.scope.type, rollCount: resolved.targetRolls.length, barcodes: resolved.targetRolls.slice(0, 30).map((r) => r.barcode),
       pricingUnit: opts.pricingUnit, billableQty: finalQty, unitPrice, currencyCode, total, status: opts.status,
-      reason: opts.reason.trim(), duplicateConfirmed: duplicates.length > 0 && Boolean(opts.confirmDuplicate),
+      duplicateConfirmed: duplicates.length > 0 && Boolean(opts.confirmDuplicate),
       duplicateOfIds: duplicates.map((d) => d.id), soldPolicy: opts.soldPolicy ?? null, invoiceId: opts.invoiceId ?? null,
     },
   });

@@ -11,6 +11,7 @@ import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { insertAuditLog } from './auditLogService.js';
 import { postExternalServiceInvoiceToGl, reverseExternalServiceInvoiceGl } from './glPostingService.js';
 import { reverseInvoiceRevisions } from './externalServiceInvoiceRevision.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 type Db = Pick<PoolClient, 'query'>;
 const fail = (message: string, code = 'VALIDATION'): never => { throw Object.assign(new Error(message), { code }); };
@@ -279,6 +280,24 @@ export async function createLegacyReceipt(db: PoolClient, companyId: string, use
     `INSERT INTO intake_dispatch_slips (company_id,intake_operation_id,external_job_id,return_batch_id,slip_no,slip_type,warehouse_id,supplier_id,created_by_user_id,movement_date) VALUES ($1,NULL,$2,$3,$4,'EXTERNAL',$5,$6,$7,COALESCE($8::date,CURRENT_DATE)) RETURNING id`,
     [companyId, job.id, batch.id, slipNo, input.destinationWarehouseId, input.supplierId, userId, input.movementDate ?? null])).rows[0];
   for (const rid of newRollIds) await db.query('INSERT INTO intake_dispatch_slip_lines (slip_id, fabric_roll_id) VALUES ($1,$2)', [slip.id, rid]);
+  await recordPartyAuditEvent(db, {
+    companyId,
+    userId,
+    partyType: 'SUPPLIER',
+    partyId: input.supplierId,
+    partyName: sup.name,
+    action: 'EXTERNAL_JOB_CREATED',
+    categoryGroup: 'ADMIN',
+    entityType: 'external_job',
+    entityId: job.id,
+    referenceType: 'EXTERNAL_JOB',
+    referenceId: job.id,
+    referenceNo: jobNo,
+    status: 'CONFIRMED',
+    description: `استلام مصنعية قديم رقم ${jobNo} (${newRollIds.length} ثوب — ${totalM} ${qtyUnit === 'KG' ? 'كغ' : 'م'})`,
+    after: { jobNo, slipNo, supplierReceiptNo: input.supplierReceiptNo, rolls: newRollIds.length, totalQty: totalM, qtyUnit },
+    eventKey: `EJ_CR:${job.id}`,
+  });
   return { jobId: job.id as string, jobNo, batchId: batch.id as string, duplicate: false, rollIds: newRollIds };
 }
 
@@ -803,6 +822,16 @@ export async function createServiceInvoices(db: PoolClient, companyId: string, u
     await postExternalServiceInvoiceToGl(db, { companyId, invoiceId: inv.id, invoiceNo, supplierInvoiceNo: input.supplierInvoiceNo, entryDate: input.supplierInvoiceDate, supplierId: input.supplierId, amount: total, currencyCode: cur, userId, inventoryAmount: capitalized, cogsAmount: cogs });
     await applyCostLoads(db, companyId, inv.id, cur, plans);
     await db.query(`UPDATE external_service_billing_lines SET status='INVOICED', invoice_id=$2, sold_cost_policy=COALESCE($4::text, sold_cost_policy) WHERE company_id=$1 AND id = ANY($3::uuid[])`, [companyId, inv.id, ls.map((l) => l.id), input.soldPolicy ?? null]);
+    await recordPartyAuditEvent(db, {
+      companyId, userId, partyType: 'SUPPLIER', partyId: input.supplierId,
+      action: 'SERVICE_INVOICE_POSTED', categoryGroup: 'FINANCIAL',
+      entityType: 'external_service_invoice', entityId: inv.id,
+      referenceType: 'EXTERNAL_SERVICE_INVOICE', referenceId: inv.id, referenceNo: invoiceNo,
+      status: 'CONFIRMED', amount: total, currencyCode: cur, financialDelta: -total,
+      description: `فاتورة خدمات مصنعية ${invoiceNo} (فاتورة مورد ${input.supplierInvoiceNo}) — ${total} ${cur}`,
+      after: { invoiceNo, supplierInvoiceNo: input.supplierInvoiceNo, total, currencyCode: cur, lines: ls.length },
+      eventKey: `ESI_CR:${inv.id}`,
+    });
     out.push({ id: inv.id, invoiceNo, currency: cur, total, lines: ls.length, capitalized, cogs, expensed, parentInvoiceId: input.parentInvoiceId ?? null, rolls: plans });
   }
   return out;
@@ -841,6 +870,16 @@ export async function createDirectServiceInvoice(db: PoolClient, companyId: stri
     `INSERT INTO external_service_direct_lines (company_id,invoice_id,service_id,description,quantity,pricing_unit,unit_price,total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
     [companyId, inv.id, l.serviceId, l.description || null, l.quantity, l.pricingUnit, l.unitPrice, round2(l.quantity * l.unitPrice)]);
   await postExternalServiceInvoiceToGl(db, { companyId, invoiceId: inv.id, invoiceNo, supplierInvoiceNo: i.supplierInvoiceNo, entryDate: i.supplierInvoiceDate, supplierId: i.supplierId, amount: total, currencyCode: cur, userId, inventoryAmount: 0 });
+  await recordPartyAuditEvent(db, {
+    companyId, userId, partyType: 'SUPPLIER', partyId: i.supplierId, partyName: sup.name,
+    action: 'SERVICE_INVOICE_POSTED', categoryGroup: 'FINANCIAL',
+    entityType: 'external_service_invoice', entityId: inv.id,
+    referenceType: 'EXTERNAL_SERVICE_INVOICE', referenceId: inv.id, referenceNo: invoiceNo,
+    status: 'CONFIRMED', amount: total, currencyCode: cur, financialDelta: -total, reason: i.unlinkedReason,
+    description: `فاتورة خدمات مصنعية مباشرة ${invoiceNo} (فاتورة مورد ${i.supplierInvoiceNo}) — ${total} ${cur}`,
+    after: { invoiceNo, supplierInvoiceNo: i.supplierInvoiceNo, total, currencyCode: cur, source: 'DIRECT' },
+    eventKey: `ESI_CR:${inv.id}`,
+  });
   return { id: inv.id as string, invoiceNo, currency: cur, total };
 }
 
@@ -865,6 +904,17 @@ export async function voidServiceInvoice(db: PoolClient, companyId: string, user
   }
   await db.query(`UPDATE external_service_invoices SET status='VOIDED', voided_by=$3, voided_at=now() WHERE id=$1 AND company_id=$2`, [invoiceId, companyId, userId]);
   await db.query(`UPDATE external_service_billing_lines SET status='PRICED', invoice_id=NULL, invoice_excluded_at=NULL, invoice_excluded_by=NULL, invoice_excluded_reason=NULL WHERE company_id=$1 AND invoice_id=$2`, [companyId, invoiceId]);
+  await recordPartyAuditEvent(db, {
+    companyId, userId, partyType: 'SUPPLIER', partyId: String(inv.supplier_id),
+    action: 'SERVICE_INVOICE_VOIDED', categoryGroup: 'FINANCIAL',
+    entityType: 'external_service_invoice', entityId: invoiceId,
+    referenceType: 'EXTERNAL_SERVICE_INVOICE', referenceId: invoiceId, referenceNo: String(inv.invoice_no),
+    status: 'VOIDED', amount: Number(inv.total), currencyCode: String(inv.currency_code), financialDelta: Number(inv.total),
+    description: `إلغاء فاتورة خدمات مصنعية ${inv.invoice_no} (${inv.total} ${inv.currency_code})`,
+    before: { status: 'POSTED', total: Number(inv.total), currencyCode: inv.currency_code },
+    after: { status: 'VOIDED' },
+    eventKey: `ESI_VD:${invoiceId}`,
+  });
 }
 
 // ───────────── الموردون الحاليون: تنبيه وربط جماعي (بلا ربط تلقائي بالتخمين) ─────────────
