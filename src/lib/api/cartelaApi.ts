@@ -462,7 +462,7 @@ export interface BulkItemOriginals {
   codes: string[];
   entries: BulkOriginalEntry[];
 }
-export interface BulkItemPatchInput { name?: string | null; code?: string | null }
+export interface BulkItemPatchInput { name?: string | null; code?: string | null; designNo?: string | null }
 export interface BulkApprovedDecision {
   operationId: string; itemId: string; approvedFingerprint: string;
   approvedRollIds: string[]; decidedAt: string; decidedByUserId: string | null;
@@ -495,7 +495,7 @@ export interface BulkColorRow {
 }
 export interface BulkColorTableResult {
   cartela: { id: string; serialNo: string; title: string };
-  item: { id: string | null; name: string; dsan: string; stage: 'RAW' | 'FINISHED' | null; branchName: string };
+  item: { id: string | null; name: string; dsan: string; designNo?: string; stage: 'RAW' | 'FINISHED' | null; branchName: string };
   treeMatched: boolean;
   level1Id: string | null;
   level2Id: string | null;
@@ -526,12 +526,23 @@ export interface BulkEditRowInput {
   deactivateEmpty?: boolean;
   isolateShared?: boolean;
 }
+export interface BulkCartelaHeaderUpdate {
+  cartelaId: string;
+  serialNo: string;
+  oldTitle: string;
+  oldArtCode: string;
+  oldDesignNo: string;
+  newTitle: string;
+  newArtCode: string;
+  newDesignNo: string;
+}
 export interface BulkPreviewResult {
   ok: boolean;
   previewToken: string;
   item: BulkColorTableResult['item'];
   cartela: BulkColorTableResult['cartela'];
-  itemPatch?: { oldName: string; oldCode: string; newName: string; newCode: string; changed: boolean } | null;
+  itemPatch?: { oldName: string; oldCode: string; oldDesignNo?: string; newName: string; newCode: string; newDesignNo?: string; designNoChanged?: boolean; changed: boolean } | null;
+  cartelaHeaderUpdates?: BulkCartelaHeaderUpdate[];
   needsTreeChainCreate?: boolean;
   preserveBarcodes: boolean;
   totals: { changedRolls: number; meters: number; kg: number };

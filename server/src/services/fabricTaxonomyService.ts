@@ -253,6 +253,22 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
       throw Object.assign(err('لا يمكن التراجع: حالة تعريف خامة-لون تغيّرت بعد العملية', 'CONFLICT'), { conflicts: [vc.id] });
     }
   }
+  const cartelaHeaderChanges = Array.isArray((op.rows[0].summary as any)?.cartelaHeaderChanges)
+    ? ((op.rows[0].summary as any).cartelaHeaderChanges as Array<{
+        id: string;
+        before: { title?: string | null; art_code?: string | null; design_no?: string | null };
+        after: { title?: string | null; art_code?: string | null; design_no?: string | null };
+      }>)
+    : [];
+  for (const hc of cartelaHeaderChanges) {
+    const cr = await client.query(
+      `SELECT title, art_code, design_no FROM cartela_labels WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+      [hc.id, companyId],
+    );
+    if (!cr.rows.length || !sameFields(cr.rows[0] as Record<string, unknown>, (hc.after ?? {}) as Record<string, unknown>)) {
+      throw Object.assign(err('لا يمكن التراجع: ترويسة الكارتيلة تغيّرت بعد العملية', 'CONFLICT'), { conflicts: [hc.id] });
+    }
+  }
   const addedCc = Array.isArray((op.rows[0].summary as any)?.addedCartelaColorIds)
     ? ((op.rows[0].summary as any).addedCartelaColorIds as Array<{ id: string; cartelaId: string; colorCode: string; nameAr: string; barcodeCode: string; fabricColorId?: string | null }>)
     : [];
@@ -317,6 +333,12 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
     for (const vc of variantChanges) {
       await client.query(`UPDATE fabric_item_variants SET is_active=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [vc.id, companyId, vc.before.is_active]);
     }
+    for (const hc of cartelaHeaderChanges) {
+      await client.query(
+        `UPDATE cartela_labels SET title=$3, art_code=$4, design_no=$5, updated_at=now() WHERE id=$1 AND company_id=$2`,
+        [hc.id, companyId, hc.before.title ?? '', hc.before.art_code ?? '', hc.before.design_no ?? ''],
+      );
+    }
     for (const x of rows.rows) {
       await client.query(
         `UPDATE fabric_rolls SET item_id=$1,color_id=$2,variant_id=$3 WHERE id=$4 AND company_id=$5`,
@@ -338,7 +360,7 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
     }
   });
   await client.query(`UPDATE taxonomy_operations SET status='UNDONE', undone_at=now(), undone_by=$2 WHERE id=$1`, [operationId, userId]);
-  return { operationId, rolls: rows.rows.length, changes: changes.length + variantChanges.length + addedCc.length + createdCatIds.length };
+  return { operationId, rolls: rows.rows.length, changes: changes.length + variantChanges.length + cartelaHeaderChanges.length + addedCc.length + createdCatIds.length };
 }
 
 export async function listOperations(db: Db, companyId: string, limit = 100) {
@@ -366,7 +388,7 @@ export async function withTx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
 // ───────── تعريفات الخامات/الألوان: تعديل، دمج، تعطيل (مع لقطة قبل/بعد) ─────────
 export type Entity = 'item' | 'color' | 'category' | 'cartela_color';
 const FIELDS: Record<Entity, string[]> = {
-  item: ['name', 'supplier_code', 'is_active', 'category_id', 'internal_code', 'fabric_stage'],
+  item: ['name', 'supplier_code', 'design_no', 'is_active', 'category_id', 'internal_code', 'fabric_stage'],
   color: ['name_ar', 'name_tr', 'color_code', 'supplier_color_code', 'is_active'],
   category: ['name', 'code', 'is_active', 'fabric_stage'],
   cartela_color: ['name_ar', 'color_code', 'barcode_code', 'fabric_color_id'],

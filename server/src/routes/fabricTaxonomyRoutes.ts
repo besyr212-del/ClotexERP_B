@@ -230,6 +230,7 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
   const itemPatchSchema = z.object({
     name: z.string().trim().max(200).nullable().optional(),
     code: z.string().trim().max(100).nullable().optional(),
+    designNo: z.string().trim().max(100).nullable().optional(),
   }).nullable().optional();
 
   app.get('/import-audit/items', { preHandler: guard('audit_imports') }, async (req, reply) => {
@@ -239,9 +240,9 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
       conflictType: z.enum([
         'ITEM_IDENTITY_MISMATCH', 'COLOR_NAME_OR_CODE_MISMATCH', 'CODE_SWAP_OR_INTERNAL_CONFLICT',
         'STOCK_TREE_CARTELA_DIFF', 'SHARED_OR_DUPLICATE_COLOR', 'EMPTY_DEF',
-        'MISSING_IN_TREE_OR_CARTELA', 'CONFLICTING_IMPORT_SOURCES',
+        'MISSING_IN_TREE_OR_CARTELA', 'CONFLICTING_IMPORT_SOURCES', 'MISSING_COLOR_DATA',
       ]).optional(),
-      status: z.enum(['ALL', 'OPEN', 'MANUAL_REVIEW', 'APPROVED_RESOLVED', 'REOPENED', 'CLEAN']).optional(),
+      status: z.enum(['ALL', 'OPEN', 'MANUAL_REVIEW', 'MISSING_DATA', 'APPROVED_RESOLVED', 'REOPENED', 'CLEAN']).optional(),
       sort: z.enum(['conflicts', 'rolls', 'meters', 'name']).optional(),
     }).safeParse(req.query);
     if (!q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
@@ -285,9 +286,17 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
     }).safeParse(req.body ?? {});
     if (!p.success || !b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     try {
+      // مزامنة إلزامية في تدقيق الاستيراد: المخزون + الشجرة + جميع الكارتيلات المرتبطة (بما فيها الترويسة) + العزل التلقائي
       const data = await previewItemBulkColorCorrection(getPool() as never, req.user!.companyId, p.data.itemId, {
         rows: b.data.rows,
-        targets: { ...b.data.targets, autoIsolateShared: true },
+        targets: {
+          ...b.data.targets,
+          stock: true,
+          tree: true,
+          cartelaIds: undefined,
+          autoIsolateShared: true,
+          preserveBarcodes: true,
+        },
         itemPatch: b.data.itemPatch,
       });
       return reply.send({ ok: true, data });
@@ -311,7 +320,14 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
         { companyId: req.user!.companyId, userId: req.user!.sub, itemId: p.data.itemId, source: 'IMPORT_AUDIT' },
         {
           rows: b.data.rows,
-          targets: { ...b.data.targets, autoIsolateShared: true },
+          targets: {
+            ...b.data.targets,
+            stock: true,
+            tree: true,
+            cartelaIds: undefined,
+            autoIsolateShared: true,
+            preserveBarcodes: true,
+          },
           itemPatch: b.data.itemPatch,
           previewToken: b.data.previewToken,
           reason: b.data.reason,

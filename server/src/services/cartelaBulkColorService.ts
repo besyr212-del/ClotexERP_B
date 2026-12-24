@@ -57,6 +57,7 @@ export interface BulkItemOriginals {
 export interface BulkItemPatchInput {
   name?: string | null;
   code?: string | null;
+  designNo?: string | null;
 }
 
 export interface BulkColorRow {
@@ -109,7 +110,7 @@ export interface BulkColorRow {
 
 export interface BulkColorTableResult {
   cartela: { id: string; serialNo: string; title: string };
-  item: { id: string | null; name: string; dsan: string; stage: 'RAW' | 'FINISHED' | null; branchName: string };
+  item: { id: string | null; name: string; dsan: string; designNo?: string; stage: 'RAW' | 'FINISHED' | null; branchName: string };
   treeMatched: boolean;
   level1Id: string | null;
   level2Id: string | null;
@@ -257,6 +258,7 @@ export async function loadItemInternalContext(
   let itemId: string | null = null;
   let itemName = '';
   let itemDsan = '';
+  let itemDesignNo = '';
   let itemStage: 'RAW' | 'FINISHED' | null = null;
   let branchName = '';
   let treeMatched = false;
@@ -285,14 +287,21 @@ export async function loadItemInternalContext(
     level2Id = rec.level2Id;
     ambiguousItems = rec.ambiguousItems;
     linkedCartelas = rec.linkedCartelas;
+    if (itemId) {
+      const dRes = (await db.query<{ design_no: string | null }>(
+        `SELECT design_no FROM fabric_items WHERE id=$1 AND company_id=$2`,
+        [itemId, companyId],
+      )).rows[0];
+      itemDesignNo = String(dRes?.design_no ?? '').trim();
+    }
   } else {
     const targetId = ref.itemId ?? ref.chosenItemId ?? null;
     if (!targetId) throw new BulkColorError('معرّف الخامة مطلوب', 'VALIDATION');
     const itRes = (await db.query<{
-      id: string; name: string; supplier_code: string | null; internal_code: string; fabric_stage: string | null;
+      id: string; name: string; supplier_code: string | null; internal_code: string; design_no: string | null; fabric_stage: string | null;
       company_name: string;
     }>(
-      `SELECT fi.id, fi.name, fi.supplier_code, fi.internal_code, fi.fabric_stage, c.name AS company_name
+      `SELECT fi.id, fi.name, fi.supplier_code, fi.internal_code, fi.design_no, fi.fabric_stage, c.name AS company_name
          FROM fabric_items fi
          JOIN companies c ON c.id = fi.company_id
         WHERE fi.id = $1 AND fi.company_id = $2`,
@@ -304,6 +313,7 @@ export async function loadItemInternalContext(
     const rawSup = String(itRes.supplier_code ?? '').trim();
     const rawInt = String(itRes.internal_code ?? '').trim();
     itemDsan = rawSup || (/^(IMP|AUTO)-/i.test(rawInt) ? '' : rawInt);
+    itemDesignNo = String(itRes.design_no ?? '').trim();
     itemStage = itRes.fabric_stage === 'RAW' ? 'RAW' : itRes.fabric_stage === 'FINISHED' ? 'FINISHED' : null;
     branchName = String(itRes.company_name ?? '');
 
@@ -330,7 +340,7 @@ export async function loadItemInternalContext(
 
   const baseTable: BulkColorTableResult = {
     cartela: cartelaInfo,
-    item: { id: itemId, name: itemName, dsan: itemDsan, stage: itemStage, branchName },
+    item: { id: itemId, name: itemName, dsan: itemDsan, designNo: itemDesignNo, stage: itemStage, branchName },
     treeMatched,
     level1Id,
     level2Id,
@@ -782,7 +792,22 @@ interface BulkPlan {
   preserveBarcodes: boolean;
   autoIsolateShared: boolean;
   needsTreeChainCreate: boolean;
-  itemPatch: { oldName: string; oldCode: string; newName: string; newCode: string; changed: boolean } | null;
+  itemPatch: {
+    oldName: string; oldCode: string; oldDesignNo: string;
+    newName: string; newCode: string; newDesignNo: string;
+    designNoChanged: boolean;
+    changed: boolean;
+  } | null;
+  cartelaHeaderUpdates: Array<{
+    cartelaId: string;
+    serialNo: string;
+    oldTitle: string;
+    oldArtCode: string;
+    oldDesignNo: string;
+    newTitle: string;
+    newArtCode: string;
+    newDesignNo: string;
+  }>;
   selectedCartelaIds: string[];
   rollAssign: Map<string, { name: string; code: string; sourceRow: BulkColorRow }>;
   changedRollIds: string[];
@@ -848,16 +873,68 @@ async function buildBulkPlan(
   const selectedCartelaIds = [...new Set(rawSelected.filter((id) => linkedIds.has(id)))];
   const selectedSet = new Set(selectedCartelaIds);
 
-  // تعديل هوية الخامة (الاسم / كود الدسان) اختياري في وضع تدقيق الاستيراد
+  // تعديل هوية الخامة (الاسم / كود الدسان / رقم الدسان) اختياري في وضع تدقيق الاستيراد، ويُزامَن مع ترويسة الكارتيلات المرتبطة
   let itemPatch: BulkPlan['itemPatch'] = null;
-  if (input.itemPatch && (input.itemPatch.name != null || input.itemPatch.code != null)) {
+  const cartelaHeaderUpdates: BulkPlan['cartelaHeaderUpdates'] = [];
+  if (input.itemPatch && (input.itemPatch.name != null || input.itemPatch.code != null || input.itemPatch.designNo != null)) {
     const oldName = ctx.table.item.name.trim();
     const oldCode = ctx.table.item.dsan.trim();
+    const oldDesignNo = (ctx.table.item.designNo ?? '').trim();
     const newName = (input.itemPatch.name ?? oldName).trim();
     const newCode = (input.itemPatch.code ?? oldCode).trim();
+    const hasExplicitDesignNo = input.itemPatch.designNo !== undefined;
+    const newDesignNo = hasExplicitDesignNo ? String(input.itemPatch.designNo ?? '').trim() : oldDesignNo;
     if (!newName) throw new BulkColorError('اسم الخامة مطلوب');
-    const changed = normText(newName) !== normText(oldName) || normCode(newCode) !== normCode(oldCode);
-    if (changed) itemPatch = { oldName, oldCode, newName, newCode, changed: true };
+    const nameChanged = normText(newName) !== normText(oldName);
+    const codeChanged = normCode(newCode) !== normCode(oldCode);
+    const designNoChanged = hasExplicitDesignNo && normCode(newDesignNo) !== normCode(oldDesignNo);
+    const changed = nameChanged || codeChanged || designNoChanged;
+    if (changed) {
+      itemPatch = { oldName, oldCode, oldDesignNo, newName, newCode, newDesignNo, designNoChanged, changed: true };
+      if (selectedCartelaIds.length > 0) {
+        const hdrRes = await db.query<{ id: string; serial_no: string; title: string | null; art_code: string | null; design_no: string | null }>(
+          `SELECT id, serial_no, title, art_code, design_no
+             FROM cartela_labels
+            WHERE company_id=$1 AND id = ANY($2::uuid[])
+            ORDER BY serial_no`,
+          [companyId, selectedCartelaIds],
+        );
+        for (const h of hdrRes.rows) {
+          const oldTitle = String(h.title ?? '');
+          const oldArtCode = String(h.art_code ?? '');
+          const oldHDesignNo = String(h.design_no ?? '');
+          let newTitle = oldTitle;
+          let newArtCode = oldArtCode;
+          let newHDesignNo = oldHDesignNo;
+
+          if (nameChanged) {
+            if (!oldTitle.trim() || normText(oldTitle) === normText(oldName)) newTitle = newName;
+            if (oldArtCode.trim() && normText(oldArtCode) === normText(oldName)) newArtCode = newName;
+          }
+          if (codeChanged) {
+            if (oldArtCode.trim() && oldCode && normCode(oldArtCode) === normCode(oldCode)) newArtCode = newCode;
+            if (!designNoChanged && oldCode && normCode(oldHDesignNo) === normCode(oldCode)) newHDesignNo = newCode;
+            else if (!designNoChanged && !oldHDesignNo.trim() && newCode && !oldDesignNo) newHDesignNo = newCode;
+          }
+          if (designNoChanged) {
+            newHDesignNo = newDesignNo;
+          }
+
+          if (newTitle !== oldTitle || newArtCode !== oldArtCode || newHDesignNo !== oldHDesignNo) {
+            cartelaHeaderUpdates.push({
+              cartelaId: h.id,
+              serialNo: String(h.serial_no ?? ''),
+              oldTitle,
+              oldArtCode,
+              oldDesignNo: oldHDesignNo,
+              newTitle,
+              newArtCode,
+              newDesignNo: newHDesignNo,
+            });
+          }
+        }
+      }
+    }
   }
 
   const rowMap = new Map(ctx.table.rows.map((r) => [r.rowKey, r]));
@@ -1262,7 +1339,8 @@ async function buildBulkPlan(
     || deactivatedVariants.length > 0
     || (updateTree && (treeMoves.length > 0 || treeDeactivations.length > 0 || treeCreates.length > 0))
     || cartelaUpdates.length > 0
-    || cartelaAdditions.length > 0;
+    || cartelaAdditions.length > 0
+    || cartelaHeaderUpdates.length > 0;
 
   return {
     ctx,
@@ -1274,6 +1352,7 @@ async function buildBulkPlan(
     autoIsolateShared,
     needsTreeChainCreate,
     itemPatch,
+    cartelaHeaderUpdates,
     selectedCartelaIds,
     rollAssign,
     changedRollIds,
@@ -1305,6 +1384,7 @@ function serializePreview(plan: BulkPlan) {
     item: plan.ctx.table.item,
     cartela: plan.ctx.table.cartela,
     itemPatch: plan.itemPatch,
+    cartelaHeaderUpdates: plan.cartelaHeaderUpdates,
     needsTreeChainCreate: plan.needsTreeChainCreate,
     preserveBarcodes: plan.preserveBarcodes,
     totals: plan.totals,
@@ -1479,8 +1559,10 @@ export async function applyItemBulkColorCorrection(
   let treeUpdated = 0;
   let cartelaUpdated = 0;
   let cartelaAdded = 0;
+  let cartelaHeadersUpdated = 0;
   let variantsDeactivated = 0;
   const cartelaChangesLog: Array<{ id: string; before: Record<string, unknown>; after: Record<string, unknown> }> = [];
+  const cartelaHeaderChangesLog: Array<{ id: string; serialNo: string; before: Record<string, unknown>; after: Record<string, unknown> }> = [];
   const addedCartelaColorIds: Array<{ id: string; cartelaId: string; colorCode: string; nameAr: string; barcodeCode: string; fabricColorId: string | null }> = [];
   const variantChangesLog: Array<{ id: string; before: { is_active: boolean }; after: { is_active: boolean } }> = [];
   const createdCategoryIds: string[] = [];
@@ -1495,26 +1577,52 @@ export async function applyItemBulkColorCorrection(
   const movedFromColorIds = new Set<string>();
 
   await withScopedBulkGuard(client, async () => {
-    // 0) تحديث اسم/كود الخامة (عند تعديله في تدقيق الاستيراد) مع تسجيله للتراجع الكامل
+    // 0) تحديث اسم/كود/دسان الخامة (عند تعديله في تدقيق الاستيراد) مع تسجيله للتراجع الكامل
     if (plan.itemPatch?.changed) {
-      const prevItem = (await client.query<{ name: string; supplier_code: string | null; internal_code: string }>(
-        `SELECT name, supplier_code, internal_code FROM fabric_items WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+      const prevItem = (await client.query<{ name: string; supplier_code: string | null; design_no: string | null; internal_code: string }>(
+        `SELECT name, supplier_code, design_no, internal_code FROM fabric_items WHERE id=$1 AND company_id=$2 FOR UPDATE`,
         [plan.itemId, ctxMeta.companyId],
       )).rows[0];
       if (!prevItem) throw new BulkColorError('الخامة غير موجودة', 'NOT_FOUND');
       const nextSupCode = plan.itemPatch.newCode || null;
+      const nextDesignNo = plan.itemPatch.designNoChanged ? (plan.itemPatch.newDesignNo || null) : prevItem.design_no;
       await client.query(
-        `UPDATE fabric_items SET name=$3, supplier_code=$4, updated_at=now() WHERE id=$1 AND company_id=$2`,
-        [plan.itemId, ctxMeta.companyId, plan.itemPatch.newName, nextSupCode],
+        `UPDATE fabric_items SET name=$3, supplier_code=$4, design_no=$5, updated_at=now() WHERE id=$1 AND company_id=$2`,
+        [plan.itemId, ctxMeta.companyId, plan.itemPatch.newName, nextSupCode, nextDesignNo],
       );
       await logChange(
         client as never,
         opId,
         'item',
         plan.itemId,
-        { name: prevItem.name, supplier_code: prevItem.supplier_code },
-        { name: plan.itemPatch.newName, supplier_code: nextSupCode },
+        { name: prevItem.name, supplier_code: prevItem.supplier_code, ...(plan.itemPatch.designNoChanged ? { design_no: prevItem.design_no } : {}) },
+        { name: plan.itemPatch.newName, supplier_code: nextSupCode, ...(plan.itemPatch.designNoChanged ? { design_no: nextDesignNo } : {}) },
       );
+    }
+
+    // 0b) مزامنة ترويسة جميع الكارتيلات المرتبطة المستهدفة (title/art_code/design_no) دون المساس بالباركود أو الرقم التسلسلي
+    if (plan.cartelaHeaderUpdates.length > 0) {
+      const hdrIds = plan.cartelaHeaderUpdates.map((h) => h.cartelaId);
+      const lockedHdrs = await client.query<{ id: string; title: string | null; art_code: string | null; design_no: string | null }>(
+        `SELECT id, title, art_code, design_no FROM cartela_labels WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`,
+        [ctxMeta.companyId, hdrIds],
+      );
+      const hdrById = new Map(lockedHdrs.rows.map((r) => [r.id, r]));
+      for (const hu of plan.cartelaHeaderUpdates) {
+        const cur = hdrById.get(hu.cartelaId);
+        if (!cur) continue;
+        await client.query(
+          `UPDATE cartela_labels SET title=$3, art_code=$4, design_no=$5, updated_at=now() WHERE id=$1 AND company_id=$2`,
+          [hu.cartelaId, ctxMeta.companyId, hu.newTitle, hu.newArtCode, hu.newDesignNo],
+        );
+        cartelaHeaderChangesLog.push({
+          id: hu.cartelaId,
+          serialNo: hu.serialNo,
+          before: { title: cur.title ?? '', art_code: cur.art_code ?? '', design_no: cur.design_no ?? '' },
+          after: { title: hu.newTitle, art_code: hu.newArtCode, design_no: hu.newDesignNo },
+        });
+        cartelaHeadersUpdated += 1;
+      }
     }
 
     // 1) إعادة ربط الأتواب مع حفظ لقطة الفواتير التاريخية (بلا أي تغيير على الباركود أو الكميات أو التكلفة أو الحجوزات)
@@ -1904,6 +2012,7 @@ export async function applyItemBulkColorCorrection(
     treeNodesUpdated: treeUpdated,
     cartelaColorsUpdated: cartelaUpdated,
     cartelaColorsAdded: cartelaAdded,
+    cartelaHeadersUpdated,
     variantsDeactivated,
     preservedBarcodes: plan.preserveBarcodes ? cartelaUpdated : 0,
     isolatedColorsCount: isolatedColorIds.length,
@@ -1912,6 +2021,7 @@ export async function applyItemBulkColorCorrection(
     excludedCartelas: plan.excludedCartelas.map((c) => c.serialNo),
     excludedCartelaPrevApproved: plan.excludedCartelas.map((c) => ({ cartelaId: c.id, approved: c.approved })),
     cartelaChanges: cartelaChangesLog,
+    cartelaHeaderChanges: cartelaHeaderChangesLog,
     addedCartelaColorIds,
     variantChanges: variantChangesLog,
     createdCategoryIds,
@@ -1942,7 +2052,7 @@ export async function applyItemBulkColorCorrection(
     action: isImportAudit ? 'IMPORT_AUDIT_BULK_CORRECTION' : 'CARTELA_BULK_COLOR_CORRECTION',
     entityType: isImportAudit ? 'fabric_item' : 'cartela_label',
     entityId: isImportAudit ? plan.itemId : ctxMeta.cartelaId!,
-    details: { operationId: opId, itemId: plan.itemId, rolls: movedRolls, treeUpdated, cartelaUpdated, cartelaAdded, variantsDeactivated, nonTargetIsolationVerified: true },
+    details: { operationId: opId, itemId: plan.itemId, rolls: movedRolls, treeUpdated, cartelaUpdated, cartelaAdded, cartelaHeadersUpdated, variantsDeactivated, nonTargetIsolationVerified: true },
   });
 
   return { operationId: opId, duplicate: false, summary };
