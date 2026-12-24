@@ -176,11 +176,12 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
 
       // كارتيله مرتبطة بخامة حقيقية — ربط فعلي بقاعدة البيانات (itemId/variantId)،
       // لا بحث نصي عن باركود الكارتيله الممسوح (قد يطابق خامة أخرى بالصدفة).
-      if (cartelaData?.fabric_item_id) {
+      if (cartelaData?.lifecycle==='active' && cartelaData.fabric_item_id) {
         try {
           const linked = await listFabricRolls({
             itemId: cartelaData.fabric_item_id,
             variantId: cartelaData.fabric_variant_id || undefined,
+            colorId: cartelaData.color?.fabric_color_id || undefined,
             onlyAvailable: true,
             pageSize: 500,
             season: classFilter.season || undefined,
@@ -437,6 +438,8 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                 <div className="space-y-1">
                   <h4 className="text-lg font-black text-slate-900">{cartela.art_code || cartela.title}</h4>
                   <p className="text-sm text-slate-600">
+                    {cartela.original_serial&&<b>مستبدلة {cartela.original_serial} · المعتمدة {cartela.serial_no} · </b>}
+                    {cartela.lifecycle!=='active'&&<b>{cartela.lifecycle==='paused'?'موقوفة':'ملغاة'} · {cartela.lifecycle_reason} · </b>}
                     {t('color.designSerial', { design: cartela.design_no || '—', serial: cartela.serial_no || '—' })}
                   </p>
                   {cartela.color && (

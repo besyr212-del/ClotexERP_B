@@ -22,6 +22,7 @@ export function isAutoRangeCartelaSerial(serial: string): boolean {
  * يعتمد فقط على أرقام 1–4 خانات — لا يتأثر بالباركود اليدوي الطويل (مثل 2005234).
  */
 export async function allocateCartelaSerialNo(client: PoolClient, companyId: string): Promise<string> {
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('cartela_serial|' || $1,0))",[companyId]);
   const row = await client.query<{ next: string }>(
     `SELECT COALESCE(MAX(
        CASE WHEN serial_no ~ '^\\d{1,4}$' THEN serial_no::bigint END
@@ -44,9 +45,7 @@ export async function allocateCartelaSerialNo(client: PoolClient, companyId: str
     const padded = formatAutoCartelaSerial(next);
     const plain = String(next);
     const taken = await client.query(
-      `SELECT 1 FROM cartela_labels
-        WHERE company_id = $1
-          AND serial_no IN ($2, $3)
+      `SELECT 1 FROM cartela_issued_tokens WHERE company_id=$1 AND token IN ($2,$3)
         LIMIT 1`,
       [companyId, padded, plain],
     );

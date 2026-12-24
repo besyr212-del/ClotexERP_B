@@ -7,9 +7,10 @@
  * بما ظُلِّل له في المصفوفة فقط (والمدير admin لا يُقيَّد أبداً).
  */
 
-export type ActionKey = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'print' | 'export' | 'price' | 'costView' | 'margin' | 'disburse' | 'review' | 'deposit' | 'collect' | 'recordReturn' | 'endorse' | 'replace' | 'settings';
+export type ActionKey = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'print' | 'export' | 'price' | 'costView' | 'margin' | 'disburse' | 'review' | 'deposit' | 'collect' | 'recordReturn' | 'correct' | 'pause' | 'cancel' | 'restore' | 'substitute' | 'history' | 'endorse' | 'replace' | 'settings';
 
 export const ACTION_LABELS: Record<ActionKey, string> = {
+  correct:'تصحيح الارتباط', pause:'إيقاف', cancel:'إلغاء', restore:'استعادة', substitute:'استبدال كارتيلة',history:'السجل الرقابي',
   view: 'عرض',
   create: 'إضافة',
   edit: 'تعديل',
@@ -100,7 +101,7 @@ export const PERMISSION_MODULES: PermissionModule[] = [
   { code: 'sales.invoices', name: 'فواتير البيع', group: 'sales', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'print', 'export', 'price'], prefixes: ['/api/sales-invoices', '/api/reports/sales'],
     needsView: ['customers', 'inventory.items', 'inventory.rolls', 'inventory.warehouses'], legacy: { price: W('invoices.price') } },
   { code: 'sales.returns', name: 'مرتجعات البيع', group: 'sales', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'print'], prefixes: ['/api/returns'], needsView: ['customers', 'sales.invoices'] },
-  { code: 'cartela', name: 'الكارتيلات (التوليد والمكتبة والألوان)', group: 'cartela', actions: ['view', 'create', 'edit', 'delete', 'print'], prefixes: ['/api/cartela'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['customers', 'inventory.items'] },
+  { code: 'cartela', name: 'الكارتيلات (التوليد والمكتبة والألوان)', group: 'cartela', actions: ['view', 'create', 'edit', 'print', 'correct', 'pause', 'cancel', 'restore', 'substitute', 'history'], prefixes: ['/api/cartela'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['customers', 'inventory.items'] },
   { code: 'inventory.stock_cut', name: 'القص المخزني (دون بيع)', group: 'inventory', actions: ['view', 'create', 'edit', 'delete', 'approve', 'print'], prefixes: ['/api/stock-cuts'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls'] },
   { code: 'inspection.send', name: 'الفحص والجودة — الإرسال إلى الفحص (مسؤول المخزون)', group: 'inventory', actions: ['view', 'create', 'delete', 'print'], prefixes: ['/api/inspection/send'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls'] },
   { code: 'inspection.work', name: 'الفحص والجودة — قسم الفحص (استلام ونتائج ومسودة الاستلام)', group: 'inventory', actions: ['view', 'create', 'edit', 'print'], prefixes: ['/api/inspection/work'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls'] },
@@ -292,7 +293,10 @@ export function resolveRoutePolicy(routeUrl: string, method: string): RoutePolic
   const rest = routeUrl.slice(prefix.length) || '/';
   const verb = method.toUpperCase();
   let action: ActionKey;
-  if (verb === 'GET' || verb === 'HEAD' || verb === 'OPTIONS') {
+  if(m.code==='cartela' && rest.includes('/lifecycle/')){
+    const name=rest.split('/').pop();
+    action=name==='items'?'correct':name as ActionKey;
+  } else if (verb === 'GET' || verb === 'HEAD' || verb === 'OPTIONS') {
     action = EXPORT_PARTS.test(rest) ? 'export' : PRINT_PARTS.test(rest) ? 'print' : 'view';
   } else if (OPEN_PATH_PARTS.test(rest) && verb === 'POST') {
     action = 'view';

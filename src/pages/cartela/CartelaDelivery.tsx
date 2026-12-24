@@ -45,6 +45,7 @@ export const CartelaDelivery: React.FC = () => {
     setScanning(true);
     try {
       const copy = await scanCartelaCopy(code);
+      if (copy.originalSerial) showToast({type:'success',message:copy.originalSerial+' مستبدلة · المعتمدة '+copy.serialNo});
       if (copy.poolMode) {
         // وضع العدد: كل مسح لنفس الكارتيلة يزيد العدد بقدر المتاح من المخزون.
         const idx = lines.findIndex((l) => l.copy.poolMode && poolKey(l.copy) === poolKey(copy));

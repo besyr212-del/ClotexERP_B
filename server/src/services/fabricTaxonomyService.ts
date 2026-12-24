@@ -300,10 +300,12 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
     : [];
   await withScopedBulkGuard(client, async () => {
     if (addedCc.length) {
+      await client.query("SET LOCAL app.cartela_undo = 'on'");
       await client.query(
         `DELETE FROM cartela_label_colors WHERE company_id=$1 AND id = ANY($2::uuid[])`,
         [companyId, addedCc.map((x) => x.id)],
       );
+      await client.query("SET LOCAL app.cartela_undo = 'off'");
     }
     // مرحلتان لقيم category.code و cartela_color (color_code/barcode_code) لتفادي تعارض الفهرس الفريد عند التراجع عن التبديل
     const catChanges = changes.filter((c) => c.entity_type === 'category' && 'code' in (c.before_data ?? {}));

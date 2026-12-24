@@ -1,10 +1,11 @@
+import {requestCartelaPrint} from '../../lib/api/cartelaApi';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ClipboardList, Layers, Loader2, Palette, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { ClipboardList, Layers, Loader2, Palette, Pencil, Plus, Printer, Search } from 'lucide-react';
 import {
   cartelaColorDisplayName,
   createCartelaColor,
-  deleteCartelaColor,
+
   listCartelaColorCatalogOptions,
   listCartelaColors,
   lookupCartelaScan,
@@ -89,6 +90,9 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
     setAuditSummary(null);
     try {
       const data = await lookupCartelaScan(value);
+      if(data.lifecycle==='paused'||data.lifecycle==='cancelled'){
+        setResult(null);setError(data.serial_no+' · '+(data.lifecycle==='paused'?'موقوفة':'ملغاة')+' · '+data.lifecycle_reason);return;
+      }
       setResult(data);
     } catch (e) {
       setResult(null);
@@ -124,6 +128,7 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
       settings,
     });
     const adapter = getPrintAdapter();
+    try{await requestCartelaPrint(cartela.id,'طلب طباعة لون '+color.barcode_code)}catch(e){showToast({type:'error',message:String(e)});return}
     const printResult = await adapter.print(html, {
       pageSize: 'label',
       widthMm: settings.cellWidthMm,
@@ -232,8 +237,8 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
     try {
       // كود اللون (color_code) غالباً غير مُستخدَم فعلياً بكتالوج الألوان الحقيقي بهذا النظام —
       // نحاول المطابقة بالكود أولاً كأدق خيار، ثم نرجع لاسم اللون (name_ar) إن لم نجد تطابقاً.
-      let candidateIds: string[] = [];
-      if (colorCode) {
+      let candidateIds: string[] = color.fabric_color_id ? [color.fabric_color_id] : [];
+      if (!candidateIds.length && colorCode) {
         const byCode = await listFabricColors({ colorCode, pageSize: 50 });
         candidateIds = byCode.data
           .filter((c) => c.color_code.trim().toLocaleLowerCase() === colorCode.toLocaleLowerCase())
@@ -254,7 +259,7 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
       }
       const colorIdParam = candidateIds.join(',');
       const res = await listFabricRolls({
-        search: code,
+        ...(cartela.fabric_item_id ? {itemId:cartela.fabric_item_id} : {search:code}),
         colorId: colorIdParam,
         onlyAvailable: true,
         warehouseId: auditWarehouseId || undefined,
@@ -335,6 +340,7 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
                 <p className="text-xs font-bold text-indigo-700 uppercase">
                   {result.match_type === 'color' ? t('colorPanels.scan.resultTypeColor') : t('colorPanels.scan.resultTypeMain')}
                 </p>
+                {result.original_serial&&<p className="rounded-lg bg-amber-100 p-2">الكارتيلة {result.original_serial} مستبدلة · المعتمدة {result.serial_no}</p>}
                 <h4 className="text-lg font-black text-slate-900">{result.art_code || result.title}</h4>
                 <p className="text-sm text-slate-600">
                   DESIGN: {result.design_no || '—'} · SERIAL: {result.serial_no || '—'}
@@ -641,18 +647,6 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
     }
   };
 
-  const remove = async (row: CartelaColorSwatchDto) => {
-    if (!window.confirm(t('colorPanels.swatches.confirmDelete', { code: row.color_code }))) return;
-    try {
-      await deleteCartelaColor(row.id);
-      await load();
-      onChanged?.();
-      showToast({ type: 'success', message: t('toast.deleted') });
-    } catch (e) {
-      showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : t('toast.deleteFailed') });
-    }
-  };
-
   const printOne = async (row: CartelaColorSwatchDto) => {
     setPrintingId(row.id);
     try {
@@ -664,6 +658,7 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
         settings,
       });
       const adapter = getPrintAdapter();
+      await requestCartelaPrint(cartelaId,'طلب طباعة لون '+row.barcode_code);
       const result = await adapter.print(html, {
         pageSize: 'label',
         widthMm: settings.cellWidthMm,
@@ -834,14 +829,7 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
                       <Pencil className="w-3.5 h-3.5" />
                       {t('registry.edit')}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void remove(row)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      {t('delete')}
-                    </button>
+
                   </div>
                 </td>
               </tr>

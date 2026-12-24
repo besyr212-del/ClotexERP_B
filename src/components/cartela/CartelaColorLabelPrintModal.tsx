@@ -1,3 +1,4 @@
+import {requestCartelaPrint} from '../../lib/api/cartelaApi';
 import React, { useMemo, useState } from 'react';
 import { Eye, Loader2, Printer, VolumeX, X } from 'lucide-react';
 import { cartelaColorDisplayName, type CartelaColorSwatchDto } from '../../lib/api/cartelaColorApi';
@@ -46,6 +47,7 @@ export const CartelaColorLabelPrintModal: React.FC<Props> = ({ colors, onClose, 
     if (!cells.length) return;
     setBusy(mode);
     try {
+      await Promise.all([...new Set(colors.map(c=>c.cartela_label_id))].map(id=>requestCartelaPrint(id,'طلب طباعة ملصقات الألوان')));
       const result = await getPrintAdapter().print(buildCartelaColorLabelsHtml(cells, copies), {
         pageSize: 'label',
         widthMm: CARTELA_COLOR_LABEL_WIDTH_MM,

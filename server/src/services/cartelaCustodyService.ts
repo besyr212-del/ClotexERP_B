@@ -21,6 +21,7 @@ export class CustodyError extends Error {
 export const todayYmd = () => businessTodayYmd();
 
 export type ResolvedCopy = {
+  originalSerial?: string;
   copyId: string | null;
   barcode: string;
   cartelaId: string;
@@ -42,7 +43,7 @@ export type ResolvedCopy = {
 };
 
 const COPY_SELECT = `
-  SELECT cp.id AS copy_id, cp.barcode, cl.id AS cartela_id, cl.title, cl.art_code, cl.serial_no,
+  SELECT cp.id AS copy_id, cp.barcode, cl.id AS cartela_id, cl.title, cl.art_code, cl.serial_no, cl.lifecycle, cl.lifecycle_reason,
          col.id AS color_id, col.color_code, col.name_ar AS color_name
     FROM cartela_copies cp
     JOIN cartela_labels cl ON cl.id = cp.cartela_label_id AND cl.company_id = cp.company_id
@@ -143,13 +144,35 @@ export async function resolveScan(
   userId: string | null,
   rawScan: string,
   create: boolean,
+  returning = false,
 ): Promise<ResolvedCopy> {
   const scan = normalizeCartelaScanInput(rawScan);
   if (!scan) throw new CustodyError('أدخل باركود الكارتيلة', 'VALIDATION');
 
+  // Returns must settle the original loan even if its label was later withdrawn.
+  if (!returning) {
+    const row = (await db.query(
+      `SELECT l.lifecycle,l.lifecycle_reason,l.serial_no,t.serial_no AS current_serial,
+              t.barcode_code AS current_barcode,c.id AS swatch,n.barcode_code AS current_color
+       FROM cartela_issued_tokens i
+       LEFT JOIN cartela_label_colors c ON c.company_id=i.company_id AND c.id=i.owner_id
+       JOIN cartela_labels l ON l.company_id=i.company_id AND l.id=coalesce(c.cartela_label_id,i.owner_id)
+       LEFT JOIN cartela_labels t ON t.id=l.replacement_id AND t.company_id=l.company_id AND t.lifecycle='active'
+       LEFT JOIN cartela_label_colors n ON n.id=c.replacement_color_id AND n.company_id=l.company_id AND n.cartela_label_id=t.id
+       WHERE i.company_id=$1 AND i.token=cartela_token($2) FOR SHARE OF l`, [companyId,scan.startsWith('CLOTEX|')?scan.split('|')[3]:scan])).rows[0];
+    if (row?.lifecycle === 'replaced') {
+      const next = row.swatch ? row.current_color : row.current_barcode || row.current_serial;
+      if (!next || next === scan) throw new CustodyError('تعذرت مطابقة الكارتيلة البديلة', 'VALIDATION');
+      const resolved = await resolveScan(db,companyId,userId,next,create);
+      return {...resolved, originalSerial: row.serial_no};
+    }
+    if (row && row.lifecycle !== 'active') throw new CustodyError(
+      row.serial_no + (row.lifecycle === 'paused' ? ' موقوفة · ' : ' ملغاة · ') + row.lifecycle_reason, 'VALIDATION');
+  }
   const existing = await db.query(`${COPY_SELECT} WHERE cp.company_id = $1 AND upper(cp.barcode) = $2 LIMIT 1`, [companyId, scan]);
   if (existing.rows.length) {
     const r = existing.rows[0];
+    if (!returning && r.lifecycle !== 'active') throw new CustodyError(r.serial_no+' · '+r.lifecycle_reason,'VALIDATION');
     const info = {
       barcode: r.barcode as string, cartelaId: r.cartela_id as string, cartelaTitle: r.title as string, artCode: r.art_code as string,
       serialNo: r.serial_no as string, colorId: (r.color_id as string | null) ?? null, colorCode: (r.color_code as string | null) ?? null,
@@ -167,7 +190,7 @@ export async function resolveScan(
 
   let cartela: Record<string, any> | null = null;
   let color: Record<string, any> | null = null;
-  const direct = await db.query(`SELECT * FROM cartela_labels WHERE company_id = $1 AND upper(barcode_code) = $2 LIMIT 1`, [companyId, scan]);
+  const direct = await db.query(`SELECT * FROM cartela_labels WHERE company_id = $1 AND (upper(barcode_code)=$2 OR cartela_token(serial_no)=cartela_token($2)) LIMIT 1`, [companyId, scan]);
   if (direct.rows.length) {
     cartela = direct.rows[0];
   } else {
@@ -181,6 +204,7 @@ export async function resolveScan(
   }
   if (!cartela) throw new CustodyError(`لا كارتيلة بهذا الباركود: ${rawScan}`, 'NOT_FOUND');
 
+  if (!returning && cartela.lifecycle !== 'active') throw new CustodyError(cartela.serial_no+' · '+cartela.lifecycle_reason,'VALIDATION');
   const barcode = String((color ? color.barcode_code : cartela.barcode_code) || '');
   const info = {
     barcode: barcode || scan, cartelaId: cartela.id as string, cartelaTitle: cartela.title as string, artCode: cartela.art_code as string,
@@ -346,7 +370,7 @@ export async function returnCopies(db: Db, companyId: string, userId: string | n
     // وضع العدد: كل مسح = وحدة واحدة تُرجَع من عهدة هذا العميل (الأقدم أولاً).
     let rc: ResolvedCopy | null = null;
     try {
-      rc = await resolveScan(db, companyId, userId, b, false);
+      rc = await resolveScan(db, companyId, userId, b, false, true);
     } catch (e) {
       if (!(e instanceof CustodyError) || e.code !== 'NOT_FOUND') throw e;
     }
@@ -525,7 +549,7 @@ export async function generateCopies(db: Db, companyId: string, userId: string |
   const parsed = generateCopiesSchema.safeParse(raw);
   if (!parsed.success) throw new CustodyError('بيانات التوليد غير صالحة (العدد 1–200)', 'VALIDATION');
   const d = parsed.data;
-  const cl = await db.query(`SELECT id FROM cartela_labels WHERE id = $1 AND company_id = $2`, [d.cartelaId, companyId]);
+  const cl = await db.query(`SELECT id FROM cartela_labels WHERE id = $1 AND company_id = $2 AND lifecycle='active' FOR SHARE`, [d.cartelaId, companyId]);
   if (!cl.rows.length) throw new CustodyError('الكارتيلة غير موجودة', 'NOT_FOUND');
   if (d.colorId) {
     const col = await db.query(`SELECT id FROM cartela_label_colors WHERE id = $1 AND company_id = $2 AND cartela_label_id = $3`, [d.colorId, companyId, d.cartelaId]);

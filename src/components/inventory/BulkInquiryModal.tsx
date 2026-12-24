@@ -74,6 +74,8 @@ export function BulkInquiryModal({ open, onClose }: Props) {
       let hit: Awaited<ReturnType<typeof lookupCartelaScan>> | null = null;
       try { hit = await lookupCartelaScan(c); } catch { hit = null; }
       if (!hit) { notFound.push(c); continue; }
+      if(hit.original_serial)cartelaNotes.push(hit.original_serial+' مستبدلة · المعتمدة '+hit.serial_no);
+      if(hit.lifecycle==='paused'||hit.lifecycle==='cancelled'){cartelaRejected++;cartelaNotes.push(hit.serial_no+' · '+(hit.lifecycle==='paused'?'موقوفة':'ملغاة')+' · '+hit.lifecycle_reason);continue;}
       const label = hit.match_type === 'color' && hit.color ? `كارتيلة ${hit.serial_no} · لون ${hit.color.color_code}` : `كارتيلة ${hit.serial_no}`;
       if (!hit.fabric_item_id) { cartelaRejected += 1; cartelaNotes.push(`${label}: غير مرتبطة بخامة مخزنية`); continue; }
       const colorId = hit.match_type === 'color' ? hit.color?.fabric_color_id ?? undefined : undefined;

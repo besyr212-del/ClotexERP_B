@@ -1,3 +1,5 @@
+import { canManageCartela, registerLifecycle } from './cartelaLifecycle.js';
+import type { PoolClient } from 'pg';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
@@ -23,7 +25,7 @@ import {
   buildColorBarcodeCode,
   mapCartelaColorRow,
   normalizeColorCode,
-  syncColorBarcodesForCartela,
+
   lookupCartelaColorByScan,
   normalizeCartelaScanInput,
   validateColorCode,
@@ -150,6 +152,7 @@ function mapCartelaRow(row: Record<string, unknown>) {
     composition: row.composition,
     composition_lines: row.composition_lines ?? [],
     care_symbols: row.care_symbols ?? [],
+    lifecycle:row.lifecycle, lifecycle_reason:row.lifecycle_reason, replacement_id:row.replacement_id,
     serial_no: row.serial_no,
     show_logo: row.show_logo,
     font_size_pt: row.font_size_pt ?? 6.8,
@@ -186,6 +189,11 @@ function parseCartelaPayload(data: z.infer<typeof cartelaBody>) {
   };
 }
 
+async function beginCartelaWrite(client: PoolClient, userId: string) {
+  await client.query('BEGIN');
+  await client.query("SELECT set_config('app.cartela_actor',$1,true)", [userId]);
+}
+
 function mapCartelaDbError(reply: FastifyReply, err: unknown): boolean {
   const code = (err as { code?: string }).code;
   if (code === '42P01' || code === '42703') {
@@ -203,13 +211,30 @@ function mapCartelaDbError(reply: FastifyReply, err: unknown): boolean {
 export const cartelaRoutes: FastifyPluginAsync = async (app) => {
   // تكرار الكارتيلة الرئيسية (خامة+دسان): 409 برسالة ومعرّف الكارتيلة الأصلية لفتحها وإضافة الألوان إليها — من فحص التطبيق أو من حارس قاعدة البيانات.
   app.setErrorHandler(async (error, request, reply) => {
+    const issue=error as {code?:string; message?:string};
+    if(issue.message?.startsWith('CARTELA_')) return sendError(reply,409,'لا يمكن تغيير هوية صادرة أو تعديل كارتيلة غير فعالة أو تعطيل رقم معتمد','CARTELA_IMMUTABLE');
     const dup = error instanceof CartelaDuplicateError ? error : await translateIdentityDbError(getPool(), error).catch(() => null);
     if (dup) {
       return reply.status(409).send({ ok: false, message: dup.message, code: 'CARTELA_DUPLICATE', existing: dup.existing });
     }
+    if(issue.code==='23505') return sendError(reply,409,'السيريال أو الباركود أو الكود مستخدم بالفعل','DUPLICATE');
     return globalErrorHandler(error as never, request, reply);
   });
 
+  registerLifecycle(app);
+  app.addHook('preSerialization',async(req,reply,payload)=>{
+    if(!req.routeOptions.url?.endsWith('/lookup') || reply.statusCode!==200) return payload;
+    const data=(payload as {data?:{replacement_id?:string;serial_no:string;lifecycle:string;id:string;color?:{id:string}}}).data;
+    if(!data?.replacement_id) return payload;
+    const co=req.user!.companyId;
+    const current=(await getPool().query("SELECT * FROM cartela_labels WHERE id=$1 AND company_id=$2 AND lifecycle='active'",[data.replacement_id,co])).rows[0];
+    const color=data.color && (await getPool().query(`SELECT t.* FROM cartela_label_colors c
+      JOIN cartela_label_colors t ON t.company_id=c.company_id AND t.id=c.replacement_color_id
+      WHERE c.company_id=$1 AND c.id=$2 AND c.cartela_label_id=$3 AND t.cartela_label_id=$4`,[co,data.color.id,data.id,data.replacement_id])).rows[0];
+    if(!current || (data.color && !color)) throw new Error('CARTELA_TARGET');
+    return {ok:true,data:{...data,...mapCartelaRow(current),color:color?mapCartelaColorRow(color):undefined,
+      original_serial:data.serial_no,original_id:data.id,original_lifecycle:data.lifecycle}};
+  });
   app.get('/fiber-types', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     try {
@@ -330,7 +355,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     if (!p.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
       const valid = (await client.query<{ id: string }>(`SELECT id FROM warehouses WHERE company_id=$1 AND id = ANY($2::uuid[])`, [companyId, p.data.warehouseIds])).rows.map((x) => x.id);
       // استبدال المجموعة المربوطة (جدول ربط فقط؛ لا يمسّ مخزوناً ولا كارتيلات)
       await client.query(`DELETE FROM cartela_warehouses WHERE company_id=$1`, [companyId]);
@@ -355,7 +380,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     if (search) {
       params.push(`%${search}%`);
       conditions.push(`(
-        cl.title ILIKE $2 OR cl.art_code ILIKE $2 OR cl.design_no ILIKE $2 OR cl.serial_no ILIKE $2 OR cl.composition ILIKE $2
+        cl.barcode_code ILIKE $2 OR cl.title ILIKE $2 OR cl.art_code ILIKE $2 OR cl.design_no ILIKE $2 OR cl.serial_no ILIKE $2 OR cl.composition ILIKE $2
         OR EXISTS (
           SELECT 1 FROM cartela_label_colors c2
            WHERE c2.cartela_label_id = cl.id
@@ -386,8 +411,19 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     }
 
     try {
+      if(q.status!=='all'){
+        params.push(q.status || 'active');
+        const filter='cl.lifecycle=$'+params.length;
+        if(search && (!q.status || q.status==='active')){
+          params.push(search);
+          conditions.push(`(${filter} OR EXISTS (SELECT 1 FROM cartela_issued_tokens t
+            WHERE t.company_id=cl.company_id AND t.token=cartela_token($${params.length}) AND
+            (t.owner_id=cl.id OR EXISTS (SELECT 1 FROM cartela_label_colors sc WHERE sc.id=t.owner_id AND sc.company_id=cl.company_id AND sc.cartela_label_id=cl.id))))`);
+        }else conditions.push(filter);
+      }
       const rows = await getPool().query(
-        `SELECT cl.id, cl.title, cl.art_code, cl.design_no, cl.colour, cl.serial_no, cl.show_logo,
+        `SELECT cl.id, cl.title, cl.art_code, cl.design_no, cl.colour, cl.serial_no, cl.show_logo, cl.lifecycle, cl.lifecycle_reason, cl.replacement_id,
+                (SELECT r.serial_no FROM cartela_labels r WHERE r.id=cl.replacement_id AND r.company_id=cl.company_id) AS replacement_serial,
                 cl.created_at, cl.updated_at,
                 COALESCE(cc.cnt, 0)::int AS color_count,
                 (cl.fabric_item_id IS NOT NULL) AS linked,
@@ -423,7 +459,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
 
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
 
       let barcodeCode: string | null = null;
       let resolvedVariantId: string | null = d.fabricVariantId ?? null;
@@ -461,8 +497,8 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
 
         if (resolvedVariantId) {
           const dup = await client.query(
-            `SELECT id FROM cartela_labels WHERE fabric_variant_id=$1`,
-            [resolvedVariantId],
+            `SELECT id FROM cartela_labels WHERE fabric_variant_id=$1 AND company_id=$2`,
+            [resolvedVariantId, companyId],
           );
           if (dup.rows.length) {
             await client.query('ROLLBACK');
@@ -477,13 +513,13 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       // كارتيلة رئيسية واحدة لكل (الفرع + الخامة + الدسان): مرتبطة أو خارجية؛ اختلاف اللون/المواصفات لا يبرر كارتيلة ثانية.
       await assertNoDuplicateCartela(client, companyId, { fabricItemId: d.fabricItemId ?? null, artCode: d.artCode.trim(), designNo: cleanCartelaDesignNo(d.designNo), fabricVariantId: resolvedVariantId }, null);
 
-      const autoSerial = await allocateCartelaSerialNo(client, companyId);
+      const autoSerial = d.serialNo.trim() || await allocateCartelaSerialNo(client, companyId);
       const serialNo = resolveCartelaSerialNo(d.serialNo, autoSerial);
 
       if (resolvedVariantId) {
         const variantRow = await client.query<{ variant_code: string }>(
-          `SELECT variant_code FROM fabric_item_variants WHERE id=$1`,
-          [resolvedVariantId],
+          `SELECT variant_code FROM fabric_item_variants WHERE id=$1 AND company_id=$2`,
+          [resolvedVariantId, companyId],
         );
         barcodeCode = buildColorBarcodeCode(serialNo, variantRow.rows[0].variant_code);
       }
@@ -589,13 +625,16 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
           [companyId, serial],
         );
         if (existing.rows.length) {
+          if (existing.rows[0].lifecycle !== 'active') {
+            return sendError(reply, 409, 'الرقم محجوز لكارتيلة غير فعالة', 'CARTELA_IMMUTABLE');
+          }
           return reply.send({ ok: true, data: mapCartelaRow(existing.rows[0]) });
         }
       }
 
       const client = await getPool().connect();
       try {
-        await client.query('BEGIN');
+        await beginCartelaWrite(client, req.user!.sub);
         const resolvedSerial = serial || (await allocateCartelaSerialNo(client, companyId));
         const title = d.title.trim() || d.artCode.trim() || resolvedSerial;
         const artCode = d.artCode.trim() || title;
@@ -641,9 +680,17 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     const colorCodeOnly = String(qObj.colorCode ?? '').trim();
     const serialFilter = String(qObj.serialNo ?? '').trim();
     const itemIdFilter = String(qObj.itemId ?? '').trim();
+    const scanned=normalizeCartelaScanInput(barcodeOnly || qObj.scan || '');
+    if(scanned){
+      const archived=(await getPool().query(`SELECT l.*,w.snapshot FROM cartela_withdrawn_swatches w
+        JOIN cartela_labels l ON l.id=(w.snapshot->>'cartela_label_id')::uuid AND l.company_id=w.company_id
+        WHERE w.company_id=$1 AND w.token=cartela_token($2)`,[companyId,scanned])).rows[0];
+      if(archived) return {ok:true,data:{...mapCartelaRow(archived),match_type:'color',color:mapCartelaColorRow(archived.snapshot),
+        replacement_id:null,lifecycle:'cancelled',lifecycle_reason:'تم سحب اللون عند التراجع'}};
+    }
     if (barcodeOnly) {
       const nb = normalizeCartelaScanInput(barcodeOnly);
-      const dHit = await getPool().query(`SELECT * FROM cartela_labels WHERE company_id = $1 AND upper(barcode_code) = $2 LIMIT 1`, [companyId, nb]);
+      const dHit = await getPool().query(`SELECT * FROM cartela_labels WHERE company_id = $1 AND (cartela_token(barcode_code)=cartela_token($2) OR cartela_token(serial_no)=cartela_token($2)) LIMIT 1`, [companyId, nb]);
       if (dHit.rows.length) return reply.send({ ok: true, data: { match_type: 'cartela', lookup_mode: 'barcode', ...mapCartelaRow(dHit.rows[0]) } });
       const cHit = await lookupCartelaColorByScan(getPool(), companyId, barcodeOnly, { barcodeOnly: true });
       if (!cHit) return sendError(reply, 404, 'لا يوجد باركود مطابق تماماً', 'NOT_FOUND');
@@ -684,7 +731,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       // أولوية قصوى، ربط فعلي بقاعدة البيانات لا تطابق نصي.
       const normalizedDirect = normalizeCartelaScanInput(scan);
       const directHit = await getPool().query(
-        `SELECT * FROM cartela_labels WHERE company_id = $1 AND upper(barcode_code) = $2 LIMIT 1`,
+        `SELECT * FROM cartela_labels WHERE company_id = $1 AND (cartela_token(barcode_code)=cartela_token($2) OR cartela_token(serial_no)=cartela_token($2)) LIMIT 1`,
         [companyId, normalizedDirect],
       );
       if (directHit.rows.length) {
@@ -774,7 +821,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     if (!z.string().uuid().safeParse(cartelaId).success || !body.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
       const data = await addTreeColorsToCartela(client, companyId, cartelaId, body.data.categoryIds, body.data.level2Id ?? null);
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data });
@@ -791,7 +838,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     if (!z.string().uuid().safeParse(cartelaId).success || !body.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
       const data = await addColorToTreeFromCartela(client, companyId, cartelaId, { ...body.data, level2Id: body.data.level2Id ?? null });
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data });
@@ -807,7 +854,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     if (!z.string().uuid().safeParse(cartelaId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
       const lb = z.object({ level2Id: z.string().uuid().optional() }).safeParse(req.body ?? {});
       const data = await linkCartelaToTree(client, companyId, cartelaId, lb.success ? lb.data.level2Id ?? null : null);
       await client.query('COMMIT');
@@ -894,7 +941,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     if (!allowed) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
       const data = await resolveReconcile(client, { companyId, userId: userId ?? null, cartelaId }, b.data);
       await client.query(b.data.preview ? 'ROLLBACK' : 'COMMIT');
       return reply.status(b.data.preview ? 200 : 201).send({ ok: true, data });
@@ -912,7 +959,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     if (!canTaxonomy(req.user, 'undo')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
       const data = await undoReconcileAction(client, { companyId, userId: userId ?? null, cartelaId }, b.data.actionId);
       await client.query('COMMIT');
       return reply.send({ ok: true, data });
@@ -929,7 +976,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     if (!canTaxonomy(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
       const chosenItemId = (req.body as { chosenItemId?: string | null } | undefined)?.chosenItemId ?? null;
       const data = await approveReconcile(client, { companyId, userId: userId ?? null, cartelaId, chosenItemId });
       await client.query('COMMIT');
@@ -1033,7 +1080,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     if (!z.string().uuid().safeParse(cartelaId).success || !b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
       const data = await applyBulkColorCorrection(client, { companyId: u.companyId, userId: u.sub ?? null, cartelaId }, b.data);
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data });
@@ -1061,7 +1108,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     if (!body.success) return sendError(reply, 400, 'يلزم تأكيد صريح للتحويل (confirm: true)', 'VALIDATION');
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
       const data = await convertCartelaToTree(client, companyId, userId ?? null, cartelaId, { level2Id: body.data.level2Id ?? null, confirm: true });
       await client.query('COMMIT');
       return reply.send({ ok: true, data });
@@ -1229,7 +1276,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
 
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
       const parent = await client.query<{ id: string; serial_no: string }>(
         `SELECT id, serial_no FROM cartela_labels WHERE id = $1 AND company_id = $2 FOR UPDATE`,
         [cartelaId, companyId],
@@ -1305,7 +1352,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
 
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
       const existing = await client.query<{ cartela_label_id: string; serial_no: string }>(
         `SELECT c.cartela_label_id, cl.serial_no
            FROM cartela_label_colors c
@@ -1324,14 +1371,29 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         return sendError(reply, 400, 'الكارتيلا تحتاج رقم تسلسلي', 'VALIDATION');
       }
 
-      const prevRow = (await client.query<{ barcode_code: string }>('SELECT barcode_code FROM cartela_label_colors WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0];
+      const prevRow = (await client.query<{ barcode_code: string; fabric_color_id:string|null }>(
+        'SELECT barcode_code, fabric_color_id FROM cartela_label_colors WHERE id=$1 AND company_id=$2', [id, companyId],
+      )).rows[0];
+      if (d.fabricColorId === undefined) d.fabricColorId = prevRow.fabric_color_id;
+      if (prevRow.fabric_color_id !== d.fabricColorId) {
+        if (!canManageCartela(req, 'correct')) {
+          await client.query('ROLLBACK');
+          return sendError(reply, 403, 'تصحيح ارتباط اللون يحتاج صلاحية مستقلة', 'FORBIDDEN');
+        }
+        const match = await resolveTaxonomyColorForCartela(client, companyId, existing.rows[0].cartela_label_id, d.fabricColorId);
+        if (match && (normalizeColorCode(match.colorCode) !== normalizeColorCode(d.colorCode) ||
+          match.nameAr.trim() !== d.nameAr.trim())) {
+          await client.query('ROLLBACK');
+          return sendError(reply, 409, 'اللون لا يطابق التصنيف المختار', 'CONFLICT');
+        }
+      }
       const regenerateBarcode = (req.body as { regenerateBarcode?: boolean } | undefined)?.regenerateBarcode === true;
-      if (regenerateBarcode && !canTaxonomy(req.user, 'approve_bulk')) {
+      if (regenerateBarcode) {
         await client.query('ROLLBACK');
-        return sendError(reply, 403, 'إعادة توليد الباركود تتطلب صلاحية مستقلة وموافقة صريحة', 'FORBIDDEN');
+        return sendError(reply,409,'باركود اللون دائم','CARTELA_IMMUTABLE');
       }
       const colorCode = normalizeColorCode(d.colorCode);
-      const barcodeCode = regenerateBarcode || !prevRow?.barcode_code ? buildColorBarcodeCode(serialNo, colorCode) : prevRow.barcode_code;
+      const barcodeCode = prevRow.barcode_code;
       const colorNo = d.colorNo ?? undefined;
 
       // image_url لم يعد بنموذج الإضافة/التعديل — إن لم يُرسَل صراحةً تبقى قيمته
@@ -1382,22 +1444,6 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
-  app.delete('/color-swatches/:id', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId } = req.user!;
-    const { id } = req.params as { id: string };
-    try {
-      const row = await getPool().query(
-        `DELETE FROM cartela_label_colors WHERE id = $1 AND company_id = $2 RETURNING id`,
-        [id, companyId],
-      );
-      if (!row.rows.length) return sendError(reply, 404, 'اللون غير موجود', 'NOT_FOUND');
-      return reply.send({ ok: true });
-    } catch (err) {
-      if (mapCartelaDbError(reply, err)) return reply;
-      throw err;
-    }
-  });
-
   // ملاحظة بشير: ألوان الخامة الأخرى بنفس كود الدسان التي بلا كارتيلة — تُعرض بعد إنشاء كارتيلة مرتبطة، ويُسأل المستخدم دائماً.
   app.get('/:cartelaId/sibling-colors', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
@@ -1420,7 +1466,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     if (!z.string().uuid().safeParse(cartelaId).success || !body.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
       const data = await cloneCartelaToSiblings(client, companyId, userId, cartelaId, body.data.colors);
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data });
@@ -1458,9 +1504,9 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
 
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
       await assertNoDuplicateCartela(client, companyId, { artCode: d.artCode.trim(), designNo: cleanCartelaDesignNo(d.designNo) }, null);
-      const autoSerial = await allocateCartelaSerialNo(client, companyId);
+      const autoSerial = d.serialNo.trim() || await allocateCartelaSerialNo(client, companyId);
       const serialNo = resolveCartelaSerialNo(d.serialNo, autoSerial);
       const row = await client.query(
         `INSERT INTO cartela_labels (
@@ -1525,16 +1571,16 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
 
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await beginCartelaWrite(client, req.user!.sub);
 
-      const prev = await client.query<{
+      const prev = await client.query<{ art_code:string;
         serial_no: string;
         design_no: string | null;
         fabric_item_id: string | null;
         fabric_variant_id: string | null;
         barcode_code: string | null;
       }>(
-        `SELECT serial_no, design_no, fabric_item_id, fabric_variant_id, barcode_code
+        `SELECT art_code, serial_no, design_no, fabric_item_id, fabric_variant_id, barcode_code
          FROM cartela_labels WHERE id = $1 AND company_id = $2 FOR UPDATE`,
         [id, companyId],
       );
@@ -1545,71 +1591,18 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       const prevRow = prev.rows[0];
       const prevSerial = String(prevRow.serial_no ?? '').trim();
 
-      // ربط رجعي بخامة موجودة من شاشة التعديل — متاح فقط لكارتيله خارجية لم
-      // تُربَط بأي خامة من قبل (fabric_item_id=NULL). لا يسمح بتغيير ربط موجود
-      // مسبقاً أو فكّه من هنا.
-      let fabricItemId = prevRow.fabric_item_id;
-      let fabricVariantId = prevRow.fabric_variant_id;
-      let barcodeCode = prevRow.barcode_code;
-
-      if (!prevRow.fabric_item_id && d.fabricItemId) {
-        const itemRow = await client.query(
-          `SELECT id, name, internal_code, supplier_code FROM fabric_items WHERE id=$1 AND company_id=$2`,
-          [d.fabricItemId, companyId],
-        );
-        if (!itemRow.rows.length) {
-          await client.query('ROLLBACK');
-          return sendError(reply, 404, 'الخامة غير موجودة', 'NOT_FOUND');
-        }
-        const mismatch = cartelaItemIdentityMismatch(itemRow.rows[0], d.designNo);
-        if (mismatch) {
-          await client.query('ROLLBACK');
-          return sendError(reply, 409, mismatch, 'ITEM_IDENTITY_MISMATCH');
-        }
-        let targetVariantId: string | null = d.fabricVariantId ?? null;
-        if (d.fabricColorId) {
-          const variant = await ensureFabricVariantForColor(client, companyId, d.fabricItemId, d.fabricColorId);
-          targetVariantId = variant.id;
-        } else if (d.fabricVariantId) {
-          const variantRow = await client.query(
-            `SELECT variant_code FROM fabric_item_variants WHERE id=$1 AND item_id=$2 AND company_id=$3`,
-            [d.fabricVariantId, d.fabricItemId, companyId],
-          );
-          if (!variantRow.rows.length) {
-            await client.query('ROLLBACK');
-            return sendError(reply, 404, 'الفاريانت لا ينتمي لهذه الخامة', 'NOT_FOUND');
-          }
-        }
-
-        if (targetVariantId) {
-          const dup = await client.query(
-            `SELECT id FROM cartela_labels WHERE fabric_variant_id=$1 AND id <> $2`,
-            [targetVariantId, id],
-          );
-          if (dup.rows.length) {
-            await client.query('ROLLBACK');
-            return sendError(reply, 409, 'يوجد كارتيله مرتبطة بهذا اللون/الفاريانت مسبقاً', 'DUPLICATE');
-          }
-          const variantCodeRow = await client.query<{ variant_code: string }>(
-            `SELECT variant_code FROM fabric_item_variants WHERE id=$1`,
-            [targetVariantId],
-          );
-          barcodeCode = buildColorBarcodeCode(nextSerial || prevSerial, variantCodeRow.rows[0].variant_code);
-        }
-        fabricItemId = d.fabricItemId;
-        fabricVariantId = targetVariantId;
+      if (!prevRow.fabric_item_id && (d.artCode.trim()!==prevRow.art_code || d.designNo!==prevRow.design_no)) {
+        await assertNoDuplicateCartela(client,companyId,{artCode:d.artCode,designNo:d.designNo},id);
       }
-
-      // تغيير كود الدسان لكارتيلة مرتبطة بصنف يجب ألا يفصلها عن هوية صنفها (سبب خلط ألوان دسانات مختلفة)
-      if (prevRow.fabric_item_id && cleanCartelaDesignNo(d.designNo) !== cleanCartelaDesignNo(prevRow.design_no)) {
-        const linked = await client.query(`SELECT name, internal_code, supplier_code FROM fabric_items WHERE id=$1 AND company_id=$2`, [prevRow.fabric_item_id, companyId]);
-        const mm = linked.rows.length ? cartelaItemIdentityMismatch(linked.rows[0], d.designNo) : null;
-        if (mm) {
-          await client.query('ROLLBACK');
-          return sendError(reply, 409, mm + ' — الكارتيلة مرتبطة بهذه الخامة؛ لا يمكن تغيير كود الدسان بما يخالف الصنف المرتبط', 'ITEM_IDENTITY_MISMATCH');
-        }
+      if (prevSerial!==nextSerial || prevRow.art_code.trim()!==d.artCode.trim() ||
+          cleanCartelaDesignNo(prevRow.design_no)!==cleanCartelaDesignNo(d.designNo) ||
+          (d.fabricItemId && prevRow.fabric_item_id!==d.fabricItemId)) {
+        await client.query('ROLLBACK');
+        return sendError(reply,409,'السيريال دائم. لتعديل الخامة أو الدسان استخدم تصحيح ارتباط التصنيف','CARTELA_IMMUTABLE');
       }
-
+      const fabricItemId=prevRow.fabric_item_id;
+      const fabricVariantId=prevRow.fabric_variant_id;
+      const barcodeCode=prevRow.barcode_code;
       const row = await client.query(
         `UPDATE cartela_labels
             SET title = $3,
@@ -1669,30 +1662,6 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         return sendError(reply, 404, 'الكارتيلا غير موجودة', 'NOT_FOUND');
       }
 
-      if (fabricItemId && !prevRow.fabric_item_id) {
-        await upsertFabricItemCartelaSpecs(client, companyId, fabricItemId, {
-          compositionLines: d.compositionLines,
-          careSymbols: d.careSymbols,
-          widthValue: d.widthValue.trim(),
-          widthUnit: d.widthUnit.trim(),
-          widthToleranceEnabled: d.widthToleranceEnabled,
-          widthTolerancePercent: d.widthTolerancePercent,
-          weightValue: d.weightValue.trim(),
-          weightUnit: d.weightUnit.trim(),
-          weightToleranceEnabled: d.weightToleranceEnabled,
-          weightTolerancePercent: d.weightTolerancePercent,
-        });
-      }
-
-      const regenColors = (req.body as { regenerateBarcodes?: boolean } | undefined)?.regenerateBarcodes === true;
-      if (nextSerial && nextSerial !== prevSerial && regenColors) {
-        if (!canTaxonomy(req.user, "approve_bulk")) {
-          await client.query("ROLLBACK");
-          return sendError(reply, 403, "إعادة توليد باركودات الألوان تتطلب صلاحية مستقلة وموافقة صريحة", "FORBIDDEN");
-        }
-        await syncColorBarcodesForCartela(client, companyId, id, nextSerial);
-      }
-
       await client.query('COMMIT');
       return reply.send({ ok: true, data: mapCartelaRow(row.rows[0]) });
     } catch (err) {
@@ -1704,14 +1673,4 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
-  app.delete('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId } = req.user!;
-    const { id } = req.params as { id: string };
-    const row = await getPool().query(
-      `DELETE FROM cartela_labels WHERE id = $1 AND company_id = $2 RETURNING id`,
-      [id, companyId],
-    );
-    if (!row.rows.length) return sendError(reply, 404, 'الكارتيلا غير موجودة', 'NOT_FOUND');
-    return reply.send({ ok: true });
-  });
 };

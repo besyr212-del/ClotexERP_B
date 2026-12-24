@@ -82,10 +82,6 @@ export async function updateCartelaColor(
   return res.data;
 }
 
-export async function deleteCartelaColor(colorId: string): Promise<void> {
-  await apiFetch(`/api/cartela/color-swatches/${encodeURIComponent(colorId)}`, { method: 'DELETE' });
-}
-
 /** اقتراحات ربط لون مقيّدة بنفس كود الدسان (art_code) لهذه الكارتيلة فقط —
  * ألوان مرتبطة فعلاً بكارتيلات أخرى من نفس التصميم، لا كامل كتالوج الشركة. */
 export async function listCartelaColorCatalogOptions(

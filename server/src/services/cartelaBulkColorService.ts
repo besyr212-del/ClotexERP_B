@@ -864,7 +864,9 @@ async function buildBulkPlan(
 
   const updateStock = input.targets?.stock !== false;
   const updateTree = input.targets?.tree !== false;
-  const preserveBarcodes = input.targets?.regenerateBarcodes ? false : input.targets?.preserveBarcodes !== false;
+  if (input.targets?.regenerateBarcodes || input.targets?.preserveBarcodes === false)
+    throw new BulkColorError('باركودات الكارتيلات دائمة', 'CONFLICT');
+  const preserveBarcodes = true;
   const autoIsolateShared = input.targets?.autoIsolateShared !== false;
   const isolateAllShared = Boolean(input.targets?.isolateAllShared);
   const linkedIds = new Set(ctx.table.linkedCartelas.map((c) => c.id));
@@ -1665,12 +1667,6 @@ export async function applyItemBulkColorCorrection(
           `UPDATE cartela_label_colors SET color_code=$3, updated_at=now() WHERE id=$1 AND company_id=$2`,
           [cc.cartelaColorId, ctxMeta.companyId, `__SW_${randomUUID().slice(0, 12)}__`],
         );
-        if (!plan.preserveBarcodes && cc.newBarcode !== cc.oldBarcode) {
-          await client.query(
-            `UPDATE cartela_label_colors SET barcode_code=$3 WHERE id=$1 AND company_id=$2`,
-            [cc.cartelaColorId, ctxMeta.companyId, `__UBC_${randomUUID().slice(0, 12)}__`],
-          );
-        }
       }
       for (const cc of plan.cartelaUpdates) {
         const nextColorId = colorOf.get(keyOf(cc.newName, cc.newCode)) ?? cc.oldFabricColorId;

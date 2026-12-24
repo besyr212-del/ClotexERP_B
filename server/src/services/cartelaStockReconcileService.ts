@@ -514,7 +514,8 @@ export async function resolveReconcile(
   if (!row.allowedActions.includes(input.action)) throw new ReconcileError('هذا الإجراء غير متاح لحالة هذا اللون', 'VALIDATION');
 
   const validatedCartelas = validateSelectedCartelas(cur, input.selectedCartelaIds);
-  const preserveBarcodes = input.regenerateBarcode !== true;
+  if (input.regenerateBarcode) throw new ReconcileError('لا يمكن إعادة توليد باركود صادر', 'CONFLICT');
+  const preserveBarcodes = true;
   const warnings: string[] = [];
   const itemMeta = { id: cur.fabricItemId, name: cur.material, dsan: cur.dsan, stage: 'FINISHED' as const, branchName: cur.branchName };
 
@@ -1106,7 +1107,9 @@ export async function undoReconcileAction(client: PoolClient, ctx: { companyId: 
       const used = await client.query(`SELECT 1 FROM cartela_copies WHERE color_id=$1 UNION ALL SELECT 1 FROM cartela_stock_levels WHERE color_id=$1 LIMIT 1`, [id]);
       if (used.rows.length) throw new ReconcileError('اللون المضاف استُخدم (عهدة/رصيد) بعد إضافته؛ لا يمكن التراجع', 'CONFLICT');
     }
+    await client.query("SET LOCAL app.cartela_undo = 'on'");
     if (ids.length) await client.query(`DELETE FROM cartela_label_colors WHERE id = ANY($1::uuid[]) AND company_id=$2 AND cartela_label_id=$3`, [ids, ctx.companyId, ctx.cartelaId]);
+    await client.query("SET LOCAL app.cartela_undo = 'off'");
   }
   await client.query(`UPDATE cartela_reconcile_actions SET status='UNDONE', undone_at=now(), undone_by=$2 WHERE id=$1`, [actionId, ctx.userId]);
   await insertAuditLog(client as never, { companyId: ctx.companyId, userId: ctx.userId, action: 'CARTELA_RECONCILE_UNDO', entityType: 'cartela_label', entityId: ctx.cartelaId, details: { actionId, action: a.action } });

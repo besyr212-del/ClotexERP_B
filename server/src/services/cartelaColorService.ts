@@ -35,7 +35,7 @@ export async function allocateUniqueColorBarcode(
 ): Promise<string> {
   const base = buildColorBarcodeCode(serialNo, colorCode);
   const exists = async (candidate: string) =>
-    (await client.query("SELECT 1 FROM cartela_label_colors WHERE company_id=$1 AND upper(barcode_code)=upper($2) LIMIT 1", [companyId, candidate])).rows.length > 0;
+    (await client.query("SELECT 1 FROM cartela_issued_tokens WHERE company_id=$1 AND token=cartela_token($2)", [companyId, candidate])).rows.length > 0;
   if (!(await exists(base))) return base;
   for (let n = 2; n <= 999; n++) {
     const suffix = `-${n}`;
@@ -60,28 +60,6 @@ export async function allocateNextColorNo(client: PoolClient, cartelaLabelId: st
     [cartelaLabelId],
   );
   return Number(row.rows[0]?.next_no ?? 1);
-}
-
-export async function syncColorBarcodesForCartela(
-  client: PoolClient,
-  companyId: string,
-  cartelaLabelId: string,
-  serialNo: string,
-): Promise<void> {
-  const colors = await client.query<{ id: string; color_code: string }>(
-    `SELECT id, color_code FROM cartela_label_colors
-      WHERE cartela_label_id = $1 AND company_id = $2`,
-    [cartelaLabelId, companyId],
-  );
-  for (const color of colors.rows) {
-    const barcodeCode = buildColorBarcodeCode(serialNo, color.color_code);
-    await client.query(
-      `UPDATE cartela_label_colors
-          SET barcode_code = $4, updated_at = now()
-        WHERE id = $1 AND company_id = $2 AND cartela_label_id = $3`,
-      [color.id, companyId, cartelaLabelId, barcodeCode],
-    );
-  }
 }
 
 export function mapCartelaColorRow(row: Record<string, unknown>) {
@@ -149,6 +127,8 @@ export async function lookupCartelaColorByScan(
 
   if (options?.barcodeOnly) return null;
 
+  const withdrawn = await db.query(`SELECT 1 FROM cartela_withdrawn_swatches WHERE company_id=$1 AND token=cartela_token($2)`,[companyId,scan]);
+  if(withdrawn.rows.length) return null;
   // 2) Legacy compatibility fallback (strictly read-only — NEVER overwrites printed barcode_code!)
   hit = await fetchHit(
     `${baseSql} AND upper(trim(cl.serial_no) || '-' || trim(c.color_code)) = $2 LIMIT 1`,
@@ -173,9 +153,5 @@ export async function lookupCartelaColorByScan(
   );
   if (byColorOnly.rows.length === 1) return byColorOnly.rows[0];
 
-  hit = await fetchHit(
-    `${baseSql} AND upper(c.barcode_code) LIKE '%' || $2 LIMIT 1`,
-    [companyId, `-${scan}`],
-  );
-  return hit;
+  return null;
 }

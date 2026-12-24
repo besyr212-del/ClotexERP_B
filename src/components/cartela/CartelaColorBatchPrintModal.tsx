@@ -1,3 +1,4 @@
+import {requestCartelaPrint} from '../../lib/api/cartelaApi';
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Eye, Loader2, Printer, Save, VolumeX, X } from 'lucide-react';
@@ -109,6 +110,7 @@ export const CartelaColorBatchPrintModal: React.FC<Props> = ({ colors, onClose, 
         html = buildCartelaColorStripRowsHtml(repeatedRows, printSettings);
       }
       const adapter = getPrintAdapter();
+      await Promise.all([...new Set(colors.map(c=>c.cartela_label_id))].map(id=>requestCartelaPrint(id,'طلب طباعة ملصقات الألوان')));
       const result = await adapter.print(html, {
         pageSize: 'label',
         widthMm: pageWidth,

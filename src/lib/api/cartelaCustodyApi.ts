@@ -3,6 +3,7 @@ import { apiFetch } from './client';
 export type CustodyStatus = 'HELD' | 'LATE' | 'RETURNED';
 
 export interface ScannedCopy {
+  originalSerial?: string;
   copyId: string | null;
   barcode: string;
   cartelaId: string;
