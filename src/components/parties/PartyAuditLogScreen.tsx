@@ -33,7 +33,6 @@ import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { ApiRequestError } from '../../lib/api/client';
 import {
   exportPartyAuditLogsApi,
-  getPartyAuditFilterOptionsApi,
   listPartyAuditLogsApi,
   type PartyAuditCategoryGroup,
   type PartyAuditFilterOptions,
@@ -229,12 +228,16 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
     setLoading(true);
     setError(null);
     try {
-      const res = await listPartyAuditLogsApi(side, activeFilters);
+      const res = await listPartyAuditLogsApi(side, { ...activeFilters, includeFilters: true });
       setRows(res.rows ?? []);
       setTotal(res.total ?? 0);
       setSummary(res.summary ?? EMPTY_SUMMARY);
-      setCanSeeCost(Boolean(res.canSeeCost));
+      const costAllowed = Boolean(res.canSeeCost);
+      setCanSeeCost(costAllowed);
       if (res.permissions) setPerms(res.permissions);
+      if (res.filters) {
+        setOptions({ ...res.filters, canSeeCost: costAllowed });
+      }
     } catch (e) {
       setError(e instanceof ApiRequestError ? e.message : 'تعذر تحميل سجل الرقابة والتدقيق');
     } finally {
@@ -242,35 +245,13 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
     }
   }, [side, activeFilters]);
 
-  const loadOptions = useCallback(async () => {
-    try {
-      const res = await getPartyAuditFilterOptionsApi(side, {
-        period: period === 'custom' || period === 'all' ? undefined : period,
-        dateFrom: dateFrom || undefined,
-        dateTo: dateTo || undefined,
-        partyId: partyId || undefined,
-        salesRepId: side === 'customers' && salesRepId ? salesRepId : undefined,
-        categoryGroup: categoryGroup || undefined,
-      });
-      setOptions(res);
-      setCanSeeCost(Boolean(res.canSeeCost));
-    } catch {
-      // تبقى الخيارات السابقة عند فشل تحديث عابر
-    }
-  }, [side, period, dateFrom, dateTo, partyId, salesRepId, categoryGroup]);
-
   useEffect(() => {
     void loadList();
   }, [loadList]);
 
-  useEffect(() => {
-    void loadOptions();
-  }, [loadOptions]);
-
   const refreshAll = useCallback(() => {
     void loadList();
-    void loadOptions();
-  }, [loadList, loadOptions]);
+  }, [loadList]);
 
   useLiveRefresh(
     ['customers', 'suppliers', 'sales', 'purchases', 'vouchers', 'checks', 'opening_balances', 'accounting'],
@@ -434,6 +415,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
     ];
     const sheetRows: Array<Array<string | number | null>> = [headers];
     for (const r of res.rows) {
+      const safeReason = res.canSeeCost ? (r.reason || '') : (r.financialRedacted ? '' : (r.reason || ''));
       sheetRows.push([
         fmtDateTime(r.eventAt),
         r.partyDeleted ? `${r.partyName} (${t('table.deletedTag')})` : r.partyName,
@@ -447,7 +429,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
         r.approverName || '',
         r.statusLabelAr,
         r.description,
-        r.reason || '',
+        safeReason,
       ]);
     }
     const prefix = side === 'customers' ? 'customers-audit-log' : 'suppliers-audit-log';

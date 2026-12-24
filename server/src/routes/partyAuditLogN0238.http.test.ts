@@ -476,6 +476,235 @@ test('N-0238 party audit logs: reconstruction, dedup, lifecycle, search/filters/
     assert.equal(glCountAfter, glCountBefore, 'طلبات تدقيق السجل لا تنشئ أو تعدّل قيوداً');
     assert.equal(cashAfterAuditCalls, cashAfterOps, 'طلبات تدقيق السجل لا تعدّل أرصدة الصناديق');
 
+    // ------------------------------------------------------------------
+    // 7. Deep Non-Financial Redaction (!canSeeCost), Search-Oracle Block, Single-Call includeFilters=1 & period=week
+    // ------------------------------------------------------------------
+    assert.equal(
+      (
+        await call('PUT', `/api/party-balances/customers/${nileId}/profile`, tokEgAdmin, {
+          creditLimit: 88500,
+          creditLimitCurrency: 'USD',
+          promisedAmount: 19250,
+          promisedCurrency: 'USD',
+        })
+      ).statusCode,
+      200,
+    );
+    assert.equal(
+      (
+        await call('POST', `/api/party-balances/customers/${nileId}/notes`, tokEgAdmin, {
+          note: 'وعد بدفع مبلغ 19250 USD شيك بنكي',
+        })
+      ).statusCode,
+      201,
+    );
+    assert.equal(
+      (
+        await call('PUT', `/api/customers/${nileId}`, tokEgAdmin, {
+          name: 'شركة النيل للأقمشة المطوّرة',
+          code: 'NILE-777',
+          phone: '01559988776',
+          salesRepId: rep2Id,
+          notes: 'ملاحظة سقف ائتماني 44200 EGP للمراجعة',
+        })
+      ).statusCode,
+      200,
+    );
+    const vchVoidDraftRes = await call('POST', '/api/vouchers', tokEgAdmin, {
+      voucherType: 'RECEIPT',
+      partyType: 'CUSTOMER',
+      partyId: nileId,
+      partyName: 'شركة النيل للأقمشة المطوّرة',
+      amount: 950,
+      currencyCode: 'EGP',
+      cashboxId: cashEgEgp,
+      paymentMethod: 'CASH',
+      purpose: 'INVOICE_PAYMENT',
+      description: 'سند لاختبار حجب السبب والتفاصيل',
+    });
+    assert.equal(vchVoidDraftRes.statusCode, 201, vchVoidDraftRes.body);
+    const vchVoidId = vchVoidDraftRes.json().voucher?.id ?? vchVoidDraftRes.json().data?.id ?? vchVoidDraftRes.json().id;
+    assert.equal((await call('PATCH', `/api/vouchers/${vchVoidId}/confirm`, tokEgAdmin)).statusCode, 200);
+    const cancelVchRes = await call('PATCH', `/api/vouchers/${vchVoidId}/cancel`, tokEgAdmin, {
+      reason: 'خصم تالف 950 EGP',
+    });
+    assert.equal(cancelVchRes.statusCode, 200, cancelVchRes.body);
+
+    // Single-call list + includeFilters=1 + week filter
+    const weekSingleRes = await call('GET', `/api/party-logs/customers?partyId=${nileId}&period=week&includeFilters=1`, tokEgViewOnly);
+    assert.equal(weekSingleRes.statusCode, 200, weekSingleRes.body);
+    const weekJson = weekSingleRes.json();
+    assert.ok(weekJson.rows.length >= 4, 'period=week يجب أن يرجع أحداث الأسبوع الحالي');
+    assert.ok(weekJson.filters && Array.isArray(weekJson.filters.parties), 'includeFilters=1 يجب أن يرجع خيارات الفلاتر بالطلب نفسه');
+    assert.deepEqual(weekJson.filters.currencies, [], 'غير المخوّل مالياً لا يتلقى قائمة عملات');
+
+    // Deep scan every row, Eye detail, Print & Excel export for zero leaked figures
+    const dumpListText = JSON.stringify(weekJson.rows);
+    for (const row of weekJson.rows as Array<{
+      eventKey: string;
+      activityType: string;
+      categoryGroup: string;
+      amount: unknown;
+      currencyCode: unknown;
+      financialDelta: unknown;
+      reason: unknown;
+      before: unknown;
+      after: unknown;
+      description: string;
+      financialRedacted: boolean;
+    }>) {
+      assert.equal(row.amount, null);
+      assert.equal(row.currencyCode, null);
+      assert.equal(row.financialDelta, null);
+      if (row.categoryGroup === 'FINANCIAL' || row.activityType === 'COLLECTION_NOTE' || row.activityType === 'PARTY_PROFILE') {
+        assert.equal(row.financialRedacted, true, `توقع حجب ${row.activityType}`);
+        assert.equal(row.reason, null, `توقع حجب السبب عن ${row.activityType}`);
+      }
+      const det = await call('GET', `/api/party-logs/customers/${encodeURIComponent(row.eventKey)}`, tokEgViewOnly);
+      assert.equal(det.statusCode, 200);
+      const detStr = JSON.stringify(det.json().row);
+      for (const secret of ['88500', '19250', '44200', '950']) {
+        assert.ok(!detStr.includes(secret), `تسرب مالي (${secret}) في نافذة التفاصيل للحدث ${row.eventKey}: ${detStr}`);
+      }
+    }
+    for (const secret of ['88500', '19250', '44200', '950', 'USD', 'EGP', 'خصم تالف']) {
+      assert.ok(!dumpListText.includes(secret), `تسرب مالي (${secret}) في قائمة السجل لغير المخوّل`);
+      // Search-oracle check: searching for hidden numbers/currencies must return 0 rows!
+      const oracleRes = await call('GET', `/api/party-logs/customers?search=${encodeURIComponent(secret)}`, tokEgViewOnly);
+      assert.equal(oracleRes.statusCode, 200);
+      assert.equal(oracleRes.json().total, 0, `ثغرة استنتاج عبر البحث (${secret}) لغير المخوّل! الموجود: ${oracleRes.json().total}`);
+    }
+
+    // Non-financial Print & Excel/PDF export endpoints must also redact strictly
+    const nfPrintRes = await call('GET', `/api/party-logs/customers/print?partyId=${nileId}&mode=print`, tokEgPrintOnly);
+    assert.equal(nfPrintRes.statusCode, 200);
+    for (const secret of ['88500', '19250', '44200', '950', 'USD', 'EGP']) {
+      assert.ok(!JSON.stringify(nfPrintRes.json().rows).includes(secret), `تسرب مالي (${secret}) في الطباعة`);
+    }
+    const nfExportRes = await call('GET', `/api/party-logs/customers/export?partyId=${nileId}&mode=excel`, tokEgExportOnly);
+    assert.equal(nfExportRes.statusCode, 200);
+    for (const secret of ['88500', '19250', '44200', '950', 'USD', 'EGP']) {
+      assert.ok(!JSON.stringify(nfExportRes.json().rows).includes(secret), `تسرب مالي (${secret}) في التصدير`);
+    }
+
+    // ------------------------------------------------------------------
+    // 8. Complete Immutability Even With admin + isPlatformAdmin=true
+    // ------------------------------------------------------------------
+    const tokPlatformAdmin = signAuthToken({
+      sub: egAdmin,
+      companyId: egId,
+      username: 'eg_admin',
+      role: 'admin',
+      permissions: [],
+      isPlatformAdmin: true,
+    });
+    const auditLogsCntBefore = (await q<{ c: string }>(`SELECT count(*)::text c FROM audit_logs WHERE company_id=$1`, [egId]))[0].c;
+    const partyActCntBefore = (await q<{ c: string }>(`SELECT count(*)::text c FROM party_activity_logs WHERE company_id=$1`, [egId]))[0].c;
+
+    for (const [m, p] of [
+      ['POST', '/api/party-logs'],
+      ['POST', '/api/party-logs/customers'],
+      ['POST', '/api/party-logs/suppliers'],
+      ['PUT', '/api/party-logs'],
+      ['PUT', '/api/party-logs/customers/test-id'],
+      ['PATCH', '/api/party-logs'],
+      ['PATCH', '/api/party-logs/suppliers/test-id'],
+      ['DELETE', '/api/party-logs'],
+      ['DELETE', '/api/party-logs/customers/test-id'],
+    ] as const) {
+      const r = await call(m, p, tokPlatformAdmin, { description: 'tamper' });
+      assert.equal(r.statusCode, 403, `يجب رفض ${m} ${p} حتى لصلاحيات platform admin`);
+      assert.equal(r.json().code, 'READ_ONLY_AUDIT_LOG');
+    }
+    assert.equal((await q<{ c: string }>(`SELECT count(*)::text c FROM audit_logs WHERE company_id=$1`, [egId]))[0].c, auditLogsCntBefore);
+    assert.equal((await q<{ c: string }>(`SELECT count(*)::text c FROM party_activity_logs WHERE company_id=$1`, [egId]))[0].c, partyActCntBefore);
+
+    // ------------------------------------------------------------------
+    // 9. Transactional Atomicity Proof: Failing Audit Insert Must Roll Back Business Mutations 100%
+    // ------------------------------------------------------------------
+    await q(`
+      CREATE OR REPLACE FUNCTION test_fail_audit_insert() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.action IN ('PARTY_CREATED','PARTY_UPDATED','PARTY_ACTIVATED','PARTY_DEACTIVATED','CATEGORY_CHANGED','VOUCHER_CREATED','PARTY_PROFILE') THEN
+          RAISE EXCEPTION 'SIMULATED_AUDIT_LOG_FAILURE';
+        END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql;
+    `);
+    await q(`CREATE TRIGGER trg_test_fail_audit_insert BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION test_fail_audit_insert();`);
+
+    const custBeforeCount = (await q<{ c: string }>(`SELECT count(*)::text c FROM customers WHERE company_id=$1`, [egId]))[0].c;
+    const nilePhoneBefore = (await q<{ phone: string }>(`SELECT phone FROM customers WHERE id=$1`, [nileId]))[0].phone;
+    const nileActiveBefore = (await q<{ is_active: boolean }>(`SELECT is_active FROM customers WHERE id=$1`, [nileId]))[0].is_active;
+    const supNameBefore = (await q<{ name: string }>(`SELECT name FROM suppliers WHERE id=$1`, [supEgId]))[0].name;
+    const vchCountBefore = (await q<{ c: string }>(`SELECT count(*)::text c FROM vouchers WHERE company_id=$1`, [egId]))[0].c;
+    const profBefore = (await q<{ promised_amount: string }>(`SELECT promised_amount::text FROM party_collection_profiles WHERE party_id=$1 AND company_id=$2`, [nileId, egId]))[0].promised_amount;
+    const palCountBefore = (await q<{ c: string }>(`SELECT count(*)::text c FROM party_activity_logs WHERE company_id=$1`, [egId]))[0].c;
+
+    // 9a. Customer POST rollback
+    const failCreateCust = await call('POST', '/api/customers', tokEgAdmin, { name: 'عميل متراجع', code: 'ROLLBACK-C1', phone: '01900000001' });
+    assert.ok(failCreateCust.statusCode >= 500, `توقع 500 عند فشل سجل التدقيق لإنشاء العميل، حصل: ${failCreateCust.statusCode}`);
+    assert.equal((await q<{ c: string }>(`SELECT count(*)::text c FROM customers WHERE company_id=$1`, [egId]))[0].c, custBeforeCount);
+    assert.equal((await q<{ c: string }>(`SELECT count(*)::text c FROM customers WHERE company_id=$1 AND code='ROLLBACK-C1'`, [egId]))[0].c, '0');
+
+    // 9b. Customer PUT rollback
+    const failPutCust = await call('PUT', `/api/customers/${nileId}`, tokEgAdmin, { name: 'اسم متراجع', code: 'NILE-777', phone: '01999888777' });
+    assert.ok(failPutCust.statusCode >= 500);
+    assert.equal((await q<{ phone: string }>(`SELECT phone FROM customers WHERE id=$1`, [nileId]))[0].phone, nilePhoneBefore);
+
+    // 9c. Customer toggle-status rollback
+    const failToggleCust = await call('PATCH', `/api/customers/${nileId}/toggle-status`, tokEgAdmin);
+    assert.ok(failToggleCust.statusCode >= 500);
+    assert.equal((await q<{ is_active: boolean }>(`SELECT is_active FROM customers WHERE id=$1`, [nileId]))[0].is_active, nileActiveBefore);
+
+    // 9d. Customer categories rollback
+    const failCatRes = await call('PUT', `/api/customers/${nileId}/categories`, tokEgAdmin, { categoryIds: [] });
+    assert.ok(failCatRes.statusCode >= 500);
+    assert.equal((await q<{ c: string }>(`SELECT count(*)::text c FROM customer_category_links WHERE customer_id=$1`, [nileId]))[0].c, '1');
+
+    // 9e. Supplier PUT rollback
+    const failPutSup = await call('PUT', `/api/suppliers/${supEgId}`, tokEgAdmin, { name: 'مورد متراجع', code: 'SUP-EG-1', phone: '01000000000' });
+    assert.ok(failPutSup.statusCode >= 500);
+    assert.equal((await q<{ name: string }>(`SELECT name FROM suppliers WHERE id=$1`, [supEgId]))[0].name, supNameBefore);
+
+    // 9f. Voucher POST rollback
+    const failVchRes = await call('POST', '/api/vouchers', tokEgAdmin, {
+      voucherType: 'RECEIPT',
+      partyType: 'CUSTOMER',
+      partyId: nileId,
+      partyName: 'شركة النيل للأقمشة المطوّرة',
+      amount: 1234,
+      currencyCode: 'EGP',
+      cashboxId: cashEgEgp,
+      paymentMethod: 'CASH',
+      purpose: 'INVOICE_PAYMENT',
+      description: 'سند متراجع',
+    });
+    assert.ok(failVchRes.statusCode >= 500);
+    assert.equal((await q<{ c: string }>(`SELECT count(*)::text c FROM vouchers WHERE company_id=$1`, [egId]))[0].c, vchCountBefore);
+
+    // 9g. Party collection profile PUT rollback
+    const failProfRes = await call('PUT', `/api/party-balances/customers/${nileId}/profile`, tokEgAdmin, {
+      promisedAmount: 77777,
+      promisedCurrency: 'USD',
+    });
+    assert.ok(failProfRes.statusCode >= 500);
+    assert.equal(
+      (await q<{ promised_amount: string }>(`SELECT promised_amount::text FROM party_collection_profiles WHERE party_id=$1 AND company_id=$2`, [nileId, egId]))[0].promised_amount,
+      profBefore,
+    );
+
+    // Verify zero orphan party_activity_logs were left behind by any of the 7 failed transactions!
+    assert.equal(
+      (await q<{ c: string }>(`SELECT count(*)::text c FROM party_activity_logs WHERE company_id=$1`, [egId]))[0].c,
+      palCountBefore,
+      'ممنوع بقاء أي سجل يتيم في party_activity_logs بعد تراجع المعاملة!',
+    );
+
+    await q(`DROP TRIGGER trg_test_fail_audit_insert ON audit_logs;`);
+    await q(`DROP FUNCTION test_fail_audit_insert();`);
+
     await app.close();
   } finally {
     setPoolOverrideForTests(null);

@@ -94,6 +94,7 @@ export interface PartyAuditQueryFilters {
   sortBy?: PartyAuditSortBy;
   page?: number;
   pageSize?: number;
+  includeFilters?: boolean;
 }
 
 export interface PartyAuditPermissions {
@@ -112,6 +113,7 @@ export interface PartyAuditListResponse {
   summary: PartyAuditSummary;
   canSeeCost: boolean;
   permissions: PartyAuditPermissions;
+  filters?: PartyAuditFilterOptions;
 }
 
 function buildFilterSearchParams(filters: PartyAuditQueryFilters): URLSearchParams {
@@ -134,6 +136,7 @@ function buildFilterSearchParams(filters: PartyAuditQueryFilters): URLSearchPara
     ['sortBy', filters.sortBy],
     ['page', filters.page],
     ['pageSize', filters.pageSize],
+    ['includeFilters', filters.includeFilters ? '1' : undefined],
   ];
   for (const [k, v] of entries) {
     if (v === undefined || v === null) continue;

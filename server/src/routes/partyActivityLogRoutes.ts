@@ -279,11 +279,15 @@ export const partyActivityLogRoutes: FastifyPluginAsync = async (app) => {
         );
       }
 
+      const includeFiltersRaw = String((req.query as Record<string, unknown> | undefined)?.includeFilters ?? '').trim();
+      const includeFilters = includeFiltersRaw === '1' || includeFiltersRaw === 'true';
+
       const result = await listPartyAuditLogs({
         companyId: user.companyId,
         partyType: meta.partyType,
         filters,
         canSeeCost,
+        includeFilters,
       });
       return reply.send({
         ok: true,
@@ -341,8 +345,12 @@ export const partyActivityLogRoutes: FastifyPluginAsync = async (app) => {
     sendError(reply, 403, 'سجل الرقابة والتدقيق للقراءة فقط ولا يقبل التعديل أو الإدخال اليدوي', 'READ_ONLY_AUDIT_LOG');
 
   app.post('/', { preHandler: authenticateRequest }, readOnlyHandler);
+  app.post('/*', { preHandler: authenticateRequest }, readOnlyHandler);
+  app.put('/', { preHandler: authenticateRequest }, readOnlyHandler);
   app.put('/*', { preHandler: authenticateRequest }, readOnlyHandler);
+  app.patch('/', { preHandler: authenticateRequest }, readOnlyHandler);
   app.patch('/*', { preHandler: authenticateRequest }, readOnlyHandler);
+  app.delete('/', { preHandler: authenticateRequest }, readOnlyHandler);
   app.delete('/*', { preHandler: authenticateRequest }, readOnlyHandler);
 };
 

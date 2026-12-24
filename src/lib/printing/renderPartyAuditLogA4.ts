@@ -84,7 +84,7 @@ export function renderPartyAuditLogA4(input: PartyAuditPrintInput): string {
         }
         <td>${esc(r.actorName || 'النظام')}</td>
         <td class="c">${esc(r.statusLabelAr)}</td>
-        <td class="desc">${esc(r.description)}${r.reason ? `<div class="sub">السبب: ${esc(r.reason)}</div>` : ''}</td>
+        <td class="desc">${esc(r.description)}${r.reason && (canSeeCost || !r.financialRedacted) ? `<div class="sub">السبب: ${esc(r.reason)}</div>` : ''}</td>
       </tr>`,
         )
         .join('')

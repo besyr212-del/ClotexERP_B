@@ -283,7 +283,7 @@ export const PartyAuditDetailModal: React.FC<PartyAuditDetailModalProps> = ({
           <div className="rounded-xl border border-slate-200 bg-white p-3.5">
             <div className="text-xs font-black text-slate-700">{t('modal.description')}</div>
             <p className="mt-1 text-sm text-slate-800">{row.description}</p>
-            {row.reason && (
+            {row.reason && (canSeeCost || !row.financialRedacted) && (
               <div className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
                 <strong className="text-slate-900">{t('modal.reason')}:</strong> {row.reason}
               </div>

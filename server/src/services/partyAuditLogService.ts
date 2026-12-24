@@ -346,7 +346,6 @@ const NON_FINANCIAL_ADMIN_DESCRIPTION_TYPES = new Set<string>([
   'CATEGORY_CHANGED',
   'SALES_REP_CHANGED',
   'NOTE',
-  'COLLECTION_NOTE',
   'LOCATION_ADDED',
   'LOCATION_UPDATED',
   'LOCATION_REMOVED',
@@ -533,7 +532,26 @@ function normalizeAuditActionForStorage(raw: string): string {
   return String(raw || 'PARTY_UPDATED').trim().toUpperCase();
 }
 
-function stripFinancialFieldsFromObject(obj: Record<string, unknown> | null): {
+const SENSITIVE_FINANCIAL_KEY_RE =
+  /amount|price|cost|limit|balance|currency|rate|total|debit|credit|tax|discount|delta|paid|remaining|subtotal|fee|net|gross|promised|cashbox|settlement|payment|money|value|wage/i;
+const TEXT_SENSITIVE_KEY_RE = /^(note|notes|reason|cancellationReason|voidReason|description|memo)$/i;
+
+function containsFinancialText(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const s = value.trim();
+  if (!s) return false;
+  if (/\b(?:USD|EGP|TRY|SYP|EUR|SAR|AED|GBP|TL|LE)\b/i.test(s)) return true;
+  if (/دولار|جنيه|ليرة|يورو|ريال|درهم|مبلغ|رصيد|سعر|تكلفة|إجمالي|خصم|حسم|مدفوع|متبقي|شيك|ضريبة|سداد|دفعة|مستحق|دائن|مدين|سقف|ائتمان|أجرة|أجور/i.test(s)) {
+    return true;
+  }
+  if (/(?:[$€£₺]|\d+(?:[.,]\d+)?\s*%)/.test(s)) return true;
+  return false;
+}
+
+function stripFinancialFieldsFromObject(
+  obj: Record<string, unknown> | null,
+  strictTextRedact = false,
+): {
   cleaned: Record<string, unknown> | null;
   removedAny: boolean;
 } {
@@ -541,24 +559,35 @@ function stripFinancialFieldsFromObject(obj: Record<string, unknown> | null): {
   const out: Record<string, unknown> = {};
   let removedAny = false;
   for (const [k, v] of Object.entries(obj)) {
-    if (FINANCIAL_OBJECT_KEYS.has(k) || /amount|price|cost|limit|balance|currency|rate|total|debit|credit|tax|discount|delta/i.test(k)) {
+    if (FINANCIAL_OBJECT_KEYS.has(k) || SENSITIVE_FINANCIAL_KEY_RE.test(k)) {
+      removedAny = true;
+      continue;
+    }
+    if (TEXT_SENSITIVE_KEY_RE.test(k) && (strictTextRedact || containsFinancialText(v))) {
       removedAny = true;
       continue;
     }
     if (Array.isArray(v)) {
       const cleanedArr = v.map((item) => {
         if (item && typeof item === 'object' && !Array.isArray(item)) {
-          const sub = stripFinancialFieldsFromObject(item as Record<string, unknown>);
+          const sub = stripFinancialFieldsFromObject(item as Record<string, unknown>, strictTextRedact);
           if (sub.removedAny) removedAny = true;
           return sub.cleaned ?? {};
+        }
+        if (typeof item === 'string' && (strictTextRedact || containsFinancialText(item))) {
+          removedAny = true;
+          return '[محجوب]';
         }
         return item;
       });
       out[k] = cleanedArr;
     } else if (v && typeof v === 'object') {
-      const sub = stripFinancialFieldsFromObject(v as Record<string, unknown>);
+      const sub = stripFinancialFieldsFromObject(v as Record<string, unknown>, strictTextRedact);
       if (sub.removedAny) removedAny = true;
       if (sub.cleaned && Object.keys(sub.cleaned).length > 0) out[k] = sub.cleaned;
+    } else if (typeof v === 'string' && containsFinancialText(v)) {
+      removedAny = true;
+      out[k] = '[محجوب]';
     } else {
       out[k] = v;
     }
@@ -570,29 +599,54 @@ function stripFinancialFieldsFromObject(obj: Record<string, unknown> | null): {
 }
 
 function redactRowForNonFinancialViewer(row: PartyAuditLogRow): PartyAuditLogRow {
-  const beforeRes = stripFinancialFieldsFromObject(row.before);
-  const afterRes = stripFinancialFieldsFromObject(row.after);
-  const hadMoney =
+  const sensitiveByType =
+    row.categoryGroup === 'FINANCIAL' || !NON_FINANCIAL_ADMIN_DESCRIPTION_TYPES.has(row.activityType);
+  const baseHadMoney =
+    sensitiveByType ||
     row.amount !== null ||
     row.currencyCode !== null ||
     row.financialDelta !== null ||
-    beforeRes.removedAny ||
-    afterRes.removedAny ||
-    !NON_FINANCIAL_ADMIN_DESCRIPTION_TYPES.has(row.activityType);
+    Boolean(row.reason && containsFinancialText(row.reason)) ||
+    containsFinancialText(row.description);
+
+  const beforeRes = stripFinancialFieldsFromObject(row.before, baseHadMoney);
+  const afterRes = stripFinancialFieldsFromObject(row.after, baseHadMoney);
+  const hadMoney = baseHadMoney || beforeRes.removedAny || afterRes.removedAny;
 
   let description = row.description;
-  if (hadMoney && !NON_FINANCIAL_ADMIN_DESCRIPTION_TYPES.has(row.activityType)) {
+  if (
+    sensitiveByType ||
+    containsFinancialText(row.description) ||
+    beforeRes.removedAny ||
+    afterRes.removedAny
+  ) {
     const refPart = row.referenceNo ? ` — مرجع: ${row.referenceNo}` : '';
     description = `${row.activityLabelAr}${refPart} (التفاصيل المالية محجوبة حسب الصلاحية)`;
   }
+
+  const reason =
+    row.reason && (sensitiveByType || hadMoney || containsFinancialText(row.reason))
+      ? null
+      : row.reason;
+
+  const targetPath =
+    row.categoryGroup === 'FINANCIAL' &&
+    row.targetPath &&
+    (row.targetPath.startsWith('/customers/statement') ||
+      row.targetPath.startsWith('/suppliers/statement') ||
+      row.targetPath.startsWith('/journal'))
+      ? null
+      : row.targetPath;
 
   return {
     ...row,
     amount: null,
     currencyCode: null,
     financialDelta: null,
+    targetPath,
     before: beforeRes.cleaned,
     after: afterRes.cleaned,
+    reason,
     description,
     financialRedacted: hadMoney,
   };
@@ -608,27 +662,35 @@ type InternalCandidate = PartyAuditLogRow & { priority: number };
 async function loadUnifiedPartyAuditRows(
   companyId: string,
   partyType: PartyType,
-  partyIdFilter?: string,
-): Promise<PartyAuditLogRow[]> {
-  const pool = getPool();
+  options?: {
+    partyIdFilter?: string;
+    categoryGroup?: PartyAuditCategoryGroup;
+    withCatalogs?: boolean;
+  },
+): Promise<{
+  rows: PartyAuditLogRow[];
+  partiesDb: Array<{ id: string; name: string; code: string | null; phone: string | null; is_active: boolean }>;
+  salesRepsDb: Array<{ id: string; name: string }>;
+}> {
+  const partyIdFilter = options?.partyIdFilter;
+  const adminOnly = options?.categoryGroup === 'ADMIN';
+  const withCatalogs = Boolean(options?.withCatalogs);
   const isCust = partyType === 'CUSTOMER';
 
-  const [
-    auditLogsRes,
-    partyCreatedRes,
-    invoicesRes,
-    vouchersRes,
-    returnsRes,
-    openingRes,
-    checksHistRes,
-    checkReplacementsRes,
-    checkEndorsedRes,
-    partyMetaRes,
-    legacyActivityRes,
-    discountsOrExtRes,
-  ] = await Promise.all([
-    // Query A: audit_logs (Priority 1)
-    pool.query<{
+  const qPartiesDb = (client: { query: typeof getPool extends () => infer P ? P extends { query: infer Q } ? Q : never : never }) =>
+    client.query<{ id: string; name: string; code: string | null; phone: string | null; is_active: boolean }>(
+      `SELECT id, name, code, phone, is_active FROM ${isCust ? 'customers' : 'suppliers'} WHERE company_id = $1 ORDER BY name`,
+      [companyId],
+    );
+  const qSalesRepsDb = (client: { query: typeof getPool extends () => infer P ? P extends { query: infer Q } ? Q : never : never }) =>
+    client.query<{ id: string; name: string }>(
+      `SELECT id, full_name AS name FROM sales_reps WHERE company_id = $1 ORDER BY full_name`,
+      [companyId],
+    );
+
+  const client = await getPool().connect();
+  const qAuditLogs = () =>
+    client.query<{
       id: string;
       action: string;
       entity_type: string;
@@ -667,7 +729,7 @@ async function loadUnifiedPartyAuditRows(
       `SELECT al.id, al.action, al.entity_type, al.entity_id, al.details, al.created_at,
               al.user_id AS actor_user_id,
               COALESCE(u.full_name, u.username) AS actor_name,
-              ua_name.name AS resolved_approver_name,
+              COALESCE(ua_name.full_name, ua_name.username) AS resolved_approver_name,
               COALESCE(
                 NULLIF(al.details->>'partyId', '')::uuid,
                 CASE WHEN al.entity_type = $3 THEN al.entity_id END,
@@ -686,8 +748,8 @@ async function loadUnifiedPartyAuditRows(
               ) AS resolved_party_name,
               COALESCE(p_live.code, NULLIF(al.details->>'partyCode', '')) AS resolved_party_code,
               COALESCE(p_live.phone, NULLIF(al.details->>'partyPhone', '')) AS resolved_party_phone,
-              COALESCE(p_live.sales_rep_id, NULLIF(al.details->>'salesRepId', '')::uuid) AS resolved_sales_rep_id,
-              COALESCE(sr.full_name, NULLIF(al.details->>'salesRepName', '')) AS resolved_sales_rep_name,
+              COALESCE(${isCust ? 'p_live.sales_rep_id' : 'NULL::uuid'}, NULLIF(al.details->>'salesRepId', '')::uuid) AS resolved_sales_rep_id,
+              COALESCE(${isCust ? 'sr.full_name' : 'NULL::text'}, NULLIF(al.details->>'salesRepName', '')) AS resolved_sales_rep_name,
               (p_live.id IS NOT NULL) AS party_exists,
               ob.amount::text AS ob_amount, ob.currency_code AS ob_currency, ob.side AS ob_side, ob.notes AS ob_notes, ob.void_reason AS ob_void_reason, ob.status AS ob_status,
               v.voucher_no AS v_no, v.voucher_type AS v_type, v.amount::text AS v_amount, v.currency_code AS v_currency, v.status AS v_status, v.notes AS v_notes,
@@ -695,10 +757,7 @@ async function loadUnifiedPartyAuditRows(
               esi.invoice_no AS esi_no, esi.currency_code AS esi_currency, esi.total::text AS esi_total
        FROM audit_logs al
        LEFT JOIN users u ON u.id = al.user_id
-       LEFT JOIN LATERAL (
-         SELECT COALESCE(u2.full_name, u2.username) AS name
-         FROM users u2 WHERE u2.id = NULLIF(al.details->>'approvedByUserId', '')::uuid
-       ) ua_name ON true
+       LEFT JOIN users ua_name ON ua_name.id = NULLIF(al.details->>'approvedByUserId', '')::uuid
        LEFT JOIN opening_balances ob
          ON al.action IN ('OPENING_BALANCE_POSTED', 'OPENING_BALANCE_VOIDED')
         AND ob.id = al.entity_id AND ob.company_id = al.company_id
@@ -709,25 +768,21 @@ async function loadUnifiedPartyAuditRows(
          ON al.entity_type = 'check' AND ch.id = al.entity_id AND ch.company_id = al.company_id
        LEFT JOIN external_service_invoices esi
          ON al.entity_type = 'external_service_invoice' AND esi.id = al.entity_id AND esi.company_id = al.company_id
-       LEFT JOIN LATERAL (
-         SELECT c.id, c.name, c.code, c.phone, ${isCust ? 'c.sales_rep_id' : 'NULL::uuid AS sales_rep_id'}
-         FROM ${isCust ? 'customers' : 'suppliers'} c
-         WHERE c.company_id = al.company_id
-           AND c.id = COALESCE(
-             NULLIF(al.details->>'partyId', '')::uuid,
-             CASE WHEN al.entity_type = $3 THEN al.entity_id END,
-             ob.subject_id,
-             v.party_id,
-             ch.party_id,
-             esi.supplier_id,
-             NULLIF(al.details->>'subjectId', '')::uuid
-           )
-         LIMIT 1
-       ) p_live ON true
+       LEFT JOIN ${isCust ? 'customers' : 'suppliers'} p_live
+         ON p_live.company_id = al.company_id
+        AND p_live.id = COALESCE(
+          NULLIF(al.details->>'partyId', '')::uuid,
+          CASE WHEN al.entity_type = $3 THEN al.entity_id END,
+          ob.subject_id,
+          v.party_id,
+          ch.party_id,
+          esi.supplier_id,
+          NULLIF(al.details->>'subjectId', '')::uuid
+        )
        ${
          isCust
            ? 'LEFT JOIN sales_reps sr ON sr.id = COALESCE(p_live.sales_rep_id, NULLIF(al.details->>\'salesRepId\', \'\')::uuid) AND sr.company_id = al.company_id'
-           : 'LEFT JOIN LATERAL (SELECT NULL::text AS full_name) sr ON true'
+           : ''
        }
        WHERE al.company_id = $1
          AND (
@@ -770,11 +825,11 @@ async function loadUnifiedPartyAuditRows(
       partyIdFilter
         ? [companyId, partyType, isCust ? 'customer' : 'supplier', partyIdFilter]
         : [companyId, partyType, isCust ? 'customer' : 'supplier'],
-    ),
+    );
 
-    // Query B1: Party master account creation fallback (Priority 2)
+  const qPartyCreated = () =>
     isCust
-      ? pool.query<{
+      ? client.query<{
           id: string; name: string; code: string | null; phone: string | null;
           sales_rep_id: string | null; sales_rep_name: string | null; is_active: boolean; created_at: Date;
         }>(
@@ -784,7 +839,7 @@ async function loadUnifiedPartyAuditRows(
            WHERE c.company_id = $1 ${partyIdFilter ? 'AND c.id = $2::uuid' : ''}`,
           partyIdFilter ? [companyId, partyIdFilter] : [companyId],
         )
-      : pool.query<{
+      : client.query<{
           id: string; name: string; code: string | null; phone: string | null;
           sales_rep_id: null; sales_rep_name: null; is_active: boolean; created_at: Date;
         }>(
@@ -792,11 +847,11 @@ async function loadUnifiedPartyAuditRows(
            FROM suppliers s
            WHERE s.company_id = $1 ${partyIdFilter ? 'AND s.id = $2::uuid' : ''}`,
           partyIdFilter ? [companyId, partyIdFilter] : [companyId],
-        ),
+        );
 
-    // Query B2: Invoices (sales_invoices or purchase_invoices)
+  const qInvoices = () =>
     isCust
-      ? pool.query<{
+      ? client.query<{
           id: string; invoice_no: string; invoice_date: string; party_id: string; party_name: string;
           party_code: string | null; party_phone: string | null; sales_rep_id: string | null; sales_rep_name: string | null;
           currency_code: string; total_amount: string; document_status: string; notes: string | null;
@@ -822,7 +877,7 @@ async function loadUnifiedPartyAuditRows(
            WHERE si.company_id = $1 ${partyIdFilter ? 'AND si.customer_id = $2::uuid' : ''}`,
           partyIdFilter ? [companyId, partyIdFilter] : [companyId],
         )
-      : pool.query<{
+      : client.query<{
           id: string; invoice_no: string; invoice_date: string; party_id: string; party_name: string;
           party_code: string | null; party_phone: string | null; sales_rep_id: null; sales_rep_name: null;
           currency_code: string; total_amount: string; document_status: string; notes: string | null;
@@ -846,10 +901,10 @@ async function loadUnifiedPartyAuditRows(
            LEFT JOIN users uu ON uu.id = pi.updated_by_user_id
            WHERE pi.company_id = $1 ${partyIdFilter ? 'AND pi.supplier_id = $2::uuid' : ''}`,
           partyIdFilter ? [companyId, partyIdFilter] : [companyId],
-        ),
+        );
 
-    // Query B3: Vouchers
-    pool.query<{
+  const qVouchers = () =>
+    client.query<{
       id: string; voucher_no: string; voucher_type: string; voucher_date: string;
       party_id: string; party_name: string; party_code: string | null; party_phone: string | null;
       sales_rep_id: string | null; sales_rep_name: string | null;
@@ -874,10 +929,10 @@ async function loadUnifiedPartyAuditRows(
        WHERE v.company_id = $1 AND v.party_type = $2 AND v.party_id IS NOT NULL
        ${partyIdFilter ? 'AND v.party_id = $3::uuid' : ''}`,
       partyIdFilter ? [companyId, partyType, partyIdFilter] : [companyId, partyType],
-    ),
+    );
 
-    // Query B4: Return Invoices
-    pool.query<{
+  const qReturns = () =>
+    client.query<{
       id: string; return_no: string; return_type: string; return_date: string;
       party_id: string; party_name: string; party_code: string | null; party_phone: string | null;
       sales_rep_id: string | null; sales_rep_name: string | null;
@@ -907,10 +962,10 @@ async function loadUnifiedPartyAuditRows(
       partyIdFilter
         ? [companyId, isCust ? 'SALES_RETURN' : 'PURCHASE_RETURN', partyIdFilter]
         : [companyId, isCust ? 'SALES_RETURN' : 'PURCHASE_RETURN'],
-    ),
+    );
 
-    // Query B5: Opening Balances
-    pool.query<{
+  const qOpening = () =>
+    client.query<{
       id: string; party_id: string; party_name: string; party_code: string | null; party_phone: string | null;
       sales_rep_id: string | null; sales_rep_name: string | null;
       currency_code: string; amount: string; side: string; as_of_date: string; status: string; notes: string | null;
@@ -931,10 +986,10 @@ async function loadUnifiedPartyAuditRows(
        WHERE ob.company_id = $1 AND ob.kind = $2
        ${partyIdFilter ? 'AND ob.subject_id = $3::uuid' : ''}`,
       partyIdFilter ? [companyId, partyType, partyIdFilter] : [companyId, partyType],
-    ),
+    );
 
-    // Query B6: Checks status history (owning party)
-    pool.query<{
+  const qChecksHist = () =>
+    client.query<{
       hist_id: string; check_id: string; check_no: string; bank_name: string;
       party_id: string; party_name: string; party_code: string | null; party_phone: string | null;
       sales_rep_id: string | null; sales_rep_name: string | null;
@@ -962,10 +1017,10 @@ async function loadUnifiedPartyAuditRows(
          )
        ${partyIdFilter ? 'AND c.party_id = $3::uuid' : ''}`,
       partyIdFilter ? [companyId, partyType, partyIdFilter] : [companyId, partyType],
-    ),
+    );
 
-    // Query B7: Check replacements
-    pool.query<{
+  const qCheckReplacements = () =>
+    client.query<{
       rep_id: string; check_id: string; check_no: string; bank_name: string;
       party_id: string; party_name: string; party_code: string | null; party_phone: string | null;
       sales_rep_id: string | null; sales_rep_name: string | null;
@@ -987,36 +1042,34 @@ async function loadUnifiedPartyAuditRows(
        WHERE cr.company_id = $1 AND c.party_type = $2 AND c.party_id IS NOT NULL
        ${partyIdFilter ? 'AND c.party_id = $3::uuid' : ''}`,
       partyIdFilter ? [companyId, partyType, partyIdFilter] : [companyId, partyType],
-    ),
+    );
 
-    // Query B8: Endorsed checks to SUPPLIER via payment voucher
-    isCust
-      ? Promise.resolve({ rows: [] as never[] })
-      : pool.query<{
-          check_id: string; check_no: string; bank_name: string;
-          supplier_id: string; supplier_name: string; supplier_code: string | null; supplier_phone: string | null;
-          amount: string; currency_code: string; voucher_no: string;
-          changed_at: Date; user_id: string | null; user_name: string | null; status: string;
-        }>(
-          `SELECT c.id AS check_id, c.check_no, c.bank_name,
-                  v.party_id AS supplier_id, COALESCE(s.name, v.party_name, '—') AS supplier_name,
-                  s.code AS supplier_code, s.phone AS supplier_phone,
-                  c.amount::text, c.currency_code, v.voucher_no,
-                  COALESCE(v.confirmed_at, c.updated_at) AS changed_at,
-                  v.created_by_user_id AS user_id, COALESCE(u.full_name, u.username) AS user_name, c.status
-           FROM checks c
-           JOIN voucher_lines vl ON vl.id = c.used_in_voucher_line_id AND vl.company_id = c.company_id
-           JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
-           LEFT JOIN suppliers s ON s.id = v.party_id AND s.company_id = v.company_id
-           LEFT JOIN users u ON u.id = v.created_by_user_id
-           WHERE c.company_id = $1 AND v.party_type = 'SUPPLIER' AND v.party_id IS NOT NULL
-             AND COALESCE(c.party_type, '') <> 'SUPPLIER'
-           ${partyIdFilter ? 'AND v.party_id = $2::uuid' : ''}`,
-          partyIdFilter ? [companyId, partyIdFilter] : [companyId],
-        ),
+  const qCheckEndorsed = () =>
+    client.query<{
+      check_id: string; check_no: string; bank_name: string;
+      supplier_id: string; supplier_name: string; supplier_code: string | null; supplier_phone: string | null;
+      amount: string; currency_code: string; voucher_no: string;
+      changed_at: Date; user_id: string | null; user_name: string | null; status: string;
+    }>(
+      `SELECT c.id AS check_id, c.check_no, c.bank_name,
+              v.party_id AS supplier_id, COALESCE(s.name, v.party_name, '—') AS supplier_name,
+              s.code AS supplier_code, s.phone AS supplier_phone,
+              c.amount::text, c.currency_code, v.voucher_no,
+              COALESCE(v.confirmed_at, c.updated_at) AS changed_at,
+              v.created_by_user_id AS user_id, COALESCE(u.full_name, u.username) AS user_name, c.status
+       FROM checks c
+       JOIN voucher_lines vl ON vl.id = c.used_in_voucher_line_id AND vl.company_id = c.company_id
+       JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
+       LEFT JOIN suppliers s ON s.id = v.party_id AND s.company_id = v.company_id
+       LEFT JOIN users u ON u.id = v.created_by_user_id
+       WHERE c.company_id = $1 AND v.party_type = 'SUPPLIER' AND v.party_id IS NOT NULL
+         AND COALESCE(c.party_type, '') <> 'SUPPLIER'
+       ${partyIdFilter ? 'AND v.party_id = $2::uuid' : ''}`,
+      partyIdFilter ? [companyId, partyIdFilter] : [companyId],
+    );
 
-    // Query B9: Collection follow-up notes & profiles
-    pool.query<{
+  const qPartyMeta = () =>
+    client.query<{
       row_kind: 'NOTE' | 'PROFILE';
       row_id: string;
       party_id: string;
@@ -1063,10 +1116,10 @@ async function loadUnifiedPartyAuditRows(
        WHERE pcp.company_id = $1 AND pcp.party_type = $2
        ${partyIdFilter ? 'AND pcp.party_id = $3::uuid' : ''}`,
       partyIdFilter ? [companyId, partyType, partyIdFilter] : [companyId, partyType],
-    ),
+    );
 
-    // Query C: Legacy / active party_activity_logs (Priority 3)
-    pool.query<{
+  const qLegacyActivity = () =>
+    client.query<{
       id: string;
       party_id: string | null;
       party_name: string;
@@ -1100,88 +1153,103 @@ async function loadUnifiedPartyAuditRows(
        ${partyIdFilter ? 'AND l.party_id = $3::uuid' : ''}
        ORDER BY l.created_at DESC`,
       partyIdFilter ? [companyId, partyType, partyIdFilter] : [companyId, partyType],
-    ),
+    );
 
-    // Query B10: Customer discounts + legacy batches (Customer) OR External jobs + service invoices + revisions (Supplier)
-    isCust
-      ? pool.query<{
-          src_kind: 'DISCOUNT' | 'LEGACY_BATCH';
-          id: string;
-          doc_no: string;
-          party_id: string;
-          party_name: string;
-          party_code: string | null;
-          party_phone: string | null;
-          sales_rep_id: string | null;
-          sales_rep_name: string | null;
-          amount: string;
-          currency_code: string;
-          status: string;
-          description: string | null;
-          notes: string | null;
-          cancel_reason: string | null;
-          created_at: Date;
-          cancelled_at: Date | null;
-          created_by: string | null;
-          created_by_name: string | null;
-        }>(
-          `SELECT 'DISCOUNT'::text AS src_kind, cd.id, cd.discount_no AS doc_no,
-                  cd.customer_id AS party_id, c.name AS party_name, c.code AS party_code, c.phone AS party_phone,
-                  c.sales_rep_id, sr.full_name AS sales_rep_name,
-                  cd.amount::text, cd.currency_code, cd.status, cd.description, cd.notes, cd.cancellation_reason AS cancel_reason,
-                  cd.created_at, cd.cancelled_at, cd.created_by_user_id AS created_by, COALESCE(u.full_name, u.username) AS created_by_name
-           FROM customer_discounts cd
-           JOIN customers c ON c.id = cd.customer_id AND c.company_id = cd.company_id
-           LEFT JOIN sales_reps sr ON sr.id = c.sales_rep_id AND sr.company_id = cd.company_id
-           LEFT JOIN users u ON u.id = cd.created_by_user_id
-           WHERE cd.company_id = $1 ${partyIdFilter ? 'AND cd.customer_id = $2::uuid' : ''}
-           UNION ALL
-           SELECT 'LEGACY_BATCH'::text AS src_kind, b.id, b.file_name AS doc_no,
-                  b.customer_id AS party_id, c.name AS party_name, c.code AS party_code, c.phone AS party_phone,
-                  c.sales_rep_id, sr.full_name AS sales_rep_name,
-                  GREATEST(b.total_debit, b.total_credit, b.opening_balance_debit, b.opening_balance_credit)::text AS amount,
-                  COALESCE(NULLIF(b.currency_code, ''), 'USD') AS currency_code,
-                  'CONFIRMED'::text AS status,
-                  ('استيراد كشف حساب قديم: ' || b.file_name || ' (' || b.row_count || ' صف)')::text AS description,
-                  NULL::text AS notes, NULL::text AS cancel_reason,
-                  b.created_at, NULL::timestamptz AS cancelled_at,
-                  b.imported_by_user_id AS created_by, COALESCE(u.full_name, u.username) AS created_by_name
-           FROM customer_legacy_statement_batches b
-           JOIN customers c ON c.id = b.customer_id AND c.company_id = b.company_id
-           LEFT JOIN sales_reps sr ON sr.id = c.sales_rep_id AND sr.company_id = b.company_id
-           LEFT JOIN users u ON u.id = b.imported_by_user_id
-           WHERE b.company_id = $1 ${partyIdFilter ? 'AND b.customer_id = $2::uuid' : ''}`,
-          partyIdFilter ? [companyId, partyIdFilter] : [companyId],
-        )
-      : pool.query<{
-          src_kind: 'EXT_JOB' | 'EXT_INV' | 'EXT_REV';
-          id: string;
-          parent_id: string | null;
-          doc_no: string;
-          party_id: string;
-          party_name: string;
-          party_code: string | null;
-          party_phone: string | null;
-          amount: string | null;
-          currency_code: string | null;
-          status: string;
-          description: string | null;
-          reason: string | null;
-          revision_no: number | null;
-          total_before: string | null;
-          total_after: string | null;
-          before_state: Record<string, unknown> | null;
-          after_state: Record<string, unknown> | null;
-          created_at: Date;
-          fee_posted_at: Date | null;
-          voided_at: Date | null;
-          updated_at: Date;
-          created_by: string | null;
-          created_by_name: string | null;
-          voided_by: string | null;
-          voided_by_name: string | null;
-        }>(
-          `SELECT 'EXT_JOB'::text AS src_kind, ej.id, NULL::uuid AS parent_id, ej.job_no AS doc_no,
+  const qDiscounts = () =>
+    client.query<{
+      src_kind: 'DISCOUNT' | 'LEGACY_BATCH';
+      id: string;
+      doc_no: string;
+      party_id: string;
+      party_name: string;
+      party_code: string | null;
+      party_phone: string | null;
+      sales_rep_id: string | null;
+      sales_rep_name: string | null;
+      amount: string;
+      currency_code: string;
+      status: string;
+      description: string | null;
+      notes: string | null;
+      cancel_reason: string | null;
+      created_at: Date;
+      cancelled_at: Date | null;
+      created_by: string | null;
+      created_by_name: string | null;
+    }>(
+      `SELECT 'DISCOUNT'::text AS src_kind, cd.id, cd.discount_no AS doc_no,
+              cd.customer_id AS party_id, c.name AS party_name, c.code AS party_code, c.phone AS party_phone,
+              c.sales_rep_id, sr.full_name AS sales_rep_name,
+              cd.amount::text, cd.currency_code, cd.status, cd.description, cd.notes, cd.cancellation_reason AS cancel_reason,
+              cd.created_at, cd.cancelled_at, cd.created_by_user_id AS created_by, COALESCE(u.full_name, u.username) AS created_by_name
+       FROM customer_discounts cd
+       JOIN customers c ON c.id = cd.customer_id AND c.company_id = cd.company_id
+       LEFT JOIN sales_reps sr ON sr.id = c.sales_rep_id AND sr.company_id = cd.company_id
+       LEFT JOIN users u ON u.id = cd.created_by_user_id
+       WHERE cd.company_id = $1 ${partyIdFilter ? 'AND cd.customer_id = $2::uuid' : ''}
+       UNION ALL
+       SELECT 'LEGACY_BATCH'::text AS src_kind, b.id, b.file_name AS doc_no,
+              b.customer_id AS party_id, c.name AS party_name, c.code AS party_code, c.phone AS party_phone,
+              c.sales_rep_id, sr.full_name AS sales_rep_name,
+              GREATEST(b.total_debit, b.total_credit, b.opening_balance_debit, b.opening_balance_credit)::text AS amount,
+              COALESCE(NULLIF(b.currency_code, ''), 'USD') AS currency_code,
+              'CONFIRMED'::text AS status,
+              ('استيراد كشف حساب قديم: ' || b.file_name || ' (' || b.row_count || ' صف)')::text AS description,
+              NULL::text AS notes, NULL::text AS cancel_reason,
+              b.created_at, NULL::timestamptz AS cancelled_at,
+              b.imported_by_user_id AS created_by, COALESCE(u.full_name, u.username) AS created_by_name
+       FROM customer_legacy_statement_batches b
+       JOIN customers c ON c.id = b.customer_id AND c.company_id = b.company_id
+       LEFT JOIN sales_reps sr ON sr.id = c.sales_rep_id AND sr.company_id = b.company_id
+       LEFT JOIN users u ON u.id = b.imported_by_user_id
+       WHERE b.company_id = $1 ${partyIdFilter ? 'AND b.customer_id = $2::uuid' : ''}`,
+      partyIdFilter ? [companyId, partyIdFilter] : [companyId],
+    );
+
+  const qExt = () =>
+    client.query<{
+      src_kind: 'EXT_JOB' | 'EXT_INV' | 'EXT_REV';
+      id: string;
+      parent_id: string | null;
+      doc_no: string;
+      party_id: string;
+      party_name: string;
+      party_code: string | null;
+      party_phone: string | null;
+      amount: string | null;
+      currency_code: string | null;
+      status: string;
+      description: string | null;
+      reason: string | null;
+      revision_no: number | null;
+      total_before: string | null;
+      total_after: string | null;
+      before_state: Record<string, unknown> | null;
+      after_state: Record<string, unknown> | null;
+      created_at: Date;
+      fee_posted_at: Date | null;
+      voided_at: Date | null;
+      updated_at: Date;
+      created_by: string | null;
+      created_by_name: string | null;
+      voided_by: string | null;
+      voided_by_name: string | null;
+    }>(
+      adminOnly
+        ? `SELECT 'EXT_JOB'::text AS src_kind, ej.id, NULL::uuid AS parent_id, ej.job_no AS doc_no,
+                  ej.supplier_id AS party_id, s.name AS party_name, s.code AS party_code, s.phone AS party_phone,
+                  ej.fee_amount::text AS amount, ej.fee_currency_code AS currency_code,
+                  ej.document_status AS status, ej.notes AS description, NULL::text AS reason,
+                  NULL::int AS revision_no, NULL::text AS total_before, NULL::text AS total_after,
+                  NULL::jsonb AS before_state, NULL::jsonb AS after_state,
+                  ej.created_at, ej.fee_posted_at, NULL::timestamptz AS voided_at, ej.updated_at,
+                  ej.created_by_user_id AS created_by, COALESCE(u.full_name, u.username) AS created_by_name,
+                  NULL::uuid AS voided_by, NULL::text AS voided_by_name
+           FROM external_jobs ej
+           JOIN suppliers s ON s.id = ej.supplier_id AND s.company_id = ej.company_id
+           LEFT JOIN users u ON u.id = ej.created_by_user_id
+           WHERE ej.company_id = $1 ${partyIdFilter ? 'AND ej.supplier_id = $2::uuid' : ''}`
+        : `SELECT 'EXT_JOB'::text AS src_kind, ej.id, NULL::uuid AS parent_id, ej.job_no AS doc_no,
                   ej.supplier_id AS party_id, s.name AS party_name, s.code AS party_code, s.phone AS party_phone,
                   ej.fee_amount::text AS amount, ej.fee_currency_code AS currency_code,
                   ej.document_status AS status, ej.notes AS description, NULL::text AS reason,
@@ -1225,9 +1293,52 @@ async function loadUnifiedPartyAuditRows(
            JOIN suppliers s ON s.id = esi.supplier_id AND s.company_id = r.company_id
            LEFT JOIN users u ON u.id = r.created_by
            WHERE r.company_id = $1 ${partyIdFilter ? 'AND esi.supplier_id = $2::uuid' : ''}`,
-          partyIdFilter ? [companyId, partyIdFilter] : [companyId],
-        ),
-  ]);
+      partyIdFilter ? [companyId, partyIdFilter] : [companyId],
+    );
+
+  let partiesDbRes: { rows: Awaited<ReturnType<typeof qPartiesDb>>['rows'] } = { rows: [] };
+  let salesRepsDbRes: { rows: Awaited<ReturnType<typeof qSalesRepsDb>>['rows'] } = { rows: [] };
+  let auditLogsRes: Awaited<ReturnType<typeof qAuditLogs>>;
+  let partyCreatedRes: Awaited<ReturnType<typeof qPartyCreated>>;
+  let invoicesRes: { rows: Awaited<ReturnType<typeof qInvoices>>['rows'] } = { rows: [] };
+  let vouchersRes: { rows: Awaited<ReturnType<typeof qVouchers>>['rows'] } = { rows: [] };
+  let returnsRes: { rows: Awaited<ReturnType<typeof qReturns>>['rows'] } = { rows: [] };
+  let openingRes: { rows: Awaited<ReturnType<typeof qOpening>>['rows'] } = { rows: [] };
+  let checksHistRes: { rows: Awaited<ReturnType<typeof qChecksHist>>['rows'] } = { rows: [] };
+  let checkReplacementsRes: { rows: Awaited<ReturnType<typeof qCheckReplacements>>['rows'] } = { rows: [] };
+  let checkEndorsedRes: { rows: Awaited<ReturnType<typeof qCheckEndorsed>>['rows'] } = { rows: [] };
+  let partyMetaRes: Awaited<ReturnType<typeof qPartyMeta>>;
+  let legacyActivityRes: Awaited<ReturnType<typeof qLegacyActivity>>;
+  let discountsOrExtRes:
+    | { rows: Awaited<ReturnType<typeof qDiscounts>>['rows'] }
+    | { rows: Awaited<ReturnType<typeof qExt>>['rows'] } = { rows: [] };
+
+  try {
+    if (withCatalogs) {
+      partiesDbRes = await qPartiesDb(client);
+      if (isCust) salesRepsDbRes = await qSalesRepsDb(client);
+    }
+    auditLogsRes = await qAuditLogs();
+    partyCreatedRes = await qPartyCreated();
+    if (!adminOnly) {
+      invoicesRes = await qInvoices();
+      vouchersRes = await qVouchers();
+      returnsRes = await qReturns();
+      openingRes = await qOpening();
+      checksHistRes = await qChecksHist();
+      checkReplacementsRes = await qCheckReplacements();
+      if (!isCust) checkEndorsedRes = await qCheckEndorsed();
+    }
+    partyMetaRes = await qPartyMeta();
+    legacyActivityRes = await qLegacyActivity();
+    if (isCust) {
+      if (!adminOnly) discountsOrExtRes = await qDiscounts();
+    } else {
+      discountsOrExtRes = await qExt();
+    }
+  } finally {
+    client.release();
+  }
 
   const byKey = new Map<string, InternalCandidate>();
   const putCandidate = (cand: InternalCandidate) => {
@@ -2590,7 +2701,11 @@ async function loadUnifiedPartyAuditRows(
     });
   }
 
-  return [...byKey.values()].map(({ priority: _p, ...row }) => row);
+  return {
+    rows: [...byKey.values()].map(({ priority: _p, ...row }) => row),
+    partiesDb: partiesDbRes.rows,
+    salesRepsDb: salesRepsDbRes.rows,
+  };
 }
 
 function safeStr(v: unknown): string | null {
@@ -2633,7 +2748,7 @@ function resolveDateRange(filters: PartyAuditQueryFilters): { fromYmd: string | 
   }
   const d = new Date(`${today}T00:00:00.000Z`);
   if (filters.period === 'today') return { fromYmd: today, toYmd: today };
-  if (filters.period === '7d') {
+  if (filters.period === 'week' || filters.period === '7d') {
     d.setUTCDate(d.getUTCDate() - 6);
     return { fromYmd: d.toISOString().slice(0, 10), toYmd: today };
   }
@@ -2697,15 +2812,24 @@ function filterRows(rows: PartyAuditLogRow[], filters: PartyAuditQueryFilters, c
   });
 }
 
+function cmpIsoAsc(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function cmpIsoDesc(a: string, b: string): number {
+  return b < a ? -1 : b > a ? 1 : 0;
+}
+
 function sortRows(rows: PartyAuditLogRow[], sortBy: PartyAuditSortBy = 'eventAtDesc', canSeeCost: boolean): PartyAuditLogRow[] {
+  if (rows.length <= 1) return rows;
   const effectiveSort = !canSeeCost && (sortBy === 'amountDesc' || sortBy === 'amountAsc') ? 'eventAtDesc' : sortBy;
   return [...rows].sort((a, b) => {
-    if (effectiveSort === 'eventAtAsc') return a.eventAt.localeCompare(b.eventAt);
-    if (effectiveSort === 'amountDesc') return (b.amount ?? -1) - (a.amount ?? -1) || b.eventAt.localeCompare(a.eventAt);
-    if (effectiveSort === 'amountAsc') return (a.amount ?? Number.MAX_SAFE_INTEGER) - (b.amount ?? Number.MAX_SAFE_INTEGER) || b.eventAt.localeCompare(a.eventAt);
-    if (effectiveSort === 'partyNameAsc') return a.partyName.localeCompare(b.partyName, 'ar') || b.eventAt.localeCompare(a.eventAt);
-    if (effectiveSort === 'activityTypeAsc') return a.activityLabelAr.localeCompare(b.activityLabelAr, 'ar') || b.eventAt.localeCompare(a.eventAt);
-    return b.eventAt.localeCompare(a.eventAt);
+    if (effectiveSort === 'eventAtAsc') return cmpIsoAsc(a.eventAt, b.eventAt);
+    if (effectiveSort === 'amountDesc') return (b.amount ?? -1) - (a.amount ?? -1) || cmpIsoDesc(a.eventAt, b.eventAt);
+    if (effectiveSort === 'amountAsc') return (a.amount ?? Number.MAX_SAFE_INTEGER) - (b.amount ?? Number.MAX_SAFE_INTEGER) || cmpIsoDesc(a.eventAt, b.eventAt);
+    if (effectiveSort === 'partyNameAsc') return a.partyName.localeCompare(b.partyName, 'ar') || cmpIsoDesc(a.eventAt, b.eventAt);
+    if (effectiveSort === 'activityTypeAsc') return a.activityLabelAr.localeCompare(b.activityLabelAr, 'ar') || cmpIsoDesc(a.eventAt, b.eventAt);
+    return cmpIsoDesc(a.eventAt, b.eventAt);
   });
 }
 
@@ -2743,88 +2867,18 @@ export function computeAuditSummary(rows: PartyAuditLogRow[], canSeeCost: boolea
   };
 }
 
-export async function listPartyAuditLogs(input: {
-  companyId: string;
-  partyType: PartyType;
+function buildAuditFilterOptions(input: {
+  scopedRows: PartyAuditLogRow[];
+  partiesDb: Array<{ id: string; name: string; code: string | null; phone: string | null; is_active: boolean }>;
+  salesRepsDb: Array<{ id: string; name: string }>;
   filters: PartyAuditQueryFilters;
   canSeeCost: boolean;
-  forExport?: boolean;
-}): Promise<{
-  rows: PartyAuditLogRow[];
-  total: number;
-  page: number;
-  pageSize: number;
-  summary: PartyAuditSummary;
-}> {
-  const { companyId, partyType, filters, canSeeCost, forExport } = input;
-  const all = await loadUnifiedPartyAuditRows(companyId, partyType, filters.partyId);
-  const filtered = filterRows(all, filters, canSeeCost);
-  const sorted = sortRows(filtered, filters.sortBy ?? 'eventAtDesc', canSeeCost);
-  const summary = computeAuditSummary(sorted, canSeeCost);
-
-  const page = Math.max(1, Number(filters.page) || 1);
-  const pageSize = forExport
-    ? Math.max(1, Math.min(20000, sorted.length || 1))
-    : Math.min(200, Math.max(1, Number(filters.pageSize) || 50));
-  const offset = forExport ? 0 : (page - 1) * pageSize;
-  const slice = sorted.slice(offset, offset + pageSize).map((r) => (canSeeCost ? r : redactRowForNonFinancialViewer(r)));
-
-  return {
-    rows: slice,
-    total: sorted.length,
-    page: forExport ? 1 : page,
-    pageSize,
-    summary,
-  };
-}
-
-export async function getPartyAuditSummary(input: {
-  companyId: string;
-  partyType: PartyType;
-  filters: PartyAuditQueryFilters;
-  canSeeCost: boolean;
-}): Promise<PartyAuditSummary> {
-  const all = await loadUnifiedPartyAuditRows(input.companyId, input.partyType, input.filters.partyId);
-  const filtered = filterRows(all, input.filters, input.canSeeCost);
-  return computeAuditSummary(filtered, input.canSeeCost);
-}
-
-export async function getPartyAuditDetail(input: {
-  companyId: string;
-  partyType: PartyType;
-  idOrKey: string;
-  canSeeCost: boolean;
-}): Promise<PartyAuditLogRow | null> {
-  const all = await loadUnifiedPartyAuditRows(input.companyId, input.partyType);
-  const found = all.find((r) => r.eventKey === input.idOrKey || r.id === input.idOrKey);
-  if (!found) return null;
-  return input.canSeeCost ? found : redactRowForNonFinancialViewer(found);
-}
-
-export async function getPartyAuditFilterOptions(input: {
-  companyId: string;
-  partyType: PartyType;
-  filters: PartyAuditQueryFilters;
-  canSeeCost: boolean;
-}): Promise<PartyAuditFilterOptions> {
-  const pool = getPool();
-  const { companyId, partyType, filters, canSeeCost } = input;
-  const isCust = partyType === 'CUSTOMER';
-
-  const [partiesDb, salesRepsDb, allRows] = await Promise.all([
-    pool.query<{ id: string; name: string; code: string | null; phone: string | null; is_active: boolean }>(
-      `SELECT id, name, code, phone, is_active FROM ${isCust ? 'customers' : 'suppliers'} WHERE company_id = $1 ORDER BY name`,
-      [companyId],
-    ),
-    isCust
-      ? pool.query<{ id: string; name: string }>(`SELECT id, full_name AS name FROM sales_reps WHERE company_id = $1 ORDER BY full_name`, [companyId])
-      : Promise.resolve({ rows: [] as Array<{ id: string; name: string }> }),
-    loadUnifiedPartyAuditRows(companyId, partyType),
-  ]);
+}): PartyAuditFilterOptions {
+  const { scopedRows, partiesDb, salesRepsDb, filters, canSeeCost } = input;
 
   // Interlinked filtering: compute available activityTypes/statuses/actors/currencies after date/party/rep/category constraints
   const baseFiltered = filterRows(
-    allRows,
+    scopedRows,
     {
       period: filters.period,
       dateFrom: filters.dateFrom,
@@ -2837,10 +2891,10 @@ export async function getPartyAuditFilterOptions(input: {
   );
 
   const partyMap = new Map<string, { id: string; name: string; code: string | null; phone: string | null; isActive: boolean }>();
-  for (const p of partiesDb.rows) {
+  for (const p of partiesDb) {
     partyMap.set(p.id, { id: p.id, name: p.name, code: p.code, phone: p.phone, isActive: p.is_active });
   }
-  for (const r of allRows) {
+  for (const r of scopedRows) {
     if (r.partyId && !partyMap.has(r.partyId)) {
       partyMap.set(r.partyId, {
         id: r.partyId,
@@ -2883,12 +2937,114 @@ export async function getPartyAuditFilterOptions(input: {
 
   return {
     parties: [...partyMap.values()].sort((a, b) => a.name.localeCompare(b.name, 'ar')),
-    salesReps: salesRepsDb.rows,
+    salesReps: salesRepsDb,
     actors: [...actorMap.values()].sort((a, b) => a.name.localeCompare(b.name, 'ar')),
     activityTypes: [...typeMap.values()].sort((a, b) => b.count - a.count || a.labelAr.localeCompare(b.labelAr, 'ar')),
     statuses: [...statusMap.values()].sort((a, b) => b.count - a.count),
     currencies: canSeeCost ? [...currencySet].sort() : [],
   };
+}
+
+export async function listPartyAuditLogs(input: {
+  companyId: string;
+  partyType: PartyType;
+  filters: PartyAuditQueryFilters;
+  canSeeCost: boolean;
+  forExport?: boolean;
+  includeFilters?: boolean;
+}): Promise<{
+  rows: PartyAuditLogRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+  summary: PartyAuditSummary;
+  filters?: PartyAuditFilterOptions;
+}> {
+  const { companyId, partyType, filters, canSeeCost, forExport, includeFilters } = input;
+  const { rows: rawRows, partiesDb, salesRepsDb } = await loadUnifiedPartyAuditRows(companyId, partyType, {
+    partyIdFilter: filters.partyId,
+    categoryGroup: filters.categoryGroup,
+    withCatalogs: Boolean(includeFilters),
+  });
+  const scopedRows = canSeeCost ? rawRows : rawRows.map(redactRowForNonFinancialViewer);
+  const filtered = filterRows(scopedRows, filters, canSeeCost);
+  const sorted = sortRows(filtered, filters.sortBy ?? 'eventAtDesc', canSeeCost);
+  const summary = computeAuditSummary(sorted, canSeeCost);
+
+  const page = Math.max(1, Number(filters.page) || 1);
+  const pageSize = forExport
+    ? Math.max(1, Math.min(20000, sorted.length || 1))
+    : Math.min(200, Math.max(1, Number(filters.pageSize) || 50));
+  const offset = forExport ? 0 : (page - 1) * pageSize;
+  const slice = sorted.slice(offset, offset + pageSize);
+
+  return {
+    rows: slice,
+    total: sorted.length,
+    page: forExport ? 1 : page,
+    pageSize,
+    summary,
+    ...(includeFilters
+      ? {
+          filters: buildAuditFilterOptions({
+            scopedRows,
+            partiesDb,
+            salesRepsDb,
+            filters,
+            canSeeCost,
+          }),
+        }
+      : {}),
+  };
+}
+
+export async function getPartyAuditSummary(input: {
+  companyId: string;
+  partyType: PartyType;
+  filters: PartyAuditQueryFilters;
+  canSeeCost: boolean;
+}): Promise<PartyAuditSummary> {
+  const { rows: rawRows } = await loadUnifiedPartyAuditRows(input.companyId, input.partyType, {
+    partyIdFilter: input.filters.partyId,
+    categoryGroup: input.filters.categoryGroup,
+  });
+  const scopedRows = input.canSeeCost ? rawRows : rawRows.map(redactRowForNonFinancialViewer);
+  const filtered = filterRows(scopedRows, input.filters, input.canSeeCost);
+  return computeAuditSummary(filtered, input.canSeeCost);
+}
+
+export async function getPartyAuditDetail(input: {
+  companyId: string;
+  partyType: PartyType;
+  idOrKey: string;
+  canSeeCost: boolean;
+}): Promise<PartyAuditLogRow | null> {
+  const { rows: rawRows } = await loadUnifiedPartyAuditRows(input.companyId, input.partyType);
+  const found = rawRows.find((r) => r.eventKey === input.idOrKey || r.id === input.idOrKey);
+  if (!found) return null;
+  return input.canSeeCost ? found : redactRowForNonFinancialViewer(found);
+}
+
+export async function getPartyAuditFilterOptions(input: {
+  companyId: string;
+  partyType: PartyType;
+  filters: PartyAuditQueryFilters;
+  canSeeCost: boolean;
+}): Promise<PartyAuditFilterOptions> {
+  const { companyId, partyType, filters, canSeeCost } = input;
+  const { rows: rawRows, partiesDb, salesRepsDb } = await loadUnifiedPartyAuditRows(companyId, partyType, {
+    partyIdFilter: filters.partyId,
+    categoryGroup: filters.categoryGroup,
+    withCatalogs: true,
+  });
+  const scopedRows = canSeeCost ? rawRows : rawRows.map(redactRowForNonFinancialViewer);
+  return buildAuditFilterOptions({
+    scopedRows,
+    partiesDb,
+    salesRepsDb,
+    filters,
+    canSeeCost,
+  });
 }
 
 export async function listLegacyFlatPartyLogs(input: {
