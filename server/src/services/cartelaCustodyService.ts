@@ -45,10 +45,13 @@ export type ResolvedCopy = {
 
 const COPY_SELECT = `
   SELECT cp.id AS copy_id, cp.barcode, cl.id AS cartela_id, cl.title, cl.art_code, cl.serial_no, cl.lifecycle, cl.lifecycle_reason,
-         col.id AS color_id, col.color_code, col.name_ar AS color_name
+         col.id AS color_id,
+         COALESCE(col.color_code, ws.snapshot->>'color_code') AS color_code,
+         COALESCE(col.name_ar, ws.snapshot->>'name_ar') AS color_name
     FROM cartela_copies cp
     JOIN cartela_labels cl ON cl.id = cp.cartela_label_id AND cl.company_id = cp.company_id
-    LEFT JOIN cartela_label_colors col ON col.id = cp.color_id`;
+    LEFT JOIN cartela_label_colors col ON col.id = cp.color_id
+    LEFT JOIN cartela_withdrawn_swatches ws ON ws.company_id = cp.company_id AND ws.token = cartela_token(cp.barcode)`;
 
 async function heldByForCopy(db: Db, companyId: string, copyId: string) {
   const r = await db.query(
@@ -86,7 +89,11 @@ async function heldCountForLevel(db: Db, companyId: string, cartelaId: string, l
     `SELECT count(*)::int AS n
        FROM cartela_custody_lines l JOIN cartela_copies cp ON cp.id = l.copy_id
       WHERE l.company_id = $1 AND l.returned_on IS NULL AND cp.cartela_label_id = $2
-        AND cp.color_id IS NOT DISTINCT FROM $3::uuid`,
+        AND cp.color_id IS NOT DISTINCT FROM $3::uuid
+        AND ($3::uuid IS NOT NULL OR NOT EXISTS (
+          SELECT 1 FROM cartela_withdrawn_swatches ws
+           WHERE ws.company_id = cp.company_id AND ws.token = cartela_token(cp.barcode)
+        ))`,
     [companyId, cartelaId, levelColorId],
   );
   return Number(r.rows[0].n);
@@ -198,6 +205,16 @@ export async function resolveScan(
   }
   // Returns must settle the original loan even if its label was later withdrawn.
   if (!returning) {
+    const withdrawn = await db.query(
+      `SELECT 1 FROM cartela_withdrawn_swatches WHERE company_id = $1 AND token = cartela_token($2) LIMIT 1`,
+      [companyId, scanKey],
+    );
+    if (withdrawn.rowCount) {
+      throw new CustodyError(
+        'هذا الباركود مفصول ومؤرشف تاريخياً بعد تغيير ارتباط الكارتيلة — امسح باركود اللون الفعّال الحالي',
+        'VALIDATION',
+      );
+    }
     const row = (await db.query(
       `SELECT l.lifecycle,l.lifecycle_reason,l.serial_no,t.serial_no AS current_serial,
               t.barcode_code AS current_barcode,c.id AS swatch,n.barcode_code AS current_color
@@ -304,6 +321,7 @@ async function allocatePoolCopy(
     `SELECT cp.id, cp.barcode FROM cartela_copies cp
       WHERE cp.company_id = $1 AND cp.cartela_label_id = $2 AND cp.color_id IS NOT DISTINCT FROM $3::uuid
         AND NOT EXISTS (SELECT 1 FROM cartela_custody_lines l WHERE l.copy_id = cp.id AND l.returned_on IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM cartela_withdrawn_swatches ws WHERE ws.company_id = cp.company_id AND ws.token = cartela_token(cp.barcode))
       ORDER BY cp.created_at LIMIT 1 FOR UPDATE OF cp`,
     [companyId, cartelaId, levelColorId],
   );
@@ -594,7 +612,9 @@ export async function listCustody(db: Db, companyId: string, f: CustodyFilter = 
   const limit = Math.min(Math.max(Number(f.limit) || 500, 1), 2000);
   const res = await db.query(
     `SELECT l.id, l.voucher_id, v.voucher_no, l.customer_id, c.name AS customer_name, cp.barcode,
-            cl.title, ${CARTELA_DISPLAY_CODE_SQL} AS art_code, col.color_code, col.name_ar AS color_name,
+            cl.title, ${CARTELA_DISPLAY_CODE_SQL} AS art_code,
+            COALESCE(col.color_code, ws.snapshot->>'color_code') AS color_code,
+            COALESCE(col.name_ar, ws.snapshot->>'name_ar') AS color_name,
             v.delivery_date::text AS delivered_on, l.due_date::text AS due_date, l.returned_on::text AS returned_on
        FROM cartela_custody_lines l
        JOIN cartela_custody_vouchers v ON v.id = l.voucher_id
@@ -603,6 +623,7 @@ export async function listCustody(db: Db, companyId: string, f: CustodyFilter = 
        JOIN cartela_labels cl ON cl.id = cp.cartela_label_id
        ${CARTELA_FI_JOIN}
        LEFT JOIN cartela_label_colors col ON col.id = cp.color_id
+       LEFT JOIN cartela_withdrawn_swatches ws ON ws.company_id = cp.company_id AND ws.token = cartela_token(cp.barcode)
       WHERE ${where}
       ORDER BY v.delivery_date DESC, v.created_at DESC, cp.barcode
       LIMIT ${limit}`,
@@ -736,7 +757,8 @@ export async function listStock(db: Db, companyId: string, search?: string): Pro
             (SELECT count(*)::int FROM cartela_label_colors c WHERE c.company_id = cl.company_id AND c.cartela_label_id = cl.id) AS color_count,
             lvl.quantity,
             (SELECT count(*)::int FROM cartela_custody_lines l JOIN cartela_copies cp ON cp.id = l.copy_id
-              WHERE l.company_id = cl.company_id AND l.returned_on IS NULL AND cp.cartela_label_id = cl.id AND cp.color_id IS NULL) AS held
+              WHERE l.company_id = cl.company_id AND l.returned_on IS NULL AND cp.cartela_label_id = cl.id AND cp.color_id IS NULL
+                AND NOT EXISTS (SELECT 1 FROM cartela_withdrawn_swatches ws WHERE ws.company_id = cp.company_id AND ws.token = cartela_token(cp.barcode))) AS held
        FROM cartela_labels cl
        ${CARTELA_FI_JOIN}
        LEFT JOIN cartela_stock_levels lvl ON lvl.company_id = cl.company_id AND lvl.cartela_label_id = cl.id AND lvl.color_id IS NULL

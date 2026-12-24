@@ -240,10 +240,14 @@ test(
           );
           await add(c.id, 'C2');
           await call('/' + c.id + '/lifecycle/correct', { reason, item });
-          const relinked = await call('/lookup?scan=0180-C2');
+          const archivedOld = await call('/lookup?scan=0180-C2');
+          assert.equal(archivedOld.lifecycle, 'cancelled');
+          assert.equal(archivedOld.color.barcode_code, '0180-C2');
+          assert.equal(archivedOld.color.color_code, 'C2');
+          const relinked = await call('/lookup?scan=0180-X1');
           assert.equal(relinked.fabric_item_id, item);
           assert.equal(relinked.color.fabric_color_id, fc);
-          assert.equal(relinked.color.barcode_code, '0180-C2');
+          assert.equal(relinked.color.barcode_code, '0180-X1');
           assert.equal(relinked.color.color_code, 'X1');
           const raw = (
             await pool.query(

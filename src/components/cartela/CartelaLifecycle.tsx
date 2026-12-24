@@ -68,8 +68,12 @@ const SKIP_AUDIT_KEYS = new Set([
   'recovered_by', 'approved_by', 'created_at', 'updated_at', 'recovered_at', 'approved_at',
   'colors', 'composition_lines', 'care_symbols', 'image_url', 'font_size_pt', 'sort_order',
   'width_tolerance_enabled', 'width_tolerance_percent', 'weight_tolerance_enabled', 'weight_tolerance_percent',
-  'target_id', 'color_id',
+  'target_id', 'color_id', 'previousLink', 'newLink', 'archivedColors', 'addedColors',
 ]);
+type AuditColorItem = { color_code?: string; name_ar?: string; barcode_code?: string };
+type AuditLinkInfo = { art_code?: string | null; design_no?: string | null; external_kind?: string | null };
+const fmtColorList = (list: AuditColorItem[]) =>
+  list.map((c) => `${c.color_code || '—'} ${c.name_ar || ''} (${c.barcode_code || '—'})`.trim()).join('، ');
 function renderArabicAuditDetails(details: Event['details']) {
   const before = (details?.before && typeof details.before === 'object' ? details.before : null) as Record<string, unknown> | null;
   const after = (details?.after && typeof details.after === 'object' ? details.after : null) as Record<string, unknown> | null;
@@ -96,6 +100,8 @@ function renderArabicAuditDetails(details: Event['details']) {
   const replChanged = Boolean(before && after && before.replacement_id !== after.replacement_id);
   const colorCountBefore = Array.isArray(before?.colors) ? before.colors.length : null;
   const colorCountAfter = Array.isArray(after?.colors) ? after.colors.length : null;
+  const archivedColors = Array.isArray(details?.archivedColors) ? details.archivedColors : [];
+  const addedColors = Array.isArray(details?.addedColors) ? details.addedColors : [];
   return (
     <div className="mt-2 space-y-2 rounded-lg bg-white p-2.5 text-xs">
       {summaryPairs.length > 0 && (
@@ -109,6 +115,16 @@ function renderArabicAuditDetails(details: Event['details']) {
       {replChanged && <p className="text-amber-800 font-semibold">تم ربط الكارتيلة بكارتيلة بديلة معتمدة.</p>}
       {colorCountBefore !== null && colorCountAfter !== null && colorCountBefore !== colorCountAfter && (
         <p className="text-slate-700">عدد الألوان: {colorCountBefore} ← {colorCountAfter}</p>
+      )}
+      {archivedColors.length > 0 && (
+        <p className="text-rose-800">
+          <b>الألوان المفصولة والمؤرشفة ({archivedColors.length}):</b> {fmtColorList(archivedColors)}
+        </p>
+      )}
+      {addedColors.length > 0 && (
+        <p className="text-emerald-800">
+          <b>الألوان المجلوبة من التصنيف الجديد ({addedColors.length}):</b> {fmtColorList(addedColors)}
+        </p>
       )}
       {rows.length > 0 ? (
         <div className="overflow-x-auto">
@@ -132,7 +148,9 @@ function renderArabicAuditDetails(details: Event['details']) {
           </table>
         </div>
       ) : (
-        summaryPairs.length === 0 && <p className="text-slate-500">لا توجد فروقات حقول إضافية مسجلة لهذه الحركة.</p>
+        summaryPairs.length === 0 && archivedColors.length === 0 && addedColors.length === 0 && (
+          <p className="text-slate-500">لا توجد فروقات حقول إضافية مسجلة لهذه الحركة.</p>
+        )
       )}
     </div>
   );
@@ -147,6 +165,10 @@ type Event = {
   details: {
     reason?: string;
     targetSerial?: string;
+    previousLink?: AuditLinkInfo;
+    newLink?: AuditLinkInfo;
+    archivedColors?: AuditColorItem[];
+    addedColors?: AuditColorItem[];
     before?: Record<string, unknown> | null;
     after?: Record<string, unknown> | null;
   };
@@ -298,7 +320,7 @@ export function CartelaLifecycle({
             <form onSubmit={save} className="mt-3 grid gap-2">
               {action === 'correct' && (
                 <>
-                  <p>تُطابق الألوان بالاسم والكود دون تعديل الشجرة أو المخزون. يبقى السيريال والباركود ثابتين.</p>
+                  <p>عند تغيير ربط الخامة أو الدسان تُفصل الألوان القديمة وتُؤرشف باركوداتها نهائياً، وتُجلب الألوان الفعالة من التصنيف الجديد تلقائياً بباركودات جديدة مع ثبات سيريال الكارتيلة.</p>
                   <input
                     className={field}
                     placeholder="بحث بالخامة أو الكود التجاري"
