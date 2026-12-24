@@ -73,6 +73,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
   const [rolls, setRolls] = useState<FabricRollDto[]>([]);
   const [colorStickersOpen, setColorStickersOpen] = useState(false);
   const [items, setItems] = useState<ApiFabricItem[]>([]);
+  const [identityNotice,setIdentityNotice]=useState('');
   const [cartela, setCartela] = useState<CartelaColorLookupResult | null>(null);
   /** تصفية داخلية بنفس البطاقة (كود أو لون) — لا انتقال لأي شاشة. */
   const [focus, setFocus] = useState<{ kind: 'code' | 'color'; value: string } | null>(null);
@@ -126,7 +127,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     requestIdRef.current += 1;
     scannedRef.current = false;
     setLoading(false);
-    setQuery('');
+    setIdentityNotice('');setQuery('');
     setFocus(null);
     inputRef.current?.focus();
   };
@@ -171,16 +172,34 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
         lookupCartelaScan(value),
       ]);
       if (requestId !== requestIdRef.current) return;
+      const conflict=cartelaRes.status==='rejected' && cartelaRes.reason?.statusCode===409 ? cartelaRes.reason : null;
+      if(conflict){
+        const stLabel = (s?: string) => s === 'active' ? 'فعالة' : s === 'paused' ? 'موقوفة' : s === 'cancelled' ? 'ملغاة' : s === 'replaced' ? 'مستبدلة' : '';
+        const choices=Array.isArray(conflict.body?.details)?conflict.body.details.map((m: Record<string, any>)=>[
+          m.serial_no,
+          m.title || 'هوية تاريخية محجوزة',
+          m.art_code,
+          m.design_no,
+          stLabel(m.lifecycle),
+          typeof m.color_count === 'number' ? `${m.color_count} لون` : '',
+          m.linked ? `مرتبطة: ${m.linked_item_name || ''}${m.linked_item_code ? ` (${m.linked_item_code})` : ''}` : (m.id ? 'غير مرتبطة بصنف' : ''),
+          m.created_at ? new Date(m.created_at).toLocaleDateString('ar') : '',
+        ].filter(Boolean).join(' · ')):[];
+        setIdentityNotice([conflict.message,...choices].join('\n'));
+        setRolls([]);setItems([]);setCartela(null);setSearched(false);return;
+      }
+      setIdentityNotice('');
       const cartelaData = cartelaRes.status === 'fulfilled' ? cartelaRes.value : null;
       let rollRows = rollsRes.status === 'fulfilled' ? rollsRes.value.data : [];
 
       // كارتيله مرتبطة بخامة حقيقية — ربط فعلي بقاعدة البيانات (itemId/variantId)،
       // لا بحث نصي عن باركود الكارتيله الممسوح (قد يطابق خامة أخرى بالصدفة).
-      if (cartelaData?.fabric_item_id) {
+      if (cartelaData?.lifecycle==='active' && cartelaData.fabric_item_id) {
         try {
           const linked = await listFabricRolls({
             itemId: cartelaData.fabric_item_id,
             variantId: cartelaData.fabric_variant_id || undefined,
+            colorId: cartelaData.color?.fabric_color_id || undefined,
             onlyAvailable: true,
             pageSize: 500,
             season: classFilter.season || undefined,
@@ -236,7 +255,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
 
   useEffect(() => {
     if (open) return;
-    setQuery('');
+    setIdentityNotice('');setQuery('');
     setRolls([]);
     setItems([]);
     setCartela(null);
@@ -401,6 +420,9 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                 const c = code.trim();
                 const [rollsR, cartelaR, itemsR] = await Promise.allSettled([bulkLookupRolls([c]), lookupCartelaScan(c), listFabricItems({ search: c, pageSize: 1 })]);
                 const roll = rollsR.status === 'fulfilled' ? rollsR.value[0] : undefined;
+                if(cartelaR.status==='rejected' && cartelaR.reason?.statusCode===409){
+                  setQuery(c);void runSearch(c);return {ok:false,message:cartelaR.reason.message};
+                }
                 const hit = !!roll || (cartelaR.status === 'fulfilled' && !!cartelaR.value) || (itemsR.status === 'fulfilled' && itemsR.value.data.length > 0);
                 const allFailed = [rollsR, cartelaR, itemsR].every((r) => r.status === 'rejected');
                 if (!hit && !allFailed) return { ok: false, message: 'غير موجود في النظام' };
@@ -427,6 +449,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
             </div>
           </div>
 
+          {identityNotice && query.trim() && <div role="alert" className="whitespace-pre-line rounded-lg bg-amber-50 p-3">{identityNotice}</div>}
           {cartela && (
             <section className="rounded-xl border border-fuchsia-200 bg-fuchsia-50/60 p-4">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-black text-fuchsia-700">
@@ -437,6 +460,8 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                 <div className="space-y-1">
                   <h4 className="text-lg font-black text-slate-900">{cartela.art_code || cartela.title}</h4>
                   <p className="text-sm text-slate-600">
+                    {cartela.original_serial&&<b>مستبدلة {cartela.original_serial} · المعتمدة {cartela.serial_no} · </b>}
+                    {cartela.lifecycle!=='active'&&<b>{cartela.lifecycle==='paused'?'موقوفة':'ملغاة'} · {cartela.lifecycle_reason} · </b>}
                     {t('color.designSerial', { design: cartela.design_no || '—', serial: cartela.serial_no || '—' })}
                   </p>
                   {cartela.color && (

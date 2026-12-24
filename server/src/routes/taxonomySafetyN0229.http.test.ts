@@ -227,13 +227,25 @@ test('N-0229 full taxonomy safety: P0 G-01..G-04, isolation, barcode policy, P1 
     assert.equal((await adm('POST', `/api/cartela/${sCid1}/stock-reconcile/undo`, { actionId: acAp.json().data.actionId })).statusCode, 200);
     assert.equal((await q("SELECT count(*)::int n FROM fabric_categories WHERE company_id=$1 AND parent_id=$2 AND name='تركواز خاص'", [co, sd]))[0].n, 0);
 
-    // ── 6) Barcode preservation on PUT /api/cartela/color-swatches/:id + approve_bulk guard ──
+    // ── 6) Barcode permanence on PUT /api/cartela/color-swatches/:id + strict permission guards ──
     const swId = (await q("SELECT id FROM cartela_label_colors WHERE cartela_label_id=$1 AND name_ar='تركواز خاص'", [sCid1]))[0].id as string;
     const swEd = await ed('PUT', `/api/cartela/color-swatches/${swId}`, { colorCode: 'V19', nameAr: 'تركواز خاص', nameTr: '' });
     assert.equal(swEd.statusCode, 200, swEd.body);
     assert.equal(swEd.json().data.barcode_code, '1101-V12', 'printed barcode preserved!');
-    const swRegenDenied = await ed('PUT', `/api/cartela/color-swatches/${swId}`, { colorCode: 'V19', nameAr: 'تركواز خاص', nameTr: '', regenerateBarcode: true });
-    assert.equal(swRegenDenied.statusCode, 403, 'regenerateBarcode requires approve_bulk!');
+    const swRegenDeniedEd = await ed('PUT', `/api/cartela/color-swatches/${swId}`, { colorCode: 'V19', nameAr: 'تركواز خاص', nameTr: '', regenerateBarcode: true });
+    assert.equal(swRegenDeniedEd.statusCode, 409, 'regenerateBarcode is permanently blocked!');
+    assert.equal(swRegenDeniedEd.json().code, 'CARTELA_IMMUTABLE');
+    const swRegenDeniedAdm = await adm('PUT', `/api/cartela/color-swatches/${swId}`, { colorCode: 'V19', nameAr: 'تركواز خاص', nameTr: '', regenerateBarcode: true });
+    assert.equal(swRegenDeniedAdm.statusCode, 409, 'regenerateBarcode is permanently blocked even for admin!');
+    assert.equal(swRegenDeniedAdm.json().code, 'CARTELA_IMMUTABLE');
+    // Strict 403 permission checks remain enforced for unauthorized editor!
+    const swRelinkDeniedEd = await ed('PUT', `/api/cartela/color-swatches/${swId}`, { colorCode: 'V19', nameAr: 'تركواز خاص', nameTr: '', fabricColorId: cRoseV2 });
+    assert.equal(swRelinkDeniedEd.statusCode, 403, 'changing fabricColorId requires cartela.correct permission!');
+    const bulkRegenDeniedEd = await ed('POST', `/api/cartela/${sCid1}/stock-reconcile/bulk-preview`, {
+      rows: [{ rowKey: `c:${cRoseV2}`, targetName: 'تركواز خاص', targetCode: 'V19' }],
+      targets: { regenerateBarcodes: true },
+    });
+    assert.equal(bulkRegenDeniedEd.statusCode, 403, 'bulk regenerateBarcodes still requires approve_bulk!');
 
     // ── 7) RBAC viewer = 403 on ALL mutating endpoints + G-03 DELETE used nodes = 409 + toggle active = 409 ──
     assert.equal((await vw('PUT', `/api/fabric/categories/${sr4}`, { parent_id: sr3, code: 'V9', name: '' })).statusCode, 403);

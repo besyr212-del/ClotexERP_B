@@ -20,7 +20,10 @@ export async function findCartelaByIdentity(
   if (!key) return null;
   const r = await db.query<{ id: string; serial_no: string; title: string }>(
     `SELECT id, serial_no, title FROM cartela_labels
-      WHERE company_id = $1 AND fabric_variant_id IS NULL AND ($2::uuid IS NULL OR id <> $2::uuid) AND cartela_identity_key(fabric_item_id, art_code, design_no) = $3
+      WHERE company_id = $1 AND fabric_variant_id IS NULL
+        AND COALESCE(lifecycle, 'active') IN ('active', 'paused')
+        AND ($2::uuid IS NULL OR id <> $2::uuid)
+        AND cartela_identity_key(fabric_item_id, art_code, design_no) = $3
       ORDER BY created_at LIMIT 1`,
     [companyId, excludeId ?? null, key]);
   const row = r.rows[0];

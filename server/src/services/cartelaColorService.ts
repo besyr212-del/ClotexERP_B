@@ -35,7 +35,7 @@ export async function allocateUniqueColorBarcode(
 ): Promise<string> {
   const base = buildColorBarcodeCode(serialNo, colorCode);
   const exists = async (candidate: string) =>
-    (await client.query("SELECT 1 FROM cartela_label_colors WHERE company_id=$1 AND upper(barcode_code)=upper($2) LIMIT 1", [companyId, candidate])).rows.length > 0;
+    (await client.query("SELECT 1 FROM cartela_issued_tokens WHERE company_id=$1 AND token=cartela_token($2)", [companyId, candidate])).rows.length > 0;
   if (!(await exists(base))) return base;
   for (let n = 2; n <= 999; n++) {
     const suffix = `-${n}`;
@@ -60,28 +60,6 @@ export async function allocateNextColorNo(client: PoolClient, cartelaLabelId: st
     [cartelaLabelId],
   );
   return Number(row.rows[0]?.next_no ?? 1);
-}
-
-export async function syncColorBarcodesForCartela(
-  client: PoolClient,
-  companyId: string,
-  cartelaLabelId: string,
-  serialNo: string,
-): Promise<void> {
-  const colors = await client.query<{ id: string; color_code: string }>(
-    `SELECT id, color_code FROM cartela_label_colors
-      WHERE cartela_label_id = $1 AND company_id = $2`,
-    [cartelaLabelId, companyId],
-  );
-  for (const color of colors.rows) {
-    const barcodeCode = buildColorBarcodeCode(serialNo, color.color_code);
-    await client.query(
-      `UPDATE cartela_label_colors
-          SET barcode_code = $4, updated_at = now()
-        WHERE id = $1 AND company_id = $2 AND cartela_label_id = $3`,
-      [color.id, companyId, cartelaLabelId, barcodeCode],
-    );
-  }
 }
 
 export function mapCartelaColorRow(row: Record<string, unknown>) {
@@ -127,44 +105,42 @@ export async function lookupCartelaColorByScan(
   const scan = normalizeCartelaScanInput(rawScan);
   if (!scan) return null;
 
-  const fetchHit = async (sql: string, params: unknown[]) => {
-    const res = await db.query<{ cartela: Record<string, unknown>; color: Record<string, unknown> }>(sql, params);
-    return res.rows[0] ?? null;
-  };
-
   const baseSql = `SELECT to_jsonb(cl.*) AS cartela, to_jsonb(c.*) AS color
      FROM cartela_label_colors c
      JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
     WHERE c.company_id = $1`;
 
-  // 1) Strict exact barcode match (read-only — NEVER mutates barcode_code!)
-  let hit = await fetchHit(`${baseSql} AND upper(c.barcode_code) = $2 LIMIT 1`, [companyId, scan]);
-  if (hit) return hit;
-
-  hit = await fetchHit(
-    `${baseSql} AND upper(replace(c.barcode_code, ' ', '')) = $2 LIMIT 1`,
+  // 1) Strict normalized barcode match via cartela_token (read-only — NEVER mutates barcode_code!)
+  const exactRes = await db.query<{ cartela: Record<string, unknown>; color: Record<string, unknown> }>(
+    `${baseSql} AND cartela_token(c.barcode_code) = cartela_token($2) LIMIT 2`,
     [companyId, scan],
   );
-  if (hit) return hit;
+  if (exactRes.rows.length === 1) return exactRes.rows[0];
+  if (exactRes.rows.length > 1) return null;
 
   if (options?.barcodeOnly) return null;
 
+  const withdrawn = await db.query(`SELECT 1 FROM cartela_withdrawn_swatches WHERE company_id=$1 AND token=cartela_token($2)`, [companyId, scan]);
+  if (withdrawn.rows.length) return null;
   // 2) Legacy compatibility fallback (strictly read-only — NEVER overwrites printed barcode_code!)
-  hit = await fetchHit(
-    `${baseSql} AND upper(trim(cl.serial_no) || '-' || trim(c.color_code)) = $2 LIMIT 1`,
-    [companyId, scan],
-  );
-  if (hit) return hit;
-
   const dashIdx = scan.indexOf("-");
   if (dashIdx > 0) {
     const serial = scan.slice(0, dashIdx);
     const colorPart = scan.slice(dashIdx + 1);
-    hit = await fetchHit(
-      `${baseSql} AND trim(cl.serial_no) = $2 AND upper(trim(c.color_code)) = $3 LIMIT 1`,
+    const legConcat = await db.query<{ cartela: Record<string, unknown>; color: Record<string, unknown> }>(
+      `${baseSql} AND cartela_token(trim(cl.serial_no) || '-' || trim(c.color_code)) = cartela_token($2) LIMIT 2`,
+      [companyId, scan],
+    );
+    if (legConcat.rows.length === 1) return legConcat.rows[0];
+    if (legConcat.rows.length > 1) return null;
+
+    const legSplit = await db.query<{ cartela: Record<string, unknown>; color: Record<string, unknown> }>(
+      `${baseSql} AND cartela_token(cl.serial_no) = cartela_token($2) AND upper(trim(c.color_code)) = $3 LIMIT 2`,
       [companyId, serial, colorPart],
     );
-    if (hit) return hit;
+    if (legSplit.rows.length === 1) return legSplit.rows[0];
+    if (legSplit.rows.length > 1) return null;
+    return null;
   }
 
   const byColorOnly = await db.query<{ cartela: Record<string, unknown>; color: Record<string, unknown> }>(
@@ -173,9 +149,5 @@ export async function lookupCartelaColorByScan(
   );
   if (byColorOnly.rows.length === 1) return byColorOnly.rows[0];
 
-  hit = await fetchHit(
-    `${baseSql} AND upper(c.barcode_code) LIKE '%' || $2 LIMIT 1`,
-    [companyId, `-${scan}`],
-  );
-  return hit;
+  return null;
 }

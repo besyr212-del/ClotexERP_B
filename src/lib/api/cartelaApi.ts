@@ -8,7 +8,17 @@ export interface CartelaFiberType {
   created_at: string;
 }
 
-export interface CartelaLabelDto {
+export interface CartelaIdentity {
+ lifecycle:'active'|'paused'|'replaced'|'cancelled';
+ lifecycle_reason?:string;
+ replacement_id?:string;
+ replacement_serial?:string;
+ original_serial?:string;
+}
+export async function requestCartelaPrint(id:string,reason='طلب طباعة الكارتيلة'){
+ await apiFetch('/api/cartela/'+id+'/lifecycle/print',{method:'POST',body:JSON.stringify({reason})});
+}
+export interface CartelaLabelDto extends CartelaIdentity {
   id: string;
   title: string;
   art_code: string;
@@ -37,7 +47,7 @@ export interface CartelaLabelDto {
   updated_at: string;
 }
 
-export interface CartelaLabelListItem {
+export interface CartelaLabelListItem extends CartelaIdentity {
   id: string;
   title: string;
   art_code: string;
@@ -104,8 +114,9 @@ export async function deleteCartelaFiberType(id: string): Promise<void> {
   await apiFetch(`/api/cartela/fiber-types/${id}`, { method: 'DELETE' });
 }
 
-export async function listCartelaLabels(search = '', warehouseIds: string[] = []): Promise<CartelaLabelListItem[]> {
+export async function listCartelaLabels(search = '', warehouseIds: string[] = [],status='active'): Promise<CartelaLabelListItem[]> {
   const q = new URLSearchParams();
+  q.set('status',status);
   if (search.trim()) q.set('search', search.trim());
   if (warehouseIds.length) q.set('warehouseIds', warehouseIds.join(','));
   const qs = q.toString() ? `?${q}` : '';
@@ -157,11 +168,7 @@ export async function updateCartelaLabel(id: string, payload: CartelaLabelPayloa
   return res.data;
 }
 
-export async function deleteCartelaLabel(id: string): Promise<void> {
-  await apiFetch(`/api/cartela/${id}`, { method: 'DELETE' });
-}
-
-export type CartelaOrderLookup = {
+export type CartelaOrderLookup = CartelaIdentity & {
   id: string;
   title: string;
   art_code: string;
@@ -189,6 +196,7 @@ export async function lookupCartelaByScan(scan: string): Promise<CartelaOrderLoo
   );
   const data = res.data;
   return {
+    lifecycle:data.lifecycle,lifecycle_reason:data.lifecycle_reason,original_serial:data.original_serial,
     id: String(data.id),
     title: String(data.title ?? ''),
     art_code: String(data.art_code ?? ''),

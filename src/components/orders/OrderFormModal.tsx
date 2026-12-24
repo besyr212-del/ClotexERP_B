@@ -500,6 +500,9 @@ export function OrderFormModal({
     try {
       try {
         const cartela = await lookupCartelaByScan(scan);
+        if(cartela.lifecycle==='paused'||cartela.lifecycle==='cancelled'){
+          showToast({type:'warning',message:cartela.serial_no+' · '+(cartela.lifecycle==='paused'?'موقوفة':'ملغاة')+' · '+cartela.lifecycle_reason});return;
+        }
         commitLine({ ...applyCartelaToLinePatch(cartela, scan, inventory), needsCartelaDraft: false });
         const colorHint =
           cartela.match_type === 'color' && cartela.color
@@ -510,7 +513,7 @@ export function OrderFormModal({
             : ` ${t('toast.cartelaCompleteColorQty')}`;
         showToast({
           type: 'success',
-          message: `${t('toast.cartelaFoundPrefix', {
+          message: (cartela.original_serial?'مستبدلة '+cartela.original_serial+' · المعتمدة '+cartela.serial_no+' · ':'')+`${t('toast.cartelaFoundPrefix', {
             title: cartela.title || cartela.art_code,
             artCode: cartela.art_code,
           })}${cartela.design_no ? ` · ${cartela.design_no}` : ''}${colorHint}`,

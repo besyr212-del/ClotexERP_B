@@ -162,6 +162,7 @@ async function loadLinkedCartelas(db: Db, companyId: string, effectiveItemId: st
             COALESCE((SELECT approved FROM cartela_stock_reviews rv WHERE rv.cartela_id=cl.id AND rv.company_id=cl.company_id), false) AS approved
        FROM cartela_labels cl
       WHERE cl.company_id=$1 AND cl.fabric_item_id=$2
+        AND (cl.lifecycle = 'active' OR cl.id = $3)
       ORDER BY (cl.id = $3) DESC, cl.serial_no`,
     [companyId, effectiveItemId, currentCartelaId],
   )).rows;
@@ -415,6 +416,7 @@ async function affectedCartelasForColor(
              AND ($3::text IS NULL OR lower(btrim(coalesce(c.name_ar,'')))=lower(btrim($3::text)))
              AND ($4::text IS NULL OR lower(btrim(coalesce(c.color_code,'')))=lower(btrim($4::text)))
           WHERE cl.company_id=$1 AND cl.fabric_item_id=$2
+            AND (cl.lifecycle = 'active' OR cl.id = $5)
           ORDER BY (cl.id = $5) DESC, cl.serial_no`,
         [companyId, itemId, matchName, matchCode, currentCartelaId],
       )).rows
@@ -501,6 +503,9 @@ export async function resolveReconcile(
 ): Promise<ResolveResult> {
   const { companyId, userId, cartelaId } = ctx;
   if (!input.reason?.trim() || input.reason.trim().length < 3) throw new ReconcileError('سبب العملية مطلوب', 'VALIDATION');
+  const lcRow = (await client.query<{ lifecycle: string }>('SELECT lifecycle FROM cartela_labels WHERE id=$1 AND company_id=$2', [cartelaId, companyId])).rows[0];
+  if (!lcRow) throw new ReconcileError('الكارتيلة غير موجودة', 'NOT_FOUND');
+  if (lcRow.lifecycle !== 'active') throw new ReconcileError('لا يمكن تعديل كارتيلة غير فعالة', 'CONFLICT');
   const cur = await computeReconcile(client, companyId, cartelaId, null, input.chosenItemId);
   if (cur.ambiguousItems.length) {
     throw new ReconcileError('يوجد أكثر من خامة بنفس الاسم والدسان — اختر الخامة الصحيحة قبل التنفيذ', 'CONFLICT');
@@ -514,7 +519,8 @@ export async function resolveReconcile(
   if (!row.allowedActions.includes(input.action)) throw new ReconcileError('هذا الإجراء غير متاح لحالة هذا اللون', 'VALIDATION');
 
   const validatedCartelas = validateSelectedCartelas(cur, input.selectedCartelaIds);
-  const preserveBarcodes = input.regenerateBarcode !== true;
+  if (input.regenerateBarcode) throw new ReconcileError('لا يمكن إعادة توليد باركود صادر', 'CONFLICT');
+  const preserveBarcodes = true;
   const warnings: string[] = [];
   const itemMeta = { id: cur.fabricItemId, name: cur.material, dsan: cur.dsan, stage: 'FINISHED' as const, branchName: cur.branchName };
 
@@ -1103,10 +1109,19 @@ export async function undoReconcileAction(client: PoolClient, ctx: { companyId: 
   if (a.action === 'CARTELA_ONLY') {
     const ids = (a.after_state as { createdColorIds?: string[] })?.createdColorIds ?? [];
     for (const id of ids) {
-      const used = await client.query(`SELECT 1 FROM cartela_copies WHERE color_id=$1 UNION ALL SELECT 1 FROM cartela_stock_levels WHERE color_id=$1 LIMIT 1`, [id]);
-      if (used.rows.length) throw new ReconcileError('اللون المضاف استُخدم (عهدة/رصيد) بعد إضافته؛ لا يمكن التراجع', 'CONFLICT');
+      const used = await client.query(
+        `SELECT 1 FROM cartela_copies WHERE color_id=$1
+         UNION ALL SELECT 1 FROM cartela_stock_levels WHERE color_id=$1
+         UNION ALL SELECT 1 FROM cartela_label_colors WHERE company_id=$2 AND replacement_color_id=$1
+         UNION ALL SELECT 1 FROM cartela_recovered_tokens WHERE company_id=$2 AND color_id=$1
+         LIMIT 1`,
+        [id, ctx.companyId],
+      );
+      if (used.rows.length) throw new ReconcileError('اللون المضاف استُخدم (عهدة/رصيد/استبدال/استرداد) بعد إضافته؛ لا يمكن التراجع', 'CONFLICT');
     }
+    await client.query("SET LOCAL app.cartela_undo = 'on'");
     if (ids.length) await client.query(`DELETE FROM cartela_label_colors WHERE id = ANY($1::uuid[]) AND company_id=$2 AND cartela_label_id=$3`, [ids, ctx.companyId, ctx.cartelaId]);
+    await client.query("SET LOCAL app.cartela_undo = 'off'");
   }
   await client.query(`UPDATE cartela_reconcile_actions SET status='UNDONE', undone_at=now(), undone_by=$2 WHERE id=$1`, [actionId, ctx.userId]);
   await insertAuditLog(client as never, { companyId: ctx.companyId, userId: ctx.userId, action: 'CARTELA_RECONCILE_UNDO', entityType: 'cartela_label', entityId: ctx.cartelaId, details: { actionId, action: a.action } });

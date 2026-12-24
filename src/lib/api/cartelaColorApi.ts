@@ -42,7 +42,27 @@ export type CartelaColorSwatchPayload = {
   colorNo?: number;
 };
 
+export interface CartelaAmbiguousCandidate {
+  id?: string;
+  serial_no: string;
+  title?: string;
+  art_code?: string;
+  design_no?: string;
+  lifecycle?: string;
+  lifecycle_reason?: string;
+  barcode?: string;
+  recovered?: string;
+  color_count?: number;
+  created_at?: string | null;
+  linked?: boolean;
+  fabric_item_id?: string | null;
+  linked_item_name?: string | null;
+  linked_item_code?: string | null;
+  linked_item_stage?: string | null;
+}
+
 export type CartelaColorLookupResult = CartelaLabelDto & {
+  recovered_token?: string;
   match_type: 'cartela' | 'color';
   color?: CartelaColorSwatchDto;
 };
@@ -80,10 +100,6 @@ export async function updateCartelaColor(
     { method: 'PUT', body: JSON.stringify(payload) },
   );
   return res.data;
-}
-
-export async function deleteCartelaColor(colorId: string): Promise<void> {
-  await apiFetch(`/api/cartela/color-swatches/${encodeURIComponent(colorId)}`, { method: 'DELETE' });
 }
 
 /** اقتراحات ربط لون مقيّدة بنفس كود الدسان (art_code) لهذه الكارتيلة فقط —

@@ -271,8 +271,8 @@ export async function loadItemInternalContext(
   if (isCartelaMode) {
     const cartelaId = ref.cartelaId!;
     const rec = await computeReconcile(db, companyId, cartelaId, null, ref.chosenItemId ?? null);
-    const cartRow = (await db.query<{ id: string; serial_no: string; title: string }>(
-      `SELECT id, serial_no, title FROM cartela_labels WHERE id=$1 AND company_id=$2`,
+    const cartRow = (await db.query<{ id: string; serial_no: string; title: string; lifecycle: string }>(
+      `SELECT id, serial_no, title, lifecycle FROM cartela_labels WHERE id=$1 AND company_id=$2`,
       [cartelaId, companyId],
     )).rows[0];
     if (!cartRow) throw new BulkColorError('الكارتيلة غير موجودة', 'NOT_FOUND');
@@ -321,7 +321,7 @@ export async function loadItemInternalContext(
       `SELECT cl.id, cl.serial_no, cl.title, r.approved
          FROM cartela_labels cl
          LEFT JOIN cartela_stock_reviews r ON r.company_id = cl.company_id AND r.cartela_id = cl.id
-        WHERE cl.company_id = $1 AND cl.fabric_item_id = $2
+        WHERE cl.company_id = $1 AND cl.fabric_item_id = $2 AND cl.lifecycle = 'active'
         ORDER BY cl.serial_no`,
       [companyId, itemId],
     );
@@ -402,6 +402,7 @@ export async function loadItemInternalContext(
        FROM cartela_label_colors c
        JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
       WHERE c.company_id = $1 AND cl.fabric_item_id = $2
+        AND (cl.lifecycle = 'active' OR cl.id::text = $3)
       ORDER BY (cl.id::text = $3) DESC, cl.serial_no, c.sort_order, c.color_no`,
     [companyId, itemId, ref.cartelaId ?? ''],
   )).rows;
@@ -862,9 +863,15 @@ async function buildBulkPlan(
     throw new BulkColorError('الكارتيلة غير مرتبطة بخامة فعلية بالمخزون بعد — اربطها أولاً', 'VALIDATION');
   }
 
+  if (ref.cartelaId) {
+    const st = (await db.query<{ lifecycle: string }>(`SELECT lifecycle FROM cartela_labels WHERE company_id=$1 AND id=$2`, [companyId, ref.cartelaId])).rows[0]?.lifecycle;
+    if (st && st !== 'active') throw new BulkColorError('لا يمكن تعديل ألوان كارتيلة غير فعالة', 'CONFLICT');
+  }
   const updateStock = input.targets?.stock !== false;
   const updateTree = input.targets?.tree !== false;
-  const preserveBarcodes = input.targets?.regenerateBarcodes ? false : input.targets?.preserveBarcodes !== false;
+  if (input.targets?.regenerateBarcodes || input.targets?.preserveBarcodes === false)
+    throw new BulkColorError('باركودات الكارتيلات دائمة', 'CONFLICT');
+  const preserveBarcodes = true;
   const autoIsolateShared = input.targets?.autoIsolateShared !== false;
   const isolateAllShared = Boolean(input.targets?.isolateAllShared);
   const linkedIds = new Set(ctx.table.linkedCartelas.map((c) => c.id));
@@ -895,7 +902,7 @@ async function buildBulkPlan(
         const hdrRes = await db.query<{ id: string; serial_no: string; title: string | null; art_code: string | null; design_no: string | null }>(
           `SELECT id, serial_no, title, art_code, design_no
              FROM cartela_labels
-            WHERE company_id=$1 AND id = ANY($2::uuid[])
+            WHERE company_id=$1 AND id = ANY($2::uuid[]) AND lifecycle = 'active'
             ORDER BY serial_no`,
           [companyId, selectedCartelaIds],
         );
@@ -1604,7 +1611,7 @@ export async function applyItemBulkColorCorrection(
     if (plan.cartelaHeaderUpdates.length > 0) {
       const hdrIds = plan.cartelaHeaderUpdates.map((h) => h.cartelaId);
       const lockedHdrs = await client.query<{ id: string; title: string | null; art_code: string | null; design_no: string | null }>(
-        `SELECT id, title, art_code, design_no FROM cartela_labels WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`,
+        `SELECT id, title, art_code, design_no FROM cartela_labels WHERE company_id=$1 AND id = ANY($2::uuid[]) AND lifecycle = 'active' FOR UPDATE`,
         [ctxMeta.companyId, hdrIds],
       );
       const hdrById = new Map(lockedHdrs.rows.map((r) => [r.id, r]));
@@ -1665,12 +1672,6 @@ export async function applyItemBulkColorCorrection(
           `UPDATE cartela_label_colors SET color_code=$3, updated_at=now() WHERE id=$1 AND company_id=$2`,
           [cc.cartelaColorId, ctxMeta.companyId, `__SW_${randomUUID().slice(0, 12)}__`],
         );
-        if (!plan.preserveBarcodes && cc.newBarcode !== cc.oldBarcode) {
-          await client.query(
-            `UPDATE cartela_label_colors SET barcode_code=$3 WHERE id=$1 AND company_id=$2`,
-            [cc.cartelaColorId, ctxMeta.companyId, `__UBC_${randomUUID().slice(0, 12)}__`],
-          );
-        }
       }
       for (const cc of plan.cartelaUpdates) {
         const nextColorId = colorOf.get(keyOf(cc.newName, cc.newCode)) ?? cc.oldFabricColorId;

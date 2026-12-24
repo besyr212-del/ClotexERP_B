@@ -1,14 +1,17 @@
+import {states} from './CartelaLifecycle';
+import {requestCartelaPrint} from '../../lib/api/cartelaApi';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ClipboardList, Layers, Loader2, Palette, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { ClipboardList, Layers, Loader2, Palette, Pencil, Plus, Printer, Search } from 'lucide-react';
 import {
   cartelaColorDisplayName,
   createCartelaColor,
-  deleteCartelaColor,
+
   listCartelaColorCatalogOptions,
   listCartelaColors,
   lookupCartelaScan,
   updateCartelaColor,
+  type CartelaAmbiguousCandidate,
   type CartelaColorLookupResult,
   type CartelaColorSwatchDto,
 } from '../../lib/api/cartelaColorApi';
@@ -54,6 +57,7 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
   const scanRef = useRef<HTMLInputElement>(null);
   const [scan, setScan] = useState('');
   const [loading, setLoading] = useState(false);
+  const [matches, setMatches] = useState<CartelaAmbiguousCandidate[]>([]);
   const [result, setResult] = useState<CartelaColorLookupResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [auditBusy, setAuditBusy] = useState(false);
@@ -84,14 +88,19 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
       return;
     }
     setScan(value);
+    setMatches([]);
     setLoading(true);
     setError(null);
     setAuditSummary(null);
     try {
       const data = await lookupCartelaScan(value);
+      if(data.lifecycle==='paused'||data.lifecycle==='cancelled'){
+        setResult(null);setError(data.serial_no+' · '+(data.lifecycle==='paused'?'موقوفة':'ملغاة')+' · '+data.lifecycle_reason);return;
+      }
       setResult(data);
     } catch (e) {
       setResult(null);
+      if(e instanceof ApiRequestError && e.body?.code==='CARTELA_AMBIGUOUS' && Array.isArray(e.body.details)) setMatches(e.body.details);
       setError(e instanceof ApiRequestError ? e.message : t('colorPanels.scan.notFound'));
     } finally {
       setLoading(false);
@@ -124,6 +133,7 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
       settings,
     });
     const adapter = getPrintAdapter();
+    try{await requestCartelaPrint(cartela.id,'طلب طباعة لون '+color.barcode_code)}catch(e){showToast({type:'error',message:String(e)});return}
     const printResult = await adapter.print(html, {
       pageSize: 'label',
       widthMm: settings.cellWidthMm,
@@ -232,8 +242,8 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
     try {
       // كود اللون (color_code) غالباً غير مُستخدَم فعلياً بكتالوج الألوان الحقيقي بهذا النظام —
       // نحاول المطابقة بالكود أولاً كأدق خيار، ثم نرجع لاسم اللون (name_ar) إن لم نجد تطابقاً.
-      let candidateIds: string[] = [];
-      if (colorCode) {
+      let candidateIds: string[] = color.fabric_color_id ? [color.fabric_color_id] : [];
+      if (!candidateIds.length && colorCode) {
         const byCode = await listFabricColors({ colorCode, pageSize: 50 });
         candidateIds = byCode.data
           .filter((c) => c.color_code.trim().toLocaleLowerCase() === colorCode.toLocaleLowerCase())
@@ -254,7 +264,7 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
       }
       const colorIdParam = candidateIds.join(',');
       const res = await listFabricRolls({
-        search: code,
+        ...(cartela.fabric_item_id ? {itemId:cartela.fabric_item_id} : {search:code}),
         colorId: colorIdParam,
         onlyAvailable: true,
         warehouseId: auditWarehouseId || undefined,
@@ -326,6 +336,68 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
           </button>
         </div>
 
+        {matches.length > 0 && (
+          <div className="grid gap-2 sm:grid-cols-2" data-testid="cartela-matches">
+            {matches.map((m, i) => {
+              const createdLabel = m.created_at ? new Date(m.created_at).toLocaleDateString('ar-EG') : null;
+              const lifecycleLabel = m.lifecycle ? states[m.lifecycle as keyof typeof states] || m.lifecycle : null;
+              const lifecycleCls =
+                m.lifecycle === 'active'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : m.lifecycle === 'paused'
+                    ? 'bg-amber-100 text-amber-800'
+                    : m.lifecycle === 'cancelled' || m.lifecycle === 'replaced'
+                      ? 'bg-rose-100 text-rose-800'
+                      : 'bg-slate-100 text-slate-700';
+              const stageLabel = m.linked_item_stage === 'RAW' ? 'خام' : m.linked_item_stage === 'FINISHED' ? 'جاهز' : null;
+              const itemText = m.linked_item_name
+                ? `${m.linked_item_name}${m.linked_item_code ? ` (${m.linked_item_code})` : ''}${stageLabel ? ` · ${stageLabel}` : ''}`
+                : m.linked
+                  ? 'مرتبطة بصنف'
+                  : 'غير مرتبطة بصنف (خارجية)';
+              return (
+                <button
+                  type="button"
+                  key={m.id ?? `${m.serial_no}-${i}`}
+                  disabled={!m.id}
+                  onClick={() => m.id && onOpenCartela(m.id)}
+                  data-testid="cartela-match-card"
+                  className="rounded-xl border border-indigo-200 bg-white p-3 text-start text-sm transition hover:border-indigo-400 hover:bg-indigo-50/40 disabled:bg-slate-100 disabled:hover:border-indigo-200"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong className="text-slate-900">
+                      <span className="font-mono" dir="ltr">{m.serial_no}</span> · {m.title || 'هوية تاريخية محجوزة'}
+                    </strong>
+                    {lifecycleLabel && (
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${lifecycleCls}`}>{lifecycleLabel}</span>
+                    )}
+                    {m.recovered && (
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">مرجع تاريخي</span>
+                    )}
+                  </div>
+                  {(m.art_code || m.design_no) && (
+                    <div className="mt-1 text-xs text-slate-600" dir="ltr">
+                      {[m.art_code, m.design_no ? `D:${m.design_no}` : null].filter(Boolean).join(' · ')}
+                    </div>
+                  )}
+                  <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-bold">
+                    <span className="rounded-full bg-violet-100 px-2 py-0.5 text-violet-800">
+                      عدد الألوان: {m.color_count ?? 0} لون
+                    </span>
+                    <span className={`rounded-full px-2 py-0.5 ${m.linked || m.linked_item_name ? 'bg-sky-100 text-sky-800' : 'bg-slate-100 text-slate-600'}`}>
+                      {m.linked || m.linked_item_name ? `مرتبطة بالصنف: ${itemText}` : itemText}
+                    </span>
+                    {createdLabel && (
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">
+                        تاريخ الإنشاء: {createdLabel}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
         {error && <div className="rounded-lg border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2 text-sm">{error}</div>}
 
         {result && (
@@ -335,6 +407,7 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
                 <p className="text-xs font-bold text-indigo-700 uppercase">
                   {result.match_type === 'color' ? t('colorPanels.scan.resultTypeColor') : t('colorPanels.scan.resultTypeMain')}
                 </p>
+                {result.original_serial&&<p className="rounded-lg bg-amber-100 p-2">{result.recovered_token ? `المرجع التاريخي ${result.recovered_token}` : `الكارتيلة ${result.original_serial} مستبدلة`} · المعتمدة {result.serial_no}</p>}
                 <h4 className="text-lg font-black text-slate-900">{result.art_code || result.title}</h4>
                 <p className="text-sm text-slate-600">
                   DESIGN: {result.design_no || '—'} · SERIAL: {result.serial_no || '—'}
@@ -641,18 +714,6 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
     }
   };
 
-  const remove = async (row: CartelaColorSwatchDto) => {
-    if (!window.confirm(t('colorPanels.swatches.confirmDelete', { code: row.color_code }))) return;
-    try {
-      await deleteCartelaColor(row.id);
-      await load();
-      onChanged?.();
-      showToast({ type: 'success', message: t('toast.deleted') });
-    } catch (e) {
-      showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : t('toast.deleteFailed') });
-    }
-  };
-
   const printOne = async (row: CartelaColorSwatchDto) => {
     setPrintingId(row.id);
     try {
@@ -664,6 +725,7 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
         settings,
       });
       const adapter = getPrintAdapter();
+      await requestCartelaPrint(cartelaId,'طلب طباعة لون '+row.barcode_code);
       const result = await adapter.print(html, {
         pageSize: 'label',
         widthMm: settings.cellWidthMm,
@@ -834,14 +896,7 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
                       <Pencil className="w-3.5 h-3.5" />
                       {t('registry.edit')}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void remove(row)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      {t('delete')}
-                    </button>
+
                   </div>
                 </td>
               </tr>
@@ -855,7 +910,7 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
       )}
 
       {formOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl">
+        <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-4" dir="rtl">
           <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full border border-slate-200 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 bg-violet-50">
               <h4 className="font-bold text-slate-900">{editId ? t('colorPanels.swatches.editColorTitle') : t('colorPanels.swatches.addColorTitle')}</h4>

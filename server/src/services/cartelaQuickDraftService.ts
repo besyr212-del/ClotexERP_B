@@ -45,7 +45,7 @@ export async function ensureCartelaDraftsFromOrderLines(
     seen.add(serial);
 
     const existing = await client.query(
-      `SELECT id FROM cartela_labels WHERE company_id = $1 AND serial_no = $2 LIMIT 1`,
+      `SELECT owner_id AS id FROM cartela_issued_tokens WHERE company_id=$1 AND token=cartela_token($2)`,
       [companyId, serial],
     );
     if (existing.rows.length) continue;

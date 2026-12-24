@@ -235,7 +235,7 @@ export async function downloadDatabaseBackupToDevice(): Promise<{ fileName: stri
 
 export interface PermissionCatalog {
   groups: { code: string; name: string }[];
-  modules: { code: string; name: string; group: string; financial?: boolean; actions: ('view' | 'create' | 'edit' | 'delete' | 'approve' | 'print' | 'export' | 'price' | 'costView' | 'margin' | 'disburse' | 'review' | 'deposit' | 'collect' | 'recordReturn' | 'endorse' | 'replace' | 'settings')[] }[];
+  modules: { code: string; name: string; group: string; financial?: boolean; actions: ('view' | 'create' | 'edit' | 'delete' | 'approve' | 'print' | 'export' | 'price' | 'costView' | 'margin' | 'disburse' | 'review' | 'deposit' | 'collect' | 'recordReturn' | 'correct' | 'pause' | 'cancel' | 'restore' | 'substitute' | 'history' | 'endorse' | 'replace' | 'settings')[] }[];
   actionLabels: Record<string, string>;
 }
 export interface UserPermissionsDto {

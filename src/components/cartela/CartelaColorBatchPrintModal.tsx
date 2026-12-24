@@ -1,3 +1,4 @@
+import {requestCartelaPrint} from '../../lib/api/cartelaApi';
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Eye, Loader2, Printer, Save, VolumeX, X } from 'lucide-react';
@@ -109,6 +110,7 @@ export const CartelaColorBatchPrintModal: React.FC<Props> = ({ colors, onClose, 
         html = buildCartelaColorStripRowsHtml(repeatedRows, printSettings);
       }
       const adapter = getPrintAdapter();
+      await Promise.all([...new Set(colors.map(c=>c.cartela_label_id))].map(id=>requestCartelaPrint(id,'طلب طباعة ملصقات الألوان')));
       const result = await adapter.print(html, {
         pageSize: 'label',
         widthMm: pageWidth,
@@ -135,7 +137,7 @@ export const CartelaColorBatchPrintModal: React.FC<Props> = ({ colors, onClose, 
     'w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500';
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4" dir="rtl">
+    <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/45 p-4" dir="rtl">
       <div className="bg-white rounded-2xl shadow-xl max-w-4xl w-full max-h-[95vh] overflow-hidden border border-slate-200 flex flex-col">
         <div className="px-5 py-4 border-b border-slate-200 bg-violet-50 flex items-center justify-between gap-3">
           <div>

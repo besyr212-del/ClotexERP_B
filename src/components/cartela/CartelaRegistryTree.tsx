@@ -175,7 +175,7 @@ export const CartelaRegistryTree: React.FC<Props> = ({
                             const colors = rawColors ? sortColorEntries(rawColors, (c) => c.color_code, (c) => cartelaColorDisplayName(c), colorSort, (c) => c.id) : rawColors;
                             return (
                               <div key={cartela.id} className="rounded-md border border-slate-200 bg-white">
-                                <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+                                <div className="flex flex-wrap items-center gap-2 px-3 py-2 lg:pe-36">
                                   <button
                                     type="button"
                                     onClick={() => toggleCartela(cartela.id)}
