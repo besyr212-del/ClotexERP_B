@@ -14,6 +14,8 @@ import {
   Loader2,
   AlertTriangle,
   Palette,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   searchRollsTaxonomyStatus,
@@ -142,9 +144,12 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
   const [data, setData] = useState<RollTaxonomyStatusResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
+  const [showResults, setShowResults] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
+    setShowResults(false);
+    setExpandedKeys(new Set());
     if (!trimmed) {
       setData(null);
       setErr('');
@@ -184,6 +189,11 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
   // Default view: render nothing and make zero API calls when not searching.
   if (!trimmed) return null;
 
+  // When searching a roll barcode that doesn't match item name/code, keep search clean without noise
+  if (!loading && !err && data && data.items.length === 0 && (visibleRollsLoading || visibleRollsCount > 0)) {
+    return null;
+  }
+
   const toggleExpand = (key: string) => {
     setExpandedKeys((prev) => {
       const next = new Set(prev);
@@ -193,92 +203,144 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
     });
   };
 
+  const matchedItems = data?.items ?? [];
+  const nonAvailableCount = matchedItems.filter((i) => i.status !== 'AVAILABLE' || i.hiddenReasons.length > 0).length;
+
+  const eyeToggleBar = (
+    <div className="flex flex-wrap items-center gap-2" dir="rtl">
+      <button
+        type="button"
+        onClick={() => setShowResults((v) => !v)}
+        aria-expanded={showResults}
+        aria-label={showResults ? 'إخفاء نتائج فحص الشجرة' : 'إظهار نتائج فحص الشجرة'}
+        title={showResults ? 'إخفاء نتائج فحص الشجرة' : 'إظهار نتائج فحص الشجرة'}
+        data-testid="btn-toggle-taxonomy-results"
+        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition max-w-full ${
+          showResults
+            ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-xs'
+        }`}
+      >
+        {showResults ? (
+          <Eye className="w-3.5 h-3.5 shrink-0 text-indigo-600" />
+        ) : (
+          <EyeOff className="w-3.5 h-3.5 shrink-0 text-slate-500" />
+        )}
+        <span>نتائج فحص الشجرة</span>
+        {loading && !data ? (
+          <Loader2 className="w-3 h-3 animate-spin text-indigo-500 shrink-0" />
+        ) : err ? (
+          <span className="rounded-full bg-rose-100 text-rose-800 px-1.5 py-0.5 text-[10px]">تعذّر</span>
+        ) : data ? (
+          <>
+            <span className="rounded-full bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[11px] font-extrabold text-slate-800">
+              {data.items.length === 0 ? 'غير معرّفة' : data.totalMatched}
+            </span>
+            {nonAvailableCount > 0 && (
+              <span className="rounded-full bg-amber-100 border border-amber-200 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-900">
+                {nonAvailableCount} تنبيه
+              </span>
+            )}
+          </>
+        ) : null}
+      </button>
+    </div>
+  );
+
+  // Collapsed by default on search: show only the small closed-eye button without crowding the rolls table
+  if (!showResults) {
+    return eyeToggleBar;
+  }
+
   if (loading && !data) {
     return (
-      <div
-        className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 flex items-center gap-2"
-        dir="rtl"
-        data-testid="taxonomy-search-loading"
-      >
-        <Loader2 className="w-4 h-4 animate-spin text-indigo-600 shrink-0" />
-        <span>جارٍ البحث في المخزون وشجرة التصنيفات وسجل الحركات...</span>
+      <div className="space-y-2" dir="rtl">
+        {eyeToggleBar}
+        <div
+          className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 flex items-center gap-2"
+          data-testid="taxonomy-search-loading"
+        >
+          <Loader2 className="w-4 h-4 animate-spin text-indigo-600 shrink-0" />
+          <span>جارٍ البحث في المخزون وشجرة التصنيفات وسجل الحركات...</span>
+        </div>
       </div>
     );
   }
 
   if (err) {
     return (
-      <div
-        className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 flex items-center gap-2"
-        dir="rtl"
-        data-testid="taxonomy-search-error"
-      >
-        <AlertTriangle className="w-4 h-4 shrink-0" />
-        <span>{err}</span>
+      <div className="space-y-2" dir="rtl">
+        {eyeToggleBar}
+        <div
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 flex items-center gap-2"
+          data-testid="taxonomy-search-error"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{err}</span>
+        </div>
       </div>
     );
   }
 
-  if (!data) return null;
+  if (!data) return eyeToggleBar;
 
-  // When searching a roll barcode that doesn't match item name/code, don't falsely show "not found in taxonomy"
   if (data.items.length === 0) {
-    if (visibleRollsLoading || visibleRollsCount > 0) return null;
     return (
-      <div
-        className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-5 text-center space-y-1.5"
-        dir="rtl"
-        data-testid="taxonomy-search-undefined"
-      >
-        <div className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-slate-200 text-slate-600 mx-auto">
-          <HelpCircle className="w-5 h-5" />
+      <div className="space-y-2" dir="rtl">
+        {eyeToggleBar}
+        <div
+          className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-5 text-center space-y-1.5"
+          data-testid="taxonomy-search-undefined"
+        >
+          <div className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-slate-200 text-slate-600 mx-auto">
+            <HelpCircle className="w-5 h-5" />
+          </div>
+          <div className="flex items-center justify-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-xs font-bold text-slate-700">
+              <span className="w-2 h-2 rounded-full bg-slate-400" />
+              غير معرّفة
+            </span>
+          </div>
+          <p className="text-sm font-bold text-slate-800">
+            {data.emptyMessage ?? 'لم يُعثر على خامة مطابقة في شجرة التصنيفات ضمن نطاق البحث'}
+          </p>
+          <p className="text-xs text-slate-500">
+            كلمة البحث: <span className="font-mono font-bold text-slate-700">{data.query}</span>
+          </p>
         </div>
-        <div className="flex items-center justify-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-xs font-bold text-slate-700">
-            <span className="w-2 h-2 rounded-full bg-slate-400" />
-            غير معرّفة
-          </span>
-        </div>
-        <p className="text-sm font-bold text-slate-800">
-          {data.emptyMessage ?? 'لم يُعثر على خامة مطابقة في شجرة التصنيفات ضمن نطاق البحث'}
-        </p>
-        <p className="text-xs text-slate-500">
-          كلمة البحث: <span className="font-mono font-bold text-slate-700">{data.query}</span>
-        </p>
       </div>
     );
   }
-
-  const nonAvailableCount = data.items.filter((i) => i.status !== 'AVAILABLE' || i.hiddenReasons.length > 0).length;
 
   return (
-    <section
-      className="space-y-2.5"
-      dir="rtl"
-      aria-label="نتائج البحث في شجرة التصنيفات والمخزون"
-      data-testid="taxonomy-search-results"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <div className="text-xs font-bold text-slate-600 flex flex-wrap items-center gap-2">
-          <span>
-            نتائج فحص شجرة التصنيفات لـ «<span className="text-slate-900">{data.query}</span>»:
-          </span>
-          <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-slate-800">
-            {data.totalMatched} خامة مطابقة
-          </span>
-          {nonAvailableCount > 0 && (
-            <span className="rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-amber-900">
-              {nonAvailableCount} تحتاج انتباه
+    <div className="space-y-2.5" dir="rtl">
+      {eyeToggleBar}
+      <section
+        className="space-y-2.5"
+        aria-label="نتائج البحث في شجرة التصنيفات والمخزون"
+        data-testid="taxonomy-search-results"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="text-xs font-bold text-slate-600 flex flex-wrap items-center gap-2">
+            <span>
+              نتائج فحص شجرة التصنيفات لـ «<span className="text-slate-900">{data.query}</span>»:
             </span>
-          )}
-          {data.truncated && (
-            <span className="text-[11px] font-medium text-amber-700">
-              (عُرض أول {data.items.length} نتيجة — خصّص البحث لمزيد من الدقة)
+            <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-slate-800">
+              {data.totalMatched} خامة مطابقة
             </span>
-          )}
+            {nonAvailableCount > 0 && (
+              <span className="rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-amber-900">
+                {nonAvailableCount} تحتاج انتباه
+              </span>
+            )}
+            {data.truncated && (
+              <span className="text-[11px] font-medium text-amber-700">
+                (عُرض أول {data.items.length} نتيجة — خصّص البحث لمزيد من الدقة)
+              </span>
+            )}
+          </div>
+          {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500" />}
         </div>
-        {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500" />}
-      </div>
 
       <div className="grid grid-cols-1 gap-2.5">
         {data.items.map((item) => {
@@ -505,6 +567,7 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
           );
         })}
       </div>
-    </section>
+      </section>
+    </div>
   );
 };
