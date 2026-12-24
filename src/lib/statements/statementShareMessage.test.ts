@@ -120,6 +120,10 @@ assert.match(tr, /Sayın نيو اسد\(جديد\),/);
 assert.match(tr, /Hesap Özeti — Türk Lirası \(TRY\)/);
 assert.match(tr, /Tarafınızca ödenecek net bakiye\n10\.00 Türk Lirası/);
 
+// 7b) المخاطبة الديناميكية (شخص / محايد)
+assert.match(buildStatementShareMessage({ ...newAsad, recipientKind: 'person' }), /الأستاذ الفاضل \/ نيو اسد\(جديد\)/);
+assert.match(buildStatementShareMessage({ ...newAsad, recipientKind: 'neutral' }), /السادة \/ نيو اسد\(جديد\)\nتحية طيبة وبعد،/);
+
 // 8) أدوات مساعدة
 assert.equal(formatShareAmount(-25775309.274), '25,775,309.27');
 assert.equal(resolveStatementShareStyle({ language: 'ar', defaultCurrency: 'EGP' }), 'EG');

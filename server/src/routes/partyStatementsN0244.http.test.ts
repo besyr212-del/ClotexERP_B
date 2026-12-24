@@ -223,11 +223,34 @@ test('N-0244 statements, ranges, cheques as-of, isolation, render jobs, telegram
     assert.equal(seenLen, sampleHtml.length);
     assert.equal(getRenderJobPdf(eg, egAdmin, j2.id).pdf.subarray(0, 5).toString(), '%PDF-');
 
+    // N-0244 review: future movement must NOT pull default fullTo beyond today
+    const futureInvId = randomUUID();
+    await q("INSERT INTO sales_invoices(id,company_id,invoice_no,customer_id,invoice_date,document_status,currency_code,total_amount,total_amount_usd,exchange_rate_to_usd) VALUES ($1,$2,'SI-FUT',$3,'2099-01-01','CONFIRMED','EGP',500,10,0.02)", [futureInvId, eg, custEg]).catch(() => undefined);
+    const { todayYmd } = await import('../utils/businessDate.js');
+    const rRangeToday = await app.inject({ method: 'GET', url: `/api/customers/${custEg}/statement-range`, headers: { authorization: `Bearer ${egTok}` } });
+    assert.equal(rRangeToday.statusCode, 200);
+    assert.equal(rRangeToday.json().data.fullTo, todayYmd(), 'fullTo must stay at today');
+
+    // N-0244 review: supplier issued pending cheque (PAYMENT voucher) with historical status as of toDate
+    const svId = randomUUID(), schkId = randomUUID();
+    await q("INSERT INTO vouchers(id,company_id,voucher_no,voucher_type,voucher_date,party_type,party_id,party_name,amount,currency_code,status,amount_usd,exchange_rate_to_usd) VALUES ($1,$2,'PV-1','PAYMENT','2026-12-02','SUPPLIER',$3,'مورد اختبار',15000,'EGP','CONFIRMED',300,0.02)", [svId, eg, suppEg]);
+    await q("INSERT INTO checks(id,company_id,check_no,bank_name,amount,currency_code,due_date,status) VALUES ($1,$2,'SCH-1','بنك مصر',15000,'EGP','2026-12-22','CLEARED')", [schkId, eg]);
+    await q("INSERT INTO voucher_lines(company_id,voucher_id,cashbox_id,payment_method,amount,currency_code,check_id) VALUES ($1,$2,$3,'CHECK',15000,'EGP',$4)", [eg, svId, boxEg, schkId]);
+    await q("INSERT INTO check_status_history(check_id,from_status,to_status,changed_at) VALUES ($1,'PAID_OUT','CLEARED','2026-12-22T10:00:00Z')", [schkId]);
+    const rSuppChk = await app.inject({ method: 'GET', url: `/api/suppliers/${suppEg}/statement?fromDate=2026-12-01&toDate=2026-12-10&currency=EGP`, headers: { authorization: `Bearer ${egTok}` } });
+    assert.equal(rSuppChk.statusCode, 200, rSuppChk.body);
+    const suppPend = rSuppChk.json().data.pendingChecks as Array<{ status: string; amount: number }>;
+    assert.equal(suppPend.length, 1, 'supplier issued cheque must be pending as of 2026-12-10');
+    assert.equal(suppPend[0].status, 'PAID_OUT', 'historical status before clearing must be PAID_OUT');
+    assert.equal(suppPend[0].amount, 15000);
+
     // Telegram recipientMode='other' rejects raw chatId and rejects CUSTOMER chat link (no external send!)
     await q("INSERT INTO system_settings(company_id,key,value) VALUES ($1,'mail',$2::jsonb)", [eg, JSON.stringify({ telegramBotToken: '000000:TEST-TOKEN-NO-EXTERNAL-CALL' })]);
     await q("INSERT INTO telegram_bot_settings(company_id,bot_token_encrypted,is_enabled,created_by_user_id,updated_by_user_id) VALUES ($1,'',true,$2,$2)", [eg, egAdmin]);
     const custLinkId = randomUUID();
     await q("INSERT INTO telegram_chat_links(id,company_id,chat_id,target_type,target_id,target_name,is_active) VALUES ($1,$2,'99999','CUSTOMER',$3,'عميل',true)", [custLinkId, eg, custEg]);
+    const mgrLinkId = randomUUID();
+    await q("INSERT INTO telegram_chat_links(id,company_id,chat_id,target_type,target_id,target_name,is_active,can_receive_reports) VALUES ($1,$2,'88888','USER',null,'مدير',true,true)", [mgrLinkId, eg]);
     const rTgRaw = await app.inject({
       method: 'POST', url: '/api/telegram/statement', headers: { authorization: `Bearer ${egTok}` },
       payload: { documentType: 'STATEMENT', recipientMode: 'other', chatId: '99999', message: 'msg' },
@@ -240,6 +263,13 @@ test('N-0244 statements, ranges, cheques as-of, isolation, render jobs, telegram
     });
     assert.equal(rTgCust.statusCode, 502);
     assert.match(rTgCust.body, /تخص طرفاً/);
+    // N-0244 review: recipientMode='party' for a party with NO chat link MUST fail instead of falling back to manager link!
+    const rTgNoFallback = await app.inject({
+      method: 'POST', url: '/api/telegram/statement', headers: { authorization: `Bearer ${egTok}` },
+      payload: { documentType: 'STATEMENT', recipientMode: 'party', partyType: 'customer', partyId: custZero, targetType: 'CUSTOMER', targetId: custZero, eventType: 'STATEMENT_SHARE', message: 'msg' },
+    });
+    assert.equal(rTgNoFallback.statusCode, 502);
+    assert.match(rTgNoFallback.body, /لن تُرسل نسخة بديلة للإدارة/);
 
     await app.close();
   } finally {

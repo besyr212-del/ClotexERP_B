@@ -414,8 +414,10 @@ async function computeStatementRange(
   partyId: string,
   opts: { currency?: string; toDate?: string } = {},
 ): Promise<PartyStatementRange> {
+  const today = todayYmd();
+  const effectiveTo = opts.toDate ?? today;
   const queryBuilder = kind === 'CUSTOMER' ? customerRowsQuery : supplierRowsQuery;
-  const q = queryBuilder('period', { currency: opts.currency, toDate: opts.toDate });
+  const q = queryBuilder('period', { currency: opts.currency, toDate: effectiveTo });
   const r = await getPool().query<{ first_mv: string | null; first_op: string | null; last_mv: string | null; currencies: string[] | null; n: number }>(
     `SELECT min(row_date) FILTER (WHERE origin <> 'OPENING')::text AS first_mv,
             min(row_date) FILTER (WHERE origin = 'OPENING')::text AS first_op,
@@ -426,13 +428,12 @@ async function computeStatementRange(
     [companyId, partyId, ...q.params],
   );
   const row = r.rows[0];
-  const today = todayYmd();
   const firstMovementDate = row?.first_mv ? toIsoDate(row.first_mv) : null;
   const firstOpeningDate = row?.first_op ? toIsoDate(row.first_op) : null;
   const lastMovementDate = row?.last_mv ? toIsoDate(row.last_mv) : null;
-  const fullFrom = firstMovementDate ?? firstOpeningDate ?? today;
-  // حتى اليوم، ولا تُفقد مستندات مؤرَّخة بعده إن وُجدت
-  const fullTo = opts.toDate ?? (lastMovementDate && lastMovementDate > today ? lastMovementDate : today);
+  const fullFrom = firstMovementDate ?? firstOpeningDate ?? effectiveTo;
+  // N-0244: «كامل الفترة» حتى تاريخ اليوم افتراضياً دون إدراج حركات مستقبلية.
+  const fullTo = effectiveTo;
   return {
     firstMovementDate, firstOpeningDate, lastMovementDate,
     fullFrom: fullFrom > fullTo ? fullTo : fullFrom, fullTo,
@@ -553,29 +554,32 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
     }
   }
 
-  // شيكات العميل قيد التحصيل (مستلمة/مودعة ولم تُحصَّل): مخصومة من الرصيد الحالي أصلاً (CHEQUE_POLICY_V2)،
-  // وتُعرض مع «إجمالي التعرض المالي».
+  // شيكات قيد التحصيل / الصرف: مخصومة عند الاستلام/الصرف وفق السياسة المعتمدة (CHEQUE_POLICY_V2) ولا يُعاد خصمها عند التحصيل.
+  // N-0244: تشمل الشيكات المستلمة من العملاء (RECEIPT) والصادرة للموردين (PAYMENT) بحالتها كما كانت بتاريخ نهاية الفترة.
   let pendingChecks: PendingCheckRow[] = [];
-  if (kind === 'CUSTOMER') {
-    const pendParams: unknown[] = [companyId, partyId];
+  {
+    const voucherType = kind === 'CUSTOMER' ? 'RECEIPT' : 'PAYMENT';
+    const fallbackStatus = kind === 'CUSTOMER' ? 'RECEIVED' : 'PAID_OUT';
+    const pendParams: unknown[] = [companyId, partyId, voucherType];
     let pendCond = '';
-    // N-0244: حالة الشيك كما كانت بتاريخ نهاية الفترة — شيك حُصِّل/ارتدّ بعد نهاية الفترة كان قيد التحصيل عندها.
     let statusCond = `c.status IN ('RECEIVED','DEPOSITED','PAID_OUT')`;
+    let statusExpr = `c.status`;
     if (filters.toDate) {
       pendParams.push(filters.toDate);
       const toP = `$${pendParams.length}::date`;
       pendCond += ` AND v.voucher_date <= ${toP}`;
       statusCond = `(c.status IN ('RECEIVED','DEPOSITED','PAID_OUT') OR (c.status IN ('CLEARED','RETURNED') AND COALESCE((SELECT min(h.changed_at)::date FROM check_status_history h WHERE h.check_id = c.id AND h.to_status IN ('CLEARED','RETURNED')), c.updated_at::date) > ${toP}))`;
+      statusExpr = `CASE WHEN c.status IN ('CLEARED','RETURNED') THEN COALESCE((SELECT h.to_status FROM check_status_history h WHERE h.check_id = c.id AND h.changed_at::date <= ${toP} ORDER BY h.changed_at DESC LIMIT 1), (SELECT h.from_status FROM check_status_history h WHERE h.check_id = c.id AND h.changed_at::date > ${toP} ORDER BY h.changed_at ASC LIMIT 1), '${fallbackStatus}') ELSE c.status END`;
     }
     if (filters.currency) { pendParams.push(filters.currency); pendCond += ` AND v.currency_code = $${pendParams.length}`; }
     const pend = await pool.query<{ check_id: string; check_no: string; bank_name: string; due_date: string; status: string; voucher_no: string; currency_code: string; amount: string; amount_usd: string }>(
-      `SELECT c.id AS check_id, c.check_no, c.bank_name, c.due_date::text AS due_date, c.status, v.voucher_no, v.currency_code,
+      `SELECT c.id AS check_id, c.check_no, c.bank_name, c.due_date::text AS due_date, ${statusExpr} AS status, v.voucher_no, v.currency_code,
               vl.amount::text AS amount,
               COALESCE(vl.amount_usd, CASE WHEN v.currency_code='USD' THEN vl.amount ELSE vl.amount / NULLIF(v.exchange_rate_to_usd, 0) END)::text AS amount_usd
          FROM voucher_lines vl
          JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
          JOIN checks c ON c.id = vl.check_id AND c.company_id = vl.company_id
-        WHERE v.company_id=$1 AND v.party_id=$2 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT'
+        WHERE v.company_id=$1 AND v.party_id=$2 AND v.party_type='${kind}' AND v.voucher_type=$3
           AND v.status='CONFIRMED' AND ${statusCond}${pendCond}
         ORDER BY c.due_date ASC, c.check_no ASC`,
       pendParams,
@@ -602,9 +606,9 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
       debit: totalDebit,
       credit: totalCredit,
       closingBalance: running,
-      /** إجمالي التعرض المالي = الرصيد الحالي + الشيكات غير المحصّلة (للعميل فقط). */
       pendingChecksTotal,
-      expectedBalance: running + pendingChecksTotal, // CHEQUE_POLICY_V2: «إجمالي التعرض المالي» = الرصيد الحالي + الشيكات غير المحصّلة (لا خصم مزدوج)
+      // للعميل فقط: إجمالي التعرض المالي = الرصيد الحالي + الشيكات غير المحصّلة (لا خصم مزدوج).
+      expectedBalance: kind === 'CUSTOMER' ? running + pendingChecksTotal : running,
     },
     pendingChecks,
   };

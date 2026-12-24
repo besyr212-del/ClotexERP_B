@@ -30,6 +30,8 @@ export interface StatementShareMessageInput {
   fromDate: string;
   toDate: string;
   style: StatementShareStyle;
+  /** اختياري: شركة/منشأة (افتراضي)، شخص (الأستاذ الفاضل)، أو محايد عند عدم توفر التصنيف. */
+  recipientKind?: 'company' | 'person' | 'neutral';
   summaries: StatementShareCurrencySummary[];
 }
 
@@ -155,7 +157,12 @@ export function buildStatementShareMessage(input: StatementShareMessageInput): s
   if (input.style === 'TR') {
     out.push('CLOTEX Tekstil', '', `Sayın ${name},`, '', `${from} - ${to} dönemine ait ekteki hesap ekstresini incelemenizi rica ederiz.`, '');
   } else {
-    out.push('شركة CLOTEX للأقمشة', '', `السادة / ${name} المحترمين`, 'تحية طيبة وبعد،', '');
+    const salutation = input.recipientKind === 'person'
+      ? `الأستاذ الفاضل / ${name}`
+      : input.recipientKind === 'neutral'
+        ? `السادة / ${name}`
+        : `السادة / ${name} المحترمين`;
+    out.push('شركة CLOTEX للأقمشة', '', salutation, 'تحية طيبة وبعد،', '');
     out.push(input.style === 'EG'
       ? `برجاء التكرم بمراجعة كشف الحساب المرفق عن الفترة من ${from} حتى ${to}.`
       : `نرجو التكرم بمراجعة كشف الحساب المرفق عن الفترة من ${from} حتى ${to}.`, '');

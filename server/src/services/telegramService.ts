@@ -646,6 +646,49 @@ async function resolveTelegramTargets(companyId: string, payload: TelegramDocume
     return targets;
   }
 
+  const targetType = payload.targetType ?? (
+    payload.partyType === 'customer' ? 'CUSTOMER' :
+    payload.partyType === 'supplier' ? 'SUPPLIER' :
+    payload.partyType === 'user' ? 'USER' :
+    payload.partyType === 'employee' ? 'EMPLOYEE' :
+    undefined
+  );
+  const targetId = payload.targetId ?? payload.partyId ?? null;
+  // N-0244: في مشاركة كشف الحساب للطرف، يُرسل للمستلم المحدد حصراً دون نسخ إدارية تلقائية أو بديل env.
+  const strictPartyOnly = payload.recipientMode === 'party' || payload.eventType === 'STATEMENT_SHARE';
+
+  if (strictPartyOnly) {
+    if (targetType && targetId && (targetType === 'CUSTOMER' || targetType === 'SUPPLIER')) {
+      const row = await getPool().query<{
+        id: string;
+        chat_id: string;
+        target_name: string;
+        target_type: TelegramTargetType;
+        target_id: string | null;
+      }>(
+        `SELECT id, chat_id, target_name, target_type, target_id
+         FROM telegram_chat_links
+         WHERE company_id=$1 AND target_type=$2 AND target_id=$3 AND is_active=true
+         LIMIT 1`,
+        [companyId, targetType, targetId],
+      );
+      if (row.rows[0]) {
+        pushTarget({
+          chatId: row.rows[0].chat_id,
+          chatLinkId: row.rows[0].id,
+          targetType: row.rows[0].target_type,
+          targetId: row.rows[0].target_id,
+          targetName: row.rows[0].target_name,
+          copyRole: 'primary',
+        });
+      }
+    }
+    if (!targets.length) {
+      throw new Error('لا يوجد Chat ID مرتبط بهذا العميل/المورد. لن تُرسل نسخة بديلة للإدارة — اربط محادثة الطرف أولاً.');
+    }
+    return targets;
+  }
+
   if (payload.chatId?.trim()) {
     pushTarget({
       chatId: payload.chatId.trim(),
@@ -656,15 +699,6 @@ async function resolveTelegramTargets(companyId: string, payload: TelegramDocume
       copyRole: 'primary',
     });
   }
-
-  const targetType = payload.targetType ?? (
-    payload.partyType === 'customer' ? 'CUSTOMER' :
-    payload.partyType === 'supplier' ? 'SUPPLIER' :
-    payload.partyType === 'user' ? 'USER' :
-    payload.partyType === 'employee' ? 'EMPLOYEE' :
-    undefined
-  );
-  const targetId = payload.targetId ?? payload.partyId ?? null;
 
   if (!targets.length && targetType && targetId) {
     const row = await getPool().query<{

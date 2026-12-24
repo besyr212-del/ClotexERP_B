@@ -55,6 +55,7 @@ export function StatementShareModal(props: StatementShareModalProps) {
   const [currency, setCurrency] = useState<string>(props.initialCurrency ? props.initialCurrency.toUpperCase() : '');
   const [recipient, setRecipient] = useState<StatementShareRecipient>('party');
   const [style, setStyle] = useState<StatementShareStyle>('SY');
+  const [branchCurrency, setBranchCurrency] = useState<string>('');
   const [docs, setDocs] = useState<StatementDocument[]>([]);
   const [docsLoading, setDocsLoading] = useState(false);
   const [docsError, setDocsError] = useState('');
@@ -70,9 +71,12 @@ export function StatementShareModal(props: StatementShareModalProps) {
 
   useEffect(() => () => { urlsRef.current.forEach((u) => URL.revokeObjectURL(u)); }, []);
 
-  // إعدادات الفرع (اللغة/العملة الافتراضية) ← صيغة الرسالة
+  // إعدادات الفرع (اللغة/العملة الافتراضية) ← صيغة الرسالة وعملة الفرع عند غياب حركات للطرف
   useEffect(() => {
-    void fetchMe().then((u) => setStyle(resolveStatementShareStyle({ language: u.companyDefaultLanguage, defaultCurrency: u.companyDefaultCurrency }))).catch(() => undefined);
+    void fetchMe().then((u) => {
+      setStyle(resolveStatementShareStyle({ language: u.companyDefaultLanguage, defaultCurrency: u.companyDefaultCurrency }));
+      if (u.companyDefaultCurrency) setBranchCurrency(String(u.companyDefaultCurrency).toUpperCase());
+    }).catch(() => undefined);
   }, []);
 
   // نطاق «كامل الفترة» وعملات الطرف الفعلية
@@ -85,11 +89,11 @@ export function StatementShareModal(props: StatementShareModalProps) {
       setCurrency((cur) => {
         const list = r.data.currencies.map((c) => c.toUpperCase());
         if (cur && (cur === ALL || list.includes(cur))) return cur;
-        return list.length === 1 ? list[0] : list.length ? ALL : 'USD';
+        return list.length === 1 ? list[0] : list.length ? ALL : (branchCurrency || '');
       });
     }).catch((e) => { if (!cancelled) setRangeError(e instanceof Error ? e.message : 'تعذر تحديد فترة الحساب'); });
     return () => { cancelled = true; };
-  }, [kind, partyId]);
+  }, [kind, partyId, branchCurrency]);
 
   // كامل الفترة: من أقدم حركة للطرف حتى اليوم
   useEffect(() => {
@@ -141,13 +145,20 @@ export function StatementShareModal(props: StatementShareModalProps) {
     setMessage(buildStatementShareMessage({ kind, recipient, partyName, fromDate: docs[0].fromDate, toDate: docs[0].toDate, style, summaries: docs.map((d) => d.summary) }));
   }, [docs, recipient, style, kind, partyName]);
 
-  // PDF حقيقي لكل عملة (نفس الملف للمعاينة والتنزيل والإرسال)
+  // PDF حقيقي لكل عملة (نفس الملف للمعاينة والتنزيل والإرسال) — لا يُعاد استخدام ملف أقدم عند تغيّر المفتاح
   useEffect(() => {
     let cancelled = false;
+    const validKeys = new Set(docs.map((d) => d.key));
+    setPdfs((prev) => {
+      const next: Record<string, PdfState> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (validKeys.has(k) && v.key === k) next[k] = v;
+      }
+      return next;
+    });
     void (async () => {
       for (const d of docs) {
         if (cancelled) return;
-        if (pdfs[d.key]?.status === 'ready' || pdfs[d.key]?.status === 'rendering') continue;
         await renderPdf(d, () => cancelled);
       }
     })();

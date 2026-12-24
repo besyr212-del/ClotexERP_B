@@ -141,6 +141,8 @@ export function BatchStatementExportModal({
   const fetchedRangeIds = useRef<Set<string>>(new Set());
   const [rangesLoading, setRangesLoading] = useState(false);
   const [style, setStyle] = useState<StatementShareStyle>('SY');
+  const [branchCurrency, setBranchCurrency] = useState<string>('');
+  const [confirmTelegramBatch, setConfirmTelegramBatch] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [failures, setFailures] = useState<string[]>([]);
@@ -149,7 +151,10 @@ export function BatchStatementExportModal({
 
   useEffect(() => {
     void fetchMe()
-      .then((u) => setStyle(resolveStatementShareStyle({ language: u.companyDefaultLanguage, defaultCurrency: u.companyDefaultCurrency })))
+      .then((u) => {
+        setStyle(resolveStatementShareStyle({ language: u.companyDefaultLanguage, defaultCurrency: u.companyDefaultCurrency }));
+        if (u.companyDefaultCurrency) setBranchCurrency(String(u.companyDefaultCurrency).toUpperCase());
+      })
       .catch(() => undefined);
   }, []);
 
@@ -174,7 +179,7 @@ export function BatchStatementExportModal({
             const ccys = rg.currencies.map((c) => c.toUpperCase());
             const nextCur = r.currency && (r.currency === ALL || ccys.includes(r.currency))
               ? r.currency
-              : ccys.length === 1 ? ccys[0] : ccys.length > 1 ? ALL : 'USD';
+              : ccys.length === 1 ? ccys[0] : ccys.length > 1 ? ALL : (branchCurrency || '');
             return {
               ...r,
               fromDate: r.mode === 'full' ? rg.fullFrom : r.fromDate,
@@ -224,7 +229,7 @@ export function BatchStatementExportModal({
             const statement = statementRes.data;
             const curLabel = row.currency === ALL && (rg?.currencies.length ?? 0) > 1
               ? `ALL`
-              : activeCur || statement.rows[0]?.currency || 'USD';
+              : activeCur || statement.rows[0]?.currency || branchCurrency || '';
             setApiPreviews((current) => ({
               ...current,
               [row.id]: {
@@ -383,8 +388,12 @@ export function BatchStatementExportModal({
             const effectiveTo = item.mode === 'full' ? (rg?.fullTo ?? item.toDate) : item.toDate;
             const ccys = (rg?.currencies ?? []).map((c) => c.toUpperCase());
             const targetCurrencies = item.currency === ALL
-              ? (ccys.length ? ccys : ['USD'])
-              : item.currency ? [item.currency.toUpperCase()] : (ccys.length ? ccys : ['USD']);
+              ? (ccys.length ? ccys : (branchCurrency ? [branchCurrency] : []))
+              : item.currency ? [item.currency.toUpperCase()] : (ccys.length ? ccys : (branchCurrency ? [branchCurrency] : []));
+            if (!targetCurrencies.length) {
+              errs.push(`${labelName}: تعذر تحديد عملة الكشف لهذا الطرف`);
+              continue;
+            }
 
             for (const cur of targetCurrencies) {
               const doc = await loadPartyStatementDocument({
@@ -567,7 +576,7 @@ export function BatchStatementExportModal({
                       >
                         {ccys.length > 1 && <option value={ALL}>كل العملات ({ccys.length})</option>}
                         {ccys.map((c) => <option key={c} value={c}>{currencyDisplayName(c, style)}</option>)}
-                        {!ccys.length && <option value={item.currency || 'USD'}>{item.currency || 'USD'}</option>}
+                        {!ccys.length && <option value={item.currency || branchCurrency}>{item.currency || branchCurrency || '—'}</option>}
                       </select>
                     </td>
                     <td className="px-3 py-2">
@@ -667,6 +676,39 @@ export function BatchStatementExportModal({
           </div>
         </div>
 
+        {confirmTelegramBatch && (
+          <div className="border-t border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-950 sm:px-6" data-testid="batch-telegram-confirm">
+            <p className="font-bold">تأكيد المستلمين قبل الإرسال الجماعي عبر تيليغرام ({prepared.filter(isRowExportable).length} طرف):</p>
+            <p className="mt-0.5 text-sky-800">سيُرسل كل كشف إلى المحادثة المسجلة للطرف نفسه حصراً (دون إرسال نسخ إدارية إضافية).</p>
+            <ul className="mt-2 max-h-28 list-disc space-y-0.5 overflow-y-auto ps-5">
+              {prepared.filter(isRowExportable).map((item) => {
+                const name = type === 'customer' ? (item.party as Customer).name : (item.party as Supplier).company;
+                return (
+                  <li key={item.id}>
+                    <b>{name}</b> — {item.fromDate} إلى {item.toDate} — {item.currency === ALL ? 'كل العملات (منفصلة)' : (item.currency || branchCurrency || '—')}
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                onClick={() => { setConfirmTelegramBatch(false); void exportBatch(true); }}
+                className="rounded-lg bg-sky-600 px-4 py-1.5 font-bold text-white"
+                data-testid="batch-telegram-confirm-yes"
+              >
+                تأكيد الإرسال الجماعي
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmTelegramBatch(false)}
+                className="rounded-lg border bg-white px-4 py-1.5 font-semibold"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        )}
         <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-6 sm:py-4">
           <button
             type="button"
@@ -681,8 +723,8 @@ export function BatchStatementExportModal({
           <ExportExcelButton disabled={busy} onExport={() => void exportBatch(false, true)} className="inline-flex items-center gap-2 rounded-lg border border-emerald-600 bg-white px-4 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60" />
           <button
             type="button"
-            onClick={() => void exportBatch(true)}
-            disabled={busy}
+            onClick={() => setConfirmTelegramBatch(true)}
+            disabled={busy || !prepared.some(isRowExportable)}
             className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
             data-testid="batch-export-telegram"
           >
