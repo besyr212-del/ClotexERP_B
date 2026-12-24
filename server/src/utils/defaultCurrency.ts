@@ -26,3 +26,13 @@ export function enforcedPricingCurrency(stored: unknown): TransactionCurrency | 
   const eff = normalizeTransactionCurrency(stored);
   return eff && eff !== 'USD' ? eff : null;
 }
+
+/** يستعلم عن العملة الافتراضية الفعلية للفرع من جدول companies (مع السقوط لـ USD عند الفراغ). */
+export async function resolveCompanyDefaultCurrency(
+  db: { query: (sql: string, params?: unknown[]) => Promise<{ rows: Array<{ default_currency_code?: string | null }> }> },
+  companyId: string,
+): Promise<TransactionCurrency> {
+  const r = await db.query(`SELECT default_currency_code FROM companies WHERE id = $1`, [companyId]);
+  return effectiveDefaultCurrency(r.rows[0]?.default_currency_code);
+}
+

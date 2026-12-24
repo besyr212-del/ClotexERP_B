@@ -128,8 +128,8 @@ export function summaryCards(kind: ReportKind, s: PartyBalancesSummary): Card[] 
   const netWord = Math.abs(s.net) < 0.005 ? '' : s.net > 0 ? (isC ? 'مدين' : 'دائن') : (isC ? 'دائن' : 'مدين');
   const base: Card[] = [
     { key: 'parties', label: isC ? 'عدد العملاء' : 'عدد الموردين', value: String(s.parties), tone: 'neutral' },
-    { key: 'debtors', label: isC ? 'إجمالي الأرصدة المدينة على العملاء' : 'إجمالي المستحق للموردين (دائن)', value: nf(s.debtors), tone: 'debit' },
-    { key: 'creditors', label: isC ? 'إجمالي الأرصدة الدائنة للعملاء' : 'إجمالي المدفوع زيادة (مدين لنا عندهم)', value: nf(s.creditors), tone: 'credit' },
+    { key: 'debtors', label: isC ? 'إجمالي الأرصدة المدينة على العملاء' : 'إجمالي المستحق للموردين (دائن)', value: nf(s.debtors), tone: isC ? 'debit' : 'credit' },
+    { key: 'creditors', label: isC ? 'إجمالي الأرصدة الدائنة للعملاء' : 'إجمالي المدفوع زيادة (مدين لنا عندهم)', value: nf(s.creditors), tone: isC ? 'credit' : 'debit' },
     { key: 'net', label: 'صافي الرصيد الحالي', value: `${nf(Math.abs(s.net))} ${netWord}`.trim(), tone: 'net' },
   ];
   if (kind !== 'customers') return base;
@@ -155,6 +155,12 @@ export const CHEQUE_FILTER_OPTIONS: Array<{ value: string; label: string; side?:
   { value: 'dueToday', label: 'شيكات مستحقة اليوم', cheque: 'dueToday' },
   { value: 'overdue', label: 'شيكات متأخرة', cheque: 'overdue' },
   { value: 'returned', label: 'شيكات مرتجعة', cheque: 'returned' },
+];
+
+export const SUPPLIER_SCOPE_OPTIONS: Array<{ value: string; label: string; side?: 'debtors' | 'creditors' }> = [
+  { value: 'all', label: 'جميع الموردين' },
+  { value: 'creditors', label: 'الدائنون فقط (مستحق لهم)', side: 'creditors' },
+  { value: 'debtors', label: 'المدينون فقط (مدفوع زيادة)', side: 'debtors' },
 ];
 
 /** مصفوفة Excel: ترويسة + بطاقات + أقسام كل عملة. أرقام حقيقية، والاتجاه (مدين/دائن) بعمود مجاور للرصيد. */

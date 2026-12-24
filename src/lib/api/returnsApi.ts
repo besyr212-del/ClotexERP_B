@@ -179,7 +179,7 @@ function buildCreateBody(payload: CreateReturnPayload) {
     originalPurchaseInvoiceId: payload.originalPurchaseInvoiceId ?? null,
     originalInvoiceNo: payload.originalInvoiceNo ?? null,
     returnDate: payload.returnDate,
-    currencyCode: payload.currencyCode ?? 'USD',
+    ...(payload.currencyCode ? { currencyCode: payload.currencyCode } : {}),
     exchangeRateToUsd: payload.exchangeRateToUsd,
     convertToUsd: payload.convertToUsd,
     discountTotal: payload.discountTotal ?? 0,

@@ -18,9 +18,10 @@ export interface PartyBalancesResult{
   summary:PartyBalancesSummary[];
 }
 export interface PartyBalancesSummary{currency:string;parties:number;debtors:number;creditors:number;net:number;pendingCheques:number;endorsedCheques:number;overdueCheques:number;returnedCheques:number;potentialNet:number;exposure:number}
+export type SideFilter='debtors'|'creditors';
 export type ChequeFilter='any'|'inHand'|'deposited'|'endorsed'|'dueToday'|'overdue'|'returned';
 export interface PartyChequeRow{checkId:string;checkNo:string;bankName:string;amount:number;currency:string;dueDate:string;status:string;bucket:'IN_HAND'|'DEPOSITED'|'ENDORSED'|'RETURNED';overdue:boolean;dueToday:boolean;receiptVoucherId:string|null;receiptVoucherNo:string|null;paymentVoucherId:string|null;paymentVoucherNo:string|null;endorsedTo:string|null}
-export interface BalanceQuery{search?:string;currency?:string;side?:'debtors'|'creditors';cheque?:ChequeFilter;onlyWithBalance?:boolean;onlyAlerts?:boolean;sort?:'name'|'balance'|'lastPayment'|'lastOperation';dir?:'asc'|'desc';salesRepId?:string}
+export interface BalanceQuery{search?:string;currency?:string;side?:SideFilter;cheque?:ChequeFilter;onlyWithBalance?:boolean;onlyAlerts?:boolean;sort?:'name'|'balance'|'lastPayment'|'lastOperation';dir?:'asc'|'desc';salesRepId?:string}
 export interface ProfileInput{
   ownerUserId?:string|null;creditLimit?:number|null;creditLimitCurrency?:string|null;
   expectedCollectionDate?:string|null;promisedAmount?:number|null;promisedCurrency?:string|null;
@@ -45,6 +46,18 @@ export async function listPartyNotes(kind:BalanceKind,id:string){
 export async function addPartyNote(kind:BalanceKind,id:string,note:string){
   return apiFetch<{ok:boolean}>(`/api/party-balances/${kind}/${id}/notes`,{method:'POST',body:JSON.stringify({note})});
 }
+export interface BranchChequeRow extends PartyChequeRow{customerId:string;customerName:string;customerCode:string|null}
+export interface BranchChequesResult{rows:BranchChequeRow[];totalsByCurrency:Array<{currency:string;amount:number;count:number}>}
 export async function listPartyCheques(id:string){
   return (await apiFetch<{ok:boolean;data:PartyChequeRow[]}>(`/api/party-balances/customers/${id}/cheques`)).data;
 }
+export async function listFilteredCustomerCheques(q:BalanceQuery&{bucket:ChequeFilter}){
+  const p=new URLSearchParams();
+  p.set('bucket',q.bucket);
+  if(q.search)p.set('search',q.search);if(q.currency)p.set('currency',q.currency);
+  if(q.side)p.set('side',q.side);
+  if(q.onlyWithBalance)p.set('onlyWithBalance','true');if(q.onlyAlerts)p.set('onlyAlerts','true');
+  if(q.salesRepId)p.set('salesRepId',q.salesRepId);
+  return (await apiFetch<{ok:boolean;data:BranchChequesResult}>(`/api/party-balances/customers/cheques?${p}`)).data;
+}
+
