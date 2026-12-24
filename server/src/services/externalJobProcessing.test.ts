@@ -192,6 +192,14 @@ function createFakeDb() {
     // فحص تعليق الجودة (inspection_hold_ref) أُضيف لاحقاً: لا تعليق على أتواب هذه الاختبارات.
     if (sql.includes('inspection_hold_ref')) return { rows: [] };
     if(sql.startsWith('select 1 from manufacturing_cost_closures')&&sql.includes('manufacturing_external_cost_shares'))return {rows:[]};
+    if (sql.startsWith('select name, code, phone from suppliers where id = $1 and company_id = $2')) {
+      const [id, companyId] = params as [string, string];
+      const row = suppliers.find((s) => s.id === id && s.company_id === companyId);
+      return { rows: row ? [{ name: 'مورد مصنعية', code: 'SUP-1', phone: null }] : [] };
+    }
+    if (sql.startsWith('insert into audit_logs')) {
+      return { rows: [{ id: `audit-${Math.random().toString(36).slice(2)}` }] };
+    }
     throw new Error(`Unhandled fake query: ${sql}`);
   };
 
