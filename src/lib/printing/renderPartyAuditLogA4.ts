@@ -23,6 +23,17 @@ const money = (n: number | null) => {
   });
 };
 
+const amountCellText = (r: PartyAuditLogRow): string => {
+  if (r.amount !== null && r.amount !== undefined && Number.isFinite(Number(r.amount))) {
+    return money(r.amount);
+  }
+  if (r.amountKind === 'PENDING_PRICING') return 'بانتظار التسعير';
+  if (r.amountKind === 'NON_FINANCIAL') return 'غير مالية';
+  if (r.amountKind === 'UNSPECIFIED') return 'غير محدد';
+  if (r.amountKind === 'REDACTED') return 'محجوب';
+  return '—';
+};
+
 export interface PartyAuditPrintInput {
   side: PartyAuditSide;
   companyName: string;
@@ -49,8 +60,10 @@ export function renderPartyAuditLogA4(input: PartyAuditPrintInput): string {
     { label: 'إجمالي العمليات', value: summary.total },
     { label: 'حسابات جديدة', value: summary.accountsCreated },
     { label: 'عمليات مالية', value: summary.financialOps },
-    { label: 'تعديلات وأسعار', value: summary.modifications },
-    { label: 'إلغاءات ومرتجعات', value: summary.cancellations },
+    { label: 'تعديلات الأسعار', value: summary.priceEdits },
+    { label: 'التعديلات', value: summary.modifications },
+    { label: 'المرتجعات', value: summary.returns },
+    { label: 'الإلغاءات', value: summary.cancellations },
     { label: 'تعطيل وحذف', value: summary.deletionsAndDisabled },
   ];
 
@@ -78,7 +91,7 @@ export function renderPartyAuditLogA4(input: PartyAuditPrintInput): string {
         <td class="mono c">${esc(r.referenceNo || '—')}</td>
         ${
           canSeeCost
-            ? `<td class="num">${esc(money(r.amount))}</td>
+            ? `<td class="num">${esc(amountCellText(r))}</td>
                <td class="c">${esc(r.currencyCode || '—')}</td>`
             : ''
         }
@@ -107,7 +120,7 @@ export function renderPartyAuditLogA4(input: PartyAuditPrintInput): string {
   .meta { font-size: 10px; color: #475569; text-align: left; }
   .filters { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; font-size: 10px; }
   .chip { display: inline-block; background: #ede9fe; color: ${NAVY}; border: 1px solid #ddd6fe; border-radius: 99px; padding: 1px 7px; margin: 1px 2px; font-weight: 700; }
-  .kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 8px; }
+  .kpis { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin-bottom: 8px; }
   .kpi { border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 7px; background: #fff; text-align: center; }
   .kpi-lbl { font-size: 9.5px; color: #64748b; font-weight: 700; }
   .kpi-val { font-size: 13px; font-weight: 800; color: ${NAVY}; margin-top: 2px; }

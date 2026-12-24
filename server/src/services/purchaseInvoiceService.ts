@@ -25,6 +25,7 @@ import {
   INVOICE_AMOUNT_EPS,
   validateInvoiceLineAmounts,
 } from './invoiceAmountHelpers.js';
+import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 type DbQuery = Pick<PoolClient, 'query'>;
@@ -438,7 +439,7 @@ const purchaseInvoiceCreateBaseSchema = z.object({
   supplierId: z.string().uuid(),
   warehouseId: z.string().uuid().optional().nullable(),
   warehouseLabel: z.string().optional().nullable(),
-  currencyCode: z.string().min(1).default('USD'),
+  currencyCode: z.string().min(1).optional(),
   exchangeRateToUsd: z.coerce.number().optional(),
   /** false (مع عملة غير الدولار) = الفاتورة بعملتها فقط بلا معادل دولار. */
   convertToUsd: z.boolean().optional(),
@@ -690,7 +691,9 @@ export async function createPurchaseInvoice(
   }
   const d = parsed.data;
 
-  const currencyCode = String(d.currencyCode || 'USD').trim().toUpperCase();
+  const currencyCode = d.currencyCode?.trim()
+    ? d.currencyCode.trim().toUpperCase()
+    : await resolveCompanyDefaultCurrency(client, companyId);
   const { rate: storedRate, usdConverted } = await resolveInvoiceRate(client, companyId, currencyCode, d.exchangeRateToUsd, d.convertToUsd);
   /** معدّل الحساب بالدولار: 0 = فاتورة بلا معادل دولار. */
   const exchangeRateToUsd = usdConverted ? storedRate : 0;
@@ -763,6 +766,13 @@ export async function createPurchaseInvoice(
       partyNameForVoucher: d.partyNameForVoucher?.trim() || null,
     });
   } else {
+    const isPendingPricing =
+      d.totalAmount === 0 &&
+      d.subtotal === 0 &&
+      d.discountTotal === 0 &&
+      d.taxTotal === 0 &&
+      d.lines.length > 0 &&
+      d.lines.every((l) => Number(l.unitPrice || 0) === 0);
     await recordPartyAuditEvent(client, {
       companyId,
       userId,
@@ -776,10 +786,19 @@ export async function createPurchaseInvoice(
       referenceId: invoiceId,
       referenceNo: invoiceNo,
       status: 'DRAFT',
-      amount: d.totalAmount,
+      amount: isPendingPricing ? null : d.totalAmount,
       currencyCode,
-      description: `إنشاء مسودة فاتورة شراء رقم ${invoiceNo}`,
-      after: { invoiceNo, subtotal: d.subtotal, discountTotal: d.discountTotal, taxTotal: d.taxTotal, totalAmount: d.totalAmount, currencyCode },
+      description: `إنشاء مسودة فاتورة شراء رقم ${invoiceNo}${isPendingPricing ? ' — بانتظار التسعير' : ''}`,
+      after: {
+        invoiceNo,
+        subtotal: d.subtotal,
+        discountTotal: d.discountTotal,
+        taxTotal: d.taxTotal,
+        totalAmount: isPendingPricing ? null : d.totalAmount,
+        ...(isPendingPricing ? { pricingStatus: 'PENDING_PRICING' } : {}),
+        currencyCode,
+      },
+      extra: { amountKind: isPendingPricing ? 'PENDING_PRICING' : 'PRICED' },
       eventKey: `PI_CR:${invoiceId}`,
     });
   }
@@ -929,6 +948,19 @@ export async function updatePurchaseInvoiceDraft(
 
   const nextInvoiceNo = d.invoiceNo?.trim() || current.invoice_no;
   const nextSupplierId = d.supplierId ?? current.supplier_id;
+  const allLinesZeroPrice =
+    d.lines && d.lines.length > 0
+      ? d.lines.every((l) => Number(l.unitPrice || 0) === 0)
+      : Boolean(
+          (
+            await client.query<{ all_zero: boolean }>(
+              `SELECT NOT EXISTS (SELECT 1 FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2 AND unit_cost > 0) AS all_zero`,
+              [invoiceId, companyId],
+            )
+          ).rows[0]?.all_zero,
+        );
+  const isPendingPricing =
+    nextTotal === 0 && nextSubtotal === 0 && nextDiscount === 0 && nextTax === 0 && allLinesZeroPrice;
   await recordPartyAuditEvent(client, {
     companyId,
     userId,
@@ -942,10 +974,10 @@ export async function updatePurchaseInvoiceDraft(
     referenceId: invoiceId,
     referenceNo: nextInvoiceNo,
     status: 'DRAFT',
-    amount: nextTotal,
+    amount: isPendingPricing ? null : nextTotal,
     currencyCode: nextCurrency,
     financialDelta: Math.round(-(nextTotal - Number(current.total_amount)) * 100) / 100,
-    description: `تعديل مسودة فاتورة شراء رقم ${nextInvoiceNo} (${nextTotal} ${nextCurrency})`,
+    description: `تعديل مسودة فاتورة شراء رقم ${nextInvoiceNo} ${isPendingPricing ? `— بانتظار التسعير (${nextCurrency})` : `(${nextTotal} ${nextCurrency})`}`,
     before: {
       invoiceNo: current.invoice_no,
       subtotal: Number(current.subtotal),
@@ -959,18 +991,30 @@ export async function updatePurchaseInvoiceDraft(
       subtotal: nextSubtotal,
       discountTotal: nextDiscount,
       taxTotal: nextTax,
-      totalAmount: nextTotal,
+      totalAmount: isPendingPricing ? null : nextTotal,
+      ...(isPendingPricing ? { pricingStatus: 'PENDING_PRICING' } : {}),
       currencyCode: nextCurrency,
     },
+    extra: { amountKind: isPendingPricing ? 'PENDING_PRICING' : 'PRICED' },
   });
 }
 
 /** إلغاء مسودة فاتورة شراء (بدل حذفها): تبقى مستنداً ملغى VOIDED بكامل تفاصيلها ورقمها الأصلي. */
 export async function cancelPurchaseInvoiceDraft(client: PoolClient, companyId: string, userId: string | null, invoiceId: string, reason: string): Promise<{ invoiceNo: string }> {
-  const cur = await client.query<{ document_status: string; invoice_no: string; supplier_id: string; total_amount: string; currency_code: string }>(
-    `SELECT document_status, invoice_no, supplier_id, total_amount, currency_code FROM purchase_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`, [invoiceId, companyId]);
+  const cur = await client.query<{ document_status: string; invoice_no: string; supplier_id: string; total_amount: string; subtotal: string; discount_total: string; tax_total: string; currency_code: string }>(
+    `SELECT document_status, invoice_no, supplier_id, total_amount, subtotal, discount_total, tax_total, currency_code FROM purchase_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`, [invoiceId, companyId]);
   if (!cur.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
   if (cur.rows[0].document_status !== 'DRAFT') throw Object.assign(new Error('لا يمكن إلغاء فاتورة مؤكدة من هنا.'), { code: 'INVALID_STATE' });
+  const unpricedRes = await client.query<{ all_zero: boolean }>(
+    `SELECT NOT EXISTS (SELECT 1 FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2 AND unit_cost > 0) AS all_zero`,
+    [invoiceId, companyId],
+  );
+  const isPendingPricing =
+    Number(cur.rows[0].total_amount) === 0 &&
+    Number(cur.rows[0].subtotal) === 0 &&
+    Number(cur.rows[0].discount_total) === 0 &&
+    Number(cur.rows[0].tax_total) === 0 &&
+    Boolean(unpricedRes.rows[0]?.all_zero);
   await client.query(
     `UPDATE purchase_invoices SET document_status='VOIDED', voided_at=now(), void_reason=$3, voided_by_user_id=$4, updated_at=now() WHERE id=$1 AND company_id=$2`,
     [invoiceId, companyId, reason.trim() || 'إلغاء مسودة', userId]);
@@ -987,21 +1031,22 @@ export async function cancelPurchaseInvoiceDraft(client: PoolClient, companyId: 
     referenceId: invoiceId,
     referenceNo: cur.rows[0].invoice_no,
     status: 'VOIDED',
-    amount: Number(cur.rows[0].total_amount),
+    amount: isPendingPricing ? null : Number(cur.rows[0].total_amount),
     currencyCode: cur.rows[0].currency_code,
     financialDelta: 0,
     reason: reason.trim() || 'إلغاء مسودة',
-    description: `إلغاء مسودة فاتورة شراء رقم ${cur.rows[0].invoice_no}`,
-    before: { documentStatus: 'DRAFT', totalAmount: Number(cur.rows[0].total_amount), currencyCode: cur.rows[0].currency_code },
+    description: `إلغاء مسودة فاتورة شراء رقم ${cur.rows[0].invoice_no}${isPendingPricing ? ' — كانت بانتظار التسعير' : ''}`,
+    before: { documentStatus: 'DRAFT', totalAmount: isPendingPricing ? null : Number(cur.rows[0].total_amount), currencyCode: cur.rows[0].currency_code },
     after: { documentStatus: 'VOIDED' },
+    extra: { amountKind: isPendingPricing ? 'PENDING_PRICING' : 'PRICED' },
     eventKey: `PI_VD:${invoiceId}`,
   });
   return { invoiceNo: cur.rows[0].invoice_no };
 }
 
 export async function deletePurchaseInvoiceDraft(client: PoolClient, companyId: string, invoiceId: string, userId: string | null = null): Promise<void> {
-  const cur = await client.query<{ document_status: string; invoice_no: string; supplier_id: string; total_amount: string; currency_code: string }>(
-    `SELECT document_status, invoice_no, supplier_id, total_amount, currency_code FROM purchase_invoices WHERE id=$1 AND company_id=$2`,
+  const cur = await client.query<{ document_status: string; invoice_no: string; supplier_id: string; total_amount: string; subtotal: string; discount_total: string; tax_total: string; currency_code: string }>(
+    `SELECT document_status, invoice_no, supplier_id, total_amount, subtotal, discount_total, tax_total, currency_code FROM purchase_invoices WHERE id=$1 AND company_id=$2`,
     [invoiceId, companyId],
   );
   if (!cur.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
@@ -1009,6 +1054,16 @@ export async function deletePurchaseInvoiceDraft(client: PoolClient, companyId: 
   if (cur.rows[0].document_status !== 'DRAFT') {
     throw Object.assign(new Error('لا يمكن حذف فاتورة مؤكدة.'), { code: 'INVALID_STATE' });
   }
+  const unpricedRes = await client.query<{ all_zero: boolean }>(
+    `SELECT NOT EXISTS (SELECT 1 FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2 AND unit_cost > 0) AS all_zero`,
+    [invoiceId, companyId],
+  );
+  const isPendingPricing =
+    Number(cur.rows[0].total_amount) === 0 &&
+    Number(cur.rows[0].subtotal) === 0 &&
+    Number(cur.rows[0].discount_total) === 0 &&
+    Number(cur.rows[0].tax_total) === 0 &&
+    Boolean(unpricedRes.rows[0]?.all_zero);
   await client.query(`DELETE FROM purchase_invoices WHERE id=$1 AND company_id=$2`, [invoiceId, companyId]);
   await recordPartyAuditEvent(client, {
     companyId,
@@ -1023,12 +1078,13 @@ export async function deletePurchaseInvoiceDraft(client: PoolClient, companyId: 
     referenceId: invoiceId,
     referenceNo: cur.rows[0].invoice_no,
     status: 'DELETED',
-    amount: Number(cur.rows[0].total_amount),
+    amount: isPendingPricing ? null : Number(cur.rows[0].total_amount),
     currencyCode: cur.rows[0].currency_code,
     financialDelta: 0,
-    description: `حذف مسودة فاتورة شراء رقم ${cur.rows[0].invoice_no}`,
-    before: { documentStatus: 'DRAFT', invoiceNo: cur.rows[0].invoice_no, totalAmount: Number(cur.rows[0].total_amount), currencyCode: cur.rows[0].currency_code },
+    description: `حذف مسودة فاتورة شراء رقم ${cur.rows[0].invoice_no}${isPendingPricing ? ' — كانت بانتظار التسعير' : ''}`,
+    before: { documentStatus: 'DRAFT', invoiceNo: cur.rows[0].invoice_no, totalAmount: isPendingPricing ? null : Number(cur.rows[0].total_amount), currencyCode: cur.rows[0].currency_code },
     after: { documentStatus: 'DELETED' },
+    extra: { amountKind: isPendingPricing ? 'PENDING_PRICING' : 'PRICED' },
   });
 }
 

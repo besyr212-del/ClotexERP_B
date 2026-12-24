@@ -3,11 +3,15 @@ import { apiFetch } from './client';
 export type PartyType = 'CUSTOMER' | 'SUPPLIER';
 export type PartyAuditSide = 'customers' | 'suppliers';
 export type PartyAuditCategoryGroup = 'FINANCIAL' | 'ADMIN';
+export type PartyAuditAmountKind = 'PRICED' | 'PENDING_PRICING' | 'UNSPECIFIED' | 'NON_FINANCIAL' | 'REDACTED';
+
 export type PartyAuditKpiKey =
   | 'all'
   | 'accountsCreated'
   | 'financialOps'
+  | 'priceEdits'
   | 'modifications'
+  | 'returns'
   | 'cancellations'
   | 'deletionsAndDisabled';
 
@@ -42,6 +46,7 @@ export interface PartyAuditLogRow {
   status: string;
   statusLabelAr: string;
   amount: number | null;
+  amountKind?: PartyAuditAmountKind;
   currencyCode: string | null;
   financialDelta: number | null;
   actorUserId: string | null;
@@ -60,7 +65,9 @@ export interface PartyAuditSummary {
   total: number;
   accountsCreated: number;
   financialOps: number;
+  priceEdits: number;
   modifications: number;
+  returns: number;
   cancellations: number;
   deletionsAndDisabled: number;
   currencyTotals: Array<{ currencyCode: string; totalAmount: number; count: number }>;

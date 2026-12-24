@@ -6,9 +6,11 @@ import { createProcessingExternalJob } from './externalJobService.js';
 import { validateAndBuildReturnDraft, type CreateReturnBody } from './returnInvoiceDraftValidation.js';
 import { getSourceSalesInvoiceForReturn } from './returnInvoiceEligibilityService.js';
 import { snapshotReturnSalesRep } from './salesRepService.js';
-import { createSalesInvoice } from './salesInvoiceService.js';
+import { createSalesInvoice, resolveInvoiceRate } from './salesInvoiceService.js';
 import { assertPeriodOpen } from './accountingPeriodLockService.js';
 import { todayYmd, assertMovementDateNotFuture } from '../utils/businessDate.js';
+import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 const createIntakeOperationSchema = z.object({
   // اختياري فقط عند actionType='RETURN' (الجهة الفعلية عميل لا مورّد) — يبقى
@@ -402,12 +404,36 @@ export async function finalizeIntakeOperation(
       notes: null,
     }));
     let originalInvoiceNo = op.external_invoice_no?.trim() || `عملية إدخال خامة ${op.order_no}`;
+    let origCurrencyCode: string | null = null;
+    let origExchangeRate: number | undefined;
+    let origConvertToUsd: boolean | undefined;
     if (op.original_sales_invoice_id) {
       const src = await getSourceSalesInvoiceForReturn(client, companyId, op.original_sales_invoice_id, null);
       if (!src) throw Object.assign(new Error('فاتورة البيع الأصلية غير موجودة أو غير مؤكدة'), { code: 'NOT_FOUND' });
-      originalInvoiceNo = String((src.header as { invoice_no?: string }).invoice_no ?? originalInvoiceNo);
+      const hdr = src.header as {
+        invoice_no?: string;
+        currency_code?: string;
+        exchange_rate_to_usd?: string | number;
+        usd_converted?: boolean;
+      };
+      originalInvoiceNo = String(hdr.invoice_no ?? originalInvoiceNo);
+      if (hdr.currency_code) origCurrencyCode = String(hdr.currency_code).trim().toUpperCase();
+      origConvertToUsd = hdr.usd_converted === false ? false : undefined;
+      if (hdr.exchange_rate_to_usd != null && Number(hdr.exchange_rate_to_usd) > 0 && hdr.usd_converted !== false) {
+        origExchangeRate = Number(hdr.exchange_rate_to_usd);
+      }
       lines = allocateRollsToOriginalLines(rolls, src.lines, op.order_no);
     }
+
+    const branchCurrency = await resolveCompanyDefaultCurrency(client, companyId);
+    const currencyCode = origCurrencyCode || branchCurrency;
+    const rateInfo = await resolveInvoiceRate(
+      client,
+      companyId,
+      currencyCode,
+      origExchangeRate,
+      origConvertToUsd,
+    );
 
     const body: CreateReturnBody = {
       returnType: 'SALES_RETURN',
@@ -417,8 +443,9 @@ export async function finalizeIntakeOperation(
       originalPurchaseInvoiceId: null,
       originalInvoiceNo,
       returnDate: undefined,
-      currencyCode: 'USD',
-      exchangeRateToUsd: 1,
+      currencyCode,
+      exchangeRateToUsd: rateInfo.rate,
+      convertToUsd: rateInfo.usdConverted,
       discountTotal: 0,
       taxTotal: 0,
       notes: `مُنشأة تلقائياً من عملية إدخال خامة رقم ${op.order_no}`,
@@ -472,6 +499,40 @@ export async function finalizeIntakeOperation(
         ],
       );
     }
+
+    const isPendingPricing =
+      validated.totalAmount === 0 &&
+      validated.subtotal === 0 &&
+      validated.discountTotal === 0 &&
+      validated.taxTotal === 0 &&
+      validated.lines.every((l) => Number(l.unitPrice || 0) === 0);
+    await recordPartyAuditEvent(client, {
+      companyId,
+      userId,
+      partyType: 'CUSTOMER',
+      partyId: op.customer_id,
+      action: 'RETURN_CREATED',
+      categoryGroup: 'FINANCIAL',
+      entityType: 'return_invoice',
+      entityId: returnId,
+      referenceType: 'RETURN_INVOICE',
+      referenceId: returnId,
+      referenceNo: ins.rows[0].return_no,
+      status: 'DRAFT',
+      amount: isPendingPricing ? null : validated.totalAmount,
+      currencyCode: validated.currencyCode,
+      description: `إنشاء مسودة مرتجع رقم ${ins.rows[0].return_no}${body.originalInvoiceNo ? ` (فاتورة ${body.originalInvoiceNo})` : ''}${isPendingPricing ? ' — بانتظار التسعير' : ''}`,
+      after: {
+        returnNo: ins.rows[0].return_no,
+        returnType: body.returnType,
+        settlementType: validated.settlementType,
+        totalAmount: isPendingPricing ? null : validated.totalAmount,
+        ...(isPendingPricing ? { pricingStatus: 'PENDING_PRICING' } : {}),
+        currencyCode: validated.currencyCode,
+      },
+      extra: { amountKind: isPendingPricing ? 'PENDING_PRICING' : 'PRICED' },
+      eventKey: `RT_CR:${returnId}`,
+    });
 
     await client.query(
       `UPDATE intake_operations SET status='COMPLETED', result_return_invoice_id=$1, updated_at=now() WHERE id=$2`,

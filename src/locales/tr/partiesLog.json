@@ -37,7 +37,11 @@
     "amountMax": "Maks. Tutar",
     "sortBy": "Sıralama",
     "clearAll": "Filtreleri Temizle",
-    "toggleAdvanced": "Gelişmiş Filtreler"
+    "toggleAdvanced": "Gelişmiş Filtreler",
+    "activeFiltersCount": "{{count}} aktif filtre",
+    "activeChipKpi": "Gösterge",
+    "activeChipCurrency": "Para Birimi",
+    "searchOptionPlaceholder": "Ad veya kod ile arayın..."
   },
   "sort": {
     "eventAtDesc": "En Yeni Önce",
@@ -51,10 +55,27 @@
     "all": "Toplam İşlem",
     "accountsCreated": "Yeni Hesaplar",
     "financialOps": "Finansal İşlemler",
-    "modifications": "Düzenleme ve Fiyat",
-    "cancellations": "İptal ve İadeler",
+    "priceEdits": "Fiyat Değişiklikleri",
+    "modifications": "Düzenlemeler",
+    "returns": "İadeler",
+    "cancellations": "İptaller",
     "deletionsAndDisabled": "Pasif ve Silme",
-    "totalByCurrency": "Para Birimine Göre Finansal Toplam"
+    "totalByCurrency": "Para Birimine Göre Toplam (filtrelemek için tıklayın)"
+  },
+  "amountState": {
+    "pendingPricing": "Fiyat Bekliyor",
+    "unspecified": "Belirtilmemiş",
+    "nonFinancial": "Finansal Olmayan",
+    "redacted": "Yetkiyle Gizli"
+  },
+  "view": {
+    "cards": "Kartlar",
+    "table": "Tablo",
+    "columns": "Sütunlar",
+    "resetColumns": "Varsayılana Dön",
+    "columnsTitle": "Görünür Sütunlar",
+    "infoTitle": "Denetim Göstergeleri ve İlkeler",
+    "infoBody": "Bu ekran tüm işlemleri salt okunur olarak kaydeder. 'İptaller' göstergesi yalnızca gerçek iptal ve hükümsüz kılma işlemlerini kapsar (iade oluşturma/onaylama veya karşılıksız/iade çek hareketlerini içermez); 'İadeler' göstergesi ise iade oluşturma, düzenleme ve onaylama işlemlerini bağımsız olarak listeler. Alt kategori kartları 'Finansal İşlemler' veya 'Düzenlemeler' ile kesişebilir ve tüm salt idari olayları kapsamaz; bu nedenle kart toplamları 'Toplam İşlem'e eşit olmak zorunda değildir. Fiyat girilmemiş taslaklar sıfır tutarlı onaylı fatura gibi gösterilmez ve 'Fiyat Bekliyor' durumuyla ayrılır."
   },
   "table": {
     "dateTime": "Tarih ve Saat",
@@ -67,7 +88,7 @@
     "actor": "Çalışan",
     "status": "Durum",
     "description": "Açıklama",
-    "detailsAction": "Detay",
+    "detailsAction": "İşlemler",
     "deletedTag": "Silindi",
     "redactedFinance": "Yetkiyle Gizlendi",
     "systemActor": "Sistem / İçe Aktarım",
@@ -79,6 +100,7 @@
     "downloadPdf": "PDF İndir",
     "exportExcel": "Excel Dışa Aktar",
     "viewDetails": "Detayları Gör",
+    "openStatement": "Ekstreyi Aç",
     "openDocument": "Kaynak Belgeyi Aç",
     "close": "Kapat",
     "prevPage": "Önceki",

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest, canSeeFinance } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
-import { addPartyNote, getPartyBalances, listPartyCheques, listPartyNotes, savePartyProfile, type PartyKind } from '../services/partyBalancesService.js';
+import { addPartyNote, getPartyBalances, listFilteredCustomerCheques, listPartyCheques, listPartyNotes, savePartyProfile, type ChequeFilter, type PartyKind } from '../services/partyBalancesService.js';
 
 /** أرصدة العملاء والموردين: بيانات مالية، فتلزم «الأمور المالية» للعملاء/الموردين (يطبّقها الخادم لا الواجهة). */
 const KINDS: Record<string, { kind: PartyKind; module: 'customers' | 'suppliers' }> = {
@@ -27,6 +27,28 @@ export const partyBalanceRoutes: FastifyPluginAsync = async (app) => {
     if (!canSeeFinance(req.user, cfg.module)) return sendError(reply, 403, 'ليست لديك صلاحية على الأمور المالية لهذه الأرصدة', 'FORBIDDEN');
     const id = (req.params as { id?: string } | undefined)?.id;
     if (id && !z.string().uuid().safeParse(id).success) return sendError(reply, 400, 'معرف غير صالح', 'VALIDATION');
+  });
+
+  // مسار تفصيل شيكات الفرع المطابق لمؤشر شيكات العملاء (قبل /:id لتفادي التباس المعرف)
+  app.get('/customers/cheques', async (req, reply) => {
+    const q = req.query as Record<string, string>;
+    const bucket = (['any', 'inHand', 'deposited', 'endorsed', 'dueToday', 'overdue', 'returned'] as const).find(
+      (x) => x === q.bucket,
+    ) as ChequeFilter | undefined;
+    if (!bucket) return sendError(reply, 400, 'فئة الشيكات غير صالحة', 'VALIDATION');
+    reply.header('Cache-Control', 'no-store');
+    return {
+      ok: true,
+      data: await listFilteredCustomerCheques(getPool(), req.user!.companyId, {
+        bucket,
+        search: q.search,
+        currency: q.currency?.toUpperCase() || undefined,
+        onlyWithBalance: q.onlyWithBalance === 'true',
+        onlyAlerts: q.onlyAlerts === 'true',
+        salesRepId: q.salesRepId === 'none' || /^[0-9a-f-]{36}$/i.test(q.salesRepId ?? '') ? q.salesRepId : undefined,
+        side: q.side === 'debtors' || q.side === 'creditors' ? q.side : undefined,
+      }),
+    };
   });
 
   // مسارات حرفية لكل نوع (لا :kind) كي يطابقها الحارس المركزي بوحدتها (customers.balances / suppliers.balances).
