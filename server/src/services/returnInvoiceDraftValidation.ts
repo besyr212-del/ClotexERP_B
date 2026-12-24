@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
+import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 import { z } from 'zod';
 import { getSourcePurchaseInvoiceForReturn, getSourceSalesInvoiceForReturn } from './returnInvoiceEligibilityService.js';
@@ -141,13 +142,27 @@ export async function validateAndBuildReturnDraft(
     const src = await getSourceSalesInvoiceForReturn(client, companyId, data.originalSalesInvoiceId!, opts.excludeReturnId);
     if (!src) throw Object.assign(new Error('فاتورة البيع غير موجودة أو غير مؤكدة'), { code: 'NOT_FOUND' });
     const h = src.header as { customer_id: string; currency_code: string; exchange_rate_to_usd?: string | number; usd_converted?: boolean };
-    usdConverted = h.usd_converted !== false && (await effectiveConvertToUsd(client, companyId, String(h.currency_code), undefined)) !== false;
     if (String(h.customer_id) !== String(data.customerId)) {
       throw Object.assign(new Error('العميل لا يطابق فاتورة البيع الأصلية'), { code: 'VALIDATION' });
     }
-    currencyCode = String(h.currency_code || 'USD').trim().toUpperCase();
-    exchangeRateToUsd = Number(h.exchange_rate_to_usd ?? 1) || 1;
-    if (currencyCode === 'USD') exchangeRateToUsd = 1;
+    currencyCode = h.currency_code?.trim()
+      ? String(h.currency_code).trim().toUpperCase()
+      : await resolveCompanyDefaultCurrency(client, companyId);
+    usdConverted =
+      currencyCode === 'USD'
+        ? true
+        : h.usd_converted !== false && (await effectiveConvertToUsd(client, companyId, currencyCode, undefined)) !== false;
+    if (currencyCode === 'USD' || !usdConverted) {
+      exchangeRateToUsd = 1;
+    } else {
+      const srcRate = h.exchange_rate_to_usd != null && h.usd_converted !== false ? Number(h.exchange_rate_to_usd) : NaN;
+      exchangeRateToUsd = Number.isFinite(srcRate) && srcRate > 0
+        ? srcRate
+        : ((await getExchangeRateToUsdTx(client, companyId, currencyCode)) ?? NaN);
+      if (!Number.isFinite(exchangeRateToUsd) || exchangeRateToUsd <= 0) {
+        throw Object.assign(new Error('لا يمكن تنفيذ العملية بدون سعر صرف'), { code: 'VALIDATION' });
+      }
+    }
 
     const lineMap = new Map(src.lines.map((l) => [l.id, l]));
 
@@ -211,13 +226,27 @@ export async function validateAndBuildReturnDraft(
     const src = await getSourcePurchaseInvoiceForReturn(client, companyId, data.originalPurchaseInvoiceId!, opts.excludeReturnId);
     if (!src) throw Object.assign(new Error('فاتورة الشراء غير موجودة أو غير مؤكدة'), { code: 'NOT_FOUND' });
     const h = src.header as { supplier_id: string; currency_code: string; exchange_rate_to_usd?: string | number; usd_converted?: boolean };
-    usdConverted = h.usd_converted !== false;
     if (String(h.supplier_id) !== String(data.supplierId)) {
       throw Object.assign(new Error('المورد لا يطابق فاتورة الشراء الأصلية'), { code: 'VALIDATION' });
     }
-    currencyCode = String(h.currency_code || 'USD').trim().toUpperCase();
-    exchangeRateToUsd = Number(h.exchange_rate_to_usd ?? 1) || 1;
-    if (currencyCode === 'USD') exchangeRateToUsd = 1;
+    currencyCode = h.currency_code?.trim()
+      ? String(h.currency_code).trim().toUpperCase()
+      : await resolveCompanyDefaultCurrency(client, companyId);
+    usdConverted =
+      currencyCode === 'USD'
+        ? true
+        : h.usd_converted !== false && (await effectiveConvertToUsd(client, companyId, currencyCode, undefined)) !== false;
+    if (currencyCode === 'USD' || !usdConverted) {
+      exchangeRateToUsd = 1;
+    } else {
+      const srcRate = h.exchange_rate_to_usd != null && h.usd_converted !== false ? Number(h.exchange_rate_to_usd) : NaN;
+      exchangeRateToUsd = Number.isFinite(srcRate) && srcRate > 0
+        ? srcRate
+        : ((await getExchangeRateToUsdTx(client, companyId, currencyCode)) ?? NaN);
+      if (!Number.isFinite(exchangeRateToUsd) || exchangeRateToUsd <= 0) {
+        throw Object.assign(new Error('لا يمكن تنفيذ العملية بدون سعر صرف'), { code: 'VALIDATION' });
+      }
+    }
 
     const lineMap = new Map(src.lines.map((l) => [l.id, l]));
 
@@ -350,7 +379,7 @@ export async function loadReturnInvoiceAsDraftBody(
 ): Promise<CreateReturnBody | null> {
   const head = await client.query(
     `SELECT return_type, customer_id, supplier_id, original_invoice_no, return_date, currency_code,
-            exchange_rate_to_usd, discount_total, tax_total, notes,
+            exchange_rate_to_usd, usd_converted, discount_total, tax_total, notes,
             reason, settlement_type,
             original_sales_invoice_id, original_purchase_invoice_id
      FROM return_invoices WHERE id = $1 AND company_id = $2`,
@@ -373,6 +402,12 @@ export async function loadReturnInvoiceAsDraftBody(
     [returnId, companyId],
   );
 
+  const ccy = typeof r.currency_code === 'string' && r.currency_code.trim()
+    ? r.currency_code.trim().toUpperCase()
+    : await resolveCompanyDefaultCurrency(client, companyId);
+  const usdConverted = r.usd_converted !== false;
+  const storedRate = r.exchange_rate_to_usd != null ? Number(r.exchange_rate_to_usd) : NaN;
+
   return {
     returnType: r.return_type as 'SALES_RETURN' | 'PURCHASE_RETURN',
     customerId: (r.customer_id as string | null) ?? null,
@@ -381,8 +416,9 @@ export async function loadReturnInvoiceAsDraftBody(
     originalPurchaseInvoiceId: (r.original_purchase_invoice_id as string | null) ?? null,
     originalInvoiceNo: (r.original_invoice_no as string | null) ?? null,
     returnDate,
-    currencyCode: String(r.currency_code || 'USD'),
-    exchangeRateToUsd: Number(r.exchange_rate_to_usd ?? 1),
+    currencyCode: ccy,
+    convertToUsd: usdConverted,
+    exchangeRateToUsd: usdConverted && Number.isFinite(storedRate) && storedRate > 0 ? storedRate : undefined,
     discountTotal: Number(r.discount_total ?? 0),
     taxTotal: Number(r.tax_total ?? 0),
     notes: (r.notes as string | null) ?? null,

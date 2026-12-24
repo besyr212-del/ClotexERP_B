@@ -222,11 +222,13 @@ export const ACTIVITY_LABELS_AR: Record<string, string> = {
 
 export const STATUS_LABELS_AR: Record<string, string> = {
   CONFIRMED: 'مؤكدة / معتمدة',
+  POSTED: 'مرحّلة / معتمدة',
   ACTIVE: 'فعّالة',
   DRAFT: 'مسودة',
   PENDING: 'قيد المراجعة',
   CANCELLED: 'ملغاة',
   VOIDED: 'ملغاة نهائياً',
+  VOID: 'ملغاة نهائياً',
   INACTIVE: 'معطلة',
   DELETED: 'محذوفة',
 };

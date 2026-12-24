@@ -6,12 +6,10 @@ import { createProcessingExternalJob } from './externalJobService.js';
 import { validateAndBuildReturnDraft, type CreateReturnBody } from './returnInvoiceDraftValidation.js';
 import { getSourceSalesInvoiceForReturn } from './returnInvoiceEligibilityService.js';
 import { snapshotReturnSalesRep } from './salesRepService.js';
-import { createSalesInvoice } from './salesInvoiceService.js';
+import { createSalesInvoice, resolveInvoiceRate } from './salesInvoiceService.js';
 import { assertPeriodOpen } from './accountingPeriodLockService.js';
 import { todayYmd, assertMovementDateNotFuture } from '../utils/businessDate.js';
 import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
-import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
-import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 const createIntakeOperationSchema = z.object({
@@ -408,13 +406,20 @@ export async function finalizeIntakeOperation(
     let originalInvoiceNo = op.external_invoice_no?.trim() || `عملية إدخال خامة ${op.order_no}`;
     let origCurrencyCode: string | null = null;
     let origExchangeRate: number | undefined;
+    let origConvertToUsd: boolean | undefined;
     if (op.original_sales_invoice_id) {
       const src = await getSourceSalesInvoiceForReturn(client, companyId, op.original_sales_invoice_id, null);
       if (!src) throw Object.assign(new Error('فاتورة البيع الأصلية غير موجودة أو غير مؤكدة'), { code: 'NOT_FOUND' });
-      const hdr = src.header as { invoice_no?: string; currency_code?: string; exchange_rate_to_usd?: string | number };
+      const hdr = src.header as {
+        invoice_no?: string;
+        currency_code?: string;
+        exchange_rate_to_usd?: string | number;
+        usd_converted?: boolean;
+      };
       originalInvoiceNo = String(hdr.invoice_no ?? originalInvoiceNo);
       if (hdr.currency_code) origCurrencyCode = String(hdr.currency_code).trim().toUpperCase();
-      if (hdr.exchange_rate_to_usd != null && Number(hdr.exchange_rate_to_usd) > 0) {
+      origConvertToUsd = hdr.usd_converted === false ? false : undefined;
+      if (hdr.exchange_rate_to_usd != null && Number(hdr.exchange_rate_to_usd) > 0 && hdr.usd_converted !== false) {
         origExchangeRate = Number(hdr.exchange_rate_to_usd);
       }
       lines = allocateRollsToOriginalLines(rolls, src.lines, op.order_no);
@@ -422,13 +427,13 @@ export async function finalizeIntakeOperation(
 
     const branchCurrency = await resolveCompanyDefaultCurrency(client, companyId);
     const currencyCode = origCurrencyCode || branchCurrency;
-    let exchangeRateToUsd = currencyCode === 'USD' ? 1 : (origExchangeRate ?? 1);
-    if (currencyCode !== 'USD' && origExchangeRate == null) {
-      const convFlag = await effectiveConvertToUsd(client, companyId, currencyCode, undefined);
-      if (convFlag !== false) {
-        exchangeRateToUsd = (await getExchangeRateToUsdTx(client, companyId, currencyCode)) ?? 1;
-      }
-    }
+    const rateInfo = await resolveInvoiceRate(
+      client,
+      companyId,
+      currencyCode,
+      origExchangeRate,
+      origConvertToUsd,
+    );
 
     const body: CreateReturnBody = {
       returnType: 'SALES_RETURN',
@@ -439,7 +444,8 @@ export async function finalizeIntakeOperation(
       originalInvoiceNo,
       returnDate: undefined,
       currencyCode,
-      exchangeRateToUsd,
+      exchangeRateToUsd: rateInfo.rate,
+      convertToUsd: rateInfo.usdConverted,
       discountTotal: 0,
       taxTotal: 0,
       notes: `مُنشأة تلقائياً من عملية إدخال خامة رقم ${op.order_no}`,

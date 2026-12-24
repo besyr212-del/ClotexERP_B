@@ -75,7 +75,7 @@
     "resetColumns": "Varsayılana Dön",
     "columnsTitle": "Görünür Sütunlar",
     "infoTitle": "Denetim Göstergeleri ve İlkeler",
-    "infoBody": "Bu ekran tüm işlemleri yalnızca okunabilir olarak kaydeder. Fiyat girilmemiş taslak faturalar sıfır tutarlı onaylı fatura gibi gösterilmez ve 'Fiyat Bekliyor' durumuyla ayrılır."
+    "infoBody": "Bu ekran tüm işlemleri salt okunur olarak kaydeder. Yedi kategori kartı birbiriyle kesişebilen boyutları ölçer (ör. iade, iptal veya fiyat düzenlemeleri aynı anda finansal işlemlere veya düzenlemelere girebilir) ve tüm salt idari olayları kapsamaz; bu nedenle kart toplamları 'Toplam İşlem'e eşit olmak zorunda değildir. Fiyat girilmemiş taslaklar sıfır tutarlı onaylı fatura gibi gösterilmez ve 'Fiyat Bekliyor' durumuyla ayrılır."
   },
   "table": {
     "dateTime": "Tarih ve Saat",

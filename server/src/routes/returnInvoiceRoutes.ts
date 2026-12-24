@@ -16,6 +16,8 @@ import {
   reverseReturnInvoiceInventory,
 } from '../services/returnInvoiceStockService.js';
 import { getExchangeRateToUsdTx } from '../services/exchangeRateService.js';
+import { effectiveConvertToUsd } from '../services/nativeLedgerPolicy.js';
+import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 import {
   createReturnBodySchema,
   loadReturnInvoiceAsDraftBody,
@@ -764,8 +766,23 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       }
 
       const totalAmt = Number(r.total_amount);
-      const usdConverted = r.usd_converted !== false;
-      const exchangeRateToUsd = Number(r.exchange_rate_to_usd ?? 1) > 0 ? Number(r.exchange_rate_to_usd ?? 1) : 1;
+      const ccy = String(r.currency_code || (await resolveCompanyDefaultCurrency(client, companyId))).trim().toUpperCase();
+      const usdConverted =
+        ccy === 'USD'
+          ? true
+          : r.usd_converted !== false && (await effectiveConvertToUsd(client, companyId, ccy, undefined)) !== false;
+      const rawRate = Number(r.exchange_rate_to_usd);
+      const exchangeRateToUsd = !usdConverted
+        ? 1
+        : ccy === 'USD'
+          ? 1
+          : Number.isFinite(rawRate) && rawRate > 0
+            ? rawRate
+            : ((await getExchangeRateToUsdTx(client, companyId, ccy)) ?? NaN);
+      if (usdConverted && (!Number.isFinite(exchangeRateToUsd) || exchangeRateToUsd <= 0)) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 400, 'لا يمكن تأكيد المرتجع بدون سعر صرف', 'VALIDATION');
+      }
       const totalUsd = !usdConverted ? 0 : Number(r.total_amount_usd ?? 0) || computeUsd(totalAmt, exchangeRateToUsd);
 
       await postReturnInvoiceToGl(client, {
@@ -775,8 +792,8 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         returnDate: returnDateStr,
         returnType: r.return_type as 'SALES_RETURN' | 'PURCHASE_RETURN',
         totalAmountUsd: usdConverted ? totalUsd : totalAmt,
-        currencyCode: r.currency_code as string,
-        ledgerCurrency: usdConverted ? undefined : String(r.currency_code || 'USD').trim().toUpperCase(),
+        currencyCode: ccy,
+        ledgerCurrency: usdConverted ? undefined : ccy,
         customerId: (r.customer_id as string | null) ?? null,
         supplierId: (r.supplier_id as string | null) ?? null,
         userId,
@@ -799,7 +816,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
           returnNo: r.return_no as string,
           returnType: r.return_type as 'SALES_RETURN' | 'PURCHASE_RETURN',
           amount: totalAmt,
-          currencyCode: String(r.currency_code || 'USD'),
+          currencyCode: ccy,
           exchangeRateToUsd,
           amountUsd: totalUsd,
           cashboxId,
@@ -993,7 +1010,9 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       const cancelPartyId = (cancelPartyType === 'CUSTOMER' ? inv.customer_id : inv.supplier_id) as string | null;
       const cancelPartyName = (cancelPartyType === 'CUSTOMER' ? inv.cname : inv.sname) ?? null;
       const cancelAmt = isNoFinCancel ? null : (inv.total_amount != null ? Number(inv.total_amount) : null);
-      const cancelCur = inv.currency_code ?? 'USD';
+      const cancelCur = inv.currency_code?.trim()
+        ? String(inv.currency_code).trim().toUpperCase()
+        : await resolveCompanyDefaultCurrency(client, companyId);
       if (cancelPartyId) {
         await recordPartyAuditEvent(client, {
           companyId,

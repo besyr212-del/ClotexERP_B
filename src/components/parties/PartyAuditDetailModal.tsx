@@ -8,7 +8,7 @@ import { canSeeFinanceUser } from '../../lib/priceAccess';
 import type { AuthUser } from '../../lib/api/authApi';
 import { getPartyAuditDetailApi, type PartyAuditLogRow, type PartyAuditSide } from '../../lib/api/partyLogsApi';
 
-const FIELD_LABELS_AR: Record<string, string> = {
+export const FIELD_LABELS_AR: Record<string, string> = {
   name: 'الاسم',
   code: 'الكود',
   phone: 'الهاتف',
@@ -16,7 +16,10 @@ const FIELD_LABELS_AR: Record<string, string> = {
   address: 'العنوان',
   country: 'البلد',
   notes: 'الملاحظات',
+  note: 'الملاحظة',
   isActive: 'حالة النشاط',
+  isPrimary: 'الموقع الرئيسي',
+  is_primary: 'الموقع الرئيسي',
   isProcessingParty: 'مورد مصنعية خارجية',
   salesRepId: 'معرّف المندوب',
   salesRepName: 'المندوب',
@@ -25,60 +28,213 @@ const FIELD_LABELS_AR: Record<string, string> = {
   telegramLabel: 'تسمية تيليغرام',
   documentStatus: 'حالة المستند',
   status: 'الحالة',
+  pricingStatus: 'حالة التسعير',
+  amountKind: 'تصنيف القيمة المالية',
   amount: 'المبلغ',
-  totalAmount: 'إجمالي الفاتورة',
+  total: 'الإجمالي',
+  totalAmt: 'الإجمالي',
+  totalAmount: 'إجمالي المستند',
+  totalBefore: 'الإجمالي قبل التعديل',
+  totalAfter: 'الإجمالي بعد التعديل',
+  oldTotal: 'الإجمالي قبل التعديل',
+  newTotal: 'الإجمالي بعد التعديل',
+  nextTotal: 'الإجمالي الجديد',
   subtotal: 'المجموع الفرعي',
+  nextSubtotal: 'المجموع الفرعي الجديد',
   discount: 'الحسم',
   discountAmount: 'قيمة الحسم',
+  discountTotal: 'إجمالي الحسم',
+  nextDiscount: 'الحسم الجديد',
+  tax: 'الضريبة',
+  taxTotal: 'إجمالي الضريبة',
+  nextTax: 'الضريبة الجديدة',
+  paidAmount: 'المبلغ المدفوع',
+  paidAmt: 'المبلغ المدفوع',
+  remainingAmount: 'المبلغ المتبقي',
+  cancelAmt: 'المبلغ الملغى',
+  obVoidAmt: 'مبلغ الرصيد الملغى',
   currencyCode: 'العملة',
+  currency_code: 'العملة',
+  currency: 'العملة',
+  cur: 'العملة',
+  nextCur: 'العملة الجديدة',
+  exchangeRateToUsd: 'سعر الصرف للدولار',
+  usdConverted: 'التحويل للدولار',
+  convertToUsd: 'التحويل للدولار',
   unitPrice: 'سعر الوحدة',
+  oldPrice: 'السعر قبل التعديل',
+  newPrice: 'السعر بعد التعديل',
   quantity: 'الكمية',
+  finalQty: 'الكمية النهائية',
+  billableQty: 'الكمية المفوترة',
+  totalQty: 'إجمالي الكمية',
+  totalM: 'إجمالي الأمتار',
+  totalKg: 'إجمالي الكيلوغرام',
+  finalTotal: 'الإجمالي النهائي',
+  length: 'الطول (م)',
+  pricingUnit: 'وحدة التسعير',
+  service: 'الخدمة',
+  rolls: 'عدد الأتواب',
+  lineNo: 'رقم السطر',
+  lines: 'البنود',
+  editedLines: 'البنود المعدّلة',
   creditLimit: 'السقف الائتماني',
+  limit: 'السقف الائتماني',
   creditLimitCurrency: 'عملة السقف',
   expectedCollectionDate: 'تاريخ التحصيل المتوقع',
   promisedAmount: 'المبلغ الموعود',
+  promised: 'المبلغ الموعود',
   promisedCurrency: 'عملة المبلغ الموعود',
   paymentMethod: 'طريقة الدفع',
+  payment_method: 'طريقة الدفع',
   settlementType: 'آلية التسوية',
   cashboxId: 'الصندوق',
   checkNo: 'رقم الشيك',
+  check_no: 'رقم الشيك',
+  checkKind: 'نوع الشيك',
+  replacementKind: 'نوع المعالجة',
   bankName: 'البنك',
+  bank_name: 'البنك',
   dueDate: 'تاريخ الاستحقاق',
+  due_date: 'تاريخ الاستحقاق',
   beneficiaryName: 'المستفيد',
   categoryIds: 'معرّفات التصنيفات',
   categoryNames: 'التصنيفات',
+  categories: 'التصنيفات',
   reason: 'السبب',
   cancellationReason: 'سبب الإلغاء',
   description: 'الوصف',
+  processDescription: 'وصف التجهيز',
+  preparationTypeId: 'نوع التجهيز',
   invoiceNo: 'رقم الفاتورة',
+  invoice_no: 'رقم الفاتورة',
+  nextInvoiceNo: 'رقم الفاتورة الجديد',
   voucherNo: 'رقم السند',
+  voucher_no: 'رقم السند',
+  voucherType: 'نوع السند',
+  voucher_type: 'نوع السند',
   returnNo: 'رقم المرتجع',
+  return_no: 'رقم المرتجع',
+  returnType: 'نوع المرتجع',
+  discountNo: 'رقم الحسم',
   entryNo: 'رقم القيد',
+  jobNo: 'رقم المهمة المصنعية',
+  job_no: 'رقم المهمة المصنعية',
+  slipNo: 'رقم الإرسالية',
+  revisionNo: 'رقم المراجعة',
+  supplierInvoiceNo: 'رقم فاتورة المورد',
+  supplierOrderNo: 'رقم أمر المورد',
+  supplierReceiptNo: 'رقم إيصال المورد',
   asOfDate: 'تاريخ الرصيد الافتتاحي',
   direction: 'الاتجاه',
+  side: 'الجانب المحاسبي',
+  kind: 'النوع',
+  title: 'العنوان',
+  locName: 'اسم الموقع',
+  partyName: 'اسم الطرف',
+  party_name: 'اسم الطرف',
+  source: 'المصدر',
+  sourceSupplierId: 'المورد المصدر',
+  ownerUserId: 'الموظف المسؤول',
+  purpose: 'الغرض',
+  removed: 'تمت الإزالة',
   deleted: 'حذف الحساب',
   deletedSalesInvoices: 'فواتير مبيعات محذوفة',
   deletedVouchers: 'سندات محذوفة',
   deletedReturnInvoices: 'مرتجعات محذوفة',
+  invoicesCreated: 'فواتير منشأة',
+  journalEntriesCreated: 'قيود منشأة',
+  openingBalancePosted: 'رصيد افتتاحي مرحّل',
+  totalDebit: 'إجمالي المدين',
+  totalCredit: 'إجمالي الدائن',
+  computedBalance: 'الرصيد المحسوب',
+  sheetBalance: 'رصيد الكشف',
   tolerancePct: 'نسبة السماحية %',
+  pct: 'نسبة السماحية (%)',
   label: 'التسمية',
   fileName: 'اسم الملف',
   lineCount: 'عدد البنود',
 };
 
-function formatDiffValue(val: unknown): string {
+export const VALUE_LABELS_AR: Record<string, string> = {
+  PENDING_PRICING: 'بانتظار التسعير',
+  PRICED: 'مسعّرة',
+  UNSPECIFIED: 'غير محدد',
+  NON_FINANCIAL: 'عملية غير مالية',
+  REDACTED: 'محجوب بالصلاحية',
+  DRAFT: 'مسودة',
+  CONFIRMED: 'مؤكدة / معتمدة',
+  POSTED: 'مرحّلة / معتمدة',
+  ACTIVE: 'فعّالة',
+  INACTIVE: 'معطّلة',
+  PENDING: 'قيد المراجعة',
+  CANCELLED: 'ملغاة',
+  VOIDED: 'ملغاة نهائياً',
+  VOID: 'ملغاة نهائياً',
+  DELETED: 'محذوفة',
+  DEBIT: 'مدين',
+  CREDIT: 'دائن',
+  RECEIPT: 'سند قبض',
+  PAYMENT: 'سند دفع',
+  CASH: 'نقدي',
+  BANK_TRANSFER: 'تحويل بنكي',
+  CHECK: 'شيك',
+  SALES_RETURN: 'مرتجع مبيعات',
+  PURCHASE_RETURN: 'مرتجع مشتريات',
+  CREDIT_BALANCE: 'تخفيض ذمة / رصيد دائن',
+  CASH_REFUND: 'رد نقدي',
+  MIXED: 'مختلط',
+  NO_FINANCIAL_EFFECT: 'بدون أثر مالي',
+  RECEIVED: 'مستلم',
+  DEPOSITED: 'مودَع بالبنك',
+  CLEARED: 'محصَّل',
+  RETURNED: 'مرتجع',
+  ENDORSED: 'مظهَّر لمورد',
+  IN_VAULT: 'في الحفظ',
+  NORMAL: 'اعتيادي',
+  OPENING: 'افتتاحي',
+  REPLACE_CHECK: 'استبدال بشيك جديد',
+  CASH_COLLECTION: 'تحصيل نقدي',
+  WRITE_OFF: 'شطب / إعدام',
+  METER: 'متر',
+  YARD: 'ياردة',
+  KG: 'كيلوغرام',
+  TOOTH: 'سن',
+  FIXED: 'مبلغ ثابت',
+  MANUAL: 'يدوي',
+  STATEMENT_IMPORT: 'استيراد كشف حساب',
+  AVAILABLE: 'متاح',
+  RESERVED: 'محجوز',
+  SOLD: 'مباع',
+};
+
+export function translateAuditDiffKey(key: string): string {
+  return FIELD_LABELS_AR[key] ?? key;
+}
+
+export function formatAuditDiffValue(val: unknown, fieldKey?: string): string {
   if (val === null || val === undefined || val === '') return '—';
   if (typeof val === 'boolean') return val ? 'نعم / نشط' : 'لا / معطّل';
+  if (typeof val === 'number' && (fieldKey === 'pct' || fieldKey === 'tolerancePct')) {
+    return `${val}%`;
+  }
   if (Array.isArray(val)) {
     if (val.length === 0) return 'فارغ';
-    return val.map((item) => (typeof item === 'object' ? JSON.stringify(item) : String(item))).join('، ');
+    return val
+      .map((item) => (typeof item === 'object' ? formatAuditDiffValue(item) : formatAuditDiffValue(item, fieldKey)))
+      .join('، ');
   }
   if (typeof val === 'object') {
     return Object.entries(val as Record<string, unknown>)
-      .map(([k, v]) => `${FIELD_LABELS_AR[k] ?? k}: ${formatDiffValue(v)}`)
+      .map(([k, v]) => `${translateAuditDiffKey(k)}: ${formatAuditDiffValue(v, k)}`)
       .join(' | ');
   }
-  return String(val);
+  const str = String(val).trim();
+  if (!str) return '—';
+  const upper = str.toUpperCase();
+  if (VALUE_LABELS_AR[upper]) return VALUE_LABELS_AR[upper];
+  if (VALUE_LABELS_AR[str]) return VALUE_LABELS_AR[str];
+  return str;
 }
 
 function moneyFmt(n: number | null, currency: string | null): string {
@@ -129,6 +285,19 @@ export const PartyAuditDetailModal: React.FC<PartyAuditDetailModalProps> = ({
       active = false;
     };
   }, [open, side, initialRow]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, onClose]);
 
   if (!open || !row) return null;
 
@@ -328,12 +497,12 @@ export const PartyAuditDetailModal: React.FC<PartyAuditDetailModalProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {diffKeys.map((k) => {
-                      const bVal = formatDiffValue(beforeObj[k]);
-                      const aVal = formatDiffValue(afterObj[k]);
+                      const bVal = formatAuditDiffValue(beforeObj[k], k);
+                      const aVal = formatAuditDiffValue(afterObj[k], k);
                       const changed = bVal !== aVal && Object.keys(beforeObj).length > 0 && Object.keys(afterObj).length > 0;
                       return (
                         <tr key={k} className={changed ? 'bg-amber-50/40' : ''}>
-                          <td className="px-3.5 py-2 font-bold text-slate-700">{FIELD_LABELS_AR[k] ?? k}</td>
+                          <td className="px-3.5 py-2 font-bold text-slate-700">{translateAuditDiffKey(k)}</td>
                           <td className="px-3.5 py-2 text-slate-600">{bVal}</td>
                           <td className={`px-3.5 py-2 ${changed ? 'font-bold text-[#4C3890]' : 'text-slate-800'}`}>
                             <span className="inline-flex items-center gap-1">

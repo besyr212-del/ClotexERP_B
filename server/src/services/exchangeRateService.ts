@@ -69,7 +69,7 @@ export async function getExchangeRateToUsdTx(
   const r = await client.query<{ exchange_rate_to_usd: string }>(
     `SELECT exchange_rate_to_usd
      FROM exchange_rates
-     WHERE company_id=$1 AND currency_code=$2
+     WHERE company_id=$1 AND currency_code=$2 AND is_active=true
      LIMIT 1`,
     [companyId, code],
   );

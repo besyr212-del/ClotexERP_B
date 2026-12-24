@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { SUPPLIER_SCOPE_OPTIONS, summaryCards } from './partyBalancesReportModel';
 import type { PartyBalancesSummary } from './api/partyBalancesApi';
+import { formatAuditDiffValue, translateAuditDiffKey } from '../components/parties/PartyAuditDetailModal';
 
 const s: PartyBalancesSummary = {
   currency: 'EGP',
@@ -35,5 +36,28 @@ assert.equal(supByKey.get('net')?.tone, 'net');
 assert.ok(SUPPLIER_SCOPE_OPTIONS.length >= 3);
 assert.ok(SUPPLIER_SCOPE_OPTIONS.some((o) => o.side === 'creditors'));
 assert.ok(SUPPLIER_SCOPE_OPTIONS.some((o) => o.side === 'debtors'));
+
+assert.equal(translateAuditDiffKey('pricingStatus'), 'حالة التسعير');
+assert.equal(translateAuditDiffKey('amountKind'), 'تصنيف القيمة المالية');
+assert.equal(translateAuditDiffKey('settlementType'), 'آلية التسوية');
+assert.equal(translateAuditDiffKey('returnType'), 'نوع المرتجع');
+assert.equal(translateAuditDiffKey('documentStatus'), 'حالة المستند');
+assert.equal(translateAuditDiffKey('exchangeRateToUsd'), 'سعر الصرف للدولار');
+
+assert.equal(formatAuditDiffValue('PENDING_PRICING', 'pricingStatus'), 'بانتظار التسعير');
+assert.equal(formatAuditDiffValue('PRICED', 'amountKind'), 'مسعّرة');
+assert.equal(formatAuditDiffValue('CREDIT_BALANCE', 'settlementType'), 'تخفيض ذمة / رصيد دائن');
+assert.equal(formatAuditDiffValue('NO_FINANCIAL_EFFECT', 'settlementType'), 'بدون أثر مالي');
+assert.equal(formatAuditDiffValue('SALES_RETURN', 'returnType'), 'مرتجع مبيعات');
+assert.equal(formatAuditDiffValue('DRAFT', 'documentStatus'), 'مسودة');
+assert.equal(formatAuditDiffValue('CONFIRMED', 'status'), 'مؤكدة / معتمدة');
+assert.equal(formatAuditDiffValue('RECEIPT', 'voucherType'), 'سند قبض');
+assert.equal(formatAuditDiffValue(12, 'pct'), '12%');
+assert.equal(formatAuditDiffValue('EGP', 'currencyCode'), 'EGP');
+
+const nested = formatAuditDiffValue([{ lineNo: 1, oldPrice: 100, newPrice: 120 }], 'editedLines');
+assert.ok(nested.includes('رقم السطر: 1'));
+assert.ok(nested.includes('السعر قبل التعديل: 100'));
+assert.ok(nested.includes('السعر بعد التعديل: 120'));
 
 console.log('partyBalancesN0242 model OK');

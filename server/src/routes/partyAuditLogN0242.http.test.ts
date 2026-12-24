@@ -342,18 +342,43 @@ test('N-0242 party audit logs: EGP/TRY/SYP default currencies, unpriced draft PE
     assert.equal(zeroInvRow.amountKind, 'PRICED');
 
     // ------------------------------------------------------------------
-    // 5. KPI filters: priceEdits and returns + non-financial REDACTED check
+    // 5. KPI filters parity for all 8 cards (authorized & non-financial) + overlap verification
     // ------------------------------------------------------------------
-    assert.ok(allEgRes.json().summary.priceEdits >= 1, 'توقّع عداد تعديلات الأسعار >= 1');
-    assert.ok(allEgRes.json().summary.returns >= 2, 'توقّع عداد المرتجعات >= 2');
+    const allSummary = allEgRes.json().summary as Record<string, number>;
+    assert.ok(allSummary.priceEdits >= 1, 'توقّع عداد تعديلات الأسعار >= 1');
+    assert.ok(allSummary.returns >= 2, 'توقّع عداد المرتجعات >= 2');
 
+    const kpiKeys = [
+      'all',
+      'accountsCreated',
+      'financialOps',
+      'priceEdits',
+      'modifications',
+      'returns',
+      'cancellations',
+      'deletionsAndDisabled',
+    ] as const;
+
+    for (const key of kpiKeys) {
+      const kRes = await call('GET', `/api/party-logs/customers?partyId=${custEg}&kpiFilter=${key}`, tokEg);
+      assert.equal(kRes.statusCode, 200, `KPI ${key} failed`);
+      const expected = key === 'all' ? allSummary.total : allSummary[key];
+      assert.equal(kRes.json().total, expected, `KPI total mismatch for ${key}`);
+      assert.equal(kRes.json().rows.length, expected, `KPI rows mismatch for ${key}`);
+
+      const kNfRes = await call('GET', `/api/party-logs/customers?partyId=${custEg}&kpiFilter=${key}`, tokEgNf);
+      assert.equal(kNfRes.statusCode, 200, `KPI ${key} non-financial failed`);
+      assert.equal(kNfRes.json().total, expected, `KPI non-financial total mismatch for ${key}`);
+    }
+
+    // Overlap proof: PRICE_EDIT counts in both financialOps and priceEdits & modifications
     const priceKpiRes = await call('GET', `/api/party-logs/customers?partyId=${custEg}&kpiFilter=priceEdits`, tokEg);
-    assert.equal(priceKpiRes.statusCode, 200);
-    assert.ok(priceKpiRes.json().rows.length >= 1);
-
-    const retKpiRes = await call('GET', `/api/party-logs/customers?partyId=${custEg}&kpiFilter=returns`, tokEg);
-    assert.equal(retKpiRes.statusCode, 200);
-    assert.equal(retKpiRes.json().rows.length, allEgRes.json().summary.returns);
+    const finKpiRes = await call('GET', `/api/party-logs/customers?partyId=${custEg}&kpiFilter=financialOps`, tokEg);
+    const priceEventKeys = new Set((priceKpiRes.json().rows as Array<{ eventKey: string }>).map((r) => r.eventKey));
+    const finEventKeys = new Set((finKpiRes.json().rows as Array<{ eventKey: string }>).map((r) => r.eventKey));
+    for (const ek of priceEventKeys) {
+      assert.ok(finEventKeys.has(ek), `تداخل تعديل السعر داخل العمليات المالية (${ek})`);
+    }
 
     const nfRes = await call('GET', `/api/party-logs/customers?partyId=${custEg}`, tokEgNf);
     assert.equal(nfRes.statusCode, 200);
