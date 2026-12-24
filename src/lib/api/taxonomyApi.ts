@@ -216,6 +216,7 @@ export interface ImportAuditItemSummary {
   canBatchCorrect: boolean;
   batchPlanSummary: string | null;
   batchExcludeReason: string | null;
+  batchExcludeKind?: 'MISSING_DATA' | 'UNTRUSTED_SOURCE' | 'CONFLICT' | 'VALIDATION' | null;
   approvedDecision: import('./cartelaApi').BulkApprovedDecision | null;
 }
 

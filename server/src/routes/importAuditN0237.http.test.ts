@@ -346,6 +346,82 @@ test('N-0237 import audit follow-ups: missing color data filter, partial batch s
     assert.equal((await q('SELECT name FROM fabric_categories WHERE id = $1', [l1H]))[0].name, 'OLD HEADER NAME');
     assert.equal((await q('SELECT code FROM fabric_categories WHERE id = $1', [l2H]))[0].code, '3300');
 
+    // ═══ D) Shared eligibility parity (canBatchCorrect === previewBatch eligible) across all failure modes ═══
+    // D1) Final-state duplicate code conflict caused by import originals (like LA PERLA: V1->V3 & V2->V3)
+    const itemFinalDup = await mkItem('FINAL DUP ITEM', 'IC-FD1', '4101', '', 'FINISHED', coEG);
+    const colFD1 = await fc('زيتي', 'V1', coEG);
+    const colFD2 = await fc('منت', 'V2', coEG);
+    await ensureVariant(fakeClient as never, coEG, itemFinalDup, colFD1);
+    await ensureVariant(fakeClient as never, coEG, itemFinalDup, colFD2);
+    const rFD1 = await mkRoll('BC-FD1', itemFinalDup, colFD1, 20, coEG, whEG, batchEG);
+    const rFD2 = await mkRoll('BC-FD2', itemFinalDup, colFD2, 20, coEG, whEG, batchEG);
+    await mkImportRow(batchEG, rFD1, { itemName: 'FINAL DUP ITEM', itemCode: '4101', colorName: 'زيتي', colorCode: 'V3' }, 41, coEG);
+    await mkImportRow(batchEG, rFD2, { itemName: 'FINAL DUP ITEM', itemCode: '4101', colorName: 'منت', colorCode: 'V3' }, 42, coEG);
+
+    // D2) Cartela duplicate code collision caused by import originals (like MASSIMO PLUS)
+    const itemCartDup = await mkItem('CARTELA DUP ITEM', 'IC-CD1', '4102', '', 'FINISHED', coEG);
+    const colCD1 = await fc('اوف وايت', 'V1', coEG);
+    const vCD1 = await ensureVariant(fakeClient as never, coEG, itemCartDup, colCD1);
+    const rCD1 = await mkRoll('BC-CD1', itemCartDup, colCD1, 15, coEG, whEG, batchEG);
+    await mkImportRow(batchEG, rCD1, { itemName: 'CARTELA DUP ITEM', itemCode: '4102', colorName: 'اوف وايت', colorCode: 'V2' }, 43, coEG);
+    const cartDup = await mkCartela('0402', 'CARTELA DUP ITEM', '4102', '', itemCartDup, 'CB-0402', coEG, vCD1);
+    await q(
+      "INSERT INTO cartela_label_colors(company_id,cartela_label_id,color_no,name_ar,color_code,barcode_code,sort_order) VALUES ($1,$2,1,'2 اوف وايت','V2','CBC-0402-V2',1),($1,$2,2,'اوف وايت','V1','CBC-0402-V1',2)",
+      [coEG, cartDup],
+    );
+
+    // D3) Incomplete import source color code while inventory color has a code (like SY moscow cizgili)
+    const itemSrcMiss = await mkItem('SRC MISSING CODE', 'IC-SM1', '4103', '', 'FINISHED', coSY);
+    const colSM1 = await fc('خاكي', 'K1', coSY);
+    await ensureVariant(fakeClient as never, coSY, itemSrcMiss, colSM1);
+    const rSM1 = await mkRoll('BC-SM1', itemSrcMiss, colSM1, 30, coSY, whSY, batchSY);
+    await mkImportRow(batchSY, rSM1, { itemName: 'SRC MISSING CODE', itemCode: '4103', colorName: 'خاكي', colorCode: '' }, 44, coSY);
+
+    // D4) Inactive unshared color matching target (throwOnInactive blocker)
+    const itemInact = await mkItem('INACT TARGET', 'IC-IN1', '4104', '', 'FINISHED', coTR);
+    const colINAct = await fc('كحلي قديم', 'V1', coTR);
+    const colINDis = (await q("INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,is_active) VALUES ($1,'كحلي','','V2',false) RETURNING id", [coTR]))[0].id as string;
+    await ensureVariant(fakeClient as never, coTR, itemInact, colINAct);
+    await ensureVariant(fakeClient as never, coTR, itemInact, colINDis);
+    const rIN1 = await mkRoll('BC-IN1', itemInact, colINAct, 25, coTR, whTR, batchTR);
+    await mkImportRow(batchTR, rIN1, { itemName: 'INACT TARGET', itemCode: '4104', colorName: 'كحلي', colorCode: 'V3' }, 45, coTR);
+    await q("UPDATE purchase_import_rows SET raw_data = jsonb_set(raw_data, '{colorCode}', '\"V2\"'), normalized_data = jsonb_set(normalized_data, '{colorCode}', '\"V2\"') WHERE created_roll_id = $1", [rIN1]);
+
+    // Check EG D1 & D2
+    const scanEgD = (await eg('GET', '/api/inventory/taxonomy/import-audit/items')).json().data.items;
+    const rowD1 = scanEgD.find((x: any) => x.itemId === itemFinalDup);
+    const rowD2 = scanEgD.find((x: any) => x.itemId === itemCartDup);
+    assert.equal(rowD1.canBatchCorrect, false, 'final-state duplicate code must be excluded in table');
+    assert.equal(rowD1.batchExcludeKind, 'CONFLICT');
+    assert.match(rowD1.batchExcludeReason, /V3/);
+    assert.equal(rowD2.canBatchCorrect, false, 'cartela duplicate code collision must be excluded in table');
+    assert.equal(rowD2.batchExcludeKind, 'CONFLICT');
+    assert.match(rowD2.batchExcludeReason, /V2/);
+    const pvD = (await eg('POST', '/api/inventory/taxonomy/import-audit/batch-preview', { itemIds: [itemFinalDup, itemCartDup] })).json().data;
+    assert.equal(pvD.eligibleCount, 0);
+    assert.equal(pvD.items.find((x: any) => x.itemId === itemFinalDup).skipKind, 'CONFLICT');
+    assert.equal(pvD.items.find((x: any) => x.itemId === itemCartDup).skipKind, 'CONFLICT');
+
+    // Check SY D3
+    const scanSyD = (await sy('GET', '/api/inventory/taxonomy/import-audit/items')).json().data.items;
+    const rowD3 = scanSyD.find((x: any) => x.itemId === itemSrcMiss);
+    assert.equal(rowD3.hasMissingColorData, true, 'incomplete import source must set hasMissingColorData');
+    assert.equal(rowD3.canBatchCorrect, false, 'incomplete import source must NOT be eligible in table');
+    assert.equal(rowD3.batchExcludeKind, 'MISSING_DATA');
+    const pvSyD = (await sy('POST', '/api/inventory/taxonomy/import-audit/batch-preview', { itemIds: [itemSrcMiss] })).json().data;
+    assert.equal(pvSyD.eligibleCount, 0);
+    assert.equal(pvSyD.items[0].skipKind, 'MISSING_DATA');
+
+    // Check TR D4
+    const scanTrD = (await tr('GET', '/api/inventory/taxonomy/import-audit/items')).json().data.items;
+    const rowD4 = scanTrD.find((x: any) => x.itemId === itemInact);
+    assert.equal(rowD4.canBatchCorrect, false, 'inactive unshared color collision must be excluded in table');
+    assert.equal(rowD4.batchExcludeKind, 'CONFLICT');
+    assert.match(rowD4.batchExcludeReason, /معطّل/);
+    const pvTrD = (await tr('POST', '/api/inventory/taxonomy/import-audit/batch-preview', { itemIds: [itemInact] })).json().data;
+    assert.equal(pvTrD.eligibleCount, 0);
+    assert.equal(pvTrD.items[0].skipKind, 'CONFLICT');
+
     console.log('[N-0237 test] ALL SCENARIOS PASSED ✅');
   } finally {
     await db.query('ROLLBACK').catch(() => undefined);

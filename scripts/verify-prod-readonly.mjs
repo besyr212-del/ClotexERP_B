@@ -22,6 +22,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
 const { Pool } = pg;
@@ -317,7 +318,7 @@ async function collectDbSnapshot(pool, migrationsDir) {
     counts: countsRes.rows[0],
     sharedColorsByCompany: sharedColorsByCompanyRes.rows,
     hashes: hashesRes.rows[0],
-    timestamps: timestampsRes.rows[0],
+    timestamps: normalizeTimestampMap(timestampsRes.rows[0]),
     migrations: {
       count: appliedFiles.length,
       last5: appliedFiles.slice(-5),
@@ -326,6 +327,23 @@ async function collectDbSnapshot(pool, migrationsDir) {
       appliedAll: appliedFiles,
     },
   };
+}
+
+function normalizeTimestamp(v) {
+  if (v == null || v === '') return null;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
+  const raw = String(v).trim();
+  if (!raw) return null;
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? raw : parsed.toISOString();
+}
+
+function normalizeTimestampMap(tsMap) {
+  const out = {};
+  for (const [k, v] of Object.entries(tsMap || {})) {
+    out[k] = normalizeTimestamp(v);
+  }
+  return out;
 }
 
 function indexBy(rows, keyFn) {
@@ -357,12 +375,13 @@ function compareSnapshots(before, after) {
     info.push(`NEW MIGRATIONS APPLIED (${newMigs.length}): ${newMigs.join(', ')}`);
   }
 
-  // 3) Check natural activity window via timestamps
+  // 3) Check natural activity window via normalized ISO timestamps
   const tsChanged = [];
   for (const [k, vAfter] of Object.entries(after.db.timestamps || {})) {
-    const vBefore = before.db.timestamps?.[k] ?? null;
-    if (String(vAfter) !== String(vBefore)) {
-      tsChanged.push({ key: k, before: vBefore, after: vAfter });
+    const normAfter = normalizeTimestamp(vAfter);
+    const normBefore = normalizeTimestamp(before.db.timestamps?.[k] ?? null);
+    if (normAfter !== normBefore) {
+      tsChanged.push({ key: k, before: normBefore, after: normAfter });
     }
   }
   const hasOperationalActivity = tsChanged.some((t) =>
@@ -555,7 +574,12 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('ERROR:', sanitizeError(err));
-  process.exit(1);
-});
+const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error('ERROR:', sanitizeError(err));
+    process.exit(1);
+  });
+}
+
+export { normalizeTimestamp, normalizeTimestampMap, compareSnapshots };
