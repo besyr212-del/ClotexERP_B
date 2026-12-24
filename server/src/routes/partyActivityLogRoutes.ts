@@ -1,125 +1,349 @@
 import type { FastifyPluginAsync } from 'fastify';
-import { z } from 'zod';
-import { getPool } from '../db/pool.js';
-import { authenticateRequest } from '../middleware/auth.js';
+import { authenticateRequest, canSeeFinance, userCan } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
-import { ArabicErrors } from '../utils/arabicErrors.js';
-import { insertPartyActivityLog } from '../services/partyActivityLogService.js';
+import type { PartyType } from '../services/partyActivityLogService.js';
+import {
+  getPartyAuditDetail,
+  getPartyAuditFilterOptions,
+  getPartyAuditSummary,
+  listLegacyFlatPartyLogs,
+  listPartyAuditLogs,
+  type PartyAuditCategoryGroup,
+  type PartyAuditKpiKey,
+  type PartyAuditQueryFilters,
+  type PartyAuditSortBy,
+} from '../services/partyAuditLogService.js';
 
-const manualBody = z.object({
-  partyType: z.enum(['CUSTOMER', 'SUPPLIER']),
-  partyId: z.string().uuid().optional().nullable(),
-  partyName: z.string().min(1),
-  activityType: z.string().min(1).default('NOTE'),
-  description: z.string().min(1),
-  amount: z.coerce.number().optional().nullable(),
-  currencyCode: z.string().optional().nullable(),
-});
+const ALLOWED_CATEGORIES = new Set<PartyAuditCategoryGroup>(['FINANCIAL', 'ADMIN']);
+const ALLOWED_KPIS = new Set<PartyAuditKpiKey>([
+  'all',
+  'accountsCreated',
+  'financialOps',
+  'modifications',
+  'cancellations',
+  'deletionsAndDisabled',
+]);
+const ALLOWED_SORTS = new Set<PartyAuditSortBy>([
+  'eventAtDesc',
+  'eventAtAsc',
+  'amountDesc',
+  'amountAsc',
+  'partyNameAsc',
+  'activityTypeAsc',
+]);
+
+type AuthUser = Parameters<typeof canSeeFinance>[0] & {
+  customPerms?: boolean;
+};
+
+type SideMeta = {
+  side: 'customers' | 'suppliers';
+  partyType: PartyType;
+  permCode: 'customers.audit_log' | 'suppliers.audit_log';
+  financeScope: 'customers' | 'suppliers';
+};
+
+const SIDES: readonly SideMeta[] = [
+  {
+    side: 'customers',
+    partyType: 'CUSTOMER',
+    permCode: 'customers.audit_log',
+    financeScope: 'customers',
+  },
+  {
+    side: 'suppliers',
+    partyType: 'SUPPLIER',
+    permCode: 'suppliers.audit_log',
+    financeScope: 'suppliers',
+  },
+];
+
+function canSeeAuditFinance(
+  user: AuthUser | undefined,
+  permCode: SideMeta['permCode'],
+  financeScope: SideMeta['financeScope'],
+): boolean {
+  if (!user) return false;
+  if (user.customPerms) {
+    return userCan(user as any, permCode, 'costView');
+  }
+  return canSeeFinance(user, financeScope) && userCan(user as any, permCode, 'costView');
+}
+
+function canPrintOrExportAudit(
+  user: AuthUser | undefined,
+  permCode: SideMeta['permCode'],
+  action: 'print' | 'export',
+): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (user.customPerms) {
+    return userCan(user as any, permCode, action);
+  }
+  return user.role === 'accountant' || user.role === 'manager';
+}
+
+function parseQueryFilters(query: Record<string, unknown>, includePagination: boolean): PartyAuditQueryFilters {
+  const str = (key: string): string | undefined => {
+    const raw = query[key];
+    if (typeof raw !== 'string') return undefined;
+    const trimmed = raw.trim();
+    return trimmed ? trimmed : undefined;
+  };
+  const num = (key: string): number | undefined => {
+    const raw = str(key);
+    if (raw === undefined) return undefined;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  };
+
+  const categoryRaw = str('categoryGroup')?.toUpperCase() as PartyAuditCategoryGroup | undefined;
+  const kpiRaw = str('kpiFilter') as PartyAuditKpiKey | undefined;
+  const sortRaw = str('sortBy') as PartyAuditSortBy | undefined;
+
+  const filters: PartyAuditQueryFilters = {
+    search: str('search'),
+    period: str('period'),
+    dateFrom: str('dateFrom'),
+    dateTo: str('dateTo'),
+    partyId: str('partyId'),
+    salesRepId: str('salesRepId'),
+    actorUserId: str('actorUserId'),
+    categoryGroup: categoryRaw && ALLOWED_CATEGORIES.has(categoryRaw) ? categoryRaw : undefined,
+    activityType: str('activityType'),
+    status: str('status'),
+    currencyCode: str('currencyCode')?.toUpperCase(),
+    amountMin: num('amountMin'),
+    amountMax: num('amountMax'),
+    kpiFilter: kpiRaw && ALLOWED_KPIS.has(kpiRaw) ? kpiRaw : undefined,
+    sortBy: sortRaw && ALLOWED_SORTS.has(sortRaw) ? sortRaw : 'eventAtDesc',
+  };
+
+  if (includePagination) {
+    const pageRaw = Number(query.page);
+    const pageSizeRaw = Number(query.pageSize);
+    filters.page = Number.isFinite(pageRaw) && pageRaw >= 1 ? Math.floor(pageRaw) : 1;
+    filters.pageSize = Number.isFinite(pageSizeRaw) && pageSizeRaw >= 1 ? Math.min(200, Math.floor(pageSizeRaw)) : 50;
+  }
+
+  return filters;
+}
+
+function usesFinancialFilterOrSort(filters: PartyAuditQueryFilters): boolean {
+  return Boolean(
+    filters.currencyCode ||
+      filters.amountMin !== undefined ||
+      filters.amountMax !== undefined ||
+      filters.sortBy === 'amountDesc' ||
+      filters.sortBy === 'amountAsc',
+  );
+}
 
 export const partyActivityLogRoutes: FastifyPluginAsync = async (app) => {
-  app.get('/summary', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId } = req.user!;
-    const pool = getPool();
-    const [byType, total] = await Promise.all([
-      pool.query(
-        `SELECT party_type, COUNT(*)::int AS n FROM party_activity_logs WHERE company_id=$1 GROUP BY party_type`,
-        [companyId],
-      ),
-      pool.query<{ c: string }>(`SELECT COUNT(*)::int AS c FROM party_activity_logs WHERE company_id=$1`, [
-        companyId,
-      ]),
-    ]);
-    return reply.send({
-      ok: true,
-      data: {
-        byPartyType: Object.fromEntries(byType.rows.map((r) => [r.party_type, r.n])),
-        total: parseInt(total.rows[0].c, 10),
-      },
+  for (const meta of SIDES) {
+    app.get(`/${meta.side}/summary`, { preHandler: authenticateRequest }, async (req, reply) => {
+      const user = req.user!;
+      if (!userCan(user, meta.permCode, 'view')) {
+        return sendError(reply, 403, 'لا تملك صلاحية عرض سجل الرقابة والتدقيق', 'FORBIDDEN');
+      }
+      const canSeeCost = canSeeAuditFinance(user as AuthUser, meta.permCode, meta.financeScope);
+      const filters = parseQueryFilters((req.query ?? {}) as Record<string, unknown>, false);
+      if (!canSeeCost && usesFinancialFilterOrSort(filters)) {
+        return sendError(
+          reply,
+          403,
+          'لا تملك صلاحية التصفية أو الفرز حسب المبالغ والعملات المالية',
+          'FORBIDDEN_FINANCIAL_AUDIT_FILTER',
+        );
+      }
+      const summary = await getPartyAuditSummary({
+        companyId: user.companyId,
+        partyType: meta.partyType,
+        filters,
+        canSeeCost,
+      });
+      return reply.send({ ok: true, summary, canSeeCost });
     });
-  });
 
+    app.get(`/${meta.side}/filters`, { preHandler: authenticateRequest }, async (req, reply) => {
+      const user = req.user!;
+      if (!userCan(user, meta.permCode, 'view')) {
+        return sendError(reply, 403, 'لا تملك صلاحية عرض سجل الرقابة والتدقيق', 'FORBIDDEN');
+      }
+      const canSeeCost = canSeeAuditFinance(user as AuthUser, meta.permCode, meta.financeScope);
+      const filters = parseQueryFilters((req.query ?? {}) as Record<string, unknown>, false);
+      const options = await getPartyAuditFilterOptions({
+        companyId: user.companyId,
+        partyType: meta.partyType,
+        filters,
+        canSeeCost,
+      });
+      return reply.send({ ok: true, ...options, canSeeCost });
+    });
+
+    const handlePrintOrExport = (defaultMode: 'print' | 'export') => async (req: any, reply: any) => {
+      const user = req.user!;
+      if (!userCan(user, meta.permCode, 'view')) {
+        return sendError(reply, 403, 'لا تملك صلاحية عرض سجل الرقابة والتدقيق', 'FORBIDDEN');
+      }
+      const query = (req.query ?? {}) as Record<string, unknown>;
+      const mode = String(query.mode || defaultMode).trim().toLowerCase();
+      const canPrint = canPrintOrExportAudit(user as AuthUser, meta.permCode, 'print');
+      const canExport = canPrintOrExportAudit(user as AuthUser, meta.permCode, 'export');
+      const allowed =
+        mode === 'print'
+          ? canPrint
+          : mode === 'excel' || mode === 'pdf'
+            ? canExport
+            : defaultMode === 'print'
+              ? canPrint
+              : canExport || canPrint;
+
+      if (!allowed) {
+        return sendError(
+          reply,
+          403,
+          mode === 'print' ? 'لا تملك صلاحية طباعة سجل التدقيق' : 'لا تملك صلاحية تصدير سجل التدقيق',
+          'FORBIDDEN_EXPORT',
+        );
+      }
+
+      const canSeeCost = canSeeAuditFinance(user as AuthUser, meta.permCode, meta.financeScope);
+      const filters = parseQueryFilters(query, false);
+      if (!canSeeCost && usesFinancialFilterOrSort(filters)) {
+        return sendError(
+          reply,
+          403,
+          'لا تملك صلاحية التصفية أو الفرز حسب المبالغ والعملات المالية',
+          'FORBIDDEN_FINANCIAL_AUDIT_FILTER',
+        );
+      }
+
+      const result = await listPartyAuditLogs({
+        companyId: user.companyId,
+        partyType: meta.partyType,
+        filters,
+        canSeeCost,
+        forExport: true,
+      });
+      return reply.send({
+        ok: true,
+        ...result,
+        canSeeCost,
+        permissions: {
+          view: true,
+          costView: canSeeCost,
+          print: canPrint,
+          export: canExport,
+        },
+      });
+    };
+
+    app.get(`/${meta.side}/print`, { preHandler: authenticateRequest }, handlePrintOrExport('print'));
+    app.get(`/${meta.side}/export`, { preHandler: authenticateRequest }, handlePrintOrExport('export'));
+
+    app.get(`/${meta.side}/:eventKey`, { preHandler: authenticateRequest }, async (req, reply) => {
+      const user = req.user!;
+      if (!userCan(user, meta.permCode, 'view')) {
+        return sendError(reply, 403, 'لا تملك صلاحية عرض سجل الرقابة والتدقيق', 'FORBIDDEN');
+      }
+      const canSeeCost = canSeeAuditFinance(user as AuthUser, meta.permCode, meta.financeScope);
+      const { eventKey } = req.params as { eventKey: string };
+      const row = await getPartyAuditDetail({
+        companyId: user.companyId,
+        partyType: meta.partyType,
+        idOrKey: eventKey,
+        canSeeCost,
+      });
+      if (!row) {
+        return sendError(reply, 404, 'سجل العملية غير موجود', 'NOT_FOUND');
+      }
+      return reply.send({ ok: true, row, canSeeCost });
+    });
+
+    app.get(`/${meta.side}`, { preHandler: authenticateRequest }, async (req, reply) => {
+      const user = req.user!;
+      if (!userCan(user, meta.permCode, 'view')) {
+        return sendError(reply, 403, 'لا تملك صلاحية عرض سجل الرقابة والتدقيق', 'FORBIDDEN');
+      }
+      const canSeeCost = canSeeAuditFinance(user as AuthUser, meta.permCode, meta.financeScope);
+      const canPrint = canPrintOrExportAudit(user as AuthUser, meta.permCode, 'print');
+      const canExport = canPrintOrExportAudit(user as AuthUser, meta.permCode, 'export');
+      const filters = parseQueryFilters((req.query ?? {}) as Record<string, unknown>, true);
+      if (!canSeeCost && usesFinancialFilterOrSort(filters)) {
+        return sendError(
+          reply,
+          403,
+          'لا تملك صلاحية التصفية أو الفرز حسب المبالغ والعملات المالية',
+          'FORBIDDEN_FINANCIAL_AUDIT_FILTER',
+        );
+      }
+
+      const result = await listPartyAuditLogs({
+        companyId: user.companyId,
+        partyType: meta.partyType,
+        filters,
+        canSeeCost,
+      });
+      return reply.send({
+        ok: true,
+        ...result,
+        canSeeCost,
+        permissions: {
+          view: true,
+          costView: canSeeCost,
+          print: canPrint,
+          export: canExport,
+        },
+      });
+    });
+  }
+
+  // توافق خلفي للقراءة المسطّحة عبر GET /api/party-logs?partyType=...
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId } = req.user!;
-    const q = req.query as Record<string, string>;
-    const partyType = q.partyType as 'CUSTOMER' | 'SUPPLIER' | undefined;
-    const partyId = q.partyId?.trim();
-    const search = q.search?.trim() || '';
-    const activityType = q.activityType?.trim();
-    const dateFrom = q.dateFrom?.trim();
-    const dateTo = q.dateTo?.trim();
-    const page = Math.max(1, parseInt(q.page) || 1);
-    const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize) || 20));
-    const offset = (page - 1) * pageSize;
-
-    const conditions: string[] = ['company_id = $1'];
-    const params: unknown[] = [companyId];
-    let p = 2;
-
-    if (partyType && ['CUSTOMER', 'SUPPLIER'].includes(partyType)) {
-      conditions.push(`party_type = $${p}`);
-      params.push(partyType);
-      p++;
+    const user = req.user!;
+    const query = (req.query ?? {}) as Record<string, unknown>;
+    const partyTypeRaw = String(query.partyType || 'CUSTOMER').trim().toUpperCase();
+    if (partyTypeRaw !== 'CUSTOMER' && partyTypeRaw !== 'SUPPLIER') {
+      return sendError(reply, 400, 'partyType يجب أن يكون CUSTOMER أو SUPPLIER', 'VALIDATION');
     }
-    if (partyId) {
-      conditions.push(`party_id = $${p}`);
-      params.push(partyId);
-      p++;
+    const meta = partyTypeRaw === 'CUSTOMER' ? SIDES[0] : SIDES[1];
+    if (!userCan(user, meta.permCode, 'view')) {
+      return sendError(reply, 403, 'لا تملك صلاحية عرض سجل الرقابة والتدقيق', 'FORBIDDEN');
     }
-    if (search) {
-      conditions.push(`(party_name ILIKE $${p} OR description ILIKE $${p} OR COALESCE(reference_no,'') ILIKE $${p})`);
-      params.push(`%${search}%`);
-      p++;
-    }
-    if (activityType) {
-      conditions.push(`activity_type = $${p}`);
-      params.push(activityType);
-      p++;
-    }
-    if (dateFrom) {
-      conditions.push(`activity_at >= $${p}::timestamptz`);
-      params.push(`${dateFrom}T00:00:00Z`);
-      p++;
-    }
-    if (dateTo) {
-      conditions.push(`activity_at < ($${p}::date + interval '1 day')`);
-      params.push(dateTo);
-      p++;
+    const canSeeCost = canSeeAuditFinance(user as AuthUser, meta.permCode, meta.financeScope);
+    const filters = parseQueryFilters(query, true);
+    if (!canSeeCost && usesFinancialFilterOrSort(filters)) {
+      return sendError(
+        reply,
+        403,
+        'لا تملك صلاحية التصفية أو الفرز حسب المبالغ والعملات المالية',
+        'FORBIDDEN_FINANCIAL_AUDIT_FILTER',
+      );
     }
 
-    const where = conditions.join(' AND ');
-    const pool = getPool();
-    const [rows, countRow] = await Promise.all([
-      pool.query(
-        `SELECT id, party_type, party_id, party_name, activity_type, reference_type, reference_id, reference_no,
-                amount, currency_code, description, activity_at, created_at
-         FROM party_activity_logs WHERE ${where}
-         ORDER BY activity_at DESC
-         LIMIT $${p} OFFSET $${p + 1}`,
-        [...params, pageSize, offset],
-      ),
-      pool.query(`SELECT COUNT(*)::int AS total FROM party_activity_logs WHERE ${where}`, params),
-    ]);
-
-    return reply.send({ ok: true, data: rows.rows, total: countRow.rows[0].total, page, pageSize });
-  });
-
-  app.post('/', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId, sub: userId } = req.user!;
-    const parsed = manualBody.safeParse(req.body);
-    if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
-    const d = parsed.data;
-    const pool = getPool();
-    await insertPartyActivityLog(pool, {
-      companyId,
-      partyType: d.partyType,
-      partyId: d.partyId ?? null,
-      partyName: d.partyName,
-      activityType: d.activityType,
-      description: d.description,
-      userId,
-      amount: d.amount ?? null,
-      currencyCode: d.currencyCode ?? null,
+    const result = await listLegacyFlatPartyLogs({
+      companyId: user.companyId,
+      partyType: meta.partyType,
+      search: filters.search,
+      activityType: filters.activityType,
+      dateFrom: filters.dateFrom,
+      dateTo: filters.dateTo,
+      page: filters.page,
+      pageSize: filters.pageSize,
+      canSeeCost,
     });
-    return reply.status(201).send({ ok: true, data: { created: true } });
+    return reply.send(result);
   });
+
+  // السجل للقراءة فقط — منع الإدخال أو التعديل أو الحذف اليدوي بالكامل
+  const readOnlyHandler = async (_req: any, reply: any) =>
+    sendError(reply, 403, 'سجل الرقابة والتدقيق للقراءة فقط ولا يقبل التعديل أو الإدخال اليدوي', 'READ_ONLY_AUDIT_LOG');
+
+  app.post('/', { preHandler: authenticateRequest }, readOnlyHandler);
+  app.put('/*', { preHandler: authenticateRequest }, readOnlyHandler);
+  app.patch('/*', { preHandler: authenticateRequest }, readOnlyHandler);
+  app.delete('/*', { preHandler: authenticateRequest }, readOnlyHandler);
 };
+
+export default partyActivityLogRoutes;

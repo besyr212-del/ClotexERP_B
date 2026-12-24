@@ -6,6 +6,7 @@ import { authenticateRequest, canSeeFinance, requireEditOrGrant } from '../middl
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { describePartyChanges, insertPartyActivityLog } from '../services/partyActivityLogService.js';
+import { recordPartyAuditEvent } from '../services/partyAuditLogService.js';
 import { getSupplierStatement, getSupplierStatementByCurrency } from '../services/partyStatementService.js';
 import { getSupplierServiceInvoiceDetails } from '../services/supplierServiceInvoiceDetails.js';
 import { formatZodValidationMessage, supplierBodySchema } from '../utils/partyBodySchema.js';
@@ -156,7 +157,7 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
         [companyId, code, d.name, d.phone, d.email || null, d.address, d.country, d.notes, d.isProcessingParty, d.telegramChatId || null, d.telegramEnabled, d.telegramLabel || null],
       );
       try {
-        await insertPartyActivityLog(pool, {
+        const partyLogId = await insertPartyActivityLog(pool, {
           companyId,
           partyType: 'SUPPLIER',
           partyId: row.rows[0].id,
@@ -164,6 +165,27 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
           activityType: 'CREATED',
           description: 'إنشاء مورد جديد',
           userId: req.user!.sub,
+        });
+        await recordPartyAuditEvent(pool, {
+          companyId,
+          userId: req.user!.sub,
+          partyType: 'SUPPLIER',
+          partyId: row.rows[0].id,
+          partyName: row.rows[0].name,
+          partyCode: row.rows[0].code,
+          partyPhone: row.rows[0].phone,
+          action: 'PARTY_CREATED',
+          categoryGroup: 'ADMIN',
+          entityType: 'supplier',
+          entityId: row.rows[0].id,
+          referenceType: 'SUPPLIER',
+          referenceId: row.rows[0].id,
+          referenceNo: row.rows[0].code,
+          status: 'ACTIVE',
+          description: `إنشاء حساب مورد: ${row.rows[0].name}`,
+          after: { name: row.rows[0].name, code: row.rows[0].code, phone: row.rows[0].phone, isProcessingParty: row.rows[0].is_processing_party },
+          eventKey: `PTY_CR:${row.rows[0].id}`,
+          partyLogId,
         });
       } catch {
         /* ignore */
@@ -200,14 +222,36 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
       );
       if (!row.rows.length) { await assertFreshVersion(pool, 'suppliers', companyId, id); return sendError(reply, 404, 'المورد غير موجود', 'NOT_FOUND'); }
       try {
-        await insertPartyActivityLog(pool, {
+        const desc = ((diff) => (diff ? `تحديث بيانات المورد — ${diff}` : 'تحديث بيانات المورد'))(describePartyChanges(before, row.rows[0], SUPPLIER_FIELD_LABELS));
+        const partyLogId = await insertPartyActivityLog(pool, {
           companyId,
           partyType: 'SUPPLIER',
           partyId: id,
           partyName: row.rows[0].name,
           activityType: 'UPDATED',
-          description: ((diff) => (diff ? `تحديث بيانات المورد — ${diff}` : 'تحديث بيانات المورد'))(describePartyChanges(before, row.rows[0], SUPPLIER_FIELD_LABELS)),
+          description: desc,
           userId: req.user!.sub,
+        });
+        await recordPartyAuditEvent(pool, {
+          companyId,
+          userId: req.user!.sub,
+          partyType: 'SUPPLIER',
+          partyId: id,
+          partyName: row.rows[0].name,
+          partyCode: row.rows[0].code,
+          partyPhone: row.rows[0].phone,
+          action: 'PARTY_UPDATED',
+          categoryGroup: 'ADMIN',
+          entityType: 'supplier',
+          entityId: id,
+          referenceType: 'SUPPLIER',
+          referenceId: id,
+          referenceNo: row.rows[0].code,
+          status: row.rows[0].is_active ? 'ACTIVE' : 'INACTIVE',
+          description: desc,
+          before: before ? { name: before.name, phone: before.phone, email: before.email, address: before.address, country: before.country, notes: before.notes, isProcessingParty: before.is_processing_party } : null,
+          after: { name: row.rows[0].name, phone: row.rows[0].phone, email: row.rows[0].email, address: row.rows[0].address, country: row.rows[0].country, notes: row.rows[0].notes, isProcessingParty: row.rows[0].is_processing_party },
+          partyLogId,
         });
       } catch {
         /* ignore */
@@ -233,8 +277,31 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
     );
     if (!row.rows.length) return sendError(reply, 404, 'المورد غير موجود', 'NOT_FOUND');
     try {
-      const nm = (await pool.query('SELECT name FROM suppliers WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0]?.name ?? '';
-      await insertPartyActivityLog(pool, { companyId, partyType: 'SUPPLIER', partyId: id, partyName: nm, activityType: row.rows[0].is_active ? 'ACTIVATED' : 'DEACTIVATED', description: row.rows[0].is_active ? 'تفعيل المورد' : 'إيقاف المورد', userId: req.user!.sub });
+      const sup = (await pool.query<{ name: string; code: string | null; phone: string | null }>('SELECT name, code, phone FROM suppliers WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0];
+      const nm = sup?.name ?? '';
+      const active = Boolean(row.rows[0].is_active);
+      const partyLogId = await insertPartyActivityLog(pool, { companyId, partyType: 'SUPPLIER', partyId: id, partyName: nm, activityType: active ? 'ACTIVATED' : 'DEACTIVATED', description: active ? 'تفعيل المورد' : 'إيقاف المورد', userId: req.user!.sub });
+      await recordPartyAuditEvent(pool, {
+        companyId,
+        userId: req.user!.sub,
+        partyType: 'SUPPLIER',
+        partyId: id,
+        partyName: nm,
+        partyCode: sup?.code ?? null,
+        partyPhone: sup?.phone ?? null,
+        action: active ? 'PARTY_ACTIVATED' : 'PARTY_DEACTIVATED',
+        categoryGroup: 'ADMIN',
+        entityType: 'supplier',
+        entityId: id,
+        referenceType: 'SUPPLIER',
+        referenceId: id,
+        referenceNo: sup?.code ?? null,
+        status: active ? 'ACTIVE' : 'INACTIVE',
+        description: active ? 'تفعيل حساب المورد' : 'تعطيل حساب المورد',
+        before: { isActive: !active },
+        after: { isActive: active },
+        partyLogId,
+      });
     } catch { /* سجل فقط */ }
     return reply.send({ ok: true, data: row.rows[0] });
   });

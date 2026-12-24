@@ -8,6 +8,7 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { describePartyChanges, insertPartyActivityLog } from '../services/partyActivityLogService.js';
+import { recordPartyAuditEvent } from '../services/partyAuditLogService.js';
 import { getCustomerStatement, getCustomerStatementByCurrency } from '../services/partyStatementService.js';
 import { previewCustomerPurge, purgeCustomerAccount } from '../services/purgeCustomerService.js';
 import { assertSalesRep, createSalesRep, listSalesRepCandidates, updateSalesRep } from '../services/salesRepService.js';
@@ -520,7 +521,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
       );
       if (d.categoryIds?.length) await setCustomerCategories(pool, companyId, req.user!.sub, row.rows[0].id, d.categoryIds);
       try {
-        await insertPartyActivityLog(pool, {
+        const partyLogId = await insertPartyActivityLog(pool, {
           companyId,
           partyType: 'CUSTOMER',
           partyId: row.rows[0].id,
@@ -528,6 +529,28 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
           activityType: 'CREATED',
           description: 'إنشاء عميل جديد',
           userId: req.user!.sub,
+        });
+        await recordPartyAuditEvent(pool, {
+          companyId,
+          userId: req.user!.sub,
+          partyType: 'CUSTOMER',
+          partyId: row.rows[0].id,
+          partyName: row.rows[0].name,
+          partyCode: row.rows[0].code,
+          partyPhone: row.rows[0].phone,
+          salesRepId: row.rows[0].sales_rep_id ?? null,
+          action: 'PARTY_CREATED',
+          categoryGroup: 'ADMIN',
+          entityType: 'customer',
+          entityId: row.rows[0].id,
+          referenceType: 'CUSTOMER',
+          referenceId: row.rows[0].id,
+          referenceNo: row.rows[0].code,
+          status: 'ACTIVE',
+          description: `إنشاء حساب عميل: ${row.rows[0].name}`,
+          after: { name: row.rows[0].name, code: row.rows[0].code, phone: row.rows[0].phone },
+          eventKey: `PTY_CR:${row.rows[0].id}`,
+          partyLogId,
         });
       } catch {
         /* لا نمنع إنشاء العميل إذا فشل السجل */
@@ -577,7 +600,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
       [companyId, code, sup.name, sup.phone, sup.email || null, sup.address, 'أُنشئ تلقائياً من سجل مورّد — نفس الجهة بقسم الموردين'],
     );
     try {
-      await insertPartyActivityLog(pool, {
+      const partyLogId = await insertPartyActivityLog(pool, {
         companyId,
         partyType: 'CUSTOMER',
         partyId: row.rows[0].id,
@@ -585,6 +608,26 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         activityType: 'CREATED',
         description: 'إنشاء عميل تلقائي من مورّد (خانة الجهة)',
         userId,
+      });
+      await recordPartyAuditEvent(pool, {
+        companyId,
+        userId,
+        partyType: 'CUSTOMER',
+        partyId: row.rows[0].id,
+        partyName: row.rows[0].name,
+        partyCode: row.rows[0].code,
+        action: 'PARTY_CREATED',
+        categoryGroup: 'ADMIN',
+        entityType: 'customer',
+        entityId: row.rows[0].id,
+        referenceType: 'CUSTOMER',
+        referenceId: row.rows[0].id,
+        referenceNo: row.rows[0].code,
+        status: 'ACTIVE',
+        description: `إنشاء عميل تلقائي من مورّد: ${row.rows[0].name}`,
+        after: { name: row.rows[0].name, code: row.rows[0].code, sourceSupplierId: supplierId },
+        eventKey: `PTY_CR:${row.rows[0].id}`,
+        partyLogId,
       });
     } catch {
       /* لا نمنع إنشاء العميل إذا فشل السجل */
@@ -861,7 +904,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         }
       }
 
-      await insertPartyActivityLog(client, {
+      const partyLogId = await insertPartyActivityLog(client, {
         companyId,
         partyType: 'CUSTOMER',
         partyId: customer.id,
@@ -873,6 +916,27 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         referenceNo,
         amount: d.sheetBalance ?? d.computedBalance,
         currencyCode,
+      });
+      await recordPartyAuditEvent(client, {
+        companyId,
+        userId,
+        partyType: 'CUSTOMER',
+        partyId: customer.id,
+        partyName: customer.name,
+        partyCode: customer.code,
+        action: 'STATEMENT_IMPORT',
+        categoryGroup: 'FINANCIAL',
+        entityType: 'customer',
+        entityId: customer.id,
+        referenceType: 'CUSTOMER_STATEMENT_IMPORT',
+        referenceId: customer.id,
+        referenceNo,
+        status: 'CONFIRMED',
+        amount: d.sheetBalance ?? d.computedBalance,
+        currencyCode,
+        description: `استيراد كشف حساب عميل من Excel: ${d.fileName}`,
+        after: { fileName: d.fileName, currencyCode, sheetBalance: d.sheetBalance ?? null, computedBalance: d.computedBalance },
+        partyLogId,
       });
 
       await client.query('COMMIT');
@@ -936,14 +1000,65 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
       if (d.categoryIds !== undefined) await setCustomerCategories(pool, companyId, req.user!.sub, id, d.categoryIds);
       const repChanged = repProvided && (d.salesRepId ?? null) !== prevRep;
       try {
-        await insertPartyActivityLog(pool, {
+        const diff = describePartyChanges(beforeRow, row.rows[0], CUSTOMER_FIELD_LABELS);
+        const base = repChanged
+          ? 'تحديث بيانات العميل وتغيير مندوب المبيعات (المبيعات السابقة تبقى للمندوب السابق)'
+          : 'تحديث بيانات العميل';
+        const desc = diff ? `${base} — ${diff}` : base;
+        const repIds = [prevRep, row.rows[0].sales_rep_id].filter((x): x is string => Boolean(x));
+        const repNames = new Map<string, string>();
+        if (repIds.length) {
+          const srRows = await pool.query<{ id: string; name: string }>(
+            `SELECT id, full_name AS name FROM sales_reps WHERE company_id=$1 AND id = ANY($2::uuid[])`,
+            [companyId, repIds],
+          );
+          for (const sr of srRows.rows) repNames.set(sr.id, sr.name);
+        }
+        const partyLogId = await insertPartyActivityLog(pool, {
           companyId,
           partyType: 'CUSTOMER',
           partyId: id,
           partyName: row.rows[0].name,
           activityType: 'UPDATED',
-          description: ((diff, base) => (diff ? `${base} — ${diff}` : base))(describePartyChanges(beforeRow, row.rows[0], CUSTOMER_FIELD_LABELS), repChanged ? 'تحديث بيانات العميل وتغيير مندوب المبيعات (المبيعات السابقة تبقى للمندوب السابق)' : 'تحديث بيانات العميل'),
+          description: desc,
           userId: req.user!.sub,
+        });
+        await recordPartyAuditEvent(pool, {
+          companyId,
+          userId: req.user!.sub,
+          partyType: 'CUSTOMER',
+          partyId: id,
+          partyName: row.rows[0].name,
+          partyCode: row.rows[0].code,
+          partyPhone: row.rows[0].phone,
+          salesRepId: row.rows[0].sales_rep_id ?? null,
+          salesRepName: row.rows[0].sales_rep_id ? (repNames.get(row.rows[0].sales_rep_id) ?? null) : null,
+          action: repChanged && !diff ? 'SALES_REP_CHANGED' : 'PARTY_UPDATED',
+          categoryGroup: 'ADMIN',
+          entityType: 'customer',
+          entityId: id,
+          referenceType: 'CUSTOMER',
+          referenceId: id,
+          referenceNo: row.rows[0].code,
+          status: row.rows[0].is_active ? 'ACTIVE' : 'INACTIVE',
+          description: desc,
+          before: beforeRow ? {
+            name: beforeRow.name,
+            phone: beforeRow.phone,
+            email: beforeRow.email,
+            address: beforeRow.address,
+            notes: beforeRow.notes,
+            salesRepName: prevRep ? (repNames.get(prevRep) ?? null) : null,
+          } : null,
+          after: {
+            name: row.rows[0].name,
+            phone: row.rows[0].phone,
+            email: row.rows[0].email,
+            address: row.rows[0].address,
+            notes: row.rows[0].notes,
+            salesRepName: row.rows[0].sales_rep_id ? (repNames.get(row.rows[0].sales_rep_id) ?? null) : null,
+          },
+          partyLogId,
         });
       } catch {
         /* ignore log failure */
@@ -970,8 +1085,35 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     );
     if (!row.rows.length) return sendError(reply, 404, 'العميل غير موجود', 'NOT_FOUND');
     try {
-      const nm = (await pool.query('SELECT name FROM customers WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0]?.name ?? '';
-      await insertPartyActivityLog(pool, { companyId, partyType: 'CUSTOMER', partyId: id, partyName: nm, activityType: row.rows[0].is_active ? 'ACTIVATED' : 'DEACTIVATED', description: row.rows[0].is_active ? 'تفعيل العميل' : 'إيقاف العميل', userId: req.user!.sub });
+      const cust = (await pool.query<{ name: string; code: string | null; phone: string | null; sales_rep_id: string | null }>(
+        'SELECT name, code, phone, sales_rep_id FROM customers WHERE id=$1 AND company_id=$2',
+        [id, companyId],
+      )).rows[0];
+      const nm = cust?.name ?? '';
+      const active = Boolean(row.rows[0].is_active);
+      const partyLogId = await insertPartyActivityLog(pool, { companyId, partyType: 'CUSTOMER', partyId: id, partyName: nm, activityType: active ? 'ACTIVATED' : 'DEACTIVATED', description: active ? 'تفعيل العميل' : 'إيقاف العميل', userId: req.user!.sub });
+      await recordPartyAuditEvent(pool, {
+        companyId,
+        userId: req.user!.sub,
+        partyType: 'CUSTOMER',
+        partyId: id,
+        partyName: nm,
+        partyCode: cust?.code ?? null,
+        partyPhone: cust?.phone ?? null,
+        salesRepId: cust?.sales_rep_id ?? null,
+        action: active ? 'PARTY_ACTIVATED' : 'PARTY_DEACTIVATED',
+        categoryGroup: 'ADMIN',
+        entityType: 'customer',
+        entityId: id,
+        referenceType: 'CUSTOMER',
+        referenceId: id,
+        referenceNo: cust?.code ?? null,
+        status: active ? 'ACTIVE' : 'INACTIVE',
+        description: active ? 'تفعيل حساب العميل' : 'تعطيل حساب العميل',
+        before: { isActive: !active },
+        after: { isActive: active },
+        partyLogId,
+      });
     } catch { /* سجل فقط */ }
     return reply.send({ ok: true, data: row.rows[0] });
   });

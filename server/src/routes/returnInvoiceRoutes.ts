@@ -9,6 +9,7 @@ import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { insertPartyActivityLog } from '../services/partyActivityLogService.js';
+import { recordPartyAuditEvent } from '../services/partyAuditLogService.js';
 import { postReturnInvoiceToGl, reverseReturnInvoiceGl } from '../services/glPostingService.js';
 import {
   applyReturnInvoiceInventory,
@@ -423,6 +424,19 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         );
       }
 
+      const rPartyType = d.returnType === 'SALES_RETURN' ? 'CUSTOMER' : 'SUPPLIER';
+      const rPartyId = (rPartyType === 'CUSTOMER' ? d.customerId : d.supplierId) ?? null;
+      await recordPartyAuditEvent(client, {
+        companyId, userId, partyType: rPartyType, partyId: rPartyId,
+        action: 'RETURN_CREATED', categoryGroup: 'FINANCIAL', entityType: 'return_invoice', entityId: ins.rows[0].id,
+        referenceType: 'RETURN_INVOICE', referenceId: ins.rows[0].id, referenceNo: returnNo,
+        status: 'DRAFT', amount: validated.totalAmount, currencyCode: validated.currencyCode,
+        reason: d.reason ?? null,
+        description: `إنشاء مسودة مرتجع رقم ${returnNo}${originalInvoiceNo ? ` (فاتورة ${originalInvoiceNo})` : ''}`,
+        after: { returnNo, returnType: d.returnType, settlementType: validated.settlementType, totalAmount: validated.totalAmount, currencyCode: validated.currencyCode },
+        eventKey: `RT_CR:${ins.rows[0].id}`,
+      });
+
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data: ins.rows[0] });
     } catch (e) {
@@ -475,6 +489,20 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
     try {
       await client.query('BEGIN');
       try { await assertFreshVersion(client, 'return_invoices', companyId, id, null, true); } catch (e) { await client.query('ROLLBACK'); throw e; }
+      const beforeReturn = (await client.query<{
+        return_no: string;
+        return_type: string;
+        customer_id: string | null;
+        supplier_id: string | null;
+        settlement_type: string;
+        total_amount: string;
+        currency_code: string;
+        reason: string | null;
+      }>(
+        `SELECT return_no, return_type, customer_id, supplier_id, settlement_type, total_amount, currency_code, reason
+         FROM return_invoices WHERE id=$1 AND company_id=$2`,
+        [id, companyId],
+      )).rows[0];
       let validated;
       try {
         validated = await validateAndBuildReturnDraft(client, companyId, d, { excludeReturnId: id });
@@ -587,6 +615,40 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
           ],
         );
       }
+      const rPartyType = d.returnType === 'SALES_RETURN' ? 'CUSTOMER' : 'SUPPLIER';
+      const rPartyId = (rPartyType === 'CUSTOMER' ? d.customerId : d.supplierId) ?? null;
+      await recordPartyAuditEvent(client, {
+        companyId,
+        userId,
+        partyType: rPartyType,
+        partyId: rPartyId,
+        action: 'RETURN_UPDATED',
+        categoryGroup: 'FINANCIAL',
+        entityType: 'return_invoice',
+        entityId: id,
+        referenceType: 'RETURN_INVOICE',
+        referenceId: id,
+        referenceNo: beforeReturn?.return_no ?? null,
+        status: 'DRAFT',
+        amount: validated.totalAmount,
+        currencyCode: validated.currencyCode,
+        reason: validated.reason ?? null,
+        description: `تعديل مسودة مرتجع رقم ${beforeReturn?.return_no ?? ''} (${validated.totalAmount} ${validated.currencyCode})`,
+        before: beforeReturn
+          ? {
+              settlementType: beforeReturn.settlement_type,
+              totalAmount: Number(beforeReturn.total_amount),
+              currencyCode: beforeReturn.currency_code,
+              reason: beforeReturn.reason,
+            }
+          : null,
+        after: {
+          settlementType: validated.settlementType,
+          totalAmount: validated.totalAmount,
+          currencyCode: validated.currencyCode,
+          reason: validated.reason,
+        },
+      });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: { id, updated: true } });
     } catch (e) {
@@ -736,36 +798,53 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       if (osId) await refreshSalesInvoiceReturnFulfillment(client, companyId, osId);
       if (opId) await refreshPurchaseInvoiceReturnFulfillment(client, companyId, opId);
 
-      if (r.customer_id && r.cname) {
-        await insertPartyActivityLog(client, {
+      const isCashRefund = settlementType === 'CASH_REFUND' && Boolean(cashboxId) && totalAmt > 0;
+      const confirmPartyType: 'CUSTOMER' | 'SUPPLIER' | null =
+        r.customer_id ? 'CUSTOMER' : r.supplier_id ? 'SUPPLIER' : null;
+      const confirmPartyId = (confirmPartyType === 'CUSTOMER' ? r.customer_id : r.supplier_id) as string | null;
+      const confirmPartyName = String((confirmPartyType === 'CUSTOMER' ? r.cname : r.sname) ?? '');
+      if (confirmPartyType && confirmPartyId && confirmPartyName) {
+        let partyLogId: string | null = null;
+        if (!isCashRefund) {
+          partyLogId = await insertPartyActivityLog(client, {
+            companyId,
+            partyType: confirmPartyType,
+            partyId: confirmPartyId,
+            partyName: confirmPartyName,
+            activityType: 'RETURN',
+            description: `تأكيد مرتجع ${r.return_no}`,
+            userId,
+            referenceType: 'RETURN_INVOICE',
+            referenceId: id,
+            referenceNo: r.return_no as string,
+            amount: r.total_amount != null ? Number(r.total_amount) : null,
+            currencyCode: r.currency_code as string,
+          });
+        }
+        await recordPartyAuditEvent(client, {
           companyId,
-          partyType: 'CUSTOMER',
-          partyId: r.customer_id as string,
-          partyName: r.cname as string,
-          activityType: 'RETURN',
-          description: `تأكيد مرتجع ${r.return_no}`,
           userId,
+          approvedByUserId: userId,
+          partyType: confirmPartyType,
+          partyId: confirmPartyId,
+          partyName: confirmPartyName,
+          action: 'RETURN_CONFIRMED',
+          categoryGroup: 'FINANCIAL',
+          entityType: 'return_invoice',
+          entityId: id,
           referenceType: 'RETURN_INVOICE',
           referenceId: id,
           referenceNo: r.return_no as string,
-          amount: r.total_amount != null ? Number(r.total_amount) : null,
-          currencyCode: r.currency_code as string,
-        });
-      }
-      if (r.supplier_id && r.sname) {
-        await insertPartyActivityLog(client, {
-          companyId,
-          partyType: 'SUPPLIER',
-          partyId: r.supplier_id as string,
-          partyName: r.sname as string,
-          activityType: 'RETURN',
-          description: `تأكيد مرتجع ${r.return_no}`,
-          userId,
-          referenceType: 'RETURN_INVOICE',
-          referenceId: id,
-          referenceNo: r.return_no as string,
-          amount: r.total_amount != null ? Number(r.total_amount) : null,
-          currencyCode: r.currency_code as string,
+          status: 'CONFIRMED',
+          amount: totalAmt,
+          currencyCode: String(r.currency_code || 'USD'),
+          financialDelta: settlementType === 'CREDIT_BALANCE' ? (confirmPartyType === 'CUSTOMER' ? -totalAmt : totalAmt) : 0,
+          reason: (r.reason as string | null) ?? null,
+          description: `اعتماد مرتجع رقم ${r.return_no} (${totalAmt} ${r.currency_code})`,
+          before: { status: 'DRAFT' },
+          after: { status: 'CONFIRMED', settlementType, totalAmount: totalAmt, currencyCode: r.currency_code },
+          eventKey: `RT_CF:${id}`,
+          partyLogId,
         });
       }
 
@@ -795,6 +874,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       await client.query('BEGIN');
       const cur = await client.query(
         `SELECT ri.id, ri.status, ri.return_no, ri.return_type, ri.settlement_type,
+                ri.total_amount, ri.currency_code,
                 ri.original_sales_invoice_id, ri.original_purchase_invoice_id,
                 ri.customer_id, ri.supplier_id,
                 c.name AS cname, s.name AS sname
@@ -815,6 +895,8 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         return_no: string;
         return_type: string;
         settlement_type: string | null;
+        total_amount: string | null;
+        currency_code: string | null;
         original_sales_invoice_id: string | null;
         original_purchase_invoice_id: string | null;
         customer_id: string | null;
@@ -875,6 +957,39 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       }
       if (inv.original_purchase_invoice_id) {
         await refreshPurchaseInvoiceReturnFulfillment(client, companyId, inv.original_purchase_invoice_id);
+      }
+
+      const cancelPartyType: 'CUSTOMER' | 'SUPPLIER' = inv.return_type === 'SALES_RETURN' ? 'CUSTOMER' : 'SUPPLIER';
+      const cancelPartyId = (cancelPartyType === 'CUSTOMER' ? inv.customer_id : inv.supplier_id) as string | null;
+      const cancelPartyName = (cancelPartyType === 'CUSTOMER' ? inv.cname : inv.sname) ?? null;
+      const cancelAmt = inv.total_amount != null ? Number(inv.total_amount) : null;
+      const cancelCur = inv.currency_code ?? 'USD';
+      if (cancelPartyId) {
+        await recordPartyAuditEvent(client, {
+          companyId,
+          userId,
+          partyType: cancelPartyType,
+          partyId: cancelPartyId,
+          partyName: cancelPartyName,
+          action: 'RETURN_CANCELLED',
+          categoryGroup: 'FINANCIAL',
+          entityType: 'return_invoice',
+          entityId: id,
+          referenceType: 'RETURN_INVOICE',
+          referenceId: id,
+          referenceNo: inv.return_no,
+          status: 'CANCELLED',
+          amount: cancelAmt,
+          currencyCode: cancelCur,
+          financialDelta: cancelAmt !== null && String(inv.settlement_type ?? '') === 'CREDIT_BALANCE'
+            ? (cancelPartyType === 'CUSTOMER' ? cancelAmt : -cancelAmt)
+            : 0,
+          reason: typeof cancellationReason === 'string' ? cancellationReason : cancellationReason ? String((cancellationReason as { reason?: string }).reason ?? '') || null : null,
+          description: `إلغاء مرتجع رقم ${inv.return_no}`,
+          before: { status: 'CONFIRMED', totalAmount: cancelAmt, currencyCode: cancelCur },
+          after: { status: 'CANCELLED' },
+          eventKey: `RT_CA:${id}`,
+        });
       }
 
       await client.query('COMMIT');

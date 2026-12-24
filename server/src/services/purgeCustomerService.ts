@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 import { getPool } from '../db/pool.js';
 import { getCustomerStatement } from './partyStatementService.js';
 import { voidSalesInvoice, deleteSalesInvoiceDraft } from './salesInvoiceService.js';
@@ -336,6 +337,13 @@ export async function purgeCustomerAccount(
     ]);
     summary.deletedCustomerOrders = delOrders.rowCount ?? 0;
 
+    const custSnap = (
+      await client.query<{ name: string; code: string | null; phone: string | null; sales_rep_id: string | null }>(
+        `SELECT name, code, phone, sales_rep_id FROM customers WHERE id=$1 AND company_id=$2`,
+        [customerId, companyId],
+      )
+    ).rows[0];
+
     await client.query(`DELETE FROM party_activity_logs WHERE company_id=$1 AND party_type='CUSTOMER' AND party_id=$2`, [
       companyId,
       customerId,
@@ -357,6 +365,35 @@ export async function purgeCustomerAccount(
     if (!delCustomer.rows.length) {
       throw Object.assign(new Error('تعذر حذف العميل'), { code: 'NOT_FOUND' });
     }
+
+    await recordPartyAuditEvent(client, {
+      companyId,
+      userId,
+      partyType: 'CUSTOMER',
+      partyId: customerId,
+      partyName: custSnap?.name ?? '—',
+      partyCode: custSnap?.code ?? null,
+      partyPhone: custSnap?.phone ?? null,
+      salesRepId: custSnap?.sales_rep_id ?? null,
+      action: 'PARTY_DELETED',
+      categoryGroup: 'ADMIN',
+      entityType: 'customer',
+      entityId: customerId,
+      referenceType: 'CUSTOMER',
+      referenceId: customerId,
+      referenceNo: custSnap?.code ?? null,
+      status: 'DELETED',
+      description: `حذف حساب العميل: ${custSnap?.name ?? customerId} (فواتير محذوفة: ${summary.deletedSalesInvoices}، سندات محذوفة: ${summary.deletedVouchers})`,
+      before: {
+        name: custSnap?.name ?? null,
+        code: custSnap?.code ?? null,
+        phone: custSnap?.phone ?? null,
+        deletedSalesInvoices: summary.deletedSalesInvoices,
+        deletedVouchers: summary.deletedVouchers,
+        deletedReturnInvoices: summary.deletedReturnInvoices,
+      },
+      after: { deleted: true },
+    });
 
     await client.query('COMMIT');
     return summary;

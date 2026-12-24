@@ -6,6 +6,7 @@ import { postCustomerOpeningBalance } from './customerOpeningBalanceService.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { ensureCompanyOpeningBalanceGlAccount, getGlAccountIdByKey, GL_KEYS } from './glCoaService.js';
 import { todayYmd } from '../utils/businessDate.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'DUPLICATE';
 
@@ -345,6 +346,16 @@ export async function importLegacyStatementAsRealRecords(
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb) RETURNING id`,
     [input.companyId, input.customerId, input.fileName.trim(), input.rows.length, openingDebit, openingCredit, round2(totals.d), round2(totals.c), input.userId, currencyCode,
       JSON.stringify({ invoicesCreated, journalEntriesCreated, openingBalancePosted, recordedAsEntries, skipped })]);
+
+  await recordPartyAuditEvent(client, {
+    companyId: input.companyId, userId: input.userId, partyType: 'CUSTOMER', partyId: input.customerId, partyName: customerName,
+    action: 'LEGACY_STATEMENT_IMPORT', categoryGroup: 'FINANCIAL', entityType: 'customer_legacy_statement_batch', entityId: batch.rows[0].id,
+    referenceType: 'LEGACY_STATEMENT_IMPORT', referenceId: batch.rows[0].id, referenceNo: input.fileName.trim(),
+    status: 'CONFIRMED', amount: Math.max(round2(totals.d), round2(totals.c), openingDebit, openingCredit), currencyCode,
+    description: `استيراد كشف حساب قديم: ${input.fileName.trim()} (${invoicesCreated} فواتير، ${journalEntriesCreated} قيود)`,
+    after: { fileName: input.fileName.trim(), invoicesCreated, journalEntriesCreated, openingBalancePosted, totalDebit: round2(totals.d), totalCredit: round2(totals.c), currencyCode },
+    eventKey: `LGC_IMP:${batch.rows[0].id}`,
+  });
 
   return { invoicesCreated, journalEntriesCreated, openingBalancePosted, skipped, rateSource, recordedAsEntries, batchId: batch.rows[0].id, ...(input.completeMissing ? { alreadyPresent } : {}) };
 }

@@ -14,6 +14,8 @@ import { getPartyMetaSummary, type PartyMetaSummaryRow } from '../lib/api/partyM
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { getPartyBalances, type PartyBalanceRow, type PartyBalancesResult } from '../lib/api/partyBalancesApi';
 import { canEditDirectUser, canSeeFinanceUser } from '../lib/priceAccess';
+import { canAccessRoute } from '../lib/permissionNav';
+import { History } from 'lucide-react';
 import { CustomerOpeningImportModal } from '../components/customers/CustomerOpeningImportModal';
 import { CustomerCategoriesModal } from '../components/customers/CustomerCategoriesModal';
 import {
@@ -232,6 +234,7 @@ export const Suppliers = () => {
                 <PartyLocations kind="suppliers" partyId={s.id} initialCount={meta[s.id]?.locationCount ?? 0} canEdit={canEditParty} onChanged={loadMeta} />
                 <WhatsAppButton phone={s.phone} compact />
                 {canFin && <Link to={`/suppliers/statement?supplierId=${s.id}`} className="p-1.5 text-indigo-600 bg-indigo-50 rounded-lg" title="كشف الحساب"><FileText className="w-4 h-4" /></Link>}
+                {canAccessRoute(me, '/suppliers/log') && <Link to={`/suppliers/log?partyId=${s.id}`} data-testid="supplier-audit-log-btn" className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-bold text-[#4C3890] bg-purple-50 rounded-lg"><History className="w-3.5 h-3.5" /> سجل العمليات</Link>}
                 <button onClick={() => setFileTarget(s)} data-testid="supplier-file-open" className="px-2 py-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 rounded-lg">الملف</button>
                 <button onClick={() => openEdit(s)} className="p-1.5 text-slate-500 bg-slate-100 rounded-lg" title={t('table.editActionTitle')}><Pencil className="w-4 h-4" /></button>
               </div>
@@ -285,6 +288,7 @@ export const Suppliers = () => {
                       {s.is_processing_party && <Link to={`/suppliers/${s.id}/external`} className="rounded-lg bg-indigo-50 px-2 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100">المصنعية</Link>}
                       {s.is_processing_party && unlinked.has(s.id) && <span className="rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-800" title="لم تُربط به خدمات مصنعية بعد">بلا خدمات</span>}
                       <button onClick={() => setFileTarget(s)} data-testid="supplier-file-open" className="px-2 py-1 text-xs font-bold text-indigo-700 bg-indigo-50 rounded-lg hover:bg-indigo-100">الملف</button>
+                      {canAccessRoute(me, '/suppliers/log') && <Link to={`/suppliers/log?partyId=${s.id}`} data-testid="supplier-audit-log-btn" title="سجل العمليات" className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold text-[#4C3890] bg-purple-50 rounded-lg hover:bg-purple-100"><History className="w-3.5 h-3.5" /> سجل العمليات</Link>}
                       <button onClick={() => openEdit(s)} title={t('table.editActionTitle')} className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition">
                         <Pencil className="w-4 h-4" />
                       </button>

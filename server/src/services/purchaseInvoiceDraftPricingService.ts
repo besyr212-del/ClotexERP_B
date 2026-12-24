@@ -3,6 +3,7 @@ import { allocateHeaderDiscountToLines, grossLineTotal, round2 } from './invoice
 import { paymentStatuses } from './salesInvoiceService.js';
 import { computeDraftTotals, type AmountMode } from './salesInvoiceDraftPricingService.js';
 import { insertPartyActivityLog } from './partyActivityLogService.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 const round4 = (n: number) => Math.round((Number(n) || 0) * 10000) / 10000;
 const fail = (message: string, code: string): never => { throw Object.assign(new Error(message), { code }); };
@@ -79,10 +80,22 @@ export async function applyDraftPurchasePricing(
       pay.remaining, usd(pay.remaining), pay.paymentStatus, userId]);
 
   const party = (await client.query<{ name: string }>(`SELECT name FROM suppliers WHERE id=$1 AND company_id=$2`, [inv.supplier_id, companyId])).rows[0];
-  await insertPartyActivityLog(client, {
+  const desc = `تسعير مسودة شراء ${inv.invoice_no}: المجموع ${subtotal}، حسم ${discountTotal}، ضريبة ${taxTotal}، الصافي ${total} ${inv.currency_code}`;
+  const partyLogId = await insertPartyActivityLog(client, {
     companyId, partyType: 'SUPPLIER', partyId: String(inv.supplier_id), partyName: party?.name ?? '', activityType: 'PRICE_EDIT',
-    description: `تسعير مسودة شراء ${inv.invoice_no}: المجموع ${subtotal}، حسم ${discountTotal}، ضريبة ${taxTotal}، الصافي ${total} ${inv.currency_code}`,
+    description: desc,
     userId, referenceType: 'PURCHASE_INVOICE', referenceId: invoiceId, referenceNo: String(inv.invoice_no), amount: total, currencyCode: String(inv.currency_code),
+  });
+  await recordPartyAuditEvent(client, {
+    companyId, userId, partyType: 'SUPPLIER', partyId: String(inv.supplier_id), partyName: party?.name ?? '',
+    action: 'PRICE_EDIT', categoryGroup: 'FINANCIAL', entityType: 'purchase_invoice', entityId: invoiceId,
+    referenceType: 'PURCHASE_INVOICE', referenceId: invoiceId, referenceNo: String(inv.invoice_no),
+    status: 'DRAFT', amount: total, currencyCode: String(inv.currency_code),
+    financialDelta: round2(-(total - Number(inv.total_amount || 0))),
+    reason: input.note?.trim() || null, description: desc,
+    before: { subtotal: Number(inv.subtotal || 0), discountTotal: Number(inv.discount_total || 0), taxTotal: Number(inv.tax_total || 0), totalAmount: Number(inv.total_amount || 0) },
+    after: { subtotal, discountTotal, taxTotal, totalAmount: total },
+    partyLogId,
   });
   return { subtotal, discountTotal, taxTotal, total, paid, remaining: pay.remaining, paymentStatus: pay.paymentStatus };
 }

@@ -9,6 +9,7 @@ import { ensureCompanyInvoiceGlAccounts, getGlAccountIdByKey, GL_KEYS } from './
 import { ensureCompanyExternalJobCoa } from './glCoaService.js';
 import { applyCostLoads, computeInvoiceAdjust, planCostLoads, type LoadPlan, type SoldCostPolicy } from './externalMfgService.js';
 import { insertScopedAddedBillingLine, loadDocumentJobAndRolls, serviceScopeSchema } from './externalBillingAddService.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 /**
  * تعديل فاتورة مصنعية معتمدة مع بقاء رقمها وتاريخها وارتباطاتها: الفاتورة تُحدَّث بقيمتها الحالية، والفرق يُرحَّل بقيد تسوية
@@ -484,9 +485,28 @@ export async function reviseServiceInvoice(
   await db.query(
     `UPDATE external_service_invoice_revisions SET entry_id=$2, after_state=$3::jsonb, effects=$4::jsonb WHERE id=$1`,
     [rev.id, entryId, JSON.stringify({ supplierInvoiceNo, notes, discountSpec: discount, taxSpec: tax, ...after, units: snapUnits(afterUnits) }), JSON.stringify(result)]);
-  await insertAuditLog(db, {
-    companyId, userId, action: 'SERVICE_INVOICE_REVISED', entityType: 'external_service_invoice', entityId: invoiceId,
-    details: { reason: input.reason, revisionNo: result.revisionNo, totalBefore: before.total, totalAfter: after.total, currency: cur, entryNo, gl: result.gl },
+  await recordPartyAuditEvent(db, {
+    companyId,
+    userId,
+    partyType: 'SUPPLIER',
+    partyId: inv.supplier_id,
+    action: 'SERVICE_INVOICE_REVISED',
+    categoryGroup: 'FINANCIAL',
+    entityType: 'external_service_invoice',
+    entityId: invoiceId,
+    referenceType: 'EXTERNAL_SERVICE_INVOICE',
+    referenceId: invoiceId,
+    referenceNo: inv.invoice_no,
+    status: 'CONFIRMED',
+    amount: after.total,
+    currencyCode: cur,
+    financialDelta: round2(-delta),
+    reason: input.reason,
+    description: `تعديل فاتورة خدمات مصنعية ${inv.invoice_no} (تعديل ${result.revisionNo}) من ${before.total} إلى ${after.total} ${cur}`,
+    before: { total: before.total, currencyCode: cur },
+    after: { total: after.total, currencyCode: cur, revisionNo: result.revisionNo },
+    eventKey: `ESI_REV:${invoiceId}:${result.revisionNo}`,
+    extra: { revisionNo: result.revisionNo, totalBefore: before.total, totalAfter: after.total, currency: cur, entryNo, gl: result.gl },
   });
   return result;
 }

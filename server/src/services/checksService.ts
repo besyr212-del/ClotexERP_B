@@ -6,6 +6,7 @@ import { todayYmd, daysUntilYmd } from '../utils/businessDate.js';
 import { postCheckDepositToGl, postCheckReturnToGl, postEndorsedCheckReturnToGl, postEndorsedCheckCollectedToGl, postOpeningCheckDepositToGl, postOpeningCheckReturnToGl } from './glPostingService.js';
 
 import { postCollectionFee, postReturnFee, resolveCheckParties, type FeeBearer } from './checkFeesService.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'INVALID_STATE' | 'CONFLICT';
 
@@ -68,12 +69,14 @@ const CHECK_SELECT = `
 export async function insertStatusHistory(
   client: PoolClient,
   input: { checkId: string; fromStatus: string | null; toStatus: string; note?: string | null; userId: string | null },
-): Promise<void> {
-  await client.query(
+): Promise<string> {
+  const r = await client.query<{ id: string }>(
     `INSERT INTO check_status_history (check_id, from_status, to_status, note, changed_by_user_id)
-     VALUES ($1,$2,$3,$4,$5)`,
+     VALUES ($1,$2,$3,$4,$5)
+     RETURNING id`,
     [input.checkId, input.fromStatus, input.toStatus, input.note ?? null, input.userId],
   );
+  return r.rows[0].id;
 }
 
 export type CreateCheckInput = {
@@ -148,10 +151,32 @@ export async function createCheck(client: PoolClient, input: CreateCheckInput): 
     ],
   );
   const check = row.rows[0];
-  await insertStatusHistory(client, {
+  const histId = await insertStatusHistory(client, {
     checkId: check.id, fromStatus: null, toStatus: 'RECEIVED', userId: input.userId,
     note: kind === 'OPENING' ? `شيك افتتاحي — ${input.openingPreDeducted ? 'مخصوم مسبقاً من رصيد العميل' : 'غير مخصوم من رصيد العميل'} (لا أثر محاسبي عند التسجيل)` : null,
   });
+  if (input.partyType === 'CUSTOMER' || input.partyType === 'SUPPLIER') {
+    await recordPartyAuditEvent(client, {
+      companyId: input.companyId,
+      userId: input.userId,
+      partyType: input.partyType,
+      partyId: input.partyId ?? null,
+      partyName: input.partyName?.trim() || null,
+      action: 'CHECK_CREATED',
+      categoryGroup: 'FINANCIAL',
+      entityType: 'check',
+      entityId: check.id,
+      referenceType: 'CHECK',
+      referenceId: check.id,
+      referenceNo: check.check_no,
+      status: 'ACTIVE',
+      amount: Number(check.amount),
+      currencyCode: check.currency_code,
+      description: `استلام شيك رقم ${check.check_no} (${check.bank_name}) بمبلغ ${check.amount} ${check.currency_code}`,
+      after: { checkNo: check.check_no, bankName: check.bank_name, amount: Number(check.amount), currencyCode: check.currency_code, dueDate: check.due_date, checkKind: kind },
+      eventKey: `CHK_HIST:${histId}`,
+    });
+  }
   if (input.imageData) {
     // الصورة الأولى تُحفظ أيضاً كأصل في check_images كي يمكن تعديلها لاحقاً دون فقدان الأصل.
     await client.query(
@@ -227,10 +252,34 @@ export async function replaceReturnedCheck(
   if (input.kind !== 'LEFT_ON_CUSTOMER' && !input.referenceId && !input.note?.trim()) fail('اذكر مرجع السداد (سند/شيك جديد) أو ملاحظة', 'VALIDATION');
   const dup = await client.query(`SELECT 1 FROM check_replacements WHERE company_id=$1 AND returned_check_id=$2`, [input.companyId, input.checkId]);
   if (dup.rows.length) fail('سُجّلت معالجة لهذا الشيك مسبقاً', 'CONFLICT');
-  await client.query(
-    `INSERT INTO check_replacements (company_id, returned_check_id, kind, reference_type, reference_id, note, created_by_user_id) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+  const repIns = await client.query<{ id: string }>(
+    `INSERT INTO check_replacements (company_id, returned_check_id, kind, reference_type, reference_id, note, created_by_user_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
     [input.companyId, input.checkId, input.kind, input.referenceType ?? null, input.referenceId ?? null, input.note?.trim() || null, input.userId]);
   await insertStatusHistory(client, { checkId: input.checkId, fromStatus: 'RETURNED', toStatus: 'RETURNED', note: `${REPLACEMENT_LABELS[input.kind]}${input.note ? ' — ' + input.note : ''}`, userId: input.userId });
+  if (check.party_type === 'CUSTOMER' || check.party_type === 'SUPPLIER') {
+    await recordPartyAuditEvent(client, {
+      companyId: input.companyId,
+      userId: input.userId,
+      partyType: check.party_type,
+      partyId: check.party_id,
+      partyName: check.party_name,
+      action: 'CHECK_REPLACED',
+      categoryGroup: 'FINANCIAL',
+      entityType: 'check',
+      entityId: input.checkId,
+      referenceType: 'CHECK',
+      referenceId: input.checkId,
+      referenceNo: check.check_no,
+      status: 'CONFIRMED',
+      amount: Number(check.amount),
+      currencyCode: check.currency_code,
+      reason: input.note?.trim() || null,
+      description: `معالجة الشيك المرتجع رقم ${check.check_no}: ${REPLACEMENT_LABELS[input.kind]}`,
+      before: { status: 'RETURNED' },
+      after: { replacementKind: input.kind, amount: Number(check.amount), currencyCode: check.currency_code },
+      eventKey: `CHK_REP:${repIns.rows[0].id}`,
+    });
+  }
 }
 
 export async function listChecks(
@@ -392,7 +441,17 @@ async function returnOpeningCheck(
                amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
     [check.id, input.companyId],
   );
-  await insertStatusHistory(client, { checkId: check.id, fromStatus: check.status, toStatus: 'RETURNED', note: input.note ?? 'ارتجاع شيك افتتاحي', userId: input.userId });
+  const histId = await insertStatusHistory(client, { checkId: check.id, fromStatus: check.status, toStatus: 'RETURNED', note: input.note ?? 'ارتجاع شيك افتتاحي', userId: input.userId });
+  if (check.party_type === 'CUSTOMER' || check.party_type === 'SUPPLIER') {
+    await recordPartyAuditEvent(client, {
+      companyId: input.companyId, userId: input.userId, partyType: check.party_type, partyId: check.party_id, partyName: check.party_name,
+      action: 'CHECK_RETURNED', categoryGroup: 'FINANCIAL', entityType: 'check', entityId: check.id,
+      referenceType: 'CHECK', referenceId: check.id, referenceNo: check.check_no, status: 'CANCELLED',
+      amount: Number(check.amount), currencyCode: check.currency_code, reason: input.note ?? null,
+      description: `ارتجاع شيك افتتاحي رقم ${check.check_no} (${check.amount} ${check.currency_code})`,
+      before: { status: check.status }, after: { status: 'RETURNED' }, eventKey: `CHK_HIST:${histId}`,
+    });
+  }
   return updated.rows[0];
 }
 
@@ -417,7 +476,17 @@ export async function depositCheck(
                amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
     [check.id, input.companyId, input.bankCashboxId],
   );
-  await insertStatusHistory(client, { checkId: check.id, fromStatus: 'RECEIVED', toStatus: 'DEPOSITED', note: `إيداع بنكي بتاريخ ${input.depositDate ?? todayYmd()} — تحت التحصيل (لا أثر محاسبي حتى تأكيد التحصيل)`, userId: input.userId });
+  const histId = await insertStatusHistory(client, { checkId: check.id, fromStatus: 'RECEIVED', toStatus: 'DEPOSITED', note: `إيداع بنكي بتاريخ ${input.depositDate ?? todayYmd()} — تحت التحصيل (لا أثر محاسبي حتى تأكيد التحصيل)`, userId: input.userId });
+  if (check.party_type === 'CUSTOMER' || check.party_type === 'SUPPLIER') {
+    await recordPartyAuditEvent(client, {
+      companyId: input.companyId, userId: input.userId, partyType: check.party_type, partyId: check.party_id, partyName: check.party_name,
+      action: 'CHECK_DEPOSITED', categoryGroup: 'FINANCIAL', entityType: 'check', entityId: check.id,
+      referenceType: 'CHECK', referenceId: check.id, referenceNo: check.check_no, status: 'PENDING',
+      amount: Number(check.amount), currencyCode: check.currency_code,
+      description: `إيداع شيك رقم ${check.check_no} بالبنك (${check.amount} ${check.currency_code})`,
+      before: { status: 'RECEIVED' }, after: { status: 'DEPOSITED' }, eventKey: `CHK_HIST:${histId}`,
+    });
+  }
   return updated.rows[0];
 }
 
@@ -500,10 +569,20 @@ export async function markCheckCleared(
                amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
     [check.id, input.companyId],
   );
-  await insertStatusHistory(client, {
+  const clearHistId = await insertStatusHistory(client, {
     checkId: check.id, fromStatus: check.status, toStatus: 'CLEARED',
     note: check.status === 'PAID_OUT' ? `تحصيل لدى المورد: اندفع الشيك المظهّر${input.note ? ' — ' + input.note : ''}` : null, userId: input.userId,
   });
+  if (check.party_type === 'CUSTOMER' || check.party_type === 'SUPPLIER') {
+    await recordPartyAuditEvent(client, {
+      companyId: input.companyId, userId: input.userId, partyType: check.party_type, partyId: check.party_id, partyName: check.party_name,
+      action: 'CHECK_CLEARED', categoryGroup: 'FINANCIAL', entityType: 'check', entityId: check.id,
+      referenceType: 'CHECK', referenceId: check.id, referenceNo: check.check_no, status: 'CONFIRMED',
+      amount: Number(check.amount), currencyCode: check.currency_code, reason: input.note ?? null,
+      description: `تحصيل شيك رقم ${check.check_no} (${check.amount} ${check.currency_code})`,
+      before: { status: check.status }, after: { status: 'CLEARED' }, eventKey: `CHK_HIST:${clearHistId}`,
+    });
+  }
   return updated.rows[0];
 }
 
@@ -573,7 +652,27 @@ async function returnCheckCore(
                  amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
       [check.id, input.companyId, !posted],
     );
-    await insertStatusHistory(client, { checkId: check.id, fromStatus: 'PAID_OUT', toStatus: 'RETURNED', note: input.note ?? (posted ? 'ارتدّ الشيك المظهّر: أُعيدت ذمة العميل والمورد' : 'إقفال: ارتدّ الشيك المُعطى للمستفيد'), userId: input.userId });
+    const histId = await insertStatusHistory(client, { checkId: check.id, fromStatus: 'PAID_OUT', toStatus: 'RETURNED', note: input.note ?? (posted ? 'ارتدّ الشيك المظهّر: أُعيدت ذمة العميل والمورد' : 'إقفال: ارتدّ الشيك المُعطى للمستفيد'), userId: input.userId });
+    if (check.party_type === 'CUSTOMER' || check.party_type === 'SUPPLIER') {
+      await recordPartyAuditEvent(client, {
+        companyId: input.companyId, userId: input.userId, partyType: check.party_type, partyId: check.party_id, partyName: check.party_name,
+        action: 'CHECK_RETURNED', categoryGroup: 'FINANCIAL', entityType: 'check', entityId: check.id,
+        referenceType: 'CHECK', referenceId: check.id, referenceNo: check.check_no, status: 'CANCELLED',
+        amount: Number(check.amount), currencyCode: check.currency_code, reason: input.note ?? null,
+        description: `ارتجاع شيك مظهّر رقم ${check.check_no} (${check.amount} ${check.currency_code})`,
+        before: { status: 'PAID_OUT' }, after: { status: 'RETURNED' }, eventKey: `CHK_HIST:${histId}`,
+      });
+    }
+    if (payeeOk && (ep!.party_type !== check.party_type || ep!.party_id !== check.party_id)) {
+      await recordPartyAuditEvent(client, {
+        companyId: input.companyId, userId: input.userId, partyType: ep!.party_type as 'CUSTOMER' | 'SUPPLIER', partyId: ep!.party_id,
+        action: 'CHECK_RETURNED', categoryGroup: 'FINANCIAL', entityType: 'check', entityId: check.id,
+        referenceType: 'CHECK', referenceId: check.id, referenceNo: check.check_no, status: 'CANCELLED',
+        amount: Number(check.amount), currencyCode: check.currency_code, reason: input.note ?? null,
+        description: `ارتجاع شيك مظهّر رقم ${check.check_no} (${check.amount} ${check.currency_code})`,
+        before: { status: 'PAID_OUT' }, after: { status: 'RETURNED' }, eventKey: `CHK_END_RET:${check.id}:${histId}`,
+      });
+    }
     return closed.rows[0];
   }
   // ارتداد بعد التحصيل النهائي: مسموح لشيك حُصِّل فعلاً في البنك (حركة CHECK_DEPOSIT) — يُعاد دين العميل ويُخرَج المبلغ من البنك.
@@ -596,7 +695,17 @@ async function returnCheckCore(
                  amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
       [check.id, input.companyId],
     );
-    await insertStatusHistory(client, { checkId: check.id, fromStatus: check.status, toStatus: 'RETURNED', note: input.note ?? 'ارتجاع قبل التحصيل — لم تُخصم قيمته سابقاً فلا أثر محاسبي', userId: input.userId });
+    const histId = await insertStatusHistory(client, { checkId: check.id, fromStatus: check.status, toStatus: 'RETURNED', note: input.note ?? 'ارتجاع قبل التحصيل — لم تُخصم قيمته سابقاً فلا أثر محاسبي', userId: input.userId });
+    if (check.party_type === 'CUSTOMER' || check.party_type === 'SUPPLIER') {
+      await recordPartyAuditEvent(client, {
+        companyId: input.companyId, userId: input.userId, partyType: check.party_type, partyId: check.party_id, partyName: check.party_name,
+        action: 'CHECK_RETURNED', categoryGroup: 'FINANCIAL', entityType: 'check', entityId: check.id,
+        referenceType: 'CHECK', referenceId: check.id, referenceNo: check.check_no, status: 'CANCELLED',
+        amount: Number(check.amount), currencyCode: check.currency_code, reason: input.note ?? null,
+        description: `ارتجاع شيك رقم ${check.check_no} (${check.amount} ${check.currency_code})`,
+        before: { status: check.status }, after: { status: 'RETURNED' }, eventKey: `CHK_HIST:${histId}`,
+      });
+    }
     return closed.rows[0];
   }
 
@@ -655,7 +764,17 @@ async function returnCheckCore(
                amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
     [check.id, input.companyId],
   );
-  await insertStatusHistory(client, { checkId: check.id, fromStatus: check.status, toStatus: 'RETURNED', note: input.note ?? null, userId: input.userId });
+  const histId = await insertStatusHistory(client, { checkId: check.id, fromStatus: check.status, toStatus: 'RETURNED', note: input.note ?? null, userId: input.userId });
+  if (check.party_type === 'CUSTOMER' || check.party_type === 'SUPPLIER') {
+    await recordPartyAuditEvent(client, {
+      companyId: input.companyId, userId: input.userId, partyType: check.party_type, partyId: check.party_id, partyName: check.party_name,
+      action: 'CHECK_RETURNED', categoryGroup: 'FINANCIAL', entityType: 'check', entityId: check.id,
+      referenceType: 'CHECK', referenceId: check.id, referenceNo: check.check_no, status: 'CANCELLED',
+      amount: Number(check.amount), currencyCode: check.currency_code, reason: input.note ?? null,
+      description: `ارتجاع شيك رقم ${check.check_no} (${check.amount} ${check.currency_code})`,
+      before: { status: check.status }, after: { status: 'RETURNED' }, eventKey: `CHK_HIST:${histId}`,
+    });
+  }
   return updated.rows[0];
 }
 
@@ -666,12 +785,39 @@ export async function updateCheckBeneficiary(companyId: string, userId: string, 
   const client = await getPool().connect();
   try {
     await client.query('BEGIN');
-    const cur = (await client.query<{ check_no: string; beneficiary_name: string | null }>('SELECT check_no, beneficiary_name FROM checks WHERE id=$1 AND company_id=$2 FOR UPDATE', [checkId, companyId])).rows[0];
+    const cur = (await client.query<{ check_no: string; beneficiary_name: string | null; party_type: string | null; party_id: string | null; party_name: string | null; amount: string; currency_code: string }>(
+      'SELECT check_no, beneficiary_name, party_type, party_id, party_name, amount, currency_code FROM checks WHERE id=$1 AND company_id=$2 FOR UPDATE',
+      [checkId, companyId],
+    )).rows[0];
     if (!cur) throw Object.assign(new Error('الشيك غير موجود'), { code: 'NOT_FOUND' });
     if ((cur.beneficiary_name ?? null) !== name) {
       await client.query('UPDATE checks SET beneficiary_name=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [checkId, companyId, name]);
-      const { insertAuditLog } = await import('./auditLogService.js');
-      await insertAuditLog(client, { companyId, userId, action: 'CHECK_BENEFICIARY_EDITED', entityType: 'check', entityId: checkId, details: { checkNo: cur.check_no, before: { beneficiaryName: cur.beneficiary_name }, after: { beneficiaryName: name } } });
+      if (cur.party_type === 'CUSTOMER' || cur.party_type === 'SUPPLIER') {
+        await recordPartyAuditEvent(client, {
+          companyId,
+          userId,
+          partyType: cur.party_type,
+          partyId: cur.party_id,
+          partyName: cur.party_name,
+          action: 'CHECK_BENEFICIARY_EDITED',
+          categoryGroup: 'ADMIN',
+          entityType: 'check',
+          entityId: checkId,
+          referenceType: 'CHECK',
+          referenceId: checkId,
+          referenceNo: cur.check_no,
+          status: 'ACTIVE',
+          amount: Number(cur.amount),
+          currencyCode: cur.currency_code,
+          description: `تعديل اسم المستفيد للشيك رقم ${cur.check_no}`,
+          before: { beneficiaryName: cur.beneficiary_name },
+          after: { beneficiaryName: name },
+          extra: { checkNo: cur.check_no },
+        });
+      } else {
+        const { insertAuditLog } = await import('./auditLogService.js');
+        await insertAuditLog(client, { companyId, userId, action: 'CHECK_BENEFICIARY_EDITED', entityType: 'check', entityId: checkId, details: { checkNo: cur.check_no, before: { beneficiaryName: cur.beneficiary_name }, after: { beneficiaryName: name } } });
+      }
     }
     await client.query('COMMIT');
     return { id: checkId, beneficiary_name: name };

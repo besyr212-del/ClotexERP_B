@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { CUSTOMER_LEDGER, SUPPLIER_LEDGER } from './partyBalancesService.js';
 import { insertPartyActivityLog } from './partyActivityLogService.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 import { GL_KEYS, getGlAccountIdByKey } from './glCoaService.js';
 import { lockInvoiceReservation } from './stockReservationInvoiceHooks.js';
 
@@ -176,11 +177,39 @@ export async function applyInvoicePriceEdit(
     }
   }
 
-  await insertPartyActivityLog(client, {
+  const desc = `تعديل أسعار ${c.noun} ${pv.invoiceNo}: ${changed.length} بند — الإجمالي من ${t.oldTotal} إلى ${t.newTotal} ${pv.currency}`
+    + ` (${changed.map((l) => `${l.description || `#${l.lineNo}`}: ${l.oldPrice}→${l.newPrice}`).join('، ').slice(0, 400)})`;
+  const partyLogId = await insertPartyActivityLog(client, {
     companyId, partyType: c.partyType, partyId: pv.partyId, partyName: pv.partyName, activityType: 'PRICE_EDIT',
-    description: `تعديل أسعار ${c.noun} ${pv.invoiceNo}: ${changed.length} بند — الإجمالي من ${t.oldTotal} إلى ${t.newTotal} ${pv.currency}`
-      + ` (${changed.map((l) => `${l.description || `#${l.lineNo}`}: ${l.oldPrice}→${l.newPrice}`).join('، ').slice(0, 400)})`,
+    description: desc,
     userId, referenceType: c.glSource, referenceId: invoiceId, referenceNo: pv.invoiceNo, amount: t.diff, currencyCode: pv.currency,
+  });
+  await recordPartyAuditEvent(client, {
+    companyId,
+    userId,
+    partyType: c.partyType,
+    partyId: pv.partyId,
+    partyName: pv.partyName,
+    action: 'PRICE_EDIT',
+    categoryGroup: 'FINANCIAL',
+    entityType: kind === 'SALES' ? 'sales_invoice' : 'purchase_invoice',
+    entityId: invoiceId,
+    referenceType: kind === 'SALES' ? 'SALE_INVOICE' : 'PURCHASE_INVOICE',
+    referenceId: invoiceId,
+    referenceNo: pv.invoiceNo,
+    status: 'CONFIRMED',
+    amount: t.newTotal,
+    currencyCode: pv.currency,
+    financialDelta: c.partyType === 'CUSTOMER' ? t.diff : -t.diff,
+    reason: note?.trim() || null,
+    description: desc,
+    before: { totalAmount: t.oldTotal, currencyCode: pv.currency },
+    after: {
+      totalAmount: t.newTotal,
+      currencyCode: pv.currency,
+      editedLines: changed.slice(0, 20).map((l) => ({ lineNo: l.lineNo, oldPrice: l.oldPrice, newPrice: l.newPrice })),
+    },
+    partyLogId,
   });
   const { _raw, ...out } = pv;
   void _raw;

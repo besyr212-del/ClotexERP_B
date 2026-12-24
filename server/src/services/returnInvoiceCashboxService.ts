@@ -81,6 +81,7 @@ export async function applyReturnCashRefundCashbox(
     partyId: string;
     partyName: string;
     userId: string | null;
+    skipActivityLog?: boolean;
   },
 ): Promise<void> {
   const amt = round2(input.amount);
@@ -142,20 +143,22 @@ export async function applyReturnCashRefundCashbox(
     [input.cashboxId, input.companyId, next],
   );
 
-  await insertPartyActivityLog(client, {
-    companyId: input.companyId,
-    partyType: input.partyType,
-    partyId: input.partyId,
-    partyName: input.partyName,
-    activityType: 'RETURN',
-    description: isSalesRefund ? `رد نقدي — مرتجع ${input.returnNo}` : `استرداد نقدي — مرتجع ${input.returnNo}`,
-    userId: input.userId,
-    referenceType: 'RETURN_INVOICE',
-    referenceId: input.returnInvoiceId,
-    referenceNo: input.returnNo,
-    amount: amt,
-    currencyCode: input.currencyCode,
-  });
+  if (!input.skipActivityLog) {
+    await insertPartyActivityLog(client, {
+      companyId: input.companyId,
+      partyType: input.partyType,
+      partyId: input.partyId,
+      partyName: input.partyName,
+      activityType: 'RETURN',
+      description: isSalesRefund ? `رد نقدي — مرتجع ${input.returnNo}` : `استرداد نقدي — مرتجع ${input.returnNo}`,
+      userId: input.userId,
+      referenceType: 'RETURN_INVOICE',
+      referenceId: input.returnInvoiceId,
+      referenceNo: input.returnNo,
+      amount: amt,
+      currencyCode: input.currencyCode,
+    });
+  }
 }
 
 /**

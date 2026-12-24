@@ -6,6 +6,7 @@ import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { ensureCompanyInvoiceGlAccounts, getGlAccountIdByKey, GL_KEYS } from './glCoaService.js';
 import { postCustomerDiscountToGl, reverseCustomerDiscountGl } from './glPostingService.js';
 import { insertPartyActivityLog } from './partyActivityLogService.js';
+import { recordPartyAuditEvent } from './partyAuditLogService.js';
 import { getCustomerStatement } from './partyStatementService.js';
 
 function round2(n: number): number {
@@ -150,7 +151,7 @@ export async function createCustomerDiscount(
       [discount.id, companyId, journalEntryId],
     );
 
-    await insertPartyActivityLog(client, {
+    const createLogId = await insertPartyActivityLog(client, {
       companyId,
       partyType: 'CUSTOMER',
       partyId: customerId,
@@ -163,6 +164,30 @@ export async function createCustomerDiscount(
       referenceNo: discountNo,
       amount,
       currencyCode,
+    });
+    await recordPartyAuditEvent(client, {
+      companyId,
+      userId,
+      approvedByUserId: userId,
+      partyType: 'CUSTOMER',
+      partyId: customerId,
+      partyName: customer.name,
+      action: 'CUSTOMER_DISCOUNT',
+      categoryGroup: 'FINANCIAL',
+      entityType: 'customer_discount',
+      entityId: discount.id,
+      referenceType: 'CUSTOMER_DISCOUNT',
+      referenceId: discount.id,
+      referenceNo: discountNo,
+      status: 'CONFIRMED',
+      amount,
+      currencyCode,
+      financialDelta: -amount,
+      reason: parsed.data.notes ?? null,
+      description: `منح حسم عميل ${discountNo} — ${description} (${amount} ${currencyCode})`,
+      after: { discountNo, amount, currencyCode },
+      eventKey: `DISC_CR:${discount.id}`,
+      partyLogId: createLogId,
     });
 
     await client.query('COMMIT');
@@ -220,7 +245,7 @@ export async function cancelCustomerDiscount(
       [discountId, companyId, parsed.data.reason.trim()],
     );
 
-    await insertPartyActivityLog(client, {
+    const cancelLogId = await insertPartyActivityLog(client, {
       companyId,
       partyType: 'CUSTOMER',
       partyId: discount.customer_id,
@@ -233,6 +258,30 @@ export async function cancelCustomerDiscount(
       referenceNo: discount.discount_no,
       amount: Number(discount.amount),
       currencyCode: discount.currency_code,
+    });
+    await recordPartyAuditEvent(client, {
+      companyId,
+      userId,
+      partyType: 'CUSTOMER',
+      partyId: discount.customer_id,
+      partyName: discount.customer_name,
+      action: 'CUSTOMER_DISCOUNT_CANCELLED',
+      categoryGroup: 'FINANCIAL',
+      entityType: 'customer_discount',
+      entityId: discount.id,
+      referenceType: 'CUSTOMER_DISCOUNT',
+      referenceId: discount.id,
+      referenceNo: discount.discount_no,
+      status: 'CANCELLED',
+      amount: Number(discount.amount),
+      currencyCode: discount.currency_code,
+      financialDelta: Number(discount.amount),
+      reason: parsed.data.reason.trim(),
+      description: `إلغاء حسم عميل ${discount.discount_no} — ${parsed.data.reason.trim()}`,
+      before: { status: 'CONFIRMED', amount: Number(discount.amount), currencyCode: discount.currency_code },
+      after: { status: 'CANCELLED' },
+      eventKey: `DISC_CA:${discount.id}`,
+      partyLogId: cancelLogId,
     });
 
     await client.query('COMMIT');
