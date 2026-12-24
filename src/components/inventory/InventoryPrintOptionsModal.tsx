@@ -74,7 +74,7 @@ export function InventoryPrintOptionsModal({ ctx, onClose }: { ctx: InventoryPri
   const printAllCartelaSticker = async () => { const rolls = ctx.loadAllColorRolls ? await ctx.loadAllColorRolls() : ctx.rolls; await printSticker(stickerColors(rolls)); };
 
   const btn = 'inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-black disabled:opacity-50';
-  return <div className="fixed inset-0 z-[210] flex items-center justify-center bg-black/40 p-3" role="dialog" aria-modal="true" dir="rtl" onClick={onClose}>
+  return <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-3" role="dialog" aria-modal="true" dir="rtl" onClick={onClose}>
     <div className="max-h-[94vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
       <div className="flex items-center justify-between border-b px-4 py-3"><div><b className="text-lg">خيارات الطباعة</b><p className="text-xs text-slate-500">{ctx.rolls.length.toLocaleString('en')} توب · {totalM.toLocaleString('en', { maximumFractionDigits: 2 })} م — حسب البحث والمستودع المختارين</p></div><button type="button" onClick={onClose} className="rounded-lg border p-2" aria-label="إغلاق"><X className="h-4 w-4" /></button></div>
 

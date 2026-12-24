@@ -174,7 +174,17 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
       if (requestId !== requestIdRef.current) return;
       const conflict=cartelaRes.status==='rejected' && cartelaRes.reason?.statusCode===409 ? cartelaRes.reason : null;
       if(conflict){
-        const choices=Array.isArray(conflict.body?.details)?conflict.body.details.map((m:Partial<CartelaColorLookupResult>)=>[m.serial_no,m.title,m.art_code,m.design_no].filter(Boolean).join(' · ')):[];
+        const stLabel = (s?: string) => s === 'active' ? 'فعالة' : s === 'paused' ? 'موقوفة' : s === 'cancelled' ? 'ملغاة' : s === 'replaced' ? 'مستبدلة' : '';
+        const choices=Array.isArray(conflict.body?.details)?conflict.body.details.map((m: Record<string, any>)=>[
+          m.serial_no,
+          m.title || 'هوية تاريخية محجوزة',
+          m.art_code,
+          m.design_no,
+          stLabel(m.lifecycle),
+          typeof m.color_count === 'number' ? `${m.color_count} لون` : '',
+          m.linked ? `مرتبطة: ${m.linked_item_name || ''}${m.linked_item_code ? ` (${m.linked_item_code})` : ''}` : (m.id ? 'غير مرتبطة بصنف' : ''),
+          m.created_at ? new Date(m.created_at).toLocaleDateString('ar') : '',
+        ].filter(Boolean).join(' · ')):[];
         setIdentityNotice([conflict.message,...choices].join('\n'));
         setRolls([]);setItems([]);setCartela(null);setSearched(false);return;
       }

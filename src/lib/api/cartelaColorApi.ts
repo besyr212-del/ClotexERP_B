@@ -42,6 +42,25 @@ export type CartelaColorSwatchPayload = {
   colorNo?: number;
 };
 
+export interface CartelaAmbiguousCandidate {
+  id?: string;
+  serial_no: string;
+  title?: string;
+  art_code?: string;
+  design_no?: string;
+  lifecycle?: string;
+  lifecycle_reason?: string;
+  barcode?: string;
+  recovered?: string;
+  color_count?: number;
+  created_at?: string | null;
+  linked?: boolean;
+  fabric_item_id?: string | null;
+  linked_item_name?: string | null;
+  linked_item_code?: string | null;
+  linked_item_stage?: string | null;
+}
+
 export type CartelaColorLookupResult = CartelaLabelDto & {
   recovered_token?: string;
   match_type: 'cartela' | 'color';

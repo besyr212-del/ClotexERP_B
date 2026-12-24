@@ -105,46 +105,42 @@ export async function lookupCartelaColorByScan(
   const scan = normalizeCartelaScanInput(rawScan);
   if (!scan) return null;
 
-  const fetchHit = async (sql: string, params: unknown[]) => {
-    const res = await db.query<{ cartela: Record<string, unknown>; color: Record<string, unknown> }>(sql, params);
-    return res.rows.length === 1 ? res.rows[0] : null;
-  };
-
   const baseSql = `SELECT to_jsonb(cl.*) AS cartela, to_jsonb(c.*) AS color
      FROM cartela_label_colors c
      JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
     WHERE c.company_id = $1`;
 
-  // 1) Strict exact barcode match (read-only — NEVER mutates barcode_code!)
-  let hit = await fetchHit(`${baseSql} AND upper(c.barcode_code) = $2 LIMIT 2`, [companyId, scan]);
-  if (hit) return hit;
-
-  hit = await fetchHit(
-    `${baseSql} AND upper(replace(c.barcode_code, ' ', '')) = $2 LIMIT 2`,
+  // 1) Strict normalized barcode match via cartela_token (read-only — NEVER mutates barcode_code!)
+  const exactRes = await db.query<{ cartela: Record<string, unknown>; color: Record<string, unknown> }>(
+    `${baseSql} AND cartela_token(c.barcode_code) = cartela_token($2) LIMIT 2`,
     [companyId, scan],
   );
-  if (hit) return hit;
+  if (exactRes.rows.length === 1) return exactRes.rows[0];
+  if (exactRes.rows.length > 1) return null;
 
   if (options?.barcodeOnly) return null;
 
-  const withdrawn = await db.query(`SELECT 1 FROM cartela_withdrawn_swatches WHERE company_id=$1 AND token=cartela_token($2)`,[companyId,scan]);
-  if(withdrawn.rows.length) return null;
+  const withdrawn = await db.query(`SELECT 1 FROM cartela_withdrawn_swatches WHERE company_id=$1 AND token=cartela_token($2)`, [companyId, scan]);
+  if (withdrawn.rows.length) return null;
   // 2) Legacy compatibility fallback (strictly read-only — NEVER overwrites printed barcode_code!)
-  hit = await fetchHit(
-    `${baseSql} AND upper(trim(cl.serial_no) || '-' || trim(c.color_code)) = $2 LIMIT 2`,
-    [companyId, scan],
-  );
-  if (hit) return hit;
-
   const dashIdx = scan.indexOf("-");
   if (dashIdx > 0) {
     const serial = scan.slice(0, dashIdx);
     const colorPart = scan.slice(dashIdx + 1);
-    hit = await fetchHit(
-      `${baseSql} AND trim(cl.serial_no) = $2 AND upper(trim(c.color_code)) = $3 LIMIT 2`,
+    const legConcat = await db.query<{ cartela: Record<string, unknown>; color: Record<string, unknown> }>(
+      `${baseSql} AND cartela_token(trim(cl.serial_no) || '-' || trim(c.color_code)) = cartela_token($2) LIMIT 2`,
+      [companyId, scan],
+    );
+    if (legConcat.rows.length === 1) return legConcat.rows[0];
+    if (legConcat.rows.length > 1) return null;
+
+    const legSplit = await db.query<{ cartela: Record<string, unknown>; color: Record<string, unknown> }>(
+      `${baseSql} AND cartela_token(cl.serial_no) = cartela_token($2) AND upper(trim(c.color_code)) = $3 LIMIT 2`,
       [companyId, serial, colorPart],
     );
-    if (hit) return hit;
+    if (legSplit.rows.length === 1) return legSplit.rows[0];
+    if (legSplit.rows.length > 1) return null;
+    return null;
   }
 
   const byColorOnly = await db.query<{ cartela: Record<string, unknown>; color: Record<string, unknown> }>(

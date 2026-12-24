@@ -187,7 +187,7 @@ export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialO
 
   return (
     <>
-      <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-3" role="dialog" aria-modal="true" data-testid="tree-colors-modal">
+      <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-3" role="dialog" aria-modal="true" data-testid="tree-colors-modal">
         <div className="flex max-h-[90vh] w-full max-w-2xl flex-col gap-3 overflow-hidden rounded-2xl bg-white p-5 shadow-2xl">
           <div className="flex items-start justify-between gap-3">
             <div>

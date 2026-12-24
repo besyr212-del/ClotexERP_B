@@ -131,7 +131,7 @@ export const CartelaStock: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5 p-4 md:p-6" dir="rtl">
+    <div className="space-y-5 p-4 md:p-6 pb-28" dir="rtl">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{t('stock.title')}</h1>

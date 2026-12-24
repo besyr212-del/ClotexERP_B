@@ -105,7 +105,7 @@ export const CartelaColorsIndex: React.FC = () => {
   const selectedRows = rows.filter((r) => picked.has(r.id));
 
   return (
-    <div className="space-y-4" dir="rtl">
+    <div className="space-y-4 pb-28" dir="rtl">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">ألوان الكارتيلات</h1>

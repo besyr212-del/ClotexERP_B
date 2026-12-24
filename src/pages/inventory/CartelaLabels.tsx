@@ -987,7 +987,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
 
   return (
-    <div className="max-w-[1800px] mx-auto space-y-3" dir="rtl">
+    <div className="max-w-[1800px] mx-auto space-y-3 pb-28" dir="rtl">
       {linkSuggestions.length > 0 && (
         <details className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2" role="alert" data-testid="link-suggestions-strip">
           <summary className="cursor-pointer text-sm font-black text-amber-900">تنبيه: {linkSuggestions.length} كارتيلة خارجية لها صنف مطابق بألوانه في شجرة التصنيف/المخزون ولم تُربط به — اربطها لتُقترح عليك ألوانها كألوان فرعية</summary>
@@ -1221,7 +1221,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                   <th className="p-2 text-right font-bold">ألوان جديدة</th>
                   <th className="p-2 text-right font-bold">تدقيق المخزون</th>
                   <th className="p-2 text-right font-bold">{t('registry.colUpdatedAt')}</th>
-                  <th className="p-3 text-right font-bold w-52">{t('registry.colActions')}</th>
+                  <th className="p-3 text-right font-bold w-80">{t('registry.colActions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1286,7 +1286,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                     <td className="p-2 text-slate-500 text-xs">
                       {fmtDateTime(new Date(item.updated_at))}
                     </td>
-                    <td className="p-3">
+                    <td className="p-3 lg:pe-36">
                       <div className="flex flex-wrap gap-1.5">
                         <button type="button" onClick={() => setReconcileModal({ cartelaId: item.id })} className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100">مطابقة مع المخزون</button>
                         <button
@@ -1992,7 +1992,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       )}
 
       {convertPv && selectedId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-testid="convert-modal">
+        <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-4" data-testid="convert-modal">
           <div className="max-h-[85vh] w-full max-w-2xl overflow-auto rounded-2xl bg-white p-5 space-y-3" dir="rtl">
             <h3 className="text-lg font-bold">تحويل الكارتيلة إلى مرتبطة بشجرة التصنيفات</h3>
             <p className="text-sm text-slate-600">الخامة: <b>{convertPv.material}</b> — الدسان: <b>{convertPv.dsan}</b>. الرقم التسلسلي والباركودات والصور والمواصفات وأكواد/أسماء/ترتيب ألوان الكارتيلة لن تتغير.</p>
@@ -2016,7 +2016,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
         </div>
       )}
       {dupInfo && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" data-testid="cartela-dup-dialog">
+        <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" data-testid="cartela-dup-dialog">
           <div className="w-full max-w-md rounded-xl bg-white p-4 shadow-xl">
             <h3 className="mb-2 text-base font-bold text-rose-700">كارتيلة مكررة</h3>
             <p className="mb-4 text-sm text-slate-700">{dupInfo.message}</p>
@@ -2040,7 +2040,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       {taxonomyOpen && <TaxonomyManagerModal focusCategoryId={null} onClose={() => { setTaxonomyOpen(false); setTreeTick((n) => n + 1); }} />}
 
       {bulkPreview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+        <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
           <div className="flex max-h-[92vh] w-full max-w-3xl flex-col rounded-xl bg-white p-4">
             <div className="mb-3 flex items-center justify-between gap-2">
               <h3 className="text-base font-bold text-slate-900">{t('registry.bulkPreviewTitle', { count: bulkPreview.previews.length })}</h3>
@@ -2075,7 +2075,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       )}
 
       {registryPreview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+        <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
           <div className="w-full max-w-md rounded-xl bg-white p-4 space-y-3">
             <div className="flex items-center justify-between gap-2 text-sm">
               <span className="font-bold text-slate-800">{t('preview.title')}</span>

@@ -150,14 +150,50 @@ export async function resolveScan(
   const scan = normalizeCartelaScanInput(rawScan);
   if (!scan) throw new CustodyError('أدخل باركود الكارتيلة', 'VALIDATION');
 
+  const scanKey = scan.startsWith('CLOTEX|') ? scan.split('|')[3] || scan : scan;
+  // On return: settle the original physical copy FIRST before any recovered/replacement lookup.
+  if (returning) {
+    const directRes = await db.query(
+      `${COPY_SELECT} WHERE cp.company_id = $1 AND cartela_token(cp.barcode) = cartela_token($2) LIMIT 2`,
+      [companyId, scanKey],
+    );
+    if (directRes.rows.length > 1) {
+      throw new CustodyError('باركود مكرر تاريخياً في النسخ. امسح باركود النسخة الفريد', 'VALIDATION');
+    }
+    if (directRes.rows.length === 1) {
+      const r = directRes.rows[0];
+      const info = {
+        barcode: r.barcode as string, cartelaId: r.cartela_id as string, cartelaTitle: r.title as string, artCode: r.art_code as string,
+        serialNo: r.serial_no as string, colorId: (r.color_id as string | null) ?? null, colorCode: (r.color_code as string | null) ?? null,
+        colorName: (r.color_name as string | null) ?? null,
+      };
+      const held = await heldByForCopy(db, companyId, r.copy_id);
+      if (/^KC\d+$/i.test(String(r.barcode)) || held) {
+        return {
+          copyId: r.copy_id, ...info, isRegisteredCopy: true, heldBy: held,
+          poolMode: false, levelColorId: null, stock: null,
+        };
+      }
+      const level = await stockLevelFor(db, companyId, info.cartelaId, info.colorId);
+      if (level) return poolResolved(db, companyId, level, info);
+      return {
+        copyId: r.copy_id, ...info, isRegisteredCopy: true, heldBy: null,
+        poolMode: false, levelColorId: null, stock: null,
+      };
+    }
+  }
+
   const issued = await findIssued(db, companyId, scan);
   if (issued.length > 1) throw new CustodyError('رقم مكرر تاريخياً. امسح باركود اللون أو النسخة الفريد', 'VALIDATION');
   const recovered=issued[0]?.recovered;
   if(recovered){
+    if (returning) {
+      throw new CustodyError('لا توجد عهدة أصلية مفتوحة لهذا الرقم التاريخي — لإرجاع الكارتيلة المعتمدة امسح باركودها الفعلي', 'CONFLICT');
+    }
     const hit=issued[0];
     if(!hit.label) throw new CustodyError('رقم تاريخي محجوز بانتظار المطابقة','VALIDATION');
     const canonical=hit.color?.barcode_code || hit.label.barcode_code || hit.label.serial_no;
-    const copy=await resolveScan(db,companyId,userId,canonical,create,returning);
+    const copy=await resolveScan(db,companyId,userId,canonical,create,false);
     return {...copy,originalSerial:recovered.split('-')[0]};
   }
   // Returns must settle the original loan even if its label was later withdrawn.
@@ -170,7 +206,7 @@ export async function resolveScan(
        JOIN cartela_labels l ON l.company_id=i.company_id AND l.id=coalesce(c.cartela_label_id,i.owner_id)
        LEFT JOIN cartela_labels t ON t.id=l.replacement_id AND t.company_id=l.company_id AND t.lifecycle='active'
        LEFT JOIN cartela_label_colors n ON n.id=c.replacement_color_id AND n.company_id=l.company_id AND n.cartela_label_id=t.id
-       WHERE i.company_id=$1 AND i.token=cartela_token($2) FOR SHARE OF l`, [companyId,scan.startsWith('CLOTEX|')?scan.split('|')[3]:scan])).rows[0];
+       WHERE i.company_id=$1 AND i.token=cartela_token($2) FOR SHARE OF l`, [companyId,scanKey])).rows[0];
     if (row?.lifecycle === 'replaced') {
       const next = row.swatch ? row.current_color : row.current_barcode || row.current_serial;
       if (!next || next === scan) throw new CustodyError('تعذرت مطابقة الكارتيلة البديلة', 'VALIDATION');
@@ -180,7 +216,13 @@ export async function resolveScan(
     if (row && row.lifecycle !== 'active') throw new CustodyError(
       row.serial_no + (row.lifecycle === 'paused' ? ' موقوفة · ' : ' ملغاة · ') + row.lifecycle_reason, 'VALIDATION');
   }
-  const existing = await db.query(`${COPY_SELECT} WHERE cp.company_id = $1 AND upper(cp.barcode) = $2 LIMIT 1`, [companyId, scan]);
+  const existing = await db.query(
+    `${COPY_SELECT} WHERE cp.company_id = $1 AND cartela_token(cp.barcode) = cartela_token($2) LIMIT 2`,
+    [companyId, scanKey],
+  );
+  if (existing.rows.length > 1) {
+    throw new CustodyError('باركود مكرر تاريخياً في النسخ. امسح باركود النسخة الفريد', 'VALIDATION');
+  }
   if (existing.rows.length) {
     const r = existing.rows[0];
     if (!returning && r.lifecycle !== 'active') throw new CustodyError(r.serial_no+' · '+r.lifecycle_reason,'VALIDATION');
@@ -226,6 +268,9 @@ export async function resolveScan(
   if (level) return poolResolved(db, companyId, level, info);
 
   if (!barcode) {
+    if (returning && cartela.lifecycle === 'replaced') {
+      throw new CustodyError(`لا توجد عهدة أصلية مفتوحة على الكارتيلة المستبدلة ${info.serialNo} — لإرجاع البديلة امسح باركودها الفعلي`, 'CONFLICT');
+    }
     throw new CustodyError(`الكارتيلة ${info.cartelaTitle} بلا باركود محفوظ؛ أدخل عدد مخزونها من شاشة «مخزون الكارتيلات» ليمكن تسليمها`, 'VALIDATION');
   }
   let copyId: string | null = null;
@@ -306,7 +351,7 @@ export async function createDeliveryVoucher(db: Db, companyId: string, userId: s
   for (const ln of d.lines) {
     const copy = await resolveScan(db, companyId, userId, ln.barcode, false);
     if (!copy.poolMode) {
-      const k = normalizeCartelaScanInput(ln.barcode);
+      const k = copy.copyId ?? `${copy.cartelaId}:${copy.colorId ?? ''}:${copy.barcode}`;
       if (seenUnit.has(k)) throw new CustodyError(`الباركود مكرر في السند: ${ln.barcode}`, 'CONFLICT');
       seenUnit.add(k);
       if ((ln.quantity ?? 1) > 1) {
@@ -374,18 +419,78 @@ export async function returnCopies(db: Db, companyId: string, userId: string | n
   if (!parsed.success) throw new CustodyError(parsed.error.issues[0]?.message ?? 'بيانات الإرجاع غير صالحة', 'VALIDATION');
   const d = parsed.data;
   const returnedOn = d.returnedOn ?? today;
-  const seen = new Set<string>();
+  const seenCopyIds = new Set<string>();
   const returned: { barcode: string; lineId: string; voucherNo: string }[] = [];
   for (const b of d.barcodes) {
     const scan = normalizeCartelaScanInput(b);
-    // وضع العدد: كل مسح = وحدة واحدة تُرجَع من عهدة هذا العميل (الأقدم أولاً).
-    let rc: ResolvedCopy | null = null;
-    try {
-      rc = await resolveScan(db, companyId, userId, b, false, true);
-    } catch (e) {
-      if (!(e instanceof CustodyError) || e.code !== 'NOT_FOUND') throw e;
+    const scanKey = scan.startsWith('CLOTEX|') ? scan.split('|')[3] || scan : scan;
+
+    // 1) الأولوية للنسخة الفيزيائية الأصلية المطابقة للباركود الممسوح (بما يشمل الأصفار البادئة) دون أي إعادة توجيه للبديلة.
+    const directCp = await db.query(
+      `SELECT id, barcode, cartela_label_id, color_id
+         FROM cartela_copies
+        WHERE company_id = $1 AND cartela_token(barcode) = cartela_token($2)
+        LIMIT 2`,
+      [companyId, scanKey],
+    );
+    if (directCp.rows.length > 1) {
+      throw new CustodyError('باركود مكرر تاريخياً في النسخ. امسح باركود النسخة الفريد', 'VALIDATION');
     }
-    if (rc?.poolMode) {
+    if (directCp.rows.length === 1) {
+      const cpRow = directCp.rows[0];
+      const copyId = cpRow.id as string;
+      const isGenerated = /^KC\d+$/i.test(String(cpRow.barcode));
+      const openLine = await db.query(
+        `SELECT l.id, l.customer_id, v.voucher_no, v.delivery_date::text AS delivered_on, c.name AS customer_name
+           FROM cartela_custody_lines l
+           JOIN cartela_custody_vouchers v ON v.id = l.voucher_id
+           JOIN customers c ON c.id = l.customer_id
+          WHERE l.company_id = $1 AND l.copy_id = $2 AND l.returned_on IS NULL
+          FOR UPDATE OF l`,
+        [companyId, copyId],
+      );
+      if (openLine.rows.length) {
+        const l = openLine.rows[0];
+        if (l.customer_id !== d.customerId) {
+          throw new CustodyError(`النسخة ${cpRow.barcode} بعهدة عميل آخر (${l.customer_name}) — لا يمكن إرجاعها على هذا الحساب`, 'CONFLICT');
+        }
+        if (diffDays(l.delivered_on, returnedOn) < 0) {
+          throw new CustodyError(`تاريخ الإرجاع قبل تاريخ التسليم للنسخة ${cpRow.barcode}`, 'VALIDATION');
+        }
+        await db.query(`UPDATE cartela_custody_lines SET returned_on = $2, returned_by_user_id = $3 WHERE id = $1`, [l.id, returnedOn, userId]);
+        seenCopyIds.add(copyId);
+        returned.push({ barcode: String(cpRow.barcode), lineId: l.id, voucherNo: l.voucher_no });
+        continue;
+      }
+      // إذا سبقت تسوية النسخة نفسها في نفس الدفعة (مثل 0147-V1 ثم 147-V1) تُتجاوز لمنع الإرجاع المزدوج.
+      if (seenCopyIds.has(copyId)) continue;
+      if (!isGenerated) {
+        const level = await stockLevelFor(db, companyId, cpRow.cartela_label_id, cpRow.color_id ?? null);
+        if (level) {
+          const pl = await db.query(
+            `SELECT l.id, v.voucher_no, v.delivery_date::text AS delivered_on, cp.barcode
+               FROM cartela_custody_lines l
+               JOIN cartela_custody_vouchers v ON v.id = l.voucher_id
+               JOIN cartela_copies cp ON cp.id = l.copy_id
+              WHERE l.company_id = $1 AND l.customer_id = $2 AND l.returned_on IS NULL
+                AND cp.cartela_label_id = $3 AND cp.color_id IS NOT DISTINCT FROM $4::uuid
+              ORDER BY v.delivery_date, l.created_at LIMIT 1 FOR UPDATE OF l`,
+            [companyId, d.customerId, cpRow.cartela_label_id, level.colorId],
+          );
+          if (!pl.rows.length) throw new CustodyError(`النسخة ${cpRow.barcode} غير بعهدة هذا العميل (أُرجعت مسبقاً أو بعهدة عميل آخر)`, 'CONFLICT');
+          const pr = pl.rows[0];
+          if (diffDays(pr.delivered_on, returnedOn) < 0) throw new CustodyError(`تاريخ الإرجاع قبل تاريخ التسليم للنسخة ${pr.barcode}`, 'VALIDATION');
+          await db.query(`UPDATE cartela_custody_lines SET returned_on = $2, returned_by_user_id = $3 WHERE id = $1`, [pr.id, returnedOn, userId]);
+          returned.push({ barcode: String(pr.barcode), lineId: pr.id, voucherNo: pr.voucher_no });
+          continue;
+        }
+      }
+      throw new CustodyError(`النسخة ${cpRow.barcode} غير بعهدة أي عميل (أُرجعت مسبقاً)`, 'CONFLICT');
+    }
+
+    // 2) لا نسخة مطابقة مباشرة: تحقّق من وضع العدد أو الكارتيلة الأصلية نفسها (بلا توجيه للبديلة).
+    const rc = await resolveScan(db, companyId, userId, b, false, true);
+    if (rc.poolMode) {
       const pl = await db.query(
         `SELECT l.id, v.voucher_no, v.delivery_date::text AS delivered_on, cp.barcode
            FROM cartela_custody_lines l
@@ -403,26 +508,11 @@ export async function returnCopies(db: Db, companyId: string, userId: string | n
       returned.push({ barcode: String(pr.barcode), lineId: pr.id, voucherNo: pr.voucher_no });
       continue;
     }
-    if (seen.has(scan)) continue; // مسح مكرر لنفس النسخة بالدفعة = مرة واحدة
-    seen.add(scan);
-    const cp = await db.query(`SELECT id, barcode FROM cartela_copies WHERE company_id = $1 AND upper(barcode) = $2`, [companyId, scan]);
-    if (!cp.rows.length) throw new CustodyError(`لا نسخة مسجّلة بهذا الباركود: ${b}`, 'NOT_FOUND');
-    const copyId = cp.rows[0].id as string;
-    const line = await db.query(
-      `SELECT l.id, l.customer_id, v.voucher_no, v.delivery_date::text AS delivered_on, c.name AS customer_name
-         FROM cartela_custody_lines l
-         JOIN cartela_custody_vouchers v ON v.id = l.voucher_id
-         JOIN customers c ON c.id = l.customer_id
-        WHERE l.company_id = $1 AND l.copy_id = $2 AND l.returned_on IS NULL
-        FOR UPDATE OF l`,
-      [companyId, copyId],
-    );
-    if (!line.rows.length) throw new CustodyError(`النسخة ${cp.rows[0].barcode} غير بعهدة أي عميل (أُرجعت مسبقاً)`, 'CONFLICT');
-    const l = line.rows[0];
-    if (l.customer_id !== d.customerId) throw new CustodyError(`النسخة ${cp.rows[0].barcode} بعهدة عميل آخر (${l.customer_name}) — لا يمكن إرجاعها على هذا الحساب`, 'CONFLICT');
-    if (diffDays(l.delivered_on, returnedOn) < 0) throw new CustodyError(`تاريخ الإرجاع قبل تاريخ التسليم للنسخة ${cp.rows[0].barcode}`, 'VALIDATION');
-    await db.query(`UPDATE cartela_custody_lines SET returned_on = $2, returned_by_user_id = $3 WHERE id = $1`, [l.id, returnedOn, userId]);
-    returned.push({ barcode: cp.rows[0].barcode, lineId: l.id, voucherNo: l.voucher_no });
+    const lblState = (await db.query('SELECT lifecycle FROM cartela_labels WHERE company_id=$1 AND id=$2', [companyId, rc.cartelaId])).rows[0]?.lifecycle;
+    if (lblState === 'replaced') {
+      throw new CustodyError(`لا توجد عهدة أصلية مفتوحة على الكارتيلة المستبدلة ${rc.serialNo} — لإرجاع البديلة امسح باركودها الفعلي`, 'CONFLICT');
+    }
+    throw new CustodyError(`لا نسخة مسجّلة بهذا الباركود: ${b}`, 'NOT_FOUND');
   }
   return { returnedOn, returned };
 }

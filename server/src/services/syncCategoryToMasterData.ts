@@ -154,6 +154,7 @@ async function syncCartelaColorRows(
       conds.push(`lower(btrim(coalesce(c.color_code, ''))) = lower(btrim($${params.length}::text))`);
     }
   }
+  conds.push(`cl.lifecycle = 'active'`);
   const rows = (await client.query<{ id: string; cartela_label_id: string; serial_no: string; fabric_color_id: string | null; color_code: string; name_ar: string; barcode_code: string }>(
     `SELECT c.id, c.cartela_label_id, cl.serial_no, c.fabric_color_id, c.color_code, c.name_ar, c.barcode_code
        FROM cartela_label_colors c

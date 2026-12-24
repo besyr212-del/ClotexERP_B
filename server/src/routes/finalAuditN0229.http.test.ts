@@ -190,12 +190,27 @@ test("FINAL AUDIT: barcode lifecycle after SWAP_CODES/rename/reuse, historical d
     assert.equal((await q("SELECT barcode_code FROM cartela_label_colors WHERE id=$1", [swBlue]))[0].barcode_code, "1101-V3", "existing printed barcode MUST remain untouched!");
     const addReuse = { json: () => ({ data: { id: added.id } }) };
 
-    // 1i) Changing cartela serial_no WITHOUT regenerateBarcodes MUST NOT overwrite color barcodes!
+    // 1i) Under N-0241, changing serial_no via PUT is rejected (409 CARTELA_IMMUTABLE); non-identity edits preserve barcodes.
     const updSerial = await adm("PUT", `/api/cartela/${c1}`, { title: "SHORT", artCode: "SHORT", designNo: "1101", colour: "متعدد", serialNo: "1199" });
-    assert.equal(updSerial.statusCode, 200, updSerial.body);
+    assert.equal(updSerial.statusCode, 409, updSerial.body);
+    assert.equal(updSerial.json().code, "CARTELA_IMMUTABLE");
+    assert.equal((await q("SELECT serial_no FROM cartela_labels WHERE id=$1", [c1]))[0].serial_no, "1101");
+    const updSafe = await adm("PUT", `/api/cartela/${c1}`, { title: "SHORT", artCode: "SHORT", designNo: "1101", colour: "متعدد", serialNo: "1101" });
+    assert.equal(updSafe.statusCode, 200, updSafe.body);
     assert.equal((await q("SELECT barcode_code FROM cartela_label_colors WHERE id=$1", [swRose]))[0].barcode_code, "1101-V2");
-    await q("UPDATE cartela_labels SET serial_no='1101' WHERE id=$1", [c1]);
+
+    // Raw DELETE without app.cartela_undo is rejected by cartela_protect_issue(); audited withdrawal archives the issued token.
+    await q("SAVEPOINT sp_del_block");
+    await assert.rejects(
+      q("DELETE FROM cartela_label_colors WHERE id=$1", [addReuse.json().data.id]),
+      /CARTELA_IMMUTABLE/,
+    );
+    await q("ROLLBACK TO SAVEPOINT sp_del_block");
+    await q("SET LOCAL app.cartela_undo = 'on'");
     await q("DELETE FROM cartela_label_colors WHERE id=$1", [addReuse.json().data.id]);
+    await q("SET LOCAL app.cartela_undo = 'off'");
+    const withdrawnReuse = await q("SELECT token FROM cartela_withdrawn_swatches WHERE company_id=$1 AND token=cartela_token('1101-V3-2')", [co]);
+    assert.equal(withdrawnReuse.length, 1, "withdrawn swatch token MUST stay archived!");
     assert.equal((await adm("POST", `/api/inventory/taxonomy/operations/${renOpId}/undo`, {})).statusCode, 200);
 
     // 1j) Full Undo restores everything!

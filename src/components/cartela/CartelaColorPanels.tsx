@@ -11,6 +11,7 @@ import {
   listCartelaColors,
   lookupCartelaScan,
   updateCartelaColor,
+  type CartelaAmbiguousCandidate,
   type CartelaColorLookupResult,
   type CartelaColorSwatchDto,
 } from '../../lib/api/cartelaColorApi';
@@ -56,7 +57,7 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
   const scanRef = useRef<HTMLInputElement>(null);
   const [scan, setScan] = useState('');
   const [loading, setLoading] = useState(false);
-  const [matches,setMatches]=useState<Array<{id?:string;serial_no:string;title?:string;art_code?:string;design_no?:string;lifecycle?:string;recovered?:string}>>([]);
+  const [matches, setMatches] = useState<CartelaAmbiguousCandidate[]>([]);
   const [result, setResult] = useState<CartelaColorLookupResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [auditBusy, setAuditBusy] = useState(false);
@@ -335,14 +336,68 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
           </button>
         </div>
 
-        {matches.length>0&&<div className="grid gap-2 sm:grid-cols-2" data-testid="cartela-matches">
-          {matches.map((m,i)=><button type="button" key={i} disabled={!m.id} onClick={()=>m.id&&onOpenCartela(m.id)}
-            className="rounded-lg border border-indigo-200 p-3 text-start text-sm disabled:bg-slate-100">
-            <strong>{m.serial_no} · {m.title || 'هوية تاريخية محجوزة'}</strong>
-            <div>{m.art_code} {m.design_no} {m.lifecycle&&states[m.lifecycle as keyof typeof states]} {m.recovered&&' · مرجع تاريخي'}</div>
-            {m.id&&<bdi className="text-xs text-slate-500">{m.id}</bdi>}
-          </button>)}
-        </div>}
+        {matches.length > 0 && (
+          <div className="grid gap-2 sm:grid-cols-2" data-testid="cartela-matches">
+            {matches.map((m, i) => {
+              const createdLabel = m.created_at ? new Date(m.created_at).toLocaleDateString('ar-EG') : null;
+              const lifecycleLabel = m.lifecycle ? states[m.lifecycle as keyof typeof states] || m.lifecycle : null;
+              const lifecycleCls =
+                m.lifecycle === 'active'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : m.lifecycle === 'paused'
+                    ? 'bg-amber-100 text-amber-800'
+                    : m.lifecycle === 'cancelled' || m.lifecycle === 'replaced'
+                      ? 'bg-rose-100 text-rose-800'
+                      : 'bg-slate-100 text-slate-700';
+              const stageLabel = m.linked_item_stage === 'RAW' ? 'خام' : m.linked_item_stage === 'FINISHED' ? 'جاهز' : null;
+              const itemText = m.linked_item_name
+                ? `${m.linked_item_name}${m.linked_item_code ? ` (${m.linked_item_code})` : ''}${stageLabel ? ` · ${stageLabel}` : ''}`
+                : m.linked
+                  ? 'مرتبطة بصنف'
+                  : 'غير مرتبطة بصنف (خارجية)';
+              return (
+                <button
+                  type="button"
+                  key={m.id ?? `${m.serial_no}-${i}`}
+                  disabled={!m.id}
+                  onClick={() => m.id && onOpenCartela(m.id)}
+                  data-testid="cartela-match-card"
+                  className="rounded-xl border border-indigo-200 bg-white p-3 text-start text-sm transition hover:border-indigo-400 hover:bg-indigo-50/40 disabled:bg-slate-100 disabled:hover:border-indigo-200"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong className="text-slate-900">
+                      <span className="font-mono" dir="ltr">{m.serial_no}</span> · {m.title || 'هوية تاريخية محجوزة'}
+                    </strong>
+                    {lifecycleLabel && (
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${lifecycleCls}`}>{lifecycleLabel}</span>
+                    )}
+                    {m.recovered && (
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">مرجع تاريخي</span>
+                    )}
+                  </div>
+                  {(m.art_code || m.design_no) && (
+                    <div className="mt-1 text-xs text-slate-600" dir="ltr">
+                      {[m.art_code, m.design_no ? `D:${m.design_no}` : null].filter(Boolean).join(' · ')}
+                    </div>
+                  )}
+                  <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-bold">
+                    <span className="rounded-full bg-violet-100 px-2 py-0.5 text-violet-800">
+                      عدد الألوان: {m.color_count ?? 0} لون
+                    </span>
+                    <span className={`rounded-full px-2 py-0.5 ${m.linked || m.linked_item_name ? 'bg-sky-100 text-sky-800' : 'bg-slate-100 text-slate-600'}`}>
+                      {m.linked || m.linked_item_name ? `مرتبطة بالصنف: ${itemText}` : itemText}
+                    </span>
+                    {createdLabel && (
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">
+                        تاريخ الإنشاء: {createdLabel}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
         {error && <div className="rounded-lg border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2 text-sm">{error}</div>}
 
         {result && (
@@ -855,7 +910,7 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
       )}
 
       {formOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl">
+        <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-4" dir="rtl">
           <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full border border-slate-200 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 bg-violet-50">
               <h4 className="font-bold text-slate-900">{editId ? t('colorPanels.swatches.editColorTitle') : t('colorPanels.swatches.addColorTitle')}</h4>

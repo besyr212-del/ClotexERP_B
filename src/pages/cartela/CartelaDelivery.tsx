@@ -153,7 +153,7 @@ export const CartelaDelivery: React.FC = () => {
   };
 
   return (
-    <div className="p-6 space-y-5" dir="rtl">
+    <div className="p-6 pb-28 space-y-5" dir="rtl">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{t('delivery.title')}</h1>
@@ -238,7 +238,7 @@ export const CartelaDelivery: React.FC = () => {
       )}
 
       {voucherPreview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" role="dialog" aria-modal="true">
+        <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-3" role="dialog" aria-modal="true">
           <div className="flex max-h-[94vh] w-full max-w-4xl flex-col gap-3 rounded-xl bg-white p-4">
             <h3 className="text-base font-bold text-slate-900">{voucherPreview.title}</h3>
             <iframe title={voucherPreview.title} srcDoc={voucherPreview.html} className="h-[62vh] w-full rounded-lg border border-slate-200 bg-white" />

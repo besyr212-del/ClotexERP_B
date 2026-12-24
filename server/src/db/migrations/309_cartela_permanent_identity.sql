@@ -1,8 +1,29 @@
 -- A single namespace for printed identifiers, including historical issues.
 LOCK TABLE cartela_labels, cartela_label_colors IN SHARE ROW EXCLUSIVE MODE;
 CREATE FUNCTION cartela_token(raw text) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $$
- SELECT CASE WHEN trim(raw) ~ '^[0-9]+$' THEN coalesce(nullif(ltrim(trim(raw),'0'),''),'0')
- ELSE upper(regexp_replace(trim(raw),'[[:space:]]','','g')) END
+ SELECT CASE
+   WHEN cleaned ~ '^[0-9]+$' THEN coalesce(nullif(ltrim(cleaned, '0'), ''), '0')
+   WHEN cleaned ~ '^[0-9]+-.+$' THEN
+     coalesce(nullif(ltrim(split_part(cleaned, '-', 1), '0'), ''), '0')
+     || '-' || substr(cleaned, strpos(cleaned, '-') + 1)
+   ELSE cleaned
+ END
+ FROM (
+   SELECT CASE
+     WHEN base LIKE 'CLOTEX|%' THEN split_part(base, '|', 4)
+     ELSE base
+   END AS cleaned
+   FROM (
+     SELECT upper(regexp_replace(
+       translate(
+         trim(raw),
+         U&'\0660\0661\0662\0663\0664\0665\0666\0667\0668\0669\06F0\06F1\06F2\06F3\06F4\06F5\06F6\06F7\06F8\06F9\2010\2011\2012\2013\2014\2015\2212\FE58\FE63\FF0D',
+         '01234567890123456789----------'
+       ),
+       '[[:space:]]', '', 'g'
+     )) AS base
+   ) b
+ ) s
 $$;
 
 CREATE TEMP TABLE issued_tokens ON COMMIT DROP AS
@@ -129,7 +150,8 @@ BEGIN
      WHERE t.id=NEW.replacement_color_id AND t.company_id=NEW.company_id
        AND t.cartela_label_id<>NEW.cartela_label_id AND l.lifecycle='active'
    ) THEN RAISE EXCEPTION 'CARTELA_TARGET'; END IF;
-   IF TG_OP='UPDATE' AND (NEW.fabric_color_id,NEW.color_code,NEW.name_ar,NEW.name_tr)
+   IF TG_OP='UPDATE' AND current_setting('app.taxonomy_bulk',true) IS DISTINCT FROM 'on'
+       AND (NEW.fabric_color_id,NEW.color_code,NEW.name_ar,NEW.name_tr)
        IS DISTINCT FROM (OLD.fabric_color_id,OLD.color_code,OLD.name_ar,OLD.name_tr)
        AND (EXISTS(SELECT FROM cartela_label_colors WHERE company_id=NEW.company_id AND replacement_color_id=NEW.id)
          OR EXISTS(SELECT FROM cartela_recovered_tokens WHERE company_id=NEW.company_id AND color_id=NEW.id))
@@ -161,3 +183,36 @@ BEGIN
 END $$;
 CREATE TRIGGER cartela_write AFTER INSERT OR UPDATE ON cartela_labels FOR EACH ROW EXECUTE FUNCTION cartela_log_write();
 CREATE TRIGGER cartela_write AFTER INSERT OR UPDATE ON cartela_label_colors FOR EACH ROW EXECUTE FUNCTION cartela_log_write();
+
+-- Allow issuing a replacement active cartela after an earlier cartela for the same identity is cancelled/replaced.
+CREATE OR REPLACE FUNCTION cartela_labels_identity_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_key text;
+  v_dup uuid;
+BEGIN
+  IF NEW.fabric_variant_id IS NOT NULL THEN RETURN NEW; END IF;
+  IF NEW.lifecycle IN ('cancelled', 'replaced') THEN RETURN NEW; END IF;
+  v_key := cartela_identity_key(NEW.fabric_item_id, NEW.art_code, NEW.design_no);
+  IF v_key IS NULL THEN RETURN NEW; END IF;
+  IF TG_OP = 'UPDATE'
+     AND OLD.lifecycle IN ('active', 'paused')
+     AND cartela_identity_key(OLD.fabric_item_id, OLD.art_code, OLD.design_no) IS NOT DISTINCT FROM v_key THEN
+    RETURN NEW;
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('cartela_identity|' || NEW.company_id::text || '|' || v_key, 0));
+  SELECT l.id INTO v_dup FROM cartela_labels l
+   WHERE l.company_id = NEW.company_id AND l.id <> NEW.id AND l.fabric_variant_id IS NULL
+     AND l.lifecycle IN ('active', 'paused')
+     AND cartela_identity_key(l.fabric_item_id, l.art_code, l.design_no) = v_key
+   LIMIT 1;
+  IF v_dup IS NOT NULL THEN
+    RAISE EXCEPTION 'cartela identity already exists' USING ERRCODE = '23505', CONSTRAINT = 'uq_cartela_identity', DETAIL = v_dup::text;
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS trg_cartela_labels_identity_guard ON cartela_labels;
+CREATE TRIGGER trg_cartela_labels_identity_guard
+  BEFORE INSERT OR UPDATE OF fabric_item_id, art_code, design_no, lifecycle ON cartela_labels
+  FOR EACH ROW EXECUTE FUNCTION cartela_labels_identity_guard();

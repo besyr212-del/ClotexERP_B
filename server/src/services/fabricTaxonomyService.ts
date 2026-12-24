@@ -262,11 +262,29 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
     : [];
   for (const hc of cartelaHeaderChanges) {
     const cr = await client.query(
-      `SELECT title, art_code, design_no FROM cartela_labels WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+      `SELECT title, art_code, design_no, lifecycle FROM cartela_labels WHERE id=$1 AND company_id=$2 FOR UPDATE`,
       [hc.id, companyId],
     );
     if (!cr.rows.length || !sameFields(cr.rows[0] as Record<string, unknown>, (hc.after ?? {}) as Record<string, unknown>)) {
       throw Object.assign(err('لا يمكن التراجع: ترويسة الكارتيلة تغيّرت بعد العملية', 'CONFLICT'), { conflicts: [hc.id] });
+    }
+    if (String(cr.rows[0].lifecycle ?? 'active') !== 'active') {
+      throw Object.assign(err('لا يمكن التراجع: إحدى الكارتيلات المتأثرة لم تعد فعالة', 'CONFLICT'), { conflicts: [hc.id] });
+    }
+  }
+  for (const cc of summaryCc) {
+    const curCc = (await client.query(
+      `SELECT c.barcode_code, l.lifecycle
+         FROM cartela_label_colors c
+         JOIN cartela_labels l ON l.id = c.cartela_label_id AND l.company_id = c.company_id
+        WHERE c.company_id=$1 AND c.id=$2 FOR UPDATE OF c`,
+      [companyId, cc.entity_id],
+    )).rows[0];
+    if (!curCc || String(curCc.lifecycle ?? 'active') !== 'active') {
+      throw Object.assign(err('لا يمكن التراجع: إحدى الكارتيلات المتأثرة لم تعد فعالة', 'CONFLICT'), { conflicts: [cc.entity_id] });
+    }
+    if ('barcode_code' in (cc.before_data ?? {}) && String(cc.before_data.barcode_code ?? '') !== String(curCc.barcode_code ?? '')) {
+      throw Object.assign(err('لا يمكن التراجع: باركود الكارتيلة الصادر دائم', 'CONFLICT'), { conflicts: [cc.entity_id] });
     }
   }
   const addedCc = Array.isArray((op.rows[0].summary as any)?.addedCartelaColorIds)
@@ -274,22 +292,32 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
     : [];
   for (const ac of addedCc) {
     const cur = await client.query(
-      `SELECT id, color_code, name_ar, barcode_code FROM cartela_label_colors WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+      `SELECT c.id, c.color_code, c.name_ar, c.barcode_code, l.lifecycle
+         FROM cartela_label_colors c
+         JOIN cartela_labels l ON l.id = c.cartela_label_id AND l.company_id = c.company_id
+        WHERE c.id=$1 AND c.company_id=$2 FOR UPDATE OF c`,
       [ac.id, companyId],
     );
     if (!cur.rows.length) {
       throw Object.assign(err('لا يمكن التراجع: لون مضاف للكارتيلة حُذف بعد العملية', 'CONFLICT'), { conflicts: [ac.id] });
     }
     const row = cur.rows[0];
+    if (String(row.lifecycle ?? 'active') !== 'active') {
+      throw Object.assign(err('لا يمكن التراجع: إحدى الكارتيلات المتأثرة لم تعد فعالة', 'CONFLICT'), { conflicts: [ac.id] });
+    }
     if (String(row.color_code ?? '') !== ac.colorCode || String(row.name_ar ?? '') !== ac.nameAr || String(row.barcode_code ?? '') !== ac.barcodeCode) {
       throw Object.assign(err('لا يمكن التراجع: لون مضاف للكارتيلة عُدّل بعد العملية', 'CONFLICT'), { conflicts: [ac.id] });
     }
     const used = await client.query(
-      `SELECT 1 FROM cartela_copies WHERE color_id=$1 UNION ALL SELECT 1 FROM cartela_stock_levels WHERE color_id=$1 LIMIT 1`,
-      [ac.id],
+      `SELECT 1 FROM cartela_copies WHERE color_id=$1
+       UNION ALL SELECT 1 FROM cartela_stock_levels WHERE color_id=$1
+       UNION ALL SELECT 1 FROM cartela_label_colors WHERE company_id=$2 AND replacement_color_id=$1
+       UNION ALL SELECT 1 FROM cartela_recovered_tokens WHERE company_id=$2 AND color_id=$1
+       LIMIT 1`,
+      [ac.id, companyId],
     );
     if (used.rows.length) {
-      throw Object.assign(err('لا يمكن التراجع: لون مضاف للكارتيلة استُخدم بعد العملية (عهدة/رصيد)', 'CONFLICT'), { conflicts: [ac.id] });
+      throw Object.assign(err('لا يمكن التراجع: لون مضاف للكارتيلة استُخدم بعد العملية (عهدة/رصيد/استبدال/استرداد)', 'CONFLICT'), { conflicts: [ac.id] });
     }
   }
   const createdCatIds = Array.isArray((op.rows[0].summary as any)?.createdCategoryIds)

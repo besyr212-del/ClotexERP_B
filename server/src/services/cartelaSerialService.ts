@@ -43,11 +43,10 @@ export async function allocateCartelaSerialNo(client: PoolClient, companyId: str
     }
 
     const padded = formatAutoCartelaSerial(next);
-    const plain = String(next);
     const taken = await client.query(
-      `SELECT 1 FROM cartela_issued_tokens WHERE company_id=$1 AND token IN ($2,$3)
+      `SELECT 1 FROM cartela_issued_tokens WHERE company_id=$1 AND token=cartela_token($2)
         LIMIT 1`,
-      [companyId, padded, plain],
+      [companyId, padded],
     );
     if (!taken.rows.length) return padded;
     next += 1;

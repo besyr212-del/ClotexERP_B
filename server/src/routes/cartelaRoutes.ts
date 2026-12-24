@@ -679,21 +679,49 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     const colorCodeOnly = String(qObj.colorCode ?? '').trim();
     const serialFilter = String(qObj.serialNo ?? '').trim();
     const itemIdFilter = String(qObj.itemId ?? '').trim();
+    const formatAmbiguousCandidate = (entry: {
+      label?: Record<string, any> | null;
+      color?: Record<string, any> | null;
+      recovered?: string | null;
+      color_count?: number | string | null;
+      linked_item_name?: string | null;
+      linked_item_code?: string | null;
+      linked_item_stage?: string | null;
+      recovered_at?: string | null;
+    }) => {
+      const lbl = entry.label ?? null;
+      return {
+        id: lbl?.id ?? undefined,
+        serial_no: lbl?.serial_no ?? entry.recovered ?? '',
+        title: lbl?.title ?? undefined,
+        art_code: lbl?.art_code ?? undefined,
+        design_no: lbl?.design_no ?? undefined,
+        lifecycle: lbl?.lifecycle ?? undefined,
+        lifecycle_reason: lbl?.lifecycle_reason ?? undefined,
+        barcode: entry.color?.barcode_code ?? undefined,
+        recovered: entry.recovered ?? undefined,
+        color_count: Number(entry.color_count ?? 0),
+        created_at: lbl?.created_at ?? entry.recovered_at ?? null,
+        linked: Boolean(lbl?.fabric_item_id),
+        fabric_item_id: lbl?.fabric_item_id ?? null,
+        linked_item_name: entry.linked_item_name ?? null,
+        linked_item_code: entry.linked_item_code ?? null,
+        linked_item_stage: entry.linked_item_stage ?? null,
+      };
+    };
     const scanned=normalizeCartelaScanInput(barcodeOnly || qObj.scan || serialFilter || '');
+    const issuedHits = scanned ? await findIssued(getPool(), companyId, scanned) : [];
     if(scanned){
-      const hits=await findIssued(getPool(),companyId,scanned);
-      if(hits.length>1){
-        const matches=hits.map(({label,color,recovered})=>({
-          id:label?.id,serial_no:label?.serial_no??recovered,title:label?.title,
-          art_code:label?.art_code,design_no:label?.design_no,lifecycle:label?.lifecycle,
-          barcode:color?.barcode_code,recovered
-        }));
+      if(issuedHits.length>1){
+        const matches=issuedHits.map(formatAmbiguousCandidate);
         return reply.status(409).send({ok:false,code:'CARTELA_AMBIGUOUS',
           message:'الرقم مكرر تاريخياً. اختر الكارتيلة أو امسح باركود لون فريداً',details:matches,data:matches});
       }
-      if(hits.length===1 && (!colorCodeOnly || barcodeOnly || qObj.scan)){
-        const {label,color,recovered}=hits[0];
-        if(!label)return sendError(reply,409,'رقم تاريخي محجوز بانتظار اعتماد المطابقة','CARTELA_RESERVED');
+      if(issuedHits.length===1 && !issuedHits[0].label){
+        return sendError(reply,409,'رقم تاريخي محجوز بانتظار اعتماد المطابقة','CARTELA_RESERVED');
+      }
+      if(issuedHits.length===1 && (!colorCodeOnly || barcodeOnly || qObj.scan)){
+        const {label,color,recovered}=issuedHits[0];
         return {ok:true,data:{...mapCartelaRow(label),match_type:color?'color':'cartela',
           ...(barcodeOnly?{lookup_mode:'barcode'}:{}),...(color?{color:mapCartelaColorRow(color)}:{}),
           ...(recovered?{original_serial:recovered.split('-')[0],recovered_token:recovered,original_lifecycle:'historical'}:{})}};
@@ -713,17 +741,63 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       const nc = normalizeColorCode(colorCodeOnly);
       const params: unknown[] = [companyId, nc];
       let extra = '';
-      if (serialFilter) { params.push(serialFilter); extra += ` AND trim(cl.serial_no) = $${params.length}`; }
+      if (serialFilter) {
+        if (issuedHits.length === 1 && issuedHits[0].label) {
+          params.push(issuedHits[0].label.id);
+          extra += ` AND cl.id = $${params.length}`;
+        } else {
+          params.push(serialFilter);
+          extra += ` AND cartela_token(cl.serial_no) = cartela_token($${params.length})`;
+        }
+      }
       if (itemIdFilter) { params.push(itemIdFilter); extra += ` AND cl.fabric_item_id = $${params.length}`; }
-      const hits = await getPool().query<{ cartela: Record<string, unknown>; color: Record<string, unknown> }>(
-        `SELECT to_jsonb(cl.*) AS cartela, to_jsonb(c.*) AS color
+      const hits = await getPool().query<{
+        cartela: Record<string, unknown>;
+        color: Record<string, unknown>;
+        color_count: number;
+        linked_item_name: string | null;
+        linked_item_code: string | null;
+        linked_item_stage: string | null;
+      }>(
+        `SELECT to_jsonb(cl.*) AS cartela, to_jsonb(c.*) AS color,
+                (SELECT count(*)::int FROM cartela_label_colors cc WHERE cc.company_id = cl.company_id AND cc.cartela_label_id = cl.id) AS color_count,
+                fi.name AS linked_item_name,
+                CASE WHEN fi.id IS NULL THEN NULL ELSE ${commercialItemCodeSql('fi')} END AS linked_item_code,
+                fi.fabric_stage AS linked_item_stage
            FROM cartela_label_colors c
            JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
+           LEFT JOIN fabric_items fi ON fi.company_id = cl.company_id AND fi.id = cl.fabric_item_id
           WHERE c.company_id = $1 AND upper(trim(c.color_code)) = $2${extra}
           ORDER BY cl.serial_no, c.sort_order, c.color_no LIMIT 50`,
         params,
       );
       if (!hits.rows.length) return sendError(reply, 404, 'لا يوجد لون مطابق لهذا الكود التجاري', 'NOT_FOUND');
+      if (serialFilter) {
+        const distinctLabels = new Map<string, typeof hits.rows[number]>();
+        for (const h of hits.rows) {
+          const cid = String(h.cartela.id ?? '');
+          if (!distinctLabels.has(cid)) distinctLabels.set(cid, h);
+        }
+        if (distinctLabels.size > 1) {
+          const matches = [...distinctLabels.values()].map((h) =>
+            formatAmbiguousCandidate({
+              label: h.cartela,
+              color: h.color,
+              color_count: h.color_count,
+              linked_item_name: h.linked_item_name,
+              linked_item_code: h.linked_item_code,
+              linked_item_stage: h.linked_item_stage,
+            }),
+          );
+          return reply.status(409).send({
+            ok: false,
+            code: 'CARTELA_AMBIGUOUS',
+            message: 'الرقم مكرر تاريخياً. اختر الكارتيلة أو امسح باركود لون فريداً',
+            details: matches,
+            data: matches,
+          });
+        }
+      }
       const first = hits.rows[0];
       return reply.send({
         ok: true,
@@ -732,6 +806,13 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
           lookup_mode: 'colorCode',
           ...mapCartelaRow(first.cartela),
           color: mapCartelaColorRow(first.color),
+          ...(serialFilter && issuedHits.length === 1 && issuedHits[0].recovered
+            ? {
+                original_serial: String(issuedHits[0].recovered).split('-')[0],
+                recovered_token: issuedHits[0].recovered,
+                original_lifecycle: 'historical',
+              }
+            : {}),
           matches: hits.rows.map((h) => ({ cartela: mapCartelaRow(h.cartela), color: mapCartelaColorRow(h.color) })),
         },
       });
@@ -766,20 +847,31 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       }
 
       const row = await getPool().query(
-        `SELECT *
-           FROM cartela_labels
-          WHERE company_id = $1
+        `SELECT cl.*,
+                (SELECT count(*)::int FROM cartela_label_colors cc WHERE cc.company_id = cl.company_id AND cc.cartela_label_id = cl.id) AS color_count,
+                fi.name AS linked_item_name,
+                CASE WHEN fi.id IS NULL THEN NULL ELSE ${commercialItemCodeSql('fi')} END AS linked_item_code,
+                fi.fabric_stage AS linked_item_stage
+           FROM cartela_labels cl
+           LEFT JOIN fabric_items fi ON fi.company_id = cl.company_id AND fi.id = cl.fabric_item_id
+          WHERE cl.company_id = $1
             AND (
-              ($2 <> '' AND serial_no = $2)
-              OR ($3 <> '' AND $4 <> '' AND upper(art_code) = $3 AND upper(design_no) = $4)
-              OR upper(serial_no) = $5
-              OR upper(art_code) = $5
+              ($2 <> '' AND cartela_token(cl.serial_no) = cartela_token($2))
+              OR ($3 <> '' AND $4 <> '' AND upper(cl.art_code) = $3 AND upper(cl.design_no) = $4)
+              OR upper(cl.serial_no) = $5
+              OR upper(cl.art_code) = $5
             )
-          ORDER BY title,id`,
+          ORDER BY cl.title, cl.created_at, cl.id`,
         [companyId, serial, artCode, designNo, normalized],
       );
       if(row.rows.length>1){
-        const matches=row.rows.map(mapCartelaRow);
+        const matches=row.rows.map((r)=>formatAmbiguousCandidate({
+          label: r,
+          color_count: r.color_count,
+          linked_item_name: r.linked_item_name,
+          linked_item_code: r.linked_item_code,
+          linked_item_stage: r.linked_item_stage,
+        }));
         return reply.status(409).send({ok:false,code:'CARTELA_AMBIGUOUS',message:'اختر الكارتيلة المطابقة',details:matches,data:matches});
       }
       if (!row.rows.length) return sendError(reply, 404, 'كارتيلا أو لون غير موجود بهذا الباركود', 'NOT_FOUND');
@@ -1129,7 +1221,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     let where = 'c.company_id = $1';
     if (barcodeFilter) {
       params.push(normalizeCartelaScanInput(barcodeFilter));
-      where += ` AND upper(c.barcode_code) = $${params.length}`;
+      where += ` AND cartela_token(c.barcode_code) = cartela_token($${params.length})`;
     }
     if (colorCodeFilter) {
       params.push(normalizeColorCode(colorCodeFilter));
@@ -1138,8 +1230,15 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     if (search) {
       params.push(`%${search}%`);
       const sn = params.length;
+      const tok = scanToken(search);
+      let tokCond = '';
+      if (tok) {
+        params.push(tok);
+        const tn = params.length;
+        tokCond = ` OR cartela_token(c.barcode_code) = cartela_token($${tn}) OR cartela_token(cl.serial_no) = cartela_token($${tn})`;
+      }
       where += ` AND (c.color_code ILIKE $${sn} OR c.name_ar ILIKE $${sn} OR c.name_tr ILIKE $${sn} OR c.barcode_code ILIKE $${sn}
-                      OR cl.art_code ILIKE $${sn} OR cl.design_no ILIKE $${sn} OR cl.title ILIKE $${sn} OR cl.serial_no ILIKE $${sn} OR fi.name ILIKE $${sn})`;
+                      OR cl.art_code ILIKE $${sn} OR cl.design_no ILIKE $${sn} OR cl.title ILIKE $${sn} OR cl.serial_no ILIKE $${sn} OR fi.name ILIKE $${sn}${tokCond})`;
     }
     const rows = await getPool().query(
       `SELECT c.id, c.cartela_label_id, c.color_no, c.color_code, c.barcode_code, c.name_ar, c.name_tr, c.notes, c.image_url,

@@ -611,7 +611,7 @@ export async function scanImportAuditItems(
       `SELECT cl.id, cl.fabric_item_id, cl.serial_no, cl.title, r.approved
          FROM cartela_labels cl
          LEFT JOIN cartela_stock_reviews r ON r.company_id = cl.company_id AND r.cartela_id = cl.id
-        WHERE cl.company_id = $1 AND cl.fabric_item_id IS NOT NULL
+        WHERE cl.company_id = $1 AND cl.fabric_item_id IS NOT NULL AND cl.lifecycle = 'active'
         ORDER BY cl.serial_no`,
       [companyId],
     ),
@@ -621,7 +621,7 @@ export async function scanImportAuditItems(
               c.fabric_color_id
          FROM cartela_label_colors c
          JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
-        WHERE c.company_id = $1 AND cl.fabric_item_id IS NOT NULL`,
+        WHERE c.company_id = $1 AND cl.fabric_item_id IS NOT NULL AND cl.lifecycle = 'active'`,
       [companyId],
     ),
     db.query(
