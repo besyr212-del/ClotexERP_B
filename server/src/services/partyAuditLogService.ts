@@ -292,17 +292,14 @@ const MODIFICATION_TYPES = new Set<string>([
   'SERVICE_INVOICE_REVISED',
 ]);
 
-const CANCELLATION_RETURN_TYPES = new Set<string>([
+export const CANCELLATION_TYPES = new Set<string>([
   'INVOICE_VOIDED',
   'VOUCHER_CANCELLED',
-  'RETURN_CREATED',
-  'RETURN_CONFIRMED',
-  'RETURN',
   'RETURN_CANCELLED',
   'RETURN_INVOICE_REVERSAL',
   'CUSTOMER_DISCOUNT_CANCELLED',
+  'CUSTOMER_DISCOUNT_CANCEL',
   'OPENING_BALANCE_VOIDED',
-  'CHECK_RETURNED',
   'CHECK_CANCELLED',
   'SERVICE_INVOICE_VOIDED',
   'EXTERNAL_JOB_VOIDED',
@@ -669,13 +666,11 @@ export function redactRowForNonFinancialViewer(row: PartyAuditLogRow): PartyAudi
   };
 }
 
-const RETURN_KPI_TYPES = new Set<string>([
+export const RETURN_KPI_TYPES = new Set<string>([
   'RETURN_CREATED',
   'RETURN_UPDATED',
   'RETURN_CONFIRMED',
   'RETURN',
-  'RETURN_CANCELLED',
-  'RETURN_INVOICE_REVERSAL',
 ]);
 
 function matchesKpi(row: PartyAuditLogRow, kpi?: PartyAuditKpiKey): boolean {
@@ -685,7 +680,7 @@ function matchesKpi(row: PartyAuditLogRow, kpi?: PartyAuditKpiKey): boolean {
   if (kpi === 'priceEdits') return row.activityType === 'PRICE_EDIT';
   if (kpi === 'modifications') return MODIFICATION_TYPES.has(row.activityType);
   if (kpi === 'returns') return RETURN_KPI_TYPES.has(row.activityType);
-  if (kpi === 'cancellations') return CANCELLATION_RETURN_TYPES.has(row.activityType) || row.status === 'VOIDED' || row.status === 'CANCELLED';
+  if (kpi === 'cancellations') return CANCELLATION_TYPES.has(row.activityType);
   if (kpi === 'deletionsAndDisabled') return DELETION_DISABLED_TYPES.has(row.activityType) || row.status === 'DELETED' || row.status === 'INACTIVE';
   return true;
 }

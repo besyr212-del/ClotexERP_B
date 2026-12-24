@@ -81,14 +81,11 @@ const MOD_TYPES_SQL_LIST = [
 const CANCEL_TYPES_SQL_LIST = [
   'INVOICE_VOIDED',
   'VOUCHER_CANCELLED',
-  'RETURN_CREATED',
-  'RETURN_CONFIRMED',
-  'RETURN',
   'RETURN_CANCELLED',
   'RETURN_INVOICE_REVERSAL',
   'CUSTOMER_DISCOUNT_CANCELLED',
+  'CUSTOMER_DISCOUNT_CANCEL',
   'OPENING_BALANCE_VOIDED',
-  'CHECK_RETURNED',
   'CHECK_CANCELLED',
   'SERVICE_INVOICE_VOIDED',
   'EXTERNAL_JOB_VOIDED',
@@ -129,8 +126,6 @@ const RETURN_TYPES_SQL_LIST = [
   'RETURN_UPDATED',
   'RETURN_CONFIRMED',
   'RETURN',
-  'RETURN_CANCELLED',
-  'RETURN_INVOICE_REVERSAL',
 ] as const;
 
 const FIN_TYPES_SET = new Set<string>(FIN_TYPES_SQL_LIST);
@@ -2621,10 +2616,8 @@ function armMatchesStaticPrune(
     if (filters.kpiFilter === 'returns' && arm.staticActivityTypes) {
       if (!arm.staticActivityTypes.some((t) => RETURN_TYPES_SET.has(t))) return false;
     }
-    if (filters.kpiFilter === 'cancellations' && arm.staticActivityTypes && arm.staticStatuses) {
-      const okAct = arm.staticActivityTypes.some((t) => CANCEL_TYPES_SET.has(t));
-      const okSt = arm.staticStatuses.some((s) => s === 'VOIDED' || s === 'CANCELLED');
-      if (!okAct && !okSt) return false;
+    if (filters.kpiFilter === 'cancellations' && arm.staticActivityTypes) {
+      if (!arm.staticActivityTypes.some((t) => CANCEL_TYPES_SET.has(t))) return false;
     }
     if (filters.kpiFilter === 'deletionsAndDisabled' && arm.staticActivityTypes && arm.staticStatuses) {
       const okAct = arm.staticActivityTypes.some((t) => DEL_TYPES_SET.has(t));
@@ -2673,7 +2666,7 @@ function buildArmWherePredicate(arm: ArmDef, parts: ArmSqlParts, ctx: BuildConte
     } else if (ctx.kpiFilter === 'returns') {
       conds.push(`(${parts.activityTypeExpr}) IN (${sqlInList(RETURN_TYPES_SQL_LIST)})`);
     } else if (ctx.kpiFilter === 'cancellations') {
-      conds.push(`((${parts.activityTypeExpr}) IN (${sqlInList(CANCEL_TYPES_SQL_LIST)}) OR (${parts.statusExpr}) IN ('VOIDED', 'CANCELLED'))`);
+      conds.push(`(${parts.activityTypeExpr}) IN (${sqlInList(CANCEL_TYPES_SQL_LIST)})`);
     } else if (ctx.kpiFilter === 'deletionsAndDisabled') {
       conds.push(`((${parts.activityTypeExpr}) IN (${sqlInList(DEL_TYPES_SQL_LIST)}) OR (${parts.statusExpr}) IN ('DELETED', 'INACTIVE'))`);
     }
@@ -3451,7 +3444,7 @@ export function summarizeFromAggRows(rows: AggDbRow[], canSeeCost: boolean): Par
     if (act === 'PRICE_EDIT') priceEdits += c;
     if (MOD_TYPES_SET.has(act)) modifications += c;
     if (RETURN_TYPES_SET.has(act)) returns += c;
-    if (CANCEL_TYPES_SET.has(act) || st === 'VOIDED' || st === 'CANCELLED') cancellations += c;
+    if (CANCEL_TYPES_SET.has(act)) cancellations += c;
     if (DEL_TYPES_SET.has(act) || st === 'DELETED' || st === 'INACTIVE') deletionsAndDisabled += c;
 
     if (canSeeCost && r.currency_code && Number(r.amt_cnt) > 0) {

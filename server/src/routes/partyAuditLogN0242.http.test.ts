@@ -390,6 +390,215 @@ test('N-0242 party audit logs: EGP/TRY/SYP default currencies, unpriced draft PE
       }
     }
 
+    // ------------------------------------------------------------------
+    // 6. Cancellations vs Returns & Returned Checks Separation (EG/TR/SY, Customers & Suppliers)
+    // ------------------------------------------------------------------
+    const { computeAuditSummary } = await import('../services/partyAuditLogService.js');
+    const supEg = randomUUID();
+    const supTr = randomUUID();
+    const supSy = randomUUID();
+    await q(
+      `INSERT INTO suppliers(id,company_id,code,name) VALUES
+       ($1,$4,'SEG-1','مورد مصر'),
+       ($2,$5,'STR-1','مورد تركيا'),
+       ($3,$6,'SSY-1','مورد سوريا')`,
+      [supEg, supTr, supSy, egId, trId, syId],
+    );
+
+    const egSupNf = randomUUID();
+    await q(
+      `INSERT INTO users(id,company_id,username,full_name,password_hash,role,is_active) VALUES ($1,$2,'eg_sup_nf','مراجع موردين غير مالي','x','accountant',true)`,
+      [egSupNf, egId],
+    );
+    await saveUserPermissions(fakeClient as never, {
+      companyId: egId,
+      targetUserId: egSupNf,
+      changedBy: egAdmin,
+      mode: 'CUSTOM',
+      codes: ['p:suppliers.audit_log.view'],
+    });
+    const tokEgSupNf = signAuthToken({ sub: egSupNf, companyId: egId, username: 'eg_sup_nf', role: 'accountant', permissions: [], isPlatformAdmin: false });
+
+    const sepCustEg = randomUUID();
+    await q(
+      `INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'CSEP-EG','عميل فصل الإلغاءات مصر')`,
+      [sepCustEg, egId],
+    );
+
+    const insAudit = async (
+      companyId: string,
+      userId: string,
+      partyType: 'CUSTOMER' | 'SUPPLIER',
+      partyId: string,
+      partyName: string,
+      activityType: string,
+      status: string,
+      eventKey: string,
+      currencyCode: string,
+      amount = 100,
+    ) => {
+      await q(
+        `INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details)
+         VALUES ($1,$2,$3,$4,$5,$6::jsonb)`,
+        [
+          companyId,
+          userId,
+          activityType,
+          partyType === 'CUSTOMER' ? 'customer' : 'supplier',
+          partyId,
+          JSON.stringify({
+            _partyAudit: 'true',
+            partyType,
+            partyId,
+            partyName,
+            activityType,
+            categoryGroup: 'FINANCIAL',
+            status,
+            amount,
+            currencyCode,
+            eventKey,
+            description: `${activityType} (${eventKey})`,
+          }),
+        ],
+      );
+    };
+
+    // 6a) Returns (created/updated/confirmed) + CHECK_RETURNED (audit_logs & check_status_history) + supplier CHECK_ENDORSED(RETURNED)
+    //     NONE of these may count in cancellations!
+    await insAudit(egId, egAdmin, 'CUSTOMER', sepCustEg, 'عميل فصل الإلغاءات مصر', 'RETURN_CREATED', 'DRAFT', 'SEP_RT_CR_EG', 'EGP', 120);
+    await insAudit(egId, egAdmin, 'CUSTOMER', sepCustEg, 'عميل فصل الإلغاءات مصر', 'RETURN_UPDATED', 'DRAFT', 'SEP_RT_UP_EG', 'EGP', 130);
+    await insAudit(egId, egAdmin, 'CUSTOMER', sepCustEg, 'عميل فصل الإلغاءات مصر', 'RETURN_CONFIRMED', 'CONFIRMED', 'SEP_RT_CF_EG', 'EGP', 130);
+    await insAudit(egId, egAdmin, 'CUSTOMER', sepCustEg, 'عميل فصل الإلغاءات مصر', 'CHECK_RETURNED', 'CANCELLED', 'SEP_CHK_RET_AUD_EG', 'EGP', 500);
+
+    // Real check_status_history RETURNED row (statusExpr -> CANCELLED in chk_hist arm)
+    const chkHistId = randomUUID();
+    await q(
+      `INSERT INTO checks(id,company_id,check_no,bank_name,party_type,party_id,party_name,amount,currency_code,received_date,due_date,status)
+       VALUES ($1,$2,'CHK-RET-HIST-1','بنك مصر','CUSTOMER',$3,'عميل فصل الإلغاءات مصر',500,'EGP',CURRENT_DATE,CURRENT_DATE,'RETURNED')`,
+      [chkHistId, egId, sepCustEg],
+    );
+    await q(
+      `INSERT INTO check_status_history(check_id,from_status,to_status,note,changed_by_user_id)
+       VALUES ($1,'RECEIVED','RETURNED','شيك مرتجع للاختبار',$2)`,
+      [chkHistId, egAdmin],
+    );
+
+    // Supplier CHECK_ENDORSED whose check status is RETURNED (statusExpr -> CANCELLED in chk_end_sup arm)
+    const endorseVoucherId = randomUUID();
+    const endorseLineId = randomUUID();
+    const endorseCheckId = randomUUID();
+    const cashboxEg = randomUUID();
+    await q(
+      `INSERT INTO cashboxes(id,company_id,code,name,currency_code) VALUES ($1,$2,'CB-SEP-EG','خزينة اختبار','EGP')`,
+      [cashboxEg, egId],
+    );
+    await q(
+      `INSERT INTO vouchers(id,company_id,voucher_no,voucher_type,voucher_date,cashbox_id,party_type,party_id,party_name,amount,currency_code,payment_method,status,confirmed_at)
+       VALUES ($1,$2,'PV-END-01','PAYMENT',CURRENT_DATE,$3,'SUPPLIER',$4,'مورد مصر',400,'EGP','OTHER','CONFIRMED',now())`,
+      [endorseVoucherId, egId, cashboxEg, supEg],
+    );
+    await q(
+      `INSERT INTO voucher_lines(id,company_id,voucher_id,cashbox_id,payment_method,amount,currency_code)
+       VALUES ($1,$2,$3,$4,'CHECK',400,'EGP')`,
+      [endorseLineId, egId, endorseVoucherId, cashboxEg],
+    );
+    await q(
+      `INSERT INTO checks(id,company_id,check_no,bank_name,party_type,party_id,party_name,amount,currency_code,received_date,due_date,status,used_in_voucher_line_id)
+       VALUES ($1,$2,'CHK-END-RET-1','بنك مصر','CUSTOMER',$3,'عميل فصل الإلغاءات مصر',400,'EGP',CURRENT_DATE,CURRENT_DATE,'RETURNED',$4)`,
+      [endorseCheckId, egId, sepCustEg, endorseLineId],
+    );
+    await insAudit(egId, egAdmin, 'SUPPLIER', supEg, 'مورد مصر', 'CHECK_RETURNED', 'CANCELLED', 'SEP_SUP_CHK_RET_EG', 'EGP', 400);
+
+    // Verify BEFORE actual cancellations: cancellations MUST be 0 on both customer and supplier!
+    const preSepCust = (await call('GET', `/api/party-logs/customers?partyId=${sepCustEg}`, tokEg)).json();
+    assert.equal(preSepCust.summary.returns, 3, 'RETURN_CREATED/UPDATED/CONFIRMED تُحسب في المرتجعات');
+    assert.equal(preSepCust.summary.cancellations, 0, 'إنشاء واعتماد المرتجع وارتجاع الشيك لا تُحسب في الإلغاءات');
+    assert.ok(preSepCust.summary.financialOps >= 5, 'المرتجعات وارتجاع الشيك تبقى ضمن العمليات المالية');
+    assert.equal((await call('GET', `/api/party-logs/customers?partyId=${sepCustEg}&kpiFilter=cancellations`, tokEg)).json().total, 0);
+
+    const preSepSup = (await call('GET', `/api/party-logs/suppliers?partyId=${supEg}`, tokEg)).json();
+    assert.equal(preSepSup.summary.cancellations, 0, 'تظهير شيك مرتجع وارتجاع شيك المورد لا تُحسب في الإلغاءات');
+    assert.equal((await call('GET', `/api/party-logs/suppliers?partyId=${supEg}&kpiFilter=cancellations`, tokEg)).json().total, 0);
+
+    // 6b) Add actual cancellations/voids across customers & suppliers in EG, TR, SY
+    await insAudit(egId, egAdmin, 'CUSTOMER', sepCustEg, 'عميل فصل الإلغاءات مصر', 'RETURN_CANCELLED', 'CANCELLED', 'SEP_RT_CA_EG', 'EGP', 130);
+    await insAudit(egId, egAdmin, 'CUSTOMER', sepCustEg, 'عميل فصل الإلغاءات مصر', 'INVOICE_VOIDED', 'VOIDED', 'SEP_INV_VD_EG', 'EGP', 200);
+    await insAudit(egId, egAdmin, 'CUSTOMER', sepCustEg, 'عميل فصل الإلغاءات مصر', 'VOUCHER_CANCELLED', 'CANCELLED', 'SEP_VC_CA_EG', 'EGP', 150);
+    await insAudit(egId, egAdmin, 'CUSTOMER', sepCustEg, 'عميل فصل الإلغاءات مصر', 'CHECK_CANCELLED', 'CANCELLED', 'SEP_CHK_CA_EG', 'EGP', 500);
+    await insAudit(egId, egAdmin, 'CUSTOMER', sepCustEg, 'عميل فصل الإلغاءات مصر', 'CUSTOMER_DISCOUNT_CANCELLED', 'CANCELLED', 'SEP_DISC_CA_EG', 'EGP', 50);
+    await insAudit(egId, egAdmin, 'CUSTOMER', sepCustEg, 'عميل فصل الإلغاءات مصر', 'OPENING_BALANCE_VOIDED', 'VOIDED', 'SEP_OB_VD_EG', 'EGP', 300);
+
+    await insAudit(egId, egAdmin, 'SUPPLIER', supEg, 'مورد مصر', 'INVOICE_VOIDED', 'VOIDED', 'SEP_SUP_INV_VD_EG', 'EGP', 700);
+    await insAudit(egId, egAdmin, 'SUPPLIER', supEg, 'مورد مصر', 'EXTERNAL_JOB_VOIDED', 'VOIDED', 'SEP_SUP_EJ_VD_EG', 'EGP', 250);
+    await insAudit(egId, egAdmin, 'SUPPLIER', supEg, 'مورد مصر', 'SERVICE_INVOICE_VOIDED', 'VOIDED', 'SEP_SUP_ESI_VD_EG', 'EGP', 180);
+
+    // TR & SY customers and suppliers
+    await insAudit(trId, trAdmin, 'CUSTOMER', custTr, 'عميل تركيا', 'RETURN_CONFIRMED', 'CONFIRMED', 'SEP_RT_CF_TR', 'TRY', 100);
+    await insAudit(trId, trAdmin, 'CUSTOMER', custTr, 'عميل تركيا', 'CHECK_RETURNED', 'CANCELLED', 'SEP_CHK_RET_TR', 'TRY', 200);
+    await insAudit(trId, trAdmin, 'CUSTOMER', custTr, 'عميل تركيا', 'RETURN_CANCELLED', 'CANCELLED', 'SEP_RT_CA_TR', 'TRY', 100);
+    await insAudit(trId, trAdmin, 'SUPPLIER', supTr, 'مورد تركيا', 'INVOICE_VOIDED', 'VOIDED', 'SEP_SUP_INV_VD_TR', 'TRY', 350);
+
+    await insAudit(syId, syAdmin, 'CUSTOMER', custSy, 'عميل سوريا', 'RETURN_CREATED', 'DRAFT', 'SEP_RT_CR_SY', 'SYP', 1000);
+    await insAudit(syId, syAdmin, 'CUSTOMER', custSy, 'عميل سوريا', 'RETURN_CONFIRMED', 'CONFIRMED', 'SEP_RT_CF_SY', 'SYP', 1000);
+    await insAudit(syId, syAdmin, 'CUSTOMER', custSy, 'عميل سوريا', 'CHECK_RETURNED', 'CANCELLED', 'SEP_CHK_RET_SY', 'SYP', 5000);
+    await insAudit(syId, syAdmin, 'CUSTOMER', custSy, 'عميل سوريا', 'INVOICE_VOIDED', 'VOIDED', 'SEP_INV_VD_SY', 'SYP', 2500);
+    await insAudit(syId, syAdmin, 'SUPPLIER', supSy, 'مورد سوريا', 'EXTERNAL_JOB_VOIDED', 'VOIDED', 'SEP_SUP_EJ_VD_SY', 'SYP', 900);
+
+    const assertSeparated = async (
+      side: 'customers' | 'suppliers',
+      partyId: string,
+      tok: string,
+      expectedReturns: number,
+      expectedCancellations: number,
+      label: string,
+      nfTok?: string,
+    ) => {
+      const base = (await call('GET', `/api/party-logs/${side}?partyId=${partyId}&pageSize=100`, tok)).json();
+      assert.equal(base.summary.returns, expectedReturns, `${label}: summary.returns mismatch`);
+      assert.equal(base.summary.cancellations, expectedCancellations, `${label}: summary.cancellations mismatch`);
+
+      const retRes = (await call('GET', `/api/party-logs/${side}?partyId=${partyId}&kpiFilter=returns&pageSize=100`, tok)).json();
+      const canRes = (await call('GET', `/api/party-logs/${side}?partyId=${partyId}&kpiFilter=cancellations&pageSize=100`, tok)).json();
+      assert.equal(retRes.total, expectedReturns, `${label}: filter returns total mismatch`);
+      assert.equal(canRes.total, expectedCancellations, `${label}: filter cancellations total mismatch`);
+
+      const retKeys = new Set((retRes.rows as Array<{ eventKey: string }>).map((r) => r.eventKey));
+      const canKeys = new Set((canRes.rows as Array<{ eventKey: string }>).map((r) => r.eventKey));
+      for (const ek of retKeys) {
+        assert.ok(!canKeys.has(ek), `${label}: تقاطع ممنوع بين المرتجعات والإلغاءات (${ek})`);
+      }
+
+      // Verify exact parity with computeAuditSummary (authorized & non-financial)
+      const uAuth = computeAuditSummary(base.rows, true);
+      const uNf = computeAuditSummary(base.rows, false);
+      assert.equal(uAuth.returns, expectedReturns, `${label}: computeAuditSummary returns mismatch`);
+      assert.equal(uAuth.cancellations, expectedCancellations, `${label}: computeAuditSummary cancellations mismatch`);
+      assert.equal(uNf.returns, expectedReturns, `${label}: computeAuditSummary(nf) returns mismatch`);
+      assert.equal(uNf.cancellations, expectedCancellations, `${label}: computeAuditSummary(nf) cancellations mismatch`);
+
+      if (nfTok) {
+        const nfRet = (await call('GET', `/api/party-logs/${side}?partyId=${partyId}&kpiFilter=returns&pageSize=100`, nfTok)).json();
+        const nfCan = (await call('GET', `/api/party-logs/${side}?partyId=${partyId}&kpiFilter=cancellations&pageSize=100`, nfTok)).json();
+        assert.equal(nfRet.total, expectedReturns, `${label} (NF): filter returns mismatch`);
+        assert.equal(nfCan.total, expectedCancellations, `${label} (NF): filter cancellations mismatch`);
+      }
+
+      return { retRows: retRes.rows as Array<{ activityType: string }>, canRows: canRes.rows as Array<{ activityType: string }> };
+    };
+
+    const egCustSep = await assertSeparated('customers', sepCustEg, tokEg, 3, 6, 'EG Customer', tokEgNf);
+    assert.ok(egCustSep.retRows.every((r) => r.activityType !== 'RETURN_CANCELLED' && r.activityType !== 'CHECK_RETURNED'));
+    assert.ok(egCustSep.canRows.every((r) => !['RETURN_CREATED', 'RETURN_UPDATED', 'RETURN_CONFIRMED', 'CHECK_RETURNED'].includes(r.activityType)));
+    assert.ok(egCustSep.canRows.some((r) => r.activityType === 'RETURN_CANCELLED'));
+
+    const egSupSep = await assertSeparated('suppliers', supEg, tokEg, 0, 3, 'EG Supplier', tokEgSupNf);
+    assert.ok(egSupSep.canRows.every((r) => r.activityType !== 'CHECK_RETURNED' && r.activityType !== 'CHECK_ENDORSED'));
+
+    await assertSeparated('customers', custTr, tokTr, 2, 1, 'TR Customer');
+    await assertSeparated('suppliers', supTr, tokTr, 0, 1, 'TR Supplier');
+    await assertSeparated('customers', custSy, tokSy, 2, 1, 'SY Customer');
+    await assertSeparated('suppliers', supSy, tokSy, 0, 1, 'SY Supplier');
+
     await app.close();
   } finally {
     setPoolOverrideForTests(null);
