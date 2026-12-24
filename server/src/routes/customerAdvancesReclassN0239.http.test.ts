@@ -411,3 +411,129 @@ test('N-0239 concurrency: parallel transactions consuming same customer advance 
     await Promise.all([admin.end(), c1.end(), c2.end()]);
   }
 });
+
+test('N-0239 posted invoice reconciliation: 4,400 confirmed sale minus 1,750 returns (150 + 1,600) equals 2,650 in statement and GL AR', {
+  skip: process.env.CLOTEX_MANUFACTURING_LOCAL_TESTS !== '1',
+}, async () => {
+  const url = new URL(process.env.CLOTEX_MANUFACTURING_TEST_DATABASE_URL ?? '');
+  assert.equal(url.port, '55483');
+  const db = new pg.Client({ connectionString: url.href });
+  await db.connect();
+  const { setPoolOverrideForTests } = await import('../db/pool.js');
+  const { __setStatementDbForTests, getCustomerStatement } = await import('../services/partyStatementService.js');
+  const { getPartyBalances } = await import('../services/partyBalancesService.js');
+  const { getTrialBalanceReport } = await import('../services/accountingReportsService.js');
+
+  try {
+    await db.query('BEGIN');
+    const schema = 'n0239_4400_' + randomUUID().replaceAll('-', '');
+    await db.query(`CREATE SCHEMA ${schema}`);
+    await db.query(`SET LOCAL search_path TO ${schema},public`);
+    await runMigrations(db);
+    let sp = 0;
+    const fakeClient = {
+      query: (sql: string, params?: unknown[]) => {
+        const t = String(sql).trim().toUpperCase();
+        if (t === 'BEGIN' || t.startsWith('BEGIN ')) return db.query(`SAVEPOINT sp${++sp}`);
+        if (t === 'COMMIT') return db.query(`RELEASE SAVEPOINT sp${sp--}`);
+        if (t === 'ROLLBACK') return db.query(`ROLLBACK TO SAVEPOINT sp${sp--}`);
+        return db.query(sql, params);
+      },
+      release: () => undefined,
+      on: () => undefined,
+    };
+    setPoolOverrideForTests({
+      connect: async () => fakeClient,
+      query: (sql: string, params?: unknown[]) => db.query(sql, params),
+      on: () => undefined,
+    });
+    __setStatementDbForTests(db as never);
+
+    const q = async <T extends Record<string, any> = Record<string, any>>(sql: string, p: unknown[] = []) => (await db.query<T>(sql, p)).rows;
+    const { setCompanyActivationStatus } = await import('../services/activationService.js');
+    const { signAuthToken } = await import('../middleware/auth.js');
+    const { buildApp } = await import('../app.js');
+
+    const co = randomUUID(), adm = randomUUID(), cust = randomUUID(), wh = randomUUID(), item = randomUUID();
+    const rm = randomUUID(), rk = randomUUID();
+    await q(`INSERT INTO companies(id,code,name,is_active) VALUES ($1,'SY','سوريا تجريبي',true)`, [co]);
+    await q(`INSERT INTO users(id,company_id,username,password_hash,role,is_active) VALUES ($1,$2,'adm','x','admin',true)`, [adm, co]);
+    await q(`INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'C44','عميل 4400')`, [cust, co]);
+    await q(`INSERT INTO warehouses(id,company_id,code,name) VALUES ($1,$2,'W1','الرئيسي')`, [wh, co]);
+    await q(`INSERT INTO fabric_items(id,company_id,name,internal_code,unit,is_active) VALUES ($1,$2,'samre','K22','',true)`, [item, co]);
+    await q(`INSERT INTO fabric_rolls(id,company_id,barcode,item_id,warehouse_id,length_m,actual_weight_kg,unit_cost,currency_code,status,entry_basis) VALUES ($1,$2,'M1',$3,$4,80,12,2,'USD','AVAILABLE','LENGTH'),($5,$2,'K1',$3,$4,1000,1000,3,'USD','AVAILABLE','WEIGHT')`, [rm, co, item, wh, rk]);
+    await setCompanyActivationStatus(fakeClient as never, co, { planCode: 'T', activatedAt: new Date().toISOString(), keySuffix: 'T' } as never);
+    const tok = signAuthToken({ sub: adm, companyId: co, username: 'adm', role: 'admin', permissions: [], isPlatformAdmin: false });
+    const app = await buildApp();
+    const call = (method: 'GET' | 'POST' | 'PATCH', path: string, payload?: unknown) =>
+      app.inject({ method, url: path, headers: { authorization: `Bearer ${tok}` }, payload: payload as never });
+
+    // 1. إنشاء وترحيل فاتورة المبيعات فعلياً بمبلغ 4,400 USD (80م×5 + 1000كغ×4)
+    const invRes = await call('POST', '/api/sales-invoices', {
+      invoiceNo: 'SI-4400', invoiceDate: '2026-12-24', customerId: cust, currencyCode: 'USD', convertToUsd: true,
+      subtotal: 4400, totalAmount: 4400, paidAmount: 0, remainingAmount: 4400, confirm: true,
+      lines: [
+        { fabricRollId: rm, fabricItemId: item, description: 'متر', quantity: 80, unit: 'meter', unitPrice: 5, lineTotal: 400 },
+        { fabricRollId: rk, fabricItemId: item, description: 'كيلو', quantity: 1000, unit: 'kg', unitPrice: 4, lineTotal: 4000, commodityType: 'FABRIC' },
+      ],
+    });
+    assert.equal(invRes.statusCode, 201, invRes.body);
+    const invId = invRes.json().data.id as string;
+    const invLines = await q<{ id: string; fabric_roll_id: string; unit: string }>(`SELECT id, fabric_roll_id, unit FROM sales_invoice_lines WHERE company_id=$1 AND invoice_id=$2 ORDER BY line_no`, [co, invId]);
+
+    // 2. مرتجعان بمجموع 1,750 USD (30م×5 = 150 + 400كغ×4 = 1,600)
+    const r1 = await call('POST', '/api/returns', {
+      returnType: 'SALES_RETURN', customerId: cust, originalSalesInvoiceId: invId, currencyCode: 'USD', exchangeRateToUsd: 1, settlementType: 'CREDIT_BALANCE',
+      lines: [{ description: 'مرتجع متر', quantity: 30, unitPrice: 5, unit: 'meter', fabricRollId: invLines[0].fabric_roll_id, originalSalesInvoiceLineId: invLines[0].id }],
+    });
+    assert.equal(r1.statusCode, 201, r1.body);
+    assert.equal((await call('PATCH', `/api/returns/${r1.json().data.id}/confirm`, {})).statusCode, 200);
+
+    const r2 = await call('POST', '/api/returns', {
+      returnType: 'SALES_RETURN', customerId: cust, originalSalesInvoiceId: invId, currencyCode: 'USD', exchangeRateToUsd: 1, settlementType: 'CREDIT_BALANCE',
+      lines: [{ description: 'مرتجع كيلو', quantity: 400, unitPrice: 4, unit: 'kg', fabricRollId: invLines[1].fabric_roll_id, originalSalesInvoiceLineId: invLines[1].id }],
+    });
+    assert.equal(r2.statusCode, 201, r2.body);
+    assert.equal((await call('PATCH', `/api/returns/${r2.json().data.id}/confirm`, {})).statusCode, 200);
+
+    // 3. التحقق الدقيق من تطابق الأستاذ العام وكشف الحساب والأرصدة على صافي 2,650.00 USD
+    const reclassCnt = (await q<{ n: number }>(`SELECT count(*)::int AS n FROM journal_entries WHERE company_id=$1 AND source_type='CUSTOMER_ADVANCE_RECLASS'`, [co]))[0].n;
+    assert.equal(reclassCnt, 0, 'لا ينشأ قيد دفعة مقدمة لأن صافي العميل يبقى مديناً (+2,650 > 0)');
+
+    const glByAcct = await q<{ system_key: string; d: number; c: number; net: number }>(
+      `SELECT ga.system_key, SUM(jl.debit)::float AS d, SUM(jl.credit)::float AS c, SUM(jl.debit - jl.credit)::float AS net
+         FROM journal_lines jl
+         JOIN journal_entries je ON je.id=jl.entry_id AND je.company_id=jl.company_id
+         JOIN gl_accounts ga ON ga.id=jl.gl_account_id AND ga.company_id=jl.company_id
+        WHERE jl.company_id=$1 AND je.status='POSTED' AND jl.party_type='CUSTOMER' AND jl.party_id=$2
+          AND ga.system_key IN ('GL_AR','GL_CUSTOMER_ADVANCES')
+        GROUP BY ga.system_key`,
+      [co, cust],
+    );
+    const glMap = Object.fromEntries(glByAcct.map((x) => [x.system_key, x]));
+    assert.deepEqual([glMap.GL_AR?.d, glMap.GL_AR?.c, glMap.GL_AR?.net], [4400, 1750, 2650]);
+    assert.equal(glMap.GL_CUSTOMER_ADVANCES?.net ?? 0, 0);
+
+    const pb = await getPartyBalances(db as never, co, 'CUSTOMER', {});
+    const custPb = pb.rows.find((x) => x.id === cust)?.currencies.find((c) => c.currency === 'USD');
+    assert.equal(custPb?.balance, 2650);
+    assert.equal(custPb?.totalDebit, 4400);
+    assert.equal(custPb?.totalCredit, 1750);
+
+    const stm = await getCustomerStatement(co, cust, { currency: 'USD' });
+    assert.equal(stm.openingBalance, 0);
+    assert.equal(stm.totals.debit, 4400);
+    assert.equal(stm.totals.credit, 1750);
+    assert.equal(stm.totals.closingBalance, 2650);
+
+    const tb = await getTrialBalanceReport(co, { currency: 'USD' });
+    assert.equal(tb.totals[0]?.balanced, true);
+
+    await app.close();
+  } finally {
+    setPoolOverrideForTests(null as never);
+    __setStatementDbForTests(null as never);
+    await db.query('ROLLBACK').catch(() => undefined);
+    await db.end();
+  }
+});
