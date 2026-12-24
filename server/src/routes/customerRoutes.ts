@@ -15,6 +15,7 @@ import { assertSalesRep, createSalesRep, listSalesRepCandidates, updateSalesRep 
 import { createSalesInvoice } from '../services/salesInvoiceService.js';
 import { applyVoucherConfirmation, insertDraftVoucher } from '../services/voucherCashboxService.js';
 import { ensureCompanyInvoiceGlAccounts, getGlAccountIdByKey, GL_KEYS } from '../services/glCoaService.js';
+import { syncCustomerAdvances } from '../services/glPostingService.js';
 import { normalizeStatementImportSaleLines } from '../services/statementImportSaleLines.js';
 import { customerBodySchema, formatZodValidationMessage } from '../utils/partyBodySchema.js';
 import {
@@ -247,6 +248,10 @@ async function insertCustomerCreditJournal(
      VALUES ($1,$2,2,$3,'CUSTOMER',$4,$5,0,$6,'USD')`,
     [input.companyId, entryId, arId, input.customerId, input.description, amount],
   );
+  await syncCustomerAdvances(client, input.companyId, [{ partyId: input.customerId, currency: 'USD' }], {
+    entryDate: input.entryDate.slice(0, 10),
+    userId: input.userId,
+  });
   return true;
 }
 

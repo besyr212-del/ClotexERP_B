@@ -134,16 +134,43 @@ test('meters and kg are separated in sales/customer reports, inventory reports a
     const det = await more.reportSalesByItem(co, { fabricItemId: item });
     const dt = det.totals as Record<string, string>;
     assert.deepEqual([dt.returned_meters, dt.returned_kg, dt.net_meters, dt.net_kg].map(Number), [30, 400, 50, 600]);
-    // القيود: قيدان للمرتجع متوازنان، وقيمة الذمة للعميل من المبلغ فقط (30×5 + 400×4) دون أثر لوحدة القياس
+    // القيود: قيدان للمرتجع متوازنان، وقيمة الذمة للعميل من المبلغ فقط (30×5 + 400×4 = 1,750) دون أثر لوحدة القياس.
+    // لأن الفاتورة SI-1 أُدرجت أعلاه كبيانات اختبار دون ترحيل قيدها لـ 1120، ينشئ syncCustomerAdvances قيد CUSTOMER_ADVANCE_RECLASS
+    // لنقل صافي الرصيد الدائن (1,750) من أصل 1120 إلى التزام 2196 (مدين 1120: 1,750 / دائن 2196: 1,750)،
+    // لذلك يصبح إجمالي عمود الدائن الخام 3,500 بينما الصافي الفعلي للعميل في الأستاذ العام و1120+2196 يبقى 1,750 دائناً بدقة.
+    const expectedReturnTotal = 30 * 5 + 400 * 4;
     const je = await q("SELECT count(*)::int AS n FROM journal_entries WHERE company_id=$1 AND source_type='RETURN_INVOICE'", [co]);
     assert.equal(je[0].n, 2);
     const gl = await q("SELECT COALESCE(SUM(debit),0)::float AS d, COALESCE(SUM(credit),0)::float AS c FROM journal_lines WHERE company_id=$1", [co]);
     assert.equal(gl[0].d, gl[0].c, 'القيود متوازنة');
-    const custCredit = await q("SELECT COALESCE(SUM(credit),0)::float AS c FROM journal_lines WHERE company_id=$1 AND party_type='CUSTOMER' AND party_id=$2", [co, cust]);
-    assert.equal(custCredit[0].c, 30 * 5 + 400 * 4, 'رصيد العميل يتأثر بقيمة المرتجع فقط');
-    // رصيد العميل: يتأثر بقيمة المرتجع فقط (30×5 + 400×4)
+    const returnCustCredit = await q(
+      `SELECT COALESCE(SUM(jl.credit - jl.debit),0)::float AS c
+       FROM journal_lines jl
+       JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
+       WHERE jl.company_id=$1 AND jl.party_type='CUSTOMER' AND jl.party_id=$2 AND je.source_type='RETURN_INVOICE'`,
+      [co, cust],
+    );
+    assert.equal(returnCustCredit[0].c, expectedReturnTotal, 'قيود المرتجع تُخفّض ذمة العميل بقيمة المرتجع فقط');
+    const glByAccount = await q(
+      `SELECT ga.system_key, COALESCE(SUM(jl.credit - jl.debit),0)::float AS net_credit
+       FROM journal_lines jl
+       JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
+       JOIN gl_accounts ga ON ga.id = jl.gl_account_id AND ga.company_id = jl.company_id
+       WHERE jl.company_id=$1 AND je.status='POSTED' AND jl.party_type='CUSTOMER' AND jl.party_id=$2
+         AND ga.system_key IN ('GL_AR','GL_CUSTOMER_ADVANCES')
+       GROUP BY ga.system_key`,
+      [co, cust],
+    );
+    const glMap = Object.fromEntries(glByAccount.map((r) => [String(r.system_key), Number(r.net_credit)]));
+    assert.equal((glMap.GL_AR ?? 0) + (glMap.GL_CUSTOMER_ADVANCES ?? 0), expectedReturnTotal, 'صافي الأثر المحاسبي للعميل (1120 + 2196) يساوي قيمة المرتجع فقط دون مضاعفة');
+    assert.equal(glMap.GL_AR ?? 0, 0, 'يُصفَّر 1120 بعد إعادة تصنيف الرصيد الدائن');
+    assert.equal(glMap.GL_CUSTOMER_ADVANCES ?? 0, expectedReturnTotal, 'يظهر الرصيد الدائن في حساب الدفعات المقدمة 2196');
     const retTotal = await q("SELECT COALESCE(SUM(total_amount),0)::float AS t FROM return_invoices WHERE company_id=$1 AND status='CONFIRMED'", [co]);
-    assert.equal(retTotal[0].t, 30 * 5 + 400 * 4);
+    assert.equal(retTotal[0].t, expectedReturnTotal);
+    const { getPartyBalances } = await import('./partyBalancesService.js');
+    const balCheck = await getPartyBalances(db as never, co, 'CUSTOMER', {});
+    const custBal = balCheck.rows.find((r) => r.id === cust)?.currencies.find((c) => c.currency === 'USD')?.balance;
+    assert.equal(custBal, 4400 - expectedReturnTotal, 'رصيد العميل التشغيلي يطابق الفاتورة ناقص المرتجعات دون تأثر مزدوج بـ CUSTOMER_ADVANCE_RECLASS');
 
     // تقارير الأرباح وملخص الذمم وأكبر عميل: مباع 80م/1000كغ، مرتجع 30م/400كغ، صافي 50م/600كغ
     const pd2 = await more.reportProfitDetails(co, {});

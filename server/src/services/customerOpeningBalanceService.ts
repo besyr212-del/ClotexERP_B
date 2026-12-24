@@ -4,6 +4,7 @@ import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { ensureCompanyOpeningBalanceGlAccount, getGlAccountIdByKey, GL_KEYS } from './glCoaService.js';
 import { assertImportCurrencyMatchesBranch } from './nativeLedgerPolicy.js';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
+import { syncCustomerAdvances } from './glPostingService.js';
 
 type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'DUPLICATE';
 
@@ -105,6 +106,10 @@ export async function postCustomerOpeningBalance(
      VALUES ($1,$2,2,$3,$4,$5,$6,$7)`,
     [input.companyId, entryId, equityId, description, equityDebit, equityCredit, currencyCode],
   );
+  await syncCustomerAdvances(client, input.companyId, [{ partyId: input.customerId, currency: currencyCode }], {
+    entryDate: input.asOfDate,
+    userId: input.userId,
+  });
 
   await recordPartyAuditEvent(client, {
     companyId: input.companyId, userId: input.userId, partyType: 'CUSTOMER', partyId: input.customerId, partyName: customerName,

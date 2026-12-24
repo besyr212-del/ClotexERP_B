@@ -4,6 +4,7 @@ import { insertPartyActivityLog } from './partyActivityLogService.js';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
 import { GL_KEYS, getGlAccountIdByKey } from './glCoaService.js';
 import { lockInvoiceReservation } from './stockReservationInvoiceHooks.js';
+import { syncCustomerAdvances, postSalesInvoiceToGl } from './glPostingService.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 export type PriceEditKind = 'SALES' | 'PURCHASE';
@@ -47,7 +48,7 @@ export interface PriceEditPreview {
 /** يحسب أثر تغيير الأسعار (دون أي كتابة) ويتحقق من الشروط. الكمية وحركة المخزون لا تتغير أبداً. */
 export async function previewInvoicePriceEdit(
   db: Db, companyId: string, kind: PriceEditKind, invoiceId: string, edits: PriceEditLineInput[], opts: { forUpdate?: boolean } = {},
-): Promise<PriceEditPreview & { _raw: { rate: number; usdConverted: boolean; entryId: string | null } }> {
+): Promise<PriceEditPreview & { _raw: { rate: number; usdConverted: boolean; entryId: string | null; entryDate: string } }> {
   const c = CFG[kind];
   const inv = (await db.query<Record<string, any>>(
     `SELECT * FROM ${c.inv} WHERE id=$1 AND company_id=$2 ${opts.forUpdate ? 'FOR UPDATE' : ''}`, [invoiceId, companyId])).rows[0];
@@ -94,6 +95,7 @@ export async function previewInvoicePriceEdit(
   const entry = confirmed
     ? (await db.query<{ id: string }>(`SELECT id FROM journal_entries WHERE company_id=$1 AND source_type=$2 AND source_id=$3 ORDER BY created_at LIMIT 1`, [companyId, c.glSource, invoiceId])).rows[0]
     : undefined;
+  const entryDate = inv.invoice_date instanceof Date ? inv.invoice_date.toISOString().slice(0, 10) : String(inv.invoice_date ?? '').slice(0, 10);
   return {
     kind, invoiceId, invoiceNo: String(inv.invoice_no), status: String(inv.document_status), currency,
     partyId: String(inv[c.party]), partyName: party?.name ?? '', lines: outLines,
@@ -103,7 +105,7 @@ export async function previewInvoicePriceEdit(
     },
     balance: { currency, before, after, side: kind === 'SALES' ? 'العميل مدين' : 'مستحق للمورد' },
     willUpdateLedger: confirmed,
-    _raw: { rate, usdConverted, entryId: entry?.id ?? null },
+    _raw: { rate, usdConverted, entryId: entry?.id ?? null, entryDate },
   };
 }
 
@@ -156,24 +158,51 @@ export async function applyInvoicePriceEdit(
 
   if (pv.willUpdateLedger) {
     const ledgerTotal = usdConverted ? usd(t.newTotal) : t.newTotal;
+    const postDate = pv._raw.entryDate || new Date().toISOString().slice(0, 10);
     if (entryId) {
       if (kind === 'SALES') {
+        const ar = await getGlAccountIdByKey(client, companyId, GL_KEYS.AR);
         const rev = await getGlAccountIdByKey(client, companyId, GL_KEYS.SALES_REVENUE);
+        const ccyRow = await client.query<{ ccy: string }>(
+          `SELECT COALESCE(NULLIF(UPPER(TRIM(currency_code)),''),'USD') AS ccy
+             FROM journal_lines
+            WHERE entry_id=$1 AND company_id=$2 AND ((party_type='CUSTOMER' AND gl_account_id=$3) OR gl_account_id=$4)
+            LIMIT 1`,
+          [entryId, companyId, ar, rev],
+        );
+        const glCcy = ccyRow.rows[0]?.ccy ?? (usdConverted ? 'USD' : pv.currency);
         await client.query(
           `UPDATE journal_lines SET
-             debit = CASE WHEN party_type='CUSTOMER' AND debit>0 THEN $2 ELSE debit END,
-             credit = CASE WHEN gl_account_id=$3 AND credit>0 THEN $2 ELSE credit END
-           WHERE entry_id=$1 AND ((party_type='CUSTOMER' AND debit>0) OR (gl_account_id=$3 AND credit>0))`,
-          [entryId, ledgerTotal, rev]);
+             debit = CASE WHEN gl_account_id=$3 AND party_type='CUSTOMER' THEN $2 ELSE debit END,
+             credit = CASE WHEN gl_account_id=$4 THEN $2 ELSE credit END
+           WHERE entry_id=$1 AND company_id=$5 AND ((gl_account_id=$3 AND party_type='CUSTOMER') OR gl_account_id=$4)`,
+          [entryId, ledgerTotal, ar, rev, companyId]);
+        await syncCustomerAdvances(client, companyId, [{ partyId: pv.partyId, currency: glCcy }], {
+          entryDate: postDate,
+          userId,
+        });
       } else {
         const inventory = await getGlAccountIdByKey(client, companyId, GL_KEYS.INVENTORY);
         await client.query(
           `UPDATE journal_lines SET
              debit = CASE WHEN gl_account_id=$3 AND debit>0 THEN $2 ELSE debit END,
              credit = CASE WHEN party_type='SUPPLIER' AND credit>0 THEN $2 ELSE credit END
-           WHERE entry_id=$1 AND ((gl_account_id=$3 AND debit>0) OR (party_type='SUPPLIER' AND credit>0))`,
-          [entryId, ledgerTotal, inventory]);
+           WHERE entry_id=$1 AND company_id=$4 AND ((gl_account_id=$3 AND debit>0) OR (party_type='SUPPLIER' AND credit>0))`,
+          [entryId, ledgerTotal, inventory, companyId]);
       }
+    } else if (kind === 'SALES' && ledgerTotal > 0) {
+      await postSalesInvoiceToGl(client, {
+        companyId,
+        salesInvoiceId: invoiceId,
+        invoiceNo: pv.invoiceNo,
+        invoiceDate: postDate,
+        customerId: pv.partyId,
+        totalAmountUsd: ledgerTotal,
+        currencyCode: pv.currency,
+        ledgerCurrency: usdConverted ? undefined : pv.currency,
+        userId,
+        linesForCogs: [],
+      });
     }
   }
 
