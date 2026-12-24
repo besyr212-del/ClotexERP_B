@@ -43,6 +43,7 @@ export type CartelaColorSwatchPayload = {
 };
 
 export type CartelaColorLookupResult = CartelaLabelDto & {
+  recovered_token?: string;
   match_type: 'cartela' | 'color';
   color?: CartelaColorSwatchDto;
 };

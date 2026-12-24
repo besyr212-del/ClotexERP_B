@@ -1,3 +1,4 @@
+import {CartelaRecovery} from '../../components/cartela/CartelaRecovery';
 import { CartelaLifecycle,states } from '../../components/cartela/CartelaLifecycle';
 import { commercialItemCode } from '../../lib/importDisplay';
 import { exportRowsToExcel } from '../../lib/excelExport';
@@ -1023,6 +1024,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
         </div>
       </div>
 
+      {activeTab === "registry" && <CartelaRecovery/>}
       <CartelaColorScanPanel
         onOpenCartela={(id) => {
           void loadOne(id);

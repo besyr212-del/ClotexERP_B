@@ -1,3 +1,4 @@
+import { findIssued } from './cartelaHistoryService.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { lookupCartelaColorByScan, normalizeCartelaScanInput } from './cartelaColorService.js';
@@ -112,10 +113,10 @@ async function findCartelaBySerial(db: Db, companyId: string, scan: string): Pro
           OR upper(trim(art_code)) = $5
           OR (CASE WHEN trim(serial_no) ~ '^[0-9]{1,18}$' THEN trim(serial_no)::bigint END) = $6::bigint
         )
-      ORDER BY CASE WHEN $2 <> '' AND upper(trim(serial_no)) = $2 THEN 0 ELSE 1 END, updated_at DESC
-      LIMIT 1`,
+      LIMIT 2`,
     [companyId, serial, artCode, designNo, scan, numeric],
   );
+  if(r.rows.length>1) throw new CustodyError('يوجد أكثر من تطابق. امسح باركوداً فريداً','VALIDATION');
   return r.rows[0] ?? null;
 }
 
@@ -149,6 +150,16 @@ export async function resolveScan(
   const scan = normalizeCartelaScanInput(rawScan);
   if (!scan) throw new CustodyError('أدخل باركود الكارتيلة', 'VALIDATION');
 
+  const issued = await findIssued(db, companyId, scan);
+  if (issued.length > 1) throw new CustodyError('رقم مكرر تاريخياً. امسح باركود اللون أو النسخة الفريد', 'VALIDATION');
+  const recovered=issued[0]?.recovered;
+  if(recovered){
+    const hit=issued[0];
+    if(!hit.label) throw new CustodyError('رقم تاريخي محجوز بانتظار المطابقة','VALIDATION');
+    const canonical=hit.color?.barcode_code || hit.label.barcode_code || hit.label.serial_no;
+    const copy=await resolveScan(db,companyId,userId,canonical,create,returning);
+    return {...copy,originalSerial:recovered.split('-')[0]};
+  }
   // Returns must settle the original loan even if its label was later withdrawn.
   if (!returning) {
     const row = (await db.query(
@@ -190,9 +201,9 @@ export async function resolveScan(
 
   let cartela: Record<string, any> | null = null;
   let color: Record<string, any> | null = null;
-  const direct = await db.query(`SELECT * FROM cartela_labels WHERE company_id = $1 AND (upper(barcode_code)=$2 OR cartela_token(serial_no)=cartela_token($2)) LIMIT 1`, [companyId, scan]);
-  if (direct.rows.length) {
-    cartela = direct.rows[0];
+  if (issued.length === 1) {
+    cartela = issued[0].label;
+    color = issued[0].color;
   } else {
     const hit = await lookupCartelaColorByScan(db as any, companyId, scan);
     if (hit) {

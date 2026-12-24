@@ -107,7 +107,7 @@ export async function lookupCartelaColorByScan(
 
   const fetchHit = async (sql: string, params: unknown[]) => {
     const res = await db.query<{ cartela: Record<string, unknown>; color: Record<string, unknown> }>(sql, params);
-    return res.rows[0] ?? null;
+    return res.rows.length === 1 ? res.rows[0] : null;
   };
 
   const baseSql = `SELECT to_jsonb(cl.*) AS cartela, to_jsonb(c.*) AS color
@@ -116,11 +116,11 @@ export async function lookupCartelaColorByScan(
     WHERE c.company_id = $1`;
 
   // 1) Strict exact barcode match (read-only — NEVER mutates barcode_code!)
-  let hit = await fetchHit(`${baseSql} AND upper(c.barcode_code) = $2 LIMIT 1`, [companyId, scan]);
+  let hit = await fetchHit(`${baseSql} AND upper(c.barcode_code) = $2 LIMIT 2`, [companyId, scan]);
   if (hit) return hit;
 
   hit = await fetchHit(
-    `${baseSql} AND upper(replace(c.barcode_code, ' ', '')) = $2 LIMIT 1`,
+    `${baseSql} AND upper(replace(c.barcode_code, ' ', '')) = $2 LIMIT 2`,
     [companyId, scan],
   );
   if (hit) return hit;
@@ -131,7 +131,7 @@ export async function lookupCartelaColorByScan(
   if(withdrawn.rows.length) return null;
   // 2) Legacy compatibility fallback (strictly read-only — NEVER overwrites printed barcode_code!)
   hit = await fetchHit(
-    `${baseSql} AND upper(trim(cl.serial_no) || '-' || trim(c.color_code)) = $2 LIMIT 1`,
+    `${baseSql} AND upper(trim(cl.serial_no) || '-' || trim(c.color_code)) = $2 LIMIT 2`,
     [companyId, scan],
   );
   if (hit) return hit;
@@ -141,7 +141,7 @@ export async function lookupCartelaColorByScan(
     const serial = scan.slice(0, dashIdx);
     const colorPart = scan.slice(dashIdx + 1);
     hit = await fetchHit(
-      `${baseSql} AND trim(cl.serial_no) = $2 AND upper(trim(c.color_code)) = $3 LIMIT 1`,
+      `${baseSql} AND trim(cl.serial_no) = $2 AND upper(trim(c.color_code)) = $3 LIMIT 2`,
       [companyId, serial, colorPart],
     );
     if (hit) return hit;

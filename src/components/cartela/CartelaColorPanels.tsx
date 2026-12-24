@@ -1,3 +1,4 @@
+import {states} from './CartelaLifecycle';
 import {requestCartelaPrint} from '../../lib/api/cartelaApi';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -55,6 +56,7 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
   const scanRef = useRef<HTMLInputElement>(null);
   const [scan, setScan] = useState('');
   const [loading, setLoading] = useState(false);
+  const [matches,setMatches]=useState<Array<{id?:string;serial_no:string;title?:string;art_code?:string;design_no?:string;lifecycle?:string;recovered?:string}>>([]);
   const [result, setResult] = useState<CartelaColorLookupResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [auditBusy, setAuditBusy] = useState(false);
@@ -85,6 +87,7 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
       return;
     }
     setScan(value);
+    setMatches([]);
     setLoading(true);
     setError(null);
     setAuditSummary(null);
@@ -96,6 +99,7 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
       setResult(data);
     } catch (e) {
       setResult(null);
+      if(e instanceof ApiRequestError && e.body?.code==='CARTELA_AMBIGUOUS' && Array.isArray(e.body.details)) setMatches(e.body.details);
       setError(e instanceof ApiRequestError ? e.message : t('colorPanels.scan.notFound'));
     } finally {
       setLoading(false);
@@ -331,6 +335,14 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
           </button>
         </div>
 
+        {matches.length>0&&<div className="grid gap-2 sm:grid-cols-2" data-testid="cartela-matches">
+          {matches.map((m,i)=><button type="button" key={i} disabled={!m.id} onClick={()=>m.id&&onOpenCartela(m.id)}
+            className="rounded-lg border border-indigo-200 p-3 text-start text-sm disabled:bg-slate-100">
+            <strong>{m.serial_no} · {m.title || 'هوية تاريخية محجوزة'}</strong>
+            <div>{m.art_code} {m.design_no} {m.lifecycle&&states[m.lifecycle as keyof typeof states]} {m.recovered&&' · مرجع تاريخي'}</div>
+            {m.id&&<bdi className="text-xs text-slate-500">{m.id}</bdi>}
+          </button>)}
+        </div>}
         {error && <div className="rounded-lg border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2 text-sm">{error}</div>}
 
         {result && (
@@ -340,7 +352,7 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
                 <p className="text-xs font-bold text-indigo-700 uppercase">
                   {result.match_type === 'color' ? t('colorPanels.scan.resultTypeColor') : t('colorPanels.scan.resultTypeMain')}
                 </p>
-                {result.original_serial&&<p className="rounded-lg bg-amber-100 p-2">الكارتيلة {result.original_serial} مستبدلة · المعتمدة {result.serial_no}</p>}
+                {result.original_serial&&<p className="rounded-lg bg-amber-100 p-2">{result.recovered_token ? `المرجع التاريخي ${result.recovered_token}` : `الكارتيلة ${result.original_serial} مستبدلة`} · المعتمدة {result.serial_no}</p>}
                 <h4 className="text-lg font-black text-slate-900">{result.art_code || result.title}</h4>
                 <p className="text-sm text-slate-600">
                   DESIGN: {result.design_no || '—'} · SERIAL: {result.serial_no || '—'}

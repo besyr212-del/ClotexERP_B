@@ -29,7 +29,7 @@ const items = `SELECT fi.id,fi.name,${commercialItemCodeSql('fi')} AS code,fi.fa
 
 export function registerLifecycle(app: FastifyInstance) {
   const auth = { preHandler: authenticateRequest };
-  app.get('/lifecycle', auth, async (req) => ({ actions: actions.filter((a) => canManageCartela(req, a)) }));
+  app.get('/lifecycle', auth, async (req) => ({ recover:req.user!.role==='admin', actions: actions.filter((a) => canManageCartela(req, a)) }));
   app.get('/lifecycle/items', auth, async (req, reply) => {
     if (!canManageCartela(req, 'correct')) return sendError(reply, 403, 'غير مخول', 'FORBIDDEN');
     const q = String((req.query as { q?: string }).q ?? '').trim();
@@ -77,7 +77,7 @@ export function registerLifecycle(app: FastifyInstance) {
         const labels = (
           await db.query(
             `SELECT * FROM cartela_labels WHERE company_id=$1
-          AND (id=$2 OR serial_no=$3) ORDER BY id FOR UPDATE`,
+          AND (id=$2 OR cartela_token(serial_no)=cartela_token($3)) ORDER BY id FOR UPDATE`,
             [co, id, action === 'substitute' ? d.serial || null : null],
           )
         ).rows;
@@ -126,6 +126,8 @@ export function registerLifecycle(app: FastifyInstance) {
             ).rows[0]?.fabric_stage;
           const originalStage = src.fabric_item_id ? await stage(src.fabric_item_id) : null;
           if (action === 'substitute') {
+            const owners = await db.query('SELECT label_id FROM cartela_scan_candidates WHERE company_id=$1 AND token=cartela_token($2)',[co,d.serial]);
+            if (owners.rowCount !== 1) throw new Conflict('الرقم المعتمد غير موجود أو مكرر تاريخياً');
             target = labels.find((x) => x.id !== id);
             if (!target || target.lifecycle !== 'active') throw new Conflict('اختر كارتيلة فعالة أخرى من الفرع');
             if (originalStage && target.fabric_item_id && originalStage !== (await stage(target.fabric_item_id)))

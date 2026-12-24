@@ -1,3 +1,5 @@
+import { findIssued, scanToken } from '../services/cartelaHistoryService.js';
+import { registerCartelaRecovery } from './cartelaRecovery.js';
 import { canManageCartela, registerLifecycle } from './cartelaLifecycle.js';
 import type { PoolClient } from 'pg';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
@@ -222,6 +224,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
   });
 
   registerLifecycle(app);
+  registerCartelaRecovery(app);
   app.addHook('preSerialization',async(req,reply,payload)=>{
     if(!req.routeOptions.url?.endsWith('/lookup') || reply.statusCode!==200) return payload;
     const data=(payload as {data?:{replacement_id?:string;serial_no:string;lifecycle:string;id:string;color?:{id:string}}}).data;
@@ -378,9 +381,10 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     const conditions = ['cl.company_id = $1'];
     const params: unknown[] = [companyId];
     if (search) {
-      params.push(`%${search}%`);
+      params.push(`%${search}%`,scanToken(search));
       conditions.push(`(
-        cl.barcode_code ILIKE $2 OR cl.title ILIKE $2 OR cl.art_code ILIKE $2 OR cl.design_no ILIKE $2 OR cl.serial_no ILIKE $2 OR cl.composition ILIKE $2
+        EXISTS (SELECT 1 FROM cartela_scan_candidates t WHERE t.company_id=cl.company_id AND t.token=cartela_token($3) AND t.label_id=cl.id)
+        OR cl.barcode_code ILIKE $2 OR cl.title ILIKE $2 OR cl.art_code ILIKE $2 OR cl.design_no ILIKE $2 OR cl.serial_no ILIKE $2 OR cl.composition ILIKE $2
         OR EXISTS (
           SELECT 1 FROM cartela_label_colors c2
            WHERE c2.cartela_label_id = cl.id
@@ -415,10 +419,8 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         params.push(q.status || 'active');
         const filter='cl.lifecycle=$'+params.length;
         if(search && (!q.status || q.status==='active')){
-          params.push(search);
-          conditions.push(`(${filter} OR EXISTS (SELECT 1 FROM cartela_issued_tokens t
-            WHERE t.company_id=cl.company_id AND t.token=cartela_token($${params.length}) AND
-            (t.owner_id=cl.id OR EXISTS (SELECT 1 FROM cartela_label_colors sc WHERE sc.id=t.owner_id AND sc.company_id=cl.company_id AND sc.cartela_label_id=cl.id))))`);
+          conditions.push(`(${filter} OR EXISTS (SELECT 1 FROM cartela_scan_candidates t
+            WHERE t.company_id=cl.company_id AND t.token=cartela_token($3) AND t.label_id=cl.id))`);
         }else conditions.push(filter);
       }
       const rows = await getPool().query(
@@ -437,7 +439,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
            ) cc ON true
           WHERE ${conditions.join(' AND ')}
           ORDER BY cl.updated_at DESC
-          LIMIT 5000`,
+          ${search ? '' : 'LIMIT 5000'}`,
         params,
       );
       return reply.send({ ok: true, data: rows.rows });
@@ -620,15 +622,12 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
 
     try {
       if (serial) {
-        const existing = await getPool().query(
-          `SELECT * FROM cartela_labels WHERE company_id = $1 AND serial_no = $2 LIMIT 1`,
-          [companyId, serial],
-        );
-        if (existing.rows.length) {
-          if (existing.rows[0].lifecycle !== 'active') {
-            return sendError(reply, 409, 'الرقم محجوز لكارتيلة غير فعالة', 'CARTELA_IMMUTABLE');
+        const hits = await findIssued(getPool(), companyId, serial);
+        if (hits.length) {
+          if (hits.length !== 1 || hits[0].recovered || hits[0].label?.lifecycle !== 'active') {
+            return sendError(reply, 409, 'الرقم محجوز أو مكرر تاريخياً', 'CARTELA_IMMUTABLE');
           }
-          return reply.send({ ok: true, data: mapCartelaRow(existing.rows[0]) });
+          return reply.send({ ok: true, data: mapCartelaRow(hits[0].label) });
         }
       }
 
@@ -680,8 +679,25 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     const colorCodeOnly = String(qObj.colorCode ?? '').trim();
     const serialFilter = String(qObj.serialNo ?? '').trim();
     const itemIdFilter = String(qObj.itemId ?? '').trim();
-    const scanned=normalizeCartelaScanInput(barcodeOnly || qObj.scan || '');
+    const scanned=normalizeCartelaScanInput(barcodeOnly || qObj.scan || serialFilter || '');
     if(scanned){
+      const hits=await findIssued(getPool(),companyId,scanned);
+      if(hits.length>1){
+        const matches=hits.map(({label,color,recovered})=>({
+          id:label?.id,serial_no:label?.serial_no??recovered,title:label?.title,
+          art_code:label?.art_code,design_no:label?.design_no,lifecycle:label?.lifecycle,
+          barcode:color?.barcode_code,recovered
+        }));
+        return reply.status(409).send({ok:false,code:'CARTELA_AMBIGUOUS',
+          message:'الرقم مكرر تاريخياً. اختر الكارتيلة أو امسح باركود لون فريداً',details:matches,data:matches});
+      }
+      if(hits.length===1 && (!colorCodeOnly || barcodeOnly || qObj.scan)){
+        const {label,color,recovered}=hits[0];
+        if(!label)return sendError(reply,409,'رقم تاريخي محجوز بانتظار اعتماد المطابقة','CARTELA_RESERVED');
+        return {ok:true,data:{...mapCartelaRow(label),match_type:color?'color':'cartela',
+          ...(barcodeOnly?{lookup_mode:'barcode'}:{}),...(color?{color:mapCartelaColorRow(color)}:{}),
+          ...(recovered?{original_serial:recovered.split('-')[0],recovered_token:recovered,original_lifecycle:'historical'}:{})}};
+      }
       const archived=(await getPool().query(`SELECT l.*,w.snapshot FROM cartela_withdrawn_swatches w
         JOIN cartela_labels l ON l.id=(w.snapshot->>'cartela_label_id')::uuid AND l.company_id=w.company_id
         WHERE w.company_id=$1 AND w.token=cartela_token($2)`,[companyId,scanned])).rows[0];
@@ -689,9 +705,6 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         replacement_id:null,lifecycle:'cancelled',lifecycle_reason:'تم سحب اللون عند التراجع'}};
     }
     if (barcodeOnly) {
-      const nb = normalizeCartelaScanInput(barcodeOnly);
-      const dHit = await getPool().query(`SELECT * FROM cartela_labels WHERE company_id = $1 AND (cartela_token(barcode_code)=cartela_token($2) OR cartela_token(serial_no)=cartela_token($2)) LIMIT 1`, [companyId, nb]);
-      if (dHit.rows.length) return reply.send({ ok: true, data: { match_type: 'cartela', lookup_mode: 'barcode', ...mapCartelaRow(dHit.rows[0]) } });
       const cHit = await lookupCartelaColorByScan(getPool(), companyId, barcodeOnly, { barcodeOnly: true });
       if (!cHit) return sendError(reply, 404, 'لا يوجد باركود مطابق تماماً', 'NOT_FOUND');
       return reply.send({ ok: true, data: { match_type: 'color', lookup_mode: 'barcode', ...mapCartelaRow(cHit.cartela), color: mapCartelaColorRow(cHit.color) } });
@@ -727,20 +740,6 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     if (!scan) return sendError(reply, 400, 'أدخل باركود الكارتيلا أو لون', 'VALIDATION');
 
     try {
-      // كارتيله مرتبطة بخامة حقيقية (باركود مباشر على cartela_labels نفسها) —
-      // أولوية قصوى، ربط فعلي بقاعدة البيانات لا تطابق نصي.
-      const normalizedDirect = normalizeCartelaScanInput(scan);
-      const directHit = await getPool().query(
-        `SELECT * FROM cartela_labels WHERE company_id = $1 AND (cartela_token(barcode_code)=cartela_token($2) OR cartela_token(serial_no)=cartela_token($2)) LIMIT 1`,
-        [companyId, normalizedDirect],
-      );
-      if (directHit.rows.length) {
-        return reply.send({
-          ok: true,
-          data: { match_type: 'cartela', ...mapCartelaRow(directHit.rows[0]) },
-        });
-      }
-
       const colorHit = await lookupCartelaColorByScan(getPool(), companyId, scan);
       if (colorHit) {
         return reply.send({
@@ -772,16 +771,17 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
           WHERE company_id = $1
             AND (
               ($2 <> '' AND serial_no = $2)
-              OR ($3 <> '' AND $4 <> '' AND art_code ILIKE $3 AND design_no ILIKE $4)
-              OR serial_no ILIKE $5
-              OR art_code ILIKE $5
+              OR ($3 <> '' AND $4 <> '' AND upper(art_code) = $3 AND upper(design_no) = $4)
+              OR upper(serial_no) = $5
+              OR upper(art_code) = $5
             )
-          ORDER BY
-            CASE WHEN $2 <> '' AND serial_no = $2 THEN 0 ELSE 1 END,
-            updated_at DESC
-          LIMIT 1`,
+          ORDER BY title,id`,
         [companyId, serial, artCode, designNo, normalized],
       );
+      if(row.rows.length>1){
+        const matches=row.rows.map(mapCartelaRow);
+        return reply.status(409).send({ok:false,code:'CARTELA_AMBIGUOUS',message:'اختر الكارتيلة المطابقة',details:matches,data:matches});
+      }
       if (!row.rows.length) return sendError(reply, 404, 'كارتيلا أو لون غير موجود بهذا الباركود', 'NOT_FOUND');
       return reply.send({
         ok: true,

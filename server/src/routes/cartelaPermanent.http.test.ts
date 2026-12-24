@@ -21,19 +21,75 @@ test(
     setPoolOverrideForTests(pool);
     try {
       const dir = new URL('../db/migrations/', import.meta.url);
+      const legacy = randomUUID();
+      const snapshot = `SELECT
+        (SELECT jsonb_agg(to_jsonb(f) ORDER BY id) FROM fabric_colors f WHERE company_id=$1) colors,
+        (SELECT jsonb_agg(to_jsonb(f) ORDER BY id) FROM fabric_categories f WHERE company_id=$1) categories,
+        (SELECT jsonb_agg(to_jsonb(f) ORDER BY id) FROM cartela_copies f WHERE company_id=$1) copies,
+        (SELECT jsonb_agg(to_jsonb(f) ORDER BY id) FROM cartela_stock_levels f WHERE company_id=$1) stock,
+        (SELECT jsonb_agg(to_jsonb(f) ORDER BY id) FROM fabric_rolls f WHERE company_id=$1) rolls,
+        (SELECT jsonb_agg(jsonb_build_array(id,serial_no,barcode_code) ORDER BY id) FROM cartela_labels WHERE company_id=$1) labels,
+        (SELECT jsonb_agg(jsonb_build_array(id,cartela_label_id,barcode_code,fabric_color_id) ORDER BY id) FROM cartela_label_colors WHERE company_id=$1) swatches`;
+      let original: unknown;
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
         for (const file of (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort()) {
           const sql = await readFile(new URL(file, dir), 'utf8');
           if (file.startsWith('309_')) {
-            await client.query('SAVEPOINT duplicates');
-            await client.query("INSERT INTO companies(code,name) VALUES ('XX','test')");
             await client.query(
-              "INSERT INTO cartela_labels(company_id,serial_no) SELECT id,s FROM companies CROSS JOIN (VALUES ('0147'),('147')) a(s) WHERE code='XX'",
+              "INSERT INTO companies(id,code,name,default_currency_code) VALUES ($1,'XX','test','TRY')",
+              [legacy],
             );
-            await assert.rejects(client.query(sql), /Duplicate cartela/);
-            await client.query('ROLLBACK TO duplicates');
+            const fc = (
+              await client.query(
+                "INSERT INTO fabric_colors(company_id,name_ar,color_code) VALUES ($1,'أزرق','V1') RETURNING id",
+                [legacy],
+              )
+            ).rows[0].id;
+            await client.query("INSERT INTO fabric_categories(company_id,code,name) VALUES ($1,'M','قطن')", [
+              legacy,
+            ]);
+            const item = (
+              await client.query(
+                "INSERT INTO fabric_items(company_id,internal_code,name) VALUES ($1,'M','قطن') RETURNING id",
+                [legacy],
+              )
+            ).rows[0].id;
+            const wh = (
+              await client.query(
+                "INSERT INTO warehouses(company_id,code,name,fabric_stage) VALUES ($1,'W','مستودع','FINISHED') RETURNING id",
+                [legacy],
+              )
+            ).rows[0].id;
+            await client.query(
+              "INSERT INTO fabric_rolls(company_id,barcode,item_id,color_id,warehouse_id,length_m,status,entry_basis) VALUES ($1,'0010001',$2,$3,$4,10,'AVAILABLE','LENGTH')",
+              [legacy, item, fc, wh],
+            );
+            for (const serial of ['0145', '0175', '0176', '0033', '0173']) {
+              for (const n of ['0033', '0173'].includes(serial) ? [1] : [1, 2]) {
+                const name = serial + '-' + n;
+                const id = (
+                  await client.query(
+                    'INSERT INTO cartela_labels(company_id,serial_no,title,art_code) VALUES ($1,$2,$3,$3) RETURNING id',
+                    [legacy, serial, name],
+                  )
+                ).rows[0].id;
+                await client.query(
+                  "INSERT INTO cartela_label_colors(company_id,cartela_label_id,color_no,color_code,barcode_code,name_ar,fabric_color_id) VALUES ($1,$2,1,'V1',$3,'أزرق',$4)",
+                  [legacy, id, name + '-V1', fc],
+                );
+                await client.query(
+                  'INSERT INTO cartela_copies(company_id,cartela_label_id,barcode) VALUES ($1,$2,$3)',
+                  [legacy, id, 'KC' + name],
+                );
+                await client.query(
+                  'INSERT INTO cartela_stock_levels(company_id,cartela_label_id,quantity) VALUES ($1,$2,5)',
+                  [legacy, id],
+                );
+              }
+            }
+            original = (await client.query(snapshot, [legacy])).rows;
           }
           await client.query(sql);
         }
@@ -45,18 +101,20 @@ test(
       const app = await buildApp();
       try {
         for (const [branch, currency] of [
+          ['XX', 'TRY'],
           ['EG', 'EGP'],
           ['TR', 'TRY'],
           ['SY', 'SYP'],
         ]) {
-          const co = randomUUID(),
+          const co = branch === 'XX' ? legacy : randomUUID(),
             sub = randomUUID(),
             viewer = randomUUID();
-          await pool.query('INSERT INTO companies(id,code,name,default_currency_code) VALUES ($1,$2,$2,$3)', [
-            co,
-            branch,
-            currency,
-          ]);
+          if (branch !== 'XX')
+            await pool.query('INSERT INTO companies(id,code,name,default_currency_code) VALUES ($1,$2,$2,$3)', [
+              co,
+              branch,
+              currency,
+            ]);
           await pool.query(
             "INSERT INTO users(id,company_id,username,password_hash,role) VALUES ($1,$2,$3,'x','admin'),($4,$2,$5,'x','viewer')",
             [sub, co, branch, viewer, 'v' + branch],
@@ -92,6 +150,48 @@ test(
           };
           const create = (serialNo: string, title: string, status = 201) =>
             call('', { title, artCode: title, designNo: 'D1', serialNo }, status);
+          if (branch === 'XX') {
+            assert.deepEqual((await pool.query(snapshot, [legacy])).rows, original);
+            for (const no of ['0145', '0175', '0176']) {
+              const hits = await call('/lookup?scan=' + no, undefined, 409);
+              assert.equal(hits.length, 2);
+              for (const query of ['serialNo=', 'colorCode=V1&serialNo=', 'barcode=']) {
+                assert.equal((await call('/lookup?' + query + no, undefined, 409)).length, 2);
+              }
+              assert.equal((await call('?search=' + no)).length, 2);
+              for (const hit of hits) {
+                const byColor = await call('/lookup?barcode=' + hit.title + '-V1');
+                assert.equal(byColor.id, hit.id);
+                assert.equal((await call('/lookup?scan=' + hit.title + '-V1')).id, hit.id);
+              }
+              await create(no, 'third', 409);
+              await create(String(Number(no)), 'normalized', 409);
+              await assert.rejects(resolveScan(pool, co, sub, no, false), /مكرر/);
+            }
+            const path = '/recovered-identities';
+            const reserve = (token: string) => ({ operation: 'reserve', token, evidence: 'demo backup' });
+            await call(path, reserve('0147'), 403, true);
+            await call(path, reserve('0145-1-V1'), 409);
+            for (const token of ['0033', '0147', '0147-V1', '0177']) await call(path, reserve(token));
+            assert.equal((await call('/lookup?scan=0033', undefined, 409)).length, 2);
+            await call('/lookup?scan=0147', undefined, 409);
+            await create('0147', 'forbidden', 409);
+            const dest = await call('/lookup?scan=0173-1-V1');
+            const approve = { operation: 'approve', targetId: dest.id, reason: 'demo match' };
+            const swatch = { ...approve, token: '0147-V1', colorId: dest.color.id };
+            await call(path, swatch, 409);
+            await call(path, { ...approve, token: '0147' });
+            await call(path, { ...swatch, colorId: randomUUID() }, 409);
+            await call(path, swatch);
+            await call(path, swatch, 409);
+            assert.equal((await call('/lookup?scan=0147')).id, dest.id);
+            assert.equal((await call('/lookup?scan=0147-V1')).color.id, dest.color.id);
+            assert.equal((await call('?search=0147'))[0].id, dest.id);
+            assert.equal((await resolveScan(pool, co, sub, '0147-V1', false)).stock?.available, 5);
+            assert.deepEqual((await pool.query(snapshot, [legacy])).rows, original);
+            assert.equal((await create('', 'Auto')).serial_no, '0178');
+            continue;
+          }
           const a = await create('0147', 'Old'),
             b = await create('0173', 'New');
           const c = await create('0180', 'Other');
