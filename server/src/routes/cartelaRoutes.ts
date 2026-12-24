@@ -394,6 +394,12 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
                OR c2.name_ar ILIKE $2 OR c2.name_tr ILIKE $2
              )
         )
+        OR EXISTS (
+          SELECT 1 FROM cartela_withdrawn_swatches w
+           WHERE w.company_id = cl.company_id
+             AND w.token = cartela_token($3)
+             AND (w.snapshot->>'cartela_label_id') = cl.id::text
+        )
       )`);
     }
 
@@ -420,7 +426,9 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         const filter='cl.lifecycle=$'+params.length;
         if(search && (!q.status || q.status==='active')){
           conditions.push(`(${filter} OR EXISTS (SELECT 1 FROM cartela_scan_candidates t
-            WHERE t.company_id=cl.company_id AND t.token=cartela_token($3) AND t.label_id=cl.id))`);
+            WHERE t.company_id=cl.company_id AND t.token=cartela_token($3) AND t.label_id=cl.id)
+            OR EXISTS (SELECT 1 FROM cartela_withdrawn_swatches w
+              WHERE w.company_id=cl.company_id AND w.token=cartela_token($3) AND (w.snapshot->>'cartela_label_id')=cl.id::text))`);
         }else conditions.push(filter);
       }
       const rows = await getPool().query(

@@ -597,9 +597,19 @@ export async function syncCategoryUpdateToMasterData(
         )).rows.map((r) => r.id);
         if (updateStock && ids.length) {
           const cols = (await client.query<{ id: string }>(
-            `SELECT DISTINCT fr.color_id AS id FROM fabric_rolls fr JOIN fabric_colors fc ON fc.id=fr.color_id
-              WHERE fr.company_id=$1 AND fr.item_id = ANY($2::uuid[])
-                AND trim(lower(coalesce(fc.name_ar,'')))=trim(lower($3::text))`,
+            `SELECT DISTINCT x.color_id AS id
+               FROM (
+                 SELECT fr.color_id FROM fabric_rolls fr WHERE fr.company_id=$1 AND fr.item_id = ANY($2::uuid[]) AND fr.color_id IS NOT NULL
+                 UNION
+                 SELECT fv.color_id FROM fabric_item_variants fv WHERE fv.company_id=$1 AND fv.item_id = ANY($2::uuid[]) AND fv.is_active
+                 UNION
+                 SELECT cc.fabric_color_id AS color_id
+                   FROM cartela_label_colors cc
+                   JOIN cartela_labels cl ON cl.id = cc.cartela_label_id AND cl.company_id = cc.company_id
+                  WHERE cc.company_id=$1 AND cl.fabric_item_id = ANY($2::uuid[]) AND cl.lifecycle='active' AND cc.fabric_color_id IS NOT NULL
+               ) x
+               JOIN fabric_colors fc ON fc.id = x.color_id
+              WHERE trim(lower(coalesce(fc.name_ar,'')))=trim(lower($3::text))`,
             [companyId, ids, oldColorName],
           )).rows.map((r) => r.id);
           const r2 = await retargetItemColors(
@@ -653,9 +663,19 @@ export async function syncCategoryUpdateToMasterData(
         )).rows.map((r) => r.id);
         if (updateStock && ids.length) {
           const cols = (await client.query<{ id: string }>(
-            `SELECT DISTINCT fr.color_id AS id FROM fabric_rolls fr JOIN fabric_colors fc ON fc.id=fr.color_id
-              WHERE fr.company_id=$1 AND fr.item_id = ANY($2::uuid[])
-                AND trim(lower(coalesce(fc.name_ar,'')))=trim(lower($3::text))
+            `SELECT DISTINCT x.color_id AS id
+               FROM (
+                 SELECT fr.color_id FROM fabric_rolls fr WHERE fr.company_id=$1 AND fr.item_id = ANY($2::uuid[]) AND fr.color_id IS NOT NULL
+                 UNION
+                 SELECT fv.color_id FROM fabric_item_variants fv WHERE fv.company_id=$1 AND fv.item_id = ANY($2::uuid[]) AND fv.is_active
+                 UNION
+                 SELECT cc.fabric_color_id AS color_id
+                   FROM cartela_label_colors cc
+                   JOIN cartela_labels cl ON cl.id = cc.cartela_label_id AND cl.company_id = cc.company_id
+                  WHERE cc.company_id=$1 AND cl.fabric_item_id = ANY($2::uuid[]) AND cl.lifecycle='active' AND cc.fabric_color_id IS NOT NULL
+               ) x
+               JOIN fabric_colors fc ON fc.id = x.color_id
+              WHERE trim(lower(coalesce(fc.name_ar,'')))=trim(lower($3::text))
                 AND trim(lower(coalesce(fc.color_code,'')))=trim(lower($4::text))`,
             [companyId, ids, cName, oldColorCode],
           )).rows.map((r) => r.id);

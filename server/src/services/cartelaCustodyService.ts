@@ -43,12 +43,137 @@ export type ResolvedCopy = {
   stock: { quantity: number; held: number; available: number } | null;
 };
 
+/**
+ * كود الخامة المعروض بمخزون الكارتيلات وسجلها: كود الخامة المرتبطة (internal_code بلا IMP-AUTO-، وإلا كود المورد)،
+ * وإلا design_no إن وُجد، وإلا art_code إن لم يكن نسخة من اسم الكارتيلة (المسودات السريعة تملأ art_code بالاسم عند غياب الكود).
+ */
+const CARTELA_DISPLAY_CODE_SQL = `COALESCE(
+  NULLIF(CASE WHEN fi.id IS NULL THEN '' WHEN fi.internal_code LIKE 'IMP-%' OR fi.internal_code LIKE 'AUTO-%' THEN COALESCE(fi.supplier_code, '') WHEN fi.internal_code LIKE '%::%' THEN split_part(fi.internal_code, '::', 2) ELSE fi.internal_code END, ''),
+  NULLIF(btrim(cl.design_no), ''),
+  CASE WHEN lower(btrim(cl.art_code)) = lower(btrim(cl.title)) THEN '' ELSE cl.art_code END
+)`;
+const CARTELA_FI_JOIN = `LEFT JOIN fabric_items fi ON fi.id = cl.fabric_item_id AND fi.company_id = cl.company_id`;
+
+const ARCHIVED_COPY_NOT_EXISTS = `NOT EXISTS (
+  SELECT 1 FROM cartela_archived_copies ac
+   WHERE ac.company_id = cp.company_id AND ac.copy_id = cp.id
+) AND NOT EXISTS (
+  SELECT 1 FROM cartela_withdrawn_swatches ws
+   WHERE ws.company_id = cp.company_id AND ws.token = cartela_token(cp.barcode)
+)`;
+
+async function insertCustodyLineSnapshot(db: Db, companyId: string, lineId: string, copyId: string) {
+  await db.query(
+    `INSERT INTO cartela_custody_line_snapshots (company_id, line_id, snapshot)
+     SELECT cp.company_id, $2::uuid,
+            jsonb_build_object(
+              'cartelaTitle', COALESCE(NULLIF(btrim(cl.title), ''), NULLIF(btrim(fi.name), ''), cl.art_code),
+              'artCode', ${CARTELA_DISPLAY_CODE_SQL},
+              'materialName', COALESCE(NULLIF(btrim(fi.name), ''), NULLIF(btrim(cl.art_code), ''), cl.title),
+              'designNo', COALESCE(NULLIF(btrim(cl.design_no), ''), ${CARTELA_DISPLAY_CODE_SQL}),
+              'serialNo', cl.serial_no,
+              'barcode', cp.barcode,
+              'colorId', col.id,
+              'colorCode', col.color_code,
+              'colorName', col.name_ar
+            )
+       FROM cartela_copies cp
+       JOIN cartela_labels cl ON cl.id = cp.cartela_label_id AND cl.company_id = cp.company_id
+       ${CARTELA_FI_JOIN}
+       LEFT JOIN cartela_label_colors col ON col.id = cp.color_id AND col.company_id = cp.company_id
+      WHERE cp.company_id = $1 AND cp.id = $3
+     ON CONFLICT (company_id, line_id) DO NOTHING`,
+    [companyId, lineId, copyId],
+  );
+}
+
+/**
+ * يجمّد هوية العهد الحالية (المفتوحة والمسوّاة) قبل تغيير ربط الكارتيلة، ويؤرشف نسخ الألوان القديمة
+ * (بما فيها النسخ المولّدة KC... المرتبطة بلون سابق بلا رصيد عددي للون) قبل حذف ألوان الكارتيلة السابقة.
+ */
+export async function freezeCartelaCustodyBeforeRelink(
+  db: Db,
+  companyId: string,
+  cartelaId: string,
+  opts: { archiveColorCopies: boolean },
+) {
+  await db.query(
+    `INSERT INTO cartela_custody_line_snapshots (company_id, line_id, snapshot)
+     SELECT l.company_id, l.id,
+            jsonb_build_object(
+              'cartelaTitle', COALESCE(NULLIF(ac.snapshot->>'cartelaTitle', ''), NULLIF(btrim(cl.title), ''), NULLIF(btrim(fi.name), ''), cl.art_code),
+              'artCode', COALESCE(ac.snapshot->>'artCode', ${CARTELA_DISPLAY_CODE_SQL}),
+              'materialName', COALESCE(NULLIF(ac.snapshot->>'materialName', ''), NULLIF(btrim(fi.name), ''), NULLIF(btrim(cl.art_code), ''), cl.title),
+              'designNo', COALESCE(NULLIF(ac.snapshot->>'designNo', ''), NULLIF(btrim(cl.design_no), ''), ${CARTELA_DISPLAY_CODE_SQL}),
+              'serialNo', cl.serial_no,
+              'barcode', cp.barcode,
+              'colorId', COALESCE(col.id::text, ac.snapshot->>'colorId', ws.snapshot->>'id'),
+              'colorCode', COALESCE(col.color_code, ac.snapshot->>'colorCode', ws.snapshot->>'color_code'),
+              'colorName', COALESCE(col.name_ar, ac.snapshot->>'colorName', ws.snapshot->>'name_ar')
+            )
+       FROM cartela_custody_lines l
+       JOIN cartela_copies cp ON cp.id = l.copy_id AND cp.company_id = l.company_id
+       JOIN cartela_labels cl ON cl.id = cp.cartela_label_id AND cl.company_id = cp.company_id
+       ${CARTELA_FI_JOIN}
+       LEFT JOIN cartela_label_colors col ON col.id = cp.color_id AND col.company_id = cp.company_id
+       LEFT JOIN cartela_archived_copies ac ON ac.company_id = cp.company_id AND ac.copy_id = cp.id
+       LEFT JOIN cartela_withdrawn_swatches ws ON ws.company_id = cp.company_id AND ws.token = cartela_token(cp.barcode)
+      WHERE l.company_id = $1 AND cp.cartela_label_id = $2
+     ON CONFLICT (company_id, line_id) DO NOTHING`,
+    [companyId, cartelaId],
+  );
+  if (opts.archiveColorCopies) {
+    await db.query(
+      `INSERT INTO cartela_archived_copies (company_id, copy_id, cartela_label_id, snapshot)
+       SELECT cp.company_id, cp.id, cp.cartela_label_id,
+              jsonb_build_object(
+                'cartelaTitle', COALESCE(NULLIF(btrim(cl.title), ''), NULLIF(btrim(fi.name), ''), cl.art_code),
+                'artCode', ${CARTELA_DISPLAY_CODE_SQL},
+                'materialName', COALESCE(NULLIF(btrim(fi.name), ''), NULLIF(btrim(cl.art_code), ''), cl.title),
+                'designNo', COALESCE(NULLIF(btrim(cl.design_no), ''), ${CARTELA_DISPLAY_CODE_SQL}),
+                'serialNo', cl.serial_no,
+                'barcode', cp.barcode,
+                'colorId', col.id,
+                'colorCode', col.color_code,
+                'colorName', col.name_ar,
+                'swatchBarcode', col.barcode_code
+              )
+         FROM cartela_copies cp
+         JOIN cartela_labels cl ON cl.id = cp.cartela_label_id AND cl.company_id = cp.company_id
+         ${CARTELA_FI_JOIN}
+         LEFT JOIN cartela_label_colors col ON col.id = cp.color_id AND col.company_id = cp.company_id
+        WHERE cp.company_id = $1
+          AND cp.cartela_label_id = $2
+          AND (
+            cp.color_id IS NOT NULL
+            OR EXISTS (
+              SELECT 1 FROM cartela_label_colors c2
+               WHERE c2.company_id = cp.company_id
+                 AND c2.cartela_label_id = cp.cartela_label_id
+                 AND cartela_token(c2.barcode_code) = cartela_token(cp.barcode)
+            )
+          )
+       ON CONFLICT (company_id, copy_id) DO NOTHING`,
+      [companyId, cartelaId],
+    );
+  }
+}
+
 const COPY_SELECT = `
-  SELECT cp.id AS copy_id, cp.barcode, cl.id AS cartela_id, cl.title, cl.art_code, cl.serial_no, cl.lifecycle, cl.lifecycle_reason,
-         col.id AS color_id, col.color_code, col.name_ar AS color_name
+  SELECT cp.id AS copy_id, cp.barcode, cl.id AS cartela_id,
+         CASE WHEN ac.copy_id IS NOT NULL THEN COALESCE(NULLIF(ac.snapshot->>'cartelaTitle', ''), cl.title) ELSE cl.title END AS title,
+         CASE WHEN ac.copy_id IS NOT NULL THEN COALESCE(ac.snapshot->>'artCode', ${CARTELA_DISPLAY_CODE_SQL}) ELSE ${CARTELA_DISPLAY_CODE_SQL} END AS art_code,
+         cl.serial_no, cl.lifecycle, cl.lifecycle_reason,
+         col.id AS color_id,
+         COALESCE(col.color_code, ac.snapshot->>'colorCode', ws.snapshot->>'color_code') AS color_code,
+         COALESCE(col.name_ar, ac.snapshot->>'colorName', ws.snapshot->>'name_ar') AS color_name,
+         (ac.copy_id IS NOT NULL OR ws.token IS NOT NULL) AS is_archived
     FROM cartela_copies cp
     JOIN cartela_labels cl ON cl.id = cp.cartela_label_id AND cl.company_id = cp.company_id
-    LEFT JOIN cartela_label_colors col ON col.id = cp.color_id`;
+    ${CARTELA_FI_JOIN}
+    LEFT JOIN cartela_label_colors col ON col.id = cp.color_id AND col.company_id = cp.company_id
+    LEFT JOIN cartela_archived_copies ac ON ac.company_id = cp.company_id AND ac.copy_id = cp.id
+    LEFT JOIN cartela_withdrawn_swatches ws ON ws.company_id = cp.company_id AND ws.token = cartela_token(cp.barcode)`;
 
 async function heldByForCopy(db: Db, companyId: string, copyId: string) {
   const r = await db.query(
@@ -86,7 +211,8 @@ async function heldCountForLevel(db: Db, companyId: string, cartelaId: string, l
     `SELECT count(*)::int AS n
        FROM cartela_custody_lines l JOIN cartela_copies cp ON cp.id = l.copy_id
       WHERE l.company_id = $1 AND l.returned_on IS NULL AND cp.cartela_label_id = $2
-        AND cp.color_id IS NOT DISTINCT FROM $3::uuid`,
+        AND cp.color_id IS NOT DISTINCT FROM $3::uuid
+        AND ($3::uuid IS NOT NULL OR (${ARCHIVED_COPY_NOT_EXISTS}))`,
     [companyId, cartelaId, levelColorId],
   );
   return Number(r.rows[0].n);
@@ -168,7 +294,7 @@ export async function resolveScan(
         colorName: (r.color_name as string | null) ?? null,
       };
       const held = await heldByForCopy(db, companyId, r.copy_id);
-      if (/^KC\d+$/i.test(String(r.barcode)) || held) {
+      if (/^KC\d+$/i.test(String(r.barcode)) || held || r.is_archived) {
         return {
           copyId: r.copy_id, ...info, isRegisteredCopy: true, heldBy: held,
           poolMode: false, levelColorId: null, stock: null,
@@ -180,6 +306,16 @@ export async function resolveScan(
         copyId: r.copy_id, ...info, isRegisteredCopy: true, heldBy: null,
         poolMode: false, levelColorId: null, stock: null,
       };
+    }
+    const withdrawnReturn = await db.query(
+      `SELECT 1 FROM cartela_withdrawn_swatches WHERE company_id = $1 AND token = cartela_token($2) LIMIT 1`,
+      [companyId, scanKey],
+    );
+    if (withdrawnReturn.rowCount) {
+      throw new CustodyError(
+        `لا توجد عهدة أصلية مفتوحة لهذا الباركود المؤرشف (${scan}) — أُرجعت مسبقاً أو لم تُسلَّم`,
+        'CONFLICT',
+      );
     }
   }
 
@@ -198,6 +334,16 @@ export async function resolveScan(
   }
   // Returns must settle the original loan even if its label was later withdrawn.
   if (!returning) {
+    const withdrawn = await db.query(
+      `SELECT 1 FROM cartela_withdrawn_swatches WHERE company_id = $1 AND token = cartela_token($2) LIMIT 1`,
+      [companyId, scanKey],
+    );
+    if (withdrawn.rowCount) {
+      throw new CustodyError(
+        'هذا الباركود مفصول ومؤرشف تاريخياً بعد تغيير ارتباط الكارتيلة — امسح باركود اللون الفعّال الحالي',
+        'VALIDATION',
+      );
+    }
     const row = (await db.query(
       `SELECT l.lifecycle,l.lifecycle_reason,l.serial_no,t.serial_no AS current_serial,
               t.barcode_code AS current_barcode,c.id AS swatch,n.barcode_code AS current_color
@@ -225,6 +371,9 @@ export async function resolveScan(
   }
   if (existing.rows.length) {
     const r = existing.rows[0];
+    if (!returning && r.is_archived) {
+      throw new CustodyError(`النسخة ${r.barcode} مرتبطة بلون سابق مفصول ومؤرشف ولا يمكن إعادة تسليمها`, 'VALIDATION');
+    }
     if (!returning && r.lifecycle !== 'active') throw new CustodyError(r.serial_no+' · '+r.lifecycle_reason,'VALIDATION');
     const info = {
       barcode: r.barcode as string, cartelaId: r.cartela_id as string, cartelaTitle: r.title as string, artCode: r.art_code as string,
@@ -304,6 +453,7 @@ async function allocatePoolCopy(
     `SELECT cp.id, cp.barcode FROM cartela_copies cp
       WHERE cp.company_id = $1 AND cp.cartela_label_id = $2 AND cp.color_id IS NOT DISTINCT FROM $3::uuid
         AND NOT EXISTS (SELECT 1 FROM cartela_custody_lines l WHERE l.copy_id = cp.id AND l.returned_on IS NULL)
+        AND (${ARCHIVED_COPY_NOT_EXISTS})
       ORDER BY cp.created_at LIMIT 1 FOR UPDATE OF cp`,
     [companyId, cartelaId, levelColorId],
   );
@@ -385,6 +535,7 @@ export async function createDeliveryVoucher(db: Db, companyId: string, userId: s
            VALUES ($1,$2,$3,$4,$5) RETURNING id`,
           [companyId, voucherId, d.customerId, picked.copyId, due],
         );
+        await insertCustodyLineSnapshot(db, companyId, l.rows[0].id as string, picked.copyId);
         out.push({ lineId: l.rows[0].id, barcode: picked.barcode, dueDate: due, scanned: ln.barcode });
       }
       continue;
@@ -400,6 +551,7 @@ export async function createDeliveryVoucher(db: Db, companyId: string, userId: s
        VALUES ($1,$2,$3,$4,$5) RETURNING id`,
       [companyId, voucherId, d.customerId, copyId, due],
     );
+    await insertCustodyLineSnapshot(db, companyId, l.rows[0].id as string, copyId);
     out.push({ lineId: l.rows[0].id, barcode: copy.barcode, dueDate: due, scanned: ln.barcode });
   }
   return { voucherId, voucherNo, customerId: d.customerId, customerName: cust.rows[0].name as string, deliveryDate, lines: out };
@@ -427,9 +579,11 @@ export async function returnCopies(db: Db, companyId: string, userId: string | n
 
     // 1) الأولوية للنسخة الفيزيائية الأصلية المطابقة للباركود الممسوح (بما يشمل الأصفار البادئة) دون أي إعادة توجيه للبديلة.
     const directCp = await db.query(
-      `SELECT id, barcode, cartela_label_id, color_id
-         FROM cartela_copies
-        WHERE company_id = $1 AND cartela_token(barcode) = cartela_token($2)
+      `SELECT cp.id, cp.barcode, cp.cartela_label_id, cp.color_id,
+              (EXISTS (SELECT 1 FROM cartela_archived_copies ac WHERE ac.company_id = cp.company_id AND ac.copy_id = cp.id)
+               OR EXISTS (SELECT 1 FROM cartela_withdrawn_swatches ws WHERE ws.company_id = cp.company_id AND ws.token = cartela_token(cp.barcode))) AS is_archived
+         FROM cartela_copies cp
+        WHERE cp.company_id = $1 AND cartela_token(cp.barcode) = cartela_token($2)
         LIMIT 2`,
       [companyId, scanKey],
     );
@@ -464,7 +618,7 @@ export async function returnCopies(db: Db, companyId: string, userId: string | n
       }
       // إذا سبقت تسوية النسخة نفسها في نفس الدفعة (مثل 0147-V1 ثم 147-V1) تُتجاوز لمنع الإرجاع المزدوج.
       if (seenCopyIds.has(copyId)) continue;
-      if (!isGenerated) {
+      if (!isGenerated && !cpRow.is_archived) {
         const level = await stockLevelFor(db, companyId, cpRow.cartela_label_id, cpRow.color_id ?? null);
         if (level) {
           const pl = await db.query(
@@ -474,6 +628,7 @@ export async function returnCopies(db: Db, companyId: string, userId: string | n
                JOIN cartela_copies cp ON cp.id = l.copy_id
               WHERE l.company_id = $1 AND l.customer_id = $2 AND l.returned_on IS NULL
                 AND cp.cartela_label_id = $3 AND cp.color_id IS NOT DISTINCT FROM $4::uuid
+                AND (${ARCHIVED_COPY_NOT_EXISTS})
               ORDER BY v.delivery_date, l.created_at LIMIT 1 FOR UPDATE OF l`,
             [companyId, d.customerId, cpRow.cartela_label_id, level.colorId],
           );
@@ -498,6 +653,7 @@ export async function returnCopies(db: Db, companyId: string, userId: string | n
            JOIN cartela_copies cp ON cp.id = l.copy_id
           WHERE l.company_id = $1 AND l.customer_id = $2 AND l.returned_on IS NULL
             AND cp.cartela_label_id = $3 AND cp.color_id IS NOT DISTINCT FROM $4::uuid
+            AND (${ARCHIVED_COPY_NOT_EXISTS})
           ORDER BY v.delivery_date, l.created_at LIMIT 1 FOR UPDATE OF l`,
         [companyId, d.customerId, rc.cartelaId, rc.levelColorId],
       );
@@ -589,12 +745,34 @@ export async function listCustody(db: Db, companyId: string, f: CustodyFilter = 
   if (f.search?.trim()) {
     params.push(`%${f.search.trim()}%`);
     const p = `$${params.length}`;
-    where += ` AND (c.name ILIKE ${p} OR cp.barcode ILIKE ${p} OR v.voucher_no ILIKE ${p})`;
+    where += ` AND (c.name ILIKE ${p} OR cp.barcode ILIKE ${p} OR v.voucher_no ILIKE ${p}
+      OR COALESCE(ls.snapshot->>'cartelaTitle', ac.snapshot->>'cartelaTitle', '') ILIKE ${p}
+      OR COALESCE(ls.snapshot->>'artCode', ac.snapshot->>'artCode', '') ILIKE ${p}
+      OR COALESCE(ls.snapshot->>'colorCode', ac.snapshot->>'colorCode', '') ILIKE ${p}
+      OR COALESCE(ls.snapshot->>'colorName', ac.snapshot->>'colorName', '') ILIKE ${p})`;
   }
   const limit = Math.min(Math.max(Number(f.limit) || 500, 1), 2000);
   const res = await db.query(
-    `SELECT l.id, l.voucher_id, v.voucher_no, l.customer_id, c.name AS customer_name, cp.barcode,
-            cl.title, ${CARTELA_DISPLAY_CODE_SQL} AS art_code, col.color_code, col.name_ar AS color_name,
+    `SELECT l.id, l.voucher_id, v.voucher_no, l.customer_id, c.name AS customer_name,
+            COALESCE(NULLIF(ls.snapshot->>'barcode', ''), cp.barcode) AS barcode,
+            CASE
+              WHEN ls.line_id IS NOT NULL THEN COALESCE(ls.snapshot->>'cartelaTitle', cl.title)
+              WHEN ac.copy_id IS NOT NULL THEN COALESCE(NULLIF(ac.snapshot->>'cartelaTitle', ''), cl.title)
+              ELSE cl.title
+            END AS title,
+            CASE
+              WHEN ls.line_id IS NOT NULL THEN COALESCE(ls.snapshot->>'artCode', '')
+              WHEN ac.copy_id IS NOT NULL THEN COALESCE(ac.snapshot->>'artCode', ${CARTELA_DISPLAY_CODE_SQL})
+              ELSE ${CARTELA_DISPLAY_CODE_SQL}
+            END AS art_code,
+            CASE
+              WHEN ls.line_id IS NOT NULL THEN ls.snapshot->>'colorCode'
+              ELSE COALESCE(col.color_code, ac.snapshot->>'colorCode', ws.snapshot->>'color_code')
+            END AS color_code,
+            CASE
+              WHEN ls.line_id IS NOT NULL THEN ls.snapshot->>'colorName'
+              ELSE COALESCE(col.name_ar, ac.snapshot->>'colorName', ws.snapshot->>'name_ar')
+            END AS color_name,
             v.delivery_date::text AS delivered_on, l.due_date::text AS due_date, l.returned_on::text AS returned_on
        FROM cartela_custody_lines l
        JOIN cartela_custody_vouchers v ON v.id = l.voucher_id
@@ -603,6 +781,9 @@ export async function listCustody(db: Db, companyId: string, f: CustodyFilter = 
        JOIN cartela_labels cl ON cl.id = cp.cartela_label_id
        ${CARTELA_FI_JOIN}
        LEFT JOIN cartela_label_colors col ON col.id = cp.color_id
+       LEFT JOIN cartela_custody_line_snapshots ls ON ls.company_id = l.company_id AND ls.line_id = l.id
+       LEFT JOIN cartela_archived_copies ac ON ac.company_id = cp.company_id AND ac.copy_id = cp.id
+       LEFT JOIN cartela_withdrawn_swatches ws ON ws.company_id = cp.company_id AND ws.token = cartela_token(cp.barcode)
       WHERE ${where}
       ORDER BY v.delivery_date DESC, v.created_at DESC, cp.barcode
       LIMIT ${limit}`,
@@ -713,17 +894,6 @@ const toStockRow = (r: any, kind: 'cartela' | 'color'): StockRow => {
 };
 
 /** قائمة الكارتيلات مع أعداد مستوى الكارتيلة كلها (والمُسلَّم منها). */
-
-/**
- * كود الخامة المعروض بمخزون الكارتيلات وسجلها: كود الخامة المرتبطة (internal_code بلا IMP-AUTO-، وإلا كود المورد)،
- * وإلا art_code إن لم يكن نسخة من اسم الكارتيلة (المسودات السريعة تملأ art_code بالاسم عند غياب الكود).
- */
-const CARTELA_DISPLAY_CODE_SQL = `COALESCE(
-  NULLIF(CASE WHEN fi.id IS NULL THEN '' WHEN fi.internal_code LIKE 'IMP-%' OR fi.internal_code LIKE 'AUTO-%' THEN COALESCE(fi.supplier_code, '') WHEN fi.internal_code LIKE '%::%' THEN split_part(fi.internal_code, '::', 2) ELSE fi.internal_code END, ''),
-  CASE WHEN lower(btrim(cl.art_code)) = lower(btrim(cl.title)) THEN '' ELSE cl.art_code END
-)`;
-const CARTELA_FI_JOIN = `LEFT JOIN fabric_items fi ON fi.id = cl.fabric_item_id AND fi.company_id = cl.company_id`;
-
 export async function listStock(db: Db, companyId: string, search?: string): Promise<StockRow[]> {
   const params: unknown[] = [companyId];
   let where = 'cl.company_id = $1';
@@ -736,7 +906,8 @@ export async function listStock(db: Db, companyId: string, search?: string): Pro
             (SELECT count(*)::int FROM cartela_label_colors c WHERE c.company_id = cl.company_id AND c.cartela_label_id = cl.id) AS color_count,
             lvl.quantity,
             (SELECT count(*)::int FROM cartela_custody_lines l JOIN cartela_copies cp ON cp.id = l.copy_id
-              WHERE l.company_id = cl.company_id AND l.returned_on IS NULL AND cp.cartela_label_id = cl.id AND cp.color_id IS NULL) AS held
+              WHERE l.company_id = cl.company_id AND l.returned_on IS NULL AND cp.cartela_label_id = cl.id AND cp.color_id IS NULL
+                AND (${ARCHIVED_COPY_NOT_EXISTS})) AS held
        FROM cartela_labels cl
        ${CARTELA_FI_JOIN}
        LEFT JOIN cartela_stock_levels lvl ON lvl.company_id = cl.company_id AND lvl.cartela_label_id = cl.id AND lvl.color_id IS NULL
