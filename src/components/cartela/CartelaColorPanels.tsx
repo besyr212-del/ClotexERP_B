@@ -169,9 +169,24 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
     });
   };
 
-  /** إجمالي أمتار الأتواب المتوفرة للبيع فقط (يستبعد المحجوز والتالف والمعلق) — N-0250: QA20-04. */
-  const isSellableRoll = (r: { status?: string | null }) => !r.status || r.status === 'AVAILABLE';
-  const sumAvailableRolls = (rows: { length_m?: string | null; entry_basis?: string; status?: string | null }[]) =>
+  /** إجمالي أمتار الأتواب المتوفرة للبيع فقط (يستبعد المحجوز والتالف والمعلق وفحص الجودة) — N-0250: QA20-04. */
+  const isSellableRoll = (r: {
+    status?: string | null;
+    has_active_reservation?: boolean | null;
+    reservation_id?: string | null;
+    inspection_hold_ref?: string | null;
+  }) => (!r.status || r.status === 'AVAILABLE')
+    && !r.has_active_reservation
+    && !r.reservation_id
+    && !r.inspection_hold_ref;
+  const sumAvailableRolls = (rows: {
+    length_m?: string | null;
+    entry_basis?: string;
+    status?: string | null;
+    has_active_reservation?: boolean | null;
+    reservation_id?: string | null;
+    inspection_hold_ref?: string | null;
+  }[]) =>
     rows.filter(isSellableRoll).reduce((sum, r) => sum + (r.entry_basis === 'WEIGHT' ? 0 : Number.parseFloat(r.length_m ?? '0') || 0), 0);
 
   /** توزيع أتواب الخامة الكاملة المتاحة للبيع على ألوانها — لعرض "كل شيء" بنفس البطاقة دون أي تنقّل. */
@@ -229,17 +244,18 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
             warehouseId: auditWarehouseId || undefined,
             pageSize: 500,
           });
-      let byColor = groupRollsByColor(res.data);
+      const sellableRolls = res.data.filter(isSellableRoll);
+      let byColor = groupRollsByColor(sellableRolls);
       if (auditShowAllColors && !cartela.fabric_item_id) {
         byColor = await addExhaustedColors(byColor, cartela.id);
       }
       setAuditSummary({
         scope: 'material',
         label: code,
-        rollCount: res.data.length,
-        totalMeters: sumAvailableRolls(res.data),
+        rollCount: sellableRolls.length,
+        totalMeters: sumAvailableRolls(sellableRolls),
         byColor,
-        rolls: res.data,
+        rolls: sellableRolls,
         scopeLabel: t('colorPanels.scan.auditResultMaterialTitle'),
         searchQuery: code,
         warehouseLabel: auditWarehouseId
@@ -294,13 +310,14 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
         warehouseId: auditWarehouseId || undefined,
         pageSize: 500,
       });
+      const sellableRolls = res.data.filter(isSellableRoll);
       setAuditSummary({
         scope: 'color',
         label: colorName || colorCode,
-        rollCount: res.data.length,
-        totalMeters: sumAvailableRolls(res.data),
+        rollCount: sellableRolls.length,
+        totalMeters: sumAvailableRolls(sellableRolls),
         byColor: [],
-        rolls: res.data,
+        rolls: sellableRolls,
         scopeLabel: t('colorPanels.scan.auditResultColorTitle'),
         searchQuery: code,
         warehouseLabel: auditWarehouseId

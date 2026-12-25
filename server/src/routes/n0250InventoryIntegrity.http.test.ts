@@ -10,6 +10,7 @@ import { signAuthToken } from '../middleware/auth.js';
 import { applyReturnInvoiceInventory } from '../services/returnInvoiceStockService.js';
 import { cutAndSellRoll } from '../services/rollCutService.js';
 import { createDraftSalesInvoiceForRolls } from '../services/draftSaleFromRollsService.js';
+import { resolveRoutePolicy } from '../services/permissionCatalog.js';
 
 const TEST_DB_URL =
   process.env.TEST_DATABASE_URL ||
@@ -301,6 +302,60 @@ test('N-0250: atomic batch intake, weight integrity (cut & partial return), wast
     } finally {
       dc.release();
     }
+
+    // 9) Audit follow-ups: RBAC parity for /batch, WEIGHT <= 0 rejection, and sellability hold/reservation flags
+    const singlePolicy = resolveRoutePolicy('/api/inventory/rolls', 'POST');
+    const batchPolicy = resolveRoutePolicy('/api/inventory/rolls/batch', 'POST');
+    assert.ok(singlePolicy && batchPolicy);
+    assert.equal(batchPolicy.code, singlePolicy.code);
+    assert.equal(batchPolicy.action, 'create');
+
+    const badSingleWeight = await app.inject({
+      method: 'POST',
+      url: '/api/inventory/rolls',
+      headers,
+      payload: { itemId, warehouseId: rawWhId, entryBasis: 'WEIGHT', lengthM: 0, actualWeightKg: 0, barcode: `W0S-${tag}` },
+    });
+    assert.equal(badSingleWeight.statusCode, 400);
+
+    const badBatchWeight = await app.inject({
+      method: 'POST',
+      url: '/api/inventory/rolls/batch',
+      headers,
+      payload: {
+        rolls: [{ itemId, warehouseId: rawWhId, entryBasis: 'WEIGHT', lengthM: 0, actualWeightKg: 0, barcode: `W0B-${tag}` }],
+      },
+    });
+    assert.equal(badBatchWeight.statusCode, 400);
+
+    const holdRollId = crypto.randomUUID();
+    const resvRollId = crypto.randomUUID();
+    await pool.query(
+      `INSERT INTO fabric_rolls (id, company_id, barcode, item_id, warehouse_id, length_m, status, entry_basis, inspection_hold_ref)
+       VALUES ($1,$2,$3,$4,$5,30,'AVAILABLE','LENGTH','QH-TEST-1')`,
+      [holdRollId, companyId, `HOLD-${tag}`, itemId, rawWhId],
+    );
+    await pool.query(
+      `INSERT INTO fabric_rolls (id, company_id, barcode, item_id, warehouse_id, length_m, status, entry_basis)
+       VALUES ($1,$2,$3,$4,$5,25,'AVAILABLE','LENGTH')`,
+      [resvRollId, companyId, `RESV-${tag}`, itemId, rawWhId],
+    );
+    await pool.query(
+      `INSERT INTO inventory_roll_reservations (id, company_id, roll_id, reference_type, reference_id, reference_no)
+       VALUES ($1,$2,$3,'STOCK_RESERVATION',$4,$5)`,
+      [crypto.randomUUID(), companyId, resvRollId, crypto.randomUUID(), `RS-${tag}`],
+    );
+    const listRes = await app.inject({
+      method: 'GET',
+      url: `/api/inventory/rolls?itemId=${itemId}&onlyAvailable=true&pageSize=50`,
+      headers,
+    });
+    assert.equal(listRes.statusCode, 200, listRes.body);
+    const rows = listRes.json().data as Array<{ id: string; inspection_hold_ref: string | null; has_active_reservation: boolean }>;
+    const holdRow = rows.find((r) => r.id === holdRollId);
+    const resvRow = rows.find((r) => r.id === resvRollId);
+    assert.equal(holdRow?.inspection_hold_ref, 'QH-TEST-1');
+    assert.equal(resvRow?.has_active_reservation, true);
   } finally {
     await app.close().catch(() => undefined);
     await pool.query('DELETE FROM companies WHERE id=$1', [companyId]).catch(() => undefined);
