@@ -2177,6 +2177,7 @@ const CustomerStatementInner = () => {
         <StatementShareModal
           kind="customer"
           partyId={selectedCustomerId}
+          partyCode={displayAccountStatement?.customer?.code ?? null}
           partyName={displayAccountStatement?.customer?.name || selectedCustomer?.name}
           partyPhone={displayAccountStatement?.customer?.phone || selectedCustomer?.phone}
           telegramEnabled={displayAccountStatement?.customer?.telegram_enabled}

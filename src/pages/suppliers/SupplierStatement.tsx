@@ -1648,6 +1648,7 @@ const SupplierStatementInner = () => {
         <StatementShareModal
           kind="supplier"
           partyId={selectedSupplierId}
+          partyCode={accountStatement?.supplier?.code ?? null}
           partyName={accountStatement?.supplier?.name || selectedSupplier?.company || selectedSupplier?.name}
           partyPhone={accountStatement?.supplier?.phone || selectedSupplier?.phone}
           telegramEnabled={accountStatement?.supplier?.telegram_enabled}

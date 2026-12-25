@@ -36,6 +36,7 @@ export interface StatementDocument {
   key: string;
   kind: StatementDocKind;
   partyId: string;
+  partyCode: string | null;
   partyName: string;
   partyPhone: string | null;
   fromDate: string;
@@ -55,7 +56,11 @@ export function statementDocKey(r: Pick<StatementDocRequest, 'kind' | 'partyId' 
 
 export async function loadPartyStatementDocument(req: StatementDocRequest): Promise<StatementDocument> {
   const currency = String(req.currency || '').toUpperCase();
-  const params = { fromDate: req.fromDate, toDate: req.toDate, currency };
+  // N-0244: عملة الكشف الموحدة USD (تركيا/سوريا) تُحمّل بلا فلتر عملة ليستخدم الخادم التحويل المحاسبي المعتمد ويشمل جميع الحركات دون إسقاط.
+  // أما EGP (مصر) فتُطلب بعملتها الأصلية.
+  const params = currency === 'USD'
+    ? { fromDate: req.fromDate, toDate: req.toDate }
+    : { fromDate: req.fromDate, toDate: req.toDate, currency };
   const viewMode: StatementViewMode = req.viewMode ?? 'current';
 
   if (req.kind === 'customer') {
@@ -117,10 +122,12 @@ function finish(
   html: string,
 ): StatementDocument {
   const base = buildStatementShareFileName(req.kind, partyName, req.fromDate, req.toDate, currency);
+  const partyCode = (req.kind === 'customer' ? st.customer?.code : st.supplier?.code) ?? null;
   return {
     key: statementDocKey({ ...req, currency, viewMode }),
     kind: req.kind,
     partyId: req.partyId,
+    partyCode,
     partyName,
     partyPhone,
     fromDate: req.fromDate,

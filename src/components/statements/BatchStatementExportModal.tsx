@@ -26,6 +26,8 @@ import {
   buildStatementShareMessage,
   currencyDisplayName,
   formatShareAmount,
+  inferRecipientKind,
+  resolveBranchStatementCurrency,
   resolveStatementShareStyle,
   type StatementShareStyle,
 } from '../../lib/statements/statementShareMessage';
@@ -153,7 +155,7 @@ export function BatchStatementExportModal({
     void fetchMe()
       .then((u) => {
         setStyle(resolveStatementShareStyle({ language: u.companyDefaultLanguage, defaultCurrency: u.companyDefaultCurrency }));
-        if (u.companyDefaultCurrency) setBranchCurrency(String(u.companyDefaultCurrency).toUpperCase());
+        setBranchCurrency(resolveBranchStatementCurrency(u.companyDefaultCurrency));
       })
       .catch(() => undefined);
   }, []);
@@ -218,18 +220,15 @@ export function BatchStatementExportModal({
         async (row) => {
           try {
             const rg = rangesByParty[row.partyId];
-            const activeCur = row.currency && row.currency !== ALL
-              ? row.currency
-              : rg?.currencies.length === 1 ? rg.currencies[0].toUpperCase() : undefined;
+            const unifiedCur = branchCurrency || 'USD';
+            // N-0244: عملة الكشف الموحدة للفرع (مصر EGP، تركيا/سوريا USD بالتحويل المحاسبي المعتمد بلا إسقاط).
             const q = row.mode === 'full'
-              ? { period: 'full' as const, ...(activeCur ? { currency: activeCur } : {}) }
-              : { fromDate: row.fromDate, toDate: row.toDate, ...(activeCur ? { currency: activeCur } : {}) };
+              ? { period: 'full' as const, ...(unifiedCur === 'EGP' ? { currency: 'EGP' } : {}) }
+              : { fromDate: row.fromDate, toDate: row.toDate, ...(unifiedCur === 'EGP' ? { currency: 'EGP' } : {}) };
             const statementRes = type === 'customer' ? await getCustomerStatement(row.partyId, q) : await getSupplierStatement(row.partyId, q);
             if (cancelled) return;
             const statement = statementRes.data;
-            const curLabel = row.currency === ALL && (rg?.currencies.length ?? 0) > 1
-              ? `ALL`
-              : activeCur || statement.rows[0]?.currency || branchCurrency || '';
+            const curLabel = unifiedCur;
             setApiPreviews((current) => ({
               ...current,
               [row.id]: {
@@ -386,14 +385,7 @@ export function BatchStatementExportModal({
             const rg = item.range ?? (await getPartyStatementRanges(type, [item.party.id]))[0];
             const effectiveFrom = item.mode === 'full' ? (rg?.fullFrom ?? item.fromDate) : item.fromDate;
             const effectiveTo = item.mode === 'full' ? (rg?.fullTo ?? item.toDate) : item.toDate;
-            const ccys = (rg?.currencies ?? []).map((c) => c.toUpperCase());
-            const targetCurrencies = item.currency === ALL
-              ? (ccys.length ? ccys : (branchCurrency ? [branchCurrency] : []))
-              : item.currency ? [item.currency.toUpperCase()] : (ccys.length ? ccys : (branchCurrency ? [branchCurrency] : []));
-            if (!targetCurrencies.length) {
-              errs.push(`${labelName}: تعذر تحديد عملة الكشف لهذا الطرف`);
-              continue;
-            }
+            const targetCurrencies = [branchCurrency || 'USD'];
 
             for (const cur of targetCurrencies) {
               const doc = await loadPartyStatementDocument({
@@ -417,7 +409,9 @@ export function BatchStatementExportModal({
                 if (sendTelegram) {
                   const message = buildStatementShareMessage({
                     kind: type, recipient: 'party', partyName: doc.partyName,
-                    fromDate: doc.fromDate, toDate: doc.toDate, style, summaries: [doc.summary],
+                    fromDate: doc.fromDate, toDate: doc.toDate, style,
+                    recipientKind: inferRecipientKind(doc.partyName),
+                    summaries: [doc.summary],
                   });
                   await sendTelegramDocument({
                     documentType: 'STATEMENT',
@@ -567,17 +561,12 @@ export function BatchStatementExportModal({
                       />
                     </td>
                     <td className="px-3 py-2">
-                      <select
-                        value={item.currency}
-                        onChange={(e) => updateRow(item.id, { currency: e.target.value })}
-                        disabled={busy || !isApi}
-                        className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-semibold text-slate-800"
+                      <span
+                        className="inline-block rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-800"
                         data-testid={`batch-row-currency-${index}`}
                       >
-                        {ccys.length > 1 && <option value={ALL}>كل العملات ({ccys.length})</option>}
-                        {ccys.map((c) => <option key={c} value={c}>{currencyDisplayName(c, style)}</option>)}
-                        {!ccys.length && <option value={item.currency || branchCurrency}>{item.currency || branchCurrency || '—'}</option>}
-                      </select>
+                        {branchCurrency ? currencyDisplayName(branchCurrency, style) : '…'}
+                      </span>
                     </td>
                     <td className="px-3 py-2">
                       <DateInput
@@ -685,7 +674,7 @@ export function BatchStatementExportModal({
                 const name = type === 'customer' ? (item.party as Customer).name : (item.party as Supplier).company;
                 return (
                   <li key={item.id}>
-                    <b>{name}</b> — {item.fromDate} إلى {item.toDate} — {item.currency === ALL ? 'كل العملات (منفصلة)' : (item.currency || branchCurrency || '—')}
+                    <b>{name}</b> — {item.fromDate} إلى {item.toDate} — {branchCurrency ? currencyDisplayName(branchCurrency, style) : '…'}
                   </li>
                 );
               })}

@@ -8,6 +8,8 @@ import {
   buildStatementShareFileName,
   formatShareAmount,
   normalizeWhatsappPhone,
+  resolveBranchStatementCurrency,
+  inferRecipientKind,
   resolveStatementShareStyle,
   type StatementShareMessageInput,
 } from './statementShareMessage';
@@ -135,4 +137,13 @@ assert.equal(normalizeWhatsappPhone('+90 532 123 45 67', 'TR'), '905321234567');
 assert.equal(normalizeWhatsappPhone('0944123456', 'SY'), '963944123456');
 assert.equal(normalizeWhatsappPhone('', 'EG'), null);
 
+assert.equal(resolveBranchStatementCurrency('EGP'), 'EGP');
+assert.equal(resolveBranchStatementCurrency('TRY'), 'USD');
+assert.equal(resolveBranchStatementCurrency('USD'), 'USD');
+assert.equal(resolveBranchStatementCurrency('SYP'), 'USD');
+assert.equal(inferRecipientKind('شركة الأمل للتجارة'), 'company');
+assert.equal(inferRecipientKind('نيو اسد تكس'), 'company');
+assert.equal(inferRecipientKind('أحمد محمد'), 'neutral');
+const suppChkMsg = buildStatementShareMessage({ ...newAsad, kind: 'supplier', summaries: [{ currency: 'EGP', opening: 0, debit: 0, credit: 50000, closing: 50000, pendingCheques: 15000 }] });
+assert.match(suppChkMsg, /🔸 شيكات صادرة قيد الصرف: 15,000\.00/);
 console.log('statementShareMessage tests passed');

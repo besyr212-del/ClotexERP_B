@@ -562,7 +562,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
     />
     {chqRow&&<PartyChecksModal row={chqRow} me={me} onClose={()=>setChqRow(null)}/>}
     {follow&&<FollowUp kind={kind} row={follow} L={L} onClose={()=>setFollow(null)} onSaved={()=>{setFollow(null);void load();}}/>}
-    {share&&<StatementShareModal kind={kind==='customers'?'customer':'supplier'} partyId={share.id} partyName={share.name} partyPhone={share.phone} telegramEnabled={share.telegramEnabled} onClose={()=>setShare(null)}/>}
+    {share&&<StatementShareModal kind={kind==='customers'?'customer':'supplier'} partyId={share.id} partyCode={share.code} partyName={share.name} partyPhone={share.phone} telegramEnabled={share.telegramEnabled} onClose={()=>setShare(null)}/>}
   </div>;
 }
 

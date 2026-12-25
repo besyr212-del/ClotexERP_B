@@ -99,7 +99,7 @@ function partyBlock(input: StatementShareMessageInput, s: StatementShareCurrency
     lines.push(`🔴 Toplam Borç: ${formatShareAmount(s.debit)}`, `🟢 Toplam Alacak: ${formatShareAmount(s.credit)}`, '');
     if (isZero(s.closing)) lines.push(`Hesap ${to} tarihi itibarıyla dengededir.`);
     else lines.push(owedByParty(kind, s.closing) ? 'Tarafınızca ödenecek net bakiye' : 'Tarafınıza ödenecek net bakiye', `${formatShareAmount(s.closing)} ${cur.tr}`);
-    if (!isZero(s.pendingCheques)) lines.push('', `🔸 Tahsildeki çekler: ${formatShareAmount(s.pendingCheques)}`);
+    if (!isZero(s.pendingCheques)) lines.push('', `🔸 ${kind === 'supplier' ? 'Ödenmeyi bekleyen çekler' : 'Tahsildeki çekler'}: ${formatShareAmount(s.pendingCheques)}`);
     return lines;
   }
   lines.push(`📋 ملخص الحساب ب${cur.ar} (${code})`, '');
@@ -110,7 +110,7 @@ function partyBlock(input: StatementShareMessageInput, s: StatementShareCurrency
     const owedTo = style === 'EG' ? 'صافي الرصيد المستحق لحضراتكم' : 'صافي الرصيد المستحق لكم';
     lines.push(owedByParty(kind, s.closing) ? 'صافي الرصيد المستحق عليكم' : owedTo, `${formatShareAmount(s.closing)} ${cur.arAmount}`);
   }
-  if (!isZero(s.pendingCheques)) lines.push('', `🔸 شيكات قيد التحصيل: ${formatShareAmount(s.pendingCheques)}`);
+  if (!isZero(s.pendingCheques)) lines.push('', `🔸 ${kind === 'supplier' ? 'شيكات صادرة قيد الصرف' : 'شيكات قيد التحصيل'}: ${formatShareAmount(s.pendingCheques)}`);
   return lines;
 }
 
@@ -122,14 +122,14 @@ function otherBlock(input: StatementShareMessageInput, s: StatementShareCurrency
     if (!isZero(s.opening)) lines.push(`Devir Bakiyesi: ${formatShareAmount(s.opening)} ${sideLabel(kind, s.opening, style)}`, '');
     lines.push(`🔴 Toplam Borç: ${formatShareAmount(s.debit)}`, `🟢 Toplam Alacak: ${formatShareAmount(s.credit)}`, '');
     lines.push(isZero(s.closing) ? 'Net Bakiye: 0.00 — Dengede' : `Net Bakiye: ${formatShareAmount(s.closing)} — ${sideLabel(kind, s.closing, style)}`);
-    if (!isZero(s.pendingCheques)) lines.push('', `🔸 Tahsildeki çekler: ${formatShareAmount(s.pendingCheques)}`);
+    if (!isZero(s.pendingCheques)) lines.push('', `🔸 ${kind === 'supplier' ? 'Ödenmeyi bekleyen çekler' : 'Tahsildeki çekler'}: ${formatShareAmount(s.pendingCheques)}`);
     return lines;
   }
   lines.push(multi ? `📋 ملخص الحساب — ${currencyDisplayName(s.currency, style)}` : '📋 ملخص الحساب', '');
   if (!isZero(s.opening)) lines.push(`الرصيد الافتتاحي: ${formatShareAmount(s.opening)} ${sideLabel(kind, s.opening, style)}`, '');
   lines.push(`🔴 إجمالي المدين: ${formatShareAmount(s.debit)}`, `🟢 إجمالي الدائن: ${formatShareAmount(s.credit)}`, '');
   lines.push(isZero(s.closing) ? 'صافي الرصيد: 0.00 — متوازن' : `صافي الرصيد: ${formatShareAmount(s.closing)} — ${sideLabel(kind, s.closing, style)}`);
-  if (!isZero(s.pendingCheques)) lines.push('', `🔸 شيكات قيد التحصيل: ${formatShareAmount(s.pendingCheques)}`);
+  if (!isZero(s.pendingCheques)) lines.push('', `🔸 ${kind === 'supplier' ? 'شيكات صادرة قيد الصرف' : 'شيكات قيد التحصيل'}: ${formatShareAmount(s.pendingCheques)}`);
   return lines;
 }
 
@@ -195,6 +195,18 @@ export function buildStatementShareMessage(input: StatementShareMessageInput): s
     );
   }
   return out.join('\n');
+}
+
+/** عملة كشف الحساب المعتمدة لكل فرع: مصر = EGP، تركيا = USD، سوريا = USD. */
+export function resolveBranchStatementCurrency(defaultCurrency?: string | null): 'EGP' | 'USD' {
+  return String(defaultCurrency || '').toUpperCase() === 'EGP' ? 'EGP' : 'USD';
+}
+
+const COMPANY_NAME_RE = /(?:شركة|مؤسسة|مصنع|معمل|محلات|متجر|مكتب|مجموعة|تجارة|للتجارة|تكس|textile|tex|trading|group|company|corp|ltd|llc|inc|co\.|şti|a\.ş|san\.|tic\.)/i;
+
+/** يستنتج صفة المخاطبة من اسم الطرف عند غياب حقل تصنيف صريح: شركة/منشأة أم صيغة محايدة. */
+export function inferRecipientKind(partyName?: string | null): 'company' | 'neutral' {
+  return COMPANY_NAME_RE.test(String(partyName || '')) ? 'company' : 'neutral';
 }
 
 /** صيغة الفرع: لغة تركية ← TR؛ عملة الفرع EGP ← EG؛ غير ذلك ← SY. */

@@ -14,7 +14,12 @@ export const CHECK_NO_VOUCHER = `NOT EXISTS (SELECT 1 FROM voucher_lines vl WHER
 /** مبلغ الشيك بالدولار بآخر سعر صرف للعملة (الشيك المسجَّل بلا سند لا يحمل سعراً محفوظاً). */
 export const CHECK_AMOUNT_USD = `(CASE WHEN c.currency_code='USD' THEN c.amount ELSE c.amount / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id=c.company_id AND er.currency_code=c.currency_code), 0) END)`;
 
-const VOUCHER_CHECK_SUFFIX = `COALESCE((SELECT ' — شيك رقم ' || string_agg(c.check_no || ' / ' || c.bank_name || ' / استحقاق ' || to_char(c.due_date,'YYYY-MM-DD') || ' / القيمة ' || trim(to_char(c.amount,'FM999999999990.00')) || ' ' || c.currency_code || ' / ' || (CASE c.status WHEN 'RECEIVED' THEN 'قيد التحصيل (مستلم)' WHEN 'DEPOSITED' THEN 'قيد التحصيل (مودع بالبنك)' WHEN 'CLEARED' THEN 'محصَّل' WHEN 'RETURNED' THEN 'مرتجع' WHEN 'PAID_OUT' THEN 'مصروف' ELSE c.status END) || COALESCE(' / ' || NULLIF(c.account_holder_name,''), '') || COALESCE(' / المستفيد ' || NULLIF(c.beneficiary_name,''), ''), '، ') FROM voucher_lines vl JOIN checks c ON c.id = vl.check_id WHERE vl.voucher_id = v.id AND vl.company_id = v.company_id), '')`;
+function voucherCheckSuffix(asOfExpr?: string, fallbackStatus = 'RECEIVED'): string {
+  const stExpr = asOfExpr
+    ? `CASE WHEN c.status IN ('CLEARED','RETURNED') THEN COALESCE((SELECT h.to_status FROM check_status_history h WHERE h.check_id = c.id AND h.changed_at::date <= ${asOfExpr} ORDER BY h.changed_at DESC LIMIT 1), (SELECT h.from_status FROM check_status_history h WHERE h.check_id = c.id AND h.changed_at::date > ${asOfExpr} ORDER BY h.changed_at ASC LIMIT 1), '${fallbackStatus}') ELSE c.status END`
+    : `c.status`;
+  return `COALESCE((SELECT ' — شيك رقم ' || string_agg(c.check_no || ' / ' || c.bank_name || ' / استحقاق ' || to_char(c.due_date,'YYYY-MM-DD') || ' / القيمة ' || trim(to_char(c.amount,'FM999999999990.00')) || ' ' || c.currency_code || ' / ' || (CASE (${stExpr}) WHEN 'RECEIVED' THEN 'قيد التحصيل (مستلم)' WHEN 'DEPOSITED' THEN 'قيد التحصيل (مودع بالبنك)' WHEN 'CLEARED' THEN 'محصَّل' WHEN 'RETURNED' THEN 'مرتجع' WHEN 'PAID_OUT' THEN 'صادر قيد الصرف' ELSE (${stExpr}) END) || COALESCE(' / ' || NULLIF(c.account_holder_name,''), '') || COALESCE(' / المستفيد ' || NULLIF(c.beneficiary_name,''), ''), '، ') FROM voucher_lines vl JOIN checks c ON c.id = vl.check_id WHERE vl.voucher_id = v.id AND vl.company_id = v.company_id), '')`;
+}
 
 
 /** مجموع بنود الشيكات في سند القبض (تُستثنى من صف السند وتُحتسب عند التحصيل). */
@@ -129,6 +134,8 @@ async function loadSupplier(companyId: string, supplierId: string) {
 }
 
 function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatementFilters) {
+  const chkAsOf = filters.toDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.toDate) ? `'${filters.toDate}'::date` : undefined;
+  const chkSuffix = voucherCheckSuffix(chkAsOf, 'RECEIVED');
   const params: unknown[] = [];
   const p = { value: 1 };
   // سياسة العملات (بشير، البند 2): currencyAlias اختيارية — فرع قيود اليومية
@@ -182,8 +189,8 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
               WHEN 'COMPENSATION' THEN 'تعويض / عطل وضرر'
               WHEN 'OTHER' THEN 'أخرى'
               ELSE 'دفعة / تسوية فاتورة'
-            END) || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
-           v.voucher_no AS document_no, COALESCE(v.description, 'سند قبض مؤكد') || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS description,
+            END) || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
+           v.voucher_no AS document_no, COALESCE(v.description, 'سند قبض مؤكد') || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS description,
            0::numeric AS debit, v.amount AS credit, v.currency_code,
            0::numeric AS debit_usd,
            COALESCE(v.amount_usd, CASE WHEN v.currency_code='USD' THEN v.amount ELSE v.amount / NULLIF(v.exchange_rate_to_usd, 0) END)
@@ -233,8 +240,8 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
               WHEN 'COMPENSATION' THEN 'تعويض / عطل وضرر'
               WHEN 'OTHER' THEN 'أخرى'
               ELSE 'دفعة / تسوية فاتورة'
-            END) || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
-           v.voucher_no AS document_no, COALESCE(v.description, 'سند دفع مؤكد') || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS description,
+            END) || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
+           v.voucher_no AS document_no, COALESCE(v.description, 'سند دفع مؤكد') || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS description,
            v.amount AS debit, 0::numeric AS credit, v.currency_code,
            COALESCE(v.amount_usd, CASE WHEN v.currency_code='USD' THEN v.amount ELSE v.amount / NULLIF(v.exchange_rate_to_usd, 0) END) AS debit_usd,
            0::numeric AS credit_usd,
@@ -289,6 +296,8 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
 }
 
 function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatementFilters) {
+  const chkAsOf = filters.toDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.toDate) ? `'${filters.toDate}'::date` : undefined;
+  const chkSuffix = voucherCheckSuffix(chkAsOf, 'PAID_OUT');
   const params: unknown[] = [];
   const p = { value: 1 };
   const dateCondition = (alias: string, col: string, currencyAlias: string = alias) => {
@@ -336,8 +345,8 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
               WHEN 'COMPENSATION' THEN 'تعويض / عطل وضرر'
               WHEN 'OTHER' THEN 'أخرى'
               ELSE 'دفعة / تسوية فاتورة'
-            END) || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
-           v.voucher_no AS document_no, COALESCE(v.description, 'سند دفع مؤكد') || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS description,
+            END) || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
+           v.voucher_no AS document_no, COALESCE(v.description, 'سند دفع مؤكد') || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS description,
            v.amount AS debit, 0::numeric AS credit, v.currency_code,
            COALESCE(v.amount_usd, CASE WHEN v.currency_code='USD' THEN v.amount ELSE v.amount / NULLIF(v.exchange_rate_to_usd, 0) END) AS debit_usd,
            0::numeric AS credit_usd,
@@ -354,8 +363,8 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
               WHEN 'COMPENSATION' THEN 'تعويض / عطل وضرر'
               WHEN 'OTHER' THEN 'أخرى'
               ELSE 'دفعة / تسوية فاتورة'
-            END) || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
-           v.voucher_no AS document_no, COALESCE(v.description, 'سند قبض مؤكد') || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS description,
+            END) || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
+           v.voucher_no AS document_no, COALESCE(v.description, 'سند قبض مؤكد') || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS description,
            0::numeric AS debit, v.amount AS credit, v.currency_code,
            0::numeric AS debit_usd,
            COALESCE(v.amount_usd, CASE WHEN v.currency_code='USD' THEN v.amount ELSE v.amount / NULLIF(v.exchange_rate_to_usd, 0) END) AS credit_usd,
@@ -420,7 +429,7 @@ async function computeStatementRange(
   const q = queryBuilder('period', { currency: opts.currency, toDate: effectiveTo });
   const r = await getPool().query<{ first_mv: string | null; first_op: string | null; last_mv: string | null; currencies: string[] | null; n: number }>(
     `SELECT min(row_date) FILTER (WHERE origin <> 'OPENING')::text AS first_mv,
-            min(row_date) FILTER (WHERE origin = 'OPENING')::text AS first_op,
+            min(row_date) FILTER (WHERE origin = 'OPENING' AND (posted_date IS NULL OR posted_date = row_date))::text AS first_op,
             max(row_date)::text AS last_mv,
             array_remove(array_agg(DISTINCT currency_code), NULL) AS currencies,
             count(*)::int AS n
@@ -431,7 +440,7 @@ async function computeStatementRange(
   const firstMovementDate = row?.first_mv ? toIsoDate(row.first_mv) : null;
   const firstOpeningDate = row?.first_op ? toIsoDate(row.first_op) : null;
   const lastMovementDate = row?.last_mv ? toIsoDate(row.last_mv) : null;
-  const fullFrom = firstMovementDate ?? firstOpeningDate ?? effectiveTo;
+  const fullFrom = [firstMovementDate, firstOpeningDate].filter((d): d is string => Boolean(d)).sort()[0] ?? effectiveTo;
   // N-0244: «كامل الفترة» حتى تاريخ اليوم افتراضياً دون إدراج حركات مستقبلية.
   const fullTo = effectiveTo;
   return {
