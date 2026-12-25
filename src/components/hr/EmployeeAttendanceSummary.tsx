@@ -19,16 +19,18 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 function cardsOf(d: EmployeePeriodSummaryDto): Array<[string, string]> {
   const c = d.cards;
+  const ccy = d.currency ? ` ${d.currency}` : '';
   return [
     ['أيام الحضور', String(c.daysPresent)], ['إجمالي الساعات', String(c.totalHours)], ['ساعات الإضافي', String(c.overtimeHours)],
-    ['قيمة الإضافي', money(c.overtimeAmount)], ['التأخير (د)', String(c.lateMinutes)], ['الإذن (د)', String(c.permissionMinutes)],
+    ['قيمة الإضافي', `${money(c.overtimeAmount)}${ccy}`], ['التأخير (د)', String(c.lateMinutes)], ['الإذن (د)', String(c.permissionMinutes)],
     ['إجازات مستخدمة', String(c.leaveUsed)], ['إجازات متبقية', c.leaveRemaining == null ? '—' : String(c.leaveRemaining)],
-    ['غياب بدون إذن (أيام)', String(c.unauthorizedAbsenceDays)], ['خصم أجر أيام الغياب', money(c.absenceWageDeduction)],
-    ['الجزاءات', money(c.penaltyDeduction)], ['خصم نصف الأجر', money(c.halfPayDeduction)],
+    ['غياب بدون إذن (أيام)', String(c.unauthorizedAbsenceDays)], ['خصم أجر أيام الغياب', `${money(c.absenceWageDeduction)}${ccy}`],
+    ['الجزاءات', `${money(c.penaltyDeduction)}${ccy}`], ['خصم نصف الأجر', `${money(c.halfPayDeduction)}${ccy}`],
   ];
 }
 
 function buildHtml(d: EmployeePeriodSummaryDto): string {
+  const ccy = d.currency ? ` (${d.currency})` : '';
   const cards = cardsOf(d).map(([k, v]) => `<div class="c"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join('');
   const daily = d.daily.map((r) => `<tr><td>${r.date}</td><td>${r.checkIn ?? ''}</td><td>${r.checkOut ?? ''}</td><td>${r.hours}</td><td>${r.late}</td><td>${r.permission}</td><td>${r.overtimeHours || ''}</td><td>${esc(r.status ? STATUS_LABEL[r.status] ?? r.status : '')}</td><td>${esc(r.note ?? '')}</td></tr>`).join('');
   const months = d.months.map((m) => `<tr><td>${m.year}-${String(m.month).padStart(2, '0')}</td><td>${m.daysPresent}</td><td>${m.unauthorizedDays}</td><td>${money(m.absenceWage)}</td><td>${money(m.penalty)}</td><td>${money(m.overtimeAmount)}</td></tr>`).join('');
@@ -38,10 +40,10 @@ function buildHtml(d: EmployeePeriodSummaryDto): string {
     table{width:100%;border-collapse:collapse;margin:8px 0}th,td{border:1px solid #cbd5e1;padding:3px 6px;text-align:right}th{background:#f1f5f9}h2{font-size:14px;margin:14px 0 4px}
     @page{size:A4;margin:12mm}</style></head><body>
     <h1>كشف الحضور والانصراف — ${esc(d.employee.name)}</h1>
-    <div class="sub">الكود: ${esc(d.employee.code)} — القسم: ${esc(d.employee.department ?? '—')} — الرقم الوطني: ${esc(d.employee.nationalId ?? '—')} — العمر: ${d.employee.age ?? '—'} — الفترة: ${d.from} إلى ${d.to}</div>
+    <div class="sub">الكود: ${esc(d.employee.code)} — القسم: ${esc(d.employee.department ?? '—')} — الرقم الوطني: ${esc(d.employee.nationalId ?? '—')} — العمر: ${d.employee.age ?? '—'} — الفترة: ${d.from} إلى ${d.to}${d.currency ? ` — العملة: ${esc(d.currency)}` : ''}</div>
     <div class="g">${cards}</div>
     <h2>التفصيل الشهري (الغياب والجزاء بترتيب الشهر كاملاً)</h2>
-    <table><thead><tr><th>الشهر</th><th>أيام الحضور</th><th>غياب بدون إذن</th><th>خصم أجر الغياب</th><th>الجزاء</th><th>قيمة الإضافي</th></tr></thead><tbody>${months}</tbody></table>
+    <table><thead><tr><th>الشهر</th><th>أيام الحضور</th><th>غياب بدون إذن</th><th>خصم أجر الغياب${ccy}</th><th>الجزاء${ccy}</th><th>قيمة الإضافي${ccy}</th></tr></thead><tbody>${months}</tbody></table>
     <h2>السجل اليومي</h2>
     <table><thead><tr><th>التاريخ</th><th>حضور</th><th>انصراف</th><th>ساعات</th><th>تأخير</th><th>إذن</th><th>إضافي</th><th>الحالة</th><th>ملاحظة</th></tr></thead><tbody>${daily}</tbody></table>
     </body></html>`;
@@ -74,12 +76,13 @@ export const EmployeeAttendanceSummary: React.FC = () => {
 
   const exportExcel = () => {
     if (!data) return;
+    const ccy = data.currency ? ` (${data.currency})` : '';
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
-      ['الموظف', data.employee.name], ['الكود', data.employee.code], ['الفترة', `${data.from} → ${data.to}`], [], ...cardsOf(data),
+      ['الموظف', data.employee.name], ['الكود', data.employee.code], ['العملة', data.currency ?? ''], ['الفترة', `${data.from} → ${data.to}`], [], ...cardsOf(data),
     ]), 'الملخص');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
-      ['الشهر', 'أيام الحضور', 'غياب بدون إذن', 'خصم أجر الغياب', 'الجزاء', 'قيمة الإضافي'],
+      ['الشهر', 'أيام الحضور', 'غياب بدون إذن', `خصم أجر الغياب${ccy}`, `الجزاء${ccy}`, `قيمة الإضافي${ccy}`],
       ...data.months.map((m) => [`${m.year}-${String(m.month).padStart(2, '0')}`, m.daysPresent, m.unauthorizedDays, m.absenceWage, m.penalty, m.overtimeAmount]),
     ]), 'الأشهر');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([

@@ -136,10 +136,33 @@ export const StocktakeDetailPage = () => {
     if (!report) return;
     const XLSX = await import('xlsx');
     const wb = XLSX.utils.book_new();
-    const roll = (r: StocktakeReport['missing'][number]) => ({ الباركود: r.barcode, الخامة: r.item_name ?? '', الكود: displayItemCode(r.internal_code), اللون: r.color_name ?? '', 'الطول (م)': r.length_m, الحالة: r.status });
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(report.missing.map(roll)), 'الناقص');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(report.extras.map((e) => ({ الباركود: e.barcode, النتيجة: RESULT_LABEL[e.result as ScanResultKind]?.text ?? e.result, الخامة: e.item_name ?? '', المستودع: e.warehouse_name ?? '' }))), 'الزائد');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(report.counted.map(roll)), 'المجرود');
+    const sumLen = (rows: StocktakeReport['missing']) => Math.round(rows.reduce((a, r) => a + (Number(r.length_m) || 0), 0) * 1000) / 1000;
+    const sumWt = (rows: Array<{ weight_kg?: number | null }>) => Math.round(rows.reduce((a, r) => a + (Number(r.weight_kg) || 0), 0) * 1000) / 1000;
+    const headerBlock = (title: string, rows: Array<unknown>, len?: number, wt?: number): Array<Array<string | number>> => [
+      [`محضر جرد مخزون — ${title}`],
+      ['رقم الجرد', report.session.sessionNo, 'المستودع', report.session.warehouseName ?? ''],
+      ['تاريخ الفتح', report.session.createdAt ? when(report.session.createdAt) : '', 'تاريخ الإغلاق', report.session.closedAt ? when(report.session.closedAt) : 'مفتوح'],
+      ['عدد الأتواب', rows.length, 'إجمالي الأمتار (م)', len ?? 0, 'إجمالي الوزن (كغ)', wt ?? 0],
+      [],
+    ];
+    const rollHeaders = ['الباركود', 'الخامة', 'الكود', 'اللون', 'الطول (م)', 'الوزن (كغ)', 'الحالة'];
+    const rollRow = (r: StocktakeReport['missing'][number] & { weight_kg?: number | null }) => [
+      r.barcode,
+      r.item_name ?? '',
+      displayItemCode(r.internal_code),
+      r.color_name ?? '',
+      Number(r.length_m) || 0,
+      Number(r.weight_kg) || 0,
+      r.status,
+    ];
+    const makeRollSheet = (title: string, list: StocktakeReport['missing']) =>
+      XLSX.utils.aoa_to_sheet([...headerBlock(title, list, sumLen(list), sumWt(list as Array<{ weight_kg?: number | null }>)), rollHeaders, ...list.map(rollRow)]);
+    const extraHeaders = ['الباركود', 'النتيجة', 'الخامة', 'المستودع'];
+    const extraRows = report.extras.map((e) => [e.barcode, RESULT_LABEL[e.result as ScanResultKind]?.text ?? e.result, e.item_name ?? '', e.warehouse_name ?? '']);
+    const extrasSheet = XLSX.utils.aoa_to_sheet([...headerBlock('الزائد', report.extras), extraHeaders, ...extraRows]);
+    XLSX.utils.book_append_sheet(wb, makeRollSheet('الناقص', report.missing), 'الناقص');
+    XLSX.utils.book_append_sheet(wb, extrasSheet, 'الزائد');
+    XLSX.utils.book_append_sheet(wb, makeRollSheet('المجرود', report.counted), 'المجرود');
     XLSX.writeFile(wb, `${report.session.sessionNo}.xlsx`);
   };
 

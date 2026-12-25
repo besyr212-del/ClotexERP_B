@@ -1695,7 +1695,7 @@ const CustomerStatementInner = () => {
                   <th className="px-4 py-3">{t('statementTable.colDebit', { currency: statementCurrency })}</th>
                   <th className="px-4 py-3">{t('statementTable.colCredit', { currency: statementCurrency })}</th>
                   <th className="px-4 py-3">{t('statementTable.colBalance', { currency: statementCurrency })}</th>
-                  {canEditPrices && <th className="px-4 py-3">الأسعار</th>}
+                  {canEditPrices && <th className="px-4 py-3">{i18n.language === 'tr' ? 'Fiyatlar' : 'الأسعار'}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1776,7 +1776,7 @@ const CustomerStatementInner = () => {
                         <td className={cellBase}>
                           {row.sourceType === 'SALES_INVOICE' && row.sourceId && (idx === 0 || accountStatementDisplayRows[idx - 1]?.sourceId !== row.sourceId) && (
                             <button type="button" onClick={() => setPriceEditInvoiceId(row.sourceId)} data-testid="statement-edit-prices"
-                              className="rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100">تعديل الأسعار</button>
+                              className="rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100">{i18n.language === 'tr' ? 'Fiyatları Düzenle' : 'تعديل الأسعار'}</button>
                           )}
                         </td>
                       )}

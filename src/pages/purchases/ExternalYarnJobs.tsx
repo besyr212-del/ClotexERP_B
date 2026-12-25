@@ -32,8 +32,8 @@ const ItemPick = ({ value, onPick }: { value: { id: string; name: string } | nul
   );
 };
 
-type NewLine = { item: { id: string; name: string } | null; colorName: string; colorCode: string; qty: string; widthCm: string; gsm: string };
-const emptyLine = (): NewLine => ({ item: null, colorName: '', colorCode: '', qty: '', widthCm: '', gsm: '' });
+type NewLine = { item: { id: string; name: string } | null; colorName: string; colorCode: string; qty: string; weightKg: string; widthCm: string; gsm: string };
+const emptyLine = (): NewLine => ({ item: null, colorName: '', colorCode: '', qty: '', weightKg: '', widthCm: '', gsm: '' });
 
 /**
  * مصنعية النسيج والدائري: إرسال خيوط من اللوتات القائمة لجهة تصنيع، ثم استلام قماش ناتج (باسم/كود/لون مختلف) على دفعات،
@@ -73,6 +73,7 @@ export const ExternalYarnJobs = () => {
     const outLines: YarnReceiveLine[] = lines.filter((l) => l.item && num(l.qty) > 0).map((l) => ({
       itemId: l.item!.id, lengthM: num(l.qty), entryBasis: kgJob ? 'WEIGHT' : 'LENGTH', colorName: l.colorName.trim() || undefined, colorCode: l.colorCode.trim() || undefined,
       widthCm: num(l.widthCm) || null, gsm: num(l.gsm) || null,
+      ...(!kgJob && num(l.weightKg) > 0 ? { weightKg: num(l.weightKg) } : {}),
     }));
     const yarn = detail.dispatches.map((d) => ({ dispatchId: d.id, consumedKg: num(yarnIn[d.id]?.c ?? ''), returnedKg: num(yarnIn[d.id]?.r ?? ''), wasteKg: num(yarnIn[d.id]?.w ?? '') })).filter((y) => y.consumedKg + y.returnedKg + y.wasteKg > 0);
     const r = await receiveYarnJobApi(detail.job.id, { requestId: crypto.randomUUID(), supplierReceiptNo: rcptNo.trim(), destinationWarehouseId: wh, yarn, lines: outLines });
@@ -146,6 +147,7 @@ export const ExternalYarnJobs = () => {
                 <input className="w-28 rounded border p-1 text-sm" placeholder="اسم اللون" value={l.colorName} onChange={(e) => setLines((p) => p.map((x, j) => (j === i ? { ...x, colorName: e.target.value } : x)))} />
                 <input className="w-24 rounded border p-1 text-sm" placeholder="كود اللون" value={l.colorCode} onChange={(e) => setLines((p) => p.map((x, j) => (j === i ? { ...x, colorCode: e.target.value } : x)))} />
                 <input type="number" min="0" step="0.001" className="w-28 rounded border p-1 font-mono text-sm" placeholder={detail.job.qty_unit === 'KG' ? 'الوزن كغ' : 'الطول م'} value={l.qty} onChange={(e) => setLines((p) => p.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} />
+                {detail.job.qty_unit !== 'KG' && <input type="number" min="0" step="0.001" className="w-28 rounded border p-1 font-mono text-sm" placeholder="الوزن الفعلي كغ" value={l.weightKg} onChange={(e) => setLines((p) => p.map((x, j) => (j === i ? { ...x, weightKg: e.target.value } : x)))} />}
                 <input type="number" min="0" className="w-20 rounded border p-1 font-mono text-sm" placeholder="العرض سم" value={l.widthCm} onChange={(e) => setLines((p) => p.map((x, j) => (j === i ? { ...x, widthCm: e.target.value } : x)))} />
                 <input type="number" min="0" className="w-20 rounded border p-1 font-mono text-sm" placeholder="GSM" value={l.gsm} onChange={(e) => setLines((p) => p.map((x, j) => (j === i ? { ...x, gsm: e.target.value } : x)))} />
                 <button type="button" className="text-xs text-rose-700" onClick={() => setLines((p) => (p.length > 1 ? p.filter((_, j) => j !== i) : [emptyLine()]))}>إزالة</button>

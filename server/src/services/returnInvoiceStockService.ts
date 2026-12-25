@@ -67,35 +67,70 @@ export async function applyReturnInvoiceInventory(
       unit_cost: string | null;
       barcode: string;
       entry_basis: string | null;
-    }>(`SELECT id, length_m, status, unit_cost, barcode, entry_basis FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`, [
-      ln.fabricRollId,
-      input.companyId,
-    ]);
+      actual_weight_kg: string | null;
+      calculated_weight_kg: string | null;
+      width_cm: string | null;
+      gsm: string | null;
+    }>(
+      `SELECT id, length_m, status, unit_cost, barcode, entry_basis, actual_weight_kg, calculated_weight_kg, width_cm, gsm
+         FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+      [ln.fabricRollId, input.companyId],
+    );
     if (!rr.rows.length) {
       throw Object.assign(new Error('التوب غير موجود'), { code: 'NOT_FOUND' });
     }
     const roll = rr.rows[0];
+    let origSoldM = 0;
+    let origSoldWeightKg = 0;
     // كيلو من توب مُدخل بالطول (بيع كامل بالوزن): تُستعاد أمتار التوب تناسبياً مع الكيلوغرامات المرتجعة، لا كيلوغرامات كأمتار
-    if (input.returnType === 'SALES_RETURN' && ln.unit === 'kg' && roll.entry_basis !== 'WEIGHT') {
-      if (!ln.originalSalesInvoiceLineId) {
-        throw Object.assign(new Error(`مرتجع كيلو للتوب ${roll.barcode} (مُدخل بالطول) يتطلب ربطه بسطر فاتورة البيع الأصلية`), { code: 'VALIDATION' });
-      }
-      const o = await client.query<{ quantity: string; metadata: unknown }>(
-        `SELECT quantity, metadata FROM sales_invoice_lines WHERE id=$1 AND company_id=$2`,
+    if (input.returnType === 'SALES_RETURN' && ln.originalSalesInvoiceLineId) {
+      const o = await client.query<{ quantity: string; metadata: unknown; unit: string }>(
+        `SELECT quantity, metadata, unit FROM sales_invoice_lines WHERE id=$1 AND company_id=$2`,
         [ln.originalSalesInvoiceLineId, input.companyId],
       );
-      const meta = (typeof o.rows[0]?.metadata === 'string' ? JSON.parse(o.rows[0].metadata as string) : o.rows[0]?.metadata) as { inventory?: { qty_sold_m?: number } } | null;
-      const soldM = Number(meta?.inventory?.qty_sold_m);
-      const soldKg = Number(o.rows[0]?.quantity);
-      if (!(soldM > EPS) || !(soldKg > EPS)) {
-        throw Object.assign(new Error(`تعذّر تحديد الأمتار المباعة للتوب ${roll.barcode} من سطر الفاتورة الأصلي`), { code: 'VALIDATION' });
+      const meta = (typeof o.rows[0]?.metadata === 'string' ? JSON.parse(o.rows[0].metadata as string) : o.rows[0]?.metadata) as {
+        weight?: number;
+        weight_kg?: number;
+        inventory?: { qty_sold_m?: number; prev_length_m?: number; prev_actual_weight_kg?: number; prev_calculated_weight_kg?: number; sold_weight_kg?: number };
+      } | null;
+      origSoldM = Number(meta?.inventory?.qty_sold_m || (o.rows[0]?.unit !== 'kg' ? o.rows[0]?.quantity : 0) || 0);
+      origSoldWeightKg = Number(meta?.inventory?.sold_weight_kg || meta?.weight_kg || meta?.weight || 0);
+      if (ln.unit === 'kg' && roll.entry_basis !== 'WEIGHT') {
+        const soldKg = Number(o.rows[0]?.quantity);
+        if (!(origSoldM > EPS) || !(soldKg > EPS)) {
+          throw Object.assign(new Error(`تعذّر تحديد الأمتار المباعة للتوب ${roll.barcode} من سطر الفاتورة الأصلي`), { code: 'VALIDATION' });
+        }
+        qtyM = round3((origSoldM * ln.quantity) / soldKg);
+        origSoldWeightKg = soldKg;
       }
-      qtyM = round3((soldM * ln.quantity) / soldKg);
     }
     const curLen = Number(roll.length_m);
+    const curActualW = roll.actual_weight_kg != null ? Number(roll.actual_weight_kg) : null;
+    const curCalcW = roll.calculated_weight_kg != null ? Number(roll.calculated_weight_kg) : null;
     const curStatus = roll.status;
     const uc = roll.unit_cost != null ? Number(roll.unit_cost) : null;
     linesForCogs.push({ quantityMeters: qtyM, unitCostPerMeter: uc });
+
+    // حساب الوزن التناسبي للكمية المرتجعة (N-0250: P0-09 / QA20-02).
+    const computeReturnWeightDelta = (): number => {
+      if (ln.unit === 'kg' || roll.entry_basis === 'WEIGHT') return round3(ln.quantity);
+      if (origSoldM > EPS && origSoldWeightKg > EPS) {
+        return round3((origSoldWeightKg * qtyM) / origSoldM);
+      }
+      if (curLen > EPS && curActualW != null && curActualW > EPS) {
+        return round3((curActualW * qtyM) / curLen);
+      }
+      if (curLen > EPS && curCalcW != null && curCalcW > EPS) {
+        return round3((curCalcW * qtyM) / curLen);
+      }
+      const widthM = roll.width_cm != null ? Number(roll.width_cm) / 100 : 0;
+      const gsm = roll.gsm != null ? Number(roll.gsm) : 0;
+      if (widthM > 0 && gsm > 0) {
+        return round3((qtyM * widthM * gsm) / 1000);
+      }
+      return 0;
+    };
+    const weightDelta = computeReturnWeightDelta();
 
     if (input.returnType === 'SALES_RETURN') {
       if (curStatus !== 'SOLD' && curStatus !== 'AVAILABLE') {
@@ -106,21 +141,30 @@ export async function applyReturnInvoiceInventory(
       }
       const newLen = round3(curLen + qtyM);
       const newStatus = curStatus === 'SOLD' ? (newLen > EPS ? 'AVAILABLE' : 'SOLD') : 'AVAILABLE';
+      const newActualW = curStatus === 'SOLD' && curLen <= EPS
+        ? (weightDelta > 0 ? weightDelta : curActualW)
+        : (curActualW != null ? round3(curActualW + weightDelta) : (weightDelta > 0 ? weightDelta : null));
+      const newCalcW = curStatus === 'SOLD' && curLen <= EPS
+        ? (weightDelta > 0 ? weightDelta : curCalcW)
+        : (curCalcW != null ? round3(curCalcW + weightDelta) : (weightDelta > 0 ? weightDelta : null));
       await client.query(
-        `UPDATE fabric_rolls SET length_m=$3, status=$4, updated_at=now() WHERE id=$1 AND company_id=$2`,
-        [ln.fabricRollId, input.companyId, newLen, newStatus],
+        `UPDATE fabric_rolls
+            SET length_m=$3, status=$4, actual_weight_kg=$5, calculated_weight_kg=$6, updated_at=now()
+          WHERE id=$1 AND company_id=$2`,
+        [ln.fabricRollId, input.companyId, newLen, newStatus, newActualW, newCalcW],
       );
       await client.query(
         `INSERT INTO inventory_movements (
            company_id, roll_id, movement_type, old_status, new_status,
-           length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id
-         ) VALUES ($1,$2,'RETURN',$3,$4,$5,$6,$7,$8,$9,$10)`,
+           length_delta_m, weight_delta_kg, reference_type, reference_id, reference_no, notes, created_by_user_id
+         ) VALUES ($1,$2,'RETURN',$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
         [
           input.companyId,
           ln.fabricRollId,
           curStatus,
           newStatus,
           qtyM,
+          weightDelta > 0 ? weightDelta : null,
           'RETURN_INVOICE',
           input.returnInvoiceId,
           input.returnNo,
@@ -142,21 +186,26 @@ export async function applyReturnInvoiceInventory(
       }
       const newLen = round3(Math.max(0, curLen - qtyM));
       const newStatus = newLen <= EPS ? 'INACTIVE' : curStatus;
+      const newActualW = curActualW != null ? (newLen <= EPS ? 0 : round3(Math.max(0, curActualW - weightDelta))) : null;
+      const newCalcW = curCalcW != null ? (newLen <= EPS ? 0 : round3(Math.max(0, curCalcW - weightDelta))) : null;
       await client.query(
-        `UPDATE fabric_rolls SET length_m=$3, status=$4, updated_at=now() WHERE id=$1 AND company_id=$2`,
-        [ln.fabricRollId, input.companyId, newLen, newStatus],
+        `UPDATE fabric_rolls
+            SET length_m=$3, status=$4, actual_weight_kg=$5, calculated_weight_kg=$6, updated_at=now()
+          WHERE id=$1 AND company_id=$2`,
+        [ln.fabricRollId, input.companyId, newLen, newStatus, newActualW, newCalcW],
       );
       await client.query(
         `INSERT INTO inventory_movements (
            company_id, roll_id, movement_type, old_status, new_status,
-           length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id
-         ) VALUES ($1,$2,'ADJUSTMENT',$3,$4,$5,$6,$7,$8,$9,$10)`,
+           length_delta_m, weight_delta_kg, reference_type, reference_id, reference_no, notes, created_by_user_id
+         ) VALUES ($1,$2,'ADJUSTMENT',$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
         [
           input.companyId,
           ln.fabricRollId,
           curStatus,
           newStatus,
           -qtyM,
+          weightDelta > 0 ? -weightDelta : null,
           'RETURN_INVOICE',
           input.returnInvoiceId,
           input.returnNo,

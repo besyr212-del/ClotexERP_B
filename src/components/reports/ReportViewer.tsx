@@ -25,6 +25,22 @@ function totalLabel(t: TFunction, label: string): string {
     total_remaining_length_m: t('viewer.totals.totalRemainingLengthM'),
     total_sold_length_m: t('viewer.totals.totalSoldLengthM'),
     total_weight_kg: t('viewer.totals.totalWeightKg'),
+    gross_profit: 'صافي الربح الإجمالي',
+    realized_profit: 'الربح المحقق',
+    receivable_profit: 'الربح قيد التحصيل',
+    sales_amount: 'إجمالي المبيعات',
+    gross_sales_amount: 'المبيعات الإجمالية',
+    net_sales_amount: 'صافي المبيعات',
+    net_revenue_after_returns: 'صافي الإيراد بعد المرتجعات',
+    returned_amount: 'قيمة المرتجعات',
+    returned_meters: 'الأمتار المرتجعة',
+    returned_kg: 'الكيلوغرامات المرتجعة',
+    cost_amount: 'التكلفة',
+    paid_amount: 'المدفوع',
+    remaining_amount: 'المتبقي',
+    discount_amount: 'الخصم',
+    quantity_meters: 'الكمية بالمتر',
+    missing_cost_count: 'أسطر بلا تكلفة',
   };
   return map[label] || label;
 }

@@ -169,6 +169,35 @@ export async function authenticateRequest(request: FastifyRequest, reply: Fastif
       }
     }
 
+    // حارس شامل لدور «المشاهد» (ROLE mode): قراءة فقط، يمنع أي تعديل كتابي (POST/PUT/PATCH/DELETE)
+    // باستثناء تسجيل الخروج، تفضيلات العرض الشخصية، تغيير كلمة المرور، طلب إذن تعديل، أو تنفيذ إذن تعديل معتمد لمرة واحدة.
+    const reqMethod = request.method.toUpperCase();
+    const rawRouteUrl = (request.routeOptions?.url ?? request.url.split('?')[0]) as string;
+    if (
+      userCheck.rows[0].role === 'viewer'
+      && userCheck.rows[0].perm_mode !== 'CUSTOM'
+      && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(reqMethod)
+    ) {
+      const safeViewerWrite =
+        rawRouteUrl === '/api/auth/logout'
+        || rawRouteUrl === '/api/auth/change-password'
+        || rawRouteUrl === '/api/users/me/preferences'
+        || rawRouteUrl === '/api/preferences'
+        || (rawRouteUrl === '/api/edit-requests' && reqMethod === 'POST');
+      let grantOk = false;
+      const grantHeader = String(request.headers['x-edit-request'] ?? '').trim();
+      if (!safeViewerWrite && grantHeader && (reqMethod === 'PUT' || reqMethod === 'PATCH')) {
+        const entityId = String((request.params as { id?: string } | undefined)?.id ?? '');
+        if (await findApprovedGrant(pool, payload.companyId, payload.sub, grantHeader, entityId)) {
+          grantOk = true;
+          request.editGrantId = grantHeader;
+        }
+      }
+      if (!safeViewerWrite && !grantOk) {
+        return sendError(reply, 403, 'دور المشاهد للقراءة فقط ولا يملك صلاحية التعديل', 'FORBIDDEN');
+      }
+    }
+
     payload.warehouseIds = payload.companyId === userCheck.rows[0].company_id
       ? await loadUserWarehouseScope(pool, payload.sub, userCheck.rows[0].role)
       : null;
@@ -198,6 +227,23 @@ export function userCan(user: JwtPayload | undefined, moduleCode: string, action
   if (!user) return false;
   if (user.role === 'admin' || !user.customPerms) return true;
   return (user.matrix ?? []).includes(`p:${moduleCode}.${action}`);
+}
+
+/** هل يُسمح للمستخدم برؤية تكاليف وأسعار شراء الأتواب؟ */
+export function canSeeInventoryCost(user: JwtPayload | undefined): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (user.role === 'viewer') return false;
+  if (!user.customPerms) return user.role === 'accountant' || user.role === 'manager';
+  const m = user.matrix ?? [];
+  return m.some((code) =>
+    code.startsWith('p:accounting.')
+    || code.startsWith('p:treasury.')
+    || code === 'p:purchases.invoices.price'
+    || code === 'p:purchases.invoices.approve'
+    || code === 'p:reports.finance.view'
+    || code === 'p:inventory.cost.view',
+  );
 }
 
 /**

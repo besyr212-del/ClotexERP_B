@@ -405,7 +405,7 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
 
     UNION ALL
     SELECT je.entry_date AS row_date, je.created_at, 'SUPPLIER_JOURNAL' AS type,
-           CASE je.source_type WHEN 'OPENING' THEN 'رصيد افتتاحي' WHEN 'EXTERNAL_JOB_FEE' THEN 'فاتورة مصنعية' WHEN 'EXTERNAL_JOB_FEE_REVERSAL' THEN 'عكس فاتورة مصنعية' WHEN 'EXTERNAL_JOB_FEE_ADJUSTMENT' THEN 'تسوية فاتورة مصنعية' WHEN 'CUSTODY_SETTLEMENT' THEN 'تسوية عهدة' WHEN 'CUSTODY_SETTLEMENT_REVERSAL' THEN 'عكس تسوية عهدة' WHEN 'CHECK_RETURN' THEN 'شيك مظهّر مرتجع — إعادة الذمة' WHEN 'MANUAL' THEN 'قيد يدوي' ELSE 'تسوية' END AS type_label,
+           CASE je.source_type WHEN 'OPENING' THEN 'رصيد افتتاحي' WHEN 'EXTERNAL_JOB_FEE' THEN 'فاتورة مصنعية' WHEN 'EXTERNAL_JOB_FEE_REVERSAL' THEN 'عكس فاتورة مصنعية' WHEN 'EXTERNAL_JOB_FEE_ADJUSTMENT' THEN 'تسوية فاتورة مصنعية' WHEN 'EXTERNAL_COMPENSATION' THEN 'تعويض مصنعية' WHEN 'EXTERNAL_COMPENSATION_REVERSAL' THEN 'عكس تعويض مصنعية' WHEN 'CUSTODY_SETTLEMENT' THEN 'تسوية عهدة' WHEN 'CUSTODY_SETTLEMENT_REVERSAL' THEN 'عكس تسوية عهدة' WHEN 'CHECK_RETURN' THEN 'شيك مظهّر مرتجع — إعادة الذمة' WHEN 'MANUAL' THEN 'قيد يدوي' ELSE 'تسوية' END AS type_label,
            je.entry_no AS document_no, COALESCE(jl.description, je.description, 'قيد مالي على ذمة المورد') AS description,
            jl.debit AS debit, jl.credit AS credit, jl.currency_code,
            CASE WHEN UPPER(jl.currency_code) = 'USD' THEN jl.debit ELSE jl.debit / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id = jl.company_id AND UPPER(er.currency_code) = UPPER(jl.currency_code) AND er.is_active = true AND er.exchange_rate_to_usd > 0), 0) END AS debit_usd,
@@ -415,7 +415,7 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
     FROM journal_lines jl
     INNER JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
     WHERE jl.company_id=$1 AND jl.party_id=$2 AND jl.party_type='SUPPLIER'
-      AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM', 'CUSTODY_SETTLEMENT', 'CUSTODY_SETTLEMENT_REVERSAL', 'EXTERNAL_JOB_FEE', 'EXTERNAL_JOB_FEE_REVERSAL', 'EXTERNAL_JOB_FEE_ADJUSTMENT', 'CHECK_RETURN')
+      AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM', 'CUSTODY_SETTLEMENT', 'CUSTODY_SETTLEMENT_REVERSAL', 'EXTERNAL_JOB_FEE', 'EXTERNAL_JOB_FEE_REVERSAL', 'EXTERNAL_JOB_FEE_ADJUSTMENT', 'EXTERNAL_COMPENSATION', 'EXTERNAL_COMPENSATION_REVERSAL', 'CHECK_RETURN')
     ${dateCondition('je', 'entry_date', 'jl')}
   `;
   return { sql, params };

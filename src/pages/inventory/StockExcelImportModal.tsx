@@ -324,6 +324,44 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
       }));
   }, [activeSheet, ignorePrices, conflictDecisions]);
 
+  const duplicateBarcodeInfo = useMemo(() => {
+    if (!activeSheet) return { count: 0, codes: [] as Array<{ barcode: string; rows: number[] }> };
+    const byBc = new Map<string, number[]>();
+    for (const r of activeSheet.rows) {
+      const bc = String(r.barcode ?? '').trim();
+      if (!bc) continue;
+      const key = bc.toUpperCase();
+      const arr = byBc.get(key) ?? [];
+      arr.push(r.rowIndex + 1);
+      byBc.set(key, arr);
+    }
+    const codes = [...byBc.entries()]
+      .filter(([, rows]) => rows.length > 1)
+      .map(([barcode, rows]) => ({ barcode, rows }));
+    const count = codes.reduce((sum, x) => sum + x.rows.length, 0);
+    return { count, codes };
+  }, [activeSheet]);
+
+  const negativeOrZeroRows = useMemo(
+    () => (activeSheet ? activeSheet.rows.filter((r) => Number(r.quantity) <= 0) : []),
+    [activeSheet],
+  );
+  const negativeRows = useMemo(
+    () => (activeSheet ? activeSheet.rows.filter((r) => Number(r.quantity) < 0) : []),
+    [activeSheet],
+  );
+  const acceptedQuantity = useMemo(
+    () => Math.round(importableRows.reduce((s, r) => s + (Number(r.quantity) || 0), 0) * 1000) / 1000,
+    [importableRows],
+  );
+  const acceptedValue = useMemo(
+    () =>
+      ignorePrices
+        ? 0
+        : Math.round(importableRows.reduce((s, r) => s + (Number(r.quantity) || 0) * (Number(r.costPrice || r.price) || 0), 0) * 100) / 100,
+    [importableRows, ignorePrices],
+  );
+
   const unresolvedConflicts = activeSheet
     ? activeSheet.classificationConflicts.filter((c) => !conflictDecisions[conflictKey(c)]).length
     : 0;
@@ -866,19 +904,43 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                 </div>
               )}
 
+              {(duplicateBarcodeInfo.codes.length > 0 || negativeRows.length > 0) && (
+                <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-xl p-3 text-sm space-y-1.5" role="alert">
+                  {duplicateBarcodeInfo.codes.length > 0 && (
+                    <div className="font-bold text-rose-800">
+                      ⚠️ تنبيه تكرار باركود داخل الملف ({fmtInt(duplicateBarcodeInfo.codes.length)} باركود مكرر — {fmtInt(duplicateBarcodeInfo.count)} صف):{' '}
+                      <span className="font-mono text-xs" dir="ltr">
+                        {duplicateBarcodeInfo.codes.slice(0, 5).map((c) => `${c.barcode} (صفوف ${c.rows.join(', ')})`).join(' · ')}
+                      </span>
+                    </div>
+                  )}
+                  {negativeRows.length > 0 && (
+                    <div className="font-bold text-rose-700">
+                      ⛔ صفوف مرفوضة بسبب كمية سالبة: {fmtInt(negativeRows.length)} — تم استبعادها من إجمالي الكمية والقيمة المقبولة.
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Stat cards */}
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
                 <Stat
                   icon={<Hash className="w-5 h-5" />}
                   label={t('stats.rowCount')}
-                  value={fmtInt(activeSheet.totalRows)}
-                  hint={activeSheet.skippedRows ? t('stats.skippedRowsHint', { count: fmtInt(activeSheet.skippedRows) }) : t('stats.noEmptyRowsHint')}
+                  value={fmtInt(importableRows.length)}
+                  hint={
+                    negativeOrZeroRows.length > 0
+                      ? `مقبول ${fmtInt(importableRows.length)} من ${fmtInt(activeSheet.totalRows)} · مرفوض: ${fmtInt(negativeOrZeroRows.length)}`
+                      : activeSheet.skippedRows
+                        ? t('stats.skippedRowsHint', { count: fmtInt(activeSheet.skippedRows) })
+                        : t('stats.noEmptyRowsHint')
+                  }
                   accent="indigo"
                 />
                 <Stat
                   icon={<Ruler className="w-5 h-5" />}
                   label={t('stats.totalQuantity')}
-                  value={fmt(activeSheet.totalQuantity, 2)}
+                  value={fmt(acceptedQuantity, 2)}
                   hint={activeSheet.distinctUnits.join(' · ') || t('stats.noUnitHint')}
                   accent="emerald"
                 />
@@ -899,8 +961,8 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                 <Stat
                   icon={<Layers className="w-5 h-5" />}
                   label={t('stats.totalValue')}
-                  value={fmt(activeSheet.totalValue, 2)}
-                  hint={t('stats.sumOfTotalColumnHint')}
+                  value={fmt(ignorePrices ? 0 : (acceptedValue > 0 ? acceptedValue : activeSheet.totalValue), 2)}
+                  hint={ignorePrices ? 'استيراد بدون تسعير مفعّل' : t('stats.sumOfTotalColumnHint')}
                   accent="sky"
                 />
                 <Stat

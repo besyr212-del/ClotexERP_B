@@ -193,6 +193,7 @@ export async function createEmployeesFromFingerprints(employees: Array<{ fingerp
 // ───── ملخص موظف لفترة + تفصيل شهر + المراجعة ─────
 export interface EmployeePeriodSummaryDto {
   employee: { id: string; code: string; name: string; department: string | null; age: number | null; nationalId: string | null; hireDate: string | null; terminationDate: string | null };
+  currency?: string;
   from: string;
   to: string;
   cards: {

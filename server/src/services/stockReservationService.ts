@@ -239,8 +239,12 @@ async function attachRolls(db: PoolClient, company: string, user: string | null,
       if (err.code === 'INVALID_STOCK') fail(`التوب ${fr.barcode}: ${err.message}`, 'INVALID_STATE');
       throw e;
     }
-    await db.query('INSERT INTO stock_reservation_rolls(company_id,reservation_id,roll_id,seq,order_line_id,added_by_user_id) VALUES($1,$2,$3,$4,$5,$6)',
-      [company, res.id, id, base + ids.indexOf(id), orderLineId ?? null, user]);
+    await db.query(
+      `INSERT INTO stock_reservation_rolls(company_id,reservation_id,roll_id,seq,order_line_id,added_by_user_id,reserved_length_m,reserved_actual_weight_kg,reserved_calculated_weight_kg,reserved_entry_basis)
+       SELECT $1,$2,$3,$4,$5,$6,fr.length_m,fr.actual_weight_kg,fr.calculated_weight_kg,fr.entry_basis
+         FROM fabric_rolls fr WHERE fr.id=$3 AND fr.company_id=$1`,
+      [company, res.id, id, base + ids.indexOf(id), orderLineId ?? null, user],
+    );
   }
 }
 
@@ -419,7 +423,8 @@ export type ListFilters = {
 
 const ROLL_AGG = (rollsSql: string) => `LEFT JOIN LATERAL (
   SELECT COUNT(*)::int AS rolls, COUNT(DISTINCT fr.item_id || ':' || COALESCE(fr.color_id::text,''))::int AS materials,
-         COALESCE(SUM(${QTY_SQL.meters}),0)::float AS meters, COALESCE(SUM(${QTY_SQL.kg}),0)::float AS kg,
+         COALESCE(SUM(${QTY_SQL.meters}),0)::float AS meters,
+         COALESCE(SUM(COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, 0)),0)::float AS kg,
          array_agg(fr.id) AS roll_ids, MIN(fr.warehouse_id::text) AS wh
     FROM (${rollsSql}) x JOIN fabric_rolls fr ON fr.id=x.roll_id) agg ON true`;
 

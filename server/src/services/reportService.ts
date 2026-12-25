@@ -19,18 +19,28 @@ function shortId(id: string): string {
 }
 
 /** Extended dashboard counts + aggregates — merged into API `data` object */
-export async function fetchExtendedDashboardSummary(companyId: string): Promise<Record<string, unknown>> {
+export async function fetchExtendedDashboardSummary(
+  companyId: string,
+  opts?: { warehouseIds?: string[] | null; includeFinance?: boolean },
+): Promise<Record<string, unknown>> {
   const pool = getPool();
+  const whIds = opts?.warehouseIds && opts.warehouseIds.length > 0 ? opts.warehouseIds : null;
+  const includeFinance = opts?.includeFinance !== false;
+  const mainParams: unknown[] = whIds ? [companyId, whIds] : [companyId];
+  const rollWh = whIds ? ' AND warehouse_id = ANY($2::uuid[])' : '';
+  const whFilter = whIds ? ' AND id = ANY($2::uuid[])' : '';
+  const movWh = whIds ? ' AND roll_id IN (SELECT id FROM fabric_rolls WHERE company_id = $1 AND warehouse_id = ANY($2::uuid[]))' : '';
+
   const [main, cashRows, voucherRows, weightRow] = await Promise.all([
     pool.query(
       `SELECT
          (SELECT COUNT(*)::int FROM customers WHERE company_id = $1) AS customers_count,
          (SELECT COUNT(*)::int FROM suppliers WHERE company_id = $1) AS suppliers_count,
-         (SELECT COUNT(*)::int FROM fabric_rolls WHERE company_id = $1) AS fabric_rolls_count,
-         (SELECT COUNT(*)::int FROM fabric_rolls WHERE company_id = $1
+         (SELECT COUNT(*)::int FROM fabric_rolls WHERE company_id = $1${rollWh}) AS fabric_rolls_count,
+         (SELECT COUNT(*)::int FROM fabric_rolls WHERE company_id = $1${rollWh}
             AND status IN ('AVAILABLE','RESERVED','TRANSFERRED')) AS active_fabric_rolls_count,
-         (SELECT COUNT(*)::int FROM fabric_rolls WHERE company_id = $1 AND status = 'DAMAGED') AS damaged_or_waste_rolls_count,
-         (SELECT COUNT(*)::int FROM warehouses WHERE company_id = $1) AS warehouses_count,
+         (SELECT COUNT(*)::int FROM fabric_rolls WHERE company_id = $1${rollWh} AND status = 'DAMAGED') AS damaged_or_waste_rolls_count,
+         (SELECT COUNT(*)::int FROM warehouses WHERE company_id = $1${whFilter}) AS warehouses_count,
          (SELECT COUNT(*)::int FROM stock_reservations WHERE company_id = $1 AND status IN ('DRAFT','RESERVED','PENDING_PRICING','IN_PROCESS','RETURNED','PARTIALLY_SOLD')) AS reservations_active_count,
          (SELECT COUNT(*)::int FROM stock_reservations WHERE company_id = $1 AND status IN ('RESERVED','RETURNED','PARTIALLY_SOLD') AND expires_on IS NOT NULL AND expires_on < current_date) AS reservations_overdue_count,
          (SELECT COUNT(*)::int FROM sales_invoices WHERE company_id = $1 AND document_status = 'DRAFT') AS draft_sales_count,
@@ -43,38 +53,47 @@ export async function fetchExtendedDashboardSummary(companyId: string): Promise<
          (SELECT COUNT(*)::int FROM payroll_runs WHERE company_id = $1) AS payroll_runs_count,
          (SELECT COUNT(*)::int FROM inventory_transfers WHERE company_id = $1) AS transfers_count,
          (SELECT COUNT(*)::int FROM inventory_waste_records WHERE company_id = $1) AS waste_records_count,
-         (SELECT COALESCE(SUM(CASE WHEN entry_basis='WEIGHT' THEN 0 ELSE length_m END), 0)::numeric FROM fabric_rolls WHERE company_id = $1) AS total_roll_length_m,
+         (SELECT COALESCE(SUM(CASE WHEN entry_basis='WEIGHT' THEN 0 ELSE length_m END), 0)::numeric FROM fabric_rolls WHERE company_id = $1${rollWh}) AS total_roll_length_m,
          (SELECT COALESCE(SUM(COALESCE(actual_weight_kg, calculated_weight_kg, 0)), 0)::numeric
-            FROM fabric_rolls WHERE company_id = $1) AS total_roll_weight_kg`,
-      [companyId],
+            FROM fabric_rolls WHERE company_id = $1${rollWh}) AS total_roll_weight_kg`,
+      mainParams,
     ),
-    pool.query<{ currency_code: string; total: string }>(
-      `SELECT currency_code, SUM(current_balance)::numeric AS total
-       FROM cashboxes WHERE company_id = $1 AND is_active = true
-       GROUP BY currency_code ORDER BY currency_code`,
-      [companyId],
-    ),
-    pool.query<{ voucher_type: string; currency_code: string; total: string }>(
-      `SELECT voucher_type, currency_code, SUM(amount)::numeric AS total
-       FROM vouchers WHERE company_id = $1 AND status = 'CONFIRMED' AND voucher_type IN ('RECEIPT','PAYMENT')
-       GROUP BY voucher_type, currency_code ORDER BY currency_code`,
-      [companyId],
-    ),
+    includeFinance
+      ? pool.query<{ currency_code: string; total: string }>(
+          `SELECT currency_code, SUM(current_balance)::numeric AS total
+           FROM cashboxes WHERE company_id = $1 AND is_active = true
+           GROUP BY currency_code ORDER BY currency_code`,
+          [companyId],
+        )
+      : Promise.resolve({ rows: [] as Array<{ currency_code: string; total: string }> }),
+    includeFinance
+      ? pool.query<{ voucher_type: string; currency_code: string; total: string }>(
+          `SELECT voucher_type, currency_code, SUM(amount)::numeric AS total
+           FROM vouchers WHERE company_id = $1 AND status = 'CONFIRMED' AND voucher_type IN ('RECEIPT','PAYMENT')
+           GROUP BY voucher_type, currency_code ORDER BY currency_code`,
+          [companyId],
+        )
+      : Promise.resolve({ rows: [] as Array<{ voucher_type: string; currency_code: string; total: string }> }),
     pool.query<{ n: string }>(
-      `SELECT COUNT(*)::int AS n FROM inventory_movements WHERE company_id = $1`,
-      [companyId],
+      `SELECT COUNT(*)::int AS n FROM inventory_movements WHERE company_id = $1${movWh}`,
+      mainParams,
     ),
   ]);
 
   const row = main.rows[0] as Record<string, unknown>;
   row.inventory_movements_count = parseInt(weightRow.rows[0].n, 10);
-  // مجاميع السندات لكل عملة على حدة (الجمع عبر العملات يعطي رقماً مضللاً).
-  row.receipt_by_currency = voucherRows.rows.filter((r) => r.voucher_type === 'RECEIPT').map((r) => ({ currency_code: r.currency_code, total: r.total }));
-  row.payment_by_currency = voucherRows.rows.filter((r) => r.voucher_type === 'PAYMENT').map((r) => ({ currency_code: r.currency_code, total: r.total }));
-  row.total_cash_by_currency = cashRows.rows.map((r) => ({
-    currency_code: r.currency_code,
-    total: r.total,
-  }));
+  if (includeFinance) {
+    // مجاميع السندات لكل عملة على حدة (الجمع عبر العملات يعطي رقماً مضللاً).
+    row.receipt_by_currency = voucherRows.rows.filter((r) => r.voucher_type === 'RECEIPT').map((r) => ({ currency_code: r.currency_code, total: r.total }));
+    row.payment_by_currency = voucherRows.rows.filter((r) => r.voucher_type === 'PAYMENT').map((r) => ({ currency_code: r.currency_code, total: r.total }));
+    row.total_cash_by_currency = cashRows.rows.map((r) => ({
+      currency_code: r.currency_code,
+      total: r.total,
+    }));
+  } else {
+    delete row.cashboxes_count;
+    delete row.vouchers_count;
+  }
   Object.assign(row, await fetchHrTodaySummary(companyId));
   return row;
 }
@@ -213,7 +232,8 @@ export async function reportInventoryRolls(
       SELECT
         roll_id,
         COALESCE(SUM(length_delta_m) FILTER (WHERE length_delta_m > 0), 0)::numeric AS positive_length_m,
-        ABS(COALESCE(SUM(length_delta_m) FILTER (WHERE length_delta_m < 0), 0))::numeric AS sold_length_m
+        ABS(COALESCE(SUM(length_delta_m) FILTER (WHERE length_delta_m < 0 AND movement_type IN ('SALE', 'CUT_SALE')), 0))::numeric AS sold_length_m,
+        ABS(COALESCE(SUM(length_delta_m) FILTER (WHERE length_delta_m < 0 AND movement_type = 'DAMAGE'), 0))::numeric AS wasted_length_m
       FROM inventory_movements
       WHERE company_id = $1
       GROUP BY roll_id
@@ -227,13 +247,10 @@ export async function reportInventoryRolls(
             ${itemCodeDisplaySql('fi')} AS internal_code,
             COALESCE(fc.name_ar, fc.name_tr, '') AS color_name,
             fc.color_code,
-            COALESCE(NULLIF(rl.positive_length_m, 0), COALESCE(fr.length_m, 0) + COALESCE(rl.sold_length_m, 0), COALESCE(fr.length_m, 0), 0)::numeric AS length_m,
+            COALESCE(NULLIF(rl.positive_length_m, 0), COALESCE(fr.length_m, 0) + COALESCE(rl.sold_length_m, 0) + COALESCE(rl.wasted_length_m, 0), COALESCE(fr.length_m, 0), 0)::numeric AS length_m,
             COALESCE(fr.length_m, 0)::numeric AS remaining_length_m,
-            GREATEST(
-              COALESCE(NULLIF(rl.positive_length_m, 0), COALESCE(fr.length_m, 0) + COALESCE(rl.sold_length_m, 0), COALESCE(fr.length_m, 0), 0)
-              - COALESCE(fr.length_m, 0),
-              0
-            )::numeric AS sold_length_m,
+            COALESCE(rl.sold_length_m, 0)::numeric AS sold_length_m,
+            COALESCE(rl.wasted_length_m, 0)::numeric AS wasted_length_m,
             COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, 0)::numeric AS weight_kg,
             w.name AS warehouse_name,
             fr.status,
@@ -254,13 +271,10 @@ export async function reportInventoryRolls(
   const tot = await pool.query(
     `${rollLengthCte}
      SELECT
-       COALESCE(SUM(COALESCE(NULLIF(rl.positive_length_m, 0), COALESCE(fr.length_m, 0) + COALESCE(rl.sold_length_m, 0), COALESCE(fr.length_m, 0), 0)), 0)::numeric AS total_length,
+       COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE COALESCE(NULLIF(rl.positive_length_m, 0), COALESCE(fr.length_m, 0) + COALESCE(rl.sold_length_m, 0) + COALESCE(rl.wasted_length_m, 0), COALESCE(fr.length_m, 0), 0) END), 0)::numeric AS total_length,
        COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE COALESCE(fr.length_m, 0) END), 0)::numeric AS total_remaining_length,
-       COALESCE(SUM(GREATEST(
-         COALESCE(NULLIF(rl.positive_length_m, 0), COALESCE(fr.length_m, 0) + COALESCE(rl.sold_length_m, 0), COALESCE(fr.length_m, 0), 0)
-         - COALESCE(fr.length_m, 0),
-         0
-       )), 0)::numeric AS total_sold_length,
+       COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE COALESCE(rl.sold_length_m, 0) END), 0)::numeric AS total_sold_length,
+       COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE COALESCE(rl.wasted_length_m, 0) END), 0)::numeric AS total_wasted_length,
        COALESCE(SUM(COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, 0)), 0)::numeric AS total_weight
      FROM fabric_rolls fr
      JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
@@ -287,6 +301,7 @@ export async function reportInventoryRolls(
     { key: 'length_m', label: 'الطول الأصلي', type: 'number' as const },
     { key: 'remaining_length_m', label: 'المتبقي م', type: 'number' as const },
     { key: 'sold_length_m', label: 'المباع م', type: 'number' as const },
+    { key: 'wasted_length_m', label: 'الهدر/التالف م', type: 'number' as const },
     { key: 'weight_kg', label: 'وزن KG', type: 'number' as const },
     { key: 'status', label: 'الحالة', type: 'text' as const },
     { key: 'draft_sales_invoice_no', label: 'مسودة بيع', type: 'text' as const },
@@ -522,11 +537,15 @@ export async function reportRollsByWarehouse(
   const search = q.search?.trim();
   const filtersApplied = { search: search || null };
 
-  const having = search
-    ? `HAVING w.code ILIKE $2 OR w.name ILIKE $2`
-    : '';
-
   const params: unknown[] = [companyId];
+  let where = 'w.company_id = $1';
+  if (q.warehouseId?.trim()) {
+    params.push(q.warehouseId.trim());
+    where += ` AND w.id = $${params.length}`;
+  }
+  const having = search
+    ? `HAVING w.code ILIKE $${params.length + 1} OR w.name ILIKE $${params.length + 1}`
+    : '';
   if (search) params.push(`%${search}%`);
 
   const sql = `
@@ -534,14 +553,14 @@ export async function reportRollsByWarehouse(
            w.name AS warehouse_name,
            COUNT(fr.id) FILTER (WHERE fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED') AND fr.length_m > 0)::int AS rolls_count,
            COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END) FILTER (WHERE fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED')), 0)::numeric AS total_length_m,
-           COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE 0 END) FILTER (WHERE fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED')), 0)::numeric AS total_weight_kg,
+           COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE 0 END) FILTER (WHERE fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED')), 0)::numeric AS weight_basis_kg,
            COALESCE(SUM(COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, 0))
              FILTER (WHERE fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED')), 0)::numeric AS total_weight_kg,
            COUNT(fr.id) FILTER (WHERE fr.status IN ('AVAILABLE','RESERVED','TRANSFERRED'))::int AS active_count,
            COUNT(fr.id) FILTER (WHERE fr.status = 'DAMAGED')::int AS damaged_count
     FROM warehouses w
     LEFT JOIN fabric_rolls fr ON fr.warehouse_id = w.id AND fr.company_id = w.company_id
-    WHERE w.company_id = $1
+    WHERE ${where}
     GROUP BY w.id, w.code, w.name
     ${having}
     ORDER BY w.name`;

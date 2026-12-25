@@ -60,6 +60,8 @@ type OriginalRollRow = {
   length_m: string;
   width_cm: string | null;
   gsm: string | null;
+  actual_weight_kg: string | null;
+  calculated_weight_kg: string | null;
   unit_cost: string | null;
   currency_code: string | null;
   status: string;
@@ -69,25 +71,40 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+function splitCutWeight(totalWeight: string | null, originalLength: number, cutLength: number): { piece: number | null; remaining: number | null } {
+  if (totalWeight == null || totalWeight === '') return { piece: null, remaining: null };
+  const w = Number(totalWeight);
+  if (!Number.isFinite(w) || w <= 0 || originalLength <= 0) return { piece: null, remaining: null };
+  const piece = cutLength >= originalLength ? round3(w) : round3((w * cutLength) / originalLength);
+  const remaining = round3(Math.max(0, w - piece));
+  return { piece, remaining };
+}
+
 function err(message: string, code: string): Error {
   return Object.assign(new Error(message), { code });
 }
 
-/** ينشئ توب «القطعة المقصوصة»: SOLD وطوله 0 (قاعدة المحرك للتوب المباع)، مربوطاً بالأصل. */
+/** ينشئ توب «القطعة المقصوصة»: SOLD وطوله 0 (قاعدة المحرك للتوب المباع)، مربوطاً بالأصل مع وزنه المتناسب (N-0250: QA06-04). */
 async function insertCutPieceRoll(
   client: PoolClient,
   companyId: string,
   userId: string | null,
   roll: OriginalRollRow,
   note: string,
+  pieceActualWeightKg: number | null = null,
+  pieceCalcWeightKg: number | null = null,
 ): Promise<{ id: string; barcode: string }> {
   const cutBarcode = await generateBarcode(client, companyId);
   const res = await client.query<{ id: string; barcode: string }>(
     `INSERT INTO fabric_rolls
        (company_id, barcode, item_id, color_id, variant_id, warehouse_id, location_id,
-        length_m, width_cm, gsm, unit_cost, currency_code, status, cut_from_roll_id,
+        length_m, width_cm, gsm, actual_weight_kg, calculated_weight_kg, unit_cost, currency_code, status, cut_from_roll_id,
         notes, created_by_user_id, entry_basis)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,$9,$10,$11,'SOLD',$12,$13,$14,$15)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,$9,$10,$11,$12,$13,'SOLD',$14,$15,$16,$17)
      RETURNING id, barcode`,
     [
       companyId,
@@ -99,6 +116,8 @@ async function insertCutPieceRoll(
       roll.location_id,
       roll.width_cm,
       roll.gsm,
+      pieceActualWeightKg,
+      pieceCalcWeightKg,
       roll.unit_cost,
       roll.currency_code,
       roll.id,
@@ -136,7 +155,7 @@ export async function cutAndSellRoll(
   // قفل التوب الأصلي أولاً لمنع أي بيع/قص متزامن عليه.
   const rollRes = await client.query<OriginalRollRow>(
     `SELECT id, barcode, item_id, color_id, variant_id, warehouse_id, location_id,
-            length_m, width_cm, gsm, unit_cost, currency_code, status, entry_basis
+            length_m, width_cm, gsm, actual_weight_kg, calculated_weight_kg, unit_cost, currency_code, status, entry_basis
        FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`,
     [d.originalRollId, companyId],
   );
@@ -158,6 +177,8 @@ export async function cutAndSellRoll(
   if (!check.ok) throw err(check.message, 'VALIDATION');
 
   const lengthBefore = round2(Number(roll.length_m));
+  const actualSplit = splitCutWeight(roll.actual_weight_kg, lengthBefore, d.cutLengthM);
+  const calcSplit = splitCutWeight(roll.calculated_weight_kg, lengthBefore, d.cutLengthM);
 
   // ───────────────────────── حفظ بلا تسعير (المخزون يُخصم الآن، والفاتورة معلّقة) ─────────────────────────
   if (!priceNow) {
@@ -171,6 +192,8 @@ export async function cutAndSellRoll(
       userId,
       roll,
       `قطعة مقصوصة من التوب ${roll.barcode} — بانتظار التسعير`,
+      actualSplit.piece,
+      calcSplit.piece,
     );
     const log = await client.query<{ id: string }>(
       `INSERT INTO fabric_roll_cuts
@@ -197,12 +220,22 @@ export async function cutAndSellRoll(
     const cutId = log.rows[0].id;
     const newStatus = check.fullRoll ? 'SOLD' : 'AVAILABLE';
 
-    await client.query(`UPDATE fabric_rolls SET length_m=$3, status=$4, updated_at=now() WHERE id=$1 AND company_id=$2`, [
-      roll.id,
-      companyId,
-      check.remainingLengthM,
-      newStatus,
-    ]);
+    await client.query(
+      `UPDATE fabric_rolls
+          SET length_m=$3, status=$4,
+              actual_weight_kg=COALESCE($5, actual_weight_kg),
+              calculated_weight_kg=COALESCE($6, calculated_weight_kg),
+              updated_at=now()
+        WHERE id=$1 AND company_id=$2`,
+      [
+        roll.id,
+        companyId,
+        check.remainingLengthM,
+        newStatus,
+        actualSplit.remaining,
+        calcSplit.remaining,
+      ],
+    );
     // خصم المتر من الأصل (delta سالب = مباع، تقرؤه تقارير المباع) وحركة تتبّع للقطعة (delta=0).
     await client.query(
       `INSERT INTO inventory_movements
@@ -269,14 +302,26 @@ export async function cutAndSellRoll(
     cashboxId: d.cashboxId ?? null,
   });
 
-  // (2) القطعة المقصوصة: توب جديد بباركود جديد SOLD وطوله 0 مربوط بالأصل — للستيكر والتتبّع فقط.
+  // (2) القطعة المقصوصة: توب جديد بباركود جديد SOLD وطوله 0 مربوط بالأصل — للستيكر والتتبّع فقط مع وزنها المتناسب (N-0250: QA06-04).
   const piece = await insertCutPieceRoll(
     client,
     companyId,
     userId,
     roll,
     `قطعة مقصوصة من التوب ${roll.barcode} — فاتورة ${invoice.invoiceNo}`,
+    actualSplit.piece,
+    calcSplit.piece,
   );
+  if (actualSplit.remaining != null || calcSplit.remaining != null) {
+    await client.query(
+      `UPDATE fabric_rolls
+          SET actual_weight_kg=COALESCE($3, actual_weight_kg),
+              calculated_weight_kg=COALESCE($4, calculated_weight_kg),
+              updated_at=now()
+        WHERE id=$1 AND company_id=$2`,
+      [roll.id, companyId, actualSplit.remaining, calcSplit.remaining],
+    );
+  }
 
   await client.query(
     `INSERT INTO inventory_movements

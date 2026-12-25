@@ -43,6 +43,21 @@ export const HrAnnualReports: React.FC = () => {
   const exportExcel = async () => {
     const XLSX = await import('xlsx');
     const wb = XLSX.utils.book_new();
+    if (mode === 'detailed' && current) {
+      const aoa = [
+        ['السنة', year],
+        ['اسم الموظف', current.fullName],
+        ['كود الموظف', current.employeeCode],
+        ['القسم', current.department ?? '—'],
+        [],
+        [t('cols.month'), t('cols.worked'), t('cols.absent'), t('cols.leave'), t('cols.late'), t('cols.permission'), t('cols.hours'), t('cols.overtime')],
+        ...current.months.map((m) => [m.month, m.workedDays, m.absentDays, m.leaveDays, m.lateMinutes, m.permissionMinutes, m.totalHours, m.overtimeHours]),
+        ['الإجمالي', current.totals.workedDays, current.totals.absentDays, current.totals.leaveDays, current.totals.lateMinutes, current.totals.permissionMinutes, current.totals.totalHours, current.totals.overtimeHours],
+      ];
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), t('modes.detailed'));
+      XLSX.writeFile(wb, `hr-annual-${current.employeeCode}-${year}.xlsx`);
+      return;
+    }
     const general = filtered.map((e) => ({
       [t('cols.code')]: e.employeeCode, [t('cols.name')]: e.fullName, [t('cols.department')]: e.department ?? '',
       [t('cols.worked')]: e.totals.workedDays, [t('cols.absent')]: e.totals.absentDays, [t('cols.leave')]: e.totals.leaveDays,

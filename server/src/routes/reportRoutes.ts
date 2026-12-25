@@ -129,8 +129,15 @@ import {
 
 export const reportRoutes: FastifyPluginAsync = async (app) => {
   app.get('/dashboard-summary', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId } = req.user!;
-    const data = await fetchExtendedDashboardSummary(companyId);
+    const { companyId, warehouseIds, role, customPerms } = req.user!;
+    const includeFinance = role === 'admin'
+      ? true
+      : role === 'viewer'
+        ? false
+        : customPerms
+          ? (canViewModule(req, 'treasury.cashboxes') || canViewModule(req, 'treasury.vouchers') || canViewModule(req, 'accounting.journal'))
+          : (role === 'accountant' || role === 'manager');
+    const data = await fetchExtendedDashboardSummary(companyId, { warehouseIds, includeFinance });
     if (!canSeePayroll(req)) {
       // لا أرقام موظفين/مسيرات لمن لا يملك صلاحية الرواتب.
       const d = data as unknown as Record<string, unknown>;
@@ -308,11 +315,11 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, report });
   });
   app.get('/sales/by-color', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportSalesByColor();
+    const report = await reportSalesByColor(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
   app.get('/sales/margins', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportSalesMargins();
+    const report = await reportSalesMargins(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
 
@@ -386,7 +393,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, report });
   });
   app.get('/inventory/cutting-efficiency', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportInventoryCuttingEfficiency();
+    const report = await reportInventoryCuttingEfficiency(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
   app.get('/inventory/remaining-lengths', { preHandler: authenticateRequest }, async (req, reply) => {

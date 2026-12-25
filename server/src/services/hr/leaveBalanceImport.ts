@@ -170,7 +170,28 @@ export async function computeEmployeeLeaveSummary(db: Db, companyId: string, emp
     [companyId, employeeId, after, year]);
   const sa = Number(sys.rows[0]?.a ?? 0), sc = Number(sys.rows[0]?.c ?? 0);
   const imported = !!row && row.status === 'APPROVED';
-  const carried = row ? Number(row.carried_annual) : 0, ea = row ? Number(row.entitlement_annual) : 0, ec = row ? Number(row.entitlement_casual) : 0;
+  let carried = row ? Number(row.carried_annual) : 0;
+  let ea = row ? Number(row.entitlement_annual) : 0;
+  const ec = row ? Number(row.entitlement_casual) : 0;
+  if (!imported && !row) {
+    const emp = await db.query<{ hire_date: string | null; birth_date: string | null; insurance_start_date: string | null }>(
+      `SELECT hire_date::text AS hire_date, birth_date::text AS birth_date, insurance_start_date::text AS insurance_start_date
+         FROM payroll_employees WHERE id=$1 AND company_id=$2`,
+      [employeeId, companyId],
+    );
+    const hire = emp.rows[0]?.hire_date?.slice(0, 10) ?? null;
+    if (hire && hire >= '1990-01-01') {
+      const { computeAnnualLeaveBalance, tenYearsInsuranceDateFrom } = await import('./leaveBalance.js');
+      const bal = computeAnnualLeaveBalance({
+        hireDate: hire,
+        year,
+        birthDate: emp.rows[0]?.birth_date?.slice(0, 10) ?? null,
+        tenYearsInsuranceDate: tenYearsInsuranceDateFrom(emp.rows[0]?.insurance_start_date?.slice(0, 10) ?? null),
+      });
+      carried = 0;
+      ea = bal.days;
+    }
+  }
   const total = carried + ea + ec + adjustments;
   const usedA = impA + sa, usedC = impC + sc;
   return {

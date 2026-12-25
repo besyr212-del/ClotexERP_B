@@ -975,7 +975,9 @@ export const Inventory = () => {
         setMaterialCodeOptions(nextMaterialCodeOptions);
         const suppressPicker = suppressPickerOnceRef.current;
         suppressPickerOnceRef.current = false;
-        if (!suppressPicker && requestedSearch && !selectedMaterialCode && !selectedMaterialName && nextMaterialCodeOptions.length > 0) {
+        if (nextMaterialCodeOptions.length === 0) {
+          setMaterialCodePickerOpen(false);
+        } else if (!suppressPicker && requestedSearch && !selectedMaterialCode && !selectedMaterialName) {
           setMaterialCodePickerOpen(true);
         }
 
@@ -2058,7 +2060,7 @@ return (
       />
 
       <MaterialCodePickerModal
-        open={materialCodePickerOpen}
+        open={materialCodePickerOpen && materialCodeOptions.length > 0}
         search={search.trim()}
         options={materialCodeOptions}
         selectedCode={selectedMaterialCode}

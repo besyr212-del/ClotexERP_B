@@ -22,12 +22,27 @@ export async function createDraftSalesInvoiceForRolls(
   if (!cust.rows.length) fail('العميل غير موجود', 'NOT_FOUND');
   const rows = (await client.query(
     `SELECT fr.id, fr.barcode, fr.status, fr.warehouse_id, fr.entry_basis, fr.length_m::float AS length_m, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS kg,
-            (SELECT fi.unit FROM fabric_items fi WHERE fi.id = fr.item_id) AS item_unit
-       FROM fabric_rolls fr WHERE fr.company_id=$1 AND fr.id = ANY($2::uuid[]) FOR UPDATE OF fr`, [companyId, input.rolls.map((r) => r.rollId)])).rows;
+            fi.unit AS item_unit,
+            COALESCE(NULLIF(BTRIM(fi.supplier_code), ''), fi.internal_code) AS design_code
+       FROM fabric_rolls fr
+       LEFT JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
+      WHERE fr.company_id=$1 AND fr.id = ANY($2::uuid[]) FOR UPDATE OF fr`, [companyId, input.rolls.map((r) => r.rollId)])).rows;
   if (rows.length !== input.rolls.length) fail('أحد الأتواب غير موجود', 'NOT_FOUND');
   const ownHeld = new Map<string, boolean>();
   if (input.stockReservationId) {
     for (const h of (await client.query(`SELECT roll_id FROM inventory_roll_reservations WHERE company_id=$1 AND reference_type='STOCK_RESERVATION' AND reference_id=$2 AND released_at IS NULL`, [companyId, input.stockReservationId])).rows) ownHeld.set(h.roll_id, true);
+  }
+  const orderLineIds = Array.from(new Set(input.rolls.map((r) => r.customerOrderLineId).filter((x): x is string => Boolean(x))));
+  const orderLinePrice = new Map<string, number>();
+  if (orderLineIds.length) {
+    const olRows = await client.query<{ id: string; price: string | null; dsam_number: string | null }>(
+      `SELECT id, price::text AS price, dsam_number FROM customer_order_lines WHERE company_id=$1 AND id = ANY($2::uuid[])`,
+      [companyId, orderLineIds],
+    );
+    for (const ol of olRows.rows) {
+      const p = Number(ol.price);
+      if (Number.isFinite(p) && p > 0) orderLinePrice.set(String(ol.id), p);
+    }
   }
   const lineOf = new Map(input.rolls.map((r) => [r.rollId, r.customerOrderLineId ?? null]));
   const price = new Map(input.rolls.map((r) => [r.rollId, Math.max(0, Number(r.unitPrice) || 0)]));
@@ -39,10 +54,19 @@ export async function createDraftSalesInvoiceForRolls(
     const sale = draftRollSale(r);
     const kg = sale.unit === 'kg';
     const quantity = sale.quantity;
-    const unitPrice = price.get(r.id) ?? 0;
+    const olId = lineOf.get(r.id) ?? null;
+    const explicitPrice = price.get(r.id) ?? 0;
+    const unitPrice = explicitPrice > 0 ? explicitPrice : (olId ? (orderLinePrice.get(olId) ?? 0) : 0);
+    const designCode = r.design_code ? String(r.design_code).trim() : '';
     return {
-      fabricRollId: r.id, ...(lineOf.get(r.id) ? { customerOrderLineId: lineOf.get(r.id) } : {}), quantity, unit: (kg ? 'kg' : 'meter') as 'kg' | 'meter', ...(kg ? { commodityType: 'FABRIC' as const } : {}),
-      unitPrice, lineTotal: Math.round(quantity * unitPrice * 100) / 100,
+      fabricRollId: r.id,
+      ...(olId ? { customerOrderLineId: olId } : {}),
+      quantity,
+      unit: (kg ? 'kg' : 'meter') as 'kg' | 'meter',
+      ...(kg ? { commodityType: 'FABRIC' as const } : {}),
+      unitPrice,
+      lineTotal: Math.round(quantity * unitPrice * 100) / 100,
+      ...(designCode ? { metadata: { designCode } } : {}),
     };
   });
   const subtotal = Math.round(lines.reduce((a, l) => a + l.lineTotal, 0) * 100) / 100;

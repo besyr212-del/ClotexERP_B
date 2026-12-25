@@ -154,12 +154,60 @@ export async function listEmployeeWageHistory(employeeId: string) {
   return apiFetch<{ ok: boolean; data: EmployeeWageHistoryDto[] }>(`/api/payroll/employees/${employeeId}/wage-history`);
 }
 
+export interface EmployeePayrollSummaryDto {
+  periodYear: number;
+  periodMonth: number;
+  period: string;
+  currencyCode: string;
+  reviewStatus: string;
+  baseOrComprehensive: number;
+  totalDeductions: number;
+  overtimeAmount: number;
+  netEntitlement: number;
+  dueAdvances: Array<{
+    installmentId: string;
+    advanceNo: string;
+    installmentNo: number;
+    dueMonth: number;
+    dueYear: number;
+    amount: number;
+    currencyCode: string;
+  }>;
+  dueAdvancesTotal: number;
+  alreadyPaid: number;
+  alreadySettledAdvances: number;
+  remainingPayable: number;
+}
+
+export async function getEmployeePayrollSummary(employeeId: string, year: number, month: number) {
+  const qs = new URLSearchParams({ year: String(year), month: String(month) });
+  return apiFetch<{ ok: boolean; data: EmployeePayrollSummaryDto }>(
+    `/api/payroll/employees/${encodeURIComponent(employeeId)}/payroll-summary?${qs.toString()}`,
+  );
+}
+
+export async function reversePayrollRun(runId: string, reason?: string) {
+  return apiFetch<{ ok: boolean; data: { id: string; status: string; reversed: boolean } }>(
+    `/api/payroll/runs/${encodeURIComponent(runId)}/reverse`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || 'إلغاء وعكس دفعة راتب' }),
+    },
+  );
+}
+
 export async function payEmployeeSalary(
   employeeId: string,
   payload: {
     cashboxId: string;
     paymentDate?: string | null;
+    periodYear?: number;
+    periodMonth?: number;
+    period?: string;
     amount?: number;
+    bankCashboxId?: string | null;
+    bankAmount?: number;
+    settleAdvances?: boolean;
     notes?: string | null;
     exchangeRateToUsd?: number;
   },
@@ -170,7 +218,12 @@ export async function payEmployeeSalary(
       id: string;
       payroll_no: string;
       employee_id: string;
+      period?: string;
       amount: number;
+      cash_amount?: number;
+      bank_amount?: number;
+      settled_advance_amount?: number;
+      accrual_total?: number;
       currency_code: string;
       paid_at: string;
     };

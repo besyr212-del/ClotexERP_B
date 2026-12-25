@@ -11,7 +11,7 @@
   "table.category": "Kategori",
   "table.fingerprintCode": "Parmak İzi No",
   "table.status": "Durum",
-  "table.baseSalary": "Temel Ücret",
+  "table.baseSalary": "Toplam Ücret",
   "table.actions": "İşlemler",
   "status.ACTIVE": "Aktif",
   "status.TERMINATED": "İşten Ayrıldı",

@@ -70,6 +70,10 @@ export interface FabricRollDto {
   reservation_order_no?: string | null;
   /** الكمية المحجوزة فعلياً (م أو كغ بحسب وحدة التوب): كامل التوب أو جزء بند المسودة؛ 0 لغير المحجوز. */
   reserved_qty?: string | number | null;
+  /** مرجع تعليق الفحص/الجودة النشط على التوب (إن وُجد يُستبعد من المتوفر للبيع). */
+  inspection_hold_ref?: string | null;
+  /** هل يوجد حجز نشط على التوب في inventory_roll_reservations. */
+  has_active_reservation?: boolean;
 }
 
 export interface InventoryMovementDto {

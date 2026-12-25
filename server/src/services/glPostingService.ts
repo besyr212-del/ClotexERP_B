@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
-import { ensureCompanyGlCoa, ensureChequePolicyAccounts, ensureChecksPendingCustomerAccount, ensureCompanyOpeningBalanceGlAccount, ensureCompanyInvoiceGlAccounts, ensureCompanyOperatingExpenseCoa, ensureCompanyExternalJobCoa, getGlAccountIdByKey, resolveCashboxGlAccountId, GL_KEYS } from './glCoaService.js';
+import { ensureCompanyGlCoa, ensureChequePolicyAccounts, ensureChecksPendingCustomerAccount, ensureCompanyOpeningBalanceGlAccount, ensureCompanyInvoiceGlAccounts, ensureCompanyOperatingExpenseCoa, ensureCompanyExternalJobCoa, ensureCompanyInventoryWasteGlAccount, getGlAccountIdByKey, resolveCashboxGlAccountId, GL_KEYS } from './glCoaService.js';
 import { todayYmd } from '../utils/businessDate.js';
 
 function round2(n: number): number {
@@ -852,8 +852,12 @@ export async function postPayrollPaymentToGl(
     currencyCode: string;
     cashboxId: string;
     userId: string | null;
+    exchangeRateToUsd?: number;
     /** صرف مقسَّم: جزء التحويل البنكي يُرحَّل على حساب البنك المختار والباقي على الصندوق النقدي. */
     bank?: { amount: number; cashboxId: string } | null;
+    /** تسوية السلف/الأقساط المخصومة من راتب الفترة: تُقيَّد دائناً على نفس حساب السلف (2990). */
+    advanceSettlementAmount?: number;
+    advanceSettlementNote?: string;
   },
 ): Promise<void> {
   await ensureCompanyGlCoa(client, input.companyId);
@@ -863,46 +867,101 @@ export async function postPayrollPaymentToGl(
   );
   if (dup.rows.length) return;
 
-  const amt = round2(input.totalNet);
-  if (amt <= 0) return;
+  const rate = input.exchangeRateToUsd && input.exchangeRateToUsd > 0 ? input.exchangeRateToUsd : 1;
+  const cashTotalAmt = round2(input.totalNet / rate);
+  const bankAmt = input.bank && round2(input.bank.amount) > 0 ? round2(input.bank.amount / rate) : 0;
+  const advAmt = input.advanceSettlementAmount && round2(input.advanceSettlementAmount) > 0
+    ? round2(input.advanceSettlementAmount / rate)
+    : 0;
+  const totalPayableClear = round2(cashTotalAmt + advAmt);
+  if (totalPayableClear <= 0) return;
 
   const payId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.PAYROLL_PAYABLE);
-  const cashId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.CASH);
-  const ccy = input.currencyCode || 'USD';
+  const cbKinds = await client.query<{ id: string; account_kind: string }>(
+    `SELECT id, account_kind FROM cashboxes WHERE company_id=$1 AND id = ANY($2::uuid[])`,
+    [input.companyId, [input.cashboxId, ...(input.bank?.cashboxId ? [input.bank.cashboxId] : [])]],
+  );
+  const kindById = new Map(cbKinds.rows.map((r) => [r.id, r.account_kind]));
+  const cashGlId = await resolveCashboxGlAccountId(client, input.companyId, kindById.get(input.cashboxId) ?? 'CASH');
+  const bankGlId = input.bank && bankAmt > 0
+    ? await resolveCashboxGlAccountId(client, input.companyId, kindById.get(input.bank.cashboxId) ?? 'BANK')
+    : cashGlId;
+  const advGlId = advAmt > 0
+    ? await getGlAccountIdByKey(client, input.companyId, GL_KEYS.SUSPENSE_PAYMENT)
+    : null;
+  const ccy = input.exchangeRateToUsd && input.exchangeRateToUsd > 0 ? 'USD' : (input.currencyCode || 'USD');
+
+  const lines: Array<{
+    glAccountId: string;
+    debit: number;
+    credit: number;
+    currencyCode: string;
+    description: string;
+    cashboxId?: string;
+  }> = [
+    {
+      glAccountId: payId,
+      debit: totalPayableClear,
+      credit: 0,
+      currencyCode: ccy,
+      description: `شطب ذمة رواتب ${input.payrollNo}`,
+    },
+  ];
+
+  const cashOnlyAmt = round2(cashTotalAmt - bankAmt);
+  if (cashOnlyAmt > 0.004) {
+    lines.push({
+      glAccountId: cashGlId,
+      debit: 0,
+      credit: cashOnlyAmt,
+      currencyCode: ccy,
+      description: `صرف نقدي من صافي رواتب ${input.payrollNo}`,
+      cashboxId: input.cashboxId,
+    });
+  }
+  if (input.bank && bankAmt > 0) {
+    lines.push({
+      glAccountId: bankGlId,
+      debit: 0,
+      credit: bankAmt,
+      currencyCode: ccy,
+      description: `تحويل بنكي من صافي رواتب ${input.payrollNo}`,
+      cashboxId: input.bank.cashboxId,
+    });
+  }
+  if (advGlId && advAmt > 0) {
+    lines.push({
+      glAccountId: advGlId,
+      debit: 0,
+      credit: advAmt,
+      currencyCode: ccy,
+      description: input.advanceSettlementNote || `تسوية سلف وأقساط رواتب ${input.payrollNo}`,
+    });
+  }
 
   await insertBalancedJournal(client, {
     companyId: input.companyId,
     entryDate: input.paymentDate.slice(0, 10),
-    description: `دفع رواتب ${input.payrollNo} — من الخزينة`,
+    description: `دفع رواتب ${input.payrollNo} — من الخزينة${advAmt > 0 ? ' وتسوية سلف' : ''}`,
     sourceType: 'PAYROLL_PAYMENT',
     sourceId: input.payrollRunId,
     userId: input.userId,
-    lines: [
-      {
-        glAccountId: payId,
-        debit: amt,
-        credit: 0,
-        currencyCode: ccy,
-        description: `شطب ذمة رواتب ${input.payrollNo}`,
-      },
-      ...(input.bank && round2(input.bank.amount) > 0
-        ? [
-            ...(amt - round2(input.bank.amount) > 0.004
-              ? [{ glAccountId: cashId, debit: 0, credit: round2(amt - round2(input.bank.amount)), currencyCode: ccy, description: `صرف نقدي من صافي رواتب ${input.payrollNo}`, cashboxId: input.cashboxId }]
-              : []),
-            { glAccountId: cashId, debit: 0, credit: round2(input.bank.amount), currencyCode: ccy, description: `تحويل بنكي من صافي رواتب ${input.payrollNo}`, cashboxId: input.bank.cashboxId },
-          ]
-        : [
-            {
-              glAccountId: cashId,
-              debit: 0,
-              credit: amt,
-              currencyCode: ccy,
-              description: `صرف صافي رواتب ${input.payrollNo}`,
-              cashboxId: input.cashboxId,
-            },
-          ]),
-    ],
+    lines,
+  });
+}
+
+export async function reversePayrollPaymentGl(
+  client: PoolClient,
+  input: { companyId: string; payrollRunId: string; payrollNo: string; userId: string | null },
+): Promise<void> {
+  await reverseJournalBySource(client, {
+    companyId: input.companyId,
+    originalSourceType: 'PAYROLL_PAYMENT',
+    originalSourceId: input.payrollRunId,
+    reversalSourceType: 'PAYROLL_PAYMENT_REVERSAL',
+    reversalSourceId: input.payrollRunId,
+    description: `عكس صرف رواتب ${input.payrollNo}`,
+    userId: input.userId,
   });
 }
 
@@ -1511,6 +1570,8 @@ export async function postExternalJobFeeToGl(
     feeAmountUsd: number;
     /** أجرة بعملة غير الدولار: feeAmountUsd يحمل المبلغ بعملته ويُرحَّل بها. */
     ledgerCurrency?: string;
+    /** N-0251: الجزء المرسمل على المخزون (1130) عند وجود أتواب ناتجة مستلمة؛ الباقي لمصروف الأجرة (6206). */
+    inventoryAmount?: number;
     userId: string | null;
   },
 ): Promise<void> {
@@ -1524,7 +1585,10 @@ export async function postExternalJobFeeToGl(
   const amount = round2(input.feeAmountUsd);
   if (amount <= 0) return;
 
-  const feeExpenseId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.EXTERNAL_JOB_FEE_EXPENSE);
+  const inv = Math.min(amount, Math.max(0, round2(input.inventoryAmount ?? 0)));
+  const exp = round2(amount - inv);
+  const invId = inv > 0 ? await getGlAccountIdByKey(client, input.companyId, GL_KEYS.INVENTORY) : null;
+  const feeExpenseId = exp > 0 ? await getGlAccountIdByKey(client, input.companyId, GL_KEYS.EXTERNAL_JOB_FEE_EXPENSE) : null;
   const apId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.AP);
   const ccy = input.ledgerCurrency || 'USD';
 
@@ -1536,13 +1600,24 @@ export async function postExternalJobFeeToGl(
     sourceId: input.jobId,
     userId: input.userId,
     lines: [
-      {
-        glAccountId: feeExpenseId,
-        debit: amount,
-        credit: 0,
-        currencyCode: ccy,
-        description: `أجرة أعمال خارجية — ${input.jobNo}`,
-      },
+      ...(inv > 0
+        ? [{
+            glAccountId: invId!,
+            debit: inv,
+            credit: 0,
+            currencyCode: ccy,
+            description: `تكلفة أعمال خارجية مرسملة على مخزون — ${input.jobNo}`,
+          }]
+        : []),
+      ...(exp > 0
+        ? [{
+            glAccountId: feeExpenseId!,
+            debit: exp,
+            credit: 0,
+            currencyCode: ccy,
+            description: `أجرة أعمال خارجية — ${input.jobNo}`,
+          }]
+        : []),
       {
         glAccountId: apId,
         debit: 0,
@@ -1699,3 +1774,113 @@ export async function reversePartnerTxnGl(
     userId: input.userId,
   });
 }
+
+/** N-0252 (QA17-04): ترحيل إهلاك المخزون (مدين مصروف التوالف 6208 / دائن المخزون 1130) لكل عملة تكلفة. */
+export async function postInventoryWasteToGl(
+  client: PoolClient,
+  input: {
+    companyId: string;
+    wasteId: string;
+    wasteNo: string;
+    entryDate: string;
+    amountsByCurrency: Array<{ currencyCode: string; amount: number }>;
+    userId: string | null;
+  },
+): Promise<void> {
+  await ensureCompanyInvoiceGlAccounts(client, input.companyId);
+  await ensureCompanyInventoryWasteGlAccount(client, input.companyId);
+  const dup = await client.query(
+    `SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='INVENTORY_WASTE' AND source_id=$2`,
+    [input.companyId, input.wasteId],
+  );
+  if (dup.rows.length) return;
+  const invId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.INVENTORY);
+  const expId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.INVENTORY_WASTE_EXPENSE);
+  const lines = input.amountsByCurrency
+    .map((x) => ({ currencyCode: x.currencyCode.toUpperCase(), amount: round2(x.amount) }))
+    .filter((x) => x.amount > 0)
+    .flatMap((x) => [
+      { glAccountId: expId, debit: x.amount, credit: 0, currencyCode: x.currencyCode, description: `مصروف إهلاك/توالف مخزون — ${input.wasteNo}` },
+      { glAccountId: invId, debit: 0, credit: x.amount, currencyCode: x.currencyCode, description: `تخفيض مخزون بسبب إهلاك — ${input.wasteNo}` },
+    ]);
+  if (!lines.length) return;
+  await insertBalancedJournal(client, {
+    companyId: input.companyId,
+    entryDate: input.entryDate.slice(0, 10),
+    description: `اعتماد إهلاك مخزون ${input.wasteNo}`,
+    sourceType: 'INVENTORY_WASTE',
+    sourceId: input.wasteId,
+    userId: input.userId,
+    lines,
+  });
+}
+
+export async function reverseInventoryWasteGl(
+  client: PoolClient,
+  input: { companyId: string; wasteId: string; wasteNo: string; userId: string | null },
+): Promise<void> {
+  await reverseJournalBySource(client, {
+    companyId: input.companyId,
+    originalSourceType: 'INVENTORY_WASTE',
+    originalSourceId: input.wasteId,
+    reversalSourceType: 'INVENTORY_WASTE_REVERSAL',
+    reversalSourceId: input.wasteId,
+    description: `عكس إهلاك مخزون ${input.wasteNo}`,
+    userId: input.userId,
+  });
+}
+
+/** N-0252 (QA14-04): ترحيل إدخال مخزني مباشر/افتتاحي مسعّر (مدين 1130 مخزون / دائن 3001 فروقات أرصدة افتتاحية). */
+export async function postOpeningRollToGl(
+  client: PoolClient,
+  input: {
+    companyId: string;
+    rollId: string;
+    barcode: string;
+    entryDate: string;
+    amount: number;
+    currencyCode: string;
+    userId: string | null;
+  },
+): Promise<void> {
+  const amt = round2(input.amount);
+  if (amt <= 0) return;
+  await ensureCompanyInvoiceGlAccounts(client, input.companyId);
+  await ensureCompanyOpeningBalanceGlAccount(client, input.companyId);
+  const dup = await client.query(
+    `SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='INVENTORY_OPENING' AND source_id=$2`,
+    [input.companyId, input.rollId],
+  );
+  if (dup.rows.length) return;
+  const invId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.INVENTORY);
+  const eqId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.OPENING_BALANCE_EQUITY);
+  const ccy = input.currencyCode.toUpperCase();
+  await insertBalancedJournal(client, {
+    companyId: input.companyId,
+    entryDate: input.entryDate.slice(0, 10),
+    description: `إدخال مخزني مباشر/افتتاحي — توب ${input.barcode}`,
+    sourceType: 'INVENTORY_OPENING',
+    sourceId: input.rollId,
+    userId: input.userId,
+    lines: [
+      { glAccountId: invId, debit: amt, credit: 0, currencyCode: ccy, description: `إثبات مخزون توب ${input.barcode}` },
+      { glAccountId: eqId, debit: 0, credit: amt, currencyCode: ccy, description: `رصيد افتتاحي مخزون — توب ${input.barcode}` },
+    ],
+  });
+}
+
+export async function reverseOpeningRollGl(
+  client: PoolClient,
+  input: { companyId: string; rollId: string; barcode: string; userId: string | null },
+): Promise<void> {
+  await reverseJournalBySource(client, {
+    companyId: input.companyId,
+    originalSourceType: 'INVENTORY_OPENING',
+    originalSourceId: input.rollId,
+    reversalSourceType: 'INVENTORY_OPENING_REVERSAL',
+    reversalSourceId: input.rollId,
+    description: `عكس إدخال مخزني مباشر/افتتاحي — توب ${input.barcode}`,
+    userId: input.userId,
+  });
+}
+

@@ -184,7 +184,7 @@ export async function listSupervisorAssignments(db: Db, companyId: string) {
     `SELECT u.id AS user_id, COALESCE(NULLIF(btrim(u.full_name), ''), u.username) AS name, u.username, u.role,
             s.supervisor_id
        FROM users u LEFT JOIN user_supervisors s ON s.user_id = u.id
-      WHERE u.company_id=$1 AND u.is_active ORDER BY name`,
+      WHERE u.company_id=$1 AND u.is_active AND u.blocked_at IS NULL AND u.deleted_at IS NULL ORDER BY name`,
     [companyId],
   );
   return r.rows.map((x) => ({ userId: x.user_id as string, name: x.name as string, username: x.username as string, role: x.role as string, supervisorId: (x.supervisor_id as string | null) ?? null }));
@@ -194,12 +194,25 @@ export async function setSupervisor(
   client: PoolClient,
   input: { companyId: string; actorId: string; userId: string; supervisorId: string | null },
 ): Promise<void> {
-  const u = await client.query(`SELECT 1 FROM users WHERE id=$1 AND company_id=$2 AND is_active`, [input.userId, input.companyId]);
+  const u = await client.query<{ role: string }>(
+    `SELECT role FROM users WHERE id=$1 AND company_id=$2 AND is_active AND blocked_at IS NULL AND deleted_at IS NULL`,
+    [input.userId, input.companyId],
+  );
   if (!u.rows.length) fail('الموظف غير موجود', 'NOT_FOUND');
   if (input.supervisorId) {
     if (input.supervisorId === input.userId) fail('لا يكون الموظف مسؤولاً عن نفسه');
-    const s = await client.query(`SELECT 1 FROM users WHERE id=$1 AND company_id=$2 AND is_active`, [input.supervisorId, input.companyId]);
+    if (u.rows[0].role === 'admin') fail('لا يمكن تعيين مسؤول مباشر فوق حساب مدير النظام');
+    const s = await client.query<{ role: string; is_active: boolean; blocked_at: string | null; deleted_at: string | null }>(
+      `SELECT role, is_active, blocked_at::text, deleted_at::text FROM users WHERE id=$1 AND company_id=$2`,
+      [input.supervisorId, input.companyId],
+    );
     if (!s.rows.length) fail('المسؤول غير موجود', 'NOT_FOUND');
+    if (!s.rows[0].is_active || s.rows[0].blocked_at || s.rows[0].deleted_at) {
+      fail('لا يمكن تعيين مستخدم محظور أو غير نشط كمسؤول مباشر');
+    }
+    if (s.rows[0].role === 'viewer') {
+      fail('لا يمكن تعيين مستخدم بدور مشاهد كمسؤول مباشر');
+    }
     await client.query(
       `INSERT INTO user_supervisors (user_id, company_id, supervisor_id, updated_by_user_id) VALUES ($1,$2,$3,$4)
        ON CONFLICT (user_id) DO UPDATE SET supervisor_id = EXCLUDED.supervisor_id, updated_by_user_id = EXCLUDED.updated_by_user_id, updated_at = now()`,

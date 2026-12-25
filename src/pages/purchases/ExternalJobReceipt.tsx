@@ -521,6 +521,14 @@ export const ExternalJobReceipt = () => {
                   </tr>
                 ))}
               </tbody>
+              <tfoot className="bg-slate-50 font-bold text-slate-800 border-t border-slate-200">
+                <tr>
+                  <td colSpan={4} className="px-4 py-2 text-right">الإجمالي ({sentLines.length} توب)</td>
+                  <td className="px-4 py-2 font-mono">{sentLines.reduce((s, l) => s + (Number(l.sent_length_m) || 0), 0).toFixed(2)}</td>
+                  <td className="px-4 py-2 font-mono">{sentLines.reduce((s, l) => s + (l.roll_weight_kg != null ? Number(l.roll_weight_kg) : 0), 0).toFixed(2)}</td>
+                  <td colSpan={3} />
+                </tr>
+              </tfoot>
             </table>
           </div>
         </div>

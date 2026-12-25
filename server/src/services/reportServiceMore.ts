@@ -551,12 +551,12 @@ export async function reportSalesByItem(
         ROUND(COALESCE(SUM(sl.quantity_kg), 0), 2)::text AS kg_sold,
         ROUND(COALESCE(SUM(sl.gross_sales_usd), 0), 2)::text AS gross_sales_amount,
         ROUND(COALESCE(SUM(sl.discount_usd), 0), 2)::text AS discount_amount,
-        ROUND(COALESCE(SUM(sl.net_sales_usd), 0), 2)::text AS net_sales_amount,
-        ROUND(COALESCE(SUM(sl.cost_usd), 0), 2)::text AS cost_amount,
-        ROUND(COALESCE(SUM(sl.net_sales_usd - sl.cost_usd), 0), 2)::text AS gross_profit,
+        ROUND(COALESCE(SUM(sl.net_sales_usd), 0) - COALESCE(SUM(rbl.returned_amount_usd), 0), 2)::text AS net_sales_amount,
+        ROUND(COALESCE(SUM(sl.cost_usd * CASE WHEN sl.quantity_meters > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_meters, 0) / sl.quantity_meters) WHEN sl.quantity_kg > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_kg, 0) / sl.quantity_kg) ELSE 1 END), 0), 2)::text AS cost_amount,
+        ROUND(COALESCE(SUM((sl.net_sales_usd - COALESCE(rbl.returned_amount_usd, 0)) - sl.cost_usd * CASE WHEN sl.quantity_meters > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_meters, 0) / sl.quantity_meters) WHEN sl.quantity_kg > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_kg, 0) / sl.quantity_kg) ELSE 1 END), 0), 2)::text AS gross_profit,
         CASE
-          WHEN COALESCE(SUM(sl.net_sales_usd), 0) > 0
-            THEN ROUND((SUM(sl.net_sales_usd - sl.cost_usd) / SUM(sl.net_sales_usd)) * 100, 2)::text
+          WHEN (COALESCE(SUM(sl.net_sales_usd), 0) - COALESCE(SUM(rbl.returned_amount_usd), 0)) > 0
+            THEN ROUND((SUM((sl.net_sales_usd - COALESCE(rbl.returned_amount_usd, 0)) - sl.cost_usd * CASE WHEN sl.quantity_meters > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_meters, 0) / sl.quantity_meters) WHEN sl.quantity_kg > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_kg, 0) / sl.quantity_kg) ELSE 1 END) / (SUM(sl.net_sales_usd) - COALESCE(SUM(rbl.returned_amount_usd), 0))) * 100, 2)::text
           ELSE '0.00'
         END AS profit_percent,
         ROUND(COALESCE(SUM(rbl.returned_meters), 0), 2)::text AS returned_quantity,
@@ -751,23 +751,68 @@ export async function reportSalesByAgent(
   });
 }
 
-export async function reportSalesByColor(): Promise<UnifiedReportPayload> {
-  return emptyReport({
+export async function reportSalesByColor(companyId: string, q: Record<string, string | undefined> = {}): Promise<UnifiedReportPayload> {
+  const pool = getPool();
+  const params: unknown[] = [companyId];
+  let conds = `si.company_id = $1 AND si.document_status = 'CONFIRMED'`;
+  if (q.fromDate) { params.push(q.fromDate); conds += ` AND si.invoice_date >= $${params.length}::date`; }
+  if (q.toDate) { params.push(q.toDate); conds += ` AND si.invoice_date <= $${params.length}::date`; }
+  const data = await pool.query(
+    `SELECT COALESCE(fc.name_ar, fc.name_tr, '(بدون لون)') AS color_name,
+            COUNT(sil.id)::int AS rolls,
+            ROUND(COALESCE(SUM(CASE WHEN sil.unit='yard' THEN sil.quantity*0.9144 WHEN sil.unit='kg' THEN 0 ELSE sil.quantity END), 0), 2)::numeric AS meters,
+            ROUND(COALESCE(SUM(${SQL_NET_LINE_REVENUE_USD}), 0), 2)::numeric AS amount
+       FROM sales_invoice_lines sil
+       JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
+       LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
+       LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
+      WHERE ${conds}
+      GROUP BY 1
+      ORDER BY amount DESC`,
+    params,
+  );
+  return buildReportPayload({
     key: 'sa_color',
     title: 'المبيعات حسب اللون',
-    columns: [textCol('color_name', 'اللون'), numCol('rolls', 'أتواب'), moneyCol('amount', 'قيمة')],
-    metaNote: 'لا توجد أسطر بيع مرتبطة بالألوان بعد.',
-    dataCompleteness: 'EMPTY_REASON',
+    generatedAt: nowIso(),
+    filtersApplied: { fromDate: q.fromDate ?? null, toDate: q.toDate ?? null },
+    columns: [textCol('color_name', 'اللون'), numCol('rolls', 'أتواب/أسطر'), moneyCol('meters', 'أمتار (م)'), moneyCol('amount', 'صافي القيمة (USD)')],
+    rows: data.rows as Record<string, unknown>[],
+    meta: { total: data.rows.length },
   });
 }
 
-export async function reportSalesMargins(): Promise<UnifiedReportPayload> {
-  return emptyReport({
+export async function reportSalesMargins(companyId: string, q: Record<string, string | undefined> = {}): Promise<UnifiedReportPayload> {
+  const pool = getPool();
+  const params: unknown[] = [companyId];
+  let conds = `si.company_id = $1 AND si.document_status = 'CONFIRMED'`;
+  if (q.fromDate) { params.push(q.fromDate); conds += ` AND si.invoice_date >= $${params.length}::date`; }
+  if (q.toDate) { params.push(q.toDate); conds += ` AND si.invoice_date <= $${params.length}::date`; }
+  const data = await pool.query(
+    `SELECT COALESCE(fi.name, sil.description, 'بدون خامة') AS item,
+            ROUND(COALESCE(SUM(${SQL_NET_LINE_REVENUE_USD}), 0), 2)::numeric AS revenue,
+            ROUND(COALESCE(SUM(${SQL_LINE_COST_USD}), 0), 2)::numeric AS cost,
+            ROUND(COALESCE(SUM(${SQL_NET_LINE_REVENUE_USD} - ${SQL_LINE_COST_USD}), 0), 2)::numeric AS margin,
+            CASE WHEN COALESCE(SUM(${SQL_NET_LINE_REVENUE_USD}), 0) > 0
+              THEN ROUND((SUM(${SQL_NET_LINE_REVENUE_USD} - ${SQL_LINE_COST_USD}) / SUM(${SQL_NET_LINE_REVENUE_USD})) * 100, 2)
+              ELSE 0 END AS margin_pct
+       FROM sales_invoice_lines sil
+       JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
+       LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
+       LEFT JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
+      WHERE ${conds}
+      GROUP BY 1
+      ORDER BY margin DESC`,
+    params,
+  );
+  return buildReportPayload({
     key: 'sa_margins',
     title: 'تحليل هوامش الربح',
-    columns: [textCol('item', 'بند'), moneyCol('revenue', 'إيراد'), moneyCol('cost', 'تكلفة'), moneyCol('margin', 'هامش')],
-    metaNote: 'يتطلب بيانات بيع وتكلفة مرحّلة على مستوى الصنف.',
-    dataCompleteness: 'EMPTY_REASON',
+    generatedAt: nowIso(),
+    filtersApplied: { fromDate: q.fromDate ?? null, toDate: q.toDate ?? null },
+    columns: [textCol('item', 'الخامة / البند'), moneyCol('revenue', 'الإيراد (USD)'), moneyCol('cost', 'التكلفة (USD)'), moneyCol('margin', 'الهامش (USD)'), numCol('margin_pct', 'نسبة الهامش %')],
+    rows: data.rows as Record<string, unknown>[],
+    meta: { total: data.rows.length },
   });
 }
 
@@ -1075,8 +1120,11 @@ async function reportProfitDetailsByLine(
         COALESCE((SELECT SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 WHEN ril.unit = 'kg' THEN 0 ELSE ril.quantity END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric AS returned_meters,
         COALESCE((SELECT SUM(CASE WHEN ril.unit = 'kg' THEN ril.quantity ELSE 0 END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric AS returned_kg,
         sil.unit_price,
-        ${SQL_NET_LINE_REVENUE_USD} AS sales_amount,
-        ${SQL_LINE_COST_USD} AS cost_amount,
+        GREATEST(0, (${SQL_NET_LINE_REVENUE_USD}) - COALESCE((SELECT SUM(CASE WHEN ri.currency_code = 'USD' THEN ril.line_total ELSE ril.line_total / NULLIF(ri.exchange_rate_to_usd, 0) END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0))::numeric AS sales_amount,
+        GREATEST(0, (${SQL_LINE_COST_USD}) * CASE
+          WHEN COALESCE(sil.quantity, 0) > 0 THEN GREATEST(0, 1 - COALESCE((SELECT SUM(ril.quantity) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0) / sil.quantity)
+          ELSE 1
+        END)::numeric AS cost_amount,
         CASE
           WHEN sil.cost_source IS NOT NULL
                AND sil.cost_source <> 'MISSING'
@@ -1354,11 +1402,18 @@ export async function reportProfitDetails(
   const baseSql = `
     WITH line_costs AS (
       SELECT sil.invoice_id,
-             SUM(${SQL_LINE_COST_USD})::numeric AS cost_amount,
-             SUM((CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144 WHEN sil.unit = 'kg' THEN 0 ELSE sil.quantity END))::numeric AS sold_meters,
-             SUM(CASE WHEN sil.unit = 'kg' THEN sil.quantity ELSE 0 END)::numeric AS sold_kg,
-             SUM(COALESCE((SELECT SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 WHEN ril.unit = 'kg' THEN 0 ELSE ril.quantity END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric)::numeric AS returned_meters,
-             SUM(COALESCE((SELECT SUM(CASE WHEN ril.unit = 'kg' THEN ril.quantity ELSE 0 END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric)::numeric AS returned_kg,
+              SUM(${SQL_LINE_COST_USD})::numeric AS cost_amount,
+              SUM((CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144 WHEN sil.unit = 'kg' THEN 0 ELSE sil.quantity END))::numeric AS sold_meters,
+              SUM(CASE WHEN sil.unit = 'kg' THEN sil.quantity ELSE 0 END)::numeric AS sold_kg,
+              SUM(COALESCE((SELECT SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 WHEN ril.unit = 'kg' THEN 0 ELSE ril.quantity END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric)::numeric AS returned_meters,
+              SUM(COALESCE((SELECT SUM(CASE WHEN ril.unit = 'kg' THEN ril.quantity ELSE 0 END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric)::numeric AS returned_kg,
+              SUM(COALESCE((SELECT SUM(CASE WHEN ri.currency_code = 'USD' THEN ril.line_total ELSE ril.line_total / NULLIF(ri.exchange_rate_to_usd, 0) END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric)::numeric AS returned_amount_usd,
+              SUM(
+                ${SQL_LINE_COST_USD} * CASE
+                  WHEN sil.quantity > 0 THEN LEAST(1, COALESCE((SELECT SUM(ril.quantity) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0) / sil.quantity)
+                  ELSE 0
+                END
+              )::numeric AS returned_cost_usd,
              COUNT(*) FILTER (
                WHERE (
                  sil.cost_source = 'MISSING'
@@ -1395,10 +1450,10 @@ export async function reportProfitDetails(
     ),
     invoice_profit AS (
       SELECT si.id, si.invoice_date, si.invoice_no, c.name AS customer_name, si.currency_code,
-             COALESCE(si.total_amount_usd, CASE WHEN si.currency_code='USD' THEN si.total_amount ELSE si.total_amount / NULLIF(si.exchange_rate_to_usd, 0) END, 0)::numeric AS sales_amount,
+             GREATEST(0, COALESCE(si.total_amount_usd, CASE WHEN si.currency_code='USD' THEN si.total_amount ELSE si.total_amount / NULLIF(si.exchange_rate_to_usd, 0) END, 0) - COALESCE(lc.returned_amount_usd, 0))::numeric AS sales_amount,
              COALESCE(si.paid_amount_usd, CASE WHEN si.currency_code='USD' THEN si.paid_amount ELSE si.paid_amount / NULLIF(si.exchange_rate_to_usd, 0) END, 0)::numeric AS paid_amount,
-             COALESCE(si.remaining_amount_usd, CASE WHEN si.currency_code='USD' THEN si.remaining_amount ELSE si.remaining_amount / NULLIF(si.exchange_rate_to_usd, 0) END, 0)::numeric AS remaining_amount,
-             COALESCE(lc.cost_amount, 0)::numeric AS cost_amount,
+             GREATEST(0, COALESCE(si.remaining_amount_usd, CASE WHEN si.currency_code='USD' THEN si.remaining_amount ELSE si.remaining_amount / NULLIF(si.exchange_rate_to_usd, 0) END, 0) - COALESCE(lc.returned_amount_usd, 0))::numeric AS remaining_amount,
+             GREATEST(0, COALESCE(lc.cost_amount, 0) - COALESCE(lc.returned_cost_usd, 0))::numeric AS cost_amount,
              COALESCE(lc.sold_meters, 0)::numeric AS sold_meters,
              COALESCE(lc.sold_kg, 0)::numeric AS sold_kg,
              COALESCE(lc.returned_meters, 0)::numeric AS returned_meters,
@@ -1652,34 +1707,83 @@ export async function reportPurchasesDetails(
 ): Promise<UnifiedReportPayload> {
   const pool = getPool();
   const { page, pageSize, offset } = pageParams(q);
+  const filters: string[] = [`pi.company_id = $1`, `pi.document_status = 'CONFIRMED'`];
+  const params: unknown[] = [companyId];
+  let p = 2;
+
+  if (q.fromDate) {
+    filters.push(`pi.invoice_date >= $${p++}::date`);
+    params.push(q.fromDate);
+  }
+  if (q.toDate) {
+    filters.push(`pi.invoice_date <= $${p++}::date`);
+    params.push(q.toDate);
+  }
+  if (isUuidLike(q.warehouseId)) {
+    filters.push(`COALESCE(pil.warehouse_id, pi.warehouse_id) = $${p++}::uuid`);
+    params.push(q.warehouseId);
+  }
+  if (isUuidLike(q.supplierId)) {
+    filters.push(`pi.supplier_id = $${p++}::uuid`);
+    params.push(q.supplierId);
+  }
+  if (q.search?.trim()) {
+    filters.push(`(pi.invoice_no ILIKE $${p} OR COALESCE(fi.name, pil.metadata->>'materialName', pil.description, '') ILIKE $${p} OR COALESCE(fi.internal_code, pil.metadata->>'designCode', '') ILIKE $${p} OR COALESCE(s.name, '') ILIKE $${p})`);
+    params.push(`%${q.search.trim()}%`);
+    p++;
+  }
+  const where = `${filters.join(' AND ')}${classFilterSql(q, 'COALESCE(pil.fabric_item_id, fi.id)')}`;
+
   const cnt = await pool.query<{ c: string }>(
-    `SELECT COUNT(*)::int AS c FROM fabric_rolls WHERE company_id = $1`,
-    [companyId],
+    `SELECT COUNT(*)::int AS c
+     FROM purchase_invoice_lines pil
+     JOIN purchase_invoices pi ON pi.id = pil.invoice_id AND pi.company_id = pil.company_id
+     LEFT JOIN fabric_items fi ON fi.id = pil.fabric_item_id AND fi.company_id = pil.company_id
+     LEFT JOIN suppliers s ON s.id = pi.supplier_id AND s.company_id = pi.company_id
+     WHERE ${where}`,
+    params,
   );
   const data = await pool.query(
-    `SELECT fr.created_at::date AS date, fr.barcode, fi.name AS item_name, fr.length_m,
-            s.name AS supplier_name, fr.batch_no, fr.purchase_invoice_no
-     FROM fabric_rolls fr
-     JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
-     LEFT JOIN suppliers s ON s.id = fr.supplier_id
-     WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')}
-     ORDER BY fr.created_at DESC
-     LIMIT $2 OFFSET $3`,
-    [companyId, pageSize, offset],
+    `SELECT pi.invoice_date::date AS date,
+            pi.invoice_no AS purchase_invoice_no,
+            COALESCE(fi.internal_code, pil.metadata->>'designCode', '') AS internal_code,
+            COALESCE(fi.name, pil.metadata->>'materialName', pil.description, '') AS item_name,
+            pil.quantity::numeric AS length_m,
+            pil.unit,
+            pil.unit_cost::numeric AS unit_price,
+            pil.line_total::numeric AS line_total,
+            pi.currency_code,
+            s.name AS supplier_name,
+            w.name AS warehouse_name,
+            COALESCE(pil.metadata->>'batchNo', pil.metadata->>'lotNo', '') AS batch_no
+     FROM purchase_invoice_lines pil
+     JOIN purchase_invoices pi ON pi.id = pil.invoice_id AND pi.company_id = pil.company_id
+     LEFT JOIN fabric_items fi ON fi.id = pil.fabric_item_id AND fi.company_id = pil.company_id
+     LEFT JOIN suppliers s ON s.id = pi.supplier_id AND s.company_id = pi.company_id
+     LEFT JOIN warehouses w ON w.id = COALESCE(pil.warehouse_id, pi.warehouse_id) AND w.company_id = pi.company_id
+     WHERE ${where}
+     ORDER BY pi.invoice_date DESC, pi.invoice_no DESC
+     LIMIT $${p} OFFSET $${p + 1}`,
+    [...params, pageSize, offset],
   );
   return buildReportPayload({
     key: 'pur_det',
-    title: 'المشتريات التفصيلية (أتواب)',
+    title: 'المشتريات التفصيلية',
     generatedAt: nowIso(),
-    filtersApplied: { page, pageSize },
+    filtersApplied: { page, pageSize, warehouseId: q.warehouseId ?? null, search: q.search ?? null },
     columns: [
       dateCol('date', 'التاريخ'),
-      textCol('barcode', 'الباركود'),
-      textCol('item_name', 'الخامة'),
-      numCol('length_m', 'طول م'),
-      textCol('supplier_name', 'المورد'),
-      textCol('batch_no', 'دفعة/لوط'),
       textCol('purchase_invoice_no', 'فاتورة شراء'),
+      textCol('internal_code', 'كود الخامة'),
+      textCol('item_name', 'الخامة'),
+      numCol('length_m', 'الكمية المشتراة'),
+      textCol('unit', 'الوحدة'),
+      moneyCol('unit_price', 'سعر الوحدة'),
+      moneyCol('line_total', 'الإجمالي'),
+      textCol('currency_code', 'العملة'),
+      textCol('supplier_name', 'المورد'),
+      textCol('warehouse_name', 'المستودع'),
+      textCol('batch_no', 'دفعة/لوط'),
     ],
     rows: data.rows as Record<string, unknown>[],
     meta: { page, pageSize, total: parseInt(cnt.rows[0].c, 10) },
@@ -1844,37 +1948,47 @@ export async function reportInventoryBalances(companyId: string, q: Record<strin
 
 export async function reportInventoryValuation(companyId: string, q: Record<string, string | undefined> = {}): Promise<UnifiedReportPayload> {
   const pool = getPool();
+  const params: unknown[] = [companyId];
+  let conds = `fr.company_id = $1${classFilterSql(q, 'fr.item_id')} AND fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED') AND fr.length_m > 0`;
+  if (q.warehouseId?.trim()) {
+    params.push(q.warehouseId.trim());
+    conds += ` AND fr.warehouse_id = $${params.length}`;
+  }
+  if (q.search?.trim()) {
+    params.push(`%${q.search.trim()}%`);
+    conds += ` AND (fi.name ILIKE $${params.length} OR fi.internal_code ILIKE $${params.length} OR COALESCE(fi.supplier_code,'') ILIKE $${params.length} OR fr.barcode ILIKE $${params.length})`;
+  }
   const data = await pool.query(
     `SELECT fi.name AS item_name,
+            COALESCE(NULLIF(UPPER(fr.currency_code), ''), 'USD') AS currency_code,
             COUNT(fr.id)::int AS rolls,
             COALESCE(SUM(fr.length_m * COALESCE(fr.unit_cost, 0)), 0)::numeric AS est_value,
             COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END),0)::numeric AS total_m,
-            COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE 0 END),0)::numeric AS total_kg
+            COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, 0) END),0)::numeric AS total_kg
      FROM fabric_rolls fr
      JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
-     WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')}
-       AND fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED')
-       AND fr.length_m > 0
-     GROUP BY fi.name
-     ORDER BY est_value DESC`,
-    [companyId],
+     WHERE ${conds}
+     GROUP BY fi.name, COALESCE(NULLIF(UPPER(fr.currency_code), ''), 'USD')
+     ORDER BY currency_code ASC, est_value DESC`,
+    params,
   );
   return buildReportPayload({
     key: 'inv_move_old',
     title: 'تقييم مخزون (تقديري)',
-    subtitle: 'طول × تكلفة وحدة حيث تتوفر — لا قيمة بدون unit_cost',
+    subtitle: 'طول/وزن × تكلفة وحدة مفصول حسب كل عملة — لا جمع خام بين عملات مختلفة',
     generatedAt: nowIso(),
-    filtersApplied: { season: q.season ?? null, patternId: q.patternId ?? null },
+    filtersApplied: { season: q.season ?? null, patternId: q.patternId ?? null, warehouseId: q.warehouseId ?? null, search: q.search ?? null },
     columns: [
       textCol('item_name', 'الخامة'),
+      textCol('currency_code', 'العملة'),
       numCol('rolls', 'أتواب'),
       moneyCol('total_m', 'أمتار (م)'),
-      moneyCol('total_kg', 'كيلوغرامات (كغ)'),
+      moneyCol('total_kg', 'الوزن الفعلي (كغ)'),
       moneyCol('est_value', 'قيمة تقديرية'),
     ],
     rows: data.rows as Record<string, unknown>[],
     meta: {
-      note: 'القيمة غير متاحة للأدوات بدون تكلفة وحدة.',
+      note: 'القيم مفصولة حسب عملة التكلفة لكل توب. القيمة غير متاحة للأتواب بدون تكلفة وحدة.',
       dataCompleteness: 'PARTIAL',
     },
   });
@@ -2293,13 +2407,81 @@ export async function reportInventoryDamagedStock(
   });
 }
 
-export async function reportInventoryCuttingEfficiency(): Promise<UnifiedReportPayload> {
-  return emptyReport({
+export async function reportInventoryCuttingEfficiency(
+  companyId: string,
+  q: Record<string, string | undefined> = {},
+): Promise<UnifiedReportPayload> {
+  const pool = getPool();
+  const data = await pool.query(
+    `SELECT
+       'SALE_CUT' AS source_type,
+       frc.sales_invoice_no AS job,
+       frc.created_at::date AS cut_date,
+       frc.original_barcode,
+       frc.original_length_before_m::numeric AS length_before_m,
+       frc.cut_length_m::numeric AS cut_length_m,
+       frc.original_length_after_m::numeric AS remaining_length_m,
+       CASE WHEN frc.original_length_before_m > 0
+         THEN ROUND(((frc.cut_length_m + frc.original_length_after_m) / frc.original_length_before_m) * 100, 2)
+         ELSE 0
+       END::numeric AS yield_pct
+     FROM fabric_roll_cuts frc
+     WHERE frc.company_id = $1
+     UNION ALL
+     SELECT
+       'STOCK_CUT' AS source_type,
+       scd.dispatch_no AS job,
+       scd.movement_date::date AS cut_date,
+       scl.original_barcode,
+       scl.length_before_m::numeric AS length_before_m,
+       SUM(CASE WHEN NOT scl.is_original THEN scl.length_after_m ELSE 0 END)::numeric AS cut_length_m,
+       SUM(CASE WHEN scl.is_original THEN scl.length_after_m ELSE 0 END)::numeric AS remaining_length_m,
+       CASE WHEN scl.length_before_m > 0
+         THEN ROUND((SUM(scl.length_after_m) / scl.length_before_m) * 100, 2)
+         ELSE 0
+       END::numeric AS yield_pct
+     FROM stock_cut_lines scl
+     JOIN stock_cut_dispatches scd ON scd.id = scl.dispatch_id AND scd.company_id = scl.company_id
+     WHERE scl.company_id = $1 AND scd.status = 'CONFIRMED'
+     GROUP BY scd.dispatch_no, scd.movement_date, scl.original_barcode, scl.length_before_m
+     ORDER BY cut_date DESC, job DESC
+     LIMIT 200`,
+    [companyId],
+  );
+  if (data.rows.length === 0) {
+    return emptyReport({
+      key: 'inv_cut',
+      title: 'كفاءة القص',
+      columns: [
+        textCol('job', 'عملية'),
+        dateCol('cut_date', 'التاريخ'),
+        textCol('original_barcode', 'الباركود الأصلي'),
+        numCol('length_before_m', 'الطول قبل (م)'),
+        numCol('cut_length_m', 'المقصوص (م)'),
+        numCol('remaining_length_m', 'المتبقي (م)'),
+        numCol('yield_pct', 'نسبة الاستغلال %'),
+      ],
+      metaNote: 'لا توجد عمليات قص مسجلة بعد.',
+      dataCompleteness: 'EMPTY_REASON',
+    });
+  }
+  return buildReportPayload({
     key: 'inv_cut',
     title: 'كفاءة القص',
-    columns: [textCol('job', 'عملية'), numCol('yield_pct', 'إنتاجية')],
-    metaNote: 'لا توجد عمليات قص مسجلة بعد.',
-    dataCompleteness: 'EMPTY_REASON',
+    generatedAt: nowIso(),
+    filtersApplied: { fromDate: q.fromDate ?? null, toDate: q.toDate ?? null },
+    columns: [
+      textCol('source_type', 'نوع القص'),
+      textCol('job', 'عملية'),
+      dateCol('cut_date', 'التاريخ'),
+      textCol('original_barcode', 'الباركود الأصلي'),
+      numCol('length_before_m', 'الطول قبل (م)'),
+      numCol('cut_length_m', 'المقصوص (م)'),
+      numCol('remaining_length_m', 'المتبقي (م)'),
+      numCol('yield_pct', 'نسبة الاستغلال %'),
+    ],
+    rows: data.rows as Record<string, unknown>[],
+    meta: { page: 1, pageSize: data.rows.length, total: data.rows.length },
   });
 }
 

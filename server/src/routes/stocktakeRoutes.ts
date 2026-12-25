@@ -135,15 +135,10 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, data: { results, summary: shape(s, await counts(companyId, s)) } });
   });
 
-  /** التقرير: مجرود / ناقص / زائد. */
-  app.get('/:id/report', auth, async (req, reply) => {
-    const { companyId, warehouseIds } = req.user!;
-    const s = await loadSession(companyId, (req.params as { id: string }).id, warehouseIds);
-    if (!s) return sendError(reply, 404, 'جلسة الجرد غير موجودة', 'NOT_FOUND');
-    const cls = req.query as Record<string, string | undefined>;
+  const buildLiveReport = async (companyId: string, s: { id: string; warehouse_id: string }, cls: Record<string, string | undefined> = {}) => {
     const fr = classFilterSql(cls, 'fr.item_id');
     const av = cls.availableOnly === 'true' ? " AND fr.status = 'AVAILABLE'" : '';
-    const rollSql = `(SELECT sr.reservation_no FROM inventory_roll_reservations irr JOIN stock_reservations sr ON sr.id = irr.reference_id WHERE irr.company_id = fr.company_id AND irr.roll_id = fr.id AND irr.released_at IS NULL AND irr.reference_type = 'STOCK_RESERVATION') AS reservation_no, fr.barcode, fi.name AS item_name, ${itemCodeDisplaySql('fi')} AS internal_code, COALESCE(fc.name_ar, fc.name_tr, fc.color_code) AS color_name, fr.length_m::float AS length_m, fr.status, wh.name AS warehouse_name`;
+    const rollSql = `(SELECT sr.reservation_no FROM inventory_roll_reservations irr JOIN stock_reservations sr ON sr.id = irr.reference_id WHERE irr.company_id = fr.company_id AND irr.roll_id = fr.id AND irr.released_at IS NULL AND irr.reference_type = 'STOCK_RESERVATION') AS reservation_no, fr.barcode, fi.name AS item_name, ${itemCodeDisplaySql('fi')} AS internal_code, COALESCE(fc.name_ar, fc.name_tr, fc.color_code) AS color_name, fr.length_m::float AS length_m, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS weight_kg, fr.status, wh.name AS warehouse_name`;
     const joins = `LEFT JOIN fabric_items fi ON fi.id = fr.item_id LEFT JOIN fabric_colors fc ON fc.id = fr.color_id LEFT JOIN warehouses wh ON wh.id = fr.warehouse_id`;
     const missing = await getPool().query(
       `SELECT ${rollSql} FROM fabric_rolls fr ${joins}
@@ -164,7 +159,27 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
         WHERE x.session_id = $1 AND x.result = 'COUNTED'${fr}${av} ORDER BY x.scanned_at DESC LIMIT 5000`,
       [s.id],
     );
-    return reply.send({ ok: true, data: { session: shape(s, await counts(companyId, s, cls)), missing: missing.rows, extras: extras.rows, counted: counted.rows } });
+    return { session: shape(s, await counts(companyId, s, cls)), missing: missing.rows, extras: extras.rows, counted: counted.rows };
+  };
+
+  /** التقرير: مجرود / ناقص / زائد. الجلسة المغلقة تُقرأ حصراً من اللقطة المجمّدة (N-0250: P0-04 / QA17-02). */
+  app.get('/:id/report', auth, async (req, reply) => {
+    const { companyId, warehouseIds } = req.user!;
+    const s = await loadSession(companyId, (req.params as { id: string }).id, warehouseIds);
+    if (!s) return sendError(reply, 404, 'جلسة الجرد غير موجودة', 'NOT_FOUND');
+    const cls = req.query as Record<string, string | undefined>;
+    const hasFilter = Boolean(cls.l1 || cls.l2 || cls.l3 || cls.l4 || cls.availableOnly === 'true');
+    if (s.status === 'CLOSED' && !hasFilter) {
+      const snapRow = await getPool().query<{ snapshot_json: Record<string, unknown> | null }>(
+        'SELECT snapshot_json FROM stocktake_sessions WHERE id=$1 AND company_id=$2',
+        [s.id, companyId],
+      );
+      if (snapRow.rows[0]?.snapshot_json) {
+        return reply.send({ ok: true, data: snapRow.rows[0].snapshot_json });
+      }
+    }
+    const report = await buildLiveReport(companyId, s, cls);
+    return reply.send({ ok: true, data: report });
   });
 
   app.post('/:id/close', auth, async (req, reply) => {
@@ -172,7 +187,15 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     const s = await loadSession(companyId, (req.params as { id: string }).id, warehouseIds);
     if (!s) return sendError(reply, 404, 'جلسة الجرد غير موجودة', 'NOT_FOUND');
     if (s.status !== 'OPEN') return sendError(reply, 409, 'الجلسة مغلقة مسبقاً', 'CONFLICT');
-    await getPool().query(`UPDATE stocktake_sessions SET status='CLOSED', closed_at=now(), closed_by=$3 WHERE id=$1 AND company_id=$2`, [s.id, companyId, userId]);
-    return reply.send({ ok: true });
+    const closedAt = new Date().toISOString();
+    const frozenSession = { ...s, status: 'CLOSED' as const, closed_at: closedAt, closed_by: userId };
+    const snapshot = await buildLiveReport(companyId, frozenSession);
+    await getPool().query(
+      `UPDATE stocktake_sessions
+          SET status='CLOSED', closed_at=$3, closed_by=$4, snapshot_json=$5::jsonb, snapshot_at=now()
+        WHERE id=$1 AND company_id=$2`,
+      [s.id, companyId, closedAt, userId, JSON.stringify(snapshot)],
+    );
+    return reply.send({ ok: true, data: snapshot.session });
   });
 };

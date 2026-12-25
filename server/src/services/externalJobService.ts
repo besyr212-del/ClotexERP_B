@@ -155,7 +155,18 @@ export async function createExternalJob(
 
   for (const ln of input.lines) {
     await client.query(
-      `INSERT INTO external_job_lines (job_id, company_id, roll_id) VALUES ($1,$2,$3)`,
+      `INSERT INTO external_job_lines
+         (job_id, company_id, roll_id, sent_item_id, sent_color_id, sent_length_m, sent_weight_kg, sent_barcode, sent_lot_no, sent_design_code, sent_color_code)
+       SELECT $1, $2, fr.id, fr.item_id, fr.color_id, fr.length_m,
+              COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg),
+              fr.barcode,
+              NULLIF(btrim(fr.lot_no), ''),
+              COALESCE(NULLIF(btrim(fi.design_no), ''), NULLIF(btrim(fi.supplier_code), ''), NULLIF(btrim(fi.internal_code), '')),
+              NULLIF(btrim(fc.color_code), '')
+         FROM fabric_rolls fr
+         LEFT JOIN fabric_items fi ON fi.id = fr.item_id
+         LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
+        WHERE fr.id = $3 AND fr.company_id = $2`,
       [jobId, companyId, ln.rollId],
     );
   }
@@ -257,16 +268,19 @@ export async function listExternalJobs(
 
 const LINE_SELECT = `
   l.id, l.job_id, l.roll_id, l.line_status, l.customer_order_id, l.customer_order_line_id,
-  l.sent_color_id, l.sent_length_m, l.sent_barcode,
+  l.sent_color_id, l.sent_length_m, l.sent_barcode, l.sent_weight_kg, l.sent_lot_no,
+  l.sent_design_code, l.sent_color_code,
   l.received_at, l.received_by_user_id,
   l.new_color_id, l.new_barcode, l.new_length_m, l.receipt_notes,
-  NULLIF(fr.lot_no, '') AS roll_lot_no, fr.barcode AS current_barcode, fr.status AS roll_status, fr.length_m AS current_length_m,
+  COALESCE(NULLIF(l.sent_lot_no, ''), NULLIF(fr.lot_no, '')) AS roll_lot_no,
+  fr.barcode AS current_barcode, fr.status AS roll_status, fr.length_m AS current_length_m,
   fr.width_cm AS roll_width_cm, fr.gsm AS roll_gsm,
-  COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS roll_weight_kg,
-  fi.name AS item_name, fi.internal_code AS item_internal_code, fi.supplier_code AS item_supplier_code,
+  COALESCE(l.sent_weight_kg, fr.actual_weight_kg, fr.calculated_weight_kg) AS roll_weight_kg,
+  fi.name AS item_name, fi.internal_code AS item_internal_code,
+  COALESCE(NULLIF(l.sent_design_code, ''), fi.supplier_code) AS item_supplier_code,
   fc.name_ar AS current_color_name_ar, fc.color_code AS current_color_code,
   nc.name_ar AS new_color_name_ar, nc.color_code AS new_color_code,
-  sc.name_ar AS sent_color_name_ar, sc.color_code AS sent_color_code
+  sc.name_ar AS sent_color_name_ar, COALESCE(NULLIF(l.sent_color_code, ''), sc.color_code) AS sent_color_code
 `;
 
 export async function getExternalJobById(
@@ -358,9 +372,19 @@ export async function confirmExternalJob(
   const procOrder = isProc && !job.traceability_only ? await manufacturingDispatchOrder(client, companyId, rollIdsAll) : null;
   for (const ln of lines.rows) {
     await client.query(
-      `UPDATE external_job_lines
-       SET sent_color_id=$3, sent_length_m=$4, sent_barcode=$5
-       WHERE id=$1 AND company_id=$2`,
+      `UPDATE external_job_lines ejl
+       SET sent_item_id     = COALESCE(ejl.sent_item_id, fr.item_id),
+           sent_color_id    = $3,
+           sent_length_m    = $4,
+           sent_barcode     = $5,
+           sent_weight_kg   = COALESCE(ejl.sent_weight_kg, fr.actual_weight_kg, fr.calculated_weight_kg),
+           sent_lot_no      = COALESCE(ejl.sent_lot_no, NULLIF(btrim(fr.lot_no), '')),
+           sent_design_code = COALESCE(ejl.sent_design_code, COALESCE(NULLIF(btrim(fi.design_no), ''), NULLIF(btrim(fi.supplier_code), ''), NULLIF(btrim(fi.internal_code), ''))),
+           sent_color_code  = COALESCE(ejl.sent_color_code, NULLIF(btrim(fc.color_code), ''))
+       FROM fabric_rolls fr
+       LEFT JOIN fabric_items fi ON fi.id = fr.item_id
+       LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
+       WHERE ejl.id = $1 AND ejl.company_id = $2 AND fr.id = ejl.roll_id`,
       [ln.id, companyId, ln.color_id, ln.length_m, ln.barcode],
     );
     await sendRollToExternalJob(client, companyId, userId, ln.roll_id, jobId, String(job.job_no));
@@ -609,6 +633,43 @@ export async function postExternalJobFee(
   const ownCurrency = feeCcy !== 'USD';
   const feeAmountUsd = ownCurrency ? round2(Number(job.fee_amount)) : round2(Number(job.fee_amount) / Number(job.fee_exchange_rate_to_usd || 1));
 
+  // N-0251 (P0-08 / QA08-07): إذا كانت هناك أتواب ناتجة مستلمة، تُرسمل الأجرة تناسبياً على تكلفتها وحساب 1130 (INVENTORY)
+  // وتُسجَّل بفاتورة خدمات مرتبطة في «مركز فواتير الخدمات» لمنع ازدواج الرسملة وإخفاء قرار التسعير المعلّق.
+  const outRolls = (await client.query<{ id: string; length_m: string; unit_cost: string | null; status: string }>(
+    `SELECT fr.id, fr.length_m::text AS length_m, fr.unit_cost::text AS unit_cost, fr.status
+       FROM fabric_rolls fr
+      WHERE fr.company_id = $1
+        AND fr.id IN (
+          SELECT rl.result_roll_id
+            FROM external_job_return_lines rl
+           WHERE rl.company_id = $1 AND rl.job_id = $2
+        )
+      ORDER BY fr.id FOR UPDATE`,
+    [companyId, jobId],
+  )).rows;
+
+  const capRolls = outRolls.filter((r) => ['AVAILABLE', 'RESERVED', 'DAMAGED', 'AT_EXTERNAL_JOB'].includes(r.status) && Number(r.length_m) > 0);
+  const totalLen = capRolls.reduce((s, r) => s + Number(r.length_m), 0);
+  let inventoryAmount = 0;
+
+  if (capRolls.length > 0 && totalLen > 0 && feeAmountUsd > 0) {
+    let remaining = feeAmountUsd;
+    for (let i = 0; i < capRolls.length; i += 1) {
+      const r = capRolls[i];
+      const len = Number(r.length_m);
+      const share = i === capRolls.length - 1 ? remaining : round2((feeAmountUsd * len) / totalLen);
+      remaining = round2(remaining - share);
+      const delta = share / len;
+      const before = r.unit_cost == null ? 0 : Number(r.unit_cost);
+      const after = Math.round((before + delta) * 10000) / 10000;
+      await client.query(
+        'UPDATE fabric_rolls SET unit_cost=$3, updated_at=now() WHERE id=$1 AND company_id=$2',
+        [r.id, companyId, after],
+      );
+      inventoryAmount = round2(inventoryAmount + share);
+    }
+  }
+
   await postExternalJobFeeToGl(client, {
     companyId,
     jobId,
@@ -617,8 +678,39 @@ export async function postExternalJobFee(
     supplierId: String(job.supplier_id),
     feeAmountUsd,
     ledgerCurrency: ownCurrency ? feeCcy : undefined,
+    inventoryAmount,
     userId,
   });
+
+  if (outRolls.length > 0 && feeAmountUsd > 0) {
+    const supInvNo = String(job.job_no);
+    const existingInv = await client.query<{ id: string }>(
+      `SELECT id FROM external_service_invoices
+        WHERE company_id=$1 AND supplier_id=$2 AND supplier_invoice_no=$3 AND currency_code=$4 AND status <> 'VOIDED'
+        LIMIT 1`,
+      [companyId, String(job.supplier_id), supInvNo, feeCcy],
+    );
+    let serviceInvId: string | null = existingInv.rows[0]?.id ?? null;
+    if (!serviceInvId) {
+      const invNo = await generateSequentialDocumentNo(client, companyId, 'EXTERNAL_SERVICE_INVOICE');
+      const invIns = await client.query<{ id: string }>(
+        `INSERT INTO external_service_invoices
+           (company_id, invoice_no, supplier_id, supplier_invoice_no, supplier_invoice_date, currency_code, subtotal, total, notes, created_by, supplemental_for_job_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10)
+         RETURNING id`,
+        [companyId, invNo, String(job.supplier_id), supInvNo, String(job.sent_date).slice(0, 10), feeCcy, feeAmountUsd, `ترحيل أجرة مهمة مصنعية ${job.job_no}`, userId, jobId],
+      );
+      serviceInvId = invIns.rows[0]?.id ?? null;
+    }
+    if (serviceInvId) {
+      await client.query(
+        `UPDATE external_service_billing_lines
+            SET status='INVOICED', invoice_id=$3
+          WHERE company_id=$1 AND job_id=$2 AND status IN ('PENDING','PRICED')`,
+        [companyId, jobId, serviceInvId],
+      );
+    }
+  }
 
   await client.query(
     `UPDATE external_jobs SET fee_posted_at=now(), updated_at=now() WHERE id=$1 AND company_id=$2`,
@@ -1069,9 +1161,20 @@ export async function createProcessingExternalJob(
     totalKg += Number(roll.actual_weight_kg ?? roll.calculated_weight_kg ?? 0);
 
     await client.query(
-      `INSERT INTO external_job_lines (job_id, company_id, roll_id, sent_color_id, sent_length_m, sent_barcode, line_status)
-       VALUES ($1,$2,$3,$4,$5,$6,'SENT')`,
-      [jobId, companyId, rollId, roll.color_id, roll.length_m, roll.barcode],
+      `INSERT INTO external_job_lines
+         (job_id, company_id, roll_id, sent_item_id, sent_color_id, sent_length_m, sent_weight_kg, sent_barcode, sent_lot_no, sent_design_code, sent_color_code, line_status)
+       SELECT $1, $2, fr.id, fr.item_id, fr.color_id, fr.length_m,
+              COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg),
+              fr.barcode,
+              NULLIF(btrim(fr.lot_no), ''),
+              COALESCE(NULLIF(btrim(fi.design_no), ''), NULLIF(btrim(fi.supplier_code), ''), NULLIF(btrim(fi.internal_code), '')),
+              NULLIF(btrim(fc.color_code), ''),
+              'SENT'
+         FROM fabric_rolls fr
+         LEFT JOIN fabric_items fi ON fi.id = fr.item_id
+         LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
+        WHERE fr.id = $3 AND fr.company_id = $2`,
+      [jobId, companyId, rollId],
     );
     if (isDraft) await reserveRoll(client, companyId, userId, rollId, { type: 'EXTERNAL_JOB_DRAFT', id: jobId, number: jobNo });
     else await sendRollToExternalJob(client, companyId, userId, rollId, jobId, jobNo);
@@ -1269,7 +1372,21 @@ export async function updateExternalJobDraftRolls(
     if (!r) throw Object.assign(new Error('الثوب غير موجود'), { code: 'NOT_FOUND' });
     if (r.entry_basis === 'WEIGHT') throw Object.assign(new Error('هذا التوب مُدخل بالوزن (كيلو) — لا يدخل هذا المسار'), { code: 'VALIDATION' });
     await reserveRoll(client, companyId, userId, rollId, owner);
-    await client.query('INSERT INTO external_job_lines (job_id, company_id, roll_id) VALUES ($1,$2,$3)', [jobId, companyId, rollId]);
+    await client.query(
+      `INSERT INTO external_job_lines
+         (job_id, company_id, roll_id, sent_item_id, sent_color_id, sent_length_m, sent_weight_kg, sent_barcode, sent_lot_no, sent_design_code, sent_color_code)
+       SELECT $1, $2, fr.id, fr.item_id, fr.color_id, fr.length_m,
+              COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg),
+              fr.barcode,
+              NULLIF(btrim(fr.lot_no), ''),
+              COALESCE(NULLIF(btrim(fi.design_no), ''), NULLIF(btrim(fi.supplier_code), ''), NULLIF(btrim(fi.internal_code), '')),
+              NULLIF(btrim(fc.color_code), '')
+         FROM fabric_rolls fr
+         LEFT JOIN fabric_items fi ON fi.id = fr.item_id
+         LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
+        WHERE fr.id = $3 AND fr.company_id = $2`,
+      [jobId, companyId, rollId],
+    );
   }
   for (const rollId of toRemove) {
     await releaseRollReservation(client, companyId, userId, rollId, owner);

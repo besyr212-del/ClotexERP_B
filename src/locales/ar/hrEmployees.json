@@ -11,7 +11,7 @@
   "table.category": "الفئة",
   "table.fingerprintCode": "رقم البصمة",
   "table.status": "الحالة",
-  "table.baseSalary": "الأجر الأساسي",
+  "table.baseSalary": "الأجر الشامل",
   "table.actions": "إجراءات",
   "status.ACTIVE": "نشط",
   "status.TERMINATED": "منتهي الخدمة",
