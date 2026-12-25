@@ -4,7 +4,11 @@ import { StatementPeriodControl } from './StatementPeriodControl';
 import { getPartyStatementRange, type PartyStatementRange, type StatementPeriodMode } from '../../lib/api/partyStatementsApi';
 import { loadPartyStatementDocument, statementDocKey, type StatementDocument } from '../../lib/statements/statementDocument';
 import {
+  applyShareMessageTemplate,
+  buildShareMessageTemplateVars,
   buildStatementShareMessage,
+  shareMessageTemplateKey,
+  templatizeShareMessage,
   currencyDisplayName,
   formatShareAmount,
   formatShareDate,
@@ -68,6 +72,11 @@ export function StatementShareModal(props: StatementShareModalProps) {
   const [docLoading, setDocLoading] = useState(false);
   const [docError, setDocError] = useState('');
   const [message, setMessage] = useState('');
+  const [hasCustomTpl, setHasCustomTpl] = useState(false);
+  const [tplSavedNote, setTplSavedNote] = useState(false);
+  const [attachPdf, setAttachPdf] = useState<boolean>(() => {
+    try { return localStorage.getItem('clotex_share_attach_pdf') !== '0'; } catch { return true; }
+  });
   const [pdf, setPdf] = useState<PdfState | null>(null);
   const [chatLinks, setChatLinks] = useState<TelegramChatLinkDto[] | null>(null);
   const [chatLinkId, setChatLinkId] = useState('');
@@ -147,13 +156,51 @@ export function StatementShareModal(props: StatementShareModalProps) {
   const waPhone = normalizeWhatsappPhone(partyPhone, style);
   const recipientKind = inferRecipientKind(partyName);
 
-  // إعادة صياغة الرسالة عند تغيّر المستند أو المستلم
+  // حفظ خيار إرفاق PDF
+  useEffect(() => {
+    try { localStorage.setItem('clotex_share_attach_pdf', attachPdf ? '1' : '0'); } catch { /* ignore */ }
+  }, [attachPdf]);
+
+  // إعادة صياغة الرسالة عند تغيّر المستند أو المستلم (مع تطبيق القالب الافتراضي المحفوظ تلقائياً إن وجد)
   useEffect(() => {
     if (!doc) { setMessage(''); return; }
-    setMessage(buildStatementShareMessage({
-      kind, recipient, partyName, fromDate: doc.fromDate, toDate: doc.toDate, style, recipientKind, summaries: [doc.summary],
-    }));
+    const key = shareMessageTemplateKey(style, kind, recipient);
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(key); } catch { saved = null; }
+    if (saved) {
+      const vars = buildShareMessageTemplateVars({ partyName, fromDate: doc.fromDate, toDate: doc.toDate, summary: doc.summary });
+      setMessage(applyShareMessageTemplate(saved, vars));
+      setHasCustomTpl(true);
+    } else {
+      setMessage(buildStatementShareMessage({
+        kind, recipient, partyName, fromDate: doc.fromDate, toDate: doc.toDate, style, recipientKind, summaries: [doc.summary],
+      }));
+      setHasCustomTpl(false);
+    }
+    setTplSavedNote(false);
   }, [doc, recipient, style, kind, partyName, recipientKind]);
+
+  const handleMessageChange = (nextText: string) => {
+    setMessage(nextText);
+    if (!doc) return;
+    try {
+      const vars = buildShareMessageTemplateVars({ partyName, fromDate: doc.fromDate, toDate: doc.toDate, summary: doc.summary });
+      localStorage.setItem(shareMessageTemplateKey(style, kind, recipient), templatizeShareMessage(nextText, vars));
+      setHasCustomTpl(true);
+      setTplSavedNote(true);
+    } catch { /* ignore */ }
+  };
+
+  const resetTemplate = () => {
+    try { localStorage.removeItem(shareMessageTemplateKey(style, kind, recipient)); } catch { /* ignore */ }
+    setHasCustomTpl(false);
+    setTplSavedNote(false);
+    if (doc) {
+      setMessage(buildStatementShareMessage({
+        kind, recipient, partyName, fromDate: doc.fromDate, toDate: doc.toDate, style, recipientKind, summaries: [doc.summary],
+      }));
+    }
+  };
 
   // تحويل PDF مع حارس تسلسل لمنع أي نتيجة قديمة من الكتابة فوق المعاينة بعد تغيير الفلاتر
   const renderPdf = async (d: StatementDocument): Promise<PdfState | null> => {
@@ -181,10 +228,11 @@ export function StatementShareModal(props: StatementShareModalProps) {
   };
 
   useEffect(() => {
-    if (!doc) return;
+    if (!doc || !attachPdf) return;
+    if (pdf?.key === doc.key && (pdf.status === 'ready' || pdf.status === 'rendering')) return;
     void renderPdf(doc);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc]);
+  }, [doc, attachPdf]);
 
   // تيليغرام «لشخص آخر»: محادثات المستخدمين/الموظفين/الآخرين فقط (لا العملاء/الموردين)
   useEffect(() => {
@@ -199,7 +247,8 @@ export function StatementShareModal(props: StatementShareModalProps) {
     if (m === 'custom' && !fromDate && range) { setFromDate(range.fullFrom); setToDate(range.fullTo); }
   };
 
-  const isReady = Boolean(doc && pdf && pdf.status === 'ready' && pdf.key === doc.key && pdf.key === activeKeyRef.current);
+  const pdfReady = Boolean(doc && pdf && pdf.status === 'ready' && pdf.key === doc.key && pdf.key === activeKeyRef.current);
+  const isReady = Boolean(doc && (!attachPdf || pdfReady));
 
   const download = () => {
     if (isReady && doc && pdf?.blob) downloadPdfBlob(pdf.blob, doc.fileName);
@@ -210,52 +259,74 @@ export function StatementShareModal(props: StatementShareModalProps) {
   };
 
   const shareWhatsApp = async () => {
-    if (!isReady || !doc || !pdf?.blob) return;
+    if (!isReady || !doc) return;
     setNotice(null);
-    const files = [new File([pdf.blob], doc.fileName, { type: 'application/pdf' })];
-    const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
-    if (nav.canShare && nav.canShare({ files }) && typeof nav.share === 'function') {
-      try {
-        await nav.share({ files, text: message });
-        setNotice({ tone: 'ok', text: recipient === 'party' ? `اختر محادثة ${partyName}${waPhone ? ` (${partyPhone})` : ''} وأكّد الإرسال من واتساب. فتح المحادثة لا يعني الإرسال.` : 'اختر المحادثة وأكّد الإرسال من واتساب.' });
-        return;
-      } catch (e) {
-        if ((e as { name?: string })?.name === 'AbortError') return;
-      }
-    }
-    download();
-    const copied = await copyMessage();
     const target = recipient === 'party' && waPhone ? waPhone : '';
+    // عند إرسال رسالة إلى العميل/المورد ولديه رقم هاتف: افتح محادثته مباشرةً عبر wa.me!
+    if (recipient === 'party' && target) {
+      if (attachPdf && pdf?.blob) {
+        downloadPdfBlob(pdf.blob, doc.fileName);
+        await copyMessage();
+        window.open(`https://wa.me/${target}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+        setNotice({ tone: 'warn', text: `فُتحت محادثة ${partyName} مباشرةً ونُزّل ملف PDF — أرفقه داخل المحادثة ثم أرسل.` });
+      } else {
+        window.open(`https://wa.me/${target}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+        setNotice({ tone: 'ok', text: `فُتحت محادثة ${partyName} مباشرةً بالرسالة النصية.` });
+      }
+      return;
+    }
+    // «مشاركة مع شخص آخر» (أو بلا رقم مسجّل): استخدام مشاركة الملف الأصلية إن توفرت
+    if (attachPdf && pdf?.blob) {
+      const files = [new File([pdf.blob], doc.fileName, { type: 'application/pdf' })];
+      const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
+      if (nav.canShare && nav.canShare({ files }) && typeof nav.share === 'function') {
+        try {
+          await nav.share({ files, text: message });
+          setNotice({ tone: 'ok', text: 'اختر المحادثة وأكّد الإرسال من واتساب.' });
+          return;
+        } catch (e) {
+          if ((e as { name?: string })?.name === 'AbortError') return;
+        }
+      }
+      downloadPdfBlob(pdf.blob, doc.fileName);
+      await copyMessage();
+      window.open(`https://wa.me/${target}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+      setNotice({ tone: 'warn', text: 'نُزّل ملف PDF وفُتحت واتساب — أرفق الملف يدوياً ثم أرسل.' });
+      return;
+    }
     window.open(`https://wa.me/${target}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
-    setNotice({ tone: 'warn', text: `نُزّل ملف PDF${copied ? ' ونُسخت الرسالة' : ''} وفُتحت محادثة واتساب — أرفق الملف يدوياً ثم أرسل. فتح المحادثة لا يعني أن الرسالة أُرسلت.` });
+    setNotice({ tone: 'ok', text: 'فُتحت واتساب بالرسالة النصية.' });
   };
 
   const sendTelegram = async () => {
     setConfirmTelegram(false);
-    if (!isReady || !doc || !pdf?.jobId) return;
+    if (!isReady || !doc) return;
+    if (attachPdf && !pdf?.jobId) return;
     setBusy(true); setNotice(null);
     try {
-      const send = (jobId: string) => sendTelegramDocument({
+      const send = (jobId?: string) => sendTelegramDocument({
         documentType: 'STATEMENT',
         partyType: kind,
         partyId,
         targetType: recipient === 'party' ? (kind === 'customer' ? 'CUSTOMER' : 'SUPPLIER') : undefined,
         targetId: recipient === 'party' ? partyId : null,
         message,
-        renderJobId: jobId,
-        fileName: doc.fileName,
-        caption: doc.fileName.replace(/\.pdf$/i, ''),
+        ...(jobId ? { renderJobId: jobId, fileName: doc.fileName, caption: doc.fileName.replace(/\.pdf$/i, '') } : {}),
         eventType: 'STATEMENT_SHARE',
         recipientMode: recipient,
         chatLinkId: recipient === 'other' ? chatLinkId : undefined,
       });
-      try {
-        await send(pdf.jobId);
-      } catch (e) {
-        if (!/انتهت صلاحيتها|غير موجودة/.test(e instanceof Error ? e.message : '')) throw e;
-        const st = await renderPdf(doc);
-        if (!st?.jobId) throw e;
-        await send(st.jobId);
+      if (!attachPdf) {
+        await send(undefined);
+      } else {
+        try {
+          await send(pdf!.jobId!);
+        } catch (e) {
+          if (!/انتهت صلاحيتها|غير موجودة/.test(e instanceof Error ? e.message : '')) throw e;
+          const st = await renderPdf(doc);
+          if (!st?.jobId) throw e;
+          await send(st.jobId);
+        }
       }
       const who = recipient === 'party' ? partyName : chatLinks?.find((l) => l.id === chatLinkId)?.targetName ?? '';
       setNotice({ tone: 'ok', text: `أُرسل الكشف عبر تيليغرام إلى ${who}.` });
@@ -272,7 +343,7 @@ export function StatementShareModal(props: StatementShareModalProps) {
   const toneCls = notice?.tone === 'ok' ? 'bg-emerald-50 text-emerald-800' : notice?.tone === 'warn' ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-700';
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-stretch justify-center bg-black/50 p-0 sm:items-center sm:p-3" role="dialog" aria-modal="true" data-testid="statement-share-modal">
+    <div className="fixed inset-0 z-[120] flex items-stretch justify-center bg-black/50 p-0 sm:items-center sm:p-3" role="dialog" aria-modal="true" data-testid="statement-share-modal">
       <div className="flex max-h-[100dvh] w-full max-w-6xl flex-col overflow-hidden bg-white shadow-2xl sm:max-h-[94vh] sm:rounded-2xl" dir="rtl">
         <div className="flex items-center justify-between border-b px-4 py-3">
           <h3 className="text-base font-black sm:text-lg">مشاركة كشف الحساب — معاينة</h3>
@@ -367,31 +438,61 @@ export function StatementShareModal(props: StatementShareModalProps) {
                   {chatLinks && !chatLinks.length && <p className="mt-1 text-amber-700">لا توجد محادثات تيليغرام متاحة لك — يمكن المشاركة عبر واتساب أو تنزيل الملف.</p>}
                 </div>
               )}
-              <label className="mt-3 block text-xs font-black text-slate-500">
-                نص الرسالة (قابل للتعديل)
-                <textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={12} dir="auto" className="mt-1 w-full rounded-lg border p-2 font-sans text-[13px] leading-relaxed text-slate-800" data-testid="share-message" />
-              </label>
+              <div className="mt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-black text-slate-500">نص الرسالة (يُحفظ تلقائياً كافتراضي عند التعديل)</span>
+                  <div className="flex items-center gap-2">
+                    {tplSavedNote && <span className="font-bold text-emerald-700" data-testid="share-tpl-saved">حُفظ كافتراضي ✓</span>}
+                    {hasCustomTpl && (
+                      <button type="button" onClick={resetTemplate} className="font-bold text-indigo-600 hover:underline" data-testid="share-tpl-reset">
+                        استعادة النص الرسمي
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <textarea value={message} onChange={(e) => handleMessageChange(e.target.value)} rows={12} dir="auto" className="mt-1 w-full rounded-lg border p-2 font-sans text-[13px] leading-relaxed text-slate-800" data-testid="share-message" />
+              </div>
             </section>
           </div>
 
-          {/* معاينة PDF */}
-          <section className="flex min-h-[360px] flex-col rounded-xl border p-3" data-testid="share-pdf-preview">
-            <div className="mb-2 text-xs font-black text-slate-500">معاينة المرفق (PDF)</div>
-            {doc && <div className="mb-2 flex items-center gap-1 truncate text-[11px] text-slate-500"><FileText className="h-3.5 w-3.5 shrink-0" /><span className="truncate" dir="auto">{doc.fileName}</span></div>}
-            <div className="relative flex-1 overflow-hidden rounded-lg border bg-slate-100">
-              {isReady && pdf?.url ? (
-                <iframe title="معاينة كشف الحساب" src={pdf.url} className="h-full min-h-[420px] w-full bg-white" />
-              ) : pdf?.status === 'error' ? (
-                <div className="flex h-full min-h-[200px] flex-col items-center justify-center gap-2 p-4 text-center text-sm text-rose-700">
-                  <span>{pdf.error}</span>
-                  {doc && <button type="button" onClick={() => void renderPdf(doc)} className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-bold">إعادة المحاولة</button>}
-                </div>
-              ) : (
-                <div className="flex h-full min-h-[200px] items-center justify-center gap-2 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />{pdf?.progress ?? (docLoading ? 'جارٍ تحميل الكشف…' : 'بانتظار البيانات…')}</div>
-              )}
+          {/* معاينة PDF + خيار تفعيل/تعطيل الإرفاق */}
+          <section className={`flex flex-col rounded-xl border p-3 ${attachPdf ? 'min-h-[360px]' : ''}`} data-testid="share-pdf-preview">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-black text-slate-500">مرفق PDF</div>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={attachPdf}
+                  onChange={(e) => setAttachPdf(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  data-testid="share-attach-pdf-toggle"
+                />
+                إرفاق ملف PDF ({attachPdf ? 'مفعّل' : 'متوقف'})
+              </label>
             </div>
-            {isReady && pdf?.url && (
-              <a href={pdf.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 self-start text-xs font-bold text-indigo-700"><ExternalLink className="h-3.5 w-3.5" /> فتح الملف بنافذة مستقلة (للجوال)</a>
+            {!attachPdf ? (
+              <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-center text-xs text-slate-600" data-testid="share-pdf-disabled-note">
+                إرفاق PDF غير مفعّل — ستُرسل رسالة نصية فقط. فعّل الخيار أعلاه لإرفاق كشف الحساب التفصيلي.
+              </div>
+            ) : (
+              <>
+                {doc && <div className="mb-2 flex items-center gap-1 truncate text-[11px] text-slate-500"><FileText className="h-3.5 w-3.5 shrink-0" /><span className="truncate" dir="auto">{doc.fileName}</span></div>}
+                <div className="relative flex-1 overflow-hidden rounded-lg border bg-slate-100">
+                  {pdfReady && pdf?.url ? (
+                    <iframe title="معاينة كشف الحساب" src={pdf.url} className="h-full min-h-[420px] w-full bg-white" />
+                  ) : pdf?.status === 'error' ? (
+                    <div className="flex h-full min-h-[200px] flex-col items-center justify-center gap-2 p-4 text-center text-sm text-rose-700">
+                      <span>{pdf.error}</span>
+                      {doc && <button type="button" onClick={() => void renderPdf(doc)} className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-bold">إعادة المحاولة</button>}
+                    </div>
+                  ) : (
+                    <div className="flex h-full min-h-[200px] items-center justify-center gap-2 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />{pdf?.progress ?? (docLoading ? 'جارٍ تحميل الكشف…' : 'بانتظار البيانات…')}</div>
+                  )}
+                </div>
+                {pdfReady && pdf?.url && (
+                  <a href={pdf.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 self-start text-xs font-bold text-indigo-700"><ExternalLink className="h-3.5 w-3.5" /> فتح الملف بنافذة مستقلة (للجوال)</a>
+                )}
+              </>
             )}
           </section>
         </div>
@@ -400,7 +501,7 @@ export function StatementShareModal(props: StatementShareModalProps) {
         {confirmTelegram && doc && (
           <div className="mx-3 mb-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm" data-testid="share-telegram-confirm">
             <p className="font-bold text-sky-900">تأكيد الإرسال عبر تيليغرام إلى: {recipient === 'party' ? `${partyName} (محادثة ${kind === 'customer' ? 'العميل' : 'المورد'} المسجلة حصراً)` : chatLinks?.find((l) => l.id === chatLinkId)?.targetName}</p>
-            <p className="mt-1 text-xs text-sky-800">سيُرسل نص الرسالة وملف PDF المعروض بالمعاينة ({currencyDisplayName(doc.currency, style)}).</p>
+            <p className="mt-1 text-xs text-sky-800">{attachPdf ? `سيُرسل نص الرسالة وملف PDF المعروض بالمعاينة (${currencyDisplayName(doc.currency, style)}).` : 'سيُرسل نص الرسالة فقط (دون مرفق PDF).'}</p>
             <div className="mt-2 flex gap-2">
               <button type="button" onClick={() => void sendTelegram()} className="rounded-lg bg-sky-600 px-4 py-1.5 text-sm font-bold text-white" data-testid="share-telegram-confirm-yes">تأكيد الإرسال</button>
               <button type="button" onClick={() => setConfirmTelegram(false)} className="rounded-lg border bg-white px-4 py-1.5 text-sm">إلغاء</button>
@@ -415,7 +516,7 @@ export function StatementShareModal(props: StatementShareModalProps) {
           <button type="button" disabled={telegramDisabled} onClick={() => setConfirmTelegram(true)} title={recipient === 'party' && props.telegramEnabled === false ? 'تيليغرام غير مفعّل لهذا الطرف' : ''} className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-40" data-testid="share-telegram">
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} تيليغرام
           </button>
-          <button type="button" disabled={!isReady} onClick={download} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 disabled:opacity-40" data-testid="share-download">
+          <button type="button" disabled={!pdfReady} onClick={download} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 disabled:opacity-40" data-testid="share-download">
             <Download className="h-4 w-4" /> تنزيل PDF
           </button>
           <button type="button" onClick={onClose} className="rounded-lg border px-4 py-2 text-sm">إغلاق</button>

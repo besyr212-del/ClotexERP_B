@@ -232,3 +232,69 @@ export function normalizeWhatsappPhone(raw: string | null | undefined, style: St
   d = d.replace(/\D/g, '');
   return d.length >= 8 ? d : null;
 }
+
+export interface ShareMessageTemplateVars {
+  partyName: string;
+  fromDate: string;
+  toDate: string;
+  opening: string;
+  debit: string;
+  credit: string;
+  closing: string;
+  pendingCheques: string;
+}
+
+export function shareMessageTemplateKey(style: StatementShareStyle, kind: StatementPartyKind, recipient: StatementShareRecipient): string {
+  return `clotex_share_msg_tpl:${style}:${kind}:${recipient}`;
+}
+
+export function buildShareMessageTemplateVars(input: {
+  partyName: string;
+  fromDate: string;
+  toDate: string;
+  summary: StatementShareCurrencySummary;
+}): ShareMessageTemplateVars {
+  return {
+    partyName: String(input.partyName || '').trim(),
+    fromDate: formatShareDate(input.fromDate),
+    toDate: formatShareDate(input.toDate),
+    opening: formatShareAmount(input.summary.opening),
+    debit: formatShareAmount(input.summary.debit),
+    credit: formatShareAmount(input.summary.credit),
+    closing: formatShareAmount(input.summary.closing),
+    pendingCheques: formatShareAmount(input.summary.pendingCheques),
+  };
+}
+
+/** يحوّل نص الرسالة المعدّل إلى قالب قابل لإعادة الاستخدام باستبدال قيم الطرف الحالي بمتغيرات. */
+export function templatizeShareMessage(text: string, vars: ShareMessageTemplateVars): string {
+  const pairs: Array<[string, string]> = [
+    [vars.partyName, '{{name}}'],
+    [vars.fromDate, '{{from}}'],
+    [vars.toDate, '{{to}}'],
+    [vars.debit, '{{debit}}'],
+    [vars.credit, '{{credit}}'],
+    [vars.closing, '{{closing}}'],
+    [vars.opening, '{{opening}}'],
+    [vars.pendingCheques, '{{cheques}}'],
+  ]
+    .filter(([v]) => v && v.length >= 2 && v !== '0.00')
+    .sort((a, b) => b[0].length - a[0].length) as Array<[string, string]>;
+  let out = text;
+  for (const [val, token] of pairs) out = out.split(val).join(token);
+  return out;
+}
+
+/** يطبّق القالب المحفوظ على بيانات الطرف/الفترة/الأرصدة الحالية. */
+export function applyShareMessageTemplate(template: string, vars: ShareMessageTemplateVars): string {
+  return template
+    .split('{{name}}').join(vars.partyName)
+    .split('{{from}}').join(vars.fromDate)
+    .split('{{to}}').join(vars.toDate)
+    .split('{{opening}}').join(vars.opening)
+    .split('{{debit}}').join(vars.debit)
+    .split('{{credit}}').join(vars.credit)
+    .split('{{closing}}').join(vars.closing)
+    .split('{{cheques}}').join(vars.pendingCheques);
+}
+
