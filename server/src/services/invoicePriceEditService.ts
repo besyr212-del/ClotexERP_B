@@ -48,7 +48,7 @@ export interface PriceEditPreview {
 /** يحسب أثر تغيير الأسعار (دون أي كتابة) ويتحقق من الشروط. الكمية وحركة المخزون لا تتغير أبداً. */
 export async function previewInvoicePriceEdit(
   db: Db, companyId: string, kind: PriceEditKind, invoiceId: string, edits: PriceEditLineInput[], opts: { forUpdate?: boolean } = {},
-): Promise<PriceEditPreview & { _raw: { rate: number; usdConverted: boolean; entryId: string | null; entryDate: string; oldTax: number; newTax: number } }> {
+): Promise<PriceEditPreview & { _raw: { rate: number; usdConverted: boolean; entryId: string | null; entryDate: string; oldTax: number; newTax: number; newDiscount: number } }> {
   const c = CFG[kind];
   const inv = (await db.query<Record<string, any>>(
     `SELECT * FROM ${c.inv} WHERE id=$1 AND company_id=$2 ${opts.forUpdate ? 'FOR UPDATE' : ''}`, [invoiceId, companyId])).rows[0];
@@ -80,14 +80,21 @@ export async function previewInvoicePriceEdit(
   const newSubtotal = round2(oldSubtotal + sumDelta);
   const oldDiscount = Number(inv.discount_total ?? 0);
   const oldTax = Number(inv.tax_total ?? 0);
+  const discountMode = String(inv.discount_mode || '').toUpperCase();
+  const taxMode = String(inv.tax_mode || '').toUpperCase();
+  const newDiscount = discountMode === 'PERCENT' && oldDiscount > 0 && oldSubtotal > 0
+    ? Math.floor((newSubtotal * (oldDiscount / oldSubtotal)) * 100 + 0.5 + 1e-9) / 100
+    : oldDiscount;
   const oldTaxableBase = Math.max(0, round2(oldSubtotal - oldDiscount));
-  const newTaxableBase = Math.max(0, round2(newSubtotal - oldDiscount));
-  // QA11-02: عند وجود ضريبة نسبية على الفاتورة الأصلية يُعاد احتسابها على الأساس الضريبي الجديد (مع تقريب النصف للأعلى)
-  const newTax = oldTax > 0 && oldTaxableBase > 0
-    ? Math.floor((newTaxableBase * (oldTax / oldTaxableBase)) * 100 + 0.5 + 1e-9) / 100
-    : oldTax;
+  const newTaxableBase = Math.max(0, round2(newSubtotal - newDiscount));
+  // QA11-02 / W2-05: إعادة احتساب الضريبة النسبية عند تغير الأساس الضريبي (مع إبقائها ثابتة فقط إذا كانت FIXED صريحة)
+  const newTax = taxMode === 'FIXED'
+    ? oldTax
+    : (oldTax > 0 && oldTaxableBase > 0
+      ? Math.floor((newTaxableBase * (oldTax / oldTaxableBase)) * 100 + 0.5 + 1e-9) / 100
+      : oldTax);
   const oldTotal = Number(inv.total_amount);
-  const newTotal = round2(Math.max(0, newSubtotal - oldDiscount + newTax));
+  const newTotal = round2(Math.max(0, newSubtotal - newDiscount + newTax));
   const totalDiff = round2(newTotal - oldTotal);
   const paid = Number(inv.paid_amount);
   if (newTotal + EPS < paid) fail('إجمالي الفاتورة بعد التعديل أقل من المبلغ المسدَّد — عدّل السندات أولاً', 'VALIDATION');
@@ -116,7 +123,7 @@ export async function previewInvoicePriceEdit(
     },
     balance: { currency, before, after, side: kind === 'SALES' ? 'العميل مدين' : 'مستحق للمورد' },
     willUpdateLedger: confirmed,
-    _raw: { rate, usdConverted, entryId: entry?.id ?? null, entryDate, oldTax, newTax },
+    _raw: { rate, usdConverted, entryId: entry?.id ?? null, entryDate, oldTax, newTax, newDiscount },
   };
 }
 
@@ -136,7 +143,7 @@ export async function applyInvoicePriceEdit(
   const pv = await previewInvoicePriceEdit(client, companyId, kind, invoiceId, edits, { forUpdate: true });
   const changed = pv.lines.filter((l) => l.changed);
   if (!changed.length) fail('لا تغيير بالأسعار', 'VALIDATION');
-  const { rate, usdConverted, entryId, newTax } = pv._raw;
+  const { rate, usdConverted, entryId, newTax, newDiscount } = pv._raw;
   const usd = (n: number) => (rate > 0 ? round2(n / rate) : 0);
   const usd4 = (n: number) => (rate > 0 ? round4(n / rate) : 0);
   const at = new Date().toISOString();
@@ -162,10 +169,10 @@ export async function applyInvoicePriceEdit(
   const remaining = Math.max(0, t.newRemaining);
   const paymentStatus = remaining <= EPS ? 'paid' : t.paid > EPS ? 'partial' : 'unpaid';
   await client.query(
-    `UPDATE ${c.inv} SET subtotal=$3, subtotal_usd=$4, tax_total=$5, tax_total_usd=$6, total_amount=$7, total_amount_usd=$8,
+    `UPDATE ${c.inv} SET subtotal=$3, subtotal_usd=$4, discount_total=$13, discount_total_usd=$14, tax_total=$5, tax_total_usd=$6, total_amount=$7, total_amount_usd=$8,
        remaining_amount=$9, remaining_amount_usd=$10, payment_status=$11, updated_by_user_id=$12, updated_at=now()
      WHERE id=$1 AND company_id=$2`,
-    [invoiceId, companyId, t.newSubtotal, usd(t.newSubtotal), newTax, usd(newTax), t.newTotal, usd(t.newTotal), remaining, usd(remaining), paymentStatus, userId]);
+    [invoiceId, companyId, t.newSubtotal, usd(t.newSubtotal), newTax, usd(newTax), t.newTotal, usd(t.newTotal), remaining, usd(remaining), paymentStatus, userId, newDiscount, usd(newDiscount)]);
 
   if (pv.willUpdateLedger) {
     const ledgerTotal = usdConverted ? usd(t.newTotal) : t.newTotal;

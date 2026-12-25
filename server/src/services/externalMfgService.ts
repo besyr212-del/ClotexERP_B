@@ -957,7 +957,10 @@ export async function bulkLinkSupplierServices(db: Db, companyId: string, userId
 export async function listServiceInvoices(db: Db, companyId: string, supplierId?: string | null) {
   return (await db.query(
     `SELECT i.id, i.invoice_no, i.source, i.unlinked_reason, i.supplier_id, s.name AS supplier_name, i.supplier_invoice_no, i.supplier_invoice_date::text AS supplier_invoice_date, i.currency_code, i.total::float AS total, i.status, i.revision_no, i.parent_invoice_id, (SELECT pi.invoice_no FROM external_service_invoices pi WHERE pi.id=i.parent_invoice_id) AS parent_invoice_no, i.supplemental_for_job_id, i.supplemental_for_batch_id, i.attachments, i.notes, i.created_at::text AS created_at,
-            (SELECT count(*)::int FROM external_service_billing_lines b WHERE b.invoice_id=i.id) AS lines
+            COALESCE(
+              NULLIF((SELECT count(*)::int FROM external_service_billing_lines b WHERE b.invoice_id=i.id AND b.company_id=i.company_id), 0),
+              (SELECT count(*)::int FROM external_job_services sv WHERE sv.job_id=i.supplemental_for_job_id AND sv.company_id=i.company_id)
+            ) AS lines
        FROM external_service_invoices i JOIN suppliers s ON s.id=i.supplier_id WHERE i.company_id=$1 AND ($2::uuid IS NULL OR i.supplier_id=$2) ORDER BY i.created_at DESC LIMIT 300`, [companyId, supplierId ?? null])).rows;
 }
 

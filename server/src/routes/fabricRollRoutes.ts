@@ -1645,12 +1645,20 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     let intakeOrderNo: string | null = null;
     if (d.intakeOperationId) {
       const opCheck = await pool.query(
-        'SELECT id, status, order_no FROM intake_operations WHERE id=$1 AND company_id=$2',
+        'SELECT id, status, order_no, warehouse_id FROM intake_operations WHERE id=$1 AND company_id=$2',
         [d.intakeOperationId, companyId],
       );
       if (!opCheck.rows.length) return sendError(reply, 404, 'عملية الإدخال غير موجودة', 'NOT_FOUND');
       if (opCheck.rows[0].status !== 'DRAFT') {
         return sendError(reply, 400, 'عملية الإدخال هذه مُنهاة مسبقاً', 'VALIDATION');
+      }
+      if (opCheck.rows[0].warehouse_id && opCheck.rows[0].warehouse_id !== d.warehouseId) {
+        return sendError(
+          reply,
+          409,
+          'مستودع التوب لا يطابق مستودع عملية الإدخال المحددة',
+          'WAREHOUSE_MISMATCH',
+        );
       }
       intakeOrderNo = String(opCheck.rows[0].order_no);
     }
@@ -1814,6 +1822,24 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
         if (!whCheck.rows.length) {
           await client.query('ROLLBACK');
           return sendError(reply, 404, `السطر ${i + 1}: المستودع غير موجود`, 'NOT_FOUND');
+        }
+        if (d.intakeOperationId) {
+          const opCheck = await client.query<{ status: string; warehouse_id: string | null }>(
+            'SELECT status, warehouse_id FROM intake_operations WHERE id=$1 AND company_id=$2',
+            [d.intakeOperationId, companyId],
+          );
+          if (!opCheck.rows.length) {
+            await client.query('ROLLBACK');
+            return sendError(reply, 404, `السطر ${i + 1}: عملية الإدخال غير موجودة`, 'NOT_FOUND');
+          }
+          if (opCheck.rows[0].status !== 'DRAFT') {
+            await client.query('ROLLBACK');
+            return sendError(reply, 400, `السطر ${i + 1}: عملية الإدخال هذه مُنهاة مسبقاً`, 'VALIDATION');
+          }
+          if (opCheck.rows[0].warehouse_id && opCheck.rows[0].warehouse_id !== d.warehouseId) {
+            await client.query('ROLLBACK');
+            return sendError(reply, 409, `السطر ${i + 1}: مستودع التوب لا يطابق مستودع عملية الإدخال المحددة`, 'WAREHOUSE_MISMATCH');
+          }
         }
 
         let barcode = d.barcode?.trim() || null;

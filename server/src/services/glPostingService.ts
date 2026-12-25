@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { ensureCompanyGlCoa, ensureChequePolicyAccounts, ensureChecksPendingCustomerAccount, ensureCompanyOpeningBalanceGlAccount, ensureCompanyInvoiceGlAccounts, ensureCompanyOperatingExpenseCoa, ensureCompanyExternalJobCoa, ensureCompanyInventoryWasteGlAccount, getGlAccountIdByKey, resolveCashboxGlAccountId, GL_KEYS } from './glCoaService.js';
 import { todayYmd } from '../utils/businessDate.js';
+import { assertPeriodOpen } from './accountingPeriodLockService.js';
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -1213,6 +1214,8 @@ export async function insertBalancedJournal(
     }>;
   },
 ): Promise<string> {
+  // فرض قفل الفترة المحاسبية مركزياً لكل القيود (يدوي، فواتير، سندات، مرتجعات، إهلاك، رواتب).
+  await assertPeriodOpen(client, params.companyId, params.entryDate);
   // التوازن لكل عملة على حدة (قيد بعملة المستند لا يُجمع مع عملة أخرى).
   const perCcy = new Map<string, { d: number; c: number }>();
   for (const l of params.lines) {

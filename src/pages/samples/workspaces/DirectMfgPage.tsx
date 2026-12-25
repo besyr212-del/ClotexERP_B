@@ -101,20 +101,32 @@ const ReasonDialog: React.FC<{ title: string; onClose: () => void; onSubmit: (r:
 const DetailDialog: React.FC<{ id: string; onClose: () => void; onChanged: () => void }> = ({ id, onClose, onChanged }) => {
   const { showToast } = useToast();
   const [d, setD] = useState<DmDetail | null>(null); const [reason, setReason] = useState<'hold' | 'cancel' | 'return' | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [spec, setSpec] = useState<Record<string, string>>({}); const [ready, setReady] = useState(''); const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => { const x = await getDirectMfg(id); setD(x); setSpec(Object.fromEntries(Object.entries((x.order.spec as Record<string, unknown>) ?? {}).map(([k, v]) => [k, String(v ?? '')]))); setReady(String(x.order.expectedReadyDate ?? x.order.expected_ready_date ?? '').slice(0, 10)); }, [id]);
-  useLiveRefresh(['samples', 'production'], () => void load());
-  useEffect(() => { void load().catch((e) => showToast({ type: 'error', message: msg(e) })); }, [load, showToast]);
+  const load = useCallback(async () => {
+    setLoadError(null);
+    const x = await getDirectMfg(id);
+    setD(x);
+    setSpec(Object.fromEntries(Object.entries((x.order.spec as Record<string, unknown>) ?? {}).map(([k, v]) => [k, String(v ?? '')])));
+    setReady(String(x.order.expectedReadyDate ?? x.order.expected_ready_date ?? '').slice(0, 10));
+  }, [id]);
+  useLiveRefresh(['samples', 'production'], () => void load().catch(() => {}));
+  useEffect(() => { void load().catch((e) => { const m = msg(e); setLoadError(m); showToast({ type: 'error', message: m }); }); }, [load, showToast]);
   const act = async (fn: () => Promise<unknown>, ok: string) => { if (busy) return; setBusy(true); try { await fn(); showToast({ type: 'success', message: ok }); await load(); onChanged(); } catch (e) { showToast({ type: 'error', message: msg(e) }); } finally { setBusy(false); } };
+  if (loadError) return <Modal title="تعذر تحميل التفاصيل" onClose={onClose}><p className="text-sm text-rose-600">{loadError}</p></Modal>;
   if (!d) return <Modal title="تحميل…" onClose={onClose}><p className="text-sm text-slate-500">…</p></Modal>;
-  const o = d.order as DmRow & Record<string, unknown>; const route = o.route as string[]; const idx = route.indexOf(o.status); const next = idx >= 0 && idx < route.length - 1 ? route[idx + 1] : null;
+  const o = d.order as DmRow & Record<string, unknown>;
+  const route = Array.isArray(o.route) ? (o.route as string[]) : [];
+  const colors = Array.isArray(o.colors) ? (o.colors as DmColor[]) : [];
+  const events = Array.isArray(d.events) ? d.events : [];
+  const idx = route.indexOf(o.status); const next = idx >= 0 && idx < route.length - 1 ? route[idx + 1] : null;
   const closed = ['READY_IN_STOCK', 'CANCELLED'].includes(o.status);
   return (
-    <Modal title={`${o.orderNo} — ${o.materialName}`} onClose={onClose}>
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-sm"><span className={`rounded-full px-2 py-0.5 text-xs ${tone(o.status)}`}>{DM_STATUS_AR[o.status] ?? o.status}</span><span>{o.customer}</span><span>{n3(o.totalQty)} {UNIT_AR[o.unitType]}</span>{o.statusReason && <span className="text-xs text-slate-500">السبب: {o.statusReason}</span>}</div>
-      <ol className="mb-3 flex flex-wrap gap-1 text-xs" data-testid="dm-route">{route.map((s) => <li key={s} className={`rounded px-2 py-0.5 ${s === o.status ? 'bg-indigo-600 text-white' : route.indexOf(s) < idx ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{DM_STATUS_AR[s]}</li>)}</ol>
-      <div className="mb-3 rounded-lg border p-2 text-sm"><b>الألوان:</b> {(o.colors as DmColor[]).map((c) => `${c.name}${c.code ? ` (${c.code})` : ''}: ${n3(c.qty)}`).join('، ') || '—'}
-        <div className="mt-1 rounded bg-amber-50 px-2 py-1 text-amber-800" data-testid="dm-detail-undistributed">كمية غير موزعة على الألوان: <b>{n3(o.undistributedQty)}</b></div></div>
+    <Modal title={`${o.orderNo || o.order_no || ''} — ${o.materialName || o.material_name || ''}`} onClose={onClose}>
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-sm"><span className={`rounded-full px-2 py-0.5 text-xs ${tone(o.status)}`}>{DM_STATUS_AR[o.status] ?? o.status}</span><span>{o.customer || '—'}</span><span>{n3(Number(o.totalQty ?? o.total_qty ?? 0))} {UNIT_AR[o.unitType] ?? ''}</span>{o.statusReason && <span className="text-xs text-slate-500">السبب: {o.statusReason}</span>}</div>
+      <ol className="mb-3 flex flex-wrap gap-1 text-xs" data-testid="dm-route">{route.map((s) => <li key={s} className={`rounded px-2 py-0.5 ${s === o.status ? 'bg-indigo-600 text-white' : route.indexOf(s) < idx ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{DM_STATUS_AR[s] ?? s}</li>)}</ol>
+      <div className="mb-3 rounded-lg border p-2 text-sm"><b>الألوان:</b> {colors.map((c) => `${c.name}${c.code ? ` (${c.code})` : ''}: ${n3(c.qty)}`).join('، ') || '—'}
+        <div className="mt-1 rounded bg-amber-50 px-2 py-1 text-amber-800" data-testid="dm-detail-undistributed">كمية غير موزعة على الألوان: <b>{n3(o.undistributedQty ?? 0)}</b></div></div>
       <details className="mb-3 rounded-lg border p-2" open={o.status === 'AWAITING_TECH'}><summary className="cursor-pointer text-sm font-semibold">المواصفات الفنية</summary>
         <div className="mt-2 grid gap-2 sm:grid-cols-2">{SPEC_FIELDS.map(([k, l]) => <label key={k} className="text-sm">{l}<input className={inputCls} value={spec[k] ?? ''} onChange={(e) => setSpec({ ...spec, [k]: e.target.value })} /></label>)}</div>
         <button type="button" className="mt-2 rounded border px-3 py-1 text-sm" disabled={busy} onClick={() => void act(() => setDirectMfgSpec(id, spec), 'حُفظت المواصفات')}>حفظ المواصفات</button></details>
@@ -127,7 +139,7 @@ const DetailDialog: React.FC<{ id: string; onClose: () => void; onChanged: () =>
         {!closed && o.status !== 'ON_HOLD' && o.status !== 'RETURNED_FOR_EDIT' && <><button type="button" data-testid="dm-hold" className="rounded-lg border px-3 py-1.5 text-sm" onClick={() => setReason('hold')}>تعليق</button><button type="button" className="rounded-lg border px-3 py-1.5 text-sm" onClick={() => setReason('return')}>إرجاع للتعديل</button></>}
         {o.status !== 'READY_IN_STOCK' && o.status !== 'CANCELLED' && <button type="button" className="rounded-lg border border-rose-300 px-3 py-1.5 text-sm text-rose-700" onClick={() => setReason('cancel')}>إلغاء</button>}
       </div>
-      <div className="max-h-48 overflow-auto rounded-lg border text-xs"><table className="w-full"><tbody>{d.events.map((e) => <tr key={e.id} className="border-b last:border-0"><td className="p-1.5 text-slate-500">{fmtDate(e.created_at)}</td><td className="p-1.5">{e.event_type}{e.to_status ? ` → ${DM_STATUS_AR[e.to_status] ?? e.to_status}` : ''}</td><td className="p-1.5">{e.note}</td><td className="p-1.5 text-slate-500">{e.user_name}</td></tr>)}</tbody></table></div>
+      <div className="max-h-48 overflow-auto rounded-lg border text-xs"><table className="w-full"><tbody>{events.map((e) => <tr key={e.id} className="border-b last:border-0"><td className="p-1.5 text-slate-500">{fmtDate(e.created_at)}</td><td className="p-1.5">{e.event_type}{e.to_status ? ` → ${DM_STATUS_AR[e.to_status] ?? e.to_status}` : ''}</td><td className="p-1.5">{e.note}</td><td className="p-1.5 text-slate-500">{e.user_name}</td></tr>)}</tbody></table></div>
       {reason && <ReasonDialog title={reason === 'hold' ? 'تعليق الطلبية' : reason === 'cancel' ? 'إلغاء الطلبية' : 'إرجاع للتعديل'} onClose={() => setReason(null)}
         onSubmit={async (r) => { await act(() => reasonActionDirectMfg(id, reason, r), 'تم'); setReason(null); }} />}
     </Modal>

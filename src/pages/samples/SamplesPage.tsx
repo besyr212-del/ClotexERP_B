@@ -61,7 +61,7 @@ export const SamplesPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-2xl font-bold text-slate-900"><FlaskConical className="h-7 w-7 text-indigo-600" />{tx('العينات والتطوير')}</h2>
         <div className="flex gap-2"><button type="button" data-testid="samples-export-btn" onClick={() => exportRows(rows)} className="rounded-lg border px-3 py-2 text-sm">{tx('تصدير Excel')}</button><button type="button" data-testid="my-tasks-btn" onClick={() => setPanel('tasks')} className="rounded-lg border px-3 py-2 text-sm">{tx('مهامي')}</button><button type="button" data-testid="samples-report-btn" onClick={() => setPanel('report')} className="rounded-lg border px-3 py-2 text-sm">{tx('التقارير')}</button></div>
-        {canManage && <button type="button" data-testid="new-sample-btn" onClick={() => setCreating(true)} className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700"><Plus className="h-4 w-4" />{tx('تسجيل عينة')}</button>}
+        {canManage && <button type="button" data-testid="new-sample-btn" onClick={() => setCreating(true)} className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 font-bold text-white shadow-sm hover:bg-indigo-700"><Plus className="h-4 w-4" />{tx('عينة جديدة')}</button>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative"><Search className="pointer-events-none absolute right-2 top-2.5 h-4 w-4 text-slate-400" />
@@ -316,19 +316,24 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; canEditFile: bool
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [d, setD] = useState<SampleDetail | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<'overview' | 'file' | 'branches' | 'tasks' | 'flow' | 'contacts' | 'custody' | 'history'>('overview');
-  const reload = useCallback(async () => { try { setD(await getSample(id)); } catch (e) { showToast({ type: 'error', message: msg(e) }); } }, [id, showToast]);
+  const reload = useCallback(async () => { try { setLoadError(null); setD(await getSample(id)); } catch (e) { const m = msg(e); setLoadError(m); showToast({ type: 'error', message: m }); } }, [id, showToast]);
   useLiveRefresh(['samples', 'orders', 'production'], () => void reload());
   useEffect(() => { void reload(); }, [reload]);
   const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); showToast({ type: 'success', message: ok }); await reload(); } catch (e) { showToast({ type: 'error', message: msg(e) }); } };
+  if (loadError) return <Modal title={tx('تعذر تحميل العينة')} onClose={onClose}><div className="text-sm text-rose-600">{loadError}</div></Modal>;
   if (!d) return <Modal title={tx('العينة')} onClose={onClose}><div className="text-sm text-slate-500">{tx('جارٍ التحميل…')}</div></Modal>;
-  const s = d.sample; const cur = d.versions[d.versions.length - 1];
+  const s = d.sample;
+  const versions = Array.isArray(d.versions) ? d.versions : [];
+  const orders = Array.isArray(d.orders) ? d.orders : [];
+  const cur = versions.length > 0 ? versions[versions.length - 1] : undefined;
   const closed = ['CONVERTED', 'ARCHIVED'].includes(s.status);
-  const editable = canEditFile && !closed && cur.customer_decision === 'PENDING';
+  const editable = canEditFile && !closed && cur?.customer_decision === 'PENDING';
   return (
-    <Modal wide title={`${s.sample_no} — ${s.material_name || 'عينة'} · ${STATUS_LABELS[s.status]}`} onClose={onClose}>
+    <Modal wide title={`${s.sample_no} — ${s.material_name || 'عينة'} · ${STATUS_LABELS[s.status] ?? s.status}`} onClose={onClose}>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-        <span className="font-mono">{s.barcode}</span><span>{s.party_name ?? '—'}</span><span>{SOURCE_LABELS[s.source_kind]}</span>
+        <span className="font-mono">{s.barcode}</span><span>{s.party_name ?? '—'}</span><span>{SOURCE_LABELS[s.source_kind] ?? s.source_kind}</span>
         <select data-testid="sample-print" className="rounded border px-1 py-0.5" value="" onChange={(e) => { if (e.target.value) void printSampleDocument(d, e.target.value as SampleDoc); }}>
           <option value="">{tx('طباعة…')}</option>{(Object.keys(SAMPLE_DOC_LABELS) as SampleDoc[]).map((k) => <option key={k} value={k}>{SAMPLE_DOC_LABELS[k]}</option>)}</select>
         <select data-testid="sample-xlsx" className="rounded border px-1 py-0.5" value="" onChange={(e) => { const k = e.target.value as SampleXlsxDoc; if (k) void downloadSampleXlsx(id, k).catch((er) => showToast({ type: 'error', message: msg(er) })); }}>
@@ -338,7 +343,7 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; canEditFile: bool
           if (e.target.value === 'wa') window.open(whatsappShareUrl(t), '_blank', 'noopener');
           else if (e.target.value === 'mail') window.location.href = emailShareUrl(`${tx('عينة')} ${s.sample_no}`, t);
         }}><option value="">{tx('مشاركة…')}</option><option value="wa">{tx('واتساب')}</option><option value="mail">{tx('بريد إلكتروني')}</option></select>
-        {d.orders.map((o) => <button key={o.id} type="button" className="text-indigo-700 underline" onClick={() => navigate(`/orders?order=${o.id}`)}>طلبية {o.order_no}</button>)}
+        {orders.map((o) => <button key={o.id} type="button" className="text-indigo-700 underline" onClick={() => navigate(`/orders?order=${o.id}`)}>طلبية {o.order_no}</button>)}
       </div>
       <div className="mb-3 flex gap-2 border-b">{([['overview', tx('نظرة عامة')], ['file', tx('الملف الفني والإصدارات')], ['branches', tx('التفرعات')], ['tasks', tx('المهام')], ['flow', tx('دورة العمل')], ['contacts', tx('التواصل والمتابعة')], ['custody', tx('العهدة والمكان')], ['history', tx('السجل')]] as const).map(([k, l]) => (
         <button key={k} type="button" onClick={() => setTab(k)} className={`px-3 py-2 text-sm font-bold ${tab === k ? 'border-b-2 border-indigo-600 text-indigo-700' : 'text-slate-500'}`}>{l}</button>))}</div>

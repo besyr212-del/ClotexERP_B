@@ -624,8 +624,18 @@ export async function listPurchaseInvoices(
   const where = conds.join(' AND ');
   const [rows, countRow] = await Promise.all([
     db.query(
-      `SELECT pi.*, s.name AS supplier_name, ${PURCHASE_NEEDS_PRICING_SQL} AS needs_pricing, ${PURCHASE_PRICING_STATE_SQL} AS pricing_state
+      `SELECT pi.*,
+              COALESCE(ret_hdr.returned_amount, 0)::numeric(14,2) AS returned_amount,
+              GREATEST(0, pi.total_amount - pi.paid_amount - COALESCE(ret_hdr.returned_amount, 0))::numeric(14,2) AS remaining_amount,
+              GREATEST(0, COALESCE(pi.total_amount_usd, pi.total_amount) - COALESCE(pi.paid_amount_usd, pi.paid_amount) - COALESCE(ret_hdr.returned_amount_usd, 0))::numeric(14,2) AS remaining_amount_usd,
+              s.name AS supplier_name, ${PURCHASE_NEEDS_PRICING_SQL} AS needs_pricing, ${PURCHASE_PRICING_STATE_SQL} AS pricing_state
        FROM purchase_invoices pi
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(SUM(ri.total_amount), 0) AS returned_amount,
+                COALESCE(SUM(COALESCE(ri.total_amount_usd, ri.total_amount)), 0) AS returned_amount_usd
+         FROM return_invoices ri
+         WHERE ri.company_id = pi.company_id AND ri.original_purchase_invoice_id = pi.id AND ri.status = 'CONFIRMED'
+       ) ret_hdr ON true
        INNER JOIN suppliers s ON s.id = pi.supplier_id AND s.company_id = pi.company_id
        WHERE ${where}
        ORDER BY pi.invoice_date DESC, pi.created_at DESC
@@ -650,8 +660,18 @@ export async function getPurchaseInvoiceById(
   id: string,
 ): Promise<{ header: Record<string, unknown>; lines: Record<string, unknown>[] } | null> {
   const h = await db.query(
-    `SELECT pi.*, s.name AS supplier_name, s.phone AS supplier_phone, s.address AS supplier_address
+    `SELECT pi.*,
+            COALESCE(ret_hdr.returned_amount, 0)::numeric(14,2) AS returned_amount,
+            GREATEST(0, pi.total_amount - pi.paid_amount - COALESCE(ret_hdr.returned_amount, 0))::numeric(14,2) AS remaining_amount,
+            GREATEST(0, COALESCE(pi.total_amount_usd, pi.total_amount) - COALESCE(pi.paid_amount_usd, pi.paid_amount) - COALESCE(ret_hdr.returned_amount_usd, 0))::numeric(14,2) AS remaining_amount_usd,
+            s.name AS supplier_name, s.phone AS supplier_phone, s.address AS supplier_address
      FROM purchase_invoices pi
+     LEFT JOIN LATERAL (
+       SELECT COALESCE(SUM(ri.total_amount), 0) AS returned_amount,
+              COALESCE(SUM(COALESCE(ri.total_amount_usd, ri.total_amount)), 0) AS returned_amount_usd
+       FROM return_invoices ri
+       WHERE ri.company_id = pi.company_id AND ri.original_purchase_invoice_id = pi.id AND ri.status = 'CONFIRMED'
+     ) ret_hdr ON true
      INNER JOIN suppliers s ON s.id = pi.supplier_id AND s.company_id = pi.company_id
      WHERE pi.id=$1 AND pi.company_id=$2`,
     [id, companyId],

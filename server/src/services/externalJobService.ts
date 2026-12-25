@@ -1229,7 +1229,7 @@ export async function createProcessingExternalJob(
     referenceId: jobId,
     referenceNo: jobNo,
     status: isDraft ? 'DRAFT' : 'CONFIRMED',
-    description: `${isDraft ? 'إنشاء مسودة مهمة مصنعية' : 'إنشاء واعتماد مهمة مصنعية'} رقم ${jobNo} (${rollIds.length} ثوب — ${round2(totalM)} م)`,
+    description: `${isDraft ? 'إنشاء مسودة مهمة مصنعية' : 'إنشاء واعتماد مهمة مصنعية'} رقم ${jobNo} (${rollIds.length} ثوب — ${rollsRes.rows[0]?.entry_basis === 'WEIGHT' ? `${round2(totalM)} كغ` : `${round2(totalM)} م`})`,
     after: { jobNo, supplierOrderNo, documentStatus: isDraft ? 'DRAFT' : 'CONFIRMED', rolls: rollIds.length, totalM: round2(totalM), totalKg: round2(totalKg) },
     eventKey: `EJ_CR:${jobId}`,
   });

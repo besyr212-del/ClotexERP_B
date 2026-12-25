@@ -182,6 +182,8 @@ export const ReturnInvoices = () => {
     [],
   );
   const [sourceLines, setSourceLines] = useState<SourceInvoiceLineForReturn[]>([]);
+  const [sourceHeader, setSourceHeader] = useState<{ subtotal: number; discountTotal: number; taxTotal: number } | null>(null);
+  const [quickBarcode, setQuickBarcode] = useState('');
   const [lineReturns, setLineReturns] = useState<Record<string, { qty: string; returnReason: string; rollId: string }>>(
     {},
   );
@@ -307,7 +309,18 @@ export const ReturnInvoices = () => {
       };
     }
     setLineReturns(init);
-    const h = res.data.header as { currency_code?: string; exchange_rate_to_usd?: number | string };
+    const h = res.data.header as {
+      currency_code?: string;
+      exchange_rate_to_usd?: number | string;
+      subtotal?: number | string;
+      discount_total?: number | string;
+      tax_total?: number | string;
+    };
+    setSourceHeader({
+      subtotal: Number(h.subtotal ?? 0) || 0,
+      discountTotal: Number(h.discount_total ?? 0) || 0,
+      taxTotal: Number(h.tax_total ?? 0) || 0,
+    });
     if (h.currency_code) setFormCurrencyCode(h.currency_code as SupportedCurrencyCode);
     if (h.exchange_rate_to_usd != null) setFormExchangeRateToUsd(String(h.exchange_rate_to_usd));
   };
@@ -415,8 +428,8 @@ export const ReturnInvoices = () => {
       exchangeRateToUsd: rate,
       // مرتجع غير مرتبط بفاتورة: يبقى بعملته بلا معادل دولار؛ المرتبط يرث قاعدة فاتورته من الخادم.
       convertToUsd: linkMode === 'linked' ? undefined : formCurrencyCode === 'USD',
-      discountTotal,
-      taxTotal,
+      discountTotal: linkMode === 'linked' && !(discountTotal > 0) ? undefined : discountTotal,
+      taxTotal: linkMode === 'linked' && !(taxTotal > 0) ? undefined : taxTotal,
       notes: formNotes.trim() || null,
       returnDate: formReturnDate || undefined,
       reason: formReason.trim() || null,
@@ -425,11 +438,27 @@ export const ReturnInvoices = () => {
     };
   };
 
+  let draftSubtotal = 0;
+  let previewDiscount = Number(formDiscount) || 0;
+  let previewTax = Number(formTax) || 0;
   let draftTotal: number | null = null;
+  let isAutoProratedDiscount = false;
+  let isAutoProratedTax = false;
   try {
     const p = buildPayload();
-    const sub = p.lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
-    draftTotal = Math.round((sub - (Number(formDiscount) || 0) + (Number(formTax) || 0)) * 100) / 100;
+    draftSubtotal = p.lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
+    if (linkMode === 'linked' && sourceHeader && sourceHeader.subtotal > 0) {
+      const ratio = Math.min(1, draftSubtotal / sourceHeader.subtotal);
+      if (!(Number(formDiscount) > 0) && sourceHeader.discountTotal > 0) {
+        previewDiscount = Math.round(sourceHeader.discountTotal * ratio * 100) / 100;
+        isAutoProratedDiscount = true;
+      }
+      if (!(Number(formTax) > 0) && sourceHeader.taxTotal > 0) {
+        previewTax = Math.round(sourceHeader.taxTotal * ratio * 100) / 100;
+        isAutoProratedTax = true;
+      }
+    }
+    draftTotal = Math.round((draftSubtotal - previewDiscount + previewTax) * 100) / 100;
   } catch {
     draftTotal = null;
   }
@@ -1187,6 +1216,45 @@ export const ReturnInvoices = () => {
               return <EntryTotals rolls={rows.length} meters={meters} kg={kg} label="مجموع المرتجَع" />;
             })()}
             {linkMode === 'linked' && sourceLines.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <label className="text-xs font-medium text-slate-700 whitespace-nowrap">مسح باركود التوب السريع:</label>
+                <input
+                  type="text"
+                  value={quickBarcode}
+                  onChange={(e) => setQuickBarcode(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter') return;
+                    e.preventDefault();
+                    const code = quickBarcode.trim();
+                    if (!code) return;
+                    const found = sourceLines.find(
+                      (ln) => String((ln as { roll_barcode?: string | null; barcode?: string | null }).roll_barcode ?? (ln as { barcode?: string | null }).barcode ?? '').trim().toLowerCase() === code.toLowerCase(),
+                    );
+                    if (!found) {
+                      showToast({ type: 'error', message: `لم يُعثر على توب بالباركود ${code} ضمن هذه الفاتورة` });
+                      return;
+                    }
+                    const avail = Math.max(0, Number((found as { available_to_return?: number | string }).available_to_return ?? (Number(found.quantity) - Number((found as { returned_quantity?: number | string }).returned_quantity ?? 0))));
+                    if (avail <= 0) {
+                      showToast({ type: 'error', message: `التوب ${code} مُرجَع بالكامل مسبقاً` });
+                      return;
+                    }
+                    setLineReturns((prev) => ({
+                      ...prev,
+                      [found.id]: {
+                        ...(prev[found.id] ?? { qty: '', returnReason: '', rollId: found.fabric_roll_id ?? '' }),
+                        qty: String(avail),
+                      },
+                    }));
+                    setQuickBarcode('');
+                    showToast({ type: 'success', message: `تم تحديد التوب ${code} (${avail})` });
+                  }}
+                  placeholder="امسح أو اكتب باركود التوب واضغط Enter"
+                  className="flex-1 min-w-[180px] rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                />
+              </div>
+            )}
+            {linkMode === 'linked' && sourceLines.length > 0 && (
               <div className="border rounded-lg overflow-x-auto">
                 <table className="w-full text-xs min-w-[640px]">
                   <thead className="bg-slate-100">
@@ -1452,9 +1520,27 @@ export const ReturnInvoices = () => {
             </div>
 
             {draftTotal != null && (
-              <p className="text-sm font-semibold text-slate-800">
-                {t('formModal.draftTotalApprox', { total: draftTotal.toFixed(2), currency: formCurrencyCode })}
-              </p>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 space-y-1">
+                <div className="flex justify-between">
+                  <span>المجموع الفرعي:</span>
+                  <span className="font-mono">{draftSubtotal.toFixed(2)} {formCurrencyCode}</span>
+                </div>
+                {(previewDiscount > 0 || isAutoProratedDiscount) && (
+                  <div className="flex justify-between text-amber-800">
+                    <span>الخصم{isAutoProratedDiscount ? ' (تناسبي تلقائي)' : ''}:</span>
+                    <span className="font-mono">-{previewDiscount.toFixed(2)} {formCurrencyCode}</span>
+                  </div>
+                )}
+                {(previewTax > 0 || isAutoProratedTax) && (
+                  <div className="flex justify-between text-blue-800">
+                    <span>الضريبة{isAutoProratedTax ? ' (تناسبية تلقائية)' : ''}:</span>
+                    <span className="font-mono">+{previewTax.toFixed(2)} {formCurrencyCode}</span>
+                  </div>
+                )}
+                <p className="pt-1 border-t border-slate-200 text-sm font-semibold text-slate-900">
+                  {t('formModal.draftTotalApprox', { total: draftTotal.toFixed(2), currency: formCurrencyCode })}
+                </p>
+              </div>
             )}
             </div>
 

@@ -1147,19 +1147,21 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
         usdConverted: row.usd_converted !== false,
       });
 
-      await insertAuditLog(client, {
-        companyId,
-        userId,
-        action: 'VOUCHER_CONFIRMED',
-        entityType: 'voucher',
-        entityId: id,
-        details: {
-          voucherNo: row.voucher_no,
-          amount: Number(row.amount),
-          currencyCode: voucherCurrencyCode,
-          paymentMethod: row.payment_method,
-        },
-      });
+      if (row.party_type !== 'CUSTOMER' && row.party_type !== 'SUPPLIER') {
+        await insertAuditLog(client, {
+          companyId,
+          userId,
+          action: 'VOUCHER_CONFIRMED',
+          entityType: 'voucher',
+          entityId: id,
+          details: {
+            voucherNo: row.voucher_no,
+            amount: Number(row.amount),
+            currencyCode: voucherCurrencyCode,
+            paymentMethod: row.payment_method,
+          },
+        });
+      }
       await client.query('COMMIT');
       return reply.send({ ok: true, data: { id, status: 'CONFIRMED' } });
     } catch (error) {

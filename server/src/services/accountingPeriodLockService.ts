@@ -13,7 +13,10 @@ export async function assertPeriodOpen(db: Db, companyId: string, date: string |
   if (!date) return;
   const lock = await getPeriodLock(db, companyId);
   if (lock.lockedThrough && date.slice(0, 10) <= lock.lockedThrough) {
-    throw Object.assign(new Error(`الفترة المحاسبية مقفلة حتى ${lock.lockedThrough}؛ لا يُسمح بحركة بتاريخ ${date.slice(0, 10)}`), { code: 'VALIDATION' });
+    throw Object.assign(
+      new Error(`الفترة المحاسبية مقفلة حتى ${lock.lockedThrough}؛ لا يُسمح بحركة بتاريخ ${date.slice(0, 10)}`),
+      { code: 'PERIOD_LOCKED', statusCode: 409 },
+    );
   }
 }
 

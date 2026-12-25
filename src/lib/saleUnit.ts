@@ -45,14 +45,18 @@ export type RollSaleUnitResult = {
 export function resolveRollSaleUnit(i: RollSaleUnitInput): RollSaleUnitResult {
   const unit = normalizeItemUnit(i.itemUnit);
   const byWeight = String(i.entryBasis ?? '').toUpperCase() === 'WEIGHT';
+  if (byWeight) {
+    // KG-02: توب الوزن يُباع دائماً بالكيلو (even if fabric_items.unit remained on default 'meter').
+    const q = pos(i.actualWeightKg) || pos(i.lengthM) || pos(i.calculatedWeightKg);
+    return { unit: 'kg', quantity: q || null, blocked: false, warning: q ? null : 'وزن هذا التوب غير مسجّل: أدخل الوزن الصافي لإتمام البيع بالكيلو.' };
+  }
   if (!unit) return { unit: null, quantity: null, blocked: true, warning: 'وحدة الخامة غير معرّفة (متر/كيلو): عرّفها في بيانات الخامة قبل بيع هذا التوب.' };
   if (unit === 'meter') {
-    if (byWeight) return { unit, quantity: null, blocked: true, warning: 'هذا التوب مُدخل بالوزن لكن وحدة خامته «متر»: صحّح بيانات الخامة أو التوب قبل بيعه. لم تُبدَّل الوحدة تلقائياً.' };
     const q = pos(i.lengthM);
     return { unit, quantity: q || null, blocked: false, warning: q ? null : 'طول هذا التوب غير مسجّل: أدخل الطول لإتمام البيع بالمتر. لم تُبدَّل الوحدة تلقائياً.' };
   }
-  // خامة بالكيلو: توب الوزن كميته length_m (كغ). توب الطول يُباع كاملاً بوزنه الصافي الفعلي (أو المحسوب)، ويُخصم طوله كاملاً.
-  const q = byWeight ? pos(i.lengthM) : pos(i.actualWeightKg) || pos(i.calculatedWeightKg);
+  // خامة بالكيلو: توب الطول يُباع كاملاً بوزنه الصافي الفعلي (أو المحسوب)، ويُخصم طوله كاملاً.
+  const q = pos(i.actualWeightKg) || pos(i.calculatedWeightKg);
   return { unit, quantity: q || null, blocked: false, warning: q ? null : 'وزن هذا التوب غير مسجّل: أدخل الوزن الصافي لإتمام البيع بالكيلو. لم تُبدَّل الوحدة تلقائياً.' };
 }
 

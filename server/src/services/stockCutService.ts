@@ -50,16 +50,17 @@ export async function insertChildRoll(
   p: { length: number; wActual: number | null; wCalc: number | null; note: string; hold?: string | null; disposition?: string | null },
 ): Promise<{ id: string; barcode: string }> {
   const barcode = await generateBarcode(client, companyId);
+  const childBasis = roll.entry_basis === 'WEIGHT' ? 'WEIGHT' : 'LENGTH';
   const ins = (await client.query<{ id: string }>(
     `INSERT INTO fabric_rolls (company_id, barcode, item_id, color_id, variant_id, supplier_id, warehouse_id, location_id, length_m, width_cm, gsm,
         calculated_weight_kg, actual_weight_kg, unit_cost, currency_code, batch_no, container_no, purchase_invoice_no, supplier_roll_ref, status, notes,
         created_by_user_id, lot_no, entry_basis, purchase_invoice_id, purchase_invoice_line_id, intake_operation_id, import_batch_id, opening_balance_id, cut_from_roll_id,
         inspection_hold_ref, inspection_hold_at, inspection_disposition)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'AVAILABLE',$20,$21,$22,'LENGTH',$23,$24,$25,$26,$27,$28,$29,CASE WHEN $29::text IS NULL THEN NULL ELSE now() END,$30) RETURNING id`,
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'AVAILABLE',$20,$21,$22,$31,$23,$24,$25,$26,$27,$28,$29,CASE WHEN $29::text IS NULL THEN NULL ELSE now() END,$30) RETURNING id`,
     [companyId, barcode, roll.item_id, roll.color_id, roll.variant_id, roll.supplier_id, roll.warehouse_id, roll.location_id, p.length, roll.width_cm, roll.gsm,
       p.wCalc, p.wActual, roll.unit_cost, roll.currency_code, roll.batch_no, roll.container_no, roll.purchase_invoice_no, roll.supplier_roll_ref,
       p.note, userId, roll.lot_no, roll.purchase_invoice_id, roll.purchase_invoice_line_id, roll.intake_operation_id, roll.import_batch_id, roll.opening_balance_id, roll.id,
-      p.hold ?? null, p.disposition ?? null])).rows[0];
+      p.hold ?? null, p.disposition ?? null, childBasis])).rows[0];
   return { id: ins.id, barcode };
 }
 
@@ -117,17 +118,18 @@ export async function createStockCut(
     if (!roll) throw err(`${tag}: غير موجود`, 'NOT_FOUND');
     const label = `التوب ${roll.barcode}`;
     if (opts.warehouseScope && !opts.warehouseScope.includes(String(roll.warehouse_id).toLowerCase())) throw err(`${label}: هذا المستودع غير مخصّص لحسابك`);
-    if (roll.entry_basis === 'WEIGHT') throw err(`${label}: مُدخل بالوزن (كيلو) — القص المخزني للأتواب بالمتر فقط`);
+    const isWeightRoll = roll.entry_basis === 'WEIGHT';
+    const unitLabel = isWeightRoll ? 'كغ' : 'م';
     if (roll.status === 'RESERVED') throw err(`${label}: محجوز — راجع ارتباطات الحجز أولاً؛ لا يُقصّ ولا يُحرَّر حجزه تلقائياً`, 'INVALID_STOCK');
     if (roll.status !== 'AVAILABLE') throw err(`${label}: حالته ${roll.status} وليس متاحاً للقص`, 'INVALID_STOCK');
     await assertNoQualityHold(client, companyId, roll.id);
-    const len = round3(Number(roll.length_m));
-    if (!(len > EPS)) throw err(`${label}: لا يوجد رصيد متر`);
+    const len = round3(Number(isWeightRoll ? (Number(roll.actual_weight_kg) || Number(roll.length_m)) : roll.length_m));
+    if (!(len > EPS)) throw err(`${label}: لا يوجد رصيد ${unitLabel}`);
     let plan: number[];
     try { plan = planPieces(len, cut.pieces); } catch (e) { throw err(`${label}: ${(e as Error).message}`); }
 
-    const actual = roll.actual_weight_kg === null ? null : Number(roll.actual_weight_kg);
-    const calc = roll.calculated_weight_kg === null ? null : Number(roll.calculated_weight_kg);
+    const actual = isWeightRoll ? len : (roll.actual_weight_kg === null ? null : Number(roll.actual_weight_kg));
+    const calc = isWeightRoll ? null : (roll.calculated_weight_kg === null ? null : Number(roll.calculated_weight_kg));
     const wActual = splitProportional(actual, plan), wCalc = splitProportional(calc, plan);
     const wView = (i: number) => wActual[i] ?? wCalc[i] ?? null;
 
@@ -136,9 +138,9 @@ export async function createStockCut(
       `UPDATE fabric_rolls SET length_m=$3, actual_weight_kg=$4, calculated_weight_kg=$5, updated_at=now() WHERE id=$1 AND company_id=$2`,
       [roll.id, companyId, plan[0], wActual[0], wCalc[0]]);
     await client.query(
-      `INSERT INTO inventory_movements (company_id, roll_id, movement_type, old_status, new_status, length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id)
-       VALUES ($1,$2,'CUT','AVAILABLE','AVAILABLE',$3,'STOCK_CUT',$4,$5,$6,$7)`,
-      [companyId, roll.id, round3(plan[0] - len), disp.id, dispatchNo, `قص مخزني ${dispatchNo}: ${len} م ← ${plan[0]} م (${plan.length} قطع)${d.reason ? ` — ${d.reason}` : ''}`, userId]);
+      `INSERT INTO inventory_movements (company_id, roll_id, movement_type, old_status, new_status, length_delta_m, weight_delta_kg, reference_type, reference_id, reference_no, notes, created_by_user_id)
+       VALUES ($1,$2,'CUT','AVAILABLE','AVAILABLE',$3,$4,'STOCK_CUT',$5,$6,$7,$8)`,
+      [companyId, roll.id, round3(plan[0] - len), isWeightRoll ? round3(plan[0] - len) : null, disp.id, dispatchNo, `قص مخزني ${dispatchNo}: ${len} ${unitLabel} ← ${plan[0]} ${unitLabel} (${plan.length} قطع)${d.reason ? ` — ${d.reason}` : ''}`, userId]);
     await client.query(
       `INSERT INTO stock_cut_lines (dispatch_id, company_id, original_roll_id, original_barcode, length_before_m, weight_before_kg, piece_roll_id, piece_barcode, piece_seq, is_original, length_after_m, weight_after_kg)
        VALUES ($1,$2,$3,$4,$5,$6,$3,$4,1,true,$7,$8)`, [disp.id, companyId, roll.id, roll.barcode, len, actual ?? calc, plan[0], wView(0)]);
@@ -150,9 +152,9 @@ export async function createStockCut(
       const barcode = child.barcode;
       const ins = { id: child.id };
       await client.query(
-        `INSERT INTO inventory_movements (company_id, roll_id, movement_type, old_status, new_status, length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id)
-         VALUES ($1,$2,'CUT',NULL,'AVAILABLE',$3,'STOCK_CUT',$4,$5,$6,$7)`,
-        [companyId, ins.id, plan[i], disp.id, dispatchNo, `قطعة ${i + 1} من قص مخزني للتوب ${roll.barcode} بطول ${plan[i]} م`, userId]);
+        `INSERT INTO inventory_movements (company_id, roll_id, movement_type, old_status, new_status, length_delta_m, weight_delta_kg, reference_type, reference_id, reference_no, notes, created_by_user_id)
+         VALUES ($1,$2,'CUT',NULL,'AVAILABLE',$3,$4,'STOCK_CUT',$5,$6,$7,$8)`,
+        [companyId, ins.id, plan[i], isWeightRoll ? plan[i] : null, disp.id, dispatchNo, `قطعة ${i + 1} من قص مخزني للتوب ${roll.barcode} بكمية ${plan[i]} ${unitLabel}`, userId]);
       await client.query(
         `INSERT INTO stock_cut_lines (dispatch_id, company_id, original_roll_id, original_barcode, length_before_m, weight_before_kg, piece_roll_id, piece_barcode, piece_seq, is_original, length_after_m, weight_after_kg)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,false,$10,$11)`, [disp.id, companyId, roll.id, roll.barcode, len, actual ?? calc, ins.id, barcode, i + 1, plan[i], wView(i)]);

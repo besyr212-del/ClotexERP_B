@@ -428,11 +428,13 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
         length_m: string;
         width_cm: string | null;
         gsm: string | null;
+        actual_weight_kg: string | null;
+        calculated_weight_kg: string | null;
         unit_cost: string | null;
         currency_code: string | null;
         entry_basis: string | null;
       }>(
-        `SELECT id, barcode, warehouse_id, location_id, status, length_m, width_cm, gsm, unit_cost, currency_code, entry_basis
+        `SELECT id, barcode, warehouse_id, location_id, status, length_m, width_cm, gsm, actual_weight_kg, calculated_weight_kg, unit_cost, currency_code, entry_basis
          FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) ORDER BY id ASC FOR UPDATE`,
         [companyId, rollIds],
       );
@@ -523,22 +525,31 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
           );
         } else {
           const newLen = Math.max(0, len - wasteLen);
+          const curActW = cur.actual_weight_kg != null ? parseFloat(cur.actual_weight_kg) : null;
+          const curCalcW = cur.calculated_weight_kg != null ? parseFloat(cur.calculated_weight_kg) : null;
+          const ratio = len > 0 ? Math.min(1, wasteLen / len) : 0;
+          const actWDelta = curActW != null && curActW > 0 ? Math.round(curActW * ratio * 1000) / 1000 : null;
           const calcWt = calcWeight(
             newLen,
             cur.width_cm != null ? parseFloat(cur.width_cm) : null,
             cur.gsm != null ? parseFloat(cur.gsm) : null,
           );
+          const calcWDelta = curCalcW != null && calcWt != null ? Math.round(Math.max(0, curCalcW - calcWt) * 1000) / 1000 : null;
+          const wDeltaForMov = actWDelta != null ? -actWDelta : (calcWDelta != null ? -calcWDelta : null);
           const fullyDepleted = newLen <= 0;
+          const nextActW = fullyDepleted
+            ? (curActW != null ? 0 : null)
+            : (curActW != null && actWDelta != null ? Math.max(0, Math.round((curActW - actWDelta) * 1000) / 1000) : curActW);
 
           await client.query(
             `UPDATE fabric_rolls SET
                length_m = $3,
                calculated_weight_kg = $4,
-               actual_weight_kg = CASE WHEN $5 THEN CASE WHEN actual_weight_kg IS NOT NULL THEN 0 ELSE NULL END ELSE actual_weight_kg END,
+               actual_weight_kg = $6,
                status = CASE WHEN $5 THEN 'DAMAGED'::text ELSE status END,
                updated_at = now()
              WHERE id=$1 AND company_id=$2`,
-            [cur.id, companyId, newLen, calcWt, fullyDepleted],
+            [cur.id, companyId, newLen, calcWt, fullyDepleted, nextActW],
           );
 
           const newStatus = newLen <= 0 ? 'DAMAGED' : cur.status;
@@ -548,10 +559,10 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
                (company_id, roll_id, movement_type,
                 from_warehouse_id, to_warehouse_id,
                 old_status, new_status,
-                length_delta_m,
+                length_delta_m, weight_delta_kg,
                 reference_type, reference_id, reference_no,
                 notes, created_by_user_id)
-             VALUES ($1,$2,'DAMAGE',$3,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+             VALUES ($1,$2,'DAMAGE',$3,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
             [
               companyId,
               cur.id,
@@ -559,6 +570,7 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
               cur.status,
               newStatus,
               -wasteLen,
+              wDeltaForMov,
               'INVENTORY_WASTE',
               id,
               w.waste_no,
@@ -640,8 +652,9 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
           old_status: string | null;
           new_status: string | null;
           length_delta_m: string | null;
+          weight_delta_kg: string | null;
         }>(
-          `SELECT roll_id, from_warehouse_id, old_status, new_status, length_delta_m
+          `SELECT roll_id, from_warehouse_id, old_status, new_status, length_delta_m, weight_delta_kg
              FROM inventory_movements
             WHERE company_id=$1 AND reference_type='INVENTORY_WASTE' AND reference_id=$2 AND movement_type='DAMAGE'
             ORDER BY roll_id ASC`,
@@ -649,8 +662,9 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
         );
         for (const m of movements.rows) {
           const restoreLen = m.length_delta_m != null ? Math.abs(Number(m.length_delta_m)) : 0;
-          const rollCur = await client.query<{ length_m: string; status: string; width_cm: string | null; gsm: string | null }>(
-            'SELECT length_m, status, width_cm, gsm FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE',
+          const restoreWt = m.weight_delta_kg != null ? Math.abs(Number(m.weight_delta_kg)) : 0;
+          const rollCur = await client.query<{ length_m: string; status: string; width_cm: string | null; gsm: string | null; actual_weight_kg: string | null }>(
+            'SELECT length_m, status, width_cm, gsm, actual_weight_kg FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE',
             [m.roll_id, companyId],
           );
           if (!rollCur.rows.length) continue;
@@ -662,16 +676,19 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
             rr.width_cm != null ? parseFloat(rr.width_cm) : null,
             rr.gsm != null ? parseFloat(rr.gsm) : null,
           );
+          const nextActW = rr.actual_weight_kg != null && restoreWt > 0
+            ? Math.round((Number(rr.actual_weight_kg) + restoreWt) * 1000) / 1000
+            : rr.actual_weight_kg != null ? Number(rr.actual_weight_kg) : null;
           await client.query(
-            `UPDATE fabric_rolls SET length_m=$3, calculated_weight_kg=$4, status=$5, updated_at=now() WHERE id=$1 AND company_id=$2`,
-            [m.roll_id, companyId, newLen, calcWt, newStatus],
+            `UPDATE fabric_rolls SET length_m=$3, calculated_weight_kg=$4, actual_weight_kg=$6, status=$5, updated_at=now() WHERE id=$1 AND company_id=$2`,
+            [m.roll_id, companyId, newLen, calcWt, newStatus, nextActW],
           );
           await client.query(
             `INSERT INTO inventory_movements
                (company_id, roll_id, movement_type, from_warehouse_id, to_warehouse_id,
-                old_status, new_status, length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id)
-             VALUES ($1,$2,'STATUS_CHANGE',$3,$3,$4,$5,$6,'INVENTORY_WASTE',$7,$8,$9,$10)`,
-            [companyId, m.roll_id, m.from_warehouse_id, rr.status, newStatus, restoreLen, id, cur.rows[0].waste_no, `عكس إهلاك ${cur.rows[0].waste_no}`, userId],
+                old_status, new_status, length_delta_m, weight_delta_kg, reference_type, reference_id, reference_no, notes, created_by_user_id)
+             VALUES ($1,$2,'STATUS_CHANGE',$3,$3,$4,$5,$6,$7,'INVENTORY_WASTE',$8,$9,$10,$11)`,
+            [companyId, m.roll_id, m.from_warehouse_id, rr.status, newStatus, restoreLen, restoreWt > 0 ? restoreWt : null, id, cur.rows[0].waste_no, `عكس إهلاك ${cur.rows[0].waste_no}`, userId],
           );
         }
         await reverseInventoryWasteGl(client, {

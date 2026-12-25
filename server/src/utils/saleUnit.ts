@@ -20,18 +20,20 @@ export function draftRollSale(r: { barcode?: string | null; entry_basis?: string
   const fail = (m: string): never => { throw Object.assign(new Error(m), { code: 'VALIDATION' }); };
   const byWeight = r.entry_basis === 'WEIGHT';
   const itemUnit = normalizeItemUnit(r.item_unit);
-  if (itemUnit === 'meter' && byWeight) fail(`التوب ${r.barcode ?? ''} مُدخل بالوزن لكن وحدة خامته «متر»: صحّح بيانات الخامة أو التوب قبل بيعه`);
-  const kg = itemUnit ? itemUnit === 'kg' : byWeight;
-  // توب الوزن: length_m = كغ. توب الطول لخامة بالكيلو: يُباع كاملاً بوزنه الفعلي المسجّل (أو المحسوب إن لم يوجد فعلي).
-  const quantity = kg && !byWeight ? Number(r.kg) || 0 : Number(r.length_m) || 0;
-  if (kg && itemUnit && quantity <= 0) fail(`وزن التوب ${r.barcode ?? ''} غير مسجّل: أدخل الوزن الصافي الفعلي لبيعه بالكيلو`);
+  const kg = byWeight || itemUnit === 'kg';
+  // توب الوزن: kg أو length_m = كغ. توب الطول لخامة بالكيلو: يُباع كاملاً بوزنه الفعلي المسجّل (أو المحسوب إن لم يوجد فعلي).
+  const quantity = byWeight
+    ? (Number(r.kg) || Number(r.length_m) || 0)
+    : (kg ? (Number(r.kg) || 0) : (Number(r.length_m) || 0));
+  if (kg && quantity <= 0) fail(`وزن التوب ${r.barcode ?? ''} غير مسجّل: أدخل الوزن الصافي الفعلي لبيعه بالكيلو`);
   return { unit: kg ? 'kg' : 'meter', quantity };
 }
 
-/** هل يُباع/يُحجز التوب بالكيلو؟ وحدة الخامة إن عُرّفت، وإلا أساس إدخال التوب. */
+/** هل يُباع/يُحجز التوب بالكيلو؟ توب الوزن يُباع دائماً بالكيلو، وإلا وحدة الخامة إن عُرّفت. */
 export function rollIsKg(itemUnit: unknown, entryBasis: string | null | undefined): boolean {
+  if (entryBasis === 'WEIGHT') return true;
   const u = normalizeItemUnit(itemUnit);
-  return u ? u === 'kg' : entryBasis === 'WEIGHT';
+  return u === 'kg';
 }
 
 const KG_LIST = "'kg','kgs','kilo','kilogram','كغ','كج','كجم','كيلو','كيلوغرام','كيلوجرام'";

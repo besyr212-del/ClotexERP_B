@@ -360,26 +360,29 @@ export const RollCut: React.FC = () => {
           </button>
         </div>
 
-        {roll && (
+        {roll && (() => {
+          const isKgRoll = (roll as { entry_basis?: string }).entry_basis === 'WEIGHT';
+          const uLabel = isKgRoll ? 'كغ' : 'م';
+          return (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-1 text-sm">
-              {(roll as { entry_basis?: string }).entry_basis === 'WEIGHT' && <div className="rounded bg-amber-50 px-2 py-1 text-xs font-bold text-amber-800">توب مُدخل بالكيلو — القص والسعر بالكيلوغرام</div>}
+              {isKgRoll && <div className="rounded bg-amber-50 px-2 py-1 text-xs font-bold text-amber-800">توب مُدخل بالكيلو — القص والسعر بالكيلوغرام</div>}
               <div className="flex justify-between"><span className="text-slate-500">{t('barcode')}</span><b className="font-mono" dir="ltr">{roll.barcode}</b></div>
               <div className="flex justify-between"><span className="text-slate-500">{t('item')}</span><b>{roll.item_name || '—'}</b></div>
               <div className="flex justify-between"><span className="text-slate-500">{t('color')}</span><b>{roll.color_name_ar || roll.color_code || '—'}</b></div>
               <div className="flex justify-between"><span className="text-slate-500">{t('warehouse')}</span><b>{roll.warehouse_name || '—'}</b></div>
-              <div className="flex justify-between"><span className="text-slate-500">{t('currentLength')}</span><b className="text-indigo-700">{num(currentLength)} م</b></div>
+              <div className="flex justify-between"><span className="text-slate-500">{isKgRoll ? 'الوزن المتاح (كغ)' : t('currentLength')}</span><b className="text-indigo-700">{num(currentLength)} {uLabel}</b></div>
               <div className="flex justify-between"><span className="text-slate-500">{t('status')}</span><b>{roll.status}</b></div>
             </div>
 
             <div className="space-y-3">
               <label className="block">
-                <span className="text-xs font-bold text-slate-600">{t('cutLength')}</span>
+                <span className="text-xs font-bold text-slate-600">{isKgRoll ? 'كمية القص (كغ)' : t('cutLength')}</span>
                 <input type="number" min={0} step={0.01} value={cutLength} onChange={(e) => setCutLength(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" dir="ltr" />
                 {remaining !== null && (
                   <span className={`mt-1 block text-xs font-bold ${remaining < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                    {remaining < 0 ? t('exceedsLength') : t('remainingAfter', { value: num(remaining) })}
+                    {remaining < 0 ? (isKgRoll ? 'الوزن المطلوب يتجاوز المتاح' : t('exceedsLength')) : (isKgRoll ? `المتبقي بعد القص: ${num(remaining)} كغ` : t('remainingAfter', { value: num(remaining) }))}
                   </span>
                 )}
               </label>
@@ -390,7 +393,7 @@ export const RollCut: React.FC = () => {
                 </label>
                 {priceNow && (<>
                 <label className="block">
-                  <span className="text-xs font-bold text-slate-600">{t('unitPrice')}</span>
+                  <span className="text-xs font-bold text-slate-600">{isKgRoll ? 'سعر الكيلو' : t('unitPrice')}</span>
                   <input type="number" min={0} step={0.01} value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" dir="ltr" />
                 </label>
@@ -448,7 +451,8 @@ export const RollCut: React.FC = () => {
               {!batchOwnerOk && <p className="text-xs font-bold text-rose-700">القائمة الحالية لزبون/عملة مختلفين — نفّذها أو أفرغها أولاً.</p>}
             </div>
           </div>
-        )}
+          );
+        })()}
       </section>
 
       {batch.length > 0 && (
