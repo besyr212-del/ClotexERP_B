@@ -202,7 +202,7 @@ export const CartelaDelivery: React.FC = () => {
                 <tr key={l.copy.barcode} className="border-t border-slate-100">
                   <td className="p-2.5 font-mono" dir="ltr">{l.copy.barcode}</td>
                   <td className="p-2.5 font-bold">{l.copy.cartelaTitle}</td>
-                  <td className="p-2.5">{l.copy.artCode}</td>
+                  <td className="p-2.5">{l.copy.designNo || l.copy.artCode}</td>
                   <td className="p-2.5">{l.copy.colorName || l.copy.colorCode || '—'}</td>
                   <td className="p-2.5">
                     {l.copy.poolMode ? (

@@ -17,6 +17,7 @@
   "color.belongsTo": "Bu renk şu malzemeye ait:",
   "color.belongsToHint": "Tüm verilerini burada görmek için malzeme adına tıklayın.",
   "color.noStockForMaterial": "Bu malzemeye bağlı stok sistemde şu anda yok.",
+  "color.noStockForColor": "Bu renk şu anda stokta mevcut değil.",
 
   "roll.sectionTitle": "Barkodla eşleşen top",
   "roll.barcode": "Barkod",

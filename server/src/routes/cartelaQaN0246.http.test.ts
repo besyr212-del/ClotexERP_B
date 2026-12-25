@@ -354,6 +354,36 @@ test(
         assert.equal(correctEv.username, 'Admin EG', 'cross-branch platform admin name must resolve');
         assert.equal(correctEv.details?.before?.colour, 'DOT-TEST MINT', 'old COLOUR must be preserved in audit before');
         assert.ok(events.some((e) => e.action === 'CARTELA_CONVERTED_TO_TREE'), 'cartela_label event must appear');
+
+        // N-0247: editing a color in the taxonomy tree attributes trigger audit_logs row to real employee (not null)
+        const { syncCategoryUpdateToMasterData } = await import('../services/syncCategoryToMasterData.js');
+        const treeClient = await pool.connect();
+        try {
+          await treeClient.query('BEGIN');
+          await syncCategoryUpdateToMasterData(
+            treeClient,
+            tr.co,
+            { id: catC3, parent_id: catC2, name: 'أخضر', code: '' },
+            { id: catC3, parent_id: catC2, name: 'أخضر معدل', code: '' },
+            { preserveBarcodes: true, updateStock: true, updateCartelas: true, userId: tr.userId },
+          );
+          await treeClient.query('COMMIT');
+        } finally {
+          treeClient.release();
+        }
+        const histAfterTree = await app.inject({
+          method: 'GET',
+          url: `/api/cartela/${c1.id}/lifecycle/history`,
+          headers: { authorization: `Bearer ${trToken}` },
+        });
+        assert.equal(histAfterTree.statusCode, 200);
+        const treeEditEv = (histAfterTree.json().data as Array<{
+          action: string;
+          username: string | null;
+          details: { after?: { name_ar?: string } };
+        }>).find((e) => e.action === 'edit' && e.details?.after?.name_ar === 'أخضر معدل');
+        assert.ok(treeEditEv, 'tree color edit trigger event must be recorded');
+        assert.equal(treeEditEv.username, 'Admin TR', 'tree edit must be attributed to real employee, not null/system');
       } finally {
         await app.close();
       }

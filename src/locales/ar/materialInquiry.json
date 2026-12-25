@@ -17,6 +17,7 @@
   "color.belongsTo": "هذا اللون تابع للخامة:",
   "color.belongsToHint": "اضغط على اسم الخامة لعرض كل بياناتها هنا.",
   "color.noStockForMaterial": "لا يوجد مخزون مرتبط بهذه الخامة حالياً بالنظام.",
+  "color.noStockForColor": "هذا اللون غير متوفر حالياً بالمخزون.",
 
   "roll.sectionTitle": "التوب المطابق للباركود",
   "roll.barcode": "الباركود",

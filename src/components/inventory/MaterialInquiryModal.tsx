@@ -501,7 +501,11 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                     {cartela.title || cartela.art_code || '—'}
                   </button>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    {cartelaMaterialHasStock ? t('color.belongsToHint') : t('color.noStockForMaterial')}
+                    {cartelaMaterialHasStock
+                      ? t('color.belongsToHint')
+                      : cartela.color
+                        ? t('color.noStockForColor')
+                        : t('color.noStockForMaterial')}
                   </p>
                 </div>
               ) : (
@@ -516,7 +520,11 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                       {cartela.art_code.trim()}
                     </button>
                     <p className="mt-1 text-[11px] text-slate-500">
-                      {cartelaMaterialHasStock ? t('color.belongsToHint') : t('color.noStockForMaterial')}
+                      {cartelaMaterialHasStock
+                        ? t('color.belongsToHint')
+                        : cartela.color
+                          ? t('color.noStockForColor')
+                          : t('color.noStockForMaterial')}
                     </p>
                   </div>
                 )
