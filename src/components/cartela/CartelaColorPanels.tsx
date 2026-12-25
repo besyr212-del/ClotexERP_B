@@ -94,6 +94,21 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
     setAuditSummary(null);
     try {
       const data = await lookupCartelaScan(value);
+      if (data.color_archived) {
+        const parentState =
+          data.lifecycle === 'active'
+            ? 'فعالة'
+            : data.lifecycle === 'paused'
+              ? 'موقوفة'
+              : data.lifecycle === 'replaced'
+                ? 'مستبدلة'
+                : 'ملغاة';
+        setResult(null);
+        setError(
+          `${data.color_archive_reason || 'باركود لون مؤرشف — غير قابل للاستخدام التشغيلي'} · الكارتيلة ${data.serial_no} ${parentState}`,
+        );
+        return;
+      }
       if(data.lifecycle==='paused'||data.lifecycle==='cancelled'){
         setResult(null);setError(data.serial_no+' · '+(data.lifecycle==='paused'?'موقوفة':'ملغاة')+' · '+data.lifecycle_reason);return;
       }
@@ -133,7 +148,15 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
       settings,
     });
     const adapter = getPrintAdapter();
-    try{await requestCartelaPrint(cartela.id,'طلب طباعة لون '+color.barcode_code)}catch(e){showToast({type:'error',message:String(e)});return}
+    try {
+      await requestCartelaPrint(cartela.id, 'طلب طباعة لون ' + color.barcode_code, {
+        colorIds: [color.id],
+        colorBarcodes: color.barcode_code ? [color.barcode_code] : undefined,
+      });
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : String(e) });
+      return;
+    }
     const printResult = await adapter.print(html, {
       pageSize: 'label',
       widthMm: settings.cellWidthMm,
@@ -725,7 +748,10 @@ export const CartelaColorSwatchesPanel: React.FC<SwatchPanelProps> = ({ cartelaI
         settings,
       });
       const adapter = getPrintAdapter();
-      await requestCartelaPrint(cartelaId,'طلب طباعة لون '+row.barcode_code);
+      await requestCartelaPrint(cartelaId, 'طلب طباعة لون ' + row.barcode_code, {
+        colorIds: [row.id],
+        colorBarcodes: row.barcode_code ? [row.barcode_code] : undefined,
+      });
       const result = await adapter.print(html, {
         pageSize: 'label',
         widthMm: settings.cellWidthMm,

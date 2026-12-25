@@ -120,7 +120,7 @@ export const CartelaDelivery: React.FC = () => {
         rows: copies.map((l) => ({
           barcode: l.copy.barcode,
           cartelaTitle: l.copy.cartelaTitle,
-          artCode: l.copy.artCode,
+          artCode: l.copy.designNo || l.copy.artCode,
           colorName: l.copy.colorName || l.copy.colorCode || null,
           qty: l.qty,
           dueDate: l.dueDate || null,

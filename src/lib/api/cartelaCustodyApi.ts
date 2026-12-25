@@ -9,6 +9,7 @@ export interface ScannedCopy {
   cartelaId: string;
   cartelaTitle: string;
   artCode: string;
+  designNo?: string;
   serialNo: string;
   colorId: string | null;
   colorCode: string | null;

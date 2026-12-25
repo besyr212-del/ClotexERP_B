@@ -417,6 +417,19 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [whFilter]);
 
+  const searchMountedRef = useRef(false);
+  useEffect(() => {
+    if (!searchMountedRef.current) {
+      searchMountedRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void loadList();
+    }, 250);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
+
   useEffect(() => {
     let cancelled = false;
     void generateQrSvg(cartelaQrPayload(form), { size: 96, margin: 2 }).then((svg) => {
@@ -1344,7 +1357,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
             )}
           </div>
 
-          {selectedId && <CartelaLifecycle key={selectedId} id={selectedId} open={id=>void loadOne(id)} refresh={()=>{void loadOne(selectedId);void loadList();}}/>}
+          {selectedId && <CartelaLifecycle key={selectedId} id={selectedId} open={id=>void loadOne(id)} refresh={()=>{void loadOne(selectedId);void loadList();setColorsReload((n)=>n+1);setTreeTick((n)=>n+1);}}/>}
           {selectedId && linkedItemLabel && (
             <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">
               <Link2 className="w-3.5 h-3.5" />
@@ -2037,7 +2050,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
           onChanged={() => { void loadList(); setTreeTick((n) => n + 1); setColorsReload((n) => n + 1); }}
         />
       )}
-      {taxonomyOpen && <TaxonomyManagerModal focusCategoryId={null} onClose={() => { setTaxonomyOpen(false); setTreeTick((n) => n + 1); }} />}
+      {taxonomyOpen && <TaxonomyManagerModal focusCategoryId={null} onClose={() => { setTaxonomyOpen(false); setTreeTick((n) => n + 1); setColorsReload((n) => n + 1); }} />}
 
       {bulkPreview && (
         <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">

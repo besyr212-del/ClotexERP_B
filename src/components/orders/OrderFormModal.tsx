@@ -244,7 +244,7 @@ function applyCartelaToLinePatch(cartela: {
   const widthCm = numericFromCartelaField(cartela.width_value);
   const gsm = numericFromCartelaField(cartela.weight_value);
   const invHit = art ? inventory.find((i) => i.fabricCode.trim().toLowerCase() === art.toLowerCase()) : undefined;
-  const materialName = title || art;
+  const materialName = art || title;
   const fabricCode = design || art;
   const color = cartela.color;
   const colorName = color

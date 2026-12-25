@@ -28,6 +28,7 @@ export type ResolvedCopy = {
   cartelaId: string;
   cartelaTitle: string;
   artCode: string;
+  designNo?: string;
   serialNo: string;
   colorId: string | null;
   colorCode: string | null;
@@ -163,6 +164,7 @@ const COPY_SELECT = `
   SELECT cp.id AS copy_id, cp.barcode, cl.id AS cartela_id,
          CASE WHEN ac.copy_id IS NOT NULL THEN COALESCE(NULLIF(ac.snapshot->>'cartelaTitle', ''), cl.title) ELSE cl.title END AS title,
          CASE WHEN ac.copy_id IS NOT NULL THEN COALESCE(ac.snapshot->>'artCode', ${CARTELA_DISPLAY_CODE_SQL}) ELSE ${CARTELA_DISPLAY_CODE_SQL} END AS art_code,
+         COALESCE(NULLIF(btrim(cl.design_no), ''), '') AS design_no,
          cl.serial_no, cl.lifecycle, cl.lifecycle_reason,
          col.id AS color_id,
          COALESCE(col.color_code, ac.snapshot->>'colorCode', ws.snapshot->>'color_code') AS color_code,
@@ -290,6 +292,7 @@ export async function resolveScan(
       const r = directRes.rows[0];
       const info = {
         barcode: r.barcode as string, cartelaId: r.cartela_id as string, cartelaTitle: r.title as string, artCode: r.art_code as string,
+        designNo: String(r.design_no || '').trim(),
         serialNo: r.serial_no as string, colorId: (r.color_id as string | null) ?? null, colorCode: (r.color_code as string | null) ?? null,
         colorName: (r.color_name as string | null) ?? null,
       };
@@ -377,6 +380,7 @@ export async function resolveScan(
     if (!returning && r.lifecycle !== 'active') throw new CustodyError(r.serial_no+' · '+r.lifecycle_reason,'VALIDATION');
     const info = {
       barcode: r.barcode as string, cartelaId: r.cartela_id as string, cartelaTitle: r.title as string, artCode: r.art_code as string,
+      designNo: String(r.design_no || '').trim(),
       serialNo: r.serial_no as string, colorId: (r.color_id as string | null) ?? null, colorCode: (r.color_code as string | null) ?? null,
       colorName: (r.color_name as string | null) ?? null,
     };
@@ -410,6 +414,7 @@ export async function resolveScan(
   const barcode = String((color ? color.barcode_code : cartela.barcode_code) || '');
   const info = {
     barcode: barcode || scan, cartelaId: cartela.id as string, cartelaTitle: cartela.title as string, artCode: cartela.art_code as string,
+    designNo: String(cartela.design_no || '').trim(),
     serialNo: cartela.serial_no as string, colorId: color ? (color.id as string) : null, colorCode: color ? (color.color_code as string) : null,
     colorName: color ? (color.name_ar as string) : null,
   };

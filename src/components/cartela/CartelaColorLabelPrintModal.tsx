@@ -47,7 +47,14 @@ export const CartelaColorLabelPrintModal: React.FC<Props> = ({ colors, onClose, 
     if (!cells.length) return;
     setBusy(mode);
     try {
-      await Promise.all([...new Set(colors.map(c=>c.cartela_label_id))].map(id=>requestCartelaPrint(id,'طلب طباعة ملصقات الألوان')));
+      const byCartela = new Map<string, { colorIds: string[]; colorBarcodes: string[] }>();
+      for (const c of colors) {
+        const g = byCartela.get(c.cartela_label_id) ?? { colorIds: [], colorBarcodes: [] };
+        g.colorIds.push(c.id);
+        if (c.barcode_code) g.colorBarcodes.push(c.barcode_code);
+        byCartela.set(c.cartela_label_id, g);
+      }
+      await Promise.all([...byCartela.entries()].map(([id, opts]) => requestCartelaPrint(id, 'طلب طباعة ملصقات الألوان', opts)));
       const result = await getPrintAdapter().print(buildCartelaColorLabelsHtml(cells, copies), {
         pageSize: 'label',
         widthMm: CARTELA_COLOR_LABEL_WIDTH_MM,

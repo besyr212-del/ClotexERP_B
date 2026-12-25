@@ -33,6 +33,8 @@ const body = z.object({
   item: z.string().uuid().optional(),
   material: z.string().trim().min(1).max(150).optional(),
   design: z.string().trim().min(1).max(100).optional(),
+  colorIds: z.array(z.string().uuid()).max(500).optional(),
+  colorBarcodes: z.array(z.string().trim().min(1).max(120)).max(500).optional(),
 });
 const norm = (s?: string | null) => s?.trim().toLowerCase() || '';
 const normalizeStage = (s?: string | null): 'RAW' | 'FINISHED' => (s === 'RAW' ? 'RAW' : 'FINISHED');
@@ -100,9 +102,9 @@ export function registerLifecycle(app: FastifyInstance) {
     return {
       data: (
         await getPool().query(
-          `SELECT a.action,a.created_at,a.details,a.user_id,u.username FROM audit_logs a
-      LEFT JOIN users u ON u.id=a.user_id AND u.company_id=a.company_id
-      WHERE a.company_id=$1 AND a.entity_type='cartela' AND a.entity_id=$2 ORDER BY a.created_at DESC`,
+          `SELECT a.action,a.created_at,a.details,a.user_id,COALESCE(NULLIF(u.full_name,''), u.username) AS username FROM audit_logs a
+      LEFT JOIN users u ON u.id=a.user_id
+      WHERE a.company_id=$1 AND a.entity_type IN ('cartela','cartela_label') AND a.entity_id=$2 ORDER BY a.created_at DESC`,
           [req.user!.companyId, id],
         )
       ).rows,
@@ -501,6 +503,13 @@ export function registerLifecycle(app: FastifyInstance) {
               await db.query("SET LOCAL app.cartela_undo = 'off'");
             }
 
+            // N-0246 (03): Clear COLOUR header if it does not match any active color of the new taxonomy (old value stays in audit before).
+            const prevColourNorm = norm(src.colour);
+            const colourStillValid = !prevColourNorm || newSpecs.some(
+              (sp) => norm(sp.nameAr) === prevColourNorm || norm(sp.nameTr) === prevColourNorm || norm(sp.colorCode) === prevColourNorm,
+            );
+            const nextColour = colourStillValid ? String(src.colour ?? '') : '';
+
             // Update cartela header before inserting new colors so tree guard validates against the new fabric_item_id.
             await db.query(
               `UPDATE cartela_labels
@@ -508,6 +517,7 @@ export function registerLifecycle(app: FastifyInstance) {
                       fabric_item_id = $3,
                       art_code = $4,
                       design_no = $5,
+                      colour = $7,
                       title = CASE
                                 WHEN btrim(coalesce(title, '')) = '' OR lower(btrim(title)) = lower(btrim(art_code))
                                 THEN $4
@@ -517,7 +527,7 @@ export function registerLifecycle(app: FastifyInstance) {
                       updated_at = now(),
                       updated_by_user_id = $6
                 WHERE company_id = $1 AND id = $2`,
-              [co, id, targetItem.id, nextArtCode, nextDesignNo, userId],
+              [co, id, targetItem.id, nextArtCode, nextDesignNo, userId, nextColour],
             );
 
             await db.query(
@@ -549,6 +559,19 @@ export function registerLifecycle(app: FastifyInstance) {
                 [co, id, colorNo, spec.colorCode, barcodeCode, spec.nameAr, spec.nameTr, iso.id],
               );
             }
+          }
+        }
+        if (action === 'print' && (d.colorIds?.length || d.colorBarcodes?.length)) {
+          const curColors = await colors(id);
+          if (d.colorIds?.length) {
+            const validIds = new Set(curColors.map((c: { id: string }) => c.id));
+            const staleId = d.colorIds.find((cid) => !validIds.has(cid));
+            if (staleId) throw new Conflict('أحد الألوان المحددة لم يعد مرتبطاً بهذه الكارتيلة — حدّث الصفحة قبل الطباعة');
+          }
+          if (d.colorBarcodes?.length) {
+            const validBcs = new Set(curColors.map((c: { barcode_code: string }) => norm(c.barcode_code)));
+            const staleBc = d.colorBarcodes.find((bc) => !validBcs.has(norm(bc)));
+            if (staleBc) throw new Conflict(`باركود اللون (${staleBc}) غير نشط أو لم يعد مرتبطاً بهذه الكارتيلة`);
           }
         }
         if (action !== 'correct' && action !== 'print') {
