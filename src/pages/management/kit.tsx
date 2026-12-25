@@ -1,4 +1,6 @@
 import { createContext, useContext, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import i18n from '../../i18n/config';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
@@ -13,7 +15,7 @@ export const nf = (n: number | string | null | undefined, d = 0) => {
   return num.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 };
 export const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '—');
-export const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'تعذر التنفيذ');
+export const errMsg = (e: unknown) => (e instanceof Error ? e.message : ((i18n?.language || '').startsWith('tr') ? 'İşlem gerçekleştirilemedi' : 'تعذر التنفيذ'));
 
 export type Tone = 'good' | 'warn' | 'bad' | 'neutral';
 
@@ -71,13 +73,17 @@ export function Section({ title, badge, defaultOpen = true, actions, children }:
 }
 
 export function PeriodBar({ value, onChange }: { value: PeriodQuery; onChange: (p: PeriodQuery) => void }) {
-  const opts: Array<[PeriodKind, string]> = [['today', 'اليوم'], ['yesterday', 'أمس'], ['week', 'الأسبوع'], ['month', 'الشهر'], ['year', 'السنة'], ['custom', 'مخصّص']];
+  const { i18n: reactI18n } = useTranslation();
+  const isTr = (reactI18n?.language || i18n?.language || '').startsWith('tr');
+  const opts: Array<[PeriodKind, string]> = isTr
+    ? [['today', 'Bugün'], ['yesterday', 'Dün'], ['week', 'Hafta'], ['month', 'Ay'], ['year', 'Yıl'], ['custom', 'Özel']]
+    : [['today', 'اليوم'], ['yesterday', 'أمس'], ['week', 'الأسبوع'], ['month', 'الشهر'], ['year', 'السنة'], ['custom', 'مخصّص']];
   return <div className="space-y-1.5">
     <div className="cx-hscroll">{opts.map(([k, l]) => <button key={k} type="button" aria-pressed={value.period === k} className="cx-chip" onClick={() => onChange({ ...value, period: k })}>{l}</button>)}</div>
     {value.period === 'custom' && <div className="flex flex-wrap items-center gap-2 text-sm">
-      <DateInput aria-label="من" value={value.from ?? ''} onChange={(e) => onChange({ ...value, from: e.target.value })} className="cx-input" />
+      <DateInput aria-label={isTr ? 'Başlangıç' : 'من'} value={value.from ?? ''} onChange={(e) => onChange({ ...value, from: e.target.value })} className="cx-input" />
       <span className="cx-muted">→</span>
-      <DateInput aria-label="إلى" value={value.to ?? ''} onChange={(e) => onChange({ ...value, to: e.target.value })} className="cx-input" />
+      <DateInput aria-label={isTr ? 'Bitiş' : 'إلى'} value={value.to ?? ''} onChange={(e) => onChange({ ...value, to: e.target.value })} className="cx-input" />
     </div>}
   </div>;
 }

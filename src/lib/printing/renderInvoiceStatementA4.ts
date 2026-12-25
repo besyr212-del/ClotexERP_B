@@ -192,16 +192,23 @@ export function renderInvoiceStatementA4Html(opts: {
     /** سطر بيع بالكيلو: الكمية المرتجعة بالكيلو (لا تدخل عمود الأمتار). */
     returnedKg: number;
     isReturned: boolean;
+    isFullyReturned: boolean;
     /** وحدة تسعير السطر: تفصل المجموعات والمجاميع بين المتر والكيلو في الفاتورة المختلطة. */
     unit: 'meter' | 'kg';
   };
 
-  const RETURN_EPSILON = 1e-4;
+  const RETURN_EPSILON = 0.0005;
 
   const rawLines: Line[] = (invoice.items || []).map((item) => {
     const q = statementQuantity(item as never);
     const meters = q.meters;
-    const returnedMeters = Math.min(meters, Math.max(0, Number(item.returnedQuantity || 0)));
+    const returnedMeters = item.unitType === 'kg' ? 0 : Math.min(meters, Math.max(0, Number(item.returnedQuantity || 0)));
+    const returnedKg = item.unitType === 'kg'
+      ? Math.min(q.kg, Math.max(0, Number(item.returnedQuantity || 0)))
+      : (meters > 0 && q.kg > 0 ? Math.min(q.kg, q.kg * (returnedMeters / meters)) : 0);
+    const lineQty = item.unitType === 'kg' ? q.kg : meters;
+    const lineReturnedQty = item.unitType === 'kg' ? Math.max(0, Number(item.returnedQuantity || 0)) : returnedMeters;
+    const isFullyReturned = lineQty > RETURN_EPSILON && lineReturnedQty >= lineQty - RETURN_EPSILON;
     return {
       materialName: normalizeText(item.materialName || item.fabricName, '—'),
       designCode: normalizeText(
@@ -221,11 +228,10 @@ export function renderInvoiceStatementA4Html(opts: {
       total: Number(item.total || 0),
       returnedMeters,
       unit: item.unitType === 'kg' ? 'kg' : 'meter',
-      returnedKg: item.unitType === 'kg'
-        ? Math.min(q.kg, Math.max(0, Number(item.returnedQuantity || 0)))
-        : (meters > 0 && q.kg > 0 ? Math.min(q.kg, q.kg * (returnedMeters / meters)) : 0),
+      returnedKg,
       // سطر الكيلو: يُعلَّم مرتجعاً بالكمية المرتجعة (بالكيلو) دون إدخالها في عمود الأمتار
       isReturned: item.unitType === 'kg' ? Number(item.returnedQuantity || 0) > RETURN_EPSILON : returnedMeters > RETURN_EPSILON,
+      isFullyReturned,
     };
   });
 
@@ -264,7 +270,7 @@ export function renderInvoiceStatementA4Html(opts: {
     const totalAmount = rows.reduce((sum, row) => sum + (Number.isFinite(row.total) ? row.total : 0), 0);
     const returnedMeters = rows.reduce((sum, row) => sum + (Number.isFinite(row.returnedMeters) ? row.returnedMeters : 0), 0);
     const returnedKg = rows.reduce((sum, row) => sum + (Number.isFinite(row.returnedKg) ? row.returnedKg : 0), 0);
-    const returnedRollCount = rows.filter((row) => row.isReturned).length;
+    const returnedRollCount = rows.filter((row) => row.isFullyReturned).length;
     return {
       materialName: first.materialName,
       designCode: first.designCode,
