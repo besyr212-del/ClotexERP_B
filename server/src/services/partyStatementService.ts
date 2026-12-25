@@ -104,18 +104,31 @@ function toIsoDate(value: unknown) {
 }
 
 /**
+ * تقريب مالي قياسي متماثل الإشارة إلى خانتين عشريتين (Half-Away-From-Zero).
+ * يعالج أخطاء الفاصلة العائمة (مثل 414321.955 * 100 = 41432195.49999999)
+ * وتناظر الإشارة السالبة (Math.round(-41432195.5) يعطي -41432195 بدلاً من -41432196).
+ */
+export function roundMoney2(value: number): number {
+  if (!Number.isFinite(value) || value === 0) return 0;
+  const sign = value < 0 ? -1 : 1;
+  const scaled = Math.abs(value) * 100;
+  const eps = Number.EPSILON * Math.max(1, scaled) * 4;
+  const rounded = (sign * Math.round(scaled + eps)) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+/**
  * سياسة العملات (بشير، البند 2) — يختار أي زوج أعمدة (الأصلي أم المُحوَّل
- * للدولار) يُستخدَم لحساب الرصيد لصف كشف حساب واحد. دالة صِرفة مُستخرَجة
- * لتكون قابلة للاختبار دون قاعدة بيانات حقيقية — نفس القاعدة المُطبَّقة
- * بـbuildStatement حرفياً، لا منطق جديد، فقط استخراج.
+ * للدولار) يُستخدَم لحساب الرصيد لصف كشف حساب واحد، مع تقريب كل مبلغ
+ * مدين/دائن إلى خانتين عشريتين أولاً قبل جمع الرصيد المتحرك والمجاميع (N-0249).
  */
 export function pickStatementRowAmounts(
   row: Pick<StatementSourceRow, 'debit' | 'credit' | 'debit_usd' | 'credit_usd'>,
   useOriginalCurrency: boolean,
 ): { debit: number; credit: number } {
   return useOriginalCurrency
-    ? { debit: Number(row.debit), credit: Number(row.credit) }
-    : { debit: Number(row.debit_usd), credit: Number(row.credit_usd) };
+    ? { debit: roundMoney2(Number(row.debit)), credit: roundMoney2(Number(row.credit)) }
+    : { debit: roundMoney2(Number(row.debit_usd)), credit: roundMoney2(Number(row.credit_usd)) };
 }
 
 async function loadCustomer(companyId: string, customerId: string) {
@@ -506,7 +519,7 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
   ).rows;
 
   const applyBalance = (balance: number, debit: number, credit: number) =>
-    kind === 'CUSTOMER' ? balance + debit - credit : balance + credit - debit;
+    roundMoney2(kind === 'CUSTOMER' ? balance + debit - credit : balance + credit - debit);
 
   // سياسة العملات (بشير) — البند 2: عند تحديد عملة واحدة صريحة (filters.currency)،
   // كل الصفوف المُعادة بالفعل من نفس تلك العملة فقط (الشرط مطبَّق بـ
@@ -541,11 +554,11 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
   let totalDebit = 0;
   let totalCredit = 0;
   const rows = periodRows.map((row) => {
-    const debitOriginal = Number(row.debit);
-    const creditOriginal = Number(row.credit);
+    const debitOriginal = roundMoney2(Number(row.debit));
+    const creditOriginal = roundMoney2(Number(row.credit));
     const { debit, credit } = pickStatementRowAmounts(row, useOriginalCurrency);
-    totalDebit += debit;
-    totalCredit += credit;
+    totalDebit = roundMoney2(totalDebit + debit);
+    totalCredit = roundMoney2(totalCredit + credit);
     running = applyBalance(running, debit, credit);
     return {
       date: toIsoDate(row.row_date),

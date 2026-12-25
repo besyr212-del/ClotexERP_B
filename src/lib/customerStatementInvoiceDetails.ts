@@ -2,6 +2,7 @@ import { listSalesInvoices, getSalesInvoice } from './api/salesInvoicesApi';
 import { mapSalesInvoiceDetailToInvoice } from './invoiceDbMappers';
 import type { Invoice } from '../types';
 import i18n from '../i18n/config';
+import { roundMoney2 } from './statements/moneyRound';
 
 const t = (key: string) => i18n.t(key, { ns: 'terminology' });
 
@@ -76,6 +77,8 @@ export type AccountStatementSourceRow = {
   documentNo?: string;
   debit?: number;
   credit?: number;
+  debitOriginal?: number;
+  creditOriginal?: number;
   balance?: number;
   sourceType?: string;
   type?: string;
@@ -99,6 +102,8 @@ export type AccountStatementDisplayRow = {
   fabric: StatementFabricGroup | null;
   debit: number;
   credit: number;
+  debitOriginal?: number;
+  creditOriginal?: number;
   balance: number;
   isCustomerDiscount?: boolean;
   /** عملة الحركة الأصلية — أسعار البنود وإجمالي الفاتورة تُعرض بها لا بعملة عرض الكشف. */
@@ -201,8 +206,10 @@ export function flattenAccountStatementDisplayRows(args: {
       detailText: row.type === 'CUSTOMER_DISCOUNT' ? String(row.description || row.notes || '').trim() || undefined : row.cheques?.length ? chequesText(row.cheques) : undefined,
       fabric: null,
       currency: row.currency,
-      debit: Number(row.debit || 0),
-      credit: Number(row.credit || 0),
+      debit: roundMoney2(Number(row.debit || 0)),
+      credit: roundMoney2(Number(row.credit || 0)),
+      debitOriginal: row.debitOriginal != null ? roundMoney2(Number(row.debitOriginal)) : undefined,
+      creditOriginal: row.creditOriginal != null ? roundMoney2(Number(row.creditOriginal)) : undefined,
       sourceType: row.sourceType,
       sourceId: row.sourceId,
       type: row.type,
@@ -215,11 +222,13 @@ export function flattenAccountStatementDisplayRows(args: {
 
   // Preserve the authoritative chronological execution order returned by the server
   // (row_date, opening balance first, actual created_at/changed_at timestamp, document_no).
-  let running = args.openingBalance;
+  let running = roundMoney2(args.openingBalance);
   return pending.map((row) => {
-    running = Math.round((running + (args.creditPositive ? row.credit - row.debit : row.debit - row.credit)) * 100) / 100;
+    const debit = roundMoney2(row.debit);
+    const credit = roundMoney2(row.credit);
+    running = roundMoney2(running + (args.creditPositive ? credit - debit : debit - credit));
     const { sortDate: _sortDate, sortKey: _sortKey, ...display } = row;
-    return { ...display, balance: running };
+    return { ...display, debit, credit, balance: running };
   });
 }
 

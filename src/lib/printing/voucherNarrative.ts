@@ -2,6 +2,16 @@ import i18n from '../../i18n/config';
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, { ns: 'terminology', ...options });
 
+export type VoucherNarrativeCheck = {
+  checkNo?: string | null;
+  bankName?: string | null;
+  dueDate?: string | null;
+};
+
+export type VoucherNarrativeLineMethod = {
+  paymentMethod?: string | null;
+};
+
 export type VoucherNarrativeInput = {
   voucherType: 'RECEIPT' | 'PAYMENT';
   partyName: string;
@@ -12,15 +22,86 @@ export type VoucherNarrativeInput = {
   referenceDocumentNo?: string | null;
   purpose?: string | null;
   description?: string | null;
+  checks?: VoucherNarrativeCheck[] | null;
+  lineMethods?: VoucherNarrativeLineMethod[] | null;
 };
 
-function paymentMethodLabel(method?: string | null): string {
-  const m = String(method ?? 'CASH').trim().toUpperCase();
-  if (m === 'CASH') return t('voucherNarrative.cashOnly');
-  if (m === 'CHECK' || m === 'CHEQUE') return i18n.language === 'ar' ? 'بشيك' : 'çek ile';
-  if (m === 'BANK') return t('voucherNarrative.viaBankTransfer');
-  if (m === 'TRANSFER') return t('voucherNarrative.viaTransfer');
-  return '';
+function formatCheckLabel(checks: VoucherNarrativeCheck[], isAr: boolean): string {
+  const valid = checks.filter((c) => String(c.checkNo ?? '').trim());
+  if (!valid.length) return isAr ? 'بموجب شيك' : 'çek ile';
+  const parts = valid.map((c) => {
+    const no = String(c.checkNo ?? '').trim();
+    const bank = String(c.bankName ?? '').trim();
+    const due = String(c.dueDate ?? '').trim().slice(0, 10);
+    if (isAr) {
+      let s = `رقم ${no}`;
+      if (bank) s += ` — ${bank}`;
+      if (due) s += ` (استحقاق ${due})`;
+      return s;
+    }
+    let s = `${no}`;
+    if (bank) s += ` — ${bank}`;
+    if (due) s += ` (vade ${due})`;
+    return s;
+  });
+  if (isAr) return `بموجب شيك ${parts.join('، ')}`;
+  return `${parts.join(', ')} numaralı çek ile`;
+}
+
+function paymentMethodLabel(input: Pick<VoucherNarrativeInput, 'paymentMethod' | 'checks' | 'lineMethods'>): { label: string; isCashOnly: boolean } {
+  const isAr = i18n.language === 'ar';
+  const checks = (input.checks ?? []).filter((c) => String(c.checkNo ?? '').trim());
+  const normalizedLineMethods = Array.from(
+    new Set(
+      (input.lineMethods ?? [])
+        .map((l) => String(l.paymentMethod ?? '').trim().toUpperCase())
+        .filter(Boolean)
+        .map((m) => (m === 'CHEQUE' ? 'CHECK' : m)),
+    ),
+  );
+
+  // وجود بنود شيك أو تفاصيل شيكات يمنع وصف السند بأنه «نقداً» نهائياً (N-0249).
+  const hasCheck = checks.length > 0 || normalizedLineMethods.includes('CHECK');
+  if (hasCheck) {
+    const otherMethods = normalizedLineMethods.filter((m) => m !== 'CHECK');
+    const checkText = formatCheckLabel(checks, isAr);
+    if (!otherMethods.length) {
+      return { label: checkText, isCashOnly: false };
+    }
+    const otherLabels = otherMethods
+      .map((m) => {
+        if (m === 'CASH') return t('voucherNarrative.cashOnly');
+        if (m === 'BANK') return t('voucherNarrative.viaBankTransfer');
+        if (m === 'TRANSFER') return t('voucherNarrative.viaTransfer');
+        if (m === 'WALLET') return isAr ? 'محفظة' : 'cüzdan ile';
+        return '';
+      })
+      .filter(Boolean);
+    const combined = [...otherLabels, checkText].join(isAr ? ' + ' : ' + ');
+    return { label: combined, isCashOnly: false };
+  }
+
+  if (normalizedLineMethods.length > 1) {
+    const combined = normalizedLineMethods
+      .map((m) => {
+        if (m === 'CASH') return t('voucherNarrative.cashOnly');
+        if (m === 'BANK') return t('voucherNarrative.viaBankTransfer');
+        if (m === 'TRANSFER') return t('voucherNarrative.viaTransfer');
+        if (m === 'WALLET') return isAr ? 'محفظة' : 'cüzdan ile';
+        return '';
+      })
+      .filter(Boolean)
+      .join(' + ');
+    return { label: combined, isCashOnly: false };
+  }
+
+  const m = (normalizedLineMethods[0] ?? String(input.paymentMethod ?? 'CASH').trim().toUpperCase());
+  if (m === 'CASH') return { label: t('voucherNarrative.cashOnly'), isCashOnly: true };
+  if (m === 'CHECK' || m === 'CHEQUE') return { label: isAr ? 'بموجب شيك' : 'çek ile', isCashOnly: false };
+  if (m === 'BANK') return { label: t('voucherNarrative.viaBankTransfer'), isCashOnly: false };
+  if (m === 'TRANSFER') return { label: t('voucherNarrative.viaTransfer'), isCashOnly: false };
+  if (m === 'WALLET') return { label: isAr ? 'محفظة' : 'cüzdan ile', isCashOnly: false };
+  return { label: '', isCashOnly: false };
 }
 
 function formatAmountLabel(amount: number, currencyCode: string): string {
@@ -58,6 +139,7 @@ export function buildVoucherMetaStatement(input: VoucherNarrativeInput): string 
   const desc = String(input.description ?? '').trim();
   if (desc) return desc;
 
+  const { label: payLabel, isCashOnly } = paymentMethodLabel(input);
   const purposeText = purposeLabel(input.purpose);
   const ref = String(input.referenceDocumentNo ?? '').trim();
 
@@ -70,11 +152,13 @@ export function buildVoucherMetaStatement(input: VoucherNarrativeInput): string 
     const party = input.partyName.trim();
     if (purposeText && party) return t('voucherNarrative.metaReceiptNoRefWithPurposeAndParty', { purpose: purposeText, party });
     if (party) return t('voucherNarrative.metaReceiptNoRefWithParty', { party });
+    if (!isCashOnly && payLabel) return payLabel;
     return purposeText || t('voucherNarrative.metaReceiptCashOnly');
   }
   const party = input.partyName.trim();
   if (purposeText && party) return t('voucherNarrative.metaPaymentWithPurposeAndParty', { purpose: purposeText, party });
   if (party) return t('voucherNarrative.metaPaymentWithParty', { party });
+  if (!isCashOnly && payLabel) return payLabel;
   return purposeText || t('voucherNarrative.metaPaymentCashOnly');
 }
 
@@ -82,12 +166,13 @@ export function buildVoucherMetaStatement(input: VoucherNarrativeInput): string 
  * الفقرة الكاملة أسفل السند — النص الذي يريد الاستاذ بشير مراجعته قبل التنفيذ.
  *
  * أمثلة:
- * - قبض: تم استلام مبلغ 110 USD نقداً مقابل كشف الفاتورة رقم FB000006.
+ * - قبض نقدي: تم استلام مبلغ 110 USD نقداً مقابل كشف الفاتورة رقم FB000006.
+ * - قبض بشيك: تم استلام مبلغ 3 USD بموجب شيك رقم CHK1 — بنك ... من السيد ...
  * - صرف: تم صرف مبلغ 350 USD إلى السيد نبيل حمصي من الصندوق الرئيسي.
  */
 export function buildVoucherNarrativeParagraph(input: VoucherNarrativeInput): string {
   const amountLabel = formatAmountLabel(input.amount, input.currencyCode);
-  const payMethod = paymentMethodLabel(input.paymentMethod);
+  const { label: payMethod, isCashOnly } = paymentMethodLabel(input);
   const paySuffix = payMethod ? ` ${payMethod}` : '';
   const party = partyWithHonorific(input.partyName);
   const cashbox = String(input.cashboxName ?? '').trim() || t('voucherNarrative.defaultCashbox');
@@ -104,13 +189,14 @@ export function buildVoucherNarrativeParagraph(input: VoucherNarrativeInput): st
     return t('voucherNarrative.paragraphReceiptPlain', { amount: amountLabel, method: paySuffix, party });
   }
 
+  const paymentAmountWithMethod = !isCashOnly && paySuffix ? `${amountLabel}${paySuffix}` : amountLabel;
   if (desc && !ref) {
-    return t('voucherNarrative.paragraphPaymentWithDescNoRef', { amount: amountLabel, party, cashbox, desc });
+    return t('voucherNarrative.paragraphPaymentWithDescNoRef', { amount: paymentAmountWithMethod, party, cashbox, desc });
   }
   if (ref) {
-    return t('voucherNarrative.paragraphPaymentWithRef', { amount: amountLabel, party, cashbox, ref });
+    return t('voucherNarrative.paragraphPaymentWithRef', { amount: paymentAmountWithMethod, party, cashbox, ref });
   }
-  return t('voucherNarrative.paragraphPaymentPlain', { amount: amountLabel, party, cashbox });
+  return t('voucherNarrative.paragraphPaymentPlain', { amount: paymentAmountWithMethod, party, cashbox });
 }
 
 /** أجزاء الفقرة للتمييز البصري (المبلغ والمرجع بخط عريض في القالب) */

@@ -44,6 +44,8 @@ export type VoucherPrintData = {
   representative?: string | null;
   /** شيكات استُلمت/دُفعت بهذا السند — تظهر بالطباعة كإثبات (رقم، بنك، استحقاق). */
   checks?: { checkNo: string; bankName: string; dueDate?: string | null; holder?: string | null; beneficiary?: string | null }[];
+  /** طرق الدفع على مستوى بنود السند (للسندات بشيك أو المقسّمة). */
+  lineMethods?: { paymentMethod?: string | null }[];
 };
 
 export type VoucherRenderOptions = {
@@ -140,6 +142,8 @@ function narrativeInput(data: VoucherPrintData): VoucherNarrativeInput {
     referenceDocumentNo: data.referenceDocumentNo,
     purpose: data.purpose,
     description: data.description,
+    checks: data.checks,
+    lineMethods: data.lineMethods,
   };
 }
 
@@ -466,8 +470,10 @@ export function voucherRowToPrintData(voucher: {
   description?: string | null;
   reference_document_no?: string | null;
   lines?: Array<{
+    payment_method?: string | null;
     check_no?: string | null;
     check_bank_name?: string | null;
+    check_due_date?: string | null;
     check_details?: { checkNo?: string; bankName?: string; accountHolderName?: string | null; beneficiaryName?: string | null; dueDate?: string | null } | null;
   }>;
 }): VoucherPrintData {
@@ -475,11 +481,20 @@ export function voucherRowToPrintData(voucher: {
     .map((l) => ({
       checkNo: l.check_no ?? l.check_details?.checkNo ?? '',
       bankName: l.check_bank_name ?? l.check_details?.bankName ?? '',
-      dueDate: l.check_details?.dueDate ?? null,
+      dueDate: l.check_due_date ?? l.check_details?.dueDate ?? null,
       holder: l.check_details?.accountHolderName ?? null,
       beneficiary: l.check_details?.beneficiaryName ?? null,
     }))
     .filter((c) => c.checkNo);
+  const lineMethods = (voucher.lines ?? [])
+    .map((l) => ({ paymentMethod: l.payment_method ?? null }))
+    .filter((l) => Boolean(l.paymentMethod));
+  const distinctMethods = Array.from(new Set(lineMethods.map((l) => String(l.paymentMethod).trim().toUpperCase())));
+  const effectivePaymentMethod = distinctMethods.length === 1 && distinctMethods[0] === 'CHECK'
+    ? 'CHECK'
+    : checks.length > 0 && distinctMethods.length === 0
+      ? 'CHECK'
+      : voucher.payment_method;
   return {
     voucherNo: voucher.voucher_no,
     voucherType: voucher.voucher_type,
@@ -493,10 +508,11 @@ export function voucherRowToPrintData(voucher: {
     conversion: voucher.converted_amount && voucher.convert_to_currency_code && voucher.convert_rate
       ? { amount: voucher.converted_amount, currencyCode: voucher.convert_to_currency_code, rate: voucher.convert_rate } : null,
     cashboxName: voucher.cashbox_name ?? undefined,
-    paymentMethod: voucher.payment_method,
+    paymentMethod: effectivePaymentMethod,
     purpose: voucher.purpose ?? undefined,
     description: voucher.description,
     referenceDocumentNo: voucher.reference_document_no ?? undefined,
     checks: checks.length ? checks : undefined,
+    lineMethods: lineMethods.length ? lineMethods : undefined,
   };
 }
