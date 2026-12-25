@@ -32,12 +32,19 @@ export function htmlToSheetRows(html: string): Array<Array<string | number>> {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   doc.querySelectorAll('script,style,noscript').forEach((n) => n.remove());
   const rows: Array<Array<string | number>> = [];
+  const hdrCenter = doc.querySelector('.hdr-center');
+  if (hdrCenter) {
+    const titleText = (hdrCenter.textContent ?? '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+    if (titleText) rows.push([titleText]);
+  }
   const hdrBoxes = Array.from(doc.querySelectorAll('.hdr-box'));
   if (hdrBoxes.length) {
     for (const box of hdrBoxes) {
       const text = (box.textContent ?? '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
       if (text) rows.push([text]);
     }
+    rows.push([]);
+  } else if (rows.length) {
     rows.push([]);
   }
   const walk = (node: Element) => {
