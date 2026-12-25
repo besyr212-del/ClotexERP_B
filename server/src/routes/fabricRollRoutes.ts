@@ -66,6 +66,7 @@ const createRollSchema = z.object({
   unitCost: z.number().min(0).nullable().optional(),
   currencyCode: z.string().nullable().optional(),
   batchNo: z.string().nullable().optional(),
+  lotNo: z.string().trim().max(120).nullable().optional(),
   containerNo: z.string().nullable().optional(),
   purchaseInvoiceNo: z.string().nullable().optional(),
   supplierRollRef: z.string().nullable().optional(),
@@ -1727,9 +1728,9 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
            (company_id, roll_no, barcode, item_id, color_id, variant_id, supplier_id,
             warehouse_id, location_id, length_m, width_cm, gsm,
             calculated_weight_kg, actual_weight_kg, unit_cost, currency_code,
-            batch_no, container_no, purchase_invoice_no, supplier_roll_ref,
+            batch_no, lot_no, container_no, purchase_invoice_no, supplier_roll_ref,
             notes, created_by_user_id, intake_operation_id, entry_basis)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
          RETURNING *`,
         [
           companyId, d.rollNo ?? null, barcode, d.itemId,
@@ -1737,7 +1738,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
           d.warehouseId, d.locationId ?? null,
           d.lengthM, d.widthCm ?? null, d.gsm ?? null,
           calcWt, d.actualWeightKg ?? null, d.unitCost ?? null, d.currencyCode ?? null,
-          d.batchNo ?? null, d.containerNo ?? null,
+          d.batchNo?.trim() || null, d.lotNo?.trim() || null, d.containerNo ?? null,
           d.purchaseInvoiceNo ?? null, d.supplierRollRef ?? null,
           d.notes ?? null, userId, d.intakeOperationId ?? null, d.entryBasis === 'WEIGHT' && d.actualWeightKg ? 'WEIGHT' : 'LENGTH',
         ],
@@ -1891,9 +1892,9 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
              (company_id, roll_no, barcode, item_id, color_id, variant_id, supplier_id,
               warehouse_id, location_id, length_m, width_cm, gsm,
               calculated_weight_kg, actual_weight_kg, unit_cost, currency_code,
-              batch_no, container_no, purchase_invoice_no, supplier_roll_ref,
+              batch_no, lot_no, container_no, purchase_invoice_no, supplier_roll_ref,
               notes, created_by_user_id, intake_operation_id, entry_basis)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
            RETURNING *`,
           [
             companyId, d.rollNo ?? null, barcode, d.itemId,
@@ -1901,7 +1902,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
             d.warehouseId, d.locationId ?? null,
             d.lengthM, d.widthCm ?? null, d.gsm ?? null,
             calcWt, d.actualWeightKg ?? null, d.unitCost ?? null, d.currencyCode ?? null,
-            d.batchNo ?? null, d.containerNo ?? null,
+            d.batchNo?.trim() || null, d.lotNo?.trim() || null, d.containerNo ?? null,
             d.purchaseInvoiceNo ?? null, d.supplierRollRef ?? null,
             d.notes ?? null, userId, d.intakeOperationId ?? null, d.entryBasis === 'WEIGHT' && d.actualWeightKg ? 'WEIGHT' : 'LENGTH',
           ],

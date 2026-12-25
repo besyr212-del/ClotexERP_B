@@ -11,6 +11,7 @@ import { SUPPORTED_CURRENCIES } from '../../lib/currency';
 import { listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
 import { DateInput } from '../../components/common/DateInput';
 import { useScreenState } from '../../lib/navState';
+import { useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
 
 const nf = (n: unknown, d = 2) => (n == null || n === '' ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
 type Tab = 'services' | 'prices' | 'external';
@@ -64,14 +65,21 @@ export const SupplierExternalFile = () => {
 };
 
 function PricesTab({ supplierId, services }: { supplierId: string; services: SupplierFile['services'] }) {
+  const branch = useBranchPricingCurrency();
   const [data, setData] = useState<{ current: PriceRow[]; history: PriceRow[] } | null>(null), [items, setItems] = useState<ApiFabricItem[]>([]);
-  const [f, setF] = useState({ serviceId: '', fabricItemId: '', unitPrice: '', currencyCode: 'USD', pricingUnit: 'METER' as PriceUnit, billingBasis: 'RECEIVED' as BillingBasis, effectiveFrom: '', notes: '' });
+  const [curTouched, setCurTouched] = useState(false);
+  const [f, setF] = useState<{ serviceId: string; fabricItemId: string; unitPrice: string; currencyCode: string; pricingUnit: PriceUnit; billingBasis: BillingBasis; effectiveFrom: string; notes: string }>({ serviceId: '', fabricItemId: '', unitPrice: '', currencyCode: branch.currency, pricingUnit: 'METER', billingBasis: 'RECEIVED', effectiveFrom: '', notes: '' });
   const [err, setErr] = useState(''), [showHist, setShowHist] = useState(false);
+  useEffect(() => {
+    if (!branch.loaded) return;
+    if (branch.locked || !curTouched) setF((prev) => ({ ...prev, currencyCode: branch.currency }));
+  }, [branch.loaded, branch.locked, branch.currency, curTouched]);
   const load = useCallback(() => { void getSupplierPrices(supplierId).then(setData).catch((e) => setErr(e instanceof Error ? e.message : 'تعذّر التحميل')); }, [supplierId]);
   useEffect(() => { load(); void listFabricItems({ pageSize: 300 } as never).then((r) => setItems(r.data)).catch(() => setItems([])); }, [load]);
+  const activeCurrency = branch.locked ? branch.currency : f.currencyCode;
   const save = async () => {
     setErr('');
-    try { await addSupplierPriceApi(supplierId, { serviceId: f.serviceId, fabricItemId: f.fabricItemId || null, unitPrice: Number(f.unitPrice), currencyCode: f.currencyCode, pricingUnit: f.pricingUnit, billingBasis: f.billingBasis, effectiveFrom: f.effectiveFrom || undefined, notes: f.notes || undefined }); setF({ ...f, unitPrice: '', notes: '' }); load(); }
+    try { await addSupplierPriceApi(supplierId, { serviceId: f.serviceId, fabricItemId: f.fabricItemId || null, unitPrice: Number(f.unitPrice), currencyCode: activeCurrency, pricingUnit: f.pricingUnit, billingBasis: f.billingBasis, effectiveFrom: f.effectiveFrom || undefined, notes: f.notes || undefined }); setF({ ...f, unitPrice: '', notes: '' }); load(); }
     catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر الحفظ'); }
   };
   const rows = showHist ? data?.history : data?.current;
@@ -82,7 +90,14 @@ function PricesTab({ supplierId, services }: { supplierId: string; services: Sup
         <select className="rounded border p-2" aria-label="الخدمة" value={f.serviceId} onChange={(e) => setF({ ...f, serviceId: e.target.value })}><option value="">— الخدمة —</option>{services.map((s) => <option key={s.service_id} value={s.service_id}>{s.name}</option>)}</select>
         <select className="rounded border p-2" aria-label="الخامة" value={f.fabricItemId} onChange={(e) => setF({ ...f, fabricItemId: e.target.value })}><option value="">سعر عام للخدمة</option>{items.map((i) => <option key={i.id} value={i.id}>سعر خاص: {i.name}</option>)}</select>
         <input className="rounded border p-2" type="number" min="0" step="0.0001" aria-label="سعر الوحدة" placeholder="سعر الوحدة" value={f.unitPrice} onChange={(e) => setF({ ...f, unitPrice: e.target.value })} />
-        <select className="rounded border p-2" aria-label="العملة" value={f.currencyCode} onChange={(e) => setF({ ...f, currencyCode: e.target.value })}>{SUPPORTED_CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code}</option>)}</select>
+        <div>
+          <select className="w-full rounded border p-2" aria-label="العملة" disabled={branch.locked} value={activeCurrency} onChange={(e) => { setCurTouched(true); setF({ ...f, currencyCode: e.target.value }); }}>{SUPPORTED_CURRENCIES.filter((c) => !branch.locked || c.code === branch.currency).map((c) => <option key={c.code} value={c.code}>{c.code}</option>)}</select>
+          {!branch.locked && activeCurrency !== branch.currency && (
+            <span data-testid="currency-mismatch-badge" className="mt-1 inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+              ⚠️ مخالفة لعملة الفرع ({branch.currency})
+            </span>
+          )}
+        </div>
         <select className="rounded border p-2" aria-label="وحدة التسعير" value={f.pricingUnit} onChange={(e) => setF({ ...f, pricingUnit: e.target.value as PriceUnit })}>{(Object.keys(PRICE_UNIT_LABEL) as PriceUnit[]).map((u) => <option key={u} value={u}>{PRICE_UNIT_LABEL[u]}</option>)}</select>
         <select className="rounded border p-2" aria-label="أساس المحاسبة" value={f.billingBasis} onChange={(e) => setF({ ...f, billingBasis: e.target.value as BillingBasis })}>{(Object.keys(BASIS_LABEL) as BillingBasis[]).map((b) => <option key={b} value={b}>{BASIS_LABEL[b]}</option>)}</select>
         <label className="text-xs">تاريخ بداية السريان<DateInput className="mt-1 block w-full rounded border p-2" value={f.effectiveFrom} onChange={(e) => setF({ ...f, effectiveFrom: e.target.value })} /></label>

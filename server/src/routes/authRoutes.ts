@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { effectiveDefaultCurrency } from '../utils/defaultCurrency.js';
+import { inferBranchPolicyCurrency } from '../utils/defaultCurrency.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { effectivePermissionsForUser } from '../services/userPermissionService.js';
@@ -165,7 +165,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         companyName: companyRow.rows[0]?.name ?? '',
         companyDefaultLanguage: companyRow.rows[0]?.default_language === 'tr' ? 'tr' : 'ar',
         branchPrint: { location: companyRow.rows[0]?.print_location ?? null, phoneInvoice: companyRow.rows[0]?.print_phone_invoice ?? null, phoneVoucher: companyRow.rows[0]?.print_phone_voucher ?? null },
-        companyDefaultCurrency: effectiveDefaultCurrency(companyRow.rows[0]?.default_currency_code),
+        companyDefaultCurrency: inferBranchPolicyCurrency(companyRow.rows[0]),
         homeCompanyId: user.company_id,
         role: user.role,
         permissions,
@@ -252,7 +252,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         companyName: companyRow.rows[0].name,
         companyDefaultLanguage: companyRow.rows[0].default_language === 'tr' ? 'tr' : 'ar',
         branchPrint: { location: companyRow.rows[0].print_location ?? null, phoneInvoice: companyRow.rows[0].print_phone_invoice ?? null, phoneVoucher: companyRow.rows[0].print_phone_voucher ?? null },
-        companyDefaultCurrency: effectiveDefaultCurrency(companyRow.rows[0].default_currency_code),
+        companyDefaultCurrency: inferBranchPolicyCurrency(companyRow.rows[0]),
         homeCompanyId: user.company_id,
         role: user.role,
         permissions,
@@ -348,7 +348,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         companyName: companyRow.rows[0].name,
         companyDefaultLanguage: companyRow.rows[0].default_language === 'tr' ? 'tr' : 'ar',
         branchPrint: { location: companyRow.rows[0].print_location ?? null, phoneInvoice: companyRow.rows[0].print_phone_invoice ?? null, phoneVoucher: companyRow.rows[0].print_phone_voucher ?? null },
-        companyDefaultCurrency: effectiveDefaultCurrency(companyRow.rows[0].default_currency_code),
+        companyDefaultCurrency: inferBranchPolicyCurrency(companyRow.rows[0]),
         homeCompanyId: user.company_id,
         role: user.role,
         permissions,

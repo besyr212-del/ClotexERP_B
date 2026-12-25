@@ -20,6 +20,7 @@ import {
   type SoldCostPolicy,
 } from './externalMfgService.js';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
+import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 
 type Db = Pick<PoolClient, 'query'>;
 type Actor = { sub: string; companyId: string; role?: string; customPerms?: boolean; matrix?: string[] };
@@ -756,9 +757,17 @@ export async function insertScopedAddedBillingLine(
     );
   }
 
+  const branchCurrency = await resolveCompanyDefaultCurrency(db, companyId);
+  const suggested = svc.serviceId ? await resolveSupplierPrice(db, companyId, opts.supplierId, svc.serviceId, resolved.singleItemId ?? null) : null;
+  const suggestedCurrency = (branchCurrency === 'EGP' ? 'EGP' : suggested?.currencyCode) ?? branchCurrency;
+
   let unitPrice: number | null = opts.unitPrice ?? null;
-  let currencyCode: string | null = opts.currencyCode ? opts.currencyCode.toUpperCase() : null;
+  let currencyCode: string = (opts.currencyCode ? opts.currencyCode.toUpperCase() : null) ?? suggestedCurrency;
   let total: number | null = null;
+  await assertBranchPricingCurrency(db, companyId, currencyCode);
+  if (!(await db.query('SELECT 1 FROM currencies WHERE code=$1', [currencyCode])).rows.length) {
+    currencyCode = branchCurrency;
+  }
   if (opts.status === 'PRICED' || opts.status === 'INVOICED') {
     if (unitPrice == null || unitPrice < 0) return fail('أدخل سعر الوحدة لاعتماد/فوترة الخدمة');
     if (!currencyCode) return fail('اختر العملة');
@@ -770,7 +779,6 @@ export async function insertScopedAddedBillingLine(
     if (total > 9999999999.99) return fail('إجمالي البند يتجاوز الحد المسموح');
   }
 
-  const suggested = svc.serviceId ? await resolveSupplierPrice(db, companyId, opts.supplierId, svc.serviceId, resolved.singleItemId ?? null) : null;
   const effQty = qtyRes.computedQty ?? finalQty;
 
   const jobServiceId = (await db.query<{ id: string }>(
@@ -802,7 +810,7 @@ export async function insertScopedAddedBillingLine(
     [
       companyId, opts.supplierId, opts.jobId, jobServiceId, resolved.singleItemId, opts.batchId, opts.pricingUnit,
       resolved.targetRolls.length, effQty, finalQty, overrideReason,
-      suggested?.unitPrice ?? null, suggested?.currencyCode ?? null, unitPrice, currencyCode, total, opts.status, opts.invoiceId ?? null,
+      suggested?.unitPrice ?? null, suggestedCurrency, unitPrice, currencyCode, total, opts.status, opts.invoiceId ?? null,
       (opts.status === 'PRICED' || opts.status === 'INVOICED') ? user.sub : null,
       (opts.status === 'PRICED' || opts.status === 'INVOICED') ? new Date() : null,
       opts.scope.type,
