@@ -118,7 +118,7 @@ export function calculateFabricInvoiceSummary(lines: FabricInvoiceSummaryLine[])
     const returnedKg = isYarnLine
       ? returnedQuantity
       : (quantity > 0 && totalKg > 0 ? totalKg * (returnedQuantity / quantity) : 0);
-    const lineReturned = isLineReturned(returnedQuantity);
+    const lineFullyReturned = quantity > RETURN_EPSILON && returnedQuantity >= quantity - RETURN_EPSILON;
     const unit: 'meter' | 'kg' = isYarnLine ? 'kg' : 'meter';
     const key = `${materialName}|||${designCode}|||${unit}|||${pricePerMeter}`;
     const group = groupsByKey.get(key) ?? {
@@ -147,7 +147,7 @@ export function calculateFabricInvoiceSummary(lines: FabricInvoiceSummaryLine[])
     group.returnedKg = (group.returnedKg ?? 0) + returnedKg;
     if (isYarnLine) group.soldKg += quantity;
     group.totalAmount += totalAmount;
-    if (lineReturned) group.returnedRollCount += 1;
+    if (lineFullyReturned) group.returnedRollCount += 1;
     group.returnedMeters += returnedMeters;
 
     const colorKey = cleanText(line.colorCode) || cleanText(line.colorName);

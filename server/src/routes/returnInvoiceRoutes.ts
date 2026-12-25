@@ -765,7 +765,6 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         return sendError(reply, 400, 'تسوية الرد النقدي تتطلب اختيار صندوق', 'VALIDATION');
       }
 
-      const totalAmt = Number(r.total_amount);
       const ccy = String(r.currency_code || (await resolveCompanyDefaultCurrency(client, companyId))).trim().toUpperCase();
       const usdConverted =
         ccy === 'USD'
@@ -783,7 +782,23 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         await client.query('ROLLBACK');
         return sendError(reply, 400, 'لا يمكن تأكيد المرتجع بدون سعر صرف', 'VALIDATION');
       }
-      const totalUsd = !usdConverted ? 0 : Number(r.total_amount_usd ?? 0) || computeUsd(totalAmt, exchangeRateToUsd);
+      const totalAmt = validated.totalAmount;
+      const totalUsd = !usdConverted ? 0 : computeUsd(totalAmt, exchangeRateToUsd);
+      if (
+        Math.abs(Number(r.discount_total ?? 0) - validated.discountTotal) > 1e-4 ||
+        Math.abs(Number(r.tax_total ?? 0) - validated.taxTotal) > 1e-4 ||
+        Math.abs(Number(r.total_amount ?? 0) - totalAmt) > 1e-4
+      ) {
+        const discUsd = !usdConverted ? 0 : computeUsd(validated.discountTotal, exchangeRateToUsd);
+        const taxUsd = !usdConverted ? 0 : computeUsd(validated.taxTotal, exchangeRateToUsd);
+        await client.query(
+          `UPDATE return_invoices
+              SET discount_total=$3, tax_total=$4, total_amount=$5,
+                  discount_total_usd=$6, tax_total_usd=$7, total_amount_usd=$8, updated_at=now()
+            WHERE id=$1 AND company_id=$2`,
+          [id, companyId, validated.discountTotal, validated.taxTotal, totalAmt, discUsd, taxUsd, totalUsd],
+        );
+      }
 
       await postReturnInvoiceToGl(client, {
         companyId,

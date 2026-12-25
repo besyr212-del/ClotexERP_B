@@ -1987,6 +1987,10 @@ export const InvoiceForm = () => {
   const handleBarcodeFieldSubmit = async (lineId: number, rawValue: string, rowEl?: HTMLElement | null) => {
     const raw = normalizeScannedPayload(rawValue);
     if (!raw) return;
+    if (isSales && isCartelaBarcode(raw)) {
+      showToast({ type: 'warning', message: CARTELA_SALE_REJECT_MSG });
+      return;
+    }
 
     const rollQr = parseRollIdentityQrPayload(raw);
     if (rollQr) {
@@ -2144,7 +2148,7 @@ export const InvoiceForm = () => {
   };
 
   const CARTELA_SALE_REJECT_MSG = 'هذا باركود كارتيلة للاستعلام والعهد فقط — يرجى مسح باركود التوب للبيع';
-  const isCartelaBarcode = (raw: string) => /^(?:CT|KC|CRT)/i.test(raw.trim()) || /^\d{4}-[A-Z0-9]+-[A-Z0-9]+$/i.test(raw.trim()) || /^CLX-/i.test(raw.trim());
+  const isCartelaBarcode = (raw: string) => /^(?:CT|KC|CRT)/i.test(raw.trim()) || /^\d{4}-[A-Z0-9]+(?:-[A-Z0-9]+)+$/i.test(raw.trim()) || /^CLX-/i.test(raw.trim());
 
   /** تحقق قبل قبول قراءة الكاميرا في سطر الفاتورة: القبول الأخضر لا يظهر إلا لتوب مقبول فعلاً في هذه العملية. */
   const verifyLineScan = async (code: string): Promise<{ ok: boolean; message?: string; meters?: number }> => {

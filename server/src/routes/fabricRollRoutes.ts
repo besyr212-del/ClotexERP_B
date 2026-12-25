@@ -640,7 +640,37 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
       `SELECT ${ROLL_COLUMNS} ${ROLL_JOINS} WHERE fr.company_id = $1 AND fr.barcode = ANY($2::text[])${scope}`,
       params,
     );
-    return reply.send({ ok: true, data: sanitizeRollDtoRows(rows.rows) });
+    const foundSet = new Set(rows.rows.map((r: { barcode?: string }) => String(r.barcode ?? '').trim().toUpperCase()));
+    const missing = list.filter((b) => !foundSet.has(b.toUpperCase()));
+    let cartelaBarcodes: string[] = [];
+    if (missing.length > 0) {
+      const upperMissing = missing.map((b) => b.toUpperCase());
+      const cRes = await getPool().query<{ barcode: string }>(
+        `SELECT DISTINCT barcode FROM (
+           SELECT barcode FROM cartela_labels WHERE company_id=$1 AND UPPER(barcode)=ANY($2::text[])
+           UNION
+           SELECT color_barcode AS barcode FROM cartela_label_colors WHERE company_id=$1 AND UPPER(color_barcode)=ANY($2::text[])
+           UNION
+           SELECT copy_barcode AS barcode FROM cartela_copies WHERE company_id=$1 AND UPPER(copy_barcode)=ANY($2::text[])
+         ) t`,
+        [companyId, upperMissing],
+      ).catch(() => ({ rows: [] as Array<{ barcode: string }> }));
+      cartelaBarcodes = cRes.rows.map((r) => r.barcode);
+      for (const b of missing) {
+        if (!cartelaBarcodes.some((cb) => cb.toUpperCase() === b.toUpperCase())
+          && (/^(?:CT|KC|CRT)/i.test(b) || /^CLX-/i.test(b) || /^\d{4}-[A-Z0-9]+(?:-[A-Z0-9]+)+$/i.test(b))) {
+          cartelaBarcodes.push(b);
+        }
+      }
+    }
+    return reply.send({
+      ok: true,
+      data: sanitizeRollDtoRows(rows.rows),
+      ...(cartelaBarcodes.length > 0 ? {
+        cartelaBarcodes,
+        cartelaMessage: 'هذا باركود كارتيلة للاستعلام والعهد فقط — يرجى مسح باركود التوب للبيع',
+      } : {}),
+    });
   });
 
   /** بنود خامات مباعة بالفعل: فواتير بيع مؤكدة فقط، دون المسودات أو الفواتير الملغاة. */

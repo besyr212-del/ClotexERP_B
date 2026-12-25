@@ -567,7 +567,10 @@ export const RollDetails = () => {
         {/* Dimensions & Location */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
           <h3 className="font-bold text-slate-800 mb-3 pb-2 border-b border-slate-100">{t('page.dimensionsLocationTitle')}</h3>
-          <DataRow label={t('page.lengthLabel')} value={`${parseFloat(roll.length_m).toFixed(3)} ${t('page.meterAbbrev')}`} />
+          <DataRow
+            label={t('page.lengthLabel')}
+            value={roll.entry_basis === 'WEIGHT' ? '—' : `${parseFloat(roll.length_m).toFixed(3)} ${t('page.meterAbbrev')}`}
+          />
           <DataRow label={t('page.widthLabel')} value={roll.width_cm ? `${parseFloat(roll.width_cm).toFixed(1)} ${t('page.cmAbbrev')}` : undefined} />
           <DataRow label={t('page.gsmLabel')} value={roll.gsm ? parseFloat(roll.gsm).toFixed(0) : undefined} />
           <DataRow label={t('page.calculatedWeightLabel')} value={roll.calculated_weight_kg ? `${parseFloat(roll.calculated_weight_kg).toFixed(3)} ${t('page.kgAbbrev')}` : undefined} />

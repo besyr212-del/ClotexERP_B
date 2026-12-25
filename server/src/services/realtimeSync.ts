@@ -112,7 +112,7 @@ function versionedTarget(url: string): { table: string; id: string } | null {
   return null;
 }
 
-const ctx = new AsyncLocalStorage<{ table: string | null; id: string | null; expected: number | null; stale?: { message: string; info: unknown } }>();
+const ctx = new AsyncLocalStorage<{ table: string | null; id: string | null; expected: number | null; verified?: boolean; stale?: { message: string; info: unknown } }>();
 
 /** النسخة التي رآها العميل لهذا الصف (للتعبيرات الشرطية ذات الجملة الواحدة UPDATE ... WHERE row_version=...). */
 export function expectedVersionFor(table: string, id: string): number | null {
@@ -122,13 +122,13 @@ export function expectedVersionFor(table: string, id: string): number | null {
 /** يُستدعى داخل معاملة الكتابة (بعد قفل الصف أو قبله): يرفض إن كانت نسخة المستند أحدث مما رآه المستخدم. */
 export async function assertFreshVersion(db: Pick<PoolClient, 'query'>, table: string, companyId: string, id: string, rowVersion?: number | null, lock = false): Promise<void> {
   const st = ctx.getStore();
-  if (!st || st.expected == null || st.table !== table || st.id !== id) return;
+  if (!st || st.expected == null || st.verified || st.table !== table || st.id !== id) return;
   let current = rowVersion;
   if (current == null) {
     const r = await db.query<{ row_version: number }>(`SELECT row_version FROM ${table} WHERE company_id=$1 AND id=$2${lock ? ' FOR UPDATE' : ''}`, [companyId, id]);
     current = r.rows[0]?.row_version;
   }
-  if (current == null || current === st.expected) return;
+  if (current == null || current === st.expected) { st.verified = true; return; }
   const who = await db.query<{ name: string | null; at: string | null }>(
     `SELECT COALESCE(u.full_name,u.username) AS name, t.last_modified_at::text AS at FROM ${table} t LEFT JOIN users u ON u.id=t.last_modified_by WHERE t.company_id=$1 AND t.id=$2`, [companyId, id]);
   const name = who.rows[0]?.name ?? null; const at = who.rows[0]?.at ?? null;

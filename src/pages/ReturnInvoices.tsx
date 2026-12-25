@@ -192,6 +192,8 @@ export const ReturnInvoices = () => {
   const [formExchangeRateToUsd, setFormExchangeRateToUsd] = useState('1');
   const [formDiscount, setFormDiscount] = useState('0');
   const [formTax, setFormTax] = useState('0');
+  const [isDiscountDirty, setIsDiscountDirty] = useState(false);
+  const [isTaxDirty, setIsTaxDirty] = useState(false);
   const [formReason, setFormReason] = useState('');
   const [formSettlement, setFormSettlement] = useState<SettlementType>('CREDIT_BALANCE');
   const [formNotes, setFormNotes] = useState('');
@@ -243,6 +245,8 @@ export const ReturnInvoices = () => {
     setFormExchangeRateToUsd('1');
     setFormDiscount('0');
     setFormTax('0');
+    setIsDiscountDirty(false);
+    setIsTaxDirty(false);
     setFormReason('');
     setFormSettlement('CREDIT_BALANCE');
     setFormNotes('');
@@ -428,8 +432,20 @@ export const ReturnInvoices = () => {
       exchangeRateToUsd: rate,
       // مرتجع غير مرتبط بفاتورة: يبقى بعملته بلا معادل دولار؛ المرتبط يرث قاعدة فاتورته من الخادم.
       convertToUsd: linkMode === 'linked' ? undefined : formCurrencyCode === 'USD',
-      discountTotal: linkMode === 'linked' && !(discountTotal > 0) ? undefined : discountTotal,
-      taxTotal: linkMode === 'linked' && !(taxTotal > 0) ? undefined : taxTotal,
+      discountTotal: (() => {
+        if (linkMode === 'linked' && !isDiscountDirty && sourceHeader && sourceHeader.subtotal > 0 && sourceHeader.discountTotal > 0) {
+          const sub = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
+          return Math.round(sourceHeader.discountTotal * Math.min(1, sub / sourceHeader.subtotal) * 100) / 100;
+        }
+        return linkMode === 'linked' && !isDiscountDirty && !(discountTotal > 0) ? undefined : discountTotal;
+      })(),
+      taxTotal: (() => {
+        if (linkMode === 'linked' && !isTaxDirty && sourceHeader && sourceHeader.subtotal > 0 && sourceHeader.taxTotal > 0) {
+          const sub = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
+          return Math.round(sourceHeader.taxTotal * Math.min(1, sub / sourceHeader.subtotal) * 100) / 100;
+        }
+        return linkMode === 'linked' && !isTaxDirty && !(taxTotal > 0) ? undefined : taxTotal;
+      })(),
       notes: formNotes.trim() || null,
       returnDate: formReturnDate || undefined,
       reason: formReason.trim() || null,
@@ -1468,8 +1484,8 @@ export const ReturnInvoices = () => {
                 <label className="text-sm font-medium text-slate-700">{t('formModal.discountLabel')}</label>
                 <input
                   type="number"
-                  value={formDiscount}
-                  onChange={(e) => setFormDiscount(e.target.value)}
+                  value={linkMode === 'linked' && !isDiscountDirty && isAutoProratedDiscount ? String(previewDiscount.toFixed(2)) : formDiscount}
+                  onChange={(e) => { setIsDiscountDirty(true); setFormDiscount(e.target.value); }}
                   className="w-full border rounded-lg px-3 py-2"
                 />
               </div>
@@ -1477,8 +1493,8 @@ export const ReturnInvoices = () => {
                 <label className="text-sm font-medium text-slate-700">{t('formModal.taxLabel')}</label>
                 <input
                   type="number"
-                  value={formTax}
-                  onChange={(e) => setFormTax(e.target.value)}
+                  value={linkMode === 'linked' && !isTaxDirty && isAutoProratedTax ? String(previewTax.toFixed(2)) : formTax}
+                  onChange={(e) => { setIsTaxDirty(true); setFormTax(e.target.value); }}
                   className="w-full border rounded-lg px-3 py-2"
                 />
               </div>
