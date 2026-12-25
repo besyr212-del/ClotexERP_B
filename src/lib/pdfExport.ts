@@ -880,11 +880,11 @@ function renderAccountStatementHtml(options: {
   <table>
     <colgroup>
       <col style="width:7%">  <!-- التاريخ -->
-      <col style="width:12%">  <!-- رقم الفاتورة -->
-      <col style="width:8%">  <!-- البيان -->
-      <col style="width:11%">  <!-- الخامة -->
+      <col style="width:10%">  <!-- رقم الفاتورة -->
+      <col style="width:19%">  <!-- البيان -->
+      <col style="width:9%">  <!-- الخامة -->
       <col style="width:5%">  <!-- عدد -->
-      <col style="width:7%">  <!-- إجمالي الأطوال -->
+      <col style="width:6%">  <!-- إجمالي الأطوال -->
       <col style="width:6%">  <!-- السعر -->
       <col style="width:10%"> <!-- إجمالي المبلغ -->
       <col style="width:9%">  <!-- مدين -->

@@ -1667,6 +1667,7 @@ const SupplierStatementInner = () => {
           type="supplier"
           suppliers={supplierOptions}
           invoices={combinedPurchaseInvoices}
+          initialPartyId={selectedSupplierId || undefined}
           defaultFromDate={fromDate}
           defaultToDate={toDate}
           hideFinancialColumns={hideFinancialColumns}

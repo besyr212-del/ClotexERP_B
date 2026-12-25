@@ -2203,6 +2203,7 @@ const CustomerStatementInner = () => {
           type="customer"
           customers={customerOptions}
           invoices={combinedSaleInvoices}
+          initialPartyId={selectedCustomerId || undefined}
           defaultFromDate={fromDate}
           defaultToDate={toDate}
           hideFinancialColumns={hideFinancialColumns}

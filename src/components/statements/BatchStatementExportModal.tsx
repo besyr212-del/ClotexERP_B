@@ -56,6 +56,7 @@ interface BatchStatementExportModalProps {
   customers?: Customer[];
   suppliers?: Supplier[];
   invoices: Invoice[];
+  initialPartyId?: string;
   defaultFromDate?: string;
   defaultToDate?: string;
   hideFinancialColumns?: boolean;
@@ -125,6 +126,7 @@ export function BatchStatementExportModal({
   invoices,
   defaultFromDate,
   defaultToDate,
+  initialPartyId,
   hideFinancialColumns = false,
   onClose,
 }: BatchStatementExportModalProps) {
@@ -134,7 +136,7 @@ export function BatchStatementExportModal({
   const fallbackFrom = defaultFromDate || fallbackTo;
 
   const [rows, setRows] = useState<BatchRow[]>([
-    { id: makeRowId(), partyId: parties[0]?.id || '', mode: 'full', fromDate: fallbackFrom, toDate: fallbackTo, currency: '' },
+    { id: makeRowId(), partyId: initialPartyId || parties[0]?.id || '', mode: 'full', fromDate: fallbackFrom, toDate: fallbackTo, currency: '' },
   ]);
   const [globalMode, setGlobalMode] = useState<StatementPeriodMode>('full');
   const [globalFrom, setGlobalFrom] = useState(fallbackFrom);
@@ -575,7 +577,9 @@ export function BatchStatementExportModal({
                         onChange={(e) => updateRow(item.id, { mode: 'custom', fromDate: e.target.value })}
                         className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       />
-                      {item.mode === 'full' && <span className="mt-0.5 block text-[10px] font-bold text-indigo-600">كامل الفترة</span>}
+                      {item.mode === 'full' && (!item.range || (item.fromDate === item.range.fullFrom && item.toDate === item.range.fullTo)) && (
+                        <span className="mt-0.5 block text-[10px] font-bold text-indigo-600">كامل الفترة</span>
+                      )}
                     </td>
                     <td className="px-3 py-2">
                       <DateInput

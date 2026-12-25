@@ -32,6 +32,14 @@ export function htmlToSheetRows(html: string): Array<Array<string | number>> {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   doc.querySelectorAll('script,style,noscript').forEach((n) => n.remove());
   const rows: Array<Array<string | number>> = [];
+  const hdrBoxes = Array.from(doc.querySelectorAll('.hdr-box'));
+  if (hdrBoxes.length) {
+    for (const box of hdrBoxes) {
+      const text = (box.textContent ?? '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+      if (text) rows.push([text]);
+    }
+    rows.push([]);
+  }
   const walk = (node: Element) => {
     for (const el of Array.from(node.children)) {
       const tag = el.tagName.toLowerCase();
