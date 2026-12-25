@@ -215,6 +215,7 @@ export interface FabricRollCreatePayload {
   unitCost?: number | null;
   currencyCode?: string | null;
   batchNo?: string | null;
+  lotNo?: string | null;
   containerNo?: string | null;
   purchaseInvoiceNo?: string | null;
   supplierRollRef?: string | null;

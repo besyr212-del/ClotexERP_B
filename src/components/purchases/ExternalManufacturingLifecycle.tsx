@@ -116,7 +116,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
     const signature = JSON.stringify(payload);
     if (!retry.current || retry.current.payload !== signature) retry.current = { payload: signature, id: crypto.randomUUID() };
     await manufacturingAction(jobId, 'returns', { ...payload, requestId: retry.current.id });
-    retry.current = null; setRows([blank({ lotNo: rows[rows.length - 1]?.lotNo })]); setPaper(''); setNotes(''); setAttachments(''); setCompleted([]); setExtraSel([]); setReceiveStep(1); setTab('quality');
+    retry.current = null; setRows([blank()]); setPaper(''); setNotes(''); setAttachments(''); setCompleted([]); setExtraSel([]); setReceiveStep(1); setTab('quality');
   }, lifecycleT('lifecycle.returnSaved'));
   if (!response) return <section className="p-4 border rounded">{error || lifecycleT('lifecycle.loading')}</section>;
   const { data, canPrice, canManage, canReceive } = response;
@@ -324,7 +324,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
               </tfoot>
             </table>
           </div>
-          <button type="button" onClick={()=>setRows(a=>[...a,blank({...jobDefaults,lotNo:a[a.length-1]?.lotNo})])} className="text-indigo-700 font-bold">+ {lifecycleT('lifecycle.addRoll')}</button>
+          <button type="button" onClick={()=>setRows(a=>[...a,blank(jobDefaults)])} className="text-indigo-700 font-bold">+ {lifecycleT('lifecycle.addRoll')}</button>
 
           {(() => {
             const jobSvcIds = new Set(data.services.map(s => (s as unknown as { service_id?: string | null }).service_id));

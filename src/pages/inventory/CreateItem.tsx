@@ -860,6 +860,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       barcode: draft.barcode.trim() || undefined,
       rollNo: draft.barcode.trim() || undefined,
       batchNo: lotNumberValue || null,
+      lotNo: lotNumberValue || null,
       itemId: resolved.itemId,
       colorId: resolved.colorId,
       variantId: resolved.variantId ?? undefined,
@@ -942,11 +943,13 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     if (retainEntryFields) {
       setLength('');
       setWeight('');
+      setLotNumber('');
       setBarcode('');
       void generateBarcode();
     } else {
       setLength('');
       setWeight('');
+      setLotNumber('');
       setBarcode('');
       setCatL1Id('');
       setCatL2Id('');

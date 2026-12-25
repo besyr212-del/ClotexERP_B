@@ -1,8 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchMe } from '../lib/api/authApi';
 
+const EGYPT_CODE_RE = /^(?:EG|EGY|EGYPT|مصر)$/i;
+const EGYPT_NAME_RE = /(?:^|\s)مصر(?:\s|$)|egypt/i;
+const USD_BRANCH_CODE_RE = /^(?:SY|SYR|SYRIA|CLOTEX-MAIN|سوريا|TR|TUR|TURKEY|تركيا)$/i;
+const USD_BRANCH_NAME_RE = /(?:سوريا|تركيا|syria|turkey|türkiye)/i;
+
 /**
- * ملاحظة مدير بشير: العملة الافتراضية للمعاملات بفرع مصر = الجنيه (مع السماح بتغييرها).
+ * السياسة الصارمة لعملة الفرع الافتراضية (N-0264):
+ * - مصر (`مصر` / `EG` أو `EGP`) ⇒ EGP (مقفل في التسعير).
+ * - سوريا (`CLOTEX-MAIN` / `SY`) وتركيا (`تركيا` / `TR`) ⇒ USD.
+ */
+export function inferFrontendBranchCurrency(
+  u: { companyCode?: string | null; companyName?: string | null; companyDefaultCurrency?: string | null } | null | undefined,
+): 'EGP' | 'USD' {
+  const code = String(u?.companyCode ?? '').trim();
+  const name = String(u?.companyName ?? '').trim();
+  const stored = String(u?.companyDefaultCurrency ?? '').trim().toUpperCase();
+  if (EGYPT_CODE_RE.test(code) || EGYPT_NAME_RE.test(name) || stored === 'EGP') return 'EGP';
+  if (USD_BRANCH_CODE_RE.test(code) || USD_BRANCH_NAME_RE.test(name)) return 'USD';
+  return stored === 'EGP' ? 'EGP' : 'USD';
+}
+
+/**
+ * ملاحظة مدير بشير: العملة الافتراضية للمعاملات بفرع مصر = الجنيه (مع السماح بتغييرها في غير تسعير المصنعية).
  * تأتي من إعداد الفرع (/auth/me → companyDefaultCurrency). نخزّن الطلب مؤقتاً بالذاكرة ليُشارَك بين النماذج،
  * ونفرّغه عند تبديل الفرع (clearDefaultCurrencyCache).
  */
@@ -10,7 +31,7 @@ let cache: Promise<string> | null = null;
 
 const PREFERRED_KEY = 'clotex.preferredCurrency';
 
-/** عملة يفضّلها المستخدم (تتقدّم على عملة الفرع) — مخزّنة على هذا المتصفح فقط. */
+/** عملة يفضّلها المستخدم — مخزّنة على هذا المتصفح فقط. */
 export function getPreferredCurrency(): string | null {
   try {
     const v = localStorage.getItem(PREFERRED_KEY);
@@ -28,7 +49,6 @@ export function setPreferredCurrency(code: string): void {
   }
 }
 
-
 export function clearDefaultCurrencyCache(): void {
   cache = null;
   branchCache = null;
@@ -43,7 +63,7 @@ export function savePreferredCurrency(code: string): void {
 function loadDefaultCurrency(): Promise<string> {
   if (!cache) {
     cache = fetchMe()
-      .then((u) => getPreferredCurrency() ?? (u.companyDefaultCurrency || 'USD').toUpperCase())
+      .then((u) => inferFrontendBranchCurrency(u))
       .catch(() => {
         cache = null; // لا نخزّن الفشل
         return 'USD';
@@ -90,18 +110,31 @@ export function useCurrencyWithBranchDefault<T extends string = string>(allowed?
   ];
 }
 
-let branchCache: Promise<string> | null = null;
+let branchCache: Promise<'EGP' | 'USD'> | null = null;
 /**
- * عملة التسعير الملزِمة: إن كانت عملة الفرع الافتراضية غير USD (مصر = الجنيه) فالتسعير بها فقط (يُقفل الحقل)،
- * وإلا يبقى الاختيار حراً (سوريا/تركيا). لا تتأثر بتفضيل المستخدم المحلي.
+ * عملة التسعير الملزِمة للفرع النشط:
+ * - مصر (`مصر` / `EG` / `EGP`) ⇒ `EGP` ومُقفلة (`locked: true`).
+ * - سوريا وتركيا (`CLOTEX-MAIN` / `SY` / `تركيا` / `TR`) ⇒ `USD` افتراضياً مع إمكانية التعديل وتنبيه المخالفة.
  */
-export function useBranchPricingCurrency(): { currency: string; locked: boolean } {
-  const [c, setC] = useState<string>('USD');
+export function useBranchPricingCurrency(): { currency: 'EGP' | 'USD'; locked: boolean; loaded: boolean } {
+  const [state, setState] = useState<{ currency: 'EGP' | 'USD'; loaded: boolean }>({ currency: 'USD', loaded: false });
   useEffect(() => {
     let cancelled = false;
-    if (!branchCache) branchCache = fetchMe().then((u) => (u.companyDefaultCurrency || 'USD').toUpperCase()).catch(() => { branchCache = null; return 'USD'; });
-    void branchCache.then((v) => { if (!cancelled) setC(v); });
-    return () => { cancelled = true; };
+    if (!branchCache) {
+      branchCache = fetchMe()
+        .then((u) => inferFrontendBranchCurrency(u))
+        .catch(() => {
+          branchCache = null;
+          return 'USD';
+        });
+    }
+    void branchCache.then((v) => {
+      if (!cancelled) setState({ currency: v, loaded: true });
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
-  return { currency: c, locked: c !== 'USD' };
+  return { currency: state.currency, locked: state.currency === 'EGP', loaded: state.loaded };
 }
+

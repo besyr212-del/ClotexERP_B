@@ -88,7 +88,7 @@ export const ExternalBillingAddServiceModal: React.FC<Props> = ({ open, jobId, b
   const [qtyOverride, setQtyOverride] = useState<string>('');
   const [overrideReason, setOverrideReason] = useState('');
   const [unitPrice, setUnitPrice] = useState('');
-  const [currencyCode, setCurrencyCode] = useState(branch.currency || 'USD');
+  const [currencyCode, setCurrencyCode] = useState<string>(branch.currency || 'USD');
   const [saveAsSupplierPrice, setSaveAsSupplierPrice] = useState(false);
   const [reason, setReason] = useState('');
 
@@ -608,6 +608,11 @@ export const ExternalBillingAddServiceModal: React.FC<Props> = ({ open, jobId, b
                       onChange={(e) => { setCurrencyCode(e.target.value); invalidate(); }}>
                       {SUPPORTED_CURRENCIES.filter((c) => !branch.locked || c.code === branch.currency).map((c) => <option key={c.code}>{c.code}</option>)}
                     </select>
+                    {!branch.locked && currencyCode !== branch.currency && (
+                      <span data-testid="currency-mismatch-badge" className="mt-1 inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                        ⚠️ مخالفة لعملة الفرع ({branch.currency})
+                      </span>
+                    )}
                   </div>
                   <div className="flex flex-col justify-center rounded-lg bg-slate-50 p-2 text-center">
                     <span className="text-[10px] text-slate-500">الإجمالي التقديري</span>

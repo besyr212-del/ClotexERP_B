@@ -1,7 +1,7 @@
 import { assertPeriodOpen } from './accountingPeriodLockService.js';
 import { assertMovementDateNotFuture, todayYmd } from '../utils/businessDate.js';
 import { createHash } from 'node:crypto';
-import { enforcedPricingCurrency } from '../utils/defaultCurrency.js';
+import { enforcedBranchPricingCurrency, resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
@@ -95,8 +95,8 @@ const priceInput = z.object({
 }).strict();
 /** يمنع التسعير بعملة غير عملة الفرع الملزِمة (مصر = الجنيه فقط). */
 export async function assertBranchPricingCurrency(db: Db, companyId: string, currencyCode: string) {
-  const row = (await db.query('SELECT default_currency_code FROM companies WHERE id=$1', [companyId])).rows[0];
-  const enforced = enforcedPricingCurrency(row?.default_currency_code);
+  const row = (await db.query('SELECT code, name, default_currency_code FROM companies WHERE id=$1', [companyId])).rows[0];
+  const enforced = enforcedBranchPricingCurrency(row);
   if (enforced && currencyCode.toUpperCase() !== enforced) fail(`التسعير في هذا الفرع بعملة ${enforced} فقط`);
 }
 /** سعر جديد (سجل append-only: لا تعديل لسعر سابق). لا يمسّ فواتير أو بنود معتمدة سابقاً. */
@@ -322,6 +322,7 @@ const qtyOf = (unit: PricingUnit, g: Grp) => unit === 'METER' ? { sent: g.sentM,
 
 /** يزامن بنود الفوترة من الاستلامات التفصيلية: بند لكل (خدمة، خامة، دفعة استلام). البنود المسعّرة/المفوترة لا تُمسّ. */
 export async function syncBillingLines(db: Db, companyId: string, scope: { jobId?: string; supplierId?: string } = {}) {
+  const branchCurrency = await resolveCompanyDefaultCurrency(db, companyId);
   const rows = (await db.query<Record<string, unknown>>(
     `WITH exec AS (
        SELECT q.id AS rl_id, q.job_id, q.batch_id, q.length_m::float AS len, q.weight_kg::float AS kg, (q.defective AND COALESCE(q.resolution,'') <> 'ACCEPT') AS bad,
@@ -342,10 +343,10 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
         AND NOT EXISTS (SELECT 1 FROM manufacturing_external_links ml WHERE ml.company_id=j.company_id AND ml.job_id=j.id) AND NOT EXISTS (SELECT 1 FROM manufacturing_external_cost_shares ms WHERE ms.company_id=j.company_id AND ms.job_id=j.id)
         AND ($3::uuid IS NULL OR j.supplier_id=$3)
       GROUP BY j.qty_unit, e.job_id, j.supplier_id, j.legacy_billing_status, e.svc_id, e.svc_catalog, e.svc_basis, 8, 9`, [companyId, scope.jobId ?? null, scope.supplierId ?? null])).rows;
-  const existing = new Map<string, { id: string; status: string; approved: string | null }>();
-  for (const r of (await db.query<{ id: string; status: string; job_service_id: string; fabric_item_id: string | null; batch_id: string | null; approved_service_id: string | null }>(
-    `SELECT id, status, job_service_id, fabric_item_id, batch_id, approved_service_id FROM external_service_billing_lines WHERE company_id=$1 AND ($2::uuid IS NULL OR job_id=$2)`, [companyId, scope.jobId ?? null])).rows) {
-    existing.set(`${r.job_service_id}|${r.fabric_item_id ?? ''}|${r.batch_id ?? ''}`, { id: r.id, status: r.status, approved: r.approved_service_id });
+  const existing = new Map<string, { id: string; status: string; approved: string | null; currencyCode: string | null; suggestedCurrency: string | null }>();
+  for (const r of (await db.query<{ id: string; status: string; job_service_id: string; fabric_item_id: string | null; batch_id: string | null; approved_service_id: string | null; currency_code: string | null; suggested_currency: string | null }>(
+    `SELECT id, status, job_service_id, fabric_item_id, batch_id, approved_service_id, currency_code, suggested_currency FROM external_service_billing_lines WHERE company_id=$1 AND ($2::uuid IS NULL OR job_id=$2)`, [companyId, scope.jobId ?? null])).rows) {
+    existing.set(`${r.job_service_id}|${r.fabric_item_id ?? ''}|${r.batch_id ?? ''}`, { id: r.id, status: r.status, approved: r.approved_service_id, currencyCode: r.currency_code, suggestedCurrency: r.suggested_currency });
   }
   const reworkKinds = new Map<string, string | null>();
   const FREE_NOTE: Record<string, string> = { FREE_REDO: 'إعادة تحضير مجانية بسبب خطأ المصبغة — بلا مصنعية جديدة', REPLACEMENT: 'تبديل بسبب عيب المصبغة — بلا مصنعية جديدة' };
@@ -379,16 +380,19 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
     const q = qtyOf(unit, g);
     const billable = basis === 'SENT' ? (q.sent ?? q.received) : basis === 'ACCEPTED' ? q.accepted : q.received;
     const defective = unit === 'METER' ? round3(g.recvM - g.accM) : unit === 'KG' ? round3(g.recvKg - g.accKg) : g.rolls - g.accRolls;
+    const suggestedPrice = unitCoerced ? null : (effPrice?.unitPrice ?? null);
+    const rawSuggestedCcy = unitCoerced ? null : (effPrice?.currencyCode ?? null);
+    const resolvedCurrency = branchCurrency === 'EGP' ? 'EGP' : (rawSuggestedCcy ?? branchCurrency);
     if (!have) {
       await db.query(
-        `INSERT INTO external_service_billing_lines (company_id,supplier_id,job_id,job_service_id,fabric_item_id,batch_id,pricing_unit,billing_basis,rolls,sent_qty,received_qty,accepted_qty,defective_qty,billable_qty,suggested_price,suggested_currency,status,exclude_note,tooth_count,tooth_unit_price)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) ON CONFLICT DO NOTHING`,
-        [companyId, g.supplierId, g.jobId, g.svcId, g.itemId, g.batchId, unit, basis, g.rolls, q.sent, q.received, q.accepted, defective, billable, (unitCoerced ? null : effPrice?.unitPrice ?? null), (unitCoerced ? null : effPrice?.currencyCode ?? null),
+        `INSERT INTO external_service_billing_lines (company_id,supplier_id,job_id,job_service_id,fabric_item_id,batch_id,pricing_unit,billing_basis,rolls,sent_qty,received_qty,accepted_qty,defective_qty,billable_qty,suggested_price,suggested_currency,currency_code,status,exclude_note,tooth_count,tooth_unit_price)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16,$17,$18,$19,$20) ON CONFLICT DO NOTHING`,
+        [companyId, g.supplierId, g.jobId, g.svcId, g.itemId, g.batchId, unit, basis, g.rolls, q.sent, q.received, q.accepted, defective, billable, suggestedPrice, resolvedCurrency,
           g.legacyStatus === 'FULL' || freeNote ? 'EXCLUDED' : 'PENDING', freeNote ?? (g.legacyStatus === 'FULL' ? 'مفوترة بالكامل بالبرنامج القديم (حسب بيانات الاستلام المرحّل)' : null), toothCount, toothPrice]);
     } else if (have.status === 'PENDING') {
       await db.query(
-        `UPDATE external_service_billing_lines SET pricing_unit=$2,billing_basis=$3,rolls=$4,sent_qty=$5,received_qty=$6,accepted_qty=$7,defective_qty=$8,billable_qty=CASE WHEN override_reason IS NULL THEN $9 ELSE billable_qty END,suggested_price=$10,suggested_currency=$11,tooth_count=$12,tooth_unit_price=$13 WHERE id=$1`,
-        [have.id, unit, basis, g.rolls, q.sent, q.received, q.accepted, defective, billable, (unitCoerced ? null : effPrice?.unitPrice ?? null), (unitCoerced ? null : effPrice?.currencyCode ?? null), toothCount, toothPrice]);
+        `UPDATE external_service_billing_lines SET pricing_unit=$2,billing_basis=$3,rolls=$4,sent_qty=$5,received_qty=$6,accepted_qty=$7,defective_qty=$8,billable_qty=CASE WHEN override_reason IS NULL THEN $9 ELSE billable_qty END,suggested_price=$10,suggested_currency=$11,currency_code=$11,tooth_count=$12,tooth_unit_price=$13 WHERE id=$1`,
+        [have.id, unit, basis, g.rolls, q.sent, q.received, q.accepted, defective, billable, suggestedPrice, resolvedCurrency, toothCount, toothPrice]);
     }
   }
 }
@@ -449,17 +453,18 @@ export async function listBillingLines(db: Db, companyId: string, f: BillingFilt
       WHERE ${where.join(' AND ')} AND j.fee_amount IS NULL AND j.fee_posted_at IS NULL AND NOT EXISTS (SELECT 1 FROM manufacturing_external_links ml WHERE ml.company_id=j.company_id AND ml.job_id=j.id) AND NOT EXISTS (SELECT 1 FROM manufacturing_external_cost_shares ms WHERE ms.company_id=j.company_id AND ms.job_id=j.id) ORDER BY s.name, j.job_no, js.name, i.name LIMIT 2000`, params)).rows;
 }
 
-const priceLineInput = z.object({ lines: z.array(z.object({ id: uuid, unitPrice: z.coerce.number().min(0).max(1e9), currencyCode: z.string().trim().min(2).max(8), billableQty: z.coerce.number().min(0).max(999999999).optional(), overrideReason: z.string().trim().max(500).optional(), saveAsSupplierPrice: z.boolean().optional() }).strict()).min(1).max(500) }).strict();
+const priceLineInput = z.object({ lines: z.array(z.object({ id: uuid, unitPrice: z.coerce.number().min(0).max(1e9), currencyCode: z.string().trim().min(2).max(8).optional(), billableQty: z.coerce.number().min(0).max(999999999).optional(), overrideReason: z.string().trim().max(500).optional(), saveAsSupplierPrice: z.boolean().optional() }).strict()).min(1).max(500) }).strict();
 /** تسعير بنود الخدمات (كل بند مستقل). تعديل الكمية المستحقة يتطلب سبباً ولا يمسّ الكمية المخزنية. تعديل سعر بند لا يغيّر سعر المورد الافتراضي إلا بحفظه صراحةً. */
 export async function priceBillingLines(db: Db, companyId: string, userId: string, raw: unknown) {
   const input = priceLineInput.parse(raw);
+  const branchCurrency = await resolveCompanyDefaultCurrency(db, companyId);
   let n = 0;
   for (const l of input.lines) {
     const b = (await db.query('SELECT * FROM external_service_billing_lines WHERE id=$1 AND company_id=$2 FOR UPDATE', [l.id, companyId])).rows[0];
     if (!b) fail('بند الفوترة غير موجود', 'NOT_FOUND');
     if (b.status === 'INVOICED') fail('البند مفوتر؛ لا يمكن تعديل سعره', 'INVALID_STATE');
     if (b.status === 'EXCLUDED') fail('البند مستبعد (مفوتر سابقاً بالبرنامج القديم)', 'INVALID_STATE');
-    const cur = l.currencyCode.toUpperCase();
+    const cur = String(l.currencyCode || b.currency_code || b.suggested_currency || branchCurrency).toUpperCase();
     await assertBranchPricingCurrency(db, companyId, cur);
     if (!(await db.query('SELECT 1 FROM currencies WHERE code=$1', [cur])).rows.length) fail('العملة غير موجودة');
     const computedQty = Number(b.billable_qty);
@@ -504,9 +509,13 @@ export async function changeBillingService(db: PoolClient, companyId: string, us
   if (fromId && fromId === target.id) fail('هذه هي الخدمة المعتمدة حالياً للبند');
   // العودة للخدمة المسجّلة عند الاستلام = إزالة التصحيح (NULL)
   const store = target.id === b.received_catalog_id ? null : target.id;
+  const branchCurrency = await resolveCompanyDefaultCurrency(db, companyId);
+  const nextSuggested = await resolveSupplierPrice(db, companyId, b.supplier_id, target.id, b.fabric_item_id);
+  const nextCcy = branchCurrency === 'EGP' ? 'EGP' : (nextSuggested?.currencyCode ?? branchCurrency);
   await db.query(
     `UPDATE external_service_billing_lines SET approved_service_id=$2, service_changed_by=$3, service_changed_at=now(), service_change_reason=$4,
-            status='PENDING', unit_price=NULL, currency_code=NULL, total=NULL, override_reason=NULL, priced_by=NULL, priced_at=NULL WHERE id=$1`, [b.id, store, userId, input.reason]);
+            status='PENDING', unit_price=NULL, suggested_price=$5, suggested_currency=$6, currency_code=$6, total=NULL, override_reason=NULL, priced_by=NULL, priced_at=NULL WHERE id=$1`,
+    [b.id, store, userId, input.reason, nextSuggested?.unitPrice ?? null, nextCcy]);
   await db.query(
     `INSERT INTO external_service_billing_service_changes (company_id, billing_line_id, from_service_id, from_service_name, to_service_id, to_service_name, reason, changed_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
     [companyId, b.id, fromId, fromName, target.id, target.name, input.reason, userId]);
@@ -854,7 +863,7 @@ export async function createServiceInvoices(db: PoolClient, companyId: string, u
 
 const directInput = z.object({
   discount: adjustS.optional(), tax: adjustS.optional(),
-  supplierId: uuid, supplierInvoiceNo: z.string().trim().min(1).max(100), supplierInvoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), currencyCode: z.string().trim().min(2).max(8),
+  supplierId: uuid, supplierInvoiceNo: z.string().trim().min(1).max(100), supplierInvoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), currencyCode: z.string().trim().min(2).max(8).optional(),
   unlinkedReason: z.string().trim().min(3).max(500), attachments: z.array(attachmentS).max(10).default([]), notes: z.string().trim().max(1000).optional(),
   lines: z.array(z.object({ serviceId: uuid, description: z.string().trim().max(300).optional(), quantity: z.coerce.number().positive().max(1e9), pricingUnit: z.enum(PRICING_UNITS), unitPrice: z.coerce.number().min(0).max(1e9) }).strict()).min(1).max(100),
 }).strict();
@@ -863,7 +872,9 @@ export async function createDirectServiceInvoice(db: PoolClient, companyId: stri
   const i = directInput.parse(raw);
   const sup = await assertSupplier(db, companyId, i.supplierId);
   if (!sup.is_active) fail('المورد غير نشط');
-  const cur = i.currencyCode.toUpperCase();
+  const branchCurrency = await resolveCompanyDefaultCurrency(db, companyId);
+  const cur = String(i.currencyCode || branchCurrency).toUpperCase();
+  await assertBranchPricingCurrency(db, companyId, cur);
   if (!(await db.query('SELECT 1 FROM currencies WHERE code=$1', [cur])).rows.length) fail('العملة غير موجودة');
   const linked = await listSupplierServices(db, companyId, i.supplierId, true);
   for (const l of i.lines) if (!linked.some((x) => x.service_id === l.serviceId)) fail('الخدمة غير مرتبطة بالمورد أو موقوفة');

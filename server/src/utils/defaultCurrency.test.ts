@@ -1,6 +1,11 @@
 /** اختبارات العملة الافتراضية لكل فرع (ملاحظة مدير بشير: الجنيه لفرع مصر). */
 import assert from 'node:assert/strict';
-import { effectiveDefaultCurrency, normalizeTransactionCurrency } from './defaultCurrency.js';
+import {
+  effectiveDefaultCurrency,
+  enforcedBranchPricingCurrency,
+  inferBranchPolicyCurrency,
+  normalizeTransactionCurrency,
+} from './defaultCurrency.js';
 
 function testNormalizeAcceptsSupportedCaseInsensitive() {
   assert.equal(normalizeTransactionCurrency('egp'), 'EGP');
@@ -24,7 +29,26 @@ function testEffectiveFallsBackToUsdForUnsetBranches() {
   assert.equal(effectiveDefaultCurrency('EGP'), 'EGP');
 }
 
+function testBranchPolicyCurrency() {
+  // مصر (كود عربي أو EG أو عملة EGP) ⇒ EGP ومُلزَمة
+  assert.equal(inferBranchPolicyCurrency({ code: 'مصر', name: 'فرع مصر', default_currency_code: null }), 'EGP');
+  assert.equal(inferBranchPolicyCurrency({ code: 'EG', name: 'Egypt Branch', default_currency_code: null }), 'EGP');
+  assert.equal(inferBranchPolicyCurrency({ code: 'X', name: 'فرع مصر الجديد', default_currency_code: 'USD' }), 'EGP');
+  assert.equal(inferBranchPolicyCurrency({ code: 'A', name: 'فرع', default_currency_code: 'EGP' }), 'EGP');
+  assert.equal(enforcedBranchPricingCurrency({ code: 'مصر', name: 'فرع مصر', default_currency_code: null }), 'EGP');
+
+  // سوريا وتركيا ⇒ USD حتى لو كانت القيمة المخزنة TRY أو SYP أو NULL، وغير مقيدة للتجاوز اليدوي
+  assert.equal(inferBranchPolicyCurrency({ code: 'CLOTEX-MAIN', name: 'سوريا', default_currency_code: null }), 'USD');
+  assert.equal(inferBranchPolicyCurrency({ code: 'SY', name: 'CLOTEX SY', default_currency_code: 'SYP' }), 'USD');
+  assert.equal(inferBranchPolicyCurrency({ code: 'تركيا', name: 'فرع تركيا', default_currency_code: 'TRY' }), 'USD');
+  assert.equal(inferBranchPolicyCurrency({ code: 'TR', name: 'CLOTEX TR', default_currency_code: null }), 'USD');
+  assert.equal(enforcedBranchPricingCurrency({ code: 'تركيا', name: 'فرع تركيا', default_currency_code: 'TRY' }), null);
+  assert.equal(enforcedBranchPricingCurrency({ code: 'CLOTEX-MAIN', name: 'سوريا', default_currency_code: 'SYP' }), null);
+}
+
 testNormalizeAcceptsSupportedCaseInsensitive();
 testNormalizeRejectsUnknownAndEmpty();
 testEffectiveFallsBackToUsdForUnsetBranches();
+testBranchPolicyCurrency();
 console.log('defaultCurrency tests passed');
+
