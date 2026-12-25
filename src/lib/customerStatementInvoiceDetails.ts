@@ -213,15 +213,8 @@ export function flattenAccountStatementDisplayRows(args: {
     });
   }
 
-  pending.sort((a, b) => {
-    const dateCmp = a.sortDate.localeCompare(b.sortDate);
-    if (dateCmp !== 0) return dateCmp;
-    const aDebit = a.debit > 0;
-    const bDebit = b.debit > 0;
-    if (aDebit !== bDebit) return aDebit ? -1 : 1;
-    return a.sortKey.localeCompare(b.sortKey, 'ar');
-  });
-
+  // Preserve the authoritative chronological execution order returned by the server
+  // (row_date, opening balance first, actual created_at/changed_at timestamp, document_no).
   let running = args.openingBalance;
   return pending.map((row) => {
     running = Math.round((running + (args.creditPositive ? row.credit - row.debit : row.debit - row.credit)) * 100) / 100;

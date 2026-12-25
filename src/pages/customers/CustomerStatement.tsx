@@ -147,10 +147,15 @@ const CustomerStatementInner = () => {
   // عند اختيار عملة عرض صريحة يعود السلوك السابق (قيم الخادم بالدولار ثم تحويل للعرض).
   const nativeCurrency = useMemo(() => {
     const list = statementByCurrency?.byCurrency ?? [];
-    return list.length === 1 && String(list[0].currency).toUpperCase() !== 'USD' ? String(list[0].currency).toUpperCase() : null;
+    if (list.length !== 1) return null;
+    const code = String(list[0].currency ?? '').trim().toUpperCase();
+    return code && code !== 'USD' ? code : null;
   }, [statementByCurrency]);
   const nativeFetchCurrency = displayChoice === 'NONE' ? nativeCurrency : null;
-  const displayCurrency = displayChoice === 'NONE' ? (nativeCurrency ?? 'USD') : displayChoice;
+  const displayCurrency =
+    displayChoice === 'NONE'
+      ? nativeCurrency || String(statementByCurrency?.byCurrency?.[0]?.currency ?? '').trim().toUpperCase() || 'USD'
+      : displayChoice.trim() || nativeCurrency || 'USD';
 
   useEffect(() => {
     let cancelled = false;
@@ -581,8 +586,8 @@ const CustomerStatementInner = () => {
 
     let lastPayment: { date: string; amount: number; documentNo: string } | null = null;
     for (let i = displayAccountStatement.rows.length - 1; i >= 0; i -= 1) {
-      const row = displayAccountStatement.rows[i];
-      if (row.credit > 0 && row.type === 'RECEIPT_VOUCHER') {
+      const row = displayAccountStatement.rows[i] as (typeof displayAccountStatement.rows)[number] & { isReturnedCheckReceipt?: boolean };
+      if (row.credit > 0 && row.type === 'RECEIPT_VOUCHER' && !row.isReturnedCheckReceipt) {
         lastPayment = { date: row.date, amount: row.credit, documentNo: row.documentNo };
         break;
       }
@@ -635,7 +640,11 @@ const CustomerStatementInner = () => {
     ? { amount: totals.totalRemaining, type: 'مدين' as const, color: 'indigo' }
     : { amount: Math.abs(totals.totalRemaining), type: 'دائن' as const, color: 'emerald' };
 
-  const balanceAfterVouchersNet = totals.totalRemaining - voucherSummary.net;
+  const balanceAfterVouchersNet = accountFinancialSummary
+    ? accountFinancialSummary.closingType === 'مدين'
+      ? accountFinancialSummary.closingBalance
+      : -accountFinancialSummary.closingBalance
+    : totals.totalRemaining - voucherSummary.net;
   const balanceCombined =
     balanceAfterVouchersNet >= 0
       ? { amount: balanceAfterVouchersNet, type: 'مدين' as const, color: 'indigo' as const }
@@ -2194,6 +2203,7 @@ const CustomerStatementInner = () => {
           type="customer"
           customers={customerOptions}
           invoices={combinedSaleInvoices}
+          initialPartyId={selectedCustomerId || undefined}
           defaultFromDate={fromDate}
           defaultToDate={toDate}
           hideFinancialColumns={hideFinancialColumns}

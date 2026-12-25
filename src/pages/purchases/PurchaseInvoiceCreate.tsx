@@ -71,6 +71,7 @@ export function PurchaseInvoiceCreate() {
         if (l.kind === 'OTHER' && !(l.opWhId || opWhDefault) && opWhs.length > 0) throw new Error(`البند ${i + 1}: اختر المستودع التشغيلي`);
         if (l.kind === 'FABRIC' && l.unit === 'kg' && !(Number(l.widthCm) > 0 && Number(l.gsm) > 0)) throw new Error(`البند ${i + 1}: القماش بالكيلو يتطلب العرض والوزن النوعي (gsm)`);
       }
+      if (discountN > subtotal) throw new Error('الخصم لا يمكن أن يتجاوز مجموع البنود');
       if (payMethod === 'CASH' && !(total > 0)) throw new Error('الفاتورة النقدية تتطلب إجمالياً أكبر من صفر');
       if (confirm && payMethod === 'CASH' && !cashboxId) throw new Error('اختر الصندوق الذي دُفع منه نقداً');
       const noConversion = currency !== 'USD' && !manualRate;
@@ -162,8 +163,8 @@ export function PurchaseInvoiceCreate() {
       </div>
       <div className="space-y-2 rounded-xl bg-slate-50 p-3 text-sm">
         <div className="flex justify-between"><span className="text-slate-600">مجموع البنود</span><b dir="ltr">{nf(subtotal)} {currency}</b></div>
-        <label className="flex items-center justify-between gap-2"><span className="text-slate-600">الخصم</span><input type="number" min="0" step="0.01" value={discount} onChange={(e) => setDiscount(e.target.value)} className={`${inp} w-32 font-normal`} dir="ltr" /></label>
-        <label className="flex items-center justify-between gap-2"><span className="text-slate-600">الضريبة</span><input type="number" min="0" step="0.01" value={tax} onChange={(e) => setTax(e.target.value)} className={`${inp} w-32 font-normal`} dir="ltr" /></label>
+        <label htmlFor="pi-header-discount" className="flex items-center justify-between gap-2"><span className="text-slate-600">الخصم</span><input id="pi-header-discount" name="piHeaderDiscount" type="number" autoComplete="off" min="0" step="0.01" value={discount} onChange={(e) => setDiscount(e.target.value)} className={`${inp} w-32 font-normal`} dir="ltr" /></label>
+        <label htmlFor="pi-header-tax" className="flex items-center justify-between gap-2"><span className="text-slate-600">الضريبة</span><input id="pi-header-tax" name="piHeaderTax" type="number" autoComplete="off" min="0" step="0.01" value={tax} onChange={(e) => setTax(e.target.value)} className={`${inp} w-32 font-normal`} dir="ltr" /></label>
         <div className="flex justify-between border-t pt-2 text-base"><span className="font-black">إجمالي الفاتورة</span><b className="text-indigo-700" dir="ltr">{nf(total)} {currency}</b></div>
         <div className="flex justify-between text-xs text-slate-500"><span>{payMethod === 'CASH' ? 'المدفوع نقداً' : 'المتبقي على المورد (آجل)'}</span><span dir="ltr">{nf(payMethod === 'CASH' ? paidN : remaining)} {currency}</span></div>
       </div>
@@ -175,7 +176,7 @@ export function PurchaseInvoiceCreate() {
       <button type="button" disabled={busy} onClick={() => void save(false)} className="rounded-xl border bg-white px-5 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50">حفظ كمسودة</button>
       <button type="button" disabled={busy} onClick={() => void save(true)} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50">{busy && <Loader2 className="h-4 w-4 animate-spin" />}حفظ واعتماد</button>
     </div>
-    {newItem && <NewCatalogItemDialog opWhs={opWhs} onClose={() => setNewItem(false)} onCreated={(c) => { setCatalog((cs) => [...cs, c]); setLines((ls) => [...ls, fromCatalog(c)]); setNewItem(false); }} onWhCreated={(w) => setOpWhs((x) => [...x, w])} />}
+    {newItem && <NewCatalogItemDialog key="new-catalog-item-dialog" opWhs={opWhs} onClose={() => setNewItem(false)} onCreated={(c) => { setCatalog((cs) => [...cs, c]); setLines((ls) => [...ls, fromCatalog(c)]); setNewItem(false); }} onWhCreated={(w) => setOpWhs((x) => [...x, w])} />}
   </div>;
 }
 

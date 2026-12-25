@@ -880,11 +880,11 @@ function renderAccountStatementHtml(options: {
   <table>
     <colgroup>
       <col style="width:7%">  <!-- التاريخ -->
-      <col style="width:12%">  <!-- رقم الفاتورة -->
-      <col style="width:8%">  <!-- البيان -->
-      <col style="width:11%">  <!-- الخامة -->
+      <col style="width:10%">  <!-- رقم الفاتورة -->
+      <col style="width:19%">  <!-- البيان -->
+      <col style="width:9%">  <!-- الخامة -->
       <col style="width:5%">  <!-- عدد -->
-      <col style="width:7%">  <!-- إجمالي الأطوال -->
+      <col style="width:6%">  <!-- إجمالي الأطوال -->
       <col style="width:6%">  <!-- السعر -->
       <col style="width:10%"> <!-- إجمالي المبلغ -->
       <col style="width:9%">  <!-- مدين -->
@@ -901,9 +901,9 @@ function renderAccountStatementHtml(options: {
         <th>${i18n.t('accountStatement.colTotalLengths', { ns: 'terminology' })}</th>
         <th>${i18n.t('accountStatement.colPrice', { ns: 'terminology' })}</th>
         <th>${t('accountStatement.colTotalAmount')}</th>
-        <th class="th-green">${i18n.t('accountStatement.colDebit', { ns: 'terminology', currency: safeText(options.currency) })}</th>
-        <th class="th-red">${i18n.t('accountStatement.colCredit', { ns: 'terminology', currency: safeText(options.currency) })}</th>
-        <th class="th-blue">${i18n.t('accountStatement.colBalance', { ns: 'terminology', currency: safeText(options.currency) })}</th>
+        <th class="th-green">${i18n.t('accountStatement.colDebit', { ns: 'terminology', currency: safeText(String(options.currency || '').trim() || options.rows.find((r) => String(r.currency || '').trim())?.currency?.trim() || 'USD') })}</th>
+        <th class="th-red">${i18n.t('accountStatement.colCredit', { ns: 'terminology', currency: safeText(String(options.currency || '').trim() || options.rows.find((r) => String(r.currency || '').trim())?.currency?.trim() || 'USD') })}</th>
+        <th class="th-blue">${i18n.t('accountStatement.colBalance', { ns: 'terminology', currency: safeText(String(options.currency || '').trim() || options.rows.find((r) => String(r.currency || '').trim())?.currency?.trim() || 'USD') })}</th>
       </tr>
     </thead>
     <tbody>

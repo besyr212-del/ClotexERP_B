@@ -161,7 +161,7 @@ export function buildFabricRowsFromSaleInvoices(
       const ratio = denom > 0 ? total / denom : 0;
       const payments = inv.paidAmount * ratio;
       const remaining = inv.remainingAmount * ratio;
-      const rolls = line.rollsCount ?? Math.max(1, Math.round(line.quantity / 25));
+      const rolls = typeof line.rollsCount === 'number' && !Number.isNaN(line.rollsCount) && line.rollsCount >= 0 ? Math.round(line.rollsCount) : 1;
 
       rows.push({
         id: `${inv.id}-${idx}`,

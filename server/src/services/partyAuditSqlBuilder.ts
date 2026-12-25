@@ -3447,7 +3447,15 @@ export function summarizeFromAggRows(rows: AggDbRow[], canSeeCost: boolean): Par
     if (CANCEL_TYPES_SET.has(act)) cancellations += c;
     if (DEL_TYPES_SET.has(act) || st === 'DELETED' || st === 'INACTIVE') deletionsAndDisabled += c;
 
-    if (canSeeCost && r.currency_code && Number(r.amt_cnt) > 0) {
+    if (
+      canSeeCost &&
+      r.currency_code &&
+      Number(r.amt_cnt) > 0 &&
+      st !== 'DRAFT' &&
+      st !== 'VOIDED' &&
+      st !== 'CANCELLED' &&
+      st !== 'DELETED'
+    ) {
       const cur = byCurrency.get(r.currency_code) ?? { currencyCode: r.currency_code, totalAmount: 0, count: 0 };
       cur.totalAmount = Math.round((cur.totalAmount + Number(r.amt_sum)) * 100) / 100;
       cur.count += Number(r.amt_cnt) || 0;

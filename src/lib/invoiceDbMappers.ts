@@ -82,7 +82,7 @@ function mapLineToInvoiceItem(l: Record<string, unknown>): InvoiceItem {
     fabricId: rollId || String(l.id ?? ''),
     quantity: numFromDb(l.quantity),
     unitType: unit,
-    unitPrice: numFromDb(l.unit_price),
+    unitPrice: numFromDb(l.unit_price ?? l.unit_cost),
     lineDiscount: numFromDb(l.line_discount),
     total: numFromDb(l.line_total),
     fabricName: materialName,
