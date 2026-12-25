@@ -48,8 +48,13 @@ test('N-0252: opening/waste GL 1130 & reversal, N249-01 line warehouse, valuatio
   await resetPool();
 
   const pool = new pg.Pool({ connectionString: TEST_DB_URL, max: 2 });
-  const migSql = await fs.readFile(path.resolve('server/src/db/migrations/313_inventory_gl_sources.sql'), 'utf8');
-  await pool.query(migSql);
+  const chkRes = await pool.query<{ def: string }>(
+    `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'journal_entries_source_chk'`,
+  );
+  if (!String(chkRes.rows[0]?.def ?? '').includes('INVENTORY_WASTE')) {
+    const migSql = await fs.readFile(path.resolve('server/src/db/migrations/313_inventory_gl_sources.sql'), 'utf8');
+    await pool.query(migSql);
+  }
 
   const companyId = crypto.randomUUID();
   const userId = crypto.randomUUID();

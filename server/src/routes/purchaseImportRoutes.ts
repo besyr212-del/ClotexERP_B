@@ -614,13 +614,18 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
     const validCount   = rowResults.filter(r => r.result.status === 'VALID').length;
     const warnCount    = rowResults.filter(r => r.result.status === 'WARNING').length;
     const errorCount   = rowResults.filter(r => r.result.status === 'ERROR').length;
-    const totalLengthM = rowResults.reduce((s, r) => s + (cleanNumber(r.nd.lengthM) ?? 0), 0);
+    const acceptedRows = rowResults.filter(r => r.result.status !== 'ERROR' && (cleanNumber(r.nd.lengthM) ?? 0) > 0);
+    const totalLengthM = Math.round(acceptedRows.reduce((s, r) => s + (cleanNumber(r.nd.lengthM) ?? 0), 0) * 1000) / 1000;
     const totalLengthYard = totalLengthM / 0.9144;
-    const subtotalAmount = rowResults.reduce((s, r) => {
+    const subtotalAmount = Math.round(acceptedRows.reduce((s, r) => {
       const lm = cleanNumber(r.nd.lengthM) ?? 0;
       const uc = cleanNumber(r.nd.unitCost) ?? 0;
       return s + lm * uc;
-    }, 0);
+    }, 0) * 100) / 100;
+    const duplicateBarcodeCount = rowResults.filter(r =>
+      r.result.errors.some(e => e.includes('باركود مكرر') || e.includes('موجود مسبقاً')),
+    ).length;
+    const negativeRowCount = rowResults.filter(r => (cleanNumber(r.nd.lengthM) ?? 0) < 0).length;
     const verificationTotal = rowResults.filter(r => r.result.status !== 'ERROR' && !!cleanString(r.nd.barcode)).length;
     const distinctMaterialsCount = new Set(
       rowResults
@@ -719,6 +724,9 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
           exchangeRateToUsd,
           rowCount: rowResults.length,
           validCount, warnCount, errorCount,
+          acceptedCount: acceptedRows.length,
+          duplicateBarcodeCount,
+          negativeRowCount,
           totalLengthM: parseFloat(totalLengthM.toFixed(3)),
           totalLengthYard: parseFloat(totalLengthYard.toFixed(3)),
           lengthUnit,

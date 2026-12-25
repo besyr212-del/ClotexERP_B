@@ -22,6 +22,7 @@ import { listWarehouses, listLocations, type ApiWarehouse, type ApiWarehouseLoca
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { displayImportedColorCode, displayImportedColorName, displayItemCode } from '../../lib/importDisplay';
 import i18n from '../../i18n/config';
+import { usePermissions } from '../../hooks/usePermissions';
 
 // ─── Status helpers ───────────────────────────────────────────────────────────
 
@@ -408,6 +409,18 @@ const StatusModal = ({ roll, onClose, onSaved }: StatusModalProps) => {
 
 export const RollDetails = () => {
   const { t } = useTranslation('rollDetails');
+  const { user, has } = usePermissions();
+  const isViewer = user?.role === 'viewer';
+  const canEditRolls = Boolean(user) && !isViewer && (user?.role === 'admin' || user?.permMode !== 'CUSTOM' || has('inventory.rolls.edit'));
+  const canSeeCost = Boolean(user) && !isViewer && (
+    user?.role === 'admin'
+    || (user?.permMode !== 'CUSTOM' && (user?.role === 'accountant' || user?.role === 'manager'))
+    || has('accounting.journal.view')
+    || has('treasury.cashboxes.view')
+    || has('purchases.invoices.price')
+    || has('purchases.invoices.approve')
+    || has('inventory.cost.view')
+  );
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
 
@@ -492,27 +505,35 @@ export const RollDetails = () => {
           </div>
         </div>
         <div className="flex gap-2 flex-wrap">
-          <button onClick={() => setShowEdit(true)} className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 transition text-sm font-medium">
-            <Pencil className="w-4 h-4" /> {t('page.editButton')}
-          </button>
-          {roll.entry_basis !== 'WEIGHT' && !(parseFloat(String(roll.actual_weight_kg ?? '')) > 0) && roll.status !== 'SOLD' && roll.status !== 'INACTIVE' && (
+          {canEditRolls && (
+            <button onClick={() => setShowEdit(true)} className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 transition text-sm font-medium">
+              <Pencil className="w-4 h-4" /> {t('page.editButton')}
+            </button>
+          )}
+          {canEditRolls && roll.entry_basis !== 'WEIGHT' && !(parseFloat(String(roll.actual_weight_kg ?? '')) > 0) && roll.status !== 'SOLD' && roll.status !== 'INACTIVE' && (
             <button onClick={() => setShowNetWeight(true)} data-testid="net-weight-open" className="flex items-center gap-2 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-700 hover:bg-emerald-100 transition text-sm font-medium">
               <Save className="w-4 h-4" /> {t('netWeight.button')}
             </button>
           )}
-          <button onClick={() => setShowMove(true)} className="flex items-center gap-2 px-3 py-2 bg-blue-50 border border-blue-200 rounded-lg text-blue-700 hover:bg-blue-100 transition text-sm font-medium">
-            <MoveRight className="w-4 h-4" /> {t('page.moveButton')}
-          </button>
-          <button onClick={() => setShowStatus(true)} className="flex items-center gap-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-amber-700 hover:bg-amber-100 transition text-sm font-medium">
-            <ToggleLeft className="w-4 h-4" /> {t('page.changeStatusButton')}
-          </button>
+          {canEditRolls && (
+            <button onClick={() => setShowMove(true)} className="flex items-center gap-2 px-3 py-2 bg-blue-50 border border-blue-200 rounded-lg text-blue-700 hover:bg-blue-100 transition text-sm font-medium">
+              <MoveRight className="w-4 h-4" /> {t('page.moveButton')}
+            </button>
+          )}
+          {canEditRolls && (
+            <button onClick={() => setShowStatus(true)} className="flex items-center gap-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-amber-700 hover:bg-amber-100 transition text-sm font-medium">
+              <ToggleLeft className="w-4 h-4" /> {t('page.changeStatusButton')}
+            </button>
+          )}
           <button
             onClick={() => navigate(`/inventory/labels?rollId=${roll.id}`)}
             className="flex items-center gap-2 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-100 transition text-sm font-medium"
           >
             <Printer className="w-4 h-4" /> {t('page.printLabelButton')}
           </button>
-          <button onClick={() => navigate(`/inventory/roll-unit?barcode=${encodeURIComponent(roll.barcode)}`)} className="flex items-center gap-2 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-100 transition text-sm font-medium">تغيير وحدة التوب (متر/كيلو)</button>
+          {canEditRolls && (
+            <button onClick={() => navigate(`/inventory/roll-unit?barcode=${encodeURIComponent(roll.barcode)}`)} className="flex items-center gap-2 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-100 transition text-sm font-medium">تغيير وحدة التوب (متر/كيلو)</button>
+          )}
         </div>
       </div>
 
@@ -553,7 +574,9 @@ export const RollDetails = () => {
           <DataRow label={t('page.actualWeightLabel')} value={roll.actual_weight_kg ? `${parseFloat(roll.actual_weight_kg).toFixed(3)} ${t('page.kgAbbrev')}` : undefined} />
           <DataRow label={t('page.warehouseLabel')} value={roll.warehouse_name} />
           <DataRow label={t('page.locationLabel')} value={roll.location_name} />
-          <DataRow label={t('page.unitCostLabel')} value={roll.unit_cost ? `${parseFloat(roll.unit_cost).toFixed(4)} ${roll.currency_code ?? ''}` : undefined} />
+          {canSeeCost && (
+            <DataRow label={t('page.unitCostLabel')} value={roll.unit_cost ? `${parseFloat(roll.unit_cost).toFixed(4)} ${roll.currency_code ?? ''}` : undefined} />
+          )}
         </div>
 
         {/* References */}

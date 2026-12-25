@@ -19,18 +19,28 @@ function shortId(id: string): string {
 }
 
 /** Extended dashboard counts + aggregates — merged into API `data` object */
-export async function fetchExtendedDashboardSummary(companyId: string): Promise<Record<string, unknown>> {
+export async function fetchExtendedDashboardSummary(
+  companyId: string,
+  opts?: { warehouseIds?: string[] | null; includeFinance?: boolean },
+): Promise<Record<string, unknown>> {
   const pool = getPool();
+  const whIds = opts?.warehouseIds && opts.warehouseIds.length > 0 ? opts.warehouseIds : null;
+  const includeFinance = opts?.includeFinance !== false;
+  const mainParams: unknown[] = whIds ? [companyId, whIds] : [companyId];
+  const rollWh = whIds ? ' AND warehouse_id = ANY($2::uuid[])' : '';
+  const whFilter = whIds ? ' AND id = ANY($2::uuid[])' : '';
+  const movWh = whIds ? ' AND roll_id IN (SELECT id FROM fabric_rolls WHERE company_id = $1 AND warehouse_id = ANY($2::uuid[]))' : '';
+
   const [main, cashRows, voucherRows, weightRow] = await Promise.all([
     pool.query(
       `SELECT
          (SELECT COUNT(*)::int FROM customers WHERE company_id = $1) AS customers_count,
          (SELECT COUNT(*)::int FROM suppliers WHERE company_id = $1) AS suppliers_count,
-         (SELECT COUNT(*)::int FROM fabric_rolls WHERE company_id = $1) AS fabric_rolls_count,
-         (SELECT COUNT(*)::int FROM fabric_rolls WHERE company_id = $1
+         (SELECT COUNT(*)::int FROM fabric_rolls WHERE company_id = $1${rollWh}) AS fabric_rolls_count,
+         (SELECT COUNT(*)::int FROM fabric_rolls WHERE company_id = $1${rollWh}
             AND status IN ('AVAILABLE','RESERVED','TRANSFERRED')) AS active_fabric_rolls_count,
-         (SELECT COUNT(*)::int FROM fabric_rolls WHERE company_id = $1 AND status = 'DAMAGED') AS damaged_or_waste_rolls_count,
-         (SELECT COUNT(*)::int FROM warehouses WHERE company_id = $1) AS warehouses_count,
+         (SELECT COUNT(*)::int FROM fabric_rolls WHERE company_id = $1${rollWh} AND status = 'DAMAGED') AS damaged_or_waste_rolls_count,
+         (SELECT COUNT(*)::int FROM warehouses WHERE company_id = $1${whFilter}) AS warehouses_count,
          (SELECT COUNT(*)::int FROM stock_reservations WHERE company_id = $1 AND status IN ('DRAFT','RESERVED','PENDING_PRICING','IN_PROCESS','RETURNED','PARTIALLY_SOLD')) AS reservations_active_count,
          (SELECT COUNT(*)::int FROM stock_reservations WHERE company_id = $1 AND status IN ('RESERVED','RETURNED','PARTIALLY_SOLD') AND expires_on IS NOT NULL AND expires_on < current_date) AS reservations_overdue_count,
          (SELECT COUNT(*)::int FROM sales_invoices WHERE company_id = $1 AND document_status = 'DRAFT') AS draft_sales_count,
@@ -43,38 +53,47 @@ export async function fetchExtendedDashboardSummary(companyId: string): Promise<
          (SELECT COUNT(*)::int FROM payroll_runs WHERE company_id = $1) AS payroll_runs_count,
          (SELECT COUNT(*)::int FROM inventory_transfers WHERE company_id = $1) AS transfers_count,
          (SELECT COUNT(*)::int FROM inventory_waste_records WHERE company_id = $1) AS waste_records_count,
-         (SELECT COALESCE(SUM(CASE WHEN entry_basis='WEIGHT' THEN 0 ELSE length_m END), 0)::numeric FROM fabric_rolls WHERE company_id = $1) AS total_roll_length_m,
+         (SELECT COALESCE(SUM(CASE WHEN entry_basis='WEIGHT' THEN 0 ELSE length_m END), 0)::numeric FROM fabric_rolls WHERE company_id = $1${rollWh}) AS total_roll_length_m,
          (SELECT COALESCE(SUM(COALESCE(actual_weight_kg, calculated_weight_kg, 0)), 0)::numeric
-            FROM fabric_rolls WHERE company_id = $1) AS total_roll_weight_kg`,
-      [companyId],
+            FROM fabric_rolls WHERE company_id = $1${rollWh}) AS total_roll_weight_kg`,
+      mainParams,
     ),
-    pool.query<{ currency_code: string; total: string }>(
-      `SELECT currency_code, SUM(current_balance)::numeric AS total
-       FROM cashboxes WHERE company_id = $1 AND is_active = true
-       GROUP BY currency_code ORDER BY currency_code`,
-      [companyId],
-    ),
-    pool.query<{ voucher_type: string; currency_code: string; total: string }>(
-      `SELECT voucher_type, currency_code, SUM(amount)::numeric AS total
-       FROM vouchers WHERE company_id = $1 AND status = 'CONFIRMED' AND voucher_type IN ('RECEIPT','PAYMENT')
-       GROUP BY voucher_type, currency_code ORDER BY currency_code`,
-      [companyId],
-    ),
+    includeFinance
+      ? pool.query<{ currency_code: string; total: string }>(
+          `SELECT currency_code, SUM(current_balance)::numeric AS total
+           FROM cashboxes WHERE company_id = $1 AND is_active = true
+           GROUP BY currency_code ORDER BY currency_code`,
+          [companyId],
+        )
+      : Promise.resolve({ rows: [] as Array<{ currency_code: string; total: string }> }),
+    includeFinance
+      ? pool.query<{ voucher_type: string; currency_code: string; total: string }>(
+          `SELECT voucher_type, currency_code, SUM(amount)::numeric AS total
+           FROM vouchers WHERE company_id = $1 AND status = 'CONFIRMED' AND voucher_type IN ('RECEIPT','PAYMENT')
+           GROUP BY voucher_type, currency_code ORDER BY currency_code`,
+          [companyId],
+        )
+      : Promise.resolve({ rows: [] as Array<{ voucher_type: string; currency_code: string; total: string }> }),
     pool.query<{ n: string }>(
-      `SELECT COUNT(*)::int AS n FROM inventory_movements WHERE company_id = $1`,
-      [companyId],
+      `SELECT COUNT(*)::int AS n FROM inventory_movements WHERE company_id = $1${movWh}`,
+      mainParams,
     ),
   ]);
 
   const row = main.rows[0] as Record<string, unknown>;
   row.inventory_movements_count = parseInt(weightRow.rows[0].n, 10);
-  // مجاميع السندات لكل عملة على حدة (الجمع عبر العملات يعطي رقماً مضللاً).
-  row.receipt_by_currency = voucherRows.rows.filter((r) => r.voucher_type === 'RECEIPT').map((r) => ({ currency_code: r.currency_code, total: r.total }));
-  row.payment_by_currency = voucherRows.rows.filter((r) => r.voucher_type === 'PAYMENT').map((r) => ({ currency_code: r.currency_code, total: r.total }));
-  row.total_cash_by_currency = cashRows.rows.map((r) => ({
-    currency_code: r.currency_code,
-    total: r.total,
-  }));
+  if (includeFinance) {
+    // مجاميع السندات لكل عملة على حدة (الجمع عبر العملات يعطي رقماً مضللاً).
+    row.receipt_by_currency = voucherRows.rows.filter((r) => r.voucher_type === 'RECEIPT').map((r) => ({ currency_code: r.currency_code, total: r.total }));
+    row.payment_by_currency = voucherRows.rows.filter((r) => r.voucher_type === 'PAYMENT').map((r) => ({ currency_code: r.currency_code, total: r.total }));
+    row.total_cash_by_currency = cashRows.rows.map((r) => ({
+      currency_code: r.currency_code,
+      total: r.total,
+    }));
+  } else {
+    delete row.cashboxes_count;
+    delete row.vouchers_count;
+  }
   Object.assign(row, await fetchHrTodaySummary(companyId));
   return row;
 }

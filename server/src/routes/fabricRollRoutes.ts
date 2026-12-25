@@ -6,7 +6,12 @@ import { transferTransaction, validateTransferWarehouses, lockTransferRolls, Tra
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
-import { authenticateRequest } from '../middleware/auth.js';
+import { authenticateRequest, canSeeInventoryCost } from '../middleware/auth.js';
+
+function redactRollCost<T extends Record<string, unknown>>(user: FastifyRequest['user'], row: T): T {
+  if (canSeeInventoryCost(user)) return row;
+  return { ...row, unit_cost: null, cost_price: null, total_cost: null };
+}
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { postOpeningRollToGl } from '../services/glPostingService.js';
@@ -606,7 +611,13 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
       ),
     ]);
 
-    return reply.send({ ok: true, data: sanitizeRollDtoRows(rows.rows), total: countRow.rows[0].total, page, pageSize });
+    return reply.send({
+      ok: true,
+      data: sanitizeRollDtoRows(rows.rows).map((r) => redactRollCost(req.user, r)),
+      total: countRow.rows[0].total,
+      page,
+      pageSize,
+    });
   });
 
   /**
@@ -1424,7 +1435,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
 
     return reply.send({
       ok: true,
-      data: sanitizeRollDtoRow({ ...rollRow.rows[0], movements: movRows.rows }),
+      data: redactRollCost(req.user, sanitizeRollDtoRow({ ...rollRow.rows[0], movements: movRows.rows })),
     });
   });
 

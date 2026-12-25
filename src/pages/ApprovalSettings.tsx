@@ -60,12 +60,12 @@ export const ApprovalSettings: React.FC = () => {
                 <td className="p-3">
                   <select
                     value={r.supervisorId ?? ''}
-                    disabled={savingId === r.userId}
+                    disabled={savingId === r.userId || r.role === 'admin'}
                     onChange={(e) => void change(r.userId, e.target.value)}
-                    className="w-full max-w-xs rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+                    className="w-full max-w-xs rounded-lg border border-slate-200 px-3 py-1.5 text-sm disabled:bg-slate-100 disabled:text-slate-400"
                   >
-                    <option value="">— لا مسؤول (يراه كل مدير/محاسب) —</option>
-                    {rows.filter((x) => x.userId !== r.userId).map((x) => (
+                    <option value="">{r.role === 'admin' ? '— مدير النظام (لا مسؤول فوقه) —' : '— لا مسؤول (يراه كل مدير/محاسب) —'}</option>
+                    {rows.filter((x) => x.userId !== r.userId && x.role !== 'viewer').map((x) => (
                       <option key={x.userId} value={x.userId}>{x.name} ({ROLE_AR[x.role] ?? x.role})</option>
                     ))}
                   </select>

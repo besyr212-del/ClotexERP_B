@@ -123,7 +123,13 @@ export function PurchaseInvoiceCreate() {
         ...({ confirm, cashboxId: confirm && payMethod === 'CASH' ? cashboxId : null } as object),
       } as PurchaseInvoiceCreatePayload;
       const res = await createPurchaseInvoice(payload);
-      showToast({ type: 'success', message: `${confirm ? 'تم حفظ واعتماد' : 'تم حفظ مسودة'} الفاتورة ${res.data.invoiceNo}` });
+      const isConfirmed = res.data.documentStatus === 'CONFIRMED';
+      showToast({
+        type: 'success',
+        message: isConfirmed
+          ? `تم حفظ واعتماد الفاتورة ${res.data.invoiceNo}`
+          : `تم حفظ المسودة بانتظار التسعير والاعتماد ${res.data.invoiceNo}`,
+      });
       nav('/invoices/purchases');
     } catch (e) { setErr(e instanceof Error ? e.message : 'تعذر الحفظ'); } finally { setBusy(false); }
   };

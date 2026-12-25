@@ -57,6 +57,7 @@ import { getCustomerStatement } from '../../lib/api/partyStatementsApi';
 import { focusNextFormControl } from '../../lib/forms/enterNavigation';
 import { useToast } from '../../components/NonBlockingToast';
 import { InvoiceSaveActionsModal } from '../../components/invoices/InvoiceSaveActionsModal';
+import i18n from '../../i18n/config';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { DeliveryLocationField } from '../../components/parties/DeliveryLocationField';
 import { ShareLocationButton } from '../../components/parties/ShareLocationButton';
@@ -3292,7 +3293,7 @@ export const InvoiceForm = () => {
 
   return (
     <div className={`max-w-7xl mx-auto space-y-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
-      <DraftSyncUI draft={invoiceDraft} hasContent={invoiceHasContent} label="مسودة فاتورة" />
+      <DraftSyncUI draft={invoiceDraft} hasContent={invoiceHasContent} label={i18n.language === 'tr' ? 'Fatura Taslağı' : 'مسودة فاتورة'} />
       <InvoiceSaveActionsModal
         isOpen={Boolean(savedInvoiceActions)}
         invoice={savedInvoiceActions?.invoice ?? null}
@@ -3717,7 +3718,7 @@ export const InvoiceForm = () => {
             )}
           </div>
           {scanMessage && <div className="text-xs font-bold text-cyan-800">{scanMessage}</div>}
-          <BulkBarcodeModal open={bulkOpen} onClose={() => setBulkOpen(false)} title="إدخال باركودات بالجملة — فاتورة البيع" rules={bulkRules} onAdd={addBulkRolls} />
+          <BulkBarcodeModal open={bulkOpen} onClose={() => setBulkOpen(false)} title={i18n.language === 'tr' ? 'Toplu Barkod Girişi — Satış Faturası' : 'إدخال باركودات بالجملة — فاتورة البيع'} rules={bulkRules} onAdd={addBulkRolls} />
         </section>
 
         <hr className="border-slate-100" />
