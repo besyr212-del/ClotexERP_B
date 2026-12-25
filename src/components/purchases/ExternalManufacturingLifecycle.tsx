@@ -97,7 +97,9 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   useEffect(() => { let active = true; listFabricItems({ stage: 'FINISHED', status: 'active', pageSize: 500 }).then(r => { if (active) setFinishedItems(r.data); }).catch(() => undefined); return () => { active = false; }; }, []);
   const patch = (i: number, next: Partial<Row>) => setRows(old => old.map((r, j) => i === j ? { ...r, ...next } : r));
   const receive = () => run(async () => {
-    const kgMode = (response?.data?.job as { qty_unit?: string } | undefined)?.qty_unit === 'KG';
+    const jobLines = (response?.data?.lines ?? []) as Array<{ sent_entry_basis?: string; entry_basis?: string }>;
+    const kgMode = (response?.data?.job as { qty_unit?: string } | undefined)?.qty_unit === 'KG'
+      || (jobLines.length > 0 && jobLines.every((l) => l.sent_entry_basis === 'WEIGHT' || l.entry_basis === 'WEIGHT'));
     const payload = { destinationWarehouseId: warehouseId, destinationLocationId: locationId || null, dyePaperNo: paper.trim(), movementDate: movementDate || null, notes: notes.trim() || undefined,
       attachments: attachments.split('\n').map(v => v.trim()).filter(Boolean), completedServiceIds: completed,
       extraServices: extraSel.map(e => ({ serviceId: e.serviceId, reason: e.reason.trim() })),
@@ -118,7 +120,9 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   }, lifecycleT('lifecycle.returnSaved'));
   if (!response) return <section className="p-4 border rounded">{error || lifecycleT('lifecycle.loading')}</section>;
   const { data, canPrice, canManage, canReceive } = response;
-  const isKgJob = (data.job as { qty_unit?: string }).qty_unit === 'KG';
+  const typedLines = data.lines as Array<(typeof data.lines)[number] & { sent_entry_basis?: string; entry_basis?: string }>;
+  const isKgJob = (data.job as { qty_unit?: string }).qty_unit === 'KG'
+    || (typedLines.length > 0 && typedLines.every((l) => l.sent_entry_basis === 'WEIGHT' || l.entry_basis === 'WEIGHT'));
   const unitSuffix = isKgJob ? ' كغ' : lifecycleT('lifecycle.meterSuffix');
   const sent = data.lines.reduce((n, l) => n + Number(l.sent_length_m), 0);
   const legacyAggregate = data.legacyMode && data.legacy.length > 0;
@@ -142,7 +146,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
     ...(isKgJob
       ? (rows.some(r => !(Number(r.weightKg || r.lengthM) > 0)) ? ['أدخل الوزن الفعلي المستلم (كغ) لكل رول'] : [])
       : (rows.some(r => !(Number(r.lengthM) > 0)) ? [lifecycleT('lifecycle.missing.lengths')] : [])),
-    ...(enteredTotal > remainingTotal + 0.0005 ? [lifecycleT('lifecycle.missing.exceeds')] : []),
+    ...(enteredTotal > remainingTotal + 0.0005 ? [isKgJob ? 'مجموع الأوزان المدخلة يتجاوز المتبقي من المهمة' : lifecycleT('lifecycle.missing.exceeds')] : []),
     ...(rows.some(r => r.defective && !r.responsibleParty.trim()) ? [lifecycleT('lifecycle.missing.responsible')] : []),
   ];
   return <section data-external-lifecycle className="min-w-0 bg-white border rounded-xl p-4 space-y-4" dir={lifecycleI18n.dir()}>
@@ -155,7 +159,9 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
       {data.legacy.map(r => <p key={r.id}>{fmtDateTime(new Date(r.received_at))} — {r.result_roll_barcode} — {r.returned_length_m}{lifecycleT('lifecycle.meterWeightSeparator')}{r.returned_weight_kg ?? lifecycleT('lifecycle.unknown')}{lifecycleT('lifecycle.kgSeparator')}{r.destination_warehouse_name} — {r.notes}</p>)}
       {!legacyAggregate && data.lines.filter(l => l.line_status === 'RECEIVED').map(l => <p key={l.id}>{l.sent_barcode} ← {l.new_barcode || l.barcode} — {l.returned_m}{lifecycleT('lifecycle.metersSeparator')}{l.received_at ? fmtDateTime(new Date(l.received_at)) : lifecycleT('lifecycle.unknown')} — {l.receipt_notes}</p>)}
     </div>}
-    <p>{lifecycleT('lifecycle.sentPrefix')}{sent.toFixed(3)}{lifecycleT('lifecycle.receivedPrefix')}{received.toFixed(3)}{lifecycleT('lifecycle.remainingPrefix')}{Math.max(0, sent + excess - received - shortage).toFixed(3)}{lifecycleT('lifecycle.shortagePrefix')}{shortage.toFixed(3)}{lifecycleT('lifecycle.excessPrefix')}{excess.toFixed(3)}{lifecycleT('lifecycle.defectivePrefix')}{data.legacyMode ? lifecycleT('lifecycle.unknown') : defective.toFixed(3)}{unitSuffix}</p>
+    <p>{isKgJob
+      ? `المرسل: ${sent.toFixed(3)} كغ — المستلم: ${received.toFixed(3)} كغ — المتبقي: ${Math.max(0, sent + excess - received - shortage).toFixed(3)} كغ — النقص المعتمد: ${shortage.toFixed(3)} كغ — الزيادة المعتمدة: ${excess.toFixed(3)} كغ — المعيب المستلم: ${data.legacyMode ? lifecycleT('lifecycle.unknown') : defective.toFixed(3)} كغ`
+      : `${lifecycleT('lifecycle.sentPrefix')}${sent.toFixed(3)}${lifecycleT('lifecycle.receivedPrefix')}${received.toFixed(3)}${lifecycleT('lifecycle.remainingPrefix')}${Math.max(0, sent + excess - received - shortage).toFixed(3)}${lifecycleT('lifecycle.shortagePrefix')}${shortage.toFixed(3)}${lifecycleT('lifecycle.excessPrefix')}${excess.toFixed(3)}${lifecycleT('lifecycle.defectivePrefix')}${data.legacyMode ? lifecycleT('lifecycle.unknown') : defective.toFixed(3)}${unitSuffix}`}</p>
     <p>{data.legacyMode ? lifecycleT(`status.${data.job.document_status.toLowerCase()}`) : data.job.lifecycle_closed_at ? lifecycleT('lifecycle.closed') : lifecycleT('lifecycle.open')} — {data.job.fee_posted_at ? lifecycleT('lifecycle.posted') : data.job.fee_amount !== null ? lifecycleT('lifecycle.pricedPending') : lifecycleT('lifecycle.unpriced')}</p>
     {(data.job.raw_width_cm || data.job.finished_width_cm || data.job.raw_gsm || data.job.finished_gsm) && <p className="text-sm text-slate-700">{lifecycleT('lifecycle.sheetPrefix')}{[
       data.job.raw_width_cm ? `${lifecycleT('print.rawWidth')}: ${Number(data.job.raw_width_cm)}` : '',
@@ -208,9 +214,9 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
       {tab==='receive'&&receiving && canReceive && open && <fieldset disabled={busy} className="space-y-3 border rounded-xl p-4 bg-slate-50">
         <legend className="font-bold px-1">{lifecycleT('lifecycle.receiptLegend')}</legend>
         <div className="grid grid-cols-3 gap-2 rounded-lg border bg-white p-3 text-center text-sm">
-          <div><div className="text-xs text-slate-500">{lifecycleT('lifecycle.totalSent')}</div><b>{(sent + excess).toFixed(3)}</b></div>
-          <div><div className="text-xs text-slate-500">{lifecycleT('lifecycle.totalReceived')}</div><b>{received.toFixed(3)}</b></div>
-          <div><div className="text-xs text-slate-500">{lifecycleT('lifecycle.totalRemaining')}</div><b className={remainingTotal > 0 ? 'text-amber-700' : 'text-emerald-700'}>{remainingTotal.toFixed(3)}</b></div>
+          <div><div className="text-xs text-slate-500">{isKgJob ? 'إجمالي المرسل (كغ)' : lifecycleT('lifecycle.totalSent')}</div><b>{(sent + excess).toFixed(3)}</b></div>
+          <div><div className="text-xs text-slate-500">{isKgJob ? 'إجمالي المستلم (كغ)' : lifecycleT('lifecycle.totalReceived')}</div><b>{received.toFixed(3)}</b></div>
+          <div><div className="text-xs text-slate-500">{isKgJob ? 'المتبقي (كغ)' : lifecycleT('lifecycle.totalRemaining')}</div><b className={remainingTotal > 0 ? 'text-amber-700' : 'text-emerald-700'}>{remainingTotal.toFixed(3)}</b></div>
         </div>
         {receiveStep === 1 ? <>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -344,10 +350,10 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
       {tab==='settlements'&&<><h4>{lifecycleT('lifecycle.settlements')}</h4>{data.settlements.map(s=><p key={s.id}>{s.reason_category?lifecycleT(`lifecycle.reasonCat.${s.reason_category}`):s.kind==='EXCESS'?lifecycleT('lifecycle.approvedExcess'):lifecycleT('lifecycle.approvedShortage')} — {s.amount_m}{isKgJob ? ' كغ — ' : lifecycleT('lifecycle.metersSeparator')}{s.reason} — {fmtDateTime(new Date(s.approved_at))}</p>)}</>}
       {tab==='settlements'&&canManage&&open&&<fieldset disabled={busy} className="border p-3 space-y-3"><legend>{lifecycleT('lifecycle.settlementLegend')}</legend>
         <div className="grid grid-cols-2 gap-2 rounded-lg border bg-white p-3 text-center text-sm sm:grid-cols-4">
-          <div><div className="text-xs text-slate-500">{lifecycleT('lifecycle.totalSent')}</div><b>{sent.toFixed(3)}</b></div>
-          <div><div className="text-xs text-slate-500">{lifecycleT('lifecycle.totalReceived')}</div><b>{received.toFixed(3)}</b></div>
-          <div><div className="text-xs text-slate-500">{lifecycleT('lifecycle.totalSettled')}</div><b>{(shortage - excess).toFixed(3)}</b></div>
-          <div><div className="text-xs text-slate-500">{lifecycleT('lifecycle.totalRemaining')}</div><b className={remainingTotal > 0 ? 'text-amber-700' : 'text-emerald-700'}>{remainingTotal.toFixed(3)}</b></div>
+          <div><div className="text-xs text-slate-500">{isKgJob ? 'إجمالي المرسل (كغ)' : lifecycleT('lifecycle.totalSent')}</div><b>{sent.toFixed(3)}</b></div>
+          <div><div className="text-xs text-slate-500">{isKgJob ? 'إجمالي المستلم (كغ)' : lifecycleT('lifecycle.totalReceived')}</div><b>{received.toFixed(3)}</b></div>
+          <div><div className="text-xs text-slate-500">{isKgJob ? 'المسوّى (كغ)' : lifecycleT('lifecycle.totalSettled')}</div><b>{(shortage - excess).toFixed(3)}</b></div>
+          <div><div className="text-xs text-slate-500">{isKgJob ? 'المتبقي (كغ)' : lifecycleT('lifecycle.totalRemaining')}</div><b className={remainingTotal > 0 ? 'text-amber-700' : 'text-emerald-700'}>{remainingTotal.toFixed(3)}</b></div>
         </div>
         <select aria-label={lifecycleT('lifecycle.settlementType')} className={inputClass} value={settlement.category} onChange={e=>setSettlement({...settlement,category:e.target.value as typeof settlement.category})}>
           {(['SHORTAGE','WASTE','SPOILAGE','EXCESS'] as const).map(c=><option key={c} value={c}>{lifecycleT(`lifecycle.reasonCat.${c}`)}</option>)}
@@ -373,7 +379,9 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
             <label>{lifecycleT('lifecycle.basis')}<select disabled={locked} className={inputClass} value={p.basis} onChange={e=>setBasis(e.target.value as ServiceBasis)}><option value="METER">{lifecycleT('lifecycle.meter')}</option><option value="KG">{lifecycleT('lifecycle.kg')}</option><option value="FIXED">{lifecycleT('lifecycle.fixed')}</option></select></label>
             <label>{lifecycleT('lifecycle.unitPrice')}<input disabled={locked} className={inputClass} type="number" min="0" step="0.0001" value={p.unitPrice} onChange={e=>setField('unitPrice',e.target.value)}/></label>
             <label>{lifecycleT('lifecycle.currency')}<select disabled={locked||branchLock.locked} className={inputClass} value={branchLock.locked?branchLock.currency:p.currencyCode} onChange={e=>setField('currencyCode',e.target.value)}>{['EGP','USD','SYP','TRY'].filter(c=>!branchLock.locked||c===branchLock.currency).map(c=><option key={c} value={c}>{lifecycleT(`lifecycle.currencyName.${c}`)}</option>)}</select></label>
-            <label>{lifecycleT('lifecycle.quantityMeters')}<input disabled={locked||p.basis!=='METER'} className={inputClass} type="number" min="0" step="0.001" value={p.basis==='METER'?p.approvedQuantity:received.toFixed(3)} onChange={e=>setField('approvedQuantity',e.target.value)}/></label>
+            {!(isKgJob && p.basis !== 'METER') && (
+              <label>{lifecycleT('lifecycle.quantityMeters')}<input disabled={locked||p.basis!=='METER'} className={inputClass} type="number" min="0" step="0.001" value={p.basis==='METER'?p.approvedQuantity:(isKgJob?'0.000':received.toFixed(3))} onChange={e=>setField('approvedQuantity',e.target.value)}/></label>
+            )}
             <label>{lifecycleT('lifecycle.quantityKg')}<input disabled={locked||p.basis!=='KG'} className={inputClass} type="number" min="0" step="0.001" value={p.basis==='KG'?p.approvedQuantity:receivedKg.toFixed(3)} onChange={e=>setField('approvedQuantity',e.target.value)}/></label>
             <p>{lifecycleT('lifecycle.totalPrefix')}{(Number(p.unitPrice)*Number(p.approvedQuantity)).toFixed(4)} {p.currencyCode}</p>
           </div>;})}

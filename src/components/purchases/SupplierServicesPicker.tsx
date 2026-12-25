@@ -18,7 +18,7 @@ export function servicesPayload(v: PickerValue, rolls: PickerRoll[]) {
 export const pickerValid = (v: PickerValue) => v.services.every((s) => (s.scope !== 'ITEM' || s.itemId) && (s.scope !== 'ROLLS' || s.rollIds.length));
 
 /** خدمات المورد المرتبطة به فقط (بلا أسعار): اختيار خدمة أو عدة خدمات، ونطاقها على مستوى الإرسالية أو الخامة أو أتواب محددة. */
-export function SupplierServicesPicker({ supplierId, rolls, value, onChange, onLoaded }: { supplierId: string; rolls: PickerRoll[]; value: PickerValue; onChange: (v: PickerValue) => void; onLoaded?: (count: number) => void }) {
+export function SupplierServicesPicker({ supplierId, rolls, value, onChange, onLoaded, defaultBasis = 'METER' }: { supplierId: string; rolls: PickerRoll[]; value: PickerValue; onChange: (v: PickerValue) => void; onLoaded?: (count: number) => void; defaultBasis?: 'METER' | 'KG' }) {
   const [linked, setLinked] = useState<SupplierServiceLink[] | null>(null);
   useEffect(() => {
     setLinked(null);
@@ -32,7 +32,7 @@ export function SupplierServicesPicker({ supplierId, rolls, value, onChange, onL
   if (linked === null) return <p className="text-xs text-slate-500">جارٍ تحميل خدمات المورد…</p>;
   if (!linked.length) return <p className="rounded-lg bg-amber-50 p-3 text-xs font-bold text-amber-800">لم تُربط خدمات بهذا المورد بعد (ملف المورد ← خدمات المصنعية)؛ يُستخدم نوع التجهيز العام.</p>;
   const sel = (id: string) => value.services.find((s) => s.serviceId === id);
-  const toggle = (id: string) => onChange({ ...value, services: sel(id) ? value.services.filter((s) => s.serviceId !== id) : [...value.services, { serviceId: id, basis: 'METER', scope: 'JOB', itemId: '', rollIds: [] }] });
+  const toggle = (id: string) => onChange({ ...value, services: sel(id) ? value.services.filter((s) => s.serviceId !== id) : [...value.services, { serviceId: id, basis: defaultBasis, scope: 'JOB', itemId: '', rollIds: [] }] });
   const patch = (id: string, p: Partial<ServiceSel>) => onChange({ ...value, services: value.services.map((s) => (s.serviceId === id ? { ...s, ...p } : s)) });
   return <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3" dir="rtl">
     <div className="text-sm font-black text-indigo-900">خدمات المصنعية المطلوبة (من خدمات هذا المورد)</div>
