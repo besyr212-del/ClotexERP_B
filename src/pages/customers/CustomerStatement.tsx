@@ -55,6 +55,7 @@ import { listExchangeRates, type ExchangeRateDto } from '../../lib/api/exchangeR
 import { ExchangeRatePopupButton } from '../../components/treasury/ExchangeRatePopupButton';
 import { CurrencyStripsPanel } from '../../components/statements/CurrencyStripsPanel';
 import { buildCurrencyStrips } from '../../lib/statements/currencySummary';
+import { formatMoney2, roundMoney2 } from '../../lib/statements/moneyRound';
 import { buildPendingChecksSummary, renderPendingChecksSummaryHtml } from '../../lib/statements/pendingChecksSummary';
 import { buildCurrencyStripsHtmlForStatement } from '../../lib/printing/currencyStripsForStatement';
 import { listSalesByItemColorForCustomer, type CustomerItemColorSalesRow } from '../../lib/api/reportsApi';
@@ -494,23 +495,40 @@ const CustomerStatementInner = () => {
   const displayAccountStatement = useMemo<PartyStatementData | null>(() => {
     if (!accountStatement) return null;
     if (displayRate === 1) return accountStatement;
+    const openingBalance = roundMoney2(accountStatement.openingBalance * displayRate);
+    let running = openingBalance;
+    let totalDebit = 0;
+    let totalCredit = 0;
+    const rows = accountStatement.rows.map((row) => {
+      const debit = roundMoney2(row.debit * displayRate);
+      const credit = roundMoney2(row.credit * displayRate);
+      totalDebit = roundMoney2(totalDebit + debit);
+      totalCredit = roundMoney2(totalCredit + credit);
+      running = roundMoney2(running + debit - credit);
+      return {
+        ...row,
+        debit,
+        credit,
+        balance: running,
+      };
+    });
+    const pendingChecksTotal = roundMoney2((accountStatement.totals.pendingChecksTotal ?? 0) * displayRate);
     return {
       ...accountStatement,
-      openingBalance: accountStatement.openingBalance * displayRate,
+      openingBalance,
       totals: {
-        debit: accountStatement.totals.debit * displayRate,
-        credit: accountStatement.totals.credit * displayRate,
-        closingBalance: accountStatement.totals.closingBalance * displayRate,
-        pendingChecksTotal: (accountStatement.totals.pendingChecksTotal ?? 0) * displayRate,
-        expectedBalance: (accountStatement.totals.expectedBalance ?? accountStatement.totals.closingBalance) * displayRate,
+        debit: totalDebit,
+        credit: totalCredit,
+        closingBalance: running,
+        pendingChecksTotal,
+        expectedBalance: roundMoney2(running + pendingChecksTotal),
       },
-      pendingChecks: (accountStatement.pendingChecks ?? []).map((c) => ({ ...c, amount: c.amount * displayRate, amountUsd: c.amountUsd * displayRate })),
-      rows: accountStatement.rows.map((row) => ({
-        ...row,
-        debit: row.debit * displayRate,
-        credit: row.credit * displayRate,
-        balance: row.balance * displayRate,
+      pendingChecks: (accountStatement.pendingChecks ?? []).map((c) => ({
+        ...c,
+        amount: roundMoney2(c.amount * displayRate),
+        amountUsd: roundMoney2(c.amountUsd * displayRate),
       })),
+      rows,
     };
   }, [accountStatement, displayRate]);
 
@@ -1713,28 +1731,46 @@ const CustomerStatementInner = () => {
                           ? (
                               <>
                                 {/* إجمالي الفاتورة وسعر المتر بعملة الفاتورة الأصلية، لا بعملة عرض الكشف */}
-                                {row.fabric.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {row.currency || statementCurrency}
+                                {formatMoney2(row.fabric.totalAmount)} {row.currency || statementCurrency}
                                 <span className="block text-xs text-slate-600">
                                   {row.fabric.quantityLabel
                                     ? row.fabric.quantityLabel
-                                    : <>{row.fabric.totalQuantity.toLocaleString('ar')} {row.fabric.unit === 'kg' ? 'كغ' : t('statementTable.meterAbbr')} × {row.fabric.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })} {row.currency || statementCurrency}{row.fabric.unit === 'kg' ? ' / كغ' : ''}</>}
+                                    : <>{row.fabric.totalQuantity.toLocaleString('ar')} {row.fabric.unit === 'kg' ? 'كغ' : t('statementTable.meterAbbr')} × {formatMoney2(row.fabric.unitPrice)} {row.currency || statementCurrency}{row.fabric.unit === 'kg' ? ' / كغ' : ''}</>}
                                 </span>
                               </>
                             )
                           : row.debit > 0
-                            ? t('statementTable.debitCell', { amount: row.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }), currency: statementCurrency })
+                            ? (
+                                <>
+                                  {t('statementTable.debitCell', { amount: formatMoney2(row.debit), currency: statementCurrency })}
+                                  {row.currency && row.currency.toUpperCase() !== statementCurrency.toUpperCase() && Number(row.debitOriginal) > 0 && (
+                                    <span className="block text-[11px] text-slate-500" dir="ltr">
+                                      {`الأصلي: ${formatMoney2(Number(row.debitOriginal))} ${row.currency.toUpperCase()}`}
+                                    </span>
+                                  )}
+                                </>
+                              )
                             : row.credit > 0
-                              ? t('statementTable.creditCell', { amount: row.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }), currency: statementCurrency })
+                              ? (
+                                  <>
+                                    {t('statementTable.creditCell', { amount: formatMoney2(row.credit), currency: statementCurrency })}
+                                    {row.currency && row.currency.toUpperCase() !== statementCurrency.toUpperCase() && Number(row.creditOriginal) > 0 && (
+                                      <span className="block text-[11px] text-slate-500" dir="ltr">
+                                        {`الأصلي: ${formatMoney2(Number(row.creditOriginal))} ${row.currency.toUpperCase()}`}
+                                      </span>
+                                    )}
+                                  </>
+                                )
                               : `— ${statementCurrency}`}
                       </td>
                       <td className={`${cellBase} font-mono text-blue-800`}>
-                        {row.debit > 0 ? row.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '—'}
+                        {row.debit > 0 ? formatMoney2(row.debit) : '—'}
                       </td>
                       <td className={`${cellBase} font-mono text-emerald-800`}>
-                        {row.credit > 0 ? row.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '—'}
+                        {row.credit > 0 ? formatMoney2(row.credit) : '—'}
                       </td>
                       <td className={`${cellBase} font-mono font-semibold`}>
-                        {row.balance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        {formatMoney2(row.balance)}
                       </td>
                       {canEditPrices && (
                         <td className={cellBase}>

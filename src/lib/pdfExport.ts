@@ -9,6 +9,7 @@ import { documentFooterStyles, renderDocumentFooterHtml } from './printing/rende
 import { VOUCHER_A5_PDF_EXPORT_CSS, A5_CAPTURE_WIDTH_PX, prepareVoucherDocumentForCanvas } from './printing/renderVoucherA5';
 import i18n from '../i18n/config';
 import { AR_INVOICE_STATEMENT, arAccountingCreditSide, arAccountingDebitSide } from './i18n/arTerminology';
+import { roundMoney2 } from './statements/moneyRound';
 import type { ServiceInvoiceDetail } from './api/partyStatementsApi';
 import { buildServiceDetailGroups, pricingUnitLabel, summarizeServiceInvoices, type StatementViewMode } from './supplierStatementServiceDetail';
 
@@ -470,7 +471,7 @@ function renderAccountStatementHtml(options: {
 
   // ── Helpers ──────────────────────────────────────────────────────────────
   const fmt = (n: number) =>
-    Number.isFinite(n) ? n.toLocaleString(arLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00';
+    Number.isFinite(n) ? roundMoney2(n).toLocaleString(arLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00';
   const safeText = (v: unknown) =>
     String(v ?? '')
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')

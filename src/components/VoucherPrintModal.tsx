@@ -50,6 +50,8 @@ export const VoucherPrintModal: React.FC<VoucherPrintModalProps> = ({
       referenceDocumentNo: printData.referenceDocumentNo,
       purpose: printData.purpose,
       description: printData.description,
+      checks: printData.checks,
+      lineMethods: printData.lineMethods,
     });
   }, [printData]);
 

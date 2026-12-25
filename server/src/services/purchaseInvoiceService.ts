@@ -419,9 +419,15 @@ async function resolveWarehouseForPurchaseInvoice(
   return fallback.rows[0].id;
 }
 
+export function normalizePurchaseLineUnit(v: unknown): unknown {
+  if (v === null || v === undefined) return 'meter';
+  const s = String(v).trim().toLowerCase();
+  return s === '' ? 'meter' : s;
+}
+
 /** سطر فاتورة الشراء: الوحدات تشمل الطرد والقطعة، وmaterialKind يحدد نوع المادة (قماش/خيط/أخرى). */
 const purchaseLineSchema = invoiceLineSchema.extend({
-  unit: z.enum(['meter', 'yard', 'kg', 'package', 'piece']).default('meter'),
+  unit: z.preprocess(normalizePurchaseLineUnit, z.enum(['meter', 'yard', 'kg', 'package', 'piece']).default('meter')),
   materialKind: z.enum(['FABRIC', 'YARN', 'OTHER']).optional().nullable(),
   /** البند المرجعي من كتالوج المشتريات. */
   catalogItemId: z.string().uuid().optional().nullable(),

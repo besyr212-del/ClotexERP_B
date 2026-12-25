@@ -1,10 +1,26 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import {execSync} from 'child_process';
 import fs from 'fs';
 import type {IncomingMessage, ServerResponse} from 'http';
 import https from 'https';
 import path from 'path';
 import {defineConfig, loadEnv} from 'vite';
+
+const getBuildCommitSha = (): string => {
+  try {
+    const out = execSync('git rev-parse --short HEAD', {stdio: ['ignore', 'pipe', 'ignore']}).toString().trim();
+    return out || 'dev';
+  } catch {
+    return 'dev';
+  }
+};
+
+const getBuildTimeUtc = (): string => {
+  const now = new Date();
+  const iso = now.toISOString(); // YYYY-MM-DDTHH:mm:ss.sssZ
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+};
 
 const readJsonBody = async (req: IncomingMessage) =>
   new Promise<Record<string, unknown>>((resolve, reject) => {
@@ -232,6 +248,8 @@ export default defineConfig(({mode}) => {
     ],
     define: {
       'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
+      __APP_COMMIT_SHA__: JSON.stringify(getBuildCommitSha()),
+      __APP_BUILD_TIME__: JSON.stringify(getBuildTimeUtc()),
     },
     // Relative (`./`) for Electron file://; absolute (`/`) for clotexerp.org SPA refresh.
     base: appBase,

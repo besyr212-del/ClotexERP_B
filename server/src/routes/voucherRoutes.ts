@@ -372,7 +372,31 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       pool.query(`SELECT COUNT(*)::int AS total FROM vouchers v WHERE ${where}`, params),
     ]);
 
-    return reply.send({ ok: true, data: rows.rows, total: countRow.rows[0].total, page, pageSize });
+    const voucherIds = rows.rows.map((r) => String(r.id));
+    const linesByVoucher = new Map<string, Array<Record<string, unknown>>>();
+    if (voucherIds.length) {
+      const listLines = await pool.query(
+        `SELECT vl.voucher_id, vl.id, vl.cashbox_id, c.name AS cashbox_name, c.account_kind, vl.payment_method, vl.amount,
+                vl.currency_code, vl.transaction_ref, vl.transaction_date, vl.sort_order,
+                vl.check_id, chk.check_no, chk.bank_name AS check_bank_name, chk.due_date::text AS check_due_date,
+                (vl.check_details - 'imageData') AS check_details
+         FROM voucher_lines vl
+         LEFT JOIN cashboxes c ON c.id = vl.cashbox_id AND c.company_id = vl.company_id
+         LEFT JOIN checks chk ON chk.id = vl.check_id AND chk.company_id = vl.company_id
+         WHERE vl.company_id=$1 AND vl.voucher_id = ANY($2::uuid[])
+         ORDER BY vl.sort_order ASC, vl.created_at ASC`,
+        [companyId, voucherIds],
+      );
+      for (const ln of listLines.rows) {
+        const key = String(ln.voucher_id);
+        const arr = linesByVoucher.get(key) ?? [];
+        arr.push(ln);
+        linesByVoucher.set(key, arr);
+      }
+    }
+    const enriched = rows.rows.map((r) => ({ ...r, lines: linesByVoucher.get(String(r.id)) ?? [] }));
+
+    return reply.send({ ok: true, data: enriched, total: countRow.rows[0].total, page, pageSize });
   });
 
   app.get('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -391,9 +415,10 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
     const lines = await pool.query(
       `SELECT vl.id, vl.cashbox_id, c.name AS cashbox_name, c.account_kind, vl.payment_method, vl.amount,
               vl.currency_code, vl.transaction_ref, vl.transaction_date, vl.attachment_image, vl.sort_order,
-              vl.check_id, chk.check_no, chk.bank_name AS check_bank_name, (vl.check_details - 'imageData') AS check_details
+              vl.check_id, chk.check_no, chk.bank_name AS check_bank_name, chk.due_date::text AS check_due_date,
+              (vl.check_details - 'imageData') AS check_details
        FROM voucher_lines vl
-       JOIN cashboxes c ON c.id = vl.cashbox_id AND c.company_id = vl.company_id
+       LEFT JOIN cashboxes c ON c.id = vl.cashbox_id AND c.company_id = vl.company_id
        LEFT JOIN checks chk ON chk.id = vl.check_id AND chk.company_id = vl.company_id
        WHERE vl.company_id=$1 AND vl.voucher_id=$2
        ORDER BY vl.sort_order ASC, vl.created_at ASC`,
@@ -469,7 +494,9 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
           currencyCode,
           exchangeRateToUsd,
           amountUsd,
-          d.paymentMethod,
+          d.lines && d.lines.length > 0 && d.lines.some((l) => l.paymentMethod === 'CHECK') && d.paymentMethod === 'CASH'
+            ? 'OTHER'
+            : d.paymentMethod,
           purpose,
           description,
           d.notes ?? null,
@@ -481,8 +508,22 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
         ],
       );
 
+      let createdLines: Array<Record<string, unknown>> = [];
       if (d.lines && d.lines.length > 0) {
         await replaceVoucherLines(client, companyId, ins.rows[0].id, d.lines, currencyCode, exchangeRateToUsd, d.voucherType, userId, usdConverted);
+        const linesRes = await client.query(
+          `SELECT vl.id, vl.cashbox_id, c.name AS cashbox_name, c.account_kind, vl.payment_method, vl.amount,
+                  vl.currency_code, vl.transaction_ref, vl.transaction_date, vl.sort_order,
+                  vl.check_id, chk.check_no, chk.bank_name AS check_bank_name, chk.due_date::text AS check_due_date,
+                  (vl.check_details - 'imageData') AS check_details
+           FROM voucher_lines vl
+           LEFT JOIN cashboxes c ON c.id = vl.cashbox_id AND c.company_id = vl.company_id
+           LEFT JOIN checks chk ON chk.id = vl.check_id AND chk.company_id = vl.company_id
+           WHERE vl.company_id=$1 AND vl.voucher_id=$2
+           ORDER BY vl.sort_order ASC, vl.created_at ASC`,
+          [companyId, ins.rows[0].id],
+        );
+        createdLines = linesRes.rows;
       }
 
       const isAuditedParty = d.partyType === 'CUSTOMER' || d.partyType === 'SUPPLIER';
@@ -510,14 +551,14 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
                 referenceNo: ins.rows[0].voucher_no,
                 status: 'DRAFT',
                 description: `إنشاء مسودة سند ${d.voucherType === 'RECEIPT' ? 'قبض' : 'صرف'} رقم ${ins.rows[0].voucher_no} — ${d.amount} ${currencyCode}`,
-                after: { voucherNo: ins.rows[0].voucher_no, voucherType: d.voucherType, amount: d.amount, currencyCode, paymentMethod: d.paymentMethod, purpose },
+                after: { voucherNo: ins.rows[0].voucher_no, voucherType: d.voucherType, amount: d.amount, currencyCode, paymentMethod: ins.rows[0].payment_method, purpose },
                 eventKey: `VC_CR:${ins.rows[0].id}`,
               }
             : {}),
         },
       });
       await client.query('COMMIT');
-      return reply.status(201).send({ ok: true, data: ins.rows[0] });
+      return reply.status(201).send({ ok: true, data: { ...ins.rows[0], lines: createdLines } });
     } catch (error) {
       await client.query('ROLLBACK');
       const err = error as { code?: string; message?: string };

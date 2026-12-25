@@ -51,6 +51,7 @@ import { listExchangeRates, type ExchangeRateDto } from '../../lib/api/exchangeR
 import { ExchangeRatePopupButton } from '../../components/treasury/ExchangeRatePopupButton';
 import { CurrencyStripsPanel } from '../../components/statements/CurrencyStripsPanel';
 import { buildCurrencyStrips } from '../../lib/statements/currencySummary';
+import { formatMoney2 } from '../../lib/statements/moneyRound';
 import { getSupplierServiceInvoiceDetails, type ServiceInvoiceDetail } from '../../lib/api/partyStatementsApi';
 import { buildCurrencyStripsHtmlForStatement } from '../../lib/printing/currencyStripsForStatement';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -1364,9 +1365,9 @@ const SupplierStatementInner = () => {
                     </div>
                     {(row.fabric?.fabricName || row.detailText) && <div className="text-xs text-slate-600 break-words">{row.fabric?.fabricName || row.detailText}</div>}
                     <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                      <div className="rounded bg-blue-50 p-1.5"><div className="text-[10px] text-slate-500">مدين</div><div className="font-mono text-blue-700">{row.debit > 0 ? row.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '—'}</div></div>
-                      <div className="rounded bg-emerald-50 p-1.5"><div className="text-[10px] text-slate-500">دائن</div><div className="font-mono text-emerald-700">{row.credit > 0 ? row.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '—'}</div></div>
-                      <div className="rounded bg-slate-100 p-1.5"><div className="text-[10px] text-slate-500">الرصيد ({stmtCur})</div><div className="font-mono text-slate-900">{row.balance.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div></div>
+                      <div className="rounded bg-blue-50 p-1.5"><div className="text-[10px] text-slate-500">مدين ({stmtCur})</div><div className="font-mono text-blue-700">{row.debit > 0 ? formatMoney2(row.debit) : '—'}</div></div>
+                      <div className="rounded bg-emerald-50 p-1.5"><div className="text-[10px] text-slate-500">دائن ({stmtCur})</div><div className="font-mono text-emerald-700">{row.credit > 0 ? formatMoney2(row.credit) : '—'}</div></div>
+                      <div className="rounded bg-slate-100 p-1.5"><div className="text-[10px] text-slate-500">الرصيد ({stmtCur})</div><div className="font-mono text-slate-900">{formatMoney2(row.balance)}</div></div>
                     </div>
                     {svcInv && (
                       <div>
@@ -1463,29 +1464,43 @@ const SupplierStatementInner = () => {
                       <td className="px-4 py-3 font-mono text-slate-700">
                         {row.fabric ? (
                           <>
-                            {row.fabric.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {row.currency || ''}
+                            {formatMoney2(row.fabric.totalAmount)} {row.currency || stmtCur}
                             <span className="block text-xs text-slate-500">
                               {row.fabric.rollsCount} {t('itemsTable.colRollsCount')} ·{' '}
                               {row.fabric.totalQuantity.toLocaleString('ar')} {t('statementTable.meterAbbr')} ×{' '}
-                              {row.fabric.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })} {row.currency || ''}
+                              {formatMoney2(row.fabric.unitPrice)} {row.currency || stmtCur}
                             </span>
                           </>
                         ) : row.debit > 0 ? (
-                          t('statementTable.debitCell', { amount: row.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }), currency: row.currency || '' })
+                          <>
+                            {t('statementTable.debitCell', { amount: formatMoney2(row.debit), currency: stmtCur })}
+                            {row.currency && row.currency.toUpperCase() !== stmtCur.toUpperCase() && Number(row.debitOriginal) > 0 && (
+                              <span className="block text-[11px] text-slate-500" dir="ltr">
+                                {`الأصلي: ${formatMoney2(Number(row.debitOriginal))} ${row.currency.toUpperCase()}`}
+                              </span>
+                            )}
+                          </>
                         ) : row.credit > 0 ? (
-                          t('statementTable.creditCell', { amount: row.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }), currency: row.currency || '' })
+                          <>
+                            {t('statementTable.creditCell', { amount: formatMoney2(row.credit), currency: stmtCur })}
+                            {row.currency && row.currency.toUpperCase() !== stmtCur.toUpperCase() && Number(row.creditOriginal) > 0 && (
+                              <span className="block text-[11px] text-slate-500" dir="ltr">
+                                {`الأصلي: ${formatMoney2(Number(row.creditOriginal))} ${row.currency.toUpperCase()}`}
+                              </span>
+                            )}
+                          </>
                         ) : (
-                          `— ${row.currency || ''}`
+                          `— ${stmtCur}`
                         )}
                       </td>
                       <td className="px-4 py-3 font-mono text-blue-700">
-                        {row.debit > 0 ? row.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '—'}
+                        {row.debit > 0 ? formatMoney2(row.debit) : '—'}
                       </td>
                       <td className="px-4 py-3 font-mono text-emerald-700">
-                        {row.credit > 0 ? row.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '—'}
+                        {row.credit > 0 ? formatMoney2(row.credit) : '—'}
                       </td>
                       <td className="px-4 py-3 font-mono text-slate-900">
-                        {row.balance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        {formatMoney2(row.balance)}
                       </td>
                       {canEditPrices && (
                         <td className="px-4 py-3">
