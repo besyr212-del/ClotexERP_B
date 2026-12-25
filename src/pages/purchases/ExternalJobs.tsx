@@ -146,11 +146,16 @@ export const ExternalJobs = ({embedded=false}:{embedded?:boolean}) => {
                   <td className="px-4 py-3 text-slate-600">
                     {t('table.linesProgress', { received: job.received_count ?? 0, total: job.line_count ?? 0 })}
                   </td>
-                  <td className="px-4 py-3 text-xs"><p>{job.preparation_type_name || '—'}</p><p>{Number(job.sent_m||0).toFixed(3)} / {Number(job.returned_m||0).toFixed(3)} / {Math.max(0,Number(job.sent_m||0)+Number(job.excess_m||0)-Number(job.returned_m||0)-Number(job.shortage_m||0)).toFixed(3)}{lifecycleT('lifecycle.meterSuffix')}</p><p>{job.open_defects ? lifecycleT('lifecycle.pendingDefects') : Number(job.sent_m||0)+Number(job.excess_m||0)-Number(job.returned_m||0)-Number(job.shortage_m||0)>0.0005 ? lifecycleT('lifecycle.openDifference') : lifecycleT('lifecycle.resolved')}{lifecycleT('lifecycle.shortageList')}{job.shortage_m||0}{lifecycleT('lifecycle.excessList')}{job.excess_m||0}</p></td>
+                  <td className="px-4 py-3 text-xs"><p>{job.preparation_type_name || '—'}</p><p>{Number(job.sent_m||0).toFixed(3)} / {Number(job.returned_m||0).toFixed(3)} / {Math.max(0,Number(job.sent_m||0)+Number(job.excess_m||0)-Number(job.returned_m||0)-Number(job.shortage_m||0)).toFixed(3)}{(job as { qty_unit?: string; is_kg_job?: boolean }).qty_unit === 'KG' || (job as { is_kg_job?: boolean }).is_kg_job ? ' كغ' : lifecycleT('lifecycle.meterSuffix')}</p><p>{job.open_defects ? lifecycleT('lifecycle.pendingDefects') : Number(job.sent_m||0)+Number(job.excess_m||0)-Number(job.returned_m||0)-Number(job.shortage_m||0)>0.0005 ? lifecycleT('lifecycle.openDifference') : lifecycleT('lifecycle.resolved')}{lifecycleT('lifecycle.shortageList')}{job.shortage_m||0}{lifecycleT('lifecycle.excessList')}{job.excess_m||0}</p></td>
                   <td className="px-4 py-3 text-slate-600">
-                    {job.fee_amount != null
-                      ? `${Number(job.fee_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })} ${job.fee_currency_code}${job.fee_posted_at ? ` — ${t('table.feePosted')}` : ''}`
-                      : t('table.feeNotSet')}
+                    {(() => {
+                      const j = job as typeof job & { billed_fee_amount?: string | number | null; billed_fee_currency_code?: string | null; billed_fee_posted_at?: string | null; billed_invoice_no?: string | null };
+                      const amt = job.fee_amount ?? j.billed_fee_amount;
+                      const ccy = job.fee_currency_code ?? j.billed_fee_currency_code;
+                      const posted = job.fee_posted_at ?? j.billed_fee_posted_at;
+                      if (amt == null) return t('table.feeNotSet');
+                      return `${Number(amt).toLocaleString(undefined, { minimumFractionDigits: 2 })} ${ccy ?? ''}${posted ? ` — ${t('table.feePosted')}` : ''}${j.billed_invoice_no && job.fee_amount == null ? ` (${j.billed_invoice_no})` : ''}`;
+                    })()}
                   </td>
                   <td className="px-4 py-3">
                     <span className={`px-2 py-1 rounded text-xs font-bold ${

@@ -110,75 +110,75 @@ export function MetricsDashboard({ m, linked, prefs, attention, analytics, liqui
       show('cheques') && <Tile key="cheques" label={`${L('شيكات قيد التحصيل', 'Tahsildeki Çekler')} (${m.cheques.pending})`} href="/treasury/checks-vault" tone={m.cheques.overdue ? 'bad' : 'neutral'} wide={m.cheques.pendingByCurrency.length > 1} hint={m.cheques.overdue ? `${L('منها متأخر', 'Gecikmiş')}: ${m.cheques.overdue}` : undefined}><MoneyLines rows={m.cheques.pendingByCurrency} /></Tile>,
     ],
     attention: [
-      show('alertsHigh') && <Tile key="alertsHigh" label="تنبيهات عالية الأهمية" tone={count(attention?.highAlerts ?? 0, true)} value={attention?.highAlerts ?? '—'} hint="مركز التنبيهات" />,
-      show('alertsActive') && <Tile key="alertsActive" label="تنبيهات نشطة" tone={count(attention?.activeAlerts ?? 0)} value={attention?.activeAlerts ?? '—'} />,
-      show('decisions') && <Tile key="decisions" label="قرارات وموافقات معلّقة" href="/approvals-center" tone={count(attention?.decisions ?? 0)} value={attention?.decisions ?? '—'} hint="تُعتمد من شاشاتها الأصلية" />,
-      show('lateOrders') && <Tile key="lateOrders" label="طلبيات متأخرة" href="/orders" tone={count(m.orders.late)} value={m.orders.late} />,
-      show('sampleFollowUp') && <Tile key="sampleFollowUp" label="عينات متابعتها متأخرة" href="/samples?late=1" tone={count(m.samples.overdueFollowUp)} value={m.samples.overdueFollowUp} hint={`${m.samples.open} عينة مفتوحة · ${m.samples.overdueTasks} مهمة متأخرة`} />,
-      show('sampleReady') && <Tile key="sampleReady" label="عينات معتمدة لم تُحوَّل لطلبية" href="/samples" tone={count(m.samples.approvedNotConverted)} value={m.samples.approvedNotConverted} />,
-      show('chequesLate') && <Tile key="chequesLate" label="شيكات متأخرة التحصيل" href="/treasury/checks-vault" tone={count(m.cheques.overdue, true)} value={m.cheques.overdue} />,
-      show('limit') && <Tile key="limit" label="عملاء تجاوزوا حد الائتمان" href={bf('/customers/balances', '?alerts=1')} tone={count(m.balances.customerAlerts.limitExceeded, true)} value={m.balances.customerAlerts.limitExceeded} />,
-      show('promise') && <Tile key="promise" label="تجاوز موعد التحصيل" href={bf('/customers/balances', '?alerts=1')} tone={count(m.balances.customerAlerts.promiseOverdue)} value={m.balances.customerAlerts.promiseOverdue} hint={m.balances.supplierPromiseOverdue ? `موردون: ${m.balances.supplierPromiseOverdue}` : undefined} />,
-      show('extLate') && <Tile key="extLate" label={`مصنعية خارجية متأخرة (> ${m.external.lateThresholdDays} يوماً)`} href="/purchases/external-jobs" tone={count(m.external.late)} value={m.external.late} />,
-      show('woLate') && <Tile key="woLate" label="أوامر إنتاج متأخرة" href="/manufacturing" tone={count(m.production.late)} value={m.production.late} />,
-      show('waiting') && <Tile key="waiting" label="مسودات وتسعير بانتظار الإجراء" href="/approvals-center" tone={count(m.waiting.salesDrafts + m.waiting.purchaseDrafts + m.waiting.pricingQueue + m.waiting.editRequests + m.waiting.wasteDrafts)} value={m.waiting.salesDrafts + m.waiting.purchaseDrafts + m.waiting.pricingQueue + m.waiting.editRequests + m.waiting.wasteDrafts} hint={`بيع ${m.waiting.salesDrafts} · شراء ${m.waiting.purchaseDrafts} · تسعير ${m.waiting.pricingQueue} · إذن ${m.waiting.editRequests} · إهلاك ${m.waiting.wasteDrafts}`} />,
+      show('alertsHigh') && <Tile key="alertsHigh" label={L('تنبيهات عالية الأهمية', 'Yüksek Önemli Uyarılar')} tone={count(attention?.highAlerts ?? 0, true)} value={attention?.highAlerts ?? '—'} hint={L('مركز التنبيهات', 'Uyarı Merkezi')} />,
+      show('alertsActive') && <Tile key="alertsActive" label={L('تنبيهات نشطة', 'Aktif Uyarılar')} tone={count(attention?.activeAlerts ?? 0)} value={attention?.activeAlerts ?? '—'} />,
+      show('decisions') && <Tile key="decisions" label={L('قرارات وموافقات معلّقة', 'Bekleyen Karar ve Onaylar')} href="/approvals-center" tone={count(attention?.decisions ?? 0)} value={attention?.decisions ?? '—'} hint={L('تُعتمد من شاشاتها الأصلية', 'Kendi ekranlarından onaylanır')} />,
+      show('lateOrders') && <Tile key="lateOrders" label={L('طلبيات متأخرة', 'Gecikmiş Siparişler')} href="/orders" tone={count(m.orders.late)} value={m.orders.late} />,
+      show('sampleFollowUp') && <Tile key="sampleFollowUp" label={L('عينات متابعتها متأخرة', 'Takibi Gecikmiş Numuneler')} href="/samples?late=1" tone={count(m.samples.overdueFollowUp)} value={m.samples.overdueFollowUp} hint={`${m.samples.open} ${L('عينة مفتوحة', 'açık numune')} · ${m.samples.overdueTasks} ${L('مهمة متأخرة', 'gecikmiş görev')}`} />,
+      show('sampleReady') && <Tile key="sampleReady" label={L('عينات معتمدة لم تُحوَّل لطلبية', 'Siparişe Dönüştürülmemiş Onaylı Numuneler')} href="/samples" tone={count(m.samples.approvedNotConverted)} value={m.samples.approvedNotConverted} />,
+      show('chequesLate') && <Tile key="chequesLate" label={L('شيكات متأخرة التحصيل', 'Tahsilatı Gecikmiş Çekler')} href="/treasury/checks-vault" tone={count(m.cheques.overdue, true)} value={m.cheques.overdue} />,
+      show('limit') && <Tile key="limit" label={L('عملاء تجاوزوا حد الائتمان', 'Kredi Limitini Aşan Müşteriler')} href={bf('/customers/balances', '?alerts=1')} tone={count(m.balances.customerAlerts.limitExceeded, true)} value={m.balances.customerAlerts.limitExceeded} />,
+      show('promise') && <Tile key="promise" label={L('تجاوز موعد التحصيل', 'Vadesi Geçmiş Tahsilatlar')} href={bf('/customers/balances', '?alerts=1')} tone={count(m.balances.customerAlerts.promiseOverdue)} value={m.balances.customerAlerts.promiseOverdue} hint={m.balances.supplierPromiseOverdue ? `${L('موردون', 'Tedarikçiler')}: ${m.balances.supplierPromiseOverdue}` : undefined} />,
+      show('extLate') && <Tile key="extLate" label={L(`مصنعية خارجية متأخرة (> ${m.external.lateThresholdDays} يوماً)`, `Gecikmiş Fason (> ${m.external.lateThresholdDays} gün)`)} href="/purchases/external-jobs" tone={count(m.external.late)} value={m.external.late} />,
+      show('woLate') && <Tile key="woLate" label={L('أوامر إنتاج متأخرة', 'Gecikmiş Üretim Emirleri')} href="/manufacturing" tone={count(m.production.late)} value={m.production.late} />,
+      show('waiting') && <Tile key="waiting" label={L('مسودات وتسعير بانتظار الإجراء', 'İşlem Bekleyen Taslak ve Fiyatlandırmalar')} href="/approvals-center" tone={count(m.waiting.salesDrafts + m.waiting.purchaseDrafts + m.waiting.pricingQueue + m.waiting.editRequests + m.waiting.wasteDrafts)} value={m.waiting.salesDrafts + m.waiting.purchaseDrafts + m.waiting.pricingQueue + m.waiting.editRequests + m.waiting.wasteDrafts} hint={`${L('بيع', 'Satış')} ${m.waiting.salesDrafts} · ${L('شراء', 'Alım')} ${m.waiting.purchaseDrafts} · ${L('تسعير', 'Fiyat')} ${m.waiting.pricingQueue} · ${L('إذن', 'İzin')} ${m.waiting.editRequests} · ${L('إهلاك', 'Fire')} ${m.waiting.wasteDrafts}`} />,
     ],
     finance: [
-      show('custDebit') && <Tile key="custDebit" label="العملاء — مدينون لنا (حسب كشف الحساب)" href="/customers/balances" wide={cust.length > 1}><MoneyLines rows={cust.map((r) => ({ currency: r.currency, total: r.owedToUs }))} /></Tile>,
-      show('custCredit') && <Tile key="custCredit" label="العملاء — أرصدة دائنة (لهم علينا)" href="/customers/balances" wide={cust.length > 1}><MoneyLines rows={cust.map((r) => ({ currency: r.currency, total: r.weOwe }))} /></Tile>,
-      show('supDebit') && <Tile key="supDebit" label="الموردون — علينا لهم" href="/suppliers/balances" wide={sup.length > 1}><MoneyLines rows={sup.map((r) => ({ currency: r.currency, total: r.weOwe }))} /></Tile>,
-      show('supCredit') && <Tile key="supCredit" label="الموردون — لنا عندهم" href="/suppliers/balances" wide={sup.length > 1}><MoneyLines rows={sup.map((r) => ({ currency: r.currency, total: r.owedToUs }))} /></Tile>,
-      show('chequePending') && <Tile key="chequePending" label="شيكات العملاء قيد التحصيل" href="/customers/balances" wide={cust.length > 1}><MoneyLines rows={cust.map((r) => ({ currency: r.currency, total: r.pendingCheques }))} /></Tile>,
-      show('custExpected') && <Tile key="custExpected" label="إجمالي التعرض المالي (الرصيد + شيكات غير محصّلة)" href="/customers/balances" wide={cust.length > 1} hint="تقدير: لا يعني تحصيلاً مؤكداً"><MoneyLines rows={cust.map((r) => ({ currency: r.currency, total: r.exposure }))} /></Tile>,
+      show('custDebit') && <Tile key="custDebit" label={L('العملاء — مدينون لنا (حسب كشف الحساب)', 'Müşteriler — Bize Borçlu (Ekstreye göre)')} href="/customers/balances" wide={cust.length > 1}><MoneyLines rows={cust.map((r) => ({ currency: r.currency, total: r.owedToUs }))} /></Tile>,
+      show('custCredit') && <Tile key="custCredit" label={L('العملاء — أرصدة دائنة (لهم علينا)', 'Müşteriler — Alacaklı Bakiyeler')} href="/customers/balances" wide={cust.length > 1}><MoneyLines rows={cust.map((r) => ({ currency: r.currency, total: r.weOwe }))} /></Tile>,
+      show('supDebit') && <Tile key="supDebit" label={L('الموردون — علينا لهم', 'Tedarikçiler — Borcumuz')} href="/suppliers/balances" wide={sup.length > 1}><MoneyLines rows={sup.map((r) => ({ currency: r.currency, total: r.weOwe }))} /></Tile>,
+      show('supCredit') && <Tile key="supCredit" label={L('الموردون — لنا عندهم', 'Tedarikçiler — Alacağımız')} href="/suppliers/balances" wide={sup.length > 1}><MoneyLines rows={sup.map((r) => ({ currency: r.currency, total: r.owedToUs }))} /></Tile>,
+      show('chequePending') && <Tile key="chequePending" label={L('شيكات العملاء قيد التحصيل', 'Tahsildeki Müşteri Çekleri')} href="/customers/balances" wide={cust.length > 1}><MoneyLines rows={cust.map((r) => ({ currency: r.currency, total: r.pendingCheques }))} /></Tile>,
+      show('custExpected') && <Tile key="custExpected" label={L('إجمالي التعرض المالي (الرصيد + شيكات غير محصّلة)', 'Toplam Risk (Bakiye + Tahsil Edilmemiş Çekler)')} href="/customers/balances" wide={cust.length > 1} hint={L('تقدير: لا يعني تحصيلاً مؤكداً', 'Tahmini: kesin tahsilat anlamına gelmez')}><MoneyLines rows={cust.map((r) => ({ currency: r.currency, total: r.exposure }))} /></Tile>,
     ],
     sales: [
-      show('openOrders') && <Tile key="openOrders" label="طلبيات مفتوحة" href="/orders" value={m.orders.open} hint={m.orders.late ? `متأخرة: ${m.orders.late}` : undefined} tone={m.orders.late ? 'warn' : 'neutral'} />,
-      show('prepOrders') && <Tile key="prepOrders" label="طلبيات قيد التجهيز" href="/orders" value={m.orders.inPreparation} />,
-      show('inactive') && <Tile key="inactive" label={`عملاء غير نشطين (> ${m.inactiveCustomers.thresholdDays} يوماً)`} href="/customers/balances?all=1" value={m.inactiveCustomers.count} hint="معلوماتي" />,
-      show('topCust') && <Tile key="topCust" label="أكثر العملاء شراءً" wide href="/customers/balances" hint={m.sales.topCustomers.length ? undefined : 'لا مبيعات في الفترة'}>{m.sales.topCustomers.slice(0, 3).map((r) => <div key={r.name + r.currency} className="flex justify-between gap-2 text-[.78rem]"><span className="truncate">{r.name}</span><span className="num">{nf(r.total, 2)} {r.currency}</span></div>)}</Tile>,
+      show('openOrders') && <Tile key="openOrders" label={L('طلبيات مفتوحة', 'Açık Siparişler')} href="/orders" value={m.orders.open} hint={m.orders.late ? `${L('متأخرة', 'Gecikmiş')}: ${m.orders.late}` : undefined} tone={m.orders.late ? 'warn' : 'neutral'} />,
+      show('prepOrders') && <Tile key="prepOrders" label={L('طلبيات قيد التجهيز', 'Hazırlanan Siparişler')} href="/orders" value={m.orders.inPreparation} />,
+      show('inactive') && <Tile key="inactive" label={L(`عملاء غير نشطين (> ${m.inactiveCustomers.thresholdDays} يوماً)`, `Pasif Müşteriler (> ${m.inactiveCustomers.thresholdDays} gün)`)} href="/customers/balances?all=1" value={m.inactiveCustomers.count} hint={L('معلوماتي', 'Bilgi amaçlı')} />,
+      show('topCust') && <Tile key="topCust" label={L('أكثر العملاء شراءً', 'En Çok Alan Müşteriler')} wide href="/customers/balances" hint={m.sales.topCustomers.length ? undefined : L('لا مبيعات في الفترة', 'Bu dönemde satış yok')}>{m.sales.topCustomers.slice(0, 3).map((r) => <div key={r.name + r.currency} className="flex justify-between gap-2 text-[.78rem]"><span className="truncate">{r.name}</span><span className="num">{nf(r.total, 2)} {r.currency}</span></div>)}</Tile>,
     ],
     inventory: [
-      show('avail') && <Tile key="avail" label="المتاح (أتواب · أمتار + كيلو)" href="/inventory" tone="neutral"><span className="num">{nf(m.inventory.available.rolls)}</span><span className="u">توب</span> <span className="cx-muted">·</span> <span className="num">{nf(m.inventory.available.meters, 1)}</span><span className="u">م</span>{(m.inventory.available.kg ?? 0) > 0 && <><span className="cx-muted"> + </span><span className="num">{nf(m.inventory.available.kg ?? 0, 1)}</span><span className="u">كغ</span></>}</Tile>,
-      show('availKg') && <Tile key="availKg" label="الوزن المتاح" href="/inventory" value={avKg === undefined ? '…' : nf(avKg, 1)} unit={avKg === undefined ? undefined : 'كغ'} hint="حسب أوزان الأتواب المسجَّلة" />,
-      show('reserved') && <Tile key="reserved" label="محجوز (حالة طبيعية)" href="/inventory" tone="neutral"><span className="num">{nf(m.inventory.reserved.rolls)}</span><span className="u">توب</span> <span className="cx-muted">·</span> <span className="num">{nf(m.inventory.reserved.meters, 1)}</span><span className="u">م</span></Tile>,
-      show('quarantine') && <Tile key="quarantine" label="معزول/تالف (حالة تشغيلية)" href="/inventory" tone="neutral"><span className="num">{nf(m.inventory.quarantined.rolls)}</span><span className="u">توب</span> <span className="cx-muted">·</span> <span className="num">{nf(m.inventory.quarantined.meters, 1)}</span><span className="u">م</span></Tile>,
-      show('noLoc') && <Tile key="noLoc" label="أتواب بلا موقع تخزين" href="/inventory/zones" tone="neutral" value={m.inventory.withoutLocation} hint="معلوماتي: تحديد المواقع اختياري ولا يمنع البيع أو الحجز أو المناقلة" />,
-      show('slow') && <Tile key="slow" label={`بضاعة راكدة (> ${m.inventory.slowMoving.thresholdDays} يوماً)`} href="/inventory" tone="neutral"><span className="num">{nf(m.inventory.slowMoving.rolls)}</span><span className="u">توب</span> <span className="cx-muted">·</span> <span className="num">{nf(m.inventory.slowMoving.meters, 1)}</span><span className="u">م</span></Tile>,
-      show('transfers') && <Tile key="transfers" label="مناقلات معلّقة" href="/inventory/transfers" tone={count(m.inventory.pendingTransfers)} value={m.inventory.pendingTransfers} />,
-      show('prep') && <Tile key="prep" label="طلبيات قيد التجهيز" href="/orders" value={m.orders.inPreparation} />,
-      show('ready') && <Tile key="ready" label="طلبيات بانتظار التسليم" href="/orders" value={m.orders.awaitingDelivery} hint="أذون الخروج كمستند مستقل غير متاحة بالنظام" />,
+      show('avail') && <Tile key="avail" label={L('المتاح (أتواب · أمتار + كيلو)', 'Mevcut (Top · Metre + kg)')} href="/inventory" tone="neutral"><span className="num">{nf(m.inventory.available.rolls)}</span><span className="u">{L('توب', 'top')}</span> <span className="cx-muted">·</span> <span className="num">{nf(m.inventory.available.meters, 1)}</span><span className="u">{L('م', 'm')}</span>{(m.inventory.available.kg ?? 0) > 0 && <><span className="cx-muted"> + </span><span className="num">{nf(m.inventory.available.kg ?? 0, 1)}</span><span className="u">{L('كغ', 'kg')}</span></>}</Tile>,
+      show('availKg') && <Tile key="availKg" label={L('الوزن المتاح', 'Mevcut Ağırlık')} href="/inventory" value={avKg === undefined ? '…' : nf(avKg, 1)} unit={avKg === undefined ? undefined : L('كغ', 'kg')} hint={L('حسب أوزان الأتواب المسجَّلة', 'Kayıtlı top ağırlıklarına göre')} />,
+      show('reserved') && <Tile key="reserved" label={L('محجوز (حالة طبيعية)', 'Rezerve (Normal)')} href="/inventory" tone="neutral"><span className="num">{nf(m.inventory.reserved.rolls)}</span><span className="u">{L('توب', 'top')}</span> <span className="cx-muted">·</span> <span className="num">{nf(m.inventory.reserved.meters, 1)}</span><span className="u">{L('م', 'm')}</span></Tile>,
+      show('quarantine') && <Tile key="quarantine" label={L('معزول/تالف (حالة تشغيلية)', 'Karantina/Hasarlı')} href="/inventory" tone="neutral"><span className="num">{nf(m.inventory.quarantined.rolls)}</span><span className="u">{L('توب', 'top')}</span> <span className="cx-muted">·</span> <span className="num">{nf(m.inventory.quarantined.meters, 1)}</span><span className="u">{L('م', 'm')}</span></Tile>,
+      show('noLoc') && <Tile key="noLoc" label={L('أتواب بلا موقع تخزين', 'Konumsuz Toplar')} href="/inventory/zones" tone="neutral" value={m.inventory.withoutLocation} hint={L('معلوماتي: تحديد المواقع اختياري ولا يمنع البيع أو الحجز أو المناقلة', 'Bilgi: konum atama isteğe bağlıdır, satış/rezervasyon/transferi engellemez')} />,
+      show('slow') && <Tile key="slow" label={L(`بضاعة راكدة (> ${m.inventory.slowMoving.thresholdDays} يوماً)`, `Hareketsiz Stok (> ${m.inventory.slowMoving.thresholdDays} gün)`)} href="/inventory" tone="neutral"><span className="num">{nf(m.inventory.slowMoving.rolls)}</span><span className="u">{L('توب', 'top')}</span> <span className="cx-muted">·</span> <span className="num">{nf(m.inventory.slowMoving.meters, 1)}</span><span className="u">{L('م', 'm')}</span></Tile>,
+      show('transfers') && <Tile key="transfers" label={L('مناقلات معلّقة', 'Bekleyen Transferler')} href="/inventory/transfers" tone={count(m.inventory.pendingTransfers)} value={m.inventory.pendingTransfers} />,
+      show('prep') && <Tile key="prep" label={L('طلبيات قيد التجهيز', 'Hazırlanan Siparişler')} href="/orders" value={m.orders.inPreparation} />,
+      show('ready') && <Tile key="ready" label={L('طلبيات بانتظار التسليم', 'Teslim Bekleyen Siparişler')} href="/orders" value={m.orders.awaitingDelivery} hint={L('أذون الخروج كمستند مستقل غير متاحة بالنظام', 'Bağımsız çıkış irsaliyesi sistemde yok')} />,
     ],
     external: [
-      show('extOpen') && <Tile key="extOpen" label="إرساليات مفتوحة" href="/purchases/external-jobs" value={m.external.open} hint={m.external.late ? `متأخرة: ${m.external.late}` : undefined} tone={m.external.late ? 'warn' : 'neutral'} />,
-      show('extPartial') && <Tile key="extPartial" label="مستلمة جزئياً" href="/purchases/external-jobs" value={m.external.partiallyReceived} />,
-      show('extSent') && <Tile key="extSent" label="أمتار مرسلة" href="/purchases/external-jobs" value={m.external.metersSent} decimals={1} unit="م" />,
-      show('extRecv') && <Tile key="extRecv" label="أمتار مستلمة" href="/purchases/external-jobs" value={m.external.metersReceived} decimals={1} unit="م" />,
-      show('extRem') && <Tile key="extRem" label="أمتار متبقية" href="/purchases/external-jobs" value={m.external.metersRemaining} decimals={1} unit="م" />,
-      show('woOpen') && <Tile key="woOpen" label="أوامر إنتاج مفتوحة" href="/manufacturing" value={m.production.open} hint={m.production.late ? `متأخرة: ${m.production.late}` : undefined} tone={m.production.late ? 'warn' : 'neutral'} />,
+      show('extOpen') && <Tile key="extOpen" label={L('إرساليات مفتوحة', 'Açık Gönderiler')} href="/purchases/external-jobs" value={m.external.open} hint={m.external.late ? `${L('متأخرة', 'Gecikmiş')}: ${m.external.late}` : undefined} tone={m.external.late ? 'warn' : 'neutral'} />,
+      show('extPartial') && <Tile key="extPartial" label={L('مستلمة جزئياً', 'Kısmi Teslim Alınan')} href="/purchases/external-jobs" value={m.external.partiallyReceived} />,
+      show('extSent') && <Tile key="extSent" label={L('أمتار مرسلة', 'Gönderilen Metre')} href="/purchases/external-jobs" value={m.external.metersSent} decimals={1} unit={L('م', 'm')} />,
+      show('extRecv') && <Tile key="extRecv" label={L('أمتار مستلمة', 'Teslim Alınan Metre')} href="/purchases/external-jobs" value={m.external.metersReceived} decimals={1} unit={L('م', 'm')} />,
+      show('extRem') && <Tile key="extRem" label={L('أمتار متبقية', 'Kalan Metre')} href="/purchases/external-jobs" value={m.external.metersRemaining} decimals={1} unit={L('م', 'm')} />,
+      show('woOpen') && <Tile key="woOpen" label={L('أوامر إنتاج مفتوحة', 'Açık Üretim Emirleri')} href="/manufacturing" value={m.production.open} hint={m.production.late ? `${L('متأخرة', 'Gecikmiş')}: ${m.production.late}` : undefined} tone={m.production.late ? 'warn' : 'neutral'} />,
     ],
     oversight: [
-      show('usersActive') && <Tile key="usersActive" label="المستخدمون النشطون" value={m.users.active} />,
-      show('usersOnline') && <Tile key="usersOnline" label="المتصلون الآن" value={m.users.onlineNow} tone="neutral" hint="الاتصال وحده ليس مقياس أداء" />,
+      show('usersActive') && <Tile key="usersActive" label={L('المستخدمون النشطون', 'Aktif Kullanıcılar')} value={m.users.active} />,
+      show('usersOnline') && <Tile key="usersOnline" label={L('المتصلون الآن', 'Şu An Çevrimiçi')} value={m.users.onlineNow} tone="neutral" hint={L('الاتصال وحده ليس مقياس أداء', 'Çevrimiçi olmak tek başına performans ölçütü değildir')} />,
     ],
   };
 
   return <LinkCtx.Provider value={linked}><div className="space-y-3">
     {sections.map((sec) => {
       const tiles = (body[sec.id] ?? []).filter(Boolean);
-      const extra = sec.id === 'summary' ? <SummaryCharts a={analytics} /> : sec.id === 'finance' ? <FinanceCharts a={analytics} liquidity={liquidity} /> : sec.id === 'sales' ? <SalesCharts m={m} /> : sec.id === 'inventory' ? <InventoryCharts a={analytics} /> : sec.id === 'external' ? <ExternalMfgPanel /> : sec.id === 'oversight' ? <button type="button" className="cx-btn cx-noprint mt-2" onClick={() => onTab('users')}>المهام والاستثناءات وسجل الصلاحيات ←</button> : null;
+      const extra = sec.id === 'summary' ? <SummaryCharts a={analytics} /> : sec.id === 'finance' ? <FinanceCharts a={analytics} liquidity={liquidity} /> : sec.id === 'sales' ? <SalesCharts m={m} /> : sec.id === 'inventory' ? <InventoryCharts a={analytics} /> : sec.id === 'external' ? <ExternalMfgPanel /> : sec.id === 'oversight' ? <button type="button" className="cx-btn cx-noprint mt-2" onClick={() => onTab('users')}>{L('المهام والاستثناءات وسجل الصلاحيات ←', 'Görevler, İstisnalar ve Yetki Günlüğü →')}</button> : null;
       if (!tiles.length && !extra) return null;
       const attentionBad = sec.id === 'attention' && ((attention?.highAlerts ?? 0) > 0 || m.cheques.overdue > 0);
-      return <SectionErrorBoundary key={sec.id} title={sec.title}><Section title={sec.title} badge={sec.id === 'attention' ? (attentionBad ? { text: 'يوجد ما يستحق التدخل', tone: 'bad' } : { text: 'لا مشكلات حرجة', tone: 'good' }) : undefined} defaultOpen={sec.id !== 'oversight'}>
+      return <SectionErrorBoundary key={sec.id} title={sec.title}><Section title={sec.title} badge={sec.id === 'attention' ? (attentionBad ? { text: L('يوجد ما يستحق التدخل', 'Müdahale gerektiren kayıt var'), tone: 'bad' } : { text: L('لا مشكلات حرجة', 'Kritik sorun yok'), tone: 'good' }) : undefined} defaultOpen={sec.id !== 'oversight'}>
         {tiles.length > 0 && <div className="cx-grid">{tiles}</div>}
         {extra}
-        {sec.id === 'external' && m.external.settlementsInPeriod.length > 0 && <p className="cx-muted mt-2 text-xs">تسويات الفترة: {m.external.settlementsInPeriod.map((s) => `${s.category} ${nf(s.meters, 1)} م`).join(' · ')}</p>}
+        {sec.id === 'external' && m.external.settlementsInPeriod.length > 0 && <p className="cx-muted mt-2 text-xs">{L('تسويات الفترة', 'Dönem Mutabakatları')}: {m.external.settlementsInPeriod.map((s) => `${s.category} ${nf(s.meters, 1)} ${L('م', 'm')}`).join(' · ')}</p>}
       </Section></SectionErrorBoundary>;
     })}
     {scope === 'branch' && <SectionErrorBoundary title={tx('متابعة الطلبيات والعينات')}><OrderFollowUpSection /></SectionErrorBoundary>}
     <SectionErrorBoundary title={isTr ? '8) Geçmiş ve Yeni Müşteri Ekstreleri' : '8) كشوف العملاء التاريخية والجديدة'}><StatementHistoryPanel scope={scope} branchId={branchId} from={m.period.from} to={m.period.to} /></SectionErrorBoundary>
-    {m.unavailable.length > 0 && <details className="cx-card p-3 text-xs"><summary className="cursor-pointer font-bold">مؤشرات غير متاحة حالياً ({m.unavailable.length}) — السبب والمتطلب الناقص، ولا نعرض أرقاماً بديلة</summary>
+    {m.unavailable.length > 0 && <details className="cx-card p-3 text-xs"><summary className="cursor-pointer font-bold">{L(`مؤشرات غير متاحة حالياً (${m.unavailable.length}) — السبب والمتطلب الناقص، ولا نعرض أرقاماً بديلة`, `Şu an kullanılamayan göstergeler (${m.unavailable.length}) — neden ve eksik gereksinim; yedek rakam gösterilmez`)}</summary>
       <ul className="mt-2 list-disc space-y-1 pe-5 cx-muted">{m.unavailable.map((u) => <li key={u.key}><b>{u.label}:</b> {u.reason}</li>)}</ul></details>}
-    <p className="cx-muted text-[.7rem]">البيانات حتى {when(new Date().toISOString())} · الأرصدة القائمة بتاريخ اليوم، أما مؤشرات الحركة فخلال الفترة المختارة ({m.period.label}: {m.period.from} → {m.period.to}).{scope === 'owner' && branchId ? '' : ''}</p>
+    <p className="cx-muted text-[.7rem]">{L('البيانات حتى', 'Veri tarihi:')} {when(new Date().toISOString())} · {L('الأرصدة القائمة بتاريخ اليوم، أما مؤشرات الحركة فخلال الفترة المختارة', 'Mevcut bakiyeler bugüne aittir; hareket göstergeleri seçili dönem içindir')} ({m.period.label}: {m.period.from} → {m.period.to}).{scope === 'owner' && branchId ? '' : ''}</p>
   </div></LinkCtx.Provider>;
 }
 
@@ -188,66 +188,79 @@ class SectionErrorBoundary extends Component<{ title: string; children: ReactNod
   componentDidCatch(error: Error, info: ErrorInfo) { console.error('[management/section]', this.props.title, error, info.componentStack); }
   render() {
     if (this.state.hasError) {
-      return <div className="cx-card border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><b>{this.props.title}:</b> تعذر عرض هذا القسم حالياً ({this.state.message || 'خطأ غير متوقع'}).</div>;
+      const isTr = (i18n?.language || '').startsWith('tr');
+      return <div className="cx-card border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><b>{this.props.title}:</b> {isTr ? `Bu bölüm şu anda görüntülenemiyor (${this.state.message || 'beklenmeyen hata'}).` : `تعذر عرض هذا القسم حالياً (${this.state.message || 'خطأ غير متوقع'}).`}</div>;
     }
     return this.props.children;
   }
 }
 
 function SummaryCharts({ a }: { a?: Analytics | null }) {
+  const { i18n: reactI18n } = useTranslation();
+  const isTr = (reactI18n?.language || i18n?.language || '').startsWith('tr');
+  const L = (ar: string, tr: string) => (isTr ? tr : ar);
   const ccys = useMemo(() => (a ? [...new Set([...a.sales, ...a.purchases, ...a.receipts, ...a.payments].map((p) => p.currency))].sort() : []), [a]);
   const [ccy, setCcy] = useState('');
   const cur = ccys.includes(ccy) ? ccy : ccys[0] ?? '';
-  if (!a) return <p className="cx-muted mt-3 text-xs">جارٍ تحميل الرسوم…</p>;
+  if (!a) return <p className="cx-muted mt-3 text-xs">{L('جارٍ تحميل الرسوم…', 'Grafikler yükleniyor…')}</p>;
   const pts = (rows: Analytics['sales']) => rows.filter((r) => r.currency === cur).map((r) => ({ x: r.bucket, y: r.total }));
   const flows = ['receipts', 'payments'].map((k) => a[k as 'receipts' | 'payments'].filter((r) => r.currency === cur));
   const buckets = [...new Set(flows.flat().map((r) => r.bucket))].sort();
   return <div className="cx-charts mt-3">
-    <ChartCard title="المبيعات والمشتريات خلال الفترة" empty={!ccys.length ? 'لا حركة بيع أو شراء مسجَّلة في هذه الفترة.' : undefined} right={<CurrencyTabs currencies={ccys} value={cur} onChange={setCcy} />} note={`تجميع ${a.bucketUnit === 'day' ? 'يومي' : 'شهري'} — عملة واحدة في كل رسم.`}>
-      <LineChart unit={cur} series={[{ name: 'مبيعات', color: PALETTE[0], points: pts(a.sales) }, { name: 'مشتريات', color: PALETTE[1], points: pts(a.purchases) }]} />
+    <ChartCard title={L('المبيعات والمشتريات خلال الفترة', 'Dönem İçi Satış ve Alımlar')} empty={!ccys.length ? L('لا حركة بيع أو شراء مسجَّلة في هذه الفترة.', 'Bu dönemde kayıtlı satış veya alım hareketi yok.') : undefined} right={<CurrencyTabs currencies={ccys} value={cur} onChange={setCcy} />} note={L(`تجميع ${a.bucketUnit === 'day' ? 'يومي' : 'شهري'} — عملة واحدة في كل رسم.`, `${a.bucketUnit === 'day' ? 'Günlük' : 'Aylık'} gruplama — her grafikte tek para birimi.`)}>
+      <LineChart unit={cur} series={[{ name: L('مبيعات', 'Satışlar'), color: PALETTE[0], points: pts(a.sales) }, { name: L('مشتريات', 'Alımlar'), color: PALETTE[1], points: pts(a.purchases) }]} />
     </ChartCard>
-    <ChartCard title="المقبوضات والمدفوعات" empty={!buckets.length ? `لا سندات قبض أو دفع معتمدة بعملة ${cur || ''} في هذه الفترة.` : undefined} right={<CurrencyTabs currencies={ccys} value={cur} onChange={setCcy} />}>
-      <HBars legend={['مقبوضات', 'مدفوعات']} unit={cur} items={buckets.slice(-10).map((b) => ({ label: b, values: [flows[0].find((r) => r.bucket === b)?.total ?? 0, flows[1].find((r) => r.bucket === b)?.total ?? 0] }))} />
+    <ChartCard title={L('المقبوضات والمدفوعات', 'Tahsilatlar ve Ödemeler')} empty={!buckets.length ? L(`لا سندات قبض أو دفع معتمدة بعملة ${cur || ''} في هذه الفترة.`, `Bu dönemde ${cur || ''} para biriminde onaylı makbuz yok.`) : undefined} right={<CurrencyTabs currencies={ccys} value={cur} onChange={setCcy} />}>
+      <HBars legend={[L('مقبوضات', 'Tahsilatlar'), L('مدفوعات', 'Ödemeler')]} unit={cur} items={buckets.slice(-10).map((b) => ({ label: b, values: [flows[0].find((r) => r.bucket === b)?.total ?? 0, flows[1].find((r) => r.bucket === b)?.total ?? 0] }))} />
     </ChartCard>
   </div>;
 }
 
 function FinanceCharts({ a, liquidity }: { a?: Analytics | null; liquidity?: LiquidityForecast | null }) {
+  const { i18n: reactI18n } = useTranslation();
+  const isTr = (reactI18n?.language || i18n?.language || '').startsWith('tr');
+  const L = (ar: string, tr: string) => (isTr ? tr : ar);
   const [ccy, setCcy] = useState('');
   const liqCcys = [...new Set((liquidity?.horizons ?? []).flatMap((h) => h.byCurrency.map((c) => c.currency)))].sort();
   const cur = liqCcys.includes(ccy) ? ccy : liqCcys[0] ?? '';
   return <div className="cx-charts mt-3">
-    <ChartCard title="تقادم ديون العملاء" note={a?.agingNote} empty={a && !a.customerAging.length ? 'لا ديون مستحقة على العملاء.' : !a ? 'جارٍ التحميل…' : undefined}>
+    <ChartCard title={L('تقادم ديون العملاء', 'Müşteri Borç Yaşlandırması')} note={a?.agingNote} empty={a && !a.customerAging.length ? L('لا ديون مستحقة على العملاء.', 'Vadesi gelmiş müşteri borcu yok.') : !a ? L('جارٍ التحميل…', 'Yükleniyor…') : undefined}>
       {a && <div className="space-y-3">{a.customerAging.map((g) => <div key={g.currency}><div className="mb-1 text-xs font-bold">{g.currency}</div>
-        <HBars stacked legend={['0–30', '31–60', '61–90', '+90', 'غير مخصّص']} unit={g.currency} items={[{ label: 'الديون حسب العمر (يوم)', values: [g.d0_30, g.d31_60, g.d61_90, g.d90plus, Math.max(0, g.unallocated)] }]} /></div>)}</div>}
+        <HBars stacked legend={['0–30', '31–60', '61–90', '+90', L('غير مخصّص', 'Dağıtılmamış')]} unit={g.currency} items={[{ label: L('الديون حسب العمر (يوم)', 'Yaşa Göre Borçlar (gün)'), values: [g.d0_30, g.d31_60, g.d61_90, g.d90plus, Math.max(0, g.unallocated)] }]} /></div>)}</div>}
     </ChartCard>
-    <ChartCard title="توقعات السيولة (7/30/60/90 يوماً)" right={<CurrencyTabs currencies={liqCcys} value={cur} onChange={setCcy} />} empty={liquidity && !liqCcys.length ? 'لا بيانات سيولة لهذا الفرع.' : !liquidity ? 'جارٍ التحميل…' : undefined} note="المؤكَّد (نقد + شيكات مستحقة) منفصل عن المتوقَّع (تحصيل/دفع) — لا جمع بينهما ولا بين العملات.">
-      {liquidity && <HBars legend={['مؤكَّد', 'متوقَّع']} unit={cur} items={liquidity.horizons.map((h) => { const r = h.byCurrency.find((c) => c.currency === cur); return { label: `${h.days} يوماً`, values: [r?.confirmedTotal ?? 0, r?.forecastTotal ?? 0] }; })} />}
+    <ChartCard title={L('توقعات السيولة (7/30/60/90 يوماً)', 'Likidite Tahmini (7/30/60/90 gün)')} right={<CurrencyTabs currencies={liqCcys} value={cur} onChange={setCcy} />} empty={liquidity && !liqCcys.length ? L('لا بيانات سيولة لهذا الفرع.', 'Bu şube için likidite verisi yok.') : !liquidity ? L('جارٍ التحميل…', 'Yükleniyor…') : undefined} note={L('المؤكَّد (نقد + شيكات مستحقة) منفصل عن المتوقَّع (تحصيل/دفع) — لا جمع بينهما ولا بين العملات.', 'Kesin (nakit + vadeli çek) tahminiden (tahsilat/ödeme) ayrıdır — toplanmaz ve çevrilmez.')}>
+      {liquidity && <HBars legend={[L('مؤكَّد', 'Kesin'), L('متوقَّع', 'Tahmini')]} unit={cur} items={liquidity.horizons.map((h) => { const r = h.byCurrency.find((c) => c.currency === cur); return { label: `${h.days} ${L('يوماً', 'gün')}`, values: [r?.confirmedTotal ?? 0, r?.forecastTotal ?? 0] }; })} />}
     </ChartCard>
   </div>;
 }
 
 function SalesCharts({ m }: { m: BranchMetrics }) {
+  const { i18n: reactI18n } = useTranslation();
+  const isTr = (reactI18n?.language || i18n?.language || '').startsWith('tr');
+  const L = (ar: string, tr: string) => (isTr ? tr : ar);
   const ccys = [...new Set([...m.sales.byItem, ...m.sales.byColor, ...m.sales.byCreator].map((r) => r.currency))].sort();
   const [ccy, setCcy] = useState('');
   const cur = ccys.includes(ccy) ? ccy : ccys[0] ?? '';
   const top = <T extends { currency: string; total: number }>(rows: T[]) => rows.filter((r) => r.currency === cur).slice(0, 8);
-  const empty = !ccys.length ? 'لا مبيعات معتمدة في الفترة.' : undefined;
+  const empty = !ccys.length ? L('لا مبيعات معتمدة في الفترة.', 'Bu dönemde onaylı satış yok.') : undefined;
   return <div className="cx-charts mt-3">
-    <ChartCard title="أكثر الخامات مبيعاً" empty={empty} right={<CurrencyTabs currencies={ccys} value={cur} onChange={setCcy} />}><HBars unit={cur} legend={['المبيعات']} items={top(m.sales.byItem).map((r) => ({ label: `${r.name}${r.meters > 0 ? ` · ${nf(r.meters, 0)} م` : ''}`, values: [r.total] }))} /></ChartCard>
-    <ChartCard title="أكثر الألوان مبيعاً" empty={empty} right={<CurrencyTabs currencies={ccys} value={cur} onChange={setCcy} />}><HBars unit={cur} legend={['المبيعات']} items={top(m.sales.byColor).map((r) => ({ label: r.name, values: [r.total] }))} /></ChartCard>
-    <ChartCard title="أداء المندوبين (حسب منشئ الفاتورة)" empty={empty} note="لا حقل «مندوب» في الفاتورة؛ يُعرض منشئها." right={<CurrencyTabs currencies={ccys} value={cur} onChange={setCcy} />}><HBars unit={cur} legend={['المبيعات']} items={top(m.sales.byCreator).map((r) => ({ label: `${r.name} (${r.count})`, values: [r.total] }))} /></ChartCard>
+    <ChartCard title={L('أكثر الخامات مبيعاً', 'En Çok Satan Kumaşlar')} empty={empty} right={<CurrencyTabs currencies={ccys} value={cur} onChange={setCcy} />}><HBars unit={cur} legend={[L('المبيعات', 'Satışlar')]} items={top(m.sales.byItem).map((r) => ({ label: `${r.name}${r.meters > 0 ? ` · ${nf(r.meters, 0)} ${L('م', 'm')}` : ''}`, values: [r.total] }))} /></ChartCard>
+    <ChartCard title={L('أكثر الألوان مبيعاً', 'En Çok Satan Renkler')} empty={empty} right={<CurrencyTabs currencies={ccys} value={cur} onChange={setCcy} />}><HBars unit={cur} legend={[L('المبيعات', 'Satışlar')]} items={top(m.sales.byColor).map((r) => ({ label: r.name, values: [r.total] }))} /></ChartCard>
+    <ChartCard title={L('أداء المندوبين (حسب منشئ الفاتورة)', 'Temsilci Performansı (Fatura Oluşturana Göre)')} empty={empty} note={L('لا حقل «مندوب» في الفاتورة؛ يُعرض منشئها.', 'Faturada temsilci alanı yok; oluşturan gösterilir.')} right={<CurrencyTabs currencies={ccys} value={cur} onChange={setCcy} />}><HBars unit={cur} legend={[L('المبيعات', 'Satışlar')]} items={top(m.sales.byCreator).map((r) => ({ label: `${r.name} (${r.count})`, values: [r.total] }))} /></ChartCard>
   </div>;
 }
 
 function InventoryCharts({ a }: { a?: Analytics | null }) {
-  const label: Record<string, string> = { AVAILABLE: 'متاح', RESERVED: 'محجوز', DAMAGED: 'معزول/تالف' };
+  const { i18n: reactI18n } = useTranslation();
+  const isTr = (reactI18n?.language || i18n?.language || '').startsWith('tr');
+  const L = (ar: string, tr: string) => (isTr ? tr : ar);
+  const label: Record<string, string> = { AVAILABLE: L('متاح', 'Mevcut'), RESERVED: L('محجوز', 'Rezerve'), DAMAGED: L('معزول/تالف', 'Karantina/Hasarlı') };
   return <div className="cx-charts mt-3">
-    <ChartCard title="المخزون حسب الحالة (أمتار)" empty={a && !a.inventoryByStatus.length ? 'لا أتواب.' : !a ? 'جارٍ التحميل…' : undefined}>
-      {a && <HBars unit="م" legend={['أمتار']} items={a.inventoryByStatus.map((s) => ({ label: `${label[s.status] ?? s.status} (${s.rolls} توب)`, values: [s.meters] }))} />}
+    <ChartCard title={L('المخزون حسب الحالة (أمتار)', 'Duruma Göre Stok (Metre)')} empty={a && !a.inventoryByStatus.length ? L('لا أتواب.', 'Top yok.') : !a ? L('جارٍ التحميل…', 'Yükleniyor…') : undefined}>
+      {a && <HBars unit={L('م', 'm')} legend={[L('أمتار', 'Metre')]} items={a.inventoryByStatus.map((s) => ({ label: `${label[s.status] ?? s.status} (${s.rolls} ${L('توب', 'top')})`, values: [s.meters] }))} />}
     </ChartCard>
-    <ChartCard title="توزيع المخزون على المستودعات (أمتار)" empty={a && !a.inventoryByWarehouse.length ? 'لا مخزون متاح.' : !a ? 'جارٍ التحميل…' : undefined}>
-      {a && <HBars unit="م" legend={['أمتار']} items={a.inventoryByWarehouse.map((w) => ({ label: `${w.warehouse} (${w.rolls})`, values: [w.meters] }))} />}
+    <ChartCard title={L('توزيع المخزون على المستودعات (أمتار)', 'Depolara Göre Stok Dağılımı (Metre)')} empty={a && !a.inventoryByWarehouse.length ? L('لا مخزون متاح.', 'Mevcut stok yok.') : !a ? L('جارٍ التحميل…', 'Yükleniyor…') : undefined}>
+      {a && <HBars unit={L('م', 'm')} legend={[L('أمتار', 'Metre')]} items={a.inventoryByWarehouse.map((w) => ({ label: `${w.warehouse} (${w.rolls})`, values: [w.meters] }))} />}
     </ChartCard>
   </div>;
 }

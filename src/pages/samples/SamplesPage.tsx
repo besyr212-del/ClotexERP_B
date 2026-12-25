@@ -78,7 +78,7 @@ export const SamplesPage: React.FC = () => {
           <tbody>
             {rows.map((r) => (
               <tr key={r.id} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50" onClick={() => setOpenId(r.id)} data-testid={`sample-row-${r.sample_no}`}>
-                <td className="px-2 py-1.5 font-mono font-bold">{r.sample_no}<div className="text-[10px] text-slate-400">{r.barcode}</div>{r.follow_up_overdue && <div className="mt-0.5 rounded bg-rose-100 px-1 text-[10px] font-bold text-rose-700">{tx('متابعة متأخرة')} {fmtDate(r.follow_up_date)}</div>}</td>
+                <td className="px-2 py-1.5 font-mono font-bold"><button type="button" className="cursor-pointer font-mono font-bold text-indigo-700 hover:underline" onClick={(e) => { e.stopPropagation(); setOpenId(r.id); }}>{r.sample_no}</button><div className="text-[10px] text-slate-400">{r.barcode}</div>{r.follow_up_overdue && <div className="mt-0.5 rounded bg-rose-100 px-1 text-[10px] font-bold text-rose-700">{tx('متابعة متأخرة')} {fmtDate(r.follow_up_date)}</div>}</td>
                 <td className="px-2 py-1.5">{r.party_name ?? '—'}<div className="text-[10px] text-slate-400">{SOURCE_LABELS[r.source_kind]}</div></td>
                 <td className="px-2 py-1.5">{r.material_name || '—'}</td>
                 <td className="px-2 py-1.5 text-xs">{r.purposes.map((p) => PURPOSE_LABELS[p]).join('، ') || '—'}</td>
@@ -87,7 +87,7 @@ export const SamplesPage: React.FC = () => {
                 <td className="px-2 py-1.5">{r.follow_up_name ?? '—'}</td>
                 <td className="px-2 py-1.5">{r.expected_date?fmtDate(r.expected_date):'—'}</td>
                 <td className="px-2 py-1.5">{r.storage_location ?? '—'}</td>
-                <td className="px-2 py-1.5 text-indigo-700">{tx('فتح')}</td>
+                <td className="px-2 py-1.5"><button type="button" className="cursor-pointer rounded px-2 py-1 font-bold text-indigo-700 hover:bg-indigo-50" onClick={(e) => { e.stopPropagation(); setOpenId(r.id); }}>{tx('فتح')}</button></td>
               </tr>
             ))}
             {!rows.length && <tr><td colSpan={10} className="px-3 py-8 text-center text-slate-400">{tx('لا توجد عينات')}</td></tr>}

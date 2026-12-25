@@ -163,11 +163,12 @@ export const DirectMfgPage: React.FC = () => {
         <label className="flex items-center gap-1"><input type="checkbox" checked={overdue} onChange={(e) => setOverdue(e.target.checked)} />المتأخرة فقط</label>
       </div>
       <div className="overflow-x-auto rounded-xl border bg-white"><table className="w-full text-right text-sm" data-testid="dm-table">
-        <thead className="bg-slate-50 text-xs text-slate-600"><tr><th className="p-2">الرقم</th><th className="p-2">الخامة</th><th className="p-2">العميل</th><th className="p-2">الكمية</th><th className="p-2">غير موزعة</th><th className="p-2">الحالة</th><th className="p-2">الجاهزية</th></tr></thead>
+        <thead className="bg-slate-50 text-xs text-slate-600"><tr><th className="p-2">الرقم</th><th className="p-2">الخامة</th><th className="p-2">العميل</th><th className="p-2">الكمية</th><th className="p-2">غير موزعة</th><th className="p-2">الحالة</th><th className="p-2">الجاهزية</th><th className="p-2"></th></tr></thead>
         <tbody>{rows.map((r) => <tr key={r.id} className="cursor-pointer border-t hover:bg-slate-50" data-testid="dm-row" onClick={() => setOpen(r.id)}>
-          <td className="p-2 font-mono text-xs">{r.orderNo}</td><td className="p-2">{r.materialName}</td><td className="p-2">{r.customer}</td><td className="p-2">{n3(r.totalQty)} {UNIT_AR[r.unitType]}</td><td className="p-2">{r.undistributedQty > 0 ? n3(r.undistributedQty) : '—'}</td>
-          <td className="p-2"><span className={`rounded-full px-2 py-0.5 text-xs ${tone(r.status)}`}>{DM_STATUS_AR[r.status] ?? r.status}</span></td><td className={`p-2 ${r.overdue ? 'font-semibold text-rose-600' : ''}`}>{r.expectedReadyDate ? fmtDate(r.expectedReadyDate) : '—'}</td></tr>)}
-          {!rows.length && <tr><td colSpan={7} className="p-6 text-center text-slate-400">{loading ? '…' : 'لا توجد طلبيات'}</td></tr>}</tbody></table></div>
+          <td className="p-2 font-mono text-xs"><button type="button" className="cursor-pointer font-mono text-xs font-bold text-indigo-700 hover:underline" onClick={(e) => { e.stopPropagation(); setOpen(r.id); }}>{r.orderNo}</button></td><td className="p-2">{r.materialName}</td><td className="p-2">{r.customer}</td><td className="p-2">{n3(r.totalQty)} {UNIT_AR[r.unitType]}</td><td className="p-2">{r.undistributedQty > 0 ? n3(r.undistributedQty) : '—'}</td>
+          <td className="p-2"><span className={`rounded-full px-2 py-0.5 text-xs ${tone(r.status)}`}>{DM_STATUS_AR[r.status] ?? r.status}</span></td><td className={`p-2 ${r.overdue ? 'font-semibold text-rose-600' : ''}`}>{r.expectedReadyDate ? fmtDate(r.expectedReadyDate) : '—'}</td>
+          <td className="p-2"><button type="button" className="cursor-pointer rounded px-2 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-50" onClick={(e) => { e.stopPropagation(); setOpen(r.id); }}>فتح</button></td></tr>)}
+          {!rows.length && <tr><td colSpan={8} className="p-6 text-center text-slate-400">{loading ? '…' : 'لا توجد طلبيات'}</td></tr>}</tbody></table></div>
       {create && <CreateDialog onClose={() => setCreate(false)} onDone={() => { setCreate(false); void load(); }} />}
       {open && <DetailDialog id={open} onClose={() => setOpen(null)} onChanged={() => void load()} />}
     </div>

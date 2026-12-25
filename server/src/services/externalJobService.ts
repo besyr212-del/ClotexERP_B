@@ -244,7 +244,39 @@ export async function listExternalJobs(
               COALESCE((SELECT SUM(s.amount_m) FROM external_job_settlements s WHERE s.job_id=ej.id AND s.company_id=ej.company_id AND s.kind='SHORTAGE'),0)
                 +COALESCE((SELECT shortage_approved_length_m FROM external_job_receipts r WHERE r.job_id=ej.id AND r.company_id=ej.company_id),0) AS shortage_m,
               COALESCE((SELECT SUM(s.amount_m) FROM external_job_settlements s WHERE s.job_id=ej.id AND s.company_id=ej.company_id AND s.kind='EXCESS'),0) AS excess_m,
-              EXISTS(SELECT 1 FROM external_job_return_lines r WHERE r.job_id=ej.id AND r.company_id=ej.company_id AND r.defective AND r.resolution IS NULL) AS open_defects
+              EXISTS(SELECT 1 FROM external_job_return_lines r WHERE r.job_id=ej.id AND r.company_id=ej.company_id AND r.defective AND r.resolution IS NULL) AS open_defects,
+              (ej.qty_unit = 'KG' OR (
+                EXISTS(SELECT 1 FROM external_job_lines l WHERE l.job_id=ej.id AND l.company_id=ej.company_id AND l.line_status<>'CANCELLED')
+                AND NOT EXISTS(
+                  SELECT 1 FROM external_job_lines l
+                    JOIN fabric_rolls fr ON fr.id=l.roll_id AND fr.company_id=l.company_id
+                   WHERE l.job_id=ej.id AND l.company_id=ej.company_id AND l.line_status<>'CANCELLED'
+                     AND COALESCE(fr.entry_basis, 'LENGTH') <> 'WEIGHT'
+                )
+              )) AS is_kg_job,
+              (SELECT SUM(bl.total)
+                 FROM external_service_billing_lines bl
+                 JOIN external_service_invoices esi ON esi.id = bl.invoice_id AND esi.company_id = bl.company_id
+                WHERE bl.job_id = ej.id AND bl.company_id = ej.company_id
+                  AND bl.status = 'INVOICED' AND esi.status = 'POSTED') AS billed_fee_amount,
+              (SELECT esi.currency_code
+                 FROM external_service_billing_lines bl
+                 JOIN external_service_invoices esi ON esi.id = bl.invoice_id AND esi.company_id = bl.company_id
+                WHERE bl.job_id = ej.id AND bl.company_id = ej.company_id
+                  AND bl.status = 'INVOICED' AND esi.status = 'POSTED'
+                ORDER BY esi.created_at DESC LIMIT 1) AS billed_fee_currency_code,
+              (SELECT esi.created_at
+                 FROM external_service_billing_lines bl
+                 JOIN external_service_invoices esi ON esi.id = bl.invoice_id AND esi.company_id = bl.company_id
+                WHERE bl.job_id = ej.id AND bl.company_id = ej.company_id
+                  AND bl.status = 'INVOICED' AND esi.status = 'POSTED'
+                ORDER BY esi.created_at DESC LIMIT 1) AS billed_fee_posted_at,
+              (SELECT esi.invoice_no
+                 FROM external_service_billing_lines bl
+                 JOIN external_service_invoices esi ON esi.id = bl.invoice_id AND esi.company_id = bl.company_id
+                WHERE bl.job_id = ej.id AND bl.company_id = ej.company_id
+                  AND bl.status = 'INVOICED' AND esi.status = 'POSTED'
+                ORDER BY esi.created_at DESC LIMIT 1) AS billed_invoice_no
        FROM external_jobs ej
        INNER JOIN suppliers s ON s.id = ej.supplier_id AND s.company_id = ej.company_id
        LEFT JOIN external_job_preparation_types pt ON pt.id = ej.preparation_type_id AND pt.company_id = ej.company_id
@@ -274,7 +306,7 @@ const LINE_SELECT = `
   l.new_color_id, l.new_barcode, l.new_length_m, l.receipt_notes,
   COALESCE(NULLIF(l.sent_lot_no, ''), NULLIF(fr.lot_no, '')) AS roll_lot_no,
   fr.barcode AS current_barcode, fr.status AS roll_status, fr.length_m AS current_length_m,
-  fr.width_cm AS roll_width_cm, fr.gsm AS roll_gsm,
+  fr.width_cm AS roll_width_cm, fr.gsm AS roll_gsm, fr.entry_basis,
   COALESCE(l.sent_weight_kg, fr.actual_weight_kg, fr.calculated_weight_kg) AS roll_weight_kg,
   fi.name AS item_name, fi.internal_code AS item_internal_code,
   COALESCE(NULLIF(l.sent_design_code, ''), fi.supplier_code) AS item_supplier_code,
@@ -291,7 +323,39 @@ export async function getExternalJobById(
   const h = await db.query(
     `SELECT ej.*, s.name AS supplier_name, s.phone AS supplier_phone,
             pt.name AS preparation_type_name, pt.default_waste_pct AS preparation_type_default_waste_pct,
-            w.name AS source_warehouse_name
+            w.name AS source_warehouse_name,
+            (ej.qty_unit = 'KG' OR (
+              EXISTS(SELECT 1 FROM external_job_lines l WHERE l.job_id=ej.id AND l.company_id=ej.company_id AND l.line_status<>'CANCELLED')
+              AND NOT EXISTS(
+                SELECT 1 FROM external_job_lines l
+                  JOIN fabric_rolls fr ON fr.id=l.roll_id AND fr.company_id=l.company_id
+                 WHERE l.job_id=ej.id AND l.company_id=ej.company_id AND l.line_status<>'CANCELLED'
+                   AND COALESCE(fr.entry_basis, 'LENGTH') <> 'WEIGHT'
+              )
+            )) AS is_kg_job,
+            (SELECT SUM(bl.total)
+               FROM external_service_billing_lines bl
+               JOIN external_service_invoices esi ON esi.id = bl.invoice_id AND esi.company_id = bl.company_id
+              WHERE bl.job_id = ej.id AND bl.company_id = ej.company_id
+                AND bl.status = 'INVOICED' AND esi.status = 'POSTED') AS billed_fee_amount,
+            (SELECT esi.currency_code
+               FROM external_service_billing_lines bl
+               JOIN external_service_invoices esi ON esi.id = bl.invoice_id AND esi.company_id = bl.company_id
+              WHERE bl.job_id = ej.id AND bl.company_id = ej.company_id
+                AND bl.status = 'INVOICED' AND esi.status = 'POSTED'
+              ORDER BY esi.created_at DESC LIMIT 1) AS billed_fee_currency_code,
+            (SELECT esi.created_at
+               FROM external_service_billing_lines bl
+               JOIN external_service_invoices esi ON esi.id = bl.invoice_id AND esi.company_id = bl.company_id
+              WHERE bl.job_id = ej.id AND bl.company_id = ej.company_id
+                AND bl.status = 'INVOICED' AND esi.status = 'POSTED'
+              ORDER BY esi.created_at DESC LIMIT 1) AS billed_fee_posted_at,
+            (SELECT esi.invoice_no
+               FROM external_service_billing_lines bl
+               JOIN external_service_invoices esi ON esi.id = bl.invoice_id AND esi.company_id = bl.company_id
+              WHERE bl.job_id = ej.id AND bl.company_id = ej.company_id
+                AND bl.status = 'INVOICED' AND esi.status = 'POSTED'
+              ORDER BY esi.created_at DESC LIMIT 1) AS billed_invoice_no
      FROM external_jobs ej
      INNER JOIN suppliers s ON s.id = ej.supplier_id AND s.company_id = ej.company_id
      LEFT JOIN external_job_preparation_types pt ON pt.id = ej.preparation_type_id AND pt.company_id = ej.company_id
