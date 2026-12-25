@@ -462,7 +462,7 @@ export const ExternalJobProcessingNew = () => {
             )}
           </div>
 
-          {supplierId && <SupplierServicesPicker supplierId={supplierId} rolls={pickerRolls} value={pickerVal} onChange={setPickerVal} onLoaded={setSupplierServicesCount} />}
+          {supplierId && <SupplierServicesPicker supplierId={supplierId} rolls={pickerRolls} value={pickerVal} onChange={setPickerVal} onLoaded={setSupplierServicesCount} defaultBasis={selectedRolls.some((r) => (r as unknown as { entry_basis?: string }).entry_basis === 'WEIGHT') ? 'KG' : 'METER'} />}
 
           {/* Roll selection */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
@@ -511,7 +511,7 @@ export const ExternalJobProcessingNew = () => {
                     <span className="font-mono text-xs text-slate-500" dir="ltr">{r.barcode}</span>
                     <span className="font-medium text-slate-800">{r.item_name}</span>
                     <span className="text-xs text-slate-500">{r.color_name_ar}</span>
-                    <span className="text-xs text-slate-500">{r.length_m} {t('meterAbbr')}</span>
+                    <span className="text-xs text-slate-500">{(r as unknown as { entry_basis?: string }).entry_basis === 'WEIGHT' ? `${r.actual_weight_kg ?? r.length_m} كغ` : `${r.length_m} ${t('meterAbbr')}`}</span>
                   </button>
                 ))}
               </div>
@@ -540,7 +540,9 @@ export const ExternalJobProcessingNew = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {selectedRolls.map((r) => (
+                    {selectedRolls.map((r) => {
+                      const isWeightRoll = (r as unknown as { entry_basis?: string }).entry_basis === 'WEIGHT';
+                      return (
                       <tr key={r.id}>
                         <td className="px-3 py-2">
                           <input
@@ -559,15 +561,15 @@ export const ExternalJobProcessingNew = () => {
                           </details>
                         </td>
                         <td className="px-3 py-2 text-slate-600">{r.color_name_ar} {r.color_code ? `(${r.color_code})` : ''}</td>
-                        <td className="px-3 py-2 font-mono text-slate-600">{r.length_m}</td>
-                        <td className="px-3 py-2 font-mono text-slate-600">{r.actual_weight_kg ?? r.calculated_weight_kg ?? '—'}</td>
+                        <td className="px-3 py-2 font-mono text-slate-600">{isWeightRoll ? '—' : r.length_m}</td>
+                        <td className="px-3 py-2 font-mono text-slate-600">{isWeightRoll ? (r.actual_weight_kg ?? r.calculated_weight_kg ?? r.length_m) : (r.actual_weight_kg ?? r.calculated_weight_kg ?? '—')}</td>
                         <td className="px-3 py-2">
                           <button onClick={() => removeRoll(r.id)} className="text-rose-500 hover:text-rose-700">
                             <X className="w-4 h-4" />
                           </button>
                         </td>
                       </tr>
-                    ))}
+                    );})}
                   </tbody>
                   <tfoot className="bg-slate-50 font-bold">
                     <tr>

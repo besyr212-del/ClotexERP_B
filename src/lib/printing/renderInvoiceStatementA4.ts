@@ -221,7 +221,9 @@ export function renderInvoiceStatementA4Html(opts: {
       total: Number(item.total || 0),
       returnedMeters,
       unit: item.unitType === 'kg' ? 'kg' : 'meter',
-      returnedKg: item.unitType === 'kg' ? Math.min(q.kg, Math.max(0, Number(item.returnedQuantity || 0))) : 0,
+      returnedKg: item.unitType === 'kg'
+        ? Math.min(q.kg, Math.max(0, Number(item.returnedQuantity || 0)))
+        : (meters > 0 && q.kg > 0 ? Math.min(q.kg, q.kg * (returnedMeters / meters)) : 0),
       // سطر الكيلو: يُعلَّم مرتجعاً بالكمية المرتجعة (بالكيلو) دون إدخالها في عمود الأمتار
       isReturned: item.unitType === 'kg' ? Number(item.returnedQuantity || 0) > RETURN_EPSILON : returnedMeters > RETURN_EPSILON,
     };

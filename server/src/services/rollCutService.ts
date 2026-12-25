@@ -805,6 +805,8 @@ export type RollCutLogRow = {
   item_name: string | null;
   dispatch_id: string | null;
   dispatch_no: string | null;
+  entry_basis: string | null;
+  unit: 'kg' | 'meter';
   created_at: string;
 };
 
@@ -826,7 +828,10 @@ export async function listRollCuts(
             rc.original_roll_id, rc.cut_piece_roll_id,
             rc.original_barcode, rc.cut_barcode,
             rc.cut_length_m, rc.original_length_before_m, rc.original_length_after_m,
-            c.name AS customer_name, fi.name AS item_name, rc.dispatch_id, d.dispatch_no, rc.created_at
+            c.name AS customer_name, fi.name AS item_name, rc.dispatch_id, d.dispatch_no,
+            COALESCE(fr.entry_basis, 'LENGTH') AS entry_basis,
+            CASE WHEN fr.entry_basis = 'WEIGHT' THEN 'kg' ELSE 'meter' END AS unit,
+            rc.created_at
        FROM fabric_roll_cuts rc
        LEFT JOIN roll_cut_dispatches d ON d.id = rc.dispatch_id
        LEFT JOIN customers c ON c.id = rc.customer_id

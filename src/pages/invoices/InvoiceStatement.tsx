@@ -944,7 +944,14 @@ export const InvoiceStatement = () => {
                           </div>
                         )}
                       </td>
-                      <td className="p-2 border border-indigo-100 text-right font-mono">{formatNumber(group.totalKg)}</td>
+                      <td className="p-2 border border-indigo-100 text-right font-mono">
+                        {formatNumber(group.netKg ?? group.totalKg)}
+                        {(group.returnedKg ?? 0) > 0 && (
+                          <div className="font-normal text-[10px] text-rose-600">
+                            {t('returnBadge.grossMinusReturned', { gross: formatNumber(group.totalKg), returned: formatNumber(group.returnedKg ?? 0) })}
+                          </div>
+                        )}
+                      </td>
                       <td className="p-2 border border-indigo-100 text-right font-mono">{t('groupHeader.rollsCount', { count: group.rollCount })}</td>
                       {!hideFinancialColumns && <td className="p-2 border border-indigo-100 text-right font-mono">{formatMoney(group.totalAmount, currency)}</td>}
                       <td className="p-2 border border-indigo-100" />
@@ -1000,7 +1007,14 @@ export const InvoiceStatement = () => {
                       </td>
                       {!hideFinancialColumns && <td className="p-2 border border-slate-200 text-right font-mono">{formatMoney(group.pricePerMeter, currency)}{summary.totals.soldKg > 0 && <span className="text-[10px] text-slate-500" data-testid="price-unit"> / {group.unit === 'kg' ? 'كغ' : 'م'}</span>}</td>}
                       {!hideFinancialColumns && <td className="p-2 border border-slate-200 text-right font-bold font-mono">{formatMoney(group.totalAmount, currency)}</td>}
-                      <td className="p-2 border border-slate-200 text-right font-mono">{formatNumber(group.totalKg)}</td>
+                      <td className="p-2 border border-slate-200 text-right font-mono">
+                        {formatNumber(group.netKg ?? group.totalKg)}
+                        {(group.returnedKg ?? 0) > 0 && (
+                          <div className="font-normal text-[10px] text-rose-600">
+                            {t('returnBadge.grossMinusReturned', { gross: formatNumber(group.totalKg), returned: formatNumber(group.returnedKg ?? 0) })}
+                          </div>
+                        )}
+                      </td>
                     </tr>
                   ))}
                   <tr className="bg-slate-900 text-white font-black">
@@ -1027,7 +1041,14 @@ export const InvoiceStatement = () => {
                         {formatMoney(financialTotals?.subtotal ?? summary.totals.totalAmount, currency)}
                       </td>
                     )}
-                    <td className="p-2 border border-slate-700 text-right font-mono">{formatNumber(summary.totals.totalKg)}</td>
+                    <td className="p-2 border border-slate-700 text-right font-mono">
+                      {formatNumber(summary.totals.netKg ?? summary.totals.totalKg)}
+                      {(summary.totals.returnedKg ?? 0) > 0 && (
+                        <div className="font-normal text-[10px] text-rose-300">
+                          {t('returnBadge.grossMinusReturned', { gross: formatNumber(summary.totals.totalKg), returned: formatNumber(summary.totals.returnedKg ?? 0) })}
+                        </div>
+                      )}
+                    </td>
                   </tr>
                 </tbody>
               </table>

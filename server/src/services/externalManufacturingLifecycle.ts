@@ -289,6 +289,7 @@ export async function manufacturingOverview(db: Db, companyId: string, jobId: st
     WHERE j.id=$1 AND j.company_id=$2 AND j.job_kind='PROCESSING'`, [jobId, companyId])).rows[0];
   if (!job) fail('المهمة غير موجودة', 'NOT_FOUND');
   const lines = (await db.query(`SELECT l.*,r.barcode,COALESCE(l.sent_roll_no,r.roll_no) AS roll_no,r.item_id,r.color_id,
+    r.entry_basis AS sent_entry_basis,
     COALESCE(l.sent_width_cm,r.width_cm) AS width_cm,COALESCE(l.sent_gsm,r.gsm) AS gsm,
     COALESCE(l.sent_weight_kg,r.actual_weight_kg,r.calculated_weight_kg) AS sent_weight_display,
     i.name AS item_name,i.internal_code,c.name_ar AS color_name,
