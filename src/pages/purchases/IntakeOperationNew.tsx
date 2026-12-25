@@ -30,6 +30,12 @@ export const IntakeOperationNew: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialMode = searchParams.get('mode');
+  const forwardedJobId = searchParams.get('externalJobId');
+  useEffect(() => {
+    if (forwardedJobId) {
+      navigate(`/inventory/create?externalJobId=${encodeURIComponent(forwardedJobId)}`, { replace: true });
+    }
+  }, [forwardedJobId, navigate]);
 
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]);
   const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);

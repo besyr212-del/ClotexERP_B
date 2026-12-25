@@ -186,8 +186,9 @@ export async function finalizePendingIntakesAndDrafts(
       title: string | null;
       payload: Record<string, unknown>;
       roll_count: number;
+      created_at: Date | string;
     }>(
-      `SELECT id, user_id, kind, title, payload, roll_count
+      `SELECT id, user_id, kind, title, payload, roll_count, created_at
          FROM entry_drafts
         WHERE company_id = $1 AND status = 'OPEN' AND kind IN ('ROLL_INTAKE', 'JOB_RECEIPT', 'LEGACY_RECEIPT')
         ORDER BY created_at ASC`,
@@ -211,7 +212,7 @@ export async function finalizePendingIntakesAndDrafts(
         continue;
       }
 
-      // Deduplication check against fabric_rolls by barcode
+      // Deduplication check 1: explicit barcode match against fabric_rolls
       const barcodes = rawRolls.map((r) => String(r.barcode ?? '').trim()).filter(Boolean);
       let existingBarcodes = new Set<string>();
       if (barcodes.length > 0) {
@@ -222,26 +223,67 @@ export async function finalizePendingIntakesAndDrafts(
         existingBarcodes = new Set(ex.rows.map((r) => r.barcode));
       }
 
-      if (barcodes.length > 0 && existingBarcodes.size === barcodes.length) {
+      const warehouseId = String(d.payload?.warehouseId ?? '').trim();
+      const draftDate = d.created_at instanceof Date ? d.created_at.toISOString().slice(0, 10) : String(d.created_at).slice(0, 10);
+
+      // Deduplication check 2: fingerprint match for rolls WITHOUT explicit barcode
+      // (same company, warehouse, item, optional color, matching length/weight within 0.001, created on or after draft date)
+      let fingerprintMatchedCount = 0;
+      const matchedRollIndices = new Set<number>();
+      for (let i = 0; i < rawRolls.length; i += 1) {
+        const r = rawRolls[i];
+        const bc = String(r.barcode ?? '').trim();
+        if (bc && existingBarcodes.has(bc)) {
+          matchedRollIndices.add(i);
+          continue;
+        }
+        if (!bc && warehouseId) {
+          const itemId = String(r.itemId ?? r.fabricItemId ?? '').trim();
+          const colorId = typeof r.colorId === 'string' && r.colorId.trim() ? r.colorId.trim() : null;
+          const lengthVal = Number(r.lengthM ?? r.length_m ?? 0);
+          const weightVal = Number(r.weightKg ?? r.actual_weight_kg ?? r.weight ?? 0);
+          if (itemId && (lengthVal > 0 || weightVal > 0)) {
+            const fp = await pool.query<{ id: string }>(
+              `SELECT id FROM fabric_rolls
+                WHERE company_id = $1
+                  AND warehouse_id = $2
+                  AND item_id = $3
+                  AND ($4::uuid IS NULL OR color_id = $4::uuid)
+                  AND (
+                    ($5::numeric > 0 AND ABS(COALESCE(length_m, 0) - $5::numeric) < 0.001)
+                    OR ($6::numeric > 0 AND ABS(COALESCE(actual_weight_kg, 0) - $6::numeric) < 0.001)
+                  )
+                  AND created_at::date >= $7::date
+                LIMIT 1`,
+              [company.id, warehouseId, itemId, colorId, lengthVal, weightVal, draftDate],
+            );
+            if (fp.rows.length > 0) {
+              matchedRollIndices.add(i);
+              fingerprintMatchedCount += 1;
+            }
+          }
+        }
+      }
+
+      if (rawRolls.length > 0 && matchedRollIndices.size === rawRolls.length) {
         if (!dryRun) {
           await pool.query(`UPDATE entry_drafts SET status='COMPLETED', open_window=NULL, updated_at=now() WHERE id=$1 AND company_id=$2 AND status='OPEN'`, [d.id, company.id]);
         }
-        report.drafts.push({ id: d.id, companyCode: company.code, kind: d.kind, title: d.title, rollCount: rawRolls.length, outcome: 'SKIPPED_ALREADY_IN_STOCK', detail: `All ${barcodes.length} barcode(s) already exist in fabric_rolls` });
+        const reason = fingerprintMatchedCount > 0
+          ? `All ${rawRolls.length} roll(s) matched existing stock (${existingBarcodes.size} by barcode, ${fingerprintMatchedCount} by fingerprint)`
+          : `All ${barcodes.length} barcode(s) already exist in fabric_rolls`;
+        report.drafts.push({ id: d.id, companyCode: company.code, kind: d.kind, title: d.title, rollCount: rawRolls.length, outcome: 'SKIPPED_ALREADY_IN_STOCK', detail: reason });
         report.summary.draftsAlreadyInStock += 1;
         continue;
       }
 
-      // For ROLL_INTAKE drafts with complete fields and no duplicate barcodes, create 1 IN... op and finalize once.
-      const warehouseId = String(d.payload?.warehouseId ?? '').trim();
+      // For ROLL_INTAKE drafts with complete fields and no duplicate barcodes/fingerprints, create 1 IN... op and finalize once.
       const supplierId = String(d.payload?.legacySupplierId ?? d.payload?.supplierId ?? '').trim();
       const missingReasons: string[] = [];
       if (d.kind !== 'ROLL_INTAKE') missingReasons.push(`kind=${d.kind} requires manual review`);
       if (!warehouseId) missingReasons.push('missing warehouseId');
       if (!supplierId) missingReasons.push('missing supplierId');
-      const newRolls = rawRolls.filter((r) => {
-        const bc = String(r.barcode ?? '').trim();
-        return !bc || !existingBarcodes.has(bc);
-      });
+      const newRolls = rawRolls.filter((_, idx) => !matchedRollIndices.has(idx));
       const invalidRoll = newRolls.find((r) => {
         const itemId = String(r.itemId ?? r.fabricItemId ?? '').trim();
         const qty = Number(r.lengthM ?? r.length_m ?? r.weightKg ?? r.actual_weight_kg ?? 0);
