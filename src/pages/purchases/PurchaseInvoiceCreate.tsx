@@ -6,7 +6,7 @@ import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
 import { createPurchaseInvoice, type PurchaseInvoiceCreatePayload } from '../../lib/api/purchaseInvoicesApi';
 import { createCatalogItem, createOperatingWarehouse, listCatalog, listOperatingWarehouses, type CatalogItem, type CatalogKind, type CatalogUnit, type OperatingWarehouse } from '../../lib/api/purchaseCatalogApi';
-import { useCurrencyWithBranchDefault } from '../../hooks/useDefaultCurrency';
+import { fetchMe } from '../../lib/api/authApi';
 import { useToast } from '../../components/NonBlockingToast';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { DateInput } from '../../components/common/DateInput';
@@ -18,7 +18,7 @@ const KIND: Record<Kind, string> = { FABRIC: 'قماش', YARN: 'خيط', OTHER: 
 const UNITS: Record<Kind, Unit[]> = { FABRIC: ['meter', 'yard', 'kg'], YARN: ['kg', 'package'], OTHER: ['piece', 'package', 'kg', 'meter'] };
 const VALID_UNITS: readonly Unit[] = ['meter', 'yard', 'kg', 'package', 'piece'];
 const UNIT_LABEL: Record<Unit, string> = { meter: 'متر', yard: 'ياردة', kg: 'كيلوغرام', package: 'طرد', piece: 'قطعة' };
-const CURRENCIES = ['EGP', 'USD', 'TRY', 'SYP'];
+const CURRENCIES = ['USD', 'EGP', 'TRY', 'SYP'];
 
 /** يضمن أن وحدة السطر دائماً ضمن القيم المعتمدة ولا تبقى فارغة '' أو undefined أبداً (N-0249). */
 export function normalizePurchaseUnit(raw: unknown, kind: Kind = 'FABRIC'): Unit {
@@ -40,7 +40,14 @@ export function PurchaseInvoiceCreate() {
   const { showToast } = useToast();
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]), [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]), [cashboxes, setCashboxes] = useState<CashboxDto[]>([]);
   const [supplierId, setSupplierId] = useState(''), [supplierInvoiceNo, setSupplierInvoiceNo] = useState(''), [date, setDate] = useState(new Date().toISOString().slice(0, 10));
-  const [currency, setCurrency] = useCurrencyWithBranchDefault<string>(CURRENCIES);
+  const [currency, setCurrencyState] = useState<string>('USD');
+  const [currencyTouched, setCurrencyTouched] = useState(false);
+  const [branchDefaultCurrency, setBranchDefaultCurrency] = useState<string>('USD');
+  const setCurrency = (v: string) => {
+    const next = String(v || '').trim().toUpperCase();
+    setCurrencyTouched(true);
+    setCurrencyState(CURRENCIES.includes(next) ? next : branchDefaultCurrency);
+  };
   const [manualRate, setManualRate] = useState(false), [rate, setRate] = useState('');
   const [warehouseId, setWarehouseId] = useState(''), [notes, setNotes] = useState(''), [viaWarehouse] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
@@ -50,11 +57,20 @@ export function PurchaseInvoiceCreate() {
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
 
   useEffect(() => {
+    void fetchMe()
+      .then((u) => {
+        const def = String(u.companyDefaultCurrency || 'USD').trim().toUpperCase();
+        const normalized = CURRENCIES.includes(def) ? def : 'USD';
+        setBranchDefaultCurrency(normalized);
+        if (!currencyTouched) setCurrencyState(normalized);
+      })
+      .catch(() => undefined);
     void listSuppliers({ pageSize: 500 }).then((r) => setSuppliers(r.data)).catch(() => undefined);
     void listWarehouses({}).then(setWarehouses).catch(() => undefined);
     void listCatalog().then(setCatalog).catch(() => undefined);
     void listOperatingWarehouses().then(setOpWhs).catch(() => undefined);
     void listCashboxes({ active: true }).then((r) => setCashboxes(r.data.filter((c) => c.account_kind !== 'CHECKS'))).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const lineTotal = (l: Line) => r2((Number(l.qty) || 0) * (Number(l.price) || 0));
@@ -140,12 +156,12 @@ export function PurchaseInvoiceCreate() {
           </div>
           <button type="button" aria-label="حذف البند" onClick={() => setLines(lines.filter((_, j) => j !== i))} className="rounded-lg border bg-white p-1.5 text-rose-600"><Trash2 className="h-4 w-4" /></button></div>
         {l.kind === 'FABRIC' && l.unit === 'kg' && (!l.widthCm || !l.gsm) && <div className="grid gap-2 sm:grid-cols-2">
-          <label htmlFor={`pi-line-width-${i}`} className="text-xs font-bold text-slate-600">عرض التوب (سم) *<input id={`pi-line-width-${i}`} name={`piLineWidth_${i}`} type="number" autoComplete="off" min="0" value={l.widthCm} onChange={(e) => set(i, { widthCm: e.target.value })} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
-          <label htmlFor={`pi-line-gsm-${i}`} className="text-xs font-bold text-slate-600">الوزن النوعي gsm *<input id={`pi-line-gsm-${i}`} name={`piLineGsm_${i}`} type="number" autoComplete="off" min="0" value={l.gsm} onChange={(e) => set(i, { gsm: e.target.value })} className={`${inp} mt-1 font-normal`} dir="ltr" /></label></div>}
+          <label htmlFor={`pi-line-width-${l.catalogItemId}`} className="text-xs font-bold text-slate-600">عرض التوب (سم) *<input key={`pi-line-width-${l.catalogItemId}`} id={`pi-line-width-${l.catalogItemId}`} name={`piLineWidth_${i}`} type="number" autoComplete="off" min="0" value={l.widthCm} onChange={(e) => set(i, { widthCm: e.target.value })} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
+          <label htmlFor={`pi-line-gsm-${l.catalogItemId}`} className="text-xs font-bold text-slate-600">الوزن النوعي gsm *<input key={`pi-line-gsm-${l.catalogItemId}`} id={`pi-line-gsm-${l.catalogItemId}`} name={`piLineGsm_${i}`} type="number" autoComplete="off" min="0" value={l.gsm} onChange={(e) => set(i, { gsm: e.target.value })} className={`${inp} mt-1 font-normal`} dir="ltr" /></label></div>}
         <div className="grid gap-2 sm:grid-cols-5">
-          <label htmlFor={`pi-line-unit-${i}`} className="text-xs font-bold text-slate-600">وحدة القياس<select id={`pi-line-unit-${i}`} name={`piLineUnit_${i}`} value={normalizePurchaseUnit(l.unit, l.kind)} onChange={(e) => set(i, { unit: normalizePurchaseUnit(e.target.value, l.kind) })} className={`${inp} mt-1 font-normal`}>{UNITS[l.kind].map((u) => <option key={u} value={u}>{UNIT_LABEL[u]}</option>)}</select></label>
-          <label htmlFor={`pi-line-qty-${i}`} className="text-xs font-bold text-slate-600">الكمية<input id={`pi-line-qty-${i}`} name={`piLineQty_${i}`} type="number" autoComplete="off" min="0" step="0.001" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
-          <label htmlFor={`pi-line-price-${i}`} className="text-xs font-bold text-slate-600">{l.unit === 'kg' ? 'سعر الكيلو' : 'سعر الوحدة'} ({currency})<input id={`pi-line-price-${i}`} name={`piLinePrice_${i}`} type="number" autoComplete="off" min="0" step="0.0001" value={l.price} onChange={(e) => set(i, { price: e.target.value })} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
+          <label htmlFor={`pi-line-unit-${l.catalogItemId}`} className="text-xs font-bold text-slate-600">وحدة القياس<select key={`pi-line-unit-${l.catalogItemId}`} id={`pi-line-unit-${l.catalogItemId}`} name={`piLineUnit_${i}`} value={normalizePurchaseUnit(l.unit, l.kind)} onChange={(e) => set(i, { unit: normalizePurchaseUnit(e.target.value, l.kind) })} className={`${inp} mt-1 font-normal`}>{UNITS[l.kind].map((u) => <option key={u} value={u}>{UNIT_LABEL[u]}</option>)}</select></label>
+          <label htmlFor={`pi-line-qty-${l.catalogItemId}`} className="text-xs font-bold text-slate-600">الكمية<input key={`pi-line-qty-${l.catalogItemId}`} id={`pi-line-qty-${l.catalogItemId}`} name={`piLineQty_${i}`} type="number" autoComplete="off" min="0" step="0.001" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
+          <label htmlFor={`pi-line-price-${l.catalogItemId}`} className="text-xs font-bold text-slate-600">{l.unit === 'kg' ? 'سعر الكيلو' : 'سعر الوحدة'} ({currency})<input key={`pi-line-price-${l.catalogItemId}`} id={`pi-line-price-${l.catalogItemId}`} name={`piLinePrice_${i}`} type="number" autoComplete="off" min="0" step="0.0001" value={l.price} onChange={(e) => set(i, { price: e.target.value })} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
           {l.kind === 'OTHER' ? <label className="text-xs font-bold text-slate-600">المستودع التشغيلي<select value={l.opWhId} onChange={(e) => set(i, { opWhId: e.target.value })} className={`${inp} mt-1 font-normal`}><option value="">{opWhDefault ? '— افتراضي الفاتورة —' : '— اختر —'}</option>{opWhs.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
             : <label className="text-xs font-bold text-slate-600">المخزن<select value={l.warehouseId} onChange={(e) => set(i, { warehouseId: e.target.value })} className={`${inp} mt-1 font-normal`}><option value="">— الافتراضي —</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>}
           <div className="text-xs font-bold text-slate-600">إجمالي البند<div className="mt-1 rounded-lg bg-white px-3 py-2 text-sm font-black text-slate-900 ring-1 ring-slate-200" dir="ltr">{nf(lineTotal(l))} {currency}</div></div>
@@ -223,8 +239,8 @@ function NewCatalogItemDialog({ opWhs, onClose, onCreated, onWhCreated }: { opWh
         <label className="text-xs font-bold text-slate-600">اللون<input value={colorName} onChange={(e) => setColorName(e.target.value)} className={`${inp} mt-1 font-normal`} /></label>
         <label className="text-xs font-bold text-slate-600">كود اللون<input value={colorCode} onChange={(e) => setColorCode(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label></>}
       {kind === 'FABRIC' && <>
-        <label htmlFor="catalog-width-cm" className="text-xs font-bold text-slate-600">عرض التوب (سم)<input id="catalog-width-cm" name="catalogWidthCm" type="number" autoComplete="off" min="0" value={widthCm} onChange={(e) => setWidthCm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
-        <label htmlFor="catalog-gsm" className="text-xs font-bold text-slate-600">الوزن النوعي gsm<input id="catalog-gsm" name="catalogGsm" type="number" autoComplete="off" min="0" value={gsm} onChange={(e) => setGsm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label></>}
+        <label htmlFor="catalog-width-cm" className="text-xs font-bold text-slate-600">عرض التوب (سم)<input key="catalog-width-cm" id="catalog-width-cm" name="catalogWidthCm" type="number" autoComplete="off" min="0" value={widthCm} onChange={(e) => setWidthCm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
+        <label htmlFor="catalog-gsm" className="text-xs font-bold text-slate-600">الوزن النوعي gsm<input key="catalog-gsm" id="catalog-gsm" name="catalogGsm" type="number" autoComplete="off" min="0" value={gsm} onChange={(e) => setGsm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label></>}
     </div>
     {kind === 'OTHER' && <div className="space-y-2 rounded-xl bg-slate-50 p-3">
       <label className="block text-xs font-bold text-slate-600">المستودع التشغيلي (تدخله هذه المادة عند الاستلام)<select value={opWh} onChange={(e) => setOpWh(e.target.value)} className={`${inp} mt-1 font-normal`}><option value="">— بلا مستودع —</option>{opWhs.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>

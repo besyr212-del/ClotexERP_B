@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pickStatementRowAmounts, roundMoney2 } from '../services/partyStatementService.js';
+import { normalizePurchaseLineUnit } from '../services/purchaseInvoiceService.js';
 import { roundMoney2 as feRoundMoney2, formatMoney2 } from '../../../src/lib/statements/moneyRound.js';
 import { buildVoucherNarrativeParagraph } from '../../../src/lib/printing/voucherNarrative.js';
 import i18n from '../../../src/i18n/config.js';
@@ -116,4 +117,17 @@ test('N-0249 (08): cheque receipt & payment voucher narratives include check det
   } finally {
     await i18n.changeLanguage(prevLang);
   }
+});
+
+test('N-0249 (04): normalizePurchaseLineUnit normalizes empty/uppercase/missing units to meter while preserving unknown values for Zod rejection', () => {
+  assert.equal(normalizePurchaseLineUnit(''), 'meter');
+  assert.equal(normalizePurchaseLineUnit('   '), 'meter');
+  assert.equal(normalizePurchaseLineUnit(null), 'meter');
+  assert.equal(normalizePurchaseLineUnit(undefined), 'meter');
+  assert.equal(normalizePurchaseLineUnit('METER'), 'meter');
+  assert.equal(normalizePurchaseLineUnit('Yard'), 'yard');
+  assert.equal(normalizePurchaseLineUnit('KG'), 'kg');
+  assert.equal(normalizePurchaseLineUnit('PACKAGE'), 'package');
+  assert.equal(normalizePurchaseLineUnit('PIECE'), 'piece');
+  assert.equal(normalizePurchaseLineUnit('invalid_unit'), 'invalid_unit');
 });
