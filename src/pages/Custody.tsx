@@ -277,12 +277,12 @@ function DetailPanel({ d, onClose, onChanged, toast }: { d: CustodyDetail; onClo
     } catch (e) { toast(errMsg(e), 'error'); }
   };
 
-  // كشف العهدة (مستقل لكل عهدة): الصرف مدين، الإعادة/التسويات المعتمدة دائن مع ترتيب ثابت لنفس اليوم
+  // كشف العهدة (مستقل لكل عهدة): الصرف مدين، الإعادة/التسويات المعتمدة دائن — ترتيب فعلي بالطابع الزمني أولاً داخل اليوم الواحد
   const ledger = useMemo(() => {
     const rows: Array<{ date: string; ts: string; order: number; type: string; ref: string; debit: number; credit: number; reversed?: boolean }> = [];
     for (const m of d.movements) rows.push({
       date: m.movement_date?.slice(0, 10),
-      ts: String((m as { created_at?: string }).created_at ?? ''),
+      ts: String((m as { approved_at?: string; confirmed_at?: string; created_at?: string }).approved_at ?? (m as { confirmed_at?: string; created_at?: string }).confirmed_at ?? (m as { created_at?: string }).created_at ?? ''),
       order: m.kind === 'DISBURSEMENT' ? 0 : 1,
       type: m.kind === 'DISBURSEMENT' ? 'صرف' : 'إعادة المتبقي',
       ref: m.voucher_no ?? '',
@@ -292,14 +292,14 @@ function DetailPanel({ d, onClose, onChanged, toast }: { d: CustodyDetail; onClo
     });
     for (const s of d.settlements) if (s.status === 'APPROVED') rows.push({
       date: s.settlement_date?.slice(0, 10),
-      ts: String((s as { approved_at?: string; created_at?: string }).approved_at ?? (s as { created_at?: string }).created_at ?? ''),
+      ts: String((s as { approved_at?: string; confirmed_at?: string; created_at?: string }).approved_at ?? (s as { confirmed_at?: string; created_at?: string }).confirmed_at ?? (s as { created_at?: string }).created_at ?? ''),
       order: 2,
       type: 'تسوية',
       ref: s.settlement_no,
       debit: 0,
       credit: Number(s.total_amount) - Number(s.excess_amount),
     });
-    rows.sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order || a.ts.localeCompare(b.ts) || a.ref.localeCompare(b.ref));
+    rows.sort((a, b) => a.date.localeCompare(b.date) || (a.ts && b.ts ? a.ts.localeCompare(b.ts) : 0) || a.order - b.order || a.ref.localeCompare(b.ref));
     let run2 = 0; return rows.map((r) => { if (!r.reversed) run2 += r.debit - r.credit; return { ...r, balance: run2 }; });
   }, [d]);
 

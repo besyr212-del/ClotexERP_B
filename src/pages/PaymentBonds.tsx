@@ -433,26 +433,51 @@ export const PaymentBonds = () => {
         showToast({ type: 'error', message: t('errors.invalidRate') });
         return;
       }
-      const created = await persistVoucher({
-        voucherType: 'PAYMENT',
-        voucherDate,
-        cashboxId: splitMode ? null : cashboxId,
-        partyType: party.partyType,
-        partyId: party.partyId,
-        partyName: party.partyName,
-        amount: amountOriginal,
-        currencyCode,
-        exchangeRateToUsd: rate,
-        convertToUsd: currencyCode === 'USD' || manualRate,
-        amountUsd,
-        ...conversionPayload(conversion),
-        purpose: partyKind === 'GL_ACCOUNT' ? 'OTHER' : purpose,
-        description: composeDescription() || null,
-        lines: buildSplitLinesPayload(),
-      });
-      setVoucherNo(created.data.voucher_no);
-      await confirmVoucher(created.data.id);
-      const saved = await getVoucher(created.data.id);
+      const linesPayload = buildSplitLinesPayload();
+      let finalVoucherId: string;
+      let finalVoucherNo: string;
+      const singleCheckLine = splitMode && linesPayload && linesPayload.length === 1 && linesPayload[0].paymentMethod === 'CHECK' && linesPayload[0].checkId ? linesPayload[0] : null;
+      if (singleCheckLine && !editingId && (party.partyType === 'SUPPLIER' || party.partyType === 'CUSTOMER' || party.partyType === 'OTHER' || party.partyType === 'PARTNER')) {
+        const endorsed = await endorseCheckAtomic({
+          checkId: singleCheckLine.checkId!,
+          partyType: party.partyType,
+          partyId: party.partyId,
+          partyName: party.partyName,
+          voucherDate,
+          purpose: partyKind === 'GL_ACCOUNT' ? 'OTHER' : purpose,
+          description: composeDescription() || null,
+          exchangeRateToUsd: rate,
+          convertToUsd: currencyCode === 'USD' || manualRate,
+        });
+        finalVoucherId = endorsed.data.id;
+        finalVoucherNo = endorsed.data.voucher_no;
+      } else {
+        const created = await persistVoucher({
+          voucherType: 'PAYMENT',
+          voucherDate,
+          cashboxId: splitMode ? null : cashboxId,
+          partyType: party.partyType,
+          partyId: party.partyId,
+          partyName: party.partyName,
+          amount: amountOriginal,
+          currencyCode,
+          exchangeRateToUsd: rate,
+          convertToUsd: currencyCode === 'USD' || manualRate,
+          amountUsd,
+          ...conversionPayload(conversion),
+          purpose: partyKind === 'GL_ACCOUNT' ? 'OTHER' : purpose,
+          description: composeDescription() || null,
+          lines: linesPayload,
+        });
+        finalVoucherId = created.data.id;
+        finalVoucherNo = created.data.voucher_no;
+        // QA13-09: ثبّت معرّف المسودة قبل التأكيد حتى لا تُولّد مسودة مكررة عند إعادة المحاولة بعد فشل
+        setEditingId(finalVoucherId);
+        setVoucherNo(finalVoucherNo);
+        await confirmVoucher(finalVoucherId);
+      }
+      setVoucherNo(finalVoucherNo);
+      const saved = await getVoucher(finalVoucherId);
       const voucherSnapshot: VoucherRow = {
         ...saved.data,
         cashbox_name:
