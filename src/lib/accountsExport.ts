@@ -1,9 +1,18 @@
 import * as XLSX from 'xlsx';
 
 /** تصدير جدول إلى Excel (ورقة واحدة، اتجاه من اليمين لليسار). */
-export function exportRowsToXlsx(fileName: string, sheetName: string, header: string[], rows: Array<Array<string | number | null>>) {
-  const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
-  ws['!cols'] = header.map((h) => ({ wch: Math.max(12, h.length + 4) }));
+export function exportRowsToXlsx(
+  fileName: string,
+  sheetName: string,
+  header: string[],
+  rows: Array<Array<string | number | null>>,
+  metaRows?: Array<[string, string | number | null]>,
+) {
+  const top: Array<Array<string | number | null>> = metaRows && metaRows.length
+    ? [...metaRows.map(([k, v]) => [k, v ?? '']), []]
+    : [];
+  const ws = XLSX.utils.aoa_to_sheet([...top, header, ...rows]);
+  ws['!cols'] = header.map((h) => ({ wch: Math.max(14, h.length + 5) }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
   wb.Workbook = { Views: [{ RTL: true }] };

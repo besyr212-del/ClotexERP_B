@@ -1,6 +1,7 @@
 import { SmartPartySearch } from '../components/SmartPartySearch';
+import { GlAccountPicker } from '../components/accounts/GlAccountPicker';
 import { useLiveRefresh } from '../lib/liveSync';
-import { exportHtmlToExcel } from '../lib/excelExport';
+import { exportRowsToXlsx } from '../lib/accountsExport';
 import { ExportExcelButton } from '../components/common/ExportExcelButton';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Handshake, Plus, Search, Printer, FileDown, Check, Ban, Wallet } from 'lucide-react';
@@ -129,7 +130,7 @@ export const Partners = () => {
   }, [tab, loadTxns]);
 
   const [opKind, setOpKind] = useState<string>('DEPOSIT');
-  const [of, setOf] = useState({ partnerId: '', counterId: '', cashboxId: '', amount: '', currency: 'USD', date: today(), description: '', ref: '', decision: '', direction: 'CREDIT' as 'CREDIT' | 'DEBIT' });
+  const [of, setOf] = useState({ partnerId: '', counterId: '', counterGlAccountId: '', cashboxId: '', amount: '', currency: 'USD', date: today(), description: '', ref: '', decision: '', direction: 'CREDIT' as 'CREDIT' | 'DEBIT' });
   const activeAccounts = useMemo(() => accounts.filter((a) => a.isActive), [accounts]);
   const cashOp = CASH_OPS.find((c) => c.key === opKind);
   const box = cashboxes.find((c) => c.id === of.cashboxId);
@@ -153,15 +154,21 @@ export const Partners = () => {
         showToast({ type: 'success', message: `تم اعتماد السند ${res.data.voucher_no}` });
       } else {
         const type = opKind as PartnerTxnType;
+        if (type === 'COMPANY_EXPENSE_BY_PARTNER' && !of.counterGlAccountId) {
+          throw new Error('اختر حساب المصروف المقابل');
+        }
         const t = await createPartnerTxn({
-          txnType: type, partnerId: of.partnerId, counterPartnerId: type === 'TRANSFER' ? of.counterId || null : null,
+          txnType: type,
+          partnerId: of.partnerId,
+          counterPartnerId: type === 'TRANSFER' || (type === 'ADJUSTMENT' && !of.counterGlAccountId) ? of.counterId || null : null,
+          counterGlAccountId: type === 'COMPANY_EXPENSE_BY_PARTNER' || (type === 'ADJUSTMENT' && of.counterGlAccountId) ? of.counterGlAccountId || null : null,
           direction: type === 'ADJUSTMENT' || type === 'OPENING' ? of.direction : undefined,
           amount, currencyCode: of.currency, txnDate: of.date, description: of.description || null, referenceNo: of.ref || null,
           decisionRef: type === 'PROFIT_ALLOCATION' ? of.decision || null : null,
         });
         showToast({ type: 'success', message: `تم حفظ الحركة ${t.data.txnNo} كمسودة — اعتمدها من القائمة` });
       }
-      setOf((f) => ({ ...f, amount: '', description: '', ref: '', decision: '' }));
+      setOf((f) => ({ ...f, amount: '', description: '', ref: '', decision: '', counterGlAccountId: '' }));
       await Promise.all([load(), loadTxns()]);
     } catch (e) {
       showToast({ type: 'error', message: errMsg(e) });
@@ -202,7 +209,24 @@ export const Partners = () => {
   const excelStatement = async () => {
     try {
       const r = await getPartnerStatement(stId, stFilter, '/export');
-      exportHtmlToExcel(renderPartnerStatementA4Html(r.data), `partner-statement-${r.data.partner.code}`, 'كشف');
+      const d = r.data;
+      const meta: Array<[string, string | number | null]> = [
+        ['الجهة / الشريك', `${d.partner.name} (${d.partner.code})`],
+        ['التصنيف', KIND_AR[d.partner.kind]],
+        ['الفترة', `${d.from || 'البداية'} ← ${d.to || today()}`],
+        ['العملات', d.currencies.join(', ') || 'الكل'],
+        ...d.currencies.flatMap((c): Array<[string, string | number | null]> => [
+          [`رصيد افتتاحي (${c})`, d.opening[c] ?? 0],
+          [`رصيد ختامي (${c})`, d.totals[c]?.closing ?? 0],
+        ]),
+      ];
+      exportRowsToXlsx(
+        `partner-statement-${d.partner.code}`,
+        'كشف الحساب',
+        ['التاريخ', 'رقم القيد', 'المرجع', 'البيان', 'العملة', 'مدين (عليه)', 'دائن (له)', 'الرصيد'],
+        d.rows.map((row) => [row.date, row.entryNo, row.reference, row.description, row.currency, row.debit, row.credit, row.balance]),
+        meta,
+      );
     } catch (e) { showToast({ type: 'error', message: errMsg(e) }); }
   };
   const pdfStatement = async () => {
@@ -304,6 +328,17 @@ export const Partners = () => {
                     <option value="">— اختر —</option>
                     {activeAccounts.filter((a) => a.id !== of.partnerId).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </select></div>
+              )}
+              {(opKind === 'COMPANY_EXPENSE_BY_PARTNER' || opKind === 'ADJUSTMENT') && (
+                <div>
+                  <label className="text-sm">{opKind === 'COMPANY_EXPENSE_BY_PARTNER' ? 'حساب المصروف المقابل (مطلوب)' : 'الحساب المحاسبي المقابل (اختياري للتسوية)'}</label>
+                  <div className="mt-1">
+                    <GlAccountPicker
+                      value={of.counterGlAccountId}
+                      onChange={(id) => setOf({ ...of, counterGlAccountId: id })}
+                    />
+                  </div>
+                </div>
               )}
               {cashOp ? (
                 <div><label className="text-sm">الخزينة / الحساب البنكي (تحدد العملة)</label>

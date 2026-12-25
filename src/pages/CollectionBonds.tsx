@@ -482,6 +482,11 @@ export const CollectionBonds = () => {
                       onValueChange={setExchangeRateToUsd}
                       onKeyDown={focusNextFormControl}
                     />
+                    {manualRate && currencyCode !== 'USD' && Number(exchangeRateToUsd) > 0 && Number(amount) > 0 && (
+                      <p className="text-xs font-bold text-indigo-700" dir="ltr">
+                        {Number(amount).toLocaleString('en-US')} {currencyCode} ÷ {Number(exchangeRateToUsd)} = {(Math.round((Number(amount) / Number(exchangeRateToUsd)) * 100) / 100).toLocaleString('en-US')} USD
+                      </p>
+                    )}
                     <ConvertCurrencyField amount={Number(amount) || 0} currencyCode={currencyCode} rates={exchangeRates} value={conversion} onChange={setConversion} />
                   </div>
                 </div>

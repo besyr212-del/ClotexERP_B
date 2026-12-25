@@ -11,7 +11,7 @@ import { listCashboxes, type CashboxAccountKind, type CashboxDto } from '../lib/
 import { listChecks, type CheckDto } from '../lib/api/checksApi';
 import { listCustomers, type ApiCustomer } from '../lib/api/customersApi';
 import { listSuppliers, type ApiSupplier } from '../lib/api/suppliersApi';
-import { ApiRequestError } from '../lib/api/client';
+import { apiFetch, ApiRequestError } from '../lib/api/client';
 import { sendTelegramVoucherFromRow } from '../lib/telegramVoucher';
 import { focusNextFormControl } from '../lib/forms/enterNavigation';
 import { listExchangeRates, type ExchangeRateDto } from '../lib/api/exchangeRatesApi';
@@ -213,13 +213,30 @@ export const PaymentBonds = () => {
     })();
   }, []);
 
-  // فتح السند مهيَّأً من شاشة أخرى (مثل سداد مستحق عهدة): ?glAccount=<id>&amount=<n>
+  // ───── تعديل سند مسودة: /bonds/...?edit=<id> (لا تُعدَّل السندات المعتمدة مباشرة) ─────
+  const [editParams] = useSearchParams();
+  const editId = editParams.get('edit');
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  // فتح السند مهيَّأً من شاشة أخرى (مثل سداد مستحق عهدة): ?glAccount=<id>&amount=<n>&currency=<CCY>
   useEffect(() => {
     const gl = editParams.get('glAccount'); if (!gl || editId) return;
     skipPartyResetRef.current = true; setPartyKind('GL_ACCOUNT'); setPartyId(gl);
     const am = Number(editParams.get('amount')); if (am > 0) setAmount(String(am));
+    const qCcy = String(editParams.get('currency') || '').trim().toUpperCase();
+    if (qCcy === 'USD' || qCcy === 'SYP' || qCcy === 'TRY' || qCcy === 'EGP') {
+      setCurrencyCode(qCcy);
+      const matchBox = cashboxes.find((b) => String(b.currency_code || '').toUpperCase() === qCcy);
+      if (matchBox) setCashboxId(matchBox.id);
+    }
+    void apiFetch<{ ok: boolean; data: Array<{ id: string; code: string; name: string; type?: string }> }>('/api/gl/accounts/usable')
+      .then((r) => {
+        const acc = (r.data || []).find((a) => a.id === gl);
+        if (acc) { setGlName(`${acc.code} — ${acc.name}`); setGlType(acc.type ?? ''); }
+      })
+      .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [editParams, editId, cashboxes.length]);
 
   useEffect(() => {
     if (skipPartyResetRef.current) { skipPartyResetRef.current = false; return; }
@@ -247,11 +264,6 @@ export const PaymentBonds = () => {
     const rateRow = exchangeRates.find((r) => r.currency_code === currencyCode);
     setExchangeRateToUsd(String(rateRow?.exchange_rate_to_usd ?? exchangeRateToUsd));
   }, [currencyCode, exchangeRates]);
-
-  // ───── تعديل سند مسودة: /bonds/...?edit=<id> (لا تُعدَّل السندات المعتمدة مباشرة) ─────
-  const [editParams] = useSearchParams();
-  const editId = editParams.get('edit');
-  const [editingId, setEditingId] = useState<string | null>(null);
   useEffect(() => {
     if (!editId || loadingMeta) return;
     void (async () => {
@@ -556,6 +568,11 @@ export const PaymentBonds = () => {
                       onValueChange={setExchangeRateToUsd}
                       onKeyDown={focusNextFormControl}
                     />
+                    {manualRate && currencyCode !== 'USD' && Number(exchangeRateToUsd) > 0 && Number(amount) > 0 && (
+                      <p className="text-xs font-bold text-indigo-700" dir="ltr">
+                        {Number(amount).toLocaleString('en-US')} {currencyCode} ÷ {Number(exchangeRateToUsd)} = {(Math.round((Number(amount) / Number(exchangeRateToUsd)) * 100) / 100).toLocaleString('en-US')} USD
+                      </p>
+                    )}
                     <ConvertCurrencyField amount={Number(amount) || 0} currencyCode={currencyCode} rates={exchangeRates} value={conversion} onChange={setConversion} />
                   </div>
                 </div>

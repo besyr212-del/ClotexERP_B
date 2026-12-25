@@ -90,7 +90,7 @@ export const cashboxRoutes: FastifyPluginAsync = async (app) => {
     } else if (filter === 'out') {
       movementFilterSql = ` AND m.direction = 'OUT'`;
     } else if (filter === 'expenses') {
-      movementFilterSql = ` AND m.source_type IN ('OPERATING_EXPENSE', 'OPERATING_EXPENSE_REVERSAL')`;
+      movementFilterSql = ` AND m.source_type IN ('OPERATING_EXPENSE', 'OPERATING_EXPENSE_REVERSAL', 'CHECK_FEE')`;
     }
 
     const pool = getPool();
@@ -337,7 +337,7 @@ export const cashboxRoutes: FastifyPluginAsync = async (app) => {
 
     const [rows, countRow] = await Promise.all([
       pool.query(
-        `SELECT id, movement_no, movement_type, direction, amount, currency_code, balance_after,
+        `SELECT id, movement_no, movement_type, direction, amount, currency_code, exchange_rate_to_usd, amount_usd, balance_after,
                 source_type, source_no, description, movement_at, created_at
          FROM cashbox_movements
          WHERE cashbox_id=$1 AND company_id=$2
