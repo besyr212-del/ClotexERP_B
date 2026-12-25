@@ -8,6 +8,13 @@ const SEASON_LABELS_TR: Record<FabricSeason, string> = {
   UNCLASSIFIED: 'Sınıflandırılmamış',
 };
 
+const PATTERN_LABELS_TR: Record<string, string> = {
+  'سادة': 'Düz',
+  'مقلم': 'Çizgili',
+  'كارو': 'Ekose / Kareli',
+  'منقوش': 'Desenli',
+};
+
 /** فلتر التصنيف الداخلي (موسم / نمط القماش) — يُستخدم منفرداً أو مشتركاً، مع «عرض الجميع». داخلي فقط. */
 export interface ClassFilter { season: FabricSeason | ''; patternId: string }
 export const EMPTY_CLASS_FILTER: ClassFilter = { season: '', patternId: '' };
@@ -42,7 +49,7 @@ export const ClassificationFilter: React.FC<{ value: ClassFilter; onChange: (v: 
         <select value={value.patternId} onChange={(e) => onChange({ ...value, patternId: e.target.value })} aria-label={L('نمط القماش', 'Kumaş Deseni')} className={sel}>
           <option value="">{L('الكل', 'Tümü')}</option>
           <option value="none">{L('غير مصنف', 'Sınıflandırılmamış')}</option>
-          {patterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          {patterns.map((p) => <option key={p.id} value={p.id}>{isTr ? (PATTERN_LABELS_TR[p.name.trim()] ?? p.name) : p.name}</option>)}
         </select>
       </label>
       {classFilterActive(value) && (
