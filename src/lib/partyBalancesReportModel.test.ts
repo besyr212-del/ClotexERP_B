@@ -42,7 +42,7 @@ assert.equal(cards.find((c) => c.key === 'potential')!.value, '2,302,742.75 مد
 
 const html = renderPartyBalancesReportHtml({ kind: 'customers', mode: 'detailed', orientation: 'landscape', title: 'تقرير ذمم العملاء', company: 'مصر', date: '2026-12-23', filters: 'بلا فلاتر', cols: detailed, groups, summary });
 assert.ok(html.includes('data-clotex-doc="party-balances"') && html.includes('A4 landscape'));
-assert.ok(html.includes('>دائن</th>') && html.includes('>مدين</th>'), 'فاصل مدين/دائن');
+assert.ok(html.includes('>العملاء الدائنون (لهم علينا)</th>') && html.includes('>العملاء المدينون (عليهم لنا)</th>'), 'فاصل مدين/دائن');
 assert.ok(html.includes('صافي الرصيد النهائي') && html.includes('4,497,257.25'));
 assert.ok(html.includes('t-pending') && html.includes('t-danger'));
 assert.ok(!html.includes('page-break-after'), 'لا صفحات فارغة');

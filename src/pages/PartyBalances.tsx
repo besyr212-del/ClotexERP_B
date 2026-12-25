@@ -35,8 +35,7 @@ import {DateInput} from '../components/common/DateInput';
 import { listSalesReps, type SalesRepCandidate } from '../lib/api/customersApi';
 import {addPartyNote,getPartyBalances,listPartyCheques,listPartyNotes,savePartyProfile,type BalanceKind,type ChequeFilter,type PartyBalanceRow,type PartyBalancesResult,type PartyChequeRow,type PartyNote,type SideFilter} from '../lib/api/partyBalancesApi';
 import {fetchChatPeers,type ChatPeer} from '../lib/api/chatApi';
-import {getCustomerStatementByCurrency,getSupplierStatementByCurrency} from '../lib/api/partyStatementsApi';
-import {sendTelegramDocument} from '../lib/api/telegramApi';
+import {StatementShareModal} from '../components/statements/StatementShareModal';
 import {useUserUiPref} from '../lib/useUserUiPref';
 import {PartyScreenHeader} from '../components/parties/PartyScreenHeader';
 import {PartyKpiCard} from '../components/parties/PartyKpiCard';
@@ -47,8 +46,8 @@ import {ColumnCustomizerPopover} from '../components/parties/ColumnCustomizerPop
 import {BranchChequesModal,type ChequeKpiBucket} from '../components/parties/BranchChequesModal';
 
 const T={
-  customers:{title:'أرصدة العملاء',sub:'الرصيد الحقيقي المطابق لكشف الحساب لكل عملة على حدة. مدين = عليه، دائن = له.',owes:'عليه',owed:'له',total1:'إجمالي المدين (على العملاء)',total2:'إجمالي الدائن (للعملاء)',statement:'/customers/statement?customerId=',log:'/customers/log?partyId=',sales:'مبيعات 12 شهراً',party:'العميل',pay:'آخر دفعة منه',promise:'موعد التحصيل',promised:'المبلغ الموعود بتحصيله'},
-  suppliers:{title:'أرصدة الموردين',sub:'الرصيد الحقيقي المطابق لكشف الحساب لكل عملة على حدة. دائن = علينا له، مدين = لنا عنده.',owes:'علينا له',owed:'لنا عنده',total1:'إجمالي المستحق للموردين',total2:'إجمالي المدفوع زيادة (لنا)',statement:'/suppliers/statement?supplierId=',log:'/suppliers/log?partyId=',sales:'مشتريات 12 شهراً',party:'المورد',pay:'آخر دفعة له',promise:'موعد السداد',promised:'المبلغ الموعود بسداده'},
+  customers:{title:'أرصدة العملاء',sub:'الرصيد الحقيقي المطابق لكشف الحساب لكل عملة على حدة. مدين = عليه، دائن = له.',owes:'عليه',owed:'له',total1:'إجمالي المستحق لنا على العملاء',total2:'إجمالي المستحق للعملاء علينا',statement:'/customers/statement?customerId=',log:'/customers/log?partyId=',sales:'مبيعات 12 شهراً',party:'العميل',pay:'آخر دفعة منه',promise:'موعد التحصيل',promised:'المبلغ الموعود بتحصيله'},
+  suppliers:{title:'أرصدة الموردين',sub:'الرصيد الحقيقي المطابق لكشف الحساب لكل عملة على حدة. دائن = علينا له، مدين = لنا عنده.',owes:'علينا له',owed:'لنا عنده',total1:'إجمالي المستحق للموردين علينا',total2:'إجمالي المستحق لنا على الموردين',statement:'/suppliers/statement?supplierId=',log:'/suppliers/log?partyId=',sales:'مشتريات 12 شهراً',party:'المورد',pay:'آخر دفعة له',promise:'موعد السداد',promised:'المبلغ الموعود بسداده'},
 } as const;
 
 const SUPPLIER_SIDE_LABELS:Record<string,string>={
@@ -160,7 +159,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   const groups=useMemo(()=>buildGroups(kind,rows,cols,{currency:currency||undefined,sort,dir}),[kind,rows,cols,currency,sort,dir]);
   const summary=useMemo(()=>(data?.summary??[]).filter(s=>!currency||s.currency===currency),[data,currency]);
   const scopeLabel=kind==='customers'?(scope!=='all'?scopeOpt.label:undefined):(sideFilter?SUPPLIER_SIDE_LABELS[sideFilter]:undefined);
-  const filterText=filtersText([['العملة',currency||undefined],['النطاق',scopeLabel],['البحث',search.trim()||undefined],['من عليه رصيد فقط',onlyBal?'نعم':undefined],['التنبيهات فقط',onlyAlerts?'نعم':undefined],['المندوب',repId?(repId==='none'?'بلا مندوب':reps.find(r=>r.id===repId)?.full_name):undefined]]);
+  const filterText=filtersText([['العملة',currency||undefined],['النطاق',scopeLabel],['البحث',search.trim()||undefined],['أصحاب الأرصدة غير الصفرية',onlyBal?'نعم':undefined],['التنبيهات فقط',onlyAlerts?'نعم':undefined],['المندوب',repId?(repId==='none'?'بلا مندوب':reps.find(r=>r.id===repId)?.full_name):undefined]]);
   const company=me?.companyName??'';
   const dateTxt=fmtDate(new Date());
   const printHtml=(browserPrint:boolean)=>renderPartyBalancesReportHtml({kind,mode,orientation,title:L.title,company,date:dateTxt,filters:filterText,logoSrc:BRAND.logoInline,cols,groups,summary,browserPrint});
@@ -356,7 +355,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
         )}
         <select value={`${sort}:${dir}`} onChange={e=>{const [a,b]=e.target.value.split(':');setSort(a as typeof sort);setDir(b as typeof dir);}} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium" aria-label="فرز"><option value="balance:desc">ترتيب: الأكبر رصيداً</option><option value="balance:asc">ترتيب: الأصغر رصيداً</option><option value="name:asc">ترتيب: الاسم (أ ← ي)</option><option value="lastPayment:desc">ترتيب: أحدث دفعة</option><option value="lastPayment:asc">ترتيب: أقدم دفعة</option><option value="lastOperation:desc">ترتيب: أحدث عملية</option></select>
         <div className="flex flex-wrap items-center gap-3 px-1 text-xs font-medium text-slate-700 lg:col-span-2">
-          <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={onlyBal} onChange={e=>setOnlyBal(e.target.checked)} className="accent-[#4C3890]"/>من عليه رصيد فقط</label>
+          <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={onlyBal} onChange={e=>setOnlyBal(e.target.checked)} className="accent-[#4C3890]"/>أصحاب الأرصدة غير الصفرية</label>
           <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={onlyAlerts} onChange={e=>setOnlyAlerts(e.target.checked)} className="accent-[#4C3890]"/>التنبيهات فقط</label>
         </div>
       </div>}
@@ -515,7 +514,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
                   </div>
                   {kind==='customers'?(
                     <div>
-                      <div className="text-[10px] font-bold text-slate-500">إجمالي التعرض المالي</div>
+                      <div className="text-[10px] font-bold text-slate-500">المديونية في حال ارتجاع الشيكات</div>
                       <div className="font-mono text-sm font-black text-[#4C3890] tabular-nums" dir="ltr" style={{textAlign:'right'}}>{nf(e.c.expectedBalance)} {g.currency}</div>
                     </div>
                   ):(
@@ -563,7 +562,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
     />
     {chqRow&&<PartyChecksModal row={chqRow} me={me} onClose={()=>setChqRow(null)}/>}
     {follow&&<FollowUp kind={kind} row={follow} L={L} onClose={()=>setFollow(null)} onSaved={()=>{setFollow(null);void load();}}/>}
-    {share&&<ShareModal kind={kind} row={share} onClose={()=>setShare(null)}/>}
+    {share&&<StatementShareModal kind={kind==='customers'?'customer':'supplier'} partyId={share.id} partyCode={share.code} partyName={share.name} partyPhone={share.phone} telegramEnabled={share.telegramEnabled} onClose={()=>setShare(null)}/>}
   </div>;
 }
 
@@ -620,46 +619,5 @@ function FollowUp({kind,row,L,onClose,onSaved}:{kind:BalanceKind;row:PartyBalanc
     <h4 className="mb-2 mt-5 font-black">ملاحظات المتابعة</h4>
     <div className="flex gap-2"><input value={note} onChange={e=>setNote(e.target.value)} placeholder="أضف ملاحظة (اتصال، وعد، سبب تأخير…)" className="min-w-0 flex-1 rounded border p-2 text-sm"/><button type="button" disabled={busy||!note.trim()} onClick={()=>void addNote()} className="rounded border px-3 py-2 text-sm font-bold disabled:opacity-40">إضافة</button></div>
     <ul className="mt-3 space-y-2 text-sm">{notes.map(n=><li key={n.id} className="rounded-lg bg-slate-50 p-2"><div className="whitespace-pre-wrap">{n.note}</div><div className="mt-1 text-xs text-slate-400">{n.author??'—'} · {new Date(n.created_at).toLocaleString('en-GB',{dateStyle:'short',timeStyle:'short'})}</div></li>)}{!notes.length&&<li className="text-slate-400">لا ملاحظات بعد.</li>}</ul>
-  </div></div>;
-}
-
-/* ───── مشاركة كشف الحساب: معاينة نصية قابلة للتعديل ثم واتساب أو تيليغرام ───── */
-function ShareModal({kind,row,onClose}:{kind:BalanceKind;row:PartyBalanceRow;onClose:()=>void}){
-  const [text,setText]=useState('جارٍ تجهيز الكشف…'),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
-  useEffect(()=>{
-    let active=true;
-    void (kind==='customers'?getCustomerStatementByCurrency(row.id,{}):getSupplierStatementByCurrency(row.id,{})).then(r0=>{
-      if(!active)return;
-      const res=r0.data;
-      const lines:string[]=[`كشف حساب — ${row.name}`,fmtDate(new Date()),''];
-      for(const e of res.byCurrency){
-        lines.push(`العملة ${e.currency}`);
-        for(const r of e.rows.slice(-8))lines.push(`${r.date} · ${r.typeLabel} ${r.documentNo} · ${r.debit?`مدين ${nf(r.debit)}`:''}${r.credit?`دائن ${nf(r.credit)}`:''} · الرصيد ${nf(r.balance)}`);
-        const c=row.currencies.find(x=>x.currency===e.currency);
-        lines.push(`الرصيد الحالي: ${nf(e.totals.closingBalance)} ${e.currency}`);
-        if(c&&kind==='customers'&&c.pendingCheques>0)lines.push(`شيكات قيد التحصيل: ${nf(c.pendingCheques)} — إجمالي التعرض المالي: ${nf(c.expectedBalance)} ${e.currency}`);
-        lines.push('');
-      }
-      setText(lines.join('\n'));
-    }).catch(()=>{if(active)setText(`كشف حساب — ${row.name}\n`+row.currencies.map(c=>`الرصيد ${nf(c.balance)} ${c.currency}`).join('\n'));});
-    return ()=>{active=false;};
-  },[kind,row]);
-  const phone=(row.phone??'').replace(/[^\d]/g,'');
-  const whatsapp=()=>window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`,'_blank','noopener,noreferrer');
-  const telegram=async()=>{
-    setBusy(true);setMsg('');
-    try{await sendTelegramDocument({documentType:'STATEMENT',partyType:kind==='customers'?'customer':'supplier',partyId:row.id,message:text,eventType:'BALANCE_SHARE'});setMsg('أُرسل عبر تيليغرام');}
-    catch(e){setMsg(e instanceof Error?e.message:'تعذر الإرسال عبر تيليغرام');}finally{setBusy(false);}
-  };
-  return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-3" role="dialog" aria-modal="true"><div className="w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl" dir="rtl">
-    <div className="mb-2 flex items-center justify-between"><h3 className="text-lg font-black">مشاركة كشف الحساب — معاينة</h3><button type="button" onClick={onClose} aria-label="إغلاق"><X className="h-5 w-5"/></button></div>
-    <p className="mb-2 text-xs text-slate-500">راجع النص وعدّله إن شئت قبل الإرسال. لا يُرسل شيء حتى تضغط أحد الزرين.</p>
-    <textarea value={text} onChange={e=>setText(e.target.value)} rows={14} className="w-full rounded-lg border p-2 font-mono text-xs" dir="auto"/>
-    {msg&&<p role="status" className="mt-2 text-sm font-bold text-indigo-700">{msg}</p>}
-    <div className="mt-3 flex flex-wrap gap-2">
-      <button type="button" onClick={whatsapp} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white"><MessageCircle className="h-4 w-4"/>واتساب{phone?'':' (بلا رقم: اختر المحادثة)'}</button>
-      <button type="button" disabled={busy||!row.telegramEnabled} onClick={()=>void telegram()} title={row.telegramEnabled?'':'تيليغرام غير مفعّل لهذا الطرف'} className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-40"><Send className="h-4 w-4"/>تيليغرام</button>
-      <button type="button" onClick={onClose} className="rounded-lg border px-4 py-2 text-sm">إغلاق</button>
-    </div>
   </div></div>;
 }

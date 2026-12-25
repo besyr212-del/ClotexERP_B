@@ -220,28 +220,56 @@ export function buildPartyDuesFooter(html: string): string | null {
     + `<span dir="rtl">${page} <span class="pageNumber"></span> ${of} <span class="totalPages"></span></span></div>`;
 }
 
+/** N-0244: حد تزامن تحويلات Chromium (يحمي ذاكرة الخادم عند تصدير جماعي أو كشوف كبيرة)؛ الزائد ينتظر دوره. */
+const MAX_PARALLEL_RENDERS = Math.max(1, Number(process.env.PDF_RENDER_MAX ?? 2));
+let activeRenders = 0;
+const renderQueue: Array<() => void> = [];
+async function acquireRenderSlot(): Promise<() => void> {
+  const release = () => {
+    const next = renderQueue.shift();
+    if (next) next(); // تسليم الخانة مباشرة للمنتظر التالي
+    else activeRenders--;
+  };
+  if (activeRenders < MAX_PARALLEL_RENDERS) {
+    activeRenders++;
+    return release;
+  }
+  await new Promise<void>((resolve) => renderQueue.push(resolve));
+  return release;
+}
+
 /** نفس محرك الطباعة (Chromium) — يحترم @page و printBackground */
-export async function renderHtmlToPrintPdf(html: string): Promise<Buffer> {
-  const browser = await getBrowser();
-  const page = await browser.newPage();
-  const viewport = resolvePdfViewport(html);
-
+export async function renderHtmlToPrintPdf(html: string, opts: { large?: boolean } = {}): Promise<Buffer> {
+  // المستندات الكبيرة (كشف آلاف الصفوف ≈ مئات الصفحات): مهلة أطول للتحميل والتحويل (الافتراضي 30ث لـpage.pdf لا يكفي).
+  const large = opts.large || html.length > 1_500_000;
+  const timeout = large ? 240_000 : 45_000;
+  const release = await acquireRenderSlot();
   try {
-    await page.setViewport({ ...viewport, deviceScaleFactor: 1 });
-    await page.setContent(html, { waitUntil: 'networkidle0', timeout: 45_000 });
-    await waitForDocumentAssets(page);
-    await page.emulateMediaType('print');
+    const browser = await getBrowser();
+    const page = await browser.newPage();
+    const viewport = resolvePdfViewport(html);
 
-    const footer = buildPartyDuesFooter(html);
-    const pdf = await page.pdf({
-      printBackground: true,
-      preferCSSPageSize: true,
-      margin: { top: '0', right: '0', bottom: '0', left: '0' },
-      ...(footer ? { displayHeaderFooter: true, headerTemplate: '<span></span>', footerTemplate: footer } : {}),
-    });
+    try {
+      page.setDefaultTimeout(timeout);
+      await page.setViewport({ ...viewport, deviceScaleFactor: 1 });
+      await page.setContent(html, { waitUntil: 'networkidle0', timeout });
+      await waitForDocumentAssets(page);
+      await page.emulateMediaType('print');
 
-    return Buffer.from(pdf);
+      const footer = buildPartyDuesFooter(html);
+      const pdf = await page.pdf({
+        printBackground: true,
+        preferCSSPageSize: true,
+        margin: { top: '0', right: '0', bottom: '0', left: '0' },
+        timeout,
+        ...(footer ? { displayHeaderFooter: true, headerTemplate: '<span></span>', footerTemplate: footer } : {}),
+      });
+
+      return Buffer.from(pdf);
+    } finally {
+      await page.close().catch(() => undefined);
+    }
   } finally {
-    await page.close().catch(() => undefined);
+    release();
   }
 }

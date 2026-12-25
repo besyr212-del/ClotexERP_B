@@ -9,7 +9,7 @@ import {
   type PdfExportOptions,
 } from '../pdfExport';
 import { ApiRequestError } from '../api/client';
-import { downloadPrintPdf } from '../api/documentPdfApi';
+import { downloadPrintPdf, LARGE_PDF_HTML_THRESHOLD } from '../api/documentPdfApi';
 
 /** CSS snippet — keeps printed output matching PDF background colors. */
 export const PRINT_COLOR_EXACT_CSS = `
@@ -122,7 +122,8 @@ export async function exportPrintHtmlToPdf(
   try {
     await downloadPrintPdf(html, fileName);
   } catch (error) {
-    if (!shouldFallbackToBrowserPdf(error)) throw error;
+    // N-0244: المستند الكبير لا يُحوَّل بالمتصفح (html2canvas يفقد صفوفاً أو ينهار على الجوال) — نُظهر سبب الفشل الواضح.
+    if (!shouldFallbackToBrowserPdf(error) || html.length > LARGE_PDF_HTML_THRESHOLD) throw error;
     await exportPrintHtmlToPdfInBrowser(html, filenamePrefix, overrides);
   }
 }

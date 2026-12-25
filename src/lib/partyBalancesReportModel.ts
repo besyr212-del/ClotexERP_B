@@ -37,9 +37,9 @@ export function columnsFor(kind: ReportKind): ColDef[] {
     { key: 'code', label: 'كود العميل', type: 'text', str: (e) => e.r.code ?? '' },
     { key: 'name', label: 'اسم العميل', type: 'text', str: (e) => e.r.name },
     { key: 'balance', label: 'الرصيد الحالي', type: 'bal', sum: true, tone: 'debit', val: (e) => e.c.balance },
-    { key: 'pending', label: 'الشيكات غير المحصلة', type: 'num', sum: true, tone: 'pending', customerOnly: true, val: (e) => e.c.pendingCheques },
-    { key: 'exposure', label: 'إجمالي التعرض المالي', type: 'num', sum: true, customerOnly: true, val: (e) => e.c.exposure },
-    { key: 'lastPaymentAmount', label: 'آخر دفعة', type: 'num', val: (e) => e.c.lastPaymentAmount },
+    { key: 'pending', label: 'شيكات قيد التحصيل', type: 'num', sum: true, tone: 'pending', customerOnly: true, val: (e) => e.c.pendingCheques },
+    { key: 'exposure', label: 'المديونية في حال ارتجاع الشيكات', type: 'num', sum: true, customerOnly: true, val: (e) => e.c.exposure },
+    { key: 'lastPaymentAmount', label: 'قيمة آخر دفعة', type: 'num', val: (e) => e.c.lastPaymentAmount },
     { key: 'lastPaymentDate', label: 'تاريخ آخر دفعة', type: 'date', str: (e) => e.c.lastPaymentDate ?? '' },
     { key: 'totalDebit', label: 'إجمالي المدين', type: 'num', sum: true, detailedOnly: true, val: (e) => e.c.totalDebit },
     { key: 'totalCredit', label: 'إجمالي الدائن', type: 'num', sum: true, detailedOnly: true, val: (e) => e.c.totalCredit },
@@ -109,11 +109,12 @@ export function buildGroups(
     : opts.sort === 'lastOperation' ? String(x.c.lastOperationDate ?? '').localeCompare(String(y.c.lastOperationDate ?? '')) * k
     : (Math.abs(x.c.balance) - Math.abs(y.c.balance)) * k;
   const order: Side[] = kind === 'suppliers' ? ['WE_OWE', 'OWES_US', 'ZERO'] : ['OWES_US', 'WE_OWE', 'ZERO'];
-  const band = (s: Side) => (s === 'OWES_US' ? 'مدين' : s === 'WE_OWE' ? 'دائن' : 'رصيد صفري');
+  const isC = kind === 'customers';
+  const band = (s: Side) => (s === 'OWES_US' ? (isC ? 'العملاء المدينون (عليهم لنا)' : 'الموردون المدينون (عليهم لنا)') : s === 'WE_OWE' ? (isC ? 'العملاء الدائنون (لهم علينا)' : 'الموردون الدائنون (لهم علينا)') : 'رصيد صفري');
   return [...byCcy.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([currency, items]) => {
     const sections = order.map((side) => {
       const list = items.filter((i) => i.c.side === side).sort(cmp);
-      return { side, band: band(side), items: list, totals: sectionTotals(cols, list), subtotalLabel: side === 'OWES_US' ? 'إجمالي المدينين' : side === 'WE_OWE' ? 'إجمالي الدائنين' : 'إجمالي الأرصدة الصفرية' };
+      return { side, band: band(side), items: list, totals: sectionTotals(cols, list), subtotalLabel: side === 'OWES_US' ? (isC ? 'إجمالي العملاء المدينين (عليهم لنا)' : 'إجمالي الموردين المدينين (عليهم لنا)') : side === 'WE_OWE' ? (isC ? 'إجمالي العملاء الدائنين (لهم علينا)' : 'إجمالي الموردين الدائنين (لهم علينا)') : 'إجمالي الأرصدة الصفرية' };
     }).filter((s) => s.items.length > 0);
     const sumAbs = (side: Side) => r2(items.filter((i) => i.c.side === side).reduce((a, i) => a + Math.abs(i.c.balance), 0));
     const debtors = sumAbs('OWES_US'), creditors = sumAbs('WE_OWE');
@@ -128,19 +129,19 @@ export function summaryCards(kind: ReportKind, s: PartyBalancesSummary): Card[] 
   const netWord = Math.abs(s.net) < 0.005 ? '' : s.net > 0 ? (isC ? 'مدين' : 'دائن') : (isC ? 'دائن' : 'مدين');
   const base: Card[] = [
     { key: 'parties', label: isC ? 'عدد العملاء' : 'عدد الموردين', value: String(s.parties), tone: 'neutral' },
-    { key: 'debtors', label: isC ? 'إجمالي الأرصدة المدينة على العملاء' : 'إجمالي المستحق للموردين (دائن)', value: nf(s.debtors), tone: isC ? 'debit' : 'credit' },
-    { key: 'creditors', label: isC ? 'إجمالي الأرصدة الدائنة للعملاء' : 'إجمالي المدفوع زيادة (مدين لنا عندهم)', value: nf(s.creditors), tone: isC ? 'credit' : 'debit' },
-    { key: 'net', label: 'صافي الرصيد الحالي', value: `${nf(Math.abs(s.net))} ${netWord}`.trim(), tone: 'net' },
+    { key: 'debtors', label: isC ? 'إجمالي المستحق لنا على العملاء' : 'إجمالي المستحق للموردين علينا', value: nf(s.debtors), tone: isC ? 'debit' : 'credit' },
+    { key: 'creditors', label: isC ? 'إجمالي المستحق للعملاء علينا' : 'إجمالي المستحق لنا على الموردين', value: nf(s.creditors), tone: isC ? 'credit' : 'debit' },
+    { key: 'net', label: isC ? 'صافي أرصدة العملاء' : 'صافي أرصدة الموردين', value: `${nf(Math.abs(s.net))} ${netWord}`.trim(), tone: 'net' },
   ];
   if (kind !== 'customers') return base;
   const pn = Math.abs(s.potentialNet) < 0.005 ? '' : s.potentialNet > 0 ? 'مدين' : 'دائن';
   return [
     ...base,
-    { key: 'pending', label: 'إجمالي الشيكات غير المحصلة', value: nf(s.pendingCheques), tone: 'pending' },
-    { key: 'endorsed', label: 'إجمالي الشيكات المظهّرة للموردين', value: nf(s.endorsedCheques), tone: 'pending', hint: 'ضمن غير المحصلة — لا تُجمع معها' },
-    { key: 'overdue', label: 'إجمالي الشيكات المتأخرة', value: nf(s.overdueCheques), tone: 'danger', hint: 'ضمن غير المحصلة' },
+    { key: 'pending', label: 'إجمالي شيكات قيد التحصيل', value: nf(s.pendingCheques), tone: 'pending' },
+    { key: 'endorsed', label: 'إجمالي الشيكات المظهّرة للموردين', value: nf(s.endorsedCheques), tone: 'pending', hint: 'ضمن شيكات قيد التحصيل — لا تُجمع معها' },
+    { key: 'overdue', label: 'إجمالي الشيكات المتأخرة', value: nf(s.overdueCheques), tone: 'danger', hint: 'ضمن شيكات قيد التحصيل' },
     { key: 'returned', label: 'إجمالي الشيكات المرتجعة', value: nf(s.returnedCheques), tone: 'danger' },
-    { key: 'potential', label: 'صافي الرصيد المحتمل عند ارتجاع جميع الشيكات المعلقة', value: `${nf(Math.abs(s.potentialNet))} ${pn}`.trim(), tone: 'net', hint: 'الصافي + غير المحصلة' },
+    { key: 'potential', label: 'صافي الرصيد في حال ارتجاع جميع الشيكات', value: `${nf(Math.abs(s.potentialNet))} ${pn}`.trim(), tone: 'net', hint: 'الصافي + شيكات قيد التحصيل' },
   ];
 }
 
@@ -148,7 +149,7 @@ export const CHEQUE_FILTER_OPTIONS: Array<{ value: string; label: string; side?:
   { value: 'all', label: 'جميع العملاء' },
   { value: 'debtors', label: 'المدينون فقط', side: 'debtors' },
   { value: 'creditors', label: 'الدائنون فقط', side: 'creditors' },
-  { value: 'unc', label: 'العملاء الذين لديهم شيكات غير محصلة', cheque: 'any' },
+  { value: 'unc', label: 'العملاء الذين لديهم شيكات قيد التحصيل', cheque: 'any' },
   { value: 'inHand', label: 'شيكات بحوزتنا', cheque: 'inHand' },
   { value: 'deposited', label: 'شيكات مودعة بالبنك', cheque: 'deposited' },
   { value: 'endorsed', label: 'شيكات مظهّرة للموردين', cheque: 'endorsed' },

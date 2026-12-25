@@ -16,6 +16,31 @@ export interface PartyStatementRow {
   sourceId: string;
   status: string;
   notes: string | null;
+  /** N-0244: رصيد افتتاحي / حركة تاريخية مستوردة / حركة فعلية بالنظام. */
+  origin?: 'OPENING' | 'HISTORICAL' | 'ACTUAL';
+  /** تاريخ الترحيل الفعلي إن اختلف عن التاريخ الأصلي المعروض. */
+  postedDate?: string | null;
+}
+
+/** N-0244: «كامل الفترة» (افتراضي) أو «فترة مخصصة». */
+export type StatementPeriodMode = 'full' | 'custom';
+
+export interface PartyStatementPeriod {
+  from: string | null;
+  to: string | null;
+  mode?: StatementPeriodMode;
+  firstMovementDate?: string | null;
+  lastMovementDate?: string | null;
+}
+
+export interface PartyStatementRange {
+  firstMovementDate: string | null;
+  firstOpeningDate: string | null;
+  lastMovementDate: string | null;
+  fullFrom: string;
+  fullTo: string;
+  currencies: string[];
+  rowCount: number;
 }
 
 export interface PartyStatementParty {
@@ -38,10 +63,7 @@ export interface PendingCheck {
 export interface PartyStatementData {
   customer?: PartyStatementParty;
   supplier?: PartyStatementParty;
-  period: {
-    from: string | null;
-    to: string | null;
-  };
+  period: PartyStatementPeriod;
   openingBalance: number;
   rows: PartyStatementRow[];
   totals: {
@@ -55,8 +77,11 @@ export interface PartyStatementData {
   pendingChecks?: PendingCheck[];
 }
 
-function buildStatementQuery(params: { fromDate?: string; toDate?: string; currency?: string }) {
+type StatementQueryParams = { fromDate?: string; toDate?: string; currency?: string; period?: StatementPeriodMode };
+
+function buildStatementQuery(params: StatementQueryParams) {
   const q = new URLSearchParams();
+  if (params.period === 'full') q.set('period', 'full');
   if (params.fromDate) q.set('fromDate', params.fromDate);
   if (params.toDate) q.set('toDate', params.toDate);
   if (params.currency) q.set('currency', params.currency);
@@ -65,7 +90,7 @@ function buildStatementQuery(params: { fromDate?: string; toDate?: string; curre
 
 export async function getCustomerStatement(
   customerId: string,
-  params: { fromDate?: string; toDate?: string; currency?: string },
+  params: StatementQueryParams,
 ) {
   return apiFetch<{ ok: boolean; data: PartyStatementData }>(
     `/api/customers/${customerId}/statement${buildStatementQuery(params)}`,
@@ -74,7 +99,7 @@ export async function getCustomerStatement(
 
 export async function getSupplierStatement(
   supplierId: string,
-  params: { fromDate?: string; toDate?: string; currency?: string },
+  params: StatementQueryParams,
 ) {
   return apiFetch<{ ok: boolean; data: PartyStatementData }>(
     `/api/suppliers/${supplierId}/statement${buildStatementQuery(params)}`,
@@ -119,12 +144,13 @@ export interface PartyStatementByCurrencyEntry {
 export interface PartyStatementByCurrencyData {
   customer?: PartyStatementParty;
   supplier?: PartyStatementParty;
-  period: { from: string | null; to: string | null };
+  period: PartyStatementPeriod;
   byCurrency: PartyStatementByCurrencyEntry[];
 }
 
-function buildStatementByCurrencyQuery(params: { fromDate?: string; toDate?: string }) {
+function buildStatementByCurrencyQuery(params: { fromDate?: string; toDate?: string; period?: StatementPeriodMode }) {
   const q = new URLSearchParams();
+  if (params.period === 'full') q.set('period', 'full');
   if (params.fromDate) q.set('fromDate', params.fromDate);
   if (params.toDate) q.set('toDate', params.toDate);
   return q.toString() ? `?${q}` : '';
@@ -132,7 +158,7 @@ function buildStatementByCurrencyQuery(params: { fromDate?: string; toDate?: str
 
 export async function getCustomerStatementByCurrency(
   customerId: string,
-  params: { fromDate?: string; toDate?: string },
+  params: { fromDate?: string; toDate?: string; period?: StatementPeriodMode },
 ) {
   return apiFetch<{ ok: boolean; data: PartyStatementByCurrencyData }>(
     `/api/customers/${customerId}/statement-by-currency${buildStatementByCurrencyQuery(params)}`,
@@ -141,9 +167,28 @@ export async function getCustomerStatementByCurrency(
 
 export async function getSupplierStatementByCurrency(
   supplierId: string,
-  params: { fromDate?: string; toDate?: string },
+  params: { fromDate?: string; toDate?: string; period?: StatementPeriodMode },
 ) {
   return apiFetch<{ ok: boolean; data: PartyStatementByCurrencyData }>(
     `/api/suppliers/${supplierId}/statement-by-currency${buildStatementByCurrencyQuery(params)}`,
   );
+}
+
+/** N-0244: نطاق «كامل الفترة» لطرف (أقدم حركة بتاريخها الأصلي حتى اليوم) وعملاته الفعلية. */
+export async function getPartyStatementRange(kind: 'customer' | 'supplier', partyId: string, currency?: string) {
+  const q = currency ? `?currency=${encodeURIComponent(currency)}` : '';
+  return apiFetch<{ ok: boolean; data: PartyStatementRange }>(`/api/${kind === 'customer' ? 'customers' : 'suppliers'}/${partyId}/statement-range${q}`);
+}
+
+/** N-0244: نطاقات «كامل الفترة» لعدة أطراف (التصدير الجماعي) — طلب واحد لكل 200 طرف. */
+export async function getPartyStatementRanges(kind: 'customer' | 'supplier', partyIds: string[]) {
+  const out: Array<PartyStatementRange & { partyId: string }> = [];
+  for (let i = 0; i < partyIds.length; i += 200) {
+    const res = await apiFetch<{ ok: boolean; data: Array<PartyStatementRange & { partyId: string }> }>(
+      `/api/${kind === 'customer' ? 'customers' : 'suppliers'}/statement-ranges`,
+      { method: 'POST', body: JSON.stringify({ ids: partyIds.slice(i, i + 200) }) },
+    );
+    out.push(...res.data);
+  }
+  return out;
 }
