@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Loader2, Plus, Trash2 } from 'lucide-react';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
@@ -228,24 +229,34 @@ function NewCatalogItemDialog({ opWhs, onClose, onCreated, onWhCreated }: { opWh
       onCreated(c);
     } catch (e) { setErr(e instanceof Error ? e.message : 'تعذر الحفظ'); } finally { setBusy(false); }
   };
-  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" dir="rtl" onClick={onClose}><div className="max-h-[92vh] w-full max-w-xl space-y-3 overflow-y-auto rounded-2xl bg-white p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
-    <b className="text-lg">إضافة بند للقائمة المرجعية</b>
-    <div className="grid gap-2 sm:grid-cols-2">
-      <label className="text-xs font-bold text-slate-600">نوع المادة<select value={kind} onChange={(e) => pickKind(e.target.value as Kind)} className={`${inp} mt-1 font-normal`}>{(Object.keys(KIND) as Kind[]).map((k) => <option key={k} value={k}>{KIND[k]}</option>)}</select></label>
-      <label className="text-xs font-bold text-slate-600">الوحدة الافتراضية<select value={normalizePurchaseUnit(unit, kind)} onChange={(e) => setUnit(normalizePurchaseUnit(e.target.value, kind))} className={`${inp} mt-1 font-normal`}>{UNITS[kind].map((u) => <option key={u} value={u}>{UNIT_LABEL[u]}</option>)}</select></label>
-      <label className="text-xs font-bold text-slate-600 sm:col-span-2">الاسم<input value={name} onChange={(e) => setName(e.target.value)} className={`${inp} mt-1 font-normal`} autoFocus /></label>
-      {kind !== 'OTHER' && <>
-        <label className="text-xs font-bold text-slate-600">كود الخامة / التصميم<input value={designCode} onChange={(e) => setDesignCode(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
-        <label className="text-xs font-bold text-slate-600">اللون<input value={colorName} onChange={(e) => setColorName(e.target.value)} className={`${inp} mt-1 font-normal`} /></label>
-        <label className="text-xs font-bold text-slate-600">كود اللون<input value={colorCode} onChange={(e) => setColorCode(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label></>}
-      {kind === 'FABRIC' && <>
-        <label htmlFor="catalog-width-cm" className="text-xs font-bold text-slate-600">عرض التوب (سم)<input key="catalog-width-cm" id="catalog-width-cm" name="catalogWidthCm" type="number" autoComplete="off" min="0" value={widthCm} onChange={(e) => setWidthCm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
-        <label htmlFor="catalog-gsm" className="text-xs font-bold text-slate-600">الوزن النوعي gsm<input key="catalog-gsm" id="catalog-gsm" name="catalogGsm" type="number" autoComplete="off" min="0" value={gsm} onChange={(e) => setGsm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label></>}
-    </div>
-    {kind === 'OTHER' && <div className="space-y-2 rounded-xl bg-slate-50 p-3">
-      <label className="block text-xs font-bold text-slate-600">المستودع التشغيلي (تدخله هذه المادة عند الاستلام)<select value={opWh} onChange={(e) => setOpWh(e.target.value)} className={`${inp} mt-1 font-normal`}><option value="">— بلا مستودع —</option>{opWhs.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
-      <div className="flex gap-2"><input value={newWh} onChange={(e) => setNewWh(e.target.value)} placeholder="أو أنشئ مستودعاً تشغيلياً جديداً" className={`${inp} font-normal`} /><button type="button" onClick={() => void addWh()} className="shrink-0 rounded-lg border bg-white px-3 text-xs font-bold">إنشاء</button></div></div>}
-    {err && <p role="alert" className="rounded-lg bg-rose-50 p-2 text-sm font-bold text-rose-700">{err}</p>}
-    <div className="flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-xl border px-4 py-2 text-sm font-bold">إلغاء</button><button type="button" disabled={busy || !name.trim()} onClick={() => void save()} className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{busy ? '...' : 'حفظ وإضافة للفاتورة'}</button></div>
-  </div></div>;
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" dir="rtl" onClick={onClose}>
+      <form
+        autoComplete="off"
+        onSubmit={(e) => { e.preventDefault(); if (!busy && name.trim()) void save(); }}
+        className="max-h-[92vh] w-full max-w-xl space-y-3 overflow-y-auto rounded-2xl bg-white p-4 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <b className="text-lg">إضافة بند للقائمة المرجعية</b>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="text-xs font-bold text-slate-600">نوع المادة<select value={kind} onChange={(e) => pickKind(e.target.value as Kind)} className={`${inp} mt-1 font-normal`}>{(Object.keys(KIND) as Kind[]).map((k) => <option key={k} value={k}>{KIND[k]}</option>)}</select></label>
+          <label className="text-xs font-bold text-slate-600">الوحدة الافتراضية<select value={normalizePurchaseUnit(unit, kind)} onChange={(e) => setUnit(normalizePurchaseUnit(e.target.value, kind))} className={`${inp} mt-1 font-normal`}>{UNITS[kind].map((u) => <option key={u} value={u}>{UNIT_LABEL[u]}</option>)}</select></label>
+          <label className="text-xs font-bold text-slate-600 sm:col-span-2">الاسم<input value={name} onChange={(e) => setName(e.target.value)} className={`${inp} mt-1 font-normal`} autoFocus /></label>
+          {kind !== 'OTHER' && <>
+            <label className="text-xs font-bold text-slate-600">كود الخامة / التصميم<input value={designCode} onChange={(e) => setDesignCode(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
+            <label className="text-xs font-bold text-slate-600">اللون<input value={colorName} onChange={(e) => setColorName(e.target.value)} className={`${inp} mt-1 font-normal`} /></label>
+            <label className="text-xs font-bold text-slate-600">كود اللون<input value={colorCode} onChange={(e) => setColorCode(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label></>}
+          {kind === 'FABRIC' && <>
+            <label htmlFor="catalog-width-cm" className="text-xs font-bold text-slate-600">عرض التوب (سم)<input key="catalog-width-cm" id="catalog-width-cm" name="catalogWidthCm" type="number" autoComplete="off" min="0" value={widthCm} onChange={(e) => setWidthCm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
+            <label htmlFor="catalog-gsm" className="text-xs font-bold text-slate-600">الوزن النوعي gsm<input key="catalog-gsm" id="catalog-gsm" name="catalogGsm" type="number" autoComplete="off" min="0" value={gsm} onChange={(e) => setGsm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label></>}
+        </div>
+        {kind === 'OTHER' && <div className="space-y-2 rounded-xl bg-slate-50 p-3">
+          <label className="block text-xs font-bold text-slate-600">المستودع التشغيلي (تدخله هذه المادة عند الاستلام)<select value={opWh} onChange={(e) => setOpWh(e.target.value)} className={`${inp} mt-1 font-normal`}><option value="">— بلا مستودع —</option>{opWhs.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+          <div className="flex gap-2"><input value={newWh} onChange={(e) => setNewWh(e.target.value)} placeholder="أو أنشئ مستودعاً تشغيلياً جديداً" className={`${inp} font-normal`} /><button type="button" onClick={() => void addWh()} className="shrink-0 rounded-lg border bg-white px-3 text-xs font-bold">إنشاء</button></div></div>}
+        {err && <p role="alert" className="rounded-lg bg-rose-50 p-2 text-sm font-bold text-rose-700">{err}</p>}
+        <div className="flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-xl border px-4 py-2 text-sm font-bold">إلغاء</button><button type="submit" disabled={busy || !name.trim()} className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{busy ? '...' : 'حفظ وإضافة للفاتورة'}</button></div>
+      </form>
+    </div>,
+    document.body,
+  );
 }

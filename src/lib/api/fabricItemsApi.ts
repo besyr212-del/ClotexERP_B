@@ -43,6 +43,7 @@ export interface FabricItemPayload {
   internal_code: string;
   supplier_code?: string;
   fabric_type?: string;
+  fabric_stage?: 'RAW' | 'FINISHED' | null;
   unit?: string;
   notes?: string;
   category_id?: string | null;

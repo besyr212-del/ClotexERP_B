@@ -205,13 +205,31 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
           await client.query('ROLLBACK');
           return sendError(reply, 400, 'في هذا الإصدار يُسجّل ثوب واحد لكل سطر (الكمية = 1)', 'VALIDATION');
         }
-        const roll = await client.query(
-          'SELECT id FROM fabric_rolls WHERE id=$1 AND company_id=$2',
+        const roll = await client.query<{ id: string; barcode: string; status: RollStatus; length_m: string }>(
+          'SELECT id, barcode, status, length_m FROM fabric_rolls WHERE id=$1 AND company_id=$2',
           [line.fabricRollId, companyId],
         );
         if (!roll.rows.length) {
           await client.query('ROLLBACK');
           return sendError(reply, 404, 'ثوب غير موجود في السطر', 'NOT_FOUND');
+        }
+        const rr = roll.rows[0];
+        if (rr.status !== 'AVAILABLE') {
+          await client.query('ROLLBACK');
+          return sendError(reply, 409, `لا يمكن تسجيل إهلاك للثوب ${rr.barcode} لأن حالته ${rr.status} (يجب أن يكون AVAILABLE)`, 'INVALID_STATUS');
+        }
+        const rLen = parseFloat(rr.length_m);
+        if (line.wasteLengthM != null && (line.wasteLengthM <= 0 || line.wasteLengthM > rLen + 0.0005)) {
+          await client.query('ROLLBACK');
+          return sendError(reply, 400, `كمية الإهلاك (${line.wasteLengthM} م) يجب أن تكون أكبر من صفر ولا تتجاوز الطول المتاح (${rLen} م) للثوب ${rr.barcode}`, 'VALIDATION');
+        }
+        const resv = await client.query(
+          'SELECT 1 FROM inventory_roll_reservations WHERE company_id=$1 AND roll_id=$2 AND released_at IS NULL LIMIT 1',
+          [companyId, line.fabricRollId],
+        );
+        if (resv.rows.length) {
+          await client.query('ROLLBACK');
+          return sendError(reply, 409, `لا يمكن تسجيل إهلاك للثوب ${rr.barcode} لأنه محجوز حالياً`, 'ROLL_RESERVED');
         }
 
         await client.query(
@@ -390,7 +408,7 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
       }
 
       const lines = await client.query(
-        `SELECT * FROM inventory_waste_lines WHERE waste_id=$1 AND company_id=$2`,
+        `SELECT * FROM inventory_waste_lines WHERE waste_id=$1 AND company_id=$2 ORDER BY fabric_roll_id ASC`,
         [id, companyId],
       );
       if (!lines.rows.length) {
@@ -398,25 +416,30 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
         return sendError(reply, 400, 'لا توجد أثواب في السجل', 'VALIDATION');
       }
 
+      // قفل الأتواب بترتيب ثابت لمنع الـ deadlocks (N-0250: P0-03 / QA17-01 & QA17-03).
+      const rollIds = Array.from(new Set(lines.rows.map((ln) => String(ln.fabric_roll_id)))).sort();
+      const lockedRolls = await client.query<{
+        id: string;
+        barcode: string;
+        warehouse_id: string;
+        location_id: string | null;
+        status: RollStatus;
+        length_m: string;
+        width_cm: string | null;
+        gsm: string | null;
+      }>(
+        `SELECT id, barcode, warehouse_id, location_id, status, length_m, width_cm, gsm
+         FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) ORDER BY id ASC FOR UPDATE`,
+        [companyId, rollIds],
+      );
+      const rollMap = new Map(lockedRolls.rows.map((r) => [String(r.id), r]));
+
       for (const ln of lines.rows) {
-        const rollRow = await client.query<{
-          id: string;
-          warehouse_id: string;
-          location_id: string | null;
-          status: RollStatus;
-          length_m: string;
-          width_cm: string | null;
-          gsm: string | null;
-        }>(
-          `SELECT id, warehouse_id, location_id, status, length_m, width_cm, gsm
-           FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`,
-          [ln.fabric_roll_id, companyId],
-        );
-        if (!rollRow.rows.length) {
+        const cur = rollMap.get(String(ln.fabric_roll_id));
+        if (!cur) {
           await client.query('ROLLBACK');
           return sendError(reply, 404, 'ثوب غير موجود', 'NOT_FOUND');
         }
-        const cur = rollRow.rows[0];
 
         if (w.warehouse_id && cur.warehouse_id !== w.warehouse_id) {
           await client.query('ROLLBACK');
@@ -427,15 +450,32 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
           return sendError(reply, 400, 'ثوب لا يطابق الموقع المحدد', 'VALIDATION');
         }
 
-        if (cur.status === 'SOLD' || cur.status === 'INACTIVE') {
+        if (cur.status !== 'AVAILABLE') {
           await client.query('ROLLBACK');
-          return sendError(reply, 400, 'لا يمكن تسجيل توالف لثوب مباع أو غير نشط', 'INVALID_STATUS');
+          return sendError(reply, 409, `لا يمكن اعتماد إهلاك للثوب ${cur.barcode} لأن حالته ${cur.status} (يجب أن يكون AVAILABLE وغير تالف أو مباع أو محجوز)`, 'INVALID_STATUS');
+        }
+        const activeRes = await client.query(
+          'SELECT 1 FROM inventory_roll_reservations WHERE company_id=$1 AND roll_id=$2 AND released_at IS NULL LIMIT 1',
+          [companyId, cur.id],
+        );
+        if (activeRes.rows.length) {
+          await client.query('ROLLBACK');
+          return sendError(reply, 409, `لا يمكن اعتماد إهلاك للثوب ${cur.barcode} لأنه محجوز حالياً`, 'ROLL_RESERVED');
         }
 
         const len = parseFloat(cur.length_m);
         const wasteLen =
           ln.waste_length_m != null ? parseFloat(String(ln.waste_length_m)) : null;
-        const fullWaste = wasteLen == null || wasteLen >= len || wasteLen <= 0;
+        if (wasteLen != null && (wasteLen <= 0 || wasteLen > len + 0.0005)) {
+          await client.query('ROLLBACK');
+          return sendError(
+            reply,
+            400,
+            `كمية الإهلاك (${wasteLen} م) غير صالحة أو تتجاوز الطول المتاح (${len} م) للثوب ${cur.barcode}`,
+            'VALIDATION',
+          );
+        }
+        const fullWaste = wasteLen == null || Math.abs(wasteLen - len) <= 0.0005;
 
         const notesAr = 'توالف / إهلاك مادة';
 

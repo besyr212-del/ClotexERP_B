@@ -761,8 +761,11 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     localStorage.setItem(INVENTORY_SHOW_ITEM_IMAGE_KEY, String(checked));
   };
 
+  const manualWeightRef = useRef(false);
+
   useEffect(() => {
     if (qtyBasis === 'weight') return;
+    if (manualWeightRef.current) return;
     if (length !== '' && weightMultiplier !== '' && rollWidth !== '') {
       const lengthInMeters = lengthType === 'yard' ? Number(length) * 0.9144 : Number(length);
       const widthInMeters = widthUnit === 'inch' ? Number(rollWidth) * 0.0254 : Number(rollWidth) / 100;
@@ -805,7 +808,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     const selectedColorCode = findCategoryById(categoryApiTree, draft.catL4Id);
     const materialCodeValue = getCategoryCode(
       selectedMaterialCode,
-      draft.barcode.trim() || draft.name.trim(),
+      draft.name.trim(),
     );
     const { colorName: colorNameValue, colorCode: colorCodeValue } = resolveColorFields({
       selectedColor,
@@ -877,7 +880,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         });
       } catch (error) {
         console.warn('resolveFabricClassification failed, falling back to manual item creation logic', error);
-        const internalCode = materialCodeValue || draft.barcode.trim() || draft.name.trim();
+        const internalCode = materialCodeValue || draft.name.trim();
         let apiItem = (await listFabricItems({ search: draft.name.trim(), pageSize: 100 })).data.find(
           (item) => sameText(item.name, draft.name.trim()) && sameText(item.internal_code, internalCode),
         );
@@ -896,8 +899,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
             apiItem = await createFabricItem({
               name: draft.name.trim(),
               internal_code: internalCode,
-              supplier_code: draft.barcode.trim(),
+              supplier_code: materialCodeValue || '',
               fabric_type: 'عام',
+              fabric_stage: entryStage || undefined,
               unit: 'meter',
               notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : '',
               category_id: selectedMaterialName?.id ?? null,
@@ -926,7 +930,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         };
       }
     } else {
-      const internalCode = materialCodeValue || draft.barcode.trim() || draft.name.trim();
+      const internalCode = materialCodeValue || draft.name.trim();
       let apiItem = (await listFabricItems({ search: draft.name.trim(), pageSize: 100 })).data.find(
         (item) => sameText(item.name, draft.name.trim()) && sameText(item.internal_code, internalCode),
       );
@@ -945,8 +949,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           apiItem = await createFabricItem({
             name: draft.name.trim(),
             internal_code: internalCode,
-            supplier_code: draft.barcode.trim(),
+            supplier_code: materialCodeValue || '',
             fabric_type: 'عام',
+            fabric_stage: entryStage || undefined,
             unit: 'meter',
             notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : '',
             category_id: selectedMaterialName?.id ?? null,
@@ -1122,8 +1127,13 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         setSaveError(t('errors.warehouseRequired'));
         return;
       }
-      if (length === '' || Number(length) < 0) {
+      if (qtyBasis !== 'weight' && (length === '' || !(Number(length) > 0))) {
         setSaveError(t('errors.lengthRequired'));
+        return;
+      }
+      const trimmedBc = barcode.trim();
+      if (trimmedBc && draftRolls.some((d) => d.localId !== editingDraftId && d.barcode.trim().toUpperCase() === trimmedBc.toUpperCase())) {
+        setSaveError(`الباركود ${trimmedBc} مكرر داخل قائمة الأتواب الحالية`);
         return;
       }
       if (qtyBasis !== 'weight' && (rollWidth === '' || Number(rollWidth) <= 0)) {
@@ -1557,6 +1567,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     setRollWidth(draft.rollWidth);
     setWidthUnit(draft.widthUnit);
     setWeightMultiplier(draft.weightMultiplier);
+    manualWeightRef.current = draft.weight > 0;
+    setQtyBasis(draft.byWeight ? 'weight' : 'length');
     setWeight(draft.weight);
     setCostPrice(draft.costPrice);
     setSellingPrice(draft.sellingPrice);
@@ -1933,7 +1945,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                     id="weight"
                     type="number" 
                     value={weight}
-                    onChange={e => setWeight(e.target.value === '' ? '' : Number(e.target.value))}
+                    onChange={e => {
+                      manualWeightRef.current = e.target.value !== '';
+                      setWeight(e.target.value === '' ? '' : Number(e.target.value));
+                    }}
                     onKeyDown={handleKeyDown}
                     onWheel={e => e.currentTarget.blur()}
                     placeholder="0.00"
@@ -2622,7 +2637,7 @@ const ItemImageControl = ({
   const { t } = useTranslation('createItem');
   if (!enabled) {
     return (
-      <aside data-testid="item-image-toggle" className="xl:fixed xl:left-6 xl:top-28 xl:w-56 xl:z-20 bg-white border border-slate-200 rounded-xl shadow-sm p-3">
+      <aside data-testid="item-image-toggle" className="w-full xl:w-64 bg-white border border-slate-200 rounded-xl shadow-sm p-3 mb-4">
         <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
           <span className="flex items-center gap-2 min-w-0">
             <span className="w-9 h-9 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0">
@@ -2645,7 +2660,7 @@ const ItemImageControl = ({
   }
 
   return (
-    <aside data-testid="item-image-upload-box" className="xl:fixed xl:left-6 xl:top-28 xl:w-64 xl:z-20 bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+    <aside data-testid="item-image-upload-box" className="w-full xl:w-72 bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden mb-4">
     <div className="p-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between gap-3">
       <div className="flex items-center gap-2">
         <ImagePlus className="w-5 h-5 text-indigo-600" />

@@ -160,6 +160,8 @@ interface InvoiceFormItem {
   printBarcode: string;
   qualityGrade: string;
   internalRollId: string;
+  baseRollLength?: number;
+  baseRollActualWeight?: number;
   rawQrPayload: string;
   rawBarcodePayload: string;
   customerOrderLineId?: string;
@@ -337,6 +339,8 @@ function mergeStockIntoLine(line: InvoiceFormItem, stock: any, mixedFabric = fal
     widthCm: stock.width_cm ? String(Number(stock.width_cm)) : stock.rollWidth ? String(stock.rollWidth) : line.widthCm,
     gsm: stock.gsm ? String(Number(stock.gsm)) : line.gsm,
     weight: stock.actual_weight_kg || stock.calculated_weight_kg || stock.weight || line.weight,
+    baseRollLength: Number(lengthM) > 0 && Number(stock.actual_weight_kg) > 0 ? Number(lengthM) : line.baseRollLength,
+    baseRollActualWeight: Number(lengthM) > 0 && Number(stock.actual_weight_kg) > 0 ? Number(stock.actual_weight_kg) : line.baseRollActualWeight,
     price: stock.sellingPrice ? String(stock.sellingPrice) : line.price,
     supplierBarcode:
       line.supplierBarcode.trim() ||
@@ -1303,6 +1307,14 @@ export const InvoiceForm = () => {
         const updatedItem = sanitizeInvoiceFormItemBarcode({ ...item, [field]: value });
         if (updatedItem.unit === 'kg') {
           return updatedItem;
+        }
+        if (field === 'length' && updatedItem.baseRollLength && updatedItem.baseRollLength > 0 && updatedItem.baseRollActualWeight && updatedItem.baseRollActualWeight > 0) {
+          const newLen = Math.max(0, numberValue(updatedItem.length));
+          const propWeight = Math.round(((newLen / updatedItem.baseRollLength) * updatedItem.baseRollActualWeight) * 100) / 100;
+          return sanitizeInvoiceFormItemBarcode({
+            ...updatedItem,
+            weight: String(propWeight),
+          });
         }
         if (field === 'length' || field === 'widthCm' || field === 'gsm') {
           return sanitizeInvoiceFormItemBarcode({

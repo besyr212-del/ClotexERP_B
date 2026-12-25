@@ -1549,6 +1549,8 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     if (d.entryBasis === 'WEIGHT') {
       if (!(Number(d.actualWeightKg) > 0)) return sendError(reply, 400, 'الوزن مطلوب للتوب المُدخل بالوزن', 'VALIDATION');
       d.lengthM = Number(d.actualWeightKg);
+    } else if (!(Number(d.lengthM) > 0)) {
+      return sendError(reply, 400, 'طول التوب يجب أن يكون أكبر من صفر', 'VALIDATION');
     }
 
     const pool = getPool();
@@ -1560,11 +1562,18 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     );
     if (!itemCheck.rows.length) return sendError(reply, 404, 'الخامة غير موجودة', 'NOT_FOUND');
     // نوع الخامة (خام/جاهز) يجب أن يوافق نوع المستودع، وإلا يلزم تأكيد صريح بصلاحية
-    await resolveEntryStage(pool, companyId, {
+    const resolvedStage = await resolveEntryStage(pool, companyId, {
       warehouseId: d.warehouseId,
       requested: itemCheck.rows[0].fabric_stage,
       confirmMismatch: d.confirmStageMismatch === true && canTaxonomy(req.user, 'edit'),
     });
+    const effectiveStage = resolvedStage.stage ?? resolvedStage.warehouseStage;
+    if (effectiveStage && !itemCheck.rows[0].fabric_stage) {
+      await pool.query(
+        'UPDATE fabric_items SET fabric_stage=$3, updated_at=now() WHERE id=$1 AND company_id=$2 AND fabric_stage IS NULL',
+        [d.itemId, companyId, effectiveStage],
+      );
+    }
 
     // Validate warehouse
     const whCheck = await pool.query(
@@ -1700,6 +1709,123 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
       await client.query('ROLLBACK');
       if ((e as { code?: string }).code === '23505')
         return sendError(reply, 409, 'باركود الثوب موجود مسبقاً', 'DUPLICATE');
+      throw e;
+    } finally {
+      client.release();
+    }
+  });
+
+  // ── C2. Atomic batch create rolls (N-0250: P0-01 / QA01-01/02/03) ─────────
+  app.post('/batch', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const batchSchema = z.object({ rolls: z.array(createRollSchema).min(1).max(200) });
+    const parsed = batchSchema.safeParse(req.body);
+    if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const items = parsed.data.rolls;
+
+    // 1) Pre-check positive length/weight & intra-batch duplicate barcodes
+    const seenBarcodes = new Map<string, number>();
+    for (let i = 0; i < items.length; i += 1) {
+      const d = items[i];
+      if (d.entryBasis === 'WEIGHT') {
+        if (!(Number(d.actualWeightKg) > 0)) return sendError(reply, 400, `السطر ${i + 1}: الوزن مطلوب ويجب أن يكون أكبر من صفر`, 'VALIDATION');
+        d.lengthM = Number(d.actualWeightKg);
+      } else if (!(Number(d.lengthM) > 0)) {
+        return sendError(reply, 400, `السطر ${i + 1}: طول التوب يجب أن يكون أكبر من صفر`, 'VALIDATION');
+      }
+      const raw = d.barcode?.trim() || '';
+      if (raw) {
+        const key = raw.toUpperCase();
+        if (seenBarcodes.has(key)) {
+          return sendError(reply, 409, `الباركود ${raw} مكرر داخل نفس الدفعة (السطر ${seenBarcodes.get(key)! + 1} و${i + 1})`, 'DUPLICATE_IN_BATCH');
+        }
+        seenBarcodes.set(key, i);
+      }
+    }
+
+    const pool = getPool();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const created: Array<Record<string, unknown>> = [];
+      for (let i = 0; i < items.length; i += 1) {
+        const d = items[i];
+        const itemCheck = await client.query<{ id: string; fabric_stage: string | null }>(
+          'SELECT id, fabric_stage FROM fabric_items WHERE id=$1 AND company_id=$2',
+          [d.itemId, companyId],
+        );
+        if (!itemCheck.rows.length) {
+          await client.query('ROLLBACK');
+          return sendError(reply, 404, `السطر ${i + 1}: الخامة غير موجودة`, 'NOT_FOUND');
+        }
+        const resolvedStage = await resolveEntryStage(client, companyId, {
+          warehouseId: d.warehouseId,
+          requested: itemCheck.rows[0].fabric_stage,
+          confirmMismatch: d.confirmStageMismatch === true && canTaxonomy(req.user, 'edit'),
+        });
+        const effectiveStage = resolvedStage.stage ?? resolvedStage.warehouseStage;
+        if (effectiveStage && !itemCheck.rows[0].fabric_stage) {
+          await client.query(
+            'UPDATE fabric_items SET fabric_stage=$3, updated_at=now() WHERE id=$1 AND company_id=$2 AND fabric_stage IS NULL',
+            [d.itemId, companyId, effectiveStage],
+          );
+        }
+
+        const whCheck = await client.query('SELECT id FROM warehouses WHERE id=$1 AND company_id=$2', [d.warehouseId, companyId]);
+        if (!whCheck.rows.length) {
+          await client.query('ROLLBACK');
+          return sendError(reply, 404, `السطر ${i + 1}: المستودع غير موجود`, 'NOT_FOUND');
+        }
+
+        let barcode = d.barcode?.trim() || null;
+        if (!barcode) {
+          barcode = await generateBarcode(client, companyId);
+        } else {
+          const blocked = await barcodeSaveBlocker(client, companyId, barcode, userId);
+          if (blocked) {
+            await client.query('ROLLBACK');
+            if (blocked.reason === 'RESERVED') return sendError(reply, 409, `الباركود ${barcode} محجوز لمستخدم آخر`, 'BARCODE_RESERVED');
+            if (blocked.reason === 'EXISTS') return sendError(reply, 409, `الباركود ${barcode} مستعمل فعلاً لتوب موجود`, 'DUPLICATE');
+            return sendError(reply, 409, `الباركود ${barcode} قيد الحفظ من عملية أخرى الآن`, 'BARCODE_BUSY');
+          }
+        }
+
+        const calcWt = d.entryBasis === 'WEIGHT' ? Number(d.actualWeightKg) : calcWeight(d.lengthM, d.widthCm ?? null, d.gsm ?? null);
+        const rollRow = await client.query(
+          `INSERT INTO fabric_rolls
+             (company_id, roll_no, barcode, item_id, color_id, variant_id, supplier_id,
+              warehouse_id, location_id, length_m, width_cm, gsm,
+              calculated_weight_kg, actual_weight_kg, unit_cost, currency_code,
+              batch_no, container_no, purchase_invoice_no, supplier_roll_ref,
+              notes, created_by_user_id, intake_operation_id, entry_basis)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+           RETURNING *`,
+          [
+            companyId, d.rollNo ?? null, barcode, d.itemId,
+            d.colorId ?? null, d.variantId ?? null, d.supplierId ?? null,
+            d.warehouseId, d.locationId ?? null,
+            d.lengthM, d.widthCm ?? null, d.gsm ?? null,
+            calcWt, d.actualWeightKg ?? null, d.unitCost ?? null, d.currencyCode ?? null,
+            d.batchNo ?? null, d.containerNo ?? null,
+            d.purchaseInvoiceNo ?? null, d.supplierRollRef ?? null,
+            d.notes ?? null, userId, d.intakeOperationId ?? null, d.entryBasis === 'WEIGHT' && d.actualWeightKg ? 'WEIGHT' : 'LENGTH',
+          ],
+        );
+        const roll = rollRow.rows[0];
+        await client.query(
+          `INSERT INTO inventory_movements
+             (company_id, roll_id, movement_type, to_warehouse_id, to_location_id,
+              new_status, notes, created_by_user_id, reference_type, reference_id)
+           VALUES ($1,$2,'MANUAL_CREATE',$3,$4,'AVAILABLE',$5,$6,$7,$8)`,
+          [companyId, roll.id, d.warehouseId, d.locationId ?? null, d.notes ?? null, userId, d.intakeOperationId ? 'INTAKE_OPERATION' : null, d.intakeOperationId ?? null],
+        );
+        created.push(roll);
+      }
+      await client.query('COMMIT');
+      return reply.status(201).send({ ok: true, data: created, count: created.length });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      if ((e as { code?: string }).code === '23505') return sendError(reply, 409, 'باركود الثوب موجود مسبقاً', 'DUPLICATE');
       throw e;
     } finally {
       client.release();

@@ -169,14 +169,15 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
     });
   };
 
-  /** إجمالي أمتار الأتواب المتوفرة بقائمة معيّنة — لعرضها مباشرة بنفس بطاقة النتيجة. */
-  const sumAvailableRolls = (rows: { length_m?: string | null; entry_basis?: string }[]) =>
-    rows.reduce((sum, r) => sum + (r.entry_basis === 'WEIGHT' ? 0 : Number.parseFloat(r.length_m ?? '0') || 0), 0);
+  /** إجمالي أمتار الأتواب المتوفرة للبيع فقط (يستبعد المحجوز والتالف والمعلق) — N-0250: QA20-04. */
+  const isSellableRoll = (r: { status?: string | null }) => !r.status || r.status === 'AVAILABLE';
+  const sumAvailableRolls = (rows: { length_m?: string | null; entry_basis?: string; status?: string | null }[]) =>
+    rows.filter(isSellableRoll).reduce((sum, r) => sum + (r.entry_basis === 'WEIGHT' ? 0 : Number.parseFloat(r.length_m ?? '0') || 0), 0);
 
-  /** توزيع أتواب الخامة الكاملة على ألوانها — لعرض "كل شيء" بنفس البطاقة دون أي تنقّل. */
+  /** توزيع أتواب الخامة الكاملة المتاحة للبيع على ألوانها — لعرض "كل شيء" بنفس البطاقة دون أي تنقّل. */
   const groupRollsByColor = (rows: FabricRollDto[]) => {
     const groups = new Map<string, { name: string; rollCount: number; totalMeters: number; exhausted: boolean }>();
-    for (const roll of rows) {
+    for (const roll of rows.filter(isSellableRoll)) {
       const name = (roll.color_name_ar ?? '').trim() || t('colorPanels.scan.auditNoColor');
       const current = groups.get(name) ?? { name, rollCount: 0, totalMeters: 0, exhausted: false };
       current.rollCount += 1;
