@@ -465,8 +465,12 @@ export async function loadReturnInvoiceAsDraftBody(
     currencyCode: ccy,
     convertToUsd: usdConverted,
     exchangeRateToUsd: usdConverted && Number.isFinite(storedRate) && storedRate > 0 ? storedRate : undefined,
-    discountTotal: Number(r.discount_total ?? 0),
-    taxTotal: Number(r.tax_total ?? 0),
+    discountTotal: (r.original_sales_invoice_id || r.original_purchase_invoice_id) && Number(r.discount_total ?? 0) === 0
+      ? undefined
+      : Number(r.discount_total ?? 0),
+    taxTotal: (r.original_sales_invoice_id || r.original_purchase_invoice_id) && Number(r.tax_total ?? 0) === 0
+      ? undefined
+      : Number(r.tax_total ?? 0),
     notes: (r.notes as string | null) ?? null,
     reason: (r.reason as string | null) ?? null,
     settlementType: (() => {

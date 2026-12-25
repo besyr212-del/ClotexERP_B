@@ -661,7 +661,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       .then((rows) => {
         if (cancelled) return;
         setApiWarehouses(rows);
-        if (!isReceipt && !warehouseId && rows[0]?.id) setWarehouseId(rows[0].id);
+        if (!isReceipt && !intakeOperationId && !warehouseId && rows[0]?.id) setWarehouseId(rows[0].id);
       })
       .catch(() => {
         if (!cancelled) setApiWarehouses([]);

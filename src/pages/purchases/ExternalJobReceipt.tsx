@@ -513,8 +513,8 @@ export const ExternalJobReceipt = () => {
                     <td className="px-4 py-2 font-mono text-xs text-slate-600">{commercialDsanFrom(line.item_internal_code, line.item_supplier_code) || '—'}</td>
                     <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.sent_color_code || '—'}</td>
                     <td className="px-4 py-2 text-slate-500">{line.sent_color_name_ar || '—'}</td>
-                    <td className="px-4 py-2 text-slate-600 font-mono">{Number(line.sent_length_m).toFixed(2)}</td>
-                    <td className="px-4 py-2 text-slate-600 font-mono">{line.roll_weight_kg != null ? Number(line.roll_weight_kg).toFixed(2) : '—'}</td>
+                    <td className="px-4 py-2 text-slate-600 font-mono">{(job as { qty_unit?: string }).qty_unit === 'KG' ? '—' : Number(line.sent_length_m).toFixed(2)}</td>
+                    <td className="px-4 py-2 text-slate-600 font-mono">{(job as { qty_unit?: string }).qty_unit === 'KG' ? Number(line.roll_weight_kg ?? line.sent_length_m).toFixed(2) : (line.roll_weight_kg != null ? Number(line.roll_weight_kg).toFixed(2) : '—')}</td>
                     <td className="px-4 py-2 text-center text-slate-500">{idx + 1}</td>
                     <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.sent_barcode || line.current_barcode}</td>
                     <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.roll_lot_no || '—'}</td>
@@ -524,8 +524,8 @@ export const ExternalJobReceipt = () => {
               <tfoot className="bg-slate-50 font-bold text-slate-800 border-t border-slate-200">
                 <tr>
                   <td colSpan={4} className="px-4 py-2 text-right">الإجمالي ({sentLines.length} توب)</td>
-                  <td className="px-4 py-2 font-mono">{sentLines.reduce((s, l) => s + (Number(l.sent_length_m) || 0), 0).toFixed(2)}</td>
-                  <td className="px-4 py-2 font-mono">{sentLines.reduce((s, l) => s + (l.roll_weight_kg != null ? Number(l.roll_weight_kg) : 0), 0).toFixed(2)}</td>
+                  <td className="px-4 py-2 font-mono">{(job as { qty_unit?: string }).qty_unit === 'KG' ? '—' : sentLines.reduce((s, l) => s + (Number(l.sent_length_m) || 0), 0).toFixed(2)}</td>
+                  <td className="px-4 py-2 font-mono">{(job as { qty_unit?: string }).qty_unit === 'KG' ? sentLines.reduce((s, l) => s + (Number(l.roll_weight_kg ?? l.sent_length_m) || 0), 0).toFixed(2) : sentLines.reduce((s, l) => s + (l.roll_weight_kg != null ? Number(l.roll_weight_kg) : 0), 0).toFixed(2)}</td>
                   <td colSpan={3} />
                 </tr>
               </tfoot>
@@ -544,17 +544,18 @@ export const ExternalJobReceipt = () => {
           ) : receipt ? (
             <div className="space-y-3">
               <div className="grid sm:grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-                <div><span className="text-slate-500">{t('receiptSection.sentLabel')}: </span><strong className="font-mono">{sentLengthM.toFixed(2)} {t('meterAbbr')} / {sentWeightKg.toFixed(2)} {t('processingNew.colWeight')}</strong></div>
-                <div><span className="text-slate-500">{t('receiptSection.returnedLabel')}: </span><strong className="font-mono">{Number(receipt.returned_length_m).toFixed(2)} {t('meterAbbr')}{receipt.returned_weight_kg != null ? ` / ${Number(receipt.returned_weight_kg).toFixed(2)}` : ''}</strong></div>
+                <div><span className="text-slate-500">{t('receiptSection.sentLabel')}: </span><strong className="font-mono">{(job as { qty_unit?: string }).qty_unit === 'KG' ? `${sentLengthM.toFixed(2)} كغ` : `${sentLengthM.toFixed(2)} ${t('meterAbbr')} / ${sentWeightKg.toFixed(2)} ${t('processingNew.colWeight')}`}</strong></div>
+                <div><span className="text-slate-500">{t('receiptSection.returnedLabel')}: </span><strong className="font-mono">{(job as { qty_unit?: string }).qty_unit === 'KG' ? `${Number(receipt.returned_weight_kg ?? receipt.returned_length_m).toFixed(2)} كغ` : `${Number(receipt.returned_length_m).toFixed(2)} ${t('meterAbbr')}${receipt.returned_weight_kg != null ? ` / ${Number(receipt.returned_weight_kg).toFixed(2)}` : ''}`}</strong></div>
                 <div><span className="text-slate-500">{t('receiptSection.destinationLabel')}: </span><strong>{receipt.destination_warehouse_name || '—'}</strong></div>
                 <div><span className="text-slate-500">{t('receiptSection.rollStatusLabel')}: </span><strong>{receipt.roll_status === 'DAMAGED' ? t('receiptSection.statusDamaged') : t('receiptSection.statusAvailable')}</strong></div>
               </div>
               {(() => {
                 const diff = sentLengthM - Number(receipt.returned_length_m) - Number(receipt.shortage_approved_length_m || 0);
+                const u = (job as { qty_unit?: string }).qty_unit === 'KG' ? 'كغ' : t('meterAbbr');
                 return diff > 0.001 ? (
                   <div className="space-y-2">
                     <p className="text-sm font-bold text-amber-700">
-                      {t('receiptSection.differenceLabel')}: {diff.toFixed(2)} {t('meterAbbr')}
+                      {t('receiptSection.differenceLabel')}: {diff.toFixed(2)} {u}
                       {Number(receipt.shortage_approved_length_m) > 0 && (
                         <span className="text-xs text-slate-500 font-normal"> ({t('receiptSection.alreadyApproved', { amount: Number(receipt.shortage_approved_length_m).toFixed(2) })})</span>
                       )}

@@ -99,9 +99,40 @@ export function buildGroups(
   opts: { currency?: string; sort: 'name' | 'balance' | 'lastPayment' | 'lastOperation'; dir: 'asc' | 'desc' },
 ): CurrencyGroup[] {
   const byCcy = new Map<string, Entry[]>();
-  for (const r of rows) for (const c of r.currencies) {
-    if (opts.currency && c.currency !== opts.currency) continue;
-    byCcy.set(c.currency, [...(byCcy.get(c.currency) ?? []), { r, c }]);
+  for (const r of rows) {
+    if (!r.currencies.length) {
+      const ccy = opts.currency || 'USD';
+      const zeroEntry: CurrencyBalance = {
+        currency: ccy,
+        balance: 0,
+        side: 'ZERO',
+        pendingCheques: 0,
+        overdueCheques: 0,
+        returnedCheques: 0,
+        inHandCheques: 0,
+        depositedCheques: 0,
+        endorsedCheques: 0,
+        dueTodayCheques: 0,
+        exposure: 0,
+        lastPaymentAmount: 0,
+        totalDebit: 0,
+        totalCredit: 0,
+        expectedBalance: 0,
+        aging: { d0_30: 0, d31_60: 0, d61_90: 0, d90plus: 0, unallocated: 0 },
+        openInvoices: 0,
+        sales12m: 0,
+        lastOperationDate: null,
+        lastPaymentDate: null,
+        creditLimit: r.profile?.creditLimit ?? null,
+        limitExceeded: false,
+      };
+      byCcy.set(ccy, [...(byCcy.get(ccy) ?? []), { r, c: zeroEntry }]);
+      continue;
+    }
+    for (const c of r.currencies) {
+      if (opts.currency && c.currency !== opts.currency) continue;
+      byCcy.set(c.currency, [...(byCcy.get(c.currency) ?? []), { r, c }]);
+    }
   }
   const k = opts.dir === 'asc' ? 1 : -1;
   const cmp = (x: Entry, y: Entry) => opts.sort === 'name' ? x.r.name.localeCompare(y.r.name, 'ar') * k

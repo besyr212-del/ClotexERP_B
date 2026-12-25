@@ -528,7 +528,7 @@ export const RollCut: React.FC = () => {
             <div className="rounded-lg border border-violet-200 bg-violet-50 p-4">
               <p className="text-xs font-bold text-violet-700">{t('cutPiece')}</p>
               <p className="font-mono font-bold text-lg" dir="ltr">{result.cutPiece.barcode}</p>
-              <p className="text-sm text-slate-600">{num(result.cutPiece.lengthM)} م</p>
+              <p className="text-sm text-slate-600">{num(result.cutPiece.lengthM)} {(result as { unit?: string }).unit === 'kg' || (roll as { entry_basis?: string } | null)?.entry_basis === 'WEIGHT' ? 'كغ' : 'م'}</p>
               <label className="mt-2 block text-xs font-bold text-slate-600">{t('copies')}
                 <input type="number" min={0} max={99} value={cutCopies} onChange={(e) => setCutCopies(Number(e.target.value))}
                   className="mt-1 w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm" dir="ltr" />
@@ -537,7 +537,7 @@ export const RollCut: React.FC = () => {
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
               <p className="text-xs font-bold text-slate-500">{t('remainingRoll')}</p>
               <p className="font-mono font-bold text-lg" dir="ltr">{result.originalRoll.barcode}</p>
-              <p className="text-sm text-slate-600">{num(result.originalRoll.remainingLengthM)} م</p>
+              <p className="text-sm text-slate-600">{num(result.originalRoll.remainingLengthM)} {(result as { unit?: string }).unit === 'kg' || (roll as { entry_basis?: string } | null)?.entry_basis === 'WEIGHT' ? 'كغ' : 'م'}</p>
               {result.originalRoll.remainingLengthM > 0 ? (
                 <label className="mt-2 block text-xs font-bold text-slate-600">{t('copies')}
                   <input type="number" min={0} max={99} value={remainingCopies} onChange={(e) => setRemainingCopies(Number(e.target.value))}
@@ -599,8 +599,8 @@ export const RollCut: React.FC = () => {
                   <td className="p-3">{item.item_name || '—'}</td>
                   <td className="p-3 font-mono" dir="ltr">{item.original_barcode}</td>
                   <td className="p-3 font-mono text-violet-700" dir="ltr">{item.cut_barcode}</td>
-                  <td className="p-3">{num(Number(item.cut_length_m))} م</td>
-                  <td className="p-3">{num(Number(item.original_length_after_m))} م</td>
+                  <td className="p-3">{num(Number(item.cut_length_m))} {(item as { unit?: string; entry_basis?: string }).unit === 'kg' || (item as { entry_basis?: string }).entry_basis === 'WEIGHT' ? 'كغ' : 'م'}</td>
+                  <td className="p-3">{num(Number(item.original_length_after_m))} {(item as { unit?: string; entry_basis?: string }).unit === 'kg' || (item as { entry_basis?: string }).entry_basis === 'WEIGHT' ? 'كغ' : 'م'}</td>
                   <td className="p-3 text-xs text-slate-500">{fmtDateTime(new Date(item.created_at))}</td>
                   <td className="p-3">
                     <button type="button" onClick={() => void reprint(item)}

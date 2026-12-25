@@ -253,12 +253,13 @@ export async function initializeManufacturing(db: Db, companyId: string, jobId: 
     await db.query('UPDATE external_jobs SET previous_job_id=$3 WHERE id=$1 AND company_id=$2', [jobId, companyId, input.previousJobId]);
   }
   await captureManufacturingSnapshots(db, companyId, jobId);
-  const jobRow = (await db.query('SELECT supplier_id,preparation_type_id FROM external_jobs WHERE id=$1 AND company_id=$2', [jobId, companyId])).rows[0];
+  const jobRow = (await db.query('SELECT supplier_id,preparation_type_id,qty_unit FROM external_jobs WHERE id=$1 AND company_id=$2', [jobId, companyId])).rows[0];
+  const defaultBasis = jobRow?.qty_unit === 'KG' ? ('KG' as const) : ('METER' as const);
   const list = input.services?.length ? await normalizeJobServices(db, companyId, jobRow.supplier_id, input.services)
     : (await db.query(`SELECT COALESCE(p.name,'مصنعية') AS name,
     (SELECT SUM(sent_length_m) FROM external_job_lines WHERE job_id=j.id AND company_id=j.company_id) AS quantity
     FROM external_jobs j LEFT JOIN external_job_preparation_types p ON p.id=j.preparation_type_id AND p.company_id=j.company_id
-    WHERE j.id=$1 AND j.company_id=$2`, [jobId, companyId])).rows.map(s => ({ name: s.name as string, quantity: Number(s.quantity), basis: 'METER' as const, scopeType: 'JOB' as const, serviceId: (jobRow.preparation_type_id as string | null) ?? null }));
+    WHERE j.id=$1 AND j.company_id=$2`, [jobId, companyId])).rows.map(s => ({ name: s.name as string, quantity: Number(s.quantity), basis: defaultBasis, scopeType: 'JOB' as const, serviceId: (jobRow.preparation_type_id as string | null) ?? null }));
   await insertJobServices(db, companyId, jobId, list);
 }
 

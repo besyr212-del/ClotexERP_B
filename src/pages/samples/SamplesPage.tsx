@@ -352,12 +352,12 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; canEditFile: bool
           {([
             [tx('الحالة'), STATUS_LABELS[s.status]], [tx('العميل'), s.party_name ?? '—'], [tx('الخامة'), s.material_name || '—'],
             [tx('الأغراض'), (s.purposes ?? []).map((p: string) => PURPOSE_LABELS[p] ?? p).join('، ') || '—'],
-            [tx('الإصدار الحالي'), `V${cur.version_no}`], [tx('الإصدار المعتمد'), d.versions.find((v) => v.id === s.approved_version_id) ? `V${d.versions.find((v) => v.id === s.approved_version_id)!.version_no}` : '—'],
-            [tx('عدد الألوان'), String((cur.colors ?? []).length)], [tx('مسؤول المتابعة'), s.follow_up_name ?? '—'],
+            [tx('الإصدار الحالي'), cur ? `V${cur.version_no}` : '—'], [tx('الإصدار المعتمد'), versions.find((v) => v.id === s.approved_version_id) ? `V${versions.find((v) => v.id === s.approved_version_id)!.version_no}` : '—'],
+            [tx('عدد الألوان'), String((cur?.colors ?? []).length)], [tx('مسؤول المتابعة'), s.follow_up_name ?? '—'],
             [tx('موعد المتابعة'), s.follow_up_date ? fmtDate(s.follow_up_date) : '—'], [tx('الإنجاز المتوقع'), s.expected_date ? fmtDate(s.expected_date) : '—'],
             [tx('مكان العينة'), s.storage_location || '—'], [tx('الحائز الحالي'), s.holder_name ?? s.holder_department ?? '—'],
-            [tx('المراحل المطلوبة'), s.required_stages.length ? s.required_stages.map((x: string) => `${STAGE_LABELS[x]}${s.done_stages.includes(x) ? ' ✓' : ''}`).join('، ') : '—'],
-            [tx('الطلبيات المرتبطة'), d.orders.length ? d.orders.map((o) => o.order_no).join('، ') : '—'],
+            [tx('المراحل المطلوبة'), (s.required_stages ?? []).length ? (s.required_stages ?? []).map((x: string) => `${STAGE_LABELS[x] ?? x}${(s.done_stages ?? []).includes(x) ? ' ✓' : ''}`).join('، ') : '—'],
+            [tx('الطلبيات المرتبطة'), orders.length ? orders.map((o) => o.order_no).join('، ') : '—'],
           ] as Array<[string, string]>).map(([k, v]) => (<div key={k} className="rounded-lg bg-slate-50 p-2"><div className="text-xs text-slate-500">{k}</div><div className="font-bold">{v}</div></div>))}
           {s.description && <div className="rounded-lg bg-slate-50 p-2 md:col-span-2"><div className="text-xs text-slate-500">{tx('الوصف والملاحظات')}</div>{s.description}</div>}
         </div>)}

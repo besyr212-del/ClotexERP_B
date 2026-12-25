@@ -287,6 +287,7 @@ export async function apiFetch<T>(
     response = await fetch(url, {
       ...fetchOptions,
       headers,
+      cache: fetchOptions.cache ?? (vKey && method === 'GET' ? 'no-store' : undefined),
       signal: fetchOptions.signal ?? timeoutController?.signal,
     });
   } catch (error) {

@@ -80,15 +80,17 @@ export function MetricsDashboard({ m, linked, prefs, attention, analytics, liqui
   onTab: (t: string) => void; branchId?: string; scope: api.Scope;
 }) {
   const { i18n: reactI18n } = useTranslation();
-  const isTr = (reactI18n.language || i18n.language || '').startsWith('tr');
+  const isTr = (reactI18n?.language || i18n?.language || '').startsWith('tr');
   const L = (arText: string, trText: string) => (isTr ? trText : arText);
   const { sections, hidden } = applyPrefs(prefs);
   const show = (id: string) => !hidden.has(id);
-  const cust = m.balances.customers, sup = m.balances.suppliers;
+  const cust = m.balances?.customers ?? [], sup = m.balances?.suppliers ?? [];
+  const qtyCur = m.sales?.quantity?.current ?? { meters: 0, kg: 0, invoices: 0 };
+  const qtyPrev = m.sales?.quantity?.previous ?? { meters: 0, kg: 0, invoices: 0 };
   const cmp = analytics?.cashMovement;
   const rcpt = (cmp?.current ?? []).map((r) => ({ currency: r.currency, total: r.receipts })), pay = (cmp?.current ?? []).map((r) => ({ currency: r.currency, total: r.payments }));
   const rcptPrev = (cmp?.previous ?? []).map((r) => ({ currency: r.currency, total: r.receipts })), payPrev = (cmp?.previous ?? []).map((r) => ({ currency: r.currency, total: r.payments }));
-  const avKg = analytics?.inventoryByStatus.find((s) => s.status === 'AVAILABLE')?.kg;
+  const avKg = analytics?.inventoryByStatus?.find((s) => s.status === 'AVAILABLE')?.kg;
   const salesTone = (rows: Money[], prev: Money[]): Tone => { const d = rows.map((r) => deltaOf(rows, prev, r.currency)).filter(Boolean); return d.length && d.every((x) => x!.dir === 'up') ? 'good' : 'neutral'; };
   const hasData = (rows: Money[]) => rows.some((r) => Math.abs(r.total) > 0.004);
   const ccyList = (...lists: Array<Array<{ currency: string }>>) => [...new Set(lists.flatMap((l) => l.map((x) => x.currency)))].sort();
@@ -97,9 +99,9 @@ export function MetricsDashboard({ m, linked, prefs, attention, analytics, liqui
   const body: Record<string, ReactNode[]> = {
     summary: [
       show('sales') && <Tile key="sales" label={L('المبيعات (الفترة)', 'Satışlar (Dönem)')} href="/invoices/sales" tone={salesTone(m.sales.current, m.sales.previous)} wide={m.sales.current.length > 1} hint={hasData(m.sales.previous) ? L('مقارنة بالفترة السابقة', 'Önceki dönemle karşılaştırma') : L('لا مقارنة: لا مبيعات سابقة', 'Karşılaştırma yok: önceki satış yok')}><MoneyLines rows={m.sales.current} deltaAgainst={m.sales.previous} /></Tile>,
-      show('salesMeters') && <Tile key="salesMeters" label={L('المبيعات بالمتر (الفترة)', 'Metre Satışları (Dönem)')} href="/invoices/sales" tone={m.sales.quantity.current.meters > m.sales.quantity.previous.meters && m.sales.quantity.previous.meters > 0 ? 'good' : 'neutral'} hint={`${m.sales.quantity.current.invoices} ${L('فاتورة', 'fatura')}${m.sales.quantity.current.kg > 0 ? ` · ${L('بالكيلو', 'kg')}: ${nf(m.sales.quantity.current.kg, 1)} kg` : ''}`}>
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2"><span className="num text-[.98rem] font-extrabold">{nf(m.sales.quantity.current.meters, 1)}<span className="u">{isTr ? 'm' : 'م'}</span></span>
-          {m.sales.quantity.previous.meters > 0 && (() => { const d = ((m.sales.quantity.current.meters - m.sales.quantity.previous.meters) / m.sales.quantity.previous.meters) * 100; return <span className={`text-[.68rem] font-bold ${d >= 0 ? 'cx-up' : 'cx-down'}`}>{d >= 0 ? '▲' : '▼'} {nf(Math.abs(d), 1)}%</span>; })()}</div>
+      show('salesMeters') && <Tile key="salesMeters" label={L('المبيعات بالمتر (الفترة)', 'Metre Satışları (Dönem)')} href="/invoices/sales" tone={qtyCur.meters > qtyPrev.meters && qtyPrev.meters > 0 ? 'good' : 'neutral'} hint={`${qtyCur.invoices} ${L('فاتورة', 'fatura')}${(qtyCur.kg ?? 0) > 0 ? ` · ${L('بالكيلو', 'kg')}: ${nf(qtyCur.kg ?? 0, 1)} kg` : ''}`}>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2"><span className="num text-[.98rem] font-extrabold">{nf(qtyCur.meters, 1)}<span className="u">{isTr ? 'm' : 'م'}</span></span>
+          {qtyPrev.meters > 0 && (() => { const d = ((qtyCur.meters - qtyPrev.meters) / qtyPrev.meters) * 100; return <span className={`text-[.68rem] font-bold ${d >= 0 ? 'cx-up' : 'cx-down'}`}>{d >= 0 ? '▲' : '▼'} {nf(Math.abs(d), 1)}%</span>; })()}</div>
       </Tile>,
       show('purchases') && <Tile key="purchases" label={L('المشتريات (الفترة)', 'Alımlar (Dönem)')} href="/invoices/purchases" wide={m.purchases.current.length > 1} hint={hasData(m.purchases.previous) ? L('مقارنة بالفترة السابقة', 'Önceki dönemle karşılaştırma') : undefined}><MoneyLines rows={m.purchases.current} deltaAgainst={m.purchases.previous} /></Tile>,
       show('cash') && <Tile key="cash" label={L('أرصدة الصناديق (الآن)', 'Kasa Bakiyeleri (Şimdi)')} href="/treasury/safes" wide={m.cash.length > 1}><MoneyLines rows={m.cash} /></Tile>,
@@ -277,16 +279,16 @@ function OrderFollowUpSection() {
   }, []);
   if (hidden) return null;
   const c = rep?.counts;
-  const pendingSamples = rep ? Object.entries(rep.samples.byStatus).filter(([k]) => !['APPROVED', 'REJECTED', 'CONVERTED', 'NO_RESPONSE', 'ARCHIVED'].includes(k)).reduce((a, [, n]) => a + n, 0) : 0;
+  const pendingSamples = rep ? Object.entries(rep.samples?.byStatus ?? {}).filter(([k]) => !['APPROVED', 'REJECTED', 'CONVERTED', 'NO_RESPONSE', 'ARCHIVED'].includes(k)).reduce((a, [, n]) => a + n, 0) : 0;
   return <Section title={tx('متابعة الطلبيات والعينات')} badge={c && (c.overdue > 0 || awaiting > 0) ? { text: tx('يوجد ما يحتاج متابعة'), tone: 'bad' } : undefined}>
-    {!rep ? <p className="cx-muted text-xs">{tx('جارٍ التحميل…')}</p> : <div className="cx-grid">
-      <Tile label={tx('بنود متأخرة')} href="/orders" value={c!.overdue} tone={c!.overdue ? 'bad' : 'neutral'} />
-      <Tile label={tx('قد تتأخر')} href="/orders" value={c!.atRisk} tone={c!.atRisk ? 'warn' : 'neutral'} />
-      <Tile label={tx('تحتاج تصنيعاً')} href="/orders" value={c!.needsManufacture} />
-      <Tile label={tx('جاهزة جزئياً')} href="/orders" value={c!.partlyReady} />
-      <Tile label={tx('خارج السماحية')} href="/orders" value={c!.outOfTolerance} tone={c!.outOfTolerance ? 'warn' : 'neutral'} />
+    {!rep || !c ? <p className="cx-muted text-xs">{tx('جارٍ التحميل…')}</p> : <div className="cx-grid">
+      <Tile label={tx('بنود متأخرة')} href="/orders" value={c.overdue} tone={c.overdue ? 'bad' : 'neutral'} />
+      <Tile label={tx('قد تتأخر')} href="/orders" value={c.atRisk} tone={c.atRisk ? 'warn' : 'neutral'} />
+      <Tile label={tx('تحتاج تصنيعاً')} href="/orders" value={c.needsManufacture} />
+      <Tile label={tx('جاهزة جزئياً')} href="/orders" value={c.partlyReady} />
+      <Tile label={tx('خارج السماحية')} href="/orders" value={c.outOfTolerance} tone={c.outOfTolerance ? 'warn' : 'neutral'} />
       <Tile label={tx('طلبيات بانتظار مراجعة المرش')} href="/orders" value={awaiting} tone={awaiting ? 'warn' : 'neutral'} />
-      <Tile label={tx('بانتظار اعتماد عينة')} href="/samples" value={c!.awaitingSample} />
+      <Tile label={tx('بانتظار اعتماد عينة')} href="/samples" value={c.awaitingSample} />
       <Tile label={tx('عينات قيد العمل')} href="/samples" value={pendingSamples} />
     </div>}
   </Section>;

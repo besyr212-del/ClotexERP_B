@@ -66,6 +66,10 @@ function formatCell(col: ReportColumnDef, value: unknown): string {
     if (!Number.isNaN(d.getTime())) return fmtDate(d);
   }
   if (typeof value === 'object') return JSON.stringify(value);
+  if (col.key === 'source_type') {
+    if (value === 'STOCK_CUT') return 'قص مخزني';
+    if (value === 'SALE_CUT') return 'قص بيع';
+  }
   return String(value);
 }
 
