@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { ReactNode } from 'react';
 import { nf } from './kit';
 
@@ -25,6 +26,8 @@ const W = 320, H = 150, PL = 38, PR = 8, PT = 10, PB = 22;
 
 /** منحنى خطوط (نقاط فعلية فقط). */
 export function LineChart({ series, unit }: { series: LineSeries[]; unit: string }) {
+  const { i18n } = useTranslation();
+  const isTr = (i18n?.language || '').startsWith('tr');
   const [hover, setHover] = useState<number | null>(null);
   const xs = [...new Set(series.flatMap((s) => s.points.map((p) => p.x)))].sort();
   const max = Math.max(1, ...series.flatMap((s) => s.points.map((p) => p.y)));
@@ -32,7 +35,7 @@ export function LineChart({ series, unit }: { series: LineSeries[]; unit: string
   const sy = (v: number) => PT + (1 - v / max) * (H - PT - PB);
   const ticks = [0, 0.5, 1].map((f) => f * max);
   return <div dir="ltr">
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: 230 }} role="img" aria-label="منحنى">
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: 230 }} role="img" aria-label={isTr ? 'Grafik' : 'منحنى'}>
       {ticks.map((t) => <g key={t}><line x1={PL} x2={W - PR} y1={sy(t)} y2={sy(t)} stroke="#e3e8ec" /><text x={PL - 4} y={sy(t) + 3} fontSize="8" textAnchor="end" fill="#66767f">{nf(t, t >= 100 ? 0 : 1)}</text></g>)}
       {series.map((s) => {
         const pts = xs.map((x, i) => ({ i, p: s.points.find((q) => q.x === x) })).filter((q) => q.p);
@@ -44,7 +47,7 @@ export function LineChart({ series, unit }: { series: LineSeries[]; unit: string
       {xs.map((x, i) => (xs.length <= 8 || i % Math.ceil(xs.length / 6) === 0) && <text key={x} x={sx(i)} y={H - 6} fontSize="8" textAnchor="middle" fill="#66767f">{x.slice(5)}</text>)}
       {xs.map((x, i) => <rect key={x} x={sx(i) - 8} y={0} width={16} height={H} fill="transparent" onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} onClick={() => setHover(i)} />)}
     </svg>
-    <div className="flex flex-wrap items-center gap-3 text-[.7rem]" dir="rtl">
+    <div className="flex flex-wrap items-center gap-3 text-[.7rem]" dir={isTr ? 'ltr' : 'rtl'}>
       {series.map((s) => <span key={s.name} className="flex items-center gap-1"><i className="inline-block h-2 w-2 rounded-full" style={{ background: s.color }} />{s.name}</span>)}
       {hover !== null && <span className="cx-muted num">{xs[hover]} · {series.map((s) => `${s.name} ${nf(s.points.find((p) => p.x === xs[hover])?.y ?? 0, 2)} ${unit}`).join(' · ')}</span>}
     </div>

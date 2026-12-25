@@ -186,8 +186,13 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
     {canReceive&&data.batches.length>0&&<Link data-testid="resend-to-supplier" className="inline-block rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-800" to={`/purchases/external-jobs/processing/new?previousJobId=${jobId}&rework=1`}>إعادة إرسال أتواب لنفس المصبغة (إعادة تحضير / تبديل)</Link>}
     {tab !== 'pricing' ? <>
       {tab==='overview'&&<>
-      <div className="overflow-auto"><table className="w-full text-sm"><thead><tr>{[lifecycleT('lifecycle.itemColumn'),lifecycleT('lifecycle.rollColumn'),lifecycleT('lifecycle.sentColumn'),lifecycleT('lifecycle.receivedColumn'),lifecycleT('lifecycle.remainingColumn'),lifecycleT('lifecycle.shortageColumn')].map(h => <th key={h}>{h}</th>)}</tr></thead>
-        <tbody>{data.lines.map(l => <tr key={l.id}><td>{l.item_name} / {l.internal_code}<p className="text-xs text-indigo-700">{l.customer_order_no ? `${l.customer_order_no} / ${l.customer_order_line_no ?? ''}` : lifecycleT('traceability.stock')}</p></td><td>{l.color_name} / {l.roll_no} / {l.sent_barcode}</td><td>{l.sent_length_m} / {l.sent_weight_display ?? lifecycleT('lifecycle.unknown')}</td><td>{legacyAggregate ? lifecycleT('lifecycle.legacyUnallocated') : l.returned_m}</td><td>{legacyAggregate ? lifecycleT('lifecycle.legacyUnallocated') : remaining(l).toFixed(3)}</td><td>{legacyAggregate ? lifecycleT('lifecycle.legacyUnallocated') : l.shortage_m}</td></tr>)}</tbody></table></div>
+      <div className="overflow-auto"><table className="w-full text-sm"><thead><tr>{(isKgJob
+        ? [lifecycleT('lifecycle.itemColumn'), lifecycleT('lifecycle.rollColumn'), 'المرسل (كغ)', 'المستلم (كغ)', 'المتبقي (كغ)', 'النقص المعتمد (كغ)']
+        : [lifecycleT('lifecycle.itemColumn'), lifecycleT('lifecycle.rollColumn'), lifecycleT('lifecycle.sentColumn'), lifecycleT('lifecycle.receivedColumn'), lifecycleT('lifecycle.remainingColumn'), lifecycleT('lifecycle.shortageColumn')]).map(h => <th key={h}>{h}</th>)}</tr></thead>
+        <tbody>{data.lines.map(l => {
+          const lineIsKg = isKgJob || (l as { entry_basis?: string; sent_entry_basis?: string }).entry_basis === 'WEIGHT' || (l as { sent_entry_basis?: string }).sent_entry_basis === 'WEIGHT';
+          return <tr key={l.id}><td>{l.item_name} / {l.internal_code}<p className="text-xs text-indigo-700">{l.customer_order_no ? `${l.customer_order_no} / ${l.customer_order_line_no ?? ''}` : lifecycleT('traceability.stock')}</p></td><td>{l.color_name} / {l.roll_no} / {l.sent_barcode}</td><td>{lineIsKg ? `${l.sent_weight_display ?? l.sent_length_m} كغ` : `${l.sent_length_m} / ${l.sent_weight_display ?? lifecycleT('lifecycle.unknown')}`}</td><td>{legacyAggregate ? lifecycleT('lifecycle.legacyUnallocated') : l.returned_m}</td><td>{legacyAggregate ? lifecycleT('lifecycle.legacyUnallocated') : remaining(l).toFixed(3)}</td><td>{legacyAggregate ? lifecycleT('lifecycle.legacyUnallocated') : l.shortage_m}</td></tr>;
+        })}</tbody></table></div>
       <h4 className="font-bold">{lifecycleT('lifecycle.servicesTitle')}</h4>
       {data.services.map((s) => {
         const sentKg = data.lines.reduce((n, l) => n + Number((l as unknown as { sent_weight_kg?: string | number | null }).sent_weight_kg ?? 0), 0);
@@ -302,7 +307,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
               </tbody>
               <tfoot>
                 <tr className="border-t bg-slate-100 font-bold">
-                  <td className="p-2" colSpan={(itemChoices.length > 1 ? 1 : 0) + (targetChoices.length > 1 ? 1 : 0) + 1}>{lifecycleT('lifecycle.reviewPrefix')}{rows.length}{lifecycleT('lifecycle.rollsSuffix')}{enteredTotal.toFixed(3)}{lifecycleT('lifecycle.metersSeparator')}</td>
+                  <td className="p-2" colSpan={(itemChoices.length > 1 ? 1 : 0) + (targetChoices.length > 1 ? 1 : 0) + 1}>{lifecycleT('lifecycle.reviewPrefix')}{rows.length}{lifecycleT('lifecycle.rollsSuffix')}{enteredTotal.toFixed(3)}{isKgJob ? ' كغ' : lifecycleT('lifecycle.metersSeparator')}</td>
                   <td className="p-2">{rows.reduce((n,r)=>n+Number(r.weightKg||0),0).toFixed(3)}{lifecycleT('lifecycle.weightNote')}</td>
                   <td colSpan={7}></td>
                 </tr>

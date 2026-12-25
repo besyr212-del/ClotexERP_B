@@ -178,7 +178,7 @@ export function MetricsDashboard({ m, linked, prefs, attention, analytics, liqui
     <SectionErrorBoundary title={isTr ? '8) Geçmiş ve Yeni Müşteri Ekstreleri' : '8) كشوف العملاء التاريخية والجديدة'}><StatementHistoryPanel scope={scope} branchId={branchId} from={m.period.from} to={m.period.to} /></SectionErrorBoundary>
     {m.unavailable.length > 0 && <details className="cx-card p-3 text-xs"><summary className="cursor-pointer font-bold">{L(`مؤشرات غير متاحة حالياً (${m.unavailable.length}) — السبب والمتطلب الناقص، ولا نعرض أرقاماً بديلة`, `Şu an kullanılamayan göstergeler (${m.unavailable.length}) — neden ve eksik gereksinim; yedek rakam gösterilmez`)}</summary>
       <ul className="mt-2 list-disc space-y-1 pe-5 cx-muted">{m.unavailable.map((u) => <li key={u.key}><b>{u.label}:</b> {u.reason}</li>)}</ul></details>}
-    <p className="cx-muted text-[.7rem]">{L('البيانات حتى', 'Veri tarihi:')} {when(new Date().toISOString())} · {L('الأرصدة القائمة بتاريخ اليوم، أما مؤشرات الحركة فخلال الفترة المختارة', 'Mevcut bakiyeler bugüne aittir; hareket göstergeleri seçili dönem içindir')} ({m.period.label}: {m.period.from} → {m.period.to}).{scope === 'owner' && branchId ? '' : ''}</p>
+    <p className="cx-muted text-[.7rem]">{L('البيانات حتى', 'Veri tarihi:')} {when(new Date().toISOString())} · {L('الأرصدة القائمة بتاريخ اليوم، أما مؤشرات الحركة فخلال الفترة المختارة', 'Mevcut bakiyeler bugüne aittir; hareket göstergeleri seçili dönem içindir')} ({isTr ? (({ 'اليوم': 'Bugün', 'أمس': 'Dün', 'هذا الأسبوع': 'Bu Hafta', 'هذا الشهر': 'Bu Ay', 'هذه السنة': 'Bu Yıl', 'فترة مخصصة': 'Özel Dönem' } as Record<string, string>)[m.period.label] ?? m.period.label) : m.period.label}: {m.period.from} → {m.period.to}).{scope === 'owner' && branchId ? '' : ''}</p>
   </div></LinkCtx.Provider>;
 }
 
@@ -224,7 +224,7 @@ function FinanceCharts({ a, liquidity }: { a?: Analytics | null; liquidity?: Liq
   const liqCcys = [...new Set((liquidity?.horizons ?? []).flatMap((h) => h.byCurrency.map((c) => c.currency)))].sort();
   const cur = liqCcys.includes(ccy) ? ccy : liqCcys[0] ?? '';
   return <div className="cx-charts mt-3">
-    <ChartCard title={L('تقادم ديون العملاء', 'Müşteri Borç Yaşlandırması')} note={a?.agingNote} empty={a && !a.customerAging.length ? L('لا ديون مستحقة على العملاء.', 'Vadesi gelmiş müşteri borcu yok.') : !a ? L('جارٍ التحميل…', 'Yükleniyor…') : undefined}>
+    <ChartCard title={L('تقادم ديون العملاء', 'Müşteri Borç Yaşlandırması')} note={isTr ? (a?.agingNote ? 'Yaşlandırma, kayıtlı vade tarihi bulunmadığından fatura tarihinden kalan tutara göre hesaplanır; açık faturalarla açıklanamayan bakiye «Dağıtılmamış» altında gösterilir.' : undefined) : a?.agingNote} empty={a && !a.customerAging.length ? L('لا ديون مستحقة على العملاء.', 'Vadesi gelmiş müşteri borcu yok.') : !a ? L('جارٍ التحميل…', 'Yükleniyor…') : undefined}>
       {a && <div className="space-y-3">{a.customerAging.map((g) => <div key={g.currency}><div className="mb-1 text-xs font-bold">{g.currency}</div>
         <HBars stacked legend={['0–30', '31–60', '61–90', '+90', L('غير مخصّص', 'Dağıtılmamış')]} unit={g.currency} items={[{ label: L('الديون حسب العمر (يوم)', 'Yaşa Göre Borçlar (gün)'), values: [g.d0_30, g.d31_60, g.d61_90, g.d90plus, Math.max(0, g.unallocated)] }]} /></div>)}</div>}
     </ChartCard>
