@@ -44,9 +44,9 @@ export const AiAssistantLauncher: React.FC = () => {
         }}
         aria-label="مساعد CLOTEX الذكي"
         title="مساعد CLOTEX الذكي"
-        className="fixed bottom-4 left-[5.25rem] z-[1100] flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white shadow-xl transition hover:brightness-110 print:hidden"
+        className="fixed bottom-14 left-1.5 z-[1100] flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white shadow-lg transition hover:brightness-110 print:hidden md:bottom-4 md:left-[5.25rem] md:h-14 md:w-14 md:shadow-xl"
       >
-        <Sparkles className="h-6 w-6" />
+        <Sparkles className="h-4 w-4 md:h-6 md:w-6" />
       </button>
     </>
   );

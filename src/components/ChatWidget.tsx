@@ -124,7 +124,7 @@ export const ChatWidget: React.FC = () => {
   };
 
   return (
-    <div className="fixed bottom-4 left-4 z-[1100] print:hidden" dir="rtl">
+    <div className="fixed bottom-2.5 left-1.5 z-[1100] print:hidden md:bottom-4 md:left-4" dir="rtl">
       {open && (
         <div className="mb-3 flex h-[min(520px,calc(100vh-6rem))] w-[min(360px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
           <div className="flex items-center justify-between bg-indigo-600 px-4 py-3 text-white">
@@ -240,9 +240,9 @@ export const ChatWidget: React.FC = () => {
           setOpen((v) => !v);
         }}
         aria-label="المحادثات"
-        className="relative flex h-14 w-14 items-center justify-center rounded-full bg-indigo-600 text-white shadow-xl transition hover:bg-indigo-700"
+        className="relative flex h-9 w-9 items-center justify-center rounded-full bg-indigo-600/90 text-white shadow-lg backdrop-blur transition hover:bg-indigo-700 md:h-14 md:w-14 md:bg-indigo-600 md:shadow-xl"
       >
-        {open ? <X className="h-6 w-6" /> : <MessageCircle className="h-6 w-6" />}
+        {open ? <X className="h-4 w-4 md:h-6 md:w-6" /> : <MessageCircle className="h-4 w-4 md:h-6 md:w-6" />}
         {!open && unreadTotal > 0 && (
           <span className="absolute -right-1 -top-1 min-w-[1.25rem] rounded-full bg-rose-500 px-1 text-center text-[11px] font-black leading-5 text-white">
             {unreadTotal > 99 ? '99+' : unreadTotal}

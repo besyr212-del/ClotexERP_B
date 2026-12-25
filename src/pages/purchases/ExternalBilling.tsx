@@ -406,7 +406,219 @@ export const ExternalBilling = () => {
         {l.status === 'EXCLUDED' && <button type="button" disabled={busy} className="mt-1 block w-full rounded border bg-white px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 hover:bg-indigo-50" onClick={() => void act(() => excludeBilling([l.id], false, ''), 'أُعيدت الخدمة للتسعير')}>استعادة الخدمة</button>}</td>
     </tr>; };
 
-  return <div className="mx-auto max-w-[1440px] space-y-3 pb-24" dir="rtl">
+  const mobileCardOf = (l: BillingLine) => {
+    const e = ed(l);
+    const editable = l.status === 'PENDING' || l.status === 'PRICED';
+    const total = Number(e.qty) * Number(e.price);
+    const diff = hasDiff(l);
+    const ccyMismatch = editable && !branch.locked && e.cur !== branch.currency;
+    return (
+      <div
+        key={l.id}
+        data-testid="billing-mobile-card"
+        className={`space-y-2.5 p-3 text-xs transition ${l.status === 'EXCLUDED' ? 'opacity-60 bg-slate-50' : ''} ${diff ? 'bg-amber-50/70' : ''} ${sel.has(l.id) ? 'bg-indigo-50/40' : ''}`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 items-start gap-2">
+            <input
+              type="checkbox"
+              aria-label={`تحديد ${l.service_name}`}
+              checked={sel.has(l.id)}
+              onChange={() => toggle(l.id)}
+              className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600"
+            />
+            <div className="min-w-0">
+              <b className="block break-words text-slate-900">
+                {l.item_name ?? (l.origin === 'BILLING_ADDED' ? (l.scope_type === 'DOC' ? 'كامل المستند' : l.scope_type === 'COLOR' ? 'متعدد الخامات (حسب اللون)' : 'متعدد الخامات') : '—')}
+              </b>
+              {l.item_name && (
+                <span className="mt-0.5 inline-block rounded bg-slate-100 px-1.5 font-mono text-[10px] font-bold text-slate-700" title="كود الدسان">
+                  دسان {l.item_design_code || l.item_code || '—'}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="shrink-0 text-left">
+            <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${STATUS[l.status].c}`}>{STATUS[l.status].t}</span>
+            {l.invoice_no && <div className="mt-0.5 font-mono text-[10px] font-bold text-emerald-700">{l.invoice_no}</div>}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px]">
+          <span>
+            <span className="text-slate-500">الخدمة: </span>
+            <b className={l.approved_service_id ? 'text-amber-800' : 'text-slate-900'}>{l.billed_service_name ?? l.service_name}</b>
+            {diff && <span className="ms-1.5 rounded bg-amber-200 px-1 text-[10px] font-bold text-amber-900">اختلاف — راجع</span>}
+          </span>
+          {l.suggested_price != null && (
+            <span className="font-mono text-[10px] font-semibold text-indigo-700">
+              مقترح: {nf(l.suggested_price, 4)} {l.suggested_currency ?? branch.currency}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="mb-1 block text-[10px] font-bold text-slate-500">الكمية ({UNIT_LABEL[l.pricing_unit]})</label>
+            {editable ? (
+              <input
+                type="number"
+                min="0"
+                step="0.001"
+                aria-label="الكمية المستحقة"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs font-bold"
+                value={e.qty}
+                onChange={(ev) => setE(l, { qty: ev.target.value })}
+              />
+            ) : (
+              <div className="flex h-9 items-center rounded-lg border border-slate-100 bg-slate-50 px-2.5 font-mono text-xs font-bold text-slate-800">
+                {nf(l.billable_qty, 1)}
+              </div>
+            )}
+          </div>
+          <div>
+            <label className="mb-1 block text-[10px] font-bold text-slate-500">سعر الوحدة</label>
+            {editable ? (
+              <input
+                type="number"
+                min="0"
+                step="0.0001"
+                aria-label="السعر الفعلي"
+                placeholder="0.00"
+                className="h-9 w-full rounded-lg border border-indigo-300 bg-white px-2.5 font-mono text-xs font-bold focus:border-indigo-500 focus:outline-none"
+                value={e.price}
+                onChange={(ev) => setE(l, { price: ev.target.value })}
+              />
+            ) : (
+              <div className="flex h-9 items-center rounded-lg border border-slate-100 bg-slate-50 px-2.5 font-mono text-xs font-bold text-slate-800">
+                {nf(l.unit_price, 4)}
+              </div>
+            )}
+          </div>
+          <div>
+            <label className="mb-1 block text-[10px] font-bold text-slate-500">العملة</label>
+            {editable ? (
+              <>
+                <select
+                  aria-label="العملة"
+                  disabled={branch.locked}
+                  className={`h-9 w-full rounded-lg border px-2 font-mono text-xs font-bold ${ccyMismatch ? 'border-amber-400 bg-amber-50 text-amber-900' : branch.locked ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-slate-200 bg-white text-slate-800'}`}
+                  value={e.cur}
+                  onChange={(ev) => setE(l, { cur: ev.target.value })}
+                >
+                  {SUPPORTED_CURRENCIES.filter((c) => !branch.locked || c.code === branch.currency).map((c) => <option key={c.code}>{c.code}</option>)}
+                </select>
+                {ccyMismatch && (
+                  <div data-testid="currency-mismatch-badge" className="mt-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                    ⚠️ مخالفة ({branch.currency})
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="flex h-9 items-center rounded-lg border border-slate-100 bg-slate-50 px-2.5 font-mono text-xs font-bold text-slate-800">
+                {l.currency_code ?? branch.currency}
+              </div>
+            )}
+          </div>
+          <div>
+            <label className="mb-1 block text-[10px] font-bold text-slate-500">الإجمالي</label>
+            <div className="flex h-9 items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 font-mono text-xs font-black text-emerald-950">
+              <span>{editable ? (Number.isFinite(total) ? nf(total) : '—') : nf(l.total)}</span>
+              <span className="text-[10px] font-bold text-emerald-700">{editable ? e.cur : (l.currency_code ?? branch.currency)}</span>
+            </div>
+          </div>
+          {editable && Number(e.qty) !== l.billable_qty && (
+            <div className="col-span-2">
+              <input
+                placeholder="سبب الاختلاف (مطلوب)"
+                className="w-full rounded-lg border border-amber-400 bg-white px-2.5 py-1.5 text-[11px]"
+                value={e.reason}
+                onChange={(ev) => setE(l, { reason: ev.target.value })}
+              />
+            </div>
+          )}
+          {l.tooth_unit_price != null && l.fabric_item_id && (
+            <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-[10px] text-indigo-900">
+              <span>سعر السن {nf(l.tooth_unit_price, 4)} × عدد السن</span>
+              {editable && (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    aria-label="عدد السن"
+                    className="w-16 rounded border bg-white px-1.5 py-0.5 font-mono"
+                    value={tooth[l.id] ?? (l.tooth_count != null ? String(l.tooth_count) : '')}
+                    onChange={(ev) => setTooth((t) => ({ ...t, [l.id]: ev.target.value }))}
+                  />
+                  <button
+                    type="button"
+                    className="rounded border bg-white px-2 py-0.5 font-bold"
+                    onClick={() => void act(async () => { await putToothCounts(l.job_id, [{ fabricItemId: l.fabric_item_id as string, toothCount: Number(tooth[l.id] ?? l.tooth_count) || null }]); setTooth((t) => { const n = { ...t }; delete n[l.id]; return n; }); }, 'حُدِّث عدد السن وسعر المتر المقترح')}
+                  >
+                    حفظ
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2">
+            {editable && (
+              <label className="flex items-center gap-1.5 text-slate-600">
+                <input type="checkbox" checked={e.save} onChange={(ev) => setE(l, { save: ev.target.checked })} />
+                حفظه كسعر المورد
+              </label>
+            )}
+            {editable && l.last_price && (
+              <button
+                type="button"
+                className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${l.last_price.sameItem ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : 'border-amber-300 bg-amber-50 text-amber-800'}`}
+                onClick={() => setE(l, { price: String(l.last_price!.price), cur: branch.locked ? branch.currency : l.last_price!.currency })}
+              >
+                آخر سعر {nf(l.last_price.price, 4)} {l.last_price.currency}
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            {editable && (
+              <>
+                <button
+                  type="button"
+                  className="rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-indigo-700 hover:bg-indigo-50"
+                  onClick={() => setSvcEdit({ line: l, serviceId: '', reason: '' })}
+                >
+                  تغيير الخدمة
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-bold text-rose-700 hover:bg-rose-100"
+                  onClick={() => setCancelDlg({ line: l, reason: '' })}
+                >
+                  إلغاء الخدمة
+                </button>
+              </>
+            )}
+            {l.status === 'EXCLUDED' && (
+              <button
+                type="button"
+                disabled={busy}
+                className="rounded border bg-white px-2 py-1 text-[10px] font-bold text-indigo-700 hover:bg-indigo-50"
+                onClick={() => void act(() => excludeBilling([l.id], false, ''), 'أُعيدت الخدمة للتسعير')}
+              >
+                استعادة الخدمة
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return <div className="mx-auto max-w-[1440px] space-y-3 pb-24 max-md:pl-8" dir="rtl">
     <header className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-xl sm:text-2xl font-black text-slate-900">مركز تسعير وفوترة المصنعية الخارجية</h1>
@@ -529,7 +741,12 @@ export const ExternalBilling = () => {
               </div>
               {isOpen && (
                 <div className="border-t border-slate-200">
-                  <div className="overflow-x-auto">
+                  {expMode === 'SUMMARY' && (
+                    <div className="divide-y divide-slate-200 md:hidden" data-testid="billing-mobile-cards">
+                      {g.ls.map((l) => mobileCardOf(l))}
+                    </div>
+                  )}
+                  <div className={expMode === 'SUMMARY' ? 'hidden md:block overflow-x-auto' : 'overflow-x-auto'}>
                     <table className="w-full min-w-[1180px] text-[11px]">
                       <thead className="bg-slate-50 text-slate-600">
                         <tr>
@@ -567,7 +784,7 @@ export const ExternalBilling = () => {
       {sel.size > 0 && (
         <div
           data-testid="sticky-bulk-bar"
-          className="fixed inset-x-3 bottom-20 z-40 mx-auto max-w-[1440px] space-y-2 rounded-2xl border border-indigo-300 bg-white/95 p-3 text-xs shadow-2xl backdrop-blur sm:bottom-3 sm:rtl:left-20 sm:ltr:right-20"
+          className="fixed right-3 left-12 bottom-3 z-40 mx-auto max-w-[1440px] space-y-2 rounded-2xl border border-indigo-300 bg-white/95 p-3 text-xs shadow-2xl backdrop-blur md:inset-x-3 md:rtl:left-20 md:ltr:right-20"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
