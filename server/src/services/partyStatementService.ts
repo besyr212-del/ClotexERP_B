@@ -14,10 +14,12 @@ export const CHECK_NO_VOUCHER = `NOT EXISTS (SELECT 1 FROM voucher_lines vl WHER
 /** مبلغ الشيك بالدولار بآخر سعر صرف للعملة (الشيك المسجَّل بلا سند لا يحمل سعراً محفوظاً). */
 export const CHECK_AMOUNT_USD = `(CASE WHEN c.currency_code='USD' THEN c.amount ELSE c.amount / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id=c.company_id AND er.currency_code=c.currency_code), 0) END)`;
 
-function voucherCheckSuffix(asOfExpr?: string, fallbackStatus = 'RECEIVED'): string {
-  const stExpr = asOfExpr
-    ? `CASE WHEN c.status IN ('CLEARED','RETURNED') THEN COALESCE((SELECT h.to_status FROM check_status_history h WHERE h.check_id = c.id AND h.changed_at::date <= ${asOfExpr} ORDER BY h.changed_at DESC LIMIT 1), (SELECT h.from_status FROM check_status_history h WHERE h.check_id = c.id AND h.changed_at::date > ${asOfExpr} ORDER BY h.changed_at ASC LIMIT 1), '${fallbackStatus}') ELSE c.status END`
-    : `c.status`;
+function checkStatusAsOfExpr(asOfExpr: string): string {
+  return `COALESCE((SELECT h.to_status FROM check_status_history h WHERE h.check_id = c.id AND h.changed_at::date <= ${asOfExpr} ORDER BY h.changed_at DESC, h.id DESC LIMIT 1), (SELECT h.from_status FROM check_status_history h WHERE h.check_id = c.id AND h.changed_at::date > ${asOfExpr} ORDER BY h.changed_at ASC, h.id ASC LIMIT 1), c.status)`;
+}
+
+function voucherCheckSuffix(asOfExpr?: string, _fallbackStatus = 'RECEIVED'): string {
+  const stExpr = asOfExpr ? checkStatusAsOfExpr(asOfExpr) : `c.status`;
   return `COALESCE((SELECT ' — شيك رقم ' || string_agg(c.check_no || ' / ' || c.bank_name || ' / استحقاق ' || to_char(c.due_date,'YYYY-MM-DD') || ' / القيمة ' || trim(to_char(c.amount,'FM999999999990.00')) || ' ' || c.currency_code || ' / ' || (CASE (${stExpr}) WHEN 'RECEIVED' THEN 'قيد التحصيل (مستلم)' WHEN 'DEPOSITED' THEN 'قيد التحصيل (مودع بالبنك)' WHEN 'CLEARED' THEN 'محصَّل' WHEN 'RETURNED' THEN 'مرتجع' WHEN 'PAID_OUT' THEN 'صادر قيد الصرف' ELSE (${stExpr}) END) || COALESCE(' / ' || NULLIF(c.account_holder_name,''), '') || COALESCE(' / المستفيد ' || NULLIF(c.beneficiary_name,''), ''), '، ') FROM voucher_lines vl JOIN checks c ON c.id = vl.check_id WHERE vl.voucher_id = v.id AND vl.company_id = v.company_id), '')`;
 }
 
@@ -276,7 +278,9 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
     UNION ALL
     -- N-0244: الفلترة على التاريخ الفعّال (الأصلي) للرصيد الافتتاحي المستورد، والتاريخ المرحَّل يبقى معروضاً للتدقيق.
     SELECT j.row_date, j.created_at, 'CUSTOMER_JOURNAL' AS type, CASE WHEN j.origin='OPENING' THEN 'رصيد افتتاحي' ELSE 'قيد مالي' END AS type_label,
-           j.document_no, j.description, j.debit, j.credit, j.currency_code, j.debit AS debit_usd, j.credit AS credit_usd,
+           j.document_no, j.description, j.debit, j.credit, j.currency_code,
+           CASE WHEN UPPER(j.currency_code) = 'USD' THEN j.debit ELSE j.debit / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id = $1 AND UPPER(er.currency_code) = UPPER(j.currency_code) AND er.is_active = true AND er.exchange_rate_to_usd > 0), 0) END AS debit_usd,
+           CASE WHEN UPPER(j.currency_code) = 'USD' THEN j.credit ELSE j.credit / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id = $1 AND UPPER(er.currency_code) = UPPER(j.currency_code) AND er.is_active = true AND er.exchange_rate_to_usd > 0), 0) END AS credit_usd,
            j.source_type, j.source_id, j.status, j.notes, j.origin, CASE WHEN j.row_date <> j.entry_date THEN j.entry_date END AS posted_date
     FROM (
       SELECT ${CUSTOMER_JOURNAL_EFFECTIVE_DATE} AS row_date, je.entry_date, je.created_at,
@@ -390,7 +394,8 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
            CASE je.source_type WHEN 'OPENING' THEN 'رصيد افتتاحي' WHEN 'EXTERNAL_JOB_FEE' THEN 'فاتورة مصنعية' WHEN 'EXTERNAL_JOB_FEE_REVERSAL' THEN 'عكس فاتورة مصنعية' WHEN 'EXTERNAL_JOB_FEE_ADJUSTMENT' THEN 'تسوية فاتورة مصنعية' WHEN 'CUSTODY_SETTLEMENT' THEN 'تسوية عهدة' WHEN 'CUSTODY_SETTLEMENT_REVERSAL' THEN 'عكس تسوية عهدة' WHEN 'CHECK_RETURN' THEN 'شيك مظهّر مرتجع — إعادة الذمة' WHEN 'MANUAL' THEN 'قيد يدوي' ELSE 'تسوية' END AS type_label,
            je.entry_no AS document_no, COALESCE(jl.description, je.description, 'قيد مالي على ذمة المورد') AS description,
            jl.debit AS debit, jl.credit AS credit, jl.currency_code,
-           jl.debit AS debit_usd, jl.credit AS credit_usd,
+           CASE WHEN UPPER(jl.currency_code) = 'USD' THEN jl.debit ELSE jl.debit / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id = jl.company_id AND UPPER(er.currency_code) = UPPER(jl.currency_code) AND er.is_active = true AND er.exchange_rate_to_usd > 0), 0) END AS debit_usd,
+           CASE WHEN UPPER(jl.currency_code) = 'USD' THEN jl.credit ELSE jl.credit / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id = jl.company_id AND UPPER(er.currency_code) = UPPER(jl.currency_code) AND er.is_active = true AND er.exchange_rate_to_usd > 0), 0) END AS credit_usd,
            je.source_type AS source_type, je.id AS source_id, je.status, je.description AS notes,
            CASE WHEN je.source_type='OPENING' THEN 'OPENING' ELSE 'ACTUAL' END AS origin, NULL::date AS posted_date
     FROM journal_lines jl
@@ -511,6 +516,20 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
   // بلا أي تغيير: جمع موحَّد بالدولار عبر كل العملات المختلطة.
   const useOriginalCurrency = Boolean(filters.currency);
 
+  if (!useOriginalCurrency) {
+    const missing = [...openingRows, ...periodRows].filter(
+      (r) => String(r.currency_code || '').toUpperCase() !== 'USD' && (r.debit_usd == null || r.credit_usd == null),
+    );
+    if (missing.length) {
+      const currencies = [...new Set(missing.map((r) => String(r.currency_code || '').toUpperCase()))].join('، ');
+      const docs = missing.slice(0, 5).map((r) => r.document_no).join('، ');
+      throw Object.assign(
+        new Error(`يتعذر توحيد الكشف بعملة USD لعدم وجود سعر صرف فعّال للعملة (${currencies}) — المستندات: ${docs}`),
+        { code: 'MISSING_EXCHANGE_RATE', statusCode: 400 },
+      );
+    }
+  }
+
   let openingBalance = 0;
   openingRows.forEach((row) => {
     const { debit: d, credit: c } = pickStatementRowAmounts(row, useOriginalCurrency);
@@ -568,7 +587,6 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
   let pendingChecks: PendingCheckRow[] = [];
   {
     const voucherType = kind === 'CUSTOMER' ? 'RECEIPT' : 'PAYMENT';
-    const fallbackStatus = kind === 'CUSTOMER' ? 'RECEIVED' : 'PAID_OUT';
     const pendParams: unknown[] = [companyId, partyId, voucherType];
     let pendCond = '';
     let statusCond = `c.status IN ('RECEIVED','DEPOSITED','PAID_OUT')`;
@@ -578,7 +596,7 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
       const toP = `$${pendParams.length}::date`;
       pendCond += ` AND v.voucher_date <= ${toP}`;
       statusCond = `(c.status IN ('RECEIVED','DEPOSITED','PAID_OUT') OR (c.status IN ('CLEARED','RETURNED') AND COALESCE((SELECT min(h.changed_at)::date FROM check_status_history h WHERE h.check_id = c.id AND h.to_status IN ('CLEARED','RETURNED')), c.updated_at::date) > ${toP}))`;
-      statusExpr = `CASE WHEN c.status IN ('CLEARED','RETURNED') THEN COALESCE((SELECT h.to_status FROM check_status_history h WHERE h.check_id = c.id AND h.changed_at::date <= ${toP} ORDER BY h.changed_at DESC LIMIT 1), (SELECT h.from_status FROM check_status_history h WHERE h.check_id = c.id AND h.changed_at::date > ${toP} ORDER BY h.changed_at ASC LIMIT 1), '${fallbackStatus}') ELSE c.status END`;
+      statusExpr = checkStatusAsOfExpr(toP);
     }
     if (filters.currency) { pendParams.push(filters.currency); pendCond += ` AND v.currency_code = $${pendParams.length}`; }
     const pend = await pool.query<{ check_id: string; check_no: string; bank_name: string; due_date: string; status: string; voucher_no: string; currency_code: string; amount: string; amount_usd: string }>(

@@ -208,7 +208,7 @@ export function BatchStatementExportModal({
   useEffect(() => {
     let cancelled = false;
     const apiRows = rows.filter((row) => row.partyId && isUuid(row.partyId));
-    if (!apiRows.length) { setApiPreviews({}); return; }
+    if (!apiRows.length || !branchCurrency) { setApiPreviews({}); return; }
     setApiPreviews((current) => {
       const next = { ...current };
       for (const row of apiRows) next[row.id] = { rowCount: 0, balance: 0, currency: row.currency, loading: true };
@@ -220,7 +220,7 @@ export function BatchStatementExportModal({
         async (row) => {
           try {
             const rg = rangesByParty[row.partyId];
-            const unifiedCur = branchCurrency || 'USD';
+            const unifiedCur = branchCurrency;
             // N-0244: عملة الكشف الموحدة للفرع (مصر EGP، تركيا/سوريا USD بالتحويل المحاسبي المعتمد بلا إسقاط).
             const q = row.mode === 'full'
               ? { period: 'full' as const, ...(unifiedCur === 'EGP' ? { currency: 'EGP' } : {}) }
@@ -251,7 +251,7 @@ export function BatchStatementExportModal({
     }, 250);
     return () => { cancelled = true; window.clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewKey, type]);
+  }, [previewKey, type, branchCurrency]);
 
   const title = type === 'customer' ? t('batchExport.titleCustomers') : t('batchExport.titleSuppliers');
   const partyLabel = type === 'customer' ? t('batchExport.partyLabelCustomer') : t('batchExport.partyLabelSupplier');
@@ -385,7 +385,8 @@ export function BatchStatementExportModal({
             const rg = item.range ?? (await getPartyStatementRanges(type, [item.party.id]))[0];
             const effectiveFrom = item.mode === 'full' ? (rg?.fullFrom ?? item.fromDate) : item.fromDate;
             const effectiveTo = item.mode === 'full' ? (rg?.fullTo ?? item.toDate) : item.toDate;
-            const targetCurrencies = [branchCurrency || 'USD'];
+            if (!branchCurrency) { errs.push(`${labelName}: تعذر تحديد عملة الفرع`); continue; }
+            const targetCurrencies = [branchCurrency];
 
             for (const cur of targetCurrencies) {
               const doc = await loadPartyStatementDocument({

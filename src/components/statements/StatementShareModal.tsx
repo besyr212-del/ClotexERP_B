@@ -91,7 +91,7 @@ export function StatementShareModal(props: StatementShareModalProps) {
       setStyle(resolveStatementShareStyle({ language: u.companyDefaultLanguage, defaultCurrency: u.companyDefaultCurrency }));
       setStatementCurrency(resolveBranchStatementCurrency(u.companyDefaultCurrency));
     }).catch(() => {
-      if (active) setStatementCurrency(resolveBranchStatementCurrency(props.initialCurrency));
+      if (active) setDocError('تعذر تحميل إعدادات الفرع لتحديد عملة الكشف المعتمدة — أعد المحاولة.');
     });
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
