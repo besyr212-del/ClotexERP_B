@@ -46,8 +46,8 @@ import {ColumnCustomizerPopover} from '../components/parties/ColumnCustomizerPop
 import {BranchChequesModal,type ChequeKpiBucket} from '../components/parties/BranchChequesModal';
 
 const T={
-  customers:{title:'أرصدة العملاء',sub:'الرصيد الحقيقي المطابق لكشف الحساب لكل عملة على حدة. مدين = عليه، دائن = له.',owes:'عليه',owed:'له',total1:'إجمالي المدين (على العملاء)',total2:'إجمالي الدائن (للعملاء)',statement:'/customers/statement?customerId=',log:'/customers/log?partyId=',sales:'مبيعات 12 شهراً',party:'العميل',pay:'آخر دفعة منه',promise:'موعد التحصيل',promised:'المبلغ الموعود بتحصيله'},
-  suppliers:{title:'أرصدة الموردين',sub:'الرصيد الحقيقي المطابق لكشف الحساب لكل عملة على حدة. دائن = علينا له، مدين = لنا عنده.',owes:'علينا له',owed:'لنا عنده',total1:'إجمالي المستحق للموردين',total2:'إجمالي المدفوع زيادة (لنا)',statement:'/suppliers/statement?supplierId=',log:'/suppliers/log?partyId=',sales:'مشتريات 12 شهراً',party:'المورد',pay:'آخر دفعة له',promise:'موعد السداد',promised:'المبلغ الموعود بسداده'},
+  customers:{title:'أرصدة العملاء',sub:'الرصيد الحقيقي المطابق لكشف الحساب لكل عملة على حدة. مدين = عليه، دائن = له.',owes:'عليه',owed:'له',total1:'إجمالي المستحق لنا على العملاء',total2:'إجمالي المستحق للعملاء علينا',statement:'/customers/statement?customerId=',log:'/customers/log?partyId=',sales:'مبيعات 12 شهراً',party:'العميل',pay:'آخر دفعة منه',promise:'موعد التحصيل',promised:'المبلغ الموعود بتحصيله'},
+  suppliers:{title:'أرصدة الموردين',sub:'الرصيد الحقيقي المطابق لكشف الحساب لكل عملة على حدة. دائن = علينا له، مدين = لنا عنده.',owes:'علينا له',owed:'لنا عنده',total1:'إجمالي المستحق للموردين علينا',total2:'إجمالي المستحق لنا على الموردين',statement:'/suppliers/statement?supplierId=',log:'/suppliers/log?partyId=',sales:'مشتريات 12 شهراً',party:'المورد',pay:'آخر دفعة له',promise:'موعد السداد',promised:'المبلغ الموعود بسداده'},
 } as const;
 
 const SUPPLIER_SIDE_LABELS:Record<string,string>={
@@ -159,7 +159,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   const groups=useMemo(()=>buildGroups(kind,rows,cols,{currency:currency||undefined,sort,dir}),[kind,rows,cols,currency,sort,dir]);
   const summary=useMemo(()=>(data?.summary??[]).filter(s=>!currency||s.currency===currency),[data,currency]);
   const scopeLabel=kind==='customers'?(scope!=='all'?scopeOpt.label:undefined):(sideFilter?SUPPLIER_SIDE_LABELS[sideFilter]:undefined);
-  const filterText=filtersText([['العملة',currency||undefined],['النطاق',scopeLabel],['البحث',search.trim()||undefined],['من عليه رصيد فقط',onlyBal?'نعم':undefined],['التنبيهات فقط',onlyAlerts?'نعم':undefined],['المندوب',repId?(repId==='none'?'بلا مندوب':reps.find(r=>r.id===repId)?.full_name):undefined]]);
+  const filterText=filtersText([['العملة',currency||undefined],['النطاق',scopeLabel],['البحث',search.trim()||undefined],['أصحاب الأرصدة غير الصفرية',onlyBal?'نعم':undefined],['التنبيهات فقط',onlyAlerts?'نعم':undefined],['المندوب',repId?(repId==='none'?'بلا مندوب':reps.find(r=>r.id===repId)?.full_name):undefined]]);
   const company=me?.companyName??'';
   const dateTxt=fmtDate(new Date());
   const printHtml=(browserPrint:boolean)=>renderPartyBalancesReportHtml({kind,mode,orientation,title:L.title,company,date:dateTxt,filters:filterText,logoSrc:BRAND.logoInline,cols,groups,summary,browserPrint});
@@ -355,7 +355,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
         )}
         <select value={`${sort}:${dir}`} onChange={e=>{const [a,b]=e.target.value.split(':');setSort(a as typeof sort);setDir(b as typeof dir);}} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium" aria-label="فرز"><option value="balance:desc">ترتيب: الأكبر رصيداً</option><option value="balance:asc">ترتيب: الأصغر رصيداً</option><option value="name:asc">ترتيب: الاسم (أ ← ي)</option><option value="lastPayment:desc">ترتيب: أحدث دفعة</option><option value="lastPayment:asc">ترتيب: أقدم دفعة</option><option value="lastOperation:desc">ترتيب: أحدث عملية</option></select>
         <div className="flex flex-wrap items-center gap-3 px-1 text-xs font-medium text-slate-700 lg:col-span-2">
-          <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={onlyBal} onChange={e=>setOnlyBal(e.target.checked)} className="accent-[#4C3890]"/>من عليه رصيد فقط</label>
+          <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={onlyBal} onChange={e=>setOnlyBal(e.target.checked)} className="accent-[#4C3890]"/>أصحاب الأرصدة غير الصفرية</label>
           <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={onlyAlerts} onChange={e=>setOnlyAlerts(e.target.checked)} className="accent-[#4C3890]"/>التنبيهات فقط</label>
         </div>
       </div>}
@@ -514,7 +514,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
                   </div>
                   {kind==='customers'?(
                     <div>
-                      <div className="text-[10px] font-bold text-slate-500">إجمالي التعرض المالي</div>
+                      <div className="text-[10px] font-bold text-slate-500">المديونية في حال ارتجاع الشيكات</div>
                       <div className="font-mono text-sm font-black text-[#4C3890] tabular-nums" dir="ltr" style={{textAlign:'right'}}>{nf(e.c.expectedBalance)} {g.currency}</div>
                     </div>
                   ):(
