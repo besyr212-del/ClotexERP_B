@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { tx } from '../../lib/orders/orderI18n';
+import i18n from '../../i18n/config';
 import type { ReactNode } from 'react';
 import * as api from '../../lib/api/managementApi';
 import type { Analytics, BranchMetrics, DashPrefs, LiquidityForecast, Money } from '../../lib/api/managementApi';
@@ -9,6 +10,16 @@ import type { OrderReportSummary } from '../../lib/api/orderTrackingApi';
 import { ExternalMfgPanel } from './ExternalMfgPanel';
 import { LinkCtx, MoneyLines, Section, Tile, deltaOf, nf, when } from './kit';
 import type { Tone } from './kit';
+
+const REGISTRY_TR: Record<string, string> = {
+  summary: '1) Yönetici Özeti',
+  attention: '2) Yönetici Müdahalesi Gerekenler',
+  finance: '3) Finansal Durum',
+  sales: '4) Satışlar ve Müşteriler',
+  inventory: '5) Stok',
+  external: '6) Fason ve Üretim',
+  oversight: '7) Kullanıcılar ve Denetim',
+};
 
 /** سجل الأقسام والمؤشرات: مصدر واحد لترتيب الصفحة ولشاشة التخصيص (إخفاء/ترتيب لكل مستخدم — عرض فقط، لا صلاحيات). */
 export const REGISTRY: Array<{ id: string; title: string; tiles: Array<{ id: string; label: string }> }> = [
@@ -29,13 +40,18 @@ export interface AttentionCounts { highAlerts: number; activeAlerts: number; dec
 /** يرتّب الأقسام ويطبّق الإخفاء حسب تخصيص المستخدم. */
 export function applyPrefs(prefs: DashPrefs | null) {
   const order = prefs?.order ?? [];
-  const sections = [...REGISTRY].sort((a, b) => { const ia = order.indexOf(a.id), ib = order.indexOf(b.id); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || REGISTRY.indexOf(a) - REGISTRY.indexOf(b); });
+  const isTr = i18n.language === 'tr';
+  const sections = [...REGISTRY]
+    .sort((a, b) => { const ia = order.indexOf(a.id), ib = order.indexOf(b.id); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || REGISTRY.indexOf(a) - REGISTRY.indexOf(b); })
+    .map((s) => (isTr && REGISTRY_TR[s.id] ? { ...s, title: REGISTRY_TR[s.id] } : s));
   return { sections, hidden: new Set(prefs?.hidden ?? []) };
 }
 
 const HIST_LABEL: Record<api.HistoryRow['kind'], string> = { sales: 'المبيعات', salesReturns: 'مرتجعات البيع', receipts: 'المقبوضات', payments: 'المدفوعات', purchases: 'المشتريات (بالكشف)', purchaseReturns: 'مرتجعات الشراء', otherJournals: 'قيود أخرى' };
+const HIST_LABEL_TR: Record<api.HistoryRow['kind'], string> = { sales: 'Satışlar', salesReturns: 'Satış İadeleri', receipts: 'Tahsilatlar', payments: 'Ödemeler', purchases: 'Alımlar (Ekstre)', purchaseReturns: 'Alım İadeleri', otherJournals: 'Diğer Yevmiyeler' };
 /** كشوف العملاء التاريخية المستوردة + حركات البرنامج: بتاريخ المستند الأصلي ولكل عملة؛ الرصيد الافتتاحي لا يُحتسب. قراءة فقط. */
 function StatementHistoryPanel({ scope, branchId, from, to }: { scope: api.Scope; branchId?: string; from: string; to: string }) {
+  const isTr = i18n.language === 'tr';
   const [mode, setMode] = useState<api.HistoryScope>('all');
   const [rows, setRows] = useState<api.HistoryRow[] | null>(null);
   useEffect(() => {
@@ -47,14 +63,14 @@ function StatementHistoryPanel({ scope, branchId, from, to }: { scope: api.Scope
   const currencies = [...new Set((rows ?? []).map((r) => r.currency))].sort();
   const cell = (kind: string, cur: string) => (rows ?? []).filter((r) => r.kind === kind && r.currency === cur).reduce((s, r) => s + r.total, 0);
   const cnt = (kind: string, cur: string) => (rows ?? []).filter((r) => r.kind === kind && r.currency === cur).reduce((s, r) => s + r.count, 0);
-  return <Section title="8) كشوف العملاء التاريخية والجديدة" defaultOpen={false} actions={
-    <select aria-label="نطاق الحركات" value={mode} onChange={(e) => setMode(e.target.value as api.HistoryScope)} className="rounded border px-2 py-1 text-xs">
-      <option value="all">الكل</option><option value="historical">تاريخية (مستوردة)</option><option value="new">جديدة (من البرنامج)</option>
+  return <Section title={isTr ? '8) Geçmiş ve Yeni Müşteri Ekstreleri' : '8) كشوف العملاء التاريخية والجديدة'} defaultOpen={false} actions={
+    <select aria-label={isTr ? 'Hareket kapsamı' : 'نطاق الحركات'} value={mode} onChange={(e) => setMode(e.target.value as api.HistoryScope)} className="rounded border px-2 py-1 text-xs">
+      <option value="all">{isTr ? 'Tümü' : 'الكل'}</option><option value="historical">{isTr ? 'Geçmiş (İçe Aktarılan)' : 'تاريخية (مستوردة)'}</option><option value="new">{isTr ? 'Yeni (Sistemden)' : 'جديدة (من البرنامج)'}</option>
     </select>}>
-    <p className="cx-muted mb-2 text-xs">تُحتسب بتاريخ المستند الأصلي ولكل عملة على حدة، دون الرصيد الافتتاحي، ودون أي أثر على الصناديق أو البنوك أو المخزون.</p>
-    {rows === null ? <p className="cx-muted text-xs">جارٍ التحميل…</p> : !kinds.length ? <p className="cx-muted text-xs">لا حركات ضمن الفترة والنطاق المحددين</p> : (
-      <div className="overflow-x-auto"><table className="w-full text-xs"><thead><tr className="text-right"><th className="p-1">البند</th>{currencies.map((c) => <th key={c} className="p-1">{c}</th>)}</tr></thead>
-        <tbody>{kinds.map((k) => <tr key={k} className="border-t"><td className="p-1 font-bold">{HIST_LABEL[k]}</td>{currencies.map((c) => <td key={c} className="p-1">{cnt(k, c) ? `${nf(cell(k, c), 2)} (${cnt(k, c)})` : '—'}</td>)}</tr>)}</tbody></table></div>)}
+    <p className="cx-muted mb-2 text-xs">{isTr ? 'Orijinal belge tarihine ve para birimine göre hesaplanır; açılış bakiyesi hariçtir.' : 'تُحتسب بتاريخ المستند الأصلي ولكل عملة على حدة، دون الرصيد الافتتاحي، ودون أي أثر على الصناديق أو البنوك أو المخزون.'}</p>
+    {rows === null ? <p className="cx-muted text-xs">{isTr ? 'Yükleniyor…' : 'جارٍ التحميل…'}</p> : !kinds.length ? <p className="cx-muted text-xs">{isTr ? 'Seçilen dönem için hareket yok' : 'لا حركات ضمن الفترة والنطاق المحددين'}</p> : (
+      <div className="overflow-x-auto"><table className="w-full text-xs"><thead><tr className="text-right"><th className="p-1">{isTr ? 'Kalem' : 'البند'}</th>{currencies.map((c) => <th key={c} className="p-1">{c}</th>)}</tr></thead>
+        <tbody>{kinds.map((k) => <tr key={k} className="border-t"><td className="p-1 font-bold">{(isTr ? HIST_LABEL_TR : HIST_LABEL)[k]}</td>{currencies.map((c) => <td key={c} className="p-1">{cnt(k, c) ? `${nf(cell(k, c), 2)} (${cnt(k, c)})` : '—'}</td>)}</tr>)}</tbody></table></div>)}
   </Section>;
 }
 
