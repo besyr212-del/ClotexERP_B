@@ -377,6 +377,12 @@ export async function reportSalesByItem(
         SELECT ril.original_sales_invoice_line_id AS line_id,
                SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 WHEN ril.unit = 'kg' THEN 0 ELSE ril.quantity END)::numeric AS returned_meters,
                SUM(CASE WHEN ril.unit = 'kg' THEN ril.quantity ELSE 0 END)::numeric AS returned_kg,
+               SUM(
+                 CASE WHEN COALESCE(ri.subtotal, 0) > 0
+                   THEN (COALESCE(ril.line_total_usd, 0) / ri.subtotal) * GREATEST(0, COALESCE(ri.subtotal_usd, 0) - COALESCE(ri.discount_total_usd, 0))
+                   ELSE COALESCE(ril.line_total_usd, 0)
+                 END
+               )::numeric AS returned_amount_usd,
                STRING_AGG(DISTINCT ri.return_no, ', ' ORDER BY ri.return_no) AS return_nos,
                STRING_AGG(DISTINCT ri.return_date::text, ', ' ORDER BY ri.return_date::text) AS return_dates
         FROM return_invoice_lines ril
@@ -399,6 +405,7 @@ export async function reportSalesByItem(
           (CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144 WHEN sil.unit = 'kg' THEN 0 ELSE sil.quantity END)::numeric AS quantity_meters_num,
           (CASE WHEN sil.unit = 'kg' THEN sil.quantity ELSE 0 END)::numeric AS quantity_kg_num,
           ${SQL_NET_LINE_REVENUE_USD} AS net_sales_usd,
+          COALESCE(ra.returned_amount_usd, 0)::numeric AS returned_amount_usd,
           COALESCE(ra.returned_meters, 0)::numeric AS returned_meters_num,
           COALESCE(ra.returned_kg, 0)::numeric AS returned_kg_num,
           ra.return_dates,
@@ -425,7 +432,7 @@ export async function reportSalesByItem(
          material_code,
          ROUND(quantity_meters_num, 2)::text AS quantity_meters,
          ROUND(quantity_kg_num, 2)::text AS quantity_kg,
-         ROUND(net_sales_usd, 2)::text AS net_sales_amount,
+         ROUND(net_sales_usd - returned_amount_usd, 2)::text AS net_sales_amount,
          ROUND(returned_meters_num, 2)::text AS returned_meters,
          ROUND(returned_kg_num, 2)::text AS returned_kg,
          COALESCE(return_dates, '—') AS return_date,
@@ -447,7 +454,7 @@ export async function reportSalesByItem(
        SELECT
          ROUND(COALESCE(SUM(quantity_meters_num), 0), 2)::text AS quantity_meters,
          ROUND(COALESCE(SUM(quantity_kg_num), 0), 2)::text AS quantity_kg,
-         ROUND(COALESCE(SUM(net_sales_usd), 0), 2)::text AS net_sales_amount,
+         ROUND(COALESCE(SUM(net_sales_usd - returned_amount_usd), 0), 2)::text AS net_sales_amount,
          ROUND(COALESCE(SUM(returned_meters_num), 0), 2)::text AS returned_meters,
          ROUND(COALESCE(SUM(returned_kg_num), 0), 2)::text AS returned_kg,
          ROUND(COALESCE(SUM(quantity_meters_num - returned_meters_num), 0), 2)::text AS net_meters,

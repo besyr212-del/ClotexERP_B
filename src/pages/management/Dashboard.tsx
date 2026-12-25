@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { tx } from '../../lib/orders/orderI18n';
 import i18n from '../../i18n/config';
 import type { ReactNode } from 'react';
@@ -78,7 +79,8 @@ export function MetricsDashboard({ m, linked, prefs, attention, analytics, liqui
   m: BranchMetrics; linked: boolean; prefs: DashPrefs | null; attention?: AttentionCounts | null; analytics?: Analytics | null; liquidity?: LiquidityForecast | null;
   onTab: (t: string) => void; branchId?: string; scope: api.Scope;
 }) {
-  const isTr = (i18n.language || '').startsWith('tr');
+  const { i18n: reactI18n } = useTranslation();
+  const isTr = (reactI18n.language || i18n.language || '').startsWith('tr');
   const L = (arText: string, trText: string) => (isTr ? trText : arText);
   const { sections, hidden } = applyPrefs(prefs);
   const show = (id: string) => !hidden.has(id);

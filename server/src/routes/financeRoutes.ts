@@ -119,7 +119,11 @@ export const financeRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(201).send({ ok: true, data: { id: entryId } });
     } catch (e) {
       await client.query('ROLLBACK');
-      if ((e as { code?: string }).code === 'GL_UNBALANCED' || (e as { code?: string }).code === 'VALIDATION') {
+      const code = (e as { code?: string }).code;
+      if (code === 'PERIOD_LOCKED') {
+        return sendError(reply, 409, e instanceof Error ? e.message : 'الفترة المحاسبية مقفلة', 'PERIOD_LOCKED');
+      }
+      if (code === 'GL_UNBALANCED' || code === 'VALIDATION') {
         return sendError(reply, 400, e instanceof Error ? e.message : ArabicErrors.validation, 'VALIDATION');
       }
       throw e;

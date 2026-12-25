@@ -415,8 +415,8 @@ export const ReturnInvoices = () => {
       exchangeRateToUsd: rate,
       // مرتجع غير مرتبط بفاتورة: يبقى بعملته بلا معادل دولار؛ المرتبط يرث قاعدة فاتورته من الخادم.
       convertToUsd: linkMode === 'linked' ? undefined : formCurrencyCode === 'USD',
-      discountTotal,
-      taxTotal,
+      discountTotal: linkMode === 'linked' && !(discountTotal > 0) ? undefined : discountTotal,
+      taxTotal: linkMode === 'linked' && !(taxTotal > 0) ? undefined : taxTotal,
       notes: formNotes.trim() || null,
       returnDate: formReturnDate || undefined,
       reason: formReason.trim() || null,

@@ -2004,7 +2004,8 @@ export async function confirmSalesInvoice(
       currency_code: string | null;
       entry_basis: string | null;
       actual_weight_kg: string | null;
-    }>(`SELECT id, length_m, status, unit_cost, currency_code, entry_basis, actual_weight_kg FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`, [
+      calculated_weight_kg: string | null;
+    }>(`SELECT id, length_m, status, unit_cost, currency_code, entry_basis, actual_weight_kg, calculated_weight_kg FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`, [
       rollId,
       companyId,
     ]);
@@ -2070,33 +2071,48 @@ export async function confirmSalesInvoice(
     const newLen = round2(len - soldQty);
     const fullSale = soldQty >= len - EPS || newLen <= EPS;
     const preSaleStatus = roll.status === 'RESERVED' ? 'AVAILABLE' : roll.status;
+    const prevActW = roll.actual_weight_kg != null ? Number(roll.actual_weight_kg) : null;
+    const prevCalcW = roll.calculated_weight_kg != null ? Number(roll.calculated_weight_kg) : null;
+    const saleRatio = len > EPS ? Math.min(1, soldQty / len) : 0;
+    const soldActW = prevActW != null && prevActW > EPS ? Math.round((fullSale ? prevActW : prevActW * saleRatio) * 1000) / 1000 : null;
+    const soldCalcW = prevCalcW != null && prevCalcW > EPS ? Math.round((fullSale ? prevCalcW : prevCalcW * saleRatio) * 1000) / 1000 : null;
+    const soldWeightKg = soldActW ?? soldCalcW ?? (isFabricKg ? Number(ln.quantity) : null);
 
     let meta: Record<string, unknown> = parseSalesLineMetadata(ln);
     meta.inventory = {
       fabric_roll_id: rollId,
       prev_length_m: len,
+      prev_actual_weight_kg: prevActW,
+      prev_calculated_weight_kg: prevCalcW,
       prev_status: preSaleStatus,
       qty_sold_m: soldQty,
+      sold_weight_kg: soldWeightKg,
       final_length_m: fullSale ? 0 : newLen,
       final_status: fullSale ? 'SOLD' : 'AVAILABLE',
     };
 
     if (fullSale) {
       await client.query(
-        `UPDATE fabric_rolls SET length_m=0, status='SOLD', updated_at=now() WHERE id=$1 AND company_id=$2`,
+        `UPDATE fabric_rolls
+            SET length_m=0,
+                actual_weight_kg=CASE WHEN actual_weight_kg IS NOT NULL THEN 0 ELSE NULL END,
+                calculated_weight_kg=CASE WHEN calculated_weight_kg IS NOT NULL THEN 0 ELSE NULL END,
+                status='SOLD', updated_at=now()
+          WHERE id=$1 AND company_id=$2`,
         [rollId, companyId],
       );
       await client.query(
         `INSERT INTO inventory_movements (
            company_id, roll_id, movement_type, old_status, new_status,
-           length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id
-         ) VALUES ($1,$2,'SALE',$3,$4,$5,$6,$7,$8,$9,$10)`,
+           length_delta_m, weight_delta_kg, reference_type, reference_id, reference_no, notes, created_by_user_id
+         ) VALUES ($1,$2,'SALE',$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
         [
           companyId,
           rollId,
           roll.status,
           'SOLD',
           -len,
+          soldWeightKg != null ? -soldWeightKg : null,
           'SALES_INVOICE',
           invoiceId,
           inv.invoice_no,
@@ -2105,21 +2121,26 @@ export async function confirmSalesInvoice(
         ],
       );
     } else {
+      const nextActW = prevActW != null && soldActW != null ? Math.max(0, Math.round((prevActW - soldActW) * 1000) / 1000) : prevActW;
+      const nextCalcW = prevCalcW != null && soldCalcW != null ? Math.max(0, Math.round((prevCalcW - soldCalcW) * 1000) / 1000) : prevCalcW;
       await client.query(
-        `UPDATE fabric_rolls SET length_m=$3, status='AVAILABLE', updated_at=now() WHERE id=$1 AND company_id=$2`,
-        [rollId, companyId, newLen],
+        `UPDATE fabric_rolls
+            SET length_m=$3, actual_weight_kg=$4, calculated_weight_kg=$5, status='AVAILABLE', updated_at=now()
+          WHERE id=$1 AND company_id=$2`,
+        [rollId, companyId, newLen, nextActW, nextCalcW],
       );
       await client.query(
         `INSERT INTO inventory_movements (
            company_id, roll_id, movement_type, old_status, new_status,
-           length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id
-         ) VALUES ($1,$2,'SALE',$3,$4,$5,$6,$7,$8,$9,$10)`,
+           length_delta_m, weight_delta_kg, reference_type, reference_id, reference_no, notes, created_by_user_id
+         ) VALUES ($1,$2,'SALE',$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
         [
           companyId,
           rollId,
           roll.status,
           'AVAILABLE',
           -soldQty,
+          soldWeightKg != null ? -soldWeightKg : null,
           'SALES_INVOICE',
           invoiceId,
           inv.invoice_no,

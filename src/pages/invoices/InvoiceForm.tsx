@@ -1850,6 +1850,11 @@ export const InvoiceForm = () => {
   const handleScannedValueOnMaterialField = async (lineId: number, rawValue: string) => {
     const raw = normalizeScannedPayload(rawValue);
     if (!raw) return false;
+    if (isSales && isCartelaBarcode(raw)) {
+      setScanMessage(CARTELA_SALE_REJECT_MSG);
+      showToast({ type: 'warning', message: CARTELA_SALE_REJECT_MSG });
+      return false;
+    }
 
     const rollQr = parseRollIdentityQrPayload(raw);
     if (rollQr) {

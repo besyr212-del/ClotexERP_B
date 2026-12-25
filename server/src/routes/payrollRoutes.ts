@@ -720,6 +720,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     );
     const dueAdvances = dueInstRes.rows.map((r: any) => ({
       installmentId: String(r.id),
+      advanceId: null as string | null,
+      isInstant: false,
       advanceNo: String(r.advance_no),
       installmentNo: Number(r.installment_no),
       dueMonth: Number(r.due_month),
@@ -727,6 +729,33 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       amount: round2(Number(r.amount)),
       currencyCode: String(r.currency_code || employee.currency_code),
     }));
+
+    const instantAdvRes = await db.query(
+      `SELECT a.id, a.advance_no, a.advance_date::text AS advance_date, a.amount::text AS amount, a.currency_code
+         FROM payroll_employee_advances a
+        WHERE a.company_id=$1 AND a.employee_id=$2 AND a.status='DISBURSED'
+          AND a.settled_at IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM advance_installments ai
+             WHERE ai.advance_id = a.id AND ai.company_id = a.company_id
+          )
+          AND (EXTRACT(YEAR FROM a.advance_date)::int * 100 + EXTRACT(MONTH FROM a.advance_date)::int) <= ($3 * 100 + $4)
+        ORDER BY a.advance_date, a.created_at`,
+      [companyId, employeeId, periodYear, periodMonth],
+    );
+    for (const r of instantAdvRes.rows as any[]) {
+      dueAdvances.push({
+        installmentId: `INSTANT:${r.id}`,
+        advanceId: String(r.id),
+        isInstant: true,
+        advanceNo: String(r.advance_no),
+        installmentNo: 1,
+        dueMonth: periodMonth,
+        dueYear: periodYear,
+        amount: round2(Number(r.amount)),
+        currencyCode: String(r.currency_code || employee.currency_code),
+      });
+    }
     const dueAdvancesTotal = round2(dueAdvances.reduce((sum: number, x: any) => sum + x.amount, 0));
 
     const paidRes = await db.query(
@@ -910,12 +939,24 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         });
       }
 
-      if (settledIds.length > 0) {
+      const settledInstIds = settledIds.filter((x: string) => !x.startsWith('INSTANT:'));
+      const settledInstantAdvIds = settledIds
+        .filter((x: string) => x.startsWith('INSTANT:'))
+        .map((x: string) => x.slice('INSTANT:'.length));
+      if (settledInstIds.length > 0) {
         await client.query(
           `UPDATE advance_installments
               SET status='PAID', paid_amount=amount, paid_at=now(), paid_by_user_id=$3
             WHERE company_id=$1 AND id = ANY($2::uuid[]) AND status='PENDING'`,
-          [companyId, settledIds, userId],
+          [companyId, settledInstIds, userId],
+        );
+      }
+      if (settledInstantAdvIds.length > 0) {
+        await client.query(
+          `UPDATE payroll_employee_advances
+              SET settled_at=now(), settled_payroll_run_id=$3
+            WHERE company_id=$1 AND id = ANY($2::uuid[]) AND status='DISBURSED' AND settled_at IS NULL`,
+          [companyId, settledInstantAdvIds, runId],
         );
       }
 
@@ -2267,13 +2308,24 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       await reversePayrollPaymentGl(client, { companyId, payrollRunId: id, payrollNo: r.payroll_no, userId });
       await reversePayrollAccrualGl(client, { companyId, payrollRunId: id, payrollNo: r.payroll_no, userId });
 
-      // استعادة أي أقساط سلف مرتبطة بهذا المسير/الدفعة
+      // استعادة أي أقساط سلف أو سلف فورية مرتبطة بهذا المسير/الدفعة
       await client.query(
         `UPDATE advance_installments SET status='PENDING', paid_amount=0, paid_at=NULL, paid_by_user_id=NULL
           WHERE company_id=$2 AND status='PAID' AND (
             id IN (SELECT i.installment_id FROM payroll_run_line_items i JOIN payroll_run_lines l ON l.id = i.payroll_run_line_id WHERE l.payroll_run_id=$1 AND i.installment_id IS NOT NULL)
-            OR id IN (SELECT jsonb_array_elements_text(l.settled_installment_ids)::uuid FROM payroll_run_lines l WHERE l.payroll_run_id=$1 AND l.company_id=$2 AND jsonb_typeof(l.settled_installment_ids)='array')
+            OR id IN (
+              SELECT elem::uuid
+                FROM payroll_run_lines l, jsonb_array_elements_text(l.settled_installment_ids) AS elem
+               WHERE l.payroll_run_id=$1 AND l.company_id=$2
+                 AND jsonb_typeof(l.settled_installment_ids)='array'
+                 AND elem NOT LIKE 'INSTANT:%'
+            )
           )`,
+        [id, companyId],
+      );
+      await client.query(
+        `UPDATE payroll_employee_advances SET settled_at=NULL, settled_payroll_run_id=NULL
+          WHERE company_id=$2 AND settled_payroll_run_id=$1`,
         [id, companyId],
       );
 

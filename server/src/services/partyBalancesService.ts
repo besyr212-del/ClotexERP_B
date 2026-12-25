@@ -294,7 +294,7 @@ export async function getPartyBalances(
   // التصفية
   const q = opts.search?.trim().toLowerCase();
   if (q) rows = rows.filter((r) => r.name.toLowerCase().includes(q) || (r.code ?? '').toLowerCase().includes(q) || (r.phone ?? '').includes(q));
-  if (opts.currency) rows = rows.filter((r) => r.currencies.some((c) => c.currency === opts.currency));
+  if (opts.currency) rows = rows.filter((r) => r.currencies.some((c) => c.currency === opts.currency) || (!opts.onlyWithBalance && !opts.side && !opts.cheque && r.currencies.length === 0));
   if (opts.onlyWithBalance && !opts.cheque) rows = rows.filter((r) => r.currencies.some((c) => (!opts.currency || c.currency === opts.currency) && Math.abs(c.balance) > EPS));
   if (opts.onlyAlerts) rows = rows.filter((r) => r.alerts.promiseOverdue || r.alerts.limitExceeded);
   // فلاتر على مستوى (طرف × عملة): تُبقي فقط العملات المطابقة، فتتّسق الجداول والبطاقات والتصدير.

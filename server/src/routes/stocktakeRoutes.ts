@@ -95,6 +95,15 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     const { companyId, warehouseIds } = req.user!;
     const s = await loadSession(companyId, (req.params as { id: string }).id, warehouseIds);
     if (!s) return sendError(reply, 404, 'جلسة الجرد غير موجودة', 'NOT_FOUND');
+    if (s.status === 'CLOSED') {
+      const snapRow = await getPool().query<{ snapshot_json: { session?: Record<string, unknown> } | null }>(
+        'SELECT snapshot_json FROM stocktake_sessions WHERE id=$1 AND company_id=$2',
+        [s.id, companyId],
+      );
+      if (snapRow.rows[0]?.snapshot_json?.session) {
+        return reply.send({ ok: true, data: snapRow.rows[0].snapshot_json.session });
+      }
+    }
     return reply.send({ ok: true, data: shape(s, await counts(companyId, s)) });
   });
 

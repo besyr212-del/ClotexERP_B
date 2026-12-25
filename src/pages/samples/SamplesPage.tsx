@@ -61,7 +61,7 @@ export const SamplesPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-2xl font-bold text-slate-900"><FlaskConical className="h-7 w-7 text-indigo-600" />{tx('العينات والتطوير')}</h2>
         <div className="flex gap-2"><button type="button" data-testid="samples-export-btn" onClick={() => exportRows(rows)} className="rounded-lg border px-3 py-2 text-sm">{tx('تصدير Excel')}</button><button type="button" data-testid="my-tasks-btn" onClick={() => setPanel('tasks')} className="rounded-lg border px-3 py-2 text-sm">{tx('مهامي')}</button><button type="button" data-testid="samples-report-btn" onClick={() => setPanel('report')} className="rounded-lg border px-3 py-2 text-sm">{tx('التقارير')}</button></div>
-        {canManage && <button type="button" data-testid="new-sample-btn" onClick={() => setCreating(true)} className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700"><Plus className="h-4 w-4" />{tx('تسجيل عينة')}</button>}
+        {canManage && <button type="button" data-testid="new-sample-btn" onClick={() => setCreating(true)} className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 font-bold text-white shadow-sm hover:bg-indigo-700"><Plus className="h-4 w-4" />{tx('عينة جديدة')}</button>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative"><Search className="pointer-events-none absolute right-2 top-2.5 h-4 w-4 text-slate-400" />
