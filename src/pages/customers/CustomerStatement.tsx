@@ -359,7 +359,7 @@ const CustomerStatementInner = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedCustomerId, fromDate, toDate]);
+  }, [selectedCustomerId, fromDate, toDate, voucherRefreshTick]);
 
   // العرض التفصيلي (صنف/لون) — يُحمَّل فقط عند تفعيله فعلياً، بنفس فترة الكشف
   // الحالية، لا يؤثر على حساب الرصيد أو العرض المالي الحالي إطلاقاً.

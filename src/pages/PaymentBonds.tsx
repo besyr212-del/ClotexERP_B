@@ -6,7 +6,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useCurrencyWithBranchDefault } from '../hooks/useDefaultCurrency';
 import { useTranslation } from 'react-i18next';
 import { Printer, FileText, Search, CreditCard, Loader2, Plus, Trash2 } from 'lucide-react';
-import { createVoucher, updateVoucher, confirmVoucher, getVoucher, type VoucherLineInput, type VoucherLinePaymentMethod, type VoucherRow } from '../lib/api/vouchersApi';
+import { createVoucher, updateVoucher, confirmVoucher, endorseCheckAtomic, getVoucher, type VoucherLineInput, type VoucherLinePaymentMethod, type VoucherRow } from '../lib/api/vouchersApi';
 import { listCashboxes, type CashboxAccountKind, type CashboxDto } from '../lib/api/cashboxesApi';
 import { listChecks, type CheckDto } from '../lib/api/checksApi';
 import { listCustomers, type ApiCustomer } from '../lib/api/customersApi';
@@ -485,7 +485,7 @@ export const PaymentBonds = () => {
       };
       setCurrentVoucher(voucherSnapshot);
       setPrintModalOpen(true);
-      showToast({ type: 'success', message: t('toasts.registered', { no: created.data.voucher_no }) });
+      showToast({ type: 'success', message: t('toasts.registered', { no: finalVoucherNo }) });
 
       setAmount('');
       setDescription('');

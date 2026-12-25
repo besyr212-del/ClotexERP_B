@@ -181,6 +181,10 @@ export function buildVoucherNarrativeParagraph(input: VoucherNarrativeInput): st
 
   if (input.voucherType === 'RECEIPT') {
     if (ref) {
+      const refType = String((input as { referenceDocumentType?: string | null }).referenceDocumentType ?? '').trim().toUpperCase();
+      if (refType === 'CUSTOMER_ORDER') {
+        return `تم استلام مبلغ ${amountLabel}${paySuffix} مقابل طلبية رقم ${ref}.`;
+      }
       return t('voucherNarrative.paragraphReceiptWithRef', { amount: amountLabel, method: paySuffix, ref });
     }
     if (desc) {

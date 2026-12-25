@@ -10,13 +10,14 @@ import { useCurrencyWithBranchDefault } from '../hooks/useDefaultCurrency';
 import { useTranslation } from 'react-i18next';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { canPriceUser } from '../lib/priceAccess';
-import { Search, Filter, Plus, ArrowLeftRight, Loader2, Eye, Pencil, Ban, Printer, Share2 } from 'lucide-react';
+import { Search, Filter, Plus, ArrowLeftRight, Loader2, Eye, Pencil, Ban, Trash2, Printer, Share2 } from 'lucide-react';
 import {
   listReturns,
   createReturn,
   updateReturn,
   confirmReturn,
   cancelReturn,
+  deleteReturn,
   getReturn,
   listEligibleSalesInvoices,
   listEligiblePurchaseInvoices,
@@ -267,13 +268,14 @@ export const ReturnInvoices = () => {
 
   useEffect(() => {
     if (!modalOpen) return;
+    if (linkMode === 'linked' && sourceLines.length > 0) return;
     if (formCurrencyCode === 'USD') {
       setFormExchangeRateToUsd('1');
       return;
     }
     const found = exchangeRates.find((x) => x.currency_code === formCurrencyCode);
     if (found) setFormExchangeRateToUsd(String(found.exchange_rate_to_usd));
-  }, [modalOpen, formCurrencyCode, exchangeRates]);
+  }, [modalOpen, formCurrencyCode, exchangeRates, linkMode, sourceLines.length]);
 
   const loadEligibleInvoices = useCallback(async () => {
     if (formReturnType === 'SALES_RETURN' && formCustomerId) {
@@ -520,7 +522,12 @@ export const ReturnInvoices = () => {
       } else {
         const cr = await createReturn(payload);
         if (alsoConfirm && cr.data?.id) {
-          await confirmReturn(cr.data.id);
+          try {
+            await confirmReturn(cr.data.id);
+          } catch (confirmErr) {
+            await deleteReturn(cr.data.id).catch(() => undefined);
+            throw confirmErr;
+          }
           showToast({ type: 'success', message: t('toast.savedAndConfirmed') });
         } else {
           showToast({ type: 'success', message: t('toast.draftSaved') });
@@ -535,6 +542,17 @@ export const ReturnInvoices = () => {
       showToast({ type: 'error', message: msg });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const onDeleteDraft = async (id: string) => {
+    if (!window.confirm('هل تريد حذف مسودة المرتجع نهائياً؟')) return;
+    try {
+      await deleteReturn(id);
+      showToast({ type: 'success', message: 'تم حذف مسودة المرتجع' });
+      await load();
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر حذف المسودة' });
     }
   };
 
@@ -833,6 +851,14 @@ export const ReturnInvoices = () => {
                             className="text-indigo-600 font-medium hover:underline"
                           >
                             {t('table.confirm')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onDeleteDraft(invoice.id)}
+                            className="text-rose-600 hover:underline inline-flex items-center gap-1"
+                            title="حذف المسودة"
+                          >
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         </>
                       )}
@@ -1311,7 +1337,7 @@ export const ReturnInvoices = () => {
                       <label className="text-xs text-slate-500">{t('unlinkedTable.rollLabel')}</label>
                       <input
                         className="w-full border rounded px-1 py-1 font-mono text-[10px]"
-                        placeholder="UUID"
+                        placeholder="باركود أو UUID"
                         value={row.rollId}
                         onChange={(e) => {
                           const v = e.target.value;

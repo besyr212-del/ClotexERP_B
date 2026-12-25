@@ -21,12 +21,33 @@ export function noFinancialEffectConflictsWithPhysicalLines(
 
 export const settlementTypeSchema = z.enum(['CREDIT_BALANCE', 'CASH_REFUND', 'MIXED', 'NO_FINANCIAL_EFFECT']);
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function resolveRollIdFromRef(
+  client: PoolClient,
+  companyId: string,
+  ref: string | null | undefined,
+): Promise<string | null> {
+  const raw = ref?.trim();
+  if (!raw) return null;
+  if (UUID_RE.test(raw)) return raw;
+  const r = await client.query<{ id: string }>(
+    `SELECT id FROM fabric_rolls WHERE company_id=$1 AND LOWER(barcode)=LOWER($2) LIMIT 1`,
+    [companyId, raw],
+  );
+  if (!r.rows.length) {
+    throw Object.assign(new Error(`لم يتم العثور على توب بالباركود «${raw}»`), { code: 'VALIDATION' });
+  }
+  return r.rows[0].id;
+}
+
 export const draftLineSchema = z.object({
   description: z.string().min(1, 'وصف السطر مطلوب'),
   quantity: z.coerce.number().nonnegative(),
   unitPrice: z.coerce.number().nonnegative(),
   unit: z.enum(['meter', 'yard', 'kg']).optional().default('meter'),
-  fabricRollId: z.string().uuid().optional().nullable(),
+  fabricRollId: z.string().trim().optional().nullable(),
+  fabricRollBarcode: z.string().trim().optional().nullable(),
   fabricItemId: z.string().uuid().optional().nullable(),
   originalSalesInvoiceLineId: z.string().uuid().optional().nullable(),
   originalPurchaseInvoiceLineId: z.string().uuid().optional().nullable(),
@@ -46,8 +67,8 @@ export const createReturnBodySchema = z.object({
   exchangeRateToUsd: z.coerce.number().optional(),
   /** false (مع عملة غير الدولار، مرتجع بلا فاتورة أصلية) = بعملته فقط بلا معادل دولار. */
   convertToUsd: z.boolean().optional(),
-  discountTotal: z.coerce.number().nonnegative().default(0),
-  taxTotal: z.coerce.number().nonnegative().default(0),
+  discountTotal: z.coerce.number().nonnegative().optional(),
+  taxTotal: z.coerce.number().nonnegative().optional(),
   notes: z.string().optional().nullable(),
   reason: z.string().optional().nullable(),
   settlementType: settlementTypeSchema.optional().default('CREDIT_BALANCE'),
@@ -137,11 +158,20 @@ export async function validateAndBuildReturnDraft(
 
   const normalizedLines: NormalizedReturnLine[] = [];
   let subtotal = 0;
+  let srcHeaderSubtotal = 0;
+  let srcHeaderDiscount = 0;
+  let srcHeaderTax = 0;
 
   if (linkedSales) {
     const src = await getSourceSalesInvoiceForReturn(client, companyId, data.originalSalesInvoiceId!, opts.excludeReturnId);
     if (!src) throw Object.assign(new Error('فاتورة البيع غير موجودة أو غير مؤكدة'), { code: 'NOT_FOUND' });
-    const h = src.header as { customer_id: string; currency_code: string; exchange_rate_to_usd?: string | number; usd_converted?: boolean };
+    const h = src.header as {
+      customer_id: string; currency_code: string; exchange_rate_to_usd?: string | number; usd_converted?: boolean;
+      subtotal?: string | number; discount_total?: string | number; tax_total?: string | number;
+    };
+    srcHeaderSubtotal = Number(h.subtotal ?? 0);
+    srcHeaderDiscount = Number(h.discount_total ?? 0);
+    srcHeaderTax = Number(h.tax_total ?? 0);
     if (String(h.customer_id) !== String(data.customerId)) {
       throw Object.assign(new Error('العميل لا يطابق فاتورة البيع الأصلية'), { code: 'VALIDATION' });
     }
@@ -169,7 +199,7 @@ export async function validateAndBuildReturnDraft(
     for (const ln of data.lines) {
       let up = ln.unitPrice;
       let desc = ln.description;
-      let fr = ln.fabricRollId ?? null;
+      let fr = await resolveRollIdFromRef(client, companyId, ln.fabricRollId ?? ln.fabricRollBarcode);
       let fi = ln.fabricItemId ?? null;
       let osId = ln.originalSalesInvoiceLineId ?? null;
       let unitOut: 'meter' | 'yard' | 'kg' = ln.unit ?? 'meter';
@@ -225,7 +255,13 @@ export async function validateAndBuildReturnDraft(
   } else if (linkedPurchase) {
     const src = await getSourcePurchaseInvoiceForReturn(client, companyId, data.originalPurchaseInvoiceId!, opts.excludeReturnId);
     if (!src) throw Object.assign(new Error('فاتورة الشراء غير موجودة أو غير مؤكدة'), { code: 'NOT_FOUND' });
-    const h = src.header as { supplier_id: string; currency_code: string; exchange_rate_to_usd?: string | number; usd_converted?: boolean };
+    const h = src.header as {
+      supplier_id: string; currency_code: string; exchange_rate_to_usd?: string | number; usd_converted?: boolean;
+      subtotal?: string | number; discount_total?: string | number; tax_total?: string | number;
+    };
+    srcHeaderSubtotal = Number(h.subtotal ?? 0);
+    srcHeaderDiscount = Number(h.discount_total ?? 0);
+    srcHeaderTax = Number(h.tax_total ?? 0);
     if (String(h.supplier_id) !== String(data.supplierId)) {
       throw Object.assign(new Error('المورد لا يطابق فاتورة الشراء الأصلية'), { code: 'VALIDATION' });
     }
@@ -255,7 +291,7 @@ export async function validateAndBuildReturnDraft(
       let opId = ln.originalPurchaseInvoiceLineId ?? null;
       let unitOut: 'meter' | 'yard' | 'kg' = ln.unit ?? 'meter';
       let desc = ln.description;
-      let fr = ln.fabricRollId ?? null;
+      let fr = await resolveRollIdFromRef(client, companyId, ln.fabricRollId ?? ln.fabricRollBarcode);
       let fi = ln.fabricItemId ?? null;
 
       if (ln.quantity > EPS) {
@@ -305,13 +341,14 @@ export async function validateAndBuildReturnDraft(
       const up = ln.unitPrice;
       const lt = round2(ln.quantity * up);
       subtotal += lt;
+      const resolvedRoll = await resolveRollIdFromRef(client, companyId, ln.fabricRollId ?? ln.fabricRollBarcode);
       normalizedLines.push({
         description: ln.description.trim(),
         quantity: ln.quantity,
         unit: ln.unit ?? 'meter',
         unitPrice: up,
         lineTotal: lt,
-        fabricRollId: ln.fabricRollId ?? null,
+        fabricRollId: resolvedRoll,
         fabricItemId: ln.fabricItemId ?? null,
         originalSalesInvoiceLineId: null,
         originalPurchaseInvoiceLineId: null,
@@ -322,7 +359,16 @@ export async function validateAndBuildReturnDraft(
     }
   }
 
-  const totalAmount = round2(subtotal - data.discountTotal + data.taxTotal);
+  // QA11-04: عند عدم تمرير خصم/ضريبة صراحة لمرتجع مرتبط، تُحتسب الحصة التناسبية تلقائياً من الفاتورة الأصلية
+  const ratio = linked && srcHeaderSubtotal > 0 ? Math.min(1, round2(subtotal) / srcHeaderSubtotal) : 0;
+  const discountTotal = data.discountTotal !== undefined
+    ? round2(data.discountTotal)
+    : (linked && srcHeaderDiscount > 0 ? round2(srcHeaderDiscount * ratio) : 0);
+  const taxTotal = data.taxTotal !== undefined
+    ? round2(data.taxTotal)
+    : (linked && srcHeaderTax > 0 ? round2(srcHeaderTax * ratio) : 0);
+
+  const totalAmount = round2(subtotal - discountTotal + taxTotal);
   if (st === 'NO_FINANCIAL_EFFECT' && Math.abs(totalAmount) > EPS) {
     throw Object.assign(
       new Error('نوع «بدون أثر مالي» يتطلب أن يكون إجمالي المرتجع صفراً'),
@@ -363,8 +409,8 @@ export async function validateAndBuildReturnDraft(
     exchangeRateToUsd,
     usdConverted,
     subtotal: round2(subtotal),
-    discountTotal: data.discountTotal,
-    taxTotal: data.taxTotal,
+    discountTotal,
+    taxTotal,
     totalAmount,
     lines: normalizedLines,
     stockInputs,

@@ -187,7 +187,7 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
   };
 
   const sql = `
-    SELECT si.invoice_date AS row_date, si.created_at, 'SALES_INVOICE' AS type, 'فاتورة بيع' AS type_label,
+    SELECT si.invoice_date AS row_date, COALESCE(si.confirmed_at, si.created_at) AS created_at, 'SALES_INVOICE' AS type, 'فاتورة بيع' AS type_label,
            si.invoice_no AS document_no, 'فاتورة بيع مؤكدة' AS description,
            si.total_amount AS debit, 0::numeric AS credit, si.currency_code,
            COALESCE(si.total_amount_usd, CASE WHEN si.currency_code='USD' THEN si.total_amount ELSE si.total_amount / NULLIF(si.exchange_rate_to_usd, 0) END) AS debit_usd,
@@ -198,7 +198,7 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
     ${dateCondition('si', 'invoice_date')}
 
     UNION ALL
-    SELECT v.voucher_date AS row_date, v.created_at, 'RECEIPT_VOUCHER' AS type,
+    SELECT v.voucher_date AS row_date, COALESCE(v.confirmed_at, v.created_at) AS created_at, 'RECEIPT_VOUCHER' AS type,
            ('سند قبض — ' || CASE COALESCE(v.purpose, 'INVOICE_PAYMENT')
               WHEN 'ADVANCE' THEN 'عربون'
               WHEN 'ADVANCE_REFUND' THEN 'رد عربون'
@@ -345,7 +345,7 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
   };
 
   const sql = `
-    SELECT pi.invoice_date AS row_date, pi.created_at, 'PURCHASE_INVOICE' AS type, 'فاتورة شراء' AS type_label,
+    SELECT pi.invoice_date AS row_date, COALESCE(pi.confirmed_at, pi.created_at) AS created_at, 'PURCHASE_INVOICE' AS type, 'فاتورة شراء' AS type_label,
            pi.invoice_no AS document_no, 'فاتورة شراء مؤكدة' AS description,
            0::numeric AS debit, pi.total_amount AS credit, pi.currency_code,
            0::numeric AS debit_usd,
@@ -374,7 +374,7 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
     ${dateCondition('v', 'voucher_date')}
 
     UNION ALL
-    SELECT v.voucher_date AS row_date, v.created_at, 'RECEIPT_VOUCHER' AS type,
+    SELECT v.voucher_date AS row_date, COALESCE(v.confirmed_at, v.created_at) AS created_at, 'RECEIPT_VOUCHER' AS type,
            ('سند قبض من المورد — ' || CASE COALESCE(v.purpose, 'INVOICE_PAYMENT')
               WHEN 'ADVANCE' THEN 'عربون'
               WHEN 'ADVANCE_REFUND' THEN 'رد عربون'

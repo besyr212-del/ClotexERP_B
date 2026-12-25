@@ -283,7 +283,7 @@ const SupplierStatementInner = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedSupplierId, fromDate, toDate]);
+  }, [selectedSupplierId, fromDate, toDate, statementRefreshTick]);
 
   useEffect(() => {
     if (!selectedSupplierId || !isUuid(selectedSupplierId)) {

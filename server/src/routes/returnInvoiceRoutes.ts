@@ -1051,4 +1051,36 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       client.release();
     }
   });
+
+  /** QA07-07: حذف مسودة مرتجع فقط (المرتجعات المؤكدة تُلغى محاسبياً عبر PATCH /:id/cancel). */
+  app.delete('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    const pool = getPool();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const r = await client.query<{ id: string; status: string }>(
+        `SELECT id, status FROM return_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+        [id, companyId],
+      );
+      if (!r.rows.length) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 404, 'المرتجع غير موجود', 'NOT_FOUND');
+      }
+      if (r.rows[0].status !== 'DRAFT') {
+        await client.query('ROLLBACK');
+        return sendError(reply, 400, 'لا يمكن حذف إلا مسودة المرتجع — المرتجع المؤكد يُلغى محاسبياً', 'INVALID_STATE');
+      }
+      await client.query(`DELETE FROM return_invoice_lines WHERE return_invoice_id=$1 AND company_id=$2`, [id, companyId]);
+      await client.query(`DELETE FROM return_invoices WHERE id=$1 AND company_id=$2`, [id, companyId]);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: { id, deleted: true } });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+  });
 };
