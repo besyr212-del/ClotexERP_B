@@ -400,6 +400,9 @@ export const Login = () => {
           <p className="mt-5 text-center text-[12px] text-slate-400 md:text-start">
             {t('helpText')}
           </p>
+          <p className="mt-2 text-center font-mono text-[10px] text-slate-500/70 md:text-start" dir="ltr" data-testid="build-stamp">
+            Build: {__APP_COMMIT_SHA__} · {__APP_BUILD_TIME__}
+          </p>
         </section>
 
         {/* ── Right: brand identity + feature highlights ──────────────────── */}

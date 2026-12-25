@@ -889,6 +889,9 @@ export const DashboardLayout = () => {
           <AiAssistantLauncher />
         </ToastProvider>
       </main>
+      <footer className="px-4 py-1.5 text-center font-mono text-[10px] text-slate-400/80 print:hidden" dir="ltr" data-testid="build-stamp">
+        Build: {__APP_COMMIT_SHA__} · {__APP_BUILD_TIME__}
+      </footer>
     </div>
   );
 };
