@@ -1,4 +1,5 @@
 import { getPool as realGetPool } from '../db/pool.js';
+import { todayYmd } from '../utils/businessDate.js';
 
 /** للاختبارات فقط: يستبدل مصدر الاتصال (عميل معاملة تُلغى بعد الاختبار). */
 let dbOverride: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> } | null = null;
@@ -13,7 +14,14 @@ export const CHECK_NO_VOUCHER = `NOT EXISTS (SELECT 1 FROM voucher_lines vl WHER
 /** مبلغ الشيك بالدولار بآخر سعر صرف للعملة (الشيك المسجَّل بلا سند لا يحمل سعراً محفوظاً). */
 export const CHECK_AMOUNT_USD = `(CASE WHEN c.currency_code='USD' THEN c.amount ELSE c.amount / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id=c.company_id AND er.currency_code=c.currency_code), 0) END)`;
 
-const VOUCHER_CHECK_SUFFIX = `COALESCE((SELECT ' — شيك رقم ' || string_agg(c.check_no || ' / ' || c.bank_name || ' / استحقاق ' || to_char(c.due_date,'YYYY-MM-DD') || ' / القيمة ' || trim(to_char(c.amount,'FM999999999990.00')) || ' ' || c.currency_code || ' / ' || (CASE c.status WHEN 'RECEIVED' THEN 'قيد التحصيل (مستلم)' WHEN 'DEPOSITED' THEN 'قيد التحصيل (مودع بالبنك)' WHEN 'CLEARED' THEN 'محصَّل' WHEN 'RETURNED' THEN 'مرتجع' WHEN 'PAID_OUT' THEN 'مصروف' ELSE c.status END) || COALESCE(' / ' || NULLIF(c.account_holder_name,''), '') || COALESCE(' / المستفيد ' || NULLIF(c.beneficiary_name,''), ''), '، ') FROM voucher_lines vl JOIN checks c ON c.id = vl.check_id WHERE vl.voucher_id = v.id AND vl.company_id = v.company_id), '')`;
+function checkStatusAsOfExpr(asOfExpr: string): string {
+  return `COALESCE((SELECT h.to_status FROM check_status_history h WHERE h.check_id = c.id AND h.changed_at::date <= ${asOfExpr} ORDER BY h.changed_at DESC, h.id DESC LIMIT 1), (SELECT h.from_status FROM check_status_history h WHERE h.check_id = c.id AND h.changed_at::date > ${asOfExpr} ORDER BY h.changed_at ASC, h.id ASC LIMIT 1), c.status)`;
+}
+
+function voucherCheckSuffix(asOfExpr?: string, _fallbackStatus = 'RECEIVED'): string {
+  const stExpr = asOfExpr ? checkStatusAsOfExpr(asOfExpr) : `c.status`;
+  return `COALESCE((SELECT ' — شيك رقم ' || string_agg(c.check_no || ' / ' || c.bank_name || ' / استحقاق ' || to_char(c.due_date,'YYYY-MM-DD') || ' / القيمة ' || trim(to_char(c.amount,'FM999999999990.00')) || ' ' || c.currency_code || ' / ' || (CASE (${stExpr}) WHEN 'RECEIVED' THEN 'قيد التحصيل (مستلم)' WHEN 'DEPOSITED' THEN 'قيد التحصيل (مودع بالبنك)' WHEN 'CLEARED' THEN 'محصَّل' WHEN 'RETURNED' THEN 'مرتجع' WHEN 'PAID_OUT' THEN 'صادر قيد الصرف' ELSE (${stExpr}) END) || COALESCE(' / ' || NULLIF(c.account_holder_name,''), '') || COALESCE(' / المستفيد ' || NULLIF(c.beneficiary_name,''), ''), '، ') FROM voucher_lines vl JOIN checks c ON c.id = vl.check_id WHERE vl.voucher_id = v.id AND vl.company_id = v.company_id), '')`;
+}
 
 
 /** مجموع بنود الشيكات في سند القبض (تُستثنى من صف السند وتُحتسب عند التحصيل). */
@@ -22,13 +30,21 @@ export const VOUCHER_CHECK_AMOUNT = `COALESCE((SELECT SUM(vl.amount) FROM vouche
 /** سند محوَّل بسعر صرف (اختياري): يظهر المكافئ والسعر بجانب المبلغ الأصلي. */
 const VOUCHER_CONVERT_SUFFIX = `CASE WHEN v.converted_amount IS NOT NULL THEN ' — ما يعادل ' || trim(to_char(v.converted_amount,'FM999999999990.00')) || ' ' || v.convert_to_currency_code || ' بسعر ' || trim(to_char(v.convert_rate,'FM999999990.999999')) ELSE '' END`;
 
-type PartyKind = 'CUSTOMER' | 'SUPPLIER';
+export type PartyKind = 'CUSTOMER' | 'SUPPLIER';
 
 export type PartyStatementFilters = {
   fromDate?: string;
   toDate?: string;
   currency?: string;
+  /**
+   * N-0244: «كامل الفترة» (full) — يبدأ الكشف من أقدم حركة فعلية/تاريخية للطرف (بتاريخها الأصلي) حتى اليوم،
+   * والقيود الافتتاحية السابقة لها تظهر كرصيد افتتاحي. «فترة مخصصة» (custom) = من/إلى كما أُرسلت.
+   */
+  periodMode?: 'full' | 'custom';
 };
+
+/** أصل الصف بالكشف الموحّد: رصيد افتتاحي، أو حركة تاريخية مستوردة من البرنامج السابق، أو حركة فعلية بالنظام. */
+export type StatementRowOrigin = 'OPENING' | 'HISTORICAL' | 'ACTUAL';
 
 type StatementSourceRow = {
   row_date: string;
@@ -46,7 +62,35 @@ type StatementSourceRow = {
   source_id: string;
   status: string;
   notes: string | null;
+  origin: StatementRowOrigin;
+  /** تاريخ الترحيل الفعلي حين يختلف عن التاريخ الأصلي المعروض (رصيد افتتاحي مستورد رُحِّل بتاريخ الاستيراد). */
+  posted_date: string | null;
 };
+
+/** وصف القيد الافتتاحي الذي يُنشئه استيراد كشف حساب قديم (customerLegacyImportService) — يُرحَّل بتاريخ يوم الاستيراد. */
+const LEGACY_OPENING_PREFIX = 'رصيد افتتاحي من استيراد كشف حساب: ';
+/**
+ * N-0244 — التاريخ الأصلي للرصيد الافتتاحي المستورد (عرض فقط، بلا تعديل أي قيد):
+ * صف «رصيد لتاريخه» بالكشف القديم هو الرصيد السابق لأول حركة بالملف، لكنه رُحِّل بتاريخ يوم الاستيراد،
+ * فكان يظهر حركةً مدينة/دائنة وسط حركات ديسمبر ويُستبعد من الرصيد الافتتاحي لأي فترة تنتهي قبل الاستيراد.
+ * تاريخه الفعّال = اليوم السابق لأقدم مستند مستورد من نفس الملف لنفس العميل (ولا يتجاوز تاريخ ترحيله).
+ */
+const CUSTOMER_JOURNAL_EFFECTIVE_DATE = `CASE WHEN je.source_type='OPENING' AND left(je.description, ${LEGACY_OPENING_PREFIX.length}) = '${LEGACY_OPENING_PREFIX}' THEN
+      LEAST(je.entry_date, COALESCE((
+        SELECT min(x.d) - 1 FROM (
+          SELECT min(je2.entry_date) AS d FROM journal_entries je2
+            JOIN journal_lines jl2 ON jl2.entry_id = je2.id AND jl2.company_id = je2.company_id
+           WHERE je2.company_id = je.company_id AND je2.status = 'POSTED' AND je2.source_type = 'MANUAL'
+             AND jl2.party_type = 'CUSTOMER' AND jl2.party_id = jl.party_id
+             AND right(je2.description, length(substr(je.description, ${LEGACY_OPENING_PREFIX.length + 1})) + length(' — مستورد من ')) = ' — مستورد من ' || substr(je.description, ${LEGACY_OPENING_PREFIX.length + 1})
+          UNION ALL
+          SELECT min(si2.invoice_date) FROM sales_invoices si2
+           WHERE si2.company_id = je.company_id AND si2.customer_id = jl.party_id AND si2.document_status = 'CONFIRMED'
+             AND si2.warehouse_label = 'استيراد كشف حساب قديم: ' || substr(je.description, ${LEGACY_OPENING_PREFIX.length + 1})
+        ) x), je.entry_date))
+    ELSE je.entry_date END`;
+const CUSTOMER_JOURNAL_ORIGIN = `CASE WHEN je.source_type='OPENING' THEN 'OPENING' WHEN je.source_type='MANUAL' AND je.description LIKE '% — مستورد من %' THEN 'HISTORICAL' ELSE 'ACTUAL' END`;
+const LEGACY_INVOICE_ORIGIN = `CASE WHEN si.notes LIKE 'مستورد من كشف حساب قديم%' THEN 'HISTORICAL' ELSE 'ACTUAL' END`;
 
 export type PendingCheckRow = {
   checkId: string; checkNo: string; bankName: string; dueDate: string; status: string;
@@ -92,6 +136,8 @@ async function loadSupplier(companyId: string, supplierId: string) {
 }
 
 function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatementFilters) {
+  const chkAsOf = filters.toDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.toDate) ? `'${filters.toDate}'::date` : undefined;
+  const chkSuffix = voucherCheckSuffix(chkAsOf, 'RECEIVED');
   const params: unknown[] = [];
   const p = { value: 1 };
   // سياسة العملات (بشير، البند 2): currencyAlias اختيارية — فرع قيود اليومية
@@ -132,7 +178,7 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
            si.total_amount AS debit, 0::numeric AS credit, si.currency_code,
            COALESCE(si.total_amount_usd, CASE WHEN si.currency_code='USD' THEN si.total_amount ELSE si.total_amount / NULLIF(si.exchange_rate_to_usd, 0) END) AS debit_usd,
            0::numeric AS credit_usd,
-           'SALES_INVOICE' AS source_type, si.id AS source_id, si.document_status AS status, si.notes
+           'SALES_INVOICE' AS source_type, si.id AS source_id, si.document_status AS status, si.notes, ${LEGACY_INVOICE_ORIGIN} AS origin, NULL::date AS posted_date
     FROM sales_invoices si
     WHERE si.company_id=$${p.value++} AND si.customer_id=$${p.value++} AND si.document_status='CONFIRMED'
     ${dateCondition('si', 'invoice_date')}
@@ -145,13 +191,13 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
               WHEN 'COMPENSATION' THEN 'تعويض / عطل وضرر'
               WHEN 'OTHER' THEN 'أخرى'
               ELSE 'دفعة / تسوية فاتورة'
-            END) || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
-           v.voucher_no AS document_no, COALESCE(v.description, 'سند قبض مؤكد') || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS description,
+            END) || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
+           v.voucher_no AS document_no, COALESCE(v.description, 'سند قبض مؤكد') || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS description,
            0::numeric AS debit, v.amount AS credit, v.currency_code,
            0::numeric AS debit_usd,
            COALESCE(v.amount_usd, CASE WHEN v.currency_code='USD' THEN v.amount ELSE v.amount / NULLIF(v.exchange_rate_to_usd, 0) END)
              AS credit_usd,
-           'VOUCHER' AS source_type, v.id AS source_id, v.status, v.notes
+           'VOUCHER' AS source_type, v.id AS source_id, v.status, v.notes, 'ACTUAL' AS origin, NULL::date AS posted_date
     FROM vouchers v
     WHERE v.company_id=$1 AND v.party_id=$2 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED'
     ${dateCondition('v', 'voucher_date')}
@@ -161,7 +207,7 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
     SELECT y.row_date, y.created_at, 'CHECK_COLLECTION' AS type, 'تحصيل شيك' AS type_label, y.check_no AS document_no,
            ('تحصيل شيك رقم ' || y.check_no || ' / ' || y.bank_name || ' (شيك مسجَّل بلا سند)') AS description,
            0::numeric AS debit, y.amount AS credit, y.currency_code, 0::numeric AS debit_usd, COALESCE(y.amount_usd, 0) AS credit_usd,
-           'CHECK' AS source_type, y.check_id AS source_id, 'CONFIRMED' AS status, NULL::text AS notes
+           'CHECK' AS source_type, y.check_id AS source_id, 'CONFIRMED' AS status, NULL::text AS notes, 'ACTUAL' AS origin, NULL::date AS posted_date
     FROM (
       SELECT ${CHECK_EVENT_DATE('CLEARED')} AS row_date, c.updated_at AS created_at, c.id AS check_id, c.check_no, c.bank_name, c.amount, c.currency_code, ${CHECK_AMOUNT_USD} AS amount_usd
       FROM checks c
@@ -176,7 +222,7 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
     SELECT z.row_date, z.created_at, 'CHECK_RETURN' AS type, 'شيك مرتجع' AS type_label, z.check_no AS document_no,
            ('شيك مرتجع رقم ' || z.check_no || ' / ' || z.bank_name) AS description,
            z.amount AS debit, 0::numeric AS credit, z.currency_code, COALESCE(z.amount_usd, 0) AS debit_usd, 0::numeric AS credit_usd,
-           'CHECK' AS source_type, z.check_id AS source_id, 'CONFIRMED' AS status, NULL::text AS notes
+           'CHECK' AS source_type, z.check_id AS source_id, 'CONFIRMED' AS status, NULL::text AS notes, 'ACTUAL' AS origin, NULL::date AS posted_date
     FROM (
       SELECT ${CHECK_EVENT_DATE('RETURNED')} AS row_date, c.updated_at AS created_at, c.id AS check_id, c.check_no, c.bank_name, c.amount, c.currency_code, ${CHECK_AMOUNT_USD} AS amount_usd
       FROM checks c
@@ -196,12 +242,12 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
               WHEN 'COMPENSATION' THEN 'تعويض / عطل وضرر'
               WHEN 'OTHER' THEN 'أخرى'
               ELSE 'دفعة / تسوية فاتورة'
-            END) || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
-           v.voucher_no AS document_no, COALESCE(v.description, 'سند دفع مؤكد') || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS description,
+            END) || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
+           v.voucher_no AS document_no, COALESCE(v.description, 'سند دفع مؤكد') || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS description,
            v.amount AS debit, 0::numeric AS credit, v.currency_code,
            COALESCE(v.amount_usd, CASE WHEN v.currency_code='USD' THEN v.amount ELSE v.amount / NULLIF(v.exchange_rate_to_usd, 0) END) AS debit_usd,
            0::numeric AS credit_usd,
-           'VOUCHER' AS source_type, v.id AS source_id, v.status, v.notes
+           'VOUCHER' AS source_type, v.id AS source_id, v.status, v.notes, 'ACTUAL' AS origin, NULL::date AS posted_date
     FROM vouchers v
     WHERE v.company_id=$1 AND v.party_id=$2 AND v.party_type='CUSTOMER' AND v.voucher_type='PAYMENT' AND v.status='CONFIRMED'
     ${dateCondition('v', 'voucher_date')}
@@ -212,7 +258,7 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
            0::numeric AS debit, r.total_amount AS credit, r.currency_code,
            0::numeric AS debit_usd,
            COALESCE(r.total_amount_usd, CASE WHEN r.currency_code='USD' THEN r.total_amount ELSE r.total_amount / NULLIF(r.exchange_rate_to_usd, 0) END) AS credit_usd,
-           'RETURN_INVOICE' AS source_type, r.id AS source_id, r.status, r.notes
+           'RETURN_INVOICE' AS source_type, r.id AS source_id, r.status, r.notes, 'ACTUAL' AS origin, NULL::date AS posted_date
     FROM return_invoices r
     WHERE r.company_id=$1 AND r.customer_id=$2 AND r.return_type='SALES_RETURN' AND r.status='CONFIRMED'
       AND COALESCE(r.settlement_type, 'CREDIT_BALANCE') <> 'NO_FINANCIAL_EFFECT'
@@ -224,28 +270,38 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
            0::numeric AS debit, cd.amount AS credit, cd.currency_code,
            0::numeric AS debit_usd,
            cd.amount_usd AS credit_usd,
-           'CUSTOMER_DISCOUNT' AS source_type, cd.id AS source_id, cd.status, cd.notes
+           'CUSTOMER_DISCOUNT' AS source_type, cd.id AS source_id, cd.status, cd.notes, 'ACTUAL' AS origin, NULL::date AS posted_date
     FROM customer_discounts cd
     WHERE cd.company_id=$1 AND cd.customer_id=$2 AND cd.status='CONFIRMED'
     ${dateCondition('cd', 'discount_date')}
 
     UNION ALL
-    SELECT je.entry_date AS row_date, je.created_at, 'CUSTOMER_JOURNAL' AS type, 'قيد مالي' AS type_label,
-           je.entry_no AS document_no, COALESCE(jl.description, je.description, 'قيد مالي على ذمة العميل') AS description,
-           jl.debit AS debit, jl.credit AS credit, jl.currency_code,
-           jl.debit AS debit_usd, jl.credit AS credit_usd,
-           je.source_type AS source_type, je.id AS source_id, je.status, je.description AS notes
-    FROM journal_lines jl
-    INNER JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
-    WHERE jl.company_id=$1 AND jl.party_id=$2 AND jl.party_type='CUSTOMER'
-      AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM', 'CUSTODY_SETTLEMENT', 'CUSTODY_SETTLEMENT_REVERSAL')
-    ${dateCondition('je', 'entry_date', 'jl')}
+    -- N-0244: الفلترة على التاريخ الفعّال (الأصلي) للرصيد الافتتاحي المستورد، والتاريخ المرحَّل يبقى معروضاً للتدقيق.
+    SELECT j.row_date, j.created_at, 'CUSTOMER_JOURNAL' AS type, CASE WHEN j.origin='OPENING' THEN 'رصيد افتتاحي' ELSE 'قيد مالي' END AS type_label,
+           j.document_no, j.description, j.debit, j.credit, j.currency_code,
+           CASE WHEN UPPER(j.currency_code) = 'USD' THEN j.debit ELSE j.debit / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id = $1 AND UPPER(er.currency_code) = UPPER(j.currency_code) AND er.is_active = true AND er.exchange_rate_to_usd > 0), 0) END AS debit_usd,
+           CASE WHEN UPPER(j.currency_code) = 'USD' THEN j.credit ELSE j.credit / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id = $1 AND UPPER(er.currency_code) = UPPER(j.currency_code) AND er.is_active = true AND er.exchange_rate_to_usd > 0), 0) END AS credit_usd,
+           j.source_type, j.source_id, j.status, j.notes, j.origin, CASE WHEN j.row_date <> j.entry_date THEN j.entry_date END AS posted_date
+    FROM (
+      SELECT ${CUSTOMER_JOURNAL_EFFECTIVE_DATE} AS row_date, je.entry_date, je.created_at,
+             je.entry_no AS document_no, COALESCE(jl.description, je.description, 'قيد مالي على ذمة العميل') AS description,
+             jl.debit AS debit, jl.credit AS credit, jl.currency_code,
+             je.source_type AS source_type, je.id AS source_id, je.status, je.description AS notes, ${CUSTOMER_JOURNAL_ORIGIN} AS origin
+      FROM journal_lines jl
+      INNER JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
+      WHERE jl.company_id=$1 AND jl.party_id=$2 AND jl.party_type='CUSTOMER'
+        AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM', 'CUSTODY_SETTLEMENT', 'CUSTODY_SETTLEMENT_REVERSAL')
+    ) j
+    WHERE true
+    ${dateCondition('j', 'row_date')}
   `;
   params.splice(0, 0);
   return { sql, params };
 }
 
 function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatementFilters) {
+  const chkAsOf = filters.toDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.toDate) ? `'${filters.toDate}'::date` : undefined;
+  const chkSuffix = voucherCheckSuffix(chkAsOf, 'PAID_OUT');
   const params: unknown[] = [];
   const p = { value: 1 };
   const dateCondition = (alias: string, col: string, currencyAlias: string = alias) => {
@@ -280,7 +336,7 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
            0::numeric AS debit, pi.total_amount AS credit, pi.currency_code,
            0::numeric AS debit_usd,
            COALESCE(pi.total_amount_usd, CASE WHEN pi.currency_code='USD' THEN pi.total_amount ELSE pi.total_amount / NULLIF(pi.exchange_rate_to_usd, 0) END) AS credit_usd,
-           'PURCHASE_INVOICE' AS source_type, pi.id AS source_id, pi.document_status AS status, pi.notes
+           'PURCHASE_INVOICE' AS source_type, pi.id AS source_id, pi.document_status AS status, pi.notes, 'ACTUAL' AS origin, NULL::date AS posted_date
     FROM purchase_invoices pi
     WHERE pi.company_id=$${p.value++} AND pi.supplier_id=$${p.value++} AND pi.document_status='CONFIRMED'
     ${dateCondition('pi', 'invoice_date')}
@@ -293,12 +349,12 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
               WHEN 'COMPENSATION' THEN 'تعويض / عطل وضرر'
               WHEN 'OTHER' THEN 'أخرى'
               ELSE 'دفعة / تسوية فاتورة'
-            END) || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
-           v.voucher_no AS document_no, COALESCE(v.description, 'سند دفع مؤكد') || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS description,
+            END) || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
+           v.voucher_no AS document_no, COALESCE(v.description, 'سند دفع مؤكد') || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS description,
            v.amount AS debit, 0::numeric AS credit, v.currency_code,
            COALESCE(v.amount_usd, CASE WHEN v.currency_code='USD' THEN v.amount ELSE v.amount / NULLIF(v.exchange_rate_to_usd, 0) END) AS debit_usd,
            0::numeric AS credit_usd,
-           'VOUCHER' AS source_type, v.id AS source_id, v.status, v.notes
+           'VOUCHER' AS source_type, v.id AS source_id, v.status, v.notes, 'ACTUAL' AS origin, NULL::date AS posted_date
     FROM vouchers v
     WHERE v.company_id=$1 AND v.party_id=$2 AND v.party_type='SUPPLIER' AND v.voucher_type='PAYMENT' AND v.status='CONFIRMED'
     ${dateCondition('v', 'voucher_date')}
@@ -311,12 +367,12 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
               WHEN 'COMPENSATION' THEN 'تعويض / عطل وضرر'
               WHEN 'OTHER' THEN 'أخرى'
               ELSE 'دفعة / تسوية فاتورة'
-            END) || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
-           v.voucher_no AS document_no, COALESCE(v.description, 'سند قبض مؤكد') || ${VOUCHER_CHECK_SUFFIX} || ${VOUCHER_CONVERT_SUFFIX} AS description,
+            END) || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS type_label,
+           v.voucher_no AS document_no, COALESCE(v.description, 'سند قبض مؤكد') || ${chkSuffix} || ${VOUCHER_CONVERT_SUFFIX} AS description,
            0::numeric AS debit, v.amount AS credit, v.currency_code,
            0::numeric AS debit_usd,
            COALESCE(v.amount_usd, CASE WHEN v.currency_code='USD' THEN v.amount ELSE v.amount / NULLIF(v.exchange_rate_to_usd, 0) END) AS credit_usd,
-           'VOUCHER' AS source_type, v.id AS source_id, v.status, v.notes
+           'VOUCHER' AS source_type, v.id AS source_id, v.status, v.notes, 'ACTUAL' AS origin, NULL::date AS posted_date
     FROM vouchers v
     WHERE v.company_id=$1 AND v.party_id=$2 AND v.party_type='SUPPLIER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED'
     ${dateCondition('v', 'voucher_date')}
@@ -327,7 +383,7 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
            r.total_amount AS debit, 0::numeric AS credit, r.currency_code,
            COALESCE(r.total_amount_usd, CASE WHEN r.currency_code='USD' THEN r.total_amount ELSE r.total_amount / NULLIF(r.exchange_rate_to_usd, 0) END) AS debit_usd,
            0::numeric AS credit_usd,
-           'RETURN_INVOICE' AS source_type, r.id AS source_id, r.status, r.notes
+           'RETURN_INVOICE' AS source_type, r.id AS source_id, r.status, r.notes, 'ACTUAL' AS origin, NULL::date AS posted_date
     FROM return_invoices r
     WHERE r.company_id=$1 AND r.supplier_id=$2 AND r.return_type='PURCHASE_RETURN' AND r.status='CONFIRMED'
       AND COALESCE(r.settlement_type, 'CREDIT_BALANCE') <> 'NO_FINANCIAL_EFFECT'
@@ -338,8 +394,10 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
            CASE je.source_type WHEN 'OPENING' THEN 'رصيد افتتاحي' WHEN 'EXTERNAL_JOB_FEE' THEN 'فاتورة مصنعية' WHEN 'EXTERNAL_JOB_FEE_REVERSAL' THEN 'عكس فاتورة مصنعية' WHEN 'EXTERNAL_JOB_FEE_ADJUSTMENT' THEN 'تسوية فاتورة مصنعية' WHEN 'CUSTODY_SETTLEMENT' THEN 'تسوية عهدة' WHEN 'CUSTODY_SETTLEMENT_REVERSAL' THEN 'عكس تسوية عهدة' WHEN 'CHECK_RETURN' THEN 'شيك مظهّر مرتجع — إعادة الذمة' WHEN 'MANUAL' THEN 'قيد يدوي' ELSE 'تسوية' END AS type_label,
            je.entry_no AS document_no, COALESCE(jl.description, je.description, 'قيد مالي على ذمة المورد') AS description,
            jl.debit AS debit, jl.credit AS credit, jl.currency_code,
-           jl.debit AS debit_usd, jl.credit AS credit_usd,
-           je.source_type AS source_type, je.id AS source_id, je.status, je.description AS notes
+           CASE WHEN UPPER(jl.currency_code) = 'USD' THEN jl.debit ELSE jl.debit / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id = jl.company_id AND UPPER(er.currency_code) = UPPER(jl.currency_code) AND er.is_active = true AND er.exchange_rate_to_usd > 0), 0) END AS debit_usd,
+           CASE WHEN UPPER(jl.currency_code) = 'USD' THEN jl.credit ELSE jl.credit / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id = jl.company_id AND UPPER(er.currency_code) = UPPER(jl.currency_code) AND er.is_active = true AND er.exchange_rate_to_usd > 0), 0) END AS credit_usd,
+           je.source_type AS source_type, je.id AS source_id, je.status, je.description AS notes,
+           CASE WHEN je.source_type='OPENING' THEN 'OPENING' ELSE 'ACTUAL' END AS origin, NULL::date AS posted_date
     FROM journal_lines jl
     INNER JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
     WHERE jl.company_id=$1 AND jl.party_id=$2 AND jl.party_type='SUPPLIER'
@@ -349,9 +407,82 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
   return { sql, params };
 }
 
-async function buildStatement(kind: PartyKind, companyId: string, partyId: string, filters: PartyStatementFilters) {
+const STATEMENT_ORDER = `ORDER BY row_date ASC, (origin = 'OPENING') DESC, created_at ASC, document_no ASC`;
+
+export type PartyStatementRange = {
+  /** أقدم حركة (فعلية أو تاريخية مستوردة) بتاريخها الأصلي — بداية «كامل الفترة». */
+  firstMovementDate: string | null;
+  /** أقدم قيد افتتاحي (بتاريخه الفعّال). */
+  firstOpeningDate: string | null;
+  lastMovementDate: string | null;
+  fullFrom: string;
+  fullTo: string;
+  /** العملات التي لها حركات/أرصدة فعلية للطرف (لا تظهر عملة بلا حركة). */
+  currencies: string[];
+  rowCount: number;
+};
+
+async function computeStatementRange(
+  kind: PartyKind,
+  companyId: string,
+  partyId: string,
+  opts: { currency?: string; toDate?: string } = {},
+): Promise<PartyStatementRange> {
+  const today = todayYmd();
+  const effectiveTo = opts.toDate ?? today;
+  const queryBuilder = kind === 'CUSTOMER' ? customerRowsQuery : supplierRowsQuery;
+  const q = queryBuilder('period', { currency: opts.currency, toDate: effectiveTo });
+  const r = await getPool().query<{ first_mv: string | null; first_op: string | null; last_mv: string | null; currencies: string[] | null; n: number }>(
+    `SELECT min(row_date) FILTER (WHERE origin <> 'OPENING')::text AS first_mv,
+            min(row_date) FILTER (WHERE origin = 'OPENING' AND (posted_date IS NULL OR posted_date = row_date))::text AS first_op,
+            max(row_date)::text AS last_mv,
+            array_remove(array_agg(DISTINCT currency_code), NULL) AS currencies,
+            count(*)::int AS n
+       FROM (${q.sql}) src`,
+    [companyId, partyId, ...q.params],
+  );
+  const row = r.rows[0];
+  const firstMovementDate = row?.first_mv ? toIsoDate(row.first_mv) : null;
+  const firstOpeningDate = row?.first_op ? toIsoDate(row.first_op) : null;
+  const lastMovementDate = row?.last_mv ? toIsoDate(row.last_mv) : null;
+  const fullFrom = [firstMovementDate, firstOpeningDate].filter((d): d is string => Boolean(d)).sort()[0] ?? effectiveTo;
+  // N-0244: «كامل الفترة» حتى تاريخ اليوم افتراضياً دون إدراج حركات مستقبلية.
+  const fullTo = effectiveTo;
+  return {
+    firstMovementDate, firstOpeningDate, lastMovementDate,
+    fullFrom: fullFrom > fullTo ? fullTo : fullFrom, fullTo,
+    currencies: [...(row?.currencies ?? [])].filter(Boolean).sort(),
+    rowCount: Number(row?.n ?? 0),
+  };
+}
+
+export async function getPartyStatementRange(kind: PartyKind, companyId: string, partyId: string, opts: { currency?: string } = {}) {
+  const exists = await getPool().query(`SELECT 1 FROM ${kind === 'CUSTOMER' ? 'customers' : 'suppliers'} WHERE id=$1 AND company_id=$2`, [partyId, companyId]);
+  if (!exists.rows.length) throw Object.assign(new Error(kind === 'CUSTOMER' ? 'العميل غير موجود' : 'المورد غير موجود'), { code: 'NOT_FOUND' });
+  return computeStatementRange(kind, companyId, partyId, opts);
+}
+
+/** نطاقات «كامل الفترة» لعدة أطراف (التصدير الجماعي) — تنفيذ تسلسلي باتصال واحد في كل مرة، معزول بالفرع. */
+export async function getPartyStatementRanges(kind: PartyKind, companyId: string, partyIds: string[]) {
+  const ids = [...new Set(partyIds.filter((x) => /^[0-9a-f-]{36}$/i.test(x)))].slice(0, 1000);
+  if (!ids.length) return [];
+  const own = await getPool().query<{ id: string }>(
+    `SELECT id FROM ${kind === 'CUSTOMER' ? 'customers' : 'suppliers'} WHERE company_id=$1 AND id = ANY($2::uuid[])`, [companyId, ids]);
+  const out: Array<PartyStatementRange & { partyId: string }> = [];
+  for (const { id } of own.rows) out.push({ partyId: id, ...(await computeStatementRange(kind, companyId, id)) });
+  return out;
+}
+
+async function buildStatement(kind: PartyKind, companyId: string, partyId: string, filtersIn: PartyStatementFilters) {
   const party = kind === 'CUSTOMER' ? await loadCustomer(companyId, partyId) : await loadSupplier(companyId, partyId);
   if (!party) throw Object.assign(new Error(kind === 'CUSTOMER' ? 'العميل غير موجود' : 'المورد غير موجود'), { code: 'NOT_FOUND' });
+
+  let filters: PartyStatementFilters = filtersIn;
+  let range: PartyStatementRange | null = null;
+  if (filtersIn.periodMode === 'full') {
+    range = await computeStatementRange(kind, companyId, partyId, { currency: filtersIn.currency });
+    filters = { ...filtersIn, fromDate: range.fullFrom, toDate: filtersIn.toDate || range.fullTo };
+  }
 
   const queryBuilder = kind === 'CUSTOMER' ? customerRowsQuery : supplierRowsQuery;
   const openingQuery = filters.fromDate ? queryBuilder('opening', filters) : null;
@@ -361,14 +492,14 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
   const openingRows = openingQuery
     ? (
         await pool.query<StatementSourceRow>(
-          `SELECT * FROM (${openingQuery.sql}) src ORDER BY row_date ASC, created_at ASC, document_no ASC`,
+          `SELECT * FROM (${openingQuery.sql}) src ${STATEMENT_ORDER}`,
           [companyId, partyId, ...openingQuery.params],
         )
       ).rows
     : [];
   const periodRows = (
     await pool.query<StatementSourceRow>(
-      `SELECT * FROM (${periodQuery.sql}) src ORDER BY row_date ASC, created_at ASC, document_no ASC`,
+      `SELECT * FROM (${periodQuery.sql}) src ${STATEMENT_ORDER}`,
       [companyId, partyId, ...periodQuery.params],
     )
   ).rows;
@@ -384,6 +515,20 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
   // الافتراضي الحالي، المُستخدَم فعلاً بـTASK 004/006) — السلوك الحالي يبقى
   // بلا أي تغيير: جمع موحَّد بالدولار عبر كل العملات المختلطة.
   const useOriginalCurrency = Boolean(filters.currency);
+
+  if (!useOriginalCurrency) {
+    const missing = [...openingRows, ...periodRows].filter(
+      (r) => String(r.currency_code || '').toUpperCase() !== 'USD' && (r.debit_usd == null || r.credit_usd == null),
+    );
+    if (missing.length) {
+      const currencies = [...new Set(missing.map((r) => String(r.currency_code || '').toUpperCase()))].join('، ');
+      const docs = missing.slice(0, 5).map((r) => r.document_no).join('، ');
+      throw Object.assign(
+        new Error(`يتعذر توحيد الكشف بعملة USD لعدم وجود سعر صرف فعّال للعملة (${currencies}) — المستندات: ${docs}`),
+        { code: 'MISSING_EXCHANGE_RATE', statusCode: 400 },
+      );
+    }
+  }
 
   let openingBalance = 0;
   openingRows.forEach((row) => {
@@ -417,6 +562,8 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
       sourceId: row.source_id,
       status: row.status,
       notes: row.notes,
+      origin: row.origin,
+      postedDate: row.posted_date ? toIsoDate(row.posted_date) : null,
     };
   });
 
@@ -435,23 +582,32 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
     }
   }
 
-  // شيكات العميل قيد التحصيل (مستلمة/مودعة ولم تُحصَّل): مخصومة من الرصيد الحالي أصلاً (CHEQUE_POLICY_V2)،
-  // وتُعرض مع «إجمالي التعرض المالي».
+  // شيكات قيد التحصيل / الصرف: مخصومة عند الاستلام/الصرف وفق السياسة المعتمدة (CHEQUE_POLICY_V2) ولا يُعاد خصمها عند التحصيل.
+  // N-0244: تشمل الشيكات المستلمة من العملاء (RECEIPT) والصادرة للموردين (PAYMENT) بحالتها كما كانت بتاريخ نهاية الفترة.
   let pendingChecks: PendingCheckRow[] = [];
-  if (kind === 'CUSTOMER') {
-    const pendParams: unknown[] = [companyId, partyId];
+  {
+    const voucherType = kind === 'CUSTOMER' ? 'RECEIPT' : 'PAYMENT';
+    const pendParams: unknown[] = [companyId, partyId, voucherType];
     let pendCond = '';
-    if (filters.toDate) { pendParams.push(filters.toDate); pendCond += ` AND v.voucher_date <= $${pendParams.length}::date`; }
+    let statusCond = `c.status IN ('RECEIVED','DEPOSITED','PAID_OUT')`;
+    let statusExpr = `c.status`;
+    if (filters.toDate) {
+      pendParams.push(filters.toDate);
+      const toP = `$${pendParams.length}::date`;
+      pendCond += ` AND v.voucher_date <= ${toP}`;
+      statusCond = `(c.status IN ('RECEIVED','DEPOSITED','PAID_OUT') OR (c.status IN ('CLEARED','RETURNED') AND COALESCE((SELECT min(h.changed_at)::date FROM check_status_history h WHERE h.check_id = c.id AND h.to_status IN ('CLEARED','RETURNED')), c.updated_at::date) > ${toP}))`;
+      statusExpr = checkStatusAsOfExpr(toP);
+    }
     if (filters.currency) { pendParams.push(filters.currency); pendCond += ` AND v.currency_code = $${pendParams.length}`; }
     const pend = await pool.query<{ check_id: string; check_no: string; bank_name: string; due_date: string; status: string; voucher_no: string; currency_code: string; amount: string; amount_usd: string }>(
-      `SELECT c.id AS check_id, c.check_no, c.bank_name, c.due_date::text AS due_date, c.status, v.voucher_no, v.currency_code,
+      `SELECT c.id AS check_id, c.check_no, c.bank_name, c.due_date::text AS due_date, ${statusExpr} AS status, v.voucher_no, v.currency_code,
               vl.amount::text AS amount,
               COALESCE(vl.amount_usd, CASE WHEN v.currency_code='USD' THEN vl.amount ELSE vl.amount / NULLIF(v.exchange_rate_to_usd, 0) END)::text AS amount_usd
          FROM voucher_lines vl
          JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
          JOIN checks c ON c.id = vl.check_id AND c.company_id = vl.company_id
-        WHERE v.company_id=$1 AND v.party_id=$2 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT'
-          AND v.status='CONFIRMED' AND c.status IN ('RECEIVED','DEPOSITED','PAID_OUT')${pendCond}
+        WHERE v.company_id=$1 AND v.party_id=$2 AND v.party_type='${kind}' AND v.voucher_type=$3
+          AND v.status='CONFIRMED' AND ${statusCond}${pendCond}
         ORDER BY c.due_date ASC, c.check_no ASC`,
       pendParams,
     );
@@ -467,6 +623,9 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
     period: {
       from: filters.fromDate || null,
       to: filters.toDate || null,
+      mode: filtersIn.periodMode ?? 'custom',
+      firstMovementDate: range?.firstMovementDate ?? null,
+      lastMovementDate: range?.lastMovementDate ?? null,
     },
     openingBalance,
     rows,
@@ -474,9 +633,9 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
       debit: totalDebit,
       credit: totalCredit,
       closingBalance: running,
-      /** إجمالي التعرض المالي = الرصيد الحالي + الشيكات غير المحصّلة (للعميل فقط). */
       pendingChecksTotal,
-      expectedBalance: running + pendingChecksTotal, // CHEQUE_POLICY_V2: «إجمالي التعرض المالي» = الرصيد الحالي + الشيكات غير المحصّلة (لا خصم مزدوج)
+      // للعميل فقط: إجمالي التعرض المالي = الرصيد الحالي + الشيكات غير المحصّلة (لا خصم مزدوج).
+      expectedBalance: kind === 'CUSTOMER' ? running + pendingChecksTotal : running,
     },
     pendingChecks,
   };
@@ -507,11 +666,11 @@ async function buildStatementByCurrency(
   kind: PartyKind,
   companyId: string,
   partyId: string,
-  filters: Omit<PartyStatementFilters, 'currency'>,
+  filtersIn: Omit<PartyStatementFilters, 'currency'>,
 ): Promise<{
   customer?: unknown;
   supplier?: unknown;
-  period: { from: string | null; to: string | null };
+  period: PartyStatementByCurrency['period'];
   byCurrency: Array<{
     currency: string;
     openingBalance: number;
@@ -520,26 +679,37 @@ async function buildStatementByCurrency(
     pendingChecks: PendingCheckRow[];
   }>;
 }> {
-  const all = await buildStatement(kind, companyId, partyId, filters);
-  const currencies = Array.from(new Set(all.rows.map((r) => r.currency).filter(Boolean))).sort();
+  // N-0244: فترة موحّدة لكل العملات (كامل الفترة = أقدم حركة للطرف بأي عملة حتى اليوم)،
+  // والعملات = كل عملة لها حركة حتى نهاية الفترة (ومنها عملة لها رصيد افتتاحي فقط دون حركة داخل الفترة).
+  let filters: Omit<PartyStatementFilters, 'currency'> = { ...filtersIn, periodMode: undefined };
+  const exists = await getPool().query(`SELECT 1 FROM ${kind === 'CUSTOMER' ? 'customers' : 'suppliers'} WHERE id=$1 AND company_id=$2`, [partyId, companyId]);
+  if (!exists.rows.length) throw Object.assign(new Error(kind === 'CUSTOMER' ? 'العميل غير موجود' : 'المورد غير موجود'), { code: 'NOT_FOUND' });
+  const overall = await computeStatementRange(kind, companyId, partyId, { toDate: filtersIn.toDate || undefined });
+  if (filtersIn.periodMode === 'full') filters = { ...filters, fromDate: overall.fullFrom, toDate: filtersIn.toDate || overall.fullTo };
 
-  const byCurrency = await Promise.all(
-    currencies.map(async (currency) => {
-      const scoped = await buildStatement(kind, companyId, partyId, { ...filters, currency });
-      return {
-        currency,
-        openingBalance: scoped.openingBalance,
-        rows: scoped.rows,
-        totals: scoped.totals,
-        pendingChecks: scoped.pendingChecks,
-      };
-    }),
-  );
+  const byCurrency: Awaited<ReturnType<typeof buildStatementByCurrency>>['byCurrency'] = [];
+  let partyInfo: { customer?: unknown; supplier?: unknown } = {};
+  // تسلسلياً (لا Promise.all) حتى لا يستهلك طلب واحد عدة اتصالات من المجمّع
+  for (const currency of overall.currencies) {
+    const scoped = await buildStatement(kind, companyId, partyId, { ...filters, currency });
+    partyInfo = { customer: (scoped as { customer?: unknown }).customer, supplier: (scoped as { supplier?: unknown }).supplier };
+    if (!scoped.rows.length && Math.abs(scoped.openingBalance) < 0.005 && !scoped.pendingChecks.length) continue;
+    byCurrency.push({ currency, openingBalance: scoped.openingBalance, rows: scoped.rows, totals: scoped.totals, pendingChecks: scoped.pendingChecks });
+  }
+  if (!partyInfo.customer && !partyInfo.supplier) {
+    const party = kind === 'CUSTOMER' ? await loadCustomer(companyId, partyId) : await loadSupplier(companyId, partyId);
+    partyInfo = kind === 'CUSTOMER' ? { customer: party } : { supplier: party };
+  }
 
   return {
-    customer: (all as { customer?: unknown }).customer,
-    supplier: (all as { supplier?: unknown }).supplier,
-    period: all.period,
+    ...partyInfo,
+    period: {
+      from: filters.fromDate || null,
+      to: filters.toDate || null,
+      mode: filtersIn.periodMode ?? 'custom',
+      firstMovementDate: overall.firstMovementDate,
+      lastMovementDate: overall.lastMovementDate,
+    },
     byCurrency,
   };
 }

@@ -7,7 +7,7 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { describePartyChanges, insertPartyActivityLog } from '../services/partyActivityLogService.js';
 import { recordPartyAuditEvent } from '../services/partyAuditLogService.js';
-import { getSupplierStatement, getSupplierStatementByCurrency } from '../services/partyStatementService.js';
+import { getSupplierStatement, getSupplierStatementByCurrency, getPartyStatementRange, getPartyStatementRanges } from '../services/partyStatementService.js';
 import { getSupplierServiceInvoiceDetails } from '../services/supplierServiceInvoiceDetails.js';
 import { formatZodValidationMessage, supplierBodySchema } from '../utils/partyBodySchema.js';
 
@@ -81,6 +81,28 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, data: rows.rows, total: countRow.rows[0].total, page, pageSize });
   });
 
+  /** N-0244: نطاق «كامل الفترة» للطرف (أقدم حركة بتاريخها الأصلي حتى اليوم) والعملات الفعلية. */
+  app.get('/:id/statement-range', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canSeeFinance(req.user, 'suppliers')) return sendError(reply, 403, 'كشف الحساب والأمور المالية ليست ضمن صلاحياتك', 'FORBIDDEN');
+    const { id } = req.params as { id: string };
+    const q = req.query as Record<string, string>;
+    try {
+      return reply.send({ ok: true, data: await getPartyStatementRange('SUPPLIER', req.user!.companyId, id, { currency: q.currency?.trim() || undefined }) });
+    } catch (e) {
+      if ((e as { code?: string }).code === 'NOT_FOUND') return sendError(reply, 404, 'المورد غير موجود', 'NOT_FOUND');
+      throw e;
+    }
+  });
+
+  /** N-0244: نطاقات «كامل الفترة» لعدة أطراف دفعة واحدة (التصدير الجماعي) — بوابة الطلبات الثقيلة تحدّ التزامن. */
+  app.post('/statement-ranges', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canSeeFinance(req.user, 'suppliers')) return sendError(reply, 403, 'كشف الحساب والأمور المالية ليست ضمن صلاحياتك', 'FORBIDDEN');
+    const body = (req.body ?? {}) as { ids?: unknown };
+    const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is string => typeof x === 'string') : [];
+    if (ids.length > 1000) return sendError(reply, 400, 'الحد الأقصى 1000 طرف في الطلب الواحد', 'VALIDATION');
+    return reply.send({ ok: true, data: await getPartyStatementRanges('SUPPLIER', req.user!.companyId, ids) });
+  });
+
   app.get('/:id/statement', { preHandler: authenticateRequest }, async (req, reply) => {
     if (!canSeeFinance(req.user, 'suppliers')) return sendError(reply, 403, 'كشف الحساب والأمور المالية ليست ضمن صلاحياتك', 'FORBIDDEN');
     const { companyId } = req.user!;
@@ -91,6 +113,7 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
         fromDate: q.fromDate?.trim() || undefined,
         toDate: q.toDate?.trim() || undefined,
         currency: q.currency?.trim() || undefined,
+        periodMode: q.period === 'full' ? 'full' : undefined,
       });
       return reply.send({ ok: true, data });
     } catch (e) {
@@ -121,6 +144,7 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
       const data = await getSupplierStatementByCurrency(companyId, id, {
         fromDate: q.fromDate?.trim() || undefined,
         toDate: q.toDate?.trim() || undefined,
+        periodMode: q.period === 'full' ? 'full' : undefined,
       });
       return reply.send({ ok: true, data });
     } catch (e) {

@@ -58,6 +58,11 @@ const documentBody = z.object({
   fileName: z.string().trim().optional().default('document.pdf'),
   caption: z.string().trim().optional().default('PDF'),
   eventType: z.string().trim().optional().default('DOCUMENT_SEND'),
+  /** N-0244: ملف PDF جاهز من مهمة تحويل (نفس ملف المعاينة) بدل إعادة التحويل من HTML. */
+  renderJobId: z.string().uuid().optional(),
+  /** N-0244: party = محادثة الطرف (مع نسخ الإدارة المعتمدة)؛ other = محادثة محددة أخرى فقط، لا تُرسل للطرف. */
+  recipientMode: z.enum(['party', 'other']).optional(),
+  chatLinkId: z.string().uuid().optional(),
 });
 
 export const telegramRoutes: FastifyPluginAsync = async (app) => {
@@ -183,7 +188,7 @@ export const telegramRoutes: FastifyPluginAsync = async (app) => {
     const parsed = documentBody.safeParse({ ...(req.body as Record<string, unknown>), documentType });
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     try {
-      return reply.send({ ok: true, data: await sendTelegramDocumentMessage(companyId, parsed.data, userId) });
+      return reply.send({ ok: true, data: await sendTelegramDocumentMessage(companyId, { ...parsed.data, renderJobOwner: userId }, userId) });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return sendError(reply, 502, `فشل إرسال تيليغرام: ${message}`, 'TELEGRAM_SEND_FAILED');

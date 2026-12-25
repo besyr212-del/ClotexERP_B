@@ -163,6 +163,11 @@ export async function sendTelegramDocument(payload: {
   fileName?: string;
   caption?: string;
   eventType?: string;
+  /** N-0244: ملف PDF جاهز من مهمة تحويل (نفس ملف المعاينة). */
+  renderJobId?: string;
+  /** N-0244: party = محادثة الطرف؛ other = محادثة محددة أخرى فقط (لا تُرسل للطرف). */
+  recipientMode?: 'party' | 'other';
+  chatLinkId?: string;
 }): Promise<void> {
   const path =
     payload.documentType === 'INVOICE'

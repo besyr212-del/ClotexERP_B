@@ -9,7 +9,7 @@ import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { describePartyChanges, insertPartyActivityLog } from '../services/partyActivityLogService.js';
 import { recordPartyAuditEvent } from '../services/partyAuditLogService.js';
-import { getCustomerStatement, getCustomerStatementByCurrency } from '../services/partyStatementService.js';
+import { getCustomerStatement, getCustomerStatementByCurrency, getPartyStatementRange, getPartyStatementRanges } from '../services/partyStatementService.js';
 import { previewCustomerPurge, purgeCustomerAccount } from '../services/purgeCustomerService.js';
 import { assertSalesRep, createSalesRep, listSalesRepCandidates, updateSalesRep } from '../services/salesRepService.js';
 import { createSalesInvoice } from '../services/salesInvoiceService.js';
@@ -459,6 +459,28 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
   app.post('/register/print', { preHandler: authenticateRequest }, registerData);
   app.post('/register/export', { preHandler: authenticateRequest }, registerData);
 
+  /** N-0244: نطاق «كامل الفترة» للطرف (أقدم حركة بتاريخها الأصلي حتى اليوم) والعملات الفعلية. */
+  app.get('/:id/statement-range', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canSeeFinance(req.user, 'customers')) return sendError(reply, 403, 'كشف الحساب والأمور المالية ليست ضمن صلاحياتك', 'FORBIDDEN');
+    const { id } = req.params as { id: string };
+    const q = req.query as Record<string, string>;
+    try {
+      return reply.send({ ok: true, data: await getPartyStatementRange('CUSTOMER', req.user!.companyId, id, { currency: q.currency?.trim() || undefined }) });
+    } catch (e) {
+      if ((e as { code?: string }).code === 'NOT_FOUND') return sendError(reply, 404, 'العميل غير موجود', 'NOT_FOUND');
+      throw e;
+    }
+  });
+
+  /** N-0244: نطاقات «كامل الفترة» لعدة أطراف دفعة واحدة (التصدير الجماعي) — بوابة الطلبات الثقيلة تحدّ التزامن. */
+  app.post('/statement-ranges', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canSeeFinance(req.user, 'customers')) return sendError(reply, 403, 'كشف الحساب والأمور المالية ليست ضمن صلاحياتك', 'FORBIDDEN');
+    const body = (req.body ?? {}) as { ids?: unknown };
+    const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is string => typeof x === 'string') : [];
+    if (ids.length > 1000) return sendError(reply, 400, 'الحد الأقصى 1000 طرف في الطلب الواحد', 'VALIDATION');
+    return reply.send({ ok: true, data: await getPartyStatementRanges('CUSTOMER', req.user!.companyId, ids) });
+  });
+
   app.get('/:id/statement', { preHandler: authenticateRequest }, async (req, reply) => {
     if (!canSeeFinance(req.user, 'customers')) return sendError(reply, 403, 'كشف الحساب والأمور المالية ليست ضمن صلاحياتك', 'FORBIDDEN');
     const { companyId } = req.user!;
@@ -469,6 +491,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         fromDate: q.fromDate?.trim() || undefined,
         toDate: q.toDate?.trim() || undefined,
         currency: q.currency?.trim() || undefined,
+        periodMode: q.period === 'full' ? 'full' : undefined,
       });
       return reply.send({ ok: true, data });
     } catch (e) {
@@ -491,6 +514,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
       const data = await getCustomerStatementByCurrency(companyId, id, {
         fromDate: q.fromDate?.trim() || undefined,
         toDate: q.toDate?.trim() || undefined,
+        periodMode: q.period === 'full' ? 'full' : undefined,
       });
       return reply.send({ ok: true, data });
     } catch (e) {
