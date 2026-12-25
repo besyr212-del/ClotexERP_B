@@ -110,7 +110,14 @@ export const CartelaColorBatchPrintModal: React.FC<Props> = ({ colors, onClose, 
         html = buildCartelaColorStripRowsHtml(repeatedRows, printSettings);
       }
       const adapter = getPrintAdapter();
-      await Promise.all([...new Set(colors.map(c=>c.cartela_label_id))].map(id=>requestCartelaPrint(id,'طلب طباعة ملصقات الألوان')));
+      const byCartela = new Map<string, { colorIds: string[]; colorBarcodes: string[] }>();
+      for (const c of colors) {
+        const g = byCartela.get(c.cartela_label_id) ?? { colorIds: [], colorBarcodes: [] };
+        g.colorIds.push(c.id);
+        if (c.barcode_code) g.colorBarcodes.push(c.barcode_code);
+        byCartela.set(c.cartela_label_id, g);
+      }
+      await Promise.all([...byCartela.entries()].map(([id, opts]) => requestCartelaPrint(id, 'طلب طباعة ملصقات الألوان', opts)));
       const result = await adapter.print(html, {
         pageSize: 'label',
         widthMm: pageWidth,

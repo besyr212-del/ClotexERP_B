@@ -28,6 +28,7 @@ export interface CartelaColorIndexRow extends CartelaColorSwatchDto {
   cartela_title: string;
   cartela_serial: string;
   fabric_name: string;
+  cartela_lifecycle?: string;
 }
 
 export type CartelaColorSwatchPayload = {
@@ -65,6 +66,8 @@ export type CartelaColorLookupResult = CartelaLabelDto & {
   recovered_token?: string;
   match_type: 'cartela' | 'color';
   color?: CartelaColorSwatchDto;
+  color_archived?: boolean;
+  color_archive_reason?: string;
 };
 
 export async function listCartelaColorsIndex(search = ''): Promise<CartelaColorIndexRow[]> {

@@ -15,8 +15,19 @@ export interface CartelaIdentity {
  replacement_serial?:string;
  original_serial?:string;
 }
-export async function requestCartelaPrint(id:string,reason='طلب طباعة الكارتيلة'){
- await apiFetch('/api/cartela/'+id+'/lifecycle/print',{method:'POST',body:JSON.stringify({reason})});
+export async function requestCartelaPrint(
+  id: string,
+  reason = 'طلب طباعة الكارتيلة',
+  opts?: { colorIds?: string[]; colorBarcodes?: string[] },
+) {
+  await apiFetch('/api/cartela/' + id + '/lifecycle/print', {
+    method: 'POST',
+    body: JSON.stringify({
+      reason,
+      ...(opts?.colorIds?.length ? { colorIds: opts.colorIds } : {}),
+      ...(opts?.colorBarcodes?.length ? { colorBarcodes: opts.colorBarcodes } : {}),
+    }),
+  });
 }
 export interface CartelaLabelDto extends CartelaIdentity {
   id: string;

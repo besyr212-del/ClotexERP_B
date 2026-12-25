@@ -15,6 +15,12 @@ const labels: Record<string, string> = {
   print: 'طباعة',
   recover_reserve: 'حجز هوية مستردة',
   recover_approve: 'اعتماد ربط هوية مستردة',
+  CARTELA_CONVERTED_TO_TREE: 'تحويل إلى مرتبطة بالشجرة',
+  CARTELA_STOCK_RECONCILED: 'مطابقة مخزون الكارتيلة',
+  CARTELA_COLORS_SYNCED: 'مزامنة ألوان الكارتيلة',
+  CARTELA_COLOR_ADDED: 'إضافة لون',
+  CARTELA_COLOR_UPDATED: 'تعديل لون',
+  CARTELA_COLOR_ARCHIVED: 'أرشفة لون',
 };
 const fieldLabels: Record<string, string> = {
   serial_no: 'الرقم التسلسلي',
@@ -305,11 +311,12 @@ export function CartelaLifecycle({
                 </p>
               ) : (
                 events.map((x, i) => (
-                  <details key={i} className="py-2 border-b last:border-b-0">
+                  <details key={i} open={i === 0} className="py-2 border-b last:border-b-0">
                     <summary className="cursor-pointer font-medium text-slate-800">
                       {labels[x.action] || x.action} · {x.username || 'مستخدم النظام'} ·{' '}
                       {new Date(x.created_at).toLocaleString('ar')}
                       {x.details?.reason ? ` · ${x.details.reason}` : ''}
+                      <span className="mr-2 text-[11px] font-normal text-indigo-600">(عرض التفاصيل)</span>
                     </summary>
                     {renderArabicAuditDetails(x.details)}
                   </details>

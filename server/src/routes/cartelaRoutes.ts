@@ -738,7 +738,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         JOIN cartela_labels l ON l.id=(w.snapshot->>'cartela_label_id')::uuid AND l.company_id=w.company_id
         WHERE w.company_id=$1 AND w.token=cartela_token($2)`,[companyId,scanned])).rows[0];
       if(archived) return {ok:true,data:{...mapCartelaRow(archived),match_type:'color',color:mapCartelaColorRow(archived.snapshot),
-        replacement_id:null,lifecycle:'cancelled',lifecycle_reason:'تم سحب اللون عند التراجع'}};
+        color_archived:true,color_archive_reason:'باركود لون مؤرشف — غير قابل للاستخدام التشغيلي'}};
     }
     if (barcodeOnly) {
       const cHit = await lookupCartelaColorByScan(getPool(), companyId, barcodeOnly, { barcodeOnly: true });
@@ -1226,7 +1226,8 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     const barcodeFilter = String(idxQ.barcode ?? '').trim();
     const colorCodeFilter = String(idxQ.colorCode ?? '').trim();
     const params: unknown[] = [companyId];
-    let where = 'c.company_id = $1';
+    const includeInactive = idxQ.includeInactive === '1';
+    let where = includeInactive ? 'c.company_id = $1' : "c.company_id = $1 AND COALESCE(cl.lifecycle, 'active') = 'active'";
     if (barcodeFilter) {
       params.push(normalizeCartelaScanInput(barcodeFilter));
       where += ` AND cartela_token(c.barcode_code) = cartela_token($${params.length})`;
@@ -1253,7 +1254,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
               c.fabric_color_id, c.sort_order, c.created_at, c.updated_at,
               COALESCE(NULLIF(btrim(cl.art_code), ''), NULLIF(btrim(cl.design_no), ''), '') AS material_code,
               COALESCE(btrim(cl.design_no), '') AS dsan_code,
-              cl.title AS cartela_title, cl.serial_no AS cartela_serial, COALESCE(fi.name, cl.title) AS fabric_name
+              cl.title AS cartela_title, cl.serial_no AS cartela_serial, COALESCE(cl.lifecycle, 'active') AS cartela_lifecycle, COALESCE(fi.name, cl.title) AS fabric_name
          FROM cartela_label_colors c
          JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
          LEFT JOIN fabric_items fi ON fi.id = cl.fabric_item_id AND fi.company_id = cl.company_id
@@ -1271,6 +1272,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         dsan_code: row.dsan_code,
         cartela_title: row.cartela_title,
         cartela_serial: row.cartela_serial,
+        cartela_lifecycle: row.cartela_lifecycle,
         fabric_name: row.fabric_name,
       })).sort((a, b) =>
         String(a.fabric_name ?? '').localeCompare(String(b.fabric_name ?? ''), 'ar', { numeric: true, sensitivity: 'base' })
