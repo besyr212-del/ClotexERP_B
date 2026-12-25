@@ -36,11 +36,13 @@ import { applyDueInstallmentsToRun,
   confirmPayrollRun,
   reviewPayrollRun,
   payEmployeeSalary,
+  getEmployeePayrollSummary,
   listAdvanceInstallments,
   markAdvanceInstallmentPaid,
   getPayrollRunDetail,
   listPayrollAuditLog,
   type PayrollEmployeeDto,
+  type EmployeePayrollSummaryDto,
   type PayrollRunDto,
   type AdvanceInstallmentDto,
   type PayrollRunLineDto,
@@ -382,16 +384,42 @@ export const Salaries = () => {
     setPayExchangeRateToUsd(code === 'USD' ? '1' : String(rateRow?.exchange_rate_to_usd ?? '15000'));
   };
 
+  const [payPeriod, setPayPeriod] = useState<string>(() => todayIso().slice(0, 7));
+  const [paySummary, setPaySummary] = useState<EmployeePayrollSummaryDto | null>(null);
+  const [paySummaryLoading, setPaySummaryLoading] = useState(false);
+
+  const loadEmployeePaySummary = async (employee: PayrollEmployeeDto, period: string) => {
+    const [y, m] = period.split('-').map(Number);
+    if (!y || !m) return;
+    setPaySummaryLoading(true);
+    try {
+      const res = await getEmployeePayrollSummary(employee.id, y, m);
+      setPaySummary(res.data);
+      setPayAmount(String(res.data.remainingPayable));
+    } catch {
+      setPaySummary(null);
+      setPayAmount(String(Number(employee.base_salary || 0)));
+    } finally {
+      setPaySummaryLoading(false);
+    }
+  };
+
   const openEmployeePayModal = async (employee: PayrollEmployeeDto) => {
+    const initialPeriod = todayIso().slice(0, 7);
     setPayRun(null);
     setPayEmployee(employee);
     setAdvanceEmployee(null);
     setPayErr(null);
     setPayDate(todayIso());
+    setPayPeriod(initialPeriod);
+    setPaySummary(null);
     setPayAmount(String(Number(employee.base_salary || 0)));
     setPayModalLoading(true);
     try {
-      await loadPayModalData(employee.currency_code);
+      await Promise.all([
+        loadPayModalData(employee.currency_code),
+        loadEmployeePaySummary(employee, initialPeriod),
+      ]);
     } catch (e) {
       setPayCashboxes([]);
       setPayErr(e instanceof ApiRequestError ? e.message : t('errors.cashboxesLoadFailed'));
@@ -519,10 +547,15 @@ export const Salaries = () => {
           ...exchangePayload,
         });
       } else if (payEmployee) {
+        const [pYear, pMonth] = payPeriod.split('-').map(Number);
         await payEmployeeSalary(payEmployee.id, {
           cashboxId: payCashboxId,
           paymentDate: payDate,
-          amount: Number(payAmount) || Number(payEmployee.base_salary),
+          period: payPeriod,
+          periodYear: pYear || undefined,
+          periodMonth: pMonth || undefined,
+          amount: Number(payAmount),
+          settleAdvances: true,
           notes: t('notes.payment', { name: payEmployee.full_name }),
           ...exchangePayload,
         });
@@ -1026,9 +1059,39 @@ export const Salaries = () => {
             </div>
             <div className="p-5 space-y-4">
               {payErr && <div className="text-sm text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">{payErr}</div>}
+              {payEmployee && (
+                <div className="rounded-lg bg-indigo-50/60 border border-indigo-200 px-3 py-2.5 text-xs space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="font-bold text-indigo-900">فترة الراتب (شهر / سنة)</label>
+                    <input
+                      type="month"
+                      value={payPeriod}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setPayPeriod(next);
+                        if (next && payEmployee) void loadEmployeePaySummary(payEmployee, next);
+                      }}
+                      className="rounded border border-indigo-200 bg-white px-2 py-1 font-mono text-xs"
+                      dir="ltr"
+                    />
+                  </div>
+                  {paySummaryLoading ? (
+                    <div className="text-indigo-700 flex items-center gap-1"><Loader2 className="w-3.5 h-3.5 animate-spin" /> جاري حساب استحقاق الفترة...</div>
+                  ) : paySummary ? (
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-1 pt-1 text-slate-700">
+                      <div>الشامل/الأساسي: <strong className="font-mono">{paySummary.baseOrComprehensive.toFixed(2)} {paySummary.currencyCode}</strong></div>
+                      <div>الخصومات: <strong className="font-mono text-rose-700">{paySummary.totalDeductions.toFixed(2)}</strong></div>
+                      <div>الإضافي: <strong className="font-mono text-emerald-700">{paySummary.overtimeAmount.toFixed(2)}</strong></div>
+                      <div>السلف المستحقة: <strong className="font-mono text-amber-700">{paySummary.dueAdvancesTotal.toFixed(2)}</strong></div>
+                      <div>المدفوع سابقاً: <strong className="font-mono">{paySummary.alreadyPaid.toFixed(2)}</strong></div>
+                      <div>الصافي المتبقي: <strong className="font-mono text-indigo-900">{paySummary.remainingPayable.toFixed(2)} {paySummary.currencyCode}</strong></div>
+                    </div>
+                  ) : null}
+                </div>
+              )}
               <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm">
                 <p className="text-slate-500 text-xs mb-1">{advanceEmployee ? t('payModal.advanceAmountLabel') : t('payModal.deliveryAmountLabel')}</p>
-                <input type="number" value={payAmount || String(payTargetAmount)} onChange={(e) => setPayAmount(e.target.value)} className="w-full border border-slate-200 rounded-lg px-3 py-2 font-mono" dir="ltr" />
+                <input type="number" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className="w-full border border-slate-200 rounded-lg px-3 py-2 font-mono" dir="ltr" />
                 <p className="text-xs text-slate-500 mt-1">
                   {t('payModal.amountInCurrency', { currency: payTargetCurrency })}
                   {payTargetCurrency !== 'USD' && payAmountUsd > 0 ? (

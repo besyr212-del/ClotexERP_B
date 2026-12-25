@@ -5,8 +5,8 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { format } from 'date-fns';
 import { ar, tr } from 'date-fns/locale';
 import { useTranslation } from 'react-i18next';
-import { ArrowRight, Briefcase, Filter, Loader2, Search } from 'lucide-react';
-import { listPayrollSalaryLog, type PayrollSalaryLogRow } from '../lib/api/payrollApi';
+import { ArrowRight, Briefcase, Filter, Loader2, RotateCcw, Search } from 'lucide-react';
+import { listPayrollSalaryLog, reversePayrollRun, type PayrollSalaryLogRow } from '../lib/api/payrollApi';
 import { ApiRequestError } from '../lib/api/client';
 
 function money(value: string | number, currency = 'USD'): string {
@@ -29,6 +29,7 @@ export const PayrollSalaryLog = () => {
   const [dateTo, setDateTo] = useState('');
   const [sortBy, setSortBy] = useState<'date' | 'name'>('date');
   const [paymentType, setPaymentType] = useState<'ALL' | 'SALARY' | 'ADVANCE'>('ALL');
+  const [reversingId, setReversingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -219,7 +220,33 @@ export const PayrollSalaryLog = () => {
                     </td>
                     <td className="px-5 py-4 text-slate-600">{row.cashbox_name ?? '—'}</td>
                     <td className="px-5 py-4 text-slate-600 max-w-xs truncate" title={row.line_notes || row.run_notes || ''}>
-                      {row.line_notes || row.run_notes || '—'}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate">{row.line_notes || row.run_notes || '—'}</span>
+                        {row.payment_type === 'SALARY' && row.payroll_run_id && (
+                          <button
+                            type="button"
+                            disabled={reversingId === row.payroll_run_id}
+                            onClick={async () => {
+                              const runId = row.payroll_run_id!;
+                              setReversingId(runId);
+                              setError(null);
+                              try {
+                                await reversePayrollRun(runId, `عكس دفعة راتب ${row.document_no || row.payroll_no || ''}`.trim());
+                                await load();
+                              } catch (e) {
+                                setError(e instanceof ApiRequestError ? e.message : 'تعذّر عكس الدفعة');
+                              } finally {
+                                setReversingId(null);
+                              }
+                            }}
+                            title="إلغاء / عكس دفعة الراتب"
+                            className="shrink-0 inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            عكس
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))

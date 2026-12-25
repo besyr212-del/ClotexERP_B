@@ -187,6 +187,7 @@ export async function computeMonthDetail(db: Db, companyId: string, employeeId: 
 
 export type PeriodSummary = {
   employee: { id: string; code: string; name: string; department: string | null; age: number | null; nationalId: string | null; hireDate: string | null; terminationDate: string | null };
+  currency: string;
   from: string; to: string;
   cards: {
     daysPresent: number; totalHours: number; overtimeHours: number; overtimeAmount: number; lateMinutes: number; permissionMinutes: number;
@@ -222,6 +223,7 @@ export async function computeEmployeePeriodSummary(db: Db, companyId: string, em
   const rows = (await loadDays(db, companyId, employeeId, from, to)).filter((d) => isWithinService(d.attendance_date, e.hire_date, e.termination_date));
   return {
     employee: { id: e.id, code: e.employee_code, name: e.full_name, department: e.department, age: ageOn(e.birth_date, to), nationalId: e.national_id, hireDate: e.hire_date?.slice(0, 10) ?? null, terminationDate: e.termination_date?.slice(0, 10) ?? null },
+    currency: (e.currency_code || lastDetail?.currency || 'USD').toUpperCase(),
     from, to,
     cards: {
       ...cards, totalHours: r2(cards.totalHours), overtimeHours: r2(cards.overtimeHours), overtimeAmount: r2(cards.overtimeAmount), lateMinutes: r2(cards.lateMinutes), permissionMinutes: r2(cards.permissionMinutes),

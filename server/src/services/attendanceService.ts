@@ -368,7 +368,9 @@ export async function computeMonthlyAttendanceSummaries(
     let totalHours = 0;
     let totalLate = 0;
     let totalPermission = 0;
+    let daysPresent = 0;
     for (const d of daily.rows) {
+      if (d.check_in_time || d.check_out_time) daysPresent += 1;
       totalHours += Number(d.total_hours) || 0;
       if (emp.shift_start && d.check_in_time) {
         const lateMin = minutesBetween(emp.shift_start, d.check_in_time.slice(0, 5));
@@ -387,7 +389,7 @@ export async function computeMonthlyAttendanceSummaries(
       periodMonth,
       periodYear,
       status: 'DRAFT',
-      daysPresent: daily.rows.length,
+      daysPresent,
       totalHours: round2(totalHours),
       totalLateMinutes: round2(totalLate),
       totalPermissionMinutes: round2(totalPermission),
