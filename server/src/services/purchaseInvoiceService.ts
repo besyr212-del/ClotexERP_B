@@ -1379,6 +1379,10 @@ export async function confirmPurchaseInvoice(
     // يُحدَّث داخل فرع إنشاء التوب الجديد أدناه إن أُنشئت خامة جديدة؛ يبقى
     // كما هو (القيمة الأصلية بسطر الفاتورة) إن كانت الخامة محدَّدة مسبقاً.
     let lineItemId = ln.fabric_item_id as string | null;
+    // N-0252 (N249-01): احترام مستودع البند المحدد صراحةً أولاً، ثم مستودع رأس الفاتورة.
+    const lineWarehouseId = ln.warehouse_id
+      ? await resolveWarehouseForPurchaseInvoice(client, companyId, String(ln.warehouse_id))
+      : targetWarehouseId;
 
     if (String(ln.unit || '').toLowerCase() === 'kg' && ln.material_kind !== 'FABRIC') {
       let lotId = ln.yarn_lot_id as string | null;
@@ -1401,7 +1405,7 @@ export async function confirmPurchaseInvoice(
             barcode,
             itemId,
             inv.supplier_id ?? null,
-            targetWarehouseId,
+            lineWarehouseId,
             weightKg,
             Number(ln.unit_cost ?? 0) || null,
             String(inv.currency_code || 'USD'),
@@ -1417,7 +1421,7 @@ export async function confirmPurchaseInvoice(
           `UPDATE purchase_invoice_lines
            SET yarn_lot_id=$3, fabric_item_id=$4, warehouse_id=$5
            WHERE id=$1 AND company_id=$2`,
-          [ln.id, companyId, lotId, itemId, targetWarehouseId],
+          [ln.id, companyId, lotId, itemId, lineWarehouseId],
         );
 
         if (!opts.skipStockMovement) {
@@ -1430,7 +1434,7 @@ export async function confirmPurchaseInvoice(
               companyId,
               lotId,
               weightKg,
-              targetWarehouseId,
+              lineWarehouseId,
               invoiceId,
               `استلام خيط مرتبط بفاتورة شراء ${String(inv.invoice_no)}`,
               userId,
@@ -1459,7 +1463,7 @@ export async function confirmPurchaseInvoice(
       const actualWeight = fabricByKg ? qty : cleanOptionalPositive(meta.weightKg ?? meta.weight);
       const calcWt = fabricByKg ? null : calcWeight(lengthM, widthCm, gsm);
 
-      const lineStage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
+      const lineStage = (await resolveEntryStage(client, companyId, { warehouseId: lineWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
       const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode, lineStage);
       lineItemId = itemId;
       const colorId = await findOrCreateColor(client, companyId, colorName, colorCode, itemId);
@@ -1496,7 +1500,7 @@ export async function confirmPurchaseInvoice(
           colorId,
           null,
           inv.supplier_id ?? null,
-          targetWarehouseId,
+          lineWarehouseId,
           null,
           lengthM,
           widthCm,
@@ -1520,7 +1524,7 @@ export async function confirmPurchaseInvoice(
         `UPDATE purchase_invoice_lines
          SET fabric_roll_id=$3, fabric_item_id=$4, warehouse_id=$5
          WHERE id=$1 AND company_id=$2`,
-        [ln.id, companyId, rollId, itemId, targetWarehouseId],
+        [ln.id, companyId, rollId, itemId, lineWarehouseId],
       );
     }
     const invNo = String(inv.invoice_no);

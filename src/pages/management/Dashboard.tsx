@@ -90,7 +90,7 @@ export function MetricsDashboard({ m, linked, prefs, attention, analytics, liqui
     attention: [
       show('alertsHigh') && <Tile key="alertsHigh" label="تنبيهات عالية الأهمية" tone={count(attention?.highAlerts ?? 0, true)} value={attention?.highAlerts ?? '—'} hint="مركز التنبيهات" />,
       show('alertsActive') && <Tile key="alertsActive" label="تنبيهات نشطة" tone={count(attention?.activeAlerts ?? 0)} value={attention?.activeAlerts ?? '—'} />,
-      show('decisions') && <Tile key="decisions" label="قرارات وموافقات معلّقة" tone={count(attention?.decisions ?? 0)} value={attention?.decisions ?? '—'} hint="تُعتمد من شاشاتها الأصلية" />,
+      show('decisions') && <Tile key="decisions" label="قرارات وموافقات معلّقة" href="/approvals-center" tone={count(attention?.decisions ?? 0)} value={attention?.decisions ?? '—'} hint="تُعتمد من شاشاتها الأصلية" />,
       show('lateOrders') && <Tile key="lateOrders" label="طلبيات متأخرة" href="/orders" tone={count(m.orders.late)} value={m.orders.late} />,
       show('sampleFollowUp') && <Tile key="sampleFollowUp" label="عينات متابعتها متأخرة" href="/samples?late=1" tone={count(m.samples.overdueFollowUp)} value={m.samples.overdueFollowUp} hint={`${m.samples.open} عينة مفتوحة · ${m.samples.overdueTasks} مهمة متأخرة`} />,
       show('sampleReady') && <Tile key="sampleReady" label="عينات معتمدة لم تُحوَّل لطلبية" href="/samples" tone={count(m.samples.approvedNotConverted)} value={m.samples.approvedNotConverted} />,

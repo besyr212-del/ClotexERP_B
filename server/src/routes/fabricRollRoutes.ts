@@ -9,6 +9,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
+import { postOpeningRollToGl } from '../services/glPostingService.js';
 import { confirmPurchaseInvoice, createPurchaseInvoice } from '../services/purchaseInvoiceService.js';
 import { repairRollStuckAfterVoidedSale } from '../services/salesInvoiceService.js';
 import { cutAndSellBatch, cutAndSellRoll, getCutDispatch, listCutDispatches, listRollCuts, priceCutDispatch, priceRollCut } from '../services/rollCutService.js';
@@ -1710,6 +1711,24 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
         ],
       );
 
+      if (!d.purchaseInvoiceNo && Number(d.unitCost) > 0) {
+        const qty = d.entryBasis === 'WEIGHT' ? Number(d.actualWeightKg) : Number(d.lengthM);
+        const amount = qty * Number(d.unitCost);
+        if (amount > 0) {
+          const compCcyRow = await client.query<{ c: string | null }>('SELECT COALESCE(default_currency_code, base_currency_code) AS c FROM companies WHERE id=$1', [companyId]);
+          const ccy = (d.currencyCode || compCcyRow.rows[0]?.c || 'USD').toUpperCase();
+          await postOpeningRollToGl(client, {
+            companyId,
+            rollId: roll.id,
+            barcode: String(roll.barcode),
+            entryDate: todayYmd(),
+            amount,
+            currencyCode: ccy,
+            userId,
+          });
+        }
+      }
+
       await client.query('COMMIT');
 
       return reply.status(201).send({ ok: true, data: roll, calculatedWeightKg: calcWt });
@@ -1827,6 +1846,23 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
            VALUES ($1,$2,'MANUAL_CREATE',$3,$4,'AVAILABLE',$5,$6,$7,$8)`,
           [companyId, roll.id, d.warehouseId, d.locationId ?? null, d.notes ?? null, userId, d.intakeOperationId ? 'INTAKE_OPERATION' : null, d.intakeOperationId ?? null],
         );
+        if (!d.purchaseInvoiceNo && Number(d.unitCost) > 0) {
+          const qty = d.entryBasis === 'WEIGHT' ? Number(d.actualWeightKg) : Number(d.lengthM);
+          const amount = qty * Number(d.unitCost);
+          if (amount > 0) {
+            const compCcyRow = await client.query<{ c: string | null }>('SELECT COALESCE(default_currency_code, base_currency_code) AS c FROM companies WHERE id=$1', [companyId]);
+            const ccy = (d.currencyCode || compCcyRow.rows[0]?.c || 'USD').toUpperCase();
+            await postOpeningRollToGl(client, {
+              companyId,
+              rollId: roll.id,
+              barcode: String(roll.barcode),
+              entryDate: todayYmd(),
+              amount,
+              currencyCode: ccy,
+              userId,
+            });
+          }
+        }
         created.push(roll);
       }
       await client.query('COMMIT');

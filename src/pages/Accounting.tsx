@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useLiveRefresh } from '../lib/liveSync';
 import { useTranslation } from 'react-i18next';
-import { FolderTree, Search, ChevronDown, ChevronLeft, Folder, FileText, RefreshCw } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { FolderTree, Search, ChevronDown, ChevronLeft, Folder, FileText, RefreshCw, Lock } from 'lucide-react';
 import { fetchChartOfAccounts, type ChartAccountRow } from '../lib/api/financeApi';
 
 const AccountRow = ({
@@ -151,6 +152,13 @@ export const Accounting = () => {
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             <span>{t('refresh')}</span>
           </button>
+          <Link
+            to="/accounting-period-lock"
+            className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-amber-100 transition shadow-sm font-semibold"
+          >
+            <Lock className="w-4 h-4" />
+            <span>قفل الفترات المحاسبية</span>
+          </Link>
           <button
             type="button"
             className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition shadow-sm opacity-60 cursor-not-allowed"

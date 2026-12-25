@@ -551,12 +551,12 @@ export async function reportSalesByItem(
         ROUND(COALESCE(SUM(sl.quantity_kg), 0), 2)::text AS kg_sold,
         ROUND(COALESCE(SUM(sl.gross_sales_usd), 0), 2)::text AS gross_sales_amount,
         ROUND(COALESCE(SUM(sl.discount_usd), 0), 2)::text AS discount_amount,
-        ROUND(COALESCE(SUM(sl.net_sales_usd), 0), 2)::text AS net_sales_amount,
-        ROUND(COALESCE(SUM(sl.cost_usd), 0), 2)::text AS cost_amount,
-        ROUND(COALESCE(SUM(sl.net_sales_usd - sl.cost_usd), 0), 2)::text AS gross_profit,
+        ROUND(COALESCE(SUM(sl.net_sales_usd), 0) - COALESCE(SUM(rbl.returned_amount_usd), 0), 2)::text AS net_sales_amount,
+        ROUND(COALESCE(SUM(sl.cost_usd * CASE WHEN sl.quantity_meters > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_meters, 0) / sl.quantity_meters) WHEN sl.quantity_kg > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_kg, 0) / sl.quantity_kg) ELSE 1 END), 0), 2)::text AS cost_amount,
+        ROUND(COALESCE(SUM((sl.net_sales_usd - COALESCE(rbl.returned_amount_usd, 0)) - sl.cost_usd * CASE WHEN sl.quantity_meters > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_meters, 0) / sl.quantity_meters) WHEN sl.quantity_kg > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_kg, 0) / sl.quantity_kg) ELSE 1 END), 0), 2)::text AS gross_profit,
         CASE
-          WHEN COALESCE(SUM(sl.net_sales_usd), 0) > 0
-            THEN ROUND((SUM(sl.net_sales_usd - sl.cost_usd) / SUM(sl.net_sales_usd)) * 100, 2)::text
+          WHEN (COALESCE(SUM(sl.net_sales_usd), 0) - COALESCE(SUM(rbl.returned_amount_usd), 0)) > 0
+            THEN ROUND((SUM((sl.net_sales_usd - COALESCE(rbl.returned_amount_usd, 0)) - sl.cost_usd * CASE WHEN sl.quantity_meters > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_meters, 0) / sl.quantity_meters) WHEN sl.quantity_kg > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_kg, 0) / sl.quantity_kg) ELSE 1 END) / (SUM(sl.net_sales_usd) - COALESCE(SUM(rbl.returned_amount_usd), 0))) * 100, 2)::text
           ELSE '0.00'
         END AS profit_percent,
         ROUND(COALESCE(SUM(rbl.returned_meters), 0), 2)::text AS returned_quantity,
@@ -1844,37 +1844,47 @@ export async function reportInventoryBalances(companyId: string, q: Record<strin
 
 export async function reportInventoryValuation(companyId: string, q: Record<string, string | undefined> = {}): Promise<UnifiedReportPayload> {
   const pool = getPool();
+  const params: unknown[] = [companyId];
+  let conds = `fr.company_id = $1${classFilterSql(q, 'fr.item_id')} AND fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED') AND fr.length_m > 0`;
+  if (q.warehouseId?.trim()) {
+    params.push(q.warehouseId.trim());
+    conds += ` AND fr.warehouse_id = $${params.length}`;
+  }
+  if (q.search?.trim()) {
+    params.push(`%${q.search.trim()}%`);
+    conds += ` AND (fi.name ILIKE $${params.length} OR fi.internal_code ILIKE $${params.length} OR COALESCE(fi.supplier_code,'') ILIKE $${params.length} OR fr.barcode ILIKE $${params.length})`;
+  }
   const data = await pool.query(
     `SELECT fi.name AS item_name,
+            COALESCE(NULLIF(UPPER(fr.currency_code), ''), 'USD') AS currency_code,
             COUNT(fr.id)::int AS rolls,
             COALESCE(SUM(fr.length_m * COALESCE(fr.unit_cost, 0)), 0)::numeric AS est_value,
             COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END),0)::numeric AS total_m,
-            COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE 0 END),0)::numeric AS total_kg
+            COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, 0) END),0)::numeric AS total_kg
      FROM fabric_rolls fr
      JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
-     WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')}
-       AND fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED')
-       AND fr.length_m > 0
-     GROUP BY fi.name
-     ORDER BY est_value DESC`,
-    [companyId],
+     WHERE ${conds}
+     GROUP BY fi.name, COALESCE(NULLIF(UPPER(fr.currency_code), ''), 'USD')
+     ORDER BY currency_code ASC, est_value DESC`,
+    params,
   );
   return buildReportPayload({
     key: 'inv_move_old',
     title: 'تقييم مخزون (تقديري)',
-    subtitle: 'طول × تكلفة وحدة حيث تتوفر — لا قيمة بدون unit_cost',
+    subtitle: 'طول/وزن × تكلفة وحدة مفصول حسب كل عملة — لا جمع خام بين عملات مختلفة',
     generatedAt: nowIso(),
-    filtersApplied: { season: q.season ?? null, patternId: q.patternId ?? null },
+    filtersApplied: { season: q.season ?? null, patternId: q.patternId ?? null, warehouseId: q.warehouseId ?? null, search: q.search ?? null },
     columns: [
       textCol('item_name', 'الخامة'),
+      textCol('currency_code', 'العملة'),
       numCol('rolls', 'أتواب'),
       moneyCol('total_m', 'أمتار (م)'),
-      moneyCol('total_kg', 'كيلوغرامات (كغ)'),
+      moneyCol('total_kg', 'الوزن الفعلي (كغ)'),
       moneyCol('est_value', 'قيمة تقديرية'),
     ],
     rows: data.rows as Record<string, unknown>[],
     meta: {
-      note: 'القيمة غير متاحة للأدوات بدون تكلفة وحدة.',
+      note: 'القيم مفصولة حسب عملة التكلفة لكل توب. القيمة غير متاحة للأتواب بدون تكلفة وحدة.',
       dataCompleteness: 'PARTIAL',
     },
   });

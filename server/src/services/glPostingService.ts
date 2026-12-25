@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
-import { ensureCompanyGlCoa, ensureChequePolicyAccounts, ensureChecksPendingCustomerAccount, ensureCompanyOpeningBalanceGlAccount, ensureCompanyInvoiceGlAccounts, ensureCompanyOperatingExpenseCoa, ensureCompanyExternalJobCoa, getGlAccountIdByKey, resolveCashboxGlAccountId, GL_KEYS } from './glCoaService.js';
+import { ensureCompanyGlCoa, ensureChequePolicyAccounts, ensureChecksPendingCustomerAccount, ensureCompanyOpeningBalanceGlAccount, ensureCompanyInvoiceGlAccounts, ensureCompanyOperatingExpenseCoa, ensureCompanyExternalJobCoa, ensureCompanyInventoryWasteGlAccount, getGlAccountIdByKey, resolveCashboxGlAccountId, GL_KEYS } from './glCoaService.js';
 import { todayYmd } from '../utils/businessDate.js';
 
 function round2(n: number): number {
@@ -1715,3 +1715,113 @@ export async function reversePartnerTxnGl(
     userId: input.userId,
   });
 }
+
+/** N-0252 (QA17-04): ترحيل إهلاك المخزون (مدين مصروف التوالف 6207 / دائن المخزون 1130) لكل عملة تكلفة. */
+export async function postInventoryWasteToGl(
+  client: PoolClient,
+  input: {
+    companyId: string;
+    wasteId: string;
+    wasteNo: string;
+    entryDate: string;
+    amountsByCurrency: Array<{ currencyCode: string; amount: number }>;
+    userId: string | null;
+  },
+): Promise<void> {
+  await ensureCompanyInvoiceGlAccounts(client, input.companyId);
+  await ensureCompanyInventoryWasteGlAccount(client, input.companyId);
+  const dup = await client.query(
+    `SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='INVENTORY_WASTE' AND source_id=$2`,
+    [input.companyId, input.wasteId],
+  );
+  if (dup.rows.length) return;
+  const invId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.INVENTORY);
+  const expId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.INVENTORY_WASTE_EXPENSE);
+  const lines = input.amountsByCurrency
+    .map((x) => ({ currencyCode: x.currencyCode.toUpperCase(), amount: round2(x.amount) }))
+    .filter((x) => x.amount > 0)
+    .flatMap((x) => [
+      { glAccountId: expId, debit: x.amount, credit: 0, currencyCode: x.currencyCode, description: `مصروف إهلاك/توالف مخزون — ${input.wasteNo}` },
+      { glAccountId: invId, debit: 0, credit: x.amount, currencyCode: x.currencyCode, description: `تخفيض مخزون بسبب إهلاك — ${input.wasteNo}` },
+    ]);
+  if (!lines.length) return;
+  await insertBalancedJournal(client, {
+    companyId: input.companyId,
+    entryDate: input.entryDate.slice(0, 10),
+    description: `اعتماد إهلاك مخزون ${input.wasteNo}`,
+    sourceType: 'INVENTORY_WASTE',
+    sourceId: input.wasteId,
+    userId: input.userId,
+    lines,
+  });
+}
+
+export async function reverseInventoryWasteGl(
+  client: PoolClient,
+  input: { companyId: string; wasteId: string; wasteNo: string; userId: string | null },
+): Promise<void> {
+  await reverseJournalBySource(client, {
+    companyId: input.companyId,
+    originalSourceType: 'INVENTORY_WASTE',
+    originalSourceId: input.wasteId,
+    reversalSourceType: 'INVENTORY_WASTE_REVERSAL',
+    reversalSourceId: input.wasteId,
+    description: `عكس إهلاك مخزون ${input.wasteNo}`,
+    userId: input.userId,
+  });
+}
+
+/** N-0252 (QA14-04): ترحيل إدخال مخزني مباشر/افتتاحي مسعّر (مدين 1130 مخزون / دائن 3001 فروقات أرصدة افتتاحية). */
+export async function postOpeningRollToGl(
+  client: PoolClient,
+  input: {
+    companyId: string;
+    rollId: string;
+    barcode: string;
+    entryDate: string;
+    amount: number;
+    currencyCode: string;
+    userId: string | null;
+  },
+): Promise<void> {
+  const amt = round2(input.amount);
+  if (amt <= 0) return;
+  await ensureCompanyInvoiceGlAccounts(client, input.companyId);
+  await ensureCompanyOpeningBalanceGlAccount(client, input.companyId);
+  const dup = await client.query(
+    `SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='INVENTORY_OPENING' AND source_id=$2`,
+    [input.companyId, input.rollId],
+  );
+  if (dup.rows.length) return;
+  const invId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.INVENTORY);
+  const eqId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.OPENING_BALANCE_EQUITY);
+  const ccy = input.currencyCode.toUpperCase();
+  await insertBalancedJournal(client, {
+    companyId: input.companyId,
+    entryDate: input.entryDate.slice(0, 10),
+    description: `إدخال مخزني مباشر/افتتاحي — توب ${input.barcode}`,
+    sourceType: 'INVENTORY_OPENING',
+    sourceId: input.rollId,
+    userId: input.userId,
+    lines: [
+      { glAccountId: invId, debit: amt, credit: 0, currencyCode: ccy, description: `إثبات مخزون توب ${input.barcode}` },
+      { glAccountId: eqId, debit: 0, credit: amt, currencyCode: ccy, description: `رصيد افتتاحي مخزون — توب ${input.barcode}` },
+    ],
+  });
+}
+
+export async function reverseOpeningRollGl(
+  client: PoolClient,
+  input: { companyId: string; rollId: string; barcode: string; userId: string | null },
+): Promise<void> {
+  await reverseJournalBySource(client, {
+    companyId: input.companyId,
+    originalSourceType: 'INVENTORY_OPENING',
+    originalSourceId: input.rollId,
+    reversalSourceType: 'INVENTORY_OPENING_REVERSAL',
+    reversalSourceId: input.rollId,
+    description: `عكس إدخال مخزني مباشر/افتتاحي — توب ${input.barcode}`,
+    userId: input.userId,
+  });
+}
+

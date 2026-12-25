@@ -19,8 +19,41 @@ function arTotalLabel(label: string): string {
     net_kg: 'صافي الكيلوغرامات',
     net_meters: 'صافي الأمتار',
     remaining_receivable_meters: t('printReport.remainingReceivableMeters'),
+    gross_profit: 'صافي الربح الإجمالي',
+    realized_profit: 'الربح المحقق',
+    receivable_profit: 'الربح قيد التحصيل',
+    sales_amount: 'إجمالي المبيعات',
+    gross_sales_amount: 'المبيعات الإجمالية',
+    net_sales_amount: 'صافي المبيعات',
+    net_revenue_after_returns: 'صافي الإيراد بعد المرتجعات',
+    returned_amount: 'قيمة المرتجعات',
+    cost_amount: 'التكلفة',
+    paid_amount: 'المدفوع',
+    remaining_amount: 'المتبقي',
+    discount_amount: 'الخصم',
+    quantity_meters: 'الكمية بالمتر',
+    missing_cost_count: 'أسطر بلا تكلفة',
+    fallback_cost_count: 'أسطر بتكلفة تقديرية',
+    historical_snapshot_count: 'أسطر بلقطة تاريخية',
+    partial_cost_count: 'أسطر بتكلفة جزئية',
   };
   return map[label] || label;
+}
+
+function arFilterLabel(key: string): string {
+  const map: Record<string, string> = {
+    fromDate: 'من تاريخ',
+    toDate: 'إلى تاريخ',
+    groupBy: 'تجميع حسب',
+    detailLevel: 'مستوى التفاصيل',
+    warehouseId: 'المستودع',
+    search: 'بحث',
+    includeReturns: 'تضمين المرتجعات',
+    currency: 'العملة',
+    status: 'الحالة',
+    stage: 'المرحلة',
+  };
+  return map[key] || key;
 }
 
 function esc(s: string): string {
@@ -63,8 +96,8 @@ function chunkInventoryRowsByGroup(rows: Record<string, unknown>[], maxRowsPerPa
 export function buildPrintableHtml(report: UnifiedReportPayload): string {
   const isInventoryRolls = report.key === 'inventory_rolls';
   const filterLine = Object.entries(report.filtersApplied || {})
-    .filter(([, v]) => v !== undefined && v !== null && v !== '')
-    .map(([k, v]) => `${k}: ${String(v)}`)
+    .filter(([k, v]) => !['page', 'pageSize'].includes(k) && v !== undefined && v !== null && v !== '')
+    .map(([k, v]) => `${arFilterLabel(k)}: ${String(v)}`)
     .join(' | ');
 
   const headerCells = report.columns.map((c) => `<th>${esc(c.label)}</th>`).join('');

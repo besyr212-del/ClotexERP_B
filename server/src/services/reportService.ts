@@ -534,7 +534,7 @@ export async function reportRollsByWarehouse(
            w.name AS warehouse_name,
            COUNT(fr.id) FILTER (WHERE fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED') AND fr.length_m > 0)::int AS rolls_count,
            COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END) FILTER (WHERE fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED')), 0)::numeric AS total_length_m,
-           COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE 0 END) FILTER (WHERE fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED')), 0)::numeric AS total_weight_kg,
+           COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE 0 END) FILTER (WHERE fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED')), 0)::numeric AS weight_basis_kg,
            COALESCE(SUM(COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, 0))
              FILTER (WHERE fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED')), 0)::numeric AS total_weight_kg,
            COUNT(fr.id) FILTER (WHERE fr.status IN ('AVAILABLE','RESERVED','TRANSFERRED'))::int AS active_count,

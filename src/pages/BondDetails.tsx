@@ -247,7 +247,15 @@ export const BondDetails = () => {
                 </div>
                 <div className="flex justify-between gap-4">
                   <span className="text-slate-500">{t('basic.paymentMethod')}</span>
-                  <span className="font-semibold text-slate-900">{bond.payment_method}</span>
+                  <span className="font-semibold text-slate-900">
+                    {bond.payment_method === 'CHECK' || (bond.payment_method === 'OTHER' && Boolean(bond.lines?.some((l) => l.payment_method === 'CHECK' || l.check_no)))
+                      ? 'شيك'
+                      : bond.payment_method === 'CASH'
+                        ? 'نقدي'
+                        : bond.payment_method === 'BANK_TRANSFER'
+                          ? 'تحويل بنكي'
+                          : bond.payment_method}
+                  </span>
                 </div>
               </div>
             </div>
@@ -269,7 +277,9 @@ export const BondDetails = () => {
                 </div>
                 <div className="flex justify-between gap-4">
                   <span className="text-slate-500">{t('party.cashbox')}</span>
-                  <span className="font-semibold text-slate-900">{bond.cashbox_name || '—'}</span>
+                  <span className="font-semibold text-slate-900">
+                    {bond.cashbox_name || (bond.payment_method === 'CHECK' || (bond.payment_method === 'OTHER' && Boolean(bond.lines?.some((l) => l.payment_method === 'CHECK' || l.check_no))) ? 'حافظة الشيكات — قيد التحصيل' : '—')}
+                  </span>
                 </div>
                 <div className="flex justify-between gap-4">
                   <span className="text-slate-500">{t('party.cashboxCode')}</span>
