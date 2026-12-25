@@ -213,7 +213,8 @@ export async function reportInventoryRolls(
       SELECT
         roll_id,
         COALESCE(SUM(length_delta_m) FILTER (WHERE length_delta_m > 0), 0)::numeric AS positive_length_m,
-        ABS(COALESCE(SUM(length_delta_m) FILTER (WHERE length_delta_m < 0), 0))::numeric AS sold_length_m
+        ABS(COALESCE(SUM(length_delta_m) FILTER (WHERE length_delta_m < 0 AND movement_type IN ('SALE', 'CUT_SALE')), 0))::numeric AS sold_length_m,
+        ABS(COALESCE(SUM(length_delta_m) FILTER (WHERE length_delta_m < 0 AND movement_type = 'DAMAGE'), 0))::numeric AS wasted_length_m
       FROM inventory_movements
       WHERE company_id = $1
       GROUP BY roll_id
@@ -227,13 +228,10 @@ export async function reportInventoryRolls(
             ${itemCodeDisplaySql('fi')} AS internal_code,
             COALESCE(fc.name_ar, fc.name_tr, '') AS color_name,
             fc.color_code,
-            COALESCE(NULLIF(rl.positive_length_m, 0), COALESCE(fr.length_m, 0) + COALESCE(rl.sold_length_m, 0), COALESCE(fr.length_m, 0), 0)::numeric AS length_m,
+            COALESCE(NULLIF(rl.positive_length_m, 0), COALESCE(fr.length_m, 0) + COALESCE(rl.sold_length_m, 0) + COALESCE(rl.wasted_length_m, 0), COALESCE(fr.length_m, 0), 0)::numeric AS length_m,
             COALESCE(fr.length_m, 0)::numeric AS remaining_length_m,
-            GREATEST(
-              COALESCE(NULLIF(rl.positive_length_m, 0), COALESCE(fr.length_m, 0) + COALESCE(rl.sold_length_m, 0), COALESCE(fr.length_m, 0), 0)
-              - COALESCE(fr.length_m, 0),
-              0
-            )::numeric AS sold_length_m,
+            COALESCE(rl.sold_length_m, 0)::numeric AS sold_length_m,
+            COALESCE(rl.wasted_length_m, 0)::numeric AS wasted_length_m,
             COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, 0)::numeric AS weight_kg,
             w.name AS warehouse_name,
             fr.status,
@@ -254,13 +252,10 @@ export async function reportInventoryRolls(
   const tot = await pool.query(
     `${rollLengthCte}
      SELECT
-       COALESCE(SUM(COALESCE(NULLIF(rl.positive_length_m, 0), COALESCE(fr.length_m, 0) + COALESCE(rl.sold_length_m, 0), COALESCE(fr.length_m, 0), 0)), 0)::numeric AS total_length,
+       COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE COALESCE(NULLIF(rl.positive_length_m, 0), COALESCE(fr.length_m, 0) + COALESCE(rl.sold_length_m, 0) + COALESCE(rl.wasted_length_m, 0), COALESCE(fr.length_m, 0), 0) END), 0)::numeric AS total_length,
        COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE COALESCE(fr.length_m, 0) END), 0)::numeric AS total_remaining_length,
-       COALESCE(SUM(GREATEST(
-         COALESCE(NULLIF(rl.positive_length_m, 0), COALESCE(fr.length_m, 0) + COALESCE(rl.sold_length_m, 0), COALESCE(fr.length_m, 0), 0)
-         - COALESCE(fr.length_m, 0),
-         0
-       )), 0)::numeric AS total_sold_length,
+       COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE COALESCE(rl.sold_length_m, 0) END), 0)::numeric AS total_sold_length,
+       COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE COALESCE(rl.wasted_length_m, 0) END), 0)::numeric AS total_wasted_length,
        COALESCE(SUM(COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, 0)), 0)::numeric AS total_weight
      FROM fabric_rolls fr
      JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
@@ -287,6 +282,7 @@ export async function reportInventoryRolls(
     { key: 'length_m', label: 'الطول الأصلي', type: 'number' as const },
     { key: 'remaining_length_m', label: 'المتبقي م', type: 'number' as const },
     { key: 'sold_length_m', label: 'المباع م', type: 'number' as const },
+    { key: 'wasted_length_m', label: 'الهدر/التالف م', type: 'number' as const },
     { key: 'weight_kg', label: 'وزن KG', type: 'number' as const },
     { key: 'status', label: 'الحالة', type: 'text' as const },
     { key: 'draft_sales_invoice_no', label: 'مسودة بيع', type: 'text' as const },
@@ -522,11 +518,15 @@ export async function reportRollsByWarehouse(
   const search = q.search?.trim();
   const filtersApplied = { search: search || null };
 
-  const having = search
-    ? `HAVING w.code ILIKE $2 OR w.name ILIKE $2`
-    : '';
-
   const params: unknown[] = [companyId];
+  let where = 'w.company_id = $1';
+  if (q.warehouseId?.trim()) {
+    params.push(q.warehouseId.trim());
+    where += ` AND w.id = $${params.length}`;
+  }
+  const having = search
+    ? `HAVING w.code ILIKE $${params.length + 1} OR w.name ILIKE $${params.length + 1}`
+    : '';
   if (search) params.push(`%${search}%`);
 
   const sql = `
@@ -541,7 +541,7 @@ export async function reportRollsByWarehouse(
            COUNT(fr.id) FILTER (WHERE fr.status = 'DAMAGED')::int AS damaged_count
     FROM warehouses w
     LEFT JOIN fabric_rolls fr ON fr.warehouse_id = w.id AND fr.company_id = w.company_id
-    WHERE w.company_id = $1
+    WHERE ${where}
     GROUP BY w.id, w.code, w.name
     ${having}
     ORDER BY w.name`;

@@ -308,11 +308,11 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, report });
   });
   app.get('/sales/by-color', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportSalesByColor();
+    const report = await reportSalesByColor(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
   app.get('/sales/margins', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportSalesMargins();
+    const report = await reportSalesMargins(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
 
@@ -386,7 +386,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, report });
   });
   app.get('/inventory/cutting-efficiency', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportInventoryCuttingEfficiency();
+    const report = await reportInventoryCuttingEfficiency(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
   app.get('/inventory/remaining-lengths', { preHandler: authenticateRequest }, async (req, reply) => {

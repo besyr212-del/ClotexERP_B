@@ -344,7 +344,11 @@ export function renderVoucherA5BodyHtml(data: VoucherPrintData, options: Voucher
   const voucherNo = esc(`#${shortNumericVoucherNo(data.voucherNo)}`);
   const voucherDate = esc(normalizeVoucherDate(data.voucherDate));
   const partyName = displayField(data.partyName);
-  const cashboxName = displayField(data.cashboxName ?? (data.checks?.length ? t('voucher.checkMethod') : undefined));
+  const cashboxName = displayField(
+    data.cashboxName?.trim()
+      ? data.cashboxName
+      : (data.paymentMethod === 'CHECK' || data.checks?.length ? 'حافظة الشيكات — قيد التحصيل' : undefined),
+  );
   const checksHtml = (data.checks ?? [])
     .map((c) => [
       `${esc(t('voucher.checkNoShort'))} <b class="ltr">${esc(c.checkNo)}</b>`,

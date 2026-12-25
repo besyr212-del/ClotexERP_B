@@ -483,14 +483,14 @@ export async function ensureCompanyOpeningBalanceGlAccount(client: PoolClient, c
   );
 }
 
-/** N-0252 (QA17-04): حساب مصروف توالف وفروق المخزون (6207) مقابل تخفيض المخزون 1130. */
+/** N-0252 (QA17-04): حساب مصروف توالف وفروق المخزون (6208) مقابل تخفيض المخزون 1130 — مستقل عن 6207 (تعويضات المصانع). */
 export async function ensureCompanyInventoryWasteGlAccount(client: PoolClient, companyId: string): Promise<void> {
   await ensureCompanyGlCoa(client, companyId);
   await client.query(
     `INSERT INTO gl_accounts (company_id, code, name, account_type, parent_id, is_posting, system_key, sort_order)
-     SELECT $1, '6207', 'مصروف توالف وفروق مخزون', 'EXPENSE',
+     SELECT $1, '6208', 'مصروف توالف وفروق مخزون', 'EXPENSE',
        (SELECT id FROM gl_accounts p WHERE p.company_id = $1 AND p.code = '6' LIMIT 1),
-       true, $2, 157
+       true, $2, 158
      WHERE NOT EXISTS (SELECT 1 FROM gl_accounts g WHERE g.company_id = $1 AND g.system_key = $2)`,
     [companyId, GL_KEYS.INVENTORY_WASTE_EXPENSE],
   );

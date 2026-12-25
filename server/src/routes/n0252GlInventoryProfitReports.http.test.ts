@@ -8,7 +8,15 @@ import { buildApp } from '../app.js';
 import { resetPool } from '../db/pool.js';
 import { signAuthToken } from '../middleware/auth.js';
 import { confirmPurchaseInvoice } from '../services/purchaseInvoiceService.js';
-import { reportInventoryValuation } from '../services/reportServiceMore.js';
+import { reportInventoryRolls, reportRollsByWarehouse } from '../services/reportService.js';
+import {
+  reportInventoryCuttingEfficiency,
+  reportInventoryValuation,
+  reportProfitDetails,
+  reportPurchasesDetails,
+  reportSalesByColor,
+  reportSalesMargins,
+} from '../services/reportServiceMore.js';
 import { getBalanceSheet } from '../services/balanceSheetService.js';
 import { assertPeriodOpen } from '../services/accountingPeriodLockService.js';
 
@@ -123,7 +131,7 @@ test('N-0252: opening/waste GL 1130 & reversal, N249-01 line warehouse, valuatio
     assert.equal(opGl.rows[1].code, '3001');
     assert.equal(opGl.rows[1].cr, 100);
 
-    // 2) Waste 10m of that roll (20 USD) => GL 6207 DR 20 / 1130 CR 20; then cancel => restores length=50m & reverses GL
+    // 2) Waste 10m of that roll (20 USD) => GL 6208 DR 20 / 1130 CR 20; then cancel => restores length=50m & reverses GL
     const wCreate = await app.inject({
       method: 'POST',
       url: '/api/inventory/waste',
@@ -152,7 +160,7 @@ test('N-0252: opening/waste GL 1130 & reversal, N249-01 line warehouse, valuatio
     assert.equal(wGl.rows.length, 2);
     assert.equal(wGl.rows[0].code, '1130');
     assert.equal(wGl.rows[0].cr, 20);
-    assert.equal(wGl.rows[1].code, '6207');
+    assert.equal(wGl.rows[1].code, '6208');
     assert.equal(wGl.rows[1].dr, 20);
 
     const wCancel = await app.inject({ method: 'PATCH', url: `/api/inventory/waste/${wasteId}/cancel`, headers });
@@ -236,6 +244,39 @@ test('N-0252: opening/waste GL 1130 & reversal, N249-01 line warehouse, valuatio
     });
     assert.equal(unlockRes.statusCode, 200, unlockRes.body);
     await assert.doesNotReject(() => assertPeriodOpen(pool, companyId, '2026-12-15'));
+
+    // 7) QA-18 follow-up audit checks:
+    // - reportRollsByWarehouse filters by warehouseId
+    const byWhMain = await reportRollsByWarehouse(companyId, { warehouseId: mainWhId });
+    assert.ok(byWhMain.rows.length >= 1);
+    assert.ok(byWhMain.rows.every((r) => String(r.warehouse_name) === 'Main WH'));
+    const byWhReady = await reportRollsByWarehouse(companyId, { warehouseId: readyWhId });
+    assert.ok(byWhReady.rows.every((r) => String(r.warehouse_name) === 'Ready WH'));
+
+    // - reportInventoryRolls separates wasted_length_m from sold_length_m
+    const invRolls = await reportInventoryRolls(companyId, { warehouseId: mainWhId });
+    assert.ok(invRolls.columns.some((c) => c.key === 'wasted_length_m'));
+
+    // - reportPurchasesDetails reads original qty from purchase_invoice_lines & filters by warehouseId
+    const purReady = await reportPurchasesDetails(companyId, { warehouseId: readyWhId, search: `PI-${tag}` });
+    assert.equal(purReady.rows.length, 1);
+    assert.equal(Number(purReady.rows[0].length_m), 20);
+    const purMain = await reportPurchasesDetails(companyId, { warehouseId: mainWhId, search: `PI-${tag}` });
+    assert.equal(purMain.rows.length, 0);
+
+    // - reportSalesByColor, reportSalesMargins, reportInventoryCuttingEfficiency, reportProfitDetails (invoice & line)
+    const [byColor, margins, cutting, profInv, profLine] = await Promise.all([
+      reportSalesByColor(companyId, {}),
+      reportSalesMargins(companyId, {}),
+      reportInventoryCuttingEfficiency(companyId, {}),
+      reportProfitDetails(companyId, { detailLevel: 'invoice' }),
+      reportProfitDetails(companyId, { detailLevel: 'line' }),
+    ]);
+    assert.equal(byColor.key, 'sa_color');
+    assert.equal(margins.key, 'sa_margins');
+    assert.equal(cutting.key, 'inv_cut');
+    assert.ok(profInv.rows !== undefined);
+    assert.ok(profLine.rows !== undefined);
   } finally {
     await app.close().catch(() => undefined);
     await pool.query('DELETE FROM companies WHERE id=$1', [companyId]).catch(() => undefined);

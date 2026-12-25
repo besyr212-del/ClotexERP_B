@@ -1716,7 +1716,7 @@ export async function reversePartnerTxnGl(
   });
 }
 
-/** N-0252 (QA17-04): ترحيل إهلاك المخزون (مدين مصروف التوالف 6207 / دائن المخزون 1130) لكل عملة تكلفة. */
+/** N-0252 (QA17-04): ترحيل إهلاك المخزون (مدين مصروف التوالف 6208 / دائن المخزون 1130) لكل عملة تكلفة. */
 export async function postInventoryWasteToGl(
   client: PoolClient,
   input: {
