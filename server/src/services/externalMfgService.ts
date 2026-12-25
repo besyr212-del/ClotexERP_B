@@ -179,8 +179,23 @@ export async function insertJobServices(db: Db, companyId: string, jobId: string
 }
 /** حارس ازدواج المسارين: لا يُسعَّر ولا تُرحَّل أجرة مهمة عبر المسار القديم بعد بدء فوترتها بالمسار الجديد. */
 export async function assertNoServiceBilling(db: Db, companyId: string, jobId: string) {
-  const r = await db.query(`SELECT 1 FROM external_service_billing_lines WHERE company_id=$1 AND job_id=$2 AND status IN ('PRICED','INVOICED') LIMIT 1`, [companyId, jobId]);
-  if (r.rows.length) fail('بدأت فوترة هذه المهمة من شاشة «مصنعيات بانتظار التسعير»؛ لا يُسعَّر ولا تُرحَّل أجرتها بالمسار القديم', 'INVALID_STATE');
+  const r = await db.query<{ invoice_no: string | null }>(
+    `SELECT esi.invoice_no
+       FROM external_service_billing_lines bl
+       LEFT JOIN external_service_invoices esi ON esi.id = bl.invoice_id AND esi.company_id = bl.company_id
+      WHERE bl.company_id = $1 AND bl.job_id = $2 AND bl.status IN ('PRICED', 'INVOICED')
+      LIMIT 1`,
+    [companyId, jobId],
+  );
+  if (r.rows.length) {
+    const invNo = r.rows[0].invoice_no;
+    fail(
+      invNo
+        ? `هذه المهمة مفوترة ومُرحّلة ضمن مركز الفوترة الموحد (${invNo})؛ لا يُسعَّر ولا تُرحَّل أجرتها بالمسار القديم`
+        : 'بدأت فوترة هذه المهمة من مركز فواتير وتسعير المصنعية الخارجية الموحد (XI...)؛ لا يُسعَّر ولا تُرحَّل أجرتها بالمسار القديم',
+      'CONFLICT',
+    );
+  }
 }
 
 // ───────────── إعداد الفرع ─────────────

@@ -162,7 +162,17 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
     <p>{isKgJob
       ? `المرسل: ${sent.toFixed(3)} كغ — المستلم: ${received.toFixed(3)} كغ — المتبقي: ${Math.max(0, sent + excess - received - shortage).toFixed(3)} كغ — النقص المعتمد: ${shortage.toFixed(3)} كغ — الزيادة المعتمدة: ${excess.toFixed(3)} كغ — المعيب المستلم: ${data.legacyMode ? lifecycleT('lifecycle.unknown') : defective.toFixed(3)} كغ`
       : `${lifecycleT('lifecycle.sentPrefix')}${sent.toFixed(3)}${lifecycleT('lifecycle.receivedPrefix')}${received.toFixed(3)}${lifecycleT('lifecycle.remainingPrefix')}${Math.max(0, sent + excess - received - shortage).toFixed(3)}${lifecycleT('lifecycle.shortagePrefix')}${shortage.toFixed(3)}${lifecycleT('lifecycle.excessPrefix')}${excess.toFixed(3)}${lifecycleT('lifecycle.defectivePrefix')}${data.legacyMode ? lifecycleT('lifecycle.unknown') : defective.toFixed(3)}${unitSuffix}`}</p>
-    <p>{data.legacyMode ? lifecycleT(`status.${data.job.document_status.toLowerCase()}`) : data.job.lifecycle_closed_at ? lifecycleT('lifecycle.closed') : lifecycleT('lifecycle.open')} — {data.job.fee_posted_at ? lifecycleT('lifecycle.posted') : data.job.fee_amount !== null ? lifecycleT('lifecycle.pricedPending') : lifecycleT('lifecycle.unpriced')}</p>
+    <p>{data.legacyMode ? lifecycleT(`status.${data.job.document_status.toLowerCase()}`) : data.job.lifecycle_closed_at ? lifecycleT('lifecycle.closed') : lifecycleT('lifecycle.open')} — {(() => {
+      const bs = data.job.billing_status;
+      const inv = data.job.billed_invoice_no;
+      const amt = data.job.billed_fee_amount;
+      const ccy = data.job.billed_fee_currency_code || data.job.fee_currency_code || '';
+      const amtTxt = amt != null ? ` (${Number(amt).toFixed(2)} ${ccy})` : '';
+      if (bs === 'POSTED') return inv ? `مفوترة ومُرحّلة — ${inv}${amtTxt}` : `${lifecycleT('lifecycle.posted')}${amtTxt}`;
+      if (bs === 'INVOICED_DRAFT') return inv ? `مسودة فاتورة — ${inv}${amtTxt}` : `مسودة فاتورة${amtTxt}`;
+      if (bs === 'PRICED_PENDING') return `${lifecycleT('lifecycle.pricedPending')}${amtTxt}`;
+      return data.job.fee_posted_at ? lifecycleT('lifecycle.posted') : data.job.fee_amount !== null ? lifecycleT('lifecycle.pricedPending') : lifecycleT('lifecycle.unpriced');
+    })()}</p>
     {(data.job.raw_width_cm || data.job.finished_width_cm || data.job.raw_gsm || data.job.finished_gsm) && <p className="text-sm text-slate-700">{lifecycleT('lifecycle.sheetPrefix')}{[
       data.job.raw_width_cm ? `${lifecycleT('print.rawWidth')}: ${Number(data.job.raw_width_cm)}` : '',
       data.job.finished_width_cm ? `${lifecycleT('print.finishedWidth')}: ${Number(data.job.finished_width_cm)}` : '',
@@ -372,38 +382,96 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
         {!data.job.inventory_completed_at && <p role="status" className="rounded border border-amber-200 bg-amber-50 p-2 text-xs font-bold text-amber-900">قبل اعتماد تسوية الفروقات، اضغط أولاً على زر «انتهت مخزونياً — تسليم للمحاسب» لإغلاق مرحلة الاستلام المخزني.</p>}
         <button disabled={!data.job.inventory_completed_at||!(Number(settlement.amountM)>0)||!settlement.reason.trim()||(settlement.category!=='EXCESS'&&Number(settlement.amountM)>remainingTotal+0.0005)} onClick={()=>run(async()=>{await manufacturingAction(jobId,'settlements',{reasonCategory:settlement.category,reason:settlement.reason,amountM:Number(settlement.amountM)});setSettlement({amountM:'',reason:'',category:'SHORTAGE'});},lifecycleT('lifecycle.settlementSaved'))}>{lifecycleT('lifecycle.approveSettlement')}</button><button className="mr-4" onClick={()=>run(()=>manufacturingAction(jobId,'close',{}),lifecycleT('lifecycle.closedSuccess'))}>{lifecycleT('lifecycle.close')}</button>
       </fieldset>}
-    </> : <div className="space-y-3">
+    </> : <div className="space-y-3" data-testid="unified-pricing-summary">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm">
         <div>
           <p className="font-bold text-indigo-900">مركز فواتير وتسعير المصنعية الخارجية الموحّد (XI...)</p>
-          <p className="text-xs text-indigo-700">تُدار حالة الأجرة والاعتماد والترحيل ورسملة التكلفة عبر مركز الفوترة الموحد لضمان عدم تكرار المسارات.</p>
+          <p className="text-xs text-indigo-700">تُدار حالة الأجرة والاعتماد والترحيل ورسملة التكلفة حصراً عبر مركز الفوترة الموحد لضمان عدم تكرار الفوترة.</p>
         </div>
         <Link to="/purchases/external-billing" data-testid="open-external-billing-center" className="rounded-lg bg-indigo-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-800">
-          {(data.job as { billed_invoice_no?: string | null }).billed_invoice_no ? `عرض الفاتورة (${(data.job as { billed_invoice_no?: string | null }).billed_invoice_no})` : 'الانتقال لمركز الفوترة والتسعير ←'}
+          {data.job.billed_invoice_no ? `عرض الفاتورة (${data.job.billed_invoice_no})` : 'الانتقال لمركز الفوترة والتسعير ←'}
         </Link>
       </div>
-      <p>{lifecycleT(data.job.production_cost_closed?'workflow.costLocked':'lifecycle.pricingInfo')}</p>
-      {canPrice&&<ExternalMixedCostPanel key={JSON.stringify([data.costShares,data.costAllocationTotalUsd])} jobId={jobId} data={data} onSaved={load}/>}
-      {data.legacyMode ? <p>{lifecycleT('lifecycle.legacyPricing')}</p> : !canPrice?<p>{lifecycleT('lifecycle.pricingPermission')}</p>:<fieldset disabled={busy||!!data.job.fee_posted_at} className="space-y-3">
-        {prices.map((p,i)=>{const locked=!!data.job.production_cost_closed;
-          const setBasis=(basis:ServiceBasis)=>setPrices(a=>a.map((v,j)=>i===j?{...v,basis,approvedQuantity:basis==='FIXED'?'1':basis==='METER'?received.toFixed(3):receivedKg.toFixed(3)}:v));
-          const setField=(k:'unitPrice'|'currencyCode'|'approvedQuantity',val:string)=>setPrices(a=>a.map((v,n)=>n===i?{...v,[k]:val}:v));
-          return <div key={p.serviceId} className="border p-2 grid grid-cols-2 gap-2">
-            <strong>{data.services.find(s=>s.id===p.serviceId)?.name}</strong>
-            <label>{lifecycleT('lifecycle.basis')}<select disabled={locked} className={inputClass} value={p.basis} onChange={e=>setBasis(e.target.value as ServiceBasis)}><option value="METER">{lifecycleT('lifecycle.meter')}</option><option value="KG">{lifecycleT('lifecycle.kg')}</option><option value="FIXED">{lifecycleT('lifecycle.fixed')}</option></select></label>
-            <label>{lifecycleT('lifecycle.unitPrice')}<input disabled={locked} className={inputClass} type="number" min="0" step="0.0001" value={p.unitPrice} onChange={e=>setField('unitPrice',e.target.value)}/></label>
-            <label>{lifecycleT('lifecycle.currency')}<select disabled={locked||branchLock.locked} className={inputClass} value={branchLock.locked?branchLock.currency:p.currencyCode} onChange={e=>setField('currencyCode',e.target.value)}>{['EGP','USD','SYP','TRY'].filter(c=>!branchLock.locked||c===branchLock.currency).map(c=><option key={c} value={c}>{lifecycleT(`lifecycle.currencyName.${c}`)}</option>)}</select></label>
-            {!(isKgJob && p.basis !== 'METER') && (
-              <label>{lifecycleT('lifecycle.quantityMeters')}<input disabled={locked||p.basis!=='METER'} className={inputClass} type="number" min="0" step="0.001" value={p.basis==='METER'?p.approvedQuantity:(isKgJob?'0.000':received.toFixed(3))} onChange={e=>setField('approvedQuantity',e.target.value)}/></label>
-            )}
-            <label>{lifecycleT('lifecycle.quantityKg')}<input disabled={locked||p.basis!=='KG'} className={inputClass} type="number" min="0" step="0.001" value={p.basis==='KG'?p.approvedQuantity:receivedKg.toFixed(3)} onChange={e=>setField('approvedQuantity',e.target.value)}/></label>
-            <p>{lifecycleT('lifecycle.totalPrefix')}{(Number(p.unitPrice)*Number(p.approvedQuantity)).toFixed(4)} {p.currencyCode}</p>
-          </div>;})}
-        <button disabled={!!data.job.production_cost_closed||!prices.length||prices.some(p=>p.unitPrice===''||Number(p.unitPrice)<0||Number(p.approvedQuantity)<=0)} onClick={()=>run(()=>manufacturingAction(jobId,'service-pricing',{lines:prices.map(p=>({...p,currencyCode:branchLock.locked?branchLock.currency:p.currencyCode,unitPrice:Number(p.unitPrice),approvedQuantity:Number(p.approvedQuantity)}))}),lifecycleT('lifecycle.pricingSaved'))}>{lifecycleT('lifecycle.savePricing')}</button>
-        <button className="mr-4" disabled={data.job.fee_amount===null} onClick={()=>{if(window.confirm(lifecycleT('lifecycle.confirmPost')))void run(()=>postExternalJobFee(jobId),lifecycleT('lifecycle.postSaved'));}}>{lifecycleT('lifecycle.post')}</button>
-      </fieldset>}
-      {canPrice&&data.job.fee_amount!==null&&<button type="button" className="rounded-lg border border-indigo-300 bg-indigo-50 px-4 py-2 text-sm font-bold text-indigo-900" onClick={()=>{const html=renderExternalJobPricingA4Html({data,lang:lifecycleI18n.language==='tr'?'tr':'ar'});if(!openDocumentPrintWindow(html,data.job.job_no))setError(lifecycleT('processingNew.printPopupBlocked'));}}>{lifecycleT('lifecycle.printPricing')}</button>}
-      <p>{lifecycleT('lifecycle.feePrefix')}{data.job.fee_amount??lifecycleT('lifecycle.unpriced')} {data.job.fee_currency_code} — {data.job.fee_posted_at?lifecycleT('lifecycle.posted'):lifecycleT('lifecycle.unposted')}</p>
+
+      <div className="grid sm:grid-cols-4 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
+        <div>
+          <span className="block text-xs text-slate-500">حالة الأجرة الموحدة</span>
+          <strong className={data.job.billing_status === 'POSTED' ? 'text-emerald-700' : data.job.billing_status === 'PRICED_PENDING' || data.job.billing_status === 'INVOICED_DRAFT' ? 'text-amber-700' : 'text-slate-700'}>
+            {data.job.billing_status === 'POSTED'
+              ? 'مُرحّلة'
+              : data.job.billing_status === 'INVOICED_DRAFT'
+                ? 'مسودة فاتورة'
+                : data.job.billing_status === 'PRICED_PENDING'
+                  ? 'مسعّرة بانتظار الفوترة'
+                  : 'لم تُسعّر بعد'}
+          </strong>
+        </div>
+        <div>
+          <span className="block text-xs text-slate-500">إجمالي الأجرة المعتمدة</span>
+          <strong className="font-mono">
+            {data.job.billed_fee_amount != null
+              ? `${Number(data.job.billed_fee_amount).toFixed(2)} ${data.job.billed_fee_currency_code || data.job.fee_currency_code || ''}`
+              : lifecycleT('lifecycle.unpriced')}
+          </strong>
+        </div>
+        <div>
+          <span className="block text-xs text-slate-500">رقم فاتورة الخدمة</span>
+          <strong className="font-mono">{data.job.billed_invoice_no || '—'}</strong>
+        </div>
+        <div>
+          <span className="block text-xs text-slate-500">تاريخ الترحيل</span>
+          <strong className="font-mono">{data.job.billed_fee_posted_at ? fmtDateTime(new Date(data.job.billed_fee_posted_at)) : '—'}</strong>
+        </div>
+      </div>
+
+      {(data.billingLines?.length ?? 0) > 0 ? (
+        <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <table className="w-full text-xs text-right">
+            <thead className="bg-slate-100 text-slate-700">
+              <tr>
+                <th className="px-3 py-2">الخدمة</th>
+                <th className="px-3 py-2">الوحدة</th>
+                <th className="px-3 py-2">الكمية المعتمدة</th>
+                <th className="px-3 py-2">سعر الوحدة</th>
+                <th className="px-3 py-2">الإجمالي</th>
+                <th className="px-3 py-2">الحالة</th>
+                <th className="px-3 py-2">الفاتورة</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 bg-white">
+              {(data.billingLines ?? []).map((bl) => (
+                <tr key={bl.id}>
+                  <td className="px-3 py-2 font-bold text-slate-800">{bl.service_name}</td>
+                  <td className="px-3 py-2">{bl.pricing_unit === 'KG' ? 'كغ' : bl.pricing_unit === 'METER' ? 'م' : bl.pricing_unit === 'ROLL' ? 'توب' : 'مقطوع'}</td>
+                  <td className="px-3 py-2 font-mono">{bl.accepted_qty ?? bl.received_qty ?? '—'}</td>
+                  <td className="px-3 py-2 font-mono">{bl.unit_price != null ? `${Number(bl.unit_price).toFixed(4)} ${bl.currency_code || ''}` : '—'}</td>
+                  <td className="px-3 py-2 font-mono font-bold">{bl.total != null ? `${Number(bl.total).toFixed(2)} ${bl.currency_code || ''}` : '—'}</td>
+                  <td className="px-3 py-2">{bl.invoice_status === 'POSTED' ? 'مُرحّلة' : bl.status === 'INVOICED' ? 'مفوترة' : bl.status === 'PRICED' ? 'مسعّرة' : 'بانتظار التسعير'}</td>
+                  <td className="px-3 py-2 font-mono">{bl.invoice_no || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="rounded-lg border border-dashed border-slate-300 bg-white p-3 text-xs text-slate-500">
+          لا توجد بنود مفوترة بعد في مركز الفوترة الموحد. اضغط على زر «الانتقال لمركز الفوترة والتسعير» أعلاه لتسعير وترحيل أجرة هذه المهمة.
+        </p>
+      )}
+
+      {canPrice && <ExternalMixedCostPanel key={JSON.stringify([data.costShares, data.costAllocationTotalUsd])} jobId={jobId} data={data} onSaved={load} />}
+      {canPrice && (data.job.billed_fee_amount != null || data.job.fee_amount !== null) && (
+        <button
+          type="button"
+          className="rounded-lg border border-indigo-300 bg-indigo-50 px-4 py-2 text-sm font-bold text-indigo-900"
+          onClick={() => {
+            const html = renderExternalJobPricingA4Html({ data, lang: lifecycleI18n.language === 'tr' ? 'tr' : 'ar' });
+            if (!openDocumentPrintWindow(html, data.job.job_no)) setError(lifecycleT('processingNew.printPopupBlocked'));
+          }}
+        >
+          {lifecycleT('lifecycle.printPricing')}
+        </button>
+      )}
     </div>}
   </section>;
 }

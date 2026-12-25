@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { getPool } from '../db/pool.js';
 import { createIntakeOperation } from '../services/intakeOperationService.js';
-import { createLegacyReceipt, setLegacyReceiptEnabled, syncBillingLines } from '../services/externalMfgService.js';
+import { createLegacyReceipt, setLegacyReceiptEnabled, syncBillingLines, assertNoServiceBilling } from '../services/externalMfgService.js';
+import { manufacturingOverview } from '../services/externalManufacturingLifecycle.js';
 import { finalizePendingIntakesAndDrafts } from '../scripts/finalizePendingIntakesAndDrafts.js';
 
 describe('N-0263 — Unified Intake Gate, Legacy Receipt & Idempotent Finalization Script', () => {
@@ -140,6 +141,7 @@ describe('N-0263 — Unified Intake Gate, Legacy Receipt & Idempotent Finalizati
 
   after(async () => {
     await pool.query(`DELETE FROM external_service_billing_lines WHERE company_id = $1`, [companyId]);
+    await pool.query(`DELETE FROM external_service_invoices WHERE company_id = $1`, [companyId]);
     await pool.query(`DELETE FROM external_job_return_line_services WHERE return_line_id IN (SELECT id FROM external_job_return_lines WHERE company_id = $1)`, [companyId]);
     await pool.query(`DELETE FROM external_job_return_services WHERE batch_id IN (SELECT id FROM external_job_return_batches WHERE company_id = $1)`, [companyId]);
     await pool.query(`DELETE FROM external_job_return_lines WHERE company_id = $1`, [companyId]);
@@ -259,5 +261,54 @@ describe('N-0263 — Unified Intake Gate, Legacy Receipt & Idempotent Finalizati
     } finally {
       client.release();
     }
+  });
+
+  test('N-0263b: manufacturingOverview returns unified POSTED status with XI invoice & billingLines, and legacy guard throws CONFLICT', async () => {
+    const prepTypeId = crypto.randomUUID();
+    const procJobId = crypto.randomUUID();
+    const procSvcId = crypto.randomUUID();
+    const invId = crypto.randomUUID();
+    const invNo = `XI-263B-${suffix}`;
+
+    await pool.query(
+      `INSERT INTO external_job_preparation_types (id, company_id, name, sort_order, domain)
+       VALUES ($1, $2, $3, 99, 'FABRIC')`,
+      [prepTypeId, companyId, `صباغة ${suffix}`],
+    );
+    await pool.query(
+      `INSERT INTO external_jobs (id, company_id, job_no, job_kind, supplier_id, document_status, fabric_stage, preparation_type_id, source_warehouse_id, supplier_order_no, created_by_user_id)
+       VALUES ($1, $2, $3, 'PROCESSING', $4, 'CONFIRMED', 'RAW', $5, $6, 1, $7)`,
+      [procJobId, companyId, `EJ-263B-${suffix}`, supplierId, prepTypeId, whId, userId],
+    );
+    await pool.query(
+      `INSERT INTO external_job_services (id, company_id, job_id, name, basis, quantity)
+       VALUES ($1, $2, $3, 'صباغة', 'METER', 10)`,
+      [procSvcId, companyId, procJobId],
+    );
+    await pool.query(
+      `INSERT INTO external_service_invoices (id, company_id, invoice_no, supplier_id, supplier_invoice_no, supplier_invoice_date, currency_code, total, status, created_by)
+       VALUES ($1, $2, $3, $4, $5, CURRENT_DATE, 'USD', 2.00, 'POSTED', $6)`,
+      [invId, companyId, invNo, supplierId, `SUPINV-${suffix}`, userId],
+    );
+    await pool.query(
+      `INSERT INTO external_service_billing_lines (company_id, job_id, job_service_id, invoice_id, supplier_id, pricing_unit, currency_code, unit_price, total, status, accepted_qty)
+       VALUES ($1, $2, $3, $4, $5, 'METER', 'USD', 0.20, 2.00, 'INVOICED', 10)`,
+      [companyId, procJobId, procSvcId, invId, supplierId],
+    );
+
+    const ov = await manufacturingOverview(pool, companyId, procJobId);
+    assert.equal(ov.job.billing_status, 'POSTED');
+    assert.equal(ov.job.billed_invoice_no, invNo);
+    assert.equal(ov.job.billed_fee_amount, 2);
+    assert.equal(ov.job.billed_fee_currency_code, 'USD');
+    assert.ok(ov.job.billed_fee_posted_at);
+    assert.equal(ov.billingLines.length, 1);
+    assert.equal(ov.billingLines[0].invoice_no, invNo);
+
+    await assert.rejects(
+      () => assertNoServiceBilling(pool, companyId, procJobId),
+      (err: { code?: string; message?: string }) => err.code === 'CONFLICT' && String(err.message).includes(invNo),
+      'legacy pricing/posting guard must reject with CONFLICT referencing XI invoice',
+    );
   });
 });
