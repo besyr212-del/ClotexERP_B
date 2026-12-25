@@ -152,7 +152,10 @@ const CustomerStatementInner = () => {
     return code && code !== 'USD' ? code : null;
   }, [statementByCurrency]);
   const nativeFetchCurrency = displayChoice === 'NONE' ? nativeCurrency : null;
-  const displayCurrency = displayChoice === 'NONE' ? (nativeCurrency || 'USD') : (displayChoice.trim() || 'USD');
+  const displayCurrency =
+    displayChoice === 'NONE'
+      ? nativeCurrency || String(statementByCurrency?.byCurrency?.[0]?.currency ?? '').trim().toUpperCase() || 'USD'
+      : displayChoice.trim() || nativeCurrency || 'USD';
 
   useEffect(() => {
     let cancelled = false;
@@ -583,8 +586,8 @@ const CustomerStatementInner = () => {
 
     let lastPayment: { date: string; amount: number; documentNo: string } | null = null;
     for (let i = displayAccountStatement.rows.length - 1; i >= 0; i -= 1) {
-      const row = displayAccountStatement.rows[i];
-      if (row.credit > 0 && row.type === 'RECEIPT_VOUCHER') {
+      const row = displayAccountStatement.rows[i] as (typeof displayAccountStatement.rows)[number] & { isReturnedCheckReceipt?: boolean };
+      if (row.credit > 0 && row.type === 'RECEIPT_VOUCHER' && !row.isReturnedCheckReceipt) {
         lastPayment = { date: row.date, amount: row.credit, documentNo: row.documentNo };
         break;
       }

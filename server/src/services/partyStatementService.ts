@@ -568,6 +568,35 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
     };
   });
 
+  // N-0248: تمييز سندات القبض التي كانت جميع شيكاتها مرتبطة ثم ارتجعت بالكامل لاستبعادها من «آخر دفعة».
+  if (kind === 'CUSTOMER') {
+    const vIds = rows.filter((r) => r.sourceType === 'VOUCHER' && r.type === 'RECEIPT_VOUCHER').map((r) => r.sourceId);
+    if (vIds.length) {
+      const rq = await pool.query<{ voucher_id: string; total_checks: string; returned_checks: string; non_check_amount: string }>(
+        `SELECT v.id AS voucher_id,
+                count(c.id)::text AS total_checks,
+                count(c.id) FILTER (WHERE c.status = 'RETURNED')::text AS returned_checks,
+                GREATEST(0, v.amount - COALESCE(sum(vl.amount), 0))::text AS non_check_amount
+           FROM vouchers v
+           LEFT JOIN voucher_lines vl ON vl.voucher_id = v.id AND vl.company_id = v.company_id AND vl.check_id IS NOT NULL
+           LEFT JOIN checks c ON c.id = vl.check_id AND c.company_id = v.company_id
+          WHERE v.company_id = $1 AND v.id = ANY($2::uuid[])
+          GROUP BY v.id, v.amount`,
+        [companyId, vIds],
+      );
+      const returnedSet = new Set(
+        rq.rows
+          .filter((x) => Number(x.total_checks) > 0 && Number(x.returned_checks) === Number(x.total_checks) && Number(x.non_check_amount) < 0.005)
+          .map((x) => x.voucher_id),
+      );
+      for (const r of rows) {
+        if (r.sourceType === 'VOUCHER' && r.type === 'RECEIPT_VOUCHER' && returnedSet.has(r.sourceId)) {
+          (r as Record<string, unknown>).isReturnedCheckReceipt = true;
+        }
+      }
+    }
+  }
+
   // تفاصيل الشيكات المظهّرة داخل سندات الدفع للمورد: رقم الشيك، البنك، القيمة، الاستحقاق، العميل مصدر الشيك، تاريخ التسليم، والحالة.
   if (kind === 'SUPPLIER') {
     const vIds = rows.filter((r) => r.sourceType === 'VOUCHER' && r.type === 'PAYMENT_VOUCHER').map((r) => r.sourceId);

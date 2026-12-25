@@ -820,7 +820,9 @@ export async function updatePurchaseInvoiceDraft(
 ): Promise<void> {
   const parsed = purchaseInvoiceUpdateDraftSchema.safeParse(raw);
   if (!parsed.success) {
-    throw Object.assign(new Error('بيانات فاتورة الشراء غير صالحة'), { code: 'VALIDATION', details: parsed.error.flatten() });
+    const first = parsed.error.issues[0];
+    const hint = first ? ` (${first.path.join('.') || 'field'}: ${first.message})` : '';
+    throw Object.assign(new Error(`بيانات فاتورة الشراء غير صالحة${hint}`), { code: 'VALIDATION', details: parsed.error.flatten() });
   }
 
   const cur = await client.query<{
@@ -2067,7 +2069,9 @@ export async function updatePurchaseInvoiceConfirmed(
 ): Promise<void> {
   const parsed = purchaseInvoiceUpdateDraftSchema.safeParse(raw);
   if (!parsed.success) {
-    throw Object.assign(new Error('بيانات فاتورة الشراء غير صالحة'), { code: 'VALIDATION', details: parsed.error.flatten() });
+    const first = parsed.error.issues[0];
+    const hint = first ? ` (${first.path.join('.') || 'field'}: ${first.message})` : '';
+    throw Object.assign(new Error(`بيانات فاتورة الشراء غير صالحة${hint}`), { code: 'VALIDATION', details: parsed.error.flatten() });
   }
   if (!parsed.data.lines?.length) {
     throw Object.assign(new Error('يجب أن تحتوي الفاتورة على سطر واحد على الأقل'), { code: 'VALIDATION' });
