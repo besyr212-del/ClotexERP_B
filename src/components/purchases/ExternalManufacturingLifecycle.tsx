@@ -209,7 +209,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
         {services.map((s, i) => <div key={i} className="flex gap-2"><input aria-label={lifecycleT('lifecycle.serviceName')} className={inputClass} value={s.name} onChange={e => setServices(a => a.map((v,j) => j === i ? {...v,name:e.target.value} : v))}/><input aria-label={lifecycleT('lifecycle.serviceQuantity')} className={inputClass} type="number" min="0.001" step="0.001" value={s.quantity} onChange={e => setServices(a => a.map((v,j) => j === i ? {...v,quantity:e.target.value} : v))}/><select value={s.basis} onChange={e => setServices(a => a.map((v,j) => j === i ? {...v,basis:e.target.value as ServiceBasis} : v))}><option value="METER">{lifecycleT('lifecycle.meter')}</option><option value="KG">{lifecycleT('lifecycle.kg')}</option><option value="FIXED">{lifecycleT('lifecycle.fixed')}</option></select><button onClick={() => setServices(a => a.filter((_,j) => j !== i))}>{lifecycleT('lifecycle.delete')}</button></div>)}
         <button onClick={() => setServices(a => [...a,{ name:'',quantity:'1',basis:isKgJob?'KG':'METER' }])}>{lifecycleT('lifecycle.addService')}</button><button onClick={() => run(() => manufacturingAction(jobId,'services',{ services: services.map(s => ({...s,quantity:Number(s.quantity)})) }),lifecycleT('lifecycle.servicesSaved'))}>{lifecycleT('lifecycle.saveServices')}</button>
       </fieldset></details>}
-      {!receiving && open && canReceive && <Link className="text-indigo-700 font-bold" to={`/inventory/create?externalJobId=${jobId}`}>{lifecycleT('lifecycle.receive')}</Link>}
+      {!receiving && open && canReceive && <Link data-testid="lifecycle-receive-unified-link" className="inline-block rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-bold text-white hover:bg-emerald-700" to={`/purchases/intake-operations/new?mode=external&externalJobId=${jobId}`}>{lifecycleT('lifecycle.receive')}</Link>}
       </>}
       {/* سياسة بشير — "نفس شعور فاتورة الشراء": رأس المستند (مستودع/موقع/
           ورقة الصباغة) أعلاه، ثم جدول أسطر بعمود لكل حقل + زر حذف بكل صف +
@@ -373,6 +373,15 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
         <button disabled={!data.job.inventory_completed_at||!(Number(settlement.amountM)>0)||!settlement.reason.trim()||(settlement.category!=='EXCESS'&&Number(settlement.amountM)>remainingTotal+0.0005)} onClick={()=>run(async()=>{await manufacturingAction(jobId,'settlements',{reasonCategory:settlement.category,reason:settlement.reason,amountM:Number(settlement.amountM)});setSettlement({amountM:'',reason:'',category:'SHORTAGE'});},lifecycleT('lifecycle.settlementSaved'))}>{lifecycleT('lifecycle.approveSettlement')}</button><button className="mr-4" onClick={()=>run(()=>manufacturingAction(jobId,'close',{}),lifecycleT('lifecycle.closedSuccess'))}>{lifecycleT('lifecycle.close')}</button>
       </fieldset>}
     </> : <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm">
+        <div>
+          <p className="font-bold text-indigo-900">مركز فواتير وتسعير المصنعية الخارجية الموحّد (XI...)</p>
+          <p className="text-xs text-indigo-700">تُدار حالة الأجرة والاعتماد والترحيل ورسملة التكلفة عبر مركز الفوترة الموحد لضمان عدم تكرار المسارات.</p>
+        </div>
+        <Link to="/purchases/external-billing" data-testid="open-external-billing-center" className="rounded-lg bg-indigo-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-800">
+          {(data.job as { billed_invoice_no?: string | null }).billed_invoice_no ? `عرض الفاتورة (${(data.job as { billed_invoice_no?: string | null }).billed_invoice_no})` : 'الانتقال لمركز الفوترة والتسعير ←'}
+        </Link>
+      </div>
       <p>{lifecycleT(data.job.production_cost_closed?'workflow.costLocked':'lifecycle.pricingInfo')}</p>
       {canPrice&&<ExternalMixedCostPanel key={JSON.stringify([data.costShares,data.costAllocationTotalUsd])} jobId={jobId} data={data} onSaved={load}/>}
       {data.legacyMode ? <p>{lifecycleT('lifecycle.legacyPricing')}</p> : !canPrice?<p>{lifecycleT('lifecycle.pricingPermission')}</p>:<fieldset disabled={busy||!!data.job.fee_posted_at} className="space-y-3">

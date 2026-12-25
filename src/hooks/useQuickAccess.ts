@@ -11,6 +11,14 @@ const LEGACY_DONE = 'erp_quick_links_migrated';
  * - لم يخصّص بعد: يُعرض الافتراضي دون حفظ.
  * - لديه قائمة قديمة في هذا المتصفح (erp_quick_links): تُرحَّل مرة واحدة إلى حسابه ثم تُعلَّم مرحَّلة.
  */
+const normalizeQuickItem = (item: QuickItem): QuickItem => {
+  const clean = item.path.split('?')[0].split('#')[0];
+  if (clean === '/inventory/create' && !item.path.includes('intakeOperationId=') && !item.path.includes('externalJobId=') && !item.path.includes('productionBatchId=')) {
+    return { ...item, path: '/purchases/intake-operations/new' };
+  }
+  return item;
+};
+
 export function useQuickAccess() {
   const { user } = usePermissions();
   /** ما حفظه المستخدم فعلاً؛ الافتراضي يُحسب لاحقاً بحسب صلاحياته ولا يُحفظ. */
@@ -22,17 +30,17 @@ export function useQuickAccess() {
   const load = useCallback(async () => {
     try {
       const s = await getQuickAccess();
-      if (s.initialized) { setItems(s.items); setInitialized(true); setError(null); return; }
+      if (s.initialized) { setItems(s.items.map(normalizeQuickItem)); setInitialized(true); setError(null); return; }
       let legacy: QuickItem[] = [];
       try {
         const raw = localStorage.getItem(LEGACY_KEY);
-        if (raw && !localStorage.getItem(LEGACY_DONE)) legacy = itemsFromLegacyIds(JSON.parse(raw));
+        if (raw && !localStorage.getItem(LEGACY_DONE)) legacy = itemsFromLegacyIds(JSON.parse(raw)).map(normalizeQuickItem);
       } catch { legacy = []; }
       if (legacy.length) {
         await saveQuickAccess(legacy, 'LOCAL_MIGRATION');
         try { localStorage.setItem(LEGACY_DONE, '1'); } catch { /* لا شيء */ }
         const again = await getQuickAccess();
-        setItems(again.items); setInitialized(true);
+        setItems(again.items.map(normalizeQuickItem)); setInitialized(true);
       } else { setItems([]); setInitialized(false); }
       setError(null);
     } catch (e) {
@@ -41,7 +49,7 @@ export function useQuickAccess() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const items = useMemo(() => (initialized ? savedItems : defaultItems(user)), [initialized, savedItems, user]);
+  const items = useMemo(() => (initialized ? savedItems : defaultItems(user)).map(normalizeQuickItem), [initialized, savedItems, user]);
 
   const save = useCallback(async (next: QuickItem[]) => { await saveQuickAccess(next); await load(); }, [load]);
   const reset = useCallback(async () => { await resetQuickAccess(); await load(); }, [load]);

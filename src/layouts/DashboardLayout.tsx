@@ -264,7 +264,7 @@ const Topbar = () => {
         { group: 'external', labelKey: 'invoices.externalJobs', to: '/purchases/external-jobs' },
         { group: 'external', labelKey: 'invoices.externalJobMatching', to: '/purchases/external-job-matching' },
         { group: 'external', labelKey: 'invoices.externalBilling', to: '/purchases/external-billing' },
-        { group: 'external', labelKey: 'invoices.externalLegacyReceipt', to: '/purchases/external-legacy-receipt' },
+        { group: 'external', labelKey: 'invoices.externalLegacyReceipt', to: '/purchases/intake-operations/new?mode=external-legacy' },
         { group: 'external', labelKey: 'invoices.externalYarnJobs', to: '/purchases/external-yarn-jobs' },
         { group: 'external', labelKey: 'invoices.externalSellBuy', to: '/purchases/external-sell-buy' },
         { group: 'external', labelKey: 'invoices.externalCompensations', to: '/purchases/external-compensations' },

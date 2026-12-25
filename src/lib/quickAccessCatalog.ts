@@ -24,7 +24,7 @@ export const pathOnly = (p: string): string => p.split('?')[0].split('#')[0] || 
 
 /** الاختصارات الافتراضية (تُعرض لمن لم يخصّص بعد، ونفسها قائمة التخصيص القديم). المعرّفات القديمة محفوظة للترحيل من التخزين المحلي. */
 export const LEGACY_DEFAULTS: Array<{ id: string; labelKey: string; path: string; icon: string }> = [
-  { id: 'create_item', labelKey: 'dashboard:quickLinks.createItem', path: '/inventory/create', icon: 'plus' },
+  { id: 'create_item', labelKey: 'dashboard:quickLinks.createItem', path: '/purchases/intake-operations/new', icon: 'plus' },
   { id: 'inventory', labelKey: 'dashboard:quickLinks.rolls', path: '/inventory', icon: 'package' },
   { id: 'warehouses', labelKey: 'dashboard:quickLinks.warehouses', path: '/inventory/warehouses', icon: 'layers' },
   { id: 'sales', labelKey: 'dashboard:quickLinks.salesInvoice', path: '/invoices/sales', icon: 'cart' },
@@ -46,7 +46,7 @@ const ROLE_PROFILES: string[][] = [
   // الموارد البشرية
   ['/hr/employees', '/hr/attendance', '/hr/monthly-review', '/salaries', '/salaries/log', '/hr/annual-reports'],
   // المخازن
-  ['/inventory', '/inventory/create', '/inventory/warehouses', '/inventory/transfers', '/inventory/roll-cut', '/inventory/stocktake', '/inventory/reservations', '/inventory/cut-dispatches', '/inventory/zones'],
+  ['/inventory', '/purchases/intake-operations/new', '/inventory/warehouses', '/inventory/transfers', '/inventory/roll-cut', '/inventory/stocktake', '/inventory/reservations', '/inventory/cut-dispatches', '/inventory/zones'],
   // المحاسبة والخزينة
   ['/journal', '/bonds/collection', '/bonds/payment', '/treasury/safes', '/customers/statement', '/suppliers/statement', '/expenses', '/customers/balances', '/accounting-reports', '/chart-of-accounts'],
 ];
@@ -151,7 +151,7 @@ export const SCREEN_CATALOG: CatalogEntry[] = [
   { section: 'nav:adminMenu', label: 'مركز الموافقات', path: '/approvals-center', icon: 'settings' },
   { section: 'nav:adminMenu', label: 'إعدادات سطح المكتب', path: '/settings/desktop', icon: 'settings' },
   // شاشات مباشرة مفيدة (إنشاء وحجوزات) غير موجودة كعناصر في القائمة العلوية
-  { section: 'nav:inventory', labelKey: 'dashboard:quickLinks.createItem', path: '/inventory/create', icon: 'plus' },
+  { section: 'nav:inventory', labelKey: 'dashboard:quickLinks.createItem', path: '/purchases/intake-operations/new', icon: 'plus' },
   { section: 'nav:inventory', label: 'حجوزات البضاعة', path: '/inventory/reservations', icon: 'layers' },
   { section: 'nav:inventory', label: 'إرساليات القص', path: '/inventory/cut-dispatches', icon: 'layers' },
 ];
