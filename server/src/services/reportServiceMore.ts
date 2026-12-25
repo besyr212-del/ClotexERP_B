@@ -786,25 +786,65 @@ export async function reportSalesMargins(companyId: string, q: Record<string, st
   const pool = getPool();
   const params: unknown[] = [companyId];
   let conds = `si.company_id = $1 AND si.document_status = 'CONFIRMED'`;
-  if (q.fromDate) { params.push(q.fromDate); conds += ` AND si.invoice_date >= $${params.length}::date`; }
-  if (q.toDate) { params.push(q.toDate); conds += ` AND si.invoice_date <= $${params.length}::date`; }
+  let retConds = `ri.company_id = $1 AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'`;
+  if (q.fromDate) {
+    params.push(q.fromDate);
+    conds += ` AND si.invoice_date >= $${params.length}::date`;
+    retConds += ` AND ri.return_date >= $${params.length}::date`;
+  }
+  if (q.toDate) {
+    params.push(q.toDate);
+    conds += ` AND si.invoice_date <= $${params.length}::date`;
+    retConds += ` AND ri.return_date <= $${params.length}::date`;
+  }
   const data = await pool.query(
-    `SELECT COALESCE(fi.name, sil.description, 'بدون خامة') AS item,
-            ROUND(COALESCE(SUM(${SQL_NET_LINE_REVENUE_USD}), 0), 2)::numeric AS revenue,
-            ROUND(COALESCE(SUM(${SQL_LINE_COST_USD}), 0), 2)::numeric AS cost,
-            ROUND(COALESCE(SUM(${SQL_NET_LINE_REVENUE_USD} - ${SQL_LINE_COST_USD}), 0), 2)::numeric AS margin,
-            CASE WHEN COALESCE(SUM(${SQL_NET_LINE_REVENUE_USD}), 0) > 0
-              THEN ROUND((SUM(${SQL_NET_LINE_REVENUE_USD} - ${SQL_LINE_COST_USD}) / SUM(${SQL_NET_LINE_REVENUE_USD})) * 100, 2)
+    `WITH sales_agg AS (
+       SELECT COALESCE(fi.name, sil.description, 'بدون خامة') AS item,
+              COALESCE(SUM(${SQL_NET_LINE_REVENUE_USD}), 0) AS revenue,
+              COALESCE(SUM(${SQL_LINE_COST_USD}), 0) AS cost
+         FROM sales_invoice_lines sil
+         JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
+         LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
+         LEFT JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
+        WHERE ${conds}
+        GROUP BY 1
+     ),
+     returns_agg AS (
+       SELECT COALESCE(fi.name, ril.description, 'بدون خامة') AS item,
+              COALESCE(SUM(
+                CASE WHEN COALESCE(ri.subtotal, 0) > 0
+                  THEN (COALESCE(ril.line_total_usd, 0) / ri.subtotal) * GREATEST(0, COALESCE(ri.subtotal_usd, 0) - COALESCE(ri.discount_total_usd, 0))
+                  ELSE COALESCE(ril.line_total_usd, 0)
+                END
+              ), 0) AS ret_revenue,
+              COALESCE(SUM(
+                CASE
+                  WHEN ril.unit = 'kg' THEN COALESCE(ril.quantity, 0) * COALESCE(fr.unit_cost, 0)
+                  WHEN ril.unit = 'yard' THEN COALESCE(ril.quantity, 0) * 0.9144 * COALESCE(fr.unit_cost, 0)
+                  ELSE COALESCE(ril.quantity, 0) * COALESCE(fr.unit_cost, 0)
+                END
+              ), 0) AS ret_cost
+         FROM return_invoice_lines ril
+         JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id
+         LEFT JOIN fabric_rolls fr ON fr.id = ril.fabric_roll_id AND fr.company_id = ril.company_id
+         LEFT JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
+        WHERE ${retConds}
+        GROUP BY 1
+     )
+     SELECT COALESCE(s.item, r.item) AS item,
+            ROUND((COALESCE(s.revenue, 0) - COALESCE(r.ret_revenue, 0))::numeric, 2) AS revenue,
+            ROUND((COALESCE(s.cost, 0) - COALESCE(r.ret_cost, 0))::numeric, 2) AS cost,
+            ROUND(((COALESCE(s.revenue, 0) - COALESCE(r.ret_revenue, 0)) - (COALESCE(s.cost, 0) - COALESCE(r.ret_cost, 0)))::numeric, 2) AS margin,
+            CASE WHEN (COALESCE(s.revenue, 0) - COALESCE(r.ret_revenue, 0)) > 0
+              THEN ROUND((((COALESCE(s.revenue, 0) - COALESCE(r.ret_revenue, 0)) - (COALESCE(s.cost, 0) - COALESCE(r.ret_cost, 0))) / (COALESCE(s.revenue, 0) - COALESCE(r.ret_revenue, 0))) * 100, 2)
               ELSE 0 END AS margin_pct
-       FROM sales_invoice_lines sil
-       JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
-       LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
-       LEFT JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
-      WHERE ${conds}
-      GROUP BY 1
+       FROM sales_agg s
+       FULL OUTER JOIN returns_agg r ON r.item = s.item
       ORDER BY margin DESC`,
     params,
   );
+  const sum = (k: 'revenue' | 'cost' | 'margin') =>
+    Math.round(data.rows.reduce((a, row) => a + (Number(row[k]) || 0), 0) * 100) / 100;
   return buildReportPayload({
     key: 'sa_margins',
     title: 'تحليل هوامش الربح',
@@ -812,6 +852,11 @@ export async function reportSalesMargins(companyId: string, q: Record<string, st
     filtersApplied: { fromDate: q.fromDate ?? null, toDate: q.toDate ?? null },
     columns: [textCol('item', 'الخامة / البند'), moneyCol('revenue', 'الإيراد (USD)'), moneyCol('cost', 'التكلفة (USD)'), moneyCol('margin', 'الهامش (USD)'), numCol('margin_pct', 'نسبة الهامش %')],
     rows: data.rows as Record<string, unknown>[],
+    totals: {
+      revenue: sum('revenue'),
+      cost: sum('cost'),
+      margin: sum('margin'),
+    },
     meta: { total: data.rows.length },
   });
 }

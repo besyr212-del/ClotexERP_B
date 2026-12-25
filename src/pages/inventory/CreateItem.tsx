@@ -27,7 +27,13 @@ import {
   createItemEditFailureMessage,
   resolveFabricItemForCreateItemEdit,
 } from '../../lib/inventory/createItemEditIdentity';
-import { createFabricRoll, getNextRollBarcode } from '../../lib/api/fabricRollsApi';
+import {
+  createFabricRoll,
+  createFabricRollsBatch,
+  getNextRollBarcode,
+  type FabricRollCreatePayload,
+  type FabricRollDto,
+} from '../../lib/api/fabricRollsApi';
 import { createFabricColor, listFabricColors, type ApiFabricColor } from '../../lib/api/fabricColorsApi';
 import { listWarehouses, listLocations, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { getCategoryTree, type ApiCategory } from '../../lib/api/fabricCategoriesApi';
@@ -801,7 +807,14 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
    * نفس منطق الحفظ الفوري القديم بالضبط، فقط يقرأ من "لقطة" الـ draft بدل الحالة المباشرة،
    * لأنه يُستدعى بالتتابع لكل سطر بالقائمة عند "حفظ كل الأتواب".
    */
-  const saveRollToServer = async (draft: DraftRoll): Promise<{ printInput: AdHocLabelInput; rollId: string }> => {
+  const saveRollToServer = async (
+    draft: DraftRoll,
+    batchCollect?: Array<{
+      draft: DraftRoll;
+      payload: FabricRollCreatePayload;
+      buildResult: (roll: FabricRollDto) => { printInput: AdHocLabelInput; rollId: string };
+    }>,
+  ): Promise<{ printInput: AdHocLabelInput; rollId: string }> => {
     const selectedMaterialName = findCategoryById(categoryApiTree, draft.catL1Id);
     const selectedMaterialCode = findCategoryById(categoryApiTree, draft.catL2Id);
     const selectedColor = findCategoryById(categoryApiTree, draft.catL3Id);
@@ -980,8 +993,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       };
     }
 
-    const roll = await withStageConfirm((confirmStageMismatch) => createFabricRoll({
-      confirmStageMismatch,
+    const rollPayloadBase: Omit<FabricRollCreatePayload, 'confirmStageMismatch'> = {
       barcode: draft.barcode.trim() || undefined,
       rollNo: draft.barcode.trim() || undefined,
       batchNo: lotNumberValue || null,
@@ -998,55 +1010,68 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       currencyCode: branchCurrency,
       notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : null,
       intakeOperationId: intakeOperationId || null,
-    }));
-
-    const l1 = findCategoryById(categoryApiTree, draft.catL1Id);
-    const whName = activeWarehouses.find((w) => w.id === draft.warehouseId)?.name ?? null;
-    const qrPayload = buildRollQrPayload({
-      rollId: roll.id,
-      barcode: roll.barcode,
-      lot: lotNumberValue || '',
-      articleCode: resolved.articleCode,
-      fabricName: l1?.name ?? draft.name.trim(),
-      fabricColor: resolved.fabricColorName,
-      colorCode: resolved.colorCode,
-      widthCm,
-      gsm: gsmNum,
-      lengthM: draft.byWeight ? 0 : lengthM, // توب الوزن: لا أمتار في QR/اللصاقة
-      weightKg: Number(draft.weight) > 0 ? Number(draft.weight) : null,
-      warehouse: whName,
-      createdAt: roll.created_at ?? new Date().toISOString(),
-    });
-
-    const printInput: AdHocLabelInput = {
-      barcode: roll.barcode,
-      qrPayload,
-      rollNo: draft.barcode.trim() || roll.roll_no || roll.barcode,
-      itemName: (l1?.name ?? draft.name.trim()) || resolved.articleCode,
-      internalCode: resolved.designNr ?? resolved.articleCode ?? materialCodeValue,
-      supplierCode: null,
-      colorNameAr: resolved.fabricColorName,
-      colorNameTr: null,
-      colorCode: resolved.colorCode,
-      lengthM: draft.byWeight ? 0 : lengthM, // توب الوزن: لا أمتار في QR/اللصاقة
-      entryBasis: draft.byWeight ? 'WEIGHT' : 'LENGTH',
-      widthCm,
-      gsm: gsmNum,
-      actualWeightKg: Number(draft.weight) > 0 ? Number(draft.weight) : null,
-      calculatedWeightKg:
-        lengthM >= 0 && widthCm != null && widthCm > 0 && gsmNum != null && gsmNum > 0
-          ? Number((lengthM * (widthCm / 100) * (gsmNum / 1000)).toFixed(3))
-          : null,
-      warehouseName: whName,
-      batchNo: lotNumberValue || null,
-      containerNo: null,
-      purchaseInvoiceNo: null,
-      supplierRollRef: null,
     };
 
-    addFabric(payload);
+    const buildResult = (roll: FabricRollDto): { printInput: AdHocLabelInput; rollId: string } => {
+      const l1 = findCategoryById(categoryApiTree, draft.catL1Id);
+      const whName = activeWarehouses.find((w) => w.id === draft.warehouseId)?.name ?? null;
+      const qrPayload = buildRollQrPayload({
+        rollId: roll.id,
+        barcode: roll.barcode,
+        lot: lotNumberValue || '',
+        articleCode: resolved.articleCode,
+        fabricName: l1?.name ?? draft.name.trim(),
+        fabricColor: resolved.fabricColorName,
+        colorCode: resolved.colorCode,
+        widthCm,
+        gsm: gsmNum,
+        lengthM: draft.byWeight ? 0 : lengthM, // توب الوزن: لا أمتار في QR/اللصاقة
+        weightKg: Number(draft.weight) > 0 ? Number(draft.weight) : null,
+        warehouse: whName,
+        createdAt: roll.created_at ?? new Date().toISOString(),
+      });
 
-    return { printInput, rollId: roll.id };
+      const printInput: AdHocLabelInput = {
+        barcode: roll.barcode,
+        qrPayload,
+        rollNo: draft.barcode.trim() || roll.roll_no || roll.barcode,
+        itemName: (l1?.name ?? draft.name.trim()) || resolved.articleCode,
+        internalCode: resolved.designNr ?? resolved.articleCode ?? materialCodeValue,
+        supplierCode: null,
+        colorNameAr: resolved.fabricColorName,
+        colorNameTr: null,
+        colorCode: resolved.colorCode,
+        lengthM: draft.byWeight ? 0 : lengthM, // توب الوزن: لا أمتار في QR/اللصاقة
+        entryBasis: draft.byWeight ? 'WEIGHT' : 'LENGTH',
+        widthCm,
+        gsm: gsmNum,
+        actualWeightKg: Number(draft.weight) > 0 ? Number(draft.weight) : null,
+        calculatedWeightKg:
+          lengthM >= 0 && widthCm != null && widthCm > 0 && gsmNum != null && gsmNum > 0
+            ? Number((lengthM * (widthCm / 100) * (gsmNum / 1000)).toFixed(3))
+            : null,
+        warehouseName: whName,
+        batchNo: lotNumberValue || null,
+        containerNo: null,
+        purchaseInvoiceNo: null,
+        supplierRollRef: null,
+      };
+
+      addFabric(payload);
+      return { printInput, rollId: roll.id };
+    };
+
+    if (batchCollect) {
+      batchCollect.push({ draft, payload: rollPayloadBase as FabricRollCreatePayload, buildResult });
+      return { printInput: {} as AdHocLabelInput, rollId: '' };
+    }
+
+    const roll = await withStageConfirm((confirmStageMismatch) => createFabricRoll({
+      ...rollPayloadBase,
+      confirmStageMismatch,
+    }));
+
+    return buildResult(roll);
   };
 
   // اللوط يبقى كما هو بين الأتواب إلى أن يغيّره المستخدم (لا يُفرَّغ بعد الإضافة)
@@ -1417,34 +1442,58 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
 
     setSaving(true);
     const rollsToSave = [...draftRolls];
+    const batchCollect: Array<{
+      draft: DraftRoll;
+      payload: FabricRollCreatePayload;
+      buildResult: (roll: FabricRollDto) => { printInput: AdHocLabelInput; rollId: string };
+    }> = [];
+
+    for (let i = 0; i < rollsToSave.length; i += 1) {
+      const draft = rollsToSave[i];
+      try {
+        await saveRollToServer(draft, batchCollect);
+      } catch (error) {
+        const message = (error as { message?: string }).message || t('errors.saveFailedGeneric');
+        serverNextBarcodeRef.current = null;
+        setSaveError(t('errors.draftRollFailed', { index: i + 1, message }));
+        setSaving(false);
+        return;
+      }
+    }
+
+    let createdRolls: FabricRollDto[];
+    try {
+      createdRolls = await withStageConfirm((confirmStageMismatch) => createFabricRollsBatch(
+        batchCollect.map((entry) => ({
+          ...entry.payload,
+          confirmStageMismatch,
+        })),
+      ));
+    } catch (error) {
+      const message = (error as { message?: string }).message || t('errors.saveFailedGeneric');
+      serverNextBarcodeRef.current = null;
+      setSaveError(`تم رفض الدفعة بالكامل دون حفظ أي توب أو قيد: ${message}`);
+      setSaving(false);
+      return;
+    }
+
     let savedCount = 0;
     const savedRollIds: string[] = [];
     let lastPrintInput: AdHocLabelInput | null = null;
     const soldLines: { rollId: string; unitPrice: number }[] = [];
 
-    for (let i = 0; i < rollsToSave.length; i += 1) {
-      const draft = rollsToSave[i];
-      let result: { printInput: AdHocLabelInput; rollId: string };
-      try {
-        // الباركود المخصَّص لا يتغير تلقائياً أبداً (قد يكون طُبع): أي تعارض يظهر للمستخدم باسم التوب والباركود.
-        result = await saveRollToServer(draft);
-      } catch (error) {
-        const message = (error as { message?: string }).message || t('errors.saveFailedGeneric');
-        serverNextBarcodeRef.current = null; // إعادة مزامنة الرقم الحرّ من الخادم عند التوليد التالي
-        setSaveError(t('errors.draftRollFailed', { index: i + 1, message }));
-        setSaving(false);
-        return;
-      }
-
+    for (let i = 0; i < createdRolls.length; i += 1) {
+      const entry = batchCollect[i];
+      const roll = createdRolls[i];
+      if (!entry || !roll) continue;
+      const result = entry.buildResult(roll);
       savedCount += 1;
-      serverNextBarcodeRef.current = null; // الرقم الحرّ تغيّر بعد الحفظ
+      serverNextBarcodeRef.current = null;
       savedRollIds.push(result.rollId);
       lastPrintInput = result.printInput;
-      if (draft.forSale) {
-        soldLines.push({ rollId: result.rollId, unitPrice: Number(draft.sellingPrice) || 0 });
+      if (entry.draft.forSale) {
+        soldLines.push({ rollId: result.rollId, unitPrice: Number(entry.draft.sellingPrice) || 0 });
       }
-      setDraftRolls((prev) => prev.filter((d) => d.localId !== draft.localId));
-
       if (autoPrint) {
         if (
           typeof window !== 'undefined'
@@ -1460,6 +1509,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         }
       }
     }
+    setDraftRolls([]);
 
     setEditingDraftId(null);
     setSessionRollIds((prev) => [...prev, ...savedRollIds.filter((id) => !prev.includes(id))]);

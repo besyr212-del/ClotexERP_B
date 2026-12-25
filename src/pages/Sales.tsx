@@ -251,13 +251,15 @@ export const Sales = () => {
           <h2 className="text-2xl font-bold text-slate-900">{t('list.salesTitle')}</h2>
           <p className="text-slate-500 mt-1">{t('list.salesSubtitle')}</p>
         </div>
-        <Link
-          to="/invoices/sales/new"
-          className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{t('list.newSaleInvoice')}</span>
-        </Link>
+        {me?.role !== 'viewer' && (
+          <Link
+            to="/invoices/sales/new"
+            className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{t('list.newSaleInvoice')}</span>
+          </Link>
+        )}
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">

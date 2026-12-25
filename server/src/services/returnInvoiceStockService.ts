@@ -82,6 +82,7 @@ export async function applyReturnInvoiceInventory(
     const roll = rr.rows[0];
     let origSoldM = 0;
     let origSoldWeightKg = 0;
+    let histDensityKgPerM = 0;
     // كيلو من توب مُدخل بالطول (بيع كامل بالوزن): تُستعاد أمتار التوب تناسبياً مع الكيلوغرامات المرتجعة، لا كيلوغرامات كأمتار
     if (input.returnType === 'SALES_RETURN' && ln.originalSalesInvoiceLineId) {
       const o = await client.query<{ quantity: string; metadata: unknown; unit: string }>(
@@ -91,10 +92,21 @@ export async function applyReturnInvoiceInventory(
       const meta = (typeof o.rows[0]?.metadata === 'string' ? JSON.parse(o.rows[0].metadata as string) : o.rows[0]?.metadata) as {
         weight?: number;
         weight_kg?: number;
-        inventory?: { qty_sold_m?: number; prev_length_m?: number; prev_actual_weight_kg?: number; prev_calculated_weight_kg?: number; sold_weight_kg?: number };
+        inventory?: {
+          qty_sold_m?: number;
+          prev_length_m?: number;
+          prev_actual_weight_kg?: number;
+          prev_calculated_weight_kg?: number;
+          sold_weight_kg?: number;
+        };
       } | null;
       origSoldM = Number(meta?.inventory?.qty_sold_m || (o.rows[0]?.unit !== 'kg' ? o.rows[0]?.quantity : 0) || 0);
       origSoldWeightKg = Number(meta?.inventory?.sold_weight_kg || meta?.weight_kg || meta?.weight || 0);
+      const prevLen = Number(meta?.inventory?.prev_length_m || 0);
+      const prevW = Number(meta?.inventory?.prev_actual_weight_kg || meta?.inventory?.prev_calculated_weight_kg || 0);
+      if (prevLen > EPS && prevW > EPS) {
+        histDensityKgPerM = prevW / prevLen;
+      }
       if (ln.unit === 'kg' && roll.entry_basis !== 'WEIGHT') {
         const soldKg = Number(o.rows[0]?.quantity);
         if (!(origSoldM > EPS) || !(soldKg > EPS)) {
@@ -111,7 +123,26 @@ export async function applyReturnInvoiceInventory(
     const uc = roll.unit_cost != null ? Number(roll.unit_cost) : null;
     linesForCogs.push({ quantityMeters: qtyM, unitCostPerMeter: uc });
 
-    // حساب الوزن التناسبي للكمية المرتجعة (N-0250: P0-09 / QA20-02).
+    // عند بيع التوب بالكامل (طول أو وزن حالي 0)، استخرج كثافة الوزن الفعلية من سجل الحركات التاريخي قبل السقوط إلى GSM النظري (DW1-03).
+    if (!(origSoldM > EPS && origSoldWeightKg > EPS) && !(curLen > EPS && ((curActualW ?? 0) > EPS || (curCalcW ?? 0) > EPS)) && !(histDensityKgPerM > EPS)) {
+      const mvHist = await client.query<{ len_d: string; w_d: string }>(
+        `SELECT ABS(length_delta_m)::text AS len_d, ABS(weight_delta_kg)::text AS w_d
+           FROM inventory_movements
+          WHERE company_id = $1 AND roll_id = $2
+            AND ABS(length_delta_m) > 0.0005 AND ABS(weight_delta_kg) > 0.0005
+            AND movement_type IN ('SALE', 'PURCHASE_RECEIPT', 'OPENING', 'MANUAL_CREATE', 'INTERNAL_PRODUCTION')
+          ORDER BY CASE WHEN movement_type = 'SALE' THEN 0 ELSE 1 END, created_at DESC
+          LIMIT 1`,
+        [input.companyId, ln.fabricRollId],
+      );
+      if (mvHist.rows.length) {
+        const lD = Number(mvHist.rows[0].len_d);
+        const wD = Number(mvHist.rows[0].w_d);
+        if (lD > EPS && wD > EPS) histDensityKgPerM = wD / lD;
+      }
+    }
+
+    // حساب الوزن التناسبي للكمية المرتجعة (N-0250: P0-09 / N-0258: DW1-03).
     const computeReturnWeightDelta = (): number => {
       if (ln.unit === 'kg' || roll.entry_basis === 'WEIGHT') return round3(ln.quantity);
       if (origSoldM > EPS && origSoldWeightKg > EPS) {
@@ -122,6 +153,9 @@ export async function applyReturnInvoiceInventory(
       }
       if (curLen > EPS && curCalcW != null && curCalcW > EPS) {
         return round3((curCalcW * qtyM) / curLen);
+      }
+      if (histDensityKgPerM > EPS) {
+        return round3(histDensityKgPerM * qtyM);
       }
       const widthM = roll.width_cm != null ? Number(roll.width_cm) / 100 : 0;
       const gsm = roll.gsm != null ? Number(roll.gsm) : 0;

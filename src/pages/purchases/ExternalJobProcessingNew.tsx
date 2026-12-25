@@ -231,10 +231,14 @@ export const ExternalJobProcessingNew = () => {
   };
 
   const totals = useMemo(() => {
-    // وحدتان منفصلتان: توب الكيلو يُحسب كيلوغراماً (length_m = كغ)، وتوب المتر يُحسب متراً — دون جمعهما ولا عدّ مزدوج
+    // الأمتار للأتواب بالمتر فقط، والوزن يشمل أتواب الوزن + الوزن الفعلي/المحسوب لأتواب المتر
     const isKg = (r: (typeof selectedRolls)[number]) => (r as unknown as { entry_basis?: string }).entry_basis === 'WEIGHT';
     const totalM = selectedRolls.reduce((sum, r) => sum + (isKg(r) ? 0 : Number.parseFloat(r.length_m || '0') || 0), 0);
-    const totalKg = selectedRolls.reduce((sum, r) => sum + (isKg(r) ? Number.parseFloat(r.length_m || '0') || 0 : 0), 0);
+    const totalKg = selectedRolls.reduce((sum, r) => {
+      if (isKg(r)) return sum + (Number.parseFloat(r.length_m || '0') || 0);
+      const w = Number.parseFloat(String(r.actual_weight_kg ?? r.calculated_weight_kg ?? '0')) || 0;
+      return sum + w;
+    }, 0);
     return { totalM, totalKg };
   }, [selectedRolls]);
 

@@ -160,7 +160,7 @@ export async function createExternalJob(
        SELECT $1, $2, fr.id, fr.item_id, fr.color_id, fr.length_m,
               COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg),
               fr.barcode,
-              NULLIF(btrim(fr.lot_no), ''),
+              NULLIF(btrim(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END)), ''),
               COALESCE(NULLIF(btrim(fi.design_no), ''), NULLIF(btrim(fi.supplier_code), ''), NULLIF(btrim(fi.internal_code), '')),
               NULLIF(btrim(fc.color_code), '')
          FROM fabric_rolls fr
@@ -378,7 +378,7 @@ export async function confirmExternalJob(
            sent_length_m    = $4,
            sent_barcode     = $5,
            sent_weight_kg   = COALESCE(ejl.sent_weight_kg, fr.actual_weight_kg, fr.calculated_weight_kg),
-           sent_lot_no      = COALESCE(ejl.sent_lot_no, NULLIF(btrim(fr.lot_no), '')),
+           sent_lot_no      = COALESCE(ejl.sent_lot_no, NULLIF(btrim(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END)), '')),
            sent_design_code = COALESCE(ejl.sent_design_code, COALESCE(NULLIF(btrim(fi.design_no), ''), NULLIF(btrim(fi.supplier_code), ''), NULLIF(btrim(fi.internal_code), ''))),
            sent_color_code  = COALESCE(ejl.sent_color_code, NULLIF(btrim(fc.color_code), ''))
        FROM fabric_rolls fr
@@ -1166,7 +1166,7 @@ export async function createProcessingExternalJob(
        SELECT $1, $2, fr.id, fr.item_id, fr.color_id, fr.length_m,
               COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg),
               fr.barcode,
-              NULLIF(btrim(fr.lot_no), ''),
+              NULLIF(btrim(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END)), ''),
               COALESCE(NULLIF(btrim(fi.design_no), ''), NULLIF(btrim(fi.supplier_code), ''), NULLIF(btrim(fi.internal_code), '')),
               NULLIF(btrim(fc.color_code), ''),
               'SENT'
@@ -1378,7 +1378,7 @@ export async function updateExternalJobDraftRolls(
        SELECT $1, $2, fr.id, fr.item_id, fr.color_id, fr.length_m,
               COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg),
               fr.barcode,
-              NULLIF(btrim(fr.lot_no), ''),
+              NULLIF(btrim(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END)), ''),
               COALESCE(NULLIF(btrim(fi.design_no), ''), NULLIF(btrim(fi.supplier_code), ''), NULLIF(btrim(fi.internal_code), '')),
               NULLIF(btrim(fc.color_code), '')
          FROM fabric_rolls fr

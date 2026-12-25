@@ -354,6 +354,39 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
     () => Math.round(importableRows.reduce((s, r) => s + (Number(r.quantity) || 0), 0) * 1000) / 1000,
     [importableRows],
   );
+  const acceptedItemBreakdown = useMemo(() => {
+    const map = new Map<string, { itemName: string; itemCode: string; rollCount: number; totalQuantity: number; totalValue: number; colors: Set<string> }>();
+    for (const r of importableRows) {
+      const k = r.itemName.trim();
+      const cur = map.get(k) ?? { itemName: k, itemCode: r.itemCode || '', rollCount: 0, totalQuantity: 0, totalValue: 0, colors: new Set<string>() };
+      cur.rollCount += 1;
+      cur.totalQuantity += Number(r.quantity) || 0;
+      const p = Number(r.costPrice || r.price) || 0;
+      cur.totalValue += (Number(r.quantity) || 0) * p;
+      if (r.colorName) cur.colors.add(r.colorName);
+      map.set(k, cur);
+    }
+    return [...map.values()].map((x) => ({
+      ...x,
+      totalQuantity: Math.round(x.totalQuantity * 1000) / 1000,
+      totalValue: Math.round(x.totalValue * 100) / 100,
+      colors: [...x.colors],
+    }));
+  }, [importableRows]);
+  const acceptedColorBreakdown = useMemo(() => {
+    const map = new Map<string, { colorName: string; colorCode: string; rollCount: number; totalQuantity: number }>();
+    for (const r of importableRows) {
+      const k = (r.colorName || '—').trim();
+      const cur = map.get(k) ?? { colorName: k, colorCode: r.colorCode || '', rollCount: 0, totalQuantity: 0 };
+      cur.rollCount += 1;
+      cur.totalQuantity += Number(r.quantity) || 0;
+      map.set(k, cur);
+    }
+    return [...map.values()].map((x) => ({
+      ...x,
+      totalQuantity: Math.round(x.totalQuantity * 1000) / 1000,
+    }));
+  }, [importableRows]);
   const acceptedValue = useMemo(
     () =>
       ignorePrices
@@ -947,14 +980,14 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                 <Stat
                   icon={<Package className="w-5 h-5" />}
                   label={t('stats.distinctItemCount')}
-                  value={fmtInt(activeSheet.distinctItemCount)}
+                  value={fmtInt(acceptedItemBreakdown.length)}
                   hint={t('stats.byItemNameHint')}
                   accent="violet"
                 />
                 <Stat
                   icon={<Palette className="w-5 h-5" />}
                   label={t('stats.distinctColorCount')}
-                  value={fmtInt(activeSheet.distinctColorCount)}
+                  value={fmtInt(acceptedColorBreakdown.length)}
                   hint={t('stats.byColorNameHint')}
                   accent="amber"
                 />
@@ -989,10 +1022,10 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
               </Section>
 
               {/* Per-item breakdown */}
-              {activeSheet.itemBreakdown.length > 0 && (
+              {acceptedItemBreakdown.length > 0 && (
                 <Section
                   title={t('itemBreakdown.title')}
-                  count={t('itemBreakdown.countSuffix', { shown: Math.min(20, activeSheet.itemBreakdown.length), total: fmtInt(activeSheet.itemBreakdown.length) })}
+                  count={t('itemBreakdown.countSuffix', { shown: Math.min(20, acceptedItemBreakdown.length), total: fmtInt(acceptedItemBreakdown.length) })}
                 >
                   <div className="overflow-x-auto -mx-4 px-4">
                     <table className="w-full text-sm min-w-[640px]">
@@ -1007,7 +1040,7 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                         </tr>
                       </thead>
                       <tbody>
-                        {activeSheet.itemBreakdown.slice(0, 20).map((it) => (
+                        {acceptedItemBreakdown.slice(0, 20).map((it) => (
                           <tr key={it.itemName} className="border-b border-slate-100 hover:bg-slate-50/50">
                             <td className="py-2 px-3 font-medium text-slate-800">{it.itemName}</td>
                             <td className="py-2 px-3 font-mono text-xs text-slate-500">{it.itemCode || '—'}</td>
@@ -1026,10 +1059,10 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
               )}
 
               {/* Per-color breakdown */}
-              {activeSheet.colorBreakdown.length > 0 && (
+              {acceptedColorBreakdown.length > 0 && (
                 <Section
                   title={t('colorBreakdown.title')}
-                  count={t('itemBreakdown.countSuffix', { shown: Math.min(20, activeSheet.colorBreakdown.length), total: fmtInt(activeSheet.colorBreakdown.length) })}
+                  count={t('itemBreakdown.countSuffix', { shown: Math.min(20, acceptedColorBreakdown.length), total: fmtInt(acceptedColorBreakdown.length) })}
                   defaultOpen={false}
                 >
                   <div className="overflow-x-auto -mx-4 px-4">
@@ -1043,7 +1076,7 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                         </tr>
                       </thead>
                       <tbody>
-                        {activeSheet.colorBreakdown.slice(0, 20).map((c) => (
+                        {acceptedColorBreakdown.slice(0, 20).map((c) => (
                           <tr key={c.colorName} className="border-b border-slate-100 hover:bg-slate-50/50">
                             <td className="py-2 px-3 font-medium text-slate-800">{c.colorName}</td>
                             <td className="py-2 px-3 font-mono text-xs text-slate-500">{c.colorCode || '—'}</td>

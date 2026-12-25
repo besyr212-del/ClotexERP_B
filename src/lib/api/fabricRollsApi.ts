@@ -391,6 +391,15 @@ export async function createFabricRoll(payload: FabricRollCreatePayload): Promis
   return res.data;
 }
 
+/** إنشاء دفعة أتواب ضمن معاملة ذرية واحدة (إما الكل أو لا شيء). */
+export async function createFabricRollsBatch(rolls: FabricRollCreatePayload[]): Promise<FabricRollDto[]> {
+  const res = await apiFetch<{ ok: boolean; data: FabricRollDto[]; count?: number }>('/api/inventory/rolls/batch', {
+    method: 'POST',
+    body: JSON.stringify({ rolls }),
+  });
+  return res.data;
+}
+
 export async function updateFabricRoll(id: string, payload: FabricRollUpdatePayload): Promise<FabricRollDto> {
   const res = await apiFetch<{ ok: boolean; data: FabricRollDto }>(`/api/inventory/rolls/${id}`, {
     method: 'PUT',

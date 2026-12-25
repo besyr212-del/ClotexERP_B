@@ -133,6 +133,7 @@ const WAREHOUSE_KEYS = new Set([
   'inventory_rolls',
   'inventory_movements',
   'inv_damaged',
+  'inv_move_old',
   'pur_det',
   'tx1',
 ]);

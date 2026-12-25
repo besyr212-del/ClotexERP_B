@@ -63,15 +63,27 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   const [services, setServices] = useState<{ name: string; quantity: string; basis: ServiceBasis }[]>([]);
   const [prices, setPrices] = useState<{ serviceId: string; unitPrice: string; currencyCode: string; basis: ServiceBasis; approvedQuantity: string }[]>([]);
   const [settlement, setSettlement] = useState({ amountM: '', reason: '', category: 'SHORTAGE' as 'SHORTAGE' | 'WASTE' | 'SPOILAGE' | 'EXCESS' });
+  const calcPrices = (result: ManufacturingResponse) => {
+    const sentKg = result.data.lines.reduce((n, l) => n + Number((l as unknown as { sent_weight_kg?: string | number | null }).sent_weight_kg ?? 0), 0);
+    const recvKg = result.data.batches.flatMap((b) => b.lines).reduce((n, l) => n + (Number(l.weight_kg) || 0), 0);
+    const kgFallback = (recvKg > 0 ? recvKg : sentKg).toFixed(3);
+    return result.data.services.map((s) => ({
+      serviceId: s.id,
+      unitPrice: s.unit_price ?? '',
+      currencyCode: s.currency_code ?? defaultCurrency,
+      basis: s.basis,
+      approvedQuantity: s.approved_quantity ?? (s.basis === 'FIXED' ? '1' : s.basis === 'KG' ? kgFallback : s.quantity),
+    }));
+  };
   const load = async () => {
     const result = await getManufacturing(jobId); setResponse(result);
     setServices(result.data.services.map(s => ({ name: s.name, quantity: s.quantity, basis: s.basis })));
-    setPrices(result.data.services.map(s => ({ serviceId: s.id, unitPrice: s.unit_price ?? '', currencyCode: s.currency_code ?? defaultCurrency, basis: s.basis, approvedQuantity: s.approved_quantity ?? (s.basis === 'FIXED' ? '1' : s.quantity) })));
+    setPrices(calcPrices(result));
   };
   useEffect(() => { let active = true; getManufacturing(jobId).then(result => {
     if (!active) return; setResponse(result);
     setServices(result.data.services.map(s => ({ name: s.name, quantity: s.quantity, basis: s.basis })));
-    setPrices(result.data.services.map(s => ({ serviceId: s.id, unitPrice: s.unit_price ?? '', currencyCode: s.currency_code ?? defaultCurrency, basis: s.basis, approvedQuantity: s.approved_quantity ?? (s.basis === 'FIXED' ? '1' : s.quantity) })));
+    setPrices(calcPrices(result));
   }).catch(e => { if (active) setError(manufacturingError(e, lifecycleT)); }); listWarehouses({ status: 'active' }).then(r => { if (active) setWarehouses(r); }).catch(e => { if (active) setError(manufacturingError(e, lifecycleT)); }); return () => { active = false; }; }, [jobId]);
   useEffect(() => { setLocationId(''); setLocations([]); if (!warehouseId) return; let active = true;
     listLocations(warehouseId).then(r => { if (active) setLocations(r.filter(l => l.is_active)); }).catch(e => { if (active) setError(manufacturingError(e, lifecycleT)); }); return () => { active = false; };

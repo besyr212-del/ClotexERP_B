@@ -425,20 +425,24 @@ export const Purchases = () => {
             <History className="w-4 h-4" />
             <span>{t('import.historyLink')}</span>
           </Link>
-          <Link
-            to="/purchases/import-excel"
-            className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition font-medium text-sm"
-          >
-            <FileUp className="w-4 h-4" />
-            <span>{t('import.excelLink')}</span>
-          </Link>
-          <Link
-            to="/purchases/new-invoice"
-            className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition font-medium text-sm"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{t('list.newPurchaseInvoice')}</span>
-          </Link>
+          {me?.role !== 'viewer' && (
+            <>
+              <Link
+                to="/purchases/import-excel"
+                className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition font-medium text-sm"
+              >
+                <FileUp className="w-4 h-4" />
+                <span>{t('import.excelLink')}</span>
+              </Link>
+              <Link
+                to="/purchases/new-invoice"
+                className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition font-medium text-sm"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{t('list.newPurchaseInvoice')}</span>
+              </Link>
+            </>
+          )}
         </div>
       </div>
 
