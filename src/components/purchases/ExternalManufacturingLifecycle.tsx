@@ -66,7 +66,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   const load = async () => {
     const result = await getManufacturing(jobId); setResponse(result);
     setServices(result.data.services.map(s => ({ name: s.name, quantity: s.quantity, basis: s.basis })));
-    setPrices(result.data.services.map(s => ({ serviceId: s.id, unitPrice: s.unit_price ?? '', currencyCode: s.currency_code ?? 'EGP', basis: s.basis, approvedQuantity: s.approved_quantity ?? (s.basis === 'FIXED' ? '1' : s.quantity) })));
+    setPrices(result.data.services.map(s => ({ serviceId: s.id, unitPrice: s.unit_price ?? '', currencyCode: s.currency_code ?? defaultCurrency, basis: s.basis, approvedQuantity: s.approved_quantity ?? (s.basis === 'FIXED' ? '1' : s.quantity) })));
   };
   useEffect(() => { let active = true; getManufacturing(jobId).then(result => {
     if (!active) return; setResponse(result);
@@ -324,7 +324,8 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
         </div>
         <input placeholder={lifecycleT('lifecycle.settlementReason')} className={inputClass} value={settlement.reason} onChange={e=>setSettlement({...settlement,reason:e.target.value})}/>
         {Number(settlement.amountM)>0&&settlement.category!=='EXCESS'&&<p className="text-xs text-slate-600">{lifecycleT('lifecycle.remainingAfter')}{Math.max(0,remainingTotal-Number(settlement.amountM)).toFixed(3)}</p>}
-        <button disabled={!(Number(settlement.amountM)>0)||!settlement.reason.trim()||(settlement.category!=='EXCESS'&&Number(settlement.amountM)>remainingTotal+0.0005)} onClick={()=>run(async()=>{await manufacturingAction(jobId,'settlements',{reasonCategory:settlement.category,reason:settlement.reason,amountM:Number(settlement.amountM)});setSettlement({amountM:'',reason:'',category:'SHORTAGE'});},lifecycleT('lifecycle.settlementSaved'))}>{lifecycleT('lifecycle.approveSettlement')}</button><button className="mr-4" onClick={()=>run(()=>manufacturingAction(jobId,'close',{}),lifecycleT('lifecycle.closedSuccess'))}>{lifecycleT('lifecycle.close')}</button>
+        {!data.job.inventory_completed_at && <p role="status" className="rounded border border-amber-200 bg-amber-50 p-2 text-xs font-bold text-amber-900">قبل اعتماد تسوية الفروقات، اضغط أولاً على زر «انتهت مخزونياً — تسليم للمحاسب» لإغلاق مرحلة الاستلام المخزني.</p>}
+        <button disabled={!data.job.inventory_completed_at||!(Number(settlement.amountM)>0)||!settlement.reason.trim()||(settlement.category!=='EXCESS'&&Number(settlement.amountM)>remainingTotal+0.0005)} onClick={()=>run(async()=>{await manufacturingAction(jobId,'settlements',{reasonCategory:settlement.category,reason:settlement.reason,amountM:Number(settlement.amountM)});setSettlement({amountM:'',reason:'',category:'SHORTAGE'});},lifecycleT('lifecycle.settlementSaved'))}>{lifecycleT('lifecycle.approveSettlement')}</button><button className="mr-4" onClick={()=>run(()=>manufacturingAction(jobId,'close',{}),lifecycleT('lifecycle.closedSuccess'))}>{lifecycleT('lifecycle.close')}</button>
       </fieldset>}
     </> : <div className="space-y-3">
       <p>{lifecycleT(data.job.production_cost_closed?'workflow.costLocked':'lifecycle.pricingInfo')}</p>
@@ -338,7 +339,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
             <label>{lifecycleT('lifecycle.basis')}<select disabled={locked} className={inputClass} value={p.basis} onChange={e=>setBasis(e.target.value as ServiceBasis)}><option value="METER">{lifecycleT('lifecycle.meter')}</option><option value="KG">{lifecycleT('lifecycle.kg')}</option><option value="FIXED">{lifecycleT('lifecycle.fixed')}</option></select></label>
             <label>{lifecycleT('lifecycle.unitPrice')}<input disabled={locked} className={inputClass} type="number" min="0" step="0.0001" value={p.unitPrice} onChange={e=>setField('unitPrice',e.target.value)}/></label>
             <label>{lifecycleT('lifecycle.currency')}<select disabled={locked||branchLock.locked} className={inputClass} value={branchLock.locked?branchLock.currency:p.currencyCode} onChange={e=>setField('currencyCode',e.target.value)}>{['EGP','USD','SYP','TRY'].filter(c=>!branchLock.locked||c===branchLock.currency).map(c=><option key={c} value={c}>{lifecycleT(`lifecycle.currencyName.${c}`)}</option>)}</select></label>
-            <label>{p.basis==='KG'?'الكمية المسعّرة (كغ)':lifecycleT('lifecycle.quantityMeters')}<input disabled={locked||p.basis==='FIXED'} className={inputClass} type="number" min="0" step="0.001" value={p.basis==='FIXED'?'1':p.approvedQuantity} onChange={e=>setField('approvedQuantity',e.target.value)}/></label>
+            <label>{lifecycleT('lifecycle.quantityMeters')}<input disabled={locked||p.basis!=='METER'} className={inputClass} type="number" min="0" step="0.001" value={p.basis==='METER'?p.approvedQuantity:received.toFixed(3)} onChange={e=>setField('approvedQuantity',e.target.value)}/></label>
             <label>{lifecycleT('lifecycle.quantityKg')}<input disabled={locked||p.basis!=='KG'} className={inputClass} type="number" min="0" step="0.001" value={p.basis==='KG'?p.approvedQuantity:receivedKg.toFixed(3)} onChange={e=>setField('approvedQuantity',e.target.value)}/></label>
             <p>{lifecycleT('lifecycle.totalPrefix')}{(Number(p.unitPrice)*Number(p.approvedQuantity)).toFixed(4)} {p.currencyCode}</p>
           </div>;})}

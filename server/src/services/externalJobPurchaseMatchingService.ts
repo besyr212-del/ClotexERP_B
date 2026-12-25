@@ -30,8 +30,9 @@ export async function matchPurchaseLineAgainstProcessingDispatches(
      JOIN external_jobs ej ON ej.id = ejl.job_id AND ej.company_id = $1
      JOIN fabric_rolls fr ON fr.id = ejl.roll_id AND fr.company_id = $1
      WHERE ej.job_kind = 'PROCESSING'
+       AND ej.lifecycle_closed_at IS NULL
        AND ej.supplier_id = $2
-       AND fr.item_id = $3
+       AND COALESCE(ejl.sent_item_id, fr.item_id) = $3
        AND ejl.line_status <> 'CANCELLED'
        AND ejl.sent_length_m IS NOT NULL
        AND (ejl.sent_length_m - ejl.matched_length_m) > 0.001
@@ -80,7 +81,7 @@ export type OpenDispatchBalanceRow = {
 export async function listOpenDispatchBalances(pool: Pool, companyId: string): Promise<OpenDispatchBalanceRow[]> {
   const res = await pool.query<OpenDispatchBalanceRow>(
     `SELECT s.id AS supplier_id, s.name AS supplier_name,
-            fr.item_id AS fabric_item_id, fi.name AS item_name,
+            COALESCE(ejl.sent_item_id, fr.item_id) AS fabric_item_id, fi.name AS item_name,
             SUM(ejl.sent_length_m) AS total_sent_m,
             SUM(ejl.matched_length_m) AS total_matched_m,
             SUM(ejl.sent_length_m - ejl.matched_length_m) AS remaining_m,
@@ -89,11 +90,12 @@ export async function listOpenDispatchBalances(pool: Pool, companyId: string): P
      JOIN external_jobs ej ON ej.id = ejl.job_id AND ej.company_id = $1
      JOIN suppliers s ON s.id = ej.supplier_id AND s.company_id = $1
      JOIN fabric_rolls fr ON fr.id = ejl.roll_id AND fr.company_id = $1
-     JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = $1
+     JOIN fabric_items fi ON fi.id = COALESCE(ejl.sent_item_id, fr.item_id) AND fi.company_id = $1
      WHERE ej.job_kind = 'PROCESSING'
+       AND ej.lifecycle_closed_at IS NULL
        AND ejl.line_status <> 'CANCELLED'
        AND ejl.sent_length_m IS NOT NULL
-     GROUP BY s.id, s.name, fr.item_id, fi.name
+     GROUP BY s.id, s.name, COALESCE(ejl.sent_item_id, fr.item_id), fi.name
      HAVING SUM(ejl.sent_length_m - ejl.matched_length_m) > 0.001
      ORDER BY MIN(ej.sent_date) ASC`,
     [companyId],
@@ -126,8 +128,9 @@ export async function listOpenDispatchLines(
      JOIN external_jobs ej ON ej.id = ejl.job_id AND ej.company_id = $1
      JOIN fabric_rolls fr ON fr.id = ejl.roll_id AND fr.company_id = $1
      WHERE ej.job_kind = 'PROCESSING'
+       AND ej.lifecycle_closed_at IS NULL
        AND ej.supplier_id = $2
-       AND fr.item_id = $3
+       AND COALESCE(ejl.sent_item_id, fr.item_id) = $3
        AND ejl.line_status <> 'CANCELLED'
        AND ejl.sent_length_m IS NOT NULL
        AND (ejl.sent_length_m - ejl.matched_length_m) > 0.001
@@ -164,8 +167,9 @@ export async function approveShortage(
      JOIN external_jobs ej ON ej.id = ejl.job_id AND ej.company_id = $1
      JOIN fabric_rolls fr ON fr.id = ejl.roll_id AND fr.company_id = $1
      WHERE ej.job_kind = 'PROCESSING'
+       AND ej.lifecycle_closed_at IS NULL
        AND ej.supplier_id = $2
-       AND fr.item_id = $3
+       AND COALESCE(ejl.sent_item_id, fr.item_id) = $3
        AND ejl.line_status <> 'CANCELLED'
        AND ejl.sent_length_m IS NOT NULL
        AND (ejl.sent_length_m - ejl.matched_length_m) > 0.001

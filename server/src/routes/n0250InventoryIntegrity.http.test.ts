@@ -352,10 +352,18 @@ test('N-0250: atomic batch intake, weight integrity (cut & partial return), wast
     });
     assert.equal(listRes.statusCode, 200, listRes.body);
     const rows = listRes.json().data as Array<{ id: string; inspection_hold_ref: string | null; has_active_reservation: boolean }>;
-    const holdRow = rows.find((r) => r.id === holdRollId);
+    // N-0251 (QA09-07): QC-held rolls are now excluded directly by onlyAvailable=true
+    assert.equal(rows.find((r) => r.id === holdRollId), undefined);
     const resvRow = rows.find((r) => r.id === resvRollId);
-    assert.equal(holdRow?.inspection_hold_ref, 'QH-TEST-1');
     assert.equal(resvRow?.has_active_reservation, true);
+    const allRes = await app.inject({
+      method: 'GET',
+      url: `/api/inventory/rolls?itemId=${itemId}&pageSize=50`,
+      headers,
+    });
+    assert.equal(allRes.statusCode, 200, allRes.body);
+    const allRows = allRes.json().data as Array<{ id: string; inspection_hold_ref: string | null }>;
+    assert.equal(allRows.find((r) => r.id === holdRollId)?.inspection_hold_ref, 'QH-TEST-1');
   } finally {
     await app.close().catch(() => undefined);
     await pool.query('DELETE FROM companies WHERE id=$1', [companyId]).catch(() => undefined);

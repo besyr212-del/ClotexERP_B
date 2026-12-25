@@ -42,9 +42,27 @@ export async function linkSellBuyDoc(db: Db, companyId: string, userId: string, 
     if (inv.document_status === 'VOIDED') fail('فاتورة الشراء ملغاة');
     if (inv.supplier_id !== order.supplier_id) fail('فاتورة الشراء ليست لنفس جهة التصنيع');
   } else {
-    const inv = (await db.query('SELECT document_status FROM sales_invoices WHERE id=$1 AND company_id=$2', [i.invoiceId, companyId])).rows[0];
+    const inv = (await db.query<{ document_status: string; customer_id: string; customer_name: string | null; customer_code: string | null; customer_phone: string | null }>(
+      `SELECT si.document_status, si.customer_id, c.name AS customer_name, c.code AS customer_code, c.phone AS customer_phone
+         FROM sales_invoices si
+         JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
+        WHERE si.id = $1 AND si.company_id = $2`,
+      [i.invoiceId, companyId],
+    )).rows[0];
     if (!inv) fail('فاتورة البيع غير موجودة', 'NOT_FOUND');
     if (inv.document_status === 'VOIDED') fail('فاتورة البيع ملغاة');
+    const sup = (await db.query<{ name: string | null; code: string | null; phone: string | null }>(
+      `SELECT name, code, phone FROM suppliers WHERE id = $1 AND company_id = $2`,
+      [order.supplier_id, companyId],
+    )).rows[0];
+    const norm = (v: string | null | undefined) => String(v ?? '').trim().toLocaleLowerCase();
+    const normPhone = (v: string | null | undefined) => String(v ?? '').replace(/\D+/g, '');
+    const sameName = Boolean(norm(inv.customer_name) && norm(sup?.name) && norm(inv.customer_name) === norm(sup?.name));
+    const sameCode = Boolean(norm(inv.customer_code) && norm(sup?.code) && norm(inv.customer_code) === norm(sup?.code));
+    const samePhone = Boolean(normPhone(inv.customer_phone) && normPhone(sup?.phone) && normPhone(inv.customer_phone) === normPhone(sup?.phone));
+    if (!sameName && !sameCode && !samePhone) {
+      fail('فاتورة البيع مرتبطة بعميل لا يطابق جهة التصنيع المحددة في أمر البيع/الشراء (SB)');
+    }
   }
   try {
     await db.query('SAVEPOINT sb_link');

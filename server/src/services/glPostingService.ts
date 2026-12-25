@@ -1511,6 +1511,8 @@ export async function postExternalJobFeeToGl(
     feeAmountUsd: number;
     /** أجرة بعملة غير الدولار: feeAmountUsd يحمل المبلغ بعملته ويُرحَّل بها. */
     ledgerCurrency?: string;
+    /** N-0251: الجزء المرسمل على المخزون (1130) عند وجود أتواب ناتجة مستلمة؛ الباقي لمصروف الأجرة (6206). */
+    inventoryAmount?: number;
     userId: string | null;
   },
 ): Promise<void> {
@@ -1524,7 +1526,10 @@ export async function postExternalJobFeeToGl(
   const amount = round2(input.feeAmountUsd);
   if (amount <= 0) return;
 
-  const feeExpenseId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.EXTERNAL_JOB_FEE_EXPENSE);
+  const inv = Math.min(amount, Math.max(0, round2(input.inventoryAmount ?? 0)));
+  const exp = round2(amount - inv);
+  const invId = inv > 0 ? await getGlAccountIdByKey(client, input.companyId, GL_KEYS.INVENTORY) : null;
+  const feeExpenseId = exp > 0 ? await getGlAccountIdByKey(client, input.companyId, GL_KEYS.EXTERNAL_JOB_FEE_EXPENSE) : null;
   const apId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.AP);
   const ccy = input.ledgerCurrency || 'USD';
 
@@ -1536,13 +1541,24 @@ export async function postExternalJobFeeToGl(
     sourceId: input.jobId,
     userId: input.userId,
     lines: [
-      {
-        glAccountId: feeExpenseId,
-        debit: amount,
-        credit: 0,
-        currencyCode: ccy,
-        description: `أجرة أعمال خارجية — ${input.jobNo}`,
-      },
+      ...(inv > 0
+        ? [{
+            glAccountId: invId!,
+            debit: inv,
+            credit: 0,
+            currencyCode: ccy,
+            description: `تكلفة أعمال خارجية مرسملة على مخزون — ${input.jobNo}`,
+          }]
+        : []),
+      ...(exp > 0
+        ? [{
+            glAccountId: feeExpenseId!,
+            debit: exp,
+            credit: 0,
+            currencyCode: ccy,
+            description: `أجرة أعمال خارجية — ${input.jobNo}`,
+          }]
+        : []),
       {
         glAccountId: apId,
         debit: 0,

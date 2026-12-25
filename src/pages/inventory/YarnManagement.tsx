@@ -335,7 +335,7 @@ export function YarnManagement() {
         {operation.type === 'ADJUST' && <label><input type="checkbox" checked={operation.approved} onChange={e => setOperation({ ...operation, approved: e.target.checked })} />{t('approve')}</label>}
         <button disabled={busy || !operation.lotId || !canYarn(user,operation.type==='TRANSFER'?'transfer':'settlement')} className="bg-indigo-600 text-white rounded p-2" onClick={() => void runOperation()}>{t('execute')}</button>
         <button disabled={!operation.lotId || busy} className="border rounded p-2 mx-2" onClick={async () => { try { setHistory((await listYarnMovements(operation.lotId)).data); } catch (e) { showToast({ type: 'error', message: String(e) }); } }}>{t('history')}</button>
-        {history.map(m => <div key={m.id} className="border-b p-2">{m.created_at} ? {m.movement_type} ? {m.weight_delta_kg} kg ? {m.notes} ? {m.created_by_user_id}</div>)}
+        {history.map(m => <div key={m.id} className="border-b p-2">{m.created_at} · {m.movement_type} · {m.weight_delta_kg} kg · {m.notes} · {m.created_by_user_id}</div>)}
       </div>
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-4 border-b border-slate-200 font-bold text-slate-800">{t('currentLotsTitle')}</div>
@@ -361,7 +361,7 @@ export function YarnManagement() {
               ) : lots.map((lot) => (
                 <tr key={lot.id} className="hover:bg-slate-50">
                   <td className="px-4 py-3 font-mono text-indigo-600">{lot.barcode}</td>
-                  <td className="px-4 py-3">{lot.item_name || '—'}<div>{lot.lot_no} — {lot.color_name_ar} {lot.color_code} — {lot.weight_material_kind==='CONSUMABLE'?'مستهلك كغ':lot.weight_material_kind==='YARN'?'خيط كغ':'قديم غير مصنف كغ'}</div></td>
+                  <td className="px-4 py-3">{lot.item_name || '—'}<div>{lot.lot_no} — {lot.color_name_ar} {lot.color_code} — {lot.weight_material_kind==='CONSUMABLE'?'مستهلك كغ':(lot.weight_material_kind==='YARN'||lot.yarn_properties?.fiber||lot.yarn_properties?.count)?'خيط كغ':'غير مصنف كغ'}</div></td>
                   <td className="px-4 py-3">{lot.warehouse_name || '—'} — {lot.location_code} {lot.location_name}</td>
                   <td className="px-4 py-3 font-bold">{Number(lot.weight_kg).toFixed(3)}</td>
                   <td className="px-4 py-3">{lot.unit_cost ?? '—'} {lot.currency_code}</td>
