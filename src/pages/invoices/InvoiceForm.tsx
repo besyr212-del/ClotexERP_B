@@ -810,12 +810,24 @@ export const InvoiceForm = () => {
         const ccy = String(h.currency_code ?? 'USD').trim().toUpperCase();
         const rateNum = Number(h.exchange_rate_to_usd);
         setExchangeRateToUsd(ccy === 'USD' || !Number.isFinite(rateNum) || rateNum <= 0 ? '1' : String(rateNum));
-        // يُحمَّل كقيمة ثابتة دائماً (لا نعرف النسبة الأصلية المُستخدَمة وقت
-        // الإنشاء إن وُجدت) — تبقى قابلة للتبديل لنسبة يدوياً بعد الفتح للتعديل.
-        setDiscountMode('FIXED');
-        setDiscount(String(Number(h.discount_total ?? 0) || ''));
-        setTaxMode('FIXED');
-        setTaxValue(String(Number((h as { tax_total?: number }).tax_total ?? 0) || ''));
+        const rawSub = Number(h.subtotal ?? 0) || 0;
+        const rawDisc = Number(h.discount_total ?? 0) || 0;
+        const rawTax = Number((h as { tax_total?: number }).tax_total ?? 0) || 0;
+        const savedDiscMode = String((h as { discount_mode?: string }).discount_mode ?? '').toUpperCase() === 'PERCENT' ? 'PERCENT' : 'FIXED';
+        const savedTaxMode = String((h as { tax_mode?: string }).tax_mode ?? '').toUpperCase() === 'PERCENT' ? 'PERCENT' : 'FIXED';
+        setDiscountMode(savedDiscMode);
+        if (savedDiscMode === 'PERCENT' && rawSub > 0 && rawDisc > 0) {
+          setDiscount(String(Math.round((rawDisc / rawSub) * 10000) / 100));
+        } else {
+          setDiscount(String(rawDisc || ''));
+        }
+        setTaxMode(savedTaxMode);
+        const rawTaxable = Math.max(0, rawSub - rawDisc);
+        if (savedTaxMode === 'PERCENT' && rawTaxable > 0 && rawTax > 0) {
+          setTaxValue(String(Math.round((rawTax / rawTaxable) * 10000) / 100));
+        } else {
+          setTaxValue(String(rawTax || ''));
+        }
         setHeaderNotes(h.notes != null ? String(h.notes) : '');
         setSupplierInvoiceNo(!isSales && h.supplier_invoice_no != null ? String(h.supplier_invoice_no) : '');
         setReceiveViaWarehouse(!isSales && h.receive_via_warehouse === true);
@@ -2985,6 +2997,8 @@ export const InvoiceForm = () => {
       subtotal: persistedSubtotal,
       discountTotal: persistedDiscountTotal,
       taxTotal: persistedTaxTotal,
+      discountMode,
+      taxMode,
       totalAmount: persistedFinalTotal,
       paidAmount,
       remainingAmount: Math.max(0, persistedFinalTotal - paidAmount),

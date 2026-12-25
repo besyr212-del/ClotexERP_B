@@ -50,7 +50,6 @@ export default function StockCut() {
       for (const f of found) {
         if (rowsRef.current.some((x) => x.roll.id === f.id)) verdict = { ok: false, message: 'مضاف مسبقاً' };
         else if (f.status !== 'AVAILABLE') verdict = { ok: false, message: `حالته ${f.status} — لا يُقصّ` };
-        else if (f.entry_basis === 'WEIGHT') verdict = { ok: false, message: 'مُدخل بالوزن — القص بالمتر فقط' };
         else verdict = { ok: verdict.ok, message: verdict.message, meters: Number(f.length_m) || 0 };
       }
       setRows((cur) => {
@@ -58,7 +57,6 @@ export default function StockCut() {
         for (const f of found) {
           if (next.some((x) => x.roll.id === f.id)) { showToast({ type: 'warning', message: `${f.barcode} مضاف مسبقاً` }); continue; }
           if (f.status !== 'AVAILABLE') { showToast({ type: 'warning', message: `${f.barcode}: حالته ${f.status} — لا يُقصّ` }); continue; }
-          if (f.entry_basis === 'WEIGHT') { showToast({ type: 'warning', message: `${f.barcode}: مُدخل بالوزن — القص المخزني بالمتر فقط` }); continue; }
           next.push({ roll: f, pieces: '' });
         }
         return next;
@@ -69,11 +67,14 @@ export default function StockCut() {
   };
 
   const plan = useMemo(() => rows.map(({ roll, pieces }) => {
-    const L = Number(roll.length_m); const p = parsePieces(pieces); const sum = r3(p.reduce((a, b) => a + b, 0));
+    const byKg = roll.entry_basis === 'WEIGHT';
+    const u = byKg ? 'كغ' : 'م';
+    const L = Number(byKg ? (Number((roll as { actual_weight_kg?: number | string | null }).actual_weight_kg) || roll.length_m) : roll.length_m);
+    const p = parsePieces(pieces); const sum = r3(p.reduce((a, b) => a + b, 0));
     const rest = r3(L - sum);
     const out = rest > 0.0005 ? [...p, rest] : p;
-    const error = !p.length ? 'أدخل طول القطعة الأولى' : sum > L + 0.0005 ? 'مجموع القطع أكبر من الطول' : out.length < 2 ? 'يجب أن تنتج قطعتين على الأقل' : '';
-    return { L, out, error };
+    const error = !p.length ? (byKg ? 'أدخل وزن القطعة الأولى (كغ)' : 'أدخل طول القطعة الأولى') : sum > L + 0.0005 ? `مجموع القطع أكبر من الرصيد (${L} ${u})` : out.length < 2 ? 'يجب أن تنتج قطعتين على الأقل' : '';
+    return { L, out, error, byKg, u };
   }), [rows]);
   const valid = rows.length > 0 && plan.every((x) => !x.error);
   const totBefore = r3(plan.reduce((a, x) => a + x.L, 0)), totAfter = r3(plan.reduce((a, x) => a + x.out.reduce((s, y) => s + y, 0), 0));
@@ -93,8 +94,8 @@ export default function StockCut() {
   const printDoc = (d: StockCutDoc) => openDocumentPrintWindow(renderStockCutHtml(d), `إرسالية قص ${d.dispatch_no}`);
   const show = async (r: StockCutRow) => setOpen(await getStockCut(r.id));
   const doVoid = async (r: StockCutRow) => {
-    const why = await ask(`سبب إلغاء القص المخزني ${r.dispatch_no} (يُعاد الطول الأصلي فقط إن لم تتغير القطع):`); if (!why) return;
-    try { await voidStockCut(r.id, why); showToast({ type: 'success', message: 'أُلغي القص وعاد الطول الأصلي' }); load(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر الإلغاء' }); }
+    const why = await ask(`سبب إلغاء القص المخزني ${r.dispatch_no} (يُعاد الرصيد الأصلي فقط إن لم تتغير القطع):`); if (!why) return;
+    try { await voidStockCut(r.id, why); showToast({ type: 'success', message: 'أُلغي القص وعاد الرصيد الأصلي' }); load(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر الإلغاء' }); }
   };
   const doEdit = async (r: StockCutRow) => {
     const date = canEditDate ? await ask('تاريخ الحركة (YYYY-MM-DD) — اتركه كما هو لتعديل السبب فقط:', r.movement_date, false) : null;
@@ -115,7 +116,7 @@ export default function StockCut() {
             <input ref={scanRef} value={scan} onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addBarcodes(scan); } }} placeholder="امسح الباركود ثم Enter" className="mt-1 w-full rounded-lg border px-3 py-2 text-sm" />
           </label>
           <button type="button" onClick={() => void addBarcodes(scan)} className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-bold text-white">إضافة</button>
-          <label className="text-xs font-bold text-slate-600">طول قص موحّد (م)
+          <label className="text-xs font-bold text-slate-600">كمية قص موحّدة (م / كغ)
             <input value={uniform} onChange={(e) => setUniform(e.target.value)} type="number" min="0" step="0.01" className="mt-1 block w-28 rounded-lg border px-2 py-2 text-sm" />
           </label>
           <button type="button" disabled={!(Number(uniform) > 0) || !rows.length} onClick={() => setRows((cur) => cur.map((x) => ({ ...x, pieces: uniform })))} className="rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-700 disabled:opacity-40">تطبيق على الكل</button>
@@ -123,19 +124,19 @@ export default function StockCut() {
 
         {rows.length > 0 && (
           <div className="overflow-x-auto"><table className="w-full text-xs">
-            <thead><tr className="bg-slate-50 text-right"><th className="p-2">الباركود</th><th>الخامة / اللون</th><th>اللوط</th><th>الطول الأصلي (م)</th><th>أطوال القطع (المتبقي يُحسب تلقائياً)</th><th>النتيجة</th><th /></tr></thead>
+            <thead><tr className="bg-slate-50 text-right"><th className="p-2">الباركود</th><th>الخامة / اللون</th><th>اللوط</th><th>الرصيد الأصلي</th><th>أطوال/أوزان القطع (المتبقي يُحسب تلقائياً)</th><th>النتيجة</th><th /></tr></thead>
             <tbody>{rows.map((x, i) => (
               <tr key={x.roll.id} className="border-t align-top">
                 <td className="p-2 font-mono font-bold">{x.roll.barcode}</td>
                 <td>{x.roll.item_name} {x.roll.color_name_ar ? `— ${x.roll.color_name_ar} ${x.roll.color_code ?? ''}` : ''}</td>
                 <td>{x.roll.lot_no ?? '—'}</td>
-                <td className="font-mono">{plan[i].L}</td>
-                <td><input value={x.pieces} onChange={(e) => setRows((cur) => cur.map((y, j) => (j === i ? { ...y, pieces: e.target.value } : y)))} placeholder="مثال: 50" className="w-44 rounded border p-1.5" /></td>
-                <td className={plan[i].error ? 'font-bold text-rose-700' : 'font-mono'}>{plan[i].error || plan[i].out.join(' + ')}</td>
+                <td className="font-mono">{plan[i].L} {plan[i].u}</td>
+                <td><input value={x.pieces} onChange={(e) => setRows((cur) => cur.map((y, j) => (j === i ? { ...y, pieces: e.target.value } : y)))} placeholder={plan[i].byKg ? 'وزن القص (كغ) مثال: 5' : 'مثال: 50'} className="w-44 rounded border p-1.5" /></td>
+                <td className={plan[i].error ? 'font-bold text-rose-700' : 'font-mono'}>{plan[i].error || `${plan[i].out.join(' + ')} ${plan[i].u}`}</td>
                 <td><button type="button" onClick={() => setRows((cur) => cur.filter((_, j) => j !== i))} className="text-rose-600">إزالة</button></td>
               </tr>))}
             </tbody>
-            <tfoot><tr className="border-t bg-slate-50 font-bold"><td className="p-2" colSpan={3}>الإجمالي: {rows.length} توب ← {plan.reduce((a, x) => a + x.out.length, 0)} توب</td><td className="font-mono">{totBefore}</td><td colSpan={3} className="font-mono">بعد القص: {totAfter} م {totBefore === totAfter ? '(مطابق)' : ''}</td></tr></tfoot>
+            <tfoot><tr className="border-t bg-slate-50 font-bold"><td className="p-2" colSpan={3}>الإجمالي: {rows.length} توب ← {plan.reduce((a, x) => a + x.out.length, 0)} توب</td><td className="font-mono">{totBefore}</td><td colSpan={3} className="font-mono">بعد القص: {totAfter} {totBefore === totAfter ? '(مطابق)' : ''}</td></tr></tfoot>
           </table></div>
         )}
 

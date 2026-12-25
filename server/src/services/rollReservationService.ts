@@ -16,7 +16,6 @@ export async function reserveRoll(db:PoolClient,company:string,user:string|null,
   // وحدة بيع الخامة (fabric_items.unit) هي المرجع: لا حجز لتوب وزنه بيانات متعارضة أو ناقصة (لا تبديل تلقائي للوحدة)
   if(owner.type!=='EXTERNAL_JOB_DRAFT'){
     const kg=rollIsKg(r.item_unit,r.entry_basis);
-    if(r.entry_basis==='WEIGHT'&&!kg)throw invalid('هذا التوب مُدخل بالوزن لكن وحدة خامته «متر»: صحّح بيانات الخامة أو التوب قبل حجزه');
     if(r.entry_basis!=='WEIGHT'&&kg&&!(Number(r.actual_weight_kg)>0||Number(r.calculated_weight_kg)>0))throw invalid(`وزن التوب ${r.barcode??''} غير مسجّل وخامته تُباع بالكيلو: أدخل الوزن الصافي من تفاصيل التوب قبل حجزه`);
   }
   if(owner.type==='CUSTOMER_ORDER_LINE'){

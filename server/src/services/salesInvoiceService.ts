@@ -70,6 +70,8 @@ export const salesInvoiceCreateBaseSchema = z.object({
   subtotal: z.coerce.number().nonnegative(),
   discountTotal: z.coerce.number().nonnegative().default(0),
   taxTotal: z.coerce.number().nonnegative().default(0),
+  discountMode: z.enum(['FIXED', 'PERCENT']).optional(),
+  taxMode: z.enum(['FIXED', 'PERCENT']).optional(),
   totalAmount: z.coerce.number().nonnegative(),
   paidAmount: z.coerce.number().nonnegative().default(0),
   remainingAmount: z.coerce.number().nonnegative(),
@@ -650,16 +652,19 @@ export async function assertSaleUnitMatchesItem(
   rollId: string,
   lineUnit: string | null | undefined,
 ): Promise<void> {
-  const r = await client.query<{ unit: string | null; item_name: string | null; entry_basis: string | null }>(
-    `SELECT fi.unit, fi.name AS item_name, fr.entry_basis FROM fabric_rolls fr JOIN fabric_items fi ON fi.id = fr.item_id WHERE fr.id = $1 AND fr.company_id = $2`,
+  const r = await client.query<{ unit: string | null; item_name: string | null; entry_basis: string | null; length_m: string | null; actual_weight_kg: string | null }>(
+    `SELECT fi.unit, fi.name AS item_name, fr.entry_basis, fr.length_m, fr.actual_weight_kg FROM fabric_rolls fr JOIN fabric_items fi ON fi.id = fr.item_id WHERE fr.id = $1 AND fr.company_id = $2`,
     [rollId, companyId],
   );
-  const itemUnit = normalizeItemUnit(r.rows[0]?.unit);
+  const row = r.rows[0];
+  const isWeightRoll = row?.entry_basis === 'WEIGHT'
+    || (Number(row?.length_m ?? 0) <= 0 && Number(row?.actual_weight_kg ?? 0) > 0);
+  const itemUnit = isWeightRoll ? 'kg' : normalizeItemUnit(row?.unit);
   if (!itemUnit) return;
   const sold = lineSaleUnit(lineUnit);
   if (sold !== itemUnit) {
-    const name = r.rows[0]?.item_name ? ` «${r.rows[0].item_name}»` : '';
-    throw Object.assign(new Error(`وحدة بيع الخامة${name} هي ${itemUnit === 'kg' ? 'الكيلو' : 'المتر'} ولا يجوز بيعها ${sold === 'kg' ? 'بالكيلو' : 'بالمتر'}: صحّح بيانات الخامة/التوب أو الوحدة`), { code: 'VALIDATION' });
+    const name = row?.item_name ? ` «${row.item_name}»` : '';
+    throw Object.assign(new Error(`وحدة بيع التوب/الخامة${name} هي ${itemUnit === 'kg' ? 'الكيلو' : 'المتر'} ولا يجوز بيعه ${sold === 'kg' ? 'بالكيلو' : 'بالمتر'}: صحّح بيانات التوب أو الوحدة`), { code: 'VALIDATION' });
   }
 }
 
@@ -792,9 +797,19 @@ export async function listSalesInvoices(
   const where = conds.join(' AND ');
   const [rows, countRow] = await Promise.all([
     db.query(
-      `SELECT si.*, c.name AS customer_name, ${SALES_NEEDS_PRICING_SQL} AS needs_pricing, ${SALES_PRICING_STATE_SQL} AS pricing_state, ${SALES_WORKFLOW_STATE_SQL} AS workflow_state,
+      `SELECT si.*,
+              COALESCE(ret_hdr.returned_amount, 0)::numeric(14,2) AS returned_amount,
+              GREATEST(0, si.total_amount - si.paid_amount - COALESCE(ret_hdr.returned_amount, 0))::numeric(14,2) AS remaining_amount,
+              GREATEST(0, COALESCE(si.total_amount_usd, si.total_amount) - COALESCE(si.paid_amount_usd, si.paid_amount) - COALESCE(ret_hdr.returned_amount_usd, 0))::numeric(14,2) AS remaining_amount_usd,
+              c.name AS customer_name, ${SALES_NEEDS_PRICING_SQL} AS needs_pricing, ${SALES_PRICING_STATE_SQL} AS pricing_state, ${SALES_WORKFLOW_STATE_SQL} AS workflow_state,
               rsv.id AS reservation_id, rsv.reservation_no, rsv.sent_to_accounting_at AS sent_at, rsv.sent_by_name
        FROM sales_invoices si
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(SUM(ri.total_amount), 0) AS returned_amount,
+                COALESCE(SUM(COALESCE(ri.total_amount_usd, ri.total_amount)), 0) AS returned_amount_usd
+         FROM return_invoices ri
+         WHERE ri.company_id = si.company_id AND ri.original_sales_invoice_id = si.id AND ri.status = 'CONFIRMED'
+       ) ret_hdr ON true
        LEFT JOIN LATERAL (SELECT sr.id, sr.reservation_no, sr.sent_to_accounting_at, COALESCE(su.full_name, su.username) AS sent_by_name FROM stock_reservations sr
           LEFT JOIN users su ON su.id = sr.sent_to_accounting_by
           WHERE sr.company_id = si.company_id AND sr.sales_invoice_id = si.id AND sr.status <> 'CANCELLED' ORDER BY sr.created_at DESC LIMIT 1) rsv ON true
@@ -822,8 +837,18 @@ export async function getSalesInvoiceById(
   id: string,
 ): Promise<{ header: Record<string, unknown>; lines: Record<string, unknown>[] } | null> {
   const h = await db.query(
-    `SELECT si.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address
+    `SELECT si.*,
+            COALESCE(ret_hdr.returned_amount, 0)::numeric(14,2) AS returned_amount,
+            GREATEST(0, si.total_amount - si.paid_amount - COALESCE(ret_hdr.returned_amount, 0))::numeric(14,2) AS remaining_amount,
+            GREATEST(0, COALESCE(si.total_amount_usd, si.total_amount) - COALESCE(si.paid_amount_usd, si.paid_amount) - COALESCE(ret_hdr.returned_amount_usd, 0))::numeric(14,2) AS remaining_amount_usd,
+            c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address
      FROM sales_invoices si
+     LEFT JOIN LATERAL (
+       SELECT COALESCE(SUM(ri.total_amount), 0) AS returned_amount,
+              COALESCE(SUM(COALESCE(ri.total_amount_usd, ri.total_amount)), 0) AS returned_amount_usd
+       FROM return_invoices ri
+       WHERE ri.company_id = si.company_id AND ri.original_sales_invoice_id = si.id AND ri.status = 'CONFIRMED'
+     ) ret_hdr ON true
      INNER JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
      WHERE si.id=$1 AND si.company_id=$2`,
     [id, companyId],
@@ -910,8 +935,9 @@ export async function createSalesInvoice(
        paid_amount, remaining_amount, payment_status, document_status,
        exchange_rate_to_usd, subtotal_usd, discount_total_usd, tax_total_usd, total_amount_usd,
        paid_amount_usd, remaining_amount_usd, customer_order_id,
-       created_by_user_id, updated_by_user_id, usd_converted
-     ) VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'DRAFT',$16,$17,$18,$19,$20,$21,$22,$23,$24,$24,$25)
+       created_by_user_id, updated_by_user_id, usd_converted,
+       discount_mode, tax_mode
+     ) VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'DRAFT',$16,$17,$18,$19,$20,$21,$22,$23,$24,$24,$25,$26,$27)
      RETURNING id`,
     [
       companyId,
@@ -939,6 +965,8 @@ export async function createSalesInvoice(
       d.customerOrderId ?? null,
       userId,
       usdConverted,
+      d.discountMode ?? 'FIXED',
+      d.taxMode ?? 'FIXED',
     ],
   );
 
@@ -1101,9 +1129,11 @@ export async function updateSalesInvoiceDraft(
   userId: string | null,
   invoiceId: string,
   raw: unknown,
-  opts: { skipAuditLog?: boolean } = {},
+  opts: { skipAuditLog?: boolean; skipVersionCheck?: boolean } = {},
 ): Promise<void> {
-  await assertFreshVersion(client, 'sales_invoices', companyId, invoiceId, null, true);
+  if (!opts.skipVersionCheck) {
+    await assertFreshVersion(client, 'sales_invoices', companyId, invoiceId, null, true);
+  }
   const parsed = salesInvoiceUpdateDraftSchema.safeParse(raw);
   if (!parsed.success) {
     throw Object.assign(new Error('بيانات الفاتورة غير صالحة'), { code: 'VALIDATION', details: parsed.error.flatten() });
@@ -1203,6 +1233,8 @@ export async function updateSalesInvoiceDraft(
        remaining_amount_usd = $24,
        customer_order_id = COALESCE($25, customer_order_id),
        usd_converted = $26,
+       discount_mode = COALESCE($27, discount_mode),
+       tax_mode = COALESCE($28, tax_mode),
        updated_by_user_id = $3,
        updated_at = now()
      WHERE id=$1 AND company_id=$2`,
@@ -1233,6 +1265,8 @@ export async function updateSalesInvoiceDraft(
       remainingUsd,
       d.customerOrderId ?? null,
       nextUsdConverted,
+      d.discountMode ?? null,
+      d.taxMode ?? null,
     ],
   );
 
@@ -1512,6 +1546,7 @@ export async function updateSalesInvoiceConfirmed(
     companyId,
   ]);
   if (!invRow.rows.length) throw Object.assign(new Error('الفاتورة غير موجودة'), { code: 'NOT_FOUND' });
+  await assertFreshVersion(client, 'sales_invoices', companyId, invoiceId, null, true);
   const inv = invRow.rows[0];
   if (inv.document_status !== 'CONFIRMED') {
     throw Object.assign(new Error('لا يمكن تعديل فاتورة غير مؤكدة من هذا المسار'), { code: 'INVALID_STATE' });
@@ -1569,7 +1604,7 @@ export async function updateSalesInvoiceConfirmed(
     customerId: String(inv.customer_id),
     paidAmount: 0,
   };
-  await updateSalesInvoiceDraft(client, companyId, userId, invoiceId, safeUpdate, { skipAuditLog: true });
+  await updateSalesInvoiceDraft(client, companyId, userId, invoiceId, safeUpdate, { skipAuditLog: true, skipVersionCheck: true });
   await confirmSalesInvoice(client, companyId, userId, invoiceId, { skipAuditLog: true });
 
   const refreshed = await client.query<{ total_amount: string; subtotal: string; discount_total: string; tax_total: string; currency_code: string; exchange_rate_to_usd: string; usd_converted: boolean }>(

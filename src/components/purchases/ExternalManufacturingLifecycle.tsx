@@ -97,12 +97,20 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   useEffect(() => { let active = true; listFabricItems({ stage: 'FINISHED', status: 'active', pageSize: 500 }).then(r => { if (active) setFinishedItems(r.data); }).catch(() => undefined); return () => { active = false; }; }, []);
   const patch = (i: number, next: Partial<Row>) => setRows(old => old.map((r, j) => i === j ? { ...r, ...next } : r));
   const receive = () => run(async () => {
+    const kgMode = (response?.data?.job as { qty_unit?: string } | undefined)?.qty_unit === 'KG';
     const payload = { destinationWarehouseId: warehouseId, destinationLocationId: locationId || null, dyePaperNo: paper.trim(), movementDate: movementDate || null, notes: notes.trim() || undefined,
       attachments: attachments.split('\n').map(v => v.trim()).filter(Boolean), completedServiceIds: completed,
       extraServices: extraSel.map(e => ({ serviceId: e.serviceId, reason: e.reason.trim() })),
-      lines: rows.map(r => ({ serviceIds: r.serviceIds ?? undefined, extraServiceIds: r.extraServiceIds.length ? r.extraServiceIds : undefined, itemId: r.itemId || undefined, resultItemId: r.resultItemId || undefined, targetRef: targetRefOf(r.targetKey), lengthM: Number(r.lengthM), lotNo: r.lotNo.trim() || undefined, weightKg: r.weightKg === '' ? null : Number(r.weightKg),
-        barcode: r.barcode.trim() || undefined, colorName: r.colorName.trim() || undefined, colorCode: r.colorCode.trim() || undefined, widthCm: r.widthCm === '' ? null : Number(r.widthCm), gsm: r.gsm === '' ? null : Number(r.gsm),
-        defective: r.defective, defectReason: r.defective ? r.defectReason : undefined, responsibleParty: r.defective ? r.responsibleParty.trim() : undefined, notes: r.notes.trim() || undefined })) };
+      lines: rows.map(r => {
+        const effKg = r.weightKg === '' ? Number(r.lengthM) : Number(r.weightKg);
+        return { serviceIds: r.serviceIds ?? undefined, extraServiceIds: r.extraServiceIds.length ? r.extraServiceIds : undefined, itemId: r.itemId || undefined, resultItemId: r.resultItemId || undefined, targetRef: targetRefOf(r.targetKey),
+          lengthM: kgMode ? effKg : Number(r.lengthM),
+          entryBasis: kgMode ? 'WEIGHT' as const : 'LENGTH' as const,
+          lotNo: r.lotNo.trim() || undefined,
+          weightKg: kgMode ? (effKg > 0 ? effKg : null) : (r.weightKg === '' ? null : Number(r.weightKg)),
+          barcode: r.barcode.trim() || undefined, colorName: r.colorName.trim() || undefined, colorCode: r.colorCode.trim() || undefined, widthCm: r.widthCm === '' ? null : Number(r.widthCm), gsm: r.gsm === '' ? null : Number(r.gsm),
+          defective: r.defective, defectReason: r.defective ? r.defectReason : undefined, responsibleParty: r.defective ? r.responsibleParty.trim() : undefined, notes: r.notes.trim() || undefined };
+      }) };
     const signature = JSON.stringify(payload);
     if (!retry.current || retry.current.payload !== signature) retry.current = { payload: signature, id: crypto.randomUUID() };
     await manufacturingAction(jobId, 'returns', { ...payload, requestId: retry.current.id });
@@ -110,6 +118,8 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   }, lifecycleT('lifecycle.returnSaved'));
   if (!response) return <section className="p-4 border rounded">{error || lifecycleT('lifecycle.loading')}</section>;
   const { data, canPrice, canManage, canReceive } = response;
+  const isKgJob = (data.job as { qty_unit?: string }).qty_unit === 'KG';
+  const unitSuffix = isKgJob ? ' كغ' : lifecycleT('lifecycle.meterSuffix');
   const sent = data.lines.reduce((n, l) => n + Number(l.sent_length_m), 0);
   const legacyAggregate = data.legacyMode && data.legacy.length > 0;
   const received = legacyAggregate ? data.legacy.reduce((n, r) => n + Number(r.returned_length_m), 0) : data.lines.reduce((n, l) => n + Number(l.returned_m), 0);
@@ -125,11 +135,13 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   const targetChoices = [...new Map(openLines.map(l => [`${l.customer_order_id ?? ''}|${l.customer_order_line_id ?? ''}`,
     l.customer_order_no ? `${l.customer_order_no} / ${l.customer_order_line_no ?? ''}` : lifecycleT('traceability.stock')])).entries()];
   const jobDefaults = { widthCm: data.job.finished_width_cm ?? null, gsm: data.job.finished_gsm ?? null };
-  const enteredTotal = rows.reduce((n, r) => n + Number(r.lengthM || 0), 0);
+  const enteredTotal = rows.reduce((n, r) => n + Number((isKgJob ? (r.weightKg || r.lengthM) : r.lengthM) || 0), 0);
   const missing = [
     ...(!warehouseId ? [lifecycleT('lifecycle.missing.warehouse')] : []),
     ...(!paper.trim() ? [lifecycleT('lifecycle.missing.paper')] : []),
-    ...(rows.some(r => !(Number(r.lengthM) > 0)) ? [lifecycleT('lifecycle.missing.lengths')] : []),
+    ...(isKgJob
+      ? (rows.some(r => !(Number(r.weightKg || r.lengthM) > 0)) ? ['أدخل الوزن الفعلي المستلم (كغ) لكل رول'] : [])
+      : (rows.some(r => !(Number(r.lengthM) > 0)) ? [lifecycleT('lifecycle.missing.lengths')] : [])),
     ...(enteredTotal > remainingTotal + 0.0005 ? [lifecycleT('lifecycle.missing.exceeds')] : []),
     ...(rows.some(r => r.defective && !r.responsibleParty.trim()) ? [lifecycleT('lifecycle.missing.responsible')] : []),
   ];
@@ -143,7 +155,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
       {data.legacy.map(r => <p key={r.id}>{fmtDateTime(new Date(r.received_at))} — {r.result_roll_barcode} — {r.returned_length_m}{lifecycleT('lifecycle.meterWeightSeparator')}{r.returned_weight_kg ?? lifecycleT('lifecycle.unknown')}{lifecycleT('lifecycle.kgSeparator')}{r.destination_warehouse_name} — {r.notes}</p>)}
       {!legacyAggregate && data.lines.filter(l => l.line_status === 'RECEIVED').map(l => <p key={l.id}>{l.sent_barcode} ← {l.new_barcode || l.barcode} — {l.returned_m}{lifecycleT('lifecycle.metersSeparator')}{l.received_at ? fmtDateTime(new Date(l.received_at)) : lifecycleT('lifecycle.unknown')} — {l.receipt_notes}</p>)}
     </div>}
-    <p>{lifecycleT('lifecycle.sentPrefix')}{sent.toFixed(3)}{lifecycleT('lifecycle.receivedPrefix')}{received.toFixed(3)}{lifecycleT('lifecycle.remainingPrefix')}{Math.max(0, sent + excess - received - shortage).toFixed(3)}{lifecycleT('lifecycle.shortagePrefix')}{shortage.toFixed(3)}{lifecycleT('lifecycle.excessPrefix')}{excess.toFixed(3)}{lifecycleT('lifecycle.defectivePrefix')}{data.legacyMode ? lifecycleT('lifecycle.unknown') : defective.toFixed(3)}{lifecycleT('lifecycle.meterSuffix')}</p>
+    <p>{lifecycleT('lifecycle.sentPrefix')}{sent.toFixed(3)}{lifecycleT('lifecycle.receivedPrefix')}{received.toFixed(3)}{lifecycleT('lifecycle.remainingPrefix')}{Math.max(0, sent + excess - received - shortage).toFixed(3)}{lifecycleT('lifecycle.shortagePrefix')}{shortage.toFixed(3)}{lifecycleT('lifecycle.excessPrefix')}{excess.toFixed(3)}{lifecycleT('lifecycle.defectivePrefix')}{data.legacyMode ? lifecycleT('lifecycle.unknown') : defective.toFixed(3)}{unitSuffix}</p>
     <p>{data.legacyMode ? lifecycleT(`status.${data.job.document_status.toLowerCase()}`) : data.job.lifecycle_closed_at ? lifecycleT('lifecycle.closed') : lifecycleT('lifecycle.open')} — {data.job.fee_posted_at ? lifecycleT('lifecycle.posted') : data.job.fee_amount !== null ? lifecycleT('lifecycle.pricedPending') : lifecycleT('lifecycle.unpriced')}</p>
     {(data.job.raw_width_cm || data.job.finished_width_cm || data.job.raw_gsm || data.job.finished_gsm) && <p className="text-sm text-slate-700">{lifecycleT('lifecycle.sheetPrefix')}{[
       data.job.raw_width_cm ? `${lifecycleT('print.rawWidth')}: ${Number(data.job.raw_width_cm)}` : '',
@@ -329,7 +341,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
           {l.resolution==='REWORK'&&canReceive&&<Link className="text-indigo-700" to={`/purchases/external-jobs/processing/new?previousJobId=${jobId}${manufacturingOrigin?'&from=manufacturing':''}`}>{lifecycleT('lifecycle.createRework')}</Link>}
         </div>)}</details>)}
       {tab==='quality'&&!data.batches.length&&<p className="rounded bg-slate-50 p-4 text-slate-500">{lifecycleT('workflow.noBatches')}</p>}
-      {tab==='settlements'&&<><h4>{lifecycleT('lifecycle.settlements')}</h4>{data.settlements.map(s=><p key={s.id}>{s.reason_category?lifecycleT(`lifecycle.reasonCat.${s.reason_category}`):s.kind==='EXCESS'?lifecycleT('lifecycle.approvedExcess'):lifecycleT('lifecycle.approvedShortage')} — {s.amount_m}{lifecycleT('lifecycle.metersSeparator')}{s.reason} — {fmtDateTime(new Date(s.approved_at))}</p>)}</>}
+      {tab==='settlements'&&<><h4>{lifecycleT('lifecycle.settlements')}</h4>{data.settlements.map(s=><p key={s.id}>{s.reason_category?lifecycleT(`lifecycle.reasonCat.${s.reason_category}`):s.kind==='EXCESS'?lifecycleT('lifecycle.approvedExcess'):lifecycleT('lifecycle.approvedShortage')} — {s.amount_m}{isKgJob ? ' كغ — ' : lifecycleT('lifecycle.metersSeparator')}{s.reason} — {fmtDateTime(new Date(s.approved_at))}</p>)}</>}
       {tab==='settlements'&&canManage&&open&&<fieldset disabled={busy} className="border p-3 space-y-3"><legend>{lifecycleT('lifecycle.settlementLegend')}</legend>
         <div className="grid grid-cols-2 gap-2 rounded-lg border bg-white p-3 text-center text-sm sm:grid-cols-4">
           <div><div className="text-xs text-slate-500">{lifecycleT('lifecycle.totalSent')}</div><b>{sent.toFixed(3)}</b></div>

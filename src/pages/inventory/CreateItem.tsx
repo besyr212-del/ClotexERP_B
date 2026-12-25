@@ -464,7 +464,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     draftRollsRef.current = st.draftRolls; setDraftRolls(st.draftRolls);
     setDyePaper(st.dyePaper ?? ''); setLegacySupplierId(st.legacySupplierId ?? ''); setLegacyServiceIds(st.legacyServiceIds ?? []); setLegacyTypedServices(st.legacyTypedServices ?? []);
     setLegacyDispatchNo(st.legacyDispatchNo ?? ''); setLegacyBilling(st.legacyBilling ?? 'UNKNOWN'); setLegacyBillingNote(st.legacyBillingNote ?? '');
-    if (st.warehouseId) setWarehouseId(st.warehouseId); setLocationId(st.locationId ?? ''); if (st.movementDate) setMovementDate(st.movementDate); setReceiptNotes(st.receiptNotes ?? ''); setSaleCustomerId(st.saleCustomerId ?? '');
+    if (st.warehouseId && !intakeOperationId) setWarehouseId(st.warehouseId);
+    if (!intakeOperationId) setLocationId(st.locationId ?? '');
+    if (st.movementDate) setMovementDate(st.movementDate); setReceiptNotes(st.receiptNotes ?? ''); setSaleCustomerId(st.saleCustomerId ?? '');
     restoredServicesRef.current = st.legacySupplierId ? { supplierId: st.legacySupplierId, serviceIds: st.legacyServiceIds ?? [], typed: st.legacyTypedServices ?? [] } : null;
     if (isReceipt && st.warehouseId && st.dyePaper?.trim()) setReceiptStep(2); // قائمة الأتواب لا تظهر إلا بالخطوة 2
     retryRef.current = st.retry ?? null; hadDraftsRef.current = true; setLocalOffers([]); setServerOffers([]);
@@ -2618,9 +2620,11 @@ const DraftRollsPanel = ({
                   <td className="px-3 py-2 font-mono text-left" dir="ltr">{materialCode(draft) || '—'}</td>
                   <td className="px-3 py-2">{colorName(draft) || '—'}</td>
                   <td className="px-3 py-2 font-mono">
-                    {draft.length} {draft.lengthType === 'yard' ? t('units.yard') : t('units.meter')}
+                    {draft.byWeight
+                      ? `${Number(draft.weight || draft.length || 0).toFixed(2)} كغ`
+                      : `${draft.length} ${draft.lengthType === 'yard' ? t('units.yard') : t('units.meter')}`}
                   </td>
-                  <td className="px-3 py-2 font-mono">{draft.weight} kg</td>
+                  <td className="px-3 py-2 font-mono">{draft.weight} {draft.byWeight ? 'كغ' : 'kg'}</td>
                   <td className="px-3 py-2 font-mono">{draft.lotNumber || '—'}</td>
                   {showForSale && (
                     <td className="px-3 py-2 text-center">

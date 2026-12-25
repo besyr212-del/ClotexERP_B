@@ -32,7 +32,7 @@ const serviceInput = jobServiceInput;
 // Keep only the outstanding physical quantity on the non-available source roll;
 // immutable sent_* snapshots retain its original dispatch identity and quantities.
 async function syncManufacturingSourceBalances(db: Db, companyId: string, userId: string, jobId: string) {
-  const lines = (await db.query(`SELECT l.*,r.length_m,r.actual_weight_kg,r.width_cm,r.gsm,
+  const lines = (await db.query(`SELECT l.*,r.length_m,r.actual_weight_kg,r.width_cm,r.gsm,r.entry_basis,
     COALESCE((SELECT SUM(q.length_m) FROM external_job_return_allocations q WHERE q.source_line_id=l.id AND q.company_id=l.company_id),0) AS returned,
     COALESCE((SELECT SUM(s.amount_m) FROM external_job_settlements s WHERE s.source_line_id=l.id AND s.company_id=l.company_id AND s.kind='SHORTAGE'),0) AS shortage
     FROM external_job_lines l JOIN fabric_rolls r ON r.id=l.roll_id AND r.company_id=l.company_id
@@ -41,10 +41,12 @@ async function syncManufacturingSourceBalances(db: Db, companyId: string, userId
     const length = Math.max(0, milli(l.sent_length_m) - milli(l.returned) - milli(l.shortage)) / 1000;
     const delta = (milli(length) - milli(l.length_m)) / 1000;
     if (!delta) continue;
-    const weight = l.actual_weight_kg == null ? null : Number(l.length_m) > 0
-      ? Math.round(Number(l.actual_weight_kg) * length / Number(l.length_m) * 1000) / 1000 : 0;
+    const byKg = l.entry_basis === 'WEIGHT';
+    const weight = byKg ? length : (l.actual_weight_kg == null ? null : Number(l.length_m) > 0
+      ? Math.round(Number(l.actual_weight_kg) * length / Number(l.length_m) * 1000) / 1000 : 0);
+    const calcW = byKg ? null : calcWeight(length, l.width_cm == null ? null : Number(l.width_cm), l.gsm == null ? null : Number(l.gsm));
     await db.query(`UPDATE fabric_rolls SET length_m=$3,actual_weight_kg=$4,calculated_weight_kg=$5,updated_at=now() WHERE id=$1 AND company_id=$2`,
-      [l.roll_id, companyId, length, weight, calcWeight(length, l.width_cm == null ? null : Number(l.width_cm), l.gsm == null ? null : Number(l.gsm))]);
+      [l.roll_id, companyId, length, weight, calcW]);
     await db.query(`INSERT INTO inventory_movements(company_id,roll_id,movement_type,old_status,new_status,length_delta_m,reference_type,reference_id,notes,created_by_user_id)
       VALUES($1,$2,'ADJUSTMENT','AT_EXTERNAL_JOB','AT_EXTERNAL_JOB',$3,'EXTERNAL_JOB_RETURN_BALANCE',$4,'تحديث المتبقي خارجياً بعد الاستلام أو التسوية',$5)`,
       [companyId, l.roll_id, delta, jobId, userId]);
