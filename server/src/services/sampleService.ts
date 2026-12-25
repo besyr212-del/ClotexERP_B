@@ -199,9 +199,21 @@ export async function reopenSample(db: PoolClient, u: JwtPayload, id: string, re
   await event(db, u, id, 'REOPENED', { from: s.status, to: 'AWAITING_DECISION', note: reason.trim() });
 }
 
+const STAGE_AR: Record<string, string> = {
+  TECH_REVIEW: 'الدراسة الفنية',
+  COSTING: 'التسعير والتكلفة',
+  TRIAL: 'التجربة / العينة',
+  PRODUCTION: 'الإنتاج',
+  QA: 'فحص الجودة',
+  CUSTOMER_APPROVAL: 'اعتماد العميل',
+};
+
 function gate(s: { required_stages: string[]; done_stages: string[]; skipped_stages: string[] }, stages: string[]) {
   const missing = stages.filter((x) => s.required_stages.includes(x) && !s.done_stages.includes(x) && !s.skipped_stages.includes(x));
-  if (missing.length) fail(`مراحل إلزامية لم تكتمل: ${missing.join('، ')}`, 'CONFLICT');
+  if (missing.length) {
+    const labels = missing.map((m) => STAGE_AR[m] ?? m);
+    fail(`مراحل إلزامية لم تكتمل: ${labels.join('، ')} — انتقل إلى تبويب المرحلة لإكمالها`, 'CONFLICT');
+  }
 }
 
 /** نقل العينة بين المراحل. الاعتماد والرفض والتحويل لطلبية لها مسارات مستقلة بصلاحية أعلى. */

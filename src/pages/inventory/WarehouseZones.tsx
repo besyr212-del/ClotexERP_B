@@ -99,7 +99,11 @@ export const WarehouseZones: React.FC = () => {
   };
 
   const picked = Object.values(selected);
-  const totals = { count: picked.length, meters: picked.reduce((s, r) => s + (r.entry_basis === 'WEIGHT' ? 0 : r.length_m), 0), weight: picked.reduce((s, r) => s + (r.entry_basis === 'WEIGHT' ? r.length_m : 0), 0) };
+  const totals = {
+    count: picked.length,
+    meters: picked.reduce((s, r) => s + (r.entry_basis === 'WEIGHT' ? 0 : r.length_m), 0),
+    weight: picked.reduce((s, r) => s + (r.entry_basis === 'WEIGHT' ? r.length_m : Number(r.weight_kg ?? 0)), 0),
+  };
 
   const confirm = async () => {
     if (!dest || !picked.length) return;

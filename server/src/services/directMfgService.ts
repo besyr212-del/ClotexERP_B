@@ -219,7 +219,22 @@ export async function getDm(db: PoolClient, u: JwtPayload, id: string) {
   const o = (await db.query(`SELECT o.*,COALESCE(c.name,o.prospect_name) AS customer FROM direct_mfg_orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE o.id=$1 AND o.company_id=$2`, [id, u.companyId])).rows[0];
   if (!o) return fail('الطلبية غير موجودة', 'NOT_FOUND');
   const events = (await db.query(`SELECT e.*,COALESCE(us.full_name,us.username) AS user_name FROM direct_mfg_events e LEFT JOIN users us ON us.id=e.user_id WHERE e.order_id=$1 ORDER BY e.created_at DESC`, [id])).rows;
-  return { order: { ...o, ...qtySummary(Number(o.total_qty), o.colors) }, events, statusLabels: STATUS_AR };
+  const totalQty = Number(o.total_qty ?? 0);
+  return {
+    order: {
+      ...o,
+      orderNo: o.order_no,
+      materialName: o.material_name,
+      totalQty,
+      unitType: o.unit_type,
+      expectedReadyDate: o.expected_ready_date ? String(o.expected_ready_date).slice(0, 10) : null,
+      statusReason: o.status_reason,
+      createdAt: o.created_at,
+      ...qtySummary(totalQty, o.colors),
+    },
+    events,
+    statusLabels: STATUS_AR,
+  };
 }
 
 /** إشعارات التأخر: مرة لكل (طلبية + تاريخ الجاهزية المتوقع). */

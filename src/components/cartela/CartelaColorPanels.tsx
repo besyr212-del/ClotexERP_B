@@ -170,15 +170,18 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
   };
 
   /** إجمالي أمتار الأتواب المتوفرة للبيع فقط (يستبعد المحجوز والتالف والمعلق وفحص الجودة) — N-0250: QA20-04. */
+  const NON_SELLABLE_DISPOSITIONS = new Set(['SCRAP_PENDING', 'SCRAPPED', 'DEFECTIVE', 'REWORK', 'PENDING_DECISION']);
   const isSellableRoll = (r: {
     status?: string | null;
     has_active_reservation?: boolean | null;
     reservation_id?: string | null;
     inspection_hold_ref?: string | null;
+    inspection_disposition?: string | null;
   }) => (!r.status || r.status === 'AVAILABLE')
     && !r.has_active_reservation
     && !r.reservation_id
-    && !r.inspection_hold_ref;
+    && !r.inspection_hold_ref
+    && (!r.inspection_disposition || !NON_SELLABLE_DISPOSITIONS.has(r.inspection_disposition));
   const sumAvailableRolls = (rows: {
     length_m?: string | null;
     entry_basis?: string;
@@ -186,6 +189,7 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
     has_active_reservation?: boolean | null;
     reservation_id?: string | null;
     inspection_hold_ref?: string | null;
+    inspection_disposition?: string | null;
   }[]) =>
     rows.filter(isSellableRoll).reduce((sum, r) => sum + (r.entry_basis === 'WEIGHT' ? 0 : Number.parseFloat(r.length_m ?? '0') || 0), 0);
 

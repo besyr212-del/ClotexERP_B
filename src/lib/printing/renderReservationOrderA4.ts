@@ -3,6 +3,7 @@ import type { Customer, CustomerOrder } from '../../types';
 import { BRAND } from '../../branding';
 import { displayCustomerOrderNumber, orderLineDesignNo } from '../orderDisplay';
 import i18n from '../../i18n/config';
+import { getBranchPrintInfo } from './branchPrintInfo';
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, { ns: 'terminology', ...options });
 
@@ -28,11 +29,16 @@ const CONTACT_STATIC = {
   phones: ['+90541 977 7171', '+963 944 555 080'],
 } as const;
 
-const getContact = () => ({
-  ...CONTACT_STATIC,
-  taglineAr: t('reservationOrder.tagline'),
-  location: t('documentFooter.location'),
-});
+const getContact = () => {
+  const branch = getBranchPrintInfo();
+  const branchPhones = [branch?.phoneInvoice, branch?.phoneVoucher].filter((p): p is string => Boolean(p && p.trim()));
+  return {
+    email: CONTACT_STATIC.email,
+    phones: branchPhones.length > 0 ? branchPhones : (branch ? [] : CONTACT_STATIC.phones),
+    taglineAr: t('reservationOrder.tagline'),
+    location: branch ? (branch.location?.trim() || '') : t('documentFooter.location'),
+  };
+};
 
 function esc(s: string): string {
   return s
