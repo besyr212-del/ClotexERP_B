@@ -253,6 +253,9 @@ export async function retargetItemColors(
   targetColorIds: string[];
   deactivatedVariants?: number;
 }> {
+  if (opts.userId) {
+    await client.query("SELECT set_config('app.cartela_actor', $1, true)", [opts.userId]);
+  }
   const preserveBarcodes = opts.preserveBarcodes !== false;
   let updated = 0, cartelaColors = 0, detached = 0, preservedBarcodes = 0, deactivatedVariants = 0;
   const operationIds: string[] = [];
@@ -491,6 +494,9 @@ export async function syncCategoryUpdateToMasterData(
   after: CatSnapshot,
   opts: CategorySyncOptions = {},
 ): Promise<CategoryMasterSyncResult> {
+  if (opts.userId) {
+    await client.query("SELECT set_config('app.cartela_actor', $1, true)", [opts.userId]);
+  }
   const preserveBarcodes = opts.preserveBarcodes !== false;
   const updateStock = opts.updateStock !== false;
   const updateCartelas = opts.updateCartelas !== false;

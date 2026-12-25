@@ -494,6 +494,9 @@ export async function applyColorTable(client: Db, input: { companyId: string; us
 
     // تحديث الكارتيلات المحددة ذرياً بمرحلتين مع الحفاظ على الباركود المطبوع افتراضياً
     if (selectedCartelas.length) {
+      if (input.userId) {
+        await client.query("SELECT set_config('app.cartela_actor', $1, true)", [input.userId]);
+      }
       const ccIds = selectedCartelas.map((c) => c.cartelaColorId);
       await client.query(`SELECT id FROM cartela_label_colors WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`, [input.companyId, ccIds]);
       for (const cc of selectedCartelas) {
