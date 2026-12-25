@@ -115,8 +115,8 @@ export const ChecksVault: React.FC = () => {
     setForm((f) => (f.amount || f.checkNo ? f : { ...f, currencyCode: defaultCurrency }));
   }, [defaultCurrency]);
 
-  // الإيداع/التحصيل: حساب بنكي، أو صندوق نقدي عند صرف الشيك نقداً (تحصيل نقدي).
-  const bankCashboxes = useMemo(() => cashboxes.filter((c) => c.account_kind === 'BANK' || c.account_kind === 'CASH'), [cashboxes]);
+  // الإيداع البنكي: حسابات بنكية فقط (بدون الصناديق النقدية).
+  const bankCashboxes = useMemo(() => cashboxes.filter((c) => c.account_kind === 'BANK'), [cashboxes]);
 
   const load = useCallback(async () => {
     setLoading(true);

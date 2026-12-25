@@ -119,7 +119,9 @@ const SupplierStatementInner = () => {
   // مورد بعملة واحدة غير الدولار (مثل الجنيه): يُعرض كشفه بعملته الأصلية كما سُجّل، بلا تحويل للدولار.
   const nativeCurrency = useMemo(() => {
     const list = statementByCurrency?.byCurrency ?? [];
-    return list.length === 1 && String(list[0].currency).toUpperCase() !== 'USD' ? String(list[0].currency).toUpperCase() : null;
+    if (list.length !== 1) return null;
+    const code = String(list[0].currency ?? '').trim().toUpperCase();
+    return code && code !== 'USD' ? code : null;
   }, [statementByCurrency]);
   const nativeFetchCurrency = displayChoice === 'NONE' ? nativeCurrency : null;
   const [statementViewMode, setStatementViewMode] = useState<'current' | 'detail'>('current');
@@ -1169,19 +1171,19 @@ const SupplierStatementInner = () => {
                     <>
                       <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
                         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalDebit')}</p>
-                        <p className="text-2xl font-bold text-blue-700">{accountFinancialSummary.debit.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
-                        <p className="text-[11px] text-slate-400 mt-1">{t('summary.paymentsReturnsSuffix', { currency: accountFinancialSummary.currency })}</p>
+                        <p className="text-2xl font-bold text-blue-700">{accountFinancialSummary.debit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                        <p className="text-[11px] text-slate-400 mt-1">{t('summary.paymentsReturnsSuffix', { currency: stmtCur })}</p>
                       </div>
                       <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
                         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalCredit')}</p>
-                        <p className="text-2xl font-bold text-emerald-600">{accountFinancialSummary.credit.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
-                        <p className="text-[11px] text-slate-400 mt-1">{t('summary.purchasesDuesSuffix', { currency: accountFinancialSummary.currency })}</p>
+                        <p className="text-2xl font-bold text-emerald-600">{accountFinancialSummary.credit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                        <p className="text-[11px] text-slate-400 mt-1">{t('summary.purchasesDuesSuffix', { currency: stmtCur })}</p>
                       </div>
                       <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
                         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.lastPayment')}</p>
                         {accountFinancialSummary.lastPayment ? (
                           <>
-                            <p className="text-2xl font-bold text-violet-600">{accountFinancialSummary.lastPayment.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+                            <p className="text-2xl font-bold text-violet-600">{accountFinancialSummary.lastPayment.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
                             <p className="text-[11px] text-slate-500 mt-1">{accountFinancialSummary.lastPayment.date} — {accountFinancialSummary.lastPayment.documentNo}</p>
                           </>
                         ) : (
@@ -1196,9 +1198,9 @@ const SupplierStatementInner = () => {
                           {t('summary.finalBalance', { type: displaySupplierBalanceType(accountFinancialSummary.closingIsCreditToSupplier ? 'دائن للمورد' : 'مدين لنا') })}
                         </p>
                         <p className={`text-2xl font-bold ${accountFinancialSummary.closingIsCreditToSupplier ? 'text-rose-600' : 'text-emerald-600'}`}>
-                          {accountFinancialSummary.closingBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          {accountFinancialSummary.closingBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </p>
-                        <p className="text-[11px] text-slate-400 mt-1">{t('summary.fromServerStatementSuffix', { currency: accountFinancialSummary.currency })}</p>
+                        <p className="text-[11px] text-slate-400 mt-1">{t('summary.fromServerStatementSuffix', { currency: stmtCur })}</p>
                       </div>
                     </>
                   )}

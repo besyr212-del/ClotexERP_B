@@ -687,7 +687,9 @@ export async function createPurchaseInvoice(
 ): Promise<{ id: string; invoiceNo: string; documentStatus: string }> {
   const parsed = purchaseInvoiceCreateSchema.safeParse(raw);
   if (!parsed.success) {
-    throw Object.assign(new Error('بيانات فاتورة الشراء غير صالحة'), { code: 'VALIDATION', details: parsed.error.flatten() });
+    const first = parsed.error.issues[0];
+    const hint = first ? ` (${first.path.join('.') || 'field'}: ${first.message})` : '';
+    throw Object.assign(new Error(`بيانات فاتورة الشراء غير صالحة${hint}`), { code: 'VALIDATION', details: parsed.error.flatten() });
   }
   const d = parsed.data;
 

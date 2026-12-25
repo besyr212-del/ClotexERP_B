@@ -17,6 +17,7 @@ export type VoucherNarrativeInput = {
 function paymentMethodLabel(method?: string | null): string {
   const m = String(method ?? 'CASH').trim().toUpperCase();
   if (m === 'CASH') return t('voucherNarrative.cashOnly');
+  if (m === 'CHECK' || m === 'CHEQUE') return i18n.language === 'ar' ? 'بشيك' : 'çek ile';
   if (m === 'BANK') return t('voucherNarrative.viaBankTransfer');
   if (m === 'TRANSFER') return t('voucherNarrative.viaTransfer');
   return '';

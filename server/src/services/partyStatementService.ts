@@ -10,6 +10,7 @@ const getPool = () => (dbOverride ?? realGetPool()) as ReturnType<typeof realGet
 /** الشيك مرّ فعلاً بحالة «محصَّل» (تبقى القيمة معتمدة في الكشف حتى لو ارتدّ لاحقاً، ثم يظهر الارتداد بصف مدين مستقل). */
 export const CHECK_WAS_CLEARED = `EXISTS (SELECT 1 FROM check_status_history h WHERE h.check_id = c.id AND h.to_status = 'CLEARED')`;
 export const CHECK_EVENT_DATE = (to: 'CLEARED' | 'RETURNED') => `COALESCE((SELECT max(h.changed_at)::date FROM check_status_history h WHERE h.check_id = c.id AND h.to_status = '${to}'), c.updated_at::date)`;
+export const CHECK_EVENT_TS = (to: 'CLEARED' | 'RETURNED') => `COALESCE((SELECT max(h.changed_at) FROM check_status_history h WHERE h.check_id = c.id AND h.to_status = '${to}'), c.updated_at)`;
 export const CHECK_NO_VOUCHER = `NOT EXISTS (SELECT 1 FROM voucher_lines vl WHERE vl.check_id = c.id AND vl.company_id = c.company_id)`;
 /** مبلغ الشيك بالدولار بآخر سعر صرف للعملة (الشيك المسجَّل بلا سند لا يحمل سعراً محفوظاً). */
 export const CHECK_AMOUNT_USD = `(CASE WHEN c.currency_code='USD' THEN c.amount ELSE c.amount / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id=c.company_id AND er.currency_code=c.currency_code), 0) END)`;
@@ -209,7 +210,7 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
            0::numeric AS debit, y.amount AS credit, y.currency_code, 0::numeric AS debit_usd, COALESCE(y.amount_usd, 0) AS credit_usd,
            'CHECK' AS source_type, y.check_id AS source_id, 'CONFIRMED' AS status, NULL::text AS notes, 'ACTUAL' AS origin, NULL::date AS posted_date
     FROM (
-      SELECT ${CHECK_EVENT_DATE('CLEARED')} AS row_date, c.updated_at AS created_at, c.id AS check_id, c.check_no, c.bank_name, c.amount, c.currency_code, ${CHECK_AMOUNT_USD} AS amount_usd
+      SELECT ${CHECK_EVENT_DATE('CLEARED')} AS row_date, ${CHECK_EVENT_TS('CLEARED')} AS created_at, c.id AS check_id, c.check_no, c.bank_name, c.amount, c.currency_code, ${CHECK_AMOUNT_USD} AS amount_usd
       FROM checks c
       WHERE c.company_id=$1 AND c.party_type='CUSTOMER' AND c.party_id=$2 AND c.check_kind='NORMAL'
         AND c.status IN ('CLEARED','RETURNED') AND ${CHECK_WAS_CLEARED} AND ${CHECK_NO_VOUCHER}
@@ -224,7 +225,7 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
            z.amount AS debit, 0::numeric AS credit, z.currency_code, COALESCE(z.amount_usd, 0) AS debit_usd, 0::numeric AS credit_usd,
            'CHECK' AS source_type, z.check_id AS source_id, 'CONFIRMED' AS status, NULL::text AS notes, 'ACTUAL' AS origin, NULL::date AS posted_date
     FROM (
-      SELECT ${CHECK_EVENT_DATE('RETURNED')} AS row_date, c.updated_at AS created_at, c.id AS check_id, c.check_no, c.bank_name, c.amount, c.currency_code, ${CHECK_AMOUNT_USD} AS amount_usd
+      SELECT ${CHECK_EVENT_DATE('RETURNED')} AS row_date, ${CHECK_EVENT_TS('RETURNED')} AS created_at, c.id AS check_id, c.check_no, c.bank_name, c.amount, c.currency_code, ${CHECK_AMOUNT_USD} AS amount_usd
       FROM checks c
       WHERE c.company_id=$1 AND c.status='RETURNED' AND c.check_kind='NORMAL'
         AND ((${CHECK_WAS_CLEARED} AND c.party_type='CUSTOMER' AND c.party_id=$2 AND ${CHECK_NO_VOUCHER})
