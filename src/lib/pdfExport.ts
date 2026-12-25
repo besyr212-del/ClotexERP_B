@@ -529,7 +529,7 @@ function renderAccountStatementHtml(options: {
     ${td(cols.fabric ? `${safeText(cols.currency || options.currency)} ${fmt(cols.fabric.totalAmount)}` : DASH, `font-weight:600;${rowEmphasis}`)}
     ${td(cols.debit != null && cols.debit > 0 ? fmt(cols.debit) : DASH, emphasize ? rowEmphasis : `color:${GREEN};font-weight:700;`)}
     ${td(cols.credit != null && cols.credit > 0 ? fmt(cols.credit) : DASH, emphasize ? rowEmphasis : `color:${RED};font-weight:700;`)}
-    ${td(cols.balance != null ? fmt(Math.abs(cols.balance)) : DASH, emphasize ? rowEmphasis : `color:${BLUE};font-weight:700;`)}
+    ${td(cols.balance != null ? `${cols.balance < -0.004 ? '-' : ''}${fmt(Math.abs(cols.balance))}` : DASH, emphasize ? rowEmphasis : `color:${BLUE};font-weight:700;direction:ltr;`)}
   </tr>`;
   };
 
@@ -585,7 +585,7 @@ function renderAccountStatementHtml(options: {
         ${td(`${cur} ${fmt(inv.subtotal)}`, 'font-weight:600;')}
         ${td(row.debit > 0 ? fmt(row.debit) : DASH, `color:${GREEN};font-weight:700;`)}
         ${td(row.credit > 0 ? fmt(row.credit) : DASH, `color:${RED};font-weight:700;`)}
-        ${td(fmt(Math.abs(row.balance)), `color:${BLUE};font-weight:700;`)}
+        ${td(`${row.balance < -0.004 ? '-' : ''}${fmt(Math.abs(row.balance))}`, `color:${BLUE};font-weight:700;direction:ltr;`)}
       </tr>`];
       if (options.viewMode === 'detail') {
         for (const l of inv.lines) {
@@ -817,6 +817,9 @@ function renderAccountStatementHtml(options: {
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
+    thead { display: table-header-group; }
+    tfoot { display: table-row-group; }
+    tr, .sigs, .sig-box { break-inside: avoid; page-break-inside: avoid; }
     tbody td { color: #000000 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     thead th, tfoot td { color: #000000 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     thead th.th-green, tfoot td.tf-green { color: #14532d !important; }

@@ -4,6 +4,7 @@ import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { todayYmd } from '../utils/businessDate.js';
 import { ensureChequePolicyAccounts, getGlAccountIdByKey, GL_KEYS, resolveCashboxGlAccountId } from './glCoaService.js';
 import { insertBalancedJournal } from './glPostingService.js';
+import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 
 /**
  * رسوم الشيكات (قرار المحاسب 2026-12-22):
@@ -31,10 +32,13 @@ async function payFromCashbox(client: PoolClient, companyId: string, cashboxId: 
   if (String(box.rows[0].currency_code).toUpperCase() !== currency.toUpperCase()) fail('عملة الرسم يجب أن تطابق عملة الصندوق/الحساب المختار', 'VALIDATION');
   const next = round2(Number(box.rows[0].current_balance) - amount);
   await client.query(`UPDATE cashboxes SET current_balance=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [cashboxId, companyId, next]);
+  const ccy = String(currency || 'USD').trim().toUpperCase();
+  const rate = ccy === 'USD' ? 1 : (await getExchangeRateToUsdTx(client, companyId, ccy)) ?? 1;
+  const amountUsd = ccy === 'USD' ? round2(amount) : (rate > 0 && rate !== 1 ? round2(amount / rate) : 0);
   await client.query(
-    `INSERT INTO cashbox_movements (company_id, cashbox_id, movement_no, movement_type, direction, amount, currency_code, balance_after, source_type, source_id, source_no, description, created_by_user_id)
-     VALUES ($1,$2,$3,'ADJUSTMENT','OUT',$4,$5,$6,'CHECK_FEE',$7,$8,$9,$10)`,
-    [companyId, cashboxId, generateDocumentNo('MOV'), amount, currency, next, sourceId, sourceNo, description, userId]);
+    `INSERT INTO cashbox_movements (company_id, cashbox_id, movement_no, movement_type, direction, amount, currency_code, exchange_rate_to_usd, amount_usd, balance_after, source_type, source_id, source_no, description, created_by_user_id)
+     VALUES ($1,$2,$3,'ADJUSTMENT','OUT',$4,$5,$6,$7,$8,'CHECK_FEE',$9,$10,$11,$12)`,
+    [companyId, cashboxId, generateDocumentNo('MOV'), amount, ccy, rate, amountUsd, next, sourceId, sourceNo, description, userId]);
   return resolveCashboxGlAccountId(client, companyId, box.rows[0].account_kind ?? 'BANK');
 }
 

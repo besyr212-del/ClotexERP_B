@@ -160,7 +160,7 @@ export async function createExternalJob(
        SELECT $1, $2, fr.id, fr.item_id, fr.color_id, fr.length_m,
               COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg),
               fr.barcode,
-              NULLIF(btrim(fr.lot_no), ''),
+              NULLIF(btrim(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END)), ''),
               COALESCE(NULLIF(btrim(fi.design_no), ''), NULLIF(btrim(fi.supplier_code), ''), NULLIF(btrim(fi.internal_code), '')),
               NULLIF(btrim(fc.color_code), '')
          FROM fabric_rolls fr
@@ -378,7 +378,7 @@ export async function confirmExternalJob(
            sent_length_m    = $4,
            sent_barcode     = $5,
            sent_weight_kg   = COALESCE(ejl.sent_weight_kg, fr.actual_weight_kg, fr.calculated_weight_kg),
-           sent_lot_no      = COALESCE(ejl.sent_lot_no, NULLIF(btrim(fr.lot_no), '')),
+           sent_lot_no      = COALESCE(ejl.sent_lot_no, NULLIF(btrim(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END)), '')),
            sent_design_code = COALESCE(ejl.sent_design_code, COALESCE(NULLIF(btrim(fi.design_no), ''), NULLIF(btrim(fi.supplier_code), ''), NULLIF(btrim(fi.internal_code), ''))),
            sent_color_code  = COALESCE(ejl.sent_color_code, NULLIF(btrim(fc.color_code), ''))
        FROM fabric_rolls fr
@@ -703,12 +703,45 @@ export async function postExternalJobFee(
       serviceInvId = invIns.rows[0]?.id ?? null;
     }
     if (serviceInvId) {
-      await client.query(
+      const updBilling = await client.query(
         `UPDATE external_service_billing_lines
             SET status='INVOICED', invoice_id=$3
           WHERE company_id=$1 AND job_id=$2 AND status IN ('PENDING','PRICED')`,
         [companyId, jobId, serviceInvId],
       );
+      if ((updBilling.rowCount ?? 0) === 0) {
+        const jobSvcs = await client.query<{ id: string; basis: string; quantity: string; approved_quantity: string | null; unit_price: string | null; currency_code: string | null }>(
+          `SELECT id, basis, quantity::text, approved_quantity::text, unit_price::text, currency_code
+             FROM external_job_services
+            WHERE company_id=$1 AND job_id=$2`,
+          [companyId, jobId],
+        );
+        for (const sv of jobSvcs.rows) {
+          const pUnit = sv.basis === 'KG' ? 'KG' : sv.basis === 'FIXED' ? 'FIXED' : 'METER';
+          const qty = Number(sv.approved_quantity ?? sv.quantity) || 0;
+          const up = Number(sv.unit_price) || 0;
+          await client.query(
+            `INSERT INTO external_service_billing_lines
+               (company_id, supplier_id, job_id, job_service_id, pricing_unit, billing_basis, rolls, sent_qty, received_qty, accepted_qty, defective_qty, billable_qty, unit_price, currency_code, total, status, invoice_id, priced_by, priced_at)
+             VALUES ($1,$2,$3,$4,$5,'RECEIVED',$6,$7,$7,$7,0,$7,$8,$9,$10,'INVOICED',$11,$12,now())
+             ON CONFLICT DO NOTHING`,
+            [
+              companyId,
+              String(job.supplier_id),
+              jobId,
+              sv.id,
+              pUnit,
+              outRolls.length,
+              qty,
+              up,
+              sv.currency_code || feeCcy,
+              Math.round(qty * up * 100) / 100,
+              serviceInvId,
+              userId,
+            ],
+          );
+        }
+      }
     }
   }
 
@@ -1166,7 +1199,7 @@ export async function createProcessingExternalJob(
        SELECT $1, $2, fr.id, fr.item_id, fr.color_id, fr.length_m,
               COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg),
               fr.barcode,
-              NULLIF(btrim(fr.lot_no), ''),
+              NULLIF(btrim(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END)), ''),
               COALESCE(NULLIF(btrim(fi.design_no), ''), NULLIF(btrim(fi.supplier_code), ''), NULLIF(btrim(fi.internal_code), '')),
               NULLIF(btrim(fc.color_code), ''),
               'SENT'
@@ -1378,7 +1411,7 @@ export async function updateExternalJobDraftRolls(
        SELECT $1, $2, fr.id, fr.item_id, fr.color_id, fr.length_m,
               COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg),
               fr.barcode,
-              NULLIF(btrim(fr.lot_no), ''),
+              NULLIF(btrim(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END)), ''),
               COALESCE(NULLIF(btrim(fi.design_no), ''), NULLIF(btrim(fi.supplier_code), ''), NULLIF(btrim(fi.internal_code), '')),
               NULLIF(btrim(fc.color_code), '')
          FROM fabric_rolls fr

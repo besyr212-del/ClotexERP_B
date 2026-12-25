@@ -162,6 +162,24 @@ export async function confirmVoucher(id: string) {
   });
 }
 
+export async function endorseCheckAtomic(payload: {
+  checkId: string;
+  partyType: 'SUPPLIER' | 'CUSTOMER' | 'OTHER' | 'PARTNER';
+  partyId?: string | null;
+  partyName: string;
+  voucherDate?: string;
+  purpose?: VoucherPurpose;
+  description?: string | null;
+  notes?: string | null;
+  exchangeRateToUsd?: number;
+  convertToUsd?: boolean;
+}) {
+  return apiFetch<{ ok: boolean; data: VoucherRow & { cashboxId?: string } }>('/api/vouchers/endorse-check', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function cancelVoucher(id: string) {
   return apiFetch<{ ok: boolean; data: { id: string; status: string } }>(`/api/vouchers/${id}/cancel`, {
     method: 'PATCH',

@@ -335,6 +335,7 @@ const Topbar = () => {
         { labelKey: 'accountingReports', to: '/accounting-reports' },
         { labelKey: 'balanceSheet', to: '/balance-sheet' },
         { labelKey: 'custody', to: '/custody' },
+        { labelKey: 'accountingPeriodLock', to: '/accounting-period-lock' },
       ],
     },
     { labelKey: 'manufacturing', to: '/manufacturing', icon: Factory },

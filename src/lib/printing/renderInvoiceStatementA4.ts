@@ -516,8 +516,14 @@ export function renderInvoiceStatementA4Html(opts: {
     : `<td class="cell num strong">${formatAr(subtotalAmount)} ${escapeHtml(currency)}</td>`;
 
   const paidAmount = Math.max(0, Number(invoice.paidAmount ?? 0) || 0);
-  const remainingAmount = Math.max(0, invoiceFinalTotal - paidAmount);
+  const grossMetersAll = netMetersAll + returnedMetersAll;
+  const returnedShareAmount = returnedMetersAll > 0.0001 && grossMetersAll > 0.0001
+    ? Math.round((invoiceFinalTotal * Math.min(1, returnedMetersAll / grossMetersAll)) * 100) / 100
+    : 0;
+  const netAfterReturnsTotal = Math.max(0, Math.round((invoiceFinalTotal - returnedShareAmount) * 100) / 100);
+  const remainingAmount = Math.max(0, Math.round((netAfterReturnsTotal - paidAmount) * 100) / 100);
   const hasAdvancePayment = paidAmount > 0.0001;
+  const hasReturnsFinancial = returnedShareAmount > 0.0001;
   const financialHtml = hideFinancialColumns
     ? ''
     : `
@@ -532,15 +538,21 @@ export function renderInvoiceStatementA4Html(opts: {
             <td class="fin-value num">−${formatAr(discountAmount)} ${escapeHtml(currency)}</td>
           </tr>` : ''}
           ${taxAmount > 0 ? `<tr><td class="fin-label">${t('invoiceStatement.taxLabel')}</td><td class="fin-value num">${formatAr(taxAmount)} ${escapeHtml(currency)}</td></tr>` : ''}
-          <tr class="${hasAdvancePayment ? '' : 'financial-final'}">
+          <tr class="${hasAdvancePayment || hasReturnsFinancial ? '' : 'financial-final'}">
             <td class="fin-label">${t('invoiceStatement.finalTotal')}</td>
             <td class="fin-value num">${formatAr(invoiceFinalTotal)} ${escapeHtml(currency)}</td>
           </tr>
+          ${hasReturnsFinancial ? `
+          <tr>
+            <td class="fin-label">المرتجعات المعتمدة</td>
+            <td class="fin-value num">−${formatAr(returnedShareAmount)} ${escapeHtml(currency)}</td>
+          </tr>` : ''}
           ${hasAdvancePayment ? `
           <tr>
             <td class="fin-label">${t('invoiceStatement.advancePayment')}</td>
             <td class="fin-value num">−${formatAr(paidAmount)} ${escapeHtml(currency)}</td>
-          </tr>
+          </tr>` : ''}
+          ${hasAdvancePayment || hasReturnsFinancial ? `
           <tr class="financial-final">
             <td class="fin-label">${t('invoiceStatement.remainingToPay')}</td>
             <td class="fin-value num">${formatAr(remainingAmount)} ${escapeHtml(currency)}</td>

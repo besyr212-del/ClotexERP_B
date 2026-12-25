@@ -25,7 +25,7 @@ import {
   validateSaleInvoiceReceiptVoucher,
 } from '../services/salesInvoiceService.js';
 import { getExchangeRateToUsdTx } from '../services/exchangeRateService.js';
-import { createCheck } from '../services/checksService.js';
+import { createCheck, resolveActualChecksCashboxId } from '../services/checksService.js';
 import {
   VOUCHER_PURPOSES,
   mergeVoucherDescription,
@@ -182,6 +182,30 @@ async function ensureChecksCashbox(
   throw Object.assign(new Error('تعذّر إنشاء خزينة الشيكات تلقائياً'), { code: 'VALIDATION' });
 }
 
+/** يشتق طريقة الدفع الفعلية من نوع الصندوق المختار عند تركها CASH افتراضياً. */
+async function resolveEffectivePaymentMethod(
+  client: import('pg').PoolClient,
+  companyId: string,
+  cashboxId: string | null | undefined,
+  requested: z.infer<typeof paymentMethodSchema>,
+  lines?: ParsedVoucherLine[],
+): Promise<z.infer<typeof paymentMethodSchema>> {
+  if (lines && lines.length > 0 && lines.some((l) => l.paymentMethod === 'CHECK') && requested === 'CASH') {
+    return 'OTHER';
+  }
+  if (requested !== 'CASH') return requested;
+  const candidateBoxId = cashboxId ?? (lines && lines.length === 1 ? lines[0].cashboxId : null);
+  if (!candidateBoxId) return requested;
+  const box = await client.query<{ account_kind: string | null }>(
+    `SELECT account_kind FROM cashboxes WHERE id=$1 AND company_id=$2 LIMIT 1`,
+    [candidateBoxId, companyId],
+  );
+  if (String(box.rows[0]?.account_kind || '').toUpperCase() === 'BANK') {
+    return 'BANK';
+  }
+  return requested;
+}
+
 /** يستبدل بنود السند بالكامل (حذف ثم إعادة إدخال) — نمط نماذج البنود الفرعية
  * الموجود أصلاً بالمشروع (سطور الفاتورة مثلاً)، بسيط وآمن لعدد بنود صغير كهذا. */
 async function replaceVoucherLines(
@@ -202,7 +226,7 @@ async function replaceVoucherLines(
     const amountUsd = usdConverted ? computeUsd(line.amount, headerExchangeRateToUsd) : 0;
 
     let lineCashboxId = line.cashboxId ?? null;
-    if (!lineCashboxId) {
+    if (!lineCashboxId && !line.checkId) {
       if (!line.checkDetails || voucherType !== 'RECEIPT') {
         throw Object.assign(new Error('الصندوق مطلوب لكل بند'), { code: 'VALIDATION' });
       }
@@ -237,8 +261,8 @@ async function replaceVoucherLines(
     }
 
     if (line.checkId) {
-      const checkRow = await client.query<{ id: string; status: string; amount: string; used_in_voucher_line_id: string | null; check_kind: string }>(
-        `SELECT id, status, amount, used_in_voucher_line_id, check_kind FROM checks WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+      const checkRow = await client.query<{ id: string; status: string; amount: string; currency_code: string; used_in_voucher_line_id: string | null; check_kind: string }>(
+        `SELECT id, status, amount, currency_code, used_in_voucher_line_id, check_kind FROM checks WHERE id=$1 AND company_id=$2 FOR UPDATE`,
         [line.checkId, companyId],
       );
       if (!checkRow.rows.length) {
@@ -257,6 +281,12 @@ async function replaceVoucherLines(
       if (Math.abs(Number(check.amount) - line.amount) > LINE_SUM_EPS) {
         throw Object.assign(new Error('مبلغ البند يجب أن يساوي قيمة الشيك بالضبط'), { code: 'VALIDATION' });
       }
+      // QA13-08: استخدم خزينة الشيكات الفعلية التي استُلِم عليها هذا الشيك بعينه
+      const actualChecksBox = await resolveActualChecksCashboxId(client, companyId, check.id, check.currency_code, Number(check.amount));
+      if (!actualChecksBox) {
+        throw Object.assign(new Error('تعذّر تحديد خزينة الشيكات التي تحوي هذا الشيك'), { code: 'VALIDATION' });
+      }
+      lineCashboxId = actualChecksBox;
     }
 
     await client.query(
@@ -470,6 +500,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       const amountUsd = usdConverted ? computeUsd(d.amount, exchangeRateToUsd) : 0;
       const purpose: VoucherPurpose = d.purpose ?? 'INVOICE_PAYMENT';
       const description = mergeVoucherDescription(purpose, d.description);
+      const effectivePaymentMethod = await resolveEffectivePaymentMethod(client, companyId, d.cashboxId, d.paymentMethod, d.lines);
       const ins = await client.query(
         `INSERT INTO vouchers (
            company_id, voucher_no, voucher_type, voucher_date, cashbox_id, party_type, party_id, party_name,
@@ -494,9 +525,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
           currencyCode,
           exchangeRateToUsd,
           amountUsd,
-          d.lines && d.lines.length > 0 && d.lines.some((l) => l.paymentMethod === 'CHECK') && d.paymentMethod === 'CASH'
-            ? 'OTHER'
-            : d.paymentMethod,
+          effectivePaymentMethod,
           purpose,
           description,
           d.notes ?? null,
@@ -564,6 +593,177 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       const err = error as { code?: string; message?: string };
       if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
       if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      return sendError(reply, 500, ArabicErrors.server, 'SERVER');
+    } finally {
+      client.release();
+    }
+  });
+
+  /** QA13-08 & QA13-09: تظهير شيك مستلَم لمورد (أو طرف) وإنشاء وتأكيد سند الصرف ضمن معاملة ذرية واحدة
+   * مع استرجاع خزينة الشيكات الفعلية التي استُلِم عليها الشيك — يمنع أي مسودات SD يتيمة عند الفشل. */
+  const endorseCheckBody = z.object({
+    checkId: z.string().uuid(),
+    partyType: z.enum(['SUPPLIER', 'CUSTOMER', 'OTHER', 'PARTNER']).default('SUPPLIER'),
+    partyId: z.string().uuid().optional().nullable(),
+    partyName: z.string().trim().min(1, 'اسم الجهة مطلوب'),
+    voucherDate: z.string().optional(),
+    purpose: purposeSchema,
+    description: z.string().optional().nullable(),
+    notes: z.string().optional().nullable(),
+    exchangeRateToUsd: z.coerce.number().optional(),
+    convertToUsd: z.boolean().optional(),
+  });
+  app.post('/endorse-check', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const parsed = endorseCheckBody.safeParse(req.body);
+    if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const d = parsed.data;
+    if ((d.partyType === 'SUPPLIER' || d.partyType === 'CUSTOMER' || d.partyType === 'PARTNER') && !d.partyId) {
+      return sendError(reply, 400, 'يجب اختيار الجهة المستلمة للتظهير', 'VALIDATION');
+    }
+
+    const pool = getPool();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const chkRes = await client.query<{
+        id: string; check_no: string; bank_name: string; amount: string; currency_code: string;
+        status: string; check_kind: string; used_in_voucher_line_id: string | null;
+        party_type: string | null; party_id: string | null; party_name: string | null;
+      }>(
+        `SELECT id, check_no, bank_name, amount::text, currency_code, status, check_kind, used_in_voucher_line_id,
+                party_type, party_id, party_name
+           FROM checks WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+        [d.checkId, companyId],
+      );
+      if (!chkRes.rows.length) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 404, 'الشيك المحدَّد غير موجود', 'NOT_FOUND');
+      }
+      const chk = chkRes.rows[0];
+      if (chk.check_kind === 'OPENING') {
+        await client.query('ROLLBACK');
+        return sendError(reply, 400, 'الشيك الافتتاحي لا يُستخدم كوسيلة دفع — حصّله أو أرجعه من شاشة الشيكات', 'VALIDATION');
+      }
+      if (chk.status !== 'RECEIVED') {
+        await client.query('ROLLBACK');
+        return sendError(reply, 400, 'لا يمكن تظهير إلا شيك بحالة «مستلم وغير محصّل»', 'VALIDATION');
+      }
+      if (chk.used_in_voucher_line_id) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 400, 'هذا الشيك مُستخدَم بالفعل بسند دفع آخر', 'VALIDATION');
+      }
+      if (d.partyType === 'PARTNER') {
+        await assertActivePartnerForVoucher(client, companyId, d.partyId ?? null);
+      }
+
+      const amount = round2(Number(chk.amount));
+      const currencyCode = String(chk.currency_code || 'USD').trim().toUpperCase();
+      const { rate: exchangeRateToUsd, usdConverted } = await resolveVoucherRate(client, companyId, currencyCode, d);
+      const amountUsd = usdConverted ? computeUsd(amount, exchangeRateToUsd) : 0;
+      const actualChecksBox = await resolveActualChecksCashboxId(client, companyId, chk.id, currencyCode, amount);
+      if (!actualChecksBox) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 400, 'تعذّر تحديد خزينة الشيكات التي تحوي هذا الشيك', 'VALIDATION');
+      }
+
+      const vd = d.voucherDate || todayYmd();
+      const voucherNo = await generateSequentialDocumentNo(client, companyId, 'PAYMENT_VOUCHER');
+      const purpose: VoucherPurpose = d.purpose ?? 'INVOICE_PAYMENT';
+      const description = mergeVoucherDescription(purpose, d.description ?? `تظهير شيك رقم ${chk.check_no}`);
+
+      const ins = await client.query(
+        `INSERT INTO vouchers (
+           company_id, voucher_no, voucher_type, voucher_date, cashbox_id, party_type, party_id, party_name,
+           amount, currency_code, exchange_rate_to_usd, amount_usd,
+           payment_method, status, purpose, description, notes, created_by_user_id, usd_converted
+         ) VALUES ($1,$2,'PAYMENT',$3::date,NULL,$4,$5,$6,$7,$8,$9,$10,'OTHER','DRAFT',$11,$12,$13,$14,$15)
+         RETURNING id, voucher_no, voucher_type, voucher_date, party_type, party_id, party_name,
+                   amount, currency_code, exchange_rate_to_usd, amount_usd, payment_method, status, purpose, description, created_at`,
+        [companyId, voucherNo, vd, d.partyType, d.partyId ?? null, d.partyName.trim(), amount, currencyCode, exchangeRateToUsd, amountUsd, purpose, description, d.notes ?? null, userId, usdConverted],
+      );
+      const voucherId = ins.rows[0].id;
+
+      await replaceVoucherLines(
+        client, companyId, voucherId,
+        [{ cashboxId: actualChecksBox, paymentMethod: 'CHECK', amount, checkId: chk.id, transactionRef: chk.check_no }],
+        currencyCode, exchangeRateToUsd, 'PAYMENT', userId, usdConverted,
+      );
+
+      const confirmationLines = await loadVoucherConfirmationLines(client, companyId, voucherId);
+      await applyVoucherConfirmation(client, {
+        companyId,
+        voucherId,
+        voucherNo,
+        voucherDate: vd,
+        voucherType: 'PAYMENT',
+        amount,
+        currencyCode,
+        exchangeRateToUsd,
+        amountUsd,
+        usdConverted,
+        cashboxId: actualChecksBox,
+        partyType: d.partyType,
+        partyId: d.partyId ?? null,
+        partyName: d.partyName.trim(),
+        description,
+        userId,
+        lines: confirmationLines,
+      });
+
+      const lineId = confirmationLines[0]?.lineId;
+      const marked = await client.query(
+        `UPDATE checks SET status='PAID_OUT', used_in_voucher_line_id=$3, updated_at=now()
+          WHERE id=$1 AND company_id=$2 AND status='RECEIVED' RETURNING id`,
+        [chk.id, companyId, lineId],
+      );
+      if (!marked.rows.length) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 400, 'أحد الشيكات المُختارة لم يعد متاحاً للدفع به', 'VALIDATION');
+      }
+      const chkHist = await client.query<{ id: string }>(
+        `INSERT INTO check_status_history (check_id, from_status, to_status, note, changed_by_user_id)
+         VALUES ($1,'RECEIVED','PAID_OUT',$2,$3) RETURNING id`,
+        [chk.id, `تظهير بسند دفع ${voucherNo}`, userId],
+      );
+      if (chk.party_type === 'CUSTOMER' || chk.party_type === 'SUPPLIER') {
+        await recordPartyAuditEvent(client, {
+          companyId, userId, partyType: chk.party_type, partyId: chk.party_id, partyName: chk.party_name,
+          action: 'CHECK_ENDORSED', categoryGroup: 'FINANCIAL', entityType: 'check', entityId: chk.id,
+          referenceType: 'CHECK', referenceId: chk.id, referenceNo: chk.check_no, status: 'CONFIRMED',
+          amount, currencyCode,
+          description: `تظهير شيك رقم ${chk.check_no} (${chk.bank_name}) بسند ${voucherNo}`,
+          before: { status: 'RECEIVED' }, after: { status: 'PAID_OUT', voucherNo },
+          eventKey: `CHK_HIST:${chkHist.rows[0].id}`,
+        });
+      }
+      if ((d.partyType === 'CUSTOMER' || d.partyType === 'SUPPLIER') && (d.partyType !== chk.party_type || d.partyId !== chk.party_id)) {
+        await recordPartyAuditEvent(client, {
+          companyId, userId, partyType: d.partyType, partyId: d.partyId ?? null, partyName: d.partyName.trim(),
+          action: 'CHECK_ENDORSED', categoryGroup: 'FINANCIAL', entityType: 'check', entityId: chk.id,
+          referenceType: 'CHECK', referenceId: chk.id, referenceNo: chk.check_no, status: 'CONFIRMED',
+          amount, currencyCode,
+          description: `استلام شيك مظهّر رقم ${chk.check_no} (${chk.bank_name}) بسند ${voucherNo}`,
+          after: { status: 'PAID_OUT', checkNo: chk.check_no, voucherNo },
+          eventKey: `CHK_END_SUP:${chk.id}`,
+        });
+      }
+
+      await client.query(`UPDATE vouchers SET status='CONFIRMED', confirmed_at=now(), updated_at=now() WHERE id=$1 AND company_id=$2`, [voucherId, companyId]);
+      await insertAuditLog(client, {
+        companyId, userId, action: 'VOUCHER_CONFIRMED', entityType: 'voucher', entityId: voucherId,
+        details: { voucherNo, voucherType: 'PAYMENT', amount, currencyCode, checkId: chk.id, checkNo: chk.check_no, cashboxId: actualChecksBox, endorsedAtomic: true },
+      });
+
+      await client.query('COMMIT');
+      return reply.status(201).send({ ok: true, data: { ...ins.rows[0], status: 'CONFIRMED', cashboxId: actualChecksBox, lines: confirmationLines } });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      const err = error as { code?: string; message?: string };
+      if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      if (err?.code === 'GL_UNBALANCED') return sendError(reply, 400, err.message || 'قيد محاسبي غير متوازن', 'GL_UNBALANCED');
+      if (err?.code === '22P02') return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
       return sendError(reply, 500, ArabicErrors.server, 'SERVER');
     } finally {
       client.release();
@@ -957,25 +1157,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
           voucherNo: row.voucher_no,
           amount: Number(row.amount),
           currencyCode: voucherCurrencyCode,
-          ...(row.party_type === 'CUSTOMER' || row.party_type === 'SUPPLIER'
-            ? {
-                _partyAudit: true,
-                partyType: row.party_type,
-                partyId: row.party_id,
-                partyName: row.party_name,
-                activityType: 'VOUCHER_CONFIRMED',
-                categoryGroup: 'FINANCIAL',
-                referenceType: 'VOUCHER',
-                referenceId: id,
-                referenceNo: row.voucher_no,
-                status: 'CONFIRMED',
-                description: `${row.voucher_type === 'RECEIPT' ? 'اعتماد سند قبض' : 'اعتماد سند صرف'} رقم ${row.voucher_no} — ${row.amount} ${voucherCurrencyCode}`,
-                before: { status: 'DRAFT' },
-                after: { status: 'CONFIRMED', paymentMethod: row.payment_method, amount: Number(row.amount), currencyCode: voucherCurrencyCode },
-                eventKey: `VC_CF:${id}`,
-                approvedByUserId: userId,
-              }
-            : {}),
+          paymentMethod: row.payment_method,
         },
       });
       await client.query('COMMIT');

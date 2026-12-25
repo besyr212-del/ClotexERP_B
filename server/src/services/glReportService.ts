@@ -181,6 +181,9 @@ export async function getGlJournalLines(
               ) END,
               CASE WHEN jl.party_type = 'SUPPLIER' THEN (
                 SELECT s.name FROM suppliers s WHERE s.id = jl.party_id AND s.company_id = jl.company_id LIMIT 1
+              ) END,
+              CASE WHEN jl.party_type = 'PARTNER' THEN (
+                SELECT pa.name FROM partner_accounts pa WHERE pa.id = jl.party_id AND pa.company_id = jl.company_id LIMIT 1
               ) END
             ) AS party_name
      FROM journal_lines jl

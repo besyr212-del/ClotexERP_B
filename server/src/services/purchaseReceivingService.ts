@@ -292,13 +292,28 @@ export async function linkReceiptToInvoice(client: PoolClient, companyId: string
     const cost = Number(il.unit_cost);
     if (cost > 0) {
       for (const rid of rl.roll_ids) {
-        const roll = (await client.query<{ length_m: string; actual_weight_kg: string | null; entry_basis: string }>('SELECT length_m::text, actual_weight_kg::text, entry_basis FROM fabric_rolls WHERE id=$1 AND company_id=$2', [rid, companyId])).rows[0];
+        const roll = (await client.query<{ length_m: string; actual_weight_kg: string | null; entry_basis: string; status: string }>('SELECT length_m::text, actual_weight_kg::text, entry_basis, status FROM fabric_rolls WHERE id=$1 AND company_id=$2', [rid, companyId])).rows[0];
         if (!roll) continue;
         const len = Number(roll.length_m);
         const perM = roll.entry_basis === 'WEIGHT' ? cost : il.unit === 'meter' ? cost : il.unit === 'yard' ? cost / YARD : il.unit === 'kg' && roll.actual_weight_kg && len > 0 ? (cost * Number(roll.actual_weight_kg)) / len : null;
         await client.query('UPDATE fabric_rolls SET unit_cost=COALESCE($3, unit_cost), currency_code=COALESCE(currency_code,$4), purchase_invoice_no=$5, updated_at=now() WHERE id=$1 AND company_id=$2', [rid, companyId, perM, inv.currency_code, inv.invoice_no]);
+        await client.query(
+          `INSERT INTO inventory_movements (company_id, roll_id, movement_type, old_status, new_status, length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id)
+           VALUES ($1,$2,'STATUS_CHANGE',$3,$3,0,'PURCHASE_INVOICE',$4,$5,$6,$7)`,
+          [companyId, rid, roll.status || 'AVAILABLE', invoiceId, inv.invoice_no, `ربط الاستلام المعلّق بفاتورة الشراء ${inv.invoice_no}${perM !== null ? ` — التكلفة ${Math.round(perM * 10000) / 10000} ${inv.currency_code}` : ''}`, userId],
+        );
       }
       if (il.unit === 'kg') for (const lid of rl.yarn_lot_ids) await client.query('UPDATE yarn_lots SET unit_cost=$3, currency_code=$4, purchase_invoice_id=$5, purchase_invoice_line_id=$6, updated_at=now() WHERE id=$1 AND company_id=$2', [lid, companyId, cost, inv.currency_code, invoiceId, il.id]);
+    } else {
+      for (const rid of rl.roll_ids) {
+        const roll = (await client.query<{ status: string }>('SELECT status FROM fabric_rolls WHERE id=$1 AND company_id=$2', [rid, companyId])).rows[0];
+        if (!roll) continue;
+        await client.query(
+          `INSERT INTO inventory_movements (company_id, roll_id, movement_type, old_status, new_status, length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id)
+           VALUES ($1,$2,'STATUS_CHANGE',$3,$3,0,'PURCHASE_INVOICE',$4,$5,$6,$7)`,
+          [companyId, rid, roll.status || 'AVAILABLE', invoiceId, inv.invoice_no, `ربط الاستلام المعلّق بفاتورة الشراء ${inv.invoice_no}`, userId],
+        );
+      }
     }
   }
   await client.query(`UPDATE purchase_receipts SET invoice_id=$3, status='RECEIVED', linked_by_user_id=$4, linked_at=now() WHERE id=$1 AND company_id=$2`, [receiptId, companyId, invoiceId, userId]);

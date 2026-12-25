@@ -576,6 +576,21 @@ export const Depreciation = () => {
                             {t('cancel')}
                           </button>
                         </div>
+                      ) : record.status === 'CONFIRMED' && canApproveWaste ? (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm('هل تريد عكس وإلغاء مستند الإهلاك؟ سيُعاد المخزون ويُعكس القيد المحاسبي (6208 / 1130).')) {
+                                void handleCancel(record.id);
+                              }
+                            }}
+                            disabled={bus.act === record.id}
+                            className="text-xs px-2.5 py-1 rounded border border-rose-300 bg-rose-50 font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                          >
+                            عكس / إلغاء المستند
+                          </button>
+                        </div>
                       ) : (
                         <span className="text-xs text-slate-400">—</span>
                       )}

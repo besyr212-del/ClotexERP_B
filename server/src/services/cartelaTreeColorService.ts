@@ -155,12 +155,15 @@ export async function computeTreeColorSuggestions(db: Db, companyId: string, car
          JOIN fabric_items fi ON fi.id = r.item_id AND fi.company_id = r.company_id
          JOIN fabric_colors fc ON fc.id = r.color_id
         WHERE r.company_id = $1 AND r.status IN ('AVAILABLE','RESERVED')
+          AND r.length_m > 0
+          AND r.inspection_hold_ref IS NULL
+          AND COALESCE(r.inspection_disposition, 'GOOD') NOT IN ('SCRAP_PENDING', 'SCRAPPED', 'DEFECTIVE', 'REWORK', 'PENDING_DECISION')
           AND r.item_id = $2 AND fi.fabric_stage IS DISTINCT FROM 'RAW'
         GROUP BY 1, 2`, [companyId, effectiveItemId])).rows;
   } else {
     const matches = (await db.query(
       `SELECT fi.id, fi.name, ${commercialItemCodeSql('fi')} AS code, fi.fabric_stage AS stage,
-              (SELECT count(*)::int FROM fabric_rolls r WHERE r.company_id=fi.company_id AND r.item_id=fi.id AND r.status IN ('AVAILABLE','RESERVED')) AS rolls
+              (SELECT count(*)::int FROM fabric_rolls r WHERE r.company_id=fi.company_id AND r.item_id=fi.id AND r.status IN ('AVAILABLE','RESERVED') AND r.length_m > 0 AND r.inspection_hold_ref IS NULL AND COALESCE(r.inspection_disposition, 'GOOD') NOT IN ('SCRAP_PENDING', 'SCRAPPED', 'DEFECTIVE', 'REWORK', 'PENDING_DECISION')) AS rolls
          FROM fabric_items fi
         WHERE fi.company_id=$1 AND lower(btrim(fi.name))=lower($2) AND lower(${commercialItemCodeSql('fi')})=lower($3)
           AND fi.fabric_stage IS DISTINCT FROM 'RAW' AND fi.is_active
@@ -175,6 +178,9 @@ export async function computeTreeColorSuggestions(db: Db, companyId: string, car
            JOIN fabric_items fi ON fi.id = r.item_id AND fi.company_id = r.company_id
            JOIN fabric_colors fc ON fc.id = r.color_id
           WHERE r.company_id = $1 AND r.status IN ('AVAILABLE','RESERVED')
+            AND r.length_m > 0
+            AND r.inspection_hold_ref IS NULL
+            AND COALESCE(r.inspection_disposition, 'GOOD') NOT IN ('SCRAP_PENDING', 'SCRAPPED', 'DEFECTIVE', 'REWORK', 'PENDING_DECISION')
             AND r.item_id = $2 AND fi.fabric_stage IS DISTINCT FROM 'RAW'
           GROUP BY 1, 2`, [companyId, matches[0].id])).rows;
     }

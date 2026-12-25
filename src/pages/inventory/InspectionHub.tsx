@@ -259,19 +259,75 @@ function ApproveTab({ ask }: { ask: Ask }) {
 function DisposalTab({ ask, enums }: { ask: Ask; enums: A.InspEnums | null }) {
   const { showToast } = useToast(); const { has } = usePermissions();
   const [list, setList] = useState<A.PendingPiece[]>([]);
+  const [deciding, setDeciding] = useState<A.PendingPiece | null>(null);
+  const [selectedFate, setSelectedFate] = useState('SECOND_GRADE');
+  const [decideReason, setDecideReason] = useState('');
   const load = useCallback(() => { void A.pendingDefectPieces().then(setList).catch(() => undefined); }, []);
   useEffect(load, [load]);
-  const decide = async (p: A.PendingPiece) => {
-    const fate = await ask(`مصير ${p.barcode} (${Object.entries(enums?.fates ?? {}).map(([k, v]) => `${k}=${v}`).join('، ')}):`, p.fate, false); if (!fate) return;
-    const why = await ask('سبب القرار:'); if (!why) return;
-    try { await A.decidePiece(p.id, fate.trim(), why); showToast({ type: 'success', message: 'سُجّل القرار' }); load(); } catch (e) { showToast({ type: 'error', message: msg(e) }); }
+  const openDecide = (p: A.PendingPiece) => {
+    setDeciding(p);
+    setSelectedFate(p.fate || 'SECOND_GRADE');
+    setDecideReason('');
+  };
+  const submitDecide = async () => {
+    if (!deciding || !decideReason.trim()) return;
+    try {
+      await A.decidePiece(deciding.id, selectedFate, decideReason.trim());
+      showToast({ type: 'success', message: 'سُجّل القرار' });
+      setDeciding(null);
+      load();
+    } catch (e) { showToast({ type: 'error', message: msg(e) }); }
   };
   const scrap = async (p: A.PendingPiece) => { const why = await ask(`سبب اعتماد إتلاف ${p.barcode}:`); if (!why) return; try { await A.approveScrap(p.id, why); showToast({ type: 'success', message: 'اعتُمد الإتلاف' }); load(); } catch (e) { showToast({ type: 'error', message: msg(e) }); } };
   return <div className={card}><table className="w-full text-xs"><thead><tr className="text-slate-500"><th className="text-right">الباركود</th><th>الصنف</th><th>الطول</th><th>المصير الحالي</th><th>العيب</th><th>المسؤول</th><th>الإرسالية</th><th /></tr></thead><tbody>
     {list.map((p) => <tr key={p.id} className="border-t text-center"><td className="py-1 text-right font-mono">{p.barcode}</td><td>{p.item_name} {p.color_name}</td><td>{p.length_m}</td><td>{p.fate_label}</td><td>{p.defect_type}</td><td>{p.responsible_name}</td><td>{p.dispatch_no}</td>
-      <td className="space-x-1 space-x-reverse">{has('inspection.disposal.edit') && <button type="button" className={btn2} onClick={() => void decide(p)}>قرار</button>}{p.fate === 'SCRAP_PENDING' && has('inspection.disposal.approve') && <button type="button" className={btn2} onClick={() => void scrap(p)}>اعتماد الإتلاف</button>}</td></tr>)}
-    {!list.length && <tr><td colSpan={8} className="py-4 text-center text-slate-400">لا توجد أجزاء معيبة بانتظار قرار</td></tr>}</tbody></table></div>;
+      <td className="space-x-1 space-x-reverse">{has('inspection.disposal.edit') && <button type="button" className={btn2} onClick={() => openDecide(p)}>قرار</button>}{p.fate === 'SCRAP_PENDING' && has('inspection.disposal.approve') && <button type="button" className={btn2} onClick={() => void scrap(p)}>اعتماد الإتلاف</button>}</td></tr>)}
+    {!list.length && <tr><td colSpan={8} className="py-4 text-center text-slate-400">لا توجد أجزاء معيبة بانتظار قرار</td></tr>}</tbody></table>
+    {deciding && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl">
+        <div className="w-full max-w-md space-y-3 rounded-xl bg-white p-4 shadow-xl">
+          <div className="text-sm font-bold text-slate-800">تحديد مصير الجزء المعيب: <span className="font-mono">{deciding.barcode}</span></div>
+          <label className="block text-xs font-bold text-slate-700">
+            المصير
+            <select className={`${inp} mt-1 w-full`} value={selectedFate} onChange={(e) => setSelectedFate(e.target.value)}>
+              {Object.entries(enums?.fates ?? {
+                REMNANT: 'بواقي / فضلة',
+                SECOND_GRADE: 'درجة ثانية',
+                SCRAP_PENDING: 'تالف بانتظار الإتلاف',
+                REWORK: 'إعادة معالجة',
+                PENDING_DECISION: 'بانتظار قرار الإدارة',
+              }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </label>
+          <label className="block text-xs font-bold text-slate-700">
+            سبب القرار
+            <input className={`${inp} mt-1 w-full`} value={decideReason} onChange={(e) => setDecideReason(e.target.value)} placeholder="اكتب سبب القرار (3 أحرف على الأقل)" />
+          </label>
+          <div className="flex justify-end gap-2">
+            <button type="button" className={btn2} onClick={() => setDeciding(null)}>إلغاء</button>
+            <button type="button" className={btn} disabled={decideReason.trim().length < 3} onClick={() => void submitDecide()}>حفظ القرار</button>
+          </div>
+        </div>
+      </div>
+    )}
+  </div>;
 }
+
+const REPORT_TOTAL_LABELS: Record<string, string> = {
+  rolls_sent: 'عدد الأتواب المرسلة',
+  meters_sent: 'الأمتار المرسلة',
+  kg_sent: 'الوزن المرسل (كغ)',
+  rolls_inspected: 'الأتواب المفحوصة',
+  rolls_not_returned: 'أتواب لم تُرجع بعد',
+  good_meters: 'الأمتار السليمة',
+  defect_meters: 'الأمتار المعيبة',
+  variance_meters: 'الفرق (م)',
+  second_grade_meters: 'أمتار درجة ثانية',
+  rework_meters: 'أمتار إعادة معالجة',
+  defective_pending_decision: 'معيب بانتظار القرار',
+  defect_pct: 'نسبة العيب (%)',
+  receipts_pending_approval: 'إيصالات بانتظار الاعتماد',
+};
 
 /* ───── تقارير وتتبع ───── */
 function ReportsTab() {
@@ -286,7 +342,7 @@ function ReportsTab() {
     <div className="space-y-4">
       <div className={`${card} space-y-3`}>
         <div className="flex flex-wrap items-end gap-2"><label className="text-xs font-bold">من<DateInput value={q.from} onChange={(e) => setQ({ ...q, from: e.target.value })} className={`${inp} mt-1`} /></label><label className="text-xs font-bold">إلى<DateInput value={q.to} onChange={(e) => setQ({ ...q, to: e.target.value })} className={`${inp} mt-1`} /></label><button type="button" className={btn} onClick={() => void run()}>عرض</button></div>
-        {rep && <><div className="flex flex-wrap gap-3 text-xs">{Object.entries(rep.totals).map(([k, v]) => <span key={k} className="rounded bg-slate-100 px-2 py-1">{k}: <b>{v}</b></span>)}</div>
+        {rep && <><div className="flex flex-wrap gap-3 text-xs">{Object.entries(rep.totals).map(([k, v]) => <span key={k} className="rounded bg-slate-100 px-2 py-1">{REPORT_TOTAL_LABELS[k] ?? k}: <b>{v}</b></span>)}</div>
           <div className="grid gap-4 md:grid-cols-3">{grp('حسب نوع العيب', rep.byDefect)}{grp('حسب الجهة المسؤولة', rep.byResponsible)}{grp('حسب المصدر', rep.bySource)}</div></>}
       </div>
       <div className={`${card} space-y-2`}>

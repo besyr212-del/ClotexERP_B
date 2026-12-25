@@ -174,7 +174,7 @@ export async function receiveInspectionLines(client: PoolClient, companyId: stri
 // ───────────────────────── تسجيل نتيجة الفحص ─────────────────────────
 export const resultSchema = z.object({
   resultCode: z.enum(['OK', 'OK_TRIMMED', 'SPLIT', 'SECOND_GRADE', 'DEFECTIVE', 'REWORK', 'PENDING_DECISION']),
-  lengthAfterM: z.coerce.number().positive().optional(),
+  lengthAfterM: z.coerce.number().nonnegative().optional(),
   goodPieces: z.array(z.coerce.number().positive()).max(20).optional(),
   defectLengthM: z.coerce.number().nonnegative().optional(),
   weightAfterKg: z.coerce.number().positive().optional(),
@@ -202,7 +202,11 @@ export function planInspectionResult(lengthM: number, d: z.infer<typeof resultSc
       if (la >= L - EPS) throw err('الطول بعد الفحص يجب أن يكون أقل من الطول المستلم (وإلا فالنتيجة «سليم دون تعديل»)');
       defectM = round3(d.defectLengthM ?? L - la);
       if (!(defectM > EPS)) throw err('أدخل الأمتار المعيبة المقصوصة');
-      pieces = [{ kind: 'GOOD', length: la, fate: null, isOriginal: true }, { kind: 'DEFECT', length: defectM, fate: needFate('المقصوصة'), isOriginal: false }];
+      if (la <= EPS) {
+        pieces = [{ kind: 'DEFECT', length: defectM, fate: needFate('المقصوصة'), isOriginal: true }];
+      } else {
+        pieces = [{ kind: 'GOOD', length: la, fate: null, isOriginal: true }, { kind: 'DEFECT', length: defectM, fate: needFate('المقصوصة'), isOriginal: false }];
+      }
       break;
     }
     case 'SPLIT': {
@@ -277,9 +281,16 @@ export async function recordInspectionResult(client: PoolClient, companyId: stri
   // تحديث التوب الأصلي (يحتفظ بباركوده) ثم إنشاء الأجزاء الإضافية بباركودات محجوزة الآن (قبل أي طباعة)
   const first = plan.pieces[0];
   const dispo = (pc: PlannedPiece) => (pc.kind === 'GOOD' ? 'GOOD' : DISPOSITION_BY_FATE[pc.fate ?? 'PENDING_DECISION']);
+  const gradeOf = (disposition: string) =>
+    disposition === 'SECOND_GRADE' ? 'SECOND_GRADE'
+      : disposition === 'SCRAP_PENDING' || disposition === 'SCRAPPED' ? 'SCRAP'
+        : disposition === 'REWORK' ? 'REWORK'
+          : disposition === 'PENDING_DECISION' || disposition === 'DEFECTIVE' ? 'DEFECTIVE'
+            : 'FIRST';
+  const firstDispo = dispo(first);
   await client.query(
-    `UPDATE fabric_rolls SET length_m=$3, actual_weight_kg=$4, calculated_weight_kg=$5, inspection_disposition=$6, updated_at=now() WHERE id=$1 AND company_id=$2`,
-    [roll.id, companyId, first.length, wActual[0], wCalc[0], dispo(first)]);
+    `UPDATE fabric_rolls SET length_m=$3, actual_weight_kg=$4, calculated_weight_kg=$5, inspection_disposition=$6, quality_grade=$7, updated_at=now() WHERE id=$1 AND company_id=$2`,
+    [roll.id, companyId, first.length, wActual[0], wCalc[0], firstDispo, gradeOf(firstDispo)]);
   if (Math.abs(first.length - L) > EPS) {
     await client.query(`INSERT INTO inventory_movements (company_id, roll_id, movement_type, old_status, new_status, length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id)
       VALUES ($1,$2,'CUT','AVAILABLE','AVAILABLE',$3,'INSPECTION',$4,$5,$6,$7)`, [companyId, roll.id, round3(first.length - L), line.dispatch_id, line.dispatch_no, `فحص ${line.dispatch_no}: ${L} م ← ${first.length} م (${RESULT_LABELS[d.resultCode]})`, userId]);
@@ -334,7 +345,7 @@ export async function resetInspectionResult(client: PoolClient, companyId: strin
   const pieces = (await client.query('SELECT * FROM inspection_result_pieces WHERE line_id=$1 AND NOT voided ORDER BY seq', [lineId])).rows;
   for (const pc of pieces) {
     if (pc.is_original) {
-      await client.query('UPDATE fabric_rolls SET length_m=$3, actual_weight_kg=CASE WHEN actual_weight_kg IS NULL THEN NULL ELSE $4::numeric END, calculated_weight_kg=CASE WHEN calculated_weight_kg IS NULL THEN NULL ELSE $4::numeric END, inspection_disposition=NULL, updated_at=now() WHERE id=$1 AND company_id=$2',
+      await client.query(`UPDATE fabric_rolls SET length_m=$3, actual_weight_kg=CASE WHEN actual_weight_kg IS NULL THEN NULL ELSE $4::numeric END, calculated_weight_kg=CASE WHEN calculated_weight_kg IS NULL THEN NULL ELSE $4::numeric END, inspection_disposition=NULL, quality_grade='FIRST', updated_at=now() WHERE id=$1 AND company_id=$2`,
         [pc.roll_id, companyId, line.length_sent_m, line.weight_sent_kg]);
       if (Math.abs(Number(pc.length_m) - Number(line.length_sent_m)) > EPS) {
         await client.query(`INSERT INTO inventory_movements (company_id, roll_id, movement_type, old_status, new_status, length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id)
@@ -523,9 +534,15 @@ export async function decideInspectionPiece(client: PoolClient, companyId: strin
   const roll = (await client.query('SELECT status, inspection_hold_ref FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE', [pc.roll_id, companyId])).rows[0];
   if (roll.status === 'DAMAGED' || pc.scrap_approved_at) throw err('الجزء معدوم مسبقاً', 'INVALID_STATE');
   const rel = RELEASE_FATES.has(d.fate);
+  const grade =
+    d.fate === 'SECOND_GRADE' ? 'SECOND_GRADE'
+      : d.fate === 'SCRAP_PENDING' ? 'SCRAP'
+        : d.fate === 'REWORK' ? 'REWORK'
+          : d.fate === 'PENDING_DECISION' ? 'DEFECTIVE'
+            : 'FIRST';
   await client.query('UPDATE inspection_result_pieces SET fate=$2 WHERE id=$1', [pieceId, d.fate]);
-  await client.query(`UPDATE fabric_rolls SET inspection_disposition=$3, inspection_hold_ref=CASE WHEN $4 THEN NULL ELSE COALESCE(inspection_hold_ref,'قرار الإدارة') END, inspection_hold_at=CASE WHEN $4 THEN NULL ELSE COALESCE(inspection_hold_at, now()) END, updated_at=now() WHERE id=$1 AND company_id=$2`,
-    [pc.roll_id, companyId, DISPOSITION_BY_FATE[d.fate], rel]);
+  await client.query(`UPDATE fabric_rolls SET inspection_disposition=$3, quality_grade=$5, inspection_hold_ref=CASE WHEN $4 THEN NULL ELSE COALESCE(inspection_hold_ref,'قرار الإدارة') END, inspection_hold_at=CASE WHEN $4 THEN NULL ELSE COALESCE(inspection_hold_at, now()) END, updated_at=now() WHERE id=$1 AND company_id=$2`,
+    [pc.roll_id, companyId, DISPOSITION_BY_FATE[d.fate], rel, grade]);
   await insertAuditLog(client, { companyId, userId, action: 'INSPECTION_PIECE_DECIDED', entityType: 'inspection_dispatch', entityId: (await client.query('SELECT dispatch_id FROM inspection_dispatch_lines WHERE id=$1', [pc.line_id])).rows[0].dispatch_id,
     details: { reason: d.reason, before: { [`الجزء ${pc.barcode}`]: FATE_LABELS[pc.fate] ?? pc.fate }, after: { [`الجزء ${pc.barcode}`]: FATE_LABELS[d.fate] } } });
 }
@@ -540,7 +557,7 @@ export async function approveInspectionScrap(client: PoolClient, companyId: stri
   if (pc.scrap_approved_at) throw err('الإعدام معتمد مسبقاً', 'INVALID_STATE');
   const roll = (await client.query('SELECT status, length_m::float AS len FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE', [pc.roll_id, companyId])).rows[0];
   if (roll.status !== 'AVAILABLE') throw err(`حالة التوب ${pc.barcode} (${roll.status}) لا تسمح بالإعدام`, 'INVALID_STATE');
-  await client.query(`UPDATE fabric_rolls SET status='DAMAGED', inspection_disposition='SCRAPPED', inspection_hold_ref=NULL, inspection_hold_at=NULL, updated_at=now() WHERE id=$1 AND company_id=$2`, [pc.roll_id, companyId]);
+  await client.query(`UPDATE fabric_rolls SET status='DAMAGED', inspection_disposition='SCRAPPED', quality_grade='SCRAP', inspection_hold_ref=NULL, inspection_hold_at=NULL, updated_at=now() WHERE id=$1 AND company_id=$2`, [pc.roll_id, companyId]);
   await client.query(`INSERT INTO inventory_movements (company_id, roll_id, movement_type, old_status, new_status, length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id)
     VALUES ($1,$2,'DAMAGE','AVAILABLE','DAMAGED',0,'INSPECTION',$3,$4,$5,$6)`, [companyId, pc.roll_id, pc.line_id, pc.barcode, `اعتماد إعدام تالف ${roll.len} م — لا قيد محاسبي تلقائي. السبب: ${reason}`, userId]);
   await client.query('UPDATE inspection_result_pieces SET scrap_approved_by=$2, scrap_approved_at=now() WHERE id=$1', [pieceId, userId]);

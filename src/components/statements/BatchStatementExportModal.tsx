@@ -136,7 +136,7 @@ export function BatchStatementExportModal({
   const fallbackFrom = defaultFromDate || fallbackTo;
 
   const [rows, setRows] = useState<BatchRow[]>([
-    { id: makeRowId(), partyId: initialPartyId || parties[0]?.id || '', mode: 'full', fromDate: fallbackFrom, toDate: fallbackTo, currency: '' },
+    { id: makeRowId(), partyId: initialPartyId || '', mode: 'full', fromDate: fallbackFrom, toDate: fallbackTo, currency: '' },
   ]);
   const [globalMode, setGlobalMode] = useState<StatementPeriodMode>('full');
   const [globalFrom, setGlobalFrom] = useState(fallbackFrom);
@@ -308,11 +308,9 @@ export function BatchStatementExportModal({
   };
 
   const addRow = () => {
-    const pid = parties[0]?.id || '';
-    const rg = rangesByParty[pid];
     setRows((current) => [
       ...current,
-      { id: makeRowId(), partyId: pid, mode: 'full', fromDate: rg?.fullFrom ?? fallbackFrom, toDate: rg?.fullTo ?? fallbackTo, currency: '' },
+      { id: makeRowId(), partyId: '', mode: 'full', fromDate: fallbackFrom, toDate: fallbackTo, currency: '' },
     ]);
   };
 

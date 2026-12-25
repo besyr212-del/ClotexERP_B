@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '../../lib/api/client';
 import type { CheckDto } from '../../lib/api/checksApi';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
-import { createVoucher, confirmVoucher } from '../../lib/api/vouchersApi';
+import { endorseCheckAtomic } from '../../lib/api/vouchersApi';
 import { SmartPartySearch } from '../SmartPartySearch';
 
 const Shell = ({ title, children, testId }: { title: string; children: React.ReactNode; testId: string }) => (
@@ -16,7 +16,7 @@ const Shell = ({ title, children, testId }: { title: string; children: React.Rea
 const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 const today = () => new Date().toISOString().slice(0, 10);
 
-/** تظهير شيك لمورد: يُنشئ سند دفع بالشيك ويؤكده (يصبح الشيك «مظهّر» ويُخصم من ذمة المورد). */
+/** تظهير شيك لمورد: يُنشئ سند دفع بالشيك ويؤكده ضمن معاملة ذرية واحدة (يصبح الشيك «مظهّر» ويُخصم من ذمة المورد). */
 export function EndorseModal(props: { check: CheckDto; suppliers: ApiSupplier[]; checksBoxId: string | null; onClose: () => void; onDone: () => void; onError: (m: string) => void }) {
   const { check } = props;
   const [supplierId, setSupplierId] = useState('');
@@ -41,15 +41,17 @@ export function EndorseModal(props: { check: CheckDto; suppliers: ApiSupplier[];
 
   const submit = async () => {
     if (!supplier) return props.onError('اختر المورد');
-    if (!props.checksBoxId) return props.onError('لا توجد خزينة شيكات مُعرَّفة');
     setBusy(true);
     try {
-      const v = await createVoucher({
-        voucherType: 'PAYMENT', voucherDate: delivery, partyType: 'SUPPLIER', partyId: supplier.id, partyName: supplier.name, amount, currencyCode: check.currency_code, paymentMethod: 'OTHER',
-        description: `تظهير شيك ${check.check_no}${receiver ? ' — المستلم: ' + receiver : ''}`, notes: notes || null,
-        lines: [{ cashboxId: props.checksBoxId, paymentMethod: 'CHECK', amount, checkId: check.id }],
-      } as never);
-      await confirmVoucher(v.data.id);
+      await endorseCheckAtomic({
+        checkId: check.id,
+        partyType: 'SUPPLIER',
+        partyId: supplier.id,
+        partyName: supplier.name,
+        voucherDate: delivery,
+        description: `تظهير شيك ${check.check_no}${receiver ? ' — المستلم: ' + receiver : ''}`,
+        notes: notes || null,
+      });
       props.onDone();
     } catch (e) { props.onError(e instanceof Error ? e.message : 'تعذّر التظهير'); } finally { setBusy(false); }
   };

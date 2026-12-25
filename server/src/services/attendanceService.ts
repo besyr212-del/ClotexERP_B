@@ -340,6 +340,13 @@ export async function computeMonthlyAttendanceSummaries(
   for (const emp of employeesRes.rows) {
     const approved = approvedByEmployee.get(emp.id);
     if (approved) {
+      const actualPresentRes = await pool.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM attendance_daily_records
+          WHERE company_id=$1 AND employee_id=$2
+            AND EXTRACT(MONTH FROM attendance_date) = $3 AND EXTRACT(YEAR FROM attendance_date) = $4
+            AND (check_in_time IS NOT NULL OR check_out_time IS NOT NULL)`,
+        [companyId, emp.id, periodMonth, periodYear],
+      );
       results.push({
         employeeId: emp.id,
         employeeCode: emp.employee_code,
@@ -347,7 +354,7 @@ export async function computeMonthlyAttendanceSummaries(
         periodMonth,
         periodYear,
         status: 'APPROVED',
-        daysPresent: approved.days_present,
+        daysPresent: actualPresentRes.rows[0]?.cnt ?? 0,
         totalHours: Number(approved.total_hours),
         totalLateMinutes: Number(approved.total_late_minutes),
         totalPermissionMinutes: Number(approved.total_permission_minutes),

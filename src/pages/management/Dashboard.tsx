@@ -78,6 +78,8 @@ export function MetricsDashboard({ m, linked, prefs, attention, analytics, liqui
   m: BranchMetrics; linked: boolean; prefs: DashPrefs | null; attention?: AttentionCounts | null; analytics?: Analytics | null; liquidity?: LiquidityForecast | null;
   onTab: (t: string) => void; branchId?: string; scope: api.Scope;
 }) {
+  const isTr = (i18n.language || '').startsWith('tr');
+  const L = (arText: string, trText: string) => (isTr ? trText : arText);
   const { sections, hidden } = applyPrefs(prefs);
   const show = (id: string) => !hidden.has(id);
   const cust = m.balances.customers, sup = m.balances.suppliers;
@@ -92,16 +94,16 @@ export function MetricsDashboard({ m, linked, prefs, attention, analytics, liqui
 
   const body: Record<string, ReactNode[]> = {
     summary: [
-      show('sales') && <Tile key="sales" label="المبيعات (الفترة)" href="/invoices/sales" tone={salesTone(m.sales.current, m.sales.previous)} wide={m.sales.current.length > 1} hint={hasData(m.sales.previous) ? 'مقارنة بالفترة السابقة' : 'لا مقارنة: لا مبيعات سابقة'}><MoneyLines rows={m.sales.current} deltaAgainst={m.sales.previous} /></Tile>,
-      show('salesMeters') && <Tile key="salesMeters" label="المبيعات بالمتر (الفترة)" href="/invoices/sales" tone={m.sales.quantity.current.meters > m.sales.quantity.previous.meters && m.sales.quantity.previous.meters > 0 ? 'good' : 'neutral'} hint={`${m.sales.quantity.current.invoices} فاتورة${m.sales.quantity.current.kg > 0 ? ` · بالكيلو: ${nf(m.sales.quantity.current.kg, 1)} كغ` : ''}${m.sales.quantity.previous.meters > 0 ? '' : ' · لا مقارنة: لا مبيعات سابقة'}`}>
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2"><span className="num text-[.98rem] font-extrabold">{nf(m.sales.quantity.current.meters, 1)}<span className="u">م</span></span>
+      show('sales') && <Tile key="sales" label={L('المبيعات (الفترة)', 'Satışlar (Dönem)')} href="/invoices/sales" tone={salesTone(m.sales.current, m.sales.previous)} wide={m.sales.current.length > 1} hint={hasData(m.sales.previous) ? L('مقارنة بالفترة السابقة', 'Önceki dönemle karşılaştırma') : L('لا مقارنة: لا مبيعات سابقة', 'Karşılaştırma yok: önceki satış yok')}><MoneyLines rows={m.sales.current} deltaAgainst={m.sales.previous} /></Tile>,
+      show('salesMeters') && <Tile key="salesMeters" label={L('المبيعات بالمتر (الفترة)', 'Metre Satışları (Dönem)')} href="/invoices/sales" tone={m.sales.quantity.current.meters > m.sales.quantity.previous.meters && m.sales.quantity.previous.meters > 0 ? 'good' : 'neutral'} hint={`${m.sales.quantity.current.invoices} ${L('فاتورة', 'fatura')}${m.sales.quantity.current.kg > 0 ? ` · ${L('بالكيلو', 'kg')}: ${nf(m.sales.quantity.current.kg, 1)} kg` : ''}`}>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2"><span className="num text-[.98rem] font-extrabold">{nf(m.sales.quantity.current.meters, 1)}<span className="u">{isTr ? 'm' : 'م'}</span></span>
           {m.sales.quantity.previous.meters > 0 && (() => { const d = ((m.sales.quantity.current.meters - m.sales.quantity.previous.meters) / m.sales.quantity.previous.meters) * 100; return <span className={`text-[.68rem] font-bold ${d >= 0 ? 'cx-up' : 'cx-down'}`}>{d >= 0 ? '▲' : '▼'} {nf(Math.abs(d), 1)}%</span>; })()}</div>
       </Tile>,
-      show('purchases') && <Tile key="purchases" label="المشتريات (الفترة)" href="/invoices/purchases" wide={m.purchases.current.length > 1} hint={hasData(m.purchases.previous) ? 'مقارنة بالفترة السابقة' : undefined}><MoneyLines rows={m.purchases.current} deltaAgainst={m.purchases.previous} /></Tile>,
-      show('cash') && <Tile key="cash" label="أرصدة الصناديق (الآن)" href="/treasury/safes" wide={m.cash.length > 1}><MoneyLines rows={m.cash} /></Tile>,
-      show('receipts') && <Tile key="receipts" label="المقبوضات (الفترة)" href="/treasury/log" tone="neutral" wide={rcpt.length > 1} hint={analytics ? undefined : 'جارٍ التحميل…'}><MoneyLines rows={money(rcpt)} deltaAgainst={rcptPrev} /></Tile>,
-      show('payments') && <Tile key="payments" label="المدفوعات (الفترة)" href="/treasury/log" tone="neutral" wide={pay.length > 1} hint={analytics ? undefined : 'جارٍ التحميل…'}><MoneyLines rows={money(pay)} deltaAgainst={payPrev} /></Tile>,
-      show('cheques') && <Tile key="cheques" label={`شيكات قيد التحصيل (${m.cheques.pending})`} href="/treasury/checks-vault" tone={m.cheques.overdue ? 'bad' : 'neutral'} wide={m.cheques.pendingByCurrency.length > 1} hint={m.cheques.overdue ? `منها متأخر: ${m.cheques.overdue}` : undefined}><MoneyLines rows={m.cheques.pendingByCurrency} /></Tile>,
+      show('purchases') && <Tile key="purchases" label={L('المشتريات (الفترة)', 'Alımlar (Dönem)')} href="/invoices/purchases" wide={m.purchases.current.length > 1} hint={hasData(m.purchases.previous) ? L('مقارنة بالفترة السابقة', 'Önceki dönemle karşılaştırma') : undefined}><MoneyLines rows={m.purchases.current} deltaAgainst={m.purchases.previous} /></Tile>,
+      show('cash') && <Tile key="cash" label={L('أرصدة الصناديق (الآن)', 'Kasa Bakiyeleri (Şimdi)')} href="/treasury/safes" wide={m.cash.length > 1}><MoneyLines rows={m.cash} /></Tile>,
+      show('receipts') && <Tile key="receipts" label={L('المقبوضات (الفترة)', 'Tahsilatlar (Dönem)')} href="/treasury/log" tone="neutral" wide={rcpt.length > 1} hint={analytics ? undefined : L('جارٍ التحميل…', 'Yükleniyor…')}><MoneyLines rows={money(rcpt)} deltaAgainst={rcptPrev} /></Tile>,
+      show('payments') && <Tile key="payments" label={L('المدفوعات (الفترة)', 'Ödemeler (Dönem)')} href="/treasury/log" tone="neutral" wide={pay.length > 1} hint={analytics ? undefined : L('جارٍ التحميل…', 'Yükleniyor…')}><MoneyLines rows={money(pay)} deltaAgainst={payPrev} /></Tile>,
+      show('cheques') && <Tile key="cheques" label={`${L('شيكات قيد التحصيل', 'Tahsildeki Çekler')} (${m.cheques.pending})`} href="/treasury/checks-vault" tone={m.cheques.overdue ? 'bad' : 'neutral'} wide={m.cheques.pendingByCurrency.length > 1} hint={m.cheques.overdue ? `${L('منها متأخر', 'Gecikmiş')}: ${m.cheques.overdue}` : undefined}><MoneyLines rows={m.cheques.pendingByCurrency} /></Tile>,
     ],
     attention: [
       show('alertsHigh') && <Tile key="alertsHigh" label="تنبيهات عالية الأهمية" tone={count(attention?.highAlerts ?? 0, true)} value={attention?.highAlerts ?? '—'} hint="مركز التنبيهات" />,

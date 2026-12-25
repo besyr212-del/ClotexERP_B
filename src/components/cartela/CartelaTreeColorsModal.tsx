@@ -78,7 +78,7 @@ export function TaxonomyAuditModal({ scope, onClose }: {
   );
 }
 
-const stockText = (c: { stockRolls: number; stockMeters: number }) => `${c.stockRolls} توب — ${Math.round(c.stockMeters * 100) / 100} م`;
+const stockText = (c: { stockRolls: number; stockMeters: number }) => `${c.stockRolls} توب — ${Number(c.stockMeters || 0).toFixed(2)} م`;
 
 /**
  * نافذة «اقتراح الألوان الفرعية» (واحدة لكل الشاشات: بعد التوليد، داخل الكارتيلة، المكتبة، التنبيهات، ربط الخارجية).

@@ -43,7 +43,7 @@ export function totalsOf(rolls: Pick<ZoneRoll, 'length_m' | 'weight_kg' | 'entry
   return {
     count: rolls.length,
     meters: r2(rolls.reduce((s, r) => s + (r.entry_basis === 'WEIGHT' ? 0 : Number(r.length_m ?? 0)), 0)),
-    weightKg: r2(rolls.reduce((s, r) => s + (r.entry_basis === 'WEIGHT' ? Number(r.length_m ?? 0) : 0), 0)),
+    weightKg: r2(rolls.reduce((s, r) => s + (r.entry_basis === 'WEIGHT' ? Number(r.length_m ?? 0) : Number(r.weight_kg ?? 0)), 0)),
   };
 }
 
@@ -59,13 +59,14 @@ export async function setZonesEnabled(db: Db, companyId: string, warehouseId: st
   return { warehouseId, zonesEnabled: enabled };
 }
 
-/** ملخص المستودع: العنابر مع عدد الأتواب/الأمتار، وعدد «غير محدد». */
+/** ملخص المستودع: العنابر مع عدد الأتواب/الأمتار/الأوزان، وعدد «غير محدد». */
 export async function zoneSummary(db: Db, companyId: string, warehouseId: string) {
   const wh = await loadWarehouse(db, companyId, warehouseId);
   const zones = await db.query(
     `SELECT wl.id, wl.code, wl.name, wl.is_active,
             COUNT(fr.id) FILTER (WHERE fr.status IN ${ASSIGNABLE})::int AS rolls,
-            COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END) FILTER (WHERE fr.status IN ${ASSIGNABLE}), 0)::float AS meters
+            COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END) FILTER (WHERE fr.status IN ${ASSIGNABLE}), 0)::float AS meters,
+            COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, 0) END) FILTER (WHERE fr.status IN ${ASSIGNABLE}), 0)::float AS weight_kg
        FROM warehouse_locations wl
        LEFT JOIN fabric_rolls fr ON fr.location_id = wl.id AND fr.company_id = wl.company_id
       WHERE wl.warehouse_id = $1 AND wl.company_id = $2
@@ -73,11 +74,14 @@ export async function zoneSummary(db: Db, companyId: string, warehouseId: string
     [warehouseId, companyId],
   );
   const un = await db.query(
-    `SELECT COUNT(*)::int AS rolls, COALESCE(SUM(CASE WHEN entry_basis='WEIGHT' THEN 0 ELSE length_m END),0)::float AS meters FROM fabric_rolls
+    `SELECT COUNT(*)::int AS rolls,
+            COALESCE(SUM(CASE WHEN entry_basis='WEIGHT' THEN 0 ELSE length_m END),0)::float AS meters,
+            COALESCE(SUM(CASE WHEN entry_basis='WEIGHT' THEN length_m ELSE COALESCE(actual_weight_kg, calculated_weight_kg, 0) END),0)::float AS weight_kg
+       FROM fabric_rolls
       WHERE company_id = $1 AND warehouse_id = $2 AND location_id IS NULL AND status IN ${ASSIGNABLE}`,
     [companyId, warehouseId],
   );
-  return { warehouseId, warehouseName: wh.name, zonesEnabled: wh.zones_enabled, zones: zones.rows, unassigned: un.rows[0] as { rolls: number; meters: number } };
+  return { warehouseId, warehouseName: wh.name, zonesEnabled: wh.zones_enabled, zones: zones.rows, unassigned: un.rows[0] as { rolls: number; meters: number; weight_kg: number } };
 }
 
 /** تنبيه المتابعة: المستودعات المفعَّلة فيها أتواب بلا عنبر (لا يوقف أي عملية). */

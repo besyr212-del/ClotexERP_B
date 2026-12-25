@@ -1524,7 +1524,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                             {c.color_code ? `${c.color_code} — ` : ''}{c.name_ar || c.color_code}
                             {' — '}
                             {Number(c.roll_count) > 0
-                              ? `${c.roll_count} توب — ${Number(c.total_meters).toFixed(0)} م`
+                              ? `${c.roll_count} توب — ${Number(c.total_meters).toFixed(2)} م`
                               : 'من شجرة التصنيفات'}
                           </option>
                         ))}

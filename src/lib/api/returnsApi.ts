@@ -246,6 +246,12 @@ export async function cancelReturn(id: string, cancellationReason?: string | nul
   });
 }
 
+export async function deleteReturn(id: string) {
+  return apiFetch<{ ok: boolean; data: { id: string; deleted: boolean } }>(`/api/returns/${id}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function listEligibleSalesInvoices(params: {
   search?: string;
   customerId?: string;

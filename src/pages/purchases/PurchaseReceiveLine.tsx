@@ -52,8 +52,12 @@ export function PurchaseReceiveLine() {
   const canOver = user?.role === 'admin' || user?.role === 'manager';
 
   // شجرة التصنيف حسب نوع القماش المختار، وإلا نوع المستودع
+  const [treeLoading, setTreeLoading] = useState(true);
   const treeStage: '' | 'RAW' | 'FINISHED' = fabricStage || (warehouses.find((w) => w.id === warehouseId)?.fabric_stage ?? '');
-  const loadTree = useCallback(async () => { try { setTree(await getCategoryTree(treeStage)); } catch { /* يبقى فارغاً */ } }, [treeStage]);
+  const loadTree = useCallback(async () => {
+    setTreeLoading(true);
+    try { setTree(await getCategoryTree(treeStage)); } catch { /* يبقى فارغاً */ } finally { setTreeLoading(false); }
+  }, [treeStage]);
   useEffect(() => { void loadTree(); }, [loadTree]);
   useEffect(() => {
     if (!invoiceId) return;
@@ -187,13 +191,13 @@ export function PurchaseReceiveLine() {
         <b className="text-lg">إضافة توب</b>
         <div className="grid gap-2 sm:grid-cols-6">
           <label className="text-xs font-bold text-slate-600 sm:col-span-2">الباركود<div className="mt-1 flex gap-1.5"><input value={barcode} onChange={(e) => setBarcode(e.target.value)} className={`${inp} font-mono font-normal`} dir="ltr" /><button type="button" onClick={() => void genBarcode()} className="shrink-0 rounded-lg border bg-slate-50 px-2" aria-label="توليد باركود"><Wand2 className="h-4 w-4" /></button></div></label>
-          <label className="text-xs font-bold text-slate-600">{byWeight ? 'الوزن (كغ)' : 'الطول (م)'}<input ref={qtyRef} type="number" min="0" step="0.01" value={qty} onChange={(e) => setQty(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addRoll(); } }} className={`${inp} mt-1 font-mono font-normal`} dir="ltr" autoFocus /></label>
+          <label className="text-xs font-bold text-slate-600">{byWeight ? 'الوزن (كغ)' : 'الطول (م)'}<input ref={qtyRef} type="number" min="0" step="0.01" value={qty} onChange={(e) => setQty(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (!treeLoading) addRoll(); } }} className={`${inp} mt-1 font-mono font-normal`} dir="ltr" autoFocus /></label>
           {!byWeight && <label className="text-xs font-bold text-slate-600">الوزن (كغ) <span className="font-normal text-slate-400">اختياري</span><input type="number" min="0" step="0.01" value={weight} onChange={(e) => setWeight(e.target.value)} className={`${inp} mt-1 font-mono font-normal`} dir="ltr" /></label>}
           <label className="text-xs font-bold text-slate-600">اللوط<input value={lot} onChange={(e) => setLot(e.target.value)} className={`${inp} mt-1 font-normal`} /></label>
           <label className="text-xs font-bold text-slate-600">العرض (سم) <span className="font-normal text-slate-400">معلومة</span><input type="number" min="0" value={widthCm} onChange={(e) => setWidthCm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
           <label className="text-xs font-bold text-slate-600">gsm <span className="font-normal text-slate-400">معلومة</span><input type="number" min="0" value={gsm} onChange={(e) => setGsm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
         </div>
-        <button type="button" onClick={addRoll} className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700"><Plus className="h-4 w-4" />إضافة للقائمة (Enter)</button>
+        <button type="button" disabled={treeLoading} onClick={addRoll} className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">{treeLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}{treeLoading ? 'جاري تحميل التصنيفات...' : 'إضافة للقائمة (Enter)'}</button>
         {byWeight && <p className="text-xs font-bold text-emerald-700">الاستلام بالكيلو: الكمية هي الوزن نفسه ولا يُسجَّل متر؛ العرض وgsm معلومات فقط.</p>}
       </section>
 

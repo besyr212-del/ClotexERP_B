@@ -84,7 +84,7 @@ export function SmartPartySearch<T extends SmartPartyOption>({
     return source
       .map((option) => {
         const name = partyName(option);
-        const rank = fetchOptions ? 1 : matchRank(q, [name, option.phone, option.mobile, option.email, option.contactEmail, option.code, option.address]);
+        const rank = matchRank(q, [name, option.phone, option.mobile, option.email, option.contactEmail, option.code, option.address]);
         if (rank === null) return null;
         return { option, rank, name };
       })

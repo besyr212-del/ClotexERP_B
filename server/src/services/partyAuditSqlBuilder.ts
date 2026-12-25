@@ -3454,7 +3454,9 @@ export function summarizeFromAggRows(rows: AggDbRow[], canSeeCost: boolean): Par
       st !== 'DRAFT' &&
       st !== 'VOIDED' &&
       st !== 'CANCELLED' &&
-      st !== 'DELETED'
+      st !== 'DELETED' &&
+      act !== 'VOUCHER_CREATED' &&
+      !act.endsWith('_CREATED')
     ) {
       const cur = byCurrency.get(r.currency_code) ?? { currencyCode: r.currency_code, totalAmount: 0, count: 0 };
       cur.totalAmount = Math.round((cur.totalAmount + Number(r.amt_sum)) * 100) / 100;

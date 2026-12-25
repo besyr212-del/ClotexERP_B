@@ -239,8 +239,13 @@ function DetailPanel({ d, onClose, onChanged, toast }: { d: CustodyDetail; onClo
   const [showAudit, setShowAudit] = useState(false);
   const [showStmt, setShowStmt] = useState(false);
 
-  useEffect(() => { listCashboxes({ active: true, currency: ccy }).then((r) => setCashboxes(r.data)).catch(() => undefined); }, [ccy]);
-  const run = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); toast(ok); await onChanged(); } catch (e) { toast(errMsg(e), 'error'); } };
+  const reloadCashboxes = useCallback(() => {
+    void listCashboxes({ active: true, currency: ccy }).then((r) => setCashboxes(r.data)).catch(() => undefined);
+  }, [ccy]);
+  useEffect(() => { reloadCashboxes(); }, [reloadCashboxes]);
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    try { await fn(); toast(ok); await Promise.all([onChanged(), Promise.resolve(reloadCashboxes())]); } catch (e) { toast(errMsg(e), 'error'); }
+  };
 
   const submitCash = async () => {
     if (!cash.kind) return;
@@ -272,12 +277,29 @@ function DetailPanel({ d, onClose, onChanged, toast }: { d: CustodyDetail; onClo
     } catch (e) { toast(errMsg(e), 'error'); }
   };
 
-  // كشف العهدة (مستقل لكل عهدة): الصرف مدين، الإعادة/التسويات المعتمدة دائن
+  // كشف العهدة (مستقل لكل عهدة): الصرف مدين، الإعادة/التسويات المعتمدة دائن — ترتيب فعلي بالطابع الزمني أولاً داخل اليوم الواحد
   const ledger = useMemo(() => {
-    const rows: Array<{ date: string; type: string; ref: string; debit: number; credit: number; reversed?: boolean }> = [];
-    for (const m of d.movements) rows.push({ date: m.movement_date?.slice(0, 10), type: m.kind === 'DISBURSEMENT' ? 'صرف' : 'إعادة المتبقي', ref: m.voucher_no ?? '', debit: m.kind === 'DISBURSEMENT' ? Number(m.amount) : 0, credit: m.kind === 'RETURN' ? Number(m.amount) : 0, reversed: m.status === 'REVERSED' });
-    for (const s of d.settlements) if (s.status === 'APPROVED') rows.push({ date: s.settlement_date?.slice(0, 10), type: 'تسوية', ref: s.settlement_no, debit: 0, credit: Number(s.total_amount) - Number(s.excess_amount) });
-    rows.sort((a, b) => a.date.localeCompare(b.date));
+    const rows: Array<{ date: string; ts: string; order: number; type: string; ref: string; debit: number; credit: number; reversed?: boolean }> = [];
+    for (const m of d.movements) rows.push({
+      date: m.movement_date?.slice(0, 10),
+      ts: String((m as { approved_at?: string; confirmed_at?: string; created_at?: string }).approved_at ?? (m as { confirmed_at?: string; created_at?: string }).confirmed_at ?? (m as { created_at?: string }).created_at ?? ''),
+      order: m.kind === 'DISBURSEMENT' ? 0 : 1,
+      type: m.kind === 'DISBURSEMENT' ? 'صرف' : 'إعادة المتبقي',
+      ref: m.voucher_no ?? '',
+      debit: m.kind === 'DISBURSEMENT' ? Number(m.amount) : 0,
+      credit: m.kind === 'RETURN' ? Number(m.amount) : 0,
+      reversed: m.status === 'REVERSED',
+    });
+    for (const s of d.settlements) if (s.status === 'APPROVED') rows.push({
+      date: s.settlement_date?.slice(0, 10),
+      ts: String((s as { approved_at?: string; confirmed_at?: string; created_at?: string }).approved_at ?? (s as { confirmed_at?: string; created_at?: string }).confirmed_at ?? (s as { created_at?: string }).created_at ?? ''),
+      order: 2,
+      type: 'تسوية',
+      ref: s.settlement_no,
+      debit: 0,
+      credit: Number(s.total_amount) - Number(s.excess_amount),
+    });
+    rows.sort((a, b) => a.date.localeCompare(b.date) || (a.ts && b.ts ? a.ts.localeCompare(b.ts) : 0) || a.order - b.order || a.ref.localeCompare(b.ref));
     let run2 = 0; return rows.map((r) => { if (!r.reversed) run2 += r.debit - r.credit; return { ...r, balance: run2 }; });
   }, [d]);
 
@@ -413,7 +435,23 @@ function DetailPanel({ d, onClose, onChanged, toast }: { d: CustodyDetail; onClo
           <tbody>{ledger.map((r, i) => <tr key={i} className={`border-t ${r.reversed ? 'line-through text-slate-400' : ''}`}><td className="p-1.5">{r.date}</td><td className="p-1.5">{r.type}</td><td className="p-1.5">{r.ref}</td><td className="p-1.5 tabular-nums" dir="ltr">{r.debit ? fmtMoney(r.debit) : ''}</td><td className="p-1.5 tabular-nums" dir="ltr">{r.credit ? fmtMoney(r.credit) : ''}</td><td className="p-1.5 tabular-nums" dir="ltr">{fmtMoney(r.balance)}</td></tr>)}</tbody></table>
         <div className="flex flex-wrap gap-2 mt-2 items-center">
           <button type="button" onClick={() => printTable(`كشف العهدة ${c.custody_no}`, `${c.holder_name} — ${c.purpose} — ${ccy}`, ['التاريخ', 'البيان', 'المستند', 'مدين', 'دائن', 'الرصيد'], ledger.map((r) => [r.date, r.type, r.ref, r.debit, r.credit, r.balance]))} className="px-2 py-1 bg-slate-100 border rounded text-xs">طباعة / PDF</button>
-          <button type="button" onClick={() => exportRowsToXlsx(`custody-${c.custody_no}`, 'كشف العهدة', ['التاريخ', 'البيان', 'المستند', 'مدين', 'دائن', 'الرصيد'], ledger.map((r) => [r.date, r.type, r.ref, r.debit, r.credit, r.balance]))} className="px-2 py-1 bg-slate-100 border rounded text-xs">Excel</button>
+          <button type="button" onClick={() => exportRowsToXlsx(
+            `custody-${c.custody_no}`,
+            'كشف العهدة',
+            ['التاريخ', 'البيان', 'المستند', 'مدين', 'دائن', 'الرصيد'],
+            ledger.map((r) => [r.date, r.type, r.ref, r.debit, r.credit, r.balance]),
+            [
+              ['رقم العهدة', String(c.custody_no ?? '')],
+              ['صاحب العهدة', String(c.holder_name ?? '')],
+              ['الغرض', String(c.purpose ?? '')],
+              ['العملة', ccy],
+              ['الحالة', status],
+              ['إجمالي المصروف', bal.disbursed],
+              ['إجمالي المعاد', bal.returned],
+              ['إجمالي المسوّى', bal.settled],
+              ['الرصيد الحالي', bal.balance],
+            ],
+          )} className="px-2 py-1 bg-slate-100 border rounded text-xs">Excel</button>
           <label className="text-xs cursor-pointer text-indigo-700 ms-auto">+ إرفاق ملف للعهدة<input type="file" className="hidden" onChange={(e) => void attach(e.target.files?.[0], null)} /></label>
         </div>
         {d.attachments.filter((a) => !a.settlement_id).map((a) => <button type="button" key={a.id} onClick={() => void download(a.id)} className="block text-xs text-indigo-700 underline">{a.file_name}</button>)}

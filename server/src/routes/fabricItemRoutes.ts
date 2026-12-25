@@ -313,6 +313,10 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
                 (ARRAY_AGG(variant_id) FILTER (WHERE variant_id IS NOT NULL))[1] AS roll_variant_id
            FROM fabric_rolls
           WHERE company_id = $1 AND item_id = $2 AND color_id IS NOT NULL
+            AND status IN ('AVAILABLE', 'RESERVED')
+            AND length_m > 0
+            AND inspection_hold_ref IS NULL
+            AND COALESCE(inspection_disposition, 'GOOD') NOT IN ('SCRAP_PENDING', 'SCRAPPED', 'DEFECTIVE', 'REWORK', 'PENDING_DECISION')
           GROUP BY color_id
        )
        SELECT fc.id AS color_id, fc.name_ar, fc.name_tr, fc.color_code, fc.hex_color,

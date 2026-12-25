@@ -117,7 +117,7 @@ async function resolveEffectiveItem(db: Db, companyId: string, cartItemId: strin
   if (!material && !dsan) return { effectiveItemId: null as string | null, ambiguousItems: [] as ReconcileResult['ambiguousItems'] };
   const matches = (await db.query<{ id: string; name: string; code: string; stage: string | null; rolls: number }>(
     `SELECT fi.id, fi.name, ${commercialItemCodeSql('fi')} AS code, fi.fabric_stage AS stage,
-            (SELECT count(*)::int FROM fabric_rolls r WHERE r.company_id=fi.company_id AND r.item_id=fi.id AND r.status IN ('AVAILABLE','RESERVED')) AS rolls
+            (SELECT count(*)::int FROM fabric_rolls r WHERE r.company_id=fi.company_id AND r.item_id=fi.id AND r.status IN ('AVAILABLE','RESERVED') AND r.inspection_hold_ref IS NULL AND COALESCE(r.inspection_disposition,'') NOT IN ('SCRAP_PENDING','SCRAPPED','DEFECTIVE','REWORK','PENDING_DECISION')) AS rolls
        FROM fabric_items fi
       WHERE fi.company_id=$1
         AND ($2 = '' OR lower(btrim(fi.name)) = lower($2))
@@ -140,6 +140,8 @@ async function loadStock(db: Db, companyId: string, effectiveItemId: string | nu
        JOIN fabric_items fi ON fi.id = r.item_id AND fi.company_id = r.company_id
        JOIN fabric_colors fc ON fc.id = r.color_id
       WHERE r.company_id = $1 AND r.status IN ('AVAILABLE','RESERVED')
+        AND r.inspection_hold_ref IS NULL
+        AND COALESCE(r.inspection_disposition, '') NOT IN ('SCRAP_PENDING', 'SCRAPPED', 'DEFECTIVE', 'REWORK', 'PENDING_DECISION')
         AND r.item_id = $2
         AND fi.fabric_stage IS DISTINCT FROM 'RAW'
       GROUP BY 1, 2, 3, 4, 5, 6`, [companyId, effectiveItemId]);

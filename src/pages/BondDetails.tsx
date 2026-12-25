@@ -252,9 +252,11 @@ export const BondDetails = () => {
                       ? 'شيك'
                       : bond.payment_method === 'CASH'
                         ? 'نقدي'
-                        : bond.payment_method === 'BANK_TRANSFER'
-                          ? 'تحويل بنكي'
-                          : bond.payment_method}
+                        : bond.payment_method === 'BANK'
+                          ? 'بنك'
+                          : bond.payment_method === 'BANK_TRANSFER' || bond.payment_method === 'TRANSFER'
+                            ? 'تحويل بنكي'
+                            : bond.payment_method}
                   </span>
                 </div>
               </div>

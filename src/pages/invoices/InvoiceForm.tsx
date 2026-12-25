@@ -2126,11 +2126,15 @@ export const InvoiceForm = () => {
     alreadyInDocument: (roll) => items.some((line) => incomingStockConflictsWithLine(line, -1, roll as unknown as Record<string, unknown>)),
   };
 
+  const CARTELA_SALE_REJECT_MSG = 'هذا باركود كارتيلة للاستعلام والعهد فقط — يرجى مسح باركود التوب للبيع';
+  const isCartelaBarcode = (raw: string) => /^(?:CT|KC|CRT)/i.test(raw.trim()) || /^\d{4}-[A-Z0-9]+-[A-Z0-9]+$/i.test(raw.trim()) || /^CLX-/i.test(raw.trim());
+
   /** تحقق قبل قبول قراءة الكاميرا في سطر الفاتورة: القبول الأخضر لا يظهر إلا لتوب مقبول فعلاً في هذه العملية. */
   const verifyLineScan = async (code: string): Promise<{ ok: boolean; message?: string; meters?: number }> => {
     if (!isSales) return { ok: true };
     const raw = normalizeScannedPayload(code);
     const key = parseRollIdentityQrPayload(raw)?.barcode || raw;
+    if (isCartelaBarcode(key)) return { ok: false, message: CARTELA_SALE_REJECT_MSG };
     try {
       const roll = (await bulkLookupRolls([key]))[0];
       if (!roll) return { ok: false, message: 'غير موجود في النظام' };
@@ -2174,6 +2178,13 @@ export const InvoiceForm = () => {
   const handleDedicatedScanSubmit = async (value = scanInput) => {
     const raw = normalizeScannedPayload(value);
     if (!raw) return;
+
+    if (isSales && isCartelaBarcode(raw)) {
+      setScanMessage(CARTELA_SALE_REJECT_MSG);
+      showToast({ type: 'warning', message: CARTELA_SALE_REJECT_MSG });
+      setScanInput('');
+      return;
+    }
 
     if (parseRollIdentityQrPayload(raw) || isCompleteSupplierQrPayload(raw)) {
       const targetLine = items.find((line) => !line.materialName.trim()) || items[items.length - 1];

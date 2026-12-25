@@ -363,9 +363,9 @@ export async function approvePartnerTxn(db: PoolClient, companyId: string, userI
   const row = t!;
   const ccy = String(row.currency_code);
   const amount = r2(Number(row.amount));
-  const partner = (await db.query<{ gl_account_id: string }>(`SELECT gl_account_id FROM partner_accounts WHERE id=$1 AND company_id=$2`, [row.partner_id, companyId])).rows[0];
+  const partner = (await db.query<{ gl_account_id: string; name: string }>(`SELECT gl_account_id, name FROM partner_accounts WHERE id=$1 AND company_id=$2`, [row.partner_id, companyId])).rows[0];
   if (!partner) fail('الحساب غير موجود', 'NOT_FOUND');
-  const partnerLine = (debit: number, credit: number, description: string) => ({ glAccountId: partner.gl_account_id, debit, credit, currencyCode: ccy, description, partyType: 'PARTNER', partyId: String(row.partner_id) });
+  const partnerLine = (debit: number, credit: number, description: string) => ({ glAccountId: partner.gl_account_id, debit, credit, currencyCode: ccy, description: partner.name ? `${description} (${partner.name})` : description, partyType: 'PARTNER', partyId: String(row.partner_id) });
   const desc = String(row.description || '').trim();
   const label = (s: string) => (desc ? `${s} — ${desc}` : s);
   const lines: Array<{ glAccountId: string; debit: number; credit: number; currencyCode: string; description: string; partyType?: string | null; partyId?: string | null }> = [];

@@ -39,7 +39,7 @@ function partyTypeLabel(type: string | null | undefined): string {
 }
 
 function isExpenseMovement(sourceType: string | null | undefined): boolean {
-  return sourceType === 'OPERATING_EXPENSE' || sourceType === 'OPERATING_EXPENSE_REVERSAL';
+  return sourceType === 'OPERATING_EXPENSE' || sourceType === 'OPERATING_EXPENSE_REVERSAL' || sourceType === 'CHECK_FEE';
 }
 
 export const TreasuryLog = () => {

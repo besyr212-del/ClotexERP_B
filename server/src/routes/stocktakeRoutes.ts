@@ -162,7 +162,77 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     return { session: shape(s, await counts(companyId, s, cls)), missing: missing.rows, extras: extras.rows, counted: counted.rows };
   };
 
-  /** التقرير: مجرود / ناقص / زائد. الجلسة المغلقة تُقرأ حصراً من اللقطة المجمّدة (N-0250: P0-04 / QA17-02). */
+  const buildHistoricalSnapshot = async (companyId: string, s: { id: string; warehouse_id: string; closed_at: string | null }) => {
+    const cutoff = s.closed_at ?? new Date().toISOString();
+    const afterMovSql = `
+      LEFT JOIN (
+        SELECT roll_id,
+               COALESCE(SUM(length_delta_m), 0)::numeric AS delta_m,
+               COALESCE(SUM(weight_delta_kg), 0)::numeric AS delta_kg
+          FROM inventory_movements
+         WHERE company_id = $1 AND created_at > $2::timestamptz
+         GROUP BY roll_id
+      ) mv ON mv.roll_id = fr.id`;
+    const histLen = `GREATEST(0, fr.length_m - COALESCE(mv.delta_m, 0))::float`;
+    const histW = `GREATEST(0, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, 0) - COALESCE(mv.delta_kg, 0))::float`;
+    const rollSql = `
+      NULL::text AS reservation_no,
+      fr.barcode,
+      fi.name AS item_name,
+      ${itemCodeDisplaySql('fi')} AS internal_code,
+      COALESCE(fc.name_ar, fc.name_tr, fc.color_code) AS color_name,
+      ${histLen} AS length_m,
+      ${histW} AS weight_kg,
+      fr.status,
+      wh.name AS warehouse_name`;
+    const joins = `
+      ${afterMovSql}
+      LEFT JOIN fabric_items fi ON fi.id = fr.item_id
+      LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
+      LEFT JOIN warehouses wh ON wh.id = fr.warehouse_id`;
+
+    const missing = await getPool().query(
+      `SELECT ${rollSql} FROM fabric_rolls fr ${joins}
+        WHERE fr.company_id = $1 AND fr.warehouse_id = $3 AND fr.created_at <= $2::timestamptz
+          AND fr.status IN ${OPEN_STATUSES}
+          AND NOT EXISTS (SELECT 1 FROM stocktake_scans x WHERE x.session_id = $4 AND x.roll_id = fr.id)
+        ORDER BY fi.name, fr.barcode LIMIT 5000`,
+      [companyId, cutoff, s.warehouse_id, s.id],
+    );
+    const extras = await getPool().query(
+      `SELECT x.barcode, x.result, fi.name AS item_name, wh.name AS warehouse_name, fr.status
+         FROM stocktake_scans x LEFT JOIN fabric_rolls fr ON fr.id = x.roll_id
+         LEFT JOIN fabric_items fi ON fi.id = fr.item_id LEFT JOIN warehouses wh ON wh.id = fr.warehouse_id
+        WHERE x.session_id = $1 AND x.result <> 'COUNTED' ORDER BY x.scanned_at`,
+      [s.id],
+    );
+    const counted = await getPool().query(
+      `SELECT ${rollSql}, x.scanned_at FROM stocktake_scans x JOIN fabric_rolls fr ON fr.id = x.roll_id ${joins}
+        WHERE x.session_id = $3 AND x.result = 'COUNTED' ORDER BY x.scanned_at DESC LIMIT 5000`,
+      [companyId, cutoff, s.id],
+    );
+    const snapshot = {
+      session: shape(s as any, {
+        expected: counted.rows.length + missing.rows.length,
+        counted: counted.rows.length,
+        missing: missing.rows.length,
+        extra: extras.rows.length,
+        wrong_wh: extras.rows.filter((x) => x.result === 'WRONG_WAREHOUSE').length,
+        unknown: extras.rows.filter((x) => x.result === 'UNKNOWN').length,
+      } as any),
+      missing: missing.rows,
+      extras: extras.rows,
+      counted: counted.rows,
+      reconstructedAt: new Date().toISOString(),
+    };
+    await getPool().query(
+      `UPDATE stocktake_sessions SET snapshot_json=$3::jsonb, snapshot_at=now() WHERE id=$1 AND company_id=$2 AND snapshot_json IS NULL`,
+      [s.id, companyId, JSON.stringify(snapshot)],
+    );
+    return snapshot;
+  };
+
+  /** التقرير: مجرود / ناقص / زائد. الجلسة المغلقة تُقرأ حصراً من اللقطة المجمّدة أو تُعاد بناؤها تاريخياً وتُجمّد للأبد (N-0250/N-0258: DW1-02). */
   app.get('/:id/report', auth, async (req, reply) => {
     const { companyId, warehouseIds } = req.user!;
     const s = await loadSession(companyId, (req.params as { id: string }).id, warehouseIds);
@@ -177,6 +247,8 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
       if (snapRow.rows[0]?.snapshot_json) {
         return reply.send({ ok: true, data: snapRow.rows[0].snapshot_json });
       }
+      const reconstructed = await buildHistoricalSnapshot(companyId, s);
+      return reply.send({ ok: true, data: reconstructed });
     }
     const report = await buildLiveReport(companyId, s, cls);
     return reply.send({ ok: true, data: report });

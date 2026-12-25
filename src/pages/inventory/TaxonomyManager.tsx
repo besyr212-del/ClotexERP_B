@@ -145,12 +145,25 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
   }, [scope?.colorFilters, onlyScopedColor]);
 
   const items = useMemo(() => {
-    const m = new Map<string, { row: TreeRow; colors: TreeRow[]; totalColors: number; rolls: number; meters: number; kg: number; reserved: number; state: InfoState }>();
+    const m = new Map<string, { row: TreeRow; colors: TreeRow[]; colorByKey: Map<string, TreeRow>; totalColors: number; rolls: number; meters: number; kg: number; reserved: number; state: InfoState }>();
     for (const r of tree) {
-      const g = m.get(r.item_id) ?? { row: r, colors: [], totalColors: 0, rolls: 0, meters: 0, kg: 0, reserved: 0, state: 'ACTIVE' as InfoState };
+      const g = m.get(r.item_id) ?? { row: r, colors: [], colorByKey: new Map<string, TreeRow>(), totalColors: 0, rolls: 0, meters: 0, kg: 0, reserved: 0, state: 'ACTIVE' as InfoState };
       if (r.color_id || r.source === 'CATEGORY' || r.category_l3_id) {
-        g.totalColors += 1;
-        if (scopedColorMatch(r)) g.colors.push(r);
+        const code = (r.color_code || r.supplier_color_code || '').trim().toLowerCase();
+        const nameNorm = (r.name_ar || r.name_tr || '').trim().toLowerCase();
+        const mergeKey = !code && nameNorm ? `nocode:${nameNorm}` : `id:${r.color_id ?? r.category_l4_id ?? r.category_l3_id ?? code}`;
+        const existing = g.colorByKey.get(mergeKey);
+        if (existing) {
+          existing.rolls += r.rolls;
+          existing.meters += r.meters;
+          existing.kg += r.kg;
+          existing.reserved = (existing.reserved ?? 0) + (r.reserved ?? 0);
+        } else {
+          const clone = { ...r };
+          g.colorByKey.set(mergeKey, clone);
+          g.totalColors += 1;
+          if (scopedColorMatch(clone)) g.colors.push(clone);
+        }
       }
       g.rolls += r.rolls; g.meters += r.meters; g.kg += r.kg; g.reserved += r.reserved ?? 0;
       m.set(r.item_id, g);
@@ -501,6 +514,12 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
                   </Fragment>
                 );
               })}
+              {busy && items.length === 0 && (
+                <tr><td colSpan={9} className="px-4 py-8 text-center text-sm text-slate-500"><Loader2 className="ml-2 inline h-4 w-4 animate-spin" />جارٍ تحميل شجرة التصنيفات...</td></tr>
+              )}
+              {!busy && items.length === 0 && (
+                <tr><td colSpan={9} className="px-4 py-8 text-center text-sm text-slate-400">لا توجد نتائج مطابقة</td></tr>
+              )}
             </tbody>
           </table></div>
         </div>

@@ -425,20 +425,24 @@ export const Purchases = () => {
             <History className="w-4 h-4" />
             <span>{t('import.historyLink')}</span>
           </Link>
-          <Link
-            to="/purchases/import-excel"
-            className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition font-medium text-sm"
-          >
-            <FileUp className="w-4 h-4" />
-            <span>{t('import.excelLink')}</span>
-          </Link>
-          <Link
-            to="/purchases/new-invoice"
-            className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition font-medium text-sm"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{t('list.newPurchaseInvoice')}</span>
-          </Link>
+          {me?.role !== 'viewer' && (
+            <>
+              <Link
+                to="/purchases/import-excel"
+                className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition font-medium text-sm"
+              >
+                <FileUp className="w-4 h-4" />
+                <span>{t('import.excelLink')}</span>
+              </Link>
+              <Link
+                to="/purchases/new-invoice"
+                className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition font-medium text-sm"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{t('list.newPurchaseInvoice')}</span>
+              </Link>
+            </>
+          )}
         </div>
       </div>
 
@@ -507,9 +511,9 @@ export const Purchases = () => {
                       {format(new Date(invoice.date), 'PP', { locale: ar })}
                     </td>
                     <td className="px-6 py-4 text-slate-700 font-bold">{partyName}</td>
-                    {showMoney && <td className="px-6 py-4 font-semibold text-slate-900">{invoice.totalAmount.toFixed(2)}</td>}
-                    {showMoney && <td className="px-6 py-4 font-semibold text-emerald-600">{invoice.paidAmount.toFixed(2)}</td>}
-                    {showMoney && <td className="px-6 py-4 font-semibold text-rose-600">{invoice.remainingAmount.toFixed(2)}</td>}
+                    {showMoney && <td className="px-6 py-4 font-semibold text-slate-900 whitespace-nowrap" dir="ltr">{invoice.totalAmount.toFixed(2)} <span className="text-xs text-slate-500">{invoice.currency || ''}</span></td>}
+                    {showMoney && <td className="px-6 py-4 font-semibold text-emerald-600 whitespace-nowrap" dir="ltr">{invoice.paidAmount.toFixed(2)} <span className="text-xs text-emerald-500">{invoice.currency || ''}</span></td>}
+                    {showMoney && <td className="px-6 py-4 font-semibold text-rose-600 whitespace-nowrap" dir="ltr">{invoice.remainingAmount.toFixed(2)} <span className="text-xs text-rose-500">{invoice.currency || ''}</span></td>}
                     <td className="px-6 py-4">
                       <span
                         className={`px-2 py-1 rounded text-xs font-bold ${

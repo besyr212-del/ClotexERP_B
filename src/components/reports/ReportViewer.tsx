@@ -40,6 +40,13 @@ function totalLabel(t: TFunction, label: string): string {
     remaining_amount: 'المتبقي',
     discount_amount: 'الخصم',
     quantity_meters: 'الكمية بالمتر',
+    quantity_kg: 'الكمية بالكيلو',
+    net_meters: 'صافي الأمتار',
+    net_kg: 'صافي الكيلوغرامات',
+    revenue: 'صافي الإيراد',
+    cost: 'صافي التكلفة',
+    margin: 'صافي الهامش',
+    STOCK_CUT: 'قص مخزني',
     missing_cost_count: 'أسطر بلا تكلفة',
   };
   return map[label] || label;
