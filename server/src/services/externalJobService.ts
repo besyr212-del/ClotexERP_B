@@ -703,12 +703,45 @@ export async function postExternalJobFee(
       serviceInvId = invIns.rows[0]?.id ?? null;
     }
     if (serviceInvId) {
-      await client.query(
+      const updBilling = await client.query(
         `UPDATE external_service_billing_lines
             SET status='INVOICED', invoice_id=$3
           WHERE company_id=$1 AND job_id=$2 AND status IN ('PENDING','PRICED')`,
         [companyId, jobId, serviceInvId],
       );
+      if ((updBilling.rowCount ?? 0) === 0) {
+        const jobSvcs = await client.query<{ id: string; basis: string; quantity: string; approved_quantity: string | null; unit_price: string | null; currency_code: string | null }>(
+          `SELECT id, basis, quantity::text, approved_quantity::text, unit_price::text, currency_code
+             FROM external_job_services
+            WHERE company_id=$1 AND job_id=$2`,
+          [companyId, jobId],
+        );
+        for (const sv of jobSvcs.rows) {
+          const pUnit = sv.basis === 'KG' ? 'KG' : sv.basis === 'FIXED' ? 'FIXED' : 'METER';
+          const qty = Number(sv.approved_quantity ?? sv.quantity) || 0;
+          const up = Number(sv.unit_price) || 0;
+          await client.query(
+            `INSERT INTO external_service_billing_lines
+               (company_id, supplier_id, job_id, job_service_id, pricing_unit, billing_basis, rolls, sent_qty, received_qty, accepted_qty, defective_qty, billable_qty, unit_price, currency_code, total, status, invoice_id, priced_by, priced_at)
+             VALUES ($1,$2,$3,$4,$5,'RECEIVED',$6,$7,$7,$7,0,$7,$8,$9,$10,'INVOICED',$11,$12,now())
+             ON CONFLICT DO NOTHING`,
+            [
+              companyId,
+              String(job.supplier_id),
+              jobId,
+              sv.id,
+              pUnit,
+              outRolls.length,
+              qty,
+              up,
+              sv.currency_code || feeCcy,
+              Math.round(qty * up * 100) / 100,
+              serviceInvId,
+              userId,
+            ],
+          );
+        }
+      }
     }
   }
 

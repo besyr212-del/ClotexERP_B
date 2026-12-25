@@ -1905,30 +1905,34 @@ return (
                         >
                           <Eye className="w-4 h-4" />
                         </button>
-                        <button
-                          type="button"
-                          title={t('main.editTooltip')}
-                          onClick={() => setEditModal(roll)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          title={t('main.moveTooltip')}
-                          onClick={() => navigate(`/inventory/rolls/${roll.id}/move`)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition"
-                        >
-                          <MoveRight className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          title={t('main.statusChangeTooltip')}
-                          onClick={() => setStatusModal(roll)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 transition"
-                        >
-                          <ToggleLeft className="w-4 h-4" />
-                        </button>
+                        {permUser?.role !== 'viewer' && (
+                          <>
+                            <button
+                              type="button"
+                              title={t('main.editTooltip')}
+                              onClick={() => setEditModal(roll)}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              title={t('main.moveTooltip')}
+                              onClick={() => navigate(`/inventory/rolls/${roll.id}/move`)}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition"
+                            >
+                              <MoveRight className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              title={t('main.statusChangeTooltip')}
+                              onClick={() => setStatusModal(roll)}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 transition"
+                            >
+                              <ToggleLeft className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
                           title={t('main.printLabelTooltip')}
@@ -1937,7 +1941,7 @@ return (
                         >
                           <Printer className="w-4 h-4" />
                         </button>
-                        {roll.status !== 'INACTIVE' && (
+                        {permUser?.role !== 'viewer' && roll.status !== 'INACTIVE' && (
                           <button
                             type="button"
                             title={t('main.deactivateTooltip')}
