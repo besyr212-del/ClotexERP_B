@@ -321,7 +321,60 @@ export async function manufacturingOverview(db: Db, companyId: string, jobId: st
   const displayLines = legacyMode && !legacy.length ? lines.map(l => ({ ...l,
     returned_m: l.line_status === 'RECEIVED' ? l.new_length_m ?? l.sent_length_m ?? '0' : '0',
   })) : lines;
-  return { job, lines: displayLines, services, batches, settlements, legacy, legacyMode,costShares:await getMixedCostShares(db,companyId,jobId),costAllocationTotalUsd:job.fee_amount==null||!Number(job.fee_exchange_rate_to_usd)?null:Number(job.fee_amount)/Number(job.fee_exchange_rate_to_usd) };
+  const billingLines = (await db.query(
+    `SELECT bl.id, bl.job_service_id, COALESCE(js.name, 'خدمة') AS service_name,
+            bl.pricing_unit, bl.accepted_qty, bl.received_qty, bl.unit_price, bl.total,
+            bl.currency_code, bl.status, esi.invoice_no, esi.status AS invoice_status,
+            esi.created_at AS invoice_created_at
+       FROM external_service_billing_lines bl
+       LEFT JOIN external_job_services js ON js.id = bl.job_service_id AND js.company_id = bl.company_id
+       LEFT JOIN external_service_invoices esi ON esi.id = bl.invoice_id AND esi.company_id = bl.company_id
+      WHERE bl.job_id = $1 AND bl.company_id = $2 AND bl.status <> 'EXCLUDED'
+      ORDER BY bl.created_at ASC, bl.id ASC`,
+    [jobId, companyId],
+  )).rows;
+  const postedLines = billingLines.filter((b) => b.status === 'INVOICED' && b.invoice_status === 'POSTED');
+  const draftInvLines = billingLines.filter((b) => b.status === 'INVOICED' && b.invoice_status && b.invoice_status !== 'POSTED' && b.invoice_status !== 'VOIDED');
+  const pricedLines = billingLines.filter((b) => b.status === 'PRICED');
+  const billingStatus: 'POSTED' | 'INVOICED_DRAFT' | 'PRICED_PENDING' | 'UNPRICED' =
+    postedLines.length > 0 || job.fee_posted_at
+      ? 'POSTED'
+      : draftInvLines.length > 0
+        ? 'INVOICED_DRAFT'
+        : pricedLines.length > 0 || job.fee_amount != null
+          ? 'PRICED_PENDING'
+          : 'UNPRICED';
+  const sumTotal = (arr: Array<Record<string, unknown>>) => arr.reduce((s, x) => s + Number(x.total ?? 0), 0);
+  const billedInvoiceNo = (postedLines[0]?.invoice_no ?? draftInvLines[0]?.invoice_no ?? null) as string | null;
+  const billedFeeAmount = postedLines.length > 0
+    ? sumTotal(postedLines)
+    : draftInvLines.length > 0
+      ? sumTotal(draftInvLines)
+      : pricedLines.length > 0
+        ? sumTotal(pricedLines)
+        : (job.fee_amount != null ? Number(job.fee_amount) : null);
+  const billedFeeCurrencyCode = (postedLines[0]?.currency_code ?? draftInvLines[0]?.currency_code ?? pricedLines[0]?.currency_code ?? job.fee_currency_code ?? null) as string | null;
+  const billedFeePostedAt = (postedLines[0]?.invoice_created_at ?? job.fee_posted_at ?? null) as string | null;
+  const enrichedJob = {
+    ...job,
+    billing_status: billingStatus,
+    billed_invoice_no: billedInvoiceNo,
+    billed_fee_amount: billedFeeAmount != null ? Number(billedFeeAmount.toFixed(2)) : null,
+    billed_fee_currency_code: billedFeeCurrencyCode,
+    billed_fee_posted_at: billedFeePostedAt,
+  };
+  return {
+    job: enrichedJob,
+    lines: displayLines,
+    services,
+    billingLines,
+    batches,
+    settlements,
+    legacy,
+    legacyMode,
+    costShares: await getMixedCostShares(db, companyId, jobId),
+    costAllocationTotalUsd: job.fee_amount == null || !Number(job.fee_exchange_rate_to_usd) ? null : Number(job.fee_amount) / Number(job.fee_exchange_rate_to_usd),
+  };
 }
 
 const returnSchema = z.object({
