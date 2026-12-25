@@ -11,6 +11,9 @@ import {
   resolveBranchStatementCurrency,
   inferRecipientKind,
   resolveStatementShareStyle,
+  buildShareMessageTemplateVars,
+  templatizeShareMessage,
+  applyShareMessageTemplate,
   type StatementShareMessageInput,
 } from './statementShareMessage';
 
@@ -146,4 +149,8 @@ assert.equal(inferRecipientKind('نيو اسد تكس'), 'company');
 assert.equal(inferRecipientKind('أحمد محمد'), 'neutral');
 const suppChkMsg = buildStatementShareMessage({ ...newAsad, kind: 'supplier', summaries: [{ currency: 'EGP', opening: 0, debit: 0, credit: 50000, closing: 50000, pendingCheques: 15000 }] });
 assert.match(suppChkMsg, /🔸 شيكات صادرة قيد الصرف: 15,000\.00/);
+const v1 = buildShareMessageTemplateVars({ partyName: 'راجي', fromDate: '2026-04-26', toDate: '2026-12-25', summary: { currency: 'EGP', opening: 0, debit: 6729536.4, credit: 4631316.6, closing: 2098219.8, pendingCheques: 0 } });
+const tpl = templatizeShareMessage('مرحباً راجي، كشف من 26/04/2026 إلى 25/12/2026، الصافي 2,098,219.80', v1);
+const v2 = buildShareMessageTemplateVars({ partyName: 'نيو اسد', fromDate: '2026-01-01', toDate: '2026-12-25', summary: { currency: 'EGP', opening: 0, debit: 100, credit: 0, closing: 100, pendingCheques: 0 } });
+assert.equal(applyShareMessageTemplate(tpl, v2), 'مرحباً نيو اسد، كشف من 01/01/2026 إلى 25/12/2026، الصافي 100.00');
 console.log('statementShareMessage tests passed');
