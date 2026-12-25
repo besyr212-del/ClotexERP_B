@@ -3,7 +3,7 @@ import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useEffect, useMemo, useState } from 'react';
 import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Loader2, Settings } from 'lucide-react';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
@@ -28,6 +28,8 @@ export const IntakeOperationNew: React.FC = () => {
   const { t } = useTranslation('intakeOperations');
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialMode = searchParams.get('mode');
 
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]);
   const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
@@ -36,7 +38,7 @@ export const IntakeOperationNew: React.FC = () => {
   const [prepManageOpen, setPrepManageOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [receivingManufacturing, setReceivingManufacturing] = useState(false);
+  const [receivingManufacturing, setReceivingManufacturing] = useState(initialMode === 'external' || initialMode === 'external-legacy');
 
   const [supplierId, setSupplierId] = useState('');
   const [supplierSearch, setSupplierSearch] = useState('');
@@ -156,7 +158,36 @@ export const IntakeOperationNew: React.FC = () => {
     }
   };
 
-  if (receivingManufacturing) return <div className="p-4 space-y-4"><button onClick={() => setReceivingManufacturing(false)}>{lifecycleT('lifecycle.backToAction')}</button><ExternalManufacturingLookup /></div>;
+  if (receivingManufacturing) {
+    return (
+      <div className="p-4 max-w-4xl mx-auto space-y-4" dir={lifecycleI18n.dir()}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-black text-slate-900">استلام من مصنعية خارجية — البوابة الموحدة</h2>
+            <p className="text-xs text-slate-500">اختر نوع الاستلام: على مهمة مرسلة مسجّلة بالنظام (EJ...) أو دفعة من البرنامج القديم بدون إرسال مسجل.</p>
+          </div>
+          <button type="button" onClick={() => setReceivingManufacturing(false)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold text-slate-700 hover:bg-slate-50">{lifecycleT('lifecycle.backToAction')}</button>
+        </div>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div className={`rounded-xl border-2 p-4 space-y-1 ${initialMode !== 'external-legacy' ? 'border-emerald-500 bg-emerald-50/40' : 'border-slate-200 bg-white'}`}>
+            <div className="font-black text-slate-900">أ) استلام على مهمة مرسلة (EJ...)</div>
+            <p className="text-xs text-slate-600">للمهام المسجلة والمؤكدة داخل النظام — بالطول (م) أو بالوزن (كغ).</p>
+          </div>
+          <button
+            type="button"
+            data-testid="intake-legacy-mfg-option"
+            onClick={() => navigate('/purchases/external-legacy-receipt')}
+            className={`text-right rounded-xl border-2 p-4 space-y-1 transition hover:border-indigo-500 hover:bg-indigo-50/40 ${initialMode === 'external-legacy' ? 'border-indigo-600 bg-indigo-50' : 'border-slate-200 bg-white'}`}
+          >
+            <div className="font-black text-indigo-900">ب) استلام مصنعية من البرنامج القديم (بدون إرسال مسجل)</div>
+            <p className="text-xs text-slate-600">تدخل الأتواب للمخزون كأتواب مملوكة وتُجهَّز لتسعير الأجرة فقط في مركز الفوترة الموحد (XI...) دون احتساب ثمن قماش كشراء.</p>
+            <span className="inline-block pt-1 text-xs font-bold text-indigo-700">فتح شاشة الاستلام القديم ←</span>
+          </button>
+        </div>
+        <ExternalManufacturingLookup />
+      </div>
+    );
+  }
 
   if (loading) {
     return (

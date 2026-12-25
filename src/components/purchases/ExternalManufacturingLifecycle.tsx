@@ -373,6 +373,15 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
         <button disabled={!data.job.inventory_completed_at||!(Number(settlement.amountM)>0)||!settlement.reason.trim()||(settlement.category!=='EXCESS'&&Number(settlement.amountM)>remainingTotal+0.0005)} onClick={()=>run(async()=>{await manufacturingAction(jobId,'settlements',{reasonCategory:settlement.category,reason:settlement.reason,amountM:Number(settlement.amountM)});setSettlement({amountM:'',reason:'',category:'SHORTAGE'});},lifecycleT('lifecycle.settlementSaved'))}>{lifecycleT('lifecycle.approveSettlement')}</button><button className="mr-4" onClick={()=>run(()=>manufacturingAction(jobId,'close',{}),lifecycleT('lifecycle.closedSuccess'))}>{lifecycleT('lifecycle.close')}</button>
       </fieldset>}
     </> : <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm">
+        <div>
+          <p className="font-bold text-indigo-900">مركز فواتير وتسعير المصنعية الخارجية الموحّد (XI...)</p>
+          <p className="text-xs text-indigo-700">تُدار حالة الأجرة والاعتماد والترحيل ورسملة التكلفة عبر مركز الفوترة الموحد لضمان عدم تكرار المسارات.</p>
+        </div>
+        <Link to="/purchases/external-billing" data-testid="open-external-billing-center" className="rounded-lg bg-indigo-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-800">
+          {(data.job as { billed_invoice_no?: string | null }).billed_invoice_no ? `عرض الفاتورة (${(data.job as { billed_invoice_no?: string | null }).billed_invoice_no})` : 'الانتقال لمركز الفوترة والتسعير ←'}
+        </Link>
+      </div>
       <p>{lifecycleT(data.job.production_cost_closed?'workflow.costLocked':'lifecycle.pricingInfo')}</p>
       {canPrice&&<ExternalMixedCostPanel key={JSON.stringify([data.costShares,data.costAllocationTotalUsd])} jobId={jobId} data={data} onSaved={load}/>}
       {data.legacyMode ? <p>{lifecycleT('lifecycle.legacyPricing')}</p> : !canPrice?<p>{lifecycleT('lifecycle.pricingPermission')}</p>:<fieldset disabled={busy||!!data.job.fee_posted_at} className="space-y-3">
