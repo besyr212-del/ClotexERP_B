@@ -1824,12 +1824,16 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         </div>
       )}
 
-      {isReceipt && (
+      {isReceipt && (() => {
+        const rLines = (receipt?.data?.lines ?? []) as Array<{ sent_entry_basis?: string; entry_basis?: string }>;
+        const isReceiptKg = (receipt?.data?.job as { qty_unit?: string } | undefined)?.qty_unit === 'KG'
+          || (rLines.length > 0 && rLines.every((l) => l.sent_entry_basis === 'WEIGHT' || l.entry_basis === 'WEIGHT'));
+        return (
         <div className="space-y-4 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
           {!isLegacy && <div className="grid grid-cols-3 gap-2 rounded-lg border bg-white p-3 text-center text-sm">
-            <div><div className="text-xs text-slate-500">{tj('lifecycle.totalSent')}</div><b>{receipt ? receipt.data.lines.reduce((n, l) => n + Number(l.sent_length_m) + Number(l.excess_m), 0).toFixed(3) : '—'}</b></div>
-            <div><div className="text-xs text-slate-500">{tj('lifecycle.totalReceived')}</div><b>{receipt ? receipt.data.lines.reduce((n, l) => n + Number(l.returned_m), 0).toFixed(3) : '—'}</b></div>
-            <div><div className="text-xs text-slate-500">{tj('lifecycle.totalRemaining')}</div><b className="text-amber-700">{Math.max(0, receiptRemaining - draftMeters).toFixed(3)}</b></div>
+            <div><div className="text-xs text-slate-500">{isReceiptKg ? 'إجمالي المرسل (كغ)' : tj('lifecycle.totalSent')}</div><b>{receipt ? receipt.data.lines.reduce((n, l) => n + Number(l.sent_length_m) + Number(l.excess_m), 0).toFixed(3) : '—'}</b></div>
+            <div><div className="text-xs text-slate-500">{isReceiptKg ? 'إجمالي المستلم (كغ)' : tj('lifecycle.totalReceived')}</div><b>{receipt ? receipt.data.lines.reduce((n, l) => n + Number(l.returned_m), 0).toFixed(3) : '—'}</b></div>
+            <div><div className="text-xs text-slate-500">{isReceiptKg ? 'المتبقي (كغ)' : tj('lifecycle.totalRemaining')}</div><b className="text-amber-700">{Math.max(0, receiptRemaining - draftMeters).toFixed(3)}</b></div>
           </div>}
           {receiptStep === 1 ? (
             <>
@@ -1914,7 +1918,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {!(isReceipt && receiptStep === 1) && <>
       <ItemImageControl

@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Component, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '../../lib/orders/orderI18n';
 import i18n from '../../i18n/config';
-import type { ReactNode } from 'react';
+import type { ErrorInfo, ReactNode } from 'react';
 import * as api from '../../lib/api/managementApi';
 import type { Analytics, BranchMetrics, DashPrefs, LiquidityForecast, Money } from '../../lib/api/managementApi';
 import { ChartCard, CurrencyTabs, HBars, LineChart, PALETTE } from './charts';
@@ -168,18 +168,30 @@ export function MetricsDashboard({ m, linked, prefs, attention, analytics, liqui
       const extra = sec.id === 'summary' ? <SummaryCharts a={analytics} /> : sec.id === 'finance' ? <FinanceCharts a={analytics} liquidity={liquidity} /> : sec.id === 'sales' ? <SalesCharts m={m} /> : sec.id === 'inventory' ? <InventoryCharts a={analytics} /> : sec.id === 'external' ? <ExternalMfgPanel /> : sec.id === 'oversight' ? <button type="button" className="cx-btn cx-noprint mt-2" onClick={() => onTab('users')}>المهام والاستثناءات وسجل الصلاحيات ←</button> : null;
       if (!tiles.length && !extra) return null;
       const attentionBad = sec.id === 'attention' && ((attention?.highAlerts ?? 0) > 0 || m.cheques.overdue > 0);
-      return <Section key={sec.id} title={sec.title} badge={sec.id === 'attention' ? (attentionBad ? { text: 'يوجد ما يستحق التدخل', tone: 'bad' } : { text: 'لا مشكلات حرجة', tone: 'good' }) : undefined} defaultOpen={sec.id !== 'oversight'}>
+      return <SectionErrorBoundary key={sec.id} title={sec.title}><Section title={sec.title} badge={sec.id === 'attention' ? (attentionBad ? { text: 'يوجد ما يستحق التدخل', tone: 'bad' } : { text: 'لا مشكلات حرجة', tone: 'good' }) : undefined} defaultOpen={sec.id !== 'oversight'}>
         {tiles.length > 0 && <div className="cx-grid">{tiles}</div>}
         {extra}
         {sec.id === 'external' && m.external.settlementsInPeriod.length > 0 && <p className="cx-muted mt-2 text-xs">تسويات الفترة: {m.external.settlementsInPeriod.map((s) => `${s.category} ${nf(s.meters, 1)} م`).join(' · ')}</p>}
-      </Section>;
+      </Section></SectionErrorBoundary>;
     })}
-    {scope === 'branch' && <OrderFollowUpSection />}
-    <StatementHistoryPanel scope={scope} branchId={branchId} from={m.period.from} to={m.period.to} />
+    {scope === 'branch' && <SectionErrorBoundary title={tx('متابعة الطلبيات والعينات')}><OrderFollowUpSection /></SectionErrorBoundary>}
+    <SectionErrorBoundary title={isTr ? '8) Geçmiş ve Yeni Müşteri Ekstreleri' : '8) كشوف العملاء التاريخية والجديدة'}><StatementHistoryPanel scope={scope} branchId={branchId} from={m.period.from} to={m.period.to} /></SectionErrorBoundary>
     {m.unavailable.length > 0 && <details className="cx-card p-3 text-xs"><summary className="cursor-pointer font-bold">مؤشرات غير متاحة حالياً ({m.unavailable.length}) — السبب والمتطلب الناقص، ولا نعرض أرقاماً بديلة</summary>
       <ul className="mt-2 list-disc space-y-1 pe-5 cx-muted">{m.unavailable.map((u) => <li key={u.key}><b>{u.label}:</b> {u.reason}</li>)}</ul></details>}
     <p className="cx-muted text-[.7rem]">البيانات حتى {when(new Date().toISOString())} · الأرصدة القائمة بتاريخ اليوم، أما مؤشرات الحركة فخلال الفترة المختارة ({m.period.label}: {m.period.from} → {m.period.to}).{scope === 'owner' && branchId ? '' : ''}</p>
   </div></LinkCtx.Provider>;
+}
+
+class SectionErrorBoundary extends Component<{ title: string; children: ReactNode }, { hasError: boolean; message: string }> {
+  state = { hasError: false, message: '' };
+  static getDerivedStateFromError(error: Error) { return { hasError: true, message: error?.message || '' }; }
+  componentDidCatch(error: Error, info: ErrorInfo) { console.error('[management/section]', this.props.title, error, info.componentStack); }
+  render() {
+    if (this.state.hasError) {
+      return <div className="cx-card border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><b>{this.props.title}:</b> تعذر عرض هذا القسم حالياً ({this.state.message || 'خطأ غير متوقع'}).</div>;
+    }
+    return this.props.children;
+  }
 }
 
 function SummaryCharts({ a }: { a?: Analytics | null }) {

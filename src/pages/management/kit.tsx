@@ -6,7 +6,12 @@ import type { Money as MoneyT, PeriodKind, PeriodQuery } from '../../lib/api/man
 import './dash.css';
 import { DateInput } from '../../components/common/DateInput';
 
-export const nf = (n: number, d = 0) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+export const nf = (n: number | string | null | undefined, d = 0) => {
+  if (n == null || n === '') return '—';
+  const num = Number(n);
+  if (!Number.isFinite(num)) return '—';
+  return num.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+};
 export const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '—');
 export const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'تعذر التنفيذ');
 
