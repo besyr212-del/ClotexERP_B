@@ -223,7 +223,7 @@ export function PurchaseReceiveLine() {
     </>}
 
     {eye && line && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" onClick={() => setEye(false)}><div className="w-full max-w-md space-y-2 rounded-2xl bg-white p-4 shadow-xl" onClick={(e) => e.stopPropagation()} dir="rtl">
-      <div className="flex items-center justify-between"><b className="text-lg">معلومات الخامة</b><button type="button" onClick={() => setEye(false)} className="rounded-lg border p-1" aria-label="إغلاق"><X className="h-4 w-4" /></button></div>
+      <div className="flex items-center justify-between"><b className="text-lg">معلومات الخامة</b><button type="button" onClick={() => setEye(false)} className="rounded-lg border p-1" aria-label="إغلاق نافذة معلومات الخامة"><X className="h-4 w-4" /></button></div>
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-sm">
         <dt className="text-slate-500">وصف البند</dt><dd className="font-bold">{line.description}</dd>
         {Object.entries(line.details as Record<string, unknown>).map(([k, v]) => <Fragment key={k}><dt className="text-slate-500">{({ materialName: 'الخامة', designCode: 'كود الخامة', colorName: 'اللون', colorCode: 'كود اللون', widthCm: 'العرض (سم)', gsm: 'gsm', lotNo: 'اللوط' } as Record<string, string>)[k] ?? k}</dt><dd className="font-mono">{String(v)}</dd></Fragment>)}

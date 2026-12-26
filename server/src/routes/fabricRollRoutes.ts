@@ -483,6 +483,10 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     const containerNo = q.containerNo?.trim() || '';
     const labelPrinted = q.labelPrinted?.trim() || '';
     const purchaseScope = q.purchaseScope?.trim() || '';
+    const missingCost = (q.missingCost || '').toLowerCase() === 'true';
+    if (missingCost && !canSeeInventoryCost(req.user)) {
+      return sendError(reply, 403, 'ليس لديك صلاحية الاطلاع على تكاليف الأتواب أو فلترتها', 'FORBIDDEN');
+    }
     const recentDays = Math.min(365, Math.max(1, parseInt(q.recentDays) || 30));
     const sortBy = q.sortBy?.trim() || '';
     const sortDir = (q.sortDir?.trim() || '').toLowerCase();
@@ -563,6 +567,12 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
       params.push(recentDays);
       p++;
     }
+    const baseWhere = conds.join(' AND ');
+    const canSeeCost = canSeeInventoryCost(req.user);
+    if (missingCost && canSeeCost) {
+      // نفس تعريف التكلفة المفقودة المستخدم في reportServiceMore (دون تغيير منطق الحساب)
+      conds.push(`(fr.unit_cost IS NULL OR fr.unit_cost <= 0)`);
+    }
 
     const where = conds.join(' AND ');
     const pool = getPool();
@@ -593,7 +603,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
 
     // أداء: الفلترة والترتيب والترقيم تتمّ أولاً على fabric_rolls + (fi, fc, pl) فقط؛ الربطات الجانبية الثقيلة
     // (مسودة البيع، الحجز…) تُنفَّذ فقط على صفوف الصفحة المختارة، وعدّ الإجمالي لا يمسّها (لا تؤثر في الفلترة).
-    const [rows, countRow] = await Promise.all([
+    const [rows, countRow, missingCountRow] = await Promise.all([
       pool.query(
         `${DRAFT_SALE_LINES_CTE}
          SELECT ${ROLL_COLUMNS}
@@ -611,6 +621,12 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
         `SELECT COUNT(*)::int AS total ${ROLL_FILTER_JOINS} WHERE ${where}`,
         params,
       ),
+      canSeeCost
+        ? pool.query(
+            `SELECT COUNT(*)::int AS missing_cost_count ${ROLL_FILTER_JOINS} WHERE ${baseWhere} AND (fr.unit_cost IS NULL OR fr.unit_cost <= 0)`,
+            params,
+          )
+        : Promise.resolve(null),
     ]);
 
     return reply.send({
@@ -619,6 +635,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
       total: countRow.rows[0].total,
       page,
       pageSize,
+      ...(canSeeCost && missingCountRow ? { missingCostCount: missingCountRow.rows[0].missing_cost_count } : {}),
     });
   });
 

@@ -122,6 +122,8 @@ export interface FabricRollListFilters {
   recentDays?: number;
   /** When true, server returns only AVAILABLE rolls with length_m > 0 (takes precedence over status). */
   onlyAvailable?: boolean;
+  /** عند true: يعيد الخادم الأتواب بلا تكلفة فقط (unit_cost IS NULL OR unit_cost <= 0) لمن يملك صلاحية التكلفة. */
+  missingCost?: boolean;
   sortBy?: 'created_at' | 'item_name' | 'internal_code' | 'barcode';
   sortDir?: 'asc' | 'desc';
   page?: number;
@@ -133,6 +135,8 @@ export interface FabricRollListResult {
   total: number;
   page: number;
   pageSize: number;
+  /** عدد الأتواب بلا تكلفة ضمن نطاق الفلاتر الحالية (يعود فقط لمن يملك صلاحية رؤية التكلفة). */
+  missingCostCount?: number;
 }
 
 export interface FabricPricingGroupDto {
@@ -281,6 +285,7 @@ export async function listFabricRolls(filters: FabricRollListFilters = {}): Prom
   if (filters.purchaseScope && filters.purchaseScope !== 'all') q.set('purchaseScope', filters.purchaseScope);
   if (filters.recentDays) q.set('recentDays', String(filters.recentDays));
   if (filters.onlyAvailable) q.set('onlyAvailable', 'true');
+  if (filters.missingCost) q.set('missingCost', 'true');
   if (filters.sortBy) q.set('sortBy', filters.sortBy);
   if (filters.sortDir) q.set('sortDir', filters.sortDir);
   if (filters.page)        q.set('page',         String(filters.page));

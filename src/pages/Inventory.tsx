@@ -7,11 +7,14 @@ import {
   Eye, Pencil, MoveRight, ToggleLeft, Printer,
   Package, Ruler, Weight, FileSpreadsheet, Trash2,
   ArrowUp, ArrowDown, Barcode, X, Loader2, FileText, Layers, Check, History, RotateCcw, PowerOff,
+  AlertTriangle, HelpCircle,
 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  getFabricRollMovements,
   listFabricRolls,
   listRollLots,
+  type InventoryMovementDto,
   type RollLotOption,
   updateFabricRoll,
   updateFabricRollStatus,
@@ -48,6 +51,8 @@ import { RepairVoidedPurchaseRollsButton } from '../components/purchases/RepairV
 import { SoldMaterialsReportModal } from '../components/inventory/SoldMaterialsReportModal';
 import { RollTaxonomySearchResults } from '../components/inventory/RollTaxonomySearchResults';
 import { RollBulkStatusAuditModal, RollBulkStatusModal } from '../components/inventory/RollBulkStatusModal';
+import { NumberExplainModal, rollMovementTypeLabelAr } from '../components/common/NumberExplainModal';
+import { canSeeInventoryCostUser } from '../lib/priceAccess';
 import { usePermissions } from '../hooks/usePermissions';
 import { useTranslation } from 'react-i18next';
 
@@ -752,15 +757,41 @@ const EditRollModal = ({ roll, onClose, onSaved }: EditRollModalProps) => {
   );
 };
 
-const StatCard = ({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) => (
-  <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex items-center gap-4">
-    <div className="w-12 h-12 rounded-xl bg-indigo-50 flex items-center justify-center text-indigo-600">
-      {icon}
+const StatCard = ({
+  icon,
+  label,
+  value,
+  onExplain,
+  explainTestId,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  onExplain?: () => void;
+  explainTestId?: string;
+}) => (
+  <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex items-center justify-between gap-3">
+    <div className="flex items-center gap-4 min-w-0">
+      <div className="w-12 h-12 shrink-0 rounded-xl bg-indigo-50 flex items-center justify-center text-indigo-600">
+        {icon}
+      </div>
+      <div className="min-w-0">
+        <p className="text-sm text-slate-500">{label}</p>
+        <p className="text-xl font-bold text-slate-900 mt-0.5 tabular-nums">{value}</p>
+      </div>
     </div>
-    <div>
-      <p className="text-sm text-slate-500">{label}</p>
-      <p className="text-xl font-bold text-slate-900 mt-0.5">{value}</p>
-    </div>
+    {onExplain && (
+      <button
+        type="button"
+        onClick={onExplain}
+        data-testid={explainTestId}
+        title="تفسير الرقم"
+        aria-label={`تفسير ${label}`}
+        className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-500 transition hover:border-[#D9CEF0] hover:bg-[#F4F1FA] hover:text-[#54349A]"
+      >
+        <HelpCircle className="h-4 w-4" />
+      </button>
+    )}
   </div>
 );
 
@@ -861,6 +892,46 @@ export const Inventory = () => {
     return warehouses.find((w) => w.id === filterWarehouseId)?.name?.trim() || t('main.dash');
   }, [filterWarehouseId, warehouses]);
    const { user: permUser } = usePermissions();
+   const canSeeCost = canSeeInventoryCostUser(permUser);
+   const [filterMissingCost, setFilterMissingCost] = useState(() => searchParams.get('missingCost') === 'true');
+   const [serverMissingCostCount, setServerMissingCostCount] = useState<number | null>(null);
+   type ExplainTarget =
+     | { kind: 'rolls' }
+     | { kind: 'meters' }
+     | { kind: 'kg' }
+     | { kind: 'availability' }
+     | { kind: 'roll'; roll: FabricRollDto };
+   const [explainTarget, setExplainTarget] = useState<ExplainTarget | null>(null);
+   const [explainMovements, setExplainMovements] = useState<InventoryMovementDto[]>([]);
+   const [explainMovementsLoading, setExplainMovementsLoading] = useState(false);
+   const [explainMovementsError, setExplainMovementsError] = useState<string | null>(null);
+   useEffect(() => {
+     if (!canSeeCost && filterMissingCost) setFilterMissingCost(false);
+   }, [canSeeCost, filterMissingCost]);
+   useEffect(() => {
+     if (!explainTarget || explainTarget.kind !== 'roll') {
+       setExplainMovements([]);
+       setExplainMovementsLoading(false);
+       setExplainMovementsError(null);
+       return;
+     }
+     let cancelled = false;
+     setExplainMovementsLoading(true);
+     setExplainMovementsError(null);
+     setExplainMovements([]);
+     void getFabricRollMovements(explainTarget.roll.id)
+       .then((rows) => { if (!cancelled) setExplainMovements(rows); })
+       .catch((e: unknown) => {
+         if (!cancelled) setExplainMovementsError((e as { message?: string }).message ?? 'تعذّر تحميل حركات التوب');
+       })
+       .finally(() => { if (!cancelled) setExplainMovementsLoading(false); });
+     return () => { cancelled = true; };
+   }, [explainTarget]);
+   const isRollMissingCost = useCallback((roll: FabricRollDto): boolean => {
+     if (roll.unit_cost == null || String(roll.unit_cost).trim() === '') return true;
+     const n = Number(roll.unit_cost);
+     return !Number.isFinite(n) || n <= 0;
+   }, []);
    const { showToast } = useToast();
    const canBulkStatus = Boolean(
      permUser && (
@@ -920,6 +991,7 @@ export const Inventory = () => {
             stage: stageView || undefined,
             season: classFilter.season || undefined,
             patternId: classFilter.patternId || undefined,
+            missingCost: canSeeCost && filterMissingCost ? true : undefined,
             page: pageNo,
             pageSize: PAGE_SIZE,
           };
@@ -935,6 +1007,11 @@ export const Inventory = () => {
         // الصفحة الأولى تحدّد الإجمالي وحجم الصفحة الفعلي (الخادم قد يقصّه إلى 200 لغير «المتاح»)،
         // ثم تُجلب بقية الصفحات بالتوازي (4 طلبات كحدّ أقصى) بدل طلب واحد تلو الآخر.
         const first = await listFabricRolls(buildFilters(1));
+        if (requestId === rollsRequestIdRef.current) {
+          setServerMissingCostCount(
+            canSeeCost && typeof first.missingCostCount === 'number' ? first.missingCostCount : null,
+          );
+        }
         const expectedTotal = first.total;
         const effectivePageSize = Math.max(1, first.pageSize || first.data.length || 1);
         const pageCount = first.data.length === 0 ? 1 : Math.ceil(expectedTotal / effectivePageSize);
@@ -1007,7 +1084,7 @@ export const Inventory = () => {
       } finally {
         if (requestId === rollsRequestIdRef.current) setLoading(false);
       }
-   }, [debouncedSearch, inventoryScope, filterWarehouseId, filterColorId, filterLot, classFilter, stageView, sortBy, sortDir, materialSort, selectedMaterialCode, selectedMaterialName]);
+   }, [debouncedSearch, inventoryScope, filterWarehouseId, filterColorId, filterLot, classFilter, stageView, canSeeCost, filterMissingCost, sortBy, sortDir, materialSort, selectedMaterialCode, selectedMaterialName]);
 
   // خيارات فلتر اللوط: لوطات الخامة/البحث والمستودع الحاليين
   useEffect(() => {
@@ -1348,25 +1425,42 @@ return (
           icon={<Package className="w-5 h-5" />}
           label={t('main.statRollCount', { scope: SCOPE_LABELS[inventoryScope] })}
           value={total.toLocaleString()}
+          onExplain={() => setExplainTarget({ kind: 'rolls' })}
+          explainTestId="explain-stat-rolls"
         />
         <StatCard
           icon={<Ruler className="w-5 h-5" />}
           label={t('main.statTotalMeters', { scope: SCOPE_LABELS[inventoryScope] })}
           value={stats.meters.toFixed(2)}
+          onExplain={() => setExplainTarget({ kind: 'meters' })}
+          explainTestId="explain-stat-meters"
         />
         <StatCard
           icon={<Weight className="w-5 h-5" />}
           label={t('main.statTotalKg', { scope: SCOPE_LABELS[inventoryScope] })}
           value={stats.kg.toFixed(2)}
+          onExplain={() => setExplainTarget({ kind: 'kg' })}
+          explainTestId="explain-stat-kg"
         />
       </div>
 
       {availabilitySummary.rolls.physical > 0 && (
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-xl border border-violet-200 bg-violet-50/70 px-4 py-2 text-sm" data-testid="availability-strip" dir="rtl">
-          <span className="font-bold text-violet-900">التوفر ({SCOPE_LABELS[inventoryScope]}):</span>
-          <span>الفعلي <b>{availabilitySummary.rolls.physical.toLocaleString()}</b> توب · {availabilitySummary.meters.physical.toFixed(2)} م{availabilitySummary.kg.physical > 0 ? ` · ${availabilitySummary.kg.physical.toFixed(2)} كجم` : ''}</span>
-          <span className="text-violet-800">المحجوز <b>{availabilitySummary.rolls.reserved.toLocaleString()}</b> · {availabilitySummary.meters.reserved.toFixed(2)} م{availabilitySummary.kg.reserved > 0 ? ` · ${availabilitySummary.kg.reserved.toFixed(2)} كجم` : ''}</span>
-          <span className="text-emerald-800">المتاح <b>{availabilitySummary.rolls.available.toLocaleString()}</b> · {availabilitySummary.meters.available.toFixed(2)} م{availabilitySummary.kg.available > 0 ? ` · ${availabilitySummary.kg.available.toFixed(2)} كجم` : ''}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50/70 px-4 py-2 text-sm" data-testid="availability-strip" dir="rtl">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+            <span className="font-bold text-violet-900">التوفر ({SCOPE_LABELS[inventoryScope]}):</span>
+            <span className="tabular-nums">الفعلي <b>{availabilitySummary.rolls.physical.toLocaleString()}</b> توب · {availabilitySummary.meters.physical.toFixed(2)} م{availabilitySummary.kg.physical > 0 ? ` · ${availabilitySummary.kg.physical.toFixed(2)} كجم` : ''}</span>
+            <span className="text-violet-800 tabular-nums">المحجوز <b>{availabilitySummary.rolls.reserved.toLocaleString()}</b> · {availabilitySummary.meters.reserved.toFixed(2)} م{availabilitySummary.kg.reserved > 0 ? ` · ${availabilitySummary.kg.reserved.toFixed(2)} كجم` : ''}</span>
+            <span className="text-emerald-800 tabular-nums">المتاح <b>{availabilitySummary.rolls.available.toLocaleString()}</b> · {availabilitySummary.meters.available.toFixed(2)} م{availabilitySummary.kg.available > 0 ? ` · ${availabilitySummary.kg.available.toFixed(2)} كجم` : ''}</span>
+          </div>
+          <button
+            type="button"
+            data-testid="explain-availability-btn"
+            onClick={() => setExplainTarget({ kind: 'availability' })}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xs font-bold text-[#54349A] transition hover:bg-[#F4F1FA]"
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+            تفسير الرقم
+          </button>
         </div>
       )}
 
@@ -1548,6 +1642,29 @@ return (
               </button>
             </div>
           </div>
+          {canSeeCost && (
+            <button
+              type="button"
+              data-testid="missing-cost-filter-btn"
+              onClick={() => setFilterMissingCost((prev) => !prev)}
+              aria-pressed={filterMissingCost}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-bold transition ${
+                filterMissingCost
+                  ? 'border-amber-400 bg-amber-100 text-amber-950 shadow-xs'
+                  : 'border-amber-200 bg-amber-50/70 text-amber-900 hover:bg-amber-100/80'
+              }`}
+            >
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-700" />
+              <span>بلا تكلفة</span>
+              {serverMissingCostCount !== null && (
+                <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-black tabular-nums ${
+                  filterMissingCost ? 'bg-amber-200 text-amber-950' : 'bg-white text-amber-800 border border-amber-200'
+                }`}>
+                  {serverMissingCostCount.toLocaleString()}
+                </span>
+              )}
+            </button>
+          )}
           <button
             onClick={() => setShowFilters(f => !f)}
             className="flex items-center gap-1 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-100 transition text-sm font-medium"
@@ -1891,6 +2008,16 @@ return (
                             {roll.reservation_no}{roll.reservation_customer_name ? ` · ${roll.reservation_customer_name}` : ''}
                           </span>
                         )}
+                        {canSeeCost && isRollMissingCost(roll) && (
+                          <span
+                            data-testid="missing-cost-badge"
+                            className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-900"
+                            title="لم تُسجّل تكلفة وحدة موجبة لهذا التوب (unit_cost فارغة أو صفر)"
+                          >
+                            <AlertTriangle className="h-3 w-3 text-amber-700" />
+                            بلا تكلفة
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="py-2.5 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">{roll.lot_no || '—'}</td>
@@ -1904,6 +2031,16 @@ return (
                           className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition"
                         >
                           <Eye className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`explain-roll-${roll.barcode}`}
+                          title="تفسير الرقم والحركات"
+                          aria-label={`تفسير أرقام التوب ${roll.barcode}`}
+                          onClick={() => setExplainTarget({ kind: 'roll', roll })}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-[#54349A] hover:bg-[#F4F1FA] transition"
+                        >
+                          <HelpCircle className="w-4 h-4" />
                         </button>
                         {permUser?.role !== 'viewer' && (
                           <>
@@ -2083,6 +2220,188 @@ return (
         onClose={() => setShowBulkBarcodeModal(false)}
         onSuccess={() => fetchRolls()}
       />
+
+      {explainTarget && (() => {
+        const scopeLabel = `${SCOPE_LABELS[inventoryScope]} · ${warehouseFilterLabel}`;
+        if (explainTarget.kind === 'rolls') {
+          return (
+            <NumberExplainModal
+              open
+              onClose={() => setExplainTarget(null)}
+              title="تفسير عدد الأتواب"
+              valueLabel={t('main.statRollCount', { scope: SCOPE_LABELS[inventoryScope] })}
+              formattedValue={total.toLocaleString('en-US')}
+              unitLabel="توب"
+              scopeLabel={scopeLabel}
+              sourceLabel="ناتج مباشرةً من استعلام الأتواب المفلتر في جدول fabric_rolls وفق المستودع والمرحلة ونطاق العرض الحالي."
+              formula="العدد = عدد الأتواب المطابقة للفلاتر النشطة (بعد استبعاد المكرّر حسب معرّف التوب)"
+              breakdown={[
+                { label: 'أتواب فعلية (متاح + محجوز بطول موجب)', value: `${availabilitySummary.rolls.physical.toLocaleString('en-US')} توب` },
+                { label: 'أتواب محجوزة', value: `${availabilitySummary.rolls.reserved.toLocaleString('en-US')} توب`, emphasis: 'accent' },
+                { label: 'أتواب متاحة للبيع', value: `${availabilitySummary.rolls.available.toLocaleString('en-US')} توب`, emphasis: 'positive' },
+                ...(draftSaleRollCount > 0 ? [{ label: 'ضمن مسودات بيع غير مؤكدة', value: `${draftSaleRollCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const }] : []),
+                ...(serverMissingCostCount !== null ? [{ label: 'أتواب بلا تكلفة (unit_cost فارغة أو ≤ 0)', value: `${serverMissingCostCount.toLocaleString('en-US')} توب`, sensitive: true, emphasis: 'warning' as const }] : []),
+              ]}
+              canSeeCost={canSeeCost}
+            />
+          );
+        }
+        if (explainTarget.kind === 'meters') {
+          const weightRollCount = rolls.filter((r) => r.entry_basis === 'WEIGHT').length;
+          return (
+            <NumberExplainModal
+              open
+              onClose={() => setExplainTarget(null)}
+              title="تفسير إجمالي الأمتار"
+              valueLabel={t('main.statTotalMeters', { scope: SCOPE_LABELS[inventoryScope] })}
+              formattedValue={stats.meters.toFixed(2)}
+              unitLabel="م"
+              scopeLabel={scopeLabel}
+              sourceLabel="مجموع طول الأتواب المترية الظاهرة حالياً. تُستبعد الأتواب المُدخلة بالوزن (entry_basis = WEIGHT) لأن طولها مشتق وليس قياساً فعلياً."
+              formula="إجمالي الأمتار = Σ length_m للأتواب حيث entry_basis ≠ WEIGHT"
+              breakdown={[
+                { label: 'الأمتار الفعلية (متاح + محجوز)', value: `${availabilitySummary.meters.physical.toFixed(2)} م` },
+                { label: 'الأمتار المحجوزة', value: `${availabilitySummary.meters.reserved.toFixed(2)} م`, emphasis: 'accent' },
+                { label: 'الأمتار المتاحة للبيع', value: `${availabilitySummary.meters.available.toFixed(2)} م`, emphasis: 'positive' },
+                ...(weightRollCount > 0 ? [{ label: 'أتواب وزنية مستبعدة من الأمتار', value: `${weightRollCount.toLocaleString('en-US')} توب`, note: 'تُتابع بالكيلوغرام فقط' }] : []),
+              ]}
+              canSeeCost={canSeeCost}
+            />
+          );
+        }
+        if (explainTarget.kind === 'kg') {
+          const actualCount = rolls.filter((r) => r.actual_weight_kg != null && String(r.actual_weight_kg).trim() !== '').length;
+          const calcOnlyCount = Math.max(0, rolls.length - actualCount);
+          return (
+            <NumberExplainModal
+              open
+              onClose={() => setExplainTarget(null)}
+              title="تفسير إجمالي الكيلوغرامات"
+              valueLabel={t('main.statTotalKg', { scope: SCOPE_LABELS[inventoryScope] })}
+              formattedValue={stats.kg.toFixed(2)}
+              unitLabel="كغ"
+              scopeLabel={scopeLabel}
+              sourceLabel="يعتمد كل توب على الوزن الفعلي الموزون (actual_weight_kg) عند توفره، وإلا الوزن المحسوب (calculated_weight_kg)."
+              formula="إجمالي كغ = Σ COALESCE(actual_weight_kg, calculated_weight_kg, 0)"
+              breakdown={[
+                { label: 'الوزن الفعلي (أتواب وزنية)', value: `${availabilitySummary.kg.physical.toFixed(2)} كغ` },
+                { label: 'أتواب لها وزن فعلي مسجّل', value: `${actualCount.toLocaleString('en-US')} توب`, emphasis: 'positive' },
+                { label: 'أتواب تعتمد على الوزن المحسوب', value: `${calcOnlyCount.toLocaleString('en-US')} توب` },
+              ]}
+              canSeeCost={canSeeCost}
+            />
+          );
+        }
+        if (explainTarget.kind === 'availability') {
+          return (
+            <NumberExplainModal
+              open
+              onClose={() => setExplainTarget(null)}
+              title="تفسير ملخص التوفر والرصيد"
+              valueLabel={`المتاح للبيع (${SCOPE_LABELS[inventoryScope]})`}
+              formattedValue={`${availabilitySummary.rolls.available.toLocaleString('en-US')} توب · ${availabilitySummary.meters.available.toFixed(2)} م`}
+              unitLabel={availabilitySummary.kg.available > 0 ? `· ${availabilitySummary.kg.available.toFixed(2)} كغ` : undefined}
+              scopeLabel={scopeLabel}
+              sourceLabel="محسوب عبر summarizeRollAvailability المطابق لخدمة inventoryAvailabilityService بالخادم، مع استبعاد الحالات غير الصالحة للبيع وأتواب الطول الصفري."
+              formula="المتاح = الفعلي (AVAILABLE + RESERVED) − المحجوز (RESERVED)"
+              breakdown={[
+                {
+                  label: 'الرصيد الفعلي',
+                  value: `${availabilitySummary.rolls.physical.toLocaleString('en-US')} توب · ${availabilitySummary.meters.physical.toFixed(2)} م${availabilitySummary.kg.physical > 0 ? ` · ${availabilitySummary.kg.physical.toFixed(2)} كغ` : ''}`,
+                  note: 'الأتواب بحالة AVAILABLE أو RESERVED وبكمية موجبة',
+                },
+                {
+                  label: 'المحجوز',
+                  value: `${availabilitySummary.rolls.reserved.toLocaleString('en-US')} توب · ${availabilitySummary.meters.reserved.toFixed(2)} م${availabilitySummary.kg.reserved > 0 ? ` · ${availabilitySummary.kg.reserved.toFixed(2)} كغ` : ''}`,
+                  emphasis: 'accent',
+                  note: 'مخصّص لطلبات/حجوزات نشطة',
+                },
+                {
+                  label: 'المتاح للبيع',
+                  value: `${availabilitySummary.rolls.available.toLocaleString('en-US')} توب · ${availabilitySummary.meters.available.toFixed(2)} م${availabilitySummary.kg.available > 0 ? ` · ${availabilitySummary.kg.available.toFixed(2)} كغ` : ''}`,
+                  emphasis: 'positive',
+                  note: 'الأتواب بحالة AVAILABLE فقط',
+                },
+                ...(draftSaleRollCount > 0 ? [{ label: 'أتواب مرتبطة بمسودات بيع', value: `${draftSaleRollCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const, note: 'لا تُخصم نهائياً قبل اعتماد الفاتورة' }] : []),
+                ...(serverMissingCostCount !== null ? [{ label: 'أتواب بلا تكلفة ضمن النطاق', value: `${serverMissingCostCount.toLocaleString('en-US')} توب`, sensitive: true, emphasis: 'warning' as const }] : []),
+              ]}
+              canSeeCost={canSeeCost}
+            />
+          );
+        }
+        const r = explainTarget.roll;
+        const isWeight = r.entry_basis === 'WEIGHT';
+        const lenNum = parseFloat(r.length_m || '0') || 0;
+        const wtNum = parseFloat(r.actual_weight_kg ?? r.calculated_weight_kg ?? '0') || 0;
+        const unitCostNum = r.unit_cost != null && String(r.unit_cost).trim() !== '' ? Number(r.unit_cost) : null;
+        const hasValidCost = unitCostNum !== null && Number.isFinite(unitCostNum) && unitCostNum > 0;
+        const costCurrency = r.currency_code || permUser?.companyDefaultCurrency || '';
+        const estValue = hasValidCost ? (isWeight ? wtNum : lenNum) * unitCostNum : null;
+        const widthNum = r.width_cm ? Number(r.width_cm) : null;
+        const gsmNum = r.gsm ? Number(r.gsm) : null;
+        const formulaText = isWeight
+          ? 'الأساس: بالوزن (كغ) — الطول المشتق لا يدخل في إجمالي الأمتار'
+          : widthNum && gsmNum
+            ? `الوزن النظري = (${lenNum.toFixed(2)} م × ${widthNum} سم × ${gsmNum} GSM) ÷ 100,000`
+            : 'الأساس: بالمتر (م) — الرصيد محفوظ في length_m ويتحدث مع كل حركة قص أو بيع';
+        return (
+          <NumberExplainModal
+            open
+            onClose={() => setExplainTarget(null)}
+            title={`تفسير التوب ${r.barcode}`}
+            subtitle={`${r.item_name ?? 'خامة'}${r.color_name_ar ? ` · ${r.color_name_ar}` : ''}`}
+            valueLabel={isWeight ? 'الوزن الحالي' : 'الطول الحالي'}
+            formattedValue={isWeight ? wtNum.toFixed(2) : lenNum.toFixed(2)}
+            unitLabel={isWeight ? 'كغ' : 'م'}
+            scopeLabel={r.warehouse_name ?? STATUS_LABELS[r.status]}
+            sourceLabel={`سجل التوب المباشر في fabric_rolls (${STATUS_LABELS[r.status]})${r.reservation_no ? ` · محجوز برقم \u2066${r.reservation_no}\u2069` : ''}${r.lot_no ? ` · لوط \u2066${r.lot_no}\u2069` : ''}.`}
+            formula={formulaText}
+            breakdown={[
+              { label: 'الحالة الحالية', value: STATUS_LABELS[r.status], emphasis: r.status === 'AVAILABLE' ? 'positive' : r.status === 'RESERVED' ? 'accent' : 'default' },
+              { label: 'الطول / الوزن', value: isWeight ? `— / ${wtNum.toFixed(2)} كغ` : `${lenNum.toFixed(2)} م / ${wtNum.toFixed(2)} كغ` },
+              ...(isWeight && r.original_weight_kg ? [{ label: 'الوزن الأصلي عند الإدخال', value: `${(parseFloat(r.original_weight_kg) || 0).toFixed(2)} كغ` }] : []),
+              ...(r.reservation_no ? [{ label: 'رقم الحجز', value: r.reservation_no, emphasis: 'accent' as const, note: r.reservation_customer_name ?? undefined }] : []),
+              {
+                label: 'تكلفة الوحدة',
+                value: hasValidCost ? `${unitCostNum.toFixed(4)} ${costCurrency}`.trim() : 'بلا تكلفة مسجّلة',
+                sensitive: true,
+                emphasis: hasValidCost ? 'default' : 'warning',
+                note: hasValidCost ? `لكل ${isWeight ? 'كغ' : 'متر'}` : 'تُراجع من التسعير أو فاتورة الشراء',
+              },
+              {
+                label: 'القيمة التقديرية للتوب',
+                value: estValue !== null ? `${estValue.toFixed(2)} ${costCurrency}`.trim() : 'غير مقيّم',
+                sensitive: true,
+                emphasis: estValue !== null ? 'accent' : 'warning',
+                note: estValue !== null ? `${(isWeight ? wtNum : lenNum).toFixed(2)} × ${unitCostNum!.toFixed(4)}` : undefined,
+              },
+            ]}
+            showMovementsSection
+            loadingMovements={explainMovementsLoading}
+            movementsError={explainMovementsError}
+            movements={explainMovements.map((mv) => {
+              const ld = parseFloat(mv.length_delta_m || '0') || 0;
+              const wd = parseFloat(mv.weight_delta_kg || '0') || 0;
+              const deltaParts: string[] = [];
+              if (!isWeight && Math.abs(ld) > 1e-6) deltaParts.push(`\u2066${ld > 0 ? '+' : ''}${ld.toFixed(2)}\u2069 م`);
+              if (Math.abs(wd) > 1e-6) deltaParts.push(`\u2066${wd > 0 ? '+' : ''}${wd.toFixed(2)}\u2069 كغ`);
+              if (deltaParts.length === 0 && mv.old_status !== mv.new_status && mv.new_status) {
+                deltaParts.push(STATUS_LABELS[mv.new_status as keyof typeof STATUS_LABELS] ?? mv.new_status);
+              }
+              return {
+                id: mv.id,
+                date: mv.created_at,
+                typeLabel: rollMovementTypeLabelAr(mv.movement_type),
+                deltaLabel: deltaParts.join(' · ') || '—',
+                refNo: mv.reference_no,
+                note: mv.notes,
+              };
+            })}
+            canSeeCost={canSeeCost}
+            actionLink={{ to: `/inventory/rolls/${r.id}`, label: 'فتح صفحة التوب الكاملة' }}
+          />
+        );
+      })()}
     </div>
   );
 };

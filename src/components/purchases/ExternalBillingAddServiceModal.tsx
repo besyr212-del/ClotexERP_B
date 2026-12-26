@@ -388,7 +388,7 @@ export const ExternalBillingAddServiceModal: React.FC<Props> = ({ open, jobId, b
               </p>
             )}
           </div>
-          <button type="button" onClick={onClose} aria-label="إغلاق" className="rounded-lg border bg-white p-1.5 text-slate-600 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+          <button type="button" onClick={onClose} aria-label="إغلاق نافذة إضافة خدمة بعد الاستلام" className="rounded-lg border bg-white p-1.5 text-slate-600 hover:bg-slate-100"><X className="h-4 w-4" /></button>
         </div>
 
         {/* Body */}

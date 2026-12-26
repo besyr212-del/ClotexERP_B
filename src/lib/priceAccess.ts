@@ -46,3 +46,24 @@ export function canSeeCustomerFinanceUser(user: Pick<AuthUser, 'role' | 'permMod
   if (user.permMode === 'CUSTOM') return (user.permMatrix ?? []).includes('p:customers.finance.view');
   return user.role === 'accountant' || user.role === 'manager';
 }
+
+/**
+ * الاطلاع على تكلفة وأسعار شراء الأتواب (يطابق canSeeInventoryCost بالخادم حرفياً).
+ * يُستخدم لإخفاء شارات/فلتر «بلا تكلفة» وتفاصيل التكلفة في نافذة «تفسير الرقم».
+ */
+export function canSeeInventoryCostUser(user: Pick<AuthUser, 'role' | 'permMode' | 'permMatrix'> | null | undefined): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (user.role === 'viewer') return false;
+  if (user.permMode !== 'CUSTOM') return user.role === 'accountant' || user.role === 'manager';
+  const m = user.permMatrix ?? [];
+  return m.some((code) =>
+    code.startsWith('p:accounting.')
+    || code.startsWith('p:treasury.')
+    || code === 'p:purchases.invoices.price'
+    || code === 'p:purchases.invoices.approve'
+    || code === 'p:reports.finance.view'
+    || code === 'p:inventory.cost.view',
+  );
+}
+

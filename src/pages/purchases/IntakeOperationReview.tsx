@@ -300,7 +300,7 @@ export const IntakeOperationReview: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl" data-testid="review-confirm">
           <div className="max-h-[90vh] w-full max-w-2xl space-y-3 overflow-auto rounded-2xl bg-white p-5 shadow-xl">
             <div className="flex items-center justify-between"><h3 className="text-lg font-black">تأكيد إنهاء العملية {op.order_no}</h3>
-              <button type="button" onClick={() => setConfirmOpen(false)} aria-label="إغلاق"><X className="h-5 w-5" /></button></div>
+              <button type="button" onClick={() => setConfirmOpen(false)} aria-label="إغلاق نافذة تأكيد الإنهاء"><X className="h-5 w-5" /></button></div>
             <div className="grid grid-cols-2 gap-2 text-sm">
               <div>النوع: <b>{ACTION_LABEL[op.action_type] ?? op.action_type}</b></div>
               <div>{op.party_kind === 'customer' ? 'العميل' : 'المورد'}: <b>{op.party_name ?? '—'}</b></div>
@@ -338,7 +338,7 @@ const ReasonModal = ({ title, hint, confirmLabel, danger, onClose, onConfirm }: 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl">
       <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-xl">
-        <div className="flex items-center justify-between"><h3 className="text-lg font-black">{title}</h3><button type="button" onClick={onClose} aria-label="إغلاق"><X className="h-5 w-5" /></button></div>
+        <div className="flex items-center justify-between"><h3 className="text-lg font-black">{title}</h3><button type="button" onClick={onClose} aria-label="إغلاق نافذة إدخال السبب"><X className="h-5 w-5" /></button></div>
         {hint && <p className="text-xs text-slate-600">{hint}</p>}
         {err && <div role="alert" className="rounded bg-rose-50 p-2 text-sm font-bold text-rose-700">{err}</div>}
         <label className="block text-xs font-bold">السبب (إلزامي)
@@ -383,7 +383,7 @@ const RollEditModal = ({ roll, onClose, onSave }: {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl">
       <div className="max-h-[90vh] w-full max-w-md space-y-3 overflow-auto rounded-2xl bg-white p-5 shadow-xl">
-        <div className="flex items-center justify-between"><h3 className="text-lg font-black">تعديل التوب {roll.barcode}</h3><button type="button" onClick={onClose} aria-label="إغلاق"><X className="h-5 w-5" /></button></div>
+        <div className="flex items-center justify-between"><h3 className="text-lg font-black">تعديل التوب {roll.barcode}</h3><button type="button" onClick={onClose} aria-label="إغلاق نافذة تعديل التوب"><X className="h-5 w-5" /></button></div>
         <p className="text-xs text-slate-600">{roll.item_name} — الباركود ثابت لا يتغير. التعديل يُسجَّل بحركة وسجل تدقيق.</p>
         {err && <div role="alert" className="rounded bg-rose-50 p-2 text-sm font-bold text-rose-700">{err}</div>}
         <div className="grid grid-cols-2 gap-2">
