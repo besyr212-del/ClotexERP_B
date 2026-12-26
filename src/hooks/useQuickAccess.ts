@@ -136,11 +136,17 @@ export function useQuickAccess() {
     [initialized, savedItems, user]
   );
 
-  /** العناصر المثبتة فعلياً في الشريط العلوي (عند غياب أي عنصر مثبت صراحةً نعرض أول 6 افتراضياً لسهولة البدء). */
+  /** هل توجد حالة تثبيت صريحة حفظها المستخدم فعلاً؟ إن لم يخصّص بعد (!initialized) نعرض أول 6 افتراضياً فقط. */
+  const hasExplicitPinState = useMemo(
+    () => initialized && items.some((i) => typeof i.pinned === 'boolean'),
+    [initialized, items]
+  );
+
+  /** العناصر المثبتة فعلياً في الشريط العلوي — عند إلغاء تثبيت الكل يبقى الشريط فارغاً ولا يُعيد التثبيت تلقائياً. */
   const barItems = useMemo(() => {
-    const pinned = items.filter((i) => i.pinned);
-    return pinned.length > 0 ? pinned : items.slice(0, 6);
-  }, [items]);
+    if (hasExplicitPinState) return items.filter((i) => i.pinned === true);
+    return items.slice(0, 6);
+  }, [items, hasExplicitPinState]);
 
   const save = useCallback(async (next: QuickItem[]) => {
     const normalized = next.map(normalizeQuickItem);
@@ -194,8 +200,7 @@ export function useQuickAccess() {
   /** تبديل تثبيت شاشة في شريط الوصول السريع العلوي (من القوائم المنسدلة أو الجانبية أو البحث). */
   const toggleBarPin = useCallback(async (item: Omit<QuickItem, 'pinned'>) => {
     const clean = pathOnly(item.path);
-    const hasExplicitPinned = items.some((i) => i.pinned);
-    const working = hasExplicitPinned
+    const working = hasExplicitPinState
       ? items
       : items.map((entry, idx) => ({ ...entry, pinned: idx < 6 }));
     const existingIdx = working.findIndex((i) => i.path === item.path || pathOnly(i.path) === clean);
@@ -209,13 +214,12 @@ export function useQuickAccess() {
     }
     await save([...working, { ...item, pinned: true }]);
     return true;
-  }, [items, save]);
+  }, [items, hasExplicitPinState, save]);
 
   /** إلغاء تثبيت عنصر من الشريط العلوي بنقرة واحدة مع إبقائه متاحاً إن كان ضمن القائمة. */
   const unpinFromBar = useCallback(async (targetPath: string) => {
     const clean = pathOnly(targetPath);
-    const hasExplicitPinned = items.some((i) => i.pinned);
-    const working = hasExplicitPinned
+    const working = hasExplicitPinState
       ? items
       : items.map((entry, idx) => ({ ...entry, pinned: idx < 6 }));
     const next = working
@@ -225,7 +229,7 @@ export function useQuickAccess() {
           : entry
       );
     await save(next);
-  }, [items, save]);
+  }, [items, hasExplicitPinState, save]);
 
   return {
     items,

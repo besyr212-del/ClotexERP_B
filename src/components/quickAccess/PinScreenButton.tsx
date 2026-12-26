@@ -17,7 +17,6 @@ export const PinScreenButton: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const [suggested, setSuggested] = useState('');
-  if (pathname === '/') return null;
 
   const path = `${pathname}${search}`;
   const pinnedOnBar = useMemo(() => isBarPinned(path), [isBarPinned, path]);
@@ -25,6 +24,9 @@ export const PinScreenButton: React.FC = () => {
     () => items.some((i) => i.path === path || pathOnly(i.path) === pathname),
     [items, path, pathname]
   );
+
+  // يجب أن يبقى هذا الشرط بعد جميع استدعاءات Hooks لتجنّب انهيار React #310 عند التنقل من الرئيسية
+  if (pathname === '/') return null;
 
   const openDialog = () => {
     setSuggested((document.querySelector('main h1, main h2') as HTMLElement | null)?.innerText?.trim().slice(0, 60) || pathname);
@@ -40,8 +42,8 @@ export const PinScreenButton: React.FC = () => {
     try {
       const s = await getQuickAccess();
       const base = s.initialized ? s.items : defaultItems(user);
-      const hasExplicitPinned = base.some((i) => i.pinned);
-      const normalizedBase = hasExplicitPinned
+      const hasExplicitPinState = s.initialized && base.some((i) => typeof i.pinned === 'boolean');
+      const normalizedBase = hasExplicitPinState
         ? base
         : base.map((entry, idx) => ({ ...entry, pinned: idx < 6 }));
       const idx = normalizedBase.findIndex((i) => i.path === path);

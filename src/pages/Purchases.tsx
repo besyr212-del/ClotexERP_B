@@ -56,7 +56,12 @@ export const Purchases = () => {
   const [piError, setPiError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [documentStatus, setDocumentStatus] = useState<DocFilter>('');
-  const [pricingFilter, setPricingFilter] = useState<'' | PricingState>('');
+  const [pricingFilter, setPricingFilter] = useState<'' | PricingState>(() => {
+    try {
+      const p = new URLSearchParams(window.location.search).get('pricing');
+      return p === 'WAITING' || p === 'PARTIAL' || p === 'FULL' || p === 'APPROVED' ? p : '';
+    } catch { return ''; }
+  });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scanInputRef = useRef<HTMLInputElement | null>(null);
   const scanDebounceRef = useRef<number | null>(null);

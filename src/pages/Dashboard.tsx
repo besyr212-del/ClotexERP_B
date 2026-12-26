@@ -76,13 +76,15 @@ export const Dashboard = () => {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [inquiryOpen, setInquiryOpen] = useState(false);
 
-  // كبسولات «ما ينتظر إجراءك» (مفلترة حسب صلاحيات المستخدم)
-  const [pricingCount, setPricingCount] = useState(0);
+  // كبسولات «ما ينتظر إجراءك» (مفلترة حسب صلاحيات المستخدم ومصنّفة حسب نوع المستند ليطابق كل عداد شاشته تماماً)
+  const [pricingCounts, setPricingCounts] = useState({ sales: 0, purchase: 0, external: 0, returns: 0 });
   const [approvalsCount, setApprovalsCount] = useState(0);
   const [wasteCount, setWasteCount] = useState(0);
   const [checksDueCount, setChecksDueCount] = useState(0);
 
-  const mayPrice = canPriceUser(user, 'sales.invoices') || canPriceUser(user, 'purchases.invoices');
+  const mayPriceSales = canPriceUser(user, 'sales.invoices');
+  const mayPricePurchases = canPriceUser(user, 'purchases.invoices');
+  const mayPrice = mayPriceSales || mayPricePurchases;
   const mayApproveWaste = canApproveUser(user, 'inventory.waste');
   const mayChecks = canMod('treasury.checks') || canMod('treasury.cashboxes');
 
@@ -91,11 +93,23 @@ export const Dashboard = () => {
     if (mayPrice) {
       tasks.push(
         fetchPricingQueue()
-          .then((r) => setPricingCount(r.items.length))
-          .catch(() => setPricingCount(0))
+          .then((r) => {
+            let sales = 0;
+            let purchase = 0;
+            let external = 0;
+            let returns = 0;
+            for (const it of r.items) {
+              if (it.kind === 'SALES') sales += 1;
+              else if (it.kind === 'PURCHASE') purchase += 1;
+              else if (it.kind === 'EXTERNAL') external += 1;
+              else if (it.kind === 'RETURN') returns += 1;
+            }
+            setPricingCounts({ sales, purchase, external, returns });
+          })
+          .catch(() => setPricingCounts({ sales: 0, purchase: 0, external: 0, returns: 0 }))
       );
     } else {
-      setPricingCount(0);
+      setPricingCounts({ sales: 0, purchase: 0, external: 0, returns: 0 });
     }
     if (user) {
       tasks.push(
@@ -155,14 +169,44 @@ export const Dashboard = () => {
 
   const pendingCapsules = useMemo<PendingActionCapsule[]>(() => {
     const out: PendingActionCapsule[] = [];
-    if (mayPrice && pricingCount > 0 && canAccessRoute(user, '/invoices/sales')) {
+    if (mayPriceSales && pricingCounts.sales > 0 && canAccessRoute(user, '/invoices/sales')) {
       out.push({
-        key: 'pricing',
-        label: 'فواتير بانتظار التسعير',
-        count: pricingCount,
+        key: 'pricing-sales',
+        label: 'فواتير بيع بانتظار التسعير',
+        count: pricingCounts.sales,
         to: '/invoices/sales?wf=NEEDS_PRICING',
         icon: Receipt,
         tone: 'violet',
+      });
+    }
+    if (mayPricePurchases && pricingCounts.purchase > 0 && canAccessRoute(user, '/invoices/purchases')) {
+      out.push({
+        key: 'pricing-purchases',
+        label: 'فواتير شراء بانتظار التسعير',
+        count: pricingCounts.purchase,
+        to: '/invoices/purchases?pricing=WAITING',
+        icon: Receipt,
+        tone: 'violet',
+      });
+    }
+    if (mayPricePurchases && pricingCounts.external > 0 && canAccessRoute(user, '/purchases/external-billing')) {
+      out.push({
+        key: 'pricing-external',
+        label: 'مصنعية بانتظار التسعير',
+        count: pricingCounts.external,
+        to: '/purchases/external-billing',
+        icon: Receipt,
+        tone: 'amber',
+      });
+    }
+    if (mayPriceSales && pricingCounts.returns > 0 && canAccessRoute(user, '/invoices/returns')) {
+      out.push({
+        key: 'pricing-returns',
+        label: 'مرتجعات بانتظار التسعير',
+        count: pricingCounts.returns,
+        to: '/invoices/returns',
+        icon: Receipt,
+        tone: 'amber',
       });
     }
     if (approvalsCount > 0 && canAccessRoute(user, '/approvals-center')) {
@@ -196,12 +240,12 @@ export const Dashboard = () => {
       });
     }
     return out;
-  }, [mayPrice, pricingCount, approvalsCount, mayApproveWaste, wasteCount, mayChecks, checksDueCount, user]);
+  }, [mayPriceSales, mayPricePurchases, pricingCounts, approvalsCount, mayApproveWaste, wasteCount, mayChecks, checksDueCount, user]);
 
   const visibleItems = useMemo(() => {
     const ok = !user ? [] : qa.items.filter((i) => canAccessRoute(user, pathOnly(i.path)));
-    return [...ok.filter((i) => i.pinned), ...ok.filter((i) => !i.pinned)];
-  }, [qa.items, user]);
+    return [...ok.filter((i) => qa.isBarPinned(i.path)), ...ok.filter((i) => !qa.isBarPinned(i.path))];
+  }, [qa.items, qa.isBarPinned, user]);
   const quickGroups = useMemo(() => {
     const m = new Map<string, QuickItem[]>();
     for (const i of visibleItems) {
@@ -389,8 +433,9 @@ export const Dashboard = () => {
                     <div
                       key={it.path}
                       data-testid="qa-tile"
+                      data-pinned={pinnedOnBar ? 'true' : 'false'}
                       className={`group/tile relative rounded-[10px] border transition ${
-                        it.pinned
+                        pinnedOnBar
                           ? 'border-[#D9CEF0] bg-[#F4F1FA] text-[#3D2275] hover:bg-[#EAE3F6]/80'
                           : 'border-[var(--border-default)] bg-[#F8F8FA] text-[#242333] hover:border-[#D9CEF0] hover:bg-[#F4F1FA]'
                       }`}
