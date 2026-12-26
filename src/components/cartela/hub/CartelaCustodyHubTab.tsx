@@ -103,6 +103,8 @@ export const CartelaCustodyHubTab: React.FC<CartelaCustodyHubTabProps> = ({
   const [delScanning, setDelScanning] = useState(false);
   const [delLines, setDelLines] = useState<DeliveryLine[]>([]);
   const [delSaving, setDelSaving] = useState(false);
+  const [delScanWarning, setDelScanWarning] = useState<string | null>(null);
+  const [delCustomerOpenRows, setDelCustomerOpenRows] = useState<CustodyRow[]>([]);
   const [voucherPreview, setVoucherPreview] = useState<{ html: string; title: string; no: string } | null>(null);
 
   // الإرجاع السريع بالمسح
@@ -115,6 +117,24 @@ export const CartelaCustodyHubTab: React.FC<CartelaCustodyHubTabProps> = ({
   useEffect(() => {
     setSubMode(initialMode);
   }, [initialMode]);
+
+  useEffect(() => {
+    if (!delCustomerId) {
+      setDelCustomerOpenRows([]);
+      return;
+    }
+    let alive = true;
+    void listCustodyRows({ customerId: delCustomerId, status: 'OPEN' })
+      .then((list) => {
+        if (alive) setDelCustomerOpenRows(list);
+      })
+      .catch(() => {
+        if (alive) setDelCustomerOpenRows([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [delCustomerId]);
 
   useEffect(() => {
     void listCustomers({ status: 'active', pageSize: 500 })
@@ -250,6 +270,7 @@ export const CartelaCustodyHubTab: React.FC<CartelaCustodyHubTabProps> = ({
     const code = delScan.trim();
     if (!code) return;
     setDelScanning(true);
+    setDelScanWarning(null);
     try {
       const copy = await scanCartelaCopy(code);
       if (copy.originalSerial) {
@@ -260,25 +281,30 @@ export const CartelaCustodyHubTab: React.FC<CartelaCustodyHubTabProps> = ({
         const available = copy.stock?.available ?? 0;
         const current = idx >= 0 ? delLines[idx].qty : 0;
         if (current + 1 > available) {
-          showToast({ type: 'error', message: `لا توجد نسخ متاحة كافية (المتاح: ${available})` });
+          const msg = `لا توجد نسخ متاحة كافية (المتاح: ${available})`;
+          setDelScanWarning(msg);
+          showToast({ type: 'error', message: msg });
         } else if (idx >= 0) {
           setDelLines((p) => p.map((l, i) => (i === idx ? { ...l, qty: l.qty + 1 } : l)));
         } else {
           setDelLines((p) => [...p, { copy, qty: 1, days: '', dueDate: '' }]);
         }
       } else if (delLines.some((l) => l.copy.barcode.toUpperCase() === copy.barcode.toUpperCase())) {
-        showToast({ type: 'warning', message: 'هذه النسخة مضافة بالفعل في السند الحالي' });
+        const msg = `النسخة ${copy.barcode} مضافة بالفعل في السند الحالي`;
+        setDelScanWarning(msg);
+        showToast({ type: 'warning', message: msg });
       } else if (copy.heldBy) {
-        showToast({
-          type: 'error',
-          message: `النسخة ${copy.barcode} مسلّمة حالياً للعميل ${copy.heldBy.customerName} (${copy.heldBy.voucherNo})`,
-        });
+        const msg = `النسخة ${copy.barcode} مسلّمة حالياً للعميل ${copy.heldBy.customerName} (${copy.heldBy.voucherNo}) — لا يمكن تسليمها مرة أخرى قبل إرجاعها`;
+        setDelScanWarning(msg);
+        showToast({ type: 'error', message: msg });
       } else {
         setDelLines((p) => [...p, { copy, qty: 1, days: '', dueDate: '' }]);
       }
       setDelScan('');
     } catch (e) {
-      showToast({ type: 'error', message: e instanceof Error ? e.message : 'لم يُعثر على النسخة أو الكارتيلة' });
+      const msg = e instanceof Error ? e.message : 'لم يُعثر على النسخة أو الكارتيلة';
+      setDelScanWarning(msg);
+      showToast({ type: 'error', message: msg });
     } finally {
       setDelScanning(false);
       deliverScanRef.current?.focus();
@@ -626,6 +652,56 @@ export const CartelaCustodyHubTab: React.FC<CartelaCustodyHubTabProps> = ({
               إضافة للسند
             </button>
           </form>
+
+          {delScanWarning && (
+            <div
+              role="alert"
+              data-testid="custody-early-scan-warning"
+              className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+                {delScanWarning}
+              </span>
+              <button
+                type="button"
+                onClick={() => setDelScanWarning(null)}
+                className="rounded px-2 py-0.5 text-[11px] font-black text-rose-700 hover:bg-rose-100"
+              >
+                إغلاق
+              </button>
+            </div>
+          )}
+
+          {delCustomerId && delCustomerOpenRows.length > 0 && (() => {
+            const lateOpen = delCustomerOpenRows.filter((r) => r.status === 'LATE');
+            const dupCartelaIds = new Set(delLines.map((l) => l.copy.cartelaId));
+            const matchingOpen = delCustomerOpenRows.filter((r) => r.cartelaId && dupCartelaIds.has(r.cartelaId));
+            return (
+              <div
+                data-testid="custody-early-customer-warning"
+                className="space-y-1 rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-950"
+              >
+                <div className="flex items-center gap-1.5 font-black">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                  تحذير مبكر قبل الحفظ: للعميل حالياً {delCustomerOpenRows.length} نسخة كارتيلة بعهدته
+                  {lateOpen.length > 0 ? (
+                    <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] text-rose-700">
+                      منها {lateOpen.length} متأخرة عن الموعد
+                    </span>
+                  ) : null}
+                </div>
+                {matchingOpen.length > 0 && (
+                  <div className="font-bold text-amber-900">
+                    لدى هذا العميل بالفعل نسخ مفتوحة من نفس الكارتيلة في السند:{' '}
+                    {matchingOpen
+                      .map((m) => `${m.barcode} (#${m.serialNo || '—'} · ${m.voucherNo})`)
+                      .join('، ')}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {delLines.length > 0 && (
             <div className="space-y-3">

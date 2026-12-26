@@ -278,8 +278,12 @@ export const LazyStickerPreviewCard: React.FC<LazyStickerPreviewCardProps> = Rea
               {identity.designNo ? `DESIGN: ${identity.designNo}` : 'بدون كود دسان'}
             </div>
           </div>
-          <span className="shrink-0 rounded-lg bg-[#F8F8FA] px-2 py-1 text-[11px] font-bold text-slate-700">
-            {colorCount} لون · متوفر {colorsInStock}
+          <span
+            className={`shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold ${
+              !isLinked ? 'bg-slate-100 text-slate-600' : 'bg-[#F8F8FA] text-slate-700'
+            }`}
+          >
+            {!isLinked ? `${colorCount} لون · خارجية` : `${colorCount} لون · متوفر ${colorsInStock}`}
           </span>
         </div>
 
@@ -287,16 +291,28 @@ export const LazyStickerPreviewCard: React.FC<LazyStickerPreviewCardProps> = Rea
           <div className="flex flex-wrap items-center justify-between gap-1">
             <span className="font-bold text-slate-500">توفر القماش:</span>
             {!isLinked ? (
-              <span className="font-bold text-slate-400">غير مرتبطة — لا بيانات مخزون</span>
-            ) : rolls > 0 || metersText || kgText ? (
-              <span className="font-black text-emerald-700" dir="rtl">
-                {rolls} توب
-                {metersText ? ` · ${metersText} م` : ''}
-                {kgText ? ` · ${kgText} كغ` : ''}
-                {reservedRolls > 0 ? <span className="mr-1 text-amber-700">(محجوز {reservedRolls})</span> : null}
+              <span
+                data-testid={`card-unlinked-${item.serial_no}`}
+                className="rounded-full bg-slate-100 px-2 py-0.5 font-bold text-slate-600"
+              >
+                غير مرتبطة — لا بيانات مخزون
               </span>
+            ) : rolls > 0 || metersText || kgText ? (
+              <div className="flex flex-wrap items-center gap-1.5 font-black text-emerald-700" dir="rtl">
+                <span className="rounded bg-emerald-50 px-1.5 py-0.5">{rolls} توب</span>
+                <span className="rounded bg-emerald-50/70 px-1.5 py-0.5">
+                  م: <bdi dir="ltr" className="font-mono">{metersText ?? '—'}</bdi>
+                </span>
+                <span className="rounded bg-sky-50 px-1.5 py-0.5 text-sky-800">
+                  كغ: <bdi dir="ltr" className="font-mono">{kgText ?? '—'}</bdi>
+                </span>
+                {reservedRolls > 0 ? <span className="text-amber-700">(محجوز {reservedRolls})</span> : null}
+              </div>
             ) : (
-              <span className="font-bold text-rose-600">
+              <span
+                data-testid={`card-exhausted-${item.serial_no}`}
+                className="rounded-full bg-rose-50 px-2 py-0.5 font-bold text-rose-600"
+              >
                 نافد (0){reservedRolls > 0 ? ` · محجوز ${reservedRolls}` : ''}
               </span>
             )}

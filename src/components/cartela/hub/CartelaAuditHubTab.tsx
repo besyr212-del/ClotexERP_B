@@ -222,7 +222,7 @@ export const CartelaAuditHubTab: React.FC<CartelaAuditHubTabProps> = ({
       {/* تنبيه عدم التعديل التلقائي */}
       <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#E5E3EB] bg-white px-4 py-3 text-xs">
         <div className="flex items-center gap-2 font-bold text-[#242333]">
-          <CheckCircle2 className="h-4 w-4 text-[#54349A]" />
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#54349A]" />
           <span>
             مركز صحة ومطابقة الكارتيلات: فحص رقابي للقراءة فقط — لا يتم تنفيذ أي إعادة تسمية أو دمج أو أرشفة تلقائية دون معاينة قبل/بعد واعتماد يدوي.
           </span>

@@ -63,7 +63,7 @@ const toPick = (r: FabricRollDto): PickRoll => {
 };
 
 function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
-  detail: ReservationDetail | null; preset: { customerId?: string; orderId?: string } | null; customers: ApiCustomer[]; warehouses: ApiWarehouse[];
+  detail: ReservationDetail | null; preset: { customerId?: string; orderId?: string; rollSearch?: string; itemId?: string; colorCode?: string } | null; customers: ApiCustomer[]; warehouses: ApiWarehouse[];
   onClose: () => void; onSaved: (id: string) => void;
 }) {
   const { showToast } = useToast();
@@ -84,7 +84,8 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
     weight: r.entryBasis === 'WEIGHT', amount: Number(r.entryBasis === 'WEIGHT' ? (r.weightKg ?? r.lengthM) : r.lengthM) || 0,
   }])));
   const original = useMemo(() => new Set((detail?.rolls ?? []).filter((r) => !r.removed && !r.sold).map((r) => r.rollId)), [detail]);
-  const [rollQ, setRollQ] = useState('');
+  const [rollQ, setRollQ] = useState(() => preset?.colorCode || preset?.rollSearch || '');
+  const [presetItemId, setPresetItemId] = useState<string | undefined>(() => preset?.itemId);
   const [found, setFound] = useState<FabricRollDto[]>([]);
   const [allowOver, setAllowOver] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -100,10 +101,16 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
   }, [preset, summary, customerId]);
   useEffect(() => {
     const t = setTimeout(() => {
-      void listFabricRolls({ search: rollQ || undefined, onlyAvailable: true, warehouseId: warehouseId || undefined, pageSize: 25 }).then((r) => setFound(r.data)).catch(() => setFound([]));
+      void listFabricRolls({
+        search: rollQ || undefined,
+        itemId: presetItemId || undefined,
+        onlyAvailable: true,
+        warehouseId: warehouseId || undefined,
+        pageSize: 25,
+      }).then((r) => setFound(r.data)).catch(() => setFound([]));
     }, 300);
     return () => clearTimeout(t);
-  }, [rollQ, warehouseId]);
+  }, [rollQ, presetItemId, warehouseId]);
 
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkText, setBulkText] = useState('');
@@ -220,6 +227,28 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
           {orderBlock}
           <label className="text-xs block">ملاحظات<textarea className={`${inputCls} w-full`} rows={2} maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
 
+          {preset?.rollSearch || presetItemId ? (
+            <div
+              data-testid="reservation-prefill-banner"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-200 bg-violet-50/70 px-3 py-2 text-xs text-violet-900"
+            >
+              <span>
+                <b>تعبئة مسبقة من الكارتيلة:</b>{' '}
+                <bdi dir="ltr" className="font-mono font-bold">{preset?.rollSearch || ''}</bdi>
+                {preset?.colorCode ? <> · اللون: <bdi dir="ltr" className="font-mono font-bold">{preset.colorCode}</bdi></> : null}
+                {' '}— اختر العميل والأتواب المتاحة أدناه ثم احفظ الحجز.
+              </span>
+              {presetItemId && (
+                <button
+                  type="button"
+                  onClick={() => setPresetItemId(undefined)}
+                  className="rounded border border-violet-300 bg-white px-2 py-0.5 text-[11px] font-bold text-violet-700 hover:bg-violet-100"
+                >
+                  عرض كل الأصناف
+                </button>
+              )}
+            </div>
+          ) : null}
           <div className="grid md:grid-cols-2 gap-3">
             <div className="border rounded-lg p-2">
               <div className="flex gap-1 mb-2">
@@ -451,8 +480,23 @@ export const StockReservations = () => {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [previewId, setPreviewId] = useState<string | null>(params.get('open'));
   const [legacyView, setLegacyView] = useState<{ kind: 'DRAFT_SALE' | 'ORDER'; id: string } | null>(null);
-  const [editor, setEditor] = useState<{ detail: ReservationDetail | null; preset: { customerId?: string; orderId?: string } | null } | null>(
-    params.get('new') ? { detail: null, preset: { orderId: params.get('orderId') ?? undefined, customerId: params.get('customerId') ?? undefined } } : null);
+  const [editor, setEditor] = useState<{
+    detail: ReservationDetail | null;
+    preset: { customerId?: string; orderId?: string; rollSearch?: string; itemId?: string; colorCode?: string } | null;
+  } | null>(
+    params.get('new')
+      ? {
+          detail: null,
+          preset: {
+            orderId: params.get('orderId') ?? undefined,
+            customerId: params.get('customerId') ?? undefined,
+            rollSearch: params.get('search') ?? undefined,
+            itemId: params.get('itemId') ?? undefined,
+            colorCode: params.get('color') ?? undefined,
+          },
+        }
+      : null,
+  );
   const [customers, setCustomers] = useState<ApiCustomer[]>([]);
   const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
