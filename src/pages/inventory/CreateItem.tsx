@@ -576,42 +576,46 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     }
     const l1 = findCategoryById(categoryApiTree, catL1Id);
     const l2 = findCategoryById(categoryApiTree, catL2Id);
-    const matName = getCategoryLabel(l1, '').trim().toLowerCase();
+    const norm = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
+    const matName = norm(getCategoryLabel(l1, ''));
     const desCode = getCategoryCode(l2, '').trim();
-    const desLabel = getCategoryLabel(l2, '').trim();
-    const searchKey = desCode || desLabel || matName;
-    if (!searchKey) {
+    const targetCode = norm(desCode);
+    if (!matName || !targetCode) {
       setServerItemUnitLock(null);
       return;
     }
     let cancelled = false;
-    const norm = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
-    void listFabricItems({ search: searchKey, pageSize: 25 })
+    void listFabricItems({ search: desCode, pageSize: 100 })
       .then(async (res) => {
         if (cancelled) return;
         const rows = res.data ?? [];
-        const match = rows.find((item) => {
-          const codeHit = desCode
-            && (norm(item.design_code) === norm(desCode)
-              || norm(item.design_no) === norm(desCode)
-              || norm(item.internal_code) === norm(desCode)
-              || norm(item.internal_code).includes(norm(desCode)));
-          const nameHit = !matName || norm(item.name) === matName || norm(item.name).includes(matName);
+        const matches = rows.filter((item) => {
+          const codeHit =
+            norm(item.internal_code) === targetCode
+            || norm(item.supplier_code) === targetCode
+            || norm(item.design_code) === targetCode
+            || norm(item.design_no) === targetCode;
+          const nameHit = norm(item.name) === matName;
           return codeHit && nameHit;
         });
-        if (!match) {
+        if (matches.length === 0) {
           setServerItemUnitLock(null);
           return;
         }
-        const unit = normalizeItemUnit(match.unit);
-        if (unit === 'kg') {
+        if (matches.every((item) => normalizeItemUnit(item.unit) === 'kg')) {
           setServerItemUnitLock({ basis: 'weight', label: 'من بيانات الصنف المسجّل' });
           return;
         }
-        const rollsRes = await listFabricRolls({ itemId: match.id, pageSize: 200 }).catch(() => null);
+        const rollResults = await Promise.all(
+          matches.map((item) => listFabricRolls({ itemId: item.id, pageSize: 200 }).catch(() => null)),
+        );
         if (cancelled) return;
-        const rolls = rollsRes?.data ?? [];
-        if (!rollsRes || rolls.length === 0) {
+        if (rollResults.some((r) => !r)) {
+          setServerItemUnitLock(null);
+          return;
+        }
+        const rolls = rollResults.flatMap((r) => r?.data ?? []);
+        if (rolls.length === 0) {
           setServerItemUnitLock(null);
           return;
         }
