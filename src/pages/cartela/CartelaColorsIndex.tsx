@@ -11,7 +11,10 @@ type View = 'table' | 'tree';
 const displayName = (r: CartelaColorIndexRow) => r.name_ar || r.name_tr || '—';
 
 /** ألوان كل الكارتيلات في شاشة واحدة: جدول بحث + شجرة (الخامة ← الكارتيلة ← الألوان) مع تحديد وطباعة ملصقات 5×2.5. */
-export const CartelaColorsIndex: React.FC = () => {
+export const CartelaColorsIndex: React.FC<{
+  embedded?: boolean;
+  onOpenCartela?: (cartelaId: string) => void;
+}> = ({ embedded = false, onOpenCartela }) => {
   const [view, setView] = useScreenState<View>('view', 'table');
   const [search, setSearch] = useState('');
   const [allRows, setAllRows] = useState<CartelaColorIndexRow[]>([]);
@@ -36,7 +39,6 @@ export const CartelaColorsIndex: React.FC = () => {
     }
   }, []);
 
-  // بحث مؤجَّل نصف ثانية بعد التوقف عن الكتابة.
   useEffect(() => {
     const id = window.setTimeout(() => void load(search), 350);
     return () => window.clearTimeout(id);
@@ -105,89 +107,110 @@ export const CartelaColorsIndex: React.FC = () => {
   const selectedRows = rows.filter((r) => picked.has(r.id));
 
   return (
-    <div className="space-y-4 pb-28" dir="rtl">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">ألوان الكارتيلات</h1>
-          <p className="text-sm text-slate-500">كل الألوان الفرعية لكل الكارتيلات — ابحث بالخامة أو كود اللون أو الباركود دون فتح الشجرة.</p>
+    <div className={embedded ? 'space-y-4' : 'space-y-4 pb-28'} dir="rtl">
+      {!embedded && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-[#242333]">ألوان الكارتيلات</h1>
+            <p className="text-sm text-[#68657A]">كل الألوان الفرعية لكل الكارتيلات — ابحث بالخامة أو الدسان أو كود اللون أو الباركود.</p>
+          </div>
         </div>
-        <button
-          type="button"
-          disabled={!selectedRows.length}
-          onClick={() => setPrinting(selectedRows)}
-          className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-black disabled:opacity-40"
-        >
-          <Printer className="h-4 w-4" />
-          طباعة ملصقات 5×2.5 ({selectedRows.length})
-        </button>
-      </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-[260px] flex-1">
-          <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#68657A]" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث: اسم الخامة، كود الدسان، كود اللون، اسم اللون، الباركود…"
-            className="w-full rounded-lg border border-slate-200 bg-white py-2 pe-3 ps-3 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
+            placeholder="بحث: اسم الخامة (ART CODE)، كود الدسان، كود اللون، اسم اللون، الباركود…"
+            className="w-full rounded-lg border border-[#E5E3EB] bg-white py-2 pe-3 ps-3 pr-9 text-sm text-[#242333] focus:border-[#54349A] focus:outline-none"
           />
         </div>
-        <div className="inline-flex overflow-hidden rounded-lg border border-slate-200 bg-white text-sm font-bold">
-          <button type="button" onClick={() => setView('table')} className={`inline-flex items-center gap-1.5 px-3 py-2 ${view === 'table' ? 'bg-violet-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}>
+        <div className="inline-flex overflow-hidden rounded-lg border border-[#E5E3EB] bg-white text-sm font-bold">
+          <button type="button" onClick={() => setView('table')} className={`inline-flex items-center gap-1.5 px-3 py-2 ${view === 'table' ? 'bg-[#54349A] text-white' : 'text-[#4C495E] hover:bg-[#F8F8FA]'}`}>
             <Table2 className="h-4 w-4" /> جدول
           </button>
-          <button type="button" onClick={() => setView('tree')} className={`inline-flex items-center gap-1.5 px-3 py-2 ${view === 'tree' ? 'bg-violet-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}>
+          <button type="button" onClick={() => setView('tree')} className={`inline-flex items-center gap-1.5 px-3 py-2 ${view === 'tree' ? 'bg-[#54349A] text-white' : 'text-[#4C495E] hover:bg-[#F8F8FA]'}`}>
             <ListTree className="h-4 w-4" /> شجرة
           </button>
         </div>
-        <select value={fabricFilter} onChange={(e) => { setFabricFilter(e.target.value); setCodeFilter(''); }} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" aria-label="تصفية حسب الخامة">
+        <select value={fabricFilter} onChange={(e) => { setFabricFilter(e.target.value); setCodeFilter(''); }} className="rounded-lg border border-[#E5E3EB] bg-white px-3 py-2 text-sm text-[#242333]" aria-label="تصفية حسب الخامة">
           <option value="">كل الخامات</option>
           {fabricOptions.map((f) => <option key={f} value={f}>{f}</option>)}
         </select>
-        <select value={codeFilter} onChange={(e) => setCodeFilter(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" aria-label="تصفية حسب كود الخامة" dir="ltr">
-          <option value="">كل أكواد الخامة</option>
+        <select value={codeFilter} onChange={(e) => setCodeFilter(e.target.value)} className="rounded-lg border border-[#E5E3EB] bg-white px-3 py-2 text-sm text-[#242333]" aria-label="تصفية حسب كود الدسان" dir="ltr">
+          <option value="">كل أكواد الدسان</option>
           {codeOptions.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
         <ColorSortSelect value={colorSort} onChange={setColorSort} />
-        <span className="text-xs text-slate-500">
-          {loading ? <Loader2 className="inline h-4 w-4 animate-spin" /> : `${rows.length} لون`}
-          {picked.size > 0 && ` — المحدد ${picked.size}`}
+        <span className="text-xs font-semibold text-[#68657A] tabular-nums">
+          {loading ? <Loader2 className="inline h-4 w-4 animate-spin text-[#54349A]" /> : `${rows.length} لون`}
         </span>
       </div>
+
+      {selectedRows.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D9CEF0] bg-[#F4F1FA] px-4 py-2.5">
+          <span className="text-xs font-bold text-[#54349A] tabular-nums">
+            تم تحديد {selectedRows.length} لون للطباعة
+          </span>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setPicked(new Set())} className="rounded-lg border border-[#E5E3EB] bg-white px-3 py-1.5 text-xs font-bold text-[#4C495E] hover:bg-[#F8F8FA]">
+              إلغاء التحديد
+            </button>
+            <button
+              type="button"
+              onClick={() => setPrinting(selectedRows)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#54349A] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#462984]"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              طباعة ملصقات 5×2.5 ({selectedRows.length})
+            </button>
+          </div>
+        </div>
+      )}
 
       {error && <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
 
       {view === 'table' ? (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <div className="overflow-x-auto rounded-xl border border-[#E5E3EB] bg-white">
           <table className="w-full text-right text-sm">
-            <thead className="bg-slate-50 text-xs font-bold text-slate-500">
+            <thead className="bg-[#F4F3F8] text-xs font-bold text-[#68657A]">
               <tr>
                 <th className="p-3">
-                  <input type="checkbox" checked={allPicked} onChange={() => toggleMany(rows.map((r) => r.id))} aria-label="تحديد الكل" />
+                  <input type="checkbox" checked={allPicked} onChange={() => toggleMany(rows.map((r) => r.id))} aria-label="تحديد الكل" className="accent-[#54349A]" />
                 </th>
-                <th className="p-3">الخامة</th>
-                <th className="p-3">كود الدسان</th>
-                <th className="p-3">الكارتيلة</th>
+                <th className="p-3">ART CODE — الخامة</th>
+                <th className="p-3">DESIGN NO — الدسان</th>
+                <th className="p-3">SERIAL</th>
                 <th className="p-3">كود اللون</th>
                 <th className="p-3">اسم اللون</th>
-                <th className="p-3">الباركود</th>
+                <th className="p-3">باركود اللون</th>
                 <th className="p-3">طباعة</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.id} className="border-t border-slate-100 hover:bg-slate-50">
+                <tr key={r.id} className="border-t border-[#EFEDF4] hover:bg-[#F8F8FA]/70">
                   <td className="p-3">
-                    <input type="checkbox" checked={picked.has(r.id)} onChange={() => toggleOne(r.id)} />
+                    <input type="checkbox" checked={picked.has(r.id)} onChange={() => toggleOne(r.id)} className="accent-[#54349A]" />
                   </td>
-                  <td className="p-3 font-bold text-slate-900">{r.fabric_name}</td>
-                  <td className="p-3 font-mono text-xs" dir="ltr">{r.dsan_code || '—'}</td>
-                  <td className="p-3 font-mono text-xs" dir="ltr">{r.cartela_serial || r.cartela_title}</td>
-                  <td className="p-3 font-mono font-bold" dir="ltr">{r.color_code}</td>
-                  <td className="p-3">{displayName(r)}</td>
-                  <td className="p-3 font-mono text-xs" dir="ltr">{r.barcode_code}</td>
+                  <td className="p-3 font-bold text-[#242333]">{r.fabric_name || '—'}</td>
+                  <td className="p-3 font-mono text-xs text-[#4C495E]" dir="ltr">{r.dsan_code || '—'}</td>
+                  <td className="p-3 font-mono text-xs font-bold text-[#54349A] tabular-nums" dir="ltr">
+                    {onOpenCartela ? (
+                      <button type="button" onClick={() => onOpenCartela(r.cartela_label_id)} className="hover:underline">
+                        #{r.cartela_serial}
+                      </button>
+                    ) : (
+                      `#${r.cartela_serial}`
+                    )}
+                  </td>
+                  <td className="p-3 font-mono font-bold text-[#242333]" dir="ltr">{r.color_code}</td>
+                  <td className="p-3 text-[#242333]">{displayName(r)}</td>
+                  <td className="p-3 font-mono text-xs text-[#68657A]" dir="ltr">{r.barcode_code}</td>
                   <td className="p-3">
-                    <button type="button" onClick={() => setPrinting([r])} title="طباعة ملصق هذا اللون" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50">
+                    <button type="button" onClick={() => setPrinting([r])} title="طباعة ملصق هذا اللون" className="inline-flex items-center gap-1 rounded-lg border border-[#E5E3EB] bg-white px-2 py-1 text-xs font-bold text-[#4C495E] hover:bg-[#F8F8FA]">
                       <Printer className="h-3.5 w-3.5" />
                     </button>
                   </td>
@@ -195,7 +218,7 @@ export const CartelaColorsIndex: React.FC = () => {
               ))}
               {!rows.length && !loading && (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-slate-400">لا توجد ألوان مطابقة.</td>
+                  <td colSpan={8} className="p-8 text-center text-[#68657A]">لا توجد ألوان مطابقة.</td>
                 </tr>
               )}
             </tbody>

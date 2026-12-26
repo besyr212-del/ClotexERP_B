@@ -11,6 +11,10 @@ import { printRollLabels } from '../../lib/printing/printRollLabels';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useToast } from '../../components/NonBlockingToast';
+import {
+  CartelaSpecsNoticeBanner,
+  useCartelaSpecsAutoFill,
+} from '../../components/cartela/hub/CartelaSpecsNoticeBanner';
 
 /**
  * شاشة استلام بند قماش من فاتورة شراء بنفس روح «إنشاء مادة جديدة»: اختيار الخامة/الكود/اللون/كود اللون من شجرة التصنيف
@@ -71,6 +75,9 @@ export function PurchaseReceiveLine() {
   const options: Record<Level, ApiCategory[]> = { 1: kids(null), 2: sel[1] ? kids(sel[1]) : [], 3: sel[2] ? kids(sel[2]) : [], 4: sel[3] ? kids(sel[3]) : [] };
   const node = (lv: Level) => (sel[lv] ? find(tree, sel[lv]) : null);
 
+  const userTouchedWidthRef = useRef(false);
+  const userTouchedGsmRef = useRef(false);
+
   // تعبئة مسبقة بمطابقة بيانات بند الفاتورة مع شجرة التصنيف (إن وُجدت)
   useEffect(() => {
     if (!line || !tree.length || sel[1]) return;
@@ -81,11 +88,31 @@ export function PurchaseReceiveLine() {
     const n3 = n2 ? (n2.children ?? []).find((c) => norm(c.name) === norm(d.colorName)) : undefined;
     const n4 = n3 ? (n3.children ?? []).find((c) => norm(c.code) === norm(d.colorCode) || norm(c.name) === norm(d.colorCode)) : undefined;
     setSel({ 1: n1.id, 2: n2?.id ?? '', 3: n3?.id ?? '', 4: n4?.id ?? '' });
-    if (d.widthCm) setWidthCm(String(d.widthCm));
-    if (d.gsm) setGsm(String(d.gsm));
+    if (d.widthCm) { userTouchedWidthRef.current = true; setWidthCm(String(d.widthCm)); }
+    if (d.gsm) { userTouchedGsmRef.current = true; setGsm(String(d.gsm)); }
   }, [line, tree]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (lv: Level, id: string) => setSel((s) => { const n = { ...s, [lv]: id }; for (let k = lv + 1; k <= 4; k++) n[k as Level] = ''; return n; });
+
+  const l1Name = node(1)?.name ?? '';
+  const l2Code = node(2)?.code || node(2)?.name || '';
+  const {
+    matchResult: cartelaSpecsMatch,
+    activeReference: cartelaActiveRef,
+    pickCandidate: pickCartelaSpecsCandidate,
+  } = useCartelaSpecsAutoFill({
+    enabled: Boolean(l1Name && l2Code),
+    artCode: l1Name,
+    designNo: l2Code,
+    onUniqueAutoFill: (match) => {
+      if (!userTouchedWidthRef.current && match.widthCm && match.widthCm > 0) {
+        setWidthCm((cur) => (cur.trim() === '' ? String(match.widthCm) : cur));
+      }
+      if (!userTouchedGsmRef.current && match.gsm && match.gsm > 0) {
+        setGsm((cur) => (cur.trim() === '' ? String(match.gsm) : cur));
+      }
+    },
+  });
 
   const entered = useMemo(() => rolls.reduce((a, r) => a + r.qty, 0), [rolls]);
   const enteredInUnit = unit === 'yard' ? entered / 0.9144 : entered;
@@ -194,9 +221,19 @@ export function PurchaseReceiveLine() {
           <label className="text-xs font-bold text-slate-600">{byWeight ? 'الوزن (كغ)' : 'الطول (م)'}<input ref={qtyRef} type="number" min="0" step="0.01" value={qty} onChange={(e) => setQty(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (!treeLoading) addRoll(); } }} className={`${inp} mt-1 font-mono font-normal`} dir="ltr" autoFocus /></label>
           {!byWeight && <label className="text-xs font-bold text-slate-600">الوزن (كغ) <span className="font-normal text-slate-400">اختياري</span><input type="number" min="0" step="0.01" value={weight} onChange={(e) => setWeight(e.target.value)} className={`${inp} mt-1 font-mono font-normal`} dir="ltr" /></label>}
           <label className="text-xs font-bold text-slate-600">اللوط<input value={lot} onChange={(e) => setLot(e.target.value)} className={`${inp} mt-1 font-normal`} /></label>
-          <label className="text-xs font-bold text-slate-600">العرض (سم) <span className="font-normal text-slate-400">معلومة</span><input type="number" min="0" value={widthCm} onChange={(e) => setWidthCm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
-          <label className="text-xs font-bold text-slate-600">gsm <span className="font-normal text-slate-400">معلومة</span><input type="number" min="0" value={gsm} onChange={(e) => setGsm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
+          <label className="text-xs font-bold text-slate-600">العرض (سم) <span className="font-normal text-slate-400">معلومة</span><input type="number" min="0" value={widthCm} onChange={(e) => { userTouchedWidthRef.current = e.target.value !== ''; setWidthCm(e.target.value); }} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
+          <label className="text-xs font-bold text-slate-600">gsm <span className="font-normal text-slate-400">معلومة</span><input type="number" min="0" value={gsm} onChange={(e) => { userTouchedGsmRef.current = e.target.value !== ''; setGsm(e.target.value); }} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
         </div>
+        <CartelaSpecsNoticeBanner
+          matchResult={cartelaSpecsMatch}
+          activeReference={cartelaActiveRef}
+          currentGsm={gsm}
+          onPickCandidate={(cand) => {
+            pickCartelaSpecsCandidate(cand);
+            if (cand.widthCm && cand.widthCm > 0) setWidthCm(String(cand.widthCm));
+            if (cand.gsm && cand.gsm > 0) setGsm(String(cand.gsm));
+          }}
+        />
         <button type="button" disabled={treeLoading} onClick={addRoll} className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">{treeLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}{treeLoading ? 'جاري تحميل التصنيفات...' : 'إضافة للقائمة (Enter)'}</button>
         {byWeight && <p className="text-xs font-bold text-emerald-700">الاستلام بالكيلو: الكمية هي الوزن نفسه ولا يُسجَّل متر؛ العرض وgsm معلومات فقط.</p>}
       </section>

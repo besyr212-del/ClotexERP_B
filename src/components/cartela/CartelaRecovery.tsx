@@ -101,8 +101,8 @@ export function CartelaRecovery() {
             />
           )}
           {target && (
-            <p className="bg-indigo-50">
-              {target.title} · {target.art_code} · {target.design_no} · {target.serial_no}{' '}
+            <p className="bg-[#F4F1FA] text-[#242333] font-medium">
+              {[target.art_code, target.design_no, target.serial_no ? `#${target.serial_no}` : ''].filter(Boolean).join(' · ')}{' '}
               {target.color && ' · ' + target.color.name_ar + ' · ' + target.color.barcode_code}
             </p>
           )}

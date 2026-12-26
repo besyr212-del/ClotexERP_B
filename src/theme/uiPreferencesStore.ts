@@ -9,6 +9,8 @@ import {
   type ThemePresetId,
 } from './themeTokens';
 
+export type CartelaViewMode = 'cards' | 'table';
+
 export interface UiPreferencesData {
   presetId: ThemePresetId;
   appearance: AppearanceMode;
@@ -16,6 +18,7 @@ export interface UiPreferencesData {
   sidebarCollapsed: boolean;
   tableDensity: TableDensity;
   showQuickBar: boolean;
+  cartelaViewMode: CartelaViewMode;
   arabicFontId: ArabicFontId;
   /** سمك الخط الأساسي (300–700) */
   fontWeight: number;
@@ -39,6 +42,7 @@ export interface UiPreferencesState extends UiPreferencesData {
   toggleSidebarCollapsed: () => void;
   setTableDensity: (density: TableDensity) => void;
   setShowQuickBar: (show: boolean) => void;
+  setCartelaViewMode: (mode: CartelaViewMode) => void;
   setArabicFontId: (id: ArabicFontId) => void;
   setFontWeight: (w: number) => void;
   setLetterSpacingEm: (em: number) => void;
@@ -52,6 +56,7 @@ export const DEFAULT_UI_PREFERENCES: UiPreferencesData = {
   sidebarCollapsed: false,
   tableDensity: 'comfortable',
   showQuickBar: true,
+  cartelaViewMode: 'cards',
   arabicFontId: 'cairo',
   fontWeight: 450,
   letterSpacingEm: 0,
@@ -111,6 +116,7 @@ const sanitizePreferences = (raw: unknown): UiPreferencesData => {
   const presetRaw = src.presetId ?? src.themeId;
   const navMode: NavMode = src.navMode === 'side' ? 'side' : 'top';
   const tableDensity: TableDensity = src.tableDensity === 'compact' ? 'compact' : 'comfortable';
+  const cartelaViewMode: CartelaViewMode = src.cartelaViewMode === 'table' ? 'table' : 'cards';
   const arabicFontId: ArabicFontId = VALID_FONTS.includes(src.arabicFontId as ArabicFontId)
     ? (src.arabicFontId as ArabicFontId)
     : DEFAULT_UI_PREFERENCES.arabicFontId;
@@ -124,6 +130,7 @@ const sanitizePreferences = (raw: unknown): UiPreferencesData => {
     sidebarCollapsed: Boolean(src.sidebarCollapsed),
     tableDensity,
     showQuickBar: typeof src.showQuickBar === 'boolean' ? src.showQuickBar : DEFAULT_UI_PREFERENCES.showQuickBar,
+    cartelaViewMode,
     arabicFontId,
     fontWeight: Number.isFinite(fw) ? clamp(Math.round(fw), 300, 700) : DEFAULT_UI_PREFERENCES.fontWeight,
     letterSpacingEm: Number.isFinite(ls) ? clamp(ls, -0.04, 0.09) : DEFAULT_UI_PREFERENCES.letterSpacingEm,
@@ -137,6 +144,7 @@ const extractData = (s: UiPreferencesData): UiPreferencesData => ({
   sidebarCollapsed: s.sidebarCollapsed,
   tableDensity: s.tableDensity,
   showQuickBar: s.showQuickBar,
+  cartelaViewMode: s.cartelaViewMode,
   arabicFontId: s.arabicFontId,
   fontWeight: s.fontWeight,
   letterSpacingEm: s.letterSpacingEm,
@@ -190,6 +198,7 @@ export const useUiPreferences = create<UiPreferencesState>()((set, get) => {
     toggleSidebarCollapsed: () => commit({ sidebarCollapsed: !get().sidebarCollapsed }),
     setTableDensity: (tableDensity) => commit({ tableDensity }),
     setShowQuickBar: (showQuickBar) => commit({ showQuickBar }),
+    setCartelaViewMode: (cartelaViewMode) => commit({ cartelaViewMode }),
     setArabicFontId: (arabicFontId) => commit({ arabicFontId }),
     setFontWeight: (fontWeight) => commit({ fontWeight }),
     setLetterSpacingEm: (letterSpacingEm) => commit({ letterSpacingEm }),

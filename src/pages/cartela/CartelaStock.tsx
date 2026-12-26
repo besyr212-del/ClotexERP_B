@@ -49,7 +49,10 @@ function QtyEditor({ row, value, onChange, onSave, busy }: {
 const availableCls = (r: StockRow) =>
   r.available === null ? 'text-slate-400' : r.available === 0 ? 'font-bold text-rose-600' : 'font-bold text-emerald-700';
 
-export const CartelaStock: React.FC = () => {
+export const CartelaStock: React.FC<{
+  embedded?: boolean;
+  onOpenCartela?: (cartelaId: string) => void;
+}> = ({ embedded = false, onOpenCartela }) => {
   const { t } = useTranslation('cartelaCustody');
   const { showToast } = useToast();
   const [search, setSearch] = useState('');
@@ -62,7 +65,6 @@ export const CartelaStock: React.FC = () => {
   const [savingAll, setSavingAll] = useState(false);
   const loadedOnce = React.useRef(false);
 
-  // إعادة تحميل صامتة بعد أول مرة: لا يُفرَّغ الجدول فلا تضيع القيم المعدّلة في الصفوف الأخرى.
   const load = useCallback(async () => {
     if (!loadedOnce.current) setLoading(true);
     try {
@@ -86,13 +88,13 @@ export const CartelaStock: React.FC = () => {
     for (const r of list) {
       const n = parseQty(valueOf(r));
       const k = rowKey(r);
-      if (n !== null && !Number.isFinite(n)) { failed.push(r.title); continue; }
+      if (n !== null && !Number.isFinite(n)) { failed.push(r.artCode || r.serialNo); continue; }
       setBusyKeys((b) => new Set(b).add(k));
       try {
         await setCartelaStock({ cartelaId: r.cartelaId, colorId: r.colorId, quantity: n });
         setDrafts((d) => { const next = { ...d }; delete next[k]; return next; });
       } catch (e) {
-        failed.push(e instanceof Error ? e.message : r.title);
+        failed.push(e instanceof Error ? e.message : (r.artCode || r.serialNo));
       } finally {
         setBusyKeys((b) => { const next = new Set(b); next.delete(k); return next; });
       }
@@ -131,59 +133,66 @@ export const CartelaStock: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5 p-4 md:p-6 pb-28" dir="rtl">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">{t('stock.title')}</h1>
-          <p className="max-w-2xl text-sm text-slate-500">{t('stock.subtitle')}</p>
+    <div className={embedded ? 'space-y-4' : 'space-y-5 p-4 md:p-6 pb-28'} dir="rtl">
+      {!embedded && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-[#242333]">{t('stock.title')}</h1>
+            <p className="max-w-2xl text-sm text-[#68657A]">{t('stock.subtitle')}</p>
+          </div>
+          <Link to="/cartela/delivery" className="rounded-lg border border-[#E5E3EB] bg-white px-4 py-2 text-sm font-bold text-[#242333] hover:bg-[#F8F8FA]">
+            {t('stock.goDelivery')}
+          </Link>
         </div>
-        <Link to="/cartela/delivery" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50">
-          {t('stock.goDelivery')}
-        </Link>
-      </div>
+      )}
 
       {dirtyRows.length > 0 && (
-        <div className="sticky top-2 z-10 flex items-center justify-between gap-3 rounded-xl border border-violet-200 bg-violet-50 px-4 py-2 shadow-sm">
-          <span className="text-sm font-bold text-violet-900">{t('stock.pendingChanges', { count: dirtyRows.length })}</span>
+        <div className="sticky top-2 z-10 flex items-center justify-between gap-3 rounded-xl border border-[#D9CEF0] bg-[#F4F1FA] px-4 py-2 shadow-xs">
+          <span className="text-sm font-bold text-[#54349A]">{t('stock.pendingChanges', { count: dirtyRows.length })}</span>
           <button type="button" onClick={() => void saveAll()} disabled={savingAll}
-            className="inline-flex items-center gap-1 rounded-lg bg-violet-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-40">
+            className="inline-flex items-center gap-1 rounded-lg bg-[#54349A] px-4 py-2 text-sm font-bold text-white hover:bg-[#462984] disabled:opacity-40">
             {savingAll ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             {t('stock.saveAll')}
           </button>
         </div>
       )}
 
-      <input
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder={t('stock.search')}
-        className="w-full max-w-md rounded-lg border border-slate-300 px-3 py-2 text-sm"
-      />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="بحث باسم الخامة (ART CODE)، كود الدسان (DESIGN NO)، أو السيريال…"
+          className="w-full max-w-md rounded-lg border border-[#E5E3EB] bg-white px-3 py-2 text-sm text-[#242333] focus:border-[#54349A] focus:outline-none"
+        />
+        <span className="text-xs font-medium text-[#68657A]">
+          يحدّد هذا الجدول عدد النسخ المادية (KC) المتاحة للتسليم ولا يمس مخزون الأقمشة إطلاقاً.
+        </span>
+      </div>
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+      <div className="overflow-x-auto rounded-xl border border-[#E5E3EB] bg-white">
         <table className="w-full min-w-[720px] text-sm">
-          <thead className="bg-slate-50 text-slate-600">
+          <thead className="bg-[#F4F3F8] text-xs font-bold text-[#68657A]">
             <tr>
-              <th className="p-3 text-right">{t('stock.colTitle')}</th>
-              <th className="p-3 text-right">{t('stock.colCode')}</th>
-              <th className="p-3 text-right">{t('stock.colSerial')}</th>
+              <th className="p-3 text-right">ART CODE — الخامة</th>
+              <th className="p-3 text-right">DESIGN NO — الدسان</th>
+              <th className="p-3 text-right">SERIAL</th>
               <th className="p-3 text-right">{t('stock.colQty')}</th>
               <th className="p-3 text-right">{t('stock.colHeld')}</th>
               <th className="p-3 text-right">{t('stock.colAvailable')}</th>
-              <th />
+              <th className="p-3 text-right" />
             </tr>
           </thead>
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={7} className="p-6 text-center text-slate-500">
-                  <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                <td colSpan={7} className="p-6 text-center text-[#68657A]">
+                  <Loader2 className="mx-auto h-5 w-5 animate-spin text-[#54349A]" />
                 </td>
               </tr>
             )}
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={7} className="p-6 text-center text-slate-500">
+                <td colSpan={7} className="p-6 text-center text-[#68657A]">
                   {t('stock.empty')}
                 </td>
               </tr>
@@ -191,35 +200,47 @@ export const CartelaStock: React.FC = () => {
             {!loading &&
               rows.map((r) => (
                 <React.Fragment key={r.cartelaId}>
-                  <tr className="border-t border-slate-100 align-middle">
-                    <td className="p-3 font-bold">{r.title}</td>
-                    <td className="p-3">{r.artCode || '—'}</td>
-                    <td className="p-3 font-mono" dir="ltr">{r.serialNo || '—'}</td>
+                  <tr className="border-t border-[#EFEDF4] align-middle hover:bg-[#F8F8FA]/60">
+                    <td className="p-3 font-bold text-[#242333]">
+                      {onOpenCartela ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCartela(r.cartelaId)}
+                          className="text-right font-bold text-[#242333] hover:text-[#54349A] hover:underline"
+                        >
+                          {r.artCode || '—'}
+                        </button>
+                      ) : (
+                        r.artCode || '—'
+                      )}
+                    </td>
+                    <td className="p-3 font-mono text-xs text-[#4C495E]" dir="ltr">{r.designNo || '—'}</td>
+                    <td className="p-3 font-mono text-xs font-bold text-[#54349A] tabular-nums" dir="ltr">#{r.serialNo || '—'}</td>
                     <td className="p-3">
                       <QtyEditor row={r} value={valueOf(r)} onChange={(v) => setDraft(r, v)} onSave={() => void saveRows([r])} busy={busyKeys.has(rowKey(r)) || savingAll} />
                     </td>
-                    <td className="p-3">{r.quantity === null ? '—' : r.held}</td>
-                    <td className={`p-3 ${availableCls(r)}`}>{r.available === null ? '—' : r.available}</td>
+                    <td className="p-3 tabular-nums">{r.quantity === null ? '—' : r.held}</td>
+                    <td className={`p-3 tabular-nums ${availableCls(r)}`}>{r.available === null ? '—' : r.available}</td>
                     <td className="p-3">
                       {r.colorCount > 0 && (
-                        <button type="button" onClick={() => toggleColors(r.cartelaId)} className="text-xs font-bold text-violet-700 hover:underline">
+                        <button type="button" onClick={() => toggleColors(r.cartelaId)} className="text-xs font-bold text-[#54349A] hover:underline">
                           {openId === r.cartelaId ? t('stock.hideColors') : t('stock.colors', { count: r.colorCount })}
                         </button>
                       )}
                     </td>
                   </tr>
                   {openId === r.cartelaId && (
-                    <tr className="bg-slate-50">
+                    <tr className="bg-[#F8F8FA]">
                       <td colSpan={7} className="p-3">
-                        <p className="mb-2 text-xs text-slate-500">{t('stock.colorHint')}</p>
+                        <p className="mb-2 text-xs text-[#68657A]">{t('stock.colorHint')}</p>
                         <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                           {colors.map((c) => (
-                            <div key={c.colorId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
-                              <span className="text-sm font-bold">
-                                {c.colorName || c.colorCode} <span className="font-mono text-xs font-normal text-slate-500" dir="ltr">{c.colorCode}</span>
+                            <div key={c.colorId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E5E3EB] bg-white px-3 py-2">
+                              <span className="text-sm font-bold text-[#242333]">
+                                {c.colorName || c.colorCode} <span className="font-mono text-xs font-normal text-[#68657A]" dir="ltr">{c.colorCode}</span>
                               </span>
                               <QtyEditor row={c} value={valueOf(c)} onChange={(v) => setDraft(c, v)} onSave={() => void saveRows([c])} busy={busyKeys.has(rowKey(c)) || savingAll} />
-                              <span className="text-xs text-slate-500">
+                              <span className="text-xs text-[#68657A] tabular-nums">
                                 {t('stock.colHeld')}: {c.quantity === null ? '—' : c.held} · {t('stock.colAvailable')}:{' '}
                                 <b className={availableCls(c)}>{c.available === null ? '—' : c.available}</b>
                               </span>

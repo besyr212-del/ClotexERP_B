@@ -1,4 +1,8 @@
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import {
+  CartelaSpecsNoticeBanner,
+  useCartelaSpecsAutoFill,
+} from '../../components/cartela/hub/CartelaSpecsNoticeBanner';
 import { StageBadge } from '../../components/common/StageBadge';
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
 import { previewRollLabels } from '../../lib/api/labelsApi';
@@ -325,6 +329,34 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   
   const [widthUnit, setWidthUnit] = useState<'inch' | 'cm'>('cm');
   const [rollWidth, setRollWidth] = useState<number | ''>(150);
+  const userTouchedWidthRef = useRef(false);
+  const userTouchedGsmRef = useRef(false);
+
+  const selectedDesignCodeForSpecs = useMemo(() => {
+    const nm = name.trim();
+    if (!nm || !catL2Id) return '';
+    return getCategoryCode(findCategoryById(categoryApiTree, catL2Id), nm);
+  }, [name, catL2Id, categoryApiTree]);
+
+  const {
+    matchResult: cartelaSpecsMatch,
+    activeReference: cartelaActiveRef,
+    pickCandidate: pickCartelaSpecsCandidate,
+  } = useCartelaSpecsAutoFill({
+    enabled: !isEditMode && !isReceipt,
+    artCode: name.trim(),
+    designNo: selectedDesignCodeForSpecs,
+    onUniqueAutoFill: (match) => {
+      if (!userTouchedWidthRef.current && match.widthCm && match.widthCm > 0) {
+        setRollWidth(
+          widthUnit === 'inch' ? Number((match.widthCm / 2.54).toFixed(2)) : match.widthCm,
+        );
+      }
+      if (!userTouchedGsmRef.current && match.gsm && match.gsm > 0) {
+        setWeightMultiplier(match.gsm);
+      }
+    },
+  });
   
   // أسعار التكلفة والبيع: للمحاسب/المدير أو من مُنح «عرض التكلفة»؛ غيرهم يُنشئون المادة بلا أسعار ويسعّرها المحاسب لاحقاً (التسعير الجماعي).
   const [priceUser, setPriceUser] = useState<AuthUser | null>(null);
@@ -1850,7 +1882,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                     id="weight-multiplier"
                     type="number" 
                     value={weightMultiplier}
-                    onChange={e => setWeightMultiplier(e.target.value === '' ? '' : Number(e.target.value))}
+                    onChange={e => {
+                      userTouchedGsmRef.current = e.target.value !== '';
+                      setWeightMultiplier(e.target.value === '' ? '' : Number(e.target.value));
+                    }}
                     onKeyDown={handleKeyDown}
                     onWheel={e => e.currentTarget.blur()}
                     placeholder="150" 
@@ -1859,6 +1894,21 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                     dir="ltr"
                   />
                </div>
+
+               <CartelaSpecsNoticeBanner
+                 matchResult={cartelaSpecsMatch}
+                 activeReference={cartelaActiveRef}
+                 currentGsm={weightMultiplier}
+                 onPickCandidate={(cand) => {
+                   pickCartelaSpecsCandidate(cand);
+                   if (cand.widthCm && cand.widthCm > 0) {
+                     setRollWidth(widthUnit === 'inch' ? Number((cand.widthCm / 2.54).toFixed(2)) : cand.widthCm);
+                   }
+                   if (cand.gsm && cand.gsm > 0) {
+                     setWeightMultiplier(cand.gsm);
+                   }
+                 }}
+               />
 
               <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-sm text-slate-600 space-y-3">
                 <p>💡 <b>{t('hint.tipLabel')}</b> {t('hint.bodyBeforeEnter')} <b>Enter</b> {t('hint.bodyAfterEnter')}</p>
@@ -2258,7 +2308,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                      onKeyDown={e => enterToNext(e, "cost-price")}
                      type="number" 
                      value={rollWidth}
-                     onChange={e => setRollWidth(e.target.value === '' ? '' : Number(e.target.value))}
+                     onChange={e => {
+                       userTouchedWidthRef.current = e.target.value !== '';
+                       setRollWidth(e.target.value === '' ? '' : Number(e.target.value));
+                     }}
                      onWheel={e => e.currentTarget.blur()}
                      placeholder={t('form.rollWidthPlaceholder', { value: widthUnit === 'inch' ? '58' : '150' })} 
                      className="w-full p-3 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition shadow-sm font-mono text-left" 

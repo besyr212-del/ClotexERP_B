@@ -26,6 +26,7 @@ import {
 import {
   DEFAULT_UI_PREFERENCES,
   useUiPreferences,
+  type CartelaViewMode,
   type UiPreferencesData,
 } from '../../theme/uiPreferencesStore';
 import { usePermissions } from '../../hooks/usePermissions';
@@ -45,6 +46,7 @@ export const ThemeDisplaySettings = () => {
   const savedSidebarCollapsed = useUiPreferences((s) => s.sidebarCollapsed);
   const savedTableDensity = useUiPreferences((s) => s.tableDensity);
   const savedShowQuickBar = useUiPreferences((s) => s.showQuickBar);
+  const savedCartelaViewMode = useUiPreferences((s) => s.cartelaViewMode);
   const savedArabicFontId = useUiPreferences((s) => s.arabicFontId);
   const savedFontWeight = useUiPreferences((s) => s.fontWeight);
   const savedLetterSpacingEm = useUiPreferences((s) => s.letterSpacingEm);
@@ -59,6 +61,7 @@ export const ThemeDisplaySettings = () => {
       sidebarCollapsed: savedSidebarCollapsed,
       tableDensity: savedTableDensity,
       showQuickBar: savedShowQuickBar,
+      cartelaViewMode: savedCartelaViewMode,
       arabicFontId: savedArabicFontId,
       fontWeight: savedFontWeight,
       letterSpacingEm: savedLetterSpacingEm,
@@ -69,6 +72,7 @@ export const ThemeDisplaySettings = () => {
       savedSidebarCollapsed,
       savedTableDensity,
       savedShowQuickBar,
+      savedCartelaViewMode,
       savedArabicFontId,
       savedFontWeight,
       savedLetterSpacingEm,
@@ -77,12 +81,17 @@ export const ThemeDisplaySettings = () => {
 
   const [draft, setDraft] = useState<UiPreferencesData>(savedSnapshot);
 
+  React.useEffect(() => {
+    setDraft(savedSnapshot);
+  }, [savedSnapshot]);
+
   const dirty =
     draft.presetId !== savedSnapshot.presetId ||
     draft.navMode !== savedSnapshot.navMode ||
     draft.sidebarCollapsed !== savedSnapshot.sidebarCollapsed ||
     draft.tableDensity !== savedSnapshot.tableDensity ||
     draft.showQuickBar !== savedSnapshot.showQuickBar ||
+    draft.cartelaViewMode !== savedSnapshot.cartelaViewMode ||
     draft.arabicFontId !== savedSnapshot.arabicFontId ||
     draft.fontWeight !== savedSnapshot.fontWeight ||
     draft.letterSpacingEm !== savedSnapshot.letterSpacingEm;
@@ -491,6 +500,35 @@ export const ThemeDisplaySettings = () => {
 
           <div className="rounded-[9px] border border-[#EFEDF4] bg-[#F8F8FA] px-3 py-2.5 text-[11px] text-[#68657A]">
             يُطبَّق ضبط الكثافة تلقائياً على جميع جداول النظام مع تثبيت محاذاة الأرقام المالية (<code className="font-mono">tabular-nums</code>).
+          </div>
+
+          <div className="border-t border-[#EFEDF4] pt-4 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <LayoutGrid className="h-4 w-4 text-[#54349A]" />
+              <h4 className="text-sm font-bold text-[#242333]">عرض مكتبة الكارتيلات</h4>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              {([
+                { id: 'cards', label: 'كروت الستيكر (الافتراضي)', desc: 'معاينة اللصاقة 80×50 بنسبة أصلية مع حالة الربط والتوفر' },
+                { id: 'table', label: 'جدول كثيف', desc: 'صفوف مضغوطة سريعة للمراجعة الجماعية والتحديد' },
+              ] as { id: CartelaViewMode; label: string; desc: string }[]).map((opt) => {
+                const selected = draft.cartelaViewMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`settings-cartela-view-${opt.id}`}
+                    onClick={() => setDraft((d) => ({ ...d, cartelaViewMode: opt.id }))}
+                    className={`rounded-[10px] border-2 p-3 text-right transition ${
+                      selected ? 'border-[#54349A] bg-[#F4F1FA]' : 'border-[#E5E3EB] bg-white hover:border-[#D9CEF0]'
+                    }`}
+                  >
+                    <p className="text-xs font-bold text-[#242333]">{opt.label}</p>
+                    <p className="mt-0.5 text-[11px] text-[#68657A]">{opt.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </section>
       </div>

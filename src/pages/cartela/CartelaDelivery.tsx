@@ -119,8 +119,8 @@ export const CartelaDelivery: React.FC = () => {
         brandName: BRAND.name,
         rows: copies.map((l) => ({
           barcode: l.copy.barcode,
-          cartelaTitle: l.copy.cartelaTitle,
-          artCode: l.copy.designNo || l.copy.artCode,
+          cartelaTitle: l.copy.artCode || l.copy.cartelaTitle || `#${l.copy.serialNo}`,
+          artCode: [l.copy.designNo, l.copy.serialNo ? `#${l.copy.serialNo}` : ''].filter(Boolean).join(' · ') || l.copy.artCode,
           colorName: l.copy.colorName || l.copy.colorCode || null,
           qty: l.qty,
           dueDate: l.dueDate || null,
@@ -201,8 +201,8 @@ export const CartelaDelivery: React.FC = () => {
               {lines.map((l, i) => (
                 <tr key={l.copy.barcode} className="border-t border-slate-100">
                   <td className="p-2.5 font-mono" dir="ltr">{l.copy.barcode}</td>
-                  <td className="p-2.5 font-bold">{l.copy.cartelaTitle}</td>
-                  <td className="p-2.5">{l.copy.designNo || l.copy.artCode}</td>
+                  <td className="p-2.5 font-bold">{l.copy.artCode || `#${l.copy.serialNo}`}</td>
+                  <td className="p-2.5 font-mono text-xs" dir="ltr">{[l.copy.designNo, l.copy.serialNo ? `#${l.copy.serialNo}` : ''].filter(Boolean).join(' · ') || '—'}</td>
                   <td className="p-2.5">{l.copy.colorName || l.copy.colorCode || '—'}</td>
                   <td className="p-2.5">
                     {l.copy.poolMode ? (

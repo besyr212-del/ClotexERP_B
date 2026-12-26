@@ -29,8 +29,12 @@ export interface CustodyRow {
   customerId: string;
   customerName: string;
   barcode: string;
+  cartelaId?: string;
+  serialNo?: string;
+  designNo?: string;
   cartelaTitle: string;
   artCode: string;
+  materialName?: string;
   colorCode: string | null;
   colorName: string | null;
   deliveredOn: string;
@@ -128,6 +132,7 @@ export interface StockRow {
   cartelaId: string;
   title: string;
   artCode: string;
+  designNo?: string;
   serialNo: string;
   colorId: string | null;
   colorCode: string | null;
