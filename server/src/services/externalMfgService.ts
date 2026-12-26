@@ -397,6 +397,9 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
   }
 }
 
+/** شرط موحّد لاستبعاد المهام المسعّرة/المرحّلة سابقاً على مستوى المهمة أو المربوطة بالتصنيع الداخلي — مشترك بين الجدول وعدّاد التنبيهات (1=1). */
+const BILLING_ELIGIBLE_JOB_WHERE = `j.fee_amount IS NULL AND j.fee_posted_at IS NULL AND NOT EXISTS (SELECT 1 FROM manufacturing_external_links ml WHERE ml.company_id=j.company_id AND ml.job_id=j.id) AND NOT EXISTS (SELECT 1 FROM manufacturing_external_cost_shares ms WHERE ms.company_id=j.company_id AND ms.job_id=j.id)`;
+
 export interface BillingFilters { supplierId?: string | null; status?: string | null; jobId?: string | null; search?: string | null; from?: string | null; to?: string | null }
 export async function listBillingLines(db: Db, companyId: string, f: BillingFilters = {}) {
   await syncBillingLines(db, companyId, { jobId: f.jobId ?? undefined, supplierId: f.supplierId ?? undefined });
@@ -450,7 +453,7 @@ export async function listBillingLines(db: Db, companyId: string, f: BillingFilt
             (SELECT COALESCE(u.full_name,u.username) FROM users u WHERE u.id=b.service_changed_by) AS service_changed_by_name
        FROM external_service_billing_lines b JOIN external_jobs j ON j.id=b.job_id AND j.company_id=b.company_id JOIN suppliers s ON s.id=b.supplier_id
        JOIN external_job_services js ON js.id=b.job_service_id LEFT JOIN external_job_preparation_types ap ON ap.id=b.approved_service_id LEFT JOIN fabric_items i ON i.id=b.fabric_item_id LEFT JOIN external_job_return_batches bt ON bt.id=b.batch_id LEFT JOIN external_service_invoices inv ON inv.id=b.invoice_id
-      WHERE ${where.join(' AND ')} AND j.fee_amount IS NULL AND j.fee_posted_at IS NULL AND NOT EXISTS (SELECT 1 FROM manufacturing_external_links ml WHERE ml.company_id=j.company_id AND ml.job_id=j.id) AND NOT EXISTS (SELECT 1 FROM manufacturing_external_cost_shares ms WHERE ms.company_id=j.company_id AND ms.job_id=j.id) ORDER BY s.name, j.job_no, js.name, i.name LIMIT 2000`, params)).rows;
+      WHERE ${where.join(' AND ')} AND ${BILLING_ELIGIBLE_JOB_WHERE} ORDER BY s.name, j.job_no, js.name, i.name LIMIT 2000`, params)).rows;
 }
 
 const priceLineInput = z.object({ lines: z.array(z.object({ id: uuid, unitPrice: z.coerce.number().min(0).max(1e9), currencyCode: z.string().trim().min(2).max(8).optional(), billableQty: z.coerce.number().min(0).max(999999999).optional(), overrideReason: z.string().trim().max(500).optional(), saveAsSupplierPrice: z.boolean().optional() }).strict()).min(1).max(500) }).strict();
@@ -552,18 +555,24 @@ export async function getServiceInvoiceDetail(db: Db, companyId: string, invoice
   return { invoice: inv, lines, direct };
 }
 
-/** مستندات الاستلام التي تحتاج معالجة محاسبية (لإشعارات المصنعية): مجمّعة بمستند الاستلام مع عدد البنود. */
+/** مستندات الاستلام التي تحتاج معالجة محاسبية (لإشعارات المصنعية وكبسولات الرئيسية): مجمّعة بنفس docKey ونفس نطاق listBillingLines (1=1). */
 export async function listExternalBillingAlertDocs(db: Db, companyId: string) {
   await syncBillingLines(db, companyId);
   return (await db.query(
-    `SELECT b.job_id, b.batch_id, j.job_no, j.job_kind, s.name AS supplier,
+    `SELECT b.job_id, bt.id AS batch_id, COALESCE(bt.id::text, 'job:' || b.job_id::text) AS doc_key,
+            j.job_no, j.job_kind, s.name AS supplier,
             COALESCE((SELECT sl.slip_no FROM intake_dispatch_slips sl WHERE sl.return_batch_id=b.batch_id AND sl.company_id=b.company_id ORDER BY sl.created_at LIMIT 1), j.job_no) AS doc_no,
             count(*) FILTER (WHERE b.status='PENDING')::int AS pending, count(*) FILTER (WHERE b.status='PRICED')::int AS priced,
             EXISTS (SELECT 1 FROM external_jobs jj WHERE jj.id=b.job_id AND jj.job_kind='PROCESSING' AND jj.lifecycle_closed_at IS NULL
                     AND EXISTS (SELECT 1 FROM external_job_lines l WHERE l.job_id=jj.id AND l.company_id=jj.company_id AND l.line_status='SENT')) AS partial
-       FROM external_service_billing_lines b JOIN external_jobs j ON j.id=b.job_id JOIN suppliers s ON s.id=b.supplier_id
-      WHERE b.company_id=$1 AND b.status IN ('PENDING','PRICED')
-      GROUP BY b.job_id, b.batch_id, j.job_no, j.job_kind, s.name, b.company_id ORDER BY max(b.created_at) DESC LIMIT 200`, [companyId])).rows as Array<{ job_id: string; batch_id: string | null; job_no: string; job_kind: string; supplier: string; doc_no: string; pending: number; priced: number; partial: boolean }>;
+       FROM external_service_billing_lines b
+       JOIN external_jobs j ON j.id=b.job_id AND j.company_id=b.company_id
+       JOIN suppliers s ON s.id=b.supplier_id
+       JOIN external_job_services js ON js.id=b.job_service_id
+       LEFT JOIN external_job_return_batches bt ON bt.id=b.batch_id
+      WHERE b.company_id=$1 AND b.status IN ('PENDING','PRICED') AND ${BILLING_ELIGIBLE_JOB_WHERE}
+      GROUP BY b.job_id, bt.id, b.batch_id, j.job_no, j.job_kind, s.name, b.company_id
+      ORDER BY max(b.created_at) DESC LIMIT 2000`, [companyId])).rows as Array<{ job_id: string; batch_id: string | null; doc_key: string; job_no: string; job_kind: string; supplier: string; doc_no: string; pending: number; priced: number; partial: boolean }>;
 }
 
 /** استبعاد بنود (مفوترة سابقاً بالبرنامج القديم) أو إعادتها للانتظار. لا يغيّر أي كمية مخزنية. */
