@@ -52,9 +52,9 @@ const WF_CLS: Record<SalesWorkflowState, string> = {
   DRAFT: 'bg-slate-100 text-slate-600', RESERVED: 'bg-sky-100 text-sky-800', SENT: 'bg-orange-100 text-orange-800', PROCESSING: 'bg-amber-100 text-amber-800', PRICED: 'bg-emerald-100 text-emerald-800', DELIVERED: 'bg-rose-100 text-rose-800', APPROVED: 'bg-slate-100 text-slate-700',
 };
 export const WORKFLOW_ROW_CLS: Partial<Record<SalesWorkflowState, string>> = {
-  SENT: 'bg-orange-50 hover:bg-orange-100/70 border-s-4 border-orange-400',
-  PROCESSING: 'bg-amber-50 hover:bg-amber-100/70 border-s-4 border-amber-400',
-  DELIVERED: 'bg-rose-50 hover:bg-rose-100/70 border-s-4 border-rose-400',
+  SENT: 'bg-white hover:bg-[#F8F8FA] border-s-2 border-s-amber-300',
+  PROCESSING: 'bg-white hover:bg-[#F8F8FA] border-s-2 border-s-[#9579CF]',
+  DELIVERED: 'bg-white hover:bg-[#F8F8FA] border-s-2 border-s-rose-300',
 };
 export const WorkflowStateBadge: React.FC<{ state?: SalesWorkflowState | null }> = ({ state }) => {
   const isTr = useIsTr();

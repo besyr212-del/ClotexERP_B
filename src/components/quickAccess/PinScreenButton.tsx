@@ -1,44 +1,119 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Star } from 'lucide-react';
+import { Pin, PinOff } from 'lucide-react';
 import { useToast } from '../NonBlockingToast';
 import { getQuickAccess, saveQuickAccess } from '../../lib/api/quickAccessApi';
-import { defaultItems } from '../../lib/quickAccessCatalog';
+import { defaultItems, pathOnly } from '../../lib/quickAccessCatalog';
 import { usePermissions } from '../../hooks/usePermissions';
+import { QUICK_ACCESS_CHANGED_EVENT, useQuickAccess } from '../../hooks/useQuickAccess';
 import { ShortcutDialog } from '../common/ClotexModal';
 
-/** يضيف الشاشة الحالية (بما فيها فلاترها في الرابط) إلى الوصول السريع الشخصي عبر نافذة CLOTEX (لا نافذة المتصفح). */
+/** يثبّت أو يلغي تثبيت الشاشة الحالية (بما فيها فلاترها) في الوصول السريع الشخصي مع مزامنة فورية للشريط العلوي. */
 export const PinScreenButton: React.FC = () => {
   const { pathname, search } = useLocation();
   const { showToast } = useToast();
   const { user } = usePermissions();
+  const { items, isBarPinned, unpinFromBar } = useQuickAccess();
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const [suggested, setSuggested] = useState('');
   if (pathname === '/') return null;
+
   const path = `${pathname}${search}`;
+  const pinnedOnBar = useMemo(() => isBarPinned(path), [isBarPinned, path]);
+  const existsInList = useMemo(
+    () => items.some((i) => i.path === path || pathOnly(i.path) === pathname),
+    [items, path, pathname]
+  );
+
   const openDialog = () => {
     setSuggested((document.querySelector('main h1, main h2') as HTMLElement | null)?.innerText?.trim().slice(0, 60) || pathname);
     setOpen(true);
   };
+
+  const emitChange = () => {
+    try { window.dispatchEvent(new CustomEvent(QUICK_ACCESS_CHANGED_EVENT)); } catch { /* لا شيء */ }
+  };
+
   const add = async (label: string, group: string) => {
     setBusy(true);
     try {
       const s = await getQuickAccess();
       const base = s.initialized ? s.items : defaultItems(user);
-      if (base.some((i) => i.path === path)) { showToast({ type: 'info', message: 'الشاشة مضافة مسبقاً إلى الوصول السريع' }); setOpen(false); return; }
-      await saveQuickAccess([...base, { label, path, icon: 'star', group: group || null, pinned: false }]);
-      showToast({ type: 'success', message: 'أُضيفت إلى الوصول السريع' });
+      const hasExplicitPinned = base.some((i) => i.pinned);
+      const normalizedBase = hasExplicitPinned
+        ? base
+        : base.map((entry, idx) => ({ ...entry, pinned: idx < 6 }));
+      const idx = normalizedBase.findIndex((i) => i.path === path);
+      if (idx >= 0) {
+        const next = normalizedBase.map((entry, i) =>
+          i === idx ? { ...entry, pinned: true, label: entry.label || label } : entry
+        );
+        await saveQuickAccess(next);
+        emitChange();
+        showToast({ type: 'success', message: 'تم تثبيت الشاشة في الشريط العلوي' });
+        setOpen(false);
+        return;
+      }
+      await saveQuickAccess([...normalizedBase, { label, path, icon: 'star', group: group || null, pinned: true }]);
+      emitChange();
+      showToast({ type: 'success', message: 'أُضيفت وثُبّتت في الوصول السريع' });
       setOpen(false);
-    } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّرت الإضافة' }); } finally { setBusy(false); }
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّرت الإضافة' });
+    } finally {
+      setBusy(false);
+    }
   };
+
+  const handleUnpin = async () => {
+    setBusy(true);
+    try {
+      await unpinFromBar(path);
+      showToast({ type: 'info', message: 'تم إلغاء تثبيت الشاشة من الشريط العلوي' });
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر إلغاء التثبيت' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <>
-      <button type="button" disabled={busy} onClick={openDialog} data-testid="pin-screen" title="إضافة هذه الشاشة إلى الوصول السريع"
-        className="mb-3 me-2 inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-sm font-bold text-amber-800 shadow-sm hover:bg-amber-100 print:hidden">
-        <Star className="h-4 w-4" />إضافة للوصول السريع
-      </button>
-      {open && <ShortcutDialog suggested={suggested} path={path} busy={busy} onSave={(l, g) => void add(l, g)} onCancel={() => setOpen(false)} />}
+      {pinnedOnBar ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void handleUnpin()}
+          data-testid="pin-screen"
+          title="إلغاء تثبيت هذه الشاشة من الشريط العلوي"
+          className="mb-3 me-2 inline-flex items-center gap-1.5 rounded-[9px] border border-[#E5E3EB] bg-white px-3 py-1.5 text-xs font-semibold text-[#54349A] shadow-xs transition hover:bg-[#F4F1FA] print:hidden"
+        >
+          <PinOff className="h-3.5 w-3.5" />
+          إلغاء التثبيت
+        </button>
+      ) : (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={openDialog}
+          data-testid="pin-screen"
+          title="تثبيت هذه الشاشة في الشريط العلوي والوصول السريع"
+          className="mb-3 me-2 inline-flex items-center gap-1.5 rounded-[9px] border border-[#D9CEF0] bg-[#F4F1FA] px-3 py-1.5 text-xs font-semibold text-[#54349A] transition hover:bg-[#EAE3F6] print:hidden"
+        >
+          <Pin className="h-3.5 w-3.5" />
+          {existsInList ? 'تثبيت في الشريط العلوي' : 'إضافة للوصول السريع'}
+        </button>
+      )}
+      {open && (
+        <ShortcutDialog
+          suggested={suggested}
+          path={path}
+          busy={busy}
+          onSave={(l, g) => void add(l, g)}
+          onCancel={() => setOpen(false)}
+        />
+      )}
     </>
   );
 };

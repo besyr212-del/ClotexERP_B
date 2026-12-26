@@ -1,23 +1,16 @@
 /**
- * أسطح المحتوى (بطاقات، جداول، حقول) — نهاري / ليلي
- * تُطبَّق مع لوحة الثيم حتى يتبنّى الوضع الليلي كامل الصفحات دون تعديل كل مكوّن.
+ * أسطح المحتوى (بطاقات، جداول، حقول) — الوضع الفاتح المعتمد N-0265.
  */
 export const LIGHT_CONTENT_SURFACES: Record<string, string> = {
-  '--surface-card': '#ffffff',
-  '--surface-card-muted': '#f1f5f9',
-  '--surface-input': '#ffffff',
-  '--surface-hover': '#f8fafc',
-  '--surface-table-row': '#ffffff',
-  '--surface-table-row-alt': '#f8fafc',
-  '--surface-summary-gradient-end': '#eff6ff'
+  '--surface-card': '#FFFFFF',
+  '--surface-card-muted': '#F4F3F8',
+  '--surface-table-header': '#F4F3F8',
+  '--surface-input': '#FFFFFF',
+  '--surface-hover': '#F6F5FA',
+  '--surface-table-row': '#FFFFFF',
+  '--surface-table-row-alt': '#FAF9FC',
+  '--surface-summary-gradient-end': '#F4F1FA',
 };
 
-export const DARK_CONTENT_SURFACES: Record<string, string> = {
-  '--surface-card': '#1e293b',
-  '--surface-card-muted': '#334155',
-  '--surface-input': '#0f172a',
-  '--surface-hover': '#334155',
-  '--surface-table-row': '#1e293b',
-  '--surface-table-row-alt': '#172554',
-  '--surface-summary-gradient-end': 'color-mix(in oklab, var(--ui-accent) 26%, #1e293b)'
-};
+/** احتفاظ بالتصدير للتوافق الخلفي فقط — الواجهة تعمل بالوضع الفاتح حصراً. */
+export const DARK_CONTENT_SURFACES: Record<string, string> = LIGHT_CONTENT_SURFACES;

@@ -155,8 +155,115 @@ export function useServerDraft<T extends Record<string, unknown>>(opts: {
 
 type Draft<T extends Record<string, unknown>> = ReturnType<typeof useServerDraft<T>>;
 
-/** المؤشر الصغير + عرض المسودات السابقة + تنبيهات التعارض (ثابتة وغير مزعجة). */
-export function DraftSyncUI<T extends Record<string, unknown>>({ draft, hasContent, label = 'مسودة' }: { draft: Draft<T>; hasContent: boolean; label?: string }) {
+/** زر علوي اختياري يظهر فقط عند وجود مسودات غير مكتملة، ويفتح قائمة هادئة للاستكمال أو الإلغاء. */
+export function DraftOffersMenuButton<T extends Record<string, unknown>>({
+  draft,
+  hasContent,
+  label = 'مسودة',
+}: {
+  draft: Draft<T>;
+  hasContent: boolean;
+  label?: string;
+}) {
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open]);
+
+  if (hasContent || draft.offers.length === 0) return null;
+
+  return (
+    <div className="relative inline-flex" dir="rtl">
+      <button
+        type="button"
+        data-testid="draft-offers-trigger"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#D9CEF0] bg-[#F4F1FA] px-3 py-2 text-xs font-semibold text-[#54349A] transition hover:bg-[#EAE3F6]"
+      >
+        <span>مسودات غير مكتملة</span>
+        <span className="rounded-full bg-[#54349A] px-1.5 py-0.5 text-[10px] font-bold text-white cx-tabular">
+          {draft.offers.length}
+        </span>
+      </button>
+
+      {open && (
+        <>
+          <div className="fixed inset-0 z-[90]" onMouseDown={() => setOpen(false)} />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="مسودات غير مكتملة"
+            data-testid="draft-offers-popover"
+            className="absolute left-0 top-[calc(100%+8px)] z-[100] w-[360px] max-w-[90vw] rounded-[12px] border border-[#E5E3EB] bg-white p-3 shadow-xl"
+          >
+            <div className="mb-2 flex items-center justify-between border-b border-[#EFEDF4] pb-2">
+              <p className="text-xs font-bold text-[#242333]">مسودات غير مكتملة ({draft.offers.length})</p>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="rounded-md px-1.5 py-0.5 text-xs text-[#68657A] hover:bg-[#F4F3F8]"
+              >
+                إغلاق
+              </button>
+            </div>
+            <div className="max-h-64 space-y-2 overflow-y-auto custom-scrollbar">
+              {draft.offers.map((o) => (
+                <div
+                  key={o.id}
+                  data-testid="draft-offer"
+                  className="rounded-[9px] border border-[#E5E3EB] bg-[#F8F8FA] p-2.5 text-xs"
+                >
+                  <p className="font-semibold text-[#242333]">{o.title || label}</p>
+                  <p className="mt-0.5 text-[11px] text-[#68657A] cx-tabular">
+                    {o.rollCount ? `${o.rollCount} سطر · ` : ''}
+                    {new Date(o.at).toLocaleString('ar')}
+                    {o.elsewhere ? ' · مفتوحة في نافذة أخرى' : ''}
+                  </p>
+                  <div className="mt-2 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="restore-draft-yes"
+                      onClick={() => {
+                        setOpen(false);
+                        void draft.restoreOffer(o);
+                      }}
+                      className="rounded-[7px] bg-[#54349A] px-3 py-1 text-[11px] font-semibold text-white transition hover:bg-[#462A84]"
+                    >
+                      استكمال
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="discard-draft"
+                      onClick={() => draft.discardOffer(o)}
+                      className="rounded-[7px] border border-[#E5E3EB] bg-white px-3 py-1 text-[11px] font-semibold text-[#4C495E] transition hover:bg-[#F4F3F8]"
+                    >
+                      إلغاء
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** المؤشر الصغير + تنبيهات التعارض فقط (تم إلغاء الصندوق الأصفر المنبثق تلقائياً واستبداله بزر DraftOffersMenuButton). */
+export function DraftSyncUI<T extends Record<string, unknown>>({ draft, hasContent }: { draft: Draft<T>; hasContent: boolean; label?: string }) {
   const at = draft.lastSavedAt ? new Date(draft.lastSavedAt).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit' }) : '';
   const text = draft.state === 'saving' ? 'جارٍ الحفظ…'
     : draft.state === 'offline' ? 'محفوظ محلياً بانتظار الاتصال'
@@ -165,29 +272,15 @@ export function DraftSyncUI<T extends Record<string, unknown>>({ draft, hasConte
     : draft.state === 'idle' ? 'مسودة محلية' : '';
   return (
     <>
-      {!hasContent && draft.offers.length > 0 && (
-        <div data-testid="restore-draft" className="fixed top-24 inset-x-0 mx-auto max-w-2xl z-[60] bg-amber-50 text-amber-900 p-4 rounded-xl border border-amber-300 font-bold shadow-2xl space-y-2" dir="rtl">
-          <div>{label}ات غير مكتملة (محفوظة على هذا الجهاز و/أو على الخادم) — استكمل أو ألغِ:</div>
-          {draft.offers.map((o) => (
-            <div key={o.id} data-testid="draft-offer" className="flex items-center justify-between gap-2 text-sm">
-              <span>{o.title || label} — {o.rollCount ? `${o.rollCount} سطر — ` : ''}{new Date(o.at).toLocaleString('ar')}{o.elsewhere ? ' — ⚠ مفتوحة الآن في نافذة/جهاز آخر' : ''}</span>
-              <span className="flex gap-1">
-                <button type="button" data-testid="restore-draft-yes" onClick={() => void draft.restoreOffer(o)} className="rounded-lg bg-amber-600 px-3 py-1 text-white">استكمال</button>
-                <button type="button" data-testid="discard-draft" onClick={() => draft.discardOffer(o)} className="rounded-lg border border-amber-400 bg-white px-3 py-1">إلغاء</button>
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
       {hasContent && text && (
-        <div data-testid="sync-state" data-state={draft.state} className="fixed bottom-4 left-4 z-[55] rounded-full border bg-white px-3 py-1 text-xs font-bold shadow" dir="rtl">{text}</div>
+        <div data-testid="sync-state" data-state={draft.state} className="fixed bottom-4 left-4 z-[55] rounded-full border border-[#E5E3EB] bg-white px-3 py-1 text-xs font-semibold text-[#4C495E] shadow-sm" dir="rtl">{text}</div>
       )}
       {(draft.state === 'elsewhere' || draft.state === 'stale') && (
-        <div data-testid="sync-conflict" className="fixed top-24 inset-x-0 mx-auto max-w-xl z-[60] bg-amber-50 text-amber-900 p-4 rounded-xl border border-amber-300 font-bold text-center shadow-2xl space-y-2" dir="rtl">
-          <div>{draft.state === 'elsewhere' ? 'هذه المسودة مفتوحة الآن في نافذة/جهاز آخر؛ لن تُحفظ على الخادم من هنا حتى تستلم التحرير. ما أدخلته هنا محفوظ محلياً.' : 'توجد نسخة أحدث من هذه المسودة على الخادم (عُدّلت من نافذة/جهاز آخر). لم تُستبدل بنسختك الأقدم.'}</div>
+        <div role="dialog" aria-modal="true" data-testid="sync-conflict" className="fixed top-20 inset-x-0 mx-auto max-w-xl z-[60] bg-white text-[#242333] p-4 rounded-[12px] border border-amber-300 font-semibold text-center shadow-xl space-y-2" dir="rtl">
+          <div className="text-sm">{draft.state === 'elsewhere' ? 'هذه المسودة مفتوحة الآن في نافذة/جهاز آخر؛ لن تُحفظ على الخادم من هنا حتى تستلم التحرير. ما أدخلته هنا محفوظ محلياً.' : 'توجد نسخة أحدث من هذه المسودة على الخادم (عُدّلت من نافذة/جهاز آخر). لم تُستبدل بنسختك الأقدم.'}</div>
           <div className="flex justify-center gap-2">
-            <button type="button" data-testid="sync-take-over" onClick={draft.takeOver} className="rounded-lg bg-amber-600 px-4 py-1.5 text-white">{draft.state === 'elsewhere' ? 'استلام التحرير هنا' : 'الاحتفاظ بنسختي واستبدال نسخة الخادم'}</button>
-            {draft.state === 'stale' && <button type="button" onClick={() => void draft.loadServerCopy()} className="rounded-lg border border-amber-400 bg-white px-4 py-1.5">تحميل نسخة الخادم</button>}
+            <button type="button" data-testid="sync-take-over" onClick={draft.takeOver} className="rounded-[9px] bg-[#54349A] px-4 py-1.5 text-xs font-semibold text-white">{draft.state === 'elsewhere' ? 'استلام التحرير هنا' : 'الاحتفاظ بنسختي واستبدال نسخة الخادم'}</button>
+            {draft.state === 'stale' && <button type="button" onClick={() => void draft.loadServerCopy()} className="rounded-[9px] border border-[#E5E3EB] bg-white px-4 py-1.5 text-xs font-semibold text-[#242333]">تحميل نسخة الخادم</button>}
           </div>
         </div>
       )}

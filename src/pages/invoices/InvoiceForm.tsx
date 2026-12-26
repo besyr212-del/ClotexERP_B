@@ -1,12 +1,12 @@
 import { DateInput } from '../../components/common/DateInput';
 import { DecimalDraftInput } from '../../components/common/DecimalDraftInput';
-import { useServerDraft, DraftSyncUI } from '../../lib/useServerDraft';
+import { useServerDraft, DraftSyncUI, DraftOffersMenuButton } from '../../lib/useServerDraft';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser, canEditDirectUser } from '../../lib/priceAccess';
 import { EditRequestBar } from '../../components/EditRequestBar';
 import React, { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { useCurrencyWithBranchDefault } from '../../hooks/useDefaultCurrency';
+import { useBranchPricingCurrency, useCurrencyWithBranchDefault } from '../../hooks/useDefaultCurrency';
 import { createPortal, flushSync } from 'react-dom';
 import { useNavigate, useLocation, useParams } from 'react-router-dom';
 import { useStore } from '../../store/useStore';
@@ -636,8 +636,21 @@ export const InvoiceForm = () => {
   const [warehouse, setWarehouse] = useState('');
   const [apiWarehouses, setApiWarehouses] = useState<ApiWarehouse[]>([]);
   const [warehousesLoading, setWarehousesLoading] = useState(true);
-  // العملة الافتراضية للفرع (مصر=الجنيه) فقط كقيمة ابتدائية؛ يغيّرها المستخدم متى شاء.
+  // سياسة عملة الفرع (N-0264 / N-0265): مصر = EGP مقفلة في الفواتير الجديدة؛ سوريا/تركيا = USD افتراضياً مع تنبيه المخالفة.
+  const branchCurrency = useBranchPricingCurrency();
   const [currency, setCurrency] = useCurrencyWithBranchDefault();
+  const isCurrencyLockedForBranch = !editInvoiceId && branchCurrency.loaded && branchCurrency.locked;
+  const isCurrencyMismatch =
+    branchCurrency.loaded &&
+    !branchCurrency.locked &&
+    String(currency || '').trim().toUpperCase() !== '' &&
+    String(currency || '').trim().toUpperCase() !== branchCurrency.currency;
+  useEffect(() => {
+    if (isCurrencyLockedForBranch && currency !== 'EGP') {
+      setCurrency('EGP');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isCurrencyLockedForBranch, currency]);
   // سعر الصرف اختياري: مطفأ افتراضياً (يُستعمل السعر المسجّل للعملة)، ويُفعَّل يدوياً لفاتورة بعينها.
   const [manualRate, setManualRate] = useState(false);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRateDto[]>([]);
@@ -3440,7 +3453,12 @@ export const InvoiceForm = () => {
           </div>
         </div>
 
-        <div className="flex gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <DraftOffersMenuButton
+            draft={invoiceDraft}
+            hasContent={invoiceHasContent}
+            label={i18n.language === 'tr' ? 'Fatura Taslağı' : 'مسودة فاتورة'}
+          />
           {canAdjustSalesInvoiceZoom ? (
             <button
               type="button"
@@ -3636,12 +3654,34 @@ export const InvoiceForm = () => {
             </select>
           </div>
           <div className="space-y-1.5">
-            <label className="text-xs sm:text-sm font-bold text-slate-700">{t('meta.currencyLabel')}</label>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="text-xs sm:text-sm font-bold text-slate-700">{t('meta.currencyLabel')}</label>
+              {isCurrencyLockedForBranch && (
+                <span
+                  data-testid="invoice-currency-locked-pill"
+                  className="inline-flex items-center gap-1 rounded-full border border-[#E5E3EB] bg-[#FBF6EC] px-2 py-0.5 text-[11px] font-semibold text-[#8B6B2E]"
+                >
+                  EGP — مقفلة لفرع مصر
+                </span>
+              )}
+              {isCurrencyMismatch && (
+                <span
+                  data-testid="invoice-currency-mismatch-badge"
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                >
+                  تنبيه: عملة الفرع الأساسية {branchCurrency.currency} (تُحفظ العملة الأصلية وسعر الصرف)
+                </span>
+              )}
+            </div>
             <select
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
+              value={isCurrencyLockedForBranch ? 'EGP' : currency}
+              disabled={isCurrencyLockedForBranch}
+              onChange={(e) => {
+                if (isCurrencyLockedForBranch) return;
+                setCurrency(e.target.value);
+              }}
               onKeyDown={focusNextFormControl}
-              className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-indigo-500"
+              className="w-full bg-white border border-[#E5E3EB] rounded-[9px] px-3 py-2 text-sm text-[#242333] focus:outline-none focus:border-[#54349A] disabled:bg-[#F4F3F8] disabled:text-[#68657A] disabled:cursor-not-allowed"
             >
               {SUPPORTED_CURRENCIES.map((c) => (
                 <option key={c.code} value={c.code}>

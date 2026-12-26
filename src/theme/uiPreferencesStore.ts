@@ -1,39 +1,202 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
-import type { AppearanceMode, ArabicFontId, ThemePresetId } from './themeTokens';
+import {
+  DEFAULT_THEME_PRESET,
+  normalizeThemePresetId,
+  type AppearanceMode,
+  type ArabicFontId,
+  type NavMode,
+  type TableDensity,
+  type ThemePresetId,
+} from './themeTokens';
 
-export interface UiPreferencesState {
-  themeId: ThemePresetId;
+export interface UiPreferencesData {
+  presetId: ThemePresetId;
   appearance: AppearanceMode;
+  navMode: NavMode;
+  sidebarCollapsed: boolean;
+  tableDensity: TableDensity;
+  showQuickBar: boolean;
   arabicFontId: ArabicFontId;
   /** سمك الخط الأساسي (300–700) */
   fontWeight: number;
   /** تباعد الأحرف بالـ em تقريباً */
   letterSpacingEm: number;
-  setThemeId: (id: ThemePresetId) => void;
-  setAppearance: (mode: AppearanceMode) => void;
+}
+
+export interface UiPreferenceScopeInput {
+  userId?: string | null;
+  companyId?: string | null;
+  companyCode?: string | null;
+}
+
+export interface UiPreferencesState extends UiPreferencesData {
+  scopeKey: string;
+  bindUserScope: (scope: UiPreferenceScopeInput | null | undefined) => void;
+  applyPreferences: (patch: Partial<UiPreferencesData>) => void;
+  setPresetId: (id: ThemePresetId) => void;
+  setNavMode: (mode: NavMode) => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  toggleSidebarCollapsed: () => void;
+  setTableDensity: (density: TableDensity) => void;
+  setShowQuickBar: (show: boolean) => void;
   setArabicFontId: (id: ArabicFontId) => void;
   setFontWeight: (w: number) => void;
   setLetterSpacingEm: (em: number) => void;
+  resetPreferences: () => void;
 }
+
+export const DEFAULT_UI_PREFERENCES: UiPreferencesData = {
+  presetId: DEFAULT_THEME_PRESET,
+  appearance: 'light',
+  navMode: 'top',
+  sidebarCollapsed: false,
+  tableDensity: 'comfortable',
+  showQuickBar: true,
+  arabicFontId: 'cairo',
+  fontWeight: 450,
+  letterSpacingEm: 0,
+};
+
+const VALID_FONTS: readonly ArabicFontId[] = ['cairo', 'tajawal', 'noto-naskh', 'ibm-plex-arabic'];
+const memoryFallback = new Map<string, string>();
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
-export const useUiPreferences = create<UiPreferencesState>()(
-  persist(
-    (set) => ({
-      themeId: 'indigo-classic',
-      appearance: 'light',
-      arabicFontId: 'cairo',
-      fontWeight: 450,
-      letterSpacingEm: 0,
-      setThemeId: (themeId) => set({ themeId }),
-      setAppearance: (appearance) => set({ appearance }),
-      setArabicFontId: (arabicFontId) => set({ arabicFontId }),
-      setFontWeight: (fontWeight) => set({ fontWeight: clamp(Math.round(fontWeight), 300, 700) }),
-      setLetterSpacingEm: (letterSpacingEm) =>
-        set({ letterSpacingEm: clamp(letterSpacingEm, -0.04, 0.09) })
-    }),
-    { name: 'fabric-erp-ui-preferences', version: 1 }
-  )
-);
+const sanitizeSegment = (raw: string | null | undefined, fallback: string): string => {
+  const s = String(raw ?? '').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+  return s || fallback;
+};
+
+export const buildUiPrefsStorageKey = (scope?: UiPreferenceScopeInput | null): string => {
+  const branch = sanitizeSegment(scope?.companyCode || scope?.companyId, 'default');
+  const user = sanitizeSegment(scope?.userId, 'guest');
+  return `clotex:ui-prefs:v2:${branch}:${user}`;
+};
+
+const safeReadStorage = (key: string): string | null => {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage.getItem(key);
+    }
+  } catch {
+    // السقوط الآمن إلى الذاكرة عند حظر التخزين المحلي
+  }
+  return memoryFallback.get(key) ?? null;
+};
+
+const safeWriteStorage = (key: string, value: string): void => {
+  memoryFallback.set(key, value);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(key, value);
+    }
+  } catch {
+    // السقوط الآمن إلى الذاكرة عند حظر أو امتلاء التخزين المحلي
+  }
+};
+
+const safeRemoveStorage = (key: string): void => {
+  memoryFallback.delete(key);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // السقوط الآمن عند حظر التخزين المحلي
+  }
+};
+
+const sanitizePreferences = (raw: unknown): UiPreferencesData => {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const presetRaw = src.presetId ?? src.themeId;
+  const navMode: NavMode = src.navMode === 'side' ? 'side' : 'top';
+  const tableDensity: TableDensity = src.tableDensity === 'compact' ? 'compact' : 'comfortable';
+  const arabicFontId: ArabicFontId = VALID_FONTS.includes(src.arabicFontId as ArabicFontId)
+    ? (src.arabicFontId as ArabicFontId)
+    : DEFAULT_UI_PREFERENCES.arabicFontId;
+  const fw = Number(src.fontWeight);
+  const ls = Number(src.letterSpacingEm);
+
+  return {
+    presetId: normalizeThemePresetId(presetRaw),
+    appearance: 'light',
+    navMode,
+    sidebarCollapsed: Boolean(src.sidebarCollapsed),
+    tableDensity,
+    showQuickBar: typeof src.showQuickBar === 'boolean' ? src.showQuickBar : DEFAULT_UI_PREFERENCES.showQuickBar,
+    arabicFontId,
+    fontWeight: Number.isFinite(fw) ? clamp(Math.round(fw), 300, 700) : DEFAULT_UI_PREFERENCES.fontWeight,
+    letterSpacingEm: Number.isFinite(ls) ? clamp(ls, -0.04, 0.09) : DEFAULT_UI_PREFERENCES.letterSpacingEm,
+  };
+};
+
+const extractData = (s: UiPreferencesData): UiPreferencesData => ({
+  presetId: s.presetId,
+  appearance: 'light',
+  navMode: s.navMode,
+  sidebarCollapsed: s.sidebarCollapsed,
+  tableDensity: s.tableDensity,
+  showQuickBar: s.showQuickBar,
+  arabicFontId: s.arabicFontId,
+  fontWeight: s.fontWeight,
+  letterSpacingEm: s.letterSpacingEm,
+});
+
+const readScopedPreferences = (key: string): UiPreferencesData => {
+  const raw = safeReadStorage(key);
+  if (!raw) return { ...DEFAULT_UI_PREFERENCES };
+  try {
+    return sanitizePreferences(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_UI_PREFERENCES };
+  }
+};
+
+const persistScoped = (key: string, data: UiPreferencesData): void => {
+  try {
+    safeWriteStorage(key, JSON.stringify({ version: 2, ...extractData(data) }));
+  } catch {
+    // لا نسمح بفشل التسلسل بكسر الواجهة
+  }
+};
+
+const initialKey = buildUiPrefsStorageKey(null);
+const initialData = readScopedPreferences(initialKey);
+
+export const __resetUiPrefsMemoryForTests = () => {
+  memoryFallback.clear();
+};
+
+export const useUiPreferences = create<UiPreferencesState>()((set, get) => {
+  const commit = (patch: Partial<UiPreferencesData>) => {
+    const current = get();
+    const merged = sanitizePreferences({ ...extractData(current), ...patch });
+    persistScoped(current.scopeKey, merged);
+    set(merged);
+  };
+
+  return {
+    ...initialData,
+    scopeKey: initialKey,
+    bindUserScope: (scope) => {
+      const nextKey = buildUiPrefsStorageKey(scope);
+      const nextData = readScopedPreferences(nextKey);
+      set({ ...nextData, scopeKey: nextKey });
+    },
+    applyPreferences: (patch) => commit(patch),
+    setPresetId: (presetId) => commit({ presetId }),
+    setNavMode: (navMode) => commit({ navMode }),
+    setSidebarCollapsed: (sidebarCollapsed) => commit({ sidebarCollapsed }),
+    toggleSidebarCollapsed: () => commit({ sidebarCollapsed: !get().sidebarCollapsed }),
+    setTableDensity: (tableDensity) => commit({ tableDensity }),
+    setShowQuickBar: (showQuickBar) => commit({ showQuickBar }),
+    setArabicFontId: (arabicFontId) => commit({ arabicFontId }),
+    setFontWeight: (fontWeight) => commit({ fontWeight }),
+    setLetterSpacingEm: (letterSpacingEm) => commit({ letterSpacingEm }),
+    resetPreferences: () => {
+      const key = get().scopeKey;
+      safeRemoveStorage(key);
+      set({ ...DEFAULT_UI_PREFERENCES });
+    },
+  };
+});
