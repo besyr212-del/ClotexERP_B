@@ -13,7 +13,7 @@ import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser } from '../../lib/priceAccess';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Save, FileText, ArrowRight, ScanLine, ImagePlus, Upload, X, Printer, ClipboardList, Lock, AlertTriangle } from 'lucide-react';
+import { Save, FileText, ArrowRight, ScanLine, ImagePlus, Upload, X, Printer, ClipboardList, Lock, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { canAccessRoute } from '../../lib/permissionNav';
@@ -26,6 +26,7 @@ import { useElectronSettings } from '../../lib/electron/useElectronSettings';
 import type { AdHocLabelInput } from '../../components/labels/LabelCard';
 import { ApiRequestError, getApiBaseUrl, getStoredToken } from '../../lib/api/client';
 import { createFabricItem, listFabricItems, updateFabricItem } from '../../lib/api/fabricItemsApi';
+import { normalizeItemUnit } from '../../lib/saleUnit';
 import { listPatterns, SEASON_LABELS, SEASON_ORDER, type FabricPattern, type FabricSeason } from '../../lib/api/seasonApi';
 import {
   createItemEditFailureMessage,
@@ -35,6 +36,7 @@ import {
   createFabricRoll,
   createFabricRollsBatch,
   getNextRollBarcode,
+  listFabricRolls,
   type FabricRollCreatePayload,
   type FabricRollDto,
 } from '../../lib/api/fabricRollsApi';
@@ -221,6 +223,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [lastSavedPrintInput, setLastSavedPrintInput] = useState<AdHocLabelInput | null>(null);
   const [intakeOperation, setIntakeOperation] = useState<ApiIntakeOperation | null>(null);
   const [intakeMeta, setIntakeMeta] = useState<IntakeReviewOperation | null>(null);
+  const isDesktopInit = typeof window === 'undefined' ? true : window.innerWidth >= 768;
+  const [pinnedHeaderExpanded, setPinnedHeaderExpanded] = useState<boolean>(isDesktopInit);
+  const [extraOptionsOpen, setExtraOptionsOpen] = useState<boolean>(false);
+  const [serverItemUnitLock, setServerItemUnitLock] = useState<{ basis: 'weight' | 'length'; label: string } | null>(null);
   /** هل تدعم هذه الشاشة «بيع جماعي»؟ كل شاشات الإدخال عدا المرتجع والإرسال للمصنعية */
   const saleCapable = intakeOperationId ? (!!intakeOperation && ['STOCK', 'PURCHASE'].includes(intakeOperation.action_type)) : true;
   const [finalizing, setFinalizing] = useState(false);
@@ -562,7 +568,76 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     if (!match) return null;
     return match.byWeight ? 'weight' : 'length';
   }, [draftRolls, catL1Id, catL2Id]);
-  const lockedQtyBasis: 'weight' | 'length' | null = receiptJobUnitLock ?? draftMatchBasis;
+
+  useEffect(() => {
+    if (isEditMode || !catL1Id || !catL2Id || !getApiBaseUrl() || !getStoredToken()) {
+      setServerItemUnitLock(null);
+      return;
+    }
+    const l1 = findCategoryById(categoryApiTree, catL1Id);
+    const l2 = findCategoryById(categoryApiTree, catL2Id);
+    const matName = getCategoryLabel(l1, '').trim().toLowerCase();
+    const desCode = getCategoryCode(l2, '').trim();
+    const desLabel = getCategoryLabel(l2, '').trim();
+    const searchKey = desCode || desLabel || matName;
+    if (!searchKey) {
+      setServerItemUnitLock(null);
+      return;
+    }
+    let cancelled = false;
+    const norm = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
+    void listFabricItems({ search: searchKey, pageSize: 25 })
+      .then(async (res) => {
+        if (cancelled) return;
+        const rows = res.data ?? [];
+        const match = rows.find((item) => {
+          const codeHit = desCode
+            && (norm(item.design_code) === norm(desCode)
+              || norm(item.design_no) === norm(desCode)
+              || norm(item.internal_code) === norm(desCode)
+              || norm(item.internal_code).includes(norm(desCode)));
+          const nameHit = !matName || norm(item.name) === matName || norm(item.name).includes(matName);
+          return codeHit && nameHit;
+        });
+        if (!match) {
+          setServerItemUnitLock(null);
+          return;
+        }
+        const unit = normalizeItemUnit(match.unit);
+        if (unit === 'kg') {
+          setServerItemUnitLock({ basis: 'weight', label: 'من بيانات الصنف المسجّل' });
+          return;
+        }
+        if (unit === 'meter') {
+          setServerItemUnitLock({ basis: 'length', label: 'من بيانات الصنف المسجّل' });
+          return;
+        }
+        const rollsRes = await listFabricRolls({ itemId: match.id, pageSize: 1 }).catch(() => null);
+        if (cancelled) return;
+        const firstRoll = rollsRes?.data?.[0];
+        if (firstRoll?.entry_basis === 'WEIGHT') {
+          setServerItemUnitLock({ basis: 'weight', label: 'حسب أتواب الصنف المسجّلة' });
+        } else if (firstRoll?.entry_basis === 'LENGTH') {
+          setServerItemUnitLock({ basis: 'length', label: 'حسب أتواب الصنف المسجّلة' });
+        } else {
+          setServerItemUnitLock(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setServerItemUnitLock(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isEditMode, catL1Id, catL2Id, categoryApiTree]);
+
+  const lockedQtyBasis: 'weight' | 'length' | null =
+    receiptJobUnitLock ?? serverItemUnitLock?.basis ?? draftMatchBasis;
+  const lockedQtyBasisReason: string = receiptJobUnitLock
+    ? 'حسب المهمة المرسلة'
+    : serverItemUnitLock
+      ? serverItemUnitLock.label
+      : 'مثبّتة لنفس الخامة والدسان بالدفعة';
   useEffect(() => {
     if (lockedQtyBasis && qtyBasis !== lockedQtyBasis) {
       setQtyBasis(lockedQtyBasis);
@@ -1061,6 +1136,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     setSaveError('');
     setPrintWarning('');
 
+    if (lockedQtyBasis && qtyBasis !== lockedQtyBasis) {
+      setSaveError(`وحدة البيع مثبّتة (${lockedQtyBasis === 'weight' ? 'كيلو — كغ' : 'متر — م'}) ${lockedQtyBasisReason}؛ لا يمكن التبديل بين المتر والكيلو لنفس الصنف.`);
+      return;
+    }
     if (qtyBasis === 'weight' && !(Number(weight) > 0)) {
       setSaveError('الإدخال بالوزن يتطلب الوزن بالكيلو.');
       return;
@@ -1676,7 +1755,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   })();
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6" dir="rtl">
+    <div className="max-w-5xl mx-auto space-y-4 pb-24" dir="rtl">
       {savedDoc && (
         <div className="fixed bottom-4 right-4 z-[60] flex items-center gap-3 rounded-xl border border-emerald-300 bg-emerald-50 p-3 shadow-2xl" dir="rtl"><span className="text-sm font-bold text-emerald-900">تم حفظ المستند {savedDoc.no}</span><button type="button" data-testid="open-saved-doc" onClick={() => navigate(savedDoc.path)} className="rounded-lg bg-emerald-700 px-4 py-1.5 text-sm font-bold text-white">فتح المستند</button><button type="button" aria-label="إغلاق" onClick={() => setSavedDoc(null)} className="text-emerald-800">×</button></div>
       )}
@@ -1692,21 +1771,21 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           )}
         </div>
       )}
-      <div className="flex flex-wrap justify-between items-start sm:items-end gap-3">
+      <div className="flex flex-wrap justify-between items-center gap-3">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate(-1)} aria-label="رجوع" className="p-2 bg-white border border-[#E5E3EB] rounded-lg text-slate-600 hover:bg-[#F8F8FA] transition">
-            <ArrowRight className="w-5 h-5" />
+            <ArrowRight className="w-4 h-4" />
           </button>
           <div>
-            <h2 className="text-xl sm:text-2xl font-black text-[#242333]">{isLegacy ? 'استلام مصنعية من البرنامج القديم' : isReceipt ? tj('receiptScreen.title', { no: receipt?.data.job.job_no ?? '' }) : t('page.title')}</h2>
-            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{isLegacy ? 'نفس شاشة إدخال الأتواب — بلا إرسالية سابقة ولا خصم من المخزون الحالي' : isReceipt ? tj('receiptScreen.subtitle') : t('page.subtitle')}</p>
+            <h2 className="text-lg sm:text-xl font-black text-[#242333]">{isLegacy ? 'استلام مصنعية من البرنامج القديم' : isReceipt ? tj('receiptScreen.title', { no: receipt?.data.job.job_no ?? '' }) : t('page.title')}</h2>
+            <p className="hidden sm:block text-xs text-slate-500 mt-0.5">{isLegacy ? 'نفس شاشة إدخال الأتواب — بلا إرسالية سابقة ولا خصم من المخزون الحالي' : isReceipt ? tj('receiptScreen.subtitle') : t('page.subtitle')}</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link
             to="/purchases/intake-operations"
             data-testid="intake-log-link"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-3 py-2 text-xs sm:text-sm font-bold text-[#242333] hover:bg-[#F8F8FA] transition"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-3 py-1.5 text-xs sm:text-sm font-bold text-[#242333] hover:bg-[#F8F8FA] transition"
           >
             <ClipboardList className="h-4 w-4 text-[#54349A]" />
             <span>سجل عمليات IN</span>
@@ -1714,107 +1793,121 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           <button
             type="button"
             onClick={() => navigate(isLegacy ? '/purchases/external-jobs' : isReceipt ? `/purchases/external-jobs/${receiptJobId}` : '/inventory')}
-            className="bg-white border border-[#E5E3EB] text-slate-700 px-3.5 py-2 text-xs sm:text-sm rounded-lg hover:bg-[#F8F8FA] transition font-bold"
+            className="bg-white border border-[#E5E3EB] text-slate-700 px-3 py-1.5 text-xs sm:text-sm rounded-lg hover:bg-[#F8F8FA] transition font-bold"
           >
             {t('page.cancel')}
           </button>
           {(isLegacy || isReceipt) && (
-            <label className="flex items-center gap-2 rounded-lg border border-[#E5E3EB] bg-white px-3 py-2 text-xs font-bold text-[#242333]">
+            <label className="flex items-center gap-2 rounded-lg border border-[#E5E3EB] bg-white px-3 py-1.5 text-xs font-bold text-[#242333]">
               <input type="checkbox" checked={autoStickers} onChange={(e) => toggleAutoStickers(e.target.checked)} className="accent-[#54349A]" />
-              طباعة الستيكرات تلقائياً بعد الحفظ
+              طباعة الستيكرات تلقائياً
             </label>
           )}
-          <button
-            onClick={isEditMode ? handleSave : handleFinalSave}
-            disabled={saving || finalizing || (!isEditMode && draftRolls.length === 0)}
-            data-testid="save-all-rolls-btn"
-            className="bg-[#54349A] text-white px-5 py-2 text-xs sm:text-sm rounded-lg flex items-center gap-2 hover:bg-[#462983] transition shadow-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Save className="w-4 h-4" />
-            <span>
-              {finalizing
-                ? t('intakeContext.finalizing')
-                : saving ? t('page.saving') : (isEditMode ? t('page.saveItem') : isReceipt ? tj('receiptScreen.confirmAll') : t('page.saveAllRolls'))}
-            </span>
-          </button>
         </div>
       </div>
 
       {intakeOperation && (
         <div
           data-testid="intake-pinned-header"
-          className="sticky top-[62px] z-20 rounded-xl border border-[#54349A]/25 bg-white/95 backdrop-blur px-4 py-3 shadow-xs space-y-2.5"
+          data-expanded={pinnedHeaderExpanded ? '1' : '0'}
+          className="sticky top-[62px] z-20 rounded-xl border border-[#54349A]/25 bg-white/95 backdrop-blur px-3.5 py-2 shadow-xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
-              <span className="inline-flex items-center gap-1.5 rounded-md bg-[#54349A] px-2.5 py-1 font-mono text-xs font-black text-white">
-                <Lock className="h-3.5 w-3.5" />
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs min-w-0">
+              <span className="inline-flex items-center gap-1 rounded-md bg-[#54349A] px-2 py-0.5 font-mono text-[11px] font-black text-white shrink-0">
+                <Lock className="h-3 w-3" />
                 <bdi dir="ltr">{intakeOperation.order_no}</bdi>
               </span>
-              <span className="rounded-md border border-[#54349A]/20 bg-[#54349A]/[0.06] px-2.5 py-1 text-xs font-bold text-[#54349A]">
+              <span className="rounded-md border border-[#54349A]/20 bg-[#54349A]/[0.06] px-2 py-0.5 text-[11px] font-bold text-[#54349A] shrink-0">
                 {t(`intakeContext.action.${intakeOperation.action_type}`)}
               </span>
-              <span className="text-[11px] font-medium text-slate-500">مثبّت طوال عملية الإدخال</span>
-            </div>
-
-            {intakeOperation.status === 'DRAFT' && (intakeOperation.rolls_count ?? 0) > 0 && (
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 font-bold text-amber-800">
-                  {t('intakeContext.pendingFinalize', { count: intakeOperation.rolls_count })}
-                </span>
-                <Link
-                  to={`/purchases/intake-operations/${intakeOperation.id}`}
-                  className="rounded-lg border border-[#E5E3EB] bg-white px-3 py-1.5 font-bold text-[#54349A] hover:bg-[#F8F8FA]"
-                  data-testid="intake-review-link"
-                >
-                  مراجعة الأتواب المدخلة
-                </Link>
-                <button
-                  type="button"
-                  data-testid="intake-finalize-existing"
-                  onClick={() => void handleFinalizeExisting()}
-                  disabled={finalizing || saving}
-                  className="rounded-lg border border-[#54349A] bg-[#54349A]/10 px-3 py-1.5 font-bold text-[#54349A] hover:bg-[#54349A]/15 disabled:opacity-50"
-                >
-                  {finalizing ? t('intakeContext.finalizing') : t('intakeContext.finalizeExisting')}
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-            <div className="rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-3 py-1.5">
-              <div className="text-[10px] font-medium text-slate-500">نوع العملية</div>
-              <div className="font-bold text-[#242333] truncate">{t(`intakeContext.action.${intakeOperation.action_type}`)}</div>
-            </div>
-            <div className="rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-3 py-1.5">
-              <div className="text-[10px] font-medium text-slate-500">
-                {intakeOperation.action_type === 'RETURN' ? 'الجهة (عميل)' : 'الجهة (مورد)'}
-              </div>
-              <div className="font-bold text-[#242333] truncate" data-testid="intake-pinned-party">
+              <span className="font-bold text-[#242333] truncate max-w-[160px] sm:max-w-none" data-testid="intake-pinned-party">
                 {intakeMeta?.party_name ?? '—'}
-              </div>
+              </span>
+              {!pinnedHeaderExpanded && (
+                <>
+                  <span className="hidden sm:inline text-slate-300">·</span>
+                  <span className="hidden sm:inline text-slate-600 truncate">
+                    {intakeMeta?.warehouse_name ?? activeWarehouses.find((w) => w.id === intakeOperation.warehouse_id)?.name ?? '—'}
+                  </span>
+                </>
+              )}
             </div>
-            <div className="rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-3 py-1.5">
-              <div className="text-[10px] font-medium text-slate-500">المستودع</div>
-              <div className="font-bold text-[#242333] truncate" data-testid="intake-pinned-warehouse">
-                {intakeMeta?.warehouse_name ?? activeWarehouses.find((w) => w.id === intakeOperation.warehouse_id)?.name ?? '—'}
-              </div>
-            </div>
-            <div className="rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-3 py-1.5">
-              <div className="text-[10px] font-medium text-slate-500">تاريخ الحركة</div>
-              <div className="font-mono font-bold text-[#242333] tabular-nums" data-testid="intake-pinned-date">
-                <bdi dir="ltr">{(intakeMeta?.movement_date ?? intakeOperation.created_at).slice(0, 10)}</bdi>
-              </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {intakeOperation.status === 'DRAFT' && (intakeOperation.rolls_count ?? 0) > 0 && pinnedHeaderExpanded && (
+                <>
+                  <span className="hidden md:inline rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                    {t('intakeContext.pendingFinalize', { count: intakeOperation.rolls_count })}
+                  </span>
+                  <Link
+                    to={`/purchases/intake-operations/${intakeOperation.id}`}
+                    className="rounded-lg border border-[#E5E3EB] bg-white px-2.5 py-1 text-[11px] font-bold text-[#54349A] hover:bg-[#F8F8FA]"
+                    data-testid="intake-review-link"
+                  >
+                    مراجعة الأتواب
+                  </Link>
+                  <button
+                    type="button"
+                    data-testid="intake-finalize-existing"
+                    onClick={() => void handleFinalizeExisting()}
+                    disabled={finalizing || saving}
+                    className="rounded-lg border border-[#54349A] bg-[#54349A]/10 px-2.5 py-1 text-[11px] font-bold text-[#54349A] hover:bg-[#54349A]/15 disabled:opacity-50"
+                  >
+                    {finalizing ? t('intakeContext.finalizing') : t('intakeContext.finalizeExisting')}
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                data-testid="toggle-pinned-header"
+                aria-expanded={pinnedHeaderExpanded}
+                onClick={() => setPinnedHeaderExpanded((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-2 py-1 text-[11px] font-bold text-[#54349A] hover:bg-[#54349A]/[0.06] transition"
+              >
+                <span>{pinnedHeaderExpanded ? 'طيّ' : 'تفاصيل'}</span>
+                {pinnedHeaderExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
             </div>
           </div>
+
+          {pinnedHeaderExpanded && (
+            <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-3 py-1.5">
+                <div className="text-[10px] font-medium text-slate-500">نوع العملية</div>
+                <div className="font-bold text-[#242333] truncate">{t(`intakeContext.action.${intakeOperation.action_type}`)}</div>
+              </div>
+              <div className="rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-3 py-1.5">
+                <div className="text-[10px] font-medium text-slate-500">
+                  {intakeOperation.action_type === 'RETURN' ? 'الجهة (عميل)' : 'الجهة (مورد)'}
+                </div>
+                <div className="font-bold text-[#242333] truncate">
+                  {intakeMeta?.party_name ?? '—'}
+                </div>
+              </div>
+              <div className="rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-3 py-1.5">
+                <div className="text-[10px] font-medium text-slate-500">المستودع</div>
+                <div className="font-bold text-[#242333] truncate" data-testid="intake-pinned-warehouse">
+                  {intakeMeta?.warehouse_name ?? activeWarehouses.find((w) => w.id === intakeOperation.warehouse_id)?.name ?? '—'}
+                </div>
+              </div>
+              <div className="rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-3 py-1.5">
+                <div className="text-[10px] font-medium text-slate-500">تاريخ الحركة</div>
+                <div className="font-mono font-bold text-[#242333] tabular-nums" data-testid="intake-pinned-date">
+                  <bdi dir="ltr">{(intakeMeta?.movement_date ?? intakeOperation.created_at).slice(0, 10)}</bdi>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {!isEditMode && (
         <EntryTotals
           permanent
-          label={intakeOperation ? `ملخص العملية ${intakeOperation.order_no}` : 'ملخص الدفعة الحالية'}
+          collapsible
+          defaultExpanded={isDesktopInit}
+          label={intakeOperation ? `ملخص ${intakeOperation.order_no}` : 'ملخص الدفعة'}
           rolls={draftStats.rolls}
           meterRolls={draftStats.meterRolls}
           kgRolls={draftStats.kgRolls}
@@ -1933,25 +2026,17 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       })()}
 
       {!(isReceipt && receiptStep === 1) && <>
-      <ItemImageControl
-        enabled={showImageUpload}
-        imageUrl={imageUrl}
-        onToggle={handleToggleImageUpload}
-        onImageChange={handleImageChange}
-        onClear={() => setImageUrl('')}
-      />
-
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="p-6 border-b border-slate-200 flex items-center gap-2 bg-slate-50">
-           <FileText className="w-5 h-5 text-indigo-600" />
-           <h3 className="font-bold text-slate-800 text-lg">{t('page.dataSectionTitle')}</h3>
+      <div className="bg-white rounded-xl border border-[#E5E3EB] shadow-xs overflow-hidden">
+        <div className="px-4 py-3 sm:px-6 sm:py-4 border-b border-[#E5E3EB] flex items-center gap-2 bg-[#F8F8FA]">
+           <FileText className="w-4 h-4 sm:w-5 sm:h-5 text-[#54349A]" />
+           <h3 className="font-bold text-[#242333] text-sm sm:text-base">{t('page.dataSectionTitle')}</h3>
         </div>
         
-        <div className="p-8">
-          <div className="flex flex-col lg:flex-row gap-8">
+        <div className="p-4 sm:p-6 lg:p-8">
+          <div className="flex flex-col lg:flex-row gap-6 lg:gap-8">
             
             {/* Right Side Cards (RTL) / Quick inputs */}
-            <div className="lg:w-1/3 flex flex-col gap-6 order-1">
+            <div className="lg:w-1/3 flex flex-col gap-4 sm:gap-6 order-1">
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2 rounded-xl border border-[#E5E3EB] bg-white p-2 text-sm font-bold" role="group" aria-label="طريقة إدخال الكمية">
                   <span className="text-slate-500 px-1 text-xs">وحدة البيع</span>
@@ -1974,10 +2059,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                 </div>
                 {lockedQtyBasis && (
                   <p data-testid="locked-unit-badge" className="inline-flex items-center gap-1 rounded-md border border-[#E5E3EB] bg-[#F8F8FA] px-2.5 py-1 text-[11px] font-bold text-[#54349A]">
-                    <Lock className="h-3 w-3" />
+                    <Lock className="h-3 w-3 shrink-0" />
                     <span>
-                      وحدة البيع مثبّتة ({lockedQtyBasis === 'weight' ? 'كيلو — كغ' : 'متر — م'})
-                      {receiptJobUnitLock ? ' حسب المهمة المرسلة' : ' لنفس الخامة والدسان بالدفعة'}
+                      وحدة البيع مثبّتة ({lockedQtyBasis === 'weight' ? 'كيلو — كغ' : 'متر — م'}) · {lockedQtyBasisReason}
                     </span>
                   </p>
                 )}
@@ -2564,7 +2648,78 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           </div>
         )}
       </div>
+
+      {/* خيارات إضافية — مطوية افتراضياً لتوفير المساحة خصوصاً على الموبايل */}
+      <div
+        data-testid="extra-options-section"
+        className="rounded-xl border border-[#E5E3EB] bg-white shadow-xs overflow-hidden"
+      >
+        <button
+          type="button"
+          data-testid="toggle-extra-options"
+          aria-expanded={extraOptionsOpen}
+          onClick={() => setExtraOptionsOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 px-4 py-3 text-right hover:bg-[#F8F8FA] transition"
+        >
+          <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-[#242333]">
+            <ImagePlus className="h-4 w-4 text-[#54349A]" />
+            <span>خيارات إضافية</span>
+            <span className="text-[11px] font-medium text-slate-500">(إضافة صورة للخامة)</span>
+          </span>
+          {extraOptionsOpen ? (
+            <ChevronUp className="h-4 w-4 text-[#54349A]" />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-slate-400" />
+          )}
+        </button>
+        {extraOptionsOpen && (
+          <div className="border-t border-[#E5E3EB] bg-[#F8F8FA]/60 p-4">
+            <ItemImageControl
+              enabled={showImageUpload}
+              imageUrl={imageUrl}
+              onToggle={handleToggleImageUpload}
+              onImageChange={handleImageChange}
+              onClear={() => setImageUrl('')}
+            />
+          </div>
+        )}
+      </div>
       </>}
+
+      {/* شريط الحفظ المثبّت أسفل الشاشة — زر أساسي وحيد (#54349A) مع هامش أيسر آمن للموبايل */}
+      <div
+        data-testid="sticky-save-bar"
+        className="sticky bottom-0 z-30 -mx-2 sm:mx-0 flex flex-wrap items-center justify-between gap-2 rounded-t-xl sm:rounded-xl border border-[#E5E3EB] bg-white/95 backdrop-blur px-4 py-2.5 pl-16 sm:pl-4 shadow-md"
+      >
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs font-bold text-slate-600 tabular-nums">
+          <span className="text-[#242333]">
+            <bdi dir="ltr">{draftStats.rolls}</bdi> توب
+          </span>
+          <span className="text-slate-300">·</span>
+          <span className="text-[#54349A]">
+            <bdi dir="ltr">{draftStats.meters.toFixed(2)}</bdi> م
+          </span>
+          <span className="text-slate-300">·</span>
+          <span className="text-emerald-700">
+            <bdi dir="ltr">{draftStats.kgOnlyQty.toFixed(2)}</bdi> كغ
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={isEditMode ? handleSave : handleFinalSave}
+          disabled={saving || finalizing || (!isEditMode && draftRolls.length === 0)}
+          data-testid="save-all-rolls-btn"
+          className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#54349A] px-5 py-2 text-xs sm:text-sm font-bold text-white shadow-xs transition hover:bg-[#462983] disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <Save className="h-4 w-4" />
+          <span>
+            {finalizing
+              ? t('intakeContext.finalizing')
+              : saving ? t('page.saving') : (isEditMode ? t('page.saveItem') : isReceipt ? tj('receiptScreen.confirmAll') : t('page.saveAllRolls'))}
+          </span>
+        </button>
+      </div>
     </div>
   );
 };

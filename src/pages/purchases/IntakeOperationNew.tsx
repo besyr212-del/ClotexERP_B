@@ -594,7 +594,7 @@ export const IntakeOperationNew: React.FC = () => {
             className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-[#54349A] px-6 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-[#462983] disabled:opacity-50"
           >
             {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-            <span>{saving ? t('saving') : t('continueButton')}</span>
+            <span>{saving ? t('saving') : 'متابعة إلى إدخال الأتواب'}</span>
           </button>
         </div>
       </div>
