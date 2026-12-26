@@ -312,9 +312,9 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
         <ActiveCompanyBanner />
 
         {/* الصف الموحّد: 62px */}
-        <div className="mx-auto flex h-[62px] max-w-[1680px] items-center justify-between gap-2 px-3 sm:px-5">
+        <div className="mx-auto flex h-[62px] max-w-[1680px] items-center justify-between gap-2 px-3 sm:px-4 xl:gap-3 xl:px-5">
           {/* اليمين (بداية RTL): زر القائمة (موبايل) أو طيّ الجانبي + الشعار */}
-          <div className="flex min-w-0 shrink-0 items-center gap-2">
+          <div className="relative z-20 flex shrink-0 items-center gap-2">
             <button
               type="button"
               data-testid="mobile-drawer-toggle"
@@ -340,6 +340,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
 
             <Link
               to="/"
+              data-testid="header-brand-logo"
               onClick={() => setMobileMenuOpen(false)}
               className="flex shrink-0 items-center gap-2 rounded-[9px] px-1 py-1 transition hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ui-accent)]"
               aria-label="CLOTEX — الرئيسية"
@@ -347,7 +348,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
               <img
                 src={BRAND.logoPng}
                 alt={BRAND.name}
-                className="h-9 w-auto select-none object-contain sm:h-10"
+                className="h-8 w-auto select-none object-contain xl:h-9"
                 draggable={false}
               />
             </Link>
@@ -357,8 +358,9 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
           {navMode === 'top' && (
             <nav
               ref={megaRef}
+              data-testid="header-mega-nav"
               aria-label="التنقل الرئيسي"
-              className="hidden min-w-0 flex-1 items-center justify-center gap-0.5 lg:flex"
+              className="relative z-10 hidden min-w-0 flex-1 items-center justify-center gap-0.5 lg:flex xl:gap-1"
             >
               {groups.map((group) => {
                 const active = isGroupActive(group);
@@ -372,15 +374,15 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                       aria-expanded={open}
                       aria-haspopup="dialog"
                       onClick={() => setOpenMegaKey((prev) => (prev === group.key ? null : group.key))}
-                      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9px] px-2.5 py-2 text-[13px] font-semibold transition xl:px-3 ${
+                      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-[9px] px-2 py-1.5 text-[11.5px] font-semibold transition xl:gap-1.5 xl:px-2.5 xl:py-2 xl:text-[13px] ${
                         open || active
                           ? 'bg-[var(--ui-accent-soft-bg)] text-[var(--ui-accent)]'
                           : 'text-[#4C495E] hover:bg-[#F4F3F8] hover:text-[#242333]'
                       }`}
                     >
-                      <Icon className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+                      <Icon className="hidden h-3.5 w-3.5 shrink-0 2xl:inline xl:h-4 xl:w-4" strokeWidth={1.9} />
                       <span>{group.labelAr}</span>
-                      <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+                      <ChevronDown className={`h-3 w-3 shrink-0 transition-transform xl:h-3.5 xl:w-3.5 ${open ? 'rotate-180' : ''}`} />
                     </button>
 
                     {open && (
@@ -470,7 +472,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
           {navMode === 'side' && <div className="hidden flex-1 lg:block" />}
 
           {/* اليسار (نهاية RTL): بحث Ctrl+K + شارة الفرع/العملة + إشعارات + حساب المستخدم */}
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div data-testid="header-right-tools" className="relative z-20 flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               data-testid="global-search-trigger"
