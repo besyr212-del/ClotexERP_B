@@ -113,6 +113,8 @@ export const CartelaCustodyHubTab: React.FC<CartelaCustodyHubTabProps> = ({
   const [retScan, setRetScan] = useState('');
   const [retList, setRetList] = useState<string[]>([]);
   const [retSaving, setRetSaving] = useState(false);
+  const [retScanning, setRetScanning] = useState(false);
+  const [retScanWarning, setRetScanWarning] = useState<string | null>(null);
 
   useEffect(() => {
     setSubMode(initialMode);
@@ -376,18 +378,48 @@ export const CartelaCustodyHubTab: React.FC<CartelaCustodyHubTabProps> = ({
     }
   };
 
-  // الإرجاع السريع بالمسح
-  const handleAddReturnScan = () => {
+  // الإرجاع السريع بالمسح — تحقق مبكر من صاحب العهدة قبل إضافة السطر (مع بقاء تحقق الخادم عند الاعتماد)
+  const handleAddReturnScan = async () => {
     const code = retScan.trim();
     if (!code) return;
+    setRetScanWarning(null);
     if (/^KC\d+$/i.test(code) && retList.some((x) => x.toUpperCase() === code.toUpperCase())) {
-      showToast({ type: 'warning', message: 'باركود النسخة KC مضاف بالفعل في قائمة الإرجاع' });
+      const msg = `باركود النسخة ${code} مضاف بالفعل في قائمة الإرجاع`;
+      setRetScanWarning(msg);
+      showToast({ type: 'warning', message: msg });
       setRetScan('');
       return;
     }
-    setRetList((p) => [...p, code]);
-    setRetScan('');
-    returnScanRef.current?.focus();
+    setRetScanning(true);
+    try {
+      const copy = await scanCartelaCopy(code);
+      if (!copy.poolMode && !copy.heldBy) {
+        const msg = `تحذير مبكر: النسخة ${copy.barcode} غير بعهدة أي عميل حالياً (أُرجعت مسبقاً أو لم تُسلَّم بعد)`;
+        setRetScanWarning(msg);
+        showToast({ type: 'error', message: msg });
+        return;
+      }
+      if (copy.heldBy && retCustomerId && copy.heldBy.customerId !== retCustomerId) {
+        const msg = `تحذير مبكر: النسخة ${copy.barcode} مسجّلة بعهدة عميل آخر (${copy.heldBy.customerName} · ${copy.heldBy.voucherNo}) — تأكد من اختيار العميل الصحيح قبل إضافة السطر`;
+        setRetScanWarning(msg);
+        showToast({ type: 'error', message: msg });
+        return;
+      }
+      if (copy.heldBy && !retCustomerId) {
+        const msg = `ملاحظة: النسخة ${copy.barcode} بعهدة ${copy.heldBy.customerName} (${copy.heldBy.voucherNo}) — اختر العميل قبل اعتماد الإرجاع`;
+        setRetScanWarning(msg);
+        showToast({ type: 'warning', message: msg });
+      }
+      setRetList((p) => [...p, copy.barcode || code]);
+      setRetScan('');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'لم يُعثر على نسخة مطابقة لهذا الباركود';
+      setRetScanWarning(msg);
+      showToast({ type: 'error', message: msg });
+    } finally {
+      setRetScanning(false);
+      returnScanRef.current?.focus();
+    }
   };
 
   const handleConfirmReturn = async () => {
@@ -401,6 +433,7 @@ export const CartelaCustodyHubTab: React.FC<CartelaCustodyHubTabProps> = ({
       });
       showToast({ type: 'success', message: `تم إرجاع ${res.returned.length} نسخة كارتيلة بنجاح` });
       setRetList([]);
+      setRetScanWarning(null);
       await loadData();
     } catch (e) {
       showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر تنفيذ الإرجاع' });
@@ -824,7 +857,10 @@ export const CartelaCustodyHubTab: React.FC<CartelaCustodyHubTabProps> = ({
               <SmartPartySearch
                 options={customers}
                 selectedId={retCustomerId}
-                onSelect={setRetCustomerId}
+                onSelect={(id) => {
+                  setRetCustomerId(id);
+                  setRetScanWarning(null);
+                }}
                 placeholder="اختر العميل لتسجيل إرجاع النسخ..."
               />
             </div>
@@ -841,7 +877,7 @@ export const CartelaCustodyHubTab: React.FC<CartelaCustodyHubTabProps> = ({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              handleAddReturnScan();
+              void handleAddReturnScan();
             }}
             className="flex flex-col gap-2 sm:flex-row"
           >
@@ -857,13 +893,34 @@ export const CartelaCustodyHubTab: React.FC<CartelaCustodyHubTabProps> = ({
             />
             <button
               type="submit"
-              disabled={!retScan.trim()}
+              disabled={retScanning || !retScan.trim()}
               data-testid="custody-return-add-btn"
-              className="rounded-xl border border-[#54349A] bg-white px-4 py-2.5 text-xs font-black text-[#54349A] hover:bg-[#54349A]/5 disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#54349A] bg-white px-4 py-2.5 text-xs font-black text-[#54349A] hover:bg-[#54349A]/5 disabled:opacity-50"
             >
+              {retScanning ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               إضافة لقائمة الإرجاع
             </button>
           </form>
+
+          {retScanWarning && (
+            <div
+              role="alert"
+              data-testid="custody-early-return-warning"
+              className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+                {retScanWarning}
+              </span>
+              <button
+                type="button"
+                onClick={() => setRetScanWarning(null)}
+                className="rounded px-2 py-0.5 text-[11px] font-black text-rose-700 hover:bg-rose-100"
+              >
+                إغلاق
+              </button>
+            </div>
+          )}
 
           {retList.length > 0 && (
             <div className="space-y-3">
