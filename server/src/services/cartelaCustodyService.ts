@@ -160,10 +160,12 @@ export async function freezeCartelaCustodyBeforeRelink(
   }
 }
 
+const CARTELA_FALLBACK_TITLE_SQL = `COALESCE(NULLIF(btrim(cl.title), ''), NULLIF(btrim(cl.art_code), ''), NULLIF(btrim(fi.name), ''), cl.serial_no)`;
+
 const COPY_SELECT = `
   SELECT cp.id AS copy_id, cp.barcode, cl.id AS cartela_id,
-         CASE WHEN ac.copy_id IS NOT NULL THEN COALESCE(NULLIF(ac.snapshot->>'cartelaTitle', ''), cl.title) ELSE cl.title END AS title,
-         CASE WHEN ac.copy_id IS NOT NULL THEN COALESCE(ac.snapshot->>'artCode', ${CARTELA_DISPLAY_CODE_SQL}) ELSE ${CARTELA_DISPLAY_CODE_SQL} END AS art_code,
+         CASE WHEN ac.copy_id IS NOT NULL THEN COALESCE(NULLIF(ac.snapshot->>'cartelaTitle', ''), ${CARTELA_FALLBACK_TITLE_SQL}) ELSE ${CARTELA_FALLBACK_TITLE_SQL} END AS title,
+         CASE WHEN ac.copy_id IS NOT NULL THEN COALESCE(NULLIF(ac.snapshot->>'artCode', ''), NULLIF(btrim(cl.art_code), ''), ${CARTELA_DISPLAY_CODE_SQL}) ELSE COALESCE(NULLIF(btrim(cl.art_code), ''), ${CARTELA_DISPLAY_CODE_SQL}) END AS art_code,
          COALESCE(NULLIF(btrim(cl.design_no), ''), '') AS design_no,
          cl.serial_no, cl.lifecycle, cl.lifecycle_reason,
          col.id AS color_id,
@@ -412,8 +414,9 @@ export async function resolveScan(
 
   if (!returning && cartela.lifecycle !== 'active') throw new CustodyError(cartela.serial_no+' · '+cartela.lifecycle_reason,'VALIDATION');
   const barcode = String((color ? color.barcode_code : cartela.barcode_code) || '');
+  const displayTitle = String(cartela.title || '').trim() || String(cartela.art_code || '').trim() || String(cartela.serial_no || '');
   const info = {
-    barcode: barcode || scan, cartelaId: cartela.id as string, cartelaTitle: cartela.title as string, artCode: cartela.art_code as string,
+    barcode: barcode || scan, cartelaId: cartela.id as string, cartelaTitle: displayTitle, artCode: String(cartela.art_code || '').trim(),
     designNo: String(cartela.design_no || '').trim(),
     serialNo: cartela.serial_no as string, colorId: color ? (color.id as string) : null, colorCode: color ? (color.color_code as string) : null,
     colorName: color ? (color.name_ar as string) : null,
@@ -425,7 +428,7 @@ export async function resolveScan(
     if (returning && cartela.lifecycle === 'replaced') {
       throw new CustodyError(`لا توجد عهدة أصلية مفتوحة على الكارتيلة المستبدلة ${info.serialNo} — لإرجاع البديلة امسح باركودها الفعلي`, 'CONFLICT');
     }
-    throw new CustodyError(`الكارتيلة ${info.cartelaTitle} بلا باركود محفوظ؛ أدخل عدد مخزونها من شاشة «مخزون الكارتيلات» ليمكن تسليمها`, 'VALIDATION');
+    throw new CustodyError(`الكارتيلة ${displayTitle} بلا باركود محفوظ؛ أدخل عدد مخزونها من شاشة «مخزون الكارتيلات» ليمكن تسليمها`, 'VALIDATION');
   }
   let copyId: string | null = null;
   if (create) {
@@ -719,6 +722,7 @@ export type CustodyRow = {
   barcode: string;
   cartelaTitle: string;
   artCode: string;
+  materialName?: string;
   colorCode: string | null;
   colorName: string | null;
   deliveredOn: string;
@@ -751,6 +755,7 @@ export async function listCustody(db: Db, companyId: string, f: CustodyFilter = 
     params.push(`%${f.search.trim()}%`);
     const p = `$${params.length}`;
     where += ` AND (c.name ILIKE ${p} OR cp.barcode ILIKE ${p} OR v.voucher_no ILIKE ${p}
+      OR cl.art_code ILIKE ${p} OR cl.design_no ILIKE ${p} OR cl.serial_no ILIKE ${p} OR cl.title ILIKE ${p}
       OR COALESCE(ls.snapshot->>'cartelaTitle', ac.snapshot->>'cartelaTitle', '') ILIKE ${p}
       OR COALESCE(ls.snapshot->>'artCode', ac.snapshot->>'artCode', '') ILIKE ${p}
       OR COALESCE(ls.snapshot->>'colorCode', ac.snapshot->>'colorCode', '') ILIKE ${p}
@@ -760,16 +765,22 @@ export async function listCustody(db: Db, companyId: string, f: CustodyFilter = 
   const res = await db.query(
     `SELECT l.id, l.voucher_id, v.voucher_no, l.customer_id, c.name AS customer_name,
             COALESCE(NULLIF(ls.snapshot->>'barcode', ''), cp.barcode) AS barcode,
+            cl.id AS cartela_id, cl.serial_no, COALESCE(NULLIF(btrim(cl.design_no), ''), '') AS design_no,
             CASE
-              WHEN ls.line_id IS NOT NULL THEN COALESCE(ls.snapshot->>'cartelaTitle', cl.title)
-              WHEN ac.copy_id IS NOT NULL THEN COALESCE(NULLIF(ac.snapshot->>'cartelaTitle', ''), cl.title)
-              ELSE cl.title
+              WHEN ls.line_id IS NOT NULL THEN COALESCE(NULLIF(ls.snapshot->>'cartelaTitle', ''), ${CARTELA_FALLBACK_TITLE_SQL})
+              WHEN ac.copy_id IS NOT NULL THEN COALESCE(NULLIF(ac.snapshot->>'cartelaTitle', ''), ${CARTELA_FALLBACK_TITLE_SQL})
+              ELSE ${CARTELA_FALLBACK_TITLE_SQL}
             END AS title,
             CASE
-              WHEN ls.line_id IS NOT NULL THEN COALESCE(ls.snapshot->>'artCode', '')
-              WHEN ac.copy_id IS NOT NULL THEN COALESCE(ac.snapshot->>'artCode', ${CARTELA_DISPLAY_CODE_SQL})
-              ELSE ${CARTELA_DISPLAY_CODE_SQL}
+              WHEN ls.line_id IS NOT NULL THEN COALESCE(NULLIF(ls.snapshot->>'artCode', ''), NULLIF(btrim(cl.art_code), ''), '')
+              WHEN ac.copy_id IS NOT NULL THEN COALESCE(NULLIF(ac.snapshot->>'artCode', ''), NULLIF(btrim(cl.art_code), ''), ${CARTELA_DISPLAY_CODE_SQL})
+              ELSE COALESCE(NULLIF(btrim(cl.art_code), ''), ${CARTELA_DISPLAY_CODE_SQL})
             END AS art_code,
+            CASE
+              WHEN ls.line_id IS NOT NULL THEN COALESCE(NULLIF(ls.snapshot->>'materialName', ''), NULLIF(btrim(cl.art_code), ''), NULLIF(btrim(fi.name), ''), '')
+              WHEN ac.copy_id IS NOT NULL THEN COALESCE(NULLIF(ac.snapshot->>'materialName', ''), NULLIF(btrim(cl.art_code), ''), NULLIF(btrim(fi.name), ''), '')
+              ELSE COALESCE(NULLIF(btrim(cl.art_code), ''), NULLIF(btrim(fi.name), ''), '')
+            END AS material_name,
             CASE
               WHEN ls.line_id IS NOT NULL THEN ls.snapshot->>'colorCode'
               ELSE COALESCE(col.color_code, ac.snapshot->>'colorCode', ws.snapshot->>'color_code')
@@ -798,7 +809,8 @@ export async function listCustody(db: Db, companyId: string, f: CustodyFilter = 
     const c = computeCustody({ deliveredOn: r.delivered_on, dueDate: r.due_date, returnedOn: r.returned_on }, today);
     return {
       lineId: r.id, voucherId: r.voucher_id, voucherNo: r.voucher_no, customerId: r.customer_id, customerName: r.customer_name,
-      barcode: r.barcode, cartelaTitle: r.title, artCode: r.art_code, colorCode: r.color_code, colorName: r.color_name,
+      barcode: r.barcode, cartelaId: r.cartela_id, serialNo: r.serial_no, designNo: r.design_no,
+      cartelaTitle: r.title, artCode: r.art_code, materialName: r.material_name, colorCode: r.color_code, colorName: r.color_name,
       deliveredOn: r.delivered_on, dueDate: r.due_date, returnedOn: r.returned_on, ...c,
     };
   });
@@ -877,6 +889,7 @@ export type StockRow = {
   cartelaId: string;
   title: string;
   artCode: string;
+  designNo?: string;
   serialNo: string;
   colorId: string | null;
   colorCode: string | null;
@@ -892,7 +905,7 @@ const toStockRow = (r: any, kind: 'cartela' | 'color'): StockRow => {
   const quantity = r.quantity === null || r.quantity === undefined ? null : Number(r.quantity);
   const held = Number(r.held ?? 0);
   return {
-    cartelaId: r.cartela_id, title: r.title, artCode: r.art_code, serialNo: r.serial_no,
+    cartelaId: r.cartela_id, title: r.title, artCode: r.art_code, designNo: r.design_no ?? '', serialNo: r.serial_no,
     colorId: kind === 'color' ? r.color_id : null, colorCode: kind === 'color' ? r.color_code : null, colorName: kind === 'color' ? r.color_name : null,
     colorCount: Number(r.color_count ?? 0), quantity, held, available: quantity === null ? null : Math.max(quantity - held, 0),
   };
@@ -901,13 +914,16 @@ const toStockRow = (r: any, kind: 'cartela' | 'color'): StockRow => {
 /** قائمة الكارتيلات مع أعداد مستوى الكارتيلة كلها (والمُسلَّم منها). */
 export async function listStock(db: Db, companyId: string, search?: string): Promise<StockRow[]> {
   const params: unknown[] = [companyId];
-  let where = 'cl.company_id = $1';
+  let where = "cl.company_id = $1 AND COALESCE(cl.lifecycle, 'active') = 'active'";
   if (search?.trim()) {
     params.push(`%${search.trim()}%`);
-    where += ` AND (cl.title ILIKE $2 OR cl.art_code ILIKE $2 OR cl.serial_no ILIKE $2 OR cl.barcode_code ILIKE $2)`;
+    where += ` AND (cl.title ILIKE $2 OR cl.art_code ILIKE $2 OR cl.design_no ILIKE $2 OR cl.serial_no ILIKE $2 OR cl.barcode_code ILIKE $2)`;
   }
   const r = await db.query(
-    `SELECT cl.id AS cartela_id, cl.title, ${CARTELA_DISPLAY_CODE_SQL} AS art_code, cl.serial_no,
+    `SELECT cl.id AS cartela_id, ${CARTELA_FALLBACK_TITLE_SQL} AS title,
+            COALESCE(NULLIF(btrim(cl.art_code), ''), ${CARTELA_DISPLAY_CODE_SQL}) AS art_code,
+            COALESCE(NULLIF(btrim(cl.design_no), ''), '') AS design_no,
+            cl.serial_no,
             (SELECT count(*)::int FROM cartela_label_colors c WHERE c.company_id = cl.company_id AND c.cartela_label_id = cl.id) AS color_count,
             lvl.quantity,
             (SELECT count(*)::int FROM cartela_custody_lines l JOIN cartela_copies cp ON cp.id = l.copy_id
@@ -917,7 +933,7 @@ export async function listStock(db: Db, companyId: string, search?: string): Pro
        ${CARTELA_FI_JOIN}
        LEFT JOIN cartela_stock_levels lvl ON lvl.company_id = cl.company_id AND lvl.cartela_label_id = cl.id AND lvl.color_id IS NULL
       WHERE ${where}
-      ORDER BY cl.title, cl.serial_no LIMIT 300`,
+      ORDER BY COALESCE(NULLIF(btrim(cl.art_code), ''), cl.title, cl.serial_no), cl.serial_no LIMIT 300`,
     params,
   );
   return r.rows.map((x) => toStockRow(x, 'cartela'));
@@ -926,7 +942,10 @@ export async function listStock(db: Db, companyId: string, search?: string): Pro
 /** ألوان كارتيلة واحدة مع أعداد مستوى كل لون. */
 export async function listStockColors(db: Db, companyId: string, cartelaId: string): Promise<StockRow[]> {
   const r = await db.query(
-    `SELECT cl.id AS cartela_id, cl.title, ${CARTELA_DISPLAY_CODE_SQL} AS art_code, cl.serial_no, 0 AS color_count,
+    `SELECT cl.id AS cartela_id, ${CARTELA_FALLBACK_TITLE_SQL} AS title,
+            COALESCE(NULLIF(btrim(cl.art_code), ''), ${CARTELA_DISPLAY_CODE_SQL}) AS art_code,
+            COALESCE(NULLIF(btrim(cl.design_no), ''), '') AS design_no,
+            cl.serial_no, 0 AS color_count,
             c.id AS color_id, c.color_code, c.name_ar AS color_name, lvl.quantity,
             (SELECT count(*)::int FROM cartela_custody_lines l JOIN cartela_copies cp ON cp.id = l.copy_id
               WHERE l.company_id = c.company_id AND l.returned_on IS NULL AND cp.cartela_label_id = cl.id AND cp.color_id = c.id) AS held

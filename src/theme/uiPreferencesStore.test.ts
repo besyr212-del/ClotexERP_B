@@ -58,12 +58,14 @@ withLocalStorage(mockStorage, () => {
     sidebarCollapsed: true,
     tableDensity: 'compact',
     showQuickBar: false,
+    cartelaViewMode: 'table',
   });
   assert.equal(useUiPreferences.getState().presetId, 'classic-refined');
   assert.equal(useUiPreferences.getState().navMode, 'side');
   assert.equal(useUiPreferences.getState().sidebarCollapsed, true);
   assert.equal(useUiPreferences.getState().tableDensity, 'compact');
   assert.equal(useUiPreferences.getState().showQuickBar, false);
+  assert.equal(useUiPreferences.getState().cartelaViewMode, 'table');
 
   // User B in Egypt stays on defaults (strict isolation)
   useUiPreferences.getState().bindUserScope({ companyCode: 'EG', userId: 'user-b' });
@@ -71,17 +73,20 @@ withLocalStorage(mockStorage, () => {
   assert.equal(useUiPreferences.getState().navMode, 'top');
   assert.equal(useUiPreferences.getState().tableDensity, 'comfortable');
   assert.equal(useUiPreferences.getState().showQuickBar, true);
+  assert.equal(useUiPreferences.getState().cartelaViewMode, 'cards');
 
   // Switching back to User A in Turkey restores User A's settings
   useUiPreferences.getState().bindUserScope({ companyCode: 'TR', userId: 'user-a' });
   assert.equal(useUiPreferences.getState().presetId, 'classic-refined');
   assert.equal(useUiPreferences.getState().navMode, 'side');
   assert.equal(useUiPreferences.getState().sidebarCollapsed, true);
+  assert.equal(useUiPreferences.getState().cartelaViewMode, 'table');
 
   // Same User A in Egypt has separate branch scope
   useUiPreferences.getState().bindUserScope({ companyCode: 'EG', userId: 'user-a' });
   assert.equal(useUiPreferences.getState().presetId, 'clotex-light');
   assert.equal(useUiPreferences.getState().navMode, 'top');
+  assert.equal(useUiPreferences.getState().cartelaViewMode, 'cards');
 
   // Legacy preset values fall back safely to clotex-light (no dark mode)
   mockStorage.setItem(
@@ -92,6 +97,7 @@ withLocalStorage(mockStorage, () => {
   assert.equal(useUiPreferences.getState().presetId, 'clotex-light');
   assert.equal(useUiPreferences.getState().appearance, 'light');
   assert.equal(useUiPreferences.getState().fontWeight, 700);
+  assert.equal(useUiPreferences.getState().cartelaViewMode, 'cards');
 
   // resetPreferences clears back to defaults
   useUiPreferences.getState().bindUserScope({ companyCode: 'TR', userId: 'user-a' });
@@ -100,6 +106,7 @@ withLocalStorage(mockStorage, () => {
   assert.equal(useUiPreferences.getState().navMode, DEFAULT_UI_PREFERENCES.navMode);
   assert.equal(useUiPreferences.getState().tableDensity, DEFAULT_UI_PREFERENCES.tableDensity);
   assert.equal(useUiPreferences.getState().showQuickBar, DEFAULT_UI_PREFERENCES.showQuickBar);
+  assert.equal(useUiPreferences.getState().cartelaViewMode, 'cards');
 });
 
 // 2. Throwing localStorage falls back safely to in-memory Map without crashing

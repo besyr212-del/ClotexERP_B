@@ -182,11 +182,7 @@ import { InventorySettings } from './pages/inventory/InventorySettings';
 import { StickerPrinting } from './pages/inventory/StickerPrinting';
 import { CutDispatchesList, CutDispatchDetailPage } from './pages/inventory/CutDispatches';
 import { CustomStickerPrinting } from './pages/inventory/CustomStickerPrinting';
-import { CartelaLabels } from './pages/inventory/CartelaLabels';
-import { CartelaDelivery } from './pages/cartela/CartelaDelivery';
-import { CartelaCustody } from './pages/cartela/CartelaCustody';
-import { CartelaStock } from './pages/cartela/CartelaStock';
-import { CartelaColorsIndex } from './pages/cartela/CartelaColorsIndex';
+import { CartelaHub } from './pages/cartela/CartelaHub';
 import { PlatformOverview } from './pages/PlatformOverview';
 import { BranchManagement } from './pages/BranchManagement';
 import { PurchaseReceiving } from './pages/purchases/PurchaseReceiving';
@@ -322,12 +318,12 @@ export default function App() {
             <Route path="inventory/cut-dispatches" element={<CutDispatchesList />} />
             <Route path="inventory/cut-dispatches/:id" element={<CutDispatchDetailPage />} />
             <Route path="inventory/custom-label" element={<CustomStickerPrinting />} />
-            <Route path="cartela" element={<CartelaLabels key="cartela-generate" />} />
-            <Route path="cartela/library" element={<CartelaLabels key="cartela-library" mode="library" />} />
-            <Route path="cartela/delivery" element={<CartelaDelivery />} />
-            <Route path="cartela/custody" element={<CartelaCustody />} />
-            <Route path="cartela/stock" element={<CartelaStock />} />
-            <Route path="cartela/colors" element={<CartelaColorsIndex />} />
+            <Route path="cartela" element={<CartelaHub initialTab="library" />} />
+            <Route path="cartela/library" element={<CartelaHub initialTab="library" />} />
+            <Route path="cartela/delivery" element={<CartelaHub initialTab="custody" initialCustodyMode="deliver" />} />
+            <Route path="cartela/custody" element={<CartelaHub initialTab="custody" initialCustodyMode="registry" />} />
+            <Route path="cartela/stock" element={<CartelaHub initialTab="stock" />} />
+            <Route path="cartela/colors" element={<CartelaHub initialTab="colors" />} />
             <Route path="platform" element={<PlatformOverview />} />
             <Route path="management" element={<BranchManagement />} />
             <Route path="inventory/cartela" element={<Navigate to="/cartela" replace />} />

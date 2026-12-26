@@ -17,6 +17,7 @@ import { allocateCartelaSerialNo, resolveCartelaSerialNo, validateManualCartelaS
 import { TreeColorError, addColorToTreeFromCartela, addTreeColorsToCartela, computeTreeColorSuggestions, convertCartelaToTree, linkCartelaToTree, previewConvertToTree, treeColorSummary } from '../services/cartelaTreeColorService.js';
 import { SiblingError, cloneCartelaToSiblings, listSiblingColors } from '../services/cartelaSiblingService.js';
 import { upsertFabricItemCartelaSpecs } from '../services/fabricItemCartelaSpecsService.js';
+import { getCartelaPerformanceSummary, getCartelaQuickInquiry, getCartelaSpecsMatch } from '../services/cartelaHubService.js';
 import { cleanCartelaDesignNo } from '../utils/cartelaDesignNo.js';
 import { commercialItemCode, commercialItemCodeSql } from '../utils/commercialItemCode.js';
 import { listTaxonomyColors, resolveTaxonomyColorForCartela } from '../services/taxonomyColorSource.js';
@@ -403,21 +404,12 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       )`);
     }
 
-    let stockSelect = '';
-    let stockJoin = '';
+    let whRollFilter = '';
     if (whIds.length) {
       params.push(whIds);
       const wp = `$${params.length}::uuid[]`;
-      stockSelect = ', COALESCE(st.rolls,0)::int AS stock_rolls, COALESCE(st.meters,0)::numeric AS stock_meters, COALESCE(st.kg,0)::numeric AS stock_kg';
-      stockJoin = `LEFT JOIN LATERAL (
-             SELECT COUNT(*)::int AS rolls,
-                    COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END),0) AS meters,
-                    COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.actual_weight_kg ELSE 0 END),0) AS kg
-               FROM fabric_rolls fr
-              WHERE fr.company_id = cl.company_id AND fr.item_id = cl.fabric_item_id
-                AND fr.status IN ('AVAILABLE','RESERVED') AND fr.warehouse_id = ANY(${wp})
-           ) st ON true`;
-      conditions.push('COALESCE(st.rolls,0) > 0');
+      whRollFilter = ` AND fr.warehouse_id = ANY(${wp})`;
+      conditions.push('COALESCE(st.total_rolls, 0) > 0');
     }
 
     try {
@@ -434,17 +426,78 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       const rows = await getPool().query(
         `SELECT cl.id, cl.title, cl.art_code, cl.design_no, cl.colour, cl.serial_no, cl.show_logo, cl.lifecycle, cl.lifecycle_reason, cl.replacement_id,
                 (SELECT r.serial_no FROM cartela_labels r WHERE r.id=cl.replacement_id AND r.company_id=cl.company_id) AS replacement_serial,
+                cl.width_value, cl.width_unit, cl.width_tolerance_enabled, cl.width_tolerance_percent,
+                cl.weight_value, cl.weight_unit, cl.weight_tolerance_enabled, cl.weight_tolerance_percent,
+                cl.composition_lines, cl.care_symbols, cl.font_size_pt, cl.external_kind,
+                cl.fabric_item_id, cl.fabric_variant_id, cl.barcode_code,
                 cl.created_at, cl.updated_at,
                 COALESCE(cc.cnt, 0)::int AS color_count,
+                COALESCE(st.colors_in_stock, 0)::int AS colors_in_stock,
                 (cl.fabric_item_id IS NOT NULL) AS linked,
-                (cl.fabric_item_id IS NOT NULL AND EXISTS (SELECT 1 FROM fabric_rolls sr WHERE sr.company_id = cl.company_id AND sr.item_id = cl.fabric_item_id AND sr.status IN ('AVAILABLE','RESERVED'))) AS has_stock${stockSelect}
+                (cl.fabric_item_id IS NOT NULL AND COALESCE(st.total_rolls, 0) > 0) AS has_stock,
+                COALESCE(st.avail_rolls, 0)::int AS stock_rolls,
+                COALESCE(st.avail_meters, 0)::numeric AS stock_meters,
+                COALESCE(st.avail_kg, 0)::numeric AS stock_kg,
+                COALESCE(st.res_rolls, 0)::int AS reserved_rolls,
+                COALESCE(st.res_meters, 0)::numeric AS reserved_meters,
+                COALESCE(st.res_kg, 0)::numeric AS reserved_kg,
+                (kc.tracked_qty IS NOT NULL) AS copies_tracked,
+                CASE WHEN kc.tracked_qty IS NULL THEN NULL ELSE GREATEST(kc.tracked_qty - COALESCE(kc.held_cnt, 0), 0)::int END AS copies_available,
+                COALESCE(kc.held_cnt, 0)::int AS copies_held
            FROM cartela_labels cl
-           ${stockJoin}
+           LEFT JOIN LATERAL (
+             SELECT COUNT(*)::int AS total_rolls,
+                    COUNT(*) FILTER (
+                      WHERE fr.status = 'AVAILABLE'
+                        AND NOT EXISTS (SELECT 1 FROM inventory_roll_reservations irr WHERE irr.company_id = fr.company_id AND irr.roll_id = fr.id AND irr.released_at IS NULL)
+                    )::int AS avail_rolls,
+                    COUNT(*) FILTER (
+                      WHERE fr.status = 'RESERVED'
+                         OR EXISTS (SELECT 1 FROM inventory_roll_reservations irr WHERE irr.company_id = fr.company_id AND irr.roll_id = fr.id AND irr.released_at IS NULL)
+                    )::int AS res_rolls,
+                    COALESCE(SUM(CASE
+                      WHEN fr.entry_basis = 'WEIGHT' THEN 0
+                      WHEN fr.status = 'AVAILABLE' AND NOT EXISTS (SELECT 1 FROM inventory_roll_reservations irr WHERE irr.company_id = fr.company_id AND irr.roll_id = fr.id AND irr.released_at IS NULL) THEN fr.length_m
+                      ELSE 0
+                    END), 0) AS avail_meters,
+                    COALESCE(SUM(CASE
+                      WHEN fr.entry_basis = 'WEIGHT' THEN 0
+                      WHEN fr.status = 'RESERVED' OR EXISTS (SELECT 1 FROM inventory_roll_reservations irr WHERE irr.company_id = fr.company_id AND irr.roll_id = fr.id AND irr.released_at IS NULL) THEN fr.length_m
+                      ELSE 0
+                    END), 0) AS res_meters,
+                    COALESCE(SUM(CASE
+                      WHEN fr.entry_basis = 'WEIGHT' AND fr.status = 'AVAILABLE' AND NOT EXISTS (SELECT 1 FROM inventory_roll_reservations irr WHERE irr.company_id = fr.company_id AND irr.roll_id = fr.id AND irr.released_at IS NULL) THEN COALESCE(fr.actual_weight_kg, fr.length_m, 0)
+                      ELSE 0
+                    END), 0) AS avail_kg,
+                    COALESCE(SUM(CASE
+                      WHEN fr.entry_basis = 'WEIGHT' AND (fr.status = 'RESERVED' OR EXISTS (SELECT 1 FROM inventory_roll_reservations irr WHERE irr.company_id = fr.company_id AND irr.roll_id = fr.id AND irr.released_at IS NULL)) THEN COALESCE(fr.actual_weight_kg, fr.length_m, 0)
+                      ELSE 0
+                    END), 0) AS res_kg,
+                    COUNT(DISTINCT fr.color_id) FILTER (
+                      WHERE fr.color_id IS NOT NULL
+                        AND fr.status = 'AVAILABLE'
+                        AND NOT EXISTS (SELECT 1 FROM inventory_roll_reservations irr WHERE irr.company_id = fr.company_id AND irr.roll_id = fr.id AND irr.released_at IS NULL)
+                    )::int AS colors_in_stock
+               FROM fabric_rolls fr
+              WHERE cl.fabric_item_id IS NOT NULL
+                AND fr.company_id = cl.company_id
+                AND fr.item_id = cl.fabric_item_id
+                AND fr.status IN ('AVAILABLE', 'RESERVED')
+                AND fr.length_m > 0
+                AND fr.inspection_hold_ref IS NULL
+                AND COALESCE(fr.inspection_disposition, '') NOT IN ('SCRAP_PENDING', 'SCRAPPED', 'DEFECTIVE', 'REWORK', 'PENDING_DECISION')
+                ${whRollFilter}
+           ) st ON true
            LEFT JOIN LATERAL (
              SELECT COUNT(*)::int AS cnt
                FROM cartela_label_colors c
               WHERE c.cartela_label_id = cl.id AND c.company_id = cl.company_id
            ) cc ON true
+           LEFT JOIN LATERAL (
+             SELECT (SELECT SUM(lvl.quantity)::int FROM cartela_stock_levels lvl WHERE lvl.company_id = cl.company_id AND lvl.cartela_label_id = cl.id) AS tracked_qty,
+                    (SELECT COUNT(*)::int FROM cartela_custody_lines l JOIN cartela_copies cp ON cp.id = l.copy_id AND cp.company_id = l.company_id
+                      WHERE l.company_id = cl.company_id AND cp.cartela_label_id = cl.id AND l.returned_on IS NULL) AS held_cnt
+           ) kc ON true
           WHERE ${conditions.join(' AND ')}
           ORDER BY cl.updated_at DESC
           ${search ? '' : 'LIMIT 5000'}`,
@@ -455,6 +508,33 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       if (mapCartelaDbError(reply, err)) return reply;
       throw err;
     }
+  });
+
+  app.get('/specs-match', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const q = req.query as Record<string, string>;
+    const data = await getCartelaSpecsMatch(getPool(), companyId, {
+      artCode: q.artCode ?? null,
+      designNo: q.designNo ?? null,
+      itemId: q.itemId ?? null,
+    });
+    return reply.send({ ok: true, data });
+  });
+
+  app.get('/performance', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const data = await getCartelaPerformanceSummary(getPool(), companyId);
+    return reply.send({ ok: true, data });
+  });
+
+  app.get('/:id/quick-inquiry', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    const q = req.query as Record<string, string>;
+    const whIds = (q.warehouseIds ?? '').split(',').map((x) => x.trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x));
+    const data = await getCartelaQuickInquiry(getPool(), companyId, id, whIds);
+    if (!data) return sendError(reply, 404, 'الكارتيلة غير موجودة', 'NOT_FOUND');
+    return reply.send({ ok: true, data });
   });
 
   app.post('/generate', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -1254,12 +1334,14 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
               c.fabric_color_id, c.sort_order, c.created_at, c.updated_at,
               COALESCE(NULLIF(btrim(cl.art_code), ''), NULLIF(btrim(cl.design_no), ''), '') AS material_code,
               COALESCE(btrim(cl.design_no), '') AS dsan_code,
-              cl.title AS cartela_title, cl.serial_no AS cartela_serial, COALESCE(cl.lifecycle, 'active') AS cartela_lifecycle, COALESCE(fi.name, cl.title) AS fabric_name
+              COALESCE(NULLIF(btrim(cl.art_code), ''), NULLIF(btrim(fi.name), ''), NULLIF(btrim(cl.title), ''), cl.serial_no) AS cartela_title,
+              cl.serial_no AS cartela_serial, COALESCE(cl.lifecycle, 'active') AS cartela_lifecycle,
+              COALESCE(NULLIF(btrim(fi.name), ''), NULLIF(btrim(cl.art_code), ''), NULLIF(btrim(cl.title), ''), cl.serial_no) AS fabric_name
          FROM cartela_label_colors c
          JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
          LEFT JOIN fabric_items fi ON fi.id = cl.fabric_item_id AND fi.company_id = cl.company_id
         WHERE ${where}
-        ORDER BY COALESCE(fi.name, cl.title), cl.art_code, cl.serial_no, c.color_no
+        ORDER BY COALESCE(NULLIF(btrim(fi.name), ''), NULLIF(btrim(cl.art_code), ''), NULLIF(btrim(cl.title), ''), cl.serial_no), cl.art_code, cl.serial_no, c.color_no
         LIMIT 50000`,
       params,
     );
@@ -1682,14 +1764,14 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     try {
       await beginCartelaWrite(client, req.user!.sub);
 
-      const prev = await client.query<{ art_code:string;
+      const prev = await client.query<{ title: string | null; art_code:string;
         serial_no: string;
         design_no: string | null;
         fabric_item_id: string | null;
         fabric_variant_id: string | null;
         barcode_code: string | null;
       }>(
-        `SELECT art_code, serial_no, design_no, fabric_item_id, fabric_variant_id, barcode_code
+        `SELECT title, art_code, serial_no, design_no, fabric_item_id, fabric_variant_id, barcode_code
          FROM cartela_labels WHERE id = $1 AND company_id = $2 FOR UPDATE`,
         [id, companyId],
       );
@@ -1712,6 +1794,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       const fabricItemId=prevRow.fabric_item_id;
       const fabricVariantId=prevRow.fabric_variant_id;
       const barcodeCode=prevRow.barcode_code;
+      const preservedTitle = d.title.trim() || String(prevRow.title ?? '');
       const row = await client.query(
         `UPDATE cartela_labels
             SET title = $3,
@@ -1742,7 +1825,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         [
           id,
           companyId,
-          d.title.trim(),
+          preservedTitle,
           d.artCode.trim(),
           cleanCartelaDesignNo(d.designNo),
           d.colour.trim(),
@@ -1769,6 +1852,21 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       if (!row.rows.length) {
         await client.query('ROLLBACK');
         return sendError(reply, 404, 'الكارتيلا غير موجودة', 'NOT_FOUND');
+      }
+
+      if (fabricItemId) {
+        await upsertFabricItemCartelaSpecs(client, companyId, fabricItemId, {
+          compositionLines: d.compositionLines,
+          careSymbols: d.careSymbols,
+          widthValue: d.widthValue.trim(),
+          widthUnit: d.widthUnit.trim(),
+          widthToleranceEnabled: d.widthToleranceEnabled,
+          widthTolerancePercent: d.widthTolerancePercent,
+          weightValue: d.weightValue.trim(),
+          weightUnit: d.weightUnit.trim(),
+          weightToleranceEnabled: d.weightToleranceEnabled,
+          weightTolerancePercent: d.weightTolerancePercent,
+        });
       }
 
       await client.query('COMMIT');

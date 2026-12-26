@@ -66,15 +66,36 @@ export interface CartelaLabelListItem extends CartelaIdentity {
   colour: string;
   serial_no: string;
   show_logo: boolean;
+  width_value?: string;
+  width_unit?: string;
+  width_tolerance_enabled?: boolean;
+  width_tolerance_percent?: number;
+  weight_value?: string;
+  weight_unit?: string;
+  weight_tolerance_enabled?: boolean;
+  weight_tolerance_percent?: number;
+  composition_lines?: CartelaCompositionLine[];
+  care_symbols?: CartelaCareSymbolId[];
+  font_size_pt?: number;
+  external_kind?: 'TREE' | 'STANDALONE' | null;
+  fabric_item_id?: string | null;
+  fabric_variant_id?: string | null;
+  barcode_code?: string | null;
   color_count?: number;
+  colors_in_stock?: number;
   /** مرتبطة بصنف في شجرة التصنيفات (مستقل عن توفر المخزون) */
   linked?: boolean;
   /** يوجد مخزون متاح/محجوز للصنف المربوط (مستقل عن حالة الربط) */
   has_stock?: boolean;
-  /** متاح الصنف المربوط بالمستودعات المختارة (يُرسَل فقط عند تفعيل فلتر المستودعات). */
   stock_rolls?: number;
   stock_meters?: string;
   stock_kg?: string;
+  reserved_rolls?: number;
+  reserved_meters?: string;
+  reserved_kg?: string;
+  copies_tracked?: boolean;
+  copies_available?: number | null;
+  copies_held?: number;
   created_at: string;
   updated_at: string;
 }
@@ -297,10 +318,159 @@ export function cartelaDtoToPayload(row: CartelaLabelDto): CartelaLabelPayload {
   };
 }
 
+/** الهوية الرسمية الموحّدة للكارتيلة: ART CODE ثم DESIGN NO ثم SERIAL (دون عرض الاسم المختصر التاريخي). */
+export function cartelaPrimaryIdentity(row: {
+  art_code?: string | null;
+  design_no?: string | null;
+  serial_no?: string | null;
+  artCode?: string | null;
+  designNo?: string | null;
+  serialNo?: string | null;
+}): { artCode: string; designNo: string; serialNo: string; headline: string } {
+  const artCode = String(row.art_code ?? row.artCode ?? '').trim();
+  const designNo = String(row.design_no ?? row.designNo ?? '').trim();
+  const serialNo = String(row.serial_no ?? row.serialNo ?? '').trim();
+  const parts = [artCode, designNo].filter(Boolean);
+  const headline = parts.length > 0 ? parts.join(' · ') : serialNo ? `#${serialNo}` : 'كارتيلة غير مكتملة الهوية';
+  return { artCode, designNo, serialNo, headline };
+}
+
 export function cartelaListLabel(row: CartelaLabelListItem): string {
-  const parts = [row.art_code, row.design_no].filter(Boolean);
-  if (row.title.trim()) return row.title.trim();
-  return parts.length ? parts.join(' · ') : 'كارتيلا جديدة';
+  return cartelaPrimaryIdentity(row).headline;
+}
+
+export interface CartelaSpecsCandidate {
+  cartelaId: string;
+  serialNo: string;
+  artCode: string;
+  designNo: string;
+  widthCm: number | null;
+  gsm: number | null;
+  linked: boolean;
+}
+
+export interface CartelaSpecsMatchResult {
+  status: 'NONE' | 'UNIQUE' | 'MULTIPLE';
+  match: CartelaSpecsCandidate | null;
+  candidates: CartelaSpecsCandidate[];
+}
+
+export async function fetchCartelaSpecsMatch(params: {
+  artCode?: string | null;
+  designNo?: string | null;
+  itemId?: string | null;
+}): Promise<CartelaSpecsMatchResult> {
+  const q = new URLSearchParams();
+  if (params.artCode?.trim()) q.set('artCode', params.artCode.trim());
+  if (params.designNo?.trim()) q.set('designNo', params.designNo.trim());
+  if (params.itemId?.trim()) q.set('itemId', params.itemId.trim());
+  const qs = q.toString();
+  if (!qs) return { status: 'NONE', match: null, candidates: [] };
+  const res = await apiFetch<{ ok: boolean; data: CartelaSpecsMatchResult }>(`/api/fabric/items/cartela-specs-match?${qs}`);
+  return res.data;
+}
+
+export interface QuickInquiryWarehouseLot {
+  warehouseId: string;
+  warehouseName: string;
+  lotNo: string;
+  availableRolls: number;
+  reservedRolls: number;
+  availableMeters: number;
+  reservedMeters: number;
+  availableKg: number;
+  reservedKg: number;
+}
+
+export interface QuickInquiryColorRow {
+  key: string;
+  cartelaColorId: string | null;
+  fabricColorId: string | null;
+  colorCode: string;
+  colorName: string;
+  barcodeCode: string | null;
+  inCartela: boolean;
+  availableRolls: number;
+  reservedRolls: number;
+  availableMeters: number;
+  reservedMeters: number;
+  availableKg: number;
+  reservedKg: number;
+  exhausted: boolean;
+  warehousesLots: QuickInquiryWarehouseLot[];
+}
+
+export interface CartelaQuickInquiryResult {
+  cartela: {
+    id: string;
+    serialNo: string;
+    artCode: string;
+    designNo: string;
+    widthValue: string;
+    widthUnit: string;
+    weightValue: string;
+    weightUnit: string;
+    lifecycle: string;
+    lifecycleReason: string | null;
+    externalKind: string | null;
+    fabricItemId: string | null;
+    fabricItemName: string | null;
+    linked: boolean;
+  };
+  linked: boolean;
+  summary: {
+    availableRolls: number;
+    reservedRolls: number;
+    availableMeters: number;
+    reservedMeters: number;
+    availableKg: number;
+    reservedKg: number;
+    totalColors: number;
+    inStockColors: number;
+  } | null;
+  custody: {
+    tracked: boolean;
+    available: number | null;
+    held: number;
+    late: number;
+  };
+  colors: QuickInquiryColorRow[];
+}
+
+export async function fetchCartelaQuickInquiry(id: string, warehouseIds: string[] = []): Promise<CartelaQuickInquiryResult> {
+  const qs = warehouseIds.length ? `?warehouseIds=${encodeURIComponent(warehouseIds.join(','))}` : '';
+  const res = await apiFetch<{ ok: boolean; data: CartelaQuickInquiryResult }>(`/api/cartela/${id}/quick-inquiry${qs}`);
+  return res.data;
+}
+
+export interface CartelaPerformanceRow {
+  cartelaId: string;
+  serialNo: string;
+  artCode: string;
+  designNo: string;
+  linked: boolean;
+  deliveriesTotal: number;
+  activeHeld: number;
+  lateHeld: number;
+  uniqueCustomers: number;
+  linkedActiveReservations: number;
+  linkedConfirmedSalesLines: number;
+}
+
+export interface CartelaPerformanceSummary {
+  indicatorSourceAr: string;
+  custodyKpis: {
+    availableCopies: number;
+    heldCopies: number;
+    lateCopies: number;
+    noDueCopies: number;
+  };
+  rows: CartelaPerformanceRow[];
+}
+
+export async function fetchCartelaPerformance(): Promise<CartelaPerformanceSummary> {
+  const res = await apiFetch<{ ok: boolean; data: CartelaPerformanceSummary }>('/api/cartela/performance');
+  return res.data;
 }
 
 export const CARTELA_PERCENT_OPTIONS = Array.from({ length: 100 }, (_, index) => index + 1);

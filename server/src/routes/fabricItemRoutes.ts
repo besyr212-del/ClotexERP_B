@@ -57,7 +57,20 @@ function validateCompositionLines(lines: Array<{ percent: number; fiberName: str
   return null;
 }
 
+import { getCartelaSpecsMatch } from '../services/cartelaHubService.js';
+
 export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
+  app.get('/cartela-specs-match', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const q = req.query as Record<string, string>;
+    const data = await getCartelaSpecsMatch(getPool(), companyId, {
+      artCode: q.artCode ?? null,
+      designNo: q.designNo ?? null,
+      itemId: q.itemId ?? null,
+    });
+    return reply.send({ ok: true, data });
+  });
+
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const q = req.query as Record<string, string>;
