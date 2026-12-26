@@ -144,6 +144,9 @@ export async function createIntakeOperation(
     if (!custRow.rows.length) throw Object.assign(new Error('العميل غير موجود'), { code: 'NOT_FOUND' });
   }
 
+  assertMovementDateNotFuture(input.movementDate);
+  await assertPeriodOpen(client, companyId, input.movementDate ?? todayYmd());
+
   // فتح العملية ثم إغلاقها دون إدخال أي توب لا يجب أن يستهلك رقماً جديداً: تُعاد تهيئة آخر مسودة فارغة لهذا المستخدم
   // (بلا أتواب ولا نتائج) بدل إنشاء عملية جديدة برقم تالٍ. لا حذف: الصف نفسه يُحدَّث ويحتفظ برقمه.
   if (userId) {
@@ -159,20 +162,19 @@ export async function createIntakeOperation(
     if (stale.rows.length) {
       const reused = await client.query<IntakeOperationRow>(
         `UPDATE intake_operations SET supplier_id=$3, warehouse_id=$4, action_type=$5, customer_id=$6, fabric_stage=$7,
-                preparation_type_id=$8, original_sales_invoice_id=$9, external_invoice_no=$10, updated_at=now()
+                preparation_type_id=$8, original_sales_invoice_id=$9, external_invoice_no=$10,
+                movement_date=COALESCE($11::date, CURRENT_DATE), updated_at=now()
           WHERE id=$1 AND company_id=$2 RETURNING *`,
         [
           stale.rows[0].id, companyId, input.actionType === 'RETURN' ? null : input.supplierId, input.warehouseId, input.actionType,
           input.customerId ?? null, input.fabricStage ?? null, input.preparationTypeId ?? null,
-          input.originalSalesInvoiceId ?? null, input.externalInvoiceNo?.trim() || null,
+          input.originalSalesInvoiceId ?? null, input.externalInvoiceNo?.trim() || null, input.movementDate ?? null,
         ],
       );
       return reused.rows[0];
     }
   }
 
-  assertMovementDateNotFuture(input.movementDate);
-  await assertPeriodOpen(client, companyId, input.movementDate ?? todayYmd());
   const orderNo = await generateSequentialDocumentNo(client, companyId, 'INTAKE_ORDER');
 
   const ins = await client.query<IntakeOperationRow>(
