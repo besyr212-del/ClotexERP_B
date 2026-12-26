@@ -2,6 +2,7 @@ import { withStageConfirm } from '../../lib/api/fabricClassificationApi';
 import { useLiveRefresh } from '../../lib/liveSync';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useDateSort } from '../../lib/useDateSort';
 import { DateSortToggle } from '../../components/common/DateSortToggle';
 import { useTranslation } from 'react-i18next';
@@ -50,7 +51,10 @@ function findRollInResults(code: string, rolls: FabricRollDto[]): FabricRollDto 
 
 export const Transfers = () => {
   const { t } = useTranslation('transfers');
+  const [searchParams] = useSearchParams();
   const scanRef = useRef<HTMLInputElement>(null);
+  const prefillAppliedRef = useRef(false);
+  const pendingPrefillRollsRef = useRef<{ warehouseId: string; rolls: FabricRollDto[]; skippedCount: number } | null>(null);
 
   const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
   const [fromWarehouseId, setFromWarehouseId] = useState('');
@@ -171,13 +175,52 @@ export const Transfers = () => {
       .catch(() => {
         if (!cancelled) setAvailableTotal(null);
       });
-    setSelectedRolls([]);
+    const pending = pendingPrefillRollsRef.current;
+    if (pending && pending.warehouseId === fromWarehouseId) {
+      pendingPrefillRollsRef.current = null;
+      setSelectedRolls(pending.rolls);
+      setScanHint(
+        pending.skippedCount > 0
+          ? `تم تحديد ${pending.rolls.length} توب جاهز للنقل وتخطي ${pending.skippedCount} توب (مستودع مختلف أو حالة غير متاحة).`
+          : `تم تحديد ${pending.rolls.length} توب جاهز للنقل — اختر المستودع الوجهة ثم أكّد المناقلة.`,
+      );
+    } else {
+      setSelectedRolls([]);
+    }
     setSearchResults([]);
     setSearchTotal(0);
     return () => {
       cancelled = true;
     };
   }, [fromWarehouseId, fromLocationId, rollRefresh]);
+
+  useEffect(() => {
+    if (prefillAppliedRef.current || warehouses.length === 0) return;
+    const raw = (searchParams.get('barcodes') ?? '').trim();
+    if (!raw) return;
+    prefillAppliedRef.current = true;
+    const barcodes = [...new Set(raw.split(',').map((s) => s.trim()).filter(Boolean))];
+    if (barcodes.length === 0) return;
+    let cancelled = false;
+    void bulkLookupRolls(barcodes)
+      .then((found) => {
+        if (cancelled) return;
+        const available = found.filter((r) => eligibleTransferRoll(r, r.warehouse_id));
+        if (available.length === 0) {
+          setErr('لم يتم العثور على أتواب متاحة للنقل ضمن التحديد المطلوب.');
+          return;
+        }
+        const targetWh = available[0].warehouse_id;
+        const sameWh = available.filter((r) => r.warehouse_id === targetWh);
+        const skippedCount = Math.max(0, barcodes.length - sameWh.length);
+        pendingPrefillRollsRef.current = { warehouseId: targetWh, rolls: sameWh, skippedCount };
+        setFromWarehouseId(targetWh);
+      })
+      .catch(() => {
+        if (!cancelled) setErr('تعذّر تحميل الأتواب المحددة للنقل.');
+      });
+    return () => { cancelled = true; };
+  }, [searchParams, warehouses]);
 
   useEffect(() => {
     const t = window.setTimeout(() => setRollSearchDebounced(rollSearch.trim()), 350);
