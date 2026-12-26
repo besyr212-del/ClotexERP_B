@@ -3,7 +3,7 @@ import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fmtDateTime } from '../../lib/dateFormat';
 import { useSearchParams } from 'react-router-dom';
 import { displayItemCode } from '../../lib/importDisplay';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, Loader2, RotateCcw } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, Loader2, RotateCcw, Search, ShieldCheck } from 'lucide-react';
 import {
   taxonomyApi, type MergePreview, type RelinkPreviewData, type InfoState, type Finding, type Operation, type RollRow, type TreeRow, type StageFilter, type ReclassPreview,
 } from '../../lib/api/taxonomyApi';
@@ -32,6 +32,27 @@ const KIND_LABEL: Record<string, string> = {
   ITEM_FORMAT_ONLY_CODE: 'اختلاف تنسيق الكود فقط', ITEM_SIMILAR_NAME: 'أسماء متقاربة', COLOR_MULTI_CODES: 'لون بعدة أكواد',
   CODE_MULTI_COLORS: 'كود لعدة ألوان', UNUSED_ITEM: 'خامة بلا أتواب', UNUSED_COLOR: 'لون بلا أتواب',
 };
+const OP_TYPE_LABEL: Record<string, string> = {
+  EDIT_ITEM: 'تعديل خامة',
+  EDIT_COLOR: 'تعديل لون',
+  MERGE_ITEM: 'دمج خامة',
+  MERGE_COLOR: 'دمج لون',
+  RELINK: 'نقل/إعادة ربط أتواب',
+  STAGE_RECLASS: 'إعادة تصنيف مرحلة',
+  CONFLICT_DECISION: 'قرار تعارض',
+  COLOR_TABLE: 'تحديث جدول الألوان',
+  CORRECTION: 'تصحيح من تدقيق الاستيراد',
+};
+function formatSnapshotPart(obj: unknown): string {
+  if (!obj || typeof obj !== 'object') return '—';
+  const r = obj as Record<string, unknown>;
+  const name = String(r.name_ar ?? r.name ?? r.item_name ?? '').trim();
+  const code = String(r.color_code ?? r.supplier_code ?? r.code ?? '').trim();
+  if (name && code) return `${name} (${code})`;
+  if (name) return name;
+  if (code) return code;
+  return '—';
+}
 import { exportPrintHtmlToPdf } from '../../lib/printing/documentPrint';
 import { renderTaxonomyTreeA4Html } from '../../lib/printing/renderTaxonomyTreeA4';
 const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -65,7 +86,8 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
   const [localTab, setLocalTab] = useState<Tab>(scope?.initialTab ?? 'tree');
   const tab = embedded ? localTab : screenTab;
   const setTab = embedded ? setLocalTab : setScreenTab;
-  const [stage, setStage] = useState<StageFilter>(scope?.stage ? scope.stage : 'ALL');
+  // 03-C: فصل كامل بين شجرة الخام وشجرة الجاهز (لا عرض مختلط افتراضي).
+  const [stage, setStage] = useState<StageFilter>(scope?.stage === 'RAW' ? 'RAW' : 'FINISHED');
   const [colorSort, setColorSort] = useState<ColorSortMode>(DEFAULT_COLOR_SORT_MODE);
   const [onlyScopedColor, setOnlyScopedColor] = useState<boolean>(Boolean(scope?.colorFilters?.length));
   const [onlyScopedAudit, setOnlyScopedAudit] = useState<boolean>(Boolean(scope?.itemId || scope?.itemIds?.length));
@@ -180,11 +202,56 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
     }
     const q = search.trim().toLowerCase();
     return [...m.values()].filter((g) => (showHidden || Boolean(scopedItemIds?.length) || g.state === 'ACTIVE') && (!q || `${g.row.item_name} ${itemCode(g.row)}`.toLowerCase().includes(q)
-      || g.colors.some((c) => `${c.name_ar ?? ''} ${c.color_code ?? ''}`.toLowerCase().includes(q))));
+      || g.colors.some((c) => `${c.name_ar ?? ''} ${c.name_tr ?? ''} ${c.color_code ?? ''} ${c.supplier_color_code ?? ''}`.toLowerCase().includes(q))));
   }, [tree, search, showHidden, colorSort, scopedColorMatch, scopedItemIds]);
+  const stageLabelAr = stage === 'RAW' ? 'شجرة الخام' : 'شجرة الجاهز';
+  const searchPathResults = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return [];
+    const out: Array<{ key: string; itemId: string; parts: string[]; rolls: number; isColor: boolean }> = [];
+    for (const g of items) {
+      const code = itemCode(g.row);
+      const itemHit = `${g.row.item_name} ${code}`.toLowerCase().includes(q);
+      const matchingColors = g.colors.filter((c) =>
+        `${c.name_ar ?? ''} ${c.name_tr ?? ''} ${c.color_code ?? ''} ${c.supplier_color_code ?? ''}`.toLowerCase().includes(q),
+      );
+      if (matchingColors.length > 0) {
+        for (const c of matchingColors.slice(0, 8)) {
+          const cCode = (c.color_code || c.supplier_color_code || '').trim();
+          const cName = c.name_ar || c.name_tr || '—';
+          const codeLabel = cCode || (stage === 'RAW' ? 'بلا كود (خام)' : 'بلا كود');
+          out.push({
+            key: `${g.row.item_id}:${c.color_id ?? cCode ?? cName}`,
+            itemId: g.row.item_id,
+            parts: [stageLabelAr, g.row.item_name, code, `${cName} (${codeLabel})`],
+            rolls: c.rolls,
+            isColor: true,
+          });
+        }
+      } else if (itemHit) {
+        out.push({
+          key: g.row.item_id,
+          itemId: g.row.item_id,
+          parts: [stageLabelAr, g.row.item_name, code],
+          rolls: g.rolls,
+          isColor: false,
+        });
+      }
+      if (out.length >= 25) break;
+    }
+    return out;
+  }, [items, search, stage, stageLabelAr]);
+  useEffect(() => {
+    if (!search.trim()) return;
+    setOpen((prev) => {
+      const next = new Set(prev);
+      for (const g of items) next.add(g.row.item_id);
+      return next;
+    });
+  }, [search, items]);
   const exportTreeExcel = () => guard(async () => { await exportTreePdf(true); });
   const exportTreePdf = (excel = false) => guard(async () => {
-    const stageLabel = stage === 'RAW' ? 'الخام' : stage === 'FINISHED' ? 'الجاهز' : 'الكل';
+    const stageLabel = stage === 'RAW' ? 'الخام' : 'الجاهز';
     const stLabel: Record<string, string> = { ACTIVE: 'فعّالة', EMPTY: 'فارغة', MERGED: 'مدمجة', ARCHIVED: 'مؤرشفة' };
     const html = renderTaxonomyTreeA4Html({
       withColors: true,
@@ -211,9 +278,9 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
   const itemOptions = useMemo(() => {
     const src = action && 'itemId' in action ? action.itemId : '';
     const excludeSrc = action?.kind === 'merge-item' || (action?.kind === 'move-rolls' && !action.colorId);
-    return allItems.filter((r) => (!excludeSrc || r.item_id !== src) && (showHidden || liveItem(r.item_id)))
+    return allItems.filter((r) => (!excludeSrc || r.item_id !== src) && (!r.fabric_stage || r.fabric_stage === stage) && (showHidden || liveItem(r.item_id)))
       .map((r) => ({ value: r.item_id, label: `${r.item_name} / ${itemCode(r)}`, hint: `${r.fabric_stage === 'RAW' ? 'خام' : r.fabric_stage === 'FINISHED' ? 'جاهز' : ''}${liveItem(r.item_id) ? '' : ' (فارغة/غير فعّالة)'}` }));
-  }, [allItems, action, showHidden, liveItem]);
+  }, [allItems, action, showHidden, liveItem, stage]);
   const colorsOfTarget = useMemo(() => sortColorEntries(tree.filter((r) => r.item_id === targetItem && r.color_id), (c) => c.color_code || c.supplier_color_code || '', (c) => c.name_ar || c.name_tr || '', colorSort, (c) => c.color_id), [tree, targetItem, colorSort]);
 
   const startAction = (a: Action) => {
@@ -339,19 +406,89 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
           )}
         </div>
       )}
-      <h1 className="text-xl font-bold">إدارة تصنيفات الخامات</h1>
-      <p className="text-sm text-slate-600">الهرمية: اسم الخامة ← كود الخامة ← اسم اللون ← كود اللون. كل العمليات تعيد الربط فقط (لا تغيّر الباركود ولا الكميات ولا التكلفة) وتُسجَّل وقابلة للتراجع.</p>
-      <div className="flex gap-1" role="tablist" aria-label="نوع القماش">
-        {([['ALL', 'الكل'], ['RAW', 'الخام'], ['FINISHED', 'الجاهز']] as const).map(([k, l]) => (
-          <button key={k} type="button" role="tab" aria-selected={stage === k} onClick={() => setStage(k)}
-            className={`rounded-full border px-4 py-1 text-sm ${stage === k ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 text-slate-600'}`}>{l}</button>
-        ))}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h1 className="text-xl font-black text-[#242333]">إدارة تصنيفات الخامات والألوان</h1>
+          <p className="mt-0.5 text-xs sm:text-sm text-slate-500">
+            الهرمية: اسم الخامة ← كود الخامة ← اسم اللون ← كود اللون. كل العمليات تعيد الربط فقط وتُسجَّل وقابلة للتراجع.
+          </p>
+        </div>
+        <div
+          data-testid="barcode-protection-badge"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-800"
+        >
+          <ShieldCheck className="h-4 w-4 shrink-0" />
+          <span>الباركودات التاريخية محمية — لا تعديل ولا إعادة ترقيم</span>
+        </div>
       </div>
-      <div className="flex gap-1 overflow-x-auto border-b">
-        {([['tree', 'الشجرة'], ['audit', 'تدقيق التصنيفات'], ['conflicts', 'قرارات التعارض'], ['reconcile', 'مراجعة تعارض الشجرة/المخزون'], ['correction', 'تصحيح من تدقيق الاستيراد'], ['reclass', 'معاينة إعادة تصنيف مستودع خام'], ['log', 'سجل العمليات']] as const).filter(([k]) => !(scope?.hideReconcileTab && k === 'reconcile')).map(([k, l]) => (
-          <button key={k} type="button" onClick={() => setTab(k)} className={`shrink-0 whitespace-nowrap px-3 py-2 text-sm ${tab === k ? 'border-b-2 border-blue-600 font-semibold' : 'text-slate-500'}`}>{l}</button>
-        ))}
-        {busy && <Loader2 className="mt-2 h-4 w-4 animate-spin" />}
+
+      {/* 03-C: فصل كامل بين شجرة الجاهز وشجرة الخام (لا دمج ولا عرض مختلط) */}
+      <div className="inline-flex rounded-xl border border-[#E5E3EB] bg-white p-1 shadow-xs" role="tablist" aria-label="نوع الشجرة" data-testid="taxonomy-stage-tabs">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={stage === 'FINISHED'}
+          data-testid="taxonomy-stage-finished"
+          onClick={() => { setStage('FINISHED'); setAction(null); }}
+          className={`rounded-lg px-4 py-1.5 text-xs sm:text-sm font-bold transition ${
+            stage === 'FINISHED'
+              ? 'bg-[#54349A] text-white shadow-xs'
+              : 'text-slate-600 hover:bg-[#F8F8FA] hover:text-[#242333]'
+          }`}
+        >
+          شجرة الجاهز (FINISHED)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={stage === 'RAW'}
+          data-testid="taxonomy-stage-raw"
+          onClick={() => { setStage('RAW'); setAction(null); }}
+          className={`rounded-lg px-4 py-1.5 text-xs sm:text-sm font-bold transition ${
+            stage === 'RAW'
+              ? 'bg-amber-700 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-[#F8F8FA] hover:text-[#242333]'
+          }`}
+        >
+          شجرة الخام (RAW)
+        </button>
+      </div>
+
+      {stage === 'RAW' && (
+        <div
+          data-testid="raw-no-fake-code-banner"
+          className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs font-medium text-amber-900"
+        >
+          قماش خام: شجرة الخام معزولة تماماً عن الجاهز، ولا يُختلَق كود لون تلقائياً للألوان الخام غير المكوَّدة.
+        </div>
+      )}
+
+      <div className="flex gap-1 overflow-x-auto border-b border-[#E5E3EB]">
+        {([
+          ['tree', 'الشجرة'],
+          ['audit', 'تدقيق التصنيفات'],
+          ['conflicts', 'قرارات التعارض'],
+          ['reconcile', 'مراجعة التعارض/المخزون'],
+          ['correction', 'تصحيح الاستيراد'],
+          ['reclass', 'إعادة تصنيف مستودع خام'],
+          ['log', 'سجل قبل / بعد'],
+        ] as const)
+          .filter(([k]) => !(scope?.hideReconcileTab && k === 'reconcile'))
+          .map(([k, l]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setTab(k)}
+              className={`shrink-0 whitespace-nowrap px-3 py-2 text-xs sm:text-sm transition ${
+                tab === k
+                  ? 'border-b-2 border-[#54349A] font-bold text-[#54349A]'
+                  : 'text-slate-500 hover:text-[#242333]'
+              }`}
+            >
+              {l}
+            </button>
+          ))}
+        {busy && <Loader2 className="mt-2 h-4 w-4 shrink-0 animate-spin text-[#54349A]" />}
       </div>
       {msg && (
         <div className={`${embedded ? 'sticky bottom-2 z-50 mr-auto' : 'fixed bottom-4 left-4 z-50'} max-w-md rounded border p-2 text-sm shadow-lg ${msg.ok ? 'border-green-300 bg-green-50 text-green-800' : 'border-red-300 bg-red-50 text-red-800'}`}>
@@ -374,21 +511,57 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
       )}
 
       {action && (
-        <div className={`${embedded ? 'sticky inset-x-0 bottom-0 z-40' : 'fixed inset-x-0 bottom-0 z-40'} max-h-[70vh] space-y-2 overflow-auto border-t-2 border-blue-600 bg-slate-50 p-3 text-sm shadow-2xl`}>
-          <div className="font-semibold">{{ 'edit-item': 'تعديل خامة', 'edit-color': 'تعديل لون', 'merge-item': `دمج الخامة «${(action as { name?: string }).name}» في خامة أخرى`, 'merge-color': `حذف/استبدال كود اللون «${(action as { name?: string }).name}» — تُنقل كل أتواب هذا الكود إلى الكود البديل ثم يُعطَّل الكود الزائد`, 'move-rolls': 'نقل أتواب مختارة', deactivate: `تعطيل «${(action as { name?: string }).name}» (غير مستخدم)` }[action.kind]}</div>
-          {(action.kind === 'edit-item' || action.kind === 'edit-color') && (
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap gap-2">
-                <input className="rounded border px-2 py-1" value={f1} onChange={(e) => setF1(e.target.value)} placeholder="الاسم" />
-                <input className="rounded border px-2 py-1" value={f2} onChange={(e) => setF2(e.target.value)} placeholder="الكود التجاري" />
-              </div>
-              {action.kind === 'edit-color' && (
-                <div className="text-xs text-indigo-800" data-testid="edit-color-isolation-note">
-                  سيُطبَّق التعديل على الخامة «<b>{itemName(action.itemId)}</b>» فقط؛ إن كان اللون مشتركاً مع خامات أخرى يُفصل تلقائياً لها وحدها مع حفظ الباركودات المطبوعة وبقية الخامات دون تغيير.
+        <div className={`${embedded ? 'sticky inset-x-0 bottom-0 z-40' : 'fixed inset-x-0 bottom-0 z-40'} max-h-[70vh] space-y-2 overflow-auto border-t-2 border-[#54349A] bg-white p-4 text-sm shadow-2xl`}>
+          <div className="font-bold text-[#242333]">{{ 'edit-item': 'تعديل خامة', 'edit-color': 'تعديل لون', 'merge-item': `دمج الخامة «${(action as { name?: string }).name}» في خامة أخرى`, 'merge-color': `حذف/استبدال كود اللون «${(action as { name?: string }).name}» — تُنقل كل أتواب هذا الكود إلى الكود البديل ثم يُعطَّل الكود الزائد`, 'move-rolls': 'نقل أتواب مختارة', deactivate: `تعطيل «${(action as { name?: string }).name}» (غير مستخدم)` }[action.kind]}</div>
+          {(action.kind === 'edit-item' || action.kind === 'edit-color') && (() => {
+            const targetRow = items.find((g) => g.row.item_id === action.itemId);
+            const affectedRolls = action.kind === 'edit-item'
+              ? targetRow?.rolls ?? 0
+              : targetRow?.colors.find((c) => c.color_id === action.colorId)?.rolls ?? 0;
+            const isRawItem = stage === 'RAW' || targetRow?.row.fabric_stage === 'RAW';
+            const beforeName = action.kind === 'edit-item' ? action.name : action.nameAr;
+            const beforeCode = action.code || (isRawItem && action.kind === 'edit-color' ? 'بلا كود (خام)' : '—');
+            const afterCode = f2.trim() || (isRawItem && action.kind === 'edit-color' ? 'بلا كود (خام)' : '—');
+            return (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <input className="rounded-lg border border-[#E5E3EB] px-3 py-1.5 text-sm" value={f1} onChange={(e) => setF1(e.target.value)} placeholder="الاسم" />
+                  <input
+                    className="rounded-lg border border-[#E5E3EB] px-3 py-1.5 text-sm font-mono"
+                    dir="ltr"
+                    value={f2}
+                    onChange={(e) => setF2(e.target.value)}
+                    placeholder={isRawItem && action.kind === 'edit-color' ? 'اتركه فارغاً للخام بلا كود' : 'الكود التجاري'}
+                  />
                 </div>
-              )}
-            </div>
-          )}
+                {isRawItem && action.kind === 'edit-color' && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900">
+                    قماش خام: لا يُختلَق كود لون تلقائياً — اترك خانة الكود فارغة إن لم يكن للون كود معتمد.
+                  </div>
+                )}
+                <div data-testid="edit-impact-preview" className="rounded-lg border border-[#54349A]/25 bg-[#F8F8FA] p-2.5 text-xs space-y-1">
+                  <div className="font-bold text-[#54349A]">معاينة الأثر قبل الحفظ (قبل ← بعد)</div>
+                  <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                    <span className="rounded border border-[#E5E3EB] bg-white px-2 py-0.5 text-slate-600">
+                      قبل: <b>{beforeName || '—'}</b> (<bdi dir="ltr">{beforeCode}</bdi>)
+                    </span>
+                    <span className="font-bold text-[#54349A]">←</span>
+                    <span className="rounded border border-[#54349A]/30 bg-[#54349A]/[0.06] px-2 py-0.5 text-[#242333]">
+                      بعد: <b>{f1.trim() || '—'}</b> (<bdi dir="ltr">{afterCode}</bdi>)
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-600">
+                    الأتواب المتأثرة: <b className="text-[#242333]"><bdi dir="ltr">{affectedRolls}</bdi> توب</b> · الباركودات التاريخية والكميات والتكلفة تبقى كما هي دون تغيير.
+                  </div>
+                </div>
+                {action.kind === 'edit-color' && (
+                  <div className="text-xs text-[#54349A]" data-testid="edit-color-isolation-note">
+                    سيُطبَّق التعديل على الخامة «<b>{itemName(action.itemId)}</b>» فقط؛ إن كان اللون مشتركاً مع خامات أخرى يُفصل تلقائياً لها وحدها مع حفظ الباركودات المطبوعة وبقية الخامات دون تغيير.
+                  </div>
+                )}
+              </div>
+            );
+          })()}
           {(action.kind === 'merge-item' || action.kind === 'move-rolls') && (
             <div className="flex flex-wrap items-center gap-2">
               <SearchSelect options={itemOptions} value={targetItem} placeholder="ابحث عن الخامة الهدف بالاسم أو الكود…"
@@ -455,73 +628,210 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
       )}
 
       {tab === 'tree' && (
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-3">
-            <input className="w-72 rounded border px-2 py-1 text-sm" placeholder="بحث بالاسم أو الكود" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative w-full sm:w-80">
+              <Search className="pointer-events-none absolute right-2.5 top-2 h-4 w-4 text-slate-400" />
+              <input
+                data-testid="taxonomy-search-input"
+                className="w-full rounded-lg border border-[#E5E3EB] bg-white pr-8 pl-3 py-1.5 text-sm focus:border-[#54349A] focus:outline-none focus:ring-2 focus:ring-[#54349A]/15"
+                placeholder="بحث بالاسم أو الكود أو اسم/كود اللون…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
             <ColorSortSelect value={colorSort} onChange={setColorSort} />
-            <label className="text-xs text-slate-600"><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> إظهار الفارغة والمدمجة والمؤرشفة ({hiddenCount} مخفية)</label>
-            <button type="button" className="rounded border bg-white px-3 py-1 text-xs font-bold hover:bg-slate-50" onClick={() => void exportTreePdf()}>تصدير PDF</button>
-            <button type="button" className="rounded border border-emerald-600 bg-white px-3 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50" onClick={() => void exportTreeExcel()}>تصدير Excel</button>
+            <label className="text-xs text-slate-600 inline-flex items-center gap-1.5">
+              <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} className="accent-[#54349A]" />
+              إظهار الفارغة والمدمجة والمؤرشفة ({hiddenCount} مخفية)
+            </label>
+            <button type="button" className="rounded-lg border border-[#E5E3EB] bg-white px-3 py-1.5 text-xs font-bold text-[#242333] hover:bg-[#F8F8FA]" onClick={() => void exportTreePdf()}>تصدير PDF</button>
+            <button type="button" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100" onClick={() => void exportTreeExcel()}>تصدير Excel</button>
           </div>
-          <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm">
-            <thead><tr className="border-b text-right text-slate-500"><th>الخامة / اللون</th><th>الكود التجاري</th><th>النوع</th><th>أتواب</th><th>متر</th><th>كغ</th><th>محجوز</th><th>إجراءات</th></tr></thead>
-            <tbody>
-              {items.map((g) => {
-                const isOpen = open.has(g.row.item_id);
-                return (
-                  <Fragment key={g.row.item_id}>
-                    <tr className={`border-b bg-slate-50 font-medium ${g.row.item_active ? '' : 'opacity-50'}`}>
-                      <td><button type="button" onClick={() => { const n = new Set(open); if (isOpen) n.delete(g.row.item_id); else n.add(g.row.item_id); setOpen(n); }}>{isOpen ? <ChevronDown className="inline h-4 w-4" /> : <ChevronLeft className="inline h-4 w-4" />} {g.row.item_name}</button> {g.state !== 'ACTIVE' && stateBadge(g.state)}</td>
-                      <td>{itemCode(g.row)}</td><td>{g.row.fabric_stage === 'RAW' ? 'خام' : g.row.fabric_stage === 'FINISHED' ? 'جاهز' : '—'}</td><td>{g.rolls}</td><td>{fmt(g.meters)}</td><td>{fmt(g.kg)}</td><td>{g.reserved}</td>
-                      <td className="space-x-1 space-x-reverse">
-                        <Btn onClick={() => startAction({ kind: 'edit-item', itemId: g.row.item_id, name: g.row.item_name, code: g.row.supplier_code ?? '' })}>تعديل</Btn>
-                        <Btn onClick={() => startAction({ kind: 'merge-item', itemId: g.row.item_id, name: g.row.item_name })}>دمج</Btn>
-                        <Btn onClick={() => startAction({ kind: 'move-rolls', itemId: g.row.item_id, colorId: null })}>نقل أتواب</Btn>
-                        {g.rolls === 0 && g.row.item_active && <Btn danger onClick={() => startAction({ kind: 'deactivate', entity: 'item', id: g.row.item_id, name: g.row.item_name })}>تعطيل</Btn>}
-                      </td>
-                    </tr>
-                    {isOpen && g.colors.map((c) => {
-                      const cCode = c.color_code || c.supplier_color_code || '';
-                      const isEmpty = c.rolls === 0;
-                      const isCatOnly = c.source === 'CATEGORY';
-                      const isInactive = c.color_active === false || c.category_active === false || c.variant_active === false;
-                      return (
-                        <tr key={`${g.row.item_id}-${c.color_id ?? c.category_l4_id ?? c.category_l3_id ?? cCode}`} className={`border-b ${isEmpty ? 'bg-amber-50/40' : ''} ${isInactive ? 'opacity-60' : ''}`} data-testid="taxonomy-color-row">
-                          <td className="pr-8">
-                            {c.name_ar || c.name_tr}
-                            {isCatOnly && <span className="mr-1.5 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">من الشجرة فقط</span>}
-                            {!isCatOnly && isEmpty && <span className="mr-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">تعريف فارغ (0 توب)</span>}
-                            {isInactive && <span className="mr-1.5 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">معطّل</span>}
-                          </td>
-                          <td className="px-2 py-1.5 text-center font-mono" dir="ltr">{cCode || '—'}</td>
-                          <td className="px-2 py-1.5 text-center text-slate-400">—</td>
-                          <td>{c.rolls}</td><td>{fmt(c.meters)}</td><td>{fmt(c.kg)}</td><td>{c.reserved ?? 0}</td>
-                          <td className="space-x-1 space-x-reverse">
-                            {c.color_id ? (
-                              <>
-                                <Btn onClick={() => startAction({ kind: 'edit-color', colorId: c.color_id!, itemId: g.row.item_id, nameAr: c.name_ar || c.name_tr || '', code: c.color_code || c.supplier_color_code || '' })}>تعديل</Btn>
-                                <Btn onClick={() => startAction({ kind: 'merge-color', colorId: c.color_id!, itemId: g.row.item_id, name: c.name_ar ?? '' })}>حذف/استبدال الكود</Btn>
-                                <Btn onClick={() => startAction({ kind: 'move-rolls', itemId: g.row.item_id, colorId: c.color_id })}>عرض/نقل الأتواب</Btn>
-                                {isEmpty && c.color_active !== false && <Btn danger onClick={() => startAction({ kind: 'deactivate', entity: 'color', id: c.color_id!, name: `${c.name_ar ?? ''} ${cCode}`.trim() })}>تعطيل</Btn>}
-                              </>
-                            ) : (
-                              <span className="text-[11px] text-slate-500">عقدة بالشجرة فقط — بلا سجل لون بالمخزون</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </Fragment>
-                );
-              })}
-              {busy && items.length === 0 && (
-                <tr><td colSpan={9} className="px-4 py-8 text-center text-sm text-slate-500"><Loader2 className="ml-2 inline h-4 w-4 animate-spin" />جارٍ تحميل شجرة التصنيفات...</td></tr>
-              )}
-              {!busy && items.length === 0 && (
-                <tr><td colSpan={9} className="px-4 py-8 text-center text-sm text-slate-400">لا توجد نتائج مطابقة</td></tr>
-              )}
-            </tbody>
-          </table></div>
+
+          {search.trim() && searchPathResults.length > 0 && (
+            <div data-testid="taxonomy-search-paths" className="rounded-xl border border-[#54349A]/25 bg-[#54349A]/[0.03] p-3 space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-bold text-[#54349A]">
+                <span>مسارات النتائج المطابقة ({searchPathResults.length})</span>
+                <button type="button" onClick={() => setSearch('')} className="text-[11px] underline hover:text-[#242333]">مسح البحث</button>
+              </div>
+              <div className="flex flex-col gap-1 max-h-40 overflow-y-auto">
+                {searchPathResults.map((res) => (
+                  <button
+                    key={res.key}
+                    type="button"
+                    onClick={() => {
+                      setOpen((prev) => new Set(prev).add(res.itemId));
+                      document.getElementById(`tax-item-${res.itemId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[#E5E3EB] bg-white px-3 py-1.5 text-right text-xs hover:border-[#54349A]/40 transition"
+                  >
+                    <span className="flex flex-wrap items-center gap-1 font-semibold text-[#242333] min-w-0">
+                      {res.parts.map((part, idx) => (
+                        <Fragment key={idx}>
+                          {idx > 0 && <span className="text-slate-400">/</span>}
+                          <bdi className={idx === res.parts.length - 1 ? 'text-[#54349A] font-bold' : ''}>{part}</bdi>
+                        </Fragment>
+                      ))}
+                    </span>
+                    <span className="shrink-0 font-mono text-[11px] text-slate-500 tabular-nums">
+                      <bdi dir="ltr">{res.rolls}</bdi> توب
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Desktop dense table */}
+          <div className="hidden md:block overflow-x-auto rounded-xl border border-[#E5E3EB] bg-white shadow-xs">
+            <table className="w-full min-w-[760px] text-sm tabular-nums">
+              <thead>
+                <tr className="border-b border-[#E5E3EB] bg-[#F8F8FA] text-right text-[11px] font-bold text-slate-500">
+                  <th className="px-3 py-2.5">الخامة / اللون</th>
+                  <th className="px-2 py-2.5">الكود التجاري</th>
+                  <th className="px-2 py-2.5">النوع</th>
+                  <th className="px-2 py-2.5">أتواب</th>
+                  <th className="px-2 py-2.5">متر</th>
+                  <th className="px-2 py-2.5">كغ</th>
+                  <th className="px-2 py-2.5">محجوز</th>
+                  <th className="px-3 py-2.5">إجراءات</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E5E3EB]/60">
+                {items.map((g) => {
+                  const isOpen = open.has(g.row.item_id);
+                  const isRaw = g.row.fabric_stage === 'RAW' || stage === 'RAW';
+                  return (
+                    <Fragment key={g.row.item_id}>
+                      <tr id={`tax-item-${g.row.item_id}`} className={`bg-[#F8F8FA]/60 font-medium ${g.row.item_active ? '' : 'opacity-50'}`}>
+                        <td className="px-3 py-2">
+                          <button type="button" className="inline-flex items-center gap-1 font-bold text-[#242333]" onClick={() => { const n = new Set(open); if (isOpen) n.delete(g.row.item_id); else n.add(g.row.item_id); setOpen(n); }}>
+                            {isOpen ? <ChevronDown className="h-4 w-4 text-[#54349A]" /> : <ChevronLeft className="h-4 w-4 text-slate-400" />}
+                            <span>{g.row.item_name}</span>
+                          </button>{' '}
+                          {g.state !== 'ACTIVE' && stateBadge(g.state)}
+                        </td>
+                        <td className="px-2 py-2 font-mono text-xs text-slate-700"><bdi dir="ltr">{itemCode(g.row)}</bdi></td>
+                        <td className="px-2 py-2">
+                          <span className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-bold ${isRaw ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-[#54349A]/20 bg-[#54349A]/[0.06] text-[#54349A]'}`}>
+                            {g.row.fabric_stage === 'RAW' ? 'خام' : g.row.fabric_stage === 'FINISHED' ? 'جاهز' : '—'}
+                          </span>
+                        </td>
+                        <td className="px-2 py-2 font-bold"><bdi dir="ltr">{g.rolls}</bdi></td>
+                        <td className="px-2 py-2"><bdi dir="ltr">{fmt(g.meters)}</bdi></td>
+                        <td className="px-2 py-2"><bdi dir="ltr">{fmt(g.kg)}</bdi></td>
+                        <td className="px-2 py-2"><bdi dir="ltr">{g.reserved}</bdi></td>
+                        <td className="px-3 py-2 space-x-1 space-x-reverse">
+                          <Btn onClick={() => startAction({ kind: 'edit-item', itemId: g.row.item_id, name: g.row.item_name, code: g.row.supplier_code ?? '' })}>تعديل</Btn>
+                          <Btn onClick={() => startAction({ kind: 'merge-item', itemId: g.row.item_id, name: g.row.item_name })}>دمج</Btn>
+                          <Btn onClick={() => startAction({ kind: 'move-rolls', itemId: g.row.item_id, colorId: null })}>نقل أتواب</Btn>
+                          {g.rolls === 0 && g.row.item_active && <Btn danger onClick={() => startAction({ kind: 'deactivate', entity: 'item', id: g.row.item_id, name: g.row.item_name })}>تعطيل</Btn>}
+                        </td>
+                      </tr>
+                      {isOpen && g.colors.map((c) => {
+                        const cCode = (c.color_code || c.supplier_color_code || '').trim();
+                        const isEmpty = c.rolls === 0;
+                        const isCatOnly = c.source === 'CATEGORY';
+                        const isInactive = c.color_active === false || c.category_active === false || c.variant_active === false;
+                        const qLower = search.trim().toLowerCase();
+                        const isColorMatch = Boolean(qLower) && `${c.name_ar ?? ''} ${c.name_tr ?? ''} ${cCode}`.toLowerCase().includes(qLower);
+                        return (
+                          <tr key={`${g.row.item_id}-${c.color_id ?? c.category_l4_id ?? c.category_l3_id ?? cCode}`} className={`${isColorMatch ? 'bg-[#54349A]/[0.06]' : isEmpty ? 'bg-amber-50/40' : 'bg-white'} ${isInactive ? 'opacity-60' : ''}`} data-testid="taxonomy-color-row">
+                            <td className="pr-8 py-1.5 text-slate-700">
+                              {c.name_ar || c.name_tr}
+                              {isCatOnly && <span className="mr-1.5 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">من الشجرة فقط</span>}
+                              {!isCatOnly && isEmpty && <span className="mr-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">تعريف فارغ (0 توب)</span>}
+                              {isInactive && <span className="mr-1.5 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">معطّل</span>}
+                            </td>
+                            <td className="px-2 py-1.5 font-mono text-xs" dir="ltr">
+                              {cCode || <span className="font-sans text-[11px] text-slate-400">{isRaw ? 'بلا كود (خام)' : '—'}</span>}
+                            </td>
+                            <td className="px-2 py-1.5 text-slate-400">—</td>
+                            <td className="px-2 py-1.5"><bdi dir="ltr">{c.rolls}</bdi></td>
+                            <td className="px-2 py-1.5"><bdi dir="ltr">{fmt(c.meters)}</bdi></td>
+                            <td className="px-2 py-1.5"><bdi dir="ltr">{fmt(c.kg)}</bdi></td>
+                            <td className="px-2 py-1.5"><bdi dir="ltr">{c.reserved ?? 0}</bdi></td>
+                            <td className="px-3 py-1.5 space-x-1 space-x-reverse">
+                              {c.color_id ? (
+                                <>
+                                  <Btn onClick={() => startAction({ kind: 'edit-color', colorId: c.color_id!, itemId: g.row.item_id, nameAr: c.name_ar || c.name_tr || '', code: cCode })}>تعديل</Btn>
+                                  <Btn onClick={() => startAction({ kind: 'merge-color', colorId: c.color_id!, itemId: g.row.item_id, name: c.name_ar ?? '' })}>حذف/استبدال الكود</Btn>
+                                  <Btn onClick={() => startAction({ kind: 'move-rolls', itemId: g.row.item_id, colorId: c.color_id })}>عرض/نقل الأتواب</Btn>
+                                  {isEmpty && c.color_active !== false && <Btn danger onClick={() => startAction({ kind: 'deactivate', entity: 'color', id: c.color_id!, name: `${c.name_ar ?? ''} ${cCode}`.trim() })}>تعطيل</Btn>}
+                                </>
+                              ) : (
+                                <span className="text-[11px] text-slate-500">عقدة بالشجرة فقط — بلا سجل لون بالمخزون</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </Fragment>
+                  );
+                })}
+                {busy && items.length === 0 && (
+                  <tr><td colSpan={8} className="px-4 py-8 text-center text-sm text-slate-500"><Loader2 className="ml-2 inline h-4 w-4 animate-spin text-[#54349A]" />جارٍ تحميل شجرة التصنيفات...</td></tr>
+                )}
+                {!busy && items.length === 0 && (
+                  <tr><td colSpan={8} className="px-4 py-8 text-center text-sm text-slate-400">لا توجد نتائج مطابقة في {stageLabelAr}</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile compact cards (390×844 RTL, zero horizontal scroll) */}
+          <div className="space-y-2.5 md:hidden">
+            {items.map((g) => {
+              const isOpen = open.has(g.row.item_id);
+              const isRaw = g.row.fabric_stage === 'RAW' || stage === 'RAW';
+              return (
+                <div key={g.row.item_id} className="rounded-xl border border-[#E5E3EB] bg-white p-3.5 shadow-xs space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <button type="button" className="flex items-center gap-1 text-right font-bold text-sm text-[#242333]" onClick={() => { const n = new Set(open); if (isOpen) n.delete(g.row.item_id); else n.add(g.row.item_id); setOpen(n); }}>
+                      {isOpen ? <ChevronDown className="h-4 w-4 shrink-0 text-[#54349A]" /> : <ChevronLeft className="h-4 w-4 shrink-0 text-slate-400" />}
+                      <span>{g.row.item_name}</span>
+                    </button>
+                    <span className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-bold ${isRaw ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-[#54349A]/20 bg-[#54349A]/[0.06] text-[#54349A]'}`}>
+                      {isRaw ? 'خام' : 'جاهز'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 tabular-nums">
+                    <span className="font-mono font-semibold text-[#242333]"><bdi dir="ltr">{itemCode(g.row)}</bdi></span>
+                    <span><bdi dir="ltr">{g.rolls}</bdi> توب</span>
+                    <span><bdi dir="ltr">{fmt(g.meters)}</bdi> م</span>
+                    <span><bdi dir="ltr">{fmt(g.kg)}</bdi> كغ</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <Btn onClick={() => startAction({ kind: 'edit-item', itemId: g.row.item_id, name: g.row.item_name, code: g.row.supplier_code ?? '' })}>تعديل</Btn>
+                    <Btn onClick={() => startAction({ kind: 'merge-item', itemId: g.row.item_id, name: g.row.item_name })}>دمج</Btn>
+                    <Btn onClick={() => startAction({ kind: 'move-rolls', itemId: g.row.item_id, colorId: null })}>نقل أتواب</Btn>
+                  </div>
+                  {isOpen && g.colors.length > 0 && (
+                    <div className="mt-2 space-y-1.5 border-t border-[#E5E3EB] pt-2">
+                      {g.colors.map((c) => {
+                        const cCode = (c.color_code || c.supplier_color_code || '').trim();
+                        return (
+                          <div key={`${g.row.item_id}-${c.color_id ?? cCode}`} className="flex items-center justify-between gap-2 rounded-lg bg-[#F8F8FA] px-2.5 py-1.5 text-xs">
+                            <div className="min-w-0 truncate">
+                              <span className="font-semibold text-[#242333]">{c.name_ar || c.name_tr}</span>
+                              <span className="mr-1.5 font-mono text-[11px] text-slate-500">
+                                {cCode ? <bdi dir="ltr">({cCode})</bdi> : isRaw ? '(بلا كود — خام)' : ''}
+                              </span>
+                            </div>
+                            <span className="shrink-0 font-bold tabular-nums text-slate-700"><bdi dir="ltr">{c.rolls}</bdi> توب</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {!busy && items.length === 0 && (
+              <p className="rounded-xl border border-[#E5E3EB] bg-white p-6 text-center text-sm text-slate-400">لا توجد نتائج مطابقة في {stageLabelAr}</p>
+            )}
+          </div>
         </div>
       )}
 
@@ -608,19 +918,92 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
       )}
 
       {tab === 'log' && (
-        <table className="w-full text-sm">
-          <thead><tr className="border-b text-right text-slate-500"><th>التاريخ</th><th>النوع</th><th>السبب</th><th>الأتواب</th><th>الحالة</th><th /></tr></thead>
-          <tbody>
-            {ops.map((o) => (
-              <tr key={o.id} className="border-b">
-                <td>{fmtDateTime(new Date(o.created_at))}</td><td>{o.op_type}</td><td>{o.reason}</td>
-                <td>{String((o.summary as { rolls?: number; movedRolls?: number }).rolls ?? (o.summary as { movedRolls?: number }).movedRolls ?? '')}</td>
-                <td>{o.status === 'UNDONE' ? 'متراجَع عنها' : 'منفّذة'}</td>
-                <td>{o.status === 'APPLIED' && <Btn onClick={() => void guard(async () => { await taxonomyApi.undo(o.id); setOps(await taxonomyApi.operations()); notifyTaxonomyChanged(); scope?.onMutated?.(); await loadTree(); setMsg({ ok: true, text: 'تم التراجع' }); })}><RotateCcw className="inline h-3 w-3" /> تراجع</Btn>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="space-y-3" data-testid="taxonomy-log-tab">
+          <div className="hidden md:block overflow-x-auto rounded-xl border border-[#E5E3EB] bg-white shadow-xs">
+            <table className="w-full text-sm tabular-nums">
+              <thead>
+                <tr className="border-b border-[#E5E3EB] bg-[#F8F8FA] text-right text-[11px] font-bold text-slate-500">
+                  <th className="px-3 py-2.5">التاريخ</th>
+                  <th className="px-3 py-2.5">العملية</th>
+                  <th className="px-3 py-2.5">قبل ← بعد</th>
+                  <th className="px-3 py-2.5">السبب</th>
+                  <th className="px-2 py-2.5">الأتواب</th>
+                  <th className="px-2 py-2.5">الحالة</th>
+                  <th className="px-3 py-2.5" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E5E3EB]/60">
+                {ops.map((o) => {
+                  const s = (o.summary ?? {}) as Record<string, unknown>;
+                  const beforeStr = formatSnapshotPart(s.before);
+                  const afterStr = formatSnapshotPart(s.after);
+                  const rollsN = s.rolls ?? s.movedRolls ?? '—';
+                  return (
+                    <tr key={o.id} className="hover:bg-[#F8F8FA]/60">
+                      <td className="px-3 py-2 text-xs text-slate-600 font-mono">{fmtDateTime(new Date(o.created_at))}</td>
+                      <td className="px-3 py-2 font-bold text-[#242333]">{OP_TYPE_LABEL[o.op_type] ?? o.op_type}</td>
+                      <td className="px-3 py-2 text-xs">
+                        {beforeStr !== '—' || afterStr !== '—' ? (
+                          <span className="inline-flex flex-wrap items-center gap-1.5">
+                            <span className="rounded border border-[#E5E3EB] bg-[#F8F8FA] px-1.5 py-0.5 text-slate-600">{beforeStr}</span>
+                            <span className="text-[#54349A] font-bold">←</span>
+                            <span className="rounded border border-[#54349A]/25 bg-[#54349A]/[0.06] px-1.5 py-0.5 font-semibold text-[#242333]">{afterStr}</span>
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-slate-700">{o.reason || '—'}</td>
+                      <td className="px-2 py-2 font-bold"><bdi dir="ltr">{String(rollsN)}</bdi></td>
+                      <td className="px-2 py-2">
+                        <span className={`inline-flex rounded-md border px-2 py-0.5 text-[11px] font-bold ${o.status === 'UNDONE' ? 'border-slate-300 bg-slate-100 text-slate-600' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+                          {o.status === 'UNDONE' ? 'متراجَع عنها' : 'منفّذة'}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 text-end">
+                        {o.status === 'APPLIED' && (
+                          <Btn onClick={() => void guard(async () => { await taxonomyApi.undo(o.id); setOps(await taxonomyApi.operations()); notifyTaxonomyChanged(); scope?.onMutated?.(); await loadTree(); setMsg({ ok: true, text: 'تم التراجع' }); })}>
+                            <RotateCcw className="inline h-3 w-3 ml-1" /> تراجع
+                          </Btn>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!busy && ops.length === 0 && (
+                  <tr><td colSpan={7} className="px-4 py-8 text-center text-sm text-slate-400">لا توجد عمليات مسجّلة بعد</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="space-y-2 md:hidden">
+            {ops.map((o) => {
+              const s = (o.summary ?? {}) as Record<string, unknown>;
+              const beforeStr = formatSnapshotPart(s.before);
+              const afterStr = formatSnapshotPart(s.after);
+              return (
+                <div key={o.id} className="rounded-xl border border-[#E5E3EB] bg-white p-3.5 shadow-xs space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#242333]">{OP_TYPE_LABEL[o.op_type] ?? o.op_type}</span>
+                    <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${o.status === 'UNDONE' ? 'border-slate-300 bg-slate-100 text-slate-600' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+                      {o.status === 'UNDONE' ? 'متراجَع عنها' : 'منفّذة'}
+                    </span>
+                  </div>
+                  {(beforeStr !== '—' || afterStr !== '—') && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="rounded border border-[#E5E3EB] bg-[#F8F8FA] px-1.5 py-0.5 text-slate-600">{beforeStr}</span>
+                      <span className="text-[#54349A] font-bold">←</span>
+                      <span className="rounded border border-[#54349A]/25 bg-[#54349A]/[0.06] px-1.5 py-0.5 font-semibold text-[#242333]">{afterStr}</span>
+                    </div>
+                  )}
+                  <div className="text-slate-600">{o.reason || '—'}</div>
+                  <div className="text-[11px] font-mono text-slate-400">{fmtDateTime(new Date(o.created_at))}</div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       )}
     </div>
   );
