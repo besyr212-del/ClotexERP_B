@@ -38,6 +38,7 @@ export const AiAssistantLauncher: React.FC = () => {
       <ClotexAssistantPanel open={open} onClose={() => setOpen(false)} />
       <button
         type="button"
+        data-floating-overlay-widget=""
         onClick={() => {
           if (!open) window.dispatchEvent(new Event(CHAT_CLOSE_EVENT));
           setOpen((v) => !v);

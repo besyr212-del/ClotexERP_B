@@ -3,11 +3,11 @@ import { StageBadge } from '../components/common/StageBadge';
 import { useLiveRefresh } from '../lib/liveSync';
 import { fmtDateTime } from '../lib/dateFormat';
 import {
-  Plus, QrCode, Search, RefreshCw, Filter, ChevronDown,
-  Eye, Pencil, MoveRight, ToggleLeft, Printer,
-  Package, Ruler, Weight, FileSpreadsheet, Trash2,
-  ArrowUp, ArrowDown, Barcode, X, Loader2, FileText, Layers, Check, History, RotateCcw, PowerOff,
-  AlertTriangle, HelpCircle,
+  Plus, QrCode, Search, RefreshCw, ChevronDown,
+  Eye, Printer,
+  Package, Ruler, Weight, FileSpreadsheet,
+  ArrowUp, ArrowDown, Barcode, X, Loader2, FileText, Layers, Check,
+  AlertTriangle, HelpCircle, SlidersHorizontal, Scale, MoveRight, History,
 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -21,8 +21,9 @@ import {
   type FabricRollDto,
   type FabricRollListFilters,
   type RollStatus,
-  type BulkRollStatusAction,
 } from '../lib/api/fabricRollsApi';
+import { previewRollLabels } from '../lib/api/labelsApi';
+import { printRollLabels } from '../lib/printing/printRollLabels';
 import { listWarehouses, type ApiWarehouse } from '../lib/api/warehousesApi';
 import { listFabricItems, updateFabricItem, type ApiFabricItem } from '../lib/api/fabricItemsApi';
 import { listCategories, type ApiCategory } from '../lib/api/fabricCategoriesApi';
@@ -50,7 +51,14 @@ import { listPatterns, SEASON_LABELS, type FabricPattern } from '../lib/api/seas
 import { RepairVoidedPurchaseRollsButton } from '../components/purchases/RepairVoidedPurchaseRollsButton';
 import { SoldMaterialsReportModal } from '../components/inventory/SoldMaterialsReportModal';
 import { RollTaxonomySearchResults } from '../components/inventory/RollTaxonomySearchResults';
-import { RollBulkStatusAuditModal, RollBulkStatusModal } from '../components/inventory/RollBulkStatusModal';
+import { RollBulkStatusAuditModal } from '../components/inventory/RollBulkStatusModal';
+import {
+  RollDetailDrawer,
+  countReservedRollsUnified,
+  getRollDisplayStatusMeta,
+  getRollLockedUnitInfo,
+  isRollStrictlyAvailableForSale,
+} from '../components/inventory/RollDetailDrawer';
 import { NumberExplainModal, rollMovementTypeLabelAr } from '../components/common/NumberExplainModal';
 import { canSeeInventoryCostUser } from '../lib/priceAccess';
 import { usePermissions } from '../hooks/usePermissions';
@@ -839,6 +847,7 @@ export const Inventory = () => {
    const rollsRequestIdRef = useRef(0);
    const suppressPickerOnceRef = useRef(false);
    const [inventoryScope, setInventoryScope] = useState<InventoryScope>(savedView.inventoryScope ?? 'available');
+   const [statusSubFilter, setStatusSubFilter] = useState<'' | 'AVAILABLE' | 'RESERVED' | 'AT_EXTERNAL_JOB' | 'INSPECTION' | 'DAMAGED' | 'SOLD' | 'TRANSFERRED' | 'INACTIVE'>('');
    const [filterWarehouseId, setFilterWarehouseId] = useState(savedView.filterWarehouseId ?? '');
   const [classFilter, setClassFilter] = useState<ClassFilter>(savedView.classFilter ?? EMPTY_CLASS_FILTER);
   const [stageView, setStageView] = useState<'' | 'RAW' | 'FINISHED'>('');
@@ -847,16 +856,14 @@ export const Inventory = () => {
    const [materialSort, setMaterialSort] = useState<InventoryMaterialSort>(savedView.materialSort ?? { field: 'item_name', dir: 'asc' });
    const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
   const [showFilters, setShowFilters] = useState(false);
+  const [drawerRoll, setDrawerRoll] = useState<FabricRollDto | null>(null);
   const [statusModal, setStatusModal] = useState<FabricRollDto | null>(null);
    const [editModal, setEditModal] = useState<FabricRollDto | null>(null);
    const [deactivateModal, setDeactivateModal] = useState<FabricRollDto | null>(null);
    const [deactivateSaving, setDeactivateSaving] = useState(false);
    const [deactivateError, setDeactivateError] = useState('');
-   const [bulkDeleteMode, setBulkDeleteMode] = useState(false);
    const [selectedRollIds, setSelectedRollIds] = useState<Set<string>>(new Set());
-   const [bulkDeactivateOpen, setBulkDeactivateOpen] = useState(false);
-   const [bulkDeactivateSaving, setBulkDeactivateSaving] = useState(false);
-   const [bulkDeactivateError, setBulkDeactivateError] = useState('');
+   const [bulkPrinting, setBulkPrinting] = useState(false);
    const [excelImportOpen, setExcelImportOpen] = useState(false);
    const [importFollowUp, setImportFollowUp] = useState<{
      batchTag: string;
@@ -875,14 +882,48 @@ export const Inventory = () => {
    }, [search, filterColorId, selectedMaterialCode, selectedMaterialName, inventoryScope, filterWarehouseId, classFilter, sortBy, sortDir, materialSort, filterLot]);
    useEffect(() => { void listPatterns(true).then(setPatternOptions).catch(() => setPatternOptions([])); }, []);
 
-  // إحصائيات الصفحة الحالية فقط (مع توضيح نطاق العرض في التسميات)
-  const stats = {
-    count: total,
-    // الأتواب المُدخلة بالوزن لا تدخل مجموع الأمتار (طولها مشتق وليس فعلياً)
-    meters: rolls.filter((r) => r.entry_basis !== 'WEIGHT').reduce((s, r) => s + parseFloat(r.length_m || '0'), 0),
-    kg: rolls.reduce((s, r) => s + parseFloat(r.actual_weight_kg ?? r.calculated_weight_kg ?? '0'), 0),
-  };
+  // إجماليات الصفحة الحالية مفصولة تماماً حسب وحدة البيع المثبتة لكل خامة (لا خلط بين متر وكيلو)
+  const stats = useMemo(() => {
+    let meters = 0;
+    let meterRolls = 0;
+    let kg = 0;
+    let kgRolls = 0;
+    let totalPhysicalKg = 0;
+    for (const r of rolls) {
+      const u = getRollLockedUnitInfo(r);
+      if (u.unit === 'meter') {
+        meters += u.qty ?? 0;
+        meterRolls += 1;
+      } else if (u.unit === 'kg') {
+        kg += u.qty ?? 0;
+        kgRolls += 1;
+      }
+      totalPhysicalKg += u.displayWeightKg ?? 0;
+    }
+    return { count: total, meters, meterRolls, kg, kgRolls, totalPhysicalKg };
+  }, [rolls, total]);
   const availabilitySummary = useMemo(() => summarizeRollAvailability(rolls), [rolls]);
+  // عداد «محجوز» الموحّد: يطابق شارة الصف وفلتر الحالة الدقيقة (RESERVED + الحجوزات النشطة غير المعلّقة بفحص)
+  const reservedSummary = useMemo(() => countReservedRollsUnified(rolls), [rolls]);
+  // عداد «المتاح للبيع» الصارم: يطابق العرض الافتراضي isRollStrictlyAvailableForSale تماماً
+  const strictAvailableSummary = useMemo(() => {
+    let count = 0;
+    let meters = 0;
+    let kg = 0;
+    let inspectionHoldCount = 0;
+    for (const r of rolls) {
+      if (r.inspection_hold_ref && String(r.inspection_hold_ref).trim() !== '') {
+        inspectionHoldCount += 1;
+        continue;
+      }
+      if (!isRollStrictlyAvailableForSale(r)) continue;
+      count += 1;
+      const u = getRollLockedUnitInfo(r);
+      if (u.unit === 'meter') meters += u.qty ?? 0;
+      else if (u.unit === 'kg') kg += u.qty ?? 0;
+    }
+    return { count, meters, kg, inspectionHoldCount };
+  }, [rolls]);
   const draftSaleRollCount = useMemo(
     () => rolls.filter((roll) => isRollInDraftSalesInvoice(roll)).length,
     [rolls],
@@ -890,9 +931,19 @@ export const Inventory = () => {
   const warehouseFilterLabel = useMemo(() => {
     if (!filterWarehouseId) return t('main.defaultWarehouseLabel');
     return warehouses.find((w) => w.id === filterWarehouseId)?.name?.trim() || t('main.dash');
-  }, [filterWarehouseId, warehouses]);
+  }, [filterWarehouseId, warehouses, t]);
    const { user: permUser } = usePermissions();
    const canSeeCost = canSeeInventoryCostUser(permUser);
+   const canEditRolls = Boolean(permUser && permUser.role !== 'viewer');
+   const canBulkStatus = Boolean(
+     permUser && (
+       permUser.role === 'admin'
+       || (permUser.permMode === 'CUSTOM'
+         ? (permUser.permMatrix ?? []).includes('p:inventory.rolls.edit')
+         : permUser.permissions.includes('inventory.manage') || (permUser.permMatrix ?? []).includes('p:inventory.rolls.edit'))
+     ),
+   );
+   const [bulkAuditOpen, setBulkAuditOpen] = useState(false);
    const [filterMissingCost, setFilterMissingCost] = useState(() => searchParams.get('missingCost') === 'true');
    const [serverMissingCostCount, setServerMissingCostCount] = useState<number | null>(null);
    type ExplainTarget =
@@ -933,36 +984,31 @@ export const Inventory = () => {
      return !Number.isFinite(n) || n <= 0;
    }, []);
    const { showToast } = useToast();
-   const canBulkStatus = Boolean(
-     permUser && (
-       permUser.role === 'admin'
-       || (permUser.permMode === 'CUSTOM'
-         ? (permUser.permMatrix ?? []).includes('p:inventory.rolls.edit')
-         : permUser.permissions.includes('inventory.manage') || (permUser.permMatrix ?? []).includes('p:inventory.rolls.edit'))
-     ),
+   const selectedRolls = useMemo(
+     () => rolls.filter((roll) => selectedRollIds.has(roll.id)),
+     [rolls, selectedRollIds],
    );
-   const [bulkAuditOpen, setBulkAuditOpen] = useState(false);
-   const bulkAction: BulkRollStatusAction = inventoryScope === 'inactive' ? 'REACTIVATE' : 'DEACTIVATE';
-   const deletableRolls = bulkAction === 'REACTIVATE'
-     ? rolls.filter((roll) => roll.status === 'INACTIVE')
-     : rolls.filter((roll) => roll.status !== 'INACTIVE');
-   const selectedRolls = bulkAction === 'REACTIVATE'
-     ? rolls.filter((roll) => selectedRollIds.has(roll.id) && roll.status === 'INACTIVE')
-     : rolls.filter((roll) => selectedRollIds.has(roll.id) && roll.status !== 'INACTIVE');
-   const allVisibleSelected = deletableRolls.length > 0 && deletableRolls.every((roll) => selectedRollIds.has(roll.id));
+   const allVisibleSelected = rolls.length > 0 && rolls.every((roll) => selectedRollIds.has(roll.id));
    const selectedTotals = useMemo(() => {
      let meters = 0;
      let kg = 0;
      for (const r of selectedRolls) {
-       if (r.entry_basis === 'WEIGHT') {
-         kg += parseFloat(r.length_m || r.actual_weight_kg || r.calculated_weight_kg || '0') || 0;
-       } else {
-         meters += parseFloat(r.length_m || '0') || 0;
-         kg += parseFloat(r.actual_weight_kg ?? r.calculated_weight_kg ?? '0') || 0;
-       }
+       const u = getRollLockedUnitInfo(r);
+       if (u.unit === 'kg') kg += u.qty ?? 0;
+       else if (u.unit === 'meter') meters += u.qty ?? 0;
      }
      return { meters, kg };
    }, [selectedRolls]);
+   const advancedFilterCount = useMemo(() => {
+     let n = 0;
+     if (filterLot) n += 1;
+     if (classFilter.season) n += 1;
+     if (classFilter.patternId) n += 1;
+     if (statusSubFilter) n += 1;
+     if (canSeeCost && filterMissingCost) n += 1;
+     if (sortBy !== 'created_at' || sortDir !== 'desc') n += 1;
+     return n;
+   }, [filterLot, classFilter, statusSubFilter, canSeeCost, filterMissingCost, sortBy, sortDir]);
    useEffect(() => {
      setSelectedRollIds(new Set());
    }, [inventoryScope]);
@@ -1063,12 +1109,17 @@ export const Inventory = () => {
        const uniqueRows = uniqueById(sortedRows);
        const visibleRows =
          inventoryScope === 'available'
-           ? uniqueRows.filter(
-               (r) =>
-                 (r.status === 'AVAILABLE' || r.status === 'RESERVED') &&
-                 getRollLengthMeters(r) > 1e-6,
-             )
-           : uniqueRows;
+           ? uniqueRows.filter(isRollStrictlyAvailableForSale)
+           : statusSubFilter
+             ? uniqueRows.filter((r) => {
+                 const isInsp = Boolean(r.inspection_hold_ref && String(r.inspection_hold_ref).trim());
+                 const isRes = r.status === 'RESERVED' || Boolean(r.has_active_reservation);
+                 if (statusSubFilter === 'INSPECTION') return isInsp;
+                 if (statusSubFilter === 'RESERVED') return !isInsp && isRes;
+                 if (statusSubFilter === 'AVAILABLE') return !isInsp && !isRes && r.status === 'AVAILABLE';
+                 return !isInsp && r.status === statusSubFilter;
+               })
+             : uniqueRows;
         const codeScopedRows = (selectedMaterialCode || selectedMaterialName)
           ? visibleRows.filter(
               (roll) => displayInventoryMaterialCode(roll).trim().toLocaleLowerCase() === selectedMaterialCode.toLocaleLowerCase()
@@ -1077,14 +1128,14 @@ export const Inventory = () => {
           : visibleRows;
         if (requestId !== rollsRequestIdRef.current || requestedSearch !== searchInputRef.current) return;
         setRolls(codeScopedRows);
-        setTotal(Math.min(expectedTotal || codeScopedRows.length, codeScopedRows.length));
+        setTotal(codeScopedRows.length);
       } catch (e: unknown) {
         if (requestId !== rollsRequestIdRef.current) return;
         setError((e as { message?: string }).message ?? t('main.loadFailed'));
       } finally {
         if (requestId === rollsRequestIdRef.current) setLoading(false);
       }
-   }, [debouncedSearch, inventoryScope, filterWarehouseId, filterColorId, filterLot, classFilter, stageView, canSeeCost, filterMissingCost, sortBy, sortDir, materialSort, selectedMaterialCode, selectedMaterialName]);
+   }, [debouncedSearch, inventoryScope, statusSubFilter, filterWarehouseId, filterColorId, filterLot, classFilter, stageView, canSeeCost, filterMissingCost, sortBy, sortDir, materialSort, selectedMaterialCode, selectedMaterialName, t]);
 
   // خيارات فلتر اللوط: لوطات الخامة/البحث والمستودع الحاليين
   useEffect(() => {
@@ -1172,6 +1223,7 @@ export const Inventory = () => {
 
   const handleStatusSave = async (rollId: string, status: RollStatus, notes: string) => {
     await updateFabricRollStatus(rollId, status, notes);
+    setDrawerRoll(null);
     fetchRolls();
   };
 
@@ -1195,6 +1247,7 @@ export const Inventory = () => {
     try {
       await updateFabricRollStatus(deactivateModal.id, 'INACTIVE', t('main.deactivateNote'));
       setDeactivateModal(null);
+      setDrawerRoll(null);
       await fetchRolls();
     } catch (e: unknown) {
       setDeactivateError((e as { message?: string }).message ?? t('main.deactivateFailed'));
@@ -1202,21 +1255,6 @@ export const Inventory = () => {
       setDeactivateSaving(false);
       window.setTimeout(restoreAccidentalInteractionLocks, 0);
     }
-  };
-
-  const startBulkDeleteMode = () => {
-    setBulkDeleteMode(true);
-    setSelectedRollIds(new Set());
-    setBulkDeactivateError('');
-  };
-
-  const cancelBulkDeleteMode = () => {
-    if (bulkDeactivateSaving) return;
-    setBulkDeleteMode(false);
-    setSelectedRollIds(new Set());
-    setBulkDeactivateOpen(false);
-    setBulkDeactivateError('');
-    window.setTimeout(restoreAccidentalInteractionLocks, 0);
   };
 
   const toggleRollSelection = (rollId: string) => {
@@ -1232,52 +1270,77 @@ export const Inventory = () => {
     setSelectedRollIds((prev) => {
       const next = new Set(prev);
       if (allVisibleSelected) {
-        deletableRolls.forEach((roll) => next.delete(roll.id));
+        rolls.forEach((roll) => next.delete(roll.id));
       } else {
-        deletableRolls.forEach((roll) => next.add(roll.id));
+        rolls.forEach((roll) => next.add(roll.id));
       }
       return next;
     });
   };
 
-  const confirmBulkDeactivateRolls = async () => {
-    if (selectedRolls.length === 0) return;
-    setBulkDeactivateSaving(true);
-    setBulkDeactivateError('');
-    const failures: string[] = [];
+  const clearAllFilters = () => {
+    setSearch('');
+    setDebouncedSearch('');
+    searchInputRef.current = '';
+    setSelectedMaterialCode('');
+    setSelectedMaterialName('');
+    setFilterColorId('');
+    setFilterWarehouseId('');
+    setStageView('');
+    setFilterLot('');
+    setClassFilter(EMPTY_CLASS_FILTER);
+    setStatusSubFilter('');
+    setFilterMissingCost(false);
+    setSortBy('created_at');
+    setSortDir('desc');
+  };
+
+  const handleBulkPrintLabels = async () => {
+    if (selectedRolls.length === 0 || bulkPrinting) return;
+    setBulkPrinting(true);
     try {
-      for (const roll of selectedRolls) {
-        try {
-          await updateFabricRollStatus(roll.id, 'INACTIVE', t('main.bulkDeactivateNote'));
-        } catch (e: unknown) {
-          failures.push(roll.barcode || roll.roll_no || roll.id);
-        }
+      const ids = selectedRolls.map((r) => r.id);
+      const pv = await previewRollLabels(ids);
+      if (!pv.data.length) {
+        showToast({ type: 'error', message: 'لا توجد لصاقات متاحة للطباعة.' });
+        return;
       }
-      if (failures.length > 0) {
-        setBulkDeactivateError(t('main.bulkDeactivateFailed', { count: failures.length.toLocaleString('en-US'), firstBarcode: failures[0] }));
+      const res = await printRollLabels(pv.data, { log: { source: 'MANUAL' }, template: pv.template });
+      if (res.ok) {
+        showToast({ type: 'success', message: `تم إرسال ${pv.data.length} ملصق للطباعة.` });
       } else {
-        setBulkDeactivateOpen(false);
-        setBulkDeleteMode(false);
-        setSelectedRollIds(new Set());
+        showToast({ type: 'error', message: res.error || 'تعذّرت طباعة الملصقات.' });
       }
-      await fetchRolls();
+    } catch (e: unknown) {
+      showToast({ type: 'error', message: (e as { message?: string }).message ?? 'تعذّرت طباعة الملصقات.' });
     } finally {
-      setBulkDeactivateSaving(false);
-      window.setTimeout(restoreAccidentalInteractionLocks, 0);
+      setBulkPrinting(false);
+    }
+  };
+
+  const handleBulkTransfer = () => {
+    if (selectedRolls.length === 0) return;
+    const barcodes = selectedRolls.map((r) => r.barcode).filter(Boolean).join(',');
+    navigate(`/inventory/transfers?barcodes=${encodeURIComponent(barcodes)}`);
+  };
+
+  const toggleAllStatusesScope = () => {
+    if (inventoryScope === 'available') {
+      setInventoryScope('all');
+    } else {
+      setInventoryScope('available');
+      setStatusSubFilter('');
     }
   };
 
 return (
-    <div className="w-full space-y-4" dir="rtl">
+    <div className="w-full space-y-2.5 text-[#242333]" dir="rtl">
       {importFollowUp && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div className="text-sm text-emerald-950">
+        <div className="flex flex-col gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="text-xs text-emerald-950">
             <p className="font-black">{t('main.importBanner.title')}</p>
-            <p className="mt-1 font-medium">
+            <p className="mt-0.5 font-medium">
               {t('main.importBanner.stats', { rolls: importFollowUp.createdRolls.toLocaleString('en-US'), items: importFollowUp.createdItems.toLocaleString('en-US'), colors: importFollowUp.createdColors.toLocaleString('en-US') })}
-            </p>
-            <p className="mt-1 text-emerald-800">
-              {t('main.importBanner.explanation')}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -1291,14 +1354,14 @@ return (
                 if (importFollowUp.warehouseId) q.set('warehouseId', importFollowUp.warehouseId);
                 navigate(`/inventory/bulk-pricing?${q.toString()}`);
               }}
-              className="bg-emerald-600 text-white px-4 py-2 rounded-lg hover:bg-emerald-700 transition font-medium"
+              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-700"
             >
               {t('main.importBanner.continueSteps')}
             </button>
             <button
               type="button"
               onClick={() => setImportFollowUp(null)}
-              className="bg-white border border-emerald-200 text-emerald-800 px-4 py-2 rounded-lg hover:bg-emerald-100 transition font-medium"
+              className="rounded-lg border border-emerald-200 bg-white px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
             >
               {t('main.importBanner.hide')}
             </button>
@@ -1306,479 +1369,494 @@ return (
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900">{t('main.pageTitle')}</h2>
-          <p className="text-slate-500 mt-1">
-            {t('main.defaultViewPrefix')}<span className="font-bold text-slate-700">{t('main.defaultViewBold')}</span>{t('main.defaultViewSuffix')}
-            {filterWarehouseId ? (
-              <>
-                {' '}
-                {t('main.warehouseSuffix', { name: warehouseFilterLabel })}
-              </>
-            ) : null}
-          </p>
+      {/* Compact Aviator Header — Single Primary Button (#54349A) */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h2 className="text-lg font-black text-[#242333] sm:text-xl">{t('main.pageTitle')}</h2>
+          <span
+            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+              inventoryScope === 'available'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-[#D9CEF0] bg-[#F4F1FA] text-[#54349A]'
+            }`}
+          >
+            {inventoryScope === 'available' ? 'المتاح للبيع فقط' : SCOPE_LABELS[inventoryScope]}
+          </span>
+          {filterWarehouseId && (
+            <span className="inline-flex items-center rounded-full border border-[#E5E3EB] bg-white px-2 py-0.5 text-[11px] font-bold text-[#5A5670]">
+              {warehouseFilterLabel}
+            </span>
+          )}
         </div>
-        <div className="flex flex-wrap gap-2">
-          {/*
-            أزرار مخفية حسب طلب المالك — الكود محفوظ للاستخدام لاحقاً:
-            إصلاح مخزون فواتير ملغاة | توليد باركود جماعي | استيراد من ملف Excel
-          */}
+
+        <div className="flex flex-wrap items-center gap-1.5">
           {false && <RepairVoidedPurchaseRollsButton onRepaired={() => void fetchRolls()} />}
           <button
             type="button"
             onClick={() => setSoldMaterialsReportOpen(true)}
-            className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition font-bold text-sm shadow-sm"
+            aria-label={t('main.soldReportButton')}
+            title={t('main.soldReportButton')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-2.5 py-1.5 text-xs font-bold text-[#242333] transition hover:bg-[#F8F8FA]"
           >
-            <FileText className="w-4 h-4" />
-            {t('main.soldReportButton')}
+            <FileText className="h-3.5 w-3.5 text-[#5A5670]" />
+            <span className="hidden sm:inline">{t('main.soldReportButton')}</span>
           </button>
-          {false && (
-            <Link
-              to="/inventory/labels"
-              className="bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition font-medium text-sm"
+          <button
+            type="button"
+            onClick={handlePrintVisibleRollsA4}
+            disabled={loading || rolls.length === 0}
+            aria-label={t('main.printA4Button')}
+            title={rolls.length === 0 ? t('main.printNoRowsTooltip') : t('main.printVisibleRowsTooltip')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-2.5 py-1.5 text-xs font-bold text-[#242333] transition hover:bg-[#F8F8FA] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Printer className="h-3.5 w-3.5 text-[#5A5670]" />
+            <span className="hidden sm:inline">{t('main.printA4Button')}</span>
+          </button>
+          {canBulkStatus && (
+            <button
+              type="button"
+              data-testid="btn-open-bulk-audit"
+              onClick={() => setBulkAuditOpen(true)}
+              aria-label="سجل التعطيل وإعادة التفعيل"
+              title="سجل التعطيل وإعادة التفعيل (للمخوّلين إدارياً)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-2.5 py-1.5 text-xs font-bold text-[#5A5670] transition hover:bg-[#F8F8FA] hover:text-[#242333]"
             >
-              <QrCode className="w-4 h-4" />
-              {t('main.printLabelsButton')}
+              <History className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">سجل التعطيل</span>
+            </button>
+          )}
+          {canEditRolls && (
+            <button
+              type="button"
+              onClick={() => setExcelImportOpen(true)}
+              aria-label="استيراد Excel"
+              title="استيراد Excel"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-2.5 py-1.5 text-xs font-bold text-[#242333] transition hover:bg-[#F8F8FA]"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-[#5A5670]" />
+              <span className="hidden sm:inline">استيراد Excel</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => fetchRolls()}
+            disabled={loading}
+            aria-label={t('main.refreshButton')}
+            title={t('main.refreshButton')}
+            className="inline-flex items-center justify-center rounded-lg border border-[#E5E3EB] bg-white p-1.5 text-[#5A5670] transition hover:bg-[#F8F8FA] hover:text-[#242333] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+          {canEditRolls && (
+            <Link
+              to="/purchases/intake-operations/new"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#54349A] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#442880]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              إدخال خامة جديدة
             </Link>
           )}
-          {canBulkStatus && (
-            <>
-              <button
-                type="button"
-                onClick={bulkDeleteMode ? cancelBulkDeleteMode : startBulkDeleteMode}
-                data-testid="btn-toggle-bulk-mode"
-                className={`px-3.5 py-2 rounded-lg flex items-center gap-2 transition font-bold text-sm shadow-sm ${
-                  bulkDeleteMode
-                    ? 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'
-                    : bulkAction === 'REACTIVATE'
-                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                      : 'bg-rose-600 text-white hover:bg-rose-700'
-                }`}
-              >
-                {bulkDeleteMode ? (
-                  <X className="w-4 h-4" />
-                ) : bulkAction === 'REACTIVATE' ? (
-                  <RotateCcw className="w-4 h-4" />
-                ) : (
-                  <PowerOff className="w-4 h-4" />
-                )}
-                {bulkDeleteMode
-                  ? 'إغلاق التحديد'
-                  : bulkAction === 'REACTIVATE'
-                    ? 'إعادة تفعيل جماعية'
-                    : 'تعطيل الأتواب المحددة'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setBulkAuditOpen(true)}
-                data-testid="btn-open-bulk-audit"
-                className="bg-white border border-slate-200 text-slate-700 px-3 py-2 rounded-lg flex items-center gap-1.5 hover:bg-slate-50 transition font-bold text-sm"
-                title="سجل التعطيل وإعادة التفعيل الجماعية"
-              >
-                <History className="w-4 h-4" />
-                سجل التعطيل
-              </button>
-            </>
-          )}
-          {/*
-            "إضافة ثوب جديد" مُخفي حسب طلب المالك (مكرر مع تدفق الاستيراد).
-            المسار /inventory/rolls/new + صفحة CreateRoll مُحتفظ بهما كما هما.
-          */}
-          {false && (
-            <Link
-              to="/inventory/rolls/new"
-              className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition font-bold text-sm"
-            >
-              <Plus className="w-4 h-4" />
-              {t('main.addNewRollButton')}
-                </Link>
-              )}
-              {false && (
-                <button
-                  type="button"
-                  onClick={() => setShowBulkBarcodeModal(true)}
-                  className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition font-bold text-sm shadow-sm"
-                >
-                  <Barcode className="w-4 h-4" />
-                  {t('main.bulkBarcodeButton')}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setExcelImportOpen(true)}
-                className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition font-bold text-sm shadow-sm"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                {t('main.importExcelButton')}
-              </button>
         </div>
       </div>
 
       <SoldMaterialsReportModal open={soldMaterialsReportOpen} onClose={() => setSoldMaterialsReportOpen(false)} />
       {rollsReportOpen && <RollsReportModal rolls={rolls} filters={rollsReportFilters} onClose={() => setRollsReportOpen(false)} />}
 
-      {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <StatCard
-          icon={<Package className="w-5 h-5" />}
-          label={t('main.statRollCount', { scope: SCOPE_LABELS[inventoryScope] })}
-          value={total.toLocaleString()}
-          onExplain={() => setExplainTarget({ kind: 'rolls' })}
-          explainTestId="explain-stat-rolls"
-        />
-        <StatCard
-          icon={<Ruler className="w-5 h-5" />}
-          label={t('main.statTotalMeters', { scope: SCOPE_LABELS[inventoryScope] })}
-          value={stats.meters.toFixed(2)}
-          onExplain={() => setExplainTarget({ kind: 'meters' })}
-          explainTestId="explain-stat-meters"
-        />
-        <StatCard
-          icon={<Weight className="w-5 h-5" />}
-          label={t('main.statTotalKg', { scope: SCOPE_LABELS[inventoryScope] })}
-          value={stats.kg.toFixed(2)}
-          onExplain={() => setExplainTarget({ kind: 'kg' })}
-          explainTestId="explain-stat-kg"
-        />
+      {/* Compact Inline Summary Strip (replaces giant KPI cards + duplicate bar) */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-xl border border-[#E5E3EB] bg-white px-3 py-2 text-xs"
+        data-testid="availability-strip"
+      >
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          <div className="inline-flex items-center gap-1.5">
+            <Package className="h-3.5 w-3.5 text-[#54349A]" />
+            <span className="text-[#7A768F]">الأتواب:</span>
+            <b className="font-black text-[#242333] tabular-nums">{total.toLocaleString('en-US')}</b>
+            <button
+              type="button"
+              data-testid="explain-stat-rolls"
+              onClick={() => setExplainTarget({ kind: 'rolls' })}
+              aria-label="تفسير عدد الأتواب"
+              className="rounded p-0.5 text-[#7A768F] transition hover:bg-[#F4F1FA] hover:text-[#54349A]"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <span className="hidden h-3.5 w-px bg-[#E5E3EB] sm:inline-block" />
+          <div className="inline-flex items-center gap-1.5">
+            <Ruler className="h-3.5 w-3.5 text-[#54349A]" />
+            <span className="text-[#7A768F]">بوحدة المتر:</span>
+            <b className="font-black text-[#242333] tabular-nums"><bdi dir="ltr">{stats.meters.toFixed(2)}</bdi> م</b>
+            <span className="text-[11px] text-[#7A768F] tabular-nums">({stats.meterRolls})</span>
+            <button
+              type="button"
+              data-testid="explain-stat-meters"
+              onClick={() => setExplainTarget({ kind: 'meters' })}
+              aria-label="تفسير إجمالي الأمتار"
+              className="rounded p-0.5 text-[#7A768F] transition hover:bg-[#F4F1FA] hover:text-[#54349A]"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <span className="hidden h-3.5 w-px bg-[#E5E3EB] sm:inline-block" />
+          <div className="inline-flex items-center gap-1.5">
+            <Weight className="h-3.5 w-3.5 text-amber-700" />
+            <span className="text-[#7A768F]">بوحدة الكيلو:</span>
+            <b className="font-black text-[#242333] tabular-nums"><bdi dir="ltr">{stats.kg.toFixed(2)}</bdi> كغ</b>
+            <span className="text-[11px] text-[#7A768F] tabular-nums">({stats.kgRolls})</span>
+            <button
+              type="button"
+              data-testid="explain-stat-kg"
+              onClick={() => setExplainTarget({ kind: 'kg' })}
+              aria-label="تفسير إجمالي الكيلوغرامات"
+              className="rounded p-0.5 text-[#7A768F] transition hover:bg-[#F4F1FA] hover:text-[#54349A]"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {reservedSummary.total > 0 && (
+            <>
+              <span className="hidden h-3.5 w-px bg-[#E5E3EB] sm:inline-block" />
+              <span
+                data-testid="summary-reserved-count"
+                title={`يشمل: ${reservedSummary.byStatus} بحالة RESERVED + ${reservedSummary.byActiveReservationOnly} بحجز نشط على حالة AVAILABLE (مطابق لشارة الصف في الجدول)`}
+                className="rounded-md bg-[#F4F1FA] px-2 py-0.5 text-[11px] font-bold text-[#54349A] tabular-nums"
+              >
+                محجوز: {reservedSummary.total}
+              </span>
+            </>
+          )}
+          {draftSaleRollCount > 0 && (
+            <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-900 tabular-nums">
+              مسودات بيع: {draftSaleRollCount}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          data-testid="explain-availability-btn"
+          onClick={() => setExplainTarget({ kind: 'availability' })}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E5E3EB] bg-[#F8F8FA] px-2 py-1 text-[11px] font-bold text-[#54349A] transition hover:border-[#D9CEF0] hover:bg-[#F4F1FA]"
+        >
+          <HelpCircle className="h-3 w-3" />
+          تفسير الرقم
+        </button>
       </div>
 
-      {availabilitySummary.rolls.physical > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50/70 px-4 py-2 text-sm" data-testid="availability-strip" dir="rtl">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-            <span className="font-bold text-violet-900">التوفر ({SCOPE_LABELS[inventoryScope]}):</span>
-            <span className="tabular-nums">الفعلي <b>{availabilitySummary.rolls.physical.toLocaleString()}</b> توب · {availabilitySummary.meters.physical.toFixed(2)} م{availabilitySummary.kg.physical > 0 ? ` · ${availabilitySummary.kg.physical.toFixed(2)} كجم` : ''}</span>
-            <span className="text-violet-800 tabular-nums">المحجوز <b>{availabilitySummary.rolls.reserved.toLocaleString()}</b> · {availabilitySummary.meters.reserved.toFixed(2)} م{availabilitySummary.kg.reserved > 0 ? ` · ${availabilitySummary.kg.reserved.toFixed(2)} كجم` : ''}</span>
-            <span className="text-emerald-800 tabular-nums">المتاح <b>{availabilitySummary.rolls.available.toLocaleString()}</b> · {availabilitySummary.meters.available.toFixed(2)} م{availabilitySummary.kg.available > 0 ? ` · ${availabilitySummary.kg.available.toFixed(2)} كجم` : ''}</span>
+      {/* Filter Bar — Search + Warehouse + Stage + Single Toggle All Statuses + Collapsible Advanced */}
+      <div className="rounded-xl border border-[#E5E3EB] bg-white p-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[220px] flex-1">
+            <Search className="pointer-events-none absolute right-2.5 top-2 h-3.5 w-3.5 text-[#7A768F]" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => {
+                const value = e.target.value;
+                searchInputRef.current = value.trim();
+                rollsRequestIdRef.current += 1;
+                setLoading(false);
+                setSelectedMaterialCode('');
+                setSelectedMaterialName('');
+                setMaterialCodePickerOpen(false);
+                setFilterColorId('');
+                setSearch(value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') setDebouncedSearch(search.trim());
+              }}
+              placeholder="بحث شامل بالباركود، الخامة، الكود، اللون، اللوط..."
+              className="h-8 w-full rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] pl-8 pr-8 text-xs text-[#242333] placeholder:text-[#8E8AA3] focus:border-[#54349A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#54349A]/10"
+            />
+            {search && (
+              <button
+                type="button"
+                aria-label="مسح البحث"
+                onClick={() => {
+                  searchInputRef.current = '';
+                  setSearch('');
+                  setDebouncedSearch('');
+                  setSelectedMaterialCode('');
+                  setSelectedMaterialName('');
+                  setFilterColorId('');
+                }}
+                className="absolute left-2 top-1.5 rounded p-0.5 text-[#7A768F] hover:bg-slate-200/60 hover:text-[#242333]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
+
+          <select
+            aria-label={t('main.warehouseLabel')}
+            value={filterWarehouseId}
+            onChange={(e) => setFilterWarehouseId(e.target.value)}
+            className="h-8 min-w-[140px] rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-2.5 text-xs font-medium text-[#242333] focus:border-[#54349A] focus:bg-white focus:outline-none"
+          >
+            <option value="">{t('main.allWarehousesOption')}</option>
+            {warehouses.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name}{w.code ? ` (${w.code})` : ''}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="فلتر المرحلة"
+            value={stageView}
+            onChange={(e) => setStageView(e.target.value as '' | 'RAW' | 'FINISHED')}
+            className="h-8 rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-2.5 text-xs font-medium text-[#242333] focus:border-[#54349A] focus:bg-white focus:outline-none"
+          >
+            <option value="">المرحلة: الكل</option>
+            <option value="RAW">الخام</option>
+            <option value="FINISHED">الجاهز</option>
+          </select>
+
           <button
             type="button"
-            data-testid="explain-availability-btn"
-            onClick={() => setExplainTarget({ kind: 'availability' })}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xs font-bold text-[#54349A] transition hover:bg-[#F4F1FA]"
+            data-testid="toggle-all-statuses"
+            aria-pressed={inventoryScope !== 'available'}
+            title="عند التفعيل تظهر كل الحالات: المحجوز، المصنعية، الفحص والتالف، المباع والمنقول"
+            onClick={toggleAllStatusesScope}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition ${
+              inventoryScope !== 'available'
+                ? 'border-[#54349A] bg-[#54349A] text-white'
+                : 'border-[#E5E3EB] bg-white text-[#242333] hover:bg-[#F8F8FA]'
+            }`}
           >
-            <HelpCircle className="h-3.5 w-3.5" />
-            تفسير الرقم
+            <span>إظهار كل الحالات</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="toggle-advanced-filters"
+            aria-expanded={showFilters}
+            onClick={() => setShowFilters((f) => !f)}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition ${
+              showFilters || advancedFilterCount > 0
+                ? 'border-[#D9CEF0] bg-[#F4F1FA] text-[#54349A]'
+                : 'border-[#E5E3EB] bg-[#F8F8FA] text-[#5A5670] hover:bg-slate-100'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>فلاتر متقدمة</span>
+            {advancedFilterCount > 0 && (
+              <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#54349A] px-1 text-[10px] font-black text-white tabular-nums">
+                {advancedFilterCount}
+              </span>
+            )}
+            <ChevronDown className={`h-3 w-3 transition-transform ${showFilters ? 'rotate-180' : ''}`} />
           </button>
         </div>
-      )}
 
-      {draftSaleRollCount > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-sm text-amber-950">
-          <FileText className="h-4 w-4 shrink-0 text-amber-700" />
-          <span>
-            <strong>{draftSaleRollCount.toLocaleString()}</strong> {t('main.draftSaleNoticePrefix')}<strong>{t('main.reservedWord')}</strong>{t('main.draftSaleNoticeMiddle')}<strong>{t('main.draftWord')}</strong>{t('main.draftSaleNoticeSuffix')}
-          </span>
-        </div>
-      )}
-
-      {/* Search + filters - مضمن في الشريط العلوي */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-3">
-        <div className="flex flex-wrap gap-2 items-end">
-          <div className="flex-1 min-w-[200px]">
-            <div className="relative">
-              <Search className="absolute right-3 top-2.5 w-4 h-4 text-slate-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  searchInputRef.current = value.trim();
-                  rollsRequestIdRef.current += 1;
-                  setLoading(false);
-                  setSelectedMaterialCode(''); setSelectedMaterialName('');
-                  setMaterialCodePickerOpen(false);
-                  setFilterColorId('');
-                  setSearch(value);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') setDebouncedSearch(search.trim());
-                }}
-                placeholder={t('main.searchPlaceholder')}
-                className="w-full pr-9 pl-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 text-sm"
-              />
-            </div>
+        {(selectedMaterialCode || selectedMaterialName || filterColorId) && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
             {(selectedMaterialCode || selectedMaterialName) && (
-              <div className="mt-1.5 flex items-center justify-between gap-2 text-xs">
-                <span className="truncate text-slate-500">
-                  {t('main.selectedCodePrefix')}<strong className="font-mono text-indigo-700">{selectedMaterialName ? `${selectedMaterialName} · ` : ''}{selectedMaterialCode || t('modal.materialPicker.noCode', { defaultValue: 'بدون كود تجاري' })}</strong>
-                </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#D9CEF0] bg-[#F4F1FA] px-2.5 py-0.5 font-bold text-[#54349A]">
+                <span>{selectedMaterialName ? `${selectedMaterialName} · ` : ''}{selectedMaterialCode || 'بدون كود تجاري'}</span>
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedMaterialCode(''); setSelectedMaterialName('');
+                    setSelectedMaterialCode('');
+                    setSelectedMaterialName('');
                     setMaterialCodePickerOpen(true);
                   }}
-                  className="shrink-0 font-bold text-indigo-600 hover:text-indigo-800"
+                  className="underline hover:opacity-80"
                 >
-                  {t('main.changeCodeButton')}
+                  تغيير
                 </button>
-              </div>
+              </span>
             )}
             {filterColorId && (
-              <div className="mt-1.5 flex items-center justify-between gap-2 text-xs">
-                <span className="truncate text-emerald-700 font-bold">
-                  {t('main.colorAuditActive')}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setFilterColorId('')}
-                  className="shrink-0 font-bold text-emerald-600 hover:text-emerald-800"
-                >
-                  {t('main.changeCodeButton')}
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-bold text-emerald-800">
+                <span>{t('main.colorAuditActive')}</span>
+                <button type="button" onClick={() => setFilterColorId('')} className="hover:opacity-75">
+                  <X className="h-3 w-3" />
                 </button>
-              </div>
+              </span>
             )}
           </div>
-          <div className="flex flex-col gap-1 min-w-[200px]">
-            <label className="text-xs font-bold text-slate-600 flex items-center gap-1">
-              <Layers className="w-3.5 h-3.5" />
-              {t('main.warehouseLabel')}
-            </label>
-            <select
-              value={filterWarehouseId}
-              onChange={(e) => setFilterWarehouseId(e.target.value)}
-              className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:ring-1 focus:ring-indigo-500 text-sm min-w-[200px]"
-            >
-              <option value="">{t('main.allWarehousesOption')}</option>
-              {warehouses.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                  {w.code ? ` (${w.code})` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="flex flex-col gap-1 min-w-[160px]" data-testid="lot-filter">
-            <label className="text-xs font-bold text-slate-600">اللوط</label>
-            <select
-              value={filterLot}
-              onChange={(e) => setFilterLot(e.target.value)}
-              disabled={lotOptions.length === 0}
-              data-testid="lot-filter-select"
-              className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:ring-1 focus:ring-indigo-500 text-sm min-w-[160px] disabled:opacity-50"
-              dir="ltr"
-            >
-              <option value="">{lotOptions.length ? 'كل اللوطات' : 'لا لوطات'}</option>
-              {lotOptions.map((o) => (
-                <option key={o.lot} value={o.lot}>{o.lot} ({o.rolls})</option>
-              ))}
-            </select>
-          </div>
-          <ClassificationFilter value={classFilter} onChange={setClassFilter} compact />
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-slate-600">المرحلة</span>
-            <select aria-label="فلتر المرحلة" value={stageView} onChange={(e) => setStageView(e.target.value as '' | 'RAW' | 'FINISHED')} className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-sm">
-              <option value="">الكل</option>
-              <option value="RAW">الخام</option>
-              <option value="FINISHED">الجاهز</option>
-            </select>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-slate-600">{t('main.sortLabel')}</span>
-            <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg p-1">
-              <button
-                onClick={() => { setSortBy('created_at'); setSortDir('desc'); }}
-                className={`px-2.5 py-1 rounded text-xs font-bold transition ${
-                  sortBy === 'created_at' && sortDir === 'desc'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {t('main.sortNewest')}
-              </button>
-              <button
-                onClick={() => { setSortBy('created_at'); setSortDir('asc'); }}
-                className={`px-2.5 py-1 rounded text-xs font-bold transition ${
-                  sortBy === 'created_at' && sortDir === 'asc'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {t('main.sortOldest')}
-              </button>
-              <div className="w-px h-4 bg-slate-300 mx-1" />
-              <button
-                onClick={() => { setSortBy('item_name'); setSortDir('asc'); setMaterialSort({ field: 'item_name', dir: 'asc' }); }}
-                className={`px-2.5 py-1 rounded text-xs font-bold transition ${
-                  sortBy === 'item_name' && sortDir === 'asc'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {t('main.sortNameAsc')}
-              </button>
-              <button
-                onClick={() => { setSortBy('item_name'); setSortDir('desc'); setMaterialSort({ field: 'item_name', dir: 'desc' }); }}
-                className={`px-2.5 py-1 rounded text-xs font-bold transition ${
-                  sortBy === 'item_name' && sortDir === 'desc'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {t('main.sortNameDesc')}
-              </button>
-              <div className="w-px h-4 bg-slate-300 mx-1" />
-              <button
-                onClick={() => { setSortBy('internal_code'); setSortDir('asc'); setMaterialSort({ field: 'internal_code', dir: 'asc' }); }}
-                className={`px-2.5 py-1 rounded text-xs font-bold transition ${
-                  sortBy === 'internal_code' && sortDir === 'asc'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {t('main.sortCodeAsc')}
-              </button>
-              <button
-                onClick={() => { setSortBy('barcode'); setSortDir('asc'); }}
-                className={`px-2.5 py-1 rounded text-xs font-bold transition ${
-                  sortBy === 'barcode' && sortDir === 'asc'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {t('main.sortBarcodeAsc')}
-              </button>
-            </div>
-          </div>
-          {canSeeCost && (
-            <button
-              type="button"
-              data-testid="missing-cost-filter-btn"
-              onClick={() => setFilterMissingCost((prev) => !prev)}
-              aria-pressed={filterMissingCost}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-bold transition ${
-                filterMissingCost
-                  ? 'border-amber-400 bg-amber-100 text-amber-950 shadow-xs'
-                  : 'border-amber-200 bg-amber-50/70 text-amber-900 hover:bg-amber-100/80'
-              }`}
-            >
-              <AlertTriangle className="h-3.5 w-3.5 text-amber-700" />
-              <span>بلا تكلفة</span>
-              {serverMissingCostCount !== null && (
-                <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-black tabular-nums ${
-                  filterMissingCost ? 'bg-amber-200 text-amber-950' : 'bg-white text-amber-800 border border-amber-200'
-                }`}>
-                  {serverMissingCostCount.toLocaleString()}
-                </span>
-              )}
-            </button>
-          )}
-          <button
-            onClick={() => setShowFilters(f => !f)}
-            className="flex items-center gap-1 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-100 transition text-sm font-medium"
-          >
-            <Filter className="w-3 h-3" />
-            {t('main.filtersButton')}
-            <ChevronDown className={`w-3 h-3 transition-transform ${showFilters ? 'rotate-180' : ''}`} />
-          </button>
-          <button
-            type="button"
-            onClick={handlePrintVisibleRollsA4}
-            disabled={loading || rolls.length === 0}
-            title={
-              rolls.length === 0
-                ? t('main.printNoRowsTooltip')
-                : t('main.printVisibleRowsTooltip')
-            }
-            className="flex items-center gap-1 px-3 py-1.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            {t('main.printA4Button')}
-          </button>
-          <button
-            onClick={() => fetchRolls()}
-            disabled={loading}
-            className="flex items-center gap-1 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-100 transition text-sm font-medium disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
-            {t('main.refreshButton')}
-          </button>
-        </div>
+        )}
 
         {showFilters && (
-          <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 mt-2">
-            <label className="text-xs font-bold text-slate-600 whitespace-nowrap">{t('main.scopeLabel')}</label>
-            <select
-              value={inventoryScope}
-              onChange={e => setInventoryScope(e.target.value as InventoryScope)}
-              className="px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg focus:ring-1 focus:ring-indigo-500 text-sm min-w-[180px]"
+          <div className="mt-2.5 flex flex-wrap items-end gap-2.5 border-t border-[#ECEAF2] pt-2.5">
+            <div className="flex flex-col gap-1" data-testid="lot-filter">
+              <label className="text-[11px] font-bold text-[#5A5670]">اللوط</label>
+              <select
+                value={filterLot}
+                onChange={(e) => setFilterLot(e.target.value)}
+                disabled={lotOptions.length === 0}
+                data-testid="lot-filter-select"
+                className="h-8 min-w-[140px] rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-2 text-xs text-[#242333] disabled:opacity-50"
+                dir="ltr"
+              >
+                <option value="">{lotOptions.length ? 'كل اللوطات' : 'لا لوطات'}</option>
+                {lotOptions.map((o) => (
+                  <option key={o.lot} value={o.lot}>{o.lot} ({o.rolls})</option>
+                ))}
+              </select>
+            </div>
+
+            <ClassificationFilter value={classFilter} onChange={setClassFilter} compact />
+
+            <div className="flex flex-col gap-1">
+              <label className="text-[11px] font-bold text-[#5A5670]">الحالة الدقيقة</label>
+              <select
+                value={inventoryScope === 'available' ? 'AVAILABLE' : statusSubFilter}
+                onChange={(e) => {
+                  const val = e.target.value as '' | 'AVAILABLE' | 'RESERVED' | 'AT_EXTERNAL_JOB' | 'INSPECTION' | 'DAMAGED' | 'SOLD' | 'TRANSFERRED' | 'INACTIVE';
+                  if (!val) {
+                    setInventoryScope('all');
+                    setStatusSubFilter('');
+                  } else if (val === 'AVAILABLE' && inventoryScope === 'available') {
+                    setStatusSubFilter('');
+                  } else {
+                    setInventoryScope('all');
+                    setStatusSubFilter(val);
+                  }
+                }}
+                className="h-8 min-w-[135px] rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-2 text-xs text-[#242333]"
+              >
+                <option value="">كل الحالات</option>
+                <option value="AVAILABLE">متاح للبيع</option>
+                <option value="RESERVED">محجوز</option>
+                <option value="AT_EXTERNAL_JOB">مصنعية خارجية</option>
+                <option value="INSPECTION">فحص جودة</option>
+                <option value="DAMAGED">تالف</option>
+                <option value="SOLD">مباع</option>
+                <option value="TRANSFERRED">منقول</option>
+                <option value="INACTIVE">غير نشط</option>
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label className="text-[11px] font-bold text-[#5A5670]">{t('main.sortLabel')}</label>
+              <select
+                value={`${sortBy}:${sortDir}`}
+                onChange={(e) => {
+                  const [f, d] = e.target.value.split(':') as [InventorySortableField, 'asc' | 'desc'];
+                  setSortBy(f);
+                  setSortDir(d);
+                  if (f === 'item_name' || f === 'internal_code') {
+                    setMaterialSort({ field: f, dir: d });
+                  }
+                }}
+                className="h-8 min-w-[145px] rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-2 text-xs text-[#242333]"
+              >
+                <option value="created_at:desc">{t('main.sortNewest')}</option>
+                <option value="created_at:asc">{t('main.sortOldest')}</option>
+                <option value="item_name:asc">{t('main.sortNameAsc')}</option>
+                <option value="item_name:desc">{t('main.sortNameDesc')}</option>
+                <option value="internal_code:asc">{t('main.sortCodeAsc')}</option>
+                <option value="barcode:asc">{t('main.sortBarcodeAsc')}</option>
+              </select>
+            </div>
+
+            {canSeeCost && (
+              <button
+                type="button"
+                data-testid="missing-cost-filter-btn"
+                onClick={() => setFilterMissingCost((prev) => !prev)}
+                aria-pressed={filterMissingCost}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition ${
+                  filterMissingCost
+                    ? 'border-amber-400 bg-amber-100 text-amber-950'
+                    : 'border-amber-200 bg-amber-50/70 text-amber-900 hover:bg-amber-100/80'
+                }`}
+              >
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-700" />
+                <span>بلا تكلفة</span>
+                {serverMissingCostCount !== null && (
+                  <span className="rounded-full border border-amber-200 bg-white px-1.5 py-0.5 text-[10px] font-black text-amber-900 tabular-nums">
+                    {serverMissingCostCount.toLocaleString('en-US')}
+                  </span>
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="mr-auto h-8 rounded-lg px-2 text-xs font-bold text-[#5A5670] transition hover:bg-slate-100 hover:text-[#242333]"
             >
-              <option value="available">{SCOPE_LABELS.available}</option>
-              <option value="sold">{SCOPE_LABELS.sold}</option>
-              <option value="inactive">{SCOPE_LABELS.inactive}</option>
-              <option value="all">{SCOPE_LABELS.all}</option>
-            </select>
+              مسح الفلاتر
+            </button>
           </div>
         )}
-</div>
+      </div>
 
       {/* Error */}
       {error && (
-        <div className="bg-rose-50 border border-rose-200 text-rose-700 rounded-xl p-4 font-bold text-sm">
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-700">
           {error}
         </div>
       )}
 
-      {bulkDeleteMode && canBulkStatus && (
+      {/* Bulk Selection Bar — STRICTLY Print & Transfer ONLY */}
+      {selectedRolls.length > 0 && (
         <div
-          className={`rounded-xl border p-3 flex flex-col gap-3 md:flex-row md:items-center md:justify-between ${
-            bulkAction === 'REACTIVATE'
-              ? 'bg-emerald-50 border-emerald-200'
-              : 'bg-rose-50 border-rose-200'
-          }`}
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D9CEF0] bg-[#F4F1FA] px-3.5 py-2"
           data-testid="bulk-selection-toolbar"
         >
-          <div className={`text-sm ${bulkAction === 'REACTIVATE' ? 'text-emerald-950' : 'text-rose-950'}`}>
-            <p className="font-black">
-              {bulkAction === 'REACTIVATE' ? 'وضع إعادة التفعيل الجماعية مفعّل' : 'وضع التعطيل الجماعي مفعّل'}
-            </p>
-            <p className={`mt-0.5 text-xs sm:text-sm ${bulkAction === 'REACTIVATE' ? 'text-emerald-800' : 'text-rose-800'}`}>
-              المحدد: <b>{selectedRolls.length}</b> من <b>{deletableRolls.length}</b> توب
-              {selectedTotals.meters > 0 ? ` · ${selectedTotals.meters.toFixed(2)} م` : ''}
-              {selectedTotals.kg > 0 ? ` · ${selectedTotals.kg.toFixed(2)} كجم` : ''}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#242333]">
+            <span className="font-black text-[#54349A]">
+              تم تحديد <span className="tabular-nums">{selectedRolls.length}</span> توب
+            </span>
+            {selectedTotals.meters > 0 && (
+              <span className="font-bold text-[#5A5670] tabular-nums">
+                <bdi dir="ltr">{selectedTotals.meters.toFixed(2)}</bdi> م
+              </span>
+            )}
+            {selectedTotals.kg > 0 && (
+              <span className="font-bold text-[#5A5670] tabular-nums">
+                <bdi dir="ltr">{selectedTotals.kg.toFixed(2)}</bdi> كغ
+              </span>
+            )}
             <button
               type="button"
               onClick={toggleAllVisibleRolls}
-              disabled={deletableRolls.length === 0}
               data-testid="btn-select-all-results"
-              className="px-3.5 py-2 bg-white border border-slate-300 text-slate-800 rounded-lg hover:bg-slate-50 transition text-xs sm:text-sm font-bold disabled:opacity-50"
+              className="text-[11px] font-bold text-[#54349A] underline hover:opacity-80"
             >
-              {allVisibleSelected
-                ? 'إلغاء تحديد جميع النتائج'
-                : `تحديد جميع نتائج البحث (${deletableRolls.length})`}
+              {allVisibleSelected ? 'إلغاء تحديد الكل' : `تحديد الكل (${rolls.length})`}
             </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setBulkDeactivateOpen(true)}
-              disabled={selectedRolls.length === 0}
-              data-testid="btn-open-bulk-status-modal"
-              className={`px-3.5 py-2 text-white rounded-lg transition text-xs sm:text-sm font-bold disabled:opacity-50 ${
-                bulkAction === 'REACTIVATE'
-                  ? 'bg-emerald-600 hover:bg-emerald-700'
-                  : 'bg-rose-600 hover:bg-rose-700'
-              }`}
+              data-testid="btn-bulk-print"
+              disabled={bulkPrinting}
+              onClick={() => void handleBulkPrintLabels()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#54349A] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#442880] disabled:opacity-50"
             >
-              {bulkAction === 'REACTIVATE'
-                ? `إعادة تفعيل الأتواب المحددة (${selectedRolls.length})`
-                : `تعطيل الأتواب المحددة (${selectedRolls.length})`}
+              {bulkPrinting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Printer className="h-3.5 w-3.5" />}
+              طباعة الملصقات ({selectedRolls.length})
             </button>
+            {canEditRolls && (
+              <button
+                type="button"
+                data-testid="btn-bulk-transfer"
+                onClick={handleBulkTransfer}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#D9CEF0] bg-white px-3 py-1.5 text-xs font-bold text-[#54349A] transition hover:bg-[#EDE9F7]"
+              >
+                <MoveRight className="h-3.5 w-3.5" />
+                نقل إلى مستودع
+              </button>
+            )}
             <button
               type="button"
-              onClick={cancelBulkDeleteMode}
-              className="px-3.5 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition text-xs sm:text-sm font-bold"
+              onClick={() => setSelectedRollIds(new Set())}
+              aria-label="إلغاء التحديد"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E5E3EB] bg-white px-2.5 py-1.5 text-xs font-bold text-[#5A5670] transition hover:bg-slate-50"
             >
+              <X className="h-3.5 w-3.5" />
               إلغاء
             </button>
           </div>
         </div>
       )}
 
-      {/* N-0232: نتائج البحث الموحّد في شجرة التصنيفات والمخزون وسجل الحركات (لا تظهر في العرض الافتراضي بلا بحث، ولا تؤثر على الإجماليات أو الطباعة أو التصدير) */}
+      {/* N-0232: نتائج البحث الموحّد في شجرة التصنيفات */}
       <RollTaxonomySearchResults
         search={debouncedSearch}
         warehouseId={filterWarehouseId || undefined}
@@ -1793,120 +1871,76 @@ return (
         refreshTick={taxonomyRefreshTick}
       />
 
-      {/* Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      {/* Desktop Dense Aviator Table */}
+      <div className="hidden overflow-hidden rounded-xl border border-[#E5E3EB] bg-white md:block">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200">
-                {bulkDeleteMode && (
-                  <th className="text-center py-3 px-3 font-bold text-slate-600 whitespace-nowrap w-12">
-                    <input
-                      type="checkbox"
-                      checked={allVisibleSelected}
-                      onChange={toggleAllVisibleRolls}
-                      disabled={deletableRolls.length === 0}
-                      className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500"
-                      aria-label={t('main.selectAllAria')}
-                    />
-                  </th>
-                )}
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap min-w-[220px]">
-                  <button
-                    onClick={() => handleSort('item_name')}
-                    className="flex items-center gap-1 hover:text-indigo-600 transition-colors cursor-pointer"
-                  >
-                    {t('main.colMaterialName')}
-                    {sortBy === 'item_name' && (
-                      sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
-                    )}
+          <table className="w-full text-[13px]">
+            <thead className="sticky top-0 z-10 border-b border-[#E5E3EB] bg-[#F4F3F8] text-[11px] font-bold text-[#5A5670]">
+              <tr>
+                <th className="w-10 px-2.5 py-2 text-center">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleAllVisibleRolls}
+                    disabled={rolls.length === 0}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-[#54349A] focus:ring-[#54349A]"
+                    aria-label={t('main.selectAllAria')}
+                  />
+                </th>
+                <th className="whitespace-nowrap px-3 py-2 text-right">
+                  <button type="button" onClick={() => handleSort('barcode')} className="inline-flex items-center gap-1 hover:text-[#54349A]">
+                    <span>الباركود</span>
+                    {sortBy === 'barcode' && (sortDir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
                   </button>
                 </th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">
-                  <button
-                    onClick={() => handleSort('internal_code')}
-                    className="flex items-center gap-1 hover:text-indigo-600 transition-colors cursor-pointer"
-                  >
-                    {t('main.colMaterialCode')}
-                    {sortBy === 'internal_code' && (
-                      sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
-                    )}
+                <th className="min-w-[190px] whitespace-nowrap px-3 py-2 text-right">
+                  <button type="button" onClick={() => handleSort('item_name')} className="inline-flex items-center gap-1 hover:text-[#54349A]">
+                    <span>الخامة والدسان</span>
+                    {sortBy === 'item_name' && (sortDir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
                   </button>
                 </th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600">{t('main.colColorCode')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600">
-                  <button
-                    onClick={() => handleSort('color_name_ar')}
-                    className="flex items-center gap-1 hover:text-indigo-600 transition-colors cursor-pointer"
-                  >
-                    {t('main.colColor')}
-                    {sortBy === 'color_name_ar' && (
-                      sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
-                    )}
+                <th className="whitespace-nowrap px-3 py-2 text-right">
+                  <button type="button" onClick={() => handleSort('color_name_ar')} className="inline-flex items-center gap-1 hover:text-[#54349A]">
+                    <span>اللون</span>
+                    {sortBy === 'color_name_ar' && (sortDir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
                   </button>
                 </th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('main.colLength')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('main.colWeightKg')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('main.colRollSeq', { defaultValue: 'رقم التوب' })}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">
-                  <button
-                    onClick={() => handleSort('barcode')}
-                    className="flex items-center gap-1 hover:text-indigo-600 transition-colors cursor-pointer"
-                  >
-                    {t('main.colBarcode')}
-                    {sortBy === 'barcode' && (
-                      sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
-                    )}
-                  </button>
-                </th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('main.colLot', { defaultValue: 'اللوط' })}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600">{t('main.colWarehouse')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600">{t('main.colActions')}</th>
+                <th className="whitespace-nowrap px-3 py-2 text-right">وحدة البيع والكمية</th>
+                <th className="whitespace-nowrap px-3 py-2 text-right">الوزن الفعلي / GSM</th>
+                <th className="whitespace-nowrap px-3 py-2 text-right">اللوط</th>
+                <th className="whitespace-nowrap px-3 py-2 text-right">المستودع</th>
+                <th className="whitespace-nowrap px-3 py-2 text-right">الحالة</th>
+                <th className="w-12 px-2 py-2 text-center">فتح</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-[#ECEAF2]">
               {loading && (
                 <tr>
-                  <td colSpan={bulkDeleteMode ? 11 : 10} className="py-12 text-center text-slate-400">
-                    <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2" />
+                  <td colSpan={10} className="py-12 text-center text-xs text-[#7A768F]">
+                    <RefreshCw className="mx-auto mb-2 h-5 w-5 animate-spin text-[#54349A]" />
                     {t('main.loading')}
                   </td>
                 </tr>
               )}
-               {!loading && rolls.length === 0 && debouncedSearch && (
-                 <tr>
-                   <td colSpan={bulkDeleteMode ? 11 : 10} className="py-8 text-center text-xs text-slate-500">
-                     لا توجد أتواب ظاهرة في الجدول وفق الفلاتر الحالية — راجع بطاقات حالة شجرة التصنيفات أعلاه.
-                   </td>
-                 </tr>
-               )}
-               {!loading && rolls.length === 0 && !debouncedSearch && (
-                 <tr>
-                   <td colSpan={bulkDeleteMode ? 11 : 10} className="py-16 text-center">
-                     <Package className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-                     <p className="text-slate-400 font-bold">{t('main.emptyTitle')}</p>
-                     <p className="text-slate-400 text-xs mt-1">
-                       {search || filterWarehouseId || inventoryScope !== 'available'
-                         ? t('main.emptyHintFiltered')
-                         : t('main.emptyHintDefault')}
-                     </p>
-                      {!search && !filterWarehouseId && inventoryScope === 'available' && (
-                        <button
-                          type="button"
-                          onClick={() => setExcelImportOpen(true)}
-                          className="mt-4 inline-flex items-center gap-2 bg-emerald-600 text-white px-4 py-2 rounded-lg hover:bg-emerald-700 transition text-sm font-bold"
-                        >
-                          <FileSpreadsheet className="w-4 h-4" />
-                          {t('main.importExcelButton')}
-                        </button>
-                      )}
+              {!loading && rolls.length === 0 && (
+                <tr>
+                  <td colSpan={10} className="py-12 text-center">
+                    <Package className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+                    <p className="text-sm font-bold text-[#5A5670]">
+                      {debouncedSearch ? 'لا توجد أتواب مطابقة للفلاتر الحالية' : t('main.emptyTitle')}
+                    </p>
+                    <p className="mt-1 text-xs text-[#7A768F]">
+                      {inventoryScope === 'available'
+                        ? 'يمكنك الضغط على «إظهار كل الحالات» لعرض المحجوز والمصنعية والفحص والتالف.'
+                        : t('main.emptyHintFiltered')}
+                    </p>
                   </td>
                 </tr>
               )}
               {!loading && rolls.length > 0 && rolls.slice(0, renderLimit).map((roll, rollIdx) => {
-                const weight = roll.actual_weight_kg ?? roll.calculated_weight_kg ?? '0';
                 const isSelected = selectedRollIds.has(roll.id);
-                const canSelect = bulkAction === 'REACTIVATE' ? roll.status === 'INACTIVE' : roll.status !== 'INACTIVE';
+                const statusMeta = getRollDisplayStatusMeta(roll, STATUS_LABELS);
+                const unitInfo = getRollLockedUnitInfo(roll);
                 const inDraftSale = isRollInDraftSalesInvoice(roll);
                 const colorName = displayImportedColorName(roll.color_name_ar || roll.color_name_tr);
                 const colorSwatch = rollColorSwatch(roll);
@@ -1915,192 +1949,130 @@ return (
                 return (
                   <tr
                     key={roll.id}
-                    className={`border-b transition ${
+                    data-barcode={roll.barcode}
+                    onClick={() => setDrawerRoll(roll)}
+                    className={`cursor-pointer transition-colors ${
                       isSelected
-                        ? bulkAction === 'REACTIVATE'
-                          ? 'border-slate-100 bg-emerald-50/70'
-                          : 'border-slate-100 bg-rose-50/60'
+                        ? 'bg-[#F4F1FA]'
                         : inDraftSale
-                          ? 'border-amber-200/80 bg-amber-50/90 ring-1 ring-inset ring-amber-200/70 hover:bg-amber-50'
-                          : roll.status === 'SOLD' || parseFloat(roll.length_m || '0') <= 0
-                            ? 'border-slate-100 bg-slate-50/80 hover:bg-slate-50/60'
-                            : 'border-slate-100 hover:bg-slate-50/60'
+                          ? 'bg-amber-50/60 hover:bg-amber-50'
+                          : 'hover:bg-[#F8F6FC]'
                     }`}
                   >
-                    {bulkDeleteMode && (
-                      <td className="py-2.5 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          disabled={!canSelect}
-                          onChange={() => toggleRollSelection(roll.id)}
-                          className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 disabled:opacity-40"
-                          aria-label={t('main.selectRollAria', { barcode: roll.barcode })}
-                        />
-                      </td>
-                    )}
-                    <td className="py-2.5 px-4 text-slate-900 font-medium">{roll.item_name ?? '—'}</td>
-                    <td className="py-2.5 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
-                      {itemCodeDisplay || '—'}
+                    <td className="px-2.5 py-2 text-center" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleRollSelection(roll.id)}
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-[#54349A] focus:ring-[#54349A]"
+                        aria-label={t('main.selectRollAria', { barcode: roll.barcode })}
+                      />
                     </td>
-                    <td className="py-2.5 px-4 font-mono text-xs text-slate-600">
-                      {colorCodeDisplay}
-                    </td>
-                    <td className="py-2.5 px-4 text-slate-700">
-                      <div className="flex items-center gap-2">
-                        {colorSwatch && (
-                          <span
-                            className="inline-block w-3 h-3 rounded-full border border-slate-200 shrink-0"
-                            style={{ backgroundColor: colorSwatch }}
-                          />
-                        )}
-                        <span>{colorName}</span>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-xs font-bold text-[#242333]" dir="ltr"><bdi>{roll.barcode}</bdi></span>
+                        <span className="font-mono text-[10px] text-[#8E8AA3]">#{rollIdx + 1}</span>
                       </div>
                     </td>
-                    <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
-                      {roll.entry_basis === 'WEIGHT' ? '—' : <>{parseFloat(roll.length_m || '0').toFixed(2)}{t('main.metersUnitSuffix')}</>}
+                    <td className="px-3 py-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-semibold text-[#242333]">{roll.item_name ?? '—'}</span>
+                        <StageBadge stage={roll.item_fabric_stage} />
+                      </div>
+                      {itemCodeDisplay && (
+                        <div className="font-mono text-[11px] text-[#7A768F]" dir="ltr">{itemCodeDisplay}</div>
+                      )}
                     </td>
-                    <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
-                      {parseFloat(weight).toFixed(2)}{t('main.kgUnitSuffix')}
-                      {roll.entry_basis === 'WEIGHT' && roll.original_weight_kg && Math.abs(parseFloat(roll.original_weight_kg) - parseFloat(weight)) > 0.0005 && <div className="text-[10px] text-slate-400">الأصلي {parseFloat(roll.original_weight_kg).toFixed(2)}{t('main.kgUnitSuffix')}</div>}
-                    </td>
-                    <td className="py-2.5 px-4 text-center font-mono text-xs text-slate-500">{rollIdx + 1}</td>
-                    <td className="py-2.5 px-4 whitespace-nowrap">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs text-slate-800">{roll.barcode}</span><StageBadge stage={roll.item_fabric_stage} />
-                        {inDraftSale && (
-                          roll.draft_sales_invoice_id ? (
-                            <Link
-                              to={`/invoices/sales/${roll.draft_sales_invoice_id}/edit`}
-                              className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 hover:bg-amber-200"
-                              title={
-                                roll.draft_sales_invoice_no
-                                  ? t('main.draftSaleTooltipWithInvoice', { invoiceNo: roll.draft_sales_invoice_no })
-                                  : t('main.draftSaleTooltipOpen')
-                              }
-                            >
-                              <FileText className="h-3 w-3" />
-                              {t('main.draftBadge')}
-                            </Link>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
-                              <FileText className="h-3 w-3" />
-                              {t('main.draftBadge')}
-                            </span>
-                          )
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <div className="flex items-center gap-1.5">
+                        {colorSwatch && (
+                          <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-slate-300" style={{ backgroundColor: colorSwatch }} />
                         )}
-                        <span
-                          className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
-                            inDraftSale
-                              ? 'bg-amber-200/80 text-amber-900'
-                              : roll.status === 'AVAILABLE' ? 'bg-emerald-50 text-emerald-700' :
-                            roll.status === 'RESERVED' ? 'bg-amber-50 text-amber-700' :
-                            roll.status === 'SOLD' ? 'bg-indigo-50 text-indigo-700' :
-                            roll.status === 'DAMAGED' ? 'bg-rose-50 text-rose-700' :
-                            roll.status === 'TRANSFERRED' ? 'bg-sky-50 text-sky-700' :
-                            'bg-slate-100 text-slate-600'
-                          }`}
-                        >
-                          {inDraftSale ? t('main.draftSaleStatusBadge') : STATUS_LABELS[roll.status]}
+                        <span className="text-xs font-medium text-[#242333]">{colorName || '—'}</span>
+                      </div>
+                      {colorCodeDisplay && colorCodeDisplay !== '—' && (
+                        <div className="font-mono text-[10px] text-[#7A768F]" dir="ltr">{colorCodeDisplay}</div>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <div className="inline-flex items-center gap-1.5 tabular-nums">
+                        <span className="font-black text-[#242333]">
+                          <bdi dir="ltr">{unitInfo.qtyFormatted}</bdi> {unitInfo.unitShort}
                         </span>
-                        {roll.reservation_no && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded font-bold bg-violet-100 text-violet-800" title={`حجز ${roll.reservation_no}${roll.reservation_customer_name ? ' — ' + roll.reservation_customer_name : ''}${roll.reservation_order_no ? ' — أوردر ' + roll.reservation_order_no : ''}`}>
-                            {roll.reservation_no}{roll.reservation_customer_name ? ` · ${roll.reservation_customer_name}` : ''}
+                        <span className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          unitInfo.unit === 'kg'
+                            ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                            : unitInfo.unit === 'meter'
+                              ? 'bg-[#F4F1FA] text-[#54349A] border border-[#D9CEF0]'
+                              : 'bg-rose-50 text-rose-700 border border-rose-200'
+                        }`}>
+                          {unitInfo.unit === 'kg' && <Scale className="h-2.5 w-2.5" />}
+                          {unitInfo.unitLabel}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">
+                      <div className="text-xs font-semibold text-[#242333]">
+                        {unitInfo.displayWeightKg !== null ? (
+                          <>
+                            <bdi dir="ltr">{unitInfo.displayWeightKg.toFixed(2)}</bdi> كغ
+                            {unitInfo.weightIsEstimated && <span className="mr-1 text-[10px] font-bold text-amber-700">محسوب</span>}
+                          </>
+                        ) : '—'}
+                      </div>
+                      {unitInfo.gsm !== null && (
+                        <div className="font-mono text-[10px] text-[#7A768F]" dir="ltr">GSM {unitInfo.gsm}</div>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-[#5A5670]" dir="ltr">{roll.lot_no || '—'}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-xs text-[#242333]">
+                      <div>{roll.warehouse_name ?? '—'}</div>
+                      {roll.location_name && <div className="text-[10px] text-[#7A768F]">{roll.location_name}</div>}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold ${statusMeta.className}`}>
+                          {statusMeta.label}
+                        </span>
+                        {inDraftSale && (
+                          <span className="inline-flex items-center rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                            مسودة بيع
                           </span>
                         )}
                         {canSeeCost && isRollMissingCost(roll) && (
                           <span
                             data-testid="missing-cost-badge"
-                            className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-900"
-                            title="لم تُسجّل تكلفة وحدة موجبة لهذا التوب (unit_cost فارغة أو صفر)"
+                            title="لم تُسجّل تكلفة وحدة موجبة لهذا التوب"
+                            className="inline-flex items-center gap-0.5 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-900"
                           >
-                            <AlertTriangle className="h-3 w-3 text-amber-700" />
+                            <AlertTriangle className="h-2.5 w-2.5 text-amber-700" />
                             بلا تكلفة
                           </span>
                         )}
                       </div>
                     </td>
-                    <td className="py-2.5 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">{roll.lot_no || '—'}</td>
-                    <td className="py-2.5 px-4 text-slate-700">{roll.warehouse_name ?? '—'}</td>
-                    <td className="py-2.5 px-4">
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          title={t('main.viewDetailsTooltip')}
-                          onClick={() => navigate(`/inventory/rolls/${roll.id}`)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition"
-                        >
-                          <Eye className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          data-testid={`explain-roll-${roll.barcode}`}
-                          title="تفسير الرقم والحركات"
-                          aria-label={`تفسير أرقام التوب ${roll.barcode}`}
-                          onClick={() => setExplainTarget({ kind: 'roll', roll })}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-[#54349A] hover:bg-[#F4F1FA] transition"
-                        >
-                          <HelpCircle className="w-4 h-4" />
-                        </button>
-                        {permUser?.role !== 'viewer' && (
-                          <>
-                            <button
-                              type="button"
-                              title={t('main.editTooltip')}
-                              onClick={() => setEditModal(roll)}
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition"
-                            >
-                              <Pencil className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              title={t('main.moveTooltip')}
-                              onClick={() => navigate(`/inventory/rolls/${roll.id}/move`)}
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition"
-                            >
-                              <MoveRight className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              title={t('main.statusChangeTooltip')}
-                              onClick={() => setStatusModal(roll)}
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 transition"
-                            >
-                              <ToggleLeft className="w-4 h-4" />
-                            </button>
-                          </>
-                        )}
-                        <button
-                          type="button"
-                          title={t('main.printLabelTooltip')}
-                          onClick={() => navigate(`/inventory/labels?rollId=${roll.id}`)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition"
-                        >
-                          <Printer className="w-4 h-4" />
-                        </button>
-                        {permUser?.role !== 'viewer' && roll.status !== 'INACTIVE' && (
-                          <button
-                            type="button"
-                            title={t('main.deactivateTooltip')}
-                            onClick={() => handleDeactivateRoll(roll)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
+                    <td className="px-2 py-2 text-center" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => setDrawerRoll(roll)}
+                        aria-label={`عرض تفاصيل التوب ${roll.barcode}`}
+                        title="عرض التفاصيل"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-transparent text-[#7A768F] transition hover:border-[#D9CEF0] hover:bg-[#F4F1FA] hover:text-[#54349A]"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                      </button>
                     </td>
                   </tr>
                 );
               })}
               {!loading && rolls.length > renderLimit && (
                 <tr>
-                  <td colSpan={bulkDeleteMode ? 11 : 10} className="py-3 text-center">
+                  <td colSpan={10} className="py-2.5 text-center">
                     <button
                       ref={setLoadMoreEl}
                       type="button"
                       onClick={() => setRenderLimit((n) => n + RENDER_CHUNK)}
-                      className="text-xs font-bold text-indigo-600 hover:text-indigo-800"
+                      className="text-xs font-bold text-[#54349A] hover:underline"
                     >
                       {t('main.showMoreRows', { count: rolls.length - renderLimit })}
                     </button>
@@ -2112,6 +2084,119 @@ return (
         </div>
       </div>
 
+      {/* Mobile Compact Cards (390×844 RTL — 0 horizontal overflow) */}
+      <div className="space-y-2 md:hidden" data-testid="mobile-rolls-list">
+        {loading && (
+          <div className="rounded-xl border border-[#E5E3EB] bg-white py-10 text-center text-xs text-[#7A768F]">
+            <RefreshCw className="mx-auto mb-2 h-5 w-5 animate-spin text-[#54349A]" />
+            {t('main.loading')}
+          </div>
+        )}
+        {!loading && rolls.length === 0 && (
+          <div className="rounded-xl border border-[#E5E3EB] bg-white px-4 py-10 text-center">
+            <Package className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+            <p className="text-sm font-bold text-[#5A5670]">{t('main.emptyTitle')}</p>
+            <p className="mt-1 text-xs text-[#7A768F]">
+              {inventoryScope === 'available' ? 'فعّل «إظهار كل الحالات» لعرض باقي الأتواب.' : t('main.emptyHintFiltered')}
+            </p>
+          </div>
+        )}
+        {!loading && rolls.slice(0, renderLimit).map((roll) => {
+          const isSelected = selectedRollIds.has(roll.id);
+          const statusMeta = getRollDisplayStatusMeta(roll, STATUS_LABELS);
+          const unitInfo = getRollLockedUnitInfo(roll);
+          const colorName = displayImportedColorName(roll.color_name_ar || roll.color_name_tr);
+          const colorSwatch = rollColorSwatch(roll);
+          const itemCodeDisplay = displayInventoryMaterialCode(roll);
+          return (
+            <div
+              key={roll.id}
+              data-barcode={roll.barcode}
+              onClick={() => setDrawerRoll(roll)}
+              className={`rounded-xl border p-3 transition ${
+                isSelected ? 'border-[#54349A] bg-[#F4F1FA]' : 'border-[#E5E3EB] bg-white'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => toggleRollSelection(roll.id)}
+                    className="h-4 w-4 shrink-0 rounded border-slate-300 text-[#54349A] focus:ring-[#54349A]"
+                    aria-label={t('main.selectRollAria', { barcode: roll.barcode })}
+                  />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-xs font-black text-[#242333]" dir="ltr"><bdi>{roll.barcode}</bdi></span>
+                      <StageBadge stage={roll.item_fabric_stage} />
+                    </div>
+                    <p className="truncate text-xs font-bold text-[#242333]">{roll.item_name ?? '—'}</p>
+                    {itemCodeDisplay && <p className="font-mono text-[10px] text-[#7A768F]" dir="ltr">{itemCodeDisplay}</p>}
+                  </div>
+                </div>
+                <span className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-bold ${statusMeta.className}`}>
+                  {statusMeta.label}
+                </span>
+              </div>
+
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#F0EEF5] pt-2 text-xs">
+                <div className="flex items-center gap-1.5">
+                  {colorSwatch && <span className="h-2.5 w-2.5 rounded-full border border-slate-300" style={{ backgroundColor: colorSwatch }} />}
+                  <span className="font-medium text-[#242333]">{colorName || '—'}</span>
+                </div>
+                <div className="inline-flex items-center gap-1.5 tabular-nums">
+                  <b className="font-black text-[#242333]"><bdi dir="ltr">{unitInfo.qtyFormatted}</bdi> {unitInfo.unitShort}</b>
+                  <span className="rounded bg-[#F4F1FA] px-1.5 py-0.5 text-[10px] font-bold text-[#54349A]">{unitInfo.unitLabel}</span>
+                </div>
+              </div>
+
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#7A768F]">
+                <span className="tabular-nums">
+                  الوزن: <b className="text-[#242333]">{unitInfo.displayWeightKg !== null ? `${unitInfo.displayWeightKg.toFixed(2)} كغ` : '—'}</b>
+                  {unitInfo.gsm !== null ? ` · GSM ${unitInfo.gsm}` : ''}
+                </span>
+                <span className="truncate">{roll.warehouse_name ?? '—'}</span>
+              </div>
+              {canSeeCost && isRollMissingCost(roll) && (
+                <div className="mt-1.5">
+                  <span data-testid="missing-cost-badge" className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                    <AlertTriangle className="h-2.5 w-2.5 text-amber-700" />
+                    بلا تكلفة
+                  </span>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {!loading && rolls.length > renderLimit && (
+          <button
+            type="button"
+            onClick={() => setRenderLimit((n) => n + RENDER_CHUNK)}
+            className="w-full rounded-xl border border-[#E5E3EB] bg-white py-2.5 text-xs font-bold text-[#54349A]"
+          >
+            {t('main.showMoreRows', { count: rolls.length - renderLimit })}
+          </button>
+        )}
+      </div>
+
+      {/* Roll Detail Slide-Over Drawer */}
+      <RollDetailDrawer
+        roll={drawerRoll}
+        statusLabels={STATUS_LABELS}
+        canSeeCost={canSeeCost}
+        canEdit={canEditRolls}
+        defaultCurrency={permUser?.companyDefaultCurrency || ''}
+        onClose={() => setDrawerRoll(null)}
+        onExplain={(r) => setExplainTarget({ kind: 'roll', roll: r })}
+        onEdit={(r) => setEditModal(r)}
+        onChangeStatus={(r) => setStatusModal(r)}
+        onMove={(r) => navigate(`/inventory/rolls/${r.id}/move`)}
+        onPrintLabel={(r) => navigate(`/inventory/labels?rollId=${r.id}`)}
+        onDeactivate={(r) => void handleDeactivateRoll(r)}
+      />
+
       {editModal && (
         <EditRollModal
           roll={editModal}
@@ -2121,6 +2206,7 @@ return (
           }}
           onSaved={() => {
             setEditModal(null);
+            setDrawerRoll(null);
             fetchRolls();
             window.setTimeout(restoreAccidentalInteractionLocks, 0);
           }}
@@ -2149,33 +2235,6 @@ return (
         />
       )}
 
-      <RollBulkStatusModal
-        open={bulkDeactivateOpen}
-        action={bulkAction}
-        rollIds={selectedRolls.map((r) => r.id)}
-        onClose={() => {
-          setBulkDeactivateOpen(false);
-          window.setTimeout(restoreAccidentalInteractionLocks, 0);
-        }}
-        onExcludeBlocked={(eligibleIds) => {
-          setSelectedRollIds(new Set(eligibleIds));
-        }}
-        onCompleted={async (res) => {
-          setBulkDeactivateOpen(false);
-          setBulkDeleteMode(false);
-          setSelectedRollIds(new Set());
-          showToast({
-            type: 'success',
-            message: res.action === 'DEACTIVATE'
-              ? `تم تعطيل ${res.updatedCount} توب بنجاح (المرجع: ${res.referenceNo})`
-              : `تمت إعادة تفعيل ${res.updatedCount} توب بنجاح (المرجع: ${res.referenceNo})`,
-          });
-          suppressPickerOnceRef.current = true;
-          await fetchRolls();
-          setTaxonomyRefreshTick((n) => n + 1);
-          window.setTimeout(restoreAccidentalInteractionLocks, 0);
-        }}
-      />
 
       <RollBulkStatusAuditModal
         open={bulkAuditOpen}
@@ -2237,8 +2296,19 @@ return (
               formula="العدد = عدد الأتواب المطابقة للفلاتر النشطة (بعد استبعاد المكرّر حسب معرّف التوب)"
               breakdown={[
                 { label: 'أتواب فعلية (متاح + محجوز بطول موجب)', value: `${availabilitySummary.rolls.physical.toLocaleString('en-US')} توب` },
-                { label: 'أتواب محجوزة', value: `${availabilitySummary.rolls.reserved.toLocaleString('en-US')} توب`, emphasis: 'accent' },
-                { label: 'أتواب متاحة للبيع', value: `${availabilitySummary.rolls.available.toLocaleString('en-US')} توب`, emphasis: 'positive' },
+                {
+                  label: 'أتواب محجوزة (موحد)',
+                  value: `${reservedSummary.total.toLocaleString('en-US')} توب`,
+                  emphasis: 'accent',
+                  note: `${reservedSummary.byStatus} بحالة RESERVED + ${reservedSummary.byActiveReservationOnly} بحجز نشط (inventory_roll_reservations) على حالة AVAILABLE`,
+                },
+                {
+                  label: 'أتواب متاحة للبيع (صارم)',
+                  value: `${strictAvailableSummary.count.toLocaleString('en-US')} توب`,
+                  emphasis: 'positive',
+                  note: 'AVAILABLE فقط بلا حجز نشط وبلا تعليق فحص جودة وبكمية موجبة (مطابق للعرض الافتراضي)',
+                },
+                ...(strictAvailableSummary.inspectionHoldCount > 0 ? [{ label: 'معلّقة بفحص الجودة', value: `${strictAvailableSummary.inspectionHoldCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const }] : []),
                 ...(draftSaleRollCount > 0 ? [{ label: 'ضمن مسودات بيع غير مؤكدة', value: `${draftSaleRollCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const }] : []),
                 ...(serverMissingCostCount !== null ? [{ label: 'أتواب بلا تكلفة (unit_cost فارغة أو ≤ 0)', value: `${serverMissingCostCount.toLocaleString('en-US')} توب`, sensitive: true, emphasis: 'warning' as const }] : []),
               ]}
@@ -2257,12 +2327,12 @@ return (
               formattedValue={stats.meters.toFixed(2)}
               unitLabel="م"
               scopeLabel={scopeLabel}
-              sourceLabel="مجموع طول الأتواب المترية الظاهرة حالياً. تُستبعد الأتواب المُدخلة بالوزن (entry_basis = WEIGHT) لأن طولها مشتق وليس قياساً فعلياً."
-              formula="إجمالي الأمتار = Σ length_m للأتواب حيث entry_basis ≠ WEIGHT"
+              sourceLabel="مجموع طول الأتواب بوحدة البيع المترية الظاهرة حالياً. تُستبعد الأتواب المباعة بالكيلو (entry_basis = WEIGHT أو unit = kg)."
+              formula="إجمالي الأمتار = Σ length_m للأتواب المثبتة بوحدة المتر"
               breakdown={[
                 { label: 'الأمتار الفعلية (متاح + محجوز)', value: `${availabilitySummary.meters.physical.toFixed(2)} م` },
                 { label: 'الأمتار المحجوزة', value: `${availabilitySummary.meters.reserved.toFixed(2)} م`, emphasis: 'accent' },
-                { label: 'الأمتار المتاحة للبيع', value: `${availabilitySummary.meters.available.toFixed(2)} م`, emphasis: 'positive' },
+                { label: 'الأمتار المتاحة للبيع (صارم)', value: `${strictAvailableSummary.meters.toFixed(2)} م`, emphasis: 'positive', note: 'AVAILABLE فقط بلا حجز نشط وبلا فحص جودة' },
                 ...(weightRollCount > 0 ? [{ label: 'أتواب وزنية مستبعدة من الأمتار', value: `${weightRollCount.toLocaleString('en-US')} توب`, note: 'تُتابع بالكيلوغرام فقط' }] : []),
               ]}
               canSeeCost={canSeeCost}
@@ -2299,11 +2369,11 @@ return (
               onClose={() => setExplainTarget(null)}
               title="تفسير ملخص التوفر والرصيد"
               valueLabel={`المتاح للبيع (${SCOPE_LABELS[inventoryScope]})`}
-              formattedValue={`${availabilitySummary.rolls.available.toLocaleString('en-US')} توب · ${availabilitySummary.meters.available.toFixed(2)} م`}
-              unitLabel={availabilitySummary.kg.available > 0 ? `· ${availabilitySummary.kg.available.toFixed(2)} كغ` : undefined}
+              formattedValue={`${strictAvailableSummary.count.toLocaleString('en-US')} توب · ${strictAvailableSummary.meters.toFixed(2)} م`}
+              unitLabel={strictAvailableSummary.kg > 0 ? `· ${strictAvailableSummary.kg.toFixed(2)} كغ` : undefined}
               scopeLabel={scopeLabel}
-              sourceLabel="محسوب عبر summarizeRollAvailability المطابق لخدمة inventoryAvailabilityService بالخادم، مع استبعاد الحالات غير الصالحة للبيع وأتواب الطول الصفري."
-              formula="المتاح = الفعلي (AVAILABLE + RESERVED) − المحجوز (RESERVED)"
+              sourceLabel="العداد الصارم لـ«المتاح للبيع» يطابق العرض الافتراضي (isRollStrictlyAvailableForSale)، والعداد الموحّد لـ«محجوز» يطابق شارة الصف وفلتر الحالة الدقيقة (RESERVED + الحجوزات النشطة غير المعلّقة بفحص)."
+              formula="المتاح (صارم) = AVAILABLE فقط − الحجوزات النشطة − فحص الجودة − الكميات الصفرية"
               breakdown={[
                 {
                   label: 'الرصيد الفعلي',
@@ -2311,17 +2381,18 @@ return (
                   note: 'الأتواب بحالة AVAILABLE أو RESERVED وبكمية موجبة',
                 },
                 {
-                  label: 'المحجوز',
-                  value: `${availabilitySummary.rolls.reserved.toLocaleString('en-US')} توب · ${availabilitySummary.meters.reserved.toFixed(2)} م${availabilitySummary.kg.reserved > 0 ? ` · ${availabilitySummary.kg.reserved.toFixed(2)} كغ` : ''}`,
+                  label: 'المحجوز (موحد مع الجدول)',
+                  value: `${reservedSummary.total.toLocaleString('en-US')} توب`,
                   emphasis: 'accent',
-                  note: 'مخصّص لطلبات/حجوزات نشطة',
+                  note: `${reservedSummary.byStatus} بحالة RESERVED + ${reservedSummary.byActiveReservationOnly} بحجز نشط على AVAILABLE (مقابل ${availabilitySummary.rolls.reserved} بحالة RESERVED فقط في summarizeRollAvailability)`,
                 },
                 {
-                  label: 'المتاح للبيع',
-                  value: `${availabilitySummary.rolls.available.toLocaleString('en-US')} توب · ${availabilitySummary.meters.available.toFixed(2)} م${availabilitySummary.kg.available > 0 ? ` · ${availabilitySummary.kg.available.toFixed(2)} كغ` : ''}`,
+                  label: 'المتاح للبيع (صارم)',
+                  value: `${strictAvailableSummary.count.toLocaleString('en-US')} توب · ${strictAvailableSummary.meters.toFixed(2)} م${strictAvailableSummary.kg > 0 ? ` · ${strictAvailableSummary.kg.toFixed(2)} كغ` : ''}`,
                   emphasis: 'positive',
-                  note: 'الأتواب بحالة AVAILABLE فقط',
+                  note: 'مطابق للعرض الافتراضي (AVAILABLE فقط بلا حجز نشط وبلا فحص جودة وبكمية موجبة)',
                 },
+                ...(strictAvailableSummary.inspectionHoldCount > 0 ? [{ label: 'معلّقة بفحص الجودة', value: `${strictAvailableSummary.inspectionHoldCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const, note: 'مستبعدة من المتاح للبيع حتى قرار الفحص' }] : []),
                 ...(draftSaleRollCount > 0 ? [{ label: 'أتواب مرتبطة بمسودات بيع', value: `${draftSaleRollCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const, note: 'لا تُخصم نهائياً قبل اعتماد الفاتورة' }] : []),
                 ...(serverMissingCostCount !== null ? [{ label: 'أتواب بلا تكلفة ضمن النطاق', value: `${serverMissingCostCount.toLocaleString('en-US')} توب`, sensitive: true, emphasis: 'warning' as const }] : []),
               ]}
