@@ -941,25 +941,27 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           );
         }
         if (!apiItem) {
+          const itemPayload = {
+            name: draft.name.trim(),
+            internal_code: internalCode,
+            supplier_code: materialCodeValue || '',
+            fabric_type: 'عام',
+            fabric_stage: entryStage || undefined,
+            unit: 'meter',
+            notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : '',
+            category_id: selectedMaterialName?.id ?? null,
+            season: newItemSeason,
+            pattern_id: newItemPatternId,
+          };
           try {
-            apiItem = await createFabricItem({
-              name: draft.name.trim(),
-              internal_code: internalCode,
-              supplier_code: materialCodeValue || '',
-              fabric_type: 'عام',
-              fabric_stage: entryStage || undefined,
-              unit: 'meter',
-              notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : '',
-              category_id: selectedMaterialName?.id ?? null,
-              season: newItemSeason,
-              pattern_id: newItemPatternId,
-            });
+            apiItem = await createFabricItem(itemPayload);
           } catch (error2) {
             if (!(error2 instanceof ApiRequestError && error2.statusCode === 409)) throw error2;
-            apiItem = (await listFabricItems({ search: internalCode, pageSize: 100 })).data.find(
-              (item) => sameText(item.internal_code, internalCode),
-            );
-            if (!apiItem) throw error2;
+            apiItem = await createFabricItem({
+              ...itemPayload,
+              internal_code: `${draft.name.trim()}::${internalCode}`,
+              supplier_code: internalCode,
+            });
           }
         }
 
@@ -991,25 +993,27 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         );
       }
       if (!apiItem) {
+        const itemPayload = {
+          name: draft.name.trim(),
+          internal_code: internalCode,
+          supplier_code: materialCodeValue || '',
+          fabric_type: 'عام',
+          fabric_stage: entryStage || undefined,
+          unit: 'meter',
+          notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : '',
+          category_id: selectedMaterialName?.id ?? null,
+          season: newItemSeason,
+          pattern_id: newItemPatternId,
+        };
         try {
-          apiItem = await createFabricItem({
-            name: draft.name.trim(),
-            internal_code: internalCode,
-            supplier_code: materialCodeValue || '',
-            fabric_type: 'عام',
-            fabric_stage: entryStage || undefined,
-            unit: 'meter',
-            notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : '',
-            category_id: selectedMaterialName?.id ?? null,
-            season: newItemSeason,
-            pattern_id: newItemPatternId,
-          });
+          apiItem = await createFabricItem(itemPayload);
         } catch (error) {
           if (!(error instanceof ApiRequestError && error.statusCode === 409)) throw error;
-          apiItem = (await listFabricItems({ search: internalCode, pageSize: 100 })).data.find(
-            (item) => sameText(item.internal_code, internalCode),
-          );
-          if (!apiItem) throw error;
+          apiItem = await createFabricItem({
+            ...itemPayload,
+            internal_code: `${draft.name.trim()}::${internalCode}`,
+            supplier_code: internalCode,
+          });
         }
       }
 
