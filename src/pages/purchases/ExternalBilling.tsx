@@ -27,14 +27,23 @@ interface Edit { price: string; cur: string; qty: string; reason: string; save: 
 /** مركز تسعير وفوترة المصنعية الخارجية: الاستلامات المخزنية المعتمدة غير المفوترة، تسعير كل خدمة بشكل مستقل، ثم الفوترة (XI...). */
 export const ExternalBilling = () => {
   const branch = useBranchPricingCurrency();
+  const [params] = useSearchParams();
+  const statusParamRaw = String(params.get('status') ?? '').trim().toUpperCase();
+  const validStatusParam = ['PENDING', 'PRICED', 'INVOICED', 'EXCLUDED'].includes(statusParamRaw) ? statusParamRaw : '';
   const [lines, setLines] = useState<BillingLine[]>([]), [invoices, setInvoices] = useState<ServiceInvoice[]>([]);
-  const [status, setStatus] = useState(''), [search, setSearch] = useState(''), [supplierId, setSupplierId] = useState('');
+  const [status, setStatus] = useState(validStatusParam), [search, setSearch] = useState(''), [supplierId, setSupplierId] = useState('');
   const [edit, setEdit] = useState<Record<string, Edit>>({}), [sel, setSel] = useState<Set<string>>(new Set());
   const [inv, setInv] = useState({ no: '', date: new Date().toISOString().slice(0, 10), notes: '', attachments: '', ack: false, ackOpening: false });
   const [, setOpening] = useState<Array<{ currency: string; balance: number }>>([]);
   const [tooth, setTooth] = useState<Record<string, string>>({});
   const [tab, setTab] = useScreenState<'lines' | 'invoices' | 'direct'>('tab', 'lines'), [err, setErr] = useState(''), [ok, setOk] = useState(''), [busy, setBusy] = useState(false);
-  const [params] = useSearchParams();
+  useEffect(() => {
+    if (validStatusParam) {
+      setStatus(validStatusParam);
+      setTab('lines');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [validStatusParam]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [showInfo, setShowInfo] = useState(false);
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
@@ -677,6 +686,18 @@ export const ExternalBilling = () => {
             <option value="INVOICED">مفوتر</option>
             <option value="EXCLUDED">مستبعد</option>
           </select>
+          <span
+            data-testid="billing-docs-count"
+            className={`inline-flex h-9 shrink-0 items-center rounded-lg border px-2.5 text-xs font-bold tabular-nums whitespace-nowrap ${
+              status === 'PENDING'
+                ? 'border-amber-200 bg-amber-50 text-amber-900'
+                : status === 'PRICED'
+                  ? 'border-[#D9CEF0] bg-[#F4F1FA] text-[#54349A]'
+                  : 'border-slate-200 bg-slate-50 text-slate-700'
+            }`}
+          >
+            {groups.length} مستند
+          </span>
         </div>
         <div className="hidden h-6 w-px bg-slate-200 lg:block" />
         <div className="flex flex-wrap items-center justify-between gap-2 lg:justify-end">

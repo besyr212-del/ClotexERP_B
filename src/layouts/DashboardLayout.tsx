@@ -647,9 +647,13 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
           >
             <div className="mx-auto flex max-w-[1680px] flex-nowrap items-center gap-2">
               <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto hide-scrollbar">
-                <span className="me-1 inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-[#68657A]">
+                <span
+                  data-testid="header-quick-pins-label"
+                  title="شريط المثبّتات العلوي يعرض الشاشات المثبّتة من لوحة الوصول السريع أو القوائم؛ الإزالة من هنا لا تحذف الاختصار من لوحة الوصول السريع"
+                  className="me-1 inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-[#68657A]"
+                >
                   <Pin className="h-3 w-3 text-[#54349A]" />
-                  مثبّت:
+                  <span>شريط المثبّتات ({visibleBarItems.length}):</span>
                 </span>
                 {visibleBarItems.map((it) => {
                   const Icon = iconOf(it.icon);
@@ -672,8 +676,8 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                         type="button"
                         data-testid={`quick-pin-remove-${it.path}`}
                         onClick={() => void qa.unpinFromBar(it.path)}
-                        title="إلغاء التثبيت"
-                        aria-label={`إلغاء تثبيت ${lbl}`}
+                        title="إزالة من الشريط العلوي (يبقى في الوصول السريع)"
+                        aria-label={`إزالة ${lbl} من الشريط العلوي`}
                         className="rounded-full p-0.5 text-[#9B97AC] transition hover:bg-[#EAE3F6] hover:text-[#54349A]"
                       >
                         <X className="h-3 w-3" />
@@ -687,22 +691,22 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                     onClick={() => setSearchOpen(true)}
                     className="whitespace-nowrap text-[11px] text-[#68657A] underline hover:text-[#54349A]"
                   >
-                    ثبّت شاشاتك المفضلة من القوائم أو البحث السريع
+                    الشريط فارغ — ثبّت أي شاشة من القوائم أو لوحة الوصول السريع
                   </button>
                 )}
-                <span className="ms-1 inline-flex shrink-0 items-center border-s border-[#E5E3EB] ps-2">
-                  <button
-                    type="button"
-                    data-testid="quick-pins-reset"
-                    onClick={() => void qa.reset()}
-                    title="إعادة ضبط الاختصارات المثبتة للافتراضي"
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-transparent px-2 py-0.5 text-[11px] font-medium text-[#68657A] transition hover:border-[#E5E3EB] hover:bg-[#F4F3F8] hover:text-[#242333]"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    إعادة الضبط للافتراضي
-                  </button>
-                </span>
               </div>
+              <span className="inline-flex shrink-0 items-center border-s border-[#E5E3EB] ps-2">
+                <button
+                  type="button"
+                  data-testid="quick-pins-reset"
+                  onClick={() => void qa.reset()}
+                  title="إعادة ضبط شريط المثبّتات العلوي ولوحة الوصول السريع للافتراضي"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-transparent px-2 py-0.5 text-[11px] font-medium text-[#68657A] transition hover:border-[#E5E3EB] hover:bg-[#F4F3F8] hover:text-[#242333]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  إعادة الضبط للافتراضي
+                </button>
+              </span>
             </div>
           </div>
         )}
