@@ -363,7 +363,25 @@ export const Dashboard = () => {
                   {group}
                 </p>
               )}
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
+              <div
+                className={`grid gap-2.5 ${
+                  its.length <= 4
+                    ? 'grid-cols-2 sm:grid-cols-4'
+                    : its.length === 5
+                      ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
+                      : its.length === 6
+                        ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
+                        : its.length === 7
+                          ? 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-7'
+                          : its.length === 8
+                            ? 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-4'
+                            : its.length === 9
+                              ? 'grid-cols-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9'
+                              : its.length === 10
+                                ? 'grid-cols-2 sm:grid-cols-5 lg:grid-cols-5'
+                                : 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-6'
+                }`}
+              >
                 {its.map((it) => {
                   const Icon = iconOf(it.icon);
                   const pinnedOnBar = qa.isBarPinned(it.path);

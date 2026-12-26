@@ -643,60 +643,64 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
             data-testid="header-quick-pins-bar"
             className="hidden border-t border-[#EFEDF4] bg-[#FFFFFF]/80 px-5 py-1.5 lg:block"
           >
-            <div className="mx-auto flex max-w-[1680px] items-center gap-1.5 overflow-x-auto hide-scrollbar">
-              <span className="me-1 inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-[#68657A]">
-                <Pin className="h-3 w-3 text-[#54349A]" />
-                مثبّت:
-              </span>
-              {visibleBarItems.map((it) => {
-                const Icon = iconOf(it.icon);
-                const lbl = resolveQuickLabel(t as never, it);
-                const active = isRouteActive(it.path);
-                return (
-                  <span
-                    key={it.path}
-                    className={`group/chip inline-flex shrink-0 items-center gap-1 rounded-full border py-0.5 pe-1 ps-2.5 text-[11px] font-semibold transition ${
-                      active
-                        ? 'border-[#D9CEF0] bg-[#F4F1FA] text-[#54349A]'
-                        : 'border-[#E5E3EB] bg-white text-[#4C495E] hover:border-[#D9CEF0] hover:bg-[#F4F1FA] hover:text-[#54349A]'
-                    }`}
-                  >
-                    <Link to={it.path} className="inline-flex items-center gap-1.5 whitespace-nowrap py-0.5">
-                      <Icon className="h-3 w-3 shrink-0" />
-                      <span>{lbl}</span>
-                    </Link>
-                    <button
-                      type="button"
-                      data-testid={`quick-pin-remove-${it.path}`}
-                      onClick={() => void qa.unpinFromBar(it.path)}
-                      title="إلغاء التثبيت"
-                      aria-label={`إلغاء تثبيت ${lbl}`}
-                      className="rounded-full p-0.5 text-[#9B97AC] transition hover:bg-[#EAE3F6] hover:text-[#54349A]"
+            <div className="mx-auto flex max-w-[1680px] flex-nowrap items-center gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto hide-scrollbar">
+                <span className="me-1 inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-[#68657A]">
+                  <Pin className="h-3 w-3 text-[#54349A]" />
+                  مثبّت:
+                </span>
+                {visibleBarItems.map((it) => {
+                  const Icon = iconOf(it.icon);
+                  const lbl = resolveQuickLabel(t as never, it);
+                  const active = isRouteActive(it.path);
+                  return (
+                    <span
+                      key={it.path}
+                      className={`group/chip inline-flex shrink-0 items-center gap-1 rounded-full border py-0.5 pe-1 ps-2.5 text-[11px] font-semibold transition ${
+                        active
+                          ? 'border-[#D9CEF0] bg-[#F4F1FA] text-[#54349A]'
+                          : 'border-[#E5E3EB] bg-white text-[#4C495E] hover:border-[#D9CEF0] hover:bg-[#F4F1FA] hover:text-[#54349A]'
+                      }`}
                     >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                );
-              })}
-              {visibleBarItems.length === 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSearchOpen(true)}
-                  className="text-[11px] text-[#68657A] underline hover:text-[#54349A]"
-                >
-                  ثبّت شاشاتك المفضلة من القوائم أو البحث السريع
-                </button>
-              )}
-              <button
-                type="button"
-                data-testid="quick-pins-reset"
-                onClick={() => void qa.reset()}
-                title="إعادة ضبط الاختصارات المثبتة للافتراضي"
-                className="ms-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-transparent px-2 py-0.5 text-[11px] font-medium text-[#68657A] transition hover:border-[#E5E3EB] hover:bg-[#F4F3F8] hover:text-[#242333]"
-              >
-                <RotateCcw className="h-3 w-3" />
-                إعادة الضبط للافتراضي
-              </button>
+                      <Link to={it.path} className="inline-flex items-center gap-1.5 whitespace-nowrap py-0.5">
+                        <Icon className="h-3 w-3 shrink-0" />
+                        <span>{lbl}</span>
+                      </Link>
+                      <button
+                        type="button"
+                        data-testid={`quick-pin-remove-${it.path}`}
+                        onClick={() => void qa.unpinFromBar(it.path)}
+                        title="إلغاء التثبيت"
+                        aria-label={`إلغاء تثبيت ${lbl}`}
+                        className="rounded-full p-0.5 text-[#9B97AC] transition hover:bg-[#EAE3F6] hover:text-[#54349A]"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  );
+                })}
+                {visibleBarItems.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchOpen(true)}
+                    className="whitespace-nowrap text-[11px] text-[#68657A] underline hover:text-[#54349A]"
+                  >
+                    ثبّت شاشاتك المفضلة من القوائم أو البحث السريع
+                  </button>
+                )}
+                <span className="ms-1 inline-flex shrink-0 items-center border-s border-[#E5E3EB] ps-2">
+                  <button
+                    type="button"
+                    data-testid="quick-pins-reset"
+                    onClick={() => void qa.reset()}
+                    title="إعادة ضبط الاختصارات المثبتة للافتراضي"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-transparent px-2 py-0.5 text-[11px] font-medium text-[#68657A] transition hover:border-[#E5E3EB] hover:bg-[#F4F3F8] hover:text-[#242333]"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    إعادة الضبط للافتراضي
+                  </button>
+                </span>
+              </div>
             </div>
           </div>
         )}
