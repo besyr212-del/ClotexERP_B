@@ -147,7 +147,7 @@ export const CartelaQuickInquiryPanel: React.FC<CartelaQuickInquiryPanelProps> =
         return;
       }
 
-      // 2) مسح سيريال كارتيلة (0014) أو باركود لون فرعي (0014-RED / RED)
+      // 2) مسح سيريال كارتيلة (0014) أو باركود لون فرعي (0014-DOT-QA-R1 / DOT-QA-R1)
       const hit = await lookupCartelaScan(token);
       setScanInput('');
       await loadInquiryById(hit.id, {
@@ -226,7 +226,7 @@ export const CartelaQuickInquiryPanel: React.FC<CartelaQuickInquiryPanelProps> =
               <div>
                 <h2 className="text-sm font-black text-[#242333]">المسح المتتالي والاستعلام الفوري عن التوفر</h2>
                 <p className="text-xs text-slate-500">
-                  امسح سيريال الكارتيلة (<span dir="ltr">0014</span>) أو باركود اللون (<span dir="ltr">0014-RED</span>) أو نسخة العهدة (<span dir="ltr">KC...</span>) — الحقل يبقى جاهزاً للمسحة التالية تلقائياً.
+                  امسح سيريال الكارتيلة (<span dir="ltr">0014</span>) أو باركود اللون (<span dir="ltr">0014-DOT-QA-R1</span>) أو نسخة العهدة (<span dir="ltr">KC...</span>) — الحقل يبقى جاهزاً للمسحة التالية تلقائياً.
                 </p>
               </div>
             </div>
@@ -247,7 +247,7 @@ export const CartelaQuickInquiryPanel: React.FC<CartelaQuickInquiryPanelProps> =
                 dir="ltr"
                 value={scanInput}
                 onChange={(e) => setScanInput(e.target.value)}
-                placeholder="0014 / 0014-RED / RED / KC0000001 ..."
+                placeholder="0014 / 0014-DOT-QA-R1 / KC0000001 ..."
                 data-testid="cartela-quick-scan-input"
                 className="w-full rounded-xl border border-[#E5E3EB] bg-[#F8F8FA] py-2.5 pr-9 pl-3 text-left font-mono text-sm font-bold text-[#242333] focus:border-[#54349A] focus:bg-white focus:outline-none"
               />
