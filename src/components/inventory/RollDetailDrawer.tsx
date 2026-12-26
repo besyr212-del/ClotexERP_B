@@ -58,6 +58,35 @@ export function isRollStrictlyAvailableForSale(roll: FabricRollDto): boolean {
   return Number.isFinite(primaryVal) && primaryVal > 1e-6;
 }
 
+export interface UnifiedReservedCount {
+  /** إجمالي الأتواب المعروضة بشارة «محجوز» (غير المعلّقة بفحص الجودة). */
+  total: number;
+  /** أتواب بحالة fabric_rolls.status = 'RESERVED'. */
+  byStatus: number;
+  /** أتواب بحالة AVAILABLE لكن لها حجز نشط في inventory_roll_reservations. */
+  byActiveReservationOnly: number;
+}
+
+/**
+ * مصدر موحّد لعداد «محجوز» يطابق تماماً شارة الصف في الجدول وفلتر الحالة الدقيقة:
+ * يستبعد الأتواب المعلّقة بفحص الجودة (تظهر كـ«فحص جودة»)، ويجمع:
+ * - الأتواب بحالة RESERVED
+ * - الأتواب ذات حجز نشط في inventory_roll_reservations حتى لو بقيت بحالة AVAILABLE.
+ */
+export function countReservedRollsUnified(rolls: FabricRollDto[]): UnifiedReservedCount {
+  let byStatus = 0;
+  let byActiveReservationOnly = 0;
+  for (const r of rolls) {
+    if (r.inspection_hold_ref && String(r.inspection_hold_ref).trim() !== '') continue;
+    if (r.status === 'RESERVED') {
+      byStatus += 1;
+    } else if (r.has_active_reservation) {
+      byActiveReservationOnly += 1;
+    }
+  }
+  return { total: byStatus + byActiveReservationOnly, byStatus, byActiveReservationOnly };
+}
+
 export function getRollDisplayStatusMeta(
   roll: FabricRollDto,
   statusLabels: Record<RollStatus, string>,
@@ -219,11 +248,15 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
 
   useEffect(() => {
     if (!roll) return undefined;
+    document.body.dataset.rollDrawerOpen = '1';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      delete document.body.dataset.rollDrawerOpen;
+      window.removeEventListener('keydown', onKey);
+    };
   }, [roll, onClose]);
 
   useEffect(() => {
@@ -264,7 +297,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex justify-end bg-slate-950/35 backdrop-blur-[1px]"
+      className="fixed inset-0 z-[1200] flex justify-end bg-slate-950/35 backdrop-blur-[1px]"
       role="dialog"
       aria-modal="true"
       aria-label={`تفاصيل التوب ${roll.barcode}`}

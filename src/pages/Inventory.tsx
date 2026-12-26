@@ -7,7 +7,7 @@ import {
   Eye, Printer,
   Package, Ruler, Weight, FileSpreadsheet,
   ArrowUp, ArrowDown, Barcode, X, Loader2, FileText, Layers, Check,
-  AlertTriangle, HelpCircle, SlidersHorizontal, Scale, MoveRight,
+  AlertTriangle, HelpCircle, SlidersHorizontal, Scale, MoveRight, History,
 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -51,8 +51,10 @@ import { listPatterns, SEASON_LABELS, type FabricPattern } from '../lib/api/seas
 import { RepairVoidedPurchaseRollsButton } from '../components/purchases/RepairVoidedPurchaseRollsButton';
 import { SoldMaterialsReportModal } from '../components/inventory/SoldMaterialsReportModal';
 import { RollTaxonomySearchResults } from '../components/inventory/RollTaxonomySearchResults';
+import { RollBulkStatusAuditModal } from '../components/inventory/RollBulkStatusModal';
 import {
   RollDetailDrawer,
+  countReservedRollsUnified,
   getRollDisplayStatusMeta,
   getRollLockedUnitInfo,
   isRollStrictlyAvailableForSale,
@@ -901,6 +903,8 @@ export const Inventory = () => {
     return { count: total, meters, meterRolls, kg, kgRolls, totalPhysicalKg };
   }, [rolls, total]);
   const availabilitySummary = useMemo(() => summarizeRollAvailability(rolls), [rolls]);
+  // عداد «محجوز» الموحّد: يطابق شارة الصف وفلتر الحالة الدقيقة (RESERVED + الحجوزات النشطة غير المعلّقة بفحص)
+  const reservedSummary = useMemo(() => countReservedRollsUnified(rolls), [rolls]);
   const draftSaleRollCount = useMemo(
     () => rolls.filter((roll) => isRollInDraftSalesInvoice(roll)).length,
     [rolls],
@@ -912,6 +916,15 @@ export const Inventory = () => {
    const { user: permUser } = usePermissions();
    const canSeeCost = canSeeInventoryCostUser(permUser);
    const canEditRolls = Boolean(permUser && permUser.role !== 'viewer');
+   const canBulkStatus = Boolean(
+     permUser && (
+       permUser.role === 'admin'
+       || (permUser.permMode === 'CUSTOM'
+         ? (permUser.permMatrix ?? []).includes('p:inventory.rolls.edit')
+         : permUser.permissions.includes('inventory.manage') || (permUser.permMatrix ?? []).includes('p:inventory.rolls.edit'))
+     ),
+   );
+   const [bulkAuditOpen, setBulkAuditOpen] = useState(false);
    const [filterMissingCost, setFilterMissingCost] = useState(() => searchParams.get('missingCost') === 'true');
    const [serverMissingCostCount, setServerMissingCostCount] = useState<number | null>(null);
    type ExplainTarget =
@@ -1380,6 +1393,19 @@ return (
             <Printer className="h-3.5 w-3.5 text-[#5A5670]" />
             <span className="hidden sm:inline">{t('main.printA4Button')}</span>
           </button>
+          {canBulkStatus && (
+            <button
+              type="button"
+              data-testid="btn-open-bulk-audit"
+              onClick={() => setBulkAuditOpen(true)}
+              aria-label="سجل التعطيل وإعادة التفعيل"
+              title="سجل التعطيل وإعادة التفعيل (للمخوّلين إدارياً)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-2.5 py-1.5 text-xs font-bold text-[#5A5670] transition hover:bg-[#F8F8FA] hover:text-[#242333]"
+            >
+              <History className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">سجل التعطيل</span>
+            </button>
+          )}
           {canEditRolls && (
             <button
               type="button"
@@ -1469,11 +1495,15 @@ return (
               <HelpCircle className="h-3.5 w-3.5" />
             </button>
           </div>
-          {availabilitySummary.rolls.reserved > 0 && (
+          {reservedSummary.total > 0 && (
             <>
               <span className="hidden h-3.5 w-px bg-[#E5E3EB] sm:inline-block" />
-              <span className="rounded-md bg-[#F4F1FA] px-2 py-0.5 text-[11px] font-bold text-[#54349A] tabular-nums">
-                محجوز: {availabilitySummary.rolls.reserved}
+              <span
+                data-testid="summary-reserved-count"
+                title={`يشمل: ${reservedSummary.byStatus} بحالة RESERVED + ${reservedSummary.byActiveReservationOnly} بحجز نشط على حالة AVAILABLE (مطابق لشارة الصف في الجدول)`}
+                className="rounded-md bg-[#F4F1FA] px-2 py-0.5 text-[11px] font-bold text-[#54349A] tabular-nums"
+              >
+                محجوز: {reservedSummary.total}
               </span>
             </>
           )}
@@ -2187,6 +2217,11 @@ return (
       )}
 
 
+      <RollBulkStatusAuditModal
+        open={bulkAuditOpen}
+        onClose={() => setBulkAuditOpen(false)}
+      />
+
       {/* Excel import modal */}
       <StockExcelImportModal
         open={excelImportOpen}
@@ -2242,7 +2277,12 @@ return (
               formula="العدد = عدد الأتواب المطابقة للفلاتر النشطة (بعد استبعاد المكرّر حسب معرّف التوب)"
               breakdown={[
                 { label: 'أتواب فعلية (متاح + محجوز بطول موجب)', value: `${availabilitySummary.rolls.physical.toLocaleString('en-US')} توب` },
-                { label: 'أتواب محجوزة', value: `${availabilitySummary.rolls.reserved.toLocaleString('en-US')} توب`, emphasis: 'accent' },
+                {
+                  label: 'أتواب محجوزة (موحد)',
+                  value: `${reservedSummary.total.toLocaleString('en-US')} توب`,
+                  emphasis: 'accent',
+                  note: `${reservedSummary.byStatus} بحالة RESERVED + ${reservedSummary.byActiveReservationOnly} بحجز نشط (inventory_roll_reservations) على حالة AVAILABLE`,
+                },
                 { label: 'أتواب متاحة للبيع', value: `${availabilitySummary.rolls.available.toLocaleString('en-US')} توب`, emphasis: 'positive' },
                 ...(draftSaleRollCount > 0 ? [{ label: 'ضمن مسودات بيع غير مؤكدة', value: `${draftSaleRollCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const }] : []),
                 ...(serverMissingCostCount !== null ? [{ label: 'أتواب بلا تكلفة (unit_cost فارغة أو ≤ 0)', value: `${serverMissingCostCount.toLocaleString('en-US')} توب`, sensitive: true, emphasis: 'warning' as const }] : []),
@@ -2307,8 +2347,8 @@ return (
               formattedValue={`${availabilitySummary.rolls.available.toLocaleString('en-US')} توب · ${availabilitySummary.meters.available.toFixed(2)} م`}
               unitLabel={availabilitySummary.kg.available > 0 ? `· ${availabilitySummary.kg.available.toFixed(2)} كغ` : undefined}
               scopeLabel={scopeLabel}
-              sourceLabel="محسوب عبر summarizeRollAvailability المطابق لخدمة inventoryAvailabilityService بالخادم، مع استبعاد الحالات غير الصالحة للبيع وأتواب الطول الصفري."
-              formula="المتاح = الفعلي (AVAILABLE + RESERVED) − المحجوز (RESERVED)"
+              sourceLabel="العداد الموحّد لـ«محجوز» يطابق شارة الصف وفلتر الحالة الدقيقة (حالة RESERVED + الحجوزات النشطة في inventory_roll_reservations غير المعلّقة بفحص). الأوزان والأمتار المجمّعة تُحسب عبر summarizeRollAvailability المطابق لـ inventoryAvailabilityService."
+              formula="المحجوز (موحد) = RESERVED + حجوزات نشطة على AVAILABLE (بلا فحص جودة)"
               breakdown={[
                 {
                   label: 'الرصيد الفعلي',
@@ -2316,10 +2356,10 @@ return (
                   note: 'الأتواب بحالة AVAILABLE أو RESERVED وبكمية موجبة',
                 },
                 {
-                  label: 'المحجوز',
-                  value: `${availabilitySummary.rolls.reserved.toLocaleString('en-US')} توب · ${availabilitySummary.meters.reserved.toFixed(2)} م${availabilitySummary.kg.reserved > 0 ? ` · ${availabilitySummary.kg.reserved.toFixed(2)} كغ` : ''}`,
+                  label: 'المحجوز (موحد مع الجدول)',
+                  value: `${reservedSummary.total.toLocaleString('en-US')} توب`,
                   emphasis: 'accent',
-                  note: 'مخصّص لطلبات/حجوزات نشطة',
+                  note: `${reservedSummary.byStatus} بحالة RESERVED + ${reservedSummary.byActiveReservationOnly} بحجز نشط على AVAILABLE (مقابل ${availabilitySummary.rolls.reserved} بحالة RESERVED فقط في summarizeRollAvailability)`,
                 },
                 {
                   label: 'المتاح للبيع',
