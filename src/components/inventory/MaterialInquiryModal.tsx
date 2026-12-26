@@ -49,17 +49,11 @@ function buildBuckets(rolls: FabricRollDto[], pick: (roll: FabricRollDto) => str
   const out: Bucket[] = [...groups.entries()].map(([label, list]) => ({
     key: label, label, rollCount: list.length, totalMeters: list.reduce((a, x) => a + rollMeters(x), 0), av: summarizeRollAvailability(list),
   }));
-  return out.sort((a, b) => b.totalMeters - a.totalMeters || b.av.kg.physical - a.av.kg.physical);
+  return out.sort((a, b) => b.totalMeters - a.totalMeters);
 }
 
-/** رقم الكمية الظاهر: يعرض الوحدتين (م و كغ) معاً عند وجود كلتيهما دون إسقاط إحداهما. */
-const fmtKg = (kg: number) => Number(kg.toFixed(2)).toString();
-const qty = (m: number, kg: number) => {
-  const parts: string[] = [];
-  if (m > 0) parts.push(`${m.toFixed(2)} م`);
-  if (kg > 0) parts.push(`${fmtKg(kg)} كغ`);
-  return parts.length > 0 ? parts.join(' · ') : '0.00 م';
-};
+/** رقم الكمية الظاهر: أمتار، وإن كانت كلها أتواب وزن فبالكيلو. */
+const qty = (m: number, kg: number) => (m > 0 || kg <= 0 ? `${m.toFixed(2)} م` : `${kg.toFixed(1)} كغ`);
 
 export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
   const [bulkInqOpen, setBulkInqOpen] = useState(false);
@@ -651,7 +645,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                 <div><span className="text-slate-500">{t('roll.material')}: </span><span className="font-bold">{exactRoll.item_name || '—'}</span></div>
                 <div><span className="text-slate-500">{t('roll.code')}: </span><span className="font-mono font-bold">{displayItemCode(exactRoll.internal_code, exactRoll.supplier_code_item) || '—'}</span></div>
                 <div><span className="text-slate-500">{t('roll.color')}: </span><span className="font-bold">{exactRoll.color_name_ar || '—'}</span></div>
-                <div><span className="text-slate-500">{exactRoll.entry_basis === 'WEIGHT' ? 'الوزن (كغ)' : t('roll.meters')}: </span><span className="font-mono font-bold">{exactRoll.entry_basis === 'WEIGHT' ? `${fmtKg(Number(exactRoll.actual_weight_kg ?? exactRoll.calculated_weight_kg ?? exactRoll.length_m ?? 0) || 0)} كغ` : `${rollMeters(exactRoll).toFixed(2)} م`}</span></div>
+                <div><span className="text-slate-500">{t('roll.meters')}: </span><span className="font-mono font-bold">{exactRoll.entry_basis === 'WEIGHT' ? '—' : rollMeters(exactRoll).toFixed(2)}</span></div>
                 <div><span className="text-slate-500">{t('roll.status')}: </span><span className={`font-bold ${exactRoll.status === 'RESERVED' ? 'text-amber-700' : 'text-emerald-700'}`}>{exactRoll.status === 'RESERVED' ? 'محجوز — غير متاح للبيع' : exactRoll.status === 'AVAILABLE' ? 'متاح للبيع' : exactRoll.status}</span></div>
                 <div><span className="text-slate-500">{t('roll.warehouse')}: </span><span className="font-bold">{exactRoll.warehouse_name || '—'}</span></div>
               </div>
@@ -852,9 +846,6 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                       count: allStockRolls.length,
                       meters: summarizeRollAvailability(allStockRolls).meters.available.toFixed(2),
                     })}
-                    {summarizeRollAvailability(allStockRolls).kg.available > 0
-                      ? ` · ${fmtKg(summarizeRollAvailability(allStockRolls).kg.available)} كغ`
-                      : ''}
                   </p>
                   {allStockRolls.length === 0 ? (
                     <p className="text-sm text-slate-500">{t('detail.allStockEmpty')}</p>
@@ -916,9 +907,7 @@ const BucketTable: React.FC<{
   activeValue: string | null;
   onPick: (value: string) => void;
   mono?: boolean;
-}> = ({ title, firstColLabel, rollsLabel, metersLabel, buckets, activeValue, onPick, mono }) => {
-  const hasKg = buckets.some((b) => b.av.kg.physical > 0 || b.av.kg.reserved > 0 || b.av.kg.available > 0);
-  return (
+}> = ({ title, firstColLabel, rollsLabel, metersLabel, buckets, activeValue, onPick, mono }) => (
   <div className="overflow-hidden rounded-lg border border-slate-200">
     <p className="border-b border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-black text-slate-600">{title}</p>
     <table className="w-full text-xs">
@@ -926,7 +915,7 @@ const BucketTable: React.FC<{
         <tr className="bg-slate-50/70 text-slate-500 font-bold">
           <th className="px-2 py-1 text-right">{firstColLabel}</th>
           <th className="px-2 py-1 text-right">{rollsLabel}</th>
-          <th className="px-2 py-1 text-right">{hasKg ? 'الكمية (م · كغ)' : metersLabel}</th>
+          <th className="px-2 py-1 text-right">{metersLabel}</th>
           <th className="px-2 py-1 text-right text-amber-700">محجوز</th>
           <th className="px-2 py-1 text-right text-emerald-700">متاح</th>
         </tr>
@@ -950,5 +939,4 @@ const BucketTable: React.FC<{
       </tbody>
     </table>
   </div>
-  );
-};
+);
