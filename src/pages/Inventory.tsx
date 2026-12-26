@@ -905,6 +905,25 @@ export const Inventory = () => {
   const availabilitySummary = useMemo(() => summarizeRollAvailability(rolls), [rolls]);
   // عداد «محجوز» الموحّد: يطابق شارة الصف وفلتر الحالة الدقيقة (RESERVED + الحجوزات النشطة غير المعلّقة بفحص)
   const reservedSummary = useMemo(() => countReservedRollsUnified(rolls), [rolls]);
+  // عداد «المتاح للبيع» الصارم: يطابق العرض الافتراضي isRollStrictlyAvailableForSale تماماً
+  const strictAvailableSummary = useMemo(() => {
+    let count = 0;
+    let meters = 0;
+    let kg = 0;
+    let inspectionHoldCount = 0;
+    for (const r of rolls) {
+      if (r.inspection_hold_ref && String(r.inspection_hold_ref).trim() !== '') {
+        inspectionHoldCount += 1;
+        continue;
+      }
+      if (!isRollStrictlyAvailableForSale(r)) continue;
+      count += 1;
+      const u = getRollLockedUnitInfo(r);
+      if (u.unit === 'meter') meters += u.qty ?? 0;
+      else if (u.unit === 'kg') kg += u.qty ?? 0;
+    }
+    return { count, meters, kg, inspectionHoldCount };
+  }, [rolls]);
   const draftSaleRollCount = useMemo(
     () => rolls.filter((roll) => isRollInDraftSalesInvoice(roll)).length,
     [rolls],
@@ -2283,7 +2302,13 @@ return (
                   emphasis: 'accent',
                   note: `${reservedSummary.byStatus} بحالة RESERVED + ${reservedSummary.byActiveReservationOnly} بحجز نشط (inventory_roll_reservations) على حالة AVAILABLE`,
                 },
-                { label: 'أتواب متاحة للبيع', value: `${availabilitySummary.rolls.available.toLocaleString('en-US')} توب`, emphasis: 'positive' },
+                {
+                  label: 'أتواب متاحة للبيع (صارم)',
+                  value: `${strictAvailableSummary.count.toLocaleString('en-US')} توب`,
+                  emphasis: 'positive',
+                  note: 'AVAILABLE فقط بلا حجز نشط وبلا تعليق فحص جودة وبكمية موجبة (مطابق للعرض الافتراضي)',
+                },
+                ...(strictAvailableSummary.inspectionHoldCount > 0 ? [{ label: 'معلّقة بفحص الجودة', value: `${strictAvailableSummary.inspectionHoldCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const }] : []),
                 ...(draftSaleRollCount > 0 ? [{ label: 'ضمن مسودات بيع غير مؤكدة', value: `${draftSaleRollCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const }] : []),
                 ...(serverMissingCostCount !== null ? [{ label: 'أتواب بلا تكلفة (unit_cost فارغة أو ≤ 0)', value: `${serverMissingCostCount.toLocaleString('en-US')} توب`, sensitive: true, emphasis: 'warning' as const }] : []),
               ]}
@@ -2302,12 +2327,12 @@ return (
               formattedValue={stats.meters.toFixed(2)}
               unitLabel="م"
               scopeLabel={scopeLabel}
-              sourceLabel="مجموع طول الأتواب المترية الظاهرة حالياً. تُستبعد الأتواب المُدخلة بالوزن (entry_basis = WEIGHT) لأن طولها مشتق وليس قياساً فعلياً."
-              formula="إجمالي الأمتار = Σ length_m للأتواب حيث entry_basis ≠ WEIGHT"
+              sourceLabel="مجموع طول الأتواب بوحدة البيع المترية الظاهرة حالياً. تُستبعد الأتواب المباعة بالكيلو (entry_basis = WEIGHT أو unit = kg)."
+              formula="إجمالي الأمتار = Σ length_m للأتواب المثبتة بوحدة المتر"
               breakdown={[
                 { label: 'الأمتار الفعلية (متاح + محجوز)', value: `${availabilitySummary.meters.physical.toFixed(2)} م` },
                 { label: 'الأمتار المحجوزة', value: `${availabilitySummary.meters.reserved.toFixed(2)} م`, emphasis: 'accent' },
-                { label: 'الأمتار المتاحة للبيع', value: `${availabilitySummary.meters.available.toFixed(2)} م`, emphasis: 'positive' },
+                { label: 'الأمتار المتاحة للبيع (صارم)', value: `${strictAvailableSummary.meters.toFixed(2)} م`, emphasis: 'positive', note: 'AVAILABLE فقط بلا حجز نشط وبلا فحص جودة' },
                 ...(weightRollCount > 0 ? [{ label: 'أتواب وزنية مستبعدة من الأمتار', value: `${weightRollCount.toLocaleString('en-US')} توب`, note: 'تُتابع بالكيلوغرام فقط' }] : []),
               ]}
               canSeeCost={canSeeCost}
@@ -2344,11 +2369,11 @@ return (
               onClose={() => setExplainTarget(null)}
               title="تفسير ملخص التوفر والرصيد"
               valueLabel={`المتاح للبيع (${SCOPE_LABELS[inventoryScope]})`}
-              formattedValue={`${availabilitySummary.rolls.available.toLocaleString('en-US')} توب · ${availabilitySummary.meters.available.toFixed(2)} م`}
-              unitLabel={availabilitySummary.kg.available > 0 ? `· ${availabilitySummary.kg.available.toFixed(2)} كغ` : undefined}
+              formattedValue={`${strictAvailableSummary.count.toLocaleString('en-US')} توب · ${strictAvailableSummary.meters.toFixed(2)} م`}
+              unitLabel={strictAvailableSummary.kg > 0 ? `· ${strictAvailableSummary.kg.toFixed(2)} كغ` : undefined}
               scopeLabel={scopeLabel}
-              sourceLabel="العداد الموحّد لـ«محجوز» يطابق شارة الصف وفلتر الحالة الدقيقة (حالة RESERVED + الحجوزات النشطة في inventory_roll_reservations غير المعلّقة بفحص). الأوزان والأمتار المجمّعة تُحسب عبر summarizeRollAvailability المطابق لـ inventoryAvailabilityService."
-              formula="المحجوز (موحد) = RESERVED + حجوزات نشطة على AVAILABLE (بلا فحص جودة)"
+              sourceLabel="العداد الصارم لـ«المتاح للبيع» يطابق العرض الافتراضي (isRollStrictlyAvailableForSale)، والعداد الموحّد لـ«محجوز» يطابق شارة الصف وفلتر الحالة الدقيقة (RESERVED + الحجوزات النشطة غير المعلّقة بفحص)."
+              formula="المتاح (صارم) = AVAILABLE فقط − الحجوزات النشطة − فحص الجودة − الكميات الصفرية"
               breakdown={[
                 {
                   label: 'الرصيد الفعلي',
@@ -2362,11 +2387,12 @@ return (
                   note: `${reservedSummary.byStatus} بحالة RESERVED + ${reservedSummary.byActiveReservationOnly} بحجز نشط على AVAILABLE (مقابل ${availabilitySummary.rolls.reserved} بحالة RESERVED فقط في summarizeRollAvailability)`,
                 },
                 {
-                  label: 'المتاح للبيع',
-                  value: `${availabilitySummary.rolls.available.toLocaleString('en-US')} توب · ${availabilitySummary.meters.available.toFixed(2)} م${availabilitySummary.kg.available > 0 ? ` · ${availabilitySummary.kg.available.toFixed(2)} كغ` : ''}`,
+                  label: 'المتاح للبيع (صارم)',
+                  value: `${strictAvailableSummary.count.toLocaleString('en-US')} توب · ${strictAvailableSummary.meters.toFixed(2)} م${strictAvailableSummary.kg > 0 ? ` · ${strictAvailableSummary.kg.toFixed(2)} كغ` : ''}`,
                   emphasis: 'positive',
-                  note: 'الأتواب بحالة AVAILABLE فقط',
+                  note: 'مطابق للعرض الافتراضي (AVAILABLE فقط بلا حجز نشط وبلا فحص جودة وبكمية موجبة)',
                 },
+                ...(strictAvailableSummary.inspectionHoldCount > 0 ? [{ label: 'معلّقة بفحص الجودة', value: `${strictAvailableSummary.inspectionHoldCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const, note: 'مستبعدة من المتاح للبيع حتى قرار الفحص' }] : []),
                 ...(draftSaleRollCount > 0 ? [{ label: 'أتواب مرتبطة بمسودات بيع', value: `${draftSaleRollCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const, note: 'لا تُخصم نهائياً قبل اعتماد الفاتورة' }] : []),
                 ...(serverMissingCostCount !== null ? [{ label: 'أتواب بلا تكلفة ضمن النطاق', value: `${serverMissingCostCount.toLocaleString('en-US')} توب`, sensitive: true, emphasis: 'warning' as const }] : []),
               ]}
