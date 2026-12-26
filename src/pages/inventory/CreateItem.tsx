@@ -608,16 +608,17 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           setServerItemUnitLock({ basis: 'weight', label: 'من بيانات الصنف المسجّل' });
           return;
         }
-        if (unit === 'meter') {
-          setServerItemUnitLock({ basis: 'length', label: 'من بيانات الصنف المسجّل' });
+        const rollsRes = await listFabricRolls({ itemId: match.id, pageSize: 200 }).catch(() => null);
+        if (cancelled) return;
+        const rolls = rollsRes?.data ?? [];
+        if (!rollsRes || rolls.length === 0) {
+          setServerItemUnitLock(null);
           return;
         }
-        const rollsRes = await listFabricRolls({ itemId: match.id, pageSize: 1 }).catch(() => null);
-        if (cancelled) return;
-        const firstRoll = rollsRes?.data?.[0];
-        if (firstRoll?.entry_basis === 'WEIGHT') {
+        const bases = rolls.map((r) => String(r.entry_basis ?? '').trim().toUpperCase());
+        if (bases.every((b) => b === 'WEIGHT')) {
           setServerItemUnitLock({ basis: 'weight', label: 'حسب أتواب الصنف المسجّلة' });
-        } else if (firstRoll?.entry_basis === 'LENGTH') {
+        } else if (bases.every((b) => b === 'LENGTH')) {
           setServerItemUnitLock({ basis: 'length', label: 'حسب أتواب الصنف المسجّلة' });
         } else {
           setServerItemUnitLock(null);
