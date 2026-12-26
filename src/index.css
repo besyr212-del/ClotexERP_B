@@ -1,58 +1,63 @@
 @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;500;600;700&family=Tajawal:wght@300;400;500;700;800&family=Noto+Naskh+Arabic:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&display=swap');
 @import "tailwindcss";
 
-/* قيم افتراضية قبل تهيئة React — مطابقة ثيم إنديجو / نهاري */
+/* قيم افتراضية قبل تهيئة React — هوية كلوتكس الفاتحة N-0265 */
 :root {
-  --ui-accent: #5b34a3;
-  --ui-accent-hover: #4c2a8a;
-  --ui-accent-muted: #7a4dc7;
-  --ui-accent-soft-bg: #f1ebfb;
-  --ui-accent-soft-bg-strong: #e6dcf8;
-  --ui-accent-border: #d8c9f3;
-  --ui-logo-bg: #5b34a3;
-  --ui-nav-active-bg: #ece4fa;
-  --ui-nav-active-text: #3e1f78;
-  --ui-nav-active-border: #cdb8ef;
-  --ui-nav-active-icon: #5b34a3;
-  --ui-dropdown-hover-bg: #f1ebfb;
-  --ui-mobile-accent-border: #5b34a3;
-  --surface-header: #ffffff;
-  --surface-muted-nav: #f8f6ff;
-  --surface-mobile-shell: #f8f6ff;
-  --border-default: #e6e0f5;
-  --border-subtle: #f0ecfa;
-  --page-bg: #f5f3fe;
-  --text-primary: #1b1238;
-  --text-muted: #6b6485;
-  --text-heading: #1f1442;
-  --scrollbar-track: #f0ecfa;
-  --scrollbar-thumb: #c9bde6;
+  --ui-accent: #54349A;
+  --ui-accent-hover: #462A84;
+  --ui-accent-muted: #6E4DB8;
+  --ui-accent-soft-bg: #F4F1FA;
+  --ui-accent-soft-bg-strong: #EAE3F6;
+  --ui-accent-border: #D9CEF0;
+  --ui-gold: #B48B43;
+  --ui-gold-soft: #FBF6EC;
+  --ui-logo-bg: #54349A;
+  --ui-nav-active-bg: #F0EBF9;
+  --ui-nav-active-text: #3D2275;
+  --ui-nav-active-border: #D5C9EE;
+  --ui-nav-active-icon: #54349A;
+  --ui-dropdown-hover-bg: #F5F2FB;
+  --ui-mobile-accent-border: #54349A;
+  --surface-header: rgba(255, 255, 255, 0.90);
+  --surface-muted-nav: #F4F3F8;
+  --surface-table-header: #F4F3F8;
+  --surface-mobile-shell: #FFFFFF;
+  --border-default: #E5E3EB;
+  --border-subtle: #EFEDF4;
+  --page-bg: #F8F8FA;
+  --text-primary: #242333;
+  --text-muted: #68657A;
+  --text-heading: #242333;
+  --scrollbar-track: #F1EFF6;
+  --scrollbar-thumb: #C9C4D6;
+  --radius-card: 12px;
+  --radius-btn: 9px;
   --ui-font-family: "Cairo", ui-sans-serif, system-ui, sans-serif;
   --ui-font-weight: 450;
   --ui-letter-spacing: 0em;
-  --surface-card: #ffffff;
-  --surface-card-muted: #f1f5f9;
-  --surface-input: #ffffff;
-  --surface-hover: #f8fafc;
-  --surface-table-row: #ffffff;
-  --surface-table-row-alt: #f8fafc;
-  --surface-summary-gradient-end: #eff6ff;
+  --surface-card: #FFFFFF;
+  --surface-card-muted: #F4F3F8;
+  --surface-input: #FFFFFF;
+  --surface-hover: #F6F5FA;
+  --surface-table-row: #FFFFFF;
+  --surface-table-row-alt: #FAF9FC;
+  --surface-summary-gradient-end: #F4F1FA;
 }
 
 @theme {
   --font-sans: var(--ui-font-family), ui-sans-serif, system-ui, sans-serif;
-  /* الهوية البصرية الجديدة: سلّم «indigo» صار بنفسجي CLOTEX (يشمل كل الواجهات تلقائياً)؛ لوحات الإدارة تستخدم متغيراتها الخاصة (.cx-dash) فلا تتأثر */
-  --color-indigo-50: #f6f2fd;
-  --color-indigo-100: #ebe3f9;
-  --color-indigo-200: #d9cbf3;
-  --color-indigo-300: #bda5ea;
-  --color-indigo-400: #9b78da;
-  --color-indigo-500: #7a4dc7;
-  --color-indigo-600: #5b34a3;
-  --color-indigo-700: #4c2a8a;
-  --color-indigo-800: #3d2170;
-  --color-indigo-900: #2e1856;
-  --color-indigo-950: #1d0e45;
+  /* هوية CLOTEX الفاتحة N-0265: بنفسجي أساسي #54349A */
+  --color-indigo-50: #F4F1FA;
+  --color-indigo-100: #EAE3F6;
+  --color-indigo-200: #D9CEF0;
+  --color-indigo-300: #BCA9E3;
+  --color-indigo-400: #9579CF;
+  --color-indigo-500: #6E4DB8;
+  --color-indigo-600: #54349A;
+  --color-indigo-700: #462A84;
+  --color-indigo-800: #38216B;
+  --color-indigo-900: #2A1952;
+  --color-indigo-950: #1C103A;
 }
 
 @layer base {
@@ -62,14 +67,29 @@
     letter-spacing: var(--ui-letter-spacing);
     font-optical-sizing: auto;
     text-rendering: optimizeLegibility;
+    color-scheme: light;
   }
 
   body {
     @apply antialiased;
     background-color: var(--page-bg);
     color: var(--text-primary);
-    transition: background-color 0.25s ease, color 0.2s ease;
+    transition: background-color 0.2s ease, color 0.15s ease;
   }
+}
+
+.cx-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* كثافة الجداول المختصرة N-0265 */
+html[data-density='compact'] main table th {
+  padding-top: 0.4rem !important;
+  padding-bottom: 0.4rem !important;
+}
+html[data-density='compact'] main table td {
+  padding-top: 0.375rem !important;
+  padding-bottom: 0.375rem !important;
 }
 
 @layer utilities {

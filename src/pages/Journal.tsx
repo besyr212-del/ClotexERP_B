@@ -3,7 +3,8 @@ import { useLiveRefresh } from '../lib/liveSync';
 import { fmtDate } from '../lib/dateFormat';
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Search, Filter, Plus, RefreshCw, X, Trash2 } from 'lucide-react';
+import { Search, Filter, Plus, RefreshCw, X, Trash2, ExternalLink } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import {
   fetchJournalLines,
   fetchGlPostingAccounts,
@@ -23,10 +24,39 @@ const SOURCE_TYPE_KEYS: Record<string, string> = {
   RETURN_INVOICE_REVERSAL: 'sourceType.returnInvoiceReversal',
   PAYROLL_ACCRUAL: 'sourceType.payrollAccrual',
   PAYROLL_PAYMENT: 'sourceType.payrollPayment',
+  PAYROLL_PAYMENT_REVERSAL: 'sourceType.payrollPaymentReversal',
   PAYROLL_REVERSAL: 'sourceType.payrollReversal',
   MANUAL: 'sourceType.manual',
   OPENING: 'sourceType.opening',
   SYSTEM: 'sourceType.system',
+  SALES_INVOICE: 'sourceType.salesInvoice',
+  SALES_INVOICE_REVERSAL: 'sourceType.salesInvoiceReversal',
+  PURCHASE_INVOICE: 'sourceType.purchaseInvoice',
+  PURCHASE_INVOICE_REVERSAL: 'sourceType.purchaseInvoiceReversal',
+  CUSTOMER_DISCOUNT: 'sourceType.customerDiscount',
+  CUSTOMER_DISCOUNT_REVERSAL: 'sourceType.customerDiscountReversal',
+  OPERATING_EXPENSE: 'sourceType.operatingExpense',
+  OPERATING_EXPENSE_REVERSAL: 'sourceType.operatingExpenseReversal',
+  EXTERNAL_JOB_FEE: 'sourceType.externalJobFee',
+  EXTERNAL_JOB_FEE_REVERSAL: 'sourceType.externalJobFeeReversal',
+  EXTERNAL_JOB_FEE_ADJUSTMENT: 'sourceType.externalJobFeeAdjustment',
+  OPENING_CHECK_DEPOSIT: 'sourceType.openingCheckDeposit',
+  OPENING_CHECK_RETURN: 'sourceType.openingCheckReturn',
+  CHECK_DEPOSIT: 'sourceType.checkDeposit',
+  CHECK_RETURN: 'sourceType.checkReturn',
+  EXTERNAL_COMPENSATION: 'sourceType.externalCompensation',
+  EXTERNAL_COMPENSATION_REVERSAL: 'sourceType.externalCompensationReversal',
+  PARTNER_TXN: 'sourceType.partnerTxn',
+  PARTNER_TXN_REVERSAL: 'sourceType.partnerTxnReversal',
+  CUSTODY_SETTLEMENT: 'sourceType.custodySettlement',
+  CUSTODY_SETTLEMENT_REVERSAL: 'sourceType.custodySettlementReversal',
+  CHEQUE_POLICY_V2_MIGRATION: 'sourceType.chequePolicyV2Migration',
+  CUSTOMER_ADVANCE_RECLASS: 'sourceType.customerAdvanceReclass',
+  CHECK_FEE: 'sourceType.checkFee',
+  INVENTORY_WASTE: 'sourceType.inventoryWaste',
+  INVENTORY_WASTE_REVERSAL: 'sourceType.inventoryWasteReversal',
+  INVENTORY_OPENING: 'sourceType.inventoryOpening',
+  INVENTORY_OPENING_REVERSAL: 'sourceType.inventoryOpeningReversal',
 };
 
 type DraftLine = { glAccountId: string; debit: string; credit: string; lineDesc: string };
@@ -280,55 +310,69 @@ export const Journal = () => {
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-right text-sm">
-            <thead className="bg-slate-800 text-slate-100 font-medium">
+            <thead className="bg-[#F4F3F8] text-[#4C495E] font-semibold border-b border-[#E5E3EB]">
               <tr>
-                <th className="px-6 py-4">{t('table.entryNo')}</th>
-                <th className="px-6 py-4">{t('table.date')}</th>
-                <th className="px-6 py-4">{t('table.source')}</th>
-                <th className="px-6 py-4">{t('table.account')}</th>
-                <th className="px-6 py-4">{t('table.party')}</th>
-                <th className="px-6 py-4">{t('table.description')}</th>
-                <th className="px-6 py-4 text-left">{t('table.debit')}</th>
-                <th className="px-6 py-4 text-left">{t('table.credit')}</th>
-                <th className="px-6 py-4">{t('table.currency')}</th>
+                <th className="px-5 py-3.5">{t('table.entryNo')}</th>
+                <th className="px-5 py-3.5">{t('table.date')}</th>
+                <th className="px-5 py-3.5">{t('table.source')}</th>
+                <th className="px-5 py-3.5">{t('table.account')}</th>
+                <th className="px-5 py-3.5">{t('table.party')}</th>
+                <th className="px-5 py-3.5">{t('table.description')}</th>
+                <th className="px-5 py-3.5 text-left">{t('table.debit')}</th>
+                <th className="px-5 py-3.5 text-left">{t('table.credit')}</th>
+                <th className="px-4 py-3.5">{t('table.currency')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-[#EFEDF4]">
               {!loading && sortedLines.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-6 py-12 text-center text-slate-500">
+                  <td colSpan={9} className="px-6 py-12 text-center text-[#68657A]">
                     {t('table.empty')}
                   </td>
                 </tr>
               ) : (
                 sortedLines.map((line, idx) => {
                   const isSameEntry = idx > 0 && sortedLines[idx - 1].entry_id === line.entry_id;
+                  const srcPath = routeForSource(line.source_type, line.source_id);
+                  const canOpenSrc = srcPath && canAccessRoute(user, srcPath.split('?')[0]);
                   return (
                     <tr
                       key={`${line.entry_id}-${line.line_no}-${line.account_id}`}
-                      data-open-path={(() => { const p = routeForSource(line.source_type, line.source_id); return p && canAccessRoute(user, p) ? p : undefined; })()}
-                      className={`hover:bg-slate-50 transition-colors bg-white ${
-                        isSameEntry ? 'border-t-0 bg-slate-50/30' : 'border-t-2 border-slate-200'
+                      data-open-path={canOpenSrc ? srcPath : undefined}
+                      className={`hover:bg-[#F8F8FA] transition-colors bg-white ${
+                        isSameEntry ? 'border-t-0' : 'border-t border-[#E5E3EB]'
                       }`}
                     >
-                      <td className="px-6 py-4 font-mono font-medium text-slate-500">{line.entry_id}</td>
-                      <td className="px-6 py-4 text-slate-600 font-medium">{fmtDate(new Date(line.date))}</td>
-                      <td className="px-6 py-4 text-slate-700 text-xs">{formatSourceType(line.source_type)}</td>
-                      <td className="px-6 py-4 font-bold text-slate-900">
-                        <span className="text-indigo-600 font-mono text-xs px-2 py-1 bg-indigo-50 rounded ml-2">
+                      <td className="px-5 py-3 font-mono text-xs font-medium text-[#68657A] cx-tabular">{line.entry_id}</td>
+                      <td className="px-5 py-3 text-xs text-[#4C495E] font-medium whitespace-nowrap cx-tabular">{fmtDate(new Date(line.date))}</td>
+                      <td className="px-5 py-3 text-xs">
+                        {canOpenSrc ? (
+                          <Link
+                            to={srcPath}
+                            className="inline-flex items-center gap-1 font-semibold text-[#54349A] hover:underline"
+                          >
+                            <span>{formatSourceType(line.source_type)}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />
+                          </Link>
+                        ) : (
+                          <span className="font-medium text-[#4C495E]">{formatSourceType(line.source_type)}</span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3 font-semibold text-[#242333]">
+                        <span className="text-[#54349A] font-mono text-xs px-1.5 py-0.5 bg-[#F4F1FA] border border-[#D9CEF0] rounded ml-2 cx-tabular">
                           {line.account_id}
                         </span>
                         {line.account_name}
                       </td>
-                      <td className="px-6 py-4 text-slate-600 text-xs">{line.party_name ?? t('table.dash')}</td>
-                      <td className="px-6 py-4 text-slate-700">{line.description ?? t('table.dash')}</td>
-                      <td className="px-6 py-4 font-bold text-left text-emerald-600">
-                        {line.debit > 0 ? line.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '-'}
+                      <td className="px-5 py-3 text-[#4C495E] text-xs">{line.party_name ?? t('table.dash')}</td>
+                      <td className="px-5 py-3 text-[#4C495E] text-xs">{line.description ?? t('table.dash')}</td>
+                      <td className="px-5 py-3 font-bold text-left text-emerald-700 cx-tabular whitespace-nowrap">
+                        {line.debit > 0 ? line.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '—'}
                       </td>
-                      <td className="px-6 py-4 font-bold text-left text-rose-600">
-                        {line.credit > 0 ? line.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '-'}
+                      <td className="px-5 py-3 font-bold text-left text-rose-700 cx-tabular whitespace-nowrap">
+                        {line.credit > 0 ? line.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '—'}
                       </td>
-                      <td className="px-6 py-4 text-xs text-slate-400">{line.currency_code}</td>
+                      <td className="px-4 py-3 text-xs font-medium text-[#68657A]">{line.currency_code}</td>
                     </tr>
                   );
                 })

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useLiveRefresh } from '../lib/liveSync';
 import { WorkflowStateBadge, WorkflowStateFilter, WorkflowCounters, WORKFLOW_ROW_CLS, type SalesWorkflowState } from '../components/common/PricingState';
 import { useStore } from '../store/useStore';
-import { Plus, Search, Filter } from 'lucide-react';
+import { Plus, Search, Filter, FileText, Pencil, CheckCircle2, Trash2, Ban, ArrowUpRight, Undo2, BookmarkPlus, Send } from 'lucide-react';
 import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -19,12 +19,12 @@ import { displayStoredInvoiceNo, mapSalesListRowToInvoice, type ListedSaleInvoic
 import { arInvoicePaymentStatusTable, arDocumentStatus } from '../lib/i18n/arTerminology';
 import { useToast } from '../components/NonBlockingToast';
 import { ApiRequestError } from '../lib/api/client';
-import { TelegramSendButton } from '../components/telegram/TelegramSendButton';
 import { sendTelegramSalesInvoiceById } from '../lib/telegramSendById';
 import { useTranslation } from 'react-i18next';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
-import { canPriceUser } from '../lib/priceAccess';
+import { canPriceUser, canSeeFinanceUser } from '../lib/priceAccess';
 import { SalesInvoicePricingPanel } from '../components/sales/SalesInvoicePricingPanel';
+import { RowActionsMenu, type RowActionItem } from '../components/common/RowActionsMenu';
 
 type DocFilter = '' | 'DRAFT' | 'CONFIRMED' | 'VOIDED';
 
@@ -311,163 +311,196 @@ export const Sales = () => {
             <div className="px-6 py-12 text-center text-slate-500">{t('list.loading')}</div>
           ) : (
             <table className="w-full text-right text-sm">
-              <thead className="bg-slate-100 text-slate-600 font-bold border-b border-slate-200">
+              <thead className="bg-[#F4F3F8] text-[#4C495E] font-semibold border-b border-[#E5E3EB]">
                 <tr>
-                  <th className="px-6 py-4">{t('list.colInvoiceNo')}</th>
-                  <th className="px-6 py-4">{t('list.colDate')}</th>
-                  <th className="px-6 py-4">{t('list.colCustomer')}</th>
-                  {showMoney && <th className="px-6 py-4">{t('list.colTotal')}</th>}
-                  {showMoney && <th className="px-6 py-4">{t('list.colPaid')}</th>}
-                  {showMoney && <th className="px-6 py-4">{t('list.colRemaining')}</th>}
-                  <th className="px-6 py-4">{t('list.colDocumentStatus')}</th>
-                  {showMoney && <th className="px-4 py-4 whitespace-nowrap">{t('list.colPaymentStatus')}</th>}
-                  <th className="px-6 py-4">{t('list.colActions')}</th>
+                  <th className="px-5 py-3.5">{t('list.colInvoiceNo')}</th>
+                  <th className="px-5 py-3.5">{t('list.colDate')}</th>
+                  <th className="px-5 py-3.5">{t('list.colCustomer')}</th>
+                  {showMoney && <th className="px-5 py-3.5">{t('list.colTotal')}</th>}
+                  {showMoney && <th className="px-5 py-3.5">{t('list.colPaid')}</th>}
+                  {showMoney && <th className="px-5 py-3.5">{t('list.colRemaining')}</th>}
+                  <th className="px-5 py-3.5">{t('list.colDocumentStatus')}</th>
+                  {showMoney && <th className="px-4 py-3.5 whitespace-nowrap">{t('list.colPaymentStatus')}</th>}
+                  <th className="px-5 py-3.5 text-end">{t('list.colActions')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-[#EFEDF4]">
                 {[...salesInvoices].filter((inv) => !pricingFilter || (pricingFilter === 'NEEDS_PRICING' ? !!inv.needsPricing : inv.workflowState === pricingFilter))
                   .sort((a, b) => (WF_PRIORITY[a.workflowState ?? ''] ?? 9) - (WF_PRIORITY[b.workflowState ?? ''] ?? 9)).map((invoice) => {
                   const customer = customers.find((c) => c.id === invoice.partyId);
                   const partyName = invoice.partyLabel || customer?.name || '-';
                   const doc = invoice.documentStatus ?? '';
                   const ps = payStatus(invoice);
+                  const canCustFinance = canSeeFinanceUser(me, 'customers');
+                  const partyLink = invoice.partyId
+                    ? (canCustFinance ? `/customers/statement?customerId=${encodeURIComponent(invoice.partyId)}` : '/customers')
+                    : null;
+
+                  const secondaryActions: RowActionItem[] = [];
+                  if (doc === 'DRAFT') {
+                    secondaryActions.push({ key: 'stmt', label: t('list.draftStatement'), icon: FileText, to: `/invoices/statement/${invoice.id}` });
+                    if (invoice.workflowState === 'DRAFT') {
+                      secondaryActions.push({
+                        key: 'adopt',
+                        label: 'تحويل إلى حجز مُدار',
+                        icon: BookmarkPlus,
+                        testId: 'adopt-btn',
+                        onClick: () => void runReservationAction(async () => { const r = await adoptDraftSale(invoice.id, false); return `تم التحويل إلى حجز مُدار ${r.reservationNo}`; }),
+                      });
+                      secondaryActions.push({
+                        key: 'adopt-send',
+                        label: 'حجز وإرسال للمحاسبة',
+                        icon: Send,
+                        testId: 'adopt-send-btn',
+                        onClick: () => void runReservationAction(async () => { const r = await adoptDraftSale(invoice.id, true); return `تم الحجز ${r.reservationNo} وأُرسل للمحاسبة`; }),
+                      });
+                    }
+                    if (invoice.reservationId && invoice.workflowState === 'RESERVED') {
+                      secondaryActions.push({
+                        key: 'send',
+                        label: 'إرسال للمحاسبة',
+                        icon: Send,
+                        testId: 'send-btn',
+                        onClick: () => void runReservationAction(async () => { await sendToAccounting(invoice.reservationId!); return 'أُرسل للمحاسبة للتسعير والفوترة'; }),
+                      });
+                    }
+                    if (invoice.reservationId && ['SENT', 'PROCESSING', 'PRICED'].includes(invoice.workflowState ?? '')) {
+                      secondaryActions.push({
+                        key: 'recall',
+                        label: 'استرجاع للحجز',
+                        icon: Undo2,
+                        testId: 'recall-btn',
+                        onClick: () => void runReservationAction(async () => { const r = await recallReservation(invoice.reservationId!); return r.mode === 'DIRECT' ? 'تم الاسترجاع للحجز — أُزيلت من طلبات التسعير' : 'بدأت المعالجة: أُرسل طلب استرجاع للمحاسب'; }),
+                      });
+                    }
+                    secondaryActions.push({
+                      key: 'edit',
+                      label: t('list.edit'),
+                      icon: Pencil,
+                      to: `/invoices/sales/${invoice.id}/edit`,
+                    });
+                    secondaryActions.push({
+                      key: 'confirm',
+                      label: t('list.confirmAction'),
+                      icon: CheckCircle2,
+                      disabled: confirmBusy,
+                      onClick: () => void handleConfirm(invoice.id),
+                    });
+                    secondaryActions.push({
+                      key: 'delete',
+                      label: t('list.deleteDraft'),
+                      icon: Trash2,
+                      danger: true,
+                      onClick: () => void handleDeleteDraft(invoice.id),
+                    });
+                  } else if (doc === 'CONFIRMED') {
+                    secondaryActions.push({
+                      key: 'edit',
+                      label: t('list.edit'),
+                      icon: Pencil,
+                      to: `/invoices/sales/${invoice.id}/edit`,
+                    });
+                    secondaryActions.push({
+                      key: 'telegram',
+                      label: telegramBusyId === invoice.id ? 'جارٍ الإرسال...' : t('list.telegram'),
+                      icon: Send,
+                      disabled: telegramBusyId === invoice.id,
+                      onClick: () => void handleSendTelegram(invoice.id, partyName),
+                    });
+                    secondaryActions.push({
+                      key: 'void',
+                      label: t('list.void'),
+                      icon: Ban,
+                      danger: true,
+                      onClick: () => void handleVoid(invoice.id),
+                    });
+                  }
+
                   return (
                     <React.Fragment key={invoice.id}>
-                    <tr id={`inv-row-${invoice.id}`} className={`transition-colors ${(invoice.workflowState && WORKFLOW_ROW_CLS[invoice.workflowState]) || 'hover:bg-slate-50/50'}`}>
-                      <td className="px-6 py-4 font-mono font-medium text-indigo-600">
-                        {displayStoredInvoiceNo(invoice.invoiceNumber)}
+                    <tr id={`inv-row-${invoice.id}`} className={`transition-colors ${(invoice.workflowState && WORKFLOW_ROW_CLS[invoice.workflowState]) || 'bg-white hover:bg-[#F8F8FA]'}`}>
+                      <td className="px-5 py-3.5 font-mono text-xs font-bold cx-tabular">
+                        <Link
+                          to={`/invoices/statement/${invoice.id}`}
+                          className="inline-flex items-center gap-1 text-[#54349A] hover:underline"
+                        >
+                          <span>{displayStoredInvoiceNo(invoice.invoiceNumber)}</span>
+                          <ArrowUpRight className="h-3 w-3 opacity-60" />
+                        </Link>
                       </td>
-                      <td className="px-6 py-4 text-slate-500 font-medium">
+                      <td className="px-5 py-3.5 text-xs text-[#68657A] font-medium whitespace-nowrap cx-tabular">
                         {format(new Date(invoice.date), 'PP', { locale: ar })}
                       </td>
-                      <td className="px-6 py-4 text-slate-700 font-bold">{partyName}</td>
-                      {showMoney && <td className="px-6 py-4 font-semibold text-slate-900">{invoice.totalAmount.toFixed(2)}</td>}
-                      {showMoney && <td className="px-6 py-4 font-semibold text-emerald-600">{invoice.paidAmount.toFixed(2)}</td>}
-                      {showMoney && <td className="px-6 py-4 font-semibold text-rose-600">{invoice.remainingAmount.toFixed(2)}</td>}
-                      <td className="px-6 py-4">
+                      <td className="px-5 py-3.5 font-semibold text-[#242333]">
+                        {partyLink ? (
+                          <Link to={partyLink} className="hover:text-[#54349A] hover:underline">
+                            {partyName}
+                          </Link>
+                        ) : (
+                          partyName
+                        )}
+                      </td>
+                      {showMoney && <td className="px-5 py-3.5 font-bold text-[#242333] cx-tabular whitespace-nowrap">{invoice.totalAmount.toFixed(2)}</td>}
+                      {showMoney && <td className="px-5 py-3.5 font-semibold text-emerald-700 cx-tabular whitespace-nowrap">{invoice.paidAmount.toFixed(2)}</td>}
+                      {showMoney && <td className="px-5 py-3.5 font-semibold text-rose-700 cx-tabular whitespace-nowrap">{invoice.remainingAmount.toFixed(2)}</td>}
+                      <td className="px-5 py-3.5">
                         <span
-                          className={`px-2 py-1 rounded text-xs font-bold ${
+                          className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
                             doc === 'DRAFT'
-                              ? 'bg-amber-100 text-amber-800'
+                              ? 'border-[#D9CEF0] bg-[#F4F1FA] text-[#54349A]'
                               : doc === 'CONFIRMED'
-                                ? 'bg-emerald-100 text-emerald-800'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                                 : doc === 'VOIDED'
-                                  ? 'bg-slate-200 text-slate-700'
-                                  : 'bg-slate-100 text-slate-600'
+                                  ? 'border-[#E5E3EB] bg-[#F4F3F8] text-[#68657A]'
+                                  : 'border-[#E5E3EB] bg-[#F4F3F8] text-[#4C495E]'
                           }`}
                         >
                           {arDocumentStatus(doc)}
                         </span>
                         <WorkflowStateBadge state={invoice.workflowState} />
                         {invoice.reservationNo && (
-                          <div className="mt-1 text-[11px] text-slate-600" data-testid="sent-info">
-                            <Link className="font-bold text-indigo-700" to={`/inventory/reservations?open=${invoice.reservationId}`}>حجز {invoice.reservationNo}</Link>
+                          <div className="mt-1 text-[11px] text-[#68657A]" data-testid="sent-info">
+                            <Link className="font-semibold text-[#54349A] hover:underline" to={`/inventory/reservations?open=${invoice.reservationId}`}>حجز {invoice.reservationNo}</Link>
                             {invoice.sentAt && ['SENT', 'PROCESSING', 'PRICED', 'DELIVERED'].includes(invoice.workflowState ?? '') ? ` · أُرسل ${format(new Date(invoice.sentAt), 'dd/MM/yyyy HH:mm')}${invoice.sentByName ? ` · ${invoice.sentByName}` : ''}` : ''}
                           </div>
                         )}
                       </td>
-                      {showMoney && <td className="px-4 py-4">
+                      {showMoney && <td className="px-4 py-3.5">
                         <span
-                          className={`inline-flex items-center justify-center whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                          className={`inline-flex items-center justify-center whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold leading-none ${
                             ps === 'paid'
-                              ? 'bg-emerald-100 text-emerald-700'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                               : ps === 'partial'
-                                ? 'bg-amber-100 text-amber-700'
-                                : 'bg-rose-100 text-rose-700'
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                : 'bg-rose-50 text-rose-700 border border-rose-200'
                           }`}
                         >
                           {arInvoicePaymentStatusTable(ps)}
                         </span>
                       </td>}
-                      <td className="px-6 py-4">
-                        <div className="flex flex-wrap gap-1.5 justify-end">
-                          {doc === 'DRAFT' ? (
-                            <>
-                              {invoice.workflowState === 'DRAFT' && (
-                                <>
-                                  <button type="button" data-testid="adopt-btn" className="text-violet-700 font-bold bg-violet-50 px-2 py-1 rounded-lg hover:bg-violet-100 transition text-xs"
-                                    onClick={() => void runReservationAction(async () => { const r = await adoptDraftSale(invoice.id, false); return `تم التحويل إلى حجز مُدار ${r.reservationNo}`; })}>تحويل إلى حجز مُدار</button>
-                                  <button type="button" data-testid="adopt-send-btn" className="text-white font-bold bg-amber-500 px-2 py-1 rounded-lg hover:bg-amber-600 transition text-xs"
-                                    onClick={() => void runReservationAction(async () => { const r = await adoptDraftSale(invoice.id, true); return `تم الحجز ${r.reservationNo} وأُرسل للمحاسبة`; })}>حجز وإرسال للمحاسبة</button>
-                                </>
-                              )}
-                              {invoice.reservationId && invoice.workflowState === 'RESERVED' && (
-                                <button type="button" data-testid="send-btn" className="text-white font-bold bg-amber-500 px-2 py-1 rounded-lg hover:bg-amber-600 transition text-xs"
-                                  onClick={() => void runReservationAction(async () => { await sendToAccounting(invoice.reservationId!); return 'أُرسل للمحاسبة للتسعير والفوترة'; })}>إرسال للمحاسبة</button>
-                              )}
-                              {invoice.reservationId && ['SENT', 'PROCESSING', 'PRICED'].includes(invoice.workflowState ?? '') && (
-                                <button type="button" data-testid="recall-btn" className="text-violet-700 font-bold bg-violet-50 px-2 py-1 rounded-lg hover:bg-violet-100 transition text-xs"
-                                  onClick={() => void runReservationAction(async () => { const r = await recallReservation(invoice.reservationId!); return r.mode === 'DIRECT' ? 'تم الاسترجاع للحجز — أُزيلت من طلبات التسعير' : 'بدأت المعالجة: أُرسل طلب استرجاع للمحاسب'; })}>استرجاع للحجز</button>
-                              )}
-                              {showMoney && (
-                                <button
-                                  type="button"
-                                  onClick={() => setPricingOpenId((cur) => (cur === invoice.id ? null : invoice.id))}
-                                  className="text-white font-bold bg-orange-500 px-2 py-1 rounded-lg hover:bg-orange-600 transition text-xs"
-                                >
-                                  {pricingOpenId === invoice.id ? 'إغلاق التسعير' : 'التسعير'}
-                                </button>
-                              )}
-                              <Link
-                                to={`/invoices/statement/${invoice.id}`}
-                                className="text-indigo-600 hover:text-indigo-800 font-medium bg-indigo-50 px-2 py-1 rounded-lg hover:bg-indigo-100 transition text-xs"
-                              >
-                                {t('list.draftStatement')}
-                              </Link>
-                              <Link
-                                to={`/invoices/sales/${invoice.id}/edit`}
-                                className="text-amber-800 hover:text-amber-950 font-medium bg-amber-50 px-2 py-1 rounded-lg hover:bg-amber-100 transition text-xs"
-                              >
-                                {t('list.edit')}
-                              </Link>
-                              <button
-                                type="button"
-                                disabled={confirmBusy}
-                                onClick={() => void handleConfirm(invoice.id)}
-                                className="text-white font-medium bg-indigo-600 px-2 py-1 rounded-lg hover:bg-indigo-700 transition text-xs disabled:opacity-50"
-                              >
-                                {t('list.confirmAction')}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteDraft(invoice.id)}
-                                className="text-rose-800 font-medium bg-rose-50 px-2 py-1 rounded-lg hover:bg-rose-100 transition text-xs"
-                              >
-                                {t('list.deleteDraft')}
-                              </button>
-                            </>
-                          ) : null}
-                          {doc === 'CONFIRMED' || doc === 'VOIDED' ? (
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {doc === 'DRAFT' && showMoney ? (
+                            <button
+                              type="button"
+                              onClick={() => setPricingOpenId((cur) => (cur === invoice.id ? null : invoice.id))}
+                              className="rounded-[8px] bg-[#54349A] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#462A84] whitespace-nowrap"
+                            >
+                              {pricingOpenId === invoice.id ? 'إغلاق التسعير' : 'التسعير'}
+                            </button>
+                          ) : (
                             <Link
                               to={`/invoices/statement/${invoice.id}`}
-                              className="text-indigo-600 hover:text-indigo-800 font-medium bg-indigo-50 px-2 py-1 rounded-lg hover:bg-indigo-100 transition text-xs"
+                              className="rounded-[8px] border border-[#E5E3EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#54349A] transition hover:bg-[#F4F1FA] whitespace-nowrap"
                             >
-                              {t('list.invoiceStatement')}
+                              {doc === 'DRAFT' ? t('list.draftStatement') : t('list.invoiceStatement')}
                             </Link>
-                          ) : null}
-                          {doc === 'CONFIRMED' ? (
-                            <>
-                              <Link
-                                to={`/invoices/sales/${invoice.id}/edit`}
-                                className="text-amber-800 hover:text-amber-950 font-medium bg-amber-50 px-2 py-1 rounded-lg hover:bg-amber-100 transition text-xs"
-                              >
-                                {t('list.edit')}
-                              </Link>
-                              <TelegramSendButton
-                                size="compact"
-                                label={t('list.telegram')}
-                                busy={telegramBusyId === invoice.id}
-                                onClick={() => void handleSendTelegram(invoice.id, partyName)}
-                              />
-                              <button
-                                type="button"
-                                onClick={() => void handleVoid(invoice.id)}
-                                className="text-slate-800 font-medium bg-slate-100 px-2 py-1 rounded-lg hover:bg-slate-200 transition text-xs"
-                              >
-                                {t('list.void')}
-                              </button>
-                            </>
-                          ) : null}
+                          )}
+                          <RowActionsMenu
+                            items={secondaryActions}
+                            ariaLabel={`إجراءات الفاتورة ${displayStoredInvoiceNo(invoice.invoiceNumber)}`}
+                            testId={`sales-row-menu-${invoice.id}`}
+                          />
                         </div>
                       </td>
                     </tr>

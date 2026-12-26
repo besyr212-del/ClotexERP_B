@@ -49,15 +49,15 @@ export function CompanySwitcher() {
   };
 
   return (
-    <div className="hidden md:flex items-center gap-1.5 rounded-xl border border-[var(--border-default)] bg-[var(--surface-header)] px-2 py-1.5">
-      <Globe2 className="w-4 h-4 text-[var(--ui-accent)] shrink-0" />
+    <div className="flex w-full items-center gap-1.5 rounded-[9px] border border-[#E5E3EB] bg-[#F8F8FA] px-2.5 py-1.5">
+      <Globe2 className="h-4 w-4 shrink-0 text-[#54349A]" />
       {switching ? (
-        <Loader2 className="w-4 h-4 animate-spin text-[var(--text-muted)]" />
+        <Loader2 className="h-4 w-4 animate-spin text-[#68657A]" />
       ) : (
         <select
           value={currentCompanyId}
           onChange={(e) => void handleChange(e.target.value)}
-          className="bg-transparent text-xs font-bold text-[var(--text-heading)] outline-none"
+          className="w-full bg-transparent text-xs font-semibold text-[#242333] outline-none"
         >
           {companies.map((c) => (
             <option key={c.id} value={c.id}>{c.name}</option>
