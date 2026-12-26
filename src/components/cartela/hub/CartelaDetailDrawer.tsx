@@ -25,6 +25,7 @@ import {
 } from '../../../lib/api/cartelaApi';
 import {
   generateCartelaCopies,
+  listCartelaStock,
   listCartelaStockColors,
   listCustodyRows,
   setCartelaStock,
@@ -127,22 +128,28 @@ export const CartelaDetailDrawer: React.FC<CartelaDetailDrawerProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose, treeColorsOpen, reconcileOpen]);
 
+  const [savedRootQty, setSavedRootQty] = useState<number | null>(null);
+
   const loadCustodyTab = useCallback(async () => {
     if (!row) return;
     setCustodyLoading(true);
     try {
-      const [stocks, openCustody] = await Promise.all([
+      const [rootList, colorStocks, openCustody] = await Promise.all([
+        listCartelaStock(row.serial_no),
         listCartelaStockColors(row.id),
         listCustodyRows({ search: row.serial_no, status: 'OPEN' }),
       ]);
-      setStockRows(stocks);
-      const rootRow = stocks.find((s) => !s.colorId);
+      const rootRow = rootList.find((s) => s.cartelaId === row.id && !s.colorId) ?? null;
+      const merged = [...(rootRow ? [rootRow] : []), ...colorStocks];
+      setStockRows(merged);
+      setSavedRootQty(rootRow?.quantity ?? null);
       setStockInput(rootRow?.quantity != null ? String(rootRow.quantity) : '');
       setCustodyRows(
         openCustody.filter((c) => c.cartelaId === row.id || c.serialNo === row.serial_no),
       );
     } catch {
       setStockRows([]);
+      setSavedRootQty(null);
       setCustodyRows([]);
     } finally {
       setCustodyLoading(false);
@@ -484,10 +491,21 @@ export const CartelaDetailDrawer: React.FC<CartelaDetailDrawerProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleSaveRootStock()}
+                        data-testid="drawer-save-ceiling-btn"
                         className="rounded-xl bg-[#54349A] px-3 py-1.5 text-xs font-black text-white"
                       >
                         تثبيت العدد
                       </button>
+                    </div>
+                    <div
+                      data-testid="drawer-saved-ceiling-badge"
+                      className="mt-2 text-[11px] font-bold text-slate-600"
+                    >
+                      {savedRootQty !== null ? (
+                        <>السقف المحفوظ حالياً: <b className="font-mono text-[#54349A]">{savedRootQty}</b> نسخة</>
+                      ) : (
+                        'السقف المحفوظ حالياً: بلا سقف عددي'
+                      )}
                     </div>
                   </div>
 

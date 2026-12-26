@@ -147,7 +147,7 @@ export const CartelaQuickInquiryPanel: React.FC<CartelaQuickInquiryPanelProps> =
         return;
       }
 
-      // 2) مسح سيريال كارتيلة (0014) أو باركود لون فرعي (0014-RED / RED)
+      // 2) مسح سيريال كارتيلة (0014) أو باركود لون فرعي (0014-DOT-QA-R1 / DOT-QA-R1)
       const hit = await lookupCartelaScan(token);
       setScanInput('');
       await loadInquiryById(hit.id, {
@@ -226,7 +226,7 @@ export const CartelaQuickInquiryPanel: React.FC<CartelaQuickInquiryPanelProps> =
               <div>
                 <h2 className="text-sm font-black text-[#242333]">المسح المتتالي والاستعلام الفوري عن التوفر</h2>
                 <p className="text-xs text-slate-500">
-                  امسح سيريال الكارتيلة (<span dir="ltr">0014</span>) أو باركود اللون (<span dir="ltr">0014-RED</span>) أو نسخة العهدة (<span dir="ltr">KC...</span>) — الحقل يبقى جاهزاً للمسحة التالية تلقائياً.
+                  امسح سيريال الكارتيلة (<span dir="ltr">0014</span>) أو باركود اللون (<span dir="ltr">0014-DOT-QA-R1</span>) أو نسخة العهدة (<span dir="ltr">KC...</span>) — الحقل يبقى جاهزاً للمسحة التالية تلقائياً.
                 </p>
               </div>
             </div>
@@ -247,7 +247,7 @@ export const CartelaQuickInquiryPanel: React.FC<CartelaQuickInquiryPanelProps> =
                 dir="ltr"
                 value={scanInput}
                 onChange={(e) => setScanInput(e.target.value)}
-                placeholder="0014 / 0014-RED / RED / KC0000001 ..."
+                placeholder="0014 / 0014-DOT-QA-R1 / KC0000001 ..."
                 data-testid="cartela-quick-scan-input"
                 className="w-full rounded-xl border border-[#E5E3EB] bg-[#F8F8FA] py-2.5 pr-9 pl-3 text-left font-mono text-sm font-bold text-[#242333] focus:border-[#54349A] focus:bg-white focus:outline-none"
               />
@@ -430,13 +430,14 @@ export const CartelaQuickInquiryPanel: React.FC<CartelaQuickInquiryPanelProps> =
                 <>
                   <button
                     type="button"
-                    onClick={() =>
-                      navigate(
-                        `/inventory/reservations?search=${encodeURIComponent(
-                          inquiry.cartela.artCode || inquiry.cartela.serialNo,
-                        )}`,
-                      )
-                    }
+                    onClick={() => {
+                      const q = new URLSearchParams({ new: '1' });
+                      const term = inquiry.cartela.designNo || inquiry.cartela.artCode || inquiry.cartela.serialNo;
+                      if (term) q.set('search', term);
+                      if (inquiry.cartela.fabricItemId) q.set('itemId', inquiry.cartela.fabricItemId);
+                      if (matchedColor?.code) q.set('color', matchedColor.code);
+                      navigate(`/inventory/reservations?${q.toString()}`);
+                    }}
                     data-testid="cartela-inquiry-reserve-btn"
                     className="inline-flex items-center gap-1.5 rounded-xl border border-[#54349A]/30 bg-white px-3 py-1.5 text-xs font-black text-[#54349A] transition hover:bg-[#54349A]/5"
                   >
@@ -491,10 +492,9 @@ export const CartelaQuickInquiryPanel: React.FC<CartelaQuickInquiryPanelProps> =
                   <div className="mt-1 text-base font-black text-emerald-950">
                     {inquiry.summary.availableRolls} توب
                   </div>
-                  <div className="mt-0.5 flex flex-wrap gap-2 text-xs font-bold text-emerald-800">
-                    <span>{fmtNum(inquiry.summary.availableMeters)} م</span>
-                    <span>·</span>
-                    <span>{fmtNum(inquiry.summary.availableKg)} كغ</span>
+                  <div className="mt-1 flex flex-col gap-0.5 text-[11px] font-bold">
+                    <span className="text-emerald-800">الطول (م): <bdi dir="ltr" className="font-mono">{fmtNum(inquiry.summary.availableMeters)}</bdi></span>
+                    <span className="text-sky-800">الوزن (كغ): <bdi dir="ltr" className="font-mono">{fmtNum(inquiry.summary.availableKg)}</bdi></span>
                   </div>
                 </div>
 
@@ -503,10 +503,9 @@ export const CartelaQuickInquiryPanel: React.FC<CartelaQuickInquiryPanelProps> =
                   <div className="mt-1 text-base font-black text-amber-950">
                     {inquiry.summary.reservedRolls} توب
                   </div>
-                  <div className="mt-0.5 flex flex-wrap gap-2 text-xs font-bold text-amber-800">
-                    <span>{fmtNum(inquiry.summary.reservedMeters)} م</span>
-                    <span>·</span>
-                    <span>{fmtNum(inquiry.summary.reservedKg)} كغ</span>
+                  <div className="mt-1 flex flex-col gap-0.5 text-[11px] font-bold">
+                    <span className="text-amber-800">الطول (م): <bdi dir="ltr" className="font-mono">{fmtNum(inquiry.summary.reservedMeters)}</bdi></span>
+                    <span className="text-amber-900">الوزن (كغ): <bdi dir="ltr" className="font-mono">{fmtNum(inquiry.summary.reservedKg)}</bdi></span>
                   </div>
                 </div>
 

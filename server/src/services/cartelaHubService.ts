@@ -289,7 +289,7 @@ export async function getCartelaQuickInquiry(
       reservedMeters: 0,
       availableKg: 0,
       reservedKg: 0,
-      exhausted: true,
+      exhausted: false,
       warehousesLots: [],
     }));
     return {

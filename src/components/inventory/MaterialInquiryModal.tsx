@@ -8,6 +8,7 @@ import { bulkLookupRolls, listFabricRolls, type FabricRollDto } from '../../lib/
 import { getFabricItem, listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
 import { ApiRequestError } from '../../lib/api/client';
 import { lookupCartelaScan, type CartelaColorLookupResult } from '../../lib/api/cartelaColorApi';
+import { scanCartelaCopy, type ScannedCopy } from '../../lib/api/cartelaCustodyApi';
 import { InventoryPrintOptionsModal, type InventoryPrintContext } from './InventoryPrintOptionsModal';
 import { summarizeRollAvailability, type RollAvailabilitySummary } from '../../lib/inventory/rollAvailability';
 import { ClassificationFilter, EMPTY_CLASS_FILTER, type ClassFilter } from './ClassificationFilter';
@@ -75,6 +76,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
   const [items, setItems] = useState<ApiFabricItem[]>([]);
   const [identityNotice,setIdentityNotice]=useState('');
   const [cartela, setCartela] = useState<CartelaColorLookupResult | null>(null);
+  const [kcCopy, setKcCopy] = useState<ScannedCopy | null>(null);
   /** تصفية داخلية بنفس البطاقة (كود أو لون) — لا انتقال لأي شاشة. */
   const [focus, setFocus] = useState<{ kind: 'code' | 'color'; value: string } | null>(null);
 
@@ -128,6 +130,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     scannedRef.current = false;
     setLoading(false);
     setIdentityNotice('');setQuery('');
+    setKcCopy(null);
     setFocus(null);
     inputRef.current?.focus();
   };
@@ -153,7 +156,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
       e.currentTarget.select();
       scannedRef.current = false;
       requestIdRef.current += 1;
-      setRolls([]); setItems([]); setCartela(null); setSearched(false); setLoading(false);
+      setRolls([]); setItems([]); setCartela(null); setKcCopy(null); setSearched(false); setLoading(false);
       burstRef.current = 0;
     }
     burstRef.current = gap < 60 ? burstRef.current + 1 : 1;
@@ -166,6 +169,58 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     setLoading(true);
     setFocus(null);
     try {
+      // دعم باركود نسخ الكارتيلات المادية (KC0000001...) مع إبقاء القماش مفصولاً تماماً عن نسخة العهدة
+      if (/^KC\d+/i.test(value)) {
+        try {
+          const scannedKc = await scanCartelaCopy(value);
+          if (requestId !== requestIdRef.current) return;
+          setKcCopy(scannedKc);
+          setIdentityNotice('');
+          let linkedCartela: CartelaColorLookupResult | null = null;
+          let rollRows: FabricRollDto[] = [];
+          try {
+            const lookupToken =
+              scannedKc.colorCode && scannedKc.serialNo
+                ? `${scannedKc.serialNo}-${scannedKc.colorCode}`
+                : scannedKc.serialNo;
+            if (lookupToken) {
+              linkedCartela = await lookupCartelaScan(lookupToken).catch(() =>
+                scannedKc.serialNo ? lookupCartelaScan(scannedKc.serialNo) : null,
+              );
+            }
+          } catch {
+            linkedCartela = null;
+          }
+          if (linkedCartela?.lifecycle === 'active' && !linkedCartela.color_archived && linkedCartela.fabric_item_id) {
+            try {
+              const linked = await listFabricRolls({
+                itemId: linkedCartela.fabric_item_id,
+                variantId: linkedCartela.fabric_variant_id || undefined,
+                colorId: linkedCartela.color?.fabric_color_id || undefined,
+                onlyAvailable: true,
+                pageSize: 500,
+                season: classFilter.season || undefined,
+                patternId: classFilter.patternId || undefined,
+              });
+              rollRows = linked.data;
+            } catch {
+              rollRows = [];
+            }
+          }
+          if (requestId !== requestIdRef.current) return;
+          setCartela(linkedCartela);
+          setRolls(rollRows);
+          setItems([]);
+          setSearched(true);
+          return;
+        } catch {
+          if (requestId !== requestIdRef.current) return;
+          setKcCopy(null);
+        }
+      } else {
+        setKcCopy(null);
+      }
+
       const [rollsRes, itemsRes, cartelaRes] = await Promise.allSettled([
         listFabricRolls({ search: value, onlyAvailable: true, pageSize: 500, season: classFilter.season || undefined, patternId: classFilter.patternId || undefined }),
         listFabricItems({ search: value, pageSize: 100, inStock: true, season: classFilter.season || undefined, patternId: classFilter.patternId || undefined }),
@@ -186,7 +241,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
           m.created_at ? new Date(m.created_at).toLocaleDateString('ar') : '',
         ].filter(Boolean).join(' · ')):[];
         setIdentityNotice([conflict.message,...choices].join('\n'));
-        setRolls([]);setItems([]);setCartela(null);setSearched(false);return;
+        setRolls([]);setItems([]);setCartela(null);setKcCopy(null);setSearched(false);return;
       }
       setIdentityNotice('');
       const cartelaData = cartelaRes.status === 'fulfilled' ? cartelaRes.value : null;
@@ -235,6 +290,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
       setRolls([]);
       setItems([]);
       setCartela(null);
+      setKcCopy(null);
       return;
     }
     const timer = window.setTimeout(() => {
@@ -341,7 +397,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
 
   if (!open) return null;
 
-  const hasAnyResult = Boolean(cartela) || rolls.length > 0 || itemsWithoutStock.length > 0;
+  const hasAnyResult = Boolean(kcCopy) || Boolean(cartela) || rolls.length > 0 || itemsWithoutStock.length > 0;
 
   return (
     <div
@@ -416,8 +472,17 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
             <button type="button" data-testid="open-bulk-inquiry" onClick={() => setBulkInqOpen(true)} className="inline-flex items-center justify-center rounded-xl border-2 border-emerald-200 bg-white px-3 text-sm font-black text-emerald-700 hover:bg-emerald-50">استعلام جماعي</button>
             <BarcodeScanButton onDetect={async (code) => {
               try {
-                // الاستعلام يقبل باركود توب أو ملصق كارتيلة أو كود/اسم خامة؛ الرفض فقط إن لم يطابق أياً منها
+                // الاستعلام يقبل باركود توب أو نسخة كارتيلة KC أو ملصق كارتيلة أو كود/اسم خامة؛ الرفض فقط إن لم يطابق أياً منها
                 const c = code.trim();
+                if (/^KC\d+/i.test(c)) {
+                  const kc = await scanCartelaCopy(c).catch(() => null);
+                  if (kc) {
+                    scannedRef.current = true;
+                    setQuery(c);
+                    void runSearch(c);
+                    return { ok: true, meters: 0 };
+                  }
+                }
                 const [rollsR, cartelaR, itemsR] = await Promise.allSettled([bulkLookupRolls([c]), lookupCartelaScan(c), listFabricItems({ search: c, pageSize: 1 })]);
                 const roll = rollsR.status === 'fulfilled' ? rollsR.value[0] : undefined;
                 if(cartelaR.status==='rejected' && cartelaR.reason?.statusCode===409){
@@ -450,6 +515,43 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
           </div>
 
           {identityNotice && query.trim() && <div role="alert" className="whitespace-pre-line rounded-lg bg-amber-50 p-3">{identityNotice}</div>}
+          {kcCopy && (
+            <section
+              data-testid="material-inquiry-kc-card"
+              className="rounded-xl border border-violet-200 bg-violet-50/70 p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-black text-[#54349A]">نسخة كارتيلة مادية (KC — ليست سلعة مباعة)</div>
+                  <div className="flex flex-wrap items-center gap-2 text-sm font-black text-[#242333]">
+                    <bdi dir="ltr" className="rounded bg-white px-2 py-0.5 font-mono text-[#54349A] shadow-xs">
+                      {kcCopy.barcode}
+                    </bdi>
+                    <bdi dir="ltr">{kcCopy.artCode || '—'}</bdi>
+                    {kcCopy.designNo ? <bdi dir="ltr" className="font-mono text-xs text-slate-600">· {kcCopy.designNo}</bdi> : null}
+                    <bdi dir="ltr" className="font-mono text-xs text-slate-600">(#{kcCopy.serialNo})</bdi>
+                  </div>
+                  {(kcCopy.colorName || kcCopy.colorCode) && (
+                    <div className="text-xs font-bold text-slate-600">
+                      اللون: {kcCopy.colorName || kcCopy.colorCode}
+                      {kcCopy.colorCode ? <> (<bdi dir="ltr" className="font-mono">{kcCopy.colorCode}</bdi>)</> : null}
+                    </div>
+                  )}
+                </div>
+                <div className="text-xs font-black">
+                  {kcCopy.heldBy ? (
+                    <span className="rounded-full bg-amber-100 px-3 py-1 text-amber-800">
+                      في عهدة: {kcCopy.heldBy.customerName} ({kcCopy.heldBy.voucherNo})
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-emerald-100 px-3 py-1 text-emerald-800">
+                      نسخة متاحة بالمكتبة
+                    </span>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
           {cartela && (
             <section className="rounded-xl border border-fuchsia-200 bg-fuchsia-50/60 p-4">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-black text-fuchsia-700">

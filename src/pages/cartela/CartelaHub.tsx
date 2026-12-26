@@ -704,7 +704,9 @@ export const CartelaHub: React.FC<CartelaHubProps> = ({
                       <th className="px-3 py-2.5">المواصفات</th>
                       <th className="px-3 py-2.5">الارتباط</th>
                       <th className="px-3 py-2.5">الألوان</th>
-                      <th className="px-3 py-2.5">توفر القماش (م / كغ)</th>
+                      <th className="px-3 py-2.5">أتواب متاحة</th>
+                      <th className="px-3 py-2.5">الطول (م)</th>
+                      <th className="px-3 py-2.5">الوزن (كغ)</th>
                       <th className="px-3 py-2.5">نسخ KC</th>
                       <th className="px-3 py-2.5">طباعة</th>
                     </tr>
@@ -768,17 +770,41 @@ export const CartelaHub: React.FC<CartelaHubProps> = ({
                             )}
                           </td>
                           <td className="px-3 py-2 font-bold text-slate-700">
-                            {item.colors_in_stock ?? 0} / {item.color_count ?? 0}
+                            {!isLinked ? (
+                              <span className="text-slate-500">{item.color_count ?? 0} لون (خارجية)</span>
+                            ) : (
+                              `${item.colors_in_stock ?? 0} / ${item.color_count ?? 0}`
+                            )}
                           </td>
                           <td className="px-3 py-2">
                             {!isLinked ? (
-                              <span className="text-slate-400">غير مرتبطة — لا بيانات مخزون</span>
-                            ) : rolls > 0 || meters || kg ? (
-                              <span className="font-bold text-emerald-700">
-                                {rolls} توب{meters ? ` · ${meters} م` : ''}{kg ? ` · ${kg} كغ` : ''}
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-500">
+                                غير مرتبطة
                               </span>
+                            ) : rolls > 0 || meters || kg ? (
+                              <span className="font-bold text-emerald-700">{rolls} توب</span>
                             ) : (
-                              <span className="font-bold text-rose-600">0 — نافد</span>
+                              <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-600">
+                                0 — نافد
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 font-mono font-bold text-emerald-800">
+                            {!isLinked ? (
+                              <span className="font-sans text-slate-400">—</span>
+                            ) : meters ? (
+                              <><bdi dir="ltr">{meters}</bdi> <span className="font-sans">م</span></>
+                            ) : (
+                              <span className="text-slate-400">0</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 font-mono font-bold text-sky-800">
+                            {!isLinked ? (
+                              <span className="font-sans text-slate-400">—</span>
+                            ) : kg ? (
+                              <><bdi dir="ltr">{kg}</bdi> <span className="font-sans">كغ</span></>
+                            ) : (
+                              <span className="text-slate-400">0</span>
                             )}
                           </td>
                           <td className="px-3 py-2 font-bold text-slate-700">
