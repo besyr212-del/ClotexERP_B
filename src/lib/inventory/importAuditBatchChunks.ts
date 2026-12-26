@@ -7,6 +7,11 @@ import type {
 /** الحد الأقصى المعتمد في مخطط Zod على الخادم لمسارَي batch-preview وbatch-apply */
 export const IMPORT_AUDIT_BATCH_LIMIT = 200;
 
+/** حجم الدفعة المعتمد في الواجهة لتقليل زمن الاستجابة وحجم المعاملة مع إبقاء 200 حداً أقصى للخادم */
+export const IMPORT_AUDIT_UI_CHUNK_SIZE = 50;
+
+export const IMPORT_AUDIT_RETRY_NOTICE = 'تحقق من القائمة قبل إعادة المحاولة';
+
 export interface ImportAuditBatchProgress {
   completedChunks: number;
   totalChunks: number;
@@ -46,14 +51,14 @@ export class ImportAuditChunkApplyError extends Error {
 }
 
 function normalizeChunkSize(size?: number): number {
-  if (!Number.isFinite(size)) return IMPORT_AUDIT_BATCH_LIMIT;
+  if (!Number.isFinite(size)) return IMPORT_AUDIT_UI_CHUNK_SIZE;
   return Math.min(IMPORT_AUDIT_BATCH_LIMIT, Math.max(1, Math.floor(size!)));
 }
 
-/** تقسيم أي قائمة إلى دفعات متتالية لا تتجاوز maxChunkSize (افتراضياً <= 200) دون فقد أو تكرار */
+/** تقسيم أي قائمة إلى دفعات متتالية لا تتجاوز maxChunkSize (افتراضياً 50 وبحد أقصى 200 للخادم) دون فقد أو تكرار */
 export function chunkImportAuditItems<T>(
   items: readonly T[],
-  maxChunkSize = IMPORT_AUDIT_BATCH_LIMIT,
+  maxChunkSize = IMPORT_AUDIT_UI_CHUNK_SIZE,
 ): T[][] {
   if (items.length === 0) return [];
   const size = normalizeChunkSize(maxChunkSize);
@@ -74,7 +79,7 @@ export function buildChunkRequestKey(baseRequestKey: string, chunkIndex: number,
 }
 
 /**
- * تنفيذ معاينة التصحيح الجماعي على دفعات متتالية بحجم <= 200 لكل طلب،
+ * تنفيذ معاينة التصحيح الجماعي على دفعات متتالية بحجم 50 لكل طلب (بحد أقصى 200 للخادم)،
  * مع تجميع النتائج والاستبعادات بنفس دلالات الخادم وباعتماد الفرع من الجلسة فقط.
  */
 export async function previewImportAuditInChunks(
@@ -114,22 +119,27 @@ export async function previewImportAuditInChunks(
 
   for (let i = 0; i < chunks.length; i += 1) {
     const chunk = chunks[i];
-    const res = await previewBatch(chunk);
-    const resItems = res.items ?? [];
-    allItems.push(...resItems);
-    missingDataCount +=
-      typeof res.missingDataCount === 'number'
-        ? res.missingDataCount
-        : resItems.filter((it) => !it.eligible && it.skipKind === 'MISSING_DATA').length;
-    totalRolls += Number(res.totalRolls ?? 0);
-    totalSharedIsolations += Number(res.totalSharedIsolations ?? 0);
-    processedItems += chunk.length;
-    opts?.onProgress?.({
-      completedChunks: i + 1,
-      totalChunks: chunks.length,
-      processedItems,
-      totalItems: uniqueIds.length,
-    });
+    try {
+      const res = await previewBatch(chunk);
+      const resItems = res.items ?? [];
+      allItems.push(...resItems);
+      missingDataCount +=
+        typeof res.missingDataCount === 'number'
+          ? res.missingDataCount
+          : resItems.filter((it) => !it.eligible && it.skipKind === 'MISSING_DATA').length;
+      totalRolls += Number(res.totalRolls ?? 0);
+      totalSharedIsolations += Number(res.totalSharedIsolations ?? 0);
+      processedItems += chunk.length;
+      opts?.onProgress?.({
+        completedChunks: i + 1,
+        totalChunks: chunks.length,
+        processedItems,
+        totalItems: uniqueIds.length,
+      });
+    } catch (err) {
+      const baseMsg = err instanceof Error ? err.message : 'تعذّر حساب معاينة التصحيح الجماعي';
+      throw new Error(`فشلت معاينة الدفعة ${i + 1} من ${chunks.length} (${baseMsg}) — ${IMPORT_AUDIT_RETRY_NOTICE}.`);
+    }
   }
 
   const eligibleCount = allItems.filter((it) => it.eligible).length;
@@ -145,8 +155,8 @@ export async function previewImportAuditInChunks(
 }
 
 /**
- * تنفيذ اعتماد التصحيح الجماعي على دفعات متتالية بحجم <= 200 لكل طلب،
- * مع requestKey مستقل لكل دفعة وإرجاع التقدم الجزئي بوضوح إن فشلت دفعة لاحقة.
+ * تنفيذ اعتماد التصحيح الجماعي على دفعات متتالية بحجم 50 لكل طلب (بحد أقصى 200 للخادم)،
+ * مع requestKey مستقل لكل دفعة وإبلاغ واضح عند فشل أي دفعة (بما فيها الأولى).
  */
 export async function applyImportAuditInChunks(
   items: ReadonlyArray<{ itemId: string; previewToken?: string | null }>,
@@ -221,8 +231,8 @@ export async function applyImportAuditInChunks(
       const baseMsg = err instanceof Error ? err.message : 'فشل تنفيذ التصحيح الجماعي';
       const detail =
         applied.length > 0
-          ? `فشلت الدفعة ${i + 1} من ${chunks.length} (${baseMsg}) — تم تطبيق ${applied.length} خامة (${totalRolls} توب) في الدفعات السابقة.`
-          : baseMsg;
+          ? `فشلت الدفعة ${i + 1} من ${chunks.length} (${baseMsg}) — تم تطبيق ${applied.length} خامة (${totalRolls} توب) في الدفعات السابقة. ${IMPORT_AUDIT_RETRY_NOTICE}.`
+          : `فشلت الدفعة ${i + 1} من ${chunks.length} (${baseMsg}) — ${IMPORT_AUDIT_RETRY_NOTICE}.`;
       throw new ImportAuditChunkApplyError(detail, {
         partialResult,
         failedChunkIndex: i,

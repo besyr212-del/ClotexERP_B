@@ -25,7 +25,8 @@ import { CartelaBulkColorModal } from '../../../components/cartela/CartelaBulkCo
 import { useToast } from '../../../components/NonBlockingToast';
 import { fmtDateTime } from '../../../lib/dateFormat';
 import {
-  IMPORT_AUDIT_BATCH_LIMIT,
+  IMPORT_AUDIT_RETRY_NOTICE,
+  IMPORT_AUDIT_UI_CHUNK_SIZE,
   ImportAuditChunkApplyError,
   applyImportAuditInChunks,
   previewImportAuditInChunks,
@@ -186,16 +187,21 @@ export function ImportAuditCorrectionTab({
         ids,
         (chunkIds) => taxonomyApi.previewImportAuditBatch(chunkIds),
         {
-          chunkSize: IMPORT_AUDIT_BATCH_LIMIT,
+          chunkSize: IMPORT_AUDIT_UI_CHUNK_SIZE,
           onProgress: (p) => setBatchProgress({ ...p, phase: 'preview' }),
         },
       );
       setBatchPreview(pv);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : 'تعذّر حساب معاينة التصحيح الجماعي';
-      setErr(msg);
+      const rawMsg = e instanceof Error ? e.message : 'تعذّر حساب معاينة التصحيح الجماعي';
+      const msg = rawMsg.includes(IMPORT_AUDIT_RETRY_NOTICE)
+        ? rawMsg
+        : `${rawMsg} — ${IMPORT_AUDIT_RETRY_NOTICE}.`;
       showToast({ message: msg, type: 'error' });
+      onMsg({ ok: false, text: msg });
       setBatchModalOpen(false);
+      await loadScan();
+      setErr(msg);
     } finally {
       setBatchBusy(false);
       setBatchProgress(null);
@@ -214,7 +220,7 @@ export function ImportAuditCorrectionTab({
         batchReason.trim(),
         (chunkItems, reason, requestKey) => taxonomyApi.applyImportAuditBatch(chunkItems, reason, requestKey),
         {
-          chunkSize: IMPORT_AUDIT_BATCH_LIMIT,
+          chunkSize: IMPORT_AUDIT_UI_CHUNK_SIZE,
           baseRequestKey: taxonomyApi.newRequestKey(),
           onProgress: (p) => setBatchProgress({ ...p, phase: 'apply' }),
         },
@@ -231,21 +237,25 @@ export function ImportAuditCorrectionTab({
       onChanged();
       await loadScan();
     } catch (e) {
-      const msg = e instanceof Error ? e.message : 'فشل تنفيذ التصحيح الجماعي';
+      const rawMsg = e instanceof Error ? e.message : 'فشل تنفيذ التصحيح الجماعي';
+      const msg = rawMsg.includes(IMPORT_AUDIT_RETRY_NOTICE)
+        ? rawMsg
+        : `${rawMsg} — ${IMPORT_AUDIT_RETRY_NOTICE}.`;
       showToast({ message: msg, type: 'error' });
       onMsg({ ok: false, text: msg });
-      if (e instanceof ImportAuditChunkApplyError && e.partialResult.totalItems > 0) {
+      if (e instanceof ImportAuditChunkApplyError && e.partialResult.applied.length > 0) {
         const appliedIds = new Set(e.partialResult.applied.map((a) => a.itemId));
         setSelectedIds((prev) => {
           const next = new Set(prev);
           appliedIds.forEach((id) => next.delete(id));
           return next;
         });
-        setBatchModalOpen(false);
-        setBatchPreview(null);
-        onChanged();
-        await loadScan();
       }
+      setBatchModalOpen(false);
+      setBatchPreview(null);
+      onChanged();
+      await loadScan();
+      setErr(msg);
     } finally {
       setBatchBusy(false);
       setBatchProgress(null);
@@ -844,7 +854,7 @@ export function ImportAuditCorrectionTab({
                   <Loader2 className="h-4 w-4 animate-spin" />
                   <span>
                     {batchProgress && batchProgress.totalChunks > 1
-                      ? `جارٍ حساب المعاينة الآمنة (الدفعة ${Math.min(batchProgress.completedChunks + 1, batchProgress.totalChunks)} من ${batchProgress.totalChunks} — ${batchProgress.processedItems} / ${batchProgress.totalItems} خامة)…`
+                      ? `جارٍ حساب المعاينة الآمنة (الدفعة ${Math.min(batchProgress.completedChunks + 1, batchProgress.totalChunks)} من ${batchProgress.totalChunks} — ${batchProgress.processedItems} / ${batchProgress.totalItems} خامة، ${IMPORT_AUDIT_UI_CHUNK_SIZE} لكل دفعة)…`
                       : 'جارٍ حساب المعاينة الآمنة لكل خامة…'}
                   </span>
                 </div>
@@ -857,11 +867,11 @@ export function ImportAuditCorrectionTab({
                     <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-2">عزل ألوان مشتركة: <b>{batchPreview.totalSharedIsolations}</b></div>
                   </div>
 
-                  {batchPreview.eligibleCount > IMPORT_AUDIT_BATCH_LIMIT && (
+                  {batchPreview.eligibleCount > IMPORT_AUDIT_UI_CHUNK_SIZE && (
                     <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-[11px] text-indigo-900">
                       سيتم تنفيذ الاعتماد تلقائياً على{' '}
-                      <b>{Math.ceil(batchPreview.eligibleCount / IMPORT_AUDIT_BATCH_LIMIT)}</b> دفعات متتالية (بحد أقصى{' '}
-                      <b>{IMPORT_AUDIT_BATCH_LIMIT}</b> خامة لكل دفعة) ضمن الفرع النشط بالجلسة مع الحفاظ الكامل على استبعاد الحالات غير المؤهلة.
+                      <b>{Math.ceil(batchPreview.eligibleCount / IMPORT_AUDIT_UI_CHUNK_SIZE)}</b> دفعات متتالية (بحجم{' '}
+                      <b>{IMPORT_AUDIT_UI_CHUNK_SIZE}</b> خامة لكل دفعة) ضمن الفرع النشط بالجلسة مع الحفاظ الكامل على استبعاد الحالات غير المؤهلة.
                     </div>
                   )}
 
@@ -923,7 +933,7 @@ export function ImportAuditCorrectionTab({
                 <span>
                   {batchBusy
                     ? batchProgress?.phase === 'apply' && batchProgress.totalChunks > 1
-                      ? `جارٍ التنفيذ (${Math.min(batchProgress.completedChunks + 1, batchProgress.totalChunks)}/${batchProgress.totalChunks})…`
+                      ? `جارٍ التنفيذ (الدفعة ${Math.min(batchProgress.completedChunks + 1, batchProgress.totalChunks)}/${batchProgress.totalChunks} — ${batchProgress.processedItems}/${batchProgress.totalItems})…`
                       : 'جارٍ التنفيذ…'
                     : `اعتماد وتنفيذ (${batchPreview?.eligibleCount ?? 0} خامة)`}
                 </span>
