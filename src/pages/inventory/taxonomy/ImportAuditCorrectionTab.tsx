@@ -24,6 +24,13 @@ import {
 import { CartelaBulkColorModal } from '../../../components/cartela/CartelaBulkColorModal';
 import { useToast } from '../../../components/NonBlockingToast';
 import { fmtDateTime } from '../../../lib/dateFormat';
+import {
+  IMPORT_AUDIT_BATCH_LIMIT,
+  ImportAuditChunkApplyError,
+  applyImportAuditInChunks,
+  previewImportAuditInChunks,
+  type ImportAuditBatchProgress,
+} from '../../../lib/inventory/importAuditBatchChunks';
 
 const fmt = (n: number) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
 
@@ -95,6 +102,7 @@ export function ImportAuditCorrectionTab({
   // Batch multi-item selection + preview/apply modal
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchBusy, setBatchBusy] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<(ImportAuditBatchProgress & { phase: 'preview' | 'apply' }) | null>(null);
   const [batchPreview, setBatchPreview] = useState<ImportAuditBatchPreviewResult | null>(null);
   const [batchReason, setBatchReason] = useState('');
   const [batchModalOpen, setBatchModalOpen] = useState(false);
@@ -171,9 +179,17 @@ export function ImportAuditCorrectionTab({
     setBatchBusy(true);
     setBatchModalOpen(true);
     setBatchPreview(null);
+    setBatchProgress(null);
     setErr('');
     try {
-      const pv = await taxonomyApi.previewImportAuditBatch(ids);
+      const pv = await previewImportAuditInChunks(
+        ids,
+        (chunkIds) => taxonomyApi.previewImportAuditBatch(chunkIds),
+        {
+          chunkSize: IMPORT_AUDIT_BATCH_LIMIT,
+          onProgress: (p) => setBatchProgress({ ...p, phase: 'preview' }),
+        },
+      );
       setBatchPreview(pv);
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'تعذّر حساب معاينة التصحيح الجماعي';
@@ -182,6 +198,7 @@ export function ImportAuditCorrectionTab({
       setBatchModalOpen(false);
     } finally {
       setBatchBusy(false);
+      setBatchProgress(null);
     }
   };
 
@@ -190,13 +207,21 @@ export function ImportAuditCorrectionTab({
     const eligible = batchPreview.items.filter((i) => i.eligible);
     if (eligible.length === 0 || batchReason.trim().length < 3) return;
     setBatchBusy(true);
+    setBatchProgress(null);
     try {
-      const res = await taxonomyApi.applyImportAuditBatch(
+      const res = await applyImportAuditInChunks(
         eligible.map((i) => ({ itemId: i.itemId, previewToken: i.previewToken })),
         batchReason.trim(),
+        (chunkItems, reason, requestKey) => taxonomyApi.applyImportAuditBatch(chunkItems, reason, requestKey),
+        {
+          chunkSize: IMPORT_AUDIT_BATCH_LIMIT,
+          baseRequestKey: taxonomyApi.newRequestKey(),
+          onProgress: (p) => setBatchProgress({ ...p, phase: 'apply' }),
+        },
       );
       const skippedTxt = res.skippedCount ? ` (استُبعدت ${res.skippedCount} خامة لبيانات ناقصة/غير موثوقة)` : '';
-      const okMsg = `تم تنفيذ التصحيح الجماعي على ${res.totalItems} خامة (${res.totalRolls} توب) مع العزل التلقائي للألوان المشتركة${skippedTxt}.`;
+      const chunksTxt = res.chunkCount > 1 ? ` عبر ${res.chunkCount} دفعات` : '';
+      const okMsg = `تم تنفيذ التصحيح الجماعي على ${res.totalItems} خامة (${res.totalRolls} توب)${chunksTxt} مع العزل التلقائي للألوان المشتركة${skippedTxt}.`;
       showToast({ message: okMsg, type: 'success' });
       onMsg({ ok: true, text: okMsg });
       setBatchModalOpen(false);
@@ -209,8 +234,21 @@ export function ImportAuditCorrectionTab({
       const msg = e instanceof Error ? e.message : 'فشل تنفيذ التصحيح الجماعي';
       showToast({ message: msg, type: 'error' });
       onMsg({ ok: false, text: msg });
+      if (e instanceof ImportAuditChunkApplyError && e.partialResult.totalItems > 0) {
+        const appliedIds = new Set(e.partialResult.applied.map((a) => a.itemId));
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          appliedIds.forEach((id) => next.delete(id));
+          return next;
+        });
+        setBatchModalOpen(false);
+        setBatchPreview(null);
+        onChanged();
+        await loadScan();
+      }
     } finally {
       setBatchBusy(false);
+      setBatchProgress(null);
     }
   };
 
@@ -792,8 +830,9 @@ export function ImportAuditCorrectionTab({
               </div>
               <button
                 type="button"
+                disabled={batchBusy}
                 onClick={() => setBatchModalOpen(false)}
-                className="rounded-lg p-1 text-slate-500 hover:bg-slate-200"
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-200 disabled:opacity-40"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -803,7 +842,11 @@ export function ImportAuditCorrectionTab({
               {batchBusy && !batchPreview ? (
                 <div className="flex items-center justify-center gap-2 py-8 text-slate-500">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>جارٍ حساب المعاينة الآمنة لكل خامة…</span>
+                  <span>
+                    {batchProgress && batchProgress.totalChunks > 1
+                      ? `جارٍ حساب المعاينة الآمنة (الدفعة ${Math.min(batchProgress.completedChunks + 1, batchProgress.totalChunks)} من ${batchProgress.totalChunks} — ${batchProgress.processedItems} / ${batchProgress.totalItems} خامة)…`
+                      : 'جارٍ حساب المعاينة الآمنة لكل خامة…'}
+                  </span>
                 </div>
               ) : batchPreview ? (
                 <>
@@ -813,6 +856,14 @@ export function ImportAuditCorrectionTab({
                     <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">الأتواب المتأثرة: <b>{batchPreview.totalRolls}</b></div>
                     <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-2">عزل ألوان مشتركة: <b>{batchPreview.totalSharedIsolations}</b></div>
                   </div>
+
+                  {batchPreview.eligibleCount > IMPORT_AUDIT_BATCH_LIMIT && (
+                    <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-[11px] text-indigo-900">
+                      سيتم تنفيذ الاعتماد تلقائياً على{' '}
+                      <b>{Math.ceil(batchPreview.eligibleCount / IMPORT_AUDIT_BATCH_LIMIT)}</b> دفعات متتالية (بحد أقصى{' '}
+                      <b>{IMPORT_AUDIT_BATCH_LIMIT}</b> خامة لكل دفعة) ضمن الفرع النشط بالجلسة مع الحفاظ الكامل على استبعاد الحالات غير المؤهلة.
+                    </div>
+                  )}
 
                   <div className="max-h-72 overflow-auto rounded-lg border border-slate-200">
                     {batchPreview.items.map((bi) => (
@@ -855,8 +906,9 @@ export function ImportAuditCorrectionTab({
             <div className="flex items-center justify-end gap-2 border-t bg-slate-50 px-4 py-3">
               <button
                 type="button"
+                disabled={batchBusy}
                 onClick={() => setBatchModalOpen(false)}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
               >
                 إلغاء
               </button>
@@ -868,7 +920,13 @@ export function ImportAuditCorrectionTab({
                 data-testid="import-audit-batch-confirm"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>{batchBusy ? 'جارٍ التنفيذ…' : `اعتماد وتنفيذ (${batchPreview?.eligibleCount ?? 0} خامة)`}</span>
+                <span>
+                  {batchBusy
+                    ? batchProgress?.phase === 'apply' && batchProgress.totalChunks > 1
+                      ? `جارٍ التنفيذ (${Math.min(batchProgress.completedChunks + 1, batchProgress.totalChunks)}/${batchProgress.totalChunks})…`
+                      : 'جارٍ التنفيذ…'
+                    : `اعتماد وتنفيذ (${batchPreview?.eligibleCount ?? 0} خامة)`}
+                </span>
               </button>
             </div>
           </div>
