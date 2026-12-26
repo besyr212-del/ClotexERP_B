@@ -76,8 +76,8 @@ export const Dashboard = () => {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [inquiryOpen, setInquiryOpen] = useState(false);
 
-  // كبسولات «ما ينتظر إجراءك» (مفلترة حسب صلاحيات المستخدم ومصنّفة حسب نوع المستند ليطابق كل عداد شاشته تماماً)
-  const [pricingCounts, setPricingCounts] = useState({ sales: 0, purchase: 0, external: 0, returns: 0 });
+  // كبسولات «ما ينتظر إجراءك» (مفلترة حسب صلاحيات المستخدم ومصنّفة حسب نوع المستند وحالته ليطابق كل عداد شاشته تماماً)
+  const [pricingCounts, setPricingCounts] = useState({ sales: 0, purchase: 0, externalPending: 0, externalPriced: 0, returns: 0 });
   const [approvalsCount, setApprovalsCount] = useState(0);
   const [wasteCount, setWasteCount] = useState(0);
   const [checksDueCount, setChecksDueCount] = useState(0);
@@ -96,20 +96,24 @@ export const Dashboard = () => {
           .then((r) => {
             let sales = 0;
             let purchase = 0;
-            let external = 0;
+            let externalPending = 0;
+            let externalPriced = 0;
             let returns = 0;
             for (const it of r.items) {
               if (it.kind === 'SALES') sales += 1;
               else if (it.kind === 'PURCHASE') purchase += 1;
-              else if (it.kind === 'EXTERNAL') external += 1;
+              else if (it.kind === 'EXTERNAL') {
+                if (String(it.label ?? '').includes('بانتظار الفوترة')) externalPriced += 1;
+                else externalPending += 1;
+              }
               else if (it.kind === 'RETURN') returns += 1;
             }
-            setPricingCounts({ sales, purchase, external, returns });
+            setPricingCounts({ sales, purchase, externalPending, externalPriced, returns });
           })
-          .catch(() => setPricingCounts({ sales: 0, purchase: 0, external: 0, returns: 0 }))
+          .catch(() => setPricingCounts({ sales: 0, purchase: 0, externalPending: 0, externalPriced: 0, returns: 0 }))
       );
     } else {
-      setPricingCounts({ sales: 0, purchase: 0, external: 0, returns: 0 });
+      setPricingCounts({ sales: 0, purchase: 0, externalPending: 0, externalPriced: 0, returns: 0 });
     }
     if (user) {
       tasks.push(
@@ -189,14 +193,24 @@ export const Dashboard = () => {
         tone: 'violet',
       });
     }
-    if (mayPricePurchases && pricingCounts.external > 0 && canAccessRoute(user, '/purchases/external-billing')) {
+    if (mayPricePurchases && pricingCounts.externalPending > 0 && canAccessRoute(user, '/purchases/external-billing')) {
       out.push({
-        key: 'pricing-external',
+        key: 'pricing-external-pending',
         label: 'مصنعية بانتظار التسعير',
-        count: pricingCounts.external,
-        to: '/purchases/external-billing',
+        count: pricingCounts.externalPending,
+        to: '/purchases/external-billing?status=PENDING',
         icon: Receipt,
         tone: 'amber',
+      });
+    }
+    if (mayPricePurchases && pricingCounts.externalPriced > 0 && canAccessRoute(user, '/purchases/external-billing')) {
+      out.push({
+        key: 'pricing-external-priced',
+        label: 'مصنعية مسعّرة بانتظار الفوترة',
+        count: pricingCounts.externalPriced,
+        to: '/purchases/external-billing?status=PRICED',
+        icon: Receipt,
+        tone: 'violet',
       });
     }
     if (mayPriceSales && pricingCounts.returns > 0 && canAccessRoute(user, '/invoices/returns')) {
@@ -371,17 +385,30 @@ export const Dashboard = () => {
       {/* بطاقة الوصول السريع */}
       <div className="rounded-[12px] border border-[var(--border-default)] bg-white p-4" data-testid="quick-access">
         <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm font-bold text-[#242333] sm:text-base">{t('quickAccess')}</h3>
-            <span className="rounded-full bg-[#F4F3F8] px-2 py-0.5 text-[11px] font-semibold text-[#68657A] cx-tabular">
-              {t('shortcutsCount', { count: visibleItems.length })}
-            </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-bold text-[#242333] sm:text-base">{t('quickAccess')}</h3>
+              <span className="rounded-full bg-[#F4F3F8] px-2 py-0.5 text-[11px] font-semibold text-[#68657A] cx-tabular">
+                {t('shortcutsCount', { count: visibleItems.length })}
+              </span>
+              <span
+                data-testid="qa-bar-pinned-count"
+                className="inline-flex items-center gap-1 rounded-full border border-[#D9CEF0] bg-[#F4F1FA] px-2 py-0.5 text-[11px] font-semibold text-[#54349A] cx-tabular"
+              >
+                <Pin className="h-3 w-3" />
+                مُثبّت بالشريط: {visibleItems.filter((i) => qa.isBarPinned(i.path)).length}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-[#68657A]">
+              الشريط العلوي يعرض المثبّتة فقط، بينما تضم هذه اللوحة جميع اختصاراتك — إزالة عنصر من الشريط لا تحذفه من اللوحة.
+            </p>
           </div>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => void qa.reset()}
               data-testid="qa-reset-default"
+              title="إعادة ضبط شريط المثبّتات العلوي ولوحة الوصول السريع للافتراضي"
               className="inline-flex items-center gap-1 rounded-[9px] border border-[var(--border-default)] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#68657A] transition hover:bg-[#F4F3F8] hover:text-[#242333]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -450,8 +477,8 @@ export const Dashboard = () => {
                             group: it.group ?? null,
                           })
                         }
-                        title={pinnedOnBar ? 'إلغاء التثبيت' : 'تثبيت في الشريط العلوي'}
-                        aria-label={pinnedOnBar ? 'إلغاء التثبيت' : 'تثبيت'}
+                        title={pinnedOnBar ? 'إزالة من الشريط العلوي (يبقى في اللوحة)' : 'تثبيت في الشريط العلوي'}
+                        aria-label={pinnedOnBar ? 'إزالة من الشريط العلوي' : 'تثبيت في الشريط العلوي'}
                         className={`absolute end-1.5 top-1.5 rounded-md p-1 transition ${
                           pinnedOnBar
                             ? 'text-[#54349A] hover:bg-white/80'
