@@ -73,6 +73,10 @@ export interface PricingQueueItem {
   href?: string;
   label?: string;
   count?: number;
+  /** مفتاح التجميع المطابق لـ docKey في ExternalBilling.tsx + عدد البنود بانتظار التسعير والمسعّرة */
+  docKey?: string;
+  pendingCount?: number;
+  pricedCount?: number;
 }
 
 /** مسودات الشراء والبيع المنتظرة تسعير المحاسب (لإشعارات الجرس). */
@@ -115,8 +119,19 @@ async function listPricingQueueUncached(db: Db, companyId: string): Promise<{ to
     ...externalDocs.map((d) => {
       const n = d.pending > 0 ? d.pending : d.priced;
       const label = d.pending > 0 ? (d.partial ? 'مصنعية مستلمة جزئياً بحاجة إلى تسعير' : 'مصنعية مستلمة بحاجة إلى تسعير') : 'مصنعية مسعّرة بانتظار الفوترة';
-      return { kind: 'EXTERNAL' as const, id: d.batch_id ?? d.job_id, invoiceNo: d.doc_no, invoiceDate: '', partyName: `${d.supplier} — ${n} بند`, label, count: n,
-        href: `/purchases/external-billing?job=${d.job_id}${d.batch_id ? `&batch=${d.batch_id}` : ''}` };
+      return {
+        kind: 'EXTERNAL' as const,
+        id: d.batch_id ?? d.job_id,
+        docKey: d.doc_key,
+        pendingCount: d.pending,
+        pricedCount: d.priced,
+        invoiceNo: d.doc_no,
+        invoiceDate: '',
+        partyName: `${d.supplier} — ${n} بند`,
+        label,
+        count: n,
+        href: `/purchases/external-billing?job=${d.job_id}${d.batch_id ? `&batch=${d.batch_id}` : ''}`,
+      };
     }),
     ...sales.rows.map((r) => ({ kind: 'SALES' as const, id: r.id, invoiceNo: r.invoice_no, invoiceDate: r.invoice_date, partyName: r.party })),
     ...purchases.rows.map((r) => ({ kind: 'PURCHASE' as const, id: r.id, invoiceNo: r.invoice_no, invoiceDate: r.invoice_date, partyName: r.party })),

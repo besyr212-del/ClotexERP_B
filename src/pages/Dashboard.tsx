@@ -96,19 +96,33 @@ export const Dashboard = () => {
           .then((r) => {
             let sales = 0;
             let purchase = 0;
-            let externalPending = 0;
-            let externalPriced = 0;
+            const pendingDocs = new Set<string>();
+            const pricedDocs = new Set<string>();
             let returns = 0;
             for (const it of r.items) {
               if (it.kind === 'SALES') sales += 1;
               else if (it.kind === 'PURCHASE') purchase += 1;
               else if (it.kind === 'EXTERNAL') {
-                if (String(it.label ?? '').includes('بانتظار الفوترة')) externalPriced += 1;
-                else externalPending += 1;
+                const key = it.docKey ?? it.id;
+                const hasCounts = typeof it.pendingCount === 'number' || typeof it.pricedCount === 'number';
+                if (hasCounts) {
+                  if ((it.pendingCount ?? 0) > 0) pendingDocs.add(key);
+                  if ((it.pricedCount ?? 0) > 0) pricedDocs.add(key);
+                } else if (String(it.label ?? '').includes('بانتظار الفوترة')) {
+                  pricedDocs.add(key);
+                } else {
+                  pendingDocs.add(key);
+                }
               }
               else if (it.kind === 'RETURN') returns += 1;
             }
-            setPricingCounts({ sales, purchase, externalPending, externalPriced, returns });
+            setPricingCounts({
+              sales,
+              purchase,
+              externalPending: pendingDocs.size,
+              externalPriced: pricedDocs.size,
+              returns,
+            });
           })
           .catch(() => setPricingCounts({ sales: 0, purchase: 0, externalPending: 0, externalPriced: 0, returns: 0 }))
       );
