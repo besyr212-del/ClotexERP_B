@@ -4326,10 +4326,12 @@ export const InvoiceForm = () => {
       </div>
     );
     const needsCashbox = saleType === 'cash' || advanceAmount > 0;
+    // نقدي (أو آجل بدفعة) بلا صندوق: الحفظ النهائي معطّل. يُستثنى نقدي صفّره الحسم، فلا قبض له.
+    const cashboxMissing = canPostInvoice && !cashboxId && (advanceAmount > 0 || (saleType === 'cash' && !(finalTotalAmount <= 0 && headerDiscountTotal > 0)));
     const cashboxName = cashboxOptions.find((box) => box.id === cashboxId)?.name;
     const paymentText = [
       t(saleType === 'cash' ? 'payment.cashOption' : 'payment.creditOption'),
-      needsCashbox ? cashboxName ?? t('entry.chooseCashbox') : '',
+      cashboxMissing ? t('entry.cashboxNeeded') : needsCashbox ? cashboxName ?? '' : '',
       canPostInvoice && headerDiscountTotal > 0 ? `${t('entry.discountShort')} ${money(headerDiscountTotal, currency)}` : '',
       canPostInvoice && headerTaxTotal > 0 ? `${t('entry.taxShort')} ${money(headerTaxTotal, currency)}` : '',
       canPostInvoice && advanceAmount > 0 ? `${t('entry.advanceShort')} ${money(advanceAmount, currency)}` : '',
@@ -4360,7 +4362,9 @@ export const InvoiceForm = () => {
             {paymentFields}
           </SalesLineSheet>
         )}
-        <div className={`space-y-3.5 pb-20 md:pb-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
+        {/* data-nav-skip: استعادة التنقل تعيد الحقول بترتيبها على الصفحة، فقد تضع قيمة حقل قديم في «نوع البيع» وتفتح الفاتورة على الخيوط.
+            إدخال فاتورة البيع تحفظه «المسودات غير المكتملة» وحدها. */}
+        <div data-nav-skip="" className={`space-y-3.5 pb-20 md:pb-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
           {documentState}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex w-full min-w-0 items-center gap-3 lg:w-auto">
@@ -4490,7 +4494,7 @@ export const InvoiceForm = () => {
           remaining={advanceAmount > 0 ? Math.max(0, finalTotalAmount - advanceAmount) : null}
           currency={currency}
           showPrices={canPostInvoice}
-          payment={{ text: paymentText, incomplete: canPostInvoice && needsCashbox && !cashboxId, onOpen: () => setPaymentOpen(true) }}
+          payment={{ text: paymentText, incomplete: cashboxMissing, onOpen: () => setPaymentOpen(true) }}
           primaryLabel={canPostInvoice ? (salesConfirmedEdit ? t('page.saveEdits') : t('page.saveFinal')) : t('entry.saveForPricing')}
           onPrimary={canPostInvoice ? () => void saveFabricSale('final') : salesConfirmedEdit ? undefined : () => void saveFabricSale('draft')}
           onDraft={canPostInvoice && !salesConfirmedEdit ? () => void saveFabricSale('draft') : undefined}
@@ -4502,7 +4506,7 @@ export const InvoiceForm = () => {
   }
 
   return (
-    <div className={`max-w-7xl mx-auto space-y-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
+    <div data-nav-skip={isSales ? '' : undefined} className={`max-w-7xl mx-auto space-y-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
       <DraftSyncUI draft={invoiceDraft} hasContent={invoiceHasContent} label={i18n.language === 'tr' ? 'Fatura Taslağı' : 'مسودة فاتورة'} />
       {overlays}
       {documentState}

@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { Barcode, ChevronDown, Loader2, Pencil, Trash2, X } from 'lucide-react';
+import { AlertCircle, Barcode, ChevronDown, ListPlus, Loader2, Pencil, Trash2, X } from 'lucide-react';
 import type { FabricInvoiceSummary, FabricInvoiceSummaryGroup } from '../../lib/fabricInvoiceSummary';
 import type { ScanOutcome } from '../../lib/useScanQueue';
 import { BarcodeScanButton } from '../common/BarcodeScanner';
@@ -42,7 +42,6 @@ const UnitBadge = ({ unit }: { unit: 'meter' | 'kg' }) => {
 const BURST_CHAR_GAP_MS = 45;
 const BURST_SETTLE_MS = 150;
 const BURST_MIN_LENGTH = 4;
-const MAX_REFUSALS_SHOWN = 5;
 
 export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled, onBulk }: {
   inputRef: React.RefObject<HTMLInputElement | null>;
@@ -57,6 +56,7 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
   const [value, setValue] = useState('');
   const [last, setLast] = useState<ScanOutcome | null>(null);
   const [refusals, setRefusals] = useState<Array<{ key: number; message: string }>>([]);
+  const [showAllRefusals, setShowAllRefusals] = useState(false);
   const refusalSeq = useRef(0);
   const settleTimer = useRef<number | undefined>(undefined);
   const burst = useRef({ at: 0, length: 0, fast: true });
@@ -102,40 +102,65 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
     }
   };
 
-  const olderRefusals = last && !last.ok ? refusals.slice(1) : refusals;
+  const idle = pending === 0 && !last?.ok;
 
   return (
     // تحت 1024px: خلفية معتمة بعرض الصفحة ملاصقة للرأس، فلا يظهر سطر مقصوص حول الحقل
     <div className="sticky top-[62px] z-30 -mx-4 -my-1.5 bg-[#F8F8FA] px-4 py-1.5 sm:-mx-6 sm:px-6 lg:static lg:m-0 lg:shrink-0 lg:p-0">
-      <section data-testid="sales-scan-box" className="rounded-xl border-2 border-[#54349A] bg-white p-3">
-        <div className="flex items-center justify-between gap-2">
-          <label htmlFor={id} className={entryLabelClass}>{t('entry.scanLabel')}</label>
-          <button type="button" data-testid="sales-bulk-open" disabled={disabled} onClick={onBulk} className="-mt-2 min-h-10 shrink-0 px-1 text-[13px] font-bold text-[#54349A] underline underline-offset-4 disabled:opacity-50">{t('entry.bulk')}</button>
-        </div>
-        <div className="flex gap-2">
-          <input
-            id={id}
-            ref={inputRef}
-            type="text"
-            data-testid="sales-scan-input"
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            enterKeyHint="done"
-            disabled={disabled}
-            value={value}
-            placeholder={t('entry.scanPlaceholder')}
-            onChange={(e) => handleChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
-              if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey && e.currentTarget.value.trim())) {
-                e.preventDefault();
-                submit(e.currentTarget.value);
-              }
-            }}
-            className="min-h-11 min-w-0 flex-1 rounded-[9px] border border-[#CFC5E6] bg-white px-3 text-base font-bold text-[#242333] focus:border-[#54349A] focus:outline-none focus:ring-2 focus:ring-[#54349A]/25"
-          />
+      <section data-testid="sales-scan-box">
+        <label htmlFor={id} className="sr-only">{t('entry.scanLabel')}</label>
+        <div className={`flex h-11 items-center rounded-[10px] border-[1.5px] border-[#54349A] bg-white focus-within:ring-2 focus-within:ring-[#54349A]/25 ${disabled ? 'opacity-60' : ''}`}>
+          <div className="relative h-full min-w-0 flex-1">
+            <input
+              id={id}
+              ref={inputRef}
+              type="text"
+              data-testid="sales-scan-input"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              enterKeyHint="done"
+              disabled={disabled}
+              value={value}
+              placeholder={idle ? t('entry.scanPlaceholder') : ''}
+              onChange={(e) => handleChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey && e.currentTarget.value.trim())) {
+                  e.preventDefault();
+                  submit(e.currentTarget.value);
+                }
+              }}
+              className="h-full w-full rounded-[9px] bg-transparent px-3 text-base font-bold text-[#242333] placeholder:font-semibold focus:outline-none"
+            />
+            {/* نتيجة آخر مسح داخل الحقل نفسه وهو فارغ، بلا سطر إضافي يأخذ من مساحة الأتواب */}
+            <div
+              role="status"
+              data-testid="sales-scan-message"
+              data-state={pending > 0 ? 'pending' : last ? (last.ok ? 'ok' : 'refused') : 'idle'}
+              className={idle || value ? 'sr-only' : `pointer-events-none absolute inset-0 flex items-center gap-1.5 px-3 text-[13px] font-bold sm:text-sm ${pending > 0 ? 'text-[#68657A]' : 'text-emerald-700'}`}
+            >
+              {pending > 0 && <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}
+              <span className="min-w-0 truncate">
+                {pending > 0 ? t('entry.scanPending', { n: pending }) : last ? last.message : stockLoading ? t('entry.scanStockLoading') : t('entry.scanReady')}
+              </span>
+            </div>
+          </div>
+          {value.trim() && (
+            <button
+              type="button"
+              data-testid="sales-scan-add"
+              disabled={disabled}
+              onClick={() => {
+                submit(value);
+                inputRef.current?.focus();
+              }}
+              className="me-1 h-9 shrink-0 rounded-lg bg-[#54349A] px-3 text-sm font-bold text-white transition hover:bg-[#462A84]"
+            >
+              {t('entry.scanAdd')}
+            </button>
+          )}
           <BarcodeScanButton
             mode="batch"
             disabled={disabled}
@@ -143,39 +168,32 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
               const outcome = await scan(code);
               return { ok: outcome.ok, message: outcome.message, meters: outcome.meters };
             }}
-            className="inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-[9px] border border-[#E5E3EB] bg-white text-[#54349A] hover:bg-[#F1EDFA] disabled:opacity-50"
+            className="inline-flex h-full w-11 shrink-0 items-center justify-center border-s border-[#E5E3EB] text-[#54349A] hover:bg-[#F1EDFA]"
           />
           <button
             type="button"
+            data-testid="sales-bulk-open"
             disabled={disabled}
-            onClick={() => {
-              submit(value);
-              inputRef.current?.focus();
-            }}
-            className="min-h-11 shrink-0 rounded-[9px] bg-[#54349A] px-4 text-sm font-bold text-white transition hover:bg-[#462A84] disabled:opacity-50"
+            onClick={onBulk}
+            aria-label={t('entry.bulk')}
+            title={t('entry.bulk')}
+            className="inline-flex h-full min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-e-[9px] border-s border-[#E5E3EB] text-[13px] font-bold text-[#54349A] hover:bg-[#F1EDFA] sm:px-3"
           >
-            {t('entry.scanAdd')}
+            <ListPlus className="h-5 w-5" />
+            <span className="hidden sm:inline">{t('entry.bulk')}</span>
           </button>
         </div>
-        <div
-          role="status"
-          data-testid="sales-scan-message"
-          data-state={pending > 0 ? 'pending' : last ? (last.ok ? 'ok' : 'refused') : 'idle'}
-          className={`mt-1.5 min-h-[22px] text-sm font-bold ${pending > 0 || !last ? 'text-[#68657A]' : last.ok ? 'text-emerald-700' : 'text-rose-700'}`}
-        >
-          {pending > 0 ? (
-            <span className="inline-flex items-center gap-1.5"><Loader2 className="h-4 w-4 animate-spin" />{t('entry.scanPending', { n: pending })}</span>
-          ) : last ? last.message : stockLoading ? t('entry.scanStockLoading') : t('entry.scanReady')}
-        </div>
-        {olderRefusals.length > 0 && (
-          <div data-testid="sales-scan-refusals" className="mt-1 flex items-start justify-between gap-2 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-800">
-            <ul className="min-w-0 space-y-0.5">
-              {olderRefusals.slice(0, MAX_REFUSALS_SHOWN).map((r) => <li key={r.key}>{r.message}</li>)}
-              {olderRefusals.length > MAX_REFUSALS_SHOWN && <li>{t('entry.scanMoreRefusals', { n: olderRefusals.length - MAX_REFUSALS_SHOWN })}</li>}
+        {refusals.length > 0 && (
+          <div data-testid="sales-scan-refusals" className="mt-1.5 flex items-center gap-1 rounded-lg bg-rose-50 ps-2.5 text-[13px] font-bold text-rose-800">
+            <ul className="max-h-40 min-w-0 flex-1 space-y-0.5 overflow-auto py-1.5">
+              {(showAllRefusals ? refusals : refusals.slice(0, 1)).map((r) => <li key={r.key}>{r.message}</li>)}
             </ul>
-            <button type="button" onClick={() => setRefusals([])} aria-label={t('entry.scanClearRefusals')} className="shrink-0 rounded p-1 hover:bg-rose-100">
-              <X className="h-4 w-4" />
-            </button>
+            {refusals.length > 1 && (
+              <button type="button" aria-expanded={showAllRefusals} onClick={() => setShowAllRefusals((v) => !v)} className="min-h-9 shrink-0 px-1.5 underline underline-offset-4">
+                {showAllRefusals ? t('entry.scanLessRefusals') : t('entry.scanMoreRefusals', { n: refusals.length - 1 })}
+              </button>
+            )}
+            <button type="button" aria-label={t('entry.scanClearRefusals')} onClick={() => { setRefusals([]); setShowAllRefusals(false); }} className="flex min-h-9 w-9 shrink-0 items-center justify-center"><X className="h-4 w-4" /></button>
           </div>
         )}
       </section>
@@ -497,7 +515,7 @@ export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, cur
   remaining: number | null;
   currency: string;
   showPrices: boolean;
-  /** ملخص الدفع الظاهر دائماً فوق أزرار الحفظ، والضغط عليه يفتح تعديله. */
+  /** ملخص الدفع الظاهر دائماً فوق أزرار الحفظ، والضغط عليه يفتح تعديله. `incomplete` يعطّل الحفظ النهائي. */
   payment: { text: string; incomplete: boolean; onOpen: () => void };
   primaryLabel: string;
   /** غير معرّف: لا يملك المستخدم حفظ هذه الفاتورة (تعديل فاتورة مؤكدة بلا تسعير). */
@@ -508,6 +526,7 @@ export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, cur
 }) => {
   const { t } = useTranslation('invoices');
   const ref = useRef<HTMLDivElement>(null);
+  const paymentId = useId();
   // يحدد ارتفاع عمود الأتواب، ويرفع أي زر عائم فوق الشريط بقدر ارتفاعه الفعلي
   useLayoutEffect(() => {
     const el = ref.current;
@@ -555,11 +574,11 @@ export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, cur
             className={`col-span-full flex min-h-10 min-w-0 items-center gap-2 rounded-[9px] border px-3 text-start text-sm font-bold ${payment.incomplete ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-[#E5E3EB] bg-[#F8F8FA] text-[#242333]'}`}
           >
             <span className="shrink-0 text-[#68657A]">{t('entry.paymentTitle')}</span>
-            <span className="min-w-0 flex-1 truncate">{payment.text}</span>
-            <Pencil className="h-4 w-4 shrink-0 text-[#54349A]" />
+            <span id={paymentId} className="min-w-0 flex-1 truncate">{payment.text}</span>
+            {payment.incomplete ? <AlertCircle className="h-5 w-5 shrink-0" /> : <Pencil className="h-4 w-4 shrink-0 text-[#54349A]" />}
           </button>
           {onPrimary && (
-            <button type="button" data-testid="sales-save-primary" disabled={disabled || Boolean(busyLabel)} onClick={onPrimary} className="min-h-12 rounded-[9px] bg-[#54349A] px-3 text-base font-bold text-white transition hover:bg-[#462A84] disabled:opacity-50">
+            <button type="button" data-testid="sales-save-primary" disabled={disabled || payment.incomplete || Boolean(busyLabel)} aria-describedby={payment.incomplete ? paymentId : undefined} onClick={onPrimary} className="min-h-12 rounded-[9px] bg-[#54349A] px-3 text-base font-bold text-white transition hover:bg-[#462A84] disabled:opacity-50">
               {busyLabel || primaryLabel}
             </button>
           )}
