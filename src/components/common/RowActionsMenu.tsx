@@ -104,7 +104,7 @@ export const RowActionsMenu: React.FC<{
           aria-label={ariaLabel}
           data-testid="row-actions-menu"
           dir="rtl"
-          style={{ position: 'fixed', top: pos.top, left: pos.left, width: label ? 248 : 208, zIndex: 130 }}
+          style={{ position: 'fixed', top: pos.top, left: pos.left, width: label ? 248 : 208, zIndex: 1250 }}
           className="rounded-[11px] border border-[#E5E3EB] bg-white p-1.5 shadow-xl"
         >
           {header && <div className="mb-1 break-words border-b border-[#E5E3EB] px-2.5 pb-2 pt-1 text-xs text-[#68657A]">{header}</div>}

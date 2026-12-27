@@ -46,6 +46,7 @@ export type SourceInvoiceLineRow = {
   roll_weight_kg?: string | null;
   item_name: string | null;
   internal_code: string | null;
+  supplier_code: string | null;
   color_name_ar: string | null;
   returned_meters: number;
   available_meters: number;
@@ -71,8 +72,12 @@ export async function listEligibleSalesInvoices(
     params.push(input.customerId);
   }
   if (input.search?.trim()) {
-    conditions.push(`si.invoice_no ILIKE $${p++}`);
-    params.push(`%${input.search.trim()}%`);
+    // رقم الفاتورة، أو باركود توب من أسطرها (مسح التوب المرتجع قبل اختيار فاتورته)
+    conditions.push(`(si.invoice_no ILIKE $${p++} OR si.id IN (
+      SELECT ln.invoice_id FROM sales_invoice_lines ln
+      JOIN fabric_rolls fr ON fr.id = ln.fabric_roll_id AND fr.company_id = ln.company_id
+      WHERE ln.company_id = $1 AND LOWER(fr.barcode) = LOWER($${p++})))`);
+    params.push(`%${input.search.trim()}%`, input.search.trim());
   }
   if (input.dateFrom) {
     conditions.push(`si.invoice_date >= $${p++}::date`);
@@ -122,8 +127,12 @@ export async function listEligiblePurchaseInvoices(
     params.push(input.supplierId);
   }
   if (input.search?.trim()) {
-    conditions.push(`pi.invoice_no ILIKE $${p++}`);
-    params.push(`%${input.search.trim()}%`);
+    // رقم الفاتورة، أو باركود توب من أسطرها (مسح التوب المرتجع قبل اختيار فاتورته)
+    conditions.push(`(pi.invoice_no ILIKE $${p++} OR pi.id IN (
+      SELECT ln.invoice_id FROM purchase_invoice_lines ln
+      JOIN fabric_rolls fr ON fr.id = ln.fabric_roll_id AND fr.company_id = ln.company_id
+      WHERE ln.company_id = $1 AND LOWER(fr.barcode) = LOWER($${p++})))`);
+    params.push(`%${input.search.trim()}%`, input.search.trim());
   }
   if (input.dateFrom) {
     conditions.push(`pi.invoice_date >= $${p++}::date`);
@@ -185,13 +194,14 @@ export async function getSourceSalesInvoiceForReturn(
     roll_weight_kg: string | null;
     item_name: string | null;
     internal_code: string | null;
+    supplier_code: string | null;
     color_name_ar: string | null;
   }>(
     `SELECT sil.id, sil.line_no, sil.description, sil.quantity::text, sil.unit,
             sil.unit_price::text, sil.line_total::text,
             sil.fabric_roll_id, sil.fabric_item_id,
             fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS roll_weight_kg,
-            COALESCE(NULLIF(btrim(sil.metadata->>'materialName'), ''), fi.name) AS item_name, fi.internal_code,
+            COALESCE(NULLIF(btrim(sil.metadata->>'materialName'), ''), fi.name) AS item_name, fi.internal_code, fi.supplier_code,
             COALESCE(NULLIF(btrim(sil.metadata->>'colorName'), ''), fc.name_ar) AS color_name_ar
      FROM sales_invoice_lines sil
      LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
@@ -233,6 +243,7 @@ export async function getSourceSalesInvoiceForReturn(
       roll_weight_kg: ln.roll_weight_kg ?? null,
       item_name: ln.item_name,
       internal_code: ln.internal_code,
+      supplier_code: ln.supplier_code,
       color_name_ar: ln.color_name_ar,
       returned_meters: Math.round(returnedMeters * 1000) / 1000,
       available_meters: available,
@@ -274,13 +285,14 @@ export async function getSourcePurchaseInvoiceForReturn(
     roll_weight_kg: string | null;
     item_name: string | null;
     internal_code: string | null;
+    supplier_code: string | null;
     color_name_ar: string | null;
   }>(
     `SELECT pil.id, pil.line_no, pil.description, pil.quantity::text, pil.unit,
             pil.unit_cost::text AS unit_price, pil.line_total::text,
             pil.fabric_roll_id, pil.fabric_item_id,
             fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS roll_weight_kg,
-            fi.name AS item_name, fi.internal_code,
+            fi.name AS item_name, fi.internal_code, fi.supplier_code,
             fc.name_ar AS color_name_ar
      FROM purchase_invoice_lines pil
      LEFT JOIN fabric_rolls fr ON fr.id = pil.fabric_roll_id AND fr.company_id = pil.company_id
@@ -322,6 +334,7 @@ export async function getSourcePurchaseInvoiceForReturn(
       roll_weight_kg: ln.roll_weight_kg ?? null,
       item_name: ln.item_name,
       internal_code: ln.internal_code,
+      supplier_code: ln.supplier_code,
       color_name_ar: ln.color_name_ar,
       returned_meters: Math.round(returnedMeters * 1000) / 1000,
       available_meters: available,

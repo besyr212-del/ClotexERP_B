@@ -35,7 +35,7 @@ function getResultDoc(r: IntakeOperationListRow): { label: string; to: string } 
     return { label: 'مسودة بيع', to: `/invoices/sales/${encodeURIComponent(r.result_sales_invoice_id)}/edit` };
   }
   if (r.result_return_invoice_id) {
-    return { label: 'مسودة مرتجع', to: '/invoices/returns' };
+    return { label: 'مسودة مرتجع', to: `/invoices/returns?open=${encodeURIComponent(r.result_return_invoice_id)}` };
   }
   return null;
 }

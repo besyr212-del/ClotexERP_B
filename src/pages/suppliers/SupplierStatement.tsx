@@ -229,8 +229,7 @@ const SupplierStatementInner = () => {
       return;
     }
     if (row.sourceType === 'RETURN_INVOICE') {
-      navigate('/invoices/returns');
-      showToast({ type: 'warning', message: t('toast.openedReturnsPage', { documentNo: row.documentNo }) });
+      navigate(`/invoices/returns?open=${row.sourceId}`);
     }
   };
 

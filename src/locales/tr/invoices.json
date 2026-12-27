@@ -332,6 +332,7 @@
   "entry.newLine": "Yeni elle satır",
   "entry.unitMeterShort": "m",
   "entry.unitKgShort": "kg",
+  "entry.unitYardShort": "yd",
   "entry.meters": "Metre",
   "entry.kilos": "Kilo",
   "entry.total": "Toplam {{currency}}",

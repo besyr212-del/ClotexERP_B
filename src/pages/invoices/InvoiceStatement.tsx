@@ -431,7 +431,7 @@ export const InvoiceStatement = () => {
 
   const openStatement = (invoiceId: string) => {
     setPickerOpen(false);
-    if (invoiceId !== currentId && !confirmLeave()) return;
+    if (invoiceId === currentId || !confirmLeave()) return;
     setNoteDraft({});
     navigate(`/invoices/statement/${invoiceId}`);
   };

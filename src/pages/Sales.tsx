@@ -9,6 +9,7 @@ import { entryFieldClass, entryLabelClass, SalesLineSheet } from '../components/
 import { formatNumber } from '../components/invoices/StatementView';
 import { useToast } from '../components/NonBlockingToast';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
+import { canAccessRoute } from '../lib/permissionNav';
 import { listCashboxes } from '../lib/api/cashboxesApi';
 import { ApiRequestError } from '../lib/api/client';
 import {
@@ -321,6 +322,7 @@ export const Sales = () => {
   const customerPath = (invoice: ListedSaleInvoice) =>
     invoice.partyId && canCustomerFinance ? `/customers/statement?customerId=${encodeURIComponent(invoice.partyId)}` : null;
 
+  const canReturn = me?.role !== 'viewer' && canAccessRoute(me, '/invoices/returns');
   const rowActions = (invoice: ListedSaleInvoice): RowActionItem[] => {
     const doc = invoice.documentStatus ?? '';
     const state = invoice.workflowState ?? '';
@@ -353,6 +355,7 @@ export const Sales = () => {
       items.push(
         { key: 'edit', label: t('action.edit'), icon: Pencil, to: `/invoices/sales/${id}/edit` },
         { key: 'telegram', label: t(sending ? 'action.sending' : 'action.telegram'), icon: Send, disabled: sending, onClick: () => void handleSendTelegram(id, invoice.partyLabel || '-') },
+        ...(canReturn ? [{ key: 'return', label: t('action.return'), icon: Undo2, testId: 'return-btn', to: `/invoices/returns/new?invoice=${id}` }] : []),
         { key: 'void', label: t('action.void'), icon: Ban, danger: true, onClick: () => void handleVoid(id) },
       );
     }

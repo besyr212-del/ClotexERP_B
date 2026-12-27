@@ -59,6 +59,17 @@ test('return invoice detail: lines carry roll barcode, lot, width, item name/cod
     assert.equal(withRoll.roll_lot_no, 'L7');
     assert.equal(Number(withRoll.roll_width_cm), 150);
     assert.ok(lines.some((l) => l.roll_barcode == null && l.description === 'بلا توب'), 'سطر بلا توب لا يسقط');
+
+    const get = async (path: string) => (await app.inject({ method: 'GET', url: path, headers: { authorization: `Bearer ${tok}` } })).json();
+    const drafts = await get('/api/returns?status=CONFIRMED');
+    assert.deepEqual([drafts.total, drafts.data.length, drafts.counts], [0, 0, { all: 1, drafts: 1, confirmed: 0, cancelled: 0 }], 'الأعداد لا تتبع تبويب الحالة');
+    assert.equal((await get('/api/returns?status=DRAFT')).total, 1);
+
+    const inv = (await q("INSERT INTO sales_invoices(company_id,invoice_no,customer_id,invoice_date,currency_code,document_status) VALUES ($1,'S-1',$2,current_date,'USD','CONFIRMED') RETURNING id", [a, cust]))[0].id as string;
+    await q("INSERT INTO sales_invoice_lines(company_id,invoice_id,line_no,fabric_roll_id,fabric_item_id,description,quantity,unit,unit_price,line_total) VALUES ($1,$2,1,$3,$4,'x',50,'meter',1,50)", [a, inv, rollId, item]);
+    const found = async (search: string) => ((await get(`/api/returns/eligible-sales-invoices?search=${search}`)).data as Array<{ id: string }>).map((r) => r.id);
+    assert.deepEqual([await found('rt-1'), await found('S-1'), await found('RT')], [[inv], [inv], []], 'الفاتورة تُعرف برقمها أو بباركود توبها كاملاً');
+    assert.equal((await get('/api/returns/eligible-purchase-invoices?search=RT-1')).total, 0);
     await app.close();
   } finally {
     setPoolOverrideForTests(null);

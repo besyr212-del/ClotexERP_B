@@ -11,7 +11,6 @@
   "banner.topBuyerFabricResult": "تم ضبط العميل وفق أكبر مشتريات للخامة «{{fabric}}» ضمن الفترة: {{name}}",
   "toast.loadInvoiceDetailsFailed": "تعذر تحميل تفاصيل الفواتير. التفاصيل لن تظهر في PDF.",
   "toast.loadStatementFailed": "تعذر تحميل كشف الحساب من الخادم",
-  "toast.openedReturnsPage": "تم فتح صفحة المرتجعات. رقم المستند: {{documentNo}}",
   "toast.noDuesToExport": "لا توجد ذمم غير صفرية للتصدير ضمن العملاء النشطين.",
   "toast.duesExportedNonZero": "تم تصدير {{count}} عميل بذمم غير صفرية.",
   "toast.duesExportedAll": "تم تصدير ذمم العملاء PDF بنجاح.",

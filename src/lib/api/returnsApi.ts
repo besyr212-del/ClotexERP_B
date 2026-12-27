@@ -32,9 +32,13 @@ export interface ReturnInvoice {
   notes: string | null;
   created_at: string;
   updated_at: string;
+  money_hidden?: boolean;
   customer_name?: string | null;
   supplier_name?: string | null;
 }
+
+/** أعداد التبويبات ضمن البحث والنوع والتاريخ، بلا أثر للتبويب المفتوح. */
+export interface ReturnListCounts { all: number; drafts: number; confirmed: number; cancelled: number }
 
 export interface ReturnInvoiceLine {
   id: string;
@@ -71,7 +75,7 @@ export interface ReturnLineInput {
   description: string;
   quantity: number;
   unitPrice: number;
-  unit?: 'meter' | 'yard';
+  unit?: 'meter' | 'yard' | 'kg';
   fabricRollId?: string | null;
   fabricItemId?: string | null;
   originalSalesInvoiceLineId?: string | null;
@@ -145,6 +149,7 @@ export interface SourceInvoiceLineForReturn {
   roll_weight_kg?: string | null;
   item_name: string | null;
   internal_code: string | null;
+  supplier_code?: string | null;
   color_name_ar: string | null;
   returned_meters: number;
   available_meters: number;
@@ -209,7 +214,7 @@ export async function listReturns(params: {
   if (params.page) q.set('page', String(params.page));
   if (params.pageSize) q.set('pageSize', String(params.pageSize));
   const qs = q.toString() ? `?${q}` : '';
-  return apiFetch<{ ok: boolean; data: ReturnInvoice[]; total: number; page: number; pageSize: number }>(
+  return apiFetch<{ ok: boolean; data: ReturnInvoice[]; total: number; page: number; pageSize: number; counts?: ReturnListCounts }>(
     `/api/returns${qs}`,
   );
 }

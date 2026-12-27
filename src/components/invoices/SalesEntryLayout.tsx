@@ -29,11 +29,11 @@ const Num = ({ children, className = '' }: { children: React.ReactNode; classNam
   <bdi dir="ltr" className={`tabular-nums ${className}`}>{children}</bdi>
 );
 
-const UnitBadge = ({ unit }: { unit: 'meter' | 'kg' }) => {
+const UnitBadge = ({ unit }: { unit: 'meter' | 'yard' | 'kg' }) => {
   const { t } = useTranslation('invoices');
   return (
     <span className={`shrink-0 rounded-md px-2 py-0.5 text-sm font-bold ${unit === 'kg' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>
-      {unit === 'kg' ? t('entry.unitKgShort') : t('entry.unitMeterShort')}
+      {unit === 'kg' ? t('entry.unitKgShort') : unit === 'yard' ? t('entry.unitYardShort') : t('entry.unitMeterShort')}
     </span>
   );
 };
@@ -51,7 +51,7 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
   pending: number;
   stockLoading: boolean;
   disabled: boolean;
-  onBulk: () => void;
+  onBulk?: () => void;
 }) => {
   const { t } = useTranslation('invoices');
   const id = useId();
@@ -197,18 +197,20 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
             }}
             className="inline-flex h-full w-11 shrink-0 items-center justify-center border-s border-[#E5E3EB] text-[#54349A] hover:bg-[#F1EDFA]"
           />
-          <button
-            type="button"
-            data-testid="sales-bulk-open"
-            disabled={disabled}
-            onClick={onBulk}
-            aria-label={t('entry.bulk')}
-            title={t('entry.bulk')}
-            className="inline-flex h-full min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-e-[9px] border-s border-[#E5E3EB] text-[13px] font-bold text-[#54349A] hover:bg-[#F1EDFA] sm:px-3"
-          >
-            <ListPlus className="h-5 w-5" />
-            <span className="hidden sm:inline">{t('entry.bulk')}</span>
-          </button>
+          {onBulk && (
+            <button
+              type="button"
+              data-testid="sales-bulk-open"
+              disabled={disabled}
+              onClick={onBulk}
+              aria-label={t('entry.bulk')}
+              title={t('entry.bulk')}
+              className="inline-flex h-full min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-e-[9px] border-s border-[#E5E3EB] text-[13px] font-bold text-[#54349A] hover:bg-[#F1EDFA] sm:px-3"
+            >
+              <ListPlus className="h-5 w-5" />
+              <span className="hidden sm:inline">{t('entry.bulk')}</span>
+            </button>
+          )}
         </div>
         {refusals.length > 0 && (
           <div data-testid="sales-scan-refusals" className="mt-1.5 flex items-center gap-1 rounded-lg bg-rose-50 ps-2.5 text-[13px] font-bold text-rose-800">
@@ -239,7 +241,7 @@ export interface SalesRollRow {
   designCode: string;
   colorName: string;
   colorCode: string;
-  unit: 'meter' | 'kg';
+  unit: 'meter' | 'yard' | 'kg';
   quantity: number;
   weightKg: number;
   total: number;
@@ -323,7 +325,7 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove, ac
                   </span>
                   <span className="min-w-0 break-words text-sm text-[#68657A]">{colorOf(row)}</span>
                   <span className="text-end text-sm text-[#68657A]">
-                    {row.unit === 'meter' && row.weightKg > 0 && <><Num>{fmt(row.weightKg)}</Num> {t('entry.unitKgShort')}</>}
+                    {row.unit !== 'kg' && row.weightKg > 0 && <><Num>{fmt(row.weightKg)}</Num> {t('entry.unitKgShort')}</>}
                   </span>
                   <span className="text-sm text-[#68657A]"><Num>{row.position}</Num> · <Num>{row.barcode || '—'}</Num></span>
                   <span className="text-end font-bold text-[#54349A]">{showPrices && <Num>{fmt(row.total)}</Num>}</span>

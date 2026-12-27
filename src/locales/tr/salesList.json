@@ -36,6 +36,7 @@
   "action.edit": "Düzenle",
   "action.confirm": "Onayla",
   "action.deleteDraft": "Taslağı sil",
+  "action.return": "Top iadesi",
   "action.void": "İptal et",
   "action.telegram": "Telegram",
   "action.sending": "Gönderiliyor…",
