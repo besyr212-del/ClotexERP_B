@@ -537,7 +537,7 @@ export async function getReservationDetail(db: PoolClient, company: string, id: 
       cancelledAt: h.cancelled_at ?? null, cancelledByName: h.cancelled_by_name ?? null,
       createdAt: h.created_at, updatedAt: h.updated_at, userName: h.user_name,
     },
-    rolls: rolls.map((r) => ({ seq: r.seq, rollId: r.roll_id, barcode: r.barcode, rollNo: r.roll_no, lot: r.lot, entryBasis: r.entry_basis, lengthM: r.length_m, weightKg: r.weight_kg,
+    rolls: rolls.map((r) => ({ seq: r.seq, rollId: r.roll_id, barcode: r.barcode, rollNo: r.roll_no, lot: r.lot, entryBasis: r.entry_basis, soldByKg: !!r.sold_by_kg, lengthM: r.length_m, weightKg: r.weight_kg,
       itemId: r.item_id, materialName: r.material_name, dsam: r.dsam, colorId: r.color_id, colorName: r.color_name, colorCode: r.color_code, sold: !!r.sold_at, removed: !!r.removed_at && !r.cancelled_with_doc, cancelledWithDoc: !!r.cancelled_with_doc, orderLineId: r.order_line_id })),
     totals, notes, events,
   };

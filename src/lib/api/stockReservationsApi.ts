@@ -28,7 +28,7 @@ export interface ReservationFilters {
   sort?: 'asc' | 'desc'; ids?: string[]; kind?: string;
 }
 export interface ReservationRoll {
-  seq: number; rollId: string; barcode: string; rollNo: string | null; lot: string | null; entryBasis: string | null; lengthM: number; weightKg: number | null;
+  seq: number; rollId: string; barcode: string; rollNo: string | null; lot: string | null; entryBasis: string | null; soldByKg?: boolean; lengthM: number; weightKg: number | null;
   itemId: string; materialName: string | null; dsam: string | null; colorId: string | null; colorName: string | null; colorCode: string | null;
   sold: boolean; removed: boolean; cancelledWithDoc?: boolean; orderLineId: string | null;
 }
@@ -50,6 +50,8 @@ export interface OrderSummary {
   lines: Array<{ id: string; line_no: number; material_name: string; dsam_number: string; color_code: string; color_name: string; qty: number; unit_type: string }>;
   ordered: { meters: number; kg: number }; reserved: { meters: number; kg: number }; sold: { meters: number; kg: number }; remaining: { meters: number; kg: number };
   over: { meters: boolean; kg: boolean };
+  /** المطلوب مع هامش التجاوز المسموح. */
+  allowed: { meters: number; kg: number };
   reservations: Array<{ id: string; reservationNo: string; status: ReservationStatus; salesInvoiceId: string | null; invoiceNo: string | null }>;
   perLine: Array<{ id: string; lineNo: number; materialName: string; dsam: string; colorCode: string; colorName: string; unit: 'meter' | 'kg'; ordered: number; reserved: number; reservedRolls: number; sold: number; remaining: number }>;
   unassigned: { rolls: number; meters: number; kg: number };

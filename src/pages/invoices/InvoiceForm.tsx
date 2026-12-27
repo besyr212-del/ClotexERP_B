@@ -3,8 +3,17 @@ import { DecimalDraftInput } from '../../components/common/DecimalDraftInput';
 import { useServerDraft, DraftSyncUI, DraftOffersMenuButton } from '../../lib/useServerDraft';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
-import { getDraftCashbox, setDraftCashbox } from '../../lib/draftCashbox';
+import { getDraftPayment, setDraftPayment } from '../../lib/draftPayment';
 import { setLauncherDock } from '../../lib/launcherDock';
+import {
+  collectRollIdentityCandidates,
+  fetchRollForScan,
+  isCartelaBarcode,
+  normalizeScannedPayload,
+  parseRollIdentityQrPayload,
+  playWarningBeep,
+  type FabricRollScanIdentity,
+} from '../../lib/rollScan';
 import { canPriceUser, canEditDirectUser } from '../../lib/priceAccess';
 import { EditRequestBar } from '../../components/EditRequestBar';
 import React, { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
@@ -105,16 +114,6 @@ function stockDisplayMaterialCode(stock: Record<string, unknown>): string {
 }
 
 /** Optional keys some APIs return for scanner / label matching (not all on FabricRollDto). */
-type FabricRollScanIdentity = FabricRollDto & {
-  supplierBarcode?: string | null;
-  supplier_barcode?: string | null;
-  rollNumber?: string | null;
-  roll_number?: string | null;
-  internalRollId?: string | null;
-  qrCode?: string | null;
-  qr_code?: string | null;
-};
-
 type StockLookupOptions = {
   /** حقل الباركود في الفاتورة: طابق عمود barcode فقط — لا roll_no (يتجنب تكراراً خاطئاً). */
   barcodeColumnOnly?: boolean;
@@ -132,25 +131,6 @@ function rollMatchesBarcodeColumn(
 function collectRollBarcodeColumnCandidates(r: FabricRollDto | Record<string, unknown>): string[] {
   const x = r as FabricRollScanIdentity & Record<string, unknown>;
   return [x.barcode, x.supplierBarcode, x.supplier_barcode]
-    .filter((v): v is string => v != null && String(v).trim() !== '')
-    .map((v) => String(v).trim().toLowerCase());
-}
-
-function collectRollIdentityCandidates(r: FabricRollDto): string[] {
-  const x: FabricRollScanIdentity = r;
-  return [
-    x.barcode,
-    x.supplierBarcode,
-    x.supplier_barcode,
-    x.supplier_roll_ref,
-    x.roll_no,
-    x.rollNumber,
-    x.roll_number,
-    x.internalRollId,
-    x.id,
-    x.qrCode,
-    x.qr_code,
-  ]
     .filter((v): v is string => v != null && String(v).trim() !== '')
     .map((v) => String(v).trim().toLowerCase());
 }
@@ -424,140 +404,6 @@ function isLikelyIdentityBarcodePayload(value: string): boolean {
   return /^[A-Za-z0-9._:/#-]{4,}$/.test(raw);
 }
 
-function parseRollIdentityQrPayload(value: string): {
-  rollId: string;
-  barcode: string;
-  lot?: string;
-  articleCode?: string;
-  fabricName?: string;
-  fabricColor?: string;
-  colorCode?: string;
-  lengthM?: number;
-  weightKg?: number;
-  widthCm?: number | null;
-  gsm?: number | null;
-} | null {
-  const raw = String(value || '')
-    .replace(/[｜¦]/g, '|')
-    .replace(/\r?\n/g, '|')
-    .replace(/\t/g, '|')
-    .trim();
-  if (!raw) return null;
-  const cleanScannedColor = (value: string | undefined, fallback: string | undefined) => {
-    const rawColor = String(value || '').trim();
-    if (!rawColor) return fallback;
-    if (/[«»�ØÙÃÂ]/.test(rawColor)) return fallback || rawColor.replace(/[«»�]/g, '').trim();
-    return rawColor;
-  };
-
-  if (raw.startsWith('{') && raw.endsWith('}')) {
-    try {
-      const payload = JSON.parse(raw) as Record<string, unknown>;
-      if (String(payload.type || '').toUpperCase() !== 'CLOTEX_ROLL') return null;
-      const rollId = String(payload.rollId || '').trim();
-      const barcode = String(payload.barcode || '').trim();
-      const toNumberOrUndefined = (v: unknown) => {
-        const n = Number(v);
-        return Number.isFinite(n) ? n : undefined;
-      };
-      const toNumberOrNull = (v: unknown) => {
-        const n = Number(v);
-        return Number.isFinite(n) ? n : null;
-      };
-      const articleCode = String(payload.articleCode || '').trim() || undefined;
-      const fabricName = String(payload.fabricName || payload.itemName || '').trim() || undefined;
-      const colorCode = String(payload.colorCode || '').trim() || undefined;
-      const fabricColor = cleanScannedColor(
-        String(payload.fabricColor || payload.colorName || '').trim() || undefined,
-        colorCode,
-      );
-      const lot = String(payload.lot || payload.rollNo || '').trim() || undefined;
-      const lengthM = toNumberOrUndefined(payload.lengthM);
-      const weightKg = toNumberOrUndefined(payload.weightKg);
-      const widthCm = toNumberOrNull(payload.widthCm);
-      const gsm = toNumberOrNull(payload.gsm);
-
-      // Accept compact v2 payload that only carries fabric identity fields.
-      if (!rollId && !barcode && !articleCode && !fabricName && !fabricColor && !colorCode && lengthM == null && weightKg == null) {
-        return null;
-      }
-
-      return {
-        rollId,
-        barcode,
-        lot,
-        articleCode,
-        fabricName,
-        fabricColor,
-        colorCode,
-        lengthM,
-        weightKg,
-        widthCm,
-        gsm,
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  if (!raw.includes('|')) return null;
-  const parts = raw.split('|').map((p) => String(p || '').trim());
-  const toNumberOrUndefined = (v: string) => {
-    const n = Number(v);
-    return Number.isFinite(n) ? n : undefined;
-  };
-
-  // Current compact CLOTEX invoice QR format:
-  // barcode|materialName|materialCode|colorName|colorCode|length|weight
-  if (parts.length >= 4 && String(parts[0] || '').toUpperCase() !== 'ROLL') {
-    const looksLikeInvoiceFormat = parts.length >= 7
-      && toNumberOrUndefined(parts[5]) !== undefined
-      && toNumberOrUndefined(parts[6]) !== undefined;
-    const zeroIfMissing = (value: string | undefined) => String(value || '').trim() || '0';
-    const barcode = looksLikeInvoiceFormat ? zeroIfMissing(parts[0]) : '0';
-    const fabricName = zeroIfMissing(parts[looksLikeInvoiceFormat ? 1 : 0]);
-    const articleCode = zeroIfMissing(parts[looksLikeInvoiceFormat ? 2 : 1]);
-    const colorCode = zeroIfMissing(parts[looksLikeInvoiceFormat ? 4 : 3]);
-    const fabricColor = cleanScannedColor(
-      zeroIfMissing(parts[looksLikeInvoiceFormat ? 3 : 2]),
-      colorCode,
-    );
-    const lengthRaw = parts[looksLikeInvoiceFormat ? 5 : 4] ?? '';
-    const weightRaw = parts[looksLikeInvoiceFormat ? 6 : 5] ?? '';
-    const lengthM = lengthRaw ? toNumberOrUndefined(lengthRaw) : 0;
-    const weightKg = weightRaw ? toNumberOrUndefined(weightRaw) : 0;
-    if (!barcode && !fabricName && !articleCode && !fabricColor && !colorCode) return null;
-    return {
-      rollId: '',
-      barcode,
-      lot: undefined,
-      fabricName,
-      articleCode,
-      fabricColor,
-      colorCode,
-      lengthM: lengthM ?? 0,
-      weightKg: weightKg ?? 0,
-    };
-  }
-
-  // Legacy format:
-  // ROLL|rollId|barcode|fabricName|articleCode|fabricColor|colorCode|length|weight
-  if (String(parts[0] || '').toUpperCase() !== 'ROLL') return null;
-  const rollId = String(parts[1] || '').trim();
-  const barcode = String(parts[2] || '').trim();
-  const fabricName = String(parts[3] || '').trim() || undefined;
-  const articleCode = String(parts[4] || '').trim() || undefined;
-  const colorCode = String(parts[6] || '').trim() || undefined;
-  const fabricColor = cleanScannedColor(String(parts[5] || '').trim() || undefined, colorCode);
-  const lot = undefined;
-  const lengthM = parts[7] ? toNumberOrUndefined(parts[7]) : undefined;
-  const weightKg = parts[8] ? toNumberOrUndefined(parts[8]) : undefined;
-
-  if (!rollId && !barcode && !fabricName && !articleCode) return null;
-  
-  return { rollId, barcode, lot, fabricName, articleCode, fabricColor, colorCode, lengthM, weightKg };
-}
-
 /** حقول السطر المأخوذة من QR التوب نفسه (تُستكمل من سجل المخزون بعدها). */
 function rollQrLineFields(rollQr: NonNullable<ReturnType<typeof parseRollIdentityQrPayload>>, raw: string): Partial<InvoiceFormItem> {
   const fixed2 = (value: number | undefined) => (Number.isFinite(Number(value)) ? Number(value).toFixed(2) : '');
@@ -625,39 +471,6 @@ function focusAndSelect(el: HTMLElement | null) {
     } catch {
       /* ignore */
     }
-  }
-}
-
-function playWarningBeep() {
-  try {
-    if (typeof window === 'undefined') return;
-    const AC = (window as any).AudioContext || (window as any).webkitAudioContext;
-    if (!AC) return;
-    const ctx = new AC();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'square';
-    osc.frequency.value = 880;
-    gain.gain.value = 0.04;
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    window.setTimeout(() => {
-      try {
-        osc.stop();
-        osc.disconnect();
-        gain.disconnect();
-      } catch {
-        void 0;
-      }
-      try {
-        void ctx.close();
-      } catch {
-        void 0;
-      }
-    }, 120);
-  } catch {
-    void 0;
   }
 }
 
@@ -935,7 +748,12 @@ export const InvoiceForm = () => {
           setSaleType('credit');
           setPaymentAmount(String(paid));
         }
-        if (isSales) setKnownCashboxId(doc === 'DRAFT' ? getDraftCashbox(editInvoiceId) : String(h.payment_cashbox_id ?? ''));
+        if (isSales) {
+          const draftPayment = doc === 'DRAFT' ? getDraftPayment(editInvoiceId) : null;
+          // مسودة نقدية بلا مبلغ مدفوع محفوظ كانت تُفتح «آجل»
+          if (draftPayment?.paymentType === 'cash' && paid <= 1e-4) setSaleType('cash');
+          setKnownCashboxId(draftPayment ? draftPayment.cashboxId : String(h.payment_cashbox_id ?? ''));
+        }
         const drafts = buildInvoiceFormLineDraftsFromDbLines(res.data.lines);
         setItems(
           drafts.length > 0
@@ -1942,13 +1760,6 @@ export const InvoiceForm = () => {
     return true;
   };
 
-  const normalizeScannedPayload = (value: string) =>
-    String(value || '')
-      .replace(/[｜¦]/g, '|')
-      .replace(/\r?\n/g, '|')
-      .replace(/\t/g, '|')
-      .trim();
-
   const shouldReplaceScannedField = (currentValue: string, rawPayload: string) => {
     const current = String(currentValue || '').trim();
     return !current || current === rawPayload || current.includes('|') || current.length > 40;
@@ -2243,7 +2054,6 @@ export const InvoiceForm = () => {
   };
 
   const CARTELA_SALE_REJECT_MSG = 'هذا باركود كارتيلة للاستعلام والعهد فقط — يرجى مسح باركود التوب للبيع';
-  const isCartelaBarcode = (raw: string) => /^(?:CT|KC|CRT)/i.test(raw.trim()) || /^\d{4}-[A-Z0-9]+(?:-[A-Z0-9]+)+$/i.test(raw.trim()) || /^CLX-/i.test(raw.trim());
 
   /** تحقق قبل قبول قراءة الكاميرا في سطر الفاتورة: القبول الأخضر لا يظهر إلا لتوب مقبول فعلاً في هذه العملية. */
   const verifyLineScan = async (code: string): Promise<{ ok: boolean; message?: string; meters?: number }> => {
@@ -2298,20 +2108,7 @@ export const InvoiceForm = () => {
       return rollId ? stock.id === rollId : collectRollBarcodeColumnCandidates(stock).includes(lc);
     });
     if (local) return local as unknown as FabricRollDto;
-    if (INVOICE_LINE_UUID_RE.test(rollId)) {
-      try {
-        const { movements: _movements, ...roll } = await getFabricRoll(rollId);
-        return roll as FabricRollDto;
-      } catch (e) {
-        if (!(e instanceof ApiRequestError && e.statusCode === 404)) throw e;
-      }
-    }
-    if (!code || code.length > 80) return null;
-    const byBarcode = (await bulkLookupRolls([code]))[0];
-    if (byBarcode) return byBarcode;
-    const matches = (await listFabricRolls({ search: code, pageSize: 25 })).data
-      .filter((roll) => collectRollIdentityCandidates(roll).includes(lc));
-    return matches.length > 1 ? 'ambiguous' : matches[0] ?? null;
+    return fetchRollForScan(code, rollId);
   };
 
   const appendScannedLine = (line: InvoiceFormItem, roll?: FabricRollDto) => {
@@ -3290,7 +3087,7 @@ export const InvoiceForm = () => {
             cashboxId: status === 'final' && paidAmount > 0 ? cashboxId || null : null,
             partyNameForVoucher,
           });
-          if (status === 'draft') setDraftCashbox(created.data.id, cashboxId);
+          if (status === 'draft') setDraftPayment(created.data.id, cashboxId, saleType);
           if (deliveryLocId) {
             try { await setSalesInvoiceDeliveryLocation(created.data.id, deliveryLocId); }
             catch { showToast({ type: 'warning', message: 'حُفظت الفاتورة لكن تعذّر حفظ موقع التسليم — اخترْه من الفاتورة.' }); }
@@ -3401,7 +3198,7 @@ export const InvoiceForm = () => {
         const noAfterSave =
           isInvoiceNoUiPlaceholder || !trimmedInvoiceNo ? INVOICE_NUMBER_MISSING_LABEL : trimmedInvoiceNo;
         if (status === 'draft') {
-          setDraftCashbox(editInvoiceId, cashboxId);
+          setDraftPayment(editInvoiceId, cashboxId, saleType);
           showToast({
             type: 'success',
             message: t('toast.draftSaved', { no: noAfterSave }),

@@ -198,6 +198,7 @@ import { WarehouseZones } from './pages/inventory/WarehouseZones';
 import { StocktakeList, StocktakeDetailPage } from './pages/inventory/Stocktake';
 import { Transfers } from './pages/inventory/Transfers';
 import { StockReservations } from './pages/inventory/StockReservations';
+import { ReservationForm } from './pages/inventory/ReservationForm';
 import { Depreciation } from './pages/inventory/Depreciation';
 import { Categories } from './pages/inventory/Categories';
 import { FabricMasterData } from './pages/inventory/FabricMasterData';
@@ -331,6 +332,8 @@ export default function App() {
             <Route path="inventory/yarn-classes" element={<Navigate to="/inventory/yarn#yarn-classes" replace />} />
             <Route path="inventory/transfers" element={<Transfers />} />
             <Route path="inventory/reservations" element={<StockReservations />} />
+            <Route path="inventory/reservations/new" element={<ReservationForm />} />
+            <Route path="inventory/reservations/:id/edit" element={<ReservationForm />} />
             <Route path="inventory/depreciation" element={<Depreciation />} />
             <Route path="inventory/categories" element={<Categories />} />
             {/* "تعريفات الأقمشة" — hidden from main navigation but reachable by direct URL */}
