@@ -198,15 +198,25 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
   const itemOf = (sl: { sent_item_id?: string | null; item_id: string }) => String(sl.sent_item_id ?? sl.item_id);
   const sourceById = new Map(sourceLines.map((sl) => [String(sl.id), sl]));
   const activeSourceLines = fifo.filter((sl) => sl.line_status === 'SENT' && sl.roll_status === 'AT_EXTERNAL_JOB');
+  /** بنود الخامة نفسها، ونفس الأوردر وسطره أولاً: الكميات قابلة للتبادل بين بنود الخامة الواحدة وليس بين خامتين. */
+  const sameItemLines = (lineId: string) => {
+    const base = sourceById.get(lineId)!;
+    const sameTarget = (sl: (typeof sourceLines)[number]) => (sl.customer_order_id ?? null) === (base.customer_order_id ?? null)
+      && (sl.customer_order_line_id ?? null) === (base.customer_order_line_id ?? null);
+    const lines = activeSourceLines.filter((sl) => itemOf(sl) === itemOf(base));
+    return [...lines.filter(sameTarget), ...lines.filter((sl) => !sameTarget(sl))];
+  };
 
   const remaining = new Map<string, number>();
   const receivedByLine = new Map<string, number>();
   const existingExcessByLine = new Map<string, number>();
+  const autoExcessByLine = new Map<string, number>();
   let totalAutoExcessBeforeMilli = 0;
   for (const sl of sourceLines) {
     const t = receivedTotals.find((x) => x.id === sl.id);
     receivedByLine.set(sl.id, milli(t?.received));
     existingExcessByLine.set(sl.id, milli(t?.existing_excess));
+    autoExcessByLine.set(sl.id, milli(t?.auto_excess));
     totalAutoExcessBeforeMilli += milli(t?.auto_excess);
     remaining.set(sl.id, sl.line_status === 'SENT' && sl.roll_status === 'AT_EXTERNAL_JOB' ? milli(sl.sent_length_m) - milli(t?.received) - milli(t?.settled) : 0);
   }
@@ -215,20 +225,22 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
   type LoadedEdit = {
     input: { rollId: string; value: number };
     roll: Awaited<ReturnType<typeof loadLine>>;
-    alloc: { id: string; source_line_id: string; length_m: string };
+    allocs: Array<{ id: string; source_line_id: string; length_m: string }>;
     oldVal: number;
     deltaMilli: number;
-    extraSlices: Array<{ sourceLineId: string; milli: number }>;
+    /** التوزيع النهائي للتوب على بنود الإرسال بعد التعديل. */
+    slices: Map<string, number>;
   };
   const loadedEdits: LoadedEdit[] = [];
   for (const e of o.edits) {
     const r = await loadLine(e.rollId);
     const allocs = (await db.query('SELECT id, source_line_id, length_m FROM external_job_return_allocations WHERE company_id=$1 AND return_line_id=$2 FOR UPDATE', [companyId, r.return_line_id])).rows;
-    if (allocs.length !== 1) fail(`التوب ${r.barcode} موزَّع على أكثر من بند إرسال؛ أزله وأضفه من جديد بدل تعديل كميته`, 'VALIDATION');
+    if (!allocs.length) fail('البند غير متاح للاستلام');
+    allocs.sort((x, y) => fifo.findIndex((sl) => sl.id === x.source_line_id) - fifo.findIndex((sl) => sl.id === y.source_line_id));
     const oldVal = Number(r.length_m);
     const deltaMilli = milli(e.value) - milli(oldVal);
     if (!deltaMilli) continue;
-    loadedEdits.push({ input: e, roll: r, alloc: allocs[0], oldVal, deltaMilli, extraSlices: [] });
+    loadedEdits.push({ input: e, roll: r, allocs, oldVal, deltaMilli, slices: new Map(allocs.map((al) => [String(al.source_line_id), milli(al.length_m)])) });
   }
   type LoadedRemove = {
     roll: Awaited<ReturnType<typeof loadLine>>;
@@ -260,55 +272,40 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
     }
   }
   for (const ed of loadedEdits) {
-    if (ed.deltaMilli < 0) {
-      const freed = -ed.deltaMilli;
-      const slId = String(ed.alloc.source_line_id);
-      simRemaining.set(slId, (simRemaining.get(slId) ?? 0) + freed);
-      freedBySourceLine.set(slId, (freedBySourceLine.get(slId) ?? 0) + freed);
-      const sl = sourceById.get(slId);
-      if (sl) {
-        const itId = itemOf(sl);
-        netDeltaByItem.set(itId, (netDeltaByItem.get(itId) ?? 0) - freed);
-      }
+    if (ed.deltaMilli >= 0) continue;
+    // يُنقَص أولاً من البنود التي تحمل زيادة استلام، ثم من آخر بند
+    const order = [...ed.slices.keys()].reverse()
+      .sort((x, y) => Number((autoExcessByLine.get(y) ?? 0) > 0) - Number((autoExcessByLine.get(x) ?? 0) > 0));
+    let left = -ed.deltaMilli;
+    for (const slId of order) {
+      const take = Math.min(left, ed.slices.get(slId) ?? 0);
+      if (take <= 0) continue;
+      ed.slices.set(slId, (ed.slices.get(slId) ?? 0) - take);
+      simRemaining.set(slId, (simRemaining.get(slId) ?? 0) + take);
+      freedBySourceLine.set(slId, (freedBySourceLine.get(slId) ?? 0) + take);
+      left -= take;
     }
+    const itId = itemOf(sourceById.get(order[0])!);
+    netDeltaByItem.set(itId, (netDeltaByItem.get(itId) ?? 0) + ed.deltaMilli);
   }
   for (const ed of loadedEdits) {
     if (ed.deltaMilli <= 0) continue;
-    const need = ed.deltaMilli;
-    const slId = String(ed.alloc.source_line_id);
-    const sl = sourceById.get(slId);
-    if (!sl) fail('البند غير متاح للاستلام');
-    const itId = itemOf(sl);
-    netDeltaByItem.set(itId, (netDeltaByItem.get(itId) ?? 0) + need);
-    const openOnLine = Math.max(0, simRemaining.get(slId) ?? 0);
-    if (need <= openOnLine) {
-      simRemaining.set(slId, openOnLine - need);
-      continue;
-    }
-    const sameItemLines = activeSourceLines.filter((x) => itemOf(x) === itId);
-    const openOnItem = sameItemLines.reduce((n, x) => n + Math.max(0, simRemaining.get(x.id) ?? 0), 0);
-    if (need <= openOnItem) {
-      // بند إرسال آخر من نفس الخامة لا يزال فيه متبقٍ يكفي التعديل — لا تُسجَّل زيادة وهمية
-      fail(`الكمية الجديدة للتوب ${ed.roll.barcode} تتجاوز المتبقي من الإرسال`, 'VALIDATION');
-    }
-    // زيادة حقيقية فوق كل المتبقي من نفس الخامة: نستهلك المتبقي المفتوح أولاً ثم نسجّل الفرق كزيادة
-    let left = need;
-    if (openOnLine > 0) {
-      simRemaining.set(slId, 0);
-      left -= openOnLine;
-    }
-    for (const other of sameItemLines) {
-      if (other.id === slId || left <= 0) continue;
-      const avail = Math.max(0, simRemaining.get(other.id) ?? 0);
-      if (avail > 0) {
-        const take = Math.min(left, avail);
-        simRemaining.set(other.id, avail - take);
-        ed.extraSlices.push({ sourceLineId: other.id, milli: take });
-        left -= take;
-      }
+    const ownIds = [...ed.slices.keys()];
+    const itId = itemOf(sourceById.get(ownIds[0])!);
+    netDeltaByItem.set(itId, (netDeltaByItem.get(itId) ?? 0) + ed.deltaMilli);
+    // المتبقي من بنود التوب نفسه، ثم باقي بنود الخامة؛ وما زاد عن كل المتبقي هو الزيادة
+    let left = ed.deltaMilli;
+    for (const slId of new Set([...ownIds, ...sameItemLines(ownIds[0]).map((sl) => String(sl.id))])) {
+      const take = Math.min(left, Math.max(0, simRemaining.get(slId) ?? 0));
+      if (take <= 0) continue;
+      ed.slices.set(slId, (ed.slices.get(slId) ?? 0) + take);
+      simRemaining.set(slId, (simRemaining.get(slId) ?? 0) - take);
+      left -= take;
     }
     if (left > 0) {
-      plannedExcessBySourceLine.set(slId, (plannedExcessBySourceLine.get(slId) ?? 0) + left);
+      const target = ownIds[ownIds.length - 1];
+      ed.slices.set(target, (ed.slices.get(target) ?? 0) + left);
+      plannedExcessBySourceLine.set(target, (plannedExcessBySourceLine.get(target) ?? 0) + left);
     }
   }
 
@@ -421,6 +418,16 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
   }
 
   // ── تنفيذ الكتابات بعد نجاح كل الفحوصات والتأكيدات ──
+  const setAllocation = async (returnLineId: string, sourceLineId: string, valueMilli: number) => {
+    if (valueMilli <= 0) {
+      await db.query('DELETE FROM external_job_return_allocations WHERE company_id=$1 AND return_line_id=$2 AND source_line_id=$3', [companyId, returnLineId, sourceLineId]);
+      return;
+    }
+    await db.query(
+      `INSERT INTO external_job_return_allocations(company_id,job_id,return_line_id,source_line_id,length_m) VALUES($1,$2,$3,$4,$5)
+       ON CONFLICT (return_line_id, source_line_id) DO UPDATE SET length_m=EXCLUDED.length_m`,
+      [companyId, o.jobId, returnLineId, sourceLineId, valueMilli / 1000]);
+  };
   if (totalExcessMilli > 0 && o.excess) {
     const excessReason = formatReceiptExcessReason(o.excess.reasonCode, o.excess.note);
     for (const [sourceLineId, excessMilli] of plannedExcessBySourceLine) {
@@ -454,15 +461,7 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
     const e = ed.input;
     const oldVal = ed.oldVal;
     const delta = ed.deltaMilli / 1000;
-    const extraTotalMilli = ed.extraSlices.reduce((n, x) => n + x.milli, 0);
-    const primaryAllocVal = (milli(e.value) - extraTotalMilli) / 1000;
-    await db.query('UPDATE external_job_return_allocations SET length_m=$3 WHERE id=$1 AND company_id=$2', [ed.alloc.id, companyId, primaryAllocVal]);
-    for (const ex of ed.extraSlices) {
-      await db.query(
-        'INSERT INTO external_job_return_allocations(company_id,job_id,return_line_id,source_line_id,length_m) VALUES($1,$2,$3,$4,$5)',
-        [companyId, o.jobId, r.return_line_id, ex.sourceLineId, ex.milli / 1000],
-      );
-    }
+    for (const [sourceLineId, m] of ed.slices) await setAllocation(r.return_line_id, sourceLineId, m);
     const weight = kg ? e.value : (r.actual_weight_kg == null ? null : r.actual_weight_kg);
     await db.query('UPDATE external_job_return_lines SET length_m=$3, weight_kg=$4 WHERE id=$1 AND company_id=$2', [r.return_line_id, companyId, e.value, kg ? e.value : weight]);
     await db.query(
@@ -497,30 +496,52 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
   // تسويات المحاسب اليدوية (بدون بادئة «زيادة عند الاستلام:») لا تُلمس أبداً.
   if (freedBySourceLine.size > 0) {
     let reducedAutoExcessMilli = 0;
-    for (const [sourceLineId, freedMilli] of freedBySourceLine) {
-      if (freedMilli <= 0) continue;
-      const currentRemMilli = await remainingOf(sourceLineId);
-      let toReduce = Math.min(freedMilli, Math.max(0, currentRemMilli));
-      if (toReduce <= 0) continue;
+    /** يخفّض زيادات الاستلام الآلية على بند (الأحدث أولاً) ويرجع ما خُفِّض فعلاً. */
+    const reduceAutoExcess = async (sourceLineId: string, maxMilli: number) => {
       const autoRows = (await db.query<{ id: string; amount_m: string }>(
         `SELECT id, amount_m FROM external_job_settlements
           WHERE company_id=$1 AND job_id=$2 AND source_line_id=$3
             AND kind='EXCESS' AND reason LIKE $4
           ORDER BY approved_at DESC, id DESC FOR UPDATE`,
         [companyId, o.jobId, sourceLineId, `${AUTO_RECEIPT_EXCESS_PREFIX}%`])).rows;
+      let left = maxMilli;
       for (const row of autoRows) {
+        if (left <= 0) break;
+        const take = Math.min(left, milli(row.amount_m));
+        if (take === milli(row.amount_m)) await db.query('DELETE FROM external_job_settlements WHERE id=$1 AND company_id=$2', [row.id, companyId]);
+        else await db.query('UPDATE external_job_settlements SET amount_m=$3 WHERE id=$1 AND company_id=$2', [row.id, companyId, (milli(row.amount_m) - take) / 1000]);
+        left -= take;
+      }
+      return maxMilli - left;
+    };
+    for (const [sourceLineId, freedMilli] of freedBySourceLine) {
+      let toReduce = Math.min(freedMilli, Math.max(0, await remainingOf(sourceLineId)));
+      if (toReduce <= 0) continue;
+      const own = await reduceAutoExcess(sourceLineId, toReduce);
+      reducedAutoExcessMilli += own;
+      toReduce -= own;
+      // الزيادة قد تكون مسجّلة على بند آخر من نفس الخامة: يُنقل منه الاستلام الزائد إلى البند المفتوح وتُلغى الزيادة بنفس المقدار
+      for (const donor of sameItemLines(sourceLineId)) {
         if (toReduce <= 0) break;
-        const rowMilli = milli(row.amount_m);
-        if (rowMilli <= toReduce) {
-          await db.query('DELETE FROM external_job_settlements WHERE id=$1 AND company_id=$2', [row.id, companyId]);
-          toReduce -= rowMilli;
-          reducedAutoExcessMilli += rowMilli;
-        } else {
-          const nextAmount = (rowMilli - toReduce) / 1000;
-          await db.query('UPDATE external_job_settlements SET amount_m=$3 WHERE id=$1 AND company_id=$2', [row.id, companyId, nextAmount]);
-          reducedAutoExcessMilli += toReduce;
-          toReduce = 0;
+        if (donor.id === sourceLineId) continue;
+        const donorAllocs = (await db.query<{ return_line_id: string; length_m: string }>(
+          `SELECT a.return_line_id, a.length_m FROM external_job_return_allocations a
+             JOIN external_job_return_lines rl ON rl.id=a.return_line_id AND rl.company_id=a.company_id
+             JOIN external_job_return_batches b ON b.id=rl.batch_id AND b.company_id=rl.company_id
+            WHERE a.company_id=$1 AND a.source_line_id=$2 ORDER BY b.received_at DESC, a.length_m DESC, a.id FOR UPDATE OF a`, [companyId, donor.id])).rows;
+        const movable = donorAllocs.reduce((n, al) => n + milli(al.length_m), 0);
+        const moved = await reduceAutoExcess(donor.id, Math.min(toReduce, movable));
+        let left = moved;
+        for (const al of donorAllocs) {
+          if (left <= 0) break;
+          const take = Math.min(left, milli(al.length_m));
+          const onOpen = (await db.query('SELECT length_m FROM external_job_return_allocations WHERE company_id=$1 AND return_line_id=$2 AND source_line_id=$3', [companyId, al.return_line_id, sourceLineId])).rows[0];
+          await setAllocation(al.return_line_id, donor.id, milli(al.length_m) - take);
+          await setAllocation(al.return_line_id, sourceLineId, milli(onOpen?.length_m) + take);
+          left -= take;
         }
+        reducedAutoExcessMilli += moved;
+        toReduce -= moved;
       }
     }
     if (reducedAutoExcessMilli > 0) {

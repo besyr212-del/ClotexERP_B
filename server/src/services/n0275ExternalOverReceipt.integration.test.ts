@@ -430,6 +430,68 @@ test('n-0275: external over-receipt, receipt edits, manual excess, billing SENT 
     assert.ok(auditRows.length >= 3);
     assert.ok(auditRows.some((r) => JSON.stringify(r.details).includes('تسوية زيادة تلقائية')));
 
+    // ─── 6b) Several sent rolls: excess sits on one sent line while edited rolls belong to others — no phantom remaining, no remove/re-add ───
+    const multiJob = async (sent: number[], lines: Array<{ lengthM: number }>, excessM?: number) => {
+      const j = await withTx(async (c) => {
+        const rollIds: string[] = [];
+        for (const m of sent) rollIds.push(await makeRoll(c, itemA, m));
+        return createProcessingExternalJob(c, companyA, whUser, {
+          supplierId: supplierA, fabricStage: 'RAW', preparationTypeId: prepDye, sourceWarehouseId: whRaw, rollIds,
+        });
+      });
+      await withTx((c) => receiveManufacturingBatch(c, companyA, whUser, j.id, {
+        requestId: randomUUID(), dyePaperNo: 'DP-MULTI', destinationWarehouseId: whOut, completedServiceIds: [], attachments: [],
+        ...(excessM ? { excess: { confirmed: true, amountM: excessM, reasonCode: 'STRETCH' } } : {}), lines,
+      }, { userRole: 'warehouse' }));
+      const slip = (await pool.query('SELECT id FROM intake_dispatch_slips WHERE external_job_id=$1', [j.id])).rows[0].id as string;
+      const rolls = (await pool.query(
+        `SELECT l.id, fr.id AS roll_id, fr.barcode, fr.length_m::float AS len FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id
+          WHERE l.slip_id=$1 ORDER BY fr.barcode`, [slip])).rows as Array<{ id: string; roll_id: string; barcode: string; len: number }>;
+      return { id: j.id, slip, rolls };
+    };
+    const balance = async (jobId: string) => {
+      const ov = await withTx((c) => manufacturingOverview(c, companyA, jobId));
+      const lines = ov.lines.map((l: Record<string, unknown>) => ({
+        rem: Number(l.sent_length_m) + Number(l.excess_m) - Number(l.returned_m) - Number(l.shortage_m), excess: Number(l.excess_m), returned: Number(l.returned_m),
+      })) as Array<{ rem: number; excess: number; returned: number }>;
+      assert.ok(lines.every((l) => l.rem > -0.0005), 'no sent line goes negative');
+      const drift = (await pool.query(
+        `SELECT count(*)::int AS n FROM external_job_return_lines q JOIN fabric_rolls r ON r.id=q.result_roll_id
+          WHERE q.job_id=$1 AND (q.length_m<>r.length_m OR q.length_m<>(SELECT COALESCE(SUM(a.length_m),0) FROM external_job_return_allocations a WHERE a.return_line_id=q.id))`, [jobId])).rows[0].n;
+      assert.equal(drift, 0, 'allocations match every returned roll');
+      const sum = (k: 'rem' | 'excess' | 'returned') => Math.round(lines.reduce((n, l) => n + l[k], 0) * 1000) / 1000;
+      return { returned: sum('returned'), remaining: sum('rem'), excess: sum('excess') };
+    };
+    const editRoll = (slipId: string, body: Record<string, unknown>) =>
+      editIntakeDispatchSlip(pool, companyA, whUser, slipId, { reason: 'تصحيح القياس', ...body }, { userRole: 'warehouse' });
+
+    // Excess 10 on the third sent line; shortening a roll of another line cancels the excess, then the job closes with no settlement
+    const mA = await multiJob([100, 100, 100], [{ lengthM: 100 }, { lengthM: 100 }, { lengthM: 110 }], 10);
+    await editRoll(mA.slip, { rolls: [{ lineId: mA.rolls[0].id, lengthM: 90 }] });
+    assert.deepEqual(await balance(mA.id), { returned: 300, remaining: 0, excess: 0 });
+    await withTx((c) => completeManufacturingInventory(c, companyA, whUser, mA.id));
+    await withTx((c) => closeManufacturingJob(c, companyA, mA.id));
+
+    // Every roll came back 3 m longer: rolls split over two sent lines stay editable with the same barcode
+    const mB = await multiJob([100, 100, 100], [{ lengthM: 103 }, { lengthM: 103 }, { lengthM: 103 }], 9);
+    await editRoll(mB.slip, { rolls: [{ lineId: mB.rolls[1].id, lengthM: 100 }] });
+    assert.deepEqual(await balance(mB.id), { returned: 306, remaining: 0, excess: 6 });
+    assert.deepEqual((await pool.query('SELECT barcode, length_m::float AS len FROM fabric_rolls WHERE id=$1', [mB.rolls[1].roll_id])).rows[0], { barcode: mB.rolls[1].barcode, len: 100 });
+    await editRoll(mB.slip, { rolls: [{ lineId: mB.rolls[2].id, lengthM: 104 }], excess: { confirmed: true, amountM: 1, reasonCode: 'MEASURE' } });
+    assert.deepEqual(await balance(mB.id), { returned: 307, remaining: 0, excess: 7 });
+    await editRoll(mB.slip, { removeLineIds: [mB.rolls[0].id] });
+    assert.deepEqual(await balance(mB.id), { returned: 204, remaining: 96, excess: 0 });
+
+    // Growing a roll within what is still outside on another sent line of the same material is not an excess
+    const mC = await multiJob([100, 100], [{ lengthM: 100 }, { lengthM: 95 }]);
+    await editRoll(mC.slip, { rolls: [{ lineId: mC.rolls[0].id, lengthM: 103 }] });
+    assert.deepEqual(await balance(mC.id), { returned: 198, remaining: 2, excess: 0 });
+    await assert.rejects(editRoll(mC.slip, { rolls: [{ lineId: mC.rolls[0].id, lengthM: 110 }] }), (err: { code?: string; overReceipt?: { excessM: number } }) => {
+      assert.equal(err.code, 'OVER_RECEIPT');
+      assert.equal(err.overReceipt?.excessM, 5);
+      return true;
+    });
+
     // ─── 7) Cross-tenant isolation: Branch B cannot access Branch A's job ───
     await assert.rejects(
       () => withTx((c) => manufacturingOverview(c, companyB, job1.id)),

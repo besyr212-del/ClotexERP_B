@@ -47,8 +47,8 @@ test('external receipt slip: edit/remove/add received rolls keeps received/remai
     assert.equal(await returned(), 90);
     assert.equal(await srcLeft('S1'), 10);
 
-    // تعديل كمية: تتجاوز المتبقي → مرفوض؛ ضمن المتبقي → يُحدَّث المستلَم والمتبقي
-    await assert.rejects(editIntakeDispatchSlip(pool, company, user, slip, { rolls: [{ lineId: lines[1].id, lengthM: 50 }], reason: 'اختبار' }), /المتبقي/);
+    // تعديل كمية: تتجاوز كل المتبقي من الخامة (110) → مرفوض؛ ضمن المتبقي → يُحدَّث المستلَم والمتبقي
+    await assert.rejects(editIntakeDispatchSlip(pool, company, user, slip, { rolls: [{ lineId: lines[1].id, lengthM: 141 }], reason: 'اختبار' }), /المتبقي/);
     await editIntakeDispatchSlip(pool, company, user, slip, { rolls: [{ lineId: lines[1].id, lengthM: 40 }], reason: 'تصحيح الكمية' });
     assert.equal(await returned(), 100);
     assert.equal(await srcLeft('S1'), 0, 'المتبقي على الرول المرسل يتبع المستلَم');

@@ -45,7 +45,7 @@ export const OverReceiptConfirmModal: React.FC<OverReceiptConfirmModalProps> = (
           <div>
             <h3 className="text-base font-black text-amber-950">تأكيد استلام بكمية أكبر من المرسلة</h3>
             <p className="text-xs text-amber-800 mt-0.5">
-              ستُسجَّل الزيادة كتسوية EXCESS بنفس المعاملة دون تعديل باركود أي توب.
+              ستُسجَّل الزيادة على المهمة تلقائياً، ولن يتغيّر باركود أي توب.
             </p>
           </div>
         </div>
