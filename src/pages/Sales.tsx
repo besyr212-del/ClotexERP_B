@@ -535,9 +535,9 @@ export const Sales = () => {
                           partyName
                         )}
                       </td>
-                      {showMoney && <td className="px-5 py-3.5 font-bold text-[#242333] cx-tabular whitespace-nowrap">{invoice.totalAmount.toFixed(2)}</td>}
-                      {showMoney && <td className="px-5 py-3.5 font-semibold text-emerald-700 cx-tabular whitespace-nowrap">{invoice.paidAmount.toFixed(2)}</td>}
-                      {showMoney && <td className="px-5 py-3.5 font-semibold text-rose-700 cx-tabular whitespace-nowrap">{invoice.remainingAmount.toFixed(2)}</td>}
+                      {showMoney && <td className="px-5 py-3.5 font-bold text-[#242333] whitespace-nowrap cx-tabular" dir="ltr">{invoice.totalAmount.toFixed(2)} <span className="text-[11px] font-medium text-[#68657A]">{invoice.currency || ''}</span></td>}
+                      {showMoney && <td className="px-5 py-3.5 font-semibold text-emerald-700 whitespace-nowrap cx-tabular" dir="ltr">{invoice.paidAmount.toFixed(2)} <span className="text-[11px] font-medium text-emerald-600/80">{invoice.currency || ''}</span></td>}
+                      {showMoney && <td className="px-5 py-3.5 font-semibold text-rose-700 whitespace-nowrap cx-tabular" dir="ltr">{invoice.remainingAmount.toFixed(2)} <span className="text-[11px] font-medium text-rose-600/80">{invoice.currency || ''}</span></td>}
                       <td className="px-5 py-3.5">
                         <span
                           className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
