@@ -215,7 +215,6 @@ import { IntakeOperationReview } from './pages/purchases/IntakeOperationReview';
 import { ExternalJobMatching } from './pages/purchases/ExternalJobMatching';
 import { Sales } from './pages/Sales';
 import { Purchases } from './pages/Purchases';
-import { ExchangeInvoices } from './pages/ExchangeInvoices';
 import { ReturnInvoices } from './pages/ReturnInvoices';
 import { InvoiceStatement } from './pages/invoices/InvoiceStatement';
 import { InvoiceForm } from './pages/invoices/InvoiceForm';
@@ -372,7 +371,7 @@ export default function App() {
             <Route path="invoices/purchases" element={<Purchases />} />
             <Route path="invoices/purchases/new" element={<InvoiceForm />} />
             <Route path="invoices/purchases/:id/edit" element={<InvoiceForm />} />
-            <Route path="invoices/exchange" element={<ExchangeInvoices />} />
+            <Route path="invoices/exchange" element={<Navigate to="/invoices/sales" replace />} />
             <Route path="invoices/returns" element={<ReturnInvoices />} />
             <Route path="invoices/statement" element={<InvoiceStatement />} />
             <Route path="invoices/statement/:id" element={<InvoiceStatement />} />

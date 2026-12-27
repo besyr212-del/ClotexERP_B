@@ -55,6 +55,7 @@ export interface SalesInvoiceListParams {
   dateTo?: string;
   customerId?: string;
   documentStatus?: string;
+  workflowState?: string;
   page?: number;
   pageSize?: number;
 }
@@ -65,6 +66,7 @@ export interface SalesInvoiceListResponse {
   total: number;
   page: number;
   pageSize: number;
+  counts?: { needsPricing: number; delivered: number };
 }
 
 export async function listSalesInvoices(params: SalesInvoiceListParams = {}): Promise<SalesInvoiceListResponse> {
@@ -77,6 +79,7 @@ export async function listSalesInvoices(params: SalesInvoiceListParams = {}): Pr
   if (params.dateTo) q.set('dateTo', params.dateTo);
   if (params.customerId) q.set('customerId', params.customerId);
   if (params.documentStatus) q.set('documentStatus', params.documentStatus);
+  if (params.workflowState) q.set('workflowState', params.workflowState);
   if (params.page) q.set('page', String(params.page));
   if (params.pageSize) q.set('pageSize', String(params.pageSize));
   const qs = q.toString() ? `?${q}` : '';

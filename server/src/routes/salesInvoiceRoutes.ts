@@ -59,6 +59,12 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const q = req.query as Record<string, string>;
+    const allowPrice = canPrice(req.user, 'sales.invoices');
+    if (!allowPrice && q.workflowState === 'NEEDS_PRICING') {
+      const page = q.page ? Math.max(1, parseInt(q.page, 10) || 1) : 1;
+      const pageSize = q.pageSize ? Math.min(100, Math.max(1, parseInt(q.pageSize, 10) || 20)) : 20;
+      return reply.send({ ok: true, rows: [], total: 0, page, pageSize, counts: { needsPricing: 0, delivered: 0 } });
+    }
     const pool = getPool();
     const result = await listSalesInvoices(pool, companyId, {
       search: q.search,
@@ -71,8 +77,9 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
       pageSize: q.pageSize ? parseInt(q.pageSize, 10) : undefined,
       warehouseScope: req.user!.warehouseIds,
     });
-    const rows = canPrice(req.user, 'sales.invoices') ? result.rows : (result.rows as Record<string, unknown>[]).map((r) => maskMoneyRow(r, 'header'));
-    return reply.send({ ok: true, ...result, rows });
+    const rows = allowPrice ? result.rows : (result.rows as Record<string, unknown>[]).map((r) => maskMoneyRow(r, 'header'));
+    const counts = allowPrice ? result.counts : { needsPricing: 0, delivered: result.counts.delivered };
+    return reply.send({ ok: true, ...result, rows, counts });
   });
 
   // مسودات بحاجة إلى تسعير (لإشعارات المحاسب/المدير): من لا يملك التسعير يرى قائمة فارغة.

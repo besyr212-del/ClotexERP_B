@@ -27,13 +27,20 @@ export const PricingStateBadge: React.FC<{ state?: PricingState | null }> = ({ s
   ) : null;
 };
 
-export const PricingStateFilter: React.FC<{ value: '' | PricingState; onChange: (v: '' | PricingState) => void }> = ({ value, onChange }) => {
+export type PurchasePricingFilter = '' | PricingState | 'NEEDS_PRICING';
+
+export const PricingStateFilter: React.FC<{
+  value: PurchasePricingFilter;
+  onChange: (v: PurchasePricingFilter) => void;
+  showPricing?: boolean;
+}> = ({ value, onChange, showPricing = true }) => {
   const isTr = useIsTr();
   const labels = isTr ? PRICING_STATE_LABEL_TR : PRICING_STATE_LABEL;
   return (
-    <label className="flex items-center gap-1 text-sm font-bold text-slate-700 whitespace-nowrap">{isTr ? 'Fiyatlama durumu' : 'حالة التسعير'}
-      <select value={value} onChange={(e) => onChange(e.target.value as '' | PricingState)} aria-label={isTr ? 'Fiyatlama durumu' : 'حالة التسعير'} className="text-sm font-medium text-slate-800 bg-transparent border-none outline-none cursor-pointer">
+    <label className="flex items-center gap-1 text-sm font-bold text-slate-700 whitespace-nowrap max-w-full">{isTr ? 'Fiyatlama durumu' : 'حالة التسعير'}
+      <select value={value} onChange={(e) => onChange(e.target.value as PurchasePricingFilter)} aria-label={isTr ? 'Fiyatlama durumu' : 'حالة التسعير'} className="text-sm font-medium text-slate-800 bg-transparent border-none outline-none cursor-pointer max-w-[180px]">
         <option value="">{isTr ? 'Tümü' : 'الكل'}</option>
+        {showPricing && <option value="NEEDS_PRICING">{isTr ? 'Fiyatlama gerekli' : 'مطلوب تسعيرها'}</option>}
         {(Object.keys(PRICING_STATE_LABEL) as PricingState[]).map((k) => <option key={k} value={k}>{labels[k]}</option>)}
       </select>
     </label>
@@ -65,14 +72,14 @@ export const WorkflowStateBadge: React.FC<{ state?: SalesWorkflowState | null }>
   ) : null;
 };
 
-export const WorkflowStateFilter: React.FC<{ value: '' | SalesWorkflowState | 'NEEDS_PRICING'; onChange: (v: '' | SalesWorkflowState | 'NEEDS_PRICING') => void }> = ({ value, onChange }) => {
+export const WorkflowStateFilter: React.FC<{ value: '' | SalesWorkflowState | 'NEEDS_PRICING'; onChange: (v: '' | SalesWorkflowState | 'NEEDS_PRICING') => void; showPricing?: boolean }> = ({ value, onChange, showPricing = true }) => {
   const isTr = useIsTr();
   const labels = isTr ? WORKFLOW_LABEL_TR : WORKFLOW_LABEL;
   return (
-    <label className="flex items-center gap-1 text-sm font-bold text-slate-700 whitespace-nowrap">{isTr ? 'Fatura durumu' : 'حالة الفاتورة'}
-      <select value={value} onChange={(e) => onChange(e.target.value as '' | SalesWorkflowState | 'NEEDS_PRICING')} aria-label={isTr ? 'Fatura durumu' : 'حالة الفاتورة'} className="text-sm font-medium text-slate-800 bg-transparent border-none outline-none cursor-pointer">
+    <label className="flex items-center gap-1 text-sm font-bold text-slate-700 whitespace-nowrap max-w-full">{isTr ? 'Fatura durumu' : 'حالة الفاتورة'}
+      <select value={value} onChange={(e) => onChange(e.target.value as '' | SalesWorkflowState | 'NEEDS_PRICING')} aria-label={isTr ? 'Fatura durumu' : 'حالة الفاتورة'} className="text-sm font-medium text-slate-800 bg-transparent border-none outline-none cursor-pointer max-w-[180px]">
         <option value="">{isTr ? 'Tümü' : 'الكل'}</option>
-        <option value="NEEDS_PRICING">{isTr ? 'Fiyatlama gerekli (bekliyor + işleniyor)' : 'مطلوب تسعيرها (بانتظار + قيد المعالجة)'}</option>
+        {showPricing && <option value="NEEDS_PRICING">{isTr ? 'Fiyatlama gerekli (bekliyor + işleniyor)' : 'مطلوب تسعيرها (بانتظار + قيد المعالجة)'}</option>}
         {(Object.keys(WORKFLOW_LABEL) as SalesWorkflowState[]).map((k) => <option key={k} value={k}>{labels[k]}</option>)}
       </select>
     </label>
@@ -80,13 +87,21 @@ export const WorkflowStateFilter: React.FC<{ value: '' | SalesWorkflowState | 'N
 };
 
 /** عدّادان مستقلان بأولوية العرض: مطلوب تسعيرها · سُلّمت ولم تُعتمد. */
-export const WorkflowCounters: React.FC<{ sent: number; delivered: number; active: '' | SalesWorkflowState | 'NEEDS_PRICING'; onPick: (v: '' | SalesWorkflowState | 'NEEDS_PRICING') => void }> = ({ sent, delivered, active, onPick }) => {
+export const WorkflowCounters: React.FC<{
+  sent: number;
+  delivered: number;
+  active: '' | SalesWorkflowState | 'NEEDS_PRICING';
+  onPick: (v: '' | SalesWorkflowState | 'NEEDS_PRICING') => void;
+  showPricing?: boolean;
+}> = ({ sent, delivered, active, onPick, showPricing = true }) => {
   const isTr = useIsTr();
   return (
     <div className="flex flex-wrap gap-2" data-testid="workflow-counters">
-      <button type="button" onClick={() => onPick(active === 'NEEDS_PRICING' ? '' : 'NEEDS_PRICING')} className={`rounded-lg border px-3 py-1.5 text-sm font-bold ${active === 'NEEDS_PRICING' ? 'bg-orange-500 text-white border-orange-500' : 'bg-orange-50 text-orange-800 border-orange-200'}`}>
-        {isTr ? 'Fiyatlama gerekli (bekleyen): ' : 'مطلوب تسعيرها (بانتظار التسعير): '}<span data-testid="count-sent">{sent}</span>
-      </button>
+      {showPricing && (
+        <button type="button" onClick={() => onPick(active === 'NEEDS_PRICING' ? '' : 'NEEDS_PRICING')} className={`rounded-lg border px-3 py-1.5 text-sm font-bold ${active === 'NEEDS_PRICING' ? 'bg-orange-500 text-white border-orange-500' : 'bg-orange-50 text-orange-800 border-orange-200'}`}>
+          {isTr ? 'Fiyatlama gerekli (bekleyen): ' : 'مطلوب تسعيرها (بانتظار التسعير): '}<span data-testid="count-sent">{sent}</span>
+        </button>
+      )}
       <button type="button" onClick={() => onPick(active === 'DELIVERED' ? '' : 'DELIVERED')} className={`rounded-lg border px-3 py-1.5 text-sm font-bold ${active === 'DELIVERED' ? 'bg-rose-500 text-white border-rose-500' : 'bg-rose-50 text-rose-800 border-rose-200'}`}>
         {isTr ? 'Teslim edildi (onaysız): ' : 'سُلّمت ولم تُعتمد: '}<span data-testid="count-delivered">{delivered}</span>
       </button>

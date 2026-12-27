@@ -6,7 +6,15 @@ import { fmtDateTime } from '../lib/dateFormat';
 import { EntryTotals } from '../components/inventory/EntryTotals';
 import { DateInput } from '../components/common/DateInput';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useCurrencyWithBranchDefault } from '../hooks/useDefaultCurrency';
+import { useDefaultCurrency } from '../hooks/useDefaultCurrency';
+import { todayYmd } from '../lib/businessDate';
+import {
+  normalizeReturnCurrency,
+  resolveBranchDefaultReturnCurrency,
+  resolveDraftReturnCurrency,
+  resolveLinkedReturnCurrency,
+  resolveRateForCurrency,
+} from '../lib/returnInvoiceCurrency';
 import { useTranslation } from 'react-i18next';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { canPriceUser } from '../lib/priceAccess';
@@ -188,8 +196,12 @@ export const ReturnInvoices = () => {
     {},
   );
 
-  const [formCurrencyCode, setFormCurrencyCode] = useCurrencyWithBranchDefault<SupportedCurrencyCode>(['USD', 'SYP', 'TRY', 'EGP'] as const);
+  const { defaultCurrency: branchDefaultRaw, loaded: branchCurrencyLoaded } = useDefaultCurrency();
+  const branchDefaultCurrency = normalizeReturnCurrency(branchDefaultRaw, 'USD');
+  const [formCurrencyCode, setFormCurrencyCode] = useState<SupportedCurrencyCode>(branchDefaultCurrency);
   const [formExchangeRateToUsd, setFormExchangeRateToUsd] = useState('1');
+  const currencyLockedRef = useRef(false);
+  const rateLockedRef = useRef(false);
   const [formDiscount, setFormDiscount] = useState('0');
   const [formTax, setFormTax] = useState('0');
   const [isDiscountDirty, setIsDiscountDirty] = useState(false);
@@ -197,7 +209,7 @@ export const ReturnInvoices = () => {
   const [formReason, setFormReason] = useState('');
   const [formSettlement, setFormSettlement] = useState<SettlementType>('CREDIT_BALANCE');
   const [formNotes, setFormNotes] = useState('');
-  const [formReturnDate, setFormReturnDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [formReturnDate, setFormReturnDate] = useState(() => todayYmd());
 
   const [unlinkedLines, setUnlinkedLines] = useState<
     { id: string; description: string; qty: string; unitPrice: string; unit: 'meter' | 'yard'; rollId: string }[]
@@ -231,6 +243,9 @@ export const ReturnInvoices = () => {
   }, [load]);
 
   const resetCreateForm = (opts?: { keepEditId?: string | null }) => {
+    const branchResolved = resolveBranchDefaultReturnCurrency(branchDefaultCurrency, exchangeRates);
+    currencyLockedRef.current = false;
+    rateLockedRef.current = false;
     setEditId(opts?.keepEditId ?? null);
     setFormReturnType('SALES_RETURN');
     setLinkMode('linked');
@@ -241,8 +256,8 @@ export const ReturnInvoices = () => {
     setOriginalPurchaseInvoiceId('');
     setSourceLines([]);
     setLineReturns({});
-    setFormCurrencyCode('USD');
-    setFormExchangeRateToUsd('1');
+    setFormCurrencyCode(branchResolved.currencyCode);
+    setFormExchangeRateToUsd(branchResolved.exchangeRateToUsd);
     setFormDiscount('0');
     setFormTax('0');
     setIsDiscountDirty(false);
@@ -250,9 +265,19 @@ export const ReturnInvoices = () => {
     setFormReason('');
     setFormSettlement('CREDIT_BALANCE');
     setFormNotes('');
-    setFormReturnDate(new Date().toISOString().slice(0, 10));
+    setFormReturnDate(todayYmd());
     setUnlinkedLines([{ id: crypto.randomUUID(), description: '', qty: '1', unitPrice: '0', unit: 'meter', rollId: '' }]);
   };
+
+  useEffect(() => {
+    if (!branchCurrencyLoaded || editId || currencyLockedRef.current) return;
+    if (linkMode === 'linked' && sourceLines.length > 0) return;
+    const branchResolved = resolveBranchDefaultReturnCurrency(branchDefaultCurrency, exchangeRates);
+    setFormCurrencyCode(branchResolved.currencyCode);
+    if (!rateLockedRef.current) {
+      setFormExchangeRateToUsd(branchResolved.exchangeRateToUsd);
+    }
+  }, [branchCurrencyLoaded, branchDefaultCurrency, editId, linkMode, sourceLines.length, exchangeRates]);
 
   useEffect(() => {
     if (!modalOpen) return;
@@ -275,12 +300,13 @@ export const ReturnInvoices = () => {
   useEffect(() => {
     if (!modalOpen) return;
     if (linkMode === 'linked' && sourceLines.length > 0) return;
+    if (rateLockedRef.current) return;
     if (formCurrencyCode === 'USD') {
       setFormExchangeRateToUsd('1');
       return;
     }
-    const found = exchangeRates.find((x) => x.currency_code === formCurrencyCode);
-    if (found) setFormExchangeRateToUsd(String(found.exchange_rate_to_usd));
+    const nextRate = resolveRateForCurrency(formCurrencyCode, exchangeRates, '');
+    if (nextRate) setFormExchangeRateToUsd(nextRate);
   }, [modalOpen, formCurrencyCode, exchangeRates, linkMode, sourceLines.length]);
 
   const loadEligibleInvoices = useCallback(async () => {
@@ -325,8 +351,11 @@ export const ReturnInvoices = () => {
       discountTotal: Number(h.discount_total ?? 0) || 0,
       taxTotal: Number(h.tax_total ?? 0) || 0,
     });
-    if (h.currency_code) setFormCurrencyCode(h.currency_code as SupportedCurrencyCode);
-    if (h.exchange_rate_to_usd != null) setFormExchangeRateToUsd(String(h.exchange_rate_to_usd));
+    const linked = resolveLinkedReturnCurrency(h, branchDefaultCurrency, exchangeRates);
+    currencyLockedRef.current = true;
+    rateLockedRef.current = true;
+    setFormCurrencyCode(linked.currencyCode);
+    setFormExchangeRateToUsd(linked.exchangeRateToUsd);
   };
 
   useEffect(() => {
@@ -500,8 +529,11 @@ export const ReturnInvoices = () => {
       setOriginalPurchaseInvoiceId(r.original_purchase_invoice_id ?? '');
       setLinkMode(r.original_sales_invoice_id || r.original_purchase_invoice_id ? 'linked' : 'unlinked');
       setExternalInvoiceNo(r.original_sales_invoice_id || r.original_purchase_invoice_id ? '' : r.original_invoice_no ?? '');
-      setFormCurrencyCode((r.currency_code as SupportedCurrencyCode) || 'USD');
-      setFormExchangeRateToUsd(String(r.exchange_rate_to_usd ?? 1));
+      const draftCurrency = resolveDraftReturnCurrency(r, branchDefaultCurrency, exchangeRates);
+      currencyLockedRef.current = true;
+      rateLockedRef.current = true;
+      setFormCurrencyCode(draftCurrency.currencyCode);
+      setFormExchangeRateToUsd(draftCurrency.exchangeRateToUsd);
       setFormDiscount(String(r.discount_total ?? 0));
       setFormTax(String(r.tax_total ?? 0));
       setFormReason(r.reason ?? '');
@@ -1460,7 +1492,11 @@ export const ReturnInvoices = () => {
                 <label className="text-sm font-medium text-slate-700">{t('formModal.currencyLabel')}</label>
                 <select
                   value={formCurrencyCode}
-                  onChange={(e) => setFormCurrencyCode(e.target.value as SupportedCurrencyCode)}
+                  onChange={(e) => {
+                    currencyLockedRef.current = true;
+                    rateLockedRef.current = false;
+                    setFormCurrencyCode(e.target.value as SupportedCurrencyCode);
+                  }}
                   disabled={linkMode === 'linked' && sourceLines.length > 0}
                   className="w-full border rounded-lg px-3 py-2 disabled:bg-slate-100"
                 >
@@ -1475,7 +1511,10 @@ export const ReturnInvoices = () => {
                 <label className="text-sm font-medium text-slate-700">{t('formModal.exchangeRateLabel')}</label>
                 <input
                   value={formExchangeRateToUsd}
-                  onChange={(e) => setFormExchangeRateToUsd(e.target.value)}
+                  onChange={(e) => {
+                    rateLockedRef.current = true;
+                    setFormExchangeRateToUsd(e.target.value);
+                  }}
                   disabled={formCurrencyCode === 'USD' || (linkMode === 'linked' && sourceLines.length > 0)}
                   className="w-full border rounded-lg px-3 py-2 disabled:bg-slate-100"
                 />
@@ -1524,7 +1563,7 @@ export const ReturnInvoices = () => {
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium text-slate-700">تاريخ الحركة</label>
-              <DateInput value={formReturnDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setFormReturnDate(e.target.value)} className="w-full border rounded-lg px-3 py-2 text-sm" />
+              <DateInput value={formReturnDate} max={todayYmd()} onChange={(e) => setFormReturnDate(e.target.value)} className="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium text-slate-700">{t('formModal.notesLabel')}</label>

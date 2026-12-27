@@ -25,6 +25,7 @@ import {
   voidPurchaseInvoice,
 } from '../../lib/api/purchaseInvoicesApi';
 import { mapSalesInvoiceDetailToInvoice, mapPurchaseInvoiceDetailToInvoice, displayStoredInvoiceNo } from '../../lib/invoiceDbMappers';
+import { filterAndMergeStatementInvoices } from '../../lib/invoiceListHelpers';
 import type { Invoice } from '../../types';
 import { useToast } from '../../components/NonBlockingToast';
 import { renderInvoiceStatementA4Html } from '../../lib/printing/renderInvoiceStatementA4';
@@ -80,7 +81,9 @@ export const InvoiceStatement = () => {
   const [exportingPdf, setExportingPdf] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [allInvoices, setAllInvoices] = useState<InvoiceListEntry[]>([]);
+  const [serverSearchInvoices, setServerSearchInvoices] = useState<InvoiceListEntry[]>([]);
   const [allInvoicesLoading, setAllInvoicesLoading] = useState(false);
+  const [serverSearchLoading, setServerSearchLoading] = useState(false);
   const [invoiceActionBusy, setInvoiceActionBusy] = useState(false);
   const [confirmCashboxId, setConfirmCashboxId] = useState('');
   const [cashboxOptions, setCashboxOptions] = useState<{ id: string; name: string; code: string }[]>([]);
@@ -123,27 +126,27 @@ export const InvoiceStatement = () => {
     [showToast],
   );
 
+  const mapStatementRow = useCallback((row: Record<string, unknown>, type: 'sale' | 'purchase'): InvoiceListEntry | null => {
+    const rowId = String(row.id ?? '').trim();
+    if (!rowId) return null;
+    return {
+      id: rowId,
+      invoiceNo: displayStoredInvoiceNo(row.invoice_no ?? row.invoiceNo),
+      invoiceDate: String(row.invoice_date ?? row.invoiceDate ?? row.created_at ?? '').trim(),
+      partyName: String(
+        row.customer_name ?? row.supplier_name ?? row.party_name ?? row.partyName ?? row.customerName ?? row.supplierName ?? '—',
+      ).trim() || '—',
+      totalAmount: Number(row.total_amount ?? row.totalAmount ?? 0),
+      currencyCode: String(row.currency_code ?? row.currencyCode ?? 'USD'),
+      invoiceType: type,
+    };
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     setAllInvoicesLoading(true);
     void (async () => {
       try {
-        const mapRow = (row: Record<string, unknown>, type: 'sale' | 'purchase'): InvoiceListEntry | null => {
-          const rowId = String(row.id ?? '').trim();
-          if (!rowId) return null;
-          return {
-            id: rowId,
-            invoiceNo: displayStoredInvoiceNo(row.invoice_no ?? row.invoiceNo),
-            invoiceDate: String(row.invoice_date ?? row.invoiceDate ?? row.created_at ?? '').trim(),
-            partyName: String(
-              row.customer_name ?? row.supplier_name ?? row.party_name ?? row.partyName ?? row.customerName ?? row.supplierName ?? '—',
-            ).trim() || '—',
-            totalAmount: Number(row.total_amount ?? row.totalAmount ?? 0),
-            currencyCode: String(row.currency_code ?? row.currencyCode ?? 'USD'),
-            invoiceType: type,
-          };
-        };
-
         const [salesList, purchaseList] = await Promise.all([
           listSalesInvoices({ page: 1, pageSize: 500 }),
           listPurchaseInvoices({ page: 1, pageSize: 500 }),
@@ -151,8 +154,8 @@ export const InvoiceStatement = () => {
         if (cancelled) return;
 
         const rows: InvoiceListEntry[] = [
-          ...salesList.rows.map((row) => mapRow(row, 'sale')).filter((x): x is InvoiceListEntry => x !== null),
-          ...purchaseList.rows.map((row) => mapRow(row, 'purchase')).filter((x): x is InvoiceListEntry => x !== null),
+          ...salesList.rows.map((row) => mapStatementRow(row, 'sale')).filter((x): x is InvoiceListEntry => x !== null),
+          ...purchaseList.rows.map((row) => mapStatementRow(row, 'purchase')).filter((x): x is InvoiceListEntry => x !== null),
         ];
 
         rows.sort((a, b) => {
@@ -172,20 +175,49 @@ export const InvoiceStatement = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [mapStatementRow]);
+
+  useEffect(() => {
+    const rawTerm = String(searchId || '').trim();
+    const serverSearch = rawTerm && !uuidRe.test(rawTerm) ? rawTerm : '';
+    if (!serverSearch) {
+      setServerSearchInvoices([]);
+      setServerSearchLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setServerSearchLoading(true);
+      void (async () => {
+        try {
+          const [salesList, purchaseList] = await Promise.all([
+            listSalesInvoices({ search: serverSearch, page: 1, pageSize: 100 }),
+            listPurchaseInvoices({ search: serverSearch, page: 1, pageSize: 100 }),
+          ]);
+          if (cancelled) return;
+          const rows: InvoiceListEntry[] = [
+            ...salesList.rows.map((row) => mapStatementRow(row, 'sale')).filter((x): x is InvoiceListEntry => x !== null),
+            ...purchaseList.rows.map((row) => mapStatementRow(row, 'purchase')).filter((x): x is InvoiceListEntry => x !== null),
+          ];
+          setServerSearchInvoices(rows);
+        } catch {
+          if (!cancelled) setServerSearchInvoices([]);
+        } finally {
+          if (!cancelled) setServerSearchLoading(false);
+        }
+      })();
+    }, 260);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchId, mapStatementRow]);
 
   const filteredInvoices = useMemo(() => {
-    const term = String(searchId || '').trim().toLowerCase();
-    if (!term) return allInvoices;
-    return allInvoices.filter((entry) => {
-      return (
-        entry.invoiceNo.toLowerCase().includes(term)
-        || entry.partyName.toLowerCase().includes(term)
-        || entry.invoiceDate.toLowerCase().includes(term)
-        || entry.invoiceType.toLowerCase().includes(term)
-      );
-    });
-  }, [allInvoices, searchId]);
+    const rawTerm = String(searchId || '').trim();
+    const effectiveTerm = rawTerm && !uuidRe.test(rawTerm) ? rawTerm : '';
+    return filterAndMergeStatementInvoices(allInvoices, serverSearchInvoices, effectiveTerm);
+  }, [allInvoices, serverSearchInvoices, searchId]);
 
   useEffect(() => {
     if (!currentId) {
@@ -701,10 +733,16 @@ export const InvoiceStatement = () => {
       </div>
 
       <section className="print:hidden">
-        <div className="mb-2 flex items-center justify-between">
-          <h3 className="font-bold text-slate-900">{t('allInvoices.title')}</h3>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-bold text-slate-900">{t('allInvoices.title')}</h3>
+            <span className="text-xs text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full" data-testid="invoice-statement-limit-hint">
+              آخر 500، استخدم البحث للأقدم
+            </span>
+          </div>
           <span className="text-xs text-slate-500">{t('allInvoices.resultCount', { count: filteredInvoices.length })}</span>
         </div>
+        <div className="overflow-x-auto">
         <table className="w-full text-sm bg-transparent">
           <thead className="text-slate-600 border-b border-slate-200">
             <tr>
@@ -717,7 +755,7 @@ export const InvoiceStatement = () => {
             </tr>
           </thead>
           <tbody>
-            {allInvoicesLoading ? (
+            {allInvoicesLoading || (serverSearchLoading && filteredInvoices.length === 0) ? (
               <tr>
                 <td colSpan={6} className="px-2 py-6 text-center text-slate-400">{t('allInvoices.loading')}</td>
               </tr>
@@ -750,6 +788,7 @@ export const InvoiceStatement = () => {
             )}
           </tbody>
         </table>
+        </div>
       </section>
 
       {invoice ? (

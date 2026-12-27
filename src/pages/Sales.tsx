@@ -25,12 +25,12 @@ import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { canPriceUser, canSeeFinanceUser } from '../lib/priceAccess';
 import { SalesInvoicePricingPanel } from '../components/sales/SalesInvoicePricingPanel';
 import { RowActionsMenu, type RowActionItem } from '../components/common/RowActionsMenu';
+import { useScreenPage, useScreenState } from '../lib/navState';
+import { clampPageToTotal, shouldOpenDeepLinkInvoice } from '../lib/invoiceListHelpers';
 
 type DocFilter = '' | 'DRAFT' | 'CONFIRMED' | 'VOIDED';
 
-let lastSalesSearchTerm = '';
-
-const WF_PRIORITY: Record<string, number> = { DELIVERED: 0, SENT: 1, PROCESSING: 1, PRICED: 2 };
+const SALES_PAGE_SIZE = 50;
 
 export const Sales = () => {
   const { t } = useTranslation('invoices');
@@ -41,23 +41,45 @@ export const Sales = () => {
   const showMoney = canPriceUser(me, 'sales.invoices');
   const { customers } = useStore();
   const [salesInvoices, setSalesInvoices] = useState<ListedSaleInvoice[]>([]);
+  const [total, setTotal] = useState(0);
+  const [counts, setCounts] = useState<{ needsPricing: number; delivered: number }>({ needsPricing: 0, delivered: 0 });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [search, setSearch] = useState(lastSalesSearchTerm);
   // فلاتر من الرابط (اختصارات الوصول السريع): ?doc=DRAFT|CONFIRMED|VOIDED و?wf=NEEDS_PRICING|<حالة سير>
   const [urlParams] = useSearchParams();
   const urlDoc = urlParams.get('doc');
   const urlWf = urlParams.get('wf');
-  const [documentStatus, setDocumentStatus] = useState<DocFilter>(urlDoc === 'DRAFT' || urlDoc === 'CONFIRMED' || urlDoc === 'VOIDED' ? urlDoc : '');
-  const [pricingFilter, setPricingFilter] = useState<'' | SalesWorkflowState | 'NEEDS_PRICING'>(urlWf ? (urlWf as SalesWorkflowState | 'NEEDS_PRICING') : '');
-  const [searchParams] = useSearchParams();
-  const deepInvoice = searchParams.get('invoice');
+  const deepInvoice = urlParams.get('invoice');
+
+  const [search, setSearch] = useScreenState<string>('sales_search', '');
+  const [documentStatus, setDocumentStatus] = useScreenState<DocFilter>(
+    'sales_doc',
+    () => (urlDoc === 'DRAFT' || urlDoc === 'CONFIRMED' || urlDoc === 'VOIDED' ? urlDoc : ''),
+  );
+  const [pricingFilter, setPricingFilter] = useScreenState<'' | SalesWorkflowState | 'NEEDS_PRICING'>(
+    'sales_wf',
+    () => (urlWf ? (urlWf as SalesWorkflowState | 'NEEDS_PRICING') : ''),
+  );
+  const [page, setPage] = useScreenPage('sales_page', 1);
+
   const [cashboxOptions, setCashboxOptions] = useState<{ id: string; name: string; code: string }[]>([]);
   const [confirmCashboxId, setConfirmCashboxId] = useState('');
   const [confirmTargetId, setConfirmTargetId] = useState<string | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [telegramBusyId, setTelegramBusyId] = useState<string | null>(null);
   const [pricingOpenId, setPricingOpenId] = useState<string | null>(null);
+  const [deepInvoiceHeader, setDeepInvoiceHeader] = useState<ListedSaleInvoice | null>(null);
+  const [dismissedDeepInvoice, setDismissedDeepInvoice] = useState<string | null>(null);
+
+  const dismissDeepInvoice = useCallback(() => {
+    if (deepInvoice) setDismissedDeepInvoice(deepInvoice);
+    setDeepInvoiceHeader(null);
+    setPricingOpenId(null);
+  }, [deepInvoice]);
+
+  const totalPages = Math.max(1, Math.ceil(total / SALES_PAGE_SIZE));
+  const rangeStart = total === 0 ? 0 : (page - 1) * SALES_PAGE_SIZE + 1;
+  const rangeEnd = total === 0 ? 0 : Math.min(total, (page - 1) * SALES_PAGE_SIZE + salesInvoices.length);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -65,31 +87,49 @@ export const Sales = () => {
     try {
       const res = await listSalesInvoices({
         search: search.trim() || undefined,
-        pageSize: 200,
+        page,
+        pageSize: SALES_PAGE_SIZE,
         documentStatus: documentStatus || undefined,
+        workflowState: pricingFilter || undefined,
       });
       setSalesInvoices(res.rows.map((row) => mapSalesListRowToInvoice(row as Record<string, unknown>)));
+      setTotal(res.total);
+      if (res.counts) setCounts(res.counts);
+      const clamped = clampPageToTotal(page, res.total, SALES_PAGE_SIZE);
+      if (clamped !== page) setPage(clamped);
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : t('list.loadFailed'));
       setSalesInvoices([]);
     } finally {
       setLoading(false);
     }
-  }, [search, documentStatus]);
+  }, [search, documentStatus, pricingFilter, page, setPage, t]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void refresh();
-    }, 320);
+    }, 280);
     return () => window.clearTimeout(timer);
   }, [refresh]);
-  // تحديث حيّ صامت: يستبدل صفوف القائمة فقط، لا يمسح الشاشة ولا ما يكتبه المحاسب بلوحة التسعير
+
+  // تحديث حيّ صامت: يبقى على نفس الصفحة ولا يمسح الشاشة ولا ما يكتبه المحاسب بلوحة التسعير،
+  // وإذا نقص العدد وصارت الصفحة الحالية بعد الأخيرة ينتقل للأخيرة بدل قائمة فارغة.
   const silentRefresh = useCallback(async () => {
     try {
-      const res = await listSalesInvoices({ search: search.trim() || undefined, pageSize: 200, documentStatus: documentStatus || undefined });
+      const res = await listSalesInvoices({
+        search: search.trim() || undefined,
+        page,
+        pageSize: SALES_PAGE_SIZE,
+        documentStatus: documentStatus || undefined,
+        workflowState: pricingFilter || undefined,
+      });
       setSalesInvoices(res.rows.map((row) => mapSalesListRowToInvoice(row as Record<string, unknown>)));
+      setTotal(res.total);
+      if (res.counts) setCounts(res.counts);
+      const clamped = clampPageToTotal(page, res.total, SALES_PAGE_SIZE);
+      if (clamped !== page) setPage(clamped);
     } catch { /* يبقى ما هو معروض */ }
-  }, [search, documentStatus]);
+  }, [search, documentStatus, pricingFilter, page, setPage]);
   useLiveRefresh(['sales', 'pricing', 'reservations', 'inventory'], silentRefresh);
 
   useEffect(() => {
@@ -115,12 +155,35 @@ export const Sales = () => {
     void refresh();
   };
 
-  // الفتح المباشر من إشعار المحاسب: ?invoice=<id> يفتح لوحة التسعير ويُظهر الصف
+  // الفتح المباشر من إشعار المحاسب: ?invoice=<id> يفتح الفاتورة حتى لو لم تكن في الصفحة الأولى،
+  // وبعد الإغلاق أو الاعتماد لا يُعاد فتحها لنفس الرابط عند تغيير الصفحة أو التحديث الحي.
   useEffect(() => {
-    if (!deepInvoice || !salesInvoices.some((i) => i.id === deepInvoice)) return;
-    setPricingOpenId(deepInvoice);
-    window.setTimeout(() => document.getElementById(`inv-row-${deepInvoice}`)?.scrollIntoView({ block: 'center' }), 50);
-  }, [deepInvoice, salesInvoices]);
+    if (!shouldOpenDeepLinkInvoice(deepInvoice, dismissedDeepInvoice)) {
+      setDeepInvoiceHeader(null);
+      return;
+    }
+    const targetId = deepInvoice!;
+    const inPage = salesInvoices.find((i) => i.id === targetId);
+    if (inPage) {
+      setDeepInvoiceHeader(null);
+      setPricingOpenId(targetId);
+      window.setTimeout(() => document.getElementById(`inv-row-${targetId}`)?.scrollIntoView({ block: 'center' }), 50);
+      return;
+    }
+    if (loading) return;
+    let cancelled = false;
+    void getSalesInvoice(targetId)
+      .then((res) => {
+        if (cancelled) return;
+        const mapped = mapSalesListRowToInvoice(res.data.header as Record<string, unknown>);
+        setDeepInvoiceHeader(mapped);
+        setPricingOpenId(targetId);
+      })
+      .catch(() => {
+        if (!cancelled) setDeepInvoiceHeader(null);
+      });
+    return () => { cancelled = true; };
+  }, [deepInvoice, dismissedDeepInvoice, salesInvoices, loading]);
 
   const payStatus = (inv: ListedSaleInvoice) => inv.paymentStatus ?? inv.status;
 
@@ -263,23 +326,23 @@ export const Sales = () => {
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex flex-wrap gap-4 items-center justify-between bg-slate-50">
-          <div className="relative flex-1 max-w-md">
+        <div className="p-4 border-b border-slate-200 flex flex-wrap gap-3 items-center justify-between bg-slate-50">
+          <div className="relative flex-1 min-w-[200px] max-w-md">
             <Search className="w-5 h-5 text-slate-400 absolute right-3 top-2.5" />
             <input
               type="text"
               placeholder={t('list.searchSalesPlaceholder')}
               value={search}
-              onChange={(e) => { setSearch(e.target.value); lastSalesSearchTerm = e.target.value; }}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               className="w-full pr-10 pl-4 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm"
             />
           </div>
-          <div className="flex items-center gap-2 bg-white border border-slate-200 px-3 py-2 rounded-lg shadow-sm">
-            <Filter className="w-4 h-4 text-slate-500" />
+          <div className="flex flex-wrap items-center gap-2 bg-white border border-slate-200 px-3 py-2 rounded-lg shadow-sm max-w-full">
+            <Filter className="w-4 h-4 text-slate-500 shrink-0" />
             <label className="text-sm font-bold text-slate-700 whitespace-nowrap">{t('list.documentStatusLabel')}</label>
             <select
               value={documentStatus}
-              onChange={(e) => setDocumentStatus(e.target.value as DocFilter)}
+              onChange={(e) => { setDocumentStatus(e.target.value as DocFilter); setPage(1); }}
               className="text-sm font-medium text-slate-800 bg-transparent border-none outline-none cursor-pointer"
             >
               <option value="">{t('list.all')}</option>
@@ -287,17 +350,62 @@ export const Sales = () => {
               <option value="CONFIRMED">{t('terminology:documentStatus.confirmed')}</option>
               <option value="VOIDED">{t('terminology:documentStatus.voided')}</option>
             </select>
-            <WorkflowStateFilter value={pricingFilter} onChange={setPricingFilter} />
+            <WorkflowStateFilter
+              value={pricingFilter}
+              onChange={(v) => { setPricingFilter(v); setPage(1); }}
+              showPricing={showMoney}
+            />
           </div>
         </div>
-        <div className="px-6 pb-3">
+        <div className="px-4 sm:px-6 py-3">
           <WorkflowCounters
-            sent={salesInvoices.filter((i) => i.needsPricing).length}
-            delivered={salesInvoices.filter((i) => i.workflowState === 'DELIVERED').length}
+            sent={counts.needsPricing}
+            delivered={counts.delivered}
             active={pricingFilter}
-            onPick={setPricingFilter}
+            onPick={(v) => { setPricingFilter(v); setPage(1); }}
+            showPricing={showMoney}
           />
         </div>
+        {deepInvoiceHeader && !salesInvoices.some((i) => i.id === deepInvoiceHeader.id) && (
+          <div className="mx-4 sm:mx-6 mb-3 rounded-xl border border-indigo-200 bg-indigo-50/40 overflow-hidden" data-testid="deep-link-invoice-card">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-indigo-50 border-b border-indigo-200 text-sm">
+              <div className="flex flex-wrap items-center gap-2 font-bold text-indigo-950">
+                <span>فاتورة مفتوحة بالرابط المباشر:</span>
+                <Link to={`/invoices/statement/${deepInvoiceHeader.id}`} className="font-mono text-indigo-700 hover:underline">
+                  {displayStoredInvoiceNo(deepInvoiceHeader.invoiceNumber)}
+                </Link>
+                <span className="text-slate-600 font-medium">{deepInvoiceHeader.partyLabel}</span>
+              </div>
+              <button
+                type="button"
+                onClick={dismissDeepInvoice}
+                className="text-xs font-bold text-slate-600 hover:text-slate-900"
+              >
+                إغلاق
+              </button>
+            </div>
+            {deepInvoiceHeader.documentStatus === 'DRAFT' && showMoney ? (
+              <SalesInvoicePricingPanel
+                invoiceId={deepInvoiceHeader.id}
+                canConfirm
+                onChanged={() => void refresh()}
+                onConfirm={async (id, cashboxId) => {
+                  await confirmSalesInvoice(id, cashboxId ? { cashboxId } : {});
+                  showToast({ type: 'success', message: t('list.confirmedSuccessSale') });
+                  dismissDeepInvoice();
+                  void refresh();
+                }}
+              />
+            ) : (
+              <div className="px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2">
+                <span>الحالة: <strong>{arDocumentStatus(deepInvoiceHeader.documentStatus ?? '')}</strong></span>
+                <Link to={`/invoices/statement/${deepInvoiceHeader.id}`} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700">
+                  {t('list.invoiceStatement')}
+                </Link>
+              </div>
+            )}
+          </div>
+        )}
         <div className="overflow-x-auto">
           {loadError && (
             <div className="px-6 py-3 text-sm text-rose-700 bg-rose-50 border-b border-rose-100 flex items-center justify-between gap-3">
@@ -325,8 +433,7 @@ export const Sales = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFEDF4]">
-                {[...salesInvoices].filter((inv) => !pricingFilter || (pricingFilter === 'NEEDS_PRICING' ? !!inv.needsPricing : inv.workflowState === pricingFilter))
-                  .sort((a, b) => (WF_PRIORITY[a.workflowState ?? ''] ?? 9) - (WF_PRIORITY[b.workflowState ?? ''] ?? 9)).map((invoice) => {
+                {salesInvoices.map((invoice) => {
                   const customer = customers.find((c) => c.id === invoice.partyId);
                   const partyName = invoice.partyLabel || customer?.name || '-';
                   const doc = invoice.documentStatus ?? '';
@@ -440,9 +547,9 @@ export const Sales = () => {
                           partyName
                         )}
                       </td>
-                      {showMoney && <td className="px-5 py-3.5 font-bold text-[#242333] cx-tabular whitespace-nowrap">{invoice.totalAmount.toFixed(2)}</td>}
-                      {showMoney && <td className="px-5 py-3.5 font-semibold text-emerald-700 cx-tabular whitespace-nowrap">{invoice.paidAmount.toFixed(2)}</td>}
-                      {showMoney && <td className="px-5 py-3.5 font-semibold text-rose-700 cx-tabular whitespace-nowrap">{invoice.remainingAmount.toFixed(2)}</td>}
+                      {showMoney && <td className="px-5 py-3.5 font-bold text-[#242333] whitespace-nowrap cx-tabular" dir="ltr">{invoice.totalAmount.toFixed(2)} <span className="text-[11px] font-medium text-[#68657A]">{invoice.currency || ''}</span></td>}
+                      {showMoney && <td className="px-5 py-3.5 font-semibold text-emerald-700 whitespace-nowrap cx-tabular" dir="ltr">{invoice.paidAmount.toFixed(2)} <span className="text-[11px] font-medium text-emerald-600/80">{invoice.currency || ''}</span></td>}
+                      {showMoney && <td className="px-5 py-3.5 font-semibold text-rose-700 whitespace-nowrap cx-tabular" dir="ltr">{invoice.remainingAmount.toFixed(2)} <span className="text-[11px] font-medium text-rose-600/80">{invoice.currency || ''}</span></td>}
                       <td className="px-5 py-3.5">
                         <span
                           className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
@@ -483,7 +590,14 @@ export const Sales = () => {
                           {doc === 'DRAFT' && showMoney ? (
                             <button
                               type="button"
-                              onClick={() => setPricingOpenId((cur) => (cur === invoice.id ? null : invoice.id))}
+                              onClick={() => {
+                                if (pricingOpenId === invoice.id) {
+                                  if (deepInvoice === invoice.id) setDismissedDeepInvoice(deepInvoice);
+                                  setPricingOpenId(null);
+                                } else {
+                                  setPricingOpenId(invoice.id);
+                                }
+                              }}
                               className="rounded-[8px] bg-[#54349A] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#462A84] whitespace-nowrap"
                             >
                               {pricingOpenId === invoice.id ? 'إغلاق التسعير' : 'التسعير'}
@@ -514,6 +628,7 @@ export const Sales = () => {
                             onConfirm={async (id, cashboxId) => {
                               await confirmSalesInvoice(id, cashboxId ? { cashboxId } : {});
                               showToast({ type: 'success', message: t('list.confirmedSuccessSale') });
+                              if (deepInvoice === id) setDismissedDeepInvoice(deepInvoice);
                               setPricingOpenId(null);
                             }}
                           />
@@ -532,6 +647,37 @@ export const Sales = () => {
                 )}
               </tbody>
             </table>
+          )}
+        </div>
+        <div
+          className="px-4 sm:px-6 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600"
+          data-testid="sales-pagination"
+        >
+          <span className="font-medium">
+            {total === 0 ? 'عرض 0 من 0' : `عرض ${rangeStart}–${rangeEnd} من ${total}`}
+          </span>
+          {totalPages > 1 && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={page <= 1 || loading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-100 disabled:opacity-40"
+              >
+                السابق
+              </button>
+              <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold font-mono text-xs">
+                {page} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={page >= totalPages || loading}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-100 disabled:opacity-40"
+              >
+                التالي
+              </button>
+            </div>
           )}
         </div>
       </div>

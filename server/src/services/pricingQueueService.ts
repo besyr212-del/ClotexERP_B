@@ -42,8 +42,8 @@ export const PURCHASE_NEEDS_PRICING_SQL = `(pi.document_status = 'DRAFT' AND (pi
     SELECT 1 FROM purchase_invoice_lines l WHERE l.invoice_id = pi.id AND l.company_id = pi.company_id AND l.unit_cost = 0)))`;
 
 const HEADER_MONEY = [
-  'subtotal', 'discount_total', 'tax_total', 'total_amount', 'paid_amount', 'remaining_amount',
-  'subtotal_usd', 'discount_total_usd', 'tax_total_usd', 'total_amount_usd', 'paid_amount_usd', 'remaining_amount_usd',
+  'subtotal', 'discount_total', 'tax_total', 'total_amount', 'paid_amount', 'remaining_amount', 'returned_amount',
+  'subtotal_usd', 'discount_total_usd', 'tax_total_usd', 'total_amount_usd', 'paid_amount_usd', 'remaining_amount_usd', 'returned_amount_usd',
   'exchange_rate_to_usd',
 ];
 const LINE_MONEY = [

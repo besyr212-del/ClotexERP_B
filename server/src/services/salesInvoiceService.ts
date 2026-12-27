@@ -737,53 +737,61 @@ export async function listSalesInvoices(
     dateTo?: string;
     customerId?: string;
     documentStatus?: string;
-    /** حالة سير الفاتورة: DRAFT/RESERVED/SENT/DELIVERED/APPROVED */
+    /** حالة سير الفاتورة: DRAFT/RESERVED/SENT/DELIVERED/APPROVED/NEEDS_PRICING */
     workflowState?: string;
     page?: number;
     pageSize?: number;
     /** N-0034: مستودعات المستخدم المسموحة (null/غير مُمرَّر = بلا تقييد). */
     warehouseScope?: string[] | null;
   },
-): Promise<{ rows: unknown[]; total: number; page: number; pageSize: number }> {
+): Promise<{
+  rows: unknown[];
+  total: number;
+  page: number;
+  pageSize: number;
+  counts: { needsPricing: number; delivered: number };
+}> {
   const page = Math.max(1, opts.page ?? 1);
   const pageSize = Math.min(100, Math.max(1, opts.pageSize ?? 20));
   const offset = (page - 1) * pageSize;
 
-  const conds: string[] = ['si.company_id = $1'];
-  const params: unknown[] = [companyId];
+  const baseConds: string[] = ['si.company_id = $1'];
+  const baseParams: unknown[] = [companyId];
   let p = 2;
   if (opts.warehouseScope) {
-    conds.push(`si.warehouse_id = ANY($${p}::uuid[])`);
-    params.push(opts.warehouseScope);
+    baseConds.push(`si.warehouse_id = ANY($${p}::uuid[])`);
+    baseParams.push(opts.warehouseScope);
     p++;
   }
 
   if (opts.search?.trim()) {
-    conds.push(`(si.invoice_no ILIKE $${p} OR c.name ILIKE $${p})`);
-    params.push(`%${opts.search.trim()}%`);
+    baseConds.push(`(si.invoice_no ILIKE $${p} OR c.name ILIKE $${p})`);
+    baseParams.push(`%${opts.search.trim()}%`);
     p++;
   }
   if (opts.dateFrom) {
-    conds.push(`si.invoice_date >= $${p}::date`);
-    params.push(opts.dateFrom);
+    baseConds.push(`si.invoice_date >= $${p}::date`);
+    baseParams.push(opts.dateFrom);
     p++;
   }
   if (opts.dateTo) {
-    conds.push(`si.invoice_date <= $${p}::date`);
-    params.push(opts.dateTo);
+    baseConds.push(`si.invoice_date <= $${p}::date`);
+    baseParams.push(opts.dateTo);
     p++;
   }
   if (opts.customerId) {
-    conds.push(`si.customer_id = $${p}::uuid`);
-    params.push(opts.customerId);
+    baseConds.push(`si.customer_id = $${p}::uuid`);
+    baseParams.push(opts.customerId);
     p++;
   }
   if (opts.documentStatus && ['DRAFT', 'CONFIRMED', 'VOIDED'].includes(opts.documentStatus)) {
-    conds.push(`si.document_status = $${p}`);
-    params.push(opts.documentStatus);
+    baseConds.push(`si.document_status = $${p}`);
+    baseParams.push(opts.documentStatus);
     p++;
   }
 
+  const conds = [...baseConds];
+  const params = [...baseParams];
   if (opts.workflowState && ['DRAFT', 'RESERVED', 'SENT', 'PROCESSING', 'PRICED', 'DELIVERED', 'APPROVED', 'NEEDS_PRICING'].includes(opts.workflowState)) {
     if (opts.workflowState === 'NEEDS_PRICING') {
       conds.push(SALES_NEEDS_PRICING_SQL);
@@ -794,8 +802,17 @@ export async function listSalesInvoices(
     }
   }
 
+  const baseWhere = baseConds.join(' AND ');
   const where = conds.join(' AND ');
-  const [rows, countRow] = await Promise.all([
+  const priorityOrderSql = `CASE ${SALES_WORKFLOW_STATE_SQL}
+    WHEN 'DELIVERED' THEN 0
+    WHEN 'SENT' THEN 1
+    WHEN 'PROCESSING' THEN 1
+    WHEN 'PRICED' THEN 2
+    ELSE 9
+  END`;
+
+  const [rows, countRow, wfCountsRow] = await Promise.all([
     db.query(
       `SELECT si.*,
               COALESCE(ret_hdr.returned_amount, 0)::numeric(14,2) AS returned_amount,
@@ -815,7 +832,7 @@ export async function listSalesInvoices(
           WHERE sr.company_id = si.company_id AND sr.sales_invoice_id = si.id AND sr.status <> 'CANCELLED' ORDER BY sr.created_at DESC LIMIT 1) rsv ON true
        INNER JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
        WHERE ${where}
-       ORDER BY si.invoice_date DESC, si.created_at DESC
+       ORDER BY ${priorityOrderSql} ASC, si.invoice_date DESC, si.created_at DESC, si.id DESC
        LIMIT $${p} OFFSET $${p + 1}`,
       [...params, pageSize, offset],
     ),
@@ -826,9 +843,23 @@ export async function listSalesInvoices(
        WHERE ${where}`,
       params,
     ),
+    db.query(
+      `SELECT
+         COUNT(*) FILTER (WHERE ${SALES_NEEDS_PRICING_SQL})::int AS needs_pricing,
+         COUNT(*) FILTER (WHERE ${SALES_WORKFLOW_STATE_SQL} = 'DELIVERED')::int AS delivered
+       FROM sales_invoices si
+       INNER JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
+       WHERE ${baseWhere}`,
+      baseParams,
+    ),
   ]);
 
-  return { rows: rows.rows, total: countRow.rows[0].total, page, pageSize };
+  const counts = {
+    needsPricing: Number(wfCountsRow.rows[0]?.needs_pricing ?? 0),
+    delivered: Number(wfCountsRow.rows[0]?.delivered ?? 0),
+  };
+
+  return { rows: rows.rows, total: countRow.rows[0].total, page, pageSize, counts };
 }
 
 export async function getSalesInvoiceById(
