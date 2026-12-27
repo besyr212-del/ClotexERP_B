@@ -125,8 +125,11 @@ export const InvoiceStatement = () => {
 
   useEffect(() => {
     let cancelled = false;
-    setAllInvoicesLoading(true);
-    void (async () => {
+    const rawTerm = String(searchId || '').trim();
+    const serverSearch = rawTerm && !uuidRe.test(rawTerm) ? rawTerm : undefined;
+
+    const run = async () => {
+      setAllInvoicesLoading(true);
       try {
         const mapRow = (row: Record<string, unknown>, type: 'sale' | 'purchase'): InvoiceListEntry | null => {
           const rowId = String(row.id ?? '').trim();
@@ -145,8 +148,8 @@ export const InvoiceStatement = () => {
         };
 
         const [salesList, purchaseList] = await Promise.all([
-          listSalesInvoices({ page: 1, pageSize: 500 }),
-          listPurchaseInvoices({ page: 1, pageSize: 500 }),
+          listSalesInvoices({ search: serverSearch, page: 1, pageSize: 100 }),
+          listPurchaseInvoices({ search: serverSearch, page: 1, pageSize: 100 }),
         ]);
         if (cancelled) return;
 
@@ -168,24 +171,16 @@ export const InvoiceStatement = () => {
       } finally {
         if (!cancelled) setAllInvoicesLoading(false);
       }
-    })();
+    };
+
+    const timer = window.setTimeout(() => { void run(); }, serverSearch ? 260 : 0);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, []);
+  }, [searchId]);
 
-  const filteredInvoices = useMemo(() => {
-    const term = String(searchId || '').trim().toLowerCase();
-    if (!term) return allInvoices;
-    return allInvoices.filter((entry) => {
-      return (
-        entry.invoiceNo.toLowerCase().includes(term)
-        || entry.partyName.toLowerCase().includes(term)
-        || entry.invoiceDate.toLowerCase().includes(term)
-        || entry.invoiceType.toLowerCase().includes(term)
-      );
-    });
-  }, [allInvoices, searchId]);
+  const filteredInvoices = allInvoices;
 
   useEffect(() => {
     if (!currentId) {
@@ -701,10 +696,16 @@ export const InvoiceStatement = () => {
       </div>
 
       <section className="print:hidden">
-        <div className="mb-2 flex items-center justify-between">
-          <h3 className="font-bold text-slate-900">{t('allInvoices.title')}</h3>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-bold text-slate-900">{t('allInvoices.title')}</h3>
+            <span className="text-xs text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full" data-testid="invoice-statement-limit-hint">
+              آخر 100، استخدم البحث للأقدم
+            </span>
+          </div>
           <span className="text-xs text-slate-500">{t('allInvoices.resultCount', { count: filteredInvoices.length })}</span>
         </div>
+        <div className="overflow-x-auto">
         <table className="w-full text-sm bg-transparent">
           <thead className="text-slate-600 border-b border-slate-200">
             <tr>
@@ -750,6 +751,7 @@ export const InvoiceStatement = () => {
             )}
           </tbody>
         </table>
+        </div>
       </section>
 
       {invoice ? (

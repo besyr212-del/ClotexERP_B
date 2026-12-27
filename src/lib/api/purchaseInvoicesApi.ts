@@ -17,6 +17,7 @@ export interface PurchaseInvoiceListParams {
   dateTo?: string;
   supplierId?: string;
   documentStatus?: string;
+  pricingState?: string;
   page?: number;
   pageSize?: number;
 }
@@ -27,6 +28,7 @@ export interface PurchaseInvoiceListResponse {
   total: number;
   page: number;
   pageSize: number;
+  counts?: { needsPricing: number };
 }
 
 export async function listPurchaseInvoices(params: PurchaseInvoiceListParams = {}): Promise<PurchaseInvoiceListResponse> {
@@ -39,6 +41,7 @@ export async function listPurchaseInvoices(params: PurchaseInvoiceListParams = {
   if (params.dateTo) q.set('dateTo', params.dateTo);
   if (params.supplierId) q.set('supplierId', params.supplierId);
   if (params.documentStatus) q.set('documentStatus', params.documentStatus);
+  if (params.pricingState) q.set('pricingState', params.pricingState);
   if (params.page) q.set('page', String(params.page));
   if (params.pageSize) q.set('pageSize', String(params.pageSize));
   const qs = q.toString() ? `?${q}` : '';

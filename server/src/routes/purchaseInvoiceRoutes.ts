@@ -42,6 +42,12 @@ export const purchaseInvoiceRoutes: FastifyPluginAsync = async (app) => {
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const q = req.query as Record<string, string>;
+    const allowPrice = canPrice(req.user, 'purchases.invoices');
+    if (!allowPrice && q.pricingState === 'NEEDS_PRICING') {
+      const page = q.page ? Math.max(1, parseInt(q.page, 10) || 1) : 1;
+      const pageSize = q.pageSize ? Math.min(100, Math.max(1, parseInt(q.pageSize, 10) || 20)) : 20;
+      return reply.send({ ok: true, rows: [], total: 0, page, pageSize, counts: { needsPricing: 0 } });
+    }
     const pool = getPool();
     const result = await listPurchaseInvoices(pool, companyId, {
       search: q.search,
@@ -49,12 +55,14 @@ export const purchaseInvoiceRoutes: FastifyPluginAsync = async (app) => {
       dateTo: q.dateTo,
       supplierId: q.supplierId,
       documentStatus: q.documentStatus,
+      pricingState: q.pricingState,
       warehouseScope: req.user!.warehouseIds,
       page: q.page ? parseInt(q.page, 10) : undefined,
       pageSize: q.pageSize ? parseInt(q.pageSize, 10) : undefined,
     });
-    const rows = canPrice(req.user, 'purchases.invoices') ? result.rows : (result.rows as Record<string, unknown>[]).map((r) => maskMoneyRow(r, 'header'));
-    return reply.send({ ok: true, ...result, rows });
+    const rows = allowPrice ? result.rows : (result.rows as Record<string, unknown>[]).map((r) => maskMoneyRow(r, 'header'));
+    const counts = allowPrice ? result.counts : { needsPricing: 0 };
+    return reply.send({ ok: true, ...result, rows, counts });
   });
 
   // القائمة المرجعية لبنود المشتريات (بلا أي بيانات مالية)

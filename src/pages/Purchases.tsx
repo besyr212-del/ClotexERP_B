@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveRefresh } from '../lib/liveSync';
-import { PricingStateBadge, PricingStateFilter, type PricingState } from '../components/common/PricingState';
+import { PricingStateBadge, PricingStateFilter, type PurchasePricingFilter } from '../components/common/PricingState';
 import { SalesInvoicePricingPanel } from '../components/sales/SalesInvoicePricingPanel';
 import { useStore } from '../store/useStore';
 import { CheckCircle2, FileUp, Plus, Search, Filter, X, AlertTriangle, History, ArrowUpRight, Pencil, Trash2, Ban, Send } from 'lucide-react';
 import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ImportedPurchaseRoll,
   PurchaseInvoiceImportPreview,
@@ -18,6 +18,7 @@ import {
 } from '../lib/purchaseInvoiceExcelImport';
 import {
   listPurchaseInvoices,
+  getPurchaseInvoice,
   confirmPurchaseInvoice,
   deletePurchaseInvoice,
   purgeVoidedPurchaseInvoice,
@@ -34,10 +35,12 @@ import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { getReceivingSummary, type LineStatus } from '../lib/api/purchaseReceivingApi';
 import { canPriceUser, canSeeFinanceUser } from '../lib/priceAccess';
 import { RowActionsMenu, type RowActionItem } from '../components/common/RowActionsMenu';
+import { useScreenPage, useScreenState } from '../lib/navState';
 
 const SCAN_DEBOUNCE_MS = 300;
 /** Minimum normalized length to auto-fire after debounce (warehouse scanners). */
 const MIN_BARCODE_AUTO_LEN = 4;
+const PURCHASES_PAGE_SIZE = 50;
 
 type ScanFeedback = { tone: 'success' | 'warn' | 'error'; text: string } | null;
 type DocFilter = '' | 'DRAFT' | 'CONFIRMED' | 'VOIDED' | 'ALL';
@@ -52,16 +55,31 @@ export const Purchases = () => {
   const [pricingOpenId, setPricingOpenId] = useState<string | null>(null);
   const { suppliers, importConfirmedPurchaseInvoice } = useStore();
   const [purchaseInvoices, setPurchaseInvoices] = useState<ListedPurchaseInvoice[]>([]);
+  const [total, setTotal] = useState(0);
+  const [counts, setCounts] = useState<{ needsPricing: number }>({ needsPricing: 0 });
   const [piLoading, setPiLoading] = useState(true);
   const [piError, setPiError] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
-  const [documentStatus, setDocumentStatus] = useState<DocFilter>('');
-  const [pricingFilter, setPricingFilter] = useState<'' | PricingState>(() => {
-    try {
-      const p = new URLSearchParams(window.location.search).get('pricing');
-      return p === 'WAITING' || p === 'PARTIAL' || p === 'FULL' || p === 'APPROVED' ? p : '';
-    } catch { return ''; }
-  });
+  const [urlParams] = useSearchParams();
+  const urlPricing = urlParams.get('pricing');
+  const deepInvoice = urlParams.get('invoice');
+
+  const [search, setSearch] = useScreenState<string>('purchases_search', '');
+  const [documentStatus, setDocumentStatus] = useScreenState<DocFilter>('purchases_doc', '');
+  const [pricingFilter, setPricingFilter] = useScreenState<PurchasePricingFilter>(
+    'purchases_pricing',
+    () => (
+      urlPricing === 'WAITING'
+      || urlPricing === 'PARTIAL'
+      || urlPricing === 'FULL'
+      || urlPricing === 'APPROVED'
+      || urlPricing === 'NEEDS_PRICING'
+        ? urlPricing
+        : ''
+    ),
+  );
+  const [page, setPage] = useScreenPage('purchases_page', 1);
+  const [deepInvoiceHeader, setDeepInvoiceHeader] = useState<ListedPurchaseInvoice | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scanInputRef = useRef<HTMLInputElement | null>(null);
   const scanDebounceRef = useRef<number | null>(null);
@@ -73,28 +91,84 @@ export const Purchases = () => {
   const [telegramBusyId, setTelegramBusyId] = useState<string | null>(null);
   /** حالة استلام المخزن لكل فاتورة (من إيصالات الاستلام) — يُترك فارغاً بصمت إن لم تتوفر الصلاحية. */
   const [receivingMap, setReceivingMap] = useState<Record<string, { overall: LineStatus; receiptNos: string[] }>>({});
-  
+
+  const totalPages = Math.max(1, Math.ceil(total / PURCHASES_PAGE_SIZE));
+  const rangeStart = total === 0 ? 0 : (page - 1) * PURCHASES_PAGE_SIZE + 1;
+  const rangeEnd = total === 0 ? 0 : Math.min(total, (page - 1) * PURCHASES_PAGE_SIZE + purchaseInvoices.length);
+
+  const applyPurchaseListResponse = useCallback((res: Awaited<ReturnType<typeof listPurchaseInvoices>>) => {
+    const mapped = res.rows.map((row) => mapPurchaseListRowToInvoice(row as Record<string, unknown>));
+    setPurchaseInvoices(mapped);
+    setTotal(res.total);
+    if (res.counts) setCounts(res.counts);
+    const ids = mapped.filter((i) => String(i.documentStatus ?? '').toUpperCase() === 'CONFIRMED').map((i) => String(i.id)).slice(0, 300);
+    if (ids.length) void getReceivingSummary(ids).then(setReceivingMap).catch(() => setReceivingMap({}));
+    else setReceivingMap({});
+  }, []);
+
   const refreshPurchaseList = useCallback(async () => {
     setPiLoading(true);
     setPiError(null);
     try {
       const res = await listPurchaseInvoices({
         search: search.trim() || undefined,
-        pageSize: 200,
+        page,
+        pageSize: PURCHASES_PAGE_SIZE,
         documentStatus: documentStatus || undefined,
+        pricingState: pricingFilter || undefined,
       });
-      const mapped = res.rows.map((row) => mapPurchaseListRowToInvoice(row as Record<string, unknown>));
-      setPurchaseInvoices(mapped);
-      const ids = mapped.filter((i) => String(i.documentStatus ?? '').toUpperCase() === 'CONFIRMED').map((i) => String(i.id)).slice(0, 300);
-      if (ids.length) void getReceivingSummary(ids).then(setReceivingMap).catch(() => setReceivingMap({}));
-      else setReceivingMap({});
+      applyPurchaseListResponse(res);
+      const maxPage = Math.max(1, Math.ceil(res.total / PURCHASES_PAGE_SIZE));
+      if (page > maxPage) setPage(maxPage);
     } catch (e) {
       setPiError(e instanceof Error ? e.message : t('list.purchaseLoadFailed'));
       setPurchaseInvoices([]);
     } finally {
       setPiLoading(false);
     }
-  }, [search, documentStatus]);
+  }, [search, documentStatus, pricingFilter, page, setPage, applyPurchaseListResponse, t]);
+
+  // تحديث حيّ صامت: يبقى على نفس الصفحة ولا يمسح ما يُكتب في لوحة التسعير
+  const silentRefreshPurchaseList = useCallback(async () => {
+    try {
+      const res = await listPurchaseInvoices({
+        search: search.trim() || undefined,
+        page,
+        pageSize: PURCHASES_PAGE_SIZE,
+        documentStatus: documentStatus || undefined,
+        pricingState: pricingFilter || undefined,
+      });
+      applyPurchaseListResponse(res);
+    } catch { /* يبقى ما هو معروض */ }
+  }, [search, documentStatus, pricingFilter, page, applyPurchaseListResponse]);
+
+  // الفتح المباشر: ?invoice=<id> يفتح الفاتورة حتى لو لم تكن في الصفحة الأولى
+  useEffect(() => {
+    if (!deepInvoice) {
+      setDeepInvoiceHeader(null);
+      return;
+    }
+    const inPage = purchaseInvoices.find((i) => i.id === deepInvoice);
+    if (inPage) {
+      setDeepInvoiceHeader(null);
+      setPricingOpenId(deepInvoice);
+      window.setTimeout(() => document.getElementById(`purchase-row-${deepInvoice}`)?.scrollIntoView({ block: 'center' }), 50);
+      return;
+    }
+    if (piLoading) return;
+    let cancelled = false;
+    void getPurchaseInvoice(deepInvoice)
+      .then((res) => {
+        if (cancelled) return;
+        const mapped = mapPurchaseListRowToInvoice(res.data.header as Record<string, unknown>);
+        setDeepInvoiceHeader(mapped);
+        setPricingOpenId(deepInvoice);
+      })
+      .catch(() => {
+        if (!cancelled) setDeepInvoiceHeader(null);
+      });
+    return () => { cancelled = true; };
+  }, [deepInvoice, purchaseInvoices, piLoading]);
 
   const payStatus = (inv: ListedPurchaseInvoice) => inv.paymentStatus ?? inv.status;
 
@@ -188,7 +262,7 @@ export const Purchases = () => {
     const timer = window.setTimeout(() => void refreshPurchaseList(), 320);
     return () => window.clearTimeout(timer);
   }, [refreshPurchaseList]);
-  useLiveRefresh(['purchases', 'suppliers', 'inventory', 'pricing'], refreshPurchaseList);
+  useLiveRefresh(['purchases', 'suppliers', 'inventory', 'pricing'], silentRefreshPurchaseList);
 
   const confirmedCount = importPreview?.rolls.filter((roll) => roll.confirmed).length || 0;
   const totalImportedCount = importPreview?.rolls.length || 0;
@@ -451,25 +525,87 @@ export const Purchases = () => {
         </div>
       </div>
 
+      {showMoney && (
+        <div className="flex flex-wrap gap-2" data-testid="purchase-pricing-counters">
+          <button
+            type="button"
+            onClick={() => {
+              setPricingFilter((cur) => (cur === 'NEEDS_PRICING' ? '' : 'NEEDS_PRICING'));
+              setPage(1);
+            }}
+            className={`rounded-lg border px-3 py-1.5 text-sm font-bold ${
+              pricingFilter === 'NEEDS_PRICING'
+                ? 'bg-orange-500 text-white border-orange-500'
+                : 'bg-orange-50 text-orange-800 border-orange-200'
+            }`}
+          >
+            مطلوب تسعيرها: <span data-testid="purchase-count-needs-pricing">{counts.needsPricing}</span>
+          </button>
+        </div>
+      )}
+
+      {deepInvoiceHeader && !purchaseInvoices.some((i) => i.id === deepInvoiceHeader.id) && (
+        <div className="bg-white rounded-xl border-2 border-indigo-200 shadow-sm overflow-hidden" data-testid="deep-link-purchase-card">
+          <div className="px-4 py-3 bg-indigo-50/70 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-2 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono font-bold text-indigo-800">
+                {displayStoredInvoiceNo(deepInvoiceHeader.invoiceNumber)}
+              </span>
+              <span className="text-slate-700 font-semibold">{deepInvoiceHeader.partyLabel || '-'}</span>
+              <PricingStateBadge state={deepInvoiceHeader.pricingState} />
+            </div>
+            <div className="flex items-center gap-2">
+              <Link
+                to={`/invoices/statement/${deepInvoiceHeader.id}`}
+                className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+              >
+                {t('list.invoiceStatement')}
+              </Link>
+              <button
+                type="button"
+                onClick={() => { setDeepInvoiceHeader(null); setPricingOpenId(null); }}
+                className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2 py-1"
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
+          {deepInvoiceHeader.documentStatus === 'DRAFT' && showMoney && pricingOpenId === deepInvoiceHeader.id && (
+            <SalesInvoicePricingPanel
+              kind="purchase"
+              invoiceId={deepInvoiceHeader.id}
+              canConfirm
+              onChanged={() => void refreshPurchaseList()}
+              onConfirm={async (id) => {
+                await confirmPurchaseInvoice(id, {});
+                showToast({ type: 'success', message: t('list.confirmedSuccessPurchase') });
+                setPricingOpenId(null);
+                setDeepInvoiceHeader(null);
+              }}
+            />
+          )}
+        </div>
+      )}
+
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex flex-wrap gap-4 items-center justify-between bg-slate-50">
-          <div className="relative flex-1 max-w-md">
+        <div className="p-4 border-b border-slate-200 flex flex-wrap gap-3 items-center justify-between bg-slate-50">
+          <div className="relative flex-1 min-w-0 sm:min-w-[220px] max-w-md w-full">
             <Search className="w-5 h-5 text-slate-400 absolute right-3 top-2.5" />
             <input 
               type="text" 
               placeholder={t('list.searchPurchasesPlaceholder')} 
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               className="w-full pr-10 pl-4 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm"
             />
           </div>
-          <div className="flex items-center gap-2 bg-white border border-slate-200 px-3 py-2 rounded-lg shadow-sm">
-            <Filter className="w-4 h-4 text-slate-500" />
+          <div className="flex flex-wrap items-center gap-2 bg-white border border-slate-200 px-3 py-2 rounded-lg shadow-sm max-w-full">
+            <Filter className="w-4 h-4 text-slate-500 shrink-0" />
             <label className="text-sm font-bold text-slate-700 whitespace-nowrap">{t('list.documentStatusLabel')}</label>
             <select
               value={documentStatus}
-              onChange={(e) => setDocumentStatus(e.target.value as DocFilter)}
-              className="text-sm font-medium text-slate-800 bg-transparent border-none outline-none cursor-pointer"
+              onChange={(e) => { setDocumentStatus(e.target.value as DocFilter); setPage(1); }}
+              className="text-sm font-medium text-slate-800 bg-transparent border-none outline-none cursor-pointer max-w-[160px]"
             >
               <option value="">{t('list.docStatusNoVoided')}</option>
               <option value="ALL">{t('list.docStatusAllIncludingVoided')}</option>
@@ -477,7 +613,11 @@ export const Purchases = () => {
               <option value="CONFIRMED">{t('terminology:documentStatus.confirmed')}</option>
               <option value="VOIDED">{t('list.docStatusVoidedOnly')}</option>
             </select>
-            <PricingStateFilter value={pricingFilter} onChange={setPricingFilter} />
+            <PricingStateFilter
+              value={pricingFilter}
+              onChange={(v) => { setPricingFilter(v); setPage(1); }}
+              showPricing={showMoney}
+            />
           </div>
         </div>
         <div className="overflow-x-auto">
@@ -503,7 +643,7 @@ export const Purchases = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EFEDF4]">
-              {purchaseInvoices.filter((inv) => !pricingFilter || inv.pricingState === pricingFilter).map((invoice) => {
+              {purchaseInvoices.map((invoice) => {
                 const supplier = suppliers.find((s) => s.id === invoice.partyId);
                 const partyName = invoice.partyLabel || supplier?.name || supplier?.company || '-';
                 const doc = invoice.documentStatus ?? '';
@@ -567,7 +707,7 @@ export const Purchases = () => {
 
                 return (
                   <React.Fragment key={invoice.id}>
-                  <tr className={`transition-colors bg-white hover:bg-[#F8F8FA] ${invoice.needsPricing ? 'border-s-2 border-s-amber-300' : ''}`}>
+                  <tr id={`purchase-row-${invoice.id}`} className={`transition-colors bg-white hover:bg-[#F8F8FA] ${invoice.needsPricing ? 'border-s-2 border-s-amber-300' : ''}`}>
                     <td className="px-5 py-3.5 font-mono text-xs font-bold cx-tabular">
                       <Link
                         to={`/invoices/statement/${invoice.id}`}
@@ -687,6 +827,37 @@ export const Purchases = () => {
               )}
             </tbody>
           </table>
+          )}
+        </div>
+        <div
+          className="px-4 sm:px-6 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600"
+          data-testid="purchases-pagination"
+        >
+          <span className="font-medium">
+            {total === 0 ? 'عرض 0 من 0' : `عرض ${rangeStart}–${rangeEnd} من ${total}`}
+          </span>
+          {totalPages > 1 && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={page <= 1 || piLoading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-100 disabled:opacity-40"
+              >
+                السابق
+              </button>
+              <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold font-mono text-xs">
+                {page} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={page >= totalPages || piLoading}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-100 disabled:opacity-40"
+              >
+                التالي
+              </button>
+            </div>
           )}
         </div>
       </div>

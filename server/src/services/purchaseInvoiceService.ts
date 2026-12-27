@@ -571,58 +571,79 @@ export async function listPurchaseInvoices(
     dateTo?: string;
     supplierId?: string;
     documentStatus?: string;
+    /** حالة التسعير: WAITING / PARTIAL / FULL / APPROVED / NEEDS_PRICING */
+    pricingState?: string;
     page?: number;
     pageSize?: number;
     /** N-0034: مستودعات المستخدم المسموحة (null/غير مُمرَّر = بلا تقييد). */
     warehouseScope?: string[] | null;
   },
-): Promise<{ rows: unknown[]; total: number; page: number; pageSize: number }> {
+): Promise<{
+  rows: unknown[];
+  total: number;
+  page: number;
+  pageSize: number;
+  counts: { needsPricing: number };
+}> {
   const page = Math.max(1, opts.page ?? 1);
   const pageSize = Math.min(100, Math.max(1, opts.pageSize ?? 20));
   const offset = (page - 1) * pageSize;
 
-  const conds: string[] = ['pi.company_id = $1'];
-  const params: unknown[] = [companyId];
+  const baseConds: string[] = ['pi.company_id = $1'];
+  const baseParams: unknown[] = [companyId];
   let p = 2;
   if (opts.warehouseScope) {
-    conds.push(`pi.warehouse_id = ANY($${p}::uuid[])`);
-    params.push(opts.warehouseScope);
+    baseConds.push(`pi.warehouse_id = ANY($${p}::uuid[])`);
+    baseParams.push(opts.warehouseScope);
     p++;
   }
 
   if (opts.search?.trim()) {
-    conds.push(`(pi.invoice_no ILIKE $${p} OR s.name ILIKE $${p} OR COALESCE(s.code, '') ILIKE $${p})`);
-    params.push(`%${opts.search.trim()}%`);
+    baseConds.push(`(pi.invoice_no ILIKE $${p} OR s.name ILIKE $${p} OR COALESCE(s.code, '') ILIKE $${p})`);
+    baseParams.push(`%${opts.search.trim()}%`);
     p++;
   }
   if (opts.dateFrom) {
-    conds.push(`pi.invoice_date >= $${p}::date`);
-    params.push(opts.dateFrom);
+    baseConds.push(`pi.invoice_date >= $${p}::date`);
+    baseParams.push(opts.dateFrom);
     p++;
   }
   if (opts.dateTo) {
-    conds.push(`pi.invoice_date <= $${p}::date`);
-    params.push(opts.dateTo);
+    baseConds.push(`pi.invoice_date <= $${p}::date`);
+    baseParams.push(opts.dateTo);
     p++;
   }
   if (opts.supplierId) {
-    conds.push(`pi.supplier_id = $${p}::uuid`);
-    params.push(opts.supplierId);
+    baseConds.push(`pi.supplier_id = $${p}::uuid`);
+    baseParams.push(opts.supplierId);
     p++;
   }
   if (opts.documentStatus === 'ALL') {
     /* include voided and every status */
   } else if (opts.documentStatus && ['DRAFT', 'CONFIRMED', 'VOIDED'].includes(opts.documentStatus)) {
-    conds.push(`pi.document_status = $${p}`);
-    params.push(opts.documentStatus);
+    baseConds.push(`pi.document_status = $${p}`);
+    baseParams.push(opts.documentStatus);
     p++;
   } else {
     // Default list: hide cancelled test invoices from daily operations
-    conds.push(`pi.document_status <> 'VOIDED'`);
+    baseConds.push(`pi.document_status <> 'VOIDED'`);
   }
 
+  const conds = [...baseConds];
+  const params = [...baseParams];
+  if (opts.pricingState && ['WAITING', 'PARTIAL', 'FULL', 'APPROVED', 'NEEDS_PRICING'].includes(opts.pricingState)) {
+    if (opts.pricingState === 'NEEDS_PRICING') {
+      conds.push(PURCHASE_NEEDS_PRICING_SQL);
+    } else {
+      conds.push(`${PURCHASE_PRICING_STATE_SQL} = $${p}`);
+      params.push(opts.pricingState);
+      p++;
+    }
+  }
+
+  const baseWhere = baseConds.join(' AND ');
   const where = conds.join(' AND ');
-  const [rows, countRow] = await Promise.all([
+  const [rows, countRow, pricingCountsRow] = await Promise.all([
     db.query(
       `SELECT pi.*,
               COALESCE(ret_hdr.returned_amount, 0)::numeric(14,2) AS returned_amount,
@@ -638,7 +659,7 @@ export async function listPurchaseInvoices(
        ) ret_hdr ON true
        INNER JOIN suppliers s ON s.id = pi.supplier_id AND s.company_id = pi.company_id
        WHERE ${where}
-       ORDER BY pi.invoice_date DESC, pi.created_at DESC
+       ORDER BY pi.invoice_date DESC, pi.created_at DESC, pi.id DESC
        LIMIT $${p} OFFSET $${p + 1}`,
       [...params, pageSize, offset],
     ),
@@ -649,9 +670,22 @@ export async function listPurchaseInvoices(
        WHERE ${where}`,
       params,
     ),
+    db.query(
+      `SELECT COUNT(*) FILTER (WHERE ${PURCHASE_NEEDS_PRICING_SQL})::int AS needs_pricing
+       FROM purchase_invoices pi
+       INNER JOIN suppliers s ON s.id = pi.supplier_id AND s.company_id = pi.company_id
+       WHERE ${baseWhere}`,
+      baseParams,
+    ),
   ]);
 
-  return { rows: rows.rows, total: countRow.rows[0].total, page, pageSize };
+  return {
+    rows: rows.rows,
+    total: countRow.rows[0].total,
+    page,
+    pageSize,
+    counts: { needsPricing: Number(pricingCountsRow.rows[0]?.needs_pricing ?? 0) },
+  };
 }
 
 export async function getPurchaseInvoiceById(
