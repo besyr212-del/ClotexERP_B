@@ -293,11 +293,32 @@ export async function retargetItemColors(
     const shared = sharedOutside || unlinkedCc > 0;
 
     if (!shared && cur.company_id === companyId) {
+      const oldNameTr = String(cur.name_tr ?? '').trim();
+      const clearNameTr = nameChanged && oldNameTr !== '' && norm(oldNameTr) === norm(oldName);
       await snapshotHistoricalInvoiceLinesForColor(client, companyId, colorId);
       await client.query(
-        `UPDATE fabric_colors SET name_ar=$3, color_code=$4, updated_at=now() WHERE id=$1 AND company_id=$2`,
-        [colorId, companyId, newName, newCode || null],
+        `UPDATE fabric_colors
+            SET name_ar=$3,
+                name_tr=CASE WHEN $5 THEN '' ELSE name_tr END,
+                color_code=$4,
+                updated_at=now()
+          WHERE id=$1 AND company_id=$2`,
+        [colorId, companyId, newName, newCode || null, clearNameTr],
       );
+      if (clearNameTr) {
+        const { logChange, logOperation } = await import('./fabricTaxonomyService.js');
+        const opKey = opts.requestKey ? `${opts.requestKey}:color-tr:${colorId}` : `tree-color:${randomUUID()}`;
+        const opId = await logOperation(client as never, companyId, 'EDIT_COLOR', opKey, reason.trim() || 'تعديل اسم اللون من الشجرة', opts.userId ?? null);
+        await logChange(
+          client as never,
+          opId,
+          'color',
+          colorId,
+          { name_ar: oldName, name_tr: oldNameTr, color_code: cur.color_code ?? null },
+          { name_ar: newName, name_tr: '', color_code: newCode || null },
+        );
+        operationIds.push(opId);
+      }
       if (opts.updateCartelaText) {
         const synced = await syncCartelaColorRows(
           client,

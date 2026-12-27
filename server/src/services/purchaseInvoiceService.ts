@@ -208,7 +208,7 @@ export async function findOrCreateColor(
       const candsNoCode = (await client.query<{ id: string; color_code: string | null; name_ar: string | null; name_tr: string | null }>(
         `SELECT id, color_code, name_ar, name_tr FROM fabric_colors
           WHERE company_id=$1 AND is_active
-            AND (lower(trim(coalesce(name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(name_tr,'')))=lower(trim($2)))
+            AND lower(trim(coalesce(NULLIF(trim(coalesce(name_ar,'')), ''), name_tr, '')))=lower(trim($2))
           ORDER BY created_at`, [companyId, colorName])).rows;
       const realCode = (c: { color_code: string | null; name_ar: string | null; name_tr: string | null }) => commercialColorCode(c.color_code, c.name_ar, c.name_tr);
       for (const c of candsNoCode.filter((x) => !realCode(x))) {
@@ -234,7 +234,7 @@ export async function findOrCreateColor(
     const cands = (await client.query<{ id: string; color_code: string | null; name_ar: string | null; name_tr: string | null }>(
       `SELECT id, color_code, name_ar, name_tr FROM fabric_colors
         WHERE (company_id=$1 OR company_id IS NULL) AND is_active
-          AND (lower(trim(coalesce(name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(name_tr,'')))=lower(trim($2)))
+          AND lower(trim(coalesce(NULLIF(trim(coalesce(name_ar,'')), ''), name_tr, '')))=lower(trim($2))
         ORDER BY created_at`, [companyId, colorName])).rows;
     const realCode = (c: { color_code: string | null; name_ar: string | null; name_tr: string | null }) => commercialColorCode(c.color_code, c.name_ar, c.name_tr);
     if (code) {
@@ -263,7 +263,7 @@ export async function findOrCreateColor(
         const companyCands = (await client.query<{ id: string; color_code: string | null; name_ar: string | null; name_tr: string | null }>(
           `SELECT id, color_code, name_ar, name_tr FROM fabric_colors
             WHERE company_id=$1 AND is_active
-              AND (lower(trim(coalesce(name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(name_tr,'')))=lower(trim($2)))
+              AND lower(trim(coalesce(NULLIF(trim(coalesce(name_ar,'')), ''), name_tr, '')))=lower(trim($2))
             ORDER BY created_at`,
           [companyId, colorName],
         )).rows;
@@ -273,7 +273,7 @@ export async function findOrCreateColor(
         const ownCands = (await client.query<{ id: string; color_code: string | null; name_ar: string | null; name_tr: string | null }>(
           `SELECT DISTINCT fc.id, fc.color_code, fc.name_ar, fc.name_tr FROM fabric_colors fc
             WHERE fc.company_id=$1 AND fc.is_active
-              AND (lower(trim(coalesce(fc.name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(fc.name_tr,'')))=lower(trim($2)))
+              AND lower(trim(coalesce(NULLIF(trim(coalesce(fc.name_ar,'')), ''), fc.name_tr, '')))=lower(trim($2))
               AND EXISTS (SELECT 1 FROM fabric_rolls r WHERE r.company_id=$1 AND r.item_id=$3 AND r.color_id=fc.id)`,
           [companyId, colorName, itemId],
         )).rows;

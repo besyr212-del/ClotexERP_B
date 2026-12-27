@@ -1893,6 +1893,12 @@ export async function applyItemBulkColorCorrection(
         );
         movedRolls += 1;
       }
+      if (movedRolls < plan.changedRollIds.length) {
+        throw new BulkColorError(
+          `فشل نقل جميع الأتواب المخططة: نُقل ${movedRolls} من أصل ${plan.changedRollIds.length} توب — أُلغيت العملية بالكامل ولم يُسجَّل قرار معتمد`,
+          'CONFLICT',
+        );
+      }
     }
 
     // 2) تحديث الكارتيلات المحددة بمرحلتين (لتفادي تعارض الكود أثناء التبديل الثنائي/الدائري) مع الحفاظ على الباركود المطبوع افتراضياً

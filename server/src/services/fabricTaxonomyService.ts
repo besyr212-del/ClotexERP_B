@@ -683,6 +683,15 @@ export async function editDefinition(client: Db, input: DefinitionEdit) {
     if (v !== null && v !== 'RAW' && v !== 'FINISHED') throw err('نوع القماش يجب أن يكون خام أو جاهز');
     patch.fabric_stage = v;
   }
+  if (input.entity === 'color' && 'name_ar' in patch) {
+    const oldAr = String(before.name_ar ?? '').trim();
+    const newAr = String(patch.name_ar ?? '').trim();
+    const oldTr = String(before.name_tr ?? '').trim();
+    const callerSentNewTr = 'name_tr' in patch && norm(patch.name_tr) !== norm(oldTr);
+    if (norm(newAr) !== norm(oldAr) && oldTr !== '' && norm(oldTr) === norm(oldAr) && !callerSentNewTr) {
+      patch.name_tr = '';
+    }
+  }
   const after = { ...before, ...patch };
   // كود الخامة اختياري: إضافته/تعديله/إزالته تُزامن المعرّف الداخلي (يُعرض الكود التجاري فقط؛ الداخلي تقني IMP-AUTO عند الإزالة)
   if (input.entity === 'item' && 'supplier_code' in patch) {
