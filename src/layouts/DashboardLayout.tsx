@@ -1267,9 +1267,11 @@ export const DashboardLayout = () => {
   }, []);
 
   const isCartelaScreen = location.pathname === '/cartela' || location.pathname.startsWith('/cartela/');
+  // حقل المسح والشريط السفلي ثابتان أثناء التمرير: لا يعمل sticky إن كان main نفسه حاوية تمرير
+  const isSalesEntryScreen = /^\/invoices\/sales\/(new|[^/]+\/edit)$/.test(location.pathname);
   const mainClass = isReports
     ? 'min-w-0 flex-1 p-0 overflow-y-auto w-full max-w-none'
-    : `min-w-0 flex-1 p-4 sm:p-6 lg:p-7 ${isCartelaScreen ? 'overflow-x-clip' : 'overflow-y-auto'} w-full max-w-[1600px] mx-auto`;
+    : `min-w-0 flex-1 p-4 sm:p-6 lg:p-7 ${isCartelaScreen || isSalesEntryScreen ? 'overflow-x-clip' : 'overflow-y-auto'} w-full max-w-[1600px] mx-auto`;
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--page-bg)] transition-colors duration-200">

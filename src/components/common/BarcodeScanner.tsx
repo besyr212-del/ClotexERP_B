@@ -189,7 +189,7 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
           <button type="button" onClick={() => { stop(); onClose(); }} aria-label="إغلاق" className="rounded-lg bg-white/15 p-2"><X className="h-5 w-5" /></button>
         </div>
       </div>
-      <div className="relative flex-1">
+      <div className="relative min-h-0 flex-1">
         <video ref={videoRef} className="h-full w-full object-cover" playsInline muted autoPlay />
         <div className={`pointer-events-none absolute inset-x-6 top-1/2 h-32 -translate-y-1/2 rounded-xl border-4 transition-colors ${flash ? (flash.ok ? 'border-emerald-400 bg-emerald-400/25' : 'border-rose-500 bg-rose-500/25') : 'border-emerald-400/90'}`} data-testid="scan-frame" data-state={flash ? (flash.ok ? 'ok' : 'bad') : 'idle'} />
         {flash && (
@@ -214,14 +214,14 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
 }
 
 /** زر أيقونة الكاميرا بجانب حقل البحث — يفتح القارئ الموحّد. */
-export function BarcodeScanButton({ onDetect, mode = 'single', className = '', title = 'مسح الباركود بالكاميرا' }: {
-  onDetect: (code: string) => ScanResult; mode?: BarcodeScanMode; className?: string; title?: string;
+export function BarcodeScanButton({ onDetect, mode = 'single', className = '', title = 'مسح الباركود بالكاميرا', disabled = false }: {
+  onDetect: (code: string) => ScanResult; mode?: BarcodeScanMode; className?: string; title?: string; disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   return (
     <>
-      <button type="button" title={title} aria-label={title} data-testid="barcode-scan-btn" onClick={() => { primeScannerAudio(); setOpen(true); }}
+      <button type="button" disabled={disabled} title={title} aria-label={title} data-testid="barcode-scan-btn" onClick={() => { primeScannerAudio(); setOpen(true); }}
         className={className || 'inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white p-3 text-slate-700 hover:bg-slate-50'}>
         <Camera className="h-5 w-5" />
       </button>
