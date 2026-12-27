@@ -34,6 +34,7 @@ const SLIP_TYPE_LABEL: Record<ApiIntakeDispatchSlip['slip_type'], string> = {
   ITEM_CREATION: 'إنشاء مادة جديدة',
   RETURN: 'مرتجع',
 };
+const canEditSlip = (slip: ApiIntakeDispatchSlip) => slip.slip_type !== 'RETURN' && slip.operation_status !== 'VOID';
 type SlipTypeFilter = '' | ApiIntakeDispatchSlip['slip_type'];
 
 export const IntakeDispatchSlips: React.FC = () => {
@@ -70,14 +71,20 @@ export const IntakeDispatchSlips: React.FC = () => {
   const [dateTo, setDateTo] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'VOID'>('ALL');
   const [search, setSearch] = useState('');
-  const [urlParams] = useSearchParams();
+  const [urlParams, setUrlParams] = useSearchParams();
   const printOnLoad = urlParams.get('print');
   const focusSlipId = urlParams.get('slip');
   // رابط إشعار «طلب إذن تعديل إرسالية»: يعرض الإرسالية المعنية
   useEffect(() => {
     if (!focusSlipId || !rows.length) return;
     const r = rows.find((x) => x.id === focusSlipId);
-    if (r) setSearch(r.slip_no);
+    if (!r) return;
+    setSearch(r.slip_no);
+    // رابط «تعديل الإرسالية» من داخل مهمة المصنعية: تُفتح نافذة التعديل مرة واحدة
+    if (urlParams.get('edit') === '1') {
+      if (canEditSlip(r)) setEditSlip(r);
+      setUrlParams((prev) => { const next = new URLSearchParams(prev); next.delete('edit'); return next; }, { replace: true });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusSlipId, rows.length]);
 
@@ -373,7 +380,7 @@ export const IntakeDispatchSlips: React.FC = () => {
                     >
                       السجل
                     </button>}
-                    {(row.slip_type === 'STOCK' || row.slip_type === 'PURCHASE' || row.slip_type === 'EXTERNAL' || row.slip_type === 'ITEM_CREATION') && !isVoid && (
+                    {canEditSlip(row) && (
                       <button
                         type="button"
                         onClick={() => setEditSlip(row)}

@@ -11,7 +11,9 @@ export interface ManufacturingOverview {
   services: ManufacturingService[];
   billingLines?: BillingLine[];
   lines: ManufacturingLine[];
-  batches: { id: string; dye_paper_no: string; received_at: string; notes: string | null; attachments: string[]; service_ids: string[]; lines: ReturnLine[] }[];
+  batches: { id: string; dye_paper_no: string; received_at: string; notes: string | null; attachments: string[]; service_ids: string[]; lines: ReturnLine[];
+    /** إرسالية الإدخال الناتجة عن هذه الرجعة. */
+    slip?: { id: string; slip_no: string } | null }[];
   settlements: { id: string; source_line_id: string; amount_m: string; kind: 'SHORTAGE' | 'EXCESS'; reason_category?: 'SHORTAGE' | 'EXCESS' | 'WASTE' | 'SPOILAGE' | null; reason: string; approved_at: string }[];
   legacyMode: boolean;
   legacy: { id: string; returned_length_m: string; returned_weight_kg: string | null; shortage_approved_length_m: string; received_at: string; result_roll_barcode: string | null; destination_warehouse_name: string | null; notes: string | null }[];

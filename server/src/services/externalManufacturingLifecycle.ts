@@ -687,7 +687,9 @@ export async function manufacturingOverview(db: Db, companyId: string, jobId: st
     'resolution_notes',q.resolution_notes,'resolved_at',q.resolved_at,'status',r.status))
     FROM external_job_return_lines q JOIN fabric_rolls r ON r.id=q.result_roll_id AND r.company_id=q.company_id
     WHERE q.batch_id=b.id AND q.company_id=b.company_id),'[]') AS lines,
-    ARRAY(SELECT service_id FROM external_job_return_services WHERE batch_id=b.id) AS service_ids
+    ARRAY(SELECT service_id FROM external_job_return_services WHERE batch_id=b.id) AS service_ids,
+    (SELECT jsonb_build_object('id',s.id,'slip_no',s.slip_no) FROM intake_dispatch_slips s
+      WHERE s.return_batch_id=b.id AND s.company_id=b.company_id ORDER BY s.created_at LIMIT 1) AS slip
     FROM external_job_return_batches b WHERE b.job_id=$1 AND b.company_id=$2 ORDER BY received_at`, [jobId, companyId])).rows;
   const settlements = (await db.query('SELECT * FROM external_job_settlements WHERE job_id=$1 AND company_id=$2 ORDER BY approved_at', [jobId, companyId])).rows;
   const legacy = (await db.query(`SELECT q.*,r.barcode AS result_roll_barcode,w.name AS destination_warehouse_name

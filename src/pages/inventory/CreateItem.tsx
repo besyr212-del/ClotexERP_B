@@ -384,6 +384,13 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [sellingPrice, setSellingPrice] = useState<number | ''>('');
   
   const [successMessage, setSuccessMessage] = useState('');
+  const successTimerRef = useRef<number | undefined>(undefined);
+  /** يمحو رسالة النجاح الحالية فقط: مؤقّت إضافة توب سابق كان يمحو رسالة حفظ الاستلام التي تليه. */
+  const clearSuccessLater = (ms: number) => {
+    window.clearTimeout(successTimerRef.current);
+    successTimerRef.current = window.setTimeout(() => setSuccessMessage(''), ms);
+  };
+  const [savedReceipt, setSavedReceipt] = useState<{ jobId: string; slip: { id: string; slip_no: string } | null } | null>(null);
   /** كل الأتواب التي حُفظت في هذه الجلسة — لزر طباعة ستيكراتها دفعة واحدة بعد الانتهاء. */
   const [sessionRollIds, setSessionRollIds] = useState<string[]>([]);
   // خيار طباعة الستيكرات تلقائياً بعد حفظ الاستلام (يُحفظ باختيار المستخدم)
@@ -1164,12 +1171,11 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     return buildResult(roll);
   };
 
-  // اللوط يبقى كما هو بين الأتواب إلى أن يغيّره المستخدم (لا يُفرَّغ بعد الإضافة)
+  // مع «الاحتفاظ بالبيانات» يبقى اللوط بين الأتواب إلى أن يغيّره المستخدم أو تُحفظ الدفعة كلها
   const resetEntryFieldsForNextRoll = () => {
     if (retainEntryFields) {
       setLength('');
       setWeight('');
-      setLotNumber('');
       setBarcode('');
       void generateBarcode();
     } else {
@@ -1227,7 +1233,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       setEditingDraftId(null);
       setInsertAfterLocalId(null);
       setSuccessMessage(isEdit ? t('toast.updatedDraft') : t('toast.addedToDraft', { count: nextList.length }));
-      setTimeout(() => setSuccessMessage(''), 3000);
+      clearSuccessLater(3000);
+      setSavedReceipt(null);
       setRDefective(false); setRResponsible(''); setRLineNotes('');
       resetEntryFieldsForNextRoll();
       return;
@@ -1398,7 +1405,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       setInsertAfterLocalId(null);
       setSuccessMessage(t('toast.addedToDraft', { count: nextList.length }));
     }
-    setTimeout(() => setSuccessMessage(''), 3000);
+    clearSuccessLater(3000);
     setLastSavedPrintInput(null);
     resetEntryFieldsForNextRoll();
   };
@@ -1544,6 +1551,12 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           catch (e) { setPendingSale({ rollIds: savedIds, drafts: snapshot }); setSaveError(`حُفظ الاستلام بنجاح، لكن تعذّر إنشاء مسودة البيع: ${(e as Error).message}. بيانات البيع محفوظة — اضغط «إعادة محاولة إنشاء فاتورة البيع».`); }
         }
         setDraftRolls([]);
+        setLotNumber('');
+        // الملخص ورقم الإرسالية من الخادم فوراً؛ تعذّر القراءة لا يمسّ الاستلام المحفوظ
+        const refreshed = await getManufacturing(receiptJobId).catch(() => null);
+        if (refreshed) setReceipt(refreshed);
+        window.clearTimeout(successTimerRef.current);
+        setSavedReceipt({ jobId: receiptJobId, slip: refreshed?.data.batches.find((b) => b.id === rr.data?.id)?.slip ?? null });
         setSuccessMessage(tj('lifecycle.returnSaved') + (soldInv ? ` — مسودة بيع ${soldInv} بانتظار التسعير` : ''));
         setSessionRollIds(savedIds);
         if (autoStickers && savedIds.length) { await autoPrintRollStickers(savedIds); setTimeout(() => navigate(`/purchases/external-jobs/${receiptJobId}`), 2500); }
@@ -1666,7 +1679,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     setInsertAfterLocalId(null);
     setSessionRollIds((prev) => [...prev, ...savedRollIds.filter((id) => !prev.includes(id))]);
     setSuccessMessage(t('toast.allRollsSaved', { count: savedCount }));
-    setTimeout(() => setSuccessMessage(''), 5000);
+    clearSuccessLater(5000);
     setLastSavedPrintInput(lastPrintInput);
     setCatL1Id('');
     setCatL2Id('');
@@ -1674,6 +1687,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     setCatL4Id('');
     setName('');
     resetEntryFieldsForNextRoll();
+    setLotNumber('');
     setSaving(false);
 
     // إنشاء مادة جديدة (بلا عملية إدخال ولا استلام مصنعية): ينتهي المسار بإرسالية قابلة للطباعة بالأتواب المضافة.
@@ -2373,6 +2387,16 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
               {successMessage && (
                 <div className="bg-emerald-100 text-emerald-800 p-4 rounded-xl border border-emerald-200 font-bold text-center animate-in fade-in slide-in-from-top-2 duration-300 shadow-sm space-y-3">
                   <div>{successMessage}</div>
+                  {savedReceipt && (
+                    <div data-testid="saved-receipt-links" className="flex flex-wrap items-center justify-center gap-2 text-sm">
+                      {savedReceipt.slip && (
+                        <Link to={`/inventory/intake-dispatch-slips?slip=${savedReceipt.slip.id}`} className="rounded-lg border border-emerald-300 bg-white px-4 py-2 text-emerald-800 hover:bg-emerald-50">
+                          {tj('lifecycle.slipNo', { no: savedReceipt.slip.slip_no })}
+                        </Link>
+                      )}
+                      <Link to={`/purchases/external-jobs/${savedReceipt.jobId}`} className="rounded-lg border border-emerald-300 bg-white px-4 py-2 text-emerald-800 hover:bg-emerald-50">{tj('lifecycle.backToJob')}</Link>
+                    </div>
+                  )}
                   {lastSavedPrintInput && (
                     <button
                       type="button"
