@@ -27,7 +27,7 @@ export async function logPrintRequest(db: Db, companyId: string, userId: string 
   let logged = 0, skipped = 0;
   for (const it of merged.values()) {
     let rollId: string | null = null; let barcode: string | null = null; let snap: Record<string, unknown> = {}; let draftId: string | null = null; let warehouseId: string | null = null;
-    const q = `SELECT r.id, r.barcode, r.warehouse_id, r.status, r.length_m::float AS length_m, r.actual_weight_kg::float AS weight_kg, r.width_cm::float AS width_cm, r.gsm::float AS gsm, r.lot_no,
+    const q = `SELECT r.id, r.barcode, r.warehouse_id, r.status, r.length_m::float AS length_m, COALESCE(r.actual_weight_kg, r.calculated_weight_kg)::float AS weight_kg, r.width_cm::float AS width_cm, r.gsm::float AS gsm, r.lot_no,
               r.entry_basis, i.name AS item_name, i.internal_code, i.fabric_stage, c.name_ar AS color_name, c.color_code AS color_code, w.name AS warehouse_name
          FROM fabric_rolls r LEFT JOIN fabric_items i ON i.id=r.item_id LEFT JOIN fabric_colors c ON c.id=r.color_id LEFT JOIN warehouses w ON w.id=r.warehouse_id WHERE r.company_id=$1 AND `;
     const row = it.rollId

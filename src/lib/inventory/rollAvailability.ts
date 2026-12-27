@@ -51,6 +51,60 @@ export function isFabricRollStockRow(stock: Record<string, unknown>): boolean {
   return Boolean(String(stock.barcode ?? '').trim());
 }
 
+const BLOCKED_INSPECTION_DISPOSITIONS = new Set([
+  'SCRAP_PENDING',
+  'SCRAPPED',
+  'DEFECTIVE',
+  'REWORK',
+  'PENDING_DECISION',
+]);
+
+/**
+ * الوزن المسجّل لتوب الوزن بالكيلو حسب قاعدة النظام (saleUnit.ts):
+ * actual_weight_kg ثم calculated_weight_kg ثم length_m لتوب WEIGHT.
+ * يعيد null فقط إذا كانت كل القيم الثلاث فارغة أو صفراً.
+ */
+export function getRollWeightKg(roll: FabricRollDto | Record<string, unknown>): number | null {
+  const r = roll as Record<string, unknown>;
+  const candidates = r.entry_basis === 'WEIGHT'
+    ? [r.actual_weight_kg, r.actualWeightKg, r.calculated_weight_kg, r.calculatedWeightKg, r.length_m, r.lengthM]
+    : [r.actual_weight_kg, r.actualWeightKg, r.calculated_weight_kg, r.calculatedWeightKg];
+  for (const raw of candidates) {
+    if (raw == null || String(raw).trim() === '') continue;
+    const n = typeof raw === 'number' ? raw : Number(String(raw).replace(',', '.'));
+    if (Number.isFinite(n) && n > LEN_EPS) return n;
+  }
+  return null;
+}
+
+/** هل التوب موقوف/مستبعد عن المتاح للبيع (تعليق فحص أو قرار فحص معيب/معلّق أو مرتجع معيب غير محلول). */
+export function isRollHeld(roll: FabricRollDto | Record<string, unknown>): boolean {
+  const r = roll as Record<string, unknown>;
+  if (String(r.inspection_hold_ref ?? r.inspectionHoldRef ?? '').trim()) return true;
+  const disp = String(r.inspection_disposition ?? r.inspectionDisposition ?? '').trim().toUpperCase();
+  if (disp && BLOCKED_INSPECTION_DISPOSITIONS.has(disp)) return true;
+  if (r.has_unresolved_defective_return === true || r.defective_unresolved === true) return true;
+  return false;
+}
+
+/**
+ * الاستثناء الوحيد لإضافة توب لم يرجعه استعلام الرصيد (onlyAvailable مع length_m > 0):
+ * توب وزن (WEIGHT) طوله 0 وله وزن مسجّل ومؤكَّد من السيرفر أنه غير موقوف.
+ */
+export function canIncludeMissingRollInBalance(
+  roll: FabricRollDto | Record<string, unknown>,
+  serverVerifiedUnheld: boolean,
+): boolean {
+  if (!serverVerifiedUnheld) return false;
+  const st = rollStatus(roll);
+  if (st !== 'AVAILABLE' && st !== 'RESERVED') return false;
+  if (isRollHeld(roll)) return false;
+  const r = roll as Record<string, unknown>;
+  if (r.entry_basis !== 'WEIGHT') return false;
+  if (getRollLengthMeters(roll) > LEN_EPS) return false;
+  return getRollWeightKg(roll) !== null;
+}
+
 export interface RollAvailabilitySummary {
   rolls: { physical: number; reserved: number; available: number };
   meters: { physical: number; reserved: number; available: number };
@@ -67,10 +121,13 @@ export function summarizeRollAvailability(rolls: Array<FabricRollDto | Record<st
   };
   for (const roll of rolls) {
     const st = rollStatus(roll);
-    if ((st !== 'AVAILABLE' && st !== 'RESERVED') || getRollLengthMeters(roll) <= LEN_EPS) continue;
+    if (st !== 'AVAILABLE' && st !== 'RESERVED') continue;
     const r = roll as Record<string, unknown>;
     const weight = r.entry_basis === 'WEIGHT';
-    const q = weight ? Number(r.actual_weight_kg ?? r.calculated_weight_kg ?? r.length_m ?? 0) || 0 : getRollLengthMeters(roll);
+    const q = weight
+      ? Number(r.actual_weight_kg ?? r.calculated_weight_kg ?? r.length_m ?? 0) || 0
+      : getRollLengthMeters(roll);
+    if (q <= LEN_EPS) continue;
     const bucket = weight ? out.kg : out.meters;
     const keys: Array<'physical' | 'reserved' | 'available'> = st === 'RESERVED' ? ['physical', 'reserved'] : ['physical', 'available'];
     for (const k of keys) { out.rolls[k] += 1; bucket[k] += q; }

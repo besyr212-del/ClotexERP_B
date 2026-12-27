@@ -18,7 +18,7 @@ const toRow = (e: StickerPrintEvent) => ({
 });
 
 /** سجل طباعة الستيكرات: يعرض الطلب والنتيجة المُبلَّغة. «أُرسلت للطابعة» لا تعني خروج الورق فعلياً. */
-export const StickerPrintLog: React.FC = () => {
+export const StickerPrintLog: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const { showToast } = useToast();
   const [f, setF] = useState<PrintLogFilters>({ page: 1, pageSize: 50 });
   const [rows, setRows] = useState<StickerPrintEvent[]>([]);
@@ -60,10 +60,10 @@ export const StickerPrintLog: React.FC = () => {
   const inp = 'border border-slate-300 rounded-lg px-2 py-1.5 text-sm bg-white';
   const sources = useMemo(() => Object.entries(SOURCE_LABEL), []);
   return (
-    <div className="space-y-4" dir="rtl">
+    <div className="space-y-4" dir="rtl" data-testid="sticker-print-log-view">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-xl font-black text-slate-900">سجل طباعة الستيكرات</h1>
+          <h1 className={`${embedded ? 'text-lg' : 'text-xl'} font-black text-slate-900`}>سجل طباعة الستيكرات</h1>
           <p className="text-xs text-slate-500">كل عمليات طباعة الستيكرات من كل الشاشات. «أُرسلت للطابعة» تعني فتح نافذة الطباعة أو إرسالها للمحوّل ولا تُثبت خروج الورق.</p>
         </div>
         <div className="flex gap-2">

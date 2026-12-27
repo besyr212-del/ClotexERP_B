@@ -8,6 +8,7 @@ import { ElectronPrintAdapter } from '../../lib/printing/electronPrintAdapter';
 import { canUseSilentLabelPrinting, getPrintAdapter, isElectronRenderer } from '../../lib/printing/printAdapters';
 import { useElectronSettings } from '../../lib/electron/useElectronSettings';
 import { todayYmd } from '../../lib/businessDate';
+import { createCustomPrintJob } from '../../lib/api/labelsApi';
 
 type CustomStickerField = {
   id: string;
@@ -181,7 +182,7 @@ function buildCenterNumberHtml(input: { widthMm: number; heightMm: number; codes
   </style></head><body>${sheets}</body></html>`;
 }
 
-export const CustomStickerPrinting: React.FC = () => {
+export const CustomStickerPrinting: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const { t } = useTranslation('customStickerPrinting');
   const navigate = useNavigate();
   const { settings } = useElectronSettings();
@@ -247,10 +248,40 @@ export const CustomStickerPrinting: React.FC = () => {
     setMessage('');
   };
 
+  const recordCustomJobSafely = async (payload: {
+    status: 'PRINTED' | 'FAILED';
+    copies: number;
+    printerName?: string;
+    errorMessage?: string | null;
+  }) => {
+    const pageSize = `${widthMm}×${heightMm}mm`;
+    const notes = inputMode === 'center'
+      ? `ملصق أرقام وسط (${centerCodes.length})`
+      : (title.trim() || (inputMode === 'free' ? 'ملصق نص حر' : 'ملصق مخصّص'));
+    try {
+      await createCustomPrintJob({
+        copies: Math.max(1, Math.min(99, Math.round(payload.copies) || 1)),
+        pageSize,
+        printerName: payload.printerName,
+        status: payload.status,
+        errorMessage: payload.errorMessage ?? null,
+        notes,
+      });
+    } catch {
+      // فشل تسجيل المهمة لا يوقف الطباعة أبداً
+    }
+  };
+
   const runPrint = async (mode: PrintMode) => {
     if (inputMode === 'center' && centerCodes.length === 0) { setMessage('اكتب رقماً واحداً على الأقل قبل الطباعة'); return; }
     setBusy(mode);
     setMessage('');
+    const effectiveCopies = inputMode === 'center'
+      ? Math.max(1, Math.min(99, centerCodes.length * Math.max(1, copies)))
+      : Math.max(1, Math.min(99, Math.round(copies) || 1));
+    const printerName = mode === 'silent'
+      ? (settings?.defaultLabelPrinterName || undefined)
+      : (settings?.defaultLabelPrinterName || 'طباعة المتصفح');
     try {
       if (mode === 'pdf') {
         if (!isElectronRenderer()) {
@@ -265,6 +296,12 @@ export const CustomStickerPrinting: React.FC = () => {
           defaultFileName: `custom-label-${todayYmd()}.pdf`,
         });
         setMessage(result.ok ? t('pdfExportSuccess') : result.error || t('pdfExportFailed'));
+        await recordCustomJobSafely({
+          status: result.ok ? 'PRINTED' : 'FAILED',
+          copies: effectiveCopies,
+          printerName: 'PDF',
+          errorMessage: result.ok ? null : (result.error ?? null),
+        });
         return;
       }
 
@@ -278,8 +315,21 @@ export const CustomStickerPrinting: React.FC = () => {
         printerName: mode === 'silent' ? settings?.defaultLabelPrinterName || undefined : undefined,
       });
       setMessage(result.ok ? t('sentToPrintSuccess') : result.error || t('printFailed'));
+      await recordCustomJobSafely({
+        status: result.ok ? 'PRINTED' : 'FAILED',
+        copies: effectiveCopies,
+        printerName,
+        errorMessage: result.ok ? null : (result.error ?? null),
+      });
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : t('printError'));
+      const errMsg = error instanceof Error ? error.message : t('printError');
+      setMessage(errMsg);
+      await recordCustomJobSafely({
+        status: 'FAILED',
+        copies: effectiveCopies,
+        printerName,
+        errorMessage: errMsg,
+      });
     } finally {
       setBusy(null);
     }
@@ -288,36 +338,38 @@ export const CustomStickerPrinting: React.FC = () => {
   const inputCls = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6" dir="rtl">
-      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <button onClick={() => navigate(-1)} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">
-            <ArrowRight className="w-5 h-5" />
-          </button>
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-              <Tags className="w-6 h-6 text-indigo-600" />
-              {t('pageTitle')}
-            </h2>
-            <p className="text-slate-500 mt-1 text-sm">{t('pageSubtitle')}</p>
+    <div className={embedded ? 'space-y-5' : 'max-w-7xl mx-auto space-y-6'} dir="rtl" data-testid="custom-sticker-view">
+      {!embedded && (
+        <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <button onClick={() => navigate(-1)} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">
+              <ArrowRight className="w-5 h-5" />
+            </button>
+            <div>
+              <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
+                <Tags className="w-6 h-6 text-indigo-600" />
+                {t('pageTitle')}
+              </h2>
+              <p className="text-slate-500 mt-1 text-sm">{t('pageSubtitle')}</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {canSilent ? (
+              <span className="flex items-center gap-1.5 px-3 py-1 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-full text-xs font-bold">
+                <VolumeX className="w-3 h-3" /> {t('silentPrintingWithPrinter', { printer: settings?.defaultLabelPrinterName })}
+              </span>
+            ) : (
+              <Link to="/settings?tab=desktop" className="flex items-center gap-1.5 px-3 py-1 bg-slate-100 border border-slate-200 text-slate-600 rounded-full text-xs hover:bg-slate-200 transition">
+                <Settings className="w-3 h-3" /> {t('setupDefaultPrinter')}
+              </Link>
+            )}
           </div>
         </div>
-
-        <div className="flex flex-wrap gap-2">
-          {canSilent ? (
-            <span className="flex items-center gap-1.5 px-3 py-1 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-full text-xs font-bold">
-              <VolumeX className="w-3 h-3" /> {t('silentPrintingWithPrinter', { printer: settings?.defaultLabelPrinterName })}
-            </span>
-          ) : (
-            <Link to="/settings?tab=desktop" className="flex items-center gap-1.5 px-3 py-1 bg-slate-100 border border-slate-200 text-slate-600 rounded-full text-xs hover:bg-slate-200 transition">
-              <Settings className="w-3 h-3" /> {t('setupDefaultPrinter')}
-            </Link>
-          )}
-        </div>
-      </div>
+      )}
 
       {message && (
-        <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700">
+        <div data-testid="custom-sticker-message" className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700">
           {message}
         </div>
       )}

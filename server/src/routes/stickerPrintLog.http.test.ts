@@ -82,6 +82,95 @@ test('unified sticker print log: request vs result, reprint, snapshot, tenant is
     const ex = await call('GET', '/api/labels/print-log/export?source=INTAKE_AUTO'); assert.equal(ex.json.total, 1); assert.equal(ex.json.data[0].warehouse_name, 'المستودع الرئيسي'.length ? ex.json.data[0].warehouse_name : '');
     // الباركودات القديمة لم تتغير
     assert.ok((await q('SELECT barcode FROM fabric_rolls WHERE company_id=$1', [co1])).some((r) => r.barcode === '0012345'));
+
+    // ── 03-D: copies في POST /print-jobs (1..10)، أول طباعة مقابل إعادة، وثبات بيانات التوب ──
+    const freshRoll = (await q(
+      "INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,actual_weight_kg,entry_basis,status) VALUES ($1,'0055555',$2,$3,37.25,18.4,'WEIGHT','AVAILABLE') RETURNING id, barcode, length_m, actual_weight_kg, status",
+      [co1, item, wh],
+    ))[0];
+    // رفض نسخ خارج النطاق 1..10
+    assert.equal((await call('POST', '/api/labels/print-jobs', { rollIds: [freshRoll.id], copies: 0 })).status, 400);
+    assert.equal((await call('POST', '/api/labels/print-jobs', { rollIds: [freshRoll.id], copies: 11 })).status, 400);
+    // أول طباعة بـ 3 نسخ → is_reprint = false, copies = 3
+    const firstJob = await call('POST', '/api/labels/print-jobs', { rollIds: [freshRoll.id], sourceType: 'ROLL_SELECTION', copies: 3, pageSize: 'label', printerName: 'XP-323B' });
+    assert.equal(firstJob.status, 201);
+    assert.equal(firstJob.json.data.copies, 3);
+    assert.equal(firstJob.json.data.totalLabels, 3);
+    // طباعة ثانية لنفس التوب (إعادة) بنسخة افتراضية 1 → is_reprint = true, copies = 1
+    const secondJob = await call('POST', '/api/labels/print-jobs', { rollIds: [freshRoll.id], sourceType: 'SINGLE_ROLL' });
+    assert.equal(secondJob.status, 201);
+    assert.equal(secondJob.json.data.copies, 1);
+    const freshEvs = await q('SELECT copies, is_reprint, printer_name FROM sticker_print_events WHERE roll_id=$1 ORDER BY requested_at ASC', [freshRoll.id]);
+    assert.deepEqual(
+      freshEvs.map((x) => [x.copies, x.is_reprint]),
+      [[3, false], [1, true]],
+    );
+    assert.equal(freshEvs[0].printer_name, 'XP-323B');
+    // التحقق أن الطباعة لم تغيّر أي كمية أو باركود أو حالة للتوب
+    const rollAfter = (await q('SELECT barcode, length_m, actual_weight_kg, status FROM fabric_rolls WHERE id=$1', [freshRoll.id]))[0];
+    assert.equal(rollAfter.barcode, freshRoll.barcode);
+    assert.equal(String(rollAfter.length_m), String(freshRoll.length_m));
+    assert.equal(String(rollAfter.actual_weight_kg), String(freshRoll.actual_weight_kg));
+    assert.equal(rollAfter.status, freshRoll.status);
+
+    // ── 03-D: الملصق المخصّص في print_jobs (job_type = CUSTOM_LABEL، بلا أتواب) ──
+    const customOk = await call('POST', '/api/labels/custom-print-jobs', {
+      copies: 4,
+      pageSize: '100x80mm',
+      printerName: 'XP-323B',
+      status: 'PRINTED',
+      notes: 'ملصق مخصّص — نموذج الحقول',
+    });
+    assert.equal(customOk.status, 201);
+    assert.equal(customOk.json.data.jobType, 'CUSTOM_LABEL');
+    const customFail = await call('POST', '/api/labels/custom-print-jobs', {
+      copies: 2,
+      pageSize: '50x25mm',
+      status: 'FAILED',
+      errorMessage: 'نفد الورق',
+    });
+    assert.equal(customFail.status, 201);
+    const jobsList = await call('GET', '/api/labels/print-jobs?page=1&pageSize=20');
+    assert.equal(jobsList.status, 200);
+    const okRow = jobsList.json.data.find((j: any) => j.id === customOk.json.data.jobId);
+    const failRow = jobsList.json.data.find((j: any) => j.id === customFail.json.data.jobId);
+    assert.ok(okRow);
+    assert.equal(okRow.job_type, 'CUSTOM_LABEL');
+    assert.equal(okRow.roll_count, 0);
+    assert.equal(okRow.printed_count, 4);
+    assert.equal(okRow.failed_count, 0);
+    assert.equal(okRow.copies_per_label, 4);
+    assert.equal(okRow.page_size, '100x80mm');
+    assert.equal(okRow.created_by_name, 'أمين المخزن');
+    assert.ok(failRow);
+    assert.equal(failRow.status, 'FAILED');
+    assert.equal(failRow.failed_count, 2);
+    assert.equal(failRow.error_message, 'نفد الورق');
+    // عزل الفرع الآخر عن مهام الشركة الأولى
+    const t2 = signAuthToken({ sub: u2, companyId: co2, username: 'b', role: 'admin', permissions: [], isPlatformAdmin: false });
+    const otherJobs = await app.inject({ method: 'GET', url: '/api/labels/print-jobs', headers: { authorization: `Bearer ${t2}` } });
+    assert.equal(otherJobs.statusCode, 200);
+    assert.equal((otherJobs.json() as any).total, 0);
+
+    // ── 03-D fix: فلتر material بالاسم وبالكود في السجل والتصدير يرجع 200 ──
+    const byName = await call('GET', '/api/labels/print-log?material=PERLA');
+    assert.equal(byName.status, 200);
+    assert.ok(byName.json.total >= 1);
+    assert.ok(byName.json.data.every((r: any) => String(r.snapshot?.item_name ?? '').includes('PERLA') || String(r.snapshot?.internal_code ?? '').includes('PERLA')));
+
+    const byCode = await call('GET', '/api/labels/print-log?material=D1');
+    assert.equal(byCode.status, 200);
+    assert.ok(byCode.json.total >= 1);
+    assert.ok(byCode.json.data.every((r: any) => String(r.snapshot?.internal_code ?? '') === 'D1'));
+
+    const exportByName = await call('GET', '/api/labels/print-log/export?material=PERLA');
+    assert.equal(exportByName.status, 200);
+    assert.ok(exportByName.json.total >= 1);
+
+    const exportByCode = await call('GET', '/api/labels/print-log/export?material=D1');
+    assert.equal(exportByCode.status, 200);
+    assert.ok(exportByCode.json.total >= 1);
+
     await app.close(); setPoolOverrideForTests(null as never);
   } finally { await db.query('ROLLBACK').catch(() => undefined); await db.end(); }
 });

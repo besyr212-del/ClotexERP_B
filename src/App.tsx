@@ -179,9 +179,8 @@ import TaxonomyManager from './pages/inventory/TaxonomyManager';
 import { InventoryMovementsLog } from './pages/inventory/InventoryMovementsLog';
 import { YarnManagement } from './pages/inventory/YarnManagement';
 import { InventorySettings } from './pages/inventory/InventorySettings';
-import { StickerPrinting } from './pages/inventory/StickerPrinting';
 import { CutDispatchesList, CutDispatchDetailPage } from './pages/inventory/CutDispatches';
-import { CustomStickerPrinting } from './pages/inventory/CustomStickerPrinting';
+import { PrintCenter } from './pages/inventory/PrintCenter';
 import { CartelaHub } from './pages/cartela/CartelaHub';
 import { PlatformOverview } from './pages/PlatformOverview';
 import { BranchManagement } from './pages/BranchManagement';
@@ -204,7 +203,6 @@ import { Categories } from './pages/inventory/Categories';
 import { FabricMasterData } from './pages/inventory/FabricMasterData';
 import { CreateRoll } from './pages/inventory/CreateRoll';
 import { RollDetails } from './pages/inventory/RollDetails';
-import { StickerPrintLog } from './pages/inventory/StickerPrintLog';
 import { RollUnitChange } from './pages/inventory/RollUnitChange';
 import { ImportExcel } from './pages/purchases/ImportExcel';
 import { ImportBatches } from './pages/purchases/ImportBatches';
@@ -215,7 +213,6 @@ import { IntakeOperationsList } from './pages/purchases/IntakeOperationsList';
 import { IntakeOperationNew } from './pages/purchases/IntakeOperationNew';
 import { IntakeOperationReview } from './pages/purchases/IntakeOperationReview';
 import { ExternalJobMatching } from './pages/purchases/ExternalJobMatching';
-import { PrintJobs } from './pages/inventory/PrintJobs';
 import { Sales } from './pages/Sales';
 import { Purchases } from './pages/Purchases';
 import { ExchangeInvoices } from './pages/ExchangeInvoices';
@@ -311,13 +308,13 @@ export default function App() {
             <Route path="inventory/movements-log" element={<InventoryMovementsLog />} />
             <Route path="inventory/yarn" element={<YarnManagement />} />
             <Route path="inventory/settings" element={<InventorySettings />} />
-            <Route path="inventory/labels" element={<StickerPrinting />} />
+            <Route path="inventory/labels" element={<PrintCenter initialTab="labels" />} />
             <Route path="inventory/roll-cut" element={<RollCut />} />
             <Route path="inventory/stock-cut" element={<StockCut />} />
             <Route path="inventory/inspection" element={<InspectionHub />} />
             <Route path="inventory/cut-dispatches" element={<CutDispatchesList />} />
             <Route path="inventory/cut-dispatches/:id" element={<CutDispatchDetailPage />} />
-            <Route path="inventory/custom-label" element={<CustomStickerPrinting />} />
+            <Route path="inventory/custom-label" element={<PrintCenter initialTab="custom" />} />
             <Route path="cartela" element={<CartelaHub initialTab="library" />} />
             <Route path="cartela/library" element={<CartelaHub initialTab="library" />} />
             <Route path="cartela/delivery" element={<CartelaHub initialTab="custody" initialCustodyMode="deliver" />} />
@@ -366,8 +363,8 @@ export default function App() {
             <Route path="purchases/external-jobs/:id" element={<ExternalJobReceipt />} />
 
             {/* Label printing routes */}
-            <Route path="inventory/print-jobs" element={<PrintJobs />} />
-            <Route path="inventory/print-log" element={<StickerPrintLog />} />
+            <Route path="inventory/print-jobs" element={<PrintCenter initialTab="history" initialHistoryView="jobs" />} />
+            <Route path="inventory/print-log" element={<PrintCenter initialTab="history" initialHistoryView="log" />} />
 
             <Route path="invoices/sales" element={<Sales />} />
             <Route path="invoices/sales/new" element={<InvoiceForm />} />
