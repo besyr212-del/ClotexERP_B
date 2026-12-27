@@ -59,7 +59,9 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
   const [showAllRefusals, setShowAllRefusals] = useState(false);
   const refusalSeq = useRef(0);
   const settleTimer = useRef<number | undefined>(undefined);
-  const burst = useRef({ at: 0, length: 0, fast: true });
+  const burst = useRef({ at: 0, text: '', fast: true });
+  /** وقت الضغطة كما سجّله المتصفح لا وقت وصولها إلينا، كي لا يُحسب الماسح كتابةً بطيئة على جهاز مشغول. */
+  const keyAt = useRef(0);
 
   useEffect(() => () => window.clearTimeout(settleTimer.current), []);
 
@@ -76,7 +78,7 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
 
   const submit = (raw: string) => {
     window.clearTimeout(settleTimer.current);
-    burst.current = { at: 0, length: 0, fast: true };
+    burst.current = { at: 0, text: '', fast: true };
     // يُفرَّغ الحقل فوراً وقبل أي انتظار كي لا تلتصق القراءة التالية بهذه القراءة
     setValue('');
     if (!raw.trim()) return;
@@ -87,14 +89,23 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
     });
   };
 
-  const handleChange = (next: string) => {
-    const now = Date.now();
-    const added = next.length - burst.current.length;
-    if (burst.current.length === 0) burst.current.fast = true;
+  const handleChange = (typed: string, eventAt: number) => {
+    const now = keyAt.current || eventAt;
+    keyAt.current = 0;
+    let next = typed;
+    const { at, text, fast } = burst.current;
+    // جهاز مشغول: وصلت أحرف القراءة التالية قبل أن يعمل مؤقّت القراءة السابقة، فنفصلهما بالفاصل الزمني الفعلي بينهما
+    if (fast && text.trim().length >= BURST_MIN_LENGTH && typed.length > text.length && typed.startsWith(text) && now - at >= BURST_SETTLE_MS) {
+      submit(text);
+      next = typed.slice(text.length);
+    }
+    const { length } = burst.current.text;
+    const added = next.length - length;
+    if (length === 0) burst.current.fast = true;
     else if (added > 0 && now - burst.current.at > BURST_CHAR_GAP_MS * added) burst.current.fast = false;
     else if (added <= 0) burst.current.fast = false;
     burst.current.at = now;
-    burst.current.length = next.length;
+    burst.current.text = next;
     setValue(next);
     window.clearTimeout(settleTimer.current);
     if (burst.current.fast && next.trim().length >= BURST_MIN_LENGTH) {
@@ -124,8 +135,9 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
               disabled={disabled}
               value={value}
               placeholder={idle ? t('entry.scanPlaceholder') : ''}
-              onChange={(e) => handleChange(e.target.value)}
+              onChange={(e) => handleChange(e.target.value, e.timeStamp)}
               onKeyDown={(e) => {
+                keyAt.current = e.timeStamp;
                 if (e.nativeEvent.isComposing) return;
                 if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey && e.currentTarget.value.trim())) {
                   e.preventDefault();
@@ -185,7 +197,7 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
         </div>
         {refusals.length > 0 && (
           <div data-testid="sales-scan-refusals" className="mt-1.5 flex items-center gap-1 rounded-lg bg-rose-50 ps-2.5 text-[13px] font-bold text-rose-800">
-            <ul className="max-h-40 min-w-0 flex-1 space-y-0.5 overflow-auto py-1.5">
+            <ul className="max-h-[min(10rem,18dvh)] min-w-0 flex-1 space-y-0.5 overflow-auto py-1.5">
               {(showAllRefusals ? refusals : refusals.slice(0, 1)).map((r) => <li key={r.key}>{r.message}</li>)}
             </ul>
             {refusals.length > 1 && (

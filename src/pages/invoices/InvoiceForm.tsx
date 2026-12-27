@@ -3,6 +3,7 @@ import { DecimalDraftInput } from '../../components/common/DecimalDraftInput';
 import { useServerDraft, DraftSyncUI, DraftOffersMenuButton } from '../../lib/useServerDraft';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
+import { getDraftCashbox, setDraftCashbox } from '../../lib/draftCashbox';
 import { setLauncherDock } from '../../lib/launcherDock';
 import { canPriceUser, canEditDirectUser } from '../../lib/priceAccess';
 import { EditRequestBar } from '../../components/EditRequestBar';
@@ -757,6 +758,8 @@ export const InvoiceForm = () => {
   const [deliveryLocSnap, setDeliveryLocSnap] = useState<{ name: string | null; url: string | null } | null>(null);
   const [paymentAmount, setPaymentAmount] = useState('');
   const [cashboxId, setCashboxId] = useState('');
+  /** صندوق معروف للفاتورة المفتوحة (سندها أو اختيار مسودتها) بانتظار تحميل قائمة الصناديق. */
+  const [knownCashboxId, setKnownCashboxId] = useState('');
   const [cashboxOptions, setCashboxOptions] = useState<{ id: string; name: string; code: string }[]>([]);
   const [discount, setDiscount] = useState('');
   const [discountMode, setDiscountMode] = useState<'PERCENT' | 'FIXED'>('FIXED');
@@ -932,6 +935,7 @@ export const InvoiceForm = () => {
           setSaleType('credit');
           setPaymentAmount(String(paid));
         }
+        if (isSales) setKnownCashboxId(doc === 'DRAFT' ? getDraftCashbox(editInvoiceId) : String(h.payment_cashbox_id ?? ''));
         const drafts = buildInvoiceFormLineDraftsFromDbLines(res.data.lines);
         setItems(
           drafts.length > 0
@@ -1018,6 +1022,13 @@ export const InvoiceForm = () => {
       cancelled = true;
     };
   }, [editInvoiceId, isSales, navigate, showToast]);
+
+  useEffect(() => {
+    if (!knownCashboxId || !cashboxOptions.length) return;
+    // صندوق أُوقف أو من فرع آخر لا يُختار، فيبقى الاختيار للموظف
+    if (cashboxOptions.some((box) => box.id === knownCashboxId)) setCashboxId((current) => current || knownCashboxId);
+    setKnownCashboxId('');
+  }, [knownCashboxId, cashboxOptions]);
 
   useEffect(() => {
     let cancelled = false;
@@ -3279,6 +3290,7 @@ export const InvoiceForm = () => {
             cashboxId: status === 'final' && paidAmount > 0 ? cashboxId || null : null,
             partyNameForVoucher,
           });
+          if (status === 'draft') setDraftCashbox(created.data.id, cashboxId);
           if (deliveryLocId) {
             try { await setSalesInvoiceDeliveryLocation(created.data.id, deliveryLocId); }
             catch { showToast({ type: 'warning', message: 'حُفظت الفاتورة لكن تعذّر حفظ موقع التسليم — اخترْه من الفاتورة.' }); }
@@ -3389,6 +3401,7 @@ export const InvoiceForm = () => {
         const noAfterSave =
           isInvoiceNoUiPlaceholder || !trimmedInvoiceNo ? INVOICE_NUMBER_MISSING_LABEL : trimmedInvoiceNo;
         if (status === 'draft') {
+          setDraftCashbox(editInvoiceId, cashboxId);
           showToast({
             type: 'success',
             message: t('toast.draftSaved', { no: noAfterSave }),

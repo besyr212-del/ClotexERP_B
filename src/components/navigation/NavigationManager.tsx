@@ -53,7 +53,7 @@ export function NavigationManager() {
   const quietUntil = useRef(0);
   const cancelRestore = useRef<null | (() => void)>(null);
   const sentinel = { get current() { return guardState.sentinel; }, set current(v: boolean) { guardState.sentinel = v; } };
-  const ignorePop = useRef(false);
+  const ignorePop = { get current() { return guardState.ignorePop; }, set current(v: boolean) { guardState.ignorePop = v; } };
   const ignoredModal = useRef<Element | null>(null);
   const navLock = useRef(0);
   const lastClickPos = useRef<{ x: number; y: number } | null>(null);

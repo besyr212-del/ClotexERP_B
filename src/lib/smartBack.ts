@@ -27,12 +27,18 @@ export function confirmLeave(): boolean {
 
 /* ───────── حارس رجوع المتصفح/الهاتف مع تعديلات غير محفوظة ─────────
  * يُسجَّل عند تحميل الوحدة (قبل مستمع الراوتر) ليعترض popstate قبل أن تُفكَّك الشاشة. */
-export const guardState = { sentinel: false, revert: false, bypass: false, lastIdx: typeof window !== 'undefined' ? ((window.history.state as { idx?: number } | null)?.idx ?? 0) : 0 };
+export const guardState = {
+  sentinel: false,
+  /** رجوع برمجي يسحب حارس نافذة أُغلقت داخل الصفحة: ليس مغادرة، فلا يُسأل عنه المستخدم. */
+  ignorePop: false,
+  revert: false, bypass: false,
+  lastIdx: typeof window !== 'undefined' ? ((window.history.state as { idx?: number } | null)?.idx ?? 0) : 0,
+};
 function onPopGuard(e: PopStateEvent) {
   if (guardState.bypass) return;
   const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
   if (guardState.revert) { guardState.revert = false; e.stopImmediatePropagation(); return; }
-  if (guardState.sentinel || !isDirty()) { guardState.lastIdx = idx; return; }
+  if (guardState.ignorePop || guardState.sentinel || !isDirty()) { guardState.lastIdx = idx; return; }
   e.stopImmediatePropagation();
   const delta = idx - guardState.lastIdx;
   if (confirmLeave()) {

@@ -872,7 +872,8 @@ export async function getSalesInvoiceById(
             COALESCE(ret_hdr.returned_amount, 0)::numeric(14,2) AS returned_amount,
             GREATEST(0, si.total_amount - si.paid_amount - COALESCE(ret_hdr.returned_amount, 0))::numeric(14,2) AS remaining_amount,
             GREATEST(0, COALESCE(si.total_amount_usd, si.total_amount) - COALESCE(si.paid_amount_usd, si.paid_amount) - COALESCE(ret_hdr.returned_amount_usd, 0))::numeric(14,2) AS remaining_amount_usd,
-            c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address
+            c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address,
+            (SELECT v.cashbox_id FROM vouchers v WHERE v.id = si.payment_voucher_id AND v.company_id = si.company_id) AS payment_cashbox_id
      FROM sales_invoices si
      LEFT JOIN LATERAL (
        SELECT COALESCE(SUM(ri.total_amount), 0) AS returned_amount,
