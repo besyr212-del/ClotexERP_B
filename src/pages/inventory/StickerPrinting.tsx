@@ -248,7 +248,21 @@ const RollRow = ({
   onToggle: () => void;
   key?: React.Key;
 }) => {
-  const { t } = useTranslation('stickerPrinting');
+  const { t, i18n } = useTranslation('stickerPrinting');
+  const kgAbbr = i18n.language?.startsWith('tr') ? 'kg' : 'كغ';
+  const qtyText = (() => {
+    if (roll.entry_basis === 'WEIGHT') {
+      const raw =
+        roll.actual_weight_kg != null && String(roll.actual_weight_kg).trim() !== ''
+          ? roll.actual_weight_kg
+          : roll.calculated_weight_kg != null && String(roll.calculated_weight_kg).trim() !== ''
+            ? roll.calculated_weight_kg
+            : roll.length_m;
+      const n = raw != null && String(raw).trim() !== '' ? Number.parseFloat(String(raw)) : NaN;
+      return Number.isFinite(n) ? `${n.toFixed(2)} ${kgAbbr}` : '—';
+    }
+    return roll.length_m ? `${parseFloat(roll.length_m).toFixed(2)} ${t('units.meterAbbr')}` : '—';
+  })();
   return (
   <tr
     onClick={onToggle}
@@ -270,9 +284,7 @@ const RollRow = ({
     </td>
     <td className="py-2 px-3 text-slate-500">{roll.color_name_ar ?? roll.color_name_tr ?? '—'}</td>
     <td className="py-2 px-3 font-mono text-xs text-slate-600">{roll.color_code || '—'}</td>
-    <td className="py-2 px-3 font-mono text-slate-600">
-      {roll.length_m ? `${parseFloat(roll.length_m).toFixed(2)} ${t('units.meterAbbr')}` : '—'}
-    </td>
+    <td className="py-2 px-3 font-mono text-slate-600">{qtyText}</td>
     <td className="py-2 px-3">
       <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold border ${
         (roll.label_print_count ?? 0) > 0
@@ -448,7 +460,7 @@ const sortFabricRollRows = (rolls: FabricRollDto[], key: LabelPrintSortKey) => {
 };
 
 export const StickerPrinting: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
-  const { t } = useTranslation('stickerPrinting');
+  const { t, i18n } = useTranslation('stickerPrinting');
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -896,7 +908,7 @@ useEffect(() => {
   const handleExcelExport = () => {
     if (!orderedPreviewRolls.length) return;
     const head = ['الباركود', 'رقم التوب', 'الخامة', 'كود الصنف', 'اللون', 'كود اللون', 'الطول (م)', 'الوزن الفعلي (كغ)', 'الوزن المحسوب (كغ)', 'العرض (سم)', 'الغرام', 'المورد'];
-    const body = orderedPreviewRolls.map((r) => [r.barcode, r.rollNo, r.itemName, r.internalCode, r.colorNameAr ?? r.colorNameTr, r.colorCode, r.lengthM, r.actualWeightKg, r.calculatedWeightKg, r.widthCm, r.gsm, r.supplierName]);
+    const body = orderedPreviewRolls.map((r) => [r.barcode, r.rollNo, r.itemName, r.internalCode, r.colorNameAr ?? r.colorNameTr, r.colorCode, r.entryBasis === 'WEIGHT' ? '' : r.lengthM, r.actualWeightKg, r.calculatedWeightKg, r.widthCm, r.gsm, r.supplierName]);
     exportRowsToExcel([head, ...body], mode === 'batch' && selectedBatchId ? `labels-batch-${selectedBatchId.slice(0, 8)}` : `labels-${todayYmd()}`, 'اللصاقات');
   };
 
@@ -1308,7 +1320,7 @@ useEffect(() => {
                         </button>
                       </th>
                       <th className="text-right py-2 px-3 font-bold text-slate-600">{t('table.colColorCode')}</th>
-                      <th className="text-right py-2 px-3 font-bold text-slate-600">{t('table.colLength')}</th>
+                      <th className="text-right py-2 px-3 font-bold text-slate-600">{i18n.language?.startsWith('tr') ? 'Miktar' : 'الكمية'}</th>
                       <th className="text-right py-2 px-3 font-bold text-slate-600">{t('table.colStickerPrint')}</th>
                       <th className="text-right py-2 px-3 font-bold text-slate-600">اللوط</th>
                       <th className="text-right py-2 px-3 font-bold text-slate-600">{t('table.colWarehouse')}</th>

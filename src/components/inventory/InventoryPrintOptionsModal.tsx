@@ -46,9 +46,12 @@ export function InventoryPrintOptionsModal({ ctx, onClose }: { ctx: InventoryPri
   const totalM = ctx.rolls.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? 0 : getRollLengthMeters(r)), 0);
   const totalKg = ctx.rolls.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? (getRollWeightKg(r) ?? 0) : 0), 0);
   const hasUnrecordedWeight = ctx.rolls.some((r) => r.entry_basis === 'WEIGHT' && getRollWeightKg(r) === null);
+  const hasMeterRoll = ctx.rolls.some((r) => r.entry_basis !== 'WEIGHT');
+  const hasWeightRoll = ctx.rolls.some((r) => r.entry_basis === 'WEIGHT');
   const headerQtyParts: string[] = [];
-  if (totalM > 0 || (totalKg <= 0 && !hasUnrecordedWeight)) headerQtyParts.push(`${totalM.toLocaleString('en', { maximumFractionDigits: 2 })} م`);
-  if (totalKg > 0) headerQtyParts.push(`${totalKg.toLocaleString('en', { maximumFractionDigits: 2 })} كغ`);
+  if (totalM > 0 || (hasMeterRoll && !hasWeightRoll)) headerQtyParts.push(`${totalM.toLocaleString('en', { maximumFractionDigits: 2 })} م`);
+  if (totalKg > 0 || (hasWeightRoll && !hasMeterRoll && !hasUnrecordedWeight)) headerQtyParts.push(`${totalKg.toLocaleString('en', { maximumFractionDigits: 2 })} كغ`);
+  if (hasWeightRoll && hasMeterRoll && totalM <= 0 && totalKg <= 0 && !hasUnrecordedWeight) headerQtyParts.push('0 م', '0 كغ');
   if (hasUnrecordedWeight) headerQtyParts.push('الوزن غير مسجّل');
   const headerQtyText = headerQtyParts.join(' · ');
 
