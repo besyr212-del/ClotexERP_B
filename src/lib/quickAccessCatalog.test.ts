@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { DEFAULT_LEGACY_IDS, FILTER_PRESETS, LEGACY_DEFAULTS, SCREEN_CATALOG, defaultItems, itemsFromLegacyIds, pathOnly } from './quickAccessCatalog';
+import { DEFAULT_LEGACY_IDS, FILTER_PRESETS, LEGACY_DEFAULTS, SCREEN_CATALOG, defaultItems, filterActiveQuickItems, itemsFromLegacyIds, pathOnly } from './quickAccessCatalog';
 
 const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
 const routes = new Set([...app.matchAll(/<Route path="([^"]+)"/g)].map((m) => '/' + m[1].replace(/^\//, '')));
@@ -52,4 +52,15 @@ test('saved dashboard layout is preserved: new widgets appear hidden for customi
   assert.deepEqual(custom.slice(0, 2), saved, 'ترتيب وإخفاء المستخدم محفوظان');
   assert.ok(custom.slice(2).every((w) => w.visible === false) && custom.length === DASHBOARD_WIDGETS.length);
   assert.ok(resolveLayout(null).every((w) => w.visible));
+});
+
+test('retired /invoices/exchange screen is excluded from catalog and old pins are ignored without error', () => {
+  assert.equal(SCREEN_CATALOG.some((c) => pathOnly(c.path) === '/invoices/exchange'), false);
+  const filtered = filterActiveQuickItems([
+    { path: '/invoices/sales', label: 'فواتير البيع', pinned: true },
+    { path: '/invoices/exchange', label: 'التبديل', pinned: true },
+    { path: '/invoices/exchange?tab=1', label: 'التبديل', pinned: true },
+    { path: '/invoices/purchases', label: 'فواتير الشراء', pinned: true },
+  ]);
+  assert.deepEqual(filtered.map((i) => i.path), ['/invoices/sales', '/invoices/purchases']);
 });

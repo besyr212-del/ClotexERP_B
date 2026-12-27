@@ -126,7 +126,6 @@ export const NAV_CATALOG_GROUPS: NavCatalogGroup[] = [
       { to: '/customers/balances', labelAr: 'أرصدة العملاء', descAr: 'ملخص المديونيات والمبالغ الدائنة', iconKey: 'users', financeScope: 'customers' },
       { to: '/customers/statement', labelAr: 'كشف حساب عميل', descAr: 'الحركات والرصيد التراكمي والتصدير', iconKey: 'users', financeScope: 'customers' },
       { to: '/customers/log', labelAr: 'سجل تعديلات العملاء', descAr: 'تتبع تغييرات البيانات', iconKey: 'book' },
-      { to: '/invoices/exchange', labelAr: 'التبديل', descAr: 'استبدال بضاعة بين عميل ومورد', iconKey: 'exchange' },
     ],
   },
   {

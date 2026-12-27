@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePermissions } from './usePermissions';
 import { getQuickAccess, resetQuickAccess, saveQuickAccess } from '../lib/api/quickAccessApi';
-import { defaultItems, itemsFromLegacyIds, pathOnly, type QuickItem } from '../lib/quickAccessCatalog';
+import { defaultItems, filterActiveQuickItems, itemsFromLegacyIds, pathOnly, type QuickItem } from '../lib/quickAccessCatalog';
 
 const LEGACY_KEY = 'erp_quick_links';
 const LEGACY_DONE = 'erp_quick_links_migrated';
@@ -60,6 +60,9 @@ const normalizeQuickItem = (item: QuickItem): QuickItem => {
   return item;
 };
 
+const normalizeQuickList = (list: readonly QuickItem[]): QuickItem[] =>
+  filterActiveQuickItems(list.map(normalizeQuickItem));
+
 export function useQuickAccess() {
   const { user } = usePermissions();
   const localKey = useMemo(
@@ -77,7 +80,7 @@ export function useQuickAccess() {
     try {
       const s = await getQuickAccess();
       if (s.initialized) {
-        const normalized = s.items.map(normalizeQuickItem);
+        const normalized = normalizeQuickList(s.items);
         setItems(normalized);
         setInitialized(true);
         writeFallbackPins(localKey, normalized);
@@ -88,7 +91,7 @@ export function useQuickAccess() {
       try {
         const raw = localStorage.getItem(LEGACY_KEY);
         if (raw && !localStorage.getItem(LEGACY_DONE)) {
-          legacy = itemsFromLegacyIds(JSON.parse(raw)).map(normalizeQuickItem);
+          legacy = normalizeQuickList(itemsFromLegacyIds(JSON.parse(raw)));
         }
       } catch {
         legacy = [];
@@ -97,7 +100,7 @@ export function useQuickAccess() {
         await saveQuickAccess(legacy, 'LOCAL_MIGRATION');
         try { localStorage.setItem(LEGACY_DONE, '1'); } catch { /* لا شيء */ }
         const again = await getQuickAccess();
-        const normalized = again.items.map(normalizeQuickItem);
+        const normalized = normalizeQuickList(again.items);
         setItems(normalized);
         setInitialized(true);
         writeFallbackPins(localKey, normalized);
@@ -110,7 +113,7 @@ export function useQuickAccess() {
     } catch (e) {
       const cached = readFallbackPins(localKey);
       if (cached) {
-        setItems(cached.map(normalizeQuickItem));
+        setItems(normalizeQuickList(cached));
         setInitialized(true);
         setError(null);
       } else {
@@ -132,7 +135,7 @@ export function useQuickAccess() {
   }, [load]);
 
   const items = useMemo(
-    () => (initialized ? savedItems : defaultItems(user)).map(normalizeQuickItem),
+    () => normalizeQuickList(initialized ? savedItems : defaultItems(user)),
     [initialized, savedItems, user]
   );
 
@@ -149,7 +152,7 @@ export function useQuickAccess() {
   }, [items, hasExplicitPinState]);
 
   const save = useCallback(async (next: QuickItem[]) => {
-    const normalized = next.map(normalizeQuickItem);
+    const normalized = normalizeQuickList(next);
     setItems(normalized);
     setInitialized(true);
     writeFallbackPins(localKey, normalized);

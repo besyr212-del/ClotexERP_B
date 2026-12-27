@@ -22,6 +22,14 @@ export type CatalogEntry = { labelKey?: string; label?: string; path: string; ic
 /** المسار بلا الاستعلام (للفحص بحسب صلاحيات الصفحة). */
 export const pathOnly = (p: string): string => p.split('?')[0].split('#')[0] || '/';
 
+/** مسارات شاشات مُلغاة: أي تثبيت قديم لها في الشريط يُتجاهل بصمت بلا خطأ. */
+export const RETIRED_QUICK_ACCESS_PATHS = new Set<string>(['/invoices/exchange']);
+
+export const isRetiredQuickAccessPath = (p: string): boolean => RETIRED_QUICK_ACCESS_PATHS.has(pathOnly(p));
+
+export const filterActiveQuickItems = (items: readonly QuickItem[]): QuickItem[] =>
+  items.filter((item) => Boolean(item && typeof item.path === 'string') && !isRetiredQuickAccessPath(item.path));
+
 /** الاختصارات الافتراضية (تُعرض لمن لم يخصّص بعد، ونفسها قائمة التخصيص القديم). المعرّفات القديمة محفوظة للترحيل من التخزين المحلي. */
 export const LEGACY_DEFAULTS: Array<{ id: string; labelKey: string; path: string; icon: string }> = [
   { id: 'create_item', labelKey: 'dashboard:quickLinks.createItem', path: '/purchases/intake-operations/new', icon: 'plus' },
@@ -99,7 +107,6 @@ export const SCREEN_CATALOG: CatalogEntry[] = [
   e('invoices.group.external', 'invoices.externalBilling', '/purchases/external-billing', 'factory'), e('invoices.group.external', 'invoices.externalLegacyReceipt', '/purchases/external-legacy-receipt', 'factory'),
   e('invoices.group.external', 'invoices.externalYarnJobs', '/purchases/external-yarn-jobs', 'factory'), e('invoices.group.external', 'invoices.externalSellBuy', '/purchases/external-sell-buy', 'factory'),
   e('invoices.group.external', 'invoices.externalCompensations', '/purchases/external-compensations', 'factory'), e('invoices.group.external', 'invoices.externalServices', '/purchases/external-services', 'factory'),
-  e('invoices.group.exchange', 'invoices.exchange', '/invoices/exchange', 'file'),
   e('orders', 'orders', '/orders', 'clipboard'),
   e('samples', 'samples.overview', '/samples/work/overview', 'clipboard'), e('samples', 'samples.registry', '/samples', 'clipboard'), e('samples', 'samples.tech', '/samples/work/tech', 'clipboard'),
   e('samples', 'samples.costing', '/samples/work/costing', 'clipboard'), e('samples', 'samples.execution', '/samples/work/execution', 'clipboard'), e('samples', 'samples.murash', '/samples/work/murash', 'clipboard'),
