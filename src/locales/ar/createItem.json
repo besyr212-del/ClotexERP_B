@@ -125,7 +125,6 @@
   "entry.leaveWarning": "في القائمة أتواب لم تُحفظ بعد. هل تريد مغادرة الشاشة؟",
   "entry.barcodeAuto": "يُولَّد تلقائياً",
   "entry.generateTitle": "رقم باركود جديد من النظام",
-  "entry.barcodeUnreadable": "لا يوجد رقم باركود في هذه القراءة",
   "entry.barcodeTaken": "الباركود مستعمل",
   "entry.quantity": "الكمية",
   "entry.saleUnit": "وحدة البيع",
@@ -171,5 +170,9 @@
   "entry.moveDown": "نقل لأسفل",
   "entry.insertAfter": "إضافة بعده",
   "errors.weightRequired": "أدخل وزن التوب بالكيلو.",
+  "errors.barcodeNotRoll": "«{{barcode}}» ليس رقم توب. رقم التوب 7 أرقام أو أقل.",
+  "errors.quantityIsBarcode": "«{{value}}» يبدو باركوداً وليس كمية. امسحه في خانة الباركود.",
+  "errors.rollNotAdded": "كُتبت كمية {{quantity}} ولم يُضف توبها. أضفه أو امسح الكمية، ثم احفظ.",
+  "errors.rollNotUpdated": "تعديل التوب بكمية {{quantity}} لم يُثبَّت. حدّث التوب أو ألغِ التعديل، ثم احفظ.",
   "errors.barcodeInList": "الباركود {{barcode}} موجود في القائمة، التوب رقم {{n}}."
 }

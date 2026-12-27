@@ -11,6 +11,7 @@ import { MaterialSearchField } from '../../components/inventory/MaterialSearchFi
 import { EntrySection, SalesTotalsBar, entryFieldClass, entryLabelClass } from '../../components/invoices/SalesEntryLayout';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import type { MaterialMatch } from '../../lib/inventory/materialSearch';
+import { looksLikeBarcode, readRollBarcode } from '../../lib/inventory/rollBarcodeInput';
 import { selectOnFocus } from '../../lib/selectOnFocus';
 import { setLauncherDock } from '../../lib/launcherDock';
 import { confirmLeave, useSmartBack, useUnsavedChanges } from '../../lib/smartBack';
@@ -166,10 +167,6 @@ function meterRollWeight(roll: { length: number | ''; lengthType: 'meter' | 'yar
   return parseFloat(((meters * width * Number(roll.weightMultiplier)) / 1000).toFixed(2));
 }
 
-function normalizeSevenDigitBarcode(value: string): string {
-  return value.replace(/\D/g, '').slice(0, 7);
-}
-
 
 let draftRollIdCounter = 0;
 function nextDraftRollId(): string {
@@ -271,7 +268,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [entryStage, setEntryStage] = useState<'' | 'RAW' | 'FINISHED'>('');
   // شجرة التصنيف المعروضة: النوع المختار يدوياً، وإلا نوع المستودع (فارغ = كل التصنيفات)
   const treeStage: '' | 'RAW' | 'FINISHED' = entryStage || (apiWarehouses.find((w) => w.id === warehouseId)?.fabric_stage ?? '');
-  const [barcode, setBarcode] = useState('');
+  const [barcodeInput, setBarcode] = useState('');
   const [lotNumber, setLotNumber] = useState('');
   const retainedLotRef = useRef('');
 
@@ -461,6 +458,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   /** المستخدم يمسح باركودات جاهزة: يعود المؤشر للباركود بعد كل توب ولا يُحجز رقم جديد. */
   const typedBarcodeModeRef = useRef(false);
   const barcodeAdvancedAtRef = useRef(0);
+  const barcodeSettleRef = useRef(0);
   const [errorField, setErrorField] = useState<EntryField | null>(null);
   const [materialCollapsed, setMaterialCollapsed] = useState(false);
   const [detailsOpenKey, setDetailsOpenKey] = useState(0);
@@ -1209,6 +1207,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     }
     setLength('');
     setWeight('');
+    manualWeightRef.current = false;
+    window.clearTimeout(barcodeSettleRef.current);
     setBarcode('');
     if (typedBarcodeModeRef.current) barcodeSeqRef.current += 1;
     else void generateBarcode();
@@ -1245,17 +1245,28 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     if (field) focusField(field);
   };
 
-  const handleBarcodeTyped = (raw: string, advance = true) => {
-    const next = normalizeSevenDigitBarcode(raw);
+  /** القراءة اكتملت (Enter من الماسح أو توقّف الكتابة): رقم صالح ينقل المؤشر للكمية، وغيره يُرفض كما هو. */
+  const settleBarcode = (raw: string, scannerEnter: boolean) => {
+    window.clearTimeout(barcodeSettleRef.current);
+    if (!raw.trim()) { if (scannerEnter) focusField('quantity'); return true; }
+    const code = readRollBarcode(raw);
+    if (!code) { refuse(t('errors.barcodeNotRoll', { barcode: raw.trim().slice(0, 40) }), 'barcode'); return false; }
+    setBarcode(code);
+    if (!scannerEnter && code.length < 7) return true;
+    if (!scannerEnter) barcodeAdvancedAtRef.current = Date.now();
+    // قد ينتقل المستخدم بنفسه قبل انتهاء المهلة: لا يُسحب المؤشر من مكانه
+    if (scannerEnter || document.activeElement === barcodeRef.current) focusField('quantity');
+    return true;
+  };
+
+  /** الماسح يكتب حرفاً حرفاً: لا يتحرك المؤشر قبل انتهاء القراءة كي لا تنزل بقيتها في الكمية. */
+  const handleBarcodeTyped = (raw: string) => {
     barcodeSeqRef.current += 1;
-    typedBarcodeModeRef.current = next !== '';
+    typedBarcodeModeRef.current = raw !== '';
     if (errorField === 'barcode') clearError();
-    // باركود مكتمل: ينتقل المؤشر للكمية وحده، فلا يلزم ماسح يرسل Enter
-    if (advance && next.length === 7 && barcode.length < 7) {
-      barcodeAdvancedAtRef.current = Date.now();
-      window.setTimeout(() => focusField('quantity'), 0);
-    }
-    setBarcode(next);
+    setBarcode(raw);
+    window.clearTimeout(barcodeSettleRef.current);
+    if (raw.trim().length >= 7) barcodeSettleRef.current = window.setTimeout(() => settleBarcode(raw, false), 250);
   };
 
   const handleQuantityTyped = (raw: string) => {
@@ -1295,6 +1306,16 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
 
     if (lockedQtyBasis && qtyBasis !== lockedQtyBasis) {
       setSaveError(`وحدة البيع مثبّتة (${lockedQtyBasis === 'weight' ? 'كيلو — كغ' : 'متر — م'}) ${lockedQtyBasisReason}؛ لا يمكن التبديل بين المتر والكيلو لنفس الصنف.`);
+      return;
+    }
+    window.clearTimeout(barcodeSettleRef.current);
+    const barcode = typedBarcodeModeRef.current && barcodeInput ? readRollBarcode(barcodeInput) : barcodeInput;
+    if (barcode === null) {
+      refuse(t('errors.barcodeNotRoll', { barcode: barcodeInput.trim().slice(0, 40) }), 'barcode');
+      return;
+    }
+    if (looksLikeBarcode(lengthInputRef.current?.value ?? '')) {
+      refuse(t('errors.quantityIsBarcode', { value: lengthInputRef.current?.value }), 'quantity');
       return;
     }
     if (qtyBasis === 'weight' && !(Number(weight) > 0)) {
@@ -1528,6 +1549,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
 
     if (draftRolls.length === 0) {
       setSaveError(t('errors.noDraftRolls'));
+      return;
+    }
+    if (Number(typedQuantity) > 0) {
+      refuse(t(editingDraftId ? 'errors.rollNotUpdated' : 'errors.rollNotAdded', { quantity: typedQuantity }), 'quantity');
       return;
     }
     // رفض ذري مبكر للدفعة كاملة عند تكرار الباركود داخل نفس الجلسة (0 توب يُحفظ).
@@ -2051,14 +2076,13 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
               id="barcode"
               ref={barcodeRef}
               type="text"
-              value={barcode}
+              value={barcodeInput}
               onChange={(e) => handleBarcodeTyped(e.target.value)}
               {...selectOnFocus}
-              maxLength={7}
               inputMode="numeric"
               autoComplete="off"
               enterKeyHint="next"
-              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); focusField('quantity'); } }}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); settleBarcode(e.currentTarget.value, true); } }}
               placeholder={t('entry.barcodeAuto')}
               dir="ltr"
               className="h-full w-0 min-w-0 flex-1 rounded-[9px] bg-transparent px-2.5 text-left text-lg font-bold tabular-nums text-[#242333] placeholder:text-sm placeholder:font-semibold focus:outline-none"
@@ -2068,10 +2092,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
             </button>
             <BarcodeScanButton
               onDetect={(code) => {
-                const clean = normalizeSevenDigitBarcode(code);
-                if (!clean) return { ok: false, message: t('entry.barcodeUnreadable') };
-                handleBarcodeTyped(clean, false);
-                window.setTimeout(() => focusField('quantity'), 0);
+                const clean = readRollBarcode(code);
+                if (!clean) return { ok: false, message: t('errors.barcodeNotRoll', { barcode: code.slice(0, 40) }) };
+                handleBarcodeTyped(clean);
+                window.setTimeout(() => settleBarcode(clean, true), 0);
                 return { ok: true, message: clean };
               }}
               className="inline-flex h-full w-9 shrink-0 items-center justify-center rounded-e-[9px] border-s border-[#E5E3EB] text-[#54349A] hover:bg-[#F1EDFA]"
