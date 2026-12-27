@@ -141,21 +141,48 @@ function findMatchingFabricColor(
   return undefined;
 }
 
-async function ensureFabricColorId(colorName: string, colorCode: string): Promise<string | null> {
-  if (!colorName && !colorCode) return null;
-  const resolvedColorCode = colorCode || colorName;
-  const resolvedColorName = colorName || colorCode;
-  const searchTerm = resolvedColorName || resolvedColorCode;
-  const listed = (await listFabricColors({ search: searchTerm, pageSize: 100 })).data;
-  let apiColor = findMatchingFabricColor(listed, resolvedColorCode, resolvedColorName);
-  if (!apiColor) {
-    apiColor = await createFabricColor({
-      name_ar: resolvedColorName,
-      color_code: resolvedColorCode,
-      notes: 'تم إنشاؤه تلقائياً من شاشة إنشاء مادة جديدة.',
-    });
+/** ألوان أُنشئت من هذه الشاشة: الخامة + الاسم + الكود ← المعرّف. لا يراها الخادم على توب قبل حفظ الدفعة. */
+const createdColors = new Map<string, string>();
+
+const isPlainColor = (code: string | null | undefined, name: string) => ['', '0'].includes((code ?? '').trim()) || sameText(code, name);
+
+/**
+ * سجل اللون الذي تستعمله الخامة نفسها. البحث بالخامة لا بالاسم: قائمة الألوان مقصوصة عند 100،
+ * وقد يحمل الاسم الواحد مئات السجلات لخامات أخرى.
+ */
+async function findItemColorId(itemId: string, name: string, code: string): Promise<string | null> {
+  const plain = isPlainColor(code, name);
+  const matches = (colorName: string | null | undefined, colorCode: string | null | undefined) =>
+    sameText(colorName, name) && (plain ? isPlainColor(colorCode, name) : sameText(colorCode, code));
+  const current = (await getFabricItemColors(itemId)).find((color) => matches(color.name_ar, color.color_code));
+  if (current) return current.color_id;
+  // نفدت أتواب اللون: سجله ما زال على أتواب الخامة المباعة
+  for (let page = 1, seen = 0; ; page += 1) {
+    const { data, total } = await listFabricRolls({ itemId, search: name, page, pageSize: 200 });
+    const used = data.find((roll) => roll.color_id && matches(roll.color_name_ar, roll.color_code));
+    if (used) return used.color_id;
+    seen += data.length;
+    if (!data.length || seen >= total) return null;
   }
-  return apiColor.id;
+}
+
+async function ensureFabricColorId(itemId: string, colorName: string, colorCode: string): Promise<string | null> {
+  if (!colorName && !colorCode) return null;
+  const name = colorName || colorCode;
+  const code = colorCode || colorName;
+  const plain = isPlainColor(code, name);
+  const key = `${itemId}|${normalizeText(name)}|${plain ? '' : normalizeText(code)}`;
+  const known = createdColors.get(key) ?? await findItemColorId(itemId, name, code);
+  if (known) return known;
+  // لون بكود معرّف في الشركة يُستعمل كما كان؛ اللون بلا كود يخص خامته وحدها فلا يُربط بسجل خامة أخرى
+  if (!plain) {
+    const listed = (await listFabricColors({ search: name, colorCode: code, pageSize: 100 })).data;
+    const shared = findMatchingFabricColor(listed, code, name);
+    if (shared) return shared.id;
+  }
+  const created = await createFabricColor({ name_ar: name, color_code: plain ? '' : code, notes: 'تم إنشاؤه تلقائياً من شاشة إنشاء مادة جديدة.' });
+  createdColors.set(key, created.id);
+  return created.id;
 }
 
 function sameText(a: string | null | undefined, b: string): boolean {
@@ -1072,7 +1099,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           }
         }
 
-        const colorId = await ensureFabricColorId(colorNameValue, colorCodeValue);
+        const colorId = await ensureFabricColorId(apiItem.id, colorNameValue, colorCodeValue);
 
         resolved = {
           itemId: apiItem.id,
@@ -1124,7 +1151,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         }
       }
 
-      const colorId = await ensureFabricColorId(colorNameValue, colorCodeValue);
+      const colorId = await ensureFabricColorId(apiItem.id, colorNameValue, colorCodeValue);
 
       resolved = {
         itemId: apiItem.id,
