@@ -1,3 +1,4 @@
+import { byIdInPane } from '../../lib/workspace/tabContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -435,7 +436,7 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
     if (!id) return;
     pendingScrollId.current = null;
     window.requestAnimationFrame(() => {
-      document.getElementById(`cat-node-${id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      byIdInPane(`cat-node-${id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     });
   }, [childrenCache, selectedPath]);
 

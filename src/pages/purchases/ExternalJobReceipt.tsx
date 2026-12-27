@@ -1,3 +1,4 @@
+import { byIdInPane } from '../../lib/workspace/tabContext';
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
 import { useLiveRefresh } from '../../lib/liveSync';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
@@ -115,7 +116,7 @@ export const ExternalJobReceipt = () => {
   const wantsPricing = query.get('tab') === 'pricing';
   useEffect(() => {
     if (!wantsPricing || !job || job.job_kind === 'PROCESSING') return;
-    const timer = setTimeout(() => document.getElementById('external-fee-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
+    const timer = setTimeout(() => byIdInPane('external-fee-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
     return () => clearTimeout(timer);
   }, [wantsPricing, job?.id]);
   useEffect(() => { void fetchMe().then(setCurrentUser).catch(() => setCurrentUser(null)); }, []);

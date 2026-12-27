@@ -255,7 +255,7 @@ const Form = ({ detail, preset, customers, warehouses }: {
   const optionsHint = [warehouses.find((w) => w.id === warehouseId)?.name, expiresOn ? `${t('expires')} ${fmtDate(expiresOn)}` : '', externalRef].filter(Boolean).join(' · ');
 
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-62px)] w-full max-w-7xl flex-col">
+    <div className="mx-auto flex min-h-[calc(100dvh-62px-var(--ws-strip,0px))] w-full max-w-7xl flex-col">
       <BulkBarcodeModal open={bulkOpen} onClose={() => setBulkOpen(false)} title={t('bulkTitle')} rules={bulkRules} onAdd={addRolls} />
       {browseOpen && (
         <RollBrowseSheet
@@ -309,7 +309,7 @@ const Form = ({ detail, preset, customers, warehouses }: {
         </section>
 
         <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
-          <div className="contents lg:sticky lg:top-[106px] lg:flex lg:max-h-[calc(100dvh-106px-var(--page-bottom-bar,0px)-58px)] lg:min-w-0 lg:flex-col lg:gap-3.5">
+          <div className="contents lg:sticky lg:top-[calc(106px+var(--ws-strip,0px))] lg:flex lg:max-h-[calc(100dvh-106px-var(--ws-strip,0px)-var(--page-bottom-bar,0px)-58px)] lg:min-w-0 lg:flex-col lg:gap-3.5">
             <SalesScanBox inputRef={scanRef} onScan={scan.enqueue} pending={scan.pending} stockLoading={false} disabled={saving} onBulk={() => setBulkOpen(true)} />
             <SalesRollList
               rows={rows}

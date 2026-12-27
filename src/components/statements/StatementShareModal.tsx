@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Download, ExternalLink, FileText, Loader2, MessageCircle, Send, X } from 'lucide-react';
 import { StatementPeriodControl } from './StatementPeriodControl';
 import { getPartyStatementRange, type PartyStatementRange, type StatementPeriodMode } from '../../lib/api/partyStatementsApi';
@@ -61,6 +61,7 @@ export function StatementShareModal(props: StatementShareModalProps) {
   const { kind, partyId, onClose } = props;
   const viewMode = props.viewMode ?? 'current';
   const [range, setRange] = useState<PartyStatementRange | null>(null);
+  const radioId = useId();
   const [rangeError, setRangeError] = useState('');
   const [mode, setMode] = useState<StatementPeriodMode>(props.initialMode ?? 'full');
   const [fromDate, setFromDate] = useState(props.initialFrom ?? '');
@@ -413,11 +414,11 @@ export function StatementShareModal(props: StatementShareModalProps) {
               <div className="mb-2 text-xs font-black text-slate-500">المستلم</div>
               <div className="flex flex-wrap gap-2 text-sm font-bold">
                 <label className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 ${recipient === 'party' ? 'border-indigo-500 bg-indigo-50' : ''}`}>
-                  <input type="radio" name="share-recipient" checked={recipient === 'party'} onChange={() => setRecipient('party')} data-testid="share-recipient-party" />
+                  <input type="radio" name={`${radioId}-share-recipient`} checked={recipient === 'party'} onChange={() => setRecipient('party')} data-testid="share-recipient-party" />
                   إرسال إلى {kind === 'customer' ? 'العميل' : 'المورد'}
                 </label>
                 <label className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 ${recipient === 'other'} ? 'border-indigo-500 bg-indigo-50' : ''}`}>
-                  <input type="radio" name="share-recipient" checked={recipient === 'other'} onChange={() => setRecipient('other')} data-testid="share-recipient-other" />
+                  <input type="radio" name={`${radioId}-share-recipient`} checked={recipient === 'other'} onChange={() => setRecipient('other')} data-testid="share-recipient-other" />
                   مشاركة مع شخص آخر
                 </label>
               </div>

@@ -1,3 +1,4 @@
+import { useWorkspaceTabActive } from '../../lib/workspace/tabContext';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ExternalLink, Filter, Loader2, X } from 'lucide-react';
@@ -92,8 +93,10 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
     filters.salesRepId,
   ]);
 
+  const tabActive = useWorkspaceTabActive();
   useEffect(() => {
     if (!open) return;
+    if (!tabActive) return undefined;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -103,7 +106,7 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [open, onClose]);
+  }, [open, onClose, tabActive]);
 
   if (!open || !bucket) return null;
 

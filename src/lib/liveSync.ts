@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useWorkspaceTabActive } from './workspace/tabContext';
 import { apiFetch, getApiBaseUrl, getStoredToken } from './api/client';
 
 /**
@@ -94,15 +95,24 @@ export function startLiveSync() {
 export function useLiveRefresh(topics: string[], cb: () => void, minGapMs = 6000) {
   const cbRef = useRef(cb); cbRef.current = cb;
   const key = topics.join(',');
+  // تبويب عمل مخفي لا يجلب شيئاً؛ يُحدَّث مرة واحدة عند العودة إليه إن فاته تغيير
+  const active = useWorkspaceTabActive();
+  const activeRef = useRef(active); activeRef.current = active;
+  const missed = useRef(false);
+  useEffect(() => {
+    if (!active || !missed.current) return;
+    missed.current = false; cbRef.current();
+  }, [active]);
   useEffect(() => {
     let last = 0; let timer: number | undefined;
     const h = (e: Event) => {
       const got = (e as CustomEvent<{ topics: string[] }>).detail.topics;
       if (!got.includes('*') && !got.some((t) => topics.includes(t))) return;
+      if (!activeRef.current) { missed.current = true; return; }
       if (timer !== undefined) return;                                   // جلب مجدول بالفعل: الأحداث الإضافية تُدمج فيه
       // أول حدث بعد هدوء: بعد 0.3–1.5ث عشوائياً (لا تتزامن عشرات الشاشات)، وما بعده لا يتجاوز مرة كل minGapMs
       const wait = Math.max(300 + Math.random() * 1200, last + minGapMs - Date.now());
-      timer = window.setTimeout(() => { timer = undefined; last = Date.now(); cbRef.current(); }, wait);
+      timer = window.setTimeout(() => { timer = undefined; last = Date.now(); if (activeRef.current) cbRef.current(); else missed.current = true; }, wait);
     };
     window.addEventListener('clotex:live', h);
     return () => { window.removeEventListener('clotex:live', h); window.clearTimeout(timer); };

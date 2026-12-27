@@ -1,3 +1,4 @@
+import { useWorkspaceTabActive } from '../../lib/workspace/tabContext';
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
@@ -22,7 +23,9 @@ export const SideDrawer = ({ title, closeLabel, testId, widthClass = 'max-w-md',
   // على مستوى المستند لا الدرج: زر اختفى بعد ضغطه يُسقط التركيز خارج الدرج، فيبقى Escape يعمل
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const tabActive = useWorkspaceTabActive();
   useEffect(() => {
+    if (!tabActive) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       e.preventDefault();
@@ -30,7 +33,7 @@ export const SideDrawer = ({ title, closeLabel, testId, widthClass = 'max-w-md',
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [tabActive]);
   return createPortal(
     <div className="fixed inset-0 z-[1200] flex bg-slate-950/45" onMouseDown={(e) => {
       // النقرة الثانية من نقر مزدوج فتح الدرج تقع على الخلفية، فلا تغلقه

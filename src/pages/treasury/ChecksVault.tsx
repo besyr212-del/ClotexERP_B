@@ -1,6 +1,6 @@
 import { DateInput } from '../../components/common/DateInput';
 import { useLiveRefresh } from '../../lib/liveSync';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fetchMe } from '../../lib/api/authApi';
 import { canMatrix } from '../../lib/api/checkImagesApi';
@@ -52,6 +52,7 @@ export const ChecksVault: React.FC = () => {
   const { showToast } = useToast();
 
   const [rows, setRows] = useState<CheckDto[]>([]);
+  const radioId = useId();
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [cashboxes, setCashboxes] = useState<CashboxDto[]>([]);
@@ -624,8 +625,8 @@ export const ChecksVault: React.FC = () => {
               {form.checkKind === 'OPENING' && (
                 <fieldset className="space-y-1 text-sm" data-testid="opening-prededucted">
                   <legend className="font-bold text-slate-700">المعالجة المحاسبية (إلزامي) *</legend>
-                  <label className="flex items-start gap-2"><input type="radio" name="opd" checked={form.openingPreDeducted === 'YES'} onChange={() => setForm((f) => ({ ...f, openingPreDeducted: 'YES' }))} /> قيمة الشيك مخصومة مسبقاً من رصيد العميل المستورد</label>
-                  <label className="flex items-start gap-2"><input type="radio" name="opd" checked={form.openingPreDeducted === 'NO'} onChange={() => setForm((f) => ({ ...f, openingPreDeducted: 'NO' }))} /> قيمة الشيك غير مخصومة من رصيد العميل المستورد</label>
+                  <label className="flex items-start gap-2"><input type="radio" name={`${radioId}-opd`} checked={form.openingPreDeducted === 'YES'} onChange={() => setForm((f) => ({ ...f, openingPreDeducted: 'YES' }))} /> قيمة الشيك مخصومة مسبقاً من رصيد العميل المستورد</label>
+                  <label className="flex items-start gap-2"><input type="radio" name={`${radioId}-opd`} checked={form.openingPreDeducted === 'NO'} onChange={() => setForm((f) => ({ ...f, openingPreDeducted: 'NO' }))} /> قيمة الشيك غير مخصومة من رصيد العميل المستورد</label>
                   <p className="text-xs text-slate-600">تسجيل الشيك الافتتاحي لا يؤثر بحد ذاته على رصيد العميل أو الصندوق أو البنك؛ الأثر عند التحصيل أو الارتجاع فقط.</p>
                 </fieldset>
               )}

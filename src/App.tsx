@@ -31,7 +31,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 function hasOpenModal(): boolean {
-  return Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'));
+  return [...document.querySelectorAll('[role="dialog"], [aria-modal="true"]')].some((el) => el.getClientRects().length > 0);
 }
 
 function EscapeBackNavigation() {
@@ -168,6 +168,7 @@ function BrowserBackNavigation() {
 
   return null;
 }
+import { WorkspaceRouter } from './components/workspace/WorkspaceRouter';
 import { DashboardLayout } from './layouts/DashboardLayout';
 import { NavigationManager } from './components/navigation/NavigationManager';
 import { Dashboard } from './pages/Dashboard';
@@ -275,11 +276,156 @@ import { RequireAuth } from './components/RequireAuth';
 import { RequireActivation } from './components/RequireActivation';
 import { StartupConnectionBanner } from './components/electron/StartupConnectionBanner';
 
+/** شاشات البرنامج: كل تبويب عمل يرسمها على مساره الخاص. */
+const screenRoutes = (
+  <>
+    <Route index element={<Dashboard />} />
+
+    {/* Inventory routes */}
+    <Route path="inventory" element={<Inventory />} />
+    <Route path="inventory/create" element={<CreateItem />} />
+    <Route path="inventory/edit/:id" element={<CreateItem />} />
+    <Route path="inventory/intake-dispatch-slips" element={<IntakeDispatchSlips />} />
+    <Route path="inventory/import-audit" element={<ImportAudit />} />
+    <Route path="inventory/taxonomy" element={<TaxonomyManager />} />
+    <Route path="inventory/roll-unit" element={<RollUnitChange />} />
+    <Route path="inventory/movements-log" element={<InventoryMovementsLog />} />
+    <Route path="inventory/yarn" element={<YarnManagement />} />
+    <Route path="inventory/settings" element={<InventorySettings />} />
+    <Route path="inventory/labels" element={<PrintCenter initialTab="labels" />} />
+    <Route path="inventory/roll-cut" element={<RollCut />} />
+    <Route path="inventory/stock-cut" element={<StockCut />} />
+    <Route path="inventory/inspection" element={<InspectionHub />} />
+    <Route path="inventory/cut-dispatches" element={<CutDispatchesList />} />
+    <Route path="inventory/cut-dispatches/:id" element={<CutDispatchDetailPage />} />
+    <Route path="inventory/custom-label" element={<PrintCenter initialTab="custom" />} />
+    <Route path="cartela" element={<CartelaHub initialTab="library" />} />
+    <Route path="cartela/library" element={<CartelaHub initialTab="library" />} />
+    <Route path="cartela/delivery" element={<CartelaHub initialTab="custody" initialCustodyMode="deliver" />} />
+    <Route path="cartela/custody" element={<CartelaHub initialTab="custody" initialCustodyMode="registry" />} />
+    <Route path="cartela/stock" element={<CartelaHub initialTab="stock" />} />
+    <Route path="cartela/colors" element={<CartelaHub initialTab="colors" />} />
+    <Route path="platform" element={<PlatformOverview />} />
+    <Route path="management" element={<BranchManagement />} />
+    <Route path="inventory/cartela" element={<Navigate to="/cartela" replace />} />
+    <Route path="inventory/bulk-pricing" element={<BulkPricing />} />
+    <Route path="inventory/warehouses" element={<Warehouses />} />
+    <Route path="inventory/zones" element={<WarehouseZones />} />
+    <Route path="inventory/stocktake" element={<StocktakeList />} />
+    <Route path="inventory/stocktake/:id" element={<StocktakeDetailPage />} />
+    <Route path="inventory/yarn-classes" element={<Navigate to="/inventory/yarn#yarn-classes" replace />} />
+    <Route path="inventory/transfers" element={<Transfers />} />
+    <Route path="inventory/reservations" element={<StockReservations />} />
+    <Route path="inventory/reservations/new" element={<ReservationForm />} />
+    <Route path="inventory/reservations/:id/edit" element={<ReservationForm />} />
+    <Route path="inventory/depreciation" element={<Depreciation />} />
+    <Route path="inventory/categories" element={<Categories />} />
+    {/* "تعريفات الأقمشة" — hidden from main navigation but reachable by direct URL */}
+    <Route path="inventory/fabric-master-data" element={<FabricMasterData />} />
+    <Route path="inventory/rolls/new" element={<CreateRoll />} />
+    <Route path="inventory/rolls/:id" element={<RollDetails />} />
+    <Route path="inventory/rolls/:id/edit" element={<RollDetails />} />
+    <Route path="inventory/rolls/:id/move" element={<RollDetails />} />
+
+    {/* Purchase import routes */}
+    <Route path="purchases/import-excel" element={<ImportExcel />} />
+    <Route path="purchases/import-batches" element={<ImportBatches />} />
+    <Route path="purchases/receiving" element={<PurchaseReceiving />} />
+    <Route path="purchases/receiving/receive" element={<PurchaseReceiveLine />} />
+    <Route path="purchases/operating-warehouses" element={<OperatingWarehouses />} />
+    <Route path="purchases/new-invoice" element={<PurchaseInvoiceCreate />} />
+    <Route path="purchases/external-jobs" element={<ExternalJobs />} />
+    <Route path="purchases/external-billing" element={<ExternalBilling />} />
+    <Route path="purchases/external-legacy-receipt" element={<LegacyExternalReceipt />} />
+    <Route path="purchases/external-yarn-jobs" element={<ExternalYarnJobs />} />
+    <Route path="purchases/external-sell-buy" element={<ExternalSellBuy />} />
+    <Route path="purchases/external-compensations" element={<ExternalCompensations />} />
+    <Route path="purchases/external-services" element={<ExternalServicesSettings />} />
+    <Route path="purchases/external-jobs/processing/new" element={<ExternalJobProcessingNew />} />
+    <Route path="purchases/intake-operations" element={<IntakeOperationsList />} />
+    <Route path="purchases/intake-operations/new" element={<IntakeOperationNew />} />
+    <Route path="purchases/intake-operations/:id" element={<IntakeOperationReview />} />
+    <Route path="purchases/external-job-matching" element={<ExternalJobMatching />} />
+    <Route path="purchases/external-jobs/:id" element={<ExternalJobReceipt />} />
+
+    {/* Label printing routes */}
+    <Route path="inventory/print-jobs" element={<PrintCenter initialTab="history" initialHistoryView="jobs" />} />
+    <Route path="inventory/print-log" element={<PrintCenter initialTab="history" initialHistoryView="log" />} />
+
+    <Route path="invoices/sales" element={<Sales />} />
+    <Route path="invoices/sales/new" element={<InvoiceForm />} />
+    <Route path="invoices/sales/:id/edit" element={<InvoiceForm />} />
+    <Route path="invoices/purchases" element={<Purchases />} />
+    <Route path="invoices/purchases/new" element={<InvoiceForm />} />
+    <Route path="invoices/purchases/:id/edit" element={<InvoiceForm />} />
+    <Route path="invoices/exchange" element={<Navigate to="/invoices/sales" replace />} />
+    <Route path="invoices/returns" element={<ReturnInvoices />} />
+    <Route path="invoices/returns/new" element={<ReturnForm />} />
+    <Route path="invoices/returns/:id/edit" element={<ReturnForm />} />
+    <Route path="invoices/statement" element={<InvoiceStatement />} />
+    <Route path="invoices/statement/:id" element={<InvoiceStatement />} />
+
+    <Route path="orders" element={<CustomerOrdersPage />} />
+    <Route path="samples" element={<SamplesPage />} />
+    <Route path="samples/work" element={<SampleWorkspacesPage />} />
+    <Route path="samples/work/direct" element={<DirectMfgPage />} />
+    <Route path="samples/work/:ws" element={<SampleWorkspacesPage />} />
+
+    <Route path="treasury" element={<Safes />} />
+    <Route path="treasury/safes" element={<Safes />} />
+    <Route path="treasury/checks-vault" element={<ChecksVault />} />
+    <Route path="treasury/log" element={<TreasuryLog />} />
+    <Route path="treasury/profit-details" element={<ProfitDetails />} />
+    <Route path="treasury/settings" element={<TreasurySettings />} />
+
+    <Route path="bonds/payment" element={<PaymentBonds />} />
+    <Route path="bonds/collection" element={<CollectionBonds />} />
+    <Route path="bonds/records" element={<BondRecords />} />
+    <Route path="bonds/records/:id" element={<BondDetails />} />
+
+    <Route path="salaries" element={<Salaries />} />
+    <Route path="hr" element={<HrHome />} />
+    <Route path="inventory-hub" element={<InventoryHub />} />
+    <Route path="permissions" element={<Permissions />} />
+    <Route path="approvals-center" element={<ApprovalSettings />} />
+    <Route path="accounting-period-lock" element={<AccountingPeriodLock />} />
+    <Route path="hr/annual-reports" element={<HrAnnualReports />} />
+    <Route path="hr/employees" element={<Employees />} />
+    <Route path="hr/attendance" element={<Attendance />} />
+    <Route path="hr/monthly-review" element={<MonthlyAttendanceReview />} />
+    <Route path="salaries/log" element={<PayrollSalaryLog />} />
+    <Route path="reports" element={<ReportsCenter />} />
+
+    <Route path="customers" element={<Customers />} />
+    <Route path="customers/log" element={<CustomersLog />} />
+    <Route path="customers/statement" element={<CustomerStatement />} />
+    <Route path="customers/balances" element={<PartyBalancesPage kind="customers" />} />
+    <Route path="suppliers" element={<Suppliers />} />
+    <Route path="suppliers/log" element={<SuppliersLog />} />
+    <Route path="suppliers/statement" element={<SupplierStatement />} />
+    <Route path="suppliers/:id/external" element={<SupplierExternalFile />} />
+    <Route path="suppliers/balances" element={<PartyBalancesPage kind="suppliers" />} />
+
+    <Route path="expenses" element={<Expenses />} />
+
+    <Route path="chart-of-accounts" element={<ChartOfAccounts />} />
+    <Route path="custody" element={<Custody />} />
+    <Route path="accounting-reports" element={<AccountingReports />} />
+    <Route path="balance-sheet" element={<BalanceSheet />} />
+    <Route path="journal" element={<Journal />} />
+    <Route path="manufacturing" element={<Manufacturing />} />
+    <Route path="partners" element={<Partners />} />
+    <Route path="settings" element={<SystemSettings />} />
+    <Route path="settings/desktop" element={<DesktopSettings />} />
+  </>
+);
+
 export default function App() {
   return (
     <ThemeApplier>
       <StartupConnectionBanner />
       <RouterComponent>
+        <WorkspaceRouter>
         <BrowserBackNavigation />
         <EscapeBackNavigation />
         <NavigationManager />
@@ -287,155 +433,17 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/share/order/:token" element={<PublicOrderStatus />} />
           <Route
-            path="/"
+            path="/*"
             element={
               <RequireAuth>
                 <RequireActivation>
-                  <DashboardLayout />
+                  <DashboardLayout routes={screenRoutes} />
                 </RequireActivation>
               </RequireAuth>
             }
-          >
-            <Route index element={<Dashboard />} />
-
-            {/* Inventory routes */}
-            <Route path="inventory" element={<Inventory />} />
-            <Route path="inventory/create" element={<CreateItem />} />
-            <Route path="inventory/edit/:id" element={<CreateItem />} />
-            <Route path="inventory/intake-dispatch-slips" element={<IntakeDispatchSlips />} />
-            <Route path="inventory/import-audit" element={<ImportAudit />} />
-            <Route path="inventory/taxonomy" element={<TaxonomyManager />} />
-            <Route path="inventory/roll-unit" element={<RollUnitChange />} />
-            <Route path="inventory/movements-log" element={<InventoryMovementsLog />} />
-            <Route path="inventory/yarn" element={<YarnManagement />} />
-            <Route path="inventory/settings" element={<InventorySettings />} />
-            <Route path="inventory/labels" element={<PrintCenter initialTab="labels" />} />
-            <Route path="inventory/roll-cut" element={<RollCut />} />
-            <Route path="inventory/stock-cut" element={<StockCut />} />
-            <Route path="inventory/inspection" element={<InspectionHub />} />
-            <Route path="inventory/cut-dispatches" element={<CutDispatchesList />} />
-            <Route path="inventory/cut-dispatches/:id" element={<CutDispatchDetailPage />} />
-            <Route path="inventory/custom-label" element={<PrintCenter initialTab="custom" />} />
-            <Route path="cartela" element={<CartelaHub initialTab="library" />} />
-            <Route path="cartela/library" element={<CartelaHub initialTab="library" />} />
-            <Route path="cartela/delivery" element={<CartelaHub initialTab="custody" initialCustodyMode="deliver" />} />
-            <Route path="cartela/custody" element={<CartelaHub initialTab="custody" initialCustodyMode="registry" />} />
-            <Route path="cartela/stock" element={<CartelaHub initialTab="stock" />} />
-            <Route path="cartela/colors" element={<CartelaHub initialTab="colors" />} />
-            <Route path="platform" element={<PlatformOverview />} />
-            <Route path="management" element={<BranchManagement />} />
-            <Route path="inventory/cartela" element={<Navigate to="/cartela" replace />} />
-            <Route path="inventory/bulk-pricing" element={<BulkPricing />} />
-            <Route path="inventory/warehouses" element={<Warehouses />} />
-            <Route path="inventory/zones" element={<WarehouseZones />} />
-            <Route path="inventory/stocktake" element={<StocktakeList />} />
-            <Route path="inventory/stocktake/:id" element={<StocktakeDetailPage />} />
-            <Route path="inventory/yarn-classes" element={<Navigate to="/inventory/yarn#yarn-classes" replace />} />
-            <Route path="inventory/transfers" element={<Transfers />} />
-            <Route path="inventory/reservations" element={<StockReservations />} />
-            <Route path="inventory/reservations/new" element={<ReservationForm />} />
-            <Route path="inventory/reservations/:id/edit" element={<ReservationForm />} />
-            <Route path="inventory/depreciation" element={<Depreciation />} />
-            <Route path="inventory/categories" element={<Categories />} />
-            {/* "تعريفات الأقمشة" — hidden from main navigation but reachable by direct URL */}
-            <Route path="inventory/fabric-master-data" element={<FabricMasterData />} />
-            <Route path="inventory/rolls/new" element={<CreateRoll />} />
-            <Route path="inventory/rolls/:id" element={<RollDetails />} />
-            <Route path="inventory/rolls/:id/edit" element={<RollDetails />} />
-            <Route path="inventory/rolls/:id/move" element={<RollDetails />} />
-
-            {/* Purchase import routes */}
-            <Route path="purchases/import-excel" element={<ImportExcel />} />
-            <Route path="purchases/import-batches" element={<ImportBatches />} />
-            <Route path="purchases/receiving" element={<PurchaseReceiving />} />
-            <Route path="purchases/receiving/receive" element={<PurchaseReceiveLine />} />
-            <Route path="purchases/operating-warehouses" element={<OperatingWarehouses />} />
-            <Route path="purchases/new-invoice" element={<PurchaseInvoiceCreate />} />
-            <Route path="purchases/external-jobs" element={<ExternalJobs />} />
-            <Route path="purchases/external-billing" element={<ExternalBilling />} />
-            <Route path="purchases/external-legacy-receipt" element={<LegacyExternalReceipt />} />
-            <Route path="purchases/external-yarn-jobs" element={<ExternalYarnJobs />} />
-            <Route path="purchases/external-sell-buy" element={<ExternalSellBuy />} />
-            <Route path="purchases/external-compensations" element={<ExternalCompensations />} />
-            <Route path="purchases/external-services" element={<ExternalServicesSettings />} />
-            <Route path="purchases/external-jobs/processing/new" element={<ExternalJobProcessingNew />} />
-            <Route path="purchases/intake-operations" element={<IntakeOperationsList />} />
-            <Route path="purchases/intake-operations/new" element={<IntakeOperationNew />} />
-            <Route path="purchases/intake-operations/:id" element={<IntakeOperationReview />} />
-            <Route path="purchases/external-job-matching" element={<ExternalJobMatching />} />
-            <Route path="purchases/external-jobs/:id" element={<ExternalJobReceipt />} />
-
-            {/* Label printing routes */}
-            <Route path="inventory/print-jobs" element={<PrintCenter initialTab="history" initialHistoryView="jobs" />} />
-            <Route path="inventory/print-log" element={<PrintCenter initialTab="history" initialHistoryView="log" />} />
-
-            <Route path="invoices/sales" element={<Sales />} />
-            <Route path="invoices/sales/new" element={<InvoiceForm />} />
-            <Route path="invoices/sales/:id/edit" element={<InvoiceForm />} />
-            <Route path="invoices/purchases" element={<Purchases />} />
-            <Route path="invoices/purchases/new" element={<InvoiceForm />} />
-            <Route path="invoices/purchases/:id/edit" element={<InvoiceForm />} />
-            <Route path="invoices/exchange" element={<Navigate to="/invoices/sales" replace />} />
-            <Route path="invoices/returns" element={<ReturnInvoices />} />
-            <Route path="invoices/returns/new" element={<ReturnForm />} />
-            <Route path="invoices/returns/:id/edit" element={<ReturnForm />} />
-            <Route path="invoices/statement" element={<InvoiceStatement />} />
-            <Route path="invoices/statement/:id" element={<InvoiceStatement />} />
-
-            <Route path="orders" element={<CustomerOrdersPage />} />
-            <Route path="samples" element={<SamplesPage />} />
-            <Route path="samples/work" element={<SampleWorkspacesPage />} />
-            <Route path="samples/work/direct" element={<DirectMfgPage />} />
-            <Route path="samples/work/:ws" element={<SampleWorkspacesPage />} />
-
-            <Route path="treasury" element={<Safes />} />
-            <Route path="treasury/safes" element={<Safes />} />
-            <Route path="treasury/checks-vault" element={<ChecksVault />} />
-            <Route path="treasury/log" element={<TreasuryLog />} />
-            <Route path="treasury/profit-details" element={<ProfitDetails />} />
-            <Route path="treasury/settings" element={<TreasurySettings />} />
-
-            <Route path="bonds/payment" element={<PaymentBonds />} />
-            <Route path="bonds/collection" element={<CollectionBonds />} />
-            <Route path="bonds/records" element={<BondRecords />} />
-            <Route path="bonds/records/:id" element={<BondDetails />} />
-
-            <Route path="salaries" element={<Salaries />} />
-            <Route path="hr" element={<HrHome />} />
-            <Route path="inventory-hub" element={<InventoryHub />} />
-            <Route path="permissions" element={<Permissions />} />
-            <Route path="approvals-center" element={<ApprovalSettings />} />
-            <Route path="accounting-period-lock" element={<AccountingPeriodLock />} />
-            <Route path="hr/annual-reports" element={<HrAnnualReports />} />
-            <Route path="hr/employees" element={<Employees />} />
-            <Route path="hr/attendance" element={<Attendance />} />
-            <Route path="hr/monthly-review" element={<MonthlyAttendanceReview />} />
-            <Route path="salaries/log" element={<PayrollSalaryLog />} />
-            <Route path="reports" element={<ReportsCenter />} />
-
-            <Route path="customers" element={<Customers />} />
-            <Route path="customers/log" element={<CustomersLog />} />
-            <Route path="customers/statement" element={<CustomerStatement />} />
-            <Route path="customers/balances" element={<PartyBalancesPage kind="customers" />} />
-            <Route path="suppliers" element={<Suppliers />} />
-            <Route path="suppliers/log" element={<SuppliersLog />} />
-            <Route path="suppliers/statement" element={<SupplierStatement />} />
-            <Route path="suppliers/:id/external" element={<SupplierExternalFile />} />
-            <Route path="suppliers/balances" element={<PartyBalancesPage kind="suppliers" />} />
-
-            <Route path="expenses" element={<Expenses />} />
-
-            <Route path="chart-of-accounts" element={<ChartOfAccounts />} />
-            <Route path="custody" element={<Custody />} />
-            <Route path="accounting-reports" element={<AccountingReports />} />
-            <Route path="balance-sheet" element={<BalanceSheet />} />
-            <Route path="journal" element={<Journal />} />
-            <Route path="manufacturing" element={<Manufacturing />} />
-            <Route path="partners" element={<Partners />} />
-            <Route path="settings" element={<SystemSettings />} />
-            <Route path="settings/desktop" element={<DesktopSettings />} />
-          </Route>
+          />
         </Routes>
+        </WorkspaceRouter>
       </RouterComponent>
     </ThemeApplier>
   );

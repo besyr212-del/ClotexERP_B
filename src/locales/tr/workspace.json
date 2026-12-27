@@ -1,0 +1,13 @@
+{
+  "home": "Ana sayfa",
+  "screen": "Ekran",
+  "openScreens": "Açık ekranlar",
+  "closeList": "Listeyi kapat",
+  "add": "Başka ekran aç",
+  "close": "Kapat: {{title}}",
+  "unsaved": "Kaydedilmemiş değişiklik var",
+  "full": "Açık sekmelerin hepsinde giriş var. Birini kapatıp ekranı yeniden açın.",
+  "recycled": "Sekmeler doldu; değişiklik içermeyen en eski sekme kapatıldı: {{title}}",
+  "busy": "Bu belge açık ve kaydedilmemiş değişiklik içeriyor. Kaydedin veya sekmesini kapatın, sonra yeniden deneyin.",
+  "leaveAll": "Açık ekranlarda kaydedilmemiş girişler var. Çıkıp bunları kaybetmek istiyor musunuz?"
+}

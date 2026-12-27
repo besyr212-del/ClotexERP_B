@@ -25,11 +25,11 @@ const SECONDARY_BTN =
 const fmt = (value: number) =>
   value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const Num = ({ children, className = '' }: { children: React.ReactNode; className?: string }) => (
+export const Num = ({ children, className = '' }: { children: React.ReactNode; className?: string }) => (
   <bdi dir="ltr" className={`tabular-nums ${className}`}>{children}</bdi>
 );
 
-const UnitBadge = ({ unit }: { unit: 'meter' | 'yard' | 'kg' }) => {
+export const UnitBadge = ({ unit }: { unit: 'meter' | 'yard' | 'kg' }) => {
   const { t } = useTranslation('invoices');
   return (
     <span className={`shrink-0 rounded-md px-2 py-0.5 text-sm font-bold ${unit === 'kg' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>
@@ -546,8 +546,9 @@ export const EntrySection = ({ title, hint, hasValue, testId, boxed = false, chi
 // ── الشريط السفلي ────────────────────────────────────────────────────────────
 
 const BAR_HEIGHT_VAR = '--page-bottom-bar';
+let barOwner: HTMLElement | null = null;
 
-export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, currency, showPrices, payment, primaryLabel, onPrimary, onDraft, disabled, busyLabel }: {
+export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, currency, showPrices, payment, primaryLabel, onPrimary, onDraft, disabled, busyLabel, alwaysKilos = false }: {
   rollCount: number;
   meters: number;
   kilos: number;
@@ -564,6 +565,8 @@ export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, cur
   onDraft?: () => void;
   disabled: boolean;
   busyLabel: string;
+  /** شاشة تُدخَل فيها الوحدتان: يبقى الكيلو ظاهراً ولو كان صفراً. */
+  alwaysKilos?: boolean;
 }) => {
   const { t } = useTranslation('invoices');
   const ref = useRef<HTMLDivElement>(null);
@@ -573,20 +576,32 @@ export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, cur
     const el = ref.current;
     if (!el) return undefined;
     const root = document.documentElement;
-    const sync = () => root.style.setProperty(BAR_HEIGHT_VAR, `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    // شاشة تبويب مخفي ارتفاع شريطها صفر: تترك المقاس للشاشة الظاهرة
+    const sync = () => {
+      const height = Math.ceil(el.getBoundingClientRect().height);
+      if (height > 0) {
+        barOwner = el;
+        root.style.setProperty(BAR_HEIGHT_VAR, `${height}px`);
+      } else release();
+    };
+    const release = () => {
+      if (barOwner !== el) return;
+      barOwner = null;
+      root.style.removeProperty(BAR_HEIGHT_VAR);
+    };
     sync();
     const observer = new ResizeObserver(sync);
     observer.observe(el);
     return () => {
       observer.disconnect();
-      root.style.removeProperty(BAR_HEIGHT_VAR);
+      release();
     };
   }, []);
 
   const figures: Array<[string, string, string]> = [
     ['rolls', t('entry.rollsTitle'), rollCount.toLocaleString('en-US')],
     ['meters', t('entry.meters'), fmt(meters)],
-    ...(kilos > 0 ? [['kilos', t('entry.kilos'), fmt(kilos)] as [string, string, string]] : []),
+    ...(alwaysKilos || kilos > 0 ? [['kilos', t('entry.kilos'), fmt(kilos)] as [string, string, string]] : []),
     ...(showPrices ? [['total', t('entry.total', { currency }), fmt(total)] as [string, string, string]] : []),
     ...(showPrices && remaining != null ? [['remaining', t('entry.remaining'), fmt(remaining)] as [string, string, string]] : []),
   ];

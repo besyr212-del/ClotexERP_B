@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, Building2, KeyRound, Loader2, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { confirmLeaveAll } from '../lib/smartBack';
+import { setUnloadApproved } from '../lib/workspace/dirtyTabs';
 import { fetchMe, switchCompanyApi } from '../lib/api/authApi';
 import { applyCompanyDefaultLanguage } from '../i18n/applyCompanyLanguage';
 import { fetchOverview } from '../lib/api/managementApi';
@@ -68,9 +70,11 @@ export function PlatformOverview() {
 
   const goBranch = async (id: string, to: string) => {
     if (id === currentId) { window.location.assign(to); return; }
+    if (!confirmLeaveAll()) return;
     setSwitching(id);
+    setUnloadApproved(true);
     try { const u = await switchCompanyApi(id); await applyCompanyDefaultLanguage(u.companyDefaultLanguage); window.location.assign(to); }
-    catch (e) { setError(errMsg(e)); setSwitching(''); }
+    catch (e) { setUnloadApproved(false); setError(errMsg(e)); setSwitching(''); }
   };
 
   if (isPlatform === false) return <p role="alert" className="mx-auto mt-16 max-w-md rounded-2xl border border-rose-200 bg-rose-50 p-8 text-center font-bold text-rose-800">هذه اللوحة لمالك المنصة فقط.</p>;

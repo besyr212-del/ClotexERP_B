@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { captureNow, getSnap, restoreSnap } from '../../lib/navState';
+import { activeDirtyTab } from '../../lib/workspace/dirtyTabs';
+import { activePane } from '../../lib/workspace/tabContext';
+import { EDIT_ROUTE, workspace } from '../../lib/workspace/workspaceStore';
 import { closeTopModal, confirmLeave, findTopModal, guardState, isDirty, setGenericDirty } from '../../lib/smartBack';
 
-/** شاشات الإدخال/التعديل: أي تعديل بيد المستخدم فيها يُعدّ «غير محفوظ» حتى الحفظ أو المغادرة. */
-const EDIT_ROUTE = /(^|\/)(new|edit|create|new-invoice)(\/|$)|\/edit$|\/move$|\/receive$/;
 const SAVE_LABEL = /(حفظ|تأكيد|اعتماد|إرسال|ارسال|إصدار|تسجيل|إنشاء|ترحيل|save|submit|confirm|kaydet|onayla)/i;
 const SEARCHY = /(search|بحث|filter|فلتر|q$)/i;
 
@@ -64,9 +65,10 @@ export function NavigationManager() {
     keyRef.current = location.key; pathRef.current = location.pathname;
     quietUntil.current = Date.now() + 500;
     if (pathChanged) navLock.current = Date.now() + 450; // النقرة الثانية من النقر المزدوج لا تصل للشاشة الجديدة
-    if (pathChanged) setGenericDirty(false);
     guardState.lastIdx = window.history.state?.idx ?? 0;
     cancelRestore.current?.(); cancelRestore.current = null;
+    if (workspace.get().change === 'switch') return;                      // الشاشة نفسها ظهرت من جديد: تمريرها وتعديلاتها كما تُركت
+    if (pathChanged) setGenericDirty(false);
     if (navType === 'POP') {
       const snap = getSnap(location.key);
       if (snap) cancelRestore.current = restoreSnap(snap);
@@ -127,7 +129,7 @@ export function NavigationManager() {
       const row = rowOf(e.target); if (!row || interactiveIn(e.target, row)) return;
       if (!isClickRow(row)) return;
       e.stopPropagation(); lastTarget = e.target as Element;
-      document.querySelectorAll('[data-nav-selected]').forEach((r) => { if (r !== row) r.removeAttribute('data-nav-selected'); });
+      activePane()?.querySelectorAll('[data-nav-selected]').forEach((r) => { if (r !== row) r.removeAttribute('data-nav-selected'); });
       row.setAttribute('data-nav-selected', '1');
     };
     window.addEventListener('click', onClickCapture, true);
@@ -135,14 +137,15 @@ export function NavigationManager() {
     const onAnchor = (e: MouseEvent) => {
       if (!e.isTrusted || !isDirty()) return;
       const a = (e.target as Element).closest?.('a[href]') as HTMLAnchorElement | null;
-      if (!a || a.target === '_blank' || !(a.getAttribute('href') || '').startsWith('/')) return;
+      // روابط القوائم خارج الشاشة تفتح في تبويب آخر، فلا تُفقد الشاشة
+      if (!a || !a.closest('[data-ws-pane]') || a.target === '_blank' || !(a.getAttribute('href') || '').startsWith('/')) return;
       if (!confirmLeave()) { e.preventDefault(); e.stopPropagation(); }
     };
     window.addEventListener('click', onAnchor, true);
     const onClick = (e: MouseEvent) => {
       const row = rowOf(e.target); if (!row) return;
       const interactive = interactiveIn(e.target, row);
-      document.querySelectorAll('[data-nav-selected]').forEach((r) => { if (r !== row) r.removeAttribute('data-nav-selected'); });
+      activePane()?.querySelectorAll('[data-nav-selected]').forEach((r) => { if (r !== row) r.removeAttribute('data-nav-selected'); });
       if (!interactive) row.setAttribute('data-nav-selected', '1');
       // الهاتف: لمسة على خلية رقم المستند تفتحه
       if (!interactive && coarse() && row.hasAttribute('data-open-path')) { open(row); return; }
@@ -185,17 +188,17 @@ export function NavigationManager() {
       setGenericDirty(true);
     };
     // الحفظ: لا نُسقط التحذير بمجرد الضغط؛ نسقطه فقط عند نجاح طلب كتابة بعد الضغط (فشل الحفظ يُبقيه).
-    let saveClickAt = 0;
+    let saveClickAt = 0; let saveTab = '';
     const onSave = (e: MouseEvent) => {
       if (!e.isTrusted) return;
       const b = (e.target as Element).closest?.('button'); if (!b) return;
-      if (SAVE_LABEL.test((b.textContent || '').trim()) || b.getAttribute('type') === 'submit') saveClickAt = Date.now();
+      if (SAVE_LABEL.test((b.textContent || '').trim()) || b.getAttribute('type') === 'submit') { saveClickAt = Date.now(); saveTab = activeDirtyTab(); }
     };
     const onWrite = (e: Event) => {
       const d = (e as CustomEvent<{ ok: boolean; path: string }>).detail;
       if (!d?.ok || !saveClickAt || Date.now() - saveClickAt > 30000) return;
       if (/entry-drafts|quick-access|dashboard-layout|presence|chat|live/.test(d.path)) return; // كتابات خلفية لا تُعدّ حفظاً
-      saveClickAt = 0; setGenericDirty(false);
+      saveClickAt = 0; setGenericDirty(false, saveTab);
     };
     window.addEventListener('clotex:api-write', onWrite);
     document.addEventListener('input', onEdit, true); document.addEventListener('change', onEdit, true); document.addEventListener('click', onSave, true);

@@ -1,3 +1,4 @@
+import { useWorkspaceTabActive } from '../../lib/workspace/tabContext';
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 
@@ -8,11 +9,13 @@ import { X } from 'lucide-react';
 export const ClotexModal: React.FC<{
   title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; maxWidth?: string; testId?: string;
 }> = ({ title, onClose, children, footer, maxWidth = 'max-w-md', testId }) => {
+  const tabActive = useWorkspaceTabActive();
   useEffect(() => {
+    if (!tabActive) return;
     const h = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
     window.addEventListener('keydown', h, true);
     return () => window.removeEventListener('keydown', h, true);
-  }, [onClose]);
+  }, [onClose, tabActive]);
   return (
     <div className="fixed inset-0 z-[1300] flex items-end justify-center bg-slate-950/50 backdrop-blur-sm sm:items-center sm:p-4" dir="rtl" data-testid={testId} role="dialog" aria-modal="true" aria-label={title}
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>

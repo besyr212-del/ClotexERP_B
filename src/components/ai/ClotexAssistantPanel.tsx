@@ -148,6 +148,7 @@ export function ClotexAssistantPanel({ open, onClose }: Props) {
   const panel = (
     <>
       <div
+        data-ws-global=""
         className="fixed inset-0 z-[200] bg-black/30 backdrop-blur-[1px] md:bg-transparent md:backdrop-blur-none"
         onClick={onClose}
         aria-hidden
@@ -156,6 +157,7 @@ export function ClotexAssistantPanel({ open, onClose }: Props) {
         dir="rtl"
         role="dialog"
         aria-label="مساعد CLOTEX"
+        data-ws-global=""
         className="fixed z-[201] flex flex-col overflow-hidden border border-[var(--border-default)] bg-[var(--surface-header)] shadow-2xl
           inset-x-0 bottom-0 max-h-[88vh] rounded-t-2xl
           md:inset-x-auto md:bottom-auto md:start-auto md:end-4 md:top-[4.5rem] md:h-[min(640px,calc(100vh-5.5rem))] md:w-[min(420px,calc(100vw-2rem))] md:rounded-2xl"

@@ -1,3 +1,4 @@
+import { byIdInPane } from '../lib/workspace/tabContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveRefresh } from '../lib/liveSync';
 import { PricingStateBadge, PricingStateFilter, type PurchasePricingFilter } from '../components/common/PricingState';
@@ -165,7 +166,7 @@ export const Purchases = () => {
     if (inPage) {
       setDeepInvoiceHeader(null);
       setPricingOpenId(targetId);
-      window.setTimeout(() => document.getElementById(`purchase-row-${targetId}`)?.scrollIntoView({ block: 'center' }), 50);
+      window.setTimeout(() => byIdInPane(`purchase-row-${targetId}`)?.scrollIntoView({ block: 'center' }), 50);
       return;
     }
     if (piLoading) return;

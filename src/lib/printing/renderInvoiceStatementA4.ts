@@ -543,7 +543,9 @@ export function renderInvoiceStatementA4Html(opts: {
     const [sold, returned] = line.unit === 'kg' ? [line.kg, line.returnedKg] : [line.meters, line.returnedMeters];
     return sum + (sold > 0 ? line.total * Math.min(1, returned / sold) : 0);
   }, 0);
-  const returnedShareAmount = returnedAmountAll > 0.0001 && totalAmountAll > 0.0001
+  // المبلغ المرحّل للمرتجعات المؤكدة هو ما خُصم فعلاً من حساب الزبون؛ التقدير من البنود فقط حين لا يصلنا
+  const postedReturns = Number(invoice.returnedAmount ?? 0) || 0;
+  const returnedShareAmount = postedReturns > 0.0001 ? postedReturns : returnedAmountAll > 0.0001 && totalAmountAll > 0.0001
     ? Math.round((invoiceFinalTotal * Math.min(1, returnedAmountAll / totalAmountAll)) * 100) / 100
     : 0;
   const netAfterReturnsTotal = Math.max(0, Math.round((invoiceFinalTotal - returnedShareAmount) * 100) / 100);

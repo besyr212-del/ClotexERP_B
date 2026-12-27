@@ -1,3 +1,4 @@
+import { byIdInPane } from '../../lib/workspace/tabContext';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { DateInput } from '../../components/common/DateInput';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
@@ -536,7 +537,7 @@ export const ImportExcel = () => {
               <label className="text-sm font-bold text-slate-700">{t('step1.excelFileLabel')} <span className="text-rose-500">*</span></label>
               <div className={`relative border-2 border-dashed rounded-xl p-8 text-center transition cursor-pointer
                 ${selectedFile ? 'border-emerald-300 bg-emerald-50' : 'border-slate-300 hover:border-indigo-400 hover:bg-indigo-50/30'}`}
-                onClick={() => document.getElementById('excel-file-input')?.click()}
+                onClick={() => byIdInPane('excel-file-input')?.click()}
               >
                 <input id="excel-file-input" type="file" accept=".xlsx,.xls" onChange={handleFileChange} className="hidden" />
                 {selectedFile ? (

@@ -244,6 +244,7 @@ export function mapSalesInvoiceDetailToInvoice(data: {
     paymentStatus: paymentFromHeader(h),
     documentStatus: normalizeDocumentStatus(h.document_status),
     items: data.lines.map(mapLineToInvoiceItem),
+    returnedAmount: numFromDb(h.returned_amount),
   };
 }
 
@@ -287,7 +288,7 @@ export function mapPurchaseInvoiceDetailToInvoice(data: {
   };
 }
 
-export type ListedSaleInvoice = Invoice & { returnedAmount?: number; workflowState?: 'DRAFT' | 'RESERVED' | 'SENT' | 'PROCESSING' | 'PRICED' | 'DELIVERED' | 'APPROVED' | null; reservationId?: string | null; reservationNo?: string | null; sentAt?: string | null; sentByName?: string | null; partyLabel?: string; needsPricing?: boolean; pricingState?: 'WAITING' | 'PARTIAL' | 'FULL' | 'APPROVED' | null; moneyHidden?: boolean };
+export type ListedSaleInvoice = Invoice & { workflowState?: 'DRAFT' | 'RESERVED' | 'SENT' | 'PROCESSING' | 'PRICED' | 'DELIVERED' | 'APPROVED' | null; reservationId?: string | null; reservationNo?: string | null; sentAt?: string | null; sentByName?: string | null; partyLabel?: string; needsPricing?: boolean; pricingState?: 'WAITING' | 'PARTIAL' | 'FULL' | 'APPROVED' | null; moneyHidden?: boolean };
 
 export function mapSalesListRowToInvoice(row: Record<string, unknown>): ListedSaleInvoice {
   const cn = row.customer_name != null ? String(row.customer_name).trim() : '';

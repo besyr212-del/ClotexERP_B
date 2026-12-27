@@ -88,6 +88,8 @@ assert.deepEqual(summary.totals, {
   returnedMeters: 0,
   netMeters: 1172.7,
   totalKg: 160.5,
+  returnedKg: 0,
+  netKg: 160.5,
   soldKg: 0,
   totalAmount: 2662.9,
 });
@@ -112,7 +114,7 @@ const withReturns = calculateFabricInvoiceSummary([
     lengthMeters: 200,
     weightKg: 30,
     pricePerMeter: 2,
-    returnedQuantity: 50, // partially returned roll — still counts as a "returned" line
+    returnedQuantity: 50, // partially returned roll: part of it stays with the customer, so it is not a returned roll
   },
   {
     materialName: 'LONDRA',
@@ -129,15 +131,15 @@ const withReturns = calculateFabricInvoiceSummary([
 const londraReturns = withReturns.groups.find((group) => group.materialName === 'LONDRA');
 assert.ok(londraReturns);
 assert.equal(londraReturns.rollCount, 3);
-assert.equal(londraReturns.returnedRollCount, 2);
-assert.equal(londraReturns.netRollCount, 1);
+assert.equal(londraReturns.returnedRollCount, 1);
+assert.equal(londraReturns.netRollCount, 2);
 assert.equal(londraReturns.totalMeters, 350);
 assert.equal(londraReturns.returnedMeters, 150);
 assert.equal(londraReturns.netMeters, 200);
 
 assert.equal(withReturns.totals.rollCount, 3);
-assert.equal(withReturns.totals.returnedRollCount, 2);
-assert.equal(withReturns.totals.netRollCount, 1);
+assert.equal(withReturns.totals.returnedRollCount, 1);
+assert.equal(withReturns.totals.netRollCount, 2);
 assert.equal(withReturns.totals.totalMeters, 350);
 assert.equal(withReturns.totals.returnedMeters, 150);
 assert.equal(withReturns.totals.netMeters, 200);

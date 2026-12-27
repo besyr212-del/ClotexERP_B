@@ -1,3 +1,4 @@
+import { useWorkspaceTabActive } from '../../lib/workspace/tabContext';
 import { displayItemCode } from '../../lib/importDisplay';
 import { BarcodeScanButton } from '../common/BarcodeScanner';
 import { BulkInquiryModal } from './BulkInquiryModal';
@@ -486,15 +487,17 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     return () => window.clearTimeout(timer);
   }, [query, open, runSearch]);
 
+  const tabActive = useWorkspaceTabActive();
   useEffect(() => {
     if (!open) return;
     inputRef.current?.focus();
+    if (!tabActive) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, tabActive]);
 
   useEffect(() => {
     if (open) return;
