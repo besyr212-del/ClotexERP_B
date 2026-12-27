@@ -312,6 +312,7 @@
   "entry.scanUnsupported": "Bu QR kodu desteklenmiyor",
   "entry.scanConnection": "Bağlantı nedeniyle {{barcode}} kontrol edilemedi, tekrar tarayın",
   "entry.scanWhileSaving": "Fatura kaydediliyor, {{barcode}} barkodunu kayıttan sonra tekrar tarayın",
+  "entry.scanModeChanged": "Tarama sırasında satış türü değişti, {{barcode}} eklenmedi",
   "entry.scanMoreRefusals": "ve {{n}} tane daha",
   "entry.scanClearRefusals": "Reddedilenleri gizle",
   "entry.bulk": "Toplu giriş",

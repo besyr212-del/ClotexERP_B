@@ -137,11 +137,12 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
           />
           <BarcodeScanButton
             mode="batch"
+            disabled={disabled}
             onDetect={async (code) => {
               const outcome = await scan(code);
               return { ok: outcome.ok, message: outcome.message, meters: outcome.meters };
             }}
-            className="inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-[9px] border border-[#E5E3EB] bg-white text-[#54349A] hover:bg-[#F1EDFA]"
+            className="inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-[9px] border border-[#E5E3EB] bg-white text-[#54349A] hover:bg-[#F1EDFA] disabled:opacity-50"
           />
           <button
             type="button"

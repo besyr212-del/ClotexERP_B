@@ -724,6 +724,9 @@ export const InvoiceForm = () => {
   const scanFieldUsedRef = useRef(false);
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  // نوع البيع الحالي لحظة وصول رد المسح، لا لحظة إرساله
+  const mixedFabricRef = useRef(isMixedFabric);
+  mixedFabricRef.current = isMixedFabric;
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [scanMessage, setScanMessage] = useState('');
@@ -2355,6 +2358,8 @@ export const InvoiceForm = () => {
     if (!roll && rollQr?.barcode) roll = await findRollForScan(rollQr.barcode);
     if (roll === 'ambiguous') return refuse(t('entry.scanAmbiguous', { barcode }));
     if (!roll) return refuse(t('entry.scanNotFound', { barcode }));
+    // توب المتر لا يدخل شاشة الخيط إن تبدّل نوع البيع أثناء التحقق
+    if (!mixedFabricRef.current) return refuse(t('entry.scanModeChanged', { barcode }));
     const stock = roll as unknown as Record<string, unknown>;
     if (itemsRef.current.some((row) => incomingStockConflictsWithLine(row, -1, stock, barcode))) {
       return refuse(t('entry.scanDuplicate', { barcode }));
@@ -3785,6 +3790,7 @@ export const InvoiceForm = () => {
   const unitModeSelect = (
     <select
       value={invoiceUnitMode === 'meter' ? 'meter' : `kg_${kgCommodity.toLowerCase()}`}
+      disabled={salesScan.pending > 0}
       onChange={(e) => {
         const v = e.target.value;
         if (v === 'meter') { handleInvoiceUnitModeChange('meter'); return; }
@@ -4348,7 +4354,7 @@ export const InvoiceForm = () => {
               onScan={(raw) => { scanFieldUsedRef.current = true; return salesScan.enqueue(raw); }}
               pending={salesScan.pending}
               stockLoading={rollsLoading}
-              disabled={formLocked}
+              disabled={formLocked || Boolean(savedInvoiceActions)}
               onBulk={() => setBulkOpen(true)}
             />
 
