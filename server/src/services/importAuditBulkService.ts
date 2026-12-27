@@ -16,7 +16,7 @@ import {
   BulkColorError,
   loadItemInternalContext,
   loadManualColorOpsMap,
-  MANUAL_TAXONOMY_OP_TYPES,
+  loadManualRollOpsMap,
   pickHigherManualCorrection,
   previewItemBulkColorCorrection,
   resolveEffectiveManualCorrection,
@@ -558,8 +558,7 @@ export async function scanImportAuditItems(
   companyId: string,
   filters: ScanFilters = {},
 ): Promise<{ items: ImportAuditItemSummary[]; totals: ImportAuditScanTotals; conflictTypeCounts: Record<string, number>; reasonCounts: Record<string, number> }> {
-  const manualTypes = [...MANUAL_TAXONOMY_OP_TYPES];
-  const [itemsRes, rollsRawRes, importRowsRes, invoiceLinesRes, varsRes, catsRes, cartRes, ccRes, inactiveColorsRes, approvedByItem, manualRollOpsRes, manualOpsByColor] = await Promise.all([
+  const [itemsRes, rollsRawRes, importRowsRes, invoiceLinesRes, varsRes, catsRes, cartRes, ccRes, inactiveColorsRes, approvedByItem, manualOpsByRoll, manualOpsByColor] = await Promise.all([
     db.query(
       `SELECT id, name, internal_code, supplier_code, fabric_stage
          FROM fabric_items
@@ -702,39 +701,9 @@ export async function scanImportAuditItems(
       [companyId],
     ),
     getLatestApprovedDecisionsByItem(db, companyId),
-    db.query<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string; after_color_id: string | null }>(
-      `SELECT DISTINCT ON (tor.roll_id, o.op_type)
-              tor.roll_id::text AS roll_id,
-              o.id::text AS op_id,
-              o.op_type,
-              o.created_at::text AS created_at,
-              COALESCE(o.reason, '') AS reason,
-              COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name,
-              tor.after_color_id::text AS after_color_id
-         FROM taxonomy_operation_rolls tor
-         JOIN taxonomy_operations o ON o.id = tor.operation_id
-         JOIN fabric_rolls r ON r.id = tor.roll_id AND r.company_id = o.company_id
-         LEFT JOIN users u ON u.id = o.user_id
-        WHERE o.company_id = $1
-          AND o.status = 'APPLIED'
-          AND o.op_type = ANY($2::text[])
-          AND o.created_at >= r.created_at
-          AND (
-            o.op_type NOT IN ('IMPORT_AUDIT_BULK_CORRECTION', 'BULK_COLOR_CORRECTION')
-            OR tor.after_color_id = r.color_id
-          )
-        ORDER BY tor.roll_id, o.op_type, o.created_at DESC`,
-      [companyId, manualTypes],
-    ),
+    loadManualRollOpsMap(db, companyId),
     loadManualColorOpsMap(db, companyId),
   ]);
-
-  const manualOpsByRoll = new Map<string, ManualCorrectionInfo[]>();
-  for (const mr of manualRollOpsRes.rows) {
-    const list = manualOpsByRoll.get(mr.roll_id) ?? [];
-    list.push({ opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason, afterColorId: mr.after_color_id });
-    manualOpsByRoll.set(mr.roll_id, list);
-  }
 
   // فهرسة مصادر الاستيراد الأصلية في الذاكرة (بدلاً من LEFT JOIN LATERAL لكل توب — تسريع ~20x على فرع مصر)
   type OrigSrcRow = {
@@ -1792,7 +1761,7 @@ export async function applyBatchImportAuditCorrection(
     try {
       const res = await applyItemBulkColorCorrection(
         client,
-        { companyId: ctxMeta.companyId, userId: ctxMeta.userId, itemId: entry.itemId, source: 'IMPORT_AUDIT' },
+        { companyId: ctxMeta.companyId, userId: ctxMeta.userId, itemId: entry.itemId, source: 'IMPORT_AUDIT', isAutomatedBatch: true },
         {
           rows: plan.rows,
           itemPatch: plan.itemPatch,

@@ -23,7 +23,7 @@ import pg from 'pg';
 import {
   findItemTreeMatch,
   loadManualColorOpsMap,
-  MANUAL_TAXONOMY_OP_TYPES,
+  loadManualRollOpsMap,
   resolveEffectiveManualCorrection,
   type ManualCorrectionInfo,
 } from '../services/cartelaBulkColorService.js';
@@ -184,7 +184,6 @@ export async function planRenamedSharedColorsRestore(
     [companyId, targetIds],
   );
 
-  const manualTypes = [...MANUAL_TAXONOMY_OP_TYPES];
   const eligible: RestoreEntry[] = [];
   const needsDecision: RestoreEntry[] = [];
   const excluded: RestoreEntry[] = [];
@@ -295,44 +294,17 @@ export async function planRenamedSharedColorsRestore(
     const targetKey = keyOf(spec.targetName, spec.targetCode);
     const hasOldInTree = treeKeys.has(targetKey);
 
-    // Check manual ops strictly AFTER the rename incident using shared loadManualColorOpsMap + resolveEffectiveManualCorrection
+    // Check manual ops strictly AFTER the rename incident using shared loadManualRollOpsMap + loadManualColorOpsMap + resolveEffectiveManualCorrection
     const incidentAt = spec.incidentAt ?? null;
     const incidentMs = incidentAt ? Date.parse(incidentAt) : NaN;
-    const [mRollsRes, mColorsMap] = await Promise.all([
+    const [rollCandMap, mColorsMap] = await Promise.all([
       rollIds.length > 0
-        ? db.query(
-            `SELECT DISTINCT ON (tor.roll_id, o.op_type)
-                    tor.roll_id::text AS roll_id, o.id::text AS op_id, o.op_type,
-                    o.created_at::text AS created_at, COALESCE(o.reason, '') AS reason,
-                    COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name,
-                    tor.after_color_id::text AS after_color_id
-               FROM taxonomy_operation_rolls tor
-               JOIN taxonomy_operations o ON o.id = tor.operation_id
-               JOIN fabric_rolls r ON r.id = tor.roll_id AND r.company_id = o.company_id
-               LEFT JOIN users u ON u.id = o.user_id
-              WHERE o.company_id = $1 AND o.status = 'APPLIED'
-                AND o.op_type = ANY($2::text[]) AND tor.roll_id = ANY($3::uuid[])
-                AND o.created_at >= r.created_at
-                AND (
-                  o.op_type NOT IN ('IMPORT_AUDIT_BULK_CORRECTION', 'BULK_COLOR_CORRECTION')
-                  OR tor.after_color_id = r.color_id
-                )
-                ${incidentAt ? 'AND o.created_at > $4::timestamptz' : ''}
-              ORDER BY tor.roll_id, o.op_type, o.created_at DESC`,
-            incidentAt ? [companyId, manualTypes, rollIds, incidentAt] : [companyId, manualTypes, rollIds],
-          )
-        : Promise.resolve({ rows: [] as any[] }),
+        ? loadManualRollOpsMap(db as never, companyId, rollIds, incidentAt)
+        : Promise.resolve(new Map<string, ManualCorrectionInfo[]>()),
       loadManualColorOpsMap(db as never, companyId, [colorId], incidentAt),
     ]);
 
     const colorCandidates: ManualCorrectionInfo[] = mColorsMap.get(colorId) ?? [];
-    const rollCandMap = new Map<string, ManualCorrectionInfo[]>();
-    for (const mr of mRollsRes.rows) {
-      if (Number.isFinite(incidentMs) && Date.parse(String(mr.created_at)) <= incidentMs) continue;
-      const list = rollCandMap.get(String(mr.roll_id)) ?? [];
-      list.push({ opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason, afterColorId: mr.after_color_id });
-      rollCandMap.set(String(mr.roll_id), list);
-    }
 
     let manualHit: ManualCorrectionInfo | null = null;
     for (const r of rolls) {

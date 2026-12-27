@@ -17,7 +17,7 @@ import {
   ensureVariant,
   undoOperation,
 } from '../services/fabricTaxonomyService.js';
-import { retargetItemColors } from '../services/syncCategoryToMasterData.js';
+import { retargetItemColors, syncCategoryUpdateToMasterData } from '../services/syncCategoryToMasterData.js';
 import { setPoolOverrideForTests } from '../db/pool.js';
 import { setCompanyActivationStatus } from '../services/activationService.js';
 
@@ -428,6 +428,276 @@ test(
       assert.equal(Number((await q(`SELECT length_m::float AS l FROM fabric_rolls WHERE id=$1`, [rA]))[0].l), 55);
       assert.equal(Number((await q(`SELECT actual_weight_kg::float AS k FROM fabric_rolls WHERE id=$1`, [rA]))[0].k), 13);
       assert.equal((await q(`SELECT barcode FROM fabric_rolls WHERE id=$1`, [rA]))[0].barcode, 'SH-A-R1');
+
+      // ─── 8) Non-shared color «بيج V1» (empty name_tr): tree NAME edit logs EDIT_COLOR (name_ar/name_tr/color_code),
+      //        no-op logs nothing, same requestKey does not duplicate, batch is blocked, unsafe undo rejects atomically,
+      //        and safe undo restores color + tree + cartela + rolls together.
+      const cTreeN = (await q(
+        `INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,is_active) VALUES ($1,'بيج','','V1',true) RETURNING id`,
+        [co],
+      ))[0].id as string;
+      const itemTreeN = await mkItem('شجرة اسم غير مشترك', 'TR-NM');
+      const vTreeN = await ensureVariant(fakeClient, co, itemTreeN, cTreeN);
+      const tn1 = await mkCat(null, 'G-TRN', 'شجرة اسم غير مشترك');
+      const tn2 = await mkCat(tn1, 'TR-NM', 'TR-NM');
+      const tn3 = await mkCat(tn2, 'V1', 'بيج');
+      await mkCat(tn3, 'V1', 'V1');
+      const cartTreeN = await mkCartela('9908', 'شجرة اسم غير مشترك', 'TR-NM', itemTreeN);
+      const ccTreeN = await mkCc(cartTreeN, 1, 'بيج', 'V1', '9908-V1', cTreeN);
+      const rTreeN = await mkRoll('TR-NM-R1', itemTreeN, cTreeN, vTreeN, 40, 10);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-10T10:00:00Z' WHERE id=$1`, [rTreeN]);
+      await linkImport(batch, 80, rTreeN, 'شجرة اسم غير مشترك', 'TR-NM', 'بيج', 'V1', itemTreeN, cTreeN);
+      const treeNBefore = await snapshotItemState(itemTreeN);
+
+      // No actual change -> NO op logged
+      const opsCntBeforeNoop = Number((await q(`SELECT count(*)::int n FROM taxonomy_operations WHERE company_id=$1`, [co]))[0].n);
+      const noopRes = await retargetItemColors(fakeClient, co, [itemTreeN], [cTreeN], { name: 'بيج', code: 'V1' }, 'بلا تغيير', { userId: adm, requestKey: `noop-${randomUUID()}` });
+      assert.equal(noopRes.operationIds.length, 0, 'no-op retargetItemColors must not log an operation');
+      assert.equal(Number((await q(`SELECT count(*)::int n FROM taxonomy_operations WHERE company_id=$1`, [co]))[0].n), opsCntBeforeNoop);
+
+      // Rename from tree: بيج -> بيج جديد
+      const reqKeyTreeN = `trn-${randomUUID()}`;
+      await q(`UPDATE fabric_categories SET name='بيج جديد' WHERE id=$1`, [tn3]);
+      const syncNameRes = await syncCategoryUpdateToMasterData(
+        fakeClient, co,
+        { id: tn3, parent_id: tn2, code: 'V1', name: 'بيج' },
+        { id: tn3, parent_id: tn2, code: 'V1', name: 'بيج جديد' },
+        { preserveBarcodes: true, updateStock: true, updateCartelas: true, userId: adm, requestKey: reqKeyTreeN },
+      );
+      assert.equal(syncNameRes.detachOperationIds?.length, 1, 'non-shared tree rename must log EDIT_COLOR');
+      const opTreeNId = syncNameRes.detachOperationIds![0];
+      const [opTreeN] = await q(`SELECT op_type, summary FROM taxonomy_operations WHERE id=$1`, [opTreeNId]);
+      assert.equal(opTreeN.op_type, 'EDIT_COLOR');
+      const treeNChanges = await q(`SELECT entity_type, entity_id, before_data, after_data FROM taxonomy_operation_changes WHERE operation_id=$1`, [opTreeNId]);
+      const chColorN = treeNChanges.find((c: any) => c.entity_type === 'color' && c.entity_id === cTreeN);
+      assert.ok(chColorN, 'EDIT_COLOR must log color change');
+      assert.deepEqual(chColorN.before_data, { name_ar: 'بيج', name_tr: '', color_code: 'V1' });
+      assert.deepEqual(chColorN.after_data, { name_ar: 'بيج جديد', name_tr: '', color_code: 'V1' });
+      const chCatN = treeNChanges.find((c: any) => c.entity_type === 'category' && c.entity_id === tn3);
+      assert.ok(chCatN, 'EDIT_COLOR must log category change');
+      assert.equal(opTreeN.summary?.cartelaChanges?.length, 1, 'EDIT_COLOR must record cartelaChanges');
+
+      // Re-running with same requestKey must NOT create a duplicate operation
+      const opsCntBeforeDup = Number((await q(`SELECT count(*)::int n FROM taxonomy_operations WHERE company_id=$1`, [co]))[0].n);
+      await syncCategoryUpdateToMasterData(
+        fakeClient, co,
+        { id: tn3, parent_id: tn2, code: 'V1', name: 'بيج' },
+        { id: tn3, parent_id: tn2, code: 'V1', name: 'بيج جديد' },
+        { preserveBarcodes: true, updateStock: true, updateCartelas: true, userId: adm, requestKey: reqKeyTreeN },
+      );
+      assert.equal(Number((await q(`SELECT count(*)::int n FROM taxonomy_operations WHERE company_id=$1`, [co]))[0].n), opsCntBeforeDup, 'duplicate requestKey on syncCategoryUpdateToMasterData must not create second op');
+      const rtDup = await retargetItemColors(
+        fakeClient, co, [itemTreeN], [cTreeN], { name: 'بيج ثالث' }, 'إعادة نفس المفتاح',
+        { userId: adm, requestKey: reqKeyTreeN },
+      );
+      assert.equal(Number((await q(`SELECT count(*)::int n FROM taxonomy_operations WHERE company_id=$1`, [co]))[0].n), opsCntBeforeDup, 'duplicate requestKey on retargetItemColors must not create second op');
+      assert.deepEqual(rtDup.operationIds, [opTreeNId]);
+      assert.deepEqual(rtDup.duplicateOperationIds, [opTreeNId]);
+      assert.equal((await q(`SELECT name_ar FROM fabric_colors WHERE id=$1`, [cTreeN]))[0].name_ar, 'بيج جديد', 'duplicate requestKey must not re-apply color edit');
+
+      // Batch must see item as NOT eligible (MANUAL_CORRECTED) and color stays «بيج جديد»
+      const scanTreeN = await scanImportAuditItems(fakeClient, co, {});
+      const rowTreeN = scanTreeN.items.find((x) => x.itemId === itemTreeN);
+      assert.ok(rowTreeN);
+      assert.equal(rowTreeN.canBatchCorrect, false, 'tree-edited non-shared color must be blocked from batch');
+      assert.equal(rowTreeN.batchExcludeKind, 'MANUAL_CORRECTED');
+      const pvTreeN = await previewBatchImportAuditCorrection(fakeClient, co, [itemTreeN]);
+      assert.equal(pvTreeN.items[0].eligible, false);
+      assert.equal(pvTreeN.items[0].skipKind, 'MANUAL_CORRECTED');
+      assert.equal((await q(`SELECT name_ar FROM fabric_colors WHERE id=$1`, [cTreeN]))[0].name_ar, 'بيج جديد');
+
+      // Unsafe undo (cartela text modified afterward) must reject with NO partial change
+      await q(`SET LOCAL app.cartela_actor = ''`);
+      await db.query(`SELECT set_config('app.cartela_bulk_guard', 'on', true)`);
+      await q(`UPDATE cartela_label_colors SET name_ar='بيج متغيّر' WHERE id=$1`, [ccTreeN]);
+      await db.query(`SELECT set_config('app.cartela_bulk_guard', 'off', true)`);
+      await assert.rejects(
+        () => undoOperation(fakeClient, co, opTreeNId, adm),
+        /لا يمكن التراجع/,
+      );
+      assert.equal((await q(`SELECT name_ar FROM fabric_colors WHERE id=$1`, [cTreeN]))[0].name_ar, 'بيج جديد', 'failed undo must not revert color');
+      assert.equal((await q(`SELECT name FROM fabric_categories WHERE id=$1`, [tn3]))[0].name, 'بيج جديد', 'failed undo must not revert tree');
+      assert.equal((await q(`SELECT name_ar FROM cartela_label_colors WHERE id=$1`, [ccTreeN]))[0].name_ar, 'بيج متغيّر', 'failed undo must not revert cartela');
+
+      // Restore cartela to post-op state -> undo restores color + tree + cartela + rolls together
+      await db.query(`SELECT set_config('app.cartela_bulk_guard', 'on', true)`);
+      await q(`UPDATE cartela_label_colors SET name_ar='بيج جديد' WHERE id=$1`, [ccTreeN]);
+      await db.query(`SELECT set_config('app.cartela_bulk_guard', 'off', true)`);
+      await undoOperation(fakeClient, co, opTreeNId, adm);
+      assert.equal((await q(`SELECT name_ar, name_tr, color_code FROM fabric_colors WHERE id=$1`, [cTreeN]))[0].name_ar, 'بيج');
+      assert.equal((await q(`SELECT name FROM fabric_categories WHERE id=$1`, [tn3]))[0].name, 'بيج');
+      assert.equal((await q(`SELECT name_ar, color_code, barcode_code FROM cartela_label_colors WHERE id=$1`, [ccTreeN]))[0].name_ar, 'بيج');
+      assert.equal((await q(`SELECT barcode_code FROM cartela_label_colors WHERE id=$1`, [ccTreeN]))[0].barcode_code, '9908-V1');
+      assert.deepEqual(await snapshotItemState(itemTreeN), treeNBefore, 'undo of tree name edit must restore exact state');
+
+      // ─── 9) Non-shared color «بيج V1» (empty name_tr): tree CODE edit (V1 -> V2) logs EDIT_COLOR, blocks batch, undo restores all
+      const cTreeC = (await q(
+        `INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,is_active) VALUES ($1,'بيج','','V1',true) RETURNING id`,
+        [co],
+      ))[0].id as string;
+      const itemTreeC = await mkItem('شجرة كود غير مشترك', 'TR-CD');
+      const vTreeC = await ensureVariant(fakeClient, co, itemTreeC, cTreeC);
+      const tc1 = await mkCat(null, 'G-TRC', 'شجرة كود غير مشترك');
+      const tc2 = await mkCat(tc1, 'TR-CD', 'TR-CD');
+      const tc3 = await mkCat(tc2, 'بيج', 'بيج');
+      const tc4 = await mkCat(tc3, 'V1', 'V1');
+      const cartTreeC = await mkCartela('9909', 'شجرة كود غير مشترك', 'TR-CD', itemTreeC);
+      const ccTreeC = await mkCc(cartTreeC, 1, 'بيج', 'V1', '9909-V1', cTreeC);
+      const rTreeC = await mkRoll('TR-CD-R1', itemTreeC, cTreeC, vTreeC, 42, 11);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-10T10:00:00Z' WHERE id=$1`, [rTreeC]);
+      await linkImport(batch, 81, rTreeC, 'شجرة كود غير مشترك', 'TR-CD', 'بيج', 'V1', itemTreeC, cTreeC);
+      const treeCBefore = await snapshotItemState(itemTreeC);
+
+      await q(`UPDATE fabric_categories SET code='V2', name='V2' WHERE id=$1`, [tc4]);
+      const syncCodeRes = await syncCategoryUpdateToMasterData(
+        fakeClient, co,
+        { id: tc4, parent_id: tc3, code: 'V1', name: 'V1' },
+        { id: tc4, parent_id: tc3, code: 'V2', name: 'V2' },
+        { preserveBarcodes: true, updateStock: true, updateCartelas: true, userId: adm, requestKey: `trc-${randomUUID()}` },
+      );
+      assert.equal(syncCodeRes.detachOperationIds?.length, 1, 'non-shared tree code edit must log EDIT_COLOR');
+      const opTreeCId = syncCodeRes.detachOperationIds![0];
+      const chColorC = (await q(`SELECT before_data, after_data FROM taxonomy_operation_changes WHERE operation_id=$1 AND entity_type='color'`, [opTreeCId]))[0];
+      assert.deepEqual(chColorC.before_data, { name_ar: 'بيج', name_tr: '', color_code: 'V1' });
+      assert.deepEqual(chColorC.after_data, { name_ar: 'بيج', name_tr: '', color_code: 'V2' });
+
+      const scanTreeC = await scanImportAuditItems(fakeClient, co, {});
+      const rowTreeC = scanTreeC.items.find((x) => x.itemId === itemTreeC);
+      assert.ok(rowTreeC);
+      assert.equal(rowTreeC.canBatchCorrect, false, 'tree-edited code must be blocked from batch');
+      assert.equal(rowTreeC.batchExcludeKind, 'MANUAL_CORRECTED');
+      assert.equal((await q(`SELECT color_code FROM fabric_colors WHERE id=$1`, [cTreeC]))[0].color_code, 'V2');
+
+      await undoOperation(fakeClient, co, opTreeCId, adm);
+      assert.equal((await q(`SELECT color_code FROM fabric_colors WHERE id=$1`, [cTreeC]))[0].color_code, 'V1');
+      assert.equal((await q(`SELECT code, name FROM fabric_categories WHERE id=$1`, [tc4]))[0].code, 'V1');
+      assert.equal((await q(`SELECT color_code, barcode_code FROM cartela_label_colors WHERE id=$1`, [ccTreeC]))[0].color_code, 'V1');
+      assert.equal((await q(`SELECT barcode_code FROM cartela_label_colors WHERE id=$1`, [ccTreeC]))[0].barcode_code, '9909-V1');
+      assert.deepEqual(await snapshotItemState(itemTreeC), treeCBefore, 'undo of tree code edit must restore exact state');
+
+      // ─── 10) Zero-move confirmed decision (سكري V7 on origin بيج V1, addToCartela only):
+      //         protects item from batch (also after new roll arrives -> REOPENED); undo lifts protection.
+      //         Confirming color matching origin -> NO protection.
+      const cSok = await mkColor('سكري', 'V7');
+      const itemZm = await mkItem('قرار صفر نقل', 'ZM-01');
+      const vSok = await ensureVariant(fakeClient, co, itemZm, cSok);
+      const zm1 = await mkCat(null, 'G-ZM', 'قرار صفر نقل');
+      const zm2 = await mkCat(zm1, 'ZM-01', 'ZM-01');
+      const zm3 = await mkCat(zm2, 'V7', 'سكري');
+      await mkCat(zm3, 'V7', 'V7');
+      const cartZm = await mkCartela('9910', 'قرار صفر نقل', 'ZM-01', itemZm);
+      const rZm1 = await mkRoll('ZM-01-R1', itemZm, cSok, vSok, 30, 7);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-10T10:00:00Z' WHERE id=$1`, [rZm1]);
+      await linkImport(batch, 90, rZm1, 'قرار صفر نقل', 'ZM-01', 'بيج', 'V1', itemZm, cSok);
+
+      const tblZm = await loadItemBulkColorTable(fakeClient, co, itemZm);
+      const rowSok = tblZm.rows.find((r) => (r.stock?.rolls ?? 0) > 0)!;
+      const pvZm = await previewItemBulkColorCorrection(fakeClient, co, itemZm, {
+        rows: [{ rowKey: rowSok.rowKey, targetName: 'سكري', targetCode: 'V7', addToCartela: true }],
+        targets: { stock: true, tree: true, autoIsolateShared: true, preserveBarcodes: true },
+      });
+      assert.equal(pvZm.ok, true);
+      const apZm = await applyItemBulkColorCorrection(
+        fakeClient,
+        { companyId: co, userId: adm, itemId: itemZm, source: 'IMPORT_AUDIT' },
+        {
+          rows: [{ rowKey: rowSok.rowKey, targetName: 'سكري', targetCode: 'V7', addToCartela: true }],
+          targets: { stock: true, tree: true, autoIsolateShared: true, preserveBarcodes: true },
+          previewToken: pvZm.previewToken,
+          reason: 'تأكيد سكري V7 مع إضافته للكارتيلة',
+          requestKey: `zm-${randomUUID()}`,
+        },
+      );
+      assert.equal((apZm.summary as any).rolls, 0, 'zero rolls moved');
+      assert.equal((apZm.summary as any).cartelaColorsAdded, 1, 'added سكري V7 to cartela');
+
+      // Direct previewBatch MUST block as MANUAL_CORRECTED
+      const pvZmAfter = await previewBatchImportAuditCorrection(fakeClient, co, [itemZm]);
+      assert.equal(pvZmAfter.items[0].eligible, false);
+      assert.equal(pvZmAfter.items[0].skipKind, 'MANUAL_CORRECTED');
+
+      // New roll arrives -> REOPENED -> STILL MANUAL_CORRECTED
+      const rZm2 = await mkRoll('ZM-01-R2', itemZm, cSok, vSok, 22, 6);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-28T10:00:00Z' WHERE id=$1`, [rZm2]);
+      await linkImport(batch, 91, rZm2, 'قرار صفر نقل', 'ZM-01', 'بيج', 'V1', itemZm, cSok);
+      const scanZmReopen = await scanImportAuditItems(fakeClient, co, {});
+      const rowZmReopen = scanZmReopen.items.find((x) => x.itemId === itemZm);
+      assert.ok(rowZmReopen);
+      assert.equal(rowZmReopen.auditStatus, 'REOPENED');
+      assert.equal(rowZmReopen.canBatchCorrect, false, 'zero-move confirmed decision must stay protected after REOPENED');
+      assert.equal(rowZmReopen.batchExcludeKind, 'MANUAL_CORRECTED');
+      const pvZmReopen = await previewBatchImportAuditCorrection(fakeClient, co, [itemZm]);
+      assert.equal(pvZmReopen.items[0].eligible, false);
+      assert.equal(pvZmReopen.items[0].skipKind, 'MANUAL_CORRECTED');
+
+      // Undo decision -> cartela color removed + item becomes eligible again
+      await undoOperation(fakeClient, co, apZm.operationId, adm);
+      assert.equal((await q(`SELECT count(*)::int n FROM cartela_label_colors WHERE cartela_label_id=$1`, [cartZm]))[0].n, 0, 'undo must remove added cartela color');
+      const scanZmUndone = await scanImportAuditItems(fakeClient, co, {});
+      const rowZmUndone = scanZmUndone.items.find((x) => x.itemId === itemZm);
+      assert.ok(rowZmUndone);
+      assert.equal(rowZmUndone.canBatchCorrect, true, 'undo must lift zero-move protection');
+      const pvZmUndone = await previewBatchImportAuditCorrection(fakeClient, co, [itemZm]);
+      assert.equal(pvZmUndone.items[0].eligible, true);
+
+      // Confirming color MATCHING origin (بيج V1 on origin بيج V1, addToCartela only) -> NO protection
+      const cMatch = await mkColor('بيج مطابق', 'BM1');
+      const itemMatch = await mkItem('مطابق للأصل', 'MT-01');
+      const vMatch = await ensureVariant(fakeClient, co, itemMatch, cMatch);
+      const mt1 = await mkCat(null, 'G-MT', 'مطابق للأصل');
+      const mt2 = await mkCat(mt1, 'MT-01', 'MT-01');
+      const mt3 = await mkCat(mt2, 'BM1', 'بيج مطابق');
+      await mkCat(mt3, 'BM1', 'BM1');
+      await mkCartela('9911', 'مطابق للأصل', 'MT-01', itemMatch);
+      const rMt1 = await mkRoll('MT-01-R1', itemMatch, cMatch, vMatch, 20, 5);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-10T10:00:00Z' WHERE id=$1`, [rMt1]);
+      await linkImport(batch, 92, rMt1, 'مطابق للأصل', 'MT-01', 'بيج مطابق', 'BM1', itemMatch, cMatch);
+      const tblMt = await loadItemBulkColorTable(fakeClient, co, itemMatch);
+      const rowMt = tblMt.rows.find((r) => (r.stock?.rolls ?? 0) > 0)!;
+      const apMt = await applyItemBulkColorCorrection(
+        fakeClient,
+        { companyId: co, userId: adm, itemId: itemMatch, source: 'IMPORT_AUDIT' },
+        {
+          rows: [{ rowKey: rowMt.rowKey, targetName: 'بيج مطابق', targetCode: 'BM1', addToCartela: true }],
+          targets: { stock: true, tree: true, autoIsolateShared: true, preserveBarcodes: true },
+          reason: 'إضافة نفس لون الأصل للكارتيلة',
+          requestKey: `mt-${randomUUID()}`,
+        },
+      );
+      assert.equal((apMt.summary as any).rolls, 0);
+      assert.equal((apMt.summary as any).approvedDecision?.differsFromImportOriginal, false);
+      const rMt2 = await mkRoll('MT-01-R2', itemMatch, cMatch, vMatch, 15, 4);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-28T10:00:00Z' WHERE id=$1`, [rMt2]);
+      await linkImport(batch, 93, rMt2, 'مطابق للأصل', 'MT-01', 'بيج مطابق', 'BM1', itemMatch, cMatch);
+      const scanMt = await scanImportAuditItems(fakeClient, co, {});
+      const rowMtAfter = scanMt.items.find((x) => x.itemId === itemMatch);
+      assert.ok(rowMtAfter);
+      assert.notEqual(rowMtAfter.batchExcludeKind, 'MANUAL_CORRECTED', 'confirming origin-matching color must NOT protect item');
+
+      // ─── 11) Automated batch correction itself does NOT count as a manual correction
+      const cAutoOrig = await mkColor('أزرق آلي', 'AU1');
+      const cAutoWrong = await mkColor('أحمر آلي', 'AU9');
+      const itemAuto = await mkItem('دفعة آلية لا تحمي', 'AU-01');
+      const vAuto = await ensureVariant(fakeClient, co, itemAuto, cAutoWrong);
+      const rAu1 = await mkRoll('AU-01-R1', itemAuto, cAutoWrong, vAuto, 25, 6);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-10T10:00:00Z' WHERE id=$1`, [rAu1]);
+      await linkImport(batch, 94, rAu1, 'دفعة آلية لا تحمي', 'AU-01', 'أزرق آلي', 'AU1', itemAuto, cAutoOrig);
+      const auRes = await applyBatchImportAuditCorrection(
+        fakeClient,
+        { companyId: co, userId: adm },
+        { items: [{ itemId: itemAuto }], reason: 'تشغيل دفعة آلية', requestKey: `au-${randomUUID()}` },
+      );
+      assert.equal(auRes.applied.length, 1);
+      const [auOp] = await q(`SELECT summary FROM taxonomy_operations WHERE id=$1`, [auRes.applied[0].operationId]);
+      assert.equal(auOp.summary?.isAutomatedBatch, true, 'automated batch op must be flagged isAutomatedBatch=true');
+      // Add new roll with wrong color (differs from origin) -> automated batch op must NOT mark MANUAL_CORRECTED
+      const rAu2 = await mkRoll('AU-01-R2', itemAuto, cAutoWrong, vAuto, 18, 4);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-28T10:00:00Z' WHERE id=$1`, [rAu2]);
+      await linkImport(batch, 95, rAu2, 'دفعة آلية لا تحمي', 'AU-01', 'أزرق آلي', 'AU1', itemAuto, cAutoWrong);
+      const scanAu = await scanImportAuditItems(fakeClient, co, {});
+      const rowAu = scanAu.items.find((x) => x.itemId === itemAuto);
+      assert.ok(rowAu);
+      assert.notEqual(rowAu.batchExcludeKind, 'MANUAL_CORRECTED', 'automated batch op must NOT count as manual correction');
 
       await db.query('ROLLBACK');
     } finally {
