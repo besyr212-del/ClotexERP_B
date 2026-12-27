@@ -13,8 +13,8 @@ interface Props {
   title: string;
   /** قواعد الصلاحية/التكرار الخاصة بالمستند (نفس قواعد الإدخال الفردي). */
   rules: BulkRules;
-  /** تُستدعى بالأتواب الصالحة فقط بعد إعادة التحقق منها قبل الإضافة مباشرة. */
-  onAdd: (rolls: FabricRollDto[]) => void;
+  /** تُستدعى بالأتواب الصالحة فقط بعد إعادة التحقق منها قبل الإضافة مباشرة. تعيد عدد ما أُضيف فعلاً إن كانت الشاشة قد ترفض بعضها. */
+  onAdd: (rolls: FabricRollDto[]) => number | void;
   /** شرط لازم قبل التحقق (مثل اختيار المستودع). */
   precondition?: { ok: boolean; message: string };
 }
@@ -97,15 +97,16 @@ export function BulkBarcodeModal({ open, onClose, title, rules, onAdd, precondit
       if (!fresh) return;
       const stillOk = fresh.filter((r) => r.status === 'OK' && r.roll);
       const dropped = okRows.length - stillOk.length;
-      if (stillOk.length) onAdd(stillOk.map((r) => r.roll as FabricRollDto));
-      const addedKeys = new Set(stillOk.map((r) => r.key));
+      const reported = stillOk.length ? onAdd(stillOk.map((r) => r.roll as FabricRollDto)) : 0;
+      const added = typeof reported === 'number' ? reported : stillOk.length;
+      const refused = stillOk.length - added;
       const keep = [
         ...rows.filter((r) => r.status !== 'OK'),
         ...fresh.filter((r) => r.status !== 'OK' && r.status !== 'DUPLICATE'),
       ];
       setRows(keep);
-      setMessage(`أُضيف ${addedKeys.size} توب${dropped > 0 ? ` — ${dropped} لم يعد متاحاً وتُرك للمراجعة` : ''}.`);
-      if (!keep.length) { setText(''); onClose(); }
+      setMessage(`أُضيف ${added} توب${refused > 0 ? ` — ${refused} رفضته الشاشة` : ''}${dropped > 0 ? ` — ${dropped} لم يعد متاحاً وتُرك للمراجعة` : ''}.`);
+      if (!keep.length && refused === 0) { setText(''); onClose(); }
     } finally {
       addingRef.current = false; setBusy(null);
     }

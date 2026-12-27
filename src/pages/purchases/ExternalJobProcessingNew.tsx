@@ -132,7 +132,9 @@ export const ExternalJobProcessingNew = () => {
   const has = (rollId: string) => rollsRef.current.some((r) => r.id === rollId);
 
   /** تُفحص الأتواب واحداً بعد الآخر: أول توب في القائمة يحدد المستودع والوحدة لما بعده. */
-  const addRolls = (list: FabricRollDto[]) => {
+  /** يعيد عدد ما أُضيف فعلاً. */
+  const addRolls = (list: FabricRollDto[]): number => {
+    const before = rollsRef.current.length;
     const next = [...rollsRef.current];
     const refused: string[] = [];
     for (const stock of list) {
@@ -142,13 +144,14 @@ export const ExternalJobProcessingNew = () => {
       else next.push(toSent(stock));
     }
     if (refused.length) showToast({ type: 'error', message: [...refused.slice(0, 3), refused.length > 3 ? t('send.moreRefused', { n: refused.length - 3 }) : ''].filter(Boolean).join(' — ') });
-    if (next.length === rollsRef.current.length) return;
-    if (rollsRef.current.length === 0 && next[0].unit === 'kg') {
+    if (next.length === before) return 0;
+    if (before === 0 && next[0].unit === 'kg') {
       // الخدمة اختيرت قبل الأتواب بوحدة المتر، ولا أمتار في أتواب الوزن
       setServices((prev) => ({ ...prev, services: prev.services.map((s) => (s.basis === 'METER' ? { ...s, basis: 'KG' } : s)) }));
     }
     applyRolls(next);
     setLatestKey(next[next.length - 1].key);
+    return next.length - before;
   };
 
   const processScan = createRollScan({

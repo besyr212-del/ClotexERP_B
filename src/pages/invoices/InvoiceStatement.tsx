@@ -41,6 +41,7 @@ import {
 import { ApiRequestError } from '../../lib/api/client';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser } from '../../lib/priceAccess';
+import { confirmLeave, useUnsavedChanges } from '../../lib/smartBack';
 import { listCashboxes } from '../../lib/api/cashboxesApi';
 import { sendTelegramInvoiceFromSavedInvoice } from '../../lib/telegramInvoice';
 
@@ -298,6 +299,7 @@ export const InvoiceStatement = () => {
   const [savingNotes, setSavingNotes] = useState(false);
   const notesEditable = Boolean(invoice && uuidRe.test(invoice.id) && apiInvoice);
   const changedNotes = (invoice?.items ?? []).filter((it) => it.lineId && noteDraft[it.lineId] !== undefined && noteDraft[it.lineId].trim() !== (it.note ?? '').trim());
+  useUnsavedChanges(changedNotes.length > 0, t('notes.unsaved'));
   const handleSaveLineNotes = async () => {
     if (!invoice || !changedNotes.length) return;
     setSavingNotes(true);
@@ -430,6 +432,8 @@ export const InvoiceStatement = () => {
 
   const openStatement = (invoiceId: string) => {
     setPickerOpen(false);
+    if (invoiceId !== currentId && !confirmLeave()) return;
+    setNoteDraft({});
     navigate(`/invoices/statement/${invoiceId}`);
   };
 

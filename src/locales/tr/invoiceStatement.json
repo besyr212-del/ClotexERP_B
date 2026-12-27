@@ -104,6 +104,7 @@
   "notes.label": "Not",
   "notes.add": "Not",
   "notes.placeholder": "Örn: kesim modeli",
+  "notes.unsaved": "Notlar henüz kaydedilmedi. Kaydetmeden çıkılsın mı?",
   "notes.hint": "Notlar basılı faturada görünür",
   "notes.save": "Notları kaydet ({{n}})",
   "notes.saving": "Kaydediliyor…",

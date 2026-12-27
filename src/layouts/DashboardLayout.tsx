@@ -1267,11 +1267,11 @@ export const DashboardLayout = () => {
   }, []);
 
   const isCartelaScreen = location.pathname === '/cartela' || location.pathname.startsWith('/cartela/');
-  // حقل المسح والشريط السفلي ثابتان أثناء التمرير: لا يعمل sticky إن كان main نفسه حاوية تمرير
-  const isRollEntryScreen = /^\/((invoices\/sales|inventory\/reservations)\/(new|[^/]+\/edit)|purchases\/external-jobs\/processing\/new)$/.test(location.pathname);
+  // حقل المسح والشريط السفلي (وشريط حفظ ملاحظات الكشف) ثابتة أثناء التمرير: لا يعمل sticky إن كان main نفسه حاوية تمرير
+  const hasStickyBars = /^\/((invoices\/sales|inventory\/reservations)\/(new|[^/]+\/edit)|invoices\/statement(\/[^/]+)?|purchases\/external-jobs\/processing\/new)$/.test(location.pathname);
   const mainClass = isReports
     ? 'min-w-0 flex-1 p-0 overflow-y-auto w-full max-w-none'
-    : `min-w-0 flex-1 p-4 sm:p-6 lg:p-7 ${isCartelaScreen || isRollEntryScreen ? 'overflow-x-clip' : 'overflow-y-auto'} w-full max-w-[1600px] mx-auto`;
+    : `min-w-0 flex-1 p-4 sm:p-6 lg:p-7 ${isCartelaScreen || hasStickyBars ? 'overflow-x-clip' : 'overflow-y-auto'} w-full max-w-[1600px] mx-auto`;
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--page-bg)] transition-colors duration-200">
