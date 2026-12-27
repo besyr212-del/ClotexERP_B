@@ -129,6 +129,9 @@ interface MaterialCodeOption {
   materialName: string;
   rollCount: number;
   totalMeters: number;
+  totalKg: number;
+  meterRollCount: number;
+  kgRollCount: number;
 }
 
 interface MaterialCodePickerModalProps {
@@ -217,7 +220,18 @@ const MaterialCodePickerModal = ({
                 <span className="flex shrink-0 items-center gap-2">
                   <span className="text-left text-[11px] leading-5 text-slate-500">
                     <span className="block font-bold text-slate-700">{t('modal.materialPicker.rollCountUnit', { count: option.rollCount.toLocaleString() })}</span>
-                    <span className="block">{t('modal.materialPicker.metersUnit', { value: option.totalMeters.toFixed(2) })}</span>
+                    <span className="block tabular-nums">
+                      {[
+                        option.meterRollCount > 0
+                          ? t('modal.materialPicker.metersUnit', { value: option.totalMeters.toFixed(2) })
+                          : null,
+                        option.kgRollCount > 0
+                          ? `${option.totalKg.toFixed(2)}${t('main.kgUnitSuffix')}`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
                   </span>
                   <span className={`flex h-8 w-8 items-center justify-center rounded-full ${isSelected ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-transparent'}`}>
                     <Check className="h-4 w-4" />
@@ -1078,7 +1092,7 @@ export const Inventory = () => {
         const allRows: FabricRollDto[] = pagesData.flat();
 
         const materialSearch = requestedSearch.toLocaleLowerCase();
-        const optionsByCode = new Map<string, { materialName: string; code: string; rollCount: number; totalMeters: number }>();
+        const optionsByCode = new Map<string, MaterialCodeOption>();
         if (materialSearch) {
           for (const roll of allRows) {
             const materialName = String(roll.item_name ?? '').trim();
@@ -1086,9 +1100,29 @@ export const Inventory = () => {
             const code = displayInventoryMaterialCode(roll).trim();
             // سطر مستقل لكل (اسم خامة + كود دسان): لا دمج عدة خامات بسطر واحد
             const key = `${materialName.toLocaleLowerCase()}\u0001${code.toLocaleLowerCase()}`;
-            const current = optionsByCode.get(key) ?? { materialName, code, rollCount: 0, totalMeters: 0 };
+            const current = optionsByCode.get(key) ?? {
+              materialName,
+              code,
+              rollCount: 0,
+              totalMeters: 0,
+              totalKg: 0,
+              meterRollCount: 0,
+              kgRollCount: 0,
+            };
             current.rollCount += 1;
-            current.totalMeters += Number.parseFloat(roll.length_m || '0') || 0;
+            if (roll.entry_basis === 'WEIGHT') {
+              current.kgRollCount += 1;
+              const rawWeight =
+                roll.actual_weight_kg != null && String(roll.actual_weight_kg).trim() !== ''
+                  ? roll.actual_weight_kg
+                  : roll.calculated_weight_kg != null && String(roll.calculated_weight_kg).trim() !== ''
+                    ? roll.calculated_weight_kg
+                    : roll.length_m || '0';
+              current.totalKg += Number.parseFloat(rawWeight) || 0;
+            } else {
+              current.meterRollCount += 1;
+              current.totalMeters += Number.parseFloat(roll.length_m || '0') || 0;
+            }
             optionsByCode.set(key, current);
           }
         }
