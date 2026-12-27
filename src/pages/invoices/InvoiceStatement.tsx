@@ -42,6 +42,8 @@ import {
   arSaleTermsFromInvoice,
 } from '../../lib/i18n/arTerminology';
 import { ApiRequestError } from '../../lib/api/client';
+import { fetchMe, type AuthUser } from '../../lib/api/authApi';
+import { canPriceUser } from '../../lib/priceAccess';
 import { listCashboxes } from '../../lib/api/cashboxesApi';
 import { sendTelegramInvoiceFromSavedInvoice } from '../../lib/telegramInvoice';
 
@@ -76,7 +78,9 @@ export const InvoiceStatement = () => {
   const { invoices, customers, suppliers } = useStore();
   const { showToast } = useToast();
   const [searchId, setSearchId] = useState(lastInvoiceStatementSearchTerm);
-  const [hideFinancialColumns, setHideFinancialColumns] = useState(false);
+  const [amountsHidden, setAmountsHidden] = useState(false);
+  const [me, setMe] = useState<AuthUser | null>(null);
+  useEffect(() => { void fetchMe().then(setMe).catch(() => setMe(null)); }, []);
   const [apiInvoice, setApiInvoice] = useState<Invoice | null>(null);
   const [apiLoading, setApiLoading] = useState(false);
   const [printing, setPrinting] = useState(false);
@@ -502,6 +506,10 @@ export const InvoiceStatement = () => {
     }
   };
 
+  /** من لا يملك التسعير يصله المبلغ صفراً من الخادم، فلا يُعرض ولا يُطبع ولا يُشارك على أنه قيمة الفاتورة. */
+  const canSeeAmounts = canPriceUser(me, invoice?.type === 'purchase' ? 'purchases.invoices' : 'sales.invoices');
+  const hideFinancialColumns = amountsHidden || !canSeeAmounts;
+
   const exchangeRateToUsd = invoice ? (currency === 'USD' ? 1 : invoice.exchangeRateToUsd ?? 0) : 0;
   const totalAmountUsd =
     invoice && !hideFinancialColumns
@@ -774,16 +782,18 @@ export const InvoiceStatement = () => {
             <button type="button" data-testid="statement-pick" onClick={() => setPickerOpen(true)} className={`${SECONDARY_BTN} flex-1 sm:flex-none`}>
               <ListFilter className="h-4 w-4" /> {t('picker.open')}
             </button>
-            <button
-              type="button"
-              data-testid="statement-amounts"
-              aria-pressed={hideFinancialColumns}
-              onClick={() => setHideFinancialColumns((value) => !value)}
-              className={hideFinancialColumns ? `${SECONDARY_BTN} flex-1 border-amber-300 bg-amber-50 text-amber-800 sm:flex-none` : `${SECONDARY_BTN} flex-1 sm:flex-none`}
-            >
-              {hideFinancialColumns ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
-              {hideFinancialColumns ? t('actions.showAmounts') : t('actions.hideAmounts')}
-            </button>
+            {canSeeAmounts && (
+              <button
+                type="button"
+                data-testid="statement-amounts"
+                aria-pressed={hideFinancialColumns}
+                onClick={() => setAmountsHidden((value) => !value)}
+                className={hideFinancialColumns ? `${SECONDARY_BTN} flex-1 border-amber-300 bg-amber-50 text-amber-800 sm:flex-none` : `${SECONDARY_BTN} flex-1 sm:flex-none`}
+              >
+                {hideFinancialColumns ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+                {hideFinancialColumns ? t('actions.showAmounts') : t('actions.hideAmounts')}
+              </button>
+            )}
             <RowActionsMenu
               testId="statement-share-menu"
               ariaLabel={t('actions.shareMenu')}
@@ -993,7 +1003,7 @@ export const InvoiceStatement = () => {
                       );
                     })}
                     <tr className="bg-indigo-50 text-indigo-950 font-black">
-                      <td colSpan={hideFinancialColumns ? 5 : 6} className="p-2 border border-indigo-100 text-right">
+                      <td colSpan={6} className="p-2 border border-indigo-100 text-right">
                         <div>{AR_INVOICE_STATEMENT.subtotalRow}</div>
                         <div className="font-normal text-[11px] mt-0.5">
                           {t('returnBadge.soldReturnedNet', { sold: group.rollCount, returned: group.returnedRollCount, net: group.netRollCount })}
@@ -1015,7 +1025,7 @@ export const InvoiceStatement = () => {
                           </div>
                         )}
                       </td>
-                      <td className="p-2 border border-indigo-100 text-right font-mono">{t('groupHeader.rollsCount', { count: group.rollCount })}</td>
+                      {!hideFinancialColumns && <td className="p-2 border border-indigo-100 text-right font-mono">{t('groupHeader.rollsCount', { count: group.rollCount })}</td>}
                       {!hideFinancialColumns && <td className="p-2 border border-indigo-100 text-right font-mono">{formatMoney(group.totalAmount, currency)}</td>}
                       <td className="p-2 border border-indigo-100" />
                     </tr>

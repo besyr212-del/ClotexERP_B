@@ -8,10 +8,14 @@ import {
   Package, Ruler, Weight, FileSpreadsheet,
   ArrowUp, ArrowDown, Barcode, X, Loader2, FileText, Layers, Check,
   AlertTriangle, HelpCircle, SlidersHorizontal, Scale, MoveRight, History,
+  Copy,
+  ShoppingCart,
+  Lock,
 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   getFabricRollMovements,
+  bulkLookupRolls,
   listFabricRolls,
   listRollLots,
   type InventoryMovementDto,
@@ -38,6 +42,10 @@ import {
 } from '../lib/fabricCategoryLevels';
 import { StockExcelImportModal } from './inventory/StockExcelImportModal';
 import { ClassificationFilter, EMPTY_CLASS_FILTER, type ClassFilter } from '../components/inventory/ClassificationFilter';
+import { CopyBarcodeButton } from '../components/inventory/CopyBarcodeButton';
+import { copyText } from '../lib/copyText';
+import { pickedRollsState } from '../lib/pickedRolls';
+import { canMatrix } from '../lib/api/checkImagesApi';
 import { restoreAccidentalInteractionLocks, useToast } from '../components/NonBlockingToast';
 import {
   displayImportedColorCode,
@@ -84,6 +92,7 @@ const ALL_STATUSES: RollStatus[] = [
 ];
 
 /** عرض المخزون: افتراضيًا «متاح للبيع» فقط؛ «الكل» يُظهر الأرشيف والمباع. */
+const BULK_BTN = 'inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[#D9CEF0] bg-white px-3 text-xs font-bold text-[#54349A] transition hover:bg-[#EDE9F7] sm:min-h-8';
 type InventoryScope = 'available' | 'sold' | 'inactive' | 'all';
 type InventorySortableField = 'created_at' | 'item_name' | 'internal_code' | 'barcode' | 'color_name_ar';
 type InventoryMaterialSort = { field: 'item_name' | 'internal_code'; dir: 'asc' | 'desc' };
@@ -876,7 +885,8 @@ export const Inventory = () => {
    const [deactivateModal, setDeactivateModal] = useState<FabricRollDto | null>(null);
    const [deactivateSaving, setDeactivateSaving] = useState(false);
    const [deactivateError, setDeactivateError] = useState('');
-   const [selectedRollIds, setSelectedRollIds] = useState<Set<string>>(new Set());
+   /** التوب نفسه لا رقمه فقط: التحديد يبقى مهما تغيّر البحث والفلاتر، ولو خرج التوب من القائمة المعروضة. */
+   const [selected, setSelected] = useState<Map<string, FabricRollDto>>(new Map());
    const [bulkPrinting, setBulkPrinting] = useState(false);
    const [excelImportOpen, setExcelImportOpen] = useState(false);
    const [importFollowUp, setImportFollowUp] = useState<{
@@ -998,11 +1008,21 @@ export const Inventory = () => {
      return !Number.isFinite(n) || n <= 0;
    }, []);
    const { showToast } = useToast();
-   const selectedRolls = useMemo(
-     () => rolls.filter((roll) => selectedRollIds.has(roll.id)),
-     [rolls, selectedRollIds],
-   );
-   const allVisibleSelected = rolls.length > 0 && rolls.every((roll) => selectedRollIds.has(roll.id));
+   const selectedRolls = useMemo(() => [...selected.values()], [selected]);
+   const allVisibleSelected = rolls.length > 0 && rolls.every((roll) => selected.has(roll.id));
+   const visibleRollIds = useMemo(() => new Set(rolls.map((roll) => roll.id)), [rolls]);
+   const hiddenSelectedCount = selectedRolls.filter((roll) => !visibleRollIds.has(roll.id)).length;
+   const selectedMaterials = useMemo(() => {
+     const groups = new Map<string, { key: string; name: string; code: string; ids: string[] }>();
+     for (const roll of selectedRolls) {
+       const code = displayInventoryMaterialCode(roll);
+       const key = `${roll.item_name ?? ''}|${code}`;
+       const group = groups.get(key) ?? { key, name: roll.item_name ?? '—', code, ids: [] };
+       group.ids.push(roll.id);
+       groups.set(key, group);
+     }
+     return [...groups.values()];
+   }, [selectedRolls]);
    const selectedTotals = useMemo(() => {
      let meters = 0;
      let kg = 0;
@@ -1023,10 +1043,6 @@ export const Inventory = () => {
      if (sortBy !== 'created_at' || sortDir !== 'desc') n += 1;
      return n;
    }, [filterLot, classFilter, statusSubFilter, canSeeCost, filterMissingCost, sortBy, sortDir]);
-   useEffect(() => {
-     setSelectedRollIds(new Set());
-   }, [inventoryScope]);
-
   const fetchWarehouses = useCallback(async () => {
     try {
       const whs = await listWarehouses({ status: 'active' });
@@ -1198,16 +1214,28 @@ export const Inventory = () => {
   const handleLiveInventoryRefresh = useCallback(() => {
     void fetchRolls();
     setTaxonomyRefreshTick((n) => n + 1);
-  }, [fetchRolls]);
+    // توب محدد خارج القائمة المعروضة لا يحدّثه الجلب: يُزال من التحديد إن بيع أو حُجز في هذه الأثناء
+    const available = [...selected.values()].filter((roll) => roll.status === 'AVAILABLE');
+    if (available.length === 0) return;
+    void bulkLookupRolls(available.map((roll) => roll.barcode)).then((found) => {
+      const current = new Map(found.map((roll) => [roll.id, roll]));
+      const gone = available.filter((roll) => current.has(roll.id) && current.get(roll.id)!.status !== 'AVAILABLE');
+      if (gone.length === 0) return;
+      setSelected((prev) => {
+        const next = new Map(prev);
+        gone.forEach((roll) => next.delete(roll.id));
+        return next;
+      });
+      showToast({ type: 'info', message: `أُزيل من التحديد لأنه لم يعد متاحاً: ${gone.map((roll) => roll.barcode).join('، ')}` });
+    }).catch(() => undefined);
+  }, [fetchRolls, selected, showToast]);
   useLiveRefresh(['inventory', 'reservations', 'sales'], handleLiveInventoryRefresh);
 
+  // تُحدَّث بيانات المحدد من آخر جلب (كمية أو مستودع تغيّر)، ولا يُزال منه شيء
   useEffect(() => {
-    setSelectedRollIds((prev) => {
-      if (prev.size === 0) return prev;
-      const visibleIds = new Set(rolls.map((roll) => roll.id));
-      const next = new Set([...prev].filter((id) => visibleIds.has(id)));
-      return next.size === prev.size ? prev : next;
-    });
+    setSelected((prev) => (rolls.some((roll) => prev.has(roll.id) && prev.get(roll.id) !== roll)
+      ? new Map([...prev].map(([id, roll]) => [id, rolls.find((r) => r.id === id) ?? roll]))
+      : prev));
   }, [rolls]);
 
   // كشف الجرد: يطبع كامل النتائج المفلترة (rolls تحوي كل الصفحات) بالفلاتر الظاهرة على الشاشة
@@ -1291,25 +1319,25 @@ export const Inventory = () => {
     }
   };
 
-  const toggleRollSelection = (rollId: string) => {
-    setSelectedRollIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(rollId)) next.delete(rollId);
-      else next.add(rollId);
+  const toggleRollSelection = (roll: FabricRollDto) => {
+    setSelected((prev) => {
+      const next = new Map(prev);
+      if (!next.delete(roll.id)) next.set(roll.id, roll);
+      return next;
+    });
+  };
+
+  const unselectRolls = (ids: string[]) => {
+    setSelected((prev) => {
+      const next = new Map(prev);
+      ids.forEach((id) => next.delete(id));
       return next;
     });
   };
 
   const toggleAllVisibleRolls = () => {
-    setSelectedRollIds((prev) => {
-      const next = new Set(prev);
-      if (allVisibleSelected) {
-        rolls.forEach((roll) => next.delete(roll.id));
-      } else {
-        rolls.forEach((roll) => next.add(roll.id));
-      }
-      return next;
-    });
+    if (allVisibleSelected) unselectRolls(rolls.map((roll) => roll.id));
+    else setSelected((prev) => new Map([...prev, ...rolls.map((roll) => [roll.id, roll] as const)]));
   };
 
   const clearAllFilters = () => {
@@ -1351,6 +1379,16 @@ export const Inventory = () => {
       setBulkPrinting(false);
     }
   };
+
+  /** باركود في كل سطر: يُلصق كما هو في خانة المسح أو في «إدخال بالجملة». */
+  const handleBulkCopy = async () => {
+    const barcodes = selectedRolls.map((r) => r.barcode).filter(Boolean);
+    if (barcodes.length === 0) return;
+    const ok = await copyText(barcodes.join('\n'));
+    showToast(ok ? { type: 'success', message: `تم نسخ ${barcodes.length} باركود` } : { type: 'error', message: 'تعذّر النسخ من هذا المتصفح' });
+  };
+
+  const openWithSelected = (path: string) => navigate(path, { state: pickedRollsState(selectedRolls.map((r) => r.barcode).filter(Boolean)) });
 
   const handleBulkTransfer = () => {
     if (selectedRolls.length === 0) return;
@@ -1826,7 +1864,7 @@ return (
         </div>
       )}
 
-      {/* Bulk Selection Bar — STRICTLY Print & Transfer ONLY */}
+      {/* Bulk Selection Bar — sell, reserve, print, copy barcodes and transfer */}
       {selectedRolls.length > 0 && (
         <div
           className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D9CEF0] bg-[#F4F1FA] px-3.5 py-2"
@@ -1836,6 +1874,9 @@ return (
             <span className="font-black text-[#54349A]">
               تم تحديد <span className="tabular-nums">{selectedRolls.length}</span> توب
             </span>
+            {hiddenSelectedCount > 0 && (
+              <span data-testid="selected-hidden-count" className="font-bold text-[#5A5670]">منها {hiddenSelectedCount} خارج نتيجة البحث الحالية</span>
+            )}
             {selectedTotals.meters > 0 && (
               <span className="font-bold text-[#5A5670] tabular-nums">
                 <bdi dir="ltr">{selectedTotals.meters.toFixed(2)}</bdi> م
@@ -1852,7 +1893,7 @@ return (
               data-testid="btn-select-all-results"
               className="text-[11px] font-bold text-[#54349A] underline hover:opacity-80"
             >
-              {allVisibleSelected ? 'إلغاء تحديد الكل' : `تحديد الكل (${rolls.length})`}
+              {allVisibleSelected ? 'إلغاء تحديد المعروض' : `تحديد كل المعروض (${rolls.length})`}
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1866,12 +1907,31 @@ return (
               {bulkPrinting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Printer className="h-3.5 w-3.5" />}
               طباعة الملصقات ({selectedRolls.length})
             </button>
+            {canEditRolls && canMatrix(permUser, 'sales.invoices', 'create') && (
+              <button type="button" data-testid="btn-bulk-sell" onClick={() => openWithSelected('/invoices/sales/new')} className={BULK_BTN}>
+                <ShoppingCart className="h-3.5 w-3.5" /> بيع المحدد
+              </button>
+            )}
+            {canEditRolls && canMatrix(permUser, 'inventory.reservations', 'create') && (
+              <button type="button" data-testid="btn-bulk-reserve" onClick={() => openWithSelected('/inventory/reservations/new')} className={BULK_BTN}>
+                <Lock className="h-3.5 w-3.5" /> حجز المحدد
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="btn-bulk-copy"
+              onClick={() => void handleBulkCopy()}
+              className={BULK_BTN}
+            >
+              <Copy className="h-3.5 w-3.5" />
+              نسخ الباركودات ({selectedRolls.length})
+            </button>
             {canEditRolls && (
               <button
                 type="button"
                 data-testid="btn-bulk-transfer"
                 onClick={handleBulkTransfer}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#D9CEF0] bg-white px-3 py-1.5 text-xs font-bold text-[#54349A] transition hover:bg-[#EDE9F7]"
+                className={BULK_BTN}
               >
                 <MoveRight className="h-3.5 w-3.5" />
                 نقل إلى مستودع
@@ -1879,7 +1939,7 @@ return (
             )}
             <button
               type="button"
-              onClick={() => setSelectedRollIds(new Set())}
+              onClick={() => setSelected(new Map())}
               aria-label="إلغاء التحديد"
               className="inline-flex items-center gap-1 rounded-lg border border-[#E5E3EB] bg-white px-2.5 py-1.5 text-xs font-bold text-[#5A5670] transition hover:bg-slate-50"
             >
@@ -1887,6 +1947,17 @@ return (
               إلغاء
             </button>
           </div>
+          <ul data-testid="selected-materials" className="flex max-h-28 w-full flex-wrap gap-1.5 overflow-y-auto">
+            {selectedMaterials.map((group) => (
+              <li key={group.key} className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-lg border border-[#D9CEF0] bg-white ps-2.5 text-xs font-bold text-[#242333]">
+                <span className="min-w-0 truncate"><bdi>{group.name} <bdi dir="ltr">{group.code}</bdi></bdi></span>
+                <span className="tabular-nums text-[#54349A]">{group.ids.length}</span>
+                <button type="button" aria-label={`إلغاء تحديد ${group.name} ${group.code}`} onClick={() => unselectRolls(group.ids)} className="inline-flex h-9 w-8 shrink-0 items-center justify-center text-[#68657A] hover:text-rose-700">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -1972,7 +2043,7 @@ return (
                 </tr>
               )}
               {!loading && rolls.length > 0 && rolls.slice(0, renderLimit).map((roll, rollIdx) => {
-                const isSelected = selectedRollIds.has(roll.id);
+                const isSelected = selected.has(roll.id);
                 const statusMeta = getRollDisplayStatusMeta(roll, STATUS_LABELS);
                 const unitInfo = getRollLockedUnitInfo(roll);
                 const inDraftSale = isRollInDraftSalesInvoice(roll);
@@ -1997,7 +2068,7 @@ return (
                       <input
                         type="checkbox"
                         checked={isSelected}
-                        onChange={() => toggleRollSelection(roll.id)}
+                        onChange={() => toggleRollSelection(roll)}
                         className="h-3.5 w-3.5 rounded border-slate-300 text-[#54349A] focus:ring-[#54349A]"
                         aria-label={t('main.selectRollAria', { barcode: roll.barcode })}
                       />
@@ -2005,6 +2076,7 @@ return (
                     <td className="whitespace-nowrap px-3 py-2">
                       <div className="flex items-center gap-1.5">
                         <span className="font-mono text-xs font-bold text-[#242333]" dir="ltr"><bdi>{roll.barcode}</bdi></span>
+                        <CopyBarcodeButton barcode={roll.barcode} className="-my-1 h-7 w-7" />
                         <span className="font-mono text-[10px] text-[#8E8AA3]">#{rollIdx + 1}</span>
                       </div>
                     </td>
@@ -2136,7 +2208,7 @@ return (
           </div>
         )}
         {!loading && rolls.slice(0, renderLimit).map((roll) => {
-          const isSelected = selectedRollIds.has(roll.id);
+          const isSelected = selected.has(roll.id);
           const statusMeta = getRollDisplayStatusMeta(roll, STATUS_LABELS);
           const unitInfo = getRollLockedUnitInfo(roll);
           const colorName = displayImportedColorName(roll.color_name_ar || roll.color_name_tr);
@@ -2157,13 +2229,14 @@ return (
                     type="checkbox"
                     checked={isSelected}
                     onClick={(e) => e.stopPropagation()}
-                    onChange={() => toggleRollSelection(roll.id)}
-                    className="h-4 w-4 shrink-0 rounded border-slate-300 text-[#54349A] focus:ring-[#54349A]"
+                    onChange={() => toggleRollSelection(roll)}
+                    className="h-6 w-6 shrink-0 rounded border-slate-300 text-[#54349A] focus:ring-[#54349A]"
                     aria-label={t('main.selectRollAria', { barcode: roll.barcode })}
                   />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-xs font-black text-[#242333]" dir="ltr"><bdi>{roll.barcode}</bdi></span>
+                      <CopyBarcodeButton barcode={roll.barcode} className="-my-2.5 h-10 w-10" />
                       <StageBadge stage={roll.item_fabric_stage} />
                     </div>
                     <p className="truncate text-xs font-bold text-[#242333]">{roll.item_name ?? '—'}</p>
