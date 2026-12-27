@@ -259,7 +259,7 @@ export function CartelaBulkColorModal({
           next[r.rowKey] = { ...cur, targetName: r.tree.name, targetCode: r.tree.code };
           touched += 1;
         } else if (mode === 'ORIGINAL' && r.originalImport.hasSource) {
-          if (r.manualCorrection) {
+          if (r.manualCorrection && !r.manualCorrection.displayOnly) {
             skippedManual += 1;
             continue;
           }

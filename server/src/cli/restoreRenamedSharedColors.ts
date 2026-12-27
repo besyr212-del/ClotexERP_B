@@ -304,7 +304,8 @@ export async function planRenamedSharedColorsRestore(
             `SELECT DISTINCT ON (tor.roll_id, o.op_type)
                     tor.roll_id::text AS roll_id, o.id::text AS op_id, o.op_type,
                     o.created_at::text AS created_at, COALESCE(o.reason, '') AS reason,
-                    COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name
+                    COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name,
+                    tor.after_color_id::text AS after_color_id
                FROM taxonomy_operation_rolls tor
                JOIN taxonomy_operations o ON o.id = tor.operation_id
                JOIN fabric_rolls r ON r.id = tor.roll_id AND r.company_id = o.company_id
@@ -312,6 +313,10 @@ export async function planRenamedSharedColorsRestore(
               WHERE o.company_id = $1 AND o.status = 'APPLIED'
                 AND o.op_type = ANY($2::text[]) AND tor.roll_id = ANY($3::uuid[])
                 AND o.created_at >= r.created_at
+                AND (
+                  o.op_type NOT IN ('IMPORT_AUDIT_BULK_CORRECTION', 'BULK_COLOR_CORRECTION')
+                  OR tor.after_color_id = r.color_id
+                )
                 ${incidentAt ? 'AND o.created_at > $4::timestamptz' : ''}
               ORDER BY tor.roll_id, o.op_type, o.created_at DESC`,
             incidentAt ? [companyId, manualTypes, rollIds, incidentAt] : [companyId, manualTypes, rollIds],
@@ -325,31 +330,37 @@ export async function planRenamedSharedColorsRestore(
     for (const mr of mRollsRes.rows) {
       if (Number.isFinite(incidentMs) && Date.parse(String(mr.created_at)) <= incidentMs) continue;
       const list = rollCandMap.get(String(mr.roll_id)) ?? [];
-      list.push({ opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason });
+      list.push({ opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason, afterColorId: mr.after_color_id });
       rollCandMap.set(String(mr.roll_id), list);
     }
 
     let manualHit: ManualCorrectionInfo | null = null;
     for (const r of rolls) {
+      const rawOn = String(r.orig_name ?? '').trim();
+      const rawOc = String(r.orig_code ?? '').trim();
       const cand = resolveEffectiveManualCorrection({
         candidates: [...(rollCandMap.get(String(r.id)) ?? []), ...colorCandidates],
-        origName: String(r.orig_name ?? '').trim() || spec.targetName,
-        origCode: String(r.orig_code ?? '').trim() || spec.targetCode,
+        origName: rawOn || spec.targetName,
+        origCode: rawOc || spec.targetCode,
         curName,
         curCode,
+        curColorId: colorId,
+        hasImportOrigin: Boolean(rawOn || rawOc),
         treeKeys,
       });
-      if (cand && (!manualHit || cand.at > manualHit.at)) manualHit = cand;
+      if (cand && !cand.displayOnly && (!manualHit || cand.at > manualHit.at)) manualHit = cand;
     }
     if (!rolls.length) {
-      manualHit = resolveEffectiveManualCorrection({
+      const cand = resolveEffectiveManualCorrection({
         candidates: colorCandidates,
         origName: spec.targetName,
         origCode: spec.targetCode,
         curName,
         curCode,
+        curColorId: colorId,
         treeKeys,
       });
+      if (cand && !cand.displayOnly) manualHit = cand;
     }
 
     // Check rolls created strictly AFTER incidentAt: allowed ONLY if imported origin matches target

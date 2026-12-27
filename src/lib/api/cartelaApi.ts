@@ -681,7 +681,7 @@ export interface BulkColorRow {
   defaultTargetCode: string;
   canAddToCartela: boolean;
   canDeactivateEmpty: boolean;
-  manualCorrection?: { opId: string; opType: string; at: string; userName: string; reason: string } | null;
+  manualCorrection?: { opId: string; opType: string; at: string; userName: string; reason: string; displayOnly?: boolean } | null;
 }
 export interface BulkColorTableResult {
   cartela: { id: string; serialNo: string; title: string };

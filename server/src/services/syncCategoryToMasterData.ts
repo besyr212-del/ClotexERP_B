@@ -339,6 +339,7 @@ export async function retargetItemColors(
 
     // مشترك: لون هدف فعّال معزول لهذه الخامة (أو جديد عند التداخل مع خامات أخرى)
     let targetId: string;
+    let colorCreated = false;
     if (itemIds.length === 1) {
       const isolated = await resolveIsolatedColorForItem(client, {
         companyId,
@@ -354,6 +355,7 @@ export async function retargetItemColors(
         matchCodeAsCommercial: false,
       });
       targetId = isolated.id!;
+      colorCreated = isolated.created;
     } else {
       await acquireTaxonomyLock(client, `color|${companyId}|${norm(newName)}|${norm(newCode)}`);
       const target = (await client.query<{ id: string; is_active: boolean }>(
@@ -371,12 +373,18 @@ export async function retargetItemColors(
       if (target && !target.is_active && opts.reactivateInactive) {
         await client.query(`UPDATE fabric_colors SET is_active=true, updated_at=now() WHERE id=$1 AND company_id=$2`, [target.id, companyId]);
       }
-      targetId = target?.id ?? (await client.query<{ id: string }>(
-        `INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,hex_color,is_active)
-         VALUES ($1,$2,$3,$4,$5,true) RETURNING id`,
-        [companyId, newName, nameChanged ? '' : String(cur.name_tr ?? ''), newCode || null, cur.hex_color],
-      )).rows[0].id;
+      if (target?.id) {
+        targetId = target.id;
+      } else {
+        targetId = (await client.query<{ id: string }>(
+          `INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,hex_color,is_active)
+           VALUES ($1,$2,$3,$4,$5,true) RETURNING id`,
+          [companyId, newName, nameChanged ? '' : String(cur.name_tr ?? ''), newCode || null, cur.hex_color],
+        )).rows[0].id;
+        colorCreated = true;
+      }
     }
+    let colorCreatedAttached = false;
     for (const itemId of itemIds) {
       if (opts.migrateVariants) {
         const srcVars = (await client.query<{ id: string; width_cm: string | null; gsm: string | null }>(
@@ -398,6 +406,8 @@ export async function retargetItemColors(
       )).rows.map((r) => r.id);
       let opId: string | null = null;
       let isDupOp = false;
+      const itemTracker = { createdVariantIds: [] as string[], reactivatedVariantIds: [] as string[] };
+      const itemCreatedColorIds = colorCreated && !colorCreatedAttached ? [targetId] : [];
       if (rolls.length) {
         const rl = await applyRelink(client as never, {
           companyId,
@@ -410,9 +420,11 @@ export async function retargetItemColors(
           opType: 'TREE_EDIT_DETACH',
           allowStageCrossing: true,
           reactivateInactive: opts.reactivateInactive,
+          createdColorIds: itemCreatedColorIds,
         });
         opId = rl.operationId;
         isDupOp = Boolean(rl.duplicate);
+        if (itemCreatedColorIds.length) colorCreatedAttached = true;
         operationIds.push(rl.operationId);
         if (!isDupOp) detached += rolls.length;
       } else {
@@ -422,7 +434,10 @@ export async function retargetItemColors(
           [companyId, itemId, colorId],
         );
         if (hasVar.rows.length) {
-          await ensureVariant(client as never, companyId, itemId, targetId, { reactivateInactive: opts.reactivateInactive });
+          await ensureVariant(client as never, companyId, itemId, targetId, {
+            reactivateInactive: opts.reactivateInactive,
+            tracker: itemTracker,
+          });
         }
       }
       const synced = isDupOp
@@ -465,6 +480,7 @@ export async function retargetItemColors(
         }
       }
 
+      const emptyCreatedColors = !opId && colorCreated && !colorCreatedAttached ? [targetId] : [];
       if (!isDupOp && opId && (synced.changes.length || variantChanges.length)) {
         const patchSummary = JSON.stringify({
           ...(synced.changes.length ? { cartelaChanges: synced.changes } : {}),
@@ -474,7 +490,8 @@ export async function retargetItemColors(
           `UPDATE taxonomy_operations SET summary = COALESCE(summary, '{}'::jsonb) || $2::jsonb WHERE id=$1 AND company_id=$3`,
           [opId, patchSummary, companyId],
         );
-      } else if (!opId && (synced.changes.length || variantChanges.length)) {
+      } else if (!opId && (synced.changes.length || variantChanges.length || itemTracker.createdVariantIds.length || itemTracker.reactivatedVariantIds.length || emptyCreatedColors.length)) {
+        if (emptyCreatedColors.length) colorCreatedAttached = true;
         const emptyKey = opts.requestKey ? `${opts.requestKey}:${itemId}:${colorId}:empty` : `tree-edit:${randomUUID()}`;
         const prev = await client.query<{ id: string }>(`SELECT id FROM taxonomy_operations WHERE company_id=$1 AND request_key=$2`, [companyId, emptyKey]);
         if (prev.rows.length) {
@@ -489,6 +506,9 @@ export async function retargetItemColors(
             targetColorId: targetId,
             ...(synced.changes.length ? { cartelaChanges: synced.changes } : {}),
             ...(variantChanges.length ? { variantChanges } : {}),
+            ...(itemTracker.createdVariantIds.length ? { createdVariantIds: itemTracker.createdVariantIds } : {}),
+            ...(itemTracker.reactivatedVariantIds.length ? { reactivatedVariantIds: itemTracker.reactivatedVariantIds } : {}),
+            ...(emptyCreatedColors.length ? { createdColorIds: emptyCreatedColors } : {}),
           };
           const insOp = await client.query<{ id: string }>(
             `INSERT INTO taxonomy_operations(company_id,op_type,request_key,reason,user_id,summary)

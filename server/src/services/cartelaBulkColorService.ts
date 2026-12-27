@@ -70,7 +70,14 @@ export const MANUAL_TAXONOMY_OP_TYPES = [
   'COLOR_TABLE',
   'MANUAL_EDIT',
   'TREE_EDIT_DETACH',
+  'IMPORT_AUDIT_BULK_CORRECTION',
+  'BULK_COLOR_CORRECTION',
 ] as const;
+
+export const BULK_MANUAL_CORRECTION_OP_TYPES = new Set<string>([
+  'IMPORT_AUDIT_BULK_CORRECTION',
+  'BULK_COLOR_CORRECTION',
+]);
 
 export interface ManualCorrectionInfo {
   opId: string;
@@ -79,6 +86,8 @@ export interface ManualCorrectionInfo {
   userName: string;
   reason: string;
   beforeKeys?: string[];
+  afterColorId?: string | null;
+  displayOnly?: boolean;
 }
 
 const NON_MANUAL_IF_TREE_MATCHES_ORIGIN = new Set<string>(['TREE_EDIT_DETACH', 'EDIT_COLOR']);
@@ -201,20 +210,45 @@ export async function loadManualColorOpsMap(
  * - باقي العمليات (MOVE_ROLLS، MERGE_*، COLOR_TABLE، DECISION_COLOR، MANUAL_EDIT، EDIT_ITEM)
  *   تبقى محمية دائماً طالما القيمة الحالية تخالف الأصل.
  */
+export function pickHigherManualCorrection(
+  current: ManualCorrectionInfo | null,
+  candidate: ManualCorrectionInfo | null,
+): ManualCorrectionInfo | null {
+  if (!candidate) return current;
+  if (!current) return candidate;
+  const curBlocking = !current.displayOnly;
+  const candBlocking = !candidate.displayOnly;
+  if (candBlocking !== curBlocking) return candBlocking ? candidate : current;
+  return candidate.at > current.at ? candidate : current;
+}
+
 export function resolveEffectiveManualCorrection(input: {
   candidates: ManualCorrectionInfo[];
   origName: string;
   origCode: string;
   curName: string;
   curCode: string;
+  curColorId?: string | null;
+  hasImportOrigin?: boolean;
   treeKeys: Set<string>;
 }): ManualCorrectionInfo | null {
   const on = String(input.origName ?? '').trim();
   const oc = String(input.origCode ?? '').trim();
   const cn = String(input.curName ?? '').trim();
   const cc = String(input.curCode ?? '').trim();
+  const curColorId = input.curColorId ? String(input.curColorId) : '';
+  const hasOrigin = input.hasImportOrigin !== undefined ? input.hasImportOrigin : Boolean(on || oc);
   const differs = (on && normText(on) !== normText(cn)) || (oc && normCode(oc) !== normCode(cc));
-  if (!differs) return null;
+
+  // Display-only badge for rolls WITHOUT an import reference that had an APPLIED bulk correction matching current color
+  const bulkDisplayOnly: ManualCorrectionInfo[] = !hasOrigin && curColorId
+    ? input.candidates
+        .filter((x) => BULK_MANUAL_CORRECTION_OP_TYPES.has(x.opType) && x.afterColorId && String(x.afterColorId) === curColorId)
+        .map((x) => ({ ...x, displayOnly: true }))
+        .sort((a, b) => b.at.localeCompare(a.at))
+    : [];
+
+  if (!differs) return bulkDisplayOnly[0] ?? null;
 
   const curKey = cn && cc ? keyOf(cn, cc) : '';
   const treeHasCur = Boolean(curKey && input.treeKeys.has(curKey));
@@ -247,6 +281,12 @@ export function resolveEffectiveManualCorrection(input: {
     : [];
 
   const isExemptOp = (x: ManualCorrectionInfo): boolean => {
+    if (BULK_MANUAL_CORRECTION_OP_TYPES.has(x.opType)) {
+      if (!curColorId || !x.afterColorId || String(x.afterColorId) !== curColorId) return true;
+      if (!hasOrigin) return true;
+      // Bulk correction stays protected when current color differs from imported origin (already checked by `if (!differs)`)
+      return false;
+    }
     if (!NON_MANUAL_IF_TREE_MATCHES_ORIGIN.has(x.opType)) return false;
     if (treeHasCur) return false;
     if (treeHasOrigNotCur) return true;
@@ -255,9 +295,11 @@ export function resolveEffectiveManualCorrection(input: {
     return false;
   };
 
-  return input.candidates
+  const blocking = input.candidates
     .filter((x) => !isExemptOp(x))
     .sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
+
+  return blocking ?? bulkDisplayOnly[0] ?? null;
 }
 
 export interface BulkColorRow {
@@ -631,14 +673,15 @@ export async function loadItemInternalContext(
     const manualTypes = [...MANUAL_TAXONOMY_OP_TYPES];
     const [mRollsRes, mColorsMap] = await Promise.all([
       rollIdsForManual.length > 0
-        ? db.query<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }>(
+        ? db.query<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string; after_color_id: string | null }>(
             `SELECT DISTINCT ON (tor.roll_id, o.op_type)
                     tor.roll_id::text AS roll_id,
                     o.id::text AS op_id,
                     o.op_type,
                     o.created_at::text AS created_at,
                     COALESCE(o.reason, '') AS reason,
-                    COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name
+                    COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name,
+                    tor.after_color_id::text AS after_color_id
                FROM taxonomy_operation_rolls tor
                JOIN taxonomy_operations o ON o.id = tor.operation_id
                JOIN fabric_rolls r ON r.id = tor.roll_id AND r.company_id = o.company_id
@@ -648,15 +691,19 @@ export async function loadItemInternalContext(
                 AND o.op_type = ANY($2::text[])
                 AND tor.roll_id = ANY($3::uuid[])
                 AND o.created_at >= r.created_at
+                AND (
+                  o.op_type NOT IN ('IMPORT_AUDIT_BULK_CORRECTION', 'BULK_COLOR_CORRECTION')
+                  OR tor.after_color_id = r.color_id
+                )
               ORDER BY tor.roll_id, o.op_type, o.created_at DESC`,
             [companyId, manualTypes, rollIdsForManual],
           )
-        : Promise.resolve({ rows: [] as Array<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }> }),
+        : Promise.resolve({ rows: [] as Array<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string; after_color_id: string | null }> }),
       loadManualColorOpsMap(db, companyId, colorIdsForManual),
     ]);
     for (const mr of mRollsRes.rows) {
       const list = manualOpsByRoll.get(mr.roll_id) ?? [];
-      list.push({ opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason });
+      list.push({ opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason, afterColorId: mr.after_color_id });
       manualOpsByRoll.set(mr.roll_id, list);
     }
     manualOpsByColor = mColorsMap;
@@ -818,11 +865,10 @@ export async function loadItemInternalContext(
         origCode: String(r.orig_code ?? ''),
         curName: s.name,
         curCode: s.code,
+        curColorId: s.colorId,
         treeKeys: treeKeysSet,
       });
-      if (cand && (!manualCorrection || cand.at > manualCorrection.at)) {
-        manualCorrection = cand;
-      }
+      manualCorrection = pickHigherManualCorrection(manualCorrection, cand);
     }
 
     rows.push({
@@ -1964,6 +2010,7 @@ export async function applyItemBulkColorCorrection(
   const deletedCartelaColors: Array<Record<string, unknown>> = [];
   const updatedCartelaColorIds = new Set<string>();
   const variantChangesLog: Array<{ id: string; before: { is_active: boolean }; after: { is_active: boolean } }> = [];
+  const defTracker = { createdVariantIds: [] as string[], reactivatedVariantIds: [] as string[], createdColorIds: [...isolatedColorIds] };
   const createdCategoryIds: string[] = [];
   const catLogMap = new Map<string, { before: Record<string, unknown>; after: Record<string, unknown> }>();
   const mergeCatLog = (id: string, beforePatch: Record<string, unknown>, afterPatch: Record<string, unknown>) => {
@@ -2039,7 +2086,10 @@ export async function applyItemBulkColorCorrection(
         if (!targetColorId || targetColorId === x.color_id) continue;
         if (x.color_id) movedFromColorIds.add(String(x.color_id));
         if (!vCache.has(targetColorId)) {
-          vCache.set(targetColorId, await ensureVariant(client as never, ctxMeta.companyId, plan.itemId, targetColorId));
+          vCache.set(targetColorId, await ensureVariant(client as never, ctxMeta.companyId, plan.itemId, targetColorId, {
+            reactivateInactive: true,
+            tracker: defTracker,
+          }));
         }
         const variantId = vCache.get(targetColorId)!;
         await client.query(
@@ -2553,6 +2603,9 @@ export async function applyItemBulkColorCorrection(
     addedCartelaColorIds,
     deletedCartelaColors,
     variantChanges: variantChangesLog,
+    createdVariantIds: defTracker.createdVariantIds,
+    reactivatedVariantIds: defTracker.reactivatedVariantIds,
+    createdColorIds: defTracker.createdColorIds,
     createdCategoryIds,
     remainingConflicts: postCtx.table.totals.conflicts,
     remainingConflictDetails,
