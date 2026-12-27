@@ -159,13 +159,7 @@ export const taxonomyApi = {
   previewImportAuditBatch: (itemIds: string[]) =>
     post<ImportAuditBatchPreviewResult>('/import-audit/batch-preview', { itemIds }),
   applyImportAuditBatch: (items: Array<{ itemId: string; previewToken?: string | null }>, reason: string, requestKey?: string) =>
-    post<{
-      applied: Array<{ itemId: string; operationId: string; rolls: number; isolated: number; duplicate: boolean }>;
-      skipped?: Array<{ itemId: string; reason: string; kind: string }>;
-      totalItems: number;
-      skippedCount?: number;
-      totalRolls: number;
-    }>(
+    post<ImportAuditBatchApplyResult>(
       '/import-audit/batch-apply', { items, reason, requestKey: requestKey ?? reqKey() },
     ),
 };
@@ -257,4 +251,12 @@ export interface ImportAuditBatchPreviewResult {
   missingDataCount?: number;
   totalRolls: number;
   totalSharedIsolations: number;
+}
+
+export interface ImportAuditBatchApplyResult {
+  applied: Array<{ itemId: string; operationId: string; rolls: number; isolated: number; duplicate: boolean }>;
+  skipped?: Array<{ itemId: string; reason: string; kind: string }>;
+  totalItems: number;
+  skippedCount?: number;
+  totalRolls: number;
 }

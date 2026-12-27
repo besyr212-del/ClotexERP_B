@@ -13,11 +13,11 @@ import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser } from '../../lib/priceAccess';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Save, FileText, ArrowRight, ScanLine, ImagePlus, Upload, X, Printer } from 'lucide-react';
+import { Save, FileText, ArrowRight, ScanLine, ImagePlus, Upload, X, Printer, ClipboardList, Lock, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { canAccessRoute } from '../../lib/permissionNav';
-import { getIntakeOperation, finalizeIntakeOperation, type ApiIntakeOperation } from '../../lib/api/intakeOperationsApi';
+import { getIntakeOperation, getIntakeOperationReview, finalizeIntakeOperation, type ApiIntakeOperation, type IntakeReviewOperation } from '../../lib/api/intakeOperationsApi';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import { createDraftSaleFromRolls } from '../../lib/api/salesInvoicesApi';
 import { autoPrintLabel } from '../../lib/printing/autoPrintLabel';
@@ -26,6 +26,7 @@ import { useElectronSettings } from '../../lib/electron/useElectronSettings';
 import type { AdHocLabelInput } from '../../components/labels/LabelCard';
 import { ApiRequestError, getApiBaseUrl, getStoredToken } from '../../lib/api/client';
 import { createFabricItem, listFabricItems, updateFabricItem } from '../../lib/api/fabricItemsApi';
+import { normalizeItemUnit } from '../../lib/saleUnit';
 import { listPatterns, SEASON_LABELS, SEASON_ORDER, type FabricPattern, type FabricSeason } from '../../lib/api/seasonApi';
 import {
   createItemEditFailureMessage,
@@ -35,6 +36,7 @@ import {
   createFabricRoll,
   createFabricRollsBatch,
   getNextRollBarcode,
+  listFabricRolls,
   type FabricRollCreatePayload,
   type FabricRollDto,
 } from '../../lib/api/fabricRollsApi';
@@ -220,6 +222,11 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [saveError, setSaveError] = useState('');
   const [lastSavedPrintInput, setLastSavedPrintInput] = useState<AdHocLabelInput | null>(null);
   const [intakeOperation, setIntakeOperation] = useState<ApiIntakeOperation | null>(null);
+  const [intakeMeta, setIntakeMeta] = useState<IntakeReviewOperation | null>(null);
+  const isDesktopInit = typeof window === 'undefined' ? true : window.innerWidth >= 768;
+  const [pinnedHeaderExpanded, setPinnedHeaderExpanded] = useState<boolean>(isDesktopInit);
+  const [extraOptionsOpen, setExtraOptionsOpen] = useState<boolean>(false);
+  const [serverItemUnitLock, setServerItemUnitLock] = useState<{ basis: 'weight' | 'length'; label: string } | null>(null);
   /** هل تدعم هذه الشاشة «بيع جماعي»؟ كل شاشات الإدخال عدا المرتجع والإرسال للمصنعية */
   const saleCapable = intakeOperationId ? (!!intakeOperation && ['STOCK', 'PURCHASE'].includes(intakeOperation.action_type)) : true;
   const [finalizing, setFinalizing] = useState(false);
@@ -545,6 +552,130 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     : 0;
   const toMeters = (d: DraftRoll) => (d.lengthType === 'meter' ? d.length : d.length * 0.9144);
   const draftMeters = draftRolls.reduce((n, d) => n + (d.byWeight ? Number(d.weight) || 0 : toMeters(d)), 0);
+  const receiptJobLines = (receipt?.data?.lines ?? []) as Array<{ sent_entry_basis?: string; entry_basis?: string }>;
+  const receiptJobUnitLock: 'weight' | 'length' | null =
+    isReceipt && !isLegacy && receipt
+      ? (receipt.data.job as { qty_unit?: string } | undefined)?.qty_unit === 'KG'
+        || (receiptJobLines.length > 0 && receiptJobLines.every((l) => l.sent_entry_basis === 'WEIGHT' || l.entry_basis === 'WEIGHT'))
+        ? 'weight'
+        : receiptJobLines.length > 0 && receiptJobLines.every((l) => (l.sent_entry_basis ?? l.entry_basis) === 'LENGTH')
+          ? 'length'
+          : null
+      : null;
+  const draftMatchBasis: 'weight' | 'length' | null = useMemo(() => {
+    if (!catL1Id || !catL2Id) return null;
+    const match = draftRolls.find((d) => d.catL1Id === catL1Id && d.catL2Id === catL2Id);
+    if (!match) return null;
+    return match.byWeight ? 'weight' : 'length';
+  }, [draftRolls, catL1Id, catL2Id]);
+
+  useEffect(() => {
+    if (isEditMode || !catL1Id || !catL2Id || !getApiBaseUrl() || !getStoredToken()) {
+      setServerItemUnitLock(null);
+      return;
+    }
+    const l1 = findCategoryById(categoryApiTree, catL1Id);
+    const l2 = findCategoryById(categoryApiTree, catL2Id);
+    const norm = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
+    const matName = norm(getCategoryLabel(l1, ''));
+    const desCode = getCategoryCode(l2, '').trim();
+    const targetCode = norm(desCode);
+    if (!matName || !targetCode) {
+      setServerItemUnitLock(null);
+      return;
+    }
+    let cancelled = false;
+    void listFabricItems({ search: desCode, pageSize: 100 })
+      .then(async (res) => {
+        if (cancelled) return;
+        const rows = res.data ?? [];
+        const matches = rows.filter((item) => {
+          const codeHit =
+            norm(item.internal_code) === targetCode
+            || norm(item.supplier_code) === targetCode
+            || norm(item.design_code) === targetCode
+            || norm(item.design_no) === targetCode;
+          const nameHit = norm(item.name) === matName;
+          return codeHit && nameHit;
+        });
+        if (matches.length === 0) {
+          setServerItemUnitLock(null);
+          return;
+        }
+        if (matches.every((item) => normalizeItemUnit(item.unit) === 'kg')) {
+          setServerItemUnitLock({ basis: 'weight', label: 'من بيانات الصنف المسجّل' });
+          return;
+        }
+        const rollResults = await Promise.all(
+          matches.map((item) => listFabricRolls({ itemId: item.id, pageSize: 200 }).catch(() => null)),
+        );
+        if (cancelled) return;
+        if (rollResults.some((r) => !r)) {
+          setServerItemUnitLock(null);
+          return;
+        }
+        const rolls = rollResults.flatMap((r) => r?.data ?? []);
+        if (rolls.length === 0) {
+          setServerItemUnitLock(null);
+          return;
+        }
+        const bases = rolls.map((r) => String(r.entry_basis ?? '').trim().toUpperCase());
+        if (bases.every((b) => b === 'WEIGHT')) {
+          setServerItemUnitLock({ basis: 'weight', label: 'حسب أتواب الصنف المسجّلة' });
+        } else if (bases.every((b) => b === 'LENGTH')) {
+          setServerItemUnitLock({ basis: 'length', label: 'حسب أتواب الصنف المسجّلة' });
+        } else {
+          setServerItemUnitLock(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setServerItemUnitLock(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isEditMode, catL1Id, catL2Id, categoryApiTree]);
+
+  const lockedQtyBasis: 'weight' | 'length' | null =
+    receiptJobUnitLock ?? serverItemUnitLock?.basis ?? draftMatchBasis;
+  const lockedQtyBasisReason: string = receiptJobUnitLock
+    ? 'حسب المهمة المرسلة'
+    : serverItemUnitLock
+      ? serverItemUnitLock.label
+      : 'مثبّتة لنفس الخامة والدسان بالدفعة';
+  useEffect(() => {
+    if (lockedQtyBasis && qtyBasis !== lockedQtyBasis) {
+      setQtyBasis(lockedQtyBasis);
+      if (lockedQtyBasis === 'weight') setLengthType('meter');
+    }
+  }, [lockedQtyBasis, qtyBasis]);
+  const draftStats = useMemo(() => {
+    let meterRolls = 0;
+    let kgRolls = 0;
+    let meters = 0;
+    let kgOnlyQty = 0;
+    let actualKg = 0;
+    const gsms = new Set<number>();
+    for (const d of draftRolls) {
+      const w = Number(d.weight) || 0;
+      actualKg += w;
+      if (Number(d.weightMultiplier) > 0) gsms.add(Number(d.weightMultiplier));
+      if (d.byWeight) {
+        kgRolls += 1;
+        kgOnlyQty += w > 0 ? w : Number(d.length) || 0;
+      } else {
+        meterRolls += 1;
+        meters += toMeters(d);
+      }
+    }
+    const gsmNote =
+      gsms.size > 0
+        ? [...gsms].sort((a, b) => a - b).join(' / ')
+        : Number(weightMultiplier) > 0
+          ? String(weightMultiplier)
+          : undefined;
+    return { rolls: draftRolls.length, meterRolls, kgRolls, meters, kgOnlyQty, actualKg, gsmNote };
+  }, [draftRolls, weightMultiplier]);
 
   useEffect(() => {
     if (!getApiBaseUrl() || !getStoredToken()) return;
@@ -585,6 +716,13 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       })
       .catch(() => {
         if (!cancelled) setSaveError(t('intakeContext.loadFailed'));
+      });
+    getIntakeOperationReview(intakeOperationId)
+      .then((rev) => {
+        if (!cancelled) setIntakeMeta(rev.operation);
+      })
+      .catch(() => {
+        // عرض احتياطي عبر intakeOperation فقط دون تعطيل الإدخال
       });
     return () => {
       cancelled = true;
@@ -803,25 +941,27 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           );
         }
         if (!apiItem) {
+          const itemPayload = {
+            name: draft.name.trim(),
+            internal_code: internalCode,
+            supplier_code: materialCodeValue || '',
+            fabric_type: 'عام',
+            fabric_stage: entryStage || undefined,
+            unit: 'meter',
+            notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : '',
+            category_id: selectedMaterialName?.id ?? null,
+            season: newItemSeason,
+            pattern_id: newItemPatternId,
+          };
           try {
-            apiItem = await createFabricItem({
-              name: draft.name.trim(),
-              internal_code: internalCode,
-              supplier_code: materialCodeValue || '',
-              fabric_type: 'عام',
-              fabric_stage: entryStage || undefined,
-              unit: 'meter',
-              notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : '',
-              category_id: selectedMaterialName?.id ?? null,
-              season: newItemSeason,
-              pattern_id: newItemPatternId,
-            });
+            apiItem = await createFabricItem(itemPayload);
           } catch (error2) {
             if (!(error2 instanceof ApiRequestError && error2.statusCode === 409)) throw error2;
-            apiItem = (await listFabricItems({ search: internalCode, pageSize: 100 })).data.find(
-              (item) => sameText(item.internal_code, internalCode),
-            );
-            if (!apiItem) throw error2;
+            apiItem = await createFabricItem({
+              ...itemPayload,
+              internal_code: `${draft.name.trim()}::${internalCode}`,
+              supplier_code: internalCode,
+            });
           }
         }
 
@@ -853,25 +993,27 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         );
       }
       if (!apiItem) {
+        const itemPayload = {
+          name: draft.name.trim(),
+          internal_code: internalCode,
+          supplier_code: materialCodeValue || '',
+          fabric_type: 'عام',
+          fabric_stage: entryStage || undefined,
+          unit: 'meter',
+          notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : '',
+          category_id: selectedMaterialName?.id ?? null,
+          season: newItemSeason,
+          pattern_id: newItemPatternId,
+        };
         try {
-          apiItem = await createFabricItem({
-            name: draft.name.trim(),
-            internal_code: internalCode,
-            supplier_code: materialCodeValue || '',
-            fabric_type: 'عام',
-            fabric_stage: entryStage || undefined,
-            unit: 'meter',
-            notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : '',
-            category_id: selectedMaterialName?.id ?? null,
-            season: newItemSeason,
-            pattern_id: newItemPatternId,
-          });
+          apiItem = await createFabricItem(itemPayload);
         } catch (error) {
           if (!(error instanceof ApiRequestError && error.statusCode === 409)) throw error;
-          apiItem = (await listFabricItems({ search: internalCode, pageSize: 100 })).data.find(
-            (item) => sameText(item.internal_code, internalCode),
-          );
-          if (!apiItem) throw error;
+          apiItem = await createFabricItem({
+            ...itemPayload,
+            internal_code: `${draft.name.trim()}::${internalCode}`,
+            supplier_code: internalCode,
+          });
         }
       }
 
@@ -1003,6 +1145,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     setSaveError('');
     setPrintWarning('');
 
+    if (lockedQtyBasis && qtyBasis !== lockedQtyBasis) {
+      setSaveError(`وحدة البيع مثبّتة (${lockedQtyBasis === 'weight' ? 'كيلو — كغ' : 'متر — م'}) ${lockedQtyBasisReason}؛ لا يمكن التبديل بين المتر والكيلو لنفس الصنف.`);
+      return;
+    }
     if (qtyBasis === 'weight' && !(Number(weight) > 0)) {
       setSaveError('الإدخال بالوزن يتطلب الوزن بالكيلو.');
       return;
@@ -1221,6 +1367,25 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       setSaveError(t('errors.noDraftRolls'));
       return;
     }
+    // رفض ذري مبكر للدفعة كاملة عند تكرار الباركود داخل نفس الجلسة (0 توب يُحفظ).
+    {
+      const seenBc = new Map<string, number>();
+      const dupBc = new Set<string>();
+      for (let i = 0; i < draftRolls.length; i += 1) {
+        const rawBc = draftRolls[i].barcode.trim();
+        if (!rawBc) continue;
+        const key = rawBc.toUpperCase();
+        if (seenBc.has(key)) dupBc.add(rawBc);
+        else seenBc.set(key, i);
+      }
+      if (dupBc.size > 0) {
+        const list = [...dupBc];
+        setConflictBarcodes(list);
+        setSaveError(`تم رفض الدفعة كاملةً ذرياً (0 توب حُفظ): الباركود مكرر داخل نفس الدفعة (${list.join('، ')}). عدّل الأرقام المكررة أو خصّص أرقاماً جديدة للأتواب المتعارضة ثم أعد المحاولة.`);
+        return;
+      }
+      setConflictBarcodes([]);
+    }
     if (saleCapable && draftRolls.some((d) => d.forSale) && !saleCustomerId) {
       setSaveError(t('intakeContext.saleCustomerRequired'));
       return;
@@ -1369,6 +1534,15 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       ));
     } catch (error) {
       const message = (error as { message?: string }).message || t('errors.saveFailedGeneric');
+      const body = (error as { body?: { code?: string; conflicts?: Array<{ barcode: string }> } }).body;
+      const matchedFromMsg = rollsToSave
+        .map((d) => d.barcode.trim())
+        .filter((bc) => bc && message.includes(bc));
+      const conflicts = [
+        ...(body?.conflicts ?? []).map((c) => c.barcode),
+        ...matchedFromMsg,
+      ].filter(Boolean);
+      if (conflicts.length > 0) setConflictBarcodes([...new Set(conflicts)]);
       serverNextBarcodeRef.current = null;
       setSaveError(`تم رفض الدفعة بالكامل دون حفظ أي توب أو قيد: ${message}`);
       setSaving(false);
@@ -1590,7 +1764,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   })();
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6" dir="rtl">
+    <div className="max-w-5xl mx-auto space-y-4 pb-24" dir="rtl">
       {savedDoc && (
         <div className="fixed bottom-4 right-4 z-[60] flex items-center gap-3 rounded-xl border border-emerald-300 bg-emerald-50 p-3 shadow-2xl" dir="rtl"><span className="text-sm font-bold text-emerald-900">تم حفظ المستند {savedDoc.no}</span><button type="button" data-testid="open-saved-doc" onClick={() => navigate(savedDoc.path)} className="rounded-lg bg-emerald-700 px-4 py-1.5 text-sm font-bold text-white">فتح المستند</button><button type="button" aria-label="إغلاق" onClick={() => setSavedDoc(null)} className="text-emerald-800">×</button></div>
       )}
@@ -1606,72 +1780,151 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           )}
         </div>
       )}
-      <div className="flex justify-between items-end">
-        <div className="flex items-center gap-4">
-          <button onClick={() => navigate(-1)} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">
-            <ArrowRight className="w-5 h-5" />
+      <div className="flex flex-wrap justify-between items-center gap-3">
+        <div className="flex items-center gap-3">
+          <button onClick={() => navigate(-1)} aria-label="رجوع" className="p-2 bg-white border border-[#E5E3EB] rounded-lg text-slate-600 hover:bg-[#F8F8FA] transition">
+            <ArrowRight className="w-4 h-4" />
           </button>
           <div>
-            <h2 className="text-2xl font-bold text-slate-900">{isLegacy ? 'استلام مصنعية من البرنامج القديم' : isReceipt ? tj('receiptScreen.title', { no: receipt?.data.job.job_no ?? '' }) : t('page.title')}</h2>
-            <p className="text-slate-500 mt-1">{isLegacy ? 'نفس شاشة إدخال الأتواب — بلا إرسالية سابقة ولا خصم من المخزون الحالي' : isReceipt ? tj('receiptScreen.subtitle') : t('page.subtitle')}</p>
+            <h2 className="text-lg sm:text-xl font-black text-[#242333]">{isLegacy ? 'استلام مصنعية من البرنامج القديم' : isReceipt ? tj('receiptScreen.title', { no: receipt?.data.job.job_no ?? '' }) : t('page.title')}</h2>
+            <p className="hidden sm:block text-xs text-slate-500 mt-0.5">{isLegacy ? 'نفس شاشة إدخال الأتواب — بلا إرسالية سابقة ولا خصم من المخزون الحالي' : isReceipt ? tj('receiptScreen.subtitle') : t('page.subtitle')}</p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          <button 
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/purchases/intake-operations"
+            data-testid="intake-log-link"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-3 py-1.5 text-xs sm:text-sm font-bold text-[#242333] hover:bg-[#F8F8FA] transition"
+          >
+            <ClipboardList className="h-4 w-4 text-[#54349A]" />
+            <span>سجل عمليات IN</span>
+          </Link>
+          <button
             type="button"
             onClick={() => navigate(isLegacy ? '/purchases/external-jobs' : isReceipt ? `/purchases/external-jobs/${receiptJobId}` : '/inventory')}
-            className="bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-lg hover:bg-slate-50 transition shadow-sm font-medium"
+            className="bg-white border border-[#E5E3EB] text-slate-700 px-3 py-1.5 text-xs sm:text-sm rounded-lg hover:bg-[#F8F8FA] transition font-bold"
           >
             {t('page.cancel')}
           </button>
           {(isLegacy || isReceipt) && (
-            <label className="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-900">
-              <input type="checkbox" checked={autoStickers} onChange={(e) => toggleAutoStickers(e.target.checked)} />
-              طباعة الستيكرات تلقائياً بعد الحفظ
+            <label className="flex items-center gap-2 rounded-lg border border-[#E5E3EB] bg-white px-3 py-1.5 text-xs font-bold text-[#242333]">
+              <input type="checkbox" checked={autoStickers} onChange={(e) => toggleAutoStickers(e.target.checked)} className="accent-[#54349A]" />
+              طباعة الستيكرات تلقائياً
             </label>
           )}
-          <button
-            onClick={isEditMode ? handleSave : handleFinalSave}
-            disabled={saving || finalizing || (!isEditMode && draftRolls.length === 0)}
-            className="bg-indigo-600 text-white px-6 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition shadow-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            <Save className="w-4 h-4" />
-            <span>
-              {finalizing
-                ? t('intakeContext.finalizing')
-                : saving ? t('page.saving') : (isEditMode ? t('page.saveItem') : isReceipt ? tj('receiptScreen.confirmAll') : t('page.saveAllRolls'))}
-            </span>
-          </button>
         </div>
       </div>
 
       {intakeOperation && (
-        <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 flex flex-wrap items-center gap-4 text-sm">
-          <span className="font-black text-indigo-900">
-            {t('intakeContext.bannerTitle', { orderNo: intakeOperation.order_no })}
-          </span>
-          <span className="text-indigo-700">
-            {t(`intakeContext.action.${intakeOperation.action_type}`)}
-          </span>
-          <span className="text-indigo-700">
-            {activeWarehouses.find((w) => w.id === intakeOperation.warehouse_id)?.name}
-          </span>
-          {intakeOperation.status === 'DRAFT' && (intakeOperation.rolls_count ?? 0) > 0 && (
-            <>
-              <span className="text-amber-800 font-bold">{t('intakeContext.pendingFinalize', { count: intakeOperation.rolls_count })}</span>
-              <Link to={`/purchases/intake-operations/${intakeOperation.id}`} className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 font-black text-indigo-700 hover:bg-indigo-50" data-testid="intake-review-link">مراجعة الأتواب المدخلة</Link>
+        <div
+          data-testid="intake-pinned-header"
+          data-expanded={pinnedHeaderExpanded ? '1' : '0'}
+          className="sticky top-[62px] z-20 rounded-xl border border-[#54349A]/25 bg-white/95 backdrop-blur px-3.5 py-2 shadow-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs min-w-0">
+              <span className="inline-flex items-center gap-1 rounded-md bg-[#54349A] px-2 py-0.5 font-mono text-[11px] font-black text-white shrink-0">
+                <Lock className="h-3 w-3" />
+                <bdi dir="ltr">{intakeOperation.order_no}</bdi>
+              </span>
+              <span className="rounded-md border border-[#54349A]/20 bg-[#54349A]/[0.06] px-2 py-0.5 text-[11px] font-bold text-[#54349A] shrink-0">
+                {t(`intakeContext.action.${intakeOperation.action_type}`)}
+              </span>
+              <span className="font-bold text-[#242333] truncate max-w-[160px] sm:max-w-none" data-testid="intake-pinned-party">
+                {intakeMeta?.party_name ?? '—'}
+              </span>
+              {!pinnedHeaderExpanded && (
+                <>
+                  <span className="hidden sm:inline text-slate-300">·</span>
+                  <span className="hidden sm:inline text-slate-600 truncate">
+                    {intakeMeta?.warehouse_name ?? activeWarehouses.find((w) => w.id === intakeOperation.warehouse_id)?.name ?? '—'}
+                  </span>
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {intakeOperation.status === 'DRAFT' && (intakeOperation.rolls_count ?? 0) > 0 && pinnedHeaderExpanded && (
+                <>
+                  <span className="hidden md:inline rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                    {t('intakeContext.pendingFinalize', { count: intakeOperation.rolls_count })}
+                  </span>
+                  <Link
+                    to={`/purchases/intake-operations/${intakeOperation.id}`}
+                    className="rounded-lg border border-[#E5E3EB] bg-white px-2.5 py-1 text-[11px] font-bold text-[#54349A] hover:bg-[#F8F8FA]"
+                    data-testid="intake-review-link"
+                  >
+                    مراجعة الأتواب
+                  </Link>
+                  <button
+                    type="button"
+                    data-testid="intake-finalize-existing"
+                    onClick={() => void handleFinalizeExisting()}
+                    disabled={finalizing || saving}
+                    className="rounded-lg border border-[#54349A] bg-[#54349A]/10 px-2.5 py-1 text-[11px] font-bold text-[#54349A] hover:bg-[#54349A]/15 disabled:opacity-50"
+                  >
+                    {finalizing ? t('intakeContext.finalizing') : t('intakeContext.finalizeExisting')}
+                  </button>
+                </>
+              )}
               <button
                 type="button"
-                data-testid="intake-finalize-existing"
-                onClick={() => void handleFinalizeExisting()}
-                disabled={finalizing || saving}
-                className="rounded-lg bg-indigo-600 px-3 py-1.5 font-black text-white hover:bg-indigo-700 disabled:opacity-50"
+                data-testid="toggle-pinned-header"
+                aria-expanded={pinnedHeaderExpanded}
+                onClick={() => setPinnedHeaderExpanded((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-2 py-1 text-[11px] font-bold text-[#54349A] hover:bg-[#54349A]/[0.06] transition"
               >
-                {finalizing ? t('intakeContext.finalizing') : t('intakeContext.finalizeExisting')}
+                <span>{pinnedHeaderExpanded ? 'طيّ' : 'تفاصيل'}</span>
+                {pinnedHeaderExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
               </button>
-            </>
+            </div>
+          </div>
+
+          {pinnedHeaderExpanded && (
+            <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-3 py-1.5">
+                <div className="text-[10px] font-medium text-slate-500">نوع العملية</div>
+                <div className="font-bold text-[#242333] truncate">{t(`intakeContext.action.${intakeOperation.action_type}`)}</div>
+              </div>
+              <div className="rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-3 py-1.5">
+                <div className="text-[10px] font-medium text-slate-500">
+                  {intakeOperation.action_type === 'RETURN' ? 'الجهة (عميل)' : 'الجهة (مورد)'}
+                </div>
+                <div className="font-bold text-[#242333] truncate">
+                  {intakeMeta?.party_name ?? '—'}
+                </div>
+              </div>
+              <div className="rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-3 py-1.5">
+                <div className="text-[10px] font-medium text-slate-500">المستودع</div>
+                <div className="font-bold text-[#242333] truncate" data-testid="intake-pinned-warehouse">
+                  {intakeMeta?.warehouse_name ?? activeWarehouses.find((w) => w.id === intakeOperation.warehouse_id)?.name ?? '—'}
+                </div>
+              </div>
+              <div className="rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-3 py-1.5">
+                <div className="text-[10px] font-medium text-slate-500">تاريخ الحركة</div>
+                <div className="font-mono font-bold text-[#242333] tabular-nums" data-testid="intake-pinned-date">
+                  <bdi dir="ltr">{(intakeMeta?.movement_date ?? intakeOperation.created_at).slice(0, 10)}</bdi>
+                </div>
+              </div>
+            </div>
           )}
         </div>
+      )}
+
+      {!isEditMode && (
+        <EntryTotals
+          permanent
+          collapsible
+          defaultExpanded={isDesktopInit}
+          label={intakeOperation ? `ملخص ${intakeOperation.order_no}` : 'ملخص الدفعة'}
+          rolls={draftStats.rolls}
+          meterRolls={draftStats.meterRolls}
+          kgRolls={draftStats.kgRolls}
+          meters={draftStats.meters}
+          kg={draftStats.kgOnlyQty}
+          actualKg={draftStats.actualKg}
+          gsmNote={draftStats.gsmNote}
+        />
       )}
 
       {saleCapable && draftRolls.some((d) => d.forSale) && (
@@ -1782,29 +2035,45 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       })()}
 
       {!(isReceipt && receiptStep === 1) && <>
-      <ItemImageControl
-        enabled={showImageUpload}
-        imageUrl={imageUrl}
-        onToggle={handleToggleImageUpload}
-        onImageChange={handleImageChange}
-        onClear={() => setImageUrl('')}
-      />
-
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="p-6 border-b border-slate-200 flex items-center gap-2 bg-slate-50">
-           <FileText className="w-5 h-5 text-indigo-600" />
-           <h3 className="font-bold text-slate-800 text-lg">{t('page.dataSectionTitle')}</h3>
+      <div className="bg-white rounded-xl border border-[#E5E3EB] shadow-xs overflow-hidden">
+        <div className="px-4 py-3 sm:px-6 sm:py-4 border-b border-[#E5E3EB] flex items-center gap-2 bg-[#F8F8FA]">
+           <FileText className="w-4 h-4 sm:w-5 sm:h-5 text-[#54349A]" />
+           <h3 className="font-bold text-[#242333] text-sm sm:text-base">{t('page.dataSectionTitle')}</h3>
         </div>
         
-        <div className="p-8">
-          <div className="flex flex-col lg:flex-row gap-8">
+        <div className="p-4 sm:p-6 lg:p-8">
+          <div className="flex flex-col lg:flex-row gap-6 lg:gap-8">
             
             {/* Right Side Cards (RTL) / Quick inputs */}
-            <div className="lg:w-1/3 flex flex-col gap-6 order-1">
-              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 text-sm font-bold" role="group" aria-label="طريقة إدخال الكمية">
-                <span className="text-slate-500 px-1">الإدخال بـ</span>
-                <button type="button" onClick={() => setQtyBasis('length')} className={`flex-1 rounded-lg px-3 py-1.5 ${qtyBasis === 'length' ? 'bg-indigo-600 text-white' : 'bg-slate-50 text-slate-700'}`}>الطول</button>
-                <button type="button" onClick={() => { setQtyBasis('weight'); setLengthType('meter'); }} className={`flex-1 rounded-lg px-3 py-1.5 ${qtyBasis === 'weight' ? 'bg-emerald-600 text-white' : 'bg-slate-50 text-slate-700'}`}>الوزن (كغ)</button>
+            <div className="lg:w-1/3 flex flex-col gap-4 sm:gap-6 order-1">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2 rounded-xl border border-[#E5E3EB] bg-white p-2 text-sm font-bold" role="group" aria-label="طريقة إدخال الكمية">
+                  <span className="text-slate-500 px-1 text-xs">وحدة البيع</span>
+                  <button
+                    type="button"
+                    disabled={lockedQtyBasis === 'weight'}
+                    onClick={() => setQtyBasis('length')}
+                    className={`flex-1 rounded-lg px-3 py-1.5 text-xs transition ${qtyBasis === 'length' ? 'bg-[#54349A] text-white' : 'bg-[#F8F8FA] text-slate-700 hover:bg-slate-100'} disabled:opacity-40 disabled:cursor-not-allowed`}
+                  >
+                    متر (طول)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={lockedQtyBasis === 'length'}
+                    onClick={() => { setQtyBasis('weight'); setLengthType('meter'); }}
+                    className={`flex-1 rounded-lg px-3 py-1.5 text-xs transition ${qtyBasis === 'weight' ? 'bg-emerald-600 text-white' : 'bg-[#F8F8FA] text-slate-700 hover:bg-slate-100'} disabled:opacity-40 disabled:cursor-not-allowed`}
+                  >
+                    كيلو (وزن)
+                  </button>
+                </div>
+                {lockedQtyBasis && (
+                  <p data-testid="locked-unit-badge" className="inline-flex items-center gap-1 rounded-md border border-[#E5E3EB] bg-[#F8F8FA] px-2.5 py-1 text-[11px] font-bold text-[#54349A]">
+                    <Lock className="h-3 w-3 shrink-0" />
+                    <span>
+                      وحدة البيع مثبّتة ({lockedQtyBasis === 'weight' ? 'كيلو — كغ' : 'متر — م'}) · {lockedQtyBasisReason}
+                    </span>
+                  </p>
+                )}
               </div>
               {qtyBasis === 'weight' && <p className="-mt-3 rounded-lg bg-emerald-50 p-2 text-xs text-emerald-800">أدخل الوزن بالكيلو؛ كمية التوب هي الكيلوغرامات نفسها (لا أمتار ولا اشتقاق)، وسعر التكلفة للكيلو. العرض والوزن النوعي (gsm) معلومات للتوب فقط وليست معادلة.</p>}
               {/* الإدخال بالوزن: خانة المتر مخفية تماماً (الطول يُحسب تلقائياً ويظهر في الجدول) */}
@@ -2388,7 +2657,78 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           </div>
         )}
       </div>
+
+      {/* خيارات إضافية — مطوية افتراضياً لتوفير المساحة خصوصاً على الموبايل */}
+      <div
+        data-testid="extra-options-section"
+        className="rounded-xl border border-[#E5E3EB] bg-white shadow-xs overflow-hidden"
+      >
+        <button
+          type="button"
+          data-testid="toggle-extra-options"
+          aria-expanded={extraOptionsOpen}
+          onClick={() => setExtraOptionsOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 px-4 py-3 text-right hover:bg-[#F8F8FA] transition"
+        >
+          <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-[#242333]">
+            <ImagePlus className="h-4 w-4 text-[#54349A]" />
+            <span>خيارات إضافية</span>
+            <span className="text-[11px] font-medium text-slate-500">(إضافة صورة للخامة)</span>
+          </span>
+          {extraOptionsOpen ? (
+            <ChevronUp className="h-4 w-4 text-[#54349A]" />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-slate-400" />
+          )}
+        </button>
+        {extraOptionsOpen && (
+          <div className="border-t border-[#E5E3EB] bg-[#F8F8FA]/60 p-4">
+            <ItemImageControl
+              enabled={showImageUpload}
+              imageUrl={imageUrl}
+              onToggle={handleToggleImageUpload}
+              onImageChange={handleImageChange}
+              onClear={() => setImageUrl('')}
+            />
+          </div>
+        )}
+      </div>
       </>}
+
+      {/* شريط الحفظ المثبّت أسفل الشاشة — زر أساسي وحيد (#54349A) مع هامش أيسر آمن للموبايل */}
+      <div
+        data-testid="sticky-save-bar"
+        className="sticky bottom-0 z-30 -mx-2 sm:mx-0 flex flex-wrap items-center justify-between gap-2 rounded-t-xl sm:rounded-xl border border-[#E5E3EB] bg-white/95 backdrop-blur px-4 py-2.5 pl-16 sm:pl-4 shadow-md"
+      >
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs font-bold text-slate-600 tabular-nums">
+          <span className="text-[#242333]">
+            <bdi dir="ltr">{draftStats.rolls}</bdi> توب
+          </span>
+          <span className="text-slate-300">·</span>
+          <span className="text-[#54349A]">
+            <bdi dir="ltr">{draftStats.meters.toFixed(2)}</bdi> م
+          </span>
+          <span className="text-slate-300">·</span>
+          <span className="text-emerald-700">
+            <bdi dir="ltr">{draftStats.kgOnlyQty.toFixed(2)}</bdi> كغ
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={isEditMode ? handleSave : handleFinalSave}
+          disabled={saving || finalizing || (!isEditMode && draftRolls.length === 0)}
+          data-testid="save-all-rolls-btn"
+          className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#54349A] px-5 py-2 text-xs sm:text-sm font-bold text-white shadow-xs transition hover:bg-[#462983] disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <Save className="h-4 w-4" />
+          <span>
+            {finalizing
+              ? t('intakeContext.finalizing')
+              : saving ? t('page.saving') : (isEditMode ? t('page.saveItem') : isReceipt ? tj('receiptScreen.confirmAll') : t('page.saveAllRolls'))}
+          </span>
+        </button>
+      </div>
     </div>
   );
 };
@@ -2438,20 +2778,25 @@ const DraftRollsPanel = ({
 
   const sortButtonCls = (mode: DraftSortMode) =>
     `px-2.5 py-1 rounded-lg text-xs font-bold transition ${
-      sortBy === mode ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+      sortBy === mode ? 'bg-[#54349A] text-white' : 'bg-white text-slate-600 border border-[#E5E3EB] hover:bg-[#F8F8FA]'
     }`;
 
+  const meterTotal = displayedDraftRolls
+    .filter((d) => !d.byWeight)
+    .reduce((n, d) => n + (d.lengthType === 'meter' ? d.length : d.length * 0.9144), 0);
+  const kgOnlyTotal = displayedDraftRolls
+    .filter((d) => d.byWeight)
+    .reduce((n, d) => n + (Number(d.weight) || Number(d.length) || 0), 0);
+  const actualKgTotal = displayedDraftRolls.reduce((n, d) => n + (Number(d.weight) || 0), 0);
+
   return (
-    <div className="border-t border-slate-200 p-6 sm:p-8 bg-slate-50/60">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <h3 className="font-bold text-slate-800 text-base">
+    <div className="border-t border-[#E5E3EB] p-5 sm:p-6 bg-[#F8F8FA]/70 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-black text-[#242333] text-sm sm:text-base">
           {t('draftList.title', { count: draftRolls.length })}
         </h3>
-        <EntryTotals rolls={draftRolls.length}
-          meters={draftRolls.reduce((n, d) => n + (d.byWeight ? 0 : (d.lengthType === 'meter' ? Number(d.length) : Number(d.length) * 0.9144) || 0), 0)}
-          kg={draftRolls.reduce((n, d) => n + (Number(d.weight) || 0), 0)} />
         {draftRolls.length > 1 && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs font-bold text-slate-500 ml-1">{t('draftList.sortLabel')}</span>
             <button type="button" className={sortButtonCls('insertOrder')} onClick={() => setSortBy('insertOrder')}>
               {t('draftList.sortDefault')}
@@ -2468,20 +2813,39 @@ const DraftRollsPanel = ({
           </div>
         )}
       </div>
+
+      {conflictBarcodes.length > 0 && (
+        <div
+          data-testid="duplicate-barcode-banner"
+          role="alert"
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+          <span>
+            تعارض باركود — تُرفَض الدفعة كاملةً ذرياً (0 توب يُحفظ):{' '}
+            <bdi dir="ltr" className="font-mono underline">{conflictBarcodes.join(', ')}</bdi>
+          </span>
+        </div>
+      )}
+
       {draftRolls.length === 0 ? (
-        <p className="text-sm text-slate-500">{t('draftList.empty')}</p>
+        <div className="rounded-xl border border-dashed border-[#E5E3EB] bg-white px-4 py-6 text-center text-xs sm:text-sm text-slate-500">
+          {t('draftList.empty')}
+        </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-          <table className="w-full text-sm">
+        <div className="overflow-x-auto rounded-xl border border-[#E5E3EB] bg-white shadow-xs">
+          <table className="w-full text-xs sm:text-sm tabular-nums">
             <thead>
-              <tr className="bg-slate-100 text-slate-600 text-xs font-bold">
+              <tr className="border-b border-[#E5E3EB] bg-[#F8F8FA] text-slate-500 text-[11px] font-bold">
                 <th className="px-3 py-2 text-right">{t('draftList.colIndex')}</th>
                 <th className="px-3 py-2 text-right">{t('draftList.colBarcode')}</th>
                 <th className="px-3 py-2 text-right">{t('draftList.colMaterialName')}</th>
                 <th className="px-3 py-2 text-right">{t('draftList.colMaterialCode')}</th>
                 <th className="px-3 py-2 text-right">{t('draftList.colColor')}</th>
-                <th className="px-3 py-2 text-right">{t('draftList.colLength')}</th>
-                <th className="px-3 py-2 text-right">{t('draftList.colWeight')}</th>
+                <th className="px-3 py-2 text-right">وحدة البيع</th>
+                <th className="px-3 py-2 text-right">الكمية</th>
+                <th className="px-3 py-2 text-right">الوزن الفعلي</th>
+                <th className="px-3 py-2 text-right">GSM</th>
                 <th className="px-3 py-2 text-right">{t('draftList.colLot')}</th>
                 {showForSale && (
                   <th className="px-3 py-2 text-right">
@@ -2497,21 +2861,61 @@ const DraftRollsPanel = ({
                 <th className="px-3 py-2 text-right">{t('draftList.colActions')}</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-[#E5E3EB]/60">
               {displayedDraftRolls.map((draft, index) => (
-                <tr key={draft.localId} data-conflict={conflictBarcodes.includes(draft.barcode) ? '1' : undefined} className={`border-t border-slate-100 ${conflictBarcodes.includes(draft.barcode) ? 'bg-rose-100 ring-1 ring-rose-400' : draft.forSale ? 'bg-emerald-50/50' : ''}`}>
-                  <td className="px-3 py-2 text-slate-500 font-mono">{index + 1}</td>
-                  <td className="px-3 py-2 font-mono text-left" dir="ltr">{draft.barcode || '—'}{stageHint ? <StageBadge stage={stageHint} /> : null}</td>
-                  <td className="px-3 py-2">{materialName(draft) || '—'}</td>
-                  <td className="px-3 py-2 font-mono text-left" dir="ltr">{materialCode(draft) || '—'}</td>
-                  <td className="px-3 py-2">{colorName(draft) || '—'}</td>
-                  <td className="px-3 py-2 font-mono">
-                    {draft.byWeight
-                      ? `${Number(draft.weight || draft.length || 0).toFixed(2)} كغ`
-                      : `${draft.length} ${draft.lengthType === 'yard' ? t('units.yard') : t('units.meter')}`}
+                <tr
+                  key={draft.localId}
+                  data-conflict={conflictBarcodes.includes(draft.barcode) ? '1' : undefined}
+                  className={
+                    conflictBarcodes.includes(draft.barcode)
+                      ? 'bg-rose-50 ring-1 ring-inset ring-rose-300'
+                      : draft.forSale
+                        ? 'bg-emerald-50/40'
+                        : 'hover:bg-[#F8F8FA]/60'
+                  }
+                >
+                  <td className="px-3 py-2 text-slate-500 font-mono">
+                    <bdi dir="ltr">{index + 1}</bdi>
                   </td>
-                  <td className="px-3 py-2 font-mono">{draft.weight} {draft.byWeight ? 'كغ' : 'kg'}</td>
-                  <td className="px-3 py-2 font-mono">{draft.lotNumber || '—'}</td>
+                  <td className="px-3 py-2 font-mono text-left" dir="ltr">
+                    {draft.barcode || '—'}
+                    {stageHint ? <StageBadge stage={stageHint} /> : null}
+                  </td>
+                  <td className="px-3 py-2 font-medium text-[#242333]">{materialName(draft) || '—'}</td>
+                  <td className="px-3 py-2 font-mono text-left text-slate-600" dir="ltr">{materialCode(draft) || '—'}</td>
+                  <td className="px-3 py-2 text-slate-700">{colorName(draft) || '—'}</td>
+                  <td className="px-3 py-2">
+                    <span
+                      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                        draft.byWeight
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : 'border-[#54349A]/25 bg-[#54349A]/[0.06] text-[#54349A]'
+                      }`}
+                    >
+                      {draft.byWeight ? 'كيلو' : 'متر'}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2 font-mono font-bold text-[#242333]">
+                    {draft.byWeight ? (
+                      <>
+                        <bdi dir="ltr">{Number(draft.weight || draft.length || 0).toFixed(2)}</bdi> <span className="text-[11px] font-semibold text-slate-500">كغ</span>
+                      </>
+                    ) : (
+                      <>
+                        <bdi dir="ltr">{Number(draft.length).toFixed(2)}</bdi>{' '}
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          {draft.lengthType === 'yard' ? t('units.yard') : 'م'}
+                        </span>
+                      </>
+                    )}
+                  </td>
+                  <td className="px-3 py-2 font-mono text-slate-700">
+                    <bdi dir="ltr">{Number(draft.weight || 0).toFixed(2)}</bdi> <span className="text-[11px] text-slate-500">كغ</span>
+                  </td>
+                  <td className="px-3 py-2 font-mono text-slate-500">
+                    {draft.weightMultiplier > 0 ? <bdi dir="ltr">{draft.weightMultiplier}</bdi> : '—'}
+                  </td>
+                  <td className="px-3 py-2 font-mono text-slate-600">{draft.lotNumber || '—'}</td>
                   {showForSale && (
                     <td className="px-3 py-2 text-center">
                       <input
@@ -2524,12 +2928,12 @@ const DraftRollsPanel = ({
                     </td>
                   )}
                   <td className="px-3 py-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => onEdit(draft.localId)}
                         title={t('draftList.editTitle')}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition"
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-[#54349A] hover:bg-[#54349A]/[0.06] transition"
                       >
                         ✏️
                       </button>
@@ -2547,11 +2951,20 @@ const DraftRollsPanel = ({
               ))}
             </tbody>
             <tfoot data-testid="draft-totals">
-              <tr className="bg-slate-100 font-bold text-slate-800">
-                <td className="px-3 py-2" colSpan={5}>الإجمالي — {displayedDraftRolls.length} توب</td>
-                <td className="px-3 py-2">{displayedDraftRolls.filter((d) => !d.byWeight).reduce((n, d) => n + (d.lengthType === 'meter' ? d.length : d.length * 0.9144), 0).toFixed(2)} م</td>
-                <td className="px-3 py-2">{displayedDraftRolls.reduce((n, d) => n + (Number(d.weight) || 0), 0).toFixed(2)} كغ</td>
-                <td className="px-3 py-2" colSpan={showForSale ? 3 : 2} />
+              <tr className="border-t border-[#E5E3EB] bg-[#F8F8FA] font-bold text-[#242333]">
+                <td className="px-3 py-2.5" colSpan={6}>
+                  الإجمالي — <bdi dir="ltr">{displayedDraftRolls.length}</bdi> توب
+                </td>
+                <td className="px-3 py-2.5 font-mono text-xs">
+                  <span className="text-[#54349A]"><bdi dir="ltr">{meterTotal.toFixed(2)}</bdi> م</span>
+                  {kgOnlyTotal > 0 && (
+                    <span className="mr-2 text-emerald-700"><bdi dir="ltr">{kgOnlyTotal.toFixed(2)}</bdi> كغ</span>
+                  )}
+                </td>
+                <td className="px-3 py-2.5 font-mono text-xs">
+                  <bdi dir="ltr">{actualKgTotal.toFixed(2)}</bdi> كغ
+                </td>
+                <td className="px-3 py-2.5" colSpan={showForSale ? 4 : 3} />
               </tr>
             </tfoot>
           </table>
