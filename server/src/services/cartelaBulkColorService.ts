@@ -60,6 +60,206 @@ export interface BulkItemPatchInput {
   designNo?: string | null;
 }
 
+export const MANUAL_TAXONOMY_OP_TYPES = [
+  'EDIT_COLOR',
+  'EDIT_ITEM',
+  'MERGE_COLOR',
+  'MERGE_ITEM',
+  'MOVE_ROLLS',
+  'DECISION_COLOR',
+  'COLOR_TABLE',
+  'MANUAL_EDIT',
+  'TREE_EDIT_DETACH',
+] as const;
+
+export interface ManualCorrectionInfo {
+  opId: string;
+  opType: string;
+  at: string;
+  userName: string;
+  reason: string;
+  beforeKeys?: string[];
+}
+
+const NON_MANUAL_IF_TREE_MATCHES_ORIGIN = new Set<string>(['TREE_EDIT_DETACH', 'EDIT_COLOR']);
+
+type RawColorOpRow = {
+  color_id: string;
+  op_id: string;
+  op_type: string;
+  created_at: string;
+  reason: string;
+  user_name: string;
+  before_name: string | null;
+  before_code: string | null;
+  after_name: string | null;
+  after_code: string | null;
+};
+
+/**
+ * تحميل عمليات تصنيف الألوان APPLIED مع تتبع سلسلة before_data لعمليات EDIT_COLOR
+ * (مثل: بيج V1 -> بيج V1ü -> رصاصي فاتح V1) حتى تُعرَف القيمة الأصلية قبل الحادثة بدقة.
+ */
+export async function loadManualColorOpsMap(
+  db: Db,
+  companyId: string,
+  colorIds?: string[] | null,
+  afterTimestamp?: string | null,
+): Promise<Map<string, ManualCorrectionInfo[]>> {
+  const map = new Map<string, ManualCorrectionInfo[]>();
+  if (colorIds && colorIds.length === 0) return map;
+  const manualTypes = [...MANUAL_TAXONOMY_OP_TYPES];
+  const params: unknown[] = [companyId, manualTypes];
+  let cond = '';
+  if (colorIds) {
+    params.push(colorIds);
+    cond += ` AND ch.entity_id = ANY($${params.length}::uuid[])`;
+  }
+  const res = await db.query<RawColorOpRow>(
+    `SELECT ch.entity_id::text AS color_id,
+            o.id::text AS op_id,
+            o.op_type,
+            o.created_at::text AS created_at,
+            COALESCE(o.reason, '') AS reason,
+            COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name,
+            ch.before_data->>'name_ar' AS before_name,
+            ch.before_data->>'color_code' AS before_code,
+            ch.after_data->>'name_ar' AS after_name,
+            ch.after_data->>'color_code' AS after_code
+       FROM taxonomy_operation_changes ch
+       JOIN taxonomy_operations o ON o.id = ch.operation_id
+       LEFT JOIN users u ON u.id = o.user_id
+      WHERE o.company_id = $1
+        AND o.status = 'APPLIED'
+        AND o.op_type = ANY($2::text[])
+        AND ch.entity_type = 'color'${cond}
+      ORDER BY ch.entity_id, o.created_at ASC`,
+    params,
+  );
+
+  // لكل (color_id، op_type) نحتفظ بأحدث عملية، مع بناء سلسلة beforeKeys لعمليات EDIT_COLOR
+  const byColor = new Map<string, RawColorOpRow[]>();
+  for (const row of res.rows) {
+    const arr = byColor.get(row.color_id) ?? [];
+    arr.push(row);
+    byColor.set(row.color_id, arr);
+  }
+
+  for (const [colorId, rows] of byColor.entries()) {
+    // تتبّع سلسلة EDIT_COLOR: إذا سبقت عملية بعدُها = قبلُ عملية أحدث، نُضمّن قبلَها في السلسلة
+    const editRows = rows.filter((r) => r.op_type === 'EDIT_COLOR');
+    const beforeKeysByOp = new Map<string, string[]>();
+    let lastKnownCode = '';
+    const prevChainByAfter = new Map<string, Set<string>>();
+    for (const r of editRows) {
+      const bName = String(r.before_name ?? '').trim();
+      const bCode = String(r.before_code ?? '').trim() || lastKnownCode;
+      const aName = String(r.after_name ?? '').trim();
+      const aCode = String(r.after_code ?? '').trim() || bCode;
+      const set = new Set<string>();
+      const bKey = bName && bCode ? keyOf(bName, bCode) : '';
+      if (bKey) {
+        set.add(bKey);
+        const prior = prevChainByAfter.get(bKey);
+        if (prior) for (const pk of prior) set.add(pk);
+      }
+      // أيضاً نحفظ أي سلسلة مطابقة بالاسم وحده إن لم يتوفر كود في before_data
+      if (bName && !bCode) {
+        set.add(`${normText(bName)}|`);
+      }
+      beforeKeysByOp.set(r.op_id, [...set]);
+      const aKey = aName && aCode ? keyOf(aName, aCode) : '';
+      if (aKey) prevChainByAfter.set(aKey, new Set(set));
+      if (aCode) lastKnownCode = aCode;
+    }
+
+    const latestByType = new Map<string, ManualCorrectionInfo>();
+    const afterMs = afterTimestamp ? Date.parse(afterTimestamp) : NaN;
+    for (const r of rows) {
+      if (Number.isFinite(afterMs) && Date.parse(r.created_at) <= afterMs) continue;
+      latestByType.set(r.op_type, {
+        opId: r.op_id,
+        opType: r.op_type,
+        at: r.created_at,
+        userName: r.user_name,
+        reason: r.reason,
+        beforeKeys: beforeKeysByOp.get(r.op_id),
+      });
+    }
+    const list = [...latestByType.values()];
+    if (list.length) map.set(colorId, list);
+  }
+  return map;
+}
+
+/**
+ * دالة موحّدة مشتركة بين الجدول والمعاينة والتنفيذ والأداة لتحديد ما إذا كانت عملية التصنيف
+ * تُعدّ تصحيحاً يدوياً محمياً للصف.
+ * - TREE_EDIT_DETACH و EDIT_COLOR لا تحميان الصف إذا كانت الشجرة لا تحوي اللون الحالي،
+ *   وتحوي إما الأصل (اسم + كود) أو قيمة السجل قبل تلك العملية (before_data / سلسلته).
+ * - تبقى الحماية كاملة إذا كانت الشجرة تحوي اللون الحالي.
+ * - باقي العمليات (MOVE_ROLLS، MERGE_*، COLOR_TABLE، DECISION_COLOR، MANUAL_EDIT، EDIT_ITEM)
+ *   تبقى محمية دائماً طالما القيمة الحالية تخالف الأصل.
+ */
+export function resolveEffectiveManualCorrection(input: {
+  candidates: ManualCorrectionInfo[];
+  origName: string;
+  origCode: string;
+  curName: string;
+  curCode: string;
+  treeKeys: Set<string>;
+}): ManualCorrectionInfo | null {
+  const on = String(input.origName ?? '').trim();
+  const oc = String(input.origCode ?? '').trim();
+  const cn = String(input.curName ?? '').trim();
+  const cc = String(input.curCode ?? '').trim();
+  const differs = (on && normText(on) !== normText(cn)) || (oc && normCode(oc) !== normCode(cc));
+  if (!differs) return null;
+
+  const curKey = cn && cc ? keyOf(cn, cc) : '';
+  const treeHasCur = Boolean(curKey && input.treeKeys.has(curKey));
+  const origKey = on && oc ? keyOf(on, oc) : '';
+  const treeHasOrigNotCur = Boolean(origKey && input.treeKeys.has(origKey) && !treeHasCur);
+
+  const matchesTreeBeforeKeys = (keys: string[] | undefined): boolean => {
+    if (!keys?.length) return false;
+    for (const bk of keys) {
+      if (input.treeKeys.has(bk)) return true;
+      if (bk.endsWith('|') && cc && input.treeKeys.has(`${bk}${normCode(cc)}`)) return true;
+    }
+    return false;
+  };
+
+  const toEpoch = (v: string): number => {
+    const ms = Date.parse(v);
+    return Number.isFinite(ms) ? ms : NaN;
+  };
+
+  const isBeforeOrEqual = (a: string, b: string): boolean => {
+    const ma = toEpoch(a);
+    const mb = toEpoch(b);
+    if (Number.isFinite(ma) && Number.isFinite(mb)) return ma <= mb;
+    return a <= b;
+  };
+
+  const matchingEditOps = !treeHasCur
+    ? input.candidates.filter((c) => c.opType === 'EDIT_COLOR' && matchesTreeBeforeKeys(c.beforeKeys))
+    : [];
+
+  const isExemptOp = (x: ManualCorrectionInfo): boolean => {
+    if (!NON_MANUAL_IF_TREE_MATCHES_ORIGIN.has(x.opType)) return false;
+    if (treeHasCur) return false;
+    if (treeHasOrigNotCur) return true;
+    if (matchesTreeBeforeKeys(x.beforeKeys)) return true;
+    if (x.opType === 'TREE_EDIT_DETACH' && matchingEditOps.some((ec) => isBeforeOrEqual(x.at, ec.at))) return true;
+    return false;
+  };
+
+  return input.candidates
+    .filter((x) => !isExemptOp(x))
+    .sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
+}
+
 export interface BulkColorRow {
   rowKey: string;
   sourceKind: BulkRowSourceKind;
@@ -89,6 +289,7 @@ export interface BulkColorRow {
   } | null;
   cartela: {
     id: string;
+    cartelaId?: string;
     colorNo: number;
     name: string;
     code: string;
@@ -106,6 +307,7 @@ export interface BulkColorRow {
   defaultTargetCode: string;
   canAddToCartela: boolean;
   canDeactivateEmpty: boolean;
+  manualCorrection?: ManualCorrectionInfo | null;
 }
 
 export interface BulkColorTableResult {
@@ -177,7 +379,7 @@ export interface InternalBulkContext {
   variants: Array<{ id: string; color_id: string; width_cm: string | null; gsm: string | null; is_active: boolean; name_ar: string | null; name_tr: string | null; color_code: string | null; color_active: boolean | null }>;
   treeNodes: Array<{ l3Id: string; l4Id: string; name: string; code: string; isActive: boolean; l3Active: boolean }>;
   cartelaColors: Array<{ id: string; cartela_label_id: string; serial_no: string; title: string; color_no: number; name_ar: string; color_code: string; barcode_code: string; fabric_color_id: string | null }>;
-  curCartelaColors: Array<{ id: string; color_no: number; name_ar: string; color_code: string; barcode_code: string; fabric_color_id: string | null; serial_no?: string }>;
+  curCartelaColors: Array<{ id: string; cartela_label_id?: string; color_no: number; name_ar: string; color_code: string; barcode_code: string; fabric_color_id: string | null; serial_no?: string }>;
 }
 
 const emptySharing = (): ColorSharingSummary => ({
@@ -410,12 +612,55 @@ export async function loadItemInternalContext(
   const curCartelaColors = isCartelaMode
     ? cartelaColors
         .filter((c) => c.cartela_label_id === ref.cartelaId)
-        .map(({ id, color_no, name_ar, color_code, barcode_code, fabric_color_id, serial_no }) => ({
-          id, color_no, name_ar, color_code, barcode_code, fabric_color_id, serial_no,
+        .map(({ id, cartela_label_id, color_no, name_ar, color_code, barcode_code, fabric_color_id, serial_no }) => ({
+          id, cartela_label_id, color_no, name_ar, color_code, barcode_code, fabric_color_id, serial_no,
         }))
-    : cartelaColors.map(({ id, color_no, name_ar, color_code, barcode_code, fabric_color_id, serial_no }) => ({
-        id, color_no, name_ar, color_code, barcode_code, fabric_color_id, serial_no,
+    : cartelaColors.map(({ id, cartela_label_id, color_no, name_ar, color_code, barcode_code, fabric_color_id, serial_no }) => ({
+        id, cartela_label_id, color_no, name_ar, color_code, barcode_code, fabric_color_id, serial_no,
       }));
+
+  // تحميل آخر عملية تصنيف يدوية APPLIED بعد الاستيراد لكل (توب/لون، نوع عملية) كي لا تحجب عملية EDIT_COLOR عملية MOVE_ROLLS أقدم
+  const manualOpsByRoll = new Map<string, ManualCorrectionInfo[]>();
+  let manualOpsByColor = new Map<string, ManualCorrectionInfo[]>();
+  const rollIdsForManual = rolls.map((r) => String(r.id)).filter(Boolean);
+  const colorIdsForManual = [...new Set([
+    ...rolls.map((r) => r.color_id).filter(Boolean).map(String),
+    ...variants.map((v) => v.color_id).filter(Boolean).map(String),
+  ])];
+  if (rollIdsForManual.length > 0 || colorIdsForManual.length > 0) {
+    const manualTypes = [...MANUAL_TAXONOMY_OP_TYPES];
+    const [mRollsRes, mColorsMap] = await Promise.all([
+      rollIdsForManual.length > 0
+        ? db.query<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }>(
+            `SELECT DISTINCT ON (tor.roll_id, o.op_type)
+                    tor.roll_id::text AS roll_id,
+                    o.id::text AS op_id,
+                    o.op_type,
+                    o.created_at::text AS created_at,
+                    COALESCE(o.reason, '') AS reason,
+                    COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name
+               FROM taxonomy_operation_rolls tor
+               JOIN taxonomy_operations o ON o.id = tor.operation_id
+               JOIN fabric_rolls r ON r.id = tor.roll_id AND r.company_id = o.company_id
+               LEFT JOIN users u ON u.id = o.user_id
+              WHERE o.company_id = $1
+                AND o.status = 'APPLIED'
+                AND o.op_type = ANY($2::text[])
+                AND tor.roll_id = ANY($3::uuid[])
+                AND o.created_at >= r.created_at
+              ORDER BY tor.roll_id, o.op_type, o.created_at DESC`,
+            [companyId, manualTypes, rollIdsForManual],
+          )
+        : Promise.resolve({ rows: [] as Array<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }> }),
+      loadManualColorOpsMap(db, companyId, colorIdsForManual),
+    ]);
+    for (const mr of mRollsRes.rows) {
+      const list = manualOpsByRoll.get(mr.roll_id) ?? [];
+      list.push({ opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason });
+      manualOpsByRoll.set(mr.roll_id, list);
+    }
+    manualOpsByColor = mColorsMap;
+  }
 
   // تحديث عدد الألوان في linkedCartelas بوضع الخامة
   if (!isCartelaMode && linkedCartelas.length > 0) {
@@ -562,6 +807,24 @@ export async function loadItemInternalContext(
     else if (!matchedTree && s.rolls > 0) status = 'STOCK_NOT_IN_TREE';
     else status = 'EMPTY_DEF';
 
+    const treeKeysSet = new Set(treeNodes.map((tn) => keyOf(tn.name, tn.code)));
+    const colorManualList = manualOpsByColor.get(s.colorId) ?? [];
+    let manualCorrection: ManualCorrectionInfo | null = null;
+    for (const r of rolls) {
+      if (String(r.color_id) !== s.colorId) continue;
+      const cand = resolveEffectiveManualCorrection({
+        candidates: [...(manualOpsByRoll.get(String(r.id)) ?? []), ...colorManualList],
+        origName: String(r.orig_name ?? ''),
+        origCode: String(r.orig_code ?? ''),
+        curName: s.name,
+        curCode: s.code,
+        treeKeys: treeKeysSet,
+      });
+      if (cand && (!manualCorrection || cand.at > manualCorrection.at)) {
+        manualCorrection = cand;
+      }
+    }
+
     rows.push({
       rowKey: `c:${s.colorId}`,
       sourceKind: s.rolls > 0 ? 'STOCK' : 'EMPTY_VARIANT',
@@ -577,7 +840,7 @@ export async function loadItemInternalContext(
         colorActive: s.colorActive,
       },
       cartela: matchedCc ? {
-        id: matchedCc.id, colorNo: matchedCc.color_no, name: matchedCc.name_ar,
+        id: matchedCc.id, cartelaId: matchedCc.cartela_label_id, colorNo: matchedCc.color_no, name: matchedCc.name_ar,
         code: matchedCc.color_code, barcodeCode: matchedCc.barcode_code, fabricColorId: matchedCc.fabric_color_id,
         serialNo: matchedCc.serial_no,
       } : null,
@@ -590,7 +853,8 @@ export async function loadItemInternalContext(
       defaultTargetName: s.name || matchedTree?.name || matchedCc?.name_ar || '',
       defaultTargetCode: s.code || matchedTree?.code || matchedCc?.color_code || '',
       canAddToCartela: hasLinkedCartelas && !matchedCc && (s.rolls > 0 || Boolean(matchedTree)),
-      canDeactivateEmpty: isEmpty && (s.variantIds.length > 0 || Boolean(matchedTree)) && !matchedCc,
+      canDeactivateEmpty: isEmpty && (Boolean(s.variantActive) || Boolean(matchedTree) || Boolean(matchedCc)),
+      manualCorrection,
     });
   }
 
@@ -610,7 +874,7 @@ export async function loadItemInternalContext(
       tree: { l3Id: t.l3Id, l4Id: t.l4Id, name: t.name, code: t.code, isActive: t.isActive },
       stock: null,
       cartela: matchedCc ? {
-        id: matchedCc.id, colorNo: matchedCc.color_no, name: matchedCc.name_ar,
+        id: matchedCc.id, cartelaId: matchedCc.cartela_label_id, colorNo: matchedCc.color_no, name: matchedCc.name_ar,
         code: matchedCc.color_code, barcodeCode: matchedCc.barcode_code, fabricColorId: matchedCc.fabric_color_id,
         serialNo: matchedCc.serial_no,
       } : null,
@@ -623,7 +887,8 @@ export async function loadItemInternalContext(
       defaultTargetName: t.name,
       defaultTargetCode: t.code,
       canAddToCartela: linkedCartelas.length > 0 && !matchedCc,
-      canDeactivateEmpty: !matchedCc,
+      canDeactivateEmpty: true,
+      manualCorrection: null,
     });
   }
 
@@ -640,7 +905,7 @@ export async function loadItemInternalContext(
       tree: null,
       stock: null,
       cartela: {
-        id: c.id, colorNo: c.color_no, name: c.name_ar,
+        id: c.id, cartelaId: c.cartela_label_id, colorNo: c.color_no, name: c.name_ar,
         code: c.color_code, barcodeCode: c.barcode_code, fabricColorId: c.fabric_color_id,
         serialNo: c.serial_no,
       },
@@ -653,7 +918,8 @@ export async function loadItemInternalContext(
       defaultTargetName: c.name_ar,
       defaultTargetCode: c.color_code,
       canAddToCartela: false,
-      canDeactivateEmpty: false,
+      canDeactivateEmpty: true,
+      manualCorrection: null,
     });
   }
 
@@ -826,6 +1092,14 @@ interface BulkPlan {
     cartelaId: string; serialNo: string; title: string;
     nameAr: string; colorCode: string; previewBarcode: string;
   }>;
+  cartelaDeletions: Array<{
+    cartelaColorId: string; cartelaId: string; serialNo: string; title: string;
+    nameAr: string; colorCode: string; barcodeCode: string;
+  }>;
+  cartelaRelinks: Array<{
+    cartelaColorId: string; cartelaId: string; serialNo: string; title: string;
+    nameAr: string; colorCode: string; barcodeCode: string; oldFabricColorId: string | null;
+  }>;
   excludedCartelas: Array<{ id: string; serialNo: string; title: string; approved: boolean }>;
   sharedIsolations: Array<{ rowKey: string; label: string; targetName: string; targetCode: string; otherItems: string[]; isGlobal: boolean; unlinkedCartelas: number; oldColorId: string | null }>;
   targetKeys: Array<{ name: string; code: string; isolateForce: boolean }>;
@@ -991,9 +1265,9 @@ async function buildBulkPlan(
     if (wholeEdit?.deactivateEmpty) {
       if (splitEdits.length) throw new BulkColorError(`لا يمكن تعطيل «${row.defaultTargetName} ${row.defaultTargetCode}» مع وجود تقسيم أتواب عليه`);
       if (!row.isEmpty) {
-        blockers.push(`لا يمكن تعطيل «${row.defaultTargetName} ${row.defaultTargetCode}»: يوجد ${row.stock?.rolls ?? 0} توباً مرتبطاً`);
-      } else if (row.cartela && (!ref.cartelaId || !selectedSet.has(ref.cartelaId))) {
-        blockers.push(`لا يمكن تعطيل «${row.defaultTargetName} ${row.defaultTargetCode}» لارتباطه بكارتيلة غير محددة`);
+        blockers.push(`لا يمكن تعطيل وحذف «${row.defaultTargetName} ${row.defaultTargetCode}»: يوجد ${row.stock?.rolls ?? 0} توباً مرتبطاً`);
+      } else if (row.cartela?.cartelaId && !selectedSet.has(row.cartela.cartelaId)) {
+        blockers.push(`لا يمكن حذف «${row.defaultTargetName} ${row.defaultTargetCode}» لارتباطه بكارتيلة غير محددة (${row.cartela.serialNo ?? ''})`);
       } else {
         deactivatedRowKeys.add(row.rowKey);
       }
@@ -1232,6 +1506,9 @@ async function buildBulkPlan(
   // خطة الكارتيلات المرتبطة (المحدّدة فقط تُحدَّث؛ المستبعدة تتحول إلى NEW_DIFFERENCES)
   const cartelaUpdates: BulkPlan['cartelaUpdates'] = [];
   const cartelaAdditions: BulkPlan['cartelaAdditions'] = [];
+  const cartelaDeletions: BulkPlan['cartelaDeletions'] = [];
+  const cartelaRelinks: BulkPlan['cartelaRelinks'] = [];
+  const deletedCartelaColorIds = new Set<string>();
   const excludedMap = new Map<string, { id: string; serialNo: string; title: string; approved: boolean }>();
   const finalCodesByCartela = new Map<string, Map<string, string>>(); // cartelaId -> Map<normCode, normName>
   const existingBarcodes = new Set(
@@ -1248,7 +1525,81 @@ async function buildBulkPlan(
     return base;
   };
 
+  // جمع ألوان الكارتيلة المطلوب حذفها مع صفوف "تعطيل وحذف" والتحقق من الموانع الخمسة
+  for (const row of ctx.table.rows) {
+    if (!deactivatedRowKeys.has(row.rowKey) || !row.cartela) continue;
+    const cc = ctx.cartelaColors.find((x) => x.id === row.cartela!.id);
+    if (!cc || !selectedSet.has(cc.cartela_label_id)) continue;
+    const label = `«${cc.name_ar} / ${cc.color_code}» بالكارتيلة ${cc.serial_no}`;
+    const cChecks = (await db.query<{
+      lifecycle: string;
+      copies: number;
+      stock_levels: number;
+      recovered: number;
+      replacements: number;
+      any_rolls: number;
+    }>(
+      `SELECT
+         cl.lifecycle,
+         (SELECT count(*)::int FROM cartela_copies cp WHERE cp.color_id = c.id) AS copies,
+         (SELECT count(*)::int FROM cartela_stock_levels sl WHERE sl.color_id = c.id) AS stock_levels,
+         (SELECT count(*)::int FROM cartela_recovered_tokens rt WHERE rt.company_id = c.company_id AND rt.color_id = c.id) AS recovered,
+         (SELECT count(*)::int FROM cartela_label_colors rc WHERE rc.company_id = c.company_id AND rc.replacement_color_id = c.id) AS replacements,
+         CASE WHEN $3::uuid IS NOT NULL THEN (SELECT count(*)::int FROM fabric_rolls r WHERE r.company_id = c.company_id AND r.item_id = $4::uuid AND r.color_id = $3::uuid) ELSE 0 END AS any_rolls
+       FROM cartela_label_colors c
+       JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
+      WHERE c.company_id = $1 AND c.id = $2`,
+      [companyId, cc.id, row.colorId ?? null, itemId],
+    )).rows[0];
+    if (!cChecks) continue;
+    if (cChecks.lifecycle !== 'active') {
+      blockers.push(`لا يمكن حذف ${label}: الكارتيلة غير فعالة (${cChecks.lifecycle})`);
+      continue;
+    }
+    if (cChecks.any_rolls > 0) {
+      blockers.push(`لا يمكن حذف ${label}: يوجد ${cChecks.any_rolls} سجل توب (بما فيها غير الفعال)`);
+      continue;
+    }
+    if (cChecks.copies > 0) {
+      blockers.push(`لا يمكن حذف ${label}: توجد ${cChecks.copies} نسخة كارتيلة مرتبطة به`);
+      continue;
+    }
+    if (cChecks.stock_levels > 0) {
+      blockers.push(`لا يمكن حذف ${label}: يوجد رصيد كارتيلة (${cChecks.stock_levels}) مرتبط به`);
+      continue;
+    }
+    if (cChecks.recovered > 0) {
+      blockers.push(`لا يمكن حذف ${label}: يوجد رمز مسترجع (${cChecks.recovered}) مرتبط به`);
+      continue;
+    }
+    if (cChecks.replacements > 0) {
+      blockers.push(`لا يمكن حذف ${label}: يوجد لون بديل (${cChecks.replacements}) يشير إليه`);
+      continue;
+    }
+    deletedCartelaColorIds.add(cc.id);
+    cartelaDeletions.push({
+      cartelaColorId: cc.id,
+      cartelaId: cc.cartela_label_id,
+      serialNo: cc.serial_no,
+      title: cc.title,
+      nameAr: cc.name_ar,
+      colorCode: cc.color_code,
+      barcodeCode: cc.barcode_code,
+    });
+  }
+
+  // تحديد ألوان المخزون التي ستُفرغ بسبب نقل الأتواب لمعاينة إعادة ربط الكارتيلات الخاطئة
+  const movedFromPreviewIds = new Set<string>();
+  for (const r of ctx.rolls) {
+    if (!r.color_id || !rollAssign.has(r.id)) continue;
+    const a = rollAssign.get(r.id)!;
+    const isDiff = normText(a.name) !== normText(r.cname) || normCode(a.code) !== normCode(r.ccode) || a.sourceRow.isShared;
+    if (isDiff) movedFromPreviewIds.add(String(r.color_id));
+  }
+  const deactivatedColorPreviewIds = new Set(deactivatedVariants.map((d) => d.colorId));
+
   for (const cc of ctx.cartelaColors) {
+    if (deletedCartelaColorIds.has(cc.id)) continue;
     const oldKey = keyOf(cc.name_ar, cc.color_code);
     const matchedRow = ctx.table.rows.find((r) => r.cartela?.id === cc.id);
     const tr = matchedRow && rowTarget.get(matchedRow.rowKey)?.changed
@@ -1295,6 +1646,37 @@ async function buildBulkPlan(
         excludedMap.set(cc.cartela_label_id, {
           id: cc.cartela_label_id, serialNo: cc.serial_no, title: cc.title, approved: Boolean(info?.approved),
         });
+      }
+    } else if (isSelected && cc.fabric_color_id) {
+      const pointsToMoved = movedFromPreviewIds.has(cc.fabric_color_id);
+      const pointsToDeact = deactivatedColorPreviewIds.has(cc.fabric_color_id);
+      if (pointsToMoved && targetKeyMap.has(keyOf(cc.name_ar, cc.color_code))) {
+        cartelaRelinks.push({
+          cartelaColorId: cc.id,
+          cartelaId: cc.cartela_label_id,
+          serialNo: cc.serial_no,
+          title: cc.title,
+          nameAr: cc.name_ar,
+          colorCode: cc.color_code,
+          barcodeCode: cc.barcode_code,
+          oldFabricColorId: cc.fabric_color_id,
+        });
+      } else if (pointsToDeact) {
+        const oldVar = ctx.variants.find((v) => v.color_id === cc.fabric_color_id);
+        const oldName = String(oldVar?.name_ar || oldVar?.name_tr || '').trim();
+        const oldCode = String(oldVar?.color_code ?? '').trim();
+        if (keyOf(oldName, oldCode) !== keyOf(cc.name_ar, cc.color_code)) {
+          cartelaRelinks.push({
+            cartelaColorId: cc.id,
+            cartelaId: cc.cartela_label_id,
+            serialNo: cc.serial_no,
+            title: cc.title,
+            nameAr: cc.name_ar,
+            colorCode: cc.color_code,
+            barcodeCode: cc.barcode_code,
+            oldFabricColorId: cc.fabric_color_id,
+          });
+        }
       }
     }
   }
@@ -1347,6 +1729,8 @@ async function buildBulkPlan(
     || (updateTree && (treeMoves.length > 0 || treeDeactivations.length > 0 || treeCreates.length > 0))
     || cartelaUpdates.length > 0
     || cartelaAdditions.length > 0
+    || cartelaDeletions.length > 0
+    || cartelaRelinks.length > 0
     || cartelaHeaderUpdates.length > 0;
 
   return {
@@ -1370,6 +1754,8 @@ async function buildBulkPlan(
     treeCreates,
     cartelaUpdates,
     cartelaAdditions,
+    cartelaDeletions,
+    cartelaRelinks,
     excludedCartelas,
     sharedIsolations,
     targetKeys: [...targetKeyMap.values()],
@@ -1405,6 +1791,8 @@ function serializePreview(plan: BulkPlan) {
     variantDeactivations: plan.deactivatedVariants,
     cartelaUpdates: plan.cartelaUpdates,
     cartelaAdditions: plan.cartelaAdditions,
+    cartelaDeletions: plan.cartelaDeletions,
+    cartelaRelinks: plan.cartelaRelinks,
     excludedCartelas: plan.excludedCartelas,
     conflicts: plan.conflicts,
     remainingConflicts: plan.remainingConflicts,
@@ -1566,11 +1954,15 @@ export async function applyItemBulkColorCorrection(
   let treeUpdated = 0;
   let cartelaUpdated = 0;
   let cartelaAdded = 0;
+  let cartelaDeleted = 0;
+  let cartelaRelinked = 0;
   let cartelaHeadersUpdated = 0;
   let variantsDeactivated = 0;
   const cartelaChangesLog: Array<{ id: string; before: Record<string, unknown>; after: Record<string, unknown> }> = [];
   const cartelaHeaderChangesLog: Array<{ id: string; serialNo: string; before: Record<string, unknown>; after: Record<string, unknown> }> = [];
   const addedCartelaColorIds: Array<{ id: string; cartelaId: string; colorCode: string; nameAr: string; barcodeCode: string; fabricColorId: string | null }> = [];
+  const deletedCartelaColors: Array<Record<string, unknown>> = [];
+  const updatedCartelaColorIds = new Set<string>();
   const variantChangesLog: Array<{ id: string; before: { is_active: boolean }; after: { is_active: boolean } }> = [];
   const createdCategoryIds: string[] = [];
   const catLogMap = new Map<string, { before: Record<string, unknown>; after: Record<string, unknown> }>();
@@ -1661,6 +2053,12 @@ export async function applyItemBulkColorCorrection(
         );
         movedRolls += 1;
       }
+      if (movedRolls < plan.changedRollIds.length) {
+        throw new BulkColorError(
+          `فشل نقل جميع الأتواب المخططة: نُقل ${movedRolls} من أصل ${plan.changedRollIds.length} توب — أُلغيت العملية بالكامل ولم يُسجَّل قرار معتمد`,
+          'CONFLICT',
+        );
+      }
     }
 
     // 2) تحديث الكارتيلات المحددة بمرحلتين (لتفادي تعارض الكود أثناء التبديل الثنائي/الدائري) مع الحفاظ على الباركود المطبوع افتراضياً
@@ -1694,6 +2092,7 @@ export async function applyItemBulkColorCorrection(
           before: { name_ar: cc.oldName, color_code: cc.oldCode, barcode_code: cc.oldBarcode, fabric_color_id: cc.oldFabricColorId },
           after: { name_ar: cc.newName, color_code: cc.newCode, barcode_code: cc.newBarcode, fabric_color_id: nextColorId },
         });
+        updatedCartelaColorIds.add(cc.cartelaColorId);
         cartelaUpdated += 1;
       }
       const leftoverCc = await client.query(
@@ -1903,6 +2302,124 @@ export async function applyItemBulkColorCorrection(
       await logChange(client as never, opId, 'category', catId, pair.before, pair.after);
     }
 
+    // 4.4) حذف ألوان الكارتيلة الفارغة (0 توب) المحددة في «تعطيل وحذف» مع حفظ السجل كاملاً للتراجع بنفس id والباركود
+    const deletedCartelaIdsSet = new Set<string>();
+    if (plan.cartelaDeletions.length > 0) {
+      const delIds = plan.cartelaDeletions.map((d) => d.cartelaColorId);
+      for (const del of plan.cartelaDeletions) {
+        const label = `«${del.nameAr} / ${del.colorCode}» بالكارتيلة ${del.serialNo}`;
+        const rowCtx = plan.ctx.table.rows.find((r) => r.cartela?.id === del.cartelaColorId);
+        const cChecks = (await client.query<{
+          lifecycle: string; copies: number; stock_levels: number; recovered: number; replacements: number; any_rolls: number;
+        }>(
+          `SELECT
+             cl.lifecycle,
+             (SELECT count(*)::int FROM cartela_copies cp WHERE cp.color_id = c.id) AS copies,
+             (SELECT count(*)::int FROM cartela_stock_levels sl WHERE sl.color_id = c.id) AS stock_levels,
+             (SELECT count(*)::int FROM cartela_recovered_tokens rt WHERE rt.company_id = c.company_id AND rt.color_id = c.id) AS recovered,
+             (SELECT count(*)::int FROM cartela_label_colors rc WHERE rc.company_id = c.company_id AND rc.replacement_color_id = c.id) AS replacements,
+             CASE WHEN $3::uuid IS NOT NULL THEN (SELECT count(*)::int FROM fabric_rolls r WHERE r.company_id = c.company_id AND r.item_id = $4::uuid AND r.color_id = $3::uuid) ELSE 0 END AS any_rolls
+           FROM cartela_label_colors c
+           JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
+          WHERE c.company_id = $1 AND c.id = $2 FOR UPDATE OF c`,
+          [ctxMeta.companyId, del.cartelaColorId, rowCtx?.colorId ?? null, plan.itemId],
+        )).rows[0];
+        if (!cChecks) continue;
+        if (cChecks.lifecycle !== 'active') throw new BulkColorError(`لا يمكن حذف ${label}: الكارتيلة غير فعالة`, 'CONFLICT');
+        if (cChecks.any_rolls > 0) throw new BulkColorError(`لا يمكن حذف ${label}: يوجد ${cChecks.any_rolls} سجل توب (بما فيها غير الفعال)`, 'CONFLICT');
+        if (cChecks.copies > 0) throw new BulkColorError(`لا يمكن حذف ${label}: توجد ${cChecks.copies} نسخة كارتيلة مرتبطة به`, 'CONFLICT');
+        if (cChecks.stock_levels > 0) throw new BulkColorError(`لا يمكن حذف ${label}: يوجد رصيد كارتيلة مرتبط به`, 'CONFLICT');
+        if (cChecks.recovered > 0) throw new BulkColorError(`لا يمكن حذف ${label}: يوجد رمز مسترجع مرتبط به`, 'CONFLICT');
+        if (cChecks.replacements > 0) throw new BulkColorError(`لا يمكن حذف ${label}: يوجد لون بديل يشير إليه`, 'CONFLICT');
+      }
+      const fullRows = await client.query<{ row_data: Record<string, unknown> }>(
+        `SELECT to_jsonb(c) AS row_data FROM cartela_label_colors c WHERE c.company_id=$1 AND c.id = ANY($2::uuid[]) FOR UPDATE`,
+        [ctxMeta.companyId, delIds],
+      );
+      await client.query(`SELECT set_config('app.cartela_undo', 'on', true), set_config('app.cartela_actor', $1, true)`, [ctxMeta.userId ?? '']);
+      try {
+        await client.query(`DELETE FROM cartela_label_colors WHERE company_id=$1 AND id = ANY($2::uuid[])`, [ctxMeta.companyId, delIds]);
+      } finally {
+        await client.query(`SELECT set_config('app.cartela_undo', 'off', true)`);
+      }
+      for (const fr of fullRows.rows) {
+        deletedCartelaColors.push(fr.row_data);
+        deletedCartelaIdsSet.add(String(fr.row_data.id));
+      }
+      cartelaDeleted += fullRows.rows.length;
+    }
+
+    // 4.5) إعادة ربط ألوان الكارتيلات المحددة التي بقي fabric_color_id فيها يشير إلى لون قديم/خاطئ
+    // قبل الخطوة 5 و5b — بدون تغيير الباركود أو الاسم أو الكود، ومع التسجيل في cartelaChanges ليعمل التراجع.
+    const relinkSourceColorIds = new Set<string>([...movedFromColorIds]);
+    const deactivatedColorIds = new Set<string>(plan.deactivatedVariants.map((d) => d.colorId));
+    for (const cid of deactivatedColorIds) relinkSourceColorIds.add(cid);
+
+    if (relinkSourceColorIds.size > 0 && plan.selectedCartelaIds.length > 0) {
+      const staleCcRes = await client.query<{
+        id: string; cartela_label_id: string; serial_no: string;
+        name_ar: string; color_code: string; barcode_code: string;
+        fabric_color_id: string; fc_name_ar: string | null; fc_name_tr: string | null; fc_code: string | null;
+      }>(
+        `SELECT c.id, c.cartela_label_id, cl.serial_no,
+                COALESCE(c.name_ar, '') AS name_ar, COALESCE(c.color_code, '') AS color_code,
+                COALESCE(c.barcode_code, '') AS barcode_code, c.fabric_color_id,
+                fc.name_ar AS fc_name_ar, fc.name_tr AS fc_name_tr,
+                COALESCE(NULLIF(fc.color_code, ''), fc.supplier_color_code, '') AS fc_code
+           FROM cartela_label_colors c
+           JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
+           LEFT JOIN fabric_colors fc ON fc.id = c.fabric_color_id
+          WHERE c.company_id = $1
+            AND cl.fabric_item_id = $2
+            AND cl.lifecycle = 'active'
+            AND c.cartela_label_id = ANY($3::uuid[])
+            AND c.fabric_color_id = ANY($4::uuid[])
+          FOR UPDATE OF c`,
+        [ctxMeta.companyId, plan.itemId, plan.selectedCartelaIds, [...relinkSourceColorIds]],
+      );
+      for (const cc of staleCcRes.rows) {
+        if (updatedCartelaColorIds.has(cc.id) || deletedCartelaIdsSet.has(cc.id)) continue;
+        const ccKey = keyOf(cc.name_ar, cc.color_code);
+        const linkedKey = keyOf(String(cc.fc_name_ar || cc.fc_name_tr || ''), String(cc.fc_code || ''));
+        const isFromMoved = movedFromColorIds.has(cc.fabric_color_id);
+        const isWrongLinkOnDeact = deactivatedColorIds.has(cc.fabric_color_id) && ccKey !== linkedKey;
+        if (!isFromMoved && !isWrongLinkOnDeact) continue;
+        // نبحث فقط في الأهداف النهائية أو سجل لون معزول مطابق لنفس الاسم والكود
+        if (isFromMoved && !colorOf.has(ccKey) && ccKey === linkedKey) continue;
+        let nextColorId: string | null = colorOf.get(ccKey) ?? null;
+        if (!nextColorId) {
+          const found = await resolveIsolatedColorForItem(client, {
+            companyId: ctxMeta.companyId,
+            itemId: plan.itemId,
+            nameAr: cc.name_ar,
+            colorCode: cc.color_code,
+            allowCreate: false,
+            throwOnInactive: true,
+            matchCodeAsCommercial: false,
+          });
+          nextColorId = found?.id ?? null;
+        }
+        if (!nextColorId || nextColorId === cc.fabric_color_id) {
+          throw new BulkColorError(
+            `لا يوجد سجل لون مطابق لإعادة ربط اللون «${cc.name_ar} / ${cc.color_code}» في الكارتيلة ${cc.serial_no} — أُلغيت العملية بالكامل`,
+            'CONFLICT',
+          );
+        }
+        await client.query(
+          `UPDATE cartela_label_colors SET fabric_color_id=$3, updated_at=now() WHERE id=$1 AND company_id=$2`,
+          [cc.id, ctxMeta.companyId, nextColorId],
+        );
+        cartelaChangesLog.push({
+          id: cc.id,
+          before: { name_ar: cc.name_ar, color_code: cc.color_code, barcode_code: cc.barcode_code, fabric_color_id: cc.fabric_color_id },
+          after: { name_ar: cc.name_ar, color_code: cc.color_code, barcode_code: cc.barcode_code, fabric_color_id: nextColorId },
+        });
+        updatedCartelaColorIds.add(cc.id);
+        cartelaRelinked += 1;
+        cartelaUpdated += 1;
+      }
+    }
+
     // 5) تعطيل المتغيرات الفارغة المحددة فقط بعد التأكد من عدم بقاء أي توب أو كارتيلة مرتبطة
     const loggedVariantIds = new Set<string>();
     for (const dv of plan.deactivatedVariants) {
@@ -2002,6 +2519,14 @@ export async function applyItemBulkColorCorrection(
     differsFromImportOriginal,
   };
 
+  const remainingConflictDetails = postCtx.table.rows
+    .filter((r) => r.conflicts.length > 0)
+    .map((r) => ({
+      rowKey: r.rowKey,
+      label: `${r.defaultTargetName} ${r.defaultTargetCode}`.trim(),
+      conflicts: r.conflicts,
+    }));
+
   const summary = {
     itemId: plan.itemId,
     cartelaId: ctxMeta.cartelaId ?? null,
@@ -2013,6 +2538,8 @@ export async function applyItemBulkColorCorrection(
     treeNodesUpdated: treeUpdated,
     cartelaColorsUpdated: cartelaUpdated,
     cartelaColorsAdded: cartelaAdded,
+    cartelaColorsDeleted: cartelaDeleted,
+    cartelaRelinked,
     cartelaHeadersUpdated,
     variantsDeactivated,
     preservedBarcodes: plan.preserveBarcodes ? cartelaUpdated : 0,
@@ -2024,8 +2551,11 @@ export async function applyItemBulkColorCorrection(
     cartelaChanges: cartelaChangesLog,
     cartelaHeaderChanges: cartelaHeaderChangesLog,
     addedCartelaColorIds,
+    deletedCartelaColors,
     variantChanges: variantChangesLog,
     createdCategoryIds,
+    remainingConflicts: postCtx.table.totals.conflicts,
+    remainingConflictDetails,
     approvedDecision,
   };
 

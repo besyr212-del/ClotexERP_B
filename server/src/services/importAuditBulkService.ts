@@ -15,10 +15,14 @@ import {
   applyItemBulkColorCorrection,
   BulkColorError,
   loadItemInternalContext,
+  loadManualColorOpsMap,
+  MANUAL_TAXONOMY_OP_TYPES,
   previewItemBulkColorCorrection,
+  resolveEffectiveManualCorrection,
   type BulkEditRowInput,
   type BulkItemPatchInput,
   type InternalBulkContext,
+  type ManualCorrectionInfo,
 } from './cartelaBulkColorService.js';
 import {
   computeItemAuditFingerprint,
@@ -29,7 +33,30 @@ import { insertAuditLog } from './auditLogService.js';
 
 type Db = Pool | PoolClient;
 
-export type BatchExcludeKind = 'MISSING_DATA' | 'UNTRUSTED_SOURCE' | 'CONFLICT' | 'VALIDATION';
+export type BatchExcludeKind = 'MISSING_DATA' | 'UNTRUSTED_SOURCE' | 'MANUAL_CORRECTED' | 'CONFLICT' | 'VALIDATION';
+
+export type ImportAuditReasonCode =
+  | 'ITEM_NAME_DIFF'
+  | 'ITEM_CODE_DIFF'
+  | 'COLOR_NAME_DIFF'
+  | 'COLOR_CODE_DIFF'
+  | 'COLOR_BOTH_DIFF'
+  | 'ISOLATE_ONLY'
+  | 'MISSING_IN_TREE'
+  | 'MISSING_IN_CARTELA'
+  | 'EMPTY_DEF';
+
+export const AUDIT_REASON_LABELS: Record<ImportAuditReasonCode, string> = {
+  ITEM_NAME_DIFF: 'اختلاف اسم الخامة',
+  ITEM_CODE_DIFF: 'اختلاف كود الخامة',
+  COLOR_NAME_DIFF: 'اختلاف اسم',
+  COLOR_CODE_DIFF: 'اختلاف كود',
+  COLOR_BOTH_DIFF: 'اختلاف اسم وكود',
+  ISOLATE_ONLY: 'عزل لون مشترك فقط بلا تغيير ظاهر',
+  MISSING_IN_TREE: 'ناقص بالشجرة',
+  MISSING_IN_CARTELA: 'ناقص بالكارتيلة',
+  EMPTY_DEF: 'تعريف فارغ',
+};
 
 export type ImportAuditConflictType =
   | 'ITEM_IDENTITY_MISMATCH'
@@ -64,6 +91,9 @@ export interface ImportAuditItemSummary {
   conflictTypes: ImportAuditConflictType[];
   conflictCount: number;
   conflictLabels: string[];
+  reasonCodes?: ImportAuditReasonCode[];
+  reasonLabels?: string[];
+  manualCorrectionInfo?: ManualCorrectionInfo | null;
   auditStatus: ImportAuditStatus;
   auditStatusLabel: string;
   canBatchCorrect: boolean;
@@ -111,6 +141,7 @@ export interface ScanFilters {
   q?: string;
   stage?: 'ALL' | 'RAW' | 'FINISHED';
   conflictType?: ImportAuditConflictType | '';
+  reason?: ImportAuditReasonCode | '';
   status?: 'ALL' | ImportAuditStatus | 'MISSING_DATA';
   sort?: 'conflicts' | 'rolls' | 'meters' | 'name';
 }
@@ -220,15 +251,14 @@ export function evaluateConfirmedBatchPlan(input: BatchPlanEvalInput): BatchPlan
     return reject('CONFLICT', 'اختلاف اسم/كود الخامة عن الاستيراد — راجع الترويسة يدوياً');
   }
 
-  if (input.hasInternalConflict) {
-    return reject('CONFLICT', 'تبديل/تعارض أكواد داخلي — راجع يدوياً');
-  }
-
   const editRows: BulkEditRowInput[] = [];
   const rowTarget = new Map<string, { name: string; code: string; addToCartela: boolean; isolateShared: boolean; changed: boolean }>();
   const transitionsByOldKey = new Map<string, { oldName: string; oldCode: string; newName: string; newCode: string }>();
   const rollAssign = new Map<string, { name: string; code: string; isShared: boolean }>();
   const touchedTargets = new Map<string, { name: string; code: string }>();
+  const changedRollOldKeys = new Set<string>();
+  const changedRollNewKeys = new Set<string>();
+  let allChangesFromOriginal = true;
   let changedColorCount = 0;
   let isolateCount = 0;
 
@@ -306,12 +336,19 @@ export function evaluateConfirmedBatchPlan(input: BatchPlanEvalInput): BatchPlan
         touchedTargets.set(keyOf(targetName, targetCode), { name: targetName, code: targetCode });
       }
       if (changed) {
+        if (!(r.originalImport.hasSource && r.originalImport.entries.length === 1)) {
+          allChangesFromOriginal = false;
+        }
         transitionsByOldKey.set(keyOf(r.defaultTargetName, r.defaultTargetCode), {
           oldName: r.defaultTargetName,
           oldCode: r.defaultTargetCode,
           newName: targetName,
           newCode: targetCode,
         });
+        if (r.rollCount > 0) {
+          changedRollOldKeys.add(keyOf(r.defaultTargetName, r.defaultTargetCode));
+          changedRollNewKeys.add(keyOf(targetName, targetCode));
+        }
       }
     } else {
       rowTarget.set(r.rowKey, {
@@ -321,6 +358,16 @@ export function evaluateConfirmedBatchPlan(input: BatchPlanEvalInput): BatchPlan
         isolateShared: false,
         changed: false,
       });
+    }
+  }
+
+  if (input.hasInternalConflict) {
+    let hasRollSwap = false;
+    for (const nk of changedRollNewKeys) {
+      if (changedRollOldKeys.has(nk)) { hasRollSwap = true; break; }
+    }
+    if (!allChangesFromOriginal || hasRollSwap || changedColorCount === 0) {
+      return reject('CONFLICT', 'تبديل/تعارض أكواد داخلي — راجع يدوياً');
     }
   }
 
@@ -509,8 +556,9 @@ export async function scanImportAuditItems(
   db: Db,
   companyId: string,
   filters: ScanFilters = {},
-): Promise<{ items: ImportAuditItemSummary[]; totals: ImportAuditScanTotals; conflictTypeCounts: Record<string, number> }> {
-  const [itemsRes, rollsRawRes, importRowsRes, invoiceLinesRes, varsRes, catsRes, cartRes, ccRes, inactiveColorsRes, approvedByItem] = await Promise.all([
+): Promise<{ items: ImportAuditItemSummary[]; totals: ImportAuditScanTotals; conflictTypeCounts: Record<string, number>; reasonCounts: Record<string, number> }> {
+  const manualTypes = [...MANUAL_TAXONOMY_OP_TYPES];
+  const [itemsRes, rollsRawRes, importRowsRes, invoiceLinesRes, varsRes, catsRes, cartRes, ccRes, inactiveColorsRes, approvedByItem, manualRollOpsRes, manualOpsByColor] = await Promise.all([
     db.query(
       `SELECT id, name, internal_code, supplier_code, fabric_stage
          FROM fabric_items
@@ -653,7 +701,34 @@ export async function scanImportAuditItems(
       [companyId],
     ),
     getLatestApprovedDecisionsByItem(db, companyId),
+    db.query<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }>(
+      `SELECT DISTINCT ON (tor.roll_id, o.op_type)
+              tor.roll_id::text AS roll_id,
+              o.id::text AS op_id,
+              o.op_type,
+              o.created_at::text AS created_at,
+              COALESCE(o.reason, '') AS reason,
+              COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name
+         FROM taxonomy_operation_rolls tor
+         JOIN taxonomy_operations o ON o.id = tor.operation_id
+         JOIN fabric_rolls r ON r.id = tor.roll_id AND r.company_id = o.company_id
+         LEFT JOIN users u ON u.id = o.user_id
+        WHERE o.company_id = $1
+          AND o.status = 'APPLIED'
+          AND o.op_type = ANY($2::text[])
+          AND o.created_at >= r.created_at
+        ORDER BY tor.roll_id, o.op_type, o.created_at DESC`,
+      [companyId, manualTypes],
+    ),
+    loadManualColorOpsMap(db, companyId),
   ]);
+
+  const manualOpsByRoll = new Map<string, ManualCorrectionInfo[]>();
+  for (const mr of manualRollOpsRes.rows) {
+    const list = manualOpsByRoll.get(mr.roll_id) ?? [];
+    list.push({ opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason });
+    manualOpsByRoll.set(mr.roll_id, list);
+  }
 
   // فهرسة مصادر الاستيراد الأصلية في الذاكرة (بدلاً من LEFT JOIN LATERAL لكل توب — تسريع ~20x على فرع مصر)
   type OrigSrcRow = {
@@ -843,6 +918,7 @@ export async function scanImportAuditItems(
     totalScanned: 0, conflicted: 0, manualReview: 0, missingData: 0, approvedResolved: 0, reopened: 0, remaining: 0, clean: 0,
   };
   const conflictTypeCounts: Record<string, number> = {};
+  const reasonCounts: Record<string, number> = {};
 
   for (const it of itemsRes.rows) {
     const itemId = String(it.id);
@@ -1219,6 +1295,59 @@ export async function scanImportAuditItems(
       batchExcludeKind = evalRes.skipKind;
     }
 
+    // حماية التصحيح اليدوي: دالة مشتركة مع الجدول والمعاينة والتنفيذ
+    let manualCorrectionInfo: ManualCorrectionInfo | null = null;
+    for (const r of rolls) {
+      const cand = resolveEffectiveManualCorrection({
+        candidates: [
+          ...(manualOpsByRoll.get(String(r.id)) ?? []),
+          ...(r.color_id ? (manualOpsByColor.get(String(r.color_id)) ?? []) : []),
+        ],
+        origName: String(r.orig_name ?? ''),
+        origCode: String(r.orig_code ?? ''),
+        curName: String(r.cname ?? ''),
+        curCode: String(r.ccode ?? ''),
+        treeKeys,
+      });
+      if (cand && (!manualCorrectionInfo || cand.at > manualCorrectionInfo.at)) {
+        manualCorrectionInfo = cand;
+      }
+    }
+    if (manualCorrectionInfo && (auditStatus === 'OPEN' || auditStatus === 'REOPENED' || auditStatus === 'MANUAL_REVIEW')) {
+      const dStr = String(manualCorrectionInfo.at).slice(0, 10);
+      const uStr = manualCorrectionInfo.userName || 'مستخدم';
+      canBatchCorrect = false;
+      batchExcludeKind = 'MANUAL_CORRECTED';
+      batchExcludeReason = `سبق تصحيحها يدوياً (${dStr} — ${uStr})`;
+    }
+
+    // تصنيف الأسباب التفصيلية للفلترة السريعة (فلتر حسب السبب)
+    const itemReasonSet = new Set<ImportAuditReasonCode>();
+    for (const r of rolls) {
+      const oin = String(r.orig_item_name ?? '').trim();
+      const oic = String(r.orig_item_code ?? '').trim();
+      if (oin && normText(oin) !== normText(itemName)) itemReasonSet.add('ITEM_NAME_DIFF');
+      if (oic && normCode(oic) !== normCode(itemCode)) itemReasonSet.add('ITEM_CODE_DIFF');
+      const on = String(r.orig_name ?? '').trim();
+      const oc = String(r.orig_code ?? '').trim();
+      const nameDiff = Boolean(on && normText(on) !== normText(r.cname));
+      const codeDiff = Boolean(oc && normCode(oc) !== normCode(r.ccode));
+      if (nameDiff && codeDiff) itemReasonSet.add('COLOR_BOTH_DIFF');
+      else if (nameDiff) itemReasonSet.add('COLOR_NAME_DIFF');
+      else if (codeDiff) itemReasonSet.add('COLOR_CODE_DIFF');
+      else if (r.color_id && isColorShared(String(r.color_id))) itemReasonSet.add('ISOLATE_ONLY');
+    }
+    if ((rolls.length > 0 && !treeMatched) || [...stockKeys].some((sk) => !treeKeys.has(sk))) {
+      itemReasonSet.add('MISSING_IN_TREE');
+    }
+    if (carts.length > 0 && ([...stockKeys].some((sk) => !cartKeys.has(sk)) || [...treeKeys].some((tk) => !cartKeys.has(tk)))) {
+      itemReasonSet.add('MISSING_IN_CARTELA');
+    }
+    if (emptyDefCount > 0) itemReasonSet.add('EMPTY_DEF');
+    if (!itemReasonSet.size && sharedColorCount > 0) itemReasonSet.add('ISOLATE_ONLY');
+    const reasonCodes = [...itemReasonSet];
+    const reasonLabels = reasonCodes.map((rc) => AUDIT_REASON_LABELS[rc]);
+
     totals.totalScanned += 1;
     if (hasMissingColorData) totals.missingData += 1;
     if (auditStatus === 'APPROVED_RESOLVED') totals.approvedResolved += 1;
@@ -1229,6 +1358,11 @@ export async function scanImportAuditItems(
 
     for (const ct of visibleConflicts) {
       conflictTypeCounts[ct] = (conflictTypeCounts[ct] ?? 0) + 1;
+    }
+    if (auditStatus !== 'CLEAN' && auditStatus !== 'APPROVED_RESOLVED') {
+      for (const rc of reasonCodes) {
+        reasonCounts[rc] = (reasonCounts[rc] ?? 0) + 1;
+      }
     }
 
     allSummaries.push({
@@ -1256,6 +1390,9 @@ export async function scanImportAuditItems(
       conflictTypes: visibleConflicts,
       conflictCount: visibleConflicts.length,
       conflictLabels: visibleConflicts.map((ct) => CONFLICT_LABELS[ct]),
+      reasonCodes,
+      reasonLabels,
+      manualCorrectionInfo,
       auditStatus,
       auditStatusLabel: STATUS_LABELS[auditStatus],
       canBatchCorrect,
@@ -1278,11 +1415,13 @@ export async function scanImportAuditItems(
       }
     }
     if (filters.conflictType && !s.conflictTypes.includes(filters.conflictType)) return false;
+    if (filters.reason && !(s.reasonCodes ?? []).includes(filters.reason)) return false;
     if (q) {
       const hay = [
         s.itemName, s.itemCode,
         ...s.linkedCartelas.map((c) => c.serialNo),
         ...s.conflictLabels,
+        ...(s.reasonLabels ?? []),
         ...s.missingColorReasons,
       ].join(' ').toLowerCase();
       if (!hay.includes(q)) return false;
@@ -1298,7 +1437,7 @@ export async function scanImportAuditItems(
     return b.conflictCount - a.conflictCount || b.sharedColorCount - a.sharedColorCount || b.rollCount - a.rollCount;
   });
 
-  return { items: filtered, totals, conflictTypeCounts };
+  return { items: filtered, totals, conflictTypeCounts, reasonCounts };
 }
 
 /** بناء خطة تلقائية مؤكدة لخامة واحدة عبر نفس دالة التحقق المشتركة مع جدول التدقيق (صفر اختلاف بين الجدول والمعاينة). */
@@ -1319,6 +1458,24 @@ async function buildConfirmedPlanForItem(
   const t = ctx.table;
   const itemName = String(t.item.name ?? '').trim();
   const itemCode = String(t.item.dsan ?? '').trim();
+
+  // حماية التصحيح اليدوي أيضاً أثناء المعاينة والتنفيذ الجماعي الفعلي
+  const manualRow = t.rows
+    .map((r) => r.manualCorrection)
+    .filter((x): x is ManualCorrectionInfo => Boolean(x))
+    .sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
+  if (manualRow) {
+    const dStr = String(manualRow.at).slice(0, 10);
+    const uStr = manualRow.userName || 'مستخدم';
+    return {
+      rows: [],
+      itemPatch: null,
+      skipReason: `سبق تصحيحها يدوياً (${dStr} — ${uStr})`,
+      skipKind: 'MANUAL_CORRECTED',
+      missingData: false,
+      untrustedSource: false,
+    };
+  }
 
   // نفس فحص هوية الخامة المستخدم في scanImportAuditItems
   let hasItemIdentityMismatch = false;
@@ -1601,17 +1758,21 @@ export async function applyBatchImportAuditCorrection(
     .sort((a, b) => a.itemId.localeCompare(b.itemId));
 
   const applied: Array<{ itemId: string; operationId: string; rolls: number; isolated: number; duplicate: boolean }> = [];
-  const skipped: Array<{ itemId: string; reason: string; kind: 'MISSING_DATA' | 'UNTRUSTED_SOURCE' | 'VALIDATION' | 'CONFLICT' }> = [];
+  const skipped: Array<{ itemId: string; reason: string; kind: 'MISSING_DATA' | 'UNTRUSTED_SOURCE' | 'MANUAL_CORRECTED' | 'VALIDATION' | 'CONFLICT' }> = [];
 
   for (let i = 0; i < ordered.length; i += 1) {
     const entry = ordered[i];
     const plan = await buildConfirmedPlanForItem(client, ctxMeta.companyId, entry.itemId);
     if (plan.skipReason) {
-      if (plan.missingData || plan.untrustedSource) {
+      if (plan.missingData || plan.untrustedSource || plan.skipKind === 'MANUAL_CORRECTED') {
         skipped.push({
           itemId: entry.itemId,
           reason: plan.skipReason,
-          kind: plan.missingData ? 'MISSING_DATA' : 'UNTRUSTED_SOURCE',
+          kind: plan.skipKind === 'MANUAL_CORRECTED'
+            ? 'MANUAL_CORRECTED'
+            : plan.missingData
+              ? 'MISSING_DATA'
+              : 'UNTRUSTED_SOURCE',
         });
         continue;
       }
@@ -1674,5 +1835,146 @@ export async function applyBatchImportAuditCorrection(
     totalItems: applied.length,
     skippedCount: skipped.length,
     totalRolls: applied.reduce((s, x) => s + x.rolls, 0),
+  };
+}
+
+export interface ImportAuditDetailColorRow {
+  rowKey: string;
+  original: { name: string; code: string; hasSource: boolean; label: string };
+  current: { name: string; code: string };
+  willBecome: { name: string; code: string };
+  rolls: number;
+  meters: number;
+  kg: number;
+  treeEffect: string;
+  cartelaEffect: string;
+  reasonCodes: ImportAuditReasonCode[];
+  reasonText: string;
+  isShared: boolean;
+  isEmpty: boolean;
+  manualCorrection: ManualCorrectionInfo | null;
+}
+
+export interface ImportAuditItemDetailsResult {
+  itemId: string;
+  itemName: string;
+  itemCode: string;
+  itemRow: {
+    hasDiff: boolean;
+    origName: string;
+    origCode: string;
+    curName: string;
+    curCode: string;
+    reasonCodes: ImportAuditReasonCode[];
+    reasonText: string;
+  } | null;
+  rows: ImportAuditDetailColorRow[];
+  hasEligiblePlan: boolean;
+  skipReason: string | null;
+}
+
+/** تحميل تفاصيل خامة واحدة عند الفتح فقط (lazy load) لعرض الأصل / الحالي / سيصبح / الكمية / أثر الشجرة والكارتيلة / السبب نصاً. */
+export async function loadImportAuditItemDetails(
+  db: Db,
+  companyId: string,
+  itemId: string,
+): Promise<ImportAuditItemDetailsResult> {
+  const ctx = await loadItemInternalContext(db, companyId, { itemId });
+  const t = ctx.table;
+  const plan = await buildConfirmedPlanForItem(db, companyId, itemId, ctx);
+  const editByKey = new Map<string, BulkEditRowInput>(plan.rows.map((r) => [r.rowKey, r]));
+
+  const origNames = t.itemOriginals?.names ?? [];
+  const origCodes = t.itemOriginals?.codes ?? [];
+  const origItemName = origNames.join('، ');
+  const origItemCode = origCodes.join('، ');
+  const itemNameDiff = origNames.some((n) => n && normText(n) !== normText(t.item.name));
+  const itemCodeDiff = origCodes.some((c) => c && normCode(c) !== normCode(t.item.dsan));
+  const itemReasonCodes: ImportAuditReasonCode[] = [];
+  if (itemNameDiff) itemReasonCodes.push('ITEM_NAME_DIFF');
+  if (itemCodeDiff) itemReasonCodes.push('ITEM_CODE_DIFF');
+  const itemRow = (itemNameDiff || itemCodeDiff)
+    ? {
+        hasDiff: true,
+        origName: origItemName || '—',
+        origCode: origItemCode || '—',
+        curName: t.item.name || '—',
+        curCode: t.item.dsan || '—',
+        reasonCodes: itemReasonCodes,
+        reasonText: itemReasonCodes.map((c) => AUDIT_REASON_LABELS[c]).join(' + '),
+      }
+    : null;
+
+  const hasLinkedCartelas = t.linkedCartelas.length > 0;
+  const rows: ImportAuditDetailColorRow[] = t.rows
+    .filter((r) => !(r.sourceKind === 'EMPTY_VARIANT' && r.variantActive === false && !r.tree && !r.cartela))
+    .map((r) => {
+      const curName = r.stock?.name || r.tree?.name || r.cartela?.name || r.defaultTargetName || '';
+      const curCode = r.stock?.code || r.tree?.code || r.cartela?.code || r.defaultTargetCode || '';
+      const origSingle = r.originalImport.entries.length === 1 ? r.originalImport.entries[0] : null;
+      const planned = editByKey.get(r.rowKey);
+      const willName = planned?.targetName ?? (origSingle?.name && !r.manualCorrection ? origSingle.name : curName);
+      const willCode = planned?.targetCode ?? (origSingle?.code && !r.manualCorrection ? origSingle.code : curCode);
+
+      const reasons: ImportAuditReasonCode[] = [];
+      const refName = origSingle?.name?.trim() || '';
+      const refCode = origSingle?.code?.trim() || '';
+      const nameDiff = Boolean(refName && normText(refName) !== normText(curName));
+      const codeDiff = Boolean(refCode && normCode(refCode) !== normCode(curCode));
+      if (nameDiff && codeDiff) reasons.push('COLOR_BOTH_DIFF');
+      else if (nameDiff) reasons.push('COLOR_NAME_DIFF');
+      else if (codeDiff) reasons.push('COLOR_CODE_DIFF');
+      else if (r.isShared && !r.isEmpty) reasons.push('ISOLATE_ONLY');
+      if (!r.tree && !r.isEmpty) reasons.push('MISSING_IN_TREE');
+      if (hasLinkedCartelas && !r.cartela && (!r.isEmpty || Boolean(r.tree))) reasons.push('MISSING_IN_CARTELA');
+      if (r.isEmpty) reasons.push('EMPTY_DEF');
+
+      const willChange = normText(willName) !== normText(curName) || normCode(willCode) !== normCode(curCode);
+      const treeEffect = !r.tree
+        ? ((!r.isEmpty && (willChange || !t.treeMatched)) ? 'إنشاء عقدة' : 'ناقص بالشجرة')
+        : willChange
+          ? 'تحديث عقدة'
+          : 'بدون تغيير';
+      const cartelaEffect = !hasLinkedCartelas
+        ? '—'
+        : !r.cartela
+          ? (!r.isEmpty ? 'إضافة للكارتيلة' : '—')
+          : willChange
+            ? 'تحديث بالكارتيلة'
+            : (r.cartela.fabricColorId && r.colorId && r.cartela.fabricColorId !== r.colorId)
+              ? 'إعادة ربط'
+              : 'بدون تغيير';
+
+      return {
+        rowKey: r.rowKey,
+        original: {
+          name: origSingle?.name ?? '',
+          code: origSingle?.code ?? '',
+          hasSource: r.originalImport.hasSource,
+          label: r.originalImport.label,
+        },
+        current: { name: curName, code: curCode },
+        willBecome: { name: willName, code: willCode },
+        rolls: r.stock?.rolls ?? 0,
+        meters: r.stock?.meters ?? 0,
+        kg: r.stock?.kg ?? 0,
+        treeEffect,
+        cartelaEffect,
+        reasonCodes: reasons,
+        reasonText: reasons.length ? reasons.map((rc) => AUDIT_REASON_LABELS[rc]).join(' · ') : 'متطابق',
+        isShared: r.isShared,
+        isEmpty: r.isEmpty,
+        manualCorrection: r.manualCorrection ?? null,
+      };
+    });
+
+  return {
+    itemId,
+    itemName: t.item.name,
+    itemCode: t.item.dsan,
+    itemRow,
+    rows,
+    hasEligiblePlan: !plan.skipReason,
+    skipReason: plan.skipReason,
   };
 }

@@ -670,7 +670,7 @@ export interface BulkColorRow {
     rolls: number; meters: number; kg: number; reserved: number; available: number; sold: number; externalMfg: number;
     colorActive: boolean | null;
   } | null;
-  cartela: { id: string; colorNo: number; name: string; code: string; barcodeCode: string; fabricColorId: string | null; serialNo?: string } | null;
+  cartela: { id: string; cartelaId?: string; colorNo: number; name: string; code: string; barcodeCode: string; fabricColorId: string | null; serialNo?: string } | null;
   isEmpty: boolean;
   isShared: boolean;
   sharing: BulkColorSharing;
@@ -681,6 +681,7 @@ export interface BulkColorRow {
   defaultTargetCode: string;
   canAddToCartela: boolean;
   canDeactivateEmpty: boolean;
+  manualCorrection?: { opId: string; opType: string; at: string; userName: string; reason: string } | null;
 }
 export interface BulkColorTableResult {
   cartela: { id: string; serialNo: string; title: string };
@@ -745,6 +746,8 @@ export interface BulkPreviewResult {
   variantDeactivations: Array<{ id: string; colorId: string; label: string }>;
   cartelaUpdates: Array<{ cartelaColorId: string; cartelaId: string; serialNo: string; title: string; oldName: string; oldCode: string; oldBarcode: string; newName: string; newCode: string; newBarcode: string }>;
   cartelaAdditions: Array<{ cartelaId: string; serialNo: string; title: string; nameAr: string; colorCode: string; previewBarcode: string }>;
+  cartelaDeletions?: Array<{ cartelaColorId: string; cartelaId: string; serialNo: string; title: string; nameAr: string; colorCode: string; barcodeCode: string }>;
+  cartelaRelinks?: Array<{ cartelaColorId: string; cartelaId: string; serialNo: string; title: string; nameAr: string; colorCode: string; barcodeCode: string; oldFabricColorId: string | null }>;
   excludedCartelas: Array<{ id: string; serialNo: string; title: string; approved: boolean }>;
   conflicts: string[];
   remainingConflicts: string[];

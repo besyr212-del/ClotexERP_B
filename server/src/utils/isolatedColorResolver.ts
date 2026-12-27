@@ -58,7 +58,6 @@ export async function resolveIsolatedColorForItem(
   const rawNameAr = String(input.nameAr ?? '').trim();
   const rawNameTr = String(input.nameTr ?? '').trim();
   const primaryName = rawNameAr || rawNameTr;
-  const secondaryName = rawNameTr && norm(rawNameTr) !== norm(primaryName) ? rawNameTr : '';
   const code = input.matchCodeAsCommercial === false
     ? String(input.colorCode ?? '').trim()
     : commercialColorCode(input.colorCode, rawNameAr, rawNameTr);
@@ -116,20 +115,13 @@ export async function resolveIsolatedColorForItem(
       WHERE fc.company_id = $1
         AND ($3::uuid IS NULL OR fc.id <> $3::uuid)
         AND (
-          ($4::text <> '' AND (
-            lower(btrim(coalesce(fc.name_ar, ''))) = lower(btrim($4))
-            OR lower(btrim(coalesce(fc.name_tr, ''))) = lower(btrim($4))
-          ))
-          OR ($5::text <> '' AND (
-            lower(btrim(coalesce(fc.name_ar, ''))) = lower(btrim($5))
-            OR lower(btrim(coalesce(fc.name_tr, ''))) = lower(btrim($5))
-          ))
-          OR ($4::text = '' AND $5::text = '' AND $6::text <> '' AND lower(btrim(coalesce(fc.color_code, ''))) = lower(btrim($6)))
-          OR ($4::text = '' AND $5::text = '' AND $6::text = '' AND $7::text <> '' AND lower(btrim(coalesce(fc.supplier_color_code, ''))) = lower(btrim($7)))
+          ($4::text <> '' AND lower(btrim(coalesce(NULLIF(btrim(coalesce(fc.name_ar, '')), ''), fc.name_tr, ''))) = lower(btrim($4)))
+          OR ($4::text = '' AND $5::text <> '' AND lower(btrim(coalesce(fc.color_code, ''))) = lower(btrim($5)))
+          OR ($4::text = '' AND $5::text = '' AND $6::text <> '' AND lower(btrim(coalesce(fc.supplier_color_code, ''))) = lower(btrim($6)))
         )
         AND (
-          ($6::text <> '' AND lower(btrim(coalesce(fc.color_code, ''))) = lower(btrim($6)))
-          OR ($6::text = '' AND lower(btrim(coalesce(fc.color_code, ''))) IN ('', '0'))
+          ($5::text <> '' AND lower(btrim(coalesce(fc.color_code, ''))) = lower(btrim($5)))
+          OR ($5::text = '' AND lower(btrim(coalesce(fc.color_code, ''))) IN ('', '0'))
         )
       ORDER BY fc.is_active DESC, fc.created_at`,
     [
@@ -137,7 +129,6 @@ export async function resolveIsolatedColorForItem(
       input.itemId,
       input.excludeColorId ?? null,
       primaryName,
-      secondaryName,
       code,
       supplierCode,
     ],
