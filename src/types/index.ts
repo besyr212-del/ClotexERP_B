@@ -116,6 +116,8 @@ export interface Invoice {
   totalAmount: number;
   paidAmount: number;
   remainingAmount: number;
+  /** مجموع المرتجعات المؤكدة المرحّلة على فاتورة البيع. */
+  returnedAmount?: number;
   subtotalUsd?: number;
   discountUsd?: number;
   taxUsd?: number;
