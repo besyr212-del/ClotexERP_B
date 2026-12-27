@@ -83,7 +83,7 @@ export const StatementInvoiceDrawer = ({ onClose, children }: { onClose: () => v
         aria-modal="true"
         aria-label={t('picker.title')}
         data-testid="statement-drawer"
-        onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
+        onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } }}
         className="flex h-dvh w-full max-w-md flex-col bg-white shadow-2xl outline-none"
       >
         <div className="flex items-center justify-between border-b border-[#E5E3EB] px-4 py-2.5">
