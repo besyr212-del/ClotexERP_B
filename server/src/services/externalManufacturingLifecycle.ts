@@ -1049,6 +1049,8 @@ export async function settleManufacturingShortage(db: Db, companyId: string, use
     rows.push({ lineId: line!.id, amount: milli(input.amountM) });
   } else if (input.kind === 'EXCESS') {
     if (!fifo.length) fail('البند غير متاح للاستلام');
+    const distinctItems = new Set(fifo.map(l => String(l.sent_item_id ?? l.item_id)));
+    if (distinctItems.size > 1) fail('اختر الخامة لتسجيل الزيادة؛ في المهمة أكثر من خامة', 'VALIDATION');
     rows.push({ lineId: fifo[0].id, amount: milli(input.amountM) });
   } else {
     let left = milli(input.amountM);
