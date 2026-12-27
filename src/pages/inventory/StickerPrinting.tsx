@@ -1,4 +1,4 @@
-﻿/**
+/**
  * StickerPrinting â€” Label printing page (Phase 5 + Phase 7 Electron silent print)
  *
  * Modes:
@@ -29,6 +29,7 @@ import {
   type RollLabelPreviewDto, type LabelTemplateDto,
 } from '../../lib/api/labelsApi';
 import {
+   bulkLookupRolls,
    listFabricRolls,
    listRollLots,
    type RollLotOption,
@@ -37,8 +38,9 @@ import {
  } from '../../lib/api/fabricRollsApi';
  import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
  import { ClassificationFilter, EMPTY_CLASS_FILTER, type ClassFilter } from '../../components/inventory/ClassificationFilter';
+ import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
  import { listImportBatches, type PurchaseImportBatchDto } from '../../lib/api/purchaseImportApi';
-import { LabelCard, buildPrintDocument, type LabelConfig } from '../../components/labels/LabelCard';
+import { buildPrintDocument, type LabelConfig } from '../../components/labels/LabelCard';
 import { displayLabelMaterialCode } from '../../lib/importDisplay';
 import { generateQrSvgMap } from '../../lib/printing/qrGenerator';
 import { getPrintAdapter, isElectronRenderer, canUseSilentLabelPrinting } from '../../lib/printing/printAdapters';
@@ -445,7 +447,7 @@ const sortFabricRollRows = (rolls: FabricRollDto[], key: LabelPrintSortKey) => {
   });
 };
 
-export const StickerPrinting: React.FC = () => {
+export const StickerPrinting: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const { t } = useTranslation('stickerPrinting');
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -490,6 +492,13 @@ export const StickerPrinting: React.FC = () => {
    const [recentDaysFilter, setRecentDaysFilter] = useState(30);
    const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
    const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+   const selectedIdsRef = React.useRef<Set<string>>(selectedIds);
+   selectedIdsRef.current = selectedIds;
+   // مسح الباركود المتتالي (قارئ أو كاميرا) بلا تكرار
+   const [scanInput, setScanInput] = useState('');
+   const [scanningBarcode, setScanningBarcode] = useState(false);
+   const [scannedRolls, setScannedRolls] = useState<FabricRollDto[]>([]);
+   const scanInputRef = React.useRef<HTMLInputElement>(null);
    const [sortBy, setSortBy] = useState<'item_name' | 'color_name_ar' | null>(null);
    const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
    const [showPrintSortControls, setShowPrintSortControls] = useState(false);
@@ -501,6 +510,7 @@ export const StickerPrinting: React.FC = () => {
 
   // Preview state
   const [previewRolls, setPreviewRolls] = useState<RollLabelPreviewDto[]>([]);
+  const [previewQrSvgs, setPreviewQrSvgs] = useState<Record<string, string>>({});
   const [template, setTemplate] = useState<LabelTemplateDto | null>(null);
   const [pageSize, setPageSize] = useState<'label' | 'A4' | 'A4_SHEET_6'>('label');
   const [showBrandLogo, setShowBrandLogo] = useState(true);
@@ -517,16 +527,17 @@ export const StickerPrinting: React.FC = () => {
     () => sortLabelPreviewRolls(previewRolls, showPrintSortControls ? printSortBy : 'none'),
     [previewRolls, showPrintSortControls, printSortBy],
   );
-  // عدد نسخ كل لصاقة (لصق أكثر من نسخة بسبب الغبار) + العميل/الجهة المطبوع في خانة الملاحظة
+  // عدد نسخ كل لصاقة (1..10، الافتراضي 1) + العميل/الجهة المطبوع في خانة الملاحظة
   const [copiesPerLabel, setCopiesPerLabel] = useState(1);
+  const effectiveCopies = Math.max(1, Math.min(10, Math.round(copiesPerLabel) || 1));
   const [destinationText, setDestinationText] = useState('');
   const decoratedRolls = React.useMemo(
     () => (destinationText.trim() ? orderedPreviewRolls.map((r) => ({ ...r, destination: destinationText.trim() })) : orderedPreviewRolls),
     [orderedPreviewRolls, destinationText],
   );
   const printRolls = React.useMemo(
-    () => decoratedRolls.flatMap((r) => Array.from({ length: Math.max(1, Math.min(10, Math.round(copiesPerLabel) || 1)) }, () => r)),
-    [decoratedRolls, copiesPerLabel],
+    () => decoratedRolls.flatMap((r) => Array.from({ length: effectiveCopies }, () => r)),
+    [decoratedRolls, effectiveCopies],
   );
   const colorOptions = React.useMemo(() => {
     const m = new Map<string, number>();
@@ -649,14 +660,87 @@ useEffect(() => {
   const toggleRoll = (id: string) => {
     setSelectedIds(prev => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
+      if (next.has(id)) {
+        next.delete(id);
+        setScannedRolls((list) => list.filter((r) => r.id !== id));
+      } else {
+        next.add(id);
+      }
       return next;
     });
   };
 
+  const removeScannedRoll = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    setScannedRolls((prev) => prev.filter((r) => r.id !== id));
+  };
+
+  /** مسح باركود متتالي (قارئ أو كاميرا): يبحث ويضيف التوب بلا تكرار. */
+  const handleBarcodeScan = useCallback(async (rawCode: string): Promise<{ ok: boolean; message?: string }> => {
+    const code = rawCode.trim();
+    if (!code) return { ok: false };
+    setScanningBarcode(true);
+    setPreviewError('');
+    try {
+      const lower = code.toLowerCase();
+      let found: FabricRollDto | null =
+        rolls.find((r) => (r.barcode ?? '').trim().toLowerCase() === lower) ??
+        scannedRolls.find((r) => (r.barcode ?? '').trim().toLowerCase() === lower) ??
+        null;
+
+      if (!found) {
+        try {
+          const bulk = await bulkLookupRolls([code]);
+          found = bulk.find((r) => (r.barcode ?? '').trim().toLowerCase() === lower) ?? bulk[0] ?? null;
+        } catch {
+          const res = await listFabricRolls({ barcode: code, onlyAvailable: true, pageSize: 10 });
+          found = res.data.find((r) => (r.barcode ?? '').trim().toLowerCase() === lower) ?? res.data[0] ?? null;
+        }
+      }
+
+      if (!found) {
+        const msg = `لم يتم العثور على توب بالباركود: ${code}`;
+        showToast('error', msg);
+        return { ok: false, message: msg };
+      }
+
+      if (selectedIdsRef.current.has(found.id)) {
+        const msg = `التوب ${found.barcode} مضاف مسبقاً — لم يُكرّر`;
+        showToast('info', msg);
+        return { ok: false, message: msg };
+      }
+
+      const rollFound = found;
+      setSelectedIds((prev) => {
+        if (prev.has(rollFound.id)) return prev;
+        const next = new Set(prev);
+        next.add(rollFound.id);
+        return next;
+      });
+      setScannedRolls((prev) => (prev.some((r) => r.id === rollFound.id) ? prev : [rollFound, ...prev]));
+      setRolls((prev) => (prev.some((r) => r.id === rollFound.id) ? prev : [rollFound, ...prev]));
+      const msg = `تمت إضافة التوب ${rollFound.barcode}${rollFound.item_name ? ` — ${rollFound.item_name}` : ''}`;
+      showToast('success', msg);
+      return { ok: true, message: msg };
+    } catch {
+      const msg = `تعذّر البحث عن الباركود: ${code}`;
+      showToast('error', msg);
+      return { ok: false, message: msg };
+    } finally {
+      setScanningBarcode(false);
+      setScanInput('');
+      scanInputRef.current?.focus();
+    }
+  }, [rolls, scannedRolls, showToast]);
+
   const toggleAll = () => {
     if (visibleRolls.every(r => selectedIds.has(r.id)) && visibleRolls.length > 0) {
       setSelectedIds(new Set());
+      setScannedRolls([]);
     } else {
       setSelectedIds(new Set(visibleRolls.map(r => r.id)));
     }
@@ -724,6 +808,8 @@ useEffect(() => {
         sourceType,
         sourceId: mode === 'batch' ? selectedBatchId : undefined,
         pageSize,
+        copies: effectiveCopies,
+        printerName: settings?.defaultLabelPrinterName || 'طباعة المتصفح',
       });
       setPrintJobId(job.jobId);
 
@@ -767,6 +853,8 @@ useEffect(() => {
         sourceType,
         sourceId: mode === 'batch' ? selectedBatchId : undefined,
         pageSize,
+        copies: effectiveCopies,
+        printerName: settings.defaultLabelPrinterName,
       });
       jobId = job.jobId;
       setPrintJobId(job.jobId);
@@ -873,10 +961,48 @@ useEffect(() => {
   };
 
   const inputCls = 'p-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm';
-  const effectiveLabelConfig: LabelConfig = {
-    ...((template?.content_config as LabelConfig | undefined) ?? {}),
-    showBrandLogo,
-  };
+  const effectiveWidthMm = template?.width_mm ?? settings?.labelWidthMm ?? 100;
+  const effectiveHeightMm = template?.height_mm ?? settings?.labelHeightMm ?? 80;
+  const printerDisplayName = settings?.defaultLabelPrinterName || 'نافذة طباعة المتصفح';
+  const pageSizeDisplayLabel =
+    pageSize === 'label'
+      ? t('pageSize.singleLabel')
+      : pageSize === 'A4'
+        ? t('pageSize.a4Multi')
+        : t('pageSize.a4Sheet6');
+
+  const effectiveLabelConfig: LabelConfig = React.useMemo(
+    () => ({
+      ...((template?.content_config as LabelConfig | undefined) ?? {}),
+      showBrandLogo,
+    }),
+    [template?.content_config, showBrandLogo],
+  );
+
+  // Generate QR SVGs once for the preview rolls so preview HTML matches printed HTML exactly
+  useEffect(() => {
+    if (step !== 'preview' || !orderedPreviewRolls.length) {
+      setPreviewQrSvgs({});
+      return;
+    }
+    let alive = true;
+    void generateQrSvgMap(orderedPreviewRolls)
+      .then((map) => { if (alive) setPreviewQrSvgs(map); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [step, orderedPreviewRolls]);
+
+  const previewDocumentHtml = React.useMemo(() => {
+    if (step !== 'preview' || !printRolls.length) return '';
+    return buildPrintDocument(printRolls, {
+      config: effectiveLabelConfig,
+      widthMm: effectiveWidthMm,
+      heightMm: effectiveHeightMm,
+      pageSize,
+      qrSvgs: previewQrSvgs,
+      rollLayout: 'normal',
+    });
+  }, [step, printRolls, effectiveLabelConfig, effectiveWidthMm, effectiveHeightMm, pageSize, previewQrSvgs]);
 
   // Auto-trigger silent print if ?silent=1 and settings loaded
   useEffect(() => {
@@ -887,7 +1013,7 @@ useEffect(() => {
   }, [autoSilent, step, previewRolls.length, canSilent]);
 
   return (
-    <div className="max-w-7xl mx-auto space-y-5" dir="rtl">
+    <div className={embedded ? 'space-y-4' : 'max-w-7xl mx-auto space-y-5'} dir="rtl" data-testid="sticker-printing-view">
       {/* â”€â”€ Toast container â”€â”€ */}
       <div className="fixed bottom-4 left-4 z-50 space-y-2">
         {toasts.map((t) => (
@@ -899,41 +1025,43 @@ useEffect(() => {
         ))}
       </div>
 
-      {/* â”€â”€ Header â”€â”€ */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-4">
-          <button onClick={() => navigate(-1)} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">
-            <ArrowRight className="w-5 h-5" />
-          </button>
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-              <Tags className="w-6 h-6 text-indigo-600" /> {t('page.title')}
-            </h2>
-            <p className="text-slate-500 mt-1 text-sm">{t('page.subtitle')}</p>
+      {/* â”€â”€ Header (hidden when embedded in PrintCenter) â”€â”€ */}
+      {!embedded && (
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div className="flex items-center gap-4">
+            <button onClick={() => navigate(-1)} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">
+              <ArrowRight className="w-5 h-5" />
+            </button>
+            <div>
+              <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
+                <Tags className="w-6 h-6 text-indigo-600" /> {t('page.title')}
+              </h2>
+              <p className="text-slate-500 mt-1 text-sm">{t('page.subtitle')}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Silent print status badge */}
+            {isElectronRenderer() && (
+              canSilent
+                ? (
+                  <span className="flex items-center gap-1.5 px-3 py-1 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-full text-xs font-bold">
+                    <VolumeX className="w-3 h-3" /> {t('header.silentPrintBadge', { printer: settings?.defaultLabelPrinterName })}
+                  </span>
+                ) : (
+                  <Link
+                    to="/settings?tab=desktop"
+                    className="flex items-center gap-1.5 px-3 py-1 bg-slate-100 border border-slate-200 text-slate-600 rounded-full text-xs hover:bg-slate-200 transition"
+                  >
+                    <Settings className="w-3 h-3" /> {t('header.setupDefaultPrinter')}
+                  </Link>
+                )
+            )}
+            <Link to="/inventory/print-jobs" className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 transition text-sm font-medium">
+              <Printer className="w-4 h-4" /> {t('common.printLog')}
+            </Link>
           </div>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Silent print status badge */}
-          {isElectronRenderer() && (
-            canSilent
-              ? (
-                <span className="flex items-center gap-1.5 px-3 py-1 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-full text-xs font-bold">
-                  <VolumeX className="w-3 h-3" /> {t('header.silentPrintBadge', { printer: settings?.defaultLabelPrinterName })}
-                </span>
-              ) : (
-                <Link
-                  to="/settings?tab=desktop"
-                  className="flex items-center gap-1.5 px-3 py-1 bg-slate-100 border border-slate-200 text-slate-600 rounded-full text-xs hover:bg-slate-200 transition"
-                >
-                  <Settings className="w-3 h-3" /> {t('header.setupDefaultPrinter')}
-                </Link>
-              )
-          )}
-          <Link to="/inventory/print-jobs" className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 transition text-sm font-medium">
-            <Printer className="w-4 h-4" /> {t('common.printLog')}
-          </Link>
-        </div>
-      </div>
+      )}
 
       {/* â”€â”€ Mode tabs (step = select) â”€â”€ */}
       {step === 'select' && (
@@ -945,7 +1073,7 @@ useEffect(() => {
             ] as [Mode, string, React.FC<{className?: string}>][]).map(([m, label, Icon]) => (
               <button
                 key={m}
-                onClick={() => { setMode(m); setPreviewError(''); setSelectedIds(new Set()); }}
+                onClick={() => { setMode(m); setPreviewError(''); setSelectedIds(new Set()); setScannedRolls([]); }}
                 className={`flex items-center gap-2 px-5 py-3 text-sm font-bold border-b-2 transition
                   ${mode === m
                     ? 'border-indigo-600 text-indigo-700 bg-indigo-50/30'
@@ -959,6 +1087,76 @@ useEffect(() => {
           {/* â”€â”€ Selection mode â”€â”€ */}
           {mode === 'selection' && (
             <div className="p-4 space-y-4">
+              {/* Consecutive barcode scanning bar (scanner gun or camera, deduplicated) */}
+              <div
+                className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5 space-y-2.5"
+                data-testid="sticker-barcode-scan-bar"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-bold text-indigo-900">
+                    <ScanLine className="w-4 h-4 text-indigo-600" />
+                    <span>مسح الباركود المتتالي (قارئ أو كاميرا)</span>
+                  </div>
+                  {scannedRolls.length > 0 && (
+                    <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-bold text-indigo-800">
+                      ممسوح: {scannedRolls.length} توب
+                    </span>
+                  )}
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleBarcodeScan(scanInput);
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <input
+                    ref={scanInputRef}
+                    type="text"
+                    value={scanInput}
+                    onChange={(e) => setScanInput(e.target.value)}
+                    placeholder="امسح باركود التوب بالقارئ ثم Enter (المسح المكرر لا يضيف التوب مرتين)"
+                    className={`${inputCls} flex-1 min-w-[200px] font-mono`}
+                    dir="ltr"
+                    data-testid="sticker-barcode-scan-input"
+                  />
+                  <button
+                    type="submit"
+                    disabled={scanningBarcode || !scanInput.trim()}
+                    data-testid="sticker-barcode-scan-add"
+                    className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 transition disabled:opacity-50"
+                  >
+                    {scanningBarcode ? 'جارٍ الإضافة…' : 'إضافة بالباركود'}
+                  </button>
+                  <BarcodeScanButton
+                    mode="batch"
+                    title="مسح الباركود بالكاميرا"
+                    onDetect={(code) => handleBarcodeScan(code)}
+                  />
+                </form>
+                {scannedRolls.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1" data-testid="sticker-scanned-chips">
+                    {scannedRolls.map((r) => (
+                      <span
+                        key={r.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-700"
+                      >
+                        <span className="font-mono text-indigo-700" dir="ltr">{r.barcode}</span>
+                        {r.item_name && <span className="text-slate-500">{r.item_name}</span>}
+                        <button
+                          type="button"
+                          onClick={() => removeScannedRoll(r.id)}
+                          aria-label={`إزالة ${r.barcode}`}
+                          className="text-slate-400 hover:text-rose-600"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <form onSubmit={handleSearch} className="flex flex-wrap gap-3">
                 <div className="relative flex-1 min-w-[200px]">
                   <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -1345,76 +1543,73 @@ useEffect(() => {
             <div className="bg-rose-50 border border-rose-200 text-rose-700 rounded-xl p-4 font-bold text-sm">{previewError}</div>
           )}
 
-          {/* Labels preview â€” A4_SHEET_6 mirrors the printed 2أ—3 sheets so the
-              user sees exactly how each A4 page will look (page break per sheet). */}
-          {pageSize === 'A4_SHEET_6' ? (
-            <div className="space-y-4">
-              {(() => {
-                const SHEET_SIZE = 6;
-                const sheets: RollLabelPreviewDto[][] = [];
-                for (let i = 0; i < decoratedRolls.length; i += SHEET_SIZE) {
-                  sheets.push(decoratedRolls.slice(i, i + SHEET_SIZE));
-                }
-                return sheets.map((sheet, sheetIdx) => (
-                  <div
-                    key={`sheet-${sheetIdx}`}
-                    className="bg-white rounded-xl border-2 border-slate-300 shadow-sm p-4 mx-auto"
-                    style={{ maxWidth: '220mm' }}
-                  >
-                    <div className="flex items-center justify-between mb-3 text-xs text-slate-500 font-bold">
-                      <span>{t('sheet.pageLabel', { index: sheetIdx + 1, total: sheets.length })}</span>
-                      <span>{t('sheet.stickerCount', { count: sheet.length })}</span>
-                    </div>
-                    <div
-                      className="grid bg-slate-100 rounded p-2"
-                      style={{
-                        gridTemplateColumns: 'repeat(2, 1fr)',
-                        gridTemplateRows: 'repeat(3, minmax(0, 1fr))',
-                        gridAutoFlow: 'column',
-                        gap: '3mm',
-                        minHeight: '260mm',
-                      }}
-                    >
-                      {sheet.map(roll => (
-                        <LabelCard
-                          key={roll.rollId}
-                          roll={roll}
-                          config={effectiveLabelConfig}
-                          widthMm={94}
-                          heightMm={91}
-                        />
-                      ))}
-                      {/* Empty cells for visual completeness when last sheet < 6 */}
-                      {Array.from({ length: SHEET_SIZE - sheet.length }).map((_, i) => (
-                        <div
-                          key={`empty-${i}`}
-                          className="border-2 border-dashed border-slate-200 rounded bg-white/40 flex items-center justify-center text-slate-300 text-xs"
-                          style={{ minHeight: '85mm' }}
-                        >
-                          {t('sheet.empty')}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ));
-              })()}
-            </div>
-          ) : (
-            <div
-              className="grid gap-4 p-4 bg-slate-100 rounded-xl border border-slate-200 overflow-x-auto"
-              style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(100mm, 1fr))' }}
-            >
-              {decoratedRolls.map(roll => (
-                <LabelCard
-                  key={roll.rollId}
-                  roll={roll}
-                  config={effectiveLabelConfig}
-                  widthMm={template?.width_mm ?? 100}
-                  heightMm={template?.height_mm ?? 80}
+          {/* Labels preview — rendered directly from the exact buildPrintDocument HTML sent to print */}
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-4 items-start">
+            <div className="bg-slate-100 rounded-xl border border-slate-200 p-3 space-y-2 overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 px-1">
+                <span className="font-bold text-slate-800">معاينة مستند الطباعة الفعلي</span>
+                <span className="font-mono" dir="ltr">
+                  {pageSize === 'A4_SHEET_6'
+                    ? 'A4 (2×3 = 6)'
+                    : pageSize === 'A4'
+                      ? 'A4'
+                      : `${effectiveWidthMm}mm × ${effectiveHeightMm}mm`}
+                </span>
+              </div>
+              <div className="rounded-lg border border-slate-300 bg-white overflow-auto">
+                <iframe
+                  title="labels-print-preview"
+                  data-testid="labels-preview-iframe"
+                  srcDoc={previewDocumentHtml}
+                  className="w-full border-0 bg-white block"
+                  style={{ minHeight: pageSize === 'label' ? '440px' : '640px', height: pageSize === 'label' ? '520px' : '720px' }}
                 />
-              ))}
+              </div>
             </div>
-          )}
+
+            <aside
+              className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3"
+              data-testid="labels-preview-summary"
+            >
+              <h4 className="text-sm font-black text-slate-900 border-b border-slate-100 pb-2">
+                ملخص الطباعة
+              </h4>
+              <dl className="space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-slate-500 font-bold">المقاس</dt>
+                  <dd className="font-mono font-bold text-slate-900 text-left" dir="ltr">
+                    {effectiveWidthMm} × {effectiveHeightMm} mm
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-slate-500 font-bold">القالب / الورق</dt>
+                  <dd className="font-bold text-slate-800 text-left">{pageSizeDisplayLabel}</dd>
+                </div>
+                {template?.name && (
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-slate-500 font-bold">اسم القالب</dt>
+                    <dd className="font-bold text-slate-700 text-left">{template.name}</dd>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-slate-500 font-bold">الطابعة</dt>
+                  <dd className="font-bold text-slate-900 text-left">{printerDisplayName}</dd>
+                </div>
+              </dl>
+
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 space-y-1 text-center">
+                <div className="text-[11px] font-bold text-indigo-700">
+                  عدد الأتواب × النسخ = إجمالي اللصاقات
+                </div>
+                <div className="text-base font-black text-indigo-950 font-mono" data-testid="labels-total-formula">
+                  {orderedPreviewRolls.length} × {effectiveCopies} = {printRolls.length}
+                </div>
+                <div className="text-[11px] text-indigo-700">
+                  {orderedPreviewRolls.length} توب · {effectiveCopies} نسخة · {printRolls.length} لصاقة
+                </div>
+              </div>
+            </aside>
+          </div>
         </div>
       )}
 

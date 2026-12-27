@@ -297,12 +297,13 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
       printerName: z.string().optional(),
       pageSize: z.string().optional(),
       notes: z.string().optional(),
+      copies: z.number().int().min(1).max(10).optional().default(1),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       return sendError(reply, 400, parsed.error.errors[0]?.message ?? ArabicErrors.validation, 'VALIDATION');
     }
-    const { rollIds, templateId, sourceType, sourceId, printerName, pageSize, notes } = parsed.data;
+    const { rollIds, templateId, sourceType, sourceId, printerName, pageSize, notes, copies } = parsed.data;
     const pool = getPool();
 
     const client = await pool.connect();
@@ -320,9 +321,22 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
       );
       const job = jobRow.rows[0];
 
-      // Upsert printed_labels per roll
+      // Log BEFORE upserting printed_labels so first-time prints are recorded with is_reprint = false,
+      // and subsequent prints are recorded with is_reprint = true.
+      const lg = await logPrintRequest(client, companyId, userId, {
+        batchId: randomUUID(),
+        items: rollIds.map((rollId) => ({ rollId, copies })),
+        source: 'STICKER_SCREEN',
+        contextType: sourceType ?? null,
+        contextId: sourceId && /^[0-9a-f-]{36}$/i.test(sourceId) ? sourceId : null,
+        templateId: templateId ?? null,
+        printerName: printerName ?? null,
+        jobId: job.id,
+      });
+      await client.query('UPDATE sticker_print_events SET job_id=$2 WHERE company_id=$1 AND batch_id=$3', [companyId, job.id, lg.batchId]);
+
+      // Upsert printed_labels per roll (read-only on fabric_rolls: never modifies roll qty/barcode/status)
       for (const rollId of rollIds) {
-        // Check if roll exists and belongs to company
         const rollCheck = await client.query<{ barcode: string }>(
           'SELECT barcode FROM fabric_rolls WHERE id=$1 AND company_id=$2',
           [rollId, companyId],
@@ -330,7 +344,6 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
         if (!rollCheck.rows.length) continue;
         const { barcode } = rollCheck.rows[0];
 
-        // Check existing printed label record for upsert
         const existing = await client.query(
           'SELECT id, print_count FROM printed_labels WHERE roll_id=$1 AND company_id=$2 LIMIT 1',
           [rollId, companyId],
@@ -338,8 +351,8 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
         if (existing.rows.length) {
           await client.query(
             `UPDATE printed_labels SET print_count=print_count+1, last_printed_at=now(),
-             printed_by_user_id=$1, print_job_id=$2 WHERE id=$3`,
-            [userId, job.id, existing.rows[0].id],
+             printed_by_user_id=$1, print_job_id=$2 WHERE id=$3 AND company_id=$4`,
+            [userId, job.id, existing.rows[0].id, companyId],
           );
         } else {
           await client.query(
@@ -350,16 +363,64 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
         }
       }
 
-      const lg = await logPrintRequest(client, companyId, userId, { batchId: randomUUID(), items: rollIds.map((rollId) => ({ rollId })), source: 'STICKER_SCREEN', contextType: sourceType ?? null, contextId: sourceId && /^[0-9a-f-]{36}$/i.test(sourceId) ? sourceId : null, templateId: templateId ?? null, printerName: printerName ?? null, jobId: job.id });
-      await client.query('UPDATE sticker_print_events SET job_id=$2 WHERE batch_id=$1', [lg.batchId, job.id]);
       await client.query('COMMIT');
-      return reply.status(201).send({ ok: true, data: { jobId: job.id, rollCount: rollIds.length } });
+      return reply.status(201).send({
+        ok: true,
+        data: { jobId: job.id, rollCount: rollIds.length, copies, totalLabels: rollIds.length * copies },
+      });
     } catch (e) {
       await client.query('ROLLBACK');
       throw e;
     } finally {
       client.release();
     }
+  });
+
+  // ── E2. Record custom label print job (no rolls, independent job_type) ──
+  app.post('/custom-print-jobs', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const schema = z.object({
+      copies: z.number().int().min(1).max(99).optional().default(1),
+      pageSize: z.string().trim().max(60).optional(),
+      printerName: z.string().trim().max(120).optional(),
+      status: z.enum(['PRINTED', 'FAILED']).optional().default('PRINTED'),
+      errorMessage: z.string().trim().max(500).nullable().optional(),
+      notes: z.string().trim().max(500).nullable().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, parsed.error.errors[0]?.message ?? ArabicErrors.validation, 'VALIDATION');
+    }
+    const { copies, pageSize, printerName, status, errorMessage, notes } = parsed.data;
+    const printedCount = status === 'PRINTED' ? copies : 0;
+    const failedCount = status === 'FAILED' ? copies : 0;
+    const pool = getPool();
+
+    const row = await pool.query(
+      `INSERT INTO print_jobs
+         (company_id, job_type, status, template_id, source_type, source_id,
+          roll_count, printed_count, failed_count, printer_name, page_size,
+          notes, created_by_user_id, printed_at, error_message)
+       VALUES ($1,'CUSTOM_LABEL',$2,NULL,NULL,NULL,0,$3,$4,$5,$6,$7,$8,
+               CASE WHEN $2='PRINTED' THEN now() ELSE NULL END,$9)
+       RETURNING id, job_type, status, roll_count, printed_count, failed_count, page_size, printer_name, created_at, printed_at, error_message`,
+      [
+        companyId,
+        status,
+        printedCount,
+        failedCount,
+        printerName ?? null,
+        pageSize ?? null,
+        notes ?? null,
+        userId,
+        errorMessage ?? null,
+      ],
+    );
+    const job = row.rows[0];
+    return reply.status(201).send({
+      ok: true,
+      data: { jobId: job.id, jobType: job.job_type, status: job.status, copies },
+    });
   });
 
   // ── F. Update print job status ──────────────────────────────────────────
@@ -381,9 +442,9 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
     await pool.query(
       `UPDATE print_jobs SET status=$1, error_message=$2,
        printed_at=CASE WHEN $1='PRINTED' THEN now() ELSE printed_at END,
-       printed_count=CASE WHEN $1='PRINTED' THEN roll_count ELSE printed_count END
-       WHERE id=$3`,
-      [status, errorMessage ?? null, id],
+       printed_count=CASE WHEN $1='PRINTED' AND job_type <> 'CUSTOM_LABEL' THEN roll_count ELSE printed_count END
+       WHERE id=$3 AND company_id=$4`,
+      [status, errorMessage ?? null, id, companyId],
     );
     if (status === 'PRINTED' || status === 'FAILED') await pool.query(`UPDATE sticker_print_events SET status=$3, result_at=now(), error=$4 WHERE company_id=$1 AND job_id=$2 AND status IN ('REQUESTED','SENT')`, [companyId, id, status === 'PRINTED' ? 'CONFIRMED' : 'FAILED', errorMessage ?? null]);
     return reply.send({ ok: true });
@@ -401,7 +462,11 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
     const [rows, cnt] = await Promise.all([
       pool.query(
         `SELECT pj.*, lt.name AS template_name, lt.width_mm, lt.height_mm,
-                u.full_name AS created_by_name
+                COALESCE(NULLIF(btrim(u.full_name), ''), u.username) AS created_by_name,
+                COALESCE(
+                  (SELECT MAX(spe.copies) FROM sticker_print_events spe WHERE spe.company_id = pj.company_id AND spe.job_id = pj.id),
+                  CASE WHEN pj.job_type = 'CUSTOM_LABEL' THEN GREATEST(pj.printed_count, pj.failed_count, 1) ELSE 1 END
+                )::int AS copies_per_label
          FROM print_jobs pj
          LEFT JOIN label_templates lt ON lt.id = pj.template_id
          LEFT JOIN users u ON u.id = pj.created_by_user_id

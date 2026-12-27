@@ -3,7 +3,7 @@ import { BarcodeScanButton } from '../common/BarcodeScanner';
 import { BulkInquiryModal } from './BulkInquiryModal';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Loader2, Package, Palette, Printer, Search, X } from 'lucide-react';
+import { AlertTriangle, Loader2, Package, Palette, Printer, Search, X } from 'lucide-react';
 import { bulkLookupRolls, listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
 import { getFabricItem, listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
 import { ApiRequestError } from '../../lib/api/client';
@@ -13,6 +13,7 @@ import { InventoryPrintOptionsModal, type InventoryPrintContext } from './Invent
 import { summarizeRollAvailability, type RollAvailabilitySummary } from '../../lib/inventory/rollAvailability';
 import { ClassificationFilter, EMPTY_CLASS_FILTER, type ClassFilter } from './ClassificationFilter';
 import { ColorInventoryStickersModal } from './ColorInventoryStickersModal';
+import { usePermissions } from '../../hooks/usePermissions';
 
 type Props = {
   open: boolean;
@@ -24,6 +25,7 @@ type Bucket = { key: string; label: string; rollCount: number; totalMeters: numb
 /** حد عرض للحفاظ على سرعة ووضوح البطاقة عند بحث واسع (مثل اسم لون يطابق عشرات الخامات). */
 const MAX_GROUPS_SHOWN = 12;
 const MAX_BUCKET_ROWS = 12;
+const INQUIRY_PAGE_LIMIT = 500;
 
 type MaterialGroup = {
   name: string;
@@ -38,6 +40,12 @@ type MaterialGroup = {
 /** أمتار فعلية فقط: الأتواب المُدخلة بالوزن لا تُحتسب أمتاراً (طولها مشتق). */
 const rollMeters = (roll: FabricRollDto) => (roll.entry_basis === 'WEIGHT' ? 0 : Number.parseFloat(roll.length_m ?? '0') || 0);
 
+/** وزن التوب المُدخل بالوزن بالكيلو (بلا تحويل إلى متر). */
+const rollWeightKg = (roll: FabricRollDto) => {
+  const raw = roll.actual_weight_kg ?? roll.calculated_weight_kg ?? (roll.entry_basis === 'WEIGHT' ? roll.length_m : null);
+  return Number.parseFloat(String(raw ?? '0')) || 0;
+};
+
 function buildBuckets(rolls: FabricRollDto[], pick: (roll: FabricRollDto) => string): Bucket[] {
   const groups = new Map<string, FabricRollDto[]>();
   for (const roll of rolls) {
@@ -49,15 +57,31 @@ function buildBuckets(rolls: FabricRollDto[], pick: (roll: FabricRollDto) => str
   const out: Bucket[] = [...groups.entries()].map(([label, list]) => ({
     key: label, label, rollCount: list.length, totalMeters: list.reduce((a, x) => a + rollMeters(x), 0), av: summarizeRollAvailability(list),
   }));
-  return out.sort((a, b) => b.totalMeters - a.totalMeters);
+  return out.sort(
+    (a, b) =>
+      (b.av.meters.physical + b.av.kg.physical) - (a.av.meters.physical + a.av.kg.physical) ||
+      b.rollCount - a.rollCount,
+  );
 }
 
-/** رقم الكمية الظاهر: أمتار، وإن كانت كلها أتواب وزن فبالكيلو. */
-const qty = (m: number, kg: number) => (m > 0 || kg <= 0 ? `${m.toFixed(2)} م` : `${kg.toFixed(1)} كغ`);
+/** عرض المتر والكيلو منفصلَين دائماً بلا أي تحويل بينهما. */
+const qty = (m: number, kg: number) => {
+  const parts: string[] = [];
+  if (m > 0) parts.push(`${m.toFixed(2)} م`);
+  if (kg > 0) parts.push(`${kg.toFixed(2)} كغ`);
+  return parts.length ? parts.join(' + ') : '0.00 م';
+};
 
 export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
   const [bulkInqOpen, setBulkInqOpen] = useState(false);
   const { t } = useTranslation('materialInquiry');
+  const { user: permUser } = usePermissions();
+  const canPrintInquiry = Boolean(
+    permUser &&
+      (permUser.role === 'admin' ||
+        permUser.permMode !== 'CUSTOM' ||
+        (permUser.permMatrix ?? []).includes('p:inventory.rolls.print')),
+  );
   const inputRef = useRef<HTMLInputElement>(null);
   const requestIdRef = useRef(0);
   // قراءة السكانر: نكتشف دفعة أحرف سريعة؛ بعدها يُحدَّد النص كاملاً ليحل التوب التالي محله.
@@ -72,6 +96,8 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [rolls, setRolls] = useState<FabricRollDto[]>([]);
+  const [rollsTotal, setRollsTotal] = useState(0);
+  const [scannedExactRoll, setScannedExactRoll] = useState<FabricRollDto | null>(null);
   const [colorStickersOpen, setColorStickersOpen] = useState(false);
   const [items, setItems] = useState<ApiFabricItem[]>([]);
   const [identityNotice,setIdentityNotice]=useState('');
@@ -90,6 +116,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
    * بعكس rolls الرئيسية التي تبقى مُقيَّدة بلون الكارتيلة الممسوحة فقط. */
   const [allStockLoading, setAllStockLoading] = useState(false);
   const [allStockRolls, setAllStockRolls] = useState<FabricRollDto[] | null>(null);
+  const [allStockTotal, setAllStockTotal] = useState(0);
 
   /** فلتر التصنيف الداخلي (موسم / نمط) للاستعلام — داخلي فقط. */
   const [classFilter, setClassFilter] = useState<ClassFilter>(EMPTY_CLASS_FILTER);
@@ -102,6 +129,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     setDetailItem(null);
     setDetailError(null);
     setAllStockRolls(null);
+    setAllStockTotal(0);
     try {
       const item = await getFabricItem(fabricItemId);
       setDetailItem(item);
@@ -115,11 +143,14 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
   const loadAllStockForItem = async (fabricItemId: string) => {
     setAllStockLoading(true);
     setAllStockRolls(null);
+    setAllStockTotal(0);
     try {
-      const res = await listFabricRolls({ itemId: fabricItemId, onlyAvailable: true, pageSize: 500 });
+      const res = await listFabricRolls({ itemId: fabricItemId, onlyAvailable: true, pageSize: INQUIRY_PAGE_LIMIT });
       setAllStockRolls(res.data);
+      setAllStockTotal(res.total);
     } catch {
       setAllStockRolls([]);
+      setAllStockTotal(0);
     } finally {
       setAllStockLoading(false);
     }
@@ -130,6 +161,8 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     scannedRef.current = false;
     setLoading(false);
     setIdentityNotice('');setQuery('');
+    setRollsTotal(0);
+    setScannedExactRoll(null);
     setKcCopy(null);
     setFocus(null);
     inputRef.current?.focus();
@@ -156,7 +189,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
       e.currentTarget.select();
       scannedRef.current = false;
       requestIdRef.current += 1;
-      setRolls([]); setItems([]); setCartela(null); setKcCopy(null); setSearched(false); setLoading(false);
+      setRolls([]); setRollsTotal(0); setScannedExactRoll(null); setItems([]); setCartela(null); setKcCopy(null); setSearched(false); setLoading(false);
       burstRef.current = 0;
     }
     burstRef.current = gap < 60 ? burstRef.current + 1 : 1;
@@ -178,6 +211,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
           setIdentityNotice('');
           let linkedCartela: CartelaColorLookupResult | null = null;
           let rollRows: FabricRollDto[] = [];
+          let totalCount = 0;
           try {
             const lookupToken =
               scannedKc.colorCode && scannedKc.serialNo
@@ -198,18 +232,22 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                 variantId: linkedCartela.fabric_variant_id || undefined,
                 colorId: linkedCartela.color?.fabric_color_id || undefined,
                 onlyAvailable: true,
-                pageSize: 500,
+                pageSize: INQUIRY_PAGE_LIMIT,
                 season: classFilter.season || undefined,
                 patternId: classFilter.patternId || undefined,
               });
               rollRows = linked.data;
+              totalCount = linked.total;
             } catch {
               rollRows = [];
+              totalCount = 0;
             }
           }
           if (requestId !== requestIdRef.current) return;
           setCartela(linkedCartela);
+          setScannedExactRoll(null);
           setRolls(rollRows);
+          setRollsTotal(totalCount);
           setItems([]);
           setSearched(true);
           return;
@@ -222,7 +260,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
       }
 
       const [rollsRes, itemsRes, cartelaRes] = await Promise.allSettled([
-        listFabricRolls({ search: value, onlyAvailable: true, pageSize: 500, season: classFilter.season || undefined, patternId: classFilter.patternId || undefined }),
+        listFabricRolls({ search: value, onlyAvailable: true, pageSize: INQUIRY_PAGE_LIMIT, season: classFilter.season || undefined, patternId: classFilter.patternId || undefined }),
         listFabricItems({ search: value, pageSize: 100, inStock: true, season: classFilter.season || undefined, patternId: classFilter.patternId || undefined }),
         lookupCartelaScan(value),
       ]);
@@ -241,11 +279,13 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
           m.created_at ? new Date(m.created_at).toLocaleDateString('ar') : '',
         ].filter(Boolean).join(' · ')):[];
         setIdentityNotice([conflict.message,...choices].join('\n'));
-        setRolls([]);setItems([]);setCartela(null);setKcCopy(null);setSearched(false);return;
+        setRolls([]);setRollsTotal(0);setScannedExactRoll(null);setItems([]);setCartela(null);setKcCopy(null);setSearched(false);return;
       }
       setIdentityNotice('');
       const cartelaData = cartelaRes.status === 'fulfilled' ? cartelaRes.value : null;
       let rollRows = rollsRes.status === 'fulfilled' ? rollsRes.value.data : [];
+      let totalCount = rollsRes.status === 'fulfilled' ? rollsRes.value.total : 0;
+      let matchedRoll: FabricRollDto | null = null;
 
       // كارتيله مرتبطة بخامة حقيقية — ربط فعلي بقاعدة البيانات (itemId/variantId)،
       // لا بحث نصي عن باركود الكارتيله الممسوح (قد يطابق خامة أخرى بالصدفة).
@@ -256,18 +296,69 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
             variantId: cartelaData.fabric_variant_id || undefined,
             colorId: cartelaData.color?.fabric_color_id || undefined,
             onlyAvailable: true,
-            pageSize: 500,
+            pageSize: INQUIRY_PAGE_LIMIT,
             season: classFilter.season || undefined,
             patternId: classFilter.patternId || undefined,
           });
           if (requestId !== requestIdRef.current) return;
           rollRows = linked.data;
+          totalCount = linked.total;
         } catch {
           rollRows = [];
+          totalCount = 0;
+        }
+      } else {
+        // مسح باركود توب بعينه: نعرض التوب، وتحته رصيد خامته ولونه كاملاً (عدد الأتواب والفعلي والمحجوز والمتاح).
+        const lowerVal = value.toLocaleLowerCase();
+        matchedRoll = rollRows.find((r) => (r.barcode ?? '').trim().toLocaleLowerCase() === lowerVal) ?? null;
+
+        if (!matchedRoll && !/\s/.test(value) && value.length >= 3) {
+          try {
+            const bulk = await bulkLookupRolls([value]);
+            if (requestId !== requestIdRef.current) return;
+            matchedRoll = bulk.find((r) => (r.barcode ?? '').trim().toLocaleLowerCase() === lowerVal) ?? null;
+          } catch {
+            // ignore fallback lookup error
+          }
+        }
+
+        if (matchedRoll?.item_id) {
+          try {
+            const balanceRes = await listFabricRolls({
+              itemId: matchedRoll.item_id,
+              colorId: matchedRoll.color_id || undefined,
+              onlyAvailable: true,
+              pageSize: INQUIRY_PAGE_LIMIT,
+              season: classFilter.season || undefined,
+              patternId: classFilter.patternId || undefined,
+            });
+            if (requestId !== requestIdRef.current) return;
+            let balanceRows = matchedRoll.color_id
+              ? balanceRes.data
+              : balanceRes.data.filter((r) => !r.color_id);
+            const balanceTotal = matchedRoll.color_id
+              ? balanceRes.total
+              : balanceRes.total > balanceRes.data.length
+                ? balanceRes.total
+                : balanceRows.length;
+            // إذا كان التوب الممسوح متاحاً أو محجوزاً (مثلاً توب بالوزن بطول مشتق 0) نضمن دخوله ضمن رصيد خامته ولونه
+            if (
+              (matchedRoll.status === 'AVAILABLE' || matchedRoll.status === 'RESERVED') &&
+              !balanceRows.some((r) => r.id === matchedRoll!.id)
+            ) {
+              balanceRows = [matchedRoll, ...balanceRows];
+            }
+            rollRows = balanceRows;
+            totalCount = Math.max(balanceTotal, balanceRows.length);
+          } catch {
+            // fallback to initial rolls
+          }
         }
       }
 
+      setScannedExactRoll(matchedRoll);
       setRolls(rollRows);
+      setRollsTotal(totalCount);
       setItems(itemsRes.status === 'fulfilled' ? itemsRes.value.data : []);
       setCartela(cartelaData);
       setSearched(true);
@@ -288,6 +379,8 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     if (value.length < 2 && !value.includes('-')) {
       setSearched(false);
       setRolls([]);
+      setRollsTotal(0);
+      setScannedExactRoll(null);
       setItems([]);
       setCartela(null);
       setKcCopy(null);
@@ -313,6 +406,8 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     if (open) return;
     setIdentityNotice('');setQuery('');
     setRolls([]);
+    setRollsTotal(0);
+    setScannedExactRoll(null);
     setItems([]);
     setCartela(null);
     setSearched(false);
@@ -321,6 +416,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     setDetailItem(null);
     setDetailError(null);
     setAllStockRolls(null);
+    setAllStockTotal(0);
   }, [open]);
 
   const materials = useMemo<MaterialGroup[]>(() => {
@@ -341,7 +437,11 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
         byColor: buildBuckets(groupRolls, (r) => (r.color_name_ar ?? '').trim() || t('material.noColor')),
         rolls: groupRolls,
       }))
-      .sort((a, b) => b.totalMeters - a.totalMeters);
+      .sort(
+        (a, b) =>
+          (b.av.meters.physical + b.av.kg.physical) - (a.av.meters.physical + a.av.kg.physical) ||
+          b.rollCount - a.rollCount,
+      );
   }, [rolls, t]);
 
   /** الأتواب المعروضة فعلاً بعد التصفية الداخلية — تُستخدم للطباعة أيضاً. */
@@ -363,10 +463,14 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
 
   /** توب واحد مطابق تماماً للباركود المكتوب — يُبرز أعلى النتائج. */
   const exactRoll = useMemo(() => {
+    if (scannedExactRoll) return scannedExactRoll;
     const value = query.trim().toLocaleLowerCase();
     if (!value) return null;
     return rolls.find((r) => (r.barcode ?? '').trim().toLocaleLowerCase() === value) ?? null;
-  }, [rolls, query]);
+  }, [scannedExactRoll, rolls, query]);
+
+  /** تجاوز النتيجة حد الـ500 توب: لا نعرض مجموعاً ناقصاً بلا تنبيه واضح. */
+  const isTruncated = rollsTotal > rolls.length;
 
   /** أصناف معرَّفة بالنظام لكن بلا أي أتواب متوفرة بنتيجة البحث. */
   const itemsWithoutStock = useMemo(() => {
@@ -385,19 +489,40 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
   }, [cartela, rolls]);
 
   const [printCtx, setPrintCtx] = useState<InventoryPrintContext | null>(null);
-  /** شاشة خيارات الطباعة الموحّدة: الكشف (A4/حراري) والستيكر. */
+  /** شاشة خيارات الطباعة الموحّدة: الكشف (A4/حراري) والستيكر (لون واحد أو شامل لكل الألوان). */
   const handlePrint = () => {
-    if (visibleRolls.length === 0) return;
+    if (!canPrintInquiry || visibleRolls.length === 0) return;
     const first = visibleRolls[0];
+    const uniqueItemIds = new Set(visibleRolls.map((r) => r.item_id).filter(Boolean));
+    const uniqueColorIds = new Set(visibleRolls.map((r) => r.color_id ?? '__none__'));
+    const singleItemId = uniqueItemIds.size === 1 ? first.item_id : null;
+    const isSingleColorScope = Boolean(singleItemId && uniqueColorIds.size === 1);
     setPrintCtx({
-      rolls: visibleRolls, searchQuery: query.trim(), warehouseLabel: '', scopeLabel: t('print.scopeLabel'), scope: 'cartela',
-      materialName: String(first.item_name ?? ''), baseCode: displayItemCode(first.internal_code, first.supplier_code_item), cartelaCode: '',
+      rolls: visibleRolls,
+      searchQuery: query.trim(),
+      warehouseLabel: '',
+      scopeLabel: t('print.scopeLabel'),
+      scope: isSingleColorScope ? 'color' : 'cartela',
+      materialName: String(first.item_name ?? ''),
+      baseCode: displayItemCode(first.internal_code, first.supplier_code_item),
+      cartelaCode: cartela?.serial_no ?? '',
+      loadAllColorRolls:
+        isSingleColorScope && singleItemId
+          ? async () => {
+              const all = await listFabricRolls({
+                itemId: singleItemId,
+                onlyAvailable: true,
+                pageSize: 50000,
+              });
+              return all.data;
+            }
+          : undefined,
     });
   };
 
   if (!open) return null;
 
-  const hasAnyResult = Boolean(kcCopy) || Boolean(cartela) || rolls.length > 0 || itemsWithoutStock.length > 0;
+  const hasAnyResult = Boolean(kcCopy) || Boolean(cartela) || Boolean(exactRoll) || rolls.length > 0 || itemsWithoutStock.length > 0;
 
   return (
     <div
@@ -635,28 +760,67 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
           )}
 
           {exactRoll && (
-            <section className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
+            <section className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4" data-testid="inquiry-exact-roll">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-black text-indigo-700">
                 <Package className="h-4 w-4" />
                 {t('roll.sectionTitle')}
               </div>
               <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
-                <div><span className="text-slate-500">{t('roll.barcode')}: </span><span className="font-mono font-bold">{exactRoll.barcode}</span></div>
+                <div><span className="text-slate-500">{t('roll.barcode')}: </span><span className="font-mono font-bold" dir="ltr">{exactRoll.barcode}</span></div>
                 <div><span className="text-slate-500">{t('roll.material')}: </span><span className="font-bold">{exactRoll.item_name || '—'}</span></div>
-                <div><span className="text-slate-500">{t('roll.code')}: </span><span className="font-mono font-bold">{displayItemCode(exactRoll.internal_code, exactRoll.supplier_code_item) || '—'}</span></div>
+                <div><span className="text-slate-500">{t('roll.code')}: </span><span className="font-mono font-bold" dir="ltr">{displayItemCode(exactRoll.internal_code, exactRoll.supplier_code_item) || '—'}</span></div>
                 <div><span className="text-slate-500">{t('roll.color')}: </span><span className="font-bold">{exactRoll.color_name_ar || '—'}</span></div>
-                <div><span className="text-slate-500">{t('roll.meters')}: </span><span className="font-mono font-bold">{exactRoll.entry_basis === 'WEIGHT' ? '—' : rollMeters(exactRoll).toFixed(2)}</span></div>
+                {exactRoll.entry_basis === 'WEIGHT' ? (
+                  <div>
+                    <span className="text-slate-500">الوزن: </span>
+                    <span className="font-mono font-bold" data-testid="exact-roll-qty">{rollWeightKg(exactRoll).toFixed(2)} كغ</span>
+                  </div>
+                ) : (
+                  <div>
+                    <span className="text-slate-500">{t('roll.meters')}: </span>
+                    <span className="font-mono font-bold" data-testid="exact-roll-qty">{rollMeters(exactRoll).toFixed(2)} م</span>
+                  </div>
+                )}
                 <div><span className="text-slate-500">{t('roll.status')}: </span><span className={`font-bold ${exactRoll.status === 'RESERVED' ? 'text-amber-700' : 'text-emerald-700'}`}>{exactRoll.status === 'RESERVED' ? 'محجوز — غير متاح للبيع' : exactRoll.status === 'AVAILABLE' ? 'متاح للبيع' : exactRoll.status}</span></div>
                 <div><span className="text-slate-500">{t('roll.warehouse')}: </span><span className="font-bold">{exactRoll.warehouse_name || '—'}</span></div>
               </div>
             </section>
           )}
 
+          {isTruncated && (
+            <div
+              role="alert"
+              data-testid="inquiry-truncation-warning"
+              className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-900"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <div>
+                <p>
+                  تنبيه: النتيجة تتجاوز الحد الأقصى للعرض ({rolls.length} من أصل {rollsTotal} توب).
+                </p>
+                <p className="mt-0.5 font-normal text-amber-800">
+                  المجاميع المعروضة أدناه جزئية لأول {rolls.length} توب فقط ولا تمثّل كامل الرصيد — ضيّق البحث أو الفلتر لعرض الرصيد الكامل بدقة.
+                </p>
+              </div>
+            </div>
+          )}
+
           {materials.length > 0 && (
             <section className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="text-sm font-black text-slate-800">{t('material.sectionTitle')}</h4>
-                <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-black text-slate-800">
+                    {exactRoll
+                      ? `رصيد الخامة واللون كاملاً${exactRoll.color_name_ar ? ` (${exactRoll.color_name_ar})` : ''}`
+                      : t('material.sectionTitle')}
+                  </h4>
+                  {isTruncated && (
+                    <p className="text-[11px] font-bold text-amber-700">
+                      مجموع جزئي (أول {rolls.length} من {rollsTotal} توب)
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
                   {focus && (
                     <span className="flex items-center gap-1.5 rounded-lg bg-slate-100 px-2 py-1 text-xs font-bold text-slate-600">
                       {t('material.filterActive', { label: focus.value })}
@@ -665,25 +829,30 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                       </button>
                     </span>
                   )}
-                  <button
-                    type="button"
-                    onClick={handlePrint}
-                    disabled={visibleRolls.length === 0}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-800 disabled:opacity-40"
-                  >
-                    <Printer className="h-3.5 w-3.5" />
-                    {t('material.print')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setColorStickersOpen(true)}
-                    disabled={visibleRolls.length === 0}
-                    data-testid="inquiry-color-inventory-stickers"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-white px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-50 disabled:opacity-50"
-                  >
-                    <Palette className="h-3.5 w-3.5" />
-                    طباعة ستيكر جرد الألوان
-                  </button>
+                  {canPrintInquiry && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handlePrint}
+                        disabled={visibleRolls.length === 0}
+                        data-testid="inquiry-print-options-btn"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-800 disabled:opacity-40"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        طباعة (كشف A4 / حراري / ستيكر شامل)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setColorStickersOpen(true)}
+                        disabled={visibleRolls.length === 0}
+                        data-testid="inquiry-color-inventory-stickers"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-white px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-50 disabled:opacity-50"
+                      >
+                        <Palette className="h-3.5 w-3.5" />
+                        ستيكر صغير (جرد الألوان)
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -840,12 +1009,23 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                 </div>
               )}
               {!allStockLoading && allStockRolls && (
-                <div className="mt-4 border-t border-slate-200 pt-4">
-                  <p className="mb-2 text-xs font-black text-indigo-700">
-                    {t('detail.allStockTitle', {
-                      count: allStockRolls.length,
-                      meters: summarizeRollAvailability(allStockRolls).meters.available.toFixed(2),
-                    })}
+                <div className="mt-4 border-t border-slate-200 pt-4 space-y-2">
+                  {allStockTotal > allStockRolls.length && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900"
+                    >
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                      <span>
+                        تنبيه: تم عرض أول {allStockRolls.length} توب من أصل {allStockTotal} توب — المجاميع أدناه جزئية ولا تمثّل كامل الرصيد.
+                      </span>
+                    </div>
+                  )}
+                  <p className="text-xs font-black text-indigo-700">
+                    {(() => {
+                      const av = summarizeRollAvailability(allStockRolls);
+                      return `${allStockRolls.length} توب · متاح: ${qty(av.meters.available, av.kg.available)}`;
+                    })()}
                   </p>
                   {allStockRolls.length === 0 ? (
                     <p className="text-sm text-slate-500">{t('detail.allStockEmpty')}</p>

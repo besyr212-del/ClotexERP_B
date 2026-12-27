@@ -43,7 +43,12 @@ export function InventoryPrintOptionsModal({ ctx, onClose }: { ctx: InventoryPri
   const thermal = useMemo(() => renderInventoryRollsThermal78({ rolls: ctx.rolls, title: 'كشف جرد الأتواب', searchQuery: ctx.searchQuery, warehouseLabel: ctx.warehouseLabel, fontScale: s.thermalFontScale, rollWidthMm: s.rollWidthMm, logoSrc: BRAND.logoThermalInline, brandName: BRAND.name, footer: { location: branch?.location ?? null, phone: branch?.phoneInvoice ?? null, slogan: 'كل التفاصيل قدامك.. والاختيار ليك' } }), [ctx, s.thermalFontScale, s.rollWidthMm]);
   const thermalSummary = useMemo(() => renderInventoryRollsThermal78({ rolls: ctx.rolls, summary: true, searchQuery: ctx.searchQuery, warehouseLabel: ctx.warehouseLabel, fontScale: s.thermalFontScale, rollWidthMm: s.rollWidthMm, logoSrc: BRAND.logoThermalInline, brandName: BRAND.name, footer: { location: branch?.location ?? null, phone: branch?.phoneInvoice ?? null, slogan: 'قماشنا بداية لنجاح شغلك' } }), [ctx, s.thermalFontScale, s.rollWidthMm]);
   const [thermalKind, setThermalKind] = useState<'detail' | 'summary'>('detail');
-  const totalM = ctx.rolls.reduce((a, r) => a + getRollLengthMeters(r), 0);
+  const totalM = ctx.rolls.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? 0 : getRollLengthMeters(r)), 0);
+  const totalKg = ctx.rolls.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? (Number(r.actual_weight_kg ?? r.calculated_weight_kg ?? r.length_m ?? 0) || 0) : 0), 0);
+  const headerQtyParts: string[] = [];
+  if (totalM > 0 || totalKg <= 0) headerQtyParts.push(`${totalM.toLocaleString('en', { maximumFractionDigits: 2 })} م`);
+  if (totalKg > 0) headerQtyParts.push(`${totalKg.toLocaleString('en', { maximumFractionDigits: 2 })} كغ`);
+  const headerQtyText = headerQtyParts.join(' + ');
 
   /** طباعة مباشرة: بالتطبيق المكتبي مع اسم طابعة تُرسَل صامتة؛ وإلا نافذة الطباعة (حفظ PDF ممكن منها). */
   const send = async (html: string, title: string, page: { widthMm: number; heightMm: number } | null) => {
@@ -76,7 +81,7 @@ export function InventoryPrintOptionsModal({ ctx, onClose }: { ctx: InventoryPri
   const btn = 'inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-black disabled:opacity-50';
   return <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-3" role="dialog" aria-modal="true" dir="rtl" onClick={onClose}>
     <div className="max-h-[94vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
-      <div className="flex items-center justify-between border-b px-4 py-3"><div><b className="text-lg">خيارات الطباعة</b><p className="text-xs text-slate-500">{ctx.rolls.length.toLocaleString('en')} توب · {totalM.toLocaleString('en', { maximumFractionDigits: 2 })} م — حسب البحث والمستودع المختارين</p></div><button type="button" onClick={onClose} className="rounded-lg border p-2" aria-label="إغلاق"><X className="h-4 w-4" /></button></div>
+      <div className="flex items-center justify-between border-b px-4 py-3"><div><b className="text-lg">خيارات الطباعة</b><p className="text-xs text-slate-500">{ctx.rolls.length.toLocaleString('en')} توب · {headerQtyText} — حسب البحث والمستودع المختارين</p></div><button type="button" onClick={onClose} className="rounded-lg border p-2" aria-label="إغلاق"><X className="h-4 w-4" /></button></div>
 
       <div className="grid gap-0 md:grid-cols-2">
         <section className="space-y-3 border-b p-4 md:border-b-0 md:border-l">

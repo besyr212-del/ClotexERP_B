@@ -73,6 +73,7 @@ export interface PrintJobDto {
   width_mm?: number;
   height_mm?: number;
   created_by_name?: string | null;
+  copies_per_label?: number;
 }
 
 export interface CreatePrintJobPayload {
@@ -83,6 +84,16 @@ export interface CreatePrintJobPayload {
   printerName?: string;
   pageSize?: string;
   notes?: string;
+  copies?: number;
+}
+
+export interface CreateCustomPrintJobPayload {
+  copies?: number;
+  pageSize?: string;
+  printerName?: string;
+  status?: 'PRINTED' | 'FAILED';
+  errorMessage?: string | null;
+  notes?: string | null;
 }
 
 export interface PrintJobFilters {
@@ -139,9 +150,19 @@ export async function previewBatchLabels(
 
 export async function createPrintJob(
   payload: CreatePrintJobPayload,
-): Promise<{ jobId: string; rollCount: number }> {
-  const res = await apiFetch<{ ok: boolean; data: { jobId: string; rollCount: number } }>(
+): Promise<{ jobId: string; rollCount: number; copies?: number; totalLabels?: number }> {
+  const res = await apiFetch<{ ok: boolean; data: { jobId: string; rollCount: number; copies?: number; totalLabels?: number } }>(
     '/api/labels/print-jobs',
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+  return res.data;
+}
+
+export async function createCustomPrintJob(
+  payload: CreateCustomPrintJobPayload,
+): Promise<{ jobId: string; jobType: string; status: string; copies: number }> {
+  const res = await apiFetch<{ ok: boolean; data: { jobId: string; jobType: string; status: string; copies: number } }>(
+    '/api/labels/custom-print-jobs',
     { method: 'POST', body: JSON.stringify(payload) },
   );
   return res.data;

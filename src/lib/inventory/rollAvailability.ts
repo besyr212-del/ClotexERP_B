@@ -67,10 +67,13 @@ export function summarizeRollAvailability(rolls: Array<FabricRollDto | Record<st
   };
   for (const roll of rolls) {
     const st = rollStatus(roll);
-    if ((st !== 'AVAILABLE' && st !== 'RESERVED') || getRollLengthMeters(roll) <= LEN_EPS) continue;
+    if (st !== 'AVAILABLE' && st !== 'RESERVED') continue;
     const r = roll as Record<string, unknown>;
     const weight = r.entry_basis === 'WEIGHT';
-    const q = weight ? Number(r.actual_weight_kg ?? r.calculated_weight_kg ?? r.length_m ?? 0) || 0 : getRollLengthMeters(roll);
+    const q = weight
+      ? Number(r.actual_weight_kg ?? r.calculated_weight_kg ?? r.length_m ?? 0) || 0
+      : getRollLengthMeters(roll);
+    if (q <= LEN_EPS) continue;
     const bucket = weight ? out.kg : out.meters;
     const keys: Array<'physical' | 'reserved' | 'available'> = st === 'RESERVED' ? ['physical', 'reserved'] : ['physical', 'available'];
     for (const k of keys) { out.rolls[k] += 1; bucket[k] += q; }
