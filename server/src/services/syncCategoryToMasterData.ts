@@ -189,23 +189,25 @@ async function syncCartelaColorRows(
     }
     if (next.code !== undefined && next.code !== null) {
       const nextCode = normalizeColorCode(next.code);
-      if (nextCode !== (row.color_code ?? '')) {
-        uParams.push(nextCode);
-        sets.push(`color_code = $${uParams.length}`);
-        beforeData.color_code = row.color_code ?? null;
-        afterData.color_code = nextCode;
-      }
-      if (opts.preserveBarcodes) {
-        preservedBarcodes += 1;
-      } else {
-        const serial = row.serial_no?.trim();
-        if (!serial) throw conflictErr('تعذّر إعادة توليد الباركود: الكارتيلة بلا رقم تسلسلي');
-        const nextBarcode = buildColorBarcodeCode(serial, nextCode);
-        if (nextBarcode !== (row.barcode_code ?? '')) {
-          uParams.push(nextBarcode);
-          sets.push(`barcode_code = $${uParams.length}`);
-          beforeData.barcode_code = row.barcode_code ?? null;
-          afterData.barcode_code = nextBarcode;
+      if (nextCode) {
+        if (nextCode !== (row.color_code ?? '')) {
+          uParams.push(nextCode);
+          sets.push(`color_code = $${uParams.length}`);
+          beforeData.color_code = row.color_code ?? null;
+          afterData.color_code = nextCode;
+        }
+        if (opts.preserveBarcodes) {
+          preservedBarcodes += 1;
+        } else {
+          const serial = row.serial_no?.trim();
+          if (!serial) throw conflictErr('تعذّر إعادة توليد الباركود: الكارتيلة بلا رقم تسلسلي');
+          const nextBarcode = buildColorBarcodeCode(serial, nextCode);
+          if (nextBarcode !== (row.barcode_code ?? '')) {
+            uParams.push(nextBarcode);
+            sets.push(`barcode_code = $${uParams.length}`);
+            beforeData.barcode_code = row.barcode_code ?? null;
+            afterData.barcode_code = nextBarcode;
+          }
         }
       }
     }

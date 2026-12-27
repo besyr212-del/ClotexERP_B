@@ -709,11 +709,15 @@ export async function editDefinition(client: Db, input: DefinitionEdit) {
   await writeDefinition(client, input.companyId, input.entity, input.id, a);
   await logChange(client, opId, input.entity, input.id, b, a);
   if (colorIdentityChanged && input.updateCartelaText !== false) {
-    // تحديث الكارتيلات المرتبطة بهذا اللون غير المشترك مع حفظ الباركود المطبوع افتراضياً
+    // تحديث الكارتيلات الفعالة فقط المرتبطة بهذا اللون غير المشترك مع حفظ الباركود المطبوع افتراضياً
     const cRows = (await client.query(
-      `SELECT id, name_ar, color_code, barcode_code, fabric_color_id FROM cartela_label_colors
-        WHERE company_id=$1 AND fabric_color_id=$2
-          AND ($3::uuid[] IS NULL OR cartela_label_id = ANY($3::uuid[])) FOR UPDATE`,
+      `SELECT c.id, c.name_ar, c.color_code, c.barcode_code, c.fabric_color_id
+         FROM cartela_label_colors c
+         JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
+        WHERE c.company_id=$1 AND c.fabric_color_id=$2
+          AND cl.lifecycle = 'active'
+          AND ($3::uuid[] IS NULL OR c.cartela_label_id = ANY($3::uuid[]))
+        FOR UPDATE OF c`,
       [input.companyId, input.id, input.targetCartelaIds ?? null],
     )).rows;
     const cartelaChanges: Array<{ id: string; before: Record<string, unknown>; after: Record<string, unknown> }> = [];
@@ -721,8 +725,20 @@ export async function editDefinition(client: Db, input: DefinitionEdit) {
       await withScopedBulkGuard(client, async () => {
         for (const cr of cRows) {
           const cb: Record<string, unknown> = {}, ca: Record<string, unknown> = {};
-          if ('name_ar' in patch) { cb.name_ar = cr.name_ar; ca.name_ar = String(patch.name_ar ?? '').trim(); }
-          if ('color_code' in patch) { cb.color_code = cr.color_code; ca.color_code = String(patch.color_code ?? '').trim(); }
+          if ('name_ar' in patch) {
+            const nextName = String(patch.name_ar ?? '').trim();
+            if (nextName !== String(cr.name_ar ?? '').trim()) {
+              cb.name_ar = cr.name_ar;
+              ca.name_ar = nextName;
+            }
+          }
+          if ('color_code' in patch) {
+            const nextCode = String(patch.color_code ?? '').trim();
+            if (nextCode && nextCode !== String(cr.color_code ?? '').trim()) {
+              cb.color_code = cr.color_code;
+              ca.color_code = nextCode;
+            }
+          }
           if (Object.keys(ca).length) {
             await writeDefinition(client, input.companyId, 'cartela_color', cr.id, ca);
             cartelaChanges.push({ id: cr.id, before: cb, after: ca });
