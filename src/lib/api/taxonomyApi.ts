@@ -118,15 +118,18 @@ export const taxonomyApi = {
   scanImportAuditItems: (filters: ImportAuditScanFilters = {}) =>
     apiFetch<{
       ok: boolean;
-      data: { items: ImportAuditItemSummary[]; totals: ImportAuditScanTotals; conflictTypeCounts: Record<string, number> };
+      data: { items: ImportAuditItemSummary[]; totals: ImportAuditScanTotals; conflictTypeCounts: Record<string, number>; reasonCounts?: Record<string, number> };
       permissions: { edit: boolean; merge: boolean; move: boolean; undo: boolean; audit: boolean; approveBulk: boolean };
     }>(`${base}/import-audit/items${qs({
       q: filters.q?.trim(),
       stage: filters.stage && filters.stage !== 'ALL' ? filters.stage : undefined,
       conflictType: filters.conflictType || undefined,
+      reason: filters.reason || undefined,
       status: filters.status && filters.status !== 'ALL' ? filters.status : undefined,
       sort: filters.sort,
     })}`),
+  fetchImportAuditItemDetails: (itemId: string) =>
+    get<ImportAuditItemDetailsResult>(`/import-audit/items/${itemId}/details`),
   fetchImportAuditBulkTable: (itemId: string) =>
     apiFetch<{
       ok: boolean;
@@ -164,6 +167,17 @@ export const taxonomyApi = {
     ),
 };
 
+export type ImportAuditReasonCode =
+  | 'ITEM_NAME_DIFF'
+  | 'ITEM_CODE_DIFF'
+  | 'COLOR_NAME_DIFF'
+  | 'COLOR_CODE_DIFF'
+  | 'COLOR_BOTH_DIFF'
+  | 'ISOLATE_ONLY'
+  | 'MISSING_IN_TREE'
+  | 'MISSING_IN_CARTELA'
+  | 'EMPTY_DEF';
+
 export type ImportAuditConflictType =
   | 'ITEM_IDENTITY_MISMATCH'
   | 'COLOR_NAME_OR_CODE_MISMATCH'
@@ -181,6 +195,7 @@ export interface ImportAuditScanFilters {
   q?: string;
   stage?: StageFilter;
   conflictType?: ImportAuditConflictType | '';
+  reason?: ImportAuditReasonCode | '';
   status?: 'ALL' | ImportAuditStatus | 'MISSING_DATA';
   sort?: 'conflicts' | 'rolls' | 'meters' | 'name';
 }
@@ -205,13 +220,51 @@ export interface ImportAuditItemSummary {
   conflictTypes: ImportAuditConflictType[];
   conflictCount: number;
   conflictLabels: string[];
+  reasonCodes?: ImportAuditReasonCode[];
+  reasonLabels?: string[];
+  manualCorrectionInfo?: { opId: string; opType: string; at: string; userName: string; reason: string } | null;
   auditStatus: ImportAuditStatus;
   auditStatusLabel: string;
   canBatchCorrect: boolean;
   batchPlanSummary: string | null;
   batchExcludeReason: string | null;
-  batchExcludeKind?: 'MISSING_DATA' | 'UNTRUSTED_SOURCE' | 'CONFLICT' | 'VALIDATION' | null;
+  batchExcludeKind?: 'MISSING_DATA' | 'UNTRUSTED_SOURCE' | 'MANUAL_CORRECTED' | 'CONFLICT' | 'VALIDATION' | null;
   approvedDecision: import('./cartelaApi').BulkApprovedDecision | null;
+}
+
+export interface ImportAuditDetailColorRow {
+  rowKey: string;
+  original: { name: string; code: string; hasSource: boolean; label: string };
+  current: { name: string; code: string };
+  willBecome: { name: string; code: string };
+  rolls: number;
+  meters: number;
+  kg: number;
+  treeEffect: string;
+  cartelaEffect: string;
+  reasonCodes: ImportAuditReasonCode[];
+  reasonText: string;
+  isShared: boolean;
+  isEmpty: boolean;
+  manualCorrection: { opId: string; opType: string; at: string; userName: string; reason: string } | null;
+}
+
+export interface ImportAuditItemDetailsResult {
+  itemId: string;
+  itemName: string;
+  itemCode: string;
+  itemRow: {
+    hasDiff: boolean;
+    origName: string;
+    origCode: string;
+    curName: string;
+    curCode: string;
+    reasonCodes: ImportAuditReasonCode[];
+    reasonText: string;
+  } | null;
+  rows: ImportAuditDetailColorRow[];
+  hasEligiblePlan: boolean;
+  skipReason: string | null;
 }
 
 export interface ImportAuditScanTotals {
@@ -231,7 +284,7 @@ export interface ImportAuditBatchPreviewItem {
   itemCode: string;
   eligible: boolean;
   skipReason: string | null;
-  skipKind?: 'MISSING_DATA' | 'UNTRUSTED_SOURCE' | 'CONFLICT' | 'VALIDATION' | null;
+  skipKind?: 'MISSING_DATA' | 'UNTRUSTED_SOURCE' | 'MANUAL_CORRECTED' | 'CONFLICT' | 'VALIDATION' | null;
   previewToken: string | null;
   changedRolls: number;
   meters: number;

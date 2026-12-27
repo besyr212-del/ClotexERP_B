@@ -309,6 +309,34 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
   const addedCc = Array.isArray((op.rows[0].summary as any)?.addedCartelaColorIds)
     ? ((op.rows[0].summary as any).addedCartelaColorIds as Array<{ id: string; cartelaId: string; colorCode: string; nameAr: string; barcodeCode: string; fabricColorId?: string | null }>)
     : [];
+  const deletedCc = Array.isArray((op.rows[0].summary as any)?.deletedCartelaColors)
+    ? ((op.rows[0].summary as any).deletedCartelaColors as Array<Record<string, unknown>>)
+    : [];
+  for (const dc of deletedCc) {
+    const dcId = String(dc.id ?? '');
+    const dcCartelaId = String(dc.cartela_label_id ?? '');
+    const dcCode = String(dc.color_code ?? '');
+    const dcNo = Number(dc.color_no ?? 0);
+    const dcBarcode = String(dc.barcode_code ?? '');
+    const parent = await client.query(
+      `SELECT lifecycle FROM cartela_labels WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+      [dcCartelaId, companyId],
+    );
+    if (!parent.rows.length || String(parent.rows[0].lifecycle ?? 'active') !== 'active') {
+      throw Object.assign(err('لا يمكن التراجع: الكارتيلة المرتبطة باللون المحذوف لم تعد فعالة', 'CONFLICT'), { conflicts: [dcId] });
+    }
+    const collide = await client.query(
+      `SELECT 1 FROM cartela_label_colors
+        WHERE (id=$1)
+           OR (cartela_label_id=$2 AND (color_code=$3 OR color_no=$4))
+           OR (company_id=$5 AND barcode_code=$6)
+        LIMIT 1`,
+      [dcId, dcCartelaId, dcCode, dcNo, companyId, dcBarcode],
+    );
+    if (collide.rows.length) {
+      throw Object.assign(err(`لا يمكن التراجع: يتعارض اللون المحذوف «${String(dc.name_ar ?? '')} / ${dcCode}» مع سجل حالي بالكارتيلة`, 'CONFLICT'), { conflicts: [dcId] });
+    }
+  }
   for (const ac of addedCc) {
     const cur = await client.query(
       `SELECT c.id, c.color_code, c.name_ar, c.barcode_code, l.lifecycle
@@ -379,6 +407,49 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
       }
     }
     for (const c of changes) await writeDefinition(client, companyId, c.entity_type, c.entity_id, c.before_data);
+    for (const dc of deletedCc) {
+      const dcId = String(dc.id);
+      const dcBarcode = String(dc.barcode_code ?? '');
+      if (dcBarcode) {
+        await client.query(
+          `DELETE FROM cartela_withdrawn_swatches WHERE company_id=$1 AND token=cartela_token($2)`,
+          [companyId, dcBarcode],
+        );
+        await client.query(
+          `DELETE FROM cartela_issued_tokens t
+            WHERE t.company_id=$1 AND t.token=cartela_token($2) AND t.owner_id=$3
+              AND NOT EXISTS (SELECT 1 FROM cartela_legacy_owners lo WHERE lo.company_id=t.company_id AND lo.token=t.token)
+              AND NOT EXISTS (SELECT 1 FROM cartela_recovered_tokens rt WHERE rt.company_id=t.company_id AND rt.token=t.token)`,
+          [companyId, dcBarcode, dcId],
+        );
+      }
+      await client.query(
+        `INSERT INTO cartela_label_colors (
+           id, company_id, cartela_label_id, color_no, color_code, barcode_code,
+           name_ar, name_tr, notes, image_url, sort_order, created_at, updated_at,
+           fabric_color_id, replacement_color_id
+         ) VALUES (
+           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,COALESCE($12::timestamptz, now()),COALESCE($13::timestamptz, now()),$14,$15
+         )`,
+        [
+          dcId,
+          companyId,
+          String(dc.cartela_label_id),
+          Number(dc.color_no),
+          String(dc.color_code),
+          dcBarcode,
+          String(dc.name_ar ?? ''),
+          String(dc.name_tr ?? ''),
+          dc.notes != null ? String(dc.notes) : null,
+          dc.image_url != null ? String(dc.image_url) : null,
+          Number(dc.sort_order ?? 0),
+          dc.created_at ? String(dc.created_at) : null,
+          dc.updated_at ? String(dc.updated_at) : null,
+          dc.fabric_color_id ? String(dc.fabric_color_id) : null,
+          dc.replacement_color_id ? String(dc.replacement_color_id) : null,
+        ],
+      );
+    }
     for (const vc of variantChanges) {
       await client.query(`UPDATE fabric_item_variants SET is_active=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [vc.id, companyId, vc.before.is_active]);
     }
@@ -409,7 +480,7 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
     }
   });
   await client.query(`UPDATE taxonomy_operations SET status='UNDONE', undone_at=now(), undone_by=$2 WHERE id=$1`, [operationId, userId]);
-  return { operationId, rolls: rows.rows.length, changes: changes.length + variantChanges.length + cartelaHeaderChanges.length + addedCc.length + createdCatIds.length };
+  return { operationId, rolls: rows.rows.length, changes: changes.length + variantChanges.length + cartelaHeaderChanges.length + addedCc.length + deletedCc.length + createdCatIds.length };
 }
 
 export async function listOperations(db: Db, companyId: string, limit = 100) {

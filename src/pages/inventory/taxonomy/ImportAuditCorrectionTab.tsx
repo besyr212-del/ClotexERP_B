@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Eye,
   Layers,
   Loader2,
@@ -16,7 +18,9 @@ import {
   type CorrectionPlan,
   type ImportAuditBatchPreviewResult,
   type ImportAuditConflictType,
+  type ImportAuditItemDetailsResult,
   type ImportAuditItemSummary,
+  type ImportAuditReasonCode,
   type ImportAuditScanTotals,
   type ImportAuditStatus,
   type StageFilter,
@@ -45,6 +49,18 @@ const CONFLICT_TYPE_LABEL: Record<ImportAuditConflictType, string> = {
   MISSING_IN_TREE_OR_CARTELA: 'ناقص بالشجرة/الكارتيلة',
   CONFLICTING_IMPORT_SOURCES: 'مصادر استيراد متضاربة',
   MISSING_COLOR_DATA: 'بيانات ألوان ناقصة',
+};
+
+const AUDIT_REASON_LABELS: Record<ImportAuditReasonCode, string> = {
+  ITEM_NAME_DIFF: 'اختلاف اسم الخامة',
+  ITEM_CODE_DIFF: 'اختلاف كود الخامة',
+  COLOR_NAME_DIFF: 'اختلاف اسم',
+  COLOR_CODE_DIFF: 'اختلاف كود',
+  COLOR_BOTH_DIFF: 'اختلاف اسم وكود',
+  ISOLATE_ONLY: 'عزل لون مشترك فقط بلا تغيير ظاهر',
+  MISSING_IN_TREE: 'ناقص بالشجرة',
+  MISSING_IN_CARTELA: 'ناقص بالكارتيلة',
+  EMPTY_DEF: 'تعريف فارغ',
 };
 
 const STATUS_BADGE: Record<ImportAuditStatus, { label: string; cls: string }> = {
@@ -88,17 +104,24 @@ export function ImportAuditCorrectionTab({
   const [items, setItems] = useState<ImportAuditItemSummary[]>([]);
   const [totals, setTotals] = useState<ImportAuditScanTotals>(EMPTY_TOTALS);
   const [conflictTypeCounts, setConflictTypeCounts] = useState<Record<string, number>>({});
+  const [reasonCounts, setReasonCounts] = useState<Record<string, number>>({});
   const [permissions, setPermissions] = useState({ edit: false, merge: false, move: false, undo: false, audit: false, approveBulk: false });
 
   // Filters
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState<StageFilter>(parentStage);
   const [conflictType, setConflictType] = useState<ImportAuditConflictType | ''>('');
+  const [reasonFilter, setReasonFilter] = useState<ImportAuditReasonCode | ''>('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | ImportAuditStatus | 'MISSING_DATA'>('ALL');
   const [sort, setSort] = useState<'conflicts' | 'rolls' | 'meters' | 'name'>('conflicts');
 
   // Reused N-0231 modal target
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
+
+  // Lazy-loaded per-item details
+  const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
+  const [detailsCache, setDetailsCache] = useState<Record<string, ImportAuditItemDetailsResult>>({});
+  const [detailsLoadingId, setDetailsLoadingId] = useState<string | null>(null);
 
   // Batch multi-item selection + preview/apply modal
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -126,12 +149,15 @@ export function ImportAuditCorrectionTab({
         q: search,
         stage: stageFilter,
         conflictType,
+        reason: reasonFilter,
         status: statusFilter,
         sort,
       });
       setItems(res.data.items);
       setTotals(res.data.totals);
       setConflictTypeCounts(res.data.conflictTypeCounts ?? {});
+      setReasonCounts(res.data.reasonCounts ?? {});
+      setDetailsCache({});
       if (res.permissions) setPermissions(res.permissions);
       setSelectedIds((prev) => {
         const eligibleNow = new Set(res.data.items.filter((i) => i.canBatchCorrect).map((i) => i.itemId));
@@ -146,7 +172,25 @@ export function ImportAuditCorrectionTab({
     } finally {
       setLoading(false);
     }
-  }, [search, stageFilter, conflictType, statusFilter, sort]);
+  }, [search, stageFilter, conflictType, reasonFilter, statusFilter, sort]);
+
+  const toggleItemDetails = async (itemId: string) => {
+    if (expandedItemId === itemId) {
+      setExpandedItemId(null);
+      return;
+    }
+    setExpandedItemId(itemId);
+    if (detailsCache[itemId]) return;
+    setDetailsLoadingId(itemId);
+    try {
+      const res = await taxonomyApi.fetchImportAuditItemDetails(itemId);
+      setDetailsCache((prev) => ({ ...prev, [itemId]: res }));
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر تحميل تفاصيل الخامة' });
+    } finally {
+      setDetailsLoadingId((cur) => (cur === itemId ? null : cur));
+    }
+  };
 
   useEffect(() => {
     if (!active) return;
@@ -273,6 +317,119 @@ export function ImportAuditCorrectionTab({
     { key: 'CLEAN', label: 'سليمة', value: totals.clean, cls: 'border-slate-200 bg-slate-50 text-slate-700' },
   ];
 
+  const renderItemDetailsPanel = (itemId: string) => {
+    const details = detailsCache[itemId];
+    const isLoading = detailsLoadingId === itemId;
+    if (isLoading) {
+      return (
+        <div className="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 text-xs text-indigo-800" data-testid={`import-audit-details-loading-${itemId}`}>
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <span>جارٍ تحميل تفاصيل الفروقات والأثر…</span>
+        </div>
+      );
+    }
+    if (!details) {
+      return (
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+          تعذّر عرض تفاصيل الخامة.
+        </div>
+      );
+    }
+    return (
+      <div className="space-y-2.5 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 text-xs" data-testid={`import-audit-details-panel-${itemId}`}>
+        {details.skipReason && (
+          <div className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-950">
+            ملاحظة الأهلية: {details.skipReason}
+          </div>
+        )}
+        {details.itemRow && (
+          <div className="rounded-lg border border-teal-200 bg-white p-2.5" data-testid={`import-audit-details-itemrow-${itemId}`}>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-teal-900">اختلاف هوية الخامة (صف مستقل)</span>
+              <span className="rounded bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-900">{details.itemRow.reasonText}</span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-2">
+              <div>
+                <span className="text-slate-500">عند الاستيراد: </span>
+                <b>{details.itemRow.origName || '—'}</b>{' '}
+                <span className="font-mono text-slate-700" dir="ltr">{details.itemRow.origCode || '—'}</span>
+              </div>
+              <div>
+                <span className="text-slate-500">الحالي بالنظام: </span>
+                <b>{details.itemRow.curName || '—'}</b>{' '}
+                <span className="font-mono text-slate-700" dir="ltr">{details.itemRow.curCode || '—'}</span>
+              </div>
+            </div>
+          </div>
+        )}
+        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+          <table className="w-full min-w-[780px] text-right text-[11px]" data-testid={`import-audit-details-table-${itemId}`}>
+            <thead className="bg-slate-100 text-slate-700">
+              <tr>
+                <th className="p-2">عند الاستيراد</th>
+                <th className="p-2">الحالي</th>
+                <th className="p-2">سيصبح</th>
+                <th className="p-2">الأتواب / م / كغ</th>
+                <th className="p-2">أثر الشجرة</th>
+                <th className="p-2">أثر الكارتيلة</th>
+                <th className="p-2">السبب</th>
+              </tr>
+            </thead>
+            <tbody>
+              {details.rows.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="p-3 text-center text-slate-500">لا توجد صفوف ألوان نشطة للعرض.</td>
+                </tr>
+              ) : details.rows.map((dr) => (
+                <tr key={dr.rowKey} className="border-t border-slate-100 align-top">
+                  <td className="p-2">
+                    {dr.original.hasSource ? (
+                      <div>
+                        <span className="font-medium text-teal-900">{dr.original.name || '—'}</span>{' '}
+                        <span className="font-mono text-teal-800" dir="ltr">{dr.original.code || '—'}</span>
+                      </div>
+                    ) : (
+                      <span className="text-slate-400">غير متوفر</span>
+                    )}
+                  </td>
+                  <td className="p-2">
+                    <div>
+                      <b>{dr.current.name || '—'}</b>{' '}
+                      <span className="font-mono text-slate-600" dir="ltr">{dr.current.code || '—'}</span>
+                    </div>
+                  </td>
+                  <td className="p-2">
+                    <div>
+                      <b className="text-indigo-900">{dr.willBecome.name || '—'}</b>{' '}
+                      <span className="font-mono font-bold text-indigo-800" dir="ltr">{dr.willBecome.code || '—'}</span>
+                    </div>
+                  </td>
+                  <td className="p-2 whitespace-nowrap">
+                    <div><b>{dr.rolls}</b> توب</div>
+                    <div className="text-slate-600">{fmt(dr.meters)} م · {fmt(dr.kg)} كغ</div>
+                  </td>
+                  <td className="p-2 text-slate-700">{dr.treeEffect}</td>
+                  <td className="p-2 text-slate-700">{dr.cartelaEffect}</td>
+                  <td className="p-2">
+                    <div className="font-medium text-slate-800">{dr.reasonText}</div>
+                    {dr.isShared && (
+                      <span className="mt-0.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">مشترك</span>
+                    )}
+                    {dr.manualCorrection && (
+                      <div className="mt-0.5 inline-block rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-bold text-violet-900">
+                        سبق تصحيحها يدوياً ({dr.manualCorrection.at.slice(0, 10)} — {dr.manualCorrection.userName})
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-3 text-sm" dir="rtl" data-testid="import-audit-tab">
       {/* Header info */}
@@ -330,7 +487,7 @@ export function ImportAuditCorrectionTab({
       </div>
 
       {/* Filter Bar */}
-      <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-white p-2.5 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-white p-2.5 sm:grid-cols-2 lg:grid-cols-6">
         <label className="relative flex items-center lg:col-span-2">
           <Search className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-slate-400" />
           <input
@@ -363,6 +520,20 @@ export function ImportAuditCorrectionTab({
           {(Object.keys(CONFLICT_TYPE_LABEL) as ImportAuditConflictType[]).map((ct) => (
             <option key={ct} value={ct}>
               {CONFLICT_TYPE_LABEL[ct]} ({conflictTypeCounts[ct] ?? 0})
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={reasonFilter}
+          onChange={(e) => setReasonFilter(e.target.value as ImportAuditReasonCode | '')}
+          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+          data-testid="import-audit-reason-filter"
+        >
+          <option value="">كل الأسباب</option>
+          {(Object.keys(AUDIT_REASON_LABELS) as ImportAuditReasonCode[]).map((rc) => (
+            <option key={rc} value={rc}>
+              {AUDIT_REASON_LABELS[rc]} ({reasonCounts[rc] ?? 0})
             </option>
           ))}
         </select>
@@ -473,154 +644,176 @@ export function ImportAuditCorrectionTab({
                   const st = STATUS_BADGE[item.auditStatus];
                   const stageBadge = STAGE_LABEL(item.stage);
                   const checked = selectedIds.has(item.itemId);
+                  const isExp = expandedItemId === item.itemId;
                   return (
-                    <tr
-                      key={item.itemId}
-                      className={`border-b border-slate-100 align-top transition hover:bg-slate-50 ${checked ? 'bg-indigo-50/50' : ''}`}
-                      data-testid={`import-audit-row-${item.itemId}`}
-                    >
-                      <td className="p-2.5 text-center">
-                        {canApprove && item.canBatchCorrect ? (
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleSelect(item.itemId)}
-                            title={item.batchPlanSummary ?? 'مؤهل للتصحيح الجماعي'}
-                            data-testid={`import-audit-check-${item.itemId}`}
-                          />
-                        ) : (
-                          <span className="text-slate-300">—</span>
-                        )}
-                      </td>
-                      <td className="p-2.5">
-                        <div className="font-bold text-slate-900">{item.itemName}</div>
-                        <div className="font-mono text-[11px] text-slate-500" dir="ltr">{item.itemCode}</div>
-                        {!item.hasImportSource && (
-                          <span className="mt-0.5 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
-                            بلا مرجع استيراد
-                          </span>
-                        )}
-                        {item.hasMissingColorData && (
-                          <span
-                            className="mt-0.5 mr-1 inline-block rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-800"
-                            title={item.missingColorReasons.join(' · ')}
-                            data-testid={`import-audit-missing-${item.itemId}`}
-                          >
-                            بيانات ناقصة ({item.missingColorDataCount})
-                          </span>
-                        )}
-                        {item.canBatchCorrect && (
-                          <div className="mt-1 inline-block rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800" data-testid={`import-audit-eligible-${item.itemId}`}>
-                            مؤهل للتصحيح الجماعي
-                          </div>
-                        )}
-                        {!item.canBatchCorrect && item.batchExcludeReason && (
-                          <div
-                            className={`mt-1 max-w-[280px] break-words rounded border px-1.5 py-0.5 text-[10px] leading-relaxed ${
-                              item.batchExcludeKind === 'MISSING_DATA'
-                                ? 'border-rose-200 bg-rose-50 text-rose-900'
-                                : item.batchExcludeKind === 'UNTRUSTED_SOURCE'
-                                  ? 'border-amber-200 bg-amber-50 text-amber-900'
-                                  : 'border-orange-200 bg-orange-50 text-orange-900'
-                            }`}
-                            data-testid={`import-audit-exclude-${item.itemId}`}
-                          >
-                            مستبعد من الجماعي: {item.batchExcludeReason}
-                          </div>
-                        )}
-                      </td>
-                      <td className="p-2.5 whitespace-nowrap">
-                        <span className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold ${stageBadge.cls}`}>
-                          {stageBadge.text}
-                        </span>
-                      </td>
-                      <td className="p-2.5 whitespace-nowrap">
-                        <b>{item.colorCount}</b>
-                        {item.emptyDefCount > 0 && (
-                          <div className="text-[10px] text-sky-700">فارغ: {item.emptyDefCount}</div>
-                        )}
-                      </td>
-                      <td className="p-2.5 max-w-[260px]">
-                        {item.conflictCount === 0 ? (
-                          <span className="text-slate-400">0</span>
-                        ) : (
-                          <div className="space-y-1">
-                            <span className="inline-block rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-extrabold text-red-800">
-                              {item.conflictCount} تعارض
+                    <Fragment key={item.itemId}>
+                      <tr
+                        className={`border-b border-slate-100 align-top transition hover:bg-slate-50 ${checked ? 'bg-indigo-50/50' : ''}`}
+                        data-testid={`import-audit-row-${item.itemId}`}
+                      >
+                        <td className="p-2.5 text-center">
+                          {canApprove && item.canBatchCorrect ? (
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleSelect(item.itemId)}
+                              title={item.batchPlanSummary ?? 'مؤهل للتصحيح الجماعي'}
+                              data-testid={`import-audit-check-${item.itemId}`}
+                            />
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
+                        </td>
+                        <td className="p-2.5">
+                          <div className="font-bold text-slate-900">{item.itemName}</div>
+                          <div className="font-mono text-[11px] text-slate-500" dir="ltr">{item.itemCode}</div>
+                          {!item.hasImportSource && (
+                            <span className="mt-0.5 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
+                              بلا مرجع استيراد
                             </span>
+                          )}
+                          {item.hasMissingColorData && (
+                            <span
+                              className="mt-0.5 mr-1 inline-block rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-800"
+                              title={item.missingColorReasons.join(' · ')}
+                              data-testid={`import-audit-missing-${item.itemId}`}
+                            >
+                              بيانات ناقصة ({item.missingColorDataCount})
+                            </span>
+                          )}
+                          {item.canBatchCorrect && (
+                            <div className="mt-1 inline-block rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800" data-testid={`import-audit-eligible-${item.itemId}`}>
+                              مؤهل للتصحيح الجماعي
+                            </div>
+                          )}
+                          {!item.canBatchCorrect && item.batchExcludeReason && (
+                            <div
+                              className={`mt-1 max-w-[280px] break-words rounded border px-1.5 py-0.5 text-[10px] leading-relaxed ${
+                                item.batchExcludeKind === 'MANUAL_CORRECTED'
+                                  ? 'border-violet-200 bg-violet-50 font-medium text-violet-900'
+                                  : item.batchExcludeKind === 'MISSING_DATA'
+                                    ? 'border-rose-200 bg-rose-50 text-rose-900'
+                                    : item.batchExcludeKind === 'UNTRUSTED_SOURCE'
+                                      ? 'border-amber-200 bg-amber-50 text-amber-900'
+                                      : 'border-orange-200 bg-orange-50 text-orange-900'
+                              }`}
+                              data-testid={`import-audit-exclude-${item.itemId}`}
+                            >
+                              مستبعد من الجماعي: {item.batchExcludeReason}
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-2.5 whitespace-nowrap">
+                          <span className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold ${stageBadge.cls}`}>
+                            {stageBadge.text}
+                          </span>
+                        </td>
+                        <td className="p-2.5 whitespace-nowrap">
+                          <b>{item.colorCount}</b>
+                          {item.emptyDefCount > 0 && (
+                            <div className="text-[10px] text-sky-700">فارغ: {item.emptyDefCount}</div>
+                          )}
+                        </td>
+                        <td className="p-2.5 max-w-[260px]">
+                          {item.conflictCount === 0 ? (
+                            <span className="text-slate-400">0</span>
+                          ) : (
+                            <div className="space-y-1">
+                              <span className="inline-block rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-extrabold text-red-800">
+                                {item.conflictCount} تعارض
+                              </span>
+                              <div className="flex flex-wrap gap-1">
+                                {item.conflictTypes.map((ct) => (
+                                  <span
+                                    key={ct}
+                                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                      ct === 'CONFLICTING_IMPORT_SOURCES'
+                                        ? 'bg-amber-100 text-amber-900'
+                                        : ct === 'MISSING_COLOR_DATA'
+                                          ? 'bg-rose-100 text-rose-900'
+                                          : 'bg-slate-100 text-slate-700'
+                                    }`}
+                                  >
+                                    {CONFLICT_TYPE_LABEL[ct]}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-2.5 whitespace-nowrap">
+                          <div>
+                            <b>{item.rollCount}</b> توب
+                            {item.reservedRolls > 0 && <span className="text-amber-700"> (محجوز: {item.reservedRolls})</span>}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {fmt(item.meters)} م · {fmt(item.kg)} كغ
+                          </div>
+                        </td>
+                        <td className="p-2.5 whitespace-nowrap">
+                          {item.sharedColorCount > 0 ? (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                              <AlertTriangle className="h-2.5 w-2.5" /> {item.sharedColorCount}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">0</span>
+                          )}
+                        </td>
+                        <td className="p-2.5">
+                          {item.linkedCartelas.length > 0 ? (
                             <div className="flex flex-wrap gap-1">
-                              {item.conflictTypes.map((ct) => (
-                                <span
-                                  key={ct}
-                                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                    ct === 'CONFLICTING_IMPORT_SOURCES'
-                                      ? 'bg-amber-100 text-amber-900'
-                                      : ct === 'MISSING_COLOR_DATA'
-                                        ? 'bg-rose-100 text-rose-900'
-                                        : 'bg-slate-100 text-slate-700'
-                                  }`}
-                                >
-                                  {CONFLICT_TYPE_LABEL[ct]}
+                              {item.linkedCartelas.map((c) => (
+                                <span key={c.id} className="rounded border border-purple-200 bg-purple-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-purple-800" dir="ltr">
+                                  #{c.serialNo}{c.approved ? ' ✓' : ''}
                                 </span>
                               ))}
                             </div>
-                          </div>
-                        )}
-                      </td>
-                      <td className="p-2.5 whitespace-nowrap">
-                        <div>
-                          <b>{item.rollCount}</b> توب
-                          {item.reservedRolls > 0 && <span className="text-amber-700"> (محجوز: {item.reservedRolls})</span>}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {fmt(item.meters)} م · {fmt(item.kg)} كغ
-                        </div>
-                      </td>
-                      <td className="p-2.5 whitespace-nowrap">
-                        {item.sharedColorCount > 0 ? (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
-                            <AlertTriangle className="h-2.5 w-2.5" /> {item.sharedColorCount}
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="p-2.5">
+                          <span className={`inline-block whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold ${st.cls}`}>
+                            {st.label}
                           </span>
-                        ) : (
-                          <span className="text-slate-400">0</span>
-                        )}
-                      </td>
-                      <td className="p-2.5">
-                        {item.linkedCartelas.length > 0 ? (
-                          <div className="flex flex-wrap gap-1">
-                            {item.linkedCartelas.map((c) => (
-                              <span key={c.id} className="rounded border border-purple-200 bg-purple-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-purple-800" dir="ltr">
-                                #{c.serialNo}{c.approved ? ' ✓' : ''}
-                              </span>
-                            ))}
+                          {item.approvedDecision && (
+                            <div className="mt-1 max-w-[160px] text-[10px] text-emerald-800">
+                              {fmtDateTime(new Date(item.approvedDecision.decidedAt))}
+                              <div className="truncate text-slate-500" title={item.approvedDecision.reason}>{item.approvedDecision.reason}</div>
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-2.5 whitespace-nowrap text-left">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void toggleItemDetails(item.itemId)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                              data-testid={`import-audit-details-btn-${item.itemId}`}
+                            >
+                              {isExp ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                              <span>تفاصيل</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActiveItemId(item.itemId)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-700"
+                              data-testid={`import-audit-review-${item.itemId}`}
+                            >
+                              <Layers className="h-3 w-3" />
+                              <span>مراجعة وتصحيح</span>
+                            </button>
                           </div>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
-                      </td>
-                      <td className="p-2.5">
-                        <span className={`inline-block whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold ${st.cls}`}>
-                          {st.label}
-                        </span>
-                        {item.approvedDecision && (
-                          <div className="mt-1 max-w-[160px] text-[10px] text-emerald-800">
-                            {fmtDateTime(new Date(item.approvedDecision.decidedAt))}
-                            <div className="truncate text-slate-500" title={item.approvedDecision.reason}>{item.approvedDecision.reason}</div>
-                          </div>
-                        )}
-                      </td>
-                      <td className="p-2.5 whitespace-nowrap text-left">
-                        <button
-                          type="button"
-                          onClick={() => setActiveItemId(item.itemId)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-700"
-                          data-testid={`import-audit-review-${item.itemId}`}
-                        >
-                          <Layers className="h-3 w-3" />
-                          <span>مراجعة وتصحيح</span>
-                        </button>
-                      </td>
-                    </tr>
+                        </td>
+                      </tr>
+                      {isExp && (
+                        <tr className="border-b border-indigo-200 bg-indigo-50/20">
+                          <td colSpan={10} className="p-2.5">
+                            {renderItemDetailsPanel(item.itemId)}
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -686,11 +879,13 @@ export function ImportAuditCorrectionTab({
                   {!item.canBatchCorrect && item.batchExcludeReason && (
                     <div
                       className={`break-words rounded border px-2 py-1 text-[10px] leading-relaxed ${
-                        item.batchExcludeKind === 'MISSING_DATA'
-                          ? 'border-rose-200 bg-rose-50 text-rose-900'
-                          : item.batchExcludeKind === 'UNTRUSTED_SOURCE'
-                            ? 'border-amber-200 bg-amber-50 text-amber-900'
-                            : 'border-orange-200 bg-orange-50 text-orange-900'
+                        item.batchExcludeKind === 'MANUAL_CORRECTED'
+                          ? 'border-violet-200 bg-violet-50 font-medium text-violet-900'
+                          : item.batchExcludeKind === 'MISSING_DATA'
+                            ? 'border-rose-200 bg-rose-50 text-rose-900'
+                            : item.batchExcludeKind === 'UNTRUSTED_SOURCE'
+                              ? 'border-amber-200 bg-amber-50 text-amber-900'
+                              : 'border-orange-200 bg-orange-50 text-orange-900'
                       }`}
                     >
                       مستبعد من الجماعي: {item.batchExcludeReason}
@@ -714,14 +909,25 @@ export function ImportAuditCorrectionTab({
                     </div>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveItemId(item.itemId)}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700"
-                  >
-                    <Layers className="h-3.5 w-3.5" />
-                    <span>مراجعة وتصحيح</span>
-                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void toggleItemDetails(item.itemId)}
+                      className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                    >
+                      {expandedItemId === item.itemId ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                      <span>تفاصيل</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveItemId(item.itemId)}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+                    >
+                      <Layers className="h-3.5 w-3.5" />
+                      <span>مراجعة وتصحيح</span>
+                    </button>
+                  </div>
+                  {expandedItemId === item.itemId && renderItemDetailsPanel(item.itemId)}
                 </div>
               );
             })}

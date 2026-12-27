@@ -97,6 +97,19 @@ export function CartelaBulkColorModal({
   const [showAllBarcodes, setShowAllBarcodes] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reqKey, setReqKey] = useState(newKey);
+  const [showDisabled, setShowDisabled] = useState(false);
+  const [lastApplyResult, setLastApplyResult] = useState<{
+    rolls: number;
+    treeNodesUpdated: number;
+    cartelaColorsUpdated: number;
+    cartelaColorsAdded: number;
+    cartelaColorsDeleted: number;
+    cartelaRelinked: number;
+    variantsDeactivated: number;
+    isolatedColorsCount: number;
+    remainingConflicts: number;
+    remainingConflictDetails: Array<{ rowKey: string; label: string; conflicts: string[] }>;
+  } | null>(null);
 
   const canApply = Boolean(perm.approveBulk);
   const canPreview = Boolean(perm.audit || perm.edit || perm.approveBulk);
@@ -118,7 +131,10 @@ export function CartelaBulkColorModal({
   const load = useCallback(async (background = false, explicitItemId?: string | null) => {
     setErr('');
     if (background) setRefreshing(true);
-    else setLoading(true);
+    else {
+      setLoading(true);
+      setLastApplyResult(null);
+    }
     try {
       const targetItem = explicitItemId !== undefined ? explicitItemId : pickedItemId;
       const res = isItemMode && propItemId
@@ -188,9 +204,18 @@ export function CartelaBulkColorModal({
     [data, drafts, itemIdentityChanged],
   );
 
+  const isDisabledRow = (r: BulkColorRow) =>
+    r.sourceKind === 'EMPTY_VARIANT' && r.variantActive === false && !r.tree && !r.cartela;
+
+  const disabledCount = useMemo(
+    () => (data?.rows ?? []).filter(isDisabledRow).length,
+    [data],
+  );
+
   const visibleRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = (data?.rows ?? []).filter((r) => {
+      if (!showDisabled && isDisabledRow(r)) return false;
       if (filter === 'CONFLICTS' && !r.conflicts.length) return false;
       if (filter === 'SHARED' && !r.isShared) return false;
       if (filter === 'EMPTY' && !r.isEmpty) return false;
@@ -213,7 +238,7 @@ export function CartelaBulkColorModal({
       colorSort,
       (r) => r.rowKey,
     );
-  }, [data, filter, search, drafts, colorSort]);
+  }, [data, filter, search, drafts, colorSort, showDisabled]);
 
   const fillFrom = (mode: 'CARTELA' | 'TREE' | 'ORIGINAL') => {
     if (!data) return;
@@ -223,6 +248,7 @@ export function CartelaBulkColorModal({
       const next = { ...prev };
       let touched = 0;
       let skippedConflict = 0;
+      let skippedManual = 0;
       for (const r of data.rows) {
         const cur = next[r.rowKey];
         if (!cur) continue;
@@ -233,6 +259,10 @@ export function CartelaBulkColorModal({
           next[r.rowKey] = { ...cur, targetName: r.tree.name, targetCode: r.tree.code };
           touched += 1;
         } else if (mode === 'ORIGINAL' && r.originalImport.hasSource) {
+          if (r.manualCorrection) {
+            skippedManual += 1;
+            continue;
+          }
           if (r.originalImport.hasConflictingSources || r.originalImport.entries.length !== 1) {
             skippedConflict += 1;
             continue;
@@ -244,10 +274,14 @@ export function CartelaBulkColorModal({
           }
         }
       }
+      const skipParts: string[] = [];
+      if (skippedManual > 0) skipParts.push(`تُخطّيت ${skippedManual} صفوف سبق تصحيحها يدوياً`);
+      if (skippedConflict > 0) skipParts.push(`تُخطّيت ${skippedConflict} صفوف متعارضة المصدر`);
+      const skipSuffix = skipParts.length ? ` — ${skipParts.join('، ')}` : '';
       if (touched === 0) {
-        showToast({ type: 'info', message: skippedConflict > 0 ? `تُخطّيت ${skippedConflict} صفوف بسبب تعارض مصادر الاستيراد — راجعها يدوياً` : 'لا توجد صفوف مؤهّلة لهذه التعبئة' });
+        showToast({ type: 'info', message: skipParts.length ? skipParts.join('، ') : 'لا توجد صفوف مؤهّلة لهذه التعبئة' });
       } else {
-        showToast({ type: 'success', message: `تمت تعبئة ${touched} صفاً للمراجعة (لم يُحفظ شيء بعد)${skippedConflict > 0 ? ` — تُخطّيت ${skippedConflict} صفوف متعارضة المصدر` : ''}` });
+        showToast({ type: 'success', message: `تمت تعبئة ${touched} صفاً للمراجعة (لم يُحفظ شيء بعد)${skipSuffix}` });
       }
       return next;
     });
@@ -379,10 +413,37 @@ export function CartelaBulkColorModal({
             reason: reason.trim(),
             requestKey: reqKey,
           });
-      const s = res.summary ?? {};
+      const s = (res.summary ?? {}) as Record<string, unknown>;
+      const applySummary = {
+        rolls: Number(s.rolls ?? 0),
+        treeNodesUpdated: Number(s.treeNodesUpdated ?? 0),
+        cartelaColorsUpdated: Number(s.cartelaColorsUpdated ?? 0),
+        cartelaColorsAdded: Number(s.cartelaColorsAdded ?? 0),
+        cartelaColorsDeleted: Number(s.cartelaColorsDeleted ?? 0),
+        cartelaRelinked: Number(s.cartelaRelinked ?? 0),
+        variantsDeactivated: Number(s.variantsDeactivated ?? 0),
+        isolatedColorsCount: Number(s.isolatedColorsCount ?? 0),
+        remainingConflicts: Number(s.remainingConflicts ?? 0),
+        remainingConflictDetails: Array.isArray(s.remainingConflictDetails)
+          ? (s.remainingConflictDetails as Array<{ rowKey: string; label: string; conflicts: string[] }>)
+          : [],
+      };
+      setLastApplyResult(applySummary);
+      const parts = [
+        `${applySummary.rolls} توب`,
+        `${applySummary.treeNodesUpdated} عقدة شجرة`,
+        `${applySummary.cartelaColorsUpdated} لون كارتيلة محدّث`,
+        `${applySummary.cartelaColorsAdded} مضاف`,
+      ];
+      if (applySummary.cartelaColorsDeleted > 0) parts.push(`${applySummary.cartelaColorsDeleted} محذوف من الكارتيلة`);
+      if (applySummary.cartelaRelinked > 0) parts.push(`${applySummary.cartelaRelinked} إعادة ربط كارتيلة`);
+      if (applySummary.variantsDeactivated > 0) parts.push(`${applySummary.variantsDeactivated} معطّل`);
+      if (applySummary.isolatedColorsCount > 0) parts.push(`عزل ${applySummary.isolatedColorsCount} مشترك`);
       showToast({
-        type: 'success',
-        message: `تم اعتماد التصحيح الجماعي (${s.rolls ?? 0} توب · ${s.treeNodesUpdated ?? 0} عقدة شجرة · ${s.cartelaColorsUpdated ?? 0} لون كارتيلة محدّث · ${s.cartelaColorsAdded ?? 0} مضاف${s.isolatedColorsCount ? ` · عزل ${s.isolatedColorsCount} مشترك` : ''}) — قابل للتراجع من سجل العمليات`,
+        type: applySummary.remainingConflicts > 0 ? 'info' : 'success',
+        message: applySummary.remainingConflicts > 0
+          ? `تم تنفيذ التصحيح (${parts.join(' · ')}) وبقي ${applySummary.remainingConflicts} تعارض`
+          : `تم اعتماد التصحيح الجماعي (${parts.join(' · ')}) — قابل للتراجع من سجل العمليات`,
       });
       setReason('');
       await onApplied();
@@ -536,14 +597,85 @@ export function CartelaBulkColorModal({
               )}
 
               {data.approvedDecision && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-50 p-2 text-xs text-emerald-900" data-testid="bulk-approved-decision-banner">
-                  <div className="flex items-center gap-1.5">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span>
-                      <b>قرار تصحيح معتمد سابقاً</b> — السبب: «{data.approvedDecision.reason}».
-                      البيانات الأصلية عند الاستيراد محفوظة أدناه للمقارنة فقط ولن يُعاد فتح التعارض ما لم يظهر اختلاف جديد.
-                    </span>
+                data.totals.conflicts === 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-50 p-2.5 text-xs text-emerald-900" data-testid="bulk-approved-decision-banner">
+                    <div className="flex items-center gap-1.5">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      <span>
+                        <b>قرار تصحيح معتمد سابقاً</b> — السبب: «{data.approvedDecision.reason}».
+                        صفر تعارضات حالياً؛ البيانات الأصلية عند الاستيراد محفوظة أدناه للمقارنة فقط.
+                      </span>
+                    </div>
                   </div>
+                ) : (
+                  <div className="space-y-1.5 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950" data-testid="bulk-approved-decision-banner">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-bold">
+                        <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+                        <span>اعتُمد سابقاً وبقي {data.totals.conflicts} تعارض</span>
+                      </div>
+                      <span className="text-[11px] text-amber-800">السبب السابق: «{data.approvedDecision.reason}» — إعادة التصحيح متاحة</span>
+                    </div>
+                    <ul className="list-disc space-y-0.5 pr-5 text-[11px] text-amber-900">
+                      {data.rows.filter((r) => r.conflicts.length > 0).map((r) => (
+                        <li key={r.rowKey}>
+                          <b>{r.defaultTargetName || '—'}</b>{' '}
+                          {r.defaultTargetCode ? <span className="font-mono" dir="ltr">{r.defaultTargetCode}</span> : null}
+                          {': '}
+                          {r.conflicts.join(' · ')}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )
+              )}
+
+              {lastApplyResult && (
+                <div
+                  className={`space-y-1.5 rounded-lg border p-2.5 text-xs ${
+                    lastApplyResult.remainingConflicts === 0
+                      ? 'border-emerald-300 bg-emerald-50/80 text-emerald-950'
+                      : 'border-amber-300 bg-amber-50/80 text-amber-950'
+                  }`}
+                  data-testid="bulk-last-apply-result"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-bold">
+                      {lastApplyResult.remainingConflicts === 0
+                        ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                        : <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />}
+                      <span>نتيجة آخر اعتماد (قابل للتراجع من سجل العمليات)</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLastApplyResult(null)}
+                      className="text-[11px] underline opacity-75 hover:opacity-100"
+                    >
+                      إخفاء
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[11px]">
+                    <span className="rounded bg-white/80 px-2 py-0.5">أتواب: <b>{lastApplyResult.rolls}</b></span>
+                    <span className="rounded bg-white/80 px-2 py-0.5">شجرة: <b>{lastApplyResult.treeNodesUpdated}</b></span>
+                    <span className="rounded bg-white/80 px-2 py-0.5">كارتيلة محدّث: <b>{lastApplyResult.cartelaColorsUpdated}</b></span>
+                    <span className="rounded bg-white/80 px-2 py-0.5">مضاف: <b>{lastApplyResult.cartelaColorsAdded}</b></span>
+                    <span className="rounded bg-white/80 px-2 py-0.5">محذوف من الكارتيلة: <b>{lastApplyResult.cartelaColorsDeleted}</b></span>
+                    <span className="rounded bg-white/80 px-2 py-0.5">إعادة ربط: <b>{lastApplyResult.cartelaRelinked}</b></span>
+                    <span className="rounded bg-white/80 px-2 py-0.5">معطّل: <b>{lastApplyResult.variantsDeactivated}</b></span>
+                    <span className="rounded bg-white/80 px-2 py-0.5">معزول: <b>{lastApplyResult.isolatedColorsCount}</b></span>
+                  </div>
+                  {lastApplyResult.remainingConflicts === 0 ? (
+                    <div className="text-[11px] font-bold text-emerald-800">المتبقي: 0 تعارضات — الخامة متطابقة بالكامل.</div>
+                  ) : (
+                    <div className="space-y-0.5 text-[11px] text-amber-900">
+                      <div className="font-bold">المتبقي: {lastApplyResult.remainingConflicts} تعارض:</div>
+                      <ul className="list-disc space-y-0.5 pr-5">
+                        {lastApplyResult.remainingConflictDetails.map((d) => (
+                          <li key={d.rowKey}><b>{d.label}</b>: {d.conflicts.join(' · ')}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -662,6 +794,15 @@ export function CartelaBulkColorModal({
                     data-testid="bulk-search"
                   />
                   <ColorSortSelect value={colorSort} onChange={setColorSort} />
+                  <label className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={showDisabled}
+                      onChange={(e) => setShowDisabled(e.target.checked)}
+                      data-testid="bulk-show-disabled"
+                    />
+                    <span>إظهار المعطّل ({disabledCount})</span>
+                  </label>
                 </div>
               </div>
 
@@ -718,7 +859,7 @@ export function CartelaBulkColorModal({
                             data-testid={`bulk-row-${r.rowKey}`}
                           >
                             <td className="p-2">
-                              {r.originalImport.hasConflictingSources ? (
+                                {r.originalImport.hasConflictingSources ? (
                                 <div className="space-y-0.5">
                                   <div className="font-medium text-amber-900">{r.originalImport.label || 'تعارض مصادر'}</div>
                                   <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900" data-testid={`bulk-conflict-src-${r.rowKey}`}>
@@ -728,6 +869,15 @@ export function CartelaBulkColorModal({
                               ) : r.originalImport.hasSource
                                 ? <div className="font-medium text-teal-900">{r.originalImport.label}</div>
                                 : <span className="text-slate-400">غير متوفر</span>}
+                              {r.manualCorrection && (
+                                <div
+                                  className="mt-1 inline-flex items-center gap-0.5 rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-bold text-violet-900"
+                                  title={r.manualCorrection.reason || undefined}
+                                  data-testid={`bulk-manual-badge-${r.rowKey}`}
+                                >
+                                  سبق تصحيحها يدوياً ({r.manualCorrection.at.slice(0, 10)} — {r.manualCorrection.userName})
+                                </div>
+                              )}
                             </td>
                             <td className="p-2">
                               {r.tree
@@ -807,7 +957,7 @@ export function CartelaBulkColorModal({
                                     onChange={(e) => updateDraft(r.rowKey, { deactivateEmpty: e.target.checked, addToCartela: false })}
                                     data-testid={`bulk-deactivate-${r.rowKey}`}
                                   />
-                                  <span>تعطيل الفارغ</span>
+                                  <span>تعطيل وحذف</span>
                                 </label>
                               )}
                               {r.isShared && (
@@ -878,6 +1028,11 @@ export function CartelaBulkColorModal({
                               </span>
                             ) : r.originalImport.hasSource ? r.originalImport.label : <span className="text-slate-400">غير متوفر</span>}
                           </div>
+                          {r.manualCorrection && (
+                            <div className="mt-1 inline-flex items-center gap-0.5 rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-bold text-violet-900">
+                              سبق تصحيحها يدوياً ({r.manualCorrection.at.slice(0, 10)} — {r.manualCorrection.userName})
+                            </div>
+                          )}
                         </div>
                         <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${ROW_STATUS_CLS[r.status]}`}>{r.statusLabel}</span>
                       </div>
@@ -916,7 +1071,7 @@ export function CartelaBulkColorModal({
                           <label className="inline-flex items-center gap-1"><input type="checkbox" checked={d.addToCartela} disabled={!canApply || d.deactivateEmpty} onChange={(e) => updateDraft(r.rowKey, { addToCartela: e.target.checked })} /> إضافة للكارتيلة</label>
                         )}
                         {r.canDeactivateEmpty && (
-                          <label className="inline-flex items-center gap-1 text-red-800"><input type="checkbox" checked={d.deactivateEmpty} disabled={!canApply} onChange={(e) => updateDraft(r.rowKey, { deactivateEmpty: e.target.checked, addToCartela: false })} /> تعطيل الفارغ</label>
+                          <label className="inline-flex items-center gap-1 text-red-800"><input type="checkbox" checked={d.deactivateEmpty} disabled={!canApply} onChange={(e) => updateDraft(r.rowKey, { deactivateEmpty: e.target.checked, addToCartela: false })} /> تعطيل وحذف</label>
                         )}
                         {r.isShared && (
                           <label className="inline-flex items-center gap-1 text-amber-900"><input type="checkbox" checked={d.isolateShared} disabled={!canApply || d.deactivateEmpty} onChange={(e) => updateDraft(r.rowKey, { isolateShared: e.target.checked })} /> عزل حتى بدون تعديل</label>
@@ -1115,7 +1270,7 @@ export function CartelaBulkColorModal({
                       </div>
                     )}
 
-                    {(preview.cartelaUpdates.length > 0 || preview.cartelaAdditions.length > 0) && (
+                    {(preview.cartelaUpdates.length > 0 || preview.cartelaAdditions.length > 0 || (preview.cartelaDeletions?.length ?? 0) > 0 || (preview.cartelaRelinks?.length ?? 0) > 0) && (
                       <div className="rounded border border-purple-200 bg-purple-50/50 p-2 space-y-1">
                         <div className="font-bold text-purple-900">تغييرات الكارتيلات (الباركود المطبوع ثابت):</div>
                         {preview.cartelaUpdates.map((u) => (
@@ -1128,6 +1283,18 @@ export function CartelaBulkColorModal({
                           <div key={`${a.cartelaId}-${a.colorCode}`} className="text-emerald-800">
                             • إضافة لكارتيلة <b>{a.serialNo}</b>: <b>{a.nameAr} <span className="font-mono" dir="ltr">{a.colorCode}</span></b>{' '}
                             <span className="text-[10px] text-slate-600">(باركود جديد: <span className="font-mono" dir="ltr">{a.previewBarcode}</span>)</span>
+                          </div>
+                        ))}
+                        {(preview.cartelaRelinks ?? []).map((rl) => (
+                          <div key={`relink-${rl.cartelaColorId}`} className="text-indigo-800" data-testid={`bulk-preview-relink-${rl.cartelaColorId}`}>
+                            • إعادة ربط كارتيلة <b>{rl.serialNo}</b>: <b>{rl.nameAr} <span className="font-mono" dir="ltr">{rl.colorCode}</span></b> بالسجل المعزول{' '}
+                            <span className="text-[10px] text-slate-600">(باركود/اسم/كود ثابت: <span className="font-mono" dir="ltr">{rl.barcodeCode}</span>)</span>
+                          </div>
+                        ))}
+                        {(preview.cartelaDeletions ?? []).map((dl) => (
+                          <div key={`del-${dl.cartelaColorId}`} className="text-red-800" data-testid={`bulk-preview-delete-${dl.cartelaColorId}`}>
+                            • إزالة من كارتيلة <b>{dl.serialNo}</b>: {dl.nameAr} <span className="font-mono" dir="ltr">{dl.colorCode}</span>{' '}
+                            <span className="text-[10px] text-slate-600">(باركود: <span className="font-mono" dir="ltr">{dl.barcodeCode}</span> — محفوظ بالكامل للتراجع)</span>
                           </div>
                         ))}
                       </div>

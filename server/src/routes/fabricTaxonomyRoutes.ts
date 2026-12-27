@@ -18,9 +18,11 @@ import {
 } from '../services/cartelaBulkColorService.js';
 import {
   applyBatchImportAuditCorrection,
+  loadImportAuditItemDetails,
   previewBatchImportAuditCorrection,
   scanImportAuditItems,
   type ImportAuditConflictType,
+  type ImportAuditReasonCode,
 } from '../services/importAuditBulkService.js';
 
 export type TaxonomyAction = 'edit' | 'merge' | 'move' | 'delete' | 'audit' | 'audit_imports' | 'approve_bulk' | 'view_log' | 'undo';
@@ -267,6 +269,10 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
         'STOCK_TREE_CARTELA_DIFF', 'SHARED_OR_DUPLICATE_COLOR', 'EMPTY_DEF',
         'MISSING_IN_TREE_OR_CARTELA', 'CONFLICTING_IMPORT_SOURCES', 'MISSING_COLOR_DATA',
       ]).optional(),
+      reason: z.enum([
+        'ITEM_NAME_DIFF', 'ITEM_CODE_DIFF', 'COLOR_NAME_DIFF', 'COLOR_CODE_DIFF',
+        'COLOR_BOTH_DIFF', 'ISOLATE_ONLY', 'MISSING_IN_TREE', 'MISSING_IN_CARTELA', 'EMPTY_DEF',
+      ]).optional(),
       status: z.enum(['ALL', 'OPEN', 'MANUAL_REVIEW', 'MISSING_DATA', 'APPROVED_RESOLVED', 'REOPENED', 'CLEAN']).optional(),
       sort: z.enum(['conflicts', 'rolls', 'meters', 'name']).optional(),
     }).safeParse(req.query);
@@ -276,10 +282,20 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
         q: q.data.q,
         stage: q.data.stage,
         conflictType: (q.data.conflictType ?? '') as ImportAuditConflictType | '',
+        reason: (q.data.reason ?? '') as ImportAuditReasonCode | '',
         status: q.data.status,
         sort: q.data.sort,
       });
       return reply.send({ ok: true, data, permissions: importAuditPerms(req.user) });
+    } catch (e) { return fail(reply, e); }
+  });
+
+  app.get('/import-audit/items/:itemId/details', { preHandler: guard('audit_imports') }, async (req, reply) => {
+    const p = z.object({ itemId: uuid }).safeParse(req.params);
+    if (!p.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      const data = await loadImportAuditItemDetails(getPool() as never, req.user!.companyId, p.data.itemId);
+      return reply.send({ ok: true, data });
     } catch (e) { return fail(reply, e); }
   });
 
