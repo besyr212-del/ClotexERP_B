@@ -395,8 +395,90 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
 
 export async function listOperations(db: Db, companyId: string, limit = 100) {
   const r = await db.query(
-    `SELECT id, op_type, status, reason, user_id, summary, created_at, undone_at
-       FROM taxonomy_operations WHERE company_id=$1 ORDER BY created_at DESC LIMIT $2`, [companyId, limit]);
+    `SELECT o.id, o.op_type, o.status, o.reason, o.user_id, o.summary, o.created_at, o.undone_at,
+            COALESCE(NULLIF(btrim(u.full_name), ''), u.username) AS user_name,
+            ch.changes,
+            rc.roll_changes,
+            rc.roll_count
+       FROM taxonomy_operations o
+       LEFT JOIN users u ON u.id = o.user_id
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(jsonb_agg(
+           jsonb_build_object(
+             'entity_type', c.entity_type,
+             'entity_id', c.entity_id,
+             'entity_name', CASE c.entity_type
+               WHEN 'item' THEN fi.name
+               WHEN 'color' THEN COALESCE(NULLIF(fc.name_ar, ''), fc.name_tr)
+               WHEN 'category' THEN cat.name
+               ELSE NULL
+             END,
+             'entity_code', CASE c.entity_type
+               WHEN 'item' THEN COALESCE(NULLIF(fi.supplier_code, ''), CASE WHEN fi.internal_code ~* '^(IMP|AUTO)-' THEN NULL ELSE fi.internal_code END)
+               WHEN 'color' THEN COALESCE(NULLIF(fc.color_code, ''), fc.supplier_color_code)
+               WHEN 'category' THEN cat.code
+               ELSE NULL
+             END,
+             'before_data', c.before_data,
+             'after_data', c.after_data
+           ) ORDER BY c.id ASC
+         ), '[]'::jsonb) AS changes
+           FROM taxonomy_operation_changes c
+           LEFT JOIN fabric_items fi ON c.entity_type = 'item' AND fi.id = c.entity_id AND fi.company_id = o.company_id
+           LEFT JOIN fabric_colors fc ON c.entity_type = 'color' AND fc.id = c.entity_id AND (fc.company_id = o.company_id OR fc.company_id IS NULL)
+           LEFT JOIN fabric_categories cat ON c.entity_type = 'category' AND cat.id = c.entity_id AND cat.company_id = o.company_id
+          WHERE c.operation_id = o.id
+       ) ch ON true
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(jsonb_agg(
+           jsonb_build_object(
+             'rolls', grp.rolls,
+             'before_item_id', grp.before_item_id,
+             'before_item_name', grp.before_item_name,
+             'before_item_code', grp.before_item_code,
+             'after_item_id', grp.after_item_id,
+             'after_item_name', grp.after_item_name,
+             'after_item_code', grp.after_item_code,
+             'before_color_id', grp.before_color_id,
+             'before_color_name', grp.before_color_name,
+             'before_color_code', grp.before_color_code,
+             'after_color_id', grp.after_color_id,
+             'after_color_name', grp.after_color_name,
+             'after_color_code', grp.after_color_code
+           ) ORDER BY grp.rolls DESC
+         ), '[]'::jsonb) AS roll_changes,
+         COALESCE(SUM(grp.rolls), 0)::int AS roll_count
+         FROM (
+           SELECT r.before_item_id,
+                  bi.name AS before_item_name,
+                  COALESCE(NULLIF(bi.supplier_code, ''), CASE WHEN bi.internal_code ~* '^(IMP|AUTO)-' THEN NULL ELSE bi.internal_code END) AS before_item_code,
+                  r.after_item_id,
+                  ai.name AS after_item_name,
+                  COALESCE(NULLIF(ai.supplier_code, ''), CASE WHEN ai.internal_code ~* '^(IMP|AUTO)-' THEN NULL ELSE ai.internal_code END) AS after_item_code,
+                  r.before_color_id,
+                  COALESCE(NULLIF(bc.name_ar, ''), bc.name_tr) AS before_color_name,
+                  COALESCE(NULLIF(bc.color_code, ''), bc.supplier_color_code) AS before_color_code,
+                  r.after_color_id,
+                  COALESCE(NULLIF(ac.name_ar, ''), ac.name_tr) AS after_color_name,
+                  COALESCE(NULLIF(ac.color_code, ''), ac.supplier_color_code) AS after_color_code,
+                  count(*)::int AS rolls
+             FROM taxonomy_operation_rolls r
+             LEFT JOIN fabric_items bi ON bi.id = r.before_item_id AND bi.company_id = o.company_id
+             LEFT JOIN fabric_items ai ON ai.id = r.after_item_id AND ai.company_id = o.company_id
+             LEFT JOIN fabric_colors bc ON bc.id = r.before_color_id AND (bc.company_id = o.company_id OR bc.company_id IS NULL)
+             LEFT JOIN fabric_colors ac ON ac.id = r.after_color_id AND (ac.company_id = o.company_id OR ac.company_id IS NULL)
+            WHERE r.operation_id = o.id
+            GROUP BY r.before_item_id, bi.name, bi.supplier_code, bi.internal_code,
+                     r.after_item_id, ai.name, ai.supplier_code, ai.internal_code,
+                     r.before_color_id, bc.name_ar, bc.name_tr, bc.color_code, bc.supplier_color_code,
+                     r.after_color_id, ac.name_ar, ac.name_tr, ac.color_code, ac.supplier_color_code
+         ) grp
+       ) rc ON true
+      WHERE o.company_id = $1
+      ORDER BY o.created_at DESC
+      LIMIT $2`,
+    [companyId, limit],
+  );
   return r.rows;
 }
 

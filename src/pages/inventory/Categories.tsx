@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
 import { ColorSortSelect } from '../../components/cartela/ColorSortSelect';
-import { Check, ChevronLeft, Loader2, Maximize2, Minimize2, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { Check, ChevronLeft, Loader2, Maximize2, Minimize2, Pencil, Plus, RefreshCw, Search, ShieldCheck, Trash2, X } from 'lucide-react';
 import { usePermissions } from '../../hooks/usePermissions';
 import { usePromptDialog } from '../../components/common/PromptDialog';
 import {
@@ -85,8 +85,8 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
   const [searchParams] = useSearchParams();
   const urlFocusCategoryId = !embedded ? searchParams.get('focusCategoryId')?.trim() || null : null;
   const urlStageParam = !embedded ? searchParams.get('stage')?.trim() || '' : '';
-  const initialUrlStage: '' | 'RAW' | 'FINISHED' =
-    urlStageParam === 'RAW' || urlStageParam === 'FINISHED' ? urlStageParam : '';
+  const initialUrlStage: 'RAW' | 'FINISHED' =
+    urlStageParam === 'RAW' ? 'RAW' : 'FINISHED';
   const effectiveFocusCategoryId = focusCategoryId ?? urlFocusCategoryId;
   const { has } = usePermissions();
   const { ask, dialog } = usePromptDialog();
@@ -111,8 +111,8 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
   const [saveError, setSaveError] = useState<string | null>(null);
   const [quickInputs, setQuickInputs] = useState<Record<string, string>>({});
   const [autoSyncing, setAutoSyncing] = useState(false);
-  const [autoSyncTried, setAutoSyncTried] = useState(false);
   const [syncSummary, setSyncSummary] = useState<string | null>(null);
+  const [syncConfirmOpen, setSyncConfirmOpen] = useState(false);
 
   // التصنيف الداخلي (موسم/نمط): فلترة الشجرة دون تغيير المستويات الأربعة، وتصنيف الكود/الخامة المحددة دون فقد المسار
   const [seasonF, setSeasonF] = useState<FabricSeason | ''>('');
@@ -129,9 +129,9 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
     void getTreeClassification({ season: seasonF, patternId: patternF || undefined }).then(setClassif).catch(() => setClassif(null));
   }, [seasonF, patternF]);
 
-  // شجرتان مستقلتان: الكل / الخام / الجاهز (الجذر الجديد يُنشأ بمرحلة التبويب المختار)
-  const [stageTab, setStageTab] = useState<'' | 'RAW' | 'FINISHED'>(initialUrlStage);
-  const stageRef = useRef<'' | 'RAW' | 'FINISHED'>(initialUrlStage);
+  // 03-C: شجرتان منفصلتان تماماً: الخام أو الجاهز (لا عرض مختلط)
+  const [stageTab, setStageTab] = useState<'RAW' | 'FINISHED'>(initialUrlStage);
+  const stageRef = useRef<'RAW' | 'FINISHED'>(initialUrlStage);
   stageRef.current = stageTab;
   // الشجرة التشغيلية افتراضياً: بلا معطّل/مؤرشف/أكواد تقنية؛ التبديل لشاشة الإدارة فقط
   const [showInactive, setShowInactive] = useState(false);
@@ -258,13 +258,61 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
     }
   }, [ensureChildren, loadRoots, selectedPath]);
 
-  // داخل نافذة الكارتيلة أو عبر رابط ?focusCategoryId=: تحديد الخامة والكود المرتبطين تلقائياً بعد تحميل الجذور
+  // داخل نافذة الكارتيلة أو عبر رابط ?focusCategoryId=: تحديد مرحلة العقدة تلقائياً عند غياب stage ثم فتح المسار
   const focusedRef = useRef<string | null>(null);
+  const focusProbeRef = useRef<string | null>(null);
   useEffect(() => {
     if (!effectiveFocusCategoryId || initialLoading || focusedRef.current === effectiveFocusCategoryId) return;
-    focusedRef.current = effectiveFocusCategoryId;
-    void expandToCategory(effectiveFocusCategoryId);
-  }, [effectiveFocusCategoryId, initialLoading, expandToCategory]);
+    if (allCategoriesFlat.some((c) => c.id === effectiveFocusCategoryId)) {
+      focusedRef.current = effectiveFocusCategoryId;
+      void expandToCategory(effectiveFocusCategoryId);
+      return;
+    }
+    if (focusProbeRef.current === effectiveFocusCategoryId) {
+      focusedRef.current = effectiveFocusCategoryId;
+      void expandToCategory(effectiveFocusCategoryId);
+      return;
+    }
+    focusProbeRef.current = effectiveFocusCategoryId;
+    let cancelled = false;
+    void (async () => {
+      try {
+        if (!urlStageParam) {
+          const otherStage: 'RAW' | 'FINISHED' = stageRef.current === 'RAW' ? 'FINISHED' : 'RAW';
+          const otherList = await listCategories({ stage: otherStage, includeInactive: inactiveRef.current });
+          if (cancelled) return;
+          if (otherList.some((c) => c.id === effectiveFocusCategoryId)) {
+            setStageTab(otherStage);
+            return;
+          }
+          if (!inactiveRef.current) {
+            const [curAll, otherAll] = await Promise.all([
+              listCategories({ stage: stageRef.current, includeInactive: true }),
+              listCategories({ stage: otherStage, includeInactive: true }),
+            ]);
+            if (cancelled) return;
+            if (curAll.some((c) => c.id === effectiveFocusCategoryId)) {
+              setShowInactive(true);
+              return;
+            }
+            if (otherAll.some((c) => c.id === effectiveFocusCategoryId)) {
+              setShowInactive(true);
+              setStageTab(otherStage);
+              return;
+            }
+          }
+        }
+        if (cancelled) return;
+        focusedRef.current = effectiveFocusCategoryId;
+        await expandToCategory(effectiveFocusCategoryId);
+      } catch {
+        if (cancelled) return;
+        focusedRef.current = effectiveFocusCategoryId;
+        void expandToCategory(effectiveFocusCategoryId);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [effectiveFocusCategoryId, initialLoading, allCategoriesFlat, urlStageParam, expandToCategory]);
 
   const syncCategoriesFromImportedItems = useCallback(async () => {
     if (autoSyncing) return;
@@ -366,23 +414,21 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
       })
       .slice(0, 40);
   }, [allCategoriesFlat, byIdMap, search]);
-
-  useEffect(() => {
-    if (initialLoading || search.trim() || autoSyncing || autoSyncTried) return;
-    const roots = childrenCache[ROOT_KEY] ?? [];
-    if (roots.length > 0) return;
-    void (async () => {
-      setAutoSyncTried(true);
-      await syncCategoriesFromImportedItems();
-    })().catch(() => undefined);
-  }, [
-    autoSyncTried,
-    autoSyncing,
-    childrenCache,
-    initialLoading,
-    search.trim(),
-    syncCategoriesFromImportedItems,
-  ]);
+  const buildNodePath = useCallback((nodeId: string): string => {
+    const parts: string[] = [];
+    let cur = byIdMap.get(nodeId);
+    let guard = 0;
+    while (cur && guard < 8) {
+      const depth = depthFromRoot(cur.id, byIdMap);
+      const lvl = Math.min(4, depth + 1) as 1 | 2 | 3 | 4;
+      const label = categoryUiTitle(cur, lvl) || cur.name || cur.code;
+      if (label) parts.unshift(label);
+      cur = cur.parent_id ? byIdMap.get(cur.parent_id) : undefined;
+      guard += 1;
+    }
+    const prefix = stageTab === 'RAW' ? 'شجرة الخام' : 'شجرة الجاهز';
+    return `${prefix} / ${parts.join(' / ')}`;
+  }, [byIdMap, stageTab]);
 
   useEffect(() => {
     const id = pendingScrollId.current;
@@ -576,17 +622,43 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
             {t('pageSubtitlePrefix')} <strong>{t('levelMaterialName')}</strong> {t('pageSubtitleArrow')} <strong>{t('levelMaterialCode')}</strong> {t('pageSubtitleArrow')} <strong>{t('levelColor')}</strong> {t('pageSubtitleArrow')}{' '}
             <strong>{t('levelColorCode')}</strong>. {t('quickAddHint')}
           </p>
-          <div className="mt-3 inline-flex rounded-lg border border-slate-300 bg-white p-1 text-sm font-bold" data-testid="category-stage-tabs">
-            {([['', 'الكل'], ['RAW', 'شجرة الخام'], ['FINISHED', 'شجرة الجاهز']] as const).map(([v, label]) => (
-              <button key={v || 'all'} type="button" onClick={() => setStageTab(v)} className={`rounded-md px-3 py-1 ${stageTab === v ? 'bg-indigo-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>{label}</button>
-            ))}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-xl border border-[#E5E3EB] bg-white p-1 text-xs sm:text-sm font-bold shadow-xs" data-testid="category-stage-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={stageTab === 'FINISHED'}
+                onClick={() => setStageTab('FINISHED')}
+                className={`rounded-lg px-3.5 py-1 transition ${stageTab === 'FINISHED' ? 'bg-[#54349A] text-white shadow-xs' : 'text-slate-600 hover:bg-[#F8F8FA]'}`}
+              >
+                شجرة الجاهز
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={stageTab === 'RAW'}
+                onClick={() => setStageTab('RAW')}
+                className={`rounded-lg px-3.5 py-1 transition ${stageTab === 'RAW' ? 'bg-amber-700 text-white shadow-xs' : 'text-slate-600 hover:bg-[#F8F8FA]'}`}
+              >
+                شجرة الخام
+              </button>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+              الباركودات التاريخية محمية
+            </span>
+            <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 cursor-pointer" data-testid="category-show-inactive">
+              <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} className="accent-[#54349A]" />
+              إظهار المعطّل والمؤرشف
+            </label>
           </div>
-          <label className="mt-3 ms-3 inline-flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer" data-testid="category-show-inactive">
-            <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
-            إظهار المعطّل والمؤرشف (للإدارة فقط)
-          </label>
+          {stageTab === 'RAW' && (
+            <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-xs font-medium text-amber-900">
+              قماش خام: الشجرة منفصلة تماماً عن الجاهز، ولا يُختلَق كود لون تلقائياً للألوان الخام غير المكوَّدة.
+            </p>
+          )}
           {breadcrumb ? (
-            <p className="text-xs text-indigo-700 mt-2 bg-indigo-50 inline-block px-2 py-1 rounded-lg">
+            <p className="text-xs text-[#54349A] mt-2 bg-[#54349A]/[0.06] inline-block px-2.5 py-1 rounded-lg font-medium">
               {t('currentPathLabel', { path: breadcrumb })}
             </p>
           ) : null}
@@ -594,21 +666,20 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            onClick={() => {
-              void syncCategoriesFromImportedItems();
-            }}
+            onClick={() => setSyncConfirmOpen(true)}
             disabled={autoSyncing || !has('taxonomy.edit')}
-            className="px-3 py-2 rounded-lg text-sm font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 transition"
+            data-testid="categories-sync-btn"
+            className="px-3 py-2 rounded-lg text-xs sm:text-sm font-bold border border-[#E5E3EB] bg-white text-[#54349A] hover:bg-[#54349A]/[0.06] disabled:opacity-60 transition"
             title={t('syncFromMaterialsTitle')}
           >
-            {autoSyncing ? t('syncing') : t('syncFromMaterials')}
+            {autoSyncing ? t('syncing') : 'مزامنة (مع معاينة)'}
           </button>
           <button
             type="button"
             onClick={() => {
               void refreshKeepingPath();
             }}
-            className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition"
+            className="p-2 text-slate-500 hover:text-[#54349A] hover:bg-[#54349A]/[0.06] rounded-lg transition"
             title={t('refresh')}
           >
             <RefreshCw className="w-4 h-4" />
@@ -616,20 +687,21 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
           <button
             type="button"
             onClick={() => setFullscreen((v) => !v)}
-            className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition"
+            className="p-2 text-slate-500 hover:text-[#54349A] hover:bg-[#54349A]/[0.06] rounded-lg transition"
             title={fullscreen ? 'إنهاء ملء الشاشة (Esc)' : 'ملء الشاشة'}
             data-testid="category-fullscreen"
           >
             {fullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
-          <div className="relative max-w-xs">
+          <div className="relative w-full sm:w-auto max-w-xs">
             <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
             <input
               type="text"
+              data-testid="categories-search-input"
               placeholder={t('quickSearchPlaceholder')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="pr-9 pl-4 py-2 bg-white border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 w-56"
+              className="pr-9 pl-4 py-2 bg-white border border-[#E5E3EB] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#54349A]/20 focus:border-[#54349A] w-full sm:w-56"
             />
           </div>
         </div>
@@ -648,12 +720,12 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
       )}
 
       {search.trim() ? (
-        <div className="shrink-0 rounded-xl border border-indigo-200 bg-indigo-50/50 overflow-hidden">
-          <div className="px-4 py-2 border-b border-indigo-100 flex justify-between items-center text-sm">
-            <span className="font-medium text-indigo-900">{t('searchResultsTitle')}</span>
-            <span className="text-indigo-600 text-xs">{t('resultsCount', { count: searchResults.length })}</span>
+        <div data-testid="categories-search-results" className="shrink-0 rounded-xl border border-[#54349A]/25 bg-[#54349A]/[0.03] overflow-hidden">
+          <div className="px-4 py-2 border-b border-[#E5E3EB] flex justify-between items-center text-sm">
+            <span className="font-bold text-[#242333]">{t('searchResultsTitle')} — بالمسار الكامل</span>
+            <span className="text-[#54349A] text-xs font-bold">{t('resultsCount', { count: searchResults.length })}</span>
           </div>
-          <div className="max-h-36 overflow-y-auto divide-y divide-indigo-100">
+          <div className="max-h-44 overflow-y-auto divide-y divide-[#E5E3EB]">
             {searchResults.length === 0 ? (
               <p className="p-4 text-sm text-slate-500 text-center">{t('noResults')}</p>
             ) : (
@@ -661,6 +733,7 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
                 const depth = depthFromRoot(r.id, byIdMap);
                 const level = Math.min(4, depth + 1) as 1 | 2 | 3 | 4;
                 const subtitle = categoryUiSubtitle(r, level);
+                const fullPath = buildNodePath(r.id);
                 return (
                 <button
                   key={r.id}
@@ -669,12 +742,15 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
                     void expandToCategory(r.id);
                     setSearch('');
                   }}
-                  className="w-full text-right px-4 py-2 hover:bg-white text-sm flex justify-between gap-2"
+                  className="w-full text-right px-4 py-2 hover:bg-white text-sm flex flex-col gap-0.5 transition"
                 >
-                  <span className="font-medium text-slate-800">{categoryUiTitle(r, level)}</span>
-                  {subtitle ? (
-                    <span className="text-xs font-mono text-slate-400 shrink-0">{subtitle}</span>
-                  ) : null}
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="font-bold text-[#242333]">{categoryUiTitle(r, level)}</span>
+                    {subtitle ? (
+                      <span className="text-xs font-mono text-slate-500 shrink-0"><bdi dir="ltr">{subtitle}</bdi></span>
+                    ) : null}
+                  </div>
+                  <span className="text-[11px] font-medium text-[#54349A] truncate">{fullPath}</span>
                 </button>
               ); })
             )}
@@ -857,6 +933,25 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
                         </div>
                       );
                     })}
+                    {col.level === 0 && !colLoading && col.nodes.length === 0 ? (
+                      <div
+                        data-testid="empty-tree-sync-prompt"
+                        className="rounded-xl border border-dashed border-[#54349A]/35 bg-[#54349A]/[0.04] p-3 text-center space-y-2"
+                      >
+                        <p className="text-xs font-medium text-slate-600">
+                          لا توجد عقد في <b>{stageTab === 'RAW' ? 'شجرة الخام' : 'شجرة الجاهز'}</b> حالياً.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setSyncConfirmOpen(true)}
+                          disabled={autoSyncing || !has('taxonomy.edit')}
+                          data-testid="empty-tree-sync-btn"
+                          className="w-full rounded-lg bg-[#54349A] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#462983] disabled:opacity-60 transition"
+                        >
+                          {autoSyncing ? t('syncing') : 'مزامنة الخام والجاهز من الأصناف'}
+                        </button>
+                      </div>
+                    ) : null}
                     {colFilter && visibleNodes.length === 0 && col.nodes.length > 0 ? (
                       <p className="text-xs text-slate-400 text-center py-4">{t('noFilterMatch')}</p>
                     ) : null}
@@ -937,12 +1032,30 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
               </div>
               <p className="text-xs text-slate-500">{t('nameOrCodeHint')}</p>
 
+              {editTarget && (
+                <div data-testid="category-edit-preview" className="rounded-lg border border-[#54349A]/25 bg-[#F8F8FA] p-2.5 text-xs space-y-1">
+                  <div className="font-bold text-[#54349A]">معاينة الأثر قبل الحفظ (قبل ← بعد)</div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded border border-[#E5E3EB] bg-white px-2 py-0.5 text-slate-600">
+                      قبل: <b>{editTarget.name || '—'}</b> (<bdi dir="ltr">{editTarget.code || 'بلا كود'}</bdi>)
+                    </span>
+                    <span className="font-bold text-[#54349A]">←</span>
+                    <span className="rounded border border-[#54349A]/30 bg-[#54349A]/[0.06] px-2 py-0.5 text-[#242333]">
+                      بعد: <b>{form.name.trim() || '—'}</b> (<bdi dir="ltr">{form.code.trim() || 'بلا كود'}</bdi>)
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    لا تتغيّر الباركودات التاريخية أو الكميات. {stageTab === 'RAW' ? 'قماش خام: لا يُختلَق كود لون تلقائياً.' : ''}
+                  </p>
+                </div>
+              )}
+
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">{t('levelParentLabel')}</label>
                 <select
                   value={form.parent_id || ''}
                   onChange={(e) => setForm((f) => ({ ...f, parent_id: e.target.value || null }))}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-[#54349A]/20 focus:border-[#54349A] focus:outline-none"
                 >
                   {parentOptions.map((o) => (
                     <option key={o.id || 'root'} value={o.id}>
@@ -956,20 +1069,65 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
                 <button
                   type="button"
                   onClick={closeModal}
-                  className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 text-sm"
+                  className="px-4 py-2 border border-[#E5E3EB] text-slate-700 rounded-lg hover:bg-[#F8F8FA] text-sm font-bold"
                 >
                   {t('cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm flex items-center gap-2 disabled:opacity-60"
+                  className="px-4 py-2 bg-[#54349A] text-white rounded-lg hover:bg-[#462983] text-sm font-bold flex items-center gap-2 disabled:opacity-60"
                 >
                   {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                   {editTarget ? t('saveChanges') : t('addCategory')}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {syncConfirmOpen && (
+        <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center p-4 z-50" dir="rtl" data-testid="sync-preview-modal">
+          <div className="bg-white rounded-xl border border-[#E5E3EB] shadow-xl w-full max-w-md overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#E5E3EB] flex justify-between items-center bg-[#F8F8FA]">
+              <h3 className="font-black text-sm text-[#242333]">معاينة أثر المزامنة قبل التنفيذ</h3>
+              <button type="button" onClick={() => setSyncConfirmOpen(false)} aria-label="إغلاق" className="text-slate-400 hover:text-slate-700">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs sm:text-sm text-slate-700">
+              <p>
+                ستُقرأ الأصناف والألوان المسجّلة لإضافة العقد الناقصة إلى <b>شجرتي الخام والجاهز معاً</b> (مع بقاء كل مرحلة معزولة في شجرتها الخاصة).
+              </p>
+              <ul className="space-y-1.5 rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] p-3 text-xs font-medium text-[#242333]">
+                <li>• تشمل المزامنة أصناف الخام والجاهز معاً، وتُضاف كل عقدة إلى شجرة مرحلتها دون خلط.</li>
+                <li>• لا تُعدَّل أي باركودات تاريخية أو كميات أو تكاليف.</li>
+                <li>• لا تُدمَج شجرة الخام مع شجرة الجاهز.</li>
+                <li>• لا يُختلَق كود لون تلقائياً للألوان الخام غير المكوَّدة.</li>
+                <li>• يظهر ملخص النتائج بعد إتمام المزامنة مباشرةً.</li>
+              </ul>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setSyncConfirmOpen(false)}
+                  className="rounded-lg border border-[#E5E3EB] bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-[#F8F8FA]"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="button"
+                  disabled={autoSyncing}
+                  onClick={() => {
+                    setSyncConfirmOpen(false);
+                    void syncCategoriesFromImportedItems();
+                  }}
+                  className="rounded-lg bg-[#54349A] px-4 py-2 text-xs font-bold text-white hover:bg-[#462983] disabled:opacity-60"
+                >
+                  تأكيد المزامنة الآن
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
