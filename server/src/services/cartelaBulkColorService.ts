@@ -221,16 +221,37 @@ export function resolveEffectiveManualCorrection(input: {
   const origKey = on && oc ? keyOf(on, oc) : '';
   const treeHasOrigNotCur = Boolean(origKey && input.treeKeys.has(origKey) && !treeHasCur);
 
+  const matchesTreeBeforeKeys = (keys: string[] | undefined): boolean => {
+    if (!keys?.length) return false;
+    for (const bk of keys) {
+      if (input.treeKeys.has(bk)) return true;
+      if (bk.endsWith('|') && cc && input.treeKeys.has(`${bk}${normCode(cc)}`)) return true;
+    }
+    return false;
+  };
+
+  const toEpoch = (v: string): number => {
+    const ms = Date.parse(v);
+    return Number.isFinite(ms) ? ms : NaN;
+  };
+
+  const isBeforeOrEqual = (a: string, b: string): boolean => {
+    const ma = toEpoch(a);
+    const mb = toEpoch(b);
+    if (Number.isFinite(ma) && Number.isFinite(mb)) return ma <= mb;
+    return a <= b;
+  };
+
+  const matchingEditOps = !treeHasCur
+    ? input.candidates.filter((c) => c.opType === 'EDIT_COLOR' && matchesTreeBeforeKeys(c.beforeKeys))
+    : [];
+
   const isExemptOp = (x: ManualCorrectionInfo): boolean => {
     if (!NON_MANUAL_IF_TREE_MATCHES_ORIGIN.has(x.opType)) return false;
     if (treeHasCur) return false;
     if (treeHasOrigNotCur) return true;
-    if (x.beforeKeys?.length) {
-      for (const bk of x.beforeKeys) {
-        if (input.treeKeys.has(bk)) return true;
-        if (bk.endsWith('|') && cc && input.treeKeys.has(`${bk}${normCode(cc)}`)) return true;
-      }
-    }
+    if (matchesTreeBeforeKeys(x.beforeKeys)) return true;
+    if (x.opType === 'TREE_EDIT_DETACH' && matchingEditOps.some((ec) => isBeforeOrEqual(x.at, ec.at))) return true;
     return false;
   };
 

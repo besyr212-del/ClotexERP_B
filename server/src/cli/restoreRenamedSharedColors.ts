@@ -60,9 +60,18 @@ type DbLike = {
 
 const keyOf = (name: string, code: string) => `${normText(name)}|${normCode(code)}`;
 
+export interface PostIncidentBlockedRoll {
+  id: string;
+  barcode: string;
+  createdAt: string;
+  origName: string;
+  origCode: string;
+}
+
 export interface RestoreEntry {
-  status: 'ELIGIBLE' | 'NEEDS_DECISION';
+  status: 'ELIGIBLE' | 'NEEDS_DECISION' | 'EXCLUDED';
   includedByFlag?: boolean;
+  excludedByFlag?: boolean;
   colorId: string;
   currentColorName: string;
   currentColorCode: string;
@@ -81,6 +90,7 @@ export interface RestoreEntry {
   cartelaColorCount: number;
   rollIds: string[];
   cartelaColorIds: string[];
+  postIncidentBlockedRolls?: PostIncidentBlockedRoll[];
   treeColors: string[];
   originalColors: string[];
   cartelaColors: string[];
@@ -91,15 +101,19 @@ export interface RestorePlanResult {
   companyId: string;
   fingerprint: string;
   includePairs: string[];
+  excludePairs: string[];
   targets: RestoreTargetSpec[];
   eligible: RestoreEntry[];
   needsDecision: RestoreEntry[];
+  excluded: RestoreEntry[];
   totals: {
     totalPairs: number;
     eligibleItems: number;
     eligibleRolls: number;
     needsDecisionItems: number;
     needsDecisionRolls: number;
+    excludedItems: number;
+    excludedRolls: number;
   };
 }
 
@@ -107,11 +121,13 @@ export function computeRestorePreviewFingerprint(
   companyId: string,
   eligible: RestoreEntry[],
   includePairs: string[] = [],
+  excludePairs: string[] = [],
 ): string {
   const payload = {
-    version: 2,
+    version: 3,
     companyId,
     includePairs: [...new Set(includePairs.map((s) => s.trim().toLowerCase()).filter(Boolean))].sort(),
+    excludePairs: [...new Set(excludePairs.map((s) => s.trim().toLowerCase()).filter(Boolean))].sort(),
     eligible: [...eligible]
       .sort((a, b) => a.colorId.localeCompare(b.colorId) || a.itemId.localeCompare(b.itemId))
       .map((e) => ({
@@ -131,9 +147,15 @@ export async function planRenamedSharedColorsRestore(
   db: DbLike,
   companyId: string,
   targets: RestoreTargetSpec[] = DEFAULT_RENAMED_SHARED_COLOR_TARGETS,
-  options: { includePairs?: string[] } = {},
+  options: { includePairs?: string[]; excludePairs?: string[] } = {},
 ): Promise<RestorePlanResult> {
   const includeSet = new Set((options.includePairs ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean));
+  const excludeSet = new Set((options.excludePairs ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean));
+  for (const pk of includeSet) {
+    if (excludeSet.has(pk)) {
+      throw new Error(`تعارض في الخيارات: الزوج ${pk} موجود في --include و --exclude معاً`);
+    }
+  }
   const targetIds = targets.map((t) => t.colorId);
   const colorsRes = await db.query(
     `SELECT id, name_ar, name_tr, color_code, is_active, company_id
@@ -165,6 +187,7 @@ export async function planRenamedSharedColorsRestore(
   const manualTypes = [...MANUAL_TAXONOMY_OP_TYPES];
   const eligible: RestoreEntry[] = [];
   const needsDecision: RestoreEntry[] = [];
+  const excluded: RestoreEntry[] = [];
 
   for (const pair of pairsRes.rows) {
     const colorId = String(pair.color_id);
@@ -181,7 +204,7 @@ export async function planRenamedSharedColorsRestore(
 
     // Load rolls of (item, color)
     const rollsRes = await db.query(
-      `SELECT r.id, r.length_m, r.entry_basis, r.status, r.created_at,
+      `SELECT r.id, r.barcode, r.length_m, r.entry_basis, r.status, r.created_at,
               COALESCE(
                 NULLIF(btrim(ir.raw_data->>'colorName'), ''),
                 NULLIF(btrim(ir.normalized_data->>'color_name'), ''),
@@ -329,27 +352,63 @@ export async function planRenamedSharedColorsRestore(
       });
     }
 
+    // Check rolls created strictly AFTER incidentAt: allowed ONLY if imported origin matches target
+    const postIncidentBlockedRolls: PostIncidentBlockedRoll[] = [];
+    if (Number.isFinite(incidentMs)) {
+      for (const r of rolls) {
+        if (Date.parse(String(r.created_at)) <= incidentMs) continue;
+        const oName = String(r.orig_name ?? '').trim();
+        const oCode = String(r.orig_code ?? '').trim();
+        const origMatchesTarget = Boolean(
+          oName
+          && oCode
+          && normText(oName) === normText(spec.targetName)
+          && normCode(oCode) === normCode(spec.targetCode),
+        );
+        if (!origMatchesTarget) {
+          postIncidentBlockedRolls.push({
+            id: String(r.id),
+            barcode: String(r.barcode ?? ''),
+            createdAt: String(r.created_at),
+            origName: oName,
+            origCode: oCode,
+          });
+        }
+      }
+    }
+
     // Eligibility checks
     const reasons: string[] = [];
     const pairKey = `${colorId}:${itemId}`.toLowerCase();
+    const isExcludedByFlag = excludeSet.has(pairKey);
     const dupCodeReason = sameCodeOtherNames.length > 0
       ? `الشجرة تحوي لوناً آخر بنفس الكود ${spec.targetCode}: ${[...new Set(sameCodeOtherNames)].join('، ')}`
       : null;
     if (!hasOldInTree) reasons.push(`الشجرة لا تحوي «${spec.targetName} ${spec.targetCode}»`);
     if (dupCodeReason) reasons.push(dupCodeReason);
     if (manualHit) reasons.push(`تصحيح يدوي لاحق: ${manualHit.opType} (${String(manualHit.at).slice(0, 10)} — ${manualHit.userName || 'مستخدم'})`);
+    if (postIncidentBlockedRolls.length > 0) {
+      const listStr = postIncidentBlockedRolls
+        .map((x) => `${x.barcode} (${`${x.origName} ${x.origCode}`.trim() || 'بلا أصل'})`)
+        .join('، ');
+      reasons.push(`أتواب أُنشئت بعد الحادثة (${postIncidentBlockedRolls.length}) بلا أصل مطابق للهدف «${spec.targetName} ${spec.targetCode}»: ${listStr}`);
+    }
 
     const canIncludeByFlag = Boolean(
-      includeSet.has(pairKey)
+      !isExcludedByFlag
+      && includeSet.has(pairKey)
       && hasOldInTree
       && dupCodeReason
-      && !manualHit,
+      && !manualHit
+      && postIncidentBlockedRolls.length === 0,
     );
 
-    const isEligible = reasons.length === 0 || canIncludeByFlag;
+    const isEligible = !isExcludedByFlag && (reasons.length === 0 || canIncludeByFlag);
+    const status: RestoreEntry['status'] = isExcludedByFlag ? 'EXCLUDED' : isEligible ? 'ELIGIBLE' : 'NEEDS_DECISION';
     const entry: RestoreEntry = {
-      status: isEligible ? 'ELIGIBLE' : 'NEEDS_DECISION',
+      status,
       includedByFlag: canIncludeByFlag || undefined,
+      excludedByFlag: isExcludedByFlag || undefined,
       colorId,
       currentColorName: curName,
       currentColorCode: curCode,
@@ -368,41 +427,50 @@ export async function planRenamedSharedColorsRestore(
       cartelaColorCount: cartelaColorIds.length,
       rollIds,
       cartelaColorIds,
+      postIncidentBlockedRolls: postIncidentBlockedRolls.length ? postIncidentBlockedRolls : undefined,
       treeColors: [...new Set(treeColors)],
       originalColors: [...origSet],
       cartelaColors,
-      reason: reasons.length === 0
-        ? `مؤهلة: الشجرة تحوي «${spec.targetName} ${spec.targetCode}» بلا تكرار كود وبلا تصحيح يدوي لاحق`
-        : canIncludeByFlag
-          ? `مُدرَجة عبر --include (المانع الوحيد: ${dupCodeReason})`
-          : reasons.join(' · '),
+      reason: isExcludedByFlag
+        ? `مستثنى بقرار${reasons.length ? ` — ${reasons.join(' · ')}` : ''}`
+        : reasons.length === 0
+          ? `مؤهلة: الشجرة تحوي «${spec.targetName} ${spec.targetCode}» بلا تكرار كود وبلا تصحيح يدوي لاحق`
+          : canIncludeByFlag
+            ? `مُدرَجة عبر --include (المانع الوحيد: ${dupCodeReason})`
+            : reasons.join(' · '),
     };
 
-    if (entry.status === 'ELIGIBLE') eligible.push(entry);
+    if (entry.status === 'EXCLUDED') excluded.push(entry);
+    else if (entry.status === 'ELIGIBLE') eligible.push(entry);
     else needsDecision.push(entry);
   }
 
   const normalizedIncludes = [...includeSet].sort();
-  const fingerprint = computeRestorePreviewFingerprint(companyId, eligible, normalizedIncludes);
+  const normalizedExcludes = [...excludeSet].sort();
+  const fingerprint = computeRestorePreviewFingerprint(companyId, eligible, normalizedIncludes, normalizedExcludes);
   return {
     companyId,
     fingerprint,
     includePairs: normalizedIncludes,
+    excludePairs: normalizedExcludes,
     targets,
     eligible,
     needsDecision,
+    excluded,
     totals: {
-      totalPairs: eligible.length + needsDecision.length,
+      totalPairs: eligible.length + needsDecision.length + excluded.length,
       eligibleItems: eligible.length,
       eligibleRolls: eligible.reduce((s, e) => s + e.rollCount, 0),
       needsDecisionItems: needsDecision.length,
       needsDecisionRolls: needsDecision.reduce((s, e) => s + e.rollCount, 0),
+      excludedItems: excluded.length,
+      excludedRolls: excluded.reduce((s, e) => s + e.rollCount, 0),
     },
   };
 }
 
 async function captureIntegritySnapshot(db: DbLike, companyId: string, targetIds: string[]) {
-  const [rollsRes, colorsRes, ccRes, resvRes] = await Promise.all([
+  const [rollsRes, colorsRes, ccRes, resvRes, catRes, itemRes] = await Promise.all([
     db.query(
       `SELECT id, barcode, item_id, color_id, status, warehouse_id,
               length_m::text AS length_m,
@@ -438,12 +506,28 @@ async function captureIntegritySnapshot(db: DbLike, companyId: string, targetIds
         ORDER BY srr.reservation_id, srr.roll_id`,
       [companyId],
     ),
+    db.query(
+      `SELECT id, parent_id, name, code, is_active, fabric_stage
+         FROM fabric_categories
+        WHERE company_id = $1
+        ORDER BY id`,
+      [companyId],
+    ),
+    db.query(
+      `SELECT id, name, internal_code, supplier_code, design_code, design_no, fabric_stage
+         FROM fabric_items
+        WHERE company_id = $1
+        ORDER BY id`,
+      [companyId],
+    ),
   ]);
   return {
     rolls: rollsRes.rows,
     colors: colorsRes.rows,
     cartelaColors: ccRes.rows,
     reservations: resvRes.rows,
+    categories: catRes.rows,
+    items: itemRes.rows,
   };
 }
 
@@ -460,6 +544,8 @@ export interface RestoreApplyResult {
     unlistedItemsUntouched: boolean;
     sharedColorsUntouched: boolean;
     cartelaTextAndBarcodesUntouched: boolean;
+    categoriesUntouched: boolean;
+    itemsUntouched: boolean;
   };
 }
 
@@ -472,6 +558,7 @@ export async function applyRenamedSharedColorsRestore(
     userId?: string | null;
     targets?: RestoreTargetSpec[];
     includePairs?: string[];
+    excludePairs?: string[];
   },
 ): Promise<RestoreApplyResult> {
   const approval = String(input.approval ?? '').trim();
@@ -488,7 +575,10 @@ export async function applyRenamedSharedColorsRestore(
 
   await client.query('BEGIN');
   try {
-    const plan = await planRenamedSharedColorsRestore(client, input.companyId, targets, { includePairs: input.includePairs });
+    const plan = await planRenamedSharedColorsRestore(client, input.companyId, targets, {
+      includePairs: input.includePairs,
+      excludePairs: input.excludePairs,
+    });
     if (plan.fingerprint !== expectedFp) {
       throw new Error(`اختلاف بصمة المعاينة! المتوقعة=${expectedFp} الحالية=${plan.fingerprint} — أُلغي التنفيذ`);
     }
@@ -507,6 +597,8 @@ export async function applyRenamedSharedColorsRestore(
           unlistedItemsUntouched: true,
           sharedColorsUntouched: true,
           cartelaTextAndBarcodesUntouched: true,
+          categoriesUntouched: true,
+          itemsUntouched: true,
         },
       };
     }
@@ -588,6 +680,14 @@ export async function applyRenamedSharedColorsRestore(
       throw new Error('تحقق فشل: تغيّر أحد السجلين المشتركين في fabric_colors');
     }
 
+    if (JSON.stringify(before.categories) !== JSON.stringify(after.categories)) {
+      throw new Error('تحقق فشل: تغيّرت عقد الشجرة (fabric_categories) أثناء الترجيع');
+    }
+
+    if (JSON.stringify(before.items) !== JSON.stringify(after.items)) {
+      throw new Error('تحقق فشل: تغيّرت بيانات الخامات أو الأكواد أو الدسانات (fabric_items) أثناء الترجيع');
+    }
+
     const beforeCcById = new Map(before.cartelaColors.map((c) => [String(c.id), c]));
     for (const ac of after.cartelaColors) {
       const bc = beforeCcById.get(String(ac.id));
@@ -614,6 +714,8 @@ export async function applyRenamedSharedColorsRestore(
         unlistedItemsUntouched: true,
         sharedColorsUntouched: true,
         cartelaTextAndBarcodesUntouched: true,
+        categoriesUntouched: true,
+        itemsUntouched: true,
       },
     };
   } catch (e) {
@@ -638,6 +740,7 @@ async function main() {
   const out = arg('out');
   const apply = flag('apply');
   const includePairs = args('include');
+  const excludePairs = args('exclude');
   if (!url) throw new Error('DATABASE_URL مطلوب');
 
   const pool = new pg.Pool({ connectionString: url, max: 2 });
@@ -646,7 +749,10 @@ async function main() {
     if (!apply) {
       await client.query('BEGIN READ ONLY');
       try {
-        const plan = await planRenamedSharedColorsRestore(client, companyId, DEFAULT_RENAMED_SHARED_COLOR_TARGETS, { includePairs });
+        const plan = await planRenamedSharedColorsRestore(client, companyId, DEFAULT_RENAMED_SHARED_COLOR_TARGETS, {
+          includePairs,
+          excludePairs,
+        });
         await client.query('ROLLBACK');
         const payload = { mode: 'preview', ...plan };
         if (out) await writeFile(out, JSON.stringify(payload, null, 2), 'utf8');
@@ -654,6 +760,7 @@ async function main() {
           mode: 'preview',
           companyId,
           includePairs: plan.includePairs,
+          excludePairs: plan.excludePairs,
           fingerprint: plan.fingerprint,
           totals: plan.totals,
           ...(out ? { out } : {}),
@@ -673,6 +780,7 @@ async function main() {
       expectedFingerprint: fingerprint,
       userId: arg('user-id') ?? null,
       includePairs,
+      excludePairs,
     });
     const payload = { mode: 'apply', ...result };
     if (out) await writeFile(out, JSON.stringify(payload, null, 2), 'utf8');

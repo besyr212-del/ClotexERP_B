@@ -660,6 +660,7 @@ test(
       await mkCat(a23, 'V1', 'V1');
       await mkRoll('ALL-2-R1', allItem2, cAll, vAll2, 30);
       await mkRoll('ALL-2-R2', allItem2, cAll, vAll2, 31);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-10T10:00:00Z' WHERE item_id = ANY($1::uuid[])`, [[allItem1, allItem2]]);
 
       const planAll = await planRenamedSharedColorsRestore(fakeClient, co, allSpec);
       assert.equal(planAll.eligible.length, 2, 'Both items on shared record must be eligible');
@@ -676,6 +677,8 @@ test(
       assert.equal(appliedAll.appliedRolls, 4);
       assert.equal(appliedAll.verified.sharedColorsUntouched, true);
       assert.equal(appliedAll.verified.immutableFieldsMatch, true);
+      assert.equal(appliedAll.verified.categoriesUntouched, true);
+      assert.equal(appliedAll.verified.itemsUntouched, true);
 
       const [cAllAfter] = await q(`SELECT name_ar, color_code FROM fabric_colors WHERE id=$1`, [cAll]);
       assert.equal(cAllAfter.name_ar, 'رصاصي مشترك كله', 'Shared record must remain completely untouched even when all items isolated');
@@ -716,6 +719,196 @@ test(
       );
       assert.equal(allRollsUndone.length, 4);
       assert.ok(allRollsUndone.every((r) => r.color_id === cAll), 'Undo must restore all 4 rolls to shared record');
+
+      // 9) n-0272 post-cea81431 audit requirements:
+      //    9a) Post-incident roll origin gate:
+      //        - origin === target -> ELIGIBLE
+      //        - no origin OR different origin -> NEEDS_DECISION with count & barcodes, NOT bypassed by --include
+      const cPost = await mkColor('رصاصي فاتح', '', 'V1');
+      const postSpec = [{ colorId: cPost, targetName: 'بيج', targetCode: 'V1', incidentAt: incidentTs }];
+      const bPost = await mkBatch('post.xlsx');
+
+      const itemPostOk = await mkItem('بعد الحادثة مطابق', 'PO-OK');
+      const vPostOk = await ensureVariant(fakeClient, co, itemPostOk, cPost, { allowReactivate: true });
+      const p1l1 = await mkCat(null, 'G-PO1', 'بعد الحادثة مطابق');
+      const p1l2 = await mkCat(p1l1, 'PO-OK', 'PO-OK');
+      const p1l3 = await mkCat(p1l2, 'V1', 'بيج');
+      await mkCat(p1l3, 'V1', 'V1');
+      const rPoOld = await mkRoll('PO-OK-OLD', itemPostOk, cPost, vPostOk, 20);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-10T10:00:00Z' WHERE id=$1`, [rPoOld]);
+      const rPoNewOk = await mkRoll('PO-OK-NEW', itemPostOk, cPost, vPostOk, 22);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-25T10:00:00Z' WHERE id=$1`, [rPoNewOk]);
+      await linkImport(bPost, 1, rPoNewOk, 'بعد الحادثة مطابق', 'PO-OK', 'بيج', 'V1', itemPostOk, cPost);
+
+      const itemPostBad = await mkItem('بعد الحادثة مختلف', 'PO-BAD');
+      const vPostBad = await ensureVariant(fakeClient, co, itemPostBad, cPost, { allowReactivate: true });
+      const p2l1 = await mkCat(null, 'G-PO2', 'بعد الحادثة مختلف');
+      const p2l2 = await mkCat(p2l1, 'PO-BAD', 'PO-BAD');
+      const p2l3 = await mkCat(p2l2, 'V1', 'بيج');
+      await mkCat(p2l3, 'V1', 'V1');
+      const p2l3dup = await mkCat(p2l2, 'V1', 'كريمي');
+      await mkCat(p2l3dup, 'V1', 'V1');
+      const rPoBadOld = await mkRoll('PO-BAD-OLD', itemPostBad, cPost, vPostBad, 20);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-10T10:00:00Z' WHERE id=$1`, [rPoBadOld]);
+      const rPoBadDiff = await mkRoll('PO-BAD-DIFF', itemPostBad, cPost, vPostBad, 21);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-25T10:00:00Z' WHERE id=$1`, [rPoBadDiff]);
+      await linkImport(bPost, 2, rPoBadDiff, 'بعد الحادثة مختلف', 'PO-BAD', 'رصاصي فاتح', 'V1', itemPostBad, cPost);
+      const rPoBadNone = await mkRoll('PO-BAD-NONE', itemPostBad, cPost, vPostBad, 22);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-26T10:00:00Z' WHERE id=$1`, [rPoBadNone]);
+
+      const planPost = await planRenamedSharedColorsRestore(fakeClient, co, postSpec, {
+        includePairs: [`${cPost}:${itemPostBad}`],
+      });
+      assert.ok(planPost.eligible.some((e) => e.itemId === itemPostOk), 'Post-incident roll with origin===target must be ELIGIBLE');
+      const badEntry = planPost.needsDecision.find((e) => e.itemId === itemPostBad);
+      assert.ok(badEntry, 'Post-incident rolls without origin or with different origin must be NEEDS_DECISION even with --include');
+      assert.equal(badEntry.postIncidentBlockedRolls?.length, 2);
+      assert.ok(badEntry.reason.includes('PO-BAD-DIFF') && badEntry.reason.includes('PO-BAD-NONE'), 'Reason must list blocked roll barcodes');
+      assert.ok(badEntry.reason.includes('(2)'), 'Reason must include blocked roll count');
+
+      // 9b) --exclude excludes pair, changes fingerprint, and apply skips it
+      const planPostExcl = await planRenamedSharedColorsRestore(fakeClient, co, postSpec, {
+        excludePairs: [`${cPost}:${itemPostOk}`],
+      });
+      assert.equal(planPostExcl.eligible.length, 0);
+      assert.equal(planPostExcl.excluded.length, 1);
+      assert.equal(planPostExcl.excluded[0].status, 'EXCLUDED');
+      assert.ok(planPostExcl.excluded[0].reason.includes('مستثنى بقرار'));
+      assert.notEqual(planPostExcl.fingerprint, planPost.fingerprint, '--exclude must change fingerprint');
+
+      // 9c) New roll inserted between preview and apply -> rejected by fingerprint mismatch with ZERO writes
+      const rPoSneaky = await mkRoll('PO-OK-SNEAKY', itemPostOk, cPost, vPostOk, 15);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-26T12:00:00Z' WHERE id=$1`, [rPoSneaky]);
+      await linkImport(bPost, 3, rPoSneaky, 'بعد الحادثة مطابق', 'PO-OK', 'بيج', 'V1', itemPostOk, cPost);
+      await assert.rejects(
+        () => applyRenamedSharedColorsRestore(fakeClient, {
+          companyId: co,
+          approval: 'اختبار رفض البصمة',
+          expectedFingerprint: planPost.fingerprint,
+          userId: adm,
+          targets: postSpec,
+          includePairs: [`${cPost}:${itemPostBad}`],
+        }),
+        /بصمة/,
+      );
+      assert.equal((await q(`SELECT color_id FROM fabric_rolls WHERE id=$1`, [rPoOld]))[0].color_id, cPost, 'Zero writes when fingerprint fails');
+
+      // 9d) Tree & fabric_items integrity guard triggers full ROLLBACK if mutated during apply
+      const planPostFresh = await planRenamedSharedColorsRestore(fakeClient, co, postSpec);
+      await q(`
+        CREATE OR REPLACE FUNCTION trg_test_mutate_cat() RETURNS trigger AS $$
+        BEGIN
+          IF NEW.barcode = 'PO-OK-OLD' AND NEW.color_id IS DISTINCT FROM OLD.color_id THEN
+            UPDATE fabric_categories SET name = name || '_MUT' WHERE id = '${p1l3}';
+          END IF;
+          RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+        CREATE TRIGGER test_mutate_cat_trg AFTER UPDATE ON fabric_rolls FOR EACH ROW EXECUTE FUNCTION trg_test_mutate_cat();
+      `);
+      await assert.rejects(
+        () => applyRenamedSharedColorsRestore(fakeClient, {
+          companyId: co,
+          approval: 'اختبار حارس الشجرة',
+          expectedFingerprint: planPostFresh.fingerprint,
+          userId: adm,
+          targets: postSpec,
+        }),
+        /fabric_categories/,
+      );
+      assert.equal((await q(`SELECT color_id FROM fabric_rolls WHERE id=$1`, [rPoOld]))[0].color_id, cPost, 'Must ROLLBACK roll move when fabric_categories changed');
+      assert.equal((await q(`SELECT name FROM fabric_categories WHERE id=$1`, [p1l3]))[0].name, 'بيج', 'Must ROLLBACK fabric_categories mutation');
+      await q(`DROP TRIGGER test_mutate_cat_trg ON fabric_rolls; DROP FUNCTION trg_test_mutate_cat();`);
+
+      await q(`
+        CREATE OR REPLACE FUNCTION trg_test_mutate_item() RETURNS trigger AS $$
+        BEGIN
+          IF NEW.barcode = 'PO-OK-OLD' AND NEW.color_id IS DISTINCT FROM OLD.color_id THEN
+            UPDATE fabric_items SET design_no = 'MUTATED' WHERE id = '${itemPostOk}';
+          END IF;
+          RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+        CREATE TRIGGER test_mutate_item_trg AFTER UPDATE ON fabric_rolls FOR EACH ROW EXECUTE FUNCTION trg_test_mutate_item();
+      `);
+      await assert.rejects(
+        () => applyRenamedSharedColorsRestore(fakeClient, {
+          companyId: co,
+          approval: 'اختبار حارس الخامات',
+          expectedFingerprint: planPostFresh.fingerprint,
+          userId: adm,
+          targets: postSpec,
+        }),
+        /fabric_items/,
+      );
+      assert.equal((await q(`SELECT color_id FROM fabric_rolls WHERE id=$1`, [rPoOld]))[0].color_id, cPost, 'Must ROLLBACK roll move when fabric_items changed');
+      assert.equal((await q(`SELECT design_no FROM fabric_items WHERE id=$1`, [itemPostOk]))[0].design_no, '', 'Must ROLLBACK fabric_items mutation');
+      await q(`DROP TRIGGER test_mutate_item_trg ON fabric_rolls; DROP FUNCTION trg_test_mutate_item();`);
+
+      // 9e) Screen resolveEffectiveManualCorrection: TREE_EDIT_DETACH preceding EDIT_COLOR (origin بيج V4, tree بيج V1, current رصاصي فاتح V1)
+      //     - Exempt in table & scan (NOT MANUAL_CORRECTED)
+      //     - Protected counterpart when tree contains current color OR roll has MOVE_ROLLS
+      const itemDetachChain = await mkItem('فصل قبل التعديل', 'DT-CH');
+      const vDtCh = await ensureVariant(fakeClient, co, itemDetachChain, cChain, { allowReactivate: true });
+      const dt1 = await mkCat(null, 'G-DTCH', 'فصل قبل التعديل');
+      const dt2 = await mkCat(dt1, 'DT-CH', 'DT-CH');
+      const dt3 = await mkCat(dt2, 'V1', 'بيج');
+      await mkCat(dt3, 'V1', 'V1');
+      const rDtCh = await mkRoll('DT-CH-1', itemDetachChain, cChain, vDtCh, 25);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-05T10:00:00Z' WHERE id=$1`, [rDtCh]);
+      await linkImport(bPost, 4, rDtCh, 'فصل قبل التعديل', 'DT-CH', 'بيج', 'V4', itemDetachChain, cChain);
+      const opDtPrev = (await q(
+        `INSERT INTO taxonomy_operations(company_id,op_type,request_key,status,reason,user_id,summary,created_at)
+         VALUES ($1,'TREE_EDIT_DETACH',$2,'APPLIED','استعادة سابقة',NULL,'{}'::jsonb,'2026-12-21T10:00:00Z') RETURNING id`,
+        [co, `dtprev-${randomUUID()}`],
+      ))[0].id;
+      await q(
+        `INSERT INTO taxonomy_operation_rolls(operation_id,roll_id,barcode,before_item_id,before_color_id,after_item_id,after_color_id)
+         VALUES ($1,$2,'DT-CH-1',$3,$4,$3,$4)`,
+        [opDtPrev, rDtCh, itemDetachChain, cChain],
+      );
+
+      // Counterpart: same TREE_EDIT_DETACH + MOVE_ROLLS -> MUST stay protected!
+      const itemDetachMove = await mkItem('فصل مع نقل', 'DT-MV');
+      const vDtMv = await ensureVariant(fakeClient, co, itemDetachMove, cChain, { allowReactivate: true });
+      const dm1 = await mkCat(null, 'G-DTMV', 'فصل مع نقل');
+      const dm2 = await mkCat(dm1, 'DT-MV', 'DT-MV');
+      const dm3 = await mkCat(dm2, 'V1', 'بيج');
+      await mkCat(dm3, 'V1', 'V1');
+      const rDtMv = await mkRoll('DT-MV-1', itemDetachMove, cChain, vDtMv, 25);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-05T10:00:00Z' WHERE id=$1`, [rDtMv]);
+      await linkImport(bPost, 5, rDtMv, 'فصل مع نقل', 'DT-MV', 'بيج', 'V4', itemDetachMove, cChain);
+      await q(
+        `INSERT INTO taxonomy_operation_rolls(operation_id,roll_id,barcode,before_item_id,before_color_id,after_item_id,after_color_id)
+         VALUES ($1,$2,'DT-MV-1',$3,$4,$3,$4)`,
+        [opDtPrev, rDtMv, itemDetachMove, cChain],
+      );
+      const opDtMv = (await q(
+        `INSERT INTO taxonomy_operations(company_id,op_type,request_key,status,reason,user_id,summary,created_at)
+         VALUES ($1,'MOVE_ROLLS',$2,'APPLIED','نقل يدوي',$3,'{}'::jsonb,'2026-12-19T10:00:00Z') RETURNING id`,
+        [co, `dtmv-${randomUUID()}`, adm],
+      ))[0].id;
+      await q(
+        `INSERT INTO taxonomy_operation_rolls(operation_id,roll_id,barcode,before_item_id,before_color_id,after_item_id,after_color_id)
+         VALUES ($1,$2,'DT-MV-1',$3,$4,$3,$4)`,
+        [opDtMv, rDtMv, itemDetachMove, cChain],
+      );
+
+      // Counterpart: TREE_EDIT_DETACH when tree contains CURRENT color -> MUST stay protected!
+      const rDtCur = await mkRoll('CH-B-DT', itemChainB, cChain, vChainB, 14);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-05T10:00:00Z' WHERE id=$1`, [rDtCur]);
+      await q(
+        `INSERT INTO taxonomy_operation_rolls(operation_id,roll_id,barcode,before_item_id,before_color_id,after_item_id,after_color_id)
+         VALUES ($1,$2,'CH-B-DT',$3,$4,$3,$4)`,
+        [opDtPrev, rDtCur, itemChainB, cChain],
+      );
+
+      const tblDtCh = await loadItemBulkColorTable(fakeClient, co, itemDetachChain);
+      assert.equal(tblDtCh.rows.find((r) => r.colorId === cChain)?.manualCorrection, null, 'TREE_EDIT_DETACH preceding EDIT_COLOR must be exempt in bulk table');
+      const scanDt = await scanImportAuditItems(fakeClient, co, {});
+      assert.notEqual(scanDt.items.find((i) => i.itemId === itemDetachChain)?.batchExcludeKind, 'MANUAL_CORRECTED', 'TREE_EDIT_DETACH preceding EDIT_COLOR must NOT be MANUAL_CORRECTED in scan');
+      assert.equal(scanDt.items.find((i) => i.itemId === itemDetachMove)?.batchExcludeKind, 'MANUAL_CORRECTED', 'MOVE_ROLLS must remain MANUAL_CORRECTED');
+      assert.equal(scanDt.items.find((i) => i.itemId === itemChainB)?.batchExcludeKind, 'MANUAL_CORRECTED', 'Tree containing current color must remain MANUAL_CORRECTED even with TREE_EDIT_DETACH');
 
       await db.query('ROLLBACK');
     } finally {
