@@ -12,7 +12,7 @@ import { useNavigate, useLocation, useParams } from 'react-router-dom';
 import { useStore } from '../../store/useStore';
 import { ArrowRight, Save, X, FileText, Plus, Trash2, QrCode, ChevronDown, ChevronUp } from 'lucide-react';
 import { format } from 'date-fns';
-import { calculateFabricInvoiceSummary, calculateFabricWeightKg, UNKNOWN_FABRIC_VALUE } from '../../lib/fabricInvoiceSummary';
+import { calculateFabricInvoiceSummary, calculateFabricWeightKg, UNKNOWN_FABRIC_VALUE, type FabricInvoiceSummaryGroup } from '../../lib/fabricInvoiceSummary';
 import { sendTelegramInvoiceFromSavedInvoice } from '../../lib/telegramInvoice';
 import { listCustomers, findOrCreateCustomerFromSupplier, type ApiCustomer } from '../../lib/api/customersApi';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
@@ -57,6 +57,17 @@ import { getCustomerStatement } from '../../lib/api/partyStatementsApi';
 import { focusNextFormControl } from '../../lib/forms/enterNavigation';
 import { useToast } from '../../components/NonBlockingToast';
 import { InvoiceSaveActionsModal } from '../../components/invoices/InvoiceSaveActionsModal';
+import {
+  EntrySection,
+  entryFieldClass,
+  entryLabelClass,
+  SalesGroupSummary,
+  SalesLineSheet,
+  SalesRollList,
+  SalesScanBox,
+  SalesTotalsBar,
+} from '../../components/invoices/SalesEntryLayout';
+import { useScanQueue, type ScanOutcome } from '../../lib/useScanQueue';
 import i18n from '../../i18n/config';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { DeliveryLocationField } from '../../components/parties/DeliveryLocationField';
@@ -545,6 +556,47 @@ function parseRollIdentityQrPayload(value: string): {
   return { rollId, barcode, lot, fabricName, articleCode, fabricColor, colorCode, lengthM, weightKg };
 }
 
+/** حقول السطر المأخوذة من QR التوب نفسه (تُستكمل من سجل المخزون بعدها). */
+function rollQrLineFields(rollQr: NonNullable<ReturnType<typeof parseRollIdentityQrPayload>>, raw: string): Partial<InvoiceFormItem> {
+  const fixed2 = (value: number | undefined) => (Number.isFinite(Number(value)) ? Number(value).toFixed(2) : '');
+  const plain = (value: number | null | undefined) => (Number.isFinite(Number(value)) ? String(Number(value)) : '');
+  return {
+    supplierBarcode: rollQr.barcode || '',
+    internalRollId: rollQr.rollId || '',
+    rollNo: rollQr.lot || '',
+    materialName: rollQr.fabricName || rollQr.articleCode || '',
+    dsamNumber: rollQr.articleCode || '',
+    colorName: rollQr.fabricColor || '',
+    colorCode: rollQr.colorCode || '',
+    length: fixed2(rollQr.lengthM),
+    weight: fixed2(rollQr.weightKg),
+    widthCm: plain(rollQr.widthCm),
+    gsm: plain(rollQr.gsm),
+    rawQrPayload: raw,
+  };
+}
+
+/** حقول السطر من ملصق المورد (QR كامل). */
+function supplierLabelLineFields(parsed: ParsedSupplierLabel, internalRollId: string): Partial<InvoiceFormItem> {
+  return {
+    materialName: parsed.itemName || parsed.articleCode,
+    dsamNumber: parsed.designNumber,
+    rollNo: parsed.lotNumber,
+    colorCode: parsed.colorCode,
+    colorName: parsed.colorName,
+    length: parsed.meters.toFixed(2),
+    widthCm: '150',
+    gsm: '150',
+    weight: parsed.netWeight.toFixed(2),
+    note: `Supplier QR prototype scan${parsed.qualityGrade ? ` | Q:${parsed.qualityGrade}` : ''}`,
+    supplierBarcode: parsed.supplierBarcode || '',
+    qualityGrade: parsed.qualityGrade || '1',
+    internalRollId,
+    rawQrPayload: parsed.rawQrPayload || '',
+    rawBarcodePayload: parsed.rawBarcodePayload || '',
+  };
+}
+
 /** حقول سطر الفاتورة: ترتيب صريح للتنقل بـ Enter (يتجاهل الأعمدة المخفية). */
 function collectInvoiceLineNavInputs(row: HTMLElement): HTMLInputElement[] {
   return Array.from(row.querySelectorAll<HTMLInputElement>('input[data-invoice-field-index]'))
@@ -621,7 +673,8 @@ export const InvoiceForm = () => {
 
   const { customers, suppliers, inventory } = useStore();
 
-  const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [openedOn] = useState(() => format(new Date(), 'yyyy-MM-dd'));
+  const [date, setDate] = useState(openedOn);
   const [invoiceNumber, setInvoiceNumber] = useState(INVOICE_NUMBER_PENDING_LABEL);
   const [partyId, setPartyId] = useState('');
   /** نوع الفاتورة بأكملها: توب/متر (الافتراضي، القماش) أو كج (الخيط بالوزن) — على مستوى الفاتورة، بجانب اختيار العميل/المورد. */
@@ -663,6 +716,16 @@ export const InvoiceForm = () => {
   });
   const [scanInput, setScanInput] = useState('');
   const [bulkOpen, setBulkOpen] = useState(false);
+  /** شاشة بيع الأقمشة: السطر المفتوح للتعديل، وحقل المسح الثابت، وآخر نسخة من الأسطر لطابور المسح. */
+  const [editLineId, setEditLineId] = useState<number | null>(null);
+  const editLineIdRef = useRef<number | null>(null);
+  editLineIdRef.current = editLineId;
+  const salesScanInputRef = useRef<HTMLInputElement | null>(null);
+  const scanFieldUsedRef = useRef(false);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [scanMessage, setScanMessage] = useState('');
   const [latestScannedLineId, setLatestScannedLineId] = useState<number | null>(null);
   const [stagedRoll, setStagedRoll] = useState<{ item: StagedRollItemPayload; action: 'found' | 'created' | 'staged' } | null>(null);
@@ -1297,7 +1360,7 @@ export const InvoiceForm = () => {
   const handleInvoiceUnitModeChange = (unit: 'meter' | 'kg') => {
     setInvoiceUnitMode(unit);
     setItems((prev) =>
-      prev.map((item) => {
+      (prev.length ? prev : [{ ...emptyItem(), unit }]).map((item) => {
         if (item.unit === unit) return item;
         if (unit === 'kg') {
           return {
@@ -1713,6 +1776,8 @@ export const InvoiceForm = () => {
   };
 
   const ensureTrailingEmptyLine = (lineId: number) => {
+    // شاشة بيع الأقمشة لا تعرض سطراً فارغاً دائماً: السطر يُنشأ بعد نجاح المسح أو بزر «إدخال يدوي»
+    if (isMixedFabric) return;
     setItems((prev) => {
       const hasEmptyLine = prev.some(
         (line) =>
@@ -2205,6 +2270,128 @@ export const InvoiceForm = () => {
     void added;
   };
 
+  // ── شاشة بيع الأقمشة: مسح متتالٍ عبر طابور، والسطر يُنشأ بعد قبول التوب فقط ──
+
+  /** يعيد التوب المطابق لباركوده (أو لرقمه/مرجع المورد إن كان وحيداً)؛ يرمي خطأ عند تعذّر الاتصال كي لا يُعدّ «غير موجود». */
+  const findRollForScan = async (code: string, rollId = ''): Promise<FabricRollDto | 'ambiguous' | null> => {
+    const lc = code.toLowerCase();
+    const local = inventorySource.find((row) => {
+      const stock = row as unknown as FabricRollDto;
+      if (!isFabricRollStockRow({ ...row })) return false;
+      return rollId ? stock.id === rollId : collectRollBarcodeColumnCandidates(stock).includes(lc);
+    });
+    if (local) return local as unknown as FabricRollDto;
+    if (INVOICE_LINE_UUID_RE.test(rollId)) {
+      try {
+        const { movements: _movements, ...roll } = await getFabricRoll(rollId);
+        return roll as FabricRollDto;
+      } catch (e) {
+        if (!(e instanceof ApiRequestError && e.statusCode === 404)) throw e;
+      }
+    }
+    if (!code || code.length > 80) return null;
+    const byBarcode = (await bulkLookupRolls([code]))[0];
+    if (byBarcode) return byBarcode;
+    const matches = (await listFabricRolls({ search: code, pageSize: 25 })).data
+      .filter((roll) => collectRollIdentityCandidates(roll).includes(lc));
+    return matches.length > 1 ? 'ambiguous' : matches[0] ?? null;
+  };
+
+  const appendScannedLine = (line: InvoiceFormItem, roll?: FabricRollDto) => {
+    let id = line.id;
+    while (itemsRef.current.some((row) => row.id === id)) id += 1;
+    // flushSync: يجب أن يرى المسح التالي في الطابور هذا السطر قبل فحص التكرار
+    flushSync(() => {
+      setItems((prev) => [
+        ...prev.filter((row) => !isEmptyInvoiceItem(row) || row.id === editLineIdRef.current).map(sanitizeInvoiceFormItemBarcode),
+        { ...line, id },
+      ]);
+      if (roll) setApiRolls((prev) => (prev.some((r) => r.id === roll.id) ? prev : [roll, ...prev]));
+      setLatestScannedLineId(id);
+    });
+  };
+
+  const processSalesScan = async (rawValue: string): Promise<ScanOutcome> => {
+    const raw = normalizeScannedPayload(rawValue);
+    if (!raw) return { ok: false, message: '' };
+    const refuse = (message: string): ScanOutcome => {
+      playWarningBeep();
+      return { ok: false, message };
+    };
+    const accept = (line: InvoiceFormItem, barcode: string, notes: string[] = []): ScanOutcome => ({
+      ok: true,
+      meters: line.unit === 'meter' ? numberValue(line.length) : 0,
+      message: [
+        t('entry.scanAdded', {
+          barcode,
+          name: [line.materialName, line.dsamNumber].filter(Boolean).join(' '),
+          qty: numberValue(line.length).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+          unit: t(line.unit === 'kg' ? 'entry.unitKgShort' : 'entry.unitMeterShort'),
+        }),
+        ...notes.filter(Boolean),
+      ].join('. '),
+    });
+
+    const rollQr = parseRollIdentityQrPayload(raw);
+    const barcode = rollQr ? rollQr.barcode || rollQr.rollId : raw;
+    if (savingRef.current) return refuse(t('entry.scanWhileSaving', { barcode }));
+    if (isCartelaBarcode(barcode)) return refuse(t('entry.scanCartela', { barcode }));
+
+    // QR مورد كامل: سطر من بيانات الملصق نفسها كما كان
+    if (!rollQr && raw.includes('|')) {
+      if (!isCompleteSupplierQrPayload(raw)) return refuse(t('entry.scanUnsupported'));
+      const parsed = parseSupplierLabelQr(raw);
+      const line = sanitizeInvoiceFormItemBarcode({ ...emptyItem(), ...supplierLabelLineFields(parsed, nextInternalRollId()) });
+      const label = parsed.supplierBarcode || parsed.itemName || parsed.articleCode;
+      const key = buildInvoiceScanDuplicateKey(line);
+      const duplicate = !key.startsWith('i:') && itemsRef.current.some((row) =>
+        !isEmptyInvoiceItem(row) && buildInvoiceScanDuplicateKey(sanitizeInvoiceFormItemBarcode(row)) === key);
+      if (duplicate) return refuse(t('entry.scanDuplicate', { barcode: label }));
+      appendScannedLine(line);
+      return accept(line, label);
+    }
+
+    let roll = await findRollForScan(rollQr ? '' : raw, rollQr?.rollId);
+    if (!roll && rollQr?.barcode) roll = await findRollForScan(rollQr.barcode);
+    if (roll === 'ambiguous') return refuse(t('entry.scanAmbiguous', { barcode }));
+    if (!roll) return refuse(t('entry.scanNotFound', { barcode }));
+    const stock = roll as unknown as Record<string, unknown>;
+    if (itemsRef.current.some((row) => incomingStockConflictsWithLine(row, -1, stock, barcode))) {
+      return refuse(t('entry.scanDuplicate', { barcode }));
+    }
+    const reason = bulkRules.reject(roll);
+    if (reason) return refuse(t('entry.scanRejected', { barcode, reason }));
+
+    const base = rollQr ? rollQrLineFields(rollQr, raw) : { supplierBarcode: raw, rawBarcodePayload: raw };
+    const line = mergeStockIntoLine(sanitizeInvoiceFormItemBarcode({ ...emptyItem(), ...base }), roll, true);
+    appendScannedLine(line, roll);
+    const sale = resolveRollSaleUnit({ itemUnit: roll.item_unit, entryBasis: roll.entry_basis, lengthM: roll.length_m, actualWeightKg: roll.actual_weight_kg, calculatedWeightKg: roll.calculated_weight_kg });
+    return accept(line, barcode, [
+      sale.unit === 'kg' ? sale.warning ?? '' : '',
+      line.unit === 'meter' && rollNeedsLengthCompletionFromInvoice(roll) ? t('toast.rollNeedsLength') : '',
+    ]);
+  };
+
+  const salesScan = useScanQueue(processSalesScan, (raw) => t('entry.scanConnection', { barcode: raw }));
+
+  const closeLineEditor = () => {
+    // يُثبَّت الحقل المفتوح قبل الإغلاق (إكمال الطول/الوزن يحدث عند مغادرة الحقل)
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    const closedId = editLineIdRef.current;
+    setEditLineId(null);
+    setMaterialSuggest(null);
+    setItems((prev) => prev.filter((row) => row.id !== closedId || !isEmptyInvoiceItem(row)));
+    if (scanFieldUsedRef.current || window.matchMedia('(pointer: fine)').matches) {
+      window.setTimeout(() => salesScanInputRef.current?.focus(), 0);
+    }
+  };
+
+  const addManualSalesLine = () => {
+    const line = emptyItem();
+    setItems((prev) => [...prev.filter((row) => !isEmptyInvoiceItem(row)), line]);
+    setEditLineId(line.id);
+  };
+
   /** توب مرفوض (تعارض وحدة/غير متاح): يُمسح الباركود من السطر الفارغ ويبقى التنبيه ظاهراً. */
   const clearRejectedScanLine = (lineId: number) =>
     setItems((prev) => prev.map((it) => (it.id === lineId && !it.materialName.trim() ? { ...it, supplierBarcode: '', printBarcode: '', rawBarcodePayload: '', rollNo: '' } : it)));
@@ -2549,6 +2736,11 @@ export const InvoiceForm = () => {
 
     if (idx < inputs.length - 1) {
       focusAndSelect(inputs[idx + 1]);
+      return;
+    }
+
+    if (isMixedFabric) {
+      closeLineEditor();
       return;
     }
 
@@ -3329,6 +3521,211 @@ export const InvoiceForm = () => {
       hasError ? 'border-rose-300 bg-rose-50' : 'border-slate-200'
     }`;
 
+  const lineFieldAtFocusRef = useRef('');
+  /** حقول السطر نفسها لجدول المشتريات/الخيوط ولنافذة تعديل التوب في شاشة بيع الأقمشة. */
+  const renderLineFields = (item: InvoiceFormItem) => {
+    const lengthError = getItemError(item, 'length');
+    const weightError = getItemError(item, 'weight');
+    const fieldClass = isMixedFabric ? entryFieldClass : inputClass;
+    return {
+      barcode: (
+        <div className="relative">
+          <QrCode className={`w-4 h-4 absolute right-3 text-slate-400 ${isMixedFabric ? 'top-3.5' : 'top-2.5'}`} />
+          <input
+            type="text"
+            data-invoice-field-index={0}
+            autoComplete="off"
+            placeholder={t('table.barcodePlaceholder')}
+            value={item.supplierBarcode}
+            onChange={(e) => {
+              const raw = e.target.value || '';
+              const rowEl = e.currentTarget.closest('[data-invoice-item-row]') as HTMLElement | null;
+              updateItem(item.id, 'supplierBarcode', raw);
+              setLatestScannedLineId(item.id);
+
+              const normalized = raw.trim();
+              const timerKey = item.id * 1000 + 777;
+              const existingTimer = scanParseTimersRef.current[timerKey];
+              if (existingTimer) clearTimeout(existingTimer);
+              if (parseRollIdentityQrPayload(normalized) || (isLikelyIdentityBarcodePayload(normalized) && normalized.length >= 4)) {
+                scanParseTimersRef.current[timerKey] = setTimeout(() => {
+                  void handleBarcodeFieldSubmit(item.id, normalized, rowEl);
+                }, 120);
+              }
+            }}
+            onFocus={(e) => { lineFieldAtFocusRef.current = e.currentTarget.value; }}
+            onBlur={(e) => {
+              if (isMixedFabric && e.currentTarget.value === lineFieldAtFocusRef.current) return;
+              const normalized = (e.currentTarget.value || '').trim();
+              if (parseRollIdentityQrPayload(normalized) || isLikelyIdentityBarcodePayload(normalized)) {
+                const row = e.currentTarget.closest('[data-invoice-item-row]') as HTMLElement | null;
+                void handleBarcodeFieldSubmit(item.id, normalized, row);
+              }
+              window.setTimeout(() => warnIfDuplicateLine(item.id), 0);
+            }}
+            onKeyDown={(e) => {
+              const unchanged = isMixedFabric && e.currentTarget.value === lineFieldAtFocusRef.current;
+              if (e.key === 'Enter' && !unchanged && !e.nativeEvent.isComposing) {
+                const raw = (e.currentTarget.value || '').trim();
+                if (parseRollIdentityQrPayload(raw) || isLikelyIdentityBarcodePayload(raw)) {
+                  e.preventDefault();
+                  const row = e.currentTarget.closest('[data-invoice-item-row]') as HTMLElement | null;
+                  void handleBarcodeFieldSubmit(item.id, raw, row);
+                  return;
+                }
+              }
+              handleInvoiceLineEnter(e, item);
+            }}
+            className={isMixedFabric ? `${fieldClass()} !pl-11 !pr-9 font-semibold` : 'w-full bg-white border border-slate-200 rounded pr-9 pl-9 py-1.5 focus:outline-none focus:border-indigo-500 shadow-sm font-mono text-xs'}
+            dir="ltr"
+          />
+          <BarcodeScanButton mode="single" onDetect={async (code) => { const v = await verifyLineScan(code); if (v.ok) { updateItem(item.id, 'supplierBarcode', code); setLatestScannedLineId(item.id); void handleBarcodeFieldSubmit(item.id, code.trim(), null); } return v; }} className={`absolute left-1 top-1 inline-flex items-center rounded text-slate-500 hover:bg-slate-100 ${isMixedFabric ? 'p-2' : 'p-1'}`} />
+        </div>
+      ),
+      material: (
+        <div className="relative">
+          <input
+            type="text"
+            data-invoice-field-index={1}
+            autoComplete="off"
+            placeholder={isYarnMode ? t('table.yarnTypePlaceholder') : t('table.materialPlaceholder')}
+            value={item.materialName}
+            onFocus={(e) => {
+              lineFieldAtFocusRef.current = e.currentTarget.value;
+              materialSuggestInputRef.current = e.currentTarget;
+              setMaterialSuggest({
+                lineId: item.id,
+                query: e.currentTarget.value || '',
+                rect: e.currentTarget.getBoundingClientRect(),
+              });
+            }}
+            onChange={(e) => {
+              const raw = e.target.value || '';
+              void handleMaterialInput(item.id, raw);
+              materialSuggestInputRef.current = e.currentTarget;
+              setMaterialSuggest({
+                lineId: item.id,
+                query: raw,
+                rect: e.currentTarget.getBoundingClientRect(),
+              });
+
+              const normalized = raw.trim();
+              const existingTimer = scanParseTimersRef.current[item.id];
+              if (existingTimer) {
+                clearTimeout(existingTimer);
+              }
+              scanParseTimersRef.current[item.id] = setTimeout(() => {
+                if (parseRollIdentityQrPayload(normalized) || isCompleteSupplierQrPayload(normalized)) {
+                  void handleScannedValueOnMaterialField(item.id, normalized);
+                  return;
+                }
+                if (isLikelyIdentityBarcodePayload(normalized)) {
+                  void handleScannedValueOnMaterialField(item.id, normalized);
+                }
+              }, 140);
+            }}
+            onBlur={(e) => {
+              if (isMixedFabric && e.currentTarget.value === lineFieldAtFocusRef.current) {
+                window.setTimeout(() => setMaterialSuggest((prev) => (prev?.lineId === item.id ? null : prev)), 120);
+                return;
+              }
+              const normalized = (e.currentTarget.value || '').trim();
+              if (
+                parseRollIdentityQrPayload(normalized)
+                || isCompleteSupplierQrPayload(normalized)
+                || isLikelyIdentityBarcodePayload(normalized)
+              ) {
+                void handleScannedValueOnMaterialField(item.id, normalized);
+                return;
+              }
+              const stock = findStockMatchStrictIdentity(normalized);
+              if (stock) applyStockToLine(item.id, stock);
+              window.setTimeout(() => {
+                setMaterialSuggest((prev) => (prev?.lineId === item.id ? null : prev));
+              }, 120);
+              window.setTimeout(() => warnIfDuplicateLine(item.id), 0);
+            }}
+            onKeyDown={(e) => {
+              // تعديل سطر ممتلئ: Enter بلا كتابة ولا تنقّل بالأسهم ينتقل للحقل التالي ولا يستبدل الخامة
+              const unchanged = isMixedFabric && e.currentTarget.value === lineFieldAtFocusRef.current;
+              const suggestActive =
+                materialSuggest?.lineId === item.id && materialSuggestOptions.length > 0;
+              if (suggestActive) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setMaterialSuggestIndex((prev) =>
+                    Math.min(prev + 1, materialSuggestOptions.length - 1),
+                  );
+                  return;
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setMaterialSuggestIndex((prev) => Math.max(prev - 1, 0));
+                  return;
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setMaterialSuggest(null);
+                  return;
+                }
+                if (e.key === 'Enter' && !(unchanged && materialSuggestIndex === 0) && !e.nativeEvent.isComposing) {
+                  const raw = (e.currentTarget.value || '').trim();
+                  if (!raw.includes('|') && !isLikelyBarcodePayload(raw)) {
+                    const opt = materialSuggestOptions[materialSuggestIndex];
+                    if (opt) {
+                      if (isYarnMode) applyYarnStockToLine(item.id, opt.stock);
+                      else applyStockToLine(item.id, opt.stock);
+                      updateItem(
+                        item.id,
+                        'supplierBarcode',
+                        stockBarcodeValue(opt.stock, [item.materialName, item.dsamNumber, item.colorName, item.colorCode]) || item.supplierBarcode,
+                      );
+                      setMaterialSuggest(null);
+                      advanceInvoiceLineFocus(e, item);
+                      return;
+                    }
+                  }
+                }
+              } else if (e.key === 'ArrowDown') {
+                materialSuggestInputRef.current = e.currentTarget;
+                setMaterialSuggest({
+                  lineId: item.id,
+                  query: e.currentTarget.value || '',
+                  rect: e.currentTarget.getBoundingClientRect(),
+                });
+              }
+              if (e.key === 'Enter' && !unchanged && !e.nativeEvent.isComposing) {
+                const raw = (e.currentTarget.value || '').trim();
+                if (parseRollIdentityQrPayload(raw) || isLikelyIdentityBarcodePayload(raw)) {
+                  e.preventDefault();
+                  void handleScannedValueOnMaterialField(item.id, raw);
+                  return;
+                }
+              }
+              handleInvoiceLineEnter(e, item);
+            }}
+            className={isMixedFabric ? fieldClass() : 'w-full bg-white border border-slate-200 rounded pr-9 pl-2 py-1.5 focus:outline-none focus:border-indigo-500 shadow-sm'}
+          />
+        </div>
+      ),
+      design: (
+        <input data-invoice-field-index={2} type="text" value={item.dsamNumber} onChange={(e) => updateItem(item.id, 'dsamNumber', e.target.value)} onBlur={() => warnIfDuplicateLine(item.id)} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} className={`${fieldClass()} font-mono text-xs`} dir="ltr" />
+      ),
+      colorName: (
+        <input data-invoice-field-index={3} type="text" value={item.colorName} onChange={(e) => updateItem(item.id, 'colorName', e.target.value)} onBlur={() => warnIfDuplicateLine(item.id)} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} className={fieldClass()} />
+      ),
+      colorCode: (
+        <input data-invoice-field-index={4} type="text" value={item.colorCode} onChange={(e) => updateItem(item.id, 'colorCode', e.target.value)} onBlur={() => warnIfDuplicateLine(item.id)} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} className={`${fieldClass()} font-mono text-xs`} dir="ltr" placeholder="#000" />
+      ),
+      quantity: (
+        <div className="flex items-center gap-1.5"><input data-invoice-field-index={5} type="number" min="0.01" value={item.length} onChange={(e) => updateItem(item.id, 'length', e.target.value)} onBlur={(e) => { if (isSales) { void syncMissingRollPhysicalFromInvoiceLine(item, apiRolls, mergeRollIntoApiRolls, { field: 'length', lengthInput: e.currentTarget.value, toastOnSuccess: true, toastOnError: false }); } }} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} title={lengthError} className={`${fieldClass(Boolean(lengthError))} min-w-[104px]`} />{isMixedFabric && (item.materialName.trim() || item.internalRollId) ? <span data-testid="line-unit" title={item.unit === 'kg' ? 'وحدة الخامة: كيلو (وزن صافي)' : 'وحدة الخامة: متر (طول)'} className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-black ${item.unit === 'kg' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>{unitLabelAr(item.unit)}</span> : null}</div>
+      ),
+      weight: (
+        <input data-invoice-field-index={6} type="number" min="0" value={item.weight} onChange={(e) => updateItem(item.id, 'weight', e.target.value)} onBlur={(e) => { if (isSales) { void syncMissingRollPhysicalFromInvoiceLine(item, apiRolls, mergeRollIntoApiRolls, { field: 'weight', weightInput: e.currentTarget.value, toastOnSuccess: true, toastOnError: false }); } }} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} title={weightError} className={`${fieldClass(Boolean(weightError))} min-w-[96px]`} />
+      ),
+    };
+  };
+
   const canAdjustSalesInvoiceZoom = isSales && !editInvoiceId;
   const cycleSalesInvoiceZoom = () => {
     setInvoiceZoomLevel((current) => {
@@ -3338,9 +3735,358 @@ export const InvoiceForm = () => {
     });
   };
 
-  return (
-    <div className={`max-w-7xl mx-auto space-y-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
-      <DraftSyncUI draft={invoiceDraft} hasContent={invoiceHasContent} label={i18n.language === 'tr' ? 'Fatura Taslağı' : 'مسودة فاتورة'} />
+  // ── حقول رأس الفاتورة والدفع: معرّفة مرة واحدة ويستعملها الشكلان (بيع الأقمشة، والمشتريات/الخيوط) ──
+  const controlClass = (legacy: string) => (isMixedFabric ? entryFieldClass() : legacy);
+  const modeBtnClass = isMixedFabric ? 'min-h-9 px-3' : 'px-2 py-0.5';
+  const modeOnClass = isMixedFabric ? 'bg-[#54349A] text-white' : 'bg-indigo-600 text-white';
+
+  const partyPicker = (
+    <SmartPartySearch
+      options={partyOptions}
+      selectedId={partyId}
+      onSelect={setPartyId}
+      onEnterFallback={focusNextFormControl}
+      placeholder={isSales ? t('party.partyPlaceholder') : t('party.supplierPlaceholder')}
+      emptyLabel={isSales ? t('party.partyEmpty') : t('party.supplierEmpty')}
+    />
+  );
+
+  const deliveryLocationBox = isSales && partyId ? (
+    <div className="flex flex-wrap items-end gap-2" data-testid="inv-location-box">
+      <DeliveryLocationField
+        customerId={partyId}
+        value={deliveryLocId}
+        snapshot={deliveryLocSnap}
+        autoPrimary={!editInvoiceId}
+        testId="inv-delivery-location"
+        className="w-60"
+        onChange={(id, loc) => {
+          setDeliveryLocId(id);
+          setDeliveryLocSnap(loc ? { name: loc.name, url: loc.maps_url } : null);
+          if (editInvoiceId) {
+            void setSalesInvoiceDeliveryLocation(editInvoiceId, id)
+              .then(() => showToast({ type: 'success', message: 'تم تحديث موقع التسليم' }))
+              .catch((e) => showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر تحديث موقع التسليم' }));
+          }
+        }}
+      />
+      <ShareLocationButton name={deliveryLocSnap?.name} url={deliveryLocSnap?.url} docNo={invoiceNumber || undefined} docLabel="فاتورة" />
+    </div>
+  ) : null;
+
+  const partyBalanceLine = partyId && selectedParty && canPostInvoice ? (
+    <p className={`text-xs font-bold font-mono px-0.5 ${balanceColor}`}>
+      {partyStatementBalanceLoading
+        ? t('party.loadingBalance')
+        : t('party.previousBalance', { amount: Math.abs(partyBalance).toFixed(2), status: balanceText })}
+    </p>
+  ) : null;
+
+  const unitModeSelect = (
+    <select
+      value={invoiceUnitMode === 'meter' ? 'meter' : `kg_${kgCommodity.toLowerCase()}`}
+      onChange={(e) => {
+        const v = e.target.value;
+        if (v === 'meter') { handleInvoiceUnitModeChange('meter'); return; }
+        setKgCommodity(v === 'kg_fabric' ? 'FABRIC' : 'YARN');
+        handleInvoiceUnitModeChange('kg');
+      }}
+      className={controlClass('w-full sm:w-48 bg-white border border-slate-200 rounded-lg px-4 py-2 text-slate-900 font-bold focus:outline-none focus:border-indigo-500')}
+    >
+      <option value="meter">{isSales ? t('typeField.fabricSaleOption') : t('typeField.meterOption')}</option>
+      <option value="kg_yarn">{isSales ? t('typeField.kgYarnSaleOption') : t('typeField.kgYarnOption')}</option>
+    </select>
+  );
+
+  const orderImportBox = (
+    <div className={isMixedFabric ? 'space-y-1.5' : 'rounded-lg border border-violet-200 bg-violet-50/60 px-3 py-2.5 space-y-1.5'}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className={isMixedFabric ? 'text-[13px] font-bold text-[#68657A]' : 'text-xs font-bold text-violet-900 shrink-0'}>{t('orderImport.sectionLabel')}</span>
+        {linkedOrderNumber ? (
+          <span className="text-[11px] font-bold text-[#54349A]">{t('orderImport.linkedWithNumber', { number: linkedOrderNumber })}</span>
+        ) : customerOrderId ? (
+          <span className="text-[11px] font-bold text-[#54349A]">{t('orderImport.linkedNoNumber')}</span>
+        ) : null}
+      </div>
+      <div className="flex gap-2">
+        <input
+          type="text"
+          inputMode="numeric"
+          value={importOrderInput}
+          onChange={(e) => setImportOrderInput(e.target.value.replace(/[^\d]/g, ''))}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void handleImportCustomerOrder();
+            } else {
+              focusNextFormControl(e);
+            }
+          }}
+          placeholder={t('orderImport.placeholder')}
+          disabled={importOrderBusy || editBlocked}
+          className={`min-w-0 flex-1 ${isMixedFabric ? entryFieldClass() : 'bg-white border border-violet-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-violet-400 font-mono'}`}
+          dir="ltr"
+        />
+        <button
+          type="button"
+          onClick={() => void handleImportCustomerOrder()}
+          disabled={importOrderBusy || editBlocked}
+          className={`shrink-0 text-white px-3 sm:px-4 py-2 text-sm font-bold disabled:opacity-50 ${isMixedFabric ? 'rounded-[9px] bg-[#54349A] hover:bg-[#462A84]' : 'rounded-lg bg-violet-600 hover:bg-violet-700'}`}
+        >
+          {importOrderBusy ? '…' : t('orderImport.button')}
+        </button>
+      </div>
+      {!linkedOrderNumber && !customerOrderId ? (
+        <p className="text-[11px] text-[#68657A] leading-snug">{t('orderImport.helper')}</p>
+      ) : null}
+    </div>
+  );
+
+  const dateField = (
+    <DateInput
+      value={date}
+      onChange={(e) => setDate(e.target.value)}
+      onKeyDown={focusNextFormControl}
+      className={controlClass('w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-indigo-500')}
+    />
+  );
+
+  const warehouseSelect = (
+    <select
+      value={warehouse}
+      onChange={(e) => setWarehouse(e.target.value)}
+      onKeyDown={focusNextFormControl}
+      disabled={warehousesLoading || apiWarehouses.length === 0}
+      className={controlClass('w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-indigo-500 disabled:bg-slate-50')}
+    >
+      {warehousesLoading ? (
+        <option value="">{t('meta.warehouseLoading')}</option>
+      ) : apiWarehouses.length === 0 ? (
+        <option value="">{t('meta.warehouseEmpty')}</option>
+      ) : (
+        apiWarehouses.map((w) => (
+          <option key={w.id} value={w.id}>
+            {w.name}
+            {w.code ? ` (${w.code})` : ''}
+          </option>
+        ))
+      )}
+    </select>
+  );
+
+  const currencyPills = (
+    <>
+      {isCurrencyLockedForBranch && (
+        <span
+          data-testid="invoice-currency-locked-pill"
+          className="inline-flex items-center gap-1 rounded-full border border-[#E5E3EB] bg-[#FBF6EC] px-2 py-0.5 text-[11px] font-semibold text-[#8B6B2E]"
+        >
+          EGP — مقفلة لفرع مصر
+        </span>
+      )}
+      {isCurrencyMismatch && (
+        <span
+          data-testid="invoice-currency-mismatch-badge"
+          className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+        >
+          تنبيه: عملة الفرع الأساسية {branchCurrency.currency} (تُحفظ العملة الأصلية وسعر الصرف)
+        </span>
+      )}
+    </>
+  );
+
+  const currencySelect = (
+    <select
+      value={isCurrencyLockedForBranch ? 'EGP' : currency}
+      disabled={isCurrencyLockedForBranch}
+      onChange={(e) => {
+        if (isCurrencyLockedForBranch) return;
+        setCurrency(e.target.value);
+      }}
+      onKeyDown={focusNextFormControl}
+      className={`${controlClass('w-full bg-white border border-[#E5E3EB] rounded-[9px] px-3 py-2 text-sm text-[#242333] focus:outline-none focus:border-[#54349A] disabled:bg-[#F4F3F8] disabled:text-[#68657A] disabled:cursor-not-allowed')} disabled:bg-[#F4F3F8]`}
+    >
+      {SUPPORTED_CURRENCIES.map((c) => (
+        <option key={c.code} value={c.code}>
+          {getCurrencyName(c.code)} ({c.code})
+        </option>
+      ))}
+    </select>
+  );
+
+  const exchangeRateBox = String(currency || 'USD').trim().toUpperCase() !== 'USD' ? (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
+      <div className="space-y-1.5">
+        <label className="flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-600">
+          <input type="checkbox" checked={manualRate} onChange={(e) => setManualRate(e.target.checked)} className="accent-indigo-600" />
+          تفعيل سعر الصرف لهذه الفاتورة (اختياري)
+        </label>
+        {manualRate ? (
+          <>
+            <label className="text-xs sm:text-sm font-bold text-slate-600">{t('meta.exchangeRateLabel')}</label>
+            <input
+              type="number"
+              step="0.000001"
+              value={exchangeRateToUsd}
+              onChange={(e) => setExchangeRateToUsd(e.target.value)}
+              onKeyDown={focusNextFormControl}
+              className={controlClass('w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-indigo-500 font-mono text-left')}
+              dir="ltr"
+            />
+            <p className="text-[11px] text-slate-500">{t('meta.exchangeRateHelper')}</p>
+          </>
+        ) : (
+          <p className="text-[11px] text-slate-500">تُسجَّل الفاتورة بعملتها فقط دون تحويل أو معادل بالدولار. فعّل الخيار لإدخال سعر صرف.</p>
+        )}
+      </div>
+    </div>
+  ) : null;
+
+  const notesField = (
+    <textarea
+      value={headerNotes}
+      onChange={(e) => setHeaderNotes(e.target.value)}
+      onKeyDown={focusNextFormControl}
+      rows={2}
+      className={`${controlClass(inputClass())} min-h-[3rem]`}
+      placeholder={t('meta.notesPlaceholder')}
+    />
+  );
+
+  const saleTypeSelect = (
+    <select value={saleType} onChange={(e) => setSaleType(e.target.value)} onKeyDown={focusNextFormControl} className={controlClass('w-full bg-white border border-slate-200 rounded-lg px-4 py-2 text-slate-900 focus:outline-none focus:border-indigo-500')}>
+      <option value="cash">{t('payment.cashOption')}</option>
+      <option value="credit">{t('payment.creditOption')}</option>
+    </select>
+  );
+
+  const cashboxField = (
+    <>
+      <select value={cashboxId} onChange={(e) => setCashboxId(e.target.value)} onKeyDown={focusNextFormControl} className={controlClass('w-full bg-white border border-slate-200 rounded-lg px-4 py-2 text-slate-900 focus:outline-none focus:border-indigo-500')}>
+        <option value="">{t('payment.cashboxPlaceholder')}</option>
+        {cashboxOptions.map((box) => (
+          <option key={box.id} value={box.id}>
+            {box.name} ({box.code})
+          </option>
+        ))}
+      </select>
+      {cashboxOptions.length === 0 && (
+        <p className="text-xs text-amber-700">{t('payment.cashboxEmpty')}</p>
+      )}
+    </>
+  );
+
+  const advanceInput = (
+    <input type="number" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} onKeyDown={focusNextFormControl} placeholder="0.00" className={controlClass('w-full bg-white border border-slate-200 rounded-lg px-4 py-2 text-slate-900 focus:outline-none focus:border-indigo-500')} />
+  );
+
+  const discountField = (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between">
+        <label className="text-xs font-bold text-slate-500">{t('payment.discountLabel')}</label>
+        <div className="flex rounded border border-slate-200 overflow-hidden text-[11px] font-bold">
+          <button type="button" onClick={() => setDiscountMode('FIXED')} className={`${modeBtnClass} ${discountMode === 'FIXED' ? modeOnClass : 'bg-white text-slate-600'}`}>{t('payment.modeFixed')}</button>
+          <button type="button" onClick={() => setDiscountMode('PERCENT')} className={`${modeBtnClass} ${discountMode === 'PERCENT' ? modeOnClass : 'bg-white text-slate-600'}`}>{t('payment.modePercent')}</button>
+        </div>
+      </div>
+      <div className="relative">
+        <input type="number" value={discount} onChange={(e) => setDiscount(e.target.value)} onKeyDown={focusNextFormControl} placeholder="0.00" className={isMixedFabric ? `${entryFieldClass()} !pl-12 text-left` : 'w-full bg-slate-50 border border-slate-200 rounded px-3 py-1.5 pl-7 text-slate-900 focus:outline-none focus:border-indigo-500 text-left font-mono'} dir="ltr" />
+        <span className={`absolute left-2 text-slate-500 text-xs ${isMixedFabric ? 'top-3.5' : 'top-1.5'}`}>{discountMode === 'PERCENT' ? '%' : currency}</span>
+      </div>
+      {headerDiscountTotal > 0 && (
+        <p className="text-[11px] text-slate-500">{t('payment.discountComputed', { amount: money(headerDiscountTotal, currency) })}</p>
+      )}
+    </div>
+  );
+
+  const taxField = (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between">
+        <label className="text-xs font-bold text-slate-500">{t('payment.taxLabel')}</label>
+        <div className="flex rounded border border-slate-200 overflow-hidden text-[11px] font-bold">
+          <button type="button" onClick={() => setTaxMode('FIXED')} className={`${modeBtnClass} ${taxMode === 'FIXED' ? modeOnClass : 'bg-white text-slate-600'}`}>{t('payment.modeFixed')}</button>
+          <button type="button" onClick={() => setTaxMode('PERCENT')} className={`${modeBtnClass} ${taxMode === 'PERCENT' ? modeOnClass : 'bg-white text-slate-600'}`}>{t('payment.modePercent')}</button>
+        </div>
+      </div>
+      <div className="relative">
+        <input type="number" value={taxValue} onChange={(e) => setTaxValue(e.target.value)} onKeyDown={focusNextFormControl} placeholder="0.00" className={isMixedFabric ? `${entryFieldClass()} !pl-12 text-left` : 'w-full bg-slate-50 border border-slate-200 rounded px-3 py-1.5 pl-7 text-slate-900 focus:outline-none focus:border-indigo-500 text-left font-mono'} dir="ltr" />
+        <span className={`absolute left-2 text-slate-500 text-xs ${isMixedFabric ? 'top-3.5' : 'top-1.5'}`}>{taxMode === 'PERCENT' ? '%' : currency}</span>
+      </div>
+      {headerTaxTotal > 0 && (
+        <p className="text-[11px] text-slate-500">{t('payment.taxComputed', { amount: money(headerTaxTotal, currency) })}</p>
+      )}
+    </div>
+  );
+
+  const renderGroupPrice = (group: FabricInvoiceSummaryGroup) => {
+    // Match the summary engine's normalized material/design/price key.
+    // rollNo identifies a roll and is not a fallback design code.
+    const referencePrices = [...new Set(items
+      .filter((row) =>
+        (row.materialName.trim() || UNKNOWN_FABRIC_VALUE) === group.materialName &&
+        (row.dsamNumber.trim() || UNKNOWN_FABRIC_VALUE) === group.designCode &&
+        Math.max(0, numberValue(row.price)) === group.pricePerMeter &&
+        (row.unit === 'kg' ? 'kg' : 'meter') === group.unit &&
+        row.orderReferencePrice != null,
+      )
+      .map((row) => row.orderReferencePrice))];
+    const summaryPriceError =
+      isSales && group.pricePerMeter <= 0 ? t('summary.priceRequired') : '';
+    return (
+      <div><DecimalDraftInput
+        data-invoice-summary-price
+        data-summary-material={group.materialName}
+        data-summary-design={group.designCode}
+        data-summary-unit={group.unit}
+        value={group.pricePerMeter === 0 ? '' : group.pricePerMeter}
+        onCommit={(next) =>
+          updateGroupPrice(group.materialName, group.designCode, group.unit, group.pricePerMeter, next)
+        }
+        onKeyDown={(ev) => {
+          if (ev.key !== 'Enter' || ev.nativeEvent.isComposing) return;
+          ev.preventDefault();
+          focusNextFormControl(ev);
+        }}
+        title={summaryPriceError || undefined}
+        placeholder={isMixedFabric ? t('entry.priceMissing') : undefined}
+        aria-label={`${t('summary.colPricePerUnit')} ${group.materialName} ${group.designCode}`}
+        className={isMixedFabric ? `${entryFieldClass(Boolean(summaryPriceError))} text-left text-lg font-bold sm:text-lg` : `w-28 bg-white border rounded px-2 py-1.5 text-left font-mono focus:outline-none ${
+          summaryPriceError
+            ? 'border-rose-400 focus:border-rose-500'
+            : 'border-slate-200 focus:border-indigo-500'
+        }`}
+        dir="ltr"
+      />
+      {referencePrices.length > 0 && <p className="mt-1 text-xs text-slate-500">{t('orderImport.referencePrice')}: {referencePrices.join(' / ')} {currency}</p>}
+      </div>
+    );
+  };
+
+  const pageTitle = editInvoiceId
+      ? isSales
+        ? salesConfirmedEdit
+          ? t('page.titleEditConfirmedSale')
+          : t('page.titleEditDraftSale')
+        : purchaseConfirmedEdit
+          ? t('page.titleEditConfirmedPurchase')
+          : t('page.titleEditDraftPurchase')
+      : isSales
+        ? t('page.titleNewSale')
+        : t('page.titleNewPurchase');
+
+  const zoomButton = canAdjustSalesInvoiceZoom ? (
+    <button
+      type="button"
+      onClick={cycleSalesInvoiceZoom}
+      className="hidden lg:inline-flex bg-slate-900 text-white px-3 py-2 rounded-lg items-center hover:bg-slate-800 transition shadow-sm font-bold"
+      title={t('page.zoomTooltip')}
+    >
+      {t('page.zoomLabel', { level: invoiceZoomLevel })}
+    </button>
+  ) : null;
+
+  const overlays = (
+    <>
       <InvoiceSaveActionsModal
         isOpen={Boolean(savedInvoiceActions)}
         invoice={savedInvoiceActions?.invoice ?? null}
@@ -3353,39 +4099,7 @@ export const InvoiceForm = () => {
           navigate(listPath);
         }}
       />
-      {draftLoading && editInvoiceId ? (
-        <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm font-bold text-indigo-900">
-          {t('page.loadingDraft')}
-        </div>
-      ) : null}
-      {editInvoiceId && editBlocked && !draftLoading ? (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-4 text-amber-950 space-y-3">
-          <p className="font-black">{t('page.cannotEditTitle')}</p>
-          <p className="text-sm">
-            {salesEditBlockReason ||
-              purchaseEditBlockReason ||
-              (isSales
-                ? t('page.cannotEditSalesFallback')
-                : t('page.cannotEditPurchaseFallback'))}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => navigate(`/invoices/statement/${editInvoiceId}`)}
-              className="rounded-lg bg-white border border-amber-300 px-4 py-2 text-sm font-bold text-amber-900 hover:bg-amber-100"
-            >
-              {t('page.viewStatement')}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate(isSales ? '/invoices/sales' : '/invoices/purchases')}
-              className="rounded-lg bg-amber-800 px-4 py-2 text-sm font-bold text-white hover:bg-amber-900"
-            >
-              {t('page.backToList')}
-            </button>
-          </div>
-        </div>
-      ) : null}
+      <BulkBarcodeModal open={bulkOpen} onClose={() => setBulkOpen(false)} title={i18n.language === 'tr' ? 'Toplu Barkod Girişi — Satış Faturası' : 'إدخال باركودات بالجملة — فاتورة البيع'} rules={bulkRules} onAdd={addBulkRolls} />
       {materialSuggest &&
         materialSuggestOptions.length > 0 &&
         createPortal(
@@ -3430,6 +4144,333 @@ export const InvoiceForm = () => {
           </div>,
           document.body,
         )}
+    </>
+  );
+
+  const documentState = (
+    <>
+      {draftLoading && editInvoiceId ? (
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm font-bold text-indigo-900">
+          {t('page.loadingDraft')}
+        </div>
+      ) : null}
+      {editInvoiceId && editBlocked && !draftLoading ? (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-4 text-amber-950 space-y-3">
+          <p className="font-black">{t('page.cannotEditTitle')}</p>
+          <p className="text-sm">
+            {salesEditBlockReason ||
+              purchaseEditBlockReason ||
+              (isSales
+                ? t('page.cannotEditSalesFallback')
+                : t('page.cannotEditPurchaseFallback'))}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => navigate(`/invoices/statement/${editInvoiceId}`)}
+              className="rounded-lg bg-white border border-amber-300 px-4 py-2 text-sm font-bold text-amber-900 hover:bg-amber-100"
+            >
+              {t('page.viewStatement')}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate(isSales ? '/invoices/sales' : '/invoices/purchases')}
+              className="rounded-lg bg-amber-800 px-4 py-2 text-sm font-bold text-white hover:bg-amber-900"
+            >
+              {t('page.backToList')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+
+  const accessNotices = (
+    <>
+      {editInvoiceId && permUser && (
+        <EditRequestBar entityType={isSales ? 'SALES_INVOICE' : 'PURCHASE_INVOICE'} entityId={editInvoiceId} direct={editDirect} onAllowed={setEditGrantOk} />
+      )}
+      {!canPostInvoice && permUser && (
+        <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-bold text-orange-800">
+          تُحفظ هذه الفاتورة كمسودة «بحاجة إلى تسعير»: أدخل الطرف والبضاعة والكميات فقط. يسعّرها ويرحّلها المحاسب أو المدير، وتصله إشعاراً.
+        </div>
+      )}
+    </>
+  );
+
+  // ── شاشة بيع الأقمشة ──
+  const advanceAmount = saleType === 'credit' ? numberValue(paymentAmount) : 0;
+  const editingLine = editLineId == null ? undefined : items.find((item) => item.id === editLineId);
+
+  /** حفظ واحد في كل مرة؛ وعند نقص معلومة ينتقل إلى مكانها بدل زر معطّل بلا سبب. الفحوص نفسها تبقى في handleSave. */
+  const saveFabricSale = async (status: 'draft' | 'final') => {
+    if (savingRef.current || salesScan.pending > 0) return;
+    const stopAt = (message: string, selector: string) => {
+      playWarningBeep();
+      showToast({ type: 'warning', message });
+      const target = document.querySelector<HTMLElement>(selector);
+      target?.scrollIntoView({ block: 'center' });
+      target?.focus({ preventScroll: true });
+    };
+    if (!activeItems.length) {
+      stopAt(t('entry.addRollFirst'), '[data-testid="sales-scan-input"]');
+      return;
+    }
+    if (status === 'final') {
+      const missingPrice = summary.groups.findIndex((group) => group.pricePerMeter <= 0);
+      if (missingPrice >= 0) {
+        stopAt(SALES_METER_PRICE_MSG, `[data-testid="sales-summary-group"]:nth-of-type(${missingPrice + 1}) input[data-invoice-summary-price]`);
+        return;
+      }
+    }
+    const invalidLine = activeItems.find((item) => getItemError(item, 'length') || getItemError(item, 'weight'));
+    if (invalidLine) {
+      playWarningBeep();
+      showToast({ type: 'warning', message: getItemError(invalidLine, 'length') || getItemError(invalidLine, 'weight') });
+      setEditLineId(invalidLine.id);
+      return;
+    }
+    if (!EDIT_INVOICE_ID_RE.test(partyId)) {
+      stopAt(t('validation.partyRequired'), '[data-sales-party] input');
+      return;
+    }
+    if (status === 'final' && !cashboxId && (saleType === 'cash' ? finalTotalAmount > 0 : advanceAmount > 0)) {
+      stopAt(t('validation.cashboxRequired'), '[data-sales-cashbox] select');
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      await handleSave(status);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  if (isMixedFabric) {
+    const rollRows = activeItems.map((item, index) => ({
+      id: item.id,
+      position: index + 1,
+      barcode: item.supplierBarcode || item.printBarcode || item.rollNo,
+      materialName: item.materialName,
+      designCode: item.dsamNumber,
+      colorName: item.colorName,
+      colorCode: item.colorCode,
+      unit: item.unit,
+      quantity: numberValue(item.length),
+      weightKg: numberValue(item.weight),
+      total: numberValue(item.length) * numberValue(item.price),
+      error: getItemError(item, 'length') || getItemError(item, 'weight'),
+      awaitingRoll: Boolean(item.customerOrderLineId) && !item.internalRollId,
+    }));
+    const formLocked = editBlocked || draftLoading || editGated;
+    const isNumberPending = invoiceNumber === INVOICE_NUMBER_PENDING_LABEL;
+    const optionsHint = [
+      date,
+      isCurrencyLockedForBranch ? 'EGP' : currency,
+      deliveryLocSnap?.name,
+      linkedOrderNumber ? t('orderImport.linkedWithNumber', { number: linkedOrderNumber }) : '',
+    ].filter(Boolean).join(' · ');
+    const editFields = editingLine ? renderLineFields(editingLine) : null;
+
+    return (
+      <div className="mx-auto flex min-h-[calc(100dvh-62px)] w-full max-w-7xl flex-col">
+        {overlays}
+        {editingLine && editFields && (
+          <SalesLineSheet
+            title={[editingLine.materialName, editingLine.dsamNumber].filter(Boolean).join(' ') || t('entry.newLine')}
+            onClose={closeLineEditor}
+            onRemove={() => { handleRemoveItem(editingLine.id); setMaterialSuggest(null); setEditLineId(null); }}
+          >
+            <div data-invoice-item-row className="grid grid-cols-2 gap-3">
+              <div className="col-span-2"><span className={entryLabelClass}>{t('table.colBarcode')}</span>{editFields.barcode}</div>
+              <div className="col-span-2"><span className={entryLabelClass}>{t('table.colMaterial')}</span>{editFields.material}</div>
+              <div className="col-span-2"><span className={entryLabelClass}>{t('table.colMaterialCode')}</span>{editFields.design}</div>
+              <div><span className={entryLabelClass}>{t('table.colColor')}</span>{editFields.colorName}</div>
+              <div><span className={entryLabelClass}>{t('table.colColorCode')}</span>{editFields.colorCode}</div>
+              <div><span className={entryLabelClass}>{t('table.colQuantityMixed')}</span>{editFields.quantity}</div>
+              {editingLine.unit !== 'kg' && <div><span className={entryLabelClass}>{t('table.colWeightKg')}</span>{editFields.weight}</div>}
+            </div>
+          </SalesLineSheet>
+        )}
+        <div className={`space-y-3.5 pb-20 md:pb-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
+          {documentState}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 items-center gap-3">
+              <button type="button" onClick={() => navigate(-1)} aria-label={t('page.cancel')} className="shrink-0 rounded-[9px] border border-[#E5E3EB] bg-white p-2.5 text-[#68657A] transition hover:bg-[#F8F8FA]">
+                <ArrowRight className="h-5 w-5 ltr:rotate-180" />
+              </button>
+              <h2 className="min-w-0 text-xl font-bold leading-tight text-[#242333] sm:text-2xl">{pageTitle}</h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <DraftSyncUI
+                draft={invoiceDraft}
+                hasContent={invoiceHasContent}
+                inline
+                texts={{
+                  saving: t('entry.autosaveSaving'),
+                  ok: t('entry.autosaveSaved'),
+                  idle: t('entry.autosaveIdle'),
+                  offline: t('entry.autosaveOffline'),
+                  failed: t('entry.autosaveFailed'),
+                }}
+              />
+              <span data-testid="sales-invoice-number" className="rounded-full border border-[#E5E3EB] bg-white px-3 py-1 text-[13px] font-bold text-[#242333]">
+                {t('meta.invoiceNoLabel')}: <bdi>{isNumberPending ? t('entry.numberNew') : invoiceNumber}</bdi>
+              </span>
+              <DraftOffersMenuButton
+                draft={invoiceDraft}
+                hasContent={invoiceHasContent}
+                label={i18n.language === 'tr' ? 'Fatura Taslağı' : 'مسودة فاتورة'}
+              />
+              {zoomButton}
+            </div>
+          </div>
+          {accessNotices}
+
+          <div className={`space-y-3.5 ${editBlocked || draftLoading ? 'pointer-events-none opacity-50' : ''}`} data-enter-scope>
+            <section className="grid gap-3 rounded-xl border border-[#E5E3EB] bg-white p-3.5 sm:grid-cols-2">
+              <div data-sales-party className="space-y-1">
+                <span className={entryLabelClass}>{t('party.customerLabel')}</span>
+                {partyPicker}
+                {/* الرصيد السابق مالي: لا يظهر لمن لا يملك التسعير (محاسب/مدير). */}
+                {partyBalanceLine}
+              </div>
+              <div>
+                <span className={entryLabelClass}>{t('meta.warehouseLabel')}</span>
+                {warehouseSelect}
+              </div>
+            </section>
+
+            <SalesScanBox
+              inputRef={salesScanInputRef}
+              onScan={(raw) => { scanFieldUsedRef.current = true; return salesScan.enqueue(raw); }}
+              pending={salesScan.pending}
+              stockLoading={rollsLoading}
+              disabled={formLocked}
+              onBulk={() => setBulkOpen(true)}
+            />
+
+            <div className="grid items-start gap-3.5 lg:grid-cols-[minmax(0,1fr)_360px]">
+              <SalesRollList
+                rows={rollRows}
+                latestId={latestScannedLineId}
+                showPrices={canPostInvoice}
+                onEdit={setEditLineId}
+                onRemove={handleRemoveItem}
+              />
+              <div className="min-w-0 space-y-3.5">
+                <SalesGroupSummary summary={summary} currency={currency} showPrices={canPostInvoice} renderPrice={renderGroupPrice} />
+
+                <section className="space-y-3 rounded-xl border border-[#E5E3EB] bg-white p-3.5" data-testid="sales-payment">
+                  <h3 className="text-[17px] font-bold text-[#242333]">{t('entry.paymentTitle')}</h3>
+                  <div>
+                    <span className={entryLabelClass}>{t('payment.saleTypeLabel')}</span>
+                    {saleTypeSelect}
+                  </div>
+                  {(saleType === 'cash' || advanceAmount > 0) && (
+                    <div data-sales-cashbox>
+                      <span className={entryLabelClass}>{t('payment.cashboxLabel')}</span>
+                      {cashboxField}
+                    </div>
+                  )}
+                  {canPostInvoice && (
+                    <>
+                      <EntrySection
+                        testId="sales-adjustments"
+                        title={t(saleType === 'credit' ? 'entry.adjustments' : 'entry.adjustmentsNoAdvance')}
+                        hasValue={numberValue(discount) > 0 || numberValue(taxValue) > 0 || advanceAmount > 0}
+                      >
+                        {discountField}
+                        {taxField}
+                        {saleType === 'credit' && (
+                          <div>
+                            <span className={entryLabelClass}>{t('payment.advancePaymentLabel')}</span>
+                            {advanceInput}
+                          </div>
+                        )}
+                      </EntrySection>
+                      <dl className="space-y-1 border-t border-[#E5E3EB] pt-2.5 text-sm">
+                        <div className="flex justify-between gap-3">
+                          <dt className="text-[#68657A]">{t('payment.materialsTotalLabel')}</dt>
+                          <dd className="font-bold text-[#242333]"><bdi dir="ltr">{money(totalAmount, currency)}</bdi></dd>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <dt className="font-bold text-[#54349A]">{t('payment.finalTotalLabel')}</dt>
+                          <dd data-testid="sales-final-total" className="font-extrabold text-[#54349A]"><bdi dir="ltr">{money(finalTotalAmount, currency)}</bdi></dd>
+                        </div>
+                      </dl>
+                    </>
+                  )}
+                </section>
+
+                <EntrySection
+                  boxed
+                  testId="sales-options"
+                  title={t('entry.moreOptions')}
+                  hint={optionsHint}
+                  hasValue={Boolean(headerNotes.trim()) || Boolean(customerOrderId) || date !== openedOn || manualRate || isCurrencyMismatch || Boolean(editInvoiceId && deliveryLocId)}
+                >
+                  <div>
+                    <span className={entryLabelClass}>{t('typeField.label', { kind: t('typeField.sale') })}</span>
+                    {unitModeSelect}
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="sales-manual-add"
+                    onClick={addManualSalesLine}
+                    className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-[9px] border border-[#E5E3EB] bg-white px-3.5 text-sm font-bold text-[#242333] hover:bg-[#F8F8FA]"
+                  >
+                    <Plus className="h-4 w-4" /> {t('entry.manual')}
+                  </button>
+                  {orderImportBox}
+                  <div>
+                    <span className={entryLabelClass}>{t('meta.dateLabel')}</span>
+                    {dateField}
+                  </div>
+                  <div>
+                    <div className="mb-1 flex flex-wrap items-center gap-2">
+                      <span className="text-[13px] font-bold text-[#68657A]">{t('meta.currencyLabel')}</span>
+                      {currencyPills}
+                    </div>
+                    {currencySelect}
+                  </div>
+                  {exchangeRateBox}
+                  {deliveryLocationBox}
+                  <div>
+                    <span className={entryLabelClass}>{t('meta.notesLabel')}</span>
+                    {notesField}
+                  </div>
+                </EntrySection>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <SalesTotalsBar
+          rollCount={summary.totals.rollCount}
+          meters={summary.totals.totalMeters}
+          kilos={summary.totals.soldKg}
+          total={finalTotalAmount}
+          remaining={advanceAmount > 0 ? Math.max(0, finalTotalAmount - advanceAmount) : null}
+          currency={currency}
+          showPrices={canPostInvoice}
+          primaryLabel={canPostInvoice ? (salesConfirmedEdit ? t('page.saveEdits') : t('page.saveFinal')) : t('entry.saveForPricing')}
+          onPrimary={canPostInvoice ? () => void saveFabricSale('final') : salesConfirmedEdit ? undefined : () => void saveFabricSale('draft')}
+          onDraft={canPostInvoice && !salesConfirmedEdit ? () => void saveFabricSale('draft') : undefined}
+          disabled={formLocked || Boolean(savedInvoiceActions)}
+          busyLabel={saving ? t('entry.saving') : salesScan.pending > 0 ? t('entry.waitScan') : ''}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className={`max-w-7xl mx-auto space-y-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
+      <DraftSyncUI draft={invoiceDraft} hasContent={invoiceHasContent} label={i18n.language === 'tr' ? 'Fatura Taslağı' : 'مسودة فاتورة'} />
+      {overlays}
+      {documentState}
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <button onClick={() => navigate(-1)} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">
@@ -3437,17 +4478,7 @@ export const InvoiceForm = () => {
           </button>
           <div>
             <h2 className="text-2xl font-bold text-slate-900">
-              {editInvoiceId
-                ? isSales
-                  ? salesConfirmedEdit
-                    ? t('page.titleEditConfirmedSale')
-                    : t('page.titleEditDraftSale')
-                  : purchaseConfirmedEdit
-                    ? t('page.titleEditConfirmedPurchase')
-                    : t('page.titleEditDraftPurchase')
-                : isSales
-                  ? t('page.titleNewSale')
-                  : t('page.titleNewPurchase')}
+              {pageTitle}
             </h2>
             <p className="text-slate-500 mt-1">{t('page.subtitle')}</p>
           </div>
@@ -3459,16 +4490,7 @@ export const InvoiceForm = () => {
             hasContent={invoiceHasContent}
             label={i18n.language === 'tr' ? 'Fatura Taslağı' : 'مسودة فاتورة'}
           />
-          {canAdjustSalesInvoiceZoom ? (
-            <button
-              type="button"
-              onClick={cycleSalesInvoiceZoom}
-              className="hidden lg:inline-flex bg-slate-900 text-white px-3 py-2 rounded-lg items-center hover:bg-slate-800 transition shadow-sm font-bold"
-              title={t('page.zoomTooltip')}
-            >
-              {t('page.zoomLabel', { level: invoiceZoomLevel })}
-            </button>
-          ) : null}
+          {zoomButton}
           <button onClick={() => navigate(-1)} className="bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition shadow-sm font-medium">
             <X className="w-4 h-4" />
             <span className="hidden sm:inline">{t('page.cancel')}</span>
@@ -3486,14 +4508,7 @@ export const InvoiceForm = () => {
         </div>
       </div>
 
-      {editInvoiceId && permUser && (
-        <EditRequestBar entityType={isSales ? 'SALES_INVOICE' : 'PURCHASE_INVOICE'} entityId={editInvoiceId} direct={editDirect} onAllowed={setEditGrantOk} />
-      )}
-      {!canPostInvoice && permUser && (
-        <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-bold text-orange-800">
-          تُحفظ هذه الفاتورة كمسودة «بحاجة إلى تسعير»: أدخل الطرف والبضاعة والكميات فقط. يسعّرها ويرحّلها المحاسب أو المدير، وتصله إشعاراً.
-        </div>
-      )}
+      {accessNotices}
 
       <div
         className={`bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-6 space-y-6 ${editBlocked || draftLoading ? 'pointer-events-none opacity-50' : ''}`}
@@ -3503,107 +4518,19 @@ export const InvoiceForm = () => {
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-start">
           <div className="space-y-2">
             <label className="text-sm font-bold text-slate-700">{isSales ? t('party.partyLabel') : t('party.supplierLabel')}</label>
-            <SmartPartySearch
-              options={partyOptions}
-              selectedId={partyId}
-              onSelect={setPartyId}
-              onEnterFallback={focusNextFormControl}
-              placeholder={isSales ? t('party.partyPlaceholder') : t('party.supplierPlaceholder')}
-              emptyLabel={isSales ? t('party.partyEmpty') : t('party.supplierEmpty')}
-            />
-            {isSales && partyId ? (
-              <div className="flex flex-wrap items-end gap-2" data-testid="inv-location-box">
-                <DeliveryLocationField
-                  customerId={partyId}
-                  value={deliveryLocId}
-                  snapshot={deliveryLocSnap}
-                  autoPrimary={!editInvoiceId}
-                  testId="inv-delivery-location"
-                  className="w-60"
-                  onChange={(id, loc) => {
-                    setDeliveryLocId(id);
-                    setDeliveryLocSnap(loc ? { name: loc.name, url: loc.maps_url } : null);
-                    if (editInvoiceId) {
-                      void setSalesInvoiceDeliveryLocation(editInvoiceId, id)
-                        .then(() => showToast({ type: 'success', message: 'تم تحديث موقع التسليم' }))
-                        .catch((e) => showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر تحديث موقع التسليم' }));
-                    }
-                  }}
-                />
-                <ShareLocationButton name={deliveryLocSnap?.name} url={deliveryLocSnap?.url} docNo={invoiceNumber || undefined} docLabel="فاتورة" />
-              </div>
-            ) : null}
+            {partyPicker}
+            {deliveryLocationBox}
             {/* الرصيد السابق مالي: لا يظهر لمن لا يملك التسعير (محاسب/مدير). */}
-            {partyId && selectedParty && canPostInvoice ? (
-              <p className={`text-xs font-bold font-mono px-0.5 ${balanceColor}`}>
-                {partyStatementBalanceLoading
-                  ? t('party.loadingBalance')
-                  : t('party.previousBalance', { amount: Math.abs(partyBalance).toFixed(2), status: balanceText })}
-              </p>
-            ) : null}
+            {partyBalanceLine}
           </div>
           <div className="space-y-2">
             <label className="text-sm font-bold text-slate-700">{t('typeField.label', { kind: isSales ? t('typeField.sale') : t('typeField.purchase') })}</label>
-            <select
-              value={invoiceUnitMode === 'meter' ? 'meter' : `kg_${kgCommodity.toLowerCase()}`}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === 'meter') { handleInvoiceUnitModeChange('meter'); return; }
-                setKgCommodity(v === 'kg_fabric' ? 'FABRIC' : 'YARN');
-                handleInvoiceUnitModeChange('kg');
-              }}
-              className="w-full sm:w-48 bg-white border border-slate-200 rounded-lg px-4 py-2 text-slate-900 font-bold focus:outline-none focus:border-indigo-500"
-            >
-              <option value="meter">{isSales ? t('typeField.fabricSaleOption') : t('typeField.meterOption')}</option>
-              <option value="kg_yarn">{isSales ? t('typeField.kgYarnSaleOption') : t('typeField.kgYarnOption')}</option>
-            </select>
+            {unitModeSelect}
           </div>
         </div>
 
         {/* صف 2 (مبيعات): استيراد طلبية — شريط مضغوط */}
-        {isSales ? (
-          <div className="rounded-lg border border-violet-200 bg-violet-50/60 px-3 py-2.5 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="text-xs font-bold text-violet-900 shrink-0">{t('orderImport.sectionLabel')}</span>
-              {linkedOrderNumber ? (
-                <span className="text-[11px] font-bold text-violet-700">{t('orderImport.linkedWithNumber', { number: linkedOrderNumber })}</span>
-              ) : customerOrderId ? (
-                <span className="text-[11px] font-bold text-violet-700">{t('orderImport.linkedNoNumber')}</span>
-              ) : null}
-            </div>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                inputMode="numeric"
-                value={importOrderInput}
-                onChange={(e) => setImportOrderInput(e.target.value.replace(/[^\d]/g, ''))}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void handleImportCustomerOrder();
-                  } else {
-                    focusNextFormControl(e);
-                  }
-                }}
-                placeholder={t('orderImport.placeholder')}
-                disabled={importOrderBusy || editBlocked}
-                className="min-w-0 flex-1 bg-white border border-violet-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-violet-400 font-mono"
-                dir="ltr"
-              />
-              <button
-                type="button"
-                onClick={() => void handleImportCustomerOrder()}
-                disabled={importOrderBusy || editBlocked}
-                className="shrink-0 bg-violet-600 text-white px-3 sm:px-4 py-2 rounded-lg text-sm font-bold hover:bg-violet-700 disabled:opacity-50"
-              >
-                {importOrderBusy ? '…' : t('orderImport.button')}
-              </button>
-            </div>
-            {!linkedOrderNumber && !customerOrderId ? (
-              <p className="text-[11px] text-violet-800/80 leading-snug">{t('orderImport.helper')}</p>
-            ) : null}
-          </div>
-        ) : null}
+        {isSales ? orderImportBox : null}
 
         {/* صف 3: بيانات الفاتورة — شبكة 2×2 على الموبايل */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -3623,102 +4550,22 @@ export const InvoiceForm = () => {
           </div>
           <div className="space-y-1.5">
             <label className="text-xs sm:text-sm font-bold text-slate-700">{t('meta.dateLabel')}</label>
-            <DateInput
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              onKeyDown={focusNextFormControl}
-              className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-indigo-500"
-            />
+            {dateField}
           </div>
           <div className="space-y-1.5">
             <label className="text-xs sm:text-sm font-bold text-slate-700">{t('meta.warehouseLabel')}</label>
-            <select
-              value={warehouse}
-              onChange={(e) => setWarehouse(e.target.value)}
-              onKeyDown={focusNextFormControl}
-              disabled={warehousesLoading || apiWarehouses.length === 0}
-              className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-indigo-500 disabled:bg-slate-50"
-            >
-              {warehousesLoading ? (
-                <option value="">{t('meta.warehouseLoading')}</option>
-              ) : apiWarehouses.length === 0 ? (
-                <option value="">{t('meta.warehouseEmpty')}</option>
-              ) : (
-                apiWarehouses.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                    {w.code ? ` (${w.code})` : ''}
-                  </option>
-                ))
-              )}
-            </select>
+            {warehouseSelect}
           </div>
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <label className="text-xs sm:text-sm font-bold text-slate-700">{t('meta.currencyLabel')}</label>
-              {isCurrencyLockedForBranch && (
-                <span
-                  data-testid="invoice-currency-locked-pill"
-                  className="inline-flex items-center gap-1 rounded-full border border-[#E5E3EB] bg-[#FBF6EC] px-2 py-0.5 text-[11px] font-semibold text-[#8B6B2E]"
-                >
-                  EGP — مقفلة لفرع مصر
-                </span>
-              )}
-              {isCurrencyMismatch && (
-                <span
-                  data-testid="invoice-currency-mismatch-badge"
-                  className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
-                >
-                  تنبيه: عملة الفرع الأساسية {branchCurrency.currency} (تُحفظ العملة الأصلية وسعر الصرف)
-                </span>
-              )}
+              {currencyPills}
             </div>
-            <select
-              value={isCurrencyLockedForBranch ? 'EGP' : currency}
-              disabled={isCurrencyLockedForBranch}
-              onChange={(e) => {
-                if (isCurrencyLockedForBranch) return;
-                setCurrency(e.target.value);
-              }}
-              onKeyDown={focusNextFormControl}
-              className="w-full bg-white border border-[#E5E3EB] rounded-[9px] px-3 py-2 text-sm text-[#242333] focus:outline-none focus:border-[#54349A] disabled:bg-[#F4F3F8] disabled:text-[#68657A] disabled:cursor-not-allowed"
-            >
-              {SUPPORTED_CURRENCIES.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {getCurrencyName(c.code)} ({c.code})
-                </option>
-              ))}
-            </select>
+            {currencySelect}
           </div>
         </div>
 
-        {String(currency || 'USD').trim().toUpperCase() !== 'USD' ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
-            <div className="space-y-1.5">
-              <label className="flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-600">
-                <input type="checkbox" checked={manualRate} onChange={(e) => setManualRate(e.target.checked)} className="accent-indigo-600" />
-                تفعيل سعر الصرف لهذه الفاتورة (اختياري)
-              </label>
-              {manualRate ? (
-                <>
-                  <label className="text-xs sm:text-sm font-bold text-slate-600">{t('meta.exchangeRateLabel')}</label>
-                  <input
-                    type="number"
-                    step="0.000001"
-                    value={exchangeRateToUsd}
-                    onChange={(e) => setExchangeRateToUsd(e.target.value)}
-                    onKeyDown={focusNextFormControl}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-indigo-500 font-mono text-left"
-                    dir="ltr"
-                  />
-                  <p className="text-[11px] text-slate-500">{t('meta.exchangeRateHelper')}</p>
-                </>
-              ) : (
-                <p className="text-[11px] text-slate-500">تُسجَّل الفاتورة بعملتها فقط دون تحويل أو معادل بالدولار. فعّل الخيار لإدخال سعر صرف.</p>
-              )}
-            </div>
-          </div>
-        ) : null}
+        {exchangeRateBox}
 
         {!isSales ? (
           <div className="space-y-2 max-w-md">
@@ -3740,14 +4587,7 @@ export const InvoiceForm = () => {
 
         <div className="space-y-2">
           <label className="text-sm font-bold text-slate-700">{t('meta.notesLabel')}</label>
-          <textarea
-            value={headerNotes}
-            onChange={(e) => setHeaderNotes(e.target.value)}
-            onKeyDown={focusNextFormControl}
-            rows={2}
-            className={`${inputClass()} min-h-[3rem]`}
-            placeholder={t('meta.notesPlaceholder')}
-          />
+          {notesField}
         </div>
 
         <section className="rounded-xl border border-cyan-200 bg-cyan-50/60 p-4 space-y-3">
@@ -3792,7 +4632,6 @@ export const InvoiceForm = () => {
             )}
           </div>
           {scanMessage && <div className="text-xs font-bold text-cyan-800">{scanMessage}</div>}
-          <BulkBarcodeModal open={bulkOpen} onClose={() => setBulkOpen(false)} title={i18n.language === 'tr' ? 'Toplu Barkod Girişi — Satış Faturası' : 'إدخال باركودات بالجملة — فاتورة البيع'} rules={bulkRules} onAdd={addBulkRolls} />
         </section>
 
         <hr className="border-slate-100" />
@@ -3817,10 +4656,8 @@ export const InvoiceForm = () => {
                   <th className="p-3 font-bold min-w-[120px]">{isYarnMode ? t('table.colSackCount') : t('table.colMaterialCode')}</th>
                   <th className="p-3 font-bold min-w-[130px]">{t('table.colColor')}</th>
                   {!isYarnMode && <th className="p-3 font-bold min-w-[120px]">{t('table.colColorCode')}</th>}
-                  <th className="p-3 font-bold w-24">{invoiceUnitMode === 'kg' ? t('table.colQuantityKg') : isMixedFabric ? t('table.colQuantityMixed') : t('table.colQuantityMeter')}</th>
-                  <th className="hidden p-3 font-bold w-24">{t('table.colWidthCm')}</th>
-                  <th className="hidden p-3 font-bold w-20">GSM</th>
-                  {invoiceUnitMode !== 'kg' && <th className="p-3 font-bold w-24">{t('table.colWeightKg')}</th>}
+                  <th className="p-3 font-bold min-w-[120px]">{invoiceUnitMode === 'kg' ? t('table.colQuantityKg') : t('table.colQuantityMeter')}</th>
+                  {invoiceUnitMode !== 'kg' && <th className="p-3 font-bold min-w-[112px]">{t('table.colWeightKg')}</th>}
                   {invoiceUnitMode === 'kg' && <th className="p-3 font-bold w-28">{t('table.colPrice')}</th>}
                   <th className="p-3 font-bold w-32">{t('table.colTotal')}</th>
                   <th className="p-3 font-bold w-12 text-center"></th>
@@ -3828,192 +4665,17 @@ export const InvoiceForm = () => {
               </thead>
               <tbody>
                 {items.map((item, index) => {
-                  const lengthError = getItemError(item, 'length');
-                  const weightError = getItemError(item, 'weight');
+                  const fields = renderLineFields(item);
                   return (
                     <tr key={item.id} data-invoice-item-row className="border-b border-x border-slate-200">
                       <td className="p-2 text-center font-bold text-slate-400">{index + 1}</td>
-                      <td className="p-2">
-                        <div className="relative">
-                          <QrCode className="w-4 h-4 absolute right-3 top-2.5 text-slate-400" />
-                          <input
-                            type="text"
-                            data-invoice-field-index={0}
-                            autoComplete="off"
-                            placeholder={t('table.barcodePlaceholder')}
-                            value={item.supplierBarcode}
-                            onChange={(e) => {
-                              const raw = e.target.value || '';
-                              const rowEl = e.currentTarget.closest('[data-invoice-item-row]') as HTMLElement | null;
-                              updateItem(item.id, 'supplierBarcode', raw);
-                              setLatestScannedLineId(item.id);
-
-                              const normalized = raw.trim();
-                              const timerKey = item.id * 1000 + 777;
-                              const existingTimer = scanParseTimersRef.current[timerKey];
-                              if (existingTimer) clearTimeout(existingTimer);
-                              if (parseRollIdentityQrPayload(normalized) || (isLikelyIdentityBarcodePayload(normalized) && normalized.length >= 4)) {
-                                scanParseTimersRef.current[timerKey] = setTimeout(() => {
-                                  void handleBarcodeFieldSubmit(item.id, normalized, rowEl);
-                                }, 120);
-                              }
-                            }}
-                            onBlur={(e) => {
-                              const normalized = (e.currentTarget.value || '').trim();
-                              if (parseRollIdentityQrPayload(normalized) || isLikelyIdentityBarcodePayload(normalized)) {
-                                const row = e.currentTarget.closest('[data-invoice-item-row]') as HTMLElement | null;
-                                void handleBarcodeFieldSubmit(item.id, normalized, row);
-                              }
-                              window.setTimeout(() => warnIfDuplicateLine(item.id), 0);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                                const raw = (e.currentTarget.value || '').trim();
-                                if (parseRollIdentityQrPayload(raw) || isLikelyIdentityBarcodePayload(raw)) {
-                                  e.preventDefault();
-                                  const row = e.currentTarget.closest('[data-invoice-item-row]') as HTMLElement | null;
-                                  void handleBarcodeFieldSubmit(item.id, raw, row);
-                                  return;
-                                }
-                              }
-                              handleInvoiceLineEnter(e, item);
-                            }}
-                            className="w-full bg-white border border-slate-200 rounded pr-9 pl-9 py-1.5 focus:outline-none focus:border-indigo-500 shadow-sm font-mono text-xs"
-                            dir="ltr"
-                          />
-                          <BarcodeScanButton mode="single" onDetect={async (code) => { const v = await verifyLineScan(code); if (v.ok) { updateItem(item.id, 'supplierBarcode', code); setLatestScannedLineId(item.id); void handleBarcodeFieldSubmit(item.id, code.trim(), null); } return v; }} className="absolute left-1 top-1 inline-flex items-center rounded p-1 text-slate-500 hover:bg-slate-100" />
-                        </div>
-                      </td>
-                      <td className="p-2">
-                        <div className="relative">
-                          <input
-                            type="text"
-                            data-invoice-field-index={1}
-                            autoComplete="off"
-                            placeholder={isYarnMode ? t('table.yarnTypePlaceholder') : t('table.materialPlaceholder')}
-                            value={item.materialName}
-                            onFocus={(e) => {
-                              materialSuggestInputRef.current = e.currentTarget;
-                              setMaterialSuggest({
-                                lineId: item.id,
-                                query: e.currentTarget.value || '',
-                                rect: e.currentTarget.getBoundingClientRect(),
-                              });
-                            }}
-                            onChange={(e) => {
-                              const raw = e.target.value || '';
-                              void handleMaterialInput(item.id, raw);
-                              materialSuggestInputRef.current = e.currentTarget;
-                              setMaterialSuggest({
-                                lineId: item.id,
-                                query: raw,
-                                rect: e.currentTarget.getBoundingClientRect(),
-                              });
-
-                              const normalized = raw.trim();
-                              const existingTimer = scanParseTimersRef.current[item.id];
-                              if (existingTimer) {
-                                clearTimeout(existingTimer);
-                              }
-                              scanParseTimersRef.current[item.id] = setTimeout(() => {
-                                if (parseRollIdentityQrPayload(normalized) || isCompleteSupplierQrPayload(normalized)) {
-                                  void handleScannedValueOnMaterialField(item.id, normalized);
-                                  return;
-                                }
-                                if (isLikelyIdentityBarcodePayload(normalized)) {
-                                  void handleScannedValueOnMaterialField(item.id, normalized);
-                                }
-                              }, 140);
-                            }}
-                            onBlur={(e) => {
-                              const normalized = (e.currentTarget.value || '').trim();
-                              if (
-                                parseRollIdentityQrPayload(normalized)
-                                || isCompleteSupplierQrPayload(normalized)
-                                || isLikelyIdentityBarcodePayload(normalized)
-                              ) {
-                                void handleScannedValueOnMaterialField(item.id, normalized);
-                                return;
-                              }
-                              const stock = findStockMatchStrictIdentity(normalized);
-                              if (stock) applyStockToLine(item.id, stock);
-                              window.setTimeout(() => {
-                                setMaterialSuggest((prev) => (prev?.lineId === item.id ? null : prev));
-                              }, 120);
-                              window.setTimeout(() => warnIfDuplicateLine(item.id), 0);
-                            }}
-                            onKeyDown={(e) => {
-                              const suggestActive =
-                                materialSuggest?.lineId === item.id && materialSuggestOptions.length > 0;
-                              if (suggestActive) {
-                                if (e.key === 'ArrowDown') {
-                                  e.preventDefault();
-                                  setMaterialSuggestIndex((prev) =>
-                                    Math.min(prev + 1, materialSuggestOptions.length - 1),
-                                  );
-                                  return;
-                                }
-                                if (e.key === 'ArrowUp') {
-                                  e.preventDefault();
-                                  setMaterialSuggestIndex((prev) => Math.max(prev - 1, 0));
-                                  return;
-                                }
-                                if (e.key === 'Escape') {
-                                  e.preventDefault();
-                                  setMaterialSuggest(null);
-                                  return;
-                                }
-                                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                                  const raw = (e.currentTarget.value || '').trim();
-                                  if (!raw.includes('|') && !isLikelyBarcodePayload(raw)) {
-                                    const opt = materialSuggestOptions[materialSuggestIndex];
-                                    if (opt) {
-                                      if (isYarnMode) applyYarnStockToLine(item.id, opt.stock);
-                                      else applyStockToLine(item.id, opt.stock);
-                                      updateItem(
-                                        item.id,
-                                        'supplierBarcode',
-                                        stockBarcodeValue(opt.stock, [item.materialName, item.dsamNumber, item.colorName, item.colorCode]) || item.supplierBarcode,
-                                      );
-                                      setMaterialSuggest(null);
-                                      advanceInvoiceLineFocus(e, item);
-                                      return;
-                                    }
-                                  }
-                                }
-                              } else if (e.key === 'ArrowDown') {
-                                materialSuggestInputRef.current = e.currentTarget;
-                                setMaterialSuggest({
-                                  lineId: item.id,
-                                  query: e.currentTarget.value || '',
-                                  rect: e.currentTarget.getBoundingClientRect(),
-                                });
-                              }
-                              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                                const raw = (e.currentTarget.value || '').trim();
-                                if (parseRollIdentityQrPayload(raw) || isLikelyIdentityBarcodePayload(raw)) {
-                                  e.preventDefault();
-                                  void handleScannedValueOnMaterialField(item.id, raw);
-                                  return;
-                                }
-                              }
-                              handleInvoiceLineEnter(e, item);
-                            }}
-                            className="w-full bg-white border border-slate-200 rounded pr-9 pl-2 py-1.5 focus:outline-none focus:border-indigo-500 shadow-sm"
-                          />
-                        </div>
-                      </td>
-                      <td className="p-2"><input data-invoice-field-index={2} type="text" value={item.dsamNumber} onChange={(e) => updateItem(item.id, 'dsamNumber', e.target.value)} onBlur={() => warnIfDuplicateLine(item.id)} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} className={`${inputClass()} font-mono text-xs`} dir="ltr" /></td>
-                      <td className="p-2"><input data-invoice-field-index={3} type="text" value={item.colorName} onChange={(e) => updateItem(item.id, 'colorName', e.target.value)} onBlur={() => warnIfDuplicateLine(item.id)} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} className={inputClass()} /></td>
-                      {!isYarnMode && (
-                        <td className="p-2"><input data-invoice-field-index={4} type="text" value={item.colorCode} onChange={(e) => updateItem(item.id, 'colorCode', e.target.value)} onBlur={() => warnIfDuplicateLine(item.id)} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} className={`${inputClass()} font-mono text-xs`} dir="ltr" placeholder="#000" /></td>
-                      )}
-                      <td className="p-2"><div className="flex items-center gap-1"><input data-invoice-field-index={5} type="number" min="0.01" value={item.length} onChange={(e) => updateItem(item.id, 'length', e.target.value)} onBlur={(e) => { if (isSales) { void syncMissingRollPhysicalFromInvoiceLine(item, apiRolls, mergeRollIntoApiRolls, { field: 'length', lengthInput: e.currentTarget.value, toastOnSuccess: true, toastOnError: false }); } }} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} title={lengthError} className={inputClass(Boolean(lengthError))} />{isMixedFabric && (item.materialName.trim() || item.internalRollId) ? <span data-testid="line-unit" title={item.unit === 'kg' ? 'وحدة الخامة: كيلو (وزن صافي)' : 'وحدة الخامة: متر (طول)'} className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-black ${item.unit === 'kg' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>{unitLabelAr(item.unit)}</span> : null}</div></td>
-                      <td className="hidden p-2"><input type="number" min="0" value={item.widthCm} onChange={(e) => updateItem(item.id, 'widthCm', e.target.value)} className={inputClass()} /></td>
-                      <td className="hidden p-2"><input type="number" min="0" value={item.gsm} onChange={(e) => updateItem(item.id, 'gsm', e.target.value)} className={inputClass()} /></td>
-                      {invoiceUnitMode !== 'kg' && (isMixedFabric && item.unit === 'kg' ? <td className="p-2 text-center text-slate-400" title="مباع بالكيلو: الكمية هي الوزن">—</td> : (
-                        <td className="p-2"><input data-invoice-field-index={6} type="number" min="0" value={item.weight} onChange={(e) => updateItem(item.id, 'weight', e.target.value)} onBlur={(e) => { if (isSales) { void syncMissingRollPhysicalFromInvoiceLine(item, apiRolls, mergeRollIntoApiRolls, { field: 'weight', weightInput: e.currentTarget.value, toastOnSuccess: true, toastOnError: false }); } }} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} title={weightError} className={inputClass(Boolean(weightError))} /></td>
-                      ))}
+                      <td className="p-2">{fields.barcode}</td>
+                      <td className="p-2">{fields.material}</td>
+                      <td className="p-2">{fields.design}</td>
+                      <td className="p-2">{fields.colorName}</td>
+                      {!isYarnMode && <td className="p-2">{fields.colorCode}</td>}
+                      <td className="p-2">{fields.quantity}</td>
+                      {invoiceUnitMode !== 'kg' && <td className="p-2">{fields.weight}</td>}
                       {invoiceUnitMode === 'kg' && (
                         <td className="p-2">
                           <input
@@ -4028,7 +4690,6 @@ export const InvoiceForm = () => {
                         </td>
                       )}
                       <td className="p-2 font-bold text-slate-700 bg-slate-50 text-center font-mono text-xs">{(numberValue(item.length) * numberValue(item.price)).toFixed(2)}</td>
-                      <td className="hidden p-2"><input type="text" value={item.rollNo} onChange={(e) => updateItem(item.id, 'rollNo', e.target.value)} className={`${inputClass()} font-mono text-xs`} dir="ltr" /></td>
                       <td className="p-2 text-center">
                         <button onClick={() => handleRemoveItem(item.id)} disabled={items.length === 1} className="text-slate-400 hover:text-rose-500 disabled:opacity-30 transition p-1">
                           <Trash2 className="w-4 h-4" />
@@ -4040,11 +4701,17 @@ export const InvoiceForm = () => {
               </tbody>
               <tfoot className="bg-slate-50 font-bold border-t border-slate-300 text-slate-700">
                 <tr>
-                  <td colSpan={6} className="p-3 text-left">{t('table.footerTotal')}</td>
-                  <td className="p-3 font-mono">{summary.totals.totalMeters.toFixed(2)}</td>
-                  <td colSpan={2}></td>
-                  <td className="p-3 font-mono">{t('table.footerKgSuffix', { value: (isMixedFabric ? summary.totals.soldKg : summary.totals.totalKg).toFixed(2) })}</td>
-                  <td className="p-3 font-mono text-indigo-700">{money(totalAmount, currency)}</td>
+                  {/* الأعمدة الظاهرة قبل الكمية: # والباركود والخامة والكود واللون (وكود اللون لغير الخيوط) */}
+                  <td colSpan={isYarnMode ? 5 : 6} className="p-3 text-left">{t('table.footerTotal')}</td>
+                  <td className="p-3 font-mono" data-testid="footer-quantity">
+                    {invoiceUnitMode === 'kg'
+                      ? t('table.footerKgSuffix', { value: summary.totals.totalKg.toFixed(2) })
+                      : t('table.footerMeterSuffix', { value: summary.totals.totalMeters.toFixed(2) })}
+                  </td>
+                  <td className="p-3 font-mono" data-testid="footer-weight">
+                    {invoiceUnitMode === 'kg' ? null : t('table.footerKgSuffix', { value: summary.totals.totalKg.toFixed(2) })}
+                  </td>
+                  <td className="p-3 font-mono text-indigo-700" data-testid="footer-total">{money(totalAmount, currency)}</td>
                   <td></td>
                 </tr>
               </tfoot>
@@ -4073,9 +4740,8 @@ export const InvoiceForm = () => {
                       <th className="p-3">{t('summary.colDesignCode')}</th>
                       <th className="p-3">{t('summary.colColorCount')}</th>
                       <th className="p-3">{isYarnMode ? t('summary.colBatchCount') : t('summary.colRollCount')}</th>
-                      {isMixedFabric && <th className="p-3">{t('summary.colUnit')}</th>}
-                      <th className="p-3">{invoiceUnitMode === 'kg' ? t('summary.colTotalWeightKg') : isMixedFabric ? t('summary.colQuantityByUnit') : t('summary.colTotalMeters')}</th>
-                      <th className="p-3">{invoiceUnitMode === 'kg' ? t('summary.colPricePerKilo') : isMixedFabric ? t('summary.colPricePerUnit') : t('summary.colPricePerMeter')}</th>
+                      <th className="p-3">{invoiceUnitMode === 'kg' ? t('summary.colTotalWeightKg') : t('summary.colTotalMeters')}</th>
+                      <th className="p-3">{invoiceUnitMode === 'kg' ? t('summary.colPricePerKilo') : t('summary.colPricePerMeter')}</th>
                       <th className="p-3">{t('summary.colTotal')}</th>
                       {invoiceUnitMode !== 'kg' && <th className="p-3">{t('summary.colTotalWeight')}</th>}
                     </tr>
@@ -4087,50 +4753,9 @@ export const InvoiceForm = () => {
                         <td className="p-3 font-mono text-xs">{group.designCode}</td>
                         <td className="p-3">{group.colorCount}</td>
                         <td className="p-3">{group.rollCount}</td>
-                        {isMixedFabric && <td className="p-3"><span className={`rounded px-1.5 py-0.5 text-xs font-black ${group.unit === 'kg' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>{group.unit === 'kg' ? t('summary.unitKg') : t('summary.unitMeter')}</span></td>}
-                        <td className="p-3 font-mono">{(invoiceUnitMode === 'kg' || group.unit === 'kg' ? (isMixedFabric ? group.soldKg : group.totalKg) : group.totalMeters).toFixed(2)}</td>
+                        <td className="p-3 font-mono">{(invoiceUnitMode === 'kg' || group.unit === 'kg' ? group.totalKg : group.totalMeters).toFixed(2)}</td>
                         <td className="p-3">
-                          {(() => {
-                            // Match the summary engine's normalized material/design/price key.
-                            // rollNo identifies a roll and is not a fallback design code.
-                            const referencePrices = [...new Set(items
-                              .filter((row) =>
-                                (row.materialName.trim() || UNKNOWN_FABRIC_VALUE) === group.materialName &&
-                                (row.dsamNumber.trim() || UNKNOWN_FABRIC_VALUE) === group.designCode &&
-                                Math.max(0, numberValue(row.price)) === group.pricePerMeter &&
-                                (row.unit === 'kg' ? 'kg' : 'meter') === group.unit &&
-                                row.orderReferencePrice != null,
-                              )
-                              .map((row) => row.orderReferencePrice))];
-                            const summaryPriceError =
-                              isSales && group.pricePerMeter <= 0 ? t('summary.priceRequired') : '';
-                            return (
-                              <div><DecimalDraftInput
-                                data-invoice-summary-price
-                                data-summary-material={group.materialName}
-                                data-summary-design={group.designCode}
-                                data-summary-unit={group.unit}
-                                value={group.pricePerMeter === 0 ? '' : group.pricePerMeter}
-                                onCommit={(next) =>
-                                  updateGroupPrice(group.materialName, group.designCode, group.unit, group.pricePerMeter, next)
-                                }
-                                onKeyDown={(ev) => {
-                                  if (ev.key !== 'Enter' || ev.nativeEvent.isComposing) return;
-                                  ev.preventDefault();
-                                  focusNextFormControl(ev);
-                                }}
-                                title={summaryPriceError || undefined}
-                                className={`w-28 bg-white border rounded px-2 py-1.5 text-left font-mono focus:outline-none ${
-                                  summaryPriceError
-                                    ? 'border-rose-400 focus:border-rose-500'
-                                    : 'border-slate-200 focus:border-indigo-500'
-                                }`}
-                                dir="ltr"
-                              />
-                              {referencePrices.length > 0 && <p className="mt-1 text-xs text-slate-500">{t('orderImport.referencePrice')}: {referencePrices.join(' / ')} {currency}</p>}
-                              </div>
-                            );
-                          })()}
+                          {renderGroupPrice(group)}
                         </td>
                         <td className="p-3 font-mono font-bold text-indigo-700">{money(group.totalAmount, currency)}</td>
                         {invoiceUnitMode !== 'kg' && <td className="p-3 font-mono">{group.totalKg.toFixed(2)}</td>}
@@ -4139,15 +4764,14 @@ export const InvoiceForm = () => {
                   </tbody>
                 </table>
               </div>
-              <div className={`grid grid-cols-2 gap-3 ${isMixedFabric ? 'md:grid-cols-6' : 'md:grid-cols-5'}`}>
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
                 <SummaryStat label={isYarnMode ? t('summary.statTotalBatches') : t('summary.statTotalRolls')} value={summary.totals.rollCount.toString()} />
                 {invoiceUnitMode === 'kg' ? (
                   <SummaryStat label={t('summary.statTotalWeightKg')} value={summary.totals.totalKg.toFixed(2)} />
                 ) : (
                   <>
                     <SummaryStat label={t('summary.statTotalMeters')} value={summary.totals.totalMeters.toFixed(2)} />
-                    {isMixedFabric && <SummaryStat label={t('summary.statSoldKg')} value={summary.totals.soldKg.toFixed(2)} />}
-                    <SummaryStat label={isMixedFabric ? t('summary.statMeterRollsWeight') : t('summary.statTotalWeight')} value={(isMixedFabric ? summary.totals.totalKg - summary.totals.soldKg : summary.totals.totalKg).toFixed(2)} />
+                    <SummaryStat label={t('summary.statTotalWeight')} value={summary.totals.totalKg.toFixed(2)} />
                   </>
                 )}
                 <SummaryStat label={t('summary.statTotalCurrency', { currency })} value={money(summary.totals.totalAmount, currency)} />
@@ -4165,29 +4789,16 @@ export const InvoiceForm = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
               <div className="space-y-2">
                 <label className="text-sm font-bold text-slate-700">{t('payment.saleTypeLabel')}</label>
-                <select value={saleType} onChange={(e) => setSaleType(e.target.value)} onKeyDown={focusNextFormControl} className="w-full bg-white border border-slate-200 rounded-lg px-4 py-2 text-slate-900 focus:outline-none focus:border-indigo-500">
-                  <option value="cash">{t('payment.cashOption')}</option>
-                  <option value="credit">{t('payment.creditOption')}</option>
-                </select>
+                {saleTypeSelect}
               </div>
               <div className="space-y-2">
                 <label className="text-sm font-bold text-slate-700">{t('payment.cashboxLabel')}</label>
-                <select value={cashboxId} onChange={(e) => setCashboxId(e.target.value)} onKeyDown={focusNextFormControl} className="w-full bg-white border border-slate-200 rounded-lg px-4 py-2 text-slate-900 focus:outline-none focus:border-indigo-500">
-                  <option value="">{t('payment.cashboxPlaceholder')}</option>
-                  {cashboxOptions.map((box) => (
-                    <option key={box.id} value={box.id}>
-                      {box.name} ({box.code})
-                    </option>
-                  ))}
-                </select>
-                {cashboxOptions.length === 0 && (
-                  <p className="text-xs text-amber-700">{t('payment.cashboxEmpty')}</p>
-                )}
+                {cashboxField}
               </div>
               {saleType === 'credit' && (
                 <div className="space-y-2">
                   <label className="text-sm font-bold text-slate-700">{t('payment.advancePaymentLabel')}</label>
-                  <input type="number" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} onKeyDown={focusNextFormControl} placeholder="0.00" className="w-full bg-white border border-slate-200 rounded-lg px-4 py-2 text-slate-900 focus:outline-none focus:border-indigo-500" />
+                  {advanceInput}
                 </div>
               )}
             </div>
@@ -4198,38 +4809,8 @@ export const InvoiceForm = () => {
               <span className="text-slate-600">{t('payment.materialsTotalLabel')}</span>
               <span className="font-bold font-mono">{money(totalAmount, currency)}</span>
             </div>
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-500">{t('payment.discountLabel')}</label>
-                <div className="flex rounded border border-slate-200 overflow-hidden text-[11px] font-bold">
-                  <button type="button" onClick={() => setDiscountMode('FIXED')} className={`px-2 py-0.5 ${discountMode === 'FIXED' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>{t('payment.modeFixed')}</button>
-                  <button type="button" onClick={() => setDiscountMode('PERCENT')} className={`px-2 py-0.5 ${discountMode === 'PERCENT' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>{t('payment.modePercent')}</button>
-                </div>
-              </div>
-              <div className="relative">
-                <input type="number" value={discount} onChange={(e) => setDiscount(e.target.value)} onKeyDown={focusNextFormControl} placeholder="0.00" className="w-full bg-slate-50 border border-slate-200 rounded px-3 py-1.5 pl-7 text-slate-900 focus:outline-none focus:border-indigo-500 text-left font-mono" dir="ltr" />
-                <span className="absolute left-2 top-1.5 text-slate-400 text-xs">{discountMode === 'PERCENT' ? '%' : currency}</span>
-              </div>
-              {headerDiscountTotal > 0 && (
-                <p className="text-[11px] text-slate-500">{t('payment.discountComputed', { amount: money(headerDiscountTotal, currency) })}</p>
-              )}
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-500">{t('payment.taxLabel')}</label>
-                <div className="flex rounded border border-slate-200 overflow-hidden text-[11px] font-bold">
-                  <button type="button" onClick={() => setTaxMode('FIXED')} className={`px-2 py-0.5 ${taxMode === 'FIXED' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>{t('payment.modeFixed')}</button>
-                  <button type="button" onClick={() => setTaxMode('PERCENT')} className={`px-2 py-0.5 ${taxMode === 'PERCENT' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>{t('payment.modePercent')}</button>
-                </div>
-              </div>
-              <div className="relative">
-                <input type="number" value={taxValue} onChange={(e) => setTaxValue(e.target.value)} onKeyDown={focusNextFormControl} placeholder="0.00" className="w-full bg-slate-50 border border-slate-200 rounded px-3 py-1.5 pl-7 text-slate-900 focus:outline-none focus:border-indigo-500 text-left font-mono" dir="ltr" />
-                <span className="absolute left-2 top-1.5 text-slate-400 text-xs">{taxMode === 'PERCENT' ? '%' : currency}</span>
-              </div>
-              {headerTaxTotal > 0 && (
-                <p className="text-[11px] text-slate-500">{t('payment.taxComputed', { amount: money(headerTaxTotal, currency) })}</p>
-              )}
-            </div>
+            {discountField}
+            {taxField}
             <div className="space-y-1 pt-3 border-t border-slate-100">
               <label className="text-xs font-bold text-indigo-700">{t('payment.finalTotalLabel')}</label>
               <div className="w-full bg-indigo-50 border border-indigo-200 rounded px-3 py-2 text-indigo-900 font-bold text-lg text-left font-mono" dir="ltr">

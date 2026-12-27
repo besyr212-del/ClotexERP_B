@@ -124,9 +124,9 @@ export const ChatWidget: React.FC = () => {
   };
 
   return (
-    <div data-floating-overlay-widget="" className="fixed bottom-2.5 left-1.5 z-[1100] print:hidden md:bottom-4 md:left-4" dir="rtl">
+    <div data-floating-overlay-widget="" className="fixed bottom-2.5 left-1.5 z-[1100] mb-[var(--page-bottom-bar,0px)] print:hidden md:bottom-4 md:left-4" dir="rtl">
       {open && (
-        <div className="mb-3 flex h-[min(520px,calc(100vh-6rem))] w-[min(360px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="mb-3 flex h-[min(520px,calc(100vh-6rem-var(--page-bottom-bar,0px)))] w-[min(360px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
           <div className="flex items-center justify-between bg-indigo-600 px-4 py-3 text-white">
             <div className="flex min-w-0 items-center gap-2">
               {active && (

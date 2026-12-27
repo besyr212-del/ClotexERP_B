@@ -263,9 +263,17 @@ export function DraftOffersMenuButton<T extends Record<string, unknown>>({
 }
 
 /** المؤشر الصغير + تنبيهات التعارض فقط (تم إلغاء الصندوق الأصفر المنبثق تلقائياً واستبداله بزر DraftOffersMenuButton). */
-export function DraftSyncUI<T extends Record<string, unknown>>({ draft, hasContent }: { draft: Draft<T>; hasContent: boolean; label?: string }) {
+export function DraftSyncUI<T extends Record<string, unknown>>({ draft, hasContent, texts, inline = false }: {
+  draft: Draft<T>; hasContent: boolean; label?: string;
+  /** نصوص بديلة لحالة الحفظ التلقائي (كي لا تُفهم كأن المستند نفسه حُفظ). */
+  texts?: Record<'saving' | 'ok' | 'idle' | 'offline' | 'failed', string>;
+  /** داخل الصفحة بدل العائم أسفل الشاشة (حيث يوجد شريط سفلي ثابت). */
+  inline?: boolean;
+}) {
   const at = draft.lastSavedAt ? new Date(draft.lastSavedAt).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit' }) : '';
-  const text = draft.state === 'saving' ? 'جارٍ الحفظ…'
+  const custom = texts && draft.state in texts ? texts[draft.state as keyof typeof texts] : '';
+  const text = custom ? `${custom}${draft.state === 'ok' ? ` ${at}` : ''}`
+    : draft.state === 'saving' ? 'جارٍ الحفظ…'
     : draft.state === 'offline' ? 'محفوظ محلياً بانتظار الاتصال'
     : draft.state === 'failed' ? 'تعذّر الحفظ على الخادم — محفوظ محلياً'
     : draft.state === 'ok' ? (draft.justSynced ? `تمت المزامنة ✓ ${at}` : `تم حفظ المسودة ✓ ${at}`)
@@ -273,7 +281,7 @@ export function DraftSyncUI<T extends Record<string, unknown>>({ draft, hasConte
   return (
     <>
       {hasContent && text && (
-        <div data-testid="sync-state" data-state={draft.state} className="fixed bottom-4 left-4 z-[55] rounded-full border border-[#E5E3EB] bg-white px-3 py-1 text-xs font-semibold text-[#4C495E] shadow-sm" dir="rtl">{text}</div>
+        <div data-testid="sync-state" data-state={draft.state} className={`${inline ? '' : 'fixed bottom-4 left-4 z-[55] shadow-sm '}rounded-full border border-[#E5E3EB] bg-white px-3 py-1 text-xs font-semibold text-[#4C495E]`} dir={inline ? undefined : 'rtl'}>{text}</div>
       )}
       {(draft.state === 'elsewhere' || draft.state === 'stale') && (
         <div role="dialog" aria-modal="true" data-testid="sync-conflict" className="fixed top-20 inset-x-0 mx-auto max-w-xl z-[60] bg-white text-[#242333] p-4 rounded-[12px] border border-amber-300 font-semibold text-center shadow-xl space-y-2" dir="rtl">

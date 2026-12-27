@@ -1,0 +1,560 @@
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
+import { Barcode, ChevronDown, Loader2, Pencil, Trash2, X } from 'lucide-react';
+import type { FabricInvoiceSummary, FabricInvoiceSummaryGroup } from '../../lib/fabricInvoiceSummary';
+import type { ScanOutcome } from '../../lib/useScanQueue';
+import { BarcodeScanButton } from '../common/BarcodeScanner';
+
+/**
+ * مكوّنات عرض شاشة إدخال فاتورة بيع الأقمشة. عرض فقط: كل الحسابات والحفظ تبقى في InvoiceForm،
+ * والأرقام هنا تأتي من `calculateFabricInvoiceSummary` كما هي دون أي حساب جديد.
+ */
+
+export const entryFieldClass = (hasError = false) =>
+  `w-full min-h-11 rounded-[9px] border bg-white px-3 py-2 text-base text-[#242333] focus:border-[#54349A] focus:outline-none sm:text-sm ${
+    hasError ? 'border-rose-400 bg-rose-50' : 'border-[#E5E3EB]'
+  }`;
+export const entryLabelClass = 'mb-1 block text-[13px] font-bold text-[#68657A]';
+const CARD = 'rounded-xl border border-[#E5E3EB] bg-white p-3.5';
+const SECONDARY_BTN =
+  'inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[#E5E3EB] bg-white px-3.5 text-sm font-bold text-[#242333] transition hover:bg-[#F8F8FA] disabled:opacity-50';
+
+const fmt = (value: number) =>
+  value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const Num = ({ children, className = '' }: { children: React.ReactNode; className?: string }) => (
+  <bdi dir="ltr" className={`tabular-nums ${className}`}>{children}</bdi>
+);
+
+const UnitBadge = ({ unit }: { unit: 'meter' | 'kg' }) => {
+  const { t } = useTranslation('invoices');
+  return (
+    <span className={`shrink-0 rounded-md px-2 py-0.5 text-sm font-bold ${unit === 'kg' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>
+      {unit === 'kg' ? t('entry.unitKgShort') : t('entry.unitMeterShort')}
+    </span>
+  );
+};
+
+// ── حقل المسح ────────────────────────────────────────────────────────────────
+
+/** ماسح بلا لاحقة Enter: تصل الأحرف دفعة سريعة ثم تتوقف. */
+const BURST_CHAR_GAP_MS = 45;
+const BURST_SETTLE_MS = 150;
+const BURST_MIN_LENGTH = 4;
+const MAX_REFUSALS_SHOWN = 5;
+
+export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled, onBulk }: {
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  onScan: (raw: string) => Promise<ScanOutcome>;
+  pending: number;
+  stockLoading: boolean;
+  disabled: boolean;
+  onBulk: () => void;
+}) => {
+  const { t } = useTranslation('invoices');
+  const id = useId();
+  const [value, setValue] = useState('');
+  const [last, setLast] = useState<ScanOutcome | null>(null);
+  const [refusals, setRefusals] = useState<Array<{ key: number; message: string }>>([]);
+  const refusalSeq = useRef(0);
+  const settleTimer = useRef<number | undefined>(undefined);
+  const burst = useRef({ at: 0, length: 0, fast: true });
+
+  useEffect(() => () => window.clearTimeout(settleTimer.current), []);
+
+  const scan = async (raw: string): Promise<ScanOutcome> => {
+    const outcome = await onScan(raw);
+    if (!outcome.message) return outcome;
+    setLast(outcome);
+    if (!outcome.ok) {
+      refusalSeq.current += 1;
+      setRefusals((prev) => [{ key: refusalSeq.current, message: outcome.message }, ...prev]);
+    }
+    return outcome;
+  };
+
+  const submit = (raw: string) => {
+    window.clearTimeout(settleTimer.current);
+    burst.current = { at: 0, length: 0, fast: true };
+    // يُفرَّغ الحقل فوراً وقبل أي انتظار كي لا تلتصق القراءة التالية بهذه القراءة
+    setValue('');
+    if (!raw.trim()) return;
+    void scan(raw).then(() => {
+      // يعود التركيز للمسح فقط إن لم ينتقل المستخدم إلى حقل آخر
+      const active = document.activeElement;
+      if (!active || active === document.body) inputRef.current?.focus();
+    });
+  };
+
+  const handleChange = (next: string) => {
+    const now = Date.now();
+    const added = next.length - burst.current.length;
+    if (burst.current.length === 0) burst.current.fast = true;
+    else if (added > 0 && now - burst.current.at > BURST_CHAR_GAP_MS * added) burst.current.fast = false;
+    else if (added <= 0) burst.current.fast = false;
+    burst.current.at = now;
+    burst.current.length = next.length;
+    setValue(next);
+    window.clearTimeout(settleTimer.current);
+    if (burst.current.fast && next.trim().length >= BURST_MIN_LENGTH) {
+      settleTimer.current = window.setTimeout(() => submit(next), BURST_SETTLE_MS);
+    }
+  };
+
+  const olderRefusals = last && !last.ok ? refusals.slice(1) : refusals;
+
+  return (
+    <>
+      <section
+        data-testid="sales-scan-box"
+        className="sticky top-[66px] z-30 lg:top-[106px] rounded-xl border-2 border-[#54349A] bg-white p-3 shadow-[0_6px_18px_rgba(84,52,154,0.12)]"
+      >
+        <label htmlFor={id} className={entryLabelClass}>{t('entry.scanLabel')}</label>
+        <div className="flex gap-2">
+          <input
+            id={id}
+            ref={inputRef}
+            type="text"
+            data-testid="sales-scan-input"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            enterKeyHint="done"
+            disabled={disabled}
+            value={value}
+            placeholder={t('entry.scanPlaceholder')}
+            onChange={(e) => handleChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey && e.currentTarget.value.trim())) {
+                e.preventDefault();
+                submit(e.currentTarget.value);
+              }
+            }}
+            className="min-h-11 min-w-0 flex-1 rounded-[9px] border border-[#CFC5E6] bg-white px-3 text-base font-bold text-[#242333] focus:border-[#54349A] focus:outline-none focus:ring-2 focus:ring-[#54349A]/25"
+          />
+          <BarcodeScanButton
+            mode="batch"
+            onDetect={async (code) => {
+              const outcome = await scan(code);
+              return { ok: outcome.ok, message: outcome.message, meters: outcome.meters };
+            }}
+            className="inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-[9px] border border-[#E5E3EB] bg-white text-[#54349A] hover:bg-[#F1EDFA]"
+          />
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              submit(value);
+              inputRef.current?.focus();
+            }}
+            className="min-h-11 shrink-0 rounded-[9px] bg-[#54349A] px-4 text-sm font-bold text-white transition hover:bg-[#462A84] disabled:opacity-50"
+          >
+            {t('entry.scanAdd')}
+          </button>
+        </div>
+        <div
+          role="status"
+          data-testid="sales-scan-message"
+          data-state={pending > 0 ? 'pending' : last ? (last.ok ? 'ok' : 'refused') : 'idle'}
+          className={`mt-1.5 min-h-[22px] text-sm font-bold ${pending > 0 || !last ? 'text-[#68657A]' : last.ok ? 'text-emerald-700' : 'text-rose-700'}`}
+        >
+          {pending > 0 ? (
+            <span className="inline-flex items-center gap-1.5"><Loader2 className="h-4 w-4 animate-spin" />{t('entry.scanPending', { n: pending })}</span>
+          ) : last ? last.message : stockLoading ? t('entry.scanStockLoading') : t('entry.scanReady')}
+        </div>
+        {olderRefusals.length > 0 && (
+          <div data-testid="sales-scan-refusals" className="mt-1 flex items-start justify-between gap-2 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-800">
+            <ul className="min-w-0 space-y-0.5">
+              {olderRefusals.slice(0, MAX_REFUSALS_SHOWN).map((r) => <li key={r.key}>{r.message}</li>)}
+              {olderRefusals.length > MAX_REFUSALS_SHOWN && <li>{t('entry.scanMoreRefusals', { n: olderRefusals.length - MAX_REFUSALS_SHOWN })}</li>}
+            </ul>
+            <button type="button" onClick={() => setRefusals([])} aria-label={t('entry.scanClearRefusals')} className="shrink-0 rounded p-1 hover:bg-rose-100">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+      </section>
+      <button type="button" data-testid="sales-bulk-open" disabled={disabled} onClick={onBulk} className={`${SECONDARY_BTN} w-full sm:w-auto`}>{t('entry.bulk')}</button>
+    </>
+  );
+};
+
+// ── الأتواب ──────────────────────────────────────────────────────────────────
+
+export interface SalesRollRow {
+  id: number;
+  /** رقم السطر كما يُحفظ ويُطبع؛ العرض وحده يبدأ بالأحدث. */
+  position: number;
+  barcode: string;
+  materialName: string;
+  designCode: string;
+  colorName: string;
+  colorCode: string;
+  unit: 'meter' | 'kg';
+  quantity: number;
+  weightKg: number;
+  total: number;
+  error: string;
+  /** بند مستورد من طلبية ولم يُربط بتوب بعد. */
+  awaitingRoll: boolean;
+}
+
+const PHONE_ROWS = 12;
+
+export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove }: {
+  rows: SalesRollRow[];
+  latestId: number | null;
+  showPrices: boolean;
+  onEdit: (id: number) => void;
+  onRemove: (id: number) => void;
+}) => {
+  const { t } = useTranslation('invoices');
+  const [showAll, setShowAll] = useState(false);
+  const newestFirst = [...rows].reverse();
+  const phoneRows = showAll ? newestFirst : newestFirst.slice(0, PHONE_ROWS);
+
+  const removeButton = (row: SalesRollRow) => (
+    <button
+      type="button"
+      data-testid="sales-roll-remove"
+      onClick={(e) => { e.stopPropagation(); onRemove(row.id); }}
+      aria-label={`${t('entry.remove')} ${row.barcode || row.materialName}`}
+      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-rose-700 hover:bg-rose-50 lg:h-9 lg:w-9"
+    >
+      <Trash2 className="h-4 w-4" />
+    </button>
+  );
+  const nameOf = (row: SalesRollRow) => (
+    <span className="font-bold text-[#242333]">
+      <bdi>{row.materialName || '—'}{row.designCode && <> <bdi dir="ltr">{row.designCode}</bdi></>}</bdi>
+    </span>
+  );
+  const colorOf = (row: SalesRollRow) => (
+    <>
+      <bdi>{row.colorName}</bdi> {row.colorCode && <bdi dir="ltr">{row.colorCode}</bdi>}
+    </>
+  );
+  const hintOf = (row: SalesRollRow) =>
+    row.error || row.awaitingRoll ? (
+      <span className={`block text-xs font-bold ${row.error ? 'text-rose-700' : 'text-amber-800'}`}>{row.error || t('entry.awaitingRoll')}</span>
+    ) : null;
+
+  return (
+    <section className={CARD}>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="text-[17px] font-bold text-[#242333]">{t('entry.rollsTitle')}</h3>
+        <span className="rounded-full border border-[#E5E3EB] px-3 py-0.5 text-[13px] font-bold text-[#242333]">
+          {t('entry.rollsCount', { n: rows.length })}
+        </span>
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="flex items-center gap-2 py-6 text-sm font-semibold text-[#68657A]">
+          <Barcode className="h-5 w-5" /> {t('entry.rollsEmpty')}
+        </p>
+      ) : (
+        <>
+          <ul className="lg:hidden" data-testid="sales-roll-cards">
+            {phoneRows.map((row) => (
+              <li
+                key={row.id}
+                data-testid="sales-roll-card"
+                className={`-mx-3.5 flex items-stretch border-t border-[#E5E3EB] ${row.id === latestId ? 'bg-[#F1EDFA]' : ''}`}
+              >
+                <button type="button" onClick={() => onEdit(row.id)} className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 py-3 ps-3.5 text-start">
+                  <span className="min-w-0 break-words">{nameOf(row)}</span>
+                  <span className="flex items-center justify-end gap-1.5 whitespace-nowrap text-2xl font-extrabold leading-tight text-[#242333]">
+                    <Num>{fmt(row.quantity)}</Num><UnitBadge unit={row.unit} />
+                  </span>
+                  <span className="min-w-0 break-words text-sm text-[#68657A]">{colorOf(row)}</span>
+                  <span className="text-end text-sm text-[#68657A]">
+                    {row.unit === 'meter' && row.weightKg > 0 && <><Num>{fmt(row.weightKg)}</Num> {t('entry.unitKgShort')}</>}
+                  </span>
+                  <span className="text-sm text-[#68657A]"><Num>{row.position}</Num> · <Num>{row.barcode || '—'}</Num></span>
+                  <span className="text-end font-bold text-[#54349A]">{showPrices && <Num>{fmt(row.total)}</Num>}</span>
+                  {hintOf(row) && <span className="col-span-2">{hintOf(row)}</span>}
+                </button>
+                <div className="flex items-end pb-1 pe-1">{removeButton(row)}</div>
+              </li>
+            ))}
+          </ul>
+          {!showAll && newestFirst.length > PHONE_ROWS && (
+            <button type="button" onClick={() => setShowAll(true)} className={`${SECONDARY_BTN} mt-2 w-full lg:hidden`}>
+              {t('entry.showAllRolls', { n: newestFirst.length })}
+            </button>
+          )}
+
+          {/* القائمة الطويلة تتمرر داخل بطاقتها، فيبقى ملخص الخامات بجانبها ظاهراً */}
+          <div className="hidden overflow-auto overscroll-auto lg:block lg:max-h-[70vh]">
+            <table className="w-full border-collapse text-start text-sm" data-testid="sales-roll-table">
+              <thead className="sticky top-0 z-10">
+                <tr className="bg-[#F8F8FA] text-[13px] text-[#68657A] [&>th]:px-2 [&>th]:py-2.5 [&>th]:text-start [&>th]:font-bold">
+                  <th>#</th>
+                  <th>{t('table.colBarcode')}</th>
+                  <th>{t('entry.colMaterial')}</th>
+                  <th>{t('table.colColor')}</th>
+                  <th>{t('table.colQuantityMixed')}</th>
+                  <th>{t('table.colWeightKg')}</th>
+                  {showPrices && <th>{t('table.colTotal')}</th>}
+                  <th><span className="sr-only">{t('entry.edit')}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {newestFirst.map((row) => (
+                  <tr
+                    key={row.id}
+                    data-testid="sales-roll-row"
+                    onClick={() => onEdit(row.id)}
+                    className={`cursor-pointer border-t border-[#E5E3EB] hover:bg-[#F8F8FA] [&>td]:px-2 [&>td]:py-2 ${row.id === latestId ? 'bg-[#F1EDFA]' : ''}`}
+                  >
+                    <td className="text-[#68657A]"><Num>{row.position}</Num></td>
+                    <td className="whitespace-nowrap font-semibold"><Num>{row.barcode || '—'}</Num></td>
+                    <td>{nameOf(row)}{hintOf(row)}</td>
+                    <td>{colorOf(row)}</td>
+                    <td className="whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1.5 text-xl font-extrabold"><Num>{fmt(row.quantity)}</Num><UnitBadge unit={row.unit} /></span>
+                    </td>
+                    <td className="whitespace-nowrap">{row.unit === 'kg' ? '—' : <Num>{fmt(row.weightKg)}</Num>}</td>
+                    {showPrices && <td className="whitespace-nowrap font-bold text-[#54349A]"><Num>{fmt(row.total)}</Num></td>}
+                    <td className="whitespace-nowrap text-end">
+                      <button
+                        type="button"
+                        data-testid="sales-roll-edit"
+                        onClick={(e) => { e.stopPropagation(); onEdit(row.id); }}
+                        aria-label={`${t('entry.edit')} ${row.barcode || row.materialName}`}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#54349A] hover:bg-[#F1EDFA]"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      {removeButton(row)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+  );
+};
+
+/** نافذة تعديل كل حقول التوب (تُستخدم أيضاً للإدخال اليدوي). */
+export const SalesLineSheet = ({ title, onClose, onRemove, children }: {
+  title: string;
+  onClose: () => void;
+  onRemove: () => void;
+  children: React.ReactNode;
+}) => {
+  const { t } = useTranslation('invoices');
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    panelRef.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+  }, []);
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[1200] flex items-end justify-center bg-slate-950/45 sm:items-center sm:p-4"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        data-testid="sales-line-sheet"
+        onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) onClose(); }}
+        className="flex max-h-[92dvh] w-full max-w-lg flex-col rounded-t-xl bg-white shadow-2xl sm:rounded-xl"
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-[#E5E3EB] px-4 py-2.5">
+          <h3 className="min-w-0 break-words text-[17px] font-bold text-[#242333]"><bdi>{title}</bdi></h3>
+          <button type="button" onClick={onClose} aria-label={t('entry.close')} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#68657A] hover:bg-[#F8F8FA]"><X className="h-5 w-5" /></button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
+        <div className="flex gap-2 border-t border-[#E5E3EB] px-4 pb-[calc(12px+env(safe-area-inset-bottom))] pt-3">
+          <button type="button" data-testid="sales-line-done" onClick={onClose} className="min-h-12 flex-1 rounded-[9px] bg-[#54349A] font-bold text-white hover:bg-[#462A84]">{t('entry.done')}</button>
+          <button type="button" onClick={onRemove} className="min-h-12 rounded-[9px] border border-rose-200 px-4 font-bold text-rose-700 hover:bg-rose-50">{t('entry.remove')}</button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+};
+
+// ── ملخص الخامات والأسعار ─────────────────────────────────────────────────────
+
+const Stat = ({ label, children, testId }: { label: string; children: React.ReactNode; testId?: string }) => (
+  <div data-testid={testId} className="min-w-0">
+    <span className="block text-xs font-bold text-[#68657A]">{label}</span>
+    <strong className="whitespace-nowrap text-xl font-extrabold leading-tight text-[#242333]">{children}</strong>
+  </div>
+);
+
+export const SalesGroupSummary = ({ summary, currency, showPrices, renderPrice }: {
+  summary: FabricInvoiceSummary;
+  currency: string;
+  showPrices: boolean;
+  renderPrice: (group: FabricInvoiceSummaryGroup) => React.ReactNode;
+}) => {
+  const { t } = useTranslation('invoices');
+  const { totals } = summary;
+  const lines: Array<[string, string]> = [
+    [t('summary.statTotalRolls'), String(totals.rollCount)],
+    [t('summary.statTotalMeters'), fmt(totals.totalMeters)],
+    ...(totals.soldKg > 0 ? [[t('summary.statSoldKg'), fmt(totals.soldKg)] as [string, string]] : []),
+    [t('summary.statMeterRollsWeight'), fmt(totals.totalKg - totals.soldKg)],
+    [t('summary.statGroupCount'), String(totals.groupCount)],
+    ...(showPrices ? [[t('summary.statTotalCurrency', { currency }), fmt(totals.totalAmount)] as [string, string]] : []),
+  ];
+  return (
+    <section className={CARD} data-testid="sales-summary">
+      <h3 className="mb-2 text-[17px] font-bold text-[#242333]">{t(showPrices ? 'entry.summaryTitle' : 'entry.summaryTitleNoPrice')}</h3>
+      {summary.groups.length === 0 && <p className="text-sm font-semibold text-[#68657A]">{t('entry.summaryEmpty')}</p>}
+      {summary.groups.map((group, idx) => (
+        <div
+          key={`${group.materialName}-${group.designCode}-${group.unit}-${idx}`}
+          data-testid="sales-summary-group"
+          data-summary-unit={group.unit}
+          className="space-y-2 border-t border-[#E5E3EB] py-3 first-of-type:border-t-0 first-of-type:pt-0"
+        >
+          <div className="grid grid-cols-[minmax(0,1fr)_132px] items-start gap-2.5">
+            <div className="min-w-0">
+              <div className="break-words text-lg font-extrabold leading-snug text-[#242333]">
+                <bdi>{group.materialName} <bdi dir="ltr">{group.designCode}</bdi></bdi>
+              </div>
+              <div className="text-sm text-[#68657A]">
+                {t('entry.groupColors', { n: group.colorCount })}
+                {group.unit === 'meter' && <> · {t('entry.groupWeight')} <Num>{fmt(group.totalKg)}</Num> {t('entry.unitKgShort')}</>}
+              </div>
+            </div>
+            {showPrices && (
+              <div>
+                <span className={entryLabelClass}>{group.unit === 'kg' ? t('summary.colPricePerKilo') : t('summary.colPricePerMeter')}</span>
+                {renderPrice(group)}
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap justify-between gap-x-4 gap-y-1.5 rounded-[9px] bg-[#F8F8FA] px-2.5 py-2">
+            <Stat label={t('entry.rollsTitle')}><Num>{group.rollCount}</Num></Stat>
+            <Stat label={group.unit === 'kg' ? t('entry.kilos') : t('entry.meters')}><Num>{fmt(group.unit === 'kg' ? group.soldKg : group.totalMeters)}</Num></Stat>
+            {showPrices && <Stat label={t('summary.colTotal')}><Num>{fmt(group.totalAmount)}</Num></Stat>}
+          </div>
+        </div>
+      ))}
+      {summary.groups.length > 0 && (
+        <dl className="space-y-1 border-t border-[#E5E3EB] pt-2.5 text-sm">
+          {lines.map(([label, value]) => (
+            <div key={label} className="flex justify-between gap-3">
+              <dt className="text-[#68657A]">{label}</dt>
+              <dd className="font-bold text-[#242333]"><Num>{value}</Num></dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+};
+
+/** قسم قابل للطي يبقى محتواه مركّباً (بعض حقوله تعمل حتى وهي مطوية) ويُفتح تلقائياً إن حمل قيمة. */
+export const EntrySection = ({ title, hint, hasValue, testId, boxed = false, children }: {
+  title: string;
+  hint?: string;
+  hasValue: boolean;
+  testId: string;
+  boxed?: boolean;
+  children: React.ReactNode;
+}) => {
+  const [toggled, setToggled] = useState<boolean | null>(null);
+  const open = toggled ?? hasValue;
+  return (
+    <div className={boxed ? CARD : ''} data-testid={testId}>
+      <button type="button" aria-expanded={open} onClick={() => setToggled(!open)} className="flex min-h-10 w-full items-center justify-between gap-2 text-start font-bold text-[#54349A]">
+        <span className="min-w-0">
+          {title}
+          {!open && hint && <span className="block break-words text-xs font-semibold text-[#68657A]">{hint}</span>}
+        </span>
+        <ChevronDown className={`h-5 w-5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      <div hidden={!open} className={open ? 'mt-2 space-y-3' : ''}>{children}</div>
+    </div>
+  );
+};
+
+// ── الشريط السفلي ────────────────────────────────────────────────────────────
+
+const BAR_HEIGHT_VAR = '--page-bottom-bar';
+
+export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, currency, showPrices, primaryLabel, onPrimary, onDraft, disabled, busyLabel }: {
+  rollCount: number;
+  meters: number;
+  kilos: number;
+  total: number;
+  /** يظهر فقط عند وجود دفعة مقدمة. */
+  remaining: number | null;
+  currency: string;
+  showPrices: boolean;
+  primaryLabel: string;
+  /** غير معرّف: لا يملك المستخدم حفظ هذه الفاتورة (تعديل فاتورة مؤكدة بلا تسعير). */
+  onPrimary?: () => void;
+  onDraft?: () => void;
+  disabled: boolean;
+  busyLabel: string;
+}) => {
+  const { t } = useTranslation('invoices');
+  const ref = useRef<HTMLDivElement>(null);
+  // تُرفع أزرار المحادثة والمساعد العائمة فوق الشريط بقدر ارتفاعه الفعلي
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const root = document.documentElement;
+    const sync = () => root.style.setProperty(BAR_HEIGHT_VAR, `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty(BAR_HEIGHT_VAR);
+    };
+  }, []);
+
+  const figures: Array<[string, string, string]> = [
+    ['rolls', t('entry.rollsTitle'), rollCount.toLocaleString('en-US')],
+    ['meters', t('entry.meters'), fmt(meters)],
+    ...(kilos > 0 ? [['kilos', t('entry.kilos'), fmt(kilos)] as [string, string, string]] : []),
+    ...(showPrices ? [['total', t('entry.total', { currency }), fmt(total)] as [string, string, string]] : []),
+    ...(showPrices && remaining != null ? [['remaining', t('entry.remaining'), fmt(remaining)] as [string, string, string]] : []),
+  ];
+
+  return (
+    <div
+      ref={ref}
+      data-testid="sales-totals-bar"
+      className="sticky bottom-0 z-40 -mx-4 -mb-4 mt-auto border-t border-[#E5E3EB] bg-white px-4 pb-[calc(10px+env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-8px_24px_rgba(36,35,51,0.08)] sm:-mx-6 sm:-mb-6 sm:px-6 lg:-mx-7 lg:-mb-7 lg:px-7 print:hidden"
+    >
+      <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-6">
+        <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 lg:justify-start lg:gap-x-9">
+          {figures.map(([key, label, value]) => (
+            <div key={key} data-testid={`sales-bar-${key}`} className="leading-tight">
+              <span className="block text-[13px] font-bold text-[#68657A] lg:text-sm">{label}</span>
+              <strong className="whitespace-nowrap text-xl font-extrabold text-[#242333] sm:text-[22px] lg:text-[32px]"><Num>{value}</Num></strong>
+            </div>
+          ))}
+        </div>
+        <div className={`grid gap-2 ${onDraft ? 'grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''} lg:w-[340px]`}>
+          {onPrimary && (
+            <button type="button" data-testid="sales-save-primary" disabled={disabled || Boolean(busyLabel)} onClick={onPrimary} className="min-h-12 rounded-[9px] bg-[#54349A] px-3 text-base font-bold text-white transition hover:bg-[#462A84] disabled:opacity-50">
+              {busyLabel || primaryLabel}
+            </button>
+          )}
+          {onDraft && (
+            <button type="button" data-testid="sales-save-draft" disabled={disabled || Boolean(busyLabel)} onClick={onDraft} className={`${SECONDARY_BTN} min-h-12`}>
+              {t('entry.saveDraftShort')}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
