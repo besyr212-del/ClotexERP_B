@@ -1,12 +1,13 @@
 import { statementQuantity } from '../../lib/invoiceKgLine';
 import { exportHtmlToExcel } from '../../lib/excelExport';
-import { ExportExcelButton } from '../../components/common/ExportExcelButton';
+import { RowActionsMenu, type RowActionItem } from '../../components/common/RowActionsMenu';
+import { StatementInvoiceDrawer, StatementInvoicePicker } from '../../components/invoices/StatementInvoicePicker';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import i18n from '../../i18n/config';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store/useStore';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { Printer, Share2, FileText, ArrowRight } from 'lucide-react';
+import { ArrowRight, Ban, ChevronDown, Eye, EyeOff, FileSpreadsheet, FileText, ListFilter, MessageCircle, Printer, Send, Trash2 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { calculateFabricInvoiceSummary, FabricInvoiceSummaryLine, isLineReturned } from '../../lib/fabricInvoiceSummary';
 import {
@@ -42,12 +43,13 @@ import {
 } from '../../lib/i18n/arTerminology';
 import { ApiRequestError } from '../../lib/api/client';
 import { listCashboxes } from '../../lib/api/cashboxesApi';
-import { TelegramSendButton } from '../../components/telegram/TelegramSendButton';
 import { sendTelegramInvoiceFromSavedInvoice } from '../../lib/telegramInvoice';
 
 const formatNumber = (value: number) => value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const formatMoney = (value: number, currency: string) => `${formatNumber(value)} ${currency || 'USD'}`;
 const formatRate = (value: number) => value.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 6 });
+
+const SECONDARY_BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[#E5E3EB] bg-white px-3.5 text-sm font-bold text-[#242333] transition hover:bg-[#F8F8FA]';
 
 const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -73,12 +75,13 @@ export const InvoiceStatement = () => {
   const navigate = useNavigate();
   const { invoices, customers, suppliers } = useStore();
   const { showToast } = useToast();
-  const [searchId, setSearchId] = useState(id || lastInvoiceStatementSearchTerm);
+  const [searchId, setSearchId] = useState(lastInvoiceStatementSearchTerm);
   const [hideFinancialColumns, setHideFinancialColumns] = useState(false);
   const [apiInvoice, setApiInvoice] = useState<Invoice | null>(null);
   const [apiLoading, setApiLoading] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [allInvoices, setAllInvoices] = useState<InvoiceListEntry[]>([]);
   const [serverSearchInvoices, setServerSearchInvoices] = useState<InvoiceListEntry[]>([]);
@@ -143,7 +146,10 @@ export const InvoiceStatement = () => {
     };
   }, []);
 
+  /** القائمة تُحمَّل عند الحاجة إليها فقط، لا مع كل كشف يُفتح. */
+  const listNeeded = !currentId || pickerOpen;
   useEffect(() => {
+    if (!listNeeded) return undefined;
     let cancelled = false;
     setAllInvoicesLoading(true);
     void (async () => {
@@ -176,12 +182,12 @@ export const InvoiceStatement = () => {
     return () => {
       cancelled = true;
     };
-  }, [mapStatementRow]);
+  }, [mapStatementRow, listNeeded]);
 
   useEffect(() => {
     const rawTerm = String(searchId || '').trim();
     const serverSearch = rawTerm && !uuidRe.test(rawTerm) ? rawTerm : '';
-    if (!serverSearch) {
+    if (!serverSearch || !listNeeded) {
       lastServerSearchTermRef.current = '';
       setServerSearchInvoices([]);
       setServerSearchLoading(false);
@@ -214,7 +220,7 @@ export const InvoiceStatement = () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [searchId, mapStatementRow]);
+  }, [searchId, mapStatementRow, listNeeded]);
 
   const filteredInvoices = useMemo(() => {
     const rawTerm = String(searchId || '').trim();
@@ -424,15 +430,17 @@ export const InvoiceStatement = () => {
     }
   };
 
+  const openStatement = (invoiceId: string) => {
+    setPickerOpen(false);
+    navigate(`/invoices/statement/${invoiceId}`);
+  };
+
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const term = searchId.trim();
-    if (!term) {
-      if (id) navigate('/invoices/statement');
-      return;
-    }
+    if (!term) return;
     if (uuidRe.test(term)) {
-      navigate(`/invoices/statement/${term}`);
+      openStatement(term);
       return;
     }
     let merged = filteredInvoices;
@@ -457,11 +465,7 @@ export const InvoiceStatement = () => {
       }
     }
     const target = resolveStatementSearchNavigation(merged, term);
-    if (target) {
-      navigate(`/invoices/statement/${target.id}`);
-    } else if (id) {
-      navigate('/invoices/statement');
-    }
+    if (target) openStatement(target.id);
   };
 
   const party = invoice
@@ -673,7 +677,7 @@ export const InvoiceStatement = () => {
 
   const handleShareWhatsApp = () => {
     if (!invoice) return;
-    const text = i18n.t('whatsapp.invoiceShareText', {
+    const text = i18n.t(hideFinancialColumns ? 'whatsapp.invoiceShareTextNoAmount' : 'whatsapp.invoiceShareText', {
       ns: 'terminology',
       invoiceNo: displayStoredInvoiceNo(invoice.invoiceNumber),
       date: invoice.date,
@@ -681,6 +685,51 @@ export const InvoiceStatement = () => {
     });
     window.open(`https://wa.me/?text=${text}`, '_blank');
   };
+
+  const quantityText = (meters: number, kg: number, unit: 'meter' | 'kg') => (
+    <><bdi dir="ltr" className="tabular-nums">{formatNumber(unit === 'kg' ? kg : meters)}</bdi> {t(unit === 'kg' ? 'unit.kg' : 'unit.meter')}</>
+  );
+  const noteField = (item: Invoice['items'][number], className: string) => (item.lineId && notesEditable ? (
+    <input
+      type="text" maxLength={300} dir="auto" aria-label={`ملاحظة ${item.barcode ?? ''}`} placeholder="مثل: موديل القص"
+      value={noteDraft[item.lineId] ?? item.note ?? ''}
+      onChange={(e) => setNoteDraft((d) => ({ ...d, [item.lineId as string]: e.target.value }))}
+      className={`w-full rounded border border-slate-200 px-1.5 py-1 ${className}`}
+    />
+  ) : (item.note || ''));
+
+  const { totals } = summary;
+  const soldReturned = (sold: string, returned: string) => t('figures.soldReturned', { sold, returned });
+  const figures = [
+    { label: t('figures.rolls'), value: String(totals.netRollCount), hint: totals.returnedRollCount > 0 ? soldReturned(String(totals.rollCount), String(totals.returnedRollCount)) : '' },
+    { label: t('figures.meters'), value: formatNumber(totals.netMeters), hint: totals.returnedMeters > 0 ? soldReturned(formatNumber(totals.totalMeters), formatNumber(totals.returnedMeters)) : '' },
+    { label: t('figures.kilos'), value: formatNumber(totals.netKg ?? totals.totalKg), hint: (totals.returnedKg ?? 0) > 0 ? soldReturned(formatNumber(totals.totalKg), formatNumber(totals.returnedKg ?? 0)) : '' },
+    ...(invoice && !hideFinancialColumns ? [
+      { label: t('settlement.invoiceTotal'), value: formatMoney(invoice.totalAmount, currency), hint: '' },
+      { label: t('settlement.remaining'), value: formatMoney(invoice.remainingAmount ?? 0, currency), hint: '' },
+    ] : []),
+  ];
+
+  const shareItems: RowActionItem[] = invoice ? [
+    { key: 'print', label: t('actions.print'), icon: Printer, onClick: () => void handlePrint(), testId: 'statement-print' },
+    { key: 'pdf', label: t('actions.savePdf'), icon: FileText, disabled: exportingPdf, onClick: () => void handleExportPdf(), testId: 'statement-pdf' },
+    { key: 'excel', label: t('actions.exportExcel'), icon: FileSpreadsheet, onClick: () => exportHtmlToExcel(buildA4Html(), pdfFileStem(defaultPdfFileName), 'كشف'), testId: 'export-excel' },
+    { key: 'whatsapp', label: t('actions.whatsapp'), icon: MessageCircle, onClick: handleShareWhatsApp, testId: 'statement-whatsapp' },
+    ...(documentStatus === 'CONFIRMED' || documentStatus === 'DRAFT'
+      ? [{ key: 'telegram', label: documentStatus === 'DRAFT' ? t('actions.sendTelegramDraft') : t('actions.sendTelegram'), icon: Send, disabled: telegramBusy, onClick: () => void handleSendTelegram(), testId: 'statement-telegram' }]
+      : []),
+  ] : [];
+  const picker = (
+    <StatementInvoicePicker
+      rows={filteredInvoices}
+      loading={allInvoicesLoading || (serverSearchLoading && filteredInvoices.length === 0)}
+      search={searchId}
+      onSearch={(value) => { setSearchId(value); lastInvoiceStatementSearchTerm = value; }}
+      onSubmit={(e) => void handleSearch(e)}
+      onPick={openStatement}
+      currentId={currentId}
+    />
+  );
 
   if (apiLoading && id) {
     return (
@@ -710,155 +759,70 @@ export const InvoiceStatement = () => {
         onPrinted={() => setPreviewOpen(false)}
         onExported={() => setPreviewOpen(false)}
       />
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 print:hidden border-b border-slate-200 pb-4">
-        <div className="flex items-center gap-4">
-          <button onClick={() => navigate(-1)} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">
-            <ArrowRight className="w-5 h-5" />
-          </button>
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900">{t('page.title')}</h2>
-            <p className="text-slate-500 mt-1">{t('page.subtitle')}</p>
-          </div>
+      <div className="flex flex-wrap items-center gap-3 print:hidden">
+        <button type="button" onClick={() => navigate(-1)} aria-label={t('notFound.back')} className="shrink-0 rounded-[9px] border border-[#E5E3EB] bg-white p-2.5 text-[#68657A] transition hover:bg-[#F8F8FA]">
+          <ArrowRight className="h-5 w-5 ltr:rotate-180" />
+        </button>
+        <div className="min-w-0 flex-1">
+          <h2 className="break-words text-xl font-bold leading-tight text-[#242333] sm:text-2xl">
+            {t('page.title')} {invoice && <bdi dir="ltr" className="whitespace-nowrap text-[#54349A]">{displayStoredInvoiceNo(invoice.invoiceNumber)}</bdi>}
+          </h2>
+          {invoice && <p className="mt-0.5 break-words text-sm text-[#68657A]"><bdi>{partyName}</bdi> · <bdi dir="ltr">{invoice.date}</bdi></p>}
         </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <form onSubmit={handleSearch} className="flex bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden text-sm">
-            <input type="text" placeholder={t('search.placeholder')} value={searchId} onChange={(e) => { setSearchId(e.target.value); lastInvoiceStatementSearchTerm = e.target.value; }} className="px-3 py-2 w-48 outline-none" />
-            <button type="submit" className="bg-slate-100 hover:bg-slate-200 px-3 text-slate-700 font-medium border-r border-slate-200 transition">{t('search.submit')}</button>
-          </form>
-
-          <button onClick={handleShareWhatsApp} disabled={!invoice} className="bg-emerald-50 text-emerald-700 border border-emerald-200 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-100 transition shadow-sm font-medium disabled:opacity-50">
-            <Share2 className="w-4 h-4" />
-            <span className="hidden sm:inline">{t('actions.share')}</span>
-          </button>
-          {documentStatus === 'CONFIRMED' || documentStatus === 'DRAFT' ? (
-            <TelegramSendButton
-              size="toolbar"
-              label={documentStatus === 'DRAFT' ? t('actions.sendTelegramDraft') : t('actions.sendTelegram')}
-              busy={telegramBusy}
-              disabled={!invoice}
-              onClick={handleSendTelegram}
+        {invoice && (
+          <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+            <button type="button" data-testid="statement-pick" onClick={() => setPickerOpen(true)} className={`${SECONDARY_BTN} flex-1 sm:flex-none`}>
+              <ListFilter className="h-4 w-4" /> {t('picker.open')}
+            </button>
+            <button
+              type="button"
+              data-testid="statement-amounts"
+              aria-pressed={hideFinancialColumns}
+              onClick={() => setHideFinancialColumns((value) => !value)}
+              className={hideFinancialColumns ? `${SECONDARY_BTN} flex-1 border-amber-300 bg-amber-50 text-amber-800 sm:flex-none` : `${SECONDARY_BTN} flex-1 sm:flex-none`}
+            >
+              {hideFinancialColumns ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+              {hideFinancialColumns ? t('actions.showAmounts') : t('actions.hideAmounts')}
+            </button>
+            <RowActionsMenu
+              testId="statement-share-menu"
+              ariaLabel={t('actions.shareMenu')}
+              label={<>{exportingPdf ? t('actions.exporting') : telegramBusy ? t('actions.sending') : t('actions.shareMenu')} <ChevronDown className="h-4 w-4" /></>}
+              header={(
+                <>
+                  <span className="block font-bold text-[#242333]"><bdi dir="ltr">{displayStoredInvoiceNo(invoice.invoiceNumber)}</bdi> · <bdi>{partyName}</bdi></span>
+                  <span className={hideFinancialColumns ? 'font-bold text-amber-800' : ''}>{t(hideFinancialColumns ? 'share.withoutAmounts' : 'share.withAmounts')}</span>
+                </>
+              )}
+              items={shareItems}
             />
-          ) : null}
-          <button
-            type="button"
-            onClick={() => setHideFinancialColumns((value) => !value)}
-            className={`border px-4 py-2 rounded-lg flex items-center gap-2 transition shadow-sm font-medium ${
-              hideFinancialColumns
-                ? 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
-                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            <span className="hidden sm:inline">{hideFinancialColumns ? t('actions.showAmounts') : t('actions.hideAmounts')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleExportPdf()}
-            disabled={!invoice || exportingPdf}
-            className="bg-white text-slate-700 border border-slate-200 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition shadow-sm font-medium disabled:opacity-50"
-          >
-            <FileText className="w-4 h-4" />
-            <span className="hidden sm:inline">{exportingPdf ? t('actions.exporting') : 'PDF'}</span>
-          </button>
-          <ExportExcelButton disabled={!invoice} onExport={() => exportHtmlToExcel(buildA4Html(), pdfFileStem(defaultPdfFileName), 'كشف')} className="bg-white text-emerald-700 border border-emerald-600 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-50 transition shadow-sm font-medium disabled:opacity-50" />
-          <button onClick={handlePrint} disabled={!invoice} className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition shadow-sm font-medium disabled:opacity-50">
-            <Printer className="w-4 h-4" />
-            <span className="hidden sm:inline">{printing ? t('actions.printing') : t('actions.print')}</span>
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
-      <section className="print:hidden">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-bold text-slate-900">{t('allInvoices.title')}</h3>
-            <span className="text-xs text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full" data-testid="invoice-statement-limit-hint">
-              آخر 500، استخدم البحث للأقدم
-            </span>
-          </div>
-          <span className="text-xs text-slate-500">{t('allInvoices.resultCount', { count: filteredInvoices.length })}</span>
-        </div>
-        <div className="overflow-x-auto">
-        <table className="w-full text-sm bg-transparent">
-          <thead className="text-slate-600 border-b border-slate-200">
-            <tr>
-              <th className="px-2 py-2 text-right">{t('allInvoices.colType')}</th>
-              <th className="px-2 py-2 text-right">{t('allInvoices.colInvoiceNo')}</th>
-              <th className="px-2 py-2 text-right">{t('allInvoices.colDate')}</th>
-              <th className="px-2 py-2 text-right">{t('allInvoices.colParty')}</th>
-              <th className="px-2 py-2 text-right">{t('allInvoices.colTotal')}</th>
-              <th className="px-2 py-2 text-right">{t('allInvoices.colAction')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {allInvoicesLoading || (serverSearchLoading && filteredInvoices.length === 0) ? (
-              <tr>
-                <td colSpan={6} className="px-2 py-6 text-center text-slate-400">{t('allInvoices.loading')}</td>
-              </tr>
-            ) : filteredInvoices.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="px-2 py-6 text-center text-slate-400">{t('allInvoices.noResults')}</td>
-              </tr>
-            ) : (
-              filteredInvoices.map((row) => (
-                <tr key={row.id} className="border-b border-slate-100">
-                  <td className="px-2 py-2">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold ${row.invoiceType === 'sale' ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'}`}>
-                      {row.invoiceType === 'sale' ? t('allInvoices.typeSale') : t('allInvoices.typePurchase')}
-                    </span>
-                  </td>
-                  <td className="px-2 py-2 font-mono">{row.invoiceNo || '—'}</td>
-                  <td className="px-2 py-2">{row.invoiceDate || '—'}</td>
-                  <td className="px-2 py-2">{row.partyName || '—'}</td>
-                  <td className="px-2 py-2 font-mono">{formatMoney(row.totalAmount || 0, row.currencyCode || 'USD')}</td>
-                  <td className="px-2 py-2">
-                    <button
-                      onClick={() => navigate(`/invoices/statement/${row.id}`)}
-                      className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold"
-                    >
-                      {t('allInvoices.viewStatement')}
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-        </div>
-      </section>
+      {pickerOpen && (
+        <StatementInvoiceDrawer onClose={() => setPickerOpen(false)}>
+          {picker}
+        </StatementInvoiceDrawer>
+      )}
+      {!invoice && <section className="rounded-xl border border-[#E5E3EB] bg-white p-3.5 print:hidden">{picker}</section>}
 
       {invoice ? (
         <>
-          <div
-            className="print:hidden rounded-xl border border-slate-200 bg-amber-50/40 px-4 py-3 flex flex-wrap items-center gap-3 justify-between mb-4 shadow-sm"
-            dir="rtl"
-          >
-            <div className="flex flex-wrap items-center gap-2 text-sm text-slate-800">
-              <span className="font-bold text-slate-600">{t('statusBar.actionsLabel')}</span>
-              {documentStatus === 'DRAFT' ? (
-                <span className="text-xs text-amber-900 bg-amber-100 px-2 py-0.5 rounded font-bold">{t('statusBar.draftBadge')}</span>
-              ) : null}
-              {documentStatus === 'CONFIRMED' ? (
-                <span className="text-xs text-emerald-900 bg-emerald-100 px-2 py-0.5 rounded font-bold">{t('statusBar.confirmedBadge')}</span>
-              ) : null}
-              {documentStatus === 'VOIDED' ? (
-                <span className="text-xs text-slate-700 bg-slate-200 px-2 py-0.5 rounded font-bold">{t('statusBar.voidedBadge')}</span>
-              ) : null}
-            </div>
-            <div className="flex flex-wrap gap-2 justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E5E3EB] bg-white p-3.5 print:hidden" data-testid="statement-status">
+            <span className={`rounded-md px-2.5 py-1 text-sm font-bold ${documentStatus === 'DRAFT' ? 'bg-amber-100 text-amber-900' : documentStatus === 'CONFIRMED' ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-200 text-slate-700'}`}>
+              {documentStatus === 'DRAFT' ? t('statusBar.draftBadge') : documentStatus === 'CONFIRMED' ? t('statusBar.confirmedBadge') : t('statusBar.voidedBadge')}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
               {(documentStatus === 'DRAFT' || (documentStatus === 'CONFIRMED' && invoice.type === 'sale')) && draftEditPath ? (
-                <Link
-                  to={draftEditPath}
-                  className="text-amber-900 font-bold bg-amber-100 px-3 py-2 rounded-lg hover:bg-amber-200 transition text-sm"
-                >
-                  {documentStatus === 'DRAFT' ? t('statusBar.editDraft') : t('statusBar.editInvoice')}
-                </Link>
+                <Link to={draftEditPath} className={SECONDARY_BTN}>{documentStatus === 'DRAFT' ? t('statusBar.editDraft') : t('statusBar.editInvoice')}</Link>
               ) : null}
               {documentStatus === 'DRAFT' && Number(invoice.paidAmount ?? 0) > 1e-4 ? (
                 <select
                   value={confirmCashboxId}
+                  aria-label={t('statusBar.chooseCashboxOption')}
                   onChange={(e) => setConfirmCashboxId(e.target.value)}
-                  className="bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-indigo-500"
+                  className="min-h-11 rounded-[9px] border border-[#E5E3EB] bg-white px-3 text-sm text-[#242333] focus:border-[#54349A] focus:outline-none"
                 >
                   <option value="">{t('statusBar.chooseCashboxOption')}</option>
                   {cashboxOptions.map((box) => (
@@ -869,42 +833,41 @@ export const InvoiceStatement = () => {
                 </select>
               ) : null}
               {documentStatus === 'DRAFT' ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={invoiceActionBusy}
-                    onClick={() => void handleStatementConfirmDraft()}
-                    className="text-white font-bold bg-indigo-600 px-3 py-2 rounded-lg hover:bg-indigo-700 transition text-sm disabled:opacity-50"
-                  >
-                    {t('statusBar.confirmInvoice')}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={invoiceActionBusy}
-                    onClick={() => void handleStatementDeleteDraft()}
-                    className="text-rose-900 font-bold bg-rose-100 px-3 py-2 rounded-lg hover:bg-rose-200 transition text-sm disabled:opacity-50"
-                  >
-                    {t('statusBar.deleteDraft')}
-                  </button>
-                </>
-              ) : null}
-              {documentStatus === 'CONFIRMED' ? (
                 <button
                   type="button"
                   disabled={invoiceActionBusy}
-                  onClick={() => void handleStatementVoid()}
-                  className="text-slate-900 font-bold bg-slate-200 px-3 py-2 rounded-lg hover:bg-slate-300 transition text-sm disabled:opacity-50"
+                  onClick={() => void handleStatementConfirmDraft()}
+                  className="min-h-11 rounded-[9px] bg-[#54349A] px-4 text-sm font-bold text-white transition hover:bg-[#462A84] disabled:opacity-50"
                 >
-                  {t('statusBar.voidInvoice')}
+                  {t('statusBar.confirmInvoice')}
                 </button>
+              ) : null}
+              {documentStatus === 'DRAFT' || documentStatus === 'CONFIRMED' ? (
+                <RowActionsMenu
+                  testId="statement-more"
+                  ariaLabel={t('statusBar.actionsLabel')}
+                  items={[documentStatus === 'DRAFT'
+                    ? { key: 'delete', label: t('statusBar.deleteDraft'), icon: Trash2, danger: true, disabled: invoiceActionBusy, onClick: () => void handleStatementDeleteDraft() }
+                    : { key: 'void', label: t('statusBar.voidInvoice'), icon: Ban, danger: true, disabled: invoiceActionBusy, onClick: () => void handleStatementVoid() }]}
+                />
               ) : null}
             </div>
           </div>
 
-          <div className="bg-white p-8 rounded-xl border border-slate-200 shadow-sm print:border-none print:shadow-none print:p-0 print:text-[11px]" dir="rtl">
-          <header className="flex justify-between items-start border-b-2 border-slate-900 pb-5 mb-5">
+          <dl className="grid grid-cols-2 gap-2 print:hidden sm:grid-cols-3 lg:grid-cols-5" data-testid="statement-figures">
+            {figures.map((f) => (
+              <div key={f.label} className="rounded-xl border border-[#E5E3EB] bg-white px-3 py-2">
+                <dt className="text-xs font-bold text-[#68657A]">{f.label}</dt>
+                <dd className="text-xl font-extrabold text-[#242333]"><bdi dir="ltr" className="tabular-nums">{f.value}</bdi></dd>
+                {f.hint && <dd className="text-xs font-bold text-rose-700">{f.hint}</dd>}
+              </div>
+            ))}
+          </dl>
+
+          <div className="bg-white p-3.5 sm:p-8 rounded-xl border border-slate-200 shadow-sm print:border-none print:shadow-none print:p-0 print:text-[11px]" dir="rtl">
+          <header className="flex justify-between items-start gap-3 border-b-2 border-slate-900 pb-5 mb-5">
             <div className="flex items-start gap-4">
-              <div className="w-14 h-14 rounded-lg bg-slate-900 text-white flex items-center justify-center font-black text-xl">ERP</div>
+              <div className="hidden w-14 h-14 rounded-lg sm:flex bg-slate-900 text-white items-center justify-center font-black text-xl">ERP</div>
               <div>
                 <h1 className="text-2xl font-black text-slate-950">{AR_INVOICE_STATEMENT.printTitle}</h1>
                 <p className="text-sm text-slate-600">{AR_INVOICE_STATEMENT.printSubtitle}</p>
@@ -917,7 +880,7 @@ export const InvoiceStatement = () => {
           </header>
 
           <section className="mb-4 text-sm">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 pb-2">
+            <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 pb-2">
               <InfoBox label={AR_INVOICE_STATEMENT.customerSupplier} value={partyName} />
               <InfoBox label={AR_INVOICE_STATEMENT.serialInvoiceNo} value={displayStoredInvoiceNo(invoice.invoiceNumber)} />
               <InfoBox label={AR_INVOICE_STATEMENT.date} value={invoice.date} />
@@ -949,7 +912,39 @@ export const InvoiceStatement = () => {
                 className="rounded-lg bg-indigo-700 px-3 py-1.5 font-bold text-white disabled:opacity-40">{savingNotes ? 'جارٍ الحفظ…' : `حفظ الملاحظات${changedNotes.length ? ` (${changedNotes.length})` : ''}`}</button>
             </div>
           )}
-          <section className="mb-6">
+          <section className="space-y-3 print:hidden sm:hidden" data-testid="statement-cards">
+            {rowsByGroup.map(({ group, rows }) => (
+              <div key={`${group.materialName}-${group.designCode}-${group.unit}-${group.pricePerMeter}`} className="overflow-hidden rounded-lg border border-[#E5E3EB]">
+                <div className="bg-[#F1EDFA] px-3 py-2">
+                  <div className="break-words font-extrabold text-[#242333]"><bdi>{group.materialName} <bdi dir="ltr">{group.designCode}</bdi></bdi></div>
+                  <div className="flex flex-wrap justify-between gap-x-3 text-sm font-bold text-[#54349A]">
+                    <span>{t('groupHeader.rollsCount', { count: group.netRollCount })} · {quantityText(group.netMeters, group.netKg ?? group.totalKg, group.unit)}</span>
+                    {!hideFinancialColumns && <bdi dir="ltr">{formatMoney(group.totalAmount, currency)}</bdi>}
+                  </div>
+                </div>
+                <ul className="divide-y divide-[#E5E3EB]">
+                  {rows.map((item, index) => {
+                    const quantity = statementQuantity(item);
+                    return (
+                      <li key={item.lineId ?? `${item.barcode}-${index}`} className={`px-3 py-2 ${isLineReturned(item.returnedQuantity) ? 'bg-rose-50 text-rose-700' : ''}`}>
+                        <div className="flex justify-between gap-3">
+                          <span className="min-w-0 break-words font-bold"><bdi>{item.colorName || '—'} <bdi dir="ltr">{item.colorCode}</bdi></bdi>{isLineReturned(item.returnedQuantity) && ` (${t('returnBadge.returned')})`}</span>
+                          <span className="shrink-0 whitespace-nowrap font-extrabold">{quantityText(quantity.meters, quantity.kg, item.unitType === 'kg' ? 'kg' : 'meter')}</span>
+                        </div>
+                        <div className="flex justify-between gap-3 text-sm text-[#68657A]">
+                          <bdi dir="ltr">{item.barcode || '—'}</bdi>
+                          {!hideFinancialColumns && <bdi dir="ltr" className="font-bold">{formatMoney(item.total, currency)}</bdi>}
+                        </div>
+                        {noteField(item, 'mt-1.5 min-h-11 text-base')}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+            {invoice.items.length === 0 && <p className="py-6 text-center text-slate-500">{AR_INVOICE_STATEMENT.noInvoiceLines}</p>}
+          </section>
+          <section className="mb-6 hidden overflow-x-auto print:block sm:block">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-900 text-white">
@@ -992,14 +987,7 @@ export const InvoiceStatement = () => {
                         {!hideFinancialColumns && <td className="p-2 border border-slate-200 text-right font-mono">{formatMoney(item.unitPrice, currency)}</td>}
                         {!hideFinancialColumns && <td className="p-2 border border-slate-200 text-right font-bold font-mono">{formatMoney(item.total, currency)}</td>}
                         <td className="p-1 border border-slate-200">
-                          {item.lineId && notesEditable ? (
-                            <input
-                              type="text" maxLength={300} dir="auto" aria-label={`ملاحظة ${item.barcode ?? ''}`} placeholder="مثل: موديل القص"
-                              value={noteDraft[item.lineId] ?? item.note ?? ''}
-                              onChange={(e) => setNoteDraft((d) => ({ ...d, [item.lineId as string]: e.target.value }))}
-                              className="w-full rounded border border-slate-200 px-1.5 py-1 text-xs"
-                            />
-                          ) : (item.note || '')}
+                          {noteField(item, 'text-xs')}
                         </td>
                       </tr>
                       );
@@ -1043,7 +1031,7 @@ export const InvoiceStatement = () => {
           </section>
 
           <footer className="space-y-5">
-            <section>
+            <section className="hidden overflow-x-auto print:block sm:block">
               <h3 className="text-lg font-black text-slate-950 mb-2">{AR_INVOICE_STATEMENT.invoicePackingSummary}</h3>
               <table className="w-full text-right border-collapse text-xs">
                 <thead>
@@ -1209,13 +1197,7 @@ export const InvoiceStatement = () => {
           </footer>
         </div>
         </>
-      ) : (
-        <div className="bg-white p-12 text-center rounded-xl border border-slate-200">
-          <FileText className="w-16 h-16 text-slate-300 mx-auto mb-4" />
-          <h3 className="text-xl font-bold text-slate-700 mb-2">{t('emptyState.title')}</h3>
-          <p className="text-slate-500">{t('emptyState.subtitle')}</p>
-        </div>
-      )}
+      ) : null}
     </div>
   );
 };

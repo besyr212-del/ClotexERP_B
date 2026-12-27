@@ -19,7 +19,11 @@ export const RowActionsMenu: React.FC<{
   items: RowActionItem[];
   ariaLabel?: string;
   testId?: string;
-}> = ({ items, ariaLabel = 'المزيد من الإجراءات', testId }) => {
+  /** زر بعنوان ظاهر بدل ⋯ (قائمة رئيسية أعلى الصفحة، بعناصر أكبر للمس). */
+  label?: React.ReactNode;
+  /** سطر تعريفي أعلى القائمة. */
+  header?: React.ReactNode;
+}> = ({ items, ariaLabel = 'المزيد من الإجراءات', testId, label, header }) => {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -33,9 +37,9 @@ export const RowActionsMenu: React.FC<{
       const el = triggerRef.current;
       if (!el) return;
       const r = el.getBoundingClientRect();
-      const menuWidth = 208;
+      const menuWidth = label ? 248 : 208;
       const left = Math.max(8, Math.min(r.left, window.innerWidth - menuWidth - 8));
-      const estHeight = Math.min(320, visibleItems.length * 36 + 16);
+      const estHeight = Math.min(label ? 420 : 320, visibleItems.length * (label ? 46 : 36) + 16 + (header ? 52 : 0));
       const top =
         r.bottom + estHeight > window.innerHeight - 8 && r.top > estHeight
           ? Math.max(8, r.top - estHeight - 6)
@@ -83,13 +87,13 @@ export const RowActionsMenu: React.FC<{
           e.stopPropagation();
           setOpen((v) => !v);
         }}
-        className={`inline-flex h-8 w-8 items-center justify-center rounded-[8px] border transition ${
+        className={label ? 'inline-flex min-h-11 items-center gap-2 whitespace-nowrap rounded-[9px] bg-[#54349A] px-4 text-sm font-bold text-white transition hover:bg-[#462A84]' : `inline-flex h-8 w-8 items-center justify-center rounded-[8px] border transition ${
           open
             ? 'border-[#D9CEF0] bg-[#F4F1FA] text-[#54349A]'
             : 'border-[#E5E3EB] bg-white text-[#68657A] hover:bg-[#F4F3F8] hover:text-[#242333]'
         }`}
       >
-        <MoreHorizontal className="h-4 w-4" />
+        {label ?? <MoreHorizontal className="h-4 w-4" />}
       </button>
 
       {open && pos && createPortal(
@@ -100,12 +104,13 @@ export const RowActionsMenu: React.FC<{
           aria-label={ariaLabel}
           data-testid="row-actions-menu"
           dir="rtl"
-          style={{ position: 'fixed', top: pos.top, left: pos.left, width: 208, zIndex: 130 }}
+          style={{ position: 'fixed', top: pos.top, left: pos.left, width: label ? 248 : 208, zIndex: 130 }}
           className="rounded-[11px] border border-[#E5E3EB] bg-white p-1.5 shadow-xl"
         >
+          {header && <div className="mb-1 break-words border-b border-[#E5E3EB] px-2.5 pb-2 pt-1 text-xs text-[#68657A]">{header}</div>}
           {visibleItems.map((item) => {
             const Icon = item.icon;
-            const cls = `flex w-full items-center gap-2 rounded-[8px] px-2.5 py-2 text-right text-xs font-semibold transition ${
+            const cls = `flex w-full items-center gap-2 rounded-[8px] px-2.5 text-right font-semibold transition ${label ? 'min-h-11 text-sm' : 'py-2 text-xs'} ${
               item.disabled
                 ? 'cursor-not-allowed opacity-45'
                 : item.danger

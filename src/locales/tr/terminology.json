@@ -407,6 +407,7 @@
   "whatsapp.supplierLabel": "Tedarikçi: {{party}}",
   "whatsapp.returnPdfAttached": "İade faturası PDF'i eklendi.",
   "whatsapp.invoiceShareText": "Fatura: {{invoiceNo}}%0ATarih: {{date}}%0AToplam: {{total}}",
+  "whatsapp.invoiceShareTextNoAmount": "Fatura: {{invoiceNo}}%0ATarih: {{date}}",
   "telegramInvoice.titleSaleDraft": "İncelenecek Satış Faturası Taslağı",
   "telegramInvoice.titlePurchaseDraft": "İncelenecek Alış Faturası Taslağı",
   "telegramInvoice.titleSaleNew": "Yeni Satış Faturası",
