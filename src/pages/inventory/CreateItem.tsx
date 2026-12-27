@@ -13,7 +13,7 @@ import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser } from '../../lib/priceAccess';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Save, FileText, ArrowRight, ScanLine, ImagePlus, Upload, X, Printer, ClipboardList, Lock, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
+import { Save, FileText, ArrowRight, ArrowUp, ArrowDown, Plus, ScanLine, ImagePlus, Upload, X, Printer, ClipboardList, Lock, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { canAccessRoute } from '../../lib/permissionNav';
@@ -32,6 +32,14 @@ import {
   createItemEditFailureMessage,
   resolveFabricItemForCreateItemEdit,
 } from '../../lib/inventory/createItemEditIdentity';
+import {
+  buildCanonicalSerialMap,
+  insertRollAfterId,
+  moveRollById,
+  restoreCreateItemDraftSnapshot,
+  serializeCreateItemDraftSnapshot,
+  summarizeDraftRolls,
+} from '../../lib/inventory/createItemRollOrder';
 import {
   createFabricRoll,
   createFabricRollsBatch,
@@ -386,7 +394,24 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     } catch { /* الشريط اليدوي يبقى متاحاً */ }
   };
   const [printWarning, setPrintWarning] = useState('');
-  const [draftRolls, setDraftRolls] = useState<DraftRoll[]>([]);
+  const draftOrderScopeKey = !isEditMode
+    ? intakeOperationId
+      ? `clotex.createItem.draftOrder.v1:in:${intakeOperationId}`
+      : receiptJobId
+        ? `clotex.createItem.draftOrder.v1:ej:${receiptJobId}`
+        : isLegacy
+          ? 'clotex.createItem.draftOrder.v1:legacy'
+          : null
+    : null;
+  const restoredOrderSnap = useMemo(() => {
+    if (!draftOrderScopeKey) return null;
+    try {
+      return restoreCreateItemDraftSnapshot<DraftRoll>(sessionStorage.getItem(draftOrderScopeKey));
+    } catch {
+      return null;
+    }
+  }, [draftOrderScopeKey]);
+  const [draftRolls, setDraftRolls] = useState<DraftRoll[]>(() => restoredOrderSnap?.rolls ?? []);
   draftRollsRef.current = draftRolls;
   // موسم أي تعريف خامة/كود جديد يُنشأ بهذا الإدخال (داخلي). الأكواد المعرَّفة مسبقاً تحتفظ بموسمها ولا يُسأل عنها.
   const [newItemSeason, setNewItemSeason] = useState<FabricSeason>('UNCLASSIFIED');
@@ -410,6 +435,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     return () => { alive = false; window.clearTimeout(timer); };
   }, [name, catL2Id, categoryApiTree]);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
+  const [insertAfterLocalId, setInsertAfterLocalId] = useState<string | null>(null);
   const [retainEntryFields, setRetainEntryFields] = useState(
     () => localStorage.getItem(RETAIN_ENTRY_FIELDS_KEY) !== 'false',
   );
@@ -465,14 +491,24 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [pendingSale, setPendingSale] = useState<{ rollIds: string[]; drafts: DraftRoll[] } | null>(null);
   const [savedDoc, setSavedDoc] = useState<{ no: string; path: string } | null>(null);
   /** معرّف المسودة: يربط الحجوزات والنسخة على الخادم بهذه المسودة تحديداً (لا بالمستخدم فقط) — نوافذ الحساب الواحد لا تتشارك مسودة. */
-  const [draftId, setDraftId] = useState<string>(() => crypto.randomUUID());
+  const [draftId, setDraftId] = useState<string>(() => restoredOrderSnap?.draftId || crypto.randomUUID());
   const draftIdRef = useRef(draftId); draftIdRef.current = draftId;
   const errRef = useRef<HTMLDivElement | null>(null);
   /** خدمات المسودة المستعادة (محتفَظ بها للتوافق مع منطق تغيير المورد دون مسودات متصفح موازية). */
   const restoredServicesRef = useRef<{ supplierId: string; serviceIds: string[]; typed: string[] } | null>(null);
-  // N-0263: تم إيقاف مسودات localStorage/entry_drafts الموازية والصندوق الأصفر؛
-  // الاستكمال الرسمي يتم حصراً عبر شاشة «عمليات الإدخال غير المنتهية» (IN...).
-  const clearStoredDraft = () => { /* disabled in N-0263 */ };
+  // يحفظ ترتيب قائمة الأتواب بالجلسة الحالية (sessionStorage) فقط لنفس العملية حتى يبقى الترتيب بعد استعادة المسودة،
+  // ويُمسح فوراً عند الحفظ النهائي (دون مسودات localStorage/entry_drafts موازية).
+  const clearStoredDraft = () => {
+    if (!draftOrderScopeKey) return;
+    try { sessionStorage.removeItem(draftOrderScopeKey); } catch { /* ignore */ }
+  };
+  useEffect(() => {
+    if (!draftOrderScopeKey) return;
+    try {
+      if (draftRolls.length === 0) sessionStorage.removeItem(draftOrderScopeKey);
+      else sessionStorage.setItem(draftOrderScopeKey, serializeCreateItemDraftSnapshot(draftIdRef.current, draftRolls));
+    } catch { /* ignore */ }
+  }, [draftOrderScopeKey, draftRolls]);
   const finishServerDraft = () => {
     const nid = crypto.randomUUID();
     draftIdRef.current = nid;
@@ -1167,10 +1203,14 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         receipt: { itemId: rItemId, colorName: '', colorCode: '', defective: rDefective, defectReason: rDefectReason, responsibleParty: rResponsible.trim(), notes: rLineNotes.trim() },
       };
       // تحديث المرجع فوراً (قبل إعادة الرسم) وإلا يرى generateBarcode المسودة القديمة ويعيد نفس الباركود
-      draftRollsRef.current = isEdit ? draftRollsRef.current.map((d) => (d.localId === editingDraftId ? draftR : d)) : [...draftRollsRef.current, draftR];
-      setDraftRolls((prev) => (isEdit ? prev.map((d) => (d.localId === editingDraftId ? draftR : d)) : [...prev, draftR]));
+      const nextList = isEdit
+        ? draftRollsRef.current.map((d) => (d.localId === editingDraftId ? draftR : d))
+        : insertRollAfterId(draftRollsRef.current, insertAfterLocalId, draftR);
+      draftRollsRef.current = nextList;
+      setDraftRolls(nextList);
       setEditingDraftId(null);
-      setSuccessMessage(isEdit ? t('toast.updatedDraft') : t('toast.addedToDraft', { count: draftRolls.length + 1 }));
+      setInsertAfterLocalId(null);
+      setSuccessMessage(isEdit ? t('toast.updatedDraft') : t('toast.addedToDraft', { count: nextList.length }));
       setTimeout(() => setSuccessMessage(''), 3000);
       setRDefective(false); setRResponsible(''); setRLineNotes('');
       resetEntryFieldsForNextRoll();
@@ -1329,14 +1369,18 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     };
 
     if (editingDraftId) {
-      draftRollsRef.current = draftRollsRef.current.map((d) => (d.localId === editingDraftId ? draft : d));
-      setDraftRolls((prev) => prev.map((d) => (d.localId === editingDraftId ? draft : d)));
+      const nextList = draftRollsRef.current.map((d) => (d.localId === editingDraftId ? draft : d));
+      draftRollsRef.current = nextList;
+      setDraftRolls(nextList);
       setEditingDraftId(null);
+      setInsertAfterLocalId(null);
       setSuccessMessage(t('toast.updatedDraft'));
     } else {
-      draftRollsRef.current = [...draftRollsRef.current, draft];
-      setDraftRolls((prev) => [...prev, draft]);
-      setSuccessMessage(t('toast.addedToDraft', { count: draftRolls.length + 1 }));
+      const nextList = insertRollAfterId(draftRollsRef.current, insertAfterLocalId, draft);
+      draftRollsRef.current = nextList;
+      setDraftRolls(nextList);
+      setInsertAfterLocalId(null);
+      setSuccessMessage(t('toast.addedToDraft', { count: nextList.length }));
     }
     setTimeout(() => setSuccessMessage(''), 3000);
     setLastSavedPrintInput(null);
@@ -1581,9 +1625,13 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         }
       }
     }
+    draftRollsRef.current = [];
     setDraftRolls([]);
+    clearStoredDraft();
+    finishServerDraft();
 
     setEditingDraftId(null);
+    setInsertAfterLocalId(null);
     setSessionRollIds((prev) => [...prev, ...savedRollIds.filter((id) => !prev.includes(id))]);
     setSuccessMessage(t('toast.allRollsSaved', { count: savedCount }));
     setTimeout(() => setSuccessMessage(''), 5000);
@@ -1702,6 +1750,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       setRResponsible(draft.receipt.responsibleParty); setRLineNotes(draft.receipt.notes);
     }
     setEditingDraftId(localId);
+    setInsertAfterLocalId(null);
     setSaveError('');
     (qtyBasis === 'weight' ? document.getElementById('weight') : lengthInputRef.current)?.focus();
   };
@@ -1711,6 +1760,26 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     serverNextBarcodeRef.current = null;
     setDraftRolls((prev) => prev.filter((d) => d.localId !== localId));
     if (editingDraftId === localId) setEditingDraftId(null);
+    if (insertAfterLocalId === localId) setInsertAfterLocalId(null);
+  };
+
+  const handleMoveDraftUp = (localId: string) => {
+    const next = moveRollById(draftRollsRef.current, localId, 'up');
+    draftRollsRef.current = next;
+    setDraftRolls(next);
+  };
+
+  const handleMoveDraftDown = (localId: string) => {
+    const next = moveRollById(draftRollsRef.current, localId, 'down');
+    draftRollsRef.current = next;
+    setDraftRolls(next);
+  };
+
+  const handleInsertAfterDraft = (localId: string) => {
+    setEditingDraftId(null);
+    setInsertAfterLocalId((cur) => (cur === localId ? null : localId));
+    setSaveError('');
+    (qtyBasis === 'weight' ? document.getElementById('weight') : lengthInputRef.current)?.focus();
   };
 
   const handleToggleForSale = (localId: string) => {
@@ -2199,10 +2268,16 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                   className={`w-full py-3 rounded-xl font-bold text-sm border-2 transition shadow-sm ${
                     editingDraftId
                       ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
-                      : 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100'
+                      : insertAfterLocalId
+                        ? 'bg-violet-50 border-violet-300 text-violet-800 hover:bg-violet-100'
+                        : 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100'
                   }`}
                 >
-                  {editingDraftId ? t('draftList.updateButton') : t('draftList.addButton')}
+                  {editingDraftId
+                    ? t('draftList.updateButton')
+                    : insertAfterLocalId
+                      ? `إضافة توب بعد #${draftRolls.findIndex((d) => d.localId === insertAfterLocalId) + 1}`
+                      : t('draftList.addButton')}
                 </button>
               )}
 
@@ -2214,6 +2289,30 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                   })}
                 </div>
               )}
+
+              {!isEditMode && !editingDraftId && insertAfterLocalId && (() => {
+                const targetIdx = draftRolls.findIndex((d) => d.localId === insertAfterLocalId);
+                const targetRoll = targetIdx >= 0 ? draftRolls[targetIdx] : null;
+                if (!targetRoll) return null;
+                return (
+                  <div
+                    data-testid="insert-after-banner"
+                    className="bg-violet-50 border border-violet-200 text-violet-900 text-xs font-semibold rounded-lg p-3 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span>
+                      سيُضاف التوب التالي بعد المسلسل <bdi dir="ltr" className="font-mono font-bold">#{targetIdx + 1}</bdi>
+                      {targetRoll.barcode ? <> (<bdi dir="ltr" className="font-mono">{targetRoll.barcode}</bdi>)</> : null}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setInsertAfterLocalId(null)}
+                      className="rounded-md border border-violet-300 bg-white px-2 py-0.5 text-[11px] font-bold text-violet-800 hover:bg-violet-100"
+                    >
+                      إلغاء
+                    </button>
+                  </div>
+                );
+              })()}
 
               {successMessage && (
                 <div className="bg-emerald-100 text-emerald-800 p-4 rounded-xl border border-emerald-200 font-bold text-center animate-in fade-in slide-in-from-top-2 duration-300 shadow-sm space-y-3">
@@ -2635,6 +2734,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
             categoryApiTree={categoryApiTree}
             onEdit={handleEditDraft}
             onDelete={handleDeleteDraft}
+            onMoveUp={handleMoveDraftUp}
+            onMoveDown={handleMoveDraftDown}
+            onInsertAfter={handleInsertAfterDraft}
+            insertAfterLocalId={insertAfterLocalId}
             showForSale={saleCapable}
             onToggleForSale={handleToggleForSale}
             onToggleAllForSale={handleToggleAllForSale}
@@ -2740,6 +2843,10 @@ const DraftRollsPanel = ({
   categoryApiTree,
   onEdit,
   onDelete,
+  onMoveUp,
+  onMoveDown,
+  onInsertAfter,
+  insertAfterLocalId = null,
   showForSale = false,
   onToggleForSale,
   onToggleAllForSale,
@@ -2750,6 +2857,10 @@ const DraftRollsPanel = ({
   categoryApiTree: ApiCategory[];
   onEdit: (localId: string) => void;
   onDelete: (localId: string) => void;
+  onMoveUp: (localId: string) => void;
+  onMoveDown: (localId: string) => void;
+  onInsertAfter: (localId: string) => void;
+  insertAfterLocalId?: string | null;
   showForSale?: boolean;
   onToggleForSale?: (localId: string) => void;
   onToggleAllForSale?: () => void;
@@ -2763,6 +2874,9 @@ const DraftRollsPanel = ({
   const materialName = (draft: DraftRoll) => findCategoryById(categoryApiTree, draft.catL1Id)?.name ?? '';
   const materialCode = (draft: DraftRoll) => findCategoryById(categoryApiTree, draft.catL2Id)?.code ?? '';
   const colorName = (draft: DraftRoll) => findCategoryById(categoryApiTree, draft.catL3Id)?.name ?? '';
+
+  // المسلسل الثابت (1، 2، 3...) بحسب ترتيب القائمة الأصلي — لا يتأثر بالفرز المعروض أو حجوزات المستخدمين الآخرين
+  const serialMap = useMemo(() => buildCanonicalSerialMap(draftRolls), [draftRolls]);
 
   const displayedDraftRolls = useMemo(() => {
     if (sortBy === 'newest') return [...draftRolls].reverse();
@@ -2781,20 +2895,35 @@ const DraftRollsPanel = ({
       sortBy === mode ? 'bg-[#54349A] text-white' : 'bg-white text-slate-600 border border-[#E5E3EB] hover:bg-[#F8F8FA]'
     }`;
 
-  const meterTotal = displayedDraftRolls
-    .filter((d) => !d.byWeight)
-    .reduce((n, d) => n + (d.lengthType === 'meter' ? d.length : d.length * 0.9144), 0);
-  const kgOnlyTotal = displayedDraftRolls
-    .filter((d) => d.byWeight)
-    .reduce((n, d) => n + (Number(d.weight) || Number(d.length) || 0), 0);
-  const actualKgTotal = displayedDraftRolls.reduce((n, d) => n + (Number(d.weight) || 0), 0);
+  const summary = useMemo(() => summarizeDraftRolls(draftRolls), [draftRolls]);
+  const handleMove = (localId: string, dir: 'up' | 'down') => {
+    if (sortBy !== 'insertOrder') setSortBy('insertOrder');
+    if (dir === 'up') onMoveUp(localId);
+    else onMoveDown(localId);
+  };
 
   return (
-    <div className="border-t border-[#E5E3EB] p-5 sm:p-6 bg-[#F8F8FA]/70 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="font-black text-[#242333] text-sm sm:text-base">
-          {t('draftList.title', { count: draftRolls.length })}
-        </h3>
+    <div className="border-t border-[#E5E3EB] p-3.5 sm:p-6 bg-[#F8F8FA]/70 space-y-3 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="font-black text-[#242333] text-sm sm:text-base">
+            {t('draftList.title', { count: draftRolls.length })}
+          </h3>
+          <div
+            data-testid="draft-list-top-summary"
+            className="flex flex-wrap items-center gap-1.5 text-xs font-bold tabular-nums"
+          >
+            <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-slate-700">
+              <bdi dir="ltr">{summary.count}</bdi> توب
+            </span>
+            <span className="rounded-lg border border-[#54349A]/25 bg-[#54349A]/[0.06] px-2.5 py-1 text-[#54349A]">
+              <bdi dir="ltr">{summary.totalMeters.toFixed(2)}</bdi> م
+            </span>
+            <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-emerald-800">
+              <bdi dir="ltr">{summary.totalKg.toFixed(2)}</bdi> كغ
+            </span>
+          </div>
+        </div>
         {draftRolls.length > 1 && (
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs font-bold text-slate-500 ml-1">{t('draftList.sortLabel')}</span>
@@ -2833,60 +2962,44 @@ const DraftRollsPanel = ({
           {t('draftList.empty')}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-[#E5E3EB] bg-white shadow-xs">
-          <table className="w-full text-xs sm:text-sm tabular-nums">
-            <thead>
-              <tr className="border-b border-[#E5E3EB] bg-[#F8F8FA] text-slate-500 text-[11px] font-bold">
-                <th className="px-3 py-2 text-right">{t('draftList.colIndex')}</th>
-                <th className="px-3 py-2 text-right">{t('draftList.colBarcode')}</th>
-                <th className="px-3 py-2 text-right">{t('draftList.colMaterialName')}</th>
-                <th className="px-3 py-2 text-right">{t('draftList.colMaterialCode')}</th>
-                <th className="px-3 py-2 text-right">{t('draftList.colColor')}</th>
-                <th className="px-3 py-2 text-right">وحدة البيع</th>
-                <th className="px-3 py-2 text-right">الكمية</th>
-                <th className="px-3 py-2 text-right">الوزن الفعلي</th>
-                <th className="px-3 py-2 text-right">GSM</th>
-                <th className="px-3 py-2 text-right">{t('draftList.colLot')}</th>
-                {showForSale && (
-                  <th className="px-3 py-2 text-right">
-                    <button
-                      type="button"
-                      onClick={() => onToggleAllForSale?.()}
-                      className="text-emerald-700 hover:text-emerald-900 underline"
-                    >
-                      {t('draftList.colForSale')} · {allForSale ? t('draftList.unselectAll') : t('draftList.selectAll')}
-                    </button>
-                  </th>
-                )}
-                <th className="px-3 py-2 text-right">{t('draftList.colActions')}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E5E3EB]/60">
-              {displayedDraftRolls.map((draft, index) => (
-                <tr
+        <>
+          {/* عرض الموبايل (390px) بلا تمرير أفقي للصفحة مع أزرار النقل والإضافة بعد التوب */}
+          <div className="sm:hidden space-y-2.5" data-testid="draft-rolls-mobile-list">
+            {displayedDraftRolls.map((draft) => {
+              const serial = serialMap.get(draft.localId) ?? 1;
+              const isFirst = serial <= 1;
+              const isLast = serial >= draftRolls.length;
+              const isInsertTarget = insertAfterLocalId === draft.localId;
+              const isConflict = conflictBarcodes.includes(draft.barcode);
+              return (
+                <div
                   key={draft.localId}
-                  data-conflict={conflictBarcodes.includes(draft.barcode) ? '1' : undefined}
-                  className={
-                    conflictBarcodes.includes(draft.barcode)
-                      ? 'bg-rose-50 ring-1 ring-inset ring-rose-300'
-                      : draft.forSale
-                        ? 'bg-emerald-50/40'
-                        : 'hover:bg-[#F8F8FA]/60'
-                  }
+                  data-conflict={isConflict ? '1' : undefined}
+                  className={`rounded-xl border p-3 space-y-2 bg-white shadow-xs ${
+                    isConflict
+                      ? 'border-rose-300 bg-rose-50'
+                      : isInsertTarget
+                        ? 'border-violet-400 bg-violet-50/40'
+                        : draft.forSale
+                          ? 'border-emerald-200 bg-emerald-50/30'
+                          : 'border-[#E5E3EB]'
+                  }`}
                 >
-                  <td className="px-3 py-2 text-slate-500 font-mono">
-                    <bdi dir="ltr">{index + 1}</bdi>
-                  </td>
-                  <td className="px-3 py-2 font-mono text-left" dir="ltr">
-                    {draft.barcode || '—'}
-                    {stageHint ? <StageBadge stage={stageHint} /> : null}
-                  </td>
-                  <td className="px-3 py-2 font-medium text-[#242333]">{materialName(draft) || '—'}</td>
-                  <td className="px-3 py-2 font-mono text-left text-slate-600" dir="ltr">{materialCode(draft) || '—'}</td>
-                  <td className="px-3 py-2 text-slate-700">{colorName(draft) || '—'}</td>
-                  <td className="px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        data-testid={`draft-serial-${draft.localId}`}
+                        className="inline-flex items-center justify-center rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-black text-slate-700 shrink-0"
+                      >
+                        <bdi dir="ltr">#{serial}</bdi>
+                      </span>
+                      <span className="font-mono text-xs font-bold text-[#242333] truncate" dir="ltr">
+                        {draft.barcode || '—'}
+                      </span>
+                      {stageHint ? <StageBadge stage={stageHint} /> : null}
+                    </div>
                     <span
-                      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold shrink-0 ${
                         draft.byWeight
                           ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                           : 'border-[#54349A]/25 bg-[#54349A]/[0.06] text-[#54349A]'
@@ -2894,41 +3007,70 @@ const DraftRollsPanel = ({
                     >
                       {draft.byWeight ? 'كيلو' : 'متر'}
                     </span>
-                  </td>
-                  <td className="px-3 py-2 font-mono font-bold text-[#242333]">
-                    {draft.byWeight ? (
-                      <>
-                        <bdi dir="ltr">{Number(draft.weight || draft.length || 0).toFixed(2)}</bdi> <span className="text-[11px] font-semibold text-slate-500">كغ</span>
-                      </>
-                    ) : (
-                      <>
-                        <bdi dir="ltr">{Number(draft.length).toFixed(2)}</bdi>{' '}
-                        <span className="text-[11px] font-semibold text-slate-500">
-                          {draft.lengthType === 'yard' ? t('units.yard') : 'م'}
-                        </span>
-                      </>
-                    )}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-slate-700">
-                    <bdi dir="ltr">{Number(draft.weight || 0).toFixed(2)}</bdi> <span className="text-[11px] text-slate-500">كغ</span>
-                  </td>
-                  <td className="px-3 py-2 font-mono text-slate-500">
-                    {draft.weightMultiplier > 0 ? <bdi dir="ltr">{draft.weightMultiplier}</bdi> : '—'}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-slate-600">{draft.lotNumber || '—'}</td>
-                  {showForSale && (
-                    <td className="px-3 py-2 text-center">
-                      <input
-                        type="checkbox"
-                        checked={draft.forSale}
-                        onChange={() => onToggleForSale?.(draft.localId)}
-                        className="accent-emerald-600 w-4 h-4"
-                        title={t('draftList.forSaleTitle', { price: draft.sellingPrice })}
-                      />
-                    </td>
-                  )}
-                  <td className="px-3 py-2">
-                    <div className="flex items-center gap-1.5">
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+                    <div className="truncate text-[#242333] font-semibold">
+                      {materialName(draft) || '—'} {materialCode(draft) ? <span className="font-mono text-slate-500">({materialCode(draft)})</span> : null}
+                    </div>
+                    <div className="truncate text-slate-700">{colorName(draft) || '—'}</div>
+                    <div className="font-mono font-bold text-[#242333]">
+                      {draft.byWeight ? (
+                        <><bdi dir="ltr">{Number(draft.weight || draft.length || 0).toFixed(2)}</bdi> كغ</>
+                      ) : (
+                        <><bdi dir="ltr">{Number(draft.length).toFixed(2)}</bdi> {draft.lengthType === 'yard' ? t('units.yard') : 'م'}</>
+                      )}
+                    </div>
+                    <div className="font-mono text-slate-600">
+                      وزن فعلي: <bdi dir="ltr">{Number(draft.weight || 0).toFixed(2)}</bdi> كغ
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={isFirst}
+                        onClick={() => handleMove(draft.localId, 'up')}
+                        aria-label="نقل لأعلى"
+                        title="نقل لأعلى"
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-35"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isLast}
+                        onClick={() => handleMove(draft.localId, 'down')}
+                        aria-label="نقل لأسفل"
+                        title="نقل لأسفل"
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-35"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onInsertAfter(draft.localId)}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition ${
+                          isInsertTarget
+                            ? 'border-violet-500 bg-violet-600 text-white'
+                            : 'border-violet-200 bg-violet-50 text-violet-800 hover:bg-violet-100'
+                        }`}
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>إضافة توب بعد هذا</span>
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {showForSale && (
+                        <input
+                          type="checkbox"
+                          checked={draft.forSale}
+                          onChange={() => onToggleForSale?.(draft.localId)}
+                          className="accent-emerald-600 w-4 h-4 ml-1"
+                          title={t('draftList.forSaleTitle', { price: draft.sellingPrice })}
+                        />
+                      )}
                       <button
                         type="button"
                         onClick={() => onEdit(draft.localId)}
@@ -2946,29 +3088,191 @@ const DraftRollsPanel = ({
                         🗑️
                       </button>
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot data-testid="draft-totals">
-              <tr className="border-t border-[#E5E3EB] bg-[#F8F8FA] font-bold text-[#242333]">
-                <td className="px-3 py-2.5" colSpan={6}>
-                  الإجمالي — <bdi dir="ltr">{displayedDraftRolls.length}</bdi> توب
-                </td>
-                <td className="px-3 py-2.5 font-mono text-xs">
-                  <span className="text-[#54349A]"><bdi dir="ltr">{meterTotal.toFixed(2)}</bdi> م</span>
-                  {kgOnlyTotal > 0 && (
-                    <span className="mr-2 text-emerald-700"><bdi dir="ltr">{kgOnlyTotal.toFixed(2)}</bdi> كغ</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* عرض سطح المكتب */}
+          <div className="hidden sm:block overflow-x-auto rounded-xl border border-[#E5E3EB] bg-white shadow-xs">
+            <table className="w-full text-xs sm:text-sm tabular-nums">
+              <thead>
+                <tr className="border-b border-[#E5E3EB] bg-[#F8F8FA] text-slate-500 text-[11px] font-bold">
+                  <th className="px-3 py-2 text-right">{t('draftList.colIndex')}</th>
+                  <th className="px-3 py-2 text-right">{t('draftList.colBarcode')}</th>
+                  <th className="px-3 py-2 text-right">{t('draftList.colMaterialName')}</th>
+                  <th className="px-3 py-2 text-right">{t('draftList.colMaterialCode')}</th>
+                  <th className="px-3 py-2 text-right">{t('draftList.colColor')}</th>
+                  <th className="px-3 py-2 text-right">وحدة البيع</th>
+                  <th className="px-3 py-2 text-right">الكمية</th>
+                  <th className="px-3 py-2 text-right">الوزن الفعلي</th>
+                  <th className="px-3 py-2 text-right">GSM</th>
+                  <th className="px-3 py-2 text-right">{t('draftList.colLot')}</th>
+                  {showForSale && (
+                    <th className="px-3 py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onToggleAllForSale?.()}
+                        className="text-emerald-700 hover:text-emerald-900 underline"
+                      >
+                        {t('draftList.colForSale')} · {allForSale ? t('draftList.unselectAll') : t('draftList.selectAll')}
+                      </button>
+                    </th>
                   )}
-                </td>
-                <td className="px-3 py-2.5 font-mono text-xs">
-                  <bdi dir="ltr">{actualKgTotal.toFixed(2)}</bdi> كغ
-                </td>
-                <td className="px-3 py-2.5" colSpan={showForSale ? 4 : 3} />
-              </tr>
-            </tfoot>
-          </table>
-        </div>
+                  <th className="px-3 py-2 text-right">{t('draftList.colActions')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E5E3EB]/60">
+                {displayedDraftRolls.map((draft) => {
+                  const serial = serialMap.get(draft.localId) ?? 1;
+                  const isFirst = serial <= 1;
+                  const isLast = serial >= draftRolls.length;
+                  const isInsertTarget = insertAfterLocalId === draft.localId;
+                  return (
+                    <tr
+                      key={draft.localId}
+                      data-conflict={conflictBarcodes.includes(draft.barcode) ? '1' : undefined}
+                      className={
+                        conflictBarcodes.includes(draft.barcode)
+                          ? 'bg-rose-50 ring-1 ring-inset ring-rose-300'
+                          : isInsertTarget
+                            ? 'bg-violet-50/70 ring-1 ring-inset ring-violet-300'
+                            : draft.forSale
+                              ? 'bg-emerald-50/40'
+                              : 'hover:bg-[#F8F8FA]/60'
+                      }
+                    >
+                      <td className="px-3 py-2 text-slate-600 font-mono font-bold" data-testid={`draft-serial-cell-${draft.localId}`}>
+                        <bdi dir="ltr">{serial}</bdi>
+                      </td>
+                      <td className="px-3 py-2 font-mono text-left" dir="ltr">
+                        {draft.barcode || '—'}
+                        {stageHint ? <StageBadge stage={stageHint} /> : null}
+                      </td>
+                      <td className="px-3 py-2 font-medium text-[#242333]">{materialName(draft) || '—'}</td>
+                      <td className="px-3 py-2 font-mono text-left text-slate-600" dir="ltr">{materialCode(draft) || '—'}</td>
+                      <td className="px-3 py-2 text-slate-700">{colorName(draft) || '—'}</td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                            draft.byWeight
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                              : 'border-[#54349A]/25 bg-[#54349A]/[0.06] text-[#54349A]'
+                          }`}
+                        >
+                          {draft.byWeight ? 'كيلو' : 'متر'}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 font-mono font-bold text-[#242333]">
+                        {draft.byWeight ? (
+                          <>
+                            <bdi dir="ltr">{Number(draft.weight || draft.length || 0).toFixed(2)}</bdi> <span className="text-[11px] font-semibold text-slate-500">كغ</span>
+                          </>
+                        ) : (
+                          <>
+                            <bdi dir="ltr">{Number(draft.length).toFixed(2)}</bdi>{' '}
+                            <span className="text-[11px] font-semibold text-slate-500">
+                              {draft.lengthType === 'yard' ? t('units.yard') : 'م'}
+                            </span>
+                          </>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-slate-700">
+                        <bdi dir="ltr">{Number(draft.weight || 0).toFixed(2)}</bdi> <span className="text-[11px] text-slate-500">كغ</span>
+                      </td>
+                      <td className="px-3 py-2 font-mono text-slate-500">
+                        {draft.weightMultiplier > 0 ? <bdi dir="ltr">{draft.weightMultiplier}</bdi> : '—'}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-slate-600">{draft.lotNumber || '—'}</td>
+                      {showForSale && (
+                        <td className="px-3 py-2 text-center">
+                          <input
+                            type="checkbox"
+                            checked={draft.forSale}
+                            onChange={() => onToggleForSale?.(draft.localId)}
+                            className="accent-emerald-600 w-4 h-4"
+                            title={t('draftList.forSaleTitle', { price: draft.sellingPrice })}
+                          />
+                        </td>
+                      )}
+                      <td className="px-3 py-2">
+                        <div className="flex items-center gap-1 whitespace-nowrap">
+                          <button
+                            type="button"
+                            disabled={isFirst}
+                            onClick={() => handleMove(draft.localId, 'up')}
+                            title="نقل لأعلى"
+                            aria-label="نقل لأعلى"
+                            className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-[#54349A] hover:bg-[#54349A]/[0.06] disabled:opacity-35 transition"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isLast}
+                            onClick={() => handleMove(draft.localId, 'down')}
+                            title="نقل لأسفل"
+                            aria-label="نقل لأسفل"
+                            className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-[#54349A] hover:bg-[#54349A]/[0.06] disabled:opacity-35 transition"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onInsertAfter(draft.localId)}
+                            title="إضافة توب بعد هذا"
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold transition ${
+                              isInsertTarget
+                                ? 'border-violet-500 bg-violet-600 text-white'
+                                : 'border-violet-200 bg-violet-50 text-violet-800 hover:bg-violet-100'
+                            }`}
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>إضافة توب بعد هذا</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onEdit(draft.localId)}
+                            title={t('draftList.editTitle')}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-[#54349A] hover:bg-[#54349A]/[0.06] transition"
+                          >
+                            ✏️
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDelete(draft.localId)}
+                            title={t('draftList.deleteTitle')}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition"
+                          >
+                            🗑️
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot data-testid="draft-totals">
+                <tr className="border-t border-[#E5E3EB] bg-[#F8F8FA] font-bold text-[#242333]">
+                  <td className="px-3 py-2.5" colSpan={6}>
+                    الإجمالي — <bdi dir="ltr">{summary.count}</bdi> توب
+                  </td>
+                  <td className="px-3 py-2.5 font-mono text-xs">
+                    <span className="text-[#54349A]"><bdi dir="ltr">{summary.totalMeters.toFixed(2)}</bdi> م</span>
+                    {summary.totalKg > 0 && (
+                      <span className="mr-2 text-emerald-700"><bdi dir="ltr">{summary.totalKg.toFixed(2)}</bdi> كغ</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2.5 font-mono text-xs">
+                    <bdi dir="ltr">{summary.actualKg.toFixed(2)}</bdi> كغ
+                  </td>
+                  <td className="px-3 py-2.5" colSpan={showForSale ? 4 : 3} />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );
