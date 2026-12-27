@@ -140,6 +140,39 @@ export async function listColorSharingItems(db: Db, companyId: string, colorId: 
   }));
 }
 
+export async function checkColorSharedAcrossItems(
+  db: Db,
+  companyId: string,
+  colorId: string,
+): Promise<{
+  isShared: boolean;
+  isGlobal: boolean;
+  unlinkedCc: number;
+  sharing: SharedColorItem[];
+  sameCoItems: SharedColorItem[];
+  names: string;
+}> {
+  const colorMeta = (await db.query(`SELECT company_id FROM fabric_colors WHERE id=$1`, [colorId])).rows[0] as
+    | { company_id: string | null }
+    | undefined;
+  const isGlobal = colorMeta?.company_id === null;
+  const unlinkedCc = Number(
+    (
+      await db.query(
+        `SELECT count(*)::text n FROM cartela_label_colors c
+           JOIN cartela_labels cl ON cl.id=c.cartela_label_id AND cl.company_id=c.company_id
+          WHERE c.company_id=$1 AND c.fabric_color_id=$2 AND cl.fabric_item_id IS NULL`,
+        [companyId, colorId],
+      )
+    ).rows[0]?.n ?? 0,
+  );
+  const sharing = await listColorSharingItems(db, companyId, colorId);
+  const sameCoItems = sharing.filter((x) => !x.otherCompany);
+  const isShared = isGlobal || unlinkedCc > 0 || sharing.some((x) => x.otherCompany) || sameCoItems.length > 1;
+  const names = sameCoItems.map((x) => `${x.name}${x.code ? ` (${x.code})` : ''} — ${x.rolls} توب`).join('، ');
+  return { isShared, isGlobal, unlinkedCc, sharing, sameCoItems, names };
+}
+
 export async function checkColorActiveUsage(db: Db, companyId: string, colorId: string): Promise<{ used: boolean; rolls: number; activeVariants: number; cartelaColors: number; blockers: string[] }> {
   const r = await db.query(
     `SELECT (SELECT count(*) FROM fabric_rolls WHERE company_id=$1 AND color_id=$2 AND status NOT IN ('SOLD','INACTIVE','DELETED'))::text AS rolls,

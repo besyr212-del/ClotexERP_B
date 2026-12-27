@@ -111,10 +111,11 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
-      const curC = (await client.query('SELECT id, company_id, name_ar, name_tr, color_code, supplier_color_code, is_active FROM fabric_colors WHERE id=$1 AND company_id=$2 FOR UPDATE', [id, companyId])).rows[0];
+      const curC = (await client.query('SELECT id, company_id, name_ar, name_tr, color_code, supplier_color_code, hex_color, notes, is_active FROM fabric_colors WHERE id=$1 AND company_id=$2 FOR UPDATE', [id, companyId])).rows[0];
       if (!curC) { await client.query('ROLLBACK'); return sendError(reply, 404, 'اللون غير موجود', 'NOT_FOUND'); }
-      const changedC = curC.name_ar !== d.name_ar || (curC.name_tr ?? '') !== (d.name_tr ?? '') || (curC.color_code ?? '') !== (d.color_code ?? '') || (curC.supplier_color_code ?? '') !== (d.supplier_color_code ?? '');
-      if (changedC) {
+      const identityChanged = curC.name_ar !== d.name_ar || (curC.name_tr ?? '') !== (d.name_tr ?? '') || (curC.color_code ?? '') !== (d.color_code ?? '') || (curC.supplier_color_code ?? '') !== (d.supplier_color_code ?? '');
+      const metaChanged = (curC.hex_color ?? null) !== (d.hex_color || null) || (curC.notes ?? '') !== (d.notes ?? '');
+      if (identityChanged || metaChanged) {
         await acquireTaxonomyLock(client, `color|${companyId}|${normText(d.name_ar || d.name_tr)}|${normCode(d.color_code || d.supplier_color_code)}`);
         const unlinkedCc = Number((await client.query<{ n: string }>(
           `SELECT count(*)::text n FROM cartela_label_colors c
@@ -130,6 +131,11 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
           await client.query('ROLLBACK');
           const names = sameCoItems.map((x) => `${x.name}${x.code ? ` (${x.code})` : ''} — ${x.rolls} توب`).join('، ');
           return reply.status(409).send({ ok: false, message: `اللون مشترك بين عدة خامات (${names || 'عدة شركات'}) — لا يُعدَّل السجل المشترك مباشرةً. حدّد الخامة المطلوبة لعزله لها وحدها.`, code: 'SHARED_COLOR', affectedItems: sharing });
+        }
+        if (isShared && withinItemId && !identityChanged && metaChanged) {
+          await client.query('ROLLBACK');
+          const names = sameCoItems.map((x) => `${x.name}${x.code ? ` (${x.code})` : ''} — ${x.rolls} توب`).join('، ');
+          return reply.status(409).send({ ok: false, message: `اللون مشترك بين عدة خامات (${names || 'عدة شركات'}) — لا يُعدَّل اللون أو الملاحظات على السجل المشترك مباشرةً.`, code: 'SHARED_COLOR', affectedItems: sharing });
         }
         if (isShared && withinItemId) {
           await assertColorEditNoConflictWithinItem(client, companyId, withinItemId, id, {
@@ -149,11 +155,13 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
           await client.query('COMMIT');
           return reply.send({ ok: true, data: out, isolated: true, operationIds: rt.operationIds });
         }
-        const dupC = await findColorDuplicate(client, companyId, id, d.name_ar, d.name_tr ?? '', d.color_code ?? '');
-        if (dupC) { await client.query('ROLLBACK'); return reply.status(409).send({ ok: false, message: DUPLICATE_HINT, code: 'DUPLICATE_DEFINITION', duplicateId: dupC.id }); }
-        await assertColorEditNoConflict(client, companyId, id, {
-          name: normText(d.name_ar || d.name_tr), code: normCode(d.color_code || d.supplier_color_code), label: `${d.name_ar || d.name_tr} / ${d.color_code || d.supplier_color_code}` });
-        await snapshotHistoricalInvoiceLinesForColor(client, companyId, id);
+        if (identityChanged) {
+          const dupC = await findColorDuplicate(client, companyId, id, d.name_ar, d.name_tr ?? '', d.color_code ?? '');
+          if (dupC) { await client.query('ROLLBACK'); return reply.status(409).send({ ok: false, message: DUPLICATE_HINT, code: 'DUPLICATE_DEFINITION', duplicateId: dupC.id }); }
+          await assertColorEditNoConflict(client, companyId, id, {
+            name: normText(d.name_ar || d.name_tr), code: normCode(d.color_code || d.supplier_color_code), label: `${d.name_ar || d.name_tr} / ${d.color_code || d.supplier_color_code}` });
+          await snapshotHistoricalInvoiceLinesForColor(client, companyId, id);
+        }
       }
       const row = await client.query(
         `UPDATE fabric_colors SET name_ar=$3,name_tr=$4,color_code=$5,supplier_color_code=$6,hex_color=$7,notes=$8,updated_at=now() WHERE id=$1 AND company_id=$2 RETURNING id,name_ar,name_tr,color_code,supplier_color_code,hex_color,notes,is_active,updated_at`,
@@ -197,7 +205,16 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
   });
   /** إضافة كود تجاري للون موجود (حتى لو مستعمل) على السجل نفسه — مع تدقيق وتراجع. */
   const codeErr = (reply: import('fastify').FastifyReply, e: unknown) => {
-    if (e instanceof ColorCodeError) { sendError(reply, e.code === 'NOT_FOUND' ? 404 : e.code === 'CONFLICT' ? 409 : 400, e.message, e.code); return true; }
+    if (e instanceof ColorCodeError) {
+      const extra = e as ColorCodeError & { conflictKind?: string; affectedItems?: unknown[] };
+      const status = e.code === 'NOT_FOUND' ? 404 : e.code === 'CONFLICT' ? 409 : 400;
+      if (extra.conflictKind) {
+        reply.status(status).send({ ok: false, message: e.message, code: extra.conflictKind, affectedItems: extra.affectedItems });
+        return true;
+      }
+      sendError(reply, status, e.message, e.code);
+      return true;
+    }
     return false;
   };
   app.post('/:id/assign-code', { preHandler: authenticateRequest }, async (req, reply) => {

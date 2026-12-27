@@ -7,7 +7,7 @@ import { normCode, normText } from './fabricImportAuditCore.js';
 import { insertAuditLog } from './auditLogService.js';
 
 import { retargetItemColors } from './syncCategoryToMasterData.js';
-import { listColorSharingItems, snapshotHistoricalInvoiceLinesForColor } from './taxonomyHistorySnapshot.js';
+import { checkColorSharedAcrossItems, listColorSharingItems, snapshotHistoricalInvoiceLinesForColor } from './taxonomyHistorySnapshot.js';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -127,6 +127,16 @@ export async function revertColorCodeAssignment(
   const cur = (await client.query<{ color_code: string | null }>(`SELECT color_code FROM fabric_colors WHERE id=$1 AND company_id=$2 FOR UPDATE`, [a.entity_id, input.companyId])).rows[0];
   if (!cur) throw new ColorCodeError('اللون غير موجود', 'NOT_FOUND');
   if (normCode(cur.color_code ?? '') !== normCode(a.details.newCode)) throw new ColorCodeError('تغيّر كود اللون بعد الإضافة؛ لا يمكن التراجع تلقائياً', 'CONFLICT');
+  const sh = await checkColorSharedAcrossItems(client, input.companyId, a.entity_id);
+  if (sh.isShared) {
+    throw Object.assign(
+      new ColorCodeError(
+        `لا يمكن التراجع عن إضافة الكود: اللون مشترك الآن بين عدة خامات (${sh.names || (sh.unlinkedCc > 0 ? 'كارتيلات غير مرتبطة بخامة' : 'عدة شركات')})`,
+        'CONFLICT',
+      ),
+      { conflictKind: 'SHARED_COLOR', affectedItems: sh.sharing },
+    );
+  }
   const restore = a.details.previousCode && String(a.details.previousCode).trim() ? String(a.details.previousCode) : null;
   await client.query(`UPDATE fabric_colors SET color_code=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [a.entity_id, input.companyId, restore]);
   await insertAuditLog(client, { companyId: input.companyId, userId: input.userId, action: COLOR_CODE_ASSIGN_REVERTED, entityType: 'fabric_color', entityId: a.entity_id,

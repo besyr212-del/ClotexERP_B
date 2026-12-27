@@ -14,7 +14,7 @@ import { stageForNewNode } from './fabricCategoryStage.js';
 import { findColorConflictForItem } from '../utils/classificationConflict.js';
 import { insertAuditLog } from './auditLogService.js';
 import { compareColorCodes, compareColorNames } from '../utils/colorCodeSort.js';
-import { acquireTaxonomyLock, withScopedBulkGuard } from './taxonomyHistorySnapshot.js';
+import { acquireTaxonomyLock, checkColorSharedAcrossItems, withScopedBulkGuard } from './taxonomyHistorySnapshot.js';
 
 /**
  * «مطابقة مع المخزون»: مقارنة ثلاثية (شجرة التصنيفات ⟷ المخزون الفعلي ⟷ الكارتيلة)
@@ -1099,6 +1099,18 @@ export async function undoReconcileAction(client: PoolClient, ctx: { companyId: 
     const cur = (await client.query<{ id: string; parent_id: string | null; code: string; name: string }>(`SELECT id,parent_id,code,name FROM fabric_categories WHERE id=$1 AND company_id=$2 FOR UPDATE`, [b.node, ctx.companyId])).rows[0];
     if (!cur) throw new ReconcileError('عقدة الشجرة لم تعد موجودة', 'CONFLICT');
     if (cur.code !== af.code || cur.name !== af.name) throw new ReconcileError('تغيّر تعريف الشجرة بعد هذه العملية؛ لا يمكن التراجع تلقائياً', 'CONFLICT');
+    for (const m of b.masters ?? []) {
+      const sh = await checkColorSharedAcrossItems(client, ctx.companyId, m.id);
+      if (sh.isShared) {
+        throw Object.assign(
+          new ReconcileError(
+            `لا يمكن التراجع عن اعتماد المخزون: اللون مشترك الآن بين عدة خامات (${sh.names || (sh.unlinkedCc > 0 ? 'كارتيلات غير مرتبطة بخامة' : 'عدة شركات')})`,
+            'CONFLICT',
+          ),
+          { conflictKind: 'SHARED_COLOR', affectedItems: sh.sharing },
+        );
+      }
+    }
     await client.query(`UPDATE fabric_categories SET name=$3, code=$4, updated_at=now() WHERE id=$1 AND company_id=$2`, [b.node, ctx.companyId, b.name, b.code]);
     for (const id of b.detachOps ?? []) await undoOperation(client as never, ctx.companyId, id, ctx.userId);
     for (const m of b.masters ?? []) await client.query(`UPDATE fabric_colors SET name_ar=$3, color_code=$4, updated_at=now() WHERE id=$1 AND company_id=$2`, [m.id, ctx.companyId, m.name_ar, m.color_code]);
