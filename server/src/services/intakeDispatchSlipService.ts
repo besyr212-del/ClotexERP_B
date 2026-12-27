@@ -542,6 +542,20 @@ const editSlipSchema = z.object({
     notes: z.string().trim().max(500).nullable().optional(),
   }).strict()).max(500).default([]),
   reason: z.string().trim().min(3).max(500),
+  excess: z.object({
+    confirmed: z.literal(true),
+    amountM: z.coerce.number().finite().positive().max(999999999).refine((n) => Math.abs(n * 1000 - Math.round(n * 1000)) < 0.0001, 'الدقة القصوى ثلاثة منازل'),
+    reasonCode: z.enum(['STRETCH', 'MEASURE', 'SENT_DIFF', 'OTHER']),
+    note: z.string().trim().max(1000).optional().nullable(),
+  }).strict().superRefine((val, ctx) => {
+    if (val.reasonCode === 'OTHER' && !val.note?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'يلزم إدخال ملاحظة عند اختيار سبب «أخرى»',
+        path: ['note'],
+      });
+    }
+  }).optional(),
 }).strict();
 
 /**
@@ -549,7 +563,7 @@ const editSlipSchema = z.object({
  * يعدّل المورد وأطوال/أوزان الأتواب (الأتواب المُدخلة بالوزن تُعدَّل بالوزن)، ويُسجَّل كل تغيير بحركة ADJUSTMENT،
  * وتُعاد حسابات الأسطر المسعّرة. بعد الترحيل لا تعديل: الإلغاء وعكس الأثر هما المتاحان.
  */
-export async function editIntakeDispatchSlip(pool: Pool, companyId: string, userId: string, slipId: string, raw: unknown, opts: { canChangeDate?: boolean; /** تعديل غير مالي بعد الترحيل/الاعتماد: بإذن معتمد أو صلاحية اعتماد */ allowPosted?: boolean } = {}) {
+export async function editIntakeDispatchSlip(pool: Pool, companyId: string, userId: string, slipId: string, raw: unknown, opts: { canChangeDate?: boolean; /** تعديل غير مالي بعد الترحيل/الاعتماد: بإذن معتمد أو صلاحية اعتماد */ allowPosted?: boolean; userRole?: string } = {}) {
   const d = editSlipSchema.parse(raw);
   const bad = (m: string, code = 'INVALID_STATE'): never => { throw Object.assign(new Error(m), { code }); };
   const client = await pool.connect();
@@ -722,6 +736,8 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
         jobId: s.external_job_id, batchId: s.return_batch_id, slipId, slipNo: s.slip_no, warehouseId: s.slip_warehouse_id, reason: d.reason,
         edits: extEdits, removeRollIds,
         adds: d.addRolls.map((a) => ({ itemId: a.itemId, colorId: a.colorId ?? null, value: (a.weightKg ?? a.lengthM) as number, widthCm: a.widthCm ?? null, gsm: a.gsm ?? null, lotNo: a.lotNo || null, notes: a.notes || null })),
+        excess: d.excess,
+        userRole: opts.userRole,
       });
       for (const a of extAudit) { rollAudit.push(a.barcode.includes('|') ? a : { ...a }); changes.push(`${a.barcode.split('|')[0]} ${a.barcode.includes('|') ? a.barcode.split('|')[1] : 'تعديل الكمية'}`); }
     } else

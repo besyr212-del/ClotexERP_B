@@ -311,7 +311,9 @@ export async function setCustomerTolerance(db: PoolClient, user: JwtPayload, cus
 export async function lineExternalJobs(db: PoolClient, user: JwtPayload, lineId: string) {
   const r = await db.query(
     `SELECT j.id AS "jobId", j.job_no AS "jobNo", j.document_status AS "jobStatus", j.sent_date::text AS "sentDate", sp.name AS "supplierName",
-            l.line_status AS "lineStatus", l.sent_barcode AS "sentBarcode", l.sent_length_m::float AS "sentM", l.new_length_m::float AS "receivedM", l.received_at::text AS "receivedAt"
+            l.line_status AS "lineStatus", l.sent_barcode AS "sentBarcode", l.sent_length_m::float AS "sentM",
+            COALESCE(NULLIF((SELECT SUM(a.length_m) FROM external_job_return_allocations a WHERE a.company_id=l.company_id AND a.source_line_id=l.id), 0), l.new_length_m)::float AS "receivedM",
+            l.received_at::text AS "receivedAt"
        FROM external_job_lines l
        JOIN external_jobs j ON j.id=l.job_id AND j.company_id=l.company_id
        LEFT JOIN suppliers sp ON sp.id=j.supplier_id

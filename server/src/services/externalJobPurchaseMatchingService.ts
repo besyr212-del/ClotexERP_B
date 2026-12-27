@@ -84,7 +84,7 @@ export async function listOpenDispatchBalances(pool: Pool, companyId: string): P
             COALESCE(ejl.sent_item_id, fr.item_id) AS fabric_item_id, fi.name AS item_name,
             SUM(ejl.sent_length_m) AS total_sent_m,
             SUM(ejl.matched_length_m) AS total_matched_m,
-            SUM(ejl.sent_length_m - ejl.matched_length_m) AS remaining_m,
+            SUM(GREATEST(0, ejl.sent_length_m - ejl.matched_length_m)) AS remaining_m,
             MIN(ej.sent_date)::text AS oldest_open_date
      FROM external_job_lines ejl
      JOIN external_jobs ej ON ej.id = ejl.job_id AND ej.company_id = $1
@@ -96,7 +96,7 @@ export async function listOpenDispatchBalances(pool: Pool, companyId: string): P
        AND ejl.line_status <> 'CANCELLED'
        AND ejl.sent_length_m IS NOT NULL
      GROUP BY s.id, s.name, COALESCE(ejl.sent_item_id, fr.item_id), fi.name
-     HAVING SUM(ejl.sent_length_m - ejl.matched_length_m) > 0.001
+     HAVING SUM(GREATEST(0, ejl.sent_length_m - ejl.matched_length_m)) > 0.001
      ORDER BY MIN(ej.sent_date) ASC`,
     [companyId],
   );
@@ -123,7 +123,7 @@ export async function listOpenDispatchLines(
     `SELECT ejl.id, ej.job_no, ej.sent_date::text,
             COALESCE(ejl.sent_barcode, fr.barcode) AS barcode,
             ejl.sent_length_m, ejl.matched_length_m,
-            (ejl.sent_length_m - ejl.matched_length_m) AS remaining_m
+            GREATEST(0, ejl.sent_length_m - ejl.matched_length_m) AS remaining_m
      FROM external_job_lines ejl
      JOIN external_jobs ej ON ej.id = ejl.job_id AND ej.company_id = $1
      JOIN fabric_rolls fr ON fr.id = ejl.roll_id AND fr.company_id = $1

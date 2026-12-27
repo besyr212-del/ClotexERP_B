@@ -62,7 +62,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   const retry = useRef<{ payload: string; id: string } | null>(null);
   const [services, setServices] = useState<{ name: string; quantity: string; basis: ServiceBasis }[]>([]);
   const [prices, setPrices] = useState<{ serviceId: string; unitPrice: string; currencyCode: string; basis: ServiceBasis; approvedQuantity: string }[]>([]);
-  const [settlement, setSettlement] = useState({ amountM: '', reason: '', category: 'SHORTAGE' as 'SHORTAGE' | 'WASTE' | 'SPOILAGE' | 'EXCESS' });
+  const [settlement, setSettlement] = useState({ amountM: '', reason: '', category: 'SHORTAGE' as 'SHORTAGE' | 'WASTE' | 'SPOILAGE' | 'EXCESS', sourceLineId: '' });
   const calcPrices = (result: ManufacturingResponse) => {
     const sentKg = result.data.lines.reduce((n, l) => n + Number((l as unknown as { sent_weight_kg?: string | number | null }).sent_weight_kg ?? 0), 0);
     const recvKg = result.data.batches.flatMap((b) => b.lines).reduce((n, l) => n + (Number(l.weight_kg) || 0), 0);
@@ -132,7 +132,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   const defective = data.batches.flatMap(b => b.lines).filter(l => l.defective).reduce((n, l) => n + Number(l.length_m), 0);
   const open = !data.job.lifecycle_closed_at && data.job.document_status === 'CONFIRMED' && !data.legacyMode;
   const receivedKg = data.batches.flatMap(b => b.lines).reduce((n, l) => n + (Number(l.weight_kg) || 0), 0);
-  const remainingTotal = Math.max(0, Math.round((sent + excess - received - shortage) * 1000) / 1000);
+  const remainingTotal = Math.round(data.lines.reduce((n, l) => n + remaining(l), 0) * 1000) / 1000;
   // الاستلام بمرجع الكمية الإجمالية: لا اختيار لبكرة مرسلة. تظهر قوائم الخامة/الأوردر فقط عند تعدّدها في المهمة.
   const openLines = data.lines.filter(l => remaining(l) > 0);
   const itemChoices = [...new Map(openLines.map(l => [String(l.sent_item_id ?? l.item_id ?? ''), `${l.item_name} / ${l.internal_code}`])).entries()].filter(([k]) => k);
@@ -367,20 +367,59 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
         <div className="grid grid-cols-2 gap-2 rounded-lg border bg-white p-3 text-center text-sm sm:grid-cols-4">
           <div><div className="text-xs text-slate-500">{isKgJob ? 'إجمالي المرسل (كغ)' : lifecycleT('lifecycle.totalSent')}</div><b>{sent.toFixed(3)}</b></div>
           <div><div className="text-xs text-slate-500">{isKgJob ? 'إجمالي المستلم (كغ)' : lifecycleT('lifecycle.totalReceived')}</div><b>{received.toFixed(3)}</b></div>
-          <div><div className="text-xs text-slate-500">{isKgJob ? 'المسوّى (كغ)' : lifecycleT('lifecycle.totalSettled')}</div><b>{(shortage - excess).toFixed(3)}</b></div>
+          <div>
+            <div className="text-xs text-slate-500">
+              {excess > 0 && shortage <= 0
+                ? (isKgJob ? 'زيادة معتمدة (كغ)' : 'زيادة معتمدة (م)')
+                : (isKgJob ? 'المسوّى (كغ)' : lifecycleT('lifecycle.totalSettled'))}
+            </div>
+            <b className={excess > 0 && shortage <= 0 ? 'text-emerald-700' : undefined}>
+              {excess > 0 && shortage <= 0
+                ? `+${excess.toFixed(3)}`
+                : excess > 0
+                  ? `${shortage.toFixed(3)} / +${excess.toFixed(3)}`
+                  : shortage.toFixed(3)}
+            </b>
+          </div>
           <div><div className="text-xs text-slate-500">{isKgJob ? 'المتبقي (كغ)' : lifecycleT('lifecycle.totalRemaining')}</div><b className={remainingTotal > 0 ? 'text-amber-700' : 'text-emerald-700'}>{remainingTotal.toFixed(3)}</b></div>
         </div>
-        <select aria-label={lifecycleT('lifecycle.settlementType')} className={inputClass} value={settlement.category} onChange={e=>setSettlement({...settlement,category:e.target.value as typeof settlement.category})}>
-          {(['SHORTAGE','WASTE','SPOILAGE','EXCESS'] as const).map(c=><option key={c} value={c}>{lifecycleT(`lifecycle.reasonCat.${c}`)}</option>)}
-        </select>
-        <div className="flex items-center gap-2">
-          <input aria-label={lifecycleT('lifecycle.settlementQuantity')} className={inputClass} type="number" min="0.001" step="0.001" value={settlement.amountM} onChange={e=>setSettlement({...settlement,amountM:e.target.value})}/>
-          {settlement.category!=='EXCESS'&&<button type="button" className="shrink-0 rounded border px-2 py-1 text-xs" onClick={()=>setSettlement({...settlement,amountM:remainingTotal.toFixed(3)})}>{lifecycleT('lifecycle.useRemaining')}</button>}
-        </div>
-        <input placeholder={lifecycleT('lifecycle.settlementReason')} className={inputClass} value={settlement.reason} onChange={e=>setSettlement({...settlement,reason:e.target.value})}/>
-        {Number(settlement.amountM)>0&&settlement.category!=='EXCESS'&&<p className="text-xs text-slate-600">{lifecycleT('lifecycle.remainingAfter')}{Math.max(0,remainingTotal-Number(settlement.amountM)).toFixed(3)}</p>}
-        {!data.job.inventory_completed_at && <p role="status" className="rounded border border-amber-200 bg-amber-50 p-2 text-xs font-bold text-amber-900">قبل اعتماد تسوية الفروقات، اضغط أولاً على زر «انتهت مخزونياً — تسليم للمحاسب» لإغلاق مرحلة الاستلام المخزني.</p>}
-        <button disabled={!data.job.inventory_completed_at||!(Number(settlement.amountM)>0)||!settlement.reason.trim()||(settlement.category!=='EXCESS'&&Number(settlement.amountM)>remainingTotal+0.0005)} onClick={()=>run(async()=>{await manufacturingAction(jobId,'settlements',{reasonCategory:settlement.category,reason:settlement.reason,amountM:Number(settlement.amountM)});setSettlement({amountM:'',reason:'',category:'SHORTAGE'});},lifecycleT('lifecycle.settlementSaved'))}>{lifecycleT('lifecycle.approveSettlement')}</button><button className="mr-4" onClick={()=>run(()=>manufacturingAction(jobId,'close',{}),lifecycleT('lifecycle.closedSuccess'))}>{lifecycleT('lifecycle.close')}</button>
+        {(() => {
+          const excessMaterialOptions = [...new Map(
+            data.lines
+              .filter((l) => l.line_status !== 'CANCELLED')
+              .map((l) => {
+                const rawItemId = String((l as unknown as { sent_item_id?: string | null; item_id?: string }).sent_item_id ?? l.item_id ?? '');
+                return [rawItemId, { sourceLineId: l.id, label: `${l.item_name} / ${l.internal_code}` }];
+              }),
+          ).entries()].filter(([k]) => k).map(([, v]) => v);
+          const needsExcessMaterial = settlement.category === 'EXCESS' && excessMaterialOptions.length > 1;
+          return <>
+            <select aria-label={lifecycleT('lifecycle.settlementType')} className={inputClass} value={settlement.category} onChange={e=>setSettlement({...settlement,category:e.target.value as typeof settlement.category,sourceLineId:''})}>
+              {(['SHORTAGE','WASTE','SPOILAGE','EXCESS'] as const).map(c=><option key={c} value={c}>{lifecycleT(`lifecycle.reasonCat.${c}`)}</option>)}
+            </select>
+            {needsExcessMaterial && (
+              <select
+                aria-label="اختر الخامة للزيادة"
+                className={inputClass}
+                value={settlement.sourceLineId}
+                onChange={e => setSettlement({ ...settlement, sourceLineId: e.target.value })}
+              >
+                <option value="">اختر الخامة لتسجيل الزيادة (مطلوب)...</option>
+                {excessMaterialOptions.map((opt) => (
+                  <option key={opt.sourceLineId} value={opt.sourceLineId}>{opt.label}</option>
+                ))}
+              </select>
+            )}
+            <div className="flex items-center gap-2">
+              <input aria-label={lifecycleT('lifecycle.settlementQuantity')} className={inputClass} type="number" min="0.001" step="0.001" value={settlement.amountM} onChange={e=>setSettlement({...settlement,amountM:e.target.value})}/>
+              {settlement.category!=='EXCESS'&&<button type="button" className="shrink-0 rounded border px-2 py-1 text-xs" onClick={()=>setSettlement({...settlement,amountM:remainingTotal.toFixed(3)})}>{lifecycleT('lifecycle.useRemaining')}</button>}
+            </div>
+            <input placeholder={lifecycleT('lifecycle.settlementReason')} className={inputClass} value={settlement.reason} onChange={e=>setSettlement({...settlement,reason:e.target.value})}/>
+            {Number(settlement.amountM)>0&&settlement.category!=='EXCESS'&&<p className="text-xs text-slate-600">{lifecycleT('lifecycle.remainingAfter')}{Math.max(0,remainingTotal-Number(settlement.amountM)).toFixed(3)}</p>}
+            {!data.job.inventory_completed_at && <p role="status" className="rounded border border-amber-200 bg-amber-50 p-2 text-xs font-bold text-amber-900">قبل اعتماد تسوية الفروقات، اضغط أولاً على زر «انتهت مخزونياً — تسليم للمحاسب» لإغلاق مرحلة الاستلام المخزني.</p>}
+            <button disabled={!data.job.inventory_completed_at||!(Number(settlement.amountM)>0)||!settlement.reason.trim()||(needsExcessMaterial && !settlement.sourceLineId)||(settlement.category!=='EXCESS'&&Number(settlement.amountM)>remainingTotal+0.0005)} onClick={()=>run(async()=>{await manufacturingAction(jobId,'settlements',{reasonCategory:settlement.category,reason:settlement.reason,amountM:Number(settlement.amountM),...(settlement.sourceLineId ? { sourceLineId: settlement.sourceLineId } : {})});setSettlement({amountM:'',reason:'',category:'SHORTAGE',sourceLineId:''});},lifecycleT('lifecycle.settlementSaved'))}>{lifecycleT('lifecycle.approveSettlement')}</button><button className="mr-4" onClick={()=>run(()=>manufacturingAction(jobId,'close',{}),lifecycleT('lifecycle.closedSuccess'))}>{lifecycleT('lifecycle.close')}</button>
+          </>;
+        })()}
       </fieldset>}
     </> : <div className="space-y-3" data-testid="unified-pricing-summary">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm">

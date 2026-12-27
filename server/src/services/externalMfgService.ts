@@ -324,11 +324,40 @@ const qtyOf = (unit: PricingUnit, g: Grp) => unit === 'METER' ? { sent: g.sentM,
 export async function syncBillingLines(db: Db, companyId: string, scope: { jobId?: string; supplierId?: string } = {}) {
   const branchCurrency = await resolveCompanyDefaultCurrency(db, companyId);
   const rows = (await db.query<Record<string, unknown>>(
-    `WITH exec AS (
+    `WITH alloc_rows AS (
+       SELECT a.return_line_id,
+              GREATEST(
+                0::numeric,
+                LEAST(
+                  a.length_m,
+                  l.sent_length_m - COALESCE(
+                    SUM(a.length_m) OVER (
+                      PARTITION BY a.source_line_id
+                      ORDER BY b.received_at ASC, b.id ASC, a.return_line_id ASC, a.id ASC
+                      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+                    ),
+                    0::numeric
+                  )
+                )
+              ) AS capped_sent_m
+         FROM external_job_return_allocations a
+         JOIN external_job_lines l ON l.id=a.source_line_id AND l.company_id=a.company_id
+         JOIN external_job_return_lines rl ON rl.id=a.return_line_id AND rl.company_id=a.company_id
+         JOIN external_job_return_batches b ON b.id=rl.batch_id AND b.company_id=rl.company_id
+        WHERE a.company_id=$1 AND ($2::uuid IS NULL OR a.job_id=$2)
+     ),
+     alloc_capped AS (
+       SELECT return_line_id, SUM(capped_sent_m)::float AS sent_m
+         FROM alloc_rows
+        GROUP BY return_line_id
+     ),
+     exec AS (
        SELECT q.id AS rl_id, q.job_id, q.batch_id, q.length_m::float AS len, q.weight_kg::float AS kg, (q.defective AND COALESCE(q.resolution,'') <> 'ACCEPT') AS bad,
               r.item_id, s.id AS svc_id, s.service_id AS svc_catalog, s.basis AS svc_basis,
-              (SELECT sum(a.length_m)::float FROM external_job_return_allocations a WHERE a.return_line_id=q.id) AS sent_m
-         FROM external_job_return_lines q JOIN fabric_rolls r ON r.id=q.result_roll_id AND r.company_id=q.company_id
+              ac.sent_m
+         FROM external_job_return_lines q
+         LEFT JOIN alloc_capped ac ON ac.return_line_id=q.id
+         JOIN fabric_rolls r ON r.id=q.result_roll_id AND r.company_id=q.company_id
          JOIN external_job_services s ON s.job_id=q.job_id AND s.company_id=q.company_id AND COALESCE(s.added_at_billing, false) = false
         WHERE q.company_id=$1 AND ($2::uuid IS NULL OR q.job_id=$2)
           AND (EXISTS (SELECT 1 FROM external_job_return_line_services x WHERE x.return_line_id=q.id AND x.service_id=s.id)
@@ -1009,12 +1038,22 @@ export async function supplierExternalSummary(db: Db, companyId: string, supplie
             COALESCE((SELECT sum(l.sent_length_m)::float FROM external_job_lines l WHERE l.job_id=j.id AND l.company_id=j.company_id AND l.line_status<>'CANCELLED'),0) AS sent_m,
             COALESCE((SELECT sum(a.length_m)::float FROM external_job_return_allocations a WHERE a.job_id=j.id AND a.company_id=j.company_id),0) AS returned_m,
             COALESCE((SELECT sum(s.amount_m)::float FROM external_job_settlements s WHERE s.job_id=j.id AND s.company_id=j.company_id AND s.kind='SHORTAGE'),0) AS shortage_m,
+            COALESCE((SELECT sum(s.amount_m)::float FROM external_job_settlements s WHERE s.job_id=j.id AND s.company_id=j.company_id AND s.kind='EXCESS'),0) AS excess_m,
+            COALESCE((
+              SELECT sum(GREATEST(0::numeric,
+                l.sent_length_m
+                + COALESCE((SELECT sum(s.amount_m) FROM external_job_settlements s WHERE s.source_line_id=l.id AND s.company_id=l.company_id AND s.kind='EXCESS'),0)
+                - COALESCE((SELECT sum(a.length_m) FROM external_job_return_allocations a WHERE a.source_line_id=l.id AND a.company_id=l.company_id),0)
+                - COALESCE((SELECT sum(s.amount_m) FROM external_job_settlements s WHERE s.source_line_id=l.id AND s.company_id=l.company_id AND s.kind='SHORTAGE'),0)
+              ))::float
+                FROM external_job_lines l WHERE l.job_id=j.id AND l.company_id=j.company_id AND l.line_status<>'CANCELLED'
+            ),0) AS calc_remaining_m,
             COALESCE((SELECT sum(q.length_m)::float FROM external_job_return_lines q WHERE q.job_id=j.id AND q.company_id=j.company_id),0) AS received_m,
             (SELECT count(*)::int FROM external_job_return_batches b WHERE b.job_id=j.id AND b.company_id=j.company_id) AS batches,
             (SELECT string_agg(DISTINCT js.name, '، ') FROM external_job_services js WHERE js.job_id=j.id) AS services,
             (SELECT COALESCE(sum(l.sent_length_m * COALESCE(p.default_waste_pct,0) / 100.0)::float,0) FROM external_job_lines l LEFT JOIN external_job_preparation_types p ON p.id=j.preparation_type_id WHERE l.job_id=j.id AND l.company_id=j.company_id AND l.line_status<>'CANCELLED') AS expected_waste_m
        FROM external_jobs j WHERE j.company_id=$1 AND j.supplier_id=$2 AND j.document_status='CONFIRMED' AND j.job_kind IN ('PROCESSING','LEGACY_RECEIPT','YARN_JOB') AND j.sent_date BETWEEN $3::date AND $4::date ORDER BY j.sent_date DESC, j.job_no DESC LIMIT 500`, [companyId, supplierId, from, to])).rows
-    .map((j) => ({ ...j, remaining_m: j.job_kind === 'LEGACY_RECEIPT' || j.job_kind === 'YARN_JOB' ? null : Math.max(0, Number(j.sent_m) - Number(j.returned_m) - Number(j.shortage_m)),
+    .map((j) => ({ ...j, remaining_m: j.job_kind === 'LEGACY_RECEIPT' || j.job_kind === 'YARN_JOB' ? null : round3(Math.max(0, Number(j.calc_remaining_m ?? 0))),
       late: !j.closed && j.job_kind !== 'LEGACY_RECEIPT' && j.job_kind !== 'YARN_JOB' && j.due_date != null && j.due_date < new Date().toISOString().slice(0, 10) }));
   const open = jobs.filter((j) => j.job_kind === 'PROCESSING' && !j.closed);
   const defects = (await db.query(
@@ -1053,12 +1092,18 @@ export async function supplierExternalSummary(db: Db, companyId: string, supplie
 export async function externalMfgIndicators(db: Db, companyId: string, financial: boolean) {
   await syncBillingLines(db, companyId);
   const goods = (await db.query(
-    `SELECT s.id AS supplier_id, s.name AS supplier, round(sum(GREATEST(0, x.sent_m - x.returned_m - x.shortage_m))::numeric,1)::float AS remaining_m, count(*)::int AS open_jobs,
+    `SELECT s.id AS supplier_id, s.name AS supplier, round(sum(GREATEST(0, x.remaining_m))::numeric,1)::float AS remaining_m, count(*)::int AS open_jobs,
             count(*) FILTER (WHERE x.due_date IS NOT NULL AND x.due_date < current_date)::int AS late_jobs
        FROM (SELECT j.id, j.supplier_id, j.due_date,
-              COALESCE((SELECT sum(l.sent_length_m)::float FROM external_job_lines l WHERE l.job_id=j.id AND l.company_id=j.company_id AND l.line_status<>'CANCELLED'),0) AS sent_m,
-              COALESCE((SELECT sum(a.length_m)::float FROM external_job_return_allocations a WHERE a.job_id=j.id AND a.company_id=j.company_id),0) AS returned_m,
-              COALESCE((SELECT sum(s2.amount_m)::float FROM external_job_settlements s2 WHERE s2.job_id=j.id AND s2.company_id=j.company_id AND s2.kind='SHORTAGE'),0) AS shortage_m
+              COALESCE((
+                SELECT sum(GREATEST(0::numeric,
+                  l.sent_length_m
+                  + COALESCE((SELECT sum(s2.amount_m) FROM external_job_settlements s2 WHERE s2.source_line_id=l.id AND s2.company_id=l.company_id AND s2.kind='EXCESS'),0)
+                  - COALESCE((SELECT sum(a.length_m) FROM external_job_return_allocations a WHERE a.source_line_id=l.id AND a.company_id=l.company_id),0)
+                  - COALESCE((SELECT sum(s2.amount_m) FROM external_job_settlements s2 WHERE s2.source_line_id=l.id AND s2.company_id=l.company_id AND s2.kind='SHORTAGE'),0)
+                ))::float
+                  FROM external_job_lines l WHERE l.job_id=j.id AND l.company_id=j.company_id AND l.line_status<>'CANCELLED'
+              ),0) AS remaining_m
              FROM external_jobs j WHERE j.company_id=$1 AND j.document_status='CONFIRMED' AND j.job_kind='PROCESSING' AND j.lifecycle_closed_at IS NULL) x
        JOIN suppliers s ON s.id=x.supplier_id GROUP BY s.id, s.name ORDER BY 3 DESC LIMIT 30`, [companyId])).rows;
   const counts = (await db.query(

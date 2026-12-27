@@ -65,3 +65,20 @@ export function filterAndMergeStatementInvoices(
     return b.invoiceNo.localeCompare(a.invoiceNo);
   });
 }
+
+/**
+ * يحدّد الفاتورة التي تُفتح عند الضغط على زر «بحث» في كشف الفواتير:
+ * تفتح الفاتورة فقط إذا طابق الرقم (invoiceNo) عبارة البحث تماماً (بلا حساسية لحالة الأحرف) أو كانت النتيجة واحدة.
+ * غير ذلك (تاريخ، اسم عميل/مورد مع عدة نتائج أو بلا نتائج) يرجع null لتبقى القائمة المفلترة ظاهرة بلا «لم يتم العثور على الفاتورة».
+ */
+export function resolveStatementSearchNavigation(
+  filteredRows: readonly InvoiceStatementListItem[],
+  rawTerm: string,
+): InvoiceStatementListItem | null {
+  const term = String(rawTerm || '').trim().toLowerCase();
+  if (!term) return null;
+  const exactNoMatches = filteredRows.filter((row) => row.invoiceNo.trim().toLowerCase() === term);
+  if (exactNoMatches.length === 1) return exactNoMatches[0];
+  if (filteredRows.length === 1) return filteredRows[0];
+  return null;
+}
