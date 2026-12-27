@@ -11,7 +11,10 @@ import { MaterialSearchField } from '../../components/inventory/MaterialSearchFi
 import { EntrySection, SalesTotalsBar, entryFieldClass, entryLabelClass } from '../../components/invoices/SalesEntryLayout';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import type { MaterialMatch } from '../../lib/inventory/materialSearch';
-import { looksLikeBarcode, readRollBarcode } from '../../lib/inventory/rollBarcodeInput';
+import {
+  createScanBuffer, findLabelColor, isOtherMaterial, looksLikeBarcode, readRollBarcode, readRollLabel, type RollLabel,
+} from '../../lib/inventory/rollBarcodeInput';
+import { playWarningBeep } from '../../lib/rollScan';
 import { selectOnFocus } from '../../lib/selectOnFocus';
 import { setLauncherDock } from '../../lib/launcherDock';
 import { confirmLeave, useSmartBack, useUnsavedChanges } from '../../lib/smartBack';
@@ -459,6 +462,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const typedBarcodeModeRef = useRef(false);
   const barcodeAdvancedAtRef = useRef(0);
   const barcodeSettleRef = useRef(0);
+  const labelColorRef = useRef('');
+  const refusalRef = useRef('');
+  const scanBufferRef = useRef(createScanBuffer());
+  const [labelToAdd, setLabelToAdd] = useState(0);
   const [errorField, setErrorField] = useState<EntryField | null>(null);
   const [materialCollapsed, setMaterialCollapsed] = useState(false);
   const [detailsOpenKey, setDetailsOpenKey] = useState(0);
@@ -1240,9 +1247,52 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   /** رفض محلي قبل الإضافة: رسالة واحدة، والحقل المطلوب ملوّن والمؤشر داخله. */
   const refuse = (message: string, field?: EntryField) => {
     setSuccessMessage('');
+    refusalRef.current = message;
     setSaveError(message);
     setErrorField(field ?? null);
     if (field) focusField(field);
+  };
+
+  /** رفض قراءة ماسح: صوت تنبيه، فالمستخدم يمسح التالي غالباً دون النظر إلى الشاشة. */
+  const refuseScan = (message: string, field: EntryField = 'barcode') => {
+    playWarningBeep();
+    refuse(message, field);
+  };
+
+  /** لصاقة QR كاملة: تعبّي باركود التوب ولونه وكميته وتضيفه، ثم ينتظر المؤشر اللصاقة التالية. */
+  const addFromLabel = (code: string, label: RollLabel): boolean => {
+    barcodeAdvancedAtRef.current = Date.now();
+    if (!catL1Id || !catL2Id) { refuseScan(t('errors.selectNameAndCode'), catL1Id ? 'design' : 'material'); return false; }
+    const design = getCategoryCode(findCategoryById(categoryApiTree, catL2Id), '');
+    if (isOtherMaterial(label, name, design)) {
+      refuseScan(t('errors.labelOtherMaterial', { label: [label.material, label.design].filter(Boolean).join(' '), selected: `${name} ${design}` }), 'barcode');
+      return false;
+    }
+    if (lockedQtyBasis && lockedQtyBasis !== label.basis) {
+      refuseScan(t(label.basis === 'weight' ? 'errors.labelInKg' : 'errors.labelInMeters'), 'barcode');
+      return false;
+    }
+    const color = findLabelColor(label, level3Options.flatMap((l3) => [
+      { colorId: l3.id, codeId: '', name: getCategoryLabel(l3), code: getCategoryCode(l3) },
+      ...(l3.children ?? []).filter((l4) => l4.is_active !== false).map((l4) => ({ colorId: l3.id, codeId: l4.id, name: getCategoryLabel(l3), code: getCategoryCode(l4) })),
+    ]));
+    if (color === null) {
+      refuseScan(t('errors.labelColorUnknown', { color: [...new Set([label.color, label.colorCode])].filter(Boolean).join(' / ') }), 'barcode');
+      return false;
+    }
+    // لصاقة بلا لون: يبقى اللون الذي اختاره المستخدم، لا لون اللصاقة السابقة
+    if (color || labelColorRef.current === `${catL2Id}/${catL3Id}/${catL4Id}`) { setCatL3Id(color?.colorId ?? ''); setCatL4Id(color?.codeId ?? ''); }
+    if (color) labelColorRef.current = `${catL2Id}/${color.colorId}/${color.codeId}`;
+    typedBarcodeModeRef.current = true;
+    barcodeSeqRef.current += 1;
+    manualWeightRef.current = label.weight > 0;
+    setBarcode(code);
+    setQtyBasis(label.basis);
+    setLengthType('meter');
+    setLength(label.basis === 'weight' ? label.weight : label.length);
+    setWeight(label.weight > 0 ? label.weight : '');
+    setLabelToAdd((n) => n + 1);
+    return true;
   };
 
   /** القراءة اكتملت (Enter من الماسح أو توقّف الكتابة): رقم صالح ينقل المؤشر للكمية، وغيره يُرفض كما هو. */
@@ -1250,7 +1300,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     window.clearTimeout(barcodeSettleRef.current);
     if (!raw.trim()) { if (scannerEnter) focusField('quantity'); return true; }
     const code = readRollBarcode(raw);
-    if (!code) { refuse(t('errors.barcodeNotRoll', { barcode: raw.trim().slice(0, 40) }), 'barcode'); return false; }
+    if (!code) { refuseScan(t('errors.barcodeNotRoll', { barcode: raw.trim().slice(0, 40) }), 'barcode'); return false; }
+    const label = isEditMode || editingDraftId ? null : readRollLabel(raw);
+    if (label) return addFromLabel(code, label);
     setBarcode(code);
     if (!scannerEnter && code.length < 7) return true;
     if (!scannerEnter) barcodeAdvancedAtRef.current = Date.now();
@@ -1266,7 +1318,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     if (errorField === 'barcode') clearError();
     setBarcode(raw);
     window.clearTimeout(barcodeSettleRef.current);
-    if (raw.trim().length >= 7) barcodeSettleRef.current = window.setTimeout(() => settleBarcode(raw, false), 250);
+    // اللصاقة تُضاف وحدها، فمهلتها أطول: انقطاع قصير في القراءة لا يقصّ كميتها
+    if (raw.trim().length >= 7) barcodeSettleRef.current = window.setTimeout(() => settleBarcode(raw, false), /[|{]/.test(raw) ? 800 : 300);
   };
 
   const handleQuantityTyped = (raw: string) => {
@@ -1972,6 +2025,32 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     }
   };
 
+  // بعد أن تُرسم قيم اللصاقة في الحقول، تمرّ بفحوص الإضافة نفسها
+  useEffect(() => {
+    if (!labelToAdd) return;
+    refusalRef.current = '';
+    void handleSave();
+    // لصاقة مرفوضة: لا تبقى كميتها لتوب يُمسح بعدها
+    if (refusalRef.current) { playWarningBeep(); setLength(''); setWeight(''); manualWeightRef.current = false; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [labelToAdd]);
+
+  /** مسح والمؤشر في الكمية أو الوزن: القراءة للباركود، ولا يبقى منها شيء في الخانة. */
+  const handleQuantityKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Enter') scanBufferRef.current.key(e.key, e.timeStamp);
+    const scanned = e.key === 'Enter' ? scanBufferRef.current.take() : null;
+    if (!scanned) { handleKeyDown(e); return; }
+    e.preventDefault();
+    (e.target as HTMLInputElement).value = '';
+    handleQuantityTyped('');
+    manualWeightRef.current = false;
+    setWeight('');
+    typedBarcodeModeRef.current = true;
+    barcodeSeqRef.current += 1;
+    setBarcode(scanned);
+    settleBarcode(scanned, true);
+  };
+
   const enterToNext = (e: React.KeyboardEvent, nextId: string) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -2094,9 +2173,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
               onDetect={(code) => {
                 const clean = readRollBarcode(code);
                 if (!clean) return { ok: false, message: t('errors.barcodeNotRoll', { barcode: code.slice(0, 40) }) };
-                handleBarcodeTyped(clean);
-                window.setTimeout(() => settleBarcode(clean, true), 0);
-                return { ok: true, message: clean };
+                handleBarcodeTyped(code);
+                return settleBarcode(code, true) ? { ok: true, message: clean } : { ok: false, message: refusalRef.current };
               }}
               className="inline-flex h-full w-9 shrink-0 items-center justify-center rounded-e-[9px] border-s border-[#E5E3EB] text-[#54349A] hover:bg-[#F1EDFA]"
             />
@@ -2130,7 +2208,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
             enterKeyHint={isEditMode ? 'done' : 'send'}
             value={typedQuantity}
             onChange={(e) => handleQuantityTyped(e.target.value)}
-            onKeyDown={handleKeyDown}
+            onKeyDown={handleQuantityKeyDown}
             onWheel={(e) => e.currentTarget.blur()}
             placeholder="0"
             dir="ltr"
@@ -2150,7 +2228,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                 manualWeightRef.current = e.target.value !== '';
                 setWeight(e.target.value === '' ? '' : Number(e.target.value));
               }}
-              onKeyDown={handleKeyDown}
+              onKeyDown={handleQuantityKeyDown}
               {...selectOnFocus}
               onWheel={(e) => e.currentTarget.blur()}
               placeholder="0.00"
