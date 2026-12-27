@@ -91,7 +91,7 @@ export interface CreateCustomPrintJobPayload {
   copies?: number;
   pageSize?: string;
   printerName?: string;
-  status?: 'PRINTED' | 'FAILED';
+  status?: 'CREATED' | 'PRINTED' | 'FAILED';
   errorMessage?: string | null;
   notes?: string | null;
 }

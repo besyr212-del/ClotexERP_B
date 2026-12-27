@@ -383,7 +383,7 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
       copies: z.number().int().min(1).max(99).optional().default(1),
       pageSize: z.string().trim().max(60).optional(),
       printerName: z.string().trim().max(120).optional(),
-      status: z.enum(['PRINTED', 'FAILED']).optional().default('PRINTED'),
+      status: z.enum(['CREATED', 'PRINTED', 'FAILED']).optional().default('PRINTED'),
       errorMessage: z.string().trim().max(500).nullable().optional(),
       notes: z.string().trim().max(500).nullable().optional(),
     });
