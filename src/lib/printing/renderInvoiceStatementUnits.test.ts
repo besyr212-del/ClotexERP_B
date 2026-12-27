@@ -4,7 +4,7 @@ import test from 'node:test';
 
 // القالب يستورد شعار الفرع صورةً، وNode لا يقرأ الصور كوحدات
 registerHooks({
-  load: (url, context, next) => (/\.(png|svg)$/.test(url) ? { format: 'module', shortCircuit: true, source: "export default ''" } : next(url, context)),
+  load: (url, context, next) => (/\.(png|svg)(\?|$)/.test(url) ? { format: 'module', shortCircuit: true, source: "export default ''" } : next(url, context)),
 });
 const { renderInvoiceStatementA4Html } = await import('./renderInvoiceStatementA4');
 
