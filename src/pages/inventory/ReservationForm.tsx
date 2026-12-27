@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, PackageSearch, Plus } from 'lucide-react';
+import { AlertTriangle, ArrowRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useToast } from '../../components/NonBlockingToast';
@@ -7,11 +7,21 @@ import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { DateInput } from '../../components/common/DateInput';
 import { BulkBarcodeModal } from '../../components/inventory/BulkBarcodeModal';
 import {
+  createRollScan,
+  fmtQty,
+  nextRollKey,
+  pickedFromStock,
+  RollBrowseButton,
+  RollBrowseSheet,
+  RollColorsSection,
+  useUnitLabels,
+  type PickedRoll,
+} from '../../components/inventory/RollEntry';
+import {
   EntrySection,
   entryFieldClass,
   entryLabelClass,
   SalesGroupSummary,
-  SalesLineSheet,
   SalesRollList,
   SalesScanBox,
   SalesTotalsBar,
@@ -19,7 +29,7 @@ import {
 import { DeliveryLocationField } from '../../components/parties/DeliveryLocationField';
 import { ApiRequestError } from '../../lib/api/client';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
-import { listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
+import type { FabricRollDto } from '../../lib/api/fabricRollsApi';
 import {
   changeRolls,
   createReservation,
@@ -35,60 +45,26 @@ import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { ROLL_STATUS_REASON, type BulkRules } from '../../lib/bulkBarcode';
 import { fmtDate } from '../../lib/dateFormat';
 import { calculateFabricInvoiceSummary } from '../../lib/fabricInvoiceSummary';
-import { displayInventoryMaterialCode } from '../../lib/importDisplay';
 import { setLauncherDock } from '../../lib/launcherDock';
-import { fetchRollForScan, isCartelaBarcode, normalizeScannedPayload, parseRollIdentityQrPayload, playWarningBeep } from '../../lib/rollScan';
-import { resolveRollSaleUnit } from '../../lib/saleUnit';
 import { useUnsavedChanges } from '../../lib/smartBack';
-import { useScanQueue, type ScanOutcome } from '../../lib/useScanQueue';
+import { useScanQueue } from '../../lib/useScanQueue';
 
 const LIST_PATH = '/inventory/reservations';
 /** حالات يعدّلها المخزن؛ غيرها يعود أولاً من المحاسبة (نفس شرط الخادم). */
 const EDITABLE = ['DRAFT', 'RESERVED', 'RETURNED', 'PARTIALLY_SOLD'];
 /** حد الأتواب في طلب الحفظ الواحد على الخادم. */
 const MAX_NEW_ROLLS = 500;
-const BROWSE_SIZE = 25;
 const CARD = 'rounded-xl border border-[#E5E3EB] bg-white p-3.5';
 
-interface PickedRoll {
-  /** رقم ثابت للسطر على الشاشة، لا يُحفظ. */
-  key: number;
-  id: string;
-  barcode: string;
-  name: string;
-  code: string;
-  color: string;
-  colorCode: string;
-  lot: string;
-  unit: 'meter' | 'kg';
-  quantity: number;
-  weightKg: number;
-  /** فارغ لأتواب الحجز الأصلية: الخادم لا يعيد فحص مستودعها. */
-  warehouseId: string;
-}
-
-let rollKey = 0;
 const errMsg = (e: unknown, fallback: string) => (e instanceof ApiRequestError || e instanceof Error ? e.message : fallback);
-const fmt = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const unitOfQuantity = (q: { meters: number; kg: number }, meter: string, kg: string) =>
-  [q.meters || !q.kg ? `${fmt(q.meters)} ${meter}` : '', q.kg ? `${fmt(q.kg)} ${kg}` : ''].filter(Boolean).join(' + ');
-
-const fromStock = (r: FabricRollDto): PickedRoll => {
-  const sale = resolveRollSaleUnit({
-    itemUnit: r.item_unit, entryBasis: r.entry_basis, lengthM: r.length_m, actualWeightKg: r.actual_weight_kg, calculatedWeightKg: r.calculated_weight_kg,
-  });
-  return {
-    key: ++rollKey, id: r.id, barcode: r.barcode, name: r.item_name ?? '', code: displayInventoryMaterialCode(r), color: r.color_name_ar ?? '', colorCode: r.color_code ?? '',
-    lot: r.lot_no ?? r.batch_no ?? '', unit: sale.unit ?? 'meter', quantity: sale.unit === 'kg' ? sale.quantity ?? 0 : Number(r.length_m) || 0,
-    weightKg: Number(r.actual_weight_kg ?? r.calculated_weight_kg) || 0, warehouseId: r.warehouse_id,
-  };
-};
+  [q.meters || !q.kg ? `${fmtQty(q.meters)} ${meter}` : '', q.kg ? `${fmtQty(q.kg)} ${kg}` : ''].filter(Boolean).join(' + ');
 
 const fromReservation = (r: ReservationDetail['rolls'][number]): PickedRoll => {
   const byWeight = r.entryBasis === 'WEIGHT';
   const kg = byWeight || Boolean(r.soldByKg);
   return {
-    key: ++rollKey, id: r.rollId, barcode: r.barcode, name: r.materialName ?? '', code: r.dsam ?? '', color: r.colorName ?? '', colorCode: r.colorCode ?? '',
+    key: nextRollKey(), id: r.rollId, barcode: r.barcode, name: r.materialName ?? '', code: r.dsam ?? '', color: r.colorName ?? '', colorCode: r.colorCode ?? '',
     lot: r.lot ?? '', unit: kg ? 'kg' : 'meter', quantity: Number(kg ? r.weightKg ?? (byWeight ? r.lengthM : 0) : r.lengthM) || 0,
     weightKg: Number(r.weightKg) || 0, warehouseId: '',
   };
@@ -104,11 +80,12 @@ const Form = ({ detail, preset, customers, warehouses }: {
 }) => {
   const { t } = useTranslation('reservationForm');
   const { t: tEntry } = useTranslation('invoices');
+  const { t: tRolls } = useTranslation('rollEntry');
   const { showToast } = useToast();
   const navigate = useNavigate();
   const h = detail?.header;
   const locked = Boolean(h?.invoiceId);
-  const units = [tEntry('entry.unitMeterShort'), tEntry('entry.unitKgShort')] as const;
+  const units = useUnitLabels();
 
   const [customerId, setCustomerId] = useState(h?.customerId ?? preset.customerId ?? '');
   const [orderId, setOrderId] = useState<string | null>(h?.orderId ?? preset.orderId ?? null);
@@ -137,7 +114,6 @@ const Form = ({ detail, preset, customers, warehouses }: {
   const [browseOpen, setBrowseOpen] = useState(Boolean(preset.itemId || preset.rollSearch));
   const [browseQuery, setBrowseQuery] = useState(preset.colorCode || preset.rollSearch || '');
   const [browseItemId, setBrowseItemId] = useState(preset.itemId);
-  const [found, setFound] = useState<FabricRollDto[] | null>(null);
   const scanRef = useRef<HTMLInputElement | null>(null);
 
   const addedIds = rolls.filter((r) => !original.has(r.id)).map((r) => r.id);
@@ -164,64 +140,38 @@ const Form = ({ detail, preset, customers, warehouses }: {
     if (!customerId && order) setCustomerId(order.order.customer_id);
   }, [customerId, order]);
 
-  useEffect(() => {
-    if (!browseOpen) return undefined;
-    let live = true;
-    const timer = window.setTimeout(() => {
-      void listFabricRolls({ search: browseQuery || undefined, itemId: browseItemId || undefined, onlyAvailable: true, warehouseId: warehouseId || undefined, pageSize: BROWSE_SIZE })
-        .then((r) => { if (live) setFound(r.data); })
-        .catch(() => { if (live) setFound([]); });
-    }, 300);
-    return () => { live = false; window.clearTimeout(timer); };
-  }, [browseOpen, browseQuery, browseItemId, warehouseId]);
-
   /** سبب رفض التوب، أو نص فارغ إن كان صالحاً. الخادم يعيد الفحص نفسه عند الحفظ. */
   const refusal = (roll: FabricRollDto): string => {
     if (original.has(roll.id)) return '';
     if (roll.status !== 'AVAILABLE') {
-      return roll.reservation_no ? t('reservedBy', { no: roll.reservation_no }) : ROLL_STATUS_REASON[String(roll.status)] ?? t('unavailable');
+      return roll.reservation_no ? tRolls('reservedBy', { no: roll.reservation_no }) : ROLL_STATUS_REASON[String(roll.status)] ?? tRolls('unavailable');
     }
-    if (warehouseId && roll.warehouse_id !== warehouseId) return t('otherWarehouse', { name: roll.warehouse_name ?? '' });
-    if (rollsRef.current.filter((r) => !original.has(r.id)).length >= MAX_NEW_ROLLS) return t('tooMany', { n: MAX_NEW_ROLLS });
+    if (warehouseId && roll.warehouse_id !== warehouseId) return tRolls('otherWarehouse', { name: roll.warehouse_name ?? '' });
+    if (rollsRef.current.filter((r) => !original.has(r.id)).length >= MAX_NEW_ROLLS) return tRolls('tooMany', { n: MAX_NEW_ROLLS });
     return '';
   };
   const has = (rollId: string) => rollsRef.current.some((r) => r.id === rollId);
 
   const addRolls = (list: FabricRollDto[]) => {
     // توب أزيل ثم أُعيد يرجع بسطره الأصلي، فلا يُحسب جديداً
-    const next = list.filter((r) => !has(r.id)).map((r) => original.get(r.id) ?? fromStock(r));
+    const next = list.filter((r) => !has(r.id)).map((r) => original.get(r.id) ?? pickedFromStock(r));
     if (!next.length) return;
     applyRolls([...rollsRef.current, ...next]);
     setLatestKey(next[next.length - 1].key);
   };
 
-  const processScan = async (rawValue: string): Promise<ScanOutcome> => {
-    const raw = normalizeScannedPayload(rawValue);
-    if (!raw) return { ok: false, message: '' };
-    const refuse = (message: string): ScanOutcome => {
-      playWarningBeep();
-      return { ok: false, message };
-    };
-    const qr = parseRollIdentityQrPayload(raw);
-    const barcode = qr ? qr.barcode || qr.rollId : raw;
-    if (savingRef.current) return refuse(t('scanWhileSaving', { barcode }));
-    if (isCartelaBarcode(barcode)) return refuse(tEntry('entry.scanCartela', { barcode }));
-    if (!qr && raw.includes('|')) return refuse(tEntry('entry.scanUnsupported'));
-    let roll = await fetchRollForScan(qr ? '' : raw, qr?.rollId);
-    if (!roll && qr?.barcode) roll = await fetchRollForScan(qr.barcode);
-    if (roll === 'ambiguous') return refuse(tEntry('entry.scanAmbiguous', { barcode }));
-    if (!roll) return refuse(tEntry('entry.scanNotFound', { barcode }));
-    if (has(roll.id)) return refuse(t('scanDuplicate', { barcode }));
-    const reason = refusal(roll);
-    if (reason) return refuse(tEntry('entry.scanRejected', { barcode, reason }));
-    addRolls([roll]);
-    const added = rollsRef.current[rollsRef.current.length - 1];
-    return {
-      ok: true,
-      meters: added.unit === 'meter' ? added.quantity : 0,
-      message: tEntry('entry.scanAdded', { barcode, name: [added.name, added.code].filter(Boolean).join(' '), qty: fmt(added.quantity), unit: units[added.unit === 'kg' ? 1 : 0] }),
-    };
-  };
+  const processScan = createRollScan({
+    t: tEntry,
+    units,
+    blocked: (barcode) => (savingRef.current ? t('scanWhileSaving', { barcode }) : ''),
+    duplicate: (barcode) => t('scanDuplicate', { barcode }),
+    has,
+    refusal,
+    add: (roll) => {
+      addRolls([roll]);
+      return rollsRef.current[rollsRef.current.length - 1];
+    },
+  });
   const scan = useScanQueue(processScan, (raw) => tEntry('entry.scanConnection', { barcode: raw }));
 
   const bulkRules: BulkRules = { reject: (roll) => refusal(roll) || null, alreadyInDocument: (roll) => has(roll.id) };
@@ -231,23 +181,11 @@ const Form = ({ detail, preset, customers, warehouses }: {
   const wrongWarehouse = (r: PickedRoll) => Boolean(warehouseId && r.warehouseId && !original.has(r.id) && r.warehouseId !== warehouseId);
   const rows = rolls.map((r, index) => ({
     id: r.key, position: index + 1, barcode: r.barcode, materialName: r.name, designCode: r.code, colorName: r.color, colorCode: r.colorCode, unit: r.unit,
-    quantity: r.quantity, weightKg: r.weightKg, total: 0, error: wrongWarehouse(r) ? t('otherWarehouse', { name: warehouses.find((w) => w.id === r.warehouseId)?.name ?? '' }) : '', awaitingRoll: false,
+    quantity: r.quantity, weightKg: r.weightKg, total: 0, error: wrongWarehouse(r) ? tRolls('otherWarehouse', { name: warehouses.find((w) => w.id === r.warehouseId)?.name ?? '' }) : '', awaitingRoll: false,
   }));
   const summary = useMemo(() => calculateFabricInvoiceSummary(rolls.map((r) => ({
     unit: r.unit, materialName: r.name, designCode: r.code, colorCode: r.colorCode, colorName: r.color, quantity: r.quantity, weightKg: r.weightKg,
   }))), [rolls]);
-  const colors = useMemo(() => {
-    const groups = new Map<string, { key: string; material: string; color: string; colorCode: string; unit: 'meter' | 'kg'; rolls: number; quantity: number }>();
-    for (const r of rolls) {
-      const key = [r.name, r.code, r.color, r.colorCode, r.unit].join('|');
-      const group = groups.get(key) ?? { key, material: [r.name, r.code].filter(Boolean).join(' '), color: r.color, colorCode: r.colorCode, unit: r.unit, rolls: 0, quantity: 0 };
-      group.rolls += 1;
-      group.quantity += r.quantity;
-      groups.set(key, group);
-    }
-    return [...groups.values()];
-  }, [rolls]);
-
   /** ما يبقى من الأوردر بعد أتواب هذه الشاشة: المحجوز على الخادم يشمل أتواب هذا الحجز الأصلية إن كان مرتبطاً به. */
   const orderLeft = useMemo(() => {
     if (!order) return null;
@@ -320,36 +258,21 @@ const Form = ({ detail, preset, customers, warehouses }: {
     <div className="mx-auto flex min-h-[calc(100dvh-62px)] w-full max-w-7xl flex-col">
       <BulkBarcodeModal open={bulkOpen} onClose={() => setBulkOpen(false)} title={t('bulkTitle')} rules={bulkRules} onAdd={addRolls} />
       {browseOpen && (
-        <SalesLineSheet title={t('browseTitle')} testId="reservation-browse" onClose={() => setBrowseOpen(false)}>
-          <input data-autofocus className={entryFieldClass()} placeholder={t('browsePlaceholder')} value={browseQuery} onChange={(e) => setBrowseQuery(e.target.value)} />
-          {browseItemId && (
+        <RollBrowseSheet
+          query={browseQuery}
+          onQuery={setBrowseQuery}
+          isPicked={(id) => rolls.some((r) => r.id === id)}
+          onPick={(roll) => addRolls([roll])}
+          onClose={() => setBrowseOpen(false)}
+          itemId={browseItemId}
+          warehouseId={warehouseId}
+          filter={browseItemId && (
             <div data-testid="reservation-prefill-banner" className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-[#F1EDFA] px-3 text-sm text-[#54349A]">
               <span className="min-w-0 break-words">{t('fromCartela')} <bdi dir="ltr" className="font-bold">{preset.rollSearch}</bdi></span>
               <button type="button" onClick={() => setBrowseItemId(undefined)} className="min-h-11 shrink-0 font-bold underline underline-offset-4">{t('allItems')}</button>
             </div>
           )}
-          <ul className="mt-2 divide-y divide-[#E5E3EB]">
-            {(found ?? []).map((stock) => {
-              const roll = fromStock(stock);
-              const picked = rolls.some((r) => r.id === stock.id);
-              return (
-                <li key={stock.id}>
-                  <button type="button" data-testid="reservation-browse-roll" disabled={picked} onClick={() => addRolls([stock])} className="flex w-full items-center gap-3 py-2.5 text-start disabled:opacity-40">
-                    <span className="min-w-0 flex-1">
-                      <span className="block break-words font-bold text-[#242333]"><bdi>{roll.name} <bdi dir="ltr">{roll.code}</bdi></bdi></span>
-                      <span className="block break-words text-sm text-[#68657A]"><bdi>{roll.color}</bdi> <bdi dir="ltr">{roll.colorCode}</bdi>{roll.lot && <> · {t('lot')} <bdi dir="ltr">{roll.lot}</bdi></>}</span>
-                      <span className="block text-sm text-[#68657A]"><bdi dir="ltr">{roll.barcode}</bdi></span>
-                    </span>
-                    <span className="shrink-0 whitespace-nowrap text-lg font-extrabold"><bdi dir="ltr">{fmt(roll.quantity)}</bdi> {units[roll.unit === 'kg' ? 1 : 0]}</span>
-                    <Plus className="h-5 w-5 shrink-0 text-[#54349A]" />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          {found?.length === 0 && <p className="py-4 text-sm font-semibold text-[#68657A]">{t('browseEmpty')}</p>}
-          {found?.length === BROWSE_SIZE && <p className="py-2 text-sm text-[#68657A]">{t('browseMore', { n: BROWSE_SIZE })}</p>}
-        </SalesLineSheet>
+        />
       )}
 
       <div data-nav-skip="" className="space-y-3.5 pb-20 md:pb-6">
@@ -393,11 +316,7 @@ const Form = ({ detail, preset, customers, warehouses }: {
               latestId={latestKey}
               showPrices={false}
               onRemove={removeRoll}
-              action={(
-                <button type="button" data-testid="reservation-browse-open" disabled={saving} onClick={() => setBrowseOpen(true)} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-[#F1EDFA] px-3 text-sm font-bold text-[#54349A] hover:bg-[#E4DCF5]">
-                  <PackageSearch className="h-4 w-4" /> {t('browse')}
-                </button>
-              )}
+              action={<RollBrowseButton disabled={saving} onClick={() => setBrowseOpen(true)} />}
             />
           </div>
           <div className="min-w-0 space-y-3.5">
@@ -421,7 +340,7 @@ const Form = ({ detail, preset, customers, warehouses }: {
                   {order.lines.map((l) => (
                     <li key={l.id} className="flex justify-between gap-3">
                       <span className="min-w-0 break-words"><bdi>{l.material_name} <bdi dir="ltr">{l.dsam_number}</bdi> {l.color_name || l.color_code}</bdi></span>
-                      <span className="shrink-0 whitespace-nowrap"><bdi dir="ltr">{fmt(l.qty)}</bdi> {l.unit_type === 'kg' ? units[1] : l.unit_type === 'yard' ? t('yard') : units[0]}</span>
+                      <span className="shrink-0 whitespace-nowrap"><bdi dir="ltr">{fmtQty(l.qty)}</bdi> {l.unit_type === 'kg' ? units[1] : l.unit_type === 'yard' ? t('yard') : units[0]}</span>
                     </li>
                   ))}
                 </ul>
@@ -435,18 +354,7 @@ const Form = ({ detail, preset, customers, warehouses }: {
             )}
 
             <SalesGroupSummary summary={summary} currency="" showPrices={false} />
-            {colors.length > 0 && (
-              <EntrySection boxed testId="reservation-colors" title={t('colorsTitle', { n: colors.length })} hasValue={false}>
-                <ul className="divide-y divide-[#E5E3EB]">
-                  {colors.map((c) => (
-                    <li key={c.key} className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
-                      <span className="min-w-0 break-words"><bdi className="font-bold">{c.color || '—'} <bdi dir="ltr">{c.colorCode}</bdi></bdi><span className="block text-[#68657A]"><bdi>{c.material}</bdi></span></span>
-                      <span className="shrink-0 whitespace-nowrap text-end font-bold"><bdi dir="ltr">{fmt(c.quantity)}</bdi> {units[c.unit === 'kg' ? 1 : 0]}<span className="block font-normal text-[#68657A]">{t('rollsN', { n: c.rolls })}</span></span>
-                    </li>
-                  ))}
-                </ul>
-              </EntrySection>
-            )}
+            <RollColorsSection rolls={rolls} />
 
             {(addedIds.length > 0 || removedIds.length > 0) && h && (
               <p data-testid="reservation-changes" className="rounded-xl bg-[#F1EDFA] px-3.5 py-2.5 text-sm font-bold text-[#54349A]">{t('changes', { added: addedIds.length, removed: removedIds.length })}</p>

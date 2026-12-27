@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { AlertCircle, Barcode, ChevronDown, ListPlus, Loader2, Pencil, Trash2, X } from 'lucide-react';
 import type { FabricInvoiceSummary, FabricInvoiceSummaryGroup } from '../../lib/fabricInvoiceSummary';
 import type { ScanOutcome } from '../../lib/useScanQueue';
+import { parseBarcodeList } from '../../lib/bulkBarcode';
+import { usePickedRolls } from '../../lib/pickedRolls';
 import { BarcodeScanButton } from '../common/BarcodeScanner';
 
 /**
@@ -76,6 +78,8 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
     return outcome;
   };
 
+  usePickedRolls(scan, !disabled);
+
   const submit = (raw: string) => {
     window.clearTimeout(settleTimer.current);
     burst.current = { at: 0, text: '', fast: true };
@@ -113,6 +117,16 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
     }
   };
 
+  /** لصق عدة باركودات منسوخة (بأسطر أو فواصل أو من جدول): يُضاف كل منها توباً مستقلاً. حقل السطر الواحد يدمجها وإلا في نص واحد. */
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData('text');
+    const { unique } = parseBarcodeList(text);
+    // قراءة QR التوب نص واحد متعدد الأجزاء، فلا تُقسَّم
+    if (unique.length < 2 || /[|{]/.test(text)) return;
+    e.preventDefault();
+    unique.forEach((code) => void scan(code));
+  };
+
   const idle = pending === 0 && !last?.ok;
 
   return (
@@ -136,6 +150,7 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
               value={value}
               placeholder={idle ? t('entry.scanPlaceholder') : ''}
               onChange={(e) => handleChange(e.target.value, e.timeStamp)}
+              onPaste={handlePaste}
               onKeyDown={(e) => {
                 keyAt.current = e.timeStamp;
                 if (e.nativeEvent.isComposing) return;
@@ -405,7 +420,7 @@ export const SalesLineSheet = ({ title, onClose, onRemove, testId = 'sales-line-
         aria-modal="true"
         aria-label={title}
         data-testid={testId}
-        onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) onClose(); }}
+        onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}
         className="flex max-h-[92dvh] w-full max-w-lg flex-col rounded-t-xl bg-white shadow-2xl sm:rounded-xl"
       >
         <div className="flex items-center justify-between gap-3 border-b border-[#E5E3EB] px-4 py-2.5">

@@ -16,6 +16,7 @@ import {
   X,
   Lock,
 } from 'lucide-react';
+import { CopyBarcodeButton } from './CopyBarcodeButton';
 import {
   getFabricRollMovements,
   type FabricRollDto,
@@ -316,6 +317,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
               <span className="font-mono text-base font-black text-[#242333]" dir="ltr">
                 <bdi>{roll.barcode}</bdi>
               </span>
+              <CopyBarcodeButton barcode={roll.barcode} className="-my-2 h-10 w-10" />
               <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${statusMeta.className}`}>
                 {statusMeta.label}
               </span>

@@ -407,6 +407,7 @@
   "whatsapp.supplierLabel": "المورد: {{party}}",
   "whatsapp.returnPdfAttached": "تم إرفاق فاتورة المرتجع PDF.",
   "whatsapp.invoiceShareText": "فاتورة: {{invoiceNo}}%0Aالتاريخ: {{date}}%0Aالإجمالي: {{total}}",
+  "whatsapp.invoiceShareTextNoAmount": "فاتورة: {{invoiceNo}}%0Aالتاريخ: {{date}}",
   "telegramInvoice.titleSaleDraft": "مسودة فاتورة بيع للمراجعة",
   "telegramInvoice.titlePurchaseDraft": "مسودة فاتورة شراء للمراجعة",
   "telegramInvoice.titleSaleNew": "فاتورة بيع جديدة",

@@ -1,0 +1,14 @@
+{
+  "reservedBy": "{{no}} ile rezerve",
+  "unavailable": "Uygun değil",
+  "otherWarehouse": "Başka depoda: {{name}}",
+  "tooMany": "Tek kayıtta en fazla {{n}} yeni top eklenebilir, kaydedip devam edin",
+  "browse": "Stoktan seç",
+  "browseTitle": "Uygun toplar",
+  "browsePlaceholder": "Kumaş, renk, lot veya barkod",
+  "browseEmpty": "Eşleşen uygun top yok",
+  "browseMore": "İlk {{n}} sonuç gösteriliyor, aramayı daraltın",
+  "lot": "Lot",
+  "colorsTitle": "Renk dökümü ({{n}})",
+  "rollsN": "Top {{n}}"
+}

@@ -1,14 +1,15 @@
 import { statementQuantity } from '../../lib/invoiceKgLine';
 import { exportHtmlToExcel } from '../../lib/excelExport';
-import { ExportExcelButton } from '../../components/common/ExportExcelButton';
+import { RowActionsMenu, type RowActionItem } from '../../components/common/RowActionsMenu';
+import { StatementInvoiceDrawer, StatementInvoicePicker } from '../../components/invoices/StatementInvoicePicker';
+import { formatMoney, StatementAmountsHidden, StatementFinancialCard, StatementMaterials, StatementRolls } from '../../components/invoices/StatementView';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import i18n from '../../i18n/config';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store/useStore';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { Printer, Share2, FileText, ArrowRight } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
-import { calculateFabricInvoiceSummary, FabricInvoiceSummaryLine, isLineReturned } from '../../lib/fabricInvoiceSummary';
+import { ArrowRight, Ban, ChevronDown, Eye, EyeOff, FileSpreadsheet, FileText, ListFilter, MessageCircle, Pencil, Printer, Send, Trash2 } from 'lucide-react';
+import { calculateFabricInvoiceSummary, type FabricInvoiceSummaryLine } from '../../lib/fabricInvoiceSummary';
 import {
   getSalesInvoice,
   saveInvoiceLineNotes,
@@ -36,18 +37,17 @@ import { A4PreviewModal } from '../../components/printing/A4PreviewModal';
 import {
   AR_INVOICE_STATEMENT,
   arCashPartyFallbackLabel,
-  arDocumentStatus,
-  arInvoicePaymentStatusCode,
-  arSaleTermsFromInvoice,
 } from '../../lib/i18n/arTerminology';
 import { ApiRequestError } from '../../lib/api/client';
+import { fetchMe, type AuthUser } from '../../lib/api/authApi';
+import { canPriceUser } from '../../lib/priceAccess';
+import { confirmLeave, useUnsavedChanges } from '../../lib/smartBack';
 import { listCashboxes } from '../../lib/api/cashboxesApi';
-import { TelegramSendButton } from '../../components/telegram/TelegramSendButton';
 import { sendTelegramInvoiceFromSavedInvoice } from '../../lib/telegramInvoice';
 
-const formatNumber = (value: number) => value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const formatMoney = (value: number, currency: string) => `${formatNumber(value)} ${currency || 'USD'}`;
-const formatRate = (value: number) => value.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 6 });
+const SECONDARY_BTN = 'inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[#E5E3EB] bg-white px-3.5 text-sm font-bold text-[#242333] transition hover:bg-[#F8F8FA]';
+
+const CARD = 'rounded-xl border border-[#E5E3EB] bg-white p-3.5';
 
 const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -73,12 +73,14 @@ export const InvoiceStatement = () => {
   const navigate = useNavigate();
   const { invoices, customers, suppliers } = useStore();
   const { showToast } = useToast();
-  const [searchId, setSearchId] = useState(id || lastInvoiceStatementSearchTerm);
-  const [hideFinancialColumns, setHideFinancialColumns] = useState(false);
+  const [searchId, setSearchId] = useState(lastInvoiceStatementSearchTerm);
+  const [amountsHidden, setAmountsHidden] = useState(false);
+  const [me, setMe] = useState<AuthUser | null>(null);
+  useEffect(() => { void fetchMe().then(setMe).catch(() => setMe(null)); }, []);
   const [apiInvoice, setApiInvoice] = useState<Invoice | null>(null);
   const [apiLoading, setApiLoading] = useState(false);
-  const [printing, setPrinting] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [allInvoices, setAllInvoices] = useState<InvoiceListEntry[]>([]);
   const [serverSearchInvoices, setServerSearchInvoices] = useState<InvoiceListEntry[]>([]);
@@ -143,7 +145,10 @@ export const InvoiceStatement = () => {
     };
   }, []);
 
+  /** القائمة تُحمَّل عند الحاجة إليها فقط، لا مع كل كشف يُفتح. */
+  const listNeeded = !currentId || pickerOpen;
   useEffect(() => {
+    if (!listNeeded) return undefined;
     let cancelled = false;
     setAllInvoicesLoading(true);
     void (async () => {
@@ -176,12 +181,12 @@ export const InvoiceStatement = () => {
     return () => {
       cancelled = true;
     };
-  }, [mapStatementRow]);
+  }, [mapStatementRow, listNeeded]);
 
   useEffect(() => {
     const rawTerm = String(searchId || '').trim();
     const serverSearch = rawTerm && !uuidRe.test(rawTerm) ? rawTerm : '';
-    if (!serverSearch) {
+    if (!serverSearch || !listNeeded) {
       lastServerSearchTermRef.current = '';
       setServerSearchInvoices([]);
       setServerSearchLoading(false);
@@ -214,7 +219,7 @@ export const InvoiceStatement = () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [searchId, mapStatementRow]);
+  }, [searchId, mapStatementRow, listNeeded]);
 
   const filteredInvoices = useMemo(() => {
     const rawTerm = String(searchId || '').trim();
@@ -294,6 +299,7 @@ export const InvoiceStatement = () => {
   const [savingNotes, setSavingNotes] = useState(false);
   const notesEditable = Boolean(invoice && uuidRe.test(invoice.id) && apiInvoice);
   const changedNotes = (invoice?.items ?? []).filter((it) => it.lineId && noteDraft[it.lineId] !== undefined && noteDraft[it.lineId].trim() !== (it.note ?? '').trim());
+  useUnsavedChanges(changedNotes.length > 0, t('notes.unsaved'));
   const handleSaveLineNotes = async () => {
     if (!invoice || !changedNotes.length) return;
     setSavingNotes(true);
@@ -424,15 +430,19 @@ export const InvoiceStatement = () => {
     }
   };
 
+  const openStatement = (invoiceId: string) => {
+    setPickerOpen(false);
+    if (invoiceId !== currentId && !confirmLeave()) return;
+    setNoteDraft({});
+    navigate(`/invoices/statement/${invoiceId}`);
+  };
+
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const term = searchId.trim();
-    if (!term) {
-      if (id) navigate('/invoices/statement');
-      return;
-    }
+    if (!term) return;
     if (uuidRe.test(term)) {
-      navigate(`/invoices/statement/${term}`);
+      openStatement(term);
       return;
     }
     let merged = filteredInvoices;
@@ -457,11 +467,7 @@ export const InvoiceStatement = () => {
       }
     }
     const target = resolveStatementSearchNavigation(merged, term);
-    if (target) {
-      navigate(`/invoices/statement/${target.id}`);
-    } else if (id) {
-      navigate('/invoices/statement');
-    }
+    if (target) openStatement(target.id);
   };
 
   const party = invoice
@@ -497,6 +503,11 @@ export const InvoiceStatement = () => {
       setTelegramBusy(false);
     }
   };
+
+  /** من لا يملك التسعير يصله المبلغ صفراً من الخادم، فلا يُعرض ولا يُطبع ولا يُشارك على أنه قيمة الفاتورة. */
+  const canSeeAmountsOf = (type?: string) => canPriceUser(me, type === 'purchase' ? 'purchases.invoices' : 'sales.invoices');
+  const canSeeAmounts = canSeeAmountsOf(invoice?.type);
+  const hideFinancialColumns = amountsHidden || !canSeeAmounts;
 
   const exchangeRateToUsd = invoice ? (currency === 'USD' ? 1 : invoice.exchangeRateToUsd ?? 0) : 0;
   const totalAmountUsd =
@@ -571,7 +582,7 @@ export const InvoiceStatement = () => {
       rows: invoice.items.filter((item) => {
         const materialName = (item.materialName || item.fabricName || 'غير محدد').trim() || 'غير محدد';
         const designCode = (item.designCode || 'غير محدد').trim() || 'غير محدد';
-        return materialName === group.materialName && designCode === group.designCode && Number(item.unitPrice || 0) === group.pricePerMeter;
+        return materialName === group.materialName && designCode === group.designCode && (item.unitType === 'kg') === (group.unit === 'kg') && Number(item.unitPrice || 0) === group.pricePerMeter;
       }),
     }));
   }, [invoice, summary.groups]);
@@ -598,45 +609,6 @@ export const InvoiceStatement = () => {
       displayStoredInvoiceNo(invoice.invoiceNumber).replace(/[<>:"/\\|?*]/g, '_').trim(),
     )}.pdf`
     : `${t('fileName.statementFallback')}.pdf`;
-
-  const handlePrint = async () => {
-    if (!invoice) return;
-    setPreviewOpen(true);
-    return;
-    if (window.fabricApp?.isElectron) {
-      setPrinting(true);
-      try {
-        const html = renderInvoiceStatementA4Html({
-          invoice,
-          partyName,
-          partyPhone: invoice.partyPhone || party?.phone,
-          partyAddress: invoice.partyAddress || party?.address,
-          hideFinancialColumns,
-          title: AR_INVOICE_STATEMENT.printTitle,
-          subtitle: AR_INVOICE_STATEMENT.printSubtitle,
-          isDraft: isDraftStatement,
-        });
-        const settings = await window.fabricApp.getSettings();
-        const result = await window.fabricApp.printHtml(html, {
-          pageSize: 'A4',
-          silent: Boolean(settings.silentA4PrintingEnabled),
-          printerName: settings.defaultA4PrinterName ?? undefined,
-          printBackground: true,
-        });
-        if (result.ok) {
-          showToast({ type: 'success', message: t('toast.printSentSuccess') });
-        } else {
-          showToast({ type: 'error', message: result.error || t('toast.printFailed') });
-        }
-      } catch (err) {
-        showToast({ type: 'error', message: err instanceof Error ? err.message : t('toast.printFailed') });
-      } finally {
-        setPrinting(false);
-      }
-      return;
-    }
-    window.print();
-  };
 
   const handleExportPdf = async () => {
     if (!invoice) return;
@@ -673,7 +645,7 @@ export const InvoiceStatement = () => {
 
   const handleShareWhatsApp = () => {
     if (!invoice) return;
-    const text = i18n.t('whatsapp.invoiceShareText', {
+    const text = i18n.t(hideFinancialColumns ? 'whatsapp.invoiceShareTextNoAmount' : 'whatsapp.invoiceShareText', {
       ns: 'terminology',
       invoiceNo: displayStoredInvoiceNo(invoice.invoiceNumber),
       date: invoice.date,
@@ -681,6 +653,28 @@ export const InvoiceStatement = () => {
     });
     window.open(`https://wa.me/?text=${text}`, '_blank');
   };
+
+  const shareItems: RowActionItem[] = invoice ? [
+    { key: 'print', label: t('actions.print'), icon: Printer, onClick: () => setPreviewOpen(true), testId: 'statement-print' },
+    { key: 'pdf', label: t('actions.savePdf'), icon: FileText, disabled: exportingPdf, onClick: () => void handleExportPdf(), testId: 'statement-pdf' },
+    { key: 'excel', label: t('actions.exportExcel'), icon: FileSpreadsheet, onClick: () => exportHtmlToExcel(buildA4Html(), pdfFileStem(defaultPdfFileName), 'كشف'), testId: 'export-excel' },
+    { key: 'whatsapp', label: t('actions.whatsapp'), icon: MessageCircle, onClick: handleShareWhatsApp, testId: 'statement-whatsapp' },
+    ...(documentStatus === 'CONFIRMED' || documentStatus === 'DRAFT'
+      ? [{ key: 'telegram', label: documentStatus === 'DRAFT' ? t('actions.sendTelegramDraft') : t('actions.sendTelegram'), icon: Send, disabled: telegramBusy, onClick: () => void handleSendTelegram(), testId: 'statement-telegram' }]
+      : []),
+  ] : [];
+  const picker = (
+    <StatementInvoicePicker
+      showAmount={canSeeAmountsOf}
+      rows={filteredInvoices}
+      loading={allInvoicesLoading || (serverSearchLoading && filteredInvoices.length === 0)}
+      search={searchId}
+      onSearch={(value) => { setSearchId(value); lastInvoiceStatementSearchTerm = value; }}
+      onSubmit={(e) => void handleSearch(e)}
+      onPick={openStatement}
+      currentId={currentId}
+    />
+  );
 
   if (apiLoading && id) {
     return (
@@ -697,8 +691,22 @@ export const InvoiceStatement = () => {
     );
   }
 
+  const statusBadge = documentStatus === 'DRAFT' ? ['view.draft', 'bg-amber-100 text-amber-900'] : documentStatus === 'CONFIRMED' ? ['statusBar.confirmedBadge', 'bg-emerald-100 text-emerald-900'] : ['view.voided', 'bg-slate-200 text-slate-700'];
+  const amountsToggle: RowActionItem[] = canSeeAmounts
+    ? [{ key: 'amounts', label: t(amountsHidden ? 'actions.showAmounts' : 'actions.hideAmounts'), icon: amountsHidden ? Eye : EyeOff, onClick: () => setAmountsHidden((value) => !value), testId: 'statement-amounts' }]
+    : [];
+  const moreItems: RowActionItem[] = [
+    ...amountsToggle,
+    ...(documentStatus === 'DRAFT'
+      ? [{ key: 'delete', label: t('statusBar.deleteDraft'), icon: Trash2, danger: true, disabled: invoiceActionBusy, onClick: () => void handleStatementDeleteDraft() }]
+      : documentStatus === 'CONFIRMED'
+        ? [{ key: 'void', label: t('statusBar.voidInvoice'), icon: Ban, danger: true, disabled: invoiceActionBusy, onClick: () => void handleStatementVoid() }]
+        : []),
+  ];
+  const canEdit = (documentStatus === 'DRAFT' || (documentStatus === 'CONFIRMED' && invoice?.type === 'sale')) && Boolean(draftEditPath);
+
   return (
-    <div className="max-w-6xl mx-auto space-y-6 print:m-0 print:p-0 print:max-w-none">
+    <div className="mx-auto w-full max-w-7xl space-y-3.5">
       <A4PreviewModal
         open={previewOpen}
         title={t('preview.title')}
@@ -710,525 +718,116 @@ export const InvoiceStatement = () => {
         onPrinted={() => setPreviewOpen(false)}
         onExported={() => setPreviewOpen(false)}
       />
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 print:hidden border-b border-slate-200 pb-4">
-        <div className="flex items-center gap-4">
-          <button onClick={() => navigate(-1)} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">
-            <ArrowRight className="w-5 h-5" />
-          </button>
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900">{t('page.title')}</h2>
-            <p className="text-slate-500 mt-1">{t('page.subtitle')}</p>
-          </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" onClick={() => navigate(-1)} aria-label={t('notFound.back')} className="shrink-0 rounded-[9px] border border-[#E5E3EB] bg-white p-2.5 text-[#68657A] transition hover:bg-[#F8F8FA]">
+          <ArrowRight className="h-5 w-5 ltr:rotate-180" />
+        </button>
+        <div className="min-w-0 flex-1">
+          <h2 className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xl font-bold leading-tight text-[#242333] sm:text-2xl">
+            <span>{t(invoice ? (invoice.type === 'purchase' ? 'view.titlePurchase' : 'view.titleSale') : 'view.title')}</span>
+            {invoice && <bdi dir="ltr" className="whitespace-nowrap text-[#54349A]">{displayStoredInvoiceNo(invoice.invoiceNumber)}</bdi>}
+            {invoice && <span data-testid="statement-status" className={`rounded-md px-2.5 py-0.5 text-sm font-bold ${statusBadge[1]}`}>{t(statusBadge[0])}</span>}
+          </h2>
+          {invoice && (
+            <p className="mt-0.5 break-words text-sm text-[#68657A]">
+              <bdi className="text-base font-bold text-[#242333]">{partyName}</bdi> · <bdi dir="ltr">{invoice.date}</bdi>{invoice.warehouse && <> · <bdi>{invoice.warehouse}</bdi></>}
+            </p>
+          )}
         </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <form onSubmit={handleSearch} className="flex bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden text-sm">
-            <input type="text" placeholder={t('search.placeholder')} value={searchId} onChange={(e) => { setSearchId(e.target.value); lastInvoiceStatementSearchTerm = e.target.value; }} className="px-3 py-2 w-48 outline-none" />
-            <button type="submit" className="bg-slate-100 hover:bg-slate-200 px-3 text-slate-700 font-medium border-r border-slate-200 transition">{t('search.submit')}</button>
-          </form>
-
-          <button onClick={handleShareWhatsApp} disabled={!invoice} className="bg-emerald-50 text-emerald-700 border border-emerald-200 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-100 transition shadow-sm font-medium disabled:opacity-50">
-            <Share2 className="w-4 h-4" />
-            <span className="hidden sm:inline">{t('actions.share')}</span>
-          </button>
-          {documentStatus === 'CONFIRMED' || documentStatus === 'DRAFT' ? (
-            <TelegramSendButton
-              size="toolbar"
-              label={documentStatus === 'DRAFT' ? t('actions.sendTelegramDraft') : t('actions.sendTelegram')}
-              busy={telegramBusy}
-              disabled={!invoice}
-              onClick={handleSendTelegram}
-            />
-          ) : null}
-          <button
-            type="button"
-            onClick={() => setHideFinancialColumns((value) => !value)}
-            className={`border px-4 py-2 rounded-lg flex items-center gap-2 transition shadow-sm font-medium ${
-              hideFinancialColumns
-                ? 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
-                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            <span className="hidden sm:inline">{hideFinancialColumns ? t('actions.showAmounts') : t('actions.hideAmounts')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleExportPdf()}
-            disabled={!invoice || exportingPdf}
-            className="bg-white text-slate-700 border border-slate-200 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition shadow-sm font-medium disabled:opacity-50"
-          >
-            <FileText className="w-4 h-4" />
-            <span className="hidden sm:inline">{exportingPdf ? t('actions.exporting') : 'PDF'}</span>
-          </button>
-          <ExportExcelButton disabled={!invoice} onExport={() => exportHtmlToExcel(buildA4Html(), pdfFileStem(defaultPdfFileName), 'كشف')} className="bg-white text-emerald-700 border border-emerald-600 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-50 transition shadow-sm font-medium disabled:opacity-50" />
-          <button onClick={handlePrint} disabled={!invoice} className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition shadow-sm font-medium disabled:opacity-50">
-            <Printer className="w-4 h-4" />
-            <span className="hidden sm:inline">{printing ? t('actions.printing') : t('actions.print')}</span>
-          </button>
-        </div>
-      </div>
-
-      <section className="print:hidden">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-bold text-slate-900">{t('allInvoices.title')}</h3>
-            <span className="text-xs text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full" data-testid="invoice-statement-limit-hint">
-              آخر 500، استخدم البحث للأقدم
-            </span>
-          </div>
-          <span className="text-xs text-slate-500">{t('allInvoices.resultCount', { count: filteredInvoices.length })}</span>
-        </div>
-        <div className="overflow-x-auto">
-        <table className="w-full text-sm bg-transparent">
-          <thead className="text-slate-600 border-b border-slate-200">
-            <tr>
-              <th className="px-2 py-2 text-right">{t('allInvoices.colType')}</th>
-              <th className="px-2 py-2 text-right">{t('allInvoices.colInvoiceNo')}</th>
-              <th className="px-2 py-2 text-right">{t('allInvoices.colDate')}</th>
-              <th className="px-2 py-2 text-right">{t('allInvoices.colParty')}</th>
-              <th className="px-2 py-2 text-right">{t('allInvoices.colTotal')}</th>
-              <th className="px-2 py-2 text-right">{t('allInvoices.colAction')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {allInvoicesLoading || (serverSearchLoading && filteredInvoices.length === 0) ? (
-              <tr>
-                <td colSpan={6} className="px-2 py-6 text-center text-slate-400">{t('allInvoices.loading')}</td>
-              </tr>
-            ) : filteredInvoices.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="px-2 py-6 text-center text-slate-400">{t('allInvoices.noResults')}</td>
-              </tr>
-            ) : (
-              filteredInvoices.map((row) => (
-                <tr key={row.id} className="border-b border-slate-100">
-                  <td className="px-2 py-2">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold ${row.invoiceType === 'sale' ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'}`}>
-                      {row.invoiceType === 'sale' ? t('allInvoices.typeSale') : t('allInvoices.typePurchase')}
-                    </span>
-                  </td>
-                  <td className="px-2 py-2 font-mono">{row.invoiceNo || '—'}</td>
-                  <td className="px-2 py-2">{row.invoiceDate || '—'}</td>
-                  <td className="px-2 py-2">{row.partyName || '—'}</td>
-                  <td className="px-2 py-2 font-mono">{formatMoney(row.totalAmount || 0, row.currencyCode || 'USD')}</td>
-                  <td className="px-2 py-2">
-                    <button
-                      onClick={() => navigate(`/invoices/statement/${row.id}`)}
-                      className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold"
-                    >
-                      {t('allInvoices.viewStatement')}
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-        </div>
-      </section>
-
-      {invoice ? (
-        <>
-          <div
-            className="print:hidden rounded-xl border border-slate-200 bg-amber-50/40 px-4 py-3 flex flex-wrap items-center gap-3 justify-between mb-4 shadow-sm"
-            dir="rtl"
-          >
-            <div className="flex flex-wrap items-center gap-2 text-sm text-slate-800">
-              <span className="font-bold text-slate-600">{t('statusBar.actionsLabel')}</span>
-              {documentStatus === 'DRAFT' ? (
-                <span className="text-xs text-amber-900 bg-amber-100 px-2 py-0.5 rounded font-bold">{t('statusBar.draftBadge')}</span>
-              ) : null}
-              {documentStatus === 'CONFIRMED' ? (
-                <span className="text-xs text-emerald-900 bg-emerald-100 px-2 py-0.5 rounded font-bold">{t('statusBar.confirmedBadge')}</span>
-              ) : null}
-              {documentStatus === 'VOIDED' ? (
-                <span className="text-xs text-slate-700 bg-slate-200 px-2 py-0.5 rounded font-bold">{t('statusBar.voidedBadge')}</span>
-              ) : null}
-            </div>
-            <div className="flex flex-wrap gap-2 justify-end">
-              {(documentStatus === 'DRAFT' || (documentStatus === 'CONFIRMED' && invoice.type === 'sale')) && draftEditPath ? (
-                <Link
-                  to={draftEditPath}
-                  className="text-amber-900 font-bold bg-amber-100 px-3 py-2 rounded-lg hover:bg-amber-200 transition text-sm"
-                >
-                  {documentStatus === 'DRAFT' ? t('statusBar.editDraft') : t('statusBar.editInvoice')}
-                </Link>
-              ) : null}
-              {documentStatus === 'DRAFT' && Number(invoice.paidAmount ?? 0) > 1e-4 ? (
-                <select
-                  value={confirmCashboxId}
-                  onChange={(e) => setConfirmCashboxId(e.target.value)}
-                  className="bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-indigo-500"
-                >
-                  <option value="">{t('statusBar.chooseCashboxOption')}</option>
-                  {cashboxOptions.map((box) => (
-                    <option key={box.id} value={box.id}>
-                      {box.name} ({box.code})
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-              {documentStatus === 'DRAFT' ? (
+        {invoice && (
+          <div className="flex w-full items-center gap-2 lg:w-auto">
+            <RowActionsMenu
+              testId="statement-share-menu"
+              ariaLabel={t('actions.shareMenu')}
+              label={<>{exportingPdf ? t('actions.exporting') : telegramBusy ? t('actions.sending') : t('actions.shareMenu')} <ChevronDown className="h-4 w-4" /></>}
+              header={(
                 <>
-                  <button
-                    type="button"
-                    disabled={invoiceActionBusy}
-                    onClick={() => void handleStatementConfirmDraft()}
-                    className="text-white font-bold bg-indigo-600 px-3 py-2 rounded-lg hover:bg-indigo-700 transition text-sm disabled:opacity-50"
-                  >
-                    {t('statusBar.confirmInvoice')}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={invoiceActionBusy}
-                    onClick={() => void handleStatementDeleteDraft()}
-                    className="text-rose-900 font-bold bg-rose-100 px-3 py-2 rounded-lg hover:bg-rose-200 transition text-sm disabled:opacity-50"
-                  >
-                    {t('statusBar.deleteDraft')}
-                  </button>
-                </>
-              ) : null}
-              {documentStatus === 'CONFIRMED' ? (
-                <button
-                  type="button"
-                  disabled={invoiceActionBusy}
-                  onClick={() => void handleStatementVoid()}
-                  className="text-slate-900 font-bold bg-slate-200 px-3 py-2 rounded-lg hover:bg-slate-300 transition text-sm disabled:opacity-50"
-                >
-                  {t('statusBar.voidInvoice')}
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="bg-white p-8 rounded-xl border border-slate-200 shadow-sm print:border-none print:shadow-none print:p-0 print:text-[11px]" dir="rtl">
-          <header className="flex justify-between items-start border-b-2 border-slate-900 pb-5 mb-5">
-            <div className="flex items-start gap-4">
-              <div className="w-14 h-14 rounded-lg bg-slate-900 text-white flex items-center justify-center font-black text-xl">ERP</div>
-              <div>
-                <h1 className="text-2xl font-black text-slate-950">{AR_INVOICE_STATEMENT.printTitle}</h1>
-                <p className="text-sm text-slate-600">{AR_INVOICE_STATEMENT.printSubtitle}</p>
-              </div>
-            </div>
-            <div className="text-right space-y-1">
-              <QRCodeSVG value={hideFinancialColumns ? `INV:${invoice.id}` : `INV:${invoice.id}|AMT:${invoice.totalAmount}`} size={68} level="M" />
-              <p className="text-xs font-mono text-slate-500">{displayStoredInvoiceNo(invoice.invoiceNumber)}</p>
-            </div>
-          </header>
-
-          <section className="mb-4 text-sm">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 pb-2">
-              <InfoBox label={AR_INVOICE_STATEMENT.customerSupplier} value={partyName} />
-              <InfoBox label={AR_INVOICE_STATEMENT.serialInvoiceNo} value={displayStoredInvoiceNo(invoice.invoiceNumber)} />
-              <InfoBox label={AR_INVOICE_STATEMENT.date} value={invoice.date} />
-              <InfoBox label={AR_INVOICE_STATEMENT.currency} value={currency} />
-              <InfoBox label={AR_INVOICE_STATEMENT.warehouse} value={invoice.warehouse || '-'} />
-              <InfoBox label={t('info.documentStatus')} value={arDocumentStatus(documentStatus)} />
-              {!hideFinancialColumns && (
-                <>
-                  <InfoBox
-                    label={t('info.exchangeRateToUsd')}
-                    value={currency === 'USD' ? '1' : exchangeRateToUsd > 0 ? formatRate(exchangeRateToUsd) : '—'}
-                  />
-                  <InfoBox label={t('info.paymentStatus')} value={arInvoicePaymentStatusCode(paymentCode)} />
-                  <InfoBox label={AR_INVOICE_STATEMENT.saleTerms} value={arSaleTermsFromInvoice(invoice)} />
+                  <span className="block font-bold text-[#242333]"><bdi dir="ltr">{displayStoredInvoiceNo(invoice.invoiceNumber)}</bdi> · <bdi>{partyName}</bdi></span>
+                  <span className={hideFinancialColumns ? 'font-bold text-amber-800' : ''}>{t(hideFinancialColumns ? 'share.withoutAmounts' : 'share.withAmounts')}</span>
                 </>
               )}
-            </div>
-            {invoice.notes?.trim() ? (
-              <div className="mt-2 border border-slate-200 bg-slate-50 rounded-lg px-3 py-2 text-xs text-slate-700">
-                <span className="font-bold text-slate-600">{AR_INVOICE_STATEMENT.notes}:</span> {invoice.notes.trim()}
-              </div>
-            ) : null}
-          </section>
+              items={shareItems}
+            />
+            {canEdit && <Link to={draftEditPath!} aria-label={t(documentStatus === 'DRAFT' ? 'statusBar.editDraft' : 'statusBar.editInvoice')} className={`${SECONDARY_BTN} flex-1 lg:flex-none`}><Pencil className="h-4 w-4" /> {t('view.edit')}</Link>}
+            <button type="button" data-testid="statement-pick" onClick={() => setPickerOpen(true)} aria-label={t('picker.open')} title={t('picker.open')} className={`${SECONDARY_BTN} ${canEdit ? '' : 'flex-1 lg:flex-none'}`}>
+              <ListFilter className="h-4 w-4" /> <span className={canEdit ? 'hidden sm:inline' : ''}>{t('picker.open')}</span>
+            </button>
+            {moreItems.length > 0 && <RowActionsMenu testId="statement-more" ariaLabel={t('statusBar.actionsLabel')} items={moreItems} />}
+          </div>
+        )}
+      </div>
 
-          {notesEditable && (
-            <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-slate-500">ملاحظات الأسطر (مثل رقم موديل القص) تظهر في الفاتورة المطبوعة وتُحفظ حتى بعد الاعتماد.</span>
-              <button type="button" disabled={savingNotes || !changedNotes.length} onClick={() => void handleSaveLineNotes()}
-                className="rounded-lg bg-indigo-700 px-3 py-1.5 font-bold text-white disabled:opacity-40">{savingNotes ? 'جارٍ الحفظ…' : `حفظ الملاحظات${changedNotes.length ? ` (${changedNotes.length})` : ''}`}</button>
-            </div>
-          )}
-          <section className="mb-6">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-900 text-white">
-                  <th className="p-2 border border-slate-700">{AR_INVOICE_STATEMENT.fabricMaterial}</th>
-                  <th className="p-2 border border-slate-700">{AR_INVOICE_STATEMENT.design}</th>
-                  <th className="p-2 border border-slate-700">{AR_INVOICE_STATEMENT.rollNo}</th>
-                  <th className="p-2 border border-slate-700">{AR_INVOICE_STATEMENT.barcode}</th>
-                  <th className="p-2 border border-slate-700">{AR_INVOICE_STATEMENT.colorCode}</th>
-                  <th className="p-2 border border-slate-700">{AR_INVOICE_STATEMENT.colorName}</th>
-                  <th className="p-2 border border-slate-700 text-right">{AR_INVOICE_STATEMENT.meters}</th>
-                  <th className="p-2 border border-slate-700 text-right">{AR_INVOICE_STATEMENT.kg}</th>
-                  {!hideFinancialColumns && <th className="p-2 border border-slate-700 text-right">{AR_INVOICE_STATEMENT.pricePerM}</th>}
-                  {!hideFinancialColumns && <th className="p-2 border border-slate-700 text-right">{AR_INVOICE_STATEMENT.total}</th>}
-                  <th className="p-2 border border-slate-700 min-w-[160px]">ملاحظات</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rowsByGroup.map(({ group, rows }) => (
-                  <React.Fragment key={`${group.materialName}-${group.designCode}-${group.unit}-${group.pricePerMeter}`}>
-                    <tr className="bg-slate-100">
-                      <td colSpan={hideFinancialColumns ? 9 : 11} className="p-2 border border-slate-300 font-black">
-                        {group.materialName} | {group.designCode} | {t('groupHeader.colorsCount', { count: group.colorCount })}
-                      </td>
-                    </tr>
-                    {rows.map((item, index) => {
-                      const returned = isLineReturned(item.returnedQuantity);
-                      return (
-                      <tr key={`${item.rollNumber || item.barcode || index}`} className={returned ? 'bg-rose-50 text-rose-700' : 'odd:bg-white even:bg-slate-50'}>
-                        <td className="p-2 border border-slate-200 font-medium">
-                          {item.materialName || item.fabricName || 'غير محدد'}
-                          {returned && <span className="ml-1 text-[10px] font-black">({t('returnBadge.returned')})</span>}
-                        </td>
-                        <td className="p-2 border border-slate-200 font-mono">{item.designCode || 'غير محدد'}</td>
-                        <td className="p-2 border border-slate-200 font-mono">{item.rollNo || item.rollNumber || '-'}</td>
-                        <td className="p-2 border border-slate-200 font-mono">{item.barcode || '-'}</td>
-                        <td className="p-2 border border-slate-200 font-mono">{item.colorCode || '-'}</td>
-                        <td className="p-2 border border-slate-200">{item.colorName || '-'}</td>
-                        <td className="p-2 border border-slate-200 text-right font-mono">{formatNumber(statementQuantity(item).meters)}</td>
-                        <td className="p-2 border border-slate-200 text-right font-mono">{formatNumber(statementQuantity(item).kg)}</td>
-                        {!hideFinancialColumns && <td className="p-2 border border-slate-200 text-right font-mono">{formatMoney(item.unitPrice, currency)}</td>}
-                        {!hideFinancialColumns && <td className="p-2 border border-slate-200 text-right font-bold font-mono">{formatMoney(item.total, currency)}</td>}
-                        <td className="p-1 border border-slate-200">
-                          {item.lineId && notesEditable ? (
-                            <input
-                              type="text" maxLength={300} dir="auto" aria-label={`ملاحظة ${item.barcode ?? ''}`} placeholder="مثل: موديل القص"
-                              value={noteDraft[item.lineId] ?? item.note ?? ''}
-                              onChange={(e) => setNoteDraft((d) => ({ ...d, [item.lineId as string]: e.target.value }))}
-                              className="w-full rounded border border-slate-200 px-1.5 py-1 text-xs"
-                            />
-                          ) : (item.note || '')}
-                        </td>
-                      </tr>
-                      );
-                    })}
-                    <tr className="bg-indigo-50 text-indigo-950 font-black">
-                      <td colSpan={hideFinancialColumns ? 5 : 6} className="p-2 border border-indigo-100 text-right">
-                        <div>{AR_INVOICE_STATEMENT.subtotalRow}</div>
-                        <div className="font-normal text-[11px] mt-0.5">
-                          {t('returnBadge.soldReturnedNet', { sold: group.rollCount, returned: group.returnedRollCount, net: group.netRollCount })}
-                        </div>
-                      </td>
-                      <td className="p-2 border border-indigo-100 text-right font-mono">
-                        {formatNumber(group.netMeters)}
-                        {group.returnedMeters > 0 && (
-                          <div className="font-normal text-[10px] text-rose-600">
-                            {t('returnBadge.grossMinusReturned', { gross: formatNumber(group.totalMeters), returned: formatNumber(group.returnedMeters) })}
-                          </div>
-                        )}
-                      </td>
-                      <td className="p-2 border border-indigo-100 text-right font-mono">
-                        {formatNumber(group.netKg ?? group.totalKg)}
-                        {(group.returnedKg ?? 0) > 0 && (
-                          <div className="font-normal text-[10px] text-rose-600">
-                            {t('returnBadge.grossMinusReturned', { gross: formatNumber(group.totalKg), returned: formatNumber(group.returnedKg ?? 0) })}
-                          </div>
-                        )}
-                      </td>
-                      <td className="p-2 border border-indigo-100 text-right font-mono">{t('groupHeader.rollsCount', { count: group.rollCount })}</td>
-                      {!hideFinancialColumns && <td className="p-2 border border-indigo-100 text-right font-mono">{formatMoney(group.totalAmount, currency)}</td>}
-                      <td className="p-2 border border-indigo-100" />
-                    </tr>
-                  </React.Fragment>
-                ))}
-                {invoice.items.length === 0 && (
-                  <tr>
-                    <td colSpan={hideFinancialColumns ? 9 : 11} className="p-6 text-center text-slate-500 bg-slate-50">{AR_INVOICE_STATEMENT.noInvoiceLines}</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </section>
-
-          <footer className="space-y-5">
-            <section>
-              <h3 className="text-lg font-black text-slate-950 mb-2">{AR_INVOICE_STATEMENT.invoicePackingSummary}</h3>
-              <table className="w-full text-right border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-100 text-slate-700">
-                    <th className="p-2 border border-slate-200">{t('packingSummary.colMaterial')}</th>
-                    <th className="p-2 border border-slate-200">{t('packingSummary.colDesignCode')}</th>
-                    <th className="p-2 border border-slate-200 text-right">{t('packingSummary.colColorsCount')}</th>
-                    <th className="p-2 border border-slate-200 text-right">{t('packingSummary.colRollsCount')}</th>
-                    <th className="p-2 border border-slate-200 text-right">{t('packingSummary.colTotalMeters')}</th>
-                    {!hideFinancialColumns && <th className="p-2 border border-slate-200 text-right">{summary.totals.soldKg > 0 ? 'السعر (للوحدة)' : t('packingSummary.colPricePerMeter')}</th>}
-                    {!hideFinancialColumns && <th className="p-2 border border-slate-200 text-right">{t('packingSummary.colTotal', { currency })}</th>}
-                    <th className="p-2 border border-slate-200 text-right">{t('packingSummary.colTotalWeight')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {summary.groups.map((group) => (
-                    <tr key={`${group.materialName}-${group.designCode}-${group.pricePerMeter}`}>
-                      <td className="p-2 border border-slate-200 font-bold">{group.materialName}</td>
-                      <td className="p-2 border border-slate-200 font-mono">{group.designCode}</td>
-                      <td className="p-2 border border-slate-200 text-right">{group.colorCount}</td>
-                      <td className="p-2 border border-slate-200 text-right">
-                        {group.netRollCount}
-                        {group.returnedRollCount > 0 && (
-                          <div className="font-normal text-[10px] text-rose-600">
-                            {t('returnBadge.soldReturnedNet', { sold: group.rollCount, returned: group.returnedRollCount, net: group.netRollCount })}
-                          </div>
-                        )}
-                      </td>
-                      <td className="p-2 border border-slate-200 text-right font-mono">
-                        {formatNumber(group.netMeters)}
-                        {group.returnedMeters > 0 && (
-                          <div className="font-normal text-[10px] text-rose-600">
-                            {t('returnBadge.grossMinusReturned', { gross: formatNumber(group.totalMeters), returned: formatNumber(group.returnedMeters) })}
-                          </div>
-                        )}
-                      </td>
-                      {!hideFinancialColumns && <td className="p-2 border border-slate-200 text-right font-mono">{formatMoney(group.pricePerMeter, currency)}{summary.totals.soldKg > 0 && <span className="text-[10px] text-slate-500" data-testid="price-unit"> / {group.unit === 'kg' ? 'كغ' : 'م'}</span>}</td>}
-                      {!hideFinancialColumns && <td className="p-2 border border-slate-200 text-right font-bold font-mono">{formatMoney(group.totalAmount, currency)}</td>}
-                      <td className="p-2 border border-slate-200 text-right font-mono">
-                        {formatNumber(group.netKg ?? group.totalKg)}
-                        {(group.returnedKg ?? 0) > 0 && (
-                          <div className="font-normal text-[10px] text-rose-600">
-                            {t('returnBadge.grossMinusReturned', { gross: formatNumber(group.totalKg), returned: formatNumber(group.returnedKg ?? 0) })}
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                  <tr className="bg-slate-900 text-white font-black">
-                    <td className="p-2 border border-slate-700" colSpan={3}>{AR_INVOICE_STATEMENT.grandTotals}</td>
-                    <td className="p-2 border border-slate-700 text-right">
-                      {summary.totals.netRollCount}
-                      {summary.totals.returnedRollCount > 0 && (
-                        <div className="font-normal text-[10px] text-rose-300">
-                          {t('returnBadge.soldReturnedNet', { sold: summary.totals.rollCount, returned: summary.totals.returnedRollCount, net: summary.totals.netRollCount })}
-                        </div>
-                      )}
-                    </td>
-                    <td className="p-2 border border-slate-700 text-right font-mono">
-                      {formatNumber(summary.totals.netMeters)}
-                      {summary.totals.returnedMeters > 0 && (
-                        <div className="font-normal text-[10px] text-rose-300">
-                          {t('returnBadge.grossMinusReturned', { gross: formatNumber(summary.totals.totalMeters), returned: formatNumber(summary.totals.returnedMeters) })}
-                        </div>
-                      )}
-                    </td>
-                    {!hideFinancialColumns && <td className="p-2 border border-slate-700 text-right">{t('packingSummary.groupsCount', { count: summary.totals.groupCount })}</td>}
-                    {!hideFinancialColumns && (
-                      <td className="p-2 border border-slate-700 text-right font-mono">
-                        {formatMoney(financialTotals?.subtotal ?? summary.totals.totalAmount, currency)}
-                      </td>
-                    )}
-                    <td className="p-2 border border-slate-700 text-right font-mono">
-                      {formatNumber(summary.totals.netKg ?? summary.totals.totalKg)}
-                      {(summary.totals.returnedKg ?? 0) > 0 && (
-                        <div className="font-normal text-[10px] text-rose-300">
-                          {t('returnBadge.grossMinusReturned', { gross: formatNumber(summary.totals.totalKg), returned: formatNumber(summary.totals.returnedKg ?? 0) })}
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </section>
-
-            {!hideFinancialColumns && financialTotals && (
-              <section className="rounded-lg border border-slate-200 bg-white p-4" dir="rtl">
-                <h3 className="text-lg font-black text-slate-950 mb-3">{t('amountsSummary.title')}</h3>
-                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm max-w-xl">
-                  {financialTotals.discount > 0 && (
-                    <div className="flex justify-between gap-4 border-b border-slate-100 pb-2">
-                      <dt className="text-slate-600">{t('amountsSummary.subtotalBeforeDiscount')}</dt>
-                      <dd className="font-mono font-bold">{formatMoney(financialTotals.subtotal, currency)}</dd>
-                    </div>
-                  )}
-                  {financialTotals.discount > 0 && (
-                    <div className="flex justify-between gap-4 border-b border-slate-100 pb-2">
-                      <dt className="text-slate-600">{t('amountsSummary.discount')}</dt>
-                      <dd className="font-mono font-bold text-rose-700">−{formatMoney(financialTotals.discount, currency)}</dd>
-                    </div>
-                  )}
-                  {financialTotals.tax > 0 && (
-                    <div className="flex justify-between gap-4 border-b border-slate-100 pb-2">
-                      <dt className="text-slate-600">{t('amountsSummary.tax')}</dt>
-                      <dd className="font-mono font-bold">{formatMoney(financialTotals.tax, currency)}</dd>
-                    </div>
-                  )}
-                  <div className="flex justify-between gap-4 border-b border-slate-200 pb-2">
-                    <dt className="font-black text-slate-900">{t('amountsSummary.finalTotal')}</dt>
-                    <dd className="font-mono font-black text-slate-900">{formatMoney(financialTotals.total, currency)}</dd>
-                  </div>
-                </dl>
-              </section>
-            )}
-
-            {!hideFinancialColumns && (
-              <section className="rounded-lg border border-slate-200 bg-slate-50 p-4" dir="rtl">
-                <h3 className="text-lg font-black text-slate-950 mb-3">{t('settlement.title')}</h3>
-                <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
-                  <div>
-                    <dt className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">{t('settlement.invoiceTotal')}</dt>
-                    <dd className="mt-1 font-mono font-black text-slate-900">{formatMoney(invoice.totalAmount, currency)}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">{t('settlement.paid')}</dt>
-                    <dd className="mt-1 font-mono font-black text-emerald-800">{formatMoney(invoice.paidAmount ?? 0, currency)}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">{t('settlement.remaining')}</dt>
-                    <dd className="mt-1 font-mono font-black text-amber-900">{formatMoney(invoice.remainingAmount ?? 0, currency)}</dd>
-                  </div>
-                  {currency !== 'USD' && (
-                    <>
-                      <div>
-                        <dt className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">{t('settlement.invoiceTotalUsd')}</dt>
-                        <dd className="mt-1 font-mono font-black text-slate-900">
-                          {totalAmountUsd != null ? formatMoney(totalAmountUsd, 'USD') : '—'}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">{t('settlement.paidUsd')}</dt>
-                        <dd className="mt-1 font-mono font-black text-emerald-800">
-                          {paidAmountUsd != null ? formatMoney(paidAmountUsd, 'USD') : '—'}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">{t('settlement.remainingUsd')}</dt>
-                        <dd className="mt-1 font-mono font-black text-amber-900">
-                          {remainingAmountUsd != null ? formatMoney(remainingAmountUsd, 'USD') : '—'}
-                        </dd>
-                      </div>
-                    </>
-                  )}
-                </dl>
-              </section>
-            )}
-
-            <section className="grid grid-cols-3 gap-4 pt-6">
-              <SignatureBox label={AR_INVOICE_STATEMENT.preparedBy} />
-              <SignatureBox label={AR_INVOICE_STATEMENT.deliveredBy} />
-              <SignatureBox label={AR_INVOICE_STATEMENT.receivedBy} />
-            </section>
-          </footer>
-        </div>
-        </>
-      ) : (
-        <div className="bg-white p-12 text-center rounded-xl border border-slate-200">
-          <FileText className="w-16 h-16 text-slate-300 mx-auto mb-4" />
-          <h3 className="text-xl font-bold text-slate-700 mb-2">{t('emptyState.title')}</h3>
-          <p className="text-slate-500">{t('emptyState.subtitle')}</p>
-        </div>
+      {pickerOpen && (
+        <StatementInvoiceDrawer onClose={() => setPickerOpen(false)}>
+          {picker}
+        </StatementInvoiceDrawer>
       )}
+      {!invoice && <section className={CARD}>{picker}</section>}
+
+      {invoice && financialTotals ? (
+        <>
+          {documentStatus === 'DRAFT' && (
+            <section data-testid="statement-draft" className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3">
+              <span className="min-w-0 flex-1 basis-48 text-sm font-bold text-amber-900">{t('view.draftHint')}</span>
+              {Number(invoice.paidAmount ?? 0) > 1e-4 && (
+                <select
+                  value={confirmCashboxId}
+                  aria-label={t('statusBar.chooseCashboxOption')}
+                  onChange={(e) => setConfirmCashboxId(e.target.value)}
+                  className="min-h-11 min-w-0 flex-1 rounded-[9px] border border-[#E5E3EB] bg-white px-3 text-sm text-[#242333] focus:border-[#54349A] focus:outline-none sm:flex-none"
+                >
+                  <option value="">{t('statusBar.chooseCashboxOption')}</option>
+                  {cashboxOptions.map((box) => <option key={box.id} value={box.id}>{box.name} ({box.code})</option>)}
+                </select>
+              )}
+              <button
+                type="button"
+                disabled={invoiceActionBusy}
+                onClick={() => void handleStatementConfirmDraft()}
+                className="min-h-11 flex-1 whitespace-nowrap rounded-[9px] bg-[#54349A] px-4 text-sm font-bold text-white transition hover:bg-[#462A84] disabled:opacity-50 sm:flex-none"
+              >
+                {t('statusBar.confirmInvoice')}
+              </button>
+            </section>
+          )}
+
+          <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+            {/* على الموبايل يسبق الملخص الأتواب كي لا يُدفن تحت قائمة طويلة */}
+            <div className="min-w-0 space-y-3.5 lg:order-2">
+              {!hideFinancialColumns && (
+                <StatementFinancialCard
+                  invoice={invoice}
+                  currency={currency}
+                  paymentCode={paymentCode}
+                  amounts={{ ...financialTotals, totalUsd: totalAmountUsd, paidUsd: paidAmountUsd, remainingUsd: remainingAmountUsd, exchangeRateToUsd }}
+                />
+              )}
+              {amountsHidden && canSeeAmounts && <StatementAmountsHidden onShow={() => setAmountsHidden(false)} />}
+              <StatementMaterials summary={summary} currency={currency} showAmounts={!hideFinancialColumns} />
+            </div>
+            <div className="min-w-0 space-y-3.5">
+              {invoice.notes?.trim() && (
+                <p data-testid="statement-invoice-notes" className={`${CARD} whitespace-pre-line break-words text-sm text-[#242333]`}><span className="font-bold text-[#68657A]">{t('view.invoiceNotes')}:</span> {invoice.notes.trim()}</p>
+              )}
+              <StatementRolls
+                groups={rowsByGroup}
+                currency={currency}
+                showAmounts={!hideFinancialColumns}
+                noteOf={(line) => (line.lineId ? noteDraft[line.lineId] : undefined) ?? line.note ?? ''}
+                onNote={notesEditable ? (line, value) => setNoteDraft((draft) => ({ ...draft, [line.lineId as string]: value })) : undefined}
+              />
+              {changedNotes.length > 0 && (
+                <div data-testid="statement-notes-bar" className="sticky bottom-3 z-30 flex items-center gap-3 rounded-xl border border-[#D9CEF0] bg-[#F1EDFA] p-3 shadow-lg">
+                  <span className="min-w-0 flex-1 text-sm font-bold text-[#54349A]">{t('notes.hint')}</span>
+                  <button type="button" disabled={savingNotes} onClick={() => void handleSaveLineNotes()} className="min-h-11 shrink-0 rounded-[9px] bg-[#54349A] px-4 text-sm font-bold text-white disabled:opacity-50">
+                    {savingNotes ? t('notes.saving') : t('notes.save', { n: changedNotes.length })}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 };
-
-const InfoBox = ({ label, value }: { label: string; value: string }) => (
-  <div className="border border-slate-200 bg-slate-50 px-3 py-2 rounded-lg min-w-0">
-    <div className="text-[10px] font-bold text-slate-500 tracking-wide">{label}</div>
-    <div className="mt-0.5 font-bold text-slate-900 text-xs break-words">{value}</div>
-  </div>
-);
-
-const SignatureBox = ({ label }: { label: string }) => (
-  <div className="border-t-2 border-slate-900 pt-2 min-h-16">
-    <div className="text-xs font-black text-slate-700">{label}</div>
-  </div>
-);

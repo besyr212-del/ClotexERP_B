@@ -28,6 +28,8 @@ const targetRefOf = (key: string) => {
   return { customerOrderId: order || null, customerOrderLineId: line || null };
 };
 
+const fmtFigure = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+
 export function ExternalManufacturingLifecycle({ jobId, receiving = false, initialTab }: { jobId: string; receiving?: boolean; initialTab?: 'quality' }) {
   const { defaultCurrency } = useDefaultCurrency();
   const branchLock = useBranchPricingCurrency();
@@ -123,7 +125,6 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   const typedLines = data.lines as Array<(typeof data.lines)[number] & { sent_entry_basis?: string; entry_basis?: string }>;
   const isKgJob = (data.job as { qty_unit?: string }).qty_unit === 'KG'
     || (typedLines.length > 0 && typedLines.every((l) => l.sent_entry_basis === 'WEIGHT' || l.entry_basis === 'WEIGHT'));
-  const unitSuffix = isKgJob ? ' كغ' : lifecycleT('lifecycle.meterSuffix');
   const sent = data.lines.reduce((n, l) => n + Number(l.sent_length_m), 0);
   const legacyAggregate = data.legacyMode && data.legacy.length > 0;
   const received = legacyAggregate ? data.legacy.reduce((n, r) => n + Number(r.returned_length_m), 0) : data.lines.reduce((n, l) => n + Number(l.returned_m), 0);
@@ -131,6 +132,9 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   const excess = data.lines.reduce((n, l) => n + Number(l.excess_m), 0);
   const defective = data.batches.flatMap(b => b.lines).filter(l => l.defective).reduce((n, l) => n + Number(l.length_m), 0);
   const open = !data.job.lifecycle_closed_at && data.job.document_status === 'CONFIRMED' && !data.legacyMode;
+  /** ما لم يرجع بعد، بعد طرح النقص المعتمد وإضافة الزيادة المعتمدة. */
+  const difference = Math.max(0, sent + excess - received - shortage);
+  const figureUnit = lifecycleT(isKgJob ? 'figures.kg' : 'meterAbbr');
   const receivedKg = data.batches.flatMap(b => b.lines).reduce((n, l) => n + (Number(l.weight_kg) || 0), 0);
   const remainingTotal = Math.round(data.lines.reduce((n, l) => n + remaining(l), 0) * 1000) / 1000;
   // الاستلام بمرجع الكمية الإجمالية: لا اختيار لبكرة مرسلة. تظهر قوائم الخامة/الأوردر فقط عند تعدّدها في المهمة.
@@ -159,9 +163,21 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
       {data.legacy.map(r => <p key={r.id}>{fmtDateTime(new Date(r.received_at))} — {r.result_roll_barcode} — {r.returned_length_m}{lifecycleT('lifecycle.meterWeightSeparator')}{r.returned_weight_kg ?? lifecycleT('lifecycle.unknown')}{lifecycleT('lifecycle.kgSeparator')}{r.destination_warehouse_name} — {r.notes}</p>)}
       {!legacyAggregate && data.lines.filter(l => l.line_status === 'RECEIVED').map(l => <p key={l.id}>{l.sent_barcode} ← {l.new_barcode || l.barcode} — {l.returned_m}{lifecycleT('lifecycle.metersSeparator')}{l.received_at ? fmtDateTime(new Date(l.received_at)) : lifecycleT('lifecycle.unknown')} — {l.receipt_notes}</p>)}
     </div>}
-    <p>{isKgJob
-      ? `المرسل: ${sent.toFixed(3)} كغ — المستلم: ${received.toFixed(3)} كغ — المتبقي: ${Math.max(0, sent + excess - received - shortage).toFixed(3)} كغ — النقص المعتمد: ${shortage.toFixed(3)} كغ — الزيادة المعتمدة: ${excess.toFixed(3)} كغ — المعيب المستلم: ${data.legacyMode ? lifecycleT('lifecycle.unknown') : defective.toFixed(3)} كغ`
-      : `${lifecycleT('lifecycle.sentPrefix')}${sent.toFixed(3)}${lifecycleT('lifecycle.receivedPrefix')}${received.toFixed(3)}${lifecycleT('lifecycle.remainingPrefix')}${Math.max(0, sent + excess - received - shortage).toFixed(3)}${lifecycleT('lifecycle.shortagePrefix')}${shortage.toFixed(3)}${lifecycleT('lifecycle.excessPrefix')}${excess.toFixed(3)}${lifecycleT('lifecycle.defectivePrefix')}${data.legacyMode ? lifecycleT('lifecycle.unknown') : defective.toFixed(3)}${unitSuffix}`}</p>
+    <dl data-testid="job-figures" className="grid grid-cols-3 gap-2 rounded-xl bg-[#F8F8FA] p-3">
+      {([['sent', sent, 'text-[#242333]'], ['received', received, 'text-emerald-700'], ['difference', difference, difference > 0.0005 ? 'text-rose-700' : 'text-[#242333]']] as const).map(([key, value, tone]) => (
+        <div key={key} data-testid={`job-figure-${key}`} className="min-w-0">
+          <dt className="text-[13px] font-bold text-[#68657A]">{lifecycleT(`figures.${key}`)}</dt>
+          <dd className={`break-words text-lg font-extrabold leading-tight sm:text-2xl ${tone}`}><bdi dir="ltr" className="tabular-nums">{fmtFigure(value)}</bdi> <span className="text-sm">{figureUnit}</span></dd>
+        </div>
+      ))}
+      {(shortage > 0 || excess > 0 || defective > 0) && (
+        <div className="col-span-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-[#E5E3EB] pt-2 text-sm text-[#68657A]">
+          {([['shortage', shortage], ['excess', excess], ['defective', defective]] as const).filter(([, value]) => value > 0).map(([key, value]) => (
+            <span key={key}>{lifecycleT(`figures.${key}`)}: <bdi dir="ltr" className="font-bold text-[#242333]">{fmtFigure(value)}</bdi> {figureUnit}</span>
+          ))}
+        </div>
+      )}
+    </dl>
     <p>{data.legacyMode ? lifecycleT(`status.${data.job.document_status.toLowerCase()}`) : data.job.lifecycle_closed_at ? lifecycleT('lifecycle.closed') : lifecycleT('lifecycle.open')} — {(() => {
       const bs = data.job.billing_status;
       const inv = data.job.billed_invoice_no;
