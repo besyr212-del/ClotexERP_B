@@ -60,12 +60,16 @@ const BLOCKED_INSPECTION_DISPOSITIONS = new Set([
 ]);
 
 /**
- * الوزن المسجّل (الفعلي أو المحسوب) لتوب الوزن بالكيلو فقط — لا يُستعمل length_m ككيلو أبداً.
- * يعيد null إذا لم يوجد وزن مسجّل (> 0).
+ * الوزن المسجّل لتوب الوزن بالكيلو حسب قاعدة النظام (saleUnit.ts):
+ * actual_weight_kg ثم calculated_weight_kg ثم length_m لتوب WEIGHT.
+ * يعيد null فقط إذا كانت كل القيم الثلاث فارغة أو صفراً.
  */
 export function getRollWeightKg(roll: FabricRollDto | Record<string, unknown>): number | null {
   const r = roll as Record<string, unknown>;
-  for (const raw of [r.actual_weight_kg, r.actualWeightKg, r.calculated_weight_kg, r.calculatedWeightKg]) {
+  const candidates = r.entry_basis === 'WEIGHT'
+    ? [r.actual_weight_kg, r.actualWeightKg, r.calculated_weight_kg, r.calculatedWeightKg, r.length_m, r.lengthM]
+    : [r.actual_weight_kg, r.actualWeightKg, r.calculated_weight_kg, r.calculatedWeightKg];
+  for (const raw of candidates) {
     if (raw == null || String(raw).trim() === '') continue;
     const n = typeof raw === 'number' ? raw : Number(String(raw).replace(',', '.'));
     if (Number.isFinite(n) && n > LEN_EPS) return n;
@@ -109,8 +113,7 @@ export interface RollAvailabilitySummary {
 
 /**
  * مصدر التوفر الموحّد على العميل (يطابق inventoryAvailabilityService على الخادم):
- * الفعلي = AVAILABLE + RESERVED غير الموقوفة؛ المحجوز = RESERVED؛ المتاح = AVAILABLE.
- * أتواب الوزن بالكيلو لا تدخل الأمتار ولا يُستعمل length_m ككيلو أبداً (إن لم يُسجّل وزن تُحسب بالعدد وكميتها 0 كغ).
+ * الفعلي = AVAILABLE + RESERVED بطول موجب؛ المحجوز = RESERVED؛ المتاح = AVAILABLE. أتواب الوزن بالكيلو لا تدخل الأمتار.
  */
 export function summarizeRollAvailability(rolls: Array<FabricRollDto | Record<string, unknown>>): RollAvailabilitySummary {
   const out: RollAvailabilitySummary = {
@@ -119,18 +122,15 @@ export function summarizeRollAvailability(rolls: Array<FabricRollDto | Record<st
   for (const roll of rolls) {
     const st = rollStatus(roll);
     if (st !== 'AVAILABLE' && st !== 'RESERVED') continue;
-    if (isRollHeld(roll)) continue;
     const r = roll as Record<string, unknown>;
     const weight = r.entry_basis === 'WEIGHT';
+    const q = weight
+      ? Number(r.actual_weight_kg ?? r.calculated_weight_kg ?? r.length_m ?? 0) || 0
+      : getRollLengthMeters(roll);
+    if (q <= LEN_EPS) continue;
+    const bucket = weight ? out.kg : out.meters;
     const keys: Array<'physical' | 'reserved' | 'available'> = st === 'RESERVED' ? ['physical', 'reserved'] : ['physical', 'available'];
-    if (weight) {
-      const kg = getRollWeightKg(roll) ?? 0;
-      for (const k of keys) { out.rolls[k] += 1; out.kg[k] += kg; }
-    } else {
-      const m = getRollLengthMeters(roll);
-      if (m <= LEN_EPS) continue;
-      for (const k of keys) { out.rolls[k] += 1; out.meters[k] += m; }
-    }
+    for (const k of keys) { out.rolls[k] += 1; bucket[k] += q; }
   }
   return out;
 }

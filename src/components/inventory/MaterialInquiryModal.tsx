@@ -26,14 +26,12 @@ type Props = {
   onClose: () => void;
 };
 
-type WeightFlags = { hasWeight: boolean; hasUnrecordedWeight: boolean };
 type Bucket = {
   key: string;
   label: string;
   rollCount: number;
   totalMeters: number;
   av: RollAvailabilitySummary;
-  wf: { physical: WeightFlags; reserved: WeightFlags; available: WeightFlags };
 };
 
 /** حد عرض للحفاظ على سرعة ووضوح البطاقة عند بحث واسع (مثل اسم لون يطابق عشرات الخامات). */
@@ -49,27 +47,10 @@ type MaterialGroup = {
   byColor: Bucket[];
   rolls: FabricRollDto[];
   av: RollAvailabilitySummary;
-  wf: { physical: WeightFlags; reserved: WeightFlags; available: WeightFlags };
 };
 
 /** أمتار فعلية فقط: الأتواب المُدخلة بالوزن لا تُحتسب أمتاراً (طولها مشتق). */
 const rollMeters = (roll: FabricRollDto) => (roll.entry_basis === 'WEIGHT' ? 0 : Number.parseFloat(roll.length_m ?? '0') || 0);
-
-function computeWeightFlags(rolls: FabricRollDto[]): { physical: WeightFlags; reserved: WeightFlags; available: WeightFlags } {
-  const mk = (): WeightFlags => ({ hasWeight: false, hasUnrecordedWeight: false });
-  const out = { physical: mk(), reserved: mk(), available: mk() };
-  for (const r of rolls) {
-    if ((r.status !== 'AVAILABLE' && r.status !== 'RESERVED') || isRollHeld(r)) continue;
-    if (r.entry_basis !== 'WEIGHT') continue;
-    const unrecorded = getRollWeightKg(r) === null;
-    const keys: Array<'physical' | 'reserved' | 'available'> = r.status === 'RESERVED' ? ['physical', 'reserved'] : ['physical', 'available'];
-    for (const k of keys) {
-      out[k].hasWeight = true;
-      if (unrecorded) out[k].hasUnrecordedWeight = true;
-    }
-  }
-  return out;
-}
 
 function buildBuckets(rolls: FabricRollDto[], pick: (roll: FabricRollDto) => string): Bucket[] {
   const groups = new Map<string, FabricRollDto[]>();
@@ -85,7 +66,6 @@ function buildBuckets(rolls: FabricRollDto[], pick: (roll: FabricRollDto) => str
     rollCount: list.length,
     totalMeters: list.reduce((a, x) => a + rollMeters(x), 0),
     av: summarizeRollAvailability(list),
-    wf: computeWeightFlags(list),
   }));
   return out.sort(
     (a, b) =>
@@ -94,14 +74,12 @@ function buildBuckets(rolls: FabricRollDto[], pick: (roll: FabricRollDto) => str
   );
 }
 
-/** عرض المتر والكيلو منفصلَين دائماً بلا أي تحويل بينهما (ولا يُستعمل length_m ككيلو أبداً). */
-const qty = (m: number, kg: number, wf?: WeightFlags) => {
+/** عرض المتر والكيلو منفصلَين دائماً بلا أي تحويل بينهما. */
+const qty = (m: number, kg: number) => {
   const parts: string[] = [];
   if (m > 0) parts.push(`${m.toFixed(2)} م`);
-  if (kg > 0 || wf?.hasWeight) parts.push(`${kg.toFixed(2)} كغ`);
-  if (!parts.length) parts.push('0.00 م');
-  if (wf?.hasUnrecordedWeight) parts.push('الوزن غير مسجّل');
-  return parts.join(' · ');
+  if (kg > 0) parts.push(`${kg.toFixed(2)} كغ`);
+  return parts.length ? parts.join(' + ') : '0.00 م';
 };
 
 /** نص ولون حالة التوب الممسوح: اللون الأخضر للمتاح فقط؛ الموقوف يعرض «موقوف — غير متاح للبيع»؛ المباع «مباع». */
@@ -526,7 +504,6 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
         rollCount: groupRolls.length,
         totalMeters: groupRolls.reduce((sum, r) => sum + rollMeters(r), 0),
         av: summarizeRollAvailability(groupRolls),
-        wf: computeWeightFlags(groupRolls),
         byCode: buildBuckets(groupRolls, (r) => displayItemCode(r.internal_code, r.supplier_code_item).trim() || '—'),
         byColor: buildBuckets(groupRolls, (r) => (r.color_name_ar ?? '').trim() || t('material.noColor')),
         rolls: groupRolls,
@@ -975,9 +952,9 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                 <div key={group.name} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                   <h5 className="text-base font-black text-slate-900">{group.name}</h5>
                   <div className="mt-1 grid grid-cols-3 gap-2 text-center text-xs font-bold" data-testid="inquiry-availability">
-                    <div className="rounded-lg bg-slate-100 px-2 py-1.5 text-slate-800">الفعلي في المخزن<div className="font-mono text-sm">{group.av.rolls.physical} توب · {qty(group.av.meters.physical, group.av.kg.physical, group.wf.physical)}</div></div>
-                    <div className="rounded-lg bg-amber-50 px-2 py-1.5 text-amber-800">محجوز (لا يُباع)<div className="font-mono text-sm">{group.av.rolls.reserved} توب · {qty(group.av.meters.reserved, group.av.kg.reserved, group.wf.reserved)}</div></div>
-                    <div className="rounded-lg bg-emerald-50 px-2 py-1.5 text-emerald-800">المتاح للبيع<div className="font-mono text-sm">{group.av.rolls.available} توب · {qty(group.av.meters.available, group.av.kg.available, group.wf.available)}</div></div>
+                    <div className="rounded-lg bg-slate-100 px-2 py-1.5 text-slate-800">الفعلي في المخزن<div className="font-mono text-sm">{group.av.rolls.physical} توب · {qty(group.av.meters.physical, group.av.kg.physical)}</div></div>
+                    <div className="rounded-lg bg-amber-50 px-2 py-1.5 text-amber-800">محجوز (لا يُباع)<div className="font-mono text-sm">{group.av.rolls.reserved} توب · {qty(group.av.meters.reserved, group.av.kg.reserved)}</div></div>
+                    <div className="rounded-lg bg-emerald-50 px-2 py-1.5 text-emerald-800">المتاح للبيع<div className="font-mono text-sm">{group.av.rolls.available} توب · {qty(group.av.meters.available, group.av.kg.available)}</div></div>
                   </div>
 
                   <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1133,8 +1110,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                   <p className="text-xs font-black text-indigo-700">
                     {(() => {
                       const av = summarizeRollAvailability(allStockRolls);
-                      const wf = computeWeightFlags(allStockRolls);
-                      return `${allStockRolls.length} توب · متاح: ${qty(av.meters.available, av.kg.available, wf.available)}`;
+                      return `${allStockRolls.length} توب · متاح: ${qty(av.meters.available, av.kg.available)}`;
                     })()}
                   </p>
                   {allStockRolls.length === 0 ? (
@@ -1221,9 +1197,9 @@ const BucketTable: React.FC<{
           >
             <td className={`px-2 py-1.5 text-slate-800 font-bold ${mono ? 'font-mono' : ''}`}>{bucket.label}</td>
             <td className="px-2 py-1.5 font-mono text-slate-600">{bucket.rollCount}</td>
-            <td className="px-2 py-1.5 font-mono text-slate-600">{qty(bucket.av.meters.physical, bucket.av.kg.physical, bucket.wf.physical)}</td>
-            <td className="px-2 py-1.5 font-mono text-amber-700">{qty(bucket.av.meters.reserved, bucket.av.kg.reserved, bucket.wf.reserved)}</td>
-            <td className="px-2 py-1.5 font-mono font-bold text-emerald-700">{qty(bucket.av.meters.available, bucket.av.kg.available, bucket.wf.available)}</td>
+            <td className="px-2 py-1.5 font-mono text-slate-600">{qty(bucket.av.meters.physical, bucket.av.kg.physical)}</td>
+            <td className="px-2 py-1.5 font-mono text-amber-700">{qty(bucket.av.meters.reserved, bucket.av.kg.reserved)}</td>
+            <td className="px-2 py-1.5 font-mono font-bold text-emerald-700">{qty(bucket.av.meters.available, bucket.av.kg.available)}</td>
           </tr>
         ))}
       </tbody>
