@@ -15,6 +15,7 @@ import { PrintRollsBar } from './PrintRollsBar';
 export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntakeDispatchSlip; onClose: () => void; onSaved: () => void }) => {
   const [lines, setLines] = useState<ApiIntakeDispatchSlipLine[]>([]); const [vals, setVals] = useState<Record<string, string>>({});
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]); const [sid, setSid] = useState(slip.supplier_id ?? ''); const [movementDate, setMovementDate] = useState((slip.movement_date ?? slip.created_at).slice(0, 10));
+  const [dateError, setDateError] = useState('');
   const [reason, setReason] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   useEffect(() => {
     void getIntakeDispatchSlip(slip.id).then((r) => setLines(r.lines)).catch((e) => setErr(e instanceof Error ? e.message : 'تعذّر التحميل'));
@@ -59,6 +60,10 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
   const validNew = newRolls;
   const anyChange = changed.length > 0 || supplierChanged || dateChanged || whChanged || removeIds.size > 0 || validNew.length > 0;
   const save = async () => {
+    if (dateError || (movementDate && movementDate > new Date().toISOString().slice(0, 10))) {
+      setErr(dateError || 'لا يمكن اختيار تاريخ مستقبلي');
+      return;
+    }
     setErr(''); setBusy(true);
     try {
       const res = await editIntakeDispatchSlip(slip.id, {
@@ -99,7 +104,22 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
         </label>}
         <label className="block space-y-1">
           <span className="text-xs font-bold text-slate-600">تاريخ الحركة <span className="font-normal text-slate-400">(تاريخ التسجيل الفعلي يبقى كما هو)</span></span>
-          <DateInput className="w-full rounded-lg border px-3 py-2 text-sm" value={movementDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setMovementDate(e.target.value)} />
+          <DateInput
+            className="w-full rounded-lg border px-3 py-2 text-sm"
+            value={movementDate}
+            max={new Date().toISOString().slice(0, 10)}
+            onChange={(e) => setMovementDate(e.target.value)}
+            onValidityChange={(info) => {
+              if (info.reason === 'above_max') setDateError('لا يمكن اختيار تاريخ مستقبلي');
+              else if (info.invalid) setDateError('تاريخ غير صالح');
+              else setDateError('');
+            }}
+          />
+          {dateError && (
+            <p className="text-xs font-bold text-rose-600" role="alert" data-testid="slip-date-error">
+              {dateError}
+            </p>
+          )}
         </label>
         <table className="w-full text-xs"><thead><tr className="text-right text-slate-500"><th>الباركود</th><th>الخامة</th><th>اللون</th><th>الحالي</th><th>الجديد</th><th>العرض (سم)</th><th>GSM</th><th>اللوط</th>{!limited && <th>إزالة</th>}</tr></thead>
           <tbody>{lines.map((l) => <tr key={l.id} className={`border-t ${removeIds.has(l.id) ? 'bg-rose-50 opacity-60 line-through' : ''}`}>
@@ -122,7 +142,7 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
         <textarea className="w-full rounded border p-2 text-sm" rows={2} placeholder="سبب التعديل (مطلوب، يُسجَّل بحركة مخزون لكل توب)" value={reason} onChange={(e) => setReason(e.target.value)} />
         <p className="text-[11px] text-slate-500">الأسطر المسعّرة تُعاد حساب إجمالياتها تلقائياً بالسعر نفسه. بعد الترحيل لفاتورة شراء أو الاعتماد لا يُسمح بالتعديل.</p>
         <div className="flex gap-2">
-          <button type="button" disabled={busy || !!printIds || reason.trim().length < 3 || !anyChange || (posted && !canDirectPosted && !postedAllowed)} className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-40" onClick={() => void save()}>حفظ التعديل</button>
+          <button type="button" disabled={busy || !!printIds || Boolean(dateError) || reason.trim().length < 3 || !anyChange || (posted && !canDirectPosted && !postedAllowed)} className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-40" onClick={() => void save()}>حفظ التعديل</button>
           <button type="button" className="rounded-lg border px-4 py-2 text-sm" onClick={onClose}>إغلاق</button>
         </div>
       </div>

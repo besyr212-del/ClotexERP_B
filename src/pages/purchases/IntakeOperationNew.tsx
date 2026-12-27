@@ -99,6 +99,7 @@ export const IntakeOperationNew: React.FC = () => {
   const [salesInvoiceId, setSalesInvoiceId] = useState('');
   const [externalInvoiceNo, setExternalInvoiceNo] = useState('');
   const [movementDate, setMovementDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateError, setDateError] = useState('');
   const [eligibleInvoices, setEligibleInvoices] = useState<EligibleSalesInvoice[]>([]);
   useEffect(() => {
     setSalesInvoiceId('');
@@ -191,6 +192,10 @@ export const IntakeOperationNew: React.FC = () => {
     }
     if (actionType === 'PROCESSING' && (!fabricStage || !preparationTypeId)) {
       showToast({ type: 'warning', message: t('processingFieldsRequired') });
+      return;
+    }
+    if (dateError || (movementDate && movementDate > new Date().toISOString().slice(0, 10))) {
+      showToast({ type: 'error', message: dateError || 'لا يمكن اختيار تاريخ مستقبلي' });
       return;
     }
     setSaving(true);
@@ -412,8 +417,18 @@ export const IntakeOperationNew: React.FC = () => {
               value={movementDate}
               max={new Date().toISOString().slice(0, 10)}
               onChange={(e) => setMovementDate(e.target.value)}
+              onValidityChange={(info) => {
+                if (info.reason === 'above_max') setDateError('لا يمكن اختيار تاريخ مستقبلي');
+                else if (info.invalid) setDateError('تاريخ غير صالح');
+                else setDateError('');
+              }}
               className="w-full rounded-lg border border-[#E5E3EB] bg-white px-3 py-2 text-sm text-[#242333] focus:border-[#54349A] focus:outline-none focus:ring-2 focus:ring-[#54349A]/15"
             />
+            {dateError && (
+              <p className="text-xs font-bold text-rose-600" role="alert" data-testid="intake-date-error">
+                {dateError}
+              </p>
+            )}
           </label>
 
           <label className="block space-y-1.5">
@@ -588,7 +603,7 @@ export const IntakeOperationNew: React.FC = () => {
           </p>
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || Boolean(dateError)}
             onClick={() => void submit()}
             data-testid="intake-submit-btn"
             className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-[#54349A] px-6 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-[#462983] disabled:opacity-50"

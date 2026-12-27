@@ -1,11 +1,19 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { isoToDmy, maskDmyTyping, parseDmy, withinRange } from '../../lib/dateInputFormat';
 
+export type DateInputValidityInfo = {
+  invalid: boolean;
+  reason: 'invalid' | 'below_min' | 'above_max' | null;
+  rawIso?: string | null;
+};
+
 type Props = Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'onChange' | 'defaultValue'> & {
   /** القيمة بصيغة ISO (yyyy-mm-dd) كحقل date الأصلي. */
   value?: string | null;
   /** يُستدعى بحدث يحمل target.value = ISO (أو '' عند المسح)، كي تعمل كل المعالجات الحالية كما هي. */
   onChange?: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  /** خاصية اختيارية تبلّغ الشاشة بأن التاريخ المكتوب غير صالح أو خارج المدى (min/max). */
+  onValidityChange?: (info: DateInputValidityInfo) => void;
 };
 
 const CALENDAR_ICON =
@@ -18,7 +26,7 @@ const ICON_HIT_PX = 34;
  * يحافظ على تواقع الاستخدام: value ISO، وonChange بحدث target.value = ISO.
  */
 export const DateInput = forwardRef<HTMLInputElement, Props>(function DateInput(
-  { value, onChange, onBlur, onKeyDown, onClick, className, style, placeholder, min, max, disabled, readOnly, ...rest },
+  { value, onChange, onValidityChange, onBlur, onKeyDown, onClick, className, style, placeholder, min, max, disabled, readOnly, ...rest },
   ref,
 ) {
   const textRef = useRef<HTMLInputElement>(null);
@@ -27,13 +35,18 @@ export const DateInput = forwardRef<HTMLInputElement, Props>(function DateInput(
   const [text, setText] = useState(isoToDmy(value));
   const [invalid, setInvalid] = useState(false);
 
+  const reportValidity = (info: DateInputValidityInfo) => {
+    setInvalid(info.invalid);
+    onValidityChange?.(info);
+  };
+
   // تغيّر القيمة من الخارج (مثلاً زر «اليوم» أو تحميل سجل): تُعرض بالصيغة الجديدة.
   useEffect(() => {
     const current = parseDmy(text);
     const incoming = String(value ?? '').slice(0, 10);
     if (incoming !== (current ?? '')) {
       setText(isoToDmy(incoming));
-      setInvalid(false);
+      reportValidity({ invalid: false, reason: null, rawIso: incoming || null });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
@@ -44,24 +57,33 @@ export const DateInput = forwardRef<HTMLInputElement, Props>(function DateInput(
     onChange({ target, currentTarget: target, type: 'change' } as unknown as React.ChangeEvent<HTMLInputElement>);
   };
 
+  const evaluateIso = (iso: string | null): DateInputValidityInfo => {
+    if (!iso) return { invalid: true, reason: 'invalid', rawIso: null };
+    const minStr = min != null ? String(min).slice(0, 10) : undefined;
+    const maxStr = max != null ? String(max).slice(0, 10) : undefined;
+    if (minStr && iso < minStr) return { invalid: true, reason: 'below_min', rawIso: iso };
+    if (maxStr && iso > maxStr) return { invalid: true, reason: 'above_max', rawIso: iso };
+    if (!withinRange(iso, minStr, maxStr)) return { invalid: true, reason: 'invalid', rawIso: iso };
+    return { invalid: false, reason: null, rawIso: iso };
+  };
+
   const handleTyping = (raw: string) => {
     const masked = maskDmyTyping(raw);
     setText(masked);
     if (masked === '') {
-      setInvalid(false);
+      reportValidity({ invalid: false, reason: null, rawIso: null });
       emit('');
       return;
     }
     if (masked.length === 10) {
       const iso = parseDmy(masked);
-      if (iso && withinRange(iso, min as string | undefined, max as string | undefined)) {
-        setInvalid(false);
+      const info = evaluateIso(iso);
+      reportValidity(info);
+      if (!info.invalid && iso) {
         emit(iso);
-      } else {
-        setInvalid(true);
       }
     } else {
-      setInvalid(false);
+      reportValidity({ invalid: false, reason: null, rawIso: null });
     }
   };
 
@@ -106,7 +128,7 @@ export const DateInput = forwardRef<HTMLInputElement, Props>(function DateInput(
           // تاريخ ناقص/غير صالح عند مغادرة الحقل: يرجع للقيمة المحفوظة بدل ترك نص مضلِّل.
           if (parseDmy(text) === null && text !== '') {
             setText(isoToDmy(value));
-            setInvalid(false);
+            reportValidity({ invalid: false, reason: null, rawIso: null });
           }
           onBlur?.(e);
         }}
@@ -136,8 +158,16 @@ export const DateInput = forwardRef<HTMLInputElement, Props>(function DateInput(
         onChange={(e) => {
           const iso = e.target.value;
           setText(isoToDmy(iso));
-          setInvalid(false);
-          emit(iso);
+          if (!iso) {
+            reportValidity({ invalid: false, reason: null, rawIso: null });
+            emit('');
+            return;
+          }
+          const info = evaluateIso(iso);
+          reportValidity(info);
+          if (!info.invalid) {
+            emit(iso);
+          }
         }}
         style={{ position: 'absolute', width: 0, height: 0, opacity: 0, pointerEvents: 'none', overflow: 'hidden', border: 0, padding: 0 }}
       />
