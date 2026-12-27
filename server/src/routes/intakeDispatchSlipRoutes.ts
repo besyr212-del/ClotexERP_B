@@ -19,10 +19,16 @@ import {
 } from '../services/intakeDispatchSlipService.js';
 
 function handleServiceError(reply: FastifyReply, e: unknown) {
-  const err = e as { code?: string; message?: string; issues?: unknown };
+  const err = e as { code?: string; message?: string; issues?: unknown; overReceipt?: unknown };
   if (err.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
   if (err.code === 'INVALID_STATE') return sendError(reply, 400, err.message || 'حالة غير صالحة', 'INVALID_STATE');
   if (err.code === 'VALIDATION') return sendError(reply, 400, err.message || 'بيانات غير صالحة', 'VALIDATION');
+  if (err.code === 'OVER_RECEIPT' || err.code === 'OVER_RECEIPT_MISMATCH') {
+    return reply.status(409).send({ ok: false, error: err.message || 'تجاوز الكمية المتبقية', code: err.code, ...(err.overReceipt ? { overReceipt: err.overReceipt } : {}) });
+  }
+  if (err.code === 'FORBIDDEN') {
+    return reply.status(403).send({ ok: false, error: err.message || 'غير مصرح', code: 'FORBIDDEN', ...(err.overReceipt ? { overReceipt: err.overReceipt } : {}) });
+  }
   if (err.issues) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
   throw e;
 }
@@ -94,7 +100,7 @@ export const intakeDispatchSlipRoutes: FastifyPluginAsync = async (app) => {
       const hasGrant = grant !== '' && await findApprovedGrant(getPool(), companyId, sub, grant, id);
       const allowPosted = canApprove(req.user, 'inventory.rolls') || hasGrant;
       if (hasGrant) req.editGrantId = grant;
-      return reply.send({ ok: true, data: await editIntakeDispatchSlip(getPool(), companyId, sub, id, req.body, { canChangeDate: canApprove(req.user, 'inventory.rolls') || hasGrant, allowPosted }) });
+      return reply.send({ ok: true, data: await editIntakeDispatchSlip(getPool(), companyId, sub, id, req.body, { canChangeDate: canApprove(req.user, 'inventory.rolls') || hasGrant, allowPosted, userRole: req.user!.role }) });
     } catch (e: unknown) {
       return handleServiceError(reply, e);
     }

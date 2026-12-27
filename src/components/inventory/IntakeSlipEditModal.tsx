@@ -11,6 +11,8 @@ import { listFabricColors, type ApiFabricColor } from '../../lib/api/fabricColor
 import { SlipAddRollsEntry, type SlipNewRoll } from './SlipAddRollsEntry';
 import { PrintRollsBar } from './PrintRollsBar';
 import { todayYmd } from '../../lib/businessDate';
+import { OverReceiptConfirmModal } from '../purchases/OverReceiptConfirmModal';
+import type { OverReceiptConfirmation, OverReceiptDetails } from '../../lib/externalOverReceiptPolicy';
 
 /** تعديل إرسالية قبل الترحيل: المورد (مع بحث) وأطوال/أوزان الأتواب. بعد الترحيل أو الإلغاء لا تعديل (الإلغاء وعكس الأثر فقط). */
 export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntakeDispatchSlip; onClose: () => void; onSaved: () => void }) => {
@@ -18,6 +20,7 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]); const [sid, setSid] = useState(slip.supplier_id ?? ''); const [movementDate, setMovementDate] = useState((slip.movement_date ?? slip.created_at).slice(0, 10));
   const [dateError, setDateError] = useState('');
   const [reason, setReason] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  const [overReceiptPrompt, setOverReceiptPrompt] = useState<{ details: OverReceiptDetails; errorMessage?: string } | null>(null);
   useEffect(() => {
     void getIntakeDispatchSlip(slip.id).then((r) => setLines(r.lines)).catch((e) => setErr(e instanceof Error ? e.message : 'تعذّر التحميل'));
     void listSuppliers({ status: 'active', pageSize: 500 }).then((r) => setSuppliers(r.data)).catch(() => undefined);
@@ -33,7 +36,7 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
   const [addOpen, setAddOpen] = useState(false);
   const [printIds, setPrintIds] = useState<string[] | null>(null);
   const posted = Boolean(slip.purchase_invoice_id);
-  const { has } = usePermissions();
+  const { user, has } = usePermissions();
   // بعد الترحيل: تاريخ وبيانات أتواب فقط، بصلاحية الاعتماد أو بإذن تعديل معتمد من المسؤول
   const canDirectPosted = has('inventory.rolls.approve');
   const [postedAllowed, setPostedAllowed] = useState(false);
@@ -60,7 +63,7 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
   const whChanged = !!whId && whId !== (slip.warehouse_id ?? '');
   const validNew = newRolls;
   const anyChange = changed.length > 0 || supplierChanged || dateChanged || whChanged || removeIds.size > 0 || validNew.length > 0;
-  const save = async () => {
+  const save = async (excessConfirm?: OverReceiptConfirmation) => {
     if (dateError || (movementDate && movementDate > todayYmd())) {
       setErr(dateError || 'لا يمكن اختيار تاريخ مستقبلي');
       return;
@@ -75,7 +78,9 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
                 ...(validNew.length ? { addRolls: validNew.map((n) => ({ itemId: n.itemId, colorId: n.colorId || null, variantId: n.variantId, ...(n.basis === 'WEIGHT' ? { weightKg: n.qty } : { lengthM: n.qty }), ...(n.widthCm ? { widthCm: n.widthCm } : {}), ...(n.gsm ? { gsm: n.gsm } : {}), ...(n.lotNo ? { lotNo: n.lotNo } : {}), ...(n.notes ? { notes: n.notes } : {}) })) } : {}),
         rolls: changed.map((l) => ({ lineId: l.id, ...attrPayload(l), ...(itemChanged(l) ? { itemId: itemSel[l.id] } : {}), ...(colorChanged(l) ? { colorId: colorSel[l.id] || null } : {}), ...(lengthChanged.includes(l) ? (byW(l) ? { weightKg: Number(vals[l.id]) } : { lengthM: Number(vals[l.id]) }) : {}) })),
         reason: reason.trim(),
+        ...(excessConfirm ? { excess: excessConfirm } : {}),
       });
+      setOverReceiptPrompt(null);
       const added = res.changes.map((c) => /^إضافة (\S+)$/.exec(c)?.[1]).filter((x): x is string => !!x);
       if (added.length) {
         // الأتواب المضافة تُطبع ستيكراتها بعد الحفظ مباشرة (يبقى النموذج مفتوحاً حتى الإغلاق)
@@ -84,7 +89,19 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
         if (ids.length) { setPrintIds(ids); setNewRolls([]); return; }
       }
       onSaved();
-    } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر الحفظ'); } finally { setBusy(false); }
+    } catch (e) {
+      const errObj = e as { message?: string; body?: { code?: string; overReceipt?: OverReceiptDetails } };
+      const body = errObj.body;
+      if ((body?.code === 'OVER_RECEIPT' || body?.code === 'OVER_RECEIPT_MISMATCH' || body?.code === 'FORBIDDEN') && body.overReceipt) {
+        setOverReceiptPrompt({
+          details: body.overReceipt,
+          errorMessage: body.code === 'OVER_RECEIPT' ? undefined : errObj.message,
+        });
+      } else {
+        setOverReceiptPrompt(null);
+        setErr(e instanceof Error ? e.message : 'تعذّر الحفظ');
+      }
+    } finally { setBusy(false); }
   };
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl">
@@ -147,6 +164,16 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
           <button type="button" className="rounded-lg border px-4 py-2 text-sm" onClick={onClose}>إغلاق</button>
         </div>
       </div>
+      {overReceiptPrompt && (
+        <OverReceiptConfirmModal
+          details={overReceiptPrompt.details}
+          userRole={user?.role}
+          busy={busy}
+          errorMessage={overReceiptPrompt.errorMessage}
+          onConfirm={(confirmation) => void save(confirmation)}
+          onCancel={() => setOverReceiptPrompt(null)}
+        />
+      )}
     </div>
   );
 };
