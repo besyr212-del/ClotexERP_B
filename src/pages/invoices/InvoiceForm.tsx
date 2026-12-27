@@ -3,6 +3,7 @@ import { DecimalDraftInput } from '../../components/common/DecimalDraftInput';
 import { useServerDraft, DraftSyncUI, DraftOffersMenuButton } from '../../lib/useServerDraft';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
+import { setLauncherDock } from '../../lib/launcherDock';
 import { canPriceUser, canEditDirectUser } from '../../lib/priceAccess';
 import { EditRequestBar } from '../../components/EditRequestBar';
 import React, { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
@@ -716,6 +717,8 @@ export const InvoiceForm = () => {
   });
   const [scanInput, setScanInput] = useState('');
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const paymentCardRef = useRef<HTMLElement>(null);
   /** شاشة بيع الأقمشة: السطر المفتوح للتعديل، وحقل المسح الثابت، وآخر نسخة من الأسطر لطابور المسح. */
   const [editLineId, setEditLineId] = useState<number | null>(null);
   const editLineIdRef = useRef<number | null>(null);
@@ -4241,6 +4244,7 @@ export const InvoiceForm = () => {
       return;
     }
     if (status === 'final' && !cashboxId && (saleType === 'cash' ? finalTotalAmount > 0 : advanceAmount > 0)) {
+      flushSync(() => setPaymentOpen(true));
       stopAt(t('validation.cashboxRequired'), '[data-sales-cashbox] select');
       return;
     }
@@ -4279,6 +4283,57 @@ export const InvoiceForm = () => {
       linkedOrderNumber ? t('orderImport.linkedWithNumber', { number: linkedOrderNumber }) : '',
     ].filter(Boolean).join(' · ');
     const editFields = editingLine ? renderLineFields(editingLine) : null;
+    const paymentFields = (
+      <div className="space-y-3">
+      <div>
+        <span className={entryLabelClass}>{t('payment.saleTypeLabel')}</span>
+        {saleTypeSelect}
+      </div>
+      {(saleType === 'cash' || advanceAmount > 0) && (
+        <div data-sales-cashbox>
+          <span className={entryLabelClass}>{t('payment.cashboxLabel')}</span>
+          {cashboxField}
+        </div>
+      )}
+      {canPostInvoice && (
+        <>
+          <EntrySection
+            testId="sales-adjustments"
+            title={t(saleType === 'credit' ? 'entry.adjustments' : 'entry.adjustmentsNoAdvance')}
+            hasValue={numberValue(discount) > 0 || numberValue(taxValue) > 0 || advanceAmount > 0}
+          >
+            {discountField}
+            {taxField}
+            {saleType === 'credit' && (
+              <div>
+                <span className={entryLabelClass}>{t('payment.advancePaymentLabel')}</span>
+                {advanceInput}
+              </div>
+            )}
+          </EntrySection>
+          <dl className="space-y-1 border-t border-[#E5E3EB] pt-2.5 text-sm">
+            <div className="flex justify-between gap-3">
+              <dt className="text-[#68657A]">{t('payment.materialsTotalLabel')}</dt>
+              <dd className="font-bold text-[#242333]"><bdi dir="ltr">{money(totalAmount, currency)}</bdi></dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="font-bold text-[#54349A]">{t('payment.finalTotalLabel')}</dt>
+              <dd data-testid="sales-final-total" className="font-extrabold text-[#54349A]"><bdi dir="ltr">{money(finalTotalAmount, currency)}</bdi></dd>
+            </div>
+          </dl>
+        </>
+      )}
+      </div>
+    );
+    const needsCashbox = saleType === 'cash' || advanceAmount > 0;
+    const cashboxName = cashboxOptions.find((box) => box.id === cashboxId)?.name;
+    const paymentText = [
+      t(saleType === 'cash' ? 'payment.cashOption' : 'payment.creditOption'),
+      needsCashbox ? cashboxName ?? t('entry.chooseCashbox') : '',
+      canPostInvoice && headerDiscountTotal > 0 ? `${t('entry.discountShort')} ${money(headerDiscountTotal, currency)}` : '',
+      canPostInvoice && headerTaxTotal > 0 ? `${t('entry.taxShort')} ${money(headerTaxTotal, currency)}` : '',
+      canPostInvoice && advanceAmount > 0 ? `${t('entry.advanceShort')} ${money(advanceAmount, currency)}` : '',
+    ].filter(Boolean).join(' · ');
 
     return (
       <div className="mx-auto flex min-h-[calc(100dvh-62px)] w-full max-w-7xl flex-col">
@@ -4300,14 +4355,21 @@ export const InvoiceForm = () => {
             </div>
           </SalesLineSheet>
         )}
+        {paymentOpen && (
+          <SalesLineSheet title={t('entry.paymentTitle')} testId="sales-payment-sheet" onClose={() => setPaymentOpen(false)}>
+            {paymentFields}
+          </SalesLineSheet>
+        )}
         <div className={`space-y-3.5 pb-20 md:pb-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
           {documentState}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex min-w-0 items-center gap-3">
+            <div className="flex w-full min-w-0 items-center gap-3 lg:w-auto">
               <button type="button" onClick={() => navigate(-1)} aria-label={t('page.cancel')} className="shrink-0 rounded-[9px] border border-[#E5E3EB] bg-white p-2.5 text-[#68657A] transition hover:bg-[#F8F8FA]">
                 <ArrowRight className="h-5 w-5 ltr:rotate-180" />
               </button>
               <h2 className="min-w-0 text-xl font-bold leading-tight text-[#242333] sm:text-2xl">{pageTitle}</h2>
+              {/* زرّا المحادثة والمساعد هنا بدل أن يطفوا فوق الأتواب والأرقام */}
+              <div ref={setLauncherDock} data-testid="sales-launcher-dock" className="ms-auto flex shrink-0 items-center gap-2 empty:hidden print:hidden" />
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <DraftSyncUI
@@ -4349,66 +4411,32 @@ export const InvoiceForm = () => {
               </div>
             </section>
 
-            <SalesScanBox
-              inputRef={salesScanInputRef}
-              onScan={(raw) => { scanFieldUsedRef.current = true; return salesScan.enqueue(raw); }}
-              pending={salesScan.pending}
-              stockLoading={rollsLoading}
-              disabled={formLocked || Boolean(savedInvoiceActions)}
-              onBulk={() => setBulkOpen(true)}
-            />
-
-            <div className="grid items-start gap-3.5 lg:grid-cols-[minmax(0,1fr)_360px]">
-              <SalesRollList
-                rows={rollRows}
-                latestId={latestScannedLineId}
-                showPrices={canPostInvoice}
-                onEdit={setEditLineId}
-                onRemove={handleRemoveItem}
-              />
+            {/* من 1024px: المسح والأتواب عمود ثابت تتمرر قائمته داخله، فلا يغطي الحقل أي سطر ويبقى الملخص بجانبه */}
+            <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+              <div className="contents lg:sticky lg:top-[106px] lg:flex lg:max-h-[calc(100dvh-106px-var(--page-bottom-bar,0px)-58px)] lg:min-w-0 lg:flex-col lg:gap-3.5">
+                <SalesScanBox
+                  inputRef={salesScanInputRef}
+                  onScan={(raw) => { scanFieldUsedRef.current = true; return salesScan.enqueue(raw); }}
+                  pending={salesScan.pending}
+                  stockLoading={rollsLoading}
+                  disabled={formLocked || Boolean(savedInvoiceActions)}
+                  onBulk={() => setBulkOpen(true)}
+                />
+                <SalesRollList
+                  rows={rollRows}
+                  latestId={latestScannedLineId}
+                  showPrices={canPostInvoice}
+                  onEdit={setEditLineId}
+                  onRemove={handleRemoveItem}
+                />
+              </div>
               <div className="min-w-0 space-y-3.5">
                 <SalesGroupSummary summary={summary} currency={currency} showPrices={canPostInvoice} renderPrice={renderGroupPrice} />
 
-                <section className="space-y-3 rounded-xl border border-[#E5E3EB] bg-white p-3.5" data-testid="sales-payment">
+                {/* الحقول نفسها في مكان واحد: هنا، أو في نافذة الدفع عند فتحها من الشريط السفلي */}
+                <section ref={paymentCardRef} style={paymentOpen ? { minHeight: paymentCardRef.current?.offsetHeight } : undefined} className="space-y-3 rounded-xl border border-[#E5E3EB] bg-white p-3.5" data-testid="sales-payment">
                   <h3 className="text-[17px] font-bold text-[#242333]">{t('entry.paymentTitle')}</h3>
-                  <div>
-                    <span className={entryLabelClass}>{t('payment.saleTypeLabel')}</span>
-                    {saleTypeSelect}
-                  </div>
-                  {(saleType === 'cash' || advanceAmount > 0) && (
-                    <div data-sales-cashbox>
-                      <span className={entryLabelClass}>{t('payment.cashboxLabel')}</span>
-                      {cashboxField}
-                    </div>
-                  )}
-                  {canPostInvoice && (
-                    <>
-                      <EntrySection
-                        testId="sales-adjustments"
-                        title={t(saleType === 'credit' ? 'entry.adjustments' : 'entry.adjustmentsNoAdvance')}
-                        hasValue={numberValue(discount) > 0 || numberValue(taxValue) > 0 || advanceAmount > 0}
-                      >
-                        {discountField}
-                        {taxField}
-                        {saleType === 'credit' && (
-                          <div>
-                            <span className={entryLabelClass}>{t('payment.advancePaymentLabel')}</span>
-                            {advanceInput}
-                          </div>
-                        )}
-                      </EntrySection>
-                      <dl className="space-y-1 border-t border-[#E5E3EB] pt-2.5 text-sm">
-                        <div className="flex justify-between gap-3">
-                          <dt className="text-[#68657A]">{t('payment.materialsTotalLabel')}</dt>
-                          <dd className="font-bold text-[#242333]"><bdi dir="ltr">{money(totalAmount, currency)}</bdi></dd>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <dt className="font-bold text-[#54349A]">{t('payment.finalTotalLabel')}</dt>
-                          <dd data-testid="sales-final-total" className="font-extrabold text-[#54349A]"><bdi dir="ltr">{money(finalTotalAmount, currency)}</bdi></dd>
-                        </div>
-                      </dl>
-                    </>
-                  )}
+                  {!paymentOpen && paymentFields}
                 </section>
 
                 <EntrySection
@@ -4462,6 +4490,7 @@ export const InvoiceForm = () => {
           remaining={advanceAmount > 0 ? Math.max(0, finalTotalAmount - advanceAmount) : null}
           currency={currency}
           showPrices={canPostInvoice}
+          payment={{ text: paymentText, incomplete: canPostInvoice && needsCashbox && !cashboxId, onOpen: () => setPaymentOpen(true) }}
           primaryLabel={canPostInvoice ? (salesConfirmedEdit ? t('page.saveEdits') : t('page.saveFinal')) : t('entry.saveForPricing')}
           onPrimary={canPostInvoice ? () => void saveFabricSale('final') : salesConfirmedEdit ? undefined : () => void saveFabricSale('draft')}
           onDraft={canPostInvoice && !salesConfirmedEdit ? () => void saveFabricSale('draft') : undefined}

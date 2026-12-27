@@ -105,12 +105,13 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
   const olderRefusals = last && !last.ok ? refusals.slice(1) : refusals;
 
   return (
-    <>
-      <section
-        data-testid="sales-scan-box"
-        className="sticky top-[66px] z-30 lg:top-[106px] rounded-xl border-2 border-[#54349A] bg-white p-3 shadow-[0_6px_18px_rgba(84,52,154,0.12)]"
-      >
-        <label htmlFor={id} className={entryLabelClass}>{t('entry.scanLabel')}</label>
+    // تحت 1024px: خلفية معتمة بعرض الصفحة ملاصقة للرأس، فلا يظهر سطر مقصوص حول الحقل
+    <div className="sticky top-[62px] z-30 -mx-4 -my-1.5 bg-[#F8F8FA] px-4 py-1.5 sm:-mx-6 sm:px-6 lg:static lg:m-0 lg:shrink-0 lg:p-0">
+      <section data-testid="sales-scan-box" className="rounded-xl border-2 border-[#54349A] bg-white p-3">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor={id} className={entryLabelClass}>{t('entry.scanLabel')}</label>
+          <button type="button" data-testid="sales-bulk-open" disabled={disabled} onClick={onBulk} className="-mt-2 min-h-10 shrink-0 px-1 text-[13px] font-bold text-[#54349A] underline underline-offset-4 disabled:opacity-50">{t('entry.bulk')}</button>
+        </div>
         <div className="flex gap-2">
           <input
             id={id}
@@ -178,8 +179,7 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
           </div>
         )}
       </section>
-      <button type="button" data-testid="sales-bulk-open" disabled={disabled} onClick={onBulk} className={`${SECONDARY_BTN} w-full sm:w-auto`}>{t('entry.bulk')}</button>
-    </>
+    </div>
   );
 };
 
@@ -244,8 +244,8 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove }: 
     ) : null;
 
   return (
-    <section className={CARD}>
-      <div className="mb-2 flex items-center justify-between gap-2">
+    <section className={`${CARD} lg:flex lg:min-h-0 lg:flex-col`}>
+      <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
         <h3 className="text-[17px] font-bold text-[#242333]">{t('entry.rollsTitle')}</h3>
         <span className="rounded-full border border-[#E5E3EB] px-3 py-0.5 text-[13px] font-bold text-[#242333]">
           {t('entry.rollsCount', { n: rows.length })}
@@ -289,7 +289,7 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove }: 
           )}
 
           {/* القائمة الطويلة تتمرر داخل بطاقتها، فيبقى ملخص الخامات بجانبها ظاهراً */}
-          <div className="hidden overflow-auto overscroll-auto lg:block lg:max-h-[70vh]">
+          <div className="hidden overflow-auto overscroll-auto lg:block lg:min-h-[180px]">
             <table className="w-full border-collapse text-start text-sm" data-testid="sales-roll-table">
               <thead className="sticky top-0 z-10">
                 <tr className="bg-[#F8F8FA] text-[13px] text-[#68657A] [&>th]:px-2 [&>th]:py-2.5 [&>th]:text-start [&>th]:font-bold">
@@ -344,10 +344,11 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove }: 
 };
 
 /** نافذة تعديل كل حقول التوب (تُستخدم أيضاً للإدخال اليدوي). */
-export const SalesLineSheet = ({ title, onClose, onRemove, children }: {
+export const SalesLineSheet = ({ title, onClose, onRemove, testId = 'sales-line-sheet', children }: {
   title: string;
   onClose: () => void;
-  onRemove: () => void;
+  onRemove?: () => void;
+  testId?: string;
   children: React.ReactNode;
 }) => {
   const { t } = useTranslation('invoices');
@@ -365,7 +366,7 @@ export const SalesLineSheet = ({ title, onClose, onRemove, children }: {
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        data-testid="sales-line-sheet"
+        data-testid={testId}
         onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) onClose(); }}
         className="flex max-h-[92dvh] w-full max-w-lg flex-col rounded-t-xl bg-white shadow-2xl sm:rounded-xl"
       >
@@ -376,7 +377,7 @@ export const SalesLineSheet = ({ title, onClose, onRemove, children }: {
         <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
         <div className="flex gap-2 border-t border-[#E5E3EB] px-4 pb-[calc(12px+env(safe-area-inset-bottom))] pt-3">
           <button type="button" data-testid="sales-line-done" onClick={onClose} className="min-h-12 flex-1 rounded-[9px] bg-[#54349A] font-bold text-white hover:bg-[#462A84]">{t('entry.done')}</button>
-          <button type="button" onClick={onRemove} className="min-h-12 rounded-[9px] border border-rose-200 px-4 font-bold text-rose-700 hover:bg-rose-50">{t('entry.remove')}</button>
+          {onRemove && <button type="button" onClick={onRemove} className="min-h-12 rounded-[9px] border border-rose-200 px-4 font-bold text-rose-700 hover:bg-rose-50">{t('entry.remove')}</button>}
         </div>
       </div>
     </div>,
@@ -487,7 +488,7 @@ export const EntrySection = ({ title, hint, hasValue, testId, boxed = false, chi
 
 const BAR_HEIGHT_VAR = '--page-bottom-bar';
 
-export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, currency, showPrices, primaryLabel, onPrimary, onDraft, disabled, busyLabel }: {
+export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, currency, showPrices, payment, primaryLabel, onPrimary, onDraft, disabled, busyLabel }: {
   rollCount: number;
   meters: number;
   kilos: number;
@@ -496,6 +497,8 @@ export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, cur
   remaining: number | null;
   currency: string;
   showPrices: boolean;
+  /** ملخص الدفع الظاهر دائماً فوق أزرار الحفظ، والضغط عليه يفتح تعديله. */
+  payment: { text: string; incomplete: boolean; onOpen: () => void };
   primaryLabel: string;
   /** غير معرّف: لا يملك المستخدم حفظ هذه الفاتورة (تعديل فاتورة مؤكدة بلا تسعير). */
   onPrimary?: () => void;
@@ -505,7 +508,7 @@ export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, cur
 }) => {
   const { t } = useTranslation('invoices');
   const ref = useRef<HTMLDivElement>(null);
-  // تُرفع أزرار المحادثة والمساعد العائمة فوق الشريط بقدر ارتفاعه الفعلي
+  // يحدد ارتفاع عمود الأتواب، ويرفع أي زر عائم فوق الشريط بقدر ارتفاعه الفعلي
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return undefined;
@@ -535,15 +538,26 @@ export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, cur
       className="sticky bottom-0 z-40 -mx-4 -mb-4 mt-auto border-t border-[#E5E3EB] bg-white px-4 pb-[calc(10px+env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-8px_24px_rgba(36,35,51,0.08)] sm:-mx-6 sm:-mb-6 sm:px-6 lg:-mx-7 lg:-mb-7 lg:px-7 print:hidden"
     >
       <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-6">
-        <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 lg:justify-start lg:gap-x-9">
+        <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 lg:justify-start lg:gap-x-6 xl:gap-x-9">
           {figures.map(([key, label, value]) => (
             <div key={key} data-testid={`sales-bar-${key}`} className="leading-tight">
               <span className="block text-[13px] font-bold text-[#68657A] lg:text-sm">{label}</span>
-              <strong className="whitespace-nowrap text-xl font-extrabold text-[#242333] sm:text-[22px] lg:text-[32px]"><Num>{value}</Num></strong>
+              <strong className="whitespace-nowrap text-xl font-extrabold text-[#242333] sm:text-[22px] lg:text-2xl xl:text-[32px]"><Num>{value}</Num></strong>
             </div>
           ))}
         </div>
-        <div className={`grid gap-2 ${onDraft ? 'grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''} lg:w-[340px]`}>
+        <div className={`grid gap-2 ${onDraft ? 'grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''} lg:w-[340px] xl:w-[380px]`}>
+          <button
+            type="button"
+            data-testid="sales-bar-payment"
+            disabled={disabled}
+            onClick={payment.onOpen}
+            className={`col-span-full flex min-h-10 min-w-0 items-center gap-2 rounded-[9px] border px-3 text-start text-sm font-bold ${payment.incomplete ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-[#E5E3EB] bg-[#F8F8FA] text-[#242333]'}`}
+          >
+            <span className="shrink-0 text-[#68657A]">{t('entry.paymentTitle')}</span>
+            <span className="min-w-0 flex-1 truncate">{payment.text}</span>
+            <Pencil className="h-4 w-4 shrink-0 text-[#54349A]" />
+          </button>
           {onPrimary && (
             <button type="button" data-testid="sales-save-primary" disabled={disabled || Boolean(busyLabel)} onClick={onPrimary} className="min-h-12 rounded-[9px] bg-[#54349A] px-3 text-base font-bold text-white transition hover:bg-[#462A84] disabled:opacity-50">
               {busyLabel || primaryLabel}
