@@ -560,7 +560,8 @@ function stageCond(alias: string, stage: string | null | undefined): string {
  * يربط تعديل عقدة الشجرة وتحديث نص الكارتيلة بالعمليات الناتجة عنه، حتى يعيد التراجع (undoOperation)
  * اللون والشجرة والكارتيلة معاً ذرياً أو يرفض بأمان بلا تغيير جزئي.
  * اسم اللون الواحد قد يحمل عدة أكواد فينتج عدة عمليات: تُسجَّل كمجموعة واحدة (treeEditGroup) تُتراجَع معاً،
- * والأولى فيها تحمل تغيير الشجرة ونص الكارتيلة لأنه آخر ما كُتب.
+ * والأولى فيها تحمل تغيير الشجرة ونص الكارتيلة لأنه آخر ما كُتب. الترتيب معكوس عن التنفيذ: العملية التي أنشأت
+ * اللون الجديد تُتراجَع أخيراً بعد أن تتركه بقية العمليات، وإلا بقي اللون ومتغيره يتيمين.
  */
 async function attachTreeAndCartelaChangesToOps(
   client: PoolClient,
@@ -576,7 +577,7 @@ async function attachTreeAndCartelaChangesToOps(
     [companyId, freshOpIds],
   );
   const ordered = freshOpIds.map((id) => opsRes.rows.find((r) => r.id === id)).filter((r) => r !== undefined);
-  const op = ordered.find((r) => r.op_type === 'EDIT_COLOR') ?? ordered[0];
+  const op = ordered.find((r) => r.op_type === 'EDIT_COLOR') ?? ordered[ordered.length - 1];
   if (!op) return;
   if (ordered.length > 1) {
     const group = [op.id, ...ordered.filter((r) => r.id !== op.id).map((r) => r.id).reverse()];

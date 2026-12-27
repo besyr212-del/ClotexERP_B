@@ -762,6 +762,51 @@ test(
         assert.deepEqual(await snapshotMulti(), multiChanged, 'a conflict in one operation must leave the whole edit untouched');
       }
 
+      // ─── 13) Two shared master colors with the same name and code: no operation is an EDIT_COLOR and the first one creates the
+      //         new color, so it must be undone last; otherwise the new color and its variant stay behind as active orphans.
+      const cTwinA = await mkColor('زيتي توأم', 'V1');
+      const cTwinB = await mkColor('زيتي توأم', 'V1');
+      const itemTwin = await mkItem('خامة لونين توأم', 'TW-01');
+      const itemTwinOther = await mkItem('خامة تشارك التوأم', 'TW-02');
+      const tw1 = await mkCat(null, 'G-TW', 'خامة لونين توأم');
+      const tw2 = await mkCat(tw1, 'TW-01', 'TW-01');
+      const tw3 = await mkCat(tw2, 'زيتي توأم', 'زيتي توأم');
+      const tw4 = await mkCat(tw3, 'V1', 'V1');
+      for (const [i, color] of [cTwinA, cTwinB].entries()) {
+        await mkRoll(`TW-01-R${i}`, itemTwin, color, await ensureVariant(fakeClient, co, itemTwin, color), 20, 5);
+        await mkRoll(`TW-02-R${i}`, itemTwinOther, color, await ensureVariant(fakeClient, co, itemTwinOther, color), 21, 6);
+      }
+      const snapshotTwin = async () => ({
+        item: await snapshotItemState(itemTwin),
+        other: await snapshotItemState(itemTwinOther),
+        activeColors: await q(`SELECT id, name_ar, color_code FROM fabric_colors WHERE company_id=$1 AND is_active ORDER BY id`, [co]),
+        activeVariants: await q(`SELECT id, item_id, color_id FROM fabric_item_variants WHERE company_id=$1 AND is_active ORDER BY id`, [co]),
+        tree: await q(`SELECT id, name, code, is_active FROM fabric_categories WHERE company_id=$1 AND id = ANY($2::uuid[]) ORDER BY id`, [co, [tw3, tw4]]),
+      });
+      const twinBefore = await snapshotTwin();
+      const twinEdits = [
+        { id: tw3, parent_id: tw2, from: 'زيتي توأم', to: 'زيتي مصحح' },
+        { id: tw4, parent_id: tw3, from: 'V1', to: 'V9' },
+      ];
+      for (const edit of twinEdits) {
+        for (const pick of [0, 1]) {
+          await q(`UPDATE fabric_categories SET name=$2, code=$2 WHERE id=$1`, [edit.id, edit.to]);
+          const res = await syncCategoryUpdateToMasterData(
+            fakeClient, co,
+            { id: edit.id, parent_id: edit.parent_id, code: edit.from, name: edit.from },
+            { id: edit.id, parent_id: edit.parent_id, code: edit.to, name: edit.to },
+            { preserveBarcodes: true, updateStock: true, updateCartelas: true, userId: adm },
+          );
+          const ids = res.detachOperationIds ?? [];
+          assert.equal(ids.length, 2, 'one operation per twin color');
+          const types = await q(`SELECT op_type FROM taxonomy_operations WHERE id = ANY($1::uuid[])`, [ids]);
+          assert.ok(types.every((r) => r.op_type !== 'EDIT_COLOR'), 'both twins are shared, so neither is edited in place');
+          assert.notDeepEqual(await snapshotTwin(), twinBefore);
+          await undoOperation(fakeClient, co, ids[pick], adm);
+          assert.deepEqual(await snapshotTwin(), twinBefore, 'no active orphan color or variant may remain after the undo');
+        }
+      }
+
       await db.query('ROLLBACK');
     } finally {
       await db.end();
