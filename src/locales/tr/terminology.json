@@ -75,6 +75,8 @@
   "invoiceStatement.colColorCode": "Renk Kodu",
   "invoiceStatement.colColorName": "Renk",
   "invoiceStatement.colMeter": "Metre",
+  "invoiceStatement.colWeightKg": "Ağırlık (kg)",
+  "invoiceStatement.soldByUnit": "Satılan: {{meters}} m + {{kg}} kg",
   "invoiceStatement.colKg": "Kg",
   "invoiceStatement.colBarcodeNo": "Barkod No",
   "invoiceStatement.colLotNo": "Lot No",

@@ -63,7 +63,7 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
     if (!allowPrice && q.workflowState === 'NEEDS_PRICING') {
       const page = q.page ? Math.max(1, parseInt(q.page, 10) || 1) : 1;
       const pageSize = q.pageSize ? Math.min(100, Math.max(1, parseInt(q.pageSize, 10) || 20)) : 20;
-      return reply.send({ ok: true, rows: [], total: 0, page, pageSize, counts: { needsPricing: 0, delivered: 0 } });
+      return reply.send({ ok: true, rows: [], total: 0, page, pageSize });
     }
     const pool = getPool();
     const result = await listSalesInvoices(pool, companyId, {
@@ -78,7 +78,7 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
       warehouseScope: req.user!.warehouseIds,
     });
     const rows = allowPrice ? result.rows : (result.rows as Record<string, unknown>[]).map((r) => maskMoneyRow(r, 'header'));
-    const counts = allowPrice ? result.counts : { needsPricing: 0, delivered: result.counts.delivered };
+    const counts = allowPrice ? result.counts : { ...result.counts, needsPricing: 0 };
     return reply.send({ ok: true, ...result, rows, counts });
   });
 

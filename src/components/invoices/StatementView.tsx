@@ -165,13 +165,15 @@ const LineNote = ({ line, value, onChange }: { line: Line; value: string; onChan
   );
 };
 
-export const StatementRolls = ({ groups, currency, showAmounts, noteOf, onNote }: {
+export const StatementRolls = ({ groups, currency, showAmounts, noteOf, onNote, cardsOnly = false }: {
   groups: StatementGroup[];
   currency: string;
   showAmounts: boolean;
   noteOf: (line: Line) => string;
   /** غير معرّف: الملاحظات للقراءة فقط. */
   onNote?: (line: Line, value: string) => void;
+  /** بطاقات بكل المقاسات (داخل درج ضيق). */
+  cardsOnly?: boolean;
 }) => {
   const { t } = useTranslation('invoiceStatement');
   const count = groups.reduce((n, g) => n + g.rows.length, 0);
@@ -196,7 +198,7 @@ export const StatementRolls = ({ groups, currency, showAmounts, noteOf, onNote }
       </div>
       {count === 0 && <p className="py-6 text-sm font-semibold text-[#68657A]">{t('view.noRolls')}</p>}
 
-      <div className="md:hidden" data-testid="statement-cards">
+      <div className={cardsOnly ? '' : 'md:hidden'} data-testid="statement-cards">
         {groups.map(({ group, rows }) => (
           <div key={groupKey(group)}>
             {groups.length > 1 && <h4 className="-mx-3.5 break-words bg-[#F8F8FA] px-3.5 py-2 font-extrabold text-[#242333]">{nameOf(group)}</h4>}
@@ -224,7 +226,7 @@ export const StatementRolls = ({ groups, currency, showAmounts, noteOf, onNote }
         ))}
       </div>
 
-      {count > 0 && (
+      {count > 0 && !cardsOnly && (
         <div className="hidden overflow-x-auto md:block">
           <table className="w-full border-collapse text-start text-sm" data-testid="statement-table">
             <thead>

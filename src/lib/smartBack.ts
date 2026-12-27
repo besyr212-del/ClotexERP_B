@@ -91,6 +91,7 @@ const PARENTS: [RegExp, string][] = [
   [/^\/suppliers\/[^/]+\/external/, '/suppliers'],
   [/^\/invoices\/sales\/.+/, '/invoices/sales'],
   [/^\/invoices\/purchases\/.+/, '/invoices/purchases'],
+  [/^\/invoices\/returns\/.+/, '/invoices/returns'],
   [/^\/invoices\/(returns|exchange|statement)/, '/invoices/sales'],
   [/^\/inventory\/rolls\/.+/, '/inventory'],
   [/^\/inventory\/cut-dispatches\/.+/, '/inventory/cut-dispatches'],

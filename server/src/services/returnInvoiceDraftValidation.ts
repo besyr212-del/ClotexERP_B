@@ -114,11 +114,14 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/** مبالغ المسودة المحفوظة؛ تُمرَّر حين يعدّلها من لا يرى الأسعار، فلا تتغيّر مبالغ كتبها غيره. */
+export type StoredReturnAmounts = { sourceId: string | null; subtotal: number; discountTotal: number; taxTotal: number };
+
 export async function validateAndBuildReturnDraft(
   client: PoolClient,
   companyId: string,
   data: CreateReturnBody,
-  opts: { excludeReturnId: string | null; stockAlreadyReceived?: boolean },
+  opts: { excludeReturnId: string | null; stockAlreadyReceived?: boolean; previous?: StoredReturnAmounts },
 ): Promise<ValidatedReturnDraft> {
   const st = data.settlementType ?? 'CREDIT_BALANCE';
   if (st === 'MIXED') {
@@ -361,12 +364,17 @@ export async function validateAndBuildReturnDraft(
 
   // QA11-04: عند عدم تمرير خصم/ضريبة صراحة لمرتجع مرتبط، تُحتسب الحصة التناسبية تلقائياً من الفاتورة الأصلية
   const ratio = linked && srcHeaderSubtotal > 0 ? Math.min(1, round2(subtotal) / srcHeaderSubtotal) : 0;
-  const discountTotal = data.discountTotal !== undefined
-    ? round2(data.discountTotal)
-    : (linked && srcHeaderDiscount > 0 ? round2(srcHeaderDiscount * ratio) : 0);
-  const taxTotal = data.taxTotal !== undefined
-    ? round2(data.taxTotal)
-    : (linked && srcHeaderTax > 0 ? round2(srcHeaderTax * ratio) : 0);
+  const share = (sourceAmount: number, r: number) => (linked && sourceAmount > 0 ? round2(sourceAmount * r) : 0);
+  const prev = opts.previous && opts.previous.sourceId === (data.originalSalesInvoiceId ?? data.originalPurchaseInvoiceId ?? null) ? opts.previous : null;
+  const prevRatio = prev && linked && srcHeaderSubtotal > 0 ? Math.min(1, prev.subtotal / srcHeaderSubtotal) : 0;
+  const resolveAmount = (sent: number | undefined, stored: number | undefined, sourceAmount: number) => {
+    if (sent !== undefined) return round2(sent);
+    // مبلغ محفوظ يخالف الحصة التلقائية = كتبه مستخدم بيده، فيبقى كما هو
+    if (stored !== undefined && Math.abs(stored - share(sourceAmount, prevRatio)) > 0.005) return round2(stored);
+    return share(sourceAmount, ratio);
+  };
+  const discountTotal = resolveAmount(data.discountTotal, prev?.discountTotal, srcHeaderDiscount);
+  const taxTotal = resolveAmount(data.taxTotal, prev?.taxTotal, srcHeaderTax);
 
   const totalAmount = round2(subtotal - discountTotal + taxTotal);
   if (st === 'NO_FINANCIAL_EFFECT' && Math.abs(totalAmount) > EPS) {
@@ -425,7 +433,7 @@ export async function loadReturnInvoiceAsDraftBody(
 ): Promise<CreateReturnBody | null> {
   const head = await client.query(
     `SELECT return_type, customer_id, supplier_id, original_invoice_no, return_date, currency_code,
-            exchange_rate_to_usd, usd_converted, discount_total, tax_total, notes,
+            exchange_rate_to_usd, usd_converted, subtotal, discount_total, tax_total, notes,
             reason, settlement_type,
             original_sales_invoice_id, original_purchase_invoice_id
      FROM return_invoices WHERE id = $1 AND company_id = $2`,
@@ -453,6 +461,8 @@ export async function loadReturnInvoiceAsDraftBody(
     : await resolveCompanyDefaultCurrency(client, companyId);
   const usdConverted = r.usd_converted !== false;
   const storedRate = r.exchange_rate_to_usd != null ? Number(r.exchange_rate_to_usd) : NaN;
+  const unpricedLinked = Boolean(r.original_sales_invoice_id || r.original_purchase_invoice_id)
+    && [r.subtotal, r.discount_total, r.tax_total].every((v) => Number(v ?? 0) === 0);
 
   return {
     returnType: r.return_type as 'SALES_RETURN' | 'PURCHASE_RETURN',
@@ -465,12 +475,9 @@ export async function loadReturnInvoiceAsDraftBody(
     currencyCode: ccy,
     convertToUsd: usdConverted,
     exchangeRateToUsd: usdConverted && Number.isFinite(storedRate) && storedRate > 0 ? storedRate : undefined,
-    discountTotal: (r.original_sales_invoice_id || r.original_purchase_invoice_id) && Number(r.discount_total ?? 0) === 0
-      ? undefined
-      : Number(r.discount_total ?? 0),
-    taxTotal: (r.original_sales_invoice_id || r.original_purchase_invoice_id) && Number(r.tax_total ?? 0) === 0
-      ? undefined
-      : Number(r.tax_total ?? 0),
+    // المحفوظ هو ما رآه المستخدم، فيُرحَّل كما هو حتى لو صفراً؛ إلا مسودة لم تُسعَّر بعد فتُحسب حصتها عند التأكيد
+    discountTotal: unpricedLinked ? undefined : Number(r.discount_total ?? 0),
+    taxTotal: unpricedLinked ? undefined : Number(r.tax_total ?? 0),
     notes: (r.notes as string | null) ?? null,
     reason: (r.reason as string | null) ?? null,
     settlementType: (() => {
@@ -490,4 +497,23 @@ export async function loadReturnInvoiceAsDraftBody(
       notes: (ln.notes as string | null) ?? null,
     })),
   };
+}
+
+/**
+ * يعيد إلى التعديل ما لا يراه مستخدم بلا صلاحية أسعار: أسعار البنود كما هي محفوظة، ومبالغ المستند
+ * تُترك لـ validateAndBuildReturnDraft ليُبقي ما كُتب يدوياً ويعيد حساب التلقائي.
+ */
+export function keepStoredReturnPrices(sent: CreateReturnBody, stored: CreateReturnBody): CreateReturnBody {
+  const refs = (l: CreateReturnBody['lines'][number]) =>
+    [l.originalSalesInvoiceLineId, l.originalPurchaseInvoiceLineId, l.fabricRollId, l.fabricRollBarcode].filter(Boolean) as string[];
+  const left = [...stored.lines];
+  const lines = sent.lines.map((line) => {
+    const mine = refs(line);
+    const at = left.findIndex((l) => (mine.length ? refs(l).some((ref) => mine.includes(ref)) : !refs(l).length && l.description.trim() === line.description.trim()));
+    return at < 0 ? line : { ...line, unitPrice: left.splice(at, 1)[0].unitPrice };
+  });
+  const linked = sent.originalSalesInvoiceId != null || sent.originalPurchaseInvoiceId != null;
+  return linked
+    ? { ...sent, lines, discountTotal: undefined, taxTotal: undefined }
+    : { ...sent, lines, discountTotal: stored.discountTotal, taxTotal: stored.taxTotal };
 }

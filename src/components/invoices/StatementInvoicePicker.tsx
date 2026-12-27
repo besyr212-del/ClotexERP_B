@@ -1,8 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Loader2, Search, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Loader2, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { InvoiceStatementListItem } from '../../lib/invoiceListHelpers';
+import { SideDrawer } from '../common/SideDrawer';
 import { entryFieldClass } from './SalesEntryLayout';
 
 const PAGE = 50;
@@ -68,31 +68,5 @@ export const StatementInvoicePicker = ({ rows, loading, search, onSearch, onSubm
 
 export const StatementInvoiceDrawer = ({ onClose, children }: { onClose: () => void; children: React.ReactNode }) => {
   const { t } = useTranslation('invoiceStatement');
-  const panelRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    // على اللمس لا نفتح لوحة المفاتيح فوق القائمة قبل أن يطلبها المستخدم
-    if (window.matchMedia('(pointer: fine)').matches) panelRef.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
-    else panelRef.current?.focus();
-  }, []);
-  return createPortal(
-    <div className="fixed inset-0 z-[1200] flex bg-slate-950/45" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div
-        ref={panelRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('picker.title')}
-        data-testid="statement-drawer"
-        onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } }}
-        className="flex h-dvh w-full max-w-md flex-col bg-white shadow-2xl outline-none"
-      >
-        <div className="flex items-center justify-between border-b border-[#E5E3EB] px-4 py-2.5">
-          <h3 className="text-[17px] font-bold text-[#242333]">{t('picker.title')}</h3>
-          <button type="button" onClick={onClose} aria-label={t('picker.close')} className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[#68657A] hover:bg-[#F8F8FA]"><X className="h-5 w-5" /></button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
-      </div>
-    </div>,
-    document.body,
-  );
+  return <SideDrawer title={t('picker.title')} closeLabel={t('picker.close')} testId="statement-drawer" onClose={onClose}>{children}</SideDrawer>;
 };

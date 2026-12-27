@@ -20,6 +20,7 @@ import { effectiveConvertToUsd } from '../services/nativeLedgerPolicy.js';
 import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 import {
   createReturnBodySchema,
+  keepStoredReturnPrices,
   loadReturnInvoiceAsDraftBody,
   validateAndBuildReturnDraft,
   type ValidatedReturnDraft,
@@ -112,11 +113,6 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       params.push(returnType);
       p++;
     }
-    if (status && ['DRAFT', 'CONFIRMED', 'CANCELLED'].includes(status)) {
-      conditions.push(`r.status = $${p}`);
-      params.push(status);
-      p++;
-    }
     if (dateFrom) {
       conditions.push(`r.return_date >= $${p}::date`);
       params.push(dateFrom);
@@ -125,6 +121,14 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
     if (dateTo) {
       conditions.push(`r.return_date <= $${p}::date`);
       params.push(dateTo);
+      p++;
+    }
+    // أعداد التبويبات تتجاهل فلتر الحالة وحده، فيبقى عدد كل تبويب ثابتاً عند التنقل بينها
+    const countsWhere = conditions.join(' AND ');
+    const countsParams = [...params];
+    if (status && ['DRAFT', 'CONFIRMED', 'CANCELLED'].includes(status)) {
+      conditions.push(`r.status = $${p}`);
+      params.push(status);
       p++;
     }
 
@@ -151,14 +155,21 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
          LIMIT $${p} OFFSET $${p + 1}`,
         [...params, pageSize, offset],
       ),
-      pool.query(`SELECT COUNT(*)::int AS total FROM return_invoices r
+      pool.query(`SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE r.status = 'DRAFT')::int AS drafts,
+                COUNT(*) FILTER (WHERE r.status = 'CONFIRMED')::int AS confirmed,
+                COUNT(*) FILTER (WHERE r.status = 'CANCELLED')::int AS cancelled
+         FROM return_invoices r
          LEFT JOIN sales_invoices osi ON osi.id = r.original_sales_invoice_id AND osi.company_id = r.company_id
          LEFT JOIN purchase_invoices opi ON opi.id = r.original_purchase_invoice_id AND opi.company_id = r.company_id
-         WHERE ${where}`, params),
+         WHERE ${countsWhere}`, countsParams),
     ]);
 
     const listRows = canPrice(req.user, 'sales.returns') ? rows.rows : rows.rows.map((r: Record<string, unknown>) => maskMoneyRow(r, 'header'));
-    return reply.send({ ok: true, data: listRows, total: countRow.rows[0].total, page, pageSize });
+    const { total: all, drafts, confirmed, cancelled } = countRow.rows[0] as { total: number; drafts: number; confirmed: number; cancelled: number };
+    const counts = { all, drafts, confirmed, cancelled };
+    const total = status === 'DRAFT' ? drafts : status === 'CONFIRMED' ? confirmed : status === 'CANCELLED' ? cancelled : all;
+    return reply.send({ ok: true, data: listRows, total, page, pageSize, counts });
   });
 
   app.get('/eligible-sales-invoices', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -518,14 +529,29 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         total_amount: string;
         currency_code: string;
         reason: string | null;
+        subtotal: string;
+        discount_total: string;
+        tax_total: string;
       }>(
-        `SELECT return_no, return_type, customer_id, supplier_id, settlement_type, total_amount, currency_code, reason
+        `SELECT return_no, return_type, customer_id, supplier_id, settlement_type, total_amount, currency_code, reason,
+                subtotal, discount_total, tax_total
          FROM return_invoices WHERE id=$1 AND company_id=$2`,
         [id, companyId],
       )).rows[0];
       let validated;
       try {
-        validated = await validateAndBuildReturnDraft(client, companyId, d, { excludeReturnId: id });
+        const stored = canPrice(req.user, 'sales.returns') ? null : await loadReturnInvoiceAsDraftBody(client, companyId, id);
+        validated = await validateAndBuildReturnDraft(client, companyId, stored ? keepStoredReturnPrices(d, stored) : d, {
+          excludeReturnId: id,
+          previous: stored
+            ? {
+                sourceId: stored.originalSalesInvoiceId ?? stored.originalPurchaseInvoiceId ?? null,
+                subtotal: Number(beforeReturn?.subtotal ?? 0),
+                discountTotal: Number(beforeReturn?.discount_total ?? 0),
+                taxTotal: Number(beforeReturn?.tax_total ?? 0),
+              }
+            : undefined,
+        });
       } catch (e) {
         await client.query('ROLLBACK');
         if (typeof e === 'object' && e !== null && 'code' in e) {

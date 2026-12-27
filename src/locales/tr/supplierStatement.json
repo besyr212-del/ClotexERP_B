@@ -1,7 +1,6 @@
 {
   "labels.creditToSupplier": "Tedarikçiye Alacak",
   "labels.debitToUs": "Bize Borç",
-  "toast.openedReturnsPage": "İadeler sayfası açıldı. Belge no: {{documentNo}}",
   "toast.loadStatementFailed": "Hesap ekstresi sunucudan yüklenemedi",
   "toast.loadDataOrChooseSupplier": "Lütfen ekstre verilerini yükleyin veya dönem içinde alış faturası olan bir tedarikçi seçin",
   "toast.pdfGenericError": "PDF oluşturulurken bir hata oluştu. Tekrar deneyin.",

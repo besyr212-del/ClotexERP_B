@@ -1,5 +1,5 @@
 import { normalizeItemUnit, lineSaleUnit, draftRollSale } from '../utils/saleUnit.js';
-import { SALES_NEEDS_PRICING_SQL, SALES_PRICING_STATE_SQL, SALES_WORKFLOW_STATE_SQL } from './pricingQueueService.js';
+import { SALES_AWAITING_APPROVAL_SQL, SALES_NEEDS_PRICING_SQL, SALES_PRICING_STATE_SQL, SALES_WORKFLOW_STATE_SQL } from './pricingQueueService.js';
 import { assertFreshVersion } from './realtimeSync.js';
 import { lockInvoiceReservation, onSalesInvoiceConfirmedForReservation, onSalesInvoiceDraftDeletedForReservation, onSalesInvoiceVoidedForReservation } from './stockReservationInvoiceHooks.js';
 import {reserveRoll,releaseRollReservation,getRollReservation,assertReservationForInvoice,consumeRollReservation} from './rollReservationService.js';
@@ -728,6 +728,17 @@ async function insertLines(
   }
 }
 
+/** أعداد تبويبات القائمة ضمن نفس البحث والتاريخ والمستودعات، مهما كان التبويب المفتوح. */
+export interface SalesListCounts {
+  all: number;
+  needsPricing: number;
+  awaitingApproval: number;
+  delivered: number;
+  drafts: number;
+  confirmed: number;
+  voided: number;
+}
+
 export async function listSalesInvoices(
   db: DbQuery,
   companyId: string,
@@ -737,7 +748,7 @@ export async function listSalesInvoices(
     dateTo?: string;
     customerId?: string;
     documentStatus?: string;
-    /** حالة سير الفاتورة: DRAFT/RESERVED/SENT/DELIVERED/APPROVED/NEEDS_PRICING */
+    /** حالة سير الفاتورة: DRAFT/RESERVED/SENT/PROCESSING/PRICED/DELIVERED/APPROVED، أو مجموعة: NEEDS_PRICING وAWAITING_APPROVAL (مسعّرة أو مسلّمة ولم تُعتمد) */
     workflowState?: string;
     page?: number;
     pageSize?: number;
@@ -749,7 +760,7 @@ export async function listSalesInvoices(
   total: number;
   page: number;
   pageSize: number;
-  counts: { needsPricing: number; delivered: number };
+  counts: SalesListCounts;
 }> {
   const page = Math.max(1, opts.page ?? 1);
   const pageSize = Math.min(100, Math.max(1, opts.pageSize ?? 20));
@@ -784,6 +795,9 @@ export async function listSalesInvoices(
     baseParams.push(opts.customerId);
     p++;
   }
+  // الأعداد تتجاهل فلتر الحالة وحده، فيبقى عدد كل تبويب ثابتاً عند التنقل بينها
+  const countsWhere = baseConds.join(' AND ');
+  const countsParams = [...baseParams];
   if (opts.documentStatus && ['DRAFT', 'CONFIRMED', 'VOIDED'].includes(opts.documentStatus)) {
     baseConds.push(`si.document_status = $${p}`);
     baseParams.push(opts.documentStatus);
@@ -792,9 +806,11 @@ export async function listSalesInvoices(
 
   const conds = [...baseConds];
   const params = [...baseParams];
-  if (opts.workflowState && ['DRAFT', 'RESERVED', 'SENT', 'PROCESSING', 'PRICED', 'DELIVERED', 'APPROVED', 'NEEDS_PRICING'].includes(opts.workflowState)) {
+  if (opts.workflowState && ['DRAFT', 'RESERVED', 'SENT', 'PROCESSING', 'PRICED', 'DELIVERED', 'APPROVED', 'NEEDS_PRICING', 'AWAITING_APPROVAL'].includes(opts.workflowState)) {
     if (opts.workflowState === 'NEEDS_PRICING') {
       conds.push(SALES_NEEDS_PRICING_SQL);
+    } else if (opts.workflowState === 'AWAITING_APPROVAL') {
+      conds.push(SALES_AWAITING_APPROVAL_SQL);
     } else {
       conds.push(`${SALES_WORKFLOW_STATE_SQL} = $${p}`);
       params.push(opts.workflowState);
@@ -802,7 +818,6 @@ export async function listSalesInvoices(
     }
   }
 
-  const baseWhere = baseConds.join(' AND ');
   const where = conds.join(' AND ');
   const priorityOrderSql = `CASE ${SALES_WORKFLOW_STATE_SQL}
     WHEN 'DELIVERED' THEN 0
@@ -845,18 +860,29 @@ export async function listSalesInvoices(
     ),
     db.query(
       `SELECT
+         COUNT(*)::int AS total_all,
+         COUNT(*) FILTER (WHERE si.document_status = 'DRAFT')::int AS drafts,
+         COUNT(*) FILTER (WHERE si.document_status = 'CONFIRMED')::int AS confirmed,
+         COUNT(*) FILTER (WHERE si.document_status = 'VOIDED')::int AS voided,
+         COUNT(*) FILTER (WHERE ${SALES_AWAITING_APPROVAL_SQL})::int AS awaiting_approval,
          COUNT(*) FILTER (WHERE ${SALES_NEEDS_PRICING_SQL})::int AS needs_pricing,
          COUNT(*) FILTER (WHERE ${SALES_WORKFLOW_STATE_SQL} = 'DELIVERED')::int AS delivered
        FROM sales_invoices si
        INNER JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
-       WHERE ${baseWhere}`,
-      baseParams,
+       WHERE ${countsWhere}`,
+      countsParams,
     ),
   ]);
 
-  const counts = {
-    needsPricing: Number(wfCountsRow.rows[0]?.needs_pricing ?? 0),
-    delivered: Number(wfCountsRow.rows[0]?.delivered ?? 0),
+  const c = wfCountsRow.rows[0];
+  const counts: SalesListCounts = {
+    all: Number(c?.total_all ?? 0),
+    needsPricing: Number(c?.needs_pricing ?? 0),
+    awaitingApproval: Number(c?.awaiting_approval ?? 0),
+    delivered: Number(c?.delivered ?? 0),
+    drafts: Number(c?.drafts ?? 0),
+    confirmed: Number(c?.confirmed ?? 0),
+    voided: Number(c?.voided ?? 0),
   };
 
   return { rows: rows.rows, total: countRow.rows[0].total, page, pageSize, counts };

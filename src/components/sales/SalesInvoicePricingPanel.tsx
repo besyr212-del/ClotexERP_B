@@ -153,7 +153,7 @@ export const SalesInvoicePricingPanel: React.FC<{
             </span>
           </div>
           <table className="w-full text-sm text-right">
-            <thead className="text-slate-500 text-xs border-b">
+            <thead className="text-slate-500 text-xs border-b max-md:hidden">
               <tr><th className="px-3 py-1.5">الدسان / كوده</th><th className="px-3 py-1.5">اللون / كوده</th><th className="px-3 py-1.5">الأتواب</th><th className="px-3 py-1.5">الأمتار</th><th className="px-3 py-1.5">الكيلو</th>
                 <th className="px-3 py-1.5">السعر / {isPurchase ? 'آخر سعر للمورد' : 'آخر سعر للعميل'} / {gs[0]?.unit === 'kg' ? 'كغ' : 'متر'}</th><th className="px-3 py-1.5">الإجمالي</th></tr>
             </thead>
@@ -161,14 +161,14 @@ export const SalesInvoicePricingPanel: React.FC<{
               {gs.map((g) => {
                 const last = view.lastPriceByLine[g.lines[0].id];
                 return (
-                  <tr key={g.key}>
+                  <tr key={g.key} className="max-md:flex max-md:flex-wrap max-md:items-center max-md:py-1.5 max-md:[&>td]:py-0.5">
                     <td className="px-3 py-1.5">{g.dsan || (g.dsanCode ? '' : '—')}{g.dsanCode && <span className="ms-1 text-xs font-mono text-slate-500">{g.dsanCode}</span>}</td>
                     <td className="px-3 py-1.5 font-semibold">{g.color || '—'}{g.colorCode && <span className="ms-1 text-xs font-mono font-normal text-slate-500">{g.colorCode}</span>}</td>
-                    <td className="px-3 py-1.5">{g.lines.length}</td>
-                    <td className="px-3 py-1.5">{g.unit === 'kg' ? '—' : fmt(g.qty)}</td>
-                    <td className="px-3 py-1.5">{g.kg > 0 ? fmt(g.kg) : '—'}</td>
-                    <td className="px-3 py-1.5">
-                      <div className="flex items-center gap-1.5">
+                    <td className="px-3 py-1.5">{g.lines.length}<span className="md:hidden"> توب</span></td>
+                    <td className={`px-3 py-1.5 ${g.unit === 'kg' ? 'max-md:hidden' : ''}`}>{g.unit === 'kg' ? '—' : fmt(g.qty)}<span className="md:hidden"> م</span></td>
+                    <td className={`px-3 py-1.5 ${g.kg > 0 ? '' : 'max-md:hidden'}`}>{g.kg > 0 ? fmt(g.kg) : '—'}<span className="md:hidden"> كغ</span></td>
+                    <td className="px-3 py-1.5 max-md:basis-full">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <input inputMode="decimal" value={prices[g.key] ?? ''} onChange={(e) => setPrices((p) => ({ ...p, [g.key]: e.target.value }))}
                           className="w-24 border rounded px-2 py-1 text-center" />
                         {last ? (

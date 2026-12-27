@@ -29,11 +29,11 @@ const Num = ({ children, className = '' }: { children: React.ReactNode; classNam
   <bdi dir="ltr" className={`tabular-nums ${className}`}>{children}</bdi>
 );
 
-const UnitBadge = ({ unit }: { unit: 'meter' | 'kg' }) => {
+const UnitBadge = ({ unit }: { unit: 'meter' | 'yard' | 'kg' }) => {
   const { t } = useTranslation('invoices');
   return (
     <span className={`shrink-0 rounded-md px-2 py-0.5 text-sm font-bold ${unit === 'kg' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>
-      {unit === 'kg' ? t('entry.unitKgShort') : t('entry.unitMeterShort')}
+      {unit === 'kg' ? t('entry.unitKgShort') : unit === 'yard' ? t('entry.unitYardShort') : t('entry.unitMeterShort')}
     </span>
   );
 };
@@ -51,7 +51,7 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
   pending: number;
   stockLoading: boolean;
   disabled: boolean;
-  onBulk: () => void;
+  onBulk?: () => void;
 }) => {
   const { t } = useTranslation('invoices');
   const id = useId();
@@ -197,18 +197,20 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
             }}
             className="inline-flex h-full w-11 shrink-0 items-center justify-center border-s border-[#E5E3EB] text-[#54349A] hover:bg-[#F1EDFA]"
           />
-          <button
-            type="button"
-            data-testid="sales-bulk-open"
-            disabled={disabled}
-            onClick={onBulk}
-            aria-label={t('entry.bulk')}
-            title={t('entry.bulk')}
-            className="inline-flex h-full min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-e-[9px] border-s border-[#E5E3EB] text-[13px] font-bold text-[#54349A] hover:bg-[#F1EDFA] sm:px-3"
-          >
-            <ListPlus className="h-5 w-5" />
-            <span className="hidden sm:inline">{t('entry.bulk')}</span>
-          </button>
+          {onBulk && (
+            <button
+              type="button"
+              data-testid="sales-bulk-open"
+              disabled={disabled}
+              onClick={onBulk}
+              aria-label={t('entry.bulk')}
+              title={t('entry.bulk')}
+              className="inline-flex h-full min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-e-[9px] border-s border-[#E5E3EB] text-[13px] font-bold text-[#54349A] hover:bg-[#F1EDFA] sm:px-3"
+            >
+              <ListPlus className="h-5 w-5" />
+              <span className="hidden sm:inline">{t('entry.bulk')}</span>
+            </button>
+          )}
         </div>
         {refusals.length > 0 && (
           <div data-testid="sales-scan-refusals" className="mt-1.5 flex items-center gap-1 rounded-lg bg-rose-50 ps-2.5 text-[13px] font-bold text-rose-800">
@@ -239,7 +241,7 @@ export interface SalesRollRow {
   designCode: string;
   colorName: string;
   colorCode: string;
-  unit: 'meter' | 'kg';
+  unit: 'meter' | 'yard' | 'kg';
   quantity: number;
   weightKg: number;
   total: number;
@@ -323,7 +325,7 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove, ac
                   </span>
                   <span className="min-w-0 break-words text-sm text-[#68657A]">{colorOf(row)}</span>
                   <span className="text-end text-sm text-[#68657A]">
-                    {row.unit === 'meter' && row.weightKg > 0 && <><Num>{fmt(row.weightKg)}</Num> {t('entry.unitKgShort')}</>}
+                    {row.unit !== 'kg' && row.weightKg > 0 && <><Num>{fmt(row.weightKg)}</Num> {t('entry.unitKgShort')}</>}
                   </span>
                   <span className="text-sm text-[#68657A]"><Num>{row.position}</Num> · <Num>{row.barcode || '—'}</Num></span>
                   <span className="text-end font-bold text-[#54349A]">{showPrices && <Num>{fmt(row.total)}</Num>}</span>
@@ -397,10 +399,14 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove, ac
 };
 
 /** نافذة تعديل كل حقول التوب (تُستخدم أيضاً للإدخال اليدوي). */
-export const SalesLineSheet = ({ title, onClose, onRemove, testId = 'sales-line-sheet', children }: {
+export const SalesLineSheet = ({ title, onClose, onRemove, onDone = onClose, doneLabel, doneDisabled, testId = 'sales-line-sheet', children }: {
   title: string;
   onClose: () => void;
   onRemove?: () => void;
+  /** لنافذة قرار بدل التعديل: الزر الأساسي ينفّذ، و× أو Escape يلغيان. */
+  onDone?: () => void;
+  doneLabel?: string;
+  doneDisabled?: boolean;
   testId?: string;
   children: React.ReactNode;
 }) => {
@@ -429,7 +435,7 @@ export const SalesLineSheet = ({ title, onClose, onRemove, testId = 'sales-line-
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
         <div className="flex gap-2 border-t border-[#E5E3EB] px-4 pb-[calc(12px+env(safe-area-inset-bottom))] pt-3">
-          <button type="button" data-testid="sales-line-done" onClick={onClose} className="min-h-12 flex-1 rounded-[9px] bg-[#54349A] font-bold text-white hover:bg-[#462A84]">{t('entry.done')}</button>
+          <button type="button" data-testid="sales-line-done" disabled={doneDisabled} onClick={onDone} className="min-h-12 flex-1 rounded-[9px] bg-[#54349A] font-bold text-white hover:bg-[#462A84] disabled:opacity-50">{doneLabel ?? t('entry.done')}</button>
           {onRemove && <button type="button" onClick={onRemove} className="min-h-12 rounded-[9px] border border-rose-200 px-4 font-bold text-rose-700 hover:bg-rose-50">{t('entry.remove')}</button>}
         </div>
       </div>

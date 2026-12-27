@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import test from 'node:test';
+
+// القالب يستورد شعار الفرع صورةً، وNode لا يقرأ الصور كوحدات
+registerHooks({
+  load: (url, context, next) => (/\.(png|svg)(\?|$)/.test(url) ? { format: 'module', shortCircuit: true, source: "export default ''" } : next(url, context)),
+});
+const { renderInvoiceStatementA4Html } = await import('./renderInvoiceStatementA4');
+
+test('invoice statement print: a mixed invoice keeps sold units and the price per sold unit', () => {
+  const items = [
+    { fabricId: '1', fabricName: 'قطن', designCode: 'M1', unitType: 'meter', quantity: 624, weightKg: 141.68, unitPrice: 2, total: 1248, returnedQuantity: 62.4 },
+    { fabricId: '2', fabricName: 'خيط', designCode: 'K1', unitType: 'kg', quantity: 46, widthCm: 150, gsm: 150, unitPrice: 3, total: 138 },
+  ];
+  const text = (list: unknown[], total: number) => renderInvoiceStatementA4Html({
+    partyName: 'عميل',
+    invoice: { id: 'x', type: 'sale', date: '2026-12-28', currency: 'USD', invoiceNumber: 'FB1', items: list, totalAmount: total, subtotal: total, paidAmount: 0 } as never,
+  }).replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const mixed = text(items, 1386);
+  assert.match(mixed, /3\.00 USD \/ kg/);
+  assert.match(mixed, /2\.00 USD \/ m/);
+  assert.match(mixed, /المباع: 561\.60 م \+ 46\.00 كغ/);
+  assert.doesNotMatch(mixed, /204\.44|0\.67|828/, 'لا أمتار مشتقة من الوزن');
+  assert.match(mixed, /−124\.80 USD/, 'المرتجع بقيمة بنوده');
+  const kgOnly = text([items[1]], 138);
+  assert.match(kgOnly, /3\.00 USD \/ kg/);
+  assert.doesNotMatch(kgOnly, /المباع:|0\.00 mt/);
+});

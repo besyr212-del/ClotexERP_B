@@ -27,6 +27,9 @@ export const SALES_WORKFLOW_STATE_SQL = `(CASE
 export const SALES_NEEDS_PRICING_SQL = `(si.document_status = 'DRAFT' AND si.goods_delivered_at IS NULL AND ${SALES_RES_ACC_STATUS} IS NOT NULL
   AND (${SALES_RES_ACC_STATUS} = 'PENDING_PRICING' OR ${SALES_UNPRICED_LINE}))`;
 
+/** مسودة لم يبقَ عليها إلا الاعتماد: مسعّرة، أو سُلّمت البضاعة قبل اعتمادها. */
+export const SALES_AWAITING_APPROVAL_SQL = `${SALES_WORKFLOW_STATE_SQL} IN ('PRICED', 'DELIVERED')`;
+
 /** حالة التسعير الموحّدة: WAITING / PARTIAL / FULL للمسودات، APPROVED للمعتمدة (الملغاة بلا حالة). */
 const pricingStateSql = (h: string, l: string, priceCol: string) => `(CASE
   WHEN ${h}.document_status = 'CONFIRMED' THEN 'APPROVED'

@@ -60,13 +60,24 @@ export interface SalesInvoiceListParams {
   pageSize?: number;
 }
 
+/** أعداد التبويبات ضمن البحث والتاريخ، بلا أثر للتبويب المفتوح. */
+export interface SalesListCounts {
+  all: number;
+  needsPricing: number;
+  awaitingApproval: number;
+  delivered: number;
+  drafts: number;
+  confirmed: number;
+  voided: number;
+}
+
 export interface SalesInvoiceListResponse {
   ok: boolean;
   rows: Record<string, unknown>[];
   total: number;
   page: number;
   pageSize: number;
-  counts?: { needsPricing: number; delivered: number };
+  counts?: SalesListCounts;
 }
 
 export async function listSalesInvoices(params: SalesInvoiceListParams = {}): Promise<SalesInvoiceListResponse> {

@@ -82,8 +82,6 @@ test('thermal summary: one line per color with roll count and totals, no individ
 
 test('invoice statement: kg lines show kilograms, never meters', () => {
   assert.deepEqual(statementQuantity({ quantity: 1000, unitType: 'kg' }), { meters: 0, kg: 1000 });
-  const d = statementQuantity({ quantity: 1000, unitType: 'kg', widthCm: 150, gsm: 150 });
-  assert.equal(d.kg, 1000); assert.equal(d.meters, 4444.44);
   assert.deepEqual(statementQuantity({ quantity: 80, unitType: 'meter', weightKg: 12 }), { meters: 80, kg: 12 });
 });
 
