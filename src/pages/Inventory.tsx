@@ -10,6 +10,7 @@ import {
   AlertTriangle, HelpCircle, SlidersHorizontal, Scale, MoveRight, History,
   Copy,
   ShoppingCart,
+  Factory,
   Lock,
 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -91,8 +92,11 @@ const ALL_STATUSES: RollStatus[] = [
   'AVAILABLE', 'RESERVED', 'SOLD', 'DAMAGED', 'TRANSFERRED', 'INACTIVE', 'AT_EXTERNAL_JOB',
 ];
 
-/** عرض المخزون: افتراضيًا «متاح للبيع» فقط؛ «الكل» يُظهر الأرشيف والمباع. */
 const BULK_BTN = 'inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[#D9CEF0] bg-white px-3 text-xs font-bold text-[#54349A] transition hover:bg-[#EDE9F7] sm:min-h-8';
+/** حد حفظ الأتواب في الحجز على الخادم، ويُطبَّق على كل شاشة تستقبل المحدد كي لا يطول المسح. */
+const MAX_SEND_SELECTED = 500;
+
+/** عرض المخزون: افتراضيًا «متاح للبيع» فقط؛ «الكل» يُظهر الأرشيف والمباع. */
 type InventoryScope = 'available' | 'sold' | 'inactive' | 'all';
 type InventorySortableField = 'created_at' | 'item_name' | 'internal_code' | 'barcode' | 'color_name_ar';
 type InventoryMaterialSort = { field: 'item_name' | 'internal_code'; dir: 'asc' | 'desc' };
@@ -1388,7 +1392,13 @@ export const Inventory = () => {
     showToast(ok ? { type: 'success', message: `تم نسخ ${barcodes.length} باركود` } : { type: 'error', message: 'تعذّر النسخ من هذا المتصفح' });
   };
 
-  const openWithSelected = (path: string) => navigate(path, { state: pickedRollsState(selectedRolls.map((r) => r.barcode).filter(Boolean)) });
+  const openWithSelected = (path: string) => {
+    if (selectedRolls.length > MAX_SEND_SELECTED) {
+      showToast({ type: 'warning', message: `حدد ${MAX_SEND_SELECTED} توب أو أقل في المرة الواحدة (المحدد الآن ${selectedRolls.length}).` });
+      return;
+    }
+    navigate(path, { state: pickedRollsState(selectedRolls.map((r) => r.barcode).filter(Boolean)) });
+  };
 
   const handleBulkTransfer = () => {
     if (selectedRolls.length === 0) return;
@@ -1915,6 +1925,11 @@ return (
             {canEditRolls && canMatrix(permUser, 'inventory.reservations', 'create') && (
               <button type="button" data-testid="btn-bulk-reserve" onClick={() => openWithSelected('/inventory/reservations/new')} className={BULK_BTN}>
                 <Lock className="h-3.5 w-3.5" /> حجز المحدد
+              </button>
+            )}
+            {canEditRolls && canMatrix(permUser, 'external.entry', 'create') && (
+              <button type="button" data-testid="btn-bulk-send" onClick={() => openWithSelected('/purchases/external-jobs/processing/new')} className={BULK_BTN}>
+                <Factory className="h-3.5 w-3.5" /> إرسال المحدد للمصنعية
               </button>
             )}
             <button

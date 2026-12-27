@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { AlertCircle, Barcode, ChevronDown, ListPlus, Loader2, Pencil, Trash2, X } from 'lucide-react';
 import type { FabricInvoiceSummary, FabricInvoiceSummaryGroup } from '../../lib/fabricInvoiceSummary';
 import type { ScanOutcome } from '../../lib/useScanQueue';
+import { parseBarcodeList } from '../../lib/bulkBarcode';
 import { usePickedRolls } from '../../lib/pickedRolls';
 import { BarcodeScanButton } from '../common/BarcodeScanner';
 
@@ -116,14 +117,14 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
     }
   };
 
-  /** لصق عدة باركودات منسوخة (كل باركود بسطر): يُضاف كل منها توباً مستقلاً. حقل السطر الواحد يدمجها وإلا في نص واحد. */
+  /** لصق عدة باركودات منسوخة (بأسطر أو فواصل أو من جدول): يُضاف كل منها توباً مستقلاً. حقل السطر الواحد يدمجها وإلا في نص واحد. */
   const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     const text = e.clipboardData.getData('text');
-    const codes = text.split(/[\r\n,،;]+/).map((code) => code.trim()).filter(Boolean);
+    const { unique } = parseBarcodeList(text);
     // قراءة QR التوب نص واحد متعدد الأجزاء، فلا تُقسَّم
-    if (codes.length < 2 || text.includes('|') || codes.some((code) => !/^[\w-]{4,}$/.test(code))) return;
+    if (unique.length < 2 || /[|{]/.test(text)) return;
     e.preventDefault();
-    [...new Set(codes)].forEach((code) => void scan(code));
+    unique.forEach((code) => void scan(code));
   };
 
   const idle = pending === 0 && !last?.ok;

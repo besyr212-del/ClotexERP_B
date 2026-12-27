@@ -80,7 +80,7 @@ export function ExternalBulkOrderLink({ rolls, checkedIds, onApply }: {
     <section className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3" aria-label={t('traceability.bulkTitle')}>
       <h4 className="font-bold text-indigo-900">{t('traceability.bulkTitle')}</h4>
       <p className="text-xs text-slate-600">{t('traceability.bulkHint')}</p>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:grid-cols-1">
         <label className="text-xs font-bold text-slate-700">{t('traceability.bulkScope')}
           <select className={field} value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
             <option value="ALL">{t('traceability.scopeAll')}</option>
@@ -114,7 +114,7 @@ export function ExternalBulkOrderLink({ rolls, checkedIds, onApply }: {
         </label>
       </div>
       {target === 'order' && (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
           <input aria-label={t('traceability.search')} placeholder={t('traceability.search')} className={field} value={search} onChange={(e) => setSearch(e.target.value)} />
           <select aria-label={t('traceability.order')} className={field} value={lineId} onChange={(e) => setLineId(e.target.value)}>
             <option value="">{t('traceability.chooseOrderLine')}</option>

@@ -507,7 +507,8 @@ export const InvoiceStatement = () => {
   };
 
   /** من لا يملك التسعير يصله المبلغ صفراً من الخادم، فلا يُعرض ولا يُطبع ولا يُشارك على أنه قيمة الفاتورة. */
-  const canSeeAmounts = canPriceUser(me, invoice?.type === 'purchase' ? 'purchases.invoices' : 'sales.invoices');
+  const canSeeAmountsOf = (type?: string) => canPriceUser(me, type === 'purchase' ? 'purchases.invoices' : 'sales.invoices');
+  const canSeeAmounts = canSeeAmountsOf(invoice?.type);
   const hideFinancialColumns = amountsHidden || !canSeeAmounts;
 
   const exchangeRateToUsd = invoice ? (currency === 'USD' ? 1 : invoice.exchangeRateToUsd ?? 0) : 0;
@@ -729,6 +730,7 @@ export const InvoiceStatement = () => {
   ] : [];
   const picker = (
     <StatementInvoicePicker
+      showAmount={canSeeAmountsOf}
       rows={filteredInvoices}
       loading={allInvoicesLoading || (serverSearchLoading && filteredInvoices.length === 0)}
       search={searchId}

@@ -8,7 +8,7 @@ import { entryFieldClass } from './SalesEntryLayout';
 const PAGE = 50;
 
 /** بحث واختيار فاتورة بيع أو شراء لعرض كشفها. البحث والتحميل في الصفحة المستدعية. */
-export const StatementInvoicePicker = ({ rows, loading, search, onSearch, onSubmit, onPick, currentId }: {
+export const StatementInvoicePicker = ({ rows, loading, search, onSearch, onSubmit, onPick, currentId, showAmount }: {
   rows: InvoiceStatementListItem[];
   loading: boolean;
   search: string;
@@ -16,6 +16,7 @@ export const StatementInvoicePicker = ({ rows, loading, search, onSearch, onSubm
   onSubmit: (e: React.FormEvent) => void;
   onPick: (id: string) => void;
   currentId: string;
+  showAmount: (type: InvoiceStatementListItem['invoiceType']) => boolean;
 }) => {
   const { t } = useTranslation('invoiceStatement');
   const [limit, setLimit] = useState(PAGE);
@@ -46,7 +47,7 @@ export const StatementInvoicePicker = ({ rows, loading, search, onSearch, onSubm
                 className={`grid w-full grid-cols-[minmax(0,1fr)_auto] gap-x-3 rounded-lg px-2 py-2.5 text-start hover:bg-[#F8F8FA] ${row.id === currentId ? 'bg-[#F1EDFA]' : ''}`}
               >
                 <span className="min-w-0 break-words font-bold text-[#242333]"><bdi>{row.partyName}</bdi></span>
-                <bdi dir="ltr" className="whitespace-nowrap font-bold tabular-nums">{row.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {row.currencyCode}</bdi>
+                {showAmount(row.invoiceType) ? <bdi dir="ltr" className="whitespace-nowrap font-bold tabular-nums">{row.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {row.currencyCode}</bdi> : <span />}
                 <span className="text-sm text-[#68657A]"><bdi dir="ltr" className="font-bold text-[#54349A]">{row.invoiceNo || '—'}</bdi> · <bdi dir="ltr">{row.invoiceDate.slice(0, 10) || '—'}</bdi></span>
                 <span className={`self-center justify-self-end rounded-md px-2 text-xs font-bold ${row.invoiceType === 'sale' ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'}`}>
                   {row.invoiceType === 'sale' ? t('allInvoices.typeSale') : t('allInvoices.typePurchase')}
