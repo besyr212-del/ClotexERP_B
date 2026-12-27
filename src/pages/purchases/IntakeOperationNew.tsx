@@ -2,6 +2,7 @@ import { DateInput } from '../../components/common/DateInput';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useEffect, useMemo, useState } from 'react';
 import { fmtDate } from '../../lib/dateFormat';
+import { todayYmd } from '../../lib/businessDate';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -98,7 +99,7 @@ export const IntakeOperationNew: React.FC = () => {
   const [returnSource, setReturnSource] = useState<'invoice' | 'external'>('invoice');
   const [salesInvoiceId, setSalesInvoiceId] = useState('');
   const [externalInvoiceNo, setExternalInvoiceNo] = useState('');
-  const [movementDate, setMovementDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [movementDate, setMovementDate] = useState(() => todayYmd());
   const [dateError, setDateError] = useState('');
   const [eligibleInvoices, setEligibleInvoices] = useState<EligibleSalesInvoice[]>([]);
   useEffect(() => {
@@ -194,7 +195,7 @@ export const IntakeOperationNew: React.FC = () => {
       showToast({ type: 'warning', message: t('processingFieldsRequired') });
       return;
     }
-    if (dateError || (movementDate && movementDate > new Date().toISOString().slice(0, 10))) {
+    if (dateError || (movementDate && movementDate > todayYmd())) {
       showToast({ type: 'error', message: dateError || 'لا يمكن اختيار تاريخ مستقبلي' });
       return;
     }
@@ -415,7 +416,7 @@ export const IntakeOperationNew: React.FC = () => {
             <span className="text-xs font-bold text-[#242333]">تاريخ الحركة</span>
             <DateInput
               value={movementDate}
-              max={new Date().toISOString().slice(0, 10)}
+              max={todayYmd()}
               onChange={(e) => setMovementDate(e.target.value)}
               onValidityChange={(info) => {
                 if (info.reason === 'above_max') setDateError('لا يمكن اختيار تاريخ مستقبلي');

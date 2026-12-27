@@ -10,6 +10,7 @@ import { listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsAp
 import { listFabricColors, type ApiFabricColor } from '../../lib/api/fabricColorsApi';
 import { SlipAddRollsEntry, type SlipNewRoll } from './SlipAddRollsEntry';
 import { PrintRollsBar } from './PrintRollsBar';
+import { todayYmd } from '../../lib/businessDate';
 
 /** تعديل إرسالية قبل الترحيل: المورد (مع بحث) وأطوال/أوزان الأتواب. بعد الترحيل أو الإلغاء لا تعديل (الإلغاء وعكس الأثر فقط). */
 export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntakeDispatchSlip; onClose: () => void; onSaved: () => void }) => {
@@ -60,7 +61,7 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
   const validNew = newRolls;
   const anyChange = changed.length > 0 || supplierChanged || dateChanged || whChanged || removeIds.size > 0 || validNew.length > 0;
   const save = async () => {
-    if (dateError || (movementDate && movementDate > new Date().toISOString().slice(0, 10))) {
+    if (dateError || (movementDate && movementDate > todayYmd())) {
       setErr(dateError || 'لا يمكن اختيار تاريخ مستقبلي');
       return;
     }
@@ -107,7 +108,7 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
           <DateInput
             className="w-full rounded-lg border px-3 py-2 text-sm"
             value={movementDate}
-            max={new Date().toISOString().slice(0, 10)}
+            max={todayYmd()}
             onChange={(e) => setMovementDate(e.target.value)}
             onValidityChange={(info) => {
               if (info.reason === 'above_max') setDateError('لا يمكن اختيار تاريخ مستقبلي');

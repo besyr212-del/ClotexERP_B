@@ -279,7 +279,7 @@ export const CustomStickerPrinting: React.FC<{ embedded?: boolean }> = ({ embedd
     const job = pendingConfirmJob;
     setPendingConfirmJob(null);
     if (job?.jobId) {
-      await updatePrintJobStatus(job.jobId, 'PRINTED').catch(() => {});
+      await updatePrintJobStatus(job.jobId, 'PRINTED', undefined, job.copies).catch(() => {});
     }
     setMessage('تم تأكيد الطباعة وتسجيل الحالة: مطبوع');
   };
@@ -288,7 +288,7 @@ export const CustomStickerPrinting: React.FC<{ embedded?: boolean }> = ({ embedd
     const job = pendingConfirmJob;
     setPendingConfirmJob(null);
     if (job?.jobId) {
-      await updatePrintJobStatus(job.jobId, 'FAILED', 'أفاد المستخدم بفشل الطباعة').catch(() => {});
+      await updatePrintJobStatus(job.jobId, 'FAILED', 'أفاد المستخدم بفشل الطباعة', job.copies).catch(() => {});
     }
     setMessage('تم تسجيل فشل الطباعة');
   };
