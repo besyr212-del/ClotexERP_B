@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowRight, FileDown, Languages, Printer, RefreshCw, Settings, Tags, Type, VolumeX } from 'lucide-react';
+import { ArrowRight, CheckCircle2, FileDown, Languages, Printer, RefreshCw, Settings, Tags, Type, VolumeX, XCircle } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { BRAND } from '../../branding';
 import { thermalBrandLogoBlockCss, thermalBrandLogoHtml } from '../../lib/printing/thermalBrandLogo';
@@ -8,7 +8,7 @@ import { ElectronPrintAdapter } from '../../lib/printing/electronPrintAdapter';
 import { canUseSilentLabelPrinting, getPrintAdapter, isElectronRenderer } from '../../lib/printing/printAdapters';
 import { useElectronSettings } from '../../lib/electron/useElectronSettings';
 import { todayYmd } from '../../lib/businessDate';
-import { createCustomPrintJob } from '../../lib/api/labelsApi';
+import { createCustomPrintJob, updatePrintJobStatus } from '../../lib/api/labelsApi';
 
 type CustomStickerField = {
   id: string;
@@ -209,6 +209,7 @@ export const CustomStickerPrinting: React.FC<{ embedded?: boolean }> = ({ embedd
   const [fields, setFields] = useState<CustomStickerField[]>(defaultFields);
   const [busy, setBusy] = useState<PrintMode | null>(null);
   const [message, setMessage] = useState('');
+  const [pendingConfirmJob, setPendingConfirmJob] = useState<{ jobId: string; copies: number } | null>(null);
 
   const html = useMemo(
     () => (inputMode === 'center'
@@ -249,17 +250,17 @@ export const CustomStickerPrinting: React.FC<{ embedded?: boolean }> = ({ embedd
   };
 
   const recordCustomJobSafely = async (payload: {
-    status: 'PRINTED' | 'FAILED';
+    status: 'CREATED' | 'PRINTED' | 'FAILED';
     copies: number;
     printerName?: string;
     errorMessage?: string | null;
-  }) => {
+  }): Promise<string | null> => {
     const pageSize = `${widthMm}×${heightMm}mm`;
     const notes = inputMode === 'center'
       ? `ملصق أرقام وسط (${centerCodes.length})`
       : (title.trim() || (inputMode === 'free' ? 'ملصق نص حر' : 'ملصق مخصّص'));
     try {
-      await createCustomPrintJob({
+      const res = await createCustomPrintJob({
         copies: Math.max(1, Math.min(99, Math.round(payload.copies) || 1)),
         pageSize,
         printerName: payload.printerName,
@@ -267,9 +268,29 @@ export const CustomStickerPrinting: React.FC<{ embedded?: boolean }> = ({ embedd
         errorMessage: payload.errorMessage ?? null,
         notes,
       });
+      return res?.jobId ?? null;
     } catch {
       // فشل تسجيل المهمة لا يوقف الطباعة أبداً
+      return null;
     }
+  };
+
+  const confirmCustomPrintSuccess = async () => {
+    const job = pendingConfirmJob;
+    setPendingConfirmJob(null);
+    if (job?.jobId) {
+      await updatePrintJobStatus(job.jobId, 'PRINTED', undefined, job.copies).catch(() => {});
+    }
+    setMessage('تم تأكيد الطباعة وتسجيل الحالة: مطبوع');
+  };
+
+  const confirmCustomPrintFail = async () => {
+    const job = pendingConfirmJob;
+    setPendingConfirmJob(null);
+    if (job?.jobId) {
+      await updatePrintJobStatus(job.jobId, 'FAILED', 'أفاد المستخدم بفشل الطباعة', job.copies).catch(() => {});
+    }
+    setMessage('تم تسجيل فشل الطباعة');
   };
 
   const runPrint = async (mode: PrintMode) => {
@@ -315,12 +336,24 @@ export const CustomStickerPrinting: React.FC<{ embedded?: boolean }> = ({ embedd
         printerName: mode === 'silent' ? settings?.defaultLabelPrinterName || undefined : undefined,
       });
       setMessage(result.ok ? t('sentToPrintSuccess') : result.error || t('printFailed'));
-      await recordCustomJobSafely({
-        status: result.ok ? 'PRINTED' : 'FAILED',
-        copies: effectiveCopies,
-        printerName,
-        errorMessage: result.ok ? null : (result.error ?? null),
-      });
+      if (mode === 'dialog' && result.ok) {
+        const jobId = await recordCustomJobSafely({
+          status: 'CREATED',
+          copies: effectiveCopies,
+          printerName,
+          errorMessage: null,
+        });
+        if (jobId) {
+          setPendingConfirmJob({ jobId, copies: effectiveCopies });
+        }
+      } else {
+        await recordCustomJobSafely({
+          status: result.ok ? 'PRINTED' : 'FAILED',
+          copies: effectiveCopies,
+          printerName,
+          errorMessage: result.ok ? null : (result.error ?? null),
+        });
+      }
     } catch (error) {
       const errMsg = error instanceof Error ? error.message : t('printError');
       setMessage(errMsg);
@@ -626,6 +659,51 @@ export const CustomStickerPrinting: React.FC<{ embedded?: boolean }> = ({ embedd
           </div>
         </aside>
       </div>
+
+      {pendingConfirmJob && (
+        <div
+          className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          data-testid="custom-sticker-confirm-dialog"
+        >
+          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
+                <Printer className="w-5 h-5 text-blue-600" />
+              </div>
+              <div>
+                <h3 className="font-bold text-slate-900">هل تمت الطباعة بنجاح؟</h3>
+                <p className="text-sm text-slate-500">عدد النسخ المطلوبة: {pendingConfirmJob.copies}</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => void confirmCustomPrintSuccess()}
+                className="flex items-center justify-center gap-2 bg-emerald-600 text-white rounded-xl py-3 font-bold hover:bg-emerald-700 transition"
+              >
+                <CheckCircle2 className="w-4 h-4" /> نعم، طُبعت
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmCustomPrintFail()}
+                className="flex items-center justify-center gap-2 bg-rose-50 text-rose-600 border border-rose-200 rounded-xl py-3 font-bold hover:bg-rose-100 transition"
+              >
+                <XCircle className="w-4 h-4" /> لا، فشلت
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPendingConfirmJob(null)}
+              className="w-full text-center text-sm text-slate-400 hover:text-slate-600 transition"
+            >
+              تجاهل (تبقى الحالة «مُنشأ»)
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

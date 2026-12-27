@@ -383,7 +383,7 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
       copies: z.number().int().min(1).max(99).optional().default(1),
       pageSize: z.string().trim().max(60).optional(),
       printerName: z.string().trim().max(120).optional(),
-      status: z.enum(['PRINTED', 'FAILED']).optional().default('PRINTED'),
+      status: z.enum(['CREATED', 'PRINTED', 'FAILED']).optional().default('PRINTED'),
       errorMessage: z.string().trim().max(500).nullable().optional(),
       notes: z.string().trim().max(500).nullable().optional(),
     });
@@ -430,10 +430,11 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
     const schema = z.object({
       status: z.enum(['PREVIEWED', 'PRINTED', 'FAILED', 'CANCELLED']),
       errorMessage: z.string().optional(),
+      copies: z.number().int().min(1).max(99).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
-    const { status, errorMessage } = parsed.data;
+    const { status, errorMessage, copies } = parsed.data;
     const pool = getPool();
 
     const check = await pool.query('SELECT id FROM print_jobs WHERE id=$1 AND company_id=$2', [id, companyId]);
@@ -442,9 +443,17 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
     await pool.query(
       `UPDATE print_jobs SET status=$1, error_message=$2,
        printed_at=CASE WHEN $1='PRINTED' THEN now() ELSE printed_at END,
-       printed_count=CASE WHEN $1='PRINTED' AND job_type <> 'CUSTOM_LABEL' THEN roll_count ELSE printed_count END
+       printed_count=CASE
+         WHEN $1='PRINTED' AND job_type <> 'CUSTOM_LABEL' THEN roll_count
+         WHEN $1='PRINTED' AND job_type = 'CUSTOM_LABEL' AND $5::int IS NOT NULL THEN $5::int
+         ELSE printed_count
+       END,
+       failed_count=CASE
+         WHEN $1='FAILED' AND job_type = 'CUSTOM_LABEL' AND $5::int IS NOT NULL THEN $5::int
+         ELSE failed_count
+       END
        WHERE id=$3 AND company_id=$4`,
-      [status, errorMessage ?? null, id, companyId],
+      [status, errorMessage ?? null, id, companyId, copies ?? null],
     );
     if (status === 'PRINTED' || status === 'FAILED') await pool.query(`UPDATE sticker_print_events SET status=$3, result_at=now(), error=$4 WHERE company_id=$1 AND job_id=$2 AND status IN ('REQUESTED','SENT')`, [companyId, id, status === 'PRINTED' ? 'CONFIRMED' : 'FAILED', errorMessage ?? null]);
     return reply.send({ ok: true });
@@ -465,7 +474,11 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
                 COALESCE(NULLIF(btrim(u.full_name), ''), u.username) AS created_by_name,
                 COALESCE(
                   (SELECT MAX(spe.copies) FROM sticker_print_events spe WHERE spe.company_id = pj.company_id AND spe.job_id = pj.id),
-                  CASE WHEN pj.job_type = 'CUSTOM_LABEL' THEN GREATEST(pj.printed_count, pj.failed_count, 1) ELSE 1 END
+                  CASE
+                    WHEN pj.job_type = 'CUSTOM_LABEL' AND pj.status = 'CREATED' THEN NULL
+                    WHEN pj.job_type = 'CUSTOM_LABEL' THEN GREATEST(pj.printed_count, pj.failed_count, 1)
+                    ELSE 1
+                  END
                 )::int AS copies_per_label
          FROM print_jobs pj
          LEFT JOIN label_templates lt ON lt.id = pj.template_id

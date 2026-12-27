@@ -39,8 +39,33 @@ const key = z.string().trim().min(8).max(100);
 
 function fail(reply: FastifyReply, e: unknown) {
   const x = e as { code?: string; message?: string; conflicts?: string[]; duplicateId?: string; conflictKind?: string; affectedItems?: unknown[]; blockers?: string[] };
+  const msg = String(x.message ?? '');
+  if (x.code === '23505') {
+    return reply.status(409).send({
+      ok: false,
+      message: 'تعارض: توجد قيمة مطابقة مسجّلة مسبقاً (اسم أو كود أو باركود)',
+      code: 'DUPLICATE',
+    });
+  }
+  if (x.code === 'CARTELA_IMMUTABLE' || msg.includes('CARTELA_IMMUTABLE')) {
+    return reply.status(409).send({
+      ok: false,
+      message: 'لا يمكن تعديل كارتيلة غير فعّالة (موقوفة/ملغاة/مستبدلة) أو باركود صادر',
+      code: 'CARTELA_IMMUTABLE',
+    });
+  }
+  if (x.code === 'CARTELA_TARGET' || msg.includes('CARTELA_TARGET')) {
+    return reply.status(409).send({
+      ok: false,
+      message: 'تعذّر ربط الكارتيلة: الهدف غير صالح أو غير متطابق مع هوية الكارتيلة',
+      code: 'CARTELA_TARGET',
+    });
+  }
   const status = x.code === 'NOT_FOUND' ? 404 : x.code === 'CONFLICT' || x.code === 'DUPLICATE' || x.code === 'STALE_PREVIEW' ? 409 : x.code === 'VALIDATION' ? 400 : 500;
-  if (status === 500) return sendError(reply, 500, ArabicErrors.server ?? 'خطأ داخلي', 'SERVER_ERROR');
+  if (status === 500) {
+    reply.log.error({ err: e }, '[taxonomy] unhandled error');
+    return sendError(reply, 500, ArabicErrors.server ?? 'خطأ داخلي', 'SERVER_ERROR');
+  }
   return reply.status(status).send({ ok: false, message: x.message, code: x.conflictKind || x.code, conflicts: x.conflicts, duplicateId: x.duplicateId, affectedItems: x.affectedItems, blockers: x.blockers });
 }
 

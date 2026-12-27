@@ -1048,7 +1048,16 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
 
   // ───── «مطابقة مع المخزون»: شجرة ⟷ مخزون ⟷ كارتيلة (قراءة لكل من يرى الكارتيلات؛ المعالجة بصلاحيات إدارة التصنيفات) ─────
   const reconcileErr = (reply: import('fastify').FastifyReply, err: unknown) => {
-    if (err instanceof ReconcileError) { sendError(reply, err.code === 'NOT_FOUND' ? 404 : err.code === 'CONFLICT' || err.code === 'STALE_PREVIEW' ? 409 : 400, err.message, err.code); return true; }
+    if (err instanceof ReconcileError) {
+      const extra = err as ReconcileError & { conflictKind?: string; affectedItems?: unknown[] };
+      const status = err.code === 'NOT_FOUND' ? 404 : err.code === 'CONFLICT' || err.code === 'STALE_PREVIEW' ? 409 : 400;
+      if (extra.conflictKind) {
+        reply.status(status).send({ ok: false, message: err.message, code: extra.conflictKind, affectedItems: extra.affectedItems });
+        return true;
+      }
+      sendError(reply, status, err.message, err.code);
+      return true;
+    }
     const e = err as { code?: string; message?: string };
     if (e?.code === 'VALIDATION' || e?.code === 'CONFLICT' || e?.code === 'NOT_FOUND' || e?.code === 'STALE_PREVIEW') { sendError(reply, e.code === 'NOT_FOUND' ? 404 : e.code === 'CONFLICT' || e.code === 'STALE_PREVIEW' ? 409 : 400, e.message ?? '', e.code); return true; }
     return treeErr(reply, err);

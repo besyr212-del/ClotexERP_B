@@ -110,7 +110,9 @@ export const PrintJobs: React.FC<{ embedded?: boolean }> = ({ embedded = false }
           )}
           {!loading && jobs.map((job) => {
             const isCustom = job.job_type === 'CUSTOM_LABEL';
-            const copies = job.copies_per_label ?? (isCustom ? Math.max(job.printed_count, job.failed_count, 1) : 1);
+            const copies = isCustom && job.status === 'CREATED'
+              ? '—'
+              : (job.copies_per_label ?? (isCustom ? Math.max(job.printed_count, job.failed_count, 1) : 1));
             return (
               <div key={job.id} className="p-3.5 space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
@@ -168,7 +170,9 @@ export const PrintJobs: React.FC<{ embedded?: boolean }> = ({ embedded = false }
               )}
               {!loading && jobs.map(job => {
                 const isCustom = job.job_type === 'CUSTOM_LABEL';
-                const copies = job.copies_per_label ?? (isCustom ? Math.max(job.printed_count, job.failed_count, 1) : 1);
+                const copies = isCustom && job.status === 'CREATED'
+                  ? '—'
+                  : (job.copies_per_label ?? (isCustom ? Math.max(job.printed_count, job.failed_count, 1) : 1));
                 return (
                   <tr key={job.id} className="border-b border-slate-100 hover:bg-slate-50/50 transition">
                     <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">

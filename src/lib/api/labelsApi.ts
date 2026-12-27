@@ -73,7 +73,7 @@ export interface PrintJobDto {
   width_mm?: number;
   height_mm?: number;
   created_by_name?: string | null;
-  copies_per_label?: number;
+  copies_per_label?: number | null;
 }
 
 export interface CreatePrintJobPayload {
@@ -91,7 +91,7 @@ export interface CreateCustomPrintJobPayload {
   copies?: number;
   pageSize?: string;
   printerName?: string;
-  status?: 'PRINTED' | 'FAILED';
+  status?: 'CREATED' | 'PRINTED' | 'FAILED';
   errorMessage?: string | null;
   notes?: string | null;
 }
@@ -172,10 +172,11 @@ export async function updatePrintJobStatus(
   jobId: string,
   status: 'PREVIEWED' | 'PRINTED' | 'FAILED' | 'CANCELLED',
   errorMessage?: string,
+  copies?: number,
 ): Promise<void> {
   await apiFetch(`/api/labels/print-jobs/${jobId}/status`, {
     method: 'PATCH',
-    body: JSON.stringify({ status, errorMessage }),
+    body: JSON.stringify({ status, errorMessage, ...(copies !== undefined ? { copies } : {}) }),
   });
 }
 
