@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Globe2, Loader2 } from 'lucide-react';
+import { confirmLeaveAll } from '../../lib/smartBack';
+import { setUnloadApproved } from '../../lib/workspace/dirtyTabs';
 import { fetchMe, switchCompanyApi } from '../../lib/api/authApi';
 import { listCompanies, type ApiCompany } from '../../lib/api/companiesApi';
 import { applyCompanyDefaultLanguage } from '../../i18n/applyCompanyLanguage';
@@ -38,12 +40,15 @@ export function CompanySwitcher() {
 
   const handleChange = async (companyId: string) => {
     if (!companyId || companyId === currentCompanyId) return;
+    if (!confirmLeaveAll()) return;
     setSwitching(true);
+    setUnloadApproved(true);
     try {
       const user = await switchCompanyApi(companyId);
       await applyCompanyDefaultLanguage(user.companyDefaultLanguage);
       window.location.reload();
     } catch {
+      setUnloadApproved(false);
       setSwitching(false);
     }
   };

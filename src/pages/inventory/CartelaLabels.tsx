@@ -1,3 +1,4 @@
+import { byIdInPane } from '../../lib/workspace/tabContext';
 import {CartelaRecovery} from '../../components/cartela/CartelaRecovery';
 import { CartelaLifecycle,states } from '../../components/cartela/CartelaLifecycle';
 import { commercialItemCode } from '../../lib/importDisplay';
@@ -691,7 +692,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
 
   const scrollToColorsPanel = () => {
     setTimeout(() => {
-      document.getElementById('cartela-colors-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      byIdInPane('cartela-colors-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 250);
   };
 

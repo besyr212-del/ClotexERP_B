@@ -1,0 +1,29 @@
+import i18n from '../../i18n/config';
+import { SCREEN_CATALOG } from '../../lib/quickAccessCatalog';
+import type { WsLocation, WsTab } from '../../lib/workspace/workspaceStore';
+import { tabLocation } from '../../lib/workspace/workspaceStore';
+
+const clean = (text: string | null | undefined) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, 48);
+
+/** عنوان الشاشة كما تكتبه هي؛ `data-ws-title` لمن يريد عنواناً أدق (رقم المستند مثلاً). */
+export function screenTitle(pane: HTMLElement | null, location: WsLocation): string {
+  if (location.pathname === '/') return '';
+  const own = pane?.querySelector<HTMLElement>('[data-ws-title]')?.dataset.wsTitle;
+  if (own) return clean(own);
+  const heading = [...(pane?.querySelectorAll<HTMLElement>('h1, h2') ?? [])].find((h) => h.offsetParent !== null && clean(h.innerText));
+  return clean(heading?.innerText);
+}
+
+/** أسماء بعض الشاشات في الدليل عربية فقط؛ بلغة أخرى يُستعمل عنوان الشاشة المترجم. */
+const catalogLabel = (path: string, anyLanguage = false): string => {
+  const entry = SCREEN_CATALOG.find((c) => c.path === path);
+  if (!entry) return '';
+  if (entry.labelKey) return String(i18n.t(entry.labelKey as never));
+  return anyLanguage || i18n.language.startsWith('ar') ? entry.label ?? '' : '';
+};
+
+export function tabLabel(tab: WsTab): string {
+  const { pathname, search } = tabLocation(tab);
+  if (pathname === '/') return i18n.t('workspace:home');
+  return catalogLabel(pathname + search) || catalogLabel(pathname) || tab.title || catalogLabel(pathname.split('/').slice(0, 3).join('/')) || catalogLabel(pathname, true) || i18n.t('workspace:screen');
+}

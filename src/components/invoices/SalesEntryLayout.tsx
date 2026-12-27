@@ -546,6 +546,7 @@ export const EntrySection = ({ title, hint, hasValue, testId, boxed = false, chi
 // ── الشريط السفلي ────────────────────────────────────────────────────────────
 
 const BAR_HEIGHT_VAR = '--page-bottom-bar';
+let barOwner: HTMLElement | null = null;
 
 export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, currency, showPrices, payment, primaryLabel, onPrimary, onDraft, disabled, busyLabel, alwaysKilos = false }: {
   rollCount: number;
@@ -575,13 +576,25 @@ export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, cur
     const el = ref.current;
     if (!el) return undefined;
     const root = document.documentElement;
-    const sync = () => root.style.setProperty(BAR_HEIGHT_VAR, `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    // شاشة تبويب مخفي ارتفاع شريطها صفر: تترك المقاس للشاشة الظاهرة
+    const sync = () => {
+      const height = Math.ceil(el.getBoundingClientRect().height);
+      if (height > 0) {
+        barOwner = el;
+        root.style.setProperty(BAR_HEIGHT_VAR, `${height}px`);
+      } else release();
+    };
+    const release = () => {
+      if (barOwner !== el) return;
+      barOwner = null;
+      root.style.removeProperty(BAR_HEIGHT_VAR);
+    };
     sync();
     const observer = new ResizeObserver(sync);
     observer.observe(el);
     return () => {
       observer.disconnect();
-      root.style.removeProperty(BAR_HEIGHT_VAR);
+      release();
     };
   }, []);
 

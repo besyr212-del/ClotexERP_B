@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {useCallback,useEffect, useId,useMemo,useRef,useState} from 'react';
 import { useLiveRefresh } from '../lib/liveSync';
 import { fmtDate } from '../lib/dateFormat';
 import {useSearchParams,Link} from 'react-router-dom';
@@ -58,6 +58,7 @@ const SUPPLIER_SIDE_LABELS:Record<string,string>={
 
 export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   const L=T[kind];
+  const radioId = useId();
   const [data,setData]=useState<PartyBalancesResult|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
   const [urlParams]=useSearchParams();
   const [me,setMe]=useState<AuthUser|null>(null);
@@ -286,8 +287,8 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
     {showSettings&&<div data-testid="pb-settings-panel" className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-xs shadow-sm">
       <div className="flex flex-wrap items-center gap-4">
         <div className="flex items-center gap-2 font-bold text-slate-800">وضع العرض والطباعة:
-          <label className="flex items-center gap-1 font-normal"><input type="radio" name="pbmode" checked={mode==='compact'} onChange={()=>{savePrefs({mode:'compact',cols:null,orientation:'portrait'});}} className="accent-[#4C3890]"/>مختصر (افتراضي)</label>
-          <label className="flex items-center gap-1 font-normal"><input type="radio" name="pbmode" checked={mode==='detailed'} onChange={()=>{savePrefs({mode:'detailed',cols:null,orientation:'landscape'});}} className="accent-[#4C3890]"/>تفصيلي</label></div>
+          <label className="flex items-center gap-1 font-normal"><input type="radio" name={`${radioId}-pbmode`} checked={mode==='compact'} onChange={()=>{savePrefs({mode:'compact',cols:null,orientation:'portrait'});}} className="accent-[#4C3890]"/>مختصر (افتراضي)</label>
+          <label className="flex items-center gap-1 font-normal"><input type="radio" name={`${radioId}-pbmode`} checked={mode==='detailed'} onChange={()=>{savePrefs({mode:'detailed',cols:null,orientation:'landscape'});}} className="accent-[#4C3890]"/>تفصيلي</label></div>
         <label className="flex items-center gap-2 font-bold text-slate-800">اتجاه الطباعة/PDF:
           <select value={orientation} onChange={e=>savePrefs({orientation:e.target.value as 'portrait'|'landscape'})} className="rounded-lg border border-slate-200 px-2 py-1 font-normal"><option value="portrait">عمودي</option><option value="landscape">أفقي</option></select></label>
       </div>

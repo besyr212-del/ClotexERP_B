@@ -1,3 +1,4 @@
+import { byIdInPane } from '../../lib/workspace/tabContext';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import {
   CartelaSpecsNoticeBanner,
@@ -898,7 +899,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     setCatL3Id('');
     setCatL4Id('');
     // القوائم التالية معطّلة إلى أن تُرسم خيارات الخامة المختارة
-    window.setTimeout(() => document.getElementById(design ? 'color-name' : 'fabric-code')?.focus(), 0);
+    window.setTimeout(() => byIdInPane(design ? 'color-name' : 'fabric-code')?.focus(), 0);
   };
 
   const handleMaterialNameChange = (value: string) => {
@@ -1277,15 +1278,15 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const focusField = (field: EntryField) => {
     if (field === 'width' || field === 'gsm') {
       setDetailsOpenKey((n) => n + 1);
-      window.setTimeout(() => document.getElementById(field === 'width' ? 'roll-width' : 'weight-multiplier')?.focus(), 0);
+      window.setTimeout(() => byIdInPane(field === 'width' ? 'roll-width' : 'weight-multiplier')?.focus(), 0);
       return;
     }
     if (field === 'material' || field === 'design' || field === 'receiptItem') {
       setMaterialCollapsed(false);
-      window.setTimeout(() => (field === 'material' ? materialRef.current : document.getElementById(field === 'design' ? 'fabric-code' : 'receipt-item'))?.focus(), 0);
+      window.setTimeout(() => (field === 'material' ? materialRef.current : byIdInPane(field === 'design' ? 'fabric-code' : 'receipt-item'))?.focus(), 0);
       return;
     }
-    const el = field === 'barcode' ? barcodeRef.current : field === 'quantity' ? lengthInputRef.current : document.getElementById('defect-responsible') as HTMLInputElement | null;
+    const el = field === 'barcode' ? barcodeRef.current : field === 'quantity' ? lengthInputRef.current : byIdInPane('defect-responsible') as HTMLInputElement | null;
     el?.focus();
     el?.select();
   };
@@ -2103,7 +2104,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const enterToNext = (e: React.KeyboardEvent, nextId: string) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      document.getElementById(nextId)?.focus();
+      byIdInPane(nextId)?.focus();
     }
   };
 
@@ -2193,7 +2194,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const entryCard = (
     <section
       data-testid="roll-entry-card"
-      className={`${CARD} space-y-2 sticky top-[114px] z-20 max-lg:-mx-4 max-lg:!-mt-2.5 max-lg:rounded-none max-lg:border-x-0 max-lg:px-4 max-lg:py-2.5 max-lg:shadow-[0_8px_16px_rgba(36,35,51,0.06)] sm:max-lg:-mx-6 sm:max-lg:px-6 lg:top-[106px]`}
+      className={`${CARD} space-y-2 sticky top-[114px] z-20 max-lg:-mx-4 max-lg:!-mt-2.5 max-lg:rounded-none max-lg:border-x-0 max-lg:px-4 max-lg:py-2.5 max-lg:shadow-[0_8px_16px_rgba(36,35,51,0.06)] sm:max-lg:-mx-6 sm:max-lg:px-6 lg:top-[calc(106px+var(--ws-strip,0px))]`}
     >
       {errorAlert}
       <div className="grid grid-cols-2 gap-2.5">
@@ -2375,7 +2376,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                 hasError={errorField === 'material'}
                 onType={handleMaterialNameChange}
                 onPick={pickMaterial}
-                onNext={() => document.getElementById('fabric-code')?.focus()}
+                onNext={() => byIdInPane('fabric-code')?.focus()}
               />
             )}
           </div>
@@ -2618,7 +2619,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   );
 
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-62px)] w-full max-w-7xl flex-col" dir={i18n.dir()} data-testid="roll-entry-screen">
+    <div className="mx-auto flex min-h-[calc(100dvh-62px-var(--ws-strip,0px))] w-full max-w-7xl flex-col" dir={i18n.dir()} data-testid="roll-entry-screen">
       <div data-nav-skip="" className="space-y-2.5 pb-20 md:pb-6 lg:space-y-3">
         <header
           data-testid="intake-pinned-header"
@@ -2848,7 +2849,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
               {entryCard}
               {materialCard}
             </div>
-            <div className="min-w-0 space-y-2.5 lg:sticky lg:top-[106px] lg:flex lg:max-h-[calc(100dvh-106px-var(--page-bottom-bar,0px)-58px)] lg:flex-col lg:gap-3 lg:space-y-0">
+            <div className="min-w-0 space-y-2.5 lg:sticky lg:top-[calc(106px+var(--ws-strip,0px))] lg:flex lg:max-h-[calc(100dvh-106px-var(--ws-strip,0px)-var(--page-bottom-bar,0px)-58px)] lg:flex-col lg:gap-3 lg:space-y-0">
               {saleCapable && draftRolls.some((d) => d.forSale) && (
                 <label className={`${CARD} block shrink-0`}>
                   <span className={entryLabelClass}>{t('intakeContext.saleSectionTitle')} · {t('intakeContext.saleCustomerLabel')}</span>

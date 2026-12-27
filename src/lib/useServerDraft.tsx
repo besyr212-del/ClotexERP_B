@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useUnsavedChanges } from './smartBack';
+import { isUnloadApproved } from './workspace/dirtyTabs';
 import { WINDOW_ID } from './liveSync';
 import {
   completeEntryDraft, discardEntryDraft, getEntryDraft, listEntryDrafts, saveEntryDraft,
@@ -102,7 +103,7 @@ export function useServerDraft<T extends Record<string, unknown>>(opts: {
     if (!enabled) return;
     const beat = window.setInterval(() => { if (optsRef.current.hasContent && ['ok', 'offline', 'failed'].includes(stateRef.current)) void push(); }, 45_000);
     const online = () => { if (optsRef.current.hasContent && !['elsewhere', 'stale'].includes(stateRef.current)) void push(); };
-    const unload = (e: BeforeUnloadEvent) => { if (optsRef.current.hasContent) { e.preventDefault(); e.returnValue = ''; } };
+    const unload = (e: BeforeUnloadEvent) => { if (!isUnloadApproved() && optsRef.current.hasContent) { e.preventDefault(); e.returnValue = ''; } };
     window.addEventListener('online', online); window.addEventListener('beforeunload', unload);
     return () => { window.clearInterval(beat); window.removeEventListener('online', online); window.removeEventListener('beforeunload', unload); };
   }, [enabled, push]);

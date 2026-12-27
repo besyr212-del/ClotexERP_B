@@ -14,6 +14,7 @@ import arReturns from '../locales/ar/returns.json';
 import arReservationForm from '../locales/ar/reservationForm.json';
 import arRollEntry from '../locales/ar/rollEntry.json';
 import arSalesList from '../locales/ar/salesList.json';
+import arWorkspace from '../locales/ar/workspace.json';
 import arCustomerStatement from '../locales/ar/customerStatement.json';
 import arSupplierStatement from '../locales/ar/supplierStatement.json';
 import arPurchaseImport from '../locales/ar/purchaseImport.json';
@@ -88,6 +89,7 @@ import trReturns from '../locales/tr/returns.json';
 import trReservationForm from '../locales/tr/reservationForm.json';
 import trRollEntry from '../locales/tr/rollEntry.json';
 import trSalesList from '../locales/tr/salesList.json';
+import trWorkspace from '../locales/tr/workspace.json';
 import trCustomerStatement from '../locales/tr/customerStatement.json';
 import trSupplierStatement from '../locales/tr/supplierStatement.json';
 import trPurchaseImport from '../locales/tr/purchaseImport.json';
@@ -170,6 +172,7 @@ void i18n.use(initReactI18next).init({
       reservationForm: arReservationForm,
       rollEntry: arRollEntry,
       salesList: arSalesList,
+      workspace: arWorkspace,
       customerStatement: arCustomerStatement,
       supplierStatement: arSupplierStatement,
       purchaseImport: arPurchaseImport,
@@ -246,6 +249,7 @@ void i18n.use(initReactI18next).init({
       reservationForm: trReservationForm,
       rollEntry: trRollEntry,
       salesList: trSalesList,
+      workspace: trWorkspace,
       customerStatement: trCustomerStatement,
       supplierStatement: trSupplierStatement,
       purchaseImport: trPurchaseImport,
@@ -311,7 +315,7 @@ void i18n.use(initReactI18next).init({
   lng: initialLanguage,
   fallbackLng: DEFAULT_LANGUAGE,
   defaultNS: 'common',
-  ns: ['common', 'dashboard', 'login', 'nav', 'invoices', 'terminology', 'inventory', 'settings', 'customers', 'createItem', 'returns', 'reservationForm', 'rollEntry', 'salesList', 'customerStatement', 'supplierStatement', 'purchaseImport', 'stockImport', 'stickerPrinting', 'externalJobs', 'suppliers', 'partiesLog', 'customerStatementImportModal', 'customerLegacyStatement', 'fabricMasterData', 'rollDetails', 'transfers', 'inventorySettings', 'warehouses', 'printJobs', 'yarnManagement', 'categories', 'createRoll', 'customStickerPrinting', 'depreciation', 'bulkPricing', 'cartelaLabels', 'exchangeInvoices', 'invoiceStatement', 'customerOrdersPage', 'orderFormModal', 'treasuryMain', 'treasurySettings', 'paymentBonds', 'collectionBonds', 'safes', 'checksVault', 'treasuryLog', 'bondRecords', 'bondDetails', 'expenses', 'profitDetails', 'payrollSalaryLog', 'salaries', 'hrEmployees', 'hrAttendance', 'hrHub', 'cartelaCustody', 'warehouseZones', 'reportsMain', 'reportsCenter', 'journal', 'accounting', 'partners', 'manufacturing', 'importBatches', 'documentFileNames', 'labelCard', 'materialInquiry', 'intakeOperations', 'inventoryMovementsLog', 'externalJobMatching', 'rollCut'],
+  ns: ['common', 'dashboard', 'login', 'nav', 'invoices', 'terminology', 'inventory', 'settings', 'customers', 'createItem', 'returns', 'reservationForm', 'rollEntry', 'salesList', 'workspace', 'customerStatement', 'supplierStatement', 'purchaseImport', 'stockImport', 'stickerPrinting', 'externalJobs', 'suppliers', 'partiesLog', 'customerStatementImportModal', 'customerLegacyStatement', 'fabricMasterData', 'rollDetails', 'transfers', 'inventorySettings', 'warehouses', 'printJobs', 'yarnManagement', 'categories', 'createRoll', 'customStickerPrinting', 'depreciation', 'bulkPricing', 'cartelaLabels', 'exchangeInvoices', 'invoiceStatement', 'customerOrdersPage', 'orderFormModal', 'treasuryMain', 'treasurySettings', 'paymentBonds', 'collectionBonds', 'safes', 'checksVault', 'treasuryLog', 'bondRecords', 'bondDetails', 'expenses', 'profitDetails', 'payrollSalaryLog', 'salaries', 'hrEmployees', 'hrAttendance', 'hrHub', 'cartelaCustody', 'warehouseZones', 'reportsMain', 'reportsCenter', 'journal', 'accounting', 'partners', 'manufacturing', 'importBatches', 'documentFileNames', 'labelCard', 'materialInquiry', 'intakeOperations', 'inventoryMovementsLog', 'externalJobMatching', 'rollCut'],
   interpolation: {
     escapeValue: false,
   },

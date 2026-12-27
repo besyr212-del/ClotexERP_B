@@ -6,6 +6,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { getStoredToken } from './api/client';
+import { activePane } from './workspace/tabContext';
 import { clearAllCreateItemDraftOrders } from './inventory/createItemRollOrder';
 
 export type ScrollerSnap = { i: number; t: number; l: number };
@@ -124,10 +125,10 @@ function scrollersOf(root: HTMLElement): HTMLElement[] {
 }
 
 export function captureNow(key: string) {
-  const main = mainEl(); if (!main) return;
+  const main = mainEl(); const pane = activePane(); if (!main || !pane) return;
   const ctl: Record<string, string | boolean> = {};
-  controlKeys(main).forEach((e, k) => { ctl[k] = e.type === 'checkbox' || e.type === 'radio' ? e.checked : e.value; });
-  const scrollers = scrollersOf(main).map((el, i) => ({ i, t: el.scrollTop, l: el.scrollLeft })).filter((s) => s.t > 0 || s.l > 0);
+  controlKeys(pane).forEach((e, k) => { ctl[k] = e.type === 'checkbox' || e.type === 'radio' ? e.checked : e.value; });
+  const scrollers = scrollersOf(pane).map((el, i) => ({ i, t: el.scrollTop, l: el.scrollLeft })).filter((s) => s.t > 0 || s.l > 0);
   patchSnap(key, { y: window.scrollY, x: window.scrollX, main: main.scrollTop, scrollers, ctl });
 }
 
@@ -146,9 +147,9 @@ export function restoreSnap(snap: ScreenSnap): () => void {
   const startedAt = Date.now();
   const attempt = () => {
     if (cancelled) return cleanup();
-    const main = mainEl();
-    if (main) {
-      const live = controlKeys(main);
+    const main = mainEl(); const pane = activePane();
+    if (main && pane) {
+      const live = controlKeys(pane);
       for (const [k, v] of Object.entries(snap.ctl)) {
         if (done.has(k)) continue;
         const el = live.get(k); if (!el) continue;
@@ -157,7 +158,7 @@ export function restoreSnap(snap: ScreenSnap): () => void {
         else { setNative(el, String(v)); if (el.value === v) done.add(k); }
       }
       const tall = document.documentElement.scrollHeight >= snap.y + window.innerHeight - 8;
-      const scrollers = scrollersOf(main);
+      const scrollers = scrollersOf(pane);
       const scOk = snap.scrollers.every((s) => scrollers[s.i] && scrollers[s.i].scrollHeight - scrollers[s.i].clientHeight >= s.t - 4);
       const mainOk = main.scrollHeight - main.clientHeight >= snap.main - 4;
       const ready = (snap.y === 0 || tall) && scOk && mainOk;

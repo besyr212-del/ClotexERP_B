@@ -1,3 +1,4 @@
+import { activePane } from '../../lib/workspace/tabContext';
 import React, { useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Pin, PinOff } from 'lucide-react';
@@ -29,7 +30,7 @@ export const PinScreenButton: React.FC = () => {
   if (pathname === '/') return null;
 
   const openDialog = () => {
-    setSuggested((document.querySelector('main h1, main h2') as HTMLElement | null)?.innerText?.trim().slice(0, 60) || pathname);
+    setSuggested(activePane()?.querySelector<HTMLElement>('h1, h2')?.innerText?.trim().slice(0, 60) || pathname);
     setOpen(true);
   };
 

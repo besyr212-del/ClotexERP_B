@@ -1,3 +1,4 @@
+import { useWorkspaceTabActive } from '../../lib/workspace/tabContext';
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -286,8 +287,10 @@ export const PartyAuditDetailModal: React.FC<PartyAuditDetailModalProps> = ({
     };
   }, [open, side, initialRow]);
 
+  const tabActive = useWorkspaceTabActive();
   useEffect(() => {
     if (!open) return;
+    if (!tabActive) return undefined;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -297,7 +300,7 @@ export const PartyAuditDetailModal: React.FC<PartyAuditDetailModalProps> = ({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, onClose]);
+  }, [open, onClose, tabActive]);
 
   if (!open || !row) return null;
 

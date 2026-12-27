@@ -1,3 +1,4 @@
+import { useWorkspaceTabActive } from '../../lib/workspace/tabContext';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -247,8 +248,10 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
   const [loadingMoves, setLoadingMoves] = useState(false);
   const [movesErr, setMovesErr] = useState('');
 
+  const tabActive = useWorkspaceTabActive();
   useEffect(() => {
     if (!roll) return undefined;
+    if (!tabActive) return undefined;
     document.body.dataset.rollDrawerOpen = '1';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -258,7 +261,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
       delete document.body.dataset.rollDrawerOpen;
       window.removeEventListener('keydown', onKey);
     };
-  }, [roll, onClose]);
+  }, [roll, onClose, tabActive]);
 
   useEffect(() => {
     if (!roll) {

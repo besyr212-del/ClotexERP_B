@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Eye, Layers, Loader2, Palette, Plus, ScanLine, ShieldAlert, X } from 'lucide-react';
 import {
   addBillingServiceApi,
@@ -62,6 +62,7 @@ type Props = {
 export const ExternalBillingAddServiceModal: React.FC<Props> = ({ open, jobId, batchId, onClose, onDone }) => {
   const branch = useBranchPricingCurrency();
   const [ctx, setCtx] = useState<BillingDocumentContext | null>(null);
+  const radioId = useId();
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -684,13 +685,13 @@ export const ExternalBillingAddServiceModal: React.FC<Props> = ({ open, jobId, b
                 <h3 className="font-black text-slate-900">4) طريقة التسجيل والفوترة</h3>
                 <div className="grid gap-2 sm:grid-cols-3">
                   <label className={`cursor-pointer rounded-xl border p-2.5 text-xs ${mode === 'PENDING_LINE' ? 'border-indigo-600 bg-indigo-50' : 'bg-white'}`}>
-                    <input type="radio" className="me-1.5" name="addMode" checked={mode === 'PENDING_LINE'} onChange={() => { setMode('PENDING_LINE'); invalidate(); }} />
+                    <input type="radio" className="me-1.5" name={`${radioId}-addMode`} checked={mode === 'PENDING_LINE'} onChange={() => { setMode('PENDING_LINE'); invalidate(); }} />
                     <b>بند داخل المستند (غير مفوتر)</b>
                     <p className="mt-1 text-[10px] text-slate-600">يُحفظ «بانتظار التسعير» أو «مسعّر» ويُفوتر لاحقاً.</p>
                   </label>
 
                   <label className={`rounded-xl border p-2.5 text-xs ${!ctx.permissions.canCreateInvoice ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'} ${mode === 'SUPPLEMENTAL_INVOICE' ? 'border-emerald-600 bg-emerald-50' : 'bg-white'}`}>
-                    <input type="radio" className="me-1.5" name="addMode" disabled={!ctx.permissions.canCreateInvoice}
+                    <input type="radio" className="me-1.5" name={`${radioId}-addMode`} disabled={!ctx.permissions.canCreateInvoice}
                       checked={mode === 'SUPPLEMENTAL_INVOICE'} onChange={() => { setMode('SUPPLEMENTAL_INVOICE'); invalidate(); }} />
                     <b>فاتورة تكميلية مستقلة</b>
                     <p className="mt-1 text-[10px] text-slate-600">فاتورة جديدة مرتبطة بالمستند الأصلي وتُحمّل على الأتواب المحددة.{!ctx.permissions.canCreateInvoice ? ' (تتطلب صلاحية إنشاء/اعتماد الفوترة)' : ''}</p>
@@ -698,7 +699,7 @@ export const ExternalBillingAddServiceModal: React.FC<Props> = ({ open, jobId, b
 
                   {postedInvoices.length > 0 && (
                     <label className={`rounded-xl border p-2.5 text-xs ${!ctx.permissions.canReviseInvoice ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'} ${mode === 'REVISE_INVOICE' ? 'border-amber-600 bg-amber-50' : 'bg-white'}`}>
-                      <input type="radio" className="me-1.5" name="addMode" disabled={!ctx.permissions.canReviseInvoice}
+                      <input type="radio" className="me-1.5" name={`${radioId}-addMode`} disabled={!ctx.permissions.canReviseInvoice}
                         checked={mode === 'REVISE_INVOICE'} onChange={() => { setMode('REVISE_INVOICE'); setSoldPolicy('COGS'); invalidate(); }} />
                       <b>إضافة لفاتورة معتمدة (تسوية)</b>
                       <p className="mt-1 text-[10px] text-slate-600">يبقى رقم الفاتورة ثابتاً مع قيد تسوية وتحميل الأتواب.{!ctx.permissions.canReviseInvoice ? ' (تتطلب صلاحية تعديل الفاتورة المعتمدة)' : ''}</p>
@@ -734,11 +735,11 @@ export const ExternalBillingAddServiceModal: React.FC<Props> = ({ open, jobId, b
                     <b className="block">سياسة معالجة الجزء المباع من الأتواب:</b>
                     <div className="flex flex-wrap gap-3">
                       <label className="flex cursor-pointer items-center gap-1.5">
-                        <input type="radio" name="soldPolicy" checked={soldPolicy === 'EXPENSE'} onChange={() => { setSoldPolicy('EXPENSE'); invalidate(); }} />
+                        <input type="radio" name={`${radioId}-soldPolicy`} checked={soldPolicy === 'EXPENSE'} onChange={() => { setSoldPolicy('EXPENSE'); invalidate(); }} />
                         <span>مصروف أجرة مصنعية (<code>EXPENSE</code>)</span>
                       </label>
                       <label className="flex cursor-pointer items-center gap-1.5">
-                        <input type="radio" name="soldPolicy" checked={soldPolicy === 'COGS'} onChange={() => { setSoldPolicy('COGS'); invalidate(); }} />
+                        <input type="radio" name={`${radioId}-soldPolicy`} checked={soldPolicy === 'COGS'} onChange={() => { setSoldPolicy('COGS'); invalidate(); }} />
                         <span>تسوية تكلفة المبيعات (<code>COGS</code>)</span>
                       </label>
                     </div>

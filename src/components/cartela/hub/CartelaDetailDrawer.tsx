@@ -1,3 +1,4 @@
+import { useWorkspaceTabActive } from '../../../lib/workspace/tabContext';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -117,7 +118,9 @@ export const CartelaDetailDrawer: React.FC<CartelaDetailDrawerProps> = ({
     void loadRow();
   }, [loadRow]);
 
+  const tabActive = useWorkspaceTabActive();
   useEffect(() => {
+    if (!tabActive) return undefined;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !treeColorsOpen && !reconcileOpen) {
         e.stopPropagation();
@@ -126,7 +129,7 @@ export const CartelaDetailDrawer: React.FC<CartelaDetailDrawerProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, treeColorsOpen, reconcileOpen]);
+  }, [onClose, treeColorsOpen, reconcileOpen, tabActive]);
 
   const [savedRootQty, setSavedRootQty] = useState<number | null>(null);
 

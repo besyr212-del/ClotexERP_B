@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { startLiveSync, useLiveRefresh } from '../lib/liveSync';
 import { ChatWidget } from '../components/ChatWidget';
 import { AiAssistantLauncher } from '../components/ai/AiAssistantLauncher';
-import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Bell,
@@ -56,6 +56,9 @@ import {
   navIconOf,
   type NavCatalogGroup,
 } from '../components/navigation/navCatalogGroups';
+import { WorkspacePanes } from '../components/workspace/WorkspacePanes';
+import { WorkspaceMenuScope } from '../components/workspace/WorkspaceRouter';
+import { WorkspaceSwitcher, WorkspaceTabStrip } from '../components/workspace/WorkspaceTabs';
 import { GlobalQuickSearchModal } from '../components/navigation/GlobalQuickSearchModal';
 
 /** أيام حتى موعد التوريد المتوقع (تاريخ محلي) */
@@ -501,6 +504,8 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
               </span>
             )}
 
+            <WorkspaceSwitcher onAdd={() => setSearchOpen(true)} />
+
             <button
               type="button"
               data-testid="notifications-trigger"
@@ -710,6 +715,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
             </div>
           </div>
         )}
+        <WorkspaceTabStrip onAdd={() => setSearchOpen(true)} />
       </header>
 
       {/* درج الإشعارات الجانبي */}
@@ -1106,7 +1112,7 @@ const DesktopSidebar: React.FC<{ user: AuthUser | null; userLoaded: boolean }> =
   return (
     <aside
       data-testid="desktop-rtl-sidebar"
-      className={`sticky top-[62px] hidden h-[calc(100vh-62px)] shrink-0 flex-col border-e border-[#E5E3EB] bg-white transition-all duration-200 lg:flex print:hidden ${
+      className={`sticky top-[calc(62px+var(--ws-strip,0px))] hidden h-[calc(100vh-62px-var(--ws-strip,0px))] shrink-0 flex-col border-e border-[#E5E3EB] bg-white transition-all duration-200 lg:flex print:hidden ${
         collapsed ? 'w-12' : 'w-64'
       }`}
     >
@@ -1237,7 +1243,7 @@ const DesktopSidebar: React.FC<{ user: AuthUser | null; userLoaded: boolean }> =
   );
 };
 
-export const DashboardLayout = () => {
+export const DashboardLayout: React.FC<{ routes: React.ReactNode }> = ({ routes }) => {
   const location = useLocation();
   const isReports = location.pathname === '/reports' || location.pathname.startsWith('/reports/');
   const [guardUser, setGuardUser] = useState<AuthUser | null>(null);
@@ -1274,22 +1280,17 @@ export const DashboardLayout = () => {
     : `min-w-0 flex-1 p-4 sm:p-6 lg:p-7 ${isCartelaScreen || hasStickyBars ? 'overflow-x-clip' : 'overflow-y-auto'} w-full max-w-[1600px] mx-auto`;
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--page-bg)] transition-colors duration-200">
-      <ShellHeaderAndNav user={guardUser} userLoaded={guardLoaded} />
+    <div className="flex min-h-screen flex-col bg-[var(--page-bg)] lg:[--ws-strip:38px] transition-colors duration-200">
+      <WorkspaceMenuScope><ShellHeaderAndNav user={guardUser} userLoaded={guardLoaded} /></WorkspaceMenuScope>
       <div className="flex min-h-0 flex-1">
-        <DesktopSidebar user={guardUser} userLoaded={guardLoaded} />
+        <WorkspaceMenuScope><DesktopSidebar user={guardUser} userLoaded={guardLoaded} /></WorkspaceMenuScope>
         <main className={mainClass}>
           <ToastProvider>
             <SessionPresenceTracker />
             <div className="flex flex-wrap items-center"><BackButton /><PinScreenButton /></div>
             {!guardLoaded ? (
               <div aria-busy="true" data-testid="auth-loading" className="py-24 text-center text-sm text-[#68657A]">…</div>
-            ) : guardUser && !canAccessRoute(guardUser, location.pathname) ? (
-              <div role="alert" className="mx-auto mt-16 max-w-md rounded-[12px] border border-rose-200 bg-rose-50 p-8 text-center">
-                <p className="text-lg font-bold text-rose-800">ليست لديك صلاحية على هذه الصفحة</p>
-                <p className="mt-2 text-sm text-rose-700">راجع المدير إن كنت تحتاجها.</p>
-              </div>
-            ) : <Outlet />}
+            ) : <WorkspacePanes routes={routes} canOpen={(pathname) => !guardUser || canAccessRoute(guardUser, pathname)} />}
             <EntryConflictDialog />
             <ChatWidget />
             <AiAssistantLauncher />

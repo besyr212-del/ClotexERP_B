@@ -1,3 +1,4 @@
+import { activePane } from '../../lib/workspace/tabContext';
 import { DateInput } from '../../components/common/DateInput';
 import { DecimalDraftInput } from '../../components/common/DecimalDraftInput';
 import { useServerDraft, DraftSyncUI, DraftOffersMenuButton } from '../../lib/useServerDraft';
@@ -2593,7 +2594,7 @@ export const InvoiceForm = () => {
           Math.abs(g.pricePerMeter - pricePm) < 1e-4,
       );
       if (gr) {
-        const priceEl = Array.from(document.querySelectorAll<HTMLInputElement>('input[data-invoice-summary-price]')).find(
+        const priceEl = Array.from(activePane()?.querySelectorAll<HTMLInputElement>('input[data-invoice-summary-price]') ?? []).find(
           (inp) => inp.dataset.summaryMaterial === gr.materialName && inp.dataset.summaryDesign === gr.designCode,
         );
         if (priceEl && priceEl.offsetParent !== null) {
@@ -4051,7 +4052,7 @@ export const InvoiceForm = () => {
     const stopAt = (message: string, selector: string) => {
       playWarningBeep();
       showToast({ type: 'warning', message });
-      const target = document.querySelector<HTMLElement>(selector);
+      const target = activePane()?.querySelector<HTMLElement>(selector);
       target?.scrollIntoView({ block: 'center' });
       target?.focus({ preventScroll: true });
     };
@@ -4172,7 +4173,7 @@ export const InvoiceForm = () => {
     ].filter(Boolean).join(' · ');
 
     return (
-      <div className="mx-auto flex min-h-[calc(100dvh-62px)] w-full max-w-7xl flex-col">
+      <div className="mx-auto flex min-h-[calc(100dvh-62px-var(--ws-strip,0px))] w-full max-w-7xl flex-col">
         {overlays}
         {editingLine && editFields && (
           <SalesLineSheet
@@ -4251,7 +4252,7 @@ export const InvoiceForm = () => {
 
             {/* من 1024px: المسح والأتواب عمود ثابت تتمرر قائمته داخله، فلا يغطي الحقل أي سطر ويبقى الملخص بجانبه */}
             <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
-              <div className="contents lg:sticky lg:top-[106px] lg:flex lg:max-h-[calc(100dvh-106px-var(--page-bottom-bar,0px)-58px)] lg:min-w-0 lg:flex-col lg:gap-3.5">
+              <div className="contents lg:sticky lg:top-[calc(106px+var(--ws-strip,0px))] lg:flex lg:max-h-[calc(100dvh-106px-var(--ws-strip,0px)-var(--page-bottom-bar,0px)-58px)] lg:min-w-0 lg:flex-col lg:gap-3.5">
                 <SalesScanBox
                   inputRef={salesScanInputRef}
                   onScan={(raw) => { scanFieldUsedRef.current = true; return salesScan.enqueue(raw); }}

@@ -1,29 +1,48 @@
 import { useCallback, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  DEFAULT_LEAVE_MESSAGE, activeDirtyTab, addDirtySource, anyTabDirty, forgetAllDirty, isUnloadApproved, forgetDirtyTab, isTabDirty, leaveMessage, setGenericDirtyFor,
+} from './workspace/dirtyTabs';
+import i18n from '../i18n/config';
+import { useWorkspaceTabId } from './workspace/tabContext';
+import { workspace } from './workspace/workspaceStore';
 
 /* ───────── تعديلات غير محفوظة (تُسجَّل من الشاشات التي تملك نموذج تحرير) ───────── */
-const dirtySources = new Map<symbol, string>();
-export function useUnsavedChanges(dirty: boolean, label = 'لديك تعديلات غير محفوظة. هل تريد المغادرة وفقدانها؟') {
+export function useUnsavedChanges(dirty: boolean, label = DEFAULT_LEAVE_MESSAGE) {
+  const tab = useWorkspaceTabId();
   useEffect(() => {
     if (!dirty) return;
-    const id = Symbol('dirty'); dirtySources.set(id, label);
-    const onUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    const forget = addDirtySource(tab, label);
+    const onUnload = (e: BeforeUnloadEvent) => { if (isUnloadApproved()) return; e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', onUnload);
-    return () => { dirtySources.delete(id); window.removeEventListener('beforeunload', onUnload); };
-  }, [dirty, label]);
+    return () => { forget(); window.removeEventListener('beforeunload', onUnload); };
+  }, [dirty, label, tab]);
 }
 /** تعديلات تُكتشف مركزياً في شاشات الإدخال/التعديل (NavigationManager) دون ربط كل شاشة. */
-let genericDirty = false;
-export function setGenericDirty(v: boolean) { genericDirty = v; }
-export function isDirty(): boolean { return genericDirty || dirtySources.size > 0; }
-/** true = يُسمح بالمغادرة (لا تعديلات، أو أكّد المستخدم). */
-export function confirmLeave(): boolean {
-  if (!isDirty()) return true;
-  const first = [...dirtySources.values()][0] ?? 'لديك تعديلات غير محفوظة. هل تريد المغادرة وفقدانها؟';
-  const ok = window.confirm(first);
-  if (ok) genericDirty = false;
+export function setGenericDirty(v: boolean, tab = activeDirtyTab()) { setGenericDirtyFor(tab, v); }
+export function isDirty(): boolean { return isTabDirty(activeDirtyTab()); }
+/** true = يُسمح بمغادرة شاشة التبويب (لا تعديلات، أو أكّد المستخدم). */
+export function confirmLeave(tab = activeDirtyTab()): boolean {
+  if (!isTabDirty(tab)) return true;
+  if (guardState.confirmed === tab) return true;                          // سُئل للتوّ عن المغادرة نفسها
+  const ok = window.confirm(leaveMessage(tab));
+  if (ok) {
+    forgetDirtyTab(tab);
+    guardState.confirmed = tab;
+    window.setTimeout(() => { guardState.confirmed = null; }, 300);
+  }
   return ok;
 }
+workspace.onLeave((tab) => confirmLeave(tab));
+/** مغادرة كل الشاشات المفتوحة معاً (تبديل فرع أو مستخدم): سؤال واحد قبل أي تغيير. */
+export function confirmLeaveAll(): boolean {
+  return !anyTabDirty() || window.confirm(i18n.t('workspace:leaveAll'));
+}
+workspace.onLeaveAll(() => {
+  if (!confirmLeaveAll()) return false;
+  forgetAllDirty();
+  return true;
+});
 
 /* ───────── حارس رجوع المتصفح/الهاتف مع تعديلات غير محفوظة ─────────
  * يُسجَّل عند تحميل الوحدة (قبل مستمع الراوتر) ليعترض popstate قبل أن تُفكَّك الشاشة. */
@@ -32,13 +51,16 @@ export const guardState = {
   /** رجوع برمجي يسحب حارس نافذة أُغلقت داخل الصفحة: ليس مغادرة، فلا يُسأل عنه المستخدم. */
   ignorePop: false,
   revert: false, bypass: false,
+  /** تبويب وافق المستخدم على مغادرة شاشته قبل لحظة. */
+  confirmed: null as string | null,
   lastIdx: typeof window !== 'undefined' ? ((window.history.state as { idx?: number } | null)?.idx ?? 0) : 0,
 };
 function onPopGuard(e: PopStateEvent) {
   if (guardState.bypass) return;
   const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
   if (guardState.revert) { guardState.revert = false; e.stopImmediatePropagation(); return; }
-  if (guardState.ignorePop || guardState.sentinel || !isDirty()) { guardState.lastIdx = idx; return; }
+  // الرجوع إلى تبويب آخر لا يُفقد شيئاً: الشاشة الحالية تبقى مفتوحة كما هي
+  if (guardState.ignorePop || guardState.sentinel || !isDirty() || workspace.leavesActiveUntouched(idx)) { guardState.lastIdx = idx; return; }
   e.stopImmediatePropagation();
   const delta = idx - guardState.lastIdx;
   if (confirmLeave()) {
@@ -59,6 +81,7 @@ const OVERLAY_SEL = '[role="dialog"], [aria-modal="true"], div.fixed.inset-0';
 export function findTopModal(): HTMLElement | null {
   const all = [...document.querySelectorAll<HTMLElement>(OVERLAY_SEL)].filter((el) => {
     if (el.closest('nav, [data-nav-ignore]')) return false;
+    if (el.getClientRects().length === 0) return false;                  // داخل تبويب مخفي
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden' || cs.pointerEvents === 'none') return false;
     if (el.getAttribute('role') === 'dialog' || el.getAttribute('aria-modal') === 'true') return true;
@@ -126,7 +149,8 @@ export function useSmartBack() {
   const { pathname } = useLocation();
   return useCallback(() => {
     const goBack = () => {
-      if (!confirmLeave()) return;
+      // تبويب بلا شاشة سابقة: الرجوع يعرض تبويباً آخر ويبقى هذا مفتوحاً بما فيه، فلا شيء يُفقد
+      if (!(hasInAppHistory() && workspace.backKeepsActive()) && !confirmLeave()) return;
       if (hasInAppHistory()) navigate(-1);
       else navigate(fallbackParent(pathname), { replace: true });
     };
