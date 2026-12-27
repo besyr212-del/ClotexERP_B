@@ -132,7 +132,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   const defective = data.batches.flatMap(b => b.lines).filter(l => l.defective).reduce((n, l) => n + Number(l.length_m), 0);
   const open = !data.job.lifecycle_closed_at && data.job.document_status === 'CONFIRMED' && !data.legacyMode;
   const receivedKg = data.batches.flatMap(b => b.lines).reduce((n, l) => n + (Number(l.weight_kg) || 0), 0);
-  const remainingTotal = Math.max(0, Math.round((sent + excess - received - shortage) * 1000) / 1000);
+  const remainingTotal = Math.round(data.lines.reduce((n, l) => n + remaining(l), 0) * 1000) / 1000;
   // الاستلام بمرجع الكمية الإجمالية: لا اختيار لبكرة مرسلة. تظهر قوائم الخامة/الأوردر فقط عند تعدّدها في المهمة.
   const openLines = data.lines.filter(l => remaining(l) > 0);
   const itemChoices = [...new Map(openLines.map(l => [String(l.sent_item_id ?? l.item_id ?? ''), `${l.item_name} / ${l.internal_code}`])).entries()].filter(([k]) => k);
@@ -367,7 +367,20 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
         <div className="grid grid-cols-2 gap-2 rounded-lg border bg-white p-3 text-center text-sm sm:grid-cols-4">
           <div><div className="text-xs text-slate-500">{isKgJob ? 'إجمالي المرسل (كغ)' : lifecycleT('lifecycle.totalSent')}</div><b>{sent.toFixed(3)}</b></div>
           <div><div className="text-xs text-slate-500">{isKgJob ? 'إجمالي المستلم (كغ)' : lifecycleT('lifecycle.totalReceived')}</div><b>{received.toFixed(3)}</b></div>
-          <div><div className="text-xs text-slate-500">{isKgJob ? 'المسوّى (كغ)' : lifecycleT('lifecycle.totalSettled')}</div><b>{(shortage - excess).toFixed(3)}</b></div>
+          <div>
+            <div className="text-xs text-slate-500">
+              {excess > 0 && shortage <= 0
+                ? (isKgJob ? 'زيادة معتمدة (كغ)' : 'زيادة معتمدة (م)')
+                : (isKgJob ? 'المسوّى (كغ)' : lifecycleT('lifecycle.totalSettled'))}
+            </div>
+            <b className={excess > 0 && shortage <= 0 ? 'text-emerald-700' : undefined}>
+              {excess > 0 && shortage <= 0
+                ? `+${excess.toFixed(3)}`
+                : excess > 0
+                  ? `${shortage.toFixed(3)} / +${excess.toFixed(3)}`
+                  : shortage.toFixed(3)}
+            </b>
+          </div>
           <div><div className="text-xs text-slate-500">{isKgJob ? 'المتبقي (كغ)' : lifecycleT('lifecycle.totalRemaining')}</div><b className={remainingTotal > 0 ? 'text-amber-700' : 'text-emerald-700'}>{remainingTotal.toFixed(3)}</b></div>
         </div>
         {(() => {
