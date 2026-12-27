@@ -287,6 +287,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const treeStage: '' | 'RAW' | 'FINISHED' = entryStage || (apiWarehouses.find((w) => w.id === warehouseId)?.fabric_stage ?? '');
   const [barcode, setBarcode] = useState('');
   const [lotNumber, setLotNumber] = useState('');
+  const retainedLotRef = useRef('');
 
   const materialNameSuggestions = useMemo(() => {
     const q = normalizeText(name);
@@ -814,7 +815,16 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     if (n?.name) setName(n.name);
   }, [catL1Id, categoryApiTree]);
 
+  /** اللوط الباقي من التوب السابق يخص خامته: يُفرَّغ عند اختيار خامة أخرى، ولا يُمسّ لوط كتبه المستخدم للتوب الحالي. */
+  const dropRetainedLot = (nextName: string) => {
+    if (retainedLotRef.current && lotNumber === retainedLotRef.current && normalizeText(nextName) !== normalizeText(name)) {
+      retainedLotRef.current = '';
+      setLotNumber('');
+    }
+  };
+
   const selectMaterialName = (category: ApiCategory) => {
+    dropRetainedLot(category.name);
     setName(category.name);
     setCatL1Id(category.id);
     setCatL2Id('');
@@ -823,6 +833,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   };
 
   const handleMaterialNameChange = (value: string) => {
+    dropRetainedLot(value);
     setName(value);
     const exact = categoryApiTree.find((c) => normalizeText(c.name) === normalizeText(value));
     setCatL1Id(exact?.id ?? '');
@@ -1174,6 +1185,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   // مع «الاحتفاظ بالبيانات» يبقى اللوط بين الأتواب إلى أن يغيّره المستخدم أو تُحفظ الدفعة كلها
   const resetEntryFieldsForNextRoll = () => {
     if (retainEntryFields) {
+      retainedLotRef.current = lotNumber;
       setLength('');
       setWeight('');
       setBarcode('');
@@ -2464,7 +2476,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                   id="lot-number"
                   type="text"
                   value={lotNumber}
-                  onChange={e => setLotNumber(e.target.value)}
+                  onChange={e => { retainedLotRef.current = ''; setLotNumber(e.target.value); }}
                   onKeyDown={e => enterToNext(e, 'warehouse')}
                   placeholder={t('form.lotPlaceholder')}
                   className="w-full p-3 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition shadow-sm font-mono text-left"

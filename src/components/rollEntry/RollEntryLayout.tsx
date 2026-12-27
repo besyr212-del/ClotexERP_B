@@ -1,18 +1,23 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Barcode, ChevronDown, ListPlus, Loader2, Pencil, Trash2, X } from 'lucide-react';
+import { AlertCircle, Barcode, ChevronDown, ListPlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { FabricInvoiceSummary, FabricInvoiceSummaryGroup } from '../../lib/fabricInvoiceSummary';
 import type { ScanOutcome } from '../../lib/useScanQueue';
 import { BarcodeScanButton } from '../common/BarcodeScanner';
 
 /**
- * مكوّنات عرض شاشة إدخال فاتورة بيع الأقمشة. عرض فقط: كل الحسابات والحفظ تبقى في InvoiceForm،
- * والأرقام هنا تأتي من `calculateFabricInvoiceSummary` كما هي دون أي حساب جديد.
+ * مكوّنات العرض المشتركة بين شاشات إدخال الأتواب (البيع، الشراء…): حقل المسح، جدول الأتواب، الملخص، وشريط الحفظ.
+ * عرض فقط: الحسابات والحفظ تبقى في الشاشة المستدعية، والأرقام هنا تأتي منها كما هي دون أي حساب جديد.
  */
 
 export const entryFieldClass = (hasError = false) =>
   `w-full min-h-11 rounded-[9px] border bg-white px-3 py-2 text-base text-[#242333] focus:border-[#54349A] focus:outline-none sm:text-sm ${
+    hasError ? 'border-rose-400 bg-rose-50' : 'border-[#E5E3EB]'
+  }`;
+/** حقل داخل خلية جدول: ارتفاع أقل وحشوة أضيق. */
+export const entryCellClass = (hasError = false) =>
+  `w-full h-10 rounded-lg border bg-white px-1.5 text-sm [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none text-[#242333] focus:border-[#54349A] focus:outline-none ${
     hasError ? 'border-rose-400 bg-rose-50' : 'border-[#E5E3EB]'
   }`;
 export const entryLabelClass = 'mb-1 block text-[13px] font-bold text-[#68657A]';
@@ -43,13 +48,14 @@ const BURST_CHAR_GAP_MS = 45;
 const BURST_SETTLE_MS = 150;
 const BURST_MIN_LENGTH = 4;
 
-export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled, onBulk }: {
+export const RollScanBox = ({ inputRef, onScan, pending, stockLoading, disabled, onBulk }: {
   inputRef: React.RefObject<HTMLInputElement | null>;
   onScan: (raw: string) => Promise<ScanOutcome>;
   pending: number;
   stockLoading: boolean;
   disabled: boolean;
-  onBulk: () => void;
+  /** غير معرّف: الشاشة لا تدعم الإدخال الجماعي. */
+  onBulk?: () => void;
 }) => {
   const { t } = useTranslation('invoices');
   const id = useId();
@@ -182,18 +188,20 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
             }}
             className="inline-flex h-full w-11 shrink-0 items-center justify-center border-s border-[#E5E3EB] text-[#54349A] hover:bg-[#F1EDFA]"
           />
-          <button
-            type="button"
-            data-testid="sales-bulk-open"
-            disabled={disabled}
-            onClick={onBulk}
-            aria-label={t('entry.bulk')}
-            title={t('entry.bulk')}
-            className="inline-flex h-full min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-e-[9px] border-s border-[#E5E3EB] text-[13px] font-bold text-[#54349A] hover:bg-[#F1EDFA] sm:px-3"
-          >
-            <ListPlus className="h-5 w-5" />
-            <span className="hidden sm:inline">{t('entry.bulk')}</span>
-          </button>
+          {onBulk && (
+            <button
+              type="button"
+              data-testid="sales-bulk-open"
+              disabled={disabled}
+              onClick={onBulk}
+              aria-label={t('entry.bulk')}
+              title={t('entry.bulk')}
+              className="inline-flex h-full min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-e-[9px] border-s border-[#E5E3EB] text-[13px] font-bold text-[#54349A] hover:bg-[#F1EDFA] sm:px-3"
+            >
+              <ListPlus className="h-5 w-5" />
+              <span className="hidden sm:inline">{t('entry.bulk')}</span>
+            </button>
+          )}
         </div>
         {refusals.length > 0 && (
           <div data-testid="sales-scan-refusals" className="mt-1.5 flex items-center gap-1 rounded-lg bg-rose-50 ps-2.5 text-[13px] font-bold text-rose-800">
@@ -215,7 +223,7 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
 
 // ── الأتواب ──────────────────────────────────────────────────────────────────
 
-export interface SalesRollRow {
+export interface RollEntryRow {
   id: number;
   /** رقم السطر كما يُحفظ ويُطبع؛ العرض وحده يبدأ بالأحدث. */
   position: number;
@@ -235,19 +243,34 @@ export interface SalesRollRow {
 
 const PHONE_ROWS = 12;
 
-export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove }: {
-  rows: SalesRollRow[];
+/** حقول السطر حين تُكتب داخل الجدول مباشرة (الشاشات التي تُدخل أتواباً جديدة لا موجودة). */
+export type RollInlineFields = Record<'barcode' | 'material' | 'design' | 'colorName' | 'colorCode' | 'quantity' | 'weight', React.ReactNode>;
+
+export const RollEntryList = ({ rows, latestId, showPrices, onEdit, onRemove, onAdd, inlineRows }: {
+  rows: RollEntryRow[];
   latestId: number | null;
   showPrices: boolean;
   onEdit: (id: number) => void;
   onRemove: (id: number) => void;
+  onAdd?: () => void;
+  /** على الشاشة العريضة: تُعرض هذه الأسطر بحقول قابلة للكتابة وبترتيب إدخالها، بدل جدول القراءة. */
+  inlineRows?: Array<{ id: number; total: number; fields: RollInlineFields }>;
 }) => {
   const { t } = useTranslation('invoices');
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const inline = Boolean(inlineRows);
+  // السطر الممسوح يُضاف في آخر الجدول، فيُمرَّر الجدول وحده إليه
+  useEffect(() => {
+    const box = scrollRef.current;
+    const row = inline && latestId != null ? box?.querySelector<HTMLElement>(`[data-row-id="${latestId}"]`) : null;
+    if (!box || !row || box.contains(document.activeElement)) return;
+    box.scrollTop = Math.max(0, row.offsetTop - box.clientHeight / 2);
+  }, [inline, latestId]);
   const [showAll, setShowAll] = useState(false);
   const newestFirst = [...rows].reverse();
   const phoneRows = showAll ? newestFirst : newestFirst.slice(0, PHONE_ROWS);
 
-  const removeButton = (row: SalesRollRow) => (
+  const removeButton = (row: RollEntryRow) => (
     <button
       type="button"
       data-testid="sales-roll-remove"
@@ -258,17 +281,17 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove }: 
       <Trash2 className="h-4 w-4" />
     </button>
   );
-  const nameOf = (row: SalesRollRow) => (
+  const nameOf = (row: RollEntryRow) => (
     <span className="font-bold text-[#242333]">
       <bdi>{row.materialName || '—'}{row.designCode && <> <bdi dir="ltr">{row.designCode}</bdi></>}</bdi>
     </span>
   );
-  const colorOf = (row: SalesRollRow) => (
+  const colorOf = (row: RollEntryRow) => (
     <>
       <bdi>{row.colorName}</bdi> {row.colorCode && <bdi dir="ltr">{row.colorCode}</bdi>}
     </>
   );
-  const hintOf = (row: SalesRollRow) =>
+  const hintOf = (row: RollEntryRow) =>
     row.error || row.awaitingRoll ? (
       <span className={`block text-xs font-bold ${row.error ? 'text-rose-700' : 'text-amber-800'}`}>{row.error || t('entry.awaitingRoll')}</span>
     ) : null;
@@ -277,14 +300,69 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove }: 
     <section className={`${CARD} lg:flex lg:min-h-0 lg:flex-col`}>
       <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
         <h3 className="text-[17px] font-bold text-[#242333]">{t('entry.rollsTitle')}</h3>
-        <span className="rounded-full border border-[#E5E3EB] px-3 py-0.5 text-[13px] font-bold text-[#242333]">
-          {t('entry.rollsCount', { n: rows.length })}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full border border-[#E5E3EB] px-3 py-0.5 text-[13px] font-bold text-[#242333]">
+            {t('entry.rollsCount', { n: rows.length })}
+          </span>
+          {onAdd && (
+            <button type="button" data-testid="roll-add" onClick={onAdd} className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-[#F1EDFA] px-3 text-sm font-bold text-[#54349A] hover:bg-[#E4DCF5]">
+              <Plus className="h-4 w-4" /> {t('entry.addRoll')}
+            </button>
+          )}
+        </div>
       </div>
 
-      {rows.length === 0 ? (
+      {inlineRows ? (
+        <div ref={scrollRef} className="relative min-h-[180px] overflow-auto overscroll-auto">
+          <table className="w-full table-fixed border-collapse text-start text-sm" data-testid="roll-inline-table">
+            <colgroup>
+              {['3%', '14%', '19%', '10%', '10%', '9%', '13%', '10%', ...(showPrices ? ['11%'] : []), '36px'].map((width, i) => <col key={i} style={{ width }} />)}
+            </colgroup>
+            <thead className="sticky top-0 z-10">
+              <tr className="bg-[#F8F8FA] text-[13px] text-[#68657A] [&>th]:px-1 [&>th]:py-2.5 [&>th]:text-start [&>th]:font-bold">
+                <th>#</th>
+                <th>{t('table.colBarcode')}</th>
+                <th>{t('table.colMaterial')}</th>
+                <th>{t('table.colMaterialCode')}</th>
+                <th>{t('table.colColor')}</th>
+                <th>{t('table.colColorCode')}</th>
+                <th>{t('table.colQuantityMeter')}</th>
+                <th>{t('table.colWeightKg')}</th>
+                {showPrices && <th>{t('table.colTotal')}</th>}
+                <th><span className="sr-only">{t('entry.remove')}</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {inlineRows.map((row, index) => (
+                <tr
+                  key={row.id}
+                  data-invoice-item-row
+                  data-row-id={row.id}
+                  data-testid="roll-inline-row"
+                  className={`border-t border-[#E5E3EB] [&>td]:px-1 [&>td]:py-1.5 ${row.id === latestId ? 'bg-[#F1EDFA]' : ''}`}
+                >
+                  <td className="text-[#68657A]"><Num>{index + 1}</Num></td>
+                  <td>{row.fields.barcode}</td>
+                  <td>{row.fields.material}</td>
+                  <td>{row.fields.design}</td>
+                  <td>{row.fields.colorName}</td>
+                  <td>{row.fields.colorCode}</td>
+                  <td>{row.fields.quantity}</td>
+                  <td>{row.fields.weight}</td>
+                  {showPrices && <td className="break-words font-bold text-[#54349A]"><Num>{fmt(row.total)}</Num></td>}
+                  <td>
+                    <button type="button" data-testid="sales-roll-remove" disabled={inlineRows.length === 1} onClick={() => onRemove(row.id)} aria-label={`${t('entry.remove')} ${index + 1}`} className="inline-flex h-9 w-8 items-center justify-center rounded-lg text-rose-700 hover:bg-rose-50 disabled:opacity-30">
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : rows.length === 0 ? (
         <p className="flex items-center gap-2 py-6 text-sm font-semibold text-[#68657A]">
-          <Barcode className="h-5 w-5" /> {t('entry.rollsEmpty')}
+          <Barcode className="h-5 w-5" /> {t(onAdd ? 'entry.rollsEmptyAdd' : 'entry.rollsEmpty')}
         </p>
       ) : (
         <>
@@ -374,7 +452,7 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove }: 
 };
 
 /** نافذة تعديل كل حقول التوب (تُستخدم أيضاً للإدخال اليدوي). */
-export const SalesLineSheet = ({ title, onClose, onRemove, testId = 'sales-line-sheet', children }: {
+export const RollLineSheet = ({ title, onClose, onRemove, testId = 'sales-line-sheet', children }: {
   title: string;
   onClose: () => void;
   onRemove?: () => void;
@@ -424,7 +502,7 @@ const Stat = ({ label, children, testId }: { label: string; children: React.Reac
   </div>
 );
 
-export const SalesGroupSummary = ({ summary, currency, showPrices, renderPrice }: {
+export const RollGroupSummary = ({ summary, currency, showPrices, renderPrice }: {
   summary: FabricInvoiceSummary;
   currency: string;
   showPrices: boolean;
@@ -518,7 +596,7 @@ export const EntrySection = ({ title, hint, hasValue, testId, boxed = false, chi
 
 const BAR_HEIGHT_VAR = '--page-bottom-bar';
 
-export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, currency, showPrices, payment, primaryLabel, onPrimary, onDraft, disabled, busyLabel }: {
+export const EntryTotalsBar = ({ rollCount, meters, kilos, total, remaining, currency, showPrices, payment, primaryLabel, onPrimary, onDraft, disabled, busyLabel }: {
   rollCount: number;
   meters: number;
   kilos: number;

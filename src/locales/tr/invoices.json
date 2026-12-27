@@ -362,5 +362,13 @@
   "entry.autosaveFailed": "Giriş oturumu sunucuya kaydedilemedi, cihazda duruyor",
 
   "misc.unknown": "Belirtilmemiş",
-  "misc.lineFallback": "Satır {{n}}"
+  "misc.lineFallback": "Satır {{n}}",
+  "entry.addRoll": "Top ekle",
+  "entry.rollsEmptyAdd": "Barkod okutun veya «Top ekle»ye basın",
+  "entry.priceEmpty": "Fiyatsız",
+  "entry.paymentMethod": "Ödeme şekli",
+  "entry.scanAddedNew": "{{barcode}} eklendi, kumaş ve miktarı tamamlayın",
+  "entry.addRollFirstPurchase": "Kaydetmeden önce en az bir top ekleyin",
+  "entry.receiveViaWarehouse": "Depo üzerinden teslim alma",
+  "entry.receiveViaWarehouseHint": "Fatura top veya parti oluşturmaz; depo teslimi (tamamı veya parça parça) «Satın alma teslimi» ekranından kaydeder, ikinci muhasebe kaydı oluşmaz."
 }

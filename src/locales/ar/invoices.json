@@ -362,5 +362,13 @@
   "entry.autosaveFailed": "تعذّر حفظ جلسة الإدخال على الخادم، وهي محفوظة على الجهاز",
 
   "misc.unknown": "غير محدد",
-  "misc.lineFallback": "سطر {{n}}"
+  "misc.lineFallback": "سطر {{n}}",
+  "entry.addRoll": "إضافة توب",
+  "entry.rollsEmptyAdd": "امسح باركوداً أو اضغط «إضافة توب»",
+  "entry.priceEmpty": "بلا سعر",
+  "entry.paymentMethod": "طريقة الدفع",
+  "entry.scanAddedNew": "أُضيف {{barcode}}، أكمل الخامة والكمية",
+  "entry.addRollFirstPurchase": "أضف توباً واحداً على الأقل قبل الحفظ",
+  "entry.receiveViaWarehouse": "استلام عبر المخزن",
+  "entry.receiveViaWarehouseHint": "لا تُنشئ الفاتورة أتواباً ولا دفعات؛ يسجّل المخزن الاستلام (كاملاً أو على دفعات) من «استلام المشتريات»، بلا قيد مالي ثانٍ."
 }

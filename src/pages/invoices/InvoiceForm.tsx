@@ -3,7 +3,7 @@ import { DecimalDraftInput } from '../../components/common/DecimalDraftInput';
 import { useServerDraft, DraftSyncUI, DraftOffersMenuButton } from '../../lib/useServerDraft';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
-import { getDraftCashbox, setDraftCashbox } from '../../lib/draftCashbox';
+import { getDraftPayment, setDraftPayment } from '../../lib/draftPayment';
 import { setLauncherDock } from '../../lib/launcherDock';
 import { canPriceUser, canEditDirectUser } from '../../lib/priceAccess';
 import { EditRequestBar } from '../../components/EditRequestBar';
@@ -61,14 +61,16 @@ import { useToast } from '../../components/NonBlockingToast';
 import { InvoiceSaveActionsModal } from '../../components/invoices/InvoiceSaveActionsModal';
 import {
   EntrySection,
+  entryCellClass,
   entryFieldClass,
   entryLabelClass,
-  SalesGroupSummary,
-  SalesLineSheet,
-  SalesRollList,
-  SalesScanBox,
-  SalesTotalsBar,
-} from '../../components/invoices/SalesEntryLayout';
+  RollGroupSummary,
+  RollLineSheet,
+  RollEntryList,
+  RollScanBox,
+  EntryTotalsBar,
+} from '../../components/rollEntry/RollEntryLayout';
+import { useMediaQuery } from '../../lib/useMediaQuery';
 import { useScanQueue, type ScanOutcome } from '../../lib/useScanQueue';
 import i18n from '../../i18n/config';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
@@ -688,6 +690,10 @@ export const InvoiceForm = () => {
   const isYarnMode = invoiceUnitMode === 'kg' && kgCommodity === 'YARN';
   /** بيع أقمشة: فاتورة واحدة تجمع أسطراً بالمتر وأسطراً بالكيلو؛ وحدة كل سطر من تعريف خامته (مبيعات فقط، الخيوط مستقلة). */
   const isMixedFabric = isSales && invoiceUnitMode === 'meter';
+  /** شكل إدخال الأتواب المشترك: فاتورة بيع أو شراء بالتوب. الخيوط على الشكل القديم. */
+  const isRollEntry = invoiceUnitMode === 'meter';
+  /** الشراء يكتب أتواباً جديدة، فتُكتب حقولها داخل الجدول على الشاشة العريضة. */
+  const inlineRollEntry = useMediaQuery('(min-width: 1280px)') && isRollEntry && !isSales;
   const [warehouse, setWarehouse] = useState('');
   const [apiWarehouses, setApiWarehouses] = useState<ApiWarehouse[]>([]);
   const [warehousesLoading, setWarehousesLoading] = useState(true);
@@ -731,6 +737,8 @@ export const InvoiceForm = () => {
   // نوع البيع الحالي لحظة وصول رد المسح، لا لحظة إرساله
   const mixedFabricRef = useRef(isMixedFabric);
   mixedFabricRef.current = isMixedFabric;
+  const rollEntryRef = useRef(isRollEntry);
+  rollEntryRef.current = isRollEntry;
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [scanMessage, setScanMessage] = useState('');
@@ -935,7 +943,10 @@ export const InvoiceForm = () => {
           setSaleType('credit');
           setPaymentAmount(String(paid));
         }
-        if (isSales) setKnownCashboxId(doc === 'DRAFT' ? getDraftCashbox(editInvoiceId) : String(h.payment_cashbox_id ?? ''));
+        const draftPayment = doc === 'DRAFT' ? getDraftPayment(editInvoiceId) : null;
+        // مسودة نقدية بلا مبلغ مدفوع محفوظ كانت تُفتح «آجل»
+        if (draftPayment?.paymentType === 'cash' && paid <= 1e-4) setSaleType('cash');
+        setKnownCashboxId(draftPayment ? draftPayment.cashboxId : String(h.payment_cashbox_id ?? ''));
         const drafts = buildInvoiceFormLineDraftsFromDbLines(res.data.lines);
         setItems(
           drafts.length > 0
@@ -2317,11 +2328,15 @@ export const InvoiceForm = () => {
   const appendScannedLine = (line: InvoiceFormItem, roll?: FabricRollDto) => {
     let id = line.id;
     while (itemsRef.current.some((row) => row.id === id)) id += 1;
+    let spareId = id + 1;
+    while (itemsRef.current.some((row) => row.id === spareId)) spareId += 1;
     // flushSync: يجب أن يرى المسح التالي في الطابور هذا السطر قبل فحص التكرار
     flushSync(() => {
       setItems((prev) => [
         ...prev.filter((row) => !isEmptyInvoiceItem(row) || row.id === editLineIdRef.current).map(sanitizeInvoiceFormItemBarcode),
         { ...line, id },
+        // جدول الشراء يُكتب فيه مباشرة، فيبقى سطر فارغ جاهز في آخره
+        ...(isSales ? [] : [{ ...emptyItem(), id: spareId }]),
       ]);
       if (roll) setApiRolls((prev) => (prev.some((r) => r.id === roll.id) ? prev : [roll, ...prev]));
       setLatestScannedLineId(id);
@@ -2352,6 +2367,7 @@ export const InvoiceForm = () => {
     const rollQr = parseRollIdentityQrPayload(raw);
     const barcode = rollQr ? rollQr.barcode || rollQr.rollId : raw;
     if (savingRef.current) return refuse(t('entry.scanWhileSaving', { barcode }));
+    if (!rollEntryRef.current) return refuse(t('entry.scanModeChanged', { barcode }));
     if (isCartelaBarcode(barcode)) return refuse(t('entry.scanCartela', { barcode }));
 
     // QR مورد كامل: سطر من بيانات الملصق نفسها كما كان
@@ -2371,6 +2387,22 @@ export const InvoiceForm = () => {
     let roll = await findRollForScan(rollQr ? '' : raw, rollQr?.rollId);
     if (!roll && rollQr?.barcode) roll = await findRollForScan(rollQr.barcode);
     if (roll === 'ambiguous') return refuse(t('entry.scanAmbiguous', { barcode }));
+    if (!isSales) {
+      // الشراء: الباركود غير الموجود توب جديد يُكمل الموظف بياناته، والموجود يعبّئ السطر ببياناته كما كان
+      if (!rollEntryRef.current) return refuse(t('entry.scanModeChanged', { barcode }));
+      const line = sanitizeInvoiceFormItemBarcode({ ...emptyItem(), ...(rollQr ? rollQrLineFields(rollQr, raw) : { supplierBarcode: raw, rawBarcodePayload: raw }) });
+      const lineKey = buildInvoiceScanDuplicateKey(line);
+      if (itemsRef.current.some((row) => !isEmptyInvoiceItem(row) && (
+        roll
+          ? incomingStockConflictsWithLine(row, -1, roll as unknown as Record<string, unknown>, barcode)
+          : !lineKey.startsWith('i:') && buildInvoiceScanDuplicateKey(sanitizeInvoiceFormItemBarcode(row)) === lineKey
+      ))) return refuse(t('entry.scanDuplicate', { barcode }));
+      const filled = roll ? mergeStockIntoLine(line, roll, false) : line;
+      appendScannedLine(filled, roll ?? undefined);
+      return numberValue(filled.length) > 0
+        ? accept(filled, barcode)
+        : { ok: true, meters: 0, message: t('entry.scanAddedNew', { barcode }) };
+    }
     if (!roll) return refuse(t('entry.scanNotFound', { barcode }));
     // توب المتر لا يدخل شاشة الخيط إن تبدّل نوع البيع أثناء التحقق
     if (!mixedFabricRef.current) return refuse(t('entry.scanModeChanged', { barcode }));
@@ -2399,14 +2431,24 @@ export const InvoiceForm = () => {
     const closedId = editLineIdRef.current;
     setEditLineId(null);
     setMaterialSuggest(null);
-    setItems((prev) => prev.filter((row) => row.id !== closedId || !isEmptyInvoiceItem(row)));
+    if (isSales) setItems((prev) => prev.filter((row) => row.id !== closedId || !isEmptyInvoiceItem(row)));
     if (scanFieldUsedRef.current || window.matchMedia('(pointer: fine)').matches) {
       window.setTimeout(() => salesScanInputRef.current?.focus(), 0);
     }
   };
 
-  const addManualSalesLine = () => {
-    const line = emptyItem();
+  const addManualLine = () => {
+    // سطر الشراء الفارغ في آخر الجدول هو نفسه السطر اليدوي التالي
+    const spare = isSales ? undefined : items.find((row) => isEmptyInvoiceItem(row));
+    const line = spare ?? emptyItem();
+    if (inlineRollEntry) {
+      if (!spare) setItems((prev) => [...prev, line]);
+      window.setTimeout(() => {
+        const row = document.querySelector<HTMLElement>(`[data-row-id="${line.id}"]`);
+        focusAndSelect(row ? collectInvoiceLineNavInputs(row)[0] : null);
+      }, 0);
+      return;
+    }
     setItems((prev) => [...prev.filter((row) => !isEmptyInvoiceItem(row)), line]);
     setEditLineId(line.id);
   };
@@ -2758,7 +2800,7 @@ export const InvoiceForm = () => {
       return;
     }
 
-    if (isMixedFabric) {
+    if (isRollEntry && !row.closest('tbody')) {
       closeLineEditor();
       return;
     }
@@ -3290,7 +3332,7 @@ export const InvoiceForm = () => {
             cashboxId: status === 'final' && paidAmount > 0 ? cashboxId || null : null,
             partyNameForVoucher,
           });
-          if (status === 'draft') setDraftCashbox(created.data.id, cashboxId);
+          if (status === 'draft') setDraftPayment(created.data.id, cashboxId, saleType);
           if (deliveryLocId) {
             try { await setSalesInvoiceDeliveryLocation(created.data.id, deliveryLocId); }
             catch { showToast({ type: 'warning', message: 'حُفظت الفاتورة لكن تعذّر حفظ موقع التسليم — اخترْه من الفاتورة.' }); }
@@ -3345,6 +3387,7 @@ export const InvoiceForm = () => {
             cashboxId: status === 'final' && paidAmount > 0 ? cashboxId || null : null,
             partyNameForVoucher,
           });
+          if (status === 'draft') setDraftPayment(created.data.id, cashboxId, saleType);
           const newNo = created.data.invoiceNo?.trim() || '';
           if (!newNo) {
             showToast({ type: 'error', message: t('toast.invoiceNoMissing') });
@@ -3401,7 +3444,7 @@ export const InvoiceForm = () => {
         const noAfterSave =
           isInvoiceNoUiPlaceholder || !trimmedInvoiceNo ? INVOICE_NUMBER_MISSING_LABEL : trimmedInvoiceNo;
         if (status === 'draft') {
-          setDraftCashbox(editInvoiceId, cashboxId);
+          setDraftPayment(editInvoiceId, cashboxId, saleType);
           showToast({
             type: 'success',
             message: t('toast.draftSaved', { no: noAfterSave }),
@@ -3461,6 +3504,7 @@ export const InvoiceForm = () => {
         const noAfterSave =
           isInvoiceNoUiPlaceholder || !trimmedInvoiceNo ? INVOICE_NUMBER_MISSING_LABEL : trimmedInvoiceNo;
         if (status === 'draft') {
+          setDraftPayment(editInvoiceId, cashboxId, saleType);
           showToast({
             type: 'success',
             message: t('toast.draftSaved', { no: noAfterSave }),
@@ -3544,19 +3588,19 @@ export const InvoiceForm = () => {
 
   const lineFieldAtFocusRef = useRef('');
   /** حقول السطر نفسها لجدول المشتريات/الخيوط ولنافذة تعديل التوب في شاشة بيع الأقمشة. */
-  const renderLineFields = (item: InvoiceFormItem) => {
+  const renderLineFields = (item: InvoiceFormItem, inCell = false) => {
     const lengthError = getItemError(item, 'length');
     const weightError = getItemError(item, 'weight');
-    const fieldClass = isMixedFabric ? entryFieldClass : inputClass;
+    const fieldClass = !isRollEntry ? inputClass : inCell ? entryCellClass : entryFieldClass;
     return {
       barcode: (
         <div className="relative">
-          <QrCode className={`w-4 h-4 absolute right-3 text-slate-400 ${isMixedFabric ? 'top-3.5' : 'top-2.5'}`} />
+          <QrCode className={`w-4 h-4 absolute right-3 text-slate-400 ${isRollEntry ? 'top-3.5' : 'top-2.5'} ${inCell ? 'hidden' : ''}`} />
           <input
             type="text"
             data-invoice-field-index={0}
             autoComplete="off"
-            placeholder={t('table.barcodePlaceholder')}
+            placeholder={inCell ? '' : t('table.barcodePlaceholder')}
             value={item.supplierBarcode}
             onChange={(e) => {
               const raw = e.target.value || '';
@@ -3576,7 +3620,7 @@ export const InvoiceForm = () => {
             }}
             onFocus={(e) => { lineFieldAtFocusRef.current = e.currentTarget.value; }}
             onBlur={(e) => {
-              if (isMixedFabric && e.currentTarget.value === lineFieldAtFocusRef.current) return;
+              if (isRollEntry && e.currentTarget.value === lineFieldAtFocusRef.current) return;
               const normalized = (e.currentTarget.value || '').trim();
               if (parseRollIdentityQrPayload(normalized) || isLikelyIdentityBarcodePayload(normalized)) {
                 const row = e.currentTarget.closest('[data-invoice-item-row]') as HTMLElement | null;
@@ -3585,7 +3629,7 @@ export const InvoiceForm = () => {
               window.setTimeout(() => warnIfDuplicateLine(item.id), 0);
             }}
             onKeyDown={(e) => {
-              const unchanged = isMixedFabric && e.currentTarget.value === lineFieldAtFocusRef.current;
+              const unchanged = isRollEntry && e.currentTarget.value === lineFieldAtFocusRef.current;
               if (e.key === 'Enter' && !unchanged && !e.nativeEvent.isComposing) {
                 const raw = (e.currentTarget.value || '').trim();
                 if (parseRollIdentityQrPayload(raw) || isLikelyIdentityBarcodePayload(raw)) {
@@ -3597,10 +3641,10 @@ export const InvoiceForm = () => {
               }
               handleInvoiceLineEnter(e, item);
             }}
-            className={isMixedFabric ? `${fieldClass()} !pl-11 !pr-9 font-semibold` : 'w-full bg-white border border-slate-200 rounded pr-9 pl-9 py-1.5 focus:outline-none focus:border-indigo-500 shadow-sm font-mono text-xs'}
+            className={isRollEntry ? `${fieldClass()} ${inCell ? '' : '!pl-11 !pr-9'} font-semibold` : 'w-full bg-white border border-slate-200 rounded pr-9 pl-9 py-1.5 focus:outline-none focus:border-indigo-500 shadow-sm font-mono text-xs'}
             dir="ltr"
           />
-          <BarcodeScanButton mode="single" onDetect={async (code) => { const v = await verifyLineScan(code); if (v.ok) { updateItem(item.id, 'supplierBarcode', code); setLatestScannedLineId(item.id); void handleBarcodeFieldSubmit(item.id, code.trim(), null); } return v; }} className={`absolute left-1 top-1 inline-flex items-center rounded text-slate-500 hover:bg-slate-100 ${isMixedFabric ? 'p-2' : 'p-1'}`} />
+          {!inCell && <BarcodeScanButton mode="single" onDetect={async (code) => { const v = await verifyLineScan(code); if (v.ok) { updateItem(item.id, 'supplierBarcode', code); setLatestScannedLineId(item.id); void handleBarcodeFieldSubmit(item.id, code.trim(), null); } return v; }} className={`absolute left-1 top-1 inline-flex items-center rounded text-slate-500 hover:bg-slate-100 ${isRollEntry ? 'p-2' : 'p-1'}`} />}
         </div>
       ),
       material: (
@@ -3646,7 +3690,7 @@ export const InvoiceForm = () => {
               }, 140);
             }}
             onBlur={(e) => {
-              if (isMixedFabric && e.currentTarget.value === lineFieldAtFocusRef.current) {
+              if (isRollEntry && e.currentTarget.value === lineFieldAtFocusRef.current) {
                 window.setTimeout(() => setMaterialSuggest((prev) => (prev?.lineId === item.id ? null : prev)), 120);
                 return;
               }
@@ -3668,7 +3712,7 @@ export const InvoiceForm = () => {
             }}
             onKeyDown={(e) => {
               // تعديل سطر ممتلئ: Enter بلا كتابة ولا تنقّل بالأسهم ينتقل للحقل التالي ولا يستبدل الخامة
-              const unchanged = isMixedFabric && e.currentTarget.value === lineFieldAtFocusRef.current;
+              const unchanged = isRollEntry && e.currentTarget.value === lineFieldAtFocusRef.current;
               const suggestActive =
                 materialSuggest?.lineId === item.id && materialSuggestOptions.length > 0;
               if (suggestActive) {
@@ -3725,7 +3769,7 @@ export const InvoiceForm = () => {
               }
               handleInvoiceLineEnter(e, item);
             }}
-            className={isMixedFabric ? fieldClass() : 'w-full bg-white border border-slate-200 rounded pr-9 pl-2 py-1.5 focus:outline-none focus:border-indigo-500 shadow-sm'}
+            className={isRollEntry ? fieldClass() : 'w-full bg-white border border-slate-200 rounded pr-9 pl-2 py-1.5 focus:outline-none focus:border-indigo-500 shadow-sm'}
           />
         </div>
       ),
@@ -3739,10 +3783,10 @@ export const InvoiceForm = () => {
         <input data-invoice-field-index={4} type="text" value={item.colorCode} onChange={(e) => updateItem(item.id, 'colorCode', e.target.value)} onBlur={() => warnIfDuplicateLine(item.id)} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} className={`${fieldClass()} font-mono text-xs`} dir="ltr" placeholder="#000" />
       ),
       quantity: (
-        <div className="flex items-center gap-1.5"><input data-invoice-field-index={5} type="number" min="0.01" value={item.length} onChange={(e) => updateItem(item.id, 'length', e.target.value)} onBlur={(e) => { if (isSales) { void syncMissingRollPhysicalFromInvoiceLine(item, apiRolls, mergeRollIntoApiRolls, { field: 'length', lengthInput: e.currentTarget.value, toastOnSuccess: true, toastOnError: false }); } }} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} title={lengthError} className={`${fieldClass(Boolean(lengthError))} min-w-[104px]`} />{isMixedFabric && (item.materialName.trim() || item.internalRollId) ? <span data-testid="line-unit" title={item.unit === 'kg' ? 'وحدة الخامة: كيلو (وزن صافي)' : 'وحدة الخامة: متر (طول)'} className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-black ${item.unit === 'kg' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>{unitLabelAr(item.unit)}</span> : null}</div>
+        <div className="flex items-center gap-1.5"><input data-invoice-field-index={5} type="number" min="0.01" value={item.length} onChange={(e) => updateItem(item.id, 'length', e.target.value)} onBlur={(e) => { if (isSales) { void syncMissingRollPhysicalFromInvoiceLine(item, apiRolls, mergeRollIntoApiRolls, { field: 'length', lengthInput: e.currentTarget.value, toastOnSuccess: true, toastOnError: false }); } }} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} title={lengthError} className={`${fieldClass(Boolean(lengthError) && !(isRollEntry && isEmptyInvoiceItem(item)))} ${inCell ? 'font-bold' : 'min-w-[104px]'}`} />{isMixedFabric && (item.materialName.trim() || item.internalRollId) ? <span data-testid="line-unit" title={item.unit === 'kg' ? 'وحدة الخامة: كيلو (وزن صافي)' : 'وحدة الخامة: متر (طول)'} className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-black ${item.unit === 'kg' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>{unitLabelAr(item.unit)}</span> : null}</div>
       ),
       weight: (
-        <input data-invoice-field-index={6} type="number" min="0" value={item.weight} onChange={(e) => updateItem(item.id, 'weight', e.target.value)} onBlur={(e) => { if (isSales) { void syncMissingRollPhysicalFromInvoiceLine(item, apiRolls, mergeRollIntoApiRolls, { field: 'weight', weightInput: e.currentTarget.value, toastOnSuccess: true, toastOnError: false }); } }} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} title={weightError} className={`${fieldClass(Boolean(weightError))} min-w-[96px]`} />
+        <input data-invoice-field-index={6} type="number" min="0" value={item.weight} onChange={(e) => updateItem(item.id, 'weight', e.target.value)} onBlur={(e) => { if (isSales) { void syncMissingRollPhysicalFromInvoiceLine(item, apiRolls, mergeRollIntoApiRolls, { field: 'weight', weightInput: e.currentTarget.value, toastOnSuccess: true, toastOnError: false }); } }} onKeyDown={(e) => handleInvoiceLineEnter(e, item)} title={weightError} className={`${fieldClass(Boolean(weightError))} ${inCell ? '' : 'min-w-[96px]'}`} />
       ),
     };
   };
@@ -3757,9 +3801,9 @@ export const InvoiceForm = () => {
   };
 
   // ── حقول رأس الفاتورة والدفع: معرّفة مرة واحدة ويستعملها الشكلان (بيع الأقمشة، والمشتريات/الخيوط) ──
-  const controlClass = (legacy: string) => (isMixedFabric ? entryFieldClass() : legacy);
-  const modeBtnClass = isMixedFabric ? 'min-h-9 px-3' : 'px-2 py-0.5';
-  const modeOnClass = isMixedFabric ? 'bg-[#54349A] text-white' : 'bg-indigo-600 text-white';
+  const controlClass = (legacy: string) => (isRollEntry ? entryFieldClass() : legacy);
+  const modeBtnClass = isRollEntry ? 'min-h-9 px-3' : 'px-2 py-0.5';
+  const modeOnClass = isRollEntry ? 'bg-[#54349A] text-white' : 'bg-indigo-600 text-white';
 
   const partyPicker = (
     <SmartPartySearch
@@ -3821,9 +3865,9 @@ export const InvoiceForm = () => {
   );
 
   const orderImportBox = (
-    <div className={isMixedFabric ? 'space-y-1.5' : 'rounded-lg border border-violet-200 bg-violet-50/60 px-3 py-2.5 space-y-1.5'}>
+    <div className={isRollEntry ? 'space-y-1.5' : 'rounded-lg border border-violet-200 bg-violet-50/60 px-3 py-2.5 space-y-1.5'}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className={isMixedFabric ? 'text-[13px] font-bold text-[#68657A]' : 'text-xs font-bold text-violet-900 shrink-0'}>{t('orderImport.sectionLabel')}</span>
+        <span className={isRollEntry ? 'text-[13px] font-bold text-[#68657A]' : 'text-xs font-bold text-violet-900 shrink-0'}>{t('orderImport.sectionLabel')}</span>
         {linkedOrderNumber ? (
           <span className="text-[11px] font-bold text-[#54349A]">{t('orderImport.linkedWithNumber', { number: linkedOrderNumber })}</span>
         ) : customerOrderId ? (
@@ -3846,14 +3890,14 @@ export const InvoiceForm = () => {
           }}
           placeholder={t('orderImport.placeholder')}
           disabled={importOrderBusy || editBlocked}
-          className={`min-w-0 flex-1 ${isMixedFabric ? entryFieldClass() : 'bg-white border border-violet-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-violet-400 font-mono'}`}
+          className={`min-w-0 flex-1 ${isRollEntry ? entryFieldClass() : 'bg-white border border-violet-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-violet-400 font-mono'}`}
           dir="ltr"
         />
         <button
           type="button"
           onClick={() => void handleImportCustomerOrder()}
           disabled={importOrderBusy || editBlocked}
-          className={`shrink-0 text-white px-3 sm:px-4 py-2 text-sm font-bold disabled:opacity-50 ${isMixedFabric ? 'rounded-[9px] bg-[#54349A] hover:bg-[#462A84]' : 'rounded-lg bg-violet-600 hover:bg-violet-700'}`}
+          className={`shrink-0 text-white px-3 sm:px-4 py-2 text-sm font-bold disabled:opacity-50 ${isRollEntry ? 'rounded-[9px] bg-[#54349A] hover:bg-[#462A84]' : 'rounded-lg bg-violet-600 hover:bg-violet-700'}`}
         >
           {importOrderBusy ? '…' : t('orderImport.button')}
         </button>
@@ -4012,8 +4056,8 @@ export const InvoiceForm = () => {
         </div>
       </div>
       <div className="relative">
-        <input type="number" value={discount} onChange={(e) => setDiscount(e.target.value)} onKeyDown={focusNextFormControl} placeholder="0.00" className={isMixedFabric ? `${entryFieldClass()} !pl-12 text-left` : 'w-full bg-slate-50 border border-slate-200 rounded px-3 py-1.5 pl-7 text-slate-900 focus:outline-none focus:border-indigo-500 text-left font-mono'} dir="ltr" />
-        <span className={`absolute left-2 text-slate-500 text-xs ${isMixedFabric ? 'top-3.5' : 'top-1.5'}`}>{discountMode === 'PERCENT' ? '%' : currency}</span>
+        <input type="number" value={discount} onChange={(e) => setDiscount(e.target.value)} onKeyDown={focusNextFormControl} placeholder="0.00" className={isRollEntry ? `${entryFieldClass()} !pl-12 text-left` : 'w-full bg-slate-50 border border-slate-200 rounded px-3 py-1.5 pl-7 text-slate-900 focus:outline-none focus:border-indigo-500 text-left font-mono'} dir="ltr" />
+        <span className={`absolute left-2 text-slate-500 text-xs ${isRollEntry ? 'top-3.5' : 'top-1.5'}`}>{discountMode === 'PERCENT' ? '%' : currency}</span>
       </div>
       {headerDiscountTotal > 0 && (
         <p className="text-[11px] text-slate-500">{t('payment.discountComputed', { amount: money(headerDiscountTotal, currency) })}</p>
@@ -4031,8 +4075,8 @@ export const InvoiceForm = () => {
         </div>
       </div>
       <div className="relative">
-        <input type="number" value={taxValue} onChange={(e) => setTaxValue(e.target.value)} onKeyDown={focusNextFormControl} placeholder="0.00" className={isMixedFabric ? `${entryFieldClass()} !pl-12 text-left` : 'w-full bg-slate-50 border border-slate-200 rounded px-3 py-1.5 pl-7 text-slate-900 focus:outline-none focus:border-indigo-500 text-left font-mono'} dir="ltr" />
-        <span className={`absolute left-2 text-slate-500 text-xs ${isMixedFabric ? 'top-3.5' : 'top-1.5'}`}>{taxMode === 'PERCENT' ? '%' : currency}</span>
+        <input type="number" value={taxValue} onChange={(e) => setTaxValue(e.target.value)} onKeyDown={focusNextFormControl} placeholder="0.00" className={isRollEntry ? `${entryFieldClass()} !pl-12 text-left` : 'w-full bg-slate-50 border border-slate-200 rounded px-3 py-1.5 pl-7 text-slate-900 focus:outline-none focus:border-indigo-500 text-left font-mono'} dir="ltr" />
+        <span className={`absolute left-2 text-slate-500 text-xs ${isRollEntry ? 'top-3.5' : 'top-1.5'}`}>{taxMode === 'PERCENT' ? '%' : currency}</span>
       </div>
       {headerTaxTotal > 0 && (
         <p className="text-[11px] text-slate-500">{t('payment.taxComputed', { amount: money(headerTaxTotal, currency) })}</p>
@@ -4070,9 +4114,9 @@ export const InvoiceForm = () => {
           focusNextFormControl(ev);
         }}
         title={summaryPriceError || undefined}
-        placeholder={isMixedFabric ? t('entry.priceMissing') : undefined}
+        placeholder={isRollEntry ? t(isSales ? 'entry.priceMissing' : 'entry.priceEmpty') : undefined}
         aria-label={`${t('summary.colPricePerUnit')} ${group.materialName} ${group.designCode}`}
-        className={isMixedFabric ? `${entryFieldClass(Boolean(summaryPriceError))} text-left text-lg font-bold sm:text-lg` : `w-28 bg-white border rounded px-2 py-1.5 text-left font-mono focus:outline-none ${
+        className={isRollEntry ? `${entryFieldClass(Boolean(summaryPriceError))} text-left text-lg font-bold sm:text-lg` : `w-28 bg-white border rounded px-2 py-1.5 text-left font-mono focus:outline-none ${
           summaryPriceError
             ? 'border-rose-400 focus:border-rose-500'
             : 'border-slate-200 focus:border-indigo-500'
@@ -4220,12 +4264,12 @@ export const InvoiceForm = () => {
     </>
   );
 
-  // ── شاشة بيع الأقمشة ──
+  // ── شاشة إدخال الأتواب (بيع وشراء) ──
   const advanceAmount = saleType === 'credit' ? numberValue(paymentAmount) : 0;
   const editingLine = editLineId == null ? undefined : items.find((item) => item.id === editLineId);
 
   /** حفظ واحد في كل مرة؛ وعند نقص معلومة ينتقل إلى مكانها بدل زر معطّل بلا سبب. الفحوص نفسها تبقى في handleSave. */
-  const saveFabricSale = async (status: 'draft' | 'final') => {
+  const saveRollInvoice = async (status: 'draft' | 'final') => {
     if (savingRef.current || salesScan.pending > 0) return;
     const stopAt = (message: string, selector: string) => {
       playWarningBeep();
@@ -4235,10 +4279,10 @@ export const InvoiceForm = () => {
       target?.focus({ preventScroll: true });
     };
     if (!activeItems.length) {
-      stopAt(t('entry.addRollFirst'), '[data-testid="sales-scan-input"]');
+      stopAt(t(isSales ? 'entry.addRollFirst' : 'entry.addRollFirstPurchase'), '[data-testid="sales-scan-input"]');
       return;
     }
-    if (status === 'final') {
+    if (isSales && status === 'final') {
       const missingPrice = summary.groups.findIndex((group) => group.pricePerMeter <= 0);
       if (missingPrice >= 0) {
         stopAt(SALES_METER_PRICE_MSG, `[data-testid="sales-summary-group"]:nth-of-type(${missingPrice + 1}) input[data-invoice-summary-price]`);
@@ -4271,7 +4315,7 @@ export const InvoiceForm = () => {
     }
   };
 
-  if (isMixedFabric) {
+  if (isRollEntry) {
     const rollRows = activeItems.map((item, index) => ({
       id: item.id,
       position: index + 1,
@@ -4299,7 +4343,7 @@ export const InvoiceForm = () => {
     const paymentFields = (
       <div className="space-y-3">
       <div>
-        <span className={entryLabelClass}>{t('payment.saleTypeLabel')}</span>
+        <span className={entryLabelClass}>{t(isSales ? 'payment.saleTypeLabel' : 'entry.paymentMethod')}</span>
         {saleTypeSelect}
       </div>
       {(saleType === 'cash' || advanceAmount > 0) && (
@@ -4353,8 +4397,8 @@ export const InvoiceForm = () => {
     return (
       <div className="mx-auto flex min-h-[calc(100dvh-62px)] w-full max-w-7xl flex-col">
         {overlays}
-        {editingLine && editFields && (
-          <SalesLineSheet
+        {editingLine && editFields && !inlineRollEntry && (
+          <RollLineSheet
             title={[editingLine.materialName, editingLine.dsamNumber].filter(Boolean).join(' ') || t('entry.newLine')}
             onClose={closeLineEditor}
             onRemove={() => { handleRemoveItem(editingLine.id); setMaterialSuggest(null); setEditLineId(null); }}
@@ -4368,15 +4412,15 @@ export const InvoiceForm = () => {
               <div><span className={entryLabelClass}>{t('table.colQuantityMixed')}</span>{editFields.quantity}</div>
               {editingLine.unit !== 'kg' && <div><span className={entryLabelClass}>{t('table.colWeightKg')}</span>{editFields.weight}</div>}
             </div>
-          </SalesLineSheet>
+          </RollLineSheet>
         )}
         {paymentOpen && (
-          <SalesLineSheet title={t('entry.paymentTitle')} testId="sales-payment-sheet" onClose={() => setPaymentOpen(false)}>
+          <RollLineSheet title={t('entry.paymentTitle')} testId="sales-payment-sheet" onClose={() => setPaymentOpen(false)}>
             {paymentFields}
-          </SalesLineSheet>
+          </RollLineSheet>
         )}
         {/* data-nav-skip: استعادة التنقل تعيد الحقول بترتيبها على الصفحة، فقد تضع قيمة حقل قديم في «نوع البيع» وتفتح الفاتورة على الخيوط.
-            إدخال فاتورة البيع تحفظه «المسودات غير المكتملة» وحدها. */}
+            إدخال الفاتورة تحفظه «المسودات غير المكتملة» وحدها. */}
         <div data-nav-skip="" className={`space-y-3.5 pb-20 md:pb-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
           {documentState}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -4415,9 +4459,9 @@ export const InvoiceForm = () => {
           {accessNotices}
 
           <div className={`space-y-3.5 ${editBlocked || draftLoading ? 'pointer-events-none opacity-50' : ''}`} data-enter-scope>
-            <section className="grid gap-3 rounded-xl border border-[#E5E3EB] bg-white p-3.5 sm:grid-cols-2">
+            <section className={`grid gap-3 rounded-xl border border-[#E5E3EB] bg-white p-3.5 sm:grid-cols-2 ${isSales ? '' : 'lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]'}`}>
               <div data-sales-party className="space-y-1">
-                <span className={entryLabelClass}>{t('party.customerLabel')}</span>
+                <span className={entryLabelClass}>{t(isSales ? 'party.customerLabel' : 'party.supplierLabel')}</span>
                 {partyPicker}
                 {/* الرصيد السابق مالي: لا يظهر لمن لا يملك التسعير (محاسب/مدير). */}
                 {partyBalanceLine}
@@ -4426,29 +4470,39 @@ export const InvoiceForm = () => {
                 <span className={entryLabelClass}>{t('meta.warehouseLabel')}</span>
                 {warehouseSelect}
               </div>
+              {!isSales && (
+                <div>
+                  <label className="block">
+                    <span className={entryLabelClass}>{t('meta.supplierInvoiceNoLabel')}</span>
+                    <input type="text" value={supplierInvoiceNo} onChange={(e) => setSupplierInvoiceNo(e.target.value)} onKeyDown={focusNextFormControl} className={entryFieldClass()} dir="ltr" />
+                  </label>
+                </div>
+              )}
             </section>
 
             {/* من 1024px: المسح والأتواب عمود ثابت تتمرر قائمته داخله، فلا يغطي الحقل أي سطر ويبقى الملخص بجانبه */}
             <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
               <div className="contents lg:sticky lg:top-[106px] lg:flex lg:max-h-[calc(100dvh-106px-var(--page-bottom-bar,0px)-58px)] lg:min-w-0 lg:flex-col lg:gap-3.5">
-                <SalesScanBox
+                <RollScanBox
                   inputRef={salesScanInputRef}
                   onScan={(raw) => { scanFieldUsedRef.current = true; return salesScan.enqueue(raw); }}
                   pending={salesScan.pending}
                   stockLoading={rollsLoading}
                   disabled={formLocked || Boolean(savedInvoiceActions)}
-                  onBulk={() => setBulkOpen(true)}
+                  onBulk={isSales ? () => setBulkOpen(true) : undefined}
                 />
-                <SalesRollList
+                <RollEntryList
                   rows={rollRows}
                   latestId={latestScannedLineId}
                   showPrices={canPostInvoice}
                   onEdit={setEditLineId}
                   onRemove={handleRemoveItem}
+                  onAdd={isSales ? undefined : addManualLine}
+                  inlineRows={inlineRollEntry ? items.map((item) => ({ id: item.id, total: numberValue(item.length) * numberValue(item.price), fields: renderLineFields(item, true) })) : undefined}
                 />
               </div>
               <div className="min-w-0 space-y-3.5">
-                <SalesGroupSummary summary={summary} currency={currency} showPrices={canPostInvoice} renderPrice={renderGroupPrice} />
+                <RollGroupSummary summary={summary} currency={currency} showPrices={canPostInvoice} renderPrice={renderGroupPrice} />
 
                 {/* الحقول نفسها في مكان واحد: هنا، أو في نافذة الدفع عند فتحها من الشريط السفلي */}
                 <section ref={paymentCardRef} style={paymentOpen ? { minHeight: paymentCardRef.current?.offsetHeight } : undefined} className="space-y-3 rounded-xl border border-[#E5E3EB] bg-white p-3.5" data-testid="sales-payment">
@@ -4461,21 +4515,31 @@ export const InvoiceForm = () => {
                   testId="sales-options"
                   title={t('entry.moreOptions')}
                   hint={optionsHint}
-                  hasValue={Boolean(headerNotes.trim()) || Boolean(customerOrderId) || date !== openedOn || manualRate || isCurrencyMismatch || Boolean(editInvoiceId && deliveryLocId)}
+                  hasValue={receiveViaWarehouse || Boolean(headerNotes.trim()) || Boolean(customerOrderId) || date !== openedOn || manualRate || isCurrencyMismatch || Boolean(editInvoiceId && deliveryLocId)}
                 >
                   <div>
-                    <span className={entryLabelClass}>{t('typeField.label', { kind: t('typeField.sale') })}</span>
+                    <span className={entryLabelClass}>{t('typeField.label', { kind: t(isSales ? 'typeField.sale' : 'typeField.purchase') })}</span>
                     {unitModeSelect}
                   </div>
-                  <button
-                    type="button"
-                    data-testid="sales-manual-add"
-                    onClick={addManualSalesLine}
-                    className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-[9px] border border-[#E5E3EB] bg-white px-3.5 text-sm font-bold text-[#242333] hover:bg-[#F8F8FA]"
-                  >
-                    <Plus className="h-4 w-4" /> {t('entry.manual')}
-                  </button>
-                  {orderImportBox}
+                  {isSales && (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="sales-manual-add"
+                        onClick={addManualLine}
+                        className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-[9px] border border-[#E5E3EB] bg-white px-3.5 text-sm font-bold text-[#242333] hover:bg-[#F8F8FA]"
+                      >
+                        <Plus className="h-4 w-4" /> {t('entry.manual')}
+                      </button>
+                      {orderImportBox}
+                    </>
+                  )}
+                  {!isSales && (
+                    <label className="flex items-start gap-2.5 text-sm font-bold text-[#242333]">
+                      <input type="checkbox" checked={receiveViaWarehouse} onChange={(e) => setReceiveViaWarehouse(e.target.checked)} className="mt-1 h-4 w-4 accent-[#54349A]" />
+                      <span>{t('entry.receiveViaWarehouse')}<span className="block text-xs font-semibold text-[#68657A]">{t('entry.receiveViaWarehouseHint')}</span></span>
+                    </label>
+                  )}
                   <div>
                     <span className={entryLabelClass}>{t('meta.dateLabel')}</span>
                     {dateField}
@@ -4499,7 +4563,7 @@ export const InvoiceForm = () => {
           </div>
         </div>
 
-        <SalesTotalsBar
+        <EntryTotalsBar
           rollCount={summary.totals.rollCount}
           meters={summary.totals.totalMeters}
           kilos={summary.totals.soldKg}
@@ -4508,9 +4572,9 @@ export const InvoiceForm = () => {
           currency={currency}
           showPrices={canPostInvoice}
           payment={{ text: paymentText, incomplete: cashboxMissing, onOpen: () => setPaymentOpen(true) }}
-          primaryLabel={canPostInvoice ? (salesConfirmedEdit ? t('page.saveEdits') : t('page.saveFinal')) : t('entry.saveForPricing')}
-          onPrimary={canPostInvoice ? () => void saveFabricSale('final') : salesConfirmedEdit ? undefined : () => void saveFabricSale('draft')}
-          onDraft={canPostInvoice && !salesConfirmedEdit ? () => void saveFabricSale('draft') : undefined}
+          primaryLabel={canPostInvoice ? (salesConfirmedEdit || purchaseConfirmedEdit ? t('page.saveEdits') : t('page.saveFinal')) : t('entry.saveForPricing')}
+          onPrimary={canPostInvoice ? () => void saveRollInvoice('final') : salesConfirmedEdit || purchaseConfirmedEdit ? undefined : () => void saveRollInvoice('draft')}
+          onDraft={canPostInvoice && !salesConfirmedEdit && !purchaseConfirmedEdit ? () => void saveRollInvoice('draft') : undefined}
           disabled={formLocked || Boolean(savedInvoiceActions)}
           busyLabel={saving ? t('entry.saving') : salesScan.pending > 0 ? t('entry.waitScan') : ''}
         />

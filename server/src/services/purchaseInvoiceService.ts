@@ -698,7 +698,8 @@ export async function getPurchaseInvoiceById(
             COALESCE(ret_hdr.returned_amount, 0)::numeric(14,2) AS returned_amount,
             GREATEST(0, pi.total_amount - pi.paid_amount - COALESCE(ret_hdr.returned_amount, 0))::numeric(14,2) AS remaining_amount,
             GREATEST(0, COALESCE(pi.total_amount_usd, pi.total_amount) - COALESCE(pi.paid_amount_usd, pi.paid_amount) - COALESCE(ret_hdr.returned_amount_usd, 0))::numeric(14,2) AS remaining_amount_usd,
-            s.name AS supplier_name, s.phone AS supplier_phone, s.address AS supplier_address
+            s.name AS supplier_name, s.phone AS supplier_phone, s.address AS supplier_address,
+            (SELECT v.cashbox_id FROM vouchers v WHERE v.id = pi.payment_voucher_id AND v.company_id = pi.company_id) AS payment_cashbox_id
      FROM purchase_invoices pi
      LEFT JOIN LATERAL (
        SELECT COALESCE(SUM(ri.total_amount), 0) AS returned_amount,
