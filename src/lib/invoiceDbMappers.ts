@@ -287,7 +287,7 @@ export function mapPurchaseInvoiceDetailToInvoice(data: {
   };
 }
 
-export type ListedSaleInvoice = Invoice & { workflowState?: 'DRAFT' | 'RESERVED' | 'SENT' | 'PROCESSING' | 'PRICED' | 'DELIVERED' | 'APPROVED' | null; reservationId?: string | null; reservationNo?: string | null; sentAt?: string | null; sentByName?: string | null; partyLabel?: string; needsPricing?: boolean; pricingState?: 'WAITING' | 'PARTIAL' | 'FULL' | 'APPROVED' | null; moneyHidden?: boolean };
+export type ListedSaleInvoice = Invoice & { returnedAmount?: number; workflowState?: 'DRAFT' | 'RESERVED' | 'SENT' | 'PROCESSING' | 'PRICED' | 'DELIVERED' | 'APPROVED' | null; reservationId?: string | null; reservationNo?: string | null; sentAt?: string | null; sentByName?: string | null; partyLabel?: string; needsPricing?: boolean; pricingState?: 'WAITING' | 'PARTIAL' | 'FULL' | 'APPROVED' | null; moneyHidden?: boolean };
 
 export function mapSalesListRowToInvoice(row: Record<string, unknown>): ListedSaleInvoice {
   const cn = row.customer_name != null ? String(row.customer_name).trim() : '';
@@ -305,6 +305,7 @@ export function mapSalesListRowToInvoice(row: Record<string, unknown>): ListedSa
     totalAmount: numFromDb(row.total_amount),
     paidAmount: numFromDb(row.paid_amount),
     remainingAmount: numFromDb(row.remaining_amount),
+    returnedAmount: numFromDb(row.returned_amount),
     totalAmountUsd: optionalNumFromDb(row.total_amount_usd),
     paidAmountUsd: optionalNumFromDb(row.paid_amount_usd),
     remainingAmountUsd: optionalNumFromDb(row.remaining_amount_usd),

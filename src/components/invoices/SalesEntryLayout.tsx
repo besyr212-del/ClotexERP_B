@@ -397,10 +397,14 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove, ac
 };
 
 /** نافذة تعديل كل حقول التوب (تُستخدم أيضاً للإدخال اليدوي). */
-export const SalesLineSheet = ({ title, onClose, onRemove, testId = 'sales-line-sheet', children }: {
+export const SalesLineSheet = ({ title, onClose, onRemove, onDone = onClose, doneLabel, doneDisabled, testId = 'sales-line-sheet', children }: {
   title: string;
   onClose: () => void;
   onRemove?: () => void;
+  /** لنافذة قرار بدل التعديل: الزر الأساسي ينفّذ، و× أو Escape يلغيان. */
+  onDone?: () => void;
+  doneLabel?: string;
+  doneDisabled?: boolean;
   testId?: string;
   children: React.ReactNode;
 }) => {
@@ -429,7 +433,7 @@ export const SalesLineSheet = ({ title, onClose, onRemove, testId = 'sales-line-
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
         <div className="flex gap-2 border-t border-[#E5E3EB] px-4 pb-[calc(12px+env(safe-area-inset-bottom))] pt-3">
-          <button type="button" data-testid="sales-line-done" onClick={onClose} className="min-h-12 flex-1 rounded-[9px] bg-[#54349A] font-bold text-white hover:bg-[#462A84]">{t('entry.done')}</button>
+          <button type="button" data-testid="sales-line-done" disabled={doneDisabled} onClick={onDone} className="min-h-12 flex-1 rounded-[9px] bg-[#54349A] font-bold text-white hover:bg-[#462A84] disabled:opacity-50">{doneLabel ?? t('entry.done')}</button>
           {onRemove && <button type="button" onClick={onRemove} className="min-h-12 rounded-[9px] border border-rose-200 px-4 font-bold text-rose-700 hover:bg-rose-50">{t('entry.remove')}</button>}
         </div>
       </div>

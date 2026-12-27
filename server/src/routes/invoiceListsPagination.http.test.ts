@@ -231,6 +231,28 @@ test('N-0273 invoice lists: 130 sales + 130 purchases pagination, server counts/
     assert.equal(salesNpJson.rows.length, 2);
     assert.ok(salesNpJson.rows.some((r: { id: string }) => r.id === oldSalesNeedsPricingId));
 
+    // كل تبويب بالقائمة: عدده = نتيجة فلتره، ويبقى ثابتاً مهما كان التبويب المفتوح
+    const tabCounts = salesNpJson.counts;
+    assert.equal(tabCounts.all, 130);
+    assert.equal(tabCounts.drafts + tabCounts.confirmed + tabCounts.voided, tabCounts.all);
+    for (const [query, count] of [
+      ['', tabCounts.all],
+      ['workflowState=AWAITING_APPROVAL', tabCounts.awaitingApproval],
+      ['documentStatus=DRAFT', tabCounts.drafts],
+      ['documentStatus=CONFIRMED', tabCounts.confirmed],
+      ['documentStatus=VOIDED', tabCounts.voided],
+    ] as const) {
+      const tab = await app.inject({
+        method: 'GET',
+        url: `/api/sales-invoices?${query}&page=1&pageSize=50`,
+        headers: { authorization: `Bearer ${adminAToken}` },
+      });
+      assert.equal(tab.statusCode, 200, tab.body);
+      assert.equal(tab.json().total, count, `tab total must equal its count: ${query || 'all'}`);
+      assert.deepEqual(tab.json().counts, tabCounts, `counts must not depend on the open tab: ${query || 'all'}`);
+    }
+    assert.ok(tabCounts.awaitingApproval >= 1, 'delivered draft awaits approval');
+
     // 2. Purchases pagination across 3 pages (pageSize=50): 50 + 50 + 30 = 130, zero duplicates, zero missing
     const seenPurchases = new Set<string>();
     for (const p of [1, 2, 3]) {
