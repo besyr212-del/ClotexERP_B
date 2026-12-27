@@ -15,6 +15,7 @@ import {
   applyItemBulkColorCorrection,
   BulkColorError,
   loadItemInternalContext,
+  loadManualColorOpsMap,
   MANUAL_TAXONOMY_OP_TYPES,
   previewItemBulkColorCorrection,
   resolveEffectiveManualCorrection,
@@ -557,7 +558,7 @@ export async function scanImportAuditItems(
   filters: ScanFilters = {},
 ): Promise<{ items: ImportAuditItemSummary[]; totals: ImportAuditScanTotals; conflictTypeCounts: Record<string, number>; reasonCounts: Record<string, number> }> {
   const manualTypes = [...MANUAL_TAXONOMY_OP_TYPES];
-  const [itemsRes, rollsRawRes, importRowsRes, invoiceLinesRes, varsRes, catsRes, cartRes, ccRes, inactiveColorsRes, approvedByItem, manualRollOpsRes, manualColorOpsRes] = await Promise.all([
+  const [itemsRes, rollsRawRes, importRowsRes, invoiceLinesRes, varsRes, catsRes, cartRes, ccRes, inactiveColorsRes, approvedByItem, manualRollOpsRes, manualOpsByColor] = await Promise.all([
     db.query(
       `SELECT id, name, internal_code, supplier_code, fabric_stage
          FROM fabric_items
@@ -719,24 +720,7 @@ export async function scanImportAuditItems(
         ORDER BY tor.roll_id, o.op_type, o.created_at DESC`,
       [companyId, manualTypes],
     ),
-    db.query<{ color_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }>(
-      `SELECT DISTINCT ON (ch.entity_id, o.op_type)
-              ch.entity_id::text AS color_id,
-              o.id::text AS op_id,
-              o.op_type,
-              o.created_at::text AS created_at,
-              COALESCE(o.reason, '') AS reason,
-              COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name
-         FROM taxonomy_operation_changes ch
-         JOIN taxonomy_operations o ON o.id = ch.operation_id
-         LEFT JOIN users u ON u.id = o.user_id
-        WHERE o.company_id = $1
-          AND o.status = 'APPLIED'
-          AND o.op_type = ANY($2::text[])
-          AND ch.entity_type = 'color'
-        ORDER BY ch.entity_id, o.op_type, o.created_at DESC`,
-      [companyId, manualTypes],
-    ),
+    loadManualColorOpsMap(db, companyId),
   ]);
 
   const manualOpsByRoll = new Map<string, ManualCorrectionInfo[]>();
@@ -744,12 +728,6 @@ export async function scanImportAuditItems(
     const list = manualOpsByRoll.get(mr.roll_id) ?? [];
     list.push({ opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason });
     manualOpsByRoll.set(mr.roll_id, list);
-  }
-  const manualOpsByColor = new Map<string, ManualCorrectionInfo[]>();
-  for (const mc of manualColorOpsRes.rows) {
-    const list = manualOpsByColor.get(mc.color_id) ?? [];
-    list.push({ opId: mc.op_id, opType: mc.op_type, at: mc.created_at, userName: mc.user_name, reason: mc.reason });
-    manualOpsByColor.set(mc.color_id, list);
   }
 
   // فهرسة مصادر الاستيراد الأصلية في الذاكرة (بدلاً من LEFT JOIN LATERAL لكل توب — تسريع ~20x على فرع مصر)

@@ -78,15 +78,126 @@ export interface ManualCorrectionInfo {
   at: string;
   userName: string;
   reason: string;
+  beforeKeys?: string[];
 }
 
 const NON_MANUAL_IF_TREE_MATCHES_ORIGIN = new Set<string>(['TREE_EDIT_DETACH', 'EDIT_COLOR']);
 
+type RawColorOpRow = {
+  color_id: string;
+  op_id: string;
+  op_type: string;
+  created_at: string;
+  reason: string;
+  user_name: string;
+  before_name: string | null;
+  before_code: string | null;
+  after_name: string | null;
+  after_code: string | null;
+};
+
 /**
- * دالة موحّدة مشتركة بين الجدول والمعاينة والتنفيذ لتحديد ما إذا كانت عملية التصنيف
+ * تحميل عمليات تصنيف الألوان APPLIED مع تتبع سلسلة before_data لعمليات EDIT_COLOR
+ * (مثل: بيج V1 -> بيج V1ü -> رصاصي فاتح V1) حتى تُعرَف القيمة الأصلية قبل الحادثة بدقة.
+ */
+export async function loadManualColorOpsMap(
+  db: Db,
+  companyId: string,
+  colorIds?: string[] | null,
+  afterTimestamp?: string | null,
+): Promise<Map<string, ManualCorrectionInfo[]>> {
+  const map = new Map<string, ManualCorrectionInfo[]>();
+  if (colorIds && colorIds.length === 0) return map;
+  const manualTypes = [...MANUAL_TAXONOMY_OP_TYPES];
+  const params: unknown[] = [companyId, manualTypes];
+  let cond = '';
+  if (colorIds) {
+    params.push(colorIds);
+    cond += ` AND ch.entity_id = ANY($${params.length}::uuid[])`;
+  }
+  const res = await db.query<RawColorOpRow>(
+    `SELECT ch.entity_id::text AS color_id,
+            o.id::text AS op_id,
+            o.op_type,
+            o.created_at::text AS created_at,
+            COALESCE(o.reason, '') AS reason,
+            COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name,
+            ch.before_data->>'name_ar' AS before_name,
+            ch.before_data->>'color_code' AS before_code,
+            ch.after_data->>'name_ar' AS after_name,
+            ch.after_data->>'color_code' AS after_code
+       FROM taxonomy_operation_changes ch
+       JOIN taxonomy_operations o ON o.id = ch.operation_id
+       LEFT JOIN users u ON u.id = o.user_id
+      WHERE o.company_id = $1
+        AND o.status = 'APPLIED'
+        AND o.op_type = ANY($2::text[])
+        AND ch.entity_type = 'color'${cond}
+      ORDER BY ch.entity_id, o.created_at ASC`,
+    params,
+  );
+
+  // لكل (color_id، op_type) نحتفظ بأحدث عملية، مع بناء سلسلة beforeKeys لعمليات EDIT_COLOR
+  const byColor = new Map<string, RawColorOpRow[]>();
+  for (const row of res.rows) {
+    const arr = byColor.get(row.color_id) ?? [];
+    arr.push(row);
+    byColor.set(row.color_id, arr);
+  }
+
+  for (const [colorId, rows] of byColor.entries()) {
+    // تتبّع سلسلة EDIT_COLOR: إذا سبقت عملية بعدُها = قبلُ عملية أحدث، نُضمّن قبلَها في السلسلة
+    const editRows = rows.filter((r) => r.op_type === 'EDIT_COLOR');
+    const beforeKeysByOp = new Map<string, string[]>();
+    let lastKnownCode = '';
+    const prevChainByAfter = new Map<string, Set<string>>();
+    for (const r of editRows) {
+      const bName = String(r.before_name ?? '').trim();
+      const bCode = String(r.before_code ?? '').trim() || lastKnownCode;
+      const aName = String(r.after_name ?? '').trim();
+      const aCode = String(r.after_code ?? '').trim() || bCode;
+      const set = new Set<string>();
+      const bKey = bName && bCode ? keyOf(bName, bCode) : '';
+      if (bKey) {
+        set.add(bKey);
+        const prior = prevChainByAfter.get(bKey);
+        if (prior) for (const pk of prior) set.add(pk);
+      }
+      // أيضاً نحفظ أي سلسلة مطابقة بالاسم وحده إن لم يتوفر كود في before_data
+      if (bName && !bCode) {
+        set.add(`${normText(bName)}|`);
+      }
+      beforeKeysByOp.set(r.op_id, [...set]);
+      const aKey = aName && aCode ? keyOf(aName, aCode) : '';
+      if (aKey) prevChainByAfter.set(aKey, new Set(set));
+      if (aCode) lastKnownCode = aCode;
+    }
+
+    const latestByType = new Map<string, ManualCorrectionInfo>();
+    const afterMs = afterTimestamp ? Date.parse(afterTimestamp) : NaN;
+    for (const r of rows) {
+      if (Number.isFinite(afterMs) && Date.parse(r.created_at) <= afterMs) continue;
+      latestByType.set(r.op_type, {
+        opId: r.op_id,
+        opType: r.op_type,
+        at: r.created_at,
+        userName: r.user_name,
+        reason: r.reason,
+        beforeKeys: beforeKeysByOp.get(r.op_id),
+      });
+    }
+    const list = [...latestByType.values()];
+    if (list.length) map.set(colorId, list);
+  }
+  return map;
+}
+
+/**
+ * دالة موحّدة مشتركة بين الجدول والمعاينة والتنفيذ والأداة لتحديد ما إذا كانت عملية التصنيف
  * تُعدّ تصحيحاً يدوياً محمياً للصف.
- * - TREE_EDIT_DETACH و EDIT_COLOR لا تُحسبان تصحيحاً يدوياً إذا كانت شجرة الخامة تحوي
- *   الأصل (اسم + كود) ولا تحوي القيمة الحالية.
+ * - TREE_EDIT_DETACH و EDIT_COLOR لا تحميان الصف إذا كانت الشجرة لا تحوي اللون الحالي،
+ *   وتحوي إما الأصل (اسم + كود) أو قيمة السجل قبل تلك العملية (before_data / سلسلته).
+ * - تبقى الحماية كاملة إذا كانت الشجرة تحوي اللون الحالي.
  * - باقي العمليات (MOVE_ROLLS، MERGE_*، COLOR_TABLE، DECISION_COLOR، MANUAL_EDIT، EDIT_ITEM)
  *   تبقى محمية دائماً طالما القيمة الحالية تخالف الأصل.
  */
@@ -105,12 +216,26 @@ export function resolveEffectiveManualCorrection(input: {
   const differs = (on && normText(on) !== normText(cn)) || (oc && normCode(oc) !== normCode(cc));
   if (!differs) return null;
 
-  const origKey = on && oc ? keyOf(on, oc) : '';
   const curKey = cn && cc ? keyOf(cn, cc) : '';
-  const treeHasOrigNotCur = Boolean(origKey && input.treeKeys.has(origKey) && (!curKey || !input.treeKeys.has(curKey)));
+  const treeHasCur = Boolean(curKey && input.treeKeys.has(curKey));
+  const origKey = on && oc ? keyOf(on, oc) : '';
+  const treeHasOrigNotCur = Boolean(origKey && input.treeKeys.has(origKey) && !treeHasCur);
+
+  const isExemptOp = (x: ManualCorrectionInfo): boolean => {
+    if (!NON_MANUAL_IF_TREE_MATCHES_ORIGIN.has(x.opType)) return false;
+    if (treeHasCur) return false;
+    if (treeHasOrigNotCur) return true;
+    if (x.beforeKeys?.length) {
+      for (const bk of x.beforeKeys) {
+        if (input.treeKeys.has(bk)) return true;
+        if (bk.endsWith('|') && cc && input.treeKeys.has(`${bk}${normCode(cc)}`)) return true;
+      }
+    }
+    return false;
+  };
 
   return input.candidates
-    .filter((x) => !(treeHasOrigNotCur && NON_MANUAL_IF_TREE_MATCHES_ORIGIN.has(x.opType)))
+    .filter((x) => !isExemptOp(x))
     .sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
 }
 
@@ -475,7 +600,7 @@ export async function loadItemInternalContext(
 
   // تحميل آخر عملية تصنيف يدوية APPLIED بعد الاستيراد لكل (توب/لون، نوع عملية) كي لا تحجب عملية EDIT_COLOR عملية MOVE_ROLLS أقدم
   const manualOpsByRoll = new Map<string, ManualCorrectionInfo[]>();
-  const manualOpsByColor = new Map<string, ManualCorrectionInfo[]>();
+  let manualOpsByColor = new Map<string, ManualCorrectionInfo[]>();
   const rollIdsForManual = rolls.map((r) => String(r.id)).filter(Boolean);
   const colorIdsForManual = [...new Set([
     ...rolls.map((r) => r.color_id).filter(Boolean).map(String),
@@ -483,7 +608,7 @@ export async function loadItemInternalContext(
   ])];
   if (rollIdsForManual.length > 0 || colorIdsForManual.length > 0) {
     const manualTypes = [...MANUAL_TAXONOMY_OP_TYPES];
-    const [mRollsRes, mColorsRes] = await Promise.all([
+    const [mRollsRes, mColorsMap] = await Promise.all([
       rollIdsForManual.length > 0
         ? db.query<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }>(
             `SELECT DISTINCT ON (tor.roll_id, o.op_type)
@@ -506,38 +631,14 @@ export async function loadItemInternalContext(
             [companyId, manualTypes, rollIdsForManual],
           )
         : Promise.resolve({ rows: [] as Array<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }> }),
-      colorIdsForManual.length > 0
-        ? db.query<{ color_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }>(
-            `SELECT DISTINCT ON (ch.entity_id, o.op_type)
-                    ch.entity_id::text AS color_id,
-                    o.id::text AS op_id,
-                    o.op_type,
-                    o.created_at::text AS created_at,
-                    COALESCE(o.reason, '') AS reason,
-                    COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name
-               FROM taxonomy_operation_changes ch
-               JOIN taxonomy_operations o ON o.id = ch.operation_id
-               LEFT JOIN users u ON u.id = o.user_id
-              WHERE o.company_id = $1
-                AND o.status = 'APPLIED'
-                AND o.op_type = ANY($2::text[])
-                AND ch.entity_type = 'color'
-                AND ch.entity_id = ANY($3::uuid[])
-              ORDER BY ch.entity_id, o.op_type, o.created_at DESC`,
-            [companyId, manualTypes, colorIdsForManual],
-          )
-        : Promise.resolve({ rows: [] as Array<{ color_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }> }),
+      loadManualColorOpsMap(db, companyId, colorIdsForManual),
     ]);
     for (const mr of mRollsRes.rows) {
       const list = manualOpsByRoll.get(mr.roll_id) ?? [];
       list.push({ opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason });
       manualOpsByRoll.set(mr.roll_id, list);
     }
-    for (const mc of mColorsRes.rows) {
-      const list = manualOpsByColor.get(mc.color_id) ?? [];
-      list.push({ opId: mc.op_id, opType: mc.op_type, at: mc.created_at, userName: mc.user_name, reason: mc.reason });
-      manualOpsByColor.set(mc.color_id, list);
-    }
+    manualOpsByColor = mColorsMap;
   }
 
   // تحديث عدد الألوان في linkedCartelas بوضع الخامة

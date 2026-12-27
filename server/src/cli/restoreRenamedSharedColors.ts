@@ -22,6 +22,7 @@ import path from 'node:path';
 import pg from 'pg';
 import {
   findItemTreeMatch,
+  loadManualColorOpsMap,
   MANUAL_TAXONOMY_OP_TYPES,
   resolveEffectiveManualCorrection,
   type ManualCorrectionInfo,
@@ -33,11 +34,22 @@ export interface RestoreTargetSpec {
   colorId: string;
   targetName: string;
   targetCode: string;
+  incidentAt?: string | null;
 }
 
 export const DEFAULT_RENAMED_SHARED_COLOR_TARGETS: RestoreTargetSpec[] = [
-  { colorId: 'b7c7e609-c036-484a-8f40-6372521aa9b3', targetName: 'بيج', targetCode: 'V1' },
-  { colorId: 'f4609ea8-c664-48fa-ac1c-61ea6b0d86a8', targetName: 'لبني', targetCode: 'V2' },
+  {
+    colorId: 'b7c7e609-c036-484a-8f40-6372521aa9b3',
+    targetName: 'بيج',
+    targetCode: 'V1',
+    incidentAt: '2026-12-22T09:40:35.930105+00:00',
+  },
+  {
+    colorId: 'f4609ea8-c664-48fa-ac1c-61ea6b0d86a8',
+    targetName: 'لبني',
+    targetCode: 'V2',
+    incidentAt: '2026-12-22T09:38:37.761047+00:00',
+  },
 ];
 
 export const DEFAULT_EGYPT_COMPANY_ID = '523a8dde-e656-48fd-b968-7e8e7c5d7015';
@@ -50,6 +62,7 @@ const keyOf = (name: string, code: string) => `${normText(name)}|${normCode(code
 
 export interface RestoreEntry {
   status: 'ELIGIBLE' | 'NEEDS_DECISION';
+  includedByFlag?: boolean;
   colorId: string;
   currentColorName: string;
   currentColorCode: string;
@@ -77,6 +90,7 @@ export interface RestoreEntry {
 export interface RestorePlanResult {
   companyId: string;
   fingerprint: string;
+  includePairs: string[];
   targets: RestoreTargetSpec[];
   eligible: RestoreEntry[];
   needsDecision: RestoreEntry[];
@@ -89,10 +103,15 @@ export interface RestorePlanResult {
   };
 }
 
-export function computeRestorePreviewFingerprint(companyId: string, eligible: RestoreEntry[]): string {
+export function computeRestorePreviewFingerprint(
+  companyId: string,
+  eligible: RestoreEntry[],
+  includePairs: string[] = [],
+): string {
   const payload = {
-    version: 1,
+    version: 2,
     companyId,
+    includePairs: [...new Set(includePairs.map((s) => s.trim().toLowerCase()).filter(Boolean))].sort(),
     eligible: [...eligible]
       .sort((a, b) => a.colorId.localeCompare(b.colorId) || a.itemId.localeCompare(b.itemId))
       .map((e) => ({
@@ -100,6 +119,7 @@ export function computeRestorePreviewFingerprint(companyId: string, eligible: Re
         itemId: e.itemId,
         targetName: e.targetName,
         targetCode: e.targetCode,
+        includedByFlag: Boolean(e.includedByFlag),
         rollIds: [...e.rollIds].sort(),
         cartelaColorIds: [...e.cartelaColorIds].sort(),
       })),
@@ -111,7 +131,9 @@ export async function planRenamedSharedColorsRestore(
   db: DbLike,
   companyId: string,
   targets: RestoreTargetSpec[] = DEFAULT_RENAMED_SHARED_COLOR_TARGETS,
+  options: { includePairs?: string[] } = {},
 ): Promise<RestorePlanResult> {
+  const includeSet = new Set((options.includePairs ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean));
   const targetIds = targets.map((t) => t.colorId);
   const colorsRes = await db.query(
     `SELECT id, name_ar, name_tr, color_code, is_active, company_id
@@ -250,8 +272,10 @@ export async function planRenamedSharedColorsRestore(
     const targetKey = keyOf(spec.targetName, spec.targetCode);
     const hasOldInTree = treeKeys.has(targetKey);
 
-    // Check manual ops using shared resolveEffectiveManualCorrection
-    const [mRollsRes, mColorsRes] = await Promise.all([
+    // Check manual ops strictly AFTER the rename incident using shared loadManualColorOpsMap + resolveEffectiveManualCorrection
+    const incidentAt = spec.incidentAt ?? null;
+    const incidentMs = incidentAt ? Date.parse(incidentAt) : NaN;
+    const [mRollsRes, mColorsMap] = await Promise.all([
       rollIds.length > 0
         ? db.query(
             `SELECT DISTINCT ON (tor.roll_id, o.op_type)
@@ -265,31 +289,18 @@ export async function planRenamedSharedColorsRestore(
               WHERE o.company_id = $1 AND o.status = 'APPLIED'
                 AND o.op_type = ANY($2::text[]) AND tor.roll_id = ANY($3::uuid[])
                 AND o.created_at >= r.created_at
+                ${incidentAt ? 'AND o.created_at > $4::timestamptz' : ''}
               ORDER BY tor.roll_id, o.op_type, o.created_at DESC`,
-            [companyId, manualTypes, rollIds],
+            incidentAt ? [companyId, manualTypes, rollIds, incidentAt] : [companyId, manualTypes, rollIds],
           )
         : Promise.resolve({ rows: [] as any[] }),
-      db.query(
-        `SELECT DISTINCT ON (ch.entity_id, o.op_type)
-                ch.entity_id::text AS color_id, o.id::text AS op_id, o.op_type,
-                o.created_at::text AS created_at, COALESCE(o.reason, '') AS reason,
-                COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name
-           FROM taxonomy_operation_changes ch
-           JOIN taxonomy_operations o ON o.id = ch.operation_id
-           LEFT JOIN users u ON u.id = o.user_id
-          WHERE o.company_id = $1 AND o.status = 'APPLIED'
-            AND o.op_type = ANY($2::text[]) AND ch.entity_type = 'color'
-            AND ch.entity_id = $3::uuid
-          ORDER BY ch.entity_id, o.op_type, o.created_at DESC`,
-        [companyId, manualTypes, colorId],
-      ),
+      loadManualColorOpsMap(db as never, companyId, [colorId], incidentAt),
     ]);
 
-    const colorCandidates: ManualCorrectionInfo[] = mColorsRes.rows.map((mc: any) => ({
-      opId: mc.op_id, opType: mc.op_type, at: mc.created_at, userName: mc.user_name, reason: mc.reason,
-    }));
+    const colorCandidates: ManualCorrectionInfo[] = mColorsMap.get(colorId) ?? [];
     const rollCandMap = new Map<string, ManualCorrectionInfo[]>();
     for (const mr of mRollsRes.rows) {
+      if (Number.isFinite(incidentMs) && Date.parse(String(mr.created_at)) <= incidentMs) continue;
       const list = rollCandMap.get(String(mr.roll_id)) ?? [];
       list.push({ opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason });
       rollCandMap.set(String(mr.roll_id), list);
@@ -320,26 +331,25 @@ export async function planRenamedSharedColorsRestore(
 
     // Eligibility checks
     const reasons: string[] = [];
+    const pairKey = `${colorId}:${itemId}`.toLowerCase();
+    const dupCodeReason = sameCodeOtherNames.length > 0
+      ? `الشجرة تحوي لوناً آخر بنفس الكود ${spec.targetCode}: ${[...new Set(sameCodeOtherNames)].join('، ')}`
+      : null;
     if (!hasOldInTree) reasons.push(`الشجرة لا تحوي «${spec.targetName} ${spec.targetCode}»`);
-    if (sameCodeOtherNames.length > 0) reasons.push(`الشجرة تحوي لوناً آخر بنفس الكود ${spec.targetCode}: ${[...new Set(sameCodeOtherNames)].join('، ')}`);
+    if (dupCodeReason) reasons.push(dupCodeReason);
     if (manualHit) reasons.push(`تصحيح يدوي لاحق: ${manualHit.opType} (${String(manualHit.at).slice(0, 10)} — ${manualHit.userName || 'مستخدم'})`);
 
-    // Ensure color record is strictly shared before retargeting so retargetItemColors never edits it in-place
-    const sharingCntRes = await db.query(
-      `SELECT COUNT(DISTINCT x.item_id)::int AS cnt FROM (
-         SELECT item_id FROM fabric_rolls WHERE color_id = $1
-         UNION SELECT item_id FROM fabric_item_variants WHERE color_id = $1 AND is_active = true
-         UNION SELECT cl.fabric_item_id FROM cartela_label_colors cc JOIN cartela_labels cl ON cl.id = cc.cartela_label_id WHERE cc.fabric_color_id = $1 AND cl.fabric_item_id IS NOT NULL
-       ) x`,
-      [colorId],
+    const canIncludeByFlag = Boolean(
+      includeSet.has(pairKey)
+      && hasOldInTree
+      && dupCodeReason
+      && !manualHit,
     );
-    const sharedAcross = Number(sharingCntRes.rows[0]?.cnt ?? 0);
-    if (sharedAcross < 2 && curColor.company_id !== null) {
-      reasons.push('السجل ليس مشتركاً حالياً مع خامة أخرى (يُمنع تعديله مباشرة بهذه الأداة)');
-    }
 
+    const isEligible = reasons.length === 0 || canIncludeByFlag;
     const entry: RestoreEntry = {
-      status: reasons.length === 0 ? 'ELIGIBLE' : 'NEEDS_DECISION',
+      status: isEligible ? 'ELIGIBLE' : 'NEEDS_DECISION',
+      includedByFlag: canIncludeByFlag || undefined,
       colorId,
       currentColorName: curName,
       currentColorCode: curCode,
@@ -363,17 +373,21 @@ export async function planRenamedSharedColorsRestore(
       cartelaColors,
       reason: reasons.length === 0
         ? `مؤهلة: الشجرة تحوي «${spec.targetName} ${spec.targetCode}» بلا تكرار كود وبلا تصحيح يدوي لاحق`
-        : reasons.join(' · '),
+        : canIncludeByFlag
+          ? `مُدرَجة عبر --include (المانع الوحيد: ${dupCodeReason})`
+          : reasons.join(' · '),
     };
 
     if (entry.status === 'ELIGIBLE') eligible.push(entry);
     else needsDecision.push(entry);
   }
 
-  const fingerprint = computeRestorePreviewFingerprint(companyId, eligible);
+  const normalizedIncludes = [...includeSet].sort();
+  const fingerprint = computeRestorePreviewFingerprint(companyId, eligible, normalizedIncludes);
   return {
     companyId,
     fingerprint,
+    includePairs: normalizedIncludes,
     targets,
     eligible,
     needsDecision,
@@ -457,6 +471,7 @@ export async function applyRenamedSharedColorsRestore(
     expectedFingerprint: string;
     userId?: string | null;
     targets?: RestoreTargetSpec[];
+    includePairs?: string[];
   },
 ): Promise<RestoreApplyResult> {
   const approval = String(input.approval ?? '').trim();
@@ -473,7 +488,7 @@ export async function applyRenamedSharedColorsRestore(
 
   await client.query('BEGIN');
   try {
-    const plan = await planRenamedSharedColorsRestore(client, input.companyId, targets);
+    const plan = await planRenamedSharedColorsRestore(client, input.companyId, targets, { includePairs: input.includePairs });
     if (plan.fingerprint !== expectedFp) {
       throw new Error(`اختلاف بصمة المعاينة! المتوقعة=${expectedFp} الحالية=${plan.fingerprint} — أُلغي التنفيذ`);
     }
@@ -516,6 +531,7 @@ export async function applyRenamedSharedColorsRestore(
           userId: input.userId ?? null,
           requestKey: `${runKey}:${entry.itemId}:${entry.colorId}`,
           deactivateEmptySourceVariants: true,
+          forceIsolate: true,
         },
       );
       appliedOperations.push({
@@ -607,6 +623,13 @@ export async function applyRenamedSharedColorsRestore(
 }
 
 const arg = (n: string) => { const i = process.argv.indexOf(`--${n}`); return i >= 0 ? process.argv[i + 1] : undefined; };
+const args = (n: string) => {
+  const out: string[] = [];
+  for (let i = 0; i < process.argv.length; i += 1) {
+    if (process.argv[i] === `--${n}` && process.argv[i + 1]) out.push(process.argv[i + 1]);
+  }
+  return out;
+};
 const flag = (n: string) => process.argv.includes(`--${n}`);
 
 async function main() {
@@ -614,6 +637,7 @@ async function main() {
   const companyId = arg('company') || DEFAULT_EGYPT_COMPANY_ID;
   const out = arg('out');
   const apply = flag('apply');
+  const includePairs = args('include');
   if (!url) throw new Error('DATABASE_URL مطلوب');
 
   const pool = new pg.Pool({ connectionString: url, max: 2 });
@@ -622,13 +646,14 @@ async function main() {
     if (!apply) {
       await client.query('BEGIN READ ONLY');
       try {
-        const plan = await planRenamedSharedColorsRestore(client, companyId);
+        const plan = await planRenamedSharedColorsRestore(client, companyId, DEFAULT_RENAMED_SHARED_COLOR_TARGETS, { includePairs });
         await client.query('ROLLBACK');
         const payload = { mode: 'preview', ...plan };
         if (out) await writeFile(out, JSON.stringify(payload, null, 2), 'utf8');
         console.log(JSON.stringify({
           mode: 'preview',
           companyId,
+          includePairs: plan.includePairs,
           fingerprint: plan.fingerprint,
           totals: plan.totals,
           ...(out ? { out } : {}),
@@ -647,6 +672,7 @@ async function main() {
       approval,
       expectedFingerprint: fingerprint,
       userId: arg('user-id') ?? null,
+      includePairs,
     });
     const payload = { mode: 'apply', ...result };
     if (out) await writeFile(out, JSON.stringify(payload, null, 2), 'utf8');

@@ -60,6 +60,7 @@ export type RetargetOptions = {
   oldCode?: string;
   migrateVariants?: boolean;
   deactivateEmptySourceVariants?: boolean;
+  forceIsolate?: boolean;
 };
 
 export type CategorySyncOptions = {
@@ -292,7 +293,7 @@ export async function retargetItemColors(
     )).rows[0]?.n ?? 0);
     const shared = sharedOutside || unlinkedCc > 0;
 
-    if (!shared && cur.company_id === companyId) {
+    if (!shared && cur.company_id === companyId && !opts.forceIsolate) {
       const oldNameTr = String(cur.name_tr ?? '').trim();
       const clearNameTr = nameChanged && oldNameTr !== '' && norm(oldNameTr) === norm(oldName);
       await snapshotHistoricalInvoiceLinesForColor(client, companyId, colorId);

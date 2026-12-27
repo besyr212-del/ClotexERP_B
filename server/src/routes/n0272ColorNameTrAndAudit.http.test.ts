@@ -451,6 +451,15 @@ test(
       assert.equal(plan1.eligible[0].itemId, rstOk);
       assert.equal(plan1.needsDecision.length, 2);
 
+      // --include allows rstDup (only blocker is duplicate code; target بيج V1 is in tree), refuses rstNo (lacks target in tree)
+      const planInc = await planRenamedSharedColorsRestore(fakeClient, co, targetSpec, {
+        includePairs: [`${cShared}:${rstDup}`, `${cShared}:${rstNo}`],
+      });
+      assert.equal(planInc.eligible.length, 2, '--include must add only rstDup, not rstNo');
+      assert.equal(planInc.eligible.find((e) => e.itemId === rstDup)?.includedByFlag, true);
+      assert.ok(planInc.needsDecision.some((e) => e.itemId === rstNo), 'rstNo lacking target in tree must stay NEEDS_DECISION even with --include');
+      assert.notEqual(planInc.fingerprint, plan1.fingerprint, 'includePairs must affect preview fingerprint');
+
       // Reject wrong fingerprint
       await assert.rejects(
         () => applyRenamedSharedColorsRestore(fakeClient, {
@@ -507,6 +516,206 @@ test(
       }
       assert.equal((await q(`SELECT color_id FROM fabric_rolls WHERE id=$1`, [rRst1]))[0].color_id, cShared);
       assert.equal((await q(`SELECT fabric_color_id FROM cartela_label_colors WHERE id=$1`, [ccRstId]))[0].fabric_color_id, cShared);
+
+      // 8) n-0272 NO-GO follow-up tests:
+      //    8a) Origin "بيج V4", tree "بيج V1" only, current "رصاصي فاتح V1" with chained EDIT_COLOR:
+      //        بيج V1 -> بيج V1ü -> رصاصي فاتح V1
+      //        Must be eligible in scanImportAuditItems, loadItemBulkColorTable, AND planRenamedSharedColorsRestore.
+      const incidentTs = '2026-12-22T09:40:35.930105+00:00';
+      const cChain = await mkColor('رصاصي فاتح', '', 'V1');
+      const opCh1 = (await q(
+        `INSERT INTO taxonomy_operations(company_id,op_type,request_key,status,reason,user_id,summary,created_at)
+         VALUES ($1,'EDIT_COLOR',$2,'APPLIED','step1',$3,'{}'::jsonb,'2026-12-22T09:37:48.602545+00:00') RETURNING id`,
+        [co, `ch1-${randomUUID()}`, adm],
+      ))[0].id;
+      await q(
+        `INSERT INTO taxonomy_operation_changes(operation_id,entity_type,entity_id,before_data,after_data)
+         VALUES ($1,'color',$2,'{"name_ar":"بيج","color_code":"V1"}'::jsonb,'{"name_ar":"بيج","color_code":"V1ü"}'::jsonb)`,
+        [opCh1, cChain],
+      );
+      const opCh2 = (await q(
+        `INSERT INTO taxonomy_operations(company_id,op_type,request_key,status,reason,user_id,summary,created_at)
+         VALUES ($1,'EDIT_COLOR',$2,'APPLIED','step2',$3,'{}'::jsonb,$4) RETURNING id`,
+        [co, `ch2-${randomUUID()}`, adm, incidentTs],
+      ))[0].id;
+      await q(
+        `INSERT INTO taxonomy_operation_changes(operation_id,entity_type,entity_id,before_data,after_data)
+         VALUES ($1,'color',$2,'{"name_ar":"بيج","color_code":"V1ü"}'::jsonb,'{"name_ar":"رصاصي فاتح","color_code":"V1"}'::jsonb)`,
+        [opCh2, cChain],
+      );
+
+      const chainSpec = [{ colorId: cChain, targetName: 'بيج', targetCode: 'V1', incidentAt: incidentTs }];
+
+      // Item A: origin بيج V4, tree بيج V1, old MERGE_ITEM (before incidentTs) -> ELIGIBLE in UI/scan AND CLI
+      const itemChainA = await mkItem('سلسلة أ', 'CH-A');
+      const vChainA = await ensureVariant(fakeClient, co, itemChainA, cChain, { allowReactivate: true });
+      const ca1 = await mkCat(null, 'G-CHA', 'سلسلة أ');
+      const ca2 = await mkCat(ca1, 'CH-A', 'CH-A');
+      const ca3 = await mkCat(ca2, 'V1', 'بيج');
+      await mkCat(ca3, 'V1', 'V1');
+      const rChainA = await mkRoll('CH-A-1', itemChainA, cChain, vChainA, 25);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-05T10:00:00Z' WHERE id=$1`, [rChainA]);
+      const bChain = await mkBatch('chain.xlsx');
+      await linkImport(bChain, 1, rChainA, 'سلسلة أ', 'CH-A', 'بيج', 'V4', itemChainA, cChain);
+      // Old MERGE_ITEM on 2026-12-08 (strictly older than incidentTs) -> must NOT block CLI restore
+      const opOldMerge = (await q(
+        `INSERT INTO taxonomy_operations(company_id,op_type,request_key,status,reason,user_id,summary,created_at)
+         VALUES ($1,'MERGE_ITEM',$2,'APPLIED','دمج قديم',$3,'{}'::jsonb,'2026-12-08T10:00:00Z') RETURNING id`,
+        [co, `om-${randomUUID()}`, adm],
+      ))[0].id;
+      await q(
+        `INSERT INTO taxonomy_operation_rolls(operation_id,roll_id,barcode,before_item_id,before_color_id,after_item_id,after_color_id)
+         VALUES ($1,$2,'CH-A-1',$3,$4,$3,$4)`,
+        [opOldMerge, rChainA, itemChainA, cChain],
+      );
+
+      // Item B: tree contains CURRENT color (رصاصي فاتح V1) -> remains PROTECTED in UI/scan AND CLI
+      const itemChainB = await mkItem('سلسلة محمية', 'CH-B');
+      const vChainB = await ensureVariant(fakeClient, co, itemChainB, cChain, { allowReactivate: true });
+      const cb1 = await mkCat(null, 'G-CHB', 'سلسلة محمية');
+      const cb2 = await mkCat(cb1, 'CH-B', 'CH-B');
+      const cb3a = await mkCat(cb2, 'V1', 'بيج');
+      await mkCat(cb3a, 'V1', 'V1');
+      const cb3b = await mkCat(cb2, 'V1', 'رصاصي فاتح');
+      await mkCat(cb3b, 'V1', 'V1');
+      const rChainB = await mkRoll('CH-B-1', itemChainB, cChain, vChainB, 22);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-05T10:00:00Z' WHERE id=$1`, [rChainB]);
+      await linkImport(bChain, 2, rChainB, 'سلسلة محمية', 'CH-B', 'بيج', 'V4', itemChainB, cChain);
+
+      // Item C: newer MERGE_ITEM (strictly AFTER incidentTs) -> must BLOCK CLI restore
+      const itemChainC = await mkItem('سلسلة دمج لاحق', 'CH-C');
+      const vChainC = await ensureVariant(fakeClient, co, itemChainC, cChain, { allowReactivate: true });
+      const cc1 = await mkCat(null, 'G-CHC', 'سلسلة دمج لاحق');
+      const cc2 = await mkCat(cc1, 'CH-C', 'CH-C');
+      const cc3 = await mkCat(cc2, 'V1', 'بيج');
+      await mkCat(cc3, 'V1', 'V1');
+      const rChainC = await mkRoll('CH-C-1', itemChainC, cChain, vChainC, 19);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-05T10:00:00Z' WHERE id=$1`, [rChainC]);
+      await linkImport(bChain, 3, rChainC, 'سلسلة دمج لاحق', 'CH-C', 'بيج', 'V4', itemChainC, cChain);
+      const opNewMerge = (await q(
+        `INSERT INTO taxonomy_operations(company_id,op_type,request_key,status,reason,user_id,summary,created_at)
+         VALUES ($1,'MERGE_ITEM',$2,'APPLIED','دمج لاحق',$3,'{}'::jsonb,'2026-12-23T10:00:00Z') RETURNING id`,
+        [co, `nm-${randomUUID()}`, adm],
+      ))[0].id;
+      await q(
+        `INSERT INTO taxonomy_operation_rolls(operation_id,roll_id,barcode,before_item_id,before_color_id,after_item_id,after_color_id)
+         VALUES ($1,$2,'CH-C-1',$3,$4,$3,$4)`,
+        [opNewMerge, rChainC, itemChainC, cChain],
+      );
+
+      // Test Item A (with no MERGE_ITEM) in UI/scan for chained EDIT_COLOR exemption
+      const itemChainUi = await mkItem('سلسلة واجهة', 'CH-U');
+      const vChainUi = await ensureVariant(fakeClient, co, itemChainUi, cChain, { allowReactivate: true });
+      const cu1 = await mkCat(null, 'G-CHU', 'سلسلة واجهة');
+      const cu2 = await mkCat(cu1, 'CH-U', 'CH-U');
+      const cu3 = await mkCat(cu2, 'V1', 'بيج');
+      await mkCat(cu3, 'V1', 'V1');
+      const rChainUi = await mkRoll('CH-U-1', itemChainUi, cChain, vChainUi, 17);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-05T10:00:00Z' WHERE id=$1`, [rChainUi]);
+      await linkImport(bChain, 4, rChainUi, 'سلسلة واجهة', 'CH-U', 'بيج', 'V4', itemChainUi, cChain);
+
+      const scanChain = await scanImportAuditItems(fakeClient, co, {});
+      const sChainUi = scanChain.items.find((i) => i.itemId === itemChainUi)!;
+      assert.notEqual(
+        sChainUi.batchExcludeKind,
+        'MANUAL_CORRECTED',
+        `Chained EDIT_COLOR with before_data in tree (origin بيج V4, tree بيج V1) must NOT be excluded as MANUAL_CORRECTED: ${sChainUi.batchExcludeReason}`,
+      );
+      assert.equal(sChainUi.batchExcludeKind, 'CONFLICT', `Expected CONFLICT between V4 and V1, got ${sChainUi.batchExcludeKind}: ${sChainUi.batchExcludeReason}`);
+      const tblChainUi = await loadItemBulkColorTable(fakeClient, co, itemChainUi);
+      assert.equal(tblChainUi.rows.find((r) => r.colorId === cChain)?.manualCorrection, null, 'Table must exempt chained EDIT_COLOR when before_data is in tree');
+
+      const sChainB = scanChain.items.find((i) => i.itemId === itemChainB)!;
+      assert.equal(sChainB.canBatchCorrect, false, 'Tree containing current color must remain protected');
+      assert.equal(sChainB.batchExcludeKind, 'MANUAL_CORRECTED');
+      const tblChainB = await loadItemBulkColorTable(fakeClient, co, itemChainB);
+      assert.equal(tblChainB.rows.find((r) => r.colorId === cChain)?.manualCorrection?.opType, 'EDIT_COLOR', 'Table must keep EDIT_COLOR protection when tree contains current color');
+
+      const planChain = await planRenamedSharedColorsRestore(fakeClient, co, chainSpec);
+      assert.ok(planChain.eligible.some((e) => e.itemId === itemChainA), 'CLI: old MERGE_ITEM (before incident) must NOT block');
+      assert.ok(planChain.eligible.some((e) => e.itemId === itemChainUi), 'CLI: chained EDIT_COLOR item must be eligible');
+      assert.ok(planChain.needsDecision.some((e) => e.itemId === itemChainB), 'CLI: tree with current color must be NEEDS_DECISION');
+      assert.ok(planChain.needsDecision.some((e) => e.itemId === itemChainC && e.reason.includes('MERGE_ITEM')), 'CLI: newer MERGE_ITEM (after incident) must block');
+
+      // 8b) ALL items using a shared color record are eligible (2 items, 4 rolls total):
+      //     forceIsolate must isolate BOTH items (including the last one), leave shared record untouched,
+      //     allow full undo, and re-run produces 0 eligible / 0 applied.
+      const cAll = await mkColor('رصاصي مشترك كله', '', 'V1');
+      const allSpec = [{ colorId: cAll, targetName: 'بيج', targetCode: 'V1', incidentAt: incidentTs }];
+
+      const allItem1 = await mkItem('كلهم 1', 'ALL-1');
+      const vAll1 = await ensureVariant(fakeClient, co, allItem1, cAll, { allowReactivate: true });
+      const a11 = await mkCat(null, 'G-ALL1', 'كلهم 1');
+      const a12 = await mkCat(a11, 'ALL-1', 'ALL-1');
+      const a13 = await mkCat(a12, 'V1', 'بيج');
+      await mkCat(a13, 'V1', 'V1');
+      await mkRoll('ALL-1-R1', allItem1, cAll, vAll1, 20);
+      await mkRoll('ALL-1-R2', allItem1, cAll, vAll1, 21);
+
+      const allItem2 = await mkItem('كلهم 2', 'ALL-2');
+      const vAll2 = await ensureVariant(fakeClient, co, allItem2, cAll, { allowReactivate: true });
+      const a21 = await mkCat(null, 'G-ALL2', 'كلهم 2');
+      const a22 = await mkCat(a21, 'ALL-2', 'ALL-2');
+      const a23 = await mkCat(a22, 'V1', 'بيج');
+      await mkCat(a23, 'V1', 'V1');
+      await mkRoll('ALL-2-R1', allItem2, cAll, vAll2, 30);
+      await mkRoll('ALL-2-R2', allItem2, cAll, vAll2, 31);
+
+      const planAll = await planRenamedSharedColorsRestore(fakeClient, co, allSpec);
+      assert.equal(planAll.eligible.length, 2, 'Both items on shared record must be eligible');
+      assert.equal(planAll.totals.eligibleRolls, 4);
+
+      const appliedAll = await applyRenamedSharedColorsRestore(fakeClient, {
+        companyId: co,
+        approval: 'اختبار آخر خامة',
+        expectedFingerprint: planAll.fingerprint,
+        userId: adm,
+        targets: allSpec,
+      });
+      assert.equal(appliedAll.appliedCount, 2, 'Both items (including last item) must be isolated and applied');
+      assert.equal(appliedAll.appliedRolls, 4);
+      assert.equal(appliedAll.verified.sharedColorsUntouched, true);
+      assert.equal(appliedAll.verified.immutableFieldsMatch, true);
+
+      const [cAllAfter] = await q(`SELECT name_ar, color_code FROM fabric_colors WHERE id=$1`, [cAll]);
+      assert.equal(cAllAfter.name_ar, 'رصاصي مشترك كله', 'Shared record must remain completely untouched even when all items isolated');
+      const allRollsAfter = await q(
+        `SELECT r.item_id, r.color_id, fc.name_ar, fc.color_code
+           FROM fabric_rolls r JOIN fabric_colors fc ON fc.id=r.color_id
+          WHERE r.item_id = ANY($1::uuid[])`,
+        [[allItem1, allItem2]],
+      );
+      assert.equal(allRollsAfter.length, 4);
+      for (const r of allRollsAfter) {
+        assert.notEqual(r.color_id, cAll, 'No roll may remain on shared record');
+        assert.equal(r.name_ar, 'بيج');
+        assert.equal(r.color_code, 'V1');
+      }
+
+      // Idempotent re-run before undo: 0 eligible, 0 applied
+      const planAll2 = await planRenamedSharedColorsRestore(fakeClient, co, allSpec);
+      assert.equal(planAll2.eligible.length, 0);
+      const rerunAll = await applyRenamedSharedColorsRestore(fakeClient, {
+        companyId: co,
+        approval: 'إعادة تشغيل كلهم',
+        expectedFingerprint: planAll2.fingerprint,
+        userId: adm,
+        targets: allSpec,
+      });
+      assert.equal(rerunAll.appliedCount, 0);
+
+      // Undo ALL returned operationIds succeeds and restores all 4 rolls to cAll
+      for (const itemOp of appliedAll.appliedOperations) {
+        for (const opId of itemOp.operationIds) {
+          await undoOperation(fakeClient, co, opId, adm);
+        }
+      }
+      const allRollsUndone = await q(
+        `SELECT color_id FROM fabric_rolls WHERE item_id = ANY($1::uuid[])`,
+        [[allItem1, allItem2]],
+      );
+      assert.equal(allRollsUndone.length, 4);
+      assert.ok(allRollsUndone.every((r) => r.color_id === cAll), 'Undo must restore all 4 rolls to shared record');
 
       await db.query('ROLLBACK');
     } finally {
