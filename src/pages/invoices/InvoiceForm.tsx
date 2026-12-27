@@ -218,6 +218,8 @@ const CREATE_INVOICE_API_NO_STUB = '-';
 
 const numberValue = (value: string) => Number(value) || 0;
 const ROLL_PHYSICAL_EPS = 1e-6;
+/** أقصى انتظار لحالة التوب الحالية قبل الاكتفاء بقائمة المخزون المحمّلة. */
+const FRESH_ROLL_WAIT_MS = 2000;
 
 /** يُحسَب الخصم أولاً (نسبة من الإجمالي الفرعي أو قيمة ثابتة)، ثم الضريبة على
  * الصافي بعد الخصم — بهذا الترتيب بالضبط كما طلب المدير، فتبقى الضريبة مشمولة
@@ -546,6 +548,8 @@ export const InvoiceForm = () => {
   mixedFabricRef.current = isMixedFabric;
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  /** حجز البضاعة الذي أُنشئت منه هذه المسودة: أتوابه وحدها تُضاف إليها وهي محجوزة. */
+  const ownReservationIdRef = useRef('');
   const [scanMessage, setScanMessage] = useState('');
   const [latestScannedLineId, setLatestScannedLineId] = useState<number | null>(null);
   const [stagedRoll, setStagedRoll] = useState<{ item: StagedRollItemPayload; action: 'found' | 'created' | 'staged' } | null>(null);
@@ -655,6 +659,7 @@ export const InvoiceForm = () => {
       try {
         const res = isSales ? await getSalesInvoice(editInvoiceId) : await getPurchaseInvoice(editInvoiceId);
         if (cancelled) return;
+        ownReservationIdRef.current = String((res.data.header as { stock_reservation_id?: string | null }).stock_reservation_id ?? '');
         const doc = String(res.data.header.document_status ?? '').toUpperCase();
         if (doc !== 'DRAFT') {
           if (isSales && doc === 'CONFIRMED') {
@@ -1512,9 +1517,20 @@ export const InvoiceForm = () => {
     });
   };
 
+  /** توب في حجز بضاعة لا يُباع إلا من مسودة الحجز نفسه (الخادم يرفض حفظه)، فيُرفض عند إضافته لا عند الحفظ. */
+  const reservedElsewhereReason = (roll: Pick<FabricRollDto, 'reservation_id' | 'reservation_no' | 'reservation_customer_name'>): string =>
+    roll.reservation_id && roll.reservation_id !== ownReservationIdRef.current
+      ? t('entry.rollReserved', { no: roll.reservation_no ?? '', customer: roll.reservation_customer_name ?? '' })
+      : '';
+
   const applyStockToLine = (lineId: number, stock: FabricRollDto | StagedRollItemPayload | any) => {
     if (rejectDuplicateStockScan(lineId, stock)) return false;
     const row = stock as Record<string, unknown>;
+    const reserved = isSales ? reservedElsewhereReason(row as Pick<FabricRollDto, 'reservation_id' | 'reservation_no' | 'reservation_customer_name'>) : '';
+    if (reserved) {
+      showToast({ type: 'warning', message: reserved });
+      return false;
+    }
     const needsLengthCompletion = isSales && isFabricRollStockRow(row) && rollNeedsLengthCompletionFromInvoice(row);
     if (isSales && isFabricRollStockRow(row) && !isRollApplicableToSalesInvoice(row)) {
       const status = String(row.status ?? '');
@@ -2040,6 +2056,8 @@ export const InvoiceForm = () => {
   /** قواعد الإدخال الجماعي = نفس قواعد الإدخال الفردي (isRollApplicableToSalesInvoice وغيرها) + منع حجز مسودة أخرى. */
   const bulkRules: BulkRules = {
     reject: (roll) => {
+      const reserved = reservedElsewhereReason(roll);
+      if (reserved) return reserved;
       if (!isRollApplicableToSalesInvoice(roll)) return ROLL_STATUS_REASON[String(roll.status)] ?? `غير متاح (${roll.status})`;
       if (isMixedFabric) {
         const sale = resolveRollSaleUnit({ itemUnit: roll.item_unit, entryBasis: roll.entry_basis, lengthM: roll.length_m, actualWeightKg: roll.actual_weight_kg, calculatedWeightKg: roll.calculated_weight_kg });
@@ -2107,8 +2125,14 @@ export const InvoiceForm = () => {
       if (!isFabricRollStockRow({ ...row })) return false;
       return rollId ? stock.id === rollId : collectRollBarcodeColumnCandidates(stock).includes(lc);
     });
-    if (local) return local as unknown as FabricRollDto;
-    return fetchRollForScan(code, rollId);
+    if (!local) return fetchRollForScan(code, rollId);
+    // قائمة المخزون حُمّلت عند فتح الشاشة، وقد يُحجز التوب أو يُباع بعدها: تُقرأ حالته الآن، وإن تأخر الاتصال تكفي القائمة والخادم يفحص عند الحفظ
+    const known = local as unknown as FabricRollDto;
+    const fresh = await Promise.race([
+      bulkLookupRolls([known.barcode]).then((rows) => rows.find((r) => r.id === known.id)).catch(() => undefined),
+      new Promise<undefined>((resolve) => { window.setTimeout(resolve, FRESH_ROLL_WAIT_MS); }),
+    ]);
+    return fresh ?? known;
   };
 
   const appendScannedLine = (line: InvoiceFormItem, roll?: FabricRollDto) => {

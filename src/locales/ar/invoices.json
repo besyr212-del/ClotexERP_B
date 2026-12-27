@@ -307,6 +307,7 @@
   "entry.scanDuplicate": "التوب {{barcode}} مضاف مسبقاً في الفاتورة",
   "entry.scanNotFound": "الباركود {{barcode}} غير موجود في النظام",
   "entry.scanAmbiguous": "يوجد أكثر من توب بالرقم {{barcode}}، امسح باركود التوب",
+  "entry.rollReserved": "محجوز للعميل {{customer}} في الحجز {{no}}",
   "entry.scanRejected": "الباركود {{barcode}}: {{reason}}",
   "entry.scanCartela": "{{barcode}} باركود كارتيلة، امسح باركود التوب",
   "entry.scanUnsupported": "رمز QR هذا غير مدعوم",

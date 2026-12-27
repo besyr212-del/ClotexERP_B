@@ -219,7 +219,8 @@ const ReservationsPage = () => {
     const st = params.get('status'); if (st) fromUrl.status = st.split(',').filter(Boolean);
     if (params.get('overdue') === '1') fromUrl.overdue = true;
     if (params.get('pending') === '1') fromUrl.pendingAccounting = true;
-    const hasUrl = Object.keys(fromUrl).length > 0;
+    // حجز محفوظ للتو يُفتح فوق القائمة: فلاتر سابقة (كالتاريخ) كانت ستخفيه منها
+    const hasUrl = Object.keys(fromUrl).length > 0 || params.has('open');
     try { return { ...(hasUrl ? {} : (JSON.parse(sessionStorage.getItem(FILTERS_KEY) ?? '{}') as ReservationFilters)), ...fromUrl, sort: savedSort }; } catch { return { ...fromUrl, sort: savedSort }; }
   });
   const [items, setItems] = useState<ReservationRow[]>([]);
@@ -250,6 +251,7 @@ const ReservationsPage = () => {
 
   const employees = useMemo(() => { const m = new Map<string, string>(); items.forEach((i) => i.userId && i.userName && m.set(i.userId, i.userName)); return [...m.entries()]; }, [items]);
   const setF = (patch: Partial<ReservationFilters>) => setFilters((f) => ({ ...f, ...patch }));
+  const activeFilters = Object.entries(filters).filter(([key, value]) => key !== 'sort' && value !== undefined && value !== '' && value !== false).length;
   const allSel = items.length > 0 && items.every((i) => selected.has(i.id));
   const target = (scope: 'ALL' | 'SELECTED') => (scope === 'SELECTED' ? items.filter((i) => selected.has(i.id)) : items);
   const noteOf = (scope: 'ALL' | 'SELECTED') => (scope === 'SELECTED' ? `الحجوزات المحددة (${selected.size})` : Object.keys(filters).some((k) => k !== 'sort' && (filters as Record<string, unknown>)[k]) ? 'نتائج الفلاتر الحالية' : 'كل الحجوزات');
@@ -295,7 +297,7 @@ const ReservationsPage = () => {
         <label className="text-[11px] flex items-center gap-1 pb-2"><input type="checkbox" checked={Boolean(filters.overdue)} onChange={(e) => setF({ overdue: e.target.checked || undefined })} /> المتأخرة</label>
         <label className="text-[11px] flex items-center gap-1 pb-2"><input type="checkbox" checked={Boolean(filters.pendingAccounting)} onChange={(e) => setF({ pendingAccounting: e.target.checked || undefined })} /> بانتظار المحاسبة</label>
         <DateSortToggle value={filters.sort === 'asc' ? 'asc' : 'desc'} onChange={(d) => { setSavedSort(d); setF({ sort: d }); }} />
-        <button className={`${btn} bg-white`} onClick={() => { setSearchText(''); setFilters({ sort: savedSort }); }}>مسح الفلاتر</button>
+        <button className={`${btn} ${activeFilters ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-white'}`} onClick={() => { setSearchText(''); setFilters({ sort: savedSort }); }}>مسح الفلاتر{activeFilters > 0 && ` (${activeFilters})`}</button>
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 bg-violet-50 border border-violet-200 rounded-xl p-2 text-xs">

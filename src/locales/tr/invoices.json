@@ -307,6 +307,7 @@
   "entry.scanDuplicate": "{{barcode}} topu faturada zaten var",
   "entry.scanNotFound": "{{barcode}} barkodu sistemde yok",
   "entry.scanAmbiguous": "{{barcode}} numarasıyla birden fazla top var, top barkodunu tarayın",
+  "entry.rollReserved": "{{no}} rezervasyonunda {{customer}} için ayrılmış",
   "entry.scanRejected": "{{barcode}} barkodu: {{reason}}",
   "entry.scanCartela": "{{barcode}} bir kartela barkodu, top barkodunu tarayın",
   "entry.scanUnsupported": "Bu QR kodu desteklenmiyor",
