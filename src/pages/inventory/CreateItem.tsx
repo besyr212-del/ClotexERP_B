@@ -59,6 +59,8 @@ import { createLegacyReceiptApi, listSupplierServicesApi, type SupplierServiceLi
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { getCategoryCode, getCategoryLabel } from '../../lib/fabricCategoryValues';
 import {ManufacturingRawReceiptAdapter} from '../../components/manufacturing/ProductionQualityPanel';
+import { OverReceiptConfirmModal } from '../../components/purchases/OverReceiptConfirmModal';
+import type { OverReceiptConfirmation, OverReceiptDetails } from '../../lib/externalOverReceiptPolicy';
 
 const INVENTORY_SHOW_ITEM_IMAGE_KEY = 'inventory_show_item_image_upload';
 const INVENTORY_LOW_STOCK_THRESHOLD_KEY = 'inventory_low_stock_threshold';
@@ -594,8 +596,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     return () => { active = false; };
   }, [warehouseId, isReceipt]);
 
-  const receiptOpenLines = receipt ? receipt.data.lines.filter((l) => Number(l.sent_length_m) - Number(l.returned_m) - Number(l.shortage_m) > 0.0005) : [];
-  const receiptItems = [...new Map(receiptOpenLines.map((l) => [String(l.sent_item_id ?? l.item_id ?? ''), `${l.item_name} / ${l.internal_code}`])).entries()].filter(([k]) => k);
+  const [overReceiptPrompt, setOverReceiptPrompt] = useState<{ details: OverReceiptDetails; errorMessage?: string } | null>(null);
+  const receiptAllLines = receipt ? receipt.data.lines.filter((l) => l.line_status !== 'CANCELLED') : [];
+  const receiptItems = [...new Map(receiptAllLines.map((l) => [String(l.sent_item_id ?? l.item_id ?? ''), `${l.item_name} / ${l.internal_code}`])).entries()].filter(([k]) => k);
   const receiptRemaining = receipt
     ? Math.max(0, receipt.data.lines.reduce((n, l) => n + Number(l.sent_length_m) - Number(l.returned_m) - Number(l.shortage_m) + Number(l.excess_m), 0))
     : 0;
@@ -1411,12 +1414,12 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
 
   /** "حفظ كل الأتواب" — يحوّل كل سطور المسودة لسجلات فعلية بالخادم بالتتابع. */
   const savingRef = useRef(false);
-  const handleFinalSave = async () => {
+  const handleFinalSave = async (excessConfirm?: OverReceiptConfirmation) => {
     if (saving || savingRef.current) return;
     savingRef.current = true;
-    try { await handleFinalSaveInner(); } finally { savingRef.current = false; }
+    try { await handleFinalSaveInner(excessConfirm); } finally { savingRef.current = false; }
   };
-  const handleFinalSaveInner = async () => {
+  const handleFinalSaveInner = async (excessConfirm?: OverReceiptConfirmation) => {
     setSaveError('');
     setPrintWarning('');
 
@@ -1454,7 +1457,6 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
 
     if (isReceipt && (receiptJobId || isLegacy)) {
       if (!warehouseId || !dyePaper.trim() || !legacyStep1Ok) { setSaveError(tj('lifecycle.step1Hint')); setReceiptStep(1); return; }
-      if (!isLegacy && draftMeters > receiptRemaining + 0.0005) { setSaveError(tj('lifecycle.missing.exceeds')); return; }
       setSaving(true);
       let resolvedFor: Awaited<ReturnType<typeof resolveFabricClassificationBatch>> = [];
       try {
@@ -1517,6 +1519,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       const payload = {
         destinationWarehouseId: warehouseId, destinationLocationId: locationId || null, dyePaperNo: dyePaper.trim(), movementDate: movementDate || null,
         notes: receiptNotes.trim() || undefined, attachments: [] as string[], completedServiceIds: completedServices,
+        ...(excessConfirm ? { excess: excessConfirm } : {}),
         lines: draftRolls.map((d, i) => ({
           itemId: d.receipt?.itemId || undefined,
           resultItemId: resolvedFor[i].itemId, colorId: resolvedFor[i].colorId, resultVariantId: resolvedFor[i].variantId, lengthM: d.byWeight ? Number(d.weight) : Number(toMeters(d).toFixed(3)), entryBasis: d.byWeight ? 'WEIGHT' as const : 'LENGTH' as const,
@@ -1532,6 +1535,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       try {
         const rr = await manufacturingAction(receiptJobId, 'returns', { ...payload, requestId: retryRef.current.id });
         retryRef.current = null; clearStoredDraft(); finishServerDraft(); setConflictBarcodes([]);
+        setOverReceiptPrompt(null);
         const savedIds = rr.data?.rollIds ?? [];
         const snapshot = [...draftRolls];
         let soldInv: string | null = null;
@@ -1545,9 +1549,24 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         if (autoStickers && savedIds.length) { await autoPrintRollStickers(savedIds); setTimeout(() => navigate(`/purchases/external-jobs/${receiptJobId}`), 2500); }
         else if (!savedIds.length) setTimeout(() => navigate(`/purchases/external-jobs/${receiptJobId}`), 900);
       } catch (error) {
-        const body = (error as { body?: { code?: string; conflicts?: Array<{ barcode: string }> } }).body;
-        if (body?.code === 'BARCODE_CONFLICT') setConflictBarcodes((body.conflicts ?? []).map((c) => c.barcode));
-        setSaveError((error as { message?: string }).message ?? t('errors.saveFailedGeneric'));
+        const err = error as { message?: string; body?: { code?: string; conflicts?: Array<{ barcode: string }>; overReceipt?: OverReceiptDetails } };
+        const body = err.body;
+        if (body?.code === 'BARCODE_CONFLICT') {
+          setConflictBarcodes((body.conflicts ?? []).map((c) => c.barcode));
+          setOverReceiptPrompt(null);
+          setSaveError(err.message ?? t('errors.saveFailedGeneric'));
+        } else if ((body?.code === 'OVER_RECEIPT' || body?.code === 'OVER_RECEIPT_MISMATCH' || body?.code === 'FORBIDDEN') && body.overReceipt) {
+          if (body.code === 'OVER_RECEIPT_MISMATCH' && receiptJobId) {
+            void getManufacturing(receiptJobId).then(setReceipt).catch(() => {});
+          }
+          setOverReceiptPrompt({
+            details: body.overReceipt,
+            errorMessage: body.code === 'OVER_RECEIPT' ? undefined : err.message,
+          });
+        } else {
+          setOverReceiptPrompt(null);
+          setSaveError(err.message ?? t('errors.saveFailedGeneric'));
+        }
       } finally {
         setSaving(false);
       }
@@ -2023,13 +2042,37 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         const rLines = (receipt?.data?.lines ?? []) as Array<{ sent_entry_basis?: string; entry_basis?: string }>;
         const isReceiptKg = (receipt?.data?.job as { qty_unit?: string } | undefined)?.qty_unit === 'KG'
           || (rLines.length > 0 && rLines.every((l) => l.sent_entry_basis === 'WEIGHT' || l.entry_basis === 'WEIGHT'));
+        const sentOnly = receipt ? receipt.data.lines.reduce((n, l) => n + Number(l.sent_length_m), 0) : 0;
+        const prevReceived = receipt ? receipt.data.lines.reduce((n, l) => n + Number(l.returned_m), 0) : 0;
+        const existingExcess = receipt ? receipt.data.lines.reduce((n, l) => n + Number(l.excess_m), 0) : 0;
+        const projectedOver = Math.max(0, draftMeters - receiptRemaining);
+        const totalProjectedExcess = existingExcess + projectedOver;
+        const remAfterDraft = Math.max(0, receiptRemaining - draftMeters);
+        const showExcess = projectedOver > 0.0005 || (remAfterDraft <= 0.0005 && totalProjectedExcess > 0.0005);
         return (
         <div className="space-y-4 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
-          {!isLegacy && <div className="grid grid-cols-3 gap-2 rounded-lg border bg-white p-3 text-center text-sm">
-            <div><div className="text-xs text-slate-500">{isReceiptKg ? 'إجمالي المرسل (كغ)' : tj('lifecycle.totalSent')}</div><b>{receipt ? receipt.data.lines.reduce((n, l) => n + Number(l.sent_length_m) + Number(l.excess_m), 0).toFixed(3) : '—'}</b></div>
-            <div><div className="text-xs text-slate-500">{isReceiptKg ? 'إجمالي المستلم (كغ)' : tj('lifecycle.totalReceived')}</div><b>{receipt ? receipt.data.lines.reduce((n, l) => n + Number(l.returned_m), 0).toFixed(3) : '—'}</b></div>
-            <div><div className="text-xs text-slate-500">{isReceiptKg ? 'المتبقي (كغ)' : tj('lifecycle.totalRemaining')}</div><b className="text-amber-700">{Math.max(0, receiptRemaining - draftMeters).toFixed(3)}</b></div>
+          {!isLegacy && <div className="grid grid-cols-3 gap-2 rounded-lg border bg-white p-3 text-center text-sm" data-testid="receipt-summary-card">
+            <div><div className="text-xs text-slate-500">{isReceiptKg ? 'إجمالي المرسل (كغ)' : tj('lifecycle.totalSent')}</div><b>{receipt ? sentOnly.toFixed(3) : '—'}</b></div>
+            <div><div className="text-xs text-slate-500">{isReceiptKg ? 'إجمالي المستلم (كغ)' : tj('lifecycle.totalReceived')}</div><b>{receipt ? prevReceived.toFixed(3) : '—'}</b></div>
+            {showExcess ? (
+              <div data-testid="receipt-summary-excess">
+                <div className="text-xs font-bold text-amber-800">{isReceiptKg ? 'زيادة (كغ)' : 'زيادة'}</div>
+                <b className="text-amber-700" dir="ltr">+{totalProjectedExcess.toFixed(3)}</b>
+              </div>
+            ) : (
+              <div><div className="text-xs text-slate-500">{isReceiptKg ? 'المتبقي (كغ)' : tj('lifecycle.totalRemaining')}</div><b className="text-amber-700">{remAfterDraft.toFixed(3)}</b></div>
+            )}
           </div>}
+          {overReceiptPrompt && (
+            <OverReceiptConfirmModal
+              details={overReceiptPrompt.details}
+              userRole={priceUser?.role}
+              busy={saving}
+              errorMessage={overReceiptPrompt.errorMessage}
+              onConfirm={(confirmation) => void handleFinalSave(confirmation)}
+              onCancel={() => setOverReceiptPrompt(null)}
+            />
+          )}
           {receiptStep === 1 ? (
             <>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
@@ -2832,7 +2875,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
 
         <button
           type="button"
-          onClick={isEditMode ? handleSave : handleFinalSave}
+          onClick={isEditMode ? handleSave : () => void handleFinalSave()}
           disabled={saving || finalizing || (!isEditMode && draftRolls.length === 0)}
           data-testid="save-all-rolls-btn"
           className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#54349A] px-5 py-2 text-xs sm:text-sm font-bold text-white shadow-xs transition hover:bg-[#462983] disabled:opacity-50 disabled:cursor-not-allowed"

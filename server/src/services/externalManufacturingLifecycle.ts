@@ -12,16 +12,52 @@ import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { assertNoQualityHold } from './externalJobQualityHold.js';
 import { createReturnedRoll } from './externalReturnRoll.js';
 import { assertBranchPricingCurrency, assertNoServiceBilling, insertJobServices, jobServiceInput, listSupplierServices, normalizeJobServices, syncBillingLines } from './externalMfgService.js';
+import {
+  EXTERNAL_OVER_RECEIPT_WAREHOUSE_MAX_PCT,
+  OVER_RECEIPT_REASON_CODES,
+  computeOverReceiptPct,
+  formatReceiptExcessReason,
+  requiresPrivilegedOverReceiptRole,
+  type OverReceiptDetails,
+} from '../utils/externalOverReceiptPolicy.js';
 
 export { assertNoQualityHold };
 
 type Db = Pick<PoolClient, 'query'>;
 const fail = (message: string, code = 'VALIDATION'): never => { throw Object.assign(new Error(message), { code }); };
+function failWithOverReceipt(
+  message: string,
+  code: 'OVER_RECEIPT' | 'OVER_RECEIPT_MISMATCH' | 'FORBIDDEN',
+  overReceipt: OverReceiptDetails,
+): never {
+  throw Object.assign(new Error(message), { code, overReceipt });
+}
 const uuid = z.string().uuid();
 const text = z.string().trim().min(1).max(2000);
 const amount = z.coerce.number().finite().positive().max(999999999).refine(n => Math.abs(n * 1000 - Math.round(n * 1000)) < 0.0001, 'الدقة القصوى ثلاثة منازل');
 const optionalAmount = amount.nullable().optional();
 const milli = (n: unknown) => Math.round(Number(n || 0) * 1000);
+
+export const overReceiptExcessSchema = z.object({
+  confirmed: z.literal(true),
+  amountM: amount,
+  reasonCode: z.enum(OVER_RECEIPT_REASON_CODES),
+  note: z.string().trim().max(1000).optional().nullable(),
+}).strict().superRefine((val, ctx) => {
+  if (val.reasonCode === 'OTHER' && !val.note?.trim()) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'يلزم إدخال ملاحظة عند اختيار سبب «أخرى»',
+      path: ['note'],
+    });
+  }
+});
+
+async function resolveUserRoleForOverReceipt(db: Db, companyId: string, userId: string, providedRole?: string): Promise<string> {
+  if (providedRole) return providedRole;
+  const row = (await db.query<{ role: string }>('SELECT role FROM users WHERE id=$1 AND company_id=$2', [userId, companyId])).rows[0];
+  return row?.role ?? '';
+}
 /** ترتيب بنود الإرسال للتوزيع التلقائي: الأقدم ثم الباركود (رقمي) ثم المعرّف — ثابت وقابل للتوقع (كل البنود تُنشأ بمعاملة واحدة بوقت واحد). */
 const byLineOrder = (x: { created_at: string | Date; sent_barcode?: string | null; id: string }, y: { created_at: string | Date; sent_barcode?: string | null; id: string }) =>
   new Date(x.created_at).getTime() - new Date(y.created_at).getTime()
@@ -384,6 +420,8 @@ const returnSchema = z.object({
   completedServiceIds: z.array(uuid).max(30).default([]),
   /** خدمات إضافية نُفّذت فعلاً ومعتمدة ضمن خدمات المورد (تُوثَّق كاختلاف عن الإرسالية). */
   extraServices: z.array(z.object({ serviceId: uuid, reason: text }).strict()).max(10).default([]),
+  /** تأكيد صريح عند الاستلام بكمية أكبر من المتبقي. */
+  excess: overReceiptExcessSchema.optional(),
   lines: z.array(z.object({ sourceLineId: uuid.optional(),
     /** الخدمات المنفذة على هذا التوب تحديداً (من خدمات الإرسالية)؛ بدونها يرث التوب خدمات الدفعة. */
     serviceIds: z.array(uuid).max(30).optional(), extraServiceIds: z.array(uuid).max(10).optional(), itemId: uuid.optional(),
@@ -399,7 +437,14 @@ const returnSchema = z.object({
   }).strict()).min(1).max(500),
 }).strict();
 
-export async function receiveManufacturingBatch(db: Db, companyId: string, userId: string, jobId: string, raw: unknown) {
+export async function receiveManufacturingBatch(
+  db: Db,
+  companyId: string,
+  userId: string,
+  jobId: string,
+  raw: unknown,
+  opts?: { userRole?: string },
+) {
   const input = returnSchema.parse(raw);
   if (new Set(input.completedServiceIds).size !== input.completedServiceIds.length) fail('تكرار الخدمة');
   const hash = createHash('sha256').update(JSON.stringify({ jobId, ...input })).digest('hex');
@@ -416,6 +461,152 @@ export async function receiveManufacturingBatch(db: Db, companyId: string, userI
   if (!wh.rows.length) fail('المستودع غير صالح');
   if (input.destinationLocationId && !(await db.query('SELECT 1 FROM warehouse_locations WHERE id=$1 AND warehouse_id=$2 AND company_id=$3 AND is_active=true', [input.destinationLocationId, input.destinationWarehouseId, companyId])).rows.length) fail('موقع التخزين غير صالح');
   for (const id of [...input.completedServiceIds, ...input.lines.flatMap(l => l.serviceIds ?? [])]) if (!(await db.query('SELECT 1 FROM external_job_services WHERE id=$1 AND job_id=$2 AND company_id=$3', [id, jobId, companyId])).rows.length) fail('الخدمة ليست تابعة للمهمة');
+  const kgJob = job.qty_unit === 'KG';
+  for (const l of input.lines) {
+    if (kgJob !== (l.entryBasis === 'WEIGHT')) fail(kgJob ? 'هذه المهمة بوحدة الكيلو: أدخل الأتواب الراجعة بالوزن (كغ)' : 'هذه المهمة بالأمتار: لا يمكن استلام أتواب بالوزن عليها');
+  }
+  const sourceLines = (await db.query(`SELECT l.*,r.item_id,r.unit_cost,r.currency_code,r.width_cm,r.gsm,r.status AS roll_status
+    FROM external_job_lines l JOIN fabric_rolls r ON r.id=l.roll_id AND r.company_id=l.company_id
+    WHERE l.job_id=$1 AND l.company_id=$2 ORDER BY r.id FOR UPDATE OF l,r`, [jobId, companyId])).rows;
+  // الاستلام بمرجع الكمية الإجمالية (ملاحظة بشير): لا يختار المستخدم «البكرة المرسلة». يُوزَّع كل رول راجع تلقائياً
+  // على بنود الإرسال بحدود المتبقي لكل بند: يُفضَّل بند واحد يتسع له، وإلا يُقسَّم بالتتابع (الأقدم أولاً).
+  // sourceLineId اختياري لفرض بند بعينه، وitemId/targetRef اختياريان لحصر التوزيع بخامة أو بأوردر/سطر لون معيّن.
+  const receivedTotals = (await db.query(`SELECT l.id,
+    COALESCE((SELECT SUM(a.length_m) FROM external_job_return_allocations a WHERE a.company_id=l.company_id AND a.source_line_id=l.id),0) AS received,
+    COALESCE((SELECT SUM(CASE WHEN s.kind='SHORTAGE' THEN s.amount_m ELSE -s.amount_m END) FROM external_job_settlements s WHERE s.company_id=l.company_id AND s.source_line_id=l.id),0) AS settled,
+    COALESCE((SELECT SUM(s.amount_m) FROM external_job_settlements s WHERE s.company_id=l.company_id AND s.source_line_id=l.id AND s.kind='EXCESS'),0) AS existing_excess
+    FROM external_job_lines l WHERE l.company_id=$1 AND l.job_id=$2`, [companyId, jobId])).rows;
+  const remaining = new Map<string, number>();
+  const receivedByLine = new Map<string, number>();
+  const existingExcessByLine = new Map<string, number>();
+  for (const sl of sourceLines) {
+    const t = receivedTotals.find(x => x.id === sl.id);
+    receivedByLine.set(sl.id, milli(t?.received));
+    existingExcessByLine.set(sl.id, milli(t?.existing_excess));
+    remaining.set(sl.id, sl.line_status === 'SENT' && sl.roll_status === 'AT_EXTERNAL_JOB' ? milli(sl.sent_length_m) - milli(t?.received) - milli(t?.settled) : 0);
+  }
+  const fifo = [...sourceLines].sort(byLineOrder);
+  const itemOf = (sl: { sent_item_id?: string | null; item_id: string }) => String(sl.sent_item_id ?? sl.item_id);
+  const activeSourceLines = fifo.filter(sl => sl.line_status === 'SENT' && sl.roll_status === 'AT_EXTERNAL_JOB');
+
+  // محاكاة التوزيع قبل أي كتابة لاكتشاف أي زيادة فوق المتبقي وحساب الزيادة الفعلية بعد القفل.
+  const simRemaining = new Map<string, number>(remaining);
+  const plannedExcessBySourceLine = new Map<string, number>();
+  const batchMilliByItem = new Map<string, number>();
+  const filterPool = (
+    base: typeof sourceLines,
+    want: { sourceLineId?: string; itemId?: string; targetRef?: { customerOrderId: string | null; customerOrderLineId: string | null } },
+  ) => {
+    let pool = base;
+    if (want.sourceLineId) pool = pool.filter(sl => sl.id === want.sourceLineId);
+    if (want.itemId) pool = pool.filter(sl => itemOf(sl) === want.itemId);
+    if (want.targetRef) pool = pool.filter(sl => (sl.customer_order_id ?? null) === want.targetRef!.customerOrderId && (sl.customer_order_line_id ?? null) === want.targetRef!.customerOrderLineId);
+    return pool;
+  };
+  for (const l of input.lines) {
+    const need = milli(l.lengthM);
+    const eligible = filterPool(activeSourceLines, l);
+    if (!eligible.length) fail('البند غير متاح للاستلام');
+    const openPool = eligible.filter(sl => (simRemaining.get(sl.id) ?? 0) > 0);
+    const openTotal = openPool.reduce((n, sl) => n + (simRemaining.get(sl.id) ?? 0), 0);
+    // إذا تعددت الخامات في المؤهلين نرفض فوراً حتى لا يُخلط بين خامتين
+    const checkPool = openPool.length > 0 && need <= openTotal ? openPool : eligible;
+    const distinctItems = new Set(checkPool.map(itemOf));
+    if (distinctItems.size > 1) fail('حدد الخامة للرول الراجع؛ في المهمة أكثر من خامة');
+    const resolvedItemId = [...distinctItems][0];
+    batchMilliByItem.set(resolvedItemId, (batchMilliByItem.get(resolvedItemId) ?? 0) + need);
+
+    if (need > openTotal) {
+      const shortfall = need - openTotal;
+      // تسجّل الزيادة على بند إرسال من نفس الخامة (ونفس الأوردر إن حُدّد) حتى لو كان مستلماً بالكامل
+      const targetLine = eligible[eligible.length - 1];
+      plannedExcessBySourceLine.set(targetLine.id, (plannedExcessBySourceLine.get(targetLine.id) ?? 0) + shortfall);
+      simRemaining.set(targetLine.id, (simRemaining.get(targetLine.id) ?? 0) + shortfall);
+    }
+
+    const activePool = eligible.filter(sl => (simRemaining.get(sl.id) ?? 0) > 0);
+    const single = activePool.find(sl => (simRemaining.get(sl.id) ?? 0) >= need);
+    if (single) {
+      simRemaining.set(single.id, (simRemaining.get(single.id) ?? 0) - need);
+    } else {
+      let left = need;
+      for (const sl of activePool) {
+        const take = Math.min(left, simRemaining.get(sl.id) ?? 0);
+        if (take > 0) { simRemaining.set(sl.id, (simRemaining.get(sl.id) ?? 0) - take); left -= take; }
+        if (!left) break;
+      }
+    }
+  }
+
+  const totalExcessMilli = [...plannedExcessBySourceLine.values()].reduce((n, v) => n + v, 0);
+  if (totalExcessMilli > 0) {
+    const affectedItemIds = new Set<string>();
+    for (const [slId] of plannedExcessBySourceLine) {
+      const sl = sourceLines.find(x => x.id === slId);
+      if (sl) affectedItemIds.add(itemOf(sl));
+    }
+    let maxPct = 0;
+    let totalSentAffectedMilli = 0;
+    let totalPrevReceivedAffectedMilli = 0;
+    let totalBatchAffectedMilli = 0;
+    let totalAllExcessAffectedMilli = 0;
+    for (const itId of affectedItemIds) {
+      const itemLines = sourceLines.filter(sl => sl.line_status !== 'CANCELLED' && itemOf(sl) === itId);
+      const itemSentMilli = itemLines.reduce((n, sl) => n + milli(sl.sent_length_m), 0);
+      const itemPrevReceivedMilli = itemLines.reduce((n, sl) => n + (receivedByLine.get(sl.id) ?? 0), 0);
+      const itemExistingExcessMilli = itemLines.reduce((n, sl) => n + (existingExcessByLine.get(sl.id) ?? 0), 0);
+      const itemNewExcessMilli = itemLines.reduce((n, sl) => n + (plannedExcessBySourceLine.get(sl.id) ?? 0), 0);
+      const itemTotalExcessMilli = itemExistingExcessMilli + itemNewExcessMilli;
+      const pct = computeOverReceiptPct(itemTotalExcessMilli / 1000, itemSentMilli / 1000);
+      if (pct > maxPct) maxPct = pct;
+      totalSentAffectedMilli += itemSentMilli;
+      totalPrevReceivedAffectedMilli += itemPrevReceivedMilli;
+      totalBatchAffectedMilli += batchMilliByItem.get(itId) ?? 0;
+      totalAllExcessAffectedMilli += itemTotalExcessMilli;
+    }
+    const overReceipt: OverReceiptDetails = {
+      sentM: totalSentAffectedMilli / 1000,
+      previouslyReceivedM: totalPrevReceivedAffectedMilli / 1000,
+      batchM: totalBatchAffectedMilli / 1000,
+      excessM: totalExcessMilli / 1000,
+      totalExcessM: totalAllExcessAffectedMilli / 1000,
+      excessPct: maxPct,
+      maxWarehousePct: EXTERNAL_OVER_RECEIPT_WAREHOUSE_MAX_PCT,
+      requiresPrivilegedApproval: requiresPrivilegedOverReceiptRole(maxPct),
+      unit: kgJob ? 'KG' : 'METER',
+    };
+    const unitLabel = kgJob ? 'كغ' : 'م';
+    if (!input.excess) {
+      failWithOverReceipt(
+        `الكمية المستلمة تتجاوز المتبقي بزيادة ${overReceipt.excessM.toFixed(3)} ${unitLabel} (${overReceipt.excessPct}%)؛ يلزم تأكيد الزيادة وسببها`,
+        'OVER_RECEIPT',
+        overReceipt,
+      );
+    }
+    if (milli(input.excess.amountM) !== totalExcessMilli) {
+      failWithOverReceipt(
+        `تغيّرت كمية الزيادة الفعلية بعد التحديث (المؤكّد ${Number(input.excess.amountM).toFixed(3)} والفعلي ${overReceipt.excessM.toFixed(3)} ${unitLabel})؛ حدّث المهمة وأعد التأكيد`,
+        'OVER_RECEIPT_MISMATCH',
+        overReceipt,
+      );
+    }
+    if (overReceipt.requiresPrivilegedApproval) {
+      const role = await resolveUserRoleForOverReceipt(db, companyId, userId, opts?.userRole);
+      if (!['admin', 'accountant'].includes(role)) {
+        failWithOverReceipt(
+          `نسبة الزيادة (${overReceipt.excessPct}%) تتجاوز الحد المسموح للمستودع (${EXTERNAL_OVER_RECEIPT_WAREHOUSE_MAX_PCT}%)؛ يلزم اعتماد المدير أو المحاسب`,
+          'FORBIDDEN',
+          overReceipt,
+        );
+      }
+    }
+  } else if (input.excess) {
+    const unitLabel = kgJob ? 'كغ' : 'م';
+    fail(`لا توجد زيادة فعلية فوق المتبقي (تم إرسال تأكيد زيادة ${Number(input.excess.amountM).toFixed(3)} ${unitLabel})؛ حدّث المهمة وأعد المحاولة`, 'OVER_RECEIPT_MISMATCH');
+  }
+
+  { const clash = await collectBarcodeConflicts(db, companyId, userId, input.lines.map((l) => l.barcode)); if (clash.length) throw barcodeConflictError(clash); }
+
   const extraMap = new Map<string, string>();
   if (input.extraServices.length) {
     const linked = await listSupplierServices(db, companyId, job.supplier_id, true);
@@ -429,23 +620,20 @@ export async function receiveManufacturingBatch(db: Db, companyId: string, userI
     }
   }
   const executedAll = new Set<string>(input.completedServiceIds);
-  const sourceLines = (await db.query(`SELECT l.*,r.item_id,r.unit_cost,r.currency_code,r.width_cm,r.gsm,r.status AS roll_status
-    FROM external_job_lines l JOIN fabric_rolls r ON r.id=l.roll_id AND r.company_id=l.company_id
-    WHERE l.job_id=$1 AND l.company_id=$2 ORDER BY r.id FOR UPDATE OF l,r`, [jobId, companyId])).rows;
-  // الاستلام بمرجع الكمية الإجمالية (ملاحظة بشير): لا يختار المستخدم «البكرة المرسلة». يُوزَّع كل رول راجع تلقائياً
-  // على بنود الإرسال بحدود المتبقي لكل بند: يُفضَّل بند واحد يتسع له، وإلا يُقسَّم بالتتابع (الأقدم أولاً).
-  // sourceLineId اختياري لفرض بند بعينه، وitemId/targetRef اختياريان لحصر التوزيع بخامة أو بأوردر/سطر لون معيّن.
-  const receivedTotals = (await db.query(`SELECT l.id,
-    COALESCE((SELECT SUM(a.length_m) FROM external_job_return_allocations a WHERE a.company_id=l.company_id AND a.source_line_id=l.id),0) AS received,
-    COALESCE((SELECT SUM(CASE WHEN s.kind='SHORTAGE' THEN s.amount_m ELSE -s.amount_m END) FROM external_job_settlements s WHERE s.company_id=l.company_id AND s.source_line_id=l.id),0) AS settled
-    FROM external_job_lines l WHERE l.company_id=$1 AND l.job_id=$2`, [companyId, jobId])).rows;
-  const remaining = new Map<string, number>();
-  for (const sl of sourceLines) {
-    const t = receivedTotals.find(x => x.id === sl.id);
-    remaining.set(sl.id, sl.line_status === 'SENT' && sl.roll_status === 'AT_EXTERNAL_JOB' ? milli(sl.sent_length_m) - milli(t?.received) - milli(t?.settled) : 0);
+
+  // تسجيل تسوية EXCESS بنفس المعاملة وبنفس كمية الزيادة فقط قبل التوزيع
+  if (totalExcessMilli > 0 && input.excess) {
+    const excessReason = formatReceiptExcessReason(input.excess.reasonCode, input.excess.note);
+    for (const [sourceLineId, excessMilli] of plannedExcessBySourceLine) {
+      await db.query(
+        `INSERT INTO external_job_settlements(company_id,job_id,source_line_id,amount_m,reason,approved_by,kind,reason_category)
+         VALUES($1,$2,$3,$4,$5,$6,'EXCESS','EXCESS')`,
+        [companyId, jobId, sourceLineId, excessMilli / 1000, excessReason, userId],
+      );
+      remaining.set(sourceLineId, (remaining.get(sourceLineId) ?? 0) + excessMilli);
+    }
   }
-  const fifo = [...sourceLines].sort(byLineOrder);
-  const itemOf = (sl: { sent_item_id?: string | null; item_id: string }) => String(sl.sent_item_id ?? sl.item_id);
+
   type Slice = { line: (typeof sourceLines)[number]; milli: number };
   const allocate = (want: { sourceLineId?: string; itemId?: string; targetRef?: { customerOrderId: string | null; customerOrderLineId: string | null }; lengthM: number }): Slice[] => {
     const need = milli(want.lengthM);
@@ -474,7 +662,6 @@ export async function receiveManufacturingBatch(db: Db, companyId: string, userI
     for (const sl of slices) remaining.set(sl.line.id, (remaining.get(sl.line.id) ?? 0) - sl.milli);
     return slices;
   };
-  { const clash = await collectBarcodeConflicts(db, companyId, userId, input.lines.map((l) => l.barcode)); if (clash.length) throw barcodeConflictError(clash); }
   const batch = (await db.query(`INSERT INTO external_job_return_batches(company_id,job_id,request_id,request_hash,dye_paper_no,notes,attachments,received_by)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [companyId, jobId, input.requestId, hash, input.dyePaperNo, input.notes || null, JSON.stringify(input.attachments), userId])).rows[0];
   const newRollIds: string[] = [];
@@ -491,8 +678,6 @@ export async function receiveManufacturingBatch(db: Db, companyId: string, userI
       : lineCost(slices[0]);
     // التعريف الفعلي للتوب (باركود/جودة/لون/خامة/مستودع/حركة) بدالة واحدة مشتركة مع الاستلام المرحّل.
     // مهمة بوحدة الكيلو: كل الأتواب الراجعة بالوزن (lengthM هنا = كغ)، ومهمة الأمتار لا تقبل أتواب وزن — لا خلط بين الوحدتين
-    const kgJob = job.qty_unit === 'KG';
-    if (kgJob !== (l.entryBasis === 'WEIGHT')) fail(kgJob ? 'هذه المهمة بوحدة الكيلو: أدخل الأتواب الراجعة بالوزن (كغ)' : 'هذه المهمة بالأمتار: لا يمكن استلام أتواب بالوزن عليها');
     const made = await createReturnedRoll(db, { companyId, userId, jobId, jobNo: job.job_no, entryBasis: kgJob ? 'WEIGHT' : 'LENGTH', supplierId: job.supplier_id, batchId: batch.id, warehouseId: input.destinationWarehouseId, locationId: input.destinationLocationId || null,
       itemId: l.resultItemId ?? source.sent_item_id ?? source.item_id, variantId: l.resultVariantId ?? null, colorId: l.colorId ?? null, colorName: l.colorName, colorCode: l.colorCode, fallbackColorId: source.sent_color_id,
       barcode: l.barcode, lotNo: l.lotNo ?? null, lengthM: l.lengthM, weightKg: l.weightKg ?? null, widthCm: width, gsm, unitCost, currency: source.sent_currency_code ?? source.currency_code,
@@ -517,7 +702,7 @@ export async function receiveManufacturingBatch(db: Db, companyId: string, userI
     VALUES($1,NULL,$2,$3,$4,'EXTERNAL',$5,$6,$7,COALESCE($8::date,CURRENT_DATE)) RETURNING id`, [companyId, jobId, batch.id, slipNo, input.destinationWarehouseId, job.supplier_id, userId, input.movementDate ?? null])).rows[0];
   for (const rollId of newRollIds) await db.query('INSERT INTO intake_dispatch_slip_lines(slip_id,fabric_roll_id) VALUES($1,$2)', [slip.id, rollId]);
   await syncManufacturingSourceBalances(db, companyId, userId, jobId);
-  return { id: batch.id, duplicate: false, rollIds: newRollIds };
+  return { id: batch.id, duplicate: false, rollIds: newRollIds, excessM: totalExcessMilli / 1000 };
 }
 
 export async function settleManufacturingShortage(db: Db, companyId: string, userId: string, jobId: string, raw: unknown) {
