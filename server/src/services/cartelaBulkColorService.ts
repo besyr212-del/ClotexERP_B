@@ -70,7 +70,14 @@ export const MANUAL_TAXONOMY_OP_TYPES = [
   'COLOR_TABLE',
   'MANUAL_EDIT',
   'TREE_EDIT_DETACH',
+  'IMPORT_AUDIT_BULK_CORRECTION',
+  'BULK_COLOR_CORRECTION',
 ] as const;
+
+export const BULK_MANUAL_CORRECTION_OP_TYPES = new Set<string>([
+  'IMPORT_AUDIT_BULK_CORRECTION',
+  'BULK_COLOR_CORRECTION',
+]);
 
 export interface ManualCorrectionInfo {
   opId: string;
@@ -79,6 +86,8 @@ export interface ManualCorrectionInfo {
   userName: string;
   reason: string;
   beforeKeys?: string[];
+  afterColorId?: string | null;
+  displayOnly?: boolean;
 }
 
 const NON_MANUAL_IF_TREE_MATCHES_ORIGIN = new Set<string>(['TREE_EDIT_DETACH', 'EDIT_COLOR']);
@@ -132,6 +141,7 @@ export async function loadManualColorOpsMap(
       WHERE o.company_id = $1
         AND o.status = 'APPLIED'
         AND o.op_type = ANY($2::text[])
+        AND COALESCE((o.summary->>'isAutomatedBatch')::boolean, false) = false
         AND ch.entity_type = 'color'${cond}
       ORDER BY ch.entity_id, o.created_at ASC`,
     params,
@@ -193,6 +203,128 @@ export async function loadManualColorOpsMap(
 }
 
 /**
+ * تحميل عمليات تصنيف الأتواب APPLIED (بما فيها القرارات اليدوية المؤكدة بـ 0 توب منقول)
+ * مع استبعاد قرارات الدفعة الآلية (`isAutomatedBatch = true`).
+ */
+export async function loadManualRollOpsMap(
+  db: Db,
+  companyId: string,
+  rollIds?: string[] | null,
+  afterTimestamp?: string | null,
+): Promise<Map<string, ManualCorrectionInfo[]>> {
+  const map = new Map<string, ManualCorrectionInfo[]>();
+  if (rollIds && rollIds.length === 0) return map;
+  const manualTypes = [...MANUAL_TAXONOMY_OP_TYPES];
+  const params: unknown[] = [companyId, manualTypes];
+  let rollCond1 = '';
+  let rollCond2 = '';
+  if (rollIds) {
+    params.push(rollIds);
+    const pIdx = params.length;
+    rollCond1 = ` AND tor.roll_id = ANY($${pIdx}::uuid[])`;
+    rollCond2 = ` AND r.id = ANY($${pIdx}::uuid[])`;
+  }
+  let afterCond = '';
+  if (afterTimestamp) {
+    params.push(afterTimestamp);
+    afterCond = ` AND o.created_at > $${params.length}::timestamptz`;
+  }
+  const res = await db.query<{
+    roll_id: string;
+    op_id: string;
+    op_type: string;
+    created_at: string;
+    reason: string;
+    user_name: string;
+    after_color_id: string | null;
+  }>(
+    `SELECT DISTINCT ON (t.roll_id, t.op_type)
+            t.roll_id,
+            t.op_id,
+            t.op_type,
+            t.created_at,
+            t.reason,
+            t.user_name,
+            t.after_color_id
+       FROM (
+         SELECT tor.roll_id::text AS roll_id,
+                o.id::text AS op_id,
+                o.op_type,
+                o.created_at::text AS created_at,
+                o.created_at AS created_at_ts,
+                COALESCE(o.reason, '') AS reason,
+                COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name,
+                tor.after_color_id::text AS after_color_id
+           FROM taxonomy_operation_rolls tor
+           JOIN taxonomy_operations o ON o.id = tor.operation_id
+           JOIN fabric_rolls r ON r.id = tor.roll_id AND r.company_id = o.company_id
+           LEFT JOIN users u ON u.id = o.user_id
+          WHERE o.company_id = $1
+            AND o.status = 'APPLIED'
+            AND o.op_type = ANY($2::text[])
+            AND COALESCE((o.summary->>'isAutomatedBatch')::boolean, false) = false
+            AND o.created_at >= r.created_at
+            AND (
+              o.op_type NOT IN ('IMPORT_AUDIT_BULK_CORRECTION', 'BULK_COLOR_CORRECTION')
+              OR tor.after_color_id = r.color_id
+            )${rollCond1}${afterCond}
+         UNION ALL
+         SELECT r.id::text AS roll_id,
+                o.id::text AS op_id,
+                o.op_type,
+                o.created_at::text AS created_at,
+                o.created_at AS created_at_ts,
+                COALESCE(o.reason, '') AS reason,
+                COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name,
+                COALESCE(NULLIF(o.summary->'approvedDecision'->'confirmedRollColors'->>r.id::text, ''), r.color_id::text) AS after_color_id
+           FROM taxonomy_operations o
+           CROSS JOIN LATERAL jsonb_array_elements_text(
+             CASE
+               WHEN jsonb_typeof(o.summary->'approvedDecision'->'approvedRollIds') = 'array'
+               THEN o.summary->'approvedDecision'->'approvedRollIds'
+               ELSE '[]'::jsonb
+             END
+           ) AS ar(roll_id_txt)
+           JOIN fabric_rolls r
+             ON ar.roll_id_txt ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            AND r.id = ar.roll_id_txt::uuid
+            AND r.company_id = o.company_id
+           LEFT JOIN users u ON u.id = o.user_id
+          WHERE o.company_id = $1
+            AND o.status = 'APPLIED'
+            AND o.op_type IN ('IMPORT_AUDIT_BULK_CORRECTION', 'BULK_COLOR_CORRECTION')
+            AND COALESCE((o.summary->>'isAutomatedBatch')::boolean, false) = false
+            AND COALESCE((o.summary->>'rolls')::int, 0) = 0
+            AND jsonb_typeof(o.summary) = 'object'
+            AND o.summary ? 'approvedDecision'
+            AND COALESCE((o.summary->'approvedDecision'->>'differsFromImportOriginal')::boolean, false) = true
+            AND o.created_at >= r.created_at
+            AND (
+              NOT (jsonb_typeof(o.summary->'approvedDecision'->'confirmedRollColors') = 'object')
+              OR (o.summary->'approvedDecision'->'confirmedRollColors'->>r.id::text) = r.color_id::text
+            )${rollCond2}${afterCond}
+       ) t
+      ORDER BY t.roll_id, t.op_type, t.created_at_ts DESC`,
+    params,
+  );
+  const afterMs = afterTimestamp ? Date.parse(afterTimestamp) : NaN;
+  for (const mr of res.rows) {
+    if (Number.isFinite(afterMs) && Date.parse(mr.created_at) <= afterMs) continue;
+    const list = map.get(mr.roll_id) ?? [];
+    list.push({
+      opId: mr.op_id,
+      opType: mr.op_type,
+      at: mr.created_at,
+      userName: mr.user_name,
+      reason: mr.reason,
+      afterColorId: mr.after_color_id,
+    });
+    map.set(mr.roll_id, list);
+  }
+  return map;
+}
+
+/**
  * دالة موحّدة مشتركة بين الجدول والمعاينة والتنفيذ والأداة لتحديد ما إذا كانت عملية التصنيف
  * تُعدّ تصحيحاً يدوياً محمياً للصف.
  * - TREE_EDIT_DETACH و EDIT_COLOR لا تحميان الصف إذا كانت الشجرة لا تحوي اللون الحالي،
@@ -201,20 +333,45 @@ export async function loadManualColorOpsMap(
  * - باقي العمليات (MOVE_ROLLS، MERGE_*، COLOR_TABLE، DECISION_COLOR، MANUAL_EDIT، EDIT_ITEM)
  *   تبقى محمية دائماً طالما القيمة الحالية تخالف الأصل.
  */
+export function pickHigherManualCorrection(
+  current: ManualCorrectionInfo | null,
+  candidate: ManualCorrectionInfo | null,
+): ManualCorrectionInfo | null {
+  if (!candidate) return current;
+  if (!current) return candidate;
+  const curBlocking = !current.displayOnly;
+  const candBlocking = !candidate.displayOnly;
+  if (candBlocking !== curBlocking) return candBlocking ? candidate : current;
+  return candidate.at > current.at ? candidate : current;
+}
+
 export function resolveEffectiveManualCorrection(input: {
   candidates: ManualCorrectionInfo[];
   origName: string;
   origCode: string;
   curName: string;
   curCode: string;
+  curColorId?: string | null;
+  hasImportOrigin?: boolean;
   treeKeys: Set<string>;
 }): ManualCorrectionInfo | null {
   const on = String(input.origName ?? '').trim();
   const oc = String(input.origCode ?? '').trim();
   const cn = String(input.curName ?? '').trim();
   const cc = String(input.curCode ?? '').trim();
+  const curColorId = input.curColorId ? String(input.curColorId) : '';
+  const hasOrigin = input.hasImportOrigin !== undefined ? input.hasImportOrigin : Boolean(on || oc);
   const differs = (on && normText(on) !== normText(cn)) || (oc && normCode(oc) !== normCode(cc));
-  if (!differs) return null;
+
+  // Display-only badge for rolls WITHOUT an import reference that had an APPLIED bulk correction matching current color
+  const bulkDisplayOnly: ManualCorrectionInfo[] = !hasOrigin && curColorId
+    ? input.candidates
+        .filter((x) => BULK_MANUAL_CORRECTION_OP_TYPES.has(x.opType) && x.afterColorId && String(x.afterColorId) === curColorId)
+        .map((x) => ({ ...x, displayOnly: true }))
+        .sort((a, b) => b.at.localeCompare(a.at))
+    : [];
+
+  if (!differs) return bulkDisplayOnly[0] ?? null;
 
   const curKey = cn && cc ? keyOf(cn, cc) : '';
   const treeHasCur = Boolean(curKey && input.treeKeys.has(curKey));
@@ -247,6 +404,12 @@ export function resolveEffectiveManualCorrection(input: {
     : [];
 
   const isExemptOp = (x: ManualCorrectionInfo): boolean => {
+    if (BULK_MANUAL_CORRECTION_OP_TYPES.has(x.opType)) {
+      if (!curColorId || !x.afterColorId || String(x.afterColorId) !== curColorId) return true;
+      if (!hasOrigin) return true;
+      // Bulk correction stays protected when current color differs from imported origin (already checked by `if (!differs)`)
+      return false;
+    }
     if (!NON_MANUAL_IF_TREE_MATCHES_ORIGIN.has(x.opType)) return false;
     if (treeHasCur) return false;
     if (treeHasOrigNotCur) return true;
@@ -255,9 +418,11 @@ export function resolveEffectiveManualCorrection(input: {
     return false;
   };
 
-  return input.candidates
+  const blocking = input.candidates
     .filter((x) => !isExemptOp(x))
     .sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
+
+  return blocking ?? bulkDisplayOnly[0] ?? null;
 }
 
 export interface BulkColorRow {
@@ -620,7 +785,7 @@ export async function loadItemInternalContext(
       }));
 
   // تحميل آخر عملية تصنيف يدوية APPLIED بعد الاستيراد لكل (توب/لون، نوع عملية) كي لا تحجب عملية EDIT_COLOR عملية MOVE_ROLLS أقدم
-  const manualOpsByRoll = new Map<string, ManualCorrectionInfo[]>();
+  let manualOpsByRoll = new Map<string, ManualCorrectionInfo[]>();
   let manualOpsByColor = new Map<string, ManualCorrectionInfo[]>();
   const rollIdsForManual = rolls.map((r) => String(r.id)).filter(Boolean);
   const colorIdsForManual = [...new Set([
@@ -628,37 +793,13 @@ export async function loadItemInternalContext(
     ...variants.map((v) => v.color_id).filter(Boolean).map(String),
   ])];
   if (rollIdsForManual.length > 0 || colorIdsForManual.length > 0) {
-    const manualTypes = [...MANUAL_TAXONOMY_OP_TYPES];
-    const [mRollsRes, mColorsMap] = await Promise.all([
+    const [mRollsMap, mColorsMap] = await Promise.all([
       rollIdsForManual.length > 0
-        ? db.query<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }>(
-            `SELECT DISTINCT ON (tor.roll_id, o.op_type)
-                    tor.roll_id::text AS roll_id,
-                    o.id::text AS op_id,
-                    o.op_type,
-                    o.created_at::text AS created_at,
-                    COALESCE(o.reason, '') AS reason,
-                    COALESCE(NULLIF(btrim(u.full_name), ''), u.username, '') AS user_name
-               FROM taxonomy_operation_rolls tor
-               JOIN taxonomy_operations o ON o.id = tor.operation_id
-               JOIN fabric_rolls r ON r.id = tor.roll_id AND r.company_id = o.company_id
-               LEFT JOIN users u ON u.id = o.user_id
-              WHERE o.company_id = $1
-                AND o.status = 'APPLIED'
-                AND o.op_type = ANY($2::text[])
-                AND tor.roll_id = ANY($3::uuid[])
-                AND o.created_at >= r.created_at
-              ORDER BY tor.roll_id, o.op_type, o.created_at DESC`,
-            [companyId, manualTypes, rollIdsForManual],
-          )
-        : Promise.resolve({ rows: [] as Array<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }> }),
+        ? loadManualRollOpsMap(db, companyId, rollIdsForManual)
+        : Promise.resolve(new Map<string, ManualCorrectionInfo[]>()),
       loadManualColorOpsMap(db, companyId, colorIdsForManual),
     ]);
-    for (const mr of mRollsRes.rows) {
-      const list = manualOpsByRoll.get(mr.roll_id) ?? [];
-      list.push({ opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason });
-      manualOpsByRoll.set(mr.roll_id, list);
-    }
+    manualOpsByRoll = mRollsMap;
     manualOpsByColor = mColorsMap;
   }
 
@@ -818,11 +959,10 @@ export async function loadItemInternalContext(
         origCode: String(r.orig_code ?? ''),
         curName: s.name,
         curCode: s.code,
+        curColorId: s.colorId,
         treeKeys: treeKeysSet,
       });
-      if (cand && (!manualCorrection || cand.at > manualCorrection.at)) {
-        manualCorrection = cand;
-      }
+      manualCorrection = pickHigherManualCorrection(manualCorrection, cand);
     }
 
     rows.push({
@@ -1847,7 +1987,7 @@ export async function applyBulkColorCorrection(
 
 export async function applyItemBulkColorCorrection(
   client: PoolClient,
-  ctxMeta: { companyId: string; userId: string | null; itemId?: string | null; cartelaId?: string | null; source?: 'CARTELA' | 'IMPORT_AUDIT' },
+  ctxMeta: { companyId: string; userId: string | null; itemId?: string | null; cartelaId?: string | null; source?: 'CARTELA' | 'IMPORT_AUDIT'; isAutomatedBatch?: boolean },
   input: {
     chosenItemId?: string | null;
     rows: BulkEditRowInput[];
@@ -1964,6 +2104,7 @@ export async function applyItemBulkColorCorrection(
   const deletedCartelaColors: Array<Record<string, unknown>> = [];
   const updatedCartelaColorIds = new Set<string>();
   const variantChangesLog: Array<{ id: string; before: { is_active: boolean }; after: { is_active: boolean } }> = [];
+  const defTracker = { createdVariantIds: [] as string[], reactivatedVariantIds: [] as string[], createdColorIds: [...isolatedColorIds] };
   const createdCategoryIds: string[] = [];
   const catLogMap = new Map<string, { before: Record<string, unknown>; after: Record<string, unknown> }>();
   const mergeCatLog = (id: string, beforePatch: Record<string, unknown>, afterPatch: Record<string, unknown>) => {
@@ -2039,7 +2180,10 @@ export async function applyItemBulkColorCorrection(
         if (!targetColorId || targetColorId === x.color_id) continue;
         if (x.color_id) movedFromColorIds.add(String(x.color_id));
         if (!vCache.has(targetColorId)) {
-          vCache.set(targetColorId, await ensureVariant(client as never, ctxMeta.companyId, plan.itemId, targetColorId));
+          vCache.set(targetColorId, await ensureVariant(client as never, ctxMeta.companyId, plan.itemId, targetColorId, {
+            reactivateInactive: true,
+            tracker: defTracker,
+          }));
         }
         const variantId = vCache.get(targetColorId)!;
         await client.query(
@@ -2501,6 +2645,11 @@ export async function applyItemBulkColorCorrection(
       || (oic && oic !== normCode(postCtx.table.item.dsan))
     );
   });
+  const confirmedRollColors: Record<string, string> = {};
+  for (const r of postCtx.rolls) {
+    if (r.color_id) confirmedRollColors[String(r.id)] = String(r.color_id);
+  }
+  const isAutomatedBatch = Boolean(ctxMeta.isAutomatedBatch);
   const approvedDecision = {
     version: 1,
     itemId: plan.itemId,
@@ -2509,6 +2658,8 @@ export async function applyItemBulkColorCorrection(
     reason: input.reason.trim(),
     approvedFingerprint: postCtx.table.auditFingerprint ?? '',
     approvedRollIds,
+    confirmedRollColors,
+    isAutomatedBatch,
     resolvedConflictKinds: [...new Set([
       ...(plan.itemPatch?.changed ? ['ITEM_IDENTITY_MISMATCH'] : []),
       ...(plan.sharedIsolations.length ? ['SHARED_OR_DUPLICATE_COLOR'] : []),
@@ -2531,6 +2682,7 @@ export async function applyItemBulkColorCorrection(
     itemId: plan.itemId,
     cartelaId: ctxMeta.cartelaId ?? null,
     source: isImportAudit ? 'IMPORT_AUDIT' : 'CARTELA',
+    isAutomatedBatch,
     itemPatch: plan.itemPatch,
     rolls: movedRolls,
     meters: plan.totals.meters,
@@ -2553,6 +2705,9 @@ export async function applyItemBulkColorCorrection(
     addedCartelaColorIds,
     deletedCartelaColors,
     variantChanges: variantChangesLog,
+    createdVariantIds: defTracker.createdVariantIds,
+    reactivatedVariantIds: defTracker.reactivatedVariantIds,
+    createdColorIds: defTracker.createdColorIds,
     createdCategoryIds,
     remainingConflicts: postCtx.table.totals.conflicts,
     remainingConflictDetails,

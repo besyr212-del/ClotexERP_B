@@ -70,6 +70,7 @@ export type CategorySyncOptions = {
   updateStock?: boolean;
   updateCartelas?: boolean;
   userId?: string | null;
+  requestKey?: string;
 };
 
 function norm(value: string): string {
@@ -252,6 +253,7 @@ export async function retargetItemColors(
   cartelaColors: number;
   detached: number;
   operationIds: string[];
+  duplicateOperationIds?: string[];
   preservedBarcodes: number;
   targetColorIds: string[];
   deactivatedVariants?: number;
@@ -262,8 +264,9 @@ export async function retargetItemColors(
   const preserveBarcodes = opts.preserveBarcodes !== false;
   let updated = 0, cartelaColors = 0, detached = 0, preservedBarcodes = 0, deactivatedVariants = 0;
   const operationIds: string[] = [];
+  const duplicateOperationIds: string[] = [];
   const targetColorIds: string[] = [];
-  if (!itemIds.length) return { updated, cartelaColors, detached, operationIds, preservedBarcodes, targetColorIds, deactivatedVariants };
+  if (!itemIds.length) return { updated, cartelaColors, detached, operationIds, duplicateOperationIds, preservedBarcodes, targetColorIds, deactivatedVariants };
 
   const itemSet = new Set(itemIds);
   for (const colorId of colorIds) {
@@ -276,9 +279,11 @@ export async function retargetItemColors(
     )).rows[0];
     if (!cur) continue;
     const oldName = String(cur.name_ar ?? '').trim();
+    const oldCode = String(cur.color_code ?? '').trim();
     const newName = (patch.name !== undefined ? patch.name : String(cur.name_ar ?? '')).trim();
     const newCode = (patch.code !== undefined ? patch.code : String(cur.color_code ?? '')).trim();
     const nameChanged = norm(newName) !== norm(oldName);
+    const codeChanged = norm(newCode) !== norm(oldCode);
 
     const sharing = await listColorSharingItems(client, companyId, colorId);
     const sharedOutside =
@@ -296,27 +301,41 @@ export async function retargetItemColors(
     if (!shared && cur.company_id === companyId && !opts.forceIsolate) {
       const oldNameTr = String(cur.name_tr ?? '').trim();
       const clearNameTr = nameChanged && oldNameTr !== '' && norm(oldNameTr) === norm(oldName);
-      await snapshotHistoricalInvoiceLinesForColor(client, companyId, colorId);
-      await client.query(
-        `UPDATE fabric_colors
-            SET name_ar=$3,
-                name_tr=CASE WHEN $5 THEN '' ELSE name_tr END,
-                color_code=$4,
-                updated_at=now()
-          WHERE id=$1 AND company_id=$2`,
-        [colorId, companyId, newName, newCode || null, clearNameTr],
-      );
-      if (clearNameTr) {
+      const colorChanged = nameChanged || codeChanged || clearNameTr;
+      const opKey = opts.requestKey ? `${opts.requestKey}:color-tr:${colorId}` : `tree-color:${randomUUID()}`;
+      if (opts.requestKey) {
+        const prev = await client.query<{ id: string }>(
+          `SELECT id FROM taxonomy_operations WHERE company_id=$1 AND request_key=$2`,
+          [companyId, opKey],
+        );
+        if (prev.rows.length) {
+          operationIds.push(prev.rows[0].id);
+          duplicateOperationIds.push(prev.rows[0].id);
+          targetColorIds.push(colorId);
+          continue;
+        }
+      }
+      let opId: string | null = null;
+      if (colorChanged) {
+        await snapshotHistoricalInvoiceLinesForColor(client, companyId, colorId);
+        await client.query(
+          `UPDATE fabric_colors
+              SET name_ar=$3,
+                  name_tr=CASE WHEN $5 THEN '' ELSE name_tr END,
+                  color_code=$4,
+                  updated_at=now()
+            WHERE id=$1 AND company_id=$2`,
+          [colorId, companyId, newName, newCode || null, clearNameTr],
+        );
         const { logChange, logOperation } = await import('./fabricTaxonomyService.js');
-        const opKey = opts.requestKey ? `${opts.requestKey}:color-tr:${colorId}` : `tree-color:${randomUUID()}`;
-        const opId = await logOperation(client as never, companyId, 'EDIT_COLOR', opKey, reason.trim() || 'تعديل اسم اللون من الشجرة', opts.userId ?? null);
+        opId = await logOperation(client as never, companyId, 'EDIT_COLOR', opKey, reason.trim() || 'تعديل اللون من الشجرة', opts.userId ?? null);
         await logChange(
           client as never,
           opId,
           'color',
           colorId,
-          { name_ar: oldName, name_tr: oldNameTr, color_code: cur.color_code ?? null },
-          { name_ar: newName, name_tr: '', color_code: newCode || null },
+          { name_ar: cur.name_ar ?? null, name_tr: cur.name_tr ?? null, color_code: cur.color_code ?? null },
+          { name_ar: newName, name_tr: clearNameTr ? '' : (cur.name_tr ?? null), color_code: newCode || null },
         );
         operationIds.push(opId);
       }
@@ -331,14 +350,21 @@ export async function retargetItemColors(
         );
         cartelaColors += synced.updated;
         preservedBarcodes += synced.preservedBarcodes;
+        if (opId && synced.changes.length) {
+          await client.query(
+            `UPDATE taxonomy_operations SET summary = COALESCE(summary, '{}'::jsonb) || $2::jsonb WHERE id=$1 AND company_id=$3`,
+            [opId, JSON.stringify({ cartelaChanges: synced.changes }), companyId],
+          );
+        }
       }
       targetColorIds.push(colorId);
-      updated += 1;
+      if (colorChanged || opts.updateCartelaText) updated += 1;
       continue;
     }
 
     // مشترك: لون هدف فعّال معزول لهذه الخامة (أو جديد عند التداخل مع خامات أخرى)
     let targetId: string;
+    let colorCreated = false;
     if (itemIds.length === 1) {
       const isolated = await resolveIsolatedColorForItem(client, {
         companyId,
@@ -354,6 +380,7 @@ export async function retargetItemColors(
         matchCodeAsCommercial: false,
       });
       targetId = isolated.id!;
+      colorCreated = isolated.created;
     } else {
       await acquireTaxonomyLock(client, `color|${companyId}|${norm(newName)}|${norm(newCode)}`);
       const target = (await client.query<{ id: string; is_active: boolean }>(
@@ -371,12 +398,18 @@ export async function retargetItemColors(
       if (target && !target.is_active && opts.reactivateInactive) {
         await client.query(`UPDATE fabric_colors SET is_active=true, updated_at=now() WHERE id=$1 AND company_id=$2`, [target.id, companyId]);
       }
-      targetId = target?.id ?? (await client.query<{ id: string }>(
-        `INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,hex_color,is_active)
-         VALUES ($1,$2,$3,$4,$5,true) RETURNING id`,
-        [companyId, newName, nameChanged ? '' : String(cur.name_tr ?? ''), newCode || null, cur.hex_color],
-      )).rows[0].id;
+      if (target?.id) {
+        targetId = target.id;
+      } else {
+        targetId = (await client.query<{ id: string }>(
+          `INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,hex_color,is_active)
+           VALUES ($1,$2,$3,$4,$5,true) RETURNING id`,
+          [companyId, newName, nameChanged ? '' : String(cur.name_tr ?? ''), newCode || null, cur.hex_color],
+        )).rows[0].id;
+        colorCreated = true;
+      }
     }
+    let colorCreatedAttached = false;
     for (const itemId of itemIds) {
       if (opts.migrateVariants) {
         const srcVars = (await client.query<{ id: string; width_cm: string | null; gsm: string | null }>(
@@ -398,6 +431,8 @@ export async function retargetItemColors(
       )).rows.map((r) => r.id);
       let opId: string | null = null;
       let isDupOp = false;
+      const itemTracker = { createdVariantIds: [] as string[], reactivatedVariantIds: [] as string[] };
+      const itemCreatedColorIds = colorCreated && !colorCreatedAttached ? [targetId] : [];
       if (rolls.length) {
         const rl = await applyRelink(client as never, {
           companyId,
@@ -410,9 +445,11 @@ export async function retargetItemColors(
           opType: 'TREE_EDIT_DETACH',
           allowStageCrossing: true,
           reactivateInactive: opts.reactivateInactive,
+          createdColorIds: itemCreatedColorIds,
         });
         opId = rl.operationId;
         isDupOp = Boolean(rl.duplicate);
+        if (itemCreatedColorIds.length) colorCreatedAttached = true;
         operationIds.push(rl.operationId);
         if (!isDupOp) detached += rolls.length;
       } else {
@@ -422,7 +459,10 @@ export async function retargetItemColors(
           [companyId, itemId, colorId],
         );
         if (hasVar.rows.length) {
-          await ensureVariant(client as never, companyId, itemId, targetId, { reactivateInactive: opts.reactivateInactive });
+          await ensureVariant(client as never, companyId, itemId, targetId, {
+            reactivateInactive: opts.reactivateInactive,
+            tracker: itemTracker,
+          });
         }
       }
       const synced = isDupOp
@@ -465,6 +505,7 @@ export async function retargetItemColors(
         }
       }
 
+      const emptyCreatedColors = !opId && colorCreated && !colorCreatedAttached ? [targetId] : [];
       if (!isDupOp && opId && (synced.changes.length || variantChanges.length)) {
         const patchSummary = JSON.stringify({
           ...(synced.changes.length ? { cartelaChanges: synced.changes } : {}),
@@ -474,7 +515,8 @@ export async function retargetItemColors(
           `UPDATE taxonomy_operations SET summary = COALESCE(summary, '{}'::jsonb) || $2::jsonb WHERE id=$1 AND company_id=$3`,
           [opId, patchSummary, companyId],
         );
-      } else if (!opId && (synced.changes.length || variantChanges.length)) {
+      } else if (!opId && (synced.changes.length || variantChanges.length || itemTracker.createdVariantIds.length || itemTracker.reactivatedVariantIds.length || emptyCreatedColors.length)) {
+        if (emptyCreatedColors.length) colorCreatedAttached = true;
         const emptyKey = opts.requestKey ? `${opts.requestKey}:${itemId}:${colorId}:empty` : `tree-edit:${randomUUID()}`;
         const prev = await client.query<{ id: string }>(`SELECT id FROM taxonomy_operations WHERE company_id=$1 AND request_key=$2`, [companyId, emptyKey]);
         if (prev.rows.length) {
@@ -489,6 +531,9 @@ export async function retargetItemColors(
             targetColorId: targetId,
             ...(synced.changes.length ? { cartelaChanges: synced.changes } : {}),
             ...(variantChanges.length ? { variantChanges } : {}),
+            ...(itemTracker.createdVariantIds.length ? { createdVariantIds: itemTracker.createdVariantIds } : {}),
+            ...(itemTracker.reactivatedVariantIds.length ? { reactivatedVariantIds: itemTracker.reactivatedVariantIds } : {}),
+            ...(emptyCreatedColors.length ? { createdColorIds: emptyCreatedColors } : {}),
           };
           const insOp = await client.query<{ id: string }>(
             `INSERT INTO taxonomy_operations(company_id,op_type,request_key,reason,user_id,summary)
@@ -502,13 +547,72 @@ export async function retargetItemColors(
     targetColorIds.push(targetId);
     updated += 1;
   }
-  return { updated, cartelaColors, detached, operationIds, preservedBarcodes, targetColorIds, deactivatedVariants };
+  return { updated, cartelaColors, detached, operationIds, duplicateOperationIds, preservedBarcodes, targetColorIds, deactivatedVariants };
 }
 
 function stageCond(alias: string, stage: string | null | undefined): string {
   if (stage === 'RAW') return `${alias}.fabric_stage = 'RAW'`;
   if (stage === 'FINISHED') return `${alias}.fabric_stage IS DISTINCT FROM 'RAW'`;
   return 'TRUE';
+}
+
+/**
+ * يربط تعديل عقدة الشجرة وتحديث نص الكارتيلة بالعمليات الناتجة عنه، حتى يعيد التراجع (undoOperation)
+ * اللون والشجرة والكارتيلة معاً ذرياً أو يرفض بأمان بلا تغيير جزئي.
+ * اسم اللون الواحد قد يحمل عدة أكواد فينتج عدة عمليات: تُسجَّل كمجموعة واحدة (treeEditGroup) تُتراجَع معاً،
+ * والأولى فيها تحمل تغيير الشجرة ونص الكارتيلة لأنه آخر ما كُتب. الترتيب معكوس عن التنفيذ: العملية التي أنشأت
+ * اللون الجديد تُتراجَع أخيراً بعد أن تتركه بقية العمليات، وإلا بقي اللون ومتغيره يتيمين.
+ */
+async function attachTreeAndCartelaChangesToOps(
+  client: PoolClient,
+  companyId: string,
+  freshOpIds: string[],
+  before: CatSnapshot,
+  after: CatSnapshot,
+  cartelaChanges: CartelaColorChange[],
+): Promise<void> {
+  if (!freshOpIds.length) return;
+  const opsRes = await client.query<{ id: string; op_type: string; summary: Record<string, unknown> | null }>(
+    `SELECT id, op_type, summary FROM taxonomy_operations WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`,
+    [companyId, freshOpIds],
+  );
+  const ordered = freshOpIds.map((id) => opsRes.rows.find((r) => r.id === id)).filter((r) => r !== undefined);
+  const op = ordered.find((r) => r.op_type === 'EDIT_COLOR') ?? ordered[ordered.length - 1];
+  if (!op) return;
+  if (ordered.length > 1) {
+    const group = [op.id, ...ordered.filter((r) => r.id !== op.id).map((r) => r.id).reverse()];
+    await client.query(
+      `UPDATE taxonomy_operations SET summary = COALESCE(summary, '{}'::jsonb) || $2::jsonb WHERE company_id=$1 AND id = ANY($3::uuid[])`,
+      [companyId, JSON.stringify({ treeEditGroup: group }), group],
+    );
+  }
+  const catBefore: Record<string, unknown> = {};
+  const catAfter: Record<string, unknown> = {};
+  if ((before.name ?? null) !== (after.name ?? null)) {
+    catBefore.name = before.name ?? null;
+    catAfter.name = after.name ?? null;
+  }
+  if ((before.code ?? null) !== (after.code ?? null)) {
+    catBefore.code = before.code ?? null;
+    catAfter.code = after.code ?? null;
+  }
+  if (Object.keys(catBefore).length) {
+    const existsCat = await client.query(
+      `SELECT 1 FROM taxonomy_operation_changes WHERE operation_id=$1 AND entity_type='category' AND entity_id=$2 LIMIT 1`,
+      [op.id, before.id],
+    );
+    if (!existsCat.rows.length) {
+      const { logChange } = await import('./fabricTaxonomyService.js');
+      await logChange(client as never, op.id, 'category', before.id, catBefore, catAfter);
+    }
+  }
+  const existingCc = Array.isArray(op.summary?.cartelaChanges) ? op.summary!.cartelaChanges : [];
+  if (cartelaChanges.length) {
+    await client.query(
+      `UPDATE taxonomy_operations SET summary = COALESCE(summary, '{}'::jsonb) || $2::jsonb WHERE id=$1 AND company_id=$3`,
+      [op.id, JSON.stringify({ cartelaChanges: [...existingCc, ...cartelaChanges] }), companyId],
+    );
+  }
 }
 
 export async function syncCategoryUpdateToMasterData(
@@ -625,6 +729,8 @@ export async function syncCategoryUpdateToMasterData(
               AND ${stageCond('fi', nodeStage)}${itemFilter}`,
           itemParams,
         )).rows.map((r) => r.id);
+        let freshOpIds: string[] = [];
+        let allDup = false;
         if (updateStock && ids.length) {
           const cols = (await client.query<{ id: string }>(
             `SELECT DISTINCT x.color_id AS id
@@ -645,13 +751,23 @@ export async function syncCategoryUpdateToMasterData(
           const r2 = await retargetItemColors(
             client, companyId, ids, cols, { name: newColorName },
             `تعديل اسم لون بالشجرة: ${oldColorName} → ${newColorName}`,
-            { preserveBarcodes, targetCartelaIds: opts.targetCartelaIds, userId: opts.userId, updateCartelaText: false },
+            {
+              preserveBarcodes,
+              targetCartelaIds: opts.targetCartelaIds,
+              userId: opts.userId,
+              updateCartelaText: false,
+              requestKey: opts.requestKey,
+            },
           );
           colorsUpdated = r2.updated;
           detachedRolls += r2.detached;
           detachOperationIds.push(...r2.operationIds);
+          const dupSet = new Set(r2.duplicateOperationIds ?? []);
+          freshOpIds = r2.operationIds.filter((id) => !dupSet.has(id));
+          allDup = r2.operationIds.length > 0 && freshOpIds.length === 0;
         }
-        if (updateCartelas && ids.length) {
+        let ccChanges: CartelaColorChange[] = [];
+        if (updateCartelas && ids.length && !allDup) {
           const cs = await syncCartelaColorRows(
             client, companyId, ids,
             { oldName: oldColorName },
@@ -659,7 +775,9 @@ export async function syncCategoryUpdateToMasterData(
             { preserveBarcodes: true, targetCartelaIds: opts.targetCartelaIds },
           );
           cartelaColorsUpdated += cs.updated;
+          ccChanges = cs.changes;
         }
+        await attachTreeAndCartelaChangesToOps(client, companyId, freshOpIds, before, after, ccChanges);
       }
     }
   }
@@ -691,6 +809,8 @@ export async function syncCategoryUpdateToMasterData(
               AND ${stageCond('fi', nodeStage)}${itemFilter}`,
           itemParams,
         )).rows.map((r) => r.id);
+        let freshOpIds: string[] = [];
+        let allDup = false;
         if (updateStock && ids.length) {
           const cols = (await client.query<{ id: string }>(
             `SELECT DISTINCT x.color_id AS id
@@ -712,14 +832,24 @@ export async function syncCategoryUpdateToMasterData(
           const r3 = await retargetItemColors(
             client, companyId, ids, cols, { code: newColorCode },
             `تعديل كود لون بالشجرة: ${cName} ${oldColorCode} → ${newColorCode}`,
-            { preserveBarcodes, targetCartelaIds: opts.targetCartelaIds, userId: opts.userId, updateCartelaText: false },
+            {
+              preserveBarcodes,
+              targetCartelaIds: opts.targetCartelaIds,
+              userId: opts.userId,
+              updateCartelaText: false,
+              requestKey: opts.requestKey,
+            },
           );
           colorsUpdated = r3.updated;
           detachedRolls += r3.detached;
           detachOperationIds.push(...r3.operationIds);
+          const dupSet = new Set(r3.duplicateOperationIds ?? []);
+          freshOpIds = r3.operationIds.filter((id) => !dupSet.has(id));
+          allDup = r3.operationIds.length > 0 && freshOpIds.length === 0;
         }
         // إصلاح G-04: فلتر name_ar إلزامي حتى لا نمسّ لوناً آخر يشترك بالكود نفسه، والباركود محفوظ افتراضياً!
-        if (updateCartelas && ids.length) {
+        let ccChanges: CartelaColorChange[] = [];
+        if (updateCartelas && ids.length && !allDup) {
           const cs = await syncCartelaColorRows(
             client, companyId, ids,
             { oldName: cName, oldCode: oldColorCode },
@@ -728,7 +858,9 @@ export async function syncCategoryUpdateToMasterData(
           );
           cartelaColorsUpdated += cs.updated;
           preservedBarcodes += cs.preservedBarcodes;
+          ccChanges = cs.changes;
         }
+        await attachTreeAndCartelaChangesToOps(client, companyId, freshOpIds, before, after, ccChanges);
       }
     }
   }

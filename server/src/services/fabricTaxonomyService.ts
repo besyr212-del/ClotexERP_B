@@ -112,12 +112,33 @@ export async function previewRelink(db: Db, input: Pick<RelinkInput, 'companyId'
   };
 }
 
+export interface DefinitionTracker {
+  createdVariantIds: string[];
+  reactivatedVariantIds: string[];
+  createdColorIds: string[];
+}
+
+export function createDefinitionTracker(): DefinitionTracker {
+  return { createdVariantIds: [], reactivatedVariantIds: [], createdColorIds: [] };
+}
+
+function pushUnique(arr: string[] | undefined, id: string | null | undefined) {
+  if (!arr || !id) return;
+  const s = String(id);
+  if (!arr.includes(s)) arr.push(s);
+}
+
 export async function ensureVariant(
   db: Db,
   companyId: string,
   itemId: string,
   colorId: string,
-  opts: { widthCm?: number | null; gsm?: number | null; reactivateInactive?: boolean } = {},
+  opts: {
+    widthCm?: number | null;
+    gsm?: number | null;
+    reactivateInactive?: boolean;
+    tracker?: Partial<DefinitionTracker>;
+  } = {},
 ): Promise<string> {
   const widthCm = opts.widthCm ?? null;
   const gsm = opts.gsm ?? null;
@@ -136,6 +157,7 @@ export async function ensureVariant(
       throw err('يوجد تعريف خامة-لون معطّل — لا يُعاد استخدامه تلقائياً دون قرار صريح بإعادة تفعيله', 'CONFLICT');
     }
     await db.query(`UPDATE fabric_item_variants SET is_active=true, updated_at=now() WHERE id=$1 AND company_id=$2`, [ex.rows[0].id, companyId]);
+    pushUnique(opts.tracker?.reactivatedVariantIds, ex.rows[0].id);
     return ex.rows[0].id;
   }
   const info = await db.query(
@@ -152,6 +174,7 @@ export async function ensureVariant(
         [companyId, itemId, colorId, widthCm, gsm, code],
       );
       await db.query('RELEASE SAVEPOINT tax_variant');
+      pushUnique(opts.tracker?.createdVariantIds, ins.rows[0].id);
       return ins.rows[0].id;
     } catch (e) {
       await db.query('ROLLBACK TO SAVEPOINT tax_variant');
@@ -163,7 +186,7 @@ export async function ensureVariant(
 }
 
 /** تنفيذ إعادة الربط داخل معاملة يملكها المستدعي (أو يفتحها withTx). */
-export async function applyRelink(client: Db, input: RelinkInput) {
+export async function applyRelink(client: Db, input: RelinkInput & { createdColorIds?: string[]; reactivatedColorIds?: string[] }) {
   if (!input.reason?.trim()) throw err('سبب العملية مطلوب');
   if (!input.requestKey?.trim()) throw err('مفتاح الطلب مطلوب');
   const dup = await client.query(
@@ -191,12 +214,21 @@ export async function applyRelink(client: Db, input: RelinkInput) {
   const opId = op.rows[0].id as string;
   await snapshotHistoricalInvoiceLinesForRolls(client, input.companyId, todo.map((x) => x.id));
   const variantCache = new Map<string, string | null>();
+  const tracker = createDefinitionTracker();
+  for (const cid of input.createdColorIds ?? []) pushUnique(tracker.createdColorIds, cid);
   let meters = 0, kg = 0;
   await withScopedBulkGuard(client, async () => {
   for (const x of todo) {
     const colorId: string | null = input.targetColorId || x.color_id;
     const vk = String(colorId);
-    if (!variantCache.has(vk)) variantCache.set(vk, colorId ? await ensureVariant(client, input.companyId, input.targetItemId, colorId, { reactivateInactive: input.reactivateInactive }) : null);
+    if (!variantCache.has(vk)) {
+      variantCache.set(vk, colorId
+        ? await ensureVariant(client, input.companyId, input.targetItemId, colorId, {
+            reactivateInactive: input.reactivateInactive,
+            tracker,
+          })
+        : null);
+    }
     const variantId = variantCache.get(vk) ?? null;
     await client.query(
       `INSERT INTO taxonomy_operation_rolls(operation_id,roll_id,barcode,before_item_id,before_color_id,before_variant_id,after_item_id,after_color_id,after_variant_id)
@@ -210,14 +242,44 @@ export async function applyRelink(client: Db, input: RelinkInput) {
     if (x.entry_basis === 'WEIGHT') kg += Number(x.length_m) || 0; else meters += Number(x.length_m) || 0;
   }
   });
-  const summary = { rolls: todo.length, alreadyCorrect: rolls.rows.length - todo.length, meters, kg,
-    targetItemId: input.targetItemId, targetColorId: input.targetColorId ?? null };
+  const summary = {
+    rolls: todo.length,
+    alreadyCorrect: rolls.rows.length - todo.length,
+    meters,
+    kg,
+    targetItemId: input.targetItemId,
+    targetColorId: input.targetColorId ?? null,
+    ...(tracker.createdVariantIds.length ? { createdVariantIds: tracker.createdVariantIds } : {}),
+    ...(tracker.reactivatedVariantIds.length ? { reactivatedVariantIds: tracker.reactivatedVariantIds } : {}),
+    ...(tracker.createdColorIds.length ? { createdColorIds: tracker.createdColorIds } : {}),
+  };
   await client.query(`UPDATE taxonomy_operations SET summary=$2::jsonb WHERE id=$1`, [opId, JSON.stringify(summary)]);
   return { operationId: opId, duplicate: false, summary };
 }
 
 /** تراجع آمن: يُرفض إن تغيّر ربط أي توب بعد العملية (عملية لاحقة أو تعديل يدوي). */
+/**
+ * التراجع عن عملية تصنيف. إذا كانت جزءاً من تعديل شجرة واحد أنتج عدة عمليات (treeEditGroup) تُتراجَع المجموعة كلها
+ * داخل معاملة المستدعي؛ أي تعارض في إحداها يُلغي الكل فلا يبقى تراجع جزئي.
+ */
 export async function undoOperation(client: Db, companyId: string, operationId: string, userId: string | null) {
+  const head = await client.query(
+    `SELECT status, summary->'treeEditGroup' AS grp FROM taxonomy_operations WHERE id=$1 AND company_id=$2`, [operationId, companyId]);
+  const group = Array.isArray(head.rows[0]?.grp) ? (head.rows[0].grp as unknown[]).map(String) : [];
+  if (head.rows[0]?.status !== 'APPLIED' || group.length < 2 || !group.includes(operationId)) {
+    return { ...(await undoSingleOperation(client, companyId, operationId, userId)), operationIds: [operationId] };
+  }
+  let rolls = 0;
+  let changes = 0;
+  for (const id of group) {
+    const res = await undoSingleOperation(client, companyId, id, userId);
+    rolls += res.rolls;
+    changes += res.changes;
+  }
+  return { operationId, rolls, changes, operationIds: group };
+}
+
+async function undoSingleOperation(client: Db, companyId: string, operationId: string, userId: string | null) {
   const op = await client.query(
     `SELECT id, op_type, status, summary FROM taxonomy_operations WHERE id=$1 AND company_id=$2 FOR UPDATE`, [operationId, companyId]);
   if (!op.rows.length) throw err('العملية غير موجودة', 'NOT_FOUND');
@@ -370,9 +432,19 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
   const createdCatIds = Array.isArray((op.rows[0].summary as any)?.createdCategoryIds)
     ? ((op.rows[0].summary as any).createdCategoryIds as string[])
     : [];
+  const createdVariantIds = Array.isArray((op.rows[0].summary as any)?.createdVariantIds)
+    ? ((op.rows[0].summary as any).createdVariantIds as string[])
+    : [];
+  const reactivatedVariantIds = Array.isArray((op.rows[0].summary as any)?.reactivatedVariantIds)
+    ? ((op.rows[0].summary as any).reactivatedVariantIds as string[])
+    : [];
+  const createdColorIds = Array.isArray((op.rows[0].summary as any)?.createdColorIds)
+    ? ((op.rows[0].summary as any).createdColorIds as string[])
+    : [];
   const excludedCartelaPrev = Array.isArray((op.rows[0].summary as any)?.excludedCartelaPrevApproved)
     ? ((op.rows[0].summary as any).excludedCartelaPrevApproved as Array<{ cartelaId: string; approved: boolean }>)
     : [];
+  let cleanedDefinitions = 0;
   await withScopedBulkGuard(client, async () => {
     if (addedCc.length) {
       await client.query("SET LOCAL app.cartela_undo = 'on'");
@@ -464,6 +536,69 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
         `UPDATE fabric_rolls SET item_id=$1,color_id=$2,variant_id=$3 WHERE id=$4 AND company_id=$5`,
         [x.before_item_id, x.before_color_id, x.before_variant_id, x.roll_id, companyId]);
     }
+    // 1) إعادة تعطيل المتغيرات التي فعّلتها هذه العملية فقط إن لم تعد مستعملة بأي جدول
+    const handledVarIds = new Set(variantChanges.map((v) => String(v.id)));
+    for (const vid of [...new Set(reactivatedVariantIds)]) {
+      if (!vid || handledVarIds.has(String(vid))) continue;
+      const usedVar = await client.query(
+        `SELECT 1 FROM fabric_rolls WHERE variant_id=$1
+         UNION ALL SELECT 1 FROM cartela_labels WHERE fabric_variant_id=$1
+         UNION ALL SELECT 1 FROM purchase_import_rows WHERE matched_variant_id=$1
+         UNION ALL SELECT 1 FROM purchase_invoice_lines WHERE variant_id=$1
+         UNION ALL SELECT 1 FROM sales_invoice_lines WHERE variant_id=$1
+         LIMIT 1`,
+        [vid],
+      );
+      if (!usedVar.rows.length) {
+        const up = await client.query(
+          `UPDATE fabric_item_variants SET is_active=false, updated_at=now() WHERE id=$1 AND company_id=$2 AND is_active=true`,
+          [vid, companyId],
+        );
+        cleanedDefinitions += Number(up.rowCount ?? 0);
+      }
+    }
+    // 2) إزالة المتغيرات التي أنشأتها هذه العملية فقط إن لم يستعملها أي جدول آخر
+    for (const vid of [...new Set(createdVariantIds)].reverse()) {
+      if (!vid) continue;
+      const usedVar = await client.query(
+        `SELECT 1 FROM fabric_rolls WHERE variant_id=$1
+         UNION ALL SELECT 1 FROM cartela_labels WHERE fabric_variant_id=$1
+         UNION ALL SELECT 1 FROM purchase_import_rows WHERE matched_variant_id=$1
+         UNION ALL SELECT 1 FROM purchase_invoice_lines WHERE variant_id=$1
+         UNION ALL SELECT 1 FROM sales_invoice_lines WHERE variant_id=$1
+         LIMIT 1`,
+        [vid],
+      );
+      if (!usedVar.rows.length) {
+        const del = await client.query(
+          `DELETE FROM fabric_item_variants WHERE id=$1 AND company_id=$2`,
+          [vid, companyId],
+        );
+        cleanedDefinitions += Number(del.rowCount ?? 0);
+      }
+    }
+    // 3) إزالة الألوان التي أنشأتها هذه العملية فقط إن لم يستعملها أي جدول آخر (بعد حذف متغيراتها الفارغة)
+    for (const cid of [...new Set(createdColorIds)].reverse()) {
+      if (!cid) continue;
+      const usedCol = await client.query(
+        `SELECT 1 FROM fabric_rolls WHERE color_id=$1
+         UNION ALL SELECT 1 FROM fabric_item_variants WHERE color_id=$1
+         UNION ALL SELECT 1 FROM cartela_label_colors WHERE fabric_color_id=$1
+         UNION ALL SELECT 1 FROM admin_cost_rates WHERE color_id=$1
+         UNION ALL SELECT 1 FROM external_job_lines WHERE sent_color_id=$1 OR new_color_id=$1
+         UNION ALL SELECT 1 FROM purchase_import_rows WHERE matched_color_id=$1
+         UNION ALL SELECT 1 FROM yarn_lots WHERE color_id=$1
+         LIMIT 1`,
+        [cid],
+      );
+      if (!usedCol.rows.length) {
+        const del = await client.query(
+          `DELETE FROM fabric_colors WHERE id=$1 AND company_id=$2`,
+          [cid, companyId],
+        );
+        cleanedDefinitions += Number(del.rowCount ?? 0);
+      }
+    }
     for (const cid of [...createdCatIds].reverse()) {
       const hasChild = await client.query(`SELECT 1 FROM fabric_categories WHERE company_id=$1 AND parent_id=$2 LIMIT 1`, [companyId, cid]);
       if (!hasChild.rows.length) {
@@ -480,7 +615,7 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
     }
   });
   await client.query(`UPDATE taxonomy_operations SET status='UNDONE', undone_at=now(), undone_by=$2 WHERE id=$1`, [operationId, userId]);
-  return { operationId, rolls: rows.rows.length, changes: changes.length + variantChanges.length + cartelaHeaderChanges.length + addedCc.length + deletedCc.length + createdCatIds.length };
+  return { operationId, rolls: rows.rows.length, changes: changes.length + variantChanges.length + cartelaHeaderChanges.length + addedCc.length + deletedCc.length + createdCatIds.length + cleanedDefinitions };
 }
 
 export async function listOperations(db: Db, companyId: string, limit = 100) {

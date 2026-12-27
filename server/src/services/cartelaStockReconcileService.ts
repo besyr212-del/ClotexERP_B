@@ -1055,6 +1055,16 @@ export async function resolveReconcile(
   throw new ReconcileError('إجراء غير معروف', 'VALIDATION');
 }
 
+/** تراجع عن عمليات الألوان التابعة لإجراء مطابقة؛ التراجع عن عملية ضمن مجموعة يتراجع عن أخواتها فلا تُكرَّر. */
+async function undoDetachOps(client: PoolClient, ctx: { companyId: string; userId: string | null }, ids: string[] | undefined) {
+  const undone = new Set<string>();
+  for (const id of ids ?? []) {
+    if (undone.has(id)) continue;
+    const res = await undoOperation(client as never, ctx.companyId, id, ctx.userId);
+    for (const doneId of res.operationIds) undone.add(doneId);
+  }
+}
+
 /** تراجع آمن عن إجراء مطابقة (يشمل ADOPT_CARTELA وMANUAL_EDIT وSWAP_CODES). */
 export async function undoReconcileAction(client: PoolClient, ctx: { companyId: string; userId: string | null; cartelaId: string }, actionId: string) {
   const a = (await client.query<{ id: string; action: string; status: string; taxonomy_operation_id: string | null; before_state: any; after_state: any }>(
@@ -1075,7 +1085,7 @@ export async function undoReconcileAction(client: PoolClient, ctx: { companyId: 
   if (a.taxonomy_operation_id) await undoOperation(client as never, ctx.companyId, a.taxonomy_operation_id, ctx.userId);
   if (a.action === 'MANUAL_EDIT') {
     const bs = a.before_state as { detachOps?: string[] };
-    for (const id of bs?.detachOps ?? []) await undoOperation(client as never, ctx.companyId, id, ctx.userId);
+    await undoDetachOps(client, ctx, bs?.detachOps);
   }
   if (a.action === 'ADOPT_CARTELA') {
     const bs = a.before_state as { cartelaColorId?: string; previousFabricColorId?: string | null };
@@ -1111,8 +1121,9 @@ export async function undoReconcileAction(client: PoolClient, ctx: { companyId: 
         );
       }
     }
+    // قبل إعادة العقدة: عمليات اللون تحمل تغيير الشجرة والكارتيلة وتتحقق من بقائهما كما تركتهما
+    await undoDetachOps(client, ctx, b.detachOps);
     await client.query(`UPDATE fabric_categories SET name=$3, code=$4, updated_at=now() WHERE id=$1 AND company_id=$2`, [b.node, ctx.companyId, b.name, b.code]);
-    for (const id of b.detachOps ?? []) await undoOperation(client as never, ctx.companyId, id, ctx.userId);
     for (const m of b.masters ?? []) await client.query(`UPDATE fabric_colors SET name_ar=$3, color_code=$4, updated_at=now() WHERE id=$1 AND company_id=$2`, [m.id, ctx.companyId, m.name_ar, m.color_code]);
     await withScopedBulkGuard(client, async () => {
       for (const c of b.cartelaColors ?? []) {

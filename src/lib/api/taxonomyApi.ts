@@ -222,7 +222,7 @@ export interface ImportAuditItemSummary {
   conflictLabels: string[];
   reasonCodes?: ImportAuditReasonCode[];
   reasonLabels?: string[];
-  manualCorrectionInfo?: { opId: string; opType: string; at: string; userName: string; reason: string } | null;
+  manualCorrectionInfo?: { opId: string; opType: string; at: string; userName: string; reason: string; displayOnly?: boolean } | null;
   auditStatus: ImportAuditStatus;
   auditStatusLabel: string;
   canBatchCorrect: boolean;
@@ -246,7 +246,7 @@ export interface ImportAuditDetailColorRow {
   reasonText: string;
   isShared: boolean;
   isEmpty: boolean;
-  manualCorrection: { opId: string; opType: string; at: string; userName: string; reason: string } | null;
+  manualCorrection: { opId: string; opType: string; at: string; userName: string; reason: string; displayOnly?: boolean } | null;
 }
 
 export interface ImportAuditItemDetailsResult {
