@@ -531,7 +531,7 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
     const q = req.query as Record<string, string>;
     const page = Math.max(1, parseInt(q.page) || 1); const pageSize = exportAll ? 20000 : Math.min(200, Math.max(1, parseInt(q.pageSize) || 50));
     const conds = ['e.company_id=$1']; const params: unknown[] = [req.user!.companyId];
-    const add = (sql: string, v: unknown) => { params.push(v); conds.push(sql.replace('?', '$' + params.length)); };
+    const add = (sql: string, v: unknown) => { params.push(v); conds.push(sql.replaceAll('?', '$' + params.length)); };
     const uuid = /^[0-9a-f-]{36}$/i;
     if (q.barcode?.trim()) add('e.barcode ILIKE ?', '%' + q.barcode.trim() + '%');
     if (q.rollId && uuid.test(q.rollId)) add('e.roll_id=?', q.rollId);

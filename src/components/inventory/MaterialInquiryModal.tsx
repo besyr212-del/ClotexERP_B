@@ -10,7 +10,13 @@ import { ApiRequestError } from '../../lib/api/client';
 import { lookupCartelaScan, type CartelaColorLookupResult } from '../../lib/api/cartelaColorApi';
 import { scanCartelaCopy, type ScannedCopy } from '../../lib/api/cartelaCustodyApi';
 import { InventoryPrintOptionsModal, type InventoryPrintContext } from './InventoryPrintOptionsModal';
-import { summarizeRollAvailability, type RollAvailabilitySummary } from '../../lib/inventory/rollAvailability';
+import {
+  canIncludeMissingRollInBalance,
+  getRollWeightKg,
+  isRollHeld,
+  summarizeRollAvailability,
+  type RollAvailabilitySummary,
+} from '../../lib/inventory/rollAvailability';
 import { ClassificationFilter, EMPTY_CLASS_FILTER, type ClassFilter } from './ClassificationFilter';
 import { ColorInventoryStickersModal } from './ColorInventoryStickersModal';
 import { usePermissions } from '../../hooks/usePermissions';
@@ -20,7 +26,15 @@ type Props = {
   onClose: () => void;
 };
 
-type Bucket = { key: string; label: string; rollCount: number; totalMeters: number; av: RollAvailabilitySummary };
+type WeightFlags = { hasWeight: boolean; hasUnrecordedWeight: boolean };
+type Bucket = {
+  key: string;
+  label: string;
+  rollCount: number;
+  totalMeters: number;
+  av: RollAvailabilitySummary;
+  wf: { physical: WeightFlags; reserved: WeightFlags; available: WeightFlags };
+};
 
 /** حد عرض للحفاظ على سرعة ووضوح البطاقة عند بحث واسع (مثل اسم لون يطابق عشرات الخامات). */
 const MAX_GROUPS_SHOWN = 12;
@@ -35,16 +49,27 @@ type MaterialGroup = {
   byColor: Bucket[];
   rolls: FabricRollDto[];
   av: RollAvailabilitySummary;
+  wf: { physical: WeightFlags; reserved: WeightFlags; available: WeightFlags };
 };
 
 /** أمتار فعلية فقط: الأتواب المُدخلة بالوزن لا تُحتسب أمتاراً (طولها مشتق). */
 const rollMeters = (roll: FabricRollDto) => (roll.entry_basis === 'WEIGHT' ? 0 : Number.parseFloat(roll.length_m ?? '0') || 0);
 
-/** وزن التوب المُدخل بالوزن بالكيلو (بلا تحويل إلى متر). */
-const rollWeightKg = (roll: FabricRollDto) => {
-  const raw = roll.actual_weight_kg ?? roll.calculated_weight_kg ?? (roll.entry_basis === 'WEIGHT' ? roll.length_m : null);
-  return Number.parseFloat(String(raw ?? '0')) || 0;
-};
+function computeWeightFlags(rolls: FabricRollDto[]): { physical: WeightFlags; reserved: WeightFlags; available: WeightFlags } {
+  const mk = (): WeightFlags => ({ hasWeight: false, hasUnrecordedWeight: false });
+  const out = { physical: mk(), reserved: mk(), available: mk() };
+  for (const r of rolls) {
+    if ((r.status !== 'AVAILABLE' && r.status !== 'RESERVED') || isRollHeld(r)) continue;
+    if (r.entry_basis !== 'WEIGHT') continue;
+    const unrecorded = getRollWeightKg(r) === null;
+    const keys: Array<'physical' | 'reserved' | 'available'> = r.status === 'RESERVED' ? ['physical', 'reserved'] : ['physical', 'available'];
+    for (const k of keys) {
+      out[k].hasWeight = true;
+      if (unrecorded) out[k].hasUnrecordedWeight = true;
+    }
+  }
+  return out;
+}
 
 function buildBuckets(rolls: FabricRollDto[], pick: (roll: FabricRollDto) => string): Bucket[] {
   const groups = new Map<string, FabricRollDto[]>();
@@ -55,7 +80,12 @@ function buildBuckets(rolls: FabricRollDto[], pick: (roll: FabricRollDto) => str
     groups.set(label, list);
   }
   const out: Bucket[] = [...groups.entries()].map(([label, list]) => ({
-    key: label, label, rollCount: list.length, totalMeters: list.reduce((a, x) => a + rollMeters(x), 0), av: summarizeRollAvailability(list),
+    key: label,
+    label,
+    rollCount: list.length,
+    totalMeters: list.reduce((a, x) => a + rollMeters(x), 0),
+    av: summarizeRollAvailability(list),
+    wf: computeWeightFlags(list),
   }));
   return out.sort(
     (a, b) =>
@@ -64,13 +94,40 @@ function buildBuckets(rolls: FabricRollDto[], pick: (roll: FabricRollDto) => str
   );
 }
 
-/** عرض المتر والكيلو منفصلَين دائماً بلا أي تحويل بينهما. */
-const qty = (m: number, kg: number) => {
+/** عرض المتر والكيلو منفصلَين دائماً بلا أي تحويل بينهما (ولا يُستعمل length_m ككيلو أبداً). */
+const qty = (m: number, kg: number, wf?: WeightFlags) => {
   const parts: string[] = [];
   if (m > 0) parts.push(`${m.toFixed(2)} م`);
-  if (kg > 0) parts.push(`${kg.toFixed(2)} كغ`);
-  return parts.length ? parts.join(' + ') : '0.00 م';
+  if (kg > 0 || wf?.hasWeight) parts.push(`${kg.toFixed(2)} كغ`);
+  if (!parts.length) parts.push('0.00 م');
+  if (wf?.hasUnrecordedWeight) parts.push('الوزن غير مسجّل');
+  return parts.join(' · ');
 };
+
+/** نص ولون حالة التوب الممسوح: اللون الأخضر للمتاح فقط؛ الموقوف يعرض «موقوف — غير متاح للبيع»؛ المباع «مباع». */
+function formatExactRollStatus(roll: FabricRollDto, held: boolean): { label: string; className: string } {
+  if (held || isRollHeld(roll)) {
+    return { label: 'موقوف — غير متاح للبيع', className: 'text-rose-700' };
+  }
+  switch (roll.status) {
+    case 'AVAILABLE':
+      return { label: 'متاح للبيع', className: 'text-emerald-700' };
+    case 'RESERVED':
+      return { label: 'محجوز — غير متاح للبيع', className: 'text-amber-700' };
+    case 'SOLD':
+      return { label: 'مباع', className: 'text-slate-600' };
+    case 'DAMAGED':
+      return { label: 'تالف — غير متاح للبيع', className: 'text-rose-700' };
+    case 'INACTIVE':
+      return { label: 'غير نشط — غير متاح للبيع', className: 'text-slate-600' };
+    case 'TRANSFERRED':
+      return { label: 'منقول', className: 'text-slate-600' };
+    case 'AT_EXTERNAL_JOB':
+      return { label: 'في مصنعية خارجية', className: 'text-amber-700' };
+    default:
+      return { label: roll.status, className: 'text-slate-600' };
+  }
+}
 
 export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
   const [bulkInqOpen, setBulkInqOpen] = useState(false);
@@ -98,6 +155,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
   const [rolls, setRolls] = useState<FabricRollDto[]>([]);
   const [rollsTotal, setRollsTotal] = useState(0);
   const [scannedExactRoll, setScannedExactRoll] = useState<FabricRollDto | null>(null);
+  const [scannedExactRollHeld, setScannedExactRollHeld] = useState(false);
   const [colorStickersOpen, setColorStickersOpen] = useState(false);
   const [items, setItems] = useState<ApiFabricItem[]>([]);
   const [identityNotice,setIdentityNotice]=useState('');
@@ -163,6 +221,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     setIdentityNotice('');setQuery('');
     setRollsTotal(0);
     setScannedExactRoll(null);
+    setScannedExactRollHeld(false);
     setKcCopy(null);
     setFocus(null);
     inputRef.current?.focus();
@@ -189,7 +248,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
       e.currentTarget.select();
       scannedRef.current = false;
       requestIdRef.current += 1;
-      setRolls([]); setRollsTotal(0); setScannedExactRoll(null); setItems([]); setCartela(null); setKcCopy(null); setSearched(false); setLoading(false);
+      setRolls([]); setRollsTotal(0); setScannedExactRoll(null); setScannedExactRollHeld(false); setItems([]); setCartela(null); setKcCopy(null); setSearched(false); setLoading(false);
       burstRef.current = 0;
     }
     burstRef.current = gap < 60 ? burstRef.current + 1 : 1;
@@ -246,6 +305,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
           if (requestId !== requestIdRef.current) return;
           setCartela(linkedCartela);
           setScannedExactRoll(null);
+          setScannedExactRollHeld(false);
           setRolls(rollRows);
           setRollsTotal(totalCount);
           setItems([]);
@@ -279,7 +339,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
           m.created_at ? new Date(m.created_at).toLocaleDateString('ar') : '',
         ].filter(Boolean).join(' · ')):[];
         setIdentityNotice([conflict.message,...choices].join('\n'));
-        setRolls([]);setRollsTotal(0);setScannedExactRoll(null);setItems([]);setCartela(null);setKcCopy(null);setSearched(false);return;
+        setRolls([]);setRollsTotal(0);setScannedExactRoll(null);setScannedExactRollHeld(false);setItems([]);setCartela(null);setKcCopy(null);setSearched(false);return;
       }
       setIdentityNotice('');
       const cartelaData = cartelaRes.status === 'fulfilled' ? cartelaRes.value : null;
@@ -311,6 +371,8 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
         // مسح باركود توب بعينه: نعرض التوب، وتحته رصيد خامته ولونه كاملاً (عدد الأتواب والفعلي والمحجوز والمتاح).
         const lowerVal = value.toLocaleLowerCase();
         matchedRoll = rollRows.find((r) => (r.barcode ?? '').trim().toLocaleLowerCase() === lowerVal) ?? null;
+        let serverVerifiedUnheld = Boolean(matchedRoll && !isRollHeld(matchedRoll));
+        let matchedRollHeld = Boolean(matchedRoll && isRollHeld(matchedRoll));
 
         if (!matchedRoll && !/\s/.test(value) && value.length >= 3) {
           try {
@@ -319,6 +381,30 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
             matchedRoll = bulk.find((r) => (r.barcode ?? '').trim().toLocaleLowerCase() === lowerVal) ?? null;
           } catch {
             // ignore fallback lookup error
+          }
+
+          if (matchedRoll) {
+            if (isRollHeld(matchedRoll)) {
+              serverVerifiedUnheld = false;
+              matchedRollHeld = true;
+            } else if (matchedRoll.status === 'AVAILABLE' || matchedRoll.status === 'RESERVED') {
+              // التحقق عبر شرط onlyAvailable على السيرفر (مع barcode لتجاوز شرط length_m > 0 فقط دون تجاوز شروط الإيقاف)
+              try {
+                const verifyRes = await listFabricRolls({
+                  barcode: matchedRoll.barcode,
+                  onlyAvailable: true,
+                  pageSize: 10,
+                });
+                if (requestId !== requestIdRef.current) return;
+                const passedOnlyAvailable = verifyRes.data.some((r) => r.id === matchedRoll!.id);
+                serverVerifiedUnheld = passedOnlyAvailable;
+                matchedRollHeld = !passedOnlyAvailable;
+              } catch {
+                // إذا تعذّر التأكد أنه غير موقوف، لا يُضاف للرصيد ولا يُعرض كمتاح للبيع
+                serverVerifiedUnheld = false;
+                matchedRollHeld = true;
+              }
+            }
           }
         }
 
@@ -341,21 +427,26 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
               : balanceRes.total > balanceRes.data.length
                 ? balanceRes.total
                 : balanceRows.length;
-            // إذا كان التوب الممسوح متاحاً أو محجوزاً (مثلاً توب بالوزن بطول مشتق 0) نضمن دخوله ضمن رصيد خامته ولونه
+            // الاستثناء الوحيد: توب وزن طوله 0 وله وزن مسجّل ومؤكَّد من السيرفر أنه غير موقوف
             if (
-              (matchedRoll.status === 'AVAILABLE' || matchedRoll.status === 'RESERVED') &&
-              !balanceRows.some((r) => r.id === matchedRoll!.id)
+              !balanceRows.some((r) => r.id === matchedRoll!.id) &&
+              canIncludeMissingRollInBalance(matchedRoll, serverVerifiedUnheld)
             ) {
               balanceRows = [matchedRoll, ...balanceRows];
             }
             rollRows = balanceRows;
             totalCount = Math.max(balanceTotal, balanceRows.length);
           } catch {
-            // fallback to initial rolls
+            // fallback to initial rolls (which already came from onlyAvailable=true)
           }
         }
+
+        setScannedExactRollHeld(matchedRollHeld);
       }
 
+      if (cartelaData?.lifecycle === 'active' && !cartelaData.color_archived && cartelaData.fabric_item_id) {
+        setScannedExactRollHeld(false);
+      }
       setScannedExactRoll(matchedRoll);
       setRolls(rollRows);
       setRollsTotal(totalCount);
@@ -381,6 +472,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
       setRolls([]);
       setRollsTotal(0);
       setScannedExactRoll(null);
+      setScannedExactRollHeld(false);
       setItems([]);
       setCartela(null);
       setKcCopy(null);
@@ -408,6 +500,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     setRolls([]);
     setRollsTotal(0);
     setScannedExactRoll(null);
+    setScannedExactRollHeld(false);
     setItems([]);
     setCartela(null);
     setSearched(false);
@@ -433,6 +526,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
         rollCount: groupRolls.length,
         totalMeters: groupRolls.reduce((sum, r) => sum + rollMeters(r), 0),
         av: summarizeRollAvailability(groupRolls),
+        wf: computeWeightFlags(groupRolls),
         byCode: buildBuckets(groupRolls, (r) => displayItemCode(r.internal_code, r.supplier_code_item).trim() || '—'),
         byColor: buildBuckets(groupRolls, (r) => (r.color_name_ar ?? '').trim() || t('material.noColor')),
         rolls: groupRolls,
@@ -771,17 +865,32 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                 <div><span className="text-slate-500">{t('roll.code')}: </span><span className="font-mono font-bold" dir="ltr">{displayItemCode(exactRoll.internal_code, exactRoll.supplier_code_item) || '—'}</span></div>
                 <div><span className="text-slate-500">{t('roll.color')}: </span><span className="font-bold">{exactRoll.color_name_ar || '—'}</span></div>
                 {exactRoll.entry_basis === 'WEIGHT' ? (
-                  <div>
-                    <span className="text-slate-500">الوزن: </span>
-                    <span className="font-mono font-bold" data-testid="exact-roll-qty">{rollWeightKg(exactRoll).toFixed(2)} كغ</span>
-                  </div>
+                  (() => {
+                    const weightKg = getRollWeightKg(exactRoll);
+                    return (
+                      <div>
+                        <span className="text-slate-500">الوزن: </span>
+                        <span className="font-mono font-bold" data-testid="exact-roll-qty">
+                          {weightKg != null ? `${weightKg.toFixed(2)} كغ` : 'الوزن غير مسجّل'}
+                        </span>
+                      </div>
+                    );
+                  })()
                 ) : (
                   <div>
                     <span className="text-slate-500">{t('roll.meters')}: </span>
                     <span className="font-mono font-bold" data-testid="exact-roll-qty">{rollMeters(exactRoll).toFixed(2)} م</span>
                   </div>
                 )}
-                <div><span className="text-slate-500">{t('roll.status')}: </span><span className={`font-bold ${exactRoll.status === 'RESERVED' ? 'text-amber-700' : 'text-emerald-700'}`}>{exactRoll.status === 'RESERVED' ? 'محجوز — غير متاح للبيع' : exactRoll.status === 'AVAILABLE' ? 'متاح للبيع' : exactRoll.status}</span></div>
+                {(() => {
+                  const st = formatExactRollStatus(exactRoll, scannedExactRollHeld);
+                  return (
+                    <div>
+                      <span className="text-slate-500">{t('roll.status')}: </span>
+                      <span className={`font-bold ${st.className}`} data-testid="exact-roll-status">{st.label}</span>
+                    </div>
+                  );
+                })()}
                 <div><span className="text-slate-500">{t('roll.warehouse')}: </span><span className="font-bold">{exactRoll.warehouse_name || '—'}</span></div>
               </div>
             </section>
@@ -866,9 +975,9 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                 <div key={group.name} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                   <h5 className="text-base font-black text-slate-900">{group.name}</h5>
                   <div className="mt-1 grid grid-cols-3 gap-2 text-center text-xs font-bold" data-testid="inquiry-availability">
-                    <div className="rounded-lg bg-slate-100 px-2 py-1.5 text-slate-800">الفعلي في المخزن<div className="font-mono text-sm">{group.av.rolls.physical} توب · {qty(group.av.meters.physical, group.av.kg.physical)}</div></div>
-                    <div className="rounded-lg bg-amber-50 px-2 py-1.5 text-amber-800">محجوز (لا يُباع)<div className="font-mono text-sm">{group.av.rolls.reserved} توب · {qty(group.av.meters.reserved, group.av.kg.reserved)}</div></div>
-                    <div className="rounded-lg bg-emerald-50 px-2 py-1.5 text-emerald-800">المتاح للبيع<div className="font-mono text-sm">{group.av.rolls.available} توب · {qty(group.av.meters.available, group.av.kg.available)}</div></div>
+                    <div className="rounded-lg bg-slate-100 px-2 py-1.5 text-slate-800">الفعلي في المخزن<div className="font-mono text-sm">{group.av.rolls.physical} توب · {qty(group.av.meters.physical, group.av.kg.physical, group.wf.physical)}</div></div>
+                    <div className="rounded-lg bg-amber-50 px-2 py-1.5 text-amber-800">محجوز (لا يُباع)<div className="font-mono text-sm">{group.av.rolls.reserved} توب · {qty(group.av.meters.reserved, group.av.kg.reserved, group.wf.reserved)}</div></div>
+                    <div className="rounded-lg bg-emerald-50 px-2 py-1.5 text-emerald-800">المتاح للبيع<div className="font-mono text-sm">{group.av.rolls.available} توب · {qty(group.av.meters.available, group.av.kg.available, group.wf.available)}</div></div>
                   </div>
 
                   <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1024,7 +1133,8 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                   <p className="text-xs font-black text-indigo-700">
                     {(() => {
                       const av = summarizeRollAvailability(allStockRolls);
-                      return `${allStockRolls.length} توب · متاح: ${qty(av.meters.available, av.kg.available)}`;
+                      const wf = computeWeightFlags(allStockRolls);
+                      return `${allStockRolls.length} توب · متاح: ${qty(av.meters.available, av.kg.available, wf.available)}`;
                     })()}
                   </p>
                   {allStockRolls.length === 0 ? (
@@ -1111,9 +1221,9 @@ const BucketTable: React.FC<{
           >
             <td className={`px-2 py-1.5 text-slate-800 font-bold ${mono ? 'font-mono' : ''}`}>{bucket.label}</td>
             <td className="px-2 py-1.5 font-mono text-slate-600">{bucket.rollCount}</td>
-            <td className="px-2 py-1.5 font-mono text-slate-600">{qty(bucket.av.meters.physical, bucket.av.kg.physical)}</td>
-            <td className="px-2 py-1.5 font-mono text-amber-700">{qty(bucket.av.meters.reserved, bucket.av.kg.reserved)}</td>
-            <td className="px-2 py-1.5 font-mono font-bold text-emerald-700">{qty(bucket.av.meters.available, bucket.av.kg.available)}</td>
+            <td className="px-2 py-1.5 font-mono text-slate-600">{qty(bucket.av.meters.physical, bucket.av.kg.physical, bucket.wf.physical)}</td>
+            <td className="px-2 py-1.5 font-mono text-amber-700">{qty(bucket.av.meters.reserved, bucket.av.kg.reserved, bucket.wf.reserved)}</td>
+            <td className="px-2 py-1.5 font-mono font-bold text-emerald-700">{qty(bucket.av.meters.available, bucket.av.kg.available, bucket.wf.available)}</td>
           </tr>
         ))}
       </tbody>

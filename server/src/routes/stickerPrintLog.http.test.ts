@@ -152,6 +152,25 @@ test('unified sticker print log: request vs result, reprint, snapshot, tenant is
     assert.equal(otherJobs.statusCode, 200);
     assert.equal((otherJobs.json() as any).total, 0);
 
+    // ── 03-D fix: فلتر material بالاسم وبالكود في السجل والتصدير يرجع 200 ──
+    const byName = await call('GET', '/api/labels/print-log?material=PERLA');
+    assert.equal(byName.status, 200);
+    assert.ok(byName.json.total >= 1);
+    assert.ok(byName.json.data.every((r: any) => String(r.snapshot?.item_name ?? '').includes('PERLA') || String(r.snapshot?.internal_code ?? '').includes('PERLA')));
+
+    const byCode = await call('GET', '/api/labels/print-log?material=D1');
+    assert.equal(byCode.status, 200);
+    assert.ok(byCode.json.total >= 1);
+    assert.ok(byCode.json.data.every((r: any) => String(r.snapshot?.internal_code ?? '') === 'D1'));
+
+    const exportByName = await call('GET', '/api/labels/print-log/export?material=PERLA');
+    assert.equal(exportByName.status, 200);
+    assert.ok(exportByName.json.total >= 1);
+
+    const exportByCode = await call('GET', '/api/labels/print-log/export?material=D1');
+    assert.equal(exportByCode.status, 200);
+    assert.ok(exportByCode.json.total >= 1);
+
     await app.close(); setPoolOverrideForTests(null as never);
   } finally { await db.query('ROLLBACK').catch(() => undefined); await db.end(); }
 });

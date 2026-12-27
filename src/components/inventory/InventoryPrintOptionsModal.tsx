@@ -7,7 +7,7 @@ import { groupRollsByColor, renderInventoryRollsThermal78 } from '../../lib/prin
 import { renderInventoryAuditSticker, type AuditStickerColor } from '../../lib/printing/renderInventoryAuditSticker';
 import { clampFontScale, FONT_SCALE_STEP, loadInventoryPrintSettings, saveInventoryPrintSettings, type InventoryPrintSettings } from '../../lib/printing/inventoryPrintSettings';
 import { getPrintAdapter, isElectronRenderer } from '../../lib/printing/printAdapters';
-import { getRollLengthMeters } from '../../lib/inventory/rollAvailability';
+import { getRollLengthMeters, getRollWeightKg } from '../../lib/inventory/rollAvailability';
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { downloadPrintPdf } from '../../lib/api/documentPdfApi';
 import { BRAND } from '../../branding';
@@ -44,11 +44,15 @@ export function InventoryPrintOptionsModal({ ctx, onClose }: { ctx: InventoryPri
   const thermalSummary = useMemo(() => renderInventoryRollsThermal78({ rolls: ctx.rolls, summary: true, searchQuery: ctx.searchQuery, warehouseLabel: ctx.warehouseLabel, fontScale: s.thermalFontScale, rollWidthMm: s.rollWidthMm, logoSrc: BRAND.logoThermalInline, brandName: BRAND.name, footer: { location: branch?.location ?? null, phone: branch?.phoneInvoice ?? null, slogan: 'قماشنا بداية لنجاح شغلك' } }), [ctx, s.thermalFontScale, s.rollWidthMm]);
   const [thermalKind, setThermalKind] = useState<'detail' | 'summary'>('detail');
   const totalM = ctx.rolls.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? 0 : getRollLengthMeters(r)), 0);
-  const totalKg = ctx.rolls.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? (Number(r.actual_weight_kg ?? r.calculated_weight_kg ?? r.length_m ?? 0) || 0) : 0), 0);
+  const totalKg = ctx.rolls.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? (getRollWeightKg(r) ?? 0) : 0), 0);
+  const hasWeightRolls = ctx.rolls.some((r) => r.entry_basis === 'WEIGHT');
+  const hasUnrecordedWeight = ctx.rolls.some((r) => r.entry_basis === 'WEIGHT' && getRollWeightKg(r) === null);
   const headerQtyParts: string[] = [];
-  if (totalM > 0 || totalKg <= 0) headerQtyParts.push(`${totalM.toLocaleString('en', { maximumFractionDigits: 2 })} م`);
-  if (totalKg > 0) headerQtyParts.push(`${totalKg.toLocaleString('en', { maximumFractionDigits: 2 })} كغ`);
-  const headerQtyText = headerQtyParts.join(' + ');
+  if (totalM > 0) headerQtyParts.push(`${totalM.toLocaleString('en', { maximumFractionDigits: 2 })} م`);
+  if (totalKg > 0 || (hasWeightRolls && totalM <= 0)) headerQtyParts.push(`${totalKg.toLocaleString('en', { maximumFractionDigits: 2 })} كغ`);
+  if (!headerQtyParts.length) headerQtyParts.push('0 م');
+  if (hasUnrecordedWeight) headerQtyParts.push('الوزن غير مسجّل');
+  const headerQtyText = headerQtyParts.join(' · ');
 
   /** طباعة مباشرة: بالتطبيق المكتبي مع اسم طابعة تُرسَل صامتة؛ وإلا نافذة الطباعة (حفظ PDF ممكن منها). */
   const send = async (html: string, title: string, page: { widthMm: number; heightMm: number } | null) => {
