@@ -80,6 +80,40 @@ export interface ManualCorrectionInfo {
   reason: string;
 }
 
+const NON_MANUAL_IF_TREE_MATCHES_ORIGIN = new Set<string>(['TREE_EDIT_DETACH', 'EDIT_COLOR']);
+
+/**
+ * دالة موحّدة مشتركة بين الجدول والمعاينة والتنفيذ لتحديد ما إذا كانت عملية التصنيف
+ * تُعدّ تصحيحاً يدوياً محمياً للصف.
+ * - TREE_EDIT_DETACH و EDIT_COLOR لا تُحسبان تصحيحاً يدوياً إذا كانت شجرة الخامة تحوي
+ *   الأصل (اسم + كود) ولا تحوي القيمة الحالية.
+ * - باقي العمليات (MOVE_ROLLS، MERGE_*، COLOR_TABLE، DECISION_COLOR، MANUAL_EDIT، EDIT_ITEM)
+ *   تبقى محمية دائماً طالما القيمة الحالية تخالف الأصل.
+ */
+export function resolveEffectiveManualCorrection(input: {
+  candidates: ManualCorrectionInfo[];
+  origName: string;
+  origCode: string;
+  curName: string;
+  curCode: string;
+  treeKeys: Set<string>;
+}): ManualCorrectionInfo | null {
+  const on = String(input.origName ?? '').trim();
+  const oc = String(input.origCode ?? '').trim();
+  const cn = String(input.curName ?? '').trim();
+  const cc = String(input.curCode ?? '').trim();
+  const differs = (on && normText(on) !== normText(cn)) || (oc && normCode(oc) !== normCode(cc));
+  if (!differs) return null;
+
+  const origKey = on && oc ? keyOf(on, oc) : '';
+  const curKey = cn && cc ? keyOf(cn, cc) : '';
+  const treeHasOrigNotCur = Boolean(origKey && input.treeKeys.has(origKey) && (!curKey || !input.treeKeys.has(curKey)));
+
+  return input.candidates
+    .filter((x) => !(treeHasOrigNotCur && NON_MANUAL_IF_TREE_MATCHES_ORIGIN.has(x.opType)))
+    .sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
+}
+
 export interface BulkColorRow {
   rowKey: string;
   sourceKind: BulkRowSourceKind;
@@ -439,9 +473,9 @@ export async function loadItemInternalContext(
         id, cartela_label_id, color_no, name_ar, color_code, barcode_code, fabric_color_id, serial_no,
       }));
 
-  // تحميل آخر عملية تصنيف يدوية APPLIED بعد الاستيراد لكل توب أو لون (لحماية التصحيح اليدوي)
-  const manualOpByRoll = new Map<string, ManualCorrectionInfo>();
-  const manualOpByColor = new Map<string, ManualCorrectionInfo>();
+  // تحميل آخر عملية تصنيف يدوية APPLIED بعد الاستيراد لكل (توب/لون، نوع عملية) كي لا تحجب عملية EDIT_COLOR عملية MOVE_ROLLS أقدم
+  const manualOpsByRoll = new Map<string, ManualCorrectionInfo[]>();
+  const manualOpsByColor = new Map<string, ManualCorrectionInfo[]>();
   const rollIdsForManual = rolls.map((r) => String(r.id)).filter(Boolean);
   const colorIdsForManual = [...new Set([
     ...rolls.map((r) => r.color_id).filter(Boolean).map(String),
@@ -452,7 +486,7 @@ export async function loadItemInternalContext(
     const [mRollsRes, mColorsRes] = await Promise.all([
       rollIdsForManual.length > 0
         ? db.query<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }>(
-            `SELECT DISTINCT ON (tor.roll_id)
+            `SELECT DISTINCT ON (tor.roll_id, o.op_type)
                     tor.roll_id::text AS roll_id,
                     o.id::text AS op_id,
                     o.op_type,
@@ -468,13 +502,13 @@ export async function loadItemInternalContext(
                 AND o.op_type = ANY($2::text[])
                 AND tor.roll_id = ANY($3::uuid[])
                 AND o.created_at >= r.created_at
-              ORDER BY tor.roll_id, o.created_at DESC`,
+              ORDER BY tor.roll_id, o.op_type, o.created_at DESC`,
             [companyId, manualTypes, rollIdsForManual],
           )
         : Promise.resolve({ rows: [] as Array<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }> }),
       colorIdsForManual.length > 0
         ? db.query<{ color_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }>(
-            `SELECT DISTINCT ON (ch.entity_id)
+            `SELECT DISTINCT ON (ch.entity_id, o.op_type)
                     ch.entity_id::text AS color_id,
                     o.id::text AS op_id,
                     o.op_type,
@@ -489,16 +523,20 @@ export async function loadItemInternalContext(
                 AND o.op_type = ANY($2::text[])
                 AND ch.entity_type = 'color'
                 AND ch.entity_id = ANY($3::uuid[])
-              ORDER BY ch.entity_id, o.created_at DESC`,
+              ORDER BY ch.entity_id, o.op_type, o.created_at DESC`,
             [companyId, manualTypes, colorIdsForManual],
           )
         : Promise.resolve({ rows: [] as Array<{ color_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }> }),
     ]);
     for (const mr of mRollsRes.rows) {
-      manualOpByRoll.set(mr.roll_id, { opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason });
+      const list = manualOpsByRoll.get(mr.roll_id) ?? [];
+      list.push({ opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason });
+      manualOpsByRoll.set(mr.roll_id, list);
     }
     for (const mc of mColorsRes.rows) {
-      manualOpByColor.set(mc.color_id, { opId: mc.op_id, opType: mc.op_type, at: mc.created_at, userName: mc.user_name, reason: mc.reason });
+      const list = manualOpsByColor.get(mc.color_id) ?? [];
+      list.push({ opId: mc.op_id, opType: mc.op_type, at: mc.created_at, userName: mc.user_name, reason: mc.reason });
+      manualOpsByColor.set(mc.color_id, list);
     }
   }
 
@@ -647,22 +685,22 @@ export async function loadItemInternalContext(
     else if (!matchedTree && s.rolls > 0) status = 'STOCK_NOT_IN_TREE';
     else status = 'EMPTY_DEF';
 
-    const differsFromOrig = origEntries.some((o) =>
-      (o.name && normText(o.name) !== normText(s.name))
-      || (o.code && normCode(o.code) !== normCode(s.code)),
-    );
+    const treeKeysSet = new Set(treeNodes.map((tn) => keyOf(tn.name, tn.code)));
+    const colorManualList = manualOpsByColor.get(s.colorId) ?? [];
     let manualCorrection: ManualCorrectionInfo | null = null;
-    if (differsFromOrig) {
-      const colorManual = manualOpByColor.get(s.colorId) ?? null;
-      const rollManual = rolls
-        .filter((r) => String(r.color_id) === s.colorId)
-        .map((r) => manualOpByRoll.get(String(r.id)))
-        .filter((x): x is ManualCorrectionInfo => Boolean(x))
-        .sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
-      const candidate = [rollManual, colorManual]
-        .filter((x): x is ManualCorrectionInfo => Boolean(x))
-        .sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
-      manualCorrection = candidate;
+    for (const r of rolls) {
+      if (String(r.color_id) !== s.colorId) continue;
+      const cand = resolveEffectiveManualCorrection({
+        candidates: [...(manualOpsByRoll.get(String(r.id)) ?? []), ...colorManualList],
+        origName: String(r.orig_name ?? ''),
+        origCode: String(r.orig_code ?? ''),
+        curName: s.name,
+        curCode: s.code,
+        treeKeys: treeKeysSet,
+      });
+      if (cand && (!manualCorrection || cand.at > manualCorrection.at)) {
+        manualCorrection = cand;
+      }
     }
 
     rows.push({

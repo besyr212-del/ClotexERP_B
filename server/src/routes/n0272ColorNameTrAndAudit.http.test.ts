@@ -19,6 +19,10 @@ import {
   undoOperation,
 } from '../services/fabricTaxonomyService.js';
 import { retargetItemColors } from '../services/syncCategoryToMasterData.js';
+import {
+  applyRenamedSharedColorsRestore,
+  planRenamedSharedColorsRestore,
+} from '../cli/restoreRenamedSharedColors.js';
 import { setPoolOverrideForTests } from '../db/pool.js';
 import { setCompanyActivationStatus } from '../services/activationService.js';
 
@@ -323,6 +327,186 @@ test(
       const [cTrRestored] = await q(`SELECT name_ar, name_tr FROM fabric_colors WHERE id=$1`, [cTr]);
       assert.equal(cTrRestored.name_ar, 'أخضر قديم');
       assert.equal(cTrRestored.name_tr, 'أخضر قديم');
+
+      // 6) Manual correction rule:
+      //    (a) Item affected by TREE_EDIT_DETACH (null user) + EDIT_COLOR where tree has ORIGINAL and NOT current -> ELIGIBLE!
+      //    (b) Item with MOVE_ROLLS (even if a newer EDIT_COLOR exists!) -> EXCLUDED!
+      //    (c) Item whose color AND tree were edited together (tree now has CURRENT, lacks ORIGINAL) -> EXCLUDED!
+      const cRule1 = await mkColor('رصاصي معدل', '', 'R1');
+      const itemRuleEligible = await mkItem('خامة مؤهلة بعد الاستعادة', 'RL-OK');
+      const vRuleOk = await ensureVariant(fakeClient, co, itemRuleEligible, cRule1, { allowReactivate: true });
+      const rl1 = await mkCat(null, 'G-RL1', 'خامة مؤهلة بعد الاستعادة');
+      const rl2 = await mkCat(rl1, 'RL-OK', 'RL-OK');
+      const rl3 = await mkCat(rl2, 'R1', 'بيج أصلي');
+      await mkCat(rl3, 'R1', 'R1');
+      const bRule = await mkBatch('rule.xlsx');
+      const rOk1 = await mkRoll('RL-OK-1', itemRuleEligible, cRule1, vRuleOk, 25);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-10T10:00:00Z' WHERE id=$1`, [rOk1]);
+      await linkImport(bRule, 1, rOk1, 'خامة مؤهلة بعد الاستعادة', 'RL-OK', 'بيج أصلي', 'R1', itemRuleEligible, cRule1);
+      // TREE_EDIT_DETACH (null user) on 2026-12-21 + EDIT_COLOR on 2026-12-22
+      const opDetach = (await q(
+        `INSERT INTO taxonomy_operations(company_id,op_type,request_key,status,reason,user_id,summary,created_at)
+         VALUES ($1,'TREE_EDIT_DETACH',$2,'APPLIED','استعادة',NULL,'{}'::jsonb,'2026-12-21T10:00:00Z') RETURNING id`,
+        [co, `det-${randomUUID()}`],
+      ))[0].id;
+      await q(
+        `INSERT INTO taxonomy_operation_rolls(operation_id,roll_id,barcode,before_item_id,before_color_id,after_item_id,after_color_id)
+         VALUES ($1,$2,'RL-OK-1',$3,$4,$3,$4)`,
+        [opDetach, rOk1, itemRuleEligible, cRule1],
+      );
+      const opEdit = (await q(
+        `INSERT INTO taxonomy_operations(company_id,op_type,request_key,status,reason,user_id,summary,created_at)
+         VALUES ($1,'EDIT_COLOR',$2,'APPLIED','تعديل لون مشترك',$3,'{}'::jsonb,'2026-12-22T09:40:00Z') RETURNING id`,
+        [co, `edr-${randomUUID()}`, adm],
+      ))[0].id;
+      await q(
+        `INSERT INTO taxonomy_operation_changes(operation_id,entity_type,entity_id,before_data,after_data)
+         VALUES ($1,'color',$2,'{"name_ar":"بيج أصلي"}'::jsonb,'{"name_ar":"رصاصي معدل"}'::jsonb)`,
+        [opEdit, cRule1],
+      );
+
+      // (b) MOVE_ROLLS + newer EDIT_COLOR -> MUST be excluded!
+      const itemRuleMove = await mkItem('خامة عليها نقل أتواب', 'RL-MV');
+      const vRuleMv = await ensureVariant(fakeClient, co, itemRuleMove, cRule1, { allowReactivate: true });
+      const rm1 = await mkCat(null, 'G-RM1', 'خامة عليها نقل أتواب');
+      const rm2 = await mkCat(rm1, 'RL-MV', 'RL-MV');
+      const rm3 = await mkCat(rm2, 'R1', 'بيج أصلي');
+      await mkCat(rm3, 'R1', 'R1');
+      const rMv1 = await mkRoll('RL-MV-1', itemRuleMove, cRule1, vRuleMv, 30);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-10T10:00:00Z' WHERE id=$1`, [rMv1]);
+      await linkImport(bRule, 2, rMv1, 'خامة عليها نقل أتواب', 'RL-MV', 'بيج أصلي', 'R1', itemRuleMove, cRule1);
+      const opMove = (await q(
+        `INSERT INTO taxonomy_operations(company_id,op_type,request_key,status,reason,user_id,summary,created_at)
+         VALUES ($1,'MOVE_ROLLS',$2,'APPLIED','نقل يدوي',$3,'{}'::jsonb,'2026-12-20T09:00:00Z') RETURNING id`,
+        [co, `mv-${randomUUID()}`, adm],
+      ))[0].id;
+      await q(
+        `INSERT INTO taxonomy_operation_rolls(operation_id,roll_id,barcode,before_item_id,before_color_id,after_item_id,after_color_id)
+         VALUES ($1,$2,'RL-MV-1',$3,$4,$3,$4)`,
+        [opMove, rMv1, itemRuleMove, cRule1],
+      );
+
+      // (c) Tree AND color edited together (tree now says 'رصاصي معدل R1', NOT 'بيج أصلي R1') -> MUST be excluded!
+      const itemRuleTreeBoth = await mkItem('خامة معدل لونها وشجرتها', 'RL-BT');
+      const vRuleBt = await ensureVariant(fakeClient, co, itemRuleTreeBoth, cRule1, { allowReactivate: true });
+      const rb1 = await mkCat(null, 'G-RB1', 'خامة معدل لونها وشجرتها');
+      const rb2 = await mkCat(rb1, 'RL-BT', 'RL-BT');
+      const rb3 = await mkCat(rb2, 'R1', 'رصاصي معدل');
+      await mkCat(rb3, 'R1', 'R1');
+      const rBt1 = await mkRoll('RL-BT-1', itemRuleTreeBoth, cRule1, vRuleBt, 35);
+      await q(`UPDATE fabric_rolls SET created_at='2026-12-10T10:00:00Z' WHERE id=$1`, [rBt1]);
+      await linkImport(bRule, 3, rBt1, 'خامة معدل لونها وشجرتها', 'RL-BT', 'بيج أصلي', 'R1', itemRuleTreeBoth, cRule1);
+
+      const scanRule = await scanImportAuditItems(fakeClient, co, {});
+      const sOk = scanRule.items.find((i) => i.itemId === itemRuleEligible)!;
+      const sMv = scanRule.items.find((i) => i.itemId === itemRuleMove)!;
+      const sBt = scanRule.items.find((i) => i.itemId === itemRuleTreeBoth)!;
+      assert.equal(sOk.canBatchCorrect, true, `TREE_EDIT_DETACH+EDIT_COLOR with original in tree must be eligible: ${sOk.batchExcludeReason}`);
+      assert.equal(sMv.canBatchCorrect, false, 'MOVE_ROLLS must be excluded even with newer EDIT_COLOR');
+      assert.equal(sMv.batchExcludeKind, 'MANUAL_CORRECTED');
+      assert.equal(sBt.canBatchCorrect, false, 'Color+tree edited together must be excluded');
+      assert.equal(sBt.batchExcludeKind, 'MANUAL_CORRECTED');
+
+      const tblOk = await loadItemBulkColorTable(fakeClient, co, itemRuleEligible);
+      assert.equal(tblOk.rows.find((r) => r.colorId === cRule1)?.manualCorrection, null, 'Table must agree: eligible row has no manualCorrection');
+      const tblMv = await loadItemBulkColorTable(fakeClient, co, itemRuleMove);
+      assert.equal(tblMv.rows.find((r) => r.colorId === cRule1)?.manualCorrection?.opType, 'MOVE_ROLLS', 'Table must agree: MOVE_ROLLS protected');
+      const tblBt = await loadItemBulkColorTable(fakeClient, co, itemRuleTreeBoth);
+      assert.ok(tblBt.rows.find((r) => r.colorId === cRule1)?.manualCorrection, 'Table must agree: color+tree edited together protected');
+
+      // 7) restoreRenamedSharedColors: preview, bad-fingerprint reject, apply, integrity, idempotent re-run, undo
+      const cShared = await mkColor('رصاصي فاتح', '', 'V1');
+      const targetSpec = [{ colorId: cShared, targetName: 'بيج', targetCode: 'V1' }];
+
+      // Eligible item
+      const rstOk = await mkItem('خامة ترجيع مؤهلة', 'RST-1');
+      const vRstOk = await ensureVariant(fakeClient, co, rstOk, cShared, { allowReactivate: true });
+      const st1 = await mkCat(null, 'G-RST1', 'خامة ترجيع مؤهلة');
+      const st2 = await mkCat(st1, 'RST-1', 'RST-1');
+      const st3 = await mkCat(st2, 'V1', 'بيج');
+      await mkCat(st3, 'V1', 'V1');
+      const cRstCart = await mkCartela('8801', 'خامة ترجيع مؤهلة', 'RST-1', rstOk);
+      const ccRstId = await mkCc(cRstCart, 1, 'رصاصي قديم بالكارتيلة', 'V1', '8801-V1-FIXED', cShared);
+      const rRst1 = await mkRoll('RST-R1', rstOk, cShared, vRstOk, 42);
+      await q(`UPDATE fabric_rolls SET status='RESERVED', unit_cost=19.5 WHERE id=$1`, [rRst1]);
+
+      // Needs decision: tree has duplicate V1 with another name
+      const rstDup = await mkItem('خامة ترجيع مكرر', 'RST-2');
+      const vRstDup = await ensureVariant(fakeClient, co, rstDup, cShared, { allowReactivate: true });
+      const sd1 = await mkCat(null, 'G-RST2', 'خامة ترجيع مكرر');
+      const sd2 = await mkCat(sd1, 'RST-2', 'RST-2');
+      const sd3a = await mkCat(sd2, 'V1', 'بيج');
+      await mkCat(sd3a, 'V1', 'V1');
+      const sd3b = await mkCat(sd2, 'V1', 'كريمي');
+      await mkCat(sd3b, 'V1', 'V1');
+      await mkRoll('RST-DUP-1', rstDup, cShared, vRstDup, 20);
+
+      // Needs decision: tree lacks بيج V1
+      const rstNo = await mkItem('خامة ترجيع بلا أصل', 'RST-3');
+      const vRstNo = await ensureVariant(fakeClient, co, rstNo, cShared, { allowReactivate: true });
+      await mkRoll('RST-NO-1', rstNo, cShared, vRstNo, 18);
+
+      const plan1 = await planRenamedSharedColorsRestore(fakeClient, co, targetSpec);
+      assert.equal(plan1.eligible.length, 1);
+      assert.equal(plan1.eligible[0].itemId, rstOk);
+      assert.equal(plan1.needsDecision.length, 2);
+
+      // Reject wrong fingerprint
+      await assert.rejects(
+        () => applyRenamedSharedColorsRestore(fakeClient, {
+          companyId: co, approval: 'موافقة بشير', expectedFingerprint: 'bad-fp', userId: adm, targets: targetSpec,
+        }),
+        /بصمة/,
+      );
+
+      // Apply with exact preview fingerprint
+      const applied = await applyRenamedSharedColorsRestore(fakeClient, {
+        companyId: co, approval: 'موافقة بشير التجريبية', expectedFingerprint: plan1.fingerprint, userId: adm, targets: targetSpec,
+      });
+      assert.equal(applied.appliedCount, 1);
+      assert.equal(applied.appliedRolls, 1);
+      assert.equal(applied.verified.sharedColorsUntouched, true);
+      assert.equal(applied.verified.cartelaTextAndBarcodesUntouched, true);
+      assert.equal(applied.verified.immutableFieldsMatch, true);
+
+      // Verify cartela text & barcode UNCHANGED, only fabric_color_id updated!
+      const [ccRstAfter] = await q(`SELECT name_ar, color_code, barcode_code, fabric_color_id FROM cartela_label_colors WHERE id=$1`, [ccRstId]);
+      assert.equal(ccRstAfter.name_ar, 'رصاصي قديم بالكارتيلة');
+      assert.equal(ccRstAfter.color_code, 'V1');
+      assert.equal(ccRstAfter.barcode_code, '8801-V1-FIXED');
+      assert.notEqual(ccRstAfter.fabric_color_id, cShared);
+
+      // Verify roll moved to isolated بيج V1 and kept cost/status/length
+      const [rRstAfter] = await q(
+        `SELECT r.color_id, r.status, r.unit_cost::float AS cost, r.length_m::float AS len, fc.name_ar, fc.color_code
+           FROM fabric_rolls r JOIN fabric_colors fc ON fc.id=r.color_id WHERE r.id=$1`,
+        [rRst1],
+      );
+      assert.equal(rRstAfter.name_ar, 'بيج');
+      assert.equal(rRstAfter.color_code, 'V1');
+      assert.equal(rRstAfter.status, 'RESERVED');
+      assert.equal(rRstAfter.cost, 19.5);
+      assert.equal(rRstAfter.len, 42);
+
+      // Shared record untouched!
+      const [cSharedAfter] = await q(`SELECT name_ar, color_code FROM fabric_colors WHERE id=$1`, [cShared]);
+      assert.equal(cSharedAfter.name_ar, 'رصاصي فاتح');
+      assert.equal(cSharedAfter.color_code, 'V1');
+
+      // Idempotent re-run: 0 eligible, 0 applied!
+      const plan2 = await planRenamedSharedColorsRestore(fakeClient, co, targetSpec);
+      assert.equal(plan2.eligible.length, 0);
+      const rerun = await applyRenamedSharedColorsRestore(fakeClient, {
+        companyId: co, approval: 'إعادة تشغيل', expectedFingerprint: plan2.fingerprint, userId: adm, targets: targetSpec,
+      });
+      assert.equal(rerun.appliedCount, 0);
+
+      // Undo per item restores everything!
+      for (const opId of applied.appliedOperations[0].operationIds) {
+        await undoOperation(fakeClient, co, opId, adm);
+      }
+      assert.equal((await q(`SELECT color_id FROM fabric_rolls WHERE id=$1`, [rRst1]))[0].color_id, cShared);
+      assert.equal((await q(`SELECT fabric_color_id FROM cartela_label_colors WHERE id=$1`, [ccRstId]))[0].fabric_color_id, cShared);
 
       await db.query('ROLLBACK');
     } finally {

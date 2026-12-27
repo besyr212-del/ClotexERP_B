@@ -17,6 +17,7 @@ import {
   loadItemInternalContext,
   MANUAL_TAXONOMY_OP_TYPES,
   previewItemBulkColorCorrection,
+  resolveEffectiveManualCorrection,
   type BulkEditRowInput,
   type BulkItemPatchInput,
   type InternalBulkContext,
@@ -700,7 +701,7 @@ export async function scanImportAuditItems(
     ),
     getLatestApprovedDecisionsByItem(db, companyId),
     db.query<{ roll_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }>(
-      `SELECT DISTINCT ON (tor.roll_id)
+      `SELECT DISTINCT ON (tor.roll_id, o.op_type)
               tor.roll_id::text AS roll_id,
               o.id::text AS op_id,
               o.op_type,
@@ -715,11 +716,11 @@ export async function scanImportAuditItems(
           AND o.status = 'APPLIED'
           AND o.op_type = ANY($2::text[])
           AND o.created_at >= r.created_at
-        ORDER BY tor.roll_id, o.created_at DESC`,
+        ORDER BY tor.roll_id, o.op_type, o.created_at DESC`,
       [companyId, manualTypes],
     ),
     db.query<{ color_id: string; op_id: string; op_type: string; created_at: string; reason: string; user_name: string }>(
-      `SELECT DISTINCT ON (ch.entity_id)
+      `SELECT DISTINCT ON (ch.entity_id, o.op_type)
               ch.entity_id::text AS color_id,
               o.id::text AS op_id,
               o.op_type,
@@ -733,18 +734,22 @@ export async function scanImportAuditItems(
           AND o.status = 'APPLIED'
           AND o.op_type = ANY($2::text[])
           AND ch.entity_type = 'color'
-        ORDER BY ch.entity_id, o.created_at DESC`,
+        ORDER BY ch.entity_id, o.op_type, o.created_at DESC`,
       [companyId, manualTypes],
     ),
   ]);
 
-  const manualOpByRoll = new Map<string, ManualCorrectionInfo>();
+  const manualOpsByRoll = new Map<string, ManualCorrectionInfo[]>();
   for (const mr of manualRollOpsRes.rows) {
-    manualOpByRoll.set(mr.roll_id, { opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason });
+    const list = manualOpsByRoll.get(mr.roll_id) ?? [];
+    list.push({ opId: mr.op_id, opType: mr.op_type, at: mr.created_at, userName: mr.user_name, reason: mr.reason });
+    manualOpsByRoll.set(mr.roll_id, list);
   }
-  const manualOpByColor = new Map<string, ManualCorrectionInfo>();
+  const manualOpsByColor = new Map<string, ManualCorrectionInfo[]>();
   for (const mc of manualColorOpsRes.rows) {
-    manualOpByColor.set(mc.color_id, { opId: mc.op_id, opType: mc.op_type, at: mc.created_at, userName: mc.user_name, reason: mc.reason });
+    const list = manualOpsByColor.get(mc.color_id) ?? [];
+    list.push({ opId: mc.op_id, opType: mc.op_type, at: mc.created_at, userName: mc.user_name, reason: mc.reason });
+    manualOpsByColor.set(mc.color_id, list);
   }
 
   // فهرسة مصادر الاستيراد الأصلية في الذاكرة (بدلاً من LEFT JOIN LATERAL لكل توب — تسريع ~20x على فرع مصر)
@@ -1312,16 +1317,20 @@ export async function scanImportAuditItems(
       batchExcludeKind = evalRes.skipKind;
     }
 
-    // حماية التصحيح اليدوي: أي توب أو لون له عملية تصنيف يدوية APPLIED بعد الاستيراد وقيمته الحالية تخالف الأصل
+    // حماية التصحيح اليدوي: دالة مشتركة مع الجدول والمعاينة والتنفيذ
     let manualCorrectionInfo: ManualCorrectionInfo | null = null;
     for (const r of rolls) {
-      const on = String(r.orig_name ?? '').trim();
-      const oc = String(r.orig_code ?? '').trim();
-      const differs = (on && normText(on) !== normText(r.cname)) || (oc && normCode(oc) !== normCode(r.ccode));
-      if (!differs) continue;
-      const rOp = manualOpByRoll.get(String(r.id));
-      const cOp = r.color_id ? manualOpByColor.get(String(r.color_id)) : undefined;
-      const cand = [rOp, cOp].filter((x): x is ManualCorrectionInfo => Boolean(x)).sort((a, b) => b.at.localeCompare(a.at))[0];
+      const cand = resolveEffectiveManualCorrection({
+        candidates: [
+          ...(manualOpsByRoll.get(String(r.id)) ?? []),
+          ...(r.color_id ? (manualOpsByColor.get(String(r.color_id)) ?? []) : []),
+        ],
+        origName: String(r.orig_name ?? ''),
+        origCode: String(r.orig_code ?? ''),
+        curName: String(r.cname ?? ''),
+        curCode: String(r.ccode ?? ''),
+        treeKeys,
+      });
       if (cand && (!manualCorrectionInfo || cand.at > manualCorrectionInfo.at)) {
         manualCorrectionInfo = cand;
       }
