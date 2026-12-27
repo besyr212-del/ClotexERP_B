@@ -394,7 +394,7 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
     };
     if (!o.excess) {
       failWithOverReceipt(
-        `الكمية المعدّلة تتجاوز المتبقي بزيادة ${overReceipt.excessM.toFixed(3)} ${unit} (${overReceipt.excessPct}%)؛ يلزم تأكيد الزيادة وسببها`,
+        `الكمية تتجاوز المتبقي بزيادة ${overReceipt.excessM.toFixed(3)} ${unit} (${overReceipt.excessPct}%)؛ يلزم تأكيد الزيادة وسببها`,
         'OVER_RECEIPT',
         overReceipt,
       );
@@ -899,7 +899,7 @@ export async function receiveManufacturingBatch(
     const unitLabel = kgJob ? 'كغ' : 'م';
     if (!input.excess) {
       failWithOverReceipt(
-        `الكمية المستلمة تتجاوز المتبقي بزيادة ${overReceipt.excessM.toFixed(3)} ${unitLabel} (${overReceipt.excessPct}%)؛ يلزم تأكيد الزيادة وسببها`,
+        `الكمية تتجاوز المتبقي بزيادة ${overReceipt.excessM.toFixed(3)} ${unitLabel} (${overReceipt.excessPct}%)؛ يلزم تأكيد الزيادة وسببها`,
         'OVER_RECEIPT',
         overReceipt,
       );
