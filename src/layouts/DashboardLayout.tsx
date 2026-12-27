@@ -1268,7 +1268,7 @@ export const DashboardLayout = () => {
 
   const isCartelaScreen = location.pathname === '/cartela' || location.pathname.startsWith('/cartela/');
   // حقل المسح والشريط السفلي (وشريط حفظ ملاحظات الكشف) ثابتة أثناء التمرير: لا يعمل sticky إن كان main نفسه حاوية تمرير
-  const hasStickyBars = /^\/((invoices\/(sales|returns)|inventory\/reservations)\/(new|[^/]+\/edit)|invoices\/statement(\/[^/]+)?|purchases\/external-jobs\/processing\/new)$/.test(location.pathname);
+  const hasStickyBars = /^\/((invoices\/(sales|returns)|inventory\/reservations)\/(new|[^/]+\/edit)|invoices\/statement(\/[^/]+)?|inventory\/(create|edit\/[^/]+)|purchases\/(external-jobs\/processing\/new|external-legacy-receipt))$/.test(location.pathname);
   const mainClass = isReports
     ? 'min-w-0 flex-1 p-0 overflow-y-auto w-full max-w-none'
     : `min-w-0 flex-1 p-4 sm:p-6 lg:p-7 ${isCartelaScreen || hasStickyBars ? 'overflow-x-clip' : 'overflow-y-auto'} w-full max-w-[1600px] mx-auto`;

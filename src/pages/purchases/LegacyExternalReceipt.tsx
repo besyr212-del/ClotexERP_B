@@ -17,7 +17,7 @@ export const LegacyExternalReceipt = () => {
   return (
     <div className="space-y-4" dir="rtl">
       {isAdmin && (
-        <label className="mx-auto flex max-w-6xl items-center gap-2 rounded-xl border bg-white p-3 text-sm font-bold">
+        <label className="mx-auto flex max-w-7xl items-center gap-2 rounded-xl border border-[#E5E3EB] bg-white p-3 text-sm font-bold">
           <input type="checkbox" checked={enabled} onChange={(e) => void setExternalSettings(e.target.checked).then(() => setEnabled(e.target.checked))} />
           تفعيل هذا المسار لهذا الفرع (مرحلة الانتقال) — أوقفه عند انتهاء الترحيل
         </label>
