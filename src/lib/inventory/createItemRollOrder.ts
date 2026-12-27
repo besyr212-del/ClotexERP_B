@@ -106,6 +106,58 @@ export function summarizeDraftRolls(rolls: readonly DraftRollSummaryInput[]): Dr
   };
 }
 
+export const CREATE_ITEM_DRAFT_ORDER_PREFIX = 'clotex.createItem.draftOrder.v1:';
+
+function sanitizeKeySegment(value: string | null | undefined): string {
+  return String(value ?? '').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+/**
+ * يبني مفتاح مسودة ترتيب الأتواب معزولاً بالفرع والمستخدم ونطاق العملية.
+ * يرجع null إذا لم يُعرف companyId أو userId أو scope حتى لا تُستعاد أو تُحفظ مسودة بلا هوية.
+ */
+export function buildCreateItemDraftOrderKey(
+  companyId: string | null | undefined,
+  userId: string | null | undefined,
+  scope: string | null | undefined,
+): string | null {
+  const c = sanitizeKeySegment(companyId);
+  const u = sanitizeKeySegment(userId);
+  const s = sanitizeKeySegment(scope);
+  if (!c || !u || !s) return null;
+  return `${CREATE_ITEM_DRAFT_ORDER_PREFIX}${c}:${u}:${s}`;
+}
+
+export type MinimalStorage = Pick<Storage, 'length' | 'key' | 'removeItem'>;
+
+/**
+ * يمسح جميع مفاتيح مسودات ترتيب الأتواب ذات البادئة clotex.createItem.draftOrder.v1:
+ * (يُستدعى داخل clearNavState عند تسجيل الدخول أو الخروج أو تبديل الفرع).
+ */
+export function clearAllCreateItemDraftOrders(
+  storage?: MinimalStorage | null,
+): number {
+  const target = storage === undefined
+    ? (typeof sessionStorage !== 'undefined' ? sessionStorage : null)
+    : storage;
+  if (!target) return 0;
+  const toRemove: string[] = [];
+  try {
+    for (let i = 0; i < target.length; i += 1) {
+      const k = target.key(i);
+      if (k && k.startsWith(CREATE_ITEM_DRAFT_ORDER_PREFIX)) {
+        toRemove.push(k);
+      }
+    }
+    for (const k of toRemove) {
+      target.removeItem(k);
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return toRemove.length;
+}
+
 export interface CreateItemDraftSnapshot<T> {
   version: 1;
   draftId: string;

@@ -34,6 +34,7 @@ import {
 } from '../../lib/inventory/createItemEditIdentity';
 import {
   buildCanonicalSerialMap,
+  buildCreateItemDraftOrderKey,
   insertRollAfterId,
   moveRollById,
   restoreCreateItemDraftSnapshot,
@@ -394,24 +395,17 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     } catch { /* الشريط اليدوي يبقى متاحاً */ }
   };
   const [printWarning, setPrintWarning] = useState('');
-  const draftOrderScopeKey = !isEditMode
+  const draftScopeId = !isEditMode
     ? intakeOperationId
-      ? `clotex.createItem.draftOrder.v1:in:${intakeOperationId}`
+      ? `in_${intakeOperationId}`
       : receiptJobId
-        ? `clotex.createItem.draftOrder.v1:ej:${receiptJobId}`
+        ? `ej_${receiptJobId}`
         : isLegacy
-          ? 'clotex.createItem.draftOrder.v1:legacy'
+          ? 'legacy'
           : null
     : null;
-  const restoredOrderSnap = useMemo(() => {
-    if (!draftOrderScopeKey) return null;
-    try {
-      return restoreCreateItemDraftSnapshot<DraftRoll>(sessionStorage.getItem(draftOrderScopeKey));
-    } catch {
-      return null;
-    }
-  }, [draftOrderScopeKey]);
-  const [draftRolls, setDraftRolls] = useState<DraftRoll[]>(() => restoredOrderSnap?.rolls ?? []);
+  const draftOrderScopeKey = buildCreateItemDraftOrderKey(priceUser?.companyId, priceUser?.id, draftScopeId);
+  const [draftRolls, setDraftRolls] = useState<DraftRoll[]>([]);
   draftRollsRef.current = draftRolls;
   // موسم أي تعريف خامة/كود جديد يُنشأ بهذا الإدخال (داخلي). الأكواد المعرَّفة مسبقاً تحتفظ بموسمها ولا يُسأل عنها.
   const [newItemSeason, setNewItemSeason] = useState<FabricSeason>('UNCLASSIFIED');
@@ -491,24 +485,43 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [pendingSale, setPendingSale] = useState<{ rollIds: string[]; drafts: DraftRoll[] } | null>(null);
   const [savedDoc, setSavedDoc] = useState<{ no: string; path: string } | null>(null);
   /** معرّف المسودة: يربط الحجوزات والنسخة على الخادم بهذه المسودة تحديداً (لا بالمستخدم فقط) — نوافذ الحساب الواحد لا تتشارك مسودة. */
-  const [draftId, setDraftId] = useState<string>(() => restoredOrderSnap?.draftId || crypto.randomUUID());
+  const [draftId, setDraftId] = useState<string>(() => crypto.randomUUID());
   const draftIdRef = useRef(draftId); draftIdRef.current = draftId;
+  const restoredDraftKeyRef = useRef<string | null>(null);
+  const [hydratedDraftKey, setHydratedDraftKey] = useState<string | null>(null);
   const errRef = useRef<HTMLDivElement | null>(null);
   /** خدمات المسودة المستعادة (محتفَظ بها للتوافق مع منطق تغيير المورد دون مسودات متصفح موازية). */
   const restoredServicesRef = useRef<{ supplierId: string; serviceIds: string[]; typed: string[] } | null>(null);
-  // يحفظ ترتيب قائمة الأتواب بالجلسة الحالية (sessionStorage) فقط لنفس العملية حتى يبقى الترتيب بعد استعادة المسودة،
-  // ويُمسح فوراً عند الحفظ النهائي (دون مسودات localStorage/entry_drafts موازية).
+  // يحفظ ترتيب قائمة الأتواب بالجلسة الحالية (sessionStorage) معزولاً بـ companyId+userId فقط،
+  // ولا يُستعاد قبل معرفتهما، ويُمسح عند الحفظ أو داخل clearNavState (تسجيل دخول/خروج/تبديل فرع).
   const clearStoredDraft = () => {
     if (!draftOrderScopeKey) return;
     try { sessionStorage.removeItem(draftOrderScopeKey); } catch { /* ignore */ }
   };
   useEffect(() => {
     if (!draftOrderScopeKey) return;
+    if (restoredDraftKeyRef.current === draftOrderScopeKey) return;
+    restoredDraftKeyRef.current = draftOrderScopeKey;
+    try {
+      if (draftRollsRef.current.length === 0) {
+        const snap = restoreCreateItemDraftSnapshot<DraftRoll>(sessionStorage.getItem(draftOrderScopeKey));
+        if (snap && snap.rolls.length > 0) {
+          draftIdRef.current = snap.draftId;
+          setDraftId(snap.draftId);
+          draftRollsRef.current = snap.rolls;
+          setDraftRolls(snap.rolls);
+        }
+      }
+    } catch { /* ignore */ }
+    setHydratedDraftKey(draftOrderScopeKey);
+  }, [draftOrderScopeKey]);
+  useEffect(() => {
+    if (!draftOrderScopeKey || hydratedDraftKey !== draftOrderScopeKey) return;
     try {
       if (draftRolls.length === 0) sessionStorage.removeItem(draftOrderScopeKey);
       else sessionStorage.setItem(draftOrderScopeKey, serializeCreateItemDraftSnapshot(draftIdRef.current, draftRolls));
     } catch { /* ignore */ }
-  }, [draftOrderScopeKey, draftRolls]);
+  }, [draftOrderScopeKey, hydratedDraftKey, draftRolls]);
   const finishServerDraft = () => {
     const nid = crypto.randomUUID();
     draftIdRef.current = nid;

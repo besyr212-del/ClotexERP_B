@@ -6,6 +6,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { getStoredToken } from './api/client';
+import { clearAllCreateItemDraftOrders } from './inventory/createItemRollOrder';
 
 export type ScrollerSnap = { i: number; t: number; l: number };
 export type ScreenSnap = {
@@ -24,7 +25,12 @@ function scopeNow(): string { const t = getStoredToken() ?? ''; return t ? t.sli
 /** يمسح كل حالة التنقل المحفوظة (تسجيل خروج/دخول/تبديل فرع). */
 export function clearNavState() {
   mem = {};
-  try { sessionStorage.removeItem(STORE_KEY); sessionStorage.removeItem(TRAIL_KEY); sessionStorage.setItem(SCOPE_KEY, scopeNow()); } catch { /* */ }
+  try {
+    sessionStorage.removeItem(STORE_KEY);
+    sessionStorage.removeItem(TRAIL_KEY);
+    clearAllCreateItemDraftOrders();
+    sessionStorage.setItem(SCOPE_KEY, scopeNow());
+  } catch { /* */ }
 }
 const MAX_ENTRIES = 80;
 

@@ -26,6 +26,7 @@ import { canPriceUser, canSeeFinanceUser } from '../lib/priceAccess';
 import { SalesInvoicePricingPanel } from '../components/sales/SalesInvoicePricingPanel';
 import { RowActionsMenu, type RowActionItem } from '../components/common/RowActionsMenu';
 import { useScreenPage, useScreenState } from '../lib/navState';
+import { clampPageToTotal, shouldOpenDeepLinkInvoice } from '../lib/invoiceListHelpers';
 
 type DocFilter = '' | 'DRAFT' | 'CONFIRMED' | 'VOIDED';
 
@@ -68,6 +69,13 @@ export const Sales = () => {
   const [telegramBusyId, setTelegramBusyId] = useState<string | null>(null);
   const [pricingOpenId, setPricingOpenId] = useState<string | null>(null);
   const [deepInvoiceHeader, setDeepInvoiceHeader] = useState<ListedSaleInvoice | null>(null);
+  const [dismissedDeepInvoice, setDismissedDeepInvoice] = useState<string | null>(null);
+
+  const dismissDeepInvoice = useCallback(() => {
+    if (deepInvoice) setDismissedDeepInvoice(deepInvoice);
+    setDeepInvoiceHeader(null);
+    setPricingOpenId(null);
+  }, [deepInvoice]);
 
   const totalPages = Math.max(1, Math.ceil(total / SALES_PAGE_SIZE));
   const rangeStart = total === 0 ? 0 : (page - 1) * SALES_PAGE_SIZE + 1;
@@ -87,8 +95,8 @@ export const Sales = () => {
       setSalesInvoices(res.rows.map((row) => mapSalesListRowToInvoice(row as Record<string, unknown>)));
       setTotal(res.total);
       if (res.counts) setCounts(res.counts);
-      const maxPage = Math.max(1, Math.ceil(res.total / SALES_PAGE_SIZE));
-      if (page > maxPage) setPage(maxPage);
+      const clamped = clampPageToTotal(page, res.total, SALES_PAGE_SIZE);
+      if (clamped !== page) setPage(clamped);
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : t('list.loadFailed'));
       setSalesInvoices([]);
@@ -104,7 +112,8 @@ export const Sales = () => {
     return () => window.clearTimeout(timer);
   }, [refresh]);
 
-  // تحديث حيّ صامت: يبقى على نفس الصفحة ولا يمسح الشاشة ولا ما يكتبه المحاسب بلوحة التسعير
+  // تحديث حيّ صامت: يبقى على نفس الصفحة ولا يمسح الشاشة ولا ما يكتبه المحاسب بلوحة التسعير،
+  // وإذا نقص العدد وصارت الصفحة الحالية بعد الأخيرة ينتقل للأخيرة بدل قائمة فارغة.
   const silentRefresh = useCallback(async () => {
     try {
       const res = await listSalesInvoices({
@@ -117,8 +126,10 @@ export const Sales = () => {
       setSalesInvoices(res.rows.map((row) => mapSalesListRowToInvoice(row as Record<string, unknown>)));
       setTotal(res.total);
       if (res.counts) setCounts(res.counts);
+      const clamped = clampPageToTotal(page, res.total, SALES_PAGE_SIZE);
+      if (clamped !== page) setPage(clamped);
     } catch { /* يبقى ما هو معروض */ }
-  }, [search, documentStatus, pricingFilter, page]);
+  }, [search, documentStatus, pricingFilter, page, setPage]);
   useLiveRefresh(['sales', 'pricing', 'reservations', 'inventory'], silentRefresh);
 
   useEffect(() => {
@@ -144,33 +155,35 @@ export const Sales = () => {
     void refresh();
   };
 
-  // الفتح المباشر من إشعار المحاسب: ?invoice=<id> يفتح الفاتورة حتى لو لم تكن في الصفحة الأولى
+  // الفتح المباشر من إشعار المحاسب: ?invoice=<id> يفتح الفاتورة حتى لو لم تكن في الصفحة الأولى،
+  // وبعد الإغلاق أو الاعتماد لا يُعاد فتحها لنفس الرابط عند تغيير الصفحة أو التحديث الحي.
   useEffect(() => {
-    if (!deepInvoice) {
+    if (!shouldOpenDeepLinkInvoice(deepInvoice, dismissedDeepInvoice)) {
       setDeepInvoiceHeader(null);
       return;
     }
-    const inPage = salesInvoices.find((i) => i.id === deepInvoice);
+    const targetId = deepInvoice!;
+    const inPage = salesInvoices.find((i) => i.id === targetId);
     if (inPage) {
       setDeepInvoiceHeader(null);
-      setPricingOpenId(deepInvoice);
-      window.setTimeout(() => document.getElementById(`inv-row-${deepInvoice}`)?.scrollIntoView({ block: 'center' }), 50);
+      setPricingOpenId(targetId);
+      window.setTimeout(() => document.getElementById(`inv-row-${targetId}`)?.scrollIntoView({ block: 'center' }), 50);
       return;
     }
     if (loading) return;
     let cancelled = false;
-    void getSalesInvoice(deepInvoice)
+    void getSalesInvoice(targetId)
       .then((res) => {
         if (cancelled) return;
         const mapped = mapSalesListRowToInvoice(res.data.header as Record<string, unknown>);
         setDeepInvoiceHeader(mapped);
-        setPricingOpenId(deepInvoice);
+        setPricingOpenId(targetId);
       })
       .catch(() => {
         if (!cancelled) setDeepInvoiceHeader(null);
       });
     return () => { cancelled = true; };
-  }, [deepInvoice, salesInvoices, loading]);
+  }, [deepInvoice, dismissedDeepInvoice, salesInvoices, loading]);
 
   const payStatus = (inv: ListedSaleInvoice) => inv.paymentStatus ?? inv.status;
 
@@ -365,7 +378,7 @@ export const Sales = () => {
               </div>
               <button
                 type="button"
-                onClick={() => { setDeepInvoiceHeader(null); setPricingOpenId(null); }}
+                onClick={dismissDeepInvoice}
                 className="text-xs font-bold text-slate-600 hover:text-slate-900"
               >
                 إغلاق
@@ -379,8 +392,7 @@ export const Sales = () => {
                 onConfirm={async (id, cashboxId) => {
                   await confirmSalesInvoice(id, cashboxId ? { cashboxId } : {});
                   showToast({ type: 'success', message: t('list.confirmedSuccessSale') });
-                  setPricingOpenId(null);
-                  setDeepInvoiceHeader(null);
+                  dismissDeepInvoice();
                   void refresh();
                 }}
               />
@@ -578,7 +590,14 @@ export const Sales = () => {
                           {doc === 'DRAFT' && showMoney ? (
                             <button
                               type="button"
-                              onClick={() => setPricingOpenId((cur) => (cur === invoice.id ? null : invoice.id))}
+                              onClick={() => {
+                                if (pricingOpenId === invoice.id) {
+                                  if (deepInvoice === invoice.id) setDismissedDeepInvoice(deepInvoice);
+                                  setPricingOpenId(null);
+                                } else {
+                                  setPricingOpenId(invoice.id);
+                                }
+                              }}
                               className="rounded-[8px] bg-[#54349A] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#462A84] whitespace-nowrap"
                             >
                               {pricingOpenId === invoice.id ? 'إغلاق التسعير' : 'التسعير'}
@@ -609,6 +628,7 @@ export const Sales = () => {
                             onConfirm={async (id, cashboxId) => {
                               await confirmSalesInvoice(id, cashboxId ? { cashboxId } : {});
                               showToast({ type: 'success', message: t('list.confirmedSuccessSale') });
+                              if (deepInvoice === id) setDismissedDeepInvoice(deepInvoice);
                               setPricingOpenId(null);
                             }}
                           />

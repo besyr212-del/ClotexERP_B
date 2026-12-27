@@ -36,6 +36,7 @@ import { getReceivingSummary, type LineStatus } from '../lib/api/purchaseReceivi
 import { canPriceUser, canSeeFinanceUser } from '../lib/priceAccess';
 import { RowActionsMenu, type RowActionItem } from '../components/common/RowActionsMenu';
 import { useScreenPage, useScreenState } from '../lib/navState';
+import { clampPageToTotal, shouldOpenDeepLinkInvoice } from '../lib/invoiceListHelpers';
 
 const SCAN_DEBOUNCE_MS = 300;
 /** Minimum normalized length to auto-fire after debounce (warehouse scanners). */
@@ -79,6 +80,13 @@ export const Purchases = () => {
   );
   const [page, setPage] = useScreenPage('purchases_page', 1);
   const [deepInvoiceHeader, setDeepInvoiceHeader] = useState<ListedPurchaseInvoice | null>(null);
+  const [dismissedDeepInvoice, setDismissedDeepInvoice] = useState<string | null>(null);
+
+  const dismissDeepInvoice = useCallback(() => {
+    if (deepInvoice) setDismissedDeepInvoice(deepInvoice);
+    setDeepInvoiceHeader(null);
+    setPricingOpenId(null);
+  }, [deepInvoice]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scanInputRef = useRef<HTMLInputElement | null>(null);
@@ -118,8 +126,8 @@ export const Purchases = () => {
         pricingState: pricingFilter || undefined,
       });
       applyPurchaseListResponse(res);
-      const maxPage = Math.max(1, Math.ceil(res.total / PURCHASES_PAGE_SIZE));
-      if (page > maxPage) setPage(maxPage);
+      const clamped = clampPageToTotal(page, res.total, PURCHASES_PAGE_SIZE);
+      if (clamped !== page) setPage(clamped);
     } catch (e) {
       setPiError(e instanceof Error ? e.message : t('list.purchaseLoadFailed'));
       setPurchaseInvoices([]);
@@ -128,7 +136,8 @@ export const Purchases = () => {
     }
   }, [search, documentStatus, pricingFilter, page, setPage, applyPurchaseListResponse, t]);
 
-  // تحديث حيّ صامت: يبقى على نفس الصفحة ولا يمسح ما يُكتب في لوحة التسعير
+  // تحديث حيّ صامت: يبقى على نفس الصفحة ولا يمسح ما يُكتب في لوحة التسعير،
+  // وإذا نقص العدد وصارت الصفحة الحالية بعد الأخيرة ينتقل للأخيرة بدل قائمة فارغة.
   const silentRefreshPurchaseList = useCallback(async () => {
     try {
       const res = await listPurchaseInvoices({
@@ -139,36 +148,40 @@ export const Purchases = () => {
         pricingState: pricingFilter || undefined,
       });
       applyPurchaseListResponse(res);
+      const clamped = clampPageToTotal(page, res.total, PURCHASES_PAGE_SIZE);
+      if (clamped !== page) setPage(clamped);
     } catch { /* يبقى ما هو معروض */ }
-  }, [search, documentStatus, pricingFilter, page, applyPurchaseListResponse]);
+  }, [search, documentStatus, pricingFilter, page, setPage, applyPurchaseListResponse]);
 
-  // الفتح المباشر: ?invoice=<id> يفتح الفاتورة حتى لو لم تكن في الصفحة الأولى
+  // الفتح المباشر: ?invoice=<id> يفتح الفاتورة حتى لو لم تكن في الصفحة الأولى،
+  // وبعد الإغلاق أو الاعتماد لا يُعاد فتحها لنفس الرابط عند تغيير الصفحة أو التحديث الحي.
   useEffect(() => {
-    if (!deepInvoice) {
+    if (!shouldOpenDeepLinkInvoice(deepInvoice, dismissedDeepInvoice)) {
       setDeepInvoiceHeader(null);
       return;
     }
-    const inPage = purchaseInvoices.find((i) => i.id === deepInvoice);
+    const targetId = deepInvoice!;
+    const inPage = purchaseInvoices.find((i) => i.id === targetId);
     if (inPage) {
       setDeepInvoiceHeader(null);
-      setPricingOpenId(deepInvoice);
-      window.setTimeout(() => document.getElementById(`purchase-row-${deepInvoice}`)?.scrollIntoView({ block: 'center' }), 50);
+      setPricingOpenId(targetId);
+      window.setTimeout(() => document.getElementById(`purchase-row-${targetId}`)?.scrollIntoView({ block: 'center' }), 50);
       return;
     }
     if (piLoading) return;
     let cancelled = false;
-    void getPurchaseInvoice(deepInvoice)
+    void getPurchaseInvoice(targetId)
       .then((res) => {
         if (cancelled) return;
         const mapped = mapPurchaseListRowToInvoice(res.data.header as Record<string, unknown>);
         setDeepInvoiceHeader(mapped);
-        setPricingOpenId(deepInvoice);
+        setPricingOpenId(targetId);
       })
       .catch(() => {
         if (!cancelled) setDeepInvoiceHeader(null);
       });
     return () => { cancelled = true; };
-  }, [deepInvoice, purchaseInvoices, piLoading]);
+  }, [deepInvoice, dismissedDeepInvoice, purchaseInvoices, piLoading]);
 
   const payStatus = (inv: ListedPurchaseInvoice) => inv.paymentStatus ?? inv.status;
 
@@ -563,7 +576,7 @@ export const Purchases = () => {
               </Link>
               <button
                 type="button"
-                onClick={() => { setDeepInvoiceHeader(null); setPricingOpenId(null); }}
+                onClick={dismissDeepInvoice}
                 className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2 py-1"
               >
                 إغلاق
@@ -579,8 +592,8 @@ export const Purchases = () => {
               onConfirm={async (id) => {
                 await confirmPurchaseInvoice(id, {});
                 showToast({ type: 'success', message: t('list.confirmedSuccessPurchase') });
-                setPricingOpenId(null);
-                setDeepInvoiceHeader(null);
+                dismissDeepInvoice();
+                void refreshPurchaseList();
               }}
             />
           )}
@@ -779,7 +792,14 @@ export const Purchases = () => {
                         {doc === 'DRAFT' && showMoney ? (
                           <button
                             type="button"
-                            onClick={() => setPricingOpenId((cur) => (cur === invoice.id ? null : invoice.id))}
+                            onClick={() => {
+                              if (pricingOpenId === invoice.id) {
+                                if (deepInvoice === invoice.id) setDismissedDeepInvoice(deepInvoice);
+                                setPricingOpenId(null);
+                              } else {
+                                setPricingOpenId(invoice.id);
+                              }
+                            }}
                             className="rounded-[8px] bg-[#54349A] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#462A84] whitespace-nowrap"
                           >
                             {pricingOpenId === invoice.id ? 'إغلاق التسعير' : 'التسعير'}
@@ -811,6 +831,7 @@ export const Purchases = () => {
                           onConfirm={async (id) => {
                             await confirmPurchaseInvoice(id, {});
                             showToast({ type: 'success', message: t('list.confirmedSuccessPurchase') });
+                            if (deepInvoice === id) setDismissedDeepInvoice(deepInvoice);
                             setPricingOpenId(null);
                           }}
                         />

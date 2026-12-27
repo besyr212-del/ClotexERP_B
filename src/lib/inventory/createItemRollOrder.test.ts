@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   buildCanonicalSerialMap,
+  buildCreateItemDraftOrderKey,
+  clearAllCreateItemDraftOrders,
+  CREATE_ITEM_DRAFT_ORDER_PREFIX,
   insertRollAfterId,
   moveRollById,
   moveRollDown,
@@ -10,6 +13,7 @@ import {
   serializeCreateItemDraftSnapshot,
   summarizeDraftRolls,
 } from './createItemRollOrder';
+import { clearNavState } from '../navState';
 
 type MockRoll = {
   localId: string;
@@ -152,4 +156,77 @@ test('draft snapshot save & restore preserves exact reordered roll sequence, bar
   assert.deepEqual(summarizeDraftRolls(restored.rolls), beforeSummary);
   assert.equal(buildCanonicalSerialMap(restored.rolls).get('roll-3'), 1);
   assert.equal(buildCanonicalSerialMap(restored.rolls).get('roll-4'), 2);
+});
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() { return map.size; },
+    clear() { map.clear(); },
+    getItem(k: string) { return map.has(k) ? map.get(k)! : null; },
+    key(i: number) { return [...map.keys()][i] ?? null; },
+    removeItem(k: string) { map.delete(k); },
+    setItem(k: string, v: string) { map.set(k, String(v)); },
+  };
+}
+
+test('draft storage key requires both companyId and userId; never restores before identity is known', () => {
+  assert.equal(buildCreateItemDraftOrderKey(null, 'u1', 'legacy'), null);
+  assert.equal(buildCreateItemDraftOrderKey('c1', null, 'legacy'), null);
+  assert.equal(buildCreateItemDraftOrderKey('', 'u1', 'in_1'), null);
+  assert.equal(buildCreateItemDraftOrderKey('c1', '  ', 'in_1'), null);
+  assert.equal(buildCreateItemDraftOrderKey('c1', 'u1', ''), null);
+
+  const keyA = buildCreateItemDraftOrderKey('comp-A', 'user-A', 'legacy');
+  const keyB = buildCreateItemDraftOrderKey('comp-A', 'user-B', 'legacy');
+  const keyOtherBranch = buildCreateItemDraftOrderKey('comp-B', 'user-A', 'legacy');
+  assert.ok(keyA && keyA.startsWith(CREATE_ITEM_DRAFT_ORDER_PREFIX));
+  assert.notEqual(keyA, keyB, 'legacy key must be isolated per user');
+  assert.notEqual(keyA, keyOtherBranch, 'legacy key must be isolated per branch');
+});
+
+test('logout / branch switch via clearNavState wipes all draftOrder keys (including costPrice); same-user reload restores exact order & barcodes', () => {
+  const memStorage = createMemoryStorage();
+  const prevStorage = (globalThis as { sessionStorage?: Storage }).sessionStorage;
+  (globalThis as { sessionStorage?: Storage }).sessionStorage = memStorage;
+  try {
+    const rollsA = [
+      { ...makeRoll(1, 'BC-A1', { length: 50, weight: 12 }), costPrice: 9.75 },
+      { ...makeRoll(2, 'BC-A2', { length: 60, weight: 14 }), costPrice: 10.25 },
+    ];
+    const reorderedA = moveRollById(rollsA, 'roll-2', 'up');
+
+    const keyUserA = buildCreateItemDraftOrderKey('comp-TR', 'user-A', 'legacy')!;
+    const keyUserAOp = buildCreateItemDraftOrderKey('comp-TR', 'user-A', 'in_op1')!;
+    memStorage.setItem(keyUserA, serializeCreateItemDraftSnapshot('draft-a1', reorderedA));
+    memStorage.setItem(keyUserAOp, serializeCreateItemDraftSnapshot('draft-a2', reorderedA));
+    memStorage.setItem('unrelated:key', 'keep-me');
+
+    // 1. Same user + same branch reload restores exact order and barcodes
+    const reloadKey = buildCreateItemDraftOrderKey('comp-TR', 'user-A', 'legacy')!;
+    const reloaded = restoreCreateItemDraftSnapshot<MockRoll & { costPrice?: number }>(memStorage.getItem(reloadKey));
+    assert.ok(reloaded);
+    assert.deepEqual(reloaded.rolls.map((r) => r.barcode), ['BC-A2', 'BC-A1']);
+    assert.equal(reloaded.draftId, 'draft-a1');
+
+    // 2. Even before clearNavState, User B in same branch and User A in another branch cannot read User A's draft
+    const keyUserB = buildCreateItemDraftOrderKey('comp-TR', 'user-B', 'legacy')!;
+    const keyBranchB = buildCreateItemDraftOrderKey('comp-EG', 'user-A', 'legacy')!;
+    assert.equal(memStorage.getItem(keyUserB), null);
+    assert.equal(memStorage.getItem(keyBranchB), null);
+
+    // 3. Logout or branch switch calls clearNavState -> wipes ALL clotex.createItem.draftOrder.v1:* keys
+    clearNavState();
+    assert.equal(memStorage.getItem(keyUserA), null, 'user A legacy draft must be cleared on logout/switch');
+    assert.equal(memStorage.getItem(keyUserAOp), null, 'user A op draft must be cleared on logout/switch');
+    assert.equal(memStorage.getItem('unrelated:key'), 'keep-me');
+
+    // Direct helper also returns removed count
+    memStorage.setItem(keyUserB, serializeCreateItemDraftSnapshot('draft-b1', rollsA));
+    assert.equal(clearAllCreateItemDraftOrders(memStorage), 1);
+    assert.equal(memStorage.getItem(keyUserB), null);
+  } finally {
+    if (prevStorage === undefined) delete (globalThis as { sessionStorage?: Storage }).sessionStorage;
+    else (globalThis as { sessionStorage?: Storage }).sessionStorage = prevStorage;
+  }
 });
