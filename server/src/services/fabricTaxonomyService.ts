@@ -258,7 +258,28 @@ export async function applyRelink(client: Db, input: RelinkInput & { createdColo
 }
 
 /** تراجع آمن: يُرفض إن تغيّر ربط أي توب بعد العملية (عملية لاحقة أو تعديل يدوي). */
+/**
+ * التراجع عن عملية تصنيف. إذا كانت جزءاً من تعديل شجرة واحد أنتج عدة عمليات (treeEditGroup) تُتراجَع المجموعة كلها
+ * داخل معاملة المستدعي؛ أي تعارض في إحداها يُلغي الكل فلا يبقى تراجع جزئي.
+ */
 export async function undoOperation(client: Db, companyId: string, operationId: string, userId: string | null) {
+  const head = await client.query(
+    `SELECT status, summary->'treeEditGroup' AS grp FROM taxonomy_operations WHERE id=$1 AND company_id=$2`, [operationId, companyId]);
+  const group = Array.isArray(head.rows[0]?.grp) ? (head.rows[0].grp as unknown[]).map(String) : [];
+  if (head.rows[0]?.status !== 'APPLIED' || group.length < 2 || !group.includes(operationId)) {
+    return { ...(await undoSingleOperation(client, companyId, operationId, userId)), operationIds: [operationId] };
+  }
+  let rolls = 0;
+  let changes = 0;
+  for (const id of group) {
+    const res = await undoSingleOperation(client, companyId, id, userId);
+    rolls += res.rolls;
+    changes += res.changes;
+  }
+  return { operationId, rolls, changes, operationIds: group };
+}
+
+async function undoSingleOperation(client: Db, companyId: string, operationId: string, userId: string | null) {
   const op = await client.query(
     `SELECT id, op_type, status, summary FROM taxonomy_operations WHERE id=$1 AND company_id=$2 FOR UPDATE`, [operationId, companyId]);
   if (!op.rows.length) throw err('العملية غير موجودة', 'NOT_FOUND');

@@ -699,6 +699,69 @@ test(
       assert.ok(rowAu);
       assert.notEqual(rowAu.batchExcludeKind, 'MANUAL_CORRECTED', 'automated batch op must NOT count as manual correction');
 
+      // ─── 12) One color name with several codes (V1 non-shared with rolls + V2 shared, no rolls): one tree rename logs several
+      //         operations; undoing any of them restores the whole edit, and a conflict in one leaves nothing half undone.
+      const cMultiOwn = await mkColor('نيلي متعدد', 'V1');
+      const cMultiShared = await mkColor('نيلي متعدد', 'V2');
+      const itemMulti = await mkItem('اسم بعدة أكواد', 'MC-01');
+      const itemMultiOther = await mkItem('خامة تشارك اللون', 'MC-02');
+      const vMultiOwn = await ensureVariant(fakeClient, co, itemMulti, cMultiOwn);
+      await ensureVariant(fakeClient, co, itemMulti, cMultiShared);
+      const vMultiOther = await ensureVariant(fakeClient, co, itemMultiOther, cMultiShared);
+      const mc1 = await mkCat(null, 'G-MC', 'اسم بعدة أكواد');
+      const mc2 = await mkCat(mc1, 'MC-01', 'MC-01');
+      const mc3 = await mkCat(mc2, 'نيلي متعدد', 'نيلي متعدد');
+      await mkCat(mc3, 'V1', 'V1');
+      await mkCat(mc3, 'V2', 'V2');
+      const cartMulti = await mkCartela('9912', 'اسم بعدة أكواد', 'MC-01', itemMulti);
+      await mkCc(cartMulti, 1, 'نيلي متعدد', 'V1', '9912-V1', cMultiOwn);
+      const ccMultiShared = await mkCc(cartMulti, 2, 'نيلي متعدد', 'V2', '9912-V2', cMultiShared);
+      await mkRoll('MC-01-R1', itemMulti, cMultiOwn, vMultiOwn, 30, 7);
+      await mkRoll('MC-02-R1', itemMultiOther, cMultiShared, vMultiOther, 32, 9);
+
+      const snapshotMulti = async () => ({
+        item: await snapshotItemState(itemMulti),
+        other: await snapshotItemState(itemMultiOther),
+        colorCount: (await q(`SELECT count(*)::int n FROM fabric_colors WHERE company_id=$1`, [co]))[0].n,
+        tree: await q(`SELECT id, name, code, is_active FROM fabric_categories WHERE company_id=$1 AND (id=$2 OR parent_id=$2) ORDER BY id`, [co, mc3]),
+        cartela: await q(
+          `SELECT id, name_ar, color_code, barcode_code, fabric_color_id FROM cartela_label_colors WHERE cartela_label_id=$1 ORDER BY id`,
+          [cartMulti],
+        ),
+      });
+      const renameMulti = async () => {
+        await q(`UPDATE fabric_categories SET name='نيلي مصحح', code='نيلي مصحح' WHERE id=$1`, [mc3]);
+        return syncCategoryUpdateToMasterData(
+          fakeClient, co,
+          { id: mc3, parent_id: mc2, code: 'نيلي متعدد', name: 'نيلي متعدد' },
+          { id: mc3, parent_id: mc2, code: 'نيلي مصحح', name: 'نيلي مصحح' },
+          { preserveBarcodes: true, updateStock: true, updateCartelas: true, userId: adm },
+        );
+      };
+      const multiBefore = await snapshotMulti();
+      for (const pick of [0, 1]) {
+        const res = await renameMulti();
+        const ids = res.detachOperationIds ?? [];
+        assert.equal(ids.length, 2, 'one operation per color code');
+        assert.notDeepEqual(await snapshotMulti(), multiBefore);
+        const undo = await undoOperation(fakeClient, co, ids[pick], adm);
+        assert.deepEqual([...undo.operationIds].sort(), [...ids].sort(), 'undoing one operation undoes the whole tree edit');
+        assert.deepEqual(await snapshotMulti(), multiBefore, 'color, tree, cartela and rolls must all be restored');
+        assert.equal((await q(`SELECT count(*)::int n FROM taxonomy_operations WHERE id = ANY($1::uuid[]) AND status='UNDONE'`, [ids]))[0].n, 2);
+        await assert.rejects(() => undoOperation(fakeClient, co, ids[1 - pick], adm), /متراجَع عنها مسبقاً/);
+      }
+      const multiRes = await renameMulti();
+      await db.query(`SELECT set_config('app.cartela_bulk_guard', 'on', true)`);
+      await q(`UPDATE cartela_label_colors SET fabric_color_id=$2 WHERE id=$1`, [ccMultiShared, cMultiOwn]);
+      await db.query(`SELECT set_config('app.cartela_bulk_guard', 'off', true)`);
+      const multiChanged = await snapshotMulti();
+      for (const id of multiRes.detachOperationIds ?? []) {
+        await db.query('SAVEPOINT multi_conflict');
+        await assert.rejects(() => undoOperation(fakeClient, co, id, adm), /لا يمكن التراجع/);
+        await db.query('ROLLBACK TO SAVEPOINT multi_conflict');
+        assert.deepEqual(await snapshotMulti(), multiChanged, 'a conflict in one operation must leave the whole edit untouched');
+      }
+
       await db.query('ROLLBACK');
     } finally {
       await db.end();

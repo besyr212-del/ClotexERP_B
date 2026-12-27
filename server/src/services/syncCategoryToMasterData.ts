@@ -557,10 +557,12 @@ function stageCond(alias: string, stage: string | null | undefined): string {
 }
 
 /**
- * يربط تعديل عقدة الشجرة وتحديث نص الكارتيلة بعملية EDIT_COLOR الواحدة الناتجة عن تعديل لون غير مشترك،
- * حتى يعيد التراجع (undoOperation) اللون والشجرة والكارتيلة معاً ذرياً أو يرفض بأمان بلا تغيير جزئي.
+ * يربط تعديل عقدة الشجرة وتحديث نص الكارتيلة بالعمليات الناتجة عنه، حتى يعيد التراجع (undoOperation)
+ * اللون والشجرة والكارتيلة معاً ذرياً أو يرفض بأمان بلا تغيير جزئي.
+ * اسم اللون الواحد قد يحمل عدة أكواد فينتج عدة عمليات: تُسجَّل كمجموعة واحدة (treeEditGroup) تُتراجَع معاً،
+ * والأولى فيها تحمل تغيير الشجرة ونص الكارتيلة لأنه آخر ما كُتب.
  */
-async function attachTreeAndCartelaChangesToEditColorOps(
+async function attachTreeAndCartelaChangesToOps(
   client: PoolClient,
   companyId: string,
   freshOpIds: string[],
@@ -573,9 +575,16 @@ async function attachTreeAndCartelaChangesToEditColorOps(
     `SELECT id, op_type, summary FROM taxonomy_operations WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`,
     [companyId, freshOpIds],
   );
-  const editOps = opsRes.rows.filter((r) => r.op_type === 'EDIT_COLOR');
-  if (editOps.length !== 1) return;
-  const op = editOps[0];
+  const ordered = freshOpIds.map((id) => opsRes.rows.find((r) => r.id === id)).filter((r) => r !== undefined);
+  const op = ordered.find((r) => r.op_type === 'EDIT_COLOR') ?? ordered[0];
+  if (!op) return;
+  if (ordered.length > 1) {
+    const group = [op.id, ...ordered.filter((r) => r.id !== op.id).map((r) => r.id).reverse()];
+    await client.query(
+      `UPDATE taxonomy_operations SET summary = COALESCE(summary, '{}'::jsonb) || $2::jsonb WHERE company_id=$1 AND id = ANY($3::uuid[])`,
+      [companyId, JSON.stringify({ treeEditGroup: group }), group],
+    );
+  }
   const catBefore: Record<string, unknown> = {};
   const catAfter: Record<string, unknown> = {};
   if ((before.name ?? null) !== (after.name ?? null)) {
@@ -597,10 +606,10 @@ async function attachTreeAndCartelaChangesToEditColorOps(
     }
   }
   const existingCc = Array.isArray(op.summary?.cartelaChanges) ? op.summary!.cartelaChanges : [];
-  if (cartelaChanges.length && !existingCc.length) {
+  if (cartelaChanges.length) {
     await client.query(
       `UPDATE taxonomy_operations SET summary = COALESCE(summary, '{}'::jsonb) || $2::jsonb WHERE id=$1 AND company_id=$3`,
-      [op.id, JSON.stringify({ cartelaChanges }), companyId],
+      [op.id, JSON.stringify({ cartelaChanges: [...existingCc, ...cartelaChanges] }), companyId],
     );
   }
 }
@@ -767,7 +776,7 @@ export async function syncCategoryUpdateToMasterData(
           cartelaColorsUpdated += cs.updated;
           ccChanges = cs.changes;
         }
-        await attachTreeAndCartelaChangesToEditColorOps(client, companyId, freshOpIds, before, after, ccChanges);
+        await attachTreeAndCartelaChangesToOps(client, companyId, freshOpIds, before, after, ccChanges);
       }
     }
   }
@@ -850,7 +859,7 @@ export async function syncCategoryUpdateToMasterData(
           preservedBarcodes += cs.preservedBarcodes;
           ccChanges = cs.changes;
         }
-        await attachTreeAndCartelaChangesToEditColorOps(client, companyId, freshOpIds, before, after, ccChanges);
+        await attachTreeAndCartelaChangesToOps(client, companyId, freshOpIds, before, after, ccChanges);
       }
     }
   }
