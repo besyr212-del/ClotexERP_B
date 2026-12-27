@@ -295,9 +295,19 @@ export async function retargetItemColors(
     if (!shared && cur.company_id === companyId) {
       await snapshotHistoricalInvoiceLinesForColor(client, companyId, colorId);
       await client.query(
-        `UPDATE fabric_colors SET name_ar=$3, color_code=$4, updated_at=now() WHERE id=$1 AND company_id=$2`,
-        [colorId, companyId, newName, newCode || null],
+        `SELECT set_config('app.retarget_color_company_id', $1, true), set_config('app.retarget_color_item_ids', $2, true)`,
+        [companyId, itemIds.join(',')],
       );
+      try {
+        await client.query(
+          `UPDATE fabric_colors SET name_ar=$3, color_code=$4, updated_at=now() WHERE id=$1 AND company_id=$2`,
+          [colorId, companyId, newName, newCode || null],
+        );
+      } finally {
+        await client.query(
+          `SELECT set_config('app.retarget_color_company_id', '', true), set_config('app.retarget_color_item_ids', '', true)`,
+        );
+      }
       if (opts.updateCartelaText) {
         const synced = await syncCartelaColorRows(
           client,
