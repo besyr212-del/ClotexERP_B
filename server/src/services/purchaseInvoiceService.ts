@@ -17,7 +17,11 @@ import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { calcWeight, generateBarcode, archiveFabricRollBarcode, barcodeSaveBlocker } from '../utils/rollHelpers.js';
 import { generateYarnLotBarcode } from '../routes/yarnLotRoutes.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
-import { matchPurchaseLineAgainstProcessingDispatches } from './externalJobPurchaseMatchingService.js';
+import {
+  matchPurchaseLineAgainstProcessingDispatches,
+  releasePurchaseInvoiceMatches,
+  restorePurchaseInvoiceMatches,
+} from './externalJobPurchaseMatchingService.js';
 import {
   allocateHeaderDiscountToLines,
   computePaymentApplication,
@@ -1007,6 +1011,8 @@ export async function updatePurchaseInvoiceDraft(
 
   if (d.lines && d.lines.length > 0) {
     const linesToSave = preparePurchaseInvoiceLines(d.lines, nextDiscount, nextSubtotal, nextTax, nextTotal);
+    // المسودة لا تُطابَق: المطابقة تُنشأ عند التأكيد
+    await releasePurchaseInvoiceMatches(client, companyId, invoiceId);
     await client.query(`DELETE FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2`, [invoiceId, companyId]);
     await insertPurchaseLines(client, companyId, invoiceId, nextRate, linesToSave);
   }
@@ -2304,6 +2310,7 @@ export async function updatePurchaseInvoiceConfirmed(
     ],
   );
 
+  const releasedMatches = await releasePurchaseInvoiceMatches(client, companyId, invoiceId);
   await client.query(`DELETE FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2`, [invoiceId, companyId]);
 
   let i = 0;
@@ -2350,6 +2357,7 @@ export async function updatePurchaseInvoiceConfirmed(
   }
 
   const refreshed = await client.query(`SELECT * FROM purchase_invoices WHERE id=$1 AND company_id=$2`, [invoiceId, companyId]);
+  await restorePurchaseInvoiceMatches(client, companyId, userId, invoiceId, String(refreshed.rows[0].supplier_id), releasedMatches);
   await repostPurchaseInvoiceGl(client, companyId, userId, invoiceId, refreshed.rows[0]);
   const updatedRow = refreshed.rows[0] as Record<string, unknown>;
   await recordPartyAuditEvent(client, {

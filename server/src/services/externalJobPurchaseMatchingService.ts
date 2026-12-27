@@ -66,6 +66,82 @@ export async function matchPurchaseLineAgainstProcessingDispatches(
   return { matchedM: matchedTotal, remainingUnmatchedM: Math.max(0, remainingToMatch) };
 }
 
+export type ReleasedPurchaseMatch = { externalJobLineId: string; fabricItemId: string; supplierId: string; lengthM: number };
+
+/**
+ * يفك مطابقات فاتورة شراء قبل استبدال سطورها (السطر المطابَق لا يُحذف بسبب المفتاح الأجنبي)
+ * ويعيد كميتها إلى سطور الإرسالية. تُسلَّم النتيجة إلى `restorePurchaseInvoiceMatches` بعد إدراج السطور الجديدة.
+ */
+export async function releasePurchaseInvoiceMatches(client: PoolClient, companyId: string, invoiceId: string): Promise<ReleasedPurchaseMatch[]> {
+  const matches = await client.query<{ id: string; external_job_line_id: string; item_id: string; supplier_id: string; matched_length_m: string }>(
+    `SELECT m.id, m.external_job_line_id, COALESCE(ejl.sent_item_id, fr.item_id) AS item_id, ej.supplier_id, m.matched_length_m
+     FROM external_job_line_matches m
+     JOIN external_job_lines ejl ON ejl.id = m.external_job_line_id
+     JOIN external_jobs ej ON ej.id = ejl.job_id
+     JOIN fabric_rolls fr ON fr.id = ejl.roll_id
+     WHERE m.company_id = $1 AND m.purchase_invoice_id = $2 AND m.match_type = 'PURCHASE_INVOICE'
+     ORDER BY m.created_at, m.id
+     FOR UPDATE OF m, ejl`,
+    [companyId, invoiceId],
+  );
+  for (const match of matches.rows) {
+    await client.query(
+      `UPDATE external_job_lines SET matched_length_m = GREATEST(0, matched_length_m - $2) WHERE id = $1`,
+      [match.external_job_line_id, match.matched_length_m],
+    );
+    await client.query(`DELETE FROM external_job_line_matches WHERE id = $1 AND company_id = $2`, [match.id, companyId]);
+  }
+  return matches.rows.map((match) => ({
+    externalJobLineId: match.external_job_line_id,
+    fabricItemId: match.item_id,
+    supplierId: match.supplier_id,
+    lengthM: Number(match.matched_length_m),
+  }));
+}
+
+/**
+ * يعيد مطابقات فاتورة مؤكدة بعد تعديل سطورها: سطور الإرسالية نفسها أولاً (ولو أُغلقت مهمتها)،
+ * ثم ما زاد من الكمية بالأقدم أولاً كما عند التأكيد. فاتورة لم تكن مطابَقة لا تُنشأ لها مطابقة.
+ */
+export async function restorePurchaseInvoiceMatches(
+  client: PoolClient,
+  companyId: string,
+  userId: string | null,
+  invoiceId: string,
+  supplierId: string,
+  released: ReleasedPurchaseMatch[],
+): Promise<void> {
+  if (!released.length) return;
+  const pool = released.filter((match) => match.supplierId === supplierId).map((match) => ({ ...match }));
+  const lines = await client.query<{ id: string; fabric_item_id: string | null; quantity: string; unit: string | null; job_id: string | null }>(
+    `SELECT id, fabric_item_id, quantity, unit, metadata->>'externalJobId' AS job_id
+     FROM purchase_invoice_lines WHERE company_id = $1 AND invoice_id = $2 ORDER BY line_no`,
+    [companyId, invoiceId],
+  );
+  for (const line of lines.rows) {
+    const unit = String(line.unit ?? 'meter').toLowerCase();
+    if (!line.fabric_item_id || unit === 'kg') continue;
+    let remaining = Number(line.quantity) * (unit === 'yard' ? 0.9144 : 1);
+    for (const match of pool) {
+      if (remaining <= 0.001) break;
+      const take = match.fabricItemId === line.fabric_item_id ? Math.min(match.lengthM, remaining) : 0;
+      if (take <= 0.001) continue;
+      await client.query(
+        `INSERT INTO external_job_line_matches
+           (company_id, external_job_line_id, match_type, purchase_invoice_id, purchase_invoice_line_id, matched_length_m, created_by_user_id)
+         VALUES ($1,$2,'PURCHASE_INVOICE',$3,$4,$5,$6)`,
+        [companyId, match.externalJobLineId, invoiceId, line.id, take, userId],
+      );
+      await client.query(`UPDATE external_job_lines SET matched_length_m = matched_length_m + $2 WHERE id = $1`, [match.externalJobLineId, take]);
+      match.lengthM -= take;
+      remaining -= take;
+    }
+    if (remaining > 0.001 && released.some((match) => match.fabricItemId === line.fabric_item_id)) {
+      await matchPurchaseLineAgainstProcessingDispatches(client, companyId, supplierId, line.fabric_item_id, invoiceId, line.id, remaining, userId, line.job_id);
+    }
+  }
+}
+
 export type OpenDispatchBalanceRow = {
   supplier_id: string;
   supplier_name: string;
