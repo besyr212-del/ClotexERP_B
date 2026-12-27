@@ -141,7 +141,8 @@ export const ReturnInvoices = () => {
       { key: 'delete', label: t('view.delete'), icon: Trash2, danger: true, disabled: busy, onClick: () => void deleteDraft(r.id) },
     ] : []),
     ...(r.status === 'CONFIRMED' ? [
-      { key: 'revise', label: t('revise.button'), icon: Pencil, disabled: busy, onClick: () => void revise(r.id) },
+      // النسخة المعدّلة مستند جديد: من لا يرى الأسعار ينسخها بلا مبالغها
+      ...(showMoney ? [{ key: 'revise', label: t('revise.button'), icon: Pencil, disabled: busy, onClick: () => void revise(r.id) }] : []),
       { key: 'cancel', label: t('view.cancelReturn'), icon: Ban, danger: true, onClick: () => { setCancelReason(''); setCancelTarget(r); } },
     ] : []),
   ];

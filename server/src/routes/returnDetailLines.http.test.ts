@@ -70,6 +70,46 @@ test('return invoice detail: lines carry roll barcode, lot, width, item name/cod
     const found = async (search: string) => ((await get(`/api/returns/eligible-sales-invoices?search=${search}`)).data as Array<{ id: string }>).map((r) => r.id);
     assert.deepEqual([await found('rt-1'), await found('S-1'), await found('RT')], [[inv], [inv], []], 'الفاتورة تُعرف برقمها أو بباركود توبها كاملاً');
     assert.equal((await get('/api/returns/eligible-purchase-invoices?search=RT-1')).total, 0);
+
+    // مبالغ مرتجع مرتبط: ما يُحفظ هو ما يُرحَّل، ومن لا يرى الأسعار لا يغيّرها
+    await q('UPDATE sales_invoices SET subtotal=200, discount_total=15, tax_total=9.25, total_amount=194.25 WHERE id=$1', [inv]);
+    const srcLine = (await q('UPDATE sales_invoice_lines SET unit_price=4, line_total=200 WHERE invoice_id=$1 RETURNING id', [inv]))[0].id as string;
+    await q("UPDATE fabric_rolls SET length_m=0, status='SOLD' WHERE id=$1", [rollId]);
+    const clerk = randomUUID();
+    await q("INSERT INTO users(id,company_id,username,password_hash,role,is_active) VALUES ($1,$2,'clerk','x','sales',true)", [clerk, a]);
+    const clerkTok = signAuthToken({ sub: clerk, companyId: a, username: 'clerk', role: 'sales', permissions: ['*'], isPlatformAdmin: false });
+    const send = async (method: 'POST' | 'PUT' | 'PATCH', path: string, payload: object, token = tok) => {
+      const res = await app.inject({ method, url: `/api/returns${path}`, headers: { authorization: `Bearer ${token}` }, payload });
+      assert.ok(res.statusCode < 300, `${method} ${path}: ${res.body}`);
+      return res.json();
+    };
+    const amounts = async (id: string) => {
+      const row = (await q('SELECT discount_total, tax_total, total_amount FROM return_invoices WHERE id=$1', [id]))[0];
+      return [Number(row.discount_total), Number(row.tax_total), Number(row.total_amount)];
+    };
+    const linked = (quantity: number, more: object = {}) => ({
+      returnType: 'SALES_RETURN', customerId: cust, originalSalesInvoiceId: inv, currencyCode: 'USD',
+      lines: [{ description: 'x', quantity, unitPrice: 4, unit: 'meter', originalSalesInvoiceLineId: srcLine }], ...more,
+    });
+
+    const typed = (await send('POST', '', linked(25, { discountTotal: 3 }))).data.id as string;
+    assert.deepEqual(await amounts(typed), [3, 4.63, 101.63]);
+    await send('PUT', `/${typed}`, linked(25, { discountTotal: 7.5, taxTotal: 0, reason: 'سبب' }), clerkTok);
+    assert.deepEqual(await amounts(typed), [3, 4.63, 101.63], 'تعديل السبب بلا صلاحية أسعار لا يغيّر الخصم المكتوب');
+    await send('PUT', `/${typed}`, linked(50), clerkTok);
+    assert.deepEqual(await amounts(typed), [3, 9.25, 206.25], 'المكتوب يبقى والتلقائي يتبع الكمية');
+    await q('DELETE FROM return_invoice_lines WHERE return_invoice_id=$1', [typed]);
+    await q('DELETE FROM return_invoices WHERE id=$1', [typed]);
+
+    const zero = (await send('POST', '', linked(25, { discountTotal: 0 }))).data.id as string;
+    assert.deepEqual(await amounts(zero), [0, 4.63, 104.63]);
+    await send('PATCH', `/${zero}/confirm`, {});
+    assert.deepEqual(await amounts(zero), [0, 4.63, 104.63], 'الخصم صفر المكتوب يُرحَّل صفراً');
+
+    const manual = { returnType: 'SALES_RETURN', customerId: cust, currencyCode: 'USD', lines: [{ description: 'قطعة', quantity: 2, unitPrice: 6, unit: 'meter' }] };
+    const loose = (await send('POST', '', { ...manual, discountTotal: 1 })).data.id as string;
+    await send('PUT', `/${loose}`, { ...manual, lines: [{ ...manual.lines[0], unitPrice: 0 }] }, clerkTok);
+    assert.deepEqual(await amounts(loose), [1, 0, 11], 'السعر والخصم المحفوظان يبقيان');
     await app.close();
   } finally {
     setPoolOverrideForTests(null);

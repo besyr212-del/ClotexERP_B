@@ -289,13 +289,19 @@ const Form = ({ showMoney, customers, suppliers, rates, draft, copy, source: ini
       const name = roll.item_name ?? '';
       const code = displayInventoryMaterialCode(roll);
       const color = [displayImportedColorName(roll.color_name_ar), displayImportedColorCode(roll.color_code)].filter(Boolean).join(' ');
+      const inStock = Number(roll.length_m) || 0;
       const item: ReturnItem = {
         key: nextKey(), source: null, description: [name, code, color].filter(Boolean).join(' ') || roll.barcode, name, code, color, barcode: roll.barcode,
-        unit: roll.entry_basis === 'WEIGHT' ? 'kg' : 'meter', quantity: String(Number(roll.length_m) || ''), unitPrice: '', reason: '', rollRef: roll.id,
+        unit: roll.entry_basis === 'WEIGHT' ? 'kg' : 'meter',
+        // طول المخزون هو الباقي فيه، لا ما بيع: مرتجع البيع تُكتب كميته بيد المستخدم
+        quantity: isSales ? '' : String(inStock || ''), unitPrice: '', reason: '', rollRef: roll.id,
       };
       applyItems([...itemsRef.current, item]);
       setLatestKey(item.key);
-      // توب مباع بالكامل: كميته بالمخزون صفر، فتُكتب الكمية المرتجعة يدوياً
+      if (isSales && inStock > 0) {
+        playWarningBeep();
+        return { ok: true, message: t('form.scanStillInStock', { barcode: item.barcode, n: formatNumber(inStock), unit: unitLabel(item.unit) }) };
+      }
       return quantityOf(item) > 0 ? added(item) : { ok: true, message: t('form.scanNeedsQuantity', { barcode: item.barcode }) };
     }
 
@@ -358,8 +364,9 @@ const Form = ({ showMoney, customers, suppliers, rates, draft, copy, source: ini
       exchangeRateToUsd: currency === 'USD' ? 1 : normalizeExchangeRate(rate),
       // مرتجع بلا فاتورة يبقى بعملته بلا معادل دولار؛ المرتبط يرث قاعدة فاتورته من الخادم
       convertToUsd: external ? currency === 'USD' : undefined,
-      discountTotal: totals.discount,
-      taxTotal: totals.tax,
+      // من لا يرى الأسعار لا يرسل مبالغ: الخادم يُبقي المحفوظ منها ويحسب التلقائي
+      discountTotal: showMoney ? totals.discount : undefined,
+      taxTotal: showMoney ? totals.tax : undefined,
       notes: notes.trim() || null,
       returnDate,
       reason: reason.trim() || null,

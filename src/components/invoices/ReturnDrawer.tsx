@@ -148,7 +148,7 @@ export const ReturnDrawer = ({ returnId, showMoney, busy, onClose, onConfirm, on
           <button type="button" disabled={busy} data-testid="return-confirm" onClick={() => onConfirm(returnId)} className={`${BTN} bg-[#54349A] text-white hover:bg-[#462A84]`}><CheckCircle2 className="h-4 w-4" /> {t('view.confirm')}</button>
           <Link to={`/invoices/returns/${returnId}/edit`} className={`${BTN} border border-[#E5E3EB] text-[#242333] hover:bg-[#F8F8FA]`}><Pencil className="h-4 w-4" /> {t('revise.button')}</Link>
         </>
-      ) : (
+      ) : showMoney && (
         <button type="button" disabled={busy} data-testid="return-revise" onClick={() => onRevise(returnId)} className={`${BTN} border border-[#E5E3EB] text-[#242333] hover:bg-[#F8F8FA]`}><Pencil className="h-4 w-4" /> {t('revise.button')}</button>
       ))}
     >

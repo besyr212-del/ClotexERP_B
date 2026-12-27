@@ -150,6 +150,7 @@
   "form.backToAuto": "رجوع للحساب التلقائي",
   "form.options": "التاريخ والعملة والملاحظات",
   "form.scanWhileSaving": "يجري الحفظ، لم يُضف {{barcode}}",
+  "form.scanStillInStock": "{{barcode}}: ما زال في المخزون {{n}} {{unit}}. تأكد أنه رجع فعلاً، ثم أدخل الكمية المرتجعة",
   "form.scanNeedsQuantity": "أُضيف {{barcode}}، أدخل الكمية المرتجعة",
   "form.scanDuplicate": "التوب {{barcode}} مضاف مسبقاً في المرتجع",
   "form.scanReturned": "التوب {{barcode}} أُرجع بالكامل سابقاً",

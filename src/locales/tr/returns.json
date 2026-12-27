@@ -150,6 +150,7 @@
   "form.backToAuto": "Otomatik hesaba dön",
   "form.options": "Tarih, para birimi ve notlar",
   "form.scanWhileSaving": "Kaydediliyor, {{barcode}} eklenmedi",
+  "form.scanStillInStock": "{{barcode}}: stokta hâlâ {{n}} {{unit}} var. Gerçekten iade edildiğini kontrol edip iade miktarını girin",
   "form.scanNeedsQuantity": "{{barcode}} eklendi, iade miktarını girin",
   "form.scanDuplicate": "{{barcode}} topu iadede zaten var",
   "form.scanReturned": "{{barcode}} topunun tamamı daha önce iade edildi",
