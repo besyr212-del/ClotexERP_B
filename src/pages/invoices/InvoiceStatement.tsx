@@ -1,7 +1,7 @@
 import { statementQuantity } from '../../lib/invoiceKgLine';
 import { exportHtmlToExcel } from '../../lib/excelExport';
 import { ExportExcelButton } from '../../components/common/ExportExcelButton';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import i18n from '../../i18n/config';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store/useStore';
@@ -25,7 +25,7 @@ import {
   voidPurchaseInvoice,
 } from '../../lib/api/purchaseInvoicesApi';
 import { mapSalesInvoiceDetailToInvoice, mapPurchaseInvoiceDetailToInvoice, displayStoredInvoiceNo } from '../../lib/invoiceDbMappers';
-import { filterAndMergeStatementInvoices } from '../../lib/invoiceListHelpers';
+import { filterAndMergeStatementInvoices, resolveStatementSearchNavigation } from '../../lib/invoiceListHelpers';
 import type { Invoice } from '../../types';
 import { useToast } from '../../components/NonBlockingToast';
 import { renderInvoiceStatementA4Html } from '../../lib/printing/renderInvoiceStatementA4';
@@ -89,7 +89,8 @@ export const InvoiceStatement = () => {
   const [cashboxOptions, setCashboxOptions] = useState<{ id: string; name: string; code: string }[]>([]);
   const [telegramBusy, setTelegramBusy] = useState(false);
 
-  const currentId = id || searchId;
+  const lastServerSearchTermRef = useRef('');
+  const currentId = id || '';
 
   useEffect(() => {
     void listCashboxes({ active: true })
@@ -181,6 +182,7 @@ export const InvoiceStatement = () => {
     const rawTerm = String(searchId || '').trim();
     const serverSearch = rawTerm && !uuidRe.test(rawTerm) ? rawTerm : '';
     if (!serverSearch) {
+      lastServerSearchTermRef.current = '';
       setServerSearchInvoices([]);
       setServerSearchLoading(false);
       return;
@@ -199,6 +201,7 @@ export const InvoiceStatement = () => {
             ...salesList.rows.map((row) => mapStatementRow(row, 'sale')).filter((x): x is InvoiceListEntry => x !== null),
             ...purchaseList.rows.map((row) => mapStatementRow(row, 'purchase')).filter((x): x is InvoiceListEntry => x !== null),
           ];
+          lastServerSearchTermRef.current = serverSearch;
           setServerSearchInvoices(rows);
         } catch {
           if (!cancelled) setServerSearchInvoices([]);
@@ -421,10 +424,43 @@ export const InvoiceStatement = () => {
     }
   };
 
-  const handleSearch = (e: React.FormEvent) => {
+  const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (searchId) {
-      navigate(`/invoices/statement/${searchId}`);
+    const term = searchId.trim();
+    if (!term) {
+      if (id) navigate('/invoices/statement');
+      return;
+    }
+    if (uuidRe.test(term)) {
+      navigate(`/invoices/statement/${term}`);
+      return;
+    }
+    let merged = filteredInvoices;
+    if (lastServerSearchTermRef.current !== term) {
+      setServerSearchLoading(true);
+      try {
+        const [salesList, purchaseList] = await Promise.all([
+          listSalesInvoices({ search: term, page: 1, pageSize: 100 }),
+          listPurchaseInvoices({ search: term, page: 1, pageSize: 100 }),
+        ]);
+        const rows: InvoiceListEntry[] = [
+          ...salesList.rows.map((row) => mapStatementRow(row, 'sale')).filter((x): x is InvoiceListEntry => x !== null),
+          ...purchaseList.rows.map((row) => mapStatementRow(row, 'purchase')).filter((x): x is InvoiceListEntry => x !== null),
+        ];
+        lastServerSearchTermRef.current = term;
+        setServerSearchInvoices(rows);
+        merged = filterAndMergeStatementInvoices(allInvoices, rows, term);
+      } catch {
+        // نكتفي بالنتائج المفلترة محلياً
+      } finally {
+        setServerSearchLoading(false);
+      }
+    }
+    const target = resolveStatementSearchNavigation(merged, term);
+    if (target) {
+      navigate(`/invoices/statement/${target.id}`);
+    } else if (id) {
+      navigate('/invoices/statement');
     }
   };
 

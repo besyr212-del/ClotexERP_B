@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   clampPageToTotal,
   filterAndMergeStatementInvoices,
+  resolveStatementSearchNavigation,
   shouldOpenDeepLinkInvoice,
   type InvoiceStatementListItem,
 } from './invoiceListHelpers';
@@ -55,4 +56,29 @@ test('filterAndMergeStatementInvoices keeps date and invoiceType search on loade
 
   // Server search merges older invoice (> 500) + local matches with zero duplicates
   assert.deepEqual(filterAndMergeStatementInvoices(loaded, olderFromServer, 'INV').map((r) => r.id), ['1', '999']);
+});
+
+test('resolveStatementSearchNavigation opens invoice only on exact invoiceNo match or single result, keeping list visible for dates/names', () => {
+  const rows: InvoiceStatementListItem[] = [
+    { id: '1', invoiceNo: 'SI-2026-0001', invoiceDate: '2026-12-27', partyName: 'أحمد علي', totalAmount: 100, currencyCode: 'USD', invoiceType: 'sale' },
+    { id: '2', invoiceNo: 'SI-2026-00010', invoiceDate: '2026-12-27', partyName: 'أحمد حسن', totalAmount: 200, currencyCode: 'USD', invoiceType: 'sale' },
+  ];
+
+  // Exact invoice number match opens that invoice even if another invoice number starts with the same prefix
+  assert.equal(resolveStatementSearchNavigation(rows, 'si-2026-0001')?.id, '1');
+
+  // Single filtered result opens that invoice
+  assert.equal(resolveStatementSearchNavigation([rows[1]], 'أحمد حسن')?.id, '2');
+
+  // Date search matching multiple invoices stays on filtered list (returns null)
+  assert.equal(resolveStatementSearchNavigation(rows, '2026-12-27'), null);
+
+  // Customer name matching multiple invoices stays on filtered list (returns null)
+  assert.equal(resolveStatementSearchNavigation(rows, 'أحمد'), null);
+
+  // Zero matches stays on filtered list (returns null) instead of navigating to not-found
+  assert.equal(resolveStatementSearchNavigation([], '2025-01-01'), null);
+
+  // Empty query returns null
+  assert.equal(resolveStatementSearchNavigation(rows, '   '), null);
 });
