@@ -412,6 +412,20 @@ export function renderInvoiceStatementA4Html(opts: {
 
   // عمود «ملاحظات» (رقم موديل القص مثلاً) يظهر فقط حين يوجد ملاحظة على سطر واحد على الأقل
   const hasNotes = rawLines.some((l) => l.note);
+  const hasKgLines = lines.some((l) => l.unit === 'kg');
+  const hasMeterLines = lines.some((l) => l.unit !== 'kg');
+  // فاتورة تجمع الوحدتين: عمود الكيلو وزن كل البضاعة، والكمية المباعة بوحدتها تُكتب تحت الإجمالي
+  const mixedUnits = hasKgLines && hasMeterLines;
+  const kgHeader = t(mixedUnits ? 'invoiceStatement.colWeightKg' : 'invoiceStatement.colKg');
+  const allUnits = hasMeterLines || !hasKgLines ? 'meter' : 'kg';
+  const soldByUnit = mixedUnits
+    ? `<span class="returned-note">${escapeHtml(t('invoiceStatement.soldByUnit', {
+        meters: formatAr(netMetersAll),
+        kg: formatAr(lines.reduce((sum, l) => sum + (l.unit === 'kg' ? l.kg - l.returnedKg : 0), 0)),
+      }))}</span>`
+    : '';
+  /** بند الكيلو لا أمتار له. */
+  const metersCell = (unit: 'meter' | 'kg', value: number, suffix = '') => (unit === 'kg' ? '—' : `${formatAr(value)}${suffix}`);
   const detailRows: Array<{ html: string; kind: 'line' | 'subtotal' | 'grand' }> = [];
   let rollSeq = 0; // ترقيم تسلسلي للتوب داخل الكشف (1…N) — لا علاقة له بالباركود أو اللوط
   for (const group of groups) {
@@ -425,7 +439,7 @@ export function renderInvoiceStatementA4Html(opts: {
           <td class="cell text center">${escapeHtml(line.designCode)}</td>
           <td class="cell text center">${escapeHtml(line.colorCode || '—')}</td>
           <td class="cell text center">${escapeHtml(line.colorName || '—')}</td>
-          <td class="cell num">${formatAr(line.meters)}</td>
+          <td class="cell num">${metersCell(line.unit, line.meters)}</td>
           <td class="cell num">${formatAr(line.kg)}${line.returnedKg > 0 ? `<span class="returned-note">-${formatAr(line.returnedKg)} kg</span>` : ''}</td>
           <td class="cell text center">${rollSeq}</td>
           <td class="cell text center mono">${escapeHtml(line.barcode || '—')}</td>
@@ -455,7 +469,7 @@ export function renderInvoiceStatementA4Html(opts: {
       html: `
         <tr class="group-subtotal-row">
           <td class="subtotal-cell subtotal-label" colspan="4">${escapeHtml(subtotalLabel)}${groupReturnNote}</td>
-          <td class="subtotal-cell num">${formatAr(group.netMeters)} mt${group.returnedMeters > 0 ? `<span class="returned-note">-${formatAr(group.returnedMeters)} mt</span>` : ''}</td>
+          <td class="subtotal-cell num">${metersCell(group.unit, group.netMeters, ' mt')}${group.returnedMeters > 0 ? `<span class="returned-note">-${formatAr(group.returnedMeters)} mt</span>` : ''}</td>
           <td class="subtotal-cell num">${formatAr(group.netKg)} kg${group.returnedKg > 0 ? `<span class="returned-note">-${formatAr(group.returnedKg)} kg</span>` : ''}</td>
           <td class="subtotal-cell" colspan="${hasNotes ? 4 : 3}"></td>
         </tr>`,
@@ -476,23 +490,23 @@ export function renderInvoiceStatementA4Html(opts: {
       html: `
     <tr class="grand-subtotal-row">
       <td class="subtotal-cell subtotal-label strong" colspan="4">${AR_INVOICE_STATEMENT.total}: ${netRollsAll} ${t('invoiceStatement.rollUnitNoob')}${grandReturnNote}</td>
-      <td class="subtotal-cell num strong">${formatAr(netMetersAll)} mt${returnedMetersAll > 0 ? `<span class="returned-note">-${formatAr(returnedMetersAll)} mt</span>` : ''}</td>
+      <td class="subtotal-cell num strong">${metersCell(allUnits, netMetersAll, ' mt')}${returnedMetersAll > 0 ? `<span class="returned-note">-${formatAr(returnedMetersAll)} mt</span>` : ''}</td>
       <td class="subtotal-cell num strong">${formatAr(netKgAll)} kg${returnedKgAll > 0 ? `<span class="returned-note">-${formatAr(returnedKgAll)} kg</span>` : ''}</td>
       <td class="subtotal-cell" colspan="${hasNotes ? 4 : 3}"></td>
     </tr>`,
     });
   }
 
-  const hasKgLines = lines.some((l) => l.unit === 'kg');
   const summaryRows = summaryRowsData
     .map((row) => {
       // خامة بالكيلو فقط (بلا أمتار): السعر للكيلو وليس للمتر
       const kgOnly = row.unit === 'kg' || (row.meters <= 0 && row.kg > 0);
-      const meterPrice = row.meters > 0 ? row.totalAmount / row.meters : kgOnly ? row.totalAmount / row.kg : 0;
+      const soldQuantity = kgOnly ? row.kg : row.meters;
+      const unitPrice = soldQuantity > 0 ? row.totalAmount / soldQuantity : 0;
       const colorLabel = `${row.colors.size} ${t('invoiceStatement.colorUnit')}`;
       const priceCell = hideFinancialColumns
         ? ''
-        : `<td class="cell num">${formatAr(meterPrice)} ${escapeHtml(currency)}${kgOnly ? ' / kg' : hasKgLines ? ' / m' : ''}</td>`;
+        : `<td class="cell num">${formatAr(unitPrice)} ${escapeHtml(currency)}${kgOnly ? ' / kg' : hasKgLines ? ' / m' : ''}</td>`;
       const amountCell = hideFinancialColumns
         ? ''
         : `<td class="cell num">${formatAr(row.totalAmount)} ${escapeHtml(currency)}</td>`;
@@ -508,7 +522,7 @@ export function renderInvoiceStatementA4Html(opts: {
           <td class="cell text">${escapeHtml(row.materialName)}</td>
           <td class="cell text center">${escapeHtml(row.designCode)}</td>
           <td class="cell center">${colorLabel}</td>
-          <td class="cell num">${formatAr(netMeters)}${returnedNote}</td>
+          <td class="cell num">${metersCell(kgOnly ? 'kg' : 'meter', netMeters)}${returnedNote}</td>
           <td class="cell num">${formatAr(row.kg - row.returnedKg)}${row.returnedKg > 0 ? `<span class="returned-note">-${formatAr(row.returnedKg)}</span>` : ''}</td>
           ${priceCell}
           ${amountCell}
@@ -524,9 +538,13 @@ export function renderInvoiceStatementA4Html(opts: {
     : `<td class="cell num strong">${formatAr(subtotalAmount)} ${escapeHtml(currency)}</td>`;
 
   const paidAmount = Math.max(0, Number(invoice.paidAmount ?? 0) || 0);
-  const grossMetersAll = netMetersAll + returnedMetersAll;
-  const returnedShareAmount = returnedMetersAll > 0.0001 && grossMetersAll > 0.0001
-    ? Math.round((invoiceFinalTotal * Math.min(1, returnedMetersAll / grossMetersAll)) * 100) / 100
+  // حصة المرتجع من قيمة بنوده لا من الأمتار: الفاتورة قد تجمع أسعاراً ووحدات مختلفة
+  const returnedAmountAll = lines.reduce((sum, line) => {
+    const [sold, returned] = line.unit === 'kg' ? [line.kg, line.returnedKg] : [line.meters, line.returnedMeters];
+    return sum + (sold > 0 ? line.total * Math.min(1, returned / sold) : 0);
+  }, 0);
+  const returnedShareAmount = returnedAmountAll > 0.0001 && totalAmountAll > 0.0001
+    ? Math.round((invoiceFinalTotal * Math.min(1, returnedAmountAll / totalAmountAll)) * 100) / 100
     : 0;
   const netAfterReturnsTotal = Math.max(0, Math.round((invoiceFinalTotal - returnedShareAmount) * 100) / 100);
   const remainingAmount = Math.max(0, Math.round((netAfterReturnsTotal - paidAmount) * 100) / 100);
@@ -585,7 +603,7 @@ export function renderInvoiceStatementA4Html(opts: {
             <th>${t('invoiceStatement.colColorCode')}</th>
             <th>${t('invoiceStatement.colColorName')}</th>
             <th>${t('invoiceStatement.colMeter')}</th>
-            <th>${t('invoiceStatement.colKg')}</th>
+            <th>${kgHeader}</th>
             <th>رقم التوب</th>
             <th>${t('invoiceStatement.colBarcodeNo')}</th>
             <th>${t('invoiceStatement.colLotNo')}</th>
@@ -612,16 +630,16 @@ export function renderInvoiceStatementA4Html(opts: {
               <th>${t('invoiceStatement.colMaterialCode')}</th>
               <th>${t('invoiceStatement.colColorsCount')}</th>
               <th>${t('invoiceStatement.colMeter')}</th>
-              <th>${t('invoiceStatement.colKg')}</th>
+              <th>${kgHeader}</th>
               ${hideFinancialColumns ? '' : `<th>${hasKgLines ? 'السعر (للوحدة)' : t('invoiceStatement.colPricePerMeter')}</th><th>${AR_INVOICE_STATEMENT.total}</th>`}
             </tr>
           </thead>
           <tbody>
             ${summaryRows || `<tr><td class="cell center" colspan="${hideFinancialColumns ? 5 : 7}">—</td></tr>`}
             <tr class="summary-total-row">
-              <td class="cell text strong" colspan="2">${AR_INVOICE_STATEMENT.grandTotals}</td>
+              <td class="cell text strong" colspan="2">${AR_INVOICE_STATEMENT.grandTotals}${soldByUnit}</td>
               <td class="cell center strong">${netRollsAll} ${t('invoiceStatement.rollUnitToub')}${returnedRollsAll > 0 ? `<span class="returned-note">${escapeHtml(t('invoiceStatement.soldReturnedNet', { sold: totalRollsAll, returned: returnedRollsAll, net: netRollsAll }))}</span>` : ''}</td>
-              <td class="cell num strong">${formatAr(netMetersAll)}${returnedMetersAll > 0 ? `<span class="returned-note">-${formatAr(returnedMetersAll)}</span>` : ''}</td>
+              <td class="cell num strong">${metersCell(allUnits, netMetersAll)}${returnedMetersAll > 0 ? `<span class="returned-note">-${formatAr(returnedMetersAll)}</span>` : ''}</td>
               <td class="cell num strong">${formatAr(netKgAll)}${returnedKgAll > 0 ? `<span class="returned-note">-${formatAr(returnedKgAll)}</span>` : ''}</td>
               ${totalPriceCell}
               ${totalAmountCell}

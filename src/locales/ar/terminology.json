@@ -75,6 +75,8 @@
   "invoiceStatement.colColorCode": "كود اللون",
   "invoiceStatement.colColorName": "اللون",
   "invoiceStatement.colMeter": "متر",
+  "invoiceStatement.colWeightKg": "الوزن (كغ)",
+  "invoiceStatement.soldByUnit": "المباع: {{meters}} م + {{kg}} كغ",
   "invoiceStatement.colKg": "كغ",
   "invoiceStatement.colBarcodeNo": "رقم الباركود",
   "invoiceStatement.colLotNo": "رقم اللوط",
