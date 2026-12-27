@@ -57,7 +57,6 @@ export const ExternalJobProcessingNew = () => {
     void listPartyLocations('suppliers', supplierId).then((r) => { if (cancelled) return; setSupplierLocations(r); const p = r.find((x) => x.is_primary); if (p) setLocationId(p.id); }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [supplierId]);
-  const [supplierSearch, setSupplierSearch] = useState('');
 
   const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
   const [sourceWarehouseId, setSourceWarehouseId] = useState('');
@@ -109,12 +108,6 @@ export const ExternalJobProcessingNew = () => {
   // عام لكل المستودعات — لم يعد مقصوراً على المستودعات المصنَّفة بنفس مرحلة
   // الخامة المختارة؛ المطابقة الدقيقة تبقى تُفحَص عند الحفظ على الخادم.
   const matchingWarehouses = warehouses;
-
-  const filteredSuppliers = useMemo(() => {
-    const q = supplierSearch.trim().toLocaleLowerCase();
-    if (!q) return suppliers;
-    return suppliers.filter((s) => s.name.toLocaleLowerCase().includes(q));
-  }, [suppliers, supplierSearch]);
 
   useEffect(() => {
     const q = rollQuery.trim();
@@ -356,14 +349,7 @@ export const ExternalJobProcessingNew = () => {
               </div>
               <div className="space-y-1.5">
                 <label className="text-sm font-bold text-slate-700">{t('processingNew.partyLabel')}</label>
-                <input
-                  type="text"
-                  value={supplierSearch}
-                  onChange={(e) => setSupplierSearch(e.target.value)}
-                  placeholder={t('processingNew.partySearchPlaceholder')}
-                  className="w-full p-2 mb-1 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-                <SmartPartySearch options={filteredSuppliers} selectedId={supplierId} onSelect={(id: string) => { setSupplierId(id); }} placeholder={t('processingNew.chooseParty')} className="min-w-[180px]" />
+                <SmartPartySearch options={suppliers} selectedId={supplierId} onSelect={(id: string) => { setSupplierId(id); }} placeholder={t('processingNew.partySearchPlaceholder')} className="min-w-[180px]" />
                 {suppliers.length === 0 && (
                   <p className="text-xs text-amber-700">{t('processingNew.noSuppliersAtAll')}</p>
                 )}

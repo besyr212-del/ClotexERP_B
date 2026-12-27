@@ -7,8 +7,8 @@ import type { ScanOutcome } from '../../lib/useScanQueue';
 import { BarcodeScanButton } from '../common/BarcodeScanner';
 
 /**
- * مكوّنات عرض شاشة إدخال فاتورة بيع الأقمشة. عرض فقط: كل الحسابات والحفظ تبقى في InvoiceForm،
- * والأرقام هنا تأتي من `calculateFabricInvoiceSummary` كما هي دون أي حساب جديد.
+ * مكوّنات العرض المشتركة بين فاتورة بيع الأقمشة وحجز المخزون: المسح، الأتواب، الملخص، والشريط السفلي.
+ * عرض فقط: الحسابات والحفظ تبقى في الشاشة المستدعية، والأرقام تأتي من `calculateFabricInvoiceSummary` كما هي.
  */
 
 export const entryFieldClass = (hasError = false) =>
@@ -235,15 +235,18 @@ export interface SalesRollRow {
 
 const PHONE_ROWS = 12;
 
-export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove }: {
+export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove, action }: {
   rows: SalesRollRow[];
   latestId: number | null;
   showPrices: boolean;
-  onEdit: (id: number) => void;
+  /** غير معرّف: بيانات التوب ثابتة لا تُعدَّل من هذه الشاشة. */
+  onEdit?: (id: number) => void;
   onRemove: (id: number) => void;
+  action?: React.ReactNode;
 }) => {
   const { t } = useTranslation('invoices');
   const [showAll, setShowAll] = useState(false);
+  const CardBody = onEdit ? 'button' : 'div';
   const newestFirst = [...rows].reverse();
   const phoneRows = showAll ? newestFirst : newestFirst.slice(0, PHONE_ROWS);
 
@@ -277,9 +280,12 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove }: 
     <section className={`${CARD} lg:flex lg:min-h-0 lg:flex-col`}>
       <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
         <h3 className="text-[17px] font-bold text-[#242333]">{t('entry.rollsTitle')}</h3>
-        <span className="rounded-full border border-[#E5E3EB] px-3 py-0.5 text-[13px] font-bold text-[#242333]">
-          {t('entry.rollsCount', { n: rows.length })}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full border border-[#E5E3EB] px-3 py-0.5 text-[13px] font-bold text-[#242333]">
+            {t('entry.rollsCount', { n: rows.length })}
+          </span>
+          {action}
+        </div>
       </div>
 
       {rows.length === 0 ? (
@@ -295,7 +301,7 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove }: 
                 data-testid="sales-roll-card"
                 className={`-mx-3.5 flex items-stretch border-t border-[#E5E3EB] ${row.id === latestId ? 'bg-[#F1EDFA]' : ''}`}
               >
-                <button type="button" onClick={() => onEdit(row.id)} className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 py-3 ps-3.5 text-start">
+                <CardBody {...(onEdit ? { type: 'button' as const, onClick: () => onEdit(row.id) } : {})} className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 py-3 ps-3.5 text-start">
                   <span className="min-w-0 break-words">{nameOf(row)}</span>
                   <span className="flex items-center justify-end gap-1.5 whitespace-nowrap text-2xl font-extrabold leading-tight text-[#242333]">
                     <Num>{fmt(row.quantity)}</Num><UnitBadge unit={row.unit} />
@@ -307,7 +313,7 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove }: 
                   <span className="text-sm text-[#68657A]"><Num>{row.position}</Num> · <Num>{row.barcode || '—'}</Num></span>
                   <span className="text-end font-bold text-[#54349A]">{showPrices && <Num>{fmt(row.total)}</Num>}</span>
                   {hintOf(row) && <span className="col-span-2">{hintOf(row)}</span>}
-                </button>
+                </CardBody>
                 <div className="flex items-end pb-1 pe-1">{removeButton(row)}</div>
               </li>
             ))}
@@ -338,8 +344,8 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove }: 
                   <tr
                     key={row.id}
                     data-testid="sales-roll-row"
-                    onClick={() => onEdit(row.id)}
-                    className={`cursor-pointer border-t border-[#E5E3EB] hover:bg-[#F8F8FA] [&>td]:px-2 [&>td]:py-2 ${row.id === latestId ? 'bg-[#F1EDFA]' : ''}`}
+                    onClick={onEdit ? () => onEdit(row.id) : undefined}
+                    className={`${onEdit ? 'cursor-pointer ' : ''}border-t border-[#E5E3EB] hover:bg-[#F8F8FA] [&>td]:px-2 [&>td]:py-2 ${row.id === latestId ? 'bg-[#F1EDFA]' : ''}`}
                   >
                     <td className="text-[#68657A]"><Num>{row.position}</Num></td>
                     <td className="whitespace-nowrap font-semibold"><Num>{row.barcode || '—'}</Num></td>
@@ -351,15 +357,17 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove }: 
                     <td className="whitespace-nowrap">{row.unit === 'kg' ? '—' : <Num>{fmt(row.weightKg)}</Num>}</td>
                     {showPrices && <td className="whitespace-nowrap font-bold text-[#54349A]"><Num>{fmt(row.total)}</Num></td>}
                     <td className="whitespace-nowrap text-end">
-                      <button
-                        type="button"
-                        data-testid="sales-roll-edit"
-                        onClick={(e) => { e.stopPropagation(); onEdit(row.id); }}
-                        aria-label={`${t('entry.edit')} ${row.barcode || row.materialName}`}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#54349A] hover:bg-[#F1EDFA]"
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </button>
+                      {onEdit && (
+                        <button
+                          type="button"
+                          data-testid="sales-roll-edit"
+                          onClick={(e) => { e.stopPropagation(); onEdit(row.id); }}
+                          aria-label={`${t('entry.edit')} ${row.barcode || row.materialName}`}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#54349A] hover:bg-[#F1EDFA]"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                      )}
                       {removeButton(row)}
                     </td>
                   </tr>
@@ -428,7 +436,7 @@ export const SalesGroupSummary = ({ summary, currency, showPrices, renderPrice }
   summary: FabricInvoiceSummary;
   currency: string;
   showPrices: boolean;
-  renderPrice: (group: FabricInvoiceSummaryGroup) => React.ReactNode;
+  renderPrice?: (group: FabricInvoiceSummaryGroup) => React.ReactNode;
 }) => {
   const { t } = useTranslation('invoices');
   const { totals } = summary;
@@ -464,7 +472,7 @@ export const SalesGroupSummary = ({ summary, currency, showPrices, renderPrice }
             {showPrices && (
               <div>
                 <span className={entryLabelClass}>{group.unit === 'kg' ? t('summary.colPricePerKilo') : t('summary.colPricePerMeter')}</span>
-                {renderPrice(group)}
+                {renderPrice?.(group)}
               </div>
             )}
           </div>
@@ -527,8 +535,8 @@ export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, cur
   remaining: number | null;
   currency: string;
   showPrices: boolean;
-  /** ملخص الدفع الظاهر دائماً فوق أزرار الحفظ، والضغط عليه يفتح تعديله. `incomplete` يعطّل الحفظ النهائي. */
-  payment: { text: string; incomplete: boolean; onOpen: () => void };
+  /** ملخص الدفع الظاهر دائماً فوق أزرار الحفظ، والضغط عليه يفتح تعديله. `incomplete` يعطّل الحفظ النهائي. غير معرّف: مستند بلا دفع. */
+  payment?: { text: string; incomplete: boolean; onOpen: () => void };
   primaryLabel: string;
   /** غير معرّف: لا يملك المستخدم حفظ هذه الفاتورة (تعديل فاتورة مؤكدة بلا تسعير). */
   onPrimary?: () => void;
@@ -578,19 +586,21 @@ export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, cur
           ))}
         </div>
         <div className={`grid gap-2 ${onDraft ? 'grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''} lg:w-[340px] xl:w-[380px]`}>
-          <button
-            type="button"
-            data-testid="sales-bar-payment"
-            disabled={disabled}
-            onClick={payment.onOpen}
-            className={`col-span-full flex min-h-10 min-w-0 items-center gap-2 rounded-[9px] border px-3 text-start text-sm font-bold ${payment.incomplete ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-[#E5E3EB] bg-[#F8F8FA] text-[#242333]'}`}
-          >
-            <span className="shrink-0 text-[#68657A]">{t('entry.paymentTitle')}</span>
-            <span id={paymentId} className="min-w-0 flex-1 truncate">{payment.text}</span>
-            {payment.incomplete ? <AlertCircle className="h-5 w-5 shrink-0" /> : <Pencil className="h-4 w-4 shrink-0 text-[#54349A]" />}
-          </button>
+          {payment && (
+            <button
+              type="button"
+              data-testid="sales-bar-payment"
+              disabled={disabled}
+              onClick={payment.onOpen}
+              className={`col-span-full flex min-h-10 min-w-0 items-center gap-2 rounded-[9px] border px-3 text-start text-sm font-bold ${payment.incomplete ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-[#E5E3EB] bg-[#F8F8FA] text-[#242333]'}`}
+            >
+              <span className="shrink-0 text-[#68657A]">{t('entry.paymentTitle')}</span>
+              <span id={paymentId} className="min-w-0 flex-1 truncate">{payment.text}</span>
+              {payment.incomplete ? <AlertCircle className="h-5 w-5 shrink-0" /> : <Pencil className="h-4 w-4 shrink-0 text-[#54349A]" />}
+            </button>
+          )}
           {onPrimary && (
-            <button type="button" data-testid="sales-save-primary" disabled={disabled || payment.incomplete || Boolean(busyLabel)} aria-describedby={payment.incomplete ? paymentId : undefined} onClick={onPrimary} className="min-h-12 rounded-[9px] bg-[#54349A] px-3 text-base font-bold text-white transition hover:bg-[#462A84] disabled:opacity-50">
+            <button type="button" data-testid="sales-save-primary" disabled={disabled || payment?.incomplete || Boolean(busyLabel)} aria-describedby={payment?.incomplete ? paymentId : undefined} onClick={onPrimary} className="min-h-12 rounded-[9px] bg-[#54349A] px-3 text-base font-bold text-white transition hover:bg-[#462A84] disabled:opacity-50">
               {busyLabel || primaryLabel}
             </button>
           )}

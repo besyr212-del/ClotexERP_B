@@ -1,10 +1,10 @@
 import { useDateSort, sortByDate } from '../../lib/useDateSort';
 import { DateSortToggle } from '../../components/common/DateSortToggle';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { DateInput } from '../../components/common/DateInput';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Ban, Eye, FileCheck2, Loader2, Pencil, Printer, Tag } from 'lucide-react';
+import { Ban, CheckCircle2, Eye, FileCheck2, Loader2, Pencil, Printer, Tag } from 'lucide-react';
 import { OperationHistoryModal } from '../../components/common/OperationHistoryModal';
 import { IntakeSlipEditModal } from '../../components/inventory/IntakeSlipEditModal';
 import { SlipStickersModal } from '../../components/inventory/SlipStickersModal';
@@ -39,6 +39,7 @@ type SlipTypeFilter = '' | ApiIntakeDispatchSlip['slip_type'];
 
 export const IntakeDispatchSlips: React.FC = () => {
   const { t } = useTranslation('intakeOperations');
+  const { t: tJob } = useTranslation('externalJobs');
   const { showToast } = useToast();
   const [rows, setRows] = useState<ApiIntakeDispatchSlip[]>([]);
   const [loading, setLoading] = useState(true);
@@ -61,6 +62,8 @@ export const IntakeDispatchSlips: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [printingId, setPrintingId] = useState<string | null>(null);
   const [editSlip, setEditSlip] = useState<ApiIntakeDispatchSlip | null>(null);
+  /** آخر إرسالية عُدّلت من داخل مهمة مصنعية: يظهر معها زر الرجوع إلى المهمة. */
+  const [savedFromJob, setSavedFromJob] = useState('');
   const [stickerSlip, setStickerSlip] = useState<ApiIntakeDispatchSlip | null>(null);
   const [historySlip, setHistorySlip] = useState<ApiIntakeDispatchSlip | null>(null);
   const [preview, setPreview] = useState<{ html: string; title: string } | null>(null);
@@ -74,6 +77,7 @@ export const IntakeDispatchSlips: React.FC = () => {
   const [urlParams, setUrlParams] = useSearchParams();
   const printOnLoad = urlParams.get('print');
   const focusSlipId = urlParams.get('slip');
+  const jobId = urlParams.get('job');
   // رابط إشعار «طلب إذن تعديل إرسالية»: يعرض الإرسالية المعنية
   useEffect(() => {
     if (!focusSlipId || !rows.length) return;
@@ -260,6 +264,14 @@ export const IntakeDispatchSlips: React.FC = () => {
         <h2 className="text-lg font-black text-slate-900">{t('dispatchSlipsTitle')}</h2>
         <p className="text-sm text-slate-500">{t('dispatchSlipsSubtitle')}</p>
       </div>
+
+      {savedFromJob && jobId && (
+        <div role="status" data-testid="slip-saved-from-job" className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-bold text-emerald-800">
+          <CheckCircle2 className="h-5 w-5 shrink-0" />
+          <span className="min-w-0 flex-1">{tJob('lifecycle.slipSaved', { no: savedFromJob })}</span>
+          <Link data-testid="slip-back-to-job" to={`/purchases/external-jobs/${jobId}`} className="inline-flex min-h-11 items-center rounded-lg bg-[#54349A] px-4 text-white hover:bg-[#462A84]">{tJob('lifecycle.backToJob')}</Link>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3">
         <label className="text-xs font-bold text-slate-600">نوع الحركة
@@ -567,7 +579,7 @@ export const IntakeDispatchSlips: React.FC = () => {
       )}
     {historySlip && <OperationHistoryModal title={`سجل عمليات الإرسالية ${historySlip.slip_no}`} load={() => getIntakeSlipHistory(historySlip.id)} onClose={() => setHistorySlip(null)} />}
     {stickerSlip && <SlipStickersModal slip={stickerSlip} onClose={() => setStickerSlip(null)} />}
-    {editSlip && <IntakeSlipEditModal slip={editSlip} onClose={() => setEditSlip(null)} onSaved={() => { setEditSlip(null); void load(); showToast({ type: 'success', message: 'تم حفظ التعديل' }); }} />}
+    {editSlip && <IntakeSlipEditModal slip={editSlip} onClose={() => setEditSlip(null)} onSaved={() => { setSavedFromJob(jobId && editSlip.id === focusSlipId ? editSlip.slip_no : ''); setEditSlip(null); void load(); showToast({ type: 'success', message: 'تم حفظ التعديل' }); }} />}
     {preview && <IntakeSlipPreviewModal html={preview.html} title={preview.title} onClose={() => setPreview(null)} />}
     </div>
   );
