@@ -111,7 +111,6 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
   const [saveError, setSaveError] = useState<string | null>(null);
   const [quickInputs, setQuickInputs] = useState<Record<string, string>>({});
   const [autoSyncing, setAutoSyncing] = useState(false);
-  const [autoSyncTried, setAutoSyncTried] = useState(false);
   const [syncSummary, setSyncSummary] = useState<string | null>(null);
   const [syncConfirmOpen, setSyncConfirmOpen] = useState(false);
 
@@ -259,13 +258,61 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
     }
   }, [ensureChildren, loadRoots, selectedPath]);
 
-  // داخل نافذة الكارتيلة أو عبر رابط ?focusCategoryId=: تحديد الخامة والكود المرتبطين تلقائياً بعد تحميل الجذور
+  // داخل نافذة الكارتيلة أو عبر رابط ?focusCategoryId=: تحديد مرحلة العقدة تلقائياً عند غياب stage ثم فتح المسار
   const focusedRef = useRef<string | null>(null);
+  const focusProbeRef = useRef<string | null>(null);
   useEffect(() => {
     if (!effectiveFocusCategoryId || initialLoading || focusedRef.current === effectiveFocusCategoryId) return;
-    focusedRef.current = effectiveFocusCategoryId;
-    void expandToCategory(effectiveFocusCategoryId);
-  }, [effectiveFocusCategoryId, initialLoading, expandToCategory]);
+    if (allCategoriesFlat.some((c) => c.id === effectiveFocusCategoryId)) {
+      focusedRef.current = effectiveFocusCategoryId;
+      void expandToCategory(effectiveFocusCategoryId);
+      return;
+    }
+    if (focusProbeRef.current === effectiveFocusCategoryId) {
+      focusedRef.current = effectiveFocusCategoryId;
+      void expandToCategory(effectiveFocusCategoryId);
+      return;
+    }
+    focusProbeRef.current = effectiveFocusCategoryId;
+    let cancelled = false;
+    void (async () => {
+      try {
+        if (!urlStageParam) {
+          const otherStage: 'RAW' | 'FINISHED' = stageRef.current === 'RAW' ? 'FINISHED' : 'RAW';
+          const otherList = await listCategories({ stage: otherStage, includeInactive: inactiveRef.current });
+          if (cancelled) return;
+          if (otherList.some((c) => c.id === effectiveFocusCategoryId)) {
+            setStageTab(otherStage);
+            return;
+          }
+          if (!inactiveRef.current) {
+            const [curAll, otherAll] = await Promise.all([
+              listCategories({ stage: stageRef.current, includeInactive: true }),
+              listCategories({ stage: otherStage, includeInactive: true }),
+            ]);
+            if (cancelled) return;
+            if (curAll.some((c) => c.id === effectiveFocusCategoryId)) {
+              setShowInactive(true);
+              return;
+            }
+            if (otherAll.some((c) => c.id === effectiveFocusCategoryId)) {
+              setShowInactive(true);
+              setStageTab(otherStage);
+              return;
+            }
+          }
+        }
+        if (cancelled) return;
+        focusedRef.current = effectiveFocusCategoryId;
+        await expandToCategory(effectiveFocusCategoryId);
+      } catch {
+        if (cancelled) return;
+        focusedRef.current = effectiveFocusCategoryId;
+        void expandToCategory(effectiveFocusCategoryId);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [effectiveFocusCategoryId, initialLoading, allCategoriesFlat, urlStageParam, expandToCategory]);
 
   const syncCategoriesFromImportedItems = useCallback(async () => {
     if (autoSyncing) return;
@@ -382,23 +429,6 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
     const prefix = stageTab === 'RAW' ? 'شجرة الخام' : 'شجرة الجاهز';
     return `${prefix} / ${parts.join(' / ')}`;
   }, [byIdMap, stageTab]);
-
-  useEffect(() => {
-    if (initialLoading || search.trim() || autoSyncing || autoSyncTried) return;
-    const roots = childrenCache[ROOT_KEY] ?? [];
-    if (roots.length > 0) return;
-    void (async () => {
-      setAutoSyncTried(true);
-      await syncCategoriesFromImportedItems();
-    })().catch(() => undefined);
-  }, [
-    autoSyncTried,
-    autoSyncing,
-    childrenCache,
-    initialLoading,
-    search.trim(),
-    syncCategoriesFromImportedItems,
-  ]);
 
   useEffect(() => {
     const id = pendingScrollId.current;
@@ -903,6 +933,25 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
                         </div>
                       );
                     })}
+                    {col.level === 0 && !colLoading && col.nodes.length === 0 ? (
+                      <div
+                        data-testid="empty-tree-sync-prompt"
+                        className="rounded-xl border border-dashed border-[#54349A]/35 bg-[#54349A]/[0.04] p-3 text-center space-y-2"
+                      >
+                        <p className="text-xs font-medium text-slate-600">
+                          لا توجد عقد في <b>{stageTab === 'RAW' ? 'شجرة الخام' : 'شجرة الجاهز'}</b> حالياً.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setSyncConfirmOpen(true)}
+                          disabled={autoSyncing || !has('taxonomy.edit')}
+                          data-testid="empty-tree-sync-btn"
+                          className="w-full rounded-lg bg-[#54349A] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#462983] disabled:opacity-60 transition"
+                        >
+                          {autoSyncing ? t('syncing') : 'مزامنة الخام والجاهز من الأصناف'}
+                        </button>
+                      </div>
+                    ) : null}
                     {colFilter && visibleNodes.length === 0 && col.nodes.length > 0 ? (
                       <p className="text-xs text-slate-400 text-center py-4">{t('noFilterMatch')}</p>
                     ) : null}
@@ -1049,13 +1098,14 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
             </div>
             <div className="p-5 space-y-3 text-xs sm:text-sm text-slate-700">
               <p>
-                ستُقرأ الأصناف والألوان المسجّلة لإضافة العقد الناقصة إلى الشجرة الحالية فقط (<b>{stageTab === 'RAW' ? 'شجرة الخام' : 'شجرة الجاهز'}</b>).
+                ستُقرأ الأصناف والألوان المسجّلة لإضافة العقد الناقصة إلى <b>شجرتي الخام والجاهز معاً</b> (مع بقاء كل مرحلة معزولة في شجرتها الخاصة).
               </p>
               <ul className="space-y-1.5 rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] p-3 text-xs font-medium text-[#242333]">
+                <li>• تشمل المزامنة أصناف الخام والجاهز معاً، وتُضاف كل عقدة إلى شجرة مرحلتها دون خلط.</li>
                 <li>• لا تُعدَّل أي باركودات تاريخية أو كميات أو تكاليف.</li>
                 <li>• لا تُدمَج شجرة الخام مع شجرة الجاهز.</li>
                 <li>• لا يُختلَق كود لون تلقائياً للألوان الخام غير المكوَّدة.</li>
-                <li>• يظهر ملخص قبل/بعد بعد إتمام المزامنة مباشرةً.</li>
+                <li>• يظهر ملخص النتائج بعد إتمام المزامنة مباشرةً.</li>
               </ul>
               <div className="flex justify-end gap-2 pt-2">
                 <button
