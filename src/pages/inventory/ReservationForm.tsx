@@ -266,8 +266,10 @@ const Form = ({ detail, preset, customers, warehouses }: {
     if (!customerId) { showToast({ type: 'error', message: t('customerRequired') }); return; }
     if (confirm && rollsRef.current.length === 0 && !detail) { showToast({ type: 'error', message: t('rollsRequired') }); return; }
     if (rollsRef.current.some(wrongWarehouse)) { showToast({ type: 'error', message: t('fixWarehouse') }); return; }
-    // يُفحص هنا قبل أول طلب: تعديل الحجز عدة طلبات، والرفض في منتصفها يترك تعديلاً ناقصاً
-    if (orderLeft?.refused && !allowOver) { showToast({ type: 'error', message: t('overOrderBlocked') }); return; }
+    // يُفحص هنا قبل أول طلب: تعديل الحجز عدة طلبات، والرفض في منتصفها يترك تعديلاً ناقصاً.
+    // حجز متجاوز ومعتمد سابقاً يبقى قابلاً للتعديل ما دام التعديل لا يضيف أتواباً ولا يغيّر الأوردر (نفس شرط الخادم)
+    const touchesOrder = !detail || orderId !== savedRef.current.orderId || rollsRef.current.some((r) => !savedRef.current.rollIds.includes(r.id));
+    if (orderLeft?.refused && !allowOver && touchesOrder) { showToast({ type: 'error', message: t('overOrderBlocked') }); return; }
     savingRef.current = true;
     setSaving(true);
     const header = { externalRef: externalRef || null, deliveryLocationId: locationId, notes: notes || null, expiresOn: expiresOn || null, warehouseId: warehouseId || null };
@@ -279,6 +281,11 @@ const Form = ({ detail, preset, customers, warehouses }: {
         showToast({ type: 'success', message: [t(confirm ? 'savedReserved' : 'savedDraft', { no: created.reservationNo }), created.overOrder ? t('overOrderSaved') : ''].filter(Boolean).join(' — ') });
       } else {
         id = detail.header.id;
+        if (orderId === null && savedRef.current.orderId !== null) {
+          // الفك أولاً: الخادم يرفض تغيير العميل ما دام الحجز مرتبطاً بأوردر العميل السابق
+          await linkOrder(id, null, allowOver);
+          savedRef.current.orderId = null;
+        }
         await updateReservation(id, { ...header, ...(customerId !== h!.customerId ? { customerId } : {}), ...(confirm && h!.status === 'DRAFT' ? { confirm: true } : {}) });
         const saved = savedRef.current;
         const ids = rollsRef.current.map((r) => r.id);
