@@ -175,6 +175,7 @@
   "errors.labelInKg": "Etiketteki miktar kilo, bu kumaşın birimi metre.",
   "errors.labelInMeters": "Etiketteki miktar metre, bu kumaşın birimi kilo.",
   "errors.labelColorUnknown": "Etiketteki «{{color}}» rengi bu kumaşta tanımlı değil. Rengi seçin, top numarasını ve miktarı yazın.",
+  "errors.labelNamesLoading": "Kumaşın renkleri henüz yüklenmedi. Etiketi tekrar okutun.",
   "errors.quantityIsBarcode": "«{{value}}» miktar değil, barkod gibi görünüyor. Barkod alanına okutun.",
   "errors.rollNotAdded": "{{quantity}} miktarı yazıldı ama top eklenmedi. Topu ekleyin veya miktarı silin, sonra kaydedin.",
   "errors.rollNotUpdated": "{{quantity}} miktarlı top düzenlemesi onaylanmadı. Topu güncelleyin veya düzenlemeyi iptal edin, sonra kaydedin.",

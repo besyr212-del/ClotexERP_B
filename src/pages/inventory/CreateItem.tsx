@@ -12,7 +12,7 @@ import { EntrySection, SalesTotalsBar, entryFieldClass, entryLabelClass } from '
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import type { MaterialMatch } from '../../lib/inventory/materialSearch';
 import {
-  createScanBuffer, findLabelColor, isOtherMaterial, looksLikeBarcode, readRollBarcode, readRollLabel, type RollLabel,
+  createScanBuffer, findLabelColor, isOtherMaterial, looksLikeBarcode, printedCodes, readRollBarcode, readRollLabel, type LabelNames, type RollLabel,
 } from '../../lib/inventory/rollBarcodeInput';
 import { playWarningBeep } from '../../lib/rollScan';
 import { selectOnFocus } from '../../lib/selectOnFocus';
@@ -35,7 +35,7 @@ import { PrintRollsBar } from '../../components/inventory/PrintRollsBar';
 import { useElectronSettings } from '../../lib/electron/useElectronSettings';
 import type { AdHocLabelInput } from '../../components/labels/LabelCard';
 import { ApiRequestError, getApiBaseUrl, getStoredToken } from '../../lib/api/client';
-import { createFabricItem, listFabricItems, updateFabricItem } from '../../lib/api/fabricItemsApi';
+import { createFabricItem, getFabricItemColors, listFabricItems, updateFabricItem } from '../../lib/api/fabricItemsApi';
 import { normalizeItemUnit } from '../../lib/saleUnit';
 import { listPatterns, SEASON_LABELS, SEASON_ORDER, type FabricPattern, type FabricSeason } from '../../lib/api/seasonApi';
 import {
@@ -463,6 +463,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const barcodeAdvancedAtRef = useRef(0);
   const barcodeSettleRef = useRef(0);
   const labelColorRef = useRef('');
+  /** أسماء وأكواد لصاقات الخامة المختارة؛ null ما دامت تُحمَّل. */
+  const labelNamesRef = useRef<LabelNames | null>(null);
   const refusalRef = useRef('');
   const scanBufferRef = useRef(createScanBuffer());
   const [labelToAdd, setLabelToAdd] = useState(0);
@@ -699,6 +701,23 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     return () => {
       cancelled = true;
     };
+  }, [isEditMode, catL1Id, catL2Id, categoryApiTree]);
+
+  useEffect(() => {
+    labelNamesRef.current = { codes: [], colors: [] };
+    if (isEditMode || !catL1Id || !catL2Id || !getApiBaseUrl() || !getStoredToken()) return;
+    const material = getCategoryLabel(findCategoryById(categoryApiTree, catL1Id), '');
+    const design = getCategoryCode(findCategoryById(categoryApiTree, catL2Id), '');
+    if (!material || !design) return;
+    labelNamesRef.current = null;
+    let cancelled = false;
+    void (async () => {
+      const items = (await listFabricItems({ search: design, pageSize: 100 })).data
+        .filter((item) => sameText(item.name, material) && printedCodes(item).some((code) => sameText(code, design)));
+      const colors = (await Promise.all(items.map((item) => getFabricItemColors(item.id)))).flat();
+      if (!cancelled) labelNamesRef.current = { codes: items.flatMap(printedCodes), colors };
+    })().catch(() => { if (!cancelled) labelNamesRef.current = { codes: [], colors: [] }; });
+    return () => { cancelled = true; };
   }, [isEditMode, catL1Id, catL2Id, categoryApiTree]);
 
   /** الرقم المكتوب هو كمية البيع: ينتقل مع الوحدة، ولا يحلّ محله وزن محسوب من المتر. */
@@ -1264,7 +1283,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     barcodeAdvancedAtRef.current = Date.now();
     if (!catL1Id || !catL2Id) { refuseScan(t('errors.selectNameAndCode'), catL1Id ? 'design' : 'material'); return false; }
     const design = getCategoryCode(findCategoryById(categoryApiTree, catL2Id), '');
-    if (isOtherMaterial(label, name, design)) {
+    const names = labelNamesRef.current;
+    if (isOtherMaterial(label, name, [design, ...(names?.codes ?? [])])) {
+      if (!names) { refuseScan(t('errors.labelNamesLoading'), 'barcode'); return false; }
       refuseScan(t('errors.labelOtherMaterial', { label: [label.material, label.design].filter(Boolean).join(' '), selected: `${name} ${design}` }), 'barcode');
       return false;
     }
@@ -1275,8 +1296,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     const color = findLabelColor(label, level3Options.flatMap((l3) => [
       { colorId: l3.id, codeId: '', name: getCategoryLabel(l3), code: getCategoryCode(l3) },
       ...(l3.children ?? []).filter((l4) => l4.is_active !== false).map((l4) => ({ colorId: l3.id, codeId: l4.id, name: getCategoryLabel(l3), code: getCategoryCode(l4) })),
-    ]));
+    ]), names?.colors);
     if (color === null) {
+      if (!names) { refuseScan(t('errors.labelNamesLoading'), 'barcode'); return false; }
       refuseScan(t('errors.labelColorUnknown', { color: [...new Set([label.color, label.colorCode])].filter(Boolean).join(' / ') }), 'barcode');
       return false;
     }

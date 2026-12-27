@@ -22,7 +22,10 @@ export interface RollLabel {
 }
 
 const text = (value: string | undefined) => (value && value !== '0' ? value.trim() : '');
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** «İ» و«ı» و«i» حرف واحد هنا: اللصاقة بالتركية والخيار قد يُكتب بغيرها. */
+const fold = (value: string) => value.trim().toLowerCase().replace(/i\u0307|ı/g, 'i');
+const same = (a: string, b: string) => fold(a) === fold(b);
+const isArabic = (value: string) => /[\u0600-\u06FF]/.test(value);
 const isLatin = (value: string) => /^[\x20-\x7E]+$/.test(value);
 
 /** لصاقة كاملة فيها كمية؛ null لباركود عادي أو لصاقة بلا كمية. */
@@ -39,21 +42,43 @@ export function readRollLabel(raw: string): RollLabel | null {
   };
 }
 
+/** ما يعرفه الخادم عن الخامة المختارة: الأكواد التي تُطبع على لصاقاتها، وألوانها بالعربي والتركي. */
+export interface LabelNames {
+  codes: string[];
+  colors: { name_ar: string; name_tr: string; color_code: string }[];
+}
+
+/** كل كود قد يظهر على لصاقة هذه المادة: المطبوع كود الصنف (مثل 349-RAW أو H7159) لا كود الشجرة دائماً. */
+export const printedCodes = (item: { internal_code: string; supplier_code?: string | null }): string[] =>
+  [item.internal_code.split('::').pop() ?? '', item.supplier_code ?? ''].map((code) => code.trim()).filter(Boolean);
+
 /** هل اللصاقة لخامة أخرى؟ الماسح قد يشوّه الأسماء العربية، فلا يُقارن إلا الاسم اللاتيني. */
-export function isOtherMaterial(label: RollLabel, material: string, design: string): boolean {
-  if (label.design && !same(label.design, design)) return true;
+export function isOtherMaterial(label: RollLabel, material: string, codes: string[]): boolean {
+  if (label.design && !codes.some((code) => same(label.design, code))) return true;
   return Boolean(label.material) && isLatin(material) && !same(label.material, material);
 }
 
 export interface ColorOption { colorId: string; codeId: string; name: string; code: string }
 
-/** لون اللصاقة بين ألوان الخامة: خيار واحد مؤكد، أو null إن لم يُعرف، أو undefined إن كانت اللصاقة بلا لون. */
-export function findLabelColor(label: RollLabel, options: ColorOption[]): ColorOption | null | undefined {
+/**
+ * لون اللصاقة بين ألوان الخامة: خيار واحد مؤكد، أو null إن لم يُعرف، أو undefined إن كانت اللصاقة بلا لون.
+ * الخادم يطبع الاسم التركي أولاً والخيار غالباً عربي، فيُترجم الاسم من ألوان الخامة نفسها.
+ */
+export function findLabelColor(label: RollLabel, options: ColorOption[], known: LabelNames['colors'] = []): ColorOption | null | undefined {
   if (!label.color && !label.colorCode) return undefined;
-  const hits = options.filter((option) => (label.colorCode ? same(option.code, label.colorCode) : !option.codeId && same(option.name, label.color))
-    && (!label.color || same(label.color, label.colorCode) || same(option.name, label.color)));
+  const translated = known
+    .filter((color) => same(color.name_tr || '', label.color) && (!label.colorCode || same(color.color_code || '', label.colorCode)))
+    .map((color) => color.name_ar);
+  const named = (option: ColorOption) => [label.color, ...translated].some((name) => same(option.name, name));
+  const inCode = options.filter((option) => (label.colorCode ? same(option.code, label.colorCode) : !option.codeId));
   // عقدتان بالاسم والكود نفسيهما لون واحد
-  return hits.length && hits.every((hit) => same(hit.name, hits[0].name) && same(hit.code, hits[0].code)) ? hits[0] : null;
+  const single = (hits: ColorOption[]) => (hits.length && hits.every((hit) => same(hit.name, hits[0].name) && same(hit.code, hits[0].code)) ? hits[0] : null);
+  if (label.colorCode && (!label.color || same(label.color, label.colorCode))) return single(inCode);
+  const byName = single(inCode.filter(named));
+  if (byName || !label.colorCode || translated.length) return byName;
+  // اسم بلغة أخرى لا تعرف له ترجمة: يكفي الكود إن كان للون واحد. اسمان باللغة نفسها ومختلفان = لون آخر
+  const only = single(inCode);
+  return only && isArabic(only.name) !== isArabic(label.color) ? only : null;
 }
 
 /** ماسح لوحة مفاتيح والمؤشر في خانة الكمية: ما كُتب متصلاً ولا يصلح كمية (7 أرقام أو أكثر، أو لصاقة QR) هو قراءة باركود. */
