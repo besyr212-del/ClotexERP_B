@@ -1503,7 +1503,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       const selectedMaterialCode = findCategoryById(categoryApiTree, catL2Id);
       const materialCodeValue = getCategoryCode(
         selectedMaterialCode,
-        fabricCode.trim() || barcode.trim() || name.trim(),
+        fabricCode.trim() || name.trim(),
       );
       const editPayload = {
         name,
@@ -1564,7 +1564,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         await updateFabricItem(apiItem.id, {
           name,
           internal_code: apiItem.internal_code,
-          supplier_code: barcode || apiItem.supplier_code || '',
+          // كود الخامة يبقى كما هو: باركود التوب ليس كود خامة
+          supplier_code: apiItem.supplier_code || '',
           fabric_type: apiItem.fabric_type || 'عام',
           unit: apiItem.unit || 'meter',
           notes: imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : apiItem.notes || '',

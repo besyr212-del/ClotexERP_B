@@ -27,6 +27,7 @@ import { useToast } from '../../components/NonBlockingToast';
 import { renderIntakeDispatchSlipA4Html } from '../../lib/printing/renderIntakeDispatchSlipA4';
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import i18n from '../../i18n/config';
+import { slipSourceLabel } from '../../lib/inventory/slipSource';
 import { SalesLineSheet, entryFieldClass, entryLabelClass } from '../../components/invoices/SalesEntryLayout';
 import { fmtQty, useUnitLabels } from '../../components/inventory/RollEntry';
 import { CARD } from '../../components/inventory/screenUi';
@@ -104,7 +105,7 @@ export const IntakeDispatchSlips: React.FC = () => {
     if (statusFilter === 'VOID' && !isVoid) return false;
     if (statusFilter === 'ACTIVE' && isVoid) return false;
     const q = search.trim().toLowerCase();
-    if (q && ![r.slip_no, r.order_no, r.supplier_name ?? '', r.warehouse_name, t(`slipType.${r.slip_type}`)].some((v) => String(v).toLowerCase().includes(q))) return false;
+    if (q && ![r.slip_no, r.order_no, slipSourceLabel(r.order_no, t), r.supplier_name ?? '', r.warehouse_name, t(`slipType.${r.slip_type}`)].some((v) => String(v).toLowerCase().includes(q))) return false;
     return true;
   });
   // الترتيب على كامل النتائج المفلترة بتاريخ الحركة الفعلي (وليس تاريخ الإنشاء)
@@ -334,7 +335,7 @@ export const IntakeDispatchSlips: React.FC = () => {
               return (
               <tr key={row.id} className={`border-t border-slate-100 hover:bg-slate-50/70 ${isVoid ? 'opacity-60' : ''}`}>
                 <td className="p-3 font-mono font-bold text-indigo-700" dir="ltr">{row.slip_no}</td>
-                <td className="p-3 font-mono text-slate-600" dir="ltr">{row.order_no}</td>
+                <td className="p-3 font-mono text-slate-600" ><bdi>{slipSourceLabel(row.order_no, t)}</bdi></td>
                 <td className="p-3">{t(`slipType.${row.slip_type}`)}</td>
                 <td className="p-3 text-slate-700">{row.supplier_name ?? '—'}</td>
                 <td className="p-3 text-xs text-slate-500" dir="ltr">{(row.movement_date ?? row.created_at).slice(0, 10).split('-').reverse().join('/')}</td>

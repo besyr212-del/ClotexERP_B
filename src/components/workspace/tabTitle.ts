@@ -5,13 +5,13 @@ import { tabLocation } from '../../lib/workspace/workspaceStore';
 
 const clean = (text: string | null | undefined) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, 48);
 
-/** عنوان الشاشة كما تكتبه هي؛ `data-ws-title` لمن يريد عنواناً أدق (رقم المستند مثلاً). */
-export function screenTitle(pane: HTMLElement | null, location: WsLocation): string {
+/** عنوان الشاشة كما تكتبه هي (`hidden` لتبويب محمّل غير ظاهر)؛ `data-ws-title` لمن يريد عنواناً أدق (رقم المستند مثلاً). */
+export function screenTitle(pane: HTMLElement | null, location: WsLocation, hidden = false): string {
   if (location.pathname === '/') return '';
   const own = pane?.querySelector<HTMLElement>('[data-ws-title]')?.dataset.wsTitle;
   if (own) return clean(own);
-  const heading = [...(pane?.querySelectorAll<HTMLElement>('h1, h2') ?? [])].find((h) => h.offsetParent !== null && clean(h.innerText));
-  return clean(heading?.innerText);
+  const heading = [...(pane?.querySelectorAll<HTMLElement>('h1, h2') ?? [])].find((h) => (hidden || h.offsetParent !== null) && clean(h.textContent));
+  return clean(hidden ? heading?.textContent : heading?.innerText);
 }
 
 /** أسماء بعض الشاشات في الدليل عربية فقط؛ بلغة أخرى يُستعمل عنوان الشاشة المترجم. */

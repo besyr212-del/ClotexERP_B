@@ -32,6 +32,13 @@ test('category sync builds from live data only; guard blocks duplicate codes but
     await item('OLD', '4400', '4400', false);
     await item('TECH', 'IMP-AUTO-123', null);
     await item('PREPARED', '777', '777');
+    // باركود توب محفوظ ككود خامة لا يدخل الشجرة؛ رقم طويل ليس باركود توب يبقى كوداً عادياً
+    const wh = (await q("INSERT INTO warehouses(company_id,code,name) VALUES ($1,'W','مخزن') RETURNING id", [co]))[0].id;
+    const BC = await item('BARCODE CODE', '0014054', null);
+    await q("INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m) VALUES ($1,'0014054',$2,$3,10)", [co, BC, wh]);
+    await item('LONG CODE', '7777123', null);
+    // اختلاف المسافات في الاسم لا يصنع جذراً ثانياً
+    await item('LONG  CODE', '7777124', null);
 
     const r1 = await syncCategoriesFromMaterials(client, co);
     const paths = (await q(`SELECT concat_ws(' > ',a.name,b.name,c.name,d.name) p FROM fabric_categories d
@@ -40,6 +47,9 @@ test('category sync builds from live data only; guard blocks duplicate codes but
     const all = (await q('SELECT name FROM fabric_categories WHERE company_id=$1', [co])).map((x) => x.name as string);
     assert.ok(all.includes('264400') && all.includes('V3') && all.includes('777'), 'الحيّ والمجهَّز يُنشآن');
     assert.ok(!all.some((n) => /IMP-/.test(n)), 'لا أكواد تقنية');
+    assert.ok(!all.includes('0014054') && !all.includes('BARCODE CODE'), 'باركود التوب ليس كود خامة');
+    assert.ok(all.includes('7777123') && all.includes('7777124'), 'الكود الرقمي العادي يُنشأ');
+    assert.equal(all.filter((n) => /^LONG\s+CODE$/.test(n)).length, 1, 'جذر واحد رغم اختلاف المسافات');
     assert.ok(!all.includes('4400') && !all.includes('OLD'), 'صنف معطّل لا يُعاد');
     assert.ok(!all.includes('V1002') && !all.includes('V1000'), 'لون/متغيّر معطّل لا يُنشأ');
     assert.equal(r1.skippedNoCommercialCode >= 1, true);

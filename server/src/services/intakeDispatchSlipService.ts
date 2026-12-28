@@ -23,6 +23,7 @@ export type IntakeDispatchSlipRow = {
   purchase_invoice_id: string | null;
   created_at: string;
   updated_at: string;
+  movement_date?: string;
   warehouse_name?: string;
   supplier_name?: string;
   order_no?: string;
@@ -64,6 +65,7 @@ export type IntakeDispatchSlipLineRow = {
 const RETURN_SLIP_SELECT = `
   SELECT r.id, r.company_id, r.return_no AS slip_no, r.return_type, r.status AS return_status,
          COALESCE(r.posted_at, r.created_at) AS created_at, r.updated_at,
+         r.return_date::text AS movement_date,
          r.customer_id, r.supplier_id, COALESCE(c.name, s.name) AS party_name,
          COALESCE(osi.invoice_no, opi.invoice_no, NULLIF(r.original_invoice_no, ''), '—') AS ref_no,
          (SELECT fr.warehouse_id FROM return_invoice_lines l JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id
@@ -86,6 +88,7 @@ function mapReturnSlip(r: Record<string, unknown>): IntakeDispatchSlipRow {
     slip_no: String(r.slip_no), slip_type: 'RETURN',
     warehouse_id: String(r.roll_warehouse_id ?? ''), supplier_id: (r.supplier_id as string | null) ?? null,
     purchase_invoice_id: null, created_at: new Date(String(r.created_at)).toISOString(), updated_at: new Date(String(r.updated_at)).toISOString(),
+    movement_date: String(r.movement_date),
     warehouse_name: String(r.roll_warehouse_name ?? '—'), supplier_name: String(r.party_name ?? '—'),
     order_no: `${label} — ${String(r.ref_no ?? '—')}`,
     operation_status: r.return_status === 'CANCELLED' ? 'VOID' : 'COMPLETED',
@@ -94,7 +97,7 @@ function mapReturnSlip(r: Record<string, unknown>): IntakeDispatchSlipRow {
 }
 
 export async function listReturnSlips(pool: Pool, companyId: string): Promise<IntakeDispatchSlipRow[]> {
-  const res = await pool.query(`${RETURN_SLIP_SELECT} ORDER BY COALESCE(r.posted_at, r.created_at) DESC`, [companyId]);
+  const res = await pool.query(`${RETURN_SLIP_SELECT} ORDER BY r.return_date DESC, COALESCE(r.posted_at, r.created_at) DESC`, [companyId]);
   return res.rows.map(mapReturnSlip);
 }
 

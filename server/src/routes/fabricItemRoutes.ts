@@ -8,6 +8,7 @@ import { sendError } from '../middleware/errorHandler.js';
 import { checkItemActiveUsage, snapshotHistoricalInvoiceLinesForItem } from '../services/taxonomyHistorySnapshot.js';
 import { resolveEntryStage } from '../utils/fabricStageResolve.js';
 import { canTaxonomy } from './fabricTaxonomyRoutes.js';
+import { ROLL_BARCODE_AS_CODE, rollBarcodesAmong } from '../utils/rollBarcodeAsCode.js';
 
 const compositionLineBody = z.object({
   // عدد صحيح فقط — يطابق تماماً مخطط compositionLineSchema بمسارات الكارتيله
@@ -403,6 +404,7 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
       requested: d.fabric_stage ?? null,
       confirmMismatch: d.confirm_stage_mismatch === true && canTaxonomy(req.user, 'edit'),
     });
+    if ((await rollBarcodesAmong(pool, companyId, [d.internal_code, d.supplier_code])).size) return sendError(reply, 400, ROLL_BARCODE_AS_CODE, 'ROLL_BARCODE_AS_CODE');
     const dupI = await findItemDuplicate(pool, companyId, null, d.name, d.supplier_code ?? '', stage);
     if (dupI) return reply.status(409).send({ ok: false, message: DUPLICATE_HINT, code: 'DUPLICATE_DEFINITION', duplicateId: dupI.id });
     try {
@@ -440,6 +442,8 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     const pool = getPool();
     const cur = (await pool.query('SELECT name, supplier_code FROM fabric_items WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0];
     const changed = !cur || cur.name !== d.name || (cur.supplier_code ?? '') !== (d.supplier_code ?? '');
+    // كود قديم باقٍ كما هو لا يمنع الحفظ؛ يُرفض إدخال باركود جديد فقط
+    if ((cur?.supplier_code ?? '').trim() !== d.supplier_code.trim() && (await rollBarcodesAmong(pool, companyId, [d.supplier_code])).size) return sendError(reply, 400, ROLL_BARCODE_AS_CODE, 'ROLL_BARCODE_AS_CODE');
     const dupI = changed ? await findItemDuplicate(pool, companyId, id, d.name, d.supplier_code ?? '') : null;
     if (dupI) return reply.status(409).send({ ok: false, message: DUPLICATE_HINT, code: 'DUPLICATE_DEFINITION', duplicateId: dupI.id });
     if (changed) await snapshotHistoricalInvoiceLinesForItem(pool, companyId, id);

@@ -11,7 +11,7 @@ const fail = (message: string, code = 'VALIDATION') => { throw Object.assign(new
  * تُحفَظ لقطة قابلة للاستعادة (taxonomy_cleanup_archive) وسجل تدقيق. الفروع الفارغة تُزال معها فقط بعد تأكيد صريح.
  * داخل معاملة المستدعي.
  */
-export async function deleteCategoryNode(db: PoolClient, o: { companyId: string; userId: string; id: string; reason: string; confirmSubtree: boolean }) {
+export async function deleteCategoryNode(db: PoolClient, o: { companyId: string; userId: string | null; id: string; reason: string; confirmSubtree: boolean }) {
   if (o.reason.trim().length < 3) fail('سبب الحذف مطلوب');
   const usage = await checkCategoryActiveUsage(db, o.companyId, o.id, { activeRollsOnly: false });
   if (!usage.nodes.length) return fail('التصنيف غير موجود', 'NOT_FOUND');
