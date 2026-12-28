@@ -1,5 +1,6 @@
 import { useDateSort, sortByDate } from '../../lib/useDateSort';
 import { DateSortToggle } from '../../components/common/DateSortToggle';
+import { distributeQty } from '../../lib/distributeQty';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DateInput } from '../../components/common/DateInput';
 import React, { useEffect, useState } from 'react';
@@ -168,20 +169,13 @@ export const IntakeDispatchSlips: React.FC = () => {
   };
   const actualQty = (l: ApiIntakeDispatchSlipLine) => ((basis[l.item_name] ?? 'METER') === 'KG' ? Number(l.weight_kg) || 0 : l.entry_basis === 'WEIGHT' ? 0 : Number(l.length_m) || 0);
   const hasRollQty = (l: ApiIntakeDispatchSlipLine) => qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '' && Number(qtyOverride[l.id]) >= 0;
-  /** الكمية اليدوية لكل توب من خامة: المكتوبة للتوب، أو إجمالي الخامة موزّعاً بنسبة الفعلي (والباقي على آخر توب). غيابها يعني الكمية الفعلية. */
+  /** الكمية اليدوية لكل توب من خامة: المكتوبة للتوب، أو إجمالي الخامة موزّعاً بنسبة الفعلي. غيابها يعني الكمية الفعلية. */
   const manualQtyByLine = (item: string): Record<string, number> => {
     const gl = lines.filter((l) => l.item_name === item);
     if (gl.some(hasRollQty)) return Object.fromEntries(gl.filter(hasRollQty).map((l) => [l.id, Number(qtyOverride[l.id])]));
     const tv = totalOverride[item];
     if (tv === undefined || tv === '' || !(Number(tv) >= 0)) return {};
-    const total = Math.round(Number(tv) * 1000) / 1000;
-    const sumActual = gl.reduce((a, l) => a + actualQty(l), 0);
-    let used = 0;
-    return Object.fromEntries(gl.map((l, i) => {
-      const v = i === gl.length - 1 ? Math.round((total - used) * 1000) / 1000 : Math.round(total * (sumActual > 0 ? actualQty(l) / sumActual : 1 / gl.length) * 1000) / 1000;
-      used += v;
-      return [l.id, v];
-    }));
+    return distributeQty(Number(tv), gl.map((l) => ({ id: l.id, actual: actualQty(l) })));
   };
   /** توب مُدخل بالوزن لا متر له: التسعير بالمتر يحتاج كمية مكتوبة. */
   const lacksMeters = (l: ApiIntakeDispatchSlipLine, manual: Record<string, number>) => (basis[l.item_name] ?? 'METER') === 'METER' && l.entry_basis === 'WEIGHT' && manual[l.id] === undefined;

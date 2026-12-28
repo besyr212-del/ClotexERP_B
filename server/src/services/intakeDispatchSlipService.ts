@@ -369,6 +369,57 @@ export async function voidIntakeDispatchSlip(
   await client.query(`UPDATE intake_operations SET status='VOID', updated_at=now() WHERE id=$1`, [opId]);
 }
 
+type SlipInvoiceSourceLine = {
+  id: string;
+  fabric_roll_id: string;
+  barcode: string;
+  unit_price: string | null;
+  line_total: string | null;
+  price_basis: string | null;
+  billable_qty: string | null;
+  entry_basis: string;
+  length_m: string;
+  weight_kg: string | null;
+  item_id: string;
+  item_name: string;
+  warehouse_id: string;
+};
+
+/**
+ * أسطر فاتورة الشراء من أسطر الإرسالية. كمية السطر هي كمية التوب الفعلية دائماً (المرتجع وتعديل الفاتورة يعتمدان عليها)،
+ * وما حُسب عليه السعر (كيلو توب طويل، أو كمية مكتوبة) يُكتب بالوصف ويُشتق سعر الوحدة من إجمالي السطر.
+ * سعر الوحدة بأربع خانات قد يزيد قروشاً على الإجمالي، فتُطرح الزيادة خصماً ليبقى صافي الفاتورة = مجموع الإرسالية.
+ */
+export function slipInvoiceAmounts(rows: SlipInvoiceSourceLine[]) {
+  const cents = (n: number) => Math.round(n * 100) / 100;
+  const lines = rows.map((l) => {
+    const quantity = Number(l.length_m);
+    const price = Number(l.unit_price);
+    const byKg = l.price_basis === 'KG';
+    const billed = Number(l.billable_qty ?? (byKg ? l.weight_kg : l.length_m));
+    const net = Number(l.line_total ?? cents(price * billed));
+    if (net > 0 && !(quantity > 0)) {
+      throw Object.assign(new Error(`التوب ${l.barcode} كميته صفر في المخزون، فلا يمكن ترحيل سعره لفاتورة`), { code: 'VALIDATION' });
+    }
+    const asPriced = cents(quantity * price) === net;
+    const isKgRoll = l.entry_basis === 'WEIGHT';
+    return {
+      fabricRollId: l.fabric_roll_id,
+      fabricItemId: l.item_id,
+      warehouseId: l.warehouse_id,
+      description: asPriced && byKg === isKgRoll ? l.item_name : `${l.item_name} (${billed} ${byKg ? 'كغ' : 'م'} × ${price})`,
+      quantity,
+      unit: isKgRoll ? 'kg' as const : 'meter' as const,
+      ...(isKgRoll ? { commodityType: 'FABRIC' as const, materialKind: 'FABRIC' as const } : {}),
+      unitPrice: asPriced ? price : quantity > 0 ? Math.ceil((net / quantity) * 10000 - 1e-6) / 10000 : 0,
+      lineTotal: net,
+    };
+  });
+  const totalAmount = cents(lines.reduce((sum, l) => sum + l.lineTotal, 0));
+  const subtotal = cents(lines.reduce((sum, l) => sum + cents(l.quantity * l.unitPrice), 0));
+  return { lines, subtotal, discountTotal: cents(subtotal - totalAmount), totalAmount };
+}
+
 /**
  * يُرحِّل إرسالية "شراء" مُسعَّرة بالكامل إلى فاتورة شراء حقيقية (مؤكَّدة
  * فوراً، نفس نمط فاتورة البيع التلقائية لإجراء "مخزون" بـ
@@ -417,21 +468,9 @@ export async function createPurchaseInvoiceFromDispatchSlip(
     throw Object.assign(new Error('عملية الإدخال ملغاة — لا يمكن ترحيلها لفاتورة شراء'), { code: 'INVALID_STATE' });
   }
 
-  const linesRes = await client.query<{
-    id: string;
-    fabric_roll_id: string;
-    unit_price: string | null;
-    line_total: string | null;
-    price_basis: string | null;
-    billable_qty: string | null;
-    entry_basis: string;
-    length_m: string;
-    item_id: string;
-    item_name: string;
-    warehouse_id: string;
-  }>(
+  const linesRes = await client.query<SlipInvoiceSourceLine>(
     `SELECT l.id, l.fabric_roll_id, l.unit_price, l.line_total, l.price_basis, l.billable_qty,
-            fr.entry_basis, fr.length_m, fr.item_id, fi.name AS item_name, fr.warehouse_id
+            fr.entry_basis, fr.length_m, fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS weight_kg, fr.item_id, fi.name AS item_name, fr.warehouse_id
        FROM intake_dispatch_slip_lines l
        JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id
        JOIN fabric_items fi ON fi.id = fr.item_id
@@ -452,18 +491,7 @@ export async function createPurchaseInvoiceFromDispatchSlip(
     throw Object.assign(new Error('في الإرسالية أتواب مُدخلة بالوزن ومسعّرة بالمتر: أعد تسعيرها بالكيلو أو اكتب الكمية المحسوبة بالمتر'), { code: 'VALIDATION' });
   }
 
-  const lines = linesRes.rows.map((l) => ({
-    fabricRollId: l.fabric_roll_id,
-    fabricItemId: l.item_id,
-    warehouseId: l.warehouse_id,
-    description: l.item_name,
-    quantity: Number(l.length_m),
-    unit: 'meter' as const,
-    // السعر بالكيلو: فاتورة الشراء بالمتر فيُشتق سعر المتر الفعلي من الإجمالي
-    unitPrice: l.price_basis === 'KG' && Number(l.length_m) > 0 ? Math.round((Number(l.line_total) / Number(l.length_m)) * 10000) / 10000 : Number(l.unit_price),
-    lineTotal: Number(l.line_total ?? Number(l.unit_price) * Number(l.length_m)),
-  }));
-  const subtotal = Math.round(lines.reduce((sum, l) => sum + l.lineTotal, 0) * 100) / 100;
+  const { lines, subtotal, discountTotal, totalAmount } = slipInvoiceAmounts(linesRes.rows);
   const currencyCode = await resolveCompanyDefaultCurrency(client, companyId);
 
   const created = await createPurchaseInvoice(client, companyId, userId, {
@@ -473,11 +501,11 @@ export async function createPurchaseInvoiceFromDispatchSlip(
     warehouseId: slip.warehouse_id,
     currencyCode,
     subtotal,
-    discountTotal: 0,
+    discountTotal,
     taxTotal: 0,
-    totalAmount: subtotal,
+    totalAmount,
     paidAmount: 0,
-    remainingAmount: subtotal,
+    remainingAmount: totalAmount,
     notes: `مُرحَّلة تلقائياً من إرسالية شراء رقم ${slip.slip_no}`,
     lines,
     confirm: false,
