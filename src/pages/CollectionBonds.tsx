@@ -28,6 +28,7 @@ import { todayYmd } from '../lib/businessDate';
 import { GlAccountPicker } from '../components/accounts/GlAccountPicker';
 import { SearchPicker } from '../components/accounts/SearchPicker';
 import { SmartPartySearch } from '../components/SmartPartySearch';
+import { PartyStatementButton } from '../components/workspace/PartyStatementPanel';
 import { GlVoucherPanel } from '../components/accounts/GlVoucherPanel';
 
 type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'GL_ACCOUNT' | 'OTHER';
@@ -675,7 +676,10 @@ export const CollectionBonds = () => {
 
 
                 {partyKind === 'CUSTOMER' ? (
-                  <SmartPartySearch options={customers} selectedId={partyId} onSelect={(id: string) => setPartyId(id)} placeholder="ابحث عن عميل بالاسم أو الكود أو الهاتف…" />
+                  <>
+                    <SmartPartySearch options={customers} selectedId={partyId} onSelect={(id: string) => setPartyId(id)} placeholder="ابحث عن عميل بالاسم أو الكود أو الهاتف…" />
+                    <PartyStatementButton side="customer" partyId={partyId} name={customers.find((x) => x.id === partyId)?.name} />
+                  </>
                 ) : null}
 
                 {partyKind === 'PARTNER' ? (
@@ -683,7 +687,10 @@ export const CollectionBonds = () => {
                 ) : null}
 
                 {partyKind === 'SUPPLIER' ? (
-                  <SmartPartySearch options={suppliers} selectedId={partyId} onSelect={(id: string) => setPartyId(id)} placeholder="ابحث عن مورد بالاسم أو الكود أو الهاتف…" />
+                  <>
+                    <SmartPartySearch options={suppliers} selectedId={partyId} onSelect={(id: string) => setPartyId(id)} placeholder="ابحث عن مورد بالاسم أو الكود أو الهاتف…" />
+                    <PartyStatementButton side="supplier" partyId={partyId} name={suppliers.find((x) => x.id === partyId)?.name} />
+                  </>
                 ) : null}
 
                 <input

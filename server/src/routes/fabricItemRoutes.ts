@@ -308,6 +308,40 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, data: row.rows[0] });
   });
 
+  /** ألوان الخامة للاستعلام: كل لون عُرف لها (فاريانت أو توب سابق) ولو نفد، مع الموقوف بالفحص الذي لا يدخل المتاح. */
+  app.get('/:id/inquiry-colors', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, warehouseIds } = req.user!;
+    const { id } = req.params as { id: string };
+    const pool = getPool();
+    const item = await pool.query('SELECT id FROM fabric_items WHERE id=$1 AND company_id=$2', [id, companyId]);
+    if (!item.rows.length) return sendError(reply, 404, 'الخامة غير موجودة', 'NOT_FOUND');
+    const rows = await pool.query(
+      `WITH held AS (
+         SELECT fr.color_id, COUNT(*)::int AS rolls,
+                SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END) AS meters,
+                SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, fr.length_m) ELSE 0 END) AS kg
+           FROM fabric_rolls fr
+          WHERE fr.company_id=$1 AND fr.item_id=$2 AND fr.status IN ('AVAILABLE','RESERVED')
+            AND ($3::uuid[] IS NULL OR fr.warehouse_id = ANY($3::uuid[]))
+            AND (fr.inspection_hold_ref IS NOT NULL
+              OR COALESCE(fr.inspection_disposition,'') IN ('SCRAP_PENDING','SCRAPPED','DEFECTIVE','REWORK','PENDING_DECISION')
+              OR EXISTS (SELECT 1 FROM external_job_return_lines q WHERE q.result_roll_id=fr.id AND q.company_id=fr.company_id AND q.defective AND q.resolution IS NULL))
+          GROUP BY fr.color_id
+       ), known AS (
+         SELECT color_id FROM fabric_item_variants WHERE company_id=$1 AND item_id=$2 AND is_active
+         UNION SELECT color_id FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND status<>'INACTIVE'
+       )
+       SELECT k.color_id, COALESCE(fc.name_ar,'') AS name_ar, COALESCE(fc.name_tr,'') AS name_tr, COALESCE(fc.color_code,'') AS color_code,
+              COALESCE(h.rolls,0) AS held_rolls, COALESCE(h.meters,0)::float8 AS held_meters, COALESCE(h.kg,0)::float8 AS held_kg
+         FROM known k
+         LEFT JOIN fabric_colors fc ON fc.id=k.color_id AND fc.company_id=$1
+         LEFT JOIN held h ON h.color_id IS NOT DISTINCT FROM k.color_id
+        WHERE k.color_id IS NULL OR fc.is_active OR h.rolls > 0`,
+      [companyId, id, warehouseIds ?? null],
+    );
+    return reply.send({ ok: true, data: rows.rows });
+  });
+
   // ألوان الخامة الفعلية — اتحاد الفاريانتات المسجّلة مع الألوان الموجودة
   // فعلياً على أتواب المستودع (حتى لو لم تُسجَّل كفاريانت بعد). مصدر موحّد
   // لشاشة الكارتيله بدل الاعتماد حصراً على fabric_item_variants.

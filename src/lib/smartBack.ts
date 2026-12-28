@@ -94,7 +94,8 @@ const CLOSE_TEXT = /^(إغلاق|اغلاق|إلغاء|الغاء|close|kapat|ip
 export function closeTopModal(): boolean {
   const m = findTopModal(); if (!m) return false;
   const btns = [...m.querySelectorAll<HTMLElement>('button, [role="button"]')];
-  const closer = btns.find((b) => /close|إغلاق|اغلاق/i.test(b.getAttribute('aria-label') || '') || b.getAttribute('data-testid')?.match(/close/i))
+  const closer = btns.find((b) => b.hasAttribute('data-nav-close'))
+    ?? btns.find((b) => /close|إغلاق|اغلاق/i.test(b.getAttribute('aria-label') || '') || b.getAttribute('data-testid')?.match(/close/i))
     ?? btns.find((b) => CLOSE_TEXT.test((b.textContent || '').trim()) && !b.querySelector('input'))
     ?? btns.find((b) => b.querySelector('svg.lucide-x, svg.lucide-circle-x'));
   if (closer) { closer.click(); return true; }

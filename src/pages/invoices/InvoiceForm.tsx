@@ -35,6 +35,7 @@ import {
   type FabricRollDto,
   bulkLookupRolls,
 } from '../../lib/api/fabricRollsApi';
+import { PartyStatementButton } from '../../components/workspace/PartyStatementPanel';
 import { BulkBarcodeModal } from '../../components/inventory/BulkBarcodeModal';
 import { ROLL_STATUS_REASON, type BulkRules } from '../../lib/bulkBarcode';
 import { getRollLengthMeters, isFabricRollStockRow, isRollApplicableToSalesInvoice, isRollAvailableForSale, rollNeedsLengthCompletionFromInvoice } from '../../lib/inventory/rollAvailability';
@@ -3617,12 +3618,15 @@ export const InvoiceForm = () => {
     </div>
   ) : null;
 
-  const partyBalanceLine = partyId && selectedParty && canPostInvoice ? (
-    <p className={`text-xs font-bold font-mono px-0.5 ${balanceColor}`}>
-      {partyStatementBalanceLoading
-        ? t('party.loadingBalance')
-        : t('party.previousBalance', { amount: Math.abs(partyBalance).toFixed(2), status: balanceText })}
-    </p>
+  const partyBalanceLine = partyId && selectedParty && (canPostInvoice || isSales) ? (
+    <div className="flex flex-wrap items-center gap-x-3">
+      {canPostInvoice && <p className={`text-xs font-bold font-mono px-0.5 ${balanceColor}`}>
+        {partyStatementBalanceLoading
+          ? t('party.loadingBalance')
+          : t('party.previousBalance', { amount: Math.abs(partyBalance).toFixed(2), status: balanceText })}
+      </p>}
+      {isSales && <PartyStatementButton side="customer" partyId={partyId} name={selectedParty.name} />}
+    </div>
   ) : null;
 
   const unitModeSelect = (

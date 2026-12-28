@@ -58,6 +58,7 @@ import {
 } from '../components/navigation/navCatalogGroups';
 import { WorkspacePanes } from '../components/workspace/WorkspacePanes';
 import { WorkspaceMenuScope } from '../components/workspace/WorkspaceRouter';
+import { InquiryTrigger, SideWindows } from '../components/workspace/SideWindows';
 import { WorkspaceSwitcher, WorkspaceTabStrip } from '../components/workspace/WorkspaceTabs';
 import { GlobalQuickSearchModal } from '../components/navigation/GlobalQuickSearchModal';
 
@@ -476,6 +477,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
 
           {/* اليسار (نهاية RTL): بحث Ctrl+K + شارة الفرع/العملة + إشعارات + حساب المستخدم */}
           <div data-testid="header-right-tools" className="relative z-20 flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <InquiryTrigger />
             <button
               type="button"
               data-testid="global-search-trigger"
@@ -1292,6 +1294,7 @@ export const DashboardLayout: React.FC<{ routes: React.ReactNode }> = ({ routes 
               <div aria-busy="true" data-testid="auth-loading" className="py-24 text-center text-sm text-[#68657A]">…</div>
             ) : <WorkspacePanes routes={routes} canOpen={(pathname) => !guardUser || canAccessRoute(guardUser, pathname)} />}
             <EntryConflictDialog />
+            <WorkspaceMenuScope><SideWindows /></WorkspaceMenuScope>
             <ChatWidget />
             <AiAssistantLauncher />
           </ToastProvider>

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useToast } from '../../components/NonBlockingToast';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { PartyStatementButton } from '../../components/workspace/PartyStatementPanel';
 import { DateInput } from '../../components/common/DateInput';
 import { BulkBarcodeModal } from '../../components/inventory/BulkBarcodeModal';
 import {
@@ -294,6 +295,7 @@ const Form = ({ detail, preset, customers, warehouses }: {
               placeholder={t('customerPlaceholder')}
               disabled={locked || Boolean(orderId && order)}
             />
+            <PartyStatementButton side="customer" partyId={customerId} name={customers.find((x) => x.id === customerId)?.name} />
           </div>
           <div>
             <span className={entryLabelClass}>{t('order')}</span>

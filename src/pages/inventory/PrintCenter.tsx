@@ -5,7 +5,7 @@ import { StickerPrinting } from './StickerPrinting';
 import { CustomStickerPrinting } from './CustomStickerPrinting';
 import { PrintJobs } from './PrintJobs';
 import { StickerPrintLog } from './StickerPrintLog';
-import { MaterialInquiryModal } from '../../components/inventory/MaterialInquiryModal';
+import { sideWindows } from '../../lib/workspace/sideWindows';
 import { usePermissions } from '../../hooks/usePermissions';
 import { canViewModule } from '../../lib/permissionNav';
 
@@ -23,7 +23,7 @@ interface PrintCenterProps {
  * 1. ملصقات الأتواب (/inventory/labels مع rollId وbatchId وsilent)
  * 2. ملصق مخصّص (/inventory/custom-label)
  * 3. السجل والطابور (/inventory/print-jobs و/inventory/print-log)
- * مع زر فتح الاستعلام السريع (MaterialInquiryModal).
+ * مع زر يفتح نافذة الاستعلام الجانبية.
  */
 export const PrintCenter: React.FC<PrintCenterProps> = ({
   initialTab = 'labels',
@@ -35,7 +35,6 @@ export const PrintCenter: React.FC<PrintCenterProps> = ({
 
   const [activeTab, setActiveTab] = useState<PrintCenterTab>(initialTab);
   const [historyView, setHistoryView] = useState<PrintHistoryView>(initialHistoryView);
-  const [inquiryOpen, setInquiryOpen] = useState(false);
 
   // Sync with route changes when navigating via legacy links or browser history
   useEffect(() => {
@@ -69,8 +68,6 @@ export const PrintCenter: React.FC<PrintCenterProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto space-y-5" dir="rtl" data-testid="print-center">
-      <MaterialInquiryModal open={inquiryOpen} onClose={() => setInquiryOpen(false)} />
-
       {/* Header + Quick Inquiry button */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -88,7 +85,7 @@ export const PrintCenter: React.FC<PrintCenterProps> = ({
 
           <button
             type="button"
-            onClick={() => setInquiryOpen(true)}
+            onClick={() => sideWindows.openInquiry()}
             data-testid="print-center-inquiry-btn"
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 transition self-start sm:self-auto"
           >

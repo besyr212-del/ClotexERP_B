@@ -31,7 +31,7 @@ import { CartelaAuditHubTab } from '../../components/cartela/hub/CartelaAuditHub
 import { CartelaCreateEditModal } from '../../components/cartela/hub/CartelaCreateEditModal';
 import { CartelaCustodyHubTab } from '../../components/cartela/hub/CartelaCustodyHubTab';
 import { CartelaDetailDrawer, type DrawerTabKey } from '../../components/cartela/hub/CartelaDetailDrawer';
-import { CartelaQuickInquiryPanel } from '../../components/cartela/hub/CartelaQuickInquiryPanel';
+import { sideWindows } from '../../lib/workspace/sideWindows';
 import {
   cartelaRowToLabelData,
   getSharedCartelaQrSvg,
@@ -104,9 +104,6 @@ export const CartelaHub: React.FC<CartelaHubProps> = ({
 
   const [activeTab, setActiveTab] = useState<CartelaHubTabKey>(initialTab);
   const [custodyMode, setCustodyMode] = useState<'registry' | 'deliver' | 'return'>(initialCustodyMode);
-  const [quickInquiryMode, setQuickInquiryMode] = useState<boolean>(
-    () => searchParams.get('inquiry') === '1',
-  );
 
   // حالة المكتبة
   const [search, setSearch] = useState('');
@@ -150,7 +147,7 @@ export const CartelaHub: React.FC<CartelaHubProps> = ({
     setCustodyMode(initialCustodyMode);
   }, [initialTab, initialCustodyMode, location.pathname]);
 
-  // دعم الروابط العميقة (?new=1, ?cartela=<id>&suggest=1, ?cartela=<id>&reconcile=1)
+  // دعم الروابط العميقة (?new=1, ?inquiry=1, ?cartela=<id>&suggest=1, ?cartela=<id>&reconcile=1)
   useEffect(() => {
     const cId = searchParams.get('cartela');
     const isNew = searchParams.get('new') === '1';
@@ -164,16 +161,19 @@ export const CartelaHub: React.FC<CartelaHubProps> = ({
       else if (isReconcile) setDirectReconcileId(cId);
       else setDrawerState({ id: cId, tab: 'specs' });
     }
-    if (isNew || cId) {
+    const isInquiry = searchParams.get('inquiry') === '1';
+    if (isInquiry) sideWindows.openInquiry();
+    if (isNew || cId || isInquiry) {
       const next = new URLSearchParams(searchParams);
       next.delete('new');
       next.delete('cartela');
+      next.delete('inquiry');
       next.delete('suggest');
       next.delete('reconcile');
       setSearchParams(next, { replace: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [searchParams]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -434,29 +434,22 @@ export const CartelaHub: React.FC<CartelaHubProps> = ({
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-500">
-              {quickInquiryMode
-                ? 'وضع المسح والاستعلام السريع للمبيعات والمستودع — تم إخفاء الأدوات الإدارية للتركيز.'
-                : 'الهوية الرسمية: ART CODE ← DESIGN NO ← SERIAL · ستيكر 80×50 · عهد النسخ المادية (KC)'}
+              الهوية الرسمية: ART CODE ← DESIGN NO ← SERIAL · ستيكر 80×50 · عهد النسخ المادية (KC)
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setQuickInquiryMode((v) => !v)}
+              onClick={() => sideWindows.openInquiry()}
               data-testid="cartela-toggle-quick-inquiry-btn"
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-black transition ${
-                quickInquiryMode
-                  ? 'border-[#54349A] bg-[#54349A]/10 text-[#54349A]'
-                  : 'border-[#E5E3EB] bg-[#F8F8FA] text-[#242333] hover:border-[#54349A]/40 hover:bg-white'
-              }`}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E3EB] bg-[#F8F8FA] px-3.5 py-2 text-xs font-black text-[#242333] transition hover:border-[#54349A]/40 hover:bg-white"
             >
-              <Barcode className="h-4 w-4 text-[#54349A]" />
-              {quickInquiryMode ? 'إنهاء وضع المسح السريع' : 'وضع المسح والاستعلام السريع'}
+              <Barcode className="h-4 w-4 text-[#54349A]" /> مسح واستعلام
             </button>
 
-            {/* الزر الأساسي الأرجواني الوحيد — يختفي أثناء وضع الاستعلام السريع وعن دور المشاهدة فقط */}
-            {!quickInquiryMode && canManage && (
+            {/* الزر الأساسي الأرجواني الوحيد — يختفي عن دور المشاهدة فقط */}
+            {canManage && (
               <button
                 type="button"
                 onClick={() => setCreateEditModal({ open: true, editId: null })}
@@ -469,44 +462,35 @@ export const CartelaHub: React.FC<CartelaHubProps> = ({
           </div>
         </div>
 
-        {/* التبويبات الخمسة الموحّدة — تختفي أثناء وضع المسح السريع لإخفاء الأدوات الإدارية */}
-        {!quickInquiryMode && (
-          <nav
-            aria-label="تبويبات مركز الكارتيلات"
-            className="mt-3 flex gap-1 overflow-x-auto border-t border-[#E5E3EB]/80 pt-2.5"
-          >
-            {navTabs.map((t) => {
-              const Icon = t.icon;
-              const active = activeTab === t.key;
-              return (
-                <button
-                  key={t.key}
-                  type="button"
-                  data-testid={`cartela-hub-tab-${t.key}`}
-                  onClick={() => handleSwitchTab(t.key)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black transition ${
-                    active
-                      ? 'bg-[#54349A] text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-[#F8F8FA] hover:text-[#242333]'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {t.label}
-                </button>
-              );
-            })}
-          </nav>
-        )}
+        {/* التبويبات الخمسة الموحّدة */}
+        <nav
+          aria-label="تبويبات مركز الكارتيلات"
+          className="mt-3 flex gap-1 overflow-x-auto border-t border-[#E5E3EB]/80 pt-2.5"
+        >
+          {navTabs.map((t) => {
+            const Icon = t.icon;
+            const active = activeTab === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                data-testid={`cartela-hub-tab-${t.key}`}
+                onClick={() => handleSwitchTab(t.key)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black transition ${
+                  active
+                    ? 'bg-[#54349A] text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-[#F8F8FA] hover:text-[#242333]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {t.label}
+              </button>
+            );
+          })}
+        </nav>
       </header>
 
-      {/* وضع المسح والاستعلام السريع (يُخفي الأدوات الإدارية ويعرض بطاقة التوفر الفوري فقط) */}
-      {quickInquiryMode ? (
-        <CartelaQuickInquiryPanel
-          warehouseIds={warehouseIds}
-          canCreateReservationOrOrder={canManage}
-          onOpenCartelaDrawer={(id) => setDrawerState({ id, tab: 'specs' })}
-        />
-      ) : activeTab === 'library' ? (
+      {activeTab === 'library' ? (
         <section className="space-y-3" data-testid="cartela-hub-library-section">
           {/* شريط البحث الموحّد + تبديل العرض (كروت الستيكر / جدول كثيف) + فلاتر الحالة */}
           <div className="overflow-hidden rounded-2xl border border-[#E5E3EB] bg-white shadow-xs">
@@ -868,7 +852,7 @@ export const CartelaHub: React.FC<CartelaHubProps> = ({
       )}
 
       {/* شريط التحديد الجماعي العائم — يظهر حصراً عند تحديد عنصر واحد على الأقل */}
-      {!quickInquiryMode && activeTab === 'library' && selectedIds.size > 0 && (
+      {activeTab === 'library' && selectedIds.size > 0 && (
         <div
           data-testid="cartela-floating-selection-bar"
           className="fixed inset-x-4 bottom-4 z-[1050] mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#54349A]/30 bg-[#242333] px-4 py-3 text-xs text-white shadow-2xl"

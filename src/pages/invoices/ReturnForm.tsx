@@ -18,6 +18,7 @@ import { formatNumber } from '../../components/invoices/StatementView';
 import { setLauncherDock } from '../../lib/launcherDock';
 import { useToast } from '../../components/NonBlockingToast';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { PartyStatementButton } from '../../components/workspace/PartyStatementPanel';
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
 import { fetchMe } from '../../lib/api/authApi';
 import { ApiRequestError } from '../../lib/api/client';
@@ -502,6 +503,7 @@ const Form = ({ showMoney, customers, suppliers, rates, draft, copy, source: ini
           <div>
             <span className={entryLabelClass}>{partyLabel}</span>
             <SmartPartySearch<ApiCustomer | ApiSupplier> options={isSales ? customers : suppliers} selectedId={partyId} onSelect={changeParty} placeholder={t(isSales ? 'formModal.chooseCustomer' : 'formModal.chooseSupplier')} disabled={saving || Boolean(editId)} />
+            <PartyStatementButton side={isSales ? 'customer' : 'supplier'} partyId={partyId} name={(isSales ? customers : suppliers).find((x) => x.id === partyId)?.name} />
           </div>
           <div>
             {external ? (
