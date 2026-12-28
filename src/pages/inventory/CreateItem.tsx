@@ -71,6 +71,7 @@ import {ManufacturingRawReceiptAdapter} from '../../components/manufacturing/Pro
 import { OverReceiptConfirmModal } from '../../components/purchases/OverReceiptConfirmModal';
 import type { OverReceiptConfirmation, OverReceiptDetails } from '../../lib/externalOverReceiptPolicy';
 import { sentFabrics } from '../../lib/externalSentFabrics';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { todayYmd } from '../../lib/businessDate';
 
 const INVENTORY_SHOW_ITEM_IMAGE_KEY = 'inventory_show_item_image_upload';
@@ -877,6 +878,21 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     return () => { stale = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [treeStage]);
+  const treeStageRef = useRef(treeStage); treeStageRef.current = treeStage;
+  const pickedIdsRef = useRef<string[]>([]); pickedIdsRef.current = [catL1Id, catL2Id, catL3Id, catL4Id];
+  // خامة أو لون أُضيف من شاشة أخرى يظهر هنا بلا تحديث الصفحة؛ الاختيار الحالي يبقى، والشجرة التي لم تتغيّر لا تعيد أي حساب.
+  // المسودة تحفظ معرّفات العقد وتقرأ أسماءها من هذه الشجرة عند الحفظ: لو اختفت عقدة مستعملة (حذف/دمج/إيقاف) تبقى الشجرة السابقة كي لا يُحفظ توب بلا لون
+  useLiveRefresh(['inventory'], () => {
+    if (!getApiBaseUrl() || !getStoredToken()) return;
+    void getCategoryTree(treeStage).then((tr) => {
+      if (treeStageRef.current !== treeStage) return;
+      const used = [...pickedIdsRef.current, ...draftRollsRef.current.flatMap((d) => [d.catL1Id, d.catL2Id, d.catL3Id, d.catL4Id])];
+      setCategoryApiTree((prev) => {
+        const lost = used.some((nodeId) => nodeId && findCategoryById(prev, nodeId) && !findCategoryById(tr, nodeId));
+        return lost || JSON.stringify(prev) === JSON.stringify(tr) ? prev : tr;
+      });
+    }).catch(() => undefined);
+  }, 30_000);
 
   useEffect(() => {
     if (!catL1Id) return;

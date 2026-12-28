@@ -3,7 +3,8 @@ import { DateSortToggle } from '../../components/common/DateSortToggle';
 import { distributeQty } from '../../lib/distributeQty';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DateInput } from '../../components/common/DateInput';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useLiveRefresh } from '../../lib/liveSync';
 import { useTranslation } from 'react-i18next';
 import { Ban, CheckCircle2, Eye, FileCheck2, Loader2, Pencil, Printer, Tag } from 'lucide-react';
 import { OperationHistoryModal } from '../../components/common/OperationHistoryModal';
@@ -81,11 +82,13 @@ export const IntakeDispatchSlips: React.FC = () => {
   const printOnLoad = urlParams.get('print');
   const focusSlipId = urlParams.get('slip');
   const jobId = urlParams.get('job');
+  const focusedRef = useRef('');
   // رابط إشعار «طلب إذن تعديل إرسالية»: يعرض الإرسالية المعنية
   useEffect(() => {
-    if (!focusSlipId || !rows.length) return;
+    if (!focusSlipId || !rows.length || focusedRef.current === focusSlipId) return;
     const r = rows.find((x) => x.id === focusSlipId);
     if (!r) return;
+    focusedRef.current = focusSlipId; // مرة واحدة: التحديث التلقائي للقائمة لا يعيد كتابة البحث
     setSearch(r.slip_no);
     // رابط «تعديل الإرسالية» من داخل مهمة المصنعية: تُفتح نافذة التعديل مرة واحدة
     if (urlParams.get('edit') === '1') {
@@ -111,12 +114,12 @@ export const IntakeDispatchSlips: React.FC = () => {
   // الترتيب على كامل النتائج المفلترة بتاريخ الحركة الفعلي (وليس تاريخ الإنشاء)
   const visibleRows = sortByDate(filteredRows, dateSort, (r) => (r.movement_date ?? r.created_at)?.slice(0, 10), (r) => r.created_at);
 
-  const load = async () => {
-    setLoading(true);
+  const load = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       setRows(await listIntakeDispatchSlips());
     } catch (e) {
-      showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : t('loadFailed') });
+      if (!silent) showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : t('loadFailed') });
     } finally {
       setLoading(false);
     }
@@ -126,6 +129,8 @@ export const IntakeDispatchSlips: React.FC = () => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useLiveRefresh(['external', 'inventory', 'purchases', 'sales', 'pricing'], () => void load(true));
 
   // الوصول بعد «إنشاء مادة جديدة»: تُفتح الإرسالية للطباعة مباشرة.
   useEffect(() => {

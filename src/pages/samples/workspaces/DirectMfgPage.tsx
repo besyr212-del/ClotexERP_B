@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useLiveRefresh } from '../../../lib/liveSync';
+import { useLiveRefresh, useLiveRefreshUnlessEditing } from '../../../lib/liveSync';
 import { Link } from 'react-router-dom';
 import { X } from 'lucide-react';
 import { fmtDate } from '../../../lib/dateFormat';
@@ -110,7 +110,7 @@ const DetailDialog: React.FC<{ id: string; onClose: () => void; onChanged: () =>
     setSpec(Object.fromEntries(Object.entries((x.order.spec as Record<string, unknown>) ?? {}).map(([k, v]) => [k, String(v ?? '')])));
     setReady(String(x.order.expectedReadyDate ?? x.order.expected_ready_date ?? '').slice(0, 10));
   }, [id]);
-  useLiveRefresh(['samples', 'production'], () => void load().catch(() => {}));
+  useLiveRefreshUnlessEditing(['samples', 'production'], () => void load().catch(() => {}));
   useEffect(() => { void load().catch((e) => { const m = msg(e); setLoadError(m); showToast({ type: 'error', message: m }); }); }, [load, showToast]);
   const act = async (fn: () => Promise<unknown>, ok: string) => { if (busy) return; setBusy(true); try { await fn(); showToast({ type: 'success', message: ok }); await load(); onChanged(); } catch (e) { showToast({ type: 'error', message: msg(e) }); } finally { setBusy(false); } };
   if (loadError) return <Modal title="تعذر تحميل التفاصيل" onClose={onClose}><p className="text-sm text-rose-600">{loadError}</p></Modal>;

@@ -1,5 +1,5 @@
 import { usePromptDialog } from '../../components/common/PromptDialog';
-import { useLiveRefresh } from '../../lib/liveSync';
+import { useLiveRefresh, useLiveRefreshUnlessEditing } from '../../lib/liveSync';
 import { ColorsTable } from '../../components/common/ColorsTable';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -320,7 +320,7 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; canEditFile: bool
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<'overview' | 'file' | 'branches' | 'tasks' | 'flow' | 'contacts' | 'custody' | 'history'>('overview');
   const reload = useCallback(async () => { try { setLoadError(null); setD(await getSample(id)); } catch (e) { const m = msg(e); setLoadError(m); showToast({ type: 'error', message: m }); } }, [id, showToast]);
-  useLiveRefresh(['samples', 'orders', 'production'], () => void reload());
+  const holdLive = useLiveRefreshUnlessEditing(['samples', 'orders', 'production'], () => void reload());
   useEffect(() => { void reload(); }, [reload]);
   const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); showToast({ type: 'success', message: ok }); await reload(); } catch (e) { showToast({ type: 'error', message: msg(e) }); } };
   if (loadError) return <Modal title={tx('تعذر تحميل العينة')} onClose={onClose}><div className="text-sm text-rose-600">{loadError}</div></Modal>;
@@ -362,7 +362,7 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; canEditFile: bool
           ] as Array<[string, string]>).map(([k, v]) => (<div key={k} className="rounded-lg bg-slate-50 p-2"><div className="text-xs text-slate-500">{k}</div><div className="font-bold">{v}</div></div>))}
           {s.description && <div className="rounded-lg bg-slate-50 p-2 md:col-span-2"><div className="text-xs text-slate-500">{tx('الوصف والملاحظات')}</div>{s.description}</div>}
         </div>)}
-      {tab === 'file' && <VersionPanel d={d} editable={editable} act={act} id={id} />}
+      {tab === 'file' && <div onClickCapture={(e) => { if (editable && (e.target as Element).closest('button')) holdLive(); }}><VersionPanel d={d} editable={editable} act={act} id={id} /></div>}
       {tab === 'branches' && <BranchesPanel d={d} canManage={canManage && !closed} act={act} id={id} />}
       {tab === 'tasks' && <TasksPanel d={d} canManage={canManage && !closed} act={act} id={id} />}
       {tab === 'flow' && <FlowPanel d={d} canManage={canManage} closed={closed} act={act} id={id} onOrder={(oid) => navigate(`/orders?order=${oid}`)} />}

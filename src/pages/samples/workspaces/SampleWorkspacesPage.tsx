@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useLiveRefresh } from '../../../lib/liveSync';
+import { useLiveRefresh, useLiveRefreshUnlessEditing } from '../../../lib/liveSync';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Bell, X } from 'lucide-react';
 import { tx } from '../../../lib/orders/orderI18n';
@@ -67,7 +67,7 @@ const CostingDialog: React.FC<{ row: QueueRow; onClose: () => void; onDone: () =
   const load = useCallback(async () => {
     try { const l = await listStudiesApi(row.sampleId); setStudies(l); fill(l.find((x) => x.state === 'DRAFT') ?? l[0] ?? null); } catch (e) { showToast({ type: 'error', message: msg(e) }); }
   }, [row.sampleId, showToast]);
-  useLiveRefresh(['samples', 'orders', 'production'], () => void load());
+  useLiveRefreshUnlessEditing(['samples', 'orders', 'production'], () => void load());
   useEffect(() => { void load(); }, [load]);
   const approved = cur?.state === 'APPROVED';
   const prev = useMemo(() => previewPricing({ cost: num(cost), costCur, sellCur, fx: num(fx), method, markup: num(markup), margin: num(margin), manual: num(manual) }), [cost, costCur, sellCur, fx, method, markup, margin, manual]);
