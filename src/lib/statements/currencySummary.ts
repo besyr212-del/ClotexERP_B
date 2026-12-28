@@ -88,3 +88,13 @@ export function buildCurrencyStrips(
     };
   });
 }
+
+/** حركات سُجّلت بلا تحويل للدولار: لا تدخل رصيد الجدول الموحّد، وتُذكر بجانبه بقيمتها الأصلية. */
+export function unconvertedMovements(
+  rows: Array<{ documentNo: string; currency?: string; debit: number; credit: number; debitOriginal?: number; creditOriginal?: number }>,
+): Array<{ documentNo: string; currency: string; amount: number }> {
+  return rows
+    .filter((r) => !(r.debit > 0) && !(r.credit > 0))
+    .map((r) => ({ documentNo: r.documentNo, currency: r.currency ?? '', amount: Number(r.debitOriginal) || Number(r.creditOriginal) || 0 }))
+    .filter((r) => r.amount > 0);
+}

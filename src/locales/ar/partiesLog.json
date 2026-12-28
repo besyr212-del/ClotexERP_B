@@ -60,7 +60,8 @@
     "returns": "المرتجعات",
     "cancellations": "الإلغاءات",
     "deletionsAndDisabled": "تعطيل وحذف",
-    "totalByCurrency": "المبالغ حسب العملة"
+    "totalByCurrency": "المبالغ حسب العملة",
+    "totalNote": "مجموع سطور السجل، وليس رصيد حساب: السند الواحد يظهر سطراً عند إنشائه وسطراً عند اعتماده."
   },
   "amountState": {
     "pendingPricing": "بانتظار التسعير",

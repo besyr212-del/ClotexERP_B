@@ -24,6 +24,8 @@ import { StatementDocumentDrawer, canOpenStatementSource, type StatementSource }
 import { lastPaymentOf } from '../../lib/statements/lastPayment';
 import { splitTypeLabel, statementTypeLabel } from '../../lib/statements/rowLabel';
 import { BatchStatementExportModal } from '../../components/statements/BatchStatementExportModal';
+import { StatementMovements, type MovementTable } from '../../components/statements/StatementMovements';
+import { StickyTable } from '../../components/common/StickyTable';
 import { StatementPeriodControl } from '../../components/statements/StatementPeriodControl';
 import { StatementShareModal } from '../../components/statements/StatementShareModal';
 import { CustomerLegacyImportModal } from '../../components/customers/CustomerLegacyImportModal';
@@ -528,6 +530,9 @@ const CustomerStatementInner = () => {
     };
   }, [accountStatement, displayRate]);
 
+  /** «بدون تحويل» مع أكثر من عملة: حركات كل عملة لحالها، في الشاشة والطباعة وExcel. */
+  const splitByCurrency = separateCurrencies && !hideFinancialColumns ? statementByCurrency!.byCurrency : undefined;
+
   const currencyStrips = useMemo(() => {
     const rates: Record<string, number> = {};
     for (const r of exchangeRates) {
@@ -582,16 +587,23 @@ const CustomerStatementInner = () => {
     [dbSaleInvoicesFromApi],
   );
 
-  const accountStatementDisplayRows = useMemo(() => {
-    if (!displayAccountStatement?.rows?.length) return [];
-    return flattenAccountStatementDisplayRows({
-      rows: displayAccountStatement.rows,
-      openingBalance: displayAccountStatement.openingBalance,
-      saleInvoices: dbSaleInvoicesFromApi,
-      invoiceDetailsBySourceId,
-      invoiceDetailsByDocumentNo,
+  /** جدول الحركات: موحّد بعملة العرض، أو جدول لكل عملة مع «بدون تحويل». ومع إخفاء المبالغ جدول واحد لأن الفصل بالأرصدة لا معنى له. */
+  const movementTables = useMemo<MovementTable[]>(() => {
+    const table = (currency: string, st: Pick<PartyStatementData, 'openingBalance' | 'rows' | 'totals'>): MovementTable => ({
+      currency,
+      openingBalance: st.openingBalance,
+      totals: st.totals,
+      rows: flattenAccountStatementDisplayRows({
+        rows: st.rows,
+        openingBalance: st.openingBalance,
+        saleInvoices: dbSaleInvoicesFromApi,
+        invoiceDetailsBySourceId,
+        invoiceDetailsByDocumentNo,
+      }),
     });
-  }, [displayAccountStatement, dbSaleInvoicesFromApi, invoiceDetailsBySourceId, invoiceDetailsByDocumentNo]);
+    if (splitByCurrency) return splitByCurrency.map((entry) => table(entry.currency, entry));
+    return displayAccountStatement ? [table(statementCurrency, displayAccountStatement)] : [];
+  }, [splitByCurrency, displayAccountStatement, statementCurrency, dbSaleInvoicesFromApi, invoiceDetailsBySourceId, invoiceDetailsByDocumentNo]);
 
   const accountFinancialSummary = useMemo(() => {
     if (!displayAccountStatement) return null;
@@ -776,6 +788,7 @@ const CustomerStatementInner = () => {
         totals: displayAccountStatement.totals,
         currency: displayCurrency,
         currencyStripsHtml,
+        byCurrency: splitByCurrency,
         invoiceDetailsBySourceId,
         invoiceDetailsByDocumentNo,
         saleInvoices: dbSaleInvoicesFromApi,
@@ -798,6 +811,7 @@ const CustomerStatementInner = () => {
     displayAccountStatement,
     displayCurrency,
     currencyStripsHtml,
+    splitByCurrency,
     selectedCustomer,
     fromDate,
     toDate,
@@ -940,12 +954,7 @@ const CustomerStatementInner = () => {
   const customerClosingBalance = accountStatement?.totals.closingBalance ?? null;
   const accountStatementCurrency = nativeFetchCurrency ?? 'USD';
   const qty = (value: unknown) => Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  /** مرة واحدة لكل فاتورة، ولو توزعت على أكثر من سطر. */
-  const priceEditButton = (row: (typeof accountStatementDisplayRows)[number], index: number) => (
-    canEditPrices && !hideFinancialColumns && row.sourceType === 'SALES_INVOICE' && row.sourceId && (index === 0 || accountStatementDisplayRows[index - 1]?.sourceId !== row.sourceId)
-      ? <button type="button" onClick={() => setPriceEditInvoiceId(row.sourceId!)} data-testid="statement-edit-prices" className="min-h-9 whitespace-nowrap rounded-lg bg-amber-50 px-2.5 text-xs font-bold text-amber-800 hover:bg-amber-100">{ts('move.editPrices')}</button>
-      : null
-  );
+
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -991,16 +1000,15 @@ const CustomerStatementInner = () => {
         ]}
       />
 
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-         <div className="p-4 border-b border-slate-200 bg-slate-50">
-           <div className="flex flex-wrap lg:flex-nowrap items-end gap-3">
-             <div className="space-y-1 w-full lg:w-auto lg:flex-1 min-w-[220px]">
-               <label className="block text-xs font-bold text-slate-600">{t('filters.chooseCustomerLabel')}</label>
+      <div className="overflow-clip rounded-xl border border-[#E5E3EB] bg-white">
+         <div className="border-b border-[#E5E3EB] bg-[#F8F8FA] px-3.5 py-2.5">
+           <div className="flex flex-wrap items-center gap-2">
+             <div className="w-full sm:w-72">
                <SmartPartySearch
                  options={customerOptions}
                  selectedId={selectedCustomerId}
                  placeholder={t('filters.customerSearchPlaceholder')}
-                 emptyLabel={t('filters.customerEmptyLabel')}
+                 hideStatus
                  onSelect={(id) => {
                    setPreset('manual');
                    setDateAutoRange(true);
@@ -1009,15 +1017,11 @@ const CustomerStatementInner = () => {
                  }}
                />
              </div>
-             <div className="space-y-1 w-full lg:w-auto lg:flex-1 min-w-[220px]">
-               <label className="flex items-center gap-1 text-xs font-bold text-slate-600">
-                 <Filter className="w-4 h-4 text-indigo-500" />
-                 {t('filters.filterByLabel')}
-               </label>
                <select
                  value={preset}
                  onChange={(e) => setPreset(e.target.value as StatementPreset)}
-                 className="w-full px-3 py-2 bg-white border border-indigo-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm text-slate-800 font-medium text-sm"
+                 className={FILTER_FIELD}
+                 aria-label={t('filters.filterByLabel')}
                  title={t('filters.filterBySelectTitle')}
                >
                  {(['manual', 'highest_debt', 'most_payments', 'top_buyer_fabric'] as StatementPreset[]).map((key) => (
@@ -1026,14 +1030,12 @@ const CustomerStatementInner = () => {
                    </option>
                  ))}
                </select>
-             </div>
              {preset === 'top_buyer_fabric' && (
-               <div className="space-y-1 w-full lg:w-auto lg:flex-1 min-w-[220px]">
-                 <label className="block text-xs font-bold text-slate-600">{t('filters.fabricTypeLabel')}</label>
                  <select
                    value={fabricPresetKey}
                    onChange={(e) => setFabricPresetKey(e.target.value)}
-                   className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm text-sm"
+                   className={FILTER_FIELD}
+                   aria-label={t('filters.fabricTypeLabel')}
                  >
                    <option value="">{t('filters.chooseFabricOption')}</option>
                    {fabricOptions.map((name) => (
@@ -1042,11 +1044,9 @@ const CustomerStatementInner = () => {
                      </option>
                    ))}
                  </select>
-               </div>
              )}
-             <div className="w-full lg:w-auto min-w-[280px]">
                <StatementPeriodControl
-                 compact
+                 inline
                  mode={dateAutoRange ? 'full' : 'custom'}
                  fromDate={fromDate}
                  toDate={toDate}
@@ -1071,7 +1071,6 @@ const CustomerStatementInner = () => {
                  }}
                  testIdPrefix="customer-period"
                />
-             </div>
            </div>
 
            {presetBanner && (
@@ -1091,34 +1090,8 @@ const CustomerStatementInner = () => {
                 entries={statementByCurrency?.byCurrency ?? []}
                 loading={statementByCurrencyLoading}
                 error={statementByCurrencyError}
-                separate={separateCurrencies}
-                tableCurrency={statementCurrency}
                 fallback={accountFinancialSummary && { currency: statementCurrency, ...accountFinancialSummary }}
                 converted={accountFinancialSummary && currencyStrips.some((s) => s.conversion) ? { currency: statementCurrency, closing: accountFinancialSummary.closing } : null}
-                controls={accountStatement && (
-                  <>
-                   <span className="font-bold whitespace-nowrap">{t('statementTable.displayCurrencyLabel')}</span>
-                   <select
-                     value={displayChoice}
-                     onChange={(e) => setDisplayChoice(e.target.value)}
-                     className="border border-slate-300 rounded-lg px-2 py-1.5 bg-white"
-                   >
-                     <option value="NONE">{t('statementTable.noConversionOption')}</option>
-                     <option value="USD">USD</option>
-                     {exchangeRates
-                       .filter((r) => r.currency_code !== 'USD' && r.is_active)
-                       .map((r) => (
-                         <option key={r.currency_code} value={r.currency_code}>
-                           {r.currency_code}
-                         </option>
-                       ))}
-                   </select>
-                   <ExchangeRatePopupButton
-                     onRatesChange={setExchangeRates}
-                     buttonClassName="inline-flex items-center gap-1 bg-white border border-slate-300 text-slate-700 px-2 py-1.5 rounded-lg hover:bg-slate-50 text-xs font-medium"
-                   />
-                  </>
-                )}
               />
             )}
             {/* أرقام محلية تقديرية: لا تظهر إلا حين لا يتوفر كشف الخادم */}
@@ -1157,92 +1130,44 @@ const CustomerStatementInner = () => {
           </>
         )}
 
-        <div className="border-t border-slate-200 bg-white">
-          <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <h3 className="text-[15px] font-bold text-[#242333]">{ts('section.movements')}</h3>
-            {accountStatementLoading && <span className="text-xs text-slate-400">{t('statementTable.loading')}</span>}
-          </div>
-
-          {accountStatementError && (
-            <div className="px-4 py-3 text-sm text-rose-700 bg-rose-50 border-b border-rose-200">{accountStatementError}</div>
+        <StatementMovements
+          kind="customer"
+          tables={movementTables}
+          hidden={hideFinancialColumns}
+          loading={accountStatementLoading}
+          error={accountStatementError}
+          emptyLabel={t('statementTable.noMovements')}
+          controls={accountStatement && !hideFinancialColumns && (
+              <>
+               <span className="font-bold whitespace-nowrap">{t('statementTable.displayCurrencyLabel')}</span>
+               <select
+                 value={displayChoice}
+                 onChange={(e) => setDisplayChoice(e.target.value)}
+                 className="min-h-9 rounded-lg border border-[#E5E3EB] bg-white px-2 font-bold text-[#242333]"
+               >
+                 <option value="NONE">{t('statementTable.noConversionOption')}</option>
+                 <option value="USD">USD</option>
+                 {exchangeRates
+                   .filter((r) => r.currency_code !== 'USD' && r.is_active)
+                   .map((r) => (
+                     <option key={r.currency_code} value={r.currency_code}>
+                       {r.currency_code}
+                     </option>
+                   ))}
+               </select>
+               <ExchangeRatePopupButton
+                 onRatesChange={setExchangeRates}
+                 buttonClassName="inline-flex items-center gap-1 bg-white border border-slate-300 text-slate-700 px-2 py-1.5 rounded-lg hover:bg-slate-50 text-xs font-medium"
+               />
+              </>
           )}
-
-          <MovementCards
-            kind="customer"
-            rows={accountStatementDisplayRows}
-            currency={statementCurrency}
-            hidden={hideFinancialColumns}
-            emptyLabel={t('statementTable.noMovements')}
-            canOpen={(row) => canOpenStatementSource(row, hideFinancialColumns)}
-            onOpen={setOpenSource}
-            extra={(row, index) => priceEditButton(row, index)}
-          />
-          <div className="hidden overflow-x-auto md:block">
-            <table className="w-full text-start text-sm">
-              <thead className="bg-[#F8F8FA] text-[13px] text-[#68657A]">
-                <tr className="[&>th]:px-4 [&>th]:py-3 [&>th]:text-start">
-                  <th>{t('statementTable.colDate')}</th>
-                  <th>{t('statementTable.colType')}</th>
-                  <th>{t('statementTable.colNumber')}</th>
-                  <th>{t('statementTable.colStatement')}</th>
-                  {hideFinancialColumns ? <th>{t('itemsTable.colQuantity')}</th> : (
-                    <>
-                      <th>{t('statementTable.colAmountCurrency')}</th>
-                      <th>{t('statementTable.colDebit', { currency: statementCurrency })}</th>
-                      <th>{t('statementTable.colCredit', { currency: statementCurrency })}</th>
-                      <th>{t('statementTable.colBalance', { currency: statementCurrency })}</th>
-                      {canEditPrices && <th>{ts('move.prices')}</th>}
-                    </>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {!accountStatementDisplayRows.length && (
-                  <tr><td colSpan={9} className="bg-white px-4 py-8 text-center text-slate-500">{t('statementTable.noMovements')}</td></tr>
-                )}
-                {accountStatementDisplayRows.map((row, idx) => {
-                  const tintClass = statementRowTintClass(row.type);
-                  const label = splitTypeLabel(row.typeLabel, hideFinancialColumns).type;
-                  const detail = movementDetail(row, hideFinancialColumns) || label;
-                  return (
-                    <tr key={`stmt-row-${idx}-${row.documentNo}-${row.date}`} className={`[&>td]:px-4 [&>td]:py-3 ${tintClass ? `${tintClass} hover:brightness-95` : 'bg-white hover:bg-slate-50'}`}>
-                      <td className="whitespace-nowrap">{row.date}</td>
-                      <td>{label}</td>
-                      <td className="font-mono text-xs">
-                        {canOpenStatementSource(row, hideFinancialColumns) ? (
-                          <button type="button" onClick={() => setOpenSource(row)} className="text-[#54349A] hover:underline" title={t('statementTable.openDocumentTitle')}>{row.documentNo}</button>
-                        ) : row.documentNo}
-                      </td>
-                      <td className="max-w-md whitespace-normal text-xs" title={detail}>{detail}</td>
-                      {hideFinancialColumns ? <td><MovementQuantity row={row} /></td> : (
-                        <>
-                          <td className="tabular-nums"><MovementAmount row={row} currency={statementCurrency} /></td>
-                          <td className="tabular-nums text-blue-800">{row.debit > 0 ? formatMoney2(row.debit) : '—'}</td>
-                          <td className="tabular-nums text-emerald-800">{row.credit > 0 ? formatMoney2(row.credit) : '—'}</td>
-                          <td className="font-semibold tabular-nums"><BalanceWithSide kind="customer" value={row.balance} /></td>
-                          {canEditPrices && <td>{priceEditButton(row, idx)}</td>}
-                        </>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {displayAccountStatement && !hideFinancialColumns && (
-            <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-slate-200 bg-white px-4 py-3 text-sm text-slate-600" data-testid="statement-totals">
-              <span>{ts('move.opening')}: <BalanceWithSide kind="customer" value={displayAccountStatement.openingBalance} /></span>
-              <span>{ts('move.debit', { currency: statementCurrency })}: <bdi dir="ltr">{formatMoney2(displayAccountStatement.totals.debit)}</bdi></span>
-              <span>{ts('move.credit', { currency: statementCurrency })}: <bdi dir="ltr">{formatMoney2(displayAccountStatement.totals.credit)}</bdi></span>
-              <span className="font-bold text-slate-900">{ts('move.closing')}: <BalanceWithSide kind="customer" value={displayAccountStatement.totals.closingBalance} /> {statementCurrency}</span>
-            </div>
-          )}
-        </div>
+          onOpen={setOpenSource}
+          onEditPrices={canEditPrices ? setPriceEditInvoiceId : undefined}
+        />
 
         {selectedCustomer && fabricItems.length > 0 && (
           <StatementSection title={ts('section.fabrics')} testId="section-fabrics" open={openSections.has('fabrics')} onToggle={() => toggleSection('fabrics')} summary={<QuantitiesLine rolls={totals.totalRolls} meters={totals.totalQuantity} kg={totals.totalKg} />}>
-        <div className="overflow-x-auto">
+        <StickyTable>
           <table className="w-full text-start text-sm max-2xl:[&_:is(td,th)]:px-2.5">
             <thead className="bg-[#F8F8FA] text-[13px] text-[#68657A]">
               <tr>
@@ -1285,7 +1210,7 @@ const CustomerStatementInner = () => {
               )}
             </tbody>
           </table>
-        </div>
+        </StickyTable>
           </StatementSection>
         )}
 
@@ -1394,7 +1319,7 @@ const CustomerStatementInner = () => {
 
         {selectedCustomer && partyVouchers.length > 0 && (
           <StatementSection title={ts('section.vouchers')} testId="section-vouchers" open={openSections.has('vouchers')} onToggle={() => toggleSection('vouchers')} summary={partyVouchers.length}>
-            <div className="overflow-x-auto">
+            <StickyTable>
               <table className="w-full text-start text-sm">
                 <thead className="bg-[#F8F8FA] text-[13px] text-[#68657A]">
                   <tr>
@@ -1433,7 +1358,7 @@ const CustomerStatementInner = () => {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </StickyTable>
           </StatementSection>
         )}
 
@@ -1800,6 +1725,8 @@ const CustomerStatementInner = () => {
 };
 
 /** كشف الحساب مالي: لا يُعرض لمن لا يملك «الأمور المالية» (الخادم يرفض أيضاً). */
+const FILTER_FIELD = 'min-h-10 rounded-lg border border-[#E5E3EB] bg-white px-2.5 text-sm text-[#242333] focus:border-[#54349A] focus:outline-none max-sm:w-full';
+
 export const CustomerStatement = () => {
   const { t: ts } = useTranslation('statements');
   const [me, setMe] = React.useState<AuthUser | null | undefined>(undefined);

@@ -28,6 +28,8 @@ interface SmartPartySearchProps<T extends SmartPartyOption> {
   /** بحث من الخادم للبيانات الكبيرة: يُستدعى بعد debounce ويُلغى الطلب السابق. يعيد الخيارات المطابقة. */
   fetchOptions?: (query: string, signal: AbortSignal) => Promise<T[]>;
   disabled?: boolean;
+  /** بلا سطر «تم اختيار» تحت الحقل: الاسم ظاهر في عنوان الشاشة. */
+  hideStatus?: boolean;
   /** عدد النتائج المعروضة قبل «عرض المزيد» */
   pageSize?: number;
 }
@@ -48,6 +50,7 @@ export function SmartPartySearch<T extends SmartPartyOption>({
   onEnterFallback,
   fetchOptions,
   disabled,
+  hideStatus,
   pageSize = 12,
 }: SmartPartySearchProps<T>) {
   const [remote, setRemote] = useState<T[]>([]);
@@ -163,7 +166,7 @@ export function SmartPartySearch<T extends SmartPartyOption>({
         >×</button>
       ) : null}
 
-      {selected ? (
+      {hideStatus ? null : selected ? (
         <div className="mt-1 text-[11px] font-bold text-emerald-700">
           {t('smartPartySearch.selected', { name: partyName(selected) })}
         </div>

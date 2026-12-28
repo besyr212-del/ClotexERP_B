@@ -8,6 +8,7 @@ import { A4PreviewModal } from '../printing/A4PreviewModal';
 import { useToast } from '../NonBlockingToast';
 import { PartyAuditDetailDrawer } from './PartyAuditDetailDrawer';
 import { FilterChip, PartyNameCell } from './registerUi';
+import { StickyTable } from '../common/StickyTable';
 import { ICON_BUTTON, SECONDARY, TABLE_HEAD, TABLE_ROW } from '../inventory/screenUi';
 import { ActiveFilterBar, type ActiveFilterChip } from './ActiveFilterBar';
 import { SearchableFilterSelect, type SearchableFilterOption } from './SearchableFilterSelect';
@@ -808,10 +809,11 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
               <bdi dir="ltr">{moneyText(ct.totalAmount)} {ct.currencyCode}</bdi>
             </FilterChip>
           ))}
+          <span className="w-full" data-testid="audit-total-note">{t('kpi.totalNote')}</span>
         </div>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-[#E5E3EB] bg-white">
+      <div className="overflow-clip rounded-xl border border-[#E5E3EB] bg-white">
         <div className="space-y-3 border-b border-[#E5E3EB] p-3.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="relative min-w-0 flex-1 basis-64">
@@ -1086,7 +1088,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
             ))}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTable>
             <table className={`w-full text-sm ${loading ? 'opacity-60' : ''}`} data-testid="audit-desktop-table">
               <thead>
                 <tr className={TABLE_HEAD}>
@@ -1122,7 +1124,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTable>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E5E3EB] px-4 py-2.5 text-[13px] text-[#68657A]">

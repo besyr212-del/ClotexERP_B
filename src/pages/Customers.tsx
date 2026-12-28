@@ -62,7 +62,8 @@ import { CustomerFileModal } from '../components/customers/CustomerFileModal';
 import { RowActionsMenu, type RowActionItem } from '../components/parties/RowActionsMenu';
 import { SalesLineSheet, entryFieldClass, entryLabelClass } from '../components/invoices/SalesEntryLayout';
 import { ColumnCustomizerPopover } from '../components/parties/ColumnCustomizerPopover';
-import { chipClass, FilterChip, PartyBalance, PartyNameCell, SummaryCards } from '../components/parties/registerUi';
+import { CategoryFilter, chipClass, PartyBalance, PartyNameCell, SummaryCards } from '../components/parties/registerUi';
+import { StickyTable } from '../components/common/StickyTable';
 import { readStoredColumns, storeColumns } from '../lib/storedColumns';
 import { ICON_BUTTON, PRIMARY, SECONDARY, TABLE_HEAD, TABLE_ROW } from '../components/inventory/screenUi';
 
@@ -488,10 +489,6 @@ export const Customers = () => {
   const visibleColumns = new Set(columnKeys);
   const chooseColumns = (keys: string[] | null) => { storeColumns(COLUMNS_KEY, keys); setColumnKeys(keys ?? DEFAULT_COLUMNS); };
 
-  const toggleCatFilter = (id: string) => {
-    setCatFilter((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-    setPage(1);
-  };
   const toggleSelected = (id: string) =>
     setSelectedIds((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
@@ -804,24 +801,15 @@ export const Customers = () => {
       )}
 
       <div className="space-y-3" data-testid="customers-register">
-        {/* تصنيفات العملاء: مولَّدة تلقائياً من التعريف مع أعداد العملاء (تُجمَع معاً بـ«أي منها» دون تكرار عميل) */}
-        <div className="flex flex-wrap items-center gap-2" data-testid="category-chips">
-          <FilterChip on={catFilter.length === 0} onClick={() => { setCatFilter([]); setPage(1); }} testId="chip-all" count={catsData?.total ?? '…'}>{t('list.all')}</FilterChip>
-          {(catsData?.categories ?? []).filter((c) => c.isActive || catFilter.includes(c.id)).map((c) => (
-            <FilterChip key={c.id} on={catFilter.includes(c.id)} onClick={() => toggleCatFilter(c.id)} testId={`chip-${c.id}`} count={c.count}><bdi>{c.name}</bdi></FilterChip>
-          ))}
-          <FilterChip on={catFilter.includes('none')} onClick={() => toggleCatFilter('none')} testId="chip-none" count={catsData?.unclassified ?? '…'}>{t('list.unclassified')}</FilterChip>
-        </div>
-
         <SummaryCards testId="finance-totals" cards={[
           { key: 'count', label: t('page.title'), value: total },
           ...(canFin ? [
-            { key: 'owed', label: t('list.owedToUs'), money: (financeTotals ?? []).filter((x) => x.owedToUs > 0).map((x) => ({ currency: x.currency, amount: x.owedToUs })) },
-            { key: 'owe', label: t('list.weOwe'), money: (financeTotals ?? []).filter((x) => x.weOwe > 0).map((x) => ({ currency: x.currency, amount: x.weOwe })) },
+            { key: 'owed', label: t('list.owedToUs'), money: financeTotals && financeTotals.filter((x) => x.owedToUs > 0).map((x) => ({ currency: x.currency, amount: x.owedToUs })) },
+            { key: 'owe', label: t('list.weOwe'), money: financeTotals && financeTotals.filter((x) => x.weOwe > 0).map((x) => ({ currency: x.currency, amount: x.weOwe })) },
           ] : []),
         ]} />
 
-        <div className="overflow-hidden rounded-xl border border-[#E5E3EB] bg-white">
+        <div className="overflow-clip rounded-xl border border-[#E5E3EB] bg-white">
           <div className="flex flex-wrap items-center gap-2.5 border-b border-[#E5E3EB] p-3.5">
             <div className="relative min-w-[200px] max-w-md flex-1">
               <Search className="absolute start-3 top-3.5 h-4 w-4 text-[#68657A]" />
@@ -835,6 +823,11 @@ export const Customers = () => {
               <option value="active">{t('table.statusActive')}</option>
               <option value="inactive">{t('table.statusInactive')}</option>
             </select>
+            <CategoryFilter testId="category-filter" label={t('list.category')} allLabel={t('list.allCategories')} value={catFilter} onChange={(ids) => { setCatFilter(ids); setPage(1); }}
+              options={[
+                ...(catsData?.categories ?? []).filter((c) => c.isActive || catFilter.includes(c.id)).map((c) => ({ id: c.id, name: c.name, count: c.count })),
+                { id: 'none', name: t('list.unclassified'), count: catsData?.unclassified },
+              ]} />
             <select value={repFilter} onChange={e => { setRepFilter(e.target.value); setPage(1); }} aria-label={t('list.rep')}
               className={`${entryFieldClass()} !w-auto`}>
               <option value="">{t('list.allReps')}</option>
@@ -864,7 +857,7 @@ export const Customers = () => {
           {error && <div className="m-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{error}</div>}
 
           {/* سطح المكتب: جدول */}
-          <div className="hidden overflow-x-auto md:block">
+          <StickyTable className="hidden md:block">
             <table className="w-full text-start text-sm max-2xl:[&_:is(td,th)]:px-2!" data-testid="customers-table">
               <thead>
                 <tr className={TABLE_HEAD}>
@@ -921,7 +914,7 @@ export const Customers = () => {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTable>
 
           {/* الجوال: بطاقات */}
           <div className="divide-y divide-slate-100 md:hidden" data-testid="customers-cards">

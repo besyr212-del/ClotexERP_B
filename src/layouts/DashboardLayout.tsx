@@ -313,9 +313,20 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
   const userInitial = (user?.fullName?.trim() || user?.username || 'م').charAt(0).toUpperCase();
   const displayUserName = user ? (user.fullName?.trim() || user.username) : (userLoaded ? t('systemAdmin', { ns: 'common' }) : '…');
 
+  // ارتفاع الشريط العلوي الفعلي (شريط الحساب والمثبّتات والتبويبات تظهر وتختفي): تثبت تحته رؤوس الجداول والقائمة الجانبية.
+  const topbarRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const bar = topbarRef.current;
+    if (!bar) return;
+    const observer = new ResizeObserver(() => document.documentElement.style.setProperty('--topbar-h', `${bar.offsetHeight}px`));
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <>
       <header
+        ref={topbarRef}
         data-testid="unified-topbar"
         className="sticky top-0 z-50 border-b border-[var(--border-default)] bg-[var(--surface-header)] backdrop-blur-md print:hidden"
       >
@@ -1124,7 +1135,7 @@ const DesktopSidebar: React.FC<{ user: AuthUser | null; userLoaded: boolean }> =
   return (
     <aside
       data-testid="desktop-rtl-sidebar"
-      className={`sticky z-30 top-[calc(62px+var(--ws-strip,0px))] hidden h-[calc(100vh-62px-var(--ws-strip,0px))] shrink-0 flex-col border-e border-[#E5E3EB] bg-white transition-all duration-200 lg:flex print:hidden ${
+      className={`sticky z-30 top-[var(--topbar-h,0px)] hidden h-[calc(100vh-var(--topbar-h,0px))] shrink-0 flex-col border-e border-[#E5E3EB] bg-white transition-all duration-200 lg:flex print:hidden ${
         collapsed ? 'w-12' : 'w-64'
       }`}
     >
@@ -1285,8 +1296,8 @@ export const DashboardLayout: React.FC<{ routes: React.ReactNode }> = ({ routes 
   }, []);
 
   const isCartelaScreen = location.pathname === '/cartela' || location.pathname.startsWith('/cartela/');
-  // حقل المسح والشريط السفلي (وشريط حفظ ملاحظات الكشف) ثابتة أثناء التمرير: لا يعمل sticky إن كان main نفسه حاوية تمرير
-  const hasStickyBars = /^\/((invoices\/(sales|returns)|inventory\/(reservations|transfers))\/(new|[^/]+\/edit)|invoices\/statement(\/[^/]+)?|inventory\/(create|edit\/[^/]+)|purchases\/(external-jobs\/processing\/new|external-legacy-receipt))$/.test(location.pathname);
+  // حقل المسح والشريط السفلي (وشريط حفظ ملاحظات الكشف، ورؤوس جداول العملاء والموردين) ثابتة أثناء التمرير: لا يعمل sticky إن كان main نفسه حاوية تمرير
+  const hasStickyBars = /^\/((invoices\/(sales|returns)|inventory\/(reservations|transfers))\/(new|[^/]+\/edit)|invoices\/statement(\/[^/]+)?|inventory\/(create|edit\/[^/]+)|purchases\/(external-jobs\/processing\/new|external-legacy-receipt)|(customers|suppliers)(\/(log|statement))?)$/.test(location.pathname);
   const mainClass = isReports
     ? 'min-w-0 flex-1 p-0 overflow-y-auto w-full max-w-none'
     : `min-w-0 flex-1 p-4 sm:p-6 lg:p-7 ${isCartelaScreen || hasStickyBars ? 'overflow-x-clip' : 'overflow-y-auto'} w-full max-w-[1600px] mx-auto`;

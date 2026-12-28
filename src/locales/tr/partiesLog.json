@@ -60,7 +60,8 @@
     "returns": "İadeler",
     "cancellations": "İptaller",
     "deletionsAndDisabled": "Pasif ve Silme",
-    "totalByCurrency": "Para birimine göre tutarlar"
+    "totalByCurrency": "Para birimine göre tutarlar",
+    "totalNote": "Kayıt satırlarının toplamıdır, hesap bakiyesi değildir: bir fiş oluşturulurken ve onaylanırken iki ayrı satır olarak görünür."
   },
   "amountState": {
     "pendingPricing": "Fiyat Bekliyor",

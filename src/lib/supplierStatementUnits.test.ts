@@ -47,4 +47,21 @@ assert.match(maskedRow, /165 م \+ 90 كغ/);
 assert.match(maskedRow, /520\.00/);
 assert.doesNotMatch(maskedRow, />\s*(USD )?0\.00/);
 
+// «بدون تحويل»: جدول لكل عملة بمجاميعه، بلا البطاقات الموحّدة. ومع إخفاء المبالغ جدول واحد
+const unified = { supplierCompany: 'مورد', fromDate: '2026-12-01', toDate: '2026-12-31', openingBalance: 0, rows, purchaseInvoices: [mixed, meters], totals: { debit: 0, credit: 600, closingBalance: 600 }, currency: 'USD' };
+const byCurrency = [
+  { currency: 'USD', openingBalance: 0, rows, totals: { debit: 0, credit: 600, closingBalance: 600 } },
+  { currency: 'TRY', openingBalance: 0, rows: [{ ...rows[0], documentNo: 'SD-1', sourceType: 'VOUCHER', sourceId: 'v', type: 'PAYMENT_VOUCHER', currency: 'TRY', debit: 1500, credit: 0 }], totals: { debit: 1500, credit: 0, closingBalance: -1500 } },
+];
+const tables = (html: string) => html.match(/<tfoot>[\s\S]*?<\/tfoot>/g) ?? [];
+const splitHtml = renderSupplierAccountStatementPdfHtml({ ...unified, byCurrency });
+assert.equal(tables(splitHtml).length, 2);
+assert.match(tables(splitHtml)[0], /600\.00/);
+assert.match(tables(splitHtml)[0], /كغ/);
+assert.match(tables(splitHtml)[1], /1,500\.00/);
+assert.doesNotMatch(tables(splitHtml)[1], /600\.00|كغ/, 'كمية ومجاميع عملة لا تتسرب إلى جدول الأخرى');
+assert.doesNotMatch(splitHtml, /class="cards"/);
+assert.equal(tables(renderSupplierAccountStatementPdfHtml({ ...unified, byCurrency, hideAmounts: true })).length, 1);
+assert.equal(renderSupplierAccountStatementPdfHtml({ ...unified, byCurrency: [byCurrency[0]] }), renderSupplierAccountStatementPdfHtml(unified));
+
 console.log('supplierStatementUnits tests passed');

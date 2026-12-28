@@ -36,7 +36,8 @@ import { useToast } from '../components/NonBlockingToast';
 import { RowActionsMenu, type RowActionItem } from '../components/parties/RowActionsMenu';
 import { SalesLineSheet, entryFieldClass, entryLabelClass } from '../components/invoices/SalesEntryLayout';
 import { ColumnCustomizerPopover } from '../components/parties/ColumnCustomizerPopover';
-import { FilterChip, PartyBalance, PartyNameCell, SummaryCards } from '../components/parties/registerUi';
+import { CategoryFilter, PartyBalance, PartyNameCell, SummaryCards } from '../components/parties/registerUi';
+import { StickyTable } from '../components/common/StickyTable';
 import { readStoredColumns, storeColumns } from '../lib/storedColumns';
 import { ICON_BUTTON, PRIMARY, SECONDARY, TABLE_HEAD, TABLE_ROW } from '../components/inventory/screenUi';
 
@@ -71,7 +72,7 @@ export const Suppliers = () => {
   const canFin = canSeeFinanceUser(me, 'suppliers');
   const [meta, setMeta] = useState<Record<string, PartyMetaSummaryRow>>({});
   useEffect(() => {
-    if (!canFin) { setBalances({}); setBalTotals([]); return; }
+    if (!canFin) { setBalances({}); setBalTotals(null); return; }
     void getPartyBalances('suppliers').then((r) => { setBalances(Object.fromEntries(r.rows.map((x) => [x.id, x]))); setBalTotals(r.totals); }).catch(() => undefined);
   }, [canFin, suppliers]);
   const loadMeta = useCallback(() => { void getPartyMetaSummary('suppliers').then(setMeta).catch(() => setMeta({})); }, []);
@@ -86,11 +87,11 @@ export const Suppliers = () => {
   const [fileTarget, setFileTarget] = useState<ApiSupplier | null>(null);
   const [sortMode, setSortMode] = useState<'name' | 'balDesc' | 'balAsc'>('name');
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [catFilter, setCatFilter] = useState('');
+  const [catFilter, setCatFilter] = useState<string[]>([]);
   const [catsOpen, setCatsOpen] = useState(false);
   const [balances, setBalances] = useState<Record<string, PartyBalanceRow>>({});
-  const [balTotals, setBalTotals] = useState<PartyBalancesResult['totals']>([]);
-  const filtered = Boolean(search.trim() || catFilter) || statusFilter !== 'all';
+  const [balTotals, setBalTotals] = useState<PartyBalancesResult['totals'] | null>(null);
+  const filtered = Boolean(search.trim() || catFilter.length) || statusFilter !== 'all';
   /** الترتيب بالرصيد وملخص نتائج التصفية يحتاجان كل الموردين المطابقين، لا صفحة واحدة منهم. */
   const wholeList = sortMode !== 'name' || filtered;
 
@@ -172,8 +173,8 @@ export const Suppliers = () => {
   const sortKey = (id: string) => { const c = (balances[id]?.currencies ?? []).slice().sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance))[0]; return !c ? 0 : c.side === 'WE_OWE' ? Math.abs(c.balance) : c.side === 'OWES_US' ? -Math.abs(c.balance) : 0; };
   const sortedAll = sortMode === 'name' ? suppliers : suppliers.slice().sort((a, b) => sortMode === 'balDesc' ? sortKey(b.id) - sortKey(a.id) : sortKey(a.id) - sortKey(b.id));
   const catOptions = Array.from(new Map(Object.values(meta).flatMap((m) => m.categories ?? []).map((c) => [c.id, c.name])).entries());
-  const inCategory = (x: ApiSupplier) => !catFilter || (meta[x.id]?.categories ?? []).some((c) => c.id === catFilter);
-  const displayed = catFilter ? sortedAll.filter(inCategory) : sortedAll;
+  const inCategory = (x: ApiSupplier) => !catFilter.length || (meta[x.id]?.categories ?? []).some((c) => catFilter.includes(c.id));
+  const displayed = catFilter.length ? sortedAll.filter(inCategory) : sortedAll;
   /** ملخص الموردين الظاهرين بنتيجة البحث؛ إجمالي الكل يبقى منفصلاً. */
   const shownTotals = useMemo(() => {
     const byCurrency = new Map<string, { currency: string; weOwe: number; owedToUs: number }>();
@@ -257,22 +258,16 @@ export const Suppliers = () => {
         </div>
       </div>
 
-      {catOptions.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2" data-testid="suppliers-cat-filter">
-          <FilterChip on={!catFilter} onClick={() => { setCatFilter(''); setPage(1); }}>{t('list.allCategories')}</FilterChip>
-          {catOptions.map(([id, name]) => <FilterChip key={id} on={catFilter === id} onClick={() => { setCatFilter(catFilter === id ? '' : id); setPage(1); }}><bdi>{name}</bdi></FilterChip>)}
-        </div>
-      )}
       <SummaryCards testId="suppliers-totals" cards={[
-        { key: 'count', label: t('page.title'), value: catFilter ? displayed.length : total },
+        { key: 'count', label: t('page.title'), value: catFilter.length ? displayed.length : total },
         ...(canFin ? (['owedToUs', 'weOwe'] as const).map((side) => ({
           key: side, label: t(`list.${side}`),
-          money: (filtered ? shownTotals : balTotals).filter((x) => x[side] > 0).map((x) => ({ currency: x.currency, amount: x[side] })),
-          ...(filtered && balTotals.some((x) => x[side] > 0) ? { note: `${t('list.grandTotal')}: ${balTotals.filter((x) => x[side] > 0).map((x) => `${formatMoney2(x[side])} ${x.currency}`).join(' · ')}` } : {}),
+          money: balTotals && (filtered ? shownTotals : balTotals).filter((x) => x[side] > 0).map((x) => ({ currency: x.currency, amount: x[side] })),
+          ...(filtered && balTotals?.some((x) => x[side] > 0) ? { note: `${t('list.grandTotal')}: ${balTotals.filter((x) => x[side] > 0).map((x) => `${formatMoney2(x[side])} ${x.currency}`).join(' · ')}` } : {}),
         })) : []),
       ]} />
 
-      <div className="overflow-hidden rounded-xl border border-[#E5E3EB] bg-white">
+      <div className="overflow-clip rounded-xl border border-[#E5E3EB] bg-white">
         <div className="flex flex-wrap items-center gap-2.5 border-b border-[#E5E3EB] p-3.5">
           <div className="relative min-w-[200px] max-w-md flex-1">
             <Search className="absolute start-3 top-3.5 h-4 w-4 text-[#68657A]" />
@@ -285,6 +280,9 @@ export const Suppliers = () => {
             <option value="active">{t('table.statusActive')}</option>
             <option value="inactive">{t('table.statusInactive')}</option>
           </select>
+          {catOptions.length > 0 && (
+            <CategoryFilter testId="suppliers-category-filter" label={t('list.categories')} allLabel={t('list.allCategories')} options={catOptions.map(([id, name]) => ({ id, name }))} value={catFilter} onChange={(ids) => { setCatFilter(ids); setPage(1); }} />
+          )}
           {canFin && (
             <select value={sortMode} aria-label={t('list.sortLabel')} onChange={(e) => { setSortMode(e.target.value as typeof sortMode); setPage(1); }} data-testid="suppliers-sort" className={`${entryFieldClass()} !w-auto`}>
               <option value="name">{t('list.sortName')}</option>
@@ -325,7 +323,7 @@ export const Suppliers = () => {
             ))}
         </div>
 
-        <div className="hidden overflow-x-auto md:block">
+        <StickyTable className="hidden md:block">
           <table className="w-full text-start text-sm" data-testid="suppliers-table">
             <thead>
               <tr className={TABLE_HEAD}>
@@ -358,7 +356,7 @@ export const Suppliers = () => {
               ))}
             </tbody>
           </table>
-        </div>
+        </StickyTable>
 
         {totalPages > 1 && (
           <div className="flex items-center justify-between border-t border-[#E5E3EB] p-4 text-sm text-[#68657A]">

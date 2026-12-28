@@ -3,7 +3,7 @@
  * الأرقام من مثال بشير: 50,000 جنيه ÷ 50 = 1,000$.
  */
 import assert from 'node:assert/strict';
-import { buildCurrencyStrips, type CurrencyBalanceInput } from './currencySummary';
+import { buildCurrencyStrips, unconvertedMovements, type CurrencyBalanceInput } from './currencySummary';
 
 const egp: CurrencyBalanceInput = {
   currency: 'EGP',
@@ -62,4 +62,12 @@ testConversionToUsdMatchesBashirExample();
 testCrossConversionGoesThroughUsd();
 testMissingRateIsFlaggedNotGuessed();
 testCreditBalanceKeepsSign();
+assert.deepEqual(
+  unconvertedMovements([
+    { documentNo: 'A', currency: 'TRY', debit: 0, credit: 0, creditOriginal: 1500 },
+    { documentNo: 'B', currency: 'TRY', debit: 0, credit: 3, creditOriginal: 100 },
+    { documentNo: 'C', currency: 'USD', debit: 0, credit: 0, debitOriginal: 0, creditOriginal: 0 },
+  ]),
+  [{ documentNo: 'A', currency: 'TRY', amount: 1500 }],
+);
 console.log('currencySummary tests passed');

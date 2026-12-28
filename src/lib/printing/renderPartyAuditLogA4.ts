@@ -69,9 +69,9 @@ export function renderPartyAuditLogA4(input: PartyAuditPrintInput): string {
 
   const currencyStrip =
     canSeeCost && summary.currencyTotals.length > 0
-      ? `<div class="cur-strip"><strong>الإجماليات المالية حسب العملة:</strong> ${summary.currencyTotals
+      ? `<div class="cur-strip"><strong>المبالغ حسب العملة:</strong> ${summary.currencyTotals
           .map((c) => `<span class="cur-badge">${esc(c.currencyCode)}: ${esc(money(c.totalAmount))} (${c.count})</span>`)
-          .join(' ')}</div>`
+          .join(' ')}<div>مجموع سطور السجل، وليس رصيد حساب: السند الواحد يظهر سطراً عند إنشائه وسطراً عند اعتماده.</div></div>`
       : '';
 
   const tbody = rows.length

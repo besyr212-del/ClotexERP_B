@@ -129,14 +129,22 @@
     "closing": "Son bakiye",
     "prices": "Fiyatlar",
     "editPrices": "Fiyatları düzenle",
-    "returnedPayment": "Sonrasında iade çek:"
+    "returnedPayment": "Sonrasında iade çek:",
+    "date": "Tarih",
+    "type": "Tür",
+    "number": "Numara",
+    "detail": "Açıklama",
+    "amount": "Tutar (para birimiyle)",
+    "quantity": "Miktar",
+    "open": "Belgeyi aç",
+    "inCurrency": "{{currency}} hareketleri",
+    "unconverted": "Kuru olmayan fişler bu tablonun bakiyesine ({{currency}}) dahil değildir:"
   },
   "sum": {
     "kg": "Toplam kilogram",
     "kgHint": "Kilogram satırları (metreden ayrı)",
     "meters": "Toplam metre",
     "lastPayment": "Son ödeme",
-    "tableCurrency": "Her para birimi kendi değeriyle gösterilir. Aşağıdaki hareket tablosu {{currency}} üzerinden birleştirilmiştir.",
     "ours": "Alacağımız",
     "theirs": "Borcumuz",
     "converted": "Tablo bakiyesi, {{currency}} karşılığı"
