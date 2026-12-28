@@ -10,6 +10,7 @@ import { assertNoQualityHold } from './externalJobQualityHold.js';
 /** Pool or client — list/detail helpers only need `.query`. */
 type DbQuery = Pick<PoolClient, 'query'>;
 import { postSalesInvoiceToGl, reverseSalesInvoiceGl } from './glPostingService.js';
+import { confirmedReturnsOf } from './voucherInvoiceLink.js';
 import { applyVoucherConfirmation, cancelConfirmedVoucher, insertDraftVoucher } from './voucherCashboxService.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { snapshotAdminCostForInvoice } from './adminCostService.js';
@@ -2454,7 +2455,7 @@ export async function validateSaleInvoiceReceiptVoucher(
   if (voucher.partyType === 'CUSTOMER' && voucher.partyId && row.customer_id !== voucher.partyId) {
     throw Object.assign(new Error('العميل لا يطابق فاتورة المبيعات'), { code: 'VALIDATION' });
   }
-  const remaining = Number(row.remaining_amount);
+  const remaining = round2(Number(row.remaining_amount) - await confirmedReturnsOf(client, companyId, 'SALE_INVOICE', refNo));
   if (remaining <= EPS) {
     throw Object.assign(new Error('الفاتورة مدفوعة بالكامل ولا يمكن قبض مبلغ إضافي'), { code: 'VALIDATION' });
   }
@@ -2506,7 +2507,7 @@ export async function applySaleInvoiceReceiptOnVoucherConfirm(
   const row = inv.rows[0];
   const totalAmt = Number(row.total_amount);
   const paidAmt = Number(row.paid_amount);
-  const remaining = Number(row.remaining_amount);
+  const remaining = round2(Number(row.remaining_amount) - await confirmedReturnsOf(client, companyId, 'SALE_INVOICE', refNo));
   // سياسة العملات: تحويل مبلغ السند لعملة الفاتورة أولاً — paid_amount/
   // remaining_amount بالفاتورة دائماً بعملتها الأصلية، لا يجوز خصم مبلغ
   // سند بعملة مختلفة منها مباشرة دون تحويل (كانت هذه الثغرة موجودة سابقاً).
@@ -2529,6 +2530,7 @@ export async function applySaleInvoiceReceiptOnVoucherConfirm(
   const paidUsd = computeUsd(newPaid, rate);
   const remainingUsd = computeUsd(pay.remaining, rate);
 
+  // payment_voucher_id لسند الدفعة الذي أنشأته الفاتورة نفسها فقط: إلغاء الفاتورة يلغيه، ولا يلغي قبضاً سجّله المحاسب
   await client.query(
     `UPDATE sales_invoices SET
        paid_amount=$3,
@@ -2536,11 +2538,10 @@ export async function applySaleInvoiceReceiptOnVoucherConfirm(
        payment_status=$5,
        paid_amount_usd=$6,
        remaining_amount_usd=$7,
-       payment_voucher_id=COALESCE(payment_voucher_id, $8),
-       updated_by_user_id=$9,
+       updated_by_user_id=$8,
        updated_at=now()
      WHERE id=$1 AND company_id=$2`,
-    [row.id, companyId, newPaid, pay.remaining, pay.paymentStatus, paidUsd, remainingUsd, voucher.voucherId, userId],
+    [row.id, companyId, newPaid, pay.remaining, pay.paymentStatus, paidUsd, remainingUsd, userId],
   );
 }
 

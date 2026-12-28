@@ -4,7 +4,7 @@ import { DateInput } from '../components/common/DateInput';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useCurrencyWithBranchDefault } from '../hooks/useDefaultCurrency';
 import { useTranslation } from 'react-i18next';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Printer, FileText, Search, CreditCard, Loader2, Plus, Trash2 } from 'lucide-react';
 import { createVoucher, updateVoucher, confirmVoucher, getVoucher, type VoucherLineInput, type VoucherLinePaymentMethod, type VoucherRow } from '../lib/api/vouchersApi';
 import { listCashboxes, type CashboxAccountKind, type CashboxDto } from '../lib/api/cashboxesApi';
@@ -28,6 +28,7 @@ import { todayYmd } from '../lib/businessDate';
 import { GlAccountPicker } from '../components/accounts/GlAccountPicker';
 import { SearchPicker } from '../components/accounts/SearchPicker';
 import { SmartPartySearch } from '../components/SmartPartySearch';
+import { VoucherExtras, VoucherSavedBar, VoucherSettlement, useVoucherSettlement } from '../components/vouchers/VoucherSettlement';
 import { PartyStatementButton } from '../components/workspace/PartyStatementPanel';
 import { GlVoucherPanel } from '../components/accounts/GlVoucherPanel';
 
@@ -50,6 +51,8 @@ const accountKindToPaymentMethod = (kind: CashboxAccountKind): VoucherLinePaymen
 
 export const CollectionBonds = () => {
   const { t, i18n } = useTranslation('collectionBonds');
+  const { t: tv } = useTranslation('voucherForm');
+  const navigate = useNavigate();
   const { showToast } = useToast();
   const [cashboxes, setCashboxes] = useState<CashboxDto[]>([]);
   const [customers, setCustomers] = useState<ApiCustomer[]>([]);
@@ -60,6 +63,8 @@ export const CollectionBonds = () => {
   const [exchangeRates, setExchangeRates] = useState<ExchangeRateDto[]>([]);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [currentVoucher, setCurrentVoucher] = useState<VoucherRow | null>(null);
+  /** آخر سند حُفظ: يبقى رقمه ظاهراً فوق النموذج الفارغ حتى إغلاقه. */
+  const [savedVoucher, setSavedVoucher] = useState<VoucherRow | null>(null);
 
   const [amount, setAmount] = useState('');
   const [voucherDate, setVoucherDate] = useState(() => todayYmd());
@@ -133,6 +138,8 @@ export const CollectionBonds = () => {
   const isCheckLine = (l: SplitLine) => l.cashboxId === CHECK_SENTINEL || cashboxes.find((c) => c.id === l.cashboxId)?.account_kind === 'CHECKS';
   /** العملة تُختار يدوياً عند القبض بشيك لعدم وجود صندوق يحددها. */
   const currencyEditable = (!splitMode && singleMethod === 'CHECK') || (splitMode && splitLines.some((l) => l.cashboxId === CHECK_SENTINEL));
+
+  const settle = useVoucherSettlement({ voucherType: 'RECEIPT', partyKind, partyId, currency: currencyCode, amount, hasCheck: singleIsCheck || (splitMode && splitLines.some(isCheckLine)) });
 
   const purposeHint = useMemo(
     () => getReceiptPurposeOptions().find((o) => o.value === purpose)?.hint ?? '',
@@ -216,6 +223,7 @@ export const CollectionBonds = () => {
         setPurpose(((v.purpose as VoucherPurpose) || 'INVOICE_PAYMENT'));
         setDescription(v.description || '');
         if (v.reference_document_type === 'CUSTOMER_ORDER') setCustomerOrderNo(v.reference_document_no || '');
+        if (v.reference_document_type === 'SALE_INVOICE') settle.choose(v.reference_document_no || '', v.party_id || '');
         setCurrencyCode(String(v.currency_code).toUpperCase() as typeof currencyCode);
         if (v.lines && v.lines.length > 0) {
           setSplitMode(true);
@@ -277,6 +285,10 @@ export const CollectionBonds = () => {
   };
 
   const saveAndConfirm = async () => {
+    if (settle.overpaid && settle.invoice) {
+      showToast({ type: 'warning', message: tv('over', { no: settle.invoice.invoiceNo, remaining: settle.invoice.remaining.toLocaleString('en-US'), currency: currencyCode }) });
+      return;
+    }
     if (!splitMode && !singleIsCheck && !cashboxId) {
       showToast({ type: 'warning', message: t('errors.chooseCashbox') });
       return;
@@ -368,11 +380,12 @@ export const CollectionBonds = () => {
         ...conversionPayload(conversion),
         purpose: partyKind === 'GL_ACCOUNT' ? 'OTHER' : purpose,
         description: composeDescription() || null,
-        referenceDocumentType:customerOrderNo.trim()?'CUSTOMER_ORDER':null,
-        referenceDocumentNo:customerOrderNo.trim()||null,
+        ...(settle.reference ?? { referenceDocumentType: customerOrderNo.trim() ? 'CUSTOMER_ORDER' : null, referenceDocumentNo: customerOrderNo.trim() || null }),
         lines,
       });
+      // رقم المسودة محفوظ قبل التثبيت: إعادة المحاولة بعد فشله تعدّل المسودة نفسها. سند الشيك لا يُعدَّل كمسودة
       setVoucherNo(created.data.voucher_no);
+      if (!lines?.some((l) => l.paymentMethod === 'CHECK')) setEditingId(created.data.id);
       await confirmVoucher(created.data.id);
       const saved = await getVoucher(created.data.id);
       const voucherSnapshot: VoucherRow = {
@@ -381,7 +394,10 @@ export const CollectionBonds = () => {
           saved.data.cashbox_name || selectedCashbox?.name || cashboxes.find((cashbox) => cashbox.id === cashboxId)?.name || null,
       };
       setCurrentVoucher(voucherSnapshot);
+      setSavedVoucher(voucherSnapshot);
       setPrintModalOpen(true);
+      setVoucherNo(null);
+      settle.choose('');
       showToast({ type: 'success', message: t('success.saved', { voucherNo: created.data.voucher_no }) });
 
       setAmount('');
@@ -419,12 +435,14 @@ export const CollectionBonds = () => {
           </p>
         </div>
         <div className="flex gap-2">
-          <button type="button" className="bg-white border px-4 py-2 rounded-lg opacity-60 cursor-not-allowed" disabled>
-            <Search className="w-4 h-4 inline ml-1" />
+          <button type="button" data-testid="voucher-search" onClick={() => navigate('/bonds/records?type=RECEIPT')} className="inline-flex min-h-11 shrink-0 whitespace-nowrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-50">
+            <Search className="h-4 w-4" />
             {t('searchButton')}
           </button>
         </div>
       </div>
+
+      {savedVoucher && <VoucherSavedBar voucher={savedVoucher} onOpen={() => navigate(`/bonds/records/${savedVoucher.id}`)} onPrint={() => { setCurrentVoucher(savedVoucher); setPrintModalOpen(true); }} onDismiss={() => setSavedVoucher(null)} />}
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
@@ -444,82 +462,99 @@ export const CollectionBonds = () => {
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-2 relative">
-                  <label className="block text-sm font-medium text-slate-700">{t('amountLabel')}</label>
-                  <input
-                    type="number"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    onKeyDown={focusNextFormControl}
-                    className="w-full p-2.5 pr-12 bg-slate-50 border border-slate-200 rounded-lg font-bold text-emerald-600 text-lg"
-                  />
-                  <span className="absolute right-3 top-9 text-slate-400 text-sm">{currencyCode}</span>
-                  <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="block text-xs font-medium text-slate-600">{t('currencyLabel')}</label>
-                      {currencyEditable ? (
-                        <select
-                          value={currencyCode}
-                          onChange={(e) => setCurrencyCode(e.target.value as 'USD' | 'SYP' | 'TRY' | 'EGP')}
-                          className="w-full p-2.5 bg-white border border-slate-200 rounded-lg text-slate-700"
-                        >
-                          {(['EGP', 'USD', 'SYP', 'TRY'] as const).map((c) => (
-                            <option key={c} value={c}>{getCurrencyLabel(c)}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          type="text"
-                          readOnly
-                          value={getCurrencyLabel(currencyCode)}
-                          className="w-full p-2.5 bg-slate-100 border border-slate-200 rounded-lg text-slate-700"
-                        />
-                      )}
-                    </div>
-                    <ExchangeRateField
-                      currencyCode={currencyCode}
-                      storedRate={storedRate}
-                      manual={manualRate}
-                      noConversionWhenOff
-                      onManualChange={setManualRate}
-                      value={exchangeRateToUsd}
-                      onValueChange={setExchangeRateToUsd}
+              <div className="space-y-4">
+                <h4 className="text-sm font-bold text-slate-900 border-b pb-2">{t('partySectionTitle')}</h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <label className="block text-sm font-medium text-slate-700">{t('partyTypeLabel')}</label>
+                    <select
+                      value={partyKind}
+                      onChange={(e) => setPartyKind(e.target.value as PartyKind)}
                       onKeyDown={focusNextFormControl}
-                    />
-                    {manualRate && currencyCode !== 'USD' && Number(exchangeRateToUsd) > 0 && Number(amount) > 0 && (
-                      <p className="text-xs font-bold text-indigo-700" dir="ltr">
-                        {Number(amount).toLocaleString('en-US')} {currencyCode} ÷ {Number(exchangeRateToUsd)} = {(Math.round((Number(amount) / Number(exchangeRateToUsd)) * 100) / 100).toLocaleString('en-US')} USD
-                      </p>
-                    )}
-                    <ConvertCurrencyField amount={Number(amount) || 0} currencyCode={currencyCode} rates={exchangeRates} value={conversion} onChange={setConversion} />
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
+                    >
+                      <option value="CUSTOMER">{t('partyTypeCustomer')}</option>
+                      <option value="SUPPLIER">{t('partyTypeSupplier')}</option>
+                      <option value="PARTNER">الشركاء والتمويل (حساب جاري)</option>
+                      <option value="GL_ACCOUNT">حساب محاسبي (من شجرة الحسابات)</option>
+                      <option value="OTHER">{t('partyTypeOther')}</option>
+                    </select>
                   </div>
+                  {partyKind !== 'GL_ACCOUNT' ? (
+<div className="space-y-2">
+                    <label className="block text-sm font-medium text-slate-700">{t('purposeLabel')}</label>
+                    <select
+                      value={purpose}
+                      onChange={(e) => setPurpose(e.target.value as VoucherPurpose)}
+                      onKeyDown={focusNextFormControl}
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
+                    >
+                      {getReceiptPurposeOptions().map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                    {purposeHint ? <p className="text-xs text-slate-500">{purposeHint}</p> : null}
+                  </div>
+) : null}
                 </div>
-                <div className="space-y-2">
-                  <label className="block text-sm font-medium text-slate-700">{t('dateFieldLabel')}</label>
-                  <DateInput
-                    value={voucherDate}
-                    onChange={(e) => setVoucherDate(e.target.value)}
-                    onKeyDown={focusNextFormControl}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
-                  />
-                </div>
+
+                
+                {partyKind === 'GL_ACCOUNT' ? (
+                  <div className="space-y-2 md:col-span-2">
+                    <label className="block text-sm font-medium text-slate-700">الحساب المحاسبي</label>
+                    <GlAccountPicker value={partyId} onChange={(id, acc) => { setPartyId(id); setGlName(acc ? `${acc.code} — ${acc.name}` : ''); setGlType(acc?.type ?? ''); }} />
+                  </div>
+                ) : null}
+                {partyKind === 'GL_ACCOUNT' ? (
+                  <GlVoucherPanel kind="RECEIPT" accountType={glType} accountLabel={glName} cashboxName={cashboxes.find((c) => c.id === cashboxId)?.name ?? ''} amount={Number(amount) || 0} currency={currencyCode} op={glOp} onOp={setGlOp} who={glWho} onWho={setGlWho} />
+                ) : null}
+
+
+                {partyKind === 'CUSTOMER' ? (
+                  <>
+                    <SmartPartySearch options={customers} selectedId={partyId} onSelect={(id: string) => setPartyId(id)} placeholder="ابحث عن عميل بالاسم أو الكود أو الهاتف…" />
+                    <PartyStatementButton side="customer" partyId={partyId} name={customers.find((x) => x.id === partyId)?.name} />
+                  </>
+                ) : null}
+
+                {partyKind === 'PARTNER' ? (
+                  <SearchPicker value={partyId} onChange={(id) => setPartyId(id)} items={partnerAccounts.map((x) => ({ id: x.id, title: x.name, subtitle: x.code }))} placeholder="ابحث عن حساب شريك / إدارة / ممول…" testId="party-search" />
+                ) : null}
+
+                {partyKind === 'SUPPLIER' ? (
+                  <>
+                    <SmartPartySearch options={suppliers} selectedId={partyId} onSelect={(id: string) => setPartyId(id)} placeholder="ابحث عن مورد بالاسم أو الكود أو الهاتف…" />
+                    <PartyStatementButton side="supplier" partyId={partyId} name={suppliers.find((x) => x.id === partyId)?.name} />
+                  </>
+                ) : null}
+
+                {partyKind === 'OTHER' && <input
+                  value={partyName}
+                  onChange={(e) => setPartyName(e.target.value)}
+                  onKeyDown={focusNextFormControl}
+                  placeholder={t('payerNamePlaceholder')}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
+                />}
+                <VoucherSettlement s={settle} amount={amount} onAmount={setAmount} />
+                <input
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  onKeyDown={focusNextFormControl}
+                  placeholder={t('descriptionPlaceholder')}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
+                />
+                {purpose === 'ADVANCE' ? (
+                  <p className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-3 py-2">
+                    {t('advanceHint')}
+                  </p>
+                ) : null}
               </div>
 
               <div className="space-y-4">
                 <div className="flex items-center justify-between border-b pb-2">
                   <h4 className="text-sm font-bold text-slate-900">{t('cashboxSectionTitle')}</h4>
-                  <label className="flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={splitMode}
-                      onChange={(e) => {
-                        setSplitMode(e.target.checked);
-                        if (e.target.checked && splitLines.length === 0) addSplitLine();
-                      }}
-                    />
-                    {t('split.enableToggle')}
-                  </label>
                 </div>
 
                 {!splitMode ? (
@@ -629,94 +664,91 @@ export const CollectionBonds = () => {
                 )}
               </div>
 
-              <div className="space-y-4">
-                <h4 className="text-sm font-bold text-slate-900 border-b pb-2">{t('partySectionTitle')}</h4>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-slate-700">{t('partyTypeLabel')}</label>
-                    <select
-                      value={partyKind}
-                      onChange={(e) => setPartyKind(e.target.value as PartyKind)}
-                      onKeyDown={focusNextFormControl}
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
-                    >
-                      <option value="CUSTOMER">{t('partyTypeCustomer')}</option>
-                      <option value="SUPPLIER">{t('partyTypeSupplier')}</option>
-                      <option value="PARTNER">الشركاء والتمويل (حساب جاري)</option>
-                      <option value="GL_ACCOUNT">حساب محاسبي (من شجرة الحسابات)</option>
-                      <option value="OTHER">{t('partyTypeOther')}</option>
-                    </select>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-2 relative">
+                  <label className="block text-sm font-medium text-slate-700">{t('amountLabel')}</label>
+                  <input
+                    type="number"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    onKeyDown={focusNextFormControl}
+                    className="w-full p-2.5 pr-12 bg-slate-50 border border-slate-200 rounded-lg font-bold text-emerald-600 text-lg"
+                  />
+                  <span className="absolute right-3 top-9 text-slate-400 text-sm">{currencyCode}</span>
+                  <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="block text-xs font-medium text-slate-600">{t('currencyLabel')}</label>
+                      {currencyEditable ? (
+                        <select
+                          value={currencyCode}
+                          onChange={(e) => setCurrencyCode(e.target.value as 'USD' | 'SYP' | 'TRY' | 'EGP')}
+                          className="w-full p-2.5 bg-white border border-slate-200 rounded-lg text-slate-700"
+                        >
+                          {(['EGP', 'USD', 'SYP', 'TRY'] as const).map((c) => (
+                            <option key={c} value={c}>{getCurrencyLabel(c)}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          readOnly
+                          value={getCurrencyLabel(currencyCode)}
+                          className="w-full p-2.5 bg-slate-100 border border-slate-200 rounded-lg text-slate-700"
+                        />
+                      )}
+                    </div>
                   </div>
-                  {partyKind !== 'GL_ACCOUNT' ? (
-<div className="space-y-2">
-                    <label className="block text-sm font-medium text-slate-700">{t('purposeLabel')}</label>
-                    <select
-                      value={purpose}
-                      onChange={(e) => setPurpose(e.target.value as VoucherPurpose)}
-                      onKeyDown={focusNextFormControl}
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
-                    >
-                      {getReceiptPurposeOptions().map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                    {purposeHint ? <p className="text-xs text-slate-500">{purposeHint}</p> : null}
-                  </div>
-) : null}
                 </div>
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium text-slate-700">{t('dateFieldLabel')}</label>
+                  <DateInput
+                    value={voucherDate}
+                    onChange={(e) => setVoucherDate(e.target.value)}
+                    onKeyDown={focusNextFormControl}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
+                  />
+                </div>
+              </div>
 
-                {partyKind==='CUSTOMER'&&partyId&&<label className="block text-sm">رقم أوردر العميل (اختياري)<input aria-label="رقم الأوردر المرتبط بسند القبض" value={customerOrderNo} onChange={e=>setCustomerOrderNo(e.target.value)} className="mt-1 w-full rounded-lg border p-2.5"/></label>}
-                {partyKind === 'GL_ACCOUNT' ? (
-                  <div className="space-y-2 md:col-span-2">
-                    <label className="block text-sm font-medium text-slate-700">الحساب المحاسبي</label>
-                    <GlAccountPicker value={partyId} onChange={(id, acc) => { setPartyId(id); setGlName(acc ? `${acc.code} — ${acc.name}` : ''); setGlType(acc?.type ?? ''); }} />
-                  </div>
-                ) : null}
-                {partyKind === 'GL_ACCOUNT' ? (
-                  <GlVoucherPanel kind="RECEIPT" accountType={glType} accountLabel={glName} cashboxName={cashboxes.find((c) => c.id === cashboxId)?.name ?? ''} amount={Number(amount) || 0} currency={currencyCode} op={glOp} onOp={setGlOp} who={glWho} onWho={setGlWho} />
-                ) : null}
-
-
-                {partyKind === 'CUSTOMER' ? (
-                  <>
-                    <SmartPartySearch options={customers} selectedId={partyId} onSelect={(id: string) => setPartyId(id)} placeholder="ابحث عن عميل بالاسم أو الكود أو الهاتف…" />
-                    <PartyStatementButton side="customer" partyId={partyId} name={customers.find((x) => x.id === partyId)?.name} />
-                  </>
-                ) : null}
-
-                {partyKind === 'PARTNER' ? (
-                  <SearchPicker value={partyId} onChange={(id) => setPartyId(id)} items={partnerAccounts.map((x) => ({ id: x.id, title: x.name, subtitle: x.code }))} placeholder="ابحث عن حساب شريك / إدارة / ممول…" testId="party-search" />
-                ) : null}
-
-                {partyKind === 'SUPPLIER' ? (
-                  <>
-                    <SmartPartySearch options={suppliers} selectedId={partyId} onSelect={(id: string) => setPartyId(id)} placeholder="ابحث عن مورد بالاسم أو الكود أو الهاتف…" />
-                    <PartyStatementButton side="supplier" partyId={partyId} name={suppliers.find((x) => x.id === partyId)?.name} />
-                  </>
-                ) : null}
-
-                <input
+              <VoucherExtras hint={tv('moreHintReceipt')} used={manualRate || conversion.enabled || (splitMode) || (Boolean(partyName.trim()) && !partyId && partyKind !== 'OTHER' && partyKind !== 'GL_ACCOUNT') || Boolean(customerOrderNo.trim())}>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <ExchangeRateField
+                      currencyCode={currencyCode}
+                      storedRate={storedRate}
+                      manual={manualRate}
+                      noConversionWhenOff
+                      onManualChange={setManualRate}
+                      value={exchangeRateToUsd}
+                      onValueChange={setExchangeRateToUsd}
+                      onKeyDown={focusNextFormControl}
+                    />
+                    {manualRate && currencyCode !== 'USD' && Number(exchangeRateToUsd) > 0 && Number(amount) > 0 && (
+                      <p className="text-xs font-bold text-indigo-700" dir="ltr">
+                        {Number(amount).toLocaleString('en-US')} {currencyCode} ÷ {Number(exchangeRateToUsd)} = {(Math.round((Number(amount) / Number(exchangeRateToUsd)) * 100) / 100).toLocaleString('en-US')} USD
+                      </p>
+                    )}
+                    <ConvertCurrencyField amount={Number(amount) || 0} currencyCode={currencyCode} rates={exchangeRates} value={conversion} onChange={setConversion} />
+                </div>
+                <label className="flex items-center gap-2 min-h-11 text-sm font-bold text-[#4C495E] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={splitMode}
+                      onChange={(e) => {
+                        setSplitMode(e.target.checked);
+                        if (e.target.checked && splitLines.length === 0) addSplitLine();
+                      }}
+                    />
+                    {t('split.enableToggle')}
+                  </label>
+                {partyKind === 'CUSTOMER' && partyId && !settle.invoiceNo && <label className="block text-sm">{tv('order')}<input aria-label="رقم الأوردر المرتبط بسند القبض" value={customerOrderNo} onChange={e=>setCustomerOrderNo(e.target.value)} className="mt-1 w-full rounded-lg border p-2.5"/></label>}
+                {partyKind !== 'OTHER' && partyKind !== 'GL_ACCOUNT' && !partyId && <input
                   value={partyName}
                   onChange={(e) => setPartyName(e.target.value)}
                   onKeyDown={focusNextFormControl}
-                  placeholder={partyKind === 'OTHER' ? t('payerNamePlaceholder') : t('manualNamePlaceholder')}
+                  placeholder={t('manualNamePlaceholder')}
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
-                />
-                <input
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  onKeyDown={focusNextFormControl}
-                  placeholder={t('descriptionPlaceholder')}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
-                />
-                {purpose === 'ADVANCE' ? (
-                  <p className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-3 py-2">
-                    {t('advanceHint')}
-                  </p>
-                ) : null}
-              </div>
+                />}
+              </VoucherExtras>
 
               <div className="flex justify-end pt-4 border-t">
                 <button

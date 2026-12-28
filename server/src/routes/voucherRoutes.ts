@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import type { PoolClient } from 'pg';
 import { assertFreshVersion } from '../services/realtimeSync.js';
 import { z } from 'zod';
 import {validateCustomerOrderVoucherLink} from '../services/customerOrderVoucherLink.js';
@@ -24,6 +25,7 @@ import {
   applySaleInvoiceReceiptOnVoucherConfirm,
   validateSaleInvoiceReceiptVoucher,
 } from '../services/salesInvoiceService.js';
+import { assertNoCheckOnInvoiceLink, listOpenPartyInvoices, releaseInvoicePaymentOnVoucherCancel } from '../services/voucherInvoiceLink.js';
 import { getExchangeRateToUsdTx } from '../services/exchangeRateService.js';
 import { createCheck, resolveActualChecksCashboxId } from '../services/checksService.js';
 import {
@@ -314,6 +316,17 @@ async function replaceVoucherLines(
   }
 }
 
+/** الربط بفاتورة يُفحص عند الحفظ أيضاً لا عند التثبيت فقط، كي لا تبقى مسودة لا يمكن تثبيتها. */
+async function validateInvoiceLink(client: PoolClient, companyId: string, d: z.infer<typeof createBody>, currencyCode: string, exchangeRateToUsd: number, usdConverted: boolean): Promise<void> {
+  assertNoCheckOnInvoiceLink({ referenceDocumentType: d.referenceDocumentType, referenceDocumentNo: d.referenceDocumentNo, hasCheck: Boolean(d.lines?.some((l) => l.paymentMethod === 'CHECK')) });
+  const voucher = {
+    voucherType: d.voucherType, amount: d.amount, referenceDocumentType: d.referenceDocumentType ?? null, referenceDocumentNo: d.referenceDocumentNo ?? null,
+    partyType: d.partyType ?? null, partyId: d.partyId ?? null, currencyCode, exchangeRateToUsd, usdConverted,
+  };
+  await validateSaleInvoiceReceiptVoucher(client, companyId, voucher);
+  await validatePurchaseInvoicePaymentVoucher(client, companyId, voucher);
+}
+
 export const voucherRoutes: FastifyPluginAsync = async (app) => {
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
@@ -429,6 +442,13 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, data: enriched, total: countRow.rows[0].total, page, pageSize });
   });
 
+  /** الفواتير المفتوحة للطرف، لاختيار فاتورة عند القبض أو الدفع. */
+  app.get('/open-invoices', { preHandler: authenticateRequest }, async (req, reply) => {
+    const q = z.object({ partyType: z.enum(['CUSTOMER', 'SUPPLIER']), partyId: z.string().uuid() }).safeParse(req.query);
+    if (!q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    return reply.send({ ok: true, data: await listOpenPartyInvoices(getPool(), req.user!.companyId, q.data.partyType, q.data.partyId) });
+  });
+
   app.get('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const { id } = req.params as { id: string };
@@ -497,6 +517,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       const currencyCode = String(d.currencyCode || 'USD').trim().toUpperCase();
       const { rate: exchangeRateToUsd, usdConverted } = await resolveVoucherRate(client, companyId, currencyCode, d);
 
+      await validateInvoiceLink(client, companyId, d, currencyCode, exchangeRateToUsd, usdConverted);
       const amountUsd = usdConverted ? computeUsd(d.amount, exchangeRateToUsd) : 0;
       const purpose: VoucherPurpose = d.purpose ?? 'INVOICE_PAYMENT';
       const description = mergeVoucherDescription(purpose, d.description);
@@ -828,6 +849,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       const currencyCode = String(d.currencyCode || 'USD').trim().toUpperCase();
 
       const { rate: exchangeRateToUsd, usdConverted } = await resolveVoucherRate(client, companyId, currencyCode, d);
+      await validateInvoiceLink(client, companyId, d, currencyCode, exchangeRateToUsd, usdConverted);
       const amountUsd = usdConverted ? computeUsd(d.amount, exchangeRateToUsd) : 0;
       const purpose: VoucherPurpose = d.purpose ?? 'INVOICE_PAYMENT';
       const description = mergeVoucherDescription(purpose, d.description);
@@ -991,6 +1013,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       const voucherExchangeRateToUsd =
         Number(row.exchange_rate_to_usd ?? 1) > 0 ? Number(row.exchange_rate_to_usd ?? 1) : 1;
 
+      assertNoCheckOnInvoiceLink({ referenceDocumentType: row.reference_document_type, referenceDocumentNo: row.reference_document_no, hasCheck: (await client.query(`SELECT 1 FROM voucher_lines WHERE company_id=$1 AND voucher_id=$2 AND payment_method='CHECK' LIMIT 1`, [companyId, id])).rows.length > 0 });
       await validateSaleInvoiceReceiptVoucher(client, companyId, {
         voucherType: row.voucher_type,
         amount: Number(row.amount),
@@ -1283,6 +1306,12 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
         }
       }
 
+      if (row.status === 'CONFIRMED') {
+        await releaseInvoicePaymentOnVoucherCancel(client, companyId, userId, {
+          voucherType: row.voucher_type, amount: Number(row.amount), currencyCode: String(row.currency_code || 'USD').trim().toUpperCase(),
+          exchangeRateToUsd: Number(row.exchange_rate_to_usd) || 1, referenceDocumentType: row.reference_document_type, referenceDocumentNo: row.reference_document_no,
+        });
+      }
       await client.query(
         `UPDATE vouchers SET status='CANCELLED', cancelled_at=now(), updated_at=now() WHERE id=$1 AND company_id=$2`,
         [id, companyId],

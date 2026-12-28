@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Search, Filter, ArrowUpRight, ArrowDownRight, Loader2, Printer, X } from 'lucide-react';
 import { listVouchers, type VoucherRow, type VoucherStatus, type VoucherType } from '../lib/api/vouchersApi';
 import { ApiRequestError } from '../lib/api/client';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useToast } from '../components/NonBlockingToast';
 import { TelegramSendButton } from '../components/telegram/TelegramSendButton';
 import { sendTelegramVoucherFromRow } from '../lib/telegramVoucher';
@@ -25,6 +25,8 @@ function formatVoucherDate(value: string) {
 export const BondRecords = () => {
   const { t } = useTranslation('bondRecords');
   const navigate = useNavigate();
+  /** من زر «بحث عن سند» في شاشة السند: ‎?type= فتُفتح على نوعه والمؤشر في خانة البحث. */
+  const typeParam = useSearchParams()[0].get('type');
   const { showToast } = useToast();
   const [bonds, setBonds] = useState<VoucherRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -34,7 +36,7 @@ export const BondRecords = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [searchDebounced, setSearchDebounced] = useState('');
 
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('');
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>(() => (typeParam === 'RECEIPT' || typeParam === 'PAYMENT' ? typeParam : ''));
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('');
   const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>('');
@@ -125,6 +127,7 @@ export const BondRecords = () => {
             <Search className="w-5 h-5 text-slate-400 absolute right-3 top-2.5" />
             <input
               type="text"
+              autoFocus={Boolean(typeParam)}
               placeholder={t('filters.searchPlaceholder')}
               value={searchTerm}
               onChange={(event) => setSearchTerm(event.target.value)}

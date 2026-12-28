@@ -64,5 +64,10 @@
     "description": "Açıklama",
     "notes": "Notlar",
     "reference": "Referans"
+  },
+  "reference": {
+    "SALE_INVOICE": "Satış faturası",
+    "PURCHASE_INVOICE": "Alış faturası",
+    "CUSTOMER_ORDER": "Müşteri siparişi"
   }
 }

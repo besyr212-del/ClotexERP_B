@@ -138,8 +138,8 @@
   "chk": {
     "title": "Tahsildeki çekler: bakiyeden düşüldü, henüz tahsil edilmedi",
     "balance": "Güncel bakiye",
-    "pending": "Tahsildeki çekler",
-    "exposure": "Toplam risk",
+    "pending": "Düşülen, henüz tahsil edilmemiş çekler",
+    "exposure": "Tahsil edilmezse bakiye",
     "no": "Çek no",
     "bank": "Banka",
     "due": "Vade",

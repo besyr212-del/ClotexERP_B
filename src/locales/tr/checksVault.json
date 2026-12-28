@@ -28,7 +28,7 @@
   "status.DEPOSITED": "Bankaya Yatırıldı",
   "status.CLEARED": "Tahsil Edildi",
   "status.RETURNED": "İade Edildi",
-  "status.PAID_OUT": "Ödendi",
+  "status.PAID_OUT": "Tedarikçiye verildi",
   "status.overdueTag": "Gecikmiş",
   "status.dueSoonTag": "Yakında Vadesi Doluyor",
   "deposit.button": "Yatır",
@@ -98,8 +98,8 @@
   "countdown.today": "Bugün vadesi doluyor",
   "countdown.in": "{{count}} gün sonra",
   "countdown.overdue": "{{count}} gün gecikmiş",
-  "closePaid.button": "Kapat: ödendi",
-  "closeReturn.button": "Kapat: iade",
+  "closePaid.button": "Tedarikçi tahsilatını onayla",
+  "closeReturn.button": "Tedarikçiden geri döndü",
   "dueNotice.title": "Yaklaşan veya gecikmiş çekler",
   "dueNotice.open": "Çek kasasını aç"
 }

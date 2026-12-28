@@ -28,7 +28,7 @@
   "status.DEPOSITED": "مودَع — تحت التحصيل",
   "status.CLEARED": "محصّل",
   "status.RETURNED": "مرتجع",
-  "status.PAID_OUT": "مصروف",
+  "status.PAID_OUT": "مسلّم للمورد",
   "status.overdueTag": "متأخر",
   "status.dueSoonTag": "مستحق قريباً",
   "deposit.button": "إيداع",
@@ -98,8 +98,8 @@
   "countdown.today": "يستحق اليوم",
   "countdown.in": "بعد {{count}} يوم",
   "countdown.overdue": "متأخر {{count}} يوم",
-  "closePaid.button": "إقفال: اندفع",
-  "closeReturn.button": "إقفال: ارتدّ",
+  "closePaid.button": "تأكيد تحصيل المورد",
+  "closeReturn.button": "رجع من المورد",
   "dueNotice.title": "شيكات تستحق قريباً أو متأخرة",
   "dueNotice.open": "فتح خزينة الشيكات"
 }

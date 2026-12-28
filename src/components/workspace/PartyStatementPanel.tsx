@@ -110,8 +110,14 @@ export const PartyStatementPanel = ({ side, partyId, onLeave }: { side: PartySid
                 <div className="flex justify-between gap-2"><dt>{t('st.debit')}</dt><dd><Money value={entry.totals.debit} /></dd></div>
                 <div className="flex justify-between gap-2"><dt>{t('st.credit')}</dt><dd><Money value={entry.totals.credit} /></dd></div>
                 {Math.abs(entry.openingBalance) >= 0.005 && <div className="flex justify-between gap-2"><dt>{t('st.opening')}</dt><dd><bdi dir="ltr">{fmt(entry.openingBalance)}</bdi> {balanceSideLabel(side, entry.openingBalance)}</dd></div>}
-                {checks > 0 && <div className="flex justify-between gap-2"><dt>{t('st.checks')}</dt><dd className="!text-amber-700"><Money value={checks} /></dd></div>}
+                {checks > 0 && side !== 'customer' && <div className="flex justify-between gap-2"><dt>{t('st.checks')}</dt><dd className="!text-amber-700"><Money value={checks} /></dd></div>}
               </dl>
+              {checks > 0 && side === 'customer' && (
+                <dl data-testid="party-statement-checks" className="mt-2 space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[13px] text-amber-900 [&_dd]:font-bold">
+                  <div className="flex justify-between gap-2"><dt>{t('st.checksDeducted')}</dt><dd><Money value={checks} /></dd></div>
+                  <div className="flex justify-between gap-2"><dt>{t('st.ifNotCollected')}</dt><dd><Money value={closing + checks} /> {balanceSideLabel(side, closing + checks)}</dd></div>
+                </dl>
+              )}
             </section>
 
             {rows.length > 0 ? (

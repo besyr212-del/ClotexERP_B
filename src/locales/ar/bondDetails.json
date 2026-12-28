@@ -64,5 +64,10 @@
     "description": "البيان",
     "notes": "ملاحظات",
     "reference": "مرجع"
+  },
+  "reference": {
+    "SALE_INVOICE": "فاتورة بيع",
+    "PURCHASE_INVOICE": "فاتورة شراء",
+    "CUSTOMER_ORDER": "أوردر عميل"
   }
 }

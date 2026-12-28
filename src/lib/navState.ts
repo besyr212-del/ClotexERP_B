@@ -16,7 +16,13 @@ export type ScreenSnap = {
   ctl: Record<string, string | boolean>;
   states: Record<string, unknown>;
   ts: number;
+  /** الرابط الذي التُقطت عنده الحقول والتمرير. */
+  url?: string;
 };
+
+const urlNow = () => window.location.pathname + window.location.search;
+/** كل فتح كامل للصفحة يحمل المفتاح نفسه «default»: لقطته تخص رابطها وحده، فلا تُصبّ حقول رابط (مبلغ مثلاً) على رابط آخر. */
+export const snapFits = (key: string, snap: ScreenSnap) => key !== 'default' || !snap.url || snap.url === urlNow();
 
 const STORE_KEY = halfKey('clotex:navsnap:v1');
 const SCOPE_KEY = halfKey('clotex:navsnap:scope');
@@ -130,7 +136,7 @@ export function captureNow(key: string) {
   const ctl: Record<string, string | boolean> = {};
   controlKeys(pane).forEach((e, k) => { ctl[k] = e.type === 'checkbox' || e.type === 'radio' ? e.checked : e.value; });
   const scrollers = scrollersOf(pane).map((el, i) => ({ i, t: el.scrollTop, l: el.scrollLeft })).filter((s) => s.t > 0 || s.l > 0);
-  patchSnap(key, { y: window.scrollY, x: window.scrollX, main: main.scrollTop, scrollers, ctl });
+  patchSnap(key, { y: window.scrollY, x: window.scrollX, main: main.scrollTop, scrollers, ctl, url: urlNow() });
 }
 
 function setNative(el: HTMLInputElement, v: string) {

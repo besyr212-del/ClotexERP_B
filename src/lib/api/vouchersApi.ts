@@ -20,6 +20,13 @@ export interface VoucherLineInput {
   checkDetails?: { checkNo: string; bankName: string; accountHolderName?: string | null; beneficiaryName?: string | null; dueDate: string; imageData?: string | null } | null;
 }
 
+export interface OpenInvoice { id: string; invoiceNo: string; invoiceDate: string; currencyCode: string; total: number; paid: number; returned: number; remaining: number }
+
+/** فواتير الطرف المؤكدة التي بقي عليها مبلغ، من الأقدم. */
+export async function listOpenInvoices(partyType: 'CUSTOMER' | 'SUPPLIER', partyId: string): Promise<OpenInvoice[]> {
+  return (await apiFetch<{ data: OpenInvoice[] }>(`/api/vouchers/open-invoices?partyType=${partyType}&partyId=${partyId}`)).data;
+}
+
 export interface VoucherLineRow {
   id: string;
   cashbox_id: string;

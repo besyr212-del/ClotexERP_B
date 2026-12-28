@@ -305,7 +305,7 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
                 <div className="flex justify-between gap-4">
                   <span className="text-slate-500">{t('notes.reference')}</span>
                   <span className="font-semibold text-slate-900">
-                    {bond.reference_document_type || '—'} {bond.reference_document_no ? `— ${bond.reference_document_no}` : ''}
+                    {bond.reference_document_type ? t(`reference.${bond.reference_document_type}`, { defaultValue: bond.reference_document_type }) : '—'} {bond.reference_document_no ? <bdi dir="ltr">{bond.reference_document_no}</bdi> : null}
                   </span>
                 </div>
               </div>

@@ -42,6 +42,8 @@
   "st.credit": "إجمالي الدائن",
   "st.opening": "رصيد أول الفترة",
   "st.checks": "شيكات قيد التحصيل",
+  "st.checksDeducted": "خُصمت منه شيكات لم تُحصَّل بعد",
+  "st.ifNotCollected": "الرصيد إن لم تُحصَّل",
   "st.from": "من",
   "st.to": "إلى",
   "st.period": "فترة محددة",

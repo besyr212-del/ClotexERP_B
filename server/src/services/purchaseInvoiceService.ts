@@ -13,6 +13,7 @@ import { findNodeForStage } from './fabricCategoryStage.js';
 import { resolveEntryStage, type FabricStage } from '../utils/fabricStageResolve.js';
 import { z } from 'zod';
 import { postPurchaseInvoiceToGl, reversePurchaseInvoiceGl } from './glPostingService.js';
+import { confirmedReturnsOf } from './voucherInvoiceLink.js';
 import { applyVoucherConfirmation, cancelConfirmedVoucher, insertDraftVoucher } from './voucherCashboxService.js';
 import { invoiceLineSchema, paymentStatuses, quantityToMeters, resolveInvoiceRate } from './salesInvoiceService.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
@@ -1904,28 +1905,6 @@ async function deactivatePurchaseInvoiceRoll(
   );
 }
 
-async function cancelPurchaseInvoicePaymentVouchers(
-  client: PoolClient,
-  companyId: string,
-  userId: string | null,
-  invoiceNo: string,
-  primaryVoucherId: string | null,
-): Promise<void> {
-  const ids = new Set<string>();
-  if (primaryVoucherId) ids.add(primaryVoucherId);
-  const linked = await client.query<{ id: string }>(
-    `SELECT id FROM vouchers
-     WHERE company_id=$1 AND status='CONFIRMED'
-       AND reference_document_type='PURCHASE_INVOICE'
-       AND reference_document_no=$2`,
-    [companyId, invoiceNo],
-  );
-  for (const row of linked.rows) ids.add(row.id);
-  for (const voucherId of ids) {
-    await cancelConfirmedVoucher(client, { companyId, voucherId, userId });
-  }
-}
-
 async function repostPurchaseInvoiceGl(
   client: PoolClient,
   companyId: string,
@@ -2641,13 +2620,8 @@ export async function voidPurchaseInvoice(
     userId,
   });
 
-  await cancelPurchaseInvoicePaymentVouchers(
-    client,
-    companyId,
-    userId,
-    invoiceNo,
-    inv.payment_voucher_id as string | null,
-  );
+  // سند الدفعة الذي أنشأته الفاتورة نفسها فقط؛ ما دفعه المحاسب بسند مستقل يبقى على حساب المورد
+  if (inv.payment_voucher_id) await cancelConfirmedVoucher(client, { companyId, voucherId: inv.payment_voucher_id as string, userId });
 
   await client.query(
     `UPDATE purchase_invoices SET document_status='VOIDED', voided_at=now(), updated_by_user_id=$3, updated_at=now()
@@ -2728,7 +2702,7 @@ export async function validatePurchaseInvoicePaymentVoucher(
   if (voucher.partyType === 'SUPPLIER' && voucher.partyId && row.supplier_id !== voucher.partyId) {
     throw Object.assign(new Error('المورد لا يطابق فاتورة المشتريات'), { code: 'VALIDATION' });
   }
-  const remaining = Number(row.remaining_amount);
+  const remaining = Math.round((Number(row.remaining_amount) - await confirmedReturnsOf(client, companyId, 'PURCHASE_INVOICE', refNo)) * 100) / 100;
   if (remaining <= EPS) {
     throw Object.assign(new Error('الفاتورة مدفوعة بالكامل ولا يمكن صرف مبلغ إضافي'), { code: 'VALIDATION' });
   }
@@ -2780,7 +2754,7 @@ export async function applyPurchaseInvoicePaymentOnVoucherConfirm(
   const row = inv.rows[0];
   const totalAmt = Number(row.total_amount);
   const paidAmt = Number(row.paid_amount);
-  const remaining = Number(row.remaining_amount);
+  const remaining = Math.round((Number(row.remaining_amount) - await confirmedReturnsOf(client, companyId, 'PURCHASE_INVOICE', refNo)) * 100) / 100;
   // سياسة العملات: تحويل مبلغ السند لعملة الفاتورة أولاً — paid_amount/
   // remaining_amount بالفاتورة دائماً بعملتها الأصلية.
   const amountInInvoiceCurrency = convertAmountToInvoiceCurrency({
@@ -2809,11 +2783,10 @@ export async function applyPurchaseInvoicePaymentOnVoucherConfirm(
        payment_status=$5,
        paid_amount_usd=$6,
        remaining_amount_usd=$7,
-       payment_voucher_id=COALESCE(payment_voucher_id, $8),
-       updated_by_user_id=$9,
+       updated_by_user_id=$8,
        updated_at=now()
      WHERE id=$1 AND company_id=$2`,
-    [row.id, companyId, newPaid, pay.remaining, pay.paymentStatus, paidUsd, remainingUsd, voucher.voucherId, userId],
+    [row.id, companyId, newPaid, pay.remaining, pay.paymentStatus, paidUsd, remainingUsd, userId],
   );
 }
 

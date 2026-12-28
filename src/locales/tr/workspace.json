@@ -42,6 +42,8 @@
   "st.credit": "Toplam alacak",
   "st.opening": "Dönem başı bakiyesi",
   "st.checks": "Tahsildeki çekler",
+  "st.checksDeducted": "Düşülen, henüz tahsil edilmemiş çekler",
+  "st.ifNotCollected": "Tahsil edilmezse bakiye",
   "st.from": "Başlangıç",
   "st.to": "Bitiş",
   "st.period": "Tarih aralığı",

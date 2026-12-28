@@ -1,6 +1,6 @@
 import type { PartyStatementData } from '../api/partyStatementsApi';
 
-/** ملخص الشيكات قيد التحصيل لكشف حساب عميل: الرصيد الحالي (لا يُخصم منه شيك قبل تحصيله فعلياً) + الإجمالي + المتوقع بعد التحصيل. */
+/** ملخص الشيكات قيد التحصيل لكشف حساب عميل: الرصيد الحالي (الشيك مخصوم منه منذ استلامه) + مجموع ما لم يُحصَّل + الرصيد إن لم يُحصَّل. */
 export interface PendingChecksSummary {
   currency: string;
   currentBalance: number;
@@ -42,8 +42,8 @@ export function renderPendingChecksSummaryHtml(s: PendingChecksSummary | null, s
   return `<div style="margin:8px 0;padding:8px;border:1px solid #f5d98a;background:#fffbeb;font-size:12px">
     <div style="font-weight:bold;margin-bottom:4px">الشيكات قيد التحصيل (مخصومة من الرصيد وما زالت غير محصّلة)</div>
     <div>الرصيد الحالي: <b>${money(Math.abs(s.currentBalance))} ${esc(s.currency)}</b> (${esc(side(s.currentBalance))})
-      — إجمالي الشيكات قيد التحصيل: <b>${money(s.pendingTotal)} ${esc(s.currency)}</b>
-      — إجمالي التعرض المالي: <b>${money(Math.abs(s.expectedBalance))} ${esc(s.currency)}</b> (${esc(side(s.expectedBalance))})</div>
+      — خُصمت منه شيكات لم تُحصَّل بعد: <b>${money(s.pendingTotal)} ${esc(s.currency)}</b>
+      — الرصيد إن لم تُحصَّل: <b>${money(Math.abs(s.expectedBalance))} ${esc(s.currency)}</b> (${esc(side(s.expectedBalance))})</div>
     <table style="width:100%;border-collapse:collapse;margin-top:4px;font-size:11px"><thead><tr><th>رقم الشيك</th><th>البنك</th><th>الاستحقاق</th><th>السند</th><th>الحالة</th><th>القيمة</th></tr></thead><tbody>${rows}</tbody></table>
   </div>`;
 }

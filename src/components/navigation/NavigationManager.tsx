@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
-import { captureNow, getSnap, restoreSnap } from '../../lib/navState';
+import { captureNow, getSnap, restoreSnap, snapFits } from '../../lib/navState';
 import { activeDirtyTab } from '../../lib/workspace/dirtyTabs';
 import { activePane } from '../../lib/workspace/tabContext';
 import { EDIT_ROUTE, workspace } from '../../lib/workspace/workspaceStore';
@@ -73,7 +73,7 @@ export function NavigationManager() {
     if (pathChanged) setGenericDirty(false);
     if (navType === 'POP') {
       const snap = getSnap(location.key);
-      if (snap) cancelRestore.current = restoreSnap(snap);
+      if (snap && snapFits(location.key, snap)) cancelRestore.current = restoreSnap(snap);
     } else if (pathChanged && !location.hash) {
       window.scrollTo(0, 0);
       const main = document.querySelector('main'); if (main) main.scrollTop = 0;
