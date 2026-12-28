@@ -23,5 +23,15 @@
   "sessionChanged": "Başka bir ekranda şube veya kullanıcı değişti; bu sayfa durduruldu ve hiçbir şey kaydedilmedi. Devam etmek için sayfayı yenileyin.",
   "dateSort.label": "Tarihe göre",
   "dateSort.desc": "Yeniden eskiye",
-  "dateSort.asc": "Eskiden yeniye"
+  "dateSort.asc": "Eskiden yeniye",
+  "deliveryLocation": {
+    "label": "Teslimat konumu (isteğe bağlı)",
+    "none": "Konum yok",
+    "saved": "{{name}} (kayıtlı)",
+    "onDocument": "Belgede kayıtlı konum",
+    "share": "Konumu şoförle paylaş",
+    "open": "Aç",
+    "copied": "Kopyalandı",
+    "copy": "Bağlantıyı kopyala"
+  }
 }

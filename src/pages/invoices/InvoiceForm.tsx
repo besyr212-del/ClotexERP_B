@@ -2062,7 +2062,7 @@ export const InvoiceForm = () => {
     reject: (roll) => {
       const reserved = reservedElsewhereReason(roll);
       if (reserved) return reserved;
-      if (!isRollApplicableToSalesInvoice(roll)) return unavailableReason({ ...roll, reservation_no: null }, tRoll);
+      if (roll.quality_hold || !isRollApplicableToSalesInvoice(roll)) return unavailableReason({ ...roll, reservation_no: null }, tRoll);
       if (isMixedFabric) {
         const sale = resolveRollSaleUnit({ itemUnit: roll.item_unit, entryBasis: roll.entry_basis, lengthM: roll.length_m, actualWeightKg: roll.actual_weight_kg, calculatedWeightKg: roll.calculated_weight_kg });
         if (sale.blocked) return sale.warning;

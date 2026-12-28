@@ -41,6 +41,7 @@ export interface RollCutLogItem {
   original_length_before_m: string;
   original_length_after_m: string;
   customer_name: string | null;
+  unit?: 'kg' | 'meter';
   item_name: string | null;
   created_at: string;
 }
@@ -74,6 +75,8 @@ export interface CutDispatchLine {
   cutId: string; originalRollId: string; cutPieceRollId: string; originalBarcode: string; cutBarcode: string;
   cutLengthM: number; remainingLengthM: number; itemId: string; itemName: string | null; materialCode: string | null;
   colorId: string | null; colorName: string | null; colorCode: string | null; lotNo: string | null; warehouseName: string | null;
+  /** كمية توب الوزن بالكيلو وإن كان اسم الحقل cutLengthM. */
+  unit?: 'kg' | 'meter';
   pricingStatus: 'PENDING' | 'PRICED';
 }
 
@@ -91,7 +94,7 @@ export const setCutDispatchLocation = (id: string, locationId: string | null) =>
 
 export interface CutDispatchListRow {
   id: string; dispatchNo: string; status: 'UNPRICED' | 'PRICED'; createdAt: string; customerName: string | null;
-  rolls: number; totalMeters: number; salesInvoiceNo: string | null; currencyCode: string;
+  rolls: number; totalMeters: number; totalKg?: number; salesInvoiceNo: string | null; currencyCode: string;
 }
 
 export async function listCutDispatches(params: { search?: string; limit?: number; sort?: 'asc' | 'desc' } = {}): Promise<CutDispatchListRow[]> {
