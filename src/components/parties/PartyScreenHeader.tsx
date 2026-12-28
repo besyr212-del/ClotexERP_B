@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Info, X } from 'lucide-react';
 
 export interface PartyScreenHeaderProps {
@@ -20,6 +21,7 @@ export const PartyScreenHeader: React.FC<PartyScreenHeaderProps> = ({
   infoButtonTestId = 'screen-info-btn',
   actions,
 }) => {
+  const { t } = useTranslation('partyBalances');
   const [infoOpen, setInfoOpen] = useState(false);
   const popRef = useRef<HTMLDivElement | null>(null);
 
@@ -57,13 +59,13 @@ export const PartyScreenHeader: React.FC<PartyScreenHeaderProps> = ({
                 type="button"
                 data-testid={infoButtonTestId}
                 onClick={() => setInfoOpen((v) => !v)}
-                title={infoTitle ?? 'معلومات إضافية'}
-                aria-label={infoTitle ?? 'معلومات إضافية'}
+                title={infoTitle ?? t('kit.info')}
+                aria-label={infoTitle ?? t('kit.info')}
                 aria-expanded={infoOpen}
                 className={`inline-flex h-7 w-7 items-center justify-center rounded-full border text-xs font-bold transition ${
                   infoOpen
-                    ? 'border-[#4C3890] bg-[#4C3890] text-white'
-                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-[#4C3890]/40 hover:bg-[#4C3890]/10 hover:text-[#4C3890]'
+                    ? 'border-[#54349A] bg-[#54349A] text-white'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-[#54349A]/40 hover:bg-[#54349A]/10 hover:text-[#54349A]'
                 }`}
               >
                 <Info className="h-3.5 w-3.5" />
@@ -71,15 +73,15 @@ export const PartyScreenHeader: React.FC<PartyScreenHeaderProps> = ({
               {infoOpen && (
                 <div
                   role="dialog"
-                  aria-label={infoTitle ?? 'معلومات إضافية'}
-                  className="fixed inset-x-3 top-20 z-[1150] rounded-2xl border border-[#4C3890]/20 bg-white p-4 text-xs leading-relaxed text-slate-700 shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-9 sm:w-96"
+                  aria-label={infoTitle ?? t('kit.info')}
+                  className="fixed inset-x-3 top-20 z-[1150] rounded-2xl border border-[#54349A]/20 bg-white p-4 text-xs leading-relaxed text-slate-700 shadow-2xl sm:absolute sm:inset-x-auto sm:start-0 sm:top-9 sm:w-96"
                 >
                   <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
-                    <span className="font-black text-[#4C3890]">{infoTitle ?? 'ملاحظات الحساب والمؤشرات'}</span>
+                    <span className="font-black text-[#54349A]">{infoTitle ?? t('kit.infoTitle')}</span>
                     <button
                       type="button"
                       onClick={() => setInfoOpen(false)}
-                      aria-label="إغلاق"
+                      aria-label={t('close')}
                       className="rounded-md p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                     >
                       <X className="h-4 w-4" />

@@ -182,6 +182,9 @@ test('N-0250: atomic batch intake, weight integrity (cut & partial return), wast
     assert.equal((await pool.query('SELECT status FROM purchase_import_batches WHERE id=$1', [batches[otherWh]])).rows[0].status, 'PREVIEWED');
     const listed = (await call('GET', '/api/purchases/import')).json();
     assert.deepEqual([listed.total, listed.data.map((b: { id: string }) => b.id)], [1, [batches[rawWhId]]]);
+    // قراءة حالة معاينة مشتريات من مسار استيراد المخزون لا تؤكدها
+    await call('GET', `/api/inventory/stock-import/${batches[rawWhId]}/status`);
+    assert.equal((await pool.query('SELECT status FROM purchase_import_batches WHERE id=$1', [batches[rawWhId]])).rows[0].status, 'PREVIEWED');
     assert.equal((await call('POST', `/api/purchases/import/${batches[rawWhId]}/cancel`)).statusCode, 200);
     // تعطيل المورد يحتاج صلاحية تعديل الموردين
     const supplierId = (await pool.query("INSERT INTO suppliers (company_id, code, name) VALUES ($1,$2,'Toggle') RETURNING id", [companyId, `TG-${tag}`])).rows[0].id;
