@@ -616,7 +616,8 @@ export async function advanceStockImportBatch(
       return;
     }
     const batch = batchResult.rows[0];
-    if (['CONFIRMED', 'PARTIALLY_CONFIRMED', 'FAILED', 'CANCELLED'].includes(batch.status)) {
+    // دفعات معاينة استيراد المشتريات في الجدول نفسه وتُؤكَّد من مسارها: قراءة حالتها من هنا لا تُقدّمها
+    if (['PREVIEW', 'PREVIEWED', 'CONFIRMED', 'PARTIALLY_CONFIRMED', 'FAILED', 'CANCELLED'].includes(batch.status)) {
       await client.query('COMMIT');
       return;
     }

@@ -1,4 +1,5 @@
 import {useCallback,useEffect, useId,useMemo,useRef,useState} from 'react';
+import { useTranslation } from 'react-i18next';
 import { useLiveRefresh } from '../lib/liveSync';
 import { fmtDate } from '../lib/dateFormat';
 import {useSearchParams,Link} from 'react-router-dom';
@@ -29,7 +30,7 @@ import {downloadPrintPdf} from '../lib/api/documentPdfApi';
 import {fetchMe,type AuthUser} from '../lib/api/authApi';
 import {canAccessRoute,canViewModule} from '../lib/permissionNav';
 import {BRAND} from '../branding';
-import {buildExcelAoa,buildGroups,CHEQUE_FILTER_OPTIONS,cellText,columnsFor,filtersText,nf,sideWord,summaryCards,visibleColumns,type ColDef,type ReportMode} from '../lib/partyBalancesReportModel';
+import {buildExcelAoa,buildGroups,CHEQUE_FILTER_OPTIONS,cellText,columnsFor,filtersText,nf,sideWord,signWord,summaryCards,visibleColumns,type ColDef,type ReportMode} from '../lib/partyBalancesReportModel';
 import {renderPartyBalancesReportHtml} from '../lib/printing/renderPartyBalancesReport';
 import {DateInput} from '../components/common/DateInput';
 import { listSalesReps, type SalesRepCandidate } from '../lib/api/customersApi';
@@ -46,19 +47,17 @@ import {ColumnCustomizerPopover} from '../components/parties/ColumnCustomizerPop
 import {BranchChequesModal,type ChequeKpiBucket} from '../components/parties/BranchChequesModal';
 import { todayYmd } from '../lib/businessDate';
 
-const T={
-  customers:{title:'أرصدة العملاء',sub:'الرصيد الحقيقي المطابق لكشف الحساب لكل عملة على حدة. مدين = عليه، دائن = له.',owes:'عليه',owed:'له',total1:'إجمالي المستحق لنا على العملاء',total2:'إجمالي المستحق للعملاء علينا',statement:'/customers/statement?customerId=',log:'/customers/log?partyId=',sales:'مبيعات 12 شهراً',party:'العميل',pay:'آخر دفعة منه',promise:'موعد التحصيل',promised:'المبلغ الموعود بتحصيله'},
-  suppliers:{title:'أرصدة الموردين',sub:'الرصيد الحقيقي المطابق لكشف الحساب لكل عملة على حدة. دائن = علينا له، مدين = لنا عنده.',owes:'علينا له',owed:'لنا عنده',total1:'إجمالي المستحق للموردين علينا',total2:'إجمالي المستحق لنا على الموردين',statement:'/suppliers/statement?supplierId=',log:'/suppliers/log?partyId=',sales:'مشتريات 12 شهراً',party:'المورد',pay:'آخر دفعة له',promise:'موعد السداد',promised:'المبلغ الموعود بسداده'},
+const ROUTES={
+  customers:{statement:'/customers/statement?customerId=',log:'/customers/log?partyId='},
+  suppliers:{statement:'/suppliers/statement?supplierId=',log:'/suppliers/log?partyId='},
 } as const;
 
-const SUPPLIER_SIDE_LABELS:Record<string,string>={
-  '':'كل الموردين',
-  creditors:'دائن (المستحق للموردين)',
-  debtors:'مدين (المدفوع زيادة لنا)',
-};
-
 export function PartyBalancesPage({kind}:{kind:BalanceKind}){
-  const L=T[kind];
+  const {t,i18n}=useTranslation('partyBalances');
+  const isAr=!i18n.language.startsWith('tr');
+  /** الأرقام تُكتب من اليسار دائماً وتُحاذى مع بداية السطر بلغة الشاشة. */
+  const numAlign={textAlign:isAr?'right':'left'} as const;
+  const L=ROUTES[kind];
   const radioId = useId();
   const [data,setData]=useState<PartyBalancesResult|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
   const [urlParams]=useSearchParams();
@@ -131,7 +130,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
         });
       }
     }
-    catch(e){setError(e instanceof Error?e.message:'تعذر تحميل الأرصدة');}
+    catch(e){setError(e instanceof Error?e.message:t('loadFailed'));}
     finally{setLoading(false);}
   },[kind,search,currency,onlyBal,onlyAlerts,sort,dir,repId,effectiveSide,effectiveCheque]);
   useEffect(()=>{const h=setTimeout(()=>void load(),250);return ()=>clearTimeout(h);},[load]);
@@ -148,27 +147,28 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
     for(const r of allRows){
       map.set(r.id,{value:r.id,label:r.name,sublabel:r.code||r.phone||null,keywords:[r.code,r.phone]});
     }
-    return [...map.values()].sort((a,b)=>a.label.localeCompare(b.label,'ar'));
-  },[allRows]);
+    return [...map.values()].sort((a,b)=>a.label.localeCompare(b.label,isAr?'ar':'tr'));
+  },[allRows,isAr]);
   const repOptions=useMemo<SearchableFilterOption[]>(()=>[
-    {value:'none',label:'بلا مندوب'},
+    {value:'none',label:t('noRep')},
     ...reps.map(r=>({value:r.id,label:r.full_name,sublabel:null})),
-  ],[reps]);
+  ],[reps,t]);
 
   const currencies=useMemo(()=>[...new Set(rows.flatMap(r=>r.currencies.map(c=>c.currency)))].sort(),[rows]);
-  const allCols=useMemo(()=>columnsFor(kind),[kind]);
-  const cols=useMemo(()=>visibleColumns(kind,mode,colsSel),[kind,mode,colsSel]);
-  const groups=useMemo(()=>buildGroups(kind,rows,cols,{currency:currency||undefined,sort,dir}),[kind,rows,cols,currency,sort,dir]);
+  const allCols=useMemo(()=>columnsFor(kind,t),[kind,t]);
+  const cols=useMemo(()=>visibleColumns(kind,mode,colsSel,t),[kind,mode,colsSel,t]);
+  const groups=useMemo(()=>buildGroups(kind,rows,cols,{currency:currency||undefined,sort,dir},t),[kind,rows,cols,currency,sort,dir,t]);
   const summary=useMemo(()=>(data?.summary??[]).filter(s=>!currency||s.currency===currency),[data,currency]);
-  const scopeLabel=kind==='customers'?(scope!=='all'?scopeOpt.label:undefined):(sideFilter?SUPPLIER_SIDE_LABELS[sideFilter]:undefined);
-  const filterText=filtersText([['العملة',currency||undefined],['النطاق',scopeLabel],['البحث',search.trim()||undefined],['أصحاب الأرصدة غير الصفرية',onlyBal?'نعم':undefined],['التنبيهات فقط',onlyAlerts?'نعم':undefined],['المندوب',repId?(repId==='none'?'بلا مندوب':reps.find(r=>r.id===repId)?.full_name):undefined]]);
+  const scopeLabel=kind==='customers'?(scope!=='all'?t(`scope.${scope}`):undefined):(sideFilter?t(`supplierSide.${sideFilter}`):undefined);
+  const filterText=filtersText([[t('filter.currency'),currency||undefined],[t('filter.scope'),scopeLabel],[t('filter.search'),search.trim()||undefined],[t('filter.nonZero'),onlyBal?t('yes'):undefined],[t('filter.alertsOnly'),onlyAlerts?t('yes'):undefined],[t('filter.rep'),repId?(repId==='none'?t('noRep'):reps.find(r=>r.id===repId)?.full_name):undefined]],t);
+  const title=t(`${kind}.title`);
   const company=me?.companyName??'';
   const dateTxt=fmtDate(new Date());
-  const printHtml=(browserPrint:boolean)=>renderPartyBalancesReportHtml({kind,mode,orientation,title:L.title,company,date:dateTxt,filters:filterText,logoSrc:BRAND.logoInline,cols,groups,summary,browserPrint});
+  const printHtml=(browserPrint:boolean)=>renderPartyBalancesReportHtml({kind,mode,orientation,title,company,date:dateTxt,filters:filterText,logoSrc:BRAND.logoInline,cols,groups,summary,browserPrint,lang:isAr?'ar':'tr',t});
 
   const exportExcel=()=>{
-    const aoa=buildExcelAoa(kind,groups,cols,summary,{title:L.title,company,date:dateTxt,filters:filterText,mode});
-    const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),L.title.slice(0,30));
+    const aoa=buildExcelAoa(kind,groups,cols,summary,{title,company,date:dateTxt,filters:filterText,mode},t);
+    const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),title.slice(0,30));
     XLSX.writeFile(wb,`${kind}-balances-${todayYmd()}.xlsx`);
   };
   const print=()=>{
@@ -177,7 +177,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   };
   const exportPdf=async()=>{
     try{await downloadPrintPdf(printHtml(false),`${kind}-balances-${todayYmd()}`);}
-    catch(e){setError(e instanceof Error?e.message:'تعذر تصدير PDF');}
+    catch(e){setError(e instanceof Error?e.message:t('pdfFailed'));}
   };
 
   const statementRoute=kind==='customers'?'/customers/statement':'/suppliers/statement';
@@ -200,27 +200,27 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
 
   const activeChips=useMemo<ActiveFilterChip[]>(()=>{
     const chips:ActiveFilterChip[]=[];
-    if(search.trim())chips.push({key:'search',label:'البحث',value:search.trim(),onClear:()=>setSearch('')});
+    if(search.trim())chips.push({key:'search',label:t('filter.search'),value:search.trim(),onClear:()=>setSearch('')});
     if(selectedPartyId){
       const p=partyOptions.find(o=>o.value===selectedPartyId);
-      chips.push({key:'party',label:L.party,value:p?.label??selectedPartyId,onClear:()=>setSelectedPartyId('')});
+      chips.push({key:'party',label:t(`${kind}.party`),value:p?.label??selectedPartyId,onClear:()=>setSelectedPartyId('')});
     }
     if(kind==='customers'&&repId){
       const rp=repOptions.find(o=>o.value===repId);
-      chips.push({key:'rep',label:'المندوب',value:rp?.label??repId,onClear:()=>setRepId('')});
+      chips.push({key:'rep',label:t('filter.rep'),value:rp?.label??repId,onClear:()=>setRepId('')});
     }
-    if(currency)chips.push({key:'currency',label:'العملة',value:currency,onClear:()=>setCurrency('')});
+    if(currency)chips.push({key:'currency',label:t('filter.currency'),value:currency,onClear:()=>setCurrency('')});
     if(sideFilter){
-      const lbl=kind==='customers'?(sideFilter==='debtors'?'المدينون (عليه)':'الدائنون (له)'):SUPPLIER_SIDE_LABELS[sideFilter];
-      chips.push({key:'side',label:'الاتجاه',value:lbl,onClear:()=>{setSideFilter('');if(scope==='debtors'||scope==='creditors')setScope('all');}});
+      const lbl=kind==='customers'?(sideFilter==='debtors'?t('customerSide.debtors'):t('customerSide.creditors')):t(`supplierSide.${sideFilter}`);
+      chips.push({key:'side',label:t('filter.side'),value:lbl,onClear:()=>{setSideFilter('');if(scope==='debtors'||scope==='creditors')setScope('all');}});
     }
     if(kind==='customers'&&scope!=='all'&&scope!=='debtors'&&scope!=='creditors'){
-      chips.push({key:'scope',label:'الشيكات',value:scopeOpt.label,onClear:()=>setScope('all')});
+      chips.push({key:'scope',label:t('filter.cheques'),value:t(`scope.${scope}`),onClear:()=>setScope('all')});
     }
-    if(!onlyBal)chips.push({key:'allBal',label:'الأرصدة',value:'شامل الأرصدة الصفرية',onClear:()=>setOnlyBal(true)});
-    if(onlyAlerts)chips.push({key:'alerts',label:'التنبيهات',value:'من عليهم تنبيهات فقط',onClear:()=>setOnlyAlerts(false)});
+    if(!onlyBal)chips.push({key:'allBal',label:t('filter.balances'),value:t('filter.includeZero'),onClear:()=>setOnlyBal(true)});
+    if(onlyAlerts)chips.push({key:'alerts',label:t('filter.alerts'),value:t('filter.withAlerts'),onClear:()=>setOnlyAlerts(false)});
     return chips;
-  },[search,selectedPartyId,partyOptions,L.party,kind,repId,repOptions,currency,sideFilter,scope,scopeOpt.label,onlyBal,onlyAlerts]);
+  },[search,selectedPartyId,partyOptions,t,kind,repId,repOptions,currency,sideFilter,scope,onlyBal,onlyAlerts]);
 
   const advancedActiveCount=[
     sideFilter||(kind==='customers'&&scope!=='all'),
@@ -239,36 +239,36 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   const buildRowActions=(r:PartyBalanceRow,c:PartyBalanceRow['currencies'][number]):RowActionItem[]=>{
     const items:RowActionItem[]=[];
     if(canStatement){
-      items.push({key:'statement',label:'كشف الحساب',icon:<FileText className="h-3.5 w-3.5"/>,to:`${L.statement}${r.id}`,tone:'purple'});
+      items.push({key:'statement',label:t('action.statement'),icon:<FileText className="h-3.5 w-3.5"/>,to:`${L.statement}${r.id}`,tone:'purple'});
     }
     if(canAuditLog){
-      items.push({key:'audit',label:'سجل العمليات',icon:<History className="h-3.5 w-3.5"/>,to:`${L.log}${r.id}`,tone:'default'});
+      items.push({key:'audit',label:t('action.log'),icon:<History className="h-3.5 w-3.5"/>,to:`${L.log}${r.id}`,tone:'default'});
     }
     if(kind==='customers'&&(c.pendingCheques>0||c.returnedCheques>0)){
-      items.push({key:'cheques',label:'تفاصيل الشيكات',icon:<Receipt className="h-3.5 w-3.5"/>,onClick:()=>setChqRow(r),tone:'default'});
+      items.push({key:'cheques',label:t('action.cheques'),icon:<Receipt className="h-3.5 w-3.5"/>,onClick:()=>setChqRow(r),tone:'default'});
     }
-    items.push({key:'followup',label:'المتابعة والحد الائتماني',icon:<ClipboardList className="h-3.5 w-3.5"/>,onClick:()=>setFollow(r),tone:'default'});
-    items.push({key:'share',label:'مشاركة الكشف',icon:<Send className="h-3.5 w-3.5"/>,onClick:()=>setShare(r),tone:'primary'});
+    items.push({key:'followup',label:t('action.followup'),icon:<ClipboardList className="h-3.5 w-3.5"/>,onClick:()=>setFollow(r),tone:'default'});
+    items.push({key:'share',label:t('action.share'),icon:<Send className="h-3.5 w-3.5"/>,onClick:()=>setShare(r),tone:'primary'});
     return items;
   };
 
-  return <div className="space-y-4 pb-24" dir="rtl">
+  return <div className="space-y-4 pb-24">
     <PartyScreenHeader
-      title={L.title}
-      subtitle={L.sub}
-      badges={<span className="inline-flex items-center gap-1 rounded-full border border-[#4C3890]/25 bg-[#f6f3fc] px-2.5 py-0.5 text-[11px] font-bold text-[#4C3890]"><Users className="h-3 w-3"/>{rows.length} {L.party}</span>}
-      infoTitle="آلية احتساب الأرصدة والشيكات والتنبيهات"
+      title={title}
+      subtitle={t(`${kind}.sub`)}
+      badges={<span className="inline-flex items-center gap-1 rounded-full border border-[#54349A]/25 bg-[#F1EDFA] px-2.5 py-0.5 text-xs font-bold text-[#54349A]"><Users className="h-3 w-3"/>{t(`${kind}.count`,{count:rows.length})}</span>}
+      infoTitle={t('info.title')}
       infoButtonTestId="pb-info-btn"
       infoBody={<div className="space-y-2">
-        {data?.note&&<p className="rounded-lg bg-[#f6f3fc] p-2 font-medium text-[#392870]">{data.note}</p>}
-        <p>• تظهر كل عملة بشكل مستقل دون دمج بين العملات.</p>
-        <p>• <span className="font-bold text-rose-700">الأرصدة المدينة باللون الأحمر</span> و<span className="font-bold text-emerald-700">الدائنة باللون الأخضر</span> و<span className="font-bold text-[#4C3890]">صافي الرصيد بالبنفسجي</span>.</p>
-        {kind==='customers'&&<p>• الشيكات المستلمة تُخصم مباشرة من الرصيد الحالي، وتُعرض الشيكات المظهّرة والمتأخرة كأجزاء من إجمالي غير المحصلة دون احتساب مزدوج.</p>}
+        {data?.note&&<p className="rounded-lg bg-[#F1EDFA] p-2 font-medium text-[#54349A]">{t('info.note')}</p>}
+        <p>• {t('info.perCurrency')}</p>
+        <p>• <span className="font-bold text-rose-700">{t('info.debitRed')}</span>{isAr?' و':', '}<span className="font-bold text-emerald-700">{t('info.creditGreen')}</span>{isAr?' و':', '}<span className="font-bold text-[#54349A]">{t('info.netPurple')}</span>.</p>
+        {kind==='customers'&&<p>• {t('info.cheques')}</p>}
       </div>}
       actions={<>
-        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label="نمط العرض">
-          <button type="button" data-testid="pb-view-cards" onClick={()=>setViewMode('cards')} className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition ${effectiveView==='cards'?'bg-[#4C3890] text-white shadow-xs':'text-slate-600 hover:text-slate-900'}`}><LayoutGrid className="h-3.5 w-3.5"/><span className="hidden sm:inline">بطاقات</span></button>
-          <button type="button" data-testid="pb-view-table" onClick={()=>setViewMode('table')} className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition ${effectiveView==='table'?'bg-[#4C3890] text-white shadow-xs':'text-slate-600 hover:text-slate-900'}`}><Table2 className="h-3.5 w-3.5"/><span className="hidden sm:inline">جدول</span></button>
+        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label={t('view.mode')}>
+          <button type="button" data-testid="pb-view-cards" onClick={()=>setViewMode('cards')} className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-bold transition ${effectiveView==='cards'?'bg-[#54349A] text-white shadow-xs':'text-slate-600 hover:text-slate-900'}`}><LayoutGrid className="h-3.5 w-3.5"/><span className="hidden sm:inline">{t('view.cards')}</span></button>
+          <button type="button" data-testid="pb-view-table" onClick={()=>setViewMode('table')} className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-bold transition ${effectiveView==='table'?'bg-[#54349A] text-white shadow-xs':'text-slate-600 hover:text-slate-900'}`}><Table2 className="h-3.5 w-3.5"/><span className="hidden sm:inline">{t('view.table')}</span></button>
         </div>
         <ColumnCustomizerPopover
           columns={allCols.map(c=>({key:c.key,label:c.label,locked:c.key==='serial'||c.key==='name'}))}
@@ -277,33 +277,33 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
           onReset={()=>savePrefs({cols:null})}
           testId="pb-columns-btn"
         />
-        <button type="button" data-testid="pb-settings" onClick={()=>setShowSettings(v=>!v)} className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${showSettings?'border-[#4C3890] bg-[#f4f1fb] text-[#4C3890]':'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}><Settings2 className="h-3.5 w-3.5 text-[#4C3890]"/><span className="hidden sm:inline">إعدادات الطباعة</span></button>
-        <button type="button" onClick={exportExcel} disabled={!groups.length} className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40"><FileSpreadsheet className="h-3.5 w-3.5"/>Excel</button>
-        <button type="button" onClick={print} disabled={!groups.length} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Printer className="h-3.5 w-3.5"/>طباعة</button>
-        <button type="button" onClick={()=>void exportPdf()} disabled={!groups.length} className="inline-flex items-center gap-1.5 rounded-lg border border-[#4C3890]/30 bg-[#f6f3fc] px-2.5 py-1.5 text-xs font-bold text-[#4C3890] hover:bg-[#ede8f9] disabled:opacity-40"><FileText className="h-3.5 w-3.5"/>PDF</button>
-        <button type="button" onClick={()=>void load()} className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C3890] px-2.5 py-1.5 text-xs font-bold text-white hover:bg-[#3f2d7a]"><RefreshCw className={`h-3.5 w-3.5 ${loading?'animate-spin':''}`}/><span className="hidden sm:inline">تحديث</span></button>
+        <button type="button" data-testid="pb-settings" onClick={()=>setShowSettings(v=>!v)} className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 min-h-9 py-1.5 text-[13px] font-bold transition ${showSettings?'border-[#54349A] bg-[#F1EDFA] text-[#54349A]':'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}><Settings2 className="h-3.5 w-3.5 text-[#54349A]"/><span className="hidden sm:inline">{t('printSettings')}</span></button>
+        <button type="button" onClick={exportExcel} disabled={!groups.length} className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 min-h-9 py-1.5 text-[13px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40"><FileSpreadsheet className="h-3.5 w-3.5"/>Excel</button>
+        <button type="button" onClick={print} disabled={!groups.length} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 min-h-9 py-1.5 text-[13px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Printer className="h-3.5 w-3.5"/>{t('print')}</button>
+        <button type="button" onClick={()=>void exportPdf()} disabled={!groups.length} className="inline-flex items-center gap-1.5 rounded-lg border border-[#54349A]/30 bg-[#F1EDFA] px-2.5 min-h-9 py-1.5 text-[13px] font-bold text-[#54349A] hover:bg-[#E6DEF6] disabled:opacity-40"><FileText className="h-3.5 w-3.5"/>PDF</button>
+        <button type="button" onClick={()=>void load()} className="inline-flex items-center gap-1.5 rounded-lg bg-[#54349A] px-2.5 min-h-9 py-1.5 text-[13px] font-bold text-white hover:bg-[#45297F]"><RefreshCw className={`h-3.5 w-3.5 ${loading?'animate-spin':''}`}/><span className="hidden sm:inline">{t('refresh')}</span></button>
       </>}
     />
 
     {showSettings&&<div data-testid="pb-settings-panel" className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-xs shadow-sm">
       <div className="flex flex-wrap items-center gap-4">
-        <div className="flex items-center gap-2 font-bold text-slate-800">وضع العرض والطباعة:
-          <label className="flex items-center gap-1 font-normal"><input type="radio" name={`${radioId}-pbmode`} checked={mode==='compact'} onChange={()=>{savePrefs({mode:'compact',cols:null,orientation:'portrait'});}} className="accent-[#4C3890]"/>مختصر (افتراضي)</label>
-          <label className="flex items-center gap-1 font-normal"><input type="radio" name={`${radioId}-pbmode`} checked={mode==='detailed'} onChange={()=>{savePrefs({mode:'detailed',cols:null,orientation:'landscape'});}} className="accent-[#4C3890]"/>تفصيلي</label></div>
-        <label className="flex items-center gap-2 font-bold text-slate-800">اتجاه الطباعة/PDF:
-          <select value={orientation} onChange={e=>savePrefs({orientation:e.target.value as 'portrait'|'landscape'})} className="rounded-lg border border-slate-200 px-2 py-1 font-normal"><option value="portrait">عمودي</option><option value="landscape">أفقي</option></select></label>
+        <div className="flex items-center gap-2 font-bold text-slate-800">{t('settings.mode')}
+          <label className="flex items-center gap-1 font-normal"><input type="radio" name={`${radioId}-pbmode`} checked={mode==='compact'} onChange={()=>{savePrefs({mode:'compact',cols:null,orientation:'portrait'});}} className="accent-[#54349A]"/>{t('settings.compact')}</label>
+          <label className="flex items-center gap-1 font-normal"><input type="radio" name={`${radioId}-pbmode`} checked={mode==='detailed'} onChange={()=>{savePrefs({mode:'detailed',cols:null,orientation:'landscape'});}} className="accent-[#54349A]"/>{t('settings.detailed')}</label></div>
+        <label className="flex items-center gap-2 font-bold text-slate-800">{t('settings.orientation')}
+          <select value={orientation} onChange={e=>savePrefs({orientation:e.target.value as 'portrait'|'landscape'})} className="rounded-lg border border-slate-200 px-2 py-1 font-normal"><option value="portrait">{t('settings.portrait')}</option><option value="landscape">{t('settings.landscape')}</option></select></label>
       </div>
-      <div><div className="mb-1.5 font-bold text-slate-700">الأعمدة (تنطبق على الشاشة والطباعة وPDF وExcel):</div>
-        <div className="flex flex-wrap gap-x-4 gap-y-1.5">{allCols.filter(c=>c.key!=='serial'&&c.key!=='name').map(c=>{const on=cols.some(x=>x.key===c.key);return <label key={c.key} className="flex items-center gap-1.5"><input type="checkbox" checked={on} onChange={()=>{const cur=cols.map(x=>x.key);const next=on?cur.filter(k=>k!==c.key):[...cur,c.key];savePrefs({cols:next});}} className="accent-[#4C3890]"/>{c.label}</label>;})}</div>
-        <button type="button" className="mt-2 text-xs font-bold text-[#4C3890] underline" onClick={()=>savePrefs({cols:null})}>إعادة الأعمدة الافتراضية للوضع</button>
-        <p className="mt-1 text-[11px] text-slate-400">تُحفظ الإعدادات تلقائياً لحسابك على هذا الجهاز.</p></div>
+      <div><div className="mb-1.5 font-bold text-slate-700">{t('settings.columns')}</div>
+        <div className="flex flex-wrap gap-x-4 gap-y-1.5">{allCols.filter(c=>c.key!=='serial'&&c.key!=='name').map(c=>{const on=cols.some(x=>x.key===c.key);return <label key={c.key} className="flex items-center gap-1.5"><input type="checkbox" checked={on} onChange={()=>{const cur=cols.map(x=>x.key);const next=on?cur.filter(k=>k!==c.key):[...cur,c.key];savePrefs({cols:next});}} className="accent-[#54349A]"/>{c.label}</label>;})}</div>
+        <button type="button" className="mt-2 text-xs font-bold text-[#54349A] underline" onClick={()=>savePrefs({cols:null})}>{t('settings.resetColumns')}</button>
+        <p className="mt-1 text-xs text-slate-400">{t('settings.saved')}</p></div>
     </div>}
 
     {/* البحث والفلاتر الأساسية + قسم الفلاتر المتقدمة القابل للطي */}
     <div className="space-y-2.5 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-sm">
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-12">
-        <div className="lg:col-span-4">
-          <input value={search} onChange={e=>setSearch(e.target.value)} data-testid="pb-search" placeholder="بحث بالاسم أو الكود أو الهاتف أو المندوب…" className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none focus:border-[#4C3890] focus:ring-2 focus:ring-[#4C3890]/20"/>
+        <div className="lg:col-span-3">
+          <input value={search} onChange={e=>setSearch(e.target.value)} data-testid="pb-search" placeholder={t('searchPlaceholder')} className="w-full rounded-lg border border-slate-200 px-3 min-h-9 py-1.5 text-[13px] outline-none focus:border-[#54349A] focus:ring-2 focus:ring-[#54349A]/20"/>
         </div>
         <div className="lg:col-span-3">
           <SearchableFilterSelect
@@ -311,8 +311,8 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
             value={selectedPartyId}
             onChange={setSelectedPartyId}
             options={partyOptions}
-            placeholder={`اختر ${L.party} (كتابة للبحث)…`}
-            allLabel={`كل ${kind==='customers'?'العملاء':'الموردين'}`}
+            placeholder={t(`${kind}.select`)}
+            allLabel={t(`all.${kind}`)}
           />
         </div>
         {kind==='customers'&&<div className="lg:col-span-2">
@@ -321,12 +321,12 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
             value={repId}
             onChange={setRepId}
             options={repOptions}
-            placeholder="مندوب المبيعات…"
-            allLabel="كل المندوبين"
+            placeholder={t('repPlaceholder')}
+            allLabel={t('allReps')}
           />
         </div>}
-        <div className={kind==='customers'?'lg:col-span-1':'lg:col-span-2'}>
-          <select value={currency} onChange={e=>setCurrency(e.target.value)} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-[#4C3890]" aria-label="العملة"><option value="">كل العملات</option>{currencies.map(c=><option key={c} value={c}>{c}</option>)}</select>
+        <div className={kind==='customers'?'lg:col-span-2':'lg:col-span-3'}>
+          <select value={currency} onChange={e=>setCurrency(e.target.value)} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 min-h-9 py-1.5 text-[13px] font-medium text-slate-700 outline-none focus:border-[#54349A]" aria-label={t('filter.currency')}><option value="">{t('allCurrencies')}</option>{currencies.map(c=><option key={c} value={c}>{c}</option>)}</select>
         </div>
         <div className={`flex flex-wrap items-center justify-end gap-1.5 ${kind==='customers'?'lg:col-span-2':'lg:col-span-3'}`}>
           <button
@@ -334,31 +334,31 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
             data-testid="pb-adv-toggle"
             aria-expanded={advOpen}
             onClick={()=>setAdvOpen(v=>!v)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${advOpen||advancedActiveCount>0?'border-[#4C3890]/40 bg-[#f6f3fc] text-[#4C3890]':'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 min-h-9 py-1.5 text-[13px] font-bold transition ${advOpen||advancedActiveCount>0?'border-[#54349A]/40 bg-[#F1EDFA] text-[#54349A]':'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5"/>
-            <span>فلاتر متقدمة</span>
-            {advancedActiveCount>0&&<span className="rounded-full bg-[#4C3890] px-1.5 py-0.5 text-[10px] font-black text-white">{advancedActiveCount}</span>}
+            <span>{t('advanced')}</span>
+            {advancedActiveCount>0&&<span className="rounded-full bg-[#54349A] px-1.5 py-0.5 text-xs font-black text-white">{advancedActiveCount}</span>}
             {advOpen?<ChevronUp className="h-3.5 w-3.5"/>:<ChevronDown className="h-3.5 w-3.5"/>}
           </button>
-          {(activeChips.length>0||sort!=='balance'||dir!=='desc')&&<button type="button" data-testid="pb-reset-filters" onClick={clearAllFilters} className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"><RotateCcw className="h-3.5 w-3.5"/>ضبط ({activeChips.length})</button>}
+          {(activeChips.length>0||sort!=='balance'||dir!=='desc')&&<button type="button" data-testid="pb-reset-filters" onClick={clearAllFilters} className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 min-h-9 py-1.5 text-[13px] font-bold text-rose-700 hover:bg-rose-100"><RotateCcw className="h-3.5 w-3.5"/>{t('reset',{count:activeChips.length})}</button>}
         </div>
       </div>
 
       {advOpen&&<div data-testid="pb-adv-panel" className="grid grid-cols-1 gap-2 border-t border-slate-100 pt-2.5 sm:grid-cols-2 lg:grid-cols-4">
         {kind==='customers'?(
-          <select data-testid="pb-scope" value={scope} onChange={e=>{const v=e.target.value;setScope(v);if(v==='debtors'||v==='creditors')setSideFilter(v);else if(sideFilter)setSideFilter('');}} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium" aria-label="نطاق العرض">{CHEQUE_FILTER_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>
+          <select data-testid="pb-scope" value={scope} onChange={e=>{const v=e.target.value;setScope(v);if(v==='debtors'||v==='creditors')setSideFilter(v);else if(sideFilter)setSideFilter('');}} className="rounded-lg border border-slate-200 bg-white px-2.5 min-h-9 py-1.5 text-[13px] font-medium" aria-label={t('scopeLabel')}>{CHEQUE_FILTER_OPTIONS.map(o=><option key={o.value} value={o.value}>{t(`scope.${o.value}`)}</option>)}</select>
         ):(
-          <select data-testid="pb-scope" value={sideFilter} onChange={e=>setSideFilter(e.target.value as SideFilter|'')} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium" aria-label="نطاق العرض">
-            <option value="">كل الموردين</option>
-            <option value="creditors">دائن (المستحق للموردين)</option>
-            <option value="debtors">مدين (المدفوع زيادة لنا)</option>
+          <select data-testid="pb-scope" value={sideFilter} onChange={e=>setSideFilter(e.target.value as SideFilter|'')} className="rounded-lg border border-slate-200 bg-white px-2.5 min-h-9 py-1.5 text-[13px] font-medium" aria-label={t('scopeLabel')}>
+            <option value="">{t('all.suppliers')}</option>
+            <option value="creditors">{t('supplierSide.creditors')}</option>
+            <option value="debtors">{t('supplierSide.debtors')}</option>
           </select>
         )}
-        <select value={`${sort}:${dir}`} onChange={e=>{const [a,b]=e.target.value.split(':');setSort(a as typeof sort);setDir(b as typeof dir);}} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium" aria-label="فرز"><option value="balance:desc">ترتيب: الأكبر رصيداً</option><option value="balance:asc">ترتيب: الأصغر رصيداً</option><option value="name:asc">ترتيب: الاسم (أ ← ي)</option><option value="lastPayment:desc">ترتيب: أحدث دفعة</option><option value="lastPayment:asc">ترتيب: أقدم دفعة</option><option value="lastOperation:desc">ترتيب: أحدث عملية</option></select>
+        <select value={`${sort}:${dir}`} onChange={e=>{const [a,b]=e.target.value.split(':');setSort(a as typeof sort);setDir(b as typeof dir);}} className="rounded-lg border border-slate-200 bg-white px-2.5 min-h-9 py-1.5 text-[13px] font-medium" aria-label={t('sort.label')}><option value="balance:desc">{t('sort.balanceDesc')}</option><option value="balance:asc">{t('sort.balanceAsc')}</option><option value="name:asc">{t('sort.name')}</option><option value="lastPayment:desc">{t('sort.lastPaymentDesc')}</option><option value="lastPayment:asc">{t('sort.lastPaymentAsc')}</option><option value="lastOperation:desc">{t('sort.lastOperation')}</option></select>
         <div className="flex flex-wrap items-center gap-3 px-1 text-xs font-medium text-slate-700 lg:col-span-2">
-          <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={onlyBal} onChange={e=>setOnlyBal(e.target.checked)} className="accent-[#4C3890]"/>أصحاب الأرصدة غير الصفرية</label>
-          <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={onlyAlerts} onChange={e=>setOnlyAlerts(e.target.checked)} className="accent-[#4C3890]"/>التنبيهات فقط</label>
+          <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={onlyBal} onChange={e=>setOnlyBal(e.target.checked)} className="accent-[#54349A]"/>{t('filter.nonZero')}</label>
+          <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={onlyAlerts} onChange={e=>setOnlyAlerts(e.target.checked)} className="accent-[#54349A]"/>{t('filter.alertsOnly')}</label>
         </div>
       </div>}
     </div>
@@ -367,12 +367,12 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
 
     {error&&<p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-bold text-rose-700">{error}</p>}
 
-    {loading&&!data?<div className="p-8 text-center text-slate-500"><Loader2 className="inline h-5 w-5 animate-spin text-[#4C3890]"/></div>:
-    !groups.length?<p className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-400">لا توجد نتائج مطابقة للفلاتر الحالية.</p>:
+    {loading&&!data?<div className="p-8 text-center text-slate-500"><Loader2 className="inline h-5 w-5 animate-spin text-[#54349A]"/></div>:
+    !groups.length?<p className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-400">{t('empty')}</p>:
     groups.map(g=>{
       const s=summary.find(x=>x.currency===g.currency);
-      const netWord=Math.abs(g.net)<0.005?'':g.net>0?'مدين':'دائن';
-      const allCards=s?summaryCards(kind,s):[];
+      const netWord=signWord(g.net,t);
+      const allCards=s?summaryCards(kind,s,t):[];
       const mainCards=allCards.filter(c=>!CHEQUE_CARD_KEYS.has(c.key)&&c.key!=='potential');
       const potentialCard=allCards.find(c=>c.key==='potential');
       const chequeCards=allCards.filter(c=>CHEQUE_CARD_KEYS.has(c.key));
@@ -380,11 +380,11 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
       return <section key={g.currency} data-testid={`pb-group-${g.currency}`} className="space-y-3 rounded-2xl border border-slate-200/80 bg-white/70 p-3 shadow-xs sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2">
           <div className="flex items-center gap-2">
-            <span className="rounded-lg bg-[#4C3890] px-2.5 py-0.5 font-mono text-xs font-black text-white" dir="ltr">{g.currency}</span>
-            <h2 className="text-base font-black text-slate-900">أرصدة العملة {g.currency}</h2>
-            <span className="text-xs font-semibold text-slate-500">({rowCount} حساب)</span>
+            <span className="rounded-lg bg-[#54349A] px-2.5 py-0.5 text-xs font-black text-white" dir="ltr">{g.currency}</span>
+            <h2 className="text-base font-black text-slate-900">{t('group.title',{currency:g.currency})}</h2>
+            <span className="text-xs font-semibold text-slate-500">{t('group.accounts',{count:rowCount})}</span>
           </div>
-          <span className="text-xs font-bold text-[#4C3890]">صافي المجموعة: <span className="font-mono tabular-nums" dir="ltr">{nf(Math.abs(g.net))}</span> {netWord}</span>
+          <span className="text-xs font-bold text-[#54349A]">{t('group.net')} <span className="tabular-nums" dir="ltr">{nf(Math.abs(g.net))}</span> {netWord}</span>
         </div>
 
         {s&&<>
@@ -423,21 +423,21 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
             />}
           </div>
 
-          {kind==='customers'&&chequeCards.length>0&&<div className="rounded-xl border border-[#4C3890]/20 bg-[#faf8fe] p-2.5">
+          {kind==='customers'&&chequeCards.length>0&&<div className="rounded-xl border border-[#54349A]/20 bg-[#F8F8FA] p-2.5">
             <button
               type="button"
               data-testid="pb-cheques-section-toggle"
               aria-expanded={chequesOpen}
               onClick={()=>setChequesOpen(v=>!v)}
-              className="flex w-full flex-wrap items-center justify-between gap-2 text-right text-xs font-black text-[#4C3890]"
+              className="flex w-full flex-wrap items-center justify-between gap-2 text-start text-xs font-black text-[#54349A]"
             >
               <span className="inline-flex items-center gap-1.5">
                 <Receipt className="h-4 w-4"/>
-                مؤشرات الشيكات والتعرض المالي
-                {!chequesOpen&&<span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-amber-800 border border-amber-200">غير محصلة: {nf(s.pendingCheques)} {g.currency}</span>}
+                {t('cheques.section')}
+                {!chequesOpen&&<span className="rounded-full bg-white px-2 py-0.5 text-xs font-bold text-amber-800 border border-amber-200">{t('cheques.uncollected')} {nf(s.pendingCheques)} {g.currency}</span>}
               </span>
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500">
-                {chequesOpen?'إخفاء الشيكات':'عرض الشيكات'}
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-500">
+                {t(chequesOpen?'cheques.hide':'cheques.show')}
                 {chequesOpen?<ChevronUp className="h-3.5 w-3.5"/>:<ChevronDown className="h-3.5 w-3.5"/>}
               </span>
             </button>
@@ -462,29 +462,29 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
 
         {effectiveView==='table'?(
           <div className="max-h-[70vh] overflow-auto rounded-xl border border-slate-200 bg-white">
-            <table className="w-full min-w-[700px] border-collapse text-right text-xs sm:text-sm">
-              <thead className="sticky top-0 z-10 bg-[#4C3890] text-xs font-bold text-white shadow-xs"><tr><th className="w-12 px-2 py-2.5 text-center">إجراءات</th>{cols.map(c=><th key={c.key} className="whitespace-nowrap px-2.5 py-2.5">{c.label}</th>)}<th className="whitespace-nowrap px-2.5 py-2.5">تنبيه</th></tr></thead>
+            <table className="w-full min-w-[700px] border-collapse text-start text-xs sm:text-sm">
+              <thead className="sticky top-0 z-10 bg-[#54349A] text-xs font-bold text-white shadow-xs"><tr><th className="w-12 px-2 py-2.5 text-center">{t('actions')}</th>{cols.map(c=><th key={c.key} className="text-start whitespace-nowrap px-2.5 py-2.5">{c.label}</th>)}<th className="text-start whitespace-nowrap px-2.5 py-2.5">{t('alert')}</th></tr></thead>
               {g.sections.map(sec=><tbody key={sec.side} data-testid={`pb-sec-${sec.side}`} className="divide-y divide-slate-100">
-                <tr><td colSpan={cols.length+2} className={`px-3 py-1.5 text-center text-xs font-black tracking-wide ${sec.side==='OWES_US'?'bg-rose-50/90 text-rose-900':sec.side==='WE_OWE'?'bg-emerald-50/90 text-emerald-900':'bg-[#f4f1fb] text-[#4C3890]'}`}>{sec.band}</td></tr>
-                {sec.items.map((e,idx)=><tr key={`${e.r.id}|${e.c.currency}`} className="align-middle transition hover:bg-[#f6f3fc]/50">
+                <tr><td colSpan={cols.length+2} className={`px-3 py-1.5 text-center text-xs font-black tracking-wide ${sec.side==='OWES_US'?'bg-rose-50/90 text-rose-900':sec.side==='WE_OWE'?'bg-emerald-50/90 text-emerald-900':'bg-[#F1EDFA] text-[#54349A]'}`}>{sec.band}</td></tr>
+                {sec.items.map((e,idx)=><tr key={`${e.r.id}|${e.c.currency}`} className="align-middle transition hover:bg-[#F1EDFA]/50">
                   <td className="px-2 py-2 text-center"><RowActionsMenu compact buttonTestId={`pb-row-menu-${e.r.id}`} items={buildRowActions(e.r,e.c)}/></td>
                   {cols.map(c=>{
-                    const txt=cellText(c,e,idx+1);
+                    const txt=cellText(c,e,idx+1,t);
                     const zero=c.tone&&c.tone!=='debit'&&isNum(c)&&txt==='0.00';
                     const clickable=kind==='customers'&&chequeCols.has(c.key)&&!zero;
-                    return <td key={c.key} className={`px-2.5 py-2 ${isNum(c)?'whitespace-nowrap font-mono text-xs tabular-nums':''} ${c.key==='name'?'font-bold text-slate-900':''} ${zero?'text-slate-400':toneCls(c,e.c.side)}`} dir={isNum(c)?'ltr':undefined} style={isNum(c)?{textAlign:'right'}:undefined}>
-                      {clickable?<button type="button" data-testid={`pb-cheques-${c.key}`} onClick={()=>setChqRow(e.r)} className="underline decoration-dotted hover:text-[#4C3890]">{txt}</button>:c.key==='name'?(canStatement?<Link to={`${L.statement}${e.r.id}`} className="text-[#4C3890] hover:underline">{txt}</Link>:<span>{txt}</span>):txt}
+                    return <td key={c.key} className={`px-2.5 py-2 ${isNum(c)?'whitespace-nowrap text-xs tabular-nums':''} ${c.key==='name'?'font-bold text-slate-900':''} ${zero?'text-slate-400':toneCls(c,e.c.side)}`} dir={isNum(c)?'ltr':undefined} style={isNum(c)?numAlign:undefined}>
+                      {clickable?<button type="button" data-testid={`pb-cheques-${c.key}`} onClick={()=>setChqRow(e.r)} className="underline decoration-dotted hover:text-[#54349A]">{txt}</button>:c.key==='name'?(canStatement?<Link to={`${L.statement}${e.r.id}`} className="text-[#54349A] hover:underline">{txt}</Link>:<span>{txt}</span>):txt}
                     </td>;})}
-                  <td className="px-2.5 py-2"><div className="flex flex-wrap gap-1 text-[10px] font-bold">{e.r.alerts.promiseOverdue&&<span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-900">تجاوز موعد {kind==='customers'?'التحصيل':'السداد'}</span>}{e.c.limitExceeded&&<span className="rounded-full bg-rose-100 px-2 py-0.5 text-rose-800">تجاوز حد الائتمان</span>}</div></td>
+                  <td className="px-2.5 py-2"><div className="flex flex-wrap gap-1 text-xs font-bold">{e.r.alerts.promiseOverdue&&<span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-900">{t(`${kind}.promiseOverdue`)}</span>}{e.c.limitExceeded&&<span className="rounded-full bg-rose-100 px-2 py-0.5 text-rose-800">{t('limitExceeded')}</span>}</div></td>
                 </tr>)}
                 <tr className="border-t border-slate-200 bg-slate-50 font-black text-slate-900" data-testid={`pb-total-${sec.side}`}>
                   <td/>
                   {cols.map((c,idx)=>{
                     if(idx===0)return <td key={c.key} colSpan={Math.min(2,cols.length)} className="px-2.5 py-2">{sec.subtotalLabel}</td>;
                     if(idx===1&&cols.length>1)return null;
-                    const t=sec.totals[c.key];
-                    const txt=t===undefined?'':c.type==='bal'?`${nf(t)} ${sideWord(sec.side)}`:c.type==='signed'?`${nf(Math.abs(t))} ${t>0?'مدين':t<0?'دائن':''}`:nf(t);
-                    return <td key={c.key} className={`whitespace-nowrap px-2.5 py-2 font-mono text-xs tabular-nums ${t===undefined?'':toneCls(c,sec.side)}`} dir="ltr" style={{textAlign:'right'}}>{txt}</td>;
+                    const total=sec.totals[c.key];
+                    const txt=total===undefined?'':c.type==='bal'?`${nf(total)} ${sideWord(sec.side,t)}`:c.type==='signed'?`${nf(Math.abs(total))} ${signWord(total,t)}`:nf(total);
+                    return <td key={c.key} className={`whitespace-nowrap px-2.5 py-2 text-xs tabular-nums ${total===undefined?'':toneCls(c,sec.side)}`} dir="ltr" style={numAlign}>{txt}</td>;
                   })}
                   <td/>
                 </tr>
@@ -494,53 +494,53 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
         ):(
           <div className="space-y-3" data-testid="pb-mobile-cards">
             {g.sections.map(sec=><div key={sec.side} data-testid={`pb-sec-${sec.side}`} className="space-y-2">
-              <div className={`rounded-lg px-3 py-1.5 text-center text-xs font-black ${sec.side==='OWES_US'?'bg-rose-50 text-rose-900 border border-rose-200':sec.side==='WE_OWE'?'bg-emerald-50 text-emerald-900 border border-emerald-200':'bg-[#f4f1fb] text-[#4C3890] border border-[#4C3890]/20'}`}>{sec.band} ({sec.items.length})</div>
+              <div className={`rounded-lg px-3 py-1.5 text-center text-xs font-black ${sec.side==='OWES_US'?'bg-rose-50 text-rose-900 border border-rose-200':sec.side==='WE_OWE'?'bg-emerald-50 text-emerald-900 border border-emerald-200':'bg-[#F1EDFA] text-[#54349A] border border-[#54349A]/20'}`}>{sec.band} ({sec.items.length})</div>
               {sec.items.map(e=><div key={`${e.r.id}|${e.c.currency}`} data-testid={`pb-mcard-${e.r.id}`} className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {canStatement?<Link to={`${L.statement}${e.r.id}`} className="truncate text-sm font-black text-[#4C3890] hover:underline">{e.r.name}</Link>:<span className="truncate text-sm font-black text-slate-900">{e.r.name}</span>}
-                      {e.r.code&&<span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">{e.r.code}</span>}
+                      {canStatement?<Link to={`${L.statement}${e.r.id}`} className="truncate text-sm font-black text-[#54349A] hover:underline">{e.r.name}</Link>:<span className="truncate text-sm font-black text-slate-900">{e.r.name}</span>}
+                      {e.r.code&&<span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">{e.r.code}</span>}
                     </div>
-                    {e.r.profile?.ownerName&&<div className="mt-0.5 text-[11px] text-slate-500">المسؤول: {e.r.profile.ownerName}</div>}
+                    {e.r.profile?.ownerName&&<div className="mt-0.5 text-xs text-slate-500">{t('owner',{name:e.r.profile.ownerName})}</div>}
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${e.c.side==='OWES_US'?'bg-rose-100 text-rose-800':e.c.side==='WE_OWE'?'bg-emerald-100 text-emerald-800':'bg-slate-100 text-slate-600'}`}>{sideWord(e.c.side)}</span>
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${e.c.side==='OWES_US'?'bg-rose-100 text-rose-800':e.c.side==='WE_OWE'?'bg-emerald-100 text-emerald-800':'bg-slate-100 text-slate-600'}`}>{sideWord(e.c.side,t)||t('band.ZERO')}</span>
                     <RowActionsMenu compact buttonTestId={`pb-row-menu-${e.r.id}`} items={buildRowActions(e.r,e.c)}/>
                   </div>
                 </div>
                 <div className="mt-2.5 grid grid-cols-2 gap-2 rounded-lg bg-slate-50/90 p-2 text-xs">
                   <div>
-                    <div className="text-[10px] font-bold text-slate-500">الرصيد الحالي</div>
-                    <div className={`font-mono text-sm font-black tabular-nums ${e.c.side==='OWES_US'?'text-rose-700':e.c.side==='WE_OWE'?'text-emerald-700':'text-slate-600'}`} dir="ltr" style={{textAlign:'right'}}>{nf(e.c.balance)} {g.currency}</div>
+                    <div className="text-xs font-bold text-slate-500">{t('col.balance')}</div>
+                    <div className={`text-sm font-black tabular-nums ${e.c.side==='OWES_US'?'text-rose-700':e.c.side==='WE_OWE'?'text-emerald-700':'text-slate-600'}`} dir="ltr" style={numAlign}>{nf(e.c.balance)} {g.currency}</div>
                   </div>
                   {kind==='customers'?(
                     <div>
-                      <div className="text-[10px] font-bold text-slate-500">المديونية في حال ارتجاع الشيكات</div>
-                      <div className="font-mono text-sm font-black text-[#4C3890] tabular-nums" dir="ltr" style={{textAlign:'right'}}>{nf(e.c.expectedBalance)} {g.currency}</div>
+                      <div className="text-xs font-bold text-slate-500">{t('col.exposure')}</div>
+                      <div className="text-sm font-black text-[#54349A] tabular-nums" dir="ltr" style={numAlign}>{nf(e.c.expectedBalance)} {g.currency}</div>
                     </div>
                   ):(
                     <div>
-                      <div className="text-[10px] font-bold text-slate-500">{L.pay}</div>
-                      <div className="font-mono text-xs font-bold text-slate-700 tabular-nums" dir="ltr" style={{textAlign:'right'}}>{e.c.lastPaymentAmount?`${nf(e.c.lastPaymentAmount)}`:'—'}</div>
+                      <div className="text-xs font-bold text-slate-500">{t(`${kind}.pay`)}</div>
+                      <div className="text-xs font-bold text-slate-700 tabular-nums" dir="ltr" style={numAlign}>{e.c.lastPaymentAmount?`${nf(e.c.lastPaymentAmount)}`:'—'}</div>
                     </div>
                   )}
                 </div>
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
-                  <span>{L.pay}: <strong className="font-mono text-slate-800">{e.c.lastPaymentDate?fmtDate(e.c.lastPaymentDate):'—'}</strong>{e.c.lastPaymentAmount?` (${nf(e.c.lastPaymentAmount)})`:''}</span>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                  <span>{t(`${kind}.pay`)}: <strong className="text-slate-800">{e.c.lastPaymentDate?fmtDate(e.c.lastPaymentDate):'—'}</strong>{e.c.lastPaymentAmount?` (${nf(e.c.lastPaymentAmount)})`:''}</span>
                   {kind==='customers'&&e.c.pendingCheques>0&&(
                     <button type="button" onClick={()=>setChqRow(e.r)} className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 font-bold text-amber-800">
-                      شيكات قيد التحصيل: <span className="font-mono">{nf(e.c.pendingCheques)}</span>
+                      {t('col.pending')}: <span>{nf(e.c.pendingCheques)}</span>
                     </button>
                   )}
                 </div>
-                {(e.r.alerts.promiseOverdue||e.c.limitExceeded)&&<div className="mt-2 flex flex-wrap gap-1 text-[10px] font-bold">{e.r.alerts.promiseOverdue&&<span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-900">تجاوز موعد {kind==='customers'?'التحصيل':'السداد'}</span>}{e.c.limitExceeded&&<span className="rounded-full bg-rose-100 px-2 py-0.5 text-rose-800">تجاوز حد الائتمان</span>}</div>}
+                {(e.r.alerts.promiseOverdue||e.c.limitExceeded)&&<div className="mt-2 flex flex-wrap gap-1 text-xs font-bold">{e.r.alerts.promiseOverdue&&<span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-900">{t(`${kind}.promiseOverdue`)}</span>}{e.c.limitExceeded&&<span className="rounded-full bg-rose-100 px-2 py-0.5 text-rose-800">{t('limitExceeded')}</span>}</div>}
               </div>)}
             </div>)}
           </div>
         )}
 
-        <div data-testid="pb-net" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#4C3890]/30 bg-[#f6f3fc] px-4 py-2.5 text-base font-black text-[#392870]"><span>صافي الرصيد النهائي ({g.currency})</span><span className="font-mono tabular-nums" dir="ltr">{nf(Math.abs(g.net))} {netWord}</span></div>
+        <div data-testid="pb-net" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#54349A]/30 bg-[#F1EDFA] px-4 py-2.5 text-base font-black text-[#54349A]"><span>{t('netFinal')} ({g.currency})</span><span className="tabular-nums" dir="ltr">{nf(Math.abs(g.net))} {netWord}</span></div>
       </section>;})}
 
     <BranchChequesModal
@@ -563,37 +563,40 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
       }}
     />
     {chqRow&&<PartyChecksModal row={chqRow} me={me} onClose={()=>setChqRow(null)}/>}
-    {follow&&<FollowUp kind={kind} row={follow} L={L} onClose={()=>setFollow(null)} onSaved={()=>{setFollow(null);void load();}}/>}
+    {follow&&<FollowUp kind={kind} row={follow} onClose={()=>setFollow(null)} onSaved={()=>{setFollow(null);void load();}}/>}
     {share&&<StatementShareModal kind={kind==='customers'?'customer':'supplier'} partyId={share.id} partyCode={share.code} partyName={share.name} partyPhone={share.phone} telegramEnabled={share.telegramEnabled} onClose={()=>setShare(null)}/>}
   </div>;
 }
 
 /* ───── تفاصيل شيكات العميل: بحوزتنا / مودعة / مظهّرة / مرتجعة مع روابط الشيك والسندات وكشف الحساب (حسب الصلاحيات) ───── */
-const BUCKET:Record<string,{label:string;cls:string}>={IN_HAND:{label:'بحوزتنا',cls:'bg-orange-100 text-orange-800'},DEPOSITED:{label:'مودع بالبنك',cls:'bg-orange-100 text-orange-800'},ENDORSED:{label:'مظهّر للمورد',cls:'bg-orange-100 text-orange-800'},RETURNED:{label:'مرتجع',cls:'bg-red-100 text-red-800'}};
+const BUCKET_CLS:Record<string,string>={IN_HAND:'bg-orange-100 text-orange-800',DEPOSITED:'bg-orange-100 text-orange-800',ENDORSED:'bg-orange-100 text-orange-800',RETURNED:'bg-red-100 text-red-800'};
 function PartyChecksModal({row,me,onClose}:{row:PartyBalanceRow;me:AuthUser|null;onClose:()=>void}){
+  const {t,i18n}=useTranslation('partyBalances');
+  const numAlign={textAlign:i18n.language.startsWith('tr')?'left':'right'} as const;
   const [list,setList]=useState<PartyChequeRow[]|null>(null),[err,setErr]=useState('');
-  useEffect(()=>{void listPartyCheques(row.id).then(setList).catch(e=>{setErr(e instanceof Error?e.message:'تعذر تحميل الشيكات');setList([]);});},[row]);
+  useEffect(()=>{void listPartyCheques(row.id).then(setList).catch(e=>{setErr(e instanceof Error?e.message:t('partyCheques.loadFailed'));setList([]);});},[row]);
   const canChk=canViewModule(me,'treasury.checks'),canVou=canViewModule(me,'treasury.vouchers');
-  return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-3" role="dialog" aria-modal="true" data-testid="pb-cheques-modal"><div className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl" dir="rtl">
-    <div className="mb-3 flex items-center justify-between"><h3 className="text-lg font-black">شيكات {row.name}</h3><button type="button" onClick={onClose} aria-label="إغلاق"><X className="h-5 w-5"/></button></div>
+  return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-3" role="dialog" aria-modal="true" data-testid="pb-cheques-modal"><div className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
+    <div className="mb-3 flex items-center justify-between"><h3 className="text-lg font-black">{t('partyCheques.title',{name:row.name})}</h3><button type="button" onClick={onClose} aria-label={t('close')}><X className="h-5 w-5"/></button></div>
     {err&&<p role="alert" className="mb-2 rounded bg-rose-50 p-2 text-sm text-rose-700">{err}</p>}
-    {list===null?<Loader2 className="h-5 w-5 animate-spin"/>:!list.length?<p className="text-sm text-slate-500">لا توجد شيكات غير محصلة أو مرتجعة.</p>:
-    <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-right text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="p-2">رقم الشيك</th><th className="p-2">البنك</th><th className="p-2">القيمة</th><th className="p-2">الاستحقاق</th><th className="p-2">الحالة</th><th className="p-2">سند القبض</th><th className="p-2">سند الدفع / المظهّر له</th><th className="p-2">الانتقال</th></tr></thead>
-    <tbody>{list.map(c=>{const b=BUCKET[c.bucket];return <tr key={c.checkId} className="border-t">
-      <td className="p-2 font-mono" dir="ltr">{c.checkNo}</td><td className="p-2">{c.bankName}</td>
-      <td className={`p-2 font-mono ${c.bucket==='RETURNED'?'text-red-700':'text-orange-700'} font-bold`} dir="ltr" style={{textAlign:'right'}}>{nf(c.amount)} {c.currency}</td>
-      <td className={`p-2 whitespace-nowrap ${c.overdue?'font-bold text-red-700':''}`}>{c.dueDate}{c.overdue?' — متأخر':c.dueToday?' — مستحق اليوم':''}</td>
-      <td className="p-2"><span className={`rounded px-1.5 py-0.5 text-xs font-bold ${b.cls}`}>{b.label}</span></td>
-      <td className="p-2">{c.receiptVoucherId?(canVou?<Link to={`/bonds/records/${c.receiptVoucherId}`} className="font-bold text-indigo-700 hover:underline">{c.receiptVoucherNo}</Link>:<span>{c.receiptVoucherNo}</span>):'—'}</td>
-      <td className="p-2 text-xs">{c.paymentVoucherId?(canVou?<Link to={`/bonds/records/${c.paymentVoucherId}`} className="font-bold text-indigo-700 hover:underline">{c.paymentVoucherNo}</Link>:<span>{c.paymentVoucherNo}</span>):'—'}{c.endorsedTo?<div className="text-slate-500">{c.endorsedTo}</div>:null}</td>
-      <td className="p-2">{canChk?<Link to={`/treasury/checks-vault?check=${c.checkId}`} className="rounded border px-2 py-1 text-xs font-bold">فتح الشيك</Link>:<span className="text-xs text-slate-400">—</span>}</td>
-    </tr>;})}</tbody></table></div>}
-    <div className="mt-3 flex justify-end"><Link to={`/customers/statement?customerId=${row.id}`} className="inline-flex items-center gap-1 rounded border px-3 py-1.5 text-sm font-bold"><FileText className="h-4 w-4"/>كشف حساب العميل</Link></div>
+    {list===null?<Loader2 className="h-5 w-5 animate-spin"/>:!list.length?<p className="text-sm text-slate-500">{t('partyCheques.empty')}</p>:
+    <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-start text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="text-start p-2">{t('partyCheques.no')}</th><th className="text-start p-2">{t('partyCheques.bank')}</th><th className="text-start p-2">{t('partyCheques.amount')}</th><th className="text-start p-2">{t('partyCheques.due')}</th><th className="text-start p-2">{t('partyCheques.status')}</th><th className="text-start p-2">{t('partyCheques.receipt')}</th><th className="text-start p-2">{t('partyCheques.payment')}</th><th className="text-start p-2">{t('partyCheques.go')}</th></tr></thead>
+    <tbody>{list.map(c=><tr key={c.checkId} className="border-t">
+      <td className="p-2" dir="ltr">{c.checkNo}</td><td className="p-2">{c.bankName}</td>
+      <td className={`p-2 ${c.bucket==='RETURNED'?'text-red-700':'text-orange-700'} font-bold`} dir="ltr" style={numAlign}>{nf(c.amount)} {c.currency}</td>
+      <td className={`p-2 whitespace-nowrap ${c.overdue?'font-bold text-red-700':''}`}>{c.dueDate}{c.overdue?` — ${t('partyCheques.overdue')}`:c.dueToday?` — ${t('partyCheques.today')}`:''}</td>
+      <td className="p-2"><span className={`rounded px-1.5 py-0.5 text-xs font-bold ${BUCKET_CLS[c.bucket]??''}`}>{t(`bucket.${c.bucket}`)}</span></td>
+      <td className="p-2">{c.receiptVoucherId?(canVou?<Link to={`/bonds/records/${c.receiptVoucherId}`} className="font-bold text-[#54349A] hover:underline">{c.receiptVoucherNo}</Link>:<span>{c.receiptVoucherNo}</span>):'—'}</td>
+      <td className="p-2 text-xs">{c.paymentVoucherId?(canVou?<Link to={`/bonds/records/${c.paymentVoucherId}`} className="font-bold text-[#54349A] hover:underline">{c.paymentVoucherNo}</Link>:<span>{c.paymentVoucherNo}</span>):'—'}{c.endorsedTo?<div className="text-slate-500">{c.endorsedTo}</div>:null}</td>
+      <td className="p-2">{canChk?<Link to={`/treasury/checks-vault?check=${c.checkId}`} className="rounded-[9px] border border-[#D6D3E0] px-2 py-1 text-xs font-bold">{t('partyCheques.open')}</Link>:<span className="text-xs text-slate-400">—</span>}</td>
+    </tr>)}</tbody></table></div>}
+    <div className="mt-3 flex justify-end"><Link to={`/customers/statement?customerId=${row.id}`} className="inline-flex items-center gap-1 rounded-[9px] border border-[#D6D3E0] px-3 py-1.5 text-sm font-bold"><FileText className="h-4 w-4"/>{t('partyCheques.statement')}</Link></div>
   </div></div>;
 }
 
 /* ───── متابعة التحصيل: مسؤول، حد ائتمان اختياري، موعد، مبلغ موعود، ملاحظات ───── */
-function FollowUp({kind,row,L,onClose,onSaved}:{kind:BalanceKind;row:PartyBalanceRow;L:typeof T[BalanceKind];onClose:()=>void;onSaved:()=>void}){
+function FollowUp({kind,row,onClose,onSaved}:{kind:BalanceKind;row:PartyBalanceRow;onClose:()=>void;onSaved:()=>void}){
+  const {t}=useTranslation('partyBalances');
   const p=row.profile;
   const [peers,setPeers]=useState<ChatPeer[]>([]),[notes,setNotes]=useState<PartyNote[]>([]),[note,setNote]=useState(''),[busy,setBusy]=useState(false),[err,setErr]=useState('');
   const [owner,setOwner]=useState(p?.ownerUserId??''),[limit,setLimit]=useState(p?.creditLimit!=null?String(p.creditLimit):''),[limitCcy,setLimitCcy]=useState(p?.creditLimitCurrency??row.currencies[0]?.currency??'USD');
@@ -604,22 +607,22 @@ function FollowUp({kind,row,L,onClose,onSaved}:{kind:BalanceKind;row:PartyBalanc
     try{
       await savePartyProfile(kind,row.id,{ownerUserId:owner||null,creditLimit:limit.trim()?Number(limit):null,creditLimitCurrency:limit.trim()?limitCcy:null,expectedCollectionDate:date||null,promisedAmount:promised.trim()?Number(promised):null,promisedCurrency:promised.trim()?promCcy:null});
       onSaved();
-    }catch(e){setErr(e instanceof Error?e.message:'تعذر الحفظ');}finally{setBusy(false);}
+    }catch(e){setErr(e instanceof Error?e.message:t('follow.saveFailed'));}finally{setBusy(false);}
   };
-  const addNote=async()=>{if(!note.trim())return;setBusy(true);try{await addPartyNote(kind,row.id,note.trim());setNote('');setNotes(await listPartyNotes(kind,row.id));}catch(e){setErr(e instanceof Error?e.message:'تعذر إضافة الملاحظة');}finally{setBusy(false);}};
+  const addNote=async()=>{if(!note.trim())return;setBusy(true);try{await addPartyNote(kind,row.id,note.trim());setNote('');setNotes(await listPartyNotes(kind,row.id));}catch(e){setErr(e instanceof Error?e.message:t('follow.noteFailed'));}finally{setBusy(false);}};
   const ccys=row.currencies.map(c=>c.currency);const opts=[...new Set([...ccys,'USD','EGP','TRY','SYP'])];
-  return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-3" role="dialog" aria-modal="true"><div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl" dir="rtl">
-    <div className="mb-3 flex items-center justify-between"><h3 className="text-lg font-black">متابعة: {row.name}</h3><button type="button" onClick={onClose} aria-label="إغلاق"><X className="h-5 w-5"/></button></div>
+  return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-3" role="dialog" aria-modal="true"><div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
+    <div className="mb-3 flex items-center justify-between"><h3 className="text-lg font-black">{t('follow.title',{name:row.name})}</h3><button type="button" onClick={onClose} aria-label={t('close')}><X className="h-5 w-5"/></button></div>
     {err&&<p role="alert" className="mb-2 rounded bg-rose-50 p-2 text-sm text-rose-700">{err}</p>}
     <div className="grid gap-3 sm:grid-cols-2">
-      <label className="space-y-1 text-sm font-bold sm:col-span-2">مسؤول المتابعة<select value={owner} onChange={e=>setOwner(e.target.value)} className="w-full rounded border p-2 font-normal"><option value="">— بلا مسؤول —</option>{peers.map(x=><option key={x.key} value={x.key}>{x.name}</option>)}</select></label>
-      {kind==='customers'&&<div className="space-y-1 text-sm font-bold sm:col-span-2">حد الائتمان (اختياري)<div className="flex gap-2"><input type="number" min="0" value={limit} onChange={e=>setLimit(e.target.value)} placeholder="بلا حد" className="min-w-0 flex-1 rounded border p-2 font-mono font-normal" dir="ltr"/><select value={limitCcy} onChange={e=>setLimitCcy(e.target.value)} className="rounded border p-2 font-normal">{opts.map(c=><option key={c}>{c}</option>)}</select></div></div>}
-      <label className="space-y-1 text-sm font-bold">{L.promise}<DateInput value={date} onChange={e=>setDate(e.target.value)} className="w-full rounded border p-2 font-normal"/></label>
-      <div className="space-y-1 text-sm font-bold">{L.promised}<div className="flex gap-2"><input type="number" min="0" value={promised} onChange={e=>setPromised(e.target.value)} className="min-w-0 flex-1 rounded border p-2 font-mono font-normal" dir="ltr"/><select value={promCcy} onChange={e=>setPromCcy(e.target.value)} className="rounded border p-2 font-normal">{opts.map(c=><option key={c}>{c}</option>)}</select></div></div>
+      <label className="space-y-1 text-sm font-bold sm:col-span-2">{t('follow.owner')}<select value={owner} onChange={e=>setOwner(e.target.value)} className="w-full rounded-[9px] border border-[#D6D3E0] bg-white p-2 font-normal"><option value="">{t('follow.noOwner')}</option>{peers.map(x=><option key={x.key} value={x.key}>{x.name}</option>)}</select></label>
+      {kind==='customers'&&<div className="space-y-1 text-sm font-bold sm:col-span-2">{t('follow.limit')}<div className="flex gap-2"><input type="number" min="0" value={limit} onChange={e=>setLimit(e.target.value)} placeholder={t('follow.noLimit')} className="min-w-0 flex-1 rounded-[9px] border border-[#D6D3E0] bg-white p-2 font-normal" dir="ltr"/><select value={limitCcy} onChange={e=>setLimitCcy(e.target.value)} className="rounded-[9px] border border-[#D6D3E0] bg-white p-2 font-normal">{opts.map(c=><option key={c}>{c}</option>)}</select></div></div>}
+      <label className="space-y-1 text-sm font-bold">{t(`${kind}.promise`)}<DateInput value={date} onChange={e=>setDate(e.target.value)} className="w-full rounded-[9px] border border-[#D6D3E0] bg-white p-2 font-normal"/></label>
+      <div className="space-y-1 text-sm font-bold">{t(`${kind}.promised`)}<div className="flex gap-2"><input type="number" min="0" value={promised} onChange={e=>setPromised(e.target.value)} className="min-w-0 flex-1 rounded-[9px] border border-[#D6D3E0] bg-white p-2 font-normal" dir="ltr"/><select value={promCcy} onChange={e=>setPromCcy(e.target.value)} className="rounded-[9px] border border-[#D6D3E0] bg-white p-2 font-normal">{opts.map(c=><option key={c}>{c}</option>)}</select></div></div>
     </div>
-    <button type="button" disabled={busy} onClick={()=>void save()} className="mt-4 rounded-lg bg-indigo-600 px-5 py-2 text-sm font-bold text-white disabled:opacity-50">{busy?'جارٍ الحفظ…':'حفظ المتابعة'}</button>
-    <h4 className="mb-2 mt-5 font-black">ملاحظات المتابعة</h4>
-    <div className="flex gap-2"><input value={note} onChange={e=>setNote(e.target.value)} placeholder="أضف ملاحظة (اتصال، وعد، سبب تأخير…)" className="min-w-0 flex-1 rounded border p-2 text-sm"/><button type="button" disabled={busy||!note.trim()} onClick={()=>void addNote()} className="rounded border px-3 py-2 text-sm font-bold disabled:opacity-40">إضافة</button></div>
-    <ul className="mt-3 space-y-2 text-sm">{notes.map(n=><li key={n.id} className="rounded-lg bg-slate-50 p-2"><div className="whitespace-pre-wrap">{n.note}</div><div className="mt-1 text-xs text-slate-400">{n.author??'—'} · {new Date(n.created_at).toLocaleString('en-GB',{dateStyle:'short',timeStyle:'short'})}</div></li>)}{!notes.length&&<li className="text-slate-400">لا ملاحظات بعد.</li>}</ul>
+    <button type="button" disabled={busy} onClick={()=>void save()} className="mt-4 rounded-lg bg-[#54349A] px-5 py-2 text-sm font-bold text-white disabled:opacity-50">{busy?t('follow.saving'):t('follow.save')}</button>
+    <h4 className="mb-2 mt-5 font-black">{t('follow.notes')}</h4>
+    <div className="flex gap-2"><input value={note} onChange={e=>setNote(e.target.value)} placeholder={t('follow.notePlaceholder')} className="min-w-0 flex-1 rounded-[9px] border border-[#D6D3E0] bg-white p-2 text-sm"/><button type="button" disabled={busy||!note.trim()} onClick={()=>void addNote()} className="rounded-[9px] border border-[#D6D3E0] px-3 py-2 text-sm font-bold disabled:opacity-40">{t('follow.add')}</button></div>
+    <ul className="mt-3 space-y-2 text-sm">{notes.map(n=><li key={n.id} className="rounded-lg bg-slate-50 p-2"><div className="whitespace-pre-wrap">{n.note}</div><div className="mt-1 text-xs text-slate-400">{n.author??'—'} · {new Date(n.created_at).toLocaleString('en-GB',{dateStyle:'short',timeStyle:'short'})}</div></li>)}{!notes.length&&<li className="text-slate-400">{t('follow.noNotes')}</li>}</ul>
   </div></div>;
 }

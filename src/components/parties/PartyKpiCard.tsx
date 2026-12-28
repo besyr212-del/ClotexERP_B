@@ -17,10 +17,10 @@ export interface PartyKpiCardProps {
 const TONE_MAP: Record<KpiTone, { base: string; active: string; label: string; value: string; dot: string }> = {
   neutral: {
     base: 'border-slate-200/90 bg-white hover:border-slate-300',
-    active: 'border-[#4C3890] bg-[#f4f1fb] ring-2 ring-[#4C3890]/25',
+    active: 'border-[#54349A] bg-[#F1EDFA] ring-2 ring-[#54349A]/25',
     label: 'text-slate-500',
     value: 'text-slate-900',
-    dot: 'bg-[#4C3890]',
+    dot: 'bg-[#54349A]',
   },
   debit: {
     base: 'border-rose-200/90 bg-rose-50/45 hover:border-rose-300',
@@ -37,18 +37,18 @@ const TONE_MAP: Record<KpiTone, { base: string; active: string; label: string; v
     dot: 'bg-emerald-600',
   },
   net: {
-    base: 'border-[#4C3890]/30 bg-[#f6f3fc] hover:border-[#4C3890]/55',
-    active: 'border-[#4C3890] bg-[#ede8f9] ring-2 ring-[#4C3890]/30',
-    label: 'text-[#4C3890]',
-    value: 'text-[#392870]',
-    dot: 'bg-[#4C3890]',
+    base: 'border-[#54349A]/30 bg-[#F1EDFA] hover:border-[#54349A]/55',
+    active: 'border-[#54349A] bg-[#E6DEF6] ring-2 ring-[#54349A]/30',
+    label: 'text-[#54349A]',
+    value: 'text-[#54349A]',
+    dot: 'bg-[#54349A]',
   },
   purple: {
     base: 'border-purple-200/90 bg-purple-50/50 hover:border-purple-300',
-    active: 'border-[#4C3890] bg-purple-100/70 ring-2 ring-[#4C3890]/25',
-    label: 'text-[#4C3890]',
-    value: 'text-[#392870]',
-    dot: 'bg-[#4C3890]',
+    active: 'border-[#54349A] bg-purple-100/70 ring-2 ring-[#54349A]/25',
+    label: 'text-[#54349A]',
+    value: 'text-[#54349A]',
+    dot: 'bg-[#54349A]',
   },
   pending: {
     base: 'border-amber-200/90 bg-amber-50/55 hover:border-amber-300',
@@ -79,27 +79,25 @@ export const PartyKpiCard: React.FC<PartyKpiCardProps> = ({
 }) => {
   const cls = TONE_MAP[tone] ?? TONE_MAP.neutral;
   const interactive = Boolean(onClick);
-  const common = `group relative flex flex-col justify-between rounded-xl border text-right shadow-sm transition-all ${
+  const common = `group relative flex flex-col justify-between rounded-xl border text-start shadow-sm transition-all ${
     compact ? 'px-3 py-2' : 'px-3.5 py-2.5'
   } ${active ? cls.active : cls.base} ${interactive ? 'cursor-pointer active:scale-[0.99]' : ''}`;
 
   const inner = (
     <>
       <div className="flex items-start justify-between gap-1.5">
-        <span className={`text-[11px] font-bold leading-snug ${cls.label}`}>{label}</span>
+        <span className={`text-xs font-bold leading-snug ${cls.label}`}>{label}</span>
         <div className="flex shrink-0 items-center gap-1">
           {active && <span className={`h-2 w-2 rounded-full ${cls.dot}`} aria-hidden="true" />}
           {icon && <span className={`${cls.label} opacity-75`}>{icon}</span>}
         </div>
       </div>
       <div
-        className={`mt-1 font-mono font-black tracking-tight tabular-nums ${compact ? 'text-base sm:text-lg' : 'text-lg sm:text-xl'} ${cls.value}`}
-        dir="ltr"
-        style={{ textAlign: 'right' }}
+        className={`mt-1 font-black tracking-tight tabular-nums ${compact ? 'text-base sm:text-lg' : 'text-lg sm:text-xl'} ${cls.value}`}
       >
-        {value}
+        <span dir="ltr">{value}</span>
       </div>
-      {hint && <div className="mt-0.5 text-[10px] font-medium text-slate-500">{hint}</div>}
+      {hint && <div className="mt-0.5 text-xs font-medium text-slate-500">{hint}</div>}
     </>
   );
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { matchRank } from '../../lib/searchNormalize';
 
@@ -28,14 +29,15 @@ export const SearchableFilterSelect: React.FC<SearchableFilterSelectProps> = ({
   onChange,
   options,
   placeholder,
-  allLabel = 'الكل',
-  emptyLabel = 'لا توجد نتائج مطابقة',
+  allLabel,
+  emptyLabel,
   disabled = false,
   testId,
   ariaLabel,
   className = '',
   maxVisible = 80,
 }) => {
+  const { t } = useTranslation('partyBalances');
   const selected = useMemo(
     () => options.find((opt) => opt.value === value) ?? null,
     [options, value],
@@ -96,9 +98,9 @@ export const SearchableFilterSelect: React.FC<SearchableFilterSelectProps> = ({
   return (
     <div ref={rootRef} className={`relative ${className}`}>
       <div
-        className={`flex items-center gap-1 rounded-lg border bg-white px-2 py-1.5 text-xs transition ${
+        className={`min-h-9 flex items-center gap-1 rounded-lg border bg-white px-2 py-1.5 text-xs transition ${
           open
-            ? 'border-[#4C3890] ring-2 ring-[#4C3890]/20'
+            ? 'border-[#54349A] ring-2 ring-[#54349A]/20'
             : 'border-slate-200 hover:border-slate-300'
         } ${disabled ? 'cursor-not-allowed bg-slate-50 opacity-60' : ''}`}
       >
@@ -138,7 +140,7 @@ export const SearchableFilterSelect: React.FC<SearchableFilterSelectProps> = ({
               setQuery('');
               setOpen(false);
             }}
-            aria-label={`مسح ${ariaLabel || placeholder}`}
+            aria-label={t('kit.clear', { label: ariaLabel || placeholder })}
             className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-rose-600"
           >
             <X className="h-3.5 w-3.5" />
@@ -156,17 +158,17 @@ export const SearchableFilterSelect: React.FC<SearchableFilterSelectProps> = ({
               return next;
             });
           }}
-          aria-label={`فتح قائمة ${ariaLabel || placeholder}`}
+          aria-label={t('kit.openList', { label: ariaLabel || placeholder })}
           className="rounded p-0.5 text-slate-400 hover:text-slate-700"
         >
-          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180 text-[#4C3890]' : ''}`} />
+          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180 text-[#54349A]' : ''}`} />
         </button>
       </div>
 
       {open && !disabled && (
         <div
           role="listbox"
-          className="absolute right-0 top-full z-[1150] mt-1 max-h-64 w-full min-w-[230px] max-w-[92vw] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl"
+          className="absolute start-0 top-full z-[1150] mt-1 max-h-64 w-full min-w-[230px] max-w-[92vw] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl"
         >
           <button
             type="button"
@@ -177,18 +179,18 @@ export const SearchableFilterSelect: React.FC<SearchableFilterSelectProps> = ({
               setQuery('');
               setOpen(false);
             }}
-            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-right text-xs transition ${
+            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs transition ${
               value === ''
-                ? 'bg-[#f4f1fb] font-bold text-[#4C3890]'
+                ? 'bg-[#F1EDFA] font-bold text-[#54349A]'
                 : 'text-slate-600 hover:bg-slate-50'
             }`}
           >
-            <span>{allLabel}</span>
-            {value === '' && <Check className="h-3.5 w-3.5 shrink-0 text-[#4C3890]" />}
+            <span>{allLabel ?? t('kit.all')}</span>
+            {value === '' && <Check className="h-3.5 w-3.5 shrink-0 text-[#54349A]" />}
           </button>
 
           {visible.length === 0 ? (
-            <div className="px-3 py-3 text-center text-[11px] text-slate-400">{emptyLabel}</div>
+            <div className="px-3 py-3 text-center text-xs text-slate-400">{emptyLabel ?? t('kit.noMatch')}</div>
           ) : (
             visible.map((opt) => {
               const isSelected = opt.value === value;
@@ -203,19 +205,19 @@ export const SearchableFilterSelect: React.FC<SearchableFilterSelectProps> = ({
                     setQuery('');
                     setOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-right text-xs transition ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs transition ${
                     isSelected
-                      ? 'bg-[#f4f1fb] font-bold text-[#4C3890]'
+                      ? 'bg-[#F1EDFA] font-bold text-[#54349A]'
                       : 'text-slate-700 hover:bg-slate-50'
                   }`}
                 >
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-semibold">{opt.label}</div>
                     {opt.sublabel && (
-                      <div className="truncate font-mono text-[10px] text-slate-400">{opt.sublabel}</div>
+                      <div className="truncate text-xs text-slate-400">{opt.sublabel}</div>
                     )}
                   </div>
-                  {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-[#4C3890]" />}
+                  {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-[#54349A]" />}
                 </button>
               );
             })
@@ -225,9 +227,9 @@ export const SearchableFilterSelect: React.FC<SearchableFilterSelectProps> = ({
             <button
               type="button"
               onClick={() => setLimit((n) => n + maxVisible)}
-              className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-[#4C3890] hover:bg-slate-100"
+              className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-bold text-[#54349A] hover:bg-slate-100"
             >
-              عرض المزيد ({ranked.length - limit} متبقية)
+              {t('kit.more', { count: ranked.length - limit })}
             </button>
           )}
         </div>

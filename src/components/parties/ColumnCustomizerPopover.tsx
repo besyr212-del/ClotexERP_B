@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { createPortal } from 'react-dom';
 import { Columns3, RotateCcw, X } from 'lucide-react';
 
@@ -22,9 +23,10 @@ export const ColumnCustomizerPopover: React.FC<ColumnCustomizerPopoverProps> = (
   visibleKeys,
   onChange,
   onReset,
-  buttonLabel = 'الأعمدة',
+  buttonLabel,
   testId = 'column-customizer-btn',
 }) => {
+  const { t } = useTranslation('partyBalances');
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const btnRef = useRef<HTMLButtonElement | null>(null);
@@ -102,13 +104,13 @@ export const ColumnCustomizerPopover: React.FC<ColumnCustomizerPopoverProps> = (
         onClick={() => setOpen((v) => !v)}
         className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
           open
-            ? 'border-[#4C3890] bg-[#f4f1fb] text-[#4C3890]'
+            ? 'border-[#54349A] bg-[#F1EDFA] text-[#54349A]'
             : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
         }`}
       >
-        <Columns3 className="h-3.5 w-3.5 text-[#4C3890]" />
-        <span>{buttonLabel}</span>
-        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+        <Columns3 className="h-3.5 w-3.5 text-[#54349A]" />
+        <span>{buttonLabel ?? t('kit.columns')}</span>
+        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
           {visibleKeys.length}/{columns.length}
         </span>
       </button>
@@ -118,23 +120,23 @@ export const ColumnCustomizerPopover: React.FC<ColumnCustomizerPopoverProps> = (
           <div
             ref={popRef}
             role="dialog"
-            aria-label="تخصيص الأعمدة"
-            dir="rtl"
+            aria-label={t('kit.columnsTitle')}
+           
             style={{ top: `${coords.top}px`, left: `${coords.left}px` }}
             className="fixed z-[1200] w-[264px] rounded-2xl border border-slate-200 bg-white p-3 shadow-2xl"
           >
             <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-2">
-              <span className="text-xs font-black text-[#4C3890]">تخصيص الأعمدة الظاهرة</span>
+              <span className="text-xs font-black text-[#54349A]">{t('kit.columnsVisible')}</span>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                aria-label="إغلاق"
+                aria-label={t('close')}
                 className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
-            <div className="max-h-60 space-y-1 overflow-y-auto pl-1">
+            <div className="max-h-60 space-y-1 overflow-y-auto pe-1">
               {columns.map((col) => {
                 const checked = col.locked || visibleSet.has(col.key);
                 return (
@@ -150,11 +152,11 @@ export const ColumnCustomizerPopover: React.FC<ColumnCustomizerPopoverProps> = (
                         checked={checked}
                         disabled={col.locked}
                         onChange={() => toggleKey(col.key, col.locked)}
-                        className="accent-[#4C3890]"
+                        className="accent-[#54349A]"
                       />
                       <span>{col.label}</span>
                     </span>
-                    {col.locked && <span className="text-[10px] text-slate-400">أساسي</span>}
+                    {col.locked && <span className="text-xs text-slate-400">{t('kit.locked')}</span>}
                   </label>
                 );
               })}
@@ -166,17 +168,17 @@ export const ColumnCustomizerPopover: React.FC<ColumnCustomizerPopoverProps> = (
                   onReset();
                   setOpen(false);
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100"
               >
                 <RotateCcw className="h-3 w-3" />
-                إعادة الافتراضي
+                {t('kit.resetDefault')}
               </button>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="rounded-lg bg-[#4C3890] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#3f2d7a]"
+                className="rounded-lg bg-[#54349A] px-3 py-1 text-xs font-bold text-white hover:bg-[#45297F]"
               >
-                تم
+                {t('kit.done')}
               </button>
             </div>
           </div>,

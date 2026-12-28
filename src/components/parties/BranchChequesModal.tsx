@@ -1,5 +1,6 @@
 import { useWorkspaceTabActive } from '../../lib/workspace/tabContext';
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { ExternalLink, Filter, Loader2, X } from 'lucide-react';
 import type { AuthUser } from '../../lib/api/authApi';
@@ -14,18 +15,11 @@ import { canAccessRoute, canViewModule } from '../../lib/permissionNav';
 
 export type ChequeKpiBucket = 'any' | 'endorsed' | 'overdue' | 'returned';
 
-const BUCKET_TITLES: Record<ChequeKpiBucket, string> = {
-  any: 'الشيكات غير المحصلة (قيد التحصيل + المظهّرة)',
-  endorsed: 'الشيكات المظهّرة للموردين',
-  overdue: 'الشيكات المتأخرة عن الاستحقاق',
-  returned: 'الشيكات المرتجعة',
-};
-
-const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
-  RECEIVED: { label: 'في الحفظة', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
-  DEPOSITED: { label: 'مودع بالبنك', cls: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
-  PAID_OUT: { label: 'مظهّر لمورد', cls: 'bg-purple-50 text-[#4C3890] border-purple-200' },
-  RETURNED: { label: 'مرتجع', cls: 'bg-rose-50 text-rose-800 border-rose-200' },
+const STATUS_CLS: Record<string, string> = {
+  RECEIVED: 'bg-amber-50 text-amber-800 border-amber-200',
+  DEPOSITED: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+  PAID_OUT: 'bg-purple-50 text-[#54349A] border-purple-200',
+  RETURNED: 'bg-rose-50 text-rose-800 border-rose-200',
 };
 
 export interface BranchChequesModalProps {
@@ -52,6 +46,7 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
   onClose,
   onFilterTableByCheque,
 }) => {
+  const { t } = useTranslation('partyBalances');
   const [result, setResult] = useState<BranchChequesResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -74,7 +69,7 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
         if (active) setResult(res);
       })
       .catch((e) => {
-        if (active) setError(e instanceof Error ? e.message : 'تعذر تحميل تفاصيل الشيكات');
+        if (active) setError(e instanceof Error ? e.message : t('branch.loadFailed'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -110,6 +105,11 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
 
   if (!open || !bucket) return null;
 
+  const badgeOf = (status: string) => ({
+    label: status in STATUS_CLS ? t(`branch.${status}`) : status,
+    cls: STATUS_CLS[status] ?? 'bg-slate-100 text-slate-700 border-slate-200',
+  });
+
   const canStatement = canAccessRoute(me, '/customers/statement');
   const canVoucher = canViewModule(me, 'treasury.vouchers') || canAccessRoute(me, '/bonds');
   const canVault = canAccessRoute(me, '/treasury/checks-vault');
@@ -119,19 +119,19 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
       className="fixed inset-0 z-[1200] flex items-center justify-center bg-slate-950/55 p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={BUCKET_TITLES[bucket]}
+      aria-label={t(`branch.${bucket}`)}
       data-testid="branch-cheques-modal"
-      dir="rtl"
+     
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-[#f6f3fc] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-[#F1EDFA] px-4 py-3">
           <div>
-            <h3 className="text-base font-black text-[#4C3890] sm:text-lg">{BUCKET_TITLES[bucket]}</h3>
-            <p className="text-[11px] text-slate-600">
-              الشيكات والأطراف المطابقة للمؤشر والفلاتر الحالية للفرع
+            <h3 className="text-base font-black text-[#54349A] sm:text-lg">{t(`branch.${bucket}`)}</h3>
+            <p className="text-xs text-slate-600">
+              {t('branch.sub')}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -143,16 +143,16 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
                   onFilterTableByCheque(bucket);
                   onClose();
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#4C3890]/30 bg-white px-3 py-1.5 text-xs font-bold text-[#4C3890] hover:bg-[#4C3890] hover:text-white"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#54349A]/30 bg-white px-3 py-1.5 text-xs font-bold text-[#54349A] hover:bg-[#54349A] hover:text-white"
               >
                 <Filter className="h-3.5 w-3.5" />
-                تصفية الجدول بهذه الشيكات
+                {t('branch.apply')}
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              aria-label="إغلاق"
+              aria-label={t('close')}
               className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-slate-800"
             >
               <X className="h-5 w-5" />
@@ -163,16 +163,16 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
         <div className="flex-1 space-y-3 overflow-y-auto p-3 sm:p-4">
           {result && result.totalsByCurrency.length > 0 && (
             <div className="flex flex-wrap items-center gap-2">
-              {result.totalsByCurrency.map((t) => (
+              {result.totalsByCurrency.map((sum) => (
                 <div
-                  key={t.currency}
-                  className="inline-flex items-center gap-2 rounded-xl border border-[#4C3890]/20 bg-[#f6f3fc] px-3 py-1.5 text-xs"
+                  key={sum.currency}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[#54349A]/20 bg-[#F1EDFA] px-3 py-1.5 text-xs"
                 >
-                  <span className="rounded bg-[#4C3890] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
-                    {t.currency}
+                  <span className="rounded bg-[#54349A] px-1.5 py-0.5 text-xs font-bold text-white">
+                    {sum.currency}
                   </span>
-                  <span className="font-bold text-slate-700">{t.count} شيك</span>
-                  <span className="font-mono font-black text-[#4C3890] tabular-nums">{nf(t.amount)}</span>
+                  <span className="font-bold text-slate-700">{t('branch.count', { count: sum.count })}</span>
+                  <span className="font-black text-[#54349A] tabular-nums">{nf(sum.amount)}</span>
                 </div>
               ))}
             </div>
@@ -180,8 +180,8 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
 
           {loading ? (
             <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-500">
-              <Loader2 className="h-5 w-5 animate-spin text-[#4C3890]" />
-              جارٍ تحميل تفاصيل الشيكات…
+              <Loader2 className="h-5 w-5 animate-spin text-[#54349A]" />
+              {t('branch.loading')}
             </div>
           ) : error ? (
             <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-800">
@@ -189,31 +189,28 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
             </div>
           ) : !result || result.rows.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-sm text-slate-400">
-              لا توجد شيكات مطابقة ضمن الفلاتر الحالية.
+              {t('branch.empty')}
             </div>
           ) : (
             <>
               {/* Desktop table */}
               <div className="hidden overflow-x-auto rounded-xl border border-slate-200 md:block">
-                <table className="w-full border-collapse text-right text-xs">
-                  <thead className="sticky top-0 z-10 bg-[#4C3890] text-white">
+                <table className="w-full border-collapse text-start text-xs">
+                  <thead className="sticky top-0 z-10 bg-[#54349A] text-white">
                     <tr>
-                      <th className="px-3 py-2.5 font-bold">العميل</th>
-                      <th className="px-3 py-2.5 font-bold">رقم الشيك</th>
-                      <th className="px-3 py-2.5 font-bold">البنك</th>
-                      <th className="px-3 py-2.5 text-left font-bold">المبلغ</th>
-                      <th className="px-3 py-2.5 font-bold">العملة</th>
-                      <th className="px-3 py-2.5 font-bold">الاستحقاق</th>
-                      <th className="px-3 py-2.5 font-bold">الحالة</th>
-                      <th className="px-3 py-2.5 font-bold">السندات / التظهير</th>
+                      <th className="px-3 py-2.5 text-start font-bold">{t('customers.party')}</th>
+                      <th className="px-3 py-2.5 text-start font-bold">{t('partyCheques.no')}</th>
+                      <th className="px-3 py-2.5 text-start font-bold">{t('partyCheques.bank')}</th>
+                      <th className="px-3 py-2.5 text-end font-bold">{t('branch.amount')}</th>
+                      <th className="px-3 py-2.5 text-start font-bold">{t('filter.currency')}</th>
+                      <th className="px-3 py-2.5 text-start font-bold">{t('partyCheques.due')}</th>
+                      <th className="px-3 py-2.5 text-start font-bold">{t('partyCheques.status')}</th>
+                      <th className="px-3 py-2.5 text-start font-bold">{t('branch.vouchers')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {result.rows.map((r) => {
-                      const badge = STATUS_BADGE[r.status] ?? {
-                        label: r.status,
-                        cls: 'bg-slate-100 text-slate-700 border-slate-200',
-                      };
+                      const badge = badgeOf(r.status);
                       return (
                         <tr key={r.checkId} className="hover:bg-slate-50/80">
                           <td className="px-3 py-2 font-bold text-slate-900">
@@ -221,7 +218,7 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
                               <Link
                                 to={`/customers/statement?customerId=${r.customerId}`}
                                 onClick={onClose}
-                                className="text-[#4C3890] hover:underline"
+                                className="text-[#54349A] hover:underline"
                               >
                                 {r.customerName}
                               </Link>
@@ -229,17 +226,17 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
                               r.customerName
                             )}
                             {r.customerCode && (
-                              <span className="mr-1.5 font-mono text-[10px] font-normal text-slate-400">
+                              <span className="ms-1.5 text-xs font-normal text-slate-400">
                                 {r.customerCode}
                               </span>
                             )}
                           </td>
-                          <td className="px-3 py-2 font-mono font-semibold">
+                          <td className="px-3 py-2 font-semibold">
                             {canVault ? (
                               <Link
                                 to={`/treasury/checks-vault?check=${encodeURIComponent(r.checkNo)}`}
                                 onClick={onClose}
-                                className="inline-flex items-center gap-1 text-indigo-700 hover:underline"
+                                className="inline-flex items-center gap-1 text-[#54349A] hover:underline"
                               >
                                 {r.checkNo}
                                 <ExternalLink className="h-3 w-3 opacity-60" />
@@ -249,44 +246,44 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
                             )}
                           </td>
                           <td className="px-3 py-2 text-slate-700">{r.bankName || '—'}</td>
-                          <td className="px-3 py-2 text-left font-mono font-black text-slate-900 tabular-nums">
+                          <td className="px-3 py-2 text-end font-black text-slate-900 tabular-nums">
                             {nf(r.amount)}
                           </td>
-                          <td className="px-3 py-2 font-mono text-[11px] font-bold text-slate-600">
+                          <td className="px-3 py-2 text-xs font-bold text-slate-600">
                             {r.currency}
                           </td>
-                          <td className="px-3 py-2 font-mono text-[11px] text-slate-700">
+                          <td className="px-3 py-2 text-xs text-slate-700">
                             {fmtDate(r.dueDate)}
                             {r.overdue && (
-                              <span className="mr-1.5 rounded bg-rose-100 px-1.5 py-0.5 font-sans text-[10px] font-bold text-rose-700">
-                                متأخر
+                              <span className="ms-1.5 rounded bg-rose-100 px-1.5 py-0.5 font-sans text-xs font-bold text-rose-700">
+                                {t('branch.late')}
                               </span>
                             )}
                             {r.dueToday && !r.overdue && (
-                              <span className="mr-1.5 rounded bg-amber-100 px-1.5 py-0.5 font-sans text-[10px] font-bold text-amber-800">
-                                اليوم
+                              <span className="ms-1.5 rounded bg-amber-100 px-1.5 py-0.5 font-sans text-xs font-bold text-amber-800">
+                                {t('branch.today')}
                               </span>
                             )}
                           </td>
                           <td className="px-3 py-2">
-                            <span className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}>
+                            <span className={`inline-block rounded-full border px-2 py-0.5 text-xs font-bold ${badge.cls}`}>
                               {badge.label}
                             </span>
                           </td>
-                          <td className="px-3 py-2 text-[11px] text-slate-600">
+                          <td className="px-3 py-2 text-xs text-slate-600">
                             <div className="flex flex-wrap items-center gap-1.5">
                               {r.receiptVoucherNo && (
                                 canVoucher && r.receiptVoucherId ? (
                                   <Link
                                     to={`/bonds/records/${r.receiptVoucherId}`}
                                     onClick={onClose}
-                                    className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-indigo-700 hover:underline"
+                                    className="rounded bg-slate-100 px-1.5 py-0.5 text-[#54349A] hover:underline"
                                   >
-                                    قبض {r.receiptVoucherNo}
+                                    {t('branch.receipt', { no: r.receiptVoucherNo })}
                                   </Link>
                                 ) : (
-                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono">
-                                    قبض {r.receiptVoucherNo}
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5">
+                                    {t('branch.receipt', { no: r.receiptVoucherNo })}
                                   </span>
                                 )
                               )}
@@ -298,12 +295,12 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
                                       <Link
                                         to={`/bonds/records/${r.paymentVoucherId}`}
                                         onClick={onClose}
-                                        className="mr-1 font-mono text-indigo-700 hover:underline"
+                                        className="ms-1 text-[#54349A] hover:underline"
                                       >
                                         ({r.paymentVoucherNo})
                                       </Link>
                                     ) : (
-                                      <span className="mr-1 font-mono">({r.paymentVoucherNo})</span>
+                                      <span className="ms-1">({r.paymentVoucherNo})</span>
                                     )
                                   )}
                                 </span>
@@ -320,10 +317,7 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
               {/* Mobile cards */}
               <div className="space-y-2 md:hidden">
                 {result.rows.map((r) => {
-                  const badge = STATUS_BADGE[r.status] ?? {
-                    label: r.status,
-                    cls: 'bg-slate-100 text-slate-700 border-slate-200',
-                  };
+                  const badge = badgeOf(r.status);
                   return (
                     <div
                       key={r.checkId}
@@ -336,7 +330,7 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
                               <Link
                                 to={`/customers/statement?customerId=${r.customerId}`}
                                 onClick={onClose}
-                                className="text-[#4C3890] hover:underline"
+                                className="text-[#54349A] hover:underline"
                               >
                                 {r.customerName}
                               </Link>
@@ -344,25 +338,25 @@ export const BranchChequesModal: React.FC<BranchChequesModalProps> = ({
                               r.customerName
                             )}
                           </div>
-                          <div className="mt-0.5 font-mono text-[11px] text-slate-500">
-                            شيك #{r.checkNo} {r.bankName ? `· ${r.bankName}` : ''}
+                          <div className="mt-0.5 text-xs text-slate-500">
+                            {t('branch.chequeNo', { no: r.checkNo })} {r.bankName ? `· ${r.bankName}` : ''}
                           </div>
                         </div>
-                        <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}>
+                        <span className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-bold ${badge.cls}`}>
                           {badge.label}
                         </span>
                       </div>
                       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
-                        <span className="font-mono text-sm font-black text-slate-900 tabular-nums">
+                        <span className="text-sm font-black text-slate-900 tabular-nums">
                           {nf(r.amount)} {r.currency}
                         </span>
-                        <span className="font-mono text-[11px] text-slate-600">
-                          استحقاق: {fmtDate(r.dueDate)}
-                          {r.overdue && <span className="mr-1 font-sans font-bold text-rose-700">(متأخر)</span>}
+                        <span className="text-xs text-slate-600">
+                          {t('branch.due', { date: fmtDate(r.dueDate) })}
+                          {r.overdue && <span className="ms-1 font-sans font-bold text-rose-700">({t('branch.late')})</span>}
                         </span>
                       </div>
                       {r.endorsedTo && (
-                        <div className="mt-1 text-[11px] text-purple-800">مظهّر إلى: {r.endorsedTo}</div>
+                        <div className="mt-1 text-xs text-purple-800">{t('branch.endorsedTo', { name: r.endorsedTo })}</div>
                       )}
                     </div>
                   );
