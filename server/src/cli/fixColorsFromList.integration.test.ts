@@ -50,16 +50,17 @@ test('colour fix list: moves listed rolls, swaps cartela and tree codes, refuses
     // GOLDEN: لون موزع على لونين، اسم مكرر بالشجرة، ولون جديد غير موجود بالشجرة
     const g = await item('GOLDEN', '263105');
     const gCode = await node(await node(null, 'GOLDEN'), '263105');
-    const tBrown = await shade(gCode, 'بني', 'V29', 'V60'), tWine = await shade(gCode, 'عنابي', '', 'V29'), tDup = await shade(gCode, 'بني غامق', 'V50');
+    const tBrown = await shade(gCode, 'بني', 'V29', 'V60'), tWine = await shade(gCode, 'عنابي', '', 'V29'), tDup = await shade(gCode, 'بني غامق', 'V50'), tStripe = await shade(gCode, 'منت مقلم', 'V40');
     const brown = await color('بني', 'V29');
-    const rBrown = await rolls(g, brown, 5);
+    const stripe = await color('منت مقلم', 'V40');
+    const rBrown = await rolls(g, brown, 5), rStripe = await rolls(g, stripe, 1);
     let no = 0;
     const label = (title: string, itemId: string, serial: string) => id('INSERT INTO cartela_labels(company_id,title,fabric_item_id,serial_no) VALUES ($1,$2,$3,$4)', [co, title, itemId, serial]);
     const card = (labelId: string, barcode: string, name: string, code: string, colorId: string | null) =>
       id('INSERT INTO cartela_label_colors(company_id,cartela_label_id,color_no,color_code,barcode_code,name_ar,fabric_color_id) VALUES ($1,$2,$3,$4,$5,$6,$7)', [co, labelId, ++no, code, barcode, name, colorId]);
     const uLabel = await label('UDINE', u, '0006'), gLabel = await label('GOLDEN', g, '0026');
     await card(uLabel, '0006-V1', 'بيج', 'V1', beige); await card(uLabel, '0006-V4', 'بيج خامي', 'V4', raw); await card(uLabel, '0006-V2', 'زيتي', 'V2', olive);
-    await card(gLabel, '0026-V60', 'بني', 'V60', brown); await card(gLabel, '0026-V29', 'عنابي', 'V29', null); await card(gLabel, '0026-V4', 'فراني', 'V4', brown);
+    await card(gLabel, '0026-V60', 'بني', 'V60', brown); await card(gLabel, '0026-V29', 'عنابي', 'V29', null); await card(gLabel, '0026-V4', 'فراني', 'V4', brown); await card(gLabel, '0026-V40', 'منت مقلم', 'V40', stripe);
     await q("SET LOCAL app.taxonomy_bulk = 'off'");
 
     const k = (name: string, code: string) => ({ name, code });
@@ -69,15 +70,15 @@ test('colour fix list: moves listed rolls, swaps cartela and tree codes, refuses
         cartela: [{ barcode: '0006-V1', from: k('بيج', 'V1'), to: k('بيج', 'V4') }, { barcode: '0006-V4', from: k('بيج خامي', 'V4'), to: k('بيج خامي', 'V1') }, { barcode: '0006-V2', from: k('زيتي', 'V2'), to: k('زيتي', 'V2') }],
         tree: [{ action: 'SET_CODE', codeNodeId: tBeige.code, color: 'بيج', from: 'V1', to: 'V4' }, { action: 'SET_CODE', codeNodeId: tRaw.code, color: 'بيج خامي', from: 'V30', to: 'V1' }, { action: 'SET_CODE', codeNodeId: tOlive.code, color: 'زيتي', from: 'V4', to: 'V2' }] },
       { itemId: g, label: 'GOLDEN / 263105',
-        rolls: [{ barcodes: rBrown.slice(0, 2), from: k('بني', 'V29'), to: k('بني', 'V34') }, { barcodes: rBrown.slice(2), from: k('بني', 'V29'), to: k('عنابي', 'V29') }],
-        cartela: [{ barcode: '0026-V60', from: k('بني', 'V60'), to: k('بني', 'V34') }, { barcode: '0026-V29', from: k('عنابي', 'V29'), to: k('عنابي', 'V29') }, { barcode: '0026-V4', from: k('فراني', 'V4'), to: k('فراني', 'V4') }],
-        tree: [{ action: 'SET_CODE', codeNodeId: tBrown.code, color: 'بني', from: 'V60', to: 'V34' }, { action: 'SET_CODE', codeNodeId: tWine.code, color: 'عنابي', from: 'V29', to: 'V29' },
+        rolls: [{ barcodes: rBrown.slice(0, 2), from: k('بني', 'V29'), to: k('بني', 'V34') }, { barcodes: rBrown.slice(2), from: k('بني', 'V29'), to: k('عنابي', 'V29') }, { barcodes: rStripe, from: k('منت مقلم', 'V40'), to: k('منت قلم رفيع', 'V40') }],
+        cartela: [{ barcode: '0026-V60', from: k('بني', 'V60'), to: k('بني', 'V34') }, { barcode: '0026-V29', from: k('عنابي', 'V29'), to: k('عنابي', 'V29') }, { barcode: '0026-V4', from: k('فراني', 'V4'), to: k('فراني', 'V4') }, { barcode: '0026-V40', from: k('منت مقلم', 'V40'), to: k('منت قلم رفيع', 'V40') }],
+        tree: [{ action: 'RENAME', colorNodeId: tStripe.color, from: 'منت مقلم', to: 'منت قلم رفيع' }, { action: 'SET_CODE', codeNodeId: tBrown.code, color: 'بني', from: 'V60', to: 'V34' }, { action: 'SET_CODE', codeNodeId: tWine.code, color: 'عنابي', from: 'V29', to: 'V29' },
           { action: 'DEACTIVATE', colorNodeId: tDup.color, color: 'بني غامق' }, { action: 'ADD', color: 'فراني', code: 'V4' }] },
     ] };
     const plan = await planColorFixes(db, d);
     assert.equal(plan.blocked, 0, JSON.stringify(plan.items.map((p) => p.problems)));
-    assert.equal(plan.totals['rolls.TODO'], 10);
-    assert.equal(plan.totals['rolls.meters'], 100);
+    assert.equal(plan.totals['rolls.TODO'], 11);
+    assert.equal(plan.totals['rolls.meters'], 110);
 
     // أي شيء غير متوقع يوقف كل شيء
     const variant = (f: (x: Decisions) => void) => { const x = structuredClone(d); f(x); return x; };
@@ -89,7 +90,28 @@ test('colour fix list: moves listed rolls, swaps cartela and tree codes, refuses
     assert.match(await reasons(variant((x) => { x.items[0].rolls!.splice(1, 1); })), /في الأتواب/, 'توب متروك بكود قديم');
     assert.match(await reasons(variant((x) => { x.items[1].rolls![0].to = k('عنابي', 'V34'); })), /في الأتواب/);
     assert.match(await reasons(variant((x) => { x.items[0].cartela!.splice(1, 1); })), /مكرر داخل الكارتيلة|في الكارتيلة/);
-    assert.match(await reasons(variant((x) => { x.items[0].tree!.push({ action: 'DEACTIVATE', colorNodeId: tDup.color, color: 'بني غامق' }); })), /ليست لوناً لهذه الخامة/);
+    assert.match(await reasons(variant((x) => { x.items[0].tree!.push({ action: 'DEACTIVATE', colorNodeId: tWine.color, color: 'عنابي' }); })), /ليست لوناً لهذه الخامة/);
+    assert.match(await reasons(variant((x) => { x.items[1].rolls!.splice(2, 1); })), /يترك «منت مقلم V40» بلا عقدة|في الأتواب/, 'تغيير اسم مع توب متروك');
+    await assert.rejects(planColorFixes(db, variant((x) => { x.items[1].tree!.push({ action: 'ADD', color: 'فراني', code: 'V4' }); })), /مكرر في الملف/);
+
+    // ملاحظات التدقيق: كل حالة تُزرع وحدها ثم تُلغى
+    const planted = async (setup: () => Promise<unknown>, expected: RegExp, change: (x: Decisions) => void = () => {}) => {
+      await db.query('SAVEPOINT planted'); await q("SET LOCAL app.taxonomy_bulk = 'on'"); await setup(); await q("SET LOCAL app.taxonomy_bulk = 'off'");
+      assert.match(await reasons(variant(change)), expected);
+      await db.query('ROLLBACK TO SAVEPOINT planted');
+    };
+    await planted(() => rolls(u, beige, 1, 'INACTIVE'), /يتعارض مع «بيج V1» في الأتواب/);
+    await planted(async () => rolls(u, await color('بيج', ''), 1), /يتعارض مع «بيج» في الأتواب/);
+    await planted(async () => rolls(u, await id("INSERT INTO fabric_colors(company_id,name_ar,supplier_color_code) VALUES ($1,'بيج',$2)", [co, 'V1']), 1), /يتعارض مع «بيج V1» في الأتواب/);
+    await planted(async () => { await shade(gCode, 'بني', 'V50'); await rolls(g, await color('بني غامق', 'V50'), 1); }, /يترك «بني غامق V50» بلا عقدة: عليه أتواب/);
+    let extra = '';
+    await planted(async () => { extra = (await shade(gCode, 'كموني', 'V70')).color; await shade(gCode, 'كموني', 'V71'); await rolls(g, await color('كموني', 'V70'), 1); }, /يترك «كموني V70» بلا عقدة/,
+      (x) => { x.items[1].tree!.push({ action: 'DEACTIVATE', colorNodeId: extra, color: 'كموني' }); });
+    await planted(async () => {
+      const twin = await id("INSERT INTO fabric_items(company_id,name,internal_code,supplier_code,fabric_stage) VALUES ($1,'UDINE','265900-FIN2','265900','FINISHED')", [co]);
+      await rolls(twin, await color('بيج', 'V1'), 1);
+    }, /يترك «بيج V1» بلا عقدة: عليه خامة أخرى/);
+    await planted(() => q("INSERT INTO fabric_categories(company_id,parent_id,code,name,fabric_stage) VALUES ($1,$2,'V51','V51','RAW')", [co, tDup.color]), /لمرحلة أخرى/);
     await assert.rejects(planColorFixes(db, variant((x) => { x.companyId = randomUUID(); })), /غير موجودة/);
 
     const input = { decisions: d, approval: 'موافق على التصليح', fingerprint: plan.fingerprint, userId: null };
@@ -101,9 +123,26 @@ test('colour fix list: moves listed rolls, swaps cartela and tree codes, refuses
       t: await q('SELECT id,name,code,is_active FROM fabric_categories ORDER BY id'),
       f: await q('SELECT * FROM fabric_colors ORDER BY id'), v: await q('SELECT id,is_active FROM fabric_item_variants ORDER BY id'),
     });
+    // المكتوب قبل التصليح بفراغ زائد يرجع كما كان، وفاتورة الشراء والكارتيلة المتوقفة تظهر كملاحظة
+    await q("SET LOCAL app.taxonomy_bulk = 'on'");
+    await q("UPDATE cartela_label_colors SET name_ar='زيتي ' WHERE barcode_code='0006-V2'");
+    await q("SET LOCAL app.taxonomy_bulk = 'off'");
+    const supplier = await id("INSERT INTO suppliers(company_id,code,name) VALUES ($1,'S','S')", [co]);
+    const invoice = await id("INSERT INTO purchase_invoices(company_id,invoice_no,document_status,supplier_id) VALUES ($1,'PI-77','CONFIRMED',$2)", [co, supplier]);
+    await q("INSERT INTO purchase_invoice_lines(company_id,invoice_id,line_no,fabric_roll_id) SELECT $1,$2,1,id FROM fabric_rolls WHERE barcode=$3", [co, invoice, rBeige[0]]);
+    const noted = await planColorFixes(db, d);
+    assert.equal(noted.blocked, 0);
+    assert.match(noted.items[0].notes.join(), /PI-77/);
+    await db.query('SAVEPOINT paused');
+    await q("UPDATE cartela_labels SET lifecycle='paused', lifecycle_reason='اختبار' WHERE id=$1", [gLabel]);
+    const paused = await planColorFixes(db, variant((x) => { x.items[1].cartela = []; }));
+    assert.equal(paused.blocked, 0);
+    assert.match(paused.items[1].notes.join(), /متوقفة 0026: «بني V60»/);
+    await db.query('ROLLBACK TO SAVEPOINT paused');
+    input.fingerprint = noted.fingerprint;
     const start = await state();
     const r = await applyColorFixes(client, input);
-    assert.deepEqual([r.rolls, r.cartelaColors, r.operations.length], [10, 6, 2]);
+    assert.deepEqual([r.rolls, r.cartelaColors, r.operations.length], [11, 7, 2]);
 
     const colorOf = async (b: string) => { const x = (await q('SELECT f.name_ar, f.color_code FROM fabric_rolls r JOIN fabric_colors f ON f.id=r.color_id WHERE r.barcode=$1', [b]))[0]; return `${x.name_ar} ${x.color_code}`; };
     assert.equal(await colorOf(rBeige[0]), 'بيج V4');
@@ -112,6 +151,7 @@ test('colour fix list: moves listed rolls, swaps cartela and tree codes, refuses
     assert.equal(await colorOf(rOther[0]), 'زيتي V4', 'الخامة الأخرى لا تتأثر');
     assert.equal(await colorOf(rBrown[1]), 'بني V34');
     assert.equal(await colorOf(rBrown[4]), 'عنابي V29');
+    assert.equal(await colorOf(rStripe[0]), 'منت قلم رفيع V40');
     const mismatch = await q(`SELECT c.barcode_code FROM cartela_label_colors c JOIN cartela_labels l ON l.id=c.cartela_label_id JOIN fabric_colors f ON f.id=c.fabric_color_id
       WHERE f.name_ar<>c.name_ar OR f.color_code<>c.color_code
          OR EXISTS (SELECT 1 FROM fabric_rolls r JOIN fabric_colors x ON x.id=r.color_id WHERE r.item_id=l.fabric_item_id AND x.name_ar=c.name_ar AND r.color_id<>c.fabric_color_id)`);

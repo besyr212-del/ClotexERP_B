@@ -35,6 +35,7 @@ export interface ItemDecisions {
   cartela?: Array<{ barcode: string; from: ColorKey; to: ColorKey }>;
   tree?: Array<
     | { action: 'SET_CODE'; codeNodeId: string; color: string; from: string; to: string }
+    | { action: 'RENAME'; colorNodeId: string; from: string; to: string }
     | { action: 'DEACTIVATE'; colorNodeId: string; color: string }
     | { action: 'ADD'; color: string; code: string }>;
 }
@@ -42,12 +43,14 @@ export interface Decisions { companyId: string; items: ItemDecisions[] }
 
 type State = 'TODO' | 'DONE' | 'BLOCKED';
 interface RollsPlan { state: State; from: ColorKey; to: ColorKey; rollIds: string[]; barcodes: string[]; statuses: Record<string, number>; meters: number; kg: number; reason: string | null }
-interface CartelaPlan { state: State; id: string | null; barcode: string; from: ColorKey; to: ColorKey; nameTr: string; linkId: string | null; link: string | null; reason: string | null }
-interface TreePlan { state: State; action: 'SET_CODE' | 'DEACTIVATE' | 'ADD'; color: string; from: string; to: string; nodeIds: string[]; codeNodeId: string | null; colorNodeId: string | null; reason: string | null }
+interface CartelaPlan { state: State; id: string | null; barcode: string; from: ColorKey; to: ColorKey; before: ColorKey; nameTr: string; linkId: string | null; link: string | null; reason: string | null }
+interface TreePlan { state: State; action: 'SET_CODE' | 'RENAME' | 'DEACTIVATE' | 'ADD'; color: string; from: string; to: string; nodeIds: string[]; codeNodeId: string | null; colorNodeId: string | null; reason: string | null }
 interface TargetPlan extends ColorKey { colorId: string | null }
 export interface ItemPlan {
   itemId: string; material: string; itemCode: string; stage: Stage | null;
   rolls: RollsPlan[]; cartela: CartelaPlan[]; tree: TreePlan[]; targets: TargetPlan[]; problems: string[];
+  /** لا توقف التنفيذ لكنها تُعرض: كارتيلات متوقفة وفواتير شراء هذه الأتواب */
+  notes: string[];
 }
 export interface FixPlan { companyId: string; fingerprint: string; items: ItemPlan[]; totals: Record<string, number>; blocked: number }
 
@@ -55,10 +58,12 @@ const show = (k: ColorKey) => `${k.name} ${k.code}`.trim();
 const same = (a: ColorKey, b: ColorKey) => norm(a.name) === norm(b.name) && norm(a.code) === norm(b.code);
 const keyOf = (k: ColorKey) => `${norm(k.name)}|${norm(k.code)}`;
 
-/** تعارض بين زوجين من (اسم، كود): الاسم نفسه بكودين أو الكود نفسه لاسمين. الخالي من الكود لا يدّعي كوداً. */
+/** كود اللون الفعلي كما يقرأه حارس الأتواب في القاعدة: كود اللون، وعند غيابه كود المورد. */
+const codeOf = (code: unknown, supplierCode: unknown) => text(code) || text(supplierCode);
+
+/** تعارض كما يرفضه حارس الأتواب: الاسم نفسه بكود آخر (أو بلا كود)، أو الكود نفسه لاسم آخر. */
 function clash(a: ColorKey, all: ColorKey[]): ColorKey | undefined {
-  if (!norm(a.code)) return undefined;
-  return all.find((b) => norm(b.code) && (norm(a.name) === norm(b.name)) !== (norm(a.code) === norm(b.code)));
+  return all.find((b) => norm(b.name) && (norm(a.name) === norm(b.name)) !== (norm(a.code) === norm(b.code)));
 }
 
 export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
@@ -67,7 +72,8 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
   if (dupItem) throw new Error(`الخامة مكررة في الملف: ${dupItem.label}`);
   const allRolls = d.items.flatMap((x) => (x.rolls ?? []).flatMap((r) => r.barcodes.map(text)));
   const allCards = d.items.flatMap((x) => (x.cartela ?? []).map((c) => text(c.barcode)));
-  for (const list of [allRolls, allCards]) {
+  const allNodes = d.items.flatMap((x) => (x.tree ?? []).map((t) => t.action === 'SET_CODE' ? t.codeNodeId : t.action !== 'ADD' ? t.colorNodeId : `${x.label} — إضافة ${norm(t.color)}`));
+  for (const list of [allRolls, allCards, allNodes]) {
     const dup = list.find((b, i) => list.indexOf(b) !== i);
     if (dup) throw new Error(`مكرر في الملف: ${dup}`);
   }
@@ -78,15 +84,15 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
     if (!head) throw new Error(`الخامة غير موجودة في هذه الشركة: ${it.label}`);
     const itemCode = commercialItemCode(head.internal_code, head.supplier_code);
     const stage: Stage | null = head.fabric_stage === 'RAW' || head.fabric_stage === 'FINISHED' ? head.fabric_stage : null;
-    const p: ItemPlan = { itemId: it.itemId, material: text(head.name), itemCode, stage, rolls: [], cartela: [], tree: [], targets: [], problems: [] };
+    const p: ItemPlan = { itemId: it.itemId, material: text(head.name), itemCode, stage, rolls: [], cartela: [], tree: [], targets: [], problems: [], notes: [] };
     if (norm(it.label) !== norm(`${p.material} / ${itemCode}`)) p.problems.push(`اسم الخامة في الملف «${it.label}» يخالف النظام «${p.material} / ${itemCode}»`);
     if (head.is_active === false) p.problems.push('الخامة معطّلة');
 
     const stock = (await db.query(
-      `SELECT r.id, r.barcode, r.color_id, r.status, r.entry_basis, r.length_m::float8 AS qty, f.name_ar, f.name_tr, f.color_code, f.is_active, f.company_id
+      `SELECT r.id, r.barcode, r.color_id, r.status, r.entry_basis, r.length_m::float8 AS qty, r.purchase_invoice_id, f.name_ar, f.name_tr, f.color_code, f.supplier_color_code, f.is_active, f.company_id
          FROM fabric_rolls r LEFT JOIN fabric_colors f ON f.id=r.color_id
         WHERE r.company_id=$1 AND r.item_id=$2 ORDER BY r.barcode, r.id`, [d.companyId, it.itemId])).rows
-      .map((r) => ({ ...r, key: { name: text(r.name_ar) || text(r.name_tr), code: text(r.color_code) } as ColorKey }));
+      .map((r) => ({ ...r, key: { name: text(r.name_ar) || text(r.name_tr), code: codeOf(r.color_code, r.supplier_color_code) } as ColorKey }));
     for (const g of it.rolls ?? []) {
       const barcodes = g.barcodes.map(text), rows = stock.filter((r) => barcodes.includes(r.barcode));
       const r: RollsPlan = { state: 'TODO', from: g.from, to: g.to, rollIds: rows.map((x) => x.id), barcodes, statuses: {}, meters: 0, kg: 0, reason: null };
@@ -106,21 +112,22 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
       p.rolls.push(r);
     }
     const moved = new Map(p.rolls.flatMap((r) => r.state === 'BLOCKED' ? [] : r.rollIds.map((id) => [id, r.to] as const)));
-    const finalStock = stock.filter((r) => r.status !== 'INACTIVE' && r.color_id).map((r) => ({ ...r, final: moved.get(r.id) ?? r.key }));
+    const finalStock = stock.filter((r) => r.color_id).map((r) => ({ ...r, final: moved.get(r.id) ?? r.key }));
 
-    const cards = (await db.query(
-      `SELECT c.id, c.cartela_label_id, c.barcode_code, c.name_ar, c.name_tr, c.color_code, c.fabric_color_id, f.name_ar AS link_name, f.color_code AS link_code,
+    const labelColors = (await db.query(
+      `SELECT c.id, c.cartela_label_id, c.barcode_code, c.name_ar, c.name_tr, c.color_code, c.fabric_color_id, f.name_ar AS link_name, COALESCE(NULLIF(btrim(f.color_code),''), f.supplier_color_code) AS link_code, l.lifecycle, l.serial_no,
               (EXISTS (SELECT 1 FROM cartela_label_colors t WHERE t.company_id=c.company_id AND t.replacement_color_id=c.id)
                 OR EXISTS (SELECT 1 FROM cartela_recovered_tokens t WHERE t.company_id=c.company_id AND t.color_id=c.id)) AS is_target
          FROM cartela_label_colors c
-         JOIN cartela_labels l ON l.id=c.cartela_label_id AND l.company_id=c.company_id AND l.lifecycle='active'
+         JOIN cartela_labels l ON l.id=c.cartela_label_id AND l.company_id=c.company_id AND l.lifecycle IN ('active','paused')
          LEFT JOIN fabric_colors f ON f.id=c.fabric_color_id
         WHERE c.company_id=$1 AND l.fabric_item_id=$2 ORDER BY c.barcode_code`, [d.companyId, it.itemId])).rows;
+    const cards = labelColors.filter((c) => c.lifecycle === 'active');
     for (const g of it.cartela ?? []) {
       const c = cards.find((x) => x.barcode_code === text(g.barcode));
       const now: ColorKey = { name: text(c?.name_ar), code: text(c?.color_code) };
       const link: ColorKey | null = c?.fabric_color_id ? { name: text(c.link_name), code: text(c.link_code) } : null;
-      const r: CartelaPlan = { state: 'TODO', id: c?.id ?? null, barcode: text(g.barcode), from: g.from, to: g.to, nameTr: text(c?.name_tr), linkId: c?.fabric_color_id ?? null, link: link && show(link), reason: null };
+      const r: CartelaPlan = { state: 'TODO', id: c?.id ?? null, barcode: text(g.barcode), from: g.from, to: g.to, before: { name: String(c?.name_ar ?? ''), code: String(c?.color_code ?? '') }, nameTr: text(c?.name_tr), linkId: c?.fabric_color_id ?? null, link: link && show(link), reason: null };
       const block = (reason: string) => { r.state = 'BLOCKED'; r.reason = reason; };
       if (!c) block('لا توجد كارتيلة فعّالة لهذه الخامة بهذا الباركود');
       else if (isNoCommercialCode(g.to.code, [g.to.name]) || !text(g.to.name)) block('لون أو كود ناقص في الملف');
@@ -140,7 +147,7 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
     const colorNodes = codeNodes.flatMap((n) => kids(n.id));
     if (codeNodes.length !== 1) p.problems.push(codeNodes.length ? 'كود الخامة مكرر في الشجرة' : 'كود الخامة غير موجود في الشجرة');
     for (const g of it.tree ?? []) {
-      const r: TreePlan = { state: 'TODO', action: g.action, color: text(g.color), from: '', to: '', nodeIds: [], codeNodeId: null, colorNodeId: null, reason: null };
+      const r: TreePlan = { state: 'TODO', action: g.action, color: text(g.action === 'RENAME' ? g.from : g.color), from: '', to: '', nodeIds: [], codeNodeId: null, colorNodeId: null, reason: null };
       const block = (reason: string) => { r.state = 'BLOCKED'; r.reason = reason; };
       if (g.action === 'SET_CODE') {
         const n = nodes.find((x) => x.id === g.codeNodeId), parent = n && colorNodes.find((x) => x.id === n.parent_id);
@@ -148,13 +155,23 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
         if (!n || !parent || !n.is_active || !parent.is_active || norm(parent.name) !== norm(g.color)) block('العقدة ليست كوداً فعّالاً لهذا اللون في هذه الخامة');
         else if (norm(n.code) === norm(g.to) && norm(n.name) === norm(g.to)) r.state = 'DONE';
         else if (norm(n.code) !== norm(g.from)) block(`كود الشجرة الآن «${text(n.code) || '—'}» وليس «${text(g.from) || '—'}»`);
+      } else if (g.action === 'RENAME') {
+        const n = colorNodes.find((x) => x.id === g.colorNodeId);
+        Object.assign(r, { from: text(g.from), to: text(g.to), nodeIds: [g.colorNodeId] });
+        if (!n || !n.is_active || !text(g.to)) block('العقدة ليست لوناً فعّالاً لهذه الخامة');
+        else if (norm(n.name) === norm(g.to)) r.state = 'DONE';
+        else if (norm(n.name) !== norm(g.from)) block(`اسم اللون في الشجرة الآن «${text(n.name)}» وليس «${text(g.from)}»`);
+        else if (colorNodes.some((x) => x.is_active && norm(x.name) === norm(g.to))) block(`اللون «${text(g.to)}» موجود في الشجرة`);
+        else if (nodes.some((x) => x.parent_id === n.id && x.is_active && !fits(x))) block('تحت اللون كود لمرحلة أخرى (خام/جاهز)');
       } else if (g.action === 'DEACTIVATE') {
         const n = colorNodes.find((x) => x.id === g.colorNodeId);
         if (!n || norm(n.name) !== norm(g.color)) block('العقدة ليست لوناً لهذه الخامة');
         else {
-          r.from = kids(n.id).filter((x) => x.is_active).map((x) => text(x.code) || text(x.name)).join('، ');
-          r.nodeIds = [n, ...kids(n.id)].filter((x) => x.is_active).map((x) => x.id);
-          if (!n.is_active) r.state = 'DONE';
+          const children = nodes.filter((x) => x.parent_id === n.id && x.is_active);
+          r.from = children.map((x) => text(x.code) || text(x.name)).join('، ');
+          r.nodeIds = [n, ...children].filter((x) => x.is_active).map((x) => x.id);
+          if (children.some((x) => !fits(x))) block('تحت اللون كود لمرحلة أخرى (خام/جاهز)');
+          else if (!n.is_active && !children.length) r.state = 'DONE';
         }
       } else {
         r.to = text(g.code);
@@ -169,16 +186,18 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
     // الشجرة بعد التصليح: (لون، كود) لكل عقدة تبقى فعّالة
     const off = new Set(p.tree.flatMap((t) => t.action === 'DEACTIVATE' && t.state !== 'BLOCKED' ? t.nodeIds : []));
     const setTo = new Map(p.tree.flatMap((t) => t.action === 'SET_CODE' && t.state !== 'BLOCKED' ? [[t.nodeIds[0], t.to] as const] : []));
+    const renamed = new Map(p.tree.flatMap((t) => t.action === 'RENAME' && t.state !== 'BLOCKED' ? [[t.nodeIds[0], t.to] as const] : []));
     const finalTree: ColorKey[] = [
       ...colorNodes.filter((n) => n.is_active && !off.has(n.id)).flatMap((n) => kids(n.id).filter((k) => k.is_active && !off.has(k.id))
-        .map((k) => ({ name: text(n.name), code: setTo.get(k.id) ?? (text(k.code) || text(k.name)) }))),
+        .map((k) => ({ name: renamed.get(n.id) ?? text(n.name), code: setTo.get(k.id) ?? (text(k.code) || text(k.name)) }))),
       ...p.tree.flatMap((t) => t.action === 'ADD' && t.state === 'TODO' ? [{ name: t.color, code: t.to }] : []),
     ];
 
     // فحص الحالة النهائية
     const changed = [...p.rolls.map((r) => r.to), ...p.cartela.map((c) => c.to)];
     const keys = [...new Map(changed.map((k) => [keyOf(k), k])).values()];
-    const touched = [...keys, ...p.tree.flatMap((t) => t.action === 'DEACTIVATE' ? [] : [{ name: t.color, code: t.to }])];
+    const touched = [...keys, ...p.tree.flatMap((t) => t.action === 'SET_CODE' || t.action === 'ADD' ? [{ name: t.color, code: t.to }]
+      : t.action === 'RENAME' ? finalTree.filter((k) => norm(k.name) === norm(t.to)) : [])];
     const problem = (m: string) => { if (!p.problems.includes(m)) p.problems.push(m); };
     for (const k of touched) {
       for (const [where, list] of [['الأتواب', finalStock.map((r) => r.final)], ['الكارتيلة', finalCards.map((c) => c.final)], ['الشجرة', finalTree]] as const) {
@@ -187,10 +206,30 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
       }
       if (!finalTree.some((t) => same(t, k))) problem(`«${show(k)}» غير موجود في الشجرة بعد التصليح`);
     }
-    for (const t of p.tree) if (t.action === 'DEACTIVATE' && !finalTree.some((k) => norm(k.name) === norm(t.color))) {
-      const used = finalStock.some((r) => norm(r.final.name) === norm(t.color)) ? 'أتواب' : finalCards.some((c) => norm(c.final.name) === norm(t.color)) ? 'كارتيلة' : '';
-      if (used) problem(`عقدة «${t.color}» المطلوب تعطيلها عليها ${used}`);
+    // كل توب أو لون كارتيلة يحمل اسم لون تتغير عقدته يجب أن يبقى (اسمه + كوده) في الشجرة، ومعه الخامات الأخرى التي تقرأ الفرع نفسه
+    const siblingIds = (await db.query('SELECT id, name, internal_code, supplier_code, fabric_stage FROM fabric_items WHERE company_id=$1 AND id<>$2 AND lower(btrim(name))=lower(btrim($3))', [d.companyId, it.itemId, head.name])).rows
+      .filter((x) => norm(commercialItemCode(x.internal_code, x.supplier_code)) === norm(itemCode) && (!stage || !x.fabric_stage || x.fabric_stage === stage)).map((x) => x.id as string);
+    const siblings = p.tree.length && siblingIds.length ? (await db.query(
+      `SELECT f.name_ar, f.name_tr, f.color_code, f.supplier_color_code FROM fabric_rolls r JOIN fabric_colors f ON f.id=r.color_id WHERE r.company_id=$1 AND r.item_id = ANY($2::uuid[])
+       UNION SELECT c.name_ar, c.name_tr, c.color_code, NULL FROM cartela_label_colors c JOIN cartela_labels l ON l.id=c.cartela_label_id AND l.company_id=c.company_id AND l.lifecycle='active' WHERE c.company_id=$1 AND l.fabric_item_id = ANY($2::uuid[])
+       ORDER BY 1,2,3,4`, [d.companyId, siblingIds])).rows.map((x) => ({ name: text(x.name_ar) || text(x.name_tr), code: codeOf(x.color_code, x.supplier_color_code) })) : [];
+    const users: Array<[string, ColorKey[]]> = [['أتواب', finalStock.map((r) => r.final)], ['كارتيلة', finalCards.map((c) => c.final)], ['خامة أخرى بنفس الاسم والكود', siblings]];
+    for (const t of p.tree) for (const [where, list] of users) {
+      const lost = list.find((k) => norm(k.name) === norm(t.color) && norm(k.code) && !finalTree.some((x) => same(x, k)))
+        ?? ((t.action === 'DEACTIVATE' || t.action === 'RENAME') && !finalTree.some((x) => norm(x.name) === norm(t.color)) ? list.find((k) => norm(k.name) === norm(t.color)) : undefined);
+      if (lost) problem(`تعديل «${t.color}» في الشجرة يترك «${show(lost)}» بلا عقدة: عليه ${where}`);
     }
+    for (const c of labelColors) if (c.lifecycle === 'paused') {
+      const k = { name: text(c.name_ar), code: text(c.color_code) };
+      if (touched.some((t) => clash(t, [k]))) p.notes.push(`كارتيلة متوقفة ${c.serial_no}: «${show(k)}» يخالف الألوان بعد التصليح`);
+    }
+    // إعادة حفظ فاتورة شراء مؤكدة تعيد لون سطرها القديم إلى التوب
+    const movedIds = new Set(p.rolls.flatMap((r) => r.rollIds));
+    const invoices = (await db.query(
+      `SELECT i.invoice_no FROM purchase_invoices i
+        WHERE i.company_id=$1 AND i.document_status<>'VOIDED' AND (i.id = ANY($2::uuid[]) OR EXISTS (SELECT 1 FROM purchase_invoice_lines l WHERE l.invoice_id=i.id AND l.fabric_roll_id = ANY($3::uuid[])))
+        ORDER BY 1`, [d.companyId, stock.filter((r) => movedIds.has(r.id) && r.purchase_invoice_id).map((r) => r.purchase_invoice_id), [...movedIds]])).rows;
+    if (invoices.length) p.notes.push(`فواتير شراء هذه الأتواب (لا تُعدَّل لأن حفظها يعيد اللون القديم): ${invoices.map((i) => i.invoice_no).join('، ')}`);
     for (const labelId of new Set(finalCards.map((c) => c.cartela_label_id))) {
       const codes = finalCards.filter((c) => c.cartela_label_id === labelId).map((c) => text(c.final.code));
       const dup = codes.find((c, i) => codes.indexOf(c) !== i);
@@ -201,7 +240,7 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
     const need = [...p.rolls.filter((r) => r.state === 'TODO').map((r) => r.to), ...p.cartela.filter((c) => c.state === 'TODO').map((c) => c.to)];
     for (const k of new Map(need.map((x) => [keyOf(x), x])).values()) {
       const counts = new Map<string, number>();
-      for (const r of stock) if (r.color_id && r.status !== 'INACTIVE' && r.is_active && r.company_id === d.companyId && same(r.key, k)) counts.set(r.color_id, (counts.get(r.color_id) ?? 0) + 1);
+      for (const r of stock) if (r.color_id && r.is_active && r.company_id === d.companyId && same(r.key, k)) counts.set(r.color_id, (counts.get(r.color_id) ?? 0) + 1);
       const best = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
       p.targets.push({ name: k.name, code: k.code, colorId: best?.[0] ?? null });
     }
@@ -283,10 +322,10 @@ export async function applyColorFixes(client: pg.PoolClient, o: { decisions: Dec
         }
         const rows = (await client.query('SELECT id, name, code FROM fabric_categories WHERE company_id=$1 AND id = ANY($2::uuid[])', [d.companyId, t.nodeIds])).rows;
         for (const n of rows) {
-          const [was, now] = t.action === 'SET_CODE' ? [{ name: n.name, code: n.code }, { name: t.to, code: t.to }] : [{ is_active: true }, { is_active: false }];
-          await client.query(t.action === 'SET_CODE'
-            ? 'UPDATE fabric_categories SET name=$3, code=$3, updated_at=now() WHERE id=$1 AND company_id=$2'
-            : 'UPDATE fabric_categories SET is_active=false, updated_at=now() WHERE id=$1 AND company_id=$2', t.action === 'SET_CODE' ? [n.id, d.companyId, t.to] : [n.id, d.companyId]);
+          const [was, now, set, params] = t.action === 'SET_CODE' ? [{ name: n.name, code: n.code }, { name: t.to, code: t.to }, 'name=$3, code=$3', [t.to]]
+            : t.action === 'RENAME' ? [{ name: n.name }, { name: t.to }, 'name=$3', [t.to]]
+              : [{ is_active: true }, { is_active: false }, 'is_active=false', []];
+          await client.query(`UPDATE fabric_categories SET ${set}, updated_at=now() WHERE id=$1 AND company_id=$2`, [n.id, d.companyId, ...params]);
           await logChange(client as never, definitionOp, 'category', n.id, was, now);
         }
       }
@@ -314,7 +353,7 @@ export async function applyColorFixes(client: pg.PoolClient, o: { decisions: Dec
         for (const c of cards) {
           const to = colorIds.get(keyOf(c.to))!;
           await client.query('UPDATE cartela_label_colors SET name_ar=$3, color_code=$4, fabric_color_id=$5, updated_at=now() WHERE id=$1 AND company_id=$2', [c.id, d.companyId, c.to.name, c.to.code, to]);
-          cartelaChanges.push({ id: c.id, before: { name_ar: c.from.name, color_code: c.from.code, fabric_color_id: c.linkId }, after: { name_ar: c.to.name, color_code: c.to.code, fabric_color_id: to } });
+          cartelaChanges.push({ id: c.id, before: { name_ar: c.before.name, color_code: c.before.code, fabric_color_id: c.linkId }, after: { name_ar: c.to.name, color_code: c.to.code, fabric_color_id: to } });
         }
       });
       // التعريفات تُتراجَع أخيراً: الأتواب ترجع أولاً فيتحرر سجل اللون الجديد
@@ -352,7 +391,11 @@ async function main() {
   try {
     if (process.argv.includes('--apply')) {
       const result = await applyColorFixes(client, { decisions, approval: arg('approval') ?? '', fingerprint: arg('fingerprint') ?? '', userId: arg('user-id') ?? null });
-      console.log(JSON.stringify({ mode: 'apply', ...result }, null, 2));
+      // توب حفظه موظف بالكود القديم أثناء التنفيذ لا يُرى داخله: تكشفه معاينة بعد الحفظ
+      const after = await planColorFixes(client, decisions);
+      const left = after.items.filter((p) => p.problems.length || [...p.rolls, ...p.cartela, ...p.tree].some((x) => x.state !== 'DONE'))
+        .map((p) => ({ item: `${p.material} / ${p.itemCode}`, problems: p.problems, entries: [...p.rolls, ...p.cartela, ...p.tree].filter((x) => x.state !== 'DONE') }));
+      console.log(JSON.stringify({ mode: 'apply', ...result, checkedAfterCommit: { totals: after.totals, clean: !left.length, left } }, null, 2));
       return;
     }
     await client.query('BEGIN READ ONLY');
