@@ -695,17 +695,50 @@ export async function listPurchaseInvoices(
 }
 
 type PurchaseLineRow = Record<string, unknown> & { metadata?: unknown; roll_color_name?: string | null; roll_color_code?: string | null; roll_dyed?: boolean };
+type LineMeta = Record<string, unknown>;
+const metaOf = (v: unknown): LineMeta => (v && typeof v === 'object' ? v as LineMeta : {});
+const sameText = (a: unknown, b: unknown) => cleanText(a).toLowerCase() === cleanText(b).toLowerCase();
+
+/** التوب استُلم من مصنعية بلون غير الذي أُرسل به: لونه الحالي ليس لون الشراء. */
+const rollDyedSql = (roll: string) => `EXISTS (SELECT 1 FROM external_job_lines ejl WHERE ejl.roll_id = ${roll}.id AND ejl.company_id = ${roll}.company_id
+              AND ejl.new_color_id IS NOT NULL AND ejl.new_color_id IS DISTINCT FROM ejl.sent_color_id)`;
+
+/** لون السطر حسب توبه الحالي؛ توب بلا لون أو مطابق للسطر لا يغيّر شيئاً. */
+function metaWithRollColor(meta: LineMeta, rollName: unknown, rollCode: unknown): LineMeta {
+  const name = cleanText(rollName), code = commercialColorCode(rollCode, name);
+  if (!name || (sameText(meta.colorName ?? meta.fabricColor, name) && (!code || sameText(meta.colorCode, code)))) return meta;
+  return { ...meta, colorName: name, colorCode: code };
+}
+
+/** ما عرضته الشاشة عند الفتح بقي كما هو: المستخدم لم يغيّر لون السطر. undefined = نسخة شاشة قديمة لا ترسله. */
+function shownColorUntouched(meta: LineMeta): boolean | undefined {
+  if (meta.shownColorName === undefined && meta.shownColorCode === undefined) return undefined;
+  return sameText(meta.shownColorName, meta.colorName ?? meta.fabricColor) && sameText(meta.shownColorCode, meta.colorCode);
+}
+
+/**
+ * ما يُخزَّن على السطر عند الحفظ: بلا حقول العرض، ومع اللون الأصلي (purchaseColorName/Code) إن استُبدل تلقائياً بلون التوب المصحّح،
+ * فتبقى شاشات تدقيق الاستيراد تقرأ الأصل. لون كتبه المستخدم بنفسه يصير هو الأصل كما كان دائماً.
+ */
+function lineMetaToStore(sent: LineMeta, savedMeta: LineMeta | undefined): LineMeta {
+  const { shownColorName: _n, shownColorCode: _c, purchaseColorName: _pn, purchaseColorCode: _pc, ...meta } = sent;
+  if (!savedMeta || shownColorUntouched(sent) !== true) return meta;
+  if (savedMeta.taxonomySnapshotAt !== undefined) meta.taxonomySnapshotAt = savedMeta.taxonomySnapshotAt;
+  if (savedMeta.purchaseColorName !== undefined) return { ...meta, purchaseColorName: savedMeta.purchaseColorName, purchaseColorCode: savedMeta.purchaseColorCode ?? '' };
+  const name = cleanText(savedMeta.colorName ?? savedMeta.fabricColor), code = cleanText(savedMeta.colorCode);
+  if ((!name && !code) || (sameText(name, meta.colorName ?? meta.fabricColor) && sameText(code, meta.colorCode))) return meta;
+  return { ...meta, purchaseColorName: name, purchaseColorCode: code };
+}
 
 /**
  * سطر الشراء يعرض لون توبه الحالي: إذا صُحّح لون التوب بعد الفاتورة فلا يبقى على السطر اللون القديم، ولا يعيده الحفظ إلى التوب.
- * التوب المصبوغ (استُلم من مصنعية بلون جديد) يبقى سطره بلون الشراء. المخزَّن لا يتغير هنا، بل عند حفظ الفاتورة.
+ * الفاتورة الملغاة والتوب المصبوغ يبقيان بلون الشراء. القراءة لا تغيّر المخزَّن، بل حفظ الفاتورة.
  */
-function withRollColor(line: PurchaseLineRow): Record<string, unknown> {
-  const name = cleanText(line.roll_color_name), code = commercialColorCode(line.roll_color_code, name);
-  const meta = (line.metadata ?? {}) as Record<string, unknown>;
-  const same = (a: unknown, b: string) => cleanText(a).toLowerCase() === b.toLowerCase();
-  if (!name || (same(meta.colorName ?? meta.fabricColor, name) && (!code || same(meta.colorCode, code)))) return line;
-  return { ...line, metadata: { ...meta, colorName: name, colorCode: code } };
+function shownPurchaseLine({ roll_dyed: dyed, ...line }: PurchaseLineRow, voided: boolean): Record<string, unknown> {
+  if (!line.fabric_roll_id) return line;
+  const saved = metaOf(line.metadata);
+  const meta = voided || dyed ? saved : metaWithRollColor(saved, line.roll_color_name, line.roll_color_code);
+  return meta === saved ? line : { ...line, metadata: meta };
 }
 
 export async function getPurchaseInvoiceById(
@@ -739,7 +772,7 @@ export async function getPurchaseInvoiceById(
             fr.barcode AS roll_barcode, fr.width_cm AS roll_width_cm, fr.gsm AS roll_gsm,
             COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS roll_weight_kg,
             fi.name AS roll_item_name, rfc.name_ar AS roll_color_name, rfc.color_code AS roll_color_code,
-            EXISTS (SELECT 1 FROM external_job_lines ejl WHERE ejl.roll_id = fr.id AND ejl.company_id = pil.company_id AND ejl.new_color_id IS NOT NULL) AS roll_dyed,
+            ${rollDyedSql('fr')} AS roll_dyed,
             COALESCE(ret.returned_qty, 0) AS returned_quantity
      FROM purchase_invoice_lines pil
      LEFT JOIN fabric_rolls fr ON fr.id = pil.fabric_roll_id AND fr.company_id = pil.company_id
@@ -758,7 +791,7 @@ export async function getPurchaseInvoiceById(
     [id, companyId],
   );
   const voided = h.rows[0].document_status === 'VOIDED';
-  return { header: h.rows[0] as Record<string, unknown>, lines: (lines.rows as PurchaseLineRow[]).map(({ roll_dyed, ...l }) => (voided || roll_dyed ? l : withRollColor(l))) };
+  return { header: h.rows[0] as Record<string, unknown>, lines: (lines.rows as PurchaseLineRow[]).map((l) => shownPurchaseLine(l, voided)) };
 }
 
 export async function createPurchaseInvoice(
@@ -1030,6 +1063,11 @@ export async function updatePurchaseInvoiceDraft(
     const linesToSave = preparePurchaseInvoiceLines(d.lines, nextDiscount, nextSubtotal, nextTax, nextTotal);
     // المسودة لا تُطابَق: المطابقة تُنشأ عند التأكيد
     await releasePurchaseInvoiceMatches(client, companyId, invoiceId);
+    const savedLines = new Map((await client.query<{ fabric_roll_id: string; metadata: unknown }>(
+      `SELECT fabric_roll_id, metadata FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2 AND fabric_roll_id IS NOT NULL`,
+      [invoiceId, companyId],
+    )).rows.map((r) => [r.fabric_roll_id, metaOf(r.metadata)]));
+    for (const ln of linesToSave) ln.metadata = lineMetaToStore(metaOf(ln.metadata), savedLines.get(ln.fabricRollId ?? ''));
     await client.query(`DELETE FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2`, [invoiceId, companyId]);
     await insertPurchaseLines(client, companyId, invoiceId, nextRate, linesToSave);
   }
@@ -2045,12 +2083,10 @@ async function syncExistingPurchaseRoll(
   ln: PurchaseLine,
   targetWarehouseId: string,
   savedLine: { metadata: unknown; description: string | null } | undefined,
-): Promise<void> {
-  const meta = ((ln.metadata as Record<string, unknown> | null | undefined) ?? {}) as Record<string, unknown>;
+): Promise<LineMeta> {
+  let meta = metaOf(ln.metadata);
   const materialName = cleanText(meta.materialName ?? meta.fabricName ?? ln.description);
   const designCode = await resolveMaterialCode(client, companyId, materialName, cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode));
-  const colorName = cleanText(meta.colorName ?? meta.fabricColor);
-  const colorCode = cleanText(meta.colorCode);
   const widthCm = cleanOptionalPositive(meta.widthCm);
   const gsm = cleanOptionalPositive(meta.gsm);
   const qty = Number(ln.quantity ?? 0);
@@ -2060,8 +2096,8 @@ async function syncExistingPurchaseRoll(
   const calcWt = calcWeight(lengthM, widthCm, gsm);
 
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
-  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; internal_code: string | null; supplier_code: string | null; color_name: string | null; color_code: string | null; fabric_stage: string | null }>(
-    `SELECT fr.length_m, fr.status, fr.warehouse_id, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
+  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; internal_code: string | null; supplier_code: string | null; color_name: string | null; color_code: string | null; fabric_stage: string | null; dyed: boolean }>(
+    `SELECT ${rollDyedSql('fr')} AS dyed, fr.length_m, fr.status, fr.warehouse_id, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
             fi.internal_code, fi.supplier_code, array_remove(ARRAY[fi.internal_code, fi.supplier_code], NULL) AS item_codes, fc.name_ar AS color_name, fc.color_code
        FROM fabric_rolls fr
        JOIN fabric_items fi ON fi.id = fr.item_id
@@ -2074,6 +2110,14 @@ async function syncExistingPurchaseRoll(
   }
   // السطر ما زال يصف خامة التوب ولونه: يبقيان كما هما، ولا يُبحث بالاسم (قد يوجد أكثر من خامة أو لون بالاسم نفسه)
   const roll = cur.rows[0];
+  // المستخدم لم يمس اللون: المعتمد لون التوب الآن، ولو صُحّح بعد فتح الشاشة
+  const colorUntouched = shownColorUntouched(meta);
+  if (colorUntouched && !roll.dyed) {
+    meta = metaWithRollColor(meta, roll.color_name, roll.color_code);
+    meta = { ...meta, shownColorName: meta.colorName ?? meta.fabricColor, shownColorCode: meta.colorCode };
+  }
+  const colorName = cleanText(meta.colorName ?? meta.fabricColor);
+  const colorCode = cleanText(meta.colorCode);
   const same = (x: string | null, y: string) => (x ?? '').trim().toLowerCase() === y.trim().toLowerCase();
   // السطر لم يتغير عمّا هو محفوظ بالفاتورة: خامة التوب ولونه الحاليان يبقيان، فقد يكونان صُحّحا بعد الفاتورة
   const saved = ((savedLine?.metadata as Record<string, unknown> | null | undefined) ?? {}) as Record<string, unknown>;
@@ -2081,9 +2125,9 @@ async function syncExistingPurchaseRoll(
   const savedItemUntouched = Boolean(savedLine)
     && untouched(materialName, cleanText(saved.materialName ?? saved.fabricName) || savedLine?.description, roll.item_name)
     && (same(cleanText(saved.designCode ?? saved.dsamNumber ?? saved.articleCode), cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode)));
-  const savedColorUntouched = savedItemUntouched
+  const savedColorUntouched = colorUntouched ?? (savedItemUntouched
     && untouched(colorName, saved.colorName ?? saved.fabricColor, roll.color_name)
-    && untouched(colorCode, saved.colorCode, roll.color_code);
+    && untouched(colorCode, saved.colorCode, roll.color_code));
   const stageFits = !roll.fabric_stage || roll.fabric_stage === stage;
   const keepItem = (savedItemUntouched && (stageFits || roll.warehouse_id === targetWarehouseId))
     || (same(roll.item_name, materialName) && (!designCode || roll.item_codes.some((c) => same(c, designCode))) && stageFits);
@@ -2146,6 +2190,7 @@ async function syncExistingPurchaseRoll(
       ],
     );
   }
+  return lineMetaToStore(meta, savedLine ? metaOf(savedLine.metadata) : undefined);
 }
 
 export async function getPurchaseInvoiceEditEligibility(
@@ -2274,9 +2319,10 @@ export async function updatePurchaseInvoiceConfirmed(
   for (const ln of linesToSave) {
     const existingRollId = ln.fabricRollId ?? null;
     if (existingRollId && oldRollIds.has(existingRollId)) {
-      await syncExistingPurchaseRoll(client, companyId, userId, invoiceId, invoiceNo, inv, existingRollId, ln, targetWarehouseId, oldLineByRoll.get(existingRollId));
+      ln.metadata = await syncExistingPurchaseRoll(client, companyId, userId, invoiceId, invoiceNo, inv, existingRollId, ln, targetWarehouseId, oldLineByRoll.get(existingRollId));
       rollIdsForLines.push(existingRollId);
     } else {
+      ln.metadata = lineMetaToStore(metaOf(ln.metadata), undefined);
       const created = await createRollFromPurchaseLine(
         client,
         companyId,

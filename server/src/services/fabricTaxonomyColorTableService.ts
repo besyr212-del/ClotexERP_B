@@ -62,13 +62,13 @@ export async function itemRolls(db: Db, companyId: string, itemId: string) {
               NULLIF(btrim(pr.raw_data->>'colorNameTr'), ''),
               NULLIF(btrim(pr.normalized_data->>'colorName'), ''),
               NULLIF(btrim(pr.normalized_data->>'colorNameTr'), ''),
-              CASE WHEN pil.id IS NOT NULL THEN COALESCE(NULLIF(btrim(pil.metadata->>'colorName'), ''), NULLIF(btrim(pil.metadata->>'colorNameTr'), '')) ELSE NULL END
+              CASE WHEN pil.metadata ? 'purchaseColorName' THEN NULLIF(btrim(pil.metadata->>'purchaseColorName'), '') WHEN pil.id IS NOT NULL THEN COALESCE(NULLIF(btrim(pil.metadata->>'colorName'), ''), NULLIF(btrim(pil.metadata->>'colorNameTr'), '')) ELSE NULL END
             ) AS orig_name,
             COALESCE(
               NULLIF(btrim(pr.raw_data->>'colorCode'), ''),
               NULLIF(btrim(pr.normalized_data->>'colorCode'), ''),
               NULLIF(btrim(pr.normalized_data->>'supplierColorCode'), ''),
-              CASE WHEN pil.id IS NOT NULL THEN COALESCE(NULLIF(btrim(pil.metadata->>'colorCode'), ''), NULLIF(btrim(pil.metadata->>'supplierColorCode'), '')) ELSE NULL END
+              CASE WHEN pil.metadata ? 'purchaseColorName' THEN NULLIF(btrim(pil.metadata->>'purchaseColorCode'), '') WHEN pil.id IS NOT NULL THEN COALESCE(NULLIF(btrim(pil.metadata->>'colorCode'), ''), NULLIF(btrim(pil.metadata->>'supplierColorCode'), '')) ELSE NULL END
             ) AS orig_code,
             COALESCE(
               NULLIF(btrim(pr.raw_data->>'itemName'), ''),

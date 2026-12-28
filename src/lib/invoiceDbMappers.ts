@@ -155,6 +155,7 @@ export type InvoiceFormLineDraft = {
   rawBarcodePayload: string;
   customerOrderLineId?: string;
   orderReferencePrice?:number;
+  shownColor: { name: string; code: string };
 };
 
 export function buildInvoiceFormLineDraftsFromDbLines(lines: Record<string, unknown>[]): InvoiceFormLineDraft[] {
@@ -170,14 +171,17 @@ export function buildInvoiceFormLineDraftsFromDbLines(lines: Record<string, unkn
     const rollId = String((isKgLine ? l.yarn_lot_id ?? l.fabric_roll_id : l.fabric_roll_id) ?? '').trim();
     const lengthM = lineQuantityToDisplayMeters(l);
     const priceNum = numFromDb(l.unit_cost ?? l.unit_price);
+    const colorCode = stringFromMeta(meta, ['colorCode']) || String(l.roll_color_code ?? '').trim();
+    const colorName = stringFromMeta(meta, ['colorName']) || String(l.roll_color_name ?? '').trim();
     return {
       unit: isKgLine ? 'kg' : 'meter',
       orderReferencePrice:optionalNumFromDb(meta.orderReferencePrice)??undefined,
       materialName,
       dsamNumber: stringFromMeta(meta, ['designCode', 'dsamNumber']),
       rollNo,
-      colorCode: (stringFromMeta(meta, ['colorCode']) || String(l.roll_color_code ?? '').trim()),
-      colorName: (stringFromMeta(meta, ['colorName']) || String(l.roll_color_name ?? '').trim()),
+      colorCode,
+      colorName,
+      shownColor: { name: colorName, code: colorCode },
       length: lengthM > 0 ? String(lengthM) : '',
       widthCm: optionalNumFromDb(meta.widthCm ?? l.roll_width_cm) != null ? String(meta.widthCm ?? l.roll_width_cm) : '',
       gsm: optionalNumFromDb(meta.gsm ?? l.roll_gsm) != null ? String(meta.gsm ?? l.roll_gsm) : '',

@@ -163,6 +163,8 @@ interface InvoiceFormItem {
   rawBarcodePayload: string;
   customerOrderLineId?: string;
   orderReferencePrice?: number;
+  /** لون السطر كما فُتحت الفاتورة: يعرف الخادم منه إن غيّره المستخدم. */
+  shownColor?: { name: string; code: string };
 }
 
 interface StagedRollItemPayload {
@@ -2891,6 +2893,7 @@ export const InvoiceForm = () => {
           designCode: item.dsamNumber,
           colorCode: item.colorCode,
           colorName: item.colorName,
+          ...(isSales || !item.shownColor ? {} : { shownColorName: item.shownColor.name, shownColorCode: item.shownColor.code }),
           internalRollId: item.internalRollId || undefined,
           fabricRollId: fabricRollId || undefined,
           customerOrderLineId: item.customerOrderLineId || undefined,

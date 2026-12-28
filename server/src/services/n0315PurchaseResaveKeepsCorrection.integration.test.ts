@@ -37,11 +37,12 @@ test('re-saving a confirmed purchase keeps a roll material and colour corrected 
     const line = (metadata: Record<string, unknown>): Line => ({ description: 'UDINE', quantity: 20, unit: 'meter', unitPrice: 2, lineDiscount: 0, lineTax: 0, lineTotal: 40, metadata: { materialName: 'UDINE', designCode: '265900', ...metadata } });
     const inv = await createPurchaseInvoice(client, co, user, { ...head([line({ colorName: 'بيج', colorCode: 'V1' }), line({ colorName: 'زيتي', colorCode: 'V2' }), line({})]), confirm: false } as never);
     await confirmPurchaseInvoice(client, co, user, inv.id);
-    /** ما ترسله شاشة التعديل بعد فتح الفاتورة. */
+    /** ما ترسله شاشة التعديل بعد فتح الفاتورة (الصفحة المفتوحة قبل النشر لا ترسل اللون المعروض). */
+    let sendsShown = true;
     const formLines = async (): Promise<Line[]> => buildInvoiceFormLineDraftsFromDbLines((await getPurchaseInvoiceById(db as never, co, inv.id))!.lines).map((d) => ({
       fabricRollId: d.internalRollId, description: d.materialName, quantity: Number(d.length), unit: d.unit, unitPrice: Number(d.price), lineDiscount: 0, lineTax: 0,
       lineTotal: Number(d.length) * Number(d.price),
-      metadata: { materialName: d.materialName, designCode: d.dsamNumber, colorName: d.colorName, colorCode: d.colorCode },
+      metadata: { materialName: d.materialName, designCode: d.dsamNumber, colorName: d.colorName, colorCode: d.colorCode, ...(sendsShown ? { shownColorName: d.shownColor.name, shownColorCode: d.shownColor.code } : {}) },
     }));
     const save = (lines: Line[]) => updatePurchaseInvoiceConfirmed(client, co, user, inv.id, head(lines));
     const rollIds = (await formLines()).map((l) => String(l.fabricRollId));
@@ -78,6 +79,32 @@ test('re-saving a confirmed purchase keeps a roll material and colour corrected 
     const after = await identity();
     assert.deepEqual([after[0].item_id, after[0].color, after[0].code], [corrected[0].item_id, 'كحلي', 'V7']);
     assert.deepEqual(after.slice(1), corrected.slice(1));
+    // تصحيح جديد والشاشة مفتوحة: الحفظ لا يرجّعه، والأصل الأول يبقى مقروءاً
+    const later = randomUUID();
+    await q("INSERT INTO fabric_colors(id,company_id,name_ar,color_code) VALUES ($1,$2,'بيج فاتح','V10')", [later, co]);
+    await q('UPDATE fabric_rolls SET color_id=$2 WHERE id=$1', [rollIds[0], newColor]);
+    const openScreen = await formLines();
+    await q('UPDATE fabric_rolls SET color_id=$2 WHERE id=$1', [rollIds[0], later]);
+    await save(openScreen);
+    assert.deepEqual([(await identity())[0].color, (await identity())[0].code], ['بيج فاتح', 'V10'], 'تصحيح أثناء فتح الشاشة');
+    assert.deepEqual((await stored())[0], ['بيج فاتح', 'V10']);
+    const { itemRolls } = await import('./fabricTaxonomyColorTableService.js');
+    const original = async () => { const x = (await itemRolls(db as never, co, corrected[0].item_id)).find((r: { id: string }) => r.id === rollIds[0]); return [x.orig_name, x.orig_code]; };
+    const kept = await original();
+    assert.deepEqual(kept, ['كحلي', 'V7'], 'الأصل = آخر لون كتبه المستخدم');
+    await save(await formLines());
+    assert.deepEqual(await original(), kept);
+    // المستخدم يعيد لون الشراء بيده: يُنفَّذ ولا يُعد «بلا تغيير»
+    const back = await formLines();
+    back[0].metadata.colorName = 'كحلي'; back[0].metadata.colorCode = 'V7';
+    await save(back);
+    assert.deepEqual([(await identity())[0].color, (await identity())[0].code], ['كحلي', 'V7']);
+    // صفحة قديمة لا ترسل اللون المعروض: السلوك السابق محفوظ
+    sendsShown = false;
+    await save(await formLines());
+    assert.deepEqual((await identity())[0].color, 'كحلي');
+    sendsShown = true;
+
     // تغيير كود الخامة على السطر لا يعيد اللون القديم
     await q('UPDATE fabric_rolls SET color_id=$2 WHERE id=$1', [rollIds[0], newColor]);
     const moved = await formLines();

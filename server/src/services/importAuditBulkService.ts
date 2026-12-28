@@ -622,8 +622,8 @@ export async function scanImportAuditItems(
     ),
     db.query(
       `SELECT l.fabric_roll_id, l.created_at,
-              COALESCE(NULLIF(btrim(l.metadata->>'colorName'), ''), NULLIF(btrim(l.metadata->>'colorNameTr'), ''), '') AS orig_name,
-              COALESCE(NULLIF(btrim(l.metadata->>'colorCode'), ''), NULLIF(btrim(l.metadata->>'supplierColorCode'), ''), '') AS orig_code,
+              CASE WHEN l.metadata ? 'purchaseColorName' THEN btrim(l.metadata->>'purchaseColorName') ELSE COALESCE(NULLIF(btrim(l.metadata->>'colorName'), ''), NULLIF(btrim(l.metadata->>'colorNameTr'), ''), '') END AS orig_name,
+              CASE WHEN l.metadata ? 'purchaseColorName' THEN COALESCE(btrim(l.metadata->>'purchaseColorCode'), '') ELSE COALESCE(NULLIF(btrim(l.metadata->>'colorCode'), ''), NULLIF(btrim(l.metadata->>'supplierColorCode'), ''), '') END AS orig_code,
               COALESCE(NULLIF(btrim(l.metadata->>'itemName'), ''), NULLIF(btrim(l.metadata->>'materialName'), ''), '') AS orig_item_name,
               COALESCE(NULLIF(btrim(l.metadata->>'supplierMaterialCode'), ''), NULLIF(btrim(l.metadata->>'itemCode'), ''), '') AS orig_item_code
          FROM purchase_invoice_lines l
