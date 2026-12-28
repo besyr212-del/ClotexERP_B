@@ -34,7 +34,7 @@ export function StatementPeriodControl({
   const btn = (active: boolean) => `px-3 text-xs font-bold transition ${inline ? 'min-h-10' : 'py-1.5'} ${active ? 'bg-[#54349A] text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`;
   const input = 'w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
   const showDates = !inline || mode === 'custom';
-  const dateLabel = `text-[11px] font-bold text-slate-500 ${inline ? 'flex min-w-0 flex-1 items-center gap-1.5 sm:w-44 sm:flex-none' : 'min-w-[8.5rem] flex-1'}`;
+  const dateLabel = `text-[11px] font-bold text-slate-500 ${inline ? 'flex min-w-[9.5rem] flex-1 items-center gap-1.5 sm:w-44 sm:flex-none' : 'min-w-[8.5rem] flex-1'}`;
   return (
     <div className={`flex flex-wrap ${inline ? 'items-center' : 'items-end'} gap-2 ${compact || inline ? '' : 'rounded-lg border border-slate-200 bg-slate-50/60 p-2'}`} data-testid={`${testIdPrefix}-control`}>
       <div className="flex overflow-hidden rounded-lg border border-slate-200" role="group" aria-label={isTr ? 'Dönem' : 'الفترة'}>
