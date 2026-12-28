@@ -12,6 +12,7 @@ import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { downloadPrintPdf } from '../../lib/api/documentPdfApi';
 import { BRAND } from '../../branding';
 import { getBranchPrintInfo } from '../../lib/printing/branchPrintInfo';
+import { todayYmd } from '../../lib/businessDate';
 
 export interface InventoryPrintContext {
   rolls: FabricRollDto[];
@@ -68,7 +69,7 @@ export function InventoryPrintOptionsModal({ ctx, onClose }: { ctx: InventoryPri
   /** حفظ PDF (يعمل على الموبايل بلا نافذة طباعة): الخادم يحوّل نفس HTML بنفس مقاس الصفحة. */
   const savePdf = async (html: string, name: string) => {
     setBusy(true); setMsg('');
-    try { await downloadPrintPdf(html, `${name}-${new Date().toISOString().slice(0, 10)}`); setMsg('تم تجهيز ملف PDF'); }
+    try { await downloadPrintPdf(html, `${name}-${todayYmd()}`); setMsg('تم تجهيز ملف PDF'); }
     catch (e) { setMsg(e instanceof Error ? e.message : 'تعذر حفظ PDF'); } finally { setBusy(false); }
   };
   const a4Html = () => renderInventoryRollsAuditA4Html({ rolls: ctx.rolls, searchQuery: ctx.searchQuery, scopeLabel: ctx.scopeLabel, warehouseLabel: ctx.warehouseLabel, printedAt: new Date(), orientation: s.a4Orientation });

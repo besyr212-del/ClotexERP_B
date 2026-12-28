@@ -59,14 +59,14 @@ export const PayrollSalaryLog = () => {
   }, [load]);
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6" dir="rtl">
+    <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <Link
             to="/salaries"
             className="inline-flex items-center gap-1 text-sm text-indigo-600 hover:text-indigo-800 mb-2"
           >
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="ltr:rotate-180 w-4 h-4" />
             {t('backToEmployees')}
           </Link>
           <h2 className="text-2xl font-bold text-slate-900">{t('pageTitle')}</h2>
@@ -102,13 +102,13 @@ export const PayrollSalaryLog = () => {
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-wrap gap-3 items-end bg-slate-50">
           <div className="relative flex-1 min-w-[200px] max-w-md">
-            <Search className="w-5 h-5 text-slate-400 absolute right-3 top-2.5" />
+            <Search className="w-5 h-5 text-slate-400 absolute start-3 top-2.5" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t('searchPlaceholder')}
-              className="w-full pr-10 pl-4 py-2 bg-white border border-slate-200 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full ps-10 pe-4 py-2 bg-white border border-slate-200 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
           <div>
@@ -161,7 +161,7 @@ export const PayrollSalaryLog = () => {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-right text-sm">
+          <table className="w-full text-start text-sm">
             <thead className="bg-slate-800 text-slate-100 font-medium">
               <tr>
                 <th className="px-5 py-4">{t('table.employeeName')}</th>
@@ -178,7 +178,7 @@ export const PayrollSalaryLog = () => {
               {loading ? (
                 <tr>
                   <td colSpan={8} className="px-6 py-12 text-center text-slate-500">
-                    <Loader2 className="w-6 h-6 animate-spin inline ml-2" />
+                    <Loader2 className="w-6 h-6 animate-spin inline me-2" />
                     {t('loading')}
                   </td>
                 </tr>
@@ -260,7 +260,7 @@ export const PayrollSalaryLog = () => {
                   </td>
                   <td colSpan={3} className="px-5 py-4">
                     {Object.entries(totalsByCurrency).map(([currency, sum]) => (
-                      <span key={currency} className="inline-block ml-4 text-emerald-800">
+                      <span key={currency} className="inline-block me-4 text-emerald-800">
                         {money(sum, currency)}
                       </span>
                     ))}

@@ -18,6 +18,7 @@ import {
   redactRowForNonFinancialViewer,
   resolvePartyAuditTargetPath,
 } from './partyAuditLogService.js';
+import { businessDayStart, todayYmd } from '../utils/businessDate.js';
 
 const FIN_TYPES_SQL_LIST = [
   'OPENING_BALANCE_POSTED',
@@ -172,7 +173,7 @@ export function resolveUtcDateBounds(filters: PartyAuditQueryFilters): {
   fromTs: string | null;
   toExclusiveTs: string | null;
 } {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmd();
   let fromYmd: string | null = null;
   let toYmd: string | null = null;
 
@@ -201,12 +202,12 @@ export function resolveUtcDateBounds(filters: PartyAuditQueryFilters): {
   let fromTs: string | null = null;
   let toExclusiveTs: string | null = null;
   if (fromYmd && /^\d{4}-\d{2}-\d{2}$/.test(fromYmd)) {
-    fromTs = `${fromYmd}T00:00:00.000Z`;
+    fromTs = businessDayStart(fromYmd).toISOString();
   }
   if (toYmd && /^\d{4}-\d{2}-\d{2}$/.test(toYmd)) {
     const dt = new Date(`${toYmd}T00:00:00.000Z`);
     dt.setUTCDate(dt.getUTCDate() + 1);
-    toExclusiveTs = dt.toISOString();
+    toExclusiveTs = businessDayStart(dt.toISOString().slice(0, 10)).toISOString();
   }
   return { fromTs, toExclusiveTs };
 }

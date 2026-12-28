@@ -113,6 +113,8 @@ export interface EligibleSalesInvoice {
   currency_code: string;
   total_amount: string;
   paid_amount: string;
+  /** لا صلاحية أسعار: المبالغ أصفار */
+  money_hidden?: boolean;
   remaining_amount: string;
   document_status: string;
   return_fulfillment_status: string;
@@ -153,6 +155,7 @@ export interface SourceInvoiceLineForReturn {
   color_name_ar: string | null;
   returned_meters: number;
   available_meters: number;
+  blocked_status?: string | null;
 }
 
 export interface SourceInvoiceForReturn {

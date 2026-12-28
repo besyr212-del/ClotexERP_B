@@ -5,18 +5,16 @@ export interface TransferRoll {
   warehouse_id: string;
   location_id: string | null;
   status: string;
+  quality_hold?: boolean;
   length_m: string;
+  entry_basis?: 'LENGTH' | 'WEIGHT';
   actual_weight_kg: string | null;
   calculated_weight_kg: string | null;
 }
 
 export function eligibleTransferRoll(r: TransferRoll, warehouseId: string, locationId?: string) {
   return r.warehouse_id === warehouseId && (!locationId || r.location_id === locationId)
-    && r.status === 'AVAILABLE' && Number.isFinite(Number(r.length_m)) && Number(r.length_m) > 0;
-}
-
-export function mergeTransferSelection<T extends { id: string }>(current: T[], incoming: T[]): T[] {
-  return [...new Map([...current, ...incoming].map((r) => [r.id, r])).values()];
+    && r.status === 'AVAILABLE' && !r.quality_hold && Number.isFinite(Number(r.length_m)) && Number(r.length_m) > 0;
 }
 
 export function groupTransferRolls<T extends TransferRoll>(rolls: T[]): T[][] {
@@ -30,21 +28,17 @@ export function groupTransferRolls<T extends TransferRoll>(rolls: T[]): T[][] {
   return [...groups.values()];
 }
 
-export function transferColorRolls<T extends TransferRoll>(rolls: T[], itemId: string, colorId: string | null): T[] {
-  return rolls.filter((roll) => roll.item_id === itemId && roll.color_id === colorId);
-}
-
+/** توب الوزن كميته بالكيلو (length_m) فلا تدخل في الأمتار. */
 export function transferTotals(rolls: TransferRoll[]) {
   let meters = 0, kilograms = 0, unknownWeight = 0, estimatedWeight = 0;
-  const distinctItems = new Set<string>();
   for (const r of rolls) {
-    meters += Number(r.length_m);
-    distinctItems.add(r.item_id);
-    const weight = r.actual_weight_kg ?? r.calculated_weight_kg;
+    const byWeight = r.entry_basis === 'WEIGHT';
+    if (!byWeight) meters += Number(r.length_m);
+    const weight = r.actual_weight_kg ?? (byWeight ? r.length_m : r.calculated_weight_kg);
     if (weight == null || !Number.isFinite(Number(weight))) unknownWeight++;
-    else { kilograms += Number(weight); if (r.actual_weight_kg == null) estimatedWeight++; }
+    else { kilograms += Number(weight); if (r.actual_weight_kg == null && !byWeight) estimatedWeight++; }
   }
-  return { rolls: rolls.length, meters, kilograms, unknownWeight, estimatedWeight, distinctItems: distinctItems.size };
+  return { rolls: rolls.length, meters, kilograms, unknownWeight, estimatedWeight };
 }
 
 // No page cap: fail visibly if pagination is incomplete rather than silently selecting a partial fabric.

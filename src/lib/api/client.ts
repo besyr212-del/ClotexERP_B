@@ -3,6 +3,7 @@
 import { tx } from '../orders/orderI18n';
 import { detectClientPlatform } from '../clientPlatform';
 import i18n from '../../i18n/config';
+import { halfKey, wholeWindow } from '../workspace/sideHalf';
 import { translateManufacturingMessage } from '../externalManufacturingI18n';
 
 const TOKEN_KEY = 'fabric_erp_api_token';
@@ -183,7 +184,38 @@ export function getStoredToken(): string | null {
   }
 }
 
+/** صاحب رمز الدخول وفرعه. الرمز يتجدد لنفس الشخص والفرع، فالمقارنة بهما لا بالرمز. */
+function tokenOwner(token: string | null): string {
+  try {
+    const { sub, companyId } = JSON.parse(atob(token!.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))) as { sub?: string; companyId?: string };
+    return sub && companyId ? `${sub}:${companyId}` : '';
+  } catch {
+    return '';
+  }
+}
+
+/** الشخص والفرع اللذان تعرض هذه الصفحة بياناتهما. */
+let pageOwner = tokenOwner(getStoredToken());
+let reloadAsked = false;
+
+/**
+ * رمز الدخول لطلبات هذه الصفحة. الرمز المخزَّن مشترك بين كل النوافذ، فإن صار لفرع أو شخص آخر توقفت الطلبات
+ * وأُعيد التحميل، كي لا تُحفظ شاشة فرع في فرع آخر.
+ */
+export function sessionToken(): string | null {
+  const token = getStoredToken();
+  const owner = tokenOwner(token);
+  if (!owner || owner === pageOwner) return token;
+  if (!pageOwner) { pageOwner = owner; return token; }
+  if (!reloadAsked) {
+    reloadAsked = true;
+    globalThis.setTimeout(() => wholeWindow().location.reload(), 0);
+  }
+  throw new ApiRequestError(i18n.t('sessionChanged', { ns: 'common' }), 0, { ok: false, code: 'SESSION_CHANGED' });
+}
+
 export function setStoredToken(token: string | null): void {
+  if (token) pageOwner = tokenOwner(token);
   try {
     const storage = getTokenStorage();
     if (!storage) return;
@@ -232,7 +264,7 @@ const versionKey = (path: string): string | null => {
   const id = path.split('?')[0].slice((m.index ?? 0) + m[0].length).split('/').find((p) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p));
   return id ? `${m[1]}:${id.toLowerCase()}` : null;
 };
-function windowId(): string { try { return sessionStorage.getItem('clotex.windowId') ?? ''; } catch { return ''; } }
+function windowId(): string { try { return sessionStorage.getItem(halfKey('clotex.windowId')) ?? ''; } catch { return ''; } }
 
 export async function apiFetch<T>(
   path: string,
@@ -256,7 +288,7 @@ export async function apiFetch<T>(
   }
 
   if (!options.skipAuth) {
-    const token = getStoredToken();
+    const token = sessionToken();
     if (token) {
       headers.set('Authorization', `Bearer ${token}`);
     }
@@ -342,7 +374,7 @@ export async function apiFetch<T>(
       setStoredToken(null);
       if (typeof window !== 'undefined' && !window.location.pathname.endsWith('/login') && !window.location.hash.endsWith('/login')) {
         const target = isElectronRuntime() ? '#/login' : '/login';
-        window.location.assign(target);
+        wholeWindow().location.assign(target);
       }
     }
 

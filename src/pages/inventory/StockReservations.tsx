@@ -1,3 +1,4 @@
+import { halfKey } from '../../lib/workspace/sideHalf';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { useLiveRefresh } from '../../lib/liveSync';
 import { useDateSort } from '../../lib/useDateSort';
@@ -32,7 +33,7 @@ const n2 = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, 
 const dtShort = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString('en-GB', { hour12: false }).replace(',', '').slice(0, 16) : '—');
 const inputCls = 'p-2 bg-slate-50 border border-slate-200 rounded-lg text-sm';
 const btn = 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition';
-const FILTERS_KEY = 'clotex.reservations.filters';
+const FILTERS_KEY = halfKey('clotex.reservations.filters');
 const PRINT_KEY = 'clotex.reservations.print';
 const STATUSES = Object.keys(STATUS_LABEL) as Array<keyof typeof STATUS_LABEL>;
 

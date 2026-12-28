@@ -48,7 +48,7 @@ export const AiAssistantLauncher: React.FC = () => {
       title="مساعد CLOTEX الذكي"
       className={dock
         ? 'flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white transition hover:brightness-110'
-        : 'fixed bottom-14 left-1.5 z-[1100] mb-[var(--page-bottom-bar,0px)] flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white shadow-lg transition hover:brightness-110 print:hidden md:bottom-4 md:left-[5.25rem] md:h-14 md:w-14 md:shadow-xl'}
+        : 'fixed bottom-14 end-1.5 z-[1100] mb-[var(--page-bottom-bar,0px)] flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white shadow-lg transition hover:brightness-110 print:hidden md:bottom-4 md:end-[5.25rem] md:h-14 md:w-14 md:shadow-xl'}
     >
       <Sparkles className={dock ? 'h-5 w-5' : 'h-4 w-4 md:h-6 md:w-6'} />
     </button>

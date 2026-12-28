@@ -21,7 +21,7 @@ type DetailLevel = 'invoice' | 'line';
 type GroupBy = 'none' | 'customer' | 'material' | 'supplier' | 'date';
 
 const today = todayYmd();
-const firstDay = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10);
+const firstDay = `${todayYmd().slice(0, 7)}-01`;
 
 const fmtMoney = (value: unknown) => `${Number(value || 0).toLocaleString('en-US', {
   minimumFractionDigits: 2,
@@ -472,7 +472,7 @@ export const ProfitDetails = () => {
           <button
             type="button"
             onClick={() => setTopCustomerOpen(true)}
-            className="bg-white border border-slate-200 rounded-xl shadow-sm p-4 text-right hover:bg-slate-50 transition"
+            className="bg-white border border-slate-200 rounded-xl shadow-sm p-4 text-start hover:bg-slate-50 transition"
             disabled={loading}
             title={t('topCustomer.viewDetails')}
           >
@@ -538,7 +538,7 @@ export const ProfitDetails = () => {
               className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
               title={t('actions.previous')}
             >
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="ltr:rotate-180 w-4 h-4" />
             </button>
             <span className="text-xs font-bold text-slate-600">
               {totalRows > 0 ? t('table.pageLabelWithTotal', { page, total: totalPages }) : t('table.pageLabel', { page })}
@@ -549,7 +549,7 @@ export const ProfitDetails = () => {
               className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
               title={t('actions.next')}
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="ltr:rotate-180 w-4 h-4" />
             </button>
             {loading && <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />}
           </div>
@@ -564,7 +564,7 @@ export const ProfitDetails = () => {
       </section>
 
       {topCustomerOpen && topCustomer && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4" dir="rtl" role="dialog" aria-modal="true">
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4" role="dialog" aria-modal="true">
           <button
             type="button"
             className="absolute inset-0"
@@ -623,7 +623,7 @@ export const ProfitDetails = () => {
                   <p className="text-sm font-black text-slate-900">{t('topCustomerModal.topInvoicesTitle')}</p>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-right">
+                  <table className="w-full text-sm text-start">
                     <thead className="bg-slate-900 text-white">
                       <tr>
                         <th className="p-3">{t('topCustomerModal.col.date')}</th>
@@ -671,7 +671,7 @@ const GroupSummaryTable = ({
 }) => {
   const { t } = useTranslation('profitDetails');
   return (
-    <table className="w-full text-sm text-right">
+    <table className="w-full text-sm text-start">
       <thead className="bg-slate-900 text-white">
         <tr>
           <th className="p-3">{t('groupTable.col.group')}</th>
@@ -736,7 +736,7 @@ const QualityCount = ({ label, value, className }: { label: string; value: unkno
 const InvoiceTable = ({ rows, loading }: { rows: Record<string, unknown>[]; loading: boolean }) => {
   const { t } = useTranslation('profitDetails');
   return (
-  <table className="w-full text-sm text-right">
+  <table className="w-full text-sm text-start">
     <thead className="bg-slate-900 text-white">
       <tr>
         <th className="p-3">{t('invoiceTable.col.date')}</th>
@@ -784,7 +784,7 @@ const InvoiceTable = ({ rows, loading }: { rows: Record<string, unknown>[]; load
 const LineTable = ({ rows, loading }: { rows: Record<string, unknown>[]; loading: boolean }) => {
   const { t } = useTranslation('profitDetails');
   return (
-  <table className="w-full text-xs text-right">
+  <table className="w-full text-xs text-start">
     <thead className="bg-slate-900 text-white">
       <tr>
         <th className="p-3">{t('lineTable.col.date')}</th>

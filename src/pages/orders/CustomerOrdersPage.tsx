@@ -31,7 +31,7 @@ import { OrderArrivalsPanel } from '../../components/orders/OrderArrivalsPanel';
 import { usePermissions } from '../../hooks/usePermissions';
 import { OrderDetailModal } from '../../components/orders/OrderDetailModal';
 import { OrderFormModal } from '../../components/orders/OrderFormModal';
-import type { OrderFormSubmitPayload } from '../../components/orders/OrderFormModal';
+import type { OrderFormSubmitPayload, OrderPrefill } from '../../components/orders/OrderFormModal';
 import { ORDER_STATUS_LABELS, statusBadgeClass } from './orderStatusUi';
 import { displayCustomerOrderNumber } from '../../lib/orderDisplay';
 import { deliveryCountdownClass, orderDeliveryCountdown } from '../../lib/orderDeliveryCountdown';
@@ -75,7 +75,7 @@ const mapApiCustomer = (c: ApiCustomer): Customer => ({
 });
 
 export function CustomerOrdersPage() {
-  const [query]=useSearchParams();
+  const [query, setQuery] = useSearchParams();
   const { t, i18n } = useTranslation('customerOrdersPage');
   const dateLocale = i18n.language === 'ar' ? ar : tr;
   const inventory = useStore((s) => s.inventory);
@@ -101,6 +101,16 @@ export function CustomerOrdersPage() {
   const [editingOrder, setEditingOrder] = useState<CustomerOrder | null>(null);
   const [detailOrder, setDetailOrder] = useState<CustomerOrder | null>(null);
   useEffect(()=>{const id=query.get('order');if(!id)return;let active=true;void getCustomerOrderApi(id).then(order=>{if(active)setDetailOrder(order);}).catch(e=>{if(active)setError(String(e));});return()=>{active=false;};},[query]);
+  const [prefill, setPrefill] = useState<OrderPrefill | null>(null);
+  // طلبية جديدة من نافذة الاستعلام: الخامة واللون جاهزان، ويُحذف الرابط كي لا تُفتح ثانية عند الرجوع
+  useEffect(() => {
+    if (query.get('new') !== '1') return;
+    const get = (key: string) => query.get(key) ?? '';
+    setPrefill({ materialName: get('material'), code: get('code'), colorName: get('color'), colorCode: get('colorCode'), byKg: get('unit') === 'kg' });
+    setEditingOrder(null);
+    setOrderModalOpen(true);
+    setQuery({}, { replace: true });
+  }, [query, setQuery]);
   const [telegramBusyId, setTelegramBusyId] = useState<string | null>(null);
 
   const [tplModalOpen, setTplModalOpen] = useState(false);
@@ -664,7 +674,9 @@ export function CustomerOrdersPage() {
 
       <OrderFormModal
         open={orderModalOpen}
+        prefill={prefill}
         onClose={() => {
+          setPrefill(null);
           setOrderModalOpen(false);
           setEditingOrder(null);
         }}

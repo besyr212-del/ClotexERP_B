@@ -8,6 +8,7 @@ import {
 } from '../../lib/api/importAuditApi';
 import { parseStockWorkbook, pickDefaultSheet } from '../../lib/stockExcelImport';
 import { AUDIT_CATEGORY_LABEL, AUDIT_CONF_LABEL, buildAuditWorkbook } from '../../lib/inventory/importAuditExcel';
+import { todayYmd } from '../../lib/businessDate';
 
 const CATEGORY_LABEL = AUDIT_CATEGORY_LABEL;
 const CONF_LABEL = AUDIT_CONF_LABEL;
@@ -59,7 +60,7 @@ export default function ImportAudit() {
     if (!report) return;
     const XLSX = await import('xlsx');
     const wb = buildAuditWorkbook(XLSX as never, report);
-    XLSX.writeFile(wb as never, `import-audit-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(wb as never, `import-audit-${todayYmd()}.xlsx`);
   };
 
   const s = report?.summary;

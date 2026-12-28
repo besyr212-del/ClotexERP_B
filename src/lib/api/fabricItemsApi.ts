@@ -132,6 +132,22 @@ export async function getFabricItemColors(id: string): Promise<ApiFabricItemColo
   return res.data;
 }
 
+/** لون عُرف للخامة ولو نفدت أتوابه، مع أتوابه الموقوفة بالفحص. */
+export interface InquiryColor {
+  color_id: string | null;
+  name_ar: string;
+  name_tr: string;
+  color_code: string;
+  held_rolls: number;
+  held_meters: number;
+  held_kg: number;
+}
+
+export async function getInquiryColors(id: string): Promise<InquiryColor[]> {
+  const res = await apiFetch<{ ok: boolean; data: InquiryColor[] }>(`/api/fabric/items/${id}/inquiry-colors`);
+  return res.data;
+}
+
 export async function createFabricItem(payload: FabricItemPayload): Promise<ApiFabricItem> {
   const res = await apiFetch<{ ok: boolean; data: ApiFabricItem }>('/api/fabric/items', {
     method: 'POST',

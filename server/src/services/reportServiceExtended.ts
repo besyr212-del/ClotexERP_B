@@ -154,7 +154,7 @@ export async function reportOperationalLedger(
     `SELECT u.event_at, u.source_type, u.source_no, u.operational_account, u.description, u.debit, u.credit, u.currency_code
      FROM (${unionSql}) AS u
      WHERE 1=1 ${filt}
-     ORDER BY u.event_at DESC
+     ORDER BY u.event_at DESC, u.source_type, u.source_no
      LIMIT $${p} OFFSET $${p + 1}`,
     [...params, pageSize, offset],
   );
@@ -370,7 +370,7 @@ export async function reportReceiptsPayments(
      FROM vouchers v
      LEFT JOIN cashboxes c ON c.id = v.cashbox_id
      WHERE ${wc}
-     ORDER BY v.voucher_date DESC
+     ORDER BY v.voucher_date DESC, v.id
      LIMIT $${p} OFFSET $${p + 1}`,
     [...params, pageSize, offset],
   );

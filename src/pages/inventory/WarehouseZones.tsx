@@ -147,7 +147,7 @@ export const WarehouseZones: React.FC = () => {
 
   const cardCls = 'rounded-xl border border-slate-200 bg-white p-4 shadow-sm';
   return (
-    <div className="p-6 space-y-5" dir="rtl">
+    <div className="p-6 space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{t('title')}</h1>
@@ -178,7 +178,7 @@ export const WarehouseZones: React.FC = () => {
         <>
           {summary.unassigned.rolls > 0 && (
             <button type="button" onClick={() => setSource({ kind: 'PENDING' })}
-              className="flex w-full items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-right text-amber-900">
+              className="flex w-full items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-start text-amber-900">
               <AlertTriangle className="h-5 w-5" />
               <span className="font-bold">{t('pendingAlert', { count: summary.unassigned.rolls })}</span>
               <span className="text-xs">({n2(summary.unassigned.meters)} {t('meter')}) — {t('pendingHint')}</span>
@@ -187,13 +187,13 @@ export const WarehouseZones: React.FC = () => {
 
           <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <button type="button" onClick={() => setSource({ kind: 'PENDING' })}
-              className={`${cardCls} text-right ${source.kind === 'PENDING' ? 'ring-2 ring-amber-400' : ''}`}>
+              className={`${cardCls} text-start ${source.kind === 'PENDING' ? 'ring-2 ring-amber-400' : ''}`}>
               <p className="text-xs font-bold text-amber-700">{t('unassigned')}</p>
               <p className="text-2xl font-black">{summary.unassigned.rolls}</p><p className="text-xs text-slate-500">{n2(summary.unassigned.meters)} {t('meter')}</p>
             </button>
             {summary.zones.map((z) => (
               <div key={z.id} className={`${cardCls} ${source.kind === 'ZONE' && source.zoneId === z.id ? 'ring-2 ring-indigo-400' : ''}`}>
-                <button type="button" onClick={() => setSource({ kind: 'ZONE', zoneId: z.id })} className="w-full text-right">
+                <button type="button" onClick={() => setSource({ kind: 'ZONE', zoneId: z.id })} className="w-full text-start">
                   <p className="text-xs font-bold text-indigo-700">{z.name}</p>
                   <p className="text-2xl font-black">{z.rolls}</p><p className="text-xs text-slate-500">{n2(z.meters)} {t('meter')}</p>
                 </button>

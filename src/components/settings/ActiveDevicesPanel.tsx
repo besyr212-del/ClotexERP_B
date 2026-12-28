@@ -113,7 +113,7 @@ export const ActiveDevicesPanel: React.FC<{ selfId?: string }> = ({ selfId }) =>
   };
 
   const tabs = (
-    <div className="flex flex-wrap gap-2" dir="rtl">
+    <div className="flex flex-wrap gap-2">
       {([['devices', 'الأجهزة المتصلة الآن'], ['users', 'كل المستخدمين (نشط / غير نشط / حظر / حذف)'], ['log', 'سجل الدخول والخروج']] as const).map(([k, l]) => (
         <button key={k} type="button" onClick={() => setView(k)} className={`rounded-full border px-4 py-1.5 text-sm font-black ${view === k ? 'border-slate-800 bg-slate-800 text-white' : 'border-slate-200 bg-white text-slate-700'}`}>{l}</button>
       ))}
@@ -123,7 +123,7 @@ export const ActiveDevicesPanel: React.FC<{ selfId?: string }> = ({ selfId }) =>
   if (view === 'log') return <div className="space-y-4">{tabs}<SessionLogDialog /></div>;
 
   return (
-    <div className="space-y-4" dir="rtl">
+    <div className="space-y-4">
       {tabs}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -164,12 +164,12 @@ export const ActiveDevicesPanel: React.FC<{ selfId?: string }> = ({ selfId }) =>
         <table className="min-w-full text-sm">
           <thead className="bg-slate-50 text-slate-600">
             <tr>
-              <th className="p-3 text-right font-black">{t('activeDevices.colStatus')}</th>
-              <th className="p-3 text-right font-black">{t('activeDevices.colUser')}</th>
-              <th className="p-3 text-right font-black">{t('activeDevices.colName')}</th>
-              <th className="p-3 text-right font-black">{t('activeDevices.colPlatform')}</th>
-              <th className="p-3 text-right font-black">{t('activeDevices.colIp')}</th>
-              <th className="p-3 text-right font-black">{t('activeDevices.colLastActivity')}</th>
+              <th className="p-3 text-start font-black">{t('activeDevices.colStatus')}</th>
+              <th className="p-3 text-start font-black">{t('activeDevices.colUser')}</th>
+              <th className="p-3 text-start font-black">{t('activeDevices.colName')}</th>
+              <th className="p-3 text-start font-black">{t('activeDevices.colPlatform')}</th>
+              <th className="p-3 text-start font-black">{t('activeDevices.colIp')}</th>
+              <th className="p-3 text-start font-black">{t('activeDevices.colLastActivity')}</th>
               <th className="p-3 text-center font-black">{t('activeDevices.colAction')}</th>
             </tr>
           </thead>
@@ -205,7 +205,7 @@ export const ActiveDevicesPanel: React.FC<{ selfId?: string }> = ({ selfId }) =>
                         {online ? t('activeDevices.onlineNow') : t('activeDevices.idle')}
                       </span>
                       {isSelf && (
-                        <span className="mr-2 inline-flex rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-black text-indigo-700">
+                        <span className="ms-2 inline-flex rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-black text-indigo-700">
                           {t('activeDevices.yourDevice')}
                         </span>
                       )}

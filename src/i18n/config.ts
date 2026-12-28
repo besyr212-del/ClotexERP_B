@@ -28,6 +28,7 @@ import arCustomerLegacyStatement from '../locales/ar/customerLegacyStatement.jso
 import arFabricMasterData from '../locales/ar/fabricMasterData.json';
 import arRollDetails from '../locales/ar/rollDetails.json';
 import arTransfers from '../locales/ar/transfers.json';
+import arStocktake from '../locales/ar/stocktake.json';
 import arInventorySettings from '../locales/ar/inventorySettings.json';
 import arWarehouses from '../locales/ar/warehouses.json';
 import arPrintJobs from '../locales/ar/printJobs.json';
@@ -39,6 +40,8 @@ import arDepreciation from '../locales/ar/depreciation.json';
 import arBulkPricing from '../locales/ar/bulkPricing.json';
 import arCartelaLabels from '../locales/ar/cartelaLabels.json';
 import arRollCut from '../locales/ar/rollCut.json';
+import arStockCut from '../locales/ar/stockCut.json';
+import arInspection from '../locales/ar/inspection.json';
 import arMaterialInquiry from '../locales/ar/materialInquiry.json';
 import arIntakeOperations from '../locales/ar/intakeOperations.json';
 import arInventoryMovementsLog from '../locales/ar/inventoryMovementsLog.json';
@@ -103,6 +106,7 @@ import trCustomerLegacyStatement from '../locales/tr/customerLegacyStatement.jso
 import trFabricMasterData from '../locales/tr/fabricMasterData.json';
 import trRollDetails from '../locales/tr/rollDetails.json';
 import trTransfers from '../locales/tr/transfers.json';
+import trStocktake from '../locales/tr/stocktake.json';
 import trInventorySettings from '../locales/tr/inventorySettings.json';
 import trWarehouses from '../locales/tr/warehouses.json';
 import trPrintJobs from '../locales/tr/printJobs.json';
@@ -114,6 +118,8 @@ import trDepreciation from '../locales/tr/depreciation.json';
 import trBulkPricing from '../locales/tr/bulkPricing.json';
 import trCartelaLabels from '../locales/tr/cartelaLabels.json';
 import trRollCut from '../locales/tr/rollCut.json';
+import trStockCut from '../locales/tr/stockCut.json';
+import trInspection from '../locales/tr/inspection.json';
 import trMaterialInquiry from '../locales/tr/materialInquiry.json';
 import trIntakeOperations from '../locales/tr/intakeOperations.json';
 import trInventoryMovementsLog from '../locales/tr/inventoryMovementsLog.json';
@@ -186,6 +192,7 @@ void i18n.use(initReactI18next).init({
       fabricMasterData: arFabricMasterData,
       rollDetails: arRollDetails,
       transfers: arTransfers,
+      stocktake: arStocktake,
       inventorySettings: arInventorySettings,
       warehouses: arWarehouses,
       printJobs: arPrintJobs,
@@ -197,6 +204,8 @@ void i18n.use(initReactI18next).init({
       bulkPricing: arBulkPricing,
       cartelaLabels: arCartelaLabels,
       rollCut: arRollCut,
+      stockCut: arStockCut,
+      inspection: arInspection,
       materialInquiry: arMaterialInquiry,
       intakeOperations: arIntakeOperations,
       inventoryMovementsLog: arInventoryMovementsLog,
@@ -263,6 +272,7 @@ void i18n.use(initReactI18next).init({
       fabricMasterData: trFabricMasterData,
       rollDetails: trRollDetails,
       transfers: trTransfers,
+      stocktake: trStocktake,
       inventorySettings: trInventorySettings,
       warehouses: trWarehouses,
       printJobs: trPrintJobs,
@@ -274,6 +284,8 @@ void i18n.use(initReactI18next).init({
       bulkPricing: trBulkPricing,
       cartelaLabels: trCartelaLabels,
       rollCut: trRollCut,
+      stockCut: trStockCut,
+      inspection: trInspection,
       materialInquiry: trMaterialInquiry,
       intakeOperations: trIntakeOperations,
       inventoryMovementsLog: trInventoryMovementsLog,
@@ -315,7 +327,7 @@ void i18n.use(initReactI18next).init({
   lng: initialLanguage,
   fallbackLng: DEFAULT_LANGUAGE,
   defaultNS: 'common',
-  ns: ['common', 'dashboard', 'login', 'nav', 'invoices', 'terminology', 'inventory', 'settings', 'customers', 'createItem', 'returns', 'reservationForm', 'rollEntry', 'salesList', 'workspace', 'customerStatement', 'supplierStatement', 'purchaseImport', 'stockImport', 'stickerPrinting', 'externalJobs', 'suppliers', 'partiesLog', 'customerStatementImportModal', 'customerLegacyStatement', 'fabricMasterData', 'rollDetails', 'transfers', 'inventorySettings', 'warehouses', 'printJobs', 'yarnManagement', 'categories', 'createRoll', 'customStickerPrinting', 'depreciation', 'bulkPricing', 'cartelaLabels', 'exchangeInvoices', 'invoiceStatement', 'customerOrdersPage', 'orderFormModal', 'treasuryMain', 'treasurySettings', 'paymentBonds', 'collectionBonds', 'safes', 'checksVault', 'treasuryLog', 'bondRecords', 'bondDetails', 'expenses', 'profitDetails', 'payrollSalaryLog', 'salaries', 'hrEmployees', 'hrAttendance', 'hrHub', 'cartelaCustody', 'warehouseZones', 'reportsMain', 'reportsCenter', 'journal', 'accounting', 'partners', 'manufacturing', 'importBatches', 'documentFileNames', 'labelCard', 'materialInquiry', 'intakeOperations', 'inventoryMovementsLog', 'externalJobMatching', 'rollCut'],
+  ns: ['common', 'dashboard', 'login', 'nav', 'invoices', 'terminology', 'inventory', 'settings', 'customers', 'createItem', 'returns', 'reservationForm', 'rollEntry', 'salesList', 'workspace', 'customerStatement', 'supplierStatement', 'purchaseImport', 'stockImport', 'stickerPrinting', 'externalJobs', 'suppliers', 'partiesLog', 'customerStatementImportModal', 'customerLegacyStatement', 'fabricMasterData', 'rollDetails', 'transfers', 'stocktake', 'inventorySettings', 'warehouses', 'printJobs', 'yarnManagement', 'categories', 'createRoll', 'customStickerPrinting', 'depreciation', 'bulkPricing', 'cartelaLabels', 'exchangeInvoices', 'invoiceStatement', 'customerOrdersPage', 'orderFormModal', 'treasuryMain', 'treasurySettings', 'paymentBonds', 'collectionBonds', 'safes', 'checksVault', 'treasuryLog', 'bondRecords', 'bondDetails', 'expenses', 'profitDetails', 'payrollSalaryLog', 'salaries', 'hrEmployees', 'hrAttendance', 'hrHub', 'cartelaCustody', 'warehouseZones', 'reportsMain', 'reportsCenter', 'journal', 'accounting', 'partners', 'manufacturing', 'importBatches', 'documentFileNames', 'labelCard', 'materialInquiry', 'intakeOperations', 'inventoryMovementsLog', 'externalJobMatching', 'rollCut', 'stockCut', 'inspection'],
   interpolation: {
     escapeValue: false,
   },

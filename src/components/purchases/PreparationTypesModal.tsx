@@ -71,7 +71,7 @@ export const PreparationTypesModal = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <div className="bg-white rounded-xl shadow-2xl max-w-lg w-full border border-slate-200">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
           <h3 className="text-lg font-bold text-slate-900">{t('processingNew.managePrepTypesTitle')}</h3>

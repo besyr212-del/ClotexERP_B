@@ -234,11 +234,11 @@ export function CompanyManagementPanel({ onCompaniesChanged }: CompanyManagement
           <table className="w-full text-sm">
             <thead className="bg-[var(--surface-muted-nav)] text-[var(--text-muted)]">
               <tr>
-                <th className="p-3 text-right">{t('companyManagement.colName')}</th>
-                <th className="p-3 text-right">{t('companyManagement.colCode')}</th>
-                <th className="p-3 text-right">{t('companyManagement.colBaseCurrency')}</th>
-                <th className="p-3 text-right">{t('companyManagement.colStatus')}</th>
-                <th className="p-3 text-right w-24">{t('companyManagement.colAction')}</th>
+                <th className="p-3 text-start">{t('companyManagement.colName')}</th>
+                <th className="p-3 text-start">{t('companyManagement.colCode')}</th>
+                <th className="p-3 text-start">{t('companyManagement.colBaseCurrency')}</th>
+                <th className="p-3 text-start">{t('companyManagement.colStatus')}</th>
+                <th className="p-3 text-start w-24">{t('companyManagement.colAction')}</th>
               </tr>
             </thead>
             <tbody>
@@ -276,7 +276,7 @@ export function CompanyManagementPanel({ onCompaniesChanged }: CompanyManagement
       </div>
 
       {editingCompany && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl" role="dialog" aria-modal="true">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
           <div className="w-full max-w-md rounded-xl border border-[var(--border-default)] bg-[var(--surface-header)] shadow-xl">
             <div className="flex items-center justify-between border-b border-[var(--border-default)] p-5">
               <h3 className="text-lg font-bold text-[var(--text-heading)]">{t('companyManagement.editBranchTitle')}</h3>

@@ -1,5 +1,6 @@
 import type { Location, NavigateOptions, Navigator, To } from 'react-router-dom';
 import { getStoredToken } from '../api/client';
+import { halfKey, otherHalf } from './sideHalf';
 import { forgetDirtyTab, isTabDirty, setActiveDirtyTab } from './dirtyTabs';
 
 /**
@@ -20,14 +21,14 @@ export interface WsTab {
 }
 export type WsChange = 'switch' | 'push' | 'replace' | 'pop';
 export interface WsState { tabs: WsTab[]; activeId: string; change: WsChange; scope: string | null }
-export type WsNotice = { kind: 'full' | 'recycled' | 'busy'; title: string };
+export type WsNotice = { kind: 'full' | 'recycled' | 'busy' | 'elsewhere'; title: string };
 type Entry = { tab: string; key: string; locKey: string };
 
 /** شاشات الإدخال/التعديل: المستند الواحد لا يُفتح في تبويبين، ولا يُغلق تبويبه تلقائياً. */
 export const EDIT_ROUTE = /(^|\/)(new|edit|create|new-invoice)(\/|$)|\/edit$|\/move$|\/receive$/;
 export const MAX_TABS_DESKTOP = 8;
 export const MAX_TABS_MOBILE = 5;
-const STORE_KEY = 'clotex:workspace:v1';
+const STORE_KEY = halfKey('clotex:workspace:v1');
 const MAX_STACK = 30;
 
 export const isWorkspacePath = (pathname: string) => !/^\/(login|share)(\/|$)/.test(pathname);
@@ -42,6 +43,8 @@ export interface WorkspaceEnv {
   freshWindow: () => boolean;
   maxTabs: () => number;
   storage: () => Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+  /** شاشتان جنباً إلى جنب: هل المستند مفتوح في النصف الآخر؟ إن كان، يظهر هناك. */
+  shownInOtherHalf?: (pathname: string) => boolean;
 }
 
 export function createWorkspace(env: WorkspaceEnv) {
@@ -152,7 +155,11 @@ export function createWorkspace(env: WorkspaceEnv) {
   function useOpenDocument(target: WsLocation, st: unknown, except?: string): boolean {
     if (!EDIT_ROUTE.test(target.pathname)) return false;
     const other = state.tabs.find((t) => t.id !== except && tabLocation(t).pathname === target.pathname);
-    if (!other) return false;
+    if (!other) {
+      if (!env.shownInOtherHalf?.(target.pathname)) return false;
+      onNotice?.({ kind: 'elsewhere', title: '' });
+      return true;
+    }
     const same = !st && (tabLocation(other).search === target.search || !target.search);
     if (same) { activate(other.id); return true; }
     if (isTabDirty(other.id)) { onNotice?.({ kind: 'busy', title: other.title }); activate(other.id); return true; }
@@ -321,6 +328,12 @@ export function createWorkspace(env: WorkspaceEnv) {
     },
     backKeepsActive: () => activeTab()?.stack.length === 1,
     setTitle: (id: string, title: string) => { const t = find(id); if (t && title && t.title !== title) commit({ tabs: patchTab(id, { title }) }); },
+    /** للنصف الآخر: يُظهر المستند إن كان مفتوحاً للتعديل هنا. */
+    showDocument: (pathname: string) => {
+      const tab = state.tabs.find((t) => EDIT_ROUTE.test(pathname) && tabLocation(t).pathname === pathname);
+      if (tab) activate(tab.id);
+      return !!tab;
+    },
     sync, open, activate, close, navigatorFor, menuNavigator,
   };
 }
@@ -330,5 +343,6 @@ export const workspace = createWorkspace({
   historyState: () => (typeof window === 'undefined' ? null : (window.history.state as { idx?: number; key?: string; navModal?: number } | null)),
   freshWindow: () => typeof window !== 'undefined' && window.history.length <= 1,
   maxTabs: () => (typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches ? MAX_TABS_DESKTOP : MAX_TABS_MOBILE),
+  shownInOtherHalf: (pathname) => otherHalf()?.showDocument(pathname) ?? false,
   storage: () => { try { return typeof sessionStorage === 'undefined' ? null : sessionStorage; } catch { return null; } },
 });

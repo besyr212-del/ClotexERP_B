@@ -14,7 +14,6 @@
   "labels.draftUnconfirmed": "مسودة مرتجع غير مؤكدة",
   "labels.printSubtitle": "مرجع الفاتورة الأصلية: {{reference}}{{reasonSuffix}}",
   "labels.printSubtitleReasonSuffix": " — السبب: {{reason}}",
-
   "errors.loadFailed": "تعذر تحميل المرتجعات",
   "errors.loadSalesInvoiceFailed": "تعذر تحميل فاتورة البيع",
   "errors.loadPurchaseInvoiceFailed": "تعذر تحميل فاتورة الشراء",
@@ -25,7 +24,6 @@
   "errors.loadFailedGeneric": "تعذر التحميل",
   "errors.cancelFailed": "فشل الإلغاء",
   "errors.sendTelegramFailed": "تعذر إرسال فاتورة المرتجع إلى تيليغرام.",
-
   "toast.updatedAndConfirmed": "تم التحديث والتأكيد",
   "toast.draftUpdated": "تم تحديث المسودة",
   "toast.savedAndConfirmed": "تم الحفظ والتأكيد",
@@ -33,16 +31,13 @@
   "toast.confirmedSuccess": "تم تأكيد المرتجع بنجاح",
   "toast.telegramSent": "تم إرسال فاتورة المرتجع إلى تيليغرام.",
   "toast.cancelledSuccess": "تم إلغاء المرتجع وعكس الأثر المحاسبي والمخزني",
-
   "page.title": "فواتير المرتجعات",
   "page.subtitle": "ربط بالفاتورة الأصلية، ضبط الكميات، تأكيد وإلغاء محاسبي",
   "page.newReturn": "مرتجع جديد",
-
   "filters.searchPlaceholder": "بحث برقم المرتجع أو الفاتورة...",
   "filters.allTypes": "كل الأنواع",
   "filters.allStatuses": "كل الحالات",
   "filters.apply": "تطبيق",
-
   "table.colReturnNo": "رقم المرتجع",
   "table.colDate": "التاريخ",
   "table.colType": "النوع",
@@ -56,7 +51,6 @@
   "table.detailsTitle": "تفاصيل",
   "pagination.prev": "السابق",
   "pagination.next": "التالي",
-
   "detail.title": "تفاصيل المرتجع",
   "detail.loading": "جاري التحميل...",
   "detail.telegramLabel": "تيليغرام",
@@ -70,12 +64,10 @@
   "revise.confirm": "تعديل هذا المرتجع يُلغي المرتجع المؤكد (يُعكس أثره على المخزون والحساب) ثم تُفتح مسودة جديدة بنفس البيانات لتصحيحها وتأكيدها. متابعة؟",
   "revise.reason": "إلغاء لأجل التعديل",
   "revise.cancelledForEdit": "أُلغي المرتجع القديم — صحّح المسودة الجديدة ثم أكّدها",
-
   "cancelModal.title": "إلغاء مرتجع مؤكد",
   "cancelModal.warning": "سيتم عكس حركة المخزون (إن وُجدت) وعكس قيد اليومية RETURN_INVOICE_REVERSAL. لا يمكن التراجع عن هذا الإجراء بسهولة.",
   "cancelModal.reasonLabel": "سبب الإلغاء",
   "cancelModal.confirmCancel": "تأكيد الإلغاء",
-
   "formModal.editTitle": "تعديل مسودة مرتجع",
   "formModal.newTitle": "مرتجع جديد",
   "formModal.returnTypeLabel": "نوع المرتجع",
@@ -91,13 +83,10 @@
   "formModal.generalReasonLabel": "سبب عام للمرتجع",
   "formModal.notesLabel": "ملاحظات",
   "formModal.saveAndConfirm": "حفظ وتأكيد",
-
   "lineTable.colReturnQty": "كمية الإرجاع",
-
   "unlinkedTable.descriptionLabel": "البيان",
   "unlinkedTable.priceLabel": "سعر",
   "unlinkedTable.unitLabel": "وحدة",
-
   "view.tabAll": "الكل",
   "view.tabDrafts": "مسودات",
   "view.tabConfirmed": "مؤكدة",
@@ -138,6 +127,10 @@
   "form.linesNone": "أُرجعت كل أتواب هذه الفاتورة",
   "form.partlyReturned": "أُرجع جزء منه سابقاً",
   "form.fullyReturned": "أُرجع بالكامل",
+  "form.blockedReserved": "محجوز. حرّر الحجز أولاً",
+  "form.blockedExternal": "بمصنعية خارجية. استلمه أولاً",
+  "form.blockedSold": "مباع",
+  "form.blockedOther": "لم يعد في المخزون",
   "form.sold": "المباع",
   "form.bought": "المشترى",
   "form.returnedBefore": "أُرجع سابقاً",

@@ -71,6 +71,16 @@
     "payByCheckToggle": "Alınan çekle öde",
     "noChecksCashboxHint": "Henüz çek kasası yok",
     "chooseCheckPlaceholder": "— Çek seçin —",
+    "checkPicker": {
+      "search": "Çek no, isim, banka veya tutar ile arayın",
+      "none": "Eşleşen alınmış çek yok",
+      "clear": "Çeki değiştir",
+      "due": "Vade {{date}}",
+      "more": "İlk {{count}} sonuç gösteriliyor. Daraltmak için çek no veya isim yazın.",
+      "used": "Başka satırda seçili",
+      "loading": "Aranıyor…",
+      "failed": "Çekler aranamadı"
+    },
     "chooseCheckWarning": "Çekle ödeme yapılan her kalem için uygun çeki seçin",
     "kind": {
       "CASH": "Nakit Kasa",

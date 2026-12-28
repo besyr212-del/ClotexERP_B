@@ -178,7 +178,7 @@ export const InventoryMovementsLog: React.FC = () => {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   return (
-    <div className="p-4 space-y-4" dir="rtl">
+    <div className="p-4 space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-black text-slate-900">{t('title')}</h2>
@@ -190,7 +190,7 @@ export const InventoryMovementsLog: React.FC = () => {
             onClick={backToDocuments}
             className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
           >
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="ltr:rotate-180 w-4 h-4" />
             {t('backToDocuments')}
           </button>
         ) : (
@@ -219,7 +219,7 @@ export const InventoryMovementsLog: React.FC = () => {
           data-testid="movements-item-filter-badge"
         >
           <span>
-            حركات الخامة المحددة: <span className="text-sky-950">{itemFilter.name || itemFilter.id}</span>
+            {t('itemFilter')}: <span className="text-sky-950">{itemFilter.name || itemFilter.id}</span>
           </span>
           <button
             type="button"
@@ -227,7 +227,7 @@ export const InventoryMovementsLog: React.FC = () => {
             className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-white px-2 py-1 text-xs font-bold text-sky-800 hover:bg-sky-100"
           >
             <X className="w-3.5 h-3.5" />
-            إزالة التصفية
+            {t('clearItemFilter')}
           </button>
         </div>
       )}
@@ -324,18 +324,18 @@ export const InventoryMovementsLog: React.FC = () => {
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-slate-600">
                 <tr>
-                  <th className="p-3 text-right font-bold">{t('colDate')}</th>
-                  <th className="p-3 text-right font-bold">{t('colDocKind')}</th>
-                  <th className="p-3 text-right font-bold">{t('colDocNo')}</th>
-                  <th className="p-3 text-right font-bold">{t('colParty')}</th>
-                  <th className="p-3 text-right font-bold">{t('colRollCount')}</th>
-                  <th className="p-3 text-right font-bold">{t('colTotalLength')}</th>
+                  <th className="p-3 text-start font-bold">{t('colDate')}</th>
+                  <th className="p-3 text-start font-bold">{t('colDocKind')}</th>
+                  <th className="p-3 text-start font-bold">{t('colDocNo')}</th>
+                  <th className="p-3 text-start font-bold">{t('colParty')}</th>
+                  <th className="p-3 text-start font-bold">{t('colRollCount')}</th>
+                  <th className="p-3 text-start font-bold">{t('colTotalLength')}</th>
                   <th className="p-3 text-center font-bold w-10"></th>
                 </tr>
               </thead>
               <tbody>
                 {docLoading && (
-                  <tr><td colSpan={7} className="p-6 text-center text-slate-500"><Loader2 className="w-5 h-5 animate-spin inline ml-2" />{t('loading')}</td></tr>
+                  <tr><td colSpan={7} className="p-6 text-center text-slate-500"><Loader2 className="w-5 h-5 animate-spin inline me-2" />{t('loading')}</td></tr>
                 )}
                 {!docLoading && docRows.length === 0 && (
                   <tr><td colSpan={7} className="p-6 text-center text-slate-500">{t('emptyState')}</td></tr>
@@ -391,20 +391,20 @@ export const InventoryMovementsLog: React.FC = () => {
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-slate-600">
                 <tr>
-                  <th className="p-3 text-right font-bold">{t('colNo')}</th>
-                  <th className="p-3 text-right font-bold">{t('colDate')}</th>
-                  <th className="p-3 text-right font-bold">{t('colKind')}</th>
-                  <th className="p-3 text-right font-bold">{t('colBarcode')}</th>
-                  <th className="p-3 text-right font-bold">{t('colItem')}</th>
-                  <th className="p-3 text-right font-bold">{t('colQuantity')}</th>
-                  <th className="p-3 text-right font-bold">{t('colWarehouse')}</th>
-                  <th className="p-3 text-right font-bold">{t('colReference')}</th>
+                  <th className="p-3 text-start font-bold">{t('colNo')}</th>
+                  <th className="p-3 text-start font-bold">{t('colDate')}</th>
+                  <th className="p-3 text-start font-bold">{t('colKind')}</th>
+                  <th className="p-3 text-start font-bold">{t('colBarcode')}</th>
+                  <th className="p-3 text-start font-bold">{t('colItem')}</th>
+                  <th className="p-3 text-start font-bold">{t('colQuantity')}</th>
+                  <th className="p-3 text-start font-bold">{t('colWarehouse')}</th>
+                  <th className="p-3 text-start font-bold">{t('colReference')}</th>
                   <th className="p-3 text-center font-bold w-10"></th>
                 </tr>
               </thead>
               <tbody>
                 {loading && (
-                  <tr><td colSpan={9} className="p-6 text-center text-slate-500"><Loader2 className="w-5 h-5 animate-spin inline ml-2" />{t('loading')}</td></tr>
+                  <tr><td colSpan={9} className="p-6 text-center text-slate-500"><Loader2 className="w-5 h-5 animate-spin inline me-2" />{t('loading')}</td></tr>
                 )}
                 {!loading && rows.length === 0 && (
                   <tr><td colSpan={9} className="p-6 text-center text-slate-500">{t('emptyState')}</td></tr>

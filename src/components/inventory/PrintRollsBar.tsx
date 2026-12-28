@@ -1,7 +1,9 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Loader2, Printer, X } from 'lucide-react';
 import { previewRollLabels } from '../../lib/api/labelsApi';
 import { printRollLabels } from '../../lib/printing/printRollLabels';
+import { ICON_BUTTON, PRIMARY } from './screenUi';
 
 interface Props {
   rollIds: string[];
@@ -11,7 +13,8 @@ interface Props {
 }
 
 /** شريط «طباعة ستيكرات الأتواب التي أُدخلت»: يظهر بعد الحفظ ويبقى حتى يُغلق (لا يختفي تلقائياً). */
-export function PrintRollsBar({ rollIds, title = 'الأتواب المُدخلة', onDismiss }: Props) {
+export function PrintRollsBar({ rollIds, title, onDismiss }: Props) {
+  const { t } = useTranslation('intakeOperations');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   if (rollIds.length === 0) return null;
@@ -20,27 +23,20 @@ export function PrintRollsBar({ rollIds, title = 'الأتواب المُدخل�
     setBusy(true); setMsg('');
     try {
       const pv = await previewRollLabels(rollIds);
-      if (!pv.data.length) { setMsg('لا أتواب متاحة للطباعة.'); return; }
+      if (!pv.data.length) { setMsg(t('printBar.none')); return; }
       const r = await printRollLabels(pv.data, { log: { source: 'AFTER_SAVE' }, template: pv.template });
-      setMsg(r.ok ? `أُرسلت ${pv.data.length} لصاقة للطباعة.` : r.error || 'تعذّرت الطباعة');
+      setMsg(r.ok ? t('printBar.sent', { count: pv.data.length }) : r.error || t('printBar.failed'));
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'تعذّرت الطباعة');
+      setMsg(e instanceof Error ? e.message : t('printBar.failed'));
     } finally { setBusy(false); }
   };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3" dir="rtl">
-      <div className="text-sm font-bold text-indigo-900">
-        {title}: <span className="font-mono">{rollIds.length}</span> توب
-        {msg && <span className="ms-3 text-xs font-bold text-slate-700">{msg}</span>}
-      </div>
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E5E3EB] bg-[#F1EDFA] p-3">
+      <p className="text-sm font-bold text-[#242333]">{title ?? t('printBar.title')} <bdi className="tabular-nums">{rollIds.length}</bdi>{msg && <span role="status" className="ms-3 text-xs text-[#68657A]">{msg}</span>}</p>
       <div className="flex items-center gap-2">
-        <button type="button" disabled={busy} onClick={() => void print()}
-          className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-black text-white hover:bg-indigo-700 disabled:opacity-50">
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
-          طباعة ستيكرات الأتواب المُدخلة ({rollIds.length})
-        </button>
-        {onDismiss && <button type="button" onClick={onDismiss} className="rounded-lg border bg-white p-2 hover:bg-slate-50" aria-label="إخفاء"><X className="h-4 w-4" /></button>}
+        <button type="button" data-testid="print-rolls-bar" disabled={busy} onClick={() => void print()} className={PRIMARY}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />} {t('printBar.print')}</button>
+        {onDismiss && <button type="button" onClick={onDismiss} className={ICON_BUTTON} aria-label={t('slipEdit.close')}><X className="h-4 w-4" /></button>}
       </div>
     </div>
   );

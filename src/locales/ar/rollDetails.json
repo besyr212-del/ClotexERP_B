@@ -106,5 +106,8 @@
   "netWeight.hint": "يُحفظ الوزن فقط دون تغيير الباركود أو الطول أو التكلفة. لا يمكن تعديله لاحقاً من هنا.",
   "netWeight.invalid": "أدخل وزناً أكبر من صفر",
   "netWeight.cancel": "إلغاء",
-  "netWeight.save": "حفظ الوزن"
+  "netWeight.save": "حفظ الوزن",
+  "page.changeUnit": "تغيير الوحدة",
+  "page.tabMovements": "الحركات",
+  "page.tabPrints": "سجل الطباعة"
 }

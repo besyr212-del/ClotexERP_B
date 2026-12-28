@@ -41,7 +41,7 @@ import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { canAccessRoute } from '../lib/permissionNav';
 import { getCheckDueSummary, type CheckDueItem } from '../lib/api/checksApi';
 import { fetchPricingQueue, type PricingQueueItem } from '../lib/api/pricingQueueApi';
-import { pendingEditRequests, decideEditRequestApi, entityPath, ENTITY_AR, type EditRequestDto } from '../lib/api/editRequestsApi';
+import { pendingEditRequests, decideEditRequestApi, entityPath, type EditRequestDto } from '../lib/api/editRequestsApi';
 import { canPriceUser, canApproveUser } from '../lib/priceAccess';
 import { listInventoryWaste } from '../lib/api/inventoryWasteApi';
 import { useSmartBack } from '../lib/smartBack';
@@ -56,8 +56,12 @@ import {
   navIconOf,
   type NavCatalogGroup,
 } from '../components/navigation/navCatalogGroups';
+import { navText } from '../components/navigation/navText';
 import { WorkspacePanes } from '../components/workspace/WorkspacePanes';
 import { WorkspaceMenuScope } from '../components/workspace/WorkspaceRouter';
+import { InquiryTrigger, SideWindows } from '../components/workspace/SideWindows';
+import { SplitButton, SplitView } from '../components/workspace/SplitView';
+import { IS_SIDE } from '../lib/workspace/sideHalf';
 import { WorkspaceSwitcher, WorkspaceTabStrip } from '../components/workspace/WorkspaceTabs';
 import { GlobalQuickSearchModal } from '../components/navigation/GlobalQuickSearchModal';
 
@@ -79,8 +83,8 @@ function selectNearPickupOrders(orders: CustomerOrder[]): CustomerOrder[] {
   });
 }
 
-function resolveQuickLabel(t: (key: string, opts?: Record<string, unknown>) => string, item: QuickItem): string {
-  if (item.label?.trim()) return item.label.trim();
+function resolveQuickLabel(t: (key: string, opts?: Record<string, unknown>) => string, item: QuickItem, lang: string): string {
+  if (item.label?.trim()) return navText(item.label.trim(), lang);
   if (item.labelKey) {
     const [ns, ...rest] = item.labelKey.split(':');
     const key = rest.join(':');
@@ -129,7 +133,10 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
 
   const qa = useQuickAccess();
   const groups = useMemo(() => (userLoaded ? filterNavGroupsForUser(user) : []), [userLoaded, user]);
-  const branchBadge = useMemo(() => getBranchCurrencyBadge(user), [user]);
+  const branchBadge = useMemo(() => getBranchCurrencyBadge(user, i18n.language), [user, i18n.language]);
+
+  /** القوائم في الشريط العلوي تحتاج مساحة، فتُختصر الأدوات بجانبها على الشاشات المتوسطة. */
+  const topNav = navMode === 'top';
 
   const [openMegaKey, setOpenMegaKey] = useState<string | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -255,12 +262,12 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
 
   const decide = async (id: string, approve: boolean) => {
     let note: string | undefined;
-    if (!approve) note = window.prompt('سبب الرفض (اختياري)') ?? undefined;
+    if (!approve) note = window.prompt(t('shell.rejectReason')) ?? undefined;
     try {
       await decideEditRequestApi(id, approve, note);
       await loadApprovals();
     } catch (e) {
-      window.alert(e instanceof Error ? e.message : 'تعذّر تنفيذ القرار');
+      window.alert(e instanceof Error ? e.message : t('shell.decisionFailed'));
     }
   };
   const approvalCount = approvals.length;
@@ -324,7 +331,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
               className="inline-flex h-9 w-9 items-center justify-center rounded-[9px] border border-transparent text-[#242333] transition hover:border-[#E5E3EB] hover:bg-[#F4F3F8] lg:hidden"
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-expanded={mobileMenuOpen}
-              aria-label={mobileMenuOpen ? 'إغلاق القائمة' : 'فتح القائمة'}
+              aria-label={t(mobileMenuOpen ? 'closeMenu' : 'openMenu')}
             >
               {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
@@ -334,7 +341,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                 type="button"
                 data-testid="sidebar-collapse-toggle"
                 onClick={toggleSidebarCollapsed}
-                title={sidebarCollapsed ? 'توسيع القائمة الجانبية' : 'طيّ القائمة الجانبية'}
+                title={t(sidebarCollapsed ? 'shell.expandSidebar' : 'shell.collapseSidebar')}
                 className="hidden h-9 w-9 items-center justify-center rounded-[9px] border border-[#E5E3EB] bg-white text-[#242333] transition hover:bg-[#F4F3F8] lg:inline-flex"
               >
                 {sidebarCollapsed ? <PanelRightOpen className="h-4 w-4" /> : <PanelRightClose className="h-4 w-4" />}
@@ -346,7 +353,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
               data-testid="header-brand-logo"
               onClick={() => setMobileMenuOpen(false)}
               className="flex shrink-0 items-center gap-2 rounded-[9px] px-1 py-1 transition hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ui-accent)]"
-              aria-label="CLOTEX — الرئيسية"
+              aria-label={`CLOTEX — ${t('home')}`}
             >
               <img
                 src={BRAND.logoPng}
@@ -362,7 +369,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
             <nav
               ref={megaRef}
               data-testid="header-mega-nav"
-              aria-label="التنقل الرئيسي"
+              aria-label={t('shell.mainNav')}
               className="relative z-10 hidden min-w-0 flex-1 items-center justify-center gap-0.5 lg:flex xl:gap-1"
             >
               {groups.map((group) => {
@@ -383,8 +390,8 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                           : 'text-[#4C495E] hover:bg-[#F4F3F8] hover:text-[#242333]'
                       }`}
                     >
-                      <Icon className="hidden h-3.5 w-3.5 shrink-0 2xl:inline xl:h-4 xl:w-4" strokeWidth={1.9} />
-                      <span>{group.labelAr}</span>
+                      <Icon className="hidden h-4 w-4 shrink-0 min-[1700px]:inline" strokeWidth={1.9} />
+                      <span>{navText(group.labelAr, i18n.language)}</span>
                       <ChevronDown className={`h-3 w-3 shrink-0 transition-transform xl:h-3.5 xl:w-3.5 ${open ? 'rotate-180' : ''}`} />
                     </button>
 
@@ -392,20 +399,20 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                       <div
                         role="dialog"
                         aria-modal="true"
-                        aria-label={group.labelAr}
+                        aria-label={navText(group.labelAr, i18n.language)}
                         data-testid={`mega-panel-${group.key}`}
-                        className="absolute right-0 top-[calc(100%+8px)] z-[100] w-[540px] max-w-[90vw] rounded-[12px] border border-[#E5E3EB] bg-white p-3 shadow-xl"
+                        className="absolute start-0 top-[calc(100%+8px)] z-[100] w-[540px] max-w-[90vw] rounded-[12px] border border-[#E5E3EB] bg-white p-3 shadow-xl"
                       >
                         <div className="mb-2 flex items-center justify-between border-b border-[#EFEDF4] px-2 pb-2">
                           <div>
-                            <p className="text-sm font-bold text-[#242333]">{group.labelAr}</p>
-                            <p className="text-[11px] text-[#68657A]">{group.descAr}</p>
+                            <p className="text-sm font-bold text-[#242333]">{navText(group.labelAr, i18n.language)}</p>
+                            <p className="text-[11px] text-[#68657A]">{navText(group.descAr, i18n.language)}</p>
                           </div>
                           <button
                             type="button"
                             onClick={() => setOpenMegaKey(null)}
                             className="rounded-lg p-1 text-[#68657A] hover:bg-[#F4F3F8]"
-                            aria-label="إغلاق القائمة"
+                            aria-label={t('closeMenu')}
                           >
                             <X className="h-4 w-4" />
                           </button>
@@ -425,7 +432,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                                 <Link
                                   to={item.to}
                                   onClick={() => setOpenMegaKey(null)}
-                                  className="flex min-w-0 flex-1 items-start gap-2.5 px-1.5 py-1.5 text-right"
+                                  className="flex min-w-0 flex-1 items-start gap-2.5 px-1.5 py-1.5 text-start"
                                 >
                                   <span
                                     className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${
@@ -438,19 +445,19 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                                   </span>
                                   <span className="min-w-0 flex-1">
                                     <span className={`block truncate text-xs font-semibold ${subActive ? 'text-[#54349A]' : 'text-[#242333]'}`}>
-                                      {item.labelAr}
+                                      {navText(item.labelAr, i18n.language)}
                                     </span>
-                                    <span className="block truncate text-[10px] text-[#68657A]">{item.descAr}</span>
+                                    <span className="block truncate text-[10px] text-[#68657A]">{navText(item.descAr, i18n.language)}</span>
                                   </span>
                                 </Link>
                                 <button
                                   type="button"
                                   data-testid={`mega-pin-${item.to}`}
-                                  title={pinned ? 'إلغاء التثبيت من الشريط العلوي' : 'تثبيت في الشريط العلوي'}
+                                  title={t(pinned ? 'shell.unpin' : 'shell.pin')}
                                   onClick={(e) => {
                                     e.preventDefault();
                                     e.stopPropagation();
-                                    handleTogglePin({ path: item.to, label: item.labelAr, icon: item.iconKey, group: null });
+                                    handleTogglePin({ path: item.to, label: navText(item.labelAr, i18n.language), icon: item.iconKey, group: null });
                                   }}
                                   className={`shrink-0 rounded-md p-1.5 transition ${
                                     pinned
@@ -476,17 +483,18 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
 
           {/* اليسار (نهاية RTL): بحث Ctrl+K + شارة الفرع/العملة + إشعارات + حساب المستخدم */}
           <div data-testid="header-right-tools" className="relative z-20 flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <InquiryTrigger />
             <button
               type="button"
               data-testid="global-search-trigger"
               onClick={() => setSearchOpen(true)}
               className="inline-flex h-9 items-center gap-2 rounded-[9px] border border-[#E5E3EB] bg-[#F8F8FA] px-2.5 text-xs font-medium text-[#68657A] transition hover:border-[#D9CEF0] hover:bg-[#F4F1FA] hover:text-[#54349A] sm:px-3"
-              title="بحث سريع في الشاشات (Ctrl+K)"
+              title={`${t('shell.searchTitle')} (Ctrl+K)`}
             >
               <Search className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden xl:inline">بحث سريع...</span>
+              <span className={`hidden ${topNav ? '2xl:inline' : 'xl:inline'}`}>{t('shell.search')}</span>
               <kbd
-                className="hidden rounded border border-[#E5E3EB] bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#68657A] xl:inline"
+                className={`hidden rounded border border-[#E5E3EB] bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#68657A] ${topNav ? '2xl:inline' : 'xl:inline'}`}
                 dir="ltr"
               >
                 Ctrl+K
@@ -496,8 +504,8 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
             {userLoaded && (
               <span
                 data-testid="branch-currency-badge"
-                title={branchBadge.isEgypt ? 'عملة الفرع الأساسية مقفلة على EGP' : 'العملة الأساسية للفرع USD'}
-                className="hidden items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E5E3EB] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#242333] sm:inline-flex cx-tabular"
+                title={`${t('shell.branchCurrency')} ${branchBadge.currencyCode}`}
+                className={`hidden items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E5E3EB] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#242333] sm:inline-flex cx-tabular ${topNav ? 'lg:hidden xl:inline-flex' : ''}`}
               >
                 <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: branchBadge.isEgypt ? '#B48B43' : '#54349A' }} />
                 {branchBadge.text}
@@ -505,6 +513,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
             )}
 
             <WorkspaceSwitcher onAdd={() => setSearchOpen(true)} />
+            {!IS_SIDE && <SplitButton />}
 
             <button
               type="button"
@@ -527,7 +536,9 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
               )}
             </button>
 
-            <div ref={accountRef} className="relative shrink-0">
+            {IS_SIDE && <SplitButton />}
+            {/* تبديل الفرع أو الخروج من الشاشة الأساسية فقط */}
+            <div ref={accountRef} className={IS_SIDE ? 'hidden' : 'relative shrink-0'}>
               <button
                 type="button"
                 data-testid="account-menu-trigger"
@@ -539,7 +550,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#F4F1FA] text-[11px] font-bold text-[#54349A] border border-[#D9CEF0]">
                   {userInitial}
                 </span>
-                <span className="hidden max-w-[110px] truncate text-xs font-semibold text-[#242333] md:inline">
+                <span className={`hidden max-w-[110px] truncate text-xs font-semibold text-[#242333] md:inline ${topNav ? 'lg:hidden min-[1400px]:inline' : ''}`}>
                   {displayUserName}
                 </span>
                 <ChevronDown className="hidden h-3.5 w-3.5 text-[#68657A] md:inline" />
@@ -549,9 +560,9 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                 <div
                   role="dialog"
                   aria-modal="true"
-                  aria-label="قائمة الحساب والتنقل"
+                  aria-label={t('shell.accountMenu')}
                   data-testid="account-menu-popover"
-                  className="absolute left-0 top-[calc(100%+8px)] z-[110] w-72 rounded-[12px] border border-[#E5E3EB] bg-white p-3 shadow-xl"
+                  className="absolute end-0 top-[calc(100%+8px)] z-[110] w-72 rounded-[12px] border border-[#E5E3EB] bg-white p-3 shadow-xl"
                 >
                   <div className="mb-2.5 flex items-center gap-2.5 border-b border-[#EFEDF4] pb-2.5">
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#D9CEF0] bg-[#F4F1FA] text-sm font-bold text-[#54349A]">
@@ -571,7 +582,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                   <div className="mb-2.5 rounded-[9px] border border-[#EFEDF4] bg-[#F8F8FA] p-2">
                     <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#68657A]">
                       <LayoutGrid className="h-3.5 w-3.5 text-[#54349A]" />
-                      وضع التنقل
+                      {t('shell.navMode')}
                     </p>
                     <div className="grid grid-cols-2 gap-1">
                       <button
@@ -584,7 +595,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                             : 'bg-white text-[#4C495E] border border-[#E5E3EB] hover:bg-[#F4F1FA]'
                         }`}
                       >
-                        علوي
+                        {t('shell.navTop')}
                       </button>
                       <button
                         type="button"
@@ -596,7 +607,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                             : 'bg-white text-[#4C495E] border border-[#E5E3EB] hover:bg-[#F4F1FA]'
                         }`}
                       >
-                        جانبي
+                        {t('shell.navSide')}
                       </button>
                     </div>
                   </div>
@@ -608,7 +619,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                       className="flex items-center gap-2 rounded-[9px] px-2.5 py-2 text-xs font-semibold text-[#242333] transition hover:bg-[#F4F1FA] hover:text-[#54349A]"
                     >
                       <SlidersHorizontal className="h-4 w-4 text-[#54349A]" />
-                      إعدادات المظهر والتنقل
+                      {t('shell.appearance')}
                     </Link>
                     <Link
                       to="/settings"
@@ -616,13 +627,13 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                       className="flex items-center gap-2 rounded-[9px] px-2.5 py-2 text-xs font-semibold text-[#242333] transition hover:bg-[#F4F3F8]"
                     >
                       <Settings className="h-4 w-4 text-[#68657A]" />
-                      إعدادات النظام
+                      {t('shell.systemSettings')}
                     </Link>
                   </div>
 
                   <div className="mt-2.5 space-y-2 border-t border-[#EFEDF4] pt-2.5">
                     <div className="flex items-center justify-between gap-2 px-1">
-                      <span className="text-[11px] font-medium text-[#68657A]">اللغة</span>
+                      <span className="text-[11px] font-medium text-[#68657A]">{t('shell.language')}</span>
                       <LanguageSwitcher />
                     </div>
                     <CompanySwitcher />
@@ -654,15 +665,15 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
               <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto hide-scrollbar">
                 <span
                   data-testid="header-quick-pins-label"
-                  title="شريط المثبّتات العلوي يعرض الشاشات المثبّتة من لوحة الوصول السريع أو القوائم؛ الإزالة من هنا لا تحذف الاختصار من لوحة الوصول السريع"
+                  title={t('shell.pinsHint')}
                   className="me-1 inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-[#68657A]"
                 >
                   <Pin className="h-3 w-3 text-[#54349A]" />
-                  <span>شريط المثبّتات ({visibleBarItems.length}):</span>
+                  <span>{t('shell.pins')} ({visibleBarItems.length}):</span>
                 </span>
                 {visibleBarItems.map((it) => {
                   const Icon = iconOf(it.icon);
-                  const lbl = resolveQuickLabel(t as never, it);
+                  const lbl = resolveQuickLabel(t as never, it, i18n.language);
                   const active = isRouteActive(it.path);
                   return (
                     <span
@@ -681,8 +692,8 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                         type="button"
                         data-testid={`quick-pin-remove-${it.path}`}
                         onClick={() => void qa.unpinFromBar(it.path)}
-                        title="إزالة من الشريط العلوي (يبقى في الوصول السريع)"
-                        aria-label={`إزالة ${lbl} من الشريط العلوي`}
+                        title={t('shell.unpin')}
+                        aria-label={`${t('shell.unpin')}: ${lbl}`}
                         className="rounded-full p-0.5 text-[#9B97AC] transition hover:bg-[#EAE3F6] hover:text-[#54349A]"
                       >
                         <X className="h-3 w-3" />
@@ -696,7 +707,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                     onClick={() => setSearchOpen(true)}
                     className="whitespace-nowrap text-[11px] text-[#68657A] underline hover:text-[#54349A]"
                   >
-                    الشريط فارغ — ثبّت أي شاشة من القوائم أو لوحة الوصول السريع
+                    {t('shell.pinsEmpty')}
                   </button>
                 )}
               </div>
@@ -705,11 +716,11 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                   type="button"
                   data-testid="quick-pins-reset"
                   onClick={() => void qa.reset()}
-                  title="إعادة ضبط شريط المثبّتات العلوي ولوحة الوصول السريع للافتراضي"
+                  title={t('shell.resetHint')}
                   className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-transparent px-2 py-0.5 text-[11px] font-medium text-[#68657A] transition hover:border-[#E5E3EB] hover:bg-[#F4F3F8] hover:text-[#242333]"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  إعادة الضبط للافتراضي
+                  {t('shell.reset')}
                 </button>
               </span>
             </div>
@@ -735,14 +746,14 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
               <div>
                 <p className="text-sm font-bold text-[#242333]">{t('notifications.title')}</p>
                 <p className="text-[11px] text-[#68657A]">
-                  {hasAlerts ? `${totalAlerts} تنبيه بانتظار المراجعة` : t('noAlertsCurrently', { ns: 'common' })}
+                  {hasAlerts ? t('shell.alertCount', { count: totalAlerts }) : t('noAlertsCurrently', { ns: 'common' })}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setNotifyOpen(false)}
                 className="rounded-lg p-1.5 text-[#68657A] hover:bg-[#F4F3F8]"
-                aria-label="إغلاق الإشعارات"
+                aria-label={t('shell.closeNotifications')}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -754,7 +765,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
 
               {wasteCount > 0 && (
                 <div className="border-b border-[#EFEDF4] bg-rose-50/40 px-4 py-3">
-                  <p className="mb-1.5 text-xs font-bold text-rose-900">إهلاك مادي بانتظار الاعتماد ({wasteCount})</p>
+                  <p className="mb-1.5 text-xs font-bold text-rose-900">{t('shell.wastePending')} ({wasteCount})</p>
                   <ul className="space-y-1">
                     {wasteDrafts.slice(0, 8).map((w) => (
                       <li key={w.id}>
@@ -774,7 +785,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
 
               {approvalCount > 0 && (
                 <div className="border-b border-[#EFEDF4] bg-[#F4F1FA]/50 px-4 py-3">
-                  <p className="mb-1.5 text-xs font-bold text-[#3D2275]">طلبات إذن تعديل ({approvalCount})</p>
+                  <p className="mb-1.5 text-xs font-bold text-[#3D2275]">{t('shell.editRequests')} ({approvalCount})</p>
                   <ul className="space-y-1.5">
                     {approvals.slice(0, 8).map((r) => (
                       <li key={r.id} className="rounded-[9px] border border-[#E5E3EB] bg-white px-2.5 py-2 text-xs">
@@ -783,12 +794,12 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                           onClick={() => setNotifyOpen(false)}
                           className="block font-bold text-[#54349A] hover:underline"
                         >
-                          {r.requestedByName} يطلب تعديل {ENTITY_AR[r.entityType]} «{r.entityLabel}»
+                          <bdi>{r.requestedByName}</bdi> · {t(`shell.entity.${r.entityType}`)} <bdi>{r.entityLabel}</bdi>
                         </Link>
                         <div className="mt-0.5 text-[#68657A]">{r.reason}</div>
                         <div className="mt-1.5 flex gap-1.5">
-                          <button type="button" onClick={() => void decide(r.id, true)} className="rounded-[7px] bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700">موافقة</button>
-                          <button type="button" onClick={() => void decide(r.id, false)} className="rounded-[7px] bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700">رفض</button>
+                          <button type="button" onClick={() => void decide(r.id, true)} className="rounded-[7px] bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700">{t('shell.approve')}</button>
+                          <button type="button" onClick={() => void decide(r.id, false)} className="rounded-[7px] bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700">{t('shell.reject')}</button>
                         </div>
                       </li>
                     ))}
@@ -798,7 +809,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
 
               {pricingCount > 0 && (
                 <div className="border-b border-[#EFEDF4] bg-amber-50/35 px-4 py-3">
-                  <p className="mb-1.5 text-xs font-bold text-amber-900">فواتير بحاجة إلى تسعير ({pricingCount})</p>
+                  <p className="mb-1.5 text-xs font-bold text-amber-900">{t('shell.needsPricing')} ({pricingCount})</p>
                   <ul className="space-y-1">
                     {pricingQueue.slice(0, 8).map((q) => (
                       <li key={`${q.kind}:${q.id}`}>
@@ -808,7 +819,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                           className="flex items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-xs hover:bg-amber-100/50"
                         >
                           <span className="truncate font-mono font-semibold text-[#242333]">{q.invoiceNo} · {q.partyName}</span>
-                          <span className="shrink-0 font-semibold text-amber-800">{q.label ?? (q.kind === 'SALES' ? 'بيع' : q.kind === 'EXTERNAL' ? 'مصنعية' : 'شراء')}</span>
+                          <span className="shrink-0 font-semibold text-amber-800">{i18n.language === 'ar' && q.label ? q.label : t(`shell.kind.${q.kind}`)}</span>
                         </Link>
                       </li>
                     ))}
@@ -840,7 +851,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
 
               {pickupAlerts.length > 0 && (
                 <div className="px-4 py-3">
-                  <p className="mb-1.5 text-xs font-bold text-[#242333]">طلبيات قريبة من التسليم ({pickupAlerts.length})</p>
+                  <p className="mb-1.5 text-xs font-bold text-[#242333]">{t('shell.nearPickup')} ({pickupAlerts.length})</p>
                   <ul className="space-y-1.5">
                     {pickupAlerts.slice(0, 12).map((o) => {
                       const c = customers.find((x) => x.id === o.customerId);
@@ -901,7 +912,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
           <aside
             role="dialog"
             aria-modal="true"
-            aria-label="قائمة التنقل"
+            aria-label={t('shell.mainNav')}
             data-testid="mobile-rtl-drawer"
             className="flex h-full w-[292px] max-w-[86vw] flex-col border-e border-[#E5E3EB] bg-white shadow-2xl"
           >
@@ -921,7 +932,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                 data-testid="mobile-drawer-close"
                 onClick={() => setMobileMenuOpen(false)}
                 className="rounded-lg p-1.5 text-[#68657A] hover:bg-[#F4F3F8]"
-                aria-label="إغلاق القائمة"
+                aria-label={t('closeMenu')}
               >
                 <X className="h-4.5 w-4.5" />
               </button>
@@ -934,19 +945,19 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                   <div className="mb-2 flex items-center justify-between">
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#68657A]">
                       <Pin className="h-3 w-3 text-[#54349A]" />
-                      مثبّت في الشريط
+                      {t('shell.pins')}
                     </span>
                     <button
                       type="button"
                       onClick={() => void qa.reset()}
                       className="text-[10px] font-medium text-[#54349A] hover:underline"
                     >
-                      افتراضي
+                      {t('shell.resetShort')}
                     </button>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {visibleBarItems.map((it) => {
-                      const lbl = resolveQuickLabel(t as never, it);
+                      const lbl = resolveQuickLabel(t as never, it, i18n.language);
                       return (
                         <span
                           key={it.path}
@@ -958,7 +969,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                           <button
                             type="button"
                             onClick={() => void qa.unpinFromBar(it.path)}
-                            aria-label={`إلغاء تثبيت ${lbl}`}
+                            aria-label={`${t('shell.unpin')}: ${lbl}`}
                             className="rounded-full p-0.5 text-[#9B97AC] hover:text-[#54349A]"
                           >
                             <X className="h-2.5 w-2.5" />
@@ -977,7 +988,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                   location.pathname === '/' ? 'bg-[#F4F1FA] text-[#54349A]' : 'text-[#242333] hover:bg-[#F4F3F8]'
                 }`}
               >
-                <span>الرئيسية</span>
+                <span>{t('home')}</span>
               </Link>
 
               <div className="space-y-1">
@@ -997,7 +1008,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                       >
                         <span className="flex items-center gap-2">
                           <Icon className="h-4 w-4 shrink-0" />
-                          <span>{group.labelAr}</span>
+                          <span>{navText(group.labelAr, i18n.language)}</span>
                         </span>
                         <ChevronDown className={`h-4 w-4 shrink-0 text-[#68657A] transition-transform ${expanded ? 'rotate-180' : ''}`} />
                       </button>
@@ -1017,12 +1028,12 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                                   }`}
                                 >
                                   <SubIcon className="h-3.5 w-3.5 shrink-0" />
-                                  <span className="truncate">{item.labelAr}</span>
+                                  <span className="truncate">{navText(item.labelAr, i18n.language)}</span>
                                 </Link>
                                 <button
                                   type="button"
-                                  onClick={() => handleTogglePin({ path: item.to, label: item.labelAr, icon: item.iconKey, group: null })}
-                                  aria-label={pinned ? 'إلغاء التثبيت' : 'تثبيت'}
+                                  onClick={() => handleTogglePin({ path: item.to, label: navText(item.labelAr, i18n.language), icon: item.iconKey, group: null })}
+                                  aria-label={t(pinned ? 'shell.unpin' : 'shell.pin')}
                                   className={`rounded-md p-1.5 ${pinned ? 'text-[#54349A]' : 'text-[#B1ACC2]'}`}
                                 >
                                   <Pin className={`h-3 w-3 ${pinned ? 'fill-current' : ''}`} />
@@ -1045,7 +1056,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                 className="flex items-center gap-2 rounded-[9px] border border-[#E5E3EB] bg-white px-3 py-2 text-xs font-semibold text-[#242333]"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5 text-[#54349A]" />
-                إعدادات المظهر والتنقل
+                {t('shell.appearance')}
               </Link>
               <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-[#68657A]">
                 <span className="truncate font-semibold text-[#242333]">{displayUserName}</span>
@@ -1076,6 +1087,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
 
 /** الشريط الجانبي الأيمن الاختياري (وضع «جانبي» في RTL فقط على الشاشات الكبيرة) */
 const DesktopSidebar: React.FC<{ user: AuthUser | null; userLoaded: boolean }> = ({ user, userLoaded }) => {
+  const { t, i18n } = useTranslation('nav');
   const location = useLocation();
   const navMode = useUiPreferences((s) => s.navMode);
   const collapsed = useUiPreferences((s) => s.sidebarCollapsed);
@@ -1112,7 +1124,7 @@ const DesktopSidebar: React.FC<{ user: AuthUser | null; userLoaded: boolean }> =
   return (
     <aside
       data-testid="desktop-rtl-sidebar"
-      className={`sticky top-[calc(62px+var(--ws-strip,0px))] hidden h-[calc(100vh-62px-var(--ws-strip,0px))] shrink-0 flex-col border-e border-[#E5E3EB] bg-white transition-all duration-200 lg:flex print:hidden ${
+      className={`sticky z-30 top-[calc(62px+var(--ws-strip,0px))] hidden h-[calc(100vh-62px-var(--ws-strip,0px))] shrink-0 flex-col border-e border-[#E5E3EB] bg-white transition-all duration-200 lg:flex print:hidden ${
         collapsed ? 'w-12' : 'w-64'
       }`}
     >
@@ -1128,7 +1140,7 @@ const DesktopSidebar: React.FC<{ user: AuthUser | null; userLoaded: boolean }> =
               <div key={group.key} className="relative mb-1 flex justify-center">
                 <button
                   type="button"
-                  title={group.labelAr}
+                  title={navText(group.labelAr, i18n.language)}
                   onClick={() => setRailFlyoutKey((k) => (k === group.key ? null : group.key))}
                   className={`flex h-9 w-9 items-center justify-center rounded-[9px] transition ${
                     active || flyoutOpen
@@ -1142,11 +1154,11 @@ const DesktopSidebar: React.FC<{ user: AuthUser | null; userLoaded: boolean }> =
                   <div
                     role="dialog"
                     aria-modal="true"
-                    aria-label={group.labelAr}
-                    className="fixed right-14 z-[110] w-64 rounded-[12px] border border-[#E5E3EB] bg-white p-2 shadow-xl"
+                    aria-label={navText(group.labelAr, i18n.language)}
+                    className="fixed start-14 z-[110] w-64 rounded-[12px] border border-[#E5E3EB] bg-white p-2 shadow-xl"
                   >
                     <p className="mb-1.5 border-b border-[#EFEDF4] px-2 pb-1.5 text-xs font-bold text-[#242333]">
-                      {group.labelAr}
+                      {navText(group.labelAr, i18n.language)}
                     </p>
                     <div className="max-h-[65vh] space-y-0.5 overflow-y-auto custom-scrollbar">
                       {group.items.map((item) => {
@@ -1158,13 +1170,13 @@ const DesktopSidebar: React.FC<{ user: AuthUser | null; userLoaded: boolean }> =
                               onClick={() => setRailFlyoutKey(null)}
                               className="min-w-0 flex-1 truncate rounded-[8px] px-2 py-1.5 text-xs font-medium text-[#242333] hover:bg-[#F4F1FA] hover:text-[#54349A]"
                             >
-                              {item.labelAr}
+                              {navText(item.labelAr, i18n.language)}
                             </Link>
                             <button
                               type="button"
-                              onClick={() => void qa.toggleBarPin({ path: item.to, label: item.labelAr, icon: item.iconKey, group: null })}
+                              onClick={() => void qa.toggleBarPin({ path: item.to, label: navText(item.labelAr, i18n.language), icon: item.iconKey, group: null })}
                               className={`rounded p-1 ${pinned ? 'text-[#54349A]' : 'text-[#B1ACC2] hover:text-[#54349A]'}`}
-                              aria-label={pinned ? 'إلغاء التثبيت' : 'تثبيت'}
+                              aria-label={t(pinned ? 'shell.unpin' : 'shell.pin')}
                             >
                               <Pin className={`h-3 w-3 ${pinned ? 'fill-current' : ''}`} />
                             </button>
@@ -1190,7 +1202,7 @@ const DesktopSidebar: React.FC<{ user: AuthUser | null; userLoaded: boolean }> =
               >
                 <span className="flex items-center gap-2">
                   <Icon className="h-4 w-4 shrink-0" />
-                  <span>{group.labelAr}</span>
+                  <span>{navText(group.labelAr, i18n.language)}</span>
                 </span>
                 <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-[#68657A] transition-transform ${expanded ? 'rotate-180' : ''}`} />
               </button>
@@ -1209,12 +1221,12 @@ const DesktopSidebar: React.FC<{ user: AuthUser | null; userLoaded: boolean }> =
                               : 'font-medium text-[#4C495E] hover:bg-[#F8F8FA] hover:text-[#242333]'
                           }`}
                         >
-                          {item.labelAr}
+                          {navText(item.labelAr, i18n.language)}
                         </Link>
                         <button
                           type="button"
-                          onClick={() => void qa.toggleBarPin({ path: item.to, label: item.labelAr, icon: item.iconKey, group: null })}
-                          title={pinned ? 'إلغاء التثبيت' : 'تثبيت في الشريط'}
+                          onClick={() => void qa.toggleBarPin({ path: item.to, label: navText(item.labelAr, i18n.language), icon: item.iconKey, group: null })}
+                          title={t(pinned ? 'shell.unpin' : 'shell.pin')}
                           className={`shrink-0 rounded p-1 ${pinned ? 'text-[#54349A]' : 'text-[#C2BDD1] hover:text-[#54349A]'}`}
                         >
                           <Pin className={`h-3 w-3 ${pinned ? 'fill-current' : ''}`} />
@@ -1234,9 +1246,9 @@ const DesktopSidebar: React.FC<{ user: AuthUser | null; userLoaded: boolean }> =
           type="button"
           onClick={toggleCollapsed}
           className="flex w-full items-center justify-center gap-1.5 rounded-[9px] border border-[#E5E3EB] bg-[#F8F8FA] px-2 py-1.5 text-[11px] font-semibold text-[#4C495E] hover:bg-[#F4F1FA] hover:text-[#54349A]"
-          title={collapsed ? 'توسيع القائمة الجانبية' : 'طيّ القائمة الجانبية'}
+          title={t(collapsed ? 'shell.expandSidebar' : 'shell.collapseSidebar')}
         >
-          {collapsed ? <PanelRightOpen className="h-3.5 w-3.5" /> : <><PanelRightClose className="h-3.5 w-3.5" /><span>طيّ القائمة</span></>}
+          {collapsed ? <PanelRightOpen className="h-3.5 w-3.5" /> : <><PanelRightClose className="h-3.5 w-3.5" /><span>{t('shell.collapseSidebar')}</span></>}
         </button>
       </div>
     </aside>
@@ -1274,7 +1286,7 @@ export const DashboardLayout: React.FC<{ routes: React.ReactNode }> = ({ routes 
 
   const isCartelaScreen = location.pathname === '/cartela' || location.pathname.startsWith('/cartela/');
   // حقل المسح والشريط السفلي (وشريط حفظ ملاحظات الكشف) ثابتة أثناء التمرير: لا يعمل sticky إن كان main نفسه حاوية تمرير
-  const hasStickyBars = /^\/((invoices\/(sales|returns)|inventory\/reservations)\/(new|[^/]+\/edit)|invoices\/statement(\/[^/]+)?|inventory\/(create|edit\/[^/]+)|purchases\/(external-jobs\/processing\/new|external-legacy-receipt))$/.test(location.pathname);
+  const hasStickyBars = /^\/((invoices\/(sales|returns)|inventory\/(reservations|transfers))\/(new|[^/]+\/edit)|invoices\/statement(\/[^/]+)?|inventory\/(create|edit\/[^/]+)|purchases\/(external-jobs\/processing\/new|external-legacy-receipt))$/.test(location.pathname);
   const mainClass = isReports
     ? 'min-w-0 flex-1 p-0 overflow-y-auto w-full max-w-none'
     : `min-w-0 flex-1 p-4 sm:p-6 lg:p-7 ${isCartelaScreen || hasStickyBars ? 'overflow-x-clip' : 'overflow-y-auto'} w-full max-w-[1600px] mx-auto`;
@@ -1292,8 +1304,9 @@ export const DashboardLayout: React.FC<{ routes: React.ReactNode }> = ({ routes 
               <div aria-busy="true" data-testid="auth-loading" className="py-24 text-center text-sm text-[#68657A]">…</div>
             ) : <WorkspacePanes routes={routes} canOpen={(pathname) => !guardUser || canAccessRoute(guardUser, pathname)} />}
             <EntryConflictDialog />
-            <ChatWidget />
-            <AiAssistantLauncher />
+            <WorkspaceMenuScope><SideWindows /></WorkspaceMenuScope>
+            {!IS_SIDE && <><ChatWidget /><AiAssistantLauncher /></>}
+            <SplitView />
           </ToastProvider>
         </main>
       </div>

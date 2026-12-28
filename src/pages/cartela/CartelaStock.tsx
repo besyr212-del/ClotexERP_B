@@ -133,7 +133,7 @@ export const CartelaStock: React.FC<{
   };
 
   return (
-    <div className={embedded ? 'space-y-4' : 'space-y-5 p-4 md:p-6 pb-28'} dir="rtl">
+    <div className={embedded ? 'space-y-4' : 'space-y-5 p-4 md:p-6 pb-28'}>
       {!embedded && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -173,13 +173,13 @@ export const CartelaStock: React.FC<{
         <table className="w-full min-w-[720px] text-sm">
           <thead className="bg-[#F4F3F8] text-xs font-bold text-[#68657A]">
             <tr>
-              <th className="p-3 text-right">ART CODE — الخامة</th>
-              <th className="p-3 text-right">DESIGN NO — الدسان</th>
-              <th className="p-3 text-right">SERIAL</th>
-              <th className="p-3 text-right">{t('stock.colQty')}</th>
-              <th className="p-3 text-right">{t('stock.colHeld')}</th>
-              <th className="p-3 text-right">{t('stock.colAvailable')}</th>
-              <th className="p-3 text-right" />
+              <th className="p-3 text-start">ART CODE — الخامة</th>
+              <th className="p-3 text-start">DESIGN NO — الدسان</th>
+              <th className="p-3 text-start">SERIAL</th>
+              <th className="p-3 text-start">{t('stock.colQty')}</th>
+              <th className="p-3 text-start">{t('stock.colHeld')}</th>
+              <th className="p-3 text-start">{t('stock.colAvailable')}</th>
+              <th className="p-3 text-start" />
             </tr>
           </thead>
           <tbody>
@@ -206,7 +206,7 @@ export const CartelaStock: React.FC<{
                         <button
                           type="button"
                           onClick={() => onOpenCartela(r.cartelaId)}
-                          className="text-right font-bold text-[#242333] hover:text-[#54349A] hover:underline"
+                          className="text-start font-bold text-[#242333] hover:text-[#54349A] hover:underline"
                         >
                           {r.artCode || '—'}
                         </button>

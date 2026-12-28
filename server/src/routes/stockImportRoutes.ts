@@ -1,3 +1,5 @@
+import { warehouseAllowed, WAREHOUSE_FORBIDDEN_MSG } from '../services/warehouseAccess.js';
+import { importBatchScopeGuard } from '../middleware/warehouseScopeGuard.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 import { z } from 'zod';
@@ -77,6 +79,9 @@ export const stockImportRoutes: FastifyPluginAsync = async (app) => {
       return sendError(reply, 400, first?.message || 'بيانات الاستيراد غير صالحة', 'VALIDATION');
     }
 
+    // من له مستودعات محددة يختار أحدها صراحة، فلا تُستورد أتواب إلى المستودع الافتراضي خارج صلاحيته
+    if (!warehouseAllowed(req.user!.warehouseIds, parsed.data.warehouseId)) return sendError(reply, 403, WAREHOUSE_FORBIDDEN_MSG, 'FORBIDDEN');
+
     try {
       const started = await startStockImportBatch({
         companyId,
@@ -135,12 +140,12 @@ export const stockImportRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // صفوف الدفعة المرفوضة (محفوظة كاملة) + استكمالها بعد التصحيح دون إعادة رفع الملف ودون تكرار ما استُورد
-  app.get('/:batchId/error-rows', { preHandler: authenticateRequest }, async (req, reply) => {
+  app.get('/:batchId/error-rows', { preHandler: [authenticateRequest, importBatchScopeGuard] }, async (req, reply) => {
     const parsed = batchIdParams.safeParse(req.params);
     if (!parsed.success) return sendError(reply, 400, 'معرّف دفعة الاستيراد غير صالح', 'VALIDATION');
     return reply.send({ ok: true, data: await listStockImportErrorRows(req.user!.companyId, parsed.data.batchId) });
   });
-  app.post('/:batchId/retry-errors', { preHandler: authenticateRequest }, async (req, reply) => {
+  app.post('/:batchId/retry-errors', { preHandler: [authenticateRequest, importBatchScopeGuard] }, async (req, reply) => {
     const { companyId } = req.user!;
     const parsed = batchIdParams.safeParse(req.params);
     const body = z.object({
@@ -158,7 +163,7 @@ export const stockImportRoutes: FastifyPluginAsync = async (app) => {
       throw err;
     }
   });
-  app.get('/:batchId/status', { preHandler: authenticateRequest }, async (req, reply) => {
+  app.get('/:batchId/status', { preHandler: [authenticateRequest, importBatchScopeGuard] }, async (req, reply) => {
     const { companyId } = req.user!;
     const parsed = batchIdParams.safeParse(req.params);
     if (!parsed.success) {

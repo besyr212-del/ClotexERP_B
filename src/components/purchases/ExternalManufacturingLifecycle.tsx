@@ -15,6 +15,7 @@ import { renderExternalManufacturingBatch } from '../../lib/printing/renderExter
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { listSupplierServicesApi, type SupplierServiceLink } from '../../lib/api/externalMfgApi';
 import { useScreenState } from '../../lib/navState';
+import { todayYmd } from '../../lib/businessDate';
 
 type Row = { resultItemId: string; serviceIds: string[] | null; extraServiceIds: string[]; itemId: string; targetKey: string; lengthM: string; weightKg: string; barcode: string; lotNo: string; colorName: string; colorCode: string; widthCm: string; gsm: string; defective: boolean; defectReason: 'DYE_HOUSE' | 'INTERNAL_KNITTING' | 'OTHER'; responsibleParty: string; notes: string };
 const blank = (defaults: { widthCm?: string | null; gsm?: string | null; lotNo?: string } = {}): Row => ({ resultItemId: '', lotNo: defaults.lotNo ?? '', serviceIds: null, extraServiceIds: [], itemId: '', targetKey: '', lengthM: '', weightKg: '', barcode: '', colorName: '', colorCode: '', widthCm: defaults.widthCm ?? '', gsm: defaults.gsm ?? '', defective: false, defectReason: 'DYE_HOUSE', responsibleParty: '', notes: '' });
@@ -43,7 +44,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   const [locationId, setLocationId] = useState('');
   const [rows, setRows] = useState<Row[]>([blank()]);
   const [paper, setPaper] = useState('');
-  const [movementDate, setMovementDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [movementDate, setMovementDate] = useState(() => todayYmd());
   const [notes, setNotes] = useState('');
   const [attachments, setAttachments] = useState('');
   const [completed, setCompleted] = useState<string[]>([]);
@@ -254,7 +255,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
             <label className="text-sm">{lifecycleT('lifecycle.warehouse')}<select aria-label={lifecycleT('lifecycle.warehouse')} className={inputClass} value={warehouseId} onChange={e => setWarehouseId(e.target.value)}><option value="">{lifecycleT('lifecycle.chooseWarehouse')}</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
             <label className="text-sm">{lifecycleT('lifecycle.location')}<select aria-label={lifecycleT('lifecycle.location')} className={inputClass} value={locationId} onChange={e => setLocationId(e.target.value)}><option value="">{lifecycleT('lifecycle.noLocation')}</option>{locations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
             <label className="text-sm">{lifecycleT('lifecycle.dyePaper')}<input aria-label={lifecycleT('lifecycle.dyePaper')} className={inputClass} required value={paper} onChange={e => setPaper(e.target.value)}/></label>
-            <label className="text-sm">تاريخ الحركة<input type="date" className={inputClass} value={movementDate} max={new Date().toISOString().slice(0, 10)} onChange={e => setMovementDate(e.target.value)}/></label>
+            <label className="text-sm">تاريخ الحركة<input type="date" className={inputClass} value={movementDate} max={todayYmd()} onChange={e => setMovementDate(e.target.value)}/></label>
           </div>
           <button type="button" disabled={!warehouseId || !paper.trim()} onClick={() => { setRows(r => (r.length === 1 && !r[0].lengthM ? [blank(jobDefaults)] : r)); setReceiveStep(2); }} className="bg-indigo-700 text-white px-4 py-2 rounded font-bold disabled:opacity-40">{lifecycleT('lifecycle.continueToRolls')}</button>
           {(!warehouseId || !paper.trim()) && <p className="text-xs text-amber-700">{lifecycleT('lifecycle.step1Hint')}</p>}

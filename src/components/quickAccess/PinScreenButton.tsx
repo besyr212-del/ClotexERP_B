@@ -1,5 +1,6 @@
 import { activePane } from '../../lib/workspace/tabContext';
 import React, { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 import { Pin, PinOff } from 'lucide-react';
 import { useToast } from '../NonBlockingToast';
@@ -11,6 +12,7 @@ import { ShortcutDialog } from '../common/ClotexModal';
 
 /** يثبّت أو يلغي تثبيت الشاشة الحالية (بما فيها فلاترها) في الوصول السريع الشخصي مع مزامنة فورية للشريط العلوي. */
 export const PinScreenButton: React.FC = () => {
+  const { t } = useTranslation('common');
   const { pathname, search } = useLocation();
   const { showToast } = useToast();
   const { user } = usePermissions();
@@ -54,16 +56,16 @@ export const PinScreenButton: React.FC = () => {
         );
         await saveQuickAccess(next);
         emitChange();
-        showToast({ type: 'success', message: 'تم تثبيت الشاشة في الشريط العلوي' });
+        showToast({ type: 'success', message: t('pinScreen.pinned') });
         setOpen(false);
         return;
       }
       await saveQuickAccess([...normalizedBase, { label, path, icon: 'star', group: group || null, pinned: true }]);
       emitChange();
-      showToast({ type: 'success', message: 'أُضيفت وثُبّتت في الوصول السريع' });
+      showToast({ type: 'success', message: t('pinScreen.added') });
       setOpen(false);
     } catch (e) {
-      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّرت الإضافة' });
+      showToast({ type: 'error', message: e instanceof Error ? e.message : t('pinScreen.addFailed') });
     } finally {
       setBusy(false);
     }
@@ -73,9 +75,9 @@ export const PinScreenButton: React.FC = () => {
     setBusy(true);
     try {
       await unpinFromBar(path);
-      showToast({ type: 'info', message: 'تم إلغاء تثبيت الشاشة من الشريط العلوي' });
+      showToast({ type: 'info', message: t('pinScreen.unpinned') });
     } catch (e) {
-      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر إلغاء التثبيت' });
+      showToast({ type: 'error', message: e instanceof Error ? e.message : t('pinScreen.unpinFailed') });
     } finally {
       setBusy(false);
     }
@@ -89,11 +91,11 @@ export const PinScreenButton: React.FC = () => {
           disabled={busy}
           onClick={() => void handleUnpin()}
           data-testid="pin-screen"
-          title="إلغاء تثبيت هذه الشاشة من الشريط العلوي"
+          title={t('pinScreen.unpinHint')}
           className="mb-3 me-2 inline-flex items-center gap-1.5 rounded-[9px] border border-[#E5E3EB] bg-white px-3 py-1.5 text-xs font-semibold text-[#54349A] shadow-xs transition hover:bg-[#F4F1FA] print:hidden"
         >
           <PinOff className="h-3.5 w-3.5" />
-          إلغاء التثبيت
+          {t('pinScreen.unpin')}
         </button>
       ) : (
         <button
@@ -101,11 +103,11 @@ export const PinScreenButton: React.FC = () => {
           disabled={busy}
           onClick={openDialog}
           data-testid="pin-screen"
-          title="تثبيت هذه الشاشة في الشريط العلوي والوصول السريع"
+          title={t('pinScreen.pinHint')}
           className="mb-3 me-2 inline-flex items-center gap-1.5 rounded-[9px] border border-[#D9CEF0] bg-[#F4F1FA] px-3 py-1.5 text-xs font-semibold text-[#54349A] transition hover:bg-[#EAE3F6] print:hidden"
         >
           <Pin className="h-3.5 w-3.5" />
-          {existsInList ? 'تثبيت في الشريط العلوي' : 'إضافة للوصول السريع'}
+          {existsInList ? t('pinScreen.pin') : t('pinScreen.add')}
         </button>
       )}
       {open && (

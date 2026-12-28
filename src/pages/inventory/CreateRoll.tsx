@@ -49,7 +49,7 @@ const Field = ({
   <div className="space-y-1.5">
     <label className="block text-sm font-bold text-slate-700">
       {label}
-      {required && <span className="text-rose-500 mr-1">*</span>}
+      {required && <span className="text-rose-500 ms-1">*</span>}
     </label>
     {children}
   </div>
@@ -313,7 +313,7 @@ export const CreateRoll = () => {
 
   if (masterLoading && treeLoading) {
     return (
-      <div className="flex items-center justify-center h-64" dir="rtl">
+      <div className="flex items-center justify-center h-64">
         <div className="text-center text-slate-400">
           <div className="w-10 h-10 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mx-auto mb-3" />
           <p>{t('loadingMasterData')}</p>
@@ -323,7 +323,7 @@ export const CreateRoll = () => {
   }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6" dir="rtl">
+    <div className="max-w-5xl mx-auto space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-4">
           <button
@@ -331,7 +331,7 @@ export const CreateRoll = () => {
             onClick={() => navigate(-1)}
             className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition"
           >
-            <ArrowRight className="w-5 h-5" />
+            <ArrowRight className="ltr:rotate-180 w-5 h-5" />
           </button>
           <div>
             <h2 className="text-2xl font-bold text-slate-900">{t('pageTitle')}</h2>
@@ -492,7 +492,7 @@ export const CreateRoll = () => {
           <Field label={t('barcodeLabel')}>
             <div className="flex gap-2">
               <div className="relative flex-1">
-                <ScanLine className="absolute right-3 top-2.5 w-4 h-4 text-slate-400" />
+                <ScanLine className="absolute start-3 top-2.5 w-4 h-4 text-slate-400" />
                 <input
                   type="text"
                   value={barcode}
@@ -500,7 +500,7 @@ export const CreateRoll = () => {
                   maxLength={7}
                   inputMode="numeric"
                   placeholder={t('barcodePlaceholder')}
-                  className={`${inputCls} pr-9`}
+                  className={`${inputCls} ps-9`}
                   dir="ltr"
                 />
               </div>

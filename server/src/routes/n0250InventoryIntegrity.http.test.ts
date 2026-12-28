@@ -143,6 +143,52 @@ test('N-0250: atomic batch intake, weight integrity (cut & partial return), wast
     assert.equal(itemStage.rows[0].fabric_stage, 'RAW');
     assert.equal(itemStage.rows[0].supplier_code, 'DOT-QA-RAW-D1');
 
+    // الدفعة تطبّق قيود الإدخال المفرد: مراجع الفرع نفسه، ومستودعات المستخدم المسموحة فقط
+    const otherCo = crypto.randomUUID(), foreignSupplier = crypto.randomUUID(), foreignColor = crypto.randomUUID(), otherWh = crypto.randomUUID(), limitedUser = crypto.randomUUID();
+    await pool.query(`INSERT INTO companies (id, code, name, is_active) VALUES ($1,$2,'N0250 Other',true)`, [otherCo, `N250O-${tag}`]);
+    await pool.query(`INSERT INTO suppliers (id, company_id, code, name) VALUES ($1,$2,'S1','Foreign')`, [foreignSupplier, otherCo]);
+    await pool.query(`INSERT INTO fabric_colors (id, company_id, name_ar) VALUES ($1,$2,'أحمر')`, [foreignColor, otherCo]);
+    await pool.query(`INSERT INTO warehouses (id, company_id, code, name, type, fabric_stage, is_active) VALUES ($1,$2,$3,'Other WH','RAW','RAW',true)`, [otherWh, companyId, `OTH-${tag}`]);
+    await pool.query(`INSERT INTO users (id, company_id, username, full_name, password_hash, role, is_active) VALUES ($1,$2,$3,'Limited','x','warehouse',true)`, [limitedUser, companyId, `n250l_${tag}`]);
+    await pool.query('INSERT INTO user_warehouses (user_id, company_id, warehouse_id) VALUES ($1,$2,$3)', [limitedUser, companyId, rawWhId]);
+    const postBatch = (auth: Record<string, string>, ...rolls: Array<Record<string, unknown>>) => app.inject({ method: 'POST', url: '/api/inventory/rolls/batch', headers: auth, payload: { rolls } });
+    const good = { itemId, warehouseId: rawWhId, lengthM: 10, barcode: `REF-${tag}` };
+    for (const ref of [{ supplierId: foreignSupplier }, { colorId: foreignColor }]) {
+      const res = await postBatch(headers, good, { ...good, barcode: `REF2-${tag}`, ...ref });
+      assert.equal(res.statusCode, 404, res.body);
+      assert.match(res.body, /السطر 2/);
+    }
+    const limited = { authorization: `Bearer ${signAuthToken({ sub: limitedUser, companyId, username: `n250l_${tag}`, role: 'warehouse', permissions: ['inventory.*'] })}` };
+    const outside = await postBatch(limited, good, { ...good, barcode: `REF2-${tag}`, warehouseId: otherWh });
+    assert.equal(outside.statusCode, 403, outside.body);
+    assert.match(outside.body, /غير مخصّص لحسابك/);
+    // والاستيراد من Excel كذلك: بلا مستودع محدد لا يُستورد إلى الافتراضي
+    for (const warehouseId of [otherWh, undefined]) {
+      const res = await app.inject({ method: 'POST', url: '/api/inventory/stock-import', headers: limited, payload: { warehouseId, rows: [{ itemName: 'REF', quantity: 1 }] } });
+      assert.equal(res.statusCode, 403, res.body);
+      assert.match(res.body, /غير مخصّص لحسابك/);
+    }
+    // دفعات استيراد مستودع آخر: مخفية عن المستخدم المقيّد في كل المسارات، ودفعات مستودعه تظهر له
+    const batches: Record<string, string> = {};
+    for (const wh of [otherWh, rawWhId]) {
+      batches[wh] = (await pool.query("INSERT INTO purchase_import_batches (company_id, warehouse_id, file_name, status) VALUES ($1,$2,'b.xlsx','PREVIEWED') RETURNING id", [companyId, wh])).rows[0].id;
+    }
+    const call = (method: 'GET' | 'POST', url: string) => app.inject({ method, url, headers: limited, ...(method === 'POST' ? { payload: { barcode: 'X' } } : {}) });
+    const p = `/api/purchases/import/${batches[otherWh]}`, st = `/api/inventory/stock-import/${batches[otherWh]}`;
+    for (const [m, url] of [['GET', p], ['GET', `${p}/rows`], ['POST', `${p}/scan-verify`], ['POST', `${p}/confirm`], ['POST', `${p}/cancel`], ['GET', `${st}/error-rows`], ['POST', `${st}/retry-errors`], ['GET', `${st}/status`]] as const) {
+      const res = await call(m, url);
+      assert.equal(res.statusCode, 404, `${m} ${url}: ${res.body}`);
+    }
+    assert.equal((await pool.query('SELECT status FROM purchase_import_batches WHERE id=$1', [batches[otherWh]])).rows[0].status, 'PREVIEWED');
+    const listed = (await call('GET', '/api/purchases/import')).json();
+    assert.deepEqual([listed.total, listed.data.map((b: { id: string }) => b.id)], [1, [batches[rawWhId]]]);
+    assert.equal((await call('POST', `/api/purchases/import/${batches[rawWhId]}/cancel`)).statusCode, 200);
+    // تعطيل المورد يحتاج صلاحية تعديل الموردين
+    const supplierId = (await pool.query("INSERT INTO suppliers (company_id, code, name) VALUES ($1,$2,'Toggle') RETURNING id", [companyId, `TG-${tag}`])).rows[0].id;
+    const toggled = await app.inject({ method: 'PATCH', url: `/api/suppliers/${supplierId}/toggle-status`, headers: limited });
+    assert.equal(toggled.statusCode, 403, toggled.body);
+    assert.equal((await pool.query('SELECT count(*)::int AS c FROM fabric_rolls WHERE company_id=$1 AND barcode LIKE $2', [companyId, `REF%${tag}`])).rows[0].c, 0);
+
     const cutRollId = okBatch.json().data[0].id as string;
     const wasteRollId = okBatch.json().data[1].id as string;
 

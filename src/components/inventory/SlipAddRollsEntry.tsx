@@ -1,4 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Loader2, Pencil, Plus, X } from 'lucide-react';
+import { entryFieldClass, entryLabelClass } from '../invoices/SalesEntryLayout';
+import { MixedQty, Qty } from './Qty';
+import { ICON_BUTTON, SECONDARY } from './screenUi';
 import { getCategoryTree, type ApiCategory } from '../../lib/api/fabricCategoriesApi';
 import { resolveFabricClassification } from '../../lib/api/fabricClassificationApi';
 import { getCategoryCode, getCategoryLabel } from '../../lib/fabricCategoryValues';
@@ -10,7 +15,6 @@ export interface SlipNewRoll {
   basis: 'LENGTH' | 'WEIGHT'; qty: number; widthCm: number | null; gsm: number | null; lotNo: string; notes: string;
 }
 
-const cls = 'w-full rounded-lg border border-slate-300 bg-white p-2 text-sm';
 let seq = 0;
 const act = (list: ApiCategory[] | undefined) => (list ?? []).filter((c) => c.is_active !== false);
 
@@ -20,6 +24,7 @@ const act = (list: ApiCategory[] | undefined) => (list ?? []).filter((c) => c.is
  * التصنيف يُحلّ عبر /fabric-classification/resolve نفسها (حارس نوع القماش وحمايات التعارض). الباركود يُولَّد تلقائياً عند الحفظ.
  */
 export function SlipAddRollsEntry({ stage: initialStage, warehouseId, rolls, onChange }: { stage: 'RAW' | 'FINISHED'; warehouseId: string | null; rolls: SlipNewRoll[]; onChange: (r: SlipNewRoll[]) => void }) {
+  const { t } = useTranslation('intakeOperations');
   const [stage, setStage] = useState<'RAW' | 'FINISHED'>(initialStage);
   const [tree, setTree] = useState<ApiCategory[]>([]);
   const [treeErr, setTreeErr] = useState('');
@@ -31,7 +36,7 @@ export function SlipAddRollsEntry({ stage: initialStage, warehouseId, rolls, onC
 
   useEffect(() => {
     let live = true; setTreeErr('');
-    getCategoryTree(stage).then((t) => { if (live) setTree(t); }).catch((e) => { if (live) { setTree([]); setTreeErr(e instanceof Error ? e.message : 'تعذّر تحميل شجرة التصنيفات'); } });
+    getCategoryTree(stage).then((next) => { if (live) setTree(next); }).catch((e) => { if (live) { setTree([]); setTreeErr(e instanceof Error ? e.message : t('slipEdit.treeFailed')); } });
     return () => { live = false; };
   }, [stage]);
 
@@ -47,9 +52,9 @@ export function SlipAddRollsEntry({ stage: initialStage, warehouseId, rolls, onC
   const reset = () => { setQty(''); setNotes(''); setErr(''); };
   const add = async () => {
     setErr('');
-    if (!c1 || !c2) { setErr('اختر الخامة وكود الخامة (الدسان) من الشجرة'); return; }
+    if (!c1 || !c2) { setErr(t('slipEdit.pickItem')); return; }
     const q = Number(qty);
-    if (!(q > 0)) { setErr(basis === 'WEIGHT' ? 'أدخل الوزن (كغ)' : 'أدخل الطول (م)'); return; }
+    if (!(q > 0)) { setErr(t(basis === 'WEIGHT' ? 'slipEdit.enterWeight' : 'slipEdit.enterLength')); return; }
     setBusy(true);
     try {
       const r = await resolveFabricClassification({
@@ -62,7 +67,7 @@ export function SlipAddRollsEntry({ stage: initialStage, warehouseId, rolls, onC
         basis, qty: q, widthCm: w ? Number(w) : null, gsm: g ? Number(g) : null, lotNo: lot.trim(), notes: notes.trim(),
       }]);
       reset(); // يبقى التصنيف والعرض/GSM/اللوط لتسريع إدخال أتواب متشابهة (كما بالاستلام الأول)
-    } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر تحديد التصنيف'); } finally { setBusy(false); }
+    } catch (e) { setErr(e instanceof Error ? e.message : t('slipEdit.classifyFailed')); } finally { setBusy(false); }
   };
   const edit = (r: SlipNewRoll) => {
     // تعديل: يُعاد التوب إلى نموذج الإدخال ويُزال من القائمة ليُضاف بعد التعديل
@@ -76,82 +81,72 @@ export function SlipAddRollsEntry({ stage: initialStage, warehouseId, rolls, onC
   };
   const totM = rolls.filter((r) => r.basis === 'LENGTH').reduce((s, r) => s + r.qty, 0);
   const totK = rolls.filter((r) => r.basis === 'WEIGHT').reduce((s, r) => s + r.qty, 0);
-  const n = (v: number) => v.toLocaleString('en', { maximumFractionDigits: 2 });
+  const field = (label: string, control: ReactNode) => <label className="block min-w-0"><span className={entryLabelClass}>{label}</span>{control}</label>;
+  const cls = entryFieldClass();
 
   return (
-    <div className="space-y-2" data-testid="slip-add-rolls">
-      {treeErr && <p className="rounded bg-rose-50 p-2 text-xs font-bold text-rose-700">{treeErr}</p>}
-      <div className="grid gap-2 md:grid-cols-5">
-        <label className="space-y-1 text-xs font-bold text-slate-700">نوع القماش
-          <select aria-label="نوع القماش" className={cls} value={stage} onChange={(e) => { setStage(e.target.value as 'RAW' | 'FINISHED'); setL1(''); setL2(''); setL3(''); setL4(''); }}>
-            <option value="FINISHED">جاهز</option><option value="RAW">خام</option>
+    <section className="space-y-3 rounded-xl border border-[#E5E3EB] p-3.5" data-testid="slip-add-rolls">
+      <h4 className="font-bold text-[#242333]">{t('slipEdit.add')}</h4>
+      {treeErr && <p role="alert" className="text-sm font-bold text-rose-700">{treeErr}</p>}
+      <div className="grid grid-cols-2 gap-3">
+        {field(t('slipEdit.stage'), (
+          <select className={cls} value={stage} onChange={(e) => { setStage(e.target.value as 'RAW' | 'FINISHED'); setL1(''); setL2(''); setL3(''); setL4(''); }}>
+            <option value="FINISHED">{t('slipEdit.finished')}</option><option value="RAW">{t('slipEdit.raw')}</option>
           </select>
-        </label>
-        <label className="space-y-1 text-xs font-bold text-slate-700 md:col-span-4">بحث في الشجرة (اسم الخامة أو الدسان)
-          <input aria-label="بحث في الشجرة" className={cls} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="اكتب جزءاً من اسم الخامة أو كود الدسان" />
-        </label>
+        ))}
+        {field(t('slipEdit.search'), <input data-testid="slip-new-search" className={cls} value={search} onChange={(e) => setSearch(e.target.value)} />)}
+        {field(t('slipEdit.item'), (
+          <select data-testid="slip-new-item" className={cls} value={l1} onChange={(e) => { setL1(e.target.value); setL2(''); setL3(''); setL4(''); }}>
+            <option value="">{t('slipEdit.choose')}</option>{l1Options.map((c) => <option key={c.id} value={c.id}>{getCategoryLabel(c)}</option>)}
+          </select>
+        ))}
+        {field(t('slipEdit.itemCode'), (
+          <select data-testid="slip-new-code" className={cls} disabled={!c1} value={l2} onChange={(e) => { setL2(e.target.value); setL3(''); setL4(''); }}>
+            <option value="">{t('slipEdit.choose')}</option>{act(c1?.children).map((c) => <option key={c.id} value={c.id}>{getCategoryCode(c)}</option>)}
+          </select>
+        ))}
+        {field(t('slipEdit.color'), (
+          <select data-testid="slip-new-color" className={cls} disabled={!c2} value={l3} onChange={(e) => { setL3(e.target.value); setL4(''); }}>
+            <option value="">{t('slipEdit.noColor')}</option>{act(c2?.children).map((c) => <option key={c.id} value={c.id}>{getCategoryLabel(c)}</option>)}
+          </select>
+        ))}
+        {field(t('slipEdit.colorCode'), (
+          <select className={cls} disabled={!c3} value={l4} onChange={(e) => setL4(e.target.value)}>
+            <option value="">{t('slipEdit.noCode')}</option>{act(c3?.children).map((c) => <option key={c.id} value={c.id}>{getCategoryCode(c)}</option>)}
+          </select>
+        ))}
+        {field(t('slipEdit.unit'), (
+          <select className={cls} value={basis} onChange={(e) => setBasis(e.target.value as 'LENGTH' | 'WEIGHT')}>
+            <option value="LENGTH">{t('slipEdit.length')}</option><option value="WEIGHT">{t('slipEdit.weight')}</option>
+          </select>
+        ))}
+        {field(t(basis === 'WEIGHT' ? 'slipEdit.weight' : 'slipEdit.length'), <input data-testid="slip-new-qty" type="number" inputMode="decimal" min="0" step="any" dir="ltr" className={`${cls} text-end`} value={qty} onChange={(e) => setQty(e.target.value)} />)}
+        {field(t('slipEdit.width'), <input type="number" inputMode="decimal" min="0" step="any" dir="ltr" className={`${cls} text-end`} value={w} onChange={(e) => setW(e.target.value)} />)}
+        {field('GSM', <input type="number" inputMode="decimal" min="0" step="any" dir="ltr" className={`${cls} text-end`} value={g} onChange={(e) => setG(e.target.value)} />)}
+        {field(t('slipEdit.lot'), <input dir="ltr" className={cls} value={lot} onChange={(e) => setLot(e.target.value)} />)}
+        {field(t('slipEdit.notes'), <input className={cls} value={notes} onChange={(e) => setNotes(e.target.value)} />)}
       </div>
-      <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-4">
-        <label className="space-y-1 text-xs font-bold text-slate-700">اسم الخامة
-          <select aria-label="اسم الخامة" className={cls} value={l1} onChange={(e) => { setL1(e.target.value); setL2(''); setL3(''); setL4(''); }}>
-            <option value="">— اختر الخامة —</option>{l1Options.map((c) => <option key={c.id} value={c.id}>{getCategoryLabel(c)}</option>)}
-          </select>
-        </label>
-        <label className="space-y-1 text-xs font-bold text-slate-700">كود الخامة (الدسان)
-          <select aria-label="كود الخامة (الدسان)" className={cls} disabled={!c1} value={l2} onChange={(e) => { setL2(e.target.value); setL3(''); setL4(''); }}>
-            <option value="">— اختر الدسان —</option>{act(c1?.children).map((c) => <option key={c.id} value={c.id}>{getCategoryCode(c)}</option>)}
-          </select>
-        </label>
-        <label className="space-y-1 text-xs font-bold text-slate-700">اسم اللون
-          <select aria-label="اسم اللون" className={cls} disabled={!c2} value={l3} onChange={(e) => { setL3(e.target.value); setL4(''); }}>
-            <option value="">بلا لون</option>{act(c2?.children).map((c) => <option key={c.id} value={c.id}>{getCategoryLabel(c)}</option>)}
-          </select>
-        </label>
-        <label className="space-y-1 text-xs font-bold text-slate-700">كود اللون
-          <select aria-label="كود اللون" className={cls} disabled={!c3} value={l4} onChange={(e) => setL4(e.target.value)}>
-            <option value="">بلا كود</option>{act(c3?.children).map((c) => <option key={c.id} value={c.id}>{getCategoryCode(c)}</option>)}
-          </select>
-        </label>
-      </div>
-      <div className="grid gap-2 sm:grid-cols-3 md:grid-cols-6">
-        <label className="space-y-1 text-xs font-bold text-slate-700">وحدة الإدخال
-          <select aria-label="وحدة الإدخال" className={cls} value={basis} onChange={(e) => setBasis(e.target.value as 'LENGTH' | 'WEIGHT')}><option value="LENGTH">طول (م)</option><option value="WEIGHT">وزن (كغ)</option></select>
-        </label>
-        <label className="space-y-1 text-xs font-bold text-slate-700">{basis === 'WEIGHT' ? 'الوزن (كغ)' : 'الطول (م)'}
-          <input aria-label={basis === 'WEIGHT' ? 'الوزن' : 'الطول'} type="number" inputMode="decimal" min="0" step="0.01" className={cls} value={qty} onChange={(e) => setQty(e.target.value)} />
-        </label>
-        <label className="space-y-1 text-xs font-bold text-slate-700">العرض (سم)
-          <input aria-label="العرض" type="number" inputMode="decimal" min="0" step="0.1" className={cls} value={w} onChange={(e) => setW(e.target.value)} />
-        </label>
-        <label className="space-y-1 text-xs font-bold text-slate-700">GSM
-          <input aria-label="GSM" type="number" inputMode="decimal" min="0" className={cls} value={g} onChange={(e) => setG(e.target.value)} />
-        </label>
-        <label className="space-y-1 text-xs font-bold text-slate-700">اللوط
-          <input aria-label="اللوط" className={cls} value={lot} onChange={(e) => setLot(e.target.value)} />
-        </label>
-        <label className="space-y-1 text-xs font-bold text-slate-700">ملاحظات / عيوب
-          <input aria-label="ملاحظات" className={cls} value={notes} onChange={(e) => setNotes(e.target.value)} />
-        </label>
-      </div>
-      <p className="text-[11px] text-slate-500">الباركود يُولَّد تلقائياً (رقم جديد) عند الحفظ، ويمكن طباعة ستيكراته بعد الحفظ مباشرة.</p>
-      {err && <p role="alert" className="rounded bg-rose-50 p-2 text-xs font-bold text-rose-700">{err}</p>}
-      <button type="button" disabled={busy} onClick={() => void add()} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-40" data-testid="slip-add-to-list">{busy ? 'جارٍ التحقق…' : 'إضافة إلى القائمة'}</button>
+      {err && <p role="alert" className="text-sm font-bold text-rose-700">{err}</p>}
+      <button type="button" disabled={busy} onClick={() => void add()} className={`${SECONDARY} w-full`} data-testid="slip-add-to-list">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} {t('slipEdit.addToList')}</button>
 
       {rolls.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border border-slate-200" data-testid="slip-new-rolls">
-          <table className="w-full text-xs">
-            <thead className="bg-slate-50 text-slate-600"><tr className="text-right"><th className="p-1.5">#</th><th>الخامة</th><th>كود الخامة</th><th>اللون</th><th>كود اللون</th><th>الكمية</th><th>العرض</th><th>GSM</th><th>اللوط</th><th>ملاحظات</th><th /></tr></thead>
-            <tbody>{rolls.map((r, i) => (
-              <tr key={r.key} className="border-t">
-                <td className="p-1.5">{i + 1}</td><td className="px-2 font-bold">{r.material}</td><td className="px-2 font-mono"><bdi>{r.dsan}</bdi></td><td className="px-2">{r.colorName || '—'}</td><td className="px-2 font-mono"><bdi>{r.colorCode || '—'}</bdi></td>
-                <td className="px-2 whitespace-nowrap">{n(r.qty)} {r.basis === 'WEIGHT' ? 'كغ' : 'م'}</td><td>{r.widthCm ?? '—'}</td><td>{r.gsm ?? '—'}</td><td>{r.lotNo || '—'}</td><td className="max-w-[140px] truncate">{r.notes || '—'}</td>
-                <td className="whitespace-nowrap"><button type="button" className="px-1 text-indigo-700" onClick={() => edit(r)}>تعديل</button><button type="button" className="px-1 text-rose-700" aria-label="إزالة التوب الجديد" onClick={() => onChange(rolls.filter((x) => x.key !== r.key))}>✕</button></td>
-              </tr>))}
-            </tbody>
-          </table>
-          <p className="border-t bg-slate-50 p-1.5 text-xs font-bold text-slate-700" data-testid="slip-new-totals">الإجمالي: {rolls.length} توب{totM ? ` — ${n(totM)} م` : ''}{totK ? ` — ${n(totK)} كغ` : ''}</p>
+        <div data-testid="slip-new-rolls">
+          <ul className="divide-y divide-[#E5E3EB]">
+            {rolls.map((r) => (
+              <li key={r.key} className="flex items-center gap-2 py-1.5">
+                <span className="min-w-0 flex-1">
+                  <bdi className="font-bold text-[#242333]">{r.material} {r.dsan}</bdi>
+                  <span className="block truncate text-xs text-[#68657A]"><bdi>{[r.colorName, r.colorCode].filter(Boolean).join(' ') || t('slipEdit.noColor')}</bdi>{r.lotNo && <> · {t('slipEdit.lot')} <bdi dir="ltr">{r.lotNo}</bdi></>}</span>
+                </span>
+                <span className="font-bold tabular-nums"><Qty value={r.qty} unit={r.basis === 'WEIGHT' ? 'kg' : 'm'} /></span>
+                <button type="button" className={ICON_BUTTON} aria-label={t('slipEdit.editRoll')} onClick={() => edit(r)}><Pencil className="h-4 w-4" /></button>
+                <button type="button" className={ICON_BUTTON} aria-label={t('slipEdit.remove')} onClick={() => onChange(rolls.filter((x) => x.key !== r.key))}><X className="h-4 w-4" /></button>
+              </li>
+            ))}
+          </ul>
+          <p className="flex justify-between border-t border-[#E5E3EB] pt-2 font-bold" data-testid="slip-new-totals"><span>{t('slipEdit.newCount', { count: rolls.length })}</span><MixedQty meters={totM} kg={totK} /></p>
         </div>
       )}
-    </div>
+    </section>
   );
 }

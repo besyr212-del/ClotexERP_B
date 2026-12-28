@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { MoreVertical } from 'lucide-react';
+import i18n from '../../i18n/config';
 
 export interface RowActionItem {
   key: string;
@@ -20,6 +21,8 @@ export interface RowActionsMenuProps {
   buttonTestId?: string;
   ariaLabel?: string;
   compact?: boolean;
+  /** نص ظاهر على الزر (قائمة إجراءات الشاشة بدل قائمة الصف). */
+  label?: string;
 }
 
 const TONE_CLS: Record<NonNullable<RowActionItem['tone']>, string> = {
@@ -32,8 +35,9 @@ const TONE_CLS: Record<NonNullable<RowActionItem['tone']>, string> = {
 export const RowActionsMenu: React.FC<RowActionsMenuProps> = ({
   items,
   buttonTestId,
-  ariaLabel = 'إجراءات الصف',
+  ariaLabel,
   compact = false,
+  label,
 }) => {
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
@@ -85,7 +89,11 @@ export const RowActionsMenu: React.FC<RowActionsMenuProps> = ({
         setOpen(false);
       }
     };
-    const onScroll = () => setOpen(false);
+    // تمرير يحرّك الزر فقط يغلق القائمة، لا تمرير نص داخل حقل بحث عند خروج المؤشر منه
+    const onScroll = (e: Event) => {
+      if (e.type === 'scroll' && !(e.target as Node).contains(btnRef.current)) return;
+      setOpen(false);
+    };
 
     document.addEventListener('mousedown', onDown);
     document.addEventListener('touchstart', onDown);
@@ -109,15 +117,15 @@ export const RowActionsMenu: React.FC<RowActionsMenuProps> = ({
         ref={btnRef}
         type="button"
         data-testid={buttonTestId}
-        aria-label={ariaLabel}
+        aria-label={ariaLabel ?? label ?? i18n.t('rowActions')}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className={`inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-[#4C3890]/40 hover:bg-[#f4f1fb] hover:text-[#4C3890] ${
-          compact ? 'h-7 w-7' : 'h-8 w-8'
+          label ? 'min-h-11 gap-1.5 px-3.5 text-sm font-bold' : compact ? 'h-7 w-7' : 'h-10 w-10 md:h-8 md:w-8'
         }`}
       >
-        <MoreVertical className="h-4 w-4" />
+        <MoreVertical className="h-4 w-4" />{label}
       </button>
 
       {open &&
@@ -125,13 +133,12 @@ export const RowActionsMenu: React.FC<RowActionsMenuProps> = ({
           <div
             ref={menuRef}
             role="menu"
-            dir="rtl"
             style={{ top: `${coords.top}px`, left: `${coords.left}px` }}
             className="fixed z-[1200] min-w-[196px] max-w-[260px] rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xl"
           >
             {visibleItems.map((item) => {
               const toneCls = TONE_CLS[item.tone ?? 'default'];
-              const baseCls = `flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-right text-xs font-bold transition ${
+              const baseCls = `flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-start text-[13px] md:py-2 md:text-xs font-bold transition ${
                 item.disabled ? 'cursor-not-allowed text-slate-300' : toneCls
               }`;
 

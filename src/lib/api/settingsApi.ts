@@ -1,4 +1,4 @@
-import { apiFetch, getApiBaseUrl, getStoredToken } from './client';
+import { apiFetch, getApiBaseUrl, sessionToken } from './client';
 
 export type SystemSettingsMap = Record<string, Record<string, unknown>>;
 
@@ -189,7 +189,7 @@ export async function purgeBusinessData(payload: {
 
 /** Download full DB backup to the current device (phone/desktop browser). Admin / settings.manage. */
 export async function downloadDatabaseBackupToDevice(): Promise<{ fileName: string; sizeBytes: number }> {
-  const token = getStoredToken();
+  const token = sessionToken();
   if (!token) throw new Error('يجب تسجيل الدخول أولاً');
 
   const res = await fetch(`${getApiBaseUrl()}/api/system/backup/download`, {

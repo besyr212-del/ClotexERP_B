@@ -30,6 +30,7 @@ import {
 import { ApiRequestError, getApiBaseUrl } from '../../lib/api/client';
 import { StockImportErrorRows } from './StockImportErrorRows';
 import { SeasonImportPanel, seasonGroupKey, type ImportClass } from './SeasonImportPanel';
+import { todayYmd } from '../../lib/businessDate';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -410,7 +411,7 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
     })));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'للمراجعة');
-    XLSX.writeFile(wb, `excluded-rows-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(wb, `excluded-rows-${todayYmd()}.xlsx`);
   }, [excludedForReview]);
   const importAllowed = Boolean(
     activeSheet &&

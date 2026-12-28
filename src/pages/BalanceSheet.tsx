@@ -10,9 +10,10 @@ import { ApiRequestError } from '../lib/api/client';
 import { getBalanceSheet, type BalanceSheetData, type BalanceSheetSection } from '../lib/api/balanceSheetApi';
 import { exportPrintHtmlToPdf, openDocumentPrintWindow } from '../lib/printing/documentPrint';
 import { renderBalanceSheetA4Html } from '../lib/printing/renderBalanceSheetA4';
+import { todayYmd } from '../lib/businessDate';
 
 const CURRENCIES = ['USD', 'SYP', 'TRY', 'EGP'];
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayYmd();
 const fmt = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const errMsg = (e: unknown) => (e instanceof ApiRequestError || e instanceof Error ? e.message : 'تعذّر تحميل الميزانية');
 const inputCls = 'p-2.5 bg-slate-50 border border-slate-200 rounded-lg';

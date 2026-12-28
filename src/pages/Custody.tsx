@@ -16,9 +16,10 @@ import {
 } from '../lib/api/custodyApi';
 import { exportRowsToXlsx, fmtMoney, printTable } from '../lib/accountsExport';
 import { useScreenState } from '../lib/navState';
+import { todayYmd } from '../lib/businessDate';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'حدث خطأ');
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayYmd();
 type Tab = 'list' | 'persons' | 'reports';
 type Toast = (m: string, t?: 'success' | 'error' | 'info') => void;
 

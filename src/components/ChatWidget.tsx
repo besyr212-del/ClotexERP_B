@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { ArrowRight, MessageCircle, Send, Users, X } from 'lucide-react';
 import { fetchMe } from '../lib/api/authApi';
 import { useLauncherDock } from '../lib/launcherDock';
@@ -27,6 +28,7 @@ function timeLabel(iso: string | null): string {
 
 /** دردشة داخلية على مستوى الفرع: زر عائم أسفل يسار الشاشة، غرفة «كل الفرع» + محادثات فردية. */
 export const ChatWidget: React.FC = () => {
+  const { t, i18n } = useTranslation('common');
   const [me, setMe] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const dock = useLauncherDock();
@@ -104,6 +106,7 @@ export const ChatWidget: React.FC = () => {
   }, [messages, active]);
 
   if (!me) return null;
+  const nameOf = (p: ChatPeer) => (p.kind === 'room' ? t('chat.room') : p.name);
 
   const send = async () => {
     const text = draft.trim();
@@ -120,7 +123,7 @@ export const ChatWidget: React.FC = () => {
       }
       void loadPeers();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'تعذّر الإرسال');
+      setError(e instanceof Error ? e.message : t('chat.failed'));
     } finally {
       setSending(false);
     }
@@ -134,8 +137,8 @@ export const ChatWidget: React.FC = () => {
         if (!open) window.dispatchEvent(new Event('clotex:close-ai'));
         setOpen((v) => !v);
       }}
-      aria-label="المحادثات"
-      className={`relative flex items-center justify-center rounded-full text-white transition hover:bg-indigo-700 ${dock ? 'h-10 w-10 bg-indigo-600' : 'h-9 w-9 bg-indigo-600/90 shadow-lg backdrop-blur md:h-14 md:w-14 md:bg-indigo-600 md:shadow-xl'}`}
+      aria-label={t('chat.title')}
+      className={`relative ms-auto flex items-center justify-center rounded-full text-white transition hover:bg-indigo-700 ${dock ? 'h-10 w-10 bg-indigo-600' : 'h-9 w-9 bg-indigo-600/90 shadow-lg backdrop-blur md:h-14 md:w-14 md:bg-indigo-600 md:shadow-xl'}`}
     >
       {open ? <X className={iconClass} /> : <MessageCircle className={iconClass} />}
       {!open && unreadTotal > 0 && (
@@ -147,22 +150,22 @@ export const ChatWidget: React.FC = () => {
   );
 
   return (
-    <div data-floating-overlay-widget="" className="fixed bottom-2.5 left-1.5 z-[1100] mb-[var(--page-bottom-bar,0px)] print:hidden md:bottom-4 md:left-4" dir="rtl">
+    <div data-floating-overlay-widget="" className="fixed bottom-2.5 end-1.5 z-[1100] mb-[var(--page-bottom-bar,0px)] print:hidden md:bottom-4 md:end-4" dir={i18n.dir()}>
       {open && (
         <div className="mb-3 flex h-[min(520px,calc(100vh-6rem-var(--page-bottom-bar,0px)))] w-[min(360px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
           <div className="flex items-center justify-between bg-indigo-600 px-4 py-3 text-white">
             <div className="flex min-w-0 items-center gap-2">
               {active && (
-                <button type="button" onClick={() => setActive(null)} aria-label="رجوع" className="rounded-lg p-1 hover:bg-white/20">
-                  <ArrowRight className="h-5 w-5" />
+                <button type="button" onClick={() => setActive(null)} aria-label={t('chat.back')} className="rounded-lg p-1 hover:bg-white/20">
+                  <ArrowRight className="h-5 w-5 ltr:rotate-180" />
                 </button>
               )}
-              <span className="truncate font-bold">{active ? active.name : 'المحادثات'}</span>
+              <span className="truncate font-bold">{active ? nameOf(active) : t('chat.title')}</span>
               {active?.kind === 'user' && (
-                <span className={`h-2 w-2 shrink-0 rounded-full ${active.online ? 'bg-emerald-300' : 'bg-slate-300'}`} title={active.online ? 'متصل' : 'غير متصل'} />
+                <span className={`h-2 w-2 shrink-0 rounded-full ${active.online ? 'bg-emerald-300' : 'bg-slate-300'}`} title={t(active.online ? 'chat.online' : 'chat.offline')} />
               )}
             </div>
-            <button type="button" onClick={() => setOpen(false)} aria-label="إغلاق" className="rounded-lg p-1 hover:bg-white/20">
+            <button type="button" onClick={() => setOpen(false)} aria-label={t('chat.close')} className="rounded-lg p-1 hover:bg-white/20">
               <X className="h-5 w-5" />
             </button>
           </div>
@@ -177,21 +180,21 @@ export const ChatWidget: React.FC = () => {
                     stickBottomRef.current = true;
                     setActive(p);
                   }}
-                  className="flex w-full items-center gap-3 border-b border-slate-100 px-4 py-3 text-right hover:bg-slate-50"
+                  className="flex w-full items-center gap-3 border-b border-slate-100 px-4 py-3 text-start hover:bg-slate-50"
                 >
                   <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-sm font-black text-indigo-700">
                     {p.kind === 'room' ? <Users className="h-5 w-5" /> : p.name.trim().charAt(0)}
                     {p.kind === 'user' && (
-                      <span className={`absolute -bottom-0.5 -left-0.5 h-3 w-3 rounded-full border-2 border-white ${p.online ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+                      <span className={`absolute -bottom-0.5 -end-0.5 h-3 w-3 rounded-full border-2 border-white ${p.online ? 'bg-emerald-500' : 'bg-slate-300'}`} />
                     )}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-bold text-slate-900">{p.name}</span>
+                      <span className="truncate text-sm font-bold text-slate-900">{nameOf(p)}</span>
                       <span className="shrink-0 text-[11px] text-slate-400">{timeLabel(p.lastAt)}</span>
                     </span>
                     <span className="mt-0.5 flex items-center justify-between gap-2">
-                      <span className="truncate text-xs text-slate-500">{p.lastMessage ?? (p.kind === 'room' ? 'رسالة لكل مستخدمي الفرع' : 'ابدأ المحادثة')}</span>
+                      <span className="truncate text-xs text-slate-500">{p.lastMessage ?? t(p.kind === 'room' ? 'chat.roomHint' : 'chat.start')}</span>
                       {p.unread > 0 && (
                         <span className="shrink-0 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-black text-white">{p.unread}</span>
                       )}
@@ -199,7 +202,7 @@ export const ChatWidget: React.FC = () => {
                   </span>
                 </button>
               ))}
-              {peers.length <= 1 && <p className="p-6 text-center text-xs text-slate-400">لا يوجد مستخدمون آخرون بالفرع بعد.</p>}
+              {peers.length <= 1 && <p className="p-6 text-center text-xs text-slate-400">{t('chat.alone')}</p>}
             </div>
           ) : (
             <>
@@ -211,7 +214,7 @@ export const ChatWidget: React.FC = () => {
                 }}
                 className="flex-1 space-y-2 overflow-y-auto bg-slate-50 p-3"
               >
-                {messages.length === 0 && <p className="pt-10 text-center text-xs text-slate-400">لا رسائل بعد — اكتب أول رسالة.</p>}
+                {messages.length === 0 && <p className="pt-10 text-center text-xs text-slate-400">{t('chat.empty')}</p>}
                 {messages.map((m) => {
                   const mine = m.senderId === me;
                   return (
@@ -238,17 +241,17 @@ export const ChatWidget: React.FC = () => {
                   }}
                   rows={1}
                   maxLength={2000}
-                  placeholder="اكتب رسالة…"
+                  placeholder={t('chat.write')}
                   className="max-h-24 flex-1 resize-none rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
                 <button
                   type="button"
                   onClick={() => void send()}
                   disabled={!draft.trim() || sending}
-                  aria-label="إرسال"
+                  aria-label={t('chat.send')}
                   className="rounded-xl bg-indigo-600 p-2.5 text-white hover:bg-indigo-700 disabled:opacity-50"
                 >
-                  <Send className="h-4 w-4 -scale-x-100" />
+                  <Send className="h-4 w-4 rtl:-scale-x-100" />
                 </button>
               </div>
             </>

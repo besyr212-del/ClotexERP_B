@@ -570,5 +570,8 @@
   "duesReport.sumNet": "Net Bakiye",
   "duesReport.fetchFailed": "Ekstre alınamadı.",
   "duesReport.page": "Sayfa",
-  "duesReport.of": "/"
+  "duesReport.of": "/",
+  "smartPartySearch.clear": "Seçimi temizle",
+  "smartPartySearch.searching": "Aranıyor…",
+  "smartPartySearch.more": "Daha fazla göster"
 }

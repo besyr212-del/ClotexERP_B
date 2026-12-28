@@ -6,6 +6,7 @@ import { getEmployeePeriodSummary, type EmployeePeriodSummaryDto } from '../../l
 import { exportPrintHtmlToPdf, openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { useToast } from '../NonBlockingToast';
 import { DateInput } from '../common/DateInput';
+import { todayYmd } from '../../lib/businessDate';
 
 const inputCls = 'w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
 const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -15,7 +16,7 @@ const STATUS_LABEL: Record<string, string> = {
   BAN: 'حظر', COMP_LEAVE: 'إجازة بدل', MISSION_LEAVE: 'إجازة مأمورية', OFFICIAL_HOLIDAY: 'إجازة رسمية', REST: 'راحة', MISSION: 'مأمورية',
 };
 const monthStart = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayYmd();
 
 function cardsOf(d: EmployeePeriodSummaryDto): Array<[string, string]> {
   const c = d.cards;

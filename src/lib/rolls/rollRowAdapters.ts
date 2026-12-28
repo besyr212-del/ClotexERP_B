@@ -13,11 +13,11 @@ const base = (o: Partial<Base> & Pick<Base, 'rollId'>): Base => ({
   materialName: '', dsan: '', colorCode: '', colorName: '', meters: 0, kg: 0, barcode: '', lot: '', rollNo: '', sold: false, basis: 'LENGTH', ...o,
 });
 
-/** إرسالية قص: كل صف = قطعة مقصوصة (باركودها هو باركود التوب). الوزن غير معروف للقطعة فيبقى فارغاً. */
+/** إرسالية قص: كل صف = قطعة مقصوصة (باركودها هو باركود التوب). قطعة توب الوزن بالكيلو، وقطعة المتر بلا وزن معروف. */
 export function rollRowsFromCutDispatch(lines: CutDispatchLine[]): RollDisplayRow[] {
   return numberRollRows(lines.map((l) => base({
     rollId: l.cutPieceRollId || l.cutId, materialName: l.itemName ?? '', dsan: commercialDsan(l.materialCode), colorCode: l.colorCode ?? '', colorName: l.colorName ?? '',
-    meters: num(l.cutLengthM), barcode: l.cutBarcode, lot: l.lotNo ?? '',
+    meters: l.unit === 'kg' ? 0 : num(l.cutLengthM), ...(l.unit === 'kg' ? { kg: num(l.cutLengthM), basis: 'WEIGHT' as const } : {}), barcode: l.cutBarcode, lot: l.lotNo ?? '',
   })));
 }
 

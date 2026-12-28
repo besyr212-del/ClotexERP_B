@@ -3,7 +3,7 @@ import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 import { z } from 'zod';
-import { getSourcePurchaseInvoiceForReturn, getSourceSalesInvoiceForReturn } from './returnInvoiceEligibilityService.js';
+import { getSourcePurchaseInvoiceForReturn, purchaseReturnBlock, getSourceSalesInvoiceForReturn } from './returnInvoiceEligibilityService.js';
 import { assertQtyWithinAvailable, returnQtyToMeters } from './returnInvoiceQtyHelpers.js';
 import type { ReturnLineStockInput } from './returnInvoiceStockService.js';
 import { validateReturnStockLineCoverage } from './returnInvoiceStockService.js';
@@ -314,6 +314,7 @@ export async function validateAndBuildReturnDraft(
         if (!desc?.trim()) desc = srcLn.description || 'بند مرتجع';
         if (String(srcLn.unit) === 'kg') unitOut = 'kg';
 
+        if (srcLn.blocked_status) throw purchaseReturnBlock(srcLn.barcode, srcLn.blocked_status);
         const reqM = returnQtyToMeters(ln.quantity, unitOut);
         assertQtyWithinAvailable(reqM, srcLn.available_meters, `سطر ${srcLn.line_no}`);
       }
@@ -507,12 +508,14 @@ export function keepStoredReturnPrices(sent: CreateReturnBody, stored: CreateRet
   const refs = (l: CreateReturnBody['lines'][number]) =>
     [l.originalSalesInvoiceLineId, l.originalPurchaseInvoiceLineId, l.fabricRollId, l.fabricRollBarcode].filter(Boolean) as string[];
   const left = [...stored.lines];
+  const linked = sent.originalSalesInvoiceId != null || sent.originalPurchaseInvoiceId != null;
   const lines = sent.lines.map((line) => {
     const mine = refs(line);
     const at = left.findIndex((l) => (mine.length ? refs(l).some((ref) => mine.includes(ref)) : !refs(l).length && l.description.trim() === line.description.trim()));
-    return at < 0 ? line : { ...line, unitPrice: left.splice(at, 1)[0].unitPrice };
+    // سطر مضاف إلى مرتجع مرتبط: السعر من سطر المصدر لا مما أُرسل
+    if (at < 0) return linked ? { ...line, unitPrice: 0 } : line;
+    return { ...line, unitPrice: left.splice(at, 1)[0].unitPrice };
   });
-  const linked = sent.originalSalesInvoiceId != null || sent.originalPurchaseInvoiceId != null;
   return linked
     ? { ...sent, lines, discountTotal: undefined, taxTotal: undefined }
     : { ...sent, lines, discountTotal: stored.discountTotal, taxTotal: stored.taxTotal };

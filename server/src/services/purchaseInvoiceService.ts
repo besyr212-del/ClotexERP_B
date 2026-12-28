@@ -2041,17 +2041,27 @@ async function syncExistingPurchaseRoll(
   const calcWt = calcWeight(lengthM, widthCm, gsm);
 
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
-  const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode, stage);
-  const colorId = await findOrCreateColor(client, companyId, colorName, colorCode, itemId);
-  await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode, stage);
-
-  const cur = await client.query<{ length_m: string; status: string }>(
-    `SELECT length_m, status FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+  const cur = await client.query<{ length_m: string; status: string; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; color_name: string | null; color_code: string | null; fabric_stage: string | null }>(
+    `SELECT fr.length_m, fr.status, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
+            array_remove(ARRAY[fi.internal_code, fi.supplier_code], NULL) AS item_codes, fc.name_ar AS color_name, fc.color_code
+       FROM fabric_rolls fr
+       JOIN fabric_items fi ON fi.id = fr.item_id
+       LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
+      WHERE fr.id=$1 AND fr.company_id=$2 FOR UPDATE OF fr`,
     [rollId, companyId],
   );
   if (!cur.rows.length) {
     throw Object.assign(new Error('ثوب مرتبط بالفاتورة غير موجود'), { code: 'NOT_FOUND' });
   }
+  // السطر ما زال يصف خامة التوب ولونه: يبقيان كما هما، ولا يُبحث بالاسم (قد يوجد أكثر من خامة أو لون بالاسم نفسه)
+  const roll = cur.rows[0];
+  const same = (x: string | null, y: string) => (x ?? '').trim().toLowerCase() === y.trim().toLowerCase();
+  const keepItem = same(roll.item_name, materialName) && (!designCode || roll.item_codes.some((c) => same(c, designCode))) && (!roll.fabric_stage || roll.fabric_stage === stage);
+  const itemId = keepItem ? roll.item_id : await findOrCreateFabricItem(client, companyId, materialName, designCode, stage);
+  const keepColor = keepItem && same(roll.color_name, colorName) && (!colorCode || same(roll.color_code, colorCode));
+  const colorId = keepColor ? roll.color_id : await findOrCreateColor(client, companyId, colorName, colorCode, itemId);
+  if (!keepItem || !keepColor) await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode, stage);
+
   const prevLen = parseFloat(String(cur.rows[0].length_m));
   const delta = round2(lengthM - prevLen);
 
@@ -2324,8 +2334,8 @@ export async function updatePurchaseInvoiceConfirmed(
       `INSERT INTO purchase_invoice_lines (
          company_id, invoice_id, line_no, fabric_roll_id, fabric_item_id, variant_id, warehouse_id,
          description, quantity, unit, unit_cost, line_discount, line_tax, line_total,
-         unit_cost_usd, line_discount_usd, line_tax_usd, line_total_usd, metadata
-       ) VALUES ($1,$2,$3,$4,(SELECT item_id FROM fabric_rolls WHERE id=$4 AND company_id=$1),NULL,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+         unit_cost_usd, line_discount_usd, line_tax_usd, line_total_usd, metadata, material_kind
+       ) VALUES ($1,$2,$3,$4,(SELECT item_id FROM fabric_rolls WHERE id=$4 AND company_id=$1),NULL,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
       [
         companyId,
         invoiceId,
@@ -2344,6 +2354,7 @@ export async function updatePurchaseInvoiceConfirmed(
         lineTaxUsd,
         lineTotalUsd,
         JSON.stringify((ln as { metadata?: unknown }).metadata ?? {}),
+        ln.materialKind ?? (ln.unit === 'kg' && ln.commodityType === 'FABRIC' ? 'FABRIC' : null),
       ],
     );
     await client.query(
@@ -2506,6 +2517,9 @@ export async function voidPurchaseInvoice(
     }
     await client.query(`UPDATE purchase_receipts SET status='CANCELLED' WHERE id=$1 AND company_id=$2`, [rec.id, companyId]);
   }
+
+  // الكمية المطابَقة تعود مفتوحة على إرسالية المصنعية، وإلا بقيت محسوبة لفاتورة ملغاة
+  await releasePurchaseInvoiceMatches(client, companyId, invoiceId);
 
   const rollIds = await collectPurchaseInvoiceRollIds(client, companyId, invoiceId, invoiceNo);
   for (const rollId of rollIds) {

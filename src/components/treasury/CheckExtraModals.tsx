@@ -4,6 +4,7 @@ import type { CheckDto } from '../../lib/api/checksApi';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { endorseCheckAtomic } from '../../lib/api/vouchersApi';
 import { SmartPartySearch } from '../SmartPartySearch';
+import { todayYmd } from '../../lib/businessDate';
 
 const Shell = ({ title, children, testId }: { title: string; children: React.ReactNode; testId: string }) => (
   <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" dir="rtl" data-testid={testId}>
@@ -14,7 +15,7 @@ const Shell = ({ title, children, testId }: { title: string; children: React.Rea
   </div>
 );
 const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayYmd();
 
 /** تظهير شيك لمورد: يُنشئ سند دفع بالشيك ويؤكده ضمن معاملة ذرية واحدة (يصبح الشيك «مظهّر» ويُخصم من ذمة المورد). */
 export function EndorseModal(props: { check: CheckDto; suppliers: ApiSupplier[]; checksBoxId: string | null; onClose: () => void; onDone: () => void; onError: (m: string) => void }) {

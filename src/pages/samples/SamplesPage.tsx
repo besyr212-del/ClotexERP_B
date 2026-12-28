@@ -20,6 +20,7 @@ import {
   PURPOSE_LABELS, SOURCE_LABELS, STAGE_LABELS, STATUS_LABELS, changeSampleStatus, convertSampleToOrder, createSampleBranch, createSampleTask, getMyTasks, getSampleReport, setSampleBranchStatus, setSampleCustomCode, setSampleTaskState, TASK_STAGE_LABELS, TASK_STATE_LABELS, type MyTask, type SampleReport, createSample, reopenSample, submitSample, createSampleVersion, decideSampleVersion,
   getSample, listSamples, moveSampleCustody, addSampleContact, rescheduleSampleFollowUp, type SampleContact, updateSampleVersion, type SampleColor, type SampleDetail, type SampleRow,
 } from '../../lib/api/samplesApi';
+import { todayYmd } from '../../lib/businessDate';
 
 const inputCls = 'w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm';
 const msg = (e: unknown) => (e instanceof Error ? e.message : 'تعذر التنفيذ');
@@ -107,7 +108,7 @@ function exportRows(rows: SampleRow[]) {
   const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const body = rows.map((r) => [r.sample_no, r.party_name, r.material_name, STATUS_LABELS[r.status], `V${r.current_version}`, r.follow_up_name, r.follow_up_date ? fmtDate(r.follow_up_date) : '', r.expected_date ? fmtDate(r.expected_date) : '', r.storage_location].map(esc).join(','));
   const blob = new Blob(['\ufeff' + [head.map(esc).join(','), ...body].join('\r\n')], { type: 'text/csv;charset=utf-8' });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `samples-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(a.href);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `samples-${todayYmd()}.csv`; a.click(); URL.revokeObjectURL(a.href);
 }
 
 const Modal: React.FC<{ title: string; onClose: () => void; wide?: boolean; children: React.ReactNode }> = ({ title, onClose, wide, children }) => (
@@ -550,7 +551,7 @@ const CHANNEL_LABELS: Record<string, string> = lazyLabels({ PHONE: 'هاتف', W
 
 const ContactsPanel: React.FC<{ d: SampleDetail; canManage: boolean; closed: boolean; act: Act; id: string }> = ({ d, canManage, closed, act, id }) => {
   const s = d.sample;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmd();
   const [on, setOn] = useState(today); const [channel, setChannel] = useState('PHONE'); const [outcome, setOutcome] = useState('NO_RESPONSE');
   const [note, setNote] = useState(''); const [next, setNext] = useState(''); const [ver, setVer] = useState('');
   const [rs, setRs] = useState(''); const [why, setWhy] = useState('');

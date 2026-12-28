@@ -32,7 +32,7 @@ export const stockCutSchema = z.object({
 
 export type StockCutLineView = {
   originalRollId: string; originalBarcode: string; lengthBeforeM: number; weightBeforeKg: number | null;
-  pieceRollId: string; pieceBarcode: string; seq: number; isOriginal: boolean; lengthAfterM: number; weightAfterKg: number | null;
+  pieceRollId: string; pieceBarcode: string; seq: number; isOriginal: boolean; lengthAfterM: number; weightAfterKg: number | null; unit: 'meter' | 'kg'; itemName: string | null; itemCode: string | null; colorName: string | null
 };
 
 export type RollRow = {
@@ -129,7 +129,7 @@ export async function createStockCut(
     try { plan = planPieces(len, cut.pieces); } catch (e) { throw err(`${label}: ${(e as Error).message}`); }
 
     const actual = isWeightRoll ? len : (roll.actual_weight_kg === null ? null : Number(roll.actual_weight_kg));
-    const calc = isWeightRoll ? null : (roll.calculated_weight_kg === null ? null : Number(roll.calculated_weight_kg));
+    const calc = roll.calculated_weight_kg === null ? null : Number(roll.calculated_weight_kg);
     const wActual = splitProportional(actual, plan), wCalc = splitProportional(calc, plan);
     const wView = (i: number) => wActual[i] ?? wCalc[i] ?? null;
 
@@ -171,9 +171,12 @@ export async function createStockCut(
 
 export async function loadStockCutLines(db: Pick<PoolClient, 'query'>, companyId: string, dispatchId: string): Promise<StockCutLineView[]> {
   const r = await db.query(
-    `SELECT original_roll_id, original_barcode, length_before_m::float AS lb, weight_before_kg::float AS wb, piece_roll_id, piece_barcode, piece_seq, is_original, length_after_m::float AS la, weight_after_kg::float AS wa
-       FROM stock_cut_lines WHERE dispatch_id=$1 AND company_id=$2 ORDER BY original_barcode, piece_seq`, [dispatchId, companyId]);
-  return r.rows.map((x) => ({ originalRollId: x.original_roll_id, originalBarcode: x.original_barcode, lengthBeforeM: x.lb, weightBeforeKg: x.wb, pieceRollId: x.piece_roll_id, pieceBarcode: x.piece_barcode, seq: x.piece_seq, isOriginal: x.is_original, lengthAfterM: x.la, weightAfterKg: x.wa }));
+    `SELECT l.original_roll_id, l.original_barcode, l.length_before_m::float AS lb, l.weight_before_kg::float AS wb, l.piece_roll_id, l.piece_barcode, l.piece_seq, l.is_original,
+            l.length_after_m::float AS la, l.weight_after_kg::float AS wa, fr.entry_basis, fi.name AS item_name, fi.internal_code AS item_code, fc.name_ar AS color_name
+       FROM stock_cut_lines l LEFT JOIN fabric_rolls fr ON fr.id=l.original_roll_id LEFT JOIN fabric_items fi ON fi.id=fr.item_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id
+      WHERE l.dispatch_id=$1 AND l.company_id=$2 ORDER BY l.original_barcode, l.piece_seq`, [dispatchId, companyId]);
+  return r.rows.map((x) => ({ originalRollId: x.original_roll_id, originalBarcode: x.original_barcode, lengthBeforeM: x.lb, weightBeforeKg: x.wb, pieceRollId: x.piece_roll_id, pieceBarcode: x.piece_barcode, seq: x.piece_seq, isOriginal: x.is_original, lengthAfterM: x.la, weightAfterKg: x.wa,
+    unit: x.entry_basis === 'WEIGHT' ? 'kg' : 'meter', itemName: x.item_name, itemCode: x.item_code, colorName: x.color_name }));
 }
 
 export async function getStockCut(db: Pick<PoolClient, 'query'>, companyId: string, id: string) {
@@ -183,11 +186,11 @@ export async function getStockCut(db: Pick<PoolClient, 'query'>, companyId: stri
        FROM stock_cut_dispatches d LEFT JOIN users u ON u.id=d.created_by_user_id WHERE d.id=$1 AND d.company_id=$2`, [id, companyId])).rows[0];
   if (!h) throw err('إرسالية القص غير موجودة', 'NOT_FOUND');
   const lines = await loadStockCutLines(db, companyId, id);
-  const rolls = new Map<string, { lengthBefore: number }>();
-  for (const l of lines) rolls.set(l.originalRollId, { lengthBefore: l.lengthBeforeM });
-  const totalBefore = round3([...rolls.values()].reduce((a, b) => a + b.lengthBefore, 0));
-  const totalAfter = round3(lines.reduce((a, b) => a + b.lengthAfterM, 0));
-  return { ...h, lines, totals: { originalRolls: rolls.size, resultRolls: lines.length, lengthBeforeM: totalBefore, lengthAfterM: totalAfter } };
+  const rolls = new Map(lines.map((l) => [l.originalRollId, l]));
+  // توب الوزن يُخزَّن كيلوه في عمود الطول: يُجمع منفصلاً عن الأمتار
+  const before = (unit: StockCutLineView['unit']) => round3([...rolls.values()].reduce((a, l) => a + (l.unit === unit ? l.lengthBeforeM : 0), 0));
+  const after = (unit: StockCutLineView['unit']) => round3(lines.reduce((a, l) => a + (l.unit === unit ? l.lengthAfterM : 0), 0));
+  return { ...h, lines, totals: { originalRolls: rolls.size, resultRolls: lines.length, lengthBeforeM: before('meter'), lengthAfterM: after('meter'), kgBefore: before('kg'), kgAfter: after('kg') } };
 }
 
 export async function listStockCuts(db: Pick<PoolClient, 'query'>, companyId: string, opts: { search?: string; limit?: number } = {}) {
@@ -244,17 +247,22 @@ export async function voidStockCut(client: PoolClient, companyId: string, userId
   if (h.status === 'VOID') throw err('الإرسالية ملغاة مسبقاً', 'INVALID_STATE');
   const lines = (await client.query('SELECT * FROM stock_cut_lines WHERE dispatch_id=$1 AND company_id=$2 ORDER BY original_barcode, piece_seq', [id, companyId])).rows;
   const ids = [...new Set(lines.map((l) => l.piece_roll_id as string))];
-  const rolls = (await client.query('SELECT id, barcode, status, length_m::float AS len, inspection_hold_ref FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE', [companyId, ids])).rows;
+  const rolls = (await client.query('SELECT id, barcode, status, length_m::float AS len, calculated_weight_kg::float AS calc, inspection_hold_ref FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE', [companyId, ids])).rows;
   for (const l of lines) {
     const r = rolls.find((x) => x.id === l.piece_roll_id);
     if (!r || r.status !== 'AVAILABLE' || r.inspection_hold_ref || Math.abs(r.len - Number(l.length_after_m)) > EPS) throw err(`لا يمكن الإلغاء: التوب ${l.piece_barcode} تغيّر بعد القص (بيع/حجز/نقل/فحص) — عالج الارتباطات أولاً`, 'INVALID_STATE');
     const later = await client.query(`SELECT 1 FROM inventory_movements WHERE roll_id=$1 AND company_id=$2 AND NOT (reference_type='STOCK_CUT' AND reference_id=$3) AND created_at > (SELECT created_at FROM stock_cut_dispatches WHERE id=$3) LIMIT 1`, [l.piece_roll_id, companyId, id]);
     if (later.rows.length) throw err(`لا يمكن الإلغاء: على التوب ${l.piece_barcode} حركات لاحقة للقص`, 'INVALID_STATE');
   }
+  /** الوزن المحسوب قبل القص = مجموع ما وُزّع منه على القطع (الأسطر تحفظ الوزن الفعلي وحده إن وُجد). */
+  const calcBefore = (originalRollId: string) => {
+    const parts = lines.filter((l) => l.original_roll_id === originalRollId).map((l) => rolls.find((r) => r.id === l.piece_roll_id)?.calc ?? null);
+    return parts.some((x) => x === null) ? null : round3(parts.reduce((a: number, x) => a + Number(x), 0));
+  };
   for (const l of lines) {
     if (l.is_original) {
-      await client.query('UPDATE fabric_rolls SET length_m=$3, actual_weight_kg=CASE WHEN actual_weight_kg IS NULL THEN NULL ELSE $4::numeric END, calculated_weight_kg=CASE WHEN calculated_weight_kg IS NULL THEN NULL ELSE $4::numeric END, updated_at=now() WHERE id=$1 AND company_id=$2',
-        [l.original_roll_id, companyId, l.length_before_m, l.weight_before_kg]);
+      await client.query('UPDATE fabric_rolls SET length_m=$3, actual_weight_kg=CASE WHEN actual_weight_kg IS NULL THEN NULL ELSE $4::numeric END, calculated_weight_kg=$5, updated_at=now() WHERE id=$1 AND company_id=$2',
+        [l.original_roll_id, companyId, l.length_before_m, l.weight_before_kg, calcBefore(l.original_roll_id)]);
       await client.query(`INSERT INTO inventory_movements (company_id, roll_id, movement_type, old_status, new_status, length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id)
         VALUES ($1,$2,'ADJUSTMENT','AVAILABLE','AVAILABLE',$3,'STOCK_CUT',$4,$5,$6,$7)`, [companyId, l.original_roll_id, round3(Number(l.length_before_m) - Number(l.length_after_m)), id, h.dispatch_no, `إلغاء القص المخزني ${h.dispatch_no}: عودة الطول الأصلي. السبب: ${reason}`, userId]);
     } else {

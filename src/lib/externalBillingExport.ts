@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import { exportPrintHtmlToPdf, openDocumentPrintWindow } from './printing/documentPrint';
 import { BRAND } from '../branding';
 import { UNIT_LABEL, type BillingLine, type BillingRoll } from './api/externalMfgApi';
+import { todayYmd } from './businessDate';
 
 /** طباعة/تصدير مستندات المصنعيات (استلام + خدمات): للقراءة فقط، لا يغيّر حالة أي مستند. */
 export type BillingExportMode = 'DETAILED' | 'SUMMARY';
@@ -110,7 +111,7 @@ export function buildBillingHtml(docs: BillingExportDoc[], mode: BillingExportMo
   </style></head><body>
   <div class="brand"><img src="${BRAND.logoInline}" alt="${esc(BRAND.name)}" /></div>
   <div class="doc-title">مستند تسعير وفوترة المصنعيات</div>
-  <div class="doc-sub">${modeTitle} — ${new Date().toISOString().slice(0, 10)}</div>
+  <div class="doc-sub">${modeTitle} — ${todayYmd()}</div>
   ${sections}${grand}</body></html>`;
 }
 
@@ -145,5 +146,5 @@ export function excelBillingDocs(docs: BillingExportDoc[], mode: BillingExportMo
     for (const addr of Object.keys(rs)) { if (addr[0] === '!') continue; const c = rs[addr]; if (typeof c.v === 'string') c.t = 's'; }
     XLSX.utils.book_append_sheet(wb, rs, 'الأتواب');
   }
-  XLSX.writeFile(wb, `external-billing-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  XLSX.writeFile(wb, `external-billing-${todayYmd()}.xlsx`);
 }

@@ -105,11 +105,11 @@ export const ImportBatches = () => {
   const totalPages = Math.ceil(total / PAGE_SIZE);
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6" dir="rtl">
+    <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-4">
           <button onClick={() => navigate(-1)} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">
-            <ArrowRight className="w-5 h-5" />
+            <ArrowRight className="ltr:rotate-180 w-5 h-5" />
           </button>
           <div>
             <h2 className="text-2xl font-bold text-slate-900">{t('page.title')}</h2>
@@ -137,21 +137,21 @@ export const ImportBatches = () => {
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200">
-                <th className="text-right py-3 px-4 font-bold text-slate-600">{t('table.file')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600">{t('table.supplier')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600">{t('table.warehouse')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.invoiceNo')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.invoiceDate')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600">{t('table.status')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.rows')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.valid')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.warning')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.error')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.createdRolls')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.meters')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.uploadDate')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.confirmDate')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600">{t('table.actions')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600">{t('table.file')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600">{t('table.supplier')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600">{t('table.warehouse')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.invoiceNo')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.invoiceDate')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600">{t('table.status')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.rows')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.valid')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.warning')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.error')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.createdRolls')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.meters')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.uploadDate')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('table.confirmDate')}</th>
+                <th className="text-start py-3 px-4 font-bold text-slate-600">{t('table.actions')}</th>
               </tr>
             </thead>
             <tbody>

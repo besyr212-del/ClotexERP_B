@@ -19,6 +19,8 @@ import { confirmPurchaseInvoice, createPurchaseInvoice } from '../services/purch
 import { repairRollStuckAfterVoidedSale } from '../services/salesInvoiceService.js';
 import { cutAndSellBatch, cutAndSellRoll, getCutDispatch, listCutDispatches, listRollCuts, priceCutDispatch, priceRollCut } from '../services/rollCutService.js';
 import type { FastifyRequest } from 'fastify';
+import type { Pool } from 'pg';
+import { warehouseAllowed, WAREHOUSE_FORBIDDEN_MSG } from '../services/warehouseAccess.js';
 import { setDocumentDeliveryLocation } from '../services/documentDeliveryLocation.js';
 import { searchRollsTaxonomyStatus } from '../services/rollSearchTaxonomyStatusService.js';
 import {
@@ -43,6 +45,7 @@ import {
   type RollStatus,
 } from '../utils/rollHelpers.js';
 import { DRAFT_SALE_LATERAL_JOIN, DRAFT_SALE_LATERAL_JOIN_FAST, DRAFT_SALE_LINES_CTE } from '../utils/salesDraftRollLinkSql.js';
+import { QUALITY_HOLD_SQL } from '../services/externalJobQualityHold.js';
 import { sanitizeRollDtoRow, sanitizeRollDtoRows } from '../utils/inventoryDisplayValues.js';
 import { todayYmd } from '../utils/businessDate.js';
 
@@ -202,6 +205,7 @@ const ROLL_COLUMNS = `
   stock_res.reservation_customer_name AS reservation_customer_name,
   stock_res.reservation_order_no AS reservation_order_no,
   fr.inspection_hold_ref,
+  ${QUALITY_HOLD_SQL} AS quality_hold,
   EXISTS (
     SELECT 1 FROM inventory_roll_reservations irr_any
      WHERE irr_any.company_id = fr.company_id
@@ -282,6 +286,28 @@ const ROLL_JOINS = `
 `;
 
 // ─── Route plugin ────────────────────────────────────────────────────────────
+
+/** مراجع التوب المُدخل (الموقع واللون والمتغير والمورد) يجب أن تتبع شركته ومستودعه وخامته — للإدخال المفرد والدفعة معاً. */
+async function rollEntryReferenceError(
+  db: { query: Pool['query'] },
+  companyId: string,
+  d: { itemId: string; warehouseId: string; locationId?: string | null; colorId?: string | null; variantId?: string | null; supplierId?: string | null },
+): Promise<{ status: number; message: string; code: string } | null> {
+  const missing = async (sql: string, params: unknown[]) => !(await db.query(sql, params)).rows.length;
+  if (d.locationId && await missing('SELECT 1 FROM warehouse_locations WHERE id=$1 AND warehouse_id=$2 AND company_id=$3', [d.locationId, d.warehouseId, companyId])) {
+    return { status: 400, message: 'الموقع المحدد لا يتبع هذا المستودع', code: 'VALIDATION' };
+  }
+  if (d.colorId && await missing('SELECT 1 FROM fabric_colors WHERE id=$1 AND (company_id=$2 OR company_id IS NULL)', [d.colorId, companyId])) {
+    return { status: 404, message: 'اللون غير موجود', code: 'NOT_FOUND' };
+  }
+  if (d.variantId && await missing('SELECT 1 FROM fabric_item_variants WHERE id=$1 AND item_id=$2 AND company_id=$3', [d.variantId, d.itemId, companyId])) {
+    return { status: 404, message: 'المتغير لا ينتمي لهذه الخامة', code: 'NOT_FOUND' };
+  }
+  if (d.supplierId && await missing('SELECT 1 FROM suppliers WHERE id=$1 AND company_id=$2', [d.supplierId, companyId])) {
+    return { status: 404, message: 'المورد غير موجود', code: 'NOT_FOUND' };
+  }
+  return null;
+}
 
 export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
   // ── TASK 009 (بشير): قص التوب والبيع المباشر ──
@@ -1651,43 +1677,8 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     );
     if (!whCheck.rows.length) return sendError(reply, 404, 'المستودع غير موجود', 'NOT_FOUND');
 
-    // Validate location belongs to warehouse
-    if (d.locationId) {
-      const locCheck = await pool.query(
-        'SELECT id FROM warehouse_locations WHERE id=$1 AND warehouse_id=$2 AND company_id=$3',
-        [d.locationId, d.warehouseId, companyId],
-      );
-      if (!locCheck.rows.length)
-        return sendError(reply, 400, 'الموقع المحدد لا يتبع هذا المستودع', 'VALIDATION');
-    }
-
-    // Validate color (company-scoped or global)
-    if (d.colorId) {
-      const colorCheck = await pool.query(
-        'SELECT id FROM fabric_colors WHERE id=$1 AND (company_id=$2 OR company_id IS NULL)',
-        [d.colorId, companyId],
-      );
-      if (!colorCheck.rows.length) return sendError(reply, 404, 'اللون غير موجود', 'NOT_FOUND');
-    }
-
-    // Validate variant belongs to item
-    if (d.variantId) {
-      const varCheck = await pool.query(
-        'SELECT id FROM fabric_item_variants WHERE id=$1 AND item_id=$2 AND company_id=$3',
-        [d.variantId, d.itemId, companyId],
-      );
-      if (!varCheck.rows.length)
-        return sendError(reply, 404, 'المتغير لا ينتمي لهذه الخامة', 'NOT_FOUND');
-    }
-
-    // Validate supplier
-    if (d.supplierId) {
-      const supCheck = await pool.query(
-        'SELECT id FROM suppliers WHERE id=$1 AND company_id=$2',
-        [d.supplierId, companyId],
-      );
-      if (!supCheck.rows.length) return sendError(reply, 404, 'المورد غير موجود', 'NOT_FOUND');
-    }
+    const badRef = await rollEntryReferenceError(pool, companyId, d);
+    if (badRef) return sendError(reply, badRef.status, badRef.message, badRef.code);
 
     // Validate intake operation (must belong to company and still be open)
     let intakeOrderNo: string | null = null;
@@ -1817,6 +1808,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     const parsed = batchSchema.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const items = parsed.data.rolls;
+    if (items.some((d) => !warehouseAllowed(req.user!.warehouseIds, d.warehouseId))) return sendError(reply, 403, WAREHOUSE_FORBIDDEN_MSG, 'FORBIDDEN');
 
     // 1) Pre-check positive length/weight & intra-batch duplicate barcodes
     const seenBarcodes = new Map<string, number>();
@@ -1870,6 +1862,11 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
         if (!whCheck.rows.length) {
           await client.query('ROLLBACK');
           return sendError(reply, 404, `السطر ${i + 1}: المستودع غير موجود`, 'NOT_FOUND');
+        }
+        const badRef = await rollEntryReferenceError(client, companyId, d);
+        if (badRef) {
+          await client.query('ROLLBACK');
+          return sendError(reply, badRef.status, `السطر ${i + 1}: ${badRef.message}`, badRef.code);
         }
         if (d.intakeOperationId) {
           const opCheck = await client.query<{ status: string; warehouse_id: string | null }>(

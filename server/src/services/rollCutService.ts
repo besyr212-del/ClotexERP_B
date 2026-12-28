@@ -456,6 +456,8 @@ export type CutDispatchLine = {
   colorCode: string | null;
   lotNo: string | null;
   warehouseName: string | null;
+  /** كمية توب الوزن بالكيلو وإن كان العمود cut_length_m. */
+  unit: 'kg' | 'meter';
   pricingStatus: 'PENDING' | 'PRICED';
 };
 
@@ -476,12 +478,12 @@ export type CutDispatchDetail = {
   deliveryLocation: { id: string; name: string; url: string } | null;
   lines: CutDispatchLine[];
   /** سعر المتر لكل مجموعة (خامة+لون) بعد التسعير — من سطور الفاتورة. */
-  groupPrices: Array<{ itemId: string; colorId: string | null; unitPrice: number }>;
+  groupPrices: Array<{ itemId: string; colorId: string | null; unit: 'meter' | 'kg'; unitPrice: number }>;
 };
 
 const DISPATCH_LINES_SQL = `
   SELECT rc.id AS cut_id, rc.original_roll_id, rc.cut_piece_roll_id, rc.original_barcode, rc.cut_barcode,
-         rc.cut_length_m::float AS cut_length_m, rc.original_length_after_m::float AS remaining_m, rc.pricing_status,
+         rc.cut_length_m::float AS cut_length_m, rc.original_length_after_m::float AS remaining_m, rc.pricing_status, fr.entry_basis,
          fr.item_id, fi.name AS item_name, ${commercialItemCodeSql('fi')} AS material_code,
          fr.color_id, fc.name_ar AS color_name, fc.color_code,
          COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END) AS lot_no,
@@ -513,20 +515,20 @@ export async function getCutDispatch(client: PoolClient, companyId: string, id: 
     itemId: String(x.item_id), itemName: (x.item_name as string | null) ?? null, materialCode: (x.material_code as string | null) ?? null,
     colorId: (x.color_id as string | null) ?? null, colorName: (x.color_name as string | null) ?? null, colorCode: (x.color_code as string | null) ?? null,
     lotNo: (x.lot_no as string | null) ?? null, warehouseName: (x.warehouse_name as string | null) ?? null,
-    pricingStatus: x.pricing_status as 'PENDING' | 'PRICED',
+    unit: x.entry_basis === 'WEIGHT' ? 'kg' : 'meter', pricingStatus: x.pricing_status as 'PENDING' | 'PRICED',
   }));
   let groupPrices: CutDispatchDetail['groupPrices'] = [];
   if (r.sales_invoice_id) {
-    const gp = await client.query<{ item_id: string; color_id: string | null; unit_price: string }>(
-      `SELECT fr.item_id, fr.color_id, MAX(sil.unit_price)::text AS unit_price
+    const gp = await client.query<{ item_id: string; color_id: string | null; by_kg: boolean; unit_price: string }>(
+      `SELECT fr.item_id, fr.color_id, fr.entry_basis IS NOT DISTINCT FROM 'WEIGHT' AS by_kg, MAX(sil.unit_price)::text AS unit_price
          FROM sales_invoice_lines sil
          JOIN fabric_roll_cuts rc ON rc.id = (sil.metadata->'rollCutPrededucted'->>'cutId')::uuid AND rc.company_id = sil.company_id
          JOIN fabric_rolls fr ON fr.id = rc.original_roll_id AND fr.company_id = rc.company_id
         WHERE sil.company_id = $1 AND sil.invoice_id = $2
-        GROUP BY fr.item_id, fr.color_id`,
+        GROUP BY 1, 2, 3`,
       [companyId, r.sales_invoice_id],
     );
-    groupPrices = gp.rows.map((x) => ({ itemId: x.item_id, colorId: x.color_id, unitPrice: Number(x.unit_price) }));
+    groupPrices = gp.rows.map((x) => ({ itemId: x.item_id, colorId: x.color_id, unit: x.by_kg ? 'kg' : 'meter', unitPrice: Number(x.unit_price) }));
   }
   return {
     id: String(r.id), dispatchNo: String(r.dispatch_no), status: r.status as 'UNPRICED' | 'PRICED',
@@ -541,7 +543,7 @@ export async function getCutDispatch(client: PoolClient, companyId: string, id: 
 
 export type CutDispatchListRow = {
   id: string; dispatchNo: string; status: 'UNPRICED' | 'PRICED'; createdAt: string; customerName: string | null;
-  rolls: number; totalMeters: number; salesInvoiceNo: string | null; currencyCode: string;
+  rolls: number; totalMeters: number; totalKg: number; salesInvoiceNo: string | null; currencyCode: string;
 };
 
 export async function listCutDispatches(client: PoolClient, companyId: string, opts: { search?: string; limit?: number; sort?: string } = {}): Promise<CutDispatchListRow[]> {
@@ -554,10 +556,12 @@ export async function listCutDispatches(client: PoolClient, companyId: string, o
   const limit = Math.min(Math.max(Number(opts.limit) || 100, 1), 500);
   const res = await client.query<Record<string, unknown>>(
     `SELECT d.id, d.dispatch_no, d.status, d.created_at, c.name AS customer_name, d.sales_invoice_no, d.currency_code,
-            COUNT(rc.id)::int AS rolls, COALESCE(SUM(rc.cut_length_m), 0)::float AS total_m
+            COUNT(rc.id)::int AS rolls, COALESCE(SUM(rc.cut_length_m) FILTER (WHERE fr.entry_basis IS DISTINCT FROM 'WEIGHT'), 0)::float AS total_m,
+            COALESCE(SUM(rc.cut_length_m) FILTER (WHERE fr.entry_basis = 'WEIGHT'), 0)::float AS total_kg
        FROM roll_cut_dispatches d
        LEFT JOIN customers c ON c.id = d.customer_id
-       LEFT JOIN fabric_roll_cuts rc ON rc.dispatch_id = d.id
+       LEFT JOIN fabric_roll_cuts rc ON rc.dispatch_id = d.id AND rc.company_id = d.company_id
+       LEFT JOIN fabric_rolls fr ON fr.id = rc.original_roll_id AND fr.company_id = rc.company_id
       WHERE ${where}
       GROUP BY d.id, c.name
       ORDER BY d.created_at ${opts.sort === 'asc' ? 'ASC' : 'DESC'}, d.dispatch_no
@@ -566,17 +570,18 @@ export async function listCutDispatches(client: PoolClient, companyId: string, o
   );
   return res.rows.map((r) => ({
     id: String(r.id), dispatchNo: String(r.dispatch_no), status: r.status as 'UNPRICED' | 'PRICED', createdAt: new Date(r.created_at as string).toISOString(),
-    customerName: (r.customer_name as string | null) ?? null, rolls: Number(r.rolls), totalMeters: Number(r.total_m),
+    customerName: (r.customer_name as string | null) ?? null, rolls: Number(r.rolls), totalMeters: Number(r.total_m), totalKg: Number(r.total_kg),
     salesInvoiceNo: (r.sales_invoice_no as string | null) ?? null, currencyCode: String(r.currency_code),
   }));
 }
 
 export const priceCutDispatchSchema = z.object({
   dispatchId: z.string().uuid(),
-  /** سعر المتر لكل مجموعة (خامة + لون) — كفاتورة البيع. */
+  /** سعر الوحدة لكل مجموعة (خامة + لون + وحدة) — كفاتورة البيع. مجموعة بلا وحدة تسري على المتر والكيلو. */
   groups: z.array(z.object({
     itemId: z.string().uuid(),
     colorId: z.string().uuid().nullable().optional(),
+    unit: z.enum(['meter', 'kg']).optional(),
     unitPrice: z.coerce.number().positive(),
   })).min(1),
   currencyCode: z.string().min(1).optional(),
@@ -586,7 +591,7 @@ export const priceCutDispatchSchema = z.object({
 });
 
 /**
- * يسعّر إرسالية القص من داخلها: فاتورة بيع مؤكدة واحدة بسطر لكل قصة (سعر المتر بحسب مجموعة الخامة+اللون)،
+ * يسعّر إرسالية القص من داخلها: فاتورة بيع مؤكدة واحدة بسطر لكل قصة (السعر بحسب مجموعة الخامة+اللون+الوحدة)،
  * بنفس آلية التسعير المؤجَّل للقص الفردي (rollCutPrededucted: المتر خُصم عند القص فلا خصم ثانٍ).
  * ترفض إن لم تكن الإرسالية UNPRICED أو إن كانت مجموعة بلا سعر.
  */
@@ -621,10 +626,11 @@ export async function priceCutDispatch(
   if (!cuts.rows.length) throw err('لا قصات في هذه الإرسالية', 'VALIDATION');
   if (cuts.rows.some((c) => c.pricing_status !== 'PENDING')) throw err('إحدى قصات الإرسالية مسعَّرة مسبقاً', 'VALIDATION');
 
-  const priceOf = new Map(d.groups.map((g) => [`${g.itemId}|${g.colorId ?? ''}`, g.unitPrice]));
+  const priceOf = new Map(d.groups.map((g) => [`${g.itemId}|${g.colorId ?? ''}|${g.unit ?? ''}`, g.unitPrice]));
   const lines = cuts.rows.map((c) => {
-    const unitPrice = priceOf.get(`${c.item_id}|${c.color_id ?? ''}`);
-    if (!unitPrice) throw err('أدخل سعر المتر لكل مجموعة (خامة ولون) في الإرسالية', 'VALIDATION');
+    const group = `${c.item_id}|${c.color_id ?? ''}|`;
+    const unitPrice = priceOf.get(group + (c.entry_basis === 'WEIGHT' ? 'kg' : 'meter')) ?? priceOf.get(group);
+    if (!unitPrice) throw err('أدخل سعراً لكل مجموعة (خامة ولون ووحدة) في الإرسالية', 'VALIDATION');
     const qtyM = Number(c.cut_length_m);
     const lineTotal = round2(qtyM * unitPrice);
     return {

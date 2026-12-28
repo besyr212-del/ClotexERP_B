@@ -53,6 +53,20 @@ export function invoiceParamScopeGuard(table: 'sales_invoices' | 'purchase_invoi
   };
 }
 
+/** دفعة استيراد Excel (مشتريات أو مخزون، نفس الجدول): تُخفى (404) إن كان مستودعها خارج المسموح. */
+export async function importBatchScopeGuard(req: FastifyRequest, reply: FastifyReply) {
+  const scope = req.user?.warehouseIds;
+  if (!scope) return;
+  const params = (req.params ?? {}) as { id?: string; batchId?: string };
+  const id = params.id ?? params.batchId;
+  if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return;
+  const r = await getPool().query<{ warehouse_id: string | null }>(
+    'SELECT warehouse_id FROM purchase_import_batches WHERE id=$1 AND company_id=$2', [id, req.user!.companyId]);
+  if (r.rows[0]?.warehouse_id && !warehouseAllowed(scope, r.rows[0].warehouse_id)) {
+    return sendError(reply, 404, 'الدفعة غير موجودة', 'NOT_FOUND');
+  }
+}
+
 /** يتحقق من مستودع مُرسَل بجسم الطلب (مثل مستودع الهدف أو مستودع إنشاء ثوب). */
 export function bodyWarehouseGuard(...fields: string[]) {
   return async (req: FastifyRequest, reply: FastifyReply) => {

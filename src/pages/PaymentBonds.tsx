@@ -4,6 +4,7 @@ import { DateInput } from '../components/common/DateInput';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useCurrencyWithBranchDefault } from '../hooks/useDefaultCurrency';
+import { CheckPicker } from '../components/checks/CheckPicker';
 import { useTranslation } from 'react-i18next';
 import { Printer, FileText, Search, CreditCard, Loader2, Plus, Trash2 } from 'lucide-react';
 import { createVoucher, updateVoucher, confirmVoucher, endorseCheckAtomic, getVoucher, type VoucherLineInput, type VoucherLinePaymentMethod, type VoucherRow } from '../lib/api/vouchersApi';
@@ -28,6 +29,7 @@ import { todayYmd } from '../lib/businessDate';
 import { GlAccountPicker } from '../components/accounts/GlAccountPicker';
 import { SearchPicker } from '../components/accounts/SearchPicker';
 import { SmartPartySearch } from '../components/SmartPartySearch';
+import { PartyStatementButton } from '../components/workspace/PartyStatementPanel';
 import { GlVoucherPanel } from '../components/accounts/GlVoucherPanel';
 
 type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'GL_ACCOUNT' | 'OTHER';
@@ -129,9 +131,8 @@ export const PaymentBonds = () => {
     }));
   };
 
-  const pickSplitLineCheck = (localId: string, checkId: string) => {
-    const check = availableChecks.find((c) => c.id === checkId);
-    updateSplitLine(localId, { checkId, amount: check ? check.amount : '' });
+  const pickSplitLineCheck = (localId: string, check: CheckDto | null) => {
+    updateSplitLine(localId, { checkId: check?.id ?? '', amount: check ? check.amount : '' });
     // دفع بشيك واحد: المبلغ والعملة من الشيك نفسه.
     if (check && splitLines.length === 1) {
       setAmount(String(check.amount));
@@ -481,7 +482,11 @@ export const PaymentBonds = () => {
       const voucherSnapshot: VoucherRow = {
         ...saved.data,
         cashbox_name:
-          saved.data.cashbox_name || selectedCashbox?.name || cashboxes.find((cashbox) => cashbox.id === cashboxId)?.name || null,
+          saved.data.cashbox_name
+          || (splitMode
+            ? [...new Set(splitLines.map((l) => cashboxes.find((c) => c.id === l.cashboxId)?.name).filter(Boolean))].join(' + ')
+            : selectedCashbox?.name || cashboxes.find((cashbox) => cashbox.id === cashboxId)?.name)
+          || null,
       };
       setCurrentVoucher(voucherSnapshot);
       setPrintModalOpen(true);
@@ -671,18 +676,12 @@ export const PaymentBonds = () => {
                         </label>
                         {line.isCheck ? (
                           <div className="grid grid-cols-1 md:grid-cols-[2fr_1fr_auto] gap-2 items-center">
-                            <select
+                            <CheckPicker
+                              checks={availableChecks}
                               value={line.checkId}
-                              onChange={(e) => pickSplitLineCheck(line.localId, e.target.value)}
-                              className="w-full p-2 bg-white border border-slate-200 rounded-lg text-sm"
-                            >
-                              <option value="">{t('split.chooseCheckPlaceholder')}</option>
-                              {availableChecks.map((c) => (
-                                <option key={c.id} value={c.id}>
-                                  {c.check_no} · {c.bank_name} · {Number(c.amount).toLocaleString()} {c.currency_code}
-                                </option>
-                              ))}
-                            </select>
+                              usedIds={splitLines.filter((l) => l.localId !== line.localId && l.checkId).map((l) => l.checkId)}
+                              onPick={(check) => pickSplitLineCheck(line.localId, check)}
+                            />
                             <input value={line.amount ? `${line.amount} ${currencyCode}` : ''} readOnly className="w-full p-2 bg-slate-100 border border-slate-200 rounded-lg text-sm font-mono" />
                             <button type="button" onClick={() => removeSplitLine(line.localId)} className="p-2 text-rose-500 hover:bg-rose-50 rounded-lg justify-self-center">
                               <Trash2 className="w-4 h-4" />
@@ -793,6 +792,7 @@ export const PaymentBonds = () => {
                   <div className="space-y-2">
                     <label className="block text-sm font-medium text-slate-700">{t('fields.registeredSupplier')}</label>
                     <SmartPartySearch options={suppliers} selectedId={partyId} onSelect={(id: string) => setPartyId(id)} placeholder="ابحث عن مورد بالاسم أو الكود أو الهاتف…" />
+                    <PartyStatementButton side="supplier" partyId={partyId} name={suppliers.find((x) => x.id === partyId)?.name} />
                   </div>
                 ) : null}
 
@@ -811,6 +811,7 @@ export const PaymentBonds = () => {
                   <div className="space-y-2">
                     <label className="block text-sm font-medium text-slate-700">{t('fields.registeredCustomer')}</label>
                     <SmartPartySearch options={customers} selectedId={partyId} onSelect={(id: string) => setPartyId(id)} placeholder="ابحث عن عميل بالاسم أو الكود أو الهاتف…" />
+                    <PartyStatementButton side="customer" partyId={partyId} name={customers.find((x) => x.id === partyId)?.name} />
                   </div>
                 ) : null}
 

@@ -1,15 +1,14 @@
 import { DateInput } from '../components/common/DateInput';
 import { useLiveRefresh } from '../lib/liveSync';
-import { ExportExcelButton } from '../components/common/ExportExcelButton';
 import { exportHtmlToExcel } from '../lib/excelExport';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useScreenPage } from '../lib/navState';
 /** يبقى آخر نص بحث حياً عبر الملاحة (عند الرجوع من كشف حساب عميل) بدون إعادة كتابته. */
 let lastCustomersSearchTerm = '';
 import { useTranslation } from 'react-i18next';
 import i18n from '../i18n/config';
 import { arAccountingCreditSide, arAccountingDebitSide } from '../lib/i18n/arTerminology';
-import { Calendar, Check, Download, FileText, FileUp, Loader2, Pencil, Plus, Printer, RefreshCw, Search, Send, Tags, Trash2, X } from 'lucide-react';
+import { Download, FileText, FileUp, History, Loader2, Pencil, Plus, Printer, RefreshCw, Search, Send, Tags, Trash2, X, FileSpreadsheet, Power } from 'lucide-react';
 import {
   type ApiCustomer,
   type CustomerPayload,
@@ -31,7 +30,6 @@ import { ApiRequestError } from '../lib/api/client';
 import { useToast } from '../components/NonBlockingToast';
 import { focusNextFormControl } from '../lib/forms/enterNavigation';
 import { useNavigate } from 'react-router-dom';
-import { History } from 'lucide-react';
 import { canAccessRoute } from '../lib/permissionNav';
 import { getCustomerStatement } from '../lib/api/partyStatementsApi';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
@@ -55,6 +53,13 @@ import { CustomerBulkClassifyModal } from '../components/customers/CustomerBulkC
 import { CustomerRegisterPrintModal } from '../components/customers/CustomerRegisterPrintModal';
 import { CustomerOrderToleranceField } from '../components/customers/CustomerOrderToleranceField';
 import { CustomerFileModal } from '../components/customers/CustomerFileModal';
+import { RowActionsMenu, type RowActionItem } from '../components/parties/RowActionsMenu';
+import { SalesLineSheet, entryFieldClass, entryLabelClass } from '../components/invoices/SalesEntryLayout';
+import { ICON_BUTTON, PRIMARY, SECONDARY, TABLE_HEAD, TABLE_ROW } from '../components/inventory/screenUi';
+
+const CHIP = 'min-h-9 rounded-full border px-3.5 text-[13px] font-bold transition';
+const CHIP_ON = 'border-[#54349A] bg-[#54349A] text-white';
+const CHIP_OFF = 'border-[#E5E3EB] bg-white text-[#242333] hover:border-[#54349A]';
 
 const emptyForm = (): CustomerPayload => ({
   name: '', code: '', phone: '', email: '', address: '', notes: '',
@@ -113,10 +118,7 @@ export const Customers = () => {
   const [telegramSelectedIds, setTelegramSelectedIds] = useState<Set<string>>(new Set());
   const [telegramCustomers, setTelegramCustomers] = useState<ApiCustomer[]>([]);
   const [telegramSearch, setTelegramSearch] = useState('');
-  const [telegramFromDate, setTelegramFromDate] = useState(() => {
-    const d = new Date();
-    return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
-  });
+  const [telegramFromDate, setTelegramFromDate] = useState(() => `${todayYmd().slice(0, 7)}-01`);
   const [telegramToDate, setTelegramToDate] = useState(() => todayYmd());
   const [telegramBusy, setTelegramBusy] = useState(false);
   const [telegramStatus, setTelegramStatus] = useState('');
@@ -151,11 +153,15 @@ export const Customers = () => {
   useEffect(() => { load(); }, [load]);
   useLiveRefresh(['customers', 'accounts', 'treasury', 'sales'], load);
 
-  const openAdd = () => { setEditTarget(null); setForm(emptyForm()); setSaveError(null); setIsModalOpen(true); };
+  const formRef = useRef<HTMLFormElement>(null);
+  /** النموذج كما فُتح، للسؤال قبل إغلاق تعديلات لم تُحفظ. */
+  const openedForm = useRef('');
+  const startForm = (value: CustomerPayload) => { openedForm.current = JSON.stringify(value); setForm(value); };
+  const openAdd = () => { setEditTarget(null); startForm(emptyForm()); setSaveError(null); setIsModalOpen(true); };
   const openEdit = (c: ApiCustomer) => {
     setEditAllowed(false);
     setEditTarget(c);
-    setForm({
+    startForm({
       name: c.name,
       code: c.code,
       phone: c.phone || '',
@@ -189,7 +195,7 @@ export const Customers = () => {
     try {
       const res = await toggleCustomerStatus(id);
       setCustomers(c => c.map(x => x.id === id ? { ...x, is_active: res.is_active } : x));
-    } catch { /* no-op */ }
+    } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : t('errors.saveFailed') }); }
   };
 
   const openDeleteModal = async (customer: ApiCustomer) => {
@@ -481,62 +487,47 @@ export const Customers = () => {
           <span key={x.id} className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700">{x.name}</span>
         ))}
       </div>
-    ) : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-500">غير مصنف</span>;
+    ) : <span className="text-xs text-[#68657A]">{t('list.unclassified')}</span>;
 
   /** قيمة مالية لكل عملة على حدة (سطر لكل عملة، بلا جمع بين العملات). */
   const financeCol = (c: ApiCustomer, field: keyof Omit<CustomerCurrencyFinance, 'currency'>) =>
     c.finance?.length ? (
-      <div dir="ltr" className="space-y-0.5 text-right">
+      <div className="space-y-0.5">
         {c.finance.map((x) => (
-          <div key={x.currency} className="whitespace-nowrap"><span className="mr-1 text-[10px] font-bold text-slate-400">{x.currency}</span>{formatMoney(x[field])}</div>
+          <div key={x.currency} className="whitespace-nowrap"><span dir="ltr">{formatMoney(x[field])} <span className="text-[11px] text-[#68657A]">{x.currency}</span></span></div>
         ))}
       </div>
     ) : <span className="text-slate-300">—</span>;
 
-  const rowActions = (c: ApiCustomer) => (
-    <div className="flex flex-wrap items-center gap-1">
-      <button onClick={() => setFileTarget(c)} data-testid="customer-file-open" title="ملف العميل"
-        className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-xs font-bold text-slate-700 transition hover:bg-slate-200">
-        <FileText className="h-3.5 w-3.5" /> الملف
-      </button>
-      {canAccessRoute(me, '/customers/log') && <button
-        onClick={() => navigate(`/customers/log?partyId=${encodeURIComponent(c.id)}`)}
-        data-testid="customer-audit-log-btn"
-        title="سجل العمليات"
-        className="inline-flex items-center gap-1 rounded-lg bg-purple-50 px-2 py-1 text-xs font-bold text-[#4C3890] transition hover:bg-purple-100"
-      >
-        <History className="h-3.5 w-3.5" /> سجل العمليات
-      </button>}
-      {showFinance && <button
-        onClick={() => navigate(`/customers/statement?customerId=${encodeURIComponent(c.id)}`)}
-        title={t('table.statementActionTitle')}
-        className="px-2 py-1 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition"
-      >
-        {t('table.statementAction')}
-      </button>}
-      <button onClick={() => openEdit(c)} title={t('table.editActionTitle')} className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition">
-        <Pencil className="w-4 h-4" />
-      </button>
-      {editDirect && <button
-        onClick={() => void handleToggle(c.id)}
-        title={c.is_active ? t('table.disableAccountTitle') : t('table.enableAccountTitle')}
-        className={`px-2 py-1 text-xs font-bold rounded-lg transition ${
-          c.is_active ? 'text-amber-700 bg-amber-50 hover:bg-amber-100' : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
-        }`}
-      >
-        {c.is_active ? t('table.disable') : t('table.enable')}
-      </button>}
-      {editDirect && <button
-        type="button"
-        onClick={() => void openDeleteModal(c)}
-        title={t('table.deleteActionTitle')}
-        className="px-2 py-1 text-xs font-bold rounded-lg transition text-rose-700 bg-rose-50 hover:bg-rose-100 inline-flex items-center gap-1"
-      >
-        <Trash2 className="w-3.5 h-3.5" />
-        {t('table.delete')}
-      </button>}
-    </div>
-  );
+  const rowActions = (c: ApiCustomer) => {
+    const items: RowActionItem[] = [
+      { key: 'file', label: t('list.file'), icon: <FileText className="h-4 w-4" />, onClick: () => setFileTarget(c), testId: 'customer-file-open' },
+      { key: 'edit', label: t('list.edit'), icon: <Pencil className="h-4 w-4" />, onClick: () => openEdit(c) },
+      ...(canAccessRoute(me, '/customers/log') ? [{ key: 'log', label: t('list.log'), icon: <History className="h-4 w-4" />, onClick: () => navigate(`/customers/log?partyId=${encodeURIComponent(c.id)}`), testId: 'customer-audit-log-btn' }] : []),
+      ...(editDirect ? [
+        { key: 'toggle', label: c.is_active ? t('table.disableAccountTitle') : t('table.enableAccountTitle'), icon: <Power className="h-4 w-4" />, onClick: () => void handleToggle(c.id) },
+        { key: 'delete', label: t('table.delete'), title: t('table.deleteActionTitle'), icon: <Trash2 className="h-4 w-4" />, tone: 'danger' as const, onClick: () => void openDeleteModal(c) },
+      ] : []),
+    ];
+    return (
+      <div className="flex items-center gap-1.5">
+        {showFinance && <button
+          type="button"
+          onClick={() => navigate(`/customers/statement?customerId=${encodeURIComponent(c.id)}`)}
+          title={t('table.statementActionTitle')}
+          className="min-h-9 whitespace-nowrap rounded-lg border border-[#E5E3EB] bg-white px-3 text-[13px] font-bold text-[#54349A] hover:bg-[#F1EDFA]"
+        >
+          {t('list.statement')}
+        </button>}
+        <RowActionsMenu items={items} buttonTestId="customer-actions" />
+      </div>
+    );
+  };
+
+  const exportDuesExcel = async () => {
+    try { await exportHtmlToExcel(renderCustomersReminderHtml(), `${t('fileName.customerDuesPrefix')}_${reminderDate}`, t('list.duesSheet')); }
+    catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : t('list.excelFailed') }); }
+  };
 
   const printFilters = {
     search: search || undefined,
@@ -546,11 +537,11 @@ export const Customers = () => {
     debtor: debtorOnly && canFin ? true : undefined,
   };
   const printFilterLabels: string[] = [
-    ...(search ? [`بحث: ${search}`] : []),
-    ...(statusFilter !== 'all' ? [statusFilter === 'active' ? 'نشط' : 'موقوف'] : []),
-    ...(repFilter ? [`المندوب: ${repFilter === 'none' ? 'بلا مندوب' : salesReps.find((r) => r.id === repFilter)?.full_name ?? ''}`] : []),
-    ...(catFilter.length ? [`التصنيف: ${catFilter.map((id) => (id === 'none' ? 'غير مصنف' : catsData?.categories.find((x) => x.id === id)?.name ?? '')).join('، ')}`] : []),
-    ...(debtorOnly && canFin ? ['عليهم رصيد'] : []),
+    ...(search ? [`${t('list.filterSearch')}: ${search}`] : []),
+    ...(statusFilter !== 'all' ? [statusFilter === 'active' ? t('table.statusActive') : t('table.statusInactive')] : []),
+    ...(repFilter ? [`${t('list.rep')}: ${repFilter === 'none' ? t('list.noRep') : salesReps.find((r) => r.id === repFilter)?.full_name ?? ''}`] : []),
+    ...(catFilter.length ? [`${t('list.category')}: ${catFilter.map((id) => (id === 'none' ? t('list.unclassified') : catsData?.categories.find((x) => x.id === id)?.name ?? '')).join('، ')}`] : []),
+    ...(debtorOnly && canFin ? [t('list.debtor')] : []),
   ];
 
   return (
@@ -565,75 +556,29 @@ export const Customers = () => {
         onPrinted={() => setIsA4PreviewOpen(false)}
         onExported={() => setIsA4PreviewOpen(false)}
       />
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900">{t('page.title')}</h2>
-          <p className="text-slate-500 mt-1">{t('page.subtitle')}</p>
+          <h2 className="text-2xl font-bold text-[#242333]">{t('page.title')}</h2>
+          <p className="mt-1 text-sm text-[#68657A]">{t('page.subtitle')}</p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          {canFin && <div className="relative">
-            <Calendar className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
-            <DateInput
-              value={reminderDate}
-              onChange={(e) => setReminderDate(e.target.value)}
-              className="pr-9 pl-3 py-2 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              title={t('toolbar.reminderDateTitle')}
-            />
-          </div>}
-          {canFin && <button
-            onClick={() => void handleExportCustomersPdf()}
-            className="bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition"
-          >
-            <Download className="w-4 h-4" />
-            <span>{t('toolbar.exportPdf')}</span>
-          </button>}
-          {canFin && <ExportExcelButton className="bg-white border border-emerald-600 text-emerald-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-50 transition" onExport={() => exportHtmlToExcel(renderCustomersReminderHtml(), `${t('fileName.customerDuesPrefix')}_${reminderDate}`, 'الذمم')} />}
-          {canFin && <button
-            onClick={handlePrintCustomersA4}
-            className="bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition"
-          >
-            <Printer className="w-4 h-4" />
-            <span>{t('toolbar.printA4')}</span>
-          </button>}
-          <button
-            onClick={() => setPrintOpen(true)}
-            data-testid="register-print-open"
-            className="bg-[#4C3890] text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-[#3d2d75] transition"
-          >
-            <Printer className="w-4 h-4" />
-            <span>طباعة / تصدير السجل</span>
-          </button>
-          <button
-            onClick={toggleTelegramSelectionMode}
-            className={`text-white px-4 py-2 rounded-lg flex items-center gap-2 transition ${
-              telegramSelectedIds.size > 0 ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'
-            }`}
-          >
-            <Send className="w-4 h-4" />
-            <span>{t('toolbar.sendTelegramStatements')}</span>
-            {telegramSelectedIds.size > 0 && <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{telegramSelectedIds.size}</span>}
-          </button>
-          <button
-            onClick={() => setIsImportModalOpen(true)}
-            className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition"
-          >
-            <FileUp className="w-4 h-4" />
-            <span>{t('toolbar.importStatement')}</span>
-          </button>
-          <button
-            onClick={() => setIsOpeningImportOpen(true)}
-            data-testid="customers-opening-import"
-            className="bg-sky-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-sky-700 transition"
-          >
-            <FileUp className="w-4 h-4" />
-            <span>استيراد أرصدة افتتاحية (Excel)</span>
-          </button>
-          <button onClick={load} className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition">
-            <RefreshCw className="w-4 h-4" />
-          </button>
-          <button onClick={openAdd} className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition">
-            <Plus className="w-4 h-4" /><span>{t('toolbar.addCustomer')}</span>
-          </button>
+        <div className="flex flex-wrap items-end gap-2">
+          {canFin && <label className="w-40">
+            <span className={entryLabelClass}>{t('list.duesDate')}</span>
+            <DateInput value={reminderDate} onChange={(e) => setReminderDate(e.target.value)} className={entryFieldClass()} title={t('toolbar.reminderDateTitle')} />
+          </label>}
+          <RowActionsMenu label={t('list.more')} buttonTestId="customers-more" items={[
+            { key: 'register', label: t('list.register'), icon: <Printer className="h-4 w-4" />, onClick: () => setPrintOpen(true), testId: 'register-print-open' },
+            ...(canFin ? [
+              { key: 'pdf', label: t('list.duesPdf'), icon: <Download className="h-4 w-4" />, onClick: () => void handleExportCustomersPdf() },
+              { key: 'excel', label: t('list.duesExcel'), icon: <FileSpreadsheet className="h-4 w-4" />, onClick: () => void exportDuesExcel() },
+              { key: 'a4', label: t('list.duesPrint'), icon: <Printer className="h-4 w-4" />, onClick: handlePrintCustomersA4 },
+            ] : []),
+            { key: 'telegram', label: t('toolbar.sendTelegramStatements'), icon: <Send className="h-4 w-4" />, onClick: toggleTelegramSelectionMode },
+            { key: 'import', label: t('toolbar.importStatement'), icon: <FileUp className="h-4 w-4" />, onClick: () => setIsImportModalOpen(true) },
+            { key: 'opening', label: t('list.importOpening'), icon: <FileUp className="h-4 w-4" />, onClick: () => setIsOpeningImportOpen(true), testId: 'customers-opening-import' },
+          ]} />
+          <button type="button" onClick={load} aria-label={t('list.refresh')} title={t('list.refresh')} className={ICON_BUTTON}><RefreshCw className="h-4 w-4" /></button>
+          <button type="button" onClick={openAdd} className={`${PRIMARY} order-first w-full sm:order-none sm:w-auto`}><Plus className="h-4 w-4" />{t('toolbar.addCustomer')}</button>
         </div>
       </div>
 
@@ -691,7 +636,7 @@ export const Customers = () => {
         onClose={() => setBulkOpen(false)}
         onDone={(r) => {
           setBulkOpen(false);
-          showToast({ type: 'success', message: `تم تصنيف ${r.changed} عميل (من ${r.matched})` });
+          showToast({ type: 'success', message: t('list.classified', { changed: r.changed, matched: r.matched }) });
           loadCats(); void load();
         }}
       />
@@ -741,7 +686,7 @@ export const Customers = () => {
 
             <div className="grid gap-4 border-b border-slate-100 bg-slate-50 px-6 py-4 md:grid-cols-[1fr_160px_160px]">
               <div className="relative">
-                <Search className="absolute right-3 top-2.5 h-4 w-4 text-slate-400" />
+                <Search className="absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
                 <input
                   value={telegramSearch}
                   onChange={(e) => setTelegramSearch(e.target.value)}
@@ -845,9 +790,10 @@ export const Customers = () => {
             type="button"
             onClick={() => { setCatFilter([]); setPage(1); }}
             data-testid="chip-all"
-            className={`rounded-full border px-3.5 py-1.5 text-xs font-black transition ${catFilter.length === 0 ? 'border-[#4C3890] bg-[#4C3890] text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-[#4C3890]'}`}
+            aria-pressed={catFilter.length === 0}
+            className={`${CHIP} ${catFilter.length === 0 ? CHIP_ON : CHIP_OFF}`}
           >
-            الكل <span className="mr-1 opacity-80">{catsData?.total ?? '…'}</span>
+            {t('list.all')} <span className="ms-1 opacity-80">{catsData?.total ?? '…'}</span>
           </button>
           {(catsData?.categories ?? []).filter((c) => c.isActive || catFilter.includes(c.id)).map((c) => (
             <button
@@ -855,73 +801,77 @@ export const Customers = () => {
               type="button"
               onClick={() => toggleCatFilter(c.id)}
               data-testid={`chip-${c.id}`}
-              className={`rounded-full border px-3.5 py-1.5 text-xs font-black transition ${catFilter.includes(c.id) ? 'border-[#4C3890] bg-[#4C3890] text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-[#4C3890]'}`}
+              aria-pressed={catFilter.includes(c.id)}
+            className={`${CHIP} ${catFilter.includes(c.id) ? CHIP_ON : CHIP_OFF}`}
             >
-              {c.name} <span className="mr-1 opacity-80">{c.count}</span>
+              <bdi>{c.name}</bdi> <span className="ms-1 opacity-80">{c.count}</span>
             </button>
           ))}
           <button
             type="button"
             onClick={() => toggleCatFilter('none')}
             data-testid="chip-none"
-            className={`rounded-full border px-3.5 py-1.5 text-xs font-black transition ${catFilter.includes('none') ? 'border-slate-700 bg-slate-700 text-white' : 'border-dashed border-slate-400 bg-white text-slate-600 hover:border-slate-700'}`}
+            aria-pressed={catFilter.includes('none')}
+            className={`${CHIP} ${catFilter.includes('none') ? CHIP_ON : CHIP_OFF}`}
           >
-            غير مصنف <span className="mr-1 opacity-80">{catsData?.unclassified ?? '…'}</span>
+            {t('list.unclassified')} <span className="ms-1 opacity-80">{catsData?.unclassified ?? '…'}</span>
           </button>
           {editDirect && (
             <button type="button" onClick={() => setCatsModalOpen(true)} data-testid="manage-categories"
-              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100">
-              <Tags className="h-3.5 w-3.5" /> إدارة التصنيفات
+              className="inline-flex min-h-9 items-center gap-1.5 px-2 text-[13px] font-bold text-[#54349A]">
+              <Tags className="h-3.5 w-3.5" /> {t('list.manageCategories')}
             </button>
           )}
         </div>
 
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/60 p-3 sm:p-4">
+        <div className="overflow-hidden rounded-xl border border-[#E5E3EB] bg-white">
+          <div className="flex flex-wrap items-center gap-2.5 border-b border-[#E5E3EB] p-3.5">
             <div className="relative min-w-[200px] max-w-md flex-1">
-              <Search className="absolute right-3 top-2.5 h-4 w-4 text-slate-400" />
+              <Search className="absolute start-3 top-3.5 h-4 w-4 text-[#68657A]" />
               <input type="text" placeholder={t('table.searchPlaceholder')} value={search} data-testid="customers-search"
                 onChange={e => { setSearch(e.target.value); lastCustomersSearchTerm = e.target.value; setPage(1); }}
-                className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-4 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                className={`${entryFieldClass()} ps-9`} />
             </div>
             <select value={statusFilter} onChange={e => { setStatusFilter(e.target.value as typeof statusFilter); setPage(1); }}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              className={`${entryFieldClass()} !w-auto`}>
               <option value="all">{t('table.statusAll')}</option>
               <option value="active">{t('table.statusActive')}</option>
               <option value="inactive">{t('table.statusInactive')}</option>
             </select>
-            <select value={repFilter} onChange={e => { setRepFilter(e.target.value); setPage(1); }} aria-label="مندوب المبيعات"
-              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-              <option value="">كل المندوبين</option>
-              <option value="none">بلا مندوب</option>
+            <select value={repFilter} onChange={e => { setRepFilter(e.target.value); setPage(1); }} aria-label={t('list.rep')}
+              className={`${entryFieldClass()} !w-auto`}>
+              <option value="">{t('list.allReps')}</option>
+              <option value="none">{t('list.noRep')}</option>
               {salesReps.map((r) => <option key={r.id} value={r.id}>{r.full_name}</option>)}
             </select>
             {canFin && (
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/60 px-3 py-2 text-xs font-bold text-rose-700" data-testid="debtor-filter">
-                <input type="checkbox" checked={debtorOnly} onChange={(e) => { setDebtorOnly(e.target.checked); setPage(1); }} className="accent-rose-600" />
-                عليهم رصيد (مدينون)
+              <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-[9px] border border-[#E5E3EB] px-3 text-[13px] font-bold text-[#242333]" data-testid="debtor-filter">
+                <input type="checkbox" checked={debtorOnly} onChange={(e) => { setDebtorOnly(e.target.checked); setPage(1); }} className="h-4 w-4 accent-[#54349A]" />
+                {t('list.debtor')}
               </label>
             )}
-            <span className="mr-auto text-xs font-bold text-slate-500" data-testid="customers-total">{total} عميل</span>
+            <span className="ms-auto text-[13px] font-bold text-[#68657A]" data-testid="customers-total">{t('list.count', { count: total })}</span>
           </div>
 
           {canFin && financeTotals && financeTotals.length > 0 && (
-            <div className="flex flex-wrap gap-2 border-b border-slate-100 bg-amber-50/40 px-4 py-2 text-[11px]" data-testid="finance-totals">
-              <span className="font-black text-amber-800">إجماليات النتيجة:</span>
+            <div className="flex flex-wrap gap-x-6 gap-y-2 border-b border-[#E5E3EB] bg-[#F8F8FA] px-3.5 py-2.5 text-[13px]" data-testid="finance-totals">
               {financeTotals.map((x) => (
-                <span key={x.currency} className="rounded-md bg-white px-2 py-0.5 font-bold text-slate-700 shadow-sm" dir="ltr">
-                  {x.currency} — الطلبات {formatMoney(x.ordersValue)} • المدفوعات {formatMoney(x.payments)} • المتبقي <b className="text-rose-700">{formatMoney(x.remaining)}</b>
+                <span key={x.currency} className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                  <b className="text-[#54349A]">{x.currency}</b>
+                  <span className="text-[#68657A]">{t('list.orders')} <b dir="ltr" className="text-[#242333]">{formatMoney(x.ordersValue)}</b></span>
+                  <span className="text-[#68657A]">{t('list.payments')} <b dir="ltr" className="text-[#242333]">{formatMoney(x.payments)}</b></span>
+                  <span className="text-[#68657A]">{t('list.remaining')} <b dir="ltr" className="text-[17px] text-[#242333]">{formatMoney(x.remaining)}</b></span>
                 </span>
               ))}
             </div>
           )}
 
           {selectedIds.size > 0 && (
-            <div className="flex flex-wrap items-center gap-2 border-b border-indigo-100 bg-indigo-50 px-4 py-2 text-xs" data-testid="selection-bar">
-              <span className="font-black text-indigo-900">{selectedIds.size} عميل محدّد</span>
-              {editDirect && <button onClick={() => setBulkOpen(true)} data-testid="bulk-classify" className="rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700">تصنيف المحدّدين</button>}
-              <button onClick={() => setPrintOpen(true)} className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 font-bold text-indigo-700 hover:bg-indigo-50">طباعة المحدّدين</button>
-              <button onClick={() => setSelectedIds(new Set())} className="rounded-lg px-3 py-1.5 font-bold text-slate-600 hover:bg-white">مسح التحديد</button>
+            <div className="flex flex-wrap items-center gap-2 border-b border-[#E5E3EB] bg-[#F1EDFA] px-3.5 py-2 text-[13px]" data-testid="selection-bar">
+              <b className="me-2 text-[#54349A]">{t('list.selected', { count: selectedIds.size })}</b>
+              {editDirect && <button type="button" onClick={() => setBulkOpen(true)} data-testid="bulk-classify" className={SECONDARY}>{t('list.classify')}</button>}
+              <button type="button" onClick={() => setPrintOpen(true)} className={SECONDARY}>{t('list.printSelected')}</button>
+              <button type="button" onClick={() => setSelectedIds(new Set())} className="min-h-11 px-3 font-bold text-[#68657A]">{t('list.clearSelection')}</button>
             </div>
           )}
 
@@ -929,59 +879,59 @@ export const Customers = () => {
 
           {/* سطح المكتب: جدول */}
           <div className="hidden overflow-x-auto md:block">
-            <table className="w-full text-right text-sm" data-testid="customers-table">
-              <thead className="bg-[#4C3890] text-xs font-bold text-white">
-                <tr>
-                  <th className="w-9 px-3 py-3">
-                    <input type="checkbox" aria-label="تحديد الصفحة" checked={customers.length > 0 && customers.every((c) => selectedIds.has(c.id))}
-                      onChange={(e) => setSelectedIds((p) => { const n = new Set(p); customers.forEach((c) => (e.target.checked ? n.add(c.id) : n.delete(c.id))); return n; })} className="accent-amber-400" />
+            <table className="w-full text-start text-sm" data-testid="customers-table">
+              <thead>
+                <tr className={TABLE_HEAD}>
+                  <th className="w-9">
+                    <input type="checkbox" aria-label={t('list.selectPage')} checked={customers.length > 0 && customers.every((c) => selectedIds.has(c.id))}
+                      onChange={(e) => setSelectedIds((p) => { const n = new Set(p); customers.forEach((c) => (e.target.checked ? n.add(c.id) : n.delete(c.id))); return n; })} className="h-4 w-4 accent-[#54349A]" />
                   </th>
-                  {telegramSelectionMode && <th className="px-3 py-3">{t('table.colSelect')}</th>}
-                  <th className="px-3 py-3">{t('table.colCode')}</th>
-                  <th className="px-3 py-3">{t('table.colName')}</th>
-                  <th className="px-3 py-3">الهاتف</th>
-                  <th className="px-3 py-3">العنوان</th>
-                  <th className="px-3 py-3">التصنيف</th>
-                  <th className="px-3 py-3">المواقع</th>
-                  <th className="px-3 py-3">المندوب</th>
-                  {canFin && <th className="px-3 py-3">الرصيد السابق</th>}
-                  {canFin && <th className="px-3 py-3">قيمة الطلبات</th>}
-                  {canFin && <th className="px-3 py-3">المدفوعات</th>}
-                  {canFin && <th className="px-3 py-3">المتبقي</th>}
-                  <th className="px-3 py-3">{t('table.colActions')}</th>
+                  {telegramSelectionMode && <th>{t('table.colSelect')}</th>}
+                  <th>{t('table.colCode')}</th>
+                  <th>{t('table.colName')}</th>
+                  <th>{t('list.phone')}</th>
+                  <th>{t('list.address')}</th>
+                  <th>{t('list.category')}</th>
+                  <th>{t('list.locations')}</th>
+                  <th>{t('list.rep')}</th>
+                  {canFin && <th>{t('list.previous')}</th>}
+                  {canFin && <th>{t('list.orders')}</th>}
+                  {canFin && <th>{t('list.payments')}</th>}
+                  {canFin && <th>{t('list.remaining')}</th>}
+                  <th>{t('table.colActions')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {loading ? (
                   <tr><td colSpan={14} className="px-4 py-8 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-slate-400" /></td></tr>
                 ) : customers.length === 0 ? (
                   <tr><td colSpan={14} className="px-4 py-8 text-center text-slate-400">{t('table.noCustomers')}</td></tr>
                 ) : customers.map((c) => (
-                  <tr key={c.id} data-testid="customer-row" className={`hover:bg-indigo-50/30 ${selectedIds.has(c.id) ? 'bg-indigo-50/50' : ''} ${c.is_active ? '' : 'opacity-60'}`}>
-                    <td className="px-3 py-3"><input type="checkbox" checked={selectedIds.has(c.id)} onChange={() => toggleSelected(c.id)} aria-label={`تحديد ${c.name}`} className="accent-indigo-600" /></td>
+                  <tr key={c.id} data-testid="customer-row" className={`${TABLE_ROW} hover:bg-[#F8F8FA] ${selectedIds.has(c.id) ? 'bg-[#F1EDFA]' : ''} ${c.is_active ? '' : 'opacity-60'}`}>
+                    <td><input type="checkbox" checked={selectedIds.has(c.id)} onChange={() => toggleSelected(c.id)} aria-label={t('list.select', { name: c.name })} className="h-4 w-4 accent-[#54349A]" /></td>
                     {telegramSelectionMode && (
-                      <td className="px-3 py-3">
+                      <td>
                         <input type="checkbox" disabled={!hasTelegramLink(c)} checked={telegramSelectedIds.has(c.id)} onChange={() => toggleTelegramCustomer(c.id)}
                           title={hasTelegramLink(c) ? t('table.selectForExportTitle') : t('table.notLinkedTitle')} className="h-4 w-4 accent-emerald-600 disabled:opacity-30" />
                       </td>
                     )}
-                    <td className="px-3 py-3 font-mono text-xs text-slate-500">{c.code}</td>
-                    <td className="px-3 py-3">
-                      <button type="button" onClick={() => setFileTarget(c)} className="text-right font-bold text-slate-900 hover:text-indigo-700 hover:underline">{c.name}</button>
-                      {c.notes && <div className="max-w-[200px] truncate text-[11px] text-slate-400" title={c.notes}>{c.notes}</div>}
+                    <td className="font-mono text-[13px] text-[#68657A]">{c.code}</td>
+                    <td>
+                      <button type="button" onClick={() => setFileTarget(c)} className="text-start font-bold text-[#242333] hover:text-[#54349A] hover:underline"><bdi>{c.name}</bdi></button>
+                      {c.notes && <div className="max-w-[200px] truncate text-xs text-[#68657A]" title={c.notes}>{c.notes}</div>}
                     </td>
-                    <td className="px-3 py-3">
-                      <div className="flex items-center gap-1.5"><span dir="ltr" className="text-xs text-slate-700">{c.phone || '—'}</span><WhatsAppButton phone={c.phone} compact /></div>
+                    <td>
+                      <div className="flex items-center gap-1.5"><span dir="ltr" className="text-[13px]">{c.phone || '—'}</span><WhatsAppButton phone={c.phone} compact /></div>
                     </td>
-                    <td className="max-w-[180px] px-3 py-3 text-xs text-slate-600"><span className="line-clamp-2" title={c.address}>{c.address || '—'}</span></td>
-                    <td className="px-3 py-3">{categoryBadges(c)}</td>
-                    <td className="px-3 py-3"><PartyLocations kind="customers" partyId={c.id} initialCount={partyMeta[c.id]?.locationCount ?? 0} canEdit={editDirect} onChanged={loadPartyMeta} /></td>
-                    <td className="px-3 py-3 text-xs text-slate-600">{c.sales_rep_name || '—'}</td>
-                    {canFin && <td className="px-3 py-3 text-xs font-semibold text-slate-700">{financeCol(c, 'previousBalance')}</td>}
-                    {canFin && <td className="px-3 py-3 text-xs font-semibold text-slate-700">{financeCol(c, 'ordersValue')}</td>}
-                    {canFin && <td className="px-3 py-3 text-xs font-semibold text-emerald-700">{financeCol(c, 'payments')}</td>}
-                    {canFin && <td className="px-3 py-3 text-xs font-black text-rose-700">{financeCol(c, 'remaining')}</td>}
-                    <td className="px-3 py-3">{rowActions(c)}</td>
+                    <td className="max-w-[180px] text-[13px] text-[#68657A]"><span className="line-clamp-2" title={c.address}>{c.address || '—'}</span></td>
+                    <td>{categoryBadges(c)}</td>
+                    <td><PartyLocations kind="customers" partyId={c.id} initialCount={partyMeta[c.id]?.locationCount ?? 0} canEdit={editDirect} onChanged={loadPartyMeta} /></td>
+                    <td className="text-[13px] text-[#68657A]">{c.sales_rep_name || '—'}</td>
+                    {canFin && <td className="text-[13px]">{financeCol(c, 'previousBalance')}</td>}
+                    {canFin && <td className="text-[13px]">{financeCol(c, 'ordersValue')}</td>}
+                    {canFin && <td className="text-[13px]">{financeCol(c, 'payments')}</td>}
+                    {canFin && <td className="text-[15px] font-bold">{financeCol(c, 'remaining')}</td>}
+                    <td>{rowActions(c)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -997,29 +947,29 @@ export const Customers = () => {
             ) : customers.map((c) => (
               <div key={c.id} data-testid="customer-card" className={`space-y-2 p-4 ${c.is_active ? '' : 'opacity-60'}`}>
                 <div className="flex items-start gap-2">
-                  <input type="checkbox" checked={selectedIds.has(c.id)} onChange={() => toggleSelected(c.id)} aria-label={`تحديد ${c.name}`} className="mt-1 accent-indigo-600" />
+                  <input type="checkbox" checked={selectedIds.has(c.id)} onChange={() => toggleSelected(c.id)} aria-label={t('list.select', { name: c.name })} className="mt-1 h-5 w-5 accent-[#54349A]" />
                   {telegramSelectionMode && (
                     <input type="checkbox" disabled={!hasTelegramLink(c)} checked={telegramSelectedIds.has(c.id)} onChange={() => toggleTelegramCustomer(c.id)} className="mt-1 h-4 w-4 accent-emerald-600 disabled:opacity-30" />
                   )}
                   <div className="min-w-0 flex-1">
-                    <button type="button" onClick={() => setFileTarget(c)} className="block text-right text-base font-black text-slate-900">{c.name}</button>
-                    <div className="font-mono text-[11px] text-slate-500">{c.code}</div>
+                    <button type="button" onClick={() => setFileTarget(c)} className="block text-start text-[17px] font-bold text-[#242333]"><bdi>{c.name}</bdi></button>
+                    <div className="font-mono text-xs text-[#68657A]">{c.code}</div>
                   </div>
                   <WhatsAppButton phone={c.phone} compact />
                 </div>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-slate-600">
-                  <div><span className="text-slate-400">الهاتف: </span><span dir="ltr">{c.phone || '—'}</span></div>
-                  <div><span className="text-slate-400">المندوب: </span>{c.sales_rep_name || '—'}</div>
-                  <div className="col-span-2"><span className="text-slate-400">العنوان: </span>{c.address || '—'}</div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[13px] text-[#242333]">
+                  <div><span className="text-[#68657A]">{t('list.phone')}: </span><span dir="ltr">{c.phone || '—'}</span></div>
+                  <div><span className="text-[#68657A]">{t('list.rep')}: </span>{c.sales_rep_name || '—'}</div>
+                  <div className="col-span-2"><span className="text-[#68657A]">{t('list.address')}: </span>{c.address || '—'}</div>
                 </div>
                 <div>{categoryBadges(c)}</div>
                 <div><PartyLocations kind="customers" partyId={c.id} initialCount={partyMeta[c.id]?.locationCount ?? 0} canEdit={editDirect} onChanged={loadPartyMeta} /></div>
                 {canFin && (
-                  <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2 text-[11px]">
-                    <div><div className="text-slate-400">الرصيد السابق</div><div className="font-bold">{financeCol(c, 'previousBalance')}</div></div>
-                    <div><div className="text-slate-400">قيمة الطلبات</div><div className="font-bold">{financeCol(c, 'ordersValue')}</div></div>
-                    <div><div className="text-slate-400">المدفوعات</div><div className="font-bold text-emerald-700">{financeCol(c, 'payments')}</div></div>
-                    <div><div className="text-slate-400">المتبقي</div><div className="font-black text-rose-700">{financeCol(c, 'remaining')}</div></div>
+                  <div className="grid grid-cols-2 gap-2 rounded-lg bg-[#F8F8FA] p-3 text-[13px]">
+                    <div><div className="text-[#68657A]">{t('list.previous')}</div><div className="font-bold">{financeCol(c, 'previousBalance')}</div></div>
+                    <div><div className="text-[#68657A]">{t('list.orders')}</div><div className="font-bold">{financeCol(c, 'ordersValue')}</div></div>
+                    <div><div className="text-[#68657A]">{t('list.payments')}</div><div className="font-bold">{financeCol(c, 'payments')}</div></div>
+                    <div><div className="text-[#68657A]">{t('list.remaining')}</div><div className="text-[17px] font-bold">{financeCol(c, 'remaining')}</div></div>
                   </div>
                 )}
                 {rowActions(c)}
@@ -1032,10 +982,10 @@ export const Customers = () => {
               <span>{t('pagination.totalCustomers', { count: total })}</span>
               <div className="flex gap-1">
                 <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 hover:bg-slate-50 disabled:opacity-40">{t('pagination.prev')}</button>
-                <span className="px-3 py-1.5">{page} / {totalPages}</span>
+                  className={SECONDARY}>{t('pagination.prev')}</button>
+                <span dir="ltr" className="self-center px-3">{page} / {totalPages}</span>
                 <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 hover:bg-slate-50 disabled:opacity-40">{t('pagination.next')}</button>
+                  className={SECONDARY}>{t('pagination.next')}</button>
               </div>
             </div>
           )}
@@ -1043,140 +993,134 @@ export const Customers = () => {
       </div>
 
       {isModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-lg overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex justify-between items-center">
-              <h3 className="font-bold text-lg">{editTarget ? t('modal.editTitle') : t('modal.addTitle')}</h3>
-              <button onClick={closeModal} className="text-slate-400 hover:text-slate-600"><X className="w-5 h-5" /></button>
+        <SalesLineSheet
+          title={editTarget ? t('modal.editTitle') : t('modal.addTitle')}
+          testId="customer-form"
+          onClose={() => { if (!saving && (JSON.stringify(form) === openedForm.current || window.confirm(t('list.discard')))) closeModal(); }}
+          onDone={() => formRef.current?.requestSubmit()}
+          doneLabel={editTarget ? t('modal.saveEdit') : t('modal.saveAdd')}
+          doneDisabled={saving || (Boolean(editTarget) && !editDirect && !editAllowed)}
+        >
+          <form ref={formRef} onSubmit={handleSave} className="space-y-4">
+            {saveError && <p className="text-sm text-rose-600 bg-rose-50 p-2 rounded-lg">{saveError}</p>}
+            {editTarget && <EditRequestBar entityType="CUSTOMER" entityId={editTarget.id} direct={editDirect} onAllowed={setEditAllowed} />}
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className={entryLabelClass}>{t('modal.nameLabel')}</label>
+                <input required type="text" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} onKeyDown={focusNextFormControl}
+                  className={entryFieldClass()} />
+              </div>
+              <div>
+                <label className={entryLabelClass}>{t('modal.codeLabel')}</label>
+                <input type="text" value={form.code || ''} onChange={e => setForm(f => ({ ...f, code: e.target.value }))} onKeyDown={focusNextFormControl}
+                  placeholder={t('modal.codePlaceholder')}
+                  className={entryFieldClass()} dir="ltr" />
+              </div>
             </div>
-            <form onSubmit={handleSave} className="p-6 space-y-4">
-              {saveError && <p className="text-sm text-rose-600 bg-rose-50 p-2 rounded-lg">{saveError}</p>}
-              {editTarget && <EditRequestBar entityType="CUSTOMER" entityId={editTarget.id} direct={editDirect} onAllowed={setEditAllowed} />}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">{t('modal.nameLabel')}</label>
-                  <input required type="text" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} onKeyDown={focusNextFormControl}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">{t('modal.codeLabel')}</label>
-                  <input type="text" value={form.code || ''} onChange={e => setForm(f => ({ ...f, code: e.target.value }))} onKeyDown={focusNextFormControl}
-                    placeholder={t('modal.codePlaceholder')}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none" dir="ltr" />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">{t('modal.phoneLabel')}</label>
-                  <input type="text" value={form.phone || ''} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} onKeyDown={focusNextFormControl}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none" dir="ltr" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">{t('modal.emailLabel')}</label>
-                  <input type="email" value={form.email || ''} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} onKeyDown={focusNextFormControl}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none" dir="ltr" />
-                </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className={entryLabelClass}>{t('modal.phoneLabel')}</label>
+                <input type="text" value={form.phone || ''} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} onKeyDown={focusNextFormControl}
+                  className={entryFieldClass()} dir="ltr" />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">{t('modal.addressLabel')}</label>
-                <input type="text" value={form.address || ''} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} onKeyDown={focusNextFormControl}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+                <label className={entryLabelClass}>{t('modal.emailLabel')}</label>
+                <input type="email" value={form.email || ''} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} onKeyDown={focusNextFormControl}
+                  className={entryFieldClass()} dir="ltr" />
               </div>
+            </div>
+            <div>
+              <label className={entryLabelClass}>{t('modal.addressLabel')}</label>
+              <input type="text" value={form.address || ''} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} onKeyDown={focusNextFormControl}
+                className={entryFieldClass()} />
+            </div>
+            <div>
+              <label className={entryLabelClass}>{t('modal.notesLabel')}</label>
+              <textarea rows={2} value={form.notes || ''} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
+                className={`${entryFieldClass()} min-h-20 py-2`} />
+            </div>
+            {editTarget && <CustomerOrderToleranceField customerId={editTarget.id} />}
+            <div data-testid="form-categories">
+              <label className={entryLabelClass}>{t('list.categoriesField')}</label>
+              <div className="flex flex-wrap gap-2">
+                {(catsData?.categories ?? []).filter((c) => c.isActive || (form.categoryIds ?? []).includes(c.id)).map((c) => {
+                  const on = (form.categoryIds ?? []).includes(c.id);
+                  return (
+                    <label key={c.id} className={`inline-flex cursor-pointer items-center ${CHIP} ${on ? CHIP_ON : CHIP_OFF}`}>
+                      <input type="checkbox" className="sr-only" checked={on}
+                        onChange={() => setForm((f) => ({ ...f, categoryIds: on ? (f.categoryIds ?? []).filter((x) => x !== c.id) : [...(f.categoryIds ?? []), c.id] }))} />
+                      {c.name}
+                    </label>
+                  );
+                })}
+                {(form.categoryIds ?? []).length === 0 && <span className="self-center text-[13px] text-[#68657A]">{t('list.unclassified')}</span>}
+              </div>
+            </div>
+            <div className="space-y-3 rounded-xl border border-[#E5E3EB] p-3.5">
+              <label className="flex items-center justify-between gap-3 text-sm font-bold text-slate-700">
+                <span>{t('modal.telegramEnableLabel')}</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.telegramEnabled)}
+                  onChange={e => setForm(f => ({ ...f, telegramEnabled: e.target.checked }))}
+                  className="w-4 h-4 accent-[#54349A]"
+                />
+              </label>
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">{t('modal.notesLabel')}</label>
-                <textarea rows={2} value={form.notes || ''} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none resize-none" />
+                <label className={entryLabelClass}>{t('list.repField')}</label>
+                <select
+                  value={form.salesRepId ?? ''}
+                  onChange={e => setForm(f => ({ ...f, salesRepId: e.target.value || null }))}
+                  className={entryFieldClass()}
+                >
+                  <option value="">{t('list.noRep')}</option>
+                  {salesReps.map((r) => <option key={r.id} value={r.id}>{r.full_name}</option>)}
+                  {form.salesRepId && !salesReps.some((r) => r.id === form.salesRepId) && (
+                    <option value={form.salesRepId}>{editTarget?.sales_rep_name ?? t('list.currentRep')}</option>
+                  )}
+                </select>
+                <button type="button" className="mt-1 text-xs min-h-9 font-bold text-[#54349A]"
+                  onClick={async () => {
+                    const name = window.prompt(t('list.newRepPrompt'));
+                    if (!name || !name.trim()) return;
+                    try {
+                      const created = await createSalesRep(name.trim());
+                      setSalesReps((prev) => [...prev, created]);
+                      setForm((f) => ({ ...f, salesRepId: created.id }));
+                    } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : t('list.newRepFailed') }); }
+                  }}>+ {t('list.newRep')}</button>
+                <p className="mt-1 text-xs text-[#68657A]">{t('list.repHint')}</p>
               </div>
-              {editTarget && <CustomerOrderToleranceField customerId={editTarget.id} />}
-              <div data-testid="form-categories">
-                <label className="block text-sm font-medium text-slate-700 mb-1">التصنيف (واحد أو أكثر — اختياري)</label>
-                <div className="flex flex-wrap gap-2">
-                  {(catsData?.categories ?? []).filter((c) => c.isActive || (form.categoryIds ?? []).includes(c.id)).map((c) => {
-                    const on = (form.categoryIds ?? []).includes(c.id);
-                    return (
-                      <label key={c.id} className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-bold ${on ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>
-                        <input type="checkbox" className="hidden" checked={on}
-                          onChange={() => setForm((f) => ({ ...f, categoryIds: on ? (f.categoryIds ?? []).filter((x) => x !== c.id) : [...(f.categoryIds ?? []), c.id] }))} />
-                        {c.name}
-                      </label>
-                    );
-                  })}
-                  {(form.categoryIds ?? []).length === 0 && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-500">غير مصنف</span>}
-                </div>
-              </div>
-              <div className="border border-sky-100 bg-sky-50/40 rounded-xl p-3 space-y-3">
-                <label className="flex items-center justify-between gap-3 text-sm font-bold text-slate-700">
-                  <span>{t('modal.telegramEnableLabel')}</span>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className={entryLabelClass}>Telegram Chat ID</label>
                   <input
-                    type="checkbox"
-                    checked={Boolean(form.telegramEnabled)}
-                    onChange={e => setForm(f => ({ ...f, telegramEnabled: e.target.checked }))}
-                    className="w-4 h-4 accent-sky-600"
+                    type="text"
+                    value={form.telegramChatId || ''}
+                    onChange={e => setForm(f => ({ ...f, telegramChatId: e.target.value }))}
+                    onKeyDown={focusNextFormControl}
+                    className={entryFieldClass()}
+                    dir="ltr"
                   />
-                </label>
+                </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">مندوب المبيعات (اختياري)</label>
-                  <select
-                    value={form.salesRepId ?? ''}
-                    onChange={e => setForm(f => ({ ...f, salesRepId: e.target.value || null }))}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none"
-                  >
-                    <option value="">— بلا مندوب —</option>
-                    {salesReps.map((r) => <option key={r.id} value={r.id}>{r.full_name}</option>)}
-                    {form.salesRepId && !salesReps.some((r) => r.id === form.salesRepId) && (
-                      <option value={form.salesRepId}>{editTarget?.sales_rep_name ?? 'المندوب الحالي (غير نشط)'}</option>
-                    )}
-                  </select>
-                  <button type="button" className="mt-1 text-xs font-semibold text-sky-700 hover:underline"
-                    onClick={async () => {
-                      const name = window.prompt('اسم المندوب الجديد');
-                      if (!name || !name.trim()) return;
-                      try {
-                        const created = await createSalesRep(name.trim());
-                        setSalesReps((prev) => [...prev, created]);
-                        setForm((f) => ({ ...f, salesRepId: created.id }));
-                      } catch (e) { window.alert(e instanceof Error ? e.message : 'تعذّر إضافة المندوب'); }
-                    }}>+ مندوب جديد</button>
-                  <p className="mt-1 text-[11px] text-slate-500">تُنسب مبيعات الزبون تلقائياً لهذا المندوب. عند تغييره تبقى المبيعات السابقة للمندوب السابق.</p>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-600 mb-1">Telegram Chat ID</label>
-                    <input
-                      type="text"
-                      value={form.telegramChatId || ''}
-                      onChange={e => setForm(f => ({ ...f, telegramChatId: e.target.value }))}
-                      onKeyDown={focusNextFormControl}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-sky-500 focus:outline-none"
-                      dir="ltr"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-600 mb-1">{t('modal.telegramNameLabel')}</label>
-                    <input
-                      type="text"
-                      value={form.telegramLabel || ''}
-                      onChange={e => setForm(f => ({ ...f, telegramLabel: e.target.value }))}
-                      onKeyDown={focusNextFormControl}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-sky-500 focus:outline-none"
-                    />
-                  </div>
+                  <label className={entryLabelClass}>{t('modal.telegramNameLabel')}</label>
+                  <input
+                    type="text"
+                    value={form.telegramLabel || ''}
+                    onChange={e => setForm(f => ({ ...f, telegramLabel: e.target.value }))}
+                    onKeyDown={focusNextFormControl}
+                    className={entryFieldClass()}
+                  />
                 </div>
               </div>
-              <div className="pt-2 flex justify-end gap-3">
-                <button type="button" onClick={closeModal} className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 text-sm">{t('modal.cancel')}</button>
-                <button type="submit" disabled={saving || (Boolean(editTarget) && !editDirect && !editAllowed)} className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm flex items-center gap-2 disabled:opacity-60">
-                  {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                  {editTarget ? t('modal.saveEdit') : t('modal.saveAdd')}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+            </div>
+          </form>
+        </SalesLineSheet>
       )}
 
       {deleteTarget && (
-        <div className="fixed inset-0 z-[230] flex items-center justify-center bg-slate-900/50 p-4" dir="rtl">
+        <div className="fixed inset-0 z-[230] flex items-center justify-center bg-slate-900/50 p-4">
           <div className="bg-white rounded-xl shadow-xl w-full max-w-lg overflow-hidden border border-rose-200">
             <div className="px-6 py-4 border-b border-rose-100 bg-rose-50 flex justify-between items-start gap-3">
               <div>
@@ -1192,7 +1136,7 @@ export const Customers = () => {
             <div className="p-6 space-y-4">
               {deletePreviewLoading ? (
                 <div className="py-8 text-center text-slate-500">
-                  <Loader2 className="w-6 h-6 animate-spin inline ml-2" />
+                  <Loader2 className="w-6 h-6 animate-spin inline me-2" />
                   {t('deleteModal.analyzing')}
                 </div>
               ) : deletePreview ? (
@@ -1212,7 +1156,7 @@ export const Customers = () => {
                       {t('deleteModal.currentBalance')} <strong>{deletePreview.closingBalance.toLocaleString(undefined, { maximumFractionDigits: 2 })}</strong>
                     </p>
                   </div>
-                  <ul className="text-sm text-slate-700 space-y-1.5 list-disc pr-5">
+                  <ul className="text-sm text-slate-700 space-y-1.5 list-disc ps-5">
                     {deletePreview.warnings.map((w) => (
                       <li key={w}>{w}</li>
                     ))}

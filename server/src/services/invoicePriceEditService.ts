@@ -5,6 +5,7 @@ import { recordPartyAuditEvent } from './partyAuditLogService.js';
 import { GL_KEYS, getGlAccountIdByKey } from './glCoaService.js';
 import { lockInvoiceReservation } from './stockReservationInvoiceHooks.js';
 import { syncCustomerAdvances, postSalesInvoiceToGl } from './glPostingService.js';
+import { todayYmd } from '../utils/businessDate.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 export type PriceEditKind = 'SALES' | 'PURCHASE';
@@ -176,7 +177,7 @@ export async function applyInvoicePriceEdit(
 
   if (pv.willUpdateLedger) {
     const ledgerTotal = usdConverted ? usd(t.newTotal) : t.newTotal;
-    const postDate = pv._raw.entryDate || new Date().toISOString().slice(0, 10);
+    const postDate = pv._raw.entryDate || todayYmd();
     if (entryId) {
       if (kind === 'SALES') {
         const ar = await getGlAccountIdByKey(client, companyId, GL_KEYS.AR);

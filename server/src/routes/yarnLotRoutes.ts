@@ -210,7 +210,7 @@ export const yarnLotRoutes: FastifyPluginAsync = async (app) => {
     const [rows, countRow] = await Promise.all([
       pool.query(
         `SELECT ${YARN_LOT_COLUMNS} ${YARN_LOT_JOINS}
-         WHERE ${where} ORDER BY yl.created_at DESC LIMIT $${p} OFFSET $${p + 1}`,
+         WHERE ${where} ORDER BY yl.created_at DESC, yl.id LIMIT $${p} OFFSET $${p + 1}`,
         [...params, pageSize, offset],
       ),
       pool.query(`SELECT COUNT(*)::int AS total ${YARN_LOT_JOINS} WHERE ${where}`, params),

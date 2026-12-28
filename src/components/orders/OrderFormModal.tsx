@@ -1,4 +1,5 @@
 import { SmartPartySearch } from '../SmartPartySearch';
+import { PartyStatementButton } from '../workspace/PartyStatementPanel';
 import { useServerDraft, DraftSyncUI } from '../../lib/useServerDraft';
 import { DateInput } from '../common/DateInput';
 import { tx } from '../../lib/orders/orderI18n';
@@ -266,8 +267,12 @@ function applyCartelaToLinePatch(cartela: {
 const money = (value: number, currency: string) =>
   `${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency || 'USD'}`;
 
+/** سطر أول جاهز عند فتح طلبية من الاستعلام. */
+export interface OrderPrefill { materialName: string; code: string; colorName: string; colorCode: string; byKg: boolean }
+
 type OrderFormModalProps = {
   open: boolean;
+  prefill?: OrderPrefill | null;
   onClose: () => void;
   customers: Customer[];
   inventory: FabricItem[];
@@ -281,6 +286,7 @@ type OrderFormModalProps = {
 
 export function OrderFormModal({
   open,
+  prefill,
   onClose,
   customers,
   inventory,
@@ -421,9 +427,11 @@ export function OrderFormModal({
       setAdvancePayment('');
       setStatus('draft');
       setTemplateId(undefined);
-      setItems([emptyLine()]);
+      setItems(prefill
+        ? [{ ...emptyLine(), materialName: prefill.materialName, dsamNumber: prefill.code, fabricCode: prefill.code, colorName: prefill.colorName, colorCode: prefill.colorCode, byKg: prefill.byKg }, emptyLine()]
+        : [emptyLine()]);
     }
-  }, [open, editingOrder, defaultCurrency]);
+  }, [open, editingOrder, defaultCurrency, prefill]);
 
   useEffect(() => {
     if (!open || !warehouses.length) return;
@@ -912,6 +920,7 @@ export function OrderFormModal({
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-700">{t('form.customerLabel')}</label>
               <SmartPartySearch options={customers} selectedId={partyId} onSelect={(id: string) => { setPartyId(id); }} placeholder={t('form.selectCustomerOption')} className="min-w-[180px]" />
+              <PartyStatementButton side="customer" partyId={partyId} name={selectedCustomer?.name} />
               {selectedCustomer && (
                 <p className="text-[11px] text-slate-500 leading-relaxed">
                   <span className="font-bold text-slate-600">{t('form.fromCustomerRecord')}</span>{' '}

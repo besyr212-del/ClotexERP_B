@@ -570,5 +570,8 @@
   "duesReport.sumNet": "صافي الرصيد",
   "duesReport.fetchFailed": "تعذّر جلب الكشف.",
   "duesReport.page": "صفحة",
-  "duesReport.of": "من"
+  "duesReport.of": "من",
+  "smartPartySearch.clear": "مسح الاختيار",
+  "smartPartySearch.searching": "جارٍ البحث…",
+  "smartPartySearch.more": "عرض المزيد"
 }

@@ -90,7 +90,7 @@ export const TreasuryLog = () => {
   const isIn = (direction: string) => direction === 'IN';
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6" dir="rtl">
+    <div className="max-w-7xl mx-auto space-y-6">
       <div>
         <h2 className="text-2xl font-bold text-slate-900">{t('pageTitle')}</h2>
         <p className="text-slate-500 mt-1">{t('pageSubtitle')}</p>
@@ -102,13 +102,13 @@ export const TreasuryLog = () => {
         <div className="p-4 border-b border-slate-200 space-y-4 bg-slate-50">
           <div className="flex flex-wrap gap-4 items-center justify-between">
             <div className="relative flex-1 min-w-[220px] max-w-md">
-              <Search className="w-5 h-5 text-slate-400 absolute right-3 top-2.5" />
+              <Search className="w-5 h-5 text-slate-400 absolute start-3 top-2.5" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t('searchPlaceholder')}
-                className="w-full pr-10 pl-4 py-2 bg-white border border-slate-200 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full ps-10 pe-4 py-2 bg-white border border-slate-200 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
             <button
@@ -147,7 +147,7 @@ export const TreasuryLog = () => {
           </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-right text-sm">
+          <table className="w-full text-start text-sm">
             <thead className="bg-slate-800 text-slate-100 font-medium">
               <tr>
                 <th className="px-5 py-4">{t('table.movementNo')}</th>
@@ -166,7 +166,7 @@ export const TreasuryLog = () => {
               {loading ? (
                 <tr>
                   <td colSpan={10} className="px-6 py-12 text-center text-slate-500">
-                    <Loader2 className="w-6 h-6 animate-spin inline mr-2" />
+                    <Loader2 className="w-6 h-6 animate-spin inline ms-2" />
                     {t('loading')}
                   </td>
                 </tr>

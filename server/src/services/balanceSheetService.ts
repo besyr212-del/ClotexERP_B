@@ -1,4 +1,5 @@
 import { getPool } from '../db/pool.js';
+import { todayYmd } from '../utils/businessDate.js';
 
 /**
  * الميزانية العمومية — من قيود دفتر اليومية المرحَّلة (POSTED) حتى تاريخ معيّن.
@@ -29,7 +30,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function getBalanceSheet(companyId: string, f: { asOf?: string; currency?: string } = {}): Promise<BalanceSheet> {
-  const asOf = f.asOf && DATE_RE.test(f.asOf) ? f.asOf : new Date().toISOString().slice(0, 10);
+  const asOf = f.asOf && DATE_RE.test(f.asOf) ? f.asOf : todayYmd();
   const ccyFilter = f.currency?.trim().toUpperCase() || null;
   const res = await getPool().query<{
     code: string; name: string; account_type: string; system_key: string | null; ccy: string; party_id: string | null; party_type: string | null; party_name: string | null; net: string;

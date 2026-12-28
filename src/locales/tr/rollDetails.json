@@ -106,5 +106,8 @@
   "netWeight.hint": "Yalnızca ağırlık kaydedilir; barkod, metre ve maliyet değişmez.",
   "netWeight.invalid": "Sıfırdan büyük bir ağırlık girin",
   "netWeight.cancel": "İptal",
-  "netWeight.save": "Ağırlığı kaydet"
+  "netWeight.save": "Ağırlığı kaydet",
+  "page.changeUnit": "Birimi değiştir",
+  "page.tabMovements": "Hareketler",
+  "page.tabPrints": "Yazdırma kaydı"
 }

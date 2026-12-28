@@ -1,4 +1,5 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { isoToDmy, maskDmyTyping, parseDmy, withinRange } from '../../lib/dateInputFormat';
 
 export type DateInputValidityInfo = {
@@ -29,6 +30,7 @@ export const DateInput = forwardRef<HTMLInputElement, Props>(function DateInput(
   { value, onChange, onValidityChange, onBlur, onKeyDown, onClick, className, style, placeholder, min, max, disabled, readOnly, ...rest },
   ref,
 ) {
+  const { t } = useTranslation('common');
   const textRef = useRef<HTMLInputElement>(null);
   const nativeRef = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => textRef.current as HTMLInputElement);
@@ -111,9 +113,9 @@ export const DateInput = forwardRef<HTMLInputElement, Props>(function DateInput(
         value={text}
         disabled={disabled}
         readOnly={readOnly}
-        placeholder={placeholder ?? 'يوم/شهر/سنة'}
+        placeholder={placeholder ?? t('dateInput.placeholder')}
         aria-invalid={invalid || undefined}
-        title={rest.title ?? 'يوم/شهر/سنة — مثال 21/11/2026'}
+        title={rest.title ?? t('dateInput.hint')}
         className={`${className ?? ''}${invalid ? ' !border-rose-400 !ring-1 !ring-rose-300' : ''}`}
         style={{
           textAlign: 'left',

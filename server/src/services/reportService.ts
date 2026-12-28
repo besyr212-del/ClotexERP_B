@@ -263,7 +263,7 @@ export async function reportInventoryRolls(
      LEFT JOIN roll_lengths rl ON rl.roll_id = fr.id
      ${DRAFT_SALE_LATERAL_JOIN}
      WHERE ${where}
-     ORDER BY COALESCE(fi.internal_code, '') ASC, fi.name ASC, fr.created_at DESC
+     ORDER BY COALESCE(fi.internal_code, '') ASC, fi.name ASC, fr.created_at DESC, fr.id
      LIMIT $${p} OFFSET $${p + 1}`,
     [...params, pageSize, offset],
   );
@@ -491,7 +491,7 @@ export async function reportInventoryMovements(
      LEFT JOIN warehouses tw ON tw.id = im.to_warehouse_id
      LEFT JOIN users u ON u.id = im.created_by_user_id
      WHERE ${where}
-     ORDER BY im.created_at DESC
+     ORDER BY im.created_at DESC, im.id
      LIMIT $${p} OFFSET $${p + 1}`,
     [...params, pageSize, offset],
   );
@@ -990,7 +990,7 @@ export async function reportCashboxMovements(
      FROM cashbox_movements m
      JOIN cashboxes c ON c.id = m.cashbox_id AND c.company_id = m.company_id
      WHERE ${where}
-     ORDER BY m.movement_at DESC
+     ORDER BY m.movement_at DESC, m.id
      LIMIT $${p} OFFSET $${p + 1}`,
     [...params, pageSize, offset],
   );
@@ -1226,7 +1226,7 @@ export async function reportPartyActivity(
             l.description
      FROM party_activity_logs l
      WHERE ${where}
-     ORDER BY l.activity_at DESC
+     ORDER BY l.activity_at DESC, l.id
      LIMIT $${p} OFFSET $${p + 1}`,
     [...params, pageSize, offset],
   );

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MapPin } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { listPartyLocations, type PartyLocation } from '../../lib/api/partyMetaApi';
 
 /**
@@ -19,6 +20,7 @@ export const DeliveryLocationField: React.FC<{
   testId?: string;
   className?: string;
 }> = ({ customerId, value, snapshot, onChange, autoPrimary, disabled, testId = 'delivery-location', className = '' }) => {
+  const { t } = useTranslation();
   const [locs, setLocs] = useState<PartyLocation[]>([]);
   const touched = useRef(false);
   const lastCustomer = useRef(customerId);
@@ -40,7 +42,7 @@ export const DeliveryLocationField: React.FC<{
   const known = locs.some((l) => l.id === value);
   return (
     <label className={`text-xs block ${className}`}>
-      <span className="inline-flex items-center gap-1"><MapPin className="h-3.5 w-3.5" />موقع التسليم (اختياري)</span>
+      <span className="inline-flex items-center gap-1"><MapPin className="h-3.5 w-3.5" />{t('deliveryLocation.label')}</span>
       <select
         data-testid={testId}
         className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"
@@ -48,8 +50,8 @@ export const DeliveryLocationField: React.FC<{
         disabled={disabled || !customerId}
         onChange={(e) => { touched.current = true; const v = e.target.value || null; onChange(v, locs.find((l) => l.id === v) ?? null); }}
       >
-        <option value="">بدون موقع</option>
-        {value && !known && <option value={value}>{snapshot?.name || 'الموقع المحفوظ على المستند'} (محفوظ)</option>}
+        <option value="">{t('deliveryLocation.none')}</option>
+        {value && !known && <option value={value}>{t('deliveryLocation.saved', { name: snapshot?.name || t('deliveryLocation.onDocument') })}</option>}
         {locs.map((l) => <option key={l.id} value={l.id}>{l.is_primary ? '★ ' : ''}{l.name}</option>)}
       </select>
     </label>

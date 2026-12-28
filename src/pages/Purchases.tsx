@@ -38,6 +38,7 @@ import { canPriceUser, canSeeFinanceUser } from '../lib/priceAccess';
 import { RowActionsMenu, type RowActionItem } from '../components/common/RowActionsMenu';
 import { useScreenPage, useScreenState } from '../lib/navState';
 import { clampPageToTotal, shouldOpenDeepLinkInvoice } from '../lib/invoiceListHelpers';
+import { todayYmd } from '../lib/businessDate';
 
 const SCAN_DEBOUNCE_MS = 300;
 /** Minimum normalized length to auto-fire after debounce (warehouse scanners). */
@@ -422,7 +423,7 @@ export const Purchases = () => {
     );
     if (!ok) return;
 
-    const date = new Date().toISOString().split('T')[0];
+    const date = todayYmd();
     const supplierId = suppliers[0]?.id || '';
     const internalIds = importPreview.rolls.map((_, index) => `TXR-${new Date().getFullYear()}-${String(Date.now() + index).slice(-6)}`);
     const fabrics = importPreview.rolls.map((roll, index) =>
@@ -470,7 +471,7 @@ export const Purchases = () => {
       if (!ok) return;
     }
 
-    const date = new Date().toISOString().split('T')[0];
+    const date = todayYmd();
     const supplierId = suppliers[0]?.id || '';
     const internalIds = confirmedRolls.map((_, index) => `TXR-${new Date().getFullYear()}-${String(Date.now() + index).slice(-6)}`);
     const fabrics = confirmedRolls.map((roll, index) =>

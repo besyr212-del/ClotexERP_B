@@ -6,6 +6,7 @@ import { dirtyVersion, isTabDirty, subscribeDirty } from '../../lib/workspace/di
 import { confirmLeave } from '../../lib/smartBack';
 import { tabLocation, workspace, type WsTab } from '../../lib/workspace/workspaceStore';
 import { useWorkspace } from './WorkspaceRouter';
+import { MinimizedWindows } from './SideWindows';
 import { tabLabel } from './tabTitle';
 
 /** إغلاق تبويب فيه تعديل غير محفوظ: يُعرض أولاً كي يرى المستخدم ما سيفقده. */
@@ -67,6 +68,7 @@ export const WorkspaceTabStrip: React.FC<{ onAdd: () => void }> = ({ onAdd }) =>
           })}
         </div>
         <button type="button" data-testid="ws-add" onClick={onAdd} title={t('add')} aria-label={t('add')} className="mb-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#68657A] hover:bg-white hover:text-[#54349A]"><Plus className="h-4 w-4" /></button>
+        <MinimizedWindows />
       </div>
     </div>
   );

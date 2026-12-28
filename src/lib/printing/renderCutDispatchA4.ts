@@ -17,27 +17,39 @@ export interface CutDispatchGroup {
   materialCode: string;
   colour: string;
   colourCode: string;
+  /** المتر والكيلو من الخامة واللون نفسيهما مجموعتان، لكل منهما سعر. */
+  unit: 'meter' | 'kg';
   rolls: number;
   meters: number;
+  /** كمية أتواب الوزن، لا تُجمع مع الأمتار. */
+  kg: number;
   unitPrice: number | null;
 }
 
-/** تجميع قصات الإرسالية بحسب الخامة + اللون (كمجموعات فاتورة البيع) مع سعر المتر إن وُجد. */
+/** سعر وحدة القصة من مجموعتها، أو null قبل التسعير. */
+export const dispatchLinePrice = (d: CutDispatchDetail, l: Pick<CutDispatchDetail['lines'][number], 'itemId' | 'colorId' | 'unit'>): number | null =>
+  d.groupPrices.find((p) => p.itemId === l.itemId && (p.colorId ?? '') === (l.colorId ?? '') && p.unit === (l.unit === 'kg' ? 'kg' : 'meter'))?.unitPrice ?? null;
+
+/** تجميع قصات الإرسالية بحسب الخامة + اللون + الوحدة (كمجموعات فاتورة البيع) مع السعر إن وُجد. */
 export function groupDispatchLines(d: CutDispatchDetail): CutDispatchGroup[] {
   const map = new Map<string, CutDispatchGroup>();
   for (const l of d.lines) {
-    const key = `${l.itemId}|${l.colorId ?? ''}`;
+    const unit = l.unit === 'kg' ? 'kg' : 'meter';
+    const key = `${l.itemId}|${l.colorId ?? ''}|${unit}`;
     const g = map.get(key) ?? {
-      key, itemId: l.itemId, colorId: l.colorId, material: l.itemName ?? '', materialCode: l.materialCode ?? '',
-      colour: l.colorName ?? '', colourCode: l.colorCode ?? '', rolls: 0, meters: 0,
-      unitPrice: d.groupPrices.find((p) => p.itemId === l.itemId && (p.colorId ?? '') === (l.colorId ?? ''))?.unitPrice ?? null,
+      key, unit, itemId: l.itemId, colorId: l.colorId, material: l.itemName ?? '', materialCode: l.materialCode ?? '',
+      colour: l.colorName ?? '', colourCode: l.colorCode ?? '', rolls: 0, meters: 0, kg: 0,
+      unitPrice: dispatchLinePrice(d, l),
     };
     g.rolls += 1;
-    g.meters += l.cutLengthM;
+    if (l.unit === 'kg') g.kg += l.cutLengthM; else g.meters += l.cutLengthM;
     map.set(key, g);
   }
   return [...map.values()].sort((a, b) => a.material.localeCompare(b.material, 'ar') || a.colour.localeCompare(b.colour, 'ar'));
 }
+
+/** مبلغ المجموعة: كميتها بوحدتها × سعر الوحدة. */
+export const groupAmount = (g: CutDispatchGroup, unitPrice: number) => (g.meters + g.kg) * unitPrice;
 
 /** إرسالية قص A4: الخامات المقصوصة لنفس الزبون بتفاصيل كل قطعة، ومجموعاتها وأسعارها بعد التسعير. */
 export function renderCutDispatchA4Html(d: CutDispatchDetail, opts: { locationQrSvg?: string } = {}): string {
@@ -47,9 +59,11 @@ export function renderCutDispatchA4Html(d: CutDispatchDetail, opts: { locationQr
   const groups = groupDispatchLines(d);
   const priced = d.status === 'PRICED';
   const totM = groups.reduce((a, g) => a + g.meters, 0);
-  const totAmount = groups.reduce((a, g) => a + g.meters * (g.unitPrice ?? 0), 0);
+  const totKg = groups.reduce((a, g) => a + g.kg, 0);
+  const totAmount = groups.reduce((a, g) => a + groupAmount(g, g.unitPrice ?? 0), 0);
+  const qty = (m: number, k: number) => [m || !k ? `${nf(m)} m` : '', k ? `${nf(k)} kg` : ''].filter(Boolean).join(' + ');
   const rows = d.lines.map((l, i) => `<tr><td>${i + 1}</td><td class="mono">${esc(l.cutBarcode)}</td><td class="mono">${esc(l.originalBarcode)}</td><td>${esc(l.itemName)}</td><td class="mono">${esc(l.materialCode)}</td><td>${esc(l.colorName)}</td><td class="mono">${esc(l.colorCode)}</td><td class="mono">${esc(l.lotNo)}</td><td class="mono">${nf(l.cutLengthM)}</td></tr>`).join('');
-  const groupRows = groups.map((g) => `<tr><td>${esc(g.material)}</td><td class="mono">${esc(g.materialCode)}</td><td>${esc(g.colour)}</td><td class="mono">${esc(g.colourCode)}</td><td class="mono">${g.rolls}</td><td class="mono">${nf(g.meters)}</td>${priced ? `<td class="mono">${g.unitPrice != null ? nf(g.unitPrice) : ''}</td><td class="mono">${g.unitPrice != null ? nf(g.meters * g.unitPrice) : ''}</td>` : ''}</tr>`).join('');
+  const groupRows = groups.map((g) => `<tr><td>${esc(g.material)}</td><td class="mono">${esc(g.materialCode)}</td><td>${esc(g.colour)}</td><td class="mono">${esc(g.colourCode)}</td><td class="mono">${g.rolls}</td><td class="mono">${qty(g.meters, g.kg)}</td>${priced ? `<td class="mono">${g.unitPrice != null ? nf(g.unitPrice) : ''}</td><td class="mono">${g.unitPrice != null ? nf(groupAmount(g, g.unitPrice)) : ''}</td>` : ''}</tr>`).join('');
   const rollRows = rollRowsFromCutDispatch(d.lines);
   const originalByPiece = new Map(d.lines.map((l) => [l.cutPieceRollId || l.cutId, l.originalBarcode]));
   const when = fmtDateTime(new Date(d.createdAt));
@@ -83,8 +97,8 @@ ${documentFooterStyles(color, BRAND.accentColor ?? '#B89854')}
 <h3>تفاصيل القصات</h3>
 ${renderRollTableBlockHtml(rollRows, { lang: 'ar', extraColumns: [{ label: 'باركود الأصل', cell: (r) => originalByPiece.get(r.rollId) ?? '' }] })}
 <h3>المجموعات${priced ? ` والتسعير (${esc(d.currencyCode)})` : ''}</h3>
-<table><thead><tr><th>الخامة</th><th>كودها</th><th>اللون</th><th>كود اللون</th><th>القصات</th><th>الأمتار</th>${priced ? '<th>سعر المتر</th><th>الإجمالي</th>' : ''}</tr></thead><tbody>${groupRows}</tbody></table>
-<div class="tot"><span>الإجمالي — ${d.lines.length} قصة</span><span class="mono">${nf(totM)} m${priced ? ` &nbsp;|&nbsp; ${nf(totAmount)} ${esc(d.currencyCode)}` : ''}</span></div>
+<table><thead><tr><th>الخامة</th><th>كودها</th><th>اللون</th><th>كود اللون</th><th>القصات</th><th>الكمية</th>${priced ? '<th>سعر الوحدة</th><th>الإجمالي</th>' : ''}</tr></thead><tbody>${groupRows}</tbody></table>
+<div class="tot"><span>الإجمالي — ${d.lines.length} قصة</span><span class="mono">${qty(totM, totKg)}${priced ? ` &nbsp;|&nbsp; ${nf(totAmount)} ${esc(d.currencyCode)}` : ''}</span></div>
 ${d.notes ? `<p style="margin-top:8px;font-size:11px"><b>ملاحظات:</b> ${esc(d.notes)}</p>` : ''}
 ${locBlock}
 <div class="sign"><div>أمين المستودع</div><div>المستلم</div></div>

@@ -6,8 +6,8 @@ export interface StocktakeSummary {
   expected?: number; counted?: number; extras?: number; missing?: number;
 }
 export type ScanResultKind = 'COUNTED' | 'OTHER_WAREHOUSE' | 'NOT_IN_STOCK' | 'UNKNOWN' | 'DUPLICATE';
-export interface StocktakeScanResult { barcode: string; result: ScanResultKind; itemName: string | null; lengthM: number | null }
-export interface StocktakeRollRow { barcode: string; item_name: string | null; internal_code: string | null; color_name: string | null; length_m: number; status: string; warehouse_name: string | null; reservation_no?: string | null }
+export interface StocktakeScanResult { barcode: string; result: ScanResultKind; itemName: string | null; itemCode: string | null; colorName: string | null; lengthM: number | null; entryBasis: string | null }
+export interface StocktakeRollRow { barcode: string; item_name: string | null; internal_code: string | null; color_name: string | null; length_m: number; /** لقطات قديمة لا تحملها. */ entry_basis?: string | null; weight_kg?: number | null; status: string; warehouse_name: string | null; reservation_no?: string | null }
 export interface StocktakeExtraRow { barcode: string; result: string; item_name: string | null; warehouse_name: string | null; status: string | null }
 export interface StocktakeReport { session: StocktakeSummary; missing: StocktakeRollRow[]; extras: StocktakeExtraRow[]; counted: StocktakeRollRow[] }
 

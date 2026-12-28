@@ -18,6 +18,7 @@ import { formatNumber } from '../../components/invoices/StatementView';
 import { setLauncherDock } from '../../lib/launcherDock';
 import { useToast } from '../../components/NonBlockingToast';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { PartyStatementButton } from '../../components/workspace/PartyStatementPanel';
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
 import { fetchMe } from '../../lib/api/authApi';
 import { ApiRequestError } from '../../lib/api/client';
@@ -66,6 +67,8 @@ const LINK_BTN = 'inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-[#F1ED
 
 const errMsg = (e: unknown, fallback: string) => (e instanceof ApiRequestError || e instanceof Error ? e.message : fallback);
 let itemKey = 0;
+/** سبب عدم إرجاع التوب للمورّد الآن. */
+const blockedKey = (status: string) => (status === 'RESERVED' ? 'form.blockedReserved' : status === 'AT_EXTERNAL_JOB' ? 'form.blockedExternal' : status === 'SOLD' ? 'form.blockedSold' : 'form.blockedOther');
 const nextKey = () => ++itemKey;
 
 interface Source { id: string; no: string; partyId: string; amounts: SourceAmounts; currency: { currency_code?: string; exchange_rate_to_usd?: string | number }; lines: SourceInvoiceLineForReturn[] }
@@ -320,6 +323,8 @@ const Form = ({ showMoney, customers, suppliers, rates, draft, copy, source: ini
     }
     if (!matches.length) return refuse(t('form.scanNotInInvoice', { barcode, no: sourceRef.current!.no }));
     const line = matches.find((l) => !takenOf(l) && availableOf(l) > 0);
+    const blocked = matches.find((l) => l.blocked_status);
+    if (!line && blocked) return refuse(`${barcode}: ${t(blockedKey(blocked.blocked_status!))}`);
     if (!line) return refuse(t(matches.some((l) => takenOf(l)) ? 'form.scanDuplicate' : 'form.scanReturned', { barcode }));
     addLines([line]);
     return added(itemsRef.current[itemsRef.current.length - 1]);
@@ -437,6 +442,7 @@ const Form = ({ showMoney, customers, suppliers, rates, draft, copy, source: ini
                       <span className="block break-words font-bold text-[#242333]"><bdi>{line.item_name || line.description} <bdi dir="ltr">{displayItemCode(line.internal_code, line.supplier_code)}</bdi></bdi></span>
                       <span className="block break-words text-sm text-[#68657A]"><bdi>{displayImportedColorName(line.color_name_ar)}</bdi> {line.barcode && <>· <bdi dir="ltr">{line.barcode}</bdi></>}</span>
                       {line.returned_meters > 0 && <span className="block text-xs font-bold text-amber-800">{available > 0 ? t('form.partlyReturned') : t('form.fullyReturned')}</span>}
+                      {line.blocked_status && <span data-testid="return-line-blocked" className="block text-xs font-bold text-rose-700">{t(blockedKey(line.blocked_status))}</span>}
                     </span>
                     <span className="shrink-0 whitespace-nowrap text-lg font-extrabold"><bdi dir="ltr">{formatNumber(available)}</bdi> {unit}</span>
                   </button>
@@ -502,6 +508,7 @@ const Form = ({ showMoney, customers, suppliers, rates, draft, copy, source: ini
           <div>
             <span className={entryLabelClass}>{partyLabel}</span>
             <SmartPartySearch<ApiCustomer | ApiSupplier> options={isSales ? customers : suppliers} selectedId={partyId} onSelect={changeParty} placeholder={t(isSales ? 'formModal.chooseCustomer' : 'formModal.chooseSupplier')} disabled={saving || Boolean(editId)} />
+            <PartyStatementButton side={isSales ? 'customer' : 'supplier'} partyId={partyId} name={(isSales ? customers : suppliers).find((x) => x.id === partyId)?.name} />
           </div>
           <div>
             {external ? (

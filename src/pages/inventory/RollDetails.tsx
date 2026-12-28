@@ -137,7 +137,7 @@ const EditModal = ({ roll, suppliers, warehouses, onClose, onSaved }: EditModalP
   const displayValue = (value?: React.ReactNode) => value || <span className="text-slate-400">—</span>;
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-start justify-center z-50 p-4 overflow-y-auto" dir="rtl">
+    <div className="fixed inset-0 bg-black/40 flex items-start justify-center z-50 p-4 overflow-y-auto">
       <div className="bg-slate-50 rounded-2xl shadow-2xl w-full max-w-5xl my-6 overflow-hidden">
         <div className="p-6 border-b border-slate-200 bg-white flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -275,7 +275,7 @@ const MoveModal = ({ roll, warehouses, onClose, onSaved }: MoveModalProps) => {
   const inputCls = 'w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 text-sm';
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" dir="rtl">
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-xl shadow-xl w-full max-w-md">
         <div className="p-5 border-b border-slate-200 flex items-center justify-between">
           <h3 className="font-bold text-slate-900">{t('moveModal.title')}</h3>
@@ -376,7 +376,7 @@ const StatusModal = ({ roll, onClose, onSaved }: StatusModalProps) => {
   const inputCls = 'w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 text-sm';
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" dir="rtl">
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-xl shadow-xl w-full max-w-md">
         <div className="p-5 border-b border-slate-200">
           <h3 className="font-bold text-slate-900">{t('statusModal.title')}</h3>
@@ -468,7 +468,7 @@ export const RollDetails = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64" dir="rtl">
+      <div className="flex items-center justify-center h-64">
         <div className="text-center text-slate-400">
           <RefreshCw className="w-8 h-8 animate-spin mx-auto mb-2" />
           <p>{t('page.loading')}</p>
@@ -479,7 +479,7 @@ export const RollDetails = () => {
 
   if (error || !roll) {
     return (
-      <div className="max-w-xl mx-auto py-12 text-center" dir="rtl">
+      <div className="max-w-xl mx-auto py-12 text-center">
         <Package className="w-12 h-12 text-slate-300 mx-auto mb-3" />
         <p className="text-slate-600 font-bold mb-4">{error || t('page.rollNotFound')}</p>
         <button onClick={() => navigate('/inventory')} className="text-indigo-600 hover:underline text-sm">
@@ -492,12 +492,12 @@ export const RollDetails = () => {
   const movementTypeLabels = getMovementTypeLabels();
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6" dir="rtl">
+    <div className="max-w-5xl mx-auto space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-4">
           <button onClick={() => navigate('/inventory')} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">
-            <ArrowRight className="w-5 h-5" />
+            <ArrowRight className="ltr:rotate-180 w-5 h-5" />
           </button>
           <div>
             <h2 className="text-2xl font-bold text-slate-900">{t('page.title')}</h2>
@@ -532,7 +532,7 @@ export const RollDetails = () => {
             <Printer className="w-4 h-4" /> {t('page.printLabelButton')}
           </button>
           {canEditRolls && (
-            <button onClick={() => navigate(`/inventory/roll-unit?barcode=${encodeURIComponent(roll.barcode)}`)} className="flex items-center gap-2 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-100 transition text-sm font-medium">تغيير وحدة التوب (متر/كيلو)</button>
+            <button onClick={() => navigate(`/inventory/roll-unit?barcode=${encodeURIComponent(roll.barcode)}`)} className="flex items-center gap-2 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-100 transition text-sm font-medium">{t('page.changeUnit')}</button>
           )}
         </div>
       </div>
@@ -597,8 +597,8 @@ export const RollDetails = () => {
       </div>
 
       <div className="flex gap-1" role="tablist">
-        <button type="button" role="tab" onClick={() => setRollTab('movements')} className={`rounded-t-lg px-4 py-1.5 text-sm font-bold ${rollTab === 'movements' ? 'bg-white border border-b-0 border-slate-200 text-slate-900' : 'text-slate-500'}`}>الحركات</button>
-        <button type="button" role="tab" data-testid="tab-print-log" onClick={() => setRollTab('print')} className={`rounded-t-lg px-4 py-1.5 text-sm font-bold ${rollTab === 'print' ? 'bg-white border border-b-0 border-slate-200 text-slate-900' : 'text-slate-500'}`}>سجل الطباعة</button>
+        <button type="button" role="tab" onClick={() => setRollTab('movements')} className={`rounded-t-lg px-4 py-1.5 text-sm font-bold ${rollTab === 'movements' ? 'bg-white border border-b-0 border-slate-200 text-slate-900' : 'text-slate-500'}`}>{t('page.tabMovements')}</button>
+        <button type="button" role="tab" data-testid="tab-print-log" onClick={() => setRollTab('print')} className={`rounded-t-lg px-4 py-1.5 text-sm font-bold ${rollTab === 'print' ? 'bg-white border border-b-0 border-slate-200 text-slate-900' : 'text-slate-500'}`}>{t('page.tabPrints')}</button>
       </div>
       {rollTab === 'print' && <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"><RollPrintHistory rollId={roll.id} /></div>}
       {/* Movement history */}
@@ -614,14 +614,14 @@ export const RollDetails = () => {
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200">
-                  <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('page.colDate')}</th>
-                  <th className="text-right py-3 px-4 font-bold text-slate-600">{t('page.colMovementType')}</th>
-                  <th className="text-right py-3 px-4 font-bold text-slate-600">{t('page.colFrom')}</th>
-                  <th className="text-right py-3 px-4 font-bold text-slate-600">{t('page.colTo')}</th>
-                  <th className="text-right py-3 px-4 font-bold text-slate-600">{t('page.colOldStatus')}</th>
-                  <th className="text-right py-3 px-4 font-bold text-slate-600">{t('page.colNewStatus')}</th>
-                  <th className="text-right py-3 px-4 font-bold text-slate-600">{t('page.colReference')}</th>
-                  <th className="text-right py-3 px-4 font-bold text-slate-600">{t('page.colNotes')}</th>
+                  <th className="text-start py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('page.colDate')}</th>
+                  <th className="text-start py-3 px-4 font-bold text-slate-600">{t('page.colMovementType')}</th>
+                  <th className="text-start py-3 px-4 font-bold text-slate-600">{t('page.colFrom')}</th>
+                  <th className="text-start py-3 px-4 font-bold text-slate-600">{t('page.colTo')}</th>
+                  <th className="text-start py-3 px-4 font-bold text-slate-600">{t('page.colOldStatus')}</th>
+                  <th className="text-start py-3 px-4 font-bold text-slate-600">{t('page.colNewStatus')}</th>
+                  <th className="text-start py-3 px-4 font-bold text-slate-600">{t('page.colReference')}</th>
+                  <th className="text-start py-3 px-4 font-bold text-slate-600">{t('page.colNotes')}</th>
                 </tr>
               </thead>
               <tbody>

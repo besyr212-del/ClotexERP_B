@@ -64,6 +64,7 @@ import { canSeeFinanceUser } from '../../lib/priceAccess';
 import { exportPrintHtmlToPdf, resolveDocumentPdfOptions } from '../../lib/printing/documentPrint';
 import { renderPartyAuditLogA4 } from '../../lib/printing/renderPartyAuditLogA4';
 import { useUserUiPref } from '../../lib/useUserUiPref';
+import { todayYmd } from '../../lib/businessDate';
 
 const EMPTY_SUMMARY: PartyAuditSummary = {
   total: 0,
@@ -707,7 +708,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
       ]);
     }
     const prefix = side === 'customers' ? 'customers-audit-log' : 'suppliers-audit-log';
-    exportRowsToExcel(sheetRows, `${prefix}-${new Date().toISOString().slice(0, 10)}.xlsx`, 'AuditLog');
+    exportRowsToExcel(sheetRows, `${prefix}-${todayYmd()}.xlsx`, 'AuditLog');
     toast.success(`تم تصدير ${res.rows.length} سجل إلى Excel`);
   };
 

@@ -3,6 +3,7 @@ import * as api from '../../lib/api/managementApi';
 import type { ImportOptions, ImportPreview, ImportRow, StockCostRow } from '../../lib/api/managementApi';
 import { ErrorLine, errMsg, nf } from './kit';
 import { DateInput } from '../../components/common/DateInput';
+import { todayYmd } from '../../lib/businessDate';
 
 const HEADERS = ['كود الخامة', 'كود اللون', 'باركود التوب', 'التكلفة', 'العملة', 'وحدة القياس', 'سعر البيع الافتراضي (USD)'];
 const unitLabel = (b: 'METER' | 'KG') => (b === 'KG' ? 'كيلو' : 'متر');
@@ -20,7 +21,7 @@ export async function exportStockTable(rows: StockCostRow[], branchLabel: string
   }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), 'التسعير الإداري');
-  XLSX.writeFile(wb, `admin-cost-${branchLabel}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  XLSX.writeFile(wb, `admin-cost-${branchLabel}-${todayYmd()}.xlsx`);
 }
 
 /** قالب لتعبئة التكاليف وأسعار البيع: صف لكل خامة/لون من الجدول الحالي، يُملأ ثم يُستورد. */

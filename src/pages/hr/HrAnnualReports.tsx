@@ -75,11 +75,11 @@ export const HrAnnualReports: React.FC = () => {
     XLSX.writeFile(wb, `hr-annual-${year}.xlsx`);
   };
 
-  const th = 'p-2.5 text-right font-bold whitespace-nowrap';
+  const th = 'p-2.5 text-start font-bold whitespace-nowrap';
   const td = 'p-2.5 whitespace-nowrap';
 
   return (
-    <div className="p-6 space-y-5" dir="rtl">
+    <div className="p-6 space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{t('annual.title')}</h1>

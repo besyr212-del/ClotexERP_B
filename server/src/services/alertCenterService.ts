@@ -16,6 +16,7 @@ import { orderArrivals } from './orderArrivalService.js';
 import type { JwtPayload } from '../middleware/auth.js';
 import { dmy } from '../utils/dateFormat.js';
 import { computeReconcile } from './cartelaStockReconcileService.js';
+import { todayYmd } from '../utils/businessDate.js';
 export const ALERT_TYPES: Array<{ type: string; label: string; dept: string; optional?: boolean }> = [
   { type: 'CHEQUE_OVERDUE', label: 'شيك متأخر التحصيل', dept: 'المالية' }, { type: 'CHEQUE_DUE_SOON', label: 'شيك يستحق قريباً', dept: 'المالية' },
   { type: 'CREDIT_LIMIT', label: 'تجاوز حد الائتمان', dept: 'المالية' }, { type: 'PROMISE_OVERDUE', label: 'تجاوز موعد التحصيل/السداد', dept: 'المالية' },
@@ -218,7 +219,7 @@ export interface AlertRow extends ComputedAlert { department: string; updatedByN
  * مزامنة الحالة مع الواقع: تنبيه جديد يُفتح، المكرَّر لا يُنشأ ثانية (مفتاح فريد)، والمؤجَّل يعود بعد انتهاء التأجيل،
  * وما زال سببه ولّى يُغلق «محلول» تلقائياً، وإن عاد سببه يُعاد فتحه.
  */
-export async function syncAlerts(db: Db, companyId: string, s: AlertSettings, today = new Date().toISOString().slice(0, 10)): Promise<void> {
+export async function syncAlerts(db: Db, companyId: string, s: AlertSettings, today = todayYmd()): Promise<void> {
   const computed = await computeAlerts(db, companyId, s);
   const keys = computed.map((a) => a.key);
   for (const a of computed) {
@@ -260,7 +261,7 @@ export async function actOnAlert(db: Db, companyId: string, userId: string, inpu
   if (input.action === 'ack') await db.query(`UPDATE alert_states SET status='ACKNOWLEDGED', updated_by_user_id=$3, updated_at=now() WHERE company_id=$1 AND alert_key=$2`, [companyId, input.key, userId]);
   else if (input.action === 'reopen') await db.query(`UPDATE alert_states SET status='OPEN', snoozed_until=NULL, updated_by_user_id=$3, updated_at=now() WHERE company_id=$1 AND alert_key=$2`, [companyId, input.key, userId]);
   else if (input.action === 'snooze') {
-    if (!input.until || !/^\d{4}-\d{2}-\d{2}$/.test(input.until) || input.until <= new Date().toISOString().slice(0, 10)) throw fail('حدّد تاريخ تأجيل بعد اليوم');
+    if (!input.until || !/^\d{4}-\d{2}-\d{2}$/.test(input.until) || input.until <= todayYmd()) throw fail('حدّد تاريخ تأجيل بعد اليوم');
     await db.query(`UPDATE alert_states SET status='SNOOZED', snoozed_until=$3::date, updated_by_user_id=$4, updated_at=now() WHERE company_id=$1 AND alert_key=$2`, [companyId, input.key, input.until, userId]);
   } else if (input.action === 'assign') {
     if (input.assigneeUserId && !(await db.query('SELECT 1 FROM users WHERE id=$1 AND company_id=$2 AND is_active', [input.assigneeUserId, companyId])).rows.length) throw fail('المسؤول غير صالح');

@@ -57,7 +57,7 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
     const [rows, countRow] = await Promise.all([
       pool.query(
         `SELECT id,name_ar,name_tr,color_code,supplier_color_code,hex_color,notes,is_active,created_at,updated_at
-         FROM fabric_colors WHERE ${where} ORDER BY name_ar ASC LIMIT $${p} OFFSET $${p + 1}`,
+         FROM fabric_colors WHERE ${where} ORDER BY name_ar ASC, id LIMIT $${p} OFFSET $${p + 1}`,
         [...params, pageSize, offset],
       ),
       pool.query(`SELECT COUNT(*)::int AS total FROM fabric_colors WHERE ${where}`, params),

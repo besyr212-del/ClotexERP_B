@@ -90,7 +90,7 @@ export const InventoryHub: React.FC = () => {
   const active = visible.find((s) => s.id === requested) ?? visible[0];
 
   return (
-    <div className="space-y-6 p-6" dir="rtl">
+    <div className="space-y-6 p-6">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">{t('inventory')}</h1>
         <p className="text-sm text-slate-500">{t('hub.subtitle')}</p>

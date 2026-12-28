@@ -1,9 +1,10 @@
 import type { Pool, PoolClient } from 'pg';
 import { pickEffectiveWage, type WageHistoryPoint } from './wageStructure.js';
+import { todayYmd } from '../../utils/businessDate.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => todayYmd();
 
 /**
  * يطبّق على حقول الموظف الحالية آخر تغيير أجر حان سريانه (تغيير مؤرخ بتاريخ مستقبلي لا يمسّ الأجر الحالي قبل موعده).

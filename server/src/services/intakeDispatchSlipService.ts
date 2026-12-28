@@ -284,17 +284,25 @@ export async function updateDispatchSlipLinePrices(
   const slipCheck = await pool.query('SELECT id FROM intake_dispatch_slips WHERE id=$1 AND company_id=$2', [slipId, companyId]);
   if (!slipCheck.rows.length) throw Object.assign(new Error('الإرسالية غير موجودة'), { code: 'NOT_FOUND' });
 
+  // الفحص لكل الأسطر قبل أول حفظ، حتى لا يُحفظ بعضها ويُرفض بعضها
+  const rolls = new Map((await pool.query<{ id: string; kg: string | null; entry_basis: string; billable_qty: string | null }>(
+    `SELECT l.id, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS kg, fr.entry_basis, l.billable_qty::text
+       FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id WHERE l.slip_id = $1`,
+    [slipId],
+  )).rows.map((r) => [r.id, r]));
+  for (const line of parsed.data.lines) {
+    const roll = rolls.get(line.lineId);
+    if (!roll) continue;
+    const basis = line.basis ?? 'METER';
+    if (basis === 'KG' && !(Number(roll.kg) > 0)) throw Object.assign(new Error('التسعير بالكيلو يتطلب وزناً مسجلاً لكل توب'), { code: 'VALIDATION' });
+    // توب الكيلو يحفظ كيلوغراماته في length_m: لا تُحسب كأنها أمتار
+    if (basis === 'METER' && roll.entry_basis === 'WEIGHT' && (line.billableQty === undefined ? roll.billable_qty : line.billableQty) == null) {
+      throw Object.assign(new Error('توب مُدخل بالوزن بلا أمتار: سعّره بالكيلو أو اكتب الكمية المحسوبة بالمتر'), { code: 'VALIDATION' });
+    }
+  }
+
   for (const line of parsed.data.lines) {
     const basis = line.basis ?? 'METER';
-    if (basis === 'KG') {
-      const w = await pool.query<{ kg: string | null }>(
-        `SELECT COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS kg
-           FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id
-          WHERE l.id = $1 AND l.slip_id = $2`,
-        [line.lineId, slipId],
-      );
-      if (!(Number(w.rows[0]?.kg) > 0)) throw Object.assign(new Error('التسعير بالكيلو يتطلب وزناً مسجلاً لكل توب'), { code: 'VALIDATION' });
-    }
     await pool.query(
       `UPDATE intake_dispatch_slip_lines l
        SET unit_price = $1, price_basis = $4,
@@ -361,6 +369,59 @@ export async function voidIntakeDispatchSlip(
   await client.query(`UPDATE intake_operations SET status='VOID', updated_at=now() WHERE id=$1`, [opId]);
 }
 
+type SlipInvoiceSourceLine = {
+  id: string;
+  fabric_roll_id: string;
+  barcode: string;
+  unit_price: string | null;
+  line_total: string | null;
+  price_basis: string | null;
+  billable_qty: string | null;
+  entry_basis: string;
+  length_m: string;
+  weight_kg: string | null;
+  item_id: string;
+  item_name: string;
+  warehouse_id: string;
+};
+
+/**
+ * أسطر فاتورة الشراء من أسطر الإرسالية. كمية السطر هي كمية التوب الفعلية دائماً (المرتجع وتعديل الفاتورة يعتمدان عليها)،
+ * وما حُسب عليه السعر (كيلو توب طويل، أو كمية مكتوبة) يُكتب بملاحظة السطر ويُشتق سعر الوحدة من إجمالي السطر.
+ * سعر الوحدة بأربع خانات قد يزيد قروشاً على الإجمالي، فتُطرح الزيادة خصماً ليبقى صافي الفاتورة = مجموع الإرسالية.
+ */
+export function slipInvoiceAmounts(rows: SlipInvoiceSourceLine[]) {
+  const cents = (n: number) => Math.round(n * 100) / 100;
+  const lines = rows.map((l) => {
+    const quantity = Number(l.length_m);
+    const price = Number(l.unit_price);
+    const byKg = l.price_basis === 'KG';
+    const billed = Number(l.billable_qty ?? (byKg ? l.weight_kg : l.length_m));
+    const net = Number(l.line_total ?? cents(price * billed));
+    if (net > 0 && !(quantity > 0)) {
+      throw Object.assign(new Error(`التوب ${l.barcode} كميته صفر في المخزون، فلا يمكن ترحيل سعره لفاتورة`), { code: 'VALIDATION' });
+    }
+    const asPriced = cents(quantity * price) === net;
+    const isKgRoll = l.entry_basis === 'WEIGHT';
+    return {
+      fabricRollId: l.fabric_roll_id,
+      fabricItemId: l.item_id,
+      warehouseId: l.warehouse_id,
+      description: l.item_name,
+      quantity,
+      unit: isKgRoll ? 'kg' as const : 'meter' as const,
+      ...(isKgRoll ? { commodityType: 'FABRIC' as const, materialKind: 'FABRIC' as const } : {}),
+      unitPrice: asPriced ? price : quantity > 0 ? Math.ceil((net / quantity) * 10000 - 1e-6) / 10000 : 0,
+      lineTotal: net,
+      // الوصف اسم الخامة فقط (تعديل الفاتورة يقرأ الخامة منه)، وتفصيل التسعير ملاحظة على السطر
+      metadata: asPriced && byKg === isKgRoll ? {} : { note: `${billed} ${byKg ? 'كغ' : 'م'} × ${price}` },
+    };
+  });
+  const totalAmount = cents(lines.reduce((sum, l) => sum + l.lineTotal, 0));
+  const subtotal = cents(lines.reduce((sum, l) => sum + cents(l.quantity * l.unitPrice), 0));
+  return { lines, subtotal, discountTotal: cents(subtotal - totalAmount), totalAmount };
+}
+
 /**
  * يُرحِّل إرسالية "شراء" مُسعَّرة بالكامل إلى فاتورة شراء حقيقية (مؤكَّدة
  * فوراً، نفس نمط فاتورة البيع التلقائية لإجراء "مخزون" بـ
@@ -409,19 +470,9 @@ export async function createPurchaseInvoiceFromDispatchSlip(
     throw Object.assign(new Error('عملية الإدخال ملغاة — لا يمكن ترحيلها لفاتورة شراء'), { code: 'INVALID_STATE' });
   }
 
-  const linesRes = await client.query<{
-    id: string;
-    fabric_roll_id: string;
-    unit_price: string | null;
-    line_total: string | null;
-    price_basis: string | null;
-    length_m: string;
-    item_id: string;
-    item_name: string;
-    warehouse_id: string;
-  }>(
-    `SELECT l.id, l.fabric_roll_id, l.unit_price, l.line_total, l.price_basis,
-            fr.length_m, fr.item_id, fi.name AS item_name, fr.warehouse_id
+  const linesRes = await client.query<SlipInvoiceSourceLine>(
+    `SELECT l.id, l.fabric_roll_id, l.unit_price, l.line_total, l.price_basis, l.billable_qty,
+            fr.entry_basis, fr.length_m, fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS weight_kg, fr.item_id, fi.name AS item_name, fr.warehouse_id
        FROM intake_dispatch_slip_lines l
        JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id
        JOIN fabric_items fi ON fi.id = fr.item_id
@@ -437,18 +488,12 @@ export async function createPurchaseInvoiceFromDispatchSlip(
     throw Object.assign(new Error('سعّري كل أسطر الإرسالية أولاً قبل الترحيل لفاتورة شراء'), { code: 'VALIDATION' });
   }
 
-  const lines = linesRes.rows.map((l) => ({
-    fabricRollId: l.fabric_roll_id,
-    fabricItemId: l.item_id,
-    warehouseId: l.warehouse_id,
-    description: l.item_name,
-    quantity: Number(l.length_m),
-    unit: 'meter' as const,
-    // السعر بالكيلو: فاتورة الشراء بالمتر فيُشتق سعر المتر الفعلي من الإجمالي
-    unitPrice: l.price_basis === 'KG' && Number(l.length_m) > 0 ? Math.round((Number(l.line_total) / Number(l.length_m)) * 10000) / 10000 : Number(l.unit_price),
-    lineTotal: Number(l.line_total ?? Number(l.unit_price) * Number(l.length_m)),
-  }));
-  const subtotal = Math.round(lines.reduce((sum, l) => sum + l.lineTotal, 0) * 100) / 100;
+  // تسعير قديم حُسبت فيه الكيلوغرامات أمتاراً: لا يُرحَّل مبلغه الخاطئ لفاتورة
+  if (linesRes.rows.some((l) => l.price_basis !== 'KG' && l.entry_basis === 'WEIGHT' && l.billable_qty == null && Number(l.unit_price) > 0)) {
+    throw Object.assign(new Error('في الإرسالية أتواب مُدخلة بالوزن ومسعّرة بالمتر: أعد تسعيرها بالكيلو أو اكتب الكمية المحسوبة بالمتر'), { code: 'VALIDATION' });
+  }
+
+  const { lines, subtotal, discountTotal, totalAmount } = slipInvoiceAmounts(linesRes.rows);
   const currencyCode = await resolveCompanyDefaultCurrency(client, companyId);
 
   const created = await createPurchaseInvoice(client, companyId, userId, {
@@ -458,11 +503,11 @@ export async function createPurchaseInvoiceFromDispatchSlip(
     warehouseId: slip.warehouse_id,
     currencyCode,
     subtotal,
-    discountTotal: 0,
+    discountTotal,
     taxTotal: 0,
-    totalAmount: subtotal,
+    totalAmount,
     paidAmount: 0,
-    remainingAmount: subtotal,
+    remainingAmount: totalAmount,
     notes: `مُرحَّلة تلقائياً من إرسالية شراء رقم ${slip.slip_no}`,
     lines,
     confirm: false,
@@ -709,7 +754,8 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
       if (limited && Math.abs(newVal - Number(byWeight ? l.kg : l.len)) >= 0.0005) bad('كمية هذا النوع من الإرساليات لا تُعدَّل من هنا', 'VALIDATION');
       const oldVal = byWeight ? l.kg : l.len;
       if (Math.abs(newVal - Number(oldVal)) < 0.0005) continue;
-      if (byWeight) await client.query('UPDATE fabric_rolls SET actual_weight_kg=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, newVal]);
+      // توب الكيلو: رصيده المتاح للبيع والقص محفوظ في length_m، فيتبع الوزن
+      if (byWeight) await client.query('UPDATE fabric_rolls SET actual_weight_kg=$3, length_m=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, newVal]);
       else await client.query('UPDATE fabric_rolls SET length_m=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, newVal]);
       await client.query(
         `INSERT INTO inventory_movements(company_id, roll_id, movement_type, old_status, new_status, reference_type, reference_id, reference_no, notes, created_by_user_id)

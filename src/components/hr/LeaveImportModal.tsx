@@ -7,11 +7,12 @@ import {
 } from '../../lib/api/payrollApi';
 import { LeaveCarryForwardSection } from './LeaveCarryForwardSection';
 import { usePermissions } from '../../hooks/usePermissions';
+import { todayYmd } from '../../lib/businessDate';
 
 const STATUS_AR: Record<string, string> = { VALID: 'سليم', DISCREPANCY: 'فرق حسابي', CONFLICT: 'مستورد سابقاً', UNMATCHED: 'موظف غير مطابَق' };
 const STATUS_CLS: Record<string, string> = { VALID: 'text-emerald-700', DISCREPANCY: 'text-amber-700', CONFLICT: 'text-rose-700', UNMATCHED: 'text-rose-700' };
 const BATCH_AR: Record<string, string> = { PENDING: 'بانتظار الاعتماد', APPROVED: 'معتمدة', ROLLED_BACK: 'متراجَع عنها' };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayYmd();
 
 /** استيراد أرصدة الإجازات من Excel: معاينة ← استيراد (بانتظار الاعتماد) ← اعتماد/تراجع. لا يمسّ الرواتب ولا الحضور. */
 export const LeaveImportModal: React.FC<{ onClose: () => void; onChanged: () => void }> = ({ onClose, onChanged }) => {

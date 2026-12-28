@@ -1,3 +1,4 @@
+import { otherHalf } from './workspace/sideHalf';
 import { useCallback, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -36,7 +37,7 @@ export function confirmLeave(tab = activeDirtyTab()): boolean {
 workspace.onLeave((tab) => confirmLeave(tab));
 /** مغادرة كل الشاشات المفتوحة معاً (تبديل فرع أو مستخدم): سؤال واحد قبل أي تغيير. */
 export function confirmLeaveAll(): boolean {
-  return !anyTabDirty() || window.confirm(i18n.t('workspace:leaveAll'));
+  return !(anyTabDirty() || otherHalf()?.dirty()) || window.confirm(i18n.t('workspace:leaveAll'));
 }
 workspace.onLeaveAll(() => {
   if (!confirmLeaveAll()) return false;
@@ -94,7 +95,8 @@ const CLOSE_TEXT = /^(إغلاق|اغلاق|إلغاء|الغاء|close|kapat|ip
 export function closeTopModal(): boolean {
   const m = findTopModal(); if (!m) return false;
   const btns = [...m.querySelectorAll<HTMLElement>('button, [role="button"]')];
-  const closer = btns.find((b) => /close|إغلاق|اغلاق/i.test(b.getAttribute('aria-label') || '') || b.getAttribute('data-testid')?.match(/close/i))
+  const closer = btns.find((b) => b.hasAttribute('data-nav-close'))
+    ?? btns.find((b) => /close|إغلاق|اغلاق/i.test(b.getAttribute('aria-label') || '') || b.getAttribute('data-testid')?.match(/close/i))
     ?? btns.find((b) => CLOSE_TEXT.test((b.textContent || '').trim()) && !b.querySelector('input'))
     ?? btns.find((b) => b.querySelector('svg.lucide-x, svg.lucide-circle-x'));
   if (closer) { closer.click(); return true; }
@@ -120,6 +122,7 @@ const PARENTS: [RegExp, string][] = [
   [/^\/inventory\/cut-dispatches\/.+/, '/inventory/cut-dispatches'],
   [/^\/inventory\/stocktake\/.+/, '/inventory/stocktake'],
   [/^\/inventory\/reservations\/.+/, '/inventory/reservations'],
+  [/^\/inventory\/transfers\/.+/, '/inventory/transfers'],
   [/^\/inventory\/reservations/, '/inventory'],
   [/^\/inventory\/.+/, '/inventory'],
   [/^\/purchases\/external-jobs\/.+/, '/purchases/external-jobs'],

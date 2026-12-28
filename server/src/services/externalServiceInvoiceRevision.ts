@@ -7,7 +7,7 @@ import { insertAuditLog } from './auditLogService.js';
 import { insertBalancedJournal, reverseJournalBySource } from './glPostingService.js';
 import { ensureCompanyInvoiceGlAccounts, getGlAccountIdByKey, GL_KEYS } from './glCoaService.js';
 import { ensureCompanyExternalJobCoa } from './glCoaService.js';
-import { applyCostLoads, computeInvoiceAdjust, planCostLoads, type LoadPlan, type SoldCostPolicy } from './externalMfgService.js';
+import { applyCostLoads, assertSupplierInvoiceNoFree, computeInvoiceAdjust, planCostLoads, type LoadPlan, type SoldCostPolicy } from './externalMfgService.js';
 import { insertScopedAddedBillingLine, loadDocumentJobAndRolls, serviceScopeSchema } from './externalBillingAddService.js';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
@@ -385,6 +385,7 @@ export async function reviseServiceInvoice(
   if (resid !== 0) glExpense = round2(glExpense + resid);
 
   // ── الحفظ ──
+  await assertSupplierInvoiceNoFree(db, companyId, String(inv.supplier_id), supplierInvoiceNo, cur, invoiceId);
   const rev = (await db.query<{ id: string }>(
     `INSERT INTO external_service_invoice_revisions (company_id,invoice_id,revision_no,request_id,reason,currency_code,subtotal_before,subtotal_after,discount_before,discount_after,tax_before,tax_after,total_before,total_after,before_state,created_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16) RETURNING id`,
