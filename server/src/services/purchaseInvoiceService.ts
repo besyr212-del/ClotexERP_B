@@ -5,6 +5,7 @@ import { assertFreshVersion } from './realtimeSync.js';
 import { PURCHASE_NEEDS_PRICING_SQL, PURCHASE_PRICING_STATE_SQL } from './pricingQueueService.js';
 import { checkCategoryNode } from './fabricCategoryGuard.js';
 import { commercialColorCode, sameColorCode } from '../utils/colorIdentity.js';
+import { commercialItemCode } from '../utils/commercialItemCode.js';
 import { findColorConflictForItem } from '../utils/classificationConflict.js';
 import { resolveIsolatedColorForItem } from '../utils/isolatedColorResolver.js';
 import type { PoolClient } from 'pg';
@@ -693,6 +694,20 @@ export async function listPurchaseInvoices(
   };
 }
 
+type PurchaseLineRow = Record<string, unknown> & { metadata?: unknown; roll_color_name?: string | null; roll_color_code?: string | null; roll_dyed?: boolean };
+
+/**
+ * سطر الشراء يعرض لون توبه الحالي: إذا صُحّح لون التوب بعد الفاتورة فلا يبقى على السطر اللون القديم، ولا يعيده الحفظ إلى التوب.
+ * التوب المصبوغ (استُلم من مصنعية بلون جديد) يبقى سطره بلون الشراء. المخزَّن لا يتغير هنا، بل عند حفظ الفاتورة.
+ */
+function withRollColor(line: PurchaseLineRow): Record<string, unknown> {
+  const name = cleanText(line.roll_color_name), code = commercialColorCode(line.roll_color_code, name);
+  const meta = (line.metadata ?? {}) as Record<string, unknown>;
+  const same = (a: unknown, b: string) => cleanText(a).toLowerCase() === b.toLowerCase();
+  if (!name || (same(meta.colorName ?? meta.fabricColor, name) && (!code || same(meta.colorCode, code)))) return line;
+  return { ...line, metadata: { ...meta, colorName: name, colorCode: code } };
+}
+
 export async function getPurchaseInvoiceById(
   db: DbQuery,
   companyId: string,
@@ -724,6 +739,7 @@ export async function getPurchaseInvoiceById(
             fr.barcode AS roll_barcode, fr.width_cm AS roll_width_cm, fr.gsm AS roll_gsm,
             COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS roll_weight_kg,
             fi.name AS roll_item_name, rfc.name_ar AS roll_color_name, rfc.color_code AS roll_color_code,
+            EXISTS (SELECT 1 FROM external_job_lines ejl WHERE ejl.roll_id = fr.id AND ejl.company_id = pil.company_id AND ejl.new_color_id IS NOT NULL) AS roll_dyed,
             COALESCE(ret.returned_qty, 0) AS returned_quantity
      FROM purchase_invoice_lines pil
      LEFT JOIN fabric_rolls fr ON fr.id = pil.fabric_roll_id AND fr.company_id = pil.company_id
@@ -741,7 +757,8 @@ export async function getPurchaseInvoiceById(
      ORDER BY pil.line_no`,
     [id, companyId],
   );
-  return { header: h.rows[0] as Record<string, unknown>, lines: lines.rows as Record<string, unknown>[] };
+  const voided = h.rows[0].document_status === 'VOIDED';
+  return { header: h.rows[0] as Record<string, unknown>, lines: (lines.rows as PurchaseLineRow[]).map(({ roll_dyed, ...l }) => (voided || roll_dyed ? l : withRollColor(l))) };
 }
 
 export async function createPurchaseInvoice(
@@ -2043,9 +2060,9 @@ async function syncExistingPurchaseRoll(
   const calcWt = calcWeight(lengthM, widthCm, gsm);
 
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
-  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; color_name: string | null; color_code: string | null; fabric_stage: string | null }>(
+  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; internal_code: string | null; supplier_code: string | null; color_name: string | null; color_code: string | null; fabric_stage: string | null }>(
     `SELECT fr.length_m, fr.status, fr.warehouse_id, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
-            array_remove(ARRAY[fi.internal_code, fi.supplier_code], NULL) AS item_codes, fc.name_ar AS color_name, fc.color_code
+            fi.internal_code, fi.supplier_code, array_remove(ARRAY[fi.internal_code, fi.supplier_code], NULL) AS item_codes, fc.name_ar AS color_name, fc.color_code
        FROM fabric_rolls fr
        JOIN fabric_items fi ON fi.id = fr.item_id
        LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
@@ -2073,7 +2090,9 @@ async function syncExistingPurchaseRoll(
   const itemId = keepItem ? roll.item_id : await findOrCreateFabricItem(client, companyId, materialName, designCode, stage);
   const keepColor = keepItem && (savedColorUntouched || (same(roll.color_name, colorName) && (!colorCode || same(roll.color_code, colorCode))));
   const colorId = keepColor ? roll.color_id : await findOrCreateColor(client, companyId, colorName, colorCode, itemId);
-  if (!keepItem || !keepColor) await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode, stage);
+  // التوب باقٍ على خامته المصحّحة: عقدة اللون تُضاف تحتها لا تحت اسم السطر القديم
+  const keptCode = keepItem ? commercialItemCode(roll.internal_code, roll.supplier_code) : '';
+  if (!keepItem || !keepColor) await ensureFabricCategoryChain(client, companyId, keptCode ? roll.item_name : materialName, keptCode || designCode, colorName, colorCode, stage);
 
   const prevLen = parseFloat(String(cur.rows[0].length_m));
   const delta = round2(lengthM - prevLen);

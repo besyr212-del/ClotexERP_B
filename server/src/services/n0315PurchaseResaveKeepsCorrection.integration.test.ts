@@ -59,7 +59,13 @@ test('re-saving a confirmed purchase keeps a roll material and colour corrected 
     const corrected = await identity(), before = await counts();
     assert.deepEqual(corrected.map((r) => [r.internal_code, r.color, r.code]), [['265900', 'بيج خامي', 'V9'], ['265901', 'زيتي', 'V2'], ['265900', null, null]]);
 
-    await save(await formLines());
+    const colorsOf = (lines: Line[]) => lines.map((l) => [l.metadata.colorName, l.metadata.colorCode]);
+    const stored = async () => (await q("SELECT metadata->>'colorName' n, metadata->>'colorCode' c FROM purchase_invoice_lines WHERE invoice_id=$1 ORDER BY line_no", [inv.id])).map((r) => [r.n, r.c]);
+    const opened = await formLines();
+    assert.deepEqual(colorsOf(opened).slice(0, 2), [['بيج خامي', 'V9'], ['زيتي', 'V2']], 'الفاتورة تعرض لون التوب المصحّح');
+    assert.deepEqual((await stored())[0], ['بيج', 'V1'], 'الفتح وحده لا يكتب شيئاً');
+    await save(opened);
+    assert.deepEqual((await stored())[0], ['بيج خامي', 'V9'], 'والحفظ يثبّته على السطر');
     assert.deepEqual(await identity(), corrected, 'حفظ بلا تغيير');
     await save((await formLines()).map((l) => ({ ...l, unitPrice: 3, lineTotal: 60 })));
     assert.deepEqual(await identity(), corrected, 'تغيير السعر وحده، وحفظ متكرر');
@@ -72,6 +78,20 @@ test('re-saving a confirmed purchase keeps a roll material and colour corrected 
     const after = await identity();
     assert.deepEqual([after[0].item_id, after[0].color, after[0].code], [corrected[0].item_id, 'كحلي', 'V7']);
     assert.deepEqual(after.slice(1), corrected.slice(1));
+    // تغيير كود الخامة على السطر لا يعيد اللون القديم
+    await q('UPDATE fabric_rolls SET color_id=$2 WHERE id=$1', [rollIds[0], newColor]);
+    const moved = await formLines();
+    moved[0].metadata.designCode = '265955';
+    await save(moved);
+    const [first] = await identity();
+    assert.deepEqual([first.internal_code, first.color, first.code], ['265955', 'بيج خامي', 'V9']);
+
+    // توب صُبغ عند مصنعية: سطر الشراء يبقى بلون الشراء
+    const job = randomUUID();
+    await q("INSERT INTO external_jobs(id,company_id,job_no,supplier_id,sent_date,document_status) VALUES ($1,$2,'EJ1',$3,'2026-12-10','CONFIRMED')", [job, co, sup]);
+    await q("INSERT INTO external_job_lines(company_id,job_id,roll_id,line_status,new_color_id) VALUES ($1,$2,$3,'RECEIVED',$4)", [co, job, rollIds[1], newColor]);
+    await q('UPDATE fabric_rolls SET color_id=$2 WHERE id=$1', [rollIds[1], newColor]);
+    assert.deepEqual(colorsOf(await formLines())[1], ['زيتي', 'V2'], 'التوب المصبوغ');
     const [gl] = await q('SELECT sum(l.debit)::float d, sum(l.credit)::float c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE e.company_id=$1', [co]);
     assert.ok(gl.d > 0); assert.equal(gl.d, gl.c);
     await db.query('ROLLBACK');
