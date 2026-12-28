@@ -7,6 +7,8 @@ import { EDIT_ROUTE, workspace } from '../../lib/workspace/workspaceStore';
 import { closeTopModal, confirmLeave, findTopModal, guardState, isDirty, setGenericDirty } from '../../lib/smartBack';
 
 const SAVE_LABEL = /(حفظ|تأكيد|اعتماد|إرسال|ارسال|إصدار|تسجيل|إنشاء|ترحيل|save|submit|confirm|kaydet|onayla)/i;
+/** سند القبض والدفع شاشتا إدخال وإن لم يدلّ عنوانهما على ذلك. */
+const VOUCHER_ENTRY = /^\/bonds\/(collection|payment)$/;
 const SEARCHY = /(search|بحث|filter|فلتر|q$)/i;
 
 /** كلمات «افتح» لأزرار العرض فقط (لا نضغط أبداً حذف/إلغاء/تأكيد/تسعير). */
@@ -181,7 +183,7 @@ export function NavigationManager() {
   // اكتشاف التعديلات غير المحفوظة مركزياً في شاشات الإدخال/التعديل، وحارس زر الرجوع (نظام/متصفح/هاتف).
   useEffect(() => {
     const onEdit = (e: Event) => {
-      if (!e.isTrusted || !EDIT_ROUTE.test(pathRef.current)) return;
+      if (!e.isTrusted || !(EDIT_ROUTE.test(pathRef.current) || VOUCHER_ENTRY.test(pathRef.current))) return;
       const t = e.target as HTMLElement | null; if (!t || !t.closest?.('main')) return;
       const el = t as HTMLInputElement; const sig = `${el.getAttribute?.('data-testid') ?? ''} ${el.placeholder ?? ''} ${el.name ?? ''} ${el.getAttribute?.('aria-label') ?? ''}`;
       if (el.type === 'search' || SEARCHY.test(sig) || el.type === 'file' || el.type === 'password') return;

@@ -10,7 +10,10 @@ const SHARE_KEY = 'clotex:split-share';
 let url: string | null = null;
 let share = 0.5;
 const listeners = new Set<() => void>();
+/** النصف يُفتح من جديد: شاشته الأولى لا ترث حقول المرة السابقة (تحديث الصفحة وهو مفتوح لا يمر من هنا). */
+const SIDE_LEFTOVERS = ['clotex:navsnap:v1:side', 'clotex:route-trail:v1:side'];
 const set = (next: string | null) => {
+  if (url === null && next !== null) try { SIDE_LEFTOVERS.forEach((k) => sessionStorage.removeItem(k)); } catch { /* التخزين محجوب */ }
   url = next;
   try { if (next === null) sessionStorage.removeItem(SIDE_URL_KEY); else sessionStorage.setItem(SIDE_URL_KEY, next); } catch { /* التخزين محجوب */ }
   listeners.forEach((l) => l());
