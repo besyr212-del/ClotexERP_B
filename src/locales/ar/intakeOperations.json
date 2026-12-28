@@ -159,5 +159,21 @@
   "overReceipt.reason.STRETCH": "تمطّط / استطالة قماش",
   "overReceipt.reason.MEASURE": "فرق قياس / وزن",
   "overReceipt.reason.SENT_DIFF": "فرق كمية الإرسال",
-  "overReceipt.reason.OTHER": "أخرى"
+  "overReceipt.reason.OTHER": "أخرى",
+  "slipType.PURCHASE": "شراء",
+  "slipType.STOCK": "إدخال مخزون",
+  "slipType.EXTERNAL": "استلام مصنعية خارجية",
+  "slipType.ITEM_CREATION": "إنشاء مادة جديدة",
+  "slipType.RETURN": "مرتجع",
+  "slips.all": "الكل",
+  "slips.from": "من تاريخ",
+  "slips.to": "إلى تاريخ",
+  "slips.void": "ملغاة",
+  "slips.search": "بحث",
+  "slips.searchHint": "رقم الإرسالية أو المهمة، المورد، المستودع",
+  "slips.date": "التاريخ",
+  "slips.preview": "معاينة / PDF",
+  "slips.history": "السجل",
+  "slips.edit": "تعديل",
+  "slips.editPosted": "تعديل بعد الترحيل"
 }

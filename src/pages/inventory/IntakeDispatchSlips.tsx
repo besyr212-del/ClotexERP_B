@@ -27,13 +27,7 @@ import { renderIntakeDispatchSlipA4Html } from '../../lib/printing/renderIntakeD
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import i18n from '../../i18n/config';
 
-const SLIP_TYPE_LABEL: Record<ApiIntakeDispatchSlip['slip_type'], string> = {
-  PURCHASE: 'شراء',
-  STOCK: 'إدخال مخزون',
-  EXTERNAL: 'استلام مصنعية خارجية',
-  ITEM_CREATION: 'إنشاء مادة جديدة',
-  RETURN: 'مرتجع',
-};
+const SLIP_TYPES: ApiIntakeDispatchSlip['slip_type'][] = ['PURCHASE', 'STOCK', 'EXTERNAL', 'ITEM_CREATION', 'RETURN'];
 const canEditSlip = (slip: ApiIntakeDispatchSlip) => slip.slip_type !== 'RETURN' && slip.operation_status !== 'VOID';
 type SlipTypeFilter = '' | ApiIntakeDispatchSlip['slip_type'];
 
@@ -102,7 +96,7 @@ export const IntakeDispatchSlips: React.FC = () => {
     if (statusFilter === 'VOID' && !isVoid) return false;
     if (statusFilter === 'ACTIVE' && isVoid) return false;
     const q = search.trim().toLowerCase();
-    if (q && ![r.slip_no, r.order_no, r.supplier_name ?? '', r.warehouse_name, SLIP_TYPE_LABEL[r.slip_type]].some((v) => String(v).toLowerCase().includes(q))) return false;
+    if (q && ![r.slip_no, r.order_no, r.supplier_name ?? '', r.warehouse_name, t(`slipType.${r.slip_type}`)].some((v) => String(v).toLowerCase().includes(q))) return false;
     return true;
   });
   // الترتيب على كامل النتائج المفلترة بتاريخ الحركة الفعلي (وليس تاريخ الإنشاء)
@@ -274,30 +268,30 @@ export const IntakeDispatchSlips: React.FC = () => {
       )}
 
       <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3">
-        <label className="text-xs font-bold text-slate-600">نوع الحركة
+        <label className="text-xs font-bold text-slate-600">{t('colSlipType')}
           <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as SlipTypeFilter)} className="mt-1 block rounded-lg border border-slate-200 px-3 py-2 text-sm">
-            <option value="">كل الحركات</option>
-            {(Object.keys(SLIP_TYPE_LABEL) as ApiIntakeDispatchSlip['slip_type'][]).map((k) => <option key={k} value={k}>{SLIP_TYPE_LABEL[k]}</option>)}
+            <option value="">{t('slips.all')}</option>
+            {SLIP_TYPES.map((k) => <option key={k} value={k}>{t(`slipType.${k}`)}</option>)}
           </select>
         </label>
-        <label className="text-xs font-bold text-slate-600">من تاريخ
+        <label className="text-xs font-bold text-slate-600">{t('slips.from')}
           <DateInput value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="mt-1 block w-36 rounded-lg border border-slate-200 px-3 py-2 text-sm" />
         </label>
-        <label className="text-xs font-bold text-slate-600">إلى تاريخ
+        <label className="text-xs font-bold text-slate-600">{t('slips.to')}
           <DateInput value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="mt-1 block w-36 rounded-lg border border-slate-200 px-3 py-2 text-sm" />
         </label>
-        <label className="text-xs font-bold text-slate-600">الحالة
+        <label className="text-xs font-bold text-slate-600">{t('colStatus')}
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'VOID')} className="mt-1 block rounded-lg border border-slate-200 px-3 py-2 text-sm">
-            <option value="ALL">الكل</option>
-            <option value="ACTIVE">سارية</option>
-            <option value="VOID">ملغاة</option>
+            <option value="ALL">{t('slips.all')}</option>
+            <option value="ACTIVE">{t('void.statusActive')}</option>
+            <option value="VOID">{t('slips.void')}</option>
           </select>
         </label>
-        <label className="min-w-[220px] flex-1 text-xs font-bold text-slate-600">بحث
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="رقم الإرسالية، الأمر/المهمة، المورد، المستودع…" className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+        <label className="min-w-[220px] flex-1 text-xs font-bold text-slate-600">{t('slips.search')}
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('slips.searchHint')} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
         </label>
         <DateSortToggle value={dateSort} onChange={setDateSort} />
-        <span className="pb-2 text-xs text-slate-500">{visibleRows.length} من {rows.length}</span>
+        <span className="pb-2 text-xs text-slate-500">{visibleRows.length} / {rows.length}</span>
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
@@ -308,7 +302,7 @@ export const IntakeDispatchSlips: React.FC = () => {
               <th className="p-3 text-right font-bold">{t('colOrderNo')}</th>
               <th className="p-3 text-right font-bold">{t('colSlipType')}</th>
               <th className="p-3 text-right font-bold">{t('colSupplier')}</th>
-              <th className="p-3 text-right font-bold">التاريخ</th>
+              <th className="p-3 text-right font-bold">{t('slips.date')}</th>
               <th className="p-3 text-right font-bold">{t('colWarehouse')}</th>
               <th className="p-3 text-right font-bold">{t('colPricing')}</th>
               <th className="p-3 text-right font-bold">{t('colStatus')}</th>
@@ -330,7 +324,7 @@ export const IntakeDispatchSlips: React.FC = () => {
               <tr key={row.id} className={`border-t border-slate-100 hover:bg-slate-50/70 ${isVoid ? 'opacity-60' : ''}`}>
                 <td className="p-3 font-mono font-bold text-indigo-700" dir="ltr">{row.slip_no}</td>
                 <td className="p-3 font-mono text-slate-600" dir="ltr">{row.order_no}</td>
-                <td className="p-3">{SLIP_TYPE_LABEL[row.slip_type]}</td>
+                <td className="p-3">{t(`slipType.${row.slip_type}`)}</td>
                 <td className="p-3 text-slate-700">{row.supplier_name ?? '—'}</td>
                 <td className="p-3 text-xs text-slate-500" dir="ltr">{(row.movement_date ?? row.created_at).slice(0, 10).split('-').reverse().join('/')}</td>
                 <td className="p-3 text-slate-700">{row.warehouse_name}</td>
@@ -365,7 +359,7 @@ export const IntakeDispatchSlips: React.FC = () => {
                       className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
                     >
                       <Printer className="w-3.5 h-3.5" />
-                      طباعة الستيكرات
+                      {t('printBar.print')}
                     </button>
                     {row.slip_type !== 'RETURN' && <button
                       type="button"
@@ -383,14 +377,14 @@ export const IntakeDispatchSlips: React.FC = () => {
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-white disabled:opacity-50"
                     >
                       <Eye className="w-3.5 h-3.5" />
-                      معاينة / PDF
+                      {t('slips.preview')}
                     </button>
                     {row.slip_type !== 'RETURN' && <button
                       type="button"
                       onClick={() => setHistorySlip(row)}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-white"
                     >
-                      السجل
+                      {t('slips.history')}
                     </button>}
                     {canEditSlip(row) && (
                       <button
@@ -399,7 +393,7 @@ export const IntakeDispatchSlips: React.FC = () => {
                         className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100"
                       >
                         <Pencil className="w-3.5 h-3.5" />
-                        {isPosted ? 'تعديل بعد الترحيل' : 'تعديل'}
+                        {t(isPosted ? 'slips.editPosted' : 'slips.edit')}
                       </button>
                     )}
                     <button
@@ -577,7 +571,7 @@ export const IntakeDispatchSlips: React.FC = () => {
           </div>
         </div>
       )}
-    {historySlip && <OperationHistoryModal title={`سجل عمليات الإرسالية ${historySlip.slip_no}`} load={() => getIntakeSlipHistory(historySlip.id)} onClose={() => setHistorySlip(null)} />}
+    {historySlip && <OperationHistoryModal title={`${t('slips.history')} ${historySlip.slip_no}`} load={() => getIntakeSlipHistory(historySlip.id)} onClose={() => setHistorySlip(null)} />}
     {stickerSlip && <SlipStickersModal slip={stickerSlip} onClose={() => setStickerSlip(null)} />}
     {editSlip && <IntakeSlipEditModal slip={editSlip} onClose={() => setEditSlip(null)} onSaved={() => { setSavedFromJob(jobId && editSlip.id === focusSlipId ? editSlip.slip_no : ''); setEditSlip(null); void load(); showToast({ type: 'success', message: 'تم حفظ التعديل' }); }} />}
     {preview && <IntakeSlipPreviewModal html={preview.html} title={preview.title} onClose={() => setPreview(null)} />}

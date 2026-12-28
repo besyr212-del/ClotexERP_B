@@ -189,7 +189,7 @@ export const Dashboard = () => {
     if (mayPriceSales && pricingCounts.sales > 0 && canAccessRoute(user, '/invoices/sales')) {
       out.push({
         key: 'pricing-sales',
-        label: 'فواتير بيع بانتظار التسعير',
+        label: t('pendingSales'),
         count: pricingCounts.sales,
         to: '/invoices/sales?wf=NEEDS_PRICING',
         icon: Receipt,
@@ -199,7 +199,7 @@ export const Dashboard = () => {
     if (mayPricePurchases && pricingCounts.purchase > 0 && canAccessRoute(user, '/invoices/purchases')) {
       out.push({
         key: 'pricing-purchases',
-        label: 'فواتير شراء بانتظار التسعير',
+        label: t('pendingPurchases'),
         count: pricingCounts.purchase,
         to: '/invoices/purchases?pricing=WAITING',
         icon: Receipt,
@@ -209,7 +209,7 @@ export const Dashboard = () => {
     if (mayPricePurchases && pricingCounts.externalPending > 0 && canAccessRoute(user, '/purchases/external-billing')) {
       out.push({
         key: 'pricing-external-pending',
-        label: 'مصنعية بانتظار التسعير',
+        label: t('pendingExternal'),
         count: pricingCounts.externalPending,
         to: '/purchases/external-billing?status=PENDING',
         icon: Receipt,
@@ -219,7 +219,7 @@ export const Dashboard = () => {
     if (mayPricePurchases && pricingCounts.externalPriced > 0 && canAccessRoute(user, '/purchases/external-billing')) {
       out.push({
         key: 'pricing-external-priced',
-        label: 'مصنعية مسعّرة بانتظار الفوترة',
+        label: t('pendingBilling'),
         count: pricingCounts.externalPriced,
         to: '/purchases/external-billing?status=PRICED',
         icon: Receipt,
@@ -229,7 +229,7 @@ export const Dashboard = () => {
     if (mayPriceSales && pricingCounts.returns > 0 && canAccessRoute(user, '/invoices/returns')) {
       out.push({
         key: 'pricing-returns',
-        label: 'مرتجعات بانتظار التسعير',
+        label: t('pendingReturns'),
         count: pricingCounts.returns,
         to: '/invoices/returns',
         icon: Receipt,
@@ -239,7 +239,7 @@ export const Dashboard = () => {
     if (approvalsCount > 0 && canAccessRoute(user, '/approvals-center')) {
       out.push({
         key: 'approvals',
-        label: 'طلبات إذن تعديل',
+        label: t('pendingApprovals'),
         count: approvalsCount,
         to: '/approvals-center',
         icon: ClipboardCheck,
@@ -249,7 +249,7 @@ export const Dashboard = () => {
     if (mayApproveWaste && wasteCount > 0 && canAccessRoute(user, '/inventory/depreciation')) {
       out.push({
         key: 'waste',
-        label: 'مسودات إهلاك للاعتماد',
+        label: t('pendingWaste'),
         count: wasteCount,
         to: '/inventory/depreciation',
         icon: Trash2,
@@ -259,7 +259,7 @@ export const Dashboard = () => {
     if (mayChecks && checksDueCount > 0 && canAccessRoute(user, '/treasury/checks-vault')) {
       out.push({
         key: 'checks',
-        label: 'شيكات مستحقة أو متأخرة',
+        label: t('pendingChecks'),
         count: checksDueCount,
         to: '/treasury/checks-vault',
         icon: Clock,
@@ -267,7 +267,7 @@ export const Dashboard = () => {
       });
     }
     return out;
-  }, [mayPriceSales, mayPricePurchases, pricingCounts, approvalsCount, mayApproveWaste, wasteCount, mayChecks, checksDueCount, user]);
+  }, [mayPriceSales, mayPricePurchases, pricingCounts, approvalsCount, mayApproveWaste, wasteCount, mayChecks, checksDueCount, user, t]);
 
   const visibleItems = useMemo(() => {
     const ok = !user ? [] : qa.items.filter((i) => canAccessRoute(user, pathOnly(i.path)));
@@ -357,7 +357,7 @@ export const Dashboard = () => {
             ) : (
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
             )}
-            <span>ما ينتظر إجراءك</span>
+            <span>{t('pendingTitle')}</span>
           </div>
 
           {pendingCapsules.length > 0 ? (
@@ -381,7 +381,7 @@ export const Dashboard = () => {
               })}
             </div>
           ) : (
-            <span className="text-xs text-[#68657A]">لا توجد إجراءات معلّقة حالياً ضمن صلاحياتك.</span>
+            <span className="text-xs text-[#68657A]">{t('pendingNone')}</span>
           )}
         </div>
       </section>
@@ -408,11 +408,11 @@ export const Dashboard = () => {
                 className="inline-flex items-center gap-1 rounded-full border border-[#D9CEF0] bg-[#F4F1FA] px-2 py-0.5 text-[11px] font-semibold text-[#54349A] cx-tabular"
               >
                 <Pin className="h-3 w-3" />
-                مُثبّت بالشريط: {visibleItems.filter((i) => qa.isBarPinned(i.path)).length}
+                {t('nav:shell.pins')}: {visibleItems.filter((i) => qa.isBarPinned(i.path)).length}
               </span>
             </div>
             <p className="mt-1 text-[11px] text-[#68657A]">
-              الشريط العلوي يعرض المثبّتة فقط، بينما تضم هذه اللوحة جميع اختصاراتك — إزالة عنصر من الشريط لا تحذفه من اللوحة.
+              {t('nav:shell.pinsHint')}
             </p>
           </div>
           <div className="flex items-center gap-1.5">
@@ -420,11 +420,11 @@ export const Dashboard = () => {
               type="button"
               onClick={() => void qa.reset()}
               data-testid="qa-reset-default"
-              title="إعادة ضبط شريط المثبّتات العلوي ولوحة الوصول السريع للافتراضي"
+              title={t('nav:shell.resetHint')}
               className="inline-flex items-center gap-1 rounded-[9px] border border-[var(--border-default)] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#68657A] transition hover:bg-[#F4F3F8] hover:text-[#242333]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              إعادة الضبط للافتراضي
+              {t('nav:shell.reset')}
             </button>
             <button
               type="button"
@@ -484,13 +484,13 @@ export const Dashboard = () => {
                         onClick={() =>
                           void qa.toggleBarPin({
                             path: it.path,
-                            label: labelOf((k) => t(k) as string, it),
+                            label: labelOf((k) => t(k) as string, it, i18n.language),
                             icon: it.icon ?? 'star',
                             group: it.group ?? null,
                           })
                         }
-                        title={pinnedOnBar ? 'إزالة من الشريط العلوي (يبقى في اللوحة)' : 'تثبيت في الشريط العلوي'}
-                        aria-label={pinnedOnBar ? 'إزالة من الشريط العلوي' : 'تثبيت في الشريط العلوي'}
+                        title={t(pinnedOnBar ? 'nav:shell.unpin' : 'nav:shell.pin')}
+                        aria-label={t(pinnedOnBar ? 'nav:shell.unpin' : 'nav:shell.pin')}
                         className={`absolute end-1.5 top-1.5 rounded-md p-1 transition ${
                           pinnedOnBar
                             ? 'text-[#54349A] hover:bg-white/80'
@@ -513,7 +513,7 @@ export const Dashboard = () => {
                           <Icon className="h-4.5 w-4.5" strokeWidth={1.9} />
                         </span>
                         <span className="line-clamp-2 text-xs font-semibold leading-snug">
-                          {labelOf((k) => t(k) as string, it)}
+                          {labelOf((k) => t(k) as string, it, i18n.language)}
                         </span>
                       </Link>
                     </div>
@@ -523,7 +523,7 @@ export const Dashboard = () => {
             </div>
           ))}
           {!qa.loading && visibleItems.length === 0 && (
-            <p className="text-xs font-medium text-[#68657A]">لا اختصارات ظاهرة. اضغط «تخصيص» لإضافة شاشاتك.</p>
+            <p className="text-xs font-medium text-[#68657A]">{t('noShortcuts')}</p>
           )}
         </div>
       </div>
@@ -531,7 +531,7 @@ export const Dashboard = () => {
       {/* شريط تحديث وتخصيص المؤشرات */}
       <div className="flex items-center justify-between gap-2" data-testid="dash-toolbar">
         <p className="text-[11px] text-[#68657A] cx-tabular" data-testid="dash-updated">
-          {lastUpdated ? `آخر تحديث: ${lastUpdated.toLocaleTimeString(numberLocale)} — يتحدّث تلقائياً` : ''}
+          {lastUpdated ? `${t('updatedAt')} ${lastUpdated.toLocaleTimeString(numberLocale)}` : ''}
         </p>
         <button
           type="button"

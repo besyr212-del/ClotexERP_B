@@ -159,5 +159,21 @@
   "overReceipt.reason.STRETCH": "Kumaşta esneme veya uzama",
   "overReceipt.reason.MEASURE": "Ölçüm veya tartı farkı",
   "overReceipt.reason.SENT_DIFF": "Gönderilen miktar farkı",
-  "overReceipt.reason.OTHER": "Diğer"
+  "overReceipt.reason.OTHER": "Diğer",
+  "slipType.PURCHASE": "Alış",
+  "slipType.STOCK": "Stok girişi",
+  "slipType.EXTERNAL": "Fason teslim alma",
+  "slipType.ITEM_CREATION": "Yeni malzeme",
+  "slipType.RETURN": "İade",
+  "slips.all": "Tümü",
+  "slips.from": "Başlangıç",
+  "slips.to": "Bitiş",
+  "slips.void": "İptal",
+  "slips.search": "Ara",
+  "slips.searchHint": "İrsaliye veya iş no, tedarikçi, depo",
+  "slips.date": "Tarih",
+  "slips.preview": "Önizle / PDF",
+  "slips.history": "Geçmiş",
+  "slips.edit": "Düzenle",
+  "slips.editPosted": "Kayıt sonrası düzenle"
 }

@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { CornerDownLeft, Pin, Search, X } from 'lucide-react';
 import type { AuthUser } from '../../lib/api/authApi';
 import { canAccessRoute } from '../../lib/permissionNav';
 import { FILTER_PRESETS, iconOf, pathOnly, SCREEN_CATALOG } from '../../lib/quickAccessCatalog';
+import { navText } from './navText';
 import { filterNavGroupsForUser, navIconOf } from './navCatalogGroups';
 
 type SearchEntry = {
@@ -31,6 +33,8 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
   isBarPinned,
   onTogglePin,
 }) => {
+  const { t, i18n } = useTranslation('nav');
+  const lang = i18n.language;
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
@@ -46,9 +50,9 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
         seen.add(it.to);
         out.push({
           path: it.to,
-          label: it.labelAr,
-          desc: it.descAr,
-          section: g.labelAr,
+          label: navText(it.labelAr, lang),
+          desc: navText(it.descAr, lang),
+          section: navText(g.labelAr, lang),
           icon: navIconOf(it.iconKey),
           iconKey: it.iconKey,
         });
@@ -60,9 +64,9 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
         seen.add(preset.path);
         out.push({
           path: preset.path,
-          label: preset.label ?? preset.path,
-          desc: 'اختصار فلتر جاهز',
-          section: 'فلاتر سريعة',
+          label: navText(preset.label ?? preset.path, lang),
+          desc: '',
+          section: t('shell.quickFilters'),
           icon: iconOf(preset.icon),
           iconKey: preset.icon,
         });
@@ -72,16 +76,16 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
         seen.add(item.path);
         out.push({
           path: item.path,
-          label: item.label,
+          label: navText(item.label, lang),
           desc: item.path,
-          section: 'شاشات إضافية',
+          section: t('shell.moreScreens'),
           icon: iconOf(item.icon),
           iconKey: item.icon,
         });
       }
     }
     return out;
-  }, [user]);
+  }, [user, lang, t]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -144,7 +148,7 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="البحث السريع في الشاشات"
+        aria-label={t('shell.searchTitle')}
         data-testid="global-quick-search-modal"
         className="w-full max-w-xl overflow-hidden rounded-[12px] border border-[#E5E3EB] bg-white shadow-2xl"
       >
@@ -155,13 +159,13 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="ابحث عن شاشة أو قسم أو فلتر... (مثال: فواتير، يومية، كارتيلة)"
+            placeholder={t('shell.searchPlaceholder')}
             className="w-full bg-transparent text-sm text-[#242333] placeholder:text-[#8E8A9E] focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
-            aria-label="إغلاق البحث"
+            aria-label={t('shell.closeSearch')}
             className="rounded-lg p-1 text-[#68657A] transition hover:bg-[#F4F3F8] hover:text-[#242333]"
           >
             <X className="h-4 w-4" />
@@ -170,7 +174,7 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
 
         <div className="max-h-[55vh] overflow-y-auto p-2 custom-scrollbar">
           {filtered.length === 0 ? (
-            <p className="px-4 py-10 text-center text-sm text-[#68657A]">لا توجد شاشات مطابقة لـ «{query}»</p>
+            <p className="px-4 py-10 text-center text-sm text-[#68657A]">{t('shell.searchEmpty')}</p>
           ) : (
             <ul className="space-y-0.5">
               {filtered.map((entry, idx) => {
@@ -186,7 +190,7 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
                         navigate(entry.path);
                         onClose();
                       }}
-                      className={`flex min-w-0 flex-1 items-center gap-3 rounded-[9px] px-3 py-2 text-right transition ${
+                      className={`flex min-w-0 flex-1 items-center gap-3 rounded-[9px] px-3 py-2 text-start transition ${
                         active ? 'bg-[#F4F1FA] text-[#54349A]' : 'text-[#242333] hover:bg-[#F8F8FA]'
                       }`}
                     >
@@ -212,7 +216,7 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
                     </button>
                     <button
                       type="button"
-                      title={pinned ? 'إلغاء التثبيت من الشريط العلوي' : 'تثبيت في الشريط العلوي'}
+                      title={t(pinned ? 'shell.unpin' : 'shell.pin')}
                       onClick={(e) => {
                         e.stopPropagation();
                         onTogglePin({
@@ -238,7 +242,7 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
         </div>
 
         <div className="flex items-center justify-between border-t border-[#E5E3EB] bg-[#F8F8FA] px-4 py-2 text-[11px] text-[#68657A]">
-          <span>التنقل بالأسهم · Enter للفتح · Esc للإغلاق</span>
+          <span>{t('shell.searchKeys')}</span>
           <kbd className="rounded border border-[#E5E3EB] bg-white px-1.5 py-0.5 font-mono text-[10px]" dir="ltr">
             Ctrl+K
           </kbd>

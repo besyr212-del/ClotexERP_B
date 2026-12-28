@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 
 /** لون ثابت لكل حساب (نفس الحساب = نفس اللون دائماً)، من هاش بسيط على companyId. */
@@ -27,6 +28,7 @@ function colorForCompany(companyId: string): { bg: string; fg: string } {
  * قبل ما يضيف/يعدّل أي بيانات. غير مرئي إطلاقاً لأي مستخدم عادي.
  */
 export function ActiveCompanyBanner() {
+  const { t } = useTranslation('nav');
   const [me, setMe] = useState<AuthUser | null>(null);
   const originalTitleRef = useRef<string | null>(null);
 
@@ -68,8 +70,8 @@ export function ActiveCompanyBanner() {
       className="w-full text-center text-xs font-bold py-1.5 px-3"
       style={{ backgroundColor: color.bg, color: color.fg }}
     >
-      الحساب النشط: {me.companyName} ({me.companyCode})
-      {isOtherCompany && <span className="mr-2">(حساب آخر)</span>}
+      {t('shell.activeAccount')}: <bdi>{me.companyName}</bdi> (<bdi>{me.companyCode}</bdi>)
+      {isOtherCompany && <span className="ms-2">({t('shell.otherAccount')})</span>}
     </div>
   );
 }

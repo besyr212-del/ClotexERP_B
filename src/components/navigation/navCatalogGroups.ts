@@ -258,20 +258,22 @@ export interface BranchCurrencyInfo {
 }
 
 /** شارة الفرع والعملة الأساسية وفق سياسة N-0264 / N-0265 (مصر • EGP | سوريا • USD | تركيا • USD) */
-export const getBranchCurrencyBadge = (user: AuthUser | null): BranchCurrencyInfo => {
+export const getBranchCurrencyBadge = (user: AuthUser | null, lang = 'ar'): BranchCurrencyInfo => {
+  const tr = lang.startsWith('tr');
+  const badge = (branchLabel: string, currencyCode: 'EGP' | 'USD', isEgypt: boolean) => ({ branchLabel, currencyCode, text: `${branchLabel} • ${currencyCode}`, isEgypt });
   const code = String(user?.companyCode ?? '').trim().toUpperCase();
   const name = String(user?.companyName ?? '').trim();
   const isEgypt = code === 'EG' || code.includes('EGY') || /مصر|EGYPT/i.test(name);
   if (isEgypt) {
-    return { branchLabel: 'مصر', currencyCode: 'EGP', text: 'مصر • EGP', isEgypt: true };
+    return badge(tr ? 'Mısır' : 'مصر', 'EGP', true);
   }
   if (code === 'SY' || code.includes('SYR') || /سوريا|SYRIA/i.test(name)) {
-    return { branchLabel: 'سوريا', currencyCode: 'USD', text: 'سوريا • USD', isEgypt: false };
+    return badge(tr ? 'Suriye' : 'سوريا', 'USD', false);
   }
   if (code === 'TR' || code.includes('TUR') || /تركيا|TURKEY|TÜRKIYE/i.test(name)) {
-    return { branchLabel: 'تركيا', currencyCode: 'USD', text: 'تركيا • USD', isEgypt: false };
+    return badge(tr ? 'Türkiye' : 'تركيا', 'USD', false);
   }
   const currencyCode: 'EGP' | 'USD' = String(user?.companyDefaultCurrency ?? '').toUpperCase() === 'EGP' ? 'EGP' : 'USD';
-  const branchLabel = name || code || 'الفرع';
-  return { branchLabel, currencyCode, text: `${branchLabel} • ${currencyCode}`, isEgypt: currencyCode === 'EGP' };
+  const branchLabel = name || code || (tr ? 'Şube' : 'الفرع');
+  return badge(branchLabel, currencyCode, currencyCode === 'EGP');
 };
