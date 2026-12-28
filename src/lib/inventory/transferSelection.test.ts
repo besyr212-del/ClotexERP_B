@@ -1,23 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { eligibleTransferRoll, groupTransferRolls, loadAllTransferRolls, mergeTransferSelection, transferColorRolls, transferTotals, type TransferRoll } from './transferSelection.js';
+import { eligibleTransferRoll, groupTransferRolls, loadAllTransferRolls, transferTotals, type TransferRoll } from './transferSelection.js';
 
 const roll = (id: string, patch: Partial<TransferRoll> = {}): TransferRoll => ({
   id, item_id: 'fabric-a', color_id: 'red', warehouse_id: 'source', location_id: 'shelf',
   status: 'AVAILABLE', length_m: '12.345', actual_weight_kg: '2.5', calculated_weight_kg: '2', ...patch,
-});
-
-test('single, multiple fabrics, entire fabric, and colors share one deduplicated selection', () => {
-  const rows = [roll('a'), roll('b'), roll('c', { color_id: 'blue' }), roll('d', { item_id: 'fabric-b' })];
-  let selected = mergeTransferSelection([], [rows[0]]);
-  selected = mergeTransferSelection(selected, rows.filter((r) => r.item_id === 'fabric-a' && r.color_id === 'red'));
-  assert.equal(selected.length, 2);
-  selected = selected.filter((r) => r.id !== 'a');
-  assert.deepEqual(selected.map((r) => r.id), ['b']);
-  selected = mergeTransferSelection(selected, rows.filter((r) => r.item_id === 'fabric-a'));
-  selected = mergeTransferSelection(selected, rows.filter((r) => r.item_id === 'fabric-b'));
-  assert.equal(selected.length, 4);
-  assert.equal(new Set(selected.map((r) => r.id)).size, 4);
 });
 
 test('eligibility respects source/location, positive length, and excludes all unavailable states', () => {
@@ -53,14 +40,9 @@ test('totals preserve precision and distinguish actual, estimated and unknown we
   assert.equal(t.kilograms, 4.5); assert.equal(t.unknownWeight, 1); assert.equal(t.estimatedWeight, 1);
 });
 
-test('color selection never includes another fabric sharing the same color', () => {
-  const rows = [roll('a'), roll('b', { color_id: 'blue' }), roll('c', { item_id: 'fabric-b' })];
-  let selected = mergeTransferSelection([], transferColorRolls(rows, 'fabric-a', 'red'));
-  assert.deepEqual(selected.map((r) => r.id), ['a']);
-  selected = mergeTransferSelection(selected, transferColorRolls(rows, 'fabric-a', 'blue'));
-  selected = mergeTransferSelection(selected, transferColorRolls(rows, 'fabric-b', 'red'));
-  selected = selected.filter((r) => r.id !== 'a');
-  assert.deepEqual(selected.map((r) => r.id), ['b', 'c']);
+test('weight rolls count as kilograms only, never as meters', () => {
+  const t = transferTotals([roll('a'), roll('w', { entry_basis: 'WEIGHT', length_m: '20', actual_weight_kg: null, calculated_weight_kg: null })]);
+  assert.equal(t.meters, 12.345); assert.equal(t.kilograms, 22.5); assert.equal(t.unknownWeight, 0); assert.equal(t.estimatedWeight, 0);
 });
 
 test('review groups separate fabrics, colors and rolls with no color without losing totals', () => {

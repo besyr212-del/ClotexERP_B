@@ -15,6 +15,7 @@ import {
   RollBrowseButton,
   RollBrowseSheet,
   RollColorsSection,
+  unavailableReason,
   useUnitLabels,
   type PickedRoll,
 } from '../../components/inventory/RollEntry';
@@ -43,7 +44,7 @@ import {
   type ReservationDetail,
 } from '../../lib/api/stockReservationsApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
-import { ROLL_STATUS_REASON, type BulkRules } from '../../lib/bulkBarcode';
+import type { BulkRules } from '../../lib/bulkBarcode';
 import { fmtDate } from '../../lib/dateFormat';
 import { calculateFabricInvoiceSummary } from '../../lib/fabricInvoiceSummary';
 import { setLauncherDock } from '../../lib/launcherDock';
@@ -145,7 +146,7 @@ const Form = ({ detail, preset, customers, warehouses }: {
   const refusal = (roll: FabricRollDto): string => {
     if (original.has(roll.id)) return '';
     if (roll.status !== 'AVAILABLE') {
-      return roll.reservation_no ? tRolls('reservedBy', { no: roll.reservation_no }) : ROLL_STATUS_REASON[String(roll.status)] ?? tRolls('unavailable');
+      return unavailableReason(roll, tRolls);
     }
     if (warehouseId && roll.warehouse_id !== warehouseId) return tRolls('otherWarehouse', { name: roll.warehouse_name ?? '' });
     if (rollsRef.current.filter((r) => !original.has(r.id)).length >= MAX_NEW_ROLLS) return tRolls('tooMany', { n: MAX_NEW_ROLLS });

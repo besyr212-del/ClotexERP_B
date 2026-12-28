@@ -103,14 +103,13 @@ export const RowActionsMenu: React.FC<{
           aria-modal="true"
           aria-label={ariaLabel}
           data-testid="row-actions-menu"
-          dir="rtl"
           style={{ position: 'fixed', top: pos.top, left: pos.left, width: label ? 248 : 208, zIndex: 1250 }}
           className="rounded-[11px] border border-[#E5E3EB] bg-white p-1.5 shadow-xl"
         >
           {header && <div className="mb-1 break-words border-b border-[#E5E3EB] px-2.5 pb-2 pt-1 text-xs text-[#68657A]">{header}</div>}
           {visibleItems.map((item) => {
             const Icon = item.icon;
-            const cls = `flex w-full items-center gap-2 rounded-[8px] px-2.5 text-right font-semibold transition ${label ? 'min-h-11 text-sm' : 'py-2 text-xs'} ${
+            const cls = `flex w-full items-center gap-2 rounded-[8px] px-2.5 text-start font-semibold transition ${label ? 'min-h-11 text-sm' : 'py-2 text-xs'} ${
               item.disabled
                 ? 'cursor-not-allowed opacity-45'
                 : item.danger

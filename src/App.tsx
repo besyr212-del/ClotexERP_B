@@ -198,6 +198,7 @@ import { Warehouses } from './pages/inventory/Warehouses';
 import { WarehouseZones } from './pages/inventory/WarehouseZones';
 import { StocktakeList, StocktakeDetailPage } from './pages/inventory/Stocktake';
 import { Transfers } from './pages/inventory/Transfers';
+import { TransferForm } from './pages/inventory/TransferForm';
 import { StockReservations } from './pages/inventory/StockReservations';
 import { ReservationForm } from './pages/inventory/ReservationForm';
 import { Depreciation } from './pages/inventory/Depreciation';
@@ -316,6 +317,7 @@ const screenRoutes = (
     <Route path="inventory/stocktake/:id" element={<StocktakeDetailPage />} />
     <Route path="inventory/yarn-classes" element={<Navigate to="/inventory/yarn#yarn-classes" replace />} />
     <Route path="inventory/transfers" element={<Transfers />} />
+    <Route path="inventory/transfers/new" element={<TransferForm />} />
     <Route path="inventory/reservations" element={<StockReservations />} />
     <Route path="inventory/reservations/new" element={<ReservationForm />} />
     <Route path="inventory/reservations/:id/edit" element={<ReservationForm />} />

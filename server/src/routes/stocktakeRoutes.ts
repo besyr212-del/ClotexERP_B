@@ -36,12 +36,14 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     const c = await getPool().query(
       `SELECT
          (SELECT count(*)::int FROM fabric_rolls fr WHERE fr.company_id = $1 AND fr.warehouse_id = $3 AND fr.status IN ${OPEN_STATUSES}${f}${av}) AS expected,
+         (SELECT count(*)::int FROM fabric_rolls fr WHERE fr.company_id = $1 AND fr.warehouse_id = $3 AND fr.status IN ${OPEN_STATUSES}${f}${av}
+            AND NOT EXISTS (SELECT 1 FROM stocktake_scans x WHERE x.session_id = $2 AND x.roll_id = fr.id)) AS missing,
          (SELECT count(*)::int FROM stocktake_scans x JOIN fabric_rolls fr ON fr.id = x.roll_id WHERE x.session_id = $2 AND x.result = 'COUNTED'${f}${av}) AS counted,
          (SELECT count(*)::int FROM stocktake_scans x LEFT JOIN fabric_rolls fr ON fr.id = x.roll_id WHERE x.session_id = $2 AND x.result <> 'COUNTED'${f ? f.replace('AND EXISTS', 'AND fr.id IS NOT NULL AND EXISTS') : ''}) AS extras`,
       [companyId, s.id, s.warehouse_id],
     );
-    const row = c.rows[0];
-    return { expected: row.expected as number, counted: row.counted as number, extras: row.extras as number, missing: Math.max(0, row.expected - row.counted) };
+    // الناقص يُعدّ توباً توباً لا «المتوقع − المجرود»: توب جُرد ثم بيع يبقى مجروداً ويخرج من المتوقع، فالطرح يخفي توباً ناقصاً
+    return c.rows[0] as { expected: number; counted: number; extras: number; missing: number };
   };
 
   const shape = (s: Record<string, unknown>, c?: Awaited<ReturnType<typeof counts>>) => ({
@@ -117,18 +119,23 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     if (!body.success) return sendError(reply, 400, 'قائمة الباركودات غير صالحة', 'VALIDATION');
     const list = [...new Set(body.data.barcodes.map((b) => b.trim()).filter(Boolean))];
     const found = await getPool().query(
-      `SELECT fr.id, fr.barcode, fr.status, fr.warehouse_id, fr.length_m::float AS length_m, fi.name AS item_name
-         FROM fabric_rolls fr LEFT JOIN fabric_items fi ON fi.id = fr.item_id
+      `SELECT fr.id, fr.barcode, fr.status, fr.warehouse_id, fr.length_m::float AS length_m, fr.entry_basis, fi.name AS item_name, ${itemCodeDisplaySql('fi')} AS item_code,
+              COALESCE(fc.name_ar, fc.name_tr, fc.color_code) AS color_name
+         FROM fabric_rolls fr LEFT JOIN fabric_items fi ON fi.id = fr.item_id LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
         WHERE fr.company_id = $1 AND fr.barcode = ANY($2::text[])`,
       [companyId, list],
     );
     const byBarcode = new Map(found.rows.map((r) => [r.barcode as string, r]));
     const already = await getPool().query('SELECT barcode FROM stocktake_scans WHERE session_id = $1 AND barcode = ANY($2::text[])', [s.id, list]);
     const seen = new Set(already.rows.map((r) => r.barcode as string));
-    const results: Array<{ barcode: string; result: string; itemName: string | null; lengthM: number | null }> = [];
+    const results: Array<{ barcode: string; result: string; itemName: string | null; itemCode: string | null; colorName: string | null; lengthM: number | null; entryBasis: string | null }> = [];
+    const described = (barcode: string, result: string) => {
+      const roll = byBarcode.get(barcode);
+      return { barcode, result, itemName: roll?.item_name ?? null, itemCode: roll?.item_code ?? null, colorName: roll?.color_name ?? null, lengthM: roll?.length_m ?? null, entryBasis: roll?.entry_basis ?? null };
+    };
     for (const barcode of list) {
       const roll = byBarcode.get(barcode);
-      if (seen.has(barcode)) { results.push({ barcode, result: 'DUPLICATE', itemName: roll?.item_name ?? null, lengthM: roll?.length_m ?? null }); continue; }
+      if (seen.has(barcode)) { results.push(described(barcode, 'DUPLICATE')); continue; }
       let result: string;
       if (!roll) result = 'UNKNOWN';
       else if (!['AVAILABLE', 'RESERVED'].includes(roll.status)) result = 'NOT_IN_STOCK';
@@ -139,7 +146,7 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
          VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (session_id, barcode) DO NOTHING`,
         [s.id, companyId, barcode, roll?.id ?? null, result, userId],
       );
-      results.push({ barcode, result, itemName: roll?.item_name ?? null, lengthM: roll?.length_m ?? null });
+      results.push(described(barcode, result));
     }
     return reply.send({ ok: true, data: { results, summary: shape(s, await counts(companyId, s)) } });
   });
@@ -147,7 +154,7 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
   const buildLiveReport = async (companyId: string, s: { id: string; warehouse_id: string }, cls: Record<string, string | undefined> = {}) => {
     const fr = classFilterSql(cls, 'fr.item_id');
     const av = cls.availableOnly === 'true' ? " AND fr.status = 'AVAILABLE'" : '';
-    const rollSql = `(SELECT sr.reservation_no FROM inventory_roll_reservations irr JOIN stock_reservations sr ON sr.id = irr.reference_id WHERE irr.company_id = fr.company_id AND irr.roll_id = fr.id AND irr.released_at IS NULL AND irr.reference_type = 'STOCK_RESERVATION') AS reservation_no, fr.barcode, fi.name AS item_name, ${itemCodeDisplaySql('fi')} AS internal_code, COALESCE(fc.name_ar, fc.name_tr, fc.color_code) AS color_name, fr.length_m::float AS length_m, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS weight_kg, fr.status, wh.name AS warehouse_name`;
+    const rollSql = `(SELECT sr.reservation_no FROM inventory_roll_reservations irr JOIN stock_reservations sr ON sr.id = irr.reference_id WHERE irr.company_id = fr.company_id AND irr.roll_id = fr.id AND irr.released_at IS NULL AND irr.reference_type = 'STOCK_RESERVATION') AS reservation_no, fr.barcode, fi.name AS item_name, ${itemCodeDisplaySql('fi')} AS internal_code, COALESCE(fc.name_ar, fc.name_tr, fc.color_code) AS color_name, fr.length_m::float AS length_m, fr.entry_basis, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS weight_kg, fr.status, wh.name AS warehouse_name`;
     const joins = `LEFT JOIN fabric_items fi ON fi.id = fr.item_id LEFT JOIN fabric_colors fc ON fc.id = fr.color_id LEFT JOIN warehouses wh ON wh.id = fr.warehouse_id`;
     const missing = await getPool().query(
       `SELECT ${rollSql} FROM fabric_rolls fr ${joins}
@@ -192,6 +199,7 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
       COALESCE(fc.name_ar, fc.name_tr, fc.color_code) AS color_name,
       ${histLen} AS length_m,
       ${histW} AS weight_kg,
+      fr.entry_basis,
       fr.status,
       wh.name AS warehouse_name`;
     const joins = `
@@ -225,7 +233,7 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
         expected: counted.rows.length + missing.rows.length,
         counted: counted.rows.length,
         missing: missing.rows.length,
-        extra: extras.rows.length,
+        extras: extras.rows.length,
         wrong_wh: extras.rows.filter((x) => x.result === 'WRONG_WAREHOUSE').length,
         unknown: extras.rows.filter((x) => x.result === 'UNKNOWN').length,
       } as any),
@@ -246,9 +254,8 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     const { companyId, warehouseIds } = req.user!;
     const s = await loadSession(companyId, (req.params as { id: string }).id, warehouseIds);
     if (!s) return sendError(reply, 404, 'جلسة الجرد غير موجودة', 'NOT_FOUND');
-    const cls = req.query as Record<string, string | undefined>;
-    const hasFilter = Boolean(cls.l1 || cls.l2 || cls.l3 || cls.l4 || cls.availableOnly === 'true');
-    if (s.status === 'CLOSED' && !hasFilter) {
+    // الجرد المغلق سجل تاريخي: يُعرض كما أُغلق حتى لو طُلب بفلتر، فلا يُحسب من مخزون اليوم
+    if (s.status === 'CLOSED') {
       const snapRow = await getPool().query<{ snapshot_json: Record<string, unknown> | null }>(
         'SELECT snapshot_json FROM stocktake_sessions WHERE id=$1 AND company_id=$2',
         [s.id, companyId],
@@ -259,7 +266,7 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
       const reconstructed = await buildHistoricalSnapshot(companyId, s);
       return reply.send({ ok: true, data: reconstructed });
     }
-    const report = await buildLiveReport(companyId, s, cls);
+    const report = await buildLiveReport(companyId, s, req.query as Record<string, string | undefined>);
     return reply.send({ ok: true, data: report });
   });
 

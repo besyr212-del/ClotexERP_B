@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useToast } from '../../components/NonBlockingToast';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { BulkBarcodeModal } from '../../components/inventory/BulkBarcodeModal';
-import { createRollScan, pickedFromStock, RollBrowseButton, RollBrowseSheet, RollColorsSection, useUnitLabels, type PickedRoll } from '../../components/inventory/RollEntry';
+import { createRollScan, pickedFromStock, RollBrowseButton, RollBrowseSheet, RollColorsSection, unavailableReason, useUnitLabels, type PickedRoll } from '../../components/inventory/RollEntry';
 import {
   EntrySection,
   entryFieldClass,
@@ -27,7 +27,7 @@ import type { FabricRollDto } from '../../lib/api/fabricRollsApi';
 import { listPartyLocations, type PartyLocation } from '../../lib/api/partyMetaApi';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
-import { ROLL_STATUS_REASON, type BulkRules } from '../../lib/bulkBarcode';
+import type { BulkRules } from '../../lib/bulkBarcode';
 import { calculateFabricInvoiceSummary } from '../../lib/fabricInvoiceSummary';
 import { setLauncherDock } from '../../lib/launcherDock';
 import { useUnsavedChanges } from '../../lib/smartBack';
@@ -119,7 +119,7 @@ export const ExternalJobProcessingNew = () => {
   /** سبب رفض التوب بين أتواب `list`، أو نص فارغ إن كان صالحاً. */
   const refusalIn = (list: SentRoll[], roll: FabricRollDto): string => {
     if (roll.status !== 'AVAILABLE' && !(previousJobId && roll.status === 'DAMAGED')) {
-      return roll.reservation_no ? tRolls('reservedBy', { no: roll.reservation_no }) : ROLL_STATUS_REASON[String(roll.status)] ?? tRolls('unavailable');
+      return unavailableReason(roll, tRolls);
     }
     const from = chosenWarehouseId || list[0]?.warehouseId;
     if (from && roll.warehouse_id !== from) return tRolls('otherWarehouse', { name: roll.warehouse_name ?? '' });

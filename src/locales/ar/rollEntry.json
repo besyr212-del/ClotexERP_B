@@ -10,5 +10,11 @@
   "browseMore": "تظهر أول {{n}} نتيجة، ضيّق البحث لرؤية غيرها",
   "lot": "لوط",
   "colorsTitle": "تفصيل الألوان ({{n}})",
-  "rollsN": "الأتواب {{n}}"
+  "rollsN": "الأتواب {{n}}",
+  "status_SOLD": "مباع",
+  "status_INACTIVE": "غير فعّال",
+  "status_DAMAGED": "تالف",
+  "status_TRANSFERRED": "منقول",
+  "status_AT_EXTERNAL_JOB": "في مصنعية خارجية",
+  "status_RESERVED": "محجوز"
 }

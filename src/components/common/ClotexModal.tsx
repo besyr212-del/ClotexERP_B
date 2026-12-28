@@ -17,7 +17,7 @@ export const ClotexModal: React.FC<{
     return () => window.removeEventListener('keydown', h, true);
   }, [onClose, tabActive]);
   return (
-    <div className="fixed inset-0 z-[1300] flex items-end justify-center bg-slate-950/50 backdrop-blur-sm sm:items-center sm:p-4" dir="rtl" data-testid={testId} role="dialog" aria-modal="true" aria-label={title}
+    <div className="fixed inset-0 z-[1300] flex items-end justify-center bg-slate-950/50 backdrop-blur-sm sm:items-center sm:p-4" data-testid={testId} role="dialog" aria-modal="true" aria-label={title}
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className={`flex max-h-[92dvh] w-full ${maxWidth} flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl`}>
         <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3" style={{ background: 'linear-gradient(120deg, #1d0e45 0%, #2e1856 60%, #5b34a3 100%)' }}>

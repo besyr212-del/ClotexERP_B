@@ -10,5 +10,11 @@
   "browseMore": "İlk {{n}} sonuç gösteriliyor, aramayı daraltın",
   "lot": "Lot",
   "colorsTitle": "Renk dökümü ({{n}})",
-  "rollsN": "Top {{n}}"
+  "rollsN": "Top {{n}}",
+  "status_SOLD": "Satıldı",
+  "status_INACTIVE": "Pasif",
+  "status_DAMAGED": "Hasarlı",
+  "status_TRANSFERRED": "Transfer edildi",
+  "status_AT_EXTERNAL_JOB": "Dış işlemde",
+  "status_RESERVED": "Rezerve"
 }

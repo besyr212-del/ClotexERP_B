@@ -38,7 +38,7 @@ export const inventoryTransferRoutes: FastifyPluginAsync = async (app) => {
       WHERE ${conds.join(' AND ')}`;
     const pool = getPool();
     const [rows, count] = await Promise.all([
-      pool.query(`SELECT fr.*, fi.name AS item_name,fi.internal_code,${commercialItemCodeSql('fi')} AS item_code,fc.name_ar AS color_name_ar,fc.name_tr AS color_name_tr,
+      pool.query(`SELECT fr.*, fi.name AS item_name,fi.internal_code,fi.unit AS item_unit,fi.supplier_code AS supplier_code_item,${commercialItemCodeSql('fi')} AS item_code,fc.name_ar AS color_name_ar,fc.name_tr AS color_name_tr,
         fc.color_code,wh.name AS warehouse_name,wl.name AS location_name ${from} ORDER BY fr.id LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, q.pageSize, (q.page - 1) * q.pageSize]),
       pool.query(`SELECT count(*)::int AS total ${from}`, params),
@@ -151,7 +151,7 @@ export const inventoryTransferRoutes: FastifyPluginAsync = async (app) => {
               fr.roll_no, fr.barcode AS roll_barcode, fr.length_m, fr.status AS roll_status,
               fi.name AS item_name,
               to_jsonb(fr) || jsonb_build_object(
-                'item_name', fi.name, 'internal_code', fi.internal_code, 'item_code', ${commercialItemCodeSql('fi')},
+                'item_name', fi.name, 'internal_code', fi.internal_code, 'item_unit', fi.unit, 'supplier_code_item', fi.supplier_code, 'item_code', ${commercialItemCodeSql('fi')},
                 'color_name_ar', fc.name_ar, 'color_name_tr', fc.name_tr, 'color_code', fc.color_code,
                 'warehouse_name', wh.name, 'location_name', wl.name
               ) AS roll

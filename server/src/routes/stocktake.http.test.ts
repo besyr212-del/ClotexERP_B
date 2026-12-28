@@ -75,7 +75,15 @@ test('stocktake: scan marks rolls, report lists missing/extras, close locks', {
     const unc = (await call('GET', `/api/stocktake/${id}/report?season=UNCLASSIFIED`)).json().data;
     assert.equal(unc.counted.length, 2); assert.equal(unc.session.counted, 2);
 
+    // توب جُرد ثم بيع: يخرج من المتوقع ويبقى مجروداً، والتوب غير الممسوح يبقى ناقصاً
+    await q("UPDATE fabric_rolls SET status='SOLD' WHERE company_id=$1 AND barcode='0003002'", [co]);
+    const sold = (await call('GET', `/api/stocktake/${id}`)).json().data;
+    assert.deepEqual([sold.expected, sold.counted, sold.missing], [2, 2, 1]);
+    await q("UPDATE fabric_rolls SET status='AVAILABLE' WHERE company_id=$1 AND barcode='0003002'", [co]);
+
     assert.equal((await call('POST', `/api/stocktake/${id}/close`)).statusCode, 200);
+    const frozen = (await call('GET', `/api/stocktake/${id}/report`)).json().data;
+    assert.deepEqual((await call('GET', `/api/stocktake/${id}/report?availableOnly=true&season=WINTER`)).json().data, frozen, 'الجرد المغلق لا يُحسب من مخزون اليوم');
     assert.equal((await call('POST', `/api/stocktake/${id}/scan`, { barcodes: ['0003003'] })).statusCode, 409);
     assert.equal((await q("SELECT count(*)::int AS n FROM fabric_rolls WHERE company_id=$1 AND status='AVAILABLE'", [co]))[0].n, 4, 'الجرد لا يغيّر المخزون');
     setPoolOverrideForTests(null);

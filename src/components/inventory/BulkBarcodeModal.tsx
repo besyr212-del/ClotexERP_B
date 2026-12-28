@@ -35,6 +35,8 @@ export function BulkBarcodeModal({ open, onClose, title, rules, onAdd, precondit
   const [rows, setRows] = useState<BulkRow[]>([]);
   const [busy, setBusy] = useState<'verify' | 'add' | null>(null);
   const [message, setMessage] = useState('');
+  /** أُضيف الصالح وبقي المرفوض للمراجعة: الزر الأساسي يصير إغلاقاً. */
+  const [addedOnce, setAddedOnce] = useState(false);
   const addingRef = useRef(false);
   const [camOpen, setCamOpen] = useState(false);
   const camQueue = useRef<Promise<void>>(Promise.resolve());
@@ -106,7 +108,8 @@ export function BulkBarcodeModal({ open, onClose, title, rules, onAdd, precondit
       ];
       setRows(keep);
       setMessage(`أُضيف ${added} توب${refused > 0 ? ` — ${refused} رفضته الشاشة` : ''}${dropped > 0 ? ` — ${dropped} لم يعد متاحاً وتُرك للمراجعة` : ''}.`);
-      if (!keep.length && refused === 0) { setText(''); onClose(); }
+      if (added > 0) setText('');
+      if (!keep.length && refused === 0) onClose(); else setAddedOnce(added > 0);
     } finally {
       addingRef.current = false; setBusy(null);
     }
@@ -119,7 +122,9 @@ export function BulkBarcodeModal({ open, onClose, title, rules, onAdd, precondit
     catch { setMessage('تعذّر النسخ تلقائياً — حدّد الباركودات يدوياً.'); }
   };
 
-  const clearAll = () => { setText(''); setRows([]); setMessage(''); };
+  const clearAll = () => { setText(''); setRows([]); setMessage(''); setAddedOnce(false); };
+  const finish = () => { clearAll(); onClose(); };
+  const showDone = addedOnce && !okRows.length && !text.trim();
   const removeRow = (key: string) => setRows((prev) => prev.filter((r) => r.key !== key));
 
   return (
@@ -236,12 +241,12 @@ export function BulkBarcodeModal({ open, onClose, title, rules, onAdd, precondit
           <p className="text-xs text-slate-500">لا تُؤكَّد الفاتورة ولا يُنشأ قيد عند الإضافة: تبقى مسودة قابلة للمراجعة والتعديل.</p>
           <button
             type="button"
-            disabled={busy !== null || okRows.length === 0}
-            onClick={() => void onAddValid()}
+            data-testid="bulk-primary"
+            disabled={busy !== null || (!showDone && okRows.length === 0)}
+            onClick={() => { if (showDone) finish(); else void onAddValid(); }}
             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-5 py-2 font-black text-white hover:bg-emerald-700 disabled:opacity-50"
           >
-            {busy === 'add' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-            إضافة الأتواب الصالحة ({okRows.length})
+            {showDone ? 'تم، رجوع للمستند' : <>{busy === 'add' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} إضافة الأتواب الصالحة ({okRows.length})</>}
           </button>
         </div>
       </div>

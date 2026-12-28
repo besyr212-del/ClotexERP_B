@@ -1404,7 +1404,7 @@ export const Inventory = () => {
   const handleBulkTransfer = () => {
     if (selectedRolls.length === 0) return;
     const barcodes = selectedRolls.map((r) => r.barcode).filter(Boolean).join(',');
-    navigate(`/inventory/transfers?barcodes=${encodeURIComponent(barcodes)}`);
+    navigate(`/inventory/transfers/new?barcodes=${encodeURIComponent(barcodes)}`);
   };
 
   const toggleAllStatusesScope = () => {
