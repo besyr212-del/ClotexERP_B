@@ -190,6 +190,7 @@
   "slipPricing.manualQtyHint": "اترك الكمية فارغة لاستعمال الفعلي. الكمية المكتوبة توزَّع على الأتواب بنسبة كمياتها.",
   "slipPricing.manualQtyOff": "مُعطَّلة لأن الكمية محدَّدة لكل توب.",
   "slipPricing.priced": "المسعّر",
+  "slipPricing.needsMeters": "«{{item}}» فيها أتواب مُدخلة بالوزن بلا أمتار. اختر «سعر الكيلو» أو اكتب الكمية المحسوبة بالمتر.",
   "slipPricing.meterHint": "السعر للمتر. إن كانت الخامة مدخلة بالوزن فاختر «سعر الكيلو».",
   "slipPricing.lastPrices": "آخر سعر لنفس المورد",
   "slipPricing.sameItem": "نفس الخامة",

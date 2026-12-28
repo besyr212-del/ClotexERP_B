@@ -158,36 +158,46 @@ export const IntakeDispatchSlips: React.FC = () => {
     }
   };
 
+  // السعر والكمية المحسوبة لكل توب: مصدر واحد للإجمالي المعروض وللحفظ حتى لا يختلفا
+  const effectivePrice = (l: ApiIntakeDispatchSlipLine) => {
+    const c = colorPrice[`${l.item_name}|${l.color_name_ar ?? ''}`];
+    if (c !== undefined && c !== '') return c; // سعر اللون يتقدّم على سعر الخامة
+    const i = itemPrice[l.item_name];
+    if (i !== undefined && i !== '') return i;
+    return prices[l.id] ?? '';
+  };
+  const actualQty = (l: ApiIntakeDispatchSlipLine) => ((basis[l.item_name] ?? 'METER') === 'KG' ? Number(l.weight_kg) || 0 : l.entry_basis === 'WEIGHT' ? 0 : Number(l.length_m) || 0);
+  const hasRollQty = (l: ApiIntakeDispatchSlipLine) => qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '' && Number(qtyOverride[l.id]) >= 0;
+  /** الكمية اليدوية لكل توب من خامة: المكتوبة للتوب، أو إجمالي الخامة موزّعاً بنسبة الفعلي (والباقي على آخر توب). غيابها يعني الكمية الفعلية. */
+  const manualQtyByLine = (item: string): Record<string, number> => {
+    const gl = lines.filter((l) => l.item_name === item);
+    if (gl.some(hasRollQty)) return Object.fromEntries(gl.filter(hasRollQty).map((l) => [l.id, Number(qtyOverride[l.id])]));
+    const tv = totalOverride[item];
+    if (tv === undefined || tv === '' || !(Number(tv) >= 0)) return {};
+    const total = Math.round(Number(tv) * 1000) / 1000;
+    const sumActual = gl.reduce((a, l) => a + actualQty(l), 0);
+    let used = 0;
+    return Object.fromEntries(gl.map((l, i) => {
+      const v = i === gl.length - 1 ? Math.round((total - used) * 1000) / 1000 : Math.round(total * (sumActual > 0 ? actualQty(l) / sumActual : 1 / gl.length) * 1000) / 1000;
+      used += v;
+      return [l.id, v];
+    }));
+  };
+  /** توب مُدخل بالوزن لا متر له: التسعير بالمتر يحتاج كمية مكتوبة. */
+  const lacksMeters = (l: ApiIntakeDispatchSlipLine, manual: Record<string, number>) => (basis[l.item_name] ?? 'METER') === 'METER' && l.entry_basis === 'WEIGHT' && manual[l.id] === undefined;
+
   const savePrices = async () => {
     if (!openSlipId) return;
-    const effective = (l: ApiIntakeDispatchSlipLine) => {
-      const c = colorPrice[`${l.item_name}|${l.color_name_ar ?? ''}`];
-      if (c !== undefined && c !== '') return c; // سعر اللون يتقدّم على سعر الخامة
-      const i = itemPrice[l.item_name];
-      if (i !== undefined && i !== '') return i;
-      return prices[l.id] ?? '';
-    };
-    const actualFor = (l: ApiIntakeDispatchSlipLine) => ((basis[l.item_name] ?? 'METER') === 'KG' ? Number(l.weight_kg) || 0 : l.entry_basis === 'WEIGHT' ? 0 : Number(l.length_m) || 0);
-    // إجمالي يدوي لخامة ما يوزَّع على أتوابها بنسبة الفعلي (والباقي على آخر توب) ليطابق الإجمالي المكتوب تماماً
-    const distributed: Record<string, number> = {};
-    for (const g of new Set(lines.map((l) => l.item_name))) {
-      const tv = totalOverride[g];
-      const gl = lines.filter((l) => l.item_name === g);
-      if (tv === undefined || tv === '' || !(Number(tv) >= 0) || gl.some((l) => qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '')) continue;
-      const total = Math.round(Number(tv) * 1000) / 1000;
-      const sumActual = gl.reduce((a, l) => a + actualFor(l), 0);
-      let used = 0;
-      gl.forEach((l, i) => {
-        const v = i === gl.length - 1 ? Math.round((total - used) * 1000) / 1000 : Math.round(total * (sumActual > 0 ? actualFor(l) / sumActual : 1 / gl.length) * 1000) / 1000;
-        used += v; distributed[l.id] = v;
-      });
-    }
-    const payload = lines
-      .filter((l) => effective(l) !== '')
-      .map((l) => ({ lineId: l.id, unitPrice: Number(effective(l)) || 0, basis: basis[l.item_name] ?? 'METER',
-        billableQty: qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '' && Number(qtyOverride[l.id]) >= 0 ? Number(qtyOverride[l.id]) : (distributed[l.id] ?? null) }));
+    const manual: Record<string, number> = Object.assign({}, ...[...new Set(lines.map((l) => l.item_name))].map(manualQtyByLine));
+    const priced = lines.filter((l) => effectivePrice(l) !== '');
+    const payload = priced.map((l) => ({ lineId: l.id, unitPrice: Number(effectivePrice(l)) || 0, basis: basis[l.item_name] ?? 'METER', billableQty: manual[l.id] ?? null }));
     if (payload.length === 0) {
       showToast({ type: 'warning', message: t('enterAtLeastOnePrice') });
+      return;
+    }
+    const unmeasured = priced.find((l) => lacksMeters(l, manual));
+    if (unmeasured) {
+      showToast({ type: 'warning', message: t('slipPricing.needsMeters', { item: unmeasured.item_name }) });
       return;
     }
     setSaving(true);
@@ -485,13 +495,12 @@ export const IntakeDispatchSlips: React.FC = () => {
                 const kgTotal = gl.reduce((a, l) => a + (Number(l.weight_kg) || 0), 0);
                 const b = basis[g] ?? 'METER';
                 const unit = b === 'KG' ? kgUnit : meterUnit;
-                const price = Number(itemPrice[g]) || 0;
-                const actualOf = (l: ApiIntakeDispatchSlipLine) => (b === 'KG' ? Number(l.weight_kg) || 0 : l.entry_basis === 'WEIGHT' ? 0 : Number(l.length_m) || 0);
-                const qtyOf = (l: ApiIntakeDispatchSlipLine) => (qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '' ? Number(qtyOverride[l.id]) || 0 : actualOf(l));
-                const overridden = gl.some((l) => qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '');
-                const manualTotal = !overridden && totalOverride[g] !== undefined && totalOverride[g] !== '' && Number(totalOverride[g]) >= 0 ? Number(totalOverride[g]) : null;
-                const billTotal = manualTotal ?? gl.reduce((a, l) => a + qtyOf(l), 0);
-                const estimate = price * billTotal;
+                const manual = manualQtyByLine(g);
+                const overridden = gl.some(hasRollQty);
+                const billTotal = gl.reduce((a, l) => a + (manual[l.id] ?? actualQty(l)), 0);
+                const priced = gl.some((l) => Number(effectivePrice(l)) > 0);
+                const estimate = gl.reduce((a, l) => a + Math.round((Number(effectivePrice(l)) || 0) * (manual[l.id] ?? actualQty(l)) * 100) / 100, 0);
+                const needsMeters = gl.some((l) => lacksMeters(l, manual));
                 const previous = lastPrices.filter((lp) => lp.itemName === g);
                 return (
                   <section key={g} className={`${CARD} space-y-3`}>
@@ -521,16 +530,17 @@ export const IntakeDispatchSlips: React.FC = () => {
                       </label>
                       <label>
                         <span className={entryLabelClass}>{t('slipPricing.manualQty')} ({unit})</span>
-                        <input type="number" inputMode="decimal" min={0} step="0.01" dir="ltr" disabled={overridden} placeholder={fmtQty(gl.reduce((a, l) => a + actualOf(l), 0))} value={totalOverride[g] ?? ''}
+                        <input type="number" inputMode="decimal" min={0} step="0.01" dir="ltr" disabled={overridden} placeholder={fmtQty(gl.reduce((a, l) => a + actualQty(l), 0))} value={totalOverride[g] ?? ''}
                           onChange={(e) => setTotalOverride((p) => ({ ...p, [g]: e.target.value }))} className={`${entryFieldClass()} disabled:bg-[#F8F8FA]`} />
                       </label>
                     </div>
                     <p className="text-xs text-[#68657A]">{t(overridden ? 'slipPricing.manualQtyOff' : 'slipPricing.manualQtyHint')}</p>
                     <p className="flex flex-wrap items-baseline justify-between gap-2 rounded-[9px] bg-[#F8F8FA] px-3 py-2 text-[13px]">
                       <span className="text-[#68657A]">{t('slipPricing.priced')} <span dir="ltr">{fmtQty(billTotal)}</span> {unit}</span>
-                      {price > 0 && <b dir="ltr" className="text-[17px]">{fmtQty(estimate)}</b>}
+                      {priced && <b dir="ltr" className="text-[17px]">{fmtQty(estimate)}</b>}
                     </p>
-                    {b === 'METER' && gl.some((l) => l.entry_basis === 'WEIGHT') && <p className="text-xs text-amber-800">{t('slipPricing.meterHint')}</p>}
+                    {needsMeters && <p role="status" className="rounded-[9px] bg-amber-50 px-3 py-2 text-[13px] text-amber-900">{t('slipPricing.needsMeters', { item: g })}</p>}
+                    {!needsMeters && b === 'METER' && gl.some((l) => l.entry_basis === 'WEIGHT') && <p className="text-xs text-amber-800">{t('slipPricing.meterHint')}</p>}
                     {previous.length > 0 && (
                       <details className="rounded-[9px] border border-[#E5E3EB] p-3 text-[13px]" data-testid="slip-last-price">
                         <summary className="cursor-pointer font-bold">{t('slipPricing.lastPrices')} ({previous.length})</summary>
@@ -566,8 +576,8 @@ export const IntakeDispatchSlips: React.FC = () => {
                         <div className="max-h-60 divide-y divide-[#E5E3EB] overflow-auto rounded-[9px] border border-[#E5E3EB]">
                           {gl.map((l) => (
                             <label key={l.id} className="flex items-center justify-between gap-3 px-3 py-1.5 text-[13px]">
-                              <span><span dir="ltr" className="font-mono">{l.barcode}</span><span className="block text-xs text-[#68657A]">{t('slipPricing.actual')} <span dir="ltr">{fmtQty(actualOf(l))}</span> {unit}</span></span>
-                              <input type="number" inputMode="decimal" min={0} step="0.01" dir="ltr" placeholder={fmtQty(actualOf(l))} value={qtyOverride[l.id] ?? ''}
+                              <span><span dir="ltr" className="font-mono">{l.barcode}</span><span className="block text-xs text-[#68657A]">{t('slipPricing.actual')} <span dir="ltr">{fmtQty(actualQty(l))}</span> {unit}</span></span>
+                              <input type="number" inputMode="decimal" min={0} step="0.01" dir="ltr" placeholder={fmtQty(actualQty(l))} value={qtyOverride[l.id] ?? ''}
                                 onChange={(e) => setQtyOverride((p) => ({ ...p, [l.id]: e.target.value }))} className={`${entryFieldClass()} !w-28`} />
                             </label>
                           ))}

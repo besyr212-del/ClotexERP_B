@@ -190,6 +190,7 @@
   "slipPricing.manualQtyHint": "Gerçek miktar için boş bırakın. Yazılan miktar toplara oranlarına göre dağıtılır.",
   "slipPricing.manualQtyOff": "Miktar top bazında girildiği için kapalı.",
   "slipPricing.priced": "Fiyatlanan",
+  "slipPricing.needsMeters": "“{{item}}” içinde metresi olmayan, kiloyla girilmiş toplar var. Kilo fiyatını seçin veya fiyatlanan metreyi yazın.",
   "slipPricing.meterHint": "Fiyat metre içindir. Kumaş kiloyla girildiyse \"Kilo fiyatı\"nı seçin.",
   "slipPricing.lastPrices": "Aynı tedarikçinin son fiyatı",
   "slipPricing.sameItem": "Aynı kumaş",

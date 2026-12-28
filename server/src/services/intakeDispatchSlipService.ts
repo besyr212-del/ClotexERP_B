@@ -284,17 +284,25 @@ export async function updateDispatchSlipLinePrices(
   const slipCheck = await pool.query('SELECT id FROM intake_dispatch_slips WHERE id=$1 AND company_id=$2', [slipId, companyId]);
   if (!slipCheck.rows.length) throw Object.assign(new Error('الإرسالية غير موجودة'), { code: 'NOT_FOUND' });
 
+  // الفحص لكل الأسطر قبل أول حفظ، حتى لا يُحفظ بعضها ويُرفض بعضها
+  const rolls = new Map((await pool.query<{ id: string; kg: string | null; entry_basis: string; billable_qty: string | null }>(
+    `SELECT l.id, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS kg, fr.entry_basis, l.billable_qty::text
+       FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id WHERE l.slip_id = $1`,
+    [slipId],
+  )).rows.map((r) => [r.id, r]));
+  for (const line of parsed.data.lines) {
+    const roll = rolls.get(line.lineId);
+    if (!roll) continue;
+    const basis = line.basis ?? 'METER';
+    if (basis === 'KG' && !(Number(roll.kg) > 0)) throw Object.assign(new Error('التسعير بالكيلو يتطلب وزناً مسجلاً لكل توب'), { code: 'VALIDATION' });
+    // توب الكيلو يحفظ كيلوغراماته في length_m: لا تُحسب كأنها أمتار
+    if (basis === 'METER' && roll.entry_basis === 'WEIGHT' && (line.billableQty === undefined ? roll.billable_qty : line.billableQty) == null) {
+      throw Object.assign(new Error('توب مُدخل بالوزن بلا أمتار: سعّره بالكيلو أو اكتب الكمية المحسوبة بالمتر'), { code: 'VALIDATION' });
+    }
+  }
+
   for (const line of parsed.data.lines) {
     const basis = line.basis ?? 'METER';
-    if (basis === 'KG') {
-      const w = await pool.query<{ kg: string | null }>(
-        `SELECT COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS kg
-           FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id
-          WHERE l.id = $1 AND l.slip_id = $2`,
-        [line.lineId, slipId],
-      );
-      if (!(Number(w.rows[0]?.kg) > 0)) throw Object.assign(new Error('التسعير بالكيلو يتطلب وزناً مسجلاً لكل توب'), { code: 'VALIDATION' });
-    }
     await pool.query(
       `UPDATE intake_dispatch_slip_lines l
        SET unit_price = $1, price_basis = $4,
@@ -415,13 +423,15 @@ export async function createPurchaseInvoiceFromDispatchSlip(
     unit_price: string | null;
     line_total: string | null;
     price_basis: string | null;
+    billable_qty: string | null;
+    entry_basis: string;
     length_m: string;
     item_id: string;
     item_name: string;
     warehouse_id: string;
   }>(
-    `SELECT l.id, l.fabric_roll_id, l.unit_price, l.line_total, l.price_basis,
-            fr.length_m, fr.item_id, fi.name AS item_name, fr.warehouse_id
+    `SELECT l.id, l.fabric_roll_id, l.unit_price, l.line_total, l.price_basis, l.billable_qty,
+            fr.entry_basis, fr.length_m, fr.item_id, fi.name AS item_name, fr.warehouse_id
        FROM intake_dispatch_slip_lines l
        JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id
        JOIN fabric_items fi ON fi.id = fr.item_id
@@ -435,6 +445,11 @@ export async function createPurchaseInvoiceFromDispatchSlip(
   const unpriced = linesRes.rows.some((l) => l.unit_price == null);
   if (unpriced) {
     throw Object.assign(new Error('سعّري كل أسطر الإرسالية أولاً قبل الترحيل لفاتورة شراء'), { code: 'VALIDATION' });
+  }
+
+  // تسعير قديم حُسبت فيه الكيلوغرامات أمتاراً: لا يُرحَّل مبلغه الخاطئ لفاتورة
+  if (linesRes.rows.some((l) => l.price_basis !== 'KG' && l.entry_basis === 'WEIGHT' && l.billable_qty == null && Number(l.unit_price) > 0)) {
+    throw Object.assign(new Error('في الإرسالية أتواب مُدخلة بالوزن ومسعّرة بالمتر: أعد تسعيرها بالكيلو أو اكتب الكمية المحسوبة بالمتر'), { code: 'VALIDATION' });
   }
 
   const lines = linesRes.rows.map((l) => ({

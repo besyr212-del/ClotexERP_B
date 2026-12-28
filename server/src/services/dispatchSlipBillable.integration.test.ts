@@ -46,6 +46,14 @@ test('dispatch slip: item code, manual billable qty (meter/kg), supplier-price s
     m = await t();
     assert.equal(m[l1].t, 55.2); assert.equal(m[l2].t, 75); assert.equal(m[l2].b, null, 'null clears override');
     await assert.rejects(updateDispatchSlipLinePrices(db as never, co, slip, { lines: [{ lineId: l1, unitPrice: 1, billableQty: -1 }] }));
+    // توب مُدخل بالوزن: لا تُحسب كيلوغراماته أمتاراً، والرفض لا يحفظ أي سطر
+    await q("UPDATE fabric_rolls SET entry_basis='WEIGHT', length_m=25 WHERE id=$1", [r2]);
+    const before = await t();
+    await assert.rejects(updateDispatchSlipLinePrices(db as never, co, slip, { lines: [{ lineId: l1, unitPrice: 9, basis: 'METER' }, { lineId: l2, unitPrice: 9, basis: 'METER', billableQty: null }] }), /مُدخل بالوزن/);
+    assert.deepEqual(await t(), before, 'rejection saves nothing');
+    await updateDispatchSlipLinePrices(db as never, co, slip, { lines: [{ lineId: l2, unitPrice: 2, basis: 'METER', billableQty: 60 }] });
+    assert.equal((await t())[l2].t, 120, 'typed metres are priced');
+    await q("UPDATE fabric_rolls SET entry_basis='LENGTH', length_m=56 WHERE id=$1", [r2]);
     // الأتواب لم تتغير
     assert.deepEqual((await q('SELECT barcode,length_m::float l,actual_weight_kg::float k FROM fabric_rolls ORDER BY barcode')), [{ barcode: 'B1', l: 49, k: 20 }, { barcode: 'B2', l: 56, k: 25 }]);
 
