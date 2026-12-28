@@ -1,7 +1,11 @@
+/** قراءة بطلب POST (قائمة معرّفات أو معاينة): لو عُدّت كتابة لأعادت كل شاشة مفتوحة الجلب، وشاشتا مخزون فيهما أتواب محددة تحدّثان بعضهما بلا توقف. */
+const READ_ONLY_POST = /\/(?:bulk-lookup|season-lookup|compensations\/suggest|preview|preview-[\w-]+|[\w-]+-preview)\/?$/;
+
 /** يحوّل مسار كتابة ناجحة إلى المواضيع المتأثرة (ليس بيانات: أسماء وحدات فقط). */
 export function topicsForWrite(method: string, url: string): string[] {
   if (method === 'GET' || method === 'OPTIONS' || method === 'HEAD') return [];
   const p = url.split('?')[0];
+  if (READ_ONLY_POST.test(p)) return [];
   const has = (...x: string[]) => x.some((e) => p.startsWith('/api/' + e));
   if (has('live', 'auth', 'chat', 'presence', 'edit-requests', 'entry-drafts', 'ai', 'v1/ai', 'platform', 'system', 'activation')) return [];
   const t = new Set<string>(['notifications']);
