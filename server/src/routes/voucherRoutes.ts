@@ -395,7 +395,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
          FROM vouchers v
          LEFT JOIN cashboxes c ON c.id = v.cashbox_id AND c.company_id = v.company_id
          WHERE ${where}
-         ORDER BY v.voucher_date DESC, v.created_at DESC
+         ORDER BY v.voucher_date DESC, v.created_at DESC, v.id
          LIMIT $${p} OFFSET $${p + 1}`,
         [...params, pageSize, offset],
       ),

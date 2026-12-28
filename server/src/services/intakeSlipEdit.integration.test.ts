@@ -42,7 +42,7 @@ test('intake slip: edit before posting (supplier, meters, kg) with audit; blocke
     const r = await editIntakeDispatchSlip(pool, co, user, A.slip, { supplierId: s2, rolls: [{ lineId: A.lines[0], lengthM: 120 }, { lineId: A.lines[1], weightKg: 25 }], reason: 'خطأ إدخال' });
     assert.equal(r.changed, 3);
     assert.equal((await q('SELECT length_m::float l FROM fabric_rolls WHERE id=$1', [ra]))[0].l, 120);
-    assert.equal((await q('SELECT actual_weight_kg::float k FROM fabric_rolls WHERE id=$1', [rw]))[0].k, 25);
+    assert.deepEqual((await q('SELECT actual_weight_kg::float k, length_m::float l FROM fabric_rolls WHERE id=$1', [rw]))[0], { k: 25, l: 25 }, 'رصيد توب الكيلو يتبع وزنه');
     assert.equal((await q('SELECT supplier_id FROM intake_dispatch_slips WHERE id=$1', [A.slip]))[0].supplier_id, s2);
     assert.equal((await q('SELECT supplier_id FROM intake_operations WHERE id=$1', [A.op]))[0].supplier_id, s2);
     assert.equal((await q('SELECT line_total::float t FROM intake_dispatch_slip_lines WHERE id=$1', [A.lines[0]]))[0].t, 240, 'إعادة حساب السطر المسعّر: 120 × 2');

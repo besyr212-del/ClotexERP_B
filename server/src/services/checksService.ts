@@ -346,7 +346,7 @@ export async function listChecks(
 
   const pool = getPool();
   const [rows, countRow] = await Promise.all([
-    pool.query<CheckRow>(`${CHECK_SELECT} WHERE ${where} ORDER BY ${orderBy} LIMIT $${p} OFFSET $${p + 1}`, [...params, pageSize, offset]),
+    pool.query<CheckRow>(`${CHECK_SELECT} WHERE ${where} ORDER BY ${orderBy}, id LIMIT $${p} OFFSET $${p + 1}`, [...params, pageSize, offset]),
     pool.query<{ c: string }>(`SELECT COUNT(*)::int AS c FROM checks WHERE ${where}`, params),
   ]);
 

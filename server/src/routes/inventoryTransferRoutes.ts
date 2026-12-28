@@ -119,7 +119,7 @@ export const inventoryTransferRoutes: FastifyPluginAsync = async (app) => {
          JOIN warehouses fw ON fw.id = t.from_warehouse_id AND fw.company_id = t.company_id
          JOIN warehouses tw ON tw.id = t.to_warehouse_id AND tw.company_id = t.company_id
          WHERE ${where}
-         ORDER BY t.transfer_date ${q.sort === 'asc' ? 'ASC' : 'DESC'}, t.created_at ${q.sort === 'asc' ? 'ASC' : 'DESC'}
+         ORDER BY t.transfer_date ${q.sort === 'asc' ? 'ASC' : 'DESC'}, t.created_at ${q.sort === 'asc' ? 'ASC' : 'DESC'}, t.id
          LIMIT $${p} OFFSET $${p + 1}`,
         [...params, pageSize, offset],
       ),

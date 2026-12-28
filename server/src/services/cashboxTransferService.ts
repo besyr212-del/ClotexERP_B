@@ -190,7 +190,7 @@ export async function listCashboxTransfers(
     pool.query<CashboxTransferRow>(
       `${transferSelect}
        WHERE ${where}
-       ORDER BY t.transfer_date DESC, t.created_at DESC
+       ORDER BY t.transfer_date DESC, t.created_at DESC, t.id
        LIMIT $${p} OFFSET $${p + 1}`,
       [...params, pageSize, offset],
     ),

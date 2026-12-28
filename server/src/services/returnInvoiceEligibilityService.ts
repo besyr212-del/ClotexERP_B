@@ -102,7 +102,7 @@ export async function listEligibleSalesInvoices(
      FROM sales_invoices si
      LEFT JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
      WHERE ${where}
-     ORDER BY si.invoice_date DESC, si.created_at DESC
+     ORDER BY si.invoice_date DESC, si.created_at DESC, si.id
      LIMIT $${p++} OFFSET $${p++}`,
     [...params, input.pageSize, offset],
   );
@@ -157,7 +157,7 @@ export async function listEligiblePurchaseInvoices(
      FROM purchase_invoices pi
      LEFT JOIN suppliers s ON s.id = pi.supplier_id AND s.company_id = pi.company_id
      WHERE ${where}
-     ORDER BY pi.invoice_date DESC, pi.created_at DESC
+     ORDER BY pi.invoice_date DESC, pi.created_at DESC, pi.id
      LIMIT $${p++} OFFSET $${p++}`,
     [...params, input.pageSize, offset],
   );

@@ -709,7 +709,8 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
       if (limited && Math.abs(newVal - Number(byWeight ? l.kg : l.len)) >= 0.0005) bad('كمية هذا النوع من الإرساليات لا تُعدَّل من هنا', 'VALIDATION');
       const oldVal = byWeight ? l.kg : l.len;
       if (Math.abs(newVal - Number(oldVal)) < 0.0005) continue;
-      if (byWeight) await client.query('UPDATE fabric_rolls SET actual_weight_kg=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, newVal]);
+      // توب الكيلو: رصيده المتاح للبيع والقص محفوظ في length_m، فيتبع الوزن
+      if (byWeight) await client.query('UPDATE fabric_rolls SET actual_weight_kg=$3, length_m=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, newVal]);
       else await client.query('UPDATE fabric_rolls SET length_m=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, newVal]);
       await client.query(
         `INSERT INTO inventory_movements(company_id, roll_id, movement_type, old_status, new_status, reference_type, reference_id, reference_no, notes, created_by_user_id)
