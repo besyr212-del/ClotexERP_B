@@ -5,7 +5,6 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { syncCategoryUpdateToMasterData } from '../services/syncCategoryToMasterData.js';
-import { syncCategoriesFromMaterials } from '../services/fabricCategorySyncService.js';
 import { checkCategoryNode } from '../services/fabricCategoryGuard.js';
 import { ColorCodeError, assignColorCode } from '../services/colorCodeAssignmentService.js';
 import { resolveNodeStages, stageForNewNode, visibleIdsForStage } from '../services/fabricCategoryStage.js';
@@ -104,21 +103,10 @@ const toCode = (value: string, fallback: string) => {
 const OPERATIONAL_NODE_SQL = operationalNodeSql('c');
 
 export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
+  // متوقفة بقرار المالك: كانت تعيد إلى الشجرة ألواناً قديمة ما زالت على سجلات الخامات. تعبئة فرع جديد فارغ عبر scripts/categorySync فقط
   app.post('/sync-from-materials', { preHandler: authenticateRequest }, async (req, reply) => {
     if (!canTaxonomy(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
-    const { companyId } = req.user!;
-    const client = await getPool().connect();
-    try {
-      await client.query('BEGIN');
-      const data = await syncCategoriesFromMaterials(client, companyId);
-      await client.query('COMMIT');
-      return reply.send({ ok: true, data });
-    } catch (error) {
-      await client.query('ROLLBACK').catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
+    return sendError(reply, 409, 'المزامنة من المواد متوقفة. أضف الخامة أو اللون من الشجرة.', 'CATEGORY_SYNC_DISABLED');
   });
 
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
