@@ -5,6 +5,8 @@
  *   - شركة واحدة تُحدَّد صراحةً عبر --company (بلا افتراضي).
  *   - الافتراضي معاينة فقط داخل BEGIN READ ONLY.
  *   - الكود الصحيح هو internal_code المحفوظ مع الخامة نفسها؛ وما كان كوده الداخلي تقنياً أو باركوداً يُترك «يحتاج قرار».
+ *   - لا تُصحَّح خامة إلا إذا كان الباركود لتوب منها هي؛ وتطابقه مع توب من خامة أخرى قد يعني أنه كودها الحقيقي.
+ *   - لا تُمس سطور الفواتير القديمة.
  *   - لا تُزال عقدة إلا إذا لم يبقَ عليها أي خامة أو توب أو كارتيلة، وتُحفظ لقطة لاستعادتها.
  *   - لا يتغيّر أي توب: مقارنة كاملة لجدول الأتواب قبل وبعد، وأي اختلاف يلغي العملية بالكامل.
  *   - التنفيذ يتطلب --apply و --approval "<نص موافقة بشير>" و --fingerprint "<بصمة المعاينة>".
@@ -18,9 +20,9 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import pg from 'pg';
 import { deleteCategoryNode } from '../services/fabricCategoryDeleteService.js';
-import { editDefinition } from '../services/fabricTaxonomyService.js';
+import { logChange, logOperation } from '../services/fabricTaxonomyService.js';
 import { commercialItemCode } from '../utils/commercialItemCode.js';
-import { rollBarcodesAmong } from '../utils/rollBarcodeAsCode.js';
+import { rollBarcodeOwners, sameMaterialName } from '../utils/rollBarcodeAsCode.js';
 
 type Db = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
@@ -38,15 +40,17 @@ export interface FixPlan { companyId: string; fingerprint: string; items: ItemFi
 export async function planRollBarcodeItemCodes(db: Db, companyId: string): Promise<FixPlan> {
   const all = (await db.query(
     `SELECT fi.id, fi.name, fi.internal_code, fi.supplier_code, fi.fabric_stage,
+            fi.category_id,
             (SELECT count(*)::int FROM fabric_rolls r WHERE r.company_id=fi.company_id AND r.item_id=fi.id) AS rolls
        FROM fabric_items fi WHERE fi.company_id=$1 ORDER BY fi.name, fi.id`, [companyId])).rows;
   const cats = (await db.query('SELECT id, parent_id, name, code FROM fabric_categories WHERE company_id=$1 ORDER BY id', [companyId])).rows;
   const roots = new Map(cats.filter((c) => !c.parent_id).map((c) => [c.id as string, String(c.name || c.code).trim()]));
   const level2 = cats.filter((c) => roots.has(c.parent_id));
-  const barcodes = await rollBarcodesAmong(db, companyId, [
+  const owners = await rollBarcodeOwners(db, companyId, [
     ...all.flatMap((i) => [i.supplier_code, i.internal_code]), ...level2.flatMap((c) => [c.name, c.code]),
   ]);
-  const isBarcode = (v: unknown) => barcodes.has(String(v ?? '').trim());
+  const ownerOf = (v: unknown) => owners.get(String(v ?? '').trim());
+  const isBarcode = (v: unknown) => Boolean(ownerOf(v));
 
   const items: ItemFix[] = all.filter((i) => isBarcode(i.supplier_code)).map((i) => {
     const correctCode = commercialItemCode(i.internal_code, null);
@@ -54,20 +58,25 @@ export async function planRollBarcodeItemCodes(db: Db, companyId: string): Promi
     return {
       id: i.id, name: String(i.name).trim(), barcode: String(i.supplier_code).trim(), correctCode, stage: i.fabric_stage ?? null, rolls: i.rolls,
       correctNodeInTree: level2.some((c) => norm(roots.get(c.parent_id)) === norm(i.name) && [norm(c.name), norm(c.code)].includes(norm(correctCode))),
-      blocked: !correctCode || correctCode !== String(i.internal_code).trim() ? 'الكود الداخلي تقني ولا يدل على كود الخامة'
+      blocked: ownerOf(i.supplier_code)!.itemId !== i.id ? 'الرقم باركود توب من خامة أخرى — قد يكون كوداً حقيقياً'
+        : !correctCode || correctCode !== String(i.internal_code).trim() ? 'الكود الداخلي تقني ولا يدل على كود الخامة'
         : isBarcode(correctCode) ? 'الكود الداخلي باركود توب أيضاً'
           : twin ? `توجد خامة أخرى بنفس الاسم والكود (${twin.id})` : null,
     };
   });
 
-  const childCount = (id: string): number => cats.filter((c) => c.parent_id === id).reduce((n, c) => n + 1 + childCount(c.id), 0);
+  const subtree = (id: string): string[] => [id, ...cats.filter((c) => c.parent_id === id).flatMap((c) => subtree(c.id))];
   const nodes: NodeFix[] = level2.filter((c) => isBarcode(c.name) || isBarcode(c.code)).map((c) => {
     const material = roots.get(c.parent_id)!;
     const barcode = String(isBarcode(c.name) ? c.name : c.code).trim();
     const mixed = [c.name, c.code].some((v) => String(v ?? '').trim() && String(v).trim() !== barcode);
     const kept = items.find((i) => i.blocked && norm(i.name) === norm(material) && i.barcode === barcode);
-    return { id: c.id, material, barcode, childNodes: childCount(c.id),
-      blocked: mixed ? 'اسم العقدة وكودها مختلفان' : kept ? 'خامة هذه العقدة تحتاج قراراً أولاً' : null };
+    const ids = subtree(c.id);
+    const linked = all.filter((i) => ids.includes(i.category_id)).length;
+    return { id: c.id, material, barcode, childNodes: ids.length - 1,
+      blocked: !sameMaterialName(ownerOf(barcode)!.name, material) ? 'الرقم باركود توب من خامة أخرى — قد يكون كوداً حقيقياً'
+        : linked ? `${linked} خامة مربوطة بهذه العقدة أو فروعها`
+        : mixed ? 'اسم العقدة وكودها مختلفان' : kept ? 'خامة هذه العقدة تحتاج قراراً أولاً' : null };
   });
   const fingerprint = createHash('sha256').update(JSON.stringify({ version: 1, companyId, items, nodes })).digest('hex');
   return { companyId, fingerprint, items, nodes };
@@ -77,7 +86,11 @@ export async function applyRollBarcodeItemCodes(client: pg.PoolClient, o: { comp
   if (o.approval.trim().length < 5) throw new Error('نص موافقة بشير مطلوب (--approval)');
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
   try {
-    await client.query('LOCK TABLE fabric_rolls, fabric_items, fabric_categories IN SHARE ROW EXCLUSIVE MODE');
+    // لا يُنتظر خلف موظف يحفظ، ولا يُوقَف الموظفون: عند أي تعارض تُلغى العملية وتُعاد لاحقاً. الأتواب لا تُقفل.
+    await client.query("SET LOCAL lock_timeout = '3s'");
+    await client.query("SET LOCAL statement_timeout = '30s'");
+    await client.query('LOCK TABLE fabric_categories IN SHARE ROW EXCLUSIVE MODE');
+    await client.query('SELECT id FROM fabric_items WHERE company_id=$1 ORDER BY id FOR NO KEY UPDATE', [o.companyId]);
     const plan = await planRollBarcodeItemCodes(client, o.companyId);
     if (plan.fingerprint !== o.fingerprint) throw new Error(`البصمة تغيّرت (الحالية ${plan.fingerprint}) — أعد المعاينة`);
     const items = plan.items.filter((i) => !i.blocked), nodes = plan.nodes.filter((n) => !n.blocked);
@@ -88,6 +101,7 @@ export async function applyRollBarcodeItemCodes(client: pg.PoolClient, o: { comp
       rolls: await hash(`SELECT md5(string_agg(to_jsonb(r)::text, '|' ORDER BY r.id)) h FROM fabric_rolls r`, []),
       otherItems: await hash(`SELECT md5(string_agg(to_jsonb(i)::text, '|' ORDER BY i.id)) h FROM fabric_items i WHERE NOT (i.id = ANY($1::uuid[]))`, [items.map((i) => i.id)]),
       // الخامات المصحَّحة: كل حقولها عدا كود الخامة وتاريخ التعديل
+      invoiceLines: await hash(`SELECT md5(string_agg(to_jsonb(l)::text, '|' ORDER BY l.id)) h FROM purchase_invoice_lines l`, []),
       fixedItems: await hash(`SELECT md5(string_agg((to_jsonb(i) - 'supplier_code' - 'updated_at')::text, '|' ORDER BY i.id)) h FROM fabric_items i WHERE i.id = ANY($1::uuid[])`, [items.map((i) => i.id)]),
     });
     const before = await snapshot();
@@ -96,9 +110,10 @@ export async function applyRollBarcodeItemCodes(client: pg.PoolClient, o: { comp
     const reason = `تصحيح كود خامة حُفظ مكانه باركود توب — موافقة: ${o.approval.trim()}`;
     const operations: string[] = [];
     for (const i of items) {
-      const r = await editDefinition(client as never, { companyId: o.companyId, userId: o.userId, entity: 'item', id: i.id,
-        patch: { supplier_code: i.correctCode }, reason, requestKey: `fix-roll-barcode-code:${i.id}:${randomUUID()}` });
-      if (r.operationId) operations.push(r.operationId);
+      const opId = await logOperation(client as never, o.companyId, 'EDIT_ITEM', `fix-roll-barcode-code:${i.id}:${randomUUID()}`, reason, o.userId);
+      await client.query('UPDATE fabric_items SET supplier_code=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [i.id, o.companyId, i.correctCode]);
+      await logChange(client as never, opId, 'item', i.id, { supplier_code: i.barcode }, { supplier_code: i.correctCode });
+      operations.push(opId);
     }
     let removedNodes = 0;
     for (const n of nodes) {
@@ -108,6 +123,7 @@ export async function applyRollBarcodeItemCodes(client: pg.PoolClient, o: { comp
 
     const after = await snapshot();
     if (before.rolls !== after.rolls) throw new Error('تحقق فشل: تغيّر سجل توب');
+    if (before.invoiceLines !== after.invoiceLines) throw new Error('تحقق فشل: تغيّر سطر فاتورة شراء');
     if (before.otherItems !== after.otherItems) throw new Error('تحقق فشل: تغيّرت خامة غير مدرجة');
     if (before.fixedItems !== after.fixedItems) throw new Error('تحقق فشل: تغيّر في الخامات المصحَّحة حقل غير كود الخامة');
     const codes = new Map((await client.query('SELECT id, supplier_code FROM fabric_items WHERE id = ANY($1::uuid[])', [items.map((i) => i.id)])).rows.map((x) => [x.id, x.supplier_code]));
@@ -116,7 +132,7 @@ export async function applyRollBarcodeItemCodes(client: pg.PoolClient, o: { comp
     if (treeBefore - treeAfter !== removedNodes || removedNodes !== nodes.reduce((s, n) => s + 1 + n.childNodes, 0)) throw new Error('تحقق فشل: عدد عقد الشجرة المزالة غير متوقع');
 
     await client.query('COMMIT');
-    return { fingerprint: plan.fingerprint, fixedItems: items.length, removedNodes, rollsUnchanged: true, operations };
+    return { fingerprint: plan.fingerprint, fixedItems: items.length, removedNodes, rollsUnchanged: true, invoiceLinesUnchanged: true, operations };
   } catch (e) {
     await client.query('ROLLBACK');
     throw e;

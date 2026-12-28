@@ -36,23 +36,40 @@ test('roll barcode saved as item code: fixes only the code and its tree node, le
     const unclear = await add(co, 'AUTO ITEM', 'IMP-AUTO-ITEM', '0014060', '0014060');
     const good = await add(co, 'TOKYO', '349', '349', '0014070');
     const foreign = await add(other, 'EFFECT', '26EL101_RAW', '0014054', '0014054');
+    // كود حقيقي يطابق صدفةً باركود توب من خامة أخرى
+    await add(co, 'OTHER', '500', '500', '9200001');
+    const genuine = await add(co, 'GENUINE', '9200001', '9200001', '0014080');
+    const root3 = await node(null, 'GENUINE'), genuineNode = await node(root3, '9200001');
+    // عقدة باركود مربوطة بها خامة
+    const linkedItem = await add(co, 'LINKED', '777_RAW', '777_RAW', '0014090');
+    const root4 = await node(null, 'LINKED'), linkedNode = await node(root4, '0014090');
+    await q('UPDATE fabric_items SET category_id=$2 WHERE id=$1', [linkedItem, linkedNode]);
     const root = await node(null, 'EFFECT'), right = await node(root, '26EL101_RAW'), wrong = await node(root, '0014054');
     await node(wrong, 'خام');
     const root2 = await node(null, 'AUTO ITEM'), wrong2 = await node(root2, '0014060');
 
     const plan = await planRollBarcodeItemCodes(db, co);
     assert.deepEqual(plan.items.map((i) => [i.id, i.correctCode, i.correctNodeInTree, Boolean(i.blocked)]).sort(),
-      [[bad, '26EL101_RAW', true, false], [unclear, '', false, true]].sort());
-    assert.deepEqual(plan.nodes.map((n) => [n.id, n.childNodes, Boolean(n.blocked)]).sort(), [[wrong, 1, false], [wrong2, 0, true]].sort());
+      [[bad, '26EL101_RAW', true, false], [unclear, '', false, true], [genuine, '9200001', true, true]].sort());
+    assert.deepEqual(plan.nodes.map((n) => [n.id, n.childNodes, Boolean(n.blocked)]).sort(), [[wrong, 1, false], [wrong2, 0, true], [genuineNode, 0, true], [linkedNode, 0, true]].sort());
 
     await assert.rejects(applyRollBarcodeItemCodes(client, { companyId: co, approval: '', fingerprint: plan.fingerprint, userId: null }), /موافقة/);
     await assert.rejects(applyRollBarcodeItemCodes(client, { companyId: co, approval: 'موافق على التصحيح', fingerprint: 'x', userId: null }), /البصمة/);
     const r = await applyRollBarcodeItemCodes(client, { companyId: co, approval: 'موافق على التصحيح', fingerprint: plan.fingerprint, userId: null });
     assert.equal(r.fixedItems, 1); assert.equal(r.removedNodes, 2);
 
+    // مستند قديم يحمل الباركود ككود يُقرأ بالكود الصحيح، والكود الحقيقي المطابق صدفةً يبقى
+    const { resolveMaterialCode } = await import('../utils/rollBarcodeAsCode.js');
+    assert.equal(await resolveMaterialCode(db, co, 'effect', '0014054'), '26EL101_RAW');
+    assert.equal(await resolveMaterialCode(db, co, 'GENUINE', '9200001'), '9200001');
+    const { syncCategoriesFromMaterials } = await import('../services/fabricCategorySyncService.js');
+    await syncCategoriesFromMaterials(client, co);
+    const names = (await q('SELECT name FROM fabric_categories WHERE company_id=$1', [co])).map((x) => x.name);
+    assert.ok(!names.includes('0014054') && names.includes('9200001'));
+
     const code = async (id: string) => (await q('SELECT supplier_code FROM fabric_items WHERE id=$1', [id]))[0].supplier_code;
     assert.equal(await code(bad), '26EL101_RAW');
-    assert.equal(await code(unclear), '0014060'); assert.equal(await code(good), '349');
+    assert.equal(await code(unclear), '0014060'); assert.equal(await code(good), '349'); assert.equal(await code(genuine), '9200001');
     assert.equal(await code(foreign), '0014054', 'فرع آخر لا يُمس');
     const left = (await q('SELECT id FROM fabric_categories WHERE company_id=$1', [co])).map((x) => x.id);
     assert.ok(left.includes(right) && left.includes(wrong2) && !left.includes(wrong));

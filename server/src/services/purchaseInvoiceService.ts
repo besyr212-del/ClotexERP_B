@@ -1,3 +1,4 @@
+import { resolveMaterialCode } from '../utils/rollBarcodeAsCode.js';
 import { findFabricItemByNameAndCode, resolveFabricItemInternalCode, stageMatchSql } from '../utils/fabricItemIdentity.js';
 import { allocateUniqueInternalCode } from '../utils/importItemCodes.js';
 import { assertFreshVersion } from './realtimeSync.js';
@@ -1508,7 +1509,7 @@ export async function confirmPurchaseInvoice(
     if (!rollId) {
       const meta = ((ln.metadata as Record<string, unknown> | null) || {}) as Record<string, unknown>;
       const materialName = cleanText(meta.materialName ?? meta.fabricName ?? ln.description);
-      const designCode = cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode);
+      const designCode = await resolveMaterialCode(client, companyId, materialName, cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode));
       const colorName = cleanText(meta.colorName ?? meta.fabricColor);
       const colorCode = cleanText(meta.colorCode);
       const widthCm = cleanOptionalPositive(meta.widthCm);
@@ -1941,7 +1942,7 @@ async function createRollFromPurchaseLine(
 ): Promise<string> {
   const meta = ((ln.metadata as Record<string, unknown> | null | undefined) ?? {}) as Record<string, unknown>;
   const materialName = cleanText(meta.materialName ?? meta.fabricName ?? ln.description);
-  const designCode = cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode);
+  const designCode = await resolveMaterialCode(client, companyId, materialName, cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode));
   const colorName = cleanText(meta.colorName ?? meta.fabricColor);
   const colorCode = cleanText(meta.colorCode);
   const widthCm = cleanOptionalPositive(meta.widthCm);
@@ -2029,7 +2030,7 @@ async function syncExistingPurchaseRoll(
 ): Promise<void> {
   const meta = ((ln.metadata as Record<string, unknown> | null | undefined) ?? {}) as Record<string, unknown>;
   const materialName = cleanText(meta.materialName ?? meta.fabricName ?? ln.description);
-  const designCode = cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode);
+  const designCode = await resolveMaterialCode(client, companyId, materialName, cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode));
   const colorName = cleanText(meta.colorName ?? meta.fabricColor);
   const colorCode = cleanText(meta.colorCode);
   const widthCm = cleanOptionalPositive(meta.widthCm);
@@ -2750,7 +2751,7 @@ export interface ReceiveRollInput {
   unitCostPerMeter?: number | null; currency?: string | null; note?: string | null;
 }
 export async function receiveFabricRoll(client: PoolClient, companyId: string, userId: string | null, p: ReceiveRollInput): Promise<{ rollId: string; barcode: string; itemId: string }> {
-  const materialName = cleanText(p.materialName), designCode = cleanText(p.designCode), colorName = cleanText(p.colorName), colorCode = cleanText(p.colorCode);
+  const materialName = cleanText(p.materialName), designCode = await resolveMaterialCode(client, companyId, materialName, cleanText(p.designCode)), colorName = cleanText(p.colorName), colorCode = cleanText(p.colorCode);
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: p.warehouseId, requested: p.fabricStage, confirmMismatch: p.confirmStageMismatch === true })).stage;
   const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode, stage);
   const colorId = await findOrCreateColor(client, companyId, colorName, colorCode, itemId);

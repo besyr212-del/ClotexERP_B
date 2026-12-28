@@ -3,7 +3,7 @@ import { commercialItemCode } from '../utils/commercialItemCode.js';
 import { checkCategoryNode } from './fabricCategoryGuard.js';
 import { resolveNodeStages, type Stage } from './fabricCategoryStage.js';
 import { isNoCommercialCode } from '../utils/colorIdentity.js';
-import { rollBarcodesAmong } from '../utils/rollBarcodeAsCode.js';
+import { rollBarcodeOwners, sameMaterialName } from '../utils/rollBarcodeAsCode.js';
 
 type Cat = { id: string; parent_id: string | null; code: string; name: string; is_active: boolean };
 const norm = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -73,15 +73,16 @@ export async function syncCategoriesFromMaterials(client: PoolClient, companyId:
         WHERE fi.company_id=$1 AND fi.is_active)
      SELECT item_name,internal_code,supplier_code,color_name,color_code,stage FROM src ORDER BY item_name,color_name`, [companyId])).rows;
 
-  // باركود توب محفوظ خطأً ككود خامة ليس دساناً: لا يُنشأ له تصنيف
-  const rollBarcodes = await rollBarcodesAmong(client, companyId, rows.map((x) => commercialItemCode(x.internal_code, x.supplier_code)));
+  // باركود توب من الخامة نفسها محفوظ خطأً ككودها ليس دساناً: لا يُنشأ له تصنيف
+  const barcodeOwners = await rollBarcodeOwners(client, companyId, rows.map((x) => commercialItemCode(x.internal_code, x.supplier_code)));
 
   const seenM = new Set<string>(), seenC = new Set<string>();
   for (const row of rows) {
     const itemName = safeText(row.item_name);
     if (!itemName) continue;
     const dsan = commercialItemCode(row.internal_code, row.supplier_code);
-    if (!dsan || rollBarcodes.has(dsan)) { counters.skippedNoCommercialCode++; continue; }
+    const owner = barcodeOwners.get(dsan);
+    if (!dsan || (owner && sameMaterialName(owner.name, itemName))) { counters.skippedNoCommercialCode++; continue; }
     const mk = `${norm(itemName)}::${norm(dsan)}`;
     if (!seenM.has(mk)) { seenM.add(mk); counters.scannedMaterials++; }
     const stage: Stage | null = row.stage === 'RAW' || row.stage === 'FINISHED' ? row.stage : null;
