@@ -879,12 +879,18 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [treeStage]);
   const treeStageRef = useRef(treeStage); treeStageRef.current = treeStage;
-  // خامة أو لون أُضيف من شاشة أخرى يظهر هنا بلا تحديث الصفحة؛ الاختيار الحالي يبقى، والشجرة التي لم تتغيّر لا تعيد أي حساب
+  const pickedIdsRef = useRef<string[]>([]); pickedIdsRef.current = [catL1Id, catL2Id, catL3Id, catL4Id];
+  // خامة أو لون أُضيف من شاشة أخرى يظهر هنا بلا تحديث الصفحة؛ الاختيار الحالي يبقى، والشجرة التي لم تتغيّر لا تعيد أي حساب.
+  // المسودة تحفظ معرّفات العقد وتقرأ أسماءها من هذه الشجرة عند الحفظ: لو اختفت عقدة مستعملة (حذف/دمج/إيقاف) تبقى الشجرة السابقة كي لا يُحفظ توب بلا لون
   useLiveRefresh(['inventory'], () => {
     if (!getApiBaseUrl() || !getStoredToken()) return;
     void getCategoryTree(treeStage).then((tr) => {
       if (treeStageRef.current !== treeStage) return;
-      setCategoryApiTree((prev) => (JSON.stringify(prev) === JSON.stringify(tr) ? prev : tr));
+      const used = [...pickedIdsRef.current, ...draftRollsRef.current.flatMap((d) => [d.catL1Id, d.catL2Id, d.catL3Id, d.catL4Id])];
+      setCategoryApiTree((prev) => {
+        const lost = used.some((nodeId) => nodeId && findCategoryById(prev, nodeId) && !findCategoryById(tr, nodeId));
+        return lost || JSON.stringify(prev) === JSON.stringify(tr) ? prev : tr;
+      });
     }).catch(() => undefined);
   }, 30_000);
 

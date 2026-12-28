@@ -104,12 +104,13 @@ export function useLiveRefresh(topics: string[], cb: () => void, minGapMs = 6000
 /**
  * لشاشة أو نافذة تفصيل فيها حقول يعيد الجلب كتابتها: ما كتبه المستخدم ولم يحفظه لا يُمسّ.
  * يتوقف التحديث الحي من أول كتابة حتى يحفظ المستخدم من الشاشة نفسها (وعندها تجلب الشاشة بياناتها بنفسها).
+ * تُعيد دالة تُستدعى حين يتغيّر النموذج بزر لا بكتابة (إضافة سطر أو حذفه).
  */
-export function useLiveRefreshUnlessEditing(topics: string[], cb: () => void) {
-  useLive(topics, cb, 6000, true);
+export function useLiveRefreshUnlessEditing(topics: string[], cb: () => void): () => void {
+  return useLive(topics, cb, 6000, true);
 }
 
-function useLive(topics: string[], cb: () => void, minGapMs: number, holdWhileEditing: boolean) {
+function useLive(topics: string[], cb: () => void, minGapMs: number, holdWhileEditing: boolean): () => void {
   const cbRef = useRef(cb); cbRef.current = cb;
   const key = topics.join(',');
   // تبويب عمل مخفي لا يجلب شيئاً؛ يُحدَّث مرة واحدة عند العودة إليه إن فاته تغيير
@@ -150,4 +151,5 @@ function useLive(topics: string[], cb: () => void, minGapMs: number, holdWhileEd
     return () => { window.removeEventListener('clotex:live', h); window.clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, minGapMs]);
+  return useRef(() => { editing.current = true; }).current;
 }
