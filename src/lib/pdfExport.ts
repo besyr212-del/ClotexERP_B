@@ -1055,7 +1055,7 @@ export function renderSupplierAccountStatementPdfHtml(data: {
     partyKind: 'supplier',
     serviceInvoices: data.serviceInvoices,
     viewMode: data.viewMode,
-    title: `${t('accountStatement.supplierAccountStatementWithMovements')}${data.viewMode === 'detail' ? ' — عرض تفصيلي' : ''}`,
+    title: `${t('fabricStatement.supplierAccountStatement')}${data.viewMode === 'detail' ? ' — عرض تفصيلي' : ''}`,
     subtitle: BRAND.descriptionAr,
     partyLabel: t('fabricStatement.supplierLabel'),
     partyName: data.supplierCompany,
