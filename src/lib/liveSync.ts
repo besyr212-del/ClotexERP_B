@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { halfKey } from './workspace/sideHalf';
 import { useWorkspaceTabActive } from './workspace/tabContext';
+import { topicsForWrite } from './liveTopics';
 import { apiFetch, getApiBaseUrl, getStoredToken } from './api/client';
 
 /**
@@ -71,6 +72,12 @@ export function startLiveSync() {
     // القائد: من يحصل على القفل يبقى ممسكاً به ما دام تبويبه مفتوحاً؛ إن أُغلق يتولى تبويب آخر
     void navigator.locks.request('clotex-live-leader', () => new Promise<void>(() => { leader = true; void connect(() => leader); }));
   } else { leader = true; void connect(() => leader); }
+  // كتابة ناجحة من هذه النافذة تصل لتبويباتها ولنوافذ المتصفح نفسه مباشرة: لا تنتظر البثّ (قد يكون منقطعاً أو بلغ المستخدم حدّ الاتصالات)
+  window.addEventListener('clotex:api-write', (e) => {
+    const d = (e as CustomEvent<{ ok: boolean; path: string; method: string }>).detail;
+    const topics = d?.ok ? topicsForWrite(d.method, d.path) : [];
+    if (topics.length) announce(topics, [WINDOW_ID]);
+  });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && dirty.size) { const t = [...dirty]; dirty.clear(); deliver(t); }
   });
