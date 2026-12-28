@@ -1,3 +1,4 @@
+import { warehouseAllowed, WAREHOUSE_FORBIDDEN_MSG } from '../services/warehouseAccess.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 import { z } from 'zod';
@@ -76,6 +77,9 @@ export const stockImportRoutes: FastifyPluginAsync = async (app) => {
       const first = parsed.error.issues[0];
       return sendError(reply, 400, first?.message || 'بيانات الاستيراد غير صالحة', 'VALIDATION');
     }
+
+    // من له مستودعات محددة يختار أحدها صراحة، فلا تُستورد أتواب إلى المستودع الافتراضي خارج صلاحيته
+    if (!warehouseAllowed(req.user!.warehouseIds, parsed.data.warehouseId)) return sendError(reply, 403, WAREHOUSE_FORBIDDEN_MSG, 'FORBIDDEN');
 
     try {
       const started = await startStockImportBatch({

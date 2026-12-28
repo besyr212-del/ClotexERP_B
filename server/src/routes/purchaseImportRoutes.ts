@@ -1,3 +1,5 @@
+import { bodyWarehouseGuard } from '../middleware/warehouseScopeGuard.js';
+import { warehouseAllowed, WAREHOUSE_FORBIDDEN_MSG } from '../services/warehouseAccess.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { resolveEntryStage } from '../utils/fabricStageResolve.js';
 import { z } from 'zod';
@@ -495,7 +497,7 @@ async function validateAndMatchRow(
 export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
 
   // ── A. Preview upload ─────────────────────────────────────────────────────
-  app.post('/preview', { preHandler: authenticateRequest }, async (req, reply) => {
+  app.post('/preview', { preHandler: [authenticateRequest, bodyWarehouseGuard('warehouseId')] }, async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
     const parsed = previewSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -951,6 +953,7 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
     );
     if (!batchRow.rows.length) return sendError(reply, 404, 'الدفعة غير موجودة', 'NOT_FOUND');
     const batch = batchRow.rows[0];
+    if (!warehouseAllowed(req.user!.warehouseIds, batch.warehouse_id)) return sendError(reply, 403, WAREHOUSE_FORBIDDEN_MSG, 'FORBIDDEN');
 
     if (batch.status === 'CONFIRMED') return sendError(reply, 409, 'الدفعة مؤكَّدة مسبقاً.', 'ALREADY_CONFIRMED');
     if (batch.status === 'CANCELLED') return sendError(reply, 400, 'الدفعة ملغاة ولا يمكن تأكيدها.', 'CANCELLED');

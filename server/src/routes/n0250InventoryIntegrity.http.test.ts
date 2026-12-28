@@ -162,6 +162,12 @@ test('N-0250: atomic batch intake, weight integrity (cut & partial return), wast
     const outside = await postBatch(limited, good, { ...good, barcode: `REF2-${tag}`, warehouseId: otherWh });
     assert.equal(outside.statusCode, 403, outside.body);
     assert.match(outside.body, /غير مخصّص لحسابك/);
+    // والاستيراد من Excel كذلك: بلا مستودع محدد لا يُستورد إلى الافتراضي
+    for (const warehouseId of [otherWh, undefined]) {
+      const res = await app.inject({ method: 'POST', url: '/api/inventory/stock-import', headers: limited, payload: { warehouseId, rows: [{ itemName: 'REF', quantity: 1 }] } });
+      assert.equal(res.statusCode, 403, res.body);
+      assert.match(res.body, /غير مخصّص لحسابك/);
+    }
     assert.equal((await pool.query('SELECT count(*)::int AS c FROM fabric_rolls WHERE company_id=$1 AND barcode LIKE $2', [companyId, `REF%${tag}`])).rows[0].c, 0);
 
     const cutRollId = okBatch.json().data[0].id as string;
