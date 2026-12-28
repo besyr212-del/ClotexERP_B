@@ -19,7 +19,7 @@ test('editing a confirmed purchase matched to an external job keeps the match in
     await db.query(`SET LOCAL search_path TO ${schema},public`);
     const dir = new URL('../db/migrations/', import.meta.url);
     for (const f of (await readdir(dir)).filter((x) => x.endsWith('.sql')).sort()) await db.query(await readFile(new URL(f, dir), 'utf8'));
-    const { createPurchaseInvoice, confirmPurchaseInvoice, updatePurchaseInvoiceConfirmed, updatePurchaseInvoiceDraft } = await import('./purchaseInvoiceService.js');
+    const { createPurchaseInvoice, confirmPurchaseInvoice, updatePurchaseInvoiceConfirmed, updatePurchaseInvoiceDraft, voidPurchaseInvoice } = await import('./purchaseInvoiceService.js');
     const client = db as unknown as import('pg').PoolClient;
     const q = async (s: string, p: unknown[] = []) => (await db.query(s, p)).rows;
     const co = randomUUID(), user = randomUUID(), sup = randomUUID(), wh = randomUUID(), item = randomUUID(), sentRoll = randomUUID();
@@ -70,6 +70,16 @@ test('editing a confirmed purchase matched to an external job keeps the match in
     await updatePurchaseInvoiceConfirmed(client, co, user, inv.id, body(20));
     assert.deepEqual(await matched(), [20, 0], 'النقص يعيد الفرق للإرسالية');
     assert.equal(await rows(), 20);
+
+    // إلغاء فاتورة مطابَقة يعيد كميتها مفتوحة على الإرسالية ولا يمس مطابقات غيرها
+    const voided = await createPurchaseInvoice(client, co, user, { ...body(15), invoiceNo: 'v', lines: [{ ...body(15).lines[0], fabricRollId: undefined }], confirm: false } as never);
+    await confirmPurchaseInvoice(client, co, user, voided.id);
+    assert.deepEqual(await matched(), [20, 15]);
+    await voidPurchaseInvoice(client, co, user, voided.id);
+    assert.deepEqual(await matched(), [20, 0]);
+    assert.equal((await q('SELECT 1 FROM external_job_line_matches WHERE purchase_invoice_id=$1', [voided.id])).length, 0);
+    assert.equal(await rows(), 20);
+    assert.equal((await books()).diff, 0);
 
     // تعديل المسودة يفك أي مطابقة قائمة ولا ينشئ جديدة
     const draft = await createPurchaseInvoice(client, co, user, { ...body(10), invoiceNo: 'y', lines: [{ ...body(10).lines[0], fabricRollId: undefined }], confirm: false } as never);

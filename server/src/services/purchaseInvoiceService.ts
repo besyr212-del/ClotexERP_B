@@ -2507,6 +2507,9 @@ export async function voidPurchaseInvoice(
     await client.query(`UPDATE purchase_receipts SET status='CANCELLED' WHERE id=$1 AND company_id=$2`, [rec.id, companyId]);
   }
 
+  // الكمية المطابَقة تعود مفتوحة على إرسالية المصنعية، وإلا بقيت محسوبة لفاتورة ملغاة
+  await releasePurchaseInvoiceMatches(client, companyId, invoiceId);
+
   const rollIds = await collectPurchaseInvoiceRollIds(client, companyId, invoiceId, invoiceNo);
   for (const rollId of rollIds) {
     await deactivatePurchaseInvoiceRoll(

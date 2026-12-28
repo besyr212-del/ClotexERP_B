@@ -143,6 +143,27 @@ test('N-0250: atomic batch intake, weight integrity (cut & partial return), wast
     assert.equal(itemStage.rows[0].fabric_stage, 'RAW');
     assert.equal(itemStage.rows[0].supplier_code, 'DOT-QA-RAW-D1');
 
+    // الدفعة تطبّق قيود الإدخال المفرد: مراجع الفرع نفسه، ومستودعات المستخدم المسموحة فقط
+    const otherCo = crypto.randomUUID(), foreignSupplier = crypto.randomUUID(), foreignColor = crypto.randomUUID(), otherWh = crypto.randomUUID(), limitedUser = crypto.randomUUID();
+    await pool.query(`INSERT INTO companies (id, code, name, is_active) VALUES ($1,$2,'N0250 Other',true)`, [otherCo, `N250O-${tag}`]);
+    await pool.query(`INSERT INTO suppliers (id, company_id, code, name) VALUES ($1,$2,'S1','Foreign')`, [foreignSupplier, otherCo]);
+    await pool.query(`INSERT INTO fabric_colors (id, company_id, name_ar) VALUES ($1,$2,'أحمر')`, [foreignColor, otherCo]);
+    await pool.query(`INSERT INTO warehouses (id, company_id, code, name, type, fabric_stage, is_active) VALUES ($1,$2,$3,'Other WH','RAW','RAW',true)`, [otherWh, companyId, `OTH-${tag}`]);
+    await pool.query(`INSERT INTO users (id, company_id, username, full_name, password_hash, role, is_active) VALUES ($1,$2,$3,'Limited','x','warehouse',true)`, [limitedUser, companyId, `n250l_${tag}`]);
+    await pool.query('INSERT INTO user_warehouses (user_id, company_id, warehouse_id) VALUES ($1,$2,$3)', [limitedUser, companyId, rawWhId]);
+    const postBatch = (auth: Record<string, string>, ...rolls: Array<Record<string, unknown>>) => app.inject({ method: 'POST', url: '/api/inventory/rolls/batch', headers: auth, payload: { rolls } });
+    const good = { itemId, warehouseId: rawWhId, lengthM: 10, barcode: `REF-${tag}` };
+    for (const ref of [{ supplierId: foreignSupplier }, { colorId: foreignColor }]) {
+      const res = await postBatch(headers, good, { ...good, barcode: `REF2-${tag}`, ...ref });
+      assert.equal(res.statusCode, 404, res.body);
+      assert.match(res.body, /السطر 2/);
+    }
+    const limited = { authorization: `Bearer ${signAuthToken({ sub: limitedUser, companyId, username: `n250l_${tag}`, role: 'warehouse', permissions: ['inventory.*'] })}` };
+    const outside = await postBatch(limited, good, { ...good, barcode: `REF2-${tag}`, warehouseId: otherWh });
+    assert.equal(outside.statusCode, 403, outside.body);
+    assert.match(outside.body, /غير مخصّص لحسابك/);
+    assert.equal((await pool.query('SELECT count(*)::int AS c FROM fabric_rolls WHERE company_id=$1 AND barcode LIKE $2', [companyId, `REF%${tag}`])).rows[0].c, 0);
+
     const cutRollId = okBatch.json().data[0].id as string;
     const wasteRollId = okBatch.json().data[1].id as string;
 
