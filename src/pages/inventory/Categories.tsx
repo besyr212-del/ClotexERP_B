@@ -885,8 +885,18 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
                             {col.level <= 1 ? chipFor(node.id) : null}
                           </div>
                           <div className="flex items-center gap-1">
+                            {isSelected && has('taxonomy.edit') && (
+                              <button
+                                type="button"
+                                data-testid="edit-selected-node"
+                                onClick={(e) => { e.stopPropagation(); openEdit(node); }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1 text-xs font-bold text-indigo-700 transition hover:bg-indigo-50"
+                              >
+                                <Pencil className="w-3.5 h-3.5" /> {t('editTitle')}
+                              </button>
+                            )}
                             {!isSelected && (
-                              <div className="flex opacity-0 group-hover:opacity-100 transition-all">
+                              <div className="flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-all">
                                 {has('taxonomy.edit') && (
                                 <button
                                   type="button"

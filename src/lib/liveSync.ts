@@ -6,7 +6,7 @@ import { apiFetch, getApiBaseUrl, getStoredToken } from './api/client';
 /**
  * التحديث الحيّ بين النوافذ والأجهزة: اتصال SSE واحد لكل تبويب. الخادم يبثّ «مواضيع تغيّرت» فقط (بلا بيانات)،
  * وكل شاشة تعيد جلب ما تعرضه بطلباتها المعتادة (صلاحيات وعزل فرع محفوظان). لا يُعاد جلب أي شيء لتبويب مخفي حتى يظهر،
- * وأحداث النافذة نفسها لا تُعاد عليها. الحقول قيد الإدخال لا تُمسّ: الشاشات تحدّث القوائم/القراءات لا النماذج.
+ * وأحداث النافذة نفسها لا تُعاد على الشاشة الظاهرة (حدّثت نفسها) لكنها تصل لتبويبات العمل الأخرى فيها. الحقول قيد الإدخال لا تُمسّ: الشاشات تحدّث القوائم/القراءات لا النماذج.
  */
 export const WINDOW_ID: string = (() => {
   const key = halfKey('clotex.windowId');
@@ -27,9 +27,9 @@ const dirty = new Set<string>();
 const chan: BroadcastChannel | null = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('clotex-live') : null;
 
 function deliver(topics: string[], sources?: string[]) {
-  if (sources?.length === 1 && sources[0] === WINDOW_ID) return;           // أجرت هذه النافذة العملية وحدّثت نفسها
-  if (document.hidden) { topics.forEach((x) => dirty.add(x)); return; }   // التبويب المخفي لا يجلب شيئاً حتى يظهر
-  window.dispatchEvent(new CustomEvent('clotex:live', { detail: { topics } }));
+  const own = sources?.length === 1 && sources[0] === WINDOW_ID;           // أجرت هذه النافذة العملية وحدّثت شاشتها الظاهرة
+  if (document.hidden && !own) { topics.forEach((x) => dirty.add(x)); return; }   // التبويب المخفي لا يجلب شيئاً حتى يظهر
+  window.dispatchEvent(new CustomEvent('clotex:live', { detail: { topics, own } }));
 }
 chan?.addEventListener('message', (e) => { const d = e.data as { topics?: string[]; sources?: string[] }; if (d?.topics) deliver(d.topics, d.sources); });
 
@@ -93,6 +93,9 @@ export function startLiveSync() {
   });
 }
 
+/** يصل حدث العملية بعدها بلحظات؛ خلالها قد يكون المستخدم انتقل إلى تبويب آخر في النافذة نفسها. */
+const OWN_CHANGE_WINDOW_MS = 10_000;
+
 /** تُعيد استدعاء cb عند تغيّر أي موضوع من topics (مع حدّ أدنى بين استدعاءين كي لا تتراكم الطلبات). */
 export function useLiveRefresh(topics: string[], cb: () => void, minGapMs = 6000) {
   const cbRef = useRef(cb); cbRef.current = cb;
@@ -101,16 +104,23 @@ export function useLiveRefresh(topics: string[], cb: () => void, minGapMs = 6000
   const active = useWorkspaceTabActive();
   const activeRef = useRef(active); activeRef.current = active;
   const missed = useRef(false);
+  /** متى عاد المستخدم إلى هذا التبويب (0 = لم يغادره منذ فتحه). */
+  const activatedAt = useRef(0);
+  const wasActive = useRef(active);
   useEffect(() => {
+    if (active && !wasActive.current) activatedAt.current = Date.now();
+    wasActive.current = active;
     if (!active || !missed.current) return;
     missed.current = false; cbRef.current();
   }, [active]);
   useEffect(() => {
     let last = 0; let timer: number | undefined;
     const h = (e: Event) => {
-      const got = (e as CustomEvent<{ topics: string[] }>).detail.topics;
+      const { topics: got, own } = (e as CustomEvent<{ topics: string[]; own?: boolean }>).detail;
       if (!got.includes('*') && !got.some((t) => topics.includes(t))) return;
       if (!activeRef.current) { missed.current = true; return; }
+      // عملية من هذه النافذة: الشاشة التي نفّذتها حدّثت نفسها، إلا إذا انتقل إليها المستخدم للتو بعد الحفظ في تبويب آخر
+      if (own && Date.now() - activatedAt.current > OWN_CHANGE_WINDOW_MS) return;
       if (timer !== undefined) return;                                   // جلب مجدول بالفعل: الأحداث الإضافية تُدمج فيه
       // أول حدث بعد هدوء: بعد 0.3–1.5ث عشوائياً (لا تتزامن عشرات الشاشات)، وما بعده لا يتجاوز مرة كل minGapMs
       const wait = Math.max(300 + Math.random() * 1200, last + minGapMs - Date.now());
