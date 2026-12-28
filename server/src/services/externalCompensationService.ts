@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { postExternalCompensationToGl, reverseExternalCompensationGl } from './glPostingService.js';
+import { todayYmd } from '../utils/businessDate.js';
 
 /**
  * تعويض مصبغة عن قماش تالف (كلياً أو جزئياً): تُقترح القيمة يدوياً (بقيمة التكلفة أو بقيمة متفق عليها) ولا يُحتسب شيء تلقائياً.
@@ -107,7 +108,7 @@ export async function approveCompensation(db: Db, companyId: string, userId: str
     await db.query(`INSERT INTO inventory_movements(company_id, roll_id, movement_type, old_status, new_status, reference_type, reference_id, reference_no, notes, created_by_user_id)
                     VALUES ($1,$2,$3,$4,$5,'EXTERNAL_COMPENSATION',$6,$7,$8,$9)`, [companyId, r.id, d === 'SCRAP' ? 'DAMAGE' : 'STATUS_CHANGE', r.status, target, id, c.comp_no, `تعويض ${c.comp_no}: ${DISP_NOTE[d]}`, userId]);
   }
-  await postExternalCompensationToGl(db, { companyId, compensationId: c.id, compNo: c.comp_no, entryDate: new Date().toISOString().slice(0, 10), supplierId: c.supplier_id, amount: Number(c.amount), currencyCode: c.currency_code, userId });
+  await postExternalCompensationToGl(db, { companyId, compensationId: c.id, compNo: c.comp_no, entryDate: todayYmd(), supplierId: c.supplier_id, amount: Number(c.amount), currencyCode: c.currency_code, userId });
   await db.query(`UPDATE external_job_compensations SET status='APPROVED', decided_by=$3, decided_at=now(), decision_note=$4 WHERE id=$1 AND company_id=$2`, [id, companyId, userId, note?.trim() || null]);
 }
 /** فك حجز الفحص الذي وضعه هذا التعويض (قرار الفحص: يعود التوب متاحاً للبيع/الصرف). */

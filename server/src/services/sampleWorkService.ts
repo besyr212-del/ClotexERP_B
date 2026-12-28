@@ -1,8 +1,9 @@
 import type { PoolClient } from 'pg';
 import type { JwtPayload } from '../middleware/auth.js';
+import { todayYmd } from '../utils/businessDate.js';
 
 const fail = (message: string, code = 'VALIDATION'): never => { throw Object.assign(new Error(message), { code }); };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayYmd();
 
 const ev = (db: PoolClient, u: JwtPayload, sampleId: string, type: string, note?: string | null, details: unknown = {}) =>
   db.query(`INSERT INTO sample_events(company_id,sample_id,event_type,note,details,user_id) VALUES($1,$2,$3,$4,$5::jsonb,$6)`, [u.companyId, sampleId, type, note ?? null, JSON.stringify(details), u.sub]);

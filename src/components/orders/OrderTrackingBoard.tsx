@@ -21,6 +21,7 @@ import {
   SOURCE_METHOD_LABELS, PRIORITY_LABELS, STAGE_LABELS, TRACKING_PRIORITIES, TRACKING_STAGES, fetchOrderLineTrackingLog, fetchOrderTracking,
   updateOrderLineTracking, closeLineRemainder, createReservationRequest, type TrackingFilters, type TrackingPriority, type TrackingRow, type TrackingStage,
 } from '../../lib/api/orderTrackingApi';
+import { todayYmd } from '../../lib/businessDate';
 
 type ExportCol = { key: string; label: string; get: (r: TrackingRow) => string | number };
 const EXPORT_COLS: ExportCol[] = [
@@ -278,7 +279,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
               <button type="button" data-testid="export-xlsx" className="rounded-lg bg-emerald-600 px-3 py-2 text-white" onClick={() => {
                 const use = EXPORT_COLS.filter((c) => cols.includes(c.key)); const data = (selected.size ? rows.filter((r) => selected.has(r.lineId)) : rows);
                 const ws = XLSX.utils.aoa_to_sheet([use.map((c) => tx(c.label)), ...data.map((r) => use.map((c) => c.get(r)))]);
-                const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, tx('متابعة')); XLSX.writeFile(wb, `order-tracking-${new Date().toISOString().slice(0, 10)}.xlsx`);
+                const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, tx('متابعة')); XLSX.writeFile(wb, `order-tracking-${todayYmd()}.xlsx`);
               }}>Excel</button>
               <button type="button" className="flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-2 text-white" onClick={() => {
                 const use = EXPORT_COLS.filter((c) => cols.includes(c.key)); const data = (selected.size ? rows.filter((r) => selected.has(r.lineId)) : rows);
@@ -417,7 +418,7 @@ const DeliverySection: React.FC<{ row: TrackingRow; onChanged: () => void }> = (
   const { ask, dialog } = usePromptDialog();
   const [list, setList] = useState<LineDelivery[]>([]);
   const [qty, setQty] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(todayYmd());
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const reload = useCallback(() => { fetchLineDeliveries(row.lineId).then(setList).catch(() => undefined); }, [row.lineId]);

@@ -18,6 +18,7 @@ import {
   redactRowForNonFinancialViewer,
   resolvePartyAuditTargetPath,
 } from './partyAuditLogService.js';
+import { todayYmd } from '../utils/businessDate.js';
 
 const FIN_TYPES_SQL_LIST = [
   'OPENING_BALANCE_POSTED',
@@ -172,7 +173,7 @@ export function resolveUtcDateBounds(filters: PartyAuditQueryFilters): {
   fromTs: string | null;
   toExclusiveTs: string | null;
 } {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmd();
   let fromYmd: string | null = null;
   let toYmd: string | null = null;
 

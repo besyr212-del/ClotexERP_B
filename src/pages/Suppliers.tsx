@@ -27,6 +27,7 @@ import {
   updateSupplier,
 } from '../lib/api/suppliersApi';
 import { focusNextFormControl } from '../lib/forms/enterNavigation';
+import { todayYmd } from '../lib/businessDate';
 
 const emptyForm = (): SupplierPayload => ({
   name: '', code: '', phone: '', email: '', address: '', country: '', notes: '',
@@ -153,7 +154,7 @@ export const Suppliers = () => {
     }));
     const XLSX = await import('xlsx');
     const ws = XLSX.utils.json_to_sheet(rows); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'الموردون');
-    XLSX.writeFile(wb, `suppliers-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(wb, `suppliers-${todayYmd()}.xlsx`);
   };
 
   return (

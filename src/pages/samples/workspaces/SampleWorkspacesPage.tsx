@@ -14,6 +14,7 @@ import {
   DECISION_LABELS, PRIORITY_AR, STAGE_AR, TASK_STATE_AR, approveStudyApi, completeTaskApi, getAccess, getInbox, getKpiRows, getOverview, getWhereabouts, type WhereaboutsRow, getQueue, listDecisionsApi, listStudiesApi, markNoticeRead,
   previewPricing, recordDecisionApi, repriceStudyApi, returnToTechApi, saveStudyApi, type Decision, type Kpi, type KpiRow, type Notice, type QueueRow, type QueueWs, type Study, type WorkspaceKey,
 } from '../../../lib/api/sampleWorkApi';
+import { todayYmd } from '../../../lib/businessDate';
 
 const inputCls = 'w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm';
 const msg = (e: unknown) => (e instanceof Error ? e.message : 'تعذر التنفيذ');
@@ -159,7 +160,7 @@ const DecisionDialog: React.FC<{ row: QueueRow; onClose: () => void; onDone: () 
 const TrialDialog: React.FC<{ row: QueueRow; onClose: () => void; onDone: () => void }> = ({ row, onClose, onDone }) => {
   const { showToast } = useToast();
   const [result, setResult] = useState<'SUCCESS' | 'NEEDS_CHANGES' | 'FAILED' | ''>(''); const [note, setNote] = useState('');
-  const [startedAt, setStartedAt] = useState(''); const [actualDate, setActualDate] = useState(new Date().toISOString().slice(0, 10));
+  const [startedAt, setStartedAt] = useState(''); const [actualDate, setActualDate] = useState(todayYmd());
   const [qty, setQty] = useState(''); const [unit, setUnit] = useState('m'); const [spec, setSpec] = useState(''); const [busy, setBusy] = useState(false);
   const needNote = result !== '' && result !== 'SUCCESS';
   const submit = async () => {

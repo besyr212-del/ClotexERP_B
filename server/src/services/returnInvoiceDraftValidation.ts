@@ -3,7 +3,7 @@ import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 import { z } from 'zod';
-import { getSourcePurchaseInvoiceForReturn, getSourceSalesInvoiceForReturn } from './returnInvoiceEligibilityService.js';
+import { getSourcePurchaseInvoiceForReturn, purchaseReturnBlock, getSourceSalesInvoiceForReturn } from './returnInvoiceEligibilityService.js';
 import { assertQtyWithinAvailable, returnQtyToMeters } from './returnInvoiceQtyHelpers.js';
 import type { ReturnLineStockInput } from './returnInvoiceStockService.js';
 import { validateReturnStockLineCoverage } from './returnInvoiceStockService.js';
@@ -314,6 +314,7 @@ export async function validateAndBuildReturnDraft(
         if (!desc?.trim()) desc = srcLn.description || 'بند مرتجع';
         if (String(srcLn.unit) === 'kg') unitOut = 'kg';
 
+        if (srcLn.blocked_status) throw purchaseReturnBlock(srcLn.barcode, srcLn.blocked_status);
         const reqM = returnQtyToMeters(ln.quantity, unitOut);
         assertQtyWithinAvailable(reqM, srcLn.available_meters, `سطر ${srcLn.line_no}`);
       }

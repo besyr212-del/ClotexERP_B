@@ -1,5 +1,7 @@
 import type { PoolClient } from 'pg';
 import { quantityToMeters } from './salesInvoiceService.js';
+import { purchaseReturnBlock } from './returnInvoiceEligibilityService.js';
+import { getRollReservation } from './rollReservationService.js';
 
 const EPS = 1e-4;
 
@@ -207,11 +209,9 @@ export async function applyReturnInvoiceInventory(
         ],
       );
     } else {
-      if (curStatus !== 'AVAILABLE' && curStatus !== 'RESERVED') {
-        throw Object.assign(
-          new Error(`التوب ${roll.barcode} غير متاح لمرتجع مشتريات (الحالة: ${curStatus})`),
-          { code: 'INVALID_STOCK' },
-        );
+      if (curStatus !== 'AVAILABLE') {
+        const holder = curStatus === 'RESERVED' ? await getRollReservation(client, input.companyId, ln.fabricRollId) : null;
+        throw purchaseReturnBlock(roll.barcode, curStatus, holder?.reference_no);
       }
       if (qtyM > curLen + EPS) {
         throw Object.assign(new Error(`كمية المرتجع أكبر من رصيد المتر على التوب ${roll.barcode}`), {

@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import type { JwtPayload } from '../middleware/auth.js';
 import { ev, perms } from './sampleFlowService.js';
 import { updateVersion } from './sampleService.js';
+import { todayYmd } from '../utils/businessDate.js';
 
 const fail = (message: string, code = 'VALIDATION'): never => { throw Object.assign(new Error(message), { code }); };
 const isAdm = (u: JwtPayload) => u.role === 'admin';
@@ -88,5 +89,5 @@ export async function profitabilityXlsx(db: PoolClient, u: JwtPayload, f: Profit
   const data = r.rows.map((x) => [x.sample_no, x.material_name, x.customer_name, x.cost_basis === 'RAW' ? 'خام' : 'نهائي', Number(x.cost_amount ?? 0), x.cost_currency, Number(x.sell_price ?? 0), x.sell_currency, Number(x.profit_amount ?? 0), x.effective_margin_pct == null ? null : Number(x.effective_margin_pct), x.approved_at ? new Date(x.approved_at).toISOString().slice(0, 10) : '']);
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...data]), 'الربحية');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['العملة', 'عدد العينات', 'إجمالي البيع', 'إجمالي الربح', 'الهامش %'], ...r.totals.map((t) => [t.currency, t.samples, t.sell, t.profit, t.marginPct])]), 'الإجماليات');
-  return { buffer: XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer, fileName: `samples-profitability-${new Date().toISOString().slice(0, 10)}.xlsx` };
+  return { buffer: XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer, fileName: `samples-profitability-${todayYmd()}.xlsx` };
 }

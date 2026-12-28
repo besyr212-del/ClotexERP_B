@@ -19,6 +19,7 @@ import { ApiRequestError } from '../../lib/api/client';
 import { SUPPORTED_CURRENCIES } from '../../lib/currency';
 import { DateInput } from '../common/DateInput';
 import { useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
+import { todayYmd, toYmd } from '../../lib/businessDate';
 
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 const r3 = (n: number) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -101,7 +102,7 @@ export const ExternalBillingAddServiceModal: React.FC<Props> = ({ open, jobId, b
   const [targetInvoiceId, setTargetInvoiceId] = useState('');
   const [parentInvoiceId, setParentInvoiceId] = useState('');
   const [suppNo, setSuppNo] = useState('');
-  const [suppDate, setSuppDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [suppDate, setSuppDate] = useState(() => todayYmd());
   const [ackUnknown, setAckUnknown] = useState(false);
   const [ackOpening, setAckOpening] = useState(false);
   const [preview, setPreview] = useState<AddServicePreviewResult | null>(null);
@@ -114,13 +115,15 @@ export const ExternalBillingAddServiceModal: React.FC<Props> = ({ open, jobId, b
     setScopeType('DOC'); setItemIds(new Set()); setColorIds(new Set()); setIncludeNoColor(false); setRollIds(new Set());
     setBarcodeInput(''); setBarcodeErr(''); setRollFilter('');
     setQtyOverride(''); setOverrideReason(''); setUnitPrice(''); setSaveAsSupplierPrice(false); setReason('');
-    setMode('PENDING_LINE'); setSoldPolicy('EXPENSE'); setSuppNo(''); setSuppDate(new Date().toISOString().slice(0, 10));
+    setMode('PENDING_LINE'); setSoldPolicy('EXPENSE'); setSuppNo(''); setSuppDate(todayYmd());
     setAckUnknown(false); setAckOpening(false); setRequestId(crypto.randomUUID());
     setCurrencyCode(branch.currency || 'USD');
 
     void getBillingDocumentContextApi(jobId, batchId ?? null)
       .then((data) => {
         setCtx(data);
+        // تاريخ الفاتورة التكميلية المقترح = تاريخ الاستلام.
+        setSuppDate(toYmd(data.document.receivedAt) || todayYmd());
         setPricingUnit(data.document.qtyUnit === 'KG' ? 'KG' : 'METER');
         const invs = data.document.postedInvoices;
         if (invs.length) {

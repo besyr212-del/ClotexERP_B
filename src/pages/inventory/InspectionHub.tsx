@@ -14,8 +14,9 @@ import { useDateSort } from '../../lib/useDateSort';
 import { DateSortToggle } from '../../components/common/DateSortToggle';
 import { renderInspectionReceiptHtml, renderInspectionSendHtml } from '../../lib/printing/renderStockInspectionDocs';
 import { useScreenState } from '../../lib/navState';
+import { todayYmd } from '../../lib/businessDate';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayYmd();
 const num = (s: string) => (s.trim() === '' ? undefined : Number(s));
 const msg = (e: unknown) => (e instanceof Error ? e.message : 'تعذّر تنفيذ العملية');
 const STATUS_AR: Record<string, string> = { SENT: 'مُرسل', IN_PROGRESS: 'قيد الفحص', CLOSED: 'مغلق', VOID: 'ملغى', DRAFT: 'مسودة', SUBMITTED: 'مرفوع للاعتماد', RETURNED: 'معاد للتصحيح', APPROVED: 'معتمد', RECEIVED: 'مستلم', INSPECTED: 'مفحوص', IN_RECEIPT: 'ضمن إيصال', CANCELLED: 'ملغى' };

@@ -11,8 +11,9 @@ import { bulkLookupRolls, type FabricRollDto } from '../../lib/api/fabricRollsAp
 import { createStockCut, editStockCut, getStockCut, listStockCuts, logStockCutPrint, newRequestKey, stockCutHistory, voidStockCut, type StockCutDoc, type StockCutRow } from '../../lib/api/stockCutInspectionApi';
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { renderStockCutHtml } from '../../lib/printing/renderStockInspectionDocs';
+import { todayYmd } from '../../lib/businessDate';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayYmd();
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
 const parsePieces = (s: string) => s.split(/[,\s،+]+/).map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0);
 

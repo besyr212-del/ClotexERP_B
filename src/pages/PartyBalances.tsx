@@ -44,6 +44,7 @@ import {SearchableFilterSelect,type SearchableFilterOption} from '../components/
 import {RowActionsMenu,type RowActionItem} from '../components/parties/RowActionsMenu';
 import {ColumnCustomizerPopover} from '../components/parties/ColumnCustomizerPopover';
 import {BranchChequesModal,type ChequeKpiBucket} from '../components/parties/BranchChequesModal';
+import { todayYmd } from '../lib/businessDate';
 
 const T={
   customers:{title:'أرصدة العملاء',sub:'الرصيد الحقيقي المطابق لكشف الحساب لكل عملة على حدة. مدين = عليه، دائن = له.',owes:'عليه',owed:'له',total1:'إجمالي المستحق لنا على العملاء',total2:'إجمالي المستحق للعملاء علينا',statement:'/customers/statement?customerId=',log:'/customers/log?partyId=',sales:'مبيعات 12 شهراً',party:'العميل',pay:'آخر دفعة منه',promise:'موعد التحصيل',promised:'المبلغ الموعود بتحصيله'},
@@ -168,14 +169,14 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   const exportExcel=()=>{
     const aoa=buildExcelAoa(kind,groups,cols,summary,{title:L.title,company,date:dateTxt,filters:filterText,mode});
     const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),L.title.slice(0,30));
-    XLSX.writeFile(wb,`${kind}-balances-${new Date().toISOString().slice(0,10)}.xlsx`);
+    XLSX.writeFile(wb,`${kind}-balances-${todayYmd()}.xlsx`);
   };
   const print=()=>{
     const w=window.open('','_blank','width=1100,height=800');if(!w)return;
     w.document.write(printHtml(true));w.document.close();w.focus();setTimeout(()=>w.print(),400);
   };
   const exportPdf=async()=>{
-    try{await downloadPrintPdf(printHtml(false),`${kind}-balances-${new Date().toISOString().slice(0,10)}`);}
+    try{await downloadPrintPdf(printHtml(false),`${kind}-balances-${todayYmd()}`);}
     catch(e){setError(e instanceof Error?e.message:'تعذر تصدير PDF');}
   };
 

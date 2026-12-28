@@ -30,7 +30,7 @@ const Qty = ({ value, unit, t, className = '' }: { value: Amount; unit: InquiryU
   const parts: Array<[number, string]> = unit === 'mixed' ? [[value.meters, t('unit.meter')], [value.kg, t('unit.kg')]] : [unit === 'kg' ? [value.kg, t('unit.kg')] : [value.meters, t('unit.meter')]];
   return (
     <span className={`tabular-nums ${className}`}>
-      {parts.map(([n, label], i) => <span key={label} className="whitespace-nowrap">{i > 0 && ' + '}<bdi dir="ltr">{fmt(n)}</bdi> {label}</span>)}
+      {parts.map(([n, label], i) => <React.Fragment key={label}>{i > 0 && ' '}<span className="whitespace-nowrap">{i > 0 && '+ '}<bdi dir="ltr">{fmt(n)}</bdi> {label}</span></React.Fragment>)}
     </span>
   );
 };

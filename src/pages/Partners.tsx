@@ -18,6 +18,7 @@ import {
 import { exportPrintHtmlToPdf, openDocumentPrintWindow } from '../lib/printing/documentPrint';
 import { renderPartnerStatementA4Html } from '../lib/printing/renderPartnerStatementA4';
 import { useScreenState } from '../lib/navState';
+import { todayYmd } from '../lib/businessDate';
 
 const KIND_AR: Record<PartnerKind, string> = { PARTNER: 'شريك', MANAGEMENT: 'إدارة', FINANCER: 'ممول / مقرض' };
 const CLASS_AR: Record<string, string> = { EQUITY_CURRENT: 'جاري حقوق ملكية', MANAGEMENT_CURRENT: 'جاري الإدارة', LOAN: 'تمويل / قرض' };
@@ -33,7 +34,7 @@ const CASH_OPS = [
   { key: 'WITHDRAW', label: 'سحب شخصي / مصروف شخصي تدفعه الشركة / تسديد مستحقات (سند دفع)', type: 'PAYMENT' as const },
   { key: 'COLLECT', label: 'تحصيل مبلغ مستحق على الحساب (سند قبض)', type: 'RECEIPT' as const },
 ];
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayYmd();
 const fmt = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dmy = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 const errMsg = (e: unknown) => (e instanceof ApiRequestError || e instanceof Error ? e.message : 'تعذّر تنفيذ العملية');

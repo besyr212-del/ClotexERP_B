@@ -38,6 +38,11 @@ export function globalErrorHandler(
     return sendError(reply, 409, error.message, 'STAGE_MISMATCH');
   }
 
+  // أسباب رفض كتبناها للمستخدم (مخزون، بيانات): تصل كما هي بدل «خطأ في الخادم»
+  if ((pgCode === 'INVALID_STOCK' || pgCode === 'VALIDATION') && !error.statusCode && error.message) {
+    return sendError(reply, 400, error.message, pgCode);
+  }
+
   const status = error.statusCode ?? 500;
   const message =
     status >= 500 ? ArabicErrors.server : error.message || ArabicErrors.server;

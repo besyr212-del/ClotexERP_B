@@ -7,6 +7,7 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import { insertAuditLog } from '../services/auditLogService.js';
 import { computeAnnualLeaveBalance, tenYearsInsuranceDateFrom } from '../services/hr/leaveBalance.js';
 import { computeEmployeeLeaveSummary, parseLeaveSheet, previewLeaveImport } from '../services/hr/leaveBalanceImport.js';
+import { todayYmd } from '../utils/businessDate.js';
 
 type LbAction = 'view' | 'create' | 'edit' | 'approve' | 'delete';
 const LEGACY: Record<LbAction, string> = { view: 'payroll.view', create: 'payroll.manage', edit: 'payroll.manage', approve: 'payroll.approve', delete: 'payroll.manage' };
@@ -164,7 +165,7 @@ export const leaveBalanceRoutes: FastifyPluginAsync = async (app) => {
         `INSERT INTO employee_leave_balances (company_id, employee_id, year, carried_annual, entitlement_annual, entitlement_casual, monthly_used, history_through, status, source, approval_date, approved_by_user_id, approved_at, discrepancy_note, created_by_user_id)
          VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,'MANUAL',$10,$11,$12,$13,$14)`,
         [companyId, employeeId, year, p.data.carriedAnnual, p.data.entitlementAnnual, p.data.entitlementCasual, JSON.stringify(normMonthly(p.data.monthlyUsed)), p.data.historyThrough,
-          approveNow ? 'APPROVED' : 'PENDING', approveNow ? new Date().toISOString().slice(0, 10) : null, approveNow ? userId : null, approveNow ? new Date().toISOString() : null, p.data.reason, userId]);
+          approveNow ? 'APPROVED' : 'PENDING', approveNow ? todayYmd() : null, approveNow ? userId : null, approveNow ? new Date().toISOString() : null, p.data.reason, userId]);
       const after = await computeEmployeeLeaveSummary(client, companyId, employeeId, year);
       await client.query(`INSERT INTO leave_balance_audit (company_id, employee_id, year, action, new_balance, reason, user_id) VALUES ($1,$2,$3,'MANUAL_ADD',$4,$5,$6)`, [companyId, employeeId, year, after.remaining, p.data.reason, userId]);
       await insertAuditLog(client, { companyId, userId, action: 'LEAVE_BALANCE_MANUAL_ADDED', entityType: 'payroll_employee', entityId: employeeId, details: { year, remaining: after.remaining, approved: approveNow } });

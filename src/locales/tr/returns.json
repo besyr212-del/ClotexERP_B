@@ -14,7 +14,6 @@
   "labels.draftUnconfirmed": "Onaylanmamış iade taslağı",
   "labels.printSubtitle": "Orijinal fatura referansı: {{reference}}{{reasonSuffix}}",
   "labels.printSubtitleReasonSuffix": " — Sebep: {{reason}}",
-
   "errors.loadFailed": "İadeler yüklenemedi",
   "errors.loadSalesInvoiceFailed": "Satış faturası yüklenemedi",
   "errors.loadPurchaseInvoiceFailed": "Alış faturası yüklenemedi",
@@ -25,7 +24,6 @@
   "errors.loadFailedGeneric": "Yüklenemedi",
   "errors.cancelFailed": "İptal başarısız",
   "errors.sendTelegramFailed": "İade faturası Telegram'a gönderilemedi.",
-
   "toast.updatedAndConfirmed": "Güncellendi ve onaylandı",
   "toast.draftUpdated": "Taslak güncellendi",
   "toast.savedAndConfirmed": "Kaydedildi ve onaylandı",
@@ -33,16 +31,13 @@
   "toast.confirmedSuccess": "İade başarıyla onaylandı",
   "toast.telegramSent": "İade faturası Telegram'a gönderildi.",
   "toast.cancelledSuccess": "İade iptal edildi; muhasebe ve stok etkisi tersine çevrildi",
-
   "page.title": "İade Faturaları",
   "page.subtitle": "Orijinal faturayla bağlantı, miktar ayarlama, onay ve muhasebe iptali",
   "page.newReturn": "Yeni İade",
-
   "filters.searchPlaceholder": "İade veya fatura numarasıyla ara...",
   "filters.allTypes": "Tüm Türler",
   "filters.allStatuses": "Tüm Durumlar",
   "filters.apply": "Uygula",
-
   "table.colReturnNo": "İade No",
   "table.colDate": "Tarih",
   "table.colType": "Tür",
@@ -56,7 +51,6 @@
   "table.detailsTitle": "Detaylar",
   "pagination.prev": "Önceki",
   "pagination.next": "Sonraki",
-
   "detail.title": "İade Detayları",
   "detail.loading": "Yükleniyor...",
   "detail.telegramLabel": "Telegram",
@@ -70,12 +64,10 @@
   "revise.confirm": "Bu iade iptal edilir (stok ve hesap etkisi geri alınır), ardından aynı verilerle yeni bir taslak açılır. Devam edilsin mi?",
   "revise.reason": "Düzenleme için iptal",
   "revise.cancelledForEdit": "Eski iade iptal edildi — yeni taslağı düzeltip onaylayın",
-
   "cancelModal.title": "Onaylı İadeyi İptal Et",
   "cancelModal.warning": "Varsa stok hareketi ve RETURN_INVOICE_REVERSAL yevmiye kaydı tersine çevrilecektir. Bu işlem kolayca geri alınamaz.",
   "cancelModal.reasonLabel": "İptal Sebebi",
   "cancelModal.confirmCancel": "İptali Onayla",
-
   "formModal.editTitle": "İade Taslağını Düzenle",
   "formModal.newTitle": "Yeni İade",
   "formModal.returnTypeLabel": "İade Türü",
@@ -91,13 +83,10 @@
   "formModal.generalReasonLabel": "Genel İade Sebebi",
   "formModal.notesLabel": "Notlar",
   "formModal.saveAndConfirm": "Kaydet ve Onayla",
-
   "lineTable.colReturnQty": "İade Miktarı",
-
   "unlinkedTable.descriptionLabel": "Açıklama",
   "unlinkedTable.priceLabel": "Fiyat",
   "unlinkedTable.unitLabel": "Birim",
-
   "view.tabAll": "Tümü",
   "view.tabDrafts": "Taslaklar",
   "view.tabConfirmed": "Onaylananlar",
@@ -138,6 +127,10 @@
   "form.linesNone": "Bu faturanın tüm topları iade edilmiş",
   "form.partlyReturned": "Bir kısmı daha önce iade edildi",
   "form.fullyReturned": "Tamamı iade edildi",
+  "form.blockedReserved": "Rezerve. Önce rezervasyonu kaldırın",
+  "form.blockedExternal": "Dış fasonda. Önce teslim alın",
+  "form.blockedSold": "Satılmış",
+  "form.blockedOther": "Artık stokta değil",
   "form.sold": "Satılan",
   "form.bought": "Alınan",
   "form.returnedBefore": "Önceki iade",

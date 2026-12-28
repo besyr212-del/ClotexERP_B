@@ -63,6 +63,7 @@ import { ApiRequestError } from '../../lib/api/client';
 import type { Customer, Invoice } from '../../types';
 import { useToast } from '../../components/NonBlockingToast';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { todayYmd } from '../../lib/businessDate';
 
 function getPresetLabel(key: StatementPreset): string {
   return i18n.t(`customerStatement:presets.${key}`);
@@ -995,7 +996,7 @@ const CustomerStatementInner = () => {
     setPaymentModalOpen(false);
     setPayAmount('');
     setPayNote('');
-    setPayDate(new Date().toISOString().split('T')[0]);
+    setPayDate(todayYmd());
     const def = cashboxes.find((b) => b.is_default) ?? cashboxes[0];
     setPayCashboxId(def?.id ?? '');
   };

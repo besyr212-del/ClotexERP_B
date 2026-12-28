@@ -3,10 +3,12 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ExternalLink, FileText, Loader2 } from 'lucide-react';
 import { getCustomerStatementByCurrency, getSupplierStatementByCurrency, type PartyStatementByCurrencyEntry, type PartyStatementRow } from '../../lib/api/partyStatementsApi';
+import { ApiRequestError } from '../../lib/api/client';
 import { routeForSource } from '../../lib/docRoutes';
 import { useLiveRefresh } from '../../lib/liveSync';
 import { canAccessRoute } from '../../lib/permissionNav';
 import { sideWindows } from '../../lib/workspace/sideWindows';
+import { useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
 import { usePermissions } from '../../hooks/usePermissions';
 
 export type PartySide = 'customer' | 'supplier';
@@ -32,11 +34,12 @@ export const PartyStatementPanel = ({ side, partyId, onLeave }: { side: PartySid
   const { t } = useTranslation('workspace');
   const navigate = useNavigate();
   const { user } = usePermissions();
+  const branch = useBranchPricingCurrency();
   const [byPeriod, setByPeriod] = useState(false);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [data, setData] = useState<PartyStatementByCurrencyEntry[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<'' | 'error' | 'denied'>('');
   const [currency, setCurrency] = useState('');
   const [limit, setLimit] = useState(PAGE);
   const request = useRef(0);
@@ -48,9 +51,9 @@ export const PartyStatementPanel = ({ side, partyId, onLeave }: { side: PartySid
       const params = custom ? { period: 'custom' as const, fromDate: from || undefined, toDate: to || undefined } : { period: 'full' as const };
       const res = await (side === 'customer' ? getCustomerStatementByCurrency : getSupplierStatementByCurrency)(partyId, params);
       if (id !== request.current) return;
-      setData(res.data.byCurrency); setFailed(false);
-    } catch {
-      if (id === request.current) { setData(null); setFailed(true); }
+      setData(res.data.byCurrency); setFailed('');
+    } catch (e) {
+      if (id === request.current) { setData(null); setFailed(e instanceof ApiRequestError && e.statusCode === 403 ? 'denied' : 'error'); }
     }
   }, [side, partyId, custom, from, to]);
   useEffect(() => { setData(null); setLimit(PAGE); void load(); return () => { request.current += 1; }; }, [load]);
@@ -63,7 +66,7 @@ export const PartyStatementPanel = ({ side, partyId, onLeave }: { side: PartySid
     return path && allowed(path.split('?')[0]) ? path : null;
   };
 
-  const entry = data?.find((e) => e.currency === currency) ?? data?.[0];
+  const entry = data?.find((e) => e.currency === currency) ?? data?.find((e) => e.currency === branch.currency) ?? data?.[0];
   const closing = entry?.totals.closingBalance ?? 0;
   const settled = Math.abs(closing) < 0.005;
   /** موجب = على العميل، أو علينا للمورد. */
@@ -83,7 +86,8 @@ export const PartyStatementPanel = ({ side, partyId, onLeave }: { side: PartySid
           ))}
         </div>
 
-        {failed && <button type="button" onClick={() => { setFailed(false); void load(); }} className="w-full rounded-xl border border-rose-200 bg-rose-50 p-4 text-[14px] font-bold text-rose-800">{t('st.failed')}</button>}
+        {failed === 'denied' && <p role="alert" className="py-12 text-center text-[14px] font-bold text-[#68657A]">{t('st.denied')}</p>}
+        {failed === 'error' && <button type="button" onClick={() => { setFailed(''); void load(); }} className="w-full rounded-xl border border-rose-200 bg-rose-50 p-4 text-[14px] font-bold text-rose-800">{t('st.failed')}</button>}
         {!data && !failed && <div aria-busy="true" aria-label={t('st.loading')} className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-[#54349A]" /></div>}
         {data && !entry && <p className="py-12 text-center text-[14px] font-bold text-[#68657A]">{t(custom ? 'st.nonePeriod' : 'st.none')}</p>}
 

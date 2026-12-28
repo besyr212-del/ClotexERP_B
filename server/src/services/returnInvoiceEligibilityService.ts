@@ -50,6 +50,8 @@ export type SourceInvoiceLineRow = {
   color_name_ar: string | null;
   returned_meters: number;
   available_meters: number;
+  /** مرتجع شراء: حالة التوب التي تمنع إرجاعه للمورّد الآن (محجوز، بمصنعية، مباع)؛ فارغ = يمكن إرجاعه. */
+  blocked_status?: string | null;
 };
 
 export async function listEligibleSalesInvoices(
@@ -253,6 +255,14 @@ export async function getSourceSalesInvoiceForReturn(
   return { header: head.rows[0] as Record<string, unknown>, lines: outLines };
 }
 
+/** سبب عدم إرجاع التوب للمورّد: المحجوز يترك حجزه معلقاً، والذي بمصنعية ليس عندنا. */
+export const purchaseReturnBlock = (barcode: string | null, status: string, reservationNo?: string | null) => {
+  const why = status === 'RESERVED' ? `محجوز${reservationNo ? ` (${reservationNo})` : ''}. حرّر الحجز أولاً`
+    : status === 'AT_EXTERNAL_JOB' ? 'موجود بمصنعية خارجية. استلمه أولاً'
+    : status === 'SOLD' ? 'مباع' : 'لم يعد في المخزون';
+  return Object.assign(new Error(`لا يمكن إرجاع التوب ${barcode ?? ''} للمورّد: ${why}`), { code: 'INVALID_STOCK' });
+};
+
 export async function getSourcePurchaseInvoiceForReturn(
   client: PoolClient,
   companyId: string,
@@ -283,6 +293,7 @@ export async function getSourcePurchaseInvoiceForReturn(
     fabric_item_id: string | null;
     barcode: string | null;
     roll_weight_kg: string | null;
+    roll_status: string | null;
     item_name: string | null;
     internal_code: string | null;
     supplier_code: string | null;
@@ -291,7 +302,7 @@ export async function getSourcePurchaseInvoiceForReturn(
     `SELECT pil.id, pil.line_no, pil.description, pil.quantity::text, pil.unit,
             pil.unit_cost::text AS unit_price, pil.line_total::text,
             pil.fabric_roll_id, pil.fabric_item_id,
-            fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS roll_weight_kg,
+            fr.barcode, fr.status AS roll_status, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS roll_weight_kg,
             fi.name AS item_name, fi.internal_code, fi.supplier_code,
             fc.name_ar AS color_name_ar
      FROM purchase_invoice_lines pil
@@ -318,7 +329,8 @@ export async function getSourcePurchaseInvoiceForReturn(
       [companyId, ln.id, excludeReturnId],
     );
     const returnedMeters = Number(ret.rows[0]?.s ?? 0);
-    const available = availableMetersOnLine(Number(ln.quantity), u, returnedMeters);
+    const left = availableMetersOnLine(Number(ln.quantity), u, returnedMeters);
+    const blocked = left > 0 && ln.roll_status && ln.roll_status !== 'AVAILABLE' ? ln.roll_status : null;
     outLines.push({
       id: ln.id,
       line_no: ln.line_no,
@@ -337,7 +349,8 @@ export async function getSourcePurchaseInvoiceForReturn(
       supplier_code: ln.supplier_code,
       color_name_ar: ln.color_name_ar,
       returned_meters: Math.round(returnedMeters * 1000) / 1000,
-      available_meters: available,
+      available_meters: blocked ? 0 : left,
+      blocked_status: blocked,
     });
   }
 

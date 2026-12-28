@@ -16,6 +16,7 @@ import { SUPPORTED_CURRENCIES } from '../../lib/currency';
 import { DateInput } from '../../components/common/DateInput';
 import { dueTotals, excelBillingDocs, getBillingOrientation, pdfBillingDocs, printBillingDocs, setBillingOrientation, type BillingExportDoc, type BillingExportMode, type BillingOrientation } from '../../lib/externalBillingExport';
 import { useScreenState } from '../../lib/navState';
+import { todayYmd, toYmd } from '../../lib/businessDate';
 
 const nf = (n: unknown, d = 2) => (n == null ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
 const STATUS: Record<string, { t: string; c: string }> = { PENDING: { t: 'بانتظار التسعير', c: 'bg-amber-100 text-amber-800 border border-amber-200' }, PRICED: { t: 'مسعّر', c: 'bg-sky-100 text-sky-800 border border-sky-200' }, INVOICED: { t: 'مفوتر', c: 'bg-emerald-100 text-emerald-800 border border-emerald-200' }, EXCLUDED: { t: 'مستبعد', c: 'bg-slate-200 text-slate-700 border border-slate-300' } };
@@ -25,6 +26,13 @@ const hasDiff = (l: BillingLine) => !!l.approved_service_id || (!!l.sent_service
 interface Edit { price: string; cur: string; qty: string; reason: string; save: boolean }
 
 /** مركز تسعير وفوترة المصنعية الخارجية: الاستلامات المخزنية المعتمدة غير المفوترة، تسعير كل خدمة بشكل مستقل، ثم الفوترة (XI...). */
+/** تاريخ فاتورة المورد المقترح: أحدث تاريخ استلام للبنود، ولا يتجاوز اليوم. */
+function receiptDateOf(ls: BillingLine[]): string {
+  const latest = ls.map((l) => l.receipt_date || toYmd(l.received_at || l.sent_date)).filter(Boolean).sort().at(-1);
+  const today = todayYmd();
+  return latest && latest < today ? latest : today;
+}
+
 export const ExternalBilling = () => {
   const branch = useBranchPricingCurrency();
   const [params] = useSearchParams();
@@ -33,7 +41,7 @@ export const ExternalBilling = () => {
   const [lines, setLines] = useState<BillingLine[]>([]), [invoices, setInvoices] = useState<ServiceInvoice[]>([]);
   const [status, setStatus] = useState(validStatusParam), [search, setSearch] = useState(''), [supplierId, setSupplierId] = useState('');
   const [edit, setEdit] = useState<Record<string, Edit>>({}), [sel, setSel] = useState<Set<string>>(new Set());
-  const [inv, setInv] = useState({ no: '', date: new Date().toISOString().slice(0, 10), notes: '', attachments: '', ack: false, ackOpening: false });
+  const [inv, setInv] = useState({ no: '', date: '', notes: '', attachments: '', ack: false, ackOpening: false });
   const [, setOpening] = useState<Array<{ currency: string; balance: number }>>([]);
   const [tooth, setTooth] = useState<Record<string, string>>({});
   const [tab, setTab] = useScreenState<'lines' | 'invoices' | 'direct'>('tab', 'lines'), [err, setErr] = useState(''), [ok, setOk] = useState(''), [busy, setBusy] = useState(false);
@@ -118,13 +126,15 @@ export const ExternalBilling = () => {
   const selected = lines.filter((l) => sel.has(l.id));
   const invoicable = selected.filter((l) => l.status === 'PRICED');
   const totals = useMemo(() => { const m = new Map<string, number>(); for (const l of invoicable) m.set(l.currency_code!, (m.get(l.currency_code!) ?? 0) + Number(l.total)); return [...m]; }, [invoicable]);
+  // تاريخ الفاتورة المقترح = أحدث تاريخ استلام للبنود المحددة، لا يوم التسعير.
+  const invDate = inv.date || receiptDateOf(invoicable);
   const oneSupplier = new Set(invoicable.map((l) => l.supplier_id)).size === 1;
   const unknownLegacy = invoicable.some((l) => l.legacy_billing_status === 'UNKNOWN');
   const hasLegacy = invoicable.some((l) => l.job_kind === 'LEGACY_RECEIPT');
   const invSupplier = invoicable[0]?.supplier_id;
   useEffect(() => { setOpening([]); if (hasLegacy && invSupplier) void getOpeningBalance(invSupplier).then(setOpening).catch(() => setOpening([])); }, [hasLegacy, invSupplier]);
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const createInv = () => act(async () => { const r = await createInvoices({ supplierId: invoicable[0].supplier_id, supplierInvoiceNo: inv.no, supplierInvoiceDate: inv.date, lineIds: invoicable.map((l) => l.id), notes: inv.notes || undefined, attachments: inv.attachments.split('\n').map((x) => x.trim()).filter(Boolean), acknowledgeUnknownBilling: inv.ack, acknowledgeOpeningBalance: inv.ackOpening }); setSel(new Set()); setOk(`أُنشئت ${r.length} فاتورة: ${r.map((x) => `${x.invoiceNo} (${nf(x.total)} ${x.currency}) — محمَّل على تكلفة الأتواب ${nf(x.capitalized)} والباقي مصروف ${nf(x.expensed)}`).join(' · ')}`); }, '');
+  const createInv = () => act(async () => { const r = await createInvoices({ supplierId: invoicable[0].supplier_id, supplierInvoiceNo: inv.no, supplierInvoiceDate: invDate, lineIds: invoicable.map((l) => l.id), notes: inv.notes || undefined, attachments: inv.attachments.split('\n').map((x) => x.trim()).filter(Boolean), acknowledgeUnknownBilling: inv.ack, acknowledgeOpeningBalance: inv.ackOpening }); setSel(new Set()); setInv({ no: '', date: '', notes: '', attachments: '', ack: false, ackOpening: false }); setOk(`أُنشئت ${r.length} فاتورة: ${r.map((x) => `${x.invoiceNo} (${nf(x.total)} ${x.currency}) — محمَّل على تكلفة الأتواب ${nf(x.capitalized)} والباقي مصروف ${nf(x.expensed)}`).join(' · ')}`); }, '');
 
   const fetchRolls = async (g: { key: string; f: BillingLine }) => {
     if (rollsByDoc[g.key]) return rollsByDoc[g.key];
@@ -232,7 +242,7 @@ export const ExternalBilling = () => {
               data-testid="doc-approve-invoice-btn"
               title={blocked || 'تسعير كل البنود ثم إنشاء فاتورة المورد وترحيلها لكشف الحساب'}
               className="flex-1 sm:flex-none rounded-lg bg-emerald-600 px-4 py-2 text-xs font-black text-white shadow-xs hover:bg-emerald-700 disabled:opacity-40"
-              onClick={() => setApproveDlg({ key: g.key, no: g.f.supplier_paper_no ?? '', date: new Date().toISOString().slice(0, 10), notes: '', dType: 'PERCENT', dVal: '', tType: 'PERCENT', tVal: '', soldPolicy: 'EXPENSE', ack: false, ackOpening: false })}
+              onClick={() => { setErr(''); setApproveDlg({ key: g.key, no: g.f.supplier_paper_no ?? '', date: receiptDateOf(priceableDoc), notes: '', dType: 'PERCENT', dVal: '', tType: 'PERCENT', tVal: '', soldPolicy: 'EXPENSE', ack: false, ackOpening: false }); }}
             >
               اعتماد وترحيل إلى فاتورة (XI)
             </button>
@@ -734,7 +744,7 @@ export const ExternalBilling = () => {
                 </div>
                 <div className="col-span-1">
                   <div className="text-[10px] text-slate-500">التاريخ</div>
-                  <span className="font-mono text-slate-700">{g.f.received_at ? g.f.received_at.slice(0, 10) : '—'}</span>
+                  <span className="font-mono text-slate-700">{(g.f.receipt_date ?? g.f.received_at)?.slice(0, 10) ?? '—'}</span>
                 </div>
                 <div className="col-span-1">
                   <div className="text-[10px] text-slate-500">الخامات / الخدمات</div>
@@ -833,7 +843,7 @@ export const ExternalBilling = () => {
             <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2">
               <b className="text-slate-800">فاتورة جماعية ({invoicable.length} بند مسعّر):</b>
               <input className="h-8 w-40 rounded-lg border border-slate-200 px-2 text-xs" placeholder="رقم فاتورة المورد *" value={inv.no} onChange={(e) => setInv({ ...inv, no: e.target.value })} />
-              <DateInput className="h-8 rounded-lg border border-slate-200 px-2 text-xs" value={inv.date} onChange={(e) => setInv({ ...inv, date: e.target.value })} />
+              <DateInput className="h-8 rounded-lg border border-slate-200 px-2 text-xs" value={invDate} aria-label="تاريخ فاتورة المورد" onChange={(e) => setInv({ ...inv, date: e.target.value })} />
               <details className="text-[11px] text-slate-600">
                 <summary className="cursor-pointer font-bold text-indigo-700">ملاحظات ومرفقات</summary>
                 <div className="mt-1.5 flex flex-wrap gap-2">
@@ -884,7 +894,7 @@ export const ExternalBilling = () => {
         <p className="text-xs text-slate-600">المورد: <b>{g.f.supplier_name}</b> · مصنعية <b className="font-mono">{g.f.job_no}</b> · استلام <b className="font-mono">{g.f.receipt_no ?? '—'}</b> · {ls.length} بند (الملغاة مستبعدة)</p>
         <div className="rounded-lg bg-emerald-50 p-2 text-base font-black text-emerald-900" data-testid="approve-total">إجمالي المستحق للمورد: {tot.map(([c, v]) => nf(v) + ' ' + c).join(' + ') || '—'}</div>
         <input className="w-full rounded border p-2" placeholder="رقم فاتورة المورد * (مقترح: رقم ورقة المورد)" aria-label="رقم فاتورة المورد" value={approveDlg.no} onChange={(e) => setApproveDlg({ ...approveDlg, no: e.target.value })} />
-        <DateInput className="w-full rounded border p-2" value={approveDlg.date} onChange={(e) => setApproveDlg({ ...approveDlg, date: e.target.value })} />
+        <label className="block space-y-1"><span className="text-xs font-bold text-slate-700">تاريخ فاتورة المورد</span><DateInput className="w-full rounded border p-2" value={approveDlg.date} onChange={(e) => setApproveDlg({ ...approveDlg, date: e.target.value })} /><span className="block text-xs text-slate-500">مأخوذ من تاريخ الاستلام، وبه يظهر المستحق في كشف المورد. غيّره إذا كان تاريخ الورقة مختلفاً.</span></label>
         <details data-testid="approve-adjust" className="rounded border p-2"><summary className="cursor-pointer text-xs font-bold text-slate-700">خصم / ضريبة (اختياري)</summary>
           <div className="mt-2 grid grid-cols-[auto_1fr_auto] items-center gap-2 text-xs">
             <span className="font-bold">خصم مكتسب</span>
@@ -911,7 +921,8 @@ export const ExternalBilling = () => {
         {approveDlg.needUnknown && <label className="block rounded border border-rose-300 bg-rose-50 p-2 text-xs font-bold text-rose-700"><div className="mb-1 font-normal">{approveDlg.needUnknown}</div><span className="flex items-center gap-1"><input type="checkbox" checked={approveDlg.ack} onChange={(e) => setApproveDlg({ ...approveDlg, ack: e.target.checked })} />أؤكد مراجعة حالة الفوترة السابقة</span></label>}
         {approveDlg.needOpening && <label className="block rounded border border-rose-300 bg-rose-50 p-2 text-xs font-bold text-rose-700"><div className="mb-1 font-normal">{approveDlg.needOpening}</div><span className="flex items-center gap-1"><input type="checkbox" checked={approveDlg.ackOpening} onChange={(e) => setApproveDlg({ ...approveDlg, ackOpening: e.target.checked })} />أؤكد مراجعة الرصيد الافتتاحي للمورد</span></label>}
         <p className="text-xs text-slate-500">يُسعَّر المستند، ثم تُنشأ فاتورة الخدمات وتُرحَّل إلى ذمة المورد (كشف حسابه) مرتبطة ببنود الاستلام والمصنعية. لا يُفوتر بند مرتين.</p>
-        <div className="flex gap-2"><button type="button" disabled={busy || !approveDlg.no.trim() || (!!approveDlg.needUnknown && !approveDlg.ack) || (!!approveDlg.needOpening && !approveDlg.ackOpening)} className="rounded bg-emerald-600 px-4 py-2 font-black text-white disabled:opacity-40" onClick={() => void approveDoc()}>اعتماد وترحيل</button><button type="button" className="rounded border px-4 py-2 font-bold" onClick={() => setApproveDlg(null)}>تراجع</button></div>
+        {err && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-xs font-bold text-rose-700">{err}</div>}
+        <div className="flex gap-2"><button type="button" disabled={busy || !approveDlg.no.trim() || !approveDlg.date || (!!approveDlg.needUnknown && !approveDlg.ack) || (!!approveDlg.needOpening && !approveDlg.ackOpening)} className="rounded bg-emerald-600 px-4 py-2 font-black text-white disabled:opacity-40" onClick={() => void approveDoc()}>اعتماد وترحيل</button><button type="button" className="rounded border px-4 py-2 font-bold" onClick={() => setApproveDlg(null)}>تراجع</button></div>
       </div></div>; })()}
     {tab === 'direct' && <DirectInvoice onDone={(m) => { setOk(m); setTab('invoices'); void load(); }} />}
     {tab === 'invoices' && <div className="overflow-x-auto rounded-xl border bg-white"><table className="w-full min-w-[800px] text-sm"><thead className="bg-slate-50"><tr><th className="p-2 text-right">الرقم</th><th className="p-2 text-right">المورد</th><th className="p-2">فاتورة المورد</th><th className="p-2">تاريخها</th><th className="p-2">الإجمالي</th><th className="p-2">بنود</th><th className="p-2">الحالة</th><th className="p-2" /></tr></thead>
@@ -973,7 +984,7 @@ function DirectInvoice({ onDone }: { onDone: (msg: string) => void }) {
   const branch = useBranchPricingCurrency();
   const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([]), [supplierId, setSupplierId] = useState(''), [svcs, setSvcs] = useState<SupplierServiceLink[]>([]);
   const [curTouched, setCurTouched] = useState(false);
-  const [f, setF] = useState<{ no: string; date: string; cur: string; reason: string; notes: string; attachments: string }>({ no: '', date: new Date().toISOString().slice(0, 10), cur: branch.currency, reason: '', notes: '', attachments: '' });
+  const [f, setF] = useState<{ no: string; date: string; cur: string; reason: string; notes: string; attachments: string }>({ no: '', date: todayYmd(), cur: branch.currency, reason: '', notes: '', attachments: '' });
   const [rows, setRows] = useState([{ serviceId: '', description: '', quantity: '1', unit: 'FIXED' as PricingUnit, price: '' }]), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!branch.loaded) return;

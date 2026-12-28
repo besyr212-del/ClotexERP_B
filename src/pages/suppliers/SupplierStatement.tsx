@@ -56,6 +56,7 @@ import { getSupplierServiceInvoiceDetails, type ServiceInvoiceDetail } from '../
 import { buildCurrencyStripsHtmlForStatement } from '../../lib/printing/currencyStripsForStatement';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { todayYmd } from '../../lib/businessDate';
 
 interface SupplierFabricItem {
   id: string;
@@ -844,7 +845,7 @@ const SupplierStatementInner = () => {
     setPaymentOutOpen(false);
     setPayOutAmount('');
     setPayOutNote('');
-    setPayOutDate(new Date().toISOString().split('T')[0]);
+    setPayOutDate(todayYmd());
     const def = cashboxes.find((b) => b.is_default) ?? cashboxes[0];
     setPayCashboxId(def?.id ?? '');
   };

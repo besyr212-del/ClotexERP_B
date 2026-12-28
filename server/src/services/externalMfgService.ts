@@ -1,5 +1,5 @@
 import { assertPeriodOpen } from './accountingPeriodLockService.js';
-import { assertMovementDateNotFuture, todayYmd } from '../utils/businessDate.js';
+import { assertMovementDateNotFuture, BUSINESS_TZ, todayYmd } from '../utils/businessDate.js';
 import { createHash } from 'node:crypto';
 import { enforcedBranchPricingCurrency, resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 import type { PoolClient } from 'pg';
@@ -15,6 +15,28 @@ import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
 type Db = Pick<PoolClient, 'query'>;
 const fail = (message: string, code = 'VALIDATION'): never => { throw Object.assign(new Error(message), { code }); };
+
+/**
+ * تاريخ مستند الاستلام، وهو التاريخ المقترح لفاتورة المورد: تاريخ الحركة إن عُدِّل يدوياً على الإرسالية،
+ * وإلا يوم الاستلام بتوقيت العمل، وإلا تاريخ الإرسال (الأسماء المستعارة: b بند، bt دفعة، j مصنعية).
+ */
+const RECEIPT_DATE_SQL = `COALESCE(
+  (SELECT sl.movement_date FROM intake_dispatch_slips sl WHERE sl.return_batch_id=b.batch_id AND sl.company_id=b.company_id AND sl.movement_date <> sl.created_at::date ORDER BY sl.created_at LIMIT 1),
+  (bt.received_at AT TIME ZONE '${BUSINESS_TZ.replace(/'/g, '')}')::date, j.sent_date)::text`;
+
+/** يرفض رقم فاتورة مورد مسجّلاً مسبقاً، ويسمّي الفاتورة القائمة ليعرف المستخدم أين يراجعها. القيد الفريد في القاعدة يبقى الحارس الأخير. */
+export async function assertSupplierInvoiceNoFree(db: PoolClient, companyId: string, supplierId: string, supplierInvoiceNo: string, currency: string, exceptInvoiceId?: string): Promise<void> {
+  const dup = (await db.query<{ invoice_no: string; d: string | null; total: string; receipts: string | null }>(
+    `SELECT x.invoice_no, x.supplier_invoice_date::text AS d, x.total::text AS total,
+            (SELECT string_agg(DISTINCT sl.slip_no, '، ') FROM external_service_billing_lines b JOIN intake_dispatch_slips sl ON sl.return_batch_id=b.batch_id AND sl.company_id=b.company_id
+              WHERE b.invoice_id=x.id AND b.company_id=x.company_id) AS receipts
+       FROM external_service_invoices x
+      WHERE x.company_id=$1 AND x.supplier_id=$2 AND lower(x.supplier_invoice_no)=lower($3) AND x.currency_code=$4 AND x.status='POSTED' AND ($5::uuid IS NULL OR x.id<>$5::uuid) LIMIT 1`,
+    [companyId, supplierId, supplierInvoiceNo, currency, exceptInvoiceId ?? null])).rows[0];
+  if (!dup) return;
+  const total = Number(dup.total).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  fail(`رقم فاتورة المورد «${supplierInvoiceNo}» مسجّل مسبقاً لهذا المورد في الفاتورة ${dup.invoice_no}${dup.d ? ` بتاريخ ${dup.d}` : ''} بمبلغ ${total} ${currency}${dup.receipts ? ` (استلام ${dup.receipts})` : ''}. إن كانت الفاتورة نفسها فلا تُسجَّل مرة ثانية. وإن كانت فاتورة أخرى فاكتب رقمها الصحيح.`, 'DUPLICATE');
+}
 const uuid = z.string().uuid();
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -462,7 +484,7 @@ export async function listBillingLines(db: Db, companyId: string, f: BillingFilt
             b.job_service_id, js.name AS service_name, js.service_id AS service_catalog_id, b.fabric_item_id, i.name AS item_name, i.internal_code AS item_code, b.tooth_count::float AS tooth_count, b.tooth_unit_price::float AS tooth_unit_price, b.pricing_unit, b.billing_basis, b.rolls,
             b.sent_qty::float AS sent_qty, b.received_qty::float AS received_qty, b.accepted_qty::float AS accepted_qty, b.defective_qty::float AS defective_qty, b.billable_qty::float AS billable_qty, b.override_reason,
             b.suggested_price::float AS suggested_price, b.suggested_currency, b.unit_price::float AS unit_price, b.currency_code, b.total::float AS total, b.exclude_note, b.invoice_id, inv.invoice_no AS invoice_no, inv.supplier_invoice_no,
-            j.sent_date::text AS sent_date, i.design_code AS item_design_code,
+            j.sent_date::text AS sent_date, ${RECEIPT_DATE_SQL} AS receipt_date, i.design_code AS item_design_code,
             (SELECT sl.slip_no FROM intake_dispatch_slips sl WHERE sl.return_batch_id=b.batch_id AND sl.company_id=b.company_id ORDER BY sl.created_at LIMIT 1) AS receipt_no,
             CASE WHEN js.added_at_billing THEN NULL ELSE js.name END AS received_service_name,
             CASE WHEN j.job_kind='LEGACY_RECEIPT' OR js.added_at_receipt OR js.added_at_billing THEN NULL ELSE js.name END AS sent_service_name,
@@ -866,6 +888,7 @@ export async function createServiceInvoices(db: PoolClient, companyId: string, u
     const adj = computeInvoiceAdjust(subtotal, input.discount, input.tax);
     const total = adj.net;
     const factor = subtotal > 0 ? total / subtotal : 1;
+    await assertSupplierInvoiceNoFree(db, companyId, input.supplierId, input.supplierInvoiceNo, cur);
     const invoiceNo = await generateSequentialDocumentNo(db, companyId, 'EXTERNAL_SERVICE_INVOICE');
     let inv: { id: string };
     try {
@@ -920,6 +943,7 @@ export async function createDirectServiceInvoice(db: PoolClient, companyId: stri
   if (!(subtotal > 0)) fail('إجمالي الفاتورة يجب أن يكون أكبر من صفر');
   const adj = computeInvoiceAdjust(subtotal, i.discount, i.tax);
   const total = adj.net;
+  await assertSupplierInvoiceNoFree(db, companyId, i.supplierId, i.supplierInvoiceNo, cur);
   const invoiceNo = await generateSequentialDocumentNo(db, companyId, 'EXTERNAL_SERVICE_INVOICE');
   let inv: { id: string };
   try {
@@ -1054,7 +1078,7 @@ export async function supplierExternalSummary(db: Db, companyId: string, supplie
             (SELECT COALESCE(sum(l.sent_length_m * COALESCE(p.default_waste_pct,0) / 100.0)::float,0) FROM external_job_lines l LEFT JOIN external_job_preparation_types p ON p.id=j.preparation_type_id WHERE l.job_id=j.id AND l.company_id=j.company_id AND l.line_status<>'CANCELLED') AS expected_waste_m
        FROM external_jobs j WHERE j.company_id=$1 AND j.supplier_id=$2 AND j.document_status='CONFIRMED' AND j.job_kind IN ('PROCESSING','LEGACY_RECEIPT','YARN_JOB') AND j.sent_date BETWEEN $3::date AND $4::date ORDER BY j.sent_date DESC, j.job_no DESC LIMIT 500`, [companyId, supplierId, from, to])).rows
     .map((j) => ({ ...j, remaining_m: j.job_kind === 'LEGACY_RECEIPT' || j.job_kind === 'YARN_JOB' ? null : round3(Math.max(0, Number(j.calc_remaining_m ?? 0))),
-      late: !j.closed && j.job_kind !== 'LEGACY_RECEIPT' && j.job_kind !== 'YARN_JOB' && j.due_date != null && j.due_date < new Date().toISOString().slice(0, 10) }));
+      late: !j.closed && j.job_kind !== 'LEGACY_RECEIPT' && j.job_kind !== 'YARN_JOB' && j.due_date != null && j.due_date < todayYmd() }));
   const open = jobs.filter((j) => j.job_kind === 'PROCESSING' && !j.closed);
   const defects = (await db.query(
     `SELECT count(*) FILTER (WHERE q.defective)::int AS defective, count(*) FILTER (WHERE q.defective AND q.resolution='REWORK')::int AS rework, count(*) FILTER (WHERE q.defective AND q.resolution IS NULL)::int AS unresolved, count(*)::int AS total

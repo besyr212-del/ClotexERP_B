@@ -70,6 +70,7 @@ import { getCategoryCode, getCategoryLabel } from '../../lib/fabricCategoryValue
 import {ManufacturingRawReceiptAdapter} from '../../components/manufacturing/ProductionQualityPanel';
 import { OverReceiptConfirmModal } from '../../components/purchases/OverReceiptConfirmModal';
 import type { OverReceiptConfirmation, OverReceiptDetails } from '../../lib/externalOverReceiptPolicy';
+import { todayYmd } from '../../lib/businessDate';
 
 const INVENTORY_SHOW_ITEM_IMAGE_KEY = 'inventory_show_item_image_upload';
 const INVENTORY_LOW_STOCK_THRESHOLD_KEY = 'inventory_low_stock_threshold';
@@ -506,7 +507,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
   const [locationId, setLocationId] = useState('');
   const [dyePaper, setDyePaper] = useState('');
-  const [movementDate, setMovementDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [movementDate, setMovementDate] = useState(() => todayYmd());
   const [receiptNotes, setReceiptNotes] = useState('');
   const [completedServices, setCompletedServices] = useState<string[]>([]);
   // الاستلام من البرنامج القديم: مورد + خدمات منفذة + بيانات الفوترة السابقة (تُحدَّد بالخطوة الأولى)
@@ -2783,7 +2784,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                     <input className="mt-1 w-full min-h-11 rounded-[9px] border border-[#E5E3EB] bg-white px-3 py-2 text-base sm:text-sm" value={dyePaper} onChange={(e) => setDyePaper(e.target.value)} />
                   </label>
                   <label className="text-sm font-bold text-[#68657A]">تاريخ الحركة
-                    <input type="date" className="mt-1 w-full min-h-11 rounded-[9px] border border-[#E5E3EB] bg-white px-3 py-2 text-base sm:text-sm" value={movementDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setMovementDate(e.target.value)} />
+                    <input type="date" className="mt-1 w-full min-h-11 rounded-[9px] border border-[#E5E3EB] bg-white px-3 py-2 text-base sm:text-sm" value={movementDate} max={todayYmd()} onChange={(e) => setMovementDate(e.target.value)} />
                   </label>
                 </div>
                 {isLegacy && (

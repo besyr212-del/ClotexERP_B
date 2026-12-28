@@ -19,6 +19,7 @@
   "side.reopen": "Göster: {{title}}",
   "st.open": "Hesap ekstresi",
   "st.loading": "Ekstre yükleniyor…",
+  "st.denied": "Bu hesabın ekstresini görme yetkiniz yok.",
   "st.failed": "Ekstre yüklenemedi. Yeniden denemek için dokunun.",
   "st.none": "Bu hesapta hareket yok.",
   "st.nonePeriod": "Bu dönemde hareket yok.",

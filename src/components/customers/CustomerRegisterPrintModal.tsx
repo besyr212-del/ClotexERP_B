@@ -9,6 +9,7 @@ import { renderCustomersRegisterA4Html } from '../../lib/printing/renderCustomer
 import { exportPrintHtmlToPdf } from '../../lib/printing/documentPrint';
 import { A4PreviewModal } from '../printing/A4PreviewModal';
 import { useToast } from '../NonBlockingToast';
+import { todayYmd } from '../../lib/businessDate';
 
 export interface RegisterPrintFilters { search?: string; status?: string; salesRepId?: string; categoryIds?: string[]; debtor?: boolean }
 
@@ -64,7 +65,7 @@ export const CustomerRegisterPrintModal: React.FC<{
         filterLabels: scope === 'filtered' ? filterLabels : [],
       });
       if (kind === 'print') { setPreview({ html }); return; }
-      const stamp = new Date().toISOString().slice(0, 10);
+      const stamp = todayYmd();
       const name = `سجل_العملاء_${stamp}`;
       if (window.fabricApp?.isElectron === true && typeof window.fabricApp.printToPdf === 'function') {
         const r = await window.fabricApp.printToPdf(html, { pageSize: 'A4', defaultFileName: name, landscape: clean.orientation === 'landscape' });
@@ -133,7 +134,7 @@ export const CustomerRegisterPrintModal: React.FC<{
         html={preview?.html ?? ''}
         pageSize="A4"
         orientation={settings.orientation}
-        defaultFileName={`سجل_العملاء_${new Date().toISOString().slice(0, 10)}.pdf`}
+        defaultFileName={`سجل_العملاء_${todayYmd()}.pdf`}
         onClose={() => setPreview(null)}
         onPrinted={() => setPreview(null)}
         onExported={() => setPreview(null)}

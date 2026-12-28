@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 import type { JwtPayload } from '../middleware/auth.js';
+import { todayYmd } from '../utils/businessDate.js';
 
 const fail = (message: string, code = 'VALIDATION'): never => { throw Object.assign(new Error(message), { code }); };
 
@@ -29,8 +30,8 @@ export async function addContact(db: PoolClient, u: JwtPayload, sampleId: string
   const s = await lockSample(db, u, sampleId);
   if (CLOSED.includes(s.status) && i.outcome === 'NO_RESPONSE') fail('العينة مغلقة — لا يلزم موعد متابعة', 'CONFLICT');
   if (i.outcome === 'NO_RESPONSE' && !i.nextFollowUpDate) fail('حدد موعد المتابعة القادم لعميل لم يرد');
-  if (i.contactedOn && i.contactedOn > new Date().toISOString().slice(0, 10)) fail('تاريخ التواصل لا يكون بالمستقبل');
-  if (i.nextFollowUpDate && i.nextFollowUpDate < (i.contactedOn ?? new Date().toISOString().slice(0, 10))) fail('موعد المتابعة القادم قبل تاريخ التواصل');
+  if (i.contactedOn && i.contactedOn > todayYmd()) fail('تاريخ التواصل لا يكون بالمستقبل');
+  if (i.nextFollowUpDate && i.nextFollowUpDate < (i.contactedOn ?? todayYmd())) fail('موعد المتابعة القادم قبل تاريخ التواصل');
   const contactUser = i.contactUserId ?? u.sub;
   if (!(await db.query('SELECT 1 FROM users WHERE id=$1 AND company_id=$2', [contactUser, u.companyId])).rows.length) fail('الموظف غير صالح');
   if (i.versionId && !(await db.query('SELECT 1 FROM sample_versions WHERE id=$1 AND sample_id=$2 AND company_id=$3', [i.versionId, sampleId, u.companyId])).rows.length) fail('الإصدار لا يتبع هذه العينة');

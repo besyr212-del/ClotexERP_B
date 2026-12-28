@@ -1,6 +1,7 @@
 import { orderKgSql, orderMetersSql } from '../utils/saleUnit.js';
 import type { PoolClient } from 'pg';
 import type { JwtPayload } from '../middleware/auth.js';
+import { todayYmd } from '../utils/businessDate.js';
 
 // كل الكميات بوحدة قانونية واحدة للسطر: متر (الياردة تُحوَّل ×0.9144) أو كيلو. لا جمع بين وحدتين.
 const EPS = 0.0005;
@@ -113,7 +114,7 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
               agreed_delivery_date NULLS LAST, order_no, line_no
      LIMIT ${limit} OFFSET ${offset}`,
     [...p, !!f.overdue, !!f.needsManufacture, !!f.awaitingReservation, !!f.partlyReady])).rows;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmd();
   const data = rows.map((r) => {
     const out: Record<string, unknown> = {
       orderId: r.order_id, orderNo: r.order_no, orderDate: r.order_date, orderStatus: r.order_status,

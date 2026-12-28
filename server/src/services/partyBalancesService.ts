@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
 import { CHECK_WAS_CLEARED, CHECK_EVENT_DATE, CHECK_NO_VOUCHER } from './partyStatementService.js';
+import { todayYmd } from '../utils/businessDate.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 export type PartyKind = 'CUSTOMER' | 'SUPPLIER';
@@ -235,7 +236,7 @@ export async function getPartyBalances(
   const profM = new Map(profiles.map((r) => [r.party_id, r]));
   const ledgerBy = new Map<string, typeof ledgerRows>();
   for (const r of ledgerRows) ledgerBy.set(r.party_id, [...(ledgerBy.get(r.party_id) ?? []), r]);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmd();
 
   let rows: PartyBalanceRow[] = parties.map((p) => {
     const prof = profM.get(p.id) ?? null;
@@ -468,7 +469,7 @@ export async function listPartyCheques(db: Db, companyId: string, partyId: strin
        LEFT JOIN vouchers pv ON pv.id = pvl.voucher_id AND c.status = 'PAID_OUT'
       WHERE v.company_id=$1 AND v.party_id=$2 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED' AND c.status IN ('RECEIVED','DEPOSITED','PAID_OUT','RETURNED')
       ORDER BY c.id, v.voucher_date DESC`, [companyId, partyId]);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmd();
   return r.rows.map((x) => {
     const status = String(x.status); const due = String(x.due_date).slice(0, 10);
     const pending = status !== 'RETURNED';
@@ -531,7 +532,7 @@ export async function listFilteredCustomerCheques(
     [companyId],
   );
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmd();
   const rows: BranchChequeRow[] = [];
   const totMap = new Map<string, { currency: string; amount: number; count: number }>();
 

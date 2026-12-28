@@ -5,6 +5,7 @@ import { exportPrintLog, listPrintLog, SOURCE_LABEL, STATUS_LABEL, type PrintLog
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { downloadPrintPdf } from '../../lib/api/documentPdfApi';
 import { useToast } from '../../components/NonBlockingToast';
+import { todayYmd } from '../../lib/businessDate';
 
 const dt = (iso: string | null) => (iso ? new Date(iso).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'medium' }) : '—');
 const num = (n: number | undefined | null) => (n == null ? '—' : String(Math.round(n * 100) / 100));
@@ -43,7 +44,7 @@ export const StickerPrintLog: React.FC<{ embedded?: boolean }> = ({ embedded = f
     try {
       const all = (await exportPrintLog(f)).data.map(toRow);
       if (!all.length) { showToast({ type: 'info', message: 'لا بيانات للتصدير بهذه الفلاتر' }); return; }
-      const stamp = new Date().toISOString().slice(0, 10);
+      const stamp = todayYmd();
       if (kind === 'xlsx') {
         const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] };
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(all), 'سجل الطباعة'); XLSX.writeFile(wb, `سجل_طباعة_الستيكرات_${stamp}.xlsx`);

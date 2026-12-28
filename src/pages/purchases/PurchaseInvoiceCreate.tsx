@@ -12,6 +12,7 @@ import { useToast } from '../../components/NonBlockingToast';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { DateInput } from '../../components/common/DateInput';
 import i18n from '../../i18n/config';
+import { todayYmd } from '../../lib/businessDate';
 
 type Kind = CatalogKind;
 type Unit = CatalogUnit;
@@ -46,7 +47,7 @@ export function PurchaseInvoiceCreate() {
   const nav = useNavigate();
   const { showToast } = useToast();
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]), [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]), [cashboxes, setCashboxes] = useState<CashboxDto[]>([]);
-  const [supplierId, setSupplierId] = useState(''), [supplierInvoiceNo, setSupplierInvoiceNo] = useState(''), [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [supplierId, setSupplierId] = useState(''), [supplierInvoiceNo, setSupplierInvoiceNo] = useState(''), [date, setDate] = useState(todayYmd());
   const [currency, setCurrencyState] = useState<string>('USD');
   const [currencyTouched, setCurrencyTouched] = useState(false);
   const [branchDefaultCurrency, setBranchDefaultCurrency] = useState<string>('USD');

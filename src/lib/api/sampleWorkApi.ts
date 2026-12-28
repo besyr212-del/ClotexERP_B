@@ -1,4 +1,5 @@
 import { apiFetch, getApiBaseUrl, getStoredToken } from './client';
+import { todayYmd } from '../businessDate';
 
 const W = '/api/sample-work';
 const send = (method: 'POST' | 'PUT', body: unknown) => ({ method, body: JSON.stringify(body ?? {}) });
@@ -94,5 +95,5 @@ export async function downloadProfitabilityXlsx(q: { from?: string; to?: string 
   const res = await fetch(`${getApiBaseUrl()}${W}/profitability/export?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as Array<[string, string]>).toString()}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
   if (!res.ok) { let m = 'تعذر التصدير'; try { m = ((await res.json()) as { message?: string }).message ?? m; } catch { /* */ } throw new Error(m); }
   const blob = await res.blob();
-  const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `samples-profitability-${new Date().toISOString().slice(0, 10)}.xlsx`; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `samples-profitability-${todayYmd()}.xlsx`; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
 }

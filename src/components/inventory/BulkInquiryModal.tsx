@@ -8,6 +8,7 @@ import { BarcodeScannerModal, primeScannerAudio } from '../common/BarcodeScanner
 import { exportRowsToExcel } from '../../lib/excelExport';
 import { exportPrintHtmlToPdf, openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { BRAND } from '../../branding';
+import { todayYmd } from '../../lib/businessDate';
 
 /**
  * استعلام جماعي عن الأتواب: قراءة فقط. لا حجز ولا بيع ولا نقل ولا أي حركة مخزون أو قيد محاسبي.
@@ -163,7 +164,7 @@ ${missing.length ? `<p class="note">باركودات غير موجودة: ${esc(
 <p class="note">استعلام فقط — لا يغيّر المخزون ولا القيود.</p></body></html>`;
   };
 
-  const stamp = () => new Date().toISOString().slice(0, 10);
+  const stamp = () => todayYmd();
 
   return (
     <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-slate-950/55 p-3" dir="rtl" role="dialog" aria-modal="true" data-testid="bulk-inquiry">

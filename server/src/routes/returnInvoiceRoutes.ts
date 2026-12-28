@@ -40,6 +40,7 @@ import {
   applyReturnCashRefundCashbox,
   reverseReturnCashRefundCashbox,
 } from '../services/returnInvoiceCashboxService.js';
+import { todayYmd } from '../utils/businessDate.js';
 
 function round2(n: number) {
   return Math.round(n * 100) / 100;
@@ -315,7 +316,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const returnNo = generateDocumentNo('RTN');
-    if (d.returnDate && d.returnDate.slice(0, 10) > new Date().toISOString().slice(0, 10)) return sendError(reply, 400, 'تاريخ الحركة لا يكون في المستقبل', 'VALIDATION');
+    if (d.returnDate && d.returnDate.slice(0, 10) > todayYmd()) return sendError(reply, 400, 'تاريخ الحركة لا يكون في المستقبل', 'VALIDATION');
     const returnDate = d.returnDate ? new Date(d.returnDate) : new Date();
     const dateStr = returnDate.toISOString().slice(0, 10);
     try { await assertPeriodOpen(getPool(), req.user!.companyId, dateStr); } catch (e) { return sendError(reply, 400, (e as Error).message, 'VALIDATION'); }
@@ -511,7 +512,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       return sendError(reply, 400, 'لا يمكن التعديل إلا في حالة مسودة', 'INVALID_STATE');
     }
 
-    if (d.returnDate && d.returnDate.slice(0, 10) > new Date().toISOString().slice(0, 10)) return sendError(reply, 400, 'تاريخ الحركة لا يكون في المستقبل', 'VALIDATION');
+    if (d.returnDate && d.returnDate.slice(0, 10) > todayYmd()) return sendError(reply, 400, 'تاريخ الحركة لا يكون في المستقبل', 'VALIDATION');
     const returnDate = d.returnDate ? new Date(d.returnDate) : new Date();
     const dateStr = returnDate.toISOString().slice(0, 10);
     try { await assertPeriodOpen(getPool(), req.user!.companyId, dateStr); } catch (e) { return sendError(reply, 400, (e as Error).message, 'VALIDATION'); }

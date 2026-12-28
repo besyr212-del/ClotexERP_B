@@ -10,6 +10,7 @@ import {
   CASHBOX_MOVEMENT_PARTY_JOINS,
   CASHBOX_MOVEMENT_PARTY_SELECT,
 } from '../utils/cashboxMovementPartySql.js';
+import { todayYmd } from '../utils/businessDate.js';
 
 const accountKindSchema = z.enum(['CASH', 'BANK', 'WALLET', 'CHECKS']).default('CASH');
 
@@ -235,7 +236,7 @@ export const cashboxRoutes: FastifyPluginAsync = async (app) => {
         await postOpeningBalance(client, {
           companyId, userId, kind: 'CASHBOX', subjectId: ins.rows[0].id,
           currencyCode: d.currencyCode, amount: d.openingBalance, side: 'DEBIT',
-          asOfDate: new Date().toISOString().slice(0, 10), notes: 'عند إنشاء الصندوق',
+          asOfDate: todayYmd(), notes: 'عند إنشاء الصندوق',
         });
       }
 

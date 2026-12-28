@@ -153,6 +153,7 @@ export interface SourceInvoiceLineForReturn {
   color_name_ar: string | null;
   returned_meters: number;
   available_meters: number;
+  blocked_status?: string | null;
 }
 
 export interface SourceInvoiceForReturn {

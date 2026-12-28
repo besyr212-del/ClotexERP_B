@@ -3,6 +3,7 @@ import { Loader2, X } from 'lucide-react';
 import { recordWageChange, type PayrollEmployeeDto } from '../../lib/api/payrollApi';
 import { useToast } from '../NonBlockingToast';
 import { DateInput } from '../common/DateInput';
+import { todayYmd } from '../../lib/businessDate';
 
 const inputCls = 'w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
 
@@ -11,7 +12,7 @@ export const WageChangeModal: React.FC<{ employee: PayrollEmployeeDto; onClose: 
   const { showToast } = useToast();
   const components = employee.wage_mode === 'COMPONENTS';
   const [changeType, setChangeType] = useState<'ANNUAL_INCREASE' | 'ADJUSTMENT'>('ANNUAL_INCREASE');
-  const [effectiveFrom, setEffectiveFrom] = useState(new Date().toISOString().slice(0, 10));
+  const [effectiveFrom, setEffectiveFrom] = useState(todayYmd());
   const [newWage, setNewWage] = useState('');
   const [basic, setBasic] = useState(employee.basic_wage ?? '');
   const [regularity, setRegularity] = useState(employee.regularity_incentive ?? '');

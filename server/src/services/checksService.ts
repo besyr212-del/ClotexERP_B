@@ -283,6 +283,9 @@ export async function replaceReturnedCheck(
   }
 }
 
+/** توحيد أشكال الحروف العربية للبحث. */
+const FOLD_SQL = (expr: string) => `translate(${expr}, 'أإآٱىة', 'اااايه')`;
+
 export async function listChecks(
   companyId: string,
   filters: {
@@ -315,9 +318,12 @@ export async function listChecks(
     params.push(filters.kind);
     p++;
   }
-  if (filters.search) {
-    conditions.push(`(check_no ILIKE $${p} OR bank_name ILIKE $${p} OR COALESCE(party_name,'') ILIKE $${p} OR COALESCE(account_holder_name,'') ILIKE $${p} OR COALESCE(beneficiary_name,'') ILIKE $${p})`);
-    params.push(`%${filters.search}%`);
+  // كل كلمة يجب أن تطابق أحد الحقول (رقم الشيك، البنك، الأسماء، المبلغ)، مع تجاهل فروق الهمزة والتاء المربوطة.
+  for (const word of (filters.search ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 8)) {
+    const fields = ['check_no', 'bank_name', 'party_name', 'account_holder_name', 'beneficiary_name']
+      .map((c) => `${FOLD_SQL(`COALESCE(${c},'')`)} ILIKE ${FOLD_SQL(`$${p}`)}`);
+    conditions.push(`(${fields.join(' OR ')} OR amount::text LIKE replace($${p}, ',', ''))`);
+    params.push(`%${word.replace(/[\\%_]/g, '\\$&')}%`);
     p++;
   }
   if (filters.dueFrom) {

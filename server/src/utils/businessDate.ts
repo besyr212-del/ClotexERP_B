@@ -2,7 +2,7 @@
  * منظومة الوقت: تاريخ «اليوم» بتوقيت العمل لا بتوقيت UTC (بعد التاسعة مساءً بتوقيت دمشق كان اليوم يُحسب بالأمس).
  * المنطقة الزمنية من BUSINESS_TIMEZONE (الافتراضي Asia/Damascus).
  */
-const TZ = process.env.BUSINESS_TIMEZONE?.trim() || 'Asia/Damascus';
+export const BUSINESS_TZ = process.env.BUSINESS_TIMEZONE?.trim() || 'Asia/Damascus';
 
 /** تاريخ الحركة المدخل: لا يكون في المستقبل (يُرمى خطأ VALIDATION). */
 export function assertMovementDateNotFuture(d: string | null | undefined): void {
@@ -22,7 +22,7 @@ export function todayYmdInZone(zone: string | null | undefined, now: Date = new 
 
 export function todayYmd(now: Date = new Date()): string {
   try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+    return new Intl.DateTimeFormat('en-CA', { timeZone: BUSINESS_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
   } catch {
     return now.toISOString().slice(0, 10);
   }
