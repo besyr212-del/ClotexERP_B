@@ -241,6 +241,8 @@
   "lifecycle.location": "Depo konumu",
   "lifecycle.noLocation": "Konum yok",
   "lifecycle.dyePaper": "Boyahane belge numarası",
+  "lifecycle.dyePaperHint": "Bu partiyle gelen belge numarasını yazın, iş numarasını değil.",
+  "lifecycle.dyePaperRepeated": "Bu numara aynı işin önceki bir partisinde kayıtlı. Bu partinin belge numarasını kontrol edin.",
   "lifecycle.sentRoll": "Gönderilen top",
   "lifecycle.chooseRoll": "Asıl kalemi / topu seçin",
   "lifecycle.remainingOption": " — Kalan ",

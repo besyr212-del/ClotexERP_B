@@ -241,6 +241,8 @@
   "lifecycle.location": "موقع التخزين",
   "lifecycle.noLocation": "دون موقع",
   "lifecycle.dyePaper": "رقم ورقة المصبغة",
+  "lifecycle.dyePaperHint": "اكتب رقم الإذن الذي جاء مع هذه الدفعة، وليس رقم المهمة.",
+  "lifecycle.dyePaperRepeated": "هذا الرقم مسجّل على دفعة سابقة من المهمة نفسها. تأكّد من رقم إذن هذه الدفعة.",
   "lifecycle.sentRoll": "البكرة المرسلة",
   "lifecycle.chooseRoll": "اختر البند / البكرة الأصلية",
   "lifecycle.remainingOption": " — المتبقي ",
