@@ -39,7 +39,7 @@
   "error.pdfExportError": "خطأ في تصدير PDF",
 
   "page.title": "طباعة لصاقات الأتواب",
-  "page.subtitle": "بيانات حقيقية من PostgreSQL — لا بيانات مؤقتة",
+  "page.subtitle": "طباعة ملصقات الأتواب المسجّلة في المخزون",
   "header.silentPrintBadge": "طباعة صامتة: {{printer}}",
   "header.setupDefaultPrinter": "إعداد طابعة افتراضية",
   "common.printLog": "سجل الطباعة",

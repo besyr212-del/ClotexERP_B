@@ -1,13 +1,12 @@
 {
-  "customersTitle": "Müşteri Kontrol ve Denetim Kaydı",
-  "customersSubtitle": "Müşteri hareketleri, faturalar, makbuzlar, çekler ve bakiye değişikliklerini izleyen salt okunur denetim kaydı.",
-  "suppliersTitle": "Tedarikçi Kontrol ve Denetim Kaydı",
-  "suppliersSubtitle": "Tedarikçi hareketleri, alış faturaları, ödemeler, çekler ve bakiye değişikliklerini izleyen salt okunur denetim kaydı.",
-  "readOnlyBadge": "Salt Okunur — Değişiklik Korumalı",
+  "customersTitle": "Müşteri kaydı",
+  "customersSubtitle": "Müşterilerin tüm hareketleri ve değişiklikleri, salt okunur",
+  "suppliersTitle": "Tedarikçi kaydı",
+  "suppliersSubtitle": "Tedarikçilerin tüm hareketleri ve değişiklikleri, salt okunur",
   "financeRedactedBadge": "Yalnızca İdari Görünüm — Finansal veriler yetkiye göre gizlendi",
-  "statementLinkCustomer": "Müşteri Ekstresi",
-  "statementLinkSupplier": "Tedarikçi Ekstresi",
-  "searchPlaceholder": "İsim, kod, telefon, fatura/makbuz no, çalışan veya açıklama ile arayın...",
+  "statementLinkCustomer": "Hesap ekstresi",
+  "statementLinkSupplier": "Hesap ekstresi",
+  "searchPlaceholder": "Ad, kod, telefon, belge no veya çalışan",
   "filters": {
     "all": "Tümü",
     "today": "Bugün",
@@ -41,7 +40,8 @@
     "activeFiltersCount": "{{count}} aktif filtre",
     "activeChipKpi": "Gösterge",
     "activeChipCurrency": "Para Birimi",
-    "searchOptionPlaceholder": "Ad veya kod ile arayın..."
+    "searchOptionPlaceholder": "Ad veya kod ile arayın...",
+    "allPeriods": "Tüm dönemler"
   },
   "sort": {
     "eventAtDesc": "En Yeni Önce",
@@ -52,7 +52,7 @@
     "activityTypeAsc": "İşlem Türü"
   },
   "kpi": {
-    "all": "Toplam İşlem",
+    "all": "Tümü",
     "accountsCreated": "Yeni Hesaplar",
     "financialOps": "Finansal İşlemler",
     "priceEdits": "Fiyat Değişiklikleri",
@@ -60,7 +60,7 @@
     "returns": "İadeler",
     "cancellations": "İptaller",
     "deletionsAndDisabled": "Pasif ve Silme",
-    "totalByCurrency": "Para Birimine Göre Toplam (filtrelemek için tıklayın)"
+    "totalByCurrency": "Para birimine göre tutarlar"
   },
   "amountState": {
     "pendingPricing": "Fiyat Bekliyor",
@@ -69,14 +69,11 @@
     "redacted": "Yetkiyle Gizli"
   },
   "view": {
-    "cards": "Kartlar",
-    "table": "Tablo",
     "columns": "Sütunlar",
     "resetColumns": "Varsayılana Dön",
     "columnsTitle": "Görünür Sütunlar",
-    "infoTitle": "Denetim Göstergeleri ve İlkeler",
-    "infoBody": "Bu ekran tüm işlemleri salt okunur olarak kaydeder. 'İptaller' göstergesi yalnızca gerçek iptal ve hükümsüz kılma işlemlerini kapsar (iade oluşturma/onaylama veya karşılıksız/iade çek hareketlerini içermez); 'İadeler' göstergesi ise iade oluşturma, düzenleme ve onaylama işlemlerini bağımsız olarak listeler. Alt kategori kartları 'Finansal İşlemler' veya 'Düzenlemeler' ile kesişebilir ve tüm salt idari olayları kapsamaz; bu nedenle kart toplamları 'Toplam İşlem'e eşit olmak zorunda değildir. Fiyat girilmemiş taslaklar sıfır tutarlı onaylı fatura gibi gösterilmez ve 'Fiyat Bekliyor' durumuyla ayrılır.",
-    "mode": "Görünüm"
+    "asTable": "Tablo olarak göster",
+    "asCards": "Kart olarak göster"
   },
   "table": {
     "dateTime": "Tarih ve Saat",
@@ -100,16 +97,16 @@
     "printA4": "A4 Yazdır",
     "downloadPdf": "PDF İndir",
     "exportExcel": "Excel Dışa Aktar",
-    "viewDetails": "Detayları Gör",
     "openStatement": "Ekstreyi Aç",
     "openDocument": "Kaynak Belgeyi Aç",
     "close": "Kapat",
     "prevPage": "Önceki",
     "nextPage": "Sonraki",
-    "pageOf": "Sayfa {{page}} / {{totalPages}} (Toplam {{total}} kayıt)"
+    "pageOf": "Sayfa {{page}} / {{totalPages}} (Toplam {{total}} kayıt)",
+    "more": "Diğer",
+    "details": "Ayrıntılar"
   },
   "modal": {
-    "title": "Denetim ve Kontrol Kaydı Detayı",
     "eventAt": "İşlem Tarih ve Saati",
     "partyInfo": "Taraf Bilgileri",
     "salesRep": "İlgili Temsilci",
@@ -124,23 +121,21 @@
     "financialDelta": "Finansal Etki / Fark",
     "financialHiddenNote": "Finansal görüntüleme yetkisi olmadığı için tutar ve fark gizlenmiştir.",
     "description": "Detaylı Açıklama",
-    "diffTitle": "Karşılaştırma (Öncesi ve Sonrası)",
     "fieldCol": "Alan",
-    "beforeCol": "Önceki Değer",
-    "afterCol": "Yeni Değer",
-    "noStructuredDiff": "Bu işlem için ek alan değişikliği bulunmuyor.",
+    "beforeCol": "Önce",
+    "afterCol": "Sonra",
     "noDocLinkPermission": "Kaynak belge ekranını doğrudan açma yetkiniz yok."
   },
   "categoryFinancial": "Mali",
   "categoryAdmin": "İdari",
-  "recordCount": "{{count}} kayıt",
   "clearSearch": "Aramayı temizle",
   "pdfDone": "PDF dosyası hazır",
   "excelDone": "{{count}} kayıt Excel’e aktarıldı",
   "errors": {
     "load": "Kayıtlar yüklenemedi",
     "print": "Yazdırma önizlemesi hazırlanamadı",
-    "pdf": "PDF dosyası oluşturulamadı"
+    "pdf": "PDF dosyası oluşturulamadı",
+    "excel": "Excel dosyası oluşturulamadı"
   },
   "chips": {
     "search": "Arama",

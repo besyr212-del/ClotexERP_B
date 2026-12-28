@@ -1,7 +1,7 @@
 {
   "page": {
     "title": "مركز التقارير المتطور",
-    "subtitle": "كل تقرير ظاهر مرتبط بـ PostgreSQL — تصدير Excel وطباعة. التقارير «التشغيلية» توضح أنها ليست محاسبة Journal كاملة حيث ينطبق ذلك."
+    "subtitle": "كل تقرير يُصدَّر إلى Excel ويُطبع. التقارير «التشغيلية» توضح أنها ليست محاسبة Journal كاملة حيث ينطبق ذلك."
   },
   "tabs": {
     "executive": "لوحة القيادة التنفيذية",
@@ -55,7 +55,7 @@
   },
   "dashboard": {
     "sectionTitle": "الملخص التنفيذي العام",
-    "sectionSubtitle": "أعداد ومؤشرات حقيقية من PostgreSQL — صفر عند عدم وجود بيانات.",
+    "sectionSubtitle": "أعداد ومؤشرات الفرع — صفر عند عدم وجود بيانات.",
     "loading": "جاري تحميل البيانات...",
     "kpis": {
       "customers": "العملاء",
@@ -95,7 +95,7 @@
     }
   },
   "reportTypes": {
-    "executive_summary": { "title": "التقرير التنفيذي الموحّد", "desc": "جدول مؤشرات من PostgreSQL" },
+    "executive_summary": { "title": "التقرير التنفيذي الموحّد", "desc": "جدول مؤشرات الفرع" },
     "financial_cashboxes": { "title": "أرصدة الصناديق", "desc": "أرصدة حسب العملة" },
     "financial_cb_mov": { "title": "حركة الصندوق", "desc": "حركات نقدية" },
     "financial_vouchers": { "title": "سجل السندات", "desc": "قبض وصرف" },

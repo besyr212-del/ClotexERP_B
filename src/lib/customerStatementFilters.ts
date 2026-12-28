@@ -17,6 +17,8 @@ export interface StatementFabricRow {
   total: number;
   payments: number;
   remaining: number;
+  /** أسعار الفاتورة مخفية عن هذا المستخدم. */
+  moneyHidden?: boolean;
   invoiceRef: string;
 }
 
@@ -176,6 +178,7 @@ export function buildFabricRowsFromSaleInvoices(
         total,
         payments,
         remaining,
+        moneyHidden: inv.moneyHidden,
         invoiceRef: inv.invoiceNumber ?? inv.id,
       });
     });

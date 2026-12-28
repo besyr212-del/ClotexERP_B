@@ -39,7 +39,7 @@
   "error.pdfExportError": "PDF dışa aktarma hatası",
 
   "page.title": "Top Etiketlerini Yazdır",
-  "page.subtitle": "PostgreSQL'den gerçek veriler — geçici veri yok",
+  "page.subtitle": "Stokta kayıtlı topların etiketlerini yazdırın",
   "header.silentPrintBadge": "Sessiz yazdırma: {{printer}}",
   "header.setupDefaultPrinter": "Varsayılan Yazıcı Ayarla",
   "common.printLog": "Yazdırma Günlüğü",

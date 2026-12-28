@@ -1,7 +1,7 @@
 {
   "page": {
     "title": "Gelişmiş Rapor Merkezi",
-    "subtitle": "Görüntülenen her rapor PostgreSQL ile bağlantılıdır — Excel'e aktarma ve yazdırma mevcuttur. «Operasyonel» raporlar, geçerli olduğu durumlarda tam bir muhasebe defteri (Journal) olmadığını belirtir."
+    "subtitle": "Her rapor Excel'e aktarılabilir ve yazdırılabilir. «Operasyonel» raporlar, geçerli olduğu durumlarda tam bir muhasebe defteri (Journal) olmadığını belirtir."
   },
   "tabs": {
     "executive": "Yönetici Kontrol Paneli",
@@ -55,7 +55,7 @@
   },
   "dashboard": {
     "sectionTitle": "Genel Yönetici Özeti",
-    "sectionSubtitle": "PostgreSQL'den gerçek sayılar ve göstergeler — veri yoksa sıfır gösterilir.",
+    "sectionSubtitle": "Şubenin sayıları ve göstergeleri — veri yoksa sıfır gösterilir.",
     "loading": "Veriler yükleniyor...",
     "kpis": {
       "customers": "Müşteriler",
@@ -95,7 +95,7 @@
     }
   },
   "reportTypes": {
-    "executive_summary": { "title": "Birleşik Yönetici Raporu", "desc": "PostgreSQL'den gösterge tablosu" },
+    "executive_summary": { "title": "Birleşik Yönetici Raporu", "desc": "Şube gösterge tablosu" },
     "financial_cashboxes": { "title": "Kasa Bakiyeleri", "desc": "Para birimine göre bakiyeler" },
     "financial_cb_mov": { "title": "Kasa Hareketi", "desc": "Nakit hareketleri" },
     "financial_vouchers": { "title": "Fiş Kayıtları", "desc": "Tahsilat ve ödeme" },

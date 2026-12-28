@@ -19,6 +19,8 @@ export interface RowActionItem {
 export interface RowActionsMenuProps {
   items: RowActionItem[];
   buttonTestId?: string;
+  /** خانة تسبق البنود داخل القائمة (تاريخ تعتمد عليه البنود مثلاً). */
+  header?: React.ReactNode;
   ariaLabel?: string;
   compact?: boolean;
   /** نص ظاهر على الزر (قائمة إجراءات الشاشة بدل قائمة الصف). */
@@ -38,6 +40,7 @@ export const RowActionsMenu: React.FC<RowActionsMenuProps> = ({
   ariaLabel,
   compact = false,
   label,
+  header,
 }) => {
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
@@ -136,6 +139,7 @@ export const RowActionsMenu: React.FC<RowActionsMenuProps> = ({
             style={{ top: `${coords.top}px`, left: `${coords.left}px` }}
             className="fixed z-[1200] min-w-[196px] max-w-[260px] rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xl"
           >
+            {header && <div className="mb-1 border-b border-slate-100 p-2">{header}</div>}
             {visibleItems.map((item) => {
               const toneCls = TONE_CLS[item.tone ?? 'default'];
               const baseCls = `flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-start text-[13px] md:py-2 md:text-xs font-bold transition ${

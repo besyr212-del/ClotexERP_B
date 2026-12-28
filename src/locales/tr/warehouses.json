@@ -11,7 +11,7 @@
   "loadError": "Veri yükleme hatası",
   "saveFailed": "Kaydetme başarısız oldu",
   "pageTitle": "Depolar",
-  "pageSubtitle": "Depo Yönetimi — PostgreSQL'e bağlı",
+  "pageSubtitle": "Depo Yönetimi",
   "addWarehouse": "Depo Ekle",
   "totalWarehouses": "Toplam Depo",
   "activeWarehouses": "Aktif Depolar",

@@ -94,7 +94,7 @@
   "errors.rollWidthRequired": "عرض التوب مطلوب ويجب أن يكون أكبر من صفر.",
   "errors.gsmRequired": "وزن المتر المربع (GSM) مطلوب ويجب أن يكون أكبر من صفر.",
   "errors.identityNotFound": "لم يُعثر على سجل خامة مطابق للهوية الأصلية. أوقِف الحفظ لتجنب تعديل سجل خاطئ.",
-  "errors.needsServerConnection": "يجب الاتصال بالخادم لحفظ المادة في PostgreSQL.",
+  "errors.needsServerConnection": "يجب الاتصال بالخادم لحفظ المادة.",
   "errors.noActiveWarehouse": "لا يوجد مستودع نشط.",
   "errors.barcodeExists": "هذا الباركود موجود مسبقاً.",
   "errors.saveFailedGeneric": "تعذر حفظ المادة في قاعدة البيانات.",

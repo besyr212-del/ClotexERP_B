@@ -4,10 +4,10 @@ import { exportHtmlToExcel } from '../lib/excelExport';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useScreenPage } from '../lib/navState';
 /** يبقى آخر نص بحث حياً عبر الملاحة (عند الرجوع من كشف حساب عميل) بدون إعادة كتابته. */
-const COLUMNS_KEY = 'clotex.customers.columns';
+const COLUMNS_KEY = 'clotex.customers.columns.v2';
 const ALL_COLUMNS = ['phone', 'address', 'category', 'locations', 'rep', 'previous', 'orders', 'payments'];
-/** العنوان والمواقع والمندوب موجودة في ملف العميل، فتبدأ مخفية. */
-const DEFAULT_COLUMNS = ['phone', 'category', 'previous', 'orders', 'payments'];
+/** بيانات التواصل والتصنيف موجودة في ملف العميل، فتبدأ مخفية وتُظهر من «الأعمدة». */
+const DEFAULT_COLUMNS = ['orders', 'payments'];
 
 let lastCustomersSearchTerm = '';
 import { useTranslation } from 'react-i18next';
@@ -24,6 +24,7 @@ import {
   listCustomerCategories,
   type CustomerCategoriesResult,
   type CustomerCurrencyFinance,
+  type CustomerFinanceTotal,
   listSalesReps,
   createSalesRep,
   type SalesRepCandidate,
@@ -61,12 +62,10 @@ import { CustomerFileModal } from '../components/customers/CustomerFileModal';
 import { RowActionsMenu, type RowActionItem } from '../components/parties/RowActionsMenu';
 import { SalesLineSheet, entryFieldClass, entryLabelClass } from '../components/invoices/SalesEntryLayout';
 import { ColumnCustomizerPopover } from '../components/parties/ColumnCustomizerPopover';
+import { chipClass, FilterChip, PartyBalance, PartyNameCell, SummaryCards } from '../components/parties/registerUi';
 import { readStoredColumns, storeColumns } from '../lib/storedColumns';
 import { ICON_BUTTON, PRIMARY, SECONDARY, TABLE_HEAD, TABLE_ROW } from '../components/inventory/screenUi';
 
-const CHIP = 'min-h-9 rounded-full border px-3.5 text-[13px] font-bold transition';
-const CHIP_ON = 'border-[#54349A] bg-[#54349A] text-white';
-const CHIP_OFF = 'border-[#E5E3EB] bg-white text-[#242333] hover:border-[#54349A]';
 
 const emptyForm = (): CustomerPayload => ({
   name: '', code: '', phone: '', email: '', address: '', notes: '',
@@ -93,7 +92,7 @@ export const Customers = () => {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   const [fileTarget, setFileTarget] = useState<ApiCustomer | null>(null);
-  const [financeTotals, setFinanceTotals] = useState<Array<CustomerCurrencyFinance & { customers: number }> | undefined>(undefined);
+  const [financeTotals, setFinanceTotals] = useState<CustomerFinanceTotal[] | undefined>(undefined);
   const loadCats = useCallback(() => { void listCustomerCategories().then(setCatsData).catch(() => setCatsData(null)); }, []);
   useEffect(() => { loadCats(); }, [loadCats]);
   useEffect(() => { void listSalesReps().then(setSalesReps).catch(() => setSalesReps([])); }, []);
@@ -505,6 +504,9 @@ export const Customers = () => {
       </div>
     ) : <span className="text-xs text-[#68657A]">{t('list.unclassified')}</span>;
 
+  const balanceLines = (c: ApiCustomer) => (c.finance ?? []).filter((x) => Math.abs(x.remaining) >= 0.005)
+    .map((x) => ({ currency: x.currency, amount: x.remaining, side: t(x.remaining > 0 ? 'list.owedToUs' : 'list.weOwe') }));
+
   /** قيمة مالية لكل عملة على حدة (سطر لكل عملة، بلا جمع بين العملات). */
   const financeCol = (c: ApiCustomer, field: keyof Omit<CustomerCurrencyFinance, 'currency'>) =>
     c.finance?.length ? (
@@ -561,7 +563,7 @@ export const Customers = () => {
   ];
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
+    <div className="mx-auto max-w-7xl space-y-4">
       <A4PreviewModal
         open={isA4PreviewOpen}
         title={t('page.title')}
@@ -577,12 +579,13 @@ export const Customers = () => {
           <h2 className="text-2xl font-bold text-[#242333]">{t('page.title')}</h2>
           <p className="mt-1 text-sm text-[#68657A]">{t('page.subtitle')}</p>
         </div>
-        <div className="flex flex-wrap items-end gap-2">
-          {canFin && <label className="w-40">
-            <span className={entryLabelClass}>{t('list.duesDate')}</span>
-            <DateInput value={reminderDate} onChange={(e) => setReminderDate(e.target.value)} className={entryFieldClass()} title={t('toolbar.reminderDateTitle')} />
-          </label>}
-          <RowActionsMenu label={t('list.more')} buttonTestId="customers-more" items={[
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <RowActionsMenu label={t('list.more')} buttonTestId="customers-more"
+            header={canFin && <label className="block">
+              <span className={entryLabelClass}>{t('list.duesDate')}</span>
+              <DateInput value={reminderDate} onChange={(e) => setReminderDate(e.target.value)} className={entryFieldClass()} title={t('toolbar.reminderDateTitle')} />
+            </label>}
+            items={[
             { key: 'register', label: t('list.register'), icon: <Printer className="h-4 w-4" />, onClick: () => setPrintOpen(true), testId: 'register-print-open' },
             ...(canFin ? [
               { key: 'pdf', label: t('list.duesPdf'), icon: <Download className="h-4 w-4" />, onClick: () => void handleExportCustomersPdf() },
@@ -592,9 +595,10 @@ export const Customers = () => {
             { key: 'telegram', label: t('toolbar.sendTelegramStatements'), icon: <Send className="h-4 w-4" />, onClick: toggleTelegramSelectionMode },
             { key: 'import', label: t('toolbar.importStatement'), icon: <FileUp className="h-4 w-4" />, onClick: () => setIsImportModalOpen(true) },
             { key: 'opening', label: t('list.importOpening'), icon: <FileUp className="h-4 w-4" />, onClick: () => setIsOpeningImportOpen(true), testId: 'customers-opening-import' },
+            ...(editDirect ? [{ key: 'cats', label: t('list.manageCategories'), icon: <Tags className="h-4 w-4" />, onClick: () => setCatsModalOpen(true), testId: 'manage-categories' }] : []),
           ]} />
           <button type="button" onClick={load} aria-label={t('list.refresh')} title={t('list.refresh')} className={ICON_BUTTON}><RefreshCw className="h-4 w-4" /></button>
-          <button type="button" onClick={openAdd} className={`${PRIMARY} order-first w-full sm:order-none sm:w-auto`}><Plus className="h-4 w-4" />{t('toolbar.addCustomer')}</button>
+          <button type="button" onClick={openAdd} className={`${PRIMARY} order-first w-full sm:order-none sm:w-auto`} data-testid="customers-add"><Plus className="h-4 w-4" />{t('toolbar.addCustomer')}</button>
         </div>
       </div>
 
@@ -802,43 +806,20 @@ export const Customers = () => {
       <div className="space-y-3" data-testid="customers-register">
         {/* تصنيفات العملاء: مولَّدة تلقائياً من التعريف مع أعداد العملاء (تُجمَع معاً بـ«أي منها» دون تكرار عميل) */}
         <div className="flex flex-wrap items-center gap-2" data-testid="category-chips">
-          <button
-            type="button"
-            onClick={() => { setCatFilter([]); setPage(1); }}
-            data-testid="chip-all"
-            aria-pressed={catFilter.length === 0}
-            className={`${CHIP} ${catFilter.length === 0 ? CHIP_ON : CHIP_OFF}`}
-          >
-            {t('list.all')} <span className="ms-1 opacity-80">{catsData?.total ?? '…'}</span>
-          </button>
+          <FilterChip on={catFilter.length === 0} onClick={() => { setCatFilter([]); setPage(1); }} testId="chip-all" count={catsData?.total ?? '…'}>{t('list.all')}</FilterChip>
           {(catsData?.categories ?? []).filter((c) => c.isActive || catFilter.includes(c.id)).map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => toggleCatFilter(c.id)}
-              data-testid={`chip-${c.id}`}
-              aria-pressed={catFilter.includes(c.id)}
-            className={`${CHIP} ${catFilter.includes(c.id) ? CHIP_ON : CHIP_OFF}`}
-            >
-              <bdi>{c.name}</bdi> <span className="ms-1 opacity-80">{c.count}</span>
-            </button>
+            <FilterChip key={c.id} on={catFilter.includes(c.id)} onClick={() => toggleCatFilter(c.id)} testId={`chip-${c.id}`} count={c.count}><bdi>{c.name}</bdi></FilterChip>
           ))}
-          <button
-            type="button"
-            onClick={() => toggleCatFilter('none')}
-            data-testid="chip-none"
-            aria-pressed={catFilter.includes('none')}
-            className={`${CHIP} ${catFilter.includes('none') ? CHIP_ON : CHIP_OFF}`}
-          >
-            {t('list.unclassified')} <span className="ms-1 opacity-80">{catsData?.unclassified ?? '…'}</span>
-          </button>
-          {editDirect && (
-            <button type="button" onClick={() => setCatsModalOpen(true)} data-testid="manage-categories"
-              className="inline-flex min-h-9 items-center gap-1.5 px-2 text-[13px] font-bold text-[#54349A]">
-              <Tags className="h-3.5 w-3.5" /> {t('list.manageCategories')}
-            </button>
-          )}
+          <FilterChip on={catFilter.includes('none')} onClick={() => toggleCatFilter('none')} testId="chip-none" count={catsData?.unclassified ?? '…'}>{t('list.unclassified')}</FilterChip>
         </div>
+
+        <SummaryCards testId="finance-totals" cards={[
+          { key: 'count', label: t('page.title'), value: total },
+          ...(canFin ? [
+            { key: 'owed', label: t('list.owedToUs'), money: (financeTotals ?? []).filter((x) => x.owedToUs > 0).map((x) => ({ currency: x.currency, amount: x.owedToUs })) },
+            { key: 'owe', label: t('list.weOwe'), money: (financeTotals ?? []).filter((x) => x.weOwe > 0).map((x) => ({ currency: x.currency, amount: x.weOwe })) },
+          ] : []),
+        ]} />
 
         <div className="overflow-hidden rounded-xl border border-[#E5E3EB] bg-white">
           <div className="flex flex-wrap items-center gap-2.5 border-b border-[#E5E3EB] p-3.5">
@@ -866,24 +847,10 @@ export const Customers = () => {
                 {t('list.debtor')}
               </label>
             )}
-            <span className="ms-auto text-[13px] font-bold text-[#68657A]" data-testid="customers-total">{t('list.count', { count: total })}</span>
-            <span className="inline-flex">
+            <span className="ms-auto inline-flex">
               <ColumnCustomizerPopover columns={optionalColumns} visibleKeys={columnKeys} onChange={chooseColumns} onReset={() => chooseColumns(null)} testId="customers-columns" />
             </span>
           </div>
-
-          {canFin && financeTotals && financeTotals.length > 0 && (
-            <div className="flex flex-wrap gap-x-6 gap-y-2 border-b border-[#E5E3EB] bg-[#F8F8FA] px-3.5 py-2.5 text-[13px]" data-testid="finance-totals">
-              {financeTotals.map((x) => (
-                <span key={x.currency} className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-                  <b className="text-[#54349A]">{x.currency}</b>
-                  <span className="text-[#68657A]">{t('list.orders')} <b dir="ltr" className="text-[#242333]">{formatMoney(x.ordersValue)}</b></span>
-                  <span className="text-[#68657A]">{t('list.payments')} <b dir="ltr" className="text-[#242333]">{formatMoney(x.payments)}</b></span>
-                  <span className="text-[#68657A]">{t('list.remaining')} <b dir="ltr" className="text-[17px] text-[#242333]">{formatMoney(x.remaining)}</b></span>
-                </span>
-              ))}
-            </div>
-          )}
 
           {selectedIds.size > 0 && (
             <div className="flex flex-wrap items-center gap-2 border-b border-[#E5E3EB] bg-[#F1EDFA] px-3.5 py-2 text-[13px]" data-testid="selection-bar">
@@ -906,7 +873,6 @@ export const Customers = () => {
                       onChange={(e) => setSelectedIds((p) => { const n = new Set(p); customers.forEach((c) => (e.target.checked ? n.add(c.id) : n.delete(c.id))); return n; })} className="h-4 w-4 accent-[#54349A]" />
                   </th>
                   {telegramSelectionMode && <th>{t('table.colSelect')}</th>}
-                  <th>{t('table.colCode')}</th>
                   <th>{t('table.colName')}</th>
                   {visibleColumns.has('phone') && <th>{t('list.phone')}</th>}
                   {visibleColumns.has('address') && <th>{t('list.address')}</th>}
@@ -916,7 +882,7 @@ export const Customers = () => {
                   {canFin && visibleColumns.has('previous') && <th>{t('list.previous')}</th>}
                   {canFin && visibleColumns.has('orders') && <th>{t('list.orders')}</th>}
                   {canFin && visibleColumns.has('payments') && <th>{t('list.payments')}</th>}
-                  {canFin && <th>{t('list.remaining')}</th>}
+                  {canFin && <th>{t('list.balance')}</th>}
                   <th>{t('table.colActions')}</th>
                 </tr>
               </thead>
@@ -934,10 +900,10 @@ export const Customers = () => {
                           title={hasTelegramLink(c) ? t('table.selectForExportTitle') : t('table.notLinkedTitle')} className="h-4 w-4 accent-emerald-600 disabled:opacity-30" />
                       </td>
                     )}
-                    <td className="font-mono text-[13px] text-[#68657A]">{c.code}</td>
                     <td>
-                      <button type="button" onClick={() => setFileTarget(c)} className="text-start font-bold text-[#242333] hover:text-[#54349A] hover:underline"><bdi>{c.name}</bdi></button>
-                      {c.notes && <div className="max-w-[200px] truncate text-xs text-[#68657A]" title={c.notes}>{c.notes}</div>}
+                      <PartyNameCell name={c.name} code={c.code} onOpen={() => setFileTarget(c)} badge={c.is_active ? undefined : t('table.statusInactive')}>
+                        {c.notes && <div className="max-w-[240px] truncate text-xs text-[#68657A]" title={c.notes}>{c.notes}</div>}
+                      </PartyNameCell>
                     </td>
                     {visibleColumns.has('phone') && <td>
                       <div className="flex items-center gap-1.5"><span dir="ltr" className="text-[13px]">{c.phone || '—'}</span><WhatsAppButton phone={c.phone} compact /></div>
@@ -949,7 +915,7 @@ export const Customers = () => {
                     {canFin && visibleColumns.has('previous') && <td className="text-[13px]">{financeCol(c, 'previousBalance')}</td>}
                     {canFin && visibleColumns.has('orders') && <td className="text-[13px]">{financeCol(c, 'ordersValue')}</td>}
                     {canFin && visibleColumns.has('payments') && <td className="text-[13px]">{financeCol(c, 'payments')}</td>}
-                    {canFin && <td className="text-[15px] font-bold">{financeCol(c, 'remaining')}</td>}
+                    {canFin && <td><PartyBalance lines={balanceLines(c)} /></td>}
                     <td>{rowActions(c)}</td>
                   </tr>
                 ))}
@@ -971,10 +937,9 @@ export const Customers = () => {
                     <input type="checkbox" disabled={!hasTelegramLink(c)} checked={telegramSelectedIds.has(c.id)} onChange={() => toggleTelegramCustomer(c.id)} className="mt-1 h-4 w-4 accent-emerald-600 disabled:opacity-30" />
                   )}
                   <div className="min-w-0 flex-1">
-                    <button type="button" onClick={() => setFileTarget(c)} className="block text-start text-[17px] font-bold text-[#242333]"><bdi>{c.name}</bdi></button>
-                    <div className="font-mono text-xs text-[#68657A]">{c.code}</div>
+                    <PartyNameCell name={c.name} code={c.code} onOpen={() => setFileTarget(c)} badge={c.is_active ? undefined : t('table.statusInactive')} />
                   </div>
-                  <WhatsAppButton phone={c.phone} compact />
+                  {c.phone && <WhatsAppButton phone={c.phone} compact />}
                 </div>
                 <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[13px] text-[#242333] empty:hidden">
                   {visibleColumns.has('phone') && <div><span className="text-[#68657A]">{t('list.phone')}: </span><span dir="ltr">{c.phone || '—'}</span></div>}
@@ -988,7 +953,7 @@ export const Customers = () => {
                     {visibleColumns.has('previous') && <div><div className="text-[#68657A]">{t('list.previous')}</div><div className="font-bold">{financeCol(c, 'previousBalance')}</div></div>}
                     {visibleColumns.has('orders') && <div><div className="text-[#68657A]">{t('list.orders')}</div><div className="font-bold">{financeCol(c, 'ordersValue')}</div></div>}
                     {visibleColumns.has('payments') && <div><div className="text-[#68657A]">{t('list.payments')}</div><div className="font-bold">{financeCol(c, 'payments')}</div></div>}
-                    <div><div className="text-[#68657A]">{t('list.remaining')}</div><div className="text-[17px] font-bold">{financeCol(c, 'remaining')}</div></div>
+                    <div className="col-span-2"><div className="text-[#68657A]">{t('list.balance')}</div><PartyBalance lines={balanceLines(c)} /></div>
                   </div>
                 )}
                 {rowActions(c)}
@@ -1065,7 +1030,7 @@ export const Customers = () => {
                 {(catsData?.categories ?? []).filter((c) => c.isActive || (form.categoryIds ?? []).includes(c.id)).map((c) => {
                   const on = (form.categoryIds ?? []).includes(c.id);
                   return (
-                    <label key={c.id} className={`inline-flex cursor-pointer items-center ${CHIP} ${on ? CHIP_ON : CHIP_OFF}`}>
+                    <label key={c.id} className={`inline-flex cursor-pointer items-center ${chipClass(on)}`}>
                       <input type="checkbox" className="sr-only" checked={on}
                         onChange={() => setForm((f) => ({ ...f, categoryIds: on ? (f.categoryIds ?? []).filter((x) => x !== c.id) : [...(f.categoryIds ?? []), c.id] }))} />
                       {c.name}

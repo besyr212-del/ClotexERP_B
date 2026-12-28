@@ -16,7 +16,7 @@
   "cancelError": "تعذر الإلغاء",
   "rollFallbackName": "ثوب",
   "pageTitle": "إهلاك مادي (توالف)",
-  "pageSubtitle": "تسجيل التوالف والمنسوجات التالفة أو المفقودة — بيانات من PostgreSQL",
+  "pageSubtitle": "تسجيل التوالف والمنسوجات التالفة أو المفقودة",
   "registerNewWaste": "تسجيل توالف جديد",
   "totalRecords": "إجمالي السجلات",
   "pendingDrafts": "مسودات قيد المعالجة",

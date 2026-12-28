@@ -101,6 +101,8 @@ export interface Invoice {
   partyId: string; // customerId or supplierId
   /** اسم العميل أو المورد من استجابة الخادم (JOIN) عند عرض فاتورة محفوظة */
   partyDisplayName?: string;
+  /** الخادم أخفى أسعار الفاتورة عن هذا المستخدم: أصفارها ليست قيماً. */
+  moneyHidden?: boolean;
   /** رقم هاتف العميل أو المورد من استجابة الخادم (JOIN) — لا يعتمد على تحميل قائمة العملاء/الموردين بالمتجر */
   partyPhone?: string;
   /** عنوان العميل أو المورد من استجابة الخادم (JOIN) */

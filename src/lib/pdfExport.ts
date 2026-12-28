@@ -429,6 +429,7 @@ type AccountStatementInvoiceDetail = {
   rollsCount: number;
   totalQuantity: number;
   unitPrice: number;
+  moneyHidden?: boolean;
   totalAmount: number;
   unit?: 'meter' | 'kg';
   quantityLabel?: string;
@@ -533,8 +534,8 @@ function renderAccountStatementHtml(options: {
     ${td(cols.fabric ? cols.fabric.rollsCount.toLocaleString(arLocale()) : DASH, rowEmphasis)}
     ${td(cols.fabric ? (cols.fabric.quantityLabel ?? `${fmt(cols.fabric.totalQuantity)}${cols.fabric.unit === 'kg' ? ' كغ' : ''}`) : DASH, rowEmphasis)}
     ${money([
-      td(cols.fabric ? (cols.fabric.quantityLabel ? DASH : `${fmt(cols.fabric.unitPrice)}${cols.fabric.unit === 'kg' ? ' / كغ' : ''} <span style="font-size:8px;color:#64748b;">${safeText(cols.currency || options.currency)}</span>`) : DASH, rowEmphasis),
-      td(cols.fabric ? `${safeText(cols.currency || options.currency)} ${fmt(cols.fabric.totalAmount)}` : DASH, `font-weight:600;${rowEmphasis}`),
+      td(cols.fabric ? (cols.fabric.quantityLabel || cols.fabric.moneyHidden ? DASH : `${fmt(cols.fabric.unitPrice)}${cols.fabric.unit === 'kg' ? ' / كغ' : ''} <span style="font-size:8px;color:#64748b;">${safeText(cols.currency || options.currency)}</span>`) : DASH, rowEmphasis),
+      td(cols.fabric && !cols.fabric.moneyHidden ? `${safeText(cols.currency || options.currency)} ${fmt(cols.fabric.totalAmount)}` : DASH, `font-weight:600;${rowEmphasis}`),
       td(cols.debit != null && cols.debit > 0 ? fmt(cols.debit) : DASH, emphasize ? rowEmphasis : `color:${GREEN};font-weight:700;`),
       td(cols.credit != null && cols.credit > 0 ? fmt(cols.credit) : DASH, emphasize ? rowEmphasis : `color:${RED};font-weight:700;`),
       cols.balance != null ? balanceTd(cols.balance, emphasize ? rowEmphasis : `color:${BLUE};font-weight:700;`) : td(DASH, rowEmphasis),
@@ -634,9 +635,11 @@ function renderAccountStatementHtml(options: {
         return;
       }
       if (row.fabric) {
-        totalFabricAmount += row.fabric.totalAmount;
-        const rowCur = (row.currency || options.currency || 'USD').trim().toUpperCase();
-        fabricTotalsByCurrency.set(rowCur, (fabricTotalsByCurrency.get(rowCur) ?? 0) + row.fabric.totalAmount);
+        if (!row.fabric.moneyHidden) {
+          totalFabricAmount += row.fabric.totalAmount;
+          const rowCur = (row.currency || options.currency || 'USD').trim().toUpperCase();
+          fabricTotalsByCurrency.set(rowCur, (fabricTotalsByCurrency.get(rowCur) ?? 0) + row.fabric.totalAmount);
+        }
         // الكيلو لا يُجمع مع الأمتار
         if (row.fabric.unit === 'kg') totalFabricKg += row.fabric.totalQuantity;
         else { totalFabricLength += row.fabric.totalQuantity; totalFabricKg += row.fabric.kgQuantity ?? 0; }

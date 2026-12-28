@@ -1,6 +1,6 @@
 {
   "page.title": "Müşteriler",
-  "page.subtitle": "Müşteri verilerini yönetin — PostgreSQL'e bağlı",
+  "page.subtitle": "Müşteri verilerini yönetin",
 
   "toolbar.reminderDateTitle": "Hatırlatma Tarihi",
   "toolbar.exportPdf": "PDF Dışa Aktar",
@@ -126,7 +126,6 @@
   "list.totals": "Sonuç toplamları",
   "list.orders": "Sipariş tutarı",
   "list.payments": "Ödemeler",
-  "list.remaining": "Kalan",
   "list.previous": "Önceki bakiye",
   "list.selected": "{{count}} müşteri seçili",
   "list.classify": "Seçilenleri sınıflandır",
@@ -155,5 +154,8 @@
   "list.newRep": "Yeni temsilci",
   "list.repHint": "Müşterinin satışları bu temsilciye yazılır. Değişirse önceki satışlar eski temsilcide kalır.",
   "list.discard": "Değişiklikler kaydedilmeden kapatılsın mı?",
-  "list.classified": "{{changed}} müşteri sınıflandırıldı ({{matched}} içinden)"
+  "list.classified": "{{changed}} müşteri sınıflandırıldı ({{matched}} içinden)",
+  "list.owedToUs": "Alacağımız",
+  "list.weOwe": "Borcumuz",
+  "list.balance": "Bakiye"
 }

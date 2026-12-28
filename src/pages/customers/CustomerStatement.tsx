@@ -19,7 +19,7 @@ import { sanitizePartyNotesForExport } from '../../lib/printing/sanitizeExportNo
 import { renderCustomerDuesReportHtml } from '../../lib/printing/renderCustomerDuesReport';
 import { buildCustomerDuesRows, failedDuesRow, isNonZeroDuesRow, type DuesRow } from '../../lib/customers/customerDuesReport';
 import { buildCustomerStatementFileName } from '../../lib/printing/documentFileNames';
-import { AmountsHiddenNote, BalanceWithSide, MovementAmount, MovementCards, MovementQuantity, ReturnedPaymentNote, StatementHeader, movementDetail } from '../../components/statements/StatementParts';
+import { AmountsHiddenNote, BalanceWithSide, MovementAmount, MovementCards, MovementQuantity, StatementHeader, movementDetail } from '../../components/statements/StatementParts';
 import { StatementDocumentDrawer, canOpenStatementSource, type StatementSource } from '../../components/statements/StatementDocumentDrawer';
 import { lastPaymentOf } from '../../lib/statements/lastPayment';
 import { splitTypeLabel, statementTypeLabel } from '../../lib/statements/rowLabel';
@@ -57,7 +57,7 @@ import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import { createCustomerDiscount } from '../../lib/api/customerDiscountsApi';
 import { listExchangeRates, type ExchangeRateDto } from '../../lib/api/exchangeRatesApi';
 import { ExchangeRatePopupButton } from '../../components/treasury/ExchangeRatePopupButton';
-import { CurrencyStripsPanel } from '../../components/statements/CurrencyStripsPanel';
+import { QuantitiesLine, StatementSection, StatementSummary, useOpenSections } from '../../components/statements/StatementSummary';
 import { buildCurrencyStrips } from '../../lib/statements/currencySummary';
 import { formatMoney2, roundMoney2 } from '../../lib/statements/moneyRound';
 import { buildPendingChecksSummary, renderPendingChecksSummaryHtml } from '../../lib/statements/pendingChecksSummary';
@@ -87,6 +87,7 @@ const CustomerStatementInner = () => {
   const [apiCustomers, setApiCustomers] = useState<ApiCustomer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [statementViewMode, setStatementViewMode] = useState<'current' | 'detail'>('current');
+  const [openSections, toggleSection] = useOpenSections();
   const [itemColorRows, setItemColorRows] = useState<CustomerItemColorSalesRow[]>([]);
   const [itemColorLoading, setItemColorLoading] = useState(false);
   const [expandedMaterials, setExpandedMaterials] = useState<Set<string>>(new Set());
@@ -602,14 +603,13 @@ const CustomerStatementInner = () => {
     return {
       debit: displayAccountStatement.totals.debit,
       credit: displayAccountStatement.totals.credit,
+      closing,
       closingBalance: Math.abs(closing),
       closingType,
       lastPayment: payments.last,
       returnedPayment: payments.returned,
     };
   }, [displayAccountStatement]);
-
-  const showSummaryCards = !hideFinancialColumns && accountFinancialSummary !== null && !separateCurrencies;
 
   const presetBanner = useMemo(() => {
     if (preset === 'manual') return null;
@@ -972,6 +972,7 @@ const CustomerStatementInner = () => {
         kind="customer"
         title={t('page.title')}
         partyName={selectedCustomer?.name}
+        partyDetail={[selectedCustomer?.phone, selectedCustomer?.address].filter(Boolean).join(' · ')}
         ready={Boolean(selectedCustomerId && statementPrintHtml)}
         hidden={hideFinancialColumns}
         onToggleAmounts={() => setHideFinancialColumns((value) => !value)}
@@ -1083,19 +1084,19 @@ const CustomerStatementInner = () => {
         {hideFinancialColumns && <AmountsHiddenNote onShow={() => setHideFinancialColumns(false)} />}
         {selectedCustomer && (
           <>
-            <div className="p-6 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-               <div className="flex items-center gap-4">
-                 <div className="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600">
-                   <FileText className="w-8 h-8" />
-                 </div>
-                 <div>
-                   <h3 className="text-xl font-bold text-slate-900">{selectedCustomer.name}</h3>
-                   {(selectedCustomer.phone || selectedCustomer.address) && <p className="text-slate-500">{[selectedCustomer.phone, selectedCustomer.address].filter(Boolean).join(' · ')}</p>}
-                 </div>
-               </div>
-
-               {accountStatement && !hideFinancialColumns && (
-                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            {!hideFinancialColumns && (
+              <StatementSummary
+                kind="customer"
+                strips={currencyStrips}
+                entries={statementByCurrency?.byCurrency ?? []}
+                loading={statementByCurrencyLoading}
+                error={statementByCurrencyError}
+                separate={separateCurrencies}
+                tableCurrency={statementCurrency}
+                fallback={accountFinancialSummary && { currency: statementCurrency, ...accountFinancialSummary }}
+                converted={accountFinancialSummary && currencyStrips.some((s) => s.conversion) ? { currency: statementCurrency, closing: accountFinancialSummary.closing } : null}
+                controls={accountStatement && (
+                  <>
                    <span className="font-bold whitespace-nowrap">{t('statementTable.displayCurrencyLabel')}</span>
                    <select
                      value={displayChoice}
@@ -1116,12 +1117,13 @@ const CustomerStatementInner = () => {
                      onRatesChange={setExchangeRates}
                      buttonClassName="inline-flex items-center gap-1 bg-white border border-slate-300 text-slate-700 px-2 py-1.5 rounded-lg hover:bg-slate-50 text-xs font-medium"
                    />
-                 </div>
-               )}
-
-               {/* أرقام محلية تقديرية: لا تظهر إلا حين لا يتوفر كشف الخادم (ملخصه أدناه هو المعتمد) */}
-               {!hideFinancialColumns && !accountFinancialSummary && !accountStatementLoading && (
-                <div className="w-full lg:w-auto">
+                  </>
+                )}
+              />
+            )}
+            {/* أرقام محلية تقديرية: لا تظهر إلا حين لا يتوفر كشف الخادم */}
+            {!hideFinancialColumns && !accountFinancialSummary && !accountStatementLoading && (
+              <div className="border-b border-[#E5E3EB] p-3.5">
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                     <div className="border border-slate-200 bg-slate-50 px-3 py-2 rounded-lg">
                       <div className="text-[10px] font-bold text-slate-500 whitespace-nowrap">{t('balanceCards.invoiceBalanceLocal')}</div>
@@ -1149,161 +1151,146 @@ const CustomerStatementInner = () => {
                       </div>
                     </div>
                   </div>
-                  {vouchersLoading && <div className="mt-1 text-[11px] text-slate-400">{t('balanceCards.loadingVouchers')}</div>}
-                </div>
-               )}
-            </div>
-
-            {/* TASK 010 (بشير): شريط لكل عملة بقيمتها الأصلية + معادلة التحويل لعملة العرض،
-                دون أي إجمالي موحَّد. يحلّ محل بطاقات "رصيد لكل عملة" السابقة. */}
-            {!hideFinancialColumns && (
-              <CurrencyStripsPanel
-                strips={currencyStrips}
-                loading={statementByCurrencyLoading}
-                error={statementByCurrencyError}
-                rowsByCurrency={separateCurrencies ? statementByCurrency?.byCurrency : undefined}
-                tableCurrency={statementCurrency}
-              />
-            )}
-
-            {!hideFinancialColumns && !stripsPanelShown && pendingChecksSummary && (
-              <div className="p-6 border-b border-slate-200 bg-white" data-testid="pending-checks-summary">
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                  <div className="font-bold mb-1">{ts('chk.title')}</div>
-                  <div className="flex flex-wrap gap-x-6 gap-y-1">
-                    <span>{ts('chk.balance')}: <b className="font-mono">{Math.abs(pendingChecksSummary.currentBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b> <span className="text-[11px]">({pendingChecksSummary.currentBalance >= 0 ? arAccountingDebitSide() : arAccountingCreditSide()})</span></span>
-                    <span>{ts('chk.pending')}: <b className="font-mono">{pendingChecksSummary.pendingTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b></span>
-                    <span>{ts('chk.exposure')}: <b className="font-mono">{Math.abs(pendingChecksSummary.expectedBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b> <span className="text-[11px]">({pendingChecksSummary.expectedBalance >= 0 ? arAccountingDebitSide() : arAccountingCreditSide()})</span></span>
-                  </div>
-                  <div className="overflow-x-auto mt-2">
-                    <table className="w-full text-xs"><thead><tr className="text-start text-amber-800"><th className="p-1">{ts('chk.no')}</th><th>{ts('chk.bank')}</th><th>{ts('chk.due')}</th><th>{ts('chk.voucher')}</th><th>{ts('chk.status')}</th><th>{ts('chk.amount')}</th></tr></thead>
-                      <tbody>{pendingChecksSummary.checks.map((c) => (<tr key={c.checkNo + c.voucherNo} className="border-t border-amber-200"><td className="p-1 font-mono">{c.checkNo}</td><td>{c.bankName}</td><td>{c.dueDate}</td><td>{c.voucherNo}</td><td>{statementTypeLabel(c.statusLabel)}</td><td className="font-mono">{c.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</td></tr>))}</tbody></table>
-                  </div>
-                </div>
+                {vouchersLoading && <div className="mt-1 text-[11px] text-slate-400">{t('balanceCards.loadingVouchers')}</div>}
               </div>
             )}
-
-            <div className="p-6 border-b border-slate-200 bg-gradient-to-r from-slate-50 to-blue-50">
-                <h4 className="text-lg font-bold text-slate-900 mb-4">{t('summary.title')}</h4>
-
-                <div
-                  className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${
-                    showSummaryCards ? 'lg:grid-cols-6' : 'lg:grid-cols-2'
-                  }`}
-                >
-                  {showSummaryCards && accountFinancialSummary && (
-                    <>
-                      <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
-                        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalDebit')}</p>
-                        <p className="text-2xl font-bold text-blue-700">
-                          {accountFinancialSummary.debit.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                        </p>
-                        <p className="text-[11px] text-slate-400 mt-1">{t('summary.invoicesDuesSuffix', { currency: statementCurrency })}</p>
-                      </div>
-
-                      <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
-                        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalCredit')}</p>
-                        <p className="text-2xl font-bold text-emerald-600">
-                          {accountFinancialSummary.credit.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                        </p>
-                        <p className="text-[11px] text-slate-400 mt-1">{t('summary.receiptsReturnsDiscountsSuffix', { currency: statementCurrency })}</p>
-                      </div>
-
-                      <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
-                        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.lastPayment')}</p>
-                        {accountFinancialSummary.lastPayment ? (
-                          <>
-                            <p className="text-2xl font-bold text-violet-600">
-                              {accountFinancialSummary.lastPayment.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                            </p>
-                            <p className="text-[11px] text-slate-500 mt-1">
-                              {accountFinancialSummary.lastPayment.date} — {accountFinancialSummary.lastPayment.documentNo}
-                            </p>
-                          </>
-                        ) : (
-                          <>
-                            <p className="text-2xl font-bold text-slate-300">—</p>
-                            <p className="text-[11px] text-slate-400 mt-1">{t('summary.noReceiptsInPeriod')}</p>
-                          </>
-                        )}
-                        <ReturnedPaymentNote payment={accountFinancialSummary.returnedPayment} />
-                      </div>
-
-                      <div
-                        className={`rounded-lg p-4 border-2 shadow-sm hover:shadow-md transition ${
-                          accountFinancialSummary.closingType === 'مدين'
-                            ? 'border-indigo-300 bg-indigo-50'
-                            : 'border-emerald-300 bg-emerald-50'
-                        }`}
-                      >
-                        <p
-                          className={`text-xs font-semibold uppercase tracking-wide mb-2 ${
-                            accountFinancialSummary.closingType === 'مدين' ? 'text-indigo-600' : 'text-emerald-600'
-                          }`}
-                        >
-                          {t('summary.finalBalance', { type: displayDebitCredit(accountFinancialSummary.closingType) })}
-                        </p>
-                        <p
-                          className={`text-2xl font-bold ${
-                            accountFinancialSummary.closingType === 'مدين' ? 'text-indigo-600' : 'text-emerald-600'
-                          }`}
-                        >
-                          {accountFinancialSummary.closingBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                        </p>
-                        <p className="text-[11px] text-slate-400 mt-1">{t('summary.fromServerStatementSuffix', { currency: statementCurrency })}</p>
-                      </div>
-                    </>
-                  )}
-
-                  <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
-                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalMeters')}</p>
-                    <p className="text-2xl font-bold text-blue-600">{totals.totalQuantity.toLocaleString()}</p>
-                    <p className="text-[11px] text-slate-400 mt-1">{t('summary.metersFromSalesSuffix')}</p>
-                  </div>
-
-                  {totals.totalKg > 0 && (
-                    <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
-                      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{ts('sum.kg')}</p>
-                      <p className="text-2xl font-bold text-amber-600">{totals.totalKg.toLocaleString(undefined, { maximumFractionDigits: 3 })}</p>
-                      <p className="text-[11px] text-slate-400 mt-1">{ts('sum.kgHint')}</p>
-                    </div>
-                  )}
-
-                  <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
-                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalRolls')}</p>
-                    <p className="text-2xl font-bold text-violet-600">{totals.totalRolls.toLocaleString()}</p>
-                    <p className="text-[11px] text-slate-400 mt-1">{t('summary.rollsFromSalesSuffix')}</p>
-                  </div>
-                </div>
-            </div>
           </>
         )}
 
-        <div className="border-t border-slate-200 bg-white px-4 py-3 flex items-center justify-end gap-2">
-          <div className="flex rounded-lg border border-slate-200 overflow-hidden text-sm font-bold">
-            <button
-              type="button"
-              onClick={() => setStatementViewMode('current')}
-              className={`px-3 py-1.5 ${statementViewMode === 'current' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}
-            >
-              {t('detailView.currentViewLabel')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatementViewMode('detail')}
-              className={`px-3 py-1.5 ${statementViewMode === 'detail' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}
-            >
-              {t('detailView.detailViewLabel')}
-            </button>
+        <div className="border-t border-slate-200 bg-white">
+          <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <h3 className="text-[15px] font-bold text-[#242333]">{ts('section.movements')}</h3>
+            {accountStatementLoading && <span className="text-xs text-slate-400">{t('statementTable.loading')}</span>}
           </div>
+
+          {accountStatementError && (
+            <div className="px-4 py-3 text-sm text-rose-700 bg-rose-50 border-b border-rose-200">{accountStatementError}</div>
+          )}
+
+          <MovementCards
+            kind="customer"
+            rows={accountStatementDisplayRows}
+            currency={statementCurrency}
+            hidden={hideFinancialColumns}
+            emptyLabel={t('statementTable.noMovements')}
+            canOpen={(row) => canOpenStatementSource(row, hideFinancialColumns)}
+            onOpen={setOpenSource}
+            extra={(row, index) => priceEditButton(row, index)}
+          />
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full text-start text-sm">
+              <thead className="bg-[#F8F8FA] text-[13px] text-[#68657A]">
+                <tr className="[&>th]:px-4 [&>th]:py-3 [&>th]:text-start">
+                  <th>{t('statementTable.colDate')}</th>
+                  <th>{t('statementTable.colType')}</th>
+                  <th>{t('statementTable.colNumber')}</th>
+                  <th>{t('statementTable.colStatement')}</th>
+                  {hideFinancialColumns ? <th>{t('itemsTable.colQuantity')}</th> : (
+                    <>
+                      <th>{t('statementTable.colAmountCurrency')}</th>
+                      <th>{t('statementTable.colDebit', { currency: statementCurrency })}</th>
+                      <th>{t('statementTable.colCredit', { currency: statementCurrency })}</th>
+                      <th>{t('statementTable.colBalance', { currency: statementCurrency })}</th>
+                      {canEditPrices && <th>{ts('move.prices')}</th>}
+                    </>
+                  )}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {!accountStatementDisplayRows.length && (
+                  <tr><td colSpan={9} className="bg-white px-4 py-8 text-center text-slate-500">{t('statementTable.noMovements')}</td></tr>
+                )}
+                {accountStatementDisplayRows.map((row, idx) => {
+                  const tintClass = statementRowTintClass(row.type);
+                  const label = splitTypeLabel(row.typeLabel, hideFinancialColumns).type;
+                  const detail = movementDetail(row, hideFinancialColumns) || label;
+                  return (
+                    <tr key={`stmt-row-${idx}-${row.documentNo}-${row.date}`} className={`[&>td]:px-4 [&>td]:py-3 ${tintClass ? `${tintClass} hover:brightness-95` : 'bg-white hover:bg-slate-50'}`}>
+                      <td className="whitespace-nowrap">{row.date}</td>
+                      <td>{label}</td>
+                      <td className="font-mono text-xs">
+                        {canOpenStatementSource(row, hideFinancialColumns) ? (
+                          <button type="button" onClick={() => setOpenSource(row)} className="text-[#54349A] hover:underline" title={t('statementTable.openDocumentTitle')}>{row.documentNo}</button>
+                        ) : row.documentNo}
+                      </td>
+                      <td className="max-w-md whitespace-normal text-xs" title={detail}>{detail}</td>
+                      {hideFinancialColumns ? <td><MovementQuantity row={row} /></td> : (
+                        <>
+                          <td className="tabular-nums"><MovementAmount row={row} currency={statementCurrency} /></td>
+                          <td className="tabular-nums text-blue-800">{row.debit > 0 ? formatMoney2(row.debit) : '—'}</td>
+                          <td className="tabular-nums text-emerald-800">{row.credit > 0 ? formatMoney2(row.credit) : '—'}</td>
+                          <td className="font-semibold tabular-nums"><BalanceWithSide kind="customer" value={row.balance} /></td>
+                          {canEditPrices && <td>{priceEditButton(row, idx)}</td>}
+                        </>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {displayAccountStatement && !hideFinancialColumns && (
+            <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-slate-200 bg-white px-4 py-3 text-sm text-slate-600" data-testid="statement-totals">
+              <span>{ts('move.opening')}: <BalanceWithSide kind="customer" value={displayAccountStatement.openingBalance} /></span>
+              <span>{ts('move.debit', { currency: statementCurrency })}: <bdi dir="ltr">{formatMoney2(displayAccountStatement.totals.debit)}</bdi></span>
+              <span>{ts('move.credit', { currency: statementCurrency })}: <bdi dir="ltr">{formatMoney2(displayAccountStatement.totals.credit)}</bdi></span>
+              <span className="font-bold text-slate-900">{ts('move.closing')}: <BalanceWithSide kind="customer" value={displayAccountStatement.totals.closingBalance} /> {statementCurrency}</span>
+            </div>
+          )}
         </div>
 
-        {statementViewMode === 'detail' ? (
-          <div className="border-t border-slate-200 bg-white">
-            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
-              <h4 className="text-sm font-bold text-slate-800">{t('detailView.title')}</h4>
-              <p className="text-[11px] text-slate-500 mt-1">{t('detailView.subtitle')}</p>
-            </div>
+        {selectedCustomer && fabricItems.length > 0 && (
+          <StatementSection title={ts('section.fabrics')} testId="section-fabrics" open={openSections.has('fabrics')} onToggle={() => toggleSection('fabrics')} summary={<QuantitiesLine rolls={totals.totalRolls} meters={totals.totalQuantity} kg={totals.totalKg} />}>
+        <div className="overflow-x-auto">
+          <table className="w-full text-start text-sm max-2xl:[&_:is(td,th)]:px-2.5">
+            <thead className="bg-[#F8F8FA] text-[13px] text-[#68657A]">
+              <tr>
+                <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colDate')}</th>
+                <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colReference')}</th>
+                <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colFabricName')}</th>
+                <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colFabricCode')}</th>
+                <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colRollsCount')}</th>
+                <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colQuantity')}</th>
+                <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colUnit')}</th>
+                {!hideFinancialColumns && <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colUnitPrice')}</th>}
+                {!hideFinancialColumns && <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colTotal')}</th>}
+                {!hideFinancialColumns && <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colPayments')}</th>}
+                {!hideFinancialColumns && <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colRemaining')}</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {fabricItems.length === 0 ? (
+                <tr>
+                  <td colSpan={hideFinancialColumns ? 7 : 11} className="px-4 py-8 text-center text-slate-500 bg-white">
+                    {t('itemsTable.noLines')}
+                  </td>
+                </tr>
+              ) : (
+                fabricItems.map(item => (
+                  <tr key={item.id} className="hover:bg-slate-50 transition-colors bg-white">
+                    <td className="whitespace-nowrap px-4 py-4 font-medium text-slate-600">{item.date}</td>
+                    <td className="px-4 py-4 text-slate-500 font-medium">{item.invoiceRef}</td>
+                    <td className="px-4 py-4 font-bold text-slate-800">{item.fabricName}</td>
+                    <td className="px-4 py-4 text-slate-600 font-mono">{item.fabricCode}</td>
+                    <td className="px-4 py-4 text-center font-bold text-violet-700">{item.rollsCount.toLocaleString()}</td>
+                    <td className="px-4 py-4 text-start font-semibold text-slate-700">{item.quantity.toLocaleString()}</td>
+                    <td className="px-4 py-4 text-center text-slate-600">{statementTypeLabel(item.unit)}</td>
+                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-slate-700">{item.moneyHidden ? '—' : item.unitPrice.toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>}
+                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-blue-600">{item.moneyHidden ? '—' : formatMoney2(item.total)}</td>}
+                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-emerald-600">{item.moneyHidden ? '—' : formatMoney2(item.payments)}</td>}
+                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-rose-600">{item.moneyHidden ? '—' : formatMoney2(item.remaining)}</td>}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+          </StatementSection>
+        )}
+
+        {selectedCustomer && (
+          <StatementSection title={ts('section.byColor')} testId="section-by-color" open={statementViewMode === 'detail'} onToggle={() => setStatementViewMode((mode) => (mode === 'detail' ? 'current' : 'detail'))} summary={ts('section.byColorHint')}>
             {itemColorLoading ? (
               <div className="p-6 text-center text-slate-500 text-sm">{t('detailView.loading')}</div>
             ) : itemColorRows.length === 0 ? (
@@ -1384,7 +1371,7 @@ const CustomerStatementInner = () => {
                                           key={ref.sourceId}
                                           type="button"
                                           onClick={() => setOpenSource({ sourceType: 'SALES_INVOICE', sourceId: ref.sourceId, documentNo: ref.documentNo })}
-                                          className="text-indigo-700 hover:underline font-mono"
+                                          className="text-[#54349A] hover:underline font-mono"
                                         >
                                           {ref.documentNo}
                                         </button>
@@ -1402,149 +1389,14 @@ const CustomerStatementInner = () => {
                 })}
               </div>
             )}
-          </div>
-        ) : (
-        <div className="border-t border-slate-200 bg-white">
-          <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <div>
-              <h4 className="text-sm font-bold text-slate-800">{t('statementTable.title')}</h4>
-              <p className="text-[11px] text-slate-500 mt-1">{t('statementTable.subtitle')}</p>
-            </div>
-            {accountStatementLoading && <span className="text-xs text-slate-400">{t('statementTable.loading')}</span>}
-          </div>
-
-          {accountStatementError && (
-            <div className="px-4 py-3 text-sm text-rose-700 bg-rose-50 border-b border-rose-200">{accountStatementError}</div>
-          )}
-
-          <MovementCards
-            kind="customer"
-            rows={accountStatementDisplayRows}
-            currency={statementCurrency}
-            hidden={hideFinancialColumns}
-            emptyLabel={t('statementTable.noMovements')}
-            canOpen={(row) => canOpenStatementSource(row, hideFinancialColumns)}
-            onOpen={setOpenSource}
-            extra={(row, index) => priceEditButton(row, index)}
-          />
-          <div className="hidden overflow-x-auto md:block">
-            <table className="w-full text-start text-sm">
-              <thead className="bg-slate-700 text-slate-100 font-medium">
-                <tr className="[&>th]:px-4 [&>th]:py-3 [&>th]:text-start">
-                  <th>{t('statementTable.colDate')}</th>
-                  <th>{t('statementTable.colType')}</th>
-                  <th>{t('statementTable.colNumber')}</th>
-                  <th>{t('statementTable.colStatement')}</th>
-                  {hideFinancialColumns ? <th>{t('itemsTable.colQuantity')}</th> : (
-                    <>
-                      <th>{t('statementTable.colAmountCurrency')}</th>
-                      <th>{t('statementTable.colDebit', { currency: statementCurrency })}</th>
-                      <th>{t('statementTable.colCredit', { currency: statementCurrency })}</th>
-                      <th>{t('statementTable.colBalance', { currency: statementCurrency })}</th>
-                      {canEditPrices && <th>{ts('move.prices')}</th>}
-                    </>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {!accountStatementDisplayRows.length && (
-                  <tr><td colSpan={9} className="bg-white px-4 py-8 text-center text-slate-500">{t('statementTable.noMovements')}</td></tr>
-                )}
-                {accountStatementDisplayRows.map((row, idx) => {
-                  const tintClass = statementRowTintClass(row.type);
-                  const label = splitTypeLabel(row.typeLabel, hideFinancialColumns).type;
-                  const detail = movementDetail(row, hideFinancialColumns) || label;
-                  return (
-                    <tr key={`stmt-row-${idx}-${row.documentNo}-${row.date}`} className={`[&>td]:px-4 [&>td]:py-3 ${tintClass ? `${tintClass} hover:brightness-95` : 'bg-white hover:bg-slate-50'}`}>
-                      <td className="whitespace-nowrap">{row.date}</td>
-                      <td>{label}</td>
-                      <td className="font-mono text-xs">
-                        {canOpenStatementSource(row, hideFinancialColumns) ? (
-                          <button type="button" onClick={() => setOpenSource(row)} className="text-indigo-700 hover:underline" title={t('statementTable.openDocumentTitle')}>{row.documentNo}</button>
-                        ) : row.documentNo}
-                      </td>
-                      <td className="max-w-md whitespace-normal text-xs" title={detail}>{detail}</td>
-                      {hideFinancialColumns ? <td><MovementQuantity row={row} /></td> : (
-                        <>
-                          <td className="tabular-nums"><MovementAmount row={row} currency={statementCurrency} /></td>
-                          <td className="tabular-nums text-blue-800">{row.debit > 0 ? formatMoney2(row.debit) : '—'}</td>
-                          <td className="tabular-nums text-emerald-800">{row.credit > 0 ? formatMoney2(row.credit) : '—'}</td>
-                          <td className="font-semibold tabular-nums"><BalanceWithSide kind="customer" value={row.balance} /></td>
-                          {canEditPrices && <td>{priceEditButton(row, idx)}</td>}
-                        </>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {displayAccountStatement && !hideFinancialColumns && (
-            <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-slate-200 bg-white px-4 py-3 text-sm text-slate-600" data-testid="statement-totals">
-              <span>{ts('move.opening')}: <BalanceWithSide kind="customer" value={displayAccountStatement.openingBalance} /></span>
-              <span>{ts('move.debit', { currency: statementCurrency })}: <bdi dir="ltr">{formatMoney2(displayAccountStatement.totals.debit)}</bdi></span>
-              <span>{ts('move.credit', { currency: statementCurrency })}: <bdi dir="ltr">{formatMoney2(displayAccountStatement.totals.credit)}</bdi></span>
-              <span className="font-bold text-slate-900">{ts('move.closing')}: <BalanceWithSide kind="customer" value={displayAccountStatement.totals.closingBalance} /> {statementCurrency}</span>
-            </div>
-          )}
-        </div>
+          </StatementSection>
         )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-start text-sm max-2xl:[&_:is(td,th)]:px-2.5">
-            <thead className="bg-slate-800 text-slate-100 font-medium">
-              <tr>
-                <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colDate')}</th>
-                <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colReference')}</th>
-                <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colFabricName')}</th>
-                <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colFabricCode')}</th>
-                <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colRollsCount')}</th>
-                <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colQuantity')}</th>
-                <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colUnit')}</th>
-                {!hideFinancialColumns && <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colUnitPrice')}</th>}
-                {!hideFinancialColumns && <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colTotal')}</th>}
-                {!hideFinancialColumns && <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colPayments')}</th>}
-                {!hideFinancialColumns && <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colRemaining')}</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {fabricItems.length === 0 ? (
-                <tr>
-                  <td colSpan={hideFinancialColumns ? 7 : 11} className="px-4 py-8 text-center text-slate-500 bg-white">
-                    {t('itemsTable.noLines')}
-                  </td>
-                </tr>
-              ) : (
-                fabricItems.map(item => (
-                  <tr key={item.id} className="hover:bg-slate-50 transition-colors bg-white">
-                    <td className="whitespace-nowrap px-4 py-4 font-medium text-slate-600">{item.date}</td>
-                    <td className="px-4 py-4 text-slate-500 font-medium">{item.invoiceRef}</td>
-                    <td className="px-4 py-4 font-bold text-slate-800">{item.fabricName}</td>
-                    <td className="px-4 py-4 text-slate-600 font-mono">{item.fabricCode}</td>
-                    <td className="px-4 py-4 text-center font-bold text-violet-700">{item.rollsCount.toLocaleString()}</td>
-                    <td className="px-4 py-4 text-start font-semibold text-slate-700">{item.quantity.toLocaleString()}</td>
-                    <td className="px-4 py-4 text-center text-slate-600">{statementTypeLabel(item.unit)}</td>
-                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-slate-700">{item.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
-                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-blue-600">{item.total.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
-                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-emerald-600">{item.payments.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
-                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-rose-600">{item.remaining.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
         {selectedCustomer && partyVouchers.length > 0 && (
-          <div className="border-t border-slate-200 bg-white">
-            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
-              <h4 className="text-sm font-bold text-slate-800">{t('vouchersTable.title')}</h4>
-              <p className="text-[11px] text-slate-500 mt-1">{t('vouchersTable.subtitle')}</p>
-            </div>
+          <StatementSection title={ts('section.vouchers')} testId="section-vouchers" open={openSections.has('vouchers')} onToggle={() => toggleSection('vouchers')} summary={partyVouchers.length}>
             <div className="overflow-x-auto">
               <table className="w-full text-start text-sm">
-                <thead className="bg-slate-700 text-slate-100 font-medium">
+                <thead className="bg-[#F8F8FA] text-[13px] text-[#68657A]">
                   <tr>
                     <th className="px-4 py-3">{t('vouchersTable.colDate')}</th>
                     <th className="px-4 py-3">{t('vouchersTable.colVoucher')}</th>
@@ -1582,7 +1434,7 @@ const CustomerStatementInner = () => {
                 </tbody>
               </table>
             </div>
-          </div>
+          </StatementSection>
         )}
 
 

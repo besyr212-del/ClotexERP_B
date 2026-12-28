@@ -16,7 +16,7 @@
   "cancelError": "İptal edilemedi",
   "rollFallbackName": "Top",
   "pageTitle": "Fiziksel Zayiat (Hasar/Kayıp)",
-  "pageSubtitle": "Hasarlı veya kayıp tekstil kayıtları — PostgreSQL verisi",
+  "pageSubtitle": "Hasarlı veya kayıp tekstil kayıtları",
   "registerNewWaste": "Yeni Zayiat Kaydı",
   "totalRecords": "Toplam Kayıt",
   "pendingDrafts": "İşlemdeki Taslaklar",

@@ -13,7 +13,7 @@
   "unexpectedError": "Beklenmeyen bir hata oluştu",
   "loadingMasterData": "Temel veriler yükleniyor...",
   "pageTitle": "Yeni Top Ekle",
-  "pageSubtitle": "Gerçek bir top kaydı — sınıflandırma PostgreSQL'deki «Kumaş Kategorileri» ağacından",
+  "pageSubtitle": "Gerçek bir top kaydı — sınıflandırma «Kumaş Kategorileri» ağacından",
   "silentPrintTo": "Sessiz Yazdırma → {{printer}}",
   "printDialogWillOpen": "Kaydederken yazıcı penceresi açılacak",
   "enableAutoPrintAfterSave": "Kaydettikten sonra otomatik yazdırmayı etkinleştir",

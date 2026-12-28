@@ -136,7 +136,19 @@
     "kgHint": "Kilogram satırları (metreden ayrı)",
     "meters": "Toplam metre",
     "lastPayment": "Son ödeme",
-    "tableCurrency": "Her para birimi kendi değeriyle gösterilir. Aşağıdaki hareket tablosu {{currency}} üzerinden birleştirilmiştir."
+    "tableCurrency": "Her para birimi kendi değeriyle gösterilir. Aşağıdaki hareket tablosu {{currency}} üzerinden birleştirilmiştir.",
+    "ours": "Alacağımız",
+    "theirs": "Borcumuz",
+    "converted": "Tablo bakiyesi, {{currency}} karşılığı"
+  },
+  "section": {
+    "movements": "Hesap hareketleri",
+    "fabrics": "Kumaş ayrıntıları",
+    "byColor": "Kumaş ve renge göre",
+    "byColorHint": "İadeler düşülmüştür",
+    "vouchers": "Tahsilat ve ödeme makbuzları",
+    "services": "Fason işler",
+    "printDetail": "Bu ayrıntıyı yazdırma ve Excel'e ekle"
   },
   "chk": {
     "title": "Tahsildeki çekler: bakiyeden düşüldü, henüz tahsil edilmedi",

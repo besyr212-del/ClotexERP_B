@@ -1,43 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { auditActivityLabel, auditAmountChange, auditFullDescription, auditShortNote, auditStatusLabel } from '../../lib/parties/auditLabels';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import {
-  Activity,
-  Ban,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Download,
-  ExternalLink,
-  Eye,
-  FileEdit,
-  FileText,
-  Filter,
-  LayoutGrid,
-  Loader2,
-  Lock,
-  Printer,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  ShieldCheck,
-  SlidersHorizontal,
-  Table2,
-  Tag,
-  Trash2,
-  UserPlus,
-  Users,
-  Wallet,
-  X,
-} from 'lucide-react';
+import { ChevronDown, Download, ExternalLink, FileSpreadsheet, FileText, LayoutGrid, Loader2, Printer, RefreshCw, Search, SlidersHorizontal, Table2, X } from 'lucide-react';
 import { DateInput } from '../common/DateInput';
-import { ExportExcelButton } from '../common/ExportExcelButton';
 import { A4PreviewModal } from '../printing/A4PreviewModal';
 import { useToast } from '../NonBlockingToast';
-import { PartyAuditDetailModal } from './PartyAuditDetailModal';
-import { PartyScreenHeader } from './PartyScreenHeader';
-import { PartyKpiCard, type KpiTone } from './PartyKpiCard';
+import { PartyAuditDetailDrawer } from './PartyAuditDetailDrawer';
+import { FilterChip, PartyNameCell } from './registerUi';
+import { ICON_BUTTON, SECONDARY, TABLE_HEAD, TABLE_ROW } from '../inventory/screenUi';
 import { ActiveFilterBar, type ActiveFilterChip } from './ActiveFilterBar';
 import { SearchableFilterSelect, type SearchableFilterOption } from './SearchableFilterSelect';
 import { RowActionsMenu, type RowActionItem } from './RowActionsMenu';
@@ -141,7 +112,7 @@ function renderAuditAmountBadge(
 ): React.ReactNode {
   if (!canSeeCost || r.financialRedacted || r.amountKind === 'REDACTED') {
     return (
-      <span className="inline-flex rounded-md bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200">
+      <span className="inline-flex rounded-md bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200">
         {t('amountState.redacted')}
       </span>
     );
@@ -150,7 +121,7 @@ function renderAuditAmountBadge(
     return (
       <span
         data-testid="audit-amount-pending"
-        className="inline-flex rounded-md border border-[#4C3890]/25 bg-[#f6f3fc] px-2 py-0.5 text-[10px] font-bold text-[#4C3890]"
+        className="inline-flex rounded-md border border-[#54349A]/25 bg-[#F1EDFA] px-2 py-0.5 text-xs font-bold text-[#54349A]"
       >
         {t('amountState.pendingPricing')}
       </span>
@@ -158,28 +129,30 @@ function renderAuditAmountBadge(
   }
   if (r.amountKind === 'NON_FINANCIAL') {
     return (
-      <span className="inline-flex rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+      <span className="inline-flex rounded-md bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-600">
         {t('amountState.nonFinancial')}
       </span>
     );
   }
   if (r.amountKind === 'UNSPECIFIED' || r.amount === null) {
     return (
-      <span className="inline-flex rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+      <span className="inline-flex rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
         {t('amountState.unspecified')}
       </span>
     );
   }
   return (
-    <span className="font-mono text-xs font-black text-slate-900 tabular-nums" dir="ltr">
-      {moneyText(r.amount)}
-    </span>
+    <bdi dir="ltr" className="whitespace-nowrap text-[15px] font-bold tabular-nums text-[#242333]">
+      {moneyText(r.amount)} <span className="text-xs font-normal text-[#68657A]">{r.currencyCode}</span>
+    </bdi>
   );
 }
 
 interface PartyAuditLogScreenProps {
   side: PartyAuditSide;
 }
+
+const FIELD = 'min-h-10 w-full rounded-lg border border-[#E5E3EB] bg-white px-3 text-sm text-[#242333] focus:border-[#54349A] focus:outline-none';
 
 export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }) => {
   const { t } = useTranslation('partiesLog');
@@ -253,6 +226,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
   const [printHtml, setPrintHtml] = useState('');
   const [printBusy, setPrintBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [excelBusy, setExcelBusy] = useState(false);
 
   useEffect(() => {
     void fetchMe().then(setMe).catch(() => setMe(null));
@@ -594,6 +568,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
   );
 
   const advancedActiveCount = [
+    Boolean(salesRepId),
     Boolean(dateFrom || dateTo),
     Boolean(actorUserId),
     Boolean(categoryGroup),
@@ -608,15 +583,9 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
     () => [
       { key: 'eventAt', label: t('table.dateTime'), locked: true },
       { key: 'partyName', label: t('table.party'), locked: true },
-      { key: 'partyCode', label: t('table.code') },
       { key: 'activity', label: t('table.type') },
       { key: 'referenceNo', label: t('table.reference') },
-      ...(canSeeCost
-        ? [
-            { key: 'amount', label: t('table.amount') },
-            { key: 'currencyCode', label: t('table.currency') },
-          ]
-        : []),
+      ...(canSeeCost ? [{ key: 'amount', label: t('table.amount') }] : []),
       { key: 'actor', label: t('table.actor') },
       { key: 'status', label: t('table.status') },
       { key: 'description', label: t('table.description') },
@@ -681,7 +650,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
     }
   };
 
-  const handleExportExcel = async () => {
+  const exportExcel = async () => {
     const res = await exportPartyAuditLogsApi(side, activeFilters, 'excel');
     const partyHeader = side === 'customers' ? t('filters.partyCustomer') : t('filters.partySupplier');
     const headers = [
@@ -731,6 +700,17 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
     toast.success(t('excelDone', { count: res.rows.length }));
   };
 
+  const handleExportExcel = async () => {
+    setExcelBusy(true);
+    try {
+      await exportExcel();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t('errors.excel'));
+    } finally {
+      setExcelBusy(false);
+    }
+  };
+
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const statementRoute = side === 'customers' ? '/customers/statement' : '/suppliers/statement';
   const showStatementLink =
@@ -740,33 +720,20 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
     ? `${statementRoute}?${side === 'customers' ? 'customerId' : 'supplierId'}=${encodeURIComponent(partyId)}`
     : statementRoute;
 
-  const kpiCards: Array<{
-    key: PartyAuditKpiKey;
-    label: string;
-    value: number;
-    tone: KpiTone;
-    icon: React.ReactNode;
-  }> = [
-    { key: 'all', label: t('kpi.all'), value: summary.total, tone: 'purple', icon: <Activity className="h-3.5 w-3.5" /> },
-    { key: 'accountsCreated', label: t('kpi.accountsCreated'), value: summary.accountsCreated, tone: 'credit', icon: <UserPlus className="h-3.5 w-3.5" /> },
-    { key: 'financialOps', label: t('kpi.financialOps'), value: summary.financialOps, tone: 'net', icon: <Wallet className="h-3.5 w-3.5" /> },
-    { key: 'priceEdits', label: t('kpi.priceEdits'), value: summary.priceEdits, tone: 'pending', icon: <Tag className="h-3.5 w-3.5" /> },
-    { key: 'modifications', label: t('kpi.modifications'), value: summary.modifications, tone: 'neutral', icon: <FileEdit className="h-3.5 w-3.5" /> },
-    { key: 'returns', label: t('kpi.returns'), value: summary.returns, tone: 'pending', icon: <RotateCcw className="h-3.5 w-3.5" /> },
-    { key: 'cancellations', label: t('kpi.cancellations'), value: summary.cancellations, tone: 'danger', icon: <Ban className="h-3.5 w-3.5" /> },
-    { key: 'deletionsAndDisabled', label: t('kpi.deletionsAndDisabled'), value: summary.deletionsAndDisabled, tone: 'danger', icon: <Trash2 className="h-3.5 w-3.5" /> },
-  ];
+  /** شارات النتيجة: عدد كل نوع، والضغط يصفّي. الأنواع بلا حركات لا تظهر. */
+  const kpiChips = ([
+    ['all', summary.total],
+    ['accountsCreated', summary.accountsCreated],
+    ['financialOps', summary.financialOps],
+    ['priceEdits', summary.priceEdits],
+    ['modifications', summary.modifications],
+    ['returns', summary.returns],
+    ['cancellations', summary.cancellations],
+    ['deletionsAndDisabled', summary.deletionsAndDisabled],
+  ] as Array<[PartyAuditKpiKey, number]>).filter(([key, count]) => key === 'all' || key === kpiFilter || count > 0);
 
   const buildAuditRowActions = (r: PartyAuditLogRow): RowActionItem[] => {
-    const items: RowActionItem[] = [
-      {
-        key: 'details',
-        label: t('actions.viewDetails'),
-        icon: <Eye className="h-3.5 w-3.5" />,
-        onClick: () => setDetailRow(r),
-        tone: 'purple',
-      },
-    ];
+    const items: RowActionItem[] = [];
     if (!r.partyDeleted && showStatementLink) {
       items.push({
         key: 'statement',
@@ -789,305 +756,128 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
     return items;
   };
 
-  return (
-    <div className="space-y-4 pb-24">
-      <PartyScreenHeader
-        title={side === 'customers' ? t('customersTitle') : t('suppliersTitle')}
-        subtitle={side === 'customers' ? t('customersSubtitle') : t('suppliersSubtitle')}
-        infoTitle={t('view.infoTitle')}
-        infoBody={<p>{t('view.infoBody')}</p>}
-        infoButtonTestId="audit-info-btn"
-        badges={
-          <>
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#B89854]/40 bg-amber-50/70 px-2.5 py-0.5 text-[11px] font-bold text-slate-800">
-              <Lock className="h-3 w-3 text-[#4C3890]" />
-              {t('readOnlyBadge')}
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#4C3890]/25 bg-[#f6f3fc] px-2.5 py-0.5 text-[11px] font-bold text-[#4C3890]">
-              <Users className="h-3 w-3" />
-              {t('recordCount', { count: total })}
-            </span>
-            {!canSeeCost && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
-                <ShieldCheck className="h-3 w-3 text-slate-600" />
-                {t('financeRedactedBadge')}
-              </span>
-            )}
-          </>
-        }
-        actions={
-          <>
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label={t('view.mode')}>
-              <button
-                type="button"
-                data-testid="audit-view-cards"
-                onClick={() => setViewMode('cards')}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition ${
-                  effectiveView === 'cards' ? 'bg-[#4C3890] text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t('view.cards')}</span>
-              </button>
-              <button
-                type="button"
-                data-testid="audit-view-table"
-                onClick={() => setViewMode('table')}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition ${
-                  effectiveView === 'table' ? 'bg-[#4C3890] text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Table2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t('view.table')}</span>
-              </button>
-            </div>
-            <ColumnCustomizerPopover
-              columns={allAuditCols}
-              visibleKeys={visibleCols}
-              onChange={(next) => setSavedColKeys(next)}
-              onReset={() => setSavedColKeys(null)}
-              buttonLabel={t('view.columns')}
-              testId="audit-columns-btn"
-            />
-            {showStatementLink && (
-              <button
-                type="button"
-                onClick={() => navigate(statementHref)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#4C3890]/30 bg-[#f6f3fc] px-2.5 py-1.5 text-xs font-bold text-[#4C3890] transition hover:bg-[#ede8f9]"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">
-                  {side === 'customers' ? t('statementLinkCustomer') : t('statementLinkSupplier')}
-                </span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={refreshAll}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">{t('actions.refresh')}</span>
-            </button>
-            {perms.print && (
-              <button
-                type="button"
-                data-testid="audit-print-a4"
-                onClick={() => void handleOpenPrintA4()}
-                disabled={printBusy}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C3890] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#3d2d75] disabled:opacity-60"
-              >
-                {printBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Printer className="h-3.5 w-3.5" />}
-                {t('actions.printA4')}
-              </button>
-            )}
-            {perms.export && (
-              <>
-                <button
-                  type="button"
-                  data-testid="audit-export-pdf"
-                  onClick={() => void handleDownloadPdf()}
-                  disabled={pdfBusy}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#4C3890]/35 bg-white px-2.5 py-1.5 text-xs font-bold text-[#4C3890] transition hover:bg-[#f6f3fc] disabled:opacity-60"
-                >
-                  {pdfBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                  {t('actions.downloadPdf')}
-                </button>
-                <ExportExcelButton
-                  onExport={handleExportExcel}
-                  label={t('actions.exportExcel')}
-                  onError={(msg) => toast.error(msg)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-60"
-                />
-              </>
-            )}
-          </>
-        }
-      />
+  const partyCell = (r: PartyAuditLogRow) => (
+    <PartyNameCell name={r.partyName} code={r.partyCode} badge={r.partyDeleted ? t('table.deletedTag') : undefined} onOpen={() => setDetailRow(r)} />
+  );
+  const statusBadge = (r: PartyAuditLogRow) => (
+    <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-bold ring-1 ${statusBadgeClass(r.status)}`}>{auditStatusLabel(r.status, r.statusLabelAr)}</span>
+  );
+  const rowActions = (r: PartyAuditLogRow) => (
+    <div className="flex items-center gap-1.5">
+      <button type="button" data-testid="audit-row-eye" onClick={() => setDetailRow(r)} className="min-h-9 whitespace-nowrap rounded-lg border border-[#E5E3EB] bg-white px-3 text-[13px] font-bold text-[#54349A] hover:bg-[#F1EDFA]">{t('actions.details')}</button>
+      <RowActionsMenu buttonTestId={`audit-row-menu-${r.eventKey}`} items={buildAuditRowActions(r)} />
+    </div>
+  );
+  const busyIcon = (busy: boolean, icon: React.ReactNode) => (busy ? <Loader2 className="h-4 w-4 animate-spin" /> : icon);
+  const cards = effectiveView === 'cards';
 
-      {/* بطاقات المؤشرات التفاعلية الثماني */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8" data-testid="audit-kpi-grid">
-        {kpiCards.map((card) => (
-          <PartyKpiCard
-            key={card.key}
-            testId={`audit-kpi-${card.key}`}
-            label={card.label}
-            value={card.value}
-            tone={card.tone}
-            icon={card.icon}
-            compact
-            active={kpiFilter === card.key}
-            onClick={() => {
-              setKpiFilter((prev) => (prev === card.key && card.key !== 'all' ? 'all' : card.key));
-              setPage(1);
-            }}
-          />
-        ))}
+  return (
+    <div className="mx-auto max-w-7xl space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold text-[#242333]">{side === 'customers' ? t('customersTitle') : t('suppliersTitle')}</h2>
+          <p className="mt-1 text-sm text-[#68657A]">{side === 'customers' ? t('customersSubtitle') : t('suppliersSubtitle')}</p>
+          {!canSeeCost && !loading && <p className="mt-1 text-[13px] text-amber-800">{t('financeRedactedBadge')}</p>}
+        </div>
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <RowActionsMenu label={t('actions.more')} buttonTestId="audit-more" items={[
+            ...(perms.print ? [{ key: 'print', label: t('actions.printA4'), icon: busyIcon(printBusy, <Printer className="h-4 w-4" />), disabled: printBusy, onClick: () => void handleOpenPrintA4(), testId: 'audit-print-a4' }] : []),
+            ...(perms.export ? [
+              { key: 'pdf', label: t('actions.downloadPdf'), icon: busyIcon(pdfBusy, <Download className="h-4 w-4" />), disabled: pdfBusy, onClick: () => void handleDownloadPdf(), testId: 'audit-export-pdf' },
+              { key: 'excel', label: t('actions.exportExcel'), icon: busyIcon(excelBusy, <FileSpreadsheet className="h-4 w-4" />), disabled: excelBusy, onClick: () => void handleExportExcel(), testId: 'export-excel' },
+            ] : []),
+            { key: 'view', label: t(cards ? 'view.asTable' : 'view.asCards'), icon: cards ? <Table2 className="h-4 w-4" /> : <LayoutGrid className="h-4 w-4" />, onClick: () => setViewMode(cards ? 'table' : 'cards'), testId: 'audit-view-toggle' },
+          ]} />
+          <button type="button" onClick={refreshAll} disabled={loading} aria-label={t('actions.refresh')} title={t('actions.refresh')} className={ICON_BUTTON}><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
+          {showStatementLink && (
+            <button type="button" onClick={() => navigate(statementHref)} className={`${SECONDARY} max-sm:flex-1`}><FileText className="h-4 w-4" />{side === 'customers' ? t('statementLinkCustomer') : t('statementLinkSupplier')}</button>
+          )}
+        </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2" data-testid="audit-kpi-grid">
+        {kpiChips.map(([key, count]) => (
+          <FilterChip key={key} testId={`audit-kpi-${key}`} on={kpiFilter === key} count={count} onClick={() => { setKpiFilter((prev) => (prev === key ? 'all' : key)); setPage(1); }}>{t(`kpi.${key}`)}</FilterChip>
+        ))}
+      </div>
       {canSeeCost && summary.currencyTotals.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#4C3890]/20 bg-[#f6f3fc]/70 px-3.5 py-2 text-xs">
-          <span className="font-black text-[#4C3890]">{t('kpi.totalByCurrency')}:</span>
-          {summary.currencyTotals.map((ct) => {
-            const activeCurr = currencyCode === ct.currencyCode;
-            return (
-              <button
-                key={ct.currencyCode}
-                type="button"
-                data-testid={`audit-currency-kpi-${ct.currencyCode}`}
-                onClick={() => {
-                  setCurrencyCode((prev) => (prev === ct.currencyCode ? '' : ct.currencyCode));
-                  setPage(1);
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-bold transition ${
-                  activeCurr
-                    ? 'border-[#4C3890] bg-[#4C3890] text-white shadow-xs'
-                    : 'border-[#4C3890]/25 bg-white text-slate-800 hover:border-[#4C3890]'
-                }`}
-              >
-                <span className={activeCurr ? 'text-white' : 'text-[#4C3890]'}>{ct.currencyCode}</span>
-                <span dir="ltr" className="font-mono tabular-nums">
-                  {moneyText(ct.totalAmount)}
-                </span>
-                <span className={`text-[11px] ${activeCurr ? 'text-white/80' : 'text-slate-500'}`}>
-                  ({ct.count})
-                </span>
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center gap-2 text-[13px] text-[#68657A]">
+          <span>{t('kpi.totalByCurrency')}</span>
+          {summary.currencyTotals.map((ct) => (
+            <FilterChip key={ct.currencyCode} testId={`audit-currency-kpi-${ct.currencyCode}`} on={currencyCode === ct.currencyCode} count={`(${ct.count})`} onClick={() => { setCurrencyCode((prev) => (prev === ct.currencyCode ? '' : ct.currencyCode)); setPage(1); }}>
+              <bdi dir="ltr">{moneyText(ct.totalAmount)} {ct.currencyCode}</bdi>
+            </FilterChip>
+          ))}
         </div>
       )}
 
-      {/* شريط البحث والفلاتر المترابطة */}
-      <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-sm">
-        <div className="grid grid-cols-1 gap-2 md:grid-cols-12 md:items-center">
-          <div className="relative md:col-span-5">
-            <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              data-testid="audit-search-input"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder={t('searchPlaceholder')}
-              className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pr-9 pl-7 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#4C3890] focus:outline-none focus:ring-2 focus:ring-[#4C3890]/15"
-            />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => setSearchInput('')}
-                className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                aria-label={t('clearSearch')}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          <div className={side === 'customers' ? 'md:col-span-3' : 'md:col-span-4'}>
-            <SearchableFilterSelect
-              testId="audit-filter-party"
-              value={partyId}
-              onChange={(v) => {
-                setPartyId(v);
-                setPage(1);
-                if (!v && searchParams.has('partyId')) {
-                  const next = new URLSearchParams(searchParams);
-                  next.delete('partyId');
-                  setSearchParams(next);
-                }
-              }}
-              options={partySelectOptions}
-              placeholder={side === 'customers' ? `${t('filters.partyCustomer')}: ${t('filters.searchOptionPlaceholder')}` : `${t('filters.partySupplier')}: ${t('filters.searchOptionPlaceholder')}`}
-              allLabel={t('filters.allParties')}
-              ariaLabel={side === 'customers' ? t('filters.partyCustomer') : t('filters.partySupplier')}
-            />
-          </div>
-
-          {side === 'customers' && (
-            <div className="md:col-span-2">
+      <div className="overflow-hidden rounded-xl border border-[#E5E3EB] bg-white">
+        <div className="space-y-3 border-b border-[#E5E3EB] p-3.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative min-w-0 flex-1 basis-64">
+              <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#68657A]" />
+              <input type="text" data-testid="audit-search-input" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder={t('searchPlaceholder')} className={`${FIELD} pe-9 ps-9`} />
+              {searchInput && <button type="button" onClick={() => setSearchInput('')} className="absolute end-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center text-[#68657A]" aria-label={t('clearSearch')}><X className="h-4 w-4" /></button>}
+            </div>
+            <div className="w-full sm:w-60">
               <SearchableFilterSelect
-                testId="audit-filter-rep"
-                value={salesRepId}
+                testId="audit-filter-party"
+                value={partyId}
                 onChange={(v) => {
-                  setSalesRepId(v);
+                  setPartyId(v);
                   setPage(1);
+                  if (!v && searchParams.has('partyId')) {
+                    const next = new URLSearchParams(searchParams);
+                    next.delete('partyId');
+                    setSearchParams(next);
+                  }
                 }}
-                options={repSelectOptions}
-                placeholder={t('filters.salesRep')}
-                allLabel={t('filters.allSalesReps')}
-                ariaLabel={t('filters.salesRep')}
+                options={partySelectOptions}
+                placeholder={side === 'customers' ? t('filters.partyCustomer') : t('filters.partySupplier')}
+                allLabel={t('filters.allParties')}
+                ariaLabel={side === 'customers' ? t('filters.partyCustomer') : t('filters.partySupplier')}
               />
             </div>
-          )}
-
-          <div className={`flex flex-wrap items-center justify-end gap-1.5 ${side === 'customers' ? 'md:col-span-2' : 'md:col-span-3'}`}>
-            <button
-              type="button"
-              data-testid="audit-adv-toggle"
-              aria-expanded={showAdvanced}
-              onClick={() => setShowAdvanced((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
-                showAdvanced || advancedActiveCount > 0
-                  ? 'border-[#4C3890]/40 bg-[#f6f3fc] text-[#4C3890]'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>{t('filters.toggleAdvanced')}</span>
-              {advancedActiveCount > 0 && (
-                <span className="rounded-full bg-[#4C3890] px-1.5 py-0.5 text-[10px] font-black text-white">
-                  {advancedActiveCount}
-                </span>
-              )}
-              {showAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-            </button>
-
-            {(activeChips.length > 0 || sortBy !== 'eventAtDesc') && (
-              <button
-                type="button"
-                data-testid="audit-clear-filters"
-                onClick={clearAllFilters}
-                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>{t('filters.clearAll')} ({activeChips.length})</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(['all', 'today', 'week', 'month'] as const).map((pKey) => (
-            <button
-              key={pKey}
-              type="button"
-              onClick={() => {
-                setPeriod(pKey);
-                if (pKey !== 'all') {
-                  setDateFrom('');
-                  setDateTo('');
-                }
+            <select
+              data-testid="audit-filter-period"
+              aria-label={t('chips.period')}
+              value={period}
+              onChange={(e) => {
+                const next = e.target.value as typeof period;
+                setPeriod(next);
+                if (next === 'custom') setShowAdvanced(true);
+                else { setDateFrom(''); setDateTo(''); }
                 setPage(1);
               }}
-              className={`rounded-full border px-3 py-1 text-xs font-bold transition ${
-                period === pKey
-                  ? 'border-[#4C3890] bg-[#4C3890] text-white'
-                  : 'border-slate-200 bg-white text-slate-700 hover:border-[#4C3890]/50'
-              }`}
+              className={`${FIELD} !w-auto`}
             >
-              {t(`filters.${pKey}`)}
+              {(['all', 'today', 'week', 'month', 'custom'] as const).map((key) => <option key={key} value={key}>{key === 'all' ? t('filters.allPeriods') : t(`filters.${key}`)}</option>)}
+            </select>
+            <button type="button" data-testid="audit-adv-toggle" aria-expanded={showAdvanced} onClick={() => setShowAdvanced((v) => !v)} className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 text-[13px] font-bold ${advancedActiveCount > 0 ? 'border-[#54349A] bg-[#F1EDFA] text-[#54349A]' : 'border-[#E5E3EB] bg-white text-[#242333] hover:bg-[#F8F8FA]'}`}>
+              <SlidersHorizontal className="h-4 w-4" />{t('filters.toggleAdvanced')}{advancedActiveCount > 0 && <span>({advancedActiveCount})</span>}
+              <ChevronDown className={`h-4 w-4 transition ${showAdvanced ? 'rotate-180' : ''}`} />
             </button>
-          ))}
-        </div>
+            {!cards && <span className="ms-auto inline-flex"><ColumnCustomizerPopover columns={allAuditCols} visibleKeys={visibleCols} onChange={(next) => setSavedColKeys(next)} onReset={() => setSavedColKeys(null)} buttonLabel={t('view.columns')} testId="audit-columns-btn" /></span>}
+          </div>
+          {showAdvanced && (
+            <div data-testid="audit-adv-panel" className="grid grid-cols-1 gap-2.5 border-t border-[#E5E3EB] pt-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
+            {side === 'customers' && (
+              <div>
+                <label className="mb-1 block text-[13px] text-[#68657A]">{t('filters.salesRep')}</label>
+                <SearchableFilterSelect
+                  testId="audit-filter-rep"
+                  value={salesRepId}
+                  onChange={(v) => { setSalesRepId(v); setPage(1); }}
+                  options={repSelectOptions}
+                  placeholder={t('filters.allSalesReps')}
+                  allLabel={t('filters.allSalesReps')}
+                  ariaLabel={t('filters.salesRep')}
+                />
+              </div>
+            )}
 
-        {showAdvanced && (
-          <div
-            data-testid="audit-adv-panel"
-            className="grid grid-cols-1 gap-2.5 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5"
-          >
             <div>
-              <label className="mb-1 block text-[11px] font-bold text-slate-600">{t('filters.dateFrom')}</label>
+              <label className="mb-1 block text-[13px] text-[#68657A]">{t('filters.dateFrom')}</label>
               <DateInput
                 value={dateFrom}
                 onChange={(e) => {
@@ -1095,12 +885,12 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                   setPeriod('custom');
                   setPage(1);
                 }}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#4C3890] focus:outline-none"
+                className={FIELD}
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-[11px] font-bold text-slate-600">{t('filters.dateTo')}</label>
+              <label className="mb-1 block text-[13px] text-[#68657A]">{t('filters.dateTo')}</label>
               <DateInput
                 value={dateTo}
                 onChange={(e) => {
@@ -1108,12 +898,12 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                   setPeriod('custom');
                   setPage(1);
                 }}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#4C3890] focus:outline-none"
+                className={FIELD}
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-[11px] font-bold text-slate-600">{t('filters.actor')}</label>
+              <label className="mb-1 block text-[13px] text-[#68657A]">{t('filters.actor')}</label>
               <SearchableFilterSelect
                 testId="audit-filter-actor"
                 value={actorUserId}
@@ -1129,7 +919,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
             </div>
 
             <div>
-              <label className="mb-1 block text-[11px] font-bold text-slate-600">{t('filters.categoryGroup')}</label>
+              <label className="mb-1 block text-[13px] text-[#68657A]">{t('filters.categoryGroup')}</label>
               <select
                 data-testid="audit-filter-category"
                 value={categoryGroup}
@@ -1138,7 +928,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                   setActivityType('');
                   setPage(1);
                 }}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#4C3890] focus:outline-none"
+                className={FIELD}
               >
                 <option value="">{t('filters.allCategories')}</option>
                 <option value="FINANCIAL">{t('filters.financialOnly')}</option>
@@ -1147,7 +937,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
             </div>
 
             <div>
-              <label className="mb-1 block text-[11px] font-bold text-slate-600">{t('filters.activityType')}</label>
+              <label className="mb-1 block text-[13px] text-[#68657A]">{t('filters.activityType')}</label>
               <select
                 data-testid="audit-filter-type"
                 value={activityType}
@@ -1155,7 +945,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                   setActivityType(e.target.value);
                   setPage(1);
                 }}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#4C3890] focus:outline-none"
+                className={FIELD}
               >
                 <option value="">{t('filters.allTypes')}</option>
                 {options.activityTypes.map((tp) => (
@@ -1167,7 +957,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
             </div>
 
             <div>
-              <label className="mb-1 block text-[11px] font-bold text-slate-600">{t('filters.status')}</label>
+              <label className="mb-1 block text-[13px] text-[#68657A]">{t('filters.status')}</label>
               <select
                 data-testid="audit-filter-status"
                 value={status}
@@ -1175,7 +965,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                   setStatus(e.target.value);
                   setPage(1);
                 }}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#4C3890] focus:outline-none"
+                className={FIELD}
               >
                 <option value="">{t('filters.allStatuses')}</option>
                 {options.statuses.map((st) => (
@@ -1189,7 +979,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
             {canSeeCost && (
               <>
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold text-slate-600">{t('filters.currency')}</label>
+                  <label className="mb-1 block text-[13px] text-[#68657A]">{t('filters.currency')}</label>
                   <select
                     data-testid="audit-filter-currency"
                     value={currencyCode}
@@ -1197,7 +987,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                       setCurrencyCode(e.target.value);
                       setPage(1);
                     }}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#4C3890] focus:outline-none"
+                    className={FIELD}
                   >
                     <option value="">{t('filters.allCurrencies')}</option>
                     {options.currencies.map((c) => (
@@ -1209,7 +999,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold text-slate-600">{t('filters.amountMin')}</label>
+                  <label className="mb-1 block text-[13px] text-[#68657A]">{t('filters.amountMin')}</label>
                   <input
                     type="number"
                     min="0"
@@ -1221,12 +1011,12 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                     }}
                     placeholder="0.00"
                     dir="ltr"
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#4C3890] focus:outline-none"
+                    className={FIELD}
                   />
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold text-slate-600">{t('filters.amountMax')}</label>
+                  <label className="mb-1 block text-[13px] text-[#68657A]">{t('filters.amountMax')}</label>
                   <input
                     type="number"
                     min="0"
@@ -1238,14 +1028,14 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                     }}
                     placeholder="∞"
                     dir="ltr"
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#4C3890] focus:outline-none"
+                    className={FIELD}
                   />
                 </div>
               </>
             )}
 
             <div>
-              <label className="mb-1 block text-[11px] font-bold text-slate-600">{t('filters.sortBy')}</label>
+              <label className="mb-1 block text-[13px] text-[#68657A]">{t('filters.sortBy')}</label>
               <select
                 data-testid="audit-sort-by"
                 value={sortBy}
@@ -1253,7 +1043,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                   setSortBy(e.target.value as PartyAuditSortBy);
                   setPage(1);
                 }}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#4C3890] focus:outline-none"
+                className={FIELD}
               >
                 <option value="eventAtDesc">{t('sort.eventAtDesc')}</option>
                 <option value="eventAtAsc">{t('sort.eventAtAsc')}</option>
@@ -1263,299 +1053,88 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                 <option value="activityTypeAsc">{t('sort.activityTypeAsc')}</option>
               </select>
             </div>
-          </div>
-        )}
-      </div>
-
-      <ActiveFilterBar chips={activeChips} onClearAll={clearAllFilters} clearLabel={t('filters.clearAll')} />
-
-      {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">
-          {error}
+            </div>
+          )}
+          <ActiveFilterBar chips={activeChips} onClearAll={clearAllFilters} clearLabel={t('filters.clearAll')} />
         </div>
-      )}
 
-      {effectiveView === 'cards' ? (
-        <div className="space-y-2.5" data-testid="audit-mobile-list">
-          {loading ? (
-            <div className="flex items-center justify-center rounded-2xl border border-slate-200 bg-white py-12 text-slate-500">
-              <Loader2 className="h-6 w-6 animate-spin text-[#4C3890]" />
-            </div>
-          ) : rows.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500">
-              <Filter className="mx-auto mb-2 h-8 w-8 text-slate-300" />
-              {t('table.noResults')}
-            </div>
-          ) : (
-            rows.map((r) => (
-              <div
-                key={r.eventKey}
-                data-testid="audit-mobile-card"
-                className="space-y-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono text-[11px] font-semibold text-slate-500 tabular-nums" dir="ltr">
-                      {fmtDateTime(r.eventAt)}
-                    </span>
-                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ${statusBadgeClass(r.status)}`}>
-                      {auditStatusLabel(r.status, r.statusLabelAr)}
-                    </span>
-                  </div>
-                  <RowActionsMenu
-                    compact
-                    buttonTestId={`audit-card-menu-${r.eventKey}`}
-                    items={buildAuditRowActions(r)}
-                  />
-                </div>
+        {error && <div className="border-b border-rose-200 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">{error}</div>}
 
+        {loading && rows.length === 0 ? (
+          <div className="py-12"><Loader2 className="mx-auto h-6 w-6 animate-spin text-[#68657A]" /></div>
+        ) : rows.length === 0 ? (
+          <div className="px-4 py-12 text-center text-sm text-[#68657A]">{t('table.noResults')}</div>
+        ) : cards ? (
+          <div className={`divide-y divide-[#E5E3EB] ${loading ? 'opacity-60' : ''}`} data-testid="audit-mobile-list">
+            {rows.map((r) => (
+              <div key={r.eventKey} data-testid="audit-mobile-card" className="space-y-2 p-3.5">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5 font-black text-slate-900">
-                      {!r.partyDeleted && showStatementLink ? (
-                        <Link
-                          to={`${statementRoute}?${side === 'customers' ? 'customerId' : 'supplierId'}=${encodeURIComponent(r.partyId)}`}
-                          className="text-[#4C3890] hover:underline"
-                        >
-                          {r.partyName}
-                        </Link>
-                      ) : (
-                        <span>{r.partyName}</span>
-                      )}
-                      {r.partyDeleted && (
-                        <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-black text-rose-700">
-                          {t('table.deletedTag')}
-                        </span>
-                      )}
-                    </div>
-                    {r.partyCode && <div className="font-mono text-[11px] text-slate-500">{r.partyCode}</div>}
-                  </div>
-                  {canSeeCost && (
-                    <div className="shrink-0 text-left">
-                      {renderAuditAmountBadge(r, canSeeCost, t)}
-                      {!r.financialRedacted && r.currencyCode && r.amountKind !== 'NON_FINANCIAL' && (
-                        <div className="mt-0.5 text-center font-mono text-[10px] font-bold text-slate-500">
-                          {r.currencyCode}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  <div className="min-w-0">{partyCell(r)}</div>
+                  {canSeeCost && <div className="shrink-0">{renderAuditAmountBadge(r, canSeeCost, t)}</div>}
                 </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <span className="rounded-lg bg-[#4C3890]/10 px-2 py-0.5 text-[11px] font-bold text-[#4C3890]">
-                    {auditActivityLabel(r.activityType, r.activityLabelAr)}
-                  </span>
-                  {r.referenceNo && (
-                    <span className="rounded-lg bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
-                      {r.referenceNo}
-                    </span>
-                  )}
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px]">
+                  <span className="font-bold text-[#54349A]">{auditActivityLabel(r.activityType, r.activityLabelAr)}</span>
+                  {r.referenceNo && <bdi dir="ltr">{r.referenceNo}</bdi>}
+                  {statusBadge(r)}
                 </div>
-
                 <AuditNote row={r} />
-
-                <div className="flex items-center justify-between border-t border-slate-100 pt-2 text-xs text-slate-500">
-                  <span>{r.actorName || t('table.systemActor')}</span>
-                  <button
-                    type="button"
-                    data-testid="audit-row-eye"
-                    onClick={() => setDetailRow(r)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#4C3890] px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-[#3d2d75]"
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                    {t('actions.viewDetails')}
-                  </button>
+                <div className="flex items-center justify-between gap-2 text-[13px] text-[#68657A]">
+                  <span><bdi dir="ltr">{fmtDateTime(r.eventAt)}</bdi> · <bdi>{r.actorName || t('table.systemActor')}</bdi></span>
+                  {rowActions(r)}
                 </div>
               </div>
-            ))
-          )}
-        </div>
-      ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="max-h-[70vh] overflow-auto">
-            <table className="w-full border-collapse text-start text-xs sm:text-sm" data-testid="audit-desktop-table">
-              <thead className="sticky top-0 z-10 bg-[#4C3890] text-xs font-bold text-white shadow-xs">
-                <tr>
-                  <th className="whitespace-nowrap px-2.5 py-2.5 text-center">{t('table.detailsAction')}</th>
-                  {hasCol('eventAt') && <th className="whitespace-nowrap px-3 py-2.5">{t('table.dateTime')}</th>}
-                  {hasCol('partyName') && <th className="px-3 py-2.5">{t('table.party')}</th>}
-                  {hasCol('partyCode') && <th className="whitespace-nowrap px-3 py-2.5 text-center">{t('table.code')}</th>}
-                  {hasCol('activity') && <th className="whitespace-nowrap px-3 py-2.5">{t('table.type')}</th>}
-                  {hasCol('referenceNo') && <th className="whitespace-nowrap px-3 py-2.5 text-center">{t('table.reference')}</th>}
-                  {canSeeCost && hasCol('amount') && (
-                    <th className="whitespace-nowrap px-3 py-2.5 text-left">{t('table.amount')}</th>
-                  )}
-                  {canSeeCost && hasCol('currencyCode') && (
-                    <th className="whitespace-nowrap px-3 py-2.5 text-center">{t('table.currency')}</th>
-                  )}
-                  {hasCol('actor') && <th className="whitespace-nowrap px-3 py-2.5">{t('table.actor')}</th>}
-                  {hasCol('status') && <th className="whitespace-nowrap px-3 py-2.5 text-center">{t('table.status')}</th>}
-                  {hasCol('description') && <th className="px-3 py-2.5">{t('table.description')}</th>}
+            ))}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className={`w-full text-sm ${loading ? 'opacity-60' : ''}`} data-testid="audit-desktop-table">
+              <thead>
+                <tr className={TABLE_HEAD}>
+                  <th>{t('table.party')}</th>
+                  <th>{t('table.dateTime')}</th>
+                  {hasCol('activity') && <th>{t('table.type')}</th>}
+                  {hasCol('referenceNo') && <th>{t('table.reference')}</th>}
+                  {canSeeCost && hasCol('amount') && <th>{t('table.amount')}</th>}
+                  {hasCol('actor') && <th>{t('table.actor')}</th>}
+                  {hasCol('status') && <th>{t('table.status')}</th>}
+                  {hasCol('description') && <th>{t('table.description')}</th>}
+                  <th>{t('table.detailsAction')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {loading ? (
-                  <tr>
-                    <td colSpan={visibleCols.length + 1} className="px-4 py-12 text-center text-slate-500">
-                      <Loader2 className="mx-auto h-6 w-6 animate-spin text-[#4C3890]" />
-                    </td>
-                  </tr>
-                ) : rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={visibleCols.length + 1} className="px-4 py-12 text-center text-slate-400">
-                      <Filter className="mx-auto mb-2 h-8 w-8 text-slate-300" />
-                      {t('table.noResults')}
-                    </td>
-                  </tr>
-                ) : (
-                  rows.map((r) => (
-                    <tr key={r.eventKey} className="transition hover:bg-[#f6f3fc]/55" data-testid="audit-table-row">
-                      <td className="whitespace-nowrap px-2.5 py-2 text-center">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            data-testid="audit-row-eye"
-                            onClick={() => setDetailRow(r)}
-                            title={t('actions.viewDetails')}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#4C3890]/25 bg-[#f6f3fc] text-[#4C3890] transition hover:bg-[#4C3890] hover:text-white"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                          </button>
-                          <RowActionsMenu
-                            compact
-                            buttonTestId={`audit-row-menu-${r.eventKey}`}
-                            items={buildAuditRowActions(r)}
-                          />
-                        </div>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.eventKey} className={`${TABLE_ROW} hover:bg-[#F8F8FA]`} data-testid="audit-table-row">
+                    <td>{partyCell(r)}{side === 'customers' && r.salesRepName && <div className="text-xs text-[#68657A]"><bdi>{r.salesRepName}</bdi></div>}</td>
+                    <td className="whitespace-nowrap text-[13px]"><bdi dir="ltr">{fmtDateTime(r.eventAt)}</bdi></td>
+                    {hasCol('activity') && <td className="text-[13px] font-bold">{auditActivityLabel(r.activityType, r.activityLabelAr)}</td>}
+                    {hasCol('referenceNo') && <td className="text-[13px]"><bdi dir="ltr" className="break-all">{r.referenceNo || '—'}</bdi></td>}
+                    {canSeeCost && hasCol('amount') && <td>{renderAuditAmountBadge(r, canSeeCost, t)}</td>}
+                    {hasCol('actor') && (
+                      <td className="text-[13px]">
+                        <bdi>{r.actorName || t('table.systemActor')}</bdi>
+                        {r.approverName && r.approverName !== r.actorName && <div className="text-xs text-emerald-700">{t('modal.approver')}: <bdi>{r.approverName}</bdi></div>}
                       </td>
-                      {hasCol('eventAt') && (
-                        <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-slate-600 tabular-nums" dir="ltr">
-                          {fmtDateTime(r.eventAt)}
-                        </td>
-                      )}
-                      {hasCol('partyName') && (
-                        <td className="px-3 py-2">
-                          <div className="flex flex-wrap items-center gap-1.5 font-bold text-slate-900">
-                            {!r.partyDeleted && showStatementLink ? (
-                              <Link
-                                to={`${statementRoute}?${side === 'customers' ? 'customerId' : 'supplierId'}=${encodeURIComponent(r.partyId)}`}
-                                className="text-[#4C3890] hover:underline"
-                              >
-                                {r.partyName}
-                              </Link>
-                            ) : (
-                              <span>{r.partyName}</span>
-                            )}
-                            {r.partyDeleted && (
-                              <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-black text-rose-700">
-                                {t('table.deletedTag')}
-                              </span>
-                            )}
-                          </div>
-                          {side === 'customers' && r.salesRepName && (
-                            <div className="text-[11px] text-slate-500">{r.salesRepName}</div>
-                          )}
-                        </td>
-                      )}
-                      {hasCol('partyCode') && (
-                        <td className="whitespace-nowrap px-3 py-2 text-center font-mono text-xs text-slate-600">
-                          {r.partyCode || '—'}
-                        </td>
-                      )}
-                      {hasCol('activity') && (
-                        <td className="whitespace-nowrap px-3 py-2">
-                          <span
-                            className={`inline-flex items-center rounded-lg px-2 py-0.5 text-xs font-bold ${
-                              r.categoryGroup === 'FINANCIAL'
-                                ? 'bg-[#f6f3fc] text-[#4C3890]'
-                                : 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {auditActivityLabel(r.activityType, r.activityLabelAr)}
-                          </span>
-                        </td>
-                      )}
-                      {hasCol('referenceNo') && (
-                        <td className="whitespace-nowrap px-3 py-2 text-center font-mono text-xs font-semibold text-slate-700">
-                          {r.referenceNo || '—'}
-                        </td>
-                      )}
-                      {canSeeCost && hasCol('amount') && (
-                        <td className="whitespace-nowrap px-3 py-2 text-left">
-                          {renderAuditAmountBadge(r, canSeeCost, t)}
-                        </td>
-                      )}
-                      {canSeeCost && hasCol('currencyCode') && (
-                        <td className="whitespace-nowrap px-3 py-2 text-center font-mono text-xs font-bold text-slate-600">
-                          {r.financialRedacted || r.amountKind === 'NON_FINANCIAL' ? '—' : r.currencyCode || '—'}
-                        </td>
-                      )}
-                      {hasCol('actor') && (
-                        <td className="whitespace-nowrap px-3 py-2 text-xs">
-                          <div className="font-semibold text-slate-800">{r.actorName || t('table.systemActor')}</div>
-                          {r.approverName && r.approverName !== r.actorName && (
-                            <div className="inline-flex items-center gap-0.5 text-[10px] text-emerald-700">
-                              <CheckCircle2 className="h-3 w-3" />
-                              {r.approverName}
-                            </div>
-                          )}
-                        </td>
-                      )}
-                      {hasCol('status') && (
-                        <td className="whitespace-nowrap px-3 py-2 text-center">
-                          <span
-                            className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${statusBadgeClass(r.status)}`}
-                          >
-                            {auditStatusLabel(r.status, r.statusLabelAr)}
-                          </span>
-                        </td>
-                      )}
-                      {hasCol('description') && (
-                        <td className="max-w-xs px-3 py-2 text-xs text-slate-700">
-                          <AuditNote row={r} />
-                        </td>
-                      )}
-                    </tr>
-                  ))
-                )}
+                    )}
+                    {hasCol('status') && <td>{statusBadge(r)}</td>}
+                    {hasCol('description') && <td className="max-w-xs"><AuditNote row={r} /></td>}
+                    <td>{rowActions(r)}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* الترقيم والصفحات */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-600 shadow-2xs">
-        <span>{t('actions.pageOf', { page, totalPages, total })}</span>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-700 transition hover:bg-slate-50 disabled:opacity-40"
-          >
-            {t('actions.prevPage')}
-          </button>
-          <button
-            type="button"
-            disabled={page >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-700 transition hover:bg-slate-50 disabled:opacity-40"
-          >
-            {t('actions.nextPage')}
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E5E3EB] px-4 py-2.5 text-[13px] text-[#68657A]">
+          <span>{t('actions.pageOf', { page, totalPages, total })}</span>
+          <div className="flex gap-2">
+            <button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className={SECONDARY}>{t('actions.prevPage')}</button>
+            <button type="button" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className={SECONDARY}>{t('actions.nextPage')}</button>
+          </div>
         </div>
       </div>
 
-      <PartyAuditDetailModal
-        open={Boolean(detailRow)}
-        side={side}
-        initialRow={detailRow}
-        canSeeCost={canSeeCost}
-        me={me}
-        onClose={() => setDetailRow(null)}
-      />
+      {detailRow && <PartyAuditDetailDrawer key={detailRow.eventKey} side={side} initialRow={detailRow} canSeeCost={canSeeCost} me={me} onClose={() => setDetailRow(null)} />}
 
       <A4PreviewModal
         open={printOpen}

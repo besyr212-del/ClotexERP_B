@@ -89,8 +89,10 @@ export interface CustomersListResult {
   /** هل يحق للمستخدم رؤية المعلومات المالية (قرار الخادم). */
   canSeeFinance?: boolean;
   /** إجماليات كل عملة على كامل النتيجة (للمخوّل فقط). */
-  financeTotals?: Array<CustomerCurrencyFinance & { customers: number }>;
+  financeTotals?: CustomerFinanceTotal[];
 }
+/** إجمالي نتيجة البحث بكل عملة: صافي، ومنه ما لنا على العملاء وما لهم علينا. */
+export type CustomerFinanceTotal = CustomerCurrencyFinance & { customers: number; owedToUs: number; weOwe: number };
 
 /** the server caps one page at 100 rows; callers asking for more (pickers) get ALL pages merged, never a silent cut. */
 const SERVER_MAX_PAGE = 100;

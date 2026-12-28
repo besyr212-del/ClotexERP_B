@@ -34,7 +34,7 @@
   "status.openingPendingInvoice": "Bekleyen alış faturası açılıyor...",
 
   "page.title": "Excel'den Alış Faturası İçe Aktar",
-  "page.subtitle": "Yükle, incele ve onayla — toplar yalnızca onaydan sonra PostgreSQL'e eklenir",
+  "page.subtitle": "Yükle, incele ve onayla — toplar yalnızca onaydan sonra stoğa eklenir",
   "page.importLog": "İçe Aktarma Günlüğü",
 
   "step1.sectionTitle": "İçe Aktarma Ayarları",
@@ -116,7 +116,7 @@
   "step2.importing": "İçe aktarılıyor...",
 
   "step3.successTitle": "İçe Aktarma Başarılı!",
-  "step3.successSubtitle": "Toplar PostgreSQL stoğuna eklendi",
+  "step3.successSubtitle": "Toplar stoğa eklendi",
   "step3.createdRolls": "Oluşturulan Toplar",
   "step3.totalMeters": "Toplam Metre",
   "step3.totalWeight": "Toplam Ağırlık (kg)",

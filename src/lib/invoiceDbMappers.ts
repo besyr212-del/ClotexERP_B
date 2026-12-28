@@ -244,6 +244,7 @@ export function mapSalesInvoiceDetailToInvoice(data: {
     documentStatus: normalizeDocumentStatus(h.document_status),
     items: data.lines.map(mapLineToInvoiceItem),
     returnedAmount: numFromDb(h.returned_amount),
+    moneyHidden: Boolean(h.money_hidden),
   };
 }
 
@@ -284,6 +285,7 @@ export function mapPurchaseInvoiceDetailToInvoice(data: {
     paymentStatus: paymentFromHeader(h),
     documentStatus: normalizeDocumentStatus(h.document_status),
     items: data.lines.map(mapLineToInvoiceItem),
+    moneyHidden: Boolean(h.money_hidden),
   };
 }
 

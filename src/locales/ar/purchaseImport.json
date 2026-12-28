@@ -34,7 +34,7 @@
   "status.openingPendingInvoice": "جاري فتح فاتورة الشراء المعلّقة...",
 
   "page.title": "استيراد فاتورة شراء من Excel",
-  "page.subtitle": "رفع، مراجعة، وتأكيد — الأتواب تُضاف لـ PostgreSQL فقط بعد التأكيد",
+  "page.subtitle": "رفع، مراجعة، وتأكيد — الأتواب تُضاف للمخزون فقط بعد التأكيد",
   "page.importLog": "سجل الاستيرادات",
 
   "step1.sectionTitle": "إعدادات الاستيراد",
@@ -116,7 +116,7 @@
   "step2.importing": "جاري الاستيراد...",
 
   "step3.successTitle": "تم الاستيراد بنجاح!",
-  "step3.successSubtitle": "تم إضافة الأتواب إلى مخزون PostgreSQL",
+  "step3.successSubtitle": "تم إضافة الأتواب إلى المخزون",
   "step3.createdRolls": "أتواب مُنشأة",
   "step3.totalMeters": "إجمالي الأمتار",
   "step3.totalWeight": "وزن إجمالي (كجم)",

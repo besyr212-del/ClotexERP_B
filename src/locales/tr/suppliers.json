@@ -1,6 +1,6 @@
 {
   "page.title": "Tedarikçiler",
-  "page.subtitle": "Tedarikçi bilgilerini yönetin — PostgreSQL'e bağlı",
+  "page.subtitle": "Tedarikçi bilgilerini yönetin",
 
   "toolbar.refresh": "Yenile",
   "toolbar.addSupplier": "Tedarikçi Ekle",
@@ -79,7 +79,5 @@
   "list.enable": "Tedarikçiyi etkinleştir",
   "list.more": "Diğer",
   "list.discard": "Değişiklikler kaydedilmeden kapatılsın mı?",
-  "list.shownTotals": "Filtre sonucu ({{count}})",
-  "list.noBalances": "Açık bakiye yok",
   "list.grandTotal": "Tüm tedarikçilerin toplamı"
 }

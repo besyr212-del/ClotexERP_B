@@ -1,6 +1,6 @@
 {
   "page.title": "الموردون",
-  "page.subtitle": "إدارة بيانات الموردين — مُتصل بـ PostgreSQL",
+  "page.subtitle": "إدارة بيانات الموردين",
 
   "toolbar.refresh": "تحديث",
   "toolbar.addSupplier": "إضافة مورد",
@@ -79,7 +79,5 @@
   "list.enable": "تفعيل المورد",
   "list.more": "المزيد",
   "list.discard": "إغلاق دون حفظ التعديلات؟",
-  "list.shownTotals": "نتيجة التصفية ({{count}})",
-  "list.noBalances": "لا أرصدة مفتوحة",
   "list.grandTotal": "إجمالي كل الموردين"
 }

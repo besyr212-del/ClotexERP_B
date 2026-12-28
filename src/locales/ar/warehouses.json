@@ -11,7 +11,7 @@
   "loadError": "خطأ في تحميل البيانات",
   "saveFailed": "فشل الحفظ",
   "pageTitle": "المستودعات",
-  "pageSubtitle": "إدارة المستودعات — مُتصل بـ PostgreSQL",
+  "pageSubtitle": "إدارة المستودعات",
   "addWarehouse": "إضافة مستودع",
   "totalWarehouses": "إجمالي المستودعات",
   "activeWarehouses": "مستودعات نشطة",

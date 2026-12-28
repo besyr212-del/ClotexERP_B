@@ -94,7 +94,7 @@
   "errors.rollWidthRequired": "Top genişliği gereklidir ve sıfırdan büyük olmalıdır.",
   "errors.gsmRequired": "Metrekare ağırlığı (GSM) gereklidir ve sıfırdan büyük olmalıdır.",
   "errors.identityNotFound": "Orijinal kimliğe uyan bir malzeme kaydı bulunamadı. Yanlış bir kaydı düzenlemekten kaçınmak için kaydetme durduruldu.",
-  "errors.needsServerConnection": "Malzemeyi PostgreSQL'e kaydetmek için sunucuya bağlanmalısınız.",
+  "errors.needsServerConnection": "Malzemeyi kaydetmek için sunucuya bağlanmalısınız.",
   "errors.noActiveWarehouse": "Aktif depo yok.",
   "errors.barcodeExists": "Bu barkod zaten mevcut.",
   "errors.saveFailedGeneric": "Malzeme veritabanına kaydedilemedi.",

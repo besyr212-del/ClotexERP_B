@@ -1,6 +1,6 @@
 {
   "page.title": "العملاء",
-  "page.subtitle": "إدارة بيانات العملاء — مُتصل بـ PostgreSQL",
+  "page.subtitle": "إدارة بيانات العملاء",
 
   "toolbar.reminderDateTitle": "تاريخ التذكير",
   "toolbar.exportPdf": "تصدير PDF",
@@ -126,7 +126,6 @@
   "list.totals": "إجماليات النتيجة",
   "list.orders": "قيمة الطلبات",
   "list.payments": "المدفوعات",
-  "list.remaining": "المتبقي",
   "list.previous": "الرصيد السابق",
   "list.selected": "{{count}} عميل محدّد",
   "list.classify": "تصنيف المحدّدين",
@@ -155,5 +154,8 @@
   "list.newRep": "مندوب جديد",
   "list.repHint": "تُنسب مبيعات العميل لهذا المندوب. عند تغييره تبقى المبيعات السابقة للمندوب السابق.",
   "list.discard": "إغلاق دون حفظ التعديلات؟",
-  "list.classified": "تم تصنيف {{changed}} عميل (من {{matched}})"
+  "list.classified": "تم تصنيف {{changed}} عميل (من {{matched}})",
+  "list.owedToUs": "لنا",
+  "list.weOwe": "علينا",
+  "list.balance": "الرصيد"
 }

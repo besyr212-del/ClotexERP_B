@@ -241,13 +241,15 @@ export async function queryRegister(
 }
 
 /** إجماليات الصفوف المطابقة لكل عملة (تُحسب على الخادم لكامل النتيجة لا لصفحة واحدة). */
-export async function financeTotals(db: Db, companyId: string, f: RegisterFilters): Promise<Array<CurrencyFinance & { customers: number }>> {
+export async function financeTotals(db: Db, companyId: string, f: RegisterFilters): Promise<Array<CurrencyFinance & { customers: number; owedToUs: number; weOwe: number }>> {
   const { where, params } = await buildRegisterWhere(db, companyId, f);
   const ids = (await db.query<{ id: string }>(`SELECT c.id FROM customers c WHERE ${where} LIMIT ${MAX_REGISTER_ROWS}`, params)).rows.map((r) => r.id);
   const fin = await getCustomersFinance(db, companyId, ids);
-  const tot = new Map<string, CurrencyFinance & { customers: number }>();
+  const tot = new Map<string, CurrencyFinance & { customers: number; owedToUs: number; weOwe: number }>();
   for (const list of fin.values()) for (const x of list) {
-    const t = tot.get(x.currency) ?? { currency: x.currency, previousBalance: 0, ordersValue: 0, payments: 0, remaining: 0, customers: 0 };
+    const t = tot.get(x.currency) ?? { currency: x.currency, previousBalance: 0, ordersValue: 0, payments: 0, remaining: 0, customers: 0, owedToUs: 0, weOwe: 0 };
+    if (x.remaining > 0) t.owedToUs = round2(t.owedToUs + x.remaining);
+    else t.weOwe = round2(t.weOwe - x.remaining);
     t.previousBalance = round2(t.previousBalance + x.previousBalance);
     t.ordersValue = round2(t.ordersValue + x.ordersValue);
     t.payments = round2(t.payments + x.payments);

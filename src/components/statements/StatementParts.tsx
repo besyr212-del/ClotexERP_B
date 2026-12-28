@@ -10,10 +10,12 @@ import { RowActionsMenu, type RowActionItem } from '../common/RowActionsMenu';
 export type StatementKind = 'customer' | 'supplier';
 
 /** رأس الكشف: إجراء أساسي واحد، ثم «مشاركة وطباعة» للكشف المفتوح نفسه، ثم المزيد. */
-export const StatementHeader = ({ kind, title, partyName, ready, hidden, onToggleAmounts, onPrint, onExcel, onShare, primary, more }: {
+export const StatementHeader = ({ kind, title, partyName, partyDetail, ready, hidden, onToggleAmounts, onPrint, onExcel, onShare, primary, more }: {
   kind: StatementKind;
   title: string;
   partyName?: string;
+  /** هاتف الطرف وعنوانه، تحت الاسم. */
+  partyDetail?: string | null;
   /** كشف محمَّل يمكن طباعته ومشاركته. */
   ready: boolean;
   hidden: boolean;
@@ -31,6 +33,7 @@ export const StatementHeader = ({ kind, title, partyName, ready, hidden, onToggl
       <div className="min-w-0 flex-1 basis-60">
         <h2 className="text-xl font-bold leading-tight text-[#242333] sm:text-2xl">{title}</h2>
         {partyName && <p className="mt-0.5 break-words text-base font-bold text-[#54349A]"><bdi>{partyName}</bdi></p>}
+        {partyName && partyDetail && <p className="break-words text-[13px] text-[#68657A]"><bdi>{partyDetail}</bdi></p>}
       </div>
       <div className="flex w-full items-center gap-2 sm:w-auto">
         <button type="button" data-testid={primary.testId} onClick={primary.onClick} className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-[9px] bg-[#54349A] px-4 text-sm font-bold text-white transition hover:bg-[#462A84] sm:flex-none">
@@ -83,7 +86,7 @@ export const MovementQuantity = ({ row }: { row: AccountStatementDisplayRow }) =
 export const MovementAmount = ({ row, currency }: { row: AccountStatementDisplayRow; currency: string }) => {
   const { t } = useTranslation('statements');
   const own = (row.currency || currency).toUpperCase();
-  if (row.fabric) {
+  if (row.fabric && !row.fabric.moneyHidden) {
     return (
       <>
         <bdi dir="ltr">{formatMoney2(row.fabric.totalAmount)} {own}</bdi>
@@ -101,6 +104,7 @@ export const MovementAmount = ({ row, currency }: { row: AccountStatementDisplay
     <>
       <bdi dir="ltr">{formatMoney2(value)} {currency}</bdi>
       {own !== currency.toUpperCase() && original > 0 && <span className="block text-xs text-slate-600">{t('move.original')} <bdi dir="ltr">{formatMoney2(original)} {own}</bdi></span>}
+      {row.fabric && <span className="block text-xs text-slate-600"><MovementQuantity row={row} /></span>}
     </>
   );
 };

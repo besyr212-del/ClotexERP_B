@@ -36,4 +36,15 @@ for (const hideAmounts of [false, true]) {
   assert.doesNotMatch(html, /255|يارد/);
   assert.equal(/USD/.test(html), !hideAmounts, 'لا مبالغ ولا عملة عند الإخفاء');
 }
+// مستخدم يرى الفاتورة بلا سعرها: «—» لا «0.00»، والدائن والرصيد كما هما
+const masked = { ...mixed, moneyHidden: true, totalAmount: 0, items: mixed.items.map((i) => ({ ...i, unitPrice: 0, total: 0 })) } as Invoice;
+const maskedHtml = renderSupplierAccountStatementPdfHtml({
+  supplierCompany: 'مورد', fromDate: '2026-12-01', toDate: '2026-12-31', openingBalance: 0, rows: [row(mixed, 520)], purchaseInvoices: [masked],
+  totals: { debit: 0, credit: 520, closingBalance: 520 }, currency: 'USD',
+});
+const maskedRow = maskedHtml.slice(maskedHtml.indexOf('FS0000021'), maskedHtml.indexOf('</tr>', maskedHtml.indexOf('FS0000021')));
+assert.match(maskedRow, /165 م \+ 90 كغ/);
+assert.match(maskedRow, /520\.00/);
+assert.doesNotMatch(maskedRow, />\s*(USD )?0\.00/);
+
 console.log('supplierStatementUnits tests passed');

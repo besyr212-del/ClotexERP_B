@@ -1,6 +1,7 @@
 import { listSalesInvoices, getSalesInvoice } from './api/salesInvoicesApi';
 import { getPurchaseInvoice, listPurchaseInvoices } from './api/purchaseInvoicesApi';
 import { mapPurchaseInvoiceDetailToInvoice, mapSalesInvoiceDetailToInvoice } from './invoiceDbMappers';
+import { ApiRequestError } from './api/client';
 import type { Invoice } from '../types';
 import i18n from '../i18n/config';
 import { roundMoney2 } from './statements/moneyRound';
@@ -22,6 +23,8 @@ export interface StatementFabricGroup {
   quantityLabel?: string;
   /** كيلوغرامات الفاتورة المختلطة، لتذييل المستند؛ أمتارها في totalQuantity. */
   kgQuantity?: number;
+  /** المستخدم يرى الفاتورة بلا أسعارها: السعر والقيمة «—» لا صفر. */
+  moneyHidden?: boolean;
   /** تاريخ البند الأصلي من استيراد كشف Excel */
   lineDate?: string;
 }
@@ -283,6 +286,7 @@ export function aggregateInvoiceFabricGroups(groups: StatementFabricGroup[]): St
   const fabricName = fabricNames.length === 1 ? fabricNames[0] : fabricNames.join(' / ');
 
   const rollsCount = groups.reduce((sum, g) => sum + g.rollsCount, 0);
+  const hidden = groups.some((g) => g.moneyHidden) ? { moneyHidden: true } : {};
   const meterQty = groups.filter((g) => g.unit !== 'kg').reduce((sum, g) => sum + g.totalQuantity, 0);
   const kgQty = groups.filter((g) => g.unit === 'kg').reduce((sum, g) => sum + g.totalQuantity, 0);
   if (meterQty > 0 && kgQty > 0) {
@@ -292,6 +296,7 @@ export function aggregateInvoiceFabricGroups(groups: StatementFabricGroup[]): St
       totalAmount: groups.reduce((sum, g) => sum + g.totalAmount, 0),
       quantityLabel: `${fmt(meterQty)} م + ${fmt(kgQty)} كغ`,
       kgQuantity: kgQty,
+      ...hidden,
     };
   }
   const allKg = kgQty > 0;
@@ -302,7 +307,7 @@ export function aggregateInvoiceFabricGroups(groups: StatementFabricGroup[]): St
       ? totalAmount / totalQuantity
       : groups.reduce((sum, g) => sum + g.unitPrice, 0) / groups.length;
 
-  return { fabricName, rollsCount, totalQuantity, unitPrice, totalAmount, ...(allKg ? { unit: 'kg' as const } : {}) };
+  return { fabricName, rollsCount, totalQuantity, unitPrice, totalAmount, ...(allKg ? { unit: 'kg' as const } : {}), ...hidden };
 }
 
 export function groupInvoiceLinesByFabric(invoice: Invoice): StatementFabricGroup[] {
@@ -329,6 +334,7 @@ export function groupInvoiceLinesByFabric(invoice: Invoice): StatementFabricGrou
       unitPrice,
       totalAmount: lineTotal,
       ...(item.unitType === 'kg' ? { unit: 'kg' as const } : {}),
+      ...(invoice.moneyHidden ? { moneyHidden: true } : {}),
       lineDate: item.lineDate,
     };
   });
@@ -502,7 +508,13 @@ export async function loadCustomerSaleInvoiceDetails(
 export async function loadSupplierPurchaseInvoices(supplierId: string, fromDate: string, toDate: string): Promise<Invoice[]> {
   const rows: Record<string, unknown>[] = [];
   for (let page = 1; ; page += 1) {
-    const list = await listPurchaseInvoices({ supplierId, dateFrom: fromDate, dateTo: toDate, documentStatus: 'CONFIRMED', page, pageSize: SERVER_MAX_PAGE_SIZE });
+    const list = await listPurchaseInvoices({ supplierId, dateFrom: fromDate, dateTo: toDate, documentStatus: 'CONFIRMED', page, pageSize: SERVER_MAX_PAGE_SIZE })
+      .catch((e: unknown) => {
+        // لا يرى فواتير الشراء: الكشف يكتمل بلا بنودها. أي خطأ آخر يظهر، فلا يخرج ملف ناقص بصمت.
+        if (e instanceof ApiRequestError && e.statusCode === 403) return null;
+        throw e;
+      });
+    if (!list) return [];
     rows.push(...list.rows as Record<string, unknown>[]);
     if (list.rows.length < SERVER_MAX_PAGE_SIZE || rows.length >= list.total) break;
   }
@@ -515,12 +527,12 @@ export async function loadSupplierPurchaseInvoices(supplierId: string, fromDate:
  * يُستعمل بتذييل جدول الكشف (ولا يتضمن سطوراً بلا بنود).
  */
 export function sumFabricAmountsByCurrency(
-  rows: Array<{ fabric: { totalAmount: number } | null; currency?: string }>,
+  rows: Array<{ fabric: Pick<StatementFabricGroup, 'totalAmount' | 'moneyHidden'> | null; currency?: string }>,
   fallbackCurrency: string,
 ): Array<{ currency: string; total: number }> {
   const totals = new Map<string, number>();
   for (const r of rows) {
-    if (!r.fabric) continue;
+    if (!r.fabric || r.fabric.moneyHidden) continue;
     const cur = (r.currency || fallbackCurrency || 'USD').trim().toUpperCase();
     totals.set(cur, (totals.get(cur) ?? 0) + Number(r.fabric.totalAmount || 0));
   }

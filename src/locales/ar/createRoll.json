@@ -13,7 +13,7 @@
   "unexpectedError": "حدث خطأ غير متوقع",
   "loadingMasterData": "جاري تحميل البيانات الأساسية...",
   "pageTitle": "إضافة ثوب جديد",
-  "pageSubtitle": "تسجيل ثوب فعلي — التصنيف من شجرة «تصنيفات الأقمشة» في PostgreSQL",
+  "pageSubtitle": "تسجيل ثوب فعلي — التصنيف من شجرة «تصنيفات الأقمشة»",
   "silentPrintTo": "طباعة صامتة → {{printer}}",
   "printDialogWillOpen": "سيُفتح حوار الطابعة عند الحفظ",
   "enableAutoPrintAfterSave": "تشغيل الطباعة التلقائية بعد الحفظ",
