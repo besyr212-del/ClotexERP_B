@@ -133,7 +133,10 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
 
   const qa = useQuickAccess();
   const groups = useMemo(() => (userLoaded ? filterNavGroupsForUser(user) : []), [userLoaded, user]);
-  const branchBadge = useMemo(() => getBranchCurrencyBadge(user, i18n.language), [user]);
+  const branchBadge = useMemo(() => getBranchCurrencyBadge(user, i18n.language), [user, i18n.language]);
+
+  /** القوائم في الشريط العلوي تحتاج مساحة، فتُختصر الأدوات بجانبها على الشاشات المتوسطة. */
+  const topNav = navMode === 'top';
 
   const [openMegaKey, setOpenMegaKey] = useState<string | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -387,7 +390,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                           : 'text-[#4C495E] hover:bg-[#F4F3F8] hover:text-[#242333]'
                       }`}
                     >
-                      <Icon className="hidden h-3.5 w-3.5 shrink-0 2xl:inline xl:h-4 xl:w-4" strokeWidth={1.9} />
+                      <Icon className="hidden h-4 w-4 shrink-0 min-[1700px]:inline" strokeWidth={1.9} />
                       <span>{navText(group.labelAr, i18n.language)}</span>
                       <ChevronDown className={`h-3 w-3 shrink-0 transition-transform xl:h-3.5 xl:w-3.5 ${open ? 'rotate-180' : ''}`} />
                     </button>
@@ -489,9 +492,9 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
               title={`${t('shell.searchTitle')} (Ctrl+K)`}
             >
               <Search className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden xl:inline">{t('shell.search')}</span>
+              <span className={`hidden ${topNav ? '2xl:inline' : 'xl:inline'}`}>{t('shell.search')}</span>
               <kbd
-                className="hidden rounded border border-[#E5E3EB] bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#68657A] xl:inline"
+                className={`hidden rounded border border-[#E5E3EB] bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#68657A] ${topNav ? '2xl:inline' : 'xl:inline'}`}
                 dir="ltr"
               >
                 Ctrl+K
@@ -502,7 +505,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
               <span
                 data-testid="branch-currency-badge"
                 title={`${t('shell.branchCurrency')} ${branchBadge.currencyCode}`}
-                className="hidden items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E5E3EB] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#242333] sm:inline-flex cx-tabular"
+                className={`hidden items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E5E3EB] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#242333] sm:inline-flex cx-tabular ${topNav ? 'lg:hidden xl:inline-flex' : ''}`}
               >
                 <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: branchBadge.isEgypt ? '#B48B43' : '#54349A' }} />
                 {branchBadge.text}
@@ -547,7 +550,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#F4F1FA] text-[11px] font-bold text-[#54349A] border border-[#D9CEF0]">
                   {userInitial}
                 </span>
-                <span className="hidden max-w-[110px] truncate text-xs font-semibold text-[#242333] md:inline">
+                <span className={`hidden max-w-[110px] truncate text-xs font-semibold text-[#242333] md:inline ${topNav ? 'lg:hidden min-[1400px]:inline' : ''}`}>
                   {displayUserName}
                 </span>
                 <ChevronDown className="hidden h-3.5 w-3.5 text-[#68657A] md:inline" />
