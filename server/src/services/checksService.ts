@@ -284,7 +284,7 @@ export async function replaceReturnedCheck(
 }
 
 /** توحيد أشكال الحروف العربية للبحث. */
-const FOLD_SQL = (expr: string) => `translate(${expr}, 'أإآٱىة', 'اااايه')`;
+const FOLD_SQL = (expr: string) => `translate(${expr}, 'أإآٱىةؤئ', 'اااايهوي')`;
 
 export async function listChecks(
   companyId: string,

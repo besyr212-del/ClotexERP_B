@@ -10,6 +10,7 @@ import { buildColorRows, colorKey, groupMaterials, materialKey, type ColorRow, t
 import { canIncludeMissingRollInBalance, isRollHeld } from '../../lib/inventory/rollAvailability';
 import { useLiveRefresh } from '../../lib/liveSync';
 import { displayItemCode } from '../../lib/importDisplay';
+import { matchRank } from '../../lib/searchNormalize';
 import { EMPTY_CLASS_FILTER, type ClassFilter } from '../inventory/ClassificationFilter';
 
 const SEARCH_LIMIT = 500;
@@ -109,6 +110,17 @@ export function useInquiry(initial: string) {
           next.roll = await findRoll(value, listed);
           next.hits = groupMaterials(listed, items.status === 'fulfilled' ? items.value.data : []);
           next.partial = rolls.status === 'fulfilled' && rolls.value.total > listed.length;
+          // «TOKYO 349» اسم ورقم دسان معاً، والخادم يبحث بالعبارة كاملة في حقل واحد: نبحث بأول كلمة ونطابق البقية هنا
+          const words = value.split(/\s+/).filter(Boolean);
+          if (!next.roll && !next.hits.length && words.length > 1) {
+            const [byRoll, byItem] = await Promise.all([
+              listFabricRolls({ search: words[0], onlyAvailable: true, pageSize: SEARCH_LIMIT, ...cls }),
+              listFabricItems({ search: words[0], pageSize: 200, status: 'active', ...cls }),
+            ]);
+            if (id !== request.current) return;
+            next.hits = groupMaterials(byRoll.data, byItem.data).filter((hit) => matchRank(value, [hit.name, hit.code]) !== null);
+            next.partial = next.hits.length > 0 && byRoll.total > byRoll.data.length;
+          }
         }
       }
       if (cartelaUsable(next.cartela)) {

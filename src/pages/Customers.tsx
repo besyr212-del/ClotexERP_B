@@ -113,10 +113,7 @@ export const Customers = () => {
   const [telegramSelectedIds, setTelegramSelectedIds] = useState<Set<string>>(new Set());
   const [telegramCustomers, setTelegramCustomers] = useState<ApiCustomer[]>([]);
   const [telegramSearch, setTelegramSearch] = useState('');
-  const [telegramFromDate, setTelegramFromDate] = useState(() => {
-    const d = new Date();
-    return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
-  });
+  const [telegramFromDate, setTelegramFromDate] = useState(() => `${todayYmd().slice(0, 7)}-01`);
   const [telegramToDate, setTelegramToDate] = useState(() => todayYmd());
   const [telegramBusy, setTelegramBusy] = useState(false);
   const [telegramStatus, setTelegramStatus] = useState('');

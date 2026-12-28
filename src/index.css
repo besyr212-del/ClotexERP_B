@@ -82,6 +82,25 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* شاشتان جنباً إلى جنب: body بنصف النافذة وإطار لكل عنصر ثابت فيه، والتمرير داخل #root (splitView.ts) */
+@media screen {
+  html[data-split] {
+    overflow: hidden;
+  }
+  html[data-split] body {
+    width: 50%;
+    height: 100dvh;
+    margin: 0 auto 0 0;
+    transform: translateZ(0);
+    /* قفل التمرير الذي تضعه النوافذ على body كان يخفي النصف الثاني لأنه خارج حدوده */
+    overflow: visible !important;
+  }
+  html[data-split] #root {
+    height: 100%;
+    overflow: auto;
+  }
+}
+
 /* كثافة الجداول المختصرة N-0265 */
 html[data-density='compact'] main table th {
   padding-top: 0.4rem !important;

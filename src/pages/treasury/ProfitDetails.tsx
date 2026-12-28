@@ -21,7 +21,7 @@ type DetailLevel = 'invoice' | 'line';
 type GroupBy = 'none' | 'customer' | 'material' | 'supplier' | 'date';
 
 const today = todayYmd();
-const firstDay = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10);
+const firstDay = `${todayYmd().slice(0, 7)}-01`;
 
 const fmtMoney = (value: unknown) => `${Number(value || 0).toLocaleString('en-US', {
   minimumFractionDigits: 2,

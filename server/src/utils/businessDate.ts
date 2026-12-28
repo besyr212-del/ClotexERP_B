@@ -34,3 +34,18 @@ export function daysUntilYmd(ymd: string, now: Date = new Date()): number {
   const b = Date.parse(`${todayYmd(now)}T00:00:00Z`);
   return Math.round((a - b) / 86400000);
 }
+
+/** بداية يوم العمل (00:00 بتوقيت العمل) كلحظة مطلقة، لحدود الفترات على أعمدة timestamptz. */
+export function businessDayStart(ymd: string): Date {
+  const utc = Date.parse(`${ymd}T00:00:00Z`);
+  const offsetAt = (t: number) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: BUSINESS_TZ, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+      .formatToParts(new Date(t)).map((x) => [x.type, Number(x.value)]));
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - t;
+  };
+  try {
+    return new Date(utc - offsetAt(utc - offsetAt(utc)));
+  } catch {
+    return new Date(utc);                                                 // منطقة زمنية غير صالحة: كما في todayYmd
+  }
+}

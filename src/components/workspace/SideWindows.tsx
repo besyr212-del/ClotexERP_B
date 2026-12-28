@@ -10,9 +10,9 @@ import { InquiryPanel } from '../inquiry/InquiryPanel';
 import { PartyStatementPanel } from './PartyStatementPanel';
 import { useWorkspace } from './WorkspaceRouter';
 
-const DESKTOP = '(min-width: 1024px)';
-const watchDesktop = (l: () => void) => { const mq = window.matchMedia(DESKTOP); mq.addEventListener('change', l); return () => mq.removeEventListener('change', l); };
-const useDesktop = () => useSyncExternalStore(watchDesktop, () => window.matchMedia(DESKTOP).matches);
+const watchWidth = (l: () => void) => { window.addEventListener('resize', l); return () => window.removeEventListener('resize', l); };
+/** من عرض النافذة لا من matchMedia: في وضع الشاشتين العرض نصف النافذة. */
+const useDesktop = () => useSyncExternalStore(watchWidth, () => window.innerWidth >= 1024);
 const useSideWindows = () => useSyncExternalStore(sideWindows.subscribe, sideWindows.get);
 const ICON = { inquiry: PackageSearch, statement: WalletCards };
 

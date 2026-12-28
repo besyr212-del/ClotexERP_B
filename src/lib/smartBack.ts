@@ -1,3 +1,4 @@
+import { otherHalf } from './workspace/sideHalf';
 import { useCallback, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -36,7 +37,7 @@ export function confirmLeave(tab = activeDirtyTab()): boolean {
 workspace.onLeave((tab) => confirmLeave(tab));
 /** مغادرة كل الشاشات المفتوحة معاً (تبديل فرع أو مستخدم): سؤال واحد قبل أي تغيير. */
 export function confirmLeaveAll(): boolean {
-  return !anyTabDirty() || window.confirm(i18n.t('workspace:leaveAll'));
+  return !(anyTabDirty() || otherHalf()?.dirty()) || window.confirm(i18n.t('workspace:leaveAll'));
 }
 workspace.onLeaveAll(() => {
   if (!confirmLeaveAll()) return false;

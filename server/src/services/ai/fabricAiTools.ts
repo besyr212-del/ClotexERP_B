@@ -297,7 +297,7 @@ export async function getSalesSummaryByDateRange(companyId: string, from: string
 
 export async function getTopSellingFabrics(companyId: string, from: string, to: string) {
   const pool = getPool();
-  const fromDate = from?.trim() || new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10);
+  const fromDate = from?.trim() || `${todayYmd().slice(0, 7)}-01`;
   const toDate = to?.trim() || todayYmd();
   const { rows } = await pool.query(
     `WITH x AS (

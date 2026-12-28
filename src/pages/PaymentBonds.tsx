@@ -482,7 +482,11 @@ export const PaymentBonds = () => {
       const voucherSnapshot: VoucherRow = {
         ...saved.data,
         cashbox_name:
-          saved.data.cashbox_name || selectedCashbox?.name || cashboxes.find((cashbox) => cashbox.id === cashboxId)?.name || null,
+          saved.data.cashbox_name
+          || (splitMode
+            ? [...new Set(splitLines.map((l) => cashboxes.find((c) => c.id === l.cashboxId)?.name).filter(Boolean))].join(' + ')
+            : selectedCashbox?.name || cashboxes.find((cashbox) => cashbox.id === cashboxId)?.name)
+          || null,
       };
       setCurrentVoucher(voucherSnapshot);
       setPrintModalOpen(true);

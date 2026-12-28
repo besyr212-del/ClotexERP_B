@@ -1,3 +1,4 @@
+import { todayYmd } from '../../lib/businessDate';
 import { useCallback, useEffect, useState } from 'react';
 import { tx, txAlert } from '../../lib/orders/orderI18n';
 import { Link } from 'react-router-dom';
@@ -30,7 +31,7 @@ function AlertItem({ a, users, onAct }: { a: AlertRow; users: Array<{ id: string
     <div className="cx-noprint mt-2 flex flex-wrap items-center gap-2 text-xs">
       <label className="flex items-center gap-1">إسناد إلى
         <select className="cx-input" value={a.assigneeUserId ?? ''} onChange={(e) => onAct(a, 'assign', { assigneeUserId: e.target.value || null })}><option value="">— لا أحد —</option>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
-      <label className="flex items-center gap-1">تأجيل حتى <DateInput className="cx-input" value={snooze} min={new Date(Date.now() + 864e5).toISOString().slice(0, 10)} onChange={(e) => setSnooze(e.target.value)} /></label>
+      <label className="flex items-center gap-1">تأجيل حتى <DateInput className="cx-input" value={snooze} min={todayYmd(new Date(Date.now() + 864e5))} onChange={(e) => setSnooze(e.target.value)} /></label>
       <button type="button" className="cx-btn" disabled={!snooze} onClick={() => { onAct(a, 'snooze', { until: snooze }); setSnooze(''); }}>تأجيل</button>
     </div>
     <p className="cx-muted mt-1 text-[.68rem]">{a.assigneeName ? `المسؤول: ${a.assigneeName} · ` : ''}{a.status === 'SNOOZED' ? `مؤجَّل حتى ${a.snoozedUntil} · ` : ''}أول ظهور {when(a.firstSeenAt)}{a.updatedByName ? ` · آخر إجراء: ${a.updatedByName} (${when(a.updatedAt)})` : ''}{a.note ? ` · ملاحظة: ${a.note}` : ''}</p>

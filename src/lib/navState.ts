@@ -5,6 +5,7 @@
  */
 import { useCallback, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import { halfKey } from './workspace/sideHalf';
 import { getStoredToken } from './api/client';
 import { activePane } from './workspace/tabContext';
 import { clearAllCreateItemDraftOrders } from './inventory/createItemRollOrder';
@@ -17,9 +18,9 @@ export type ScreenSnap = {
   ts: number;
 };
 
-const STORE_KEY = 'clotex:navsnap:v1';
-const SCOPE_KEY = 'clotex:navsnap:scope';
-const TRAIL_KEY = 'clotex:route-trail:v1';
+const STORE_KEY = halfKey('clotex:navsnap:v1');
+const SCOPE_KEY = halfKey('clotex:navsnap:scope');
+const TRAIL_KEY = halfKey('clotex:route-trail:v1');
 
 /** بصمة الجلسة الحالية: تغيّر المستخدم أو الفرع (توكن مختلف) تُسقط كل حالة الشاشات المحفوظة. */
 function scopeNow(): string { const t = getStoredToken() ?? ''; return t ? t.slice(-24) : 'anon'; }
@@ -157,7 +158,7 @@ export function restoreSnap(snap: ScreenSnap): () => void {
         else if (el.value === v) done.add(k);
         else { setNative(el, String(v)); if (el.value === v) done.add(k); }
       }
-      const tall = document.documentElement.scrollHeight >= snap.y + window.innerHeight - 8;
+      const tall = Math.max(document.documentElement.scrollHeight, document.getElementById('root')?.scrollHeight ?? 0) >= snap.y + window.innerHeight - 8;
       const scrollers = scrollersOf(pane);
       const scOk = snap.scrollers.every((s) => scrollers[s.i] && scrollers[s.i].scrollHeight - scrollers[s.i].clientHeight >= s.t - 4);
       const mainOk = main.scrollHeight - main.clientHeight >= snap.main - 4;

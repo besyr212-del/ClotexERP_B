@@ -59,6 +59,8 @@ import {
 import { WorkspacePanes } from '../components/workspace/WorkspacePanes';
 import { WorkspaceMenuScope } from '../components/workspace/WorkspaceRouter';
 import { InquiryTrigger, SideWindows } from '../components/workspace/SideWindows';
+import { SplitButton, SplitView } from '../components/workspace/SplitView';
+import { IS_SIDE } from '../lib/workspace/sideHalf';
 import { WorkspaceSwitcher, WorkspaceTabStrip } from '../components/workspace/WorkspaceTabs';
 import { GlobalQuickSearchModal } from '../components/navigation/GlobalQuickSearchModal';
 
@@ -507,6 +509,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
             )}
 
             <WorkspaceSwitcher onAdd={() => setSearchOpen(true)} />
+            {!IS_SIDE && <SplitButton />}
 
             <button
               type="button"
@@ -529,7 +532,9 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
               )}
             </button>
 
-            <div ref={accountRef} className="relative shrink-0">
+            {IS_SIDE && <SplitButton />}
+            {/* تبديل الفرع أو الخروج من الشاشة الأساسية فقط */}
+            <div ref={accountRef} className={IS_SIDE ? 'hidden' : 'relative shrink-0'}>
               <button
                 type="button"
                 data-testid="account-menu-trigger"
@@ -1295,8 +1300,8 @@ export const DashboardLayout: React.FC<{ routes: React.ReactNode }> = ({ routes 
             ) : <WorkspacePanes routes={routes} canOpen={(pathname) => !guardUser || canAccessRoute(guardUser, pathname)} />}
             <EntryConflictDialog />
             <WorkspaceMenuScope><SideWindows /></WorkspaceMenuScope>
-            <ChatWidget />
-            <AiAssistantLauncher />
+            {!IS_SIDE && <><ChatWidget /><AiAssistantLauncher /></>}
+            <SplitView />
           </ToastProvider>
         </main>
       </div>

@@ -1,0 +1,112 @@
+import { EDIT_ROUTE, tabLocation, workspace } from './workspaceStore';
+import { anyTabDirty, approveUnloadHere } from './dirtyTabs';
+import { IS_SIDE, SIDE_URL_KEY } from './sideHalf';
+
+/** أقل عرض نافذة نعرض فيه الزر؛ دونه يصير كل نصف أضيق من هاتف عريض. */
+export const SPLIT_MIN_WIDTH = 1100;
+
+let url: string | null = null;
+const listeners = new Set<() => void>();
+const set = (next: string | null) => {
+  url = next;
+  try { if (next === null) sessionStorage.removeItem(SIDE_URL_KEY); else sessionStorage.setItem(SIDE_URL_KEY, next); } catch { /* التخزين محجوب */ }
+  listeners.forEach((l) => l());
+};
+if (!IS_SIDE && typeof window !== 'undefined') {
+  try { url = sessionStorage.getItem(SIDE_URL_KEY); } catch { /* التخزين محجوب */ }
+}
+
+export const splitView = {
+  subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; },
+  /** عنوان أول شاشة في النصف الثاني، أو null وهو مغلق. */
+  get: () => url,
+  /** داخل النصف الثاني، وفي تطبيق سطح المكتب (ملفات محلية)، لا يُعرض. */
+  available: () => !IS_SIDE && /^https?:$/.test(window.location.protocol),
+  /** يبدأ بنسخة من آخر شاشة استُعملت غير الظاهرة (لا شاشة إدخال)، وإلا الرئيسية. */
+  open: () => {
+    const { tabs, activeId } = workspace.get();
+    const last = tabs.filter((tab) => tab.id !== activeId && !EDIT_ROUTE.test(tabLocation(tab).pathname)).sort((a, b) => b.lastActive - a.lastActive)[0];
+    const loc = last && tabLocation(last);
+    set(loc ? `${loc.pathname}${loc.search}${loc.hash}` : '/');
+  },
+  close: () => set(null),
+};
+
+window.clotexHalf = {
+  showDocument: (pathname) => workspace.showDocument(pathname),
+  dirty: anyTabDirty,
+  approveUnload: approveUnloadHere,
+  closeSplit: () => { window.dispatchEvent(new Event('clotex:close-split')); },
+};
+
+/* ───────── تضييق الشاشة الأساسية إلى نصف النافذة ───────── */
+/**
+ * الشاشة الأساسية تبقى محمّلة كما هي (إدخالاتها محفوظة) وتُرتَّب كأن النافذة بنصف عرضها:
+ * شروط العرض في CSS تُضاعف قيمها، و«body» يصير هو إطار العناصر الثابتة والنوافذ (index.css).
+ */
+const WIDTH_TEST = /width/;
+const halve = (text: string) => text.replace(/\(([^()]*)\)/g, (all, inner: string) => (WIDTH_TEST.test(inner) ? `(${inner.replace(/(\d*\.?\d+)(px|rem|em)/g, (_, n: string, unit: string) => `${Number(n) * 2}${unit}`)})` : all));
+const original = new Map<CSSMediaRule, string>();
+
+function eachMediaRule(rules: CSSRuleList, visit: (r: CSSMediaRule) => void) {
+  for (const rule of rules) {
+    if (rule instanceof CSSMediaRule && WIDTH_TEST.test(rule.media.mediaText)) visit(rule);
+    const inner = (rule as CSSGroupingRule).cssRules;
+    if (inner) eachMediaRule(inner, visit);
+  }
+}
+const narrowStyles = () => {
+  for (const sheet of document.styleSheets) {
+    let rules: CSSRuleList;
+    try { rules = sheet.cssRules; } catch { continue; }                 // خطوط من موقع آخر
+    eachMediaRule(rules, (rule) => {
+      if (original.has(rule)) return;
+      original.set(rule, rule.media.mediaText);
+      rule.media.mediaText = halve(rule.media.mediaText);
+    });
+  }
+};
+const restoreStyles = () => { original.forEach((text, rule) => { rule.media.mediaText = text; }); original.clear(); };
+
+/** يطبّق نصف العرض ويعيد دالة ترجع كل شيء كما كان. */
+export function applyHalfWidth(): () => void {
+  const root = document.getElementById('root')!;
+  const y = window.scrollY;
+  const saved = (['innerWidth', 'scrollX', 'scrollY', 'scrollTo'] as const).map((name) => [name, Object.getOwnPropertyDescriptor(window, name)] as const);
+  const fullWidth = saved[0][1]?.get?.bind(window) ?? (() => document.documentElement.clientWidth);
+  narrowStyles();
+  document.documentElement.dataset.split = '1';
+  // الشاشات تقرأ عرض النافذة وتمريرها من window؛ في هذا الوضع العرض نصف النافذة والتمرير داخل #root
+  Object.defineProperties(window, {
+    innerWidth: { configurable: true, get: () => Math.round(fullWidth() / 2) },
+    scrollX: { configurable: true, get: () => root.scrollLeft },
+    scrollY: { configurable: true, get: () => root.scrollTop },
+    scrollTo: { configurable: true, writable: true, value: (...args: [ScrollToOptions] | [number, number]) => { if (typeof args[0] === 'object') root.scrollTo(args[0]); else root.scrollTo(args[0], args[1]!); } },
+  });
+  root.scrollTop = y;
+
+  // ملفات تنسيق تُحمَّل لاحقاً مع شاشاتها
+  const seen = new MutationObserver(narrowStyles);
+  seen.observe(document.head, { childList: true });
+  const onLoad = (e: Event) => { if (e.target instanceof HTMLLinkElement) narrowStyles(); };
+  document.head.addEventListener('load', onLoad, true);
+  // الطباعة لا تتأثر بالنصفين
+  window.addEventListener('beforeprint', restoreStyles);
+  window.addEventListener('afterprint', narrowStyles);
+  window.dispatchEvent(new Event('resize'));
+
+  return () => {
+    const top = root.scrollTop;
+    seen.disconnect();
+    document.head.removeEventListener('load', onLoad, true);
+    window.removeEventListener('beforeprint', restoreStyles);
+    window.removeEventListener('afterprint', narrowStyles);
+    restoreStyles();
+    delete document.documentElement.dataset.split;
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(window, name, descriptor); else delete (window as unknown as Record<string, unknown>)[name];
+    }
+    window.scrollTo(0, top);
+    window.dispatchEvent(new Event('resize'));
+  };
+}

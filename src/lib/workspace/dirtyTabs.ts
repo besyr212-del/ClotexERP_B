@@ -2,6 +2,8 @@
  * التعديلات غير المحفوظة لكل تبويب عمل على حدة: مغادرة شاشة لا تسأل عن تعديلات شاشة أخرى مفتوحة،
  * وإغلاق تبويب يعرف تعديلاته هو فقط.
  */
+import { otherHalf } from './sideHalf';
+
 const sources = new Map<symbol, { tab: string; label: string }>();
 /** تعديلات تُكتشف مركزياً في شاشات الإدخال/التعديل (NavigationManager) دون ربط كل شاشة. */
 const generic = new Set<string>();
@@ -33,7 +35,9 @@ export const anyTabDirty = (): boolean => generic.size > 0 || sources.size > 0;
 export const leaveMessage = (tab: string): string => [...sources.values()].find((s) => s.tab === tab)?.label ?? DEFAULT_LEAVE_MESSAGE;
 /** وافق المستخدم على مغادرة البرنامج كله (تبديل فرع أو مستخدم): لا يُسأل مرة ثانية عند إعادة تحميل الصفحة. */
 let unloadApproved = false;
-export const setUnloadApproved = (v: boolean) => { unloadApproved = v; };
+export const approveUnloadHere = (v: boolean) => { unloadApproved = v; };
+/** في وضع الشاشتين تُغادر الصفحتان معاً، فالموافقة تشملهما. */
+export const setUnloadApproved = (v: boolean) => { approveUnloadHere(v); otherHalf()?.approveUnload(v); };
 export const isUnloadApproved = () => unloadApproved;
 export const forgetAllDirty = () => { generic.clear(); emit(); };
 export const forgetDirtyTab = (tab: string) => setGenericDirtyFor(tab, false);
