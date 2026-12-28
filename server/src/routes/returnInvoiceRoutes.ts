@@ -74,6 +74,12 @@ async function resolveHeaderOriginalInvoiceNo(
   return fallbackText;
 }
 
+/** فاتورة المصدر لمن لا يسعّر: بلا مبالغ، ويبقى سعر الصرف لأن المرتجع يُحفظ به. */
+const hideSourceMoney = <T extends object>(row: T): T => {
+  const masked = maskMoneyRow(row as Record<string, unknown>, 'header');
+  return ('exchange_rate_to_usd' in row ? { ...masked, exchange_rate_to_usd: row.exchange_rate_to_usd } : masked) as T;
+};
+
 const cancelBodySchema = z
   .object({
     cancellationReason: z.string().max(4000).optional().nullable(),
@@ -192,7 +198,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       page,
       pageSize,
     });
-    return reply.send({ ok: true, data: rows, total, page, pageSize });
+    return reply.send({ ok: true, data: canPrice(req.user, 'sales.returns') ? rows : rows.map(hideSourceMoney), total, page, pageSize });
   });
 
   app.get('/eligible-purchase-invoices', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -214,7 +220,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       page,
       pageSize,
     });
-    return reply.send({ ok: true, data: rows, total, page, pageSize });
+    return reply.send({ ok: true, data: canPrice(req.user, 'sales.returns') ? rows : rows.map(hideSourceMoney), total, page, pageSize });
   });
 
   app.get('/source-invoice/:invType/:invId', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -222,18 +228,21 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
     const { invType, invId } = req.params as { invType: string; invId: string };
     const q = req.query as { excludeReturnId?: string };
     const excludeReturnId = q.excludeReturnId?.match(/^[0-9a-f-]{36}$/i) ? q.excludeReturnId : null;
+    const moneyOk = canPrice(req.user, 'sales.returns');
+    const visible = <T extends { header: Record<string, unknown>; lines: object[] }>(data: T) => (moneyOk ? data
+      : { header: hideSourceMoney(data.header), lines: data.lines.map((l) => maskMoneyRow(l as Record<string, unknown>, 'line')) });
     const pool = getPool();
     const client = await pool.connect();
     try {
       if (invType === 'sales') {
         const data = await getSourceSalesInvoiceForReturn(client, companyId, invId, excludeReturnId);
         if (!data) return sendError(reply, 404, 'فاتورة البيع غير موجودة أو غير مؤكدة', 'NOT_FOUND');
-        return reply.send({ ok: true, data });
+        return reply.send({ ok: true, data: visible(data) });
       }
       if (invType === 'purchase') {
         const data = await getSourcePurchaseInvoiceForReturn(client, companyId, invId, excludeReturnId);
         if (!data) return sendError(reply, 404, 'فاتورة الشراء غير موجودة أو غير مؤكدة', 'NOT_FOUND');
-        return reply.send({ ok: true, data });
+        return reply.send({ ok: true, data: visible(data) });
       }
       return sendError(reply, 400, 'نوع الفاتورة يجب أن يكون sales أو purchase', 'VALIDATION');
     } finally {
@@ -327,7 +336,11 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       await client.query('BEGIN');
       let validated;
       try {
-        validated = await validateAndBuildReturnDraft(client, companyId, d, { excludeReturnId: null });
+        // من لا يرى الأسعار لا يحدّدها: مرتجعه المرتبط يأخذ سعر سطر المصدر وحصته من خصمه وضريبته
+        const linked = Boolean(d.originalSalesInvoiceId || d.originalPurchaseInvoiceId);
+        const body = !linked || canPrice(req.user, 'sales.returns') ? d
+          : { ...d, discountTotal: undefined, taxTotal: undefined, lines: d.lines.map((l) => ({ ...l, unitPrice: 0 })) };
+        validated = await validateAndBuildReturnDraft(client, companyId, body, { excludeReturnId: null });
       } catch (e) {
         await client.query('ROLLBACK');
         if (typeof e === 'object' && e !== null && 'code' in e) {

@@ -113,6 +113,8 @@ export interface EligibleSalesInvoice {
   currency_code: string;
   total_amount: string;
   paid_amount: string;
+  /** لا صلاحية أسعار: المبالغ أصفار */
+  money_hidden?: boolean;
   remaining_amount: string;
   document_status: string;
   return_fulfillment_status: string;

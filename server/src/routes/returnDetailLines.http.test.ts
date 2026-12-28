@@ -110,6 +110,18 @@ test('return invoice detail: lines carry roll barcode, lot, width, item name/cod
     const loose = (await send('POST', '', { ...manual, discountTotal: 1 })).data.id as string;
     await send('PUT', `/${loose}`, { ...manual, lines: [{ ...manual.lines[0], unitPrice: 0 }] }, clerkTok);
     assert.deepEqual(await amounts(loose), [1, 0, 11], 'السعر والخصم المحفوظان يبقيان');
+
+    // من لا يرى الأسعار: لا مبالغ في فاتورة المصدر، ومرتجعه يأخذ أسعارها لا ما يرسله
+    const clerkGet = async (path: string) => (await app.inject({ method: 'GET', url: path, headers: { authorization: `Bearer ${clerkTok}` } })).json();
+    await q('UPDATE sales_invoices SET exchange_rate_to_usd=32 WHERE id=$1', [inv]);
+    const hidden = (await clerkGet(`/api/returns/source-invoice/sales/${inv}`)).data;
+    assert.deepEqual([hidden.header.total_amount, hidden.header.discount_total, hidden.lines[0].unit_price, hidden.lines[0].line_total], [0, 0, 0, 0]);
+    assert.equal(Number(hidden.header.exchange_rate_to_usd), 32, 'سعر الصرف ليس سعر بيع');
+    assert.equal(hidden.lines[0].available_meters, 25);
+    assert.equal((await clerkGet('/api/returns/eligible-sales-invoices?search=S-1')).data[0].total_amount, 0);
+    assert.equal(Number((await get(`/api/returns/source-invoice/sales/${inv}`)).data.lines[0].unit_price), 4);
+    const byClerk = (await send('POST', '', { ...linked(10, { discountTotal: 40 }), lines: [{ ...linked(10).lines[0], unitPrice: 999 }] }, clerkTok)).data.id as string;
+    assert.deepEqual(await amounts(byClerk), [3, 1.85, 38.85]);
     await app.close();
   } finally {
     setPoolOverrideForTests(null);

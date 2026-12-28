@@ -514,7 +514,7 @@ export const IntakeOperationNew: React.FC = () => {
                   <option value="">{t('chooseOriginalInvoice')}</option>
                   {eligibleInvoices.map((o) => (
                     <option key={o.id} value={o.id}>
-                      {o.invoice_no} — {fmtDate(o.invoice_date)} — {o.total_amount} {o.currency_code}
+                      {o.invoice_no} — {fmtDate(o.invoice_date)}{o.money_hidden ? '' : ` — ${o.total_amount} ${o.currency_code}`}
                     </option>
                   ))}
                 </select>
