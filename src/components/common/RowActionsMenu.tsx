@@ -37,10 +37,12 @@ export const RowActionsMenu: React.FC<{
 
   useEffect(() => {
     if (!open) return;
+    let placedAt = { top: 0, left: 0 };
     const place = () => {
       const el = triggerRef.current;
       if (!el) return;
       const r = el.getBoundingClientRect();
+      placedAt = { top: r.top, left: r.left };
       const menuWidth = label ? 248 : 208;
       const left = Math.max(8, Math.min(r.left, window.innerWidth - menuWidth - 8));
       const estHeight = Math.min(label ? 420 : 320, visibleItems.length * (label ? 46 : 36) + 16 + (header ? 52 : 0));
@@ -63,16 +65,21 @@ export const RowActionsMenu: React.FC<{
         setOpen(false);
       }
     };
-    const onScroll = () => setOpen(false);
+    const close = () => setOpen(false);
+    // حدث تمرير متأخر من قبل الضغطة لا يحرّك الزر، فلا يغلق القائمة التي فُتحت للتو
+    const onScroll = () => {
+      const r = triggerRef.current?.getBoundingClientRect();
+      if (!r || Math.abs(r.top - placedAt.top) > 2 || Math.abs(r.left - placedAt.left) > 2) close();
+    };
     document.addEventListener('mousedown', onDoc);
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('scroll', onScroll, true);
-    window.addEventListener('resize', onScroll);
+    window.addEventListener('resize', close);
     return () => {
       document.removeEventListener('mousedown', onDoc);
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('resize', onScroll);
+      window.removeEventListener('resize', close);
     };
   }, [open, visibleItems.length]);
 
