@@ -1,5 +1,5 @@
 import { usePromptDialog } from '../../components/common/PromptDialog';
-import { useLiveRefresh } from '../../lib/liveSync';
+import { useLiveRefresh, useLiveRefreshUnlessEditing } from '../../lib/liveSync';
 import { ColorsTable } from '../../components/common/ColorsTable';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -320,7 +320,7 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; canEditFile: bool
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<'overview' | 'file' | 'branches' | 'tasks' | 'flow' | 'contacts' | 'custody' | 'history'>('overview');
   const reload = useCallback(async () => { try { setLoadError(null); setD(await getSample(id)); } catch (e) { const m = msg(e); setLoadError(m); showToast({ type: 'error', message: m }); } }, [id, showToast]);
-  useLiveRefresh(['samples', 'orders', 'production'], () => void reload());
+  useLiveRefreshUnlessEditing(['samples', 'orders', 'production'], () => void reload());
   useEffect(() => { void reload(); }, [reload]);
   const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); showToast({ type: 'success', message: ok }); await reload(); } catch (e) { showToast({ type: 'error', message: msg(e) }); } };
   if (loadError) return <Modal title={tx('تعذر تحميل العينة')} onClose={onClose}><div className="text-sm text-rose-600">{loadError}</div></Modal>;

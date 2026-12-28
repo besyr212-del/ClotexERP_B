@@ -23,8 +23,16 @@ const catalogLabel = (path: string, anyLanguage = false): string => {
   return entry.titleKey ? String(i18n.t(entry.titleKey as never)) : anyLanguage ? entry.label ?? '' : '';
 };
 
+/** شاشات خارج الدليل: تبويب محفوظ لم يُفتح بعد لا شاشة له يُقرأ منها العنوان، فيبقى بلغة آخر مرة. */
+const TITLE_KEYS: Record<string, string> = {
+  '/inventory/reservations/new': 'reservationForm:titleNew',
+  '/inventory/transfers/new': 'transfers:titleNew',
+  '/invoices/returns/new': 'returns:formModal.newTitle',
+};
+
 export function tabLabel(tab: WsTab): string {
   const { pathname, search } = tabLocation(tab);
   if (pathname === '/') return i18n.t('workspace:home');
+  if (!search && TITLE_KEYS[pathname]) return String(i18n.t(TITLE_KEYS[pathname] as never));
   return catalogLabel(pathname + search) || catalogLabel(pathname) || tab.title || catalogLabel(pathname.split('/').slice(0, 3).join('/')) || catalogLabel(pathname, true) || i18n.t('workspace:screen');
 }

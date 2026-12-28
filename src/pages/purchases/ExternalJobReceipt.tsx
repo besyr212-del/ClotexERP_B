@@ -1,11 +1,11 @@
 import { byIdInPane } from '../../lib/workspace/tabContext';
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
-import { useLiveRefresh } from '../../lib/liveSync';
+import { useLiveRefreshUnlessEditing } from '../../lib/liveSync';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
 import { fmtDate } from '../../lib/dateFormat';
 import { fmtDateTime } from '../../lib/dateFormat';
 import { displayItemCode } from '../../lib/importDisplay';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams,useSearchParams } from 'react-router-dom';
 import { ShareLocationButton } from '../../components/parties/ShareLocationButton';
@@ -82,11 +82,14 @@ export const ExternalJobReceipt = () => {
     finally { setDraftBusy(false); }
   };
 
+  const loadedId = useRef('');
   const load = useCallback(async () => {
     if (!id) return;
-    setLoading(true);
+    // إعادة الجلب لا تفكّ الشاشة: حقول الاستلام المفتوحة داخلها تبقى
+    if (loadedId.current !== id) setLoading(true);
     try {
       const res = await getExternalJob(id);
+      loadedId.current = id;
       setJob(res.data);
       setFeeAmount(res.data.fee_amount != null ? String(res.data.fee_amount) : '');
       setFeeCurrencyCode(res.data.fee_currency_code ?? defaultCurrency);
@@ -109,7 +112,7 @@ export const ExternalJobReceipt = () => {
       setLoading(false);
     }
   }, [id, showToast, t]);
-  useLiveRefresh(['external', 'inventory'], () => void load());
+  useLiveRefreshUnlessEditing(['external', 'inventory'], () => void load());
 
   useEffect(() => { void load(); }, [load]);
   // الوصول من إشعار «بحاجة إلى تسعير» (?tab=pricing): ننزل مباشرة إلى بطاقة التسعير/الأجرة في المستند نفسه

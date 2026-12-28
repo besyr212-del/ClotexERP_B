@@ -98,19 +98,38 @@ const OWN_CHANGE_WINDOW_MS = 10_000;
 
 /** تُعيد استدعاء cb عند تغيّر أي موضوع من topics (مع حدّ أدنى بين استدعاءين كي لا تتراكم الطلبات). */
 export function useLiveRefresh(topics: string[], cb: () => void, minGapMs = 6000) {
+  useLive(topics, cb, minGapMs, false);
+}
+
+/**
+ * لشاشة أو نافذة تفصيل فيها حقول يعيد الجلب كتابتها: ما كتبه المستخدم ولم يحفظه لا يُمسّ.
+ * يتوقف التحديث الحي من أول كتابة حتى يحفظ المستخدم من الشاشة نفسها (وعندها تجلب الشاشة بياناتها بنفسها).
+ */
+export function useLiveRefreshUnlessEditing(topics: string[], cb: () => void) {
+  useLive(topics, cb, 6000, true);
+}
+
+function useLive(topics: string[], cb: () => void, minGapMs: number, holdWhileEditing: boolean) {
   const cbRef = useRef(cb); cbRef.current = cb;
   const key = topics.join(',');
   // تبويب عمل مخفي لا يجلب شيئاً؛ يُحدَّث مرة واحدة عند العودة إليه إن فاته تغيير
   const active = useWorkspaceTabActive();
   const activeRef = useRef(active); activeRef.current = active;
   const missed = useRef(false);
+  const editing = useRef(false);
+  useEffect(() => {
+    if (!holdWhileEditing) return undefined;
+    const mark = () => { if (activeRef.current) editing.current = true; };
+    window.addEventListener('input', mark, true);
+    return () => window.removeEventListener('input', mark, true);
+  }, [holdWhileEditing]);
   /** متى عاد المستخدم إلى هذا التبويب (0 = لم يغادره منذ فتحه). */
   const activatedAt = useRef(0);
   const wasActive = useRef(active);
   useEffect(() => {
     if (active && !wasActive.current) activatedAt.current = Date.now();
     wasActive.current = active;
-    if (!active || !missed.current) return;
+    if (!active || !missed.current || editing.current) return;
     missed.current = false; cbRef.current();
   }, [active]);
   useEffect(() => {
@@ -120,11 +139,12 @@ export function useLiveRefresh(topics: string[], cb: () => void, minGapMs = 6000
       if (!got.includes('*') && !got.some((t) => topics.includes(t))) return;
       if (!activeRef.current) { missed.current = true; return; }
       // عملية من هذه النافذة: الشاشة التي نفّذتها حدّثت نفسها، إلا إذا انتقل إليها المستخدم للتو بعد الحفظ في تبويب آخر
-      if (own && Date.now() - activatedAt.current > OWN_CHANGE_WINDOW_MS) return;
+      if (own && Date.now() - activatedAt.current > OWN_CHANGE_WINDOW_MS) { editing.current = false; return; }
+      if (editing.current) return;
       if (timer !== undefined) return;                                   // جلب مجدول بالفعل: الأحداث الإضافية تُدمج فيه
       // أول حدث بعد هدوء: بعد 0.3–1.5ث عشوائياً (لا تتزامن عشرات الشاشات)، وما بعده لا يتجاوز مرة كل minGapMs
       const wait = Math.max(300 + Math.random() * 1200, last + minGapMs - Date.now());
-      timer = window.setTimeout(() => { timer = undefined; last = Date.now(); if (activeRef.current) cbRef.current(); else missed.current = true; }, wait);
+      timer = window.setTimeout(() => { timer = undefined; last = Date.now(); if (editing.current) return; if (activeRef.current) cbRef.current(); else missed.current = true; }, wait);
     };
     window.addEventListener('clotex:live', h);
     return () => { window.removeEventListener('clotex:live', h); window.clearTimeout(timer); };
