@@ -1,5 +1,5 @@
 /** الحد الأدنى من فاتورة المورد اللازم لمعرفة إن كان رقمها مستعملاً. */
-export interface UsedInvoiceNo { invoice_no: string; supplier_id: string; supplier_invoice_no: string; currency_code: string; status: string; supplier_invoice_date?: string | null; total?: number }
+export interface UsedInvoiceNo { invoice_no: string; supplier_id: string; supplier_invoice_no: string; currency_code: string; status: string; supplier_invoice_date?: string | null; total?: number; source?: string }
 
 const norm = (s: string) => s.trim().toLowerCase();
 
@@ -16,4 +16,12 @@ export function distinctInvoiceNo(invoices: UsedInvoiceNo[], supplierId: string,
     const candidate = `${base}/${n}`;
     if (!postedInvoiceWithNo(invoices, supplierId, candidate, currencies)) return candidate;
   }
+}
+
+/**
+ * هل قد تكون الفاتورة الموجودة هي نفسها التي تُسجَّل الآن؟ فاتورة مستقلة بلا بنود لا يربطها بالاستلام إلا رقمها،
+ * والإجمالي نفسه قد يعني استلاماً سُجّل مرتين. عندها لا يُعرض رقم جاهز بضغطة.
+ */
+export function maySameInvoice(used: UsedInvoiceNo, totals: Array<[string, number]>): boolean {
+  return used.source === 'DIRECT' || totals.some(([c, v]) => c === used.currency_code && Math.abs(v - Number(used.total)) < 0.01);
 }

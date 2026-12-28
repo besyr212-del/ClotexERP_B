@@ -2801,6 +2801,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                   <label className="text-sm font-bold text-[#68657A]">{tj('lifecycle.dyePaper')}
                     <input className="mt-1 w-full min-h-11 rounded-[9px] border border-[#E5E3EB] bg-white px-3 py-2 text-base sm:text-sm" value={dyePaper} onChange={(e) => setDyePaper(e.target.value)} />
                     <span className="mt-1 block text-xs font-normal text-slate-500">{tj('lifecycle.dyePaperHint')}</span>
+                    {dyePaper.trim() && receipt?.data?.batches?.some((b) => (b.dye_paper_no ?? '').trim().toLowerCase() === dyePaper.trim().toLowerCase()) && (
+                      <span role="status" data-testid="dye-paper-repeated" className="mt-1 block text-xs font-bold text-amber-700">{tj('lifecycle.dyePaperRepeated')}</span>
+                    )}
                   </label>
                   <label className="text-sm font-bold text-[#68657A]">تاريخ الحركة
                     <input type="date" className="mt-1 w-full min-h-11 rounded-[9px] border border-[#E5E3EB] bg-white px-3 py-2 text-base sm:text-sm" value={movementDate} max={todayYmd()} onChange={(e) => setMovementDate(e.target.value)} />

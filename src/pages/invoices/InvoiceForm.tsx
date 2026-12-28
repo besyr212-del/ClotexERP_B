@@ -4353,7 +4353,7 @@ export const InvoiceForm = () => {
   }
 
   return (
-    <div data-nav-skip={isSales ? '' : undefined} className={`max-w-7xl mx-auto space-y-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
+    <div data-nav-skip={isSales || editInvoiceId ? '' : undefined} className={`max-w-7xl mx-auto space-y-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
       <DraftSyncUI draft={invoiceDraft} hasContent={invoiceHasContent} label={i18n.language === 'tr' ? 'Fatura Taslağı' : 'مسودة فاتورة'} />
       {overlays}
       {documentState}

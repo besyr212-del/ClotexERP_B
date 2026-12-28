@@ -17,7 +17,7 @@ import { DateInput } from '../../components/common/DateInput';
 import { dueTotals, excelBillingDocs, getBillingOrientation, pdfBillingDocs, printBillingDocs, setBillingOrientation, type BillingExportDoc, type BillingExportMode, type BillingOrientation } from '../../lib/externalBillingExport';
 import { useScreenState } from '../../lib/navState';
 import { todayYmd, toYmd } from '../../lib/businessDate';
-import { distinctInvoiceNo, postedInvoiceWithNo } from '../../lib/supplierInvoiceNo';
+import { distinctInvoiceNo, maySameInvoice, postedInvoiceWithNo } from '../../lib/supplierInvoiceNo';
 
 const nf = (n: unknown, d = 2) => (n == null ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
 const STATUS: Record<string, { t: string; c: string }> = { PENDING: { t: 'بانتظار التسعير', c: 'bg-amber-100 text-amber-800 border border-amber-200' }, PRICED: { t: 'مسعّر', c: 'bg-sky-100 text-sky-800 border border-sky-200' }, INVOICED: { t: 'مفوتر', c: 'bg-emerald-100 text-emerald-800 border border-emerald-200' }, EXCLUDED: { t: 'مستبعد', c: 'bg-slate-200 text-slate-700 border border-slate-300' } };
@@ -35,14 +35,20 @@ function receiptDateOf(ls: BillingLine[]): string {
 }
 
 /** تنبيه قبل الاعتماد: الرقم مستعمل في فاتورة مرحّلة لهذا المورد، مع رقم مميّز جاهز إن كانت هذه دفعة أخرى. */
-const UsedNumberNotice = ({ invoices, supplierId, no, currencies, onUse }: { invoices: ServiceInvoice[]; supplierId: string; no: string; currencies: string[]; onUse: (no: string) => void }) => {
+const UsedNumberNotice = ({ invoices, supplierId, no, totals, onUse }: { invoices: ServiceInvoice[]; supplierId: string; no: string; totals: Array<[string, number]>; onUse: (no: string) => void }) => {
+  const currencies = totals.map(([c]) => c);
   const used = postedInvoiceWithNo(invoices, supplierId, no, currencies);
   if (!used) return null;
+  const maySame = maySameInvoice(used, totals);
   const next = distinctInvoiceNo(invoices, supplierId, no, currencies);
   return <div role="status" data-testid="used-invoice-no" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs font-bold text-amber-900">
     <p>الرقم «{no.trim()}» مستعمل في الفاتورة <span className="font-mono">{used.invoice_no}</span>{used.supplier_invoice_date ? ` بتاريخ ${used.supplier_invoice_date.slice(0, 10)}` : ''} بمبلغ {nf(used.total)} {used.currency_code}.</p>
-    <p className="font-normal">إذا كانت هذه دفعة أخرى فاكتب رقم إذنها، أو إذا جاءت على الورقة نفسها فاستعمل رقماً مميّزاً:</p>
-    <button type="button" className="rounded border border-amber-400 bg-white px-2 py-1 font-bold" onClick={() => onUse(next)}>استعمل <bdi className="font-mono">{next}</bdi></button>
+    {maySame
+      ? <p>راجع أنها ليست الفاتورة نفسها: {used.source === 'DIRECT' ? 'الموجودة فاتورة مستقلة غير مربوطة باستلام' : 'الإجمالي هو نفسه'}. إن كانت دفعة أخرى فعلاً فاكتب رقمها بنفسك.</p>
+      : <>
+        <p className="font-normal">إذا كانت هذه دفعة أخرى فاكتب رقم إذنها، أو إذا جاءت على الورقة نفسها فاستعمل رقماً مميّزاً:</p>
+        <button type="button" className="rounded border border-amber-400 bg-white px-2 py-1 font-bold" onClick={() => onUse(next)}>استعمل <bdi className="font-mono">{next}</bdi></button>
+      </>}
   </div>;
 };
 
@@ -852,7 +858,7 @@ export const ExternalBilling = () => {
               <X className="h-3.5 w-3.5" />إلغاء التحديد
             </button>
           </div>
-          {invoicable.length > 0 && oneSupplier && <UsedNumberNotice invoices={invoices} supplierId={invoicable[0].supplier_id} no={inv.no} currencies={totals.map(([c]) => c)} onUse={(no) => setInv({ ...inv, no })} />}
+          {invoicable.length > 0 && oneSupplier && <UsedNumberNotice invoices={invoices} supplierId={invoicable[0].supplier_id} no={inv.no} totals={totals} onUse={(no) => setInv({ ...inv, no })} />}
           {invoicable.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2">
               <b className="text-slate-800">فاتورة جماعية ({invoicable.length} بند مسعّر):</b>
@@ -908,7 +914,7 @@ export const ExternalBilling = () => {
         <p className="text-xs text-slate-600">المورد: <b>{g.f.supplier_name}</b> · مصنعية <b className="font-mono">{g.f.job_no}</b> · استلام <b className="font-mono">{g.f.receipt_no ?? '—'}</b> · {ls.length} بند (الملغاة مستبعدة)</p>
         <div className="rounded-lg bg-emerald-50 p-2 text-base font-black text-emerald-900" data-testid="approve-total">إجمالي المستحق للمورد: {tot.map(([c, v]) => nf(v) + ' ' + c).join(' + ') || '—'}</div>
         <label className="block space-y-1"><span className="text-xs font-bold text-slate-700">رقم فاتورة المورد *</span><input className="w-full rounded border p-2" aria-label="رقم فاتورة المورد" value={approveDlg.no} onChange={(e) => setApproveDlg({ ...approveDlg, no: e.target.value })} /><span className="block text-xs text-slate-500">مأخوذ من رقم ورقة المصبغة لهذه الدفعة{g.f.supplier_paper_no ? <> (<bdi className="font-mono">{g.f.supplier_paper_no}</bdi>)</> : ''}. كل دفعة مستلمة تُفوتر وحدها برقمها، ولا حاجة لانتظار إغلاق المهمة.</span></label>
-        <UsedNumberNotice invoices={invoices} supplierId={g.f.supplier_id} no={approveDlg.no} currencies={tot.map(([c]) => c)} onUse={(no) => setApproveDlg({ ...approveDlg, no })} />
+        <UsedNumberNotice invoices={invoices} supplierId={g.f.supplier_id} no={approveDlg.no} totals={tot} onUse={(no) => setApproveDlg({ ...approveDlg, no })} />
         <label className="block space-y-1"><span className="text-xs font-bold text-slate-700">تاريخ فاتورة المورد</span><DateInput className="w-full rounded border p-2" value={approveDlg.date} onChange={(e) => setApproveDlg({ ...approveDlg, date: e.target.value })} /><span className="block text-xs text-slate-500">مأخوذ من تاريخ الاستلام، وبه يظهر المستحق في كشف المورد. غيّره إذا كان تاريخ الورقة مختلفاً.</span></label>
         <details data-testid="approve-adjust" className="rounded border p-2"><summary className="cursor-pointer text-xs font-bold text-slate-700">خصم / ضريبة (اختياري)</summary>
           <div className="mt-2 grid grid-cols-[auto_1fr_auto] items-center gap-2 text-xs">
