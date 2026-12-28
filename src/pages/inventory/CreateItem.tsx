@@ -70,6 +70,7 @@ import { getCategoryCode, getCategoryLabel } from '../../lib/fabricCategoryValue
 import {ManufacturingRawReceiptAdapter} from '../../components/manufacturing/ProductionQualityPanel';
 import { OverReceiptConfirmModal } from '../../components/purchases/OverReceiptConfirmModal';
 import type { OverReceiptConfirmation, OverReceiptDetails } from '../../lib/externalOverReceiptPolicy';
+import { sentFabrics } from '../../lib/externalSentFabrics';
 import { todayYmd } from '../../lib/businessDate';
 
 const INVENTORY_SHOW_ITEM_IMAGE_KEY = 'inventory_show_item_image_upload';
@@ -642,7 +643,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
 
   const [overReceiptPrompt, setOverReceiptPrompt] = useState<{ details: OverReceiptDetails; errorMessage?: string } | null>(null);
   const receiptAllLines = receipt ? receipt.data.lines.filter((l) => l.line_status !== 'CANCELLED') : [];
-  const receiptItems = [...new Map(receiptAllLines.map((l) => [String(l.sent_item_id ?? l.item_id ?? ''), `${l.item_name} / ${l.internal_code}`])).entries()].filter(([k]) => k);
+  const receiptItems = sentFabrics(receiptAllLines);
   const receiptRemaining = receipt
     ? Math.max(0, receipt.data.lines.reduce((n, l) => n + Number(l.sent_length_m) - Number(l.returned_m) - Number(l.shortage_m) + Number(l.excess_m), 0))
     : 0;
@@ -2358,9 +2359,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           {isReceipt && receiptItems.length > 1 && (
             <label className="col-span-2 block">
               <span className={entryLabelClass}>{tj('receiptScreen.sentItem')}</span>
-              <select id="receipt-item" className={entryFieldClass(errorField === 'receiptItem')} value={rItemId} onChange={(e) => setRItemId(e.target.value)}>
+              <select id="receipt-item" className={entryFieldClass(errorField === 'receiptItem')} value={receiptItems.find((f) => f.itemIds.includes(rItemId))?.id ?? ''} onChange={(e) => setRItemId(e.target.value)}>
                 <option value="">{tj('lifecycle.chooseItem')}</option>
-                {receiptItems.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+                {receiptItems.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
               </select>
             </label>
           )}

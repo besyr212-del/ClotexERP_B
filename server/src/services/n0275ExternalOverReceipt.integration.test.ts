@@ -327,6 +327,39 @@ test('n-0275: external over-receipt, receipt edits, manual excess, billing SENT 
     const supInd = (ind.goodsBySupplier as Array<{ supplier_id: string; remaining_m: number }>).find((g) => g.supplier_id === supplierA);
     assert.ok(supInd && supInd.remaining_m >= 50);
 
+    // n-0313 (EJ0000023): الخامة نفسها مرسلة بكودين (694 + 566 = 1260): استلام 1113 على أحدهما ليس زيادة
+    const itemA2 = randomUUID();
+    await pool.query("INSERT INTO fabric_items(id,company_id,internal_code,name) VALUES ($1,$2,'FAB-A2',' خامة  أ')", [itemA2, companyA]);
+    const jobCodes = await withTx(async (c) => {
+      const rolls = [await makeRoll(c, itemA, 347), await makeRoll(c, itemA, 347), await makeRoll(c, itemA2, 283), await makeRoll(c, itemA2, 283), await makeRoll(c, itemB, 500)];
+      return createProcessingExternalJob(c, companyA, whUser, {
+        supplierId: supplierA, fabricStage: 'RAW', preparationTypeId: prepDye, sourceWarehouseId: whRaw, rollIds: rolls,
+      });
+    });
+    const codesRes = await withTx((c) => receiveManufacturingBatch(c, companyA, whUser, jobCodes.id, {
+      requestId: randomUUID(), dyePaperNo: 'DP-CODES', destinationWarehouseId: whOut, completedServiceIds: [], attachments: [],
+      lines: [300, 300, 300, 213].map((lengthM) => ({ itemId: itemA, lengthM })),
+    }, { userRole: 'warehouse' }));
+    assert.equal(codesRes.excessM, 0);
+    const codesOv = await withTx((c) => manufacturingOverview(c, companyA, jobCodes.id));
+    const returnedOf = (id: string) => codesOv.lines.filter((l: { sent_item_id: string }) => l.sent_item_id === id).reduce((n: number, l: { returned_m: string }) => n + Number(l.returned_m), 0);
+    assert.deepEqual([returnedOf(itemA), returnedOf(itemA2), returnedOf(itemB)], [694, 419, 0]);
+    assert.equal(codesOv.settlements.length, 0);
+    const resultItems = (await pool.query('SELECT DISTINCT item_id FROM fabric_rolls WHERE id = ANY($1)', [codesRes.rollIds])).rows;
+    assert.deepEqual(resultItems, [{ item_id: itemA }]);
+    // ما فوق مجموع الكودين زيادة، ونسبتها من مجموعهما (1260) لا من كود واحد
+    await assert.rejects(
+      () => withTx((c) => receiveManufacturingBatch(c, companyA, whUser, jobCodes.id, {
+        requestId: randomUUID(), dyePaperNo: 'DP-CODES-2', destinationWarehouseId: whOut, completedServiceIds: [], attachments: [],
+        lines: [{ itemId: itemA, lengthM: 160 }],
+      }, { userRole: 'warehouse' })),
+      (err: { code?: string; overReceipt?: { sentM: number; previouslyReceivedM: number; excessM: number; excessPct: number } }) => {
+        assert.equal(err.code, 'OVER_RECEIPT');
+        assert.deepEqual([err.overReceipt?.sentM, err.overReceipt?.previouslyReceivedM, err.overReceipt?.excessM, err.overReceipt?.excessPct], [1260, 1113, 13, 1.03]);
+        return true;
+      },
+    );
+
     // Manual EXCESS on 2-material job without sourceLineId rejected, with sourceLineId succeeds
     await withTx((c) => completeManufacturingInventory(c, companyA, whUser, jobTwo.id));
     await assert.rejects(

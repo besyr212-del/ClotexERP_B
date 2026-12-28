@@ -14,12 +14,13 @@ export function screenTitle(pane: HTMLElement | null, location: WsLocation, hidd
   return clean(hidden ? heading?.textContent : heading?.innerText);
 }
 
-/** أسماء بعض الشاشات في الدليل عربية فقط؛ بلغة أخرى يُستعمل عنوان الشاشة المترجم. */
+/** أسماء بعض الشاشات في الدليل عربية فقط؛ بلغة أخرى يُستعمل اسمها في القائمة، وإلا عنوان الشاشة المترجم. */
 const catalogLabel = (path: string, anyLanguage = false): string => {
   const entry = SCREEN_CATALOG.find((c) => c.path === path);
   if (!entry) return '';
   if (entry.labelKey) return String(i18n.t(entry.labelKey as never));
-  return anyLanguage || i18n.language.startsWith('ar') ? entry.label ?? '' : '';
+  if (i18n.language.startsWith('ar')) return entry.label ?? '';
+  return entry.titleKey ? String(i18n.t(entry.titleKey as never)) : anyLanguage ? entry.label ?? '' : '';
 };
 
 export function tabLabel(tab: WsTab): string {

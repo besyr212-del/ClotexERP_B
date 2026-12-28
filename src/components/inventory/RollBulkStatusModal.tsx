@@ -114,6 +114,8 @@ export const RollBulkStatusModal: React.FC<ModalProps> = ({
   };
 
   const blockedRolls = preview?.rolls.filter((r) => !r.eligible) ?? [];
+  const soldByKg = preview?.rolls.filter((r) => r.entryBasis === 'WEIGHT').reduce((n, r) => n + r.weightKg, 0) ?? 0;
+  const meterRollsWeight = preview?.rolls.filter((r) => r.entryBasis !== 'WEIGHT').reduce((n, r) => n + r.weightKg, 0) ?? 0;
   const eligibleIds = preview?.rolls.filter((r) => r.eligible).map((r) => r.id) ?? [];
 
   return (
@@ -188,10 +190,13 @@ export const RollBulkStatusModal: React.FC<ModalProps> = ({
                   </div>
                 </div>
                 <div className="rounded-xl border border-violet-200 bg-violet-50/60 p-3">
-                  <div className="text-[11px] font-bold text-violet-700">إجمالي الأوزان</div>
+                  <div className="text-[11px] font-bold text-violet-700">إجمالي الكيلوات (أتواب الكيلو)</div>
                   <div className="text-lg font-black text-violet-900" data-testid="bulk-modal-kg">
-                    {preview.summary.totalKg.toFixed(2)} كجم
+                    {soldByKg.toFixed(2)} كجم
                   </div>
+                  {meterRollsWeight > 0 && (
+                    <div className="text-[11px] font-bold text-violet-700" data-testid="bulk-modal-meter-weight">وزن أتواب المتر: {meterRollsWeight.toFixed(2)} كجم</div>
+                  )}
                 </div>
               </div>
 

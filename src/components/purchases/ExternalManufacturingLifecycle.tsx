@@ -1,3 +1,4 @@
+import { sentFabrics } from '../../lib/externalSentFabrics';
 import { useDefaultCurrency, useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
 import { fmtDateTime } from '../../lib/dateFormat';
 import { manufacturingError } from '../../lib/externalManufacturingI18n';
@@ -140,7 +141,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   const remainingTotal = Math.round(data.lines.reduce((n, l) => n + remaining(l), 0) * 1000) / 1000;
   // الاستلام بمرجع الكمية الإجمالية: لا اختيار لبكرة مرسلة. تظهر قوائم الخامة/الأوردر فقط عند تعدّدها في المهمة.
   const openLines = data.lines.filter(l => remaining(l) > 0);
-  const itemChoices = [...new Map(openLines.map(l => [String(l.sent_item_id ?? l.item_id ?? ''), `${l.item_name} / ${l.internal_code}`])).entries()].filter(([k]) => k);
+  const itemChoices = sentFabrics(openLines).map((f) => [f.id, f.label] as const);
   const targetChoices = [...new Map(openLines.map(l => [`${l.customer_order_id ?? ''}|${l.customer_order_line_id ?? ''}`,
     l.customer_order_no ? `${l.customer_order_no} / ${l.customer_order_line_no ?? ''}` : lifecycleT('traceability.stock')])).entries()];
   const jobDefaults = { widthCm: data.job.finished_width_cm ?? null, gsm: data.job.finished_gsm ?? null };
