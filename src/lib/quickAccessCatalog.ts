@@ -17,7 +17,8 @@ export const iconOf = (key?: string | null): QuickIcon => (key && QUICK_ICONS[ke
 /** اختصار محفوظ للمستخدم. labelKey بصيغة «ns:key» (يتبع لغة الواجهة)، أو label نصي حرّ للاختصارات المخصّصة. */
 export type QuickItem = { id?: string; labelKey?: string | null; label?: string | null; path: string; icon?: string | null; group?: string | null; pinned: boolean };
 
-export type CatalogEntry = { labelKey?: string; label?: string; path: string; icon: string; section: string };
+/** titleKey: عنوان التبويب بغير العربية حين يكون `label` عربياً فقط. */
+export type CatalogEntry = { labelKey?: string; label?: string; titleKey?: string; path: string; icon: string; section: string };
 
 /** المسار بلا الاستعلام (للفحص بحسب صلاحيات الصفحة). */
 export const pathOnly = (p: string): string => p.split('?')[0].split('#')[0] || '/';
@@ -123,25 +124,25 @@ export const SCREEN_CATALOG: CatalogEntry[] = [
   e('manufacturing', 'manufacturing', '/manufacturing', 'factory'), e('partners', 'partners', '/partners', 'handshake'),
   e('adminMenu', 'branchManagement', '/management', 'network'), e('adminMenu', 'permissions', '/permissions', 'settings'), e('adminMenu', 'settings', '/settings', 'settings'),
   // بقية شاشات النظام (غير الموجودة كعناصر مباشرة في القائمة العلوية): تُفلتر دائماً بصلاحيات المستخدم عند العرض.
-  { section: 'nav:inventory', label: 'الأتواب (قائمة المخزون)', path: '/inventory', icon: 'package' },
-  { section: 'nav:inventory', label: 'المستودعات', path: '/inventory/warehouses', icon: 'layers' },
+  { section: 'nav:inventory', label: 'الأتواب (قائمة المخزون)', titleKey: 'nav:inventory.rolls', path: '/inventory', icon: 'package' },
+  { section: 'nav:inventory', label: 'المستودعات', titleKey: 'nav:inventory.warehouses', path: '/inventory/warehouses', icon: 'layers' },
   { section: 'nav:inventory', label: 'إنشاء توب جديد', path: '/inventory/rolls/new', icon: 'plus' },
-  { section: 'nav:inventory', label: 'قص التوب', path: '/inventory/roll-cut', icon: 'layers' },
-  { section: 'nav:inventory', label: 'قص المخزون', path: '/inventory/stock-cut', icon: 'layers' },
+  { section: 'nav:inventory', label: 'قص التوب', titleKey: 'nav:inventory.rollCut', path: '/inventory/roll-cut', icon: 'layers' },
+  { section: 'nav:inventory', label: 'قص المخزون', titleKey: 'nav:inventory.stockCut', path: '/inventory/stock-cut', icon: 'layers' },
   { section: 'nav:inventory', label: 'تغيير وحدة التوب', path: '/inventory/roll-unit', icon: 'scale' },
-  { section: 'nav:inventory', label: 'المناقلات', path: '/inventory/transfers', icon: 'layers' },
-  { section: 'nav:inventory', label: 'الجرد', path: '/inventory/stocktake', icon: 'clipboard' },
-  { section: 'nav:inventory', label: 'مناطق المستودع', path: '/inventory/zones', icon: 'layers' },
-  { section: 'nav:inventory', label: 'الفحص والجودة', path: '/inventory/inspection', icon: 'clipboard' },
-  { section: 'nav:inventory', label: 'سجل حركات المخزون', path: '/inventory/movements-log', icon: 'book' },
-  { section: 'nav:inventory', label: 'التسعير الجماعي', path: '/inventory/bulk-pricing', icon: 'tags' },
-  { section: 'nav:inventory', label: 'الإهلاك', path: '/inventory/depreciation', icon: 'trending' },
-  { section: 'nav:inventory', label: 'تصنيفات الخامات', path: '/inventory/categories', icon: 'tags' },
+  { section: 'nav:inventory', label: 'المناقلات', titleKey: 'nav:inventory.transfers', path: '/inventory/transfers', icon: 'layers' },
+  { section: 'nav:inventory', label: 'الجرد', titleKey: 'nav:inventory.stocktake', path: '/inventory/stocktake', icon: 'clipboard' },
+  { section: 'nav:inventory', label: 'مناطق المستودع', titleKey: 'nav:inventory.zones', path: '/inventory/zones', icon: 'layers' },
+  { section: 'nav:inventory', label: 'الفحص والجودة', titleKey: 'nav:inventory.inspection', path: '/inventory/inspection', icon: 'clipboard' },
+  { section: 'nav:inventory', label: 'سجل حركات المخزون', titleKey: 'nav:inventory.movementsLog', path: '/inventory/movements-log', icon: 'book' },
+  { section: 'nav:inventory', label: 'التسعير الجماعي', titleKey: 'nav:inventory.bulkPricing', path: '/inventory/bulk-pricing', icon: 'tags' },
+  { section: 'nav:inventory', label: 'الإهلاك', titleKey: 'nav:inventory.depreciation', path: '/inventory/depreciation', icon: 'trending' },
+  { section: 'nav:inventory', label: 'تصنيفات الخامات', titleKey: 'nav:inventory.categories', path: '/inventory/categories', icon: 'tags' },
   { section: 'nav:inventory', label: 'البيانات الأساسية للأقمشة', path: '/inventory/fabric-master-data', icon: 'package' },
   { section: 'nav:inventory', label: 'التصنيف (موسم/نقشة)', path: '/inventory/taxonomy', icon: 'tags' },
-  { section: 'nav:inventory', label: 'إدارة الخيوط', path: '/inventory/yarn', icon: 'layers' },
+  { section: 'nav:inventory', label: 'إدارة الخيوط', titleKey: 'nav:inventory.yarn', path: '/inventory/yarn', icon: 'layers' },
   { section: 'nav:inventory', label: 'تدقيق الاستيراد', path: '/inventory/import-audit', icon: 'file' },
-  { section: 'nav:inventory', label: 'إعدادات المخزون', path: '/inventory/settings', icon: 'settings' },
+  { section: 'nav:inventory', label: 'إعدادات المخزون', titleKey: 'nav:inventory.settings', path: '/inventory/settings', icon: 'settings' },
   { section: 'nav:invoices.group.sales', label: 'فاتورة بيع جديدة', path: '/invoices/sales/new', icon: 'plus' },
   { section: 'nav:invoices.group.purchases', label: 'فاتورة شراء جديدة (نموذج)', path: '/invoices/purchases/new', icon: 'plus' },
   { section: 'nav:invoices.group.purchases', label: 'دفعات الاستيراد', path: '/purchases/import-batches', icon: 'file' },
@@ -159,8 +160,8 @@ export const SCREEN_CATALOG: CatalogEntry[] = [
   { section: 'nav:adminMenu', label: 'إعدادات سطح المكتب', path: '/settings/desktop', icon: 'settings' },
   // شاشات مباشرة مفيدة (إنشاء وحجوزات) غير موجودة كعناصر في القائمة العلوية
   { section: 'nav:inventory', labelKey: 'dashboard:quickLinks.createItem', path: '/purchases/intake-operations/new', icon: 'plus' },
-  { section: 'nav:inventory', label: 'حجوزات البضاعة', path: '/inventory/reservations', icon: 'layers' },
-  { section: 'nav:inventory', label: 'إرساليات القص', path: '/inventory/cut-dispatches', icon: 'layers' },
+  { section: 'nav:inventory', label: 'حجوزات البضاعة', titleKey: 'nav:inventory.reservations', path: '/inventory/reservations', icon: 'layers' },
+  { section: 'nav:inventory', label: 'إرساليات القص', titleKey: 'nav:inventory.cutDispatches', path: '/inventory/cut-dispatches', icon: 'layers' },
 ];
 
 /** اختصارات جاهزة مرتبطة بفلاتر (تفتح الشاشة وقد طُبّق الفلتر). */

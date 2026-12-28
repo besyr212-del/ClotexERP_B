@@ -65,6 +65,20 @@ const byLineOrder = (x: { created_at: string | Date; sent_barcode?: string | nul
   new Date(x.created_at).getTime() - new Date(y.created_at).getTime()
   || String(x.sent_barcode ?? '').localeCompare(String(y.sent_barcode ?? ''), 'en', { numeric: true })
   || String(x.id).localeCompare(String(y.id));
+type SentLine = { sent_item_id?: string | null; item_id: string; sent_item_name?: string | null };
+const sentItemOf = (sl: SentLine) => String(sl.sent_item_id ?? sl.item_id);
+/** الخامة المرسلة ضمن المهمة الواحدة = اسمها: قد تكون مسجّلة بأكثر من كود، والمصبغة تردّها كلها كخامة واحدة. */
+const sentFabricOf = (sl: SentLine) => {
+  const name = String(sl.sent_item_name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+  return name || sentItemOf(sl);
+};
+/** بنود الكود المختار أولاً؛ وإذا لم يكفِ متبقيها لكمية التوب تُضاف بنود الخامة نفسها المرسلة بكود آخر، فلا تُحسب زيادة وفي المهمة متبقٍ منها. */
+const linesForItem = <T extends SentLine & { id: string }>(lines: T[], itemId: string, need: number, remaining: Map<string, number>): T[] => {
+  const own = lines.filter((sl) => sentItemOf(sl) === itemId);
+  if (!own.length || own.reduce((n, sl) => n + Math.max(0, remaining.get(sl.id) ?? 0), 0) >= need) return own;
+  const fabric = sentFabricOf(own[0]);
+  return [...own, ...lines.filter((sl) => sentItemOf(sl) !== itemId && sentFabricOf(sl) === fabric)];
+};
 const serviceInput = jobServiceInput;
 
 // Keep only the outstanding physical quantity on the non-available source roll;
@@ -182,8 +196,9 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
 
   // قفل كل سطور الإرسال وتحميل الأرصدة والزيادات قبل أي كتابة لضمان ذرية الفحص والتحقق
   const sourceLines = (await db.query(
-    `SELECT l.*, r.item_id, r.unit_cost, r.currency_code, r.width_cm, r.gsm, r.status AS roll_status
+    `SELECT l.*, r.item_id, r.unit_cost, r.currency_code, r.width_cm, r.gsm, r.status AS roll_status, i.name AS sent_item_name
        FROM external_job_lines l JOIN fabric_rolls r ON r.id=l.roll_id AND r.company_id=l.company_id
+       JOIN fabric_items i ON i.id=COALESCE(l.sent_item_id,r.item_id) AND i.company_id=l.company_id
       WHERE l.job_id=$1 AND l.company_id=$2 ORDER BY r.id FOR UPDATE OF l,r`, [o.jobId, companyId])).rows;
   const receivedTotals = (await db.query(
     `SELECT l.id,
@@ -195,7 +210,6 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
     [companyId, o.jobId, `${AUTO_RECEIPT_EXCESS_PREFIX}%`])).rows;
 
   const fifo = [...sourceLines].sort(byLineOrder);
-  const itemOf = (sl: { sent_item_id?: string | null; item_id: string }) => String(sl.sent_item_id ?? sl.item_id);
   const sourceById = new Map(sourceLines.map((sl) => [String(sl.id), sl]));
   const activeSourceLines = fifo.filter((sl) => sl.line_status === 'SENT' && sl.roll_status === 'AT_EXTERNAL_JOB');
   /** بنود الخامة نفسها، ونفس الأوردر وسطره أولاً: الكميات قابلة للتبادل بين بنود الخامة الواحدة وليس بين خامتين. */
@@ -203,7 +217,7 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
     const base = sourceById.get(lineId)!;
     const sameTarget = (sl: (typeof sourceLines)[number]) => (sl.customer_order_id ?? null) === (base.customer_order_id ?? null)
       && (sl.customer_order_line_id ?? null) === (base.customer_order_line_id ?? null);
-    const lines = activeSourceLines.filter((sl) => itemOf(sl) === itemOf(base));
+    const lines = activeSourceLines.filter((sl) => sentFabricOf(sl) === sentFabricOf(base));
     return [...lines.filter(sameTarget), ...lines.filter((sl) => !sameTarget(sl))];
   };
 
@@ -266,7 +280,7 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
       freedBySourceLine.set(al.source_line_id, (freedBySourceLine.get(al.source_line_id) ?? 0) + m);
       const sl = sourceById.get(String(al.source_line_id));
       if (sl) {
-        const itId = itemOf(sl);
+        const itId = sentFabricOf(sl);
         netDeltaByItem.set(itId, (netDeltaByItem.get(itId) ?? 0) - m);
       }
     }
@@ -285,13 +299,13 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
       freedBySourceLine.set(slId, (freedBySourceLine.get(slId) ?? 0) + take);
       left -= take;
     }
-    const itId = itemOf(sourceById.get(order[0])!);
+    const itId = sentFabricOf(sourceById.get(order[0])!);
     netDeltaByItem.set(itId, (netDeltaByItem.get(itId) ?? 0) + ed.deltaMilli);
   }
   for (const ed of loadedEdits) {
     if (ed.deltaMilli <= 0) continue;
     const ownIds = [...ed.slices.keys()];
-    const itId = itemOf(sourceById.get(ownIds[0])!);
+    const itId = sentFabricOf(sourceById.get(ownIds[0])!);
     netDeltaByItem.set(itId, (netDeltaByItem.get(itId) ?? 0) + ed.deltaMilli);
     // المتبقي من بنود التوب نفسه، ثم باقي بنود الخامة؛ وما زاد عن كل المتبقي هو الزيادة
     let left = ed.deltaMilli;
@@ -316,12 +330,12 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
   const plannedAdds: PlannedAdd[] = [];
   for (const a of o.adds) {
     const need = milli(a.value);
-    const eligible = a.itemId ? activeSourceLines.filter((sl) => itemOf(sl) === a.itemId) : activeSourceLines;
+    const eligible = a.itemId ? linesForItem(activeSourceLines, a.itemId, need, simRemaining) : activeSourceLines;
     if (!eligible.length) fail('البند غير متاح للاستلام');
     const openPool = eligible.filter((sl) => (simRemaining.get(sl.id) ?? 0) > 0);
     const openTotal = openPool.reduce((n, sl) => n + (simRemaining.get(sl.id) ?? 0), 0);
     const checkPool = openPool.length > 0 && need <= openTotal ? openPool : eligible;
-    const distinctItems = new Set(checkPool.map(itemOf));
+    const distinctItems = new Set(checkPool.map(sentFabricOf));
     if (distinctItems.size > 1) fail('حدّد الخامة للتوب المضاف؛ في المهمة أكثر من خامة');
     const resolvedItemId = [...distinctItems][0];
     netDeltaByItem.set(resolvedItemId, (netDeltaByItem.get(resolvedItemId) ?? 0) + need);
@@ -357,7 +371,7 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
     const affectedItemIds = new Set<string>();
     for (const [slId] of plannedExcessBySourceLine) {
       const sl = sourceById.get(slId);
-      if (sl) affectedItemIds.add(itemOf(sl));
+      if (sl) affectedItemIds.add(sentFabricOf(sl));
     }
     let maxPct = 0;
     let totalSentAffectedMilli = 0;
@@ -365,7 +379,7 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
     let totalNetDeltaAffectedMilli = 0;
     let totalAllExcessAffectedMilli = 0;
     for (const itId of affectedItemIds) {
-      const itemLines = sourceLines.filter((sl) => sl.line_status !== 'CANCELLED' && itemOf(sl) === itId);
+      const itemLines = sourceLines.filter((sl) => sl.line_status !== 'CANCELLED' && sentFabricOf(sl) === itId);
       const itemSentMilli = itemLines.reduce((n, sl) => n + milli(sl.sent_length_m), 0);
       const itemPrevReceivedMilli = itemLines.reduce((n, sl) => n + (receivedByLine.get(sl.id) ?? 0), 0);
       const itemExistingExcessMilli = itemLines.reduce((n, sl) => n + (existingExcessByLine.get(sl.id) ?? 0), 0);
@@ -809,8 +823,9 @@ export async function receiveManufacturingBatch(
   for (const l of input.lines) {
     if (kgJob !== (l.entryBasis === 'WEIGHT')) fail(kgJob ? 'هذه المهمة بوحدة الكيلو: أدخل الأتواب الراجعة بالوزن (كغ)' : 'هذه المهمة بالأمتار: لا يمكن استلام أتواب بالوزن عليها');
   }
-  const sourceLines = (await db.query(`SELECT l.*,r.item_id,r.unit_cost,r.currency_code,r.width_cm,r.gsm,r.status AS roll_status
+  const sourceLines = (await db.query(`SELECT l.*,r.item_id,r.unit_cost,r.currency_code,r.width_cm,r.gsm,r.status AS roll_status, i.name AS sent_item_name
     FROM external_job_lines l JOIN fabric_rolls r ON r.id=l.roll_id AND r.company_id=l.company_id
+    JOIN fabric_items i ON i.id=COALESCE(l.sent_item_id,r.item_id) AND i.company_id=l.company_id
     WHERE l.job_id=$1 AND l.company_id=$2 ORDER BY r.id FOR UPDATE OF l,r`, [jobId, companyId])).rows;
   // الاستلام بمرجع الكمية الإجمالية (ملاحظة بشير): لا يختار المستخدم «البكرة المرسلة». يُوزَّع كل رول راجع تلقائياً
   // على بنود الإرسال بحدود المتبقي لكل بند: يُفضَّل بند واحد يتسع له، وإلا يُقسَّم بالتتابع (الأقدم أولاً).
@@ -830,7 +845,6 @@ export async function receiveManufacturingBatch(
     remaining.set(sl.id, sl.line_status === 'SENT' && sl.roll_status === 'AT_EXTERNAL_JOB' ? milli(sl.sent_length_m) - milli(t?.received) - milli(t?.settled) : 0);
   }
   const fifo = [...sourceLines].sort(byLineOrder);
-  const itemOf = (sl: { sent_item_id?: string | null; item_id: string }) => String(sl.sent_item_id ?? sl.item_id);
   const activeSourceLines = fifo.filter(sl => sl.line_status === 'SENT' && sl.roll_status === 'AT_EXTERNAL_JOB');
 
   // محاكاة التوزيع قبل أي كتابة لاكتشاف أي زيادة فوق المتبقي وحساب الزيادة الفعلية بعد القفل.
@@ -839,23 +853,25 @@ export async function receiveManufacturingBatch(
   const batchMilliByItem = new Map<string, number>();
   const filterPool = (
     base: typeof sourceLines,
+    need: number,
+    left: Map<string, number>,
     want: { sourceLineId?: string; itemId?: string; targetRef?: { customerOrderId: string | null; customerOrderLineId: string | null } },
   ) => {
     let pool = base;
     if (want.sourceLineId) pool = pool.filter(sl => sl.id === want.sourceLineId);
-    if (want.itemId) pool = pool.filter(sl => itemOf(sl) === want.itemId);
     if (want.targetRef) pool = pool.filter(sl => (sl.customer_order_id ?? null) === want.targetRef!.customerOrderId && (sl.customer_order_line_id ?? null) === want.targetRef!.customerOrderLineId);
+    if (want.itemId) pool = linesForItem(pool, want.itemId, need, left);
     return pool;
   };
   for (const l of input.lines) {
     const need = milli(l.lengthM);
-    const eligible = filterPool(activeSourceLines, l);
+    const eligible = filterPool(activeSourceLines, need, simRemaining, l);
     if (!eligible.length) fail('البند غير متاح للاستلام');
     const openPool = eligible.filter(sl => (simRemaining.get(sl.id) ?? 0) > 0);
     const openTotal = openPool.reduce((n, sl) => n + (simRemaining.get(sl.id) ?? 0), 0);
     // إذا تعددت الخامات في المؤهلين نرفض فوراً حتى لا يُخلط بين خامتين
     const checkPool = openPool.length > 0 && need <= openTotal ? openPool : eligible;
-    const distinctItems = new Set(checkPool.map(itemOf));
+    const distinctItems = new Set(checkPool.map(sentFabricOf));
     if (distinctItems.size > 1) fail('حدد الخامة للرول الراجع؛ في المهمة أكثر من خامة');
     const resolvedItemId = [...distinctItems][0];
     batchMilliByItem.set(resolvedItemId, (batchMilliByItem.get(resolvedItemId) ?? 0) + need);
@@ -887,7 +903,7 @@ export async function receiveManufacturingBatch(
     const affectedItemIds = new Set<string>();
     for (const [slId] of plannedExcessBySourceLine) {
       const sl = sourceLines.find(x => x.id === slId);
-      if (sl) affectedItemIds.add(itemOf(sl));
+      if (sl) affectedItemIds.add(sentFabricOf(sl));
     }
     let maxPct = 0;
     let totalSentAffectedMilli = 0;
@@ -895,7 +911,7 @@ export async function receiveManufacturingBatch(
     let totalBatchAffectedMilli = 0;
     let totalAllExcessAffectedMilli = 0;
     for (const itId of affectedItemIds) {
-      const itemLines = sourceLines.filter(sl => sl.line_status !== 'CANCELLED' && itemOf(sl) === itId);
+      const itemLines = sourceLines.filter(sl => sl.line_status !== 'CANCELLED' && sentFabricOf(sl) === itId);
       const itemSentMilli = itemLines.reduce((n, sl) => n + milli(sl.sent_length_m), 0);
       const itemPrevReceivedMilli = itemLines.reduce((n, sl) => n + (receivedByLine.get(sl.id) ?? 0), 0);
       const itemExistingExcessMilli = itemLines.reduce((n, sl) => n + (existingExcessByLine.get(sl.id) ?? 0), 0);
@@ -981,15 +997,12 @@ export async function receiveManufacturingBatch(
   type Slice = { line: (typeof sourceLines)[number]; milli: number };
   const allocate = (want: { sourceLineId?: string; itemId?: string; targetRef?: { customerOrderId: string | null; customerOrderLineId: string | null }; lengthM: number }): Slice[] => {
     const need = milli(want.lengthM);
-    let pool = fifo.filter(sl => (remaining.get(sl.id) ?? 0) > 0);
     if (want.sourceLineId) {
       const only = sourceLines.find(sl => sl.id === want.sourceLineId);
       if (!only || (remaining.get(only.id) ?? 0) <= 0) fail('البند غير متاح للاستلام');
-      pool = [only!];
     }
-    if (want.itemId) pool = pool.filter(sl => itemOf(sl) === want.itemId);
-    if (want.targetRef) pool = pool.filter(sl => (sl.customer_order_id ?? null) === want.targetRef!.customerOrderId && (sl.customer_order_line_id ?? null) === want.targetRef!.customerOrderLineId);
-    if (new Set(pool.map(itemOf)).size > 1) fail('حدد الخامة للرول الراجع؛ في المهمة أكثر من خامة');
+    const pool = filterPool(activeSourceLines, need, remaining, want).filter(sl => (remaining.get(sl.id) ?? 0) > 0);
+    if (new Set(pool.map(sentFabricOf)).size > 1) fail('حدد الخامة للرول الراجع؛ في المهمة أكثر من خامة');
     const total = pool.reduce((n, sl) => n + (remaining.get(sl.id) ?? 0), 0);
     if (!pool.length || need > total) fail('الكمية تتجاوز المتبقي؛ راجع التسويات المعتمدة');
     const single = pool.find(sl => (remaining.get(sl.id) ?? 0) >= need);
@@ -1023,7 +1036,7 @@ export async function receiveManufacturingBatch(
     // التعريف الفعلي للتوب (باركود/جودة/لون/خامة/مستودع/حركة) بدالة واحدة مشتركة مع الاستلام المرحّل.
     // مهمة بوحدة الكيلو: كل الأتواب الراجعة بالوزن (lengthM هنا = كغ)، ومهمة الأمتار لا تقبل أتواب وزن — لا خلط بين الوحدتين
     const made = await createReturnedRoll(db, { companyId, userId, jobId, jobNo: job.job_no, entryBasis: kgJob ? 'WEIGHT' : 'LENGTH', supplierId: job.supplier_id, batchId: batch.id, warehouseId: input.destinationWarehouseId, locationId: input.destinationLocationId || null,
-      itemId: l.resultItemId ?? source.sent_item_id ?? source.item_id, variantId: l.resultVariantId ?? null, colorId: l.colorId ?? null, colorName: l.colorName, colorCode: l.colorCode, fallbackColorId: source.sent_color_id,
+      itemId: l.resultItemId ?? l.itemId ?? source.sent_item_id ?? source.item_id, variantId: l.resultVariantId ?? null, colorId: l.colorId ?? null, colorName: l.colorName, colorCode: l.colorCode, fallbackColorId: source.sent_color_id,
       barcode: l.barcode, lotNo: l.lotNo ?? null, lengthM: l.lengthM, weightKg: l.weightKg ?? null, widthCm: width, gsm, unitCost, currency: source.sent_currency_code ?? source.currency_code,
       defective: l.defective, defectReason: l.defectReason, responsibleParty: l.responsibleParty, notes: l.notes, source: { lineId: source.id, rollId: source.roll_id, barcode: source.sent_barcode } });
     const roll = { id: made.rollId };
