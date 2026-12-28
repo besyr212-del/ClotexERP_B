@@ -10,6 +10,9 @@ export const IS_SIDE = typeof window !== 'undefined' && window.parent !== window
 /** تخزين الجلسة مشترك بين النصفين، فلكل نصف مفاتيحه. */
 export const halfKey = (key: string) => (IS_SIDE ? `${key}:side` : key);
 
+/** الخروج وتبديل الفرع والدخول تخصّ النافذة كلها: رمز الدخول واحد للنصفين. */
+export const wholeWindow = (): Window => (IS_SIDE ? window.parent : window);
+
 /** ما يراه كل نصف من الآخر: لا يُفتح مستند واحد للتعديل في النصفين، ولا تُفقد إدخالات أحدهما بصمت. */
 interface Half {
   showDocument: (pathname: string) => boolean;

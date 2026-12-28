@@ -1,4 +1,4 @@
-import { apiFetch, getApiBaseUrl, getStoredToken } from './client';
+import { apiFetch, getApiBaseUrl, sessionToken } from './client';
 import { todayYmd } from '../businessDate';
 
 const W = '/api/sample-work';
@@ -74,7 +74,7 @@ export type SampleXlsxDoc = 'tech' | 'quote' | 'cost';
 export const SAMPLE_XLSX_LABELS: Record<SampleXlsxDoc, string> = { tech: 'ملف فني (Excel — داخلي)', quote: 'عرض سعر للعميل (Excel)', cost: 'تقرير التكلفة (Excel — داخلي)' };
 /** تنزيل Excel أصلي من الخادم (الصلاحيات تُفرض هناك). */
 export async function downloadSampleXlsx(sampleId: string, doc: SampleXlsxDoc): Promise<void> {
-  const token = getStoredToken();
+  const token = sessionToken();
   const res = await fetch(`${getApiBaseUrl()}${W}/samples/${sampleId}/export?doc=${doc}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
   if (!res.ok) { let m = 'تعذر التصدير'; try { m = ((await res.json()) as { message?: string }).message ?? m; } catch { /* */ } throw new Error(m); }
   const blob = await res.blob();
@@ -91,7 +91,7 @@ export interface ProfitReport { rows: ProfitRow[]; totals: Array<{ currency: str
 export const getProfitability = (q: { from?: string; to?: string }) =>
   data<ProfitReport>(apiFetch(`${W}/profitability?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as Array<[string, string]>).toString()}`));
 export async function downloadProfitabilityXlsx(q: { from?: string; to?: string }): Promise<void> {
-  const token = getStoredToken();
+  const token = sessionToken();
   const res = await fetch(`${getApiBaseUrl()}${W}/profitability/export?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as Array<[string, string]>).toString()}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
   if (!res.ok) { let m = 'تعذر التصدير'; try { m = ((await res.json()) as { message?: string }).message ?? m; } catch { /* */ } throw new Error(m); }
   const blob = await res.blob();

@@ -272,7 +272,8 @@ import { SampleWorkspacesPage } from './pages/samples/workspaces/SampleWorkspace
 import { DirectMfgPage } from './pages/samples/workspaces/DirectMfgPage';
 import { ThemeApplier } from './theme/ThemeApplier';
 import { Login } from './pages/Login';
-import { RequireAuth } from './components/RequireAuth';
+import { LeaveForLogin, RequireAuth } from './components/RequireAuth';
+import { IS_SIDE } from './lib/workspace/sideHalf';
 import { RequireActivation } from './components/RequireActivation';
 import { StartupConnectionBanner } from './components/electron/StartupConnectionBanner';
 
@@ -430,7 +431,7 @@ export default function App() {
         <EscapeBackNavigation />
         <NavigationManager />
         <Routes>
-          <Route path="/login" element={<Login />} />
+          <Route path="/login" element={IS_SIDE ? <LeaveForLogin /> : <Login />} />
           <Route path="/share/order/:token" element={<PublicOrderStatus />} />
           <Route
             path="/*"

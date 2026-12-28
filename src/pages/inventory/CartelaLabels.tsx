@@ -1,3 +1,4 @@
+import { halfKey } from '../../lib/workspace/sideHalf';
 import { byIdInPane } from '../../lib/workspace/tabContext';
 import {CartelaRecovery} from '../../components/cartela/CartelaRecovery';
 import { CartelaLifecycle,states } from '../../components/cartela/CartelaLifecycle';
@@ -178,7 +179,7 @@ function activeCompositionLines(lines: CartelaCompositionLine[]): CartelaComposi
  * generate = توليد كارتيلة (النموذج)؛ library = مكتبة الكارتيلات (السجل: بحث ومعاينة وطباعة فردية وجماعية).
  * الفصل ملاحظة بشير: السجل خرج من صفحة التوليد إلى قائمة مستقلة.
  */
-const LIB_STATE_KEY = 'cartela.library.state.v1';
+const LIB_STATE_KEY = halfKey('cartela.library.state.v1');
 type LibState = { search?: string; fabricFilter?: string; codeFilter?: string; whFilter?: string[]; registryView?: 'tree' | 'table'; scrollTop?: number };
 const readLibState = (): LibState => { try { return JSON.parse(sessionStorage.getItem(LIB_STATE_KEY) ?? '{}') as LibState; } catch { return {}; } };
 const writeLibState = (patch: LibState) => { try { sessionStorage.setItem(LIB_STATE_KEY, JSON.stringify({ ...readLibState(), ...patch })); } catch { /* ignore */ } };

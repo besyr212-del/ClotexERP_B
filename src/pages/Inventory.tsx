@@ -1,3 +1,4 @@
+import { halfKey } from '../lib/workspace/sideHalf';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { StageBadge } from '../components/common/StageBadge';
 import { useLiveRefresh } from '../lib/liveSync';
@@ -107,7 +108,7 @@ interface InventoryViewState {
   filterWarehouseId: string; classFilter: ClassFilter; sortBy: InventorySortableField; sortDir: 'asc' | 'desc';
   materialSort: InventoryMaterialSort; filterLot: string;
 }
-const INVENTORY_VIEW_KEY = 'clotex.inventory.view.v1';
+const INVENTORY_VIEW_KEY = halfKey('clotex.inventory.view.v1');
 function loadInventoryView(): Partial<InventoryViewState> {
   try {
     const raw = sessionStorage.getItem(INVENTORY_VIEW_KEY);

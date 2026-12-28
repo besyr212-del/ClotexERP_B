@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, Building2, KeyRound, Loader2, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { confirmLeaveAll } from '../lib/smartBack';
 import { setUnloadApproved } from '../lib/workspace/dirtyTabs';
+import { wholeWindow } from '../lib/workspace/sideHalf';
 import { fetchMe, switchCompanyApi } from '../lib/api/authApi';
 import { applyCompanyDefaultLanguage } from '../i18n/applyCompanyLanguage';
 import { fetchOverview } from '../lib/api/managementApi';
@@ -73,7 +74,7 @@ export function PlatformOverview() {
     if (!confirmLeaveAll()) return;
     setSwitching(id);
     setUnloadApproved(true);
-    try { const u = await switchCompanyApi(id); await applyCompanyDefaultLanguage(u.companyDefaultLanguage); window.location.assign(to); }
+    try { const u = await switchCompanyApi(id); await applyCompanyDefaultLanguage(u.companyDefaultLanguage); wholeWindow().location.assign(to); }
     catch (e) { setUnloadApproved(false); setError(errMsg(e)); setSwitching(''); }
   };
 

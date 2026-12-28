@@ -19,5 +19,6 @@
   "rate.noStored": "لا يوجد سعر معتمد للعملة {{code}} — فعّل الإدخال اليدوي أو أضف السعر من أسعار الصرف",
   "convert.toggle": "التحويل بسعر الصرف (اختياري)",
   "convert.rate": "سعر 1 {{from}} = ؟ {{to}}",
-  "convert.result": "{{amount}} {{from}} ≈ {{converted}} {{to}}"
+  "convert.result": "{{amount}} {{from}} ≈ {{converted}} {{to}}",
+  "sessionChanged": "تغيّر الفرع أو المستخدم من شاشة أخرى، فتوقفت هذه الصفحة ولم يُحفظ شيء. أعد تحميلها للمتابعة."
 }

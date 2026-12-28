@@ -1,3 +1,5 @@
+import { halfKey } from '../workspace/sideHalf';
+
 export interface DraftRollSummaryInput {
   byWeight?: boolean;
   lengthType?: 'meter' | 'yard';
@@ -125,7 +127,7 @@ export function buildCreateItemDraftOrderKey(
   const u = sanitizeKeySegment(userId);
   const s = sanitizeKeySegment(scope);
   if (!c || !u || !s) return null;
-  return `${CREATE_ITEM_DRAFT_ORDER_PREFIX}${c}:${u}:${s}`;
+  return halfKey(`${CREATE_ITEM_DRAFT_ORDER_PREFIX}${c}:${u}:${s}`);
 }
 
 export type MinimalStorage = Pick<Storage, 'length' | 'key' | 'removeItem'>;

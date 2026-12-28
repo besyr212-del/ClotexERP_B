@@ -19,5 +19,6 @@
   "rate.noStored": "{{code}} için onaylı kur yok — elle girişi açın veya kuru Döviz Kurları ekranından ekleyin",
   "convert.toggle": "Kur ile dönüştür (isteğe bağlı)",
   "convert.rate": "1 {{from}} = ? {{to}}",
-  "convert.result": "{{amount}} {{from}} ≈ {{converted}} {{to}}"
+  "convert.result": "{{amount}} {{from}} ≈ {{converted}} {{to}}",
+  "sessionChanged": "Başka bir ekranda şube veya kullanıcı değişti; bu sayfa durduruldu ve hiçbir şey kaydedilmedi. Devam etmek için sayfayı yenileyin."
 }

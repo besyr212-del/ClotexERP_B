@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { halfKey } from './workspace/sideHalf';
 import { useWorkspaceTabActive } from './workspace/tabContext';
 import { apiFetch, getApiBaseUrl, getStoredToken } from './api/client';
 
@@ -8,9 +9,10 @@ import { apiFetch, getApiBaseUrl, getStoredToken } from './api/client';
  * وأحداث النافذة نفسها لا تُعاد عليها. الحقول قيد الإدخال لا تُمسّ: الشاشات تحدّث القوائم/القراءات لا النماذج.
  */
 export const WINDOW_ID: string = (() => {
+  const key = halfKey('clotex.windowId');
   try {
-    let w = sessionStorage.getItem('clotex.windowId');
-    if (!w) { w = crypto.randomUUID(); sessionStorage.setItem('clotex.windowId', w); }
+    let w = sessionStorage.getItem(key);
+    if (!w) { w = crypto.randomUUID(); sessionStorage.setItem(key, w); }
     return w;
   } catch { return crypto.randomUUID(); }
 })();
@@ -24,16 +26,16 @@ const dirty = new Set<string>();
 // فلا يتضاعف الاتصال ولا الطلبات بعدد التبويبات المفتوحة.
 const chan: BroadcastChannel | null = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('clotex-live') : null;
 
-function deliver(topics: string[]) {
+function deliver(topics: string[], sources?: string[]) {
+  if (sources?.length === 1 && sources[0] === WINDOW_ID) return;           // أجرت هذه النافذة العملية وحدّثت نفسها
   if (document.hidden) { topics.forEach((x) => dirty.add(x)); return; }   // التبويب المخفي لا يجلب شيئاً حتى يظهر
   window.dispatchEvent(new CustomEvent('clotex:live', { detail: { topics } }));
 }
-chan?.addEventListener('message', (e) => { const d = e.data as { topics?: string[] }; if (d?.topics) deliver(d.topics); });
+chan?.addEventListener('message', (e) => { const d = e.data as { topics?: string[]; sources?: string[] }; if (d?.topics) deliver(d.topics, d.sources); });
 
 function announce(topics: string[], sources?: string[]) {
-  if (sources?.length === 1 && sources[0] === WINDOW_ID) return;           // أجرت هذه النافذة العملية وحدّثت نفسها
-  chan?.postMessage({ topics });
-  deliver(topics);
+  chan?.postMessage({ topics, sources });
+  deliver(topics, sources);
 }
 
 async function connect(leaderAlive: () => boolean) {

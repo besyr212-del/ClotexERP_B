@@ -1,4 +1,4 @@
-import { getApiBaseUrl, getStoredToken, ApiRequestError, apiFetch } from './client';
+import { getApiBaseUrl, sessionToken, ApiRequestError, apiFetch } from './client';
 
 function sanitizeDownloadName(fileName: string): string {
   const trimmed = fileName.trim().replace(/[\\/:*?"<>|]+/g, '_') || 'document.pdf';
@@ -99,7 +99,7 @@ export async function renderDocumentPdfViaJob(
   }
   onProgress?.({ phase: 'download' });
   const base = getApiBaseUrl();
-  const token = getStoredToken();
+  const token = sessionToken();
   const response = await fetch(`${base}/api/documents/render-jobs/${jobId}/file`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
@@ -119,7 +119,7 @@ export async function renderDocumentPdfBlob(html: string, fileName = 'document.p
     return (await renderDocumentPdfViaJob(html, fileName)).blob;
   }
 
-  const token = getStoredToken();
+  const token = sessionToken();
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timeoutId = controller ? window.setTimeout(() => controller.abort(), 120_000) : null;
 

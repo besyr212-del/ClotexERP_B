@@ -1,3 +1,4 @@
+import { halfKey } from '../../lib/workspace/sideHalf';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronLeft, Loader2, Pencil, Printer, Tags } from 'lucide-react';
@@ -12,6 +13,8 @@ import { CartelaColorLabelPrintModal } from './CartelaColorLabelPrintModal';
 import { DEFAULT_COLOR_SORT_MODE, sortColorEntries, type ColorSortMode } from '../../lib/cartela/colorCodeSort';
 import { ColorSortSelect } from './ColorSortSelect';
 import { useToast } from '../NonBlockingToast';
+
+const OPEN_KEYS = halfKey('cartela.tree.open.v1');
 
 type Props = {
   items: CartelaLabelListItem[];
@@ -53,9 +56,9 @@ export const CartelaRegistryTree: React.FC<Props> = ({
   const tree = useMemo(() => groupCartelasByFabric(items), [items]);
   // حالة المجموعات المفتوحة تبقى عند فتح كارتيلة والعودة للمكتبة (sessionStorage)
   const [openKeys, setOpenKeys] = useState<Set<string>>(() => {
-    try { return new Set<string>(JSON.parse(sessionStorage.getItem('cartela.tree.open.v1') ?? '[]')); } catch { return new Set<string>(); }
+    try { return new Set<string>(JSON.parse(sessionStorage.getItem(OPEN_KEYS) ?? '[]')); } catch { return new Set<string>(); }
   });
-  useEffect(() => { try { sessionStorage.setItem('cartela.tree.open.v1', JSON.stringify([...openKeys])); } catch { /* ignore */ } }, [openKeys]);
+  useEffect(() => { try { sessionStorage.setItem(OPEN_KEYS, JSON.stringify([...openKeys])); } catch { /* ignore */ } }, [openKeys]);
   const [colorsByCartela, setColorsByCartela] = useState<Record<string, CartelaColorSwatchDto[]>>({});
   const [loadingColors, setLoadingColors] = useState<Set<string>>(new Set());
   const [pickedColorIds, setPickedColorIds] = useState<Set<string>>(new Set());
