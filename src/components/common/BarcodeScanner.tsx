@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Camera, X, Zap, ZapOff } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { BrowserMultiFormatReader } from '@zxing/browser';
 import { createScanDeduper } from '../../lib/scanDedupe';
 import { BarcodeFormat, DecodeHintType, NotFoundException } from '@zxing/library';
@@ -76,7 +77,7 @@ function beep(ok: boolean) {
   } catch { /* الصوت اختياري */ }
 }
 
-export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', dedupeMs = 3000, title = 'مسح الباركود بالكاميرا' }: {
+export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', dedupeMs = 3000, title: customTitle }: {
   open: boolean;
   onClose: () => void;
   onDetect: (code: string) => ScanResult;
@@ -84,6 +85,8 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
   dedupeMs?: number;
   title?: string;
 }) {
+  const { t, i18n } = useTranslation(['rollEntry', 'invoices']);
+  const title = customTitle ?? t('cam.title');
   const [flash, setFlash] = useState<{ ok: boolean; message: string } | null>(null);
   const [recent, setRecent] = useState<Array<{ code: string; ok: boolean }>>([]);
   const [zoomCaps, setZoomCaps] = useState<{ min: number; max: number; step: number } | null>(null);
@@ -97,6 +100,7 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
   onDetectRef.current = onDetect;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  /** مفتاح نص الخطأ. */
   const [error, setError] = useState('');
   const [torchOk, setTorchOk] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
@@ -118,7 +122,7 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
     dedupe.current = createScanDeduper(dedupeMs);
     setError(''); setTorchOn(false); setTorchOk(false); setCount(0); setLast(''); setRecent([]); setFlash(null); setZoomCaps(null); setMeters(0);
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError('الكاميرا غير متاحة: يلزم فتح النظام عبر HTTPS من متصفح يدعم الكاميرا.');
+      setError('cam.needsHttps');
       return undefined;
     }
     let cancelled = false;
@@ -137,12 +141,12 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
               setLast(code);
               void (async () => {
                 let res: { ok: boolean; message?: string; meters?: number } = { ok: true };
-                try { const r = await onDetectRef.current(code); if (r && typeof r === 'object') res = r; } catch { res = { ok: false, message: 'تعذّر معالجة الباركود' }; }
+                try { const r = await onDetectRef.current(code); if (r && typeof r === 'object') res = r; } catch { res = { ok: false }; }
                 if (cancelled) return;
                 if (res.ok) { setCount((c) => c + 1); setMeters((m) => m + (Number(res.meters) || 0)); }
                 beep(res.ok);
                 try { navigator.vibrate?.(res.ok ? 60 : [80, 60, 80]); } catch { /* ignore */ }
-                setFlash({ ok: res.ok, message: res.message ?? (res.ok ? '' : 'غير مقبول') });
+                setFlash({ ok: res.ok, message: res.message ?? '' });
                 setRecent((r) => [{ code, ok: res.ok }, ...r].slice(0, 6));
                 window.setTimeout(() => setFlash(null), 1300);
                 if (mode === 'single' && res.ok) { stop(); onCloseRef.current(); }
@@ -162,8 +166,8 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
         if (zc && zc.max > zc.min) { setZoomCaps({ min: zc.min, max: zc.max, step: zc.step || 0.1 }); setZoom(zc.min); }
       } catch (e) {
         const name = (e as { name?: string })?.name;
-        setError(name === 'NotAllowedError' ? 'تم رفض إذن الكاميرا. اسمح بالوصول للكاميرا من إعدادات المتصفح ثم أعد المحاولة.'
-          : name === 'NotFoundError' ? 'لا توجد كاميرا متاحة على هذا الجهاز.' : 'تعذّر تشغيل الكاميرا.');
+        setError(name === 'NotAllowedError' ? 'cam.denied'
+          : name === 'NotFoundError' ? 'cam.none' : 'cam.cantStart');
       }
     })();
     return () => { cancelled = true; stop(); };
@@ -181,12 +185,12 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
 
   if (!open) return null;
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={title} data-testid="barcode-scanner" className="fixed inset-0 z-[1500] flex flex-col bg-black/90 text-white" dir="rtl">
+    <div role="dialog" aria-modal="true" aria-label={title} data-testid="barcode-scanner" className="fixed inset-0 z-[1500] flex flex-col bg-black/90 text-white" dir={i18n.dir()}>
       <div className="flex items-center justify-between p-3">
         <b>{title}</b>
         <div className="flex items-center gap-2">
-          {torchOk && <button type="button" onClick={() => void toggleTorch()} aria-label="الفلاش" className="rounded-lg bg-white/15 p-2">{torchOn ? <Zap className="h-5 w-5 text-yellow-300" /> : <ZapOff className="h-5 w-5" />}</button>}
-          <button type="button" onClick={() => { stop(); onClose(); }} aria-label="إغلاق" className="rounded-lg bg-white/15 p-2"><X className="h-5 w-5" /></button>
+          {torchOk && <button type="button" onClick={() => void toggleTorch()} aria-label={t('cam.torch')} className="rounded-lg bg-white/15 p-2">{torchOn ? <Zap className="h-5 w-5 text-yellow-300" /> : <ZapOff className="h-5 w-5" />}</button>}
+          <button type="button" onClick={() => { stop(); onClose(); }} aria-label={t('cam.close')} className="rounded-lg bg-white/15 p-2"><X className="h-5 w-5" /></button>
         </div>
       </div>
       <div className="relative min-h-0 flex-1">
@@ -195,18 +199,18 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
         {flash && (
           <div className={`pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 ${flash.ok ? 'bg-emerald-500/45' : 'bg-rose-600/50'}`} role="alert" data-testid={flash.ok ? 'scan-ok-overlay' : 'scan-alert'}>
             <span className="text-8xl font-black leading-none drop-shadow">{flash.ok ? '✔' : '✖'}</span>
-            <span className="max-w-[85%] rounded-lg bg-black/55 px-4 py-2 text-center text-lg font-black">{flash.ok ? `تمت القراءة${count > 0 ? ` — ${count}` : ''}` : flash.message}</span>
+            <span className="max-w-[85%] rounded-lg bg-black/55 px-4 py-2 text-center text-lg font-black">{flash.ok ? `${t('cam.read')}${count > 0 ? ` · ${count}` : ''}` : flash.message || t('cam.rejected')}</span>
           </div>
         )}
       </div>
       <div className="space-y-1 p-3 text-center text-sm">
-        {error ? <p className="font-bold text-rose-300" role="alert">{error}</p>
-          : <p className="text-slate-200">وجّه الكاميرا نحو الباركود{mode === 'batch' ? ' — يقرأ تباعاً دون تكرار' : ''}</p>}
+        {error ? <p className="font-bold text-rose-300" role="alert">{t(error)}</p>
+          : <p className="text-slate-200">{t(mode === 'batch' ? 'cam.aimBatch' : 'cam.aim')}</p>}
         {last && <p className="font-mono text-emerald-300" dir="ltr" data-testid="scan-last">{last}</p>}
-        {mode === 'batch' && count > 0 && <p className="font-bold text-emerald-300" data-testid="scan-accepted">المقبول فعلياً: {count} توب{meters > 0 ? ` · ${meters.toLocaleString('en-US', { maximumFractionDigits: 2 })} م` : ''}</p>}
-        {zoomCaps && <input type="range" aria-label="تقريب" min={zoomCaps.min} max={zoomCaps.max} step={zoomCaps.step} value={zoom} onChange={(e) => void applyZoom(Number(e.target.value))} className="w-48" />}
+        {mode === 'batch' && count > 0 && <p className="font-bold text-emerald-300" data-testid="scan-accepted">{t('cam.accepted', { n: count })}{meters > 0 && <> · <bdi dir="ltr">{meters.toLocaleString('en-US', { maximumFractionDigits: 2 })}</bdi> {t('invoices:entry.unitMeterShort')}</>}</p>}
+        {zoomCaps && <input type="range" aria-label={t('cam.zoom')} min={zoomCaps.min} max={zoomCaps.max} step={zoomCaps.step} value={zoom} onChange={(e) => void applyZoom(Number(e.target.value))} className="w-48" />}
         {mode === 'batch' && recent.length > 0 && <ul className="mx-auto max-w-sm space-y-0.5 text-xs" dir="ltr" data-testid="scan-recent">{recent.map((r, i) => <li key={`${r.code}-${i}`} className={r.ok ? 'text-emerald-300' : 'text-rose-300'}>{r.ok ? '✔' : '✖'} {r.code}</li>)}</ul>}
-        {mode === 'batch' && <button type="button" onClick={() => { stop(); onClose(); }} className="rounded-lg bg-emerald-600 px-4 py-2 font-bold">تم</button>}
+        {mode === 'batch' && <button type="button" onClick={() => { stop(); onClose(); }} className="rounded-lg bg-emerald-600 px-4 py-2 font-bold">{t('cam.done')}</button>}
       </div>
     </div>,
     document.body,
@@ -214,9 +218,11 @@ export function BarcodeScannerModal({ open, onClose, onDetect, mode = 'single', 
 }
 
 /** زر أيقونة الكاميرا بجانب حقل البحث — يفتح القارئ الموحّد. */
-export function BarcodeScanButton({ onDetect, mode = 'single', className = '', title = 'مسح الباركود بالكاميرا', disabled = false }: {
+export function BarcodeScanButton({ onDetect, mode = 'single', className = '', title: customTitle, disabled = false }: {
   onDetect: (code: string) => ScanResult; mode?: BarcodeScanMode; className?: string; title?: string; disabled?: boolean;
 }) {
+  const { t } = useTranslation('rollEntry');
+  const title = customTitle ?? t('cam.title');
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   return (

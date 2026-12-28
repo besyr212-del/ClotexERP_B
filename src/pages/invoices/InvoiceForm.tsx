@@ -37,7 +37,8 @@ import {
 } from '../../lib/api/fabricRollsApi';
 import { PartyStatementButton } from '../../components/workspace/PartyStatementPanel';
 import { BulkBarcodeModal } from '../../components/inventory/BulkBarcodeModal';
-import { ROLL_STATUS_REASON, type BulkRules } from '../../lib/bulkBarcode';
+import { type BulkRules } from '../../lib/bulkBarcode';
+import { unavailableReason } from '../../components/inventory/RollEntry';
 import { getRollLengthMeters, isFabricRollStockRow, isRollApplicableToSalesInvoice, isRollAvailableForSale, rollNeedsLengthCompletionFromInvoice } from '../../lib/inventory/rollAvailability';
 import { listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
 import { normalizeItemUnit, resolveRollSaleUnit, unitLabelAr } from '../../lib/saleUnit';
@@ -480,6 +481,7 @@ function focusAndSelect(el: HTMLElement | null) {
 
 export const InvoiceForm = () => {
   const { t } = useTranslation('invoices');
+  const { t: tRoll } = useTranslation('rollEntry');
   const navigate = useNavigate();
   const location = useLocation();
   const { id: routeInvoiceId } = useParams<{ id: string }>();
@@ -2060,16 +2062,16 @@ export const InvoiceForm = () => {
     reject: (roll) => {
       const reserved = reservedElsewhereReason(roll);
       if (reserved) return reserved;
-      if (!isRollApplicableToSalesInvoice(roll)) return ROLL_STATUS_REASON[String(roll.status)] ?? `غير متاح (${roll.status})`;
+      if (!isRollApplicableToSalesInvoice(roll)) return unavailableReason({ ...roll, reservation_no: null }, tRoll);
       if (isMixedFabric) {
         const sale = resolveRollSaleUnit({ itemUnit: roll.item_unit, entryBasis: roll.entry_basis, lengthM: roll.length_m, actualWeightKg: roll.actual_weight_kg, calculatedWeightKg: roll.calculated_weight_kg });
         if (sale.blocked) return sale.warning;
-      } else if (roll.entry_basis === 'WEIGHT' && (invoiceUnitMode !== 'kg' || isYarnMode)) return 'توب مُدخل بالكيلو: غيّر وحدة الفاتورة إلى «كيلو — قماش»';
+      } else if (roll.entry_basis === 'WEIGHT' && (invoiceUnitMode !== 'kg' || isYarnMode)) return tRoll('sale.weightRoll');
       const draftId = String(roll.draft_sales_invoice_id ?? '').trim();
-      if (draftId && draftId !== String(routeInvoiceId ?? '')) return `محجوز في مسودة فاتورة ${roll.draft_sales_invoice_no ?? ''}`.trim();
+      if (draftId && draftId !== String(routeInvoiceId ?? '')) return tRoll('sale.inDraft', { no: roll.draft_sales_invoice_no ?? '' }).trim();
       return null;
     },
-    note: (roll) => (roll.status === 'RESERVED' ? 'محجوز (طلبية)' : rollNeedsLengthCompletionFromInvoice(roll) ? 'الطول يُستكمل في الفاتورة' : ''),
+    note: (roll) => (roll.status === 'RESERVED' ? tRoll('sale.reservedOrder') : rollNeedsLengthCompletionFromInvoice(roll) ? tRoll('sale.lengthLater') : ''),
     alreadyInDocument: (roll) => items.some((line) => incomingStockConflictsWithLine(line, -1, roll as unknown as Record<string, unknown>)),
   };
 
@@ -2113,7 +2115,7 @@ export const InvoiceForm = () => {
     });
     setLatestScannedLineId(stamp + rolls.length - 1);
     setScanMessage(`أُضيف ${rolls.length} توب بالإدخال الجماعي.`);
-    showToast({ type: 'success', message: `أُضيف ${rolls.length} توب إلى الفاتورة (مسودة — راجعها قبل الحفظ).` });
+    showToast({ type: 'success', message: tRoll('bulk.added', { n: rolls.length }) });
     void added;
   };
 
