@@ -84,6 +84,10 @@ test('dispatch slip: item code, manual billable qty (meter/kg), supplier-price s
     // الترحيل لفاتورة: صافي الفاتورة = مجموع الإرسالية في كل طرق التسعير، وكمية السطر = كمية التوب، والأتواب لا تتغير
     {
       const { createPurchaseInvoiceFromDispatchSlip } = await import('./intakeDispatchSlipService.js');
+      const { getPurchaseInvoiceById, updatePurchaseInvoiceConfirmed } = await import('./purchaseInvoiceService.js');
+      const { buildInvoiceFormLineDraftsFromDbLines } = await import('../../../src/lib/invoiceDbMappers.js');
+      // خامة أقدم بالاسم نفسه وكود آخر: يجب ألا تنتقل الأتواب إليها
+      await q("INSERT INTO fabric_items(company_id,internal_code,name,created_at) VALUES ($1,'TWIN','POPLIN STRIPE','2020-01-01')", [co]);
       const user = randomUUID();
       await q("INSERT INTO users(id,company_id,username,password_hash,role) VALUES ($1,$2,'u','x','admin')", [user, co]);
       const kgRoll = async (bc: string, kg: number) => (await q(
@@ -114,10 +118,28 @@ test('dispatch slip: item code, manual billable qty (meter/kg), supplier-price s
         for (const l of invLines) { assert.equal(l.q, l.len); assert.equal(l.unit, c.unit); assert.equal(l.yarn_lot_id, null); }
         assert.equal(Math.round(invLines.reduce((a, l) => a + l.t, 0) * 100) / 100, c.total);
         assert.deepEqual(await q('SELECT id,length_m,actual_weight_kg,status,warehouse_id FROM fabric_rolls WHERE id=ANY($1::uuid[]) ORDER BY id', [c.rolls]), before);
+        // فتح الفاتورة بشاشة التعديل وحفظها بلا تغيير: نفس الأتواب والخامات والإجمالي (الشاشة تبني الأسطر من هذا المحوّل)
+        const items = (await q('SELECT count(*)::int n FROM fabric_items WHERE company_id=$1', [co]))[0].n;
+        const detail = (await getPurchaseInvoiceById(db as never, co, inv.id))!;
+        const drafts = buildInvoiceFormLineDraftsFromDbLines(detail.lines);
+        const formLines = drafts.map((d) => ({
+          fabricRollId: d.internalRollId || null, description: d.materialName, quantity: Number(d.length), unit: d.unit, unitPrice: Number(d.price), lineDiscount: 0, lineTax: 0,
+          ...(d.unit === 'kg' ? { commodityType: 'FABRIC' } : {}), lineTotal: Math.round(Number(d.length) * Number(d.price) * 100) / 100,
+          metadata: { materialName: d.materialName, designCode: d.dsamNumber, colorName: d.colorName, colorCode: d.colorCode, weightKg: Number(d.unit === 'kg' ? d.length : d.weight), note: d.note || undefined },
+        }));
+        const subtotal = Math.round(formLines.reduce((a, l) => a + l.lineTotal, 0) * 100) / 100, discountTotal = Number(detail.header.discount_total);
+        await updatePurchaseInvoiceConfirmed(db as never, co, user, inv.id, { supplierId: sup, warehouseId: wh, currencyCode: 'USD', subtotal, discountTotal, taxTotal: 0, totalAmount: Math.round((subtotal - discountTotal) * 100) / 100, remainingAmount: c.total, invoiceNo: 'x', invoiceDate: '2026-12-09', lines: formLines });
+        assert.deepEqual(await q('SELECT id,length_m,actual_weight_kg,status,warehouse_id FROM fabric_rolls WHERE id=ANY($1::uuid[]) ORDER BY id', [c.rolls]), before, `resave ${i}`);
+        assert.equal((await q('SELECT count(*)::int n FROM fabric_items WHERE company_id=$1', [co]))[0].n, items, `no new material ${i}`);
+        assert.deepEqual((await q('SELECT DISTINCT item_id FROM fabric_rolls WHERE id=ANY($1::uuid[])', [c.rolls])).map((r) => r.item_id), [item]);
+        assert.equal((await q('SELECT total_amount::float t FROM purchase_invoices WHERE id=$1', [inv.id]))[0].t, c.total);
+        assert.deepEqual((await q('SELECT unit, metadata->>\'note\' note FROM purchase_invoice_lines WHERE invoice_id=$1', [inv.id])).map((l) => [l.unit, Boolean(l.note)]), c.rolls.map(() => [c.unit, i === 1 || i >= 3]));
         sumTotals += c.total;
       }
       const [gl] = await q('SELECT sum(l.debit)::float d, sum(l.credit)::float c FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE e.company_id=$1', [co]);
-      assert.equal(Math.round(gl.d * 100), Math.round(sumTotals * 100)); assert.equal(gl.d, gl.c);
+      assert.equal(Math.round((gl.d - gl.c) * 10000), 0);
+      const [net] = await q("SELECT sum(remaining_amount)::float r FROM purchase_invoices WHERE company_id=$1", [co]);
+      assert.equal(Math.round(net.r * 100), Math.round(sumTotals * 100));
     }
     await db.query('ROLLBACK');
   } finally { await db.end(); }

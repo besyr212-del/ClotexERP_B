@@ -165,18 +165,13 @@ export function buildInvoiceFormLineDraftsFromDbLines(lines: Record<string, unkn
     const rollNo = stringFromMeta(meta, ['rollNo', 'rollNumber']) || String(l.roll_lot_no ?? '').trim();
     const supplierBarcode = stringFromMeta(meta, ['supplierBarcode', 'barcode']) || String(l.roll_barcode ?? '').trim();
     const printBarcode = stringFromMeta(meta, ['printBarcode']);
-    const isYarnLine = l.unit === 'kg';
-    const rollId = isYarnLine
-      ? l.yarn_lot_id != null
-        ? String(l.yarn_lot_id).trim()
-        : ''
-      : l.fabric_roll_id != null
-        ? String(l.fabric_roll_id).trim()
-        : '';
+    // سطر الكيلو خيط (دفعة) أو قماش (توب): يُحفظ مرجعه أياً كان، وإلا أنشأ حفظ التعديل توباً جديداً
+    const isKgLine = l.unit === 'kg';
+    const rollId = String((isKgLine ? l.yarn_lot_id ?? l.fabric_roll_id : l.fabric_roll_id) ?? '').trim();
     const lengthM = lineQuantityToDisplayMeters(l);
     const priceNum = numFromDb(l.unit_cost ?? l.unit_price);
     return {
-      unit: isYarnLine ? 'kg' : 'meter',
+      unit: isKgLine ? 'kg' : 'meter',
       orderReferencePrice:optionalNumFromDb(meta.orderReferencePrice)??undefined,
       materialName,
       dsamNumber: stringFromMeta(meta, ['designCode', 'dsamNumber']),

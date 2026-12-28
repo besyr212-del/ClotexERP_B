@@ -1191,6 +1191,8 @@ export const InvoiceForm = () => {
           lengthMeters: item.length,
           weightKg: item.weight,
           pricePerMeter: item.price,
+          // مجموع السطر مقرّباً كما يُحفظ، حتى يطابق الإجمالي المعروض الإجمالي المحفوظ
+          lineTotal: round2(numberValue(item.length) * numberValue(item.price)),
         })),
       ),
     [items],
@@ -2903,6 +2905,7 @@ export const InvoiceForm = () => {
           gsm: Math.max(0, numberValue(item.gsm)),
           rawQrPayload: item.rawQrPayload || undefined,
           rawBarcodePayload: item.rawBarcodePayload || undefined,
+          note: item.note || undefined,
         },
       };
     }));

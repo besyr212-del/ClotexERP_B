@@ -387,7 +387,7 @@ type SlipInvoiceSourceLine = {
 
 /**
  * أسطر فاتورة الشراء من أسطر الإرسالية. كمية السطر هي كمية التوب الفعلية دائماً (المرتجع وتعديل الفاتورة يعتمدان عليها)،
- * وما حُسب عليه السعر (كيلو توب طويل، أو كمية مكتوبة) يُكتب بالوصف ويُشتق سعر الوحدة من إجمالي السطر.
+ * وما حُسب عليه السعر (كيلو توب طويل، أو كمية مكتوبة) يُكتب بملاحظة السطر ويُشتق سعر الوحدة من إجمالي السطر.
  * سعر الوحدة بأربع خانات قد يزيد قروشاً على الإجمالي، فتُطرح الزيادة خصماً ليبقى صافي الفاتورة = مجموع الإرسالية.
  */
 export function slipInvoiceAmounts(rows: SlipInvoiceSourceLine[]) {
@@ -407,12 +407,14 @@ export function slipInvoiceAmounts(rows: SlipInvoiceSourceLine[]) {
       fabricRollId: l.fabric_roll_id,
       fabricItemId: l.item_id,
       warehouseId: l.warehouse_id,
-      description: asPriced && byKg === isKgRoll ? l.item_name : `${l.item_name} (${billed} ${byKg ? 'كغ' : 'م'} × ${price})`,
+      description: l.item_name,
       quantity,
       unit: isKgRoll ? 'kg' as const : 'meter' as const,
       ...(isKgRoll ? { commodityType: 'FABRIC' as const, materialKind: 'FABRIC' as const } : {}),
       unitPrice: asPriced ? price : quantity > 0 ? Math.ceil((net / quantity) * 10000 - 1e-6) / 10000 : 0,
       lineTotal: net,
+      // الوصف اسم الخامة فقط (تعديل الفاتورة يقرأ الخامة منه)، وتفصيل التسعير ملاحظة على السطر
+      metadata: asPriced && byKg === isKgRoll ? {} : { note: `${billed} ${byKg ? 'كغ' : 'م'} × ${price}` },
     };
   });
   const totalAmount = cents(lines.reduce((sum, l) => sum + l.lineTotal, 0));
