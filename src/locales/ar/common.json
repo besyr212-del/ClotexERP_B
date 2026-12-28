@@ -95,5 +95,25 @@
   "dialog.shortcutName": "اسم الاختصار",
   "dialog.shortcutGroup": "المجموعة (اختياري)",
   "rowActions": "إجراءات الصف",
-  "dismissNotice": "إغلاق التنبيه"
+  "dismissNotice": "إغلاق التنبيه",
+
+  "partyLocations.loadFailed": "تعذّر التحميل",
+  "partyLocations.saveFailed": "تعذّر الحفظ",
+  "partyLocations.copyFailed": "تعذّر النسخ",
+  "partyLocations.title": "المواقع",
+  "partyLocations.primary": "رئيسي",
+  "partyLocations.namePlaceholder": "اسم الموقع (المصنع، الورشة، المستودع…)",
+  "partyLocations.urlPlaceholder": "رابط Google Maps",
+  "partyLocations.loading": "جارٍ التحميل…",
+  "partyLocations.empty": "لا توجد مواقع",
+  "partyLocations.open": "فتح",
+  "partyLocations.share": "مشاركة",
+  "partyLocations.edit": "تعديل",
+  "partyLocations.primaryBtn": "رئيسي",
+  "partyLocations.cancel": "إلغاء",
+  "partyLocations.save": "حفظ",
+  "partyLocations.add": "إضافة موقع",
+  "partyLocations.copied": "تم",
+  "partyLocations.copy": "نسخ",
+  "partyLocations.confirm": "إلغاء الموقع «{{name}}»؟ (لا يُحذف من المستندات القديمة)"
 }

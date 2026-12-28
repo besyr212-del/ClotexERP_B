@@ -95,5 +95,25 @@
   "dialog.shortcutName": "Kısayol adı",
   "dialog.shortcutGroup": "Grup (isteğe bağlı)",
   "rowActions": "Satır işlemleri",
-  "dismissNotice": "Bildirimi kapat"
+  "dismissNotice": "Bildirimi kapat",
+
+  "partyLocations.loadFailed": "Yüklenemedi",
+  "partyLocations.saveFailed": "Kaydedilemedi",
+  "partyLocations.copyFailed": "Kopyalanamadı",
+  "partyLocations.title": "Konumlar",
+  "partyLocations.primary": "Ana konum",
+  "partyLocations.namePlaceholder": "Konum adı (fabrika, atölye, depo…)",
+  "partyLocations.urlPlaceholder": "Google Maps bağlantısı",
+  "partyLocations.loading": "Yükleniyor…",
+  "partyLocations.empty": "Konum yok",
+  "partyLocations.open": "Aç",
+  "partyLocations.share": "Paylaş",
+  "partyLocations.edit": "Düzenle",
+  "partyLocations.primaryBtn": "Ana yap",
+  "partyLocations.cancel": "Kaldır",
+  "partyLocations.save": "Kaydet",
+  "partyLocations.add": "Konum ekle",
+  "partyLocations.copied": "Kopyalandı",
+  "partyLocations.copy": "Kopyala",
+  "partyLocations.confirm": "\"{{name}}\" konumu kaldırılsın mı? (Eski belgelerden silinmez)"
 }
