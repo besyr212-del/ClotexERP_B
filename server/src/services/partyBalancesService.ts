@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
-import { CHECK_WAS_CLEARED, CHECK_EVENT_DATE, CHECK_NO_VOUCHER } from './partyStatementService.js';
+import { CHECK_WAS_CLEARED, CHECK_EVENT_DATE, CHECK_EVENT_TS, CHECK_NO_VOUCHER, VOUCHER_FULLY_RETURNED } from './partyStatementService.js';
 import { todayYmd } from '../utils/businessDate.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
@@ -40,50 +40,50 @@ export function ageOpenInvoices(
 }
 
 export const CUSTOMER_LEDGER = `
-  SELECT si.customer_id AS party_id, si.invoice_date AS row_date, 'INVOICE' AS kind, si.currency_code, si.total_amount AS debit, 0::numeric AS credit
+  SELECT si.customer_id AS party_id, si.invoice_date AS row_date, 'INVOICE' AS kind, si.currency_code, si.total_amount AS debit, 0::numeric AS credit, NULL::timestamptz AS row_at
     FROM sales_invoices si WHERE si.company_id=$1 AND si.document_status='CONFIRMED'
   UNION ALL
-  SELECT v.party_id, v.voucher_date, 'RECEIPT', v.currency_code, 0::numeric, v.amount
+  SELECT v.party_id, v.voucher_date, CASE WHEN ${VOUCHER_FULLY_RETURNED('v')} THEN 'RECEIPT_RETURNED' ELSE 'RECEIPT' END, v.currency_code, 0::numeric, v.amount, COALESCE(v.confirmed_at, v.created_at)
     FROM vouchers v WHERE v.company_id=$1 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED'
   UNION ALL
-  SELECT c.party_id, ${CHECK_EVENT_DATE('CLEARED')}, 'CHECK_COLLECTION', c.currency_code, 0::numeric, c.amount
+  SELECT c.party_id, ${CHECK_EVENT_DATE('CLEARED')}, CASE WHEN c.status='RETURNED' THEN 'RECEIPT_RETURNED' ELSE 'CHECK_COLLECTION' END, c.currency_code, 0::numeric, c.amount, ${CHECK_EVENT_TS('CLEARED')}
     FROM checks c
    WHERE c.company_id=$1 AND c.party_type='CUSTOMER' AND c.check_kind='NORMAL' AND c.status IN ('CLEARED','RETURNED') AND ${CHECK_WAS_CLEARED} AND ${CHECK_NO_VOUCHER}
   UNION ALL
-  SELECT COALESCE(c.party_id, v.party_id), ${CHECK_EVENT_DATE('RETURNED')}, 'CHECK_RETURN', c.currency_code, c.amount, 0::numeric
+  SELECT COALESCE(c.party_id, v.party_id), ${CHECK_EVENT_DATE('RETURNED')}, 'CHECK_RETURN', c.currency_code, c.amount, 0::numeric, NULL
     FROM checks c
     LEFT JOIN voucher_lines vl ON vl.check_id = c.id AND vl.company_id = c.company_id
     LEFT JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED'
    WHERE c.company_id=$1 AND c.status='RETURNED' AND c.check_kind='NORMAL'
      AND ((${CHECK_WAS_CLEARED} AND c.party_type='CUSTOMER' AND vl.id IS NULL) OR v.id IS NOT NULL)
   UNION ALL
-  SELECT v.party_id, v.voucher_date, 'PAYMENT', v.currency_code, v.amount, 0::numeric
+  SELECT v.party_id, v.voucher_date, 'PAYMENT', v.currency_code, v.amount, 0::numeric, NULL
     FROM vouchers v WHERE v.company_id=$1 AND v.party_type='CUSTOMER' AND v.voucher_type='PAYMENT' AND v.status='CONFIRMED'
   UNION ALL
-  SELECT r.customer_id, r.return_date, 'RETURN', r.currency_code, 0::numeric, r.total_amount
+  SELECT r.customer_id, r.return_date, 'RETURN', r.currency_code, 0::numeric, r.total_amount, NULL
     FROM return_invoices r WHERE r.company_id=$1 AND r.return_type='SALES_RETURN' AND r.status='CONFIRMED' AND COALESCE(r.settlement_type,'CREDIT_BALANCE') <> 'NO_FINANCIAL_EFFECT'
   UNION ALL
-  SELECT cd.customer_id, cd.discount_date, 'DISCOUNT', cd.currency_code, 0::numeric, cd.amount
+  SELECT cd.customer_id, cd.discount_date, 'DISCOUNT', cd.currency_code, 0::numeric, cd.amount, NULL
     FROM customer_discounts cd WHERE cd.company_id=$1 AND cd.status='CONFIRMED'
   UNION ALL
-  SELECT jl.party_id, je.entry_date, CASE WHEN je.source_type='OPENING' THEN 'OPENING' WHEN jl.credit > 0 AND ${IMPORTED_RECEIPT_COND} THEN 'IMPORTED_RECEIPT' ELSE 'JOURNAL' END, jl.currency_code, jl.debit, jl.credit
+  SELECT jl.party_id, je.entry_date, CASE WHEN je.source_type='OPENING' THEN 'OPENING' WHEN jl.credit > 0 AND ${IMPORTED_RECEIPT_COND} THEN 'IMPORTED_RECEIPT' ELSE 'JOURNAL' END, jl.currency_code, jl.debit, jl.credit, je.created_at
     FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
    WHERE jl.company_id=$1 AND jl.party_type='CUSTOMER' AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM', 'CUSTODY_SETTLEMENT', 'CUSTODY_SETTLEMENT_REVERSAL')`;
 
 export const SUPPLIER_LEDGER = `
-  SELECT pi.supplier_id AS party_id, pi.invoice_date AS row_date, 'INVOICE' AS kind, pi.currency_code, 0::numeric AS debit, pi.total_amount AS credit
+  SELECT pi.supplier_id AS party_id, pi.invoice_date AS row_date, 'INVOICE' AS kind, pi.currency_code, 0::numeric AS debit, pi.total_amount AS credit, NULL::timestamptz AS row_at
     FROM purchase_invoices pi WHERE pi.company_id=$1 AND pi.document_status='CONFIRMED'
   UNION ALL
-  SELECT v.party_id, v.voucher_date, 'PAYMENT', v.currency_code, v.amount, 0::numeric
+  SELECT v.party_id, v.voucher_date, CASE WHEN ${VOUCHER_FULLY_RETURNED('v')} THEN 'PAYMENT_RETURNED' ELSE 'PAYMENT' END, v.currency_code, v.amount, 0::numeric, v.created_at
     FROM vouchers v WHERE v.company_id=$1 AND v.party_type='SUPPLIER' AND v.voucher_type='PAYMENT' AND v.status='CONFIRMED'
   UNION ALL
-  SELECT v.party_id, v.voucher_date, 'RECEIPT', v.currency_code, 0::numeric, v.amount
+  SELECT v.party_id, v.voucher_date, 'RECEIPT', v.currency_code, 0::numeric, v.amount, NULL
     FROM vouchers v WHERE v.company_id=$1 AND v.party_type='SUPPLIER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED'
   UNION ALL
-  SELECT r.supplier_id, r.return_date, 'RETURN', r.currency_code, r.total_amount, 0::numeric
+  SELECT r.supplier_id, r.return_date, 'RETURN', r.currency_code, r.total_amount, 0::numeric, NULL
     FROM return_invoices r WHERE r.company_id=$1 AND r.return_type='PURCHASE_RETURN' AND r.status='CONFIRMED' AND COALESCE(r.settlement_type,'CREDIT_BALANCE') <> 'NO_FINANCIAL_EFFECT'
   UNION ALL
-  SELECT jl.party_id, je.entry_date, 'JOURNAL', jl.currency_code, jl.debit, jl.credit
+  SELECT jl.party_id, je.entry_date, 'JOURNAL', jl.currency_code, jl.debit, jl.credit, NULL
     FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
    WHERE jl.company_id=$1 AND jl.party_type='SUPPLIER' AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM', 'CUSTODY_SETTLEMENT', 'CUSTODY_SETTLEMENT_REVERSAL', 'EXTERNAL_JOB_FEE', 'EXTERNAL_JOB_FEE_REVERSAL', 'EXTERNAL_JOB_FEE_ADJUSTMENT', 'EXTERNAL_COMPENSATION', 'EXTERNAL_COMPENSATION_REVERSAL', 'CHECK_RETURN')`;
 
@@ -176,7 +176,7 @@ export async function getPartyBalances(
   const ledgerRows = (await db.query<{ party_id: string; currency_code: string; d: string; c: string; last_op: string | null; last_pay: string | null; last_pay_amt: string | null }>(
     `SELECT party_id, currency_code, COALESCE(SUM(debit),0) AS d, COALESCE(SUM(credit),0) AS c,
             MAX(row_date)::text AS last_op, MAX(row_date) FILTER (WHERE kind IN ${paymentKinds})::text AS last_pay,
-            (array_agg(GREATEST(credit, debit) ORDER BY row_date DESC) FILTER (WHERE kind IN ${paymentKinds}))[1]::text AS last_pay_amt
+            (array_agg(GREATEST(credit, debit) ORDER BY row_date DESC, row_at DESC NULLS LAST) FILTER (WHERE kind IN ${paymentKinds}))[1]::text AS last_pay_amt
        FROM (${ledger}) l WHERE party_id IS NOT NULL GROUP BY party_id, currency_code`, [companyId])).rows;
 
   // كل شيك مرة واحدة (DISTINCT ON) حتى لو تكرر ربطه بسندات؛ التصنيف حسب حالته الحالية.

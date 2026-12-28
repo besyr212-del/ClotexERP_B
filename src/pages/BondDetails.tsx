@@ -33,12 +33,13 @@ function statusLabel(t: ReturnType<typeof useTranslation>['t'], status: string) 
   return status;
 }
 
-export const BondDetails = () => {
+/** voucherId/onClose: معروض داخل درج فوق شاشة أخرى. */
+export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClose?: () => void } = {}) => {
   const { t } = useTranslation('bondDetails');
   const { showToast } = useToast();
   const navigate = useNavigate();
   const params = useParams();
-  const id = String(params.id ?? '');
+  const id = String(voucherId ?? params.id ?? '');
   const [auditOpen, setAuditOpen] = useState(false);
 
   const [bond, setBond] = useState<VoucherRow | null>(null);
@@ -126,14 +127,14 @@ export const BondDetails = () => {
           <h2 className="text-2xl font-bold text-slate-900">{t('page.title')}</h2>
           <p className="text-slate-500 mt-1">{t('page.subtitle')}</p>
         </div>
-        <button
+        {!onClose && <button
           type="button"
           onClick={() => navigate('/bonds/records')}
           className="bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition shadow-sm font-medium"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>{t('page.backToRecords')}</span>
-        </button>
+        </button>}
       </div>
 
       {error && <div className="rounded-lg border border-rose-200 bg-rose-50 text-rose-800 px-4 py-3 text-sm">{error}</div>}
@@ -318,7 +319,8 @@ export const BondDetails = () => {
         voucher={bond}
         onClose={() => setPrintModalOpen(false)}
       />
-      {auditOpen ? <AuditTrailModal title={bond.voucher_no} path={`/api/vouchers/${id}/audit`} onClose={() => setAuditOpen(false)} /> : null}
+      {auditOpen ? <AuditTrailModal title={bond.voucher_no} path={`/api/vouchers/${id}/audit`} onClose={() => setAuditOpen(false)} /> : null}
+
     </div>
   );
 };

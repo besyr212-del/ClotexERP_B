@@ -9,6 +9,8 @@ import { documentFooterStyles, renderDocumentFooterHtml } from './printing/rende
 import { VOUCHER_A5_PDF_EXPORT_CSS, A5_CAPTURE_WIDTH_PX, prepareVoucherDocumentForCanvas } from './printing/renderVoucherA5';
 import i18n from '../i18n/config';
 import { AR_INVOICE_STATEMENT, arAccountingCreditSide, arAccountingDebitSide } from './i18n/arTerminology';
+import { balanceSideLabel } from './statements/balanceSide';
+import { statementTypeLabel } from './statements/rowLabel';
 import { roundMoney2 } from './statements/moneyRound';
 import type { ServiceInvoiceDetail } from './api/partyStatementsApi';
 import { buildServiceDetailGroups, pricingUnitLabel, summarizeServiceInvoices, type StatementViewMode } from './supplierStatementServiceDetail';
@@ -460,15 +462,15 @@ function renderAccountStatementHtml(options: {
   /** كشف المورد: فواتير المصنعية المرحّلة بتفاصيلها (نفس بيانات الشاشة) + وضع العرض المختار. */
   serviceInvoices?: ServiceInvoiceDetail[];
   viewMode?: StatementViewMode;
+  /** بلا أي مبلغ: لا أسعار ولا مدين/دائن/رصيد ولا بيان حر قد يحمل مبلغاً. */
+  hideAmounts?: boolean;
+  /** يحدّد جهة الرصيد (مدين/دائن) واتجاه الرصيد التراكمي. */
+  partyKind: 'customer' | 'supplier';
 }) {
-  console.log('[pdfRender] renderAccountStatementHtml called:', {
-    rows: options.rows.length,
-    saleInvoices: options.saleInvoices?.length ?? 0,
-    mapSourceIdKeys: Object.keys(options.invoiceDetailsBySourceId ?? {}).length,
-    mapDocNoKeys: Object.keys(options.invoiceDetailsByDocumentNo ?? {}).length,
-    salesRows: options.rows.filter(r => r.sourceType === 'SALES_INVOICE' || r.type === 'SALES_INVOICE').length,
-  });
-
+  const hide = options.hideAmounts === true;
+  /** جزء مالي من المستند: يختفي كاملاً عند إخفاء المبالغ. */
+  const money = (html: string) => (hide ? '' : html);
+  const columnCount = hide ? 6 : 11;
   // ── Helpers ──────────────────────────────────────────────────────────────
   const fmt = (n: number) =>
     Number.isFinite(n) ? roundMoney2(n).toLocaleString(arLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00';
@@ -493,6 +495,9 @@ function renderAccountStatementHtml(options: {
   let totalFabricLength = 0;
   let totalFabricRolls = 0;
 
+  /** الرصيد بقيمته المطلقة وجهته بالكلمات؛ وdata-value يبقيه رقماً بإشارته في Excel. */
+  const balanceText = (n: number) => `${fmt(Math.abs(n))} <span style="font-size:8px;font-weight:600;">${safeText(balanceSideLabel(options.partyKind, n))}</span>`;
+  const balanceTd = (n: number, extra: string) => td(balanceText(n), extra).replace('<td ', `<td data-value="${roundMoney2(n)}" `);
   const td = (content: string, extra = '') =>
     `<td style="padding:7px 6px;border:1px solid #e5e7eb;text-align:center;font-size:10px;vertical-align:middle;color:#000000;${extra}">${content}</td>`;
 
@@ -515,7 +520,7 @@ function renderAccountStatementHtml(options: {
     const rowEmphasis = emphasize ? `color:${RED};font-weight:800;` : '';
     const detailCell = cols.fabric
       ? safeText(cols.fabric.fabricName)
-      : cols.detailText
+      : cols.detailText && !hide
         ? safeText(cols.detailText)
         : DASH;
     return `<tr style="background:${evBg};${emphasize ? `color:${RED};` : ''}">
@@ -525,11 +530,13 @@ function renderAccountStatementHtml(options: {
     ${td(detailCell, rowEmphasis)}
     ${td(cols.fabric ? cols.fabric.rollsCount.toLocaleString(arLocale()) : DASH, rowEmphasis)}
     ${td(cols.fabric ? (cols.fabric.quantityLabel ?? `${fmt(cols.fabric.totalQuantity)}${cols.fabric.unit === 'kg' ? ' كغ' : ''}`) : DASH, rowEmphasis)}
-    ${td(cols.fabric ? (cols.fabric.quantityLabel ? DASH : `${fmt(cols.fabric.unitPrice)}${cols.fabric.unit === 'kg' ? ' / كغ' : ''} <span style="font-size:8px;color:#64748b;">${safeText(cols.currency || options.currency)}</span>`) : DASH, rowEmphasis)}
-    ${td(cols.fabric ? `${safeText(cols.currency || options.currency)} ${fmt(cols.fabric.totalAmount)}` : DASH, `font-weight:600;${rowEmphasis}`)}
-    ${td(cols.debit != null && cols.debit > 0 ? fmt(cols.debit) : DASH, emphasize ? rowEmphasis : `color:${GREEN};font-weight:700;`)}
-    ${td(cols.credit != null && cols.credit > 0 ? fmt(cols.credit) : DASH, emphasize ? rowEmphasis : `color:${RED};font-weight:700;`)}
-    ${td(cols.balance != null ? `${cols.balance < -0.004 ? '-' : ''}${fmt(Math.abs(cols.balance))}` : DASH, emphasize ? rowEmphasis : `color:${BLUE};font-weight:700;direction:ltr;`)}
+    ${money([
+      td(cols.fabric ? (cols.fabric.quantityLabel ? DASH : `${fmt(cols.fabric.unitPrice)}${cols.fabric.unit === 'kg' ? ' / كغ' : ''} <span style="font-size:8px;color:#64748b;">${safeText(cols.currency || options.currency)}</span>`) : DASH, rowEmphasis),
+      td(cols.fabric ? `${safeText(cols.currency || options.currency)} ${fmt(cols.fabric.totalAmount)}` : DASH, `font-weight:600;${rowEmphasis}`),
+      td(cols.debit != null && cols.debit > 0 ? fmt(cols.debit) : DASH, emphasize ? rowEmphasis : `color:${GREEN};font-weight:700;`),
+      td(cols.credit != null && cols.credit > 0 ? fmt(cols.credit) : DASH, emphasize ? rowEmphasis : `color:${RED};font-weight:700;`),
+      cols.balance != null ? balanceTd(cols.balance, emphasize ? rowEmphasis : `color:${BLUE};font-weight:700;`) : td(DASH, rowEmphasis),
+    ].join(''))}
   </tr>`;
   };
 
@@ -537,7 +544,7 @@ function renderAccountStatementHtml(options: {
   const bodyHtml = (() => {
     if (options.rows.length === 0) {
       return `<tr>
-        <td colspan="11" style="padding:20px;text-align:center;color:#64748b;border:1px solid #e2e8f0;">
+        <td colspan="${columnCount}" style="padding:20px;text-align:center;color:#64748b;border:1px solid #e2e8f0;">
           ${t('accountStatement.noMovementsInPeriod')}
         </td>
       </tr>`;
@@ -549,6 +556,7 @@ function renderAccountStatementHtml(options: {
       saleInvoices: options.saleInvoices,
       invoiceDetailsBySourceId: options.invoiceDetailsBySourceId,
       invoiceDetailsByDocumentNo: options.invoiceDetailsByDocumentNo,
+      creditPositive: options.partyKind === 'supplier',
     });
 
     const parts: string[] = [];
@@ -567,8 +575,8 @@ function renderAccountStatementHtml(options: {
         small(`مرجع المورد: ${safeText(inv.supplierInvoiceNo)}`),
         info.papers.filter((p) => p !== inv.supplierInvoiceNo).length ? small(`مصبغة: ${safeText(info.papers.filter((p) => p !== inv.supplierInvoiceNo).join('، '))}`) : '',
         small(`قيد: ${safeText(row.documentNo)}`),
-        (inv.revisionNo ?? 0) > 0 ? small(`<b>معدّلة × ${inv.revisionNo}</b> — القيمة الحالية ${cur} ${fmt(inv.total)}${options.viewMode === 'detail' ? ' (التسويات سطور مستقلة أدناه)' : ''}`) : '',
-        (inv.laterAdjustments ?? 0) !== 0 ? small(`تسويات لاحقة بعد نهاية الفترة (${fmt(inv.laterAdjustments!)}) غير محتسبة هنا`) : '',
+        (inv.revisionNo ?? 0) > 0 ? small(hide ? `<b>معدّلة × ${inv.revisionNo}</b>` : `<b>معدّلة × ${inv.revisionNo}</b> — القيمة الحالية ${cur} ${fmt(inv.total)}${options.viewMode === 'detail' ? ' (التسويات سطور مستقلة أدناه)' : ''}`) : '',
+        !hide && (inv.laterAdjustments ?? 0) !== 0 ? small(`تسويات لاحقة بعد نهاية الفترة (${fmt(inv.laterAdjustments!)}) غير محتسبة هنا`) : '',
       ].join('');
       const fabricCell = (info.fabrics.length ? safeText(info.fabrics.join('، ')) : DASH) + (info.designs.length ? small(`دسان: ${safeText(info.designs.join('، '))}`) : '');
       const priceCell = info.singlePrice != null ? `${fmt(info.singlePrice)} <span style="font-size:8px;color:#64748b;">${cur}</span>` : 'متعدد';
@@ -577,15 +585,17 @@ function renderAccountStatementHtml(options: {
       const html: string[] = [`<tr style="background:${evBg};">
         ${td(safeText(row.date), 'white-space:nowrap;')}
         ${td(refs, 'font-family:monospace;font-size:9.5px;')}
-        ${td(safeText(row.typeLabel))}
+        ${td(safeText(statementTypeLabel(row.typeLabel, hide)))}
         ${td(fabricCell)}
         ${td(info.rolls > 0 ? info.rolls.toLocaleString(arLocale()) : DASH)}
         ${td(info.meters > 0 ? fmt(info.meters) : DASH)}
-        ${td(priceCell)}
-        ${td(`${cur} ${fmt(inv.subtotal)}`, 'font-weight:600;')}
-        ${td(row.debit > 0 ? fmt(row.debit) : DASH, `color:${GREEN};font-weight:700;`)}
-        ${td(row.credit > 0 ? fmt(row.credit) : DASH, `color:${RED};font-weight:700;`)}
-        ${td(`${row.balance < -0.004 ? '-' : ''}${fmt(Math.abs(row.balance))}`, `color:${BLUE};font-weight:700;direction:ltr;`)}
+        ${money([
+          td(priceCell),
+          td(`${cur} ${fmt(inv.subtotal)}`, 'font-weight:600;'),
+          td(row.debit > 0 ? fmt(row.debit) : DASH, `color:${GREEN};font-weight:700;`),
+          td(row.credit > 0 ? fmt(row.credit) : DASH, `color:${RED};font-weight:700;`),
+          balanceTd(row.balance, `color:${BLUE};font-weight:700;`),
+        ].join(''))}
       </tr>`];
       if (options.viewMode === 'detail') {
         for (const l of inv.lines) {
@@ -598,13 +608,15 @@ function renderAccountStatementHtml(options: {
             ${td(desc, 'text-align:right;')}
             ${td(l.rolls > 0 ? l.rolls.toLocaleString(arLocale()) : DASH)}
             ${td(`${fmt(l.qty)} ${pricingUnitLabel(l.pricingUnit)}`)}
-            ${td(`${fmt(l.unitPrice)} <span style="font-size:8px;color:#64748b;">${lc}</span>`)}
-            ${td(`${lc} ${fmt(l.total)}`, 'font-weight:600;')}
-            ${td(DASH)}${td(DASH)}${td(DASH)}
+            ${money([
+              td(`${fmt(l.unitPrice)} <span style="font-size:8px;color:#64748b;">${lc}</span>`),
+              td(`${lc} ${fmt(l.total)}`, 'font-weight:600;'),
+              td(DASH), td(DASH), td(DASH),
+            ].join(''))}
           </tr>`);
         }
       }
-      if (inv.discountAmount > 0 || inv.taxAmount > 0) {
+      if (!hide && (inv.discountAmount > 0 || inv.taxAmount > 0)) {
         html.push(`<tr style="background:#f1f5f9;"><td colspan="11" style="padding:5px 8px;border:1px solid #e5e7eb;font-size:9.5px;text-align:right;">
           إجمالي المصنعية: <b>${cur} ${fmt(inv.subtotal)}</b>
           ${inv.discountAmount > 0 ? ` — الحسم: <b>${fmt(inv.discountAmount)}</b>` : ''}
@@ -635,7 +647,7 @@ function renderAccountStatementHtml(options: {
         renderDataRow(evBg, {
           date: safeText(row.date),
           docNo: safeText(row.documentNo),
-          typeLabel: safeText(row.typeLabel),
+          typeLabel: safeText(statementTypeLabel(row.typeLabel, hide)),
           detailText: row.detailText ? safeText(row.detailText) : undefined,
           fabric: row.fabric,
           currency: row.currency,
@@ -652,10 +664,10 @@ function renderAccountStatementHtml(options: {
         ['عدد فواتير المصنعية', svcSum.invoiceCount.toLocaleString(arLocale())],
         ['إجمالي الأتواب الفعلية', svcSum.rolls.toLocaleString(arLocale())],
         ['إجمالي الأمتار الفعلية', fmt(svcSum.meters)],
-        ['إجمالي المصنعيات', `${sc} ${fmt(svcSum.subtotal)}`],
-        ...(svcSum.discount > 0 ? [['الحسم', `${sc} ${fmt(svcSum.discount)}`] as [string, string]] : []),
-        ...(svcSum.tax > 0 ? [['الضريبة', `${sc} ${fmt(svcSum.tax)}`] as [string, string]] : []),
-        ...(svcSum.discount > 0 || svcSum.tax > 0 ? [['صافي المصنعيات', `${sc} ${fmt(svcSum.net)}`] as [string, string]] : []),
+        ...(hide ? [] : [['إجمالي المصنعيات', `${sc} ${fmt(svcSum.subtotal)}`] as [string, string]]),
+        ...(!hide && svcSum.discount > 0 ? [['الحسم', `${sc} ${fmt(svcSum.discount)}`] as [string, string]] : []),
+        ...(!hide && svcSum.tax > 0 ? [['الضريبة', `${sc} ${fmt(svcSum.tax)}`] as [string, string]] : []),
+        ...(!hide && (svcSum.discount > 0 || svcSum.tax > 0) ? [['صافي المصنعيات', `${sc} ${fmt(svcSum.net)}`] as [string, string]] : []),
       ];
       const groups = options.viewMode === 'detail' ? buildServiceDetailGroups(Array.from(svcRowInfo.values()).map((r) => r.invoice)) : [];
       svcSectionHtml = `
@@ -669,10 +681,10 @@ function renderAccountStatementHtml(options: {
     ${groups.length ? `
     <div style="font-size:11px;font-weight:800;color:${NAVY};margin:10px 0 4px;">تفصيل المصنعيات حسب الخامة والدسان واللون والخدمة</div>
     <table style="width:100%;border-collapse:collapse;font-size:10px;">
-      <thead><tr style="background:#e2e8f0;">${['الخامة', 'الدسان', 'اللون', 'الأتواب (فعلي)', 'الأمتار (فعلي)', 'الخدمة', 'الكمية المحتسبة', 'الإجمالي'].map((h) => `<th style="padding:6px 4px;border:1px solid #64748b;font-size:9.5px;color:#000;">${h}</th>`).join('')}</tr></thead>
+      <thead><tr style="background:#e2e8f0;">${['الخامة', 'الدسان', 'اللون', 'الأتواب (فعلي)', 'الأمتار (فعلي)', 'الخدمة', 'الكمية المحتسبة', ...(hide ? [] : ['الإجمالي'])].map((h) => `<th style="padding:6px 4px;border:1px solid #64748b;font-size:9.5px;color:#000;">${h}</th>`).join('')}</tr></thead>
       <tbody>${groups.map((g) => g.services.map((sv, i) => `<tr>
         ${i === 0 ? `${td(safeText(g.fabric), `font-weight:700;`).replace('<td ', `<td rowspan="${g.services.length}" `)}${td(safeText(g.design) || DASH).replace('<td ', `<td rowspan="${g.services.length}" `)}${td(safeText(g.colors) || DASH).replace('<td ', `<td rowspan="${g.services.length}" `)}${td(g.rolls.toLocaleString(arLocale())).replace('<td ', `<td rowspan="${g.services.length}" `)}${td(fmt(g.meters)).replace('<td ', `<td rowspan="${g.services.length}" `)}` : ''}
-        ${td(safeText(sv.service), 'font-weight:700;')}${td(`${fmt(sv.qty)} ${safeText(sv.unit)}`)}${td(`${safeText(sv.currency)} ${fmt(sv.total)}`, 'font-weight:600;')}
+        ${td(safeText(sv.service), 'font-weight:700;')}${td(`${fmt(sv.qty)} ${safeText(sv.unit)}`)}${money(td(`${safeText(sv.currency)} ${fmt(sv.total)}`, 'font-weight:600;'))}
       </tr>`).join('')).join('')}</tbody>
     </table>` : ''}
   </div>`;
@@ -855,11 +867,11 @@ function renderAccountStatementHtml(options: {
   </div>
 
   <!-- ══ SUMMARY CARDS ═══════════════════════════════════════════ -->
-  <div class="cards">
+  ${money(`<div class="cards">
     <div class="card card-navy">
       <div class="card-icon">&#128179;</div>
       <div class="card-label">${t('accountStatement.openingBalance')}</div>
-      <div class="card-amount">${safeText(options.currency)} ${fmt(options.openingBalance)}</div>
+      <div class="card-amount">${safeText(options.currency)} ${balanceText(options.openingBalance)}</div>
     </div>
     <div class="card card-green">
       <div class="card-icon" style="color:${GREEN};">&#8595;</div>
@@ -878,7 +890,7 @@ function renderAccountStatementHtml(options: {
     </div>
   </div>
 
-  ${options.currencyStripsHtml ?? ''}
+  ${options.currencyStripsHtml ?? ''}`)}
 
   <!-- ══ TABLE ════════════════════════════════════════════════════ -->
   <table>
@@ -889,11 +901,11 @@ function renderAccountStatementHtml(options: {
       <col style="width:9%">  <!-- الخامة -->
       <col style="width:5%">  <!-- عدد -->
       <col style="width:6%">  <!-- إجمالي الأطوال -->
-      <col style="width:6%">  <!-- السعر -->
+      ${money(`<col style="width:6%">  <!-- السعر -->
       <col style="width:10%"> <!-- إجمالي المبلغ -->
       <col style="width:9%">  <!-- مدين -->
       <col style="width:9%">  <!-- دائن -->
-      <col style="width:10%"> <!-- الرصيد -->
+      <col style="width:10%"> <!-- الرصيد -->`)}
     </colgroup>
     <thead>
       <tr>
@@ -903,11 +915,11 @@ function renderAccountStatementHtml(options: {
         <th>${t('accountStatement.colMaterial')}</th>
         <th>${i18n.t('accountStatement.colRollsCount', { ns: 'terminology' })}</th>
         <th>${i18n.t('accountStatement.colTotalLengths', { ns: 'terminology' })}</th>
-        <th>${i18n.t('accountStatement.colPrice', { ns: 'terminology' })}</th>
+        ${money(`<th>${i18n.t('accountStatement.colPrice', { ns: 'terminology' })}</th>
         <th>${t('accountStatement.colTotalAmount')}</th>
         <th class="th-green">${i18n.t('accountStatement.colDebit', { ns: 'terminology', currency: safeText(String(options.currency || '').trim() || options.rows.find((r) => String(r.currency || '').trim())?.currency?.trim() || 'USD') })}</th>
         <th class="th-red">${i18n.t('accountStatement.colCredit', { ns: 'terminology', currency: safeText(String(options.currency || '').trim() || options.rows.find((r) => String(r.currency || '').trim())?.currency?.trim() || 'USD') })}</th>
-        <th class="th-blue">${i18n.t('accountStatement.colBalance', { ns: 'terminology', currency: safeText(String(options.currency || '').trim() || options.rows.find((r) => String(r.currency || '').trim())?.currency?.trim() || 'USD') })}</th>
+        <th class="th-blue">${i18n.t('accountStatement.colBalance', { ns: 'terminology', currency: safeText(String(options.currency || '').trim() || options.rows.find((r) => String(r.currency || '').trim())?.currency?.trim() || 'USD') })}</th>`)}
       </tr>
     </thead>
     <tbody>
@@ -918,7 +930,7 @@ function renderAccountStatementHtml(options: {
         <td colspan="4" style="text-align:right;padding-right:10px;">${AR_INVOICE_STATEMENT.total}</td>
         <td>${totalFabricRolls > 0 ? totalFabricRolls.toLocaleString(arLocale()) : DASH}</td>
         <td class="tf-green">${fmt(totalFabricLength)}</td>
-        <td></td>
+        ${money(`<td></td>
         <td class="tf-green">${
           fabricTotalsByCurrency.size === 0
             ? DASH
@@ -928,7 +940,7 @@ function renderAccountStatementHtml(options: {
         }</td>
         <td class="tf-green">${fmt(options.totals.debit)}</td>
         <td class="tf-red">${fmt(options.totals.credit)}</td>
-        <td class="tf-blue">${fmt(options.closingAmount)}</td>
+        <td class="tf-blue" data-value="${roundMoney2(options.totals.closingBalance)}">${balanceText(options.totals.closingBalance)}</td>`)}
       </tr>
     </tfoot>
   </table>
@@ -994,10 +1006,12 @@ export function renderCustomerAccountStatementPdfHtml(data: {
   saleInvoices?: Invoice[];
   /** TASK 010: قسم شرائط العملات (HTML جاهز) — يظهر بعد بطاقات الملخص إن وُجد. */
   currencyStripsHtml?: string;
+  hideAmounts?: boolean;
 }) {
   const closing = data.totals.closingBalance;
   const closingLabel = closing >= 0 ? arAccountingDebitSide() : arAccountingCreditSide();
   return renderAccountStatementHtml({
+    partyKind: 'customer',
     title: t('accountStatement.customerAccountStatement'),
     subtitle: BRAND.descriptionAr,
     partyLabel: t('fabricStatement.customerLabel'),
@@ -1015,6 +1029,7 @@ export function renderCustomerAccountStatementPdfHtml(data: {
     invoiceDetailsByDocumentNo: data.invoiceDetailsByDocumentNo,
     saleInvoices: data.saleInvoices,
     currencyStripsHtml: data.currencyStripsHtml,
+    hideAmounts: data.hideAmounts,
   });
 }
 
@@ -1032,10 +1047,12 @@ export function renderSupplierAccountStatementPdfHtml(data: {
   viewMode?: StatementViewMode;
   /** N-0244: عملة الكشف الفعلية (كشف بلا حركات بالفترة لا يُفترض دولاراً). */
   currency?: string;
+  hideAmounts?: boolean;
 }) {
   const closing = data.totals.closingBalance;
   const closingLabel = closing >= 0 ? t('accountStatement.creditToSupplier') : t('accountStatement.debitToUs');
   return renderAccountStatementHtml({
+    partyKind: 'supplier',
     serviceInvoices: data.serviceInvoices,
     viewMode: data.viewMode,
     title: `${t('accountStatement.supplierAccountStatementWithMovements')}${data.viewMode === 'detail' ? ' — عرض تفصيلي' : ''}`,
@@ -1052,6 +1069,7 @@ export function renderSupplierAccountStatementPdfHtml(data: {
     closingAmount: Math.abs(closing),
     currency: data.currency ?? data.rows[0]?.currency ?? 'USD',
     currencyStripsHtml: data.currencyStripsHtml,
+    hideAmounts: data.hideAmounts,
   });
 }
 

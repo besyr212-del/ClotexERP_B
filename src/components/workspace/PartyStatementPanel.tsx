@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { ExternalLink, FileText, Loader2 } from 'lucide-react';
 import { getCustomerStatementByCurrency, getSupplierStatementByCurrency, type PartyStatementByCurrencyEntry, type PartyStatementRow } from '../../lib/api/partyStatementsApi';
 import { ApiRequestError } from '../../lib/api/client';
+import { balanceSideLabel } from '../../lib/statements/balanceSide';
+import { statementTypeLabel } from '../../lib/statements/rowLabel';
 import { routeForSource } from '../../lib/docRoutes';
 import { useLiveRefresh } from '../../lib/liveSync';
 import { canAccessRoute } from '../../lib/permissionNav';
@@ -107,7 +109,7 @@ export const PartyStatementPanel = ({ side, partyId, onLeave }: { side: PartySid
               <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 border-t border-[#EFEDF4] pt-2 text-[13px] [&_dd]:font-bold [&_dd]:text-[#242333] [&_dt]:text-[#68657A]">
                 <div className="flex justify-between gap-2"><dt>{t('st.debit')}</dt><dd><Money value={entry.totals.debit} /></dd></div>
                 <div className="flex justify-between gap-2"><dt>{t('st.credit')}</dt><dd><Money value={entry.totals.credit} /></dd></div>
-                {Math.abs(entry.openingBalance) >= 0.005 && <div className="flex justify-between gap-2"><dt>{t('st.opening')}</dt><dd><bdi dir="ltr">{entry.openingBalance < 0 && '-'}{fmt(entry.openingBalance)}</bdi></dd></div>}
+                {Math.abs(entry.openingBalance) >= 0.005 && <div className="flex justify-between gap-2"><dt>{t('st.opening')}</dt><dd><bdi dir="ltr">{fmt(entry.openingBalance)}</bdi> {balanceSideLabel(side, entry.openingBalance)}</dd></div>}
                 {checks > 0 && <div className="flex justify-between gap-2"><dt>{t('st.checks')}</dt><dd className="!text-amber-700"><Money value={checks} /></dd></div>}
               </dl>
             </section>
@@ -119,12 +121,12 @@ export const PartyStatementPanel = ({ side, partyId, onLeave }: { side: PartySid
                   const body = (
                     <>
                       <span className="min-w-0">
-                        <span className="block text-[14px] font-bold text-[#242333]">{row.typeLabel}</span>
+                        <span className="block text-[14px] font-bold text-[#242333]">{statementTypeLabel(row.typeLabel)}</span>
                         <span className="block break-words text-[12.5px] text-[#68657A]"><bdi dir="ltr">{row.date.slice(0, 10)}</bdi>{row.documentNo && <> · <bdi dir="ltr" className={path ? 'font-bold text-[#54349A]' : ''}>{row.documentNo}</bdi></>}</span>
                       </span>
                       <span className="shrink-0 text-end">
                         <span className={`block text-[14px] font-bold ${(row.debit > 0) === (side === 'customer') ? 'text-rose-700' : 'text-emerald-700'}`}><span className="text-[12px] font-semibold">{t(row.debit > 0 ? 'st.rowDebit' : 'st.rowCredit')}</span> <Money value={row.debit > 0 ? row.debit : row.credit} /></span>
-                        <span className="block text-[12.5px] text-[#68657A]">{t('st.rowBalance')} <bdi dir="ltr" className="tabular-nums">{row.balance < -0.004 && '-'}{fmt(row.balance)}</bdi></span>
+                        <span className="block text-[12.5px] text-[#68657A]">{t('st.rowBalance')} <bdi dir="ltr" className="tabular-nums">{fmt(row.balance)}</bdi> {balanceSideLabel(side, row.balance)}</span>
                       </span>
                     </>
                   );

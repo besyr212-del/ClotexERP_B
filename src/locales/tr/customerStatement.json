@@ -61,7 +61,7 @@
   "balanceCards.receiptsPaymentsNet": "Tahsilat {{receipts}} — Ödeme {{payments}} — Net {{net}}",
   "balanceCards.balanceAfterVouchers": "Makbuzlar Sonrası Bakiye (tahmini)",
   "balanceCards.loadingVouchers": "Makbuzlar yükleniyor…",
-  "summary.title": "📊 Ekstre Özeti",
+  "summary.title": "Ekstre Özeti",
   "summary.totalDebit": "Toplam Borç",
   "summary.invoicesDuesSuffix": "{{currency}} — faturalar ve alacaklar",
   "summary.totalCredit": "Toplam Alacak",

@@ -66,14 +66,16 @@ type InvoiceListEntry = {
   invoiceType: 'sale' | 'purchase';
 };
 
-export const InvoiceStatement = () => {
+/** invoiceId/onClose: معروضة داخل درج فوق شاشة أخرى، فلا سهم رجوع (الدرج له زر إغلاقه). */
+export const InvoiceStatement = ({ invoiceId, onClose, startWithoutAmounts = false }: { invoiceId?: string; onClose?: () => void; startWithoutAmounts?: boolean }) => {
   const { t } = useTranslation('invoiceStatement');
-  const { id } = useParams();
+  const { id: routeId } = useParams();
+  const id = invoiceId ?? routeId;
   const navigate = useNavigate();
   const { invoices, customers, suppliers } = useStore();
   const { showToast } = useToast();
   const [searchId, setSearchId] = useState(lastInvoiceStatementSearchTerm);
-  const [amountsHidden, setAmountsHidden] = useState(false);
+  const [amountsHidden, setAmountsHidden] = useState(startWithoutAmounts);
   const [me, setMe] = useState<AuthUser | null>(null);
   useEffect(() => { void fetchMe().then(setMe).catch(() => setMe(null)); }, []);
   const [apiInvoice, setApiInvoice] = useState<Invoice | null>(null);
@@ -630,7 +632,7 @@ export const InvoiceStatement = () => {
     return (
       <div className="max-w-7xl mx-auto p-6 text-center">
         <h2 className="text-2xl font-bold text-slate-800">{t('notFound.title')}</h2>
-        <button onClick={() => navigate(-1)} className="mt-4 text-indigo-600 hover:underline">{t('notFound.back')}</button>
+        <button onClick={() => (onClose ? onClose() : navigate(-1))} className="mt-4 text-indigo-600 hover:underline">{t('notFound.back')}</button>
       </div>
     );
   }
@@ -663,9 +665,9 @@ export const InvoiceStatement = () => {
         onExported={() => setPreviewOpen(false)}
       />
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" onClick={() => navigate(-1)} aria-label={t('notFound.back')} className="shrink-0 rounded-[9px] border border-[#E5E3EB] bg-white p-2.5 text-[#68657A] transition hover:bg-[#F8F8FA]">
+        {!onClose && <button type="button" onClick={() => navigate(-1)} aria-label={t('notFound.back')} className="shrink-0 rounded-[9px] border border-[#E5E3EB] bg-white p-2.5 text-[#68657A] transition hover:bg-[#F8F8FA]">
           <ArrowRight className="h-5 w-5 ltr:rotate-180" />
-        </button>
+        </button>}
         <div className="min-w-0 flex-1">
           <h2 className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xl font-bold leading-tight text-[#242333] sm:text-2xl">
             <span>{t(invoice ? (invoice.type === 'purchase' ? 'view.titlePurchase' : 'view.titleSale') : 'view.title')}</span>
@@ -693,9 +695,9 @@ export const InvoiceStatement = () => {
               items={shareItems}
             />
             {canEdit && <Link to={draftEditPath!} aria-label={t(documentStatus === 'DRAFT' ? 'statusBar.editDraft' : 'statusBar.editInvoice')} className={`${SECONDARY_BTN} flex-1 lg:flex-none`}><Pencil className="h-4 w-4" /> {t('view.edit')}</Link>}
-            <button type="button" data-testid="statement-pick" onClick={() => setPickerOpen(true)} aria-label={t('picker.open')} title={t('picker.open')} className={`${SECONDARY_BTN} ${canEdit ? '' : 'flex-1 lg:flex-none'}`}>
+            {!onClose && <button type="button" data-testid="statement-pick" onClick={() => setPickerOpen(true)} aria-label={t('picker.open')} title={t('picker.open')} className={`${SECONDARY_BTN} ${canEdit ? '' : 'flex-1 lg:flex-none'}`}>
               <ListFilter className="h-4 w-4" /> <span className={canEdit ? 'hidden sm:inline' : ''}>{t('picker.open')}</span>
-            </button>
+            </button>}
             {moreItems.length > 0 && <RowActionsMenu testId="statement-more" ariaLabel={t('statusBar.actionsLabel')} items={moreItems} />}
           </div>
         )}

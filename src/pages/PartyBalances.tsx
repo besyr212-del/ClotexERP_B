@@ -557,7 +557,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
       me={me}
       onClose={()=>setChequeModalBucket(null)}
       onFilterTableByCheque={bucket=>{
-        const map:Record<ChequeKpiBucket,string>={any:'pending',endorsed:'endorsed',overdue:'overdue',returned:'returned'};
+        const map:Record<ChequeKpiBucket,string>={any:'unc',endorsed:'endorsed',overdue:'overdue',returned:'returned'};
         const val=map[bucket];
         if(val)setScope(val);
       }}

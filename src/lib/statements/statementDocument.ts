@@ -28,6 +28,8 @@ export interface StatementDocRequest {
   currency: string;
   /** للموردين: العرض الحالي/التفصيلي (نفس خيار شاشة الكشف). */
   viewMode?: StatementViewMode;
+  /** نسخة بلا أي مبلغ (المفتاح يختلف فلا يُرسل مرفق بمبالغ بعد إخفائها). */
+  hideAmounts?: boolean;
   /** اسم احتياطي للطرف إن لم يُعِد الخادم الاسم. */
   fallbackName?: string;
 }
@@ -50,8 +52,8 @@ export interface StatementDocument {
 }
 
 /** مفتاح المرفق: طرف + فترة + عملة (+ وضع العرض) — يمنع إرسال مرفق قديم بعد تغيير أي منها. */
-export function statementDocKey(r: Pick<StatementDocRequest, 'kind' | 'partyId' | 'fromDate' | 'toDate' | 'currency' | 'viewMode'>): string {
-  return [r.kind, r.partyId, r.fromDate, r.toDate, String(r.currency).toUpperCase(), r.viewMode ?? 'current'].join('|');
+export function statementDocKey(r: Pick<StatementDocRequest, 'kind' | 'partyId' | 'fromDate' | 'toDate' | 'currency' | 'viewMode' | 'hideAmounts'>): string {
+  return [r.kind, r.partyId, r.fromDate, r.toDate, String(r.currency).toUpperCase(), r.viewMode ?? 'current', r.hideAmounts ? 'no-amounts' : ''].join('|');
 }
 
 export async function loadPartyStatementDocument(req: StatementDocRequest): Promise<StatementDocument> {
@@ -85,6 +87,7 @@ export async function loadPartyStatementDocument(req: StatementDocRequest): Prom
       invoiceDetailsBySourceId: details.invoiceDetailsBySourceId,
       invoiceDetailsByDocumentNo: details.invoiceDetailsByDocumentNo,
       saleInvoices: details.invoices,
+      hideAmounts: req.hideAmounts,
     });
     return finish(req, currency, viewMode, st, partyName, st.customer?.phone ?? null, html);
   }
@@ -108,6 +111,7 @@ export async function loadPartyStatementDocument(req: StatementDocRequest): Prom
     serviceInvoices: allSvc.filter((iv) => iv.supplierInvoiceDate >= req.fromDate && iv.supplierInvoiceDate <= req.toDate),
     viewMode,
     currency,
+    hideAmounts: req.hideAmounts,
   });
   return finish(req, currency, viewMode, st, partyName, st.supplier?.phone ?? null, html);
 }

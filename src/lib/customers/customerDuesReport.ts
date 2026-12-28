@@ -16,6 +16,8 @@ export interface DuesStatementRow {
   creditOriginal?: number;
   currency: string;
   description?: string;
+  /** من الخادم: دفعة ارتجع شيكها كاملاً. */
+  isReturnedCheckReceipt?: boolean;
 }
 
 export interface DuesRow {
@@ -77,7 +79,7 @@ export function buildCustomerDuesRows(
     const credit = Number(r.creditOriginal ?? r.credit ?? 0);
     acc.debit += debit;
     acc.credit += credit;
-    if (credit > 0 && ((DUES_PAYMENT_TYPES as readonly string[]).includes(r.type) || isImportedReceiptRow(r))) {
+    if (credit > 0 && !r.isReturnedCheckReceipt && ((DUES_PAYMENT_TYPES as readonly string[]).includes(r.type) || isImportedReceiptRow(r))) {
       if (!acc.lastPaymentDate || r.date >= acc.lastPaymentDate) {
         acc.lastPaymentDate = r.date;
         acc.lastPaymentAmount = credit;

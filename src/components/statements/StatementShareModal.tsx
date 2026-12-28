@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Download, ExternalLink, FileText, Loader2, MessageCircle, Send, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { StatementPeriodControl } from './StatementPeriodControl';
 import { getPartyStatementRange, type PartyStatementRange, type StatementPeriodMode } from '../../lib/api/partyStatementsApi';
 import { loadPartyStatementDocument, statementDocKey, type StatementDocument } from '../../lib/statements/statementDocument';
@@ -43,6 +44,8 @@ export interface StatementShareModalProps {
   initialTo?: string;
   initialCurrency?: string;
   viewMode?: StatementViewMode;
+  /** يبدأ بلا مبالغ (كان إخفاء المبالغ مفعّلاً في الكشف). */
+  hideAmounts?: boolean;
   onClose: () => void;
 }
 
@@ -59,7 +62,9 @@ type PdfState = {
 
 export function StatementShareModal(props: StatementShareModalProps) {
   const { kind, partyId, onClose } = props;
+  const { t } = useTranslation('statements');
   const viewMode = props.viewMode ?? 'current';
+  const [noAmounts, setNoAmounts] = useState(Boolean(props.hideAmounts));
   const [range, setRange] = useState<PartyStatementRange | null>(null);
   const radioId = useId();
   const [rangeError, setRangeError] = useState('');
@@ -101,7 +106,7 @@ export function StatementShareModal(props: StatementShareModalProps) {
       setStyle(resolveStatementShareStyle({ language: u.companyDefaultLanguage, defaultCurrency: u.companyDefaultCurrency }));
       setStatementCurrency(resolveBranchStatementCurrency(u.companyDefaultCurrency));
     }).catch(() => {
-      if (active) setDocError('تعذر تحميل إعدادات الفرع لتحديد عملة الكشف المعتمدة — أعد المحاولة.');
+      if (active) setDocError(t('share.branchFailed'));
     });
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -113,7 +118,7 @@ export function StatementShareModal(props: StatementShareModalProps) {
     setRange(null); setRangeError('');
     void getPartyStatementRange(kind, partyId)
       .then((r) => { if (!cancelled) setRange(r.data); })
-      .catch((e) => { if (!cancelled) setRangeError(e instanceof Error ? e.message : 'تعذر تحديد فترة الحساب'); });
+      .catch((e) => { if (!cancelled) setRangeError(e instanceof Error ? e.message : t('share.rangeFailed')); });
     return () => { cancelled = true; };
   }, [kind, partyId]);
 
@@ -123,7 +128,7 @@ export function StatementShareModal(props: StatementShareModalProps) {
   }, [mode, range]);
 
   const periodValid = /^\d{4}-\d{2}-\d{2}$/.test(fromDate) && /^\d{4}-\d{2}-\d{2}$/.test(toDate) && fromDate <= toDate;
-  const requestKey = periodValid && statementCurrency ? statementDocKey({ kind, partyId, fromDate, toDate, currency: statementCurrency, viewMode }) : '';
+  const requestKey = periodValid && statementCurrency ? statementDocKey({ kind, partyId, fromDate, toDate, currency: statementCurrency, viewMode, hideAmounts: noAmounts }) : '';
 
   // تحميل مستند الكشف (مرتبط بمفتاح طرف + فترة + عملة موحّدة + وضع العرض)
   useEffect(() => {
@@ -136,14 +141,14 @@ export function StatementShareModal(props: StatementShareModalProps) {
     let cancelled = false;
     setDocLoading(true);
     const timer = window.setTimeout(() => {
-      void loadPartyStatementDocument({ kind, partyId, fromDate, toDate, currency: statementCurrency, viewMode, fallbackName: props.partyName })
+      void loadPartyStatementDocument({ kind, partyId, fromDate, toDate, currency: statementCurrency, viewMode, hideAmounts: noAmounts, fallbackName: props.partyName })
         .then((d) => {
           if (cancelled || activeKeyRef.current !== d.key) return;
           setDoc(d);
         })
         .catch((e) => {
           if (cancelled || activeKeyRef.current !== requestKey) return;
-          setDocError(e instanceof Error ? e.message : 'تعذر تحميل الكشف');
+          setDocError(e instanceof Error ? e.message : t('share.loadFailed'));
         })
         .finally(() => { if (!cancelled) setDocLoading(false); });
     }, 200);
@@ -167,23 +172,24 @@ export function StatementShareModal(props: StatementShareModalProps) {
     if (!doc) { setMessage(''); return; }
     const key = shareMessageTemplateKey(style, kind, recipient);
     let saved: string | null = null;
-    try { saved = localStorage.getItem(key); } catch { saved = null; }
+    // القالب المحفوظ قد يحمل مبالغ، فلا يُستعمل ولا يُحفظ في وضع «بلا مبالغ»
+    if (!noAmounts) try { saved = localStorage.getItem(key); } catch { saved = null; }
     if (saved) {
       const vars = buildShareMessageTemplateVars({ partyName, fromDate: doc.fromDate, toDate: doc.toDate, summary: doc.summary });
       setMessage(applyShareMessageTemplate(saved, vars));
       setHasCustomTpl(true);
     } else {
       setMessage(buildStatementShareMessage({
-        kind, recipient, partyName, fromDate: doc.fromDate, toDate: doc.toDate, style, recipientKind, summaries: [doc.summary],
+        kind, recipient, partyName, fromDate: doc.fromDate, toDate: doc.toDate, style, recipientKind, summaries: [doc.summary], hideAmounts: noAmounts,
       }));
       setHasCustomTpl(false);
     }
     setTplSavedNote(false);
-  }, [doc, recipient, style, kind, partyName, recipientKind]);
+  }, [doc, recipient, style, kind, partyName, recipientKind, noAmounts]);
 
   const handleMessageChange = (nextText: string) => {
     setMessage(nextText);
-    if (!doc) return;
+    if (!doc || noAmounts) return;
     try {
       const vars = buildShareMessageTemplateVars({ partyName, fromDate: doc.fromDate, toDate: doc.toDate, summary: doc.summary });
       localStorage.setItem(shareMessageTemplateKey(style, kind, recipient), templatizeShareMessage(nextText, vars));
@@ -198,7 +204,7 @@ export function StatementShareModal(props: StatementShareModalProps) {
     setTplSavedNote(false);
     if (doc) {
       setMessage(buildStatementShareMessage({
-        kind, recipient, partyName, fromDate: doc.fromDate, toDate: doc.toDate, style, recipientKind, summaries: [doc.summary],
+        kind, recipient, partyName, fromDate: doc.fromDate, toDate: doc.toDate, style, recipientKind, summaries: [doc.summary], hideAmounts: noAmounts,
       }));
     }
   };
@@ -207,11 +213,11 @@ export function StatementShareModal(props: StatementShareModalProps) {
   const renderPdf = async (d: StatementDocument): Promise<PdfState | null> => {
     const seq = ++renderSeqRef.current;
     const isStale = () => seq !== renderSeqRef.current || activeKeyRef.current !== d.key;
-    setPdf({ key: d.key, seq, status: 'rendering', progress: 'جارٍ تجهيز PDF…' });
+    setPdf({ key: d.key, seq, status: 'rendering', progress: t('share.pdfPreparing') });
     try {
       const { jobId, blob } = await renderDocumentPdfViaJob(d.html, d.fileName, (pr) => {
         if (isStale()) return;
-        const label = pr.phase === 'upload' ? `رفع المستند ${(pr.done ?? 0) + 1}/${pr.total ?? 1}` : pr.phase === 'render' ? 'إنشاء PDF على الخادم…' : pr.phase === 'download' ? 'تنزيل الملف…' : 'تجهيز المستند…';
+        const label = pr.phase === 'upload' ? t('share.pdfUpload', { done: (pr.done ?? 0) + 1, total: pr.total ?? 1 }) : pr.phase === 'render' ? t('share.pdfRender') : pr.phase === 'download' ? t('share.pdfDownload') : t('share.pdfDocument');
         setPdf((p) => (p && p.seq === seq ? { ...p, progress: label } : p));
       });
       if (isStale()) return null;
@@ -222,7 +228,7 @@ export function StatementShareModal(props: StatementShareModalProps) {
       return st;
     } catch (e) {
       if (isStale()) return null;
-      const st: PdfState = { key: d.key, seq, status: 'error', error: e instanceof Error ? e.message : 'تعذر إنشاء PDF' };
+      const st: PdfState = { key: d.key, seq, status: 'error', error: e instanceof Error ? e.message : t('share.pdfFailed') };
       setPdf(st);
       return null;
     }
@@ -269,10 +275,10 @@ export function StatementShareModal(props: StatementShareModalProps) {
         downloadPdfBlob(pdf.blob, doc.fileName);
         await copyMessage();
         window.open(`https://wa.me/${target}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
-        setNotice({ tone: 'warn', text: `فُتحت محادثة ${partyName} مباشرةً ونُزّل ملف PDF — أرفقه داخل المحادثة ثم أرسل.` });
+        setNotice({ tone: 'warn', text: t('share.waOpenedWithPdf', { name: partyName }) });
       } else {
         window.open(`https://wa.me/${target}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
-        setNotice({ tone: 'ok', text: `فُتحت محادثة ${partyName} مباشرةً بالرسالة النصية.` });
+        setNotice({ tone: 'ok', text: t('share.waOpenedText', { name: partyName }) });
       }
       return;
     }
@@ -283,7 +289,7 @@ export function StatementShareModal(props: StatementShareModalProps) {
       if (nav.canShare && nav.canShare({ files }) && typeof nav.share === 'function') {
         try {
           await nav.share({ files, text: message });
-          setNotice({ tone: 'ok', text: 'اختر المحادثة وأكّد الإرسال من واتساب.' });
+          setNotice({ tone: 'ok', text: t('share.waConfirm') });
           return;
         } catch (e) {
           if ((e as { name?: string })?.name === 'AbortError') return;
@@ -292,11 +298,11 @@ export function StatementShareModal(props: StatementShareModalProps) {
       downloadPdfBlob(pdf.blob, doc.fileName);
       await copyMessage();
       window.open(`https://wa.me/${target}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
-      setNotice({ tone: 'warn', text: 'نُزّل ملف PDF وفُتحت واتساب — أرفق الملف يدوياً ثم أرسل.' });
+      setNotice({ tone: 'warn', text: t('share.waManual') });
       return;
     }
     window.open(`https://wa.me/${target}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
-    setNotice({ tone: 'ok', text: 'فُتحت واتساب بالرسالة النصية.' });
+    setNotice({ tone: 'ok', text: t('share.waText') });
   };
 
   const sendTelegram = async () => {
@@ -330,50 +336,50 @@ export function StatementShareModal(props: StatementShareModalProps) {
         }
       }
       const who = recipient === 'party' ? partyName : chatLinks?.find((l) => l.id === chatLinkId)?.targetName ?? '';
-      setNotice({ tone: 'ok', text: `أُرسل الكشف عبر تيليغرام إلى ${who}.` });
+      setNotice({ tone: 'ok', text: t('share.telegramSent', { name: who }) });
     } catch (e) {
-      setNotice({ tone: 'err', text: e instanceof Error ? e.message : 'تعذر الإرسال عبر تيليغرام' });
+      setNotice({ tone: 'err', text: e instanceof Error ? e.message : t('share.telegramFailed') });
     } finally {
       setBusy(false);
     }
   };
 
   const telegramDisabled = busy || !isReady || (recipient === 'party' ? props.telegramEnabled === false : !chatLinkId);
-  const sideOf = (n: number) => (Math.abs(n) < 0.005 ? 'متوازن' : (kind === 'customer' ? n > 0 : n < 0) ? 'مدين' : 'دائن');
-  const pendingLabel = kind === 'supplier' ? 'شيكات صادرة قيد الصرف' : 'شيكات قيد التحصيل';
+  const sideOf = (n: number) => (Math.abs(n) < 0.005 ? t('share.balanced') : t((kind === 'customer' ? n > 0 : n < 0) ? 'share.debitSide' : 'share.creditSide'));
+  const pendingLabel = t(kind === 'supplier' ? 'share.pendingOut' : 'share.pendingIn');
   const toneCls = notice?.tone === 'ok' ? 'bg-emerald-50 text-emerald-800' : notice?.tone === 'warn' ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-700';
 
   return (
     <div className="fixed inset-0 z-[120] flex items-stretch justify-center bg-black/50 p-0 sm:items-center sm:p-3" role="dialog" aria-modal="true" data-testid="statement-share-modal">
-      <div className="flex max-h-[100dvh] w-full max-w-6xl flex-col overflow-hidden bg-white shadow-2xl sm:max-h-[94vh] sm:rounded-2xl" dir="rtl">
+      <div className="flex max-h-[100dvh] w-full max-w-6xl flex-col overflow-hidden bg-white shadow-2xl sm:max-h-[94vh] sm:rounded-2xl">
         <div className="flex items-center justify-between border-b px-4 py-3">
-          <h3 className="text-base font-black sm:text-lg">مشاركة كشف الحساب — معاينة</h3>
-          <button type="button" onClick={onClose} aria-label="إغلاق" className="rounded p-1 hover:bg-slate-100"><X className="h-5 w-5" /></button>
+          <h3 className="text-base font-black sm:text-lg">{t('share.title')}</h3>
+          <button type="button" onClick={onClose} aria-label={t('share.close')} className="rounded p-1 hover:bg-slate-100"><X className="h-5 w-5" /></button>
         </div>
 
         <div className="grid flex-1 gap-3 overflow-y-auto p-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:p-4">
           <div className="space-y-3">
             {/* الحساب */}
             <section className="rounded-xl border p-3">
-              <div className="mb-2 text-xs font-black text-slate-500">الحساب</div>
+              <div className="mb-2 text-xs font-black text-slate-500">{t('share.account')}</div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="font-black text-slate-900" data-testid="share-party-name">{partyName || '…'}</div>
                   <div className="text-xs text-slate-500" data-testid="share-party-meta">
-                    {kind === 'customer' ? 'عميل' : 'مورد'}
-                    {partyCode ? <> · كود: <span className="font-mono font-bold text-slate-700" dir="ltr" data-testid="share-party-code">{partyCode}</span></> : null}
-                    {doc ? ` · ${doc.rowCount.toLocaleString('en-US')} حركة` : range ? ` · ${range.rowCount.toLocaleString('en-US')} حركة` : ''}
+                    {t(`share.${kind}`)}
+                    {partyCode ? <> · {t('share.code')}: <span className="font-mono font-bold text-slate-700" dir="ltr" data-testid="share-party-code">{partyCode}</span></> : null}
+                    {doc || range ? ` · ${t('share.movements', { count: (doc ?? range)!.rowCount })}` : ''}
                   </div>
                 </div>
                 <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-800" data-testid="share-currency-badge">
-                  عملة الكشف: {statementCurrency ? currencyDisplayName(statementCurrency, style) : '…'}
+                  {t('share.currency')}: {statementCurrency ? currencyDisplayName(statementCurrency, style) : '…'}
                 </div>
               </div>
             </section>
 
             {/* الفترة */}
             <section className="rounded-xl border p-3">
-              <div className="mb-2 text-xs font-black text-slate-500">الفترة</div>
+              <div className="mb-2 text-xs font-black text-slate-500">{t('share.period')}</div>
               <StatementPeriodControl
                 compact
                 mode={mode}
@@ -386,23 +392,29 @@ export function StatementShareModal(props: StatementShareModalProps) {
                 onRangeChange={(f, t) => { setMode('custom'); setFromDate(f); setToDate(t); }}
                 testIdPrefix="share-period"
               />
-              {!periodValid && fromDate && <p className="mt-1 text-xs font-bold text-rose-600">تاريخ البداية يجب أن يسبق تاريخ النهاية.</p>}
+              {!periodValid && fromDate && <p className="mt-1 text-xs font-bold text-rose-600">{t('share.periodInvalid')}</p>}
               {rangeError && <p className="mt-1 text-xs font-bold text-rose-600">{rangeError}</p>}
             </section>
 
             {/* الملخص */}
             <section className="rounded-xl border p-3" data-testid="share-summary">
-              <div className="mb-2 text-xs font-black text-slate-500">ملخص الحساب</div>
-              {docLoading && <div className="flex items-center gap-2 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" /> جارٍ تحميل الكشف…</div>}
+              <div className="mb-2 flex items-center justify-between gap-2 text-xs font-black text-slate-500">
+                {t('share.summary')}
+                <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 text-slate-700">
+                  <input type="checkbox" checked={noAmounts} onChange={(e) => setNoAmounts(e.target.checked)} className="h-4 w-4" data-testid="share-no-amounts" /> {t('share.noAmounts')}
+                </label>
+              </div>
+              {docLoading && <div className="flex items-center gap-2 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" /> {t('share.loading')}</div>}
               {docError && <p className="text-sm font-bold text-rose-600">{docError}</p>}
-              {doc && (
+              {noAmounts && <p className="rounded-lg bg-amber-50 p-2 text-sm font-bold text-amber-800" data-testid="share-no-amounts-note">{t('share.noAmountsHint')}</p>}
+              {doc && !noAmounts && (
                 <div className="rounded-lg bg-slate-50 p-2 text-sm">
-                  <div className="mb-1 font-black text-indigo-700">{currencyDisplayName(doc.currency, style)} <span className="font-normal text-slate-400">· {doc.rowCount.toLocaleString('en-US')} حركة</span></div>
+                  <div className="mb-1 font-black text-indigo-700">{currencyDisplayName(doc.currency, style)} <span className="font-normal text-slate-400">· {t('share.movements', { count: doc.rowCount })}</span></div>
                   <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 sm:grid-cols-3">
-                    <span>الافتتاحي: <b>{formatShareAmount(doc.summary.opening)}</b> {Math.abs(doc.summary.opening) >= 0.005 ? sideOf(doc.summary.opening) : ''}</span>
-                    <span>المدين: <b>{formatShareAmount(doc.summary.debit)}</b></span>
-                    <span>الدائن: <b>{formatShareAmount(doc.summary.credit)}</b></span>
-                    <span className="col-span-2">الصافي: <b>{formatShareAmount(doc.summary.closing)}</b> — {sideOf(doc.summary.closing)}</span>
+                    <span>{t('share.opening')}: <b>{formatShareAmount(doc.summary.opening)}</b> {Math.abs(doc.summary.opening) >= 0.005 ? sideOf(doc.summary.opening) : ''}</span>
+                    <span>{t('share.debit')}: <b>{formatShareAmount(doc.summary.debit)}</b></span>
+                    <span>{t('share.credit')}: <b>{formatShareAmount(doc.summary.credit)}</b></span>
+                    <span className="col-span-2">{t('share.net')}: <b>{formatShareAmount(doc.summary.closing)}</b> — {sideOf(doc.summary.closing)}</span>
                     {Math.abs(doc.summary.pendingCheques) >= 0.005 && <span>{pendingLabel}: <b>{formatShareAmount(doc.summary.pendingCheques)}</b></span>}
                   </div>
                 </div>
@@ -411,42 +423,42 @@ export function StatementShareModal(props: StatementShareModalProps) {
 
             {/* المستلم والرسالة */}
             <section className="rounded-xl border p-3">
-              <div className="mb-2 text-xs font-black text-slate-500">المستلم</div>
+              <div className="mb-2 text-xs font-black text-slate-500">{t('share.recipient')}</div>
               <div className="flex flex-wrap gap-2 text-sm font-bold">
                 <label className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 ${recipient === 'party' ? 'border-indigo-500 bg-indigo-50' : ''}`}>
                   <input type="radio" name={`${radioId}-share-recipient`} checked={recipient === 'party'} onChange={() => setRecipient('party')} data-testid="share-recipient-party" />
-                  إرسال إلى {kind === 'customer' ? 'العميل' : 'المورد'}
+                  {t(kind === 'customer' ? 'share.sendToCustomer' : 'share.sendToSupplier')}
                 </label>
-                <label className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 ${recipient === 'other'} ? 'border-indigo-500 bg-indigo-50' : ''}`}>
+                <label className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 ${recipient === 'other' ? 'border-indigo-500 bg-indigo-50' : ''}`}>
                   <input type="radio" name={`${radioId}-share-recipient`} checked={recipient === 'other'} onChange={() => setRecipient('other')} data-testid="share-recipient-other" />
-                  مشاركة مع شخص آخر
+                  {t('share.other')}
                 </label>
               </div>
               {recipient === 'party' ? (
                 <p className="mt-2 text-xs text-slate-600" data-testid="share-party-contact">
-                  المستلم: <b>{partyName}</b> — {partyPhone ? <span dir="ltr" className="font-mono">{partyPhone}</span> : <span className="text-amber-700">لا يوجد رقم هاتف مسجّل (واتساب سيفتح دون رقم)</span>}
+                  {t('share.recipient')}: <b>{partyName}</b> — {partyPhone ? <span dir="ltr" className="font-mono">{partyPhone}</span> : <span className="text-amber-700">{t('share.noPhone')}</span>}
                 </p>
               ) : (
                 <div className="mt-2 text-xs text-slate-600">
-                  <p>رسالة محايدة لا تُرسل للطرف ولا تغيّر بيانات تواصله.</p>
+                  <p>{t('share.otherHint')}</p>
                   <label className="mt-1 block font-bold">
-                    محادثة تيليغرام (اختياري)
+                    {t('share.chat')}
                     <select value={chatLinkId} onChange={(e) => setChatLinkId(e.target.value)} className="mt-0.5 block w-full rounded-lg border px-2 py-1.5 font-normal" data-testid="share-chat-link">
-                      <option value="">— اختر محادثة —</option>
+                      <option value="">{t('share.chatPick')}</option>
                       {(chatLinks ?? []).map((l) => <option key={l.id} value={l.id}>{l.targetName}{l.telegramUsername ? ` (@${l.telegramUsername})` : ''}</option>)}
                     </select>
                   </label>
-                  {chatLinks && !chatLinks.length && <p className="mt-1 text-amber-700">لا توجد محادثات تيليغرام متاحة لك — يمكن المشاركة عبر واتساب أو تنزيل الملف.</p>}
+                  {chatLinks && !chatLinks.length && <p className="mt-1 text-amber-700">{t('share.noChats')}</p>}
                 </div>
               )}
               <div className="mt-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-black text-slate-500">نص الرسالة (يُحفظ تلقائياً كافتراضي عند التعديل)</span>
+                  <span className="font-black text-slate-500">{t(noAmounts ? 'share.messageOnce' : 'share.message')}</span>
                   <div className="flex items-center gap-2">
-                    {tplSavedNote && <span className="font-bold text-emerald-700" data-testid="share-tpl-saved">حُفظ كافتراضي ✓</span>}
+                    {tplSavedNote && <span className="font-bold text-emerald-700" data-testid="share-tpl-saved">{t('share.saved')}</span>}
                     {hasCustomTpl && (
                       <button type="button" onClick={resetTemplate} className="font-bold text-indigo-600 hover:underline" data-testid="share-tpl-reset">
-                        استعادة النص الرسمي
+                        {t('share.reset')}
                       </button>
                     )}
                   </div>
@@ -459,7 +471,7 @@ export function StatementShareModal(props: StatementShareModalProps) {
           {/* معاينة PDF + خيار تفعيل/تعطيل الإرفاق */}
           <section className={`flex flex-col rounded-xl border p-3 ${attachPdf ? 'min-h-[360px]' : ''}`} data-testid="share-pdf-preview">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-black text-slate-500">مرفق PDF</div>
+              <div className="text-xs font-black text-slate-500">{t('share.pdf')}</div>
               <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-700">
                 <input
                   type="checkbox"
@@ -468,30 +480,30 @@ export function StatementShareModal(props: StatementShareModalProps) {
                   className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                   data-testid="share-attach-pdf-toggle"
                 />
-                إرفاق ملف PDF ({attachPdf ? 'مفعّل' : 'متوقف'})
+                {t('share.attach')}
               </label>
             </div>
             {!attachPdf ? (
               <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-center text-xs text-slate-600" data-testid="share-pdf-disabled-note">
-                إرفاق PDF غير مفعّل — ستُرسل رسالة نصية فقط. فعّل الخيار أعلاه لإرفاق كشف الحساب التفصيلي.
+                {t('share.attachOff')}
               </div>
             ) : (
               <>
                 {doc && <div className="mb-2 flex items-center gap-1 truncate text-[11px] text-slate-500"><FileText className="h-3.5 w-3.5 shrink-0" /><span className="truncate" dir="auto">{doc.fileName}</span></div>}
                 <div className="relative flex-1 overflow-hidden rounded-lg border bg-slate-100">
                   {pdfReady && pdf?.url ? (
-                    <iframe title="معاينة كشف الحساب" src={pdf.url} className="h-full min-h-[420px] w-full bg-white" />
+                    <iframe title={t('share.preview')} src={pdf.url} className="h-full min-h-[420px] w-full bg-white" />
                   ) : pdf?.status === 'error' ? (
                     <div className="flex h-full min-h-[200px] flex-col items-center justify-center gap-2 p-4 text-center text-sm text-rose-700">
                       <span>{pdf.error}</span>
-                      {doc && <button type="button" onClick={() => void renderPdf(doc)} className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-bold">إعادة المحاولة</button>}
+                      {doc && <button type="button" onClick={() => void renderPdf(doc)} className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-bold">{t('share.retry')}</button>}
                     </div>
                   ) : (
-                    <div className="flex h-full min-h-[200px] items-center justify-center gap-2 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />{pdf?.progress ?? (docLoading ? 'جارٍ تحميل الكشف…' : 'بانتظار البيانات…')}</div>
+                    <div className="flex h-full min-h-[200px] items-center justify-center gap-2 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />{pdf?.progress ?? (docLoading ? t('share.loading') : t('share.waiting'))}</div>
                   )}
                 </div>
                 {pdfReady && pdf?.url && (
-                  <a href={pdf.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 self-start text-xs font-bold text-indigo-700"><ExternalLink className="h-3.5 w-3.5" /> فتح الملف بنافذة مستقلة (للجوال)</a>
+                  <a href={pdf.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 self-start text-xs font-bold text-indigo-700"><ExternalLink className="h-3.5 w-3.5" /> {t('share.openFile')}</a>
                 )}
               </>
             )}
@@ -501,28 +513,28 @@ export function StatementShareModal(props: StatementShareModalProps) {
         {notice && <p role="status" className={`mx-3 mb-2 rounded-lg p-2 text-sm font-bold ${toneCls}`} data-testid="share-notice">{notice.text}</p>}
         {confirmTelegram && doc && (
           <div className="mx-3 mb-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm" data-testid="share-telegram-confirm">
-            <p className="font-bold text-sky-900">تأكيد الإرسال عبر تيليغرام إلى: {recipient === 'party' ? `${partyName} (محادثة ${kind === 'customer' ? 'العميل' : 'المورد'} المسجلة حصراً)` : chatLinks?.find((l) => l.id === chatLinkId)?.targetName}</p>
-            <p className="mt-1 text-xs text-sky-800">{attachPdf ? `سيُرسل نص الرسالة وملف PDF المعروض بالمعاينة (${currencyDisplayName(doc.currency, style)}).` : 'سيُرسل نص الرسالة فقط (دون مرفق PDF).'}</p>
+            <p className="font-bold text-sky-900">{t('share.tgConfirm', { name: recipient === 'party' ? partyName : chatLinks?.find((l) => l.id === chatLinkId)?.targetName ?? '' })}</p>
+            <p className="mt-1 text-xs text-sky-800">{t(attachPdf ? 'share.tgWithPdf' : 'share.tgTextOnly')}</p>
             <div className="mt-2 flex gap-2">
-              <button type="button" onClick={() => void sendTelegram()} className="rounded-lg bg-sky-600 px-4 py-1.5 text-sm font-bold text-white" data-testid="share-telegram-confirm-yes">تأكيد الإرسال</button>
-              <button type="button" onClick={() => setConfirmTelegram(false)} className="rounded-lg border bg-white px-4 py-1.5 text-sm">إلغاء</button>
+              <button type="button" onClick={() => void sendTelegram()} className="rounded-lg bg-sky-600 px-4 py-1.5 text-sm font-bold text-white" data-testid="share-telegram-confirm-yes">{t('share.tgYes')}</button>
+              <button type="button" onClick={() => setConfirmTelegram(false)} className="rounded-lg border bg-white px-4 py-1.5 text-sm">{t('share.cancel')}</button>
             </div>
           </div>
         )}
         <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-slate-50 px-3 py-3">
-          {!isReady && doc && <span className="me-auto flex items-center gap-1 text-xs text-slate-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> الأزرار تتفعّل بعد تجهيز المرفق</span>}
+          {!isReady && doc && <span className="me-auto flex items-center gap-1 text-xs text-slate-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('share.notReady')}</span>}
           <button type="button" disabled={!isReady || busy} onClick={() => void shareWhatsApp()} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-40" data-testid="share-whatsapp">
-            <MessageCircle className="h-4 w-4" /> واتساب
+            <MessageCircle className="h-4 w-4" /> {t('share.whatsapp')}
           </button>
-          <button type="button" disabled={telegramDisabled} onClick={() => setConfirmTelegram(true)} title={recipient === 'party' && props.telegramEnabled === false ? 'تيليغرام غير مفعّل لهذا الطرف' : ''} className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-40" data-testid="share-telegram">
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} تيليغرام
+          <button type="button" disabled={telegramDisabled} onClick={() => setConfirmTelegram(true)} title={recipient === 'party' && props.telegramEnabled === false ? t('share.tgDisabled') : ''} className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-40" data-testid="share-telegram">
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} {t('share.telegram')}
           </button>
           <button type="button" disabled={!pdfReady} onClick={download} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 disabled:opacity-40" data-testid="share-download">
-            <Download className="h-4 w-4" /> تنزيل PDF
+            <Download className="h-4 w-4" /> {t('share.download')}
           </button>
-          <button type="button" onClick={onClose} className="rounded-lg border px-4 py-2 text-sm">إغلاق</button>
+          <button type="button" onClick={onClose} className="rounded-lg border px-4 py-2 text-sm">{t('share.close')}</button>
         </div>
-        {doc && <div className="px-3 pb-2 text-center text-[10px] text-slate-400">الفترة: {formatShareDate(doc.fromDate)} — {formatShareDate(doc.toDate)}</div>}
+        {doc && <div className="px-3 pb-2 text-center text-[10px] text-slate-400">{t('share.period')}: {formatShareDate(doc.fromDate)} — {formatShareDate(doc.toDate)}</div>}
       </div>
     </div>
   );

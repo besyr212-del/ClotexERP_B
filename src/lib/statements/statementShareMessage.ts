@@ -33,6 +33,8 @@ export interface StatementShareMessageInput {
   /** اختياري: شركة/منشأة (افتراضي)، شخص (الأستاذ الفاضل)، أو محايد عند عدم توفر التصنيف. */
   recipientKind?: 'company' | 'person' | 'neutral';
   summaries: StatementShareCurrencySummary[];
+  /** رسالة بلا أي مبلغ ولا رصيد. */
+  hideAmounts?: boolean;
 }
 
 const EPS = 0.005;
@@ -135,7 +137,7 @@ function otherBlock(input: StatementShareMessageInput, s: StatementShareCurrency
 
 /** يبني نص الرسالة النهائي (قابل للتعديل لاحقاً من المستخدم قبل الإرسال). */
 export function buildStatementShareMessage(input: StatementShareMessageInput): string {
-  const summaries = visibleSummaries(input.summaries);
+  const summaries = input.hideAmounts ? [] : visibleSummaries(input.summaries);
   const from = formatShareDate(input.fromDate);
   const to = formatShareDate(input.toDate);
   const name = String(input.partyName || '').trim();
@@ -144,13 +146,14 @@ export function buildStatementShareMessage(input: StatementShareMessageInput): s
   if (input.recipient === 'other') {
     const multi = summaries.length > 1;
     const curList = summaries.map((s) => currencyDisplayName(s.currency, input.style)).join(input.style === 'TR' ? ', ' : '، ');
-    if (input.style === 'TR') out.push(`📄 Hesap Ekstresi — ${name}`, '', `📅 ${from} - ${to}`, `💵 Para Birimi: ${curList}`, '');
-    else out.push(`📄 كشف حساب — ${name}`, '', `📅 من ${from} إلى ${to}`, `💵 العملة: ${curList}`, '');
+    if (input.style === 'TR') out.push(`📄 Hesap Ekstresi — ${name}`, '', `📅 ${from} - ${to}`, ...(curList ? [`💵 Para Birimi: ${curList}`] : []), '');
+    else out.push(`📄 كشف حساب — ${name}`, '', `📅 من ${from} إلى ${to}`, ...(curList ? [`💵 العملة: ${curList}`] : []), '');
     summaries.forEach((s, i) => {
       if (i > 0) out.push('');
       out.push(...otherBlock(input, s, multi));
     });
-    out.push('', input.style === 'TR' ? 'Detaylı hesap ekstresi ektedir.' : 'مرفق كشف الحساب التفصيلي.');
+    if (summaries.length) out.push('');
+    out.push(input.style === 'TR' ? 'Detaylı hesap ekstresi ektedir.' : 'مرفق كشف الحساب التفصيلي.');
     return out.join('\n');
   }
 
@@ -171,7 +174,7 @@ export function buildStatementShareMessage(input: StatementShareMessageInput): s
     if (i > 0) out.push('');
     out.push(...partyBlock(input, s));
   });
-  out.push('');
+  if (summaries.length) out.push('');
   if (input.style === 'TR') {
     out.push(
       'Herhangi bir sorunuz veya notunuz olması halinde bizimle iletişime geçmenizden memnuniyet duyarız.', '',

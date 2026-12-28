@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
  * تصدير Excel عام من نفس HTML الذي يُبنى منه PDF/الطباعة: الجداول والعناوين والإجماليات كما هي بلا قالب جديد.
  *  - الكميات والأسعار والأرصدة تُحوَّل إلى أرقام حقيقية (فواصل الآلاف تُزال) لتكون قابلة للجمع.
  *  - الباركودات والأكواد التي تبدأ بصفر (أو الأرقام الطويلة ≥ 13 خانة) تبقى نصوصاً فلا تضيع أصفارها.
+ *  - خلية تحمل data-value تُصدَّر بقيمتها (رصيد معروض بجهته «مدين/دائن» يبقى رقماً بإشارته).
  *  - مقاطع الصفحة العلوية (العناوين/الفقرات) تُصدَّر كصفوف نصية قبل الجداول بالترتيب نفسه.
  */
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
@@ -60,7 +61,7 @@ export function htmlToSheetRows(html: string): Array<Array<string | number>> {
           const isHeaderRow = !headerSeen && Array.from(tr.children).some((c) => c.tagName.toLowerCase() === 'th');
           for (const c of Array.from(tr.children)) {
             if (!/^(td|th)$/i.test(c.tagName)) continue;
-            const raw = (c as HTMLElement).innerText ?? c.textContent ?? '';
+            const raw = c.getAttribute('data-value') ?? (c as HTMLElement).innerText ?? c.textContent ?? '';
             if (isHeaderRow) { if (IDENTITY_HEADER.test(raw)) textCols.add(out.length); out.push(cellValue(raw)); }
             else if (textCols.has(out.length)) out.push(raw.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim());
             else out.push(cellValue(raw));

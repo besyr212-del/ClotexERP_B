@@ -61,7 +61,7 @@
   "balanceCards.receiptsPaymentsNet": "قبض {{receipts}} — صرف {{payments}} — صافٍ {{net}}",
   "balanceCards.balanceAfterVouchers": "الرصيد بعد السندات (تقديري)",
   "balanceCards.loadingVouchers": "جاري تحميل السندات…",
-  "summary.title": "📊 ملخص الكشف",
+  "summary.title": "ملخص الكشف",
   "summary.totalDebit": "إجمالي المدين",
   "summary.invoicesDuesSuffix": "{{currency}} — فواتير ومستحقات",
   "summary.totalCredit": "إجمالي الدائن",

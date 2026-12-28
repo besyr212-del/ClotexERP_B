@@ -4,6 +4,7 @@ import { exportHtmlToExcel } from '../../lib/excelExport';
 import { DateInput } from '../common/DateInput';
 import { StatementPeriodControl } from './StatementPeriodControl';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { CheckSquare, Download, Loader2, Plus, RotateCcw, Send, Trash2, X } from 'lucide-react';
 import type { Customer, Invoice, Supplier } from '../../types';
 import { renderCustomerStatementPdfHtml, renderSupplierStatementPdfHtml, type FabricStatementItem, type StatementTotals } from '../../lib/pdfExport';
@@ -131,6 +132,7 @@ export function BatchStatementExportModal({
   onClose,
 }: BatchStatementExportModalProps) {
   const { showToast } = useToast();
+  const { t: ts } = useTranslation('statements');
   const parties = type === 'customer' ? customers : suppliers;
   const fallbackTo = defaultToDate || todayYmd();
   const fallbackFrom = defaultFromDate || fallbackTo;
@@ -244,7 +246,7 @@ export function BatchStatementExportModal({
             if (cancelled) return;
             setApiPreviews((current) => ({
               ...current,
-              [row.id]: { rowCount: 0, balance: 0, currency: row.currency, loading: false, error: e instanceof Error ? e.message : 'تعذر التحميل' },
+              [row.id]: { rowCount: 0, balance: 0, currency: row.currency, loading: false, error: e instanceof Error ? e.message : ts('batch.loadFailed') },
             }));
           }
         },
@@ -289,11 +291,11 @@ export function BatchStatementExportModal({
   const applyPeriodToAll = () => {
     if (globalMode === 'full') { resetAllToFull(); return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(globalFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(globalTo) || globalFrom > globalTo) {
-      showToast({ type: 'warning', message: 'تاريخ البداية يجب أن يسبق تاريخ النهاية.' });
+      showToast({ type: 'warning', message: ts('share.periodInvalid') });
       return;
     }
     setRows((cur) => cur.map((r) => ({ ...r, mode: 'custom', fromDate: globalFrom, toDate: globalTo })));
-    setStatus(`طُبّقت الفترة من ${globalFrom} إلى ${globalTo} على جميع الصفوف (${rows.length}).`);
+    setStatus(ts('batch.periodApplied', { from: globalFrom, to: globalTo, count: rows.length }));
   };
 
   const resetAllToFull = () => {
@@ -304,7 +306,7 @@ export function BatchStatementExportModal({
         return { ...r, mode: 'full', fromDate: rg?.fullFrom ?? fallbackFrom, toDate: rg?.fullTo ?? fallbackTo };
       }),
     );
-    setStatus('أُعيدت جميع الصفوف إلى كامل الفترة التاريخية لكل طرف.');
+    setStatus(ts('batch.allFull'));
   };
 
   const addRow = () => {
@@ -362,7 +364,7 @@ export function BatchStatementExportModal({
     return item.fabricItems.length > 0;
   };
 
-  const sideWord = (n: number) => (Math.abs(n) < 0.005 ? 'متوازن' : (type === 'customer' ? n > 0 : n < 0) ? 'مدين' : 'دائن');
+  const sideWord = (n: number) => (Math.abs(n) < 0.005 ? ts('share.balanced') : ts((type === 'customer' ? n > 0 : n < 0) ? 'share.debitSide' : 'share.creditSide'));
 
   const exportBatch = async (sendTelegram: boolean, excel = false) => {
     const validRows = prepared.filter(isRowExportable);
@@ -385,7 +387,7 @@ export function BatchStatementExportModal({
             const rg = item.range ?? (await getPartyStatementRanges(type, [item.party.id]))[0];
             const effectiveFrom = item.mode === 'full' ? (rg?.fullFrom ?? item.fromDate) : item.fromDate;
             const effectiveTo = item.mode === 'full' ? (rg?.fullTo ?? item.toDate) : item.toDate;
-            if (!branchCurrency) { errs.push(`${labelName}: تعذر تحديد عملة الفرع`); continue; }
+            if (!branchCurrency) { errs.push(`${labelName}: ${ts('batch.noBranchCurrency')}`); continue; }
             const targetCurrencies = [branchCurrency];
 
             for (const cur of targetCurrencies) {
@@ -397,6 +399,7 @@ export function BatchStatementExportModal({
                 currency: cur,
                 viewMode,
                 fallbackName: labelName,
+                hideAmounts: hideFinancialColumns,
               });
               // تخطي عملة لا حركة ولا رصيد ولا شيكات لها (إلا إذا كانت الوحيدة المختارة)
               if (targetCurrencies.length > 1 && doc.rowCount === 0 && Math.abs(doc.summary.opening) < 0.005 && Math.abs(doc.summary.pendingCheques) < 0.005) {
@@ -413,6 +416,7 @@ export function BatchStatementExportModal({
                     fromDate: doc.fromDate, toDate: doc.toDate, style,
                     recipientKind: inferRecipientKind(doc.partyName),
                     summaries: [doc.summary],
+                    hideAmounts: hideFinancialColumns,
                   });
                   await sendTelegramDocument({
                     documentType: 'STATEMENT',
@@ -447,18 +451,18 @@ export function BatchStatementExportModal({
               fromDate: item.fromDate, toDate: item.toDate, itemCount: item.totals.itemCount,
               totalAmount: item.totals.totalAmount, totalPayments: item.totals.totalPayments,
               balanceLabel: exportData.balanceType, balanceAmount: Math.abs(item.totals.totalRemaining),
-              pdfHtml: exportData.pdfHtml, fileName: exportData.fileName,
+              pdfHtml: exportData.pdfHtml, fileName: exportData.fileName, hideAmounts: hideFinancialColumns,
             });
           }
           okCount += 1;
         } catch (rowErr) {
-          errs.push(`${labelName}: ${rowErr instanceof Error ? rowErr.message : 'فشل التصدير'}`);
+          errs.push(`${labelName}: ${rowErr instanceof Error ? rowErr.message : ts('batch.exportFailed')}`);
         }
       }
       setFailures(errs);
       if (errs.length) {
-        setStatus(`اكتمل ${okCount} من ${validRows.length} — تعذر تصدير ${errs.length} طرف.`);
-        showToast({ type: 'warning', message: `تعذر تصدير ${errs.length} من ${validRows.length} — راجع القائمة داخل النافذة.` });
+        setStatus(ts('batch.partial', { ok: okCount, total: validRows.length, failed: errs.length }));
+        showToast({ type: 'warning', message: ts('batch.partialToast', { failed: errs.length, total: validRows.length }) });
       } else {
         setStatus(sendTelegram ? t('batchExport.exportedAndSentTelegram') : t('batchExport.exportedOnly'));
       }
@@ -469,7 +473,7 @@ export function BatchStatementExportModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-2 sm:p-4" role="dialog" aria-modal="true" data-testid="batch-statement-modal">
-      <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl" dir="rtl">
+      <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4">
           <h3 className="text-lg font-bold text-slate-900 sm:text-xl">{title}</h3>
           <button type="button" onClick={onClose} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label={t('batchExport.close')}>
@@ -498,7 +502,7 @@ export function BatchStatementExportModal({
                 className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
                 data-testid="batch-apply-all"
               >
-                تطبيق على الجميع
+                {ts('batch.applyAll')}
               </button>
             )}
             <button
@@ -508,20 +512,20 @@ export function BatchStatementExportModal({
               className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
               data-testid="batch-reset-all"
             >
-              <RotateCcw className="h-3.5 w-3.5" /> العودة إلى كامل الفترة للجميع
+              <RotateCcw className="h-3.5 w-3.5" /> {ts('batch.resetAll')}
             </button>
             {rangesLoading && (
               <span className="inline-flex items-center gap-1 text-xs text-slate-500">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" /> جارٍ تحديد الفترات التاريخية…
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> {ts('batch.rangesLoading')}
               </span>
             )}
           </div>
           {type === 'supplier' && (
             <div className="flex items-center gap-2 text-xs" data-testid="batch-view-mode">
-              <span className="font-bold text-slate-600">وضع العرض:</span>
+              <span className="font-bold text-slate-600">{ts('batch.view')}:</span>
               <div className="flex overflow-hidden rounded-lg border border-slate-200 font-bold">
-                <button type="button" onClick={() => setViewMode('current')} className={`px-3 py-1 ${viewMode === 'current' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>العرض الحالي</button>
-                <button type="button" onClick={() => setViewMode('detail')} className={`px-3 py-1 ${viewMode === 'detail' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>العرض التفصيلي</button>
+                <button type="button" onClick={() => setViewMode('current')} className={`px-3 py-1 ${viewMode === 'current' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>{ts('view.current')}</button>
+                <button type="button" onClick={() => setViewMode('detail')} className={`px-3 py-1 ${viewMode === 'detail' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>{ts('view.detail')}</button>
               </div>
             </div>
           )}
@@ -533,11 +537,11 @@ export function BatchStatementExportModal({
               <tr>
                 <th className="px-3 py-2.5">#</th>
                 <th className="px-3 py-2.5">{partyLabel}</th>
-                <th className="px-3 py-2.5">العملة</th>
+                <th className="px-3 py-2.5">{ts('batch.currency')}</th>
                 <th className="px-3 py-2.5">{t('batchExport.colFromDate')}</th>
                 <th className="px-3 py-2.5">{t('batchExport.colToDate')}</th>
                 <th className="px-3 py-2.5">{t('batchExport.colStatementLines')}</th>
-                <th className="px-3 py-2.5">{t('batchExport.colBalance')}</th>
+                {!hideFinancialColumns && <th className="px-3 py-2.5">{t('batchExport.colBalance')}</th>}
                 <th className="px-3 py-2.5"></th>
               </tr>
             </thead>
@@ -558,7 +562,7 @@ export function BatchStatementExportModal({
                           const rg = rangesByParty[id];
                           updateRow(item.id, { partyId: id, mode: 'full', fromDate: rg?.fullFrom ?? fallbackFrom, toDate: rg?.fullTo ?? fallbackTo, currency: '' });
                         }}
-                        placeholder={type === 'customer' ? 'ابحث عن العميل' : 'ابحث عن المورد'}
+                        placeholder={ts(type === 'customer' ? 'batch.searchCustomer' : 'batch.searchSupplier')}
                       />
                     </td>
                     <td className="px-3 py-2">
@@ -576,7 +580,7 @@ export function BatchStatementExportModal({
                         className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       />
                       {item.mode === 'full' && (!item.range || (item.fromDate === item.range.fullFrom && item.toDate === item.range.fullTo)) && (
-                        <span className="mt-0.5 block text-[10px] font-bold text-indigo-600">كامل الفترة</span>
+                        <span className="mt-0.5 block text-[10px] font-bold text-indigo-600">{ts('batch.full')}</span>
                       )}
                     </td>
                     <td className="px-3 py-2">
@@ -592,7 +596,7 @@ export function BatchStatementExportModal({
                           className="mt-0.5 inline-flex items-center gap-0.5 text-[10px] font-bold text-indigo-600 hover:underline"
                           data-testid={`batch-row-reset-${index}`}
                         >
-                          <RotateCcw className="h-3 w-3" /> كامل الفترة
+                          <RotateCcw className="h-3 w-3" /> {ts('batch.full')}
                         </button>
                       )}
                     </td>
@@ -603,7 +607,7 @@ export function BatchStatementExportModal({
                           ? <span className="text-xs text-rose-600">{preview.error}</span>
                           : preview.rowCount.toLocaleString(loc())}
                     </td>
-                    <td className="px-3 py-2 font-semibold text-slate-800 whitespace-nowrap">
+                    {!hideFinancialColumns && <td className="px-3 py-2 font-semibold text-slate-800 whitespace-nowrap">
                       {!preview || preview.loading
                         ? <Loader2 className="inline h-4 w-4 animate-spin text-slate-400" />
                         : preview.error ? '—'
@@ -615,7 +619,7 @@ export function BatchStatementExportModal({
                               </span>
                             </span>
                           )}
-                    </td>
+                    </td>}
                     <td className="px-3 py-2">
                       <button
                         type="button"
@@ -635,7 +639,7 @@ export function BatchStatementExportModal({
 
           {failures.length > 0 && (
             <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800" data-testid="batch-failures">
-              <div className="mb-1 font-bold">الأطراف التي تعذر تصديرها:</div>
+              <div className="mb-1 font-bold">{ts('batch.failedList')}</div>
               <ul className="list-disc space-y-0.5 ps-5">{failures.map((f, i) => <li key={i}>{f}</li>)}</ul>
             </div>
           )}
@@ -668,16 +672,17 @@ export function BatchStatementExportModal({
           </div>
         </div>
 
+        {hideFinancialColumns && <p className="border-t border-amber-200 bg-amber-50 px-4 py-2 text-sm font-bold text-amber-800 sm:px-6" data-testid="batch-no-amounts-note">{ts('share.noAmountsHint')}</p>}
         {confirmTelegramBatch && (
           <div className="border-t border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-950 sm:px-6" data-testid="batch-telegram-confirm">
-            <p className="font-bold">تأكيد المستلمين قبل الإرسال الجماعي عبر تيليغرام ({prepared.filter(isRowExportable).length} طرف):</p>
-            <p className="mt-0.5 text-sky-800">سيُرسل كل كشف إلى المحادثة المسجلة للطرف نفسه حصراً (دون إرسال نسخ إدارية إضافية).</p>
+            <p className="font-bold">{ts('batch.tgConfirm', { count: prepared.filter(isRowExportable).length })}</p>
+            <p className="mt-0.5 text-sky-800">{ts('batch.tgHint')}</p>
             <ul className="mt-2 max-h-28 list-disc space-y-0.5 overflow-y-auto ps-5">
               {prepared.filter(isRowExportable).map((item) => {
                 const name = type === 'customer' ? (item.party as Customer).name : (item.party as Supplier).company;
                 return (
                   <li key={item.id}>
-                    <b>{name}</b> — {item.fromDate} إلى {item.toDate} — {branchCurrency ? currencyDisplayName(branchCurrency, style) : '…'}
+                    <b>{name}</b> — {item.fromDate} – {item.toDate} — {branchCurrency ? currencyDisplayName(branchCurrency, style) : '…'}
                   </li>
                 );
               })}
@@ -689,14 +694,14 @@ export function BatchStatementExportModal({
                 className="rounded-lg bg-sky-600 px-4 py-1.5 font-bold text-white"
                 data-testid="batch-telegram-confirm-yes"
               >
-                تأكيد الإرسال الجماعي
+                {ts('batch.tgYes')}
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmTelegramBatch(false)}
                 className="rounded-lg border bg-white px-4 py-1.5 font-semibold"
               >
-                إلغاء
+                {ts('share.cancel')}
               </button>
             </div>
           </div>

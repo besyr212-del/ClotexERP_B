@@ -16,20 +16,25 @@ export interface TelegramStatementPayload {
   balanceAmount: number;
   pdfHtml: string;
   fileName: string;
+  /** نص بلا إجمالي ولا رصيد. */
+  hideAmounts?: boolean;
 }
 
 const formatMoney = (amount: number) =>
   amount.toLocaleString(i18n.language === 'ar' ? 'ar' : 'tr', { maximumFractionDigits: 2 });
 
 export function formatTelegramStatementMessage(payload: Omit<TelegramStatementPayload, 'pdfHtml' | 'fileName'>): string {
+  const amounts = payload.hideAmounts ? [] : [
+    t('telegramStatement.total', { amount: formatMoney(payload.totalAmount) }),
+    t('telegramStatement.paidSettled', { amount: formatMoney(payload.totalPayments) }),
+    t('telegramStatement.balanceWithLabel', { label: payload.balanceLabel, amount: formatMoney(payload.balanceAmount) }),
+  ];
   const title = payload.partyType === 'customer' ? t('telegramStatement.customerTitle') : t('telegramStatement.supplierTitle');
   return [
     t('telegramStatement.titleAndName', { title, name: payload.partyName }),
     t('telegramStatement.period', { from: payload.fromDate, to: payload.toDate }),
     t('telegramStatement.itemsLineCount', { count: payload.itemCount }),
-    t('telegramStatement.total', { amount: formatMoney(payload.totalAmount) }),
-    t('telegramStatement.paidSettled', { amount: formatMoney(payload.totalPayments) }),
-    t('telegramStatement.balanceWithLabel', { label: payload.balanceLabel, amount: formatMoney(payload.balanceAmount) }),
+    ...amounts,
     t('telegramStatement.pdfAttached'),
   ].join('\n');
 }

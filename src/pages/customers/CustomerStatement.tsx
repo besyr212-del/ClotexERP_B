@@ -9,16 +9,19 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n/config';
 import { useStore } from '../../store/useStore';
-import { ArrowUpCircle, FileText, Printer, Download, Calendar, MessageCircle, X, CreditCard, Banknote, Filter, Loader2, Percent } from 'lucide-react';
+import { ArrowUpCircle, FileText, Download, History, Layers, Users, X, CreditCard, Banknote, Filter, Loader2, Percent } from 'lucide-react';
 import { format } from 'date-fns';
 import { exportPrintHtmlToPdf } from '../../lib/printing/documentPrint';
-import { exportToPDF, renderCustomerStatementPdfHtml } from '../../lib/pdfExport';
+import { renderCustomerStatementPdfHtml } from '../../lib/pdfExport';
 import { buildTelegramCustomerAccountStatementHtml } from '../../lib/printing/telegramDocumentHtml';
 import { sanitizePartyNotesForExport } from '../../lib/printing/sanitizeExportNotes';
 import { renderCustomerDuesReportHtml } from '../../lib/printing/renderCustomerDuesReport';
 import { buildCustomerDuesRows, failedDuesRow, isNonZeroDuesRow, type DuesRow } from '../../lib/customers/customerDuesReport';
 import { buildCustomerStatementFileName } from '../../lib/printing/documentFileNames';
-import { sendTelegramAccountStatementPdf, sendTelegramStatementPdf } from '../../lib/telegramStatement';
+import { AmountsHiddenNote, BalanceWithSide, MovementAmount, MovementCards, MovementQuantity, ReturnedPaymentNote, StatementHeader, movementDetail } from '../../components/statements/StatementParts';
+import { StatementDocumentDrawer, canOpenStatementSource, type StatementSource } from '../../components/statements/StatementDocumentDrawer';
+import { lastPaymentOf } from '../../lib/statements/lastPayment';
+import { statementTypeLabel } from '../../lib/statements/rowLabel';
 import { BatchStatementExportModal } from '../../components/statements/BatchStatementExportModal';
 import { StatementPeriodControl } from '../../components/statements/StatementPeriodControl';
 import { StatementShareModal } from '../../components/statements/StatementShareModal';
@@ -36,7 +39,7 @@ import {
   type PartyStatementData,
   type PartyStatementByCurrencyData,
 } from '../../lib/api/partyStatementsApi';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import {
   type StatementPreset,
   resolveCustomerForPreset,
@@ -75,10 +78,10 @@ function displayDebitCredit(value: 'مدين' | 'دائن'): string {
 
 const CustomerStatementInner = () => {
   const { t } = useTranslation('customerStatement');
+  const { t: ts } = useTranslation('statements');
   const tLegacy = (key: string, options?: Record<string, unknown>) => i18n.t(key, { ns: 'customerLegacyStatement', ...options });
   const { showToast } = useToast();
   const { customers, invoices, inventory, transactions } = useStore();
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [apiCustomers, setApiCustomers] = useState<ApiCustomer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
@@ -283,19 +286,7 @@ const CustomerStatementInner = () => {
   const isUuid = (value: string) =>
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
-  const openAccountStatementSource = (row: { sourceType?: string; sourceId?: string; documentNo: string }) => {
-    if (row.sourceType === 'SALES_INVOICE' || row.sourceType === 'PURCHASE_INVOICE') {
-      navigate(`/invoices/statement/${row.sourceId}`);
-      return;
-    }
-    if (row.sourceType === 'VOUCHER') {
-      navigate(`/bonds/records/${row.sourceId}`);
-      return;
-    }
-    if (row.sourceType === 'RETURN_INVOICE') {
-      navigate(`/invoices/returns?open=${row.sourceId}`);
-    }
-  };
+  const [openSource, setOpenSource] = useState<StatementSource | null>(null);
 
   useEffect(() => {
     if (!selectedCustomerId) return;
@@ -602,21 +593,15 @@ const CustomerStatementInner = () => {
     const closing = displayAccountStatement.totals.closingBalance;
     const closingType: 'مدين' | 'دائن' = closing >= 0 ? 'مدين' : 'دائن';
 
-    let lastPayment: { date: string; amount: number; documentNo: string } | null = null;
-    for (let i = displayAccountStatement.rows.length - 1; i >= 0; i -= 1) {
-      const row = displayAccountStatement.rows[i] as (typeof displayAccountStatement.rows)[number] & { isReturnedCheckReceipt?: boolean };
-      if (row.credit > 0 && row.type === 'RECEIPT_VOUCHER' && !row.isReturnedCheckReceipt) {
-        lastPayment = { date: row.date, amount: row.credit, documentNo: row.documentNo };
-        break;
-      }
-    }
+    const payments = lastPaymentOf('customer', displayAccountStatement.rows);
 
     return {
       debit: displayAccountStatement.totals.debit,
       credit: displayAccountStatement.totals.credit,
       closingBalance: Math.abs(closing),
       closingType,
-      lastPayment,
+      lastPayment: payments.last,
+      returnedPayment: payments.returned,
     };
   }, [displayAccountStatement]);
 
@@ -730,7 +715,7 @@ const CustomerStatementInner = () => {
       }
       // إعادة محاولة الكشوف الفاشلة فقط (خادم مشغول/انقطاع): جولتان بعد انتظار، ولا يُعاد ما نجح
       for (let round = 1; round <= 2 && failedIdx.length; round += 1) {
-        showToast({ type: 'info', message: `تعذّر ${failedIdx.length} كشف مؤقتاً (الخادم مشغول) — إعادة محاولة الكشوف الفاشلة فقط (${round}/2)…` });
+        showToast({ type: 'info', message: ts('dues.retry', { count: failedIdx.length, round }) });
         await new Promise((r) => window.setTimeout(r, 4000 * round));
         const stillFailed: number[] = [];
         for (let k = 0; k < failedIdx.length; k += 2) {
@@ -772,68 +757,7 @@ const CustomerStatementInner = () => {
     }
   };
 
-  // Handle PDF Export
-  const handleExportPDF = async () => {
-    try {
-      if (displayAccountStatement?.customer) {
-        const pdfHtml = buildTelegramCustomerAccountStatementHtml({
-          customerName: displayAccountStatement.customer.name,
-          customerPhone: displayAccountStatement.customer.phone ?? null,
-          customerAddress: displayAccountStatement.customer.address ?? null,
-          fromDate,
-          toDate,
-          openingBalance: displayAccountStatement.openingBalance,
-          rows: displayAccountStatement.rows,
-          totals: displayAccountStatement.totals,
-          currency: displayCurrency,
-          currencyStripsHtml,
-          invoiceDetailsBySourceId: invoiceDetailsBySourceId,
-          invoiceDetailsByDocumentNo,
-          saleInvoices: dbSaleInvoicesFromApi,
-        });
-        await exportPrintHtmlToPdf(
-          pdfHtml,
-          buildCustomerStatementFileName(displayAccountStatement.customer.name, fromDate, toDate),
-        );
-        return;
-      }
-
-      if (!selectedCustomer || fabricItems.length === 0) {
-        showToast({ type: 'warning', message: t('toast.loadDataFirst') });
-        return;
-      }
-      await exportToPDF({
-        customerName: selectedCustomer.name,
-        customerPhone: selectedCustomer.phone,
-        customerAddress: selectedCustomer.address,
-        fromDate,
-        toDate,
-        fabricItems,
-        totals,
-        balance: {
-          amount: balance.amount,
-          type: balance.type
-        },
-        hideFinancialColumns
-      });
-    } catch {
-      showToast({ type: 'error', message: t('toast.pdfGenericError') });
-    }
-  };
-
-  const sortedAccountStatementRows = useMemo(() => {
-    if (!displayAccountStatement?.rows?.length) return [];
-    return flattenAccountStatementDisplayRows({
-      rows: displayAccountStatement.rows,
-      openingBalance: displayAccountStatement.openingBalance,
-      saleInvoices: dbSaleInvoicesFromApi,
-      invoiceDetailsBySourceId,
-      invoiceDetailsByDocumentNo,
-    });
-  }, [displayAccountStatement, dbSaleInvoicesFromApi, invoiceDetailsBySourceId, invoiceDetailsByDocumentNo]);
-
   const statementPrintHtml = useMemo(() => {
-    console.log('[CustomerStatement] recomputing statementPrintHtml, dbSaleInvoicesFromApi:', dbSaleInvoicesFromApi.length, 'accountStatement rows:', displayAccountStatement?.rows?.length ?? 0);
     if (displayAccountStatement?.customer) {
       return buildTelegramCustomerAccountStatementHtml({
         customerName: displayAccountStatement.customer.name,
@@ -849,6 +773,7 @@ const CustomerStatementInner = () => {
         invoiceDetailsBySourceId,
         invoiceDetailsByDocumentNo,
         saleInvoices: dbSaleInvoicesFromApi,
+        hideAmounts: hideFinancialColumns,
       });
     }
     if (!selectedCustomer) return '';
@@ -879,118 +804,11 @@ const CustomerStatementInner = () => {
     hideFinancialColumns,
   ]);
 
-  const buildStatementPrintHtml = () => statementPrintHtml;
-
   const statementPrintFileName = `${buildCustomerStatementFileName(
     selectedCustomer?.name || accountStatement?.customer?.name || 'عميل',
     fromDate,
     toDate,
   )}.pdf`;
-
-  const handleShareWhatsApp = () => {
-    if (!selectedCustomer || fabricItems.length === 0) {
-      showToast({ type: 'warning', message: t('toast.loadStatementDataFirst') });
-      return;
-    }
-
-    const loc = i18n.language === 'ar' ? 'ar' : 'tr';
-    const message = [
-      t('whatsapp.customerStatementHeader', { ns: 'terminology', name: selectedCustomer.name }),
-      t('whatsapp.periodRange', { ns: 'terminology', from: fromDate, to: toDate }),
-      t('whatsapp.itemsLineCount', { ns: 'terminology', count: totals.itemCount }),
-      t('whatsapp.totalRolls', { ns: 'terminology', count: totals.totalRolls.toLocaleString(loc) }),
-      t('whatsapp.totalMeters', { ns: 'terminology', meters: totals.totalQuantity.toLocaleString(loc) }),
-      t('whatsapp.totalRollsAgain', { ns: 'terminology', count: totals.totalRolls.toLocaleString(loc) }),
-      accountFinancialSummary
-        ? t('whatsapp.totalDebitCredit', { ns: 'terminology', debit: accountFinancialSummary.debit.toLocaleString(loc), credit: accountFinancialSummary.credit.toLocaleString(loc) })
-        : null,
-      accountFinancialSummary
-        ? t('whatsapp.finalBalanceWithType', { ns: 'terminology', type: displayDebitCredit(accountFinancialSummary.closingType), amount: accountFinancialSummary.closingBalance.toLocaleString(loc) })
-        : t('whatsapp.balanceWithType', { ns: 'terminology', type: displayDebitCredit(balance.type), amount: balance.amount.toLocaleString(loc) }),
-      accountFinancialSummary?.lastPayment
-        ? t('whatsapp.lastPaymentOn', { ns: 'terminology', amount: accountFinancialSummary.lastPayment.amount.toLocaleString(loc), date: accountFinancialSummary.lastPayment.date })
-        : null,
-      t('whatsapp.generatedByBrand', { ns: 'terminology', brand: BRAND.name, tagline: BRAND.tagline, descriptionAr: BRAND.descriptionAr }),
-    ].filter(Boolean).join('\n');
-
-    window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
-  };
-
-  const handleSendTelegram = async () => {
-    try {
-      if (displayAccountStatement?.customer) {
-        const closing = displayAccountStatement.totals.closingBalance;
-        const closingLabel = closing >= 0 ? arAccountingDebitSide() : arAccountingCreditSide();
-        const pdfHtml = statementPrintHtml || buildTelegramCustomerAccountStatementHtml({
-          customerName: displayAccountStatement.customer.name,
-          customerPhone: displayAccountStatement.customer.phone ?? null,
-          customerAddress: displayAccountStatement.customer.address ?? null,
-          fromDate,
-          toDate,
-          openingBalance: displayAccountStatement.openingBalance,
-          rows: displayAccountStatement.rows,
-          totals: displayAccountStatement.totals,
-          currency: displayCurrency,
-          currencyStripsHtml,
-          invoiceDetailsBySourceId: invoiceDetailsBySourceId,
-          invoiceDetailsByDocumentNo,
-          saleInvoices: dbSaleInvoicesFromApi,
-        });
-        await sendTelegramAccountStatementPdf({
-          partyType: 'customer',
-          partyId: displayAccountStatement.customer.id,
-          partyName: displayAccountStatement.customer.name,
-          fromDate,
-          toDate,
-          openingBalance: displayAccountStatement.openingBalance,
-          debitTotal: displayAccountStatement.totals.debit,
-          creditTotal: displayAccountStatement.totals.credit,
-          closingLabel,
-          closingAmount: Math.abs(closing),
-          currency: displayCurrency,
-          rowsCount: displayAccountStatement.rows.length,
-          pdfHtml,
-          fileName: `customer-account-statement-${displayAccountStatement.customer.id}-${fromDate}-${toDate}.pdf`,
-        });
-        showToast({ type: 'success', message: t('toast.telegramSent') });
-        return;
-      }
-
-      if (!selectedCustomer || fabricItems.length === 0) {
-        showToast({ type: 'warning', message: t('toast.loadStatementDataFirst') });
-        return;
-      }
-
-      const pdfHtml = renderCustomerStatementPdfHtml({
-        customerName: selectedCustomer.name,
-        customerPhone: selectedCustomer.phone,
-        customerAddress: selectedCustomer.address,
-        fromDate,
-        toDate,
-        fabricItems,
-        totals,
-        balance: { amount: balance.amount, type: balance.type },
-        hideFinancialColumns,
-      });
-      await sendTelegramStatementPdf({
-        partyType: 'customer',
-        partyId: selectedCustomer.id,
-        partyName: selectedCustomer.name,
-        fromDate,
-        toDate,
-        itemCount: totals.itemCount,
-        totalAmount: totals.totalAmount,
-        totalPayments: totals.totalPayments,
-        balanceLabel: balance.type,
-        balanceAmount: balance.amount,
-        pdfHtml,
-        fileName: `customer-statement-${selectedCustomer.id}-${fromDate}-${toDate}.pdf`,
-      });
-      showToast({ type: 'success', message: t('toast.telegramSent') });
-    } catch (error) {
-      showToast({ type: 'error', message: error instanceof Error ? error.message : t('toast.telegramSendFailed') });
-    }
-  };
 
   const closePaymentModal = () => {
     setPaymentModalOpen(false);
@@ -1114,6 +932,14 @@ const CustomerStatementInner = () => {
   };
 
   const customerClosingBalance = accountStatement?.totals.closingBalance ?? null;
+  const accountStatementCurrency = nativeFetchCurrency ?? 'USD';
+  const qty = (value: unknown) => Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  /** مرة واحدة لكل فاتورة، ولو توزعت على أكثر من سطر. */
+  const priceEditButton = (row: (typeof accountStatementDisplayRows)[number], index: number) => (
+    canEditPrices && !hideFinancialColumns && row.sourceType === 'SALES_INVOICE' && row.sourceId && (index === 0 || accountStatementDisplayRows[index - 1]?.sourceId !== row.sourceId)
+      ? <button type="button" onClick={() => setPriceEditInvoiceId(row.sourceId!)} data-testid="statement-edit-prices" className="min-h-9 whitespace-nowrap rounded-lg bg-amber-50 px-2.5 text-xs font-bold text-amber-800 hover:bg-amber-100">{ts('move.editPrices')}</button>
+      : null
+  );
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -1135,135 +961,30 @@ const CustomerStatementInner = () => {
         onPrinted={() => setPrintPreviewOpen(false)}
         onExported={() => setPrintPreviewOpen(false)}
       />
-         <div className="flex justify-between items-end">
-         <div>
-           <h2 className="text-2xl font-bold text-slate-900">{t('page.title')}</h2>
-           <p className="text-slate-500 mt-1">{t('page.subtitle')}</p>
-         </div>
-         <div className="flex gap-2">
-           <button type="button" disabled={!selectedCustomerId} className="border border-violet-300 bg-white text-violet-700 px-4 py-2 rounded-lg hover:bg-violet-50 transition font-medium disabled:opacity-50" onClick={() => navigate(`/cartela/custody?customerId=${selectedCustomerId}`)}>
-             <span>{t('toolbar.cartelaStatement', { defaultValue: 'كشف الكارتيلات' })}</span>
-           </button>
-           <button className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition shadow-sm font-medium" onClick={() => setPrintPreviewOpen(true)}>
-             <Printer className="w-4 h-4" />
-             <span>{t('toolbar.printPdf')}</span>
-           </button>
-           <button
-             type="button"
-             disabled={!statementPrintHtml}
-             className="bg-white border border-emerald-600 text-emerald-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-50 transition shadow-sm font-medium disabled:opacity-40"
-             onClick={() => exportHtmlToExcel(statementPrintHtml, buildCustomerStatementFileName(displayAccountStatement?.customer?.name || selectedCustomer?.name || 'عميل', fromDate, toDate), 'كشف')}
-             data-testid="customer-statement-excel"
-           >
-             <Download className="w-4 h-4" />
-             <span>Excel</span>
-           </button>
-           <button
-             type="button"
-             disabled={customerDuesExporting}
-             className="bg-white border border-slate-200 text-slate-800 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition shadow-sm font-medium disabled:opacity-60"
-             onClick={() => setCustomerDuesExportChoiceOpen(true)}
-           >
-             {customerDuesExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-             <span>{t('toolbar.exportDuesPdf')}</span>
-           </button>
-           <button
-             type="button"
-             className="bg-white border border-indigo-200 text-indigo-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-50 transition shadow-sm font-medium"
-             onClick={() => setBatchExportOpen(true)}
-           >
-             <Download className="w-4 h-4" />
-             <span>{t('toolbar.batchExport')}</span>
-           </button>
-           <button
-             type="button"
-             onClick={() => setHideFinancialColumns((value) => !value)}
-             className={`border px-4 py-2 rounded-lg flex items-center gap-2 transition shadow-sm font-medium ${
-               hideFinancialColumns
-                 ? 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
-                 : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-             }`}
-           >
-             <span>{hideFinancialColumns ? t('toolbar.showAmounts') : t('toolbar.hideAmounts')}</span>
-           </button>
-           <button
-             type="button"
-             disabled={!selectedCustomerId}
-             className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition shadow-sm font-medium disabled:opacity-40"
-             onClick={() => {
-               if (selectedCustomerId && /^[0-9a-f-]{36}$/i.test(selectedCustomerId)) setShareOpen(true);
-               else handleShareWhatsApp();
-             }}
-             data-testid="customer-statement-share"
-           >
-             <MessageCircle className="w-4 h-4" />
-             <span>{t('toolbar.shareWhatsApp')}</span>
-           </button>
-           <button
-             type="button"
-             disabled={!selectedCustomerId}
-             className="bg-sky-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-sky-700 transition shadow-sm font-medium disabled:opacity-40"
-             onClick={() => {
-               if (selectedCustomerId && /^[0-9a-f-]{36}$/i.test(selectedCustomerId)) setShareOpen(true);
-               else void handleSendTelegram();
-             }}
-             data-testid="customer-statement-telegram"
-           >
-             <MessageCircle className="w-4 h-4" />
-             <span>{t('toolbar.sendTelegram')}</span>
-           </button>
-           <button
-             type="button"
-             onClick={() => {
-               setPaymentMode('receipt');
-               setPaymentModalOpen(true);
-             }}
-             className="bg-gradient-to-r from-emerald-500/20 to-emerald-500/0 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-500/30 transition shadow-sm font-medium border border-emerald-500/50 text-emerald-600"
-           >
-             <Banknote className="w-4 h-4" />
-             <span>{t('toolbar.receivePayment')}</span>
-           </button>
-           <button
-             type="button"
-             onClick={() => {
-               setPaymentMode('payment');
-               setPaymentModalOpen(true);
-             }}
-             className="bg-gradient-to-r from-rose-500/20 to-rose-500/0 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-rose-500/30 transition shadow-sm font-medium border border-rose-500/50 text-rose-600"
-           >
-             <ArrowUpCircle className="w-4 h-4" />
-             <span>{t('toolbar.paymentVoucher')}</span>
-           </button>
-           <button
-             type="button"
-             onClick={() => setDiscountModalOpen(true)}
-             disabled={!selectedCustomerId}
-             className="bg-gradient-to-r from-violet-500/20 to-violet-500/0 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-violet-500/30 transition shadow-sm font-medium border border-violet-500/50 text-violet-700 disabled:opacity-40"
-           >
-             <Percent className="w-4 h-4" />
-             <span>{t('toolbar.customerDiscount')}</span>
-           </button>
-           <button
-             type="button"
-             onClick={() => {
-               // الزر لا يُعطَّل بصمت: بلا عميل محدد نُنبّه المستخدم لاختيار العميل أولاً
-               if (!selectedCustomerId) {
-                 showToast({ type: 'warning', message: 'اختر العميل أولاً من القائمة أعلاه ثم اضغط استيراد كشف الحساب من Excel' });
-                 return;
-               }
-               setLegacyImportModalOpen(true);
-             }}
-             aria-disabled={!selectedCustomerId}
-             title={selectedCustomerId ? undefined : 'اختر العميل أولاً'}
-             className={`bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition shadow-sm font-medium ${selectedCustomerId ? '' : 'opacity-60'}`}
-           >
-             <FileText className="w-4 h-4" />
-             <span>{tLegacy('toolbar.importLegacyStatement')}</span>
-           </button>
-         </div>
-       </div>
+      {openSource && <StatementDocumentDrawer source={openSource} amountsHidden={hideFinancialColumns} onClose={() => setOpenSource(null)} />}
+      <StatementHeader
+        kind="customer"
+        title={t('page.title')}
+        partyName={selectedCustomer?.name}
+        ready={Boolean(selectedCustomerId && statementPrintHtml)}
+        hidden={hideFinancialColumns}
+        onToggleAmounts={() => setHideFinancialColumns((value) => !value)}
+        onPrint={() => setPrintPreviewOpen(true)}
+        onExcel={() => exportHtmlToExcel(statementPrintHtml, buildCustomerStatementFileName(displayAccountStatement?.customer?.name || selectedCustomer?.name || 'عميل', fromDate, toDate), 'كشف')}
+        onShare={() => setShareOpen(true)}
+        primary={{ label: t('toolbar.receivePayment'), icon: <Banknote className="h-4 w-4" />, testId: 'customer-statement-receive', onClick: () => { setPaymentMode('receipt'); setPaymentModalOpen(true); } }}
+        more={[
+          { key: 'pay', label: t('toolbar.paymentVoucher'), icon: ArrowUpCircle, onClick: () => { setPaymentMode('payment'); setPaymentModalOpen(true); }, testId: 'customer-more-pay' },
+          { key: 'discount', label: t('toolbar.customerDiscount'), icon: Percent, disabled: !selectedCustomerId, onClick: () => setDiscountModalOpen(true), testId: 'customer-more-discount' },
+          { key: 'cartela', label: ts('more.cartela'), icon: Layers, disabled: !selectedCustomerId, to: `/cartela/custody?customerId=${selectedCustomerId}`, testId: 'customer-more-cartela' },
+          { key: 'log', label: ts('more.customerLog'), icon: History, disabled: !selectedCustomerId, to: `/customers/log?partyId=${selectedCustomerId}`, testId: 'customer-more-log' },
+          { key: 'dues', label: ts('more.customerDues'), icon: customerDuesExporting ? Loader2 : Users, disabled: customerDuesExporting, onClick: () => setCustomerDuesExportChoiceOpen(true), testId: 'customer-more-dues' },
+          { key: 'batch', label: t('toolbar.batchExport'), icon: Download, onClick: () => setBatchExportOpen(true), testId: 'customer-more-batch' },
+          { key: 'import', label: tLegacy('toolbar.importLegacyStatement'), icon: FileText, disabled: !selectedCustomerId, onClick: () => setLegacyImportModalOpen(true), testId: 'customer-more-import' },
+        ]}
+      />
 
-<div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
          <div className="p-4 border-b border-slate-200 bg-slate-50">
            <div className="flex flex-wrap lg:flex-nowrap items-end gap-3">
              <div className="space-y-1 w-full lg:w-auto lg:flex-1 min-w-[220px]">
@@ -1352,6 +1073,7 @@ const CustomerStatementInner = () => {
            )}
          </div>
 
+        {hideFinancialColumns && <AmountsHiddenNote onShow={() => setHideFinancialColumns(false)} />}
         {selectedCustomer && (
           <>
             <div className="p-6 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -1361,7 +1083,7 @@ const CustomerStatementInner = () => {
                  </div>
                  <div>
                    <h3 className="text-xl font-bold text-slate-900">{selectedCustomer.name}</h3>
-                   <p className="text-slate-500">{t('customerCard.phoneAddressLabel', { phone: selectedCustomer.phone, address: selectedCustomer.address })}</p>
+                   {(selectedCustomer.phone || selectedCustomer.address) && <p className="text-slate-500">{[selectedCustomer.phone, selectedCustomer.address].filter(Boolean).join(' · ')}</p>}
                  </div>
                </div>
 
@@ -1390,7 +1112,8 @@ const CustomerStatementInner = () => {
                  </div>
                )}
 
-               {!hideFinancialColumns && (
+               {/* أرقام محلية تقديرية: لا تظهر إلا حين لا يتوفر كشف الخادم (ملخصه أدناه هو المعتمد) */}
+               {!hideFinancialColumns && !accountFinancialSummary && !accountStatementLoading && (
                 <div className="w-full lg:w-auto">
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                     <div className="border border-slate-200 bg-slate-50 px-3 py-2 rounded-lg">
@@ -1437,15 +1160,15 @@ const CustomerStatementInner = () => {
             {!hideFinancialColumns && !stripsPanelShown && pendingChecksSummary && (
               <div className="p-6 border-b border-slate-200 bg-white" data-testid="pending-checks-summary">
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                  <div className="font-bold mb-1">الشيكات قيد التحصيل — مخصومة من الرصيد وما زالت غير محصّلة فعلياً</div>
+                  <div className="font-bold mb-1">{ts('chk.title')}</div>
                   <div className="flex flex-wrap gap-x-6 gap-y-1">
-                    <span>الرصيد الحالي: <b className="font-mono">{Math.abs(pendingChecksSummary.currentBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b> <span className="text-[11px]">({pendingChecksSummary.currentBalance >= 0 ? arAccountingDebitSide() : arAccountingCreditSide()})</span></span>
-                    <span>إجمالي الشيكات قيد التحصيل: <b className="font-mono">{pendingChecksSummary.pendingTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b></span>
-                    <span>إجمالي التعرض المالي: <b className="font-mono">{Math.abs(pendingChecksSummary.expectedBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b> <span className="text-[11px]">({pendingChecksSummary.expectedBalance >= 0 ? arAccountingDebitSide() : arAccountingCreditSide()})</span></span>
+                    <span>{ts('chk.balance')}: <b className="font-mono">{Math.abs(pendingChecksSummary.currentBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b> <span className="text-[11px]">({pendingChecksSummary.currentBalance >= 0 ? arAccountingDebitSide() : arAccountingCreditSide()})</span></span>
+                    <span>{ts('chk.pending')}: <b className="font-mono">{pendingChecksSummary.pendingTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b></span>
+                    <span>{ts('chk.exposure')}: <b className="font-mono">{Math.abs(pendingChecksSummary.expectedBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b> <span className="text-[11px]">({pendingChecksSummary.expectedBalance >= 0 ? arAccountingDebitSide() : arAccountingCreditSide()})</span></span>
                   </div>
                   <div className="overflow-x-auto mt-2">
-                    <table className="w-full text-xs"><thead><tr className="text-right text-amber-800"><th className="p-1">رقم الشيك</th><th>البنك</th><th>الاستحقاق</th><th>السند</th><th>الحالة</th><th>القيمة</th></tr></thead>
-                      <tbody>{pendingChecksSummary.checks.map((c) => (<tr key={c.checkNo + c.voucherNo} className="border-t border-amber-200"><td className="p-1 font-mono">{c.checkNo}</td><td>{c.bankName}</td><td>{c.dueDate}</td><td>{c.voucherNo}</td><td>{c.statusLabel}</td><td className="font-mono">{c.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</td></tr>))}</tbody></table>
+                    <table className="w-full text-xs"><thead><tr className="text-right text-amber-800"><th className="p-1">{ts('chk.no')}</th><th>{ts('chk.bank')}</th><th>{ts('chk.due')}</th><th>{ts('chk.voucher')}</th><th>{ts('chk.status')}</th><th>{ts('chk.amount')}</th></tr></thead>
+                      <tbody>{pendingChecksSummary.checks.map((c) => (<tr key={c.checkNo + c.voucherNo} className="border-t border-amber-200"><td className="p-1 font-mono">{c.checkNo}</td><td>{c.bankName}</td><td>{c.dueDate}</td><td>{c.voucherNo}</td><td>{statementTypeLabel(c.statusLabel)}</td><td className="font-mono">{c.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</td></tr>))}</tbody></table>
                   </div>
                 </div>
               </div>
@@ -1494,6 +1217,7 @@ const CustomerStatementInner = () => {
                             <p className="text-[11px] text-slate-400 mt-1">{t('summary.noReceiptsInPeriod')}</p>
                           </>
                         )}
+                        <ReturnedPaymentNote payment={accountFinancialSummary.returnedPayment} />
                       </div>
 
                       <div
@@ -1530,9 +1254,9 @@ const CustomerStatementInner = () => {
 
                   {totals.totalKg > 0 && (
                     <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
-                      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">إجمالي الكيلوغرامات</p>
+                      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{ts('sum.kg')}</p>
                       <p className="text-2xl font-bold text-amber-600">{totals.totalKg.toLocaleString(undefined, { maximumFractionDigits: 3 })}</p>
-                      <p className="text-[11px] text-slate-400 mt-1">أسطر الكيلو (منفصلة عن الأمتار)</p>
+                      <p className="text-[11px] text-slate-400 mt-1">{ts('sum.kgHint')}</p>
                     </div>
                   )}
 
@@ -1613,9 +1337,9 @@ const CustomerStatementInner = () => {
                         </span>
                         <span className="text-xs text-slate-600 font-mono flex gap-3">
                           <span>{t('detailView.colRolls')}: {materialTotals.rollCount}</span>
-                          <span>{t('detailView.colMeters')}: {materialTotals.meters.toLocaleString(undefined, { minimumFractionDigits: 2 })} م</span>
-                          {materialTotals.kg > 0 && <span>كغ: {materialTotals.kg.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>}
-                          <span className="font-bold text-slate-900">{materialTotals.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {itemDetailCurrencyLabel}</span>
+                          <span>{t('detailView.colMeters')}: {materialTotals.meters.toLocaleString(undefined, { minimumFractionDigits: 2 })} {ts('move.meter')}</span>
+                          {materialTotals.kg > 0 && <span>{ts('move.kg')}: {materialTotals.kg.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>}
+                          {!hideFinancialColumns && <span className="font-bold text-slate-900">{materialTotals.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {itemDetailCurrencyLabel}</span>}
                         </span>
                       </button>
                       {isExpanded && (
@@ -1625,9 +1349,9 @@ const CustomerStatementInner = () => {
                               <tr>
                                 <th className="py-1.5 text-right font-bold">{t('detailView.colColor')}</th>
                                 <th className="py-1.5 text-right font-bold">{t('detailView.colRolls')}</th>
-                                <th className="py-1.5 text-right font-bold">{t('detailView.colMeters')} (م)</th>
-                                <th className="py-1.5 text-right font-bold">كغ</th>
-                                <th className="py-1.5 text-right font-bold">{t('detailView.colAmount')}</th>
+                                <th className="py-1.5 text-right font-bold">{t('detailView.colMeters')} ({ts('move.meter')})</th>
+                                <th className="py-1.5 text-right font-bold">{ts('move.kg')}</th>
+                                {!hideFinancialColumns && <th className="py-1.5 text-right font-bold">{t('detailView.colAmount')}</th>}
                                 <th className="py-1.5 text-right font-bold">{t('detailView.colReturned')}</th>
                                 <th className="py-1.5 text-right font-bold">{t('detailView.colInvoices')}</th>
                               </tr>
@@ -1639,9 +1363,10 @@ const CustomerStatementInner = () => {
                                   <td className="py-1.5 font-mono">{row.roll_count}</td>
                                   <td className="py-1.5 font-mono">{Number(row.net_meters_after_returns).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
                                   <td className="py-1.5 font-mono">{Number(row.kg_sold ?? 0) > 0 ? Number(row.net_kg_after_returns ?? row.kg_sold).toLocaleString(undefined, { minimumFractionDigits: 2 }) : '—'}</td>
-                                  <td className="py-1.5 font-mono font-bold">{Number(row.net_amount_after_returns).toLocaleString(undefined, { minimumFractionDigits: 2 })} {itemDetailCurrencyLabel}</td>
+                                  {!hideFinancialColumns && <td className="py-1.5 font-mono font-bold">{Number(row.net_amount_after_returns).toLocaleString(undefined, { minimumFractionDigits: 2 })} {itemDetailCurrencyLabel}</td>}
                                   <td className="py-1.5 font-mono text-rose-600">
-                                    {Number(row.returned_kg ?? 0) > 0 ? `${Number(row.returned_kg).toLocaleString(undefined, { minimumFractionDigits: 2 })} كغ (${Number(row.returned_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })} ${itemDetailCurrencyLabel})` : Number(row.returned_meters) > 0 ? `${Number(row.returned_meters).toLocaleString(undefined, { minimumFractionDigits: 2 })} م (${Number(row.returned_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })} ${itemDetailCurrencyLabel})` : '—'}
+                                    {Number(row.returned_kg ?? 0) > 0 ? `${qty(row.returned_kg)} ${ts('move.kg')}` : Number(row.returned_meters) > 0 ? `${qty(row.returned_meters)} ${ts('move.meter')}` : '—'}
+                                    {!hideFinancialColumns && Number(row.returned_amount) > 0 && ` (${qty(row.returned_amount)} ${itemDetailCurrencyLabel})`}
                                   </td>
                                   <td className="py-1.5">
                                     <div className="flex flex-wrap gap-1.5">
@@ -1649,7 +1374,7 @@ const CustomerStatementInner = () => {
                                         <button
                                           key={ref.sourceId}
                                           type="button"
-                                          onClick={() => openAccountStatementSource({ sourceType: 'SALES_INVOICE', sourceId: ref.sourceId, documentNo: ref.documentNo })}
+                                          onClick={() => setOpenSource({ sourceType: 'SALES_INVOICE', sourceId: ref.sourceId, documentNo: ref.documentNo })}
                                           className="text-indigo-700 hover:underline font-mono"
                                         >
                                           {ref.documentNo}
@@ -1683,117 +1408,75 @@ const CustomerStatementInner = () => {
             <div className="px-4 py-3 text-sm text-rose-700 bg-rose-50 border-b border-rose-200">{accountStatementError}</div>
           )}
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-right text-sm">
+          <MovementCards
+            kind="customer"
+            rows={accountStatementDisplayRows}
+            currency={statementCurrency}
+            hidden={hideFinancialColumns}
+            emptyLabel={t('statementTable.noMovements')}
+            canOpen={(row) => canOpenStatementSource(row, hideFinancialColumns)}
+            onOpen={setOpenSource}
+            extra={(row, index) => priceEditButton(row, index)}
+          />
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full text-start text-sm">
               <thead className="bg-slate-700 text-slate-100 font-medium">
-                <tr>
-                  <th className="px-4 py-3">{t('statementTable.colDate')}</th>
-                  <th className="px-4 py-3">{t('statementTable.colType')}</th>
-                  <th className="px-4 py-3">{t('statementTable.colNumber')}</th>
-                  <th className="px-4 py-3">{t('statementTable.colStatement')}</th>
-                  <th className="px-4 py-3">{t('statementTable.colAmountCurrency')}</th>
-                  <th className="px-4 py-3">{t('statementTable.colDebit', { currency: statementCurrency })}</th>
-                  <th className="px-4 py-3">{t('statementTable.colCredit', { currency: statementCurrency })}</th>
-                  <th className="px-4 py-3">{t('statementTable.colBalance', { currency: statementCurrency })}</th>
-                  {canEditPrices && <th className="px-4 py-3">{i18n.language === 'tr' ? 'Fiyatlar' : 'الأسعار'}</th>}
+                <tr className="[&>th]:px-4 [&>th]:py-3 [&>th]:text-start">
+                  <th>{t('statementTable.colDate')}</th>
+                  <th>{t('statementTable.colType')}</th>
+                  <th>{t('statementTable.colNumber')}</th>
+                  <th>{t('statementTable.colStatement')}</th>
+                  {hideFinancialColumns ? <th>{t('itemsTable.colQuantity')}</th> : (
+                    <>
+                      <th>{t('statementTable.colAmountCurrency')}</th>
+                      <th>{t('statementTable.colDebit', { currency: statementCurrency })}</th>
+                      <th>{t('statementTable.colCredit', { currency: statementCurrency })}</th>
+                      <th>{t('statementTable.colBalance', { currency: statementCurrency })}</th>
+                      {canEditPrices && <th>{ts('move.prices')}</th>}
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {!accountStatementDisplayRows.length ? (
-                  <tr>
-                    <td colSpan={9} className="px-4 py-8 text-center text-slate-500 bg-white">
-                      {t('statementTable.noMovements')}
-                    </td>
-                  </tr>
-                ) : (
-                  accountStatementDisplayRows.map((row, idx) => {
-                    const tintClass = statementRowTintClass(row.type);
-                    const cellBase = 'px-4 py-3 text-black';
-                    return (
-                    <tr
-                      key={`stmt-row-${idx}-${row.documentNo}-${row.date}`}
-                      className={tintClass ? `${tintClass} hover:brightness-95` : 'bg-white hover:bg-slate-50'}
-                    >
-                      <td className={cellBase}>{row.date}</td>
-                      <td className={cellBase}>{row.typeLabel}</td>
-                      <td className={`${cellBase} font-mono text-xs`}>
-                        {row.sourceType && row.sourceId ? (
-                          <button type="button" onClick={() => openAccountStatementSource({ sourceType: row.sourceType, sourceId: row.sourceId, documentNo: row.documentNo })} className="text-indigo-700 hover:underline" title={t('statementTable.openDocumentTitle')}>
-                            {row.documentNo}
-                          </button>
+                {!accountStatementDisplayRows.length && (
+                  <tr><td colSpan={9} className="bg-white px-4 py-8 text-center text-slate-500">{t('statementTable.noMovements')}</td></tr>
+                )}
+                {accountStatementDisplayRows.map((row, idx) => {
+                  const tintClass = statementRowTintClass(row.type);
+                  const label = statementTypeLabel(row.typeLabel, hideFinancialColumns);
+                  const detail = movementDetail(row, hideFinancialColumns) || label;
+                  return (
+                    <tr key={`stmt-row-${idx}-${row.documentNo}-${row.date}`} className={`[&>td]:px-4 [&>td]:py-3 ${tintClass ? `${tintClass} hover:brightness-95` : 'bg-white hover:bg-slate-50'}`}>
+                      <td className="whitespace-nowrap">{row.date}</td>
+                      <td>{label}</td>
+                      <td className="font-mono text-xs">
+                        {canOpenStatementSource(row, hideFinancialColumns) ? (
+                          <button type="button" onClick={() => setOpenSource(row)} className="text-indigo-700 hover:underline" title={t('statementTable.openDocumentTitle')}>{row.documentNo}</button>
                         ) : row.documentNo}
                       </td>
-                      <td className={`${cellBase} max-w-xl truncate`} title={row.detailText || row.fabric?.fabricName || row.typeLabel}>
-                        {row.fabric?.fabricName || row.detailText || row.typeLabel}
-                      </td>
-                      <td className={`${cellBase} font-mono`}>
-                        {row.fabric
-                          ? (
-                              <>
-                                {/* إجمالي الفاتورة وسعر المتر بعملة الفاتورة الأصلية، لا بعملة عرض الكشف */}
-                                {formatMoney2(row.fabric.totalAmount)} {row.currency || statementCurrency}
-                                <span className="block text-xs text-slate-600">
-                                  {row.fabric.quantityLabel
-                                    ? row.fabric.quantityLabel
-                                    : <>{row.fabric.totalQuantity.toLocaleString('ar')} {row.fabric.unit === 'kg' ? 'كغ' : t('statementTable.meterAbbr')} × {formatMoney2(row.fabric.unitPrice)} {row.currency || statementCurrency}{row.fabric.unit === 'kg' ? ' / كغ' : ''}</>}
-                                </span>
-                              </>
-                            )
-                          : row.debit > 0
-                            ? (
-                                <>
-                                  {t('statementTable.debitCell', { amount: formatMoney2(row.debit), currency: statementCurrency })}
-                                  {row.currency && row.currency.toUpperCase() !== statementCurrency.toUpperCase() && Number(row.debitOriginal) > 0 && (
-                                    <span className="block text-[11px] text-slate-500" dir="ltr">
-                                      {`الأصلي: ${formatMoney2(Number(row.debitOriginal))} ${row.currency.toUpperCase()}`}
-                                    </span>
-                                  )}
-                                </>
-                              )
-                            : row.credit > 0
-                              ? (
-                                  <>
-                                    {t('statementTable.creditCell', { amount: formatMoney2(row.credit), currency: statementCurrency })}
-                                    {row.currency && row.currency.toUpperCase() !== statementCurrency.toUpperCase() && Number(row.creditOriginal) > 0 && (
-                                      <span className="block text-[11px] text-slate-500" dir="ltr">
-                                        {`الأصلي: ${formatMoney2(Number(row.creditOriginal))} ${row.currency.toUpperCase()}`}
-                                      </span>
-                                    )}
-                                  </>
-                                )
-                              : `— ${statementCurrency}`}
-                      </td>
-                      <td className={`${cellBase} font-mono text-blue-800`}>
-                        {row.debit > 0 ? formatMoney2(row.debit) : '—'}
-                      </td>
-                      <td className={`${cellBase} font-mono text-emerald-800`}>
-                        {row.credit > 0 ? formatMoney2(row.credit) : '—'}
-                      </td>
-                      <td className={`${cellBase} font-mono font-semibold`}>
-                        {formatMoney2(row.balance)}
-                      </td>
-                      {canEditPrices && (
-                        <td className={cellBase}>
-                          {row.sourceType === 'SALES_INVOICE' && row.sourceId && (idx === 0 || accountStatementDisplayRows[idx - 1]?.sourceId !== row.sourceId) && (
-                            <button type="button" onClick={() => setPriceEditInvoiceId(row.sourceId)} data-testid="statement-edit-prices"
-                              className="rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100">{i18n.language === 'tr' ? 'Fiyatları Düzenle' : 'تعديل الأسعار'}</button>
-                          )}
-                        </td>
+                      <td className="max-w-xl truncate" title={detail}>{detail}</td>
+                      {hideFinancialColumns ? <td><MovementQuantity row={row} /></td> : (
+                        <>
+                          <td className="tabular-nums"><MovementAmount row={row} currency={statementCurrency} /></td>
+                          <td className="tabular-nums text-blue-800">{row.debit > 0 ? formatMoney2(row.debit) : '—'}</td>
+                          <td className="tabular-nums text-emerald-800">{row.credit > 0 ? formatMoney2(row.credit) : '—'}</td>
+                          <td className="font-semibold tabular-nums"><BalanceWithSide kind="customer" value={row.balance} /></td>
+                          {canEditPrices && <td>{priceEditButton(row, idx)}</td>}
+                        </>
                       )}
                     </tr>
-                    );
-                  })
-                )}
+                  );
+                })}
               </tbody>
             </table>
           </div>
 
-          {displayAccountStatement && (
-            <div className="px-4 py-3 border-t border-slate-200 bg-white text-xs text-slate-600 flex flex-wrap gap-4">
-              <span>{t('statementTable.openingBalance', { currency: statementCurrency, amount: displayAccountStatement.openingBalance.toLocaleString(undefined, { minimumFractionDigits: 2 }) })}</span>
-              <span>{t('statementTable.totalDebit', { currency: statementCurrency, amount: displayAccountStatement.totals.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }) })}</span>
-              <span>{t('statementTable.totalCredit', { currency: statementCurrency, amount: displayAccountStatement.totals.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }) })}</span>
-              <span>{t('statementTable.finalBalance', { currency: statementCurrency, amount: displayAccountStatement.totals.closingBalance.toLocaleString(undefined, { minimumFractionDigits: 2 }) })}</span>
+          {displayAccountStatement && !hideFinancialColumns && (
+            <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-slate-200 bg-white px-4 py-3 text-sm text-slate-600" data-testid="statement-totals">
+              <span>{ts('move.opening')}: <BalanceWithSide kind="customer" value={displayAccountStatement.openingBalance} /></span>
+              <span>{ts('move.debit', { currency: statementCurrency })}: <bdi dir="ltr">{formatMoney2(displayAccountStatement.totals.debit)}</bdi></span>
+              <span>{ts('move.credit', { currency: statementCurrency })}: <bdi dir="ltr">{formatMoney2(displayAccountStatement.totals.credit)}</bdi></span>
+              <span className="font-bold text-slate-900">{ts('move.closing')}: <BalanceWithSide kind="customer" value={displayAccountStatement.totals.closingBalance} /> {statementCurrency}</span>
             </div>
           )}
         </div>
@@ -1832,7 +1515,7 @@ const CustomerStatementInner = () => {
                     <td className="px-4 py-4 text-slate-600 font-mono">{item.fabricCode}</td>
                     <td className="px-4 py-4 text-center font-bold text-violet-700">{item.rollsCount.toLocaleString()}</td>
                     <td className="px-4 py-4 text-right font-semibold text-slate-700">{item.quantity.toLocaleString()}</td>
-                    <td className="px-4 py-4 text-center text-slate-600">{item.unit}</td>
+                    <td className="px-4 py-4 text-center text-slate-600">{item.unit === 'كغ' ? ts('move.kg') : item.unit}</td>
                     {!hideFinancialColumns && <td className="px-4 py-4 text-right font-semibold text-slate-700">{item.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
                     {!hideFinancialColumns && <td className="px-4 py-4 text-right font-semibold text-blue-600">{item.total.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
                     {!hideFinancialColumns && <td className="px-4 py-4 text-right font-semibold text-emerald-600">{item.payments.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
@@ -1858,8 +1541,8 @@ const CustomerStatementInner = () => {
                     <th className="px-4 py-3">{t('vouchersTable.colVoucher')}</th>
                     <th className="px-4 py-3">{t('vouchersTable.colType')}</th>
                     <th className="px-4 py-3">{t('vouchersTable.colCashbox')}</th>
-                    <th className="px-4 py-3">{t('vouchersTable.colAmount')}</th>
-                    <th className="px-4 py-3">{t('vouchersTable.colStatement')}</th>
+                    {!hideFinancialColumns && <th className="px-4 py-3">{t('vouchersTable.colAmount')}</th>}
+                    {!hideFinancialColumns && <th className="px-4 py-3">{t('vouchersTable.colStatement')}</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1875,12 +1558,16 @@ const CustomerStatementInner = () => {
                         )}
                       </td>
                       <td className="px-4 py-3 text-slate-600 text-xs">{v.cashbox_name ?? '—'}</td>
-                      <td className="px-4 py-3 font-mono">
-                        {Number(v.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })} {v.currency_code}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600 max-w-xs truncate" title={v.description ?? ''}>
-                        {v.description ?? '—'}
-                      </td>
+                      {!hideFinancialColumns && (
+                        <>
+                          <td className="px-4 py-3 font-mono">
+                            {Number(v.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })} {v.currency_code}
+                          </td>
+                          <td className="px-4 py-3 text-slate-600 max-w-xs truncate" title={v.description ?? ''}>
+                            {v.description ?? '—'}
+                          </td>
+                        </>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -2061,11 +1748,11 @@ const CustomerStatementInner = () => {
               <div className="rounded-xl bg-white/70 p-4 border border-violet-200/60 shadow-inner">
                 <p className="text-xs font-semibold text-slate-500 mb-1">{t('discountModal.customerLabel')}</p>
                 <p className="text-lg font-bold text-slate-900">{selectedCustomer?.name ?? '—'}</p>
-                {customerClosingBalance != null && (
+                {customerClosingBalance != null && !hideFinancialColumns && (
                   <p className="text-sm text-slate-600 mt-2">
                     {t('discountModal.currentBalance')}{' '}
                     <span className="font-bold text-indigo-700">
-                      {customerClosingBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })} USD
+                      <BalanceWithSide kind="customer" value={customerClosingBalance} /> {accountStatementCurrency}
                     </span>
                   </p>
                 )}
@@ -2210,8 +1897,8 @@ const CustomerStatementInner = () => {
                 </div>
               </button>
               <div className="grid grid-cols-2 gap-2 border-t pt-3">
-                <button type="button" disabled={customerDuesExporting} onClick={() => void handleExportCustomerDuesPDF('all', 'excel')} className="rounded-xl border border-emerald-600 bg-white px-3 py-2 text-sm font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60" data-testid="dues-excel-all">تصدير Excel — كامل</button>
-                <button type="button" disabled={customerDuesExporting} onClick={() => void handleExportCustomerDuesPDF('non-zero', 'excel')} className="rounded-xl border border-emerald-600 bg-white px-3 py-2 text-sm font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60" data-testid="dues-excel-nonzero">تصدير Excel — الذمم فقط</button>
+                <button type="button" disabled={customerDuesExporting} onClick={() => void handleExportCustomerDuesPDF('all', 'excel')} className="rounded-xl border border-emerald-600 bg-white px-3 py-2 text-sm font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60" data-testid="dues-excel-all">{ts('dues.excelAll')}</button>
+                <button type="button" disabled={customerDuesExporting} onClick={() => void handleExportCustomerDuesPDF('non-zero', 'excel')} className="rounded-xl border border-emerald-600 bg-white px-3 py-2 text-sm font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60" data-testid="dues-excel-nonzero">{ts('dues.excelOpen')}</button>
               </div>
             </div>
           </div>
@@ -2230,6 +1917,7 @@ const CustomerStatementInner = () => {
           initialFrom={fromDate}
           initialTo={toDate}
           initialCurrency={nativeFetchCurrency ?? (displayChoice !== 'NONE' ? displayChoice : undefined)}
+          hideAmounts={hideFinancialColumns}
           onClose={() => setShareOpen(false)}
         />
       )}
@@ -2252,11 +1940,12 @@ const CustomerStatementInner = () => {
 
 /** كشف الحساب مالي: لا يُعرض لمن لا يملك «الأمور المالية» (الخادم يرفض أيضاً). */
 export const CustomerStatement = () => {
+  const { t: ts } = useTranslation('statements');
   const [me, setMe] = React.useState<AuthUser | null | undefined>(undefined);
   React.useEffect(() => { void fetchMe().then(setMe).catch(() => setMe(null)); }, []);
   if (me === undefined) return null;
   if (!canSeeFinanceUser(me, 'customers')) {
-    return <div className="mx-auto max-w-xl rounded-xl border border-amber-200 bg-amber-50 p-6 text-center font-bold text-amber-900" dir="rtl">كشف الحساب والأمور المالية ليست ضمن صلاحيات حسابك.</div>;
+    return <div className="mx-auto max-w-xl rounded-xl border border-amber-200 bg-amber-50 p-6 text-center font-bold text-amber-900">{ts('denied')}</div>;
   }
   return <CustomerStatementInner />;
 };

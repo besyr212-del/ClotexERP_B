@@ -44,6 +44,15 @@ export type PartyStatementFilters = {
   periodMode?: 'full' | 'custom';
 };
 
+/**
+ * سند كل قيمته شيكات وقد ارتجعت كلها: لم تصل منه دفعة فعلية، فلا يُحسب «آخر دفعة» في الكشف ولا في الأرصدة.
+ * (المديونية تعود بصف الارتداد نفسه، فلا يتغيّر أي رصيد هنا.)
+ */
+export const VOUCHER_FULLY_RETURNED = (v: string) => `COALESCE((
+  SELECT count(*) > 0 AND bool_and(rc.status = 'RETURNED') AND ${v}.amount - sum(rl.amount) < 0.005
+    FROM voucher_lines rl JOIN checks rc ON rc.id = rl.check_id AND rc.company_id = rl.company_id
+   WHERE rl.voucher_id = ${v}.id AND rl.company_id = ${v}.company_id), false)`;
+
 /** أصل الصف بالكشف الموحّد: رصيد افتتاحي، أو حركة تاريخية مستوردة من البرنامج السابق، أو حركة فعلية بالنظام. */
 export type StatementRowOrigin = 'OPENING' | 'HISTORICAL' | 'ACTUAL';
 
@@ -581,31 +590,22 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
     };
   });
 
-  // N-0248: تمييز سندات القبض التي كانت جميع شيكاتها مرتبطة ثم ارتجعت بالكامل لاستبعادها من «آخر دفعة».
-  if (kind === 'CUSTOMER') {
-    const vIds = rows.filter((r) => r.sourceType === 'VOUCHER' && r.type === 'RECEIPT_VOUCHER').map((r) => r.sourceId);
-    if (vIds.length) {
-      const rq = await pool.query<{ voucher_id: string; total_checks: string; returned_checks: string; non_check_amount: string }>(
-        `SELECT v.id AS voucher_id,
-                count(c.id)::text AS total_checks,
-                count(c.id) FILTER (WHERE c.status = 'RETURNED')::text AS returned_checks,
-                GREATEST(0, v.amount - COALESCE(sum(vl.amount), 0))::text AS non_check_amount
-           FROM vouchers v
-           LEFT JOIN voucher_lines vl ON vl.voucher_id = v.id AND vl.company_id = v.company_id AND vl.check_id IS NOT NULL
-           LEFT JOIN checks c ON c.id = vl.check_id AND c.company_id = v.company_id
-          WHERE v.company_id = $1 AND v.id = ANY($2::uuid[])
-          GROUP BY v.id, v.amount`,
-        [companyId, vIds],
-      );
-      const returnedSet = new Set(
-        rq.rows
-          .filter((x) => Number(x.total_checks) > 0 && Number(x.returned_checks) === Number(x.total_checks) && Number(x.non_check_amount) < 0.005)
-          .map((x) => x.voucher_id),
-      );
+  // N-0248/N-0320: دفعة ارتجعت شيكاتها كلها (أو شيك محصّل بلا سند ثم ارتجع) تُستبعد من «آخر دفعة».
+  {
+    const paymentType = kind === 'CUSTOMER' ? 'RECEIPT_VOUCHER' : 'PAYMENT_VOUCHER';
+    const isVoucher = (r: { sourceType: string; type: string }) => r.sourceType === 'VOUCHER' && r.type === paymentType;
+    const isCollection = (r: { type: string }) => r.type === 'CHECK_COLLECTION';
+    const voucherIds = rows.filter(isVoucher).map((r) => r.sourceId);
+    const checkIds = rows.filter(isCollection).map((r) => r.sourceId);
+    if (voucherIds.length || checkIds.length) {
+      const returned = new Set((await pool.query<{ id: string }>(
+        `SELECT v.id FROM vouchers v WHERE v.company_id=$1 AND v.id = ANY($2::uuid[]) AND ${VOUCHER_FULLY_RETURNED('v')}
+         UNION ALL
+         SELECT c.id FROM checks c WHERE c.company_id=$1 AND c.id = ANY($3::uuid[]) AND c.status='RETURNED'`,
+        [companyId, voucherIds, checkIds],
+      )).rows.map((x) => x.id));
       for (const r of rows) {
-        if (r.sourceType === 'VOUCHER' && r.type === 'RECEIPT_VOUCHER' && returnedSet.has(r.sourceId)) {
-          (r as Record<string, unknown>).isReturnedCheckReceipt = true;
-        }
+        if ((isVoucher(r) || isCollection(r)) && returned.has(r.sourceId)) (r as Record<string, unknown>).isReturnedCheckReceipt = true;
       }
     }
   }

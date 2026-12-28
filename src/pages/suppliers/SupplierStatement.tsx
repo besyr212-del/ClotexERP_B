@@ -3,21 +3,25 @@ import { useLiveRefresh } from '../../lib/liveSync';
 import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser, canSeeFinanceUser } from '../../lib/priceAccess';
-import { applyOperationalView, buildServiceDetailGroups, serviceSummaryWhatsAppLines, summarizeServiceInvoices } from '../../lib/supplierStatementServiceDetail';
+import { applyOperationalView, buildServiceDetailGroups, summarizeServiceInvoices } from '../../lib/supplierStatementServiceDetail';
 import { InvoicePriceEditModal } from '../../components/statements/InvoicePriceEditModal';
 import { ServiceInvoiceEditModal } from '../../components/statements/ServiceInvoiceEditModal';
 import React, { useMemo, useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store/useStore';
-import { ArrowUpCircle, Calendar, CreditCard, Download, FileText, Loader2, MessageCircle, Printer, X } from 'lucide-react';
+import { ArrowUpCircle, CreditCard, Download, Factory, FileSpreadsheet, FileText, History, Loader2, Users, X } from 'lucide-react';
 import { format } from 'date-fns';
 import { exportPrintHtmlToPdf } from '../../lib/printing/documentPrint';
 import {
-  exportSupplierStatementToPDF,
   renderSupplierAccountStatementPdfHtml,
   renderSupplierStatementPdfHtml,
 } from '../../lib/pdfExport';
 import { buildSupplierStatementFileName } from '../../lib/printing/documentFileNames';
+import { AmountsHiddenNote, BalanceWithSide, MovementAmount, MovementCards, MovementQuantity, ReturnedPaymentNote, StatementHeader, movementDetail } from '../../components/statements/StatementParts';
+import { ServiceInvoiceActions, ServiceInvoiceDetails } from '../../components/statements/ServiceInvoiceDetails';
+import { StatementDocumentDrawer, canOpenStatementSource, type StatementSource } from '../../components/statements/StatementDocumentDrawer';
+import { lastPaymentOf } from '../../lib/statements/lastPayment';
+import { statementTypeLabel } from '../../lib/statements/rowLabel';
 import { BatchStatementExportModal } from '../../components/statements/BatchStatementExportModal';
 import { StatementPeriodControl } from '../../components/statements/StatementPeriodControl';
 import { StatementShareModal } from '../../components/statements/StatementShareModal';
@@ -25,7 +29,6 @@ import { A4PreviewModal } from '../../components/printing/A4PreviewModal';
 import { BRAND } from '../../branding';
 import i18n from '../../i18n/config';
 import { DUES_REPORT_TABLE_HEAD_CSS, sanitizePartyNotesForExport } from '../../lib/printing/sanitizeExportNotes';
-import { sendTelegramAccountStatementPdf, sendTelegramStatementPdf } from '../../lib/telegramStatement';
 import { listPurchaseInvoices, getPurchaseInvoice } from '../../lib/api/purchaseInvoicesApi';
 import { mapPurchaseInvoiceDetailToInvoice } from '../../lib/invoiceDbMappers';
 import {
@@ -54,7 +57,7 @@ import { buildCurrencyStrips } from '../../lib/statements/currencySummary';
 import { formatMoney2 } from '../../lib/statements/moneyRound';
 import { getSupplierServiceInvoiceDetails, type ServiceInvoiceDetail } from '../../lib/api/partyStatementsApi';
 import { buildCurrencyStripsHtmlForStatement } from '../../lib/printing/currencyStripsForStatement';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { todayYmd } from '../../lib/businessDate';
 
@@ -75,10 +78,10 @@ interface SupplierFabricItem {
 
 const SupplierStatementInner = () => {
   const { t } = useTranslation('supplierStatement');
+  const { t: ts } = useTranslation('statements');
   const { t: tCustomerStmt } = useTranslation('customerStatement');
   const { showToast } = useToast();
   const { suppliers, invoices } = useStore();
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [dbPurchaseInvoicesFromApi, setDbPurchaseInvoicesFromApi] = useState<Invoice[]>([]);
   const [apiSuppliers, setApiSuppliers] = useState<ApiSupplier[]>([]);
@@ -220,19 +223,7 @@ const SupplierStatementInner = () => {
   const isUuid = (value: string) =>
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
-  const openAccountStatementSource = (row: { sourceType?: string; sourceId?: string; documentNo: string }) => {
-    if (row.sourceType === 'SALES_INVOICE' || row.sourceType === 'PURCHASE_INVOICE') {
-      navigate(`/invoices/statement/${row.sourceId}`);
-      return;
-    }
-    if (row.sourceType === 'VOUCHER') {
-      navigate(`/bonds/records/${row.sourceId}`);
-      return;
-    }
-    if (row.sourceType === 'RETURN_INVOICE') {
-      navigate(`/invoices/returns?open=${row.sourceId}`);
-    }
-  };
+  const [openSource, setOpenSource] = useState<StatementSource | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -498,21 +489,15 @@ const SupplierStatementInner = () => {
   const accountFinancialSummary = useMemo(() => {
     if (!accountStatement) return null;
     const closing = accountStatement.totals.closingBalance;
-    let lastPayment: { date: string; amount: number; documentNo: string } | null = null;
-    for (let i = accountStatement.rows.length - 1; i >= 0; i -= 1) {
-      const row = accountStatement.rows[i];
-      if (row.debit > 0 && row.type === 'PAYMENT_VOUCHER') {
-        lastPayment = { date: row.date, amount: row.debit, documentNo: row.documentNo };
-        break;
-      }
-    }
+    const payments = lastPaymentOf('supplier', accountStatement.rows);
     return {
       debit: accountStatement.totals.debit,
       credit: accountStatement.totals.credit,
       closingBalance: Math.abs(closing),
       closingIsCreditToSupplier: closing >= 0,
       currency: accountStatement.rows[0]?.currency || 'USD',
-      lastPayment,
+      lastPayment: payments.last,
+      returnedPayment: payments.returned,
     };
   }, [accountStatement]);
 
@@ -532,49 +517,34 @@ const SupplierStatementInner = () => {
   const displaySupplierBalanceType = (value: 'دائن للمورد' | 'مدين لنا'): string =>
     value === 'دائن للمورد' ? t('labels.creditToSupplier') : t('labels.debitToUs');
 
+  type DisplayRow = (typeof accountStatementDisplayRows)[number];
+  const serviceInvoiceOf = (row: DisplayRow) => (row.type === 'SUPPLIER_JOURNAL' ? invoiceByEntryNo.get(row.documentNo) : undefined);
+  const serviceActions = (row: DisplayRow) => {
+    const invoice = serviceInvoiceOf(row);
+    if (!invoice) return null;
+    const toggle = () => setExpandedEntryNos((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(row.documentNo)) next.add(row.documentNo);
+      return next;
+    });
+    return <ServiceInvoiceActions invoice={invoice} open={expandedEntryNos.has(row.documentNo)} hidden={hideFinancialColumns} onToggle={toggle} onEdit={() => setSvcEditInvoiceId(invoice.invoiceId)} />;
+  };
+  /** مرة واحدة لكل فاتورة، ولو توزعت على أكثر من سطر. */
+  const priceEditButton = (row: DisplayRow, index: number) => (
+    canEditPrices && !hideFinancialColumns && row.sourceType === 'PURCHASE_INVOICE' && row.sourceId && (index === 0 || accountStatementDisplayRows[index - 1]?.sourceId !== row.sourceId)
+      ? <button type="button" onClick={() => setPriceEditInvoiceId(row.sourceId!)} data-testid="statement-edit-prices" className="min-h-9 whitespace-nowrap rounded-lg bg-amber-50 px-2.5 text-xs font-bold text-amber-800 hover:bg-amber-100">{ts('move.editPrices')}</button>
+      : null
+  );
+
   const buildAccountHtml = () => renderSupplierAccountStatementPdfHtml({
     supplierCompany: accountStatement!.supplier!.name, supplierName: null, supplierPhone: accountStatement!.supplier!.phone ?? null,
     fromDate, toDate, openingBalance: accountStatement!.openingBalance, rows: accountStatement!.rows, totals: accountStatement!.totals, currencyStripsHtml,
-    serviceInvoices: periodServiceInvoices, viewMode: statementViewMode, currency: stmtCur,
+    serviceInvoices: periodServiceInvoices, viewMode: statementViewMode, currency: stmtCur, hideAmounts: hideFinancialColumns,
   });
 
   const handleExportExcel = () => {
     if (!accountStatement?.supplier) { showToast({ type: 'warning', message: t('toast.loadDataOrChooseSupplier') }); return; }
-    exportHtmlToExcel(buildAccountHtml(), buildSupplierStatementFileName(accountStatement.supplier.name, fromDate, toDate) + (statementViewMode === 'detail' ? '_تفصيلي' : ''), 'كشف');
-  };
-
-  const handleExportPDF = async () => {
-    try {
-      if (accountStatement?.supplier) {
-        const pdfHtml = buildAccountHtml();
-        await exportPrintHtmlToPdf(
-          pdfHtml,
-          buildSupplierStatementFileName(accountStatement.supplier.name, fromDate, toDate) + (statementViewMode === 'detail' ? '_تفصيلي' : ''),
-        );
-        return;
-      }
-
-      if (!selectedSupplier || visibleItems.length === 0) {
-        showToast({ type: 'warning', message: t('toast.loadDataOrChooseSupplier') });
-        return;
-      }
-      await exportSupplierStatementToPDF({
-        supplierName: selectedSupplier.name,
-        supplierCompany: selectedSupplier.company,
-        supplierPhone: selectedSupplier.phone,
-        fromDate,
-        toDate,
-        fabricItems: visibleItems,
-        totals,
-        balance: {
-          amount: balance.amount,
-          type: balance.type
-        },
-        hideFinancialColumns
-      });
-    } catch {
-      showToast({ type: 'error', message: t('toast.pdfGenericError') });
-    }
+    exportHtmlToExcel(buildAccountHtml(), buildSupplierStatementFileName(accountStatement.supplier.name, fromDate, toDate) + (statementViewMode === 'detail' ? `_${ts('file.detail')}` : ''), 'كشف');
   };
 
   const buildStatementPrintHtml = () => {
@@ -597,7 +567,7 @@ const SupplierStatementInner = () => {
     selectedSupplier?.company || selectedSupplier?.name || accountStatement?.supplier?.name || t('labels.supplierFallback'),
     fromDate,
     toDate,
-  )}${statementViewMode === 'detail' ? '_تفصيلي' : ''}.pdf`;
+  )}${statementViewMode === 'detail' ? `_${ts('file.detail')}` : ''}.pdf`;
 
   const formatDuesMoney = (value: number) =>
     Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -759,13 +729,7 @@ const SupplierStatementInner = () => {
             const statement = statementRes.data;
             const debit = Number(statement.totals.debit || 0);
             const credit = Number(statement.totals.credit || 0);
-            // آخر دفعة للمورد = آخر سند دفع (مدين بكشفه)
-            let lastPaymentDate: string | null = null;
-            let lastPaymentAmount = 0;
-            for (let i = statement.rows.length - 1; i >= 0; i -= 1) {
-              const r = statement.rows[i];
-              if (r.type === 'PAYMENT_VOUCHER' && r.debit > 0) { lastPaymentDate = r.date; lastPaymentAmount = r.debit; break; }
-            }
+            const lastPayment = lastPaymentOf('supplier', statement.rows).last;
             return {
               code: supplier.code,
               name: supplier.name,
@@ -775,8 +739,8 @@ const SupplierStatementInner = () => {
               remaining: credit - debit,
               balance: credit - debit,
               currency: String(statement.rows[0]?.currency || 'USD'),
-              lastPaymentDate,
-              lastPaymentAmount,
+              lastPaymentDate: lastPayment?.date ?? null,
+              lastPaymentAmount: lastPayment?.amount ?? 0,
               notes: supplier.notes,
             };
           } catch {
@@ -804,43 +768,6 @@ const SupplierStatementInner = () => {
     }
   };
 
-  const handleShareWhatsApp = () => {
-    const hasAccount = Boolean(accountStatement?.supplier);
-    if (!selectedSupplier || (visibleItems.length === 0 && !hasAccount)) {
-      showToast({ type: 'warning', message: t('toast.loadStatementDataFirst') });
-      return;
-    }
-
-    const loc = i18n.language === 'ar' ? 'ar' : 'tr';
-    const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const stmt = accountStatement;
-    const closing = stmt?.totals.closingBalance ?? 0;
-    const message = [
-      t('whatsapp.supplierStatementHeader', { ns: 'terminology', company: selectedSupplier.company }),
-      ...(sameNameAs(selectedSupplier.name, selectedSupplier.company) ? [] : [t('whatsapp.supplierRepresentative', { ns: 'terminology', name: selectedSupplier.name })]),
-      t('whatsapp.periodRange', { ns: 'terminology', from: fromDate, to: toDate }),
-      `العرض: ${statementViewMode === 'detail' ? 'تفصيلي' : 'الحالي'}`,
-      // الأرقام المالية من كشف الحساب نفسه (بعملته الأصلية) — لا من جدول المشتريات وحده
-      ...(stmt ? [
-        `الرصيد الافتتاحي: ${money(stmt.openingBalance)} ${stmtCur}`,
-        `إجمالي المدين: ${money(stmt.totals.debit)} ${stmtCur}`,
-        `إجمالي الدائن: ${money(stmt.totals.credit)} ${stmtCur}`,
-        `الرصيد النهائي (${displaySupplierBalanceType(closing >= 0 ? 'دائن للمورد' : 'مدين لنا')}): ${money(Math.abs(closing))} ${stmtCur}`,
-      ] : []),
-      ...(visibleItems.length > 0 ? [
-        t('whatsapp.itemsLineCount', { ns: 'terminology', count: totals.itemCount }),
-        t('whatsapp.totalRolls', { ns: 'terminology', count: totals.totalRolls.toLocaleString(loc) }),
-        t('whatsapp.totalQuantitiesLengths', { ns: 'terminology', amount: totals.totalQuantity.toLocaleString(loc) }),
-        t('whatsapp.totalPurchases', { ns: 'terminology', amount: totals.totalAmount.toLocaleString(loc) }),
-        t('whatsapp.totalSettlement', { ns: 'terminology', amount: totals.totalPayments.toLocaleString(loc) }),
-      ] : []),
-      ...serviceSummaryWhatsAppLines(serviceSummary, statementViewMode, detailGroups),
-      t('whatsapp.generatedByBrand', { ns: 'terminology', brand: BRAND.name, tagline: BRAND.tagline, descriptionAr: BRAND.descriptionAr }),
-    ].join('\n');
-
-    window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
-  };
-
   const resetPaymentOutModal = () => {
     setPaymentOutOpen(false);
     setPayOutAmount('');
@@ -848,67 +775,6 @@ const SupplierStatementInner = () => {
     setPayOutDate(todayYmd());
     const def = cashboxes.find((b) => b.is_default) ?? cashboxes[0];
     setPayCashboxId(def?.id ?? '');
-  };
-
-  const handleSendTelegram = async () => {
-    try {
-      if (accountStatement?.supplier) {
-        const closing = accountStatement.totals.closingBalance;
-        const closingLabel = closing >= 0 ? displaySupplierBalanceType('دائن للمورد') : displaySupplierBalanceType('مدين لنا');
-        const pdfHtml = buildAccountHtml();
-        await sendTelegramAccountStatementPdf({
-          partyType: 'supplier',
-          partyId: accountStatement.supplier.id,
-          partyName: accountStatement.supplier.name,
-          fromDate,
-          toDate,
-          openingBalance: accountStatement.openingBalance,
-          debitTotal: accountStatement.totals.debit,
-          creditTotal: accountStatement.totals.credit,
-          closingLabel,
-          closingAmount: Math.abs(closing),
-          currency: accountStatement.rows[0]?.currency ?? 'USD',
-          rowsCount: accountStatement.rows.length,
-          pdfHtml,
-          fileName: `supplier-account-statement-${accountStatement.supplier.id}-${fromDate}-${toDate}${statementViewMode === 'detail' ? '-detailed' : ''}.pdf`,
-        });
-        showToast({ type: 'success', message: t('toast.telegramSent') });
-        return;
-      }
-
-      if (!selectedSupplier || visibleItems.length === 0) {
-        showToast({ type: 'warning', message: t('toast.loadStatementDataFirst') });
-        return;
-      }
-      const pdfHtml = renderSupplierStatementPdfHtml({
-        supplierName: selectedSupplier.name,
-        supplierCompany: selectedSupplier.company,
-        supplierPhone: selectedSupplier.phone,
-        fromDate,
-        toDate,
-        fabricItems: visibleItems,
-        totals,
-        balance: { amount: balance.amount, type: balance.type },
-        hideFinancialColumns,
-      });
-      await sendTelegramStatementPdf({
-        partyType: 'supplier',
-        partyId: selectedSupplier.id,
-        partyName: selectedSupplier.company || selectedSupplier.name,
-        fromDate,
-        toDate,
-        itemCount: totals.itemCount,
-        totalAmount: totals.totalAmount,
-        totalPayments: totals.totalPayments,
-        balanceLabel: balance.type,
-        balanceAmount: balance.amount,
-        pdfHtml,
-        fileName: `supplier-statement-${selectedSupplier.id}-${fromDate}-${toDate}.pdf`,
-      });
-      showToast({ type: 'success', message: t('toast.telegramSent') });
-    } catch (error) {
-      showToast({ type: 'error', message: error instanceof Error ? error.message : t('toast.telegramSendFailed') });
-    }
   };
 
   const submitSupplierPaymentOut = async () => {
@@ -977,81 +843,26 @@ const SupplierStatementInner = () => {
         onPrinted={() => setPrintPreviewOpen(false)}
         onExported={() => setPrintPreviewOpen(false)}
       />
-         <div className="flex flex-col lg:flex-row lg:justify-between lg:items-end gap-4">
-         <div>
-           <h2 className="text-2xl font-bold text-slate-900">{t('page.title')}</h2>
-           <p className="text-slate-500 mt-1">{t('page.subtitle')}</p>
-         </div>
-         <div className="flex flex-wrap gap-2">
-           <button className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition shadow-sm font-medium" onClick={() => setPrintPreviewOpen(true)}>
-             <Printer className="w-4 h-4" />
-             <span>{t('toolbar.printPdf')}</span>
-           </button>
-           <button
-             type="button"
-             disabled={supplierDuesExporting}
-             className="bg-white border border-slate-200 text-slate-800 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition shadow-sm font-medium disabled:opacity-60"
-             onClick={() => void handleExportSupplierDuesPDF()}
-           >
-             {supplierDuesExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-             <span>{t('toolbar.exportDuesPdf')}</span>
-           </button>
-           <button type="button" disabled={supplierDuesExporting} onClick={() => void handleExportSupplierDuesPDF('excel')} className="bg-white border border-emerald-600 text-emerald-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-50 transition shadow-sm font-medium disabled:opacity-60">تصدير ذمم Excel</button>
-           <button
-             type="button"
-             className="bg-white border border-rose-200 text-rose-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-rose-50 transition shadow-sm font-medium"
-             onClick={() => setBatchExportOpen(true)}
-           >
-             <Download className="w-4 h-4" />
-             <span>{t('toolbar.batchExport')}</span>
-           </button>
-           <button
-             type="button"
-             onClick={() => setHideFinancialColumns((value) => !value)}
-             className={`border px-4 py-2 rounded-lg flex items-center gap-2 transition shadow-sm font-medium ${
-               hideFinancialColumns
-                 ? 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
-                 : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-             }`}
-           >
-             <span>{hideFinancialColumns ? t('toolbar.showAmounts') : t('toolbar.hideAmounts')}</span>
-           </button>
-           <button
-             type="button"
-             disabled={!selectedSupplierId}
-             className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition shadow-sm font-medium disabled:opacity-40"
-             onClick={() => {
-               if (selectedSupplierId && /^[0-9a-f-]{36}$/i.test(selectedSupplierId)) setShareOpen(true);
-               else handleShareWhatsApp();
-             }}
-             data-testid="supplier-statement-share"
-           >
-             <MessageCircle className="w-4 h-4" />
-             <span>{t('toolbar.shareWhatsApp')}</span>
-           </button>
-           <button
-             type="button"
-             disabled={!selectedSupplierId}
-             className="bg-sky-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-sky-700 transition shadow-sm font-medium disabled:opacity-40"
-             onClick={() => {
-               if (selectedSupplierId && /^[0-9a-f-]{36}$/i.test(selectedSupplierId)) setShareOpen(true);
-               else void handleSendTelegram();
-             }}
-             data-testid="supplier-statement-telegram"
-           >
-             <MessageCircle className="w-4 h-4" />
-             <span>{t('toolbar.sendTelegram')}</span>
-           </button>
-           <button
-             type="button"
-             onClick={() => setPaymentOutOpen(true)}
-             className="bg-gradient-to-r from-rose-500/20 to-rose-500/0 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-rose-500/30 transition shadow-sm font-medium border border-rose-500/50 text-rose-600"
-           >
-             <ArrowUpCircle className="w-4 h-4 shrink-0" />
-             <span>{t('toolbar.paymentVoucher')}</span>
-           </button>
-         </div>
-       </div>
+      {openSource && <StatementDocumentDrawer source={openSource} amountsHidden={hideFinancialColumns} onClose={() => setOpenSource(null)} />}
+      <StatementHeader
+        kind="supplier"
+        title={t('page.title')}
+        partyName={selectedSupplier?.company}
+        ready={Boolean(selectedSupplierId && (accountStatement?.supplier || selectedSupplier))}
+        hidden={hideFinancialColumns}
+        onToggleAmounts={() => setHideFinancialColumns((value) => !value)}
+        onPrint={() => setPrintPreviewOpen(true)}
+        onExcel={handleExportExcel}
+        onShare={() => setShareOpen(true)}
+        primary={{ label: t('toolbar.paymentVoucher'), icon: <ArrowUpCircle className="h-4 w-4" />, testId: 'supplier-statement-pay', onClick: () => setPaymentOutOpen(true) }}
+        more={[
+          { key: 'external', label: ts('more.external'), icon: Factory, disabled: !selectedSupplierId, to: `/suppliers/${selectedSupplierId}/external`, testId: 'supplier-more-external' },
+          { key: 'log', label: ts('more.supplierLog'), icon: History, disabled: !selectedSupplierId, to: `/suppliers/log?partyId=${selectedSupplierId}`, testId: 'supplier-more-log' },
+          { key: 'batch', label: t('toolbar.batchExport'), icon: Download, onClick: () => setBatchExportOpen(true), testId: 'supplier-more-batch' },
+          { key: 'dues-pdf', label: ts('more.supplierDuesPdf'), icon: supplierDuesExporting ? Loader2 : Users, disabled: supplierDuesExporting, onClick: () => void handleExportSupplierDuesPDF(), testId: 'supplier-more-dues-pdf' },
+          { key: 'dues-excel', label: ts('more.supplierDuesExcel'), icon: supplierDuesExporting ? Loader2 : FileSpreadsheet, disabled: supplierDuesExporting, onClick: () => void handleExportSupplierDuesPDF('excel'), testId: 'supplier-more-dues-excel' },
+        ]}
+      />
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-4 border-b border-slate-200 bg-slate-50 flex flex-wrap lg:flex-nowrap items-end gap-3">
@@ -1098,6 +909,7 @@ const SupplierStatementInner = () => {
           </div>
         </div>
 
+        {hideFinancialColumns && <AmountsHiddenNote onShow={() => setHideFinancialColumns(false)} />}
         {selectedSupplier && (
           <>
             <div className="p-6 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -1193,6 +1005,7 @@ const SupplierStatementInner = () => {
                             <p className="text-[11px] text-slate-400 mt-1">{t('summary.noPaymentsInPeriod')}</p>
                           </>
                         )}
+                        <ReturnedPaymentNote payment={accountFinancialSummary.returnedPayment} />
                       </div>
                       <div className={`rounded-lg p-4 border-2 shadow-sm hover:shadow-md transition ${accountFinancialSummary.closingIsCreditToSupplier ? 'border-rose-300 bg-rose-50' : 'border-emerald-300 bg-emerald-50'}`}>
                         <p className={`text-xs font-semibold uppercase tracking-wide mb-2 ${accountFinancialSummary.closingIsCreditToSupplier ? 'text-rose-600' : 'text-emerald-600'}`}>
@@ -1222,20 +1035,20 @@ const SupplierStatementInner = () => {
                   {serviceSummary.invoiceCount > 0 && (
                     <>
                       <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm" data-testid="svc-sum-rolls">
-                        <p className="text-xs font-semibold text-slate-500 mb-2">أتواب المصنعيات (فعلي)</p>
+                        <p className="text-xs font-semibold text-slate-500 mb-2">{ts('svc.rolls')}</p>
                         <p className="text-2xl font-bold text-violet-600">{serviceSummary.rolls.toLocaleString()}</p>
-                        <p className="text-[11px] text-slate-400 mt-1">{serviceSummary.invoiceCount} فاتورة — بلا تكرار بتعدد الخدمات</p>
+                        <p className="text-[11px] text-slate-400 mt-1">{ts('svc.rollsHint', { count: serviceSummary.invoiceCount })}</p>
                       </div>
                       <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm" data-testid="svc-sum-meters">
-                        <p className="text-xs font-semibold text-slate-500 mb-2">أمتار المصنعيات (فعلي)</p>
+                        <p className="text-xs font-semibold text-slate-500 mb-2">{ts('svc.meters')}</p>
                         <p className="text-2xl font-bold text-blue-600">{serviceSummary.meters.toLocaleString()}</p>
-                        <p className="text-[11px] text-slate-400 mt-1">م</p>
+                        <p className="text-[11px] text-slate-400 mt-1">{ts('move.meter')}</p>
                       </div>
                       {!hideFinancialColumns && (
                         <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm" data-testid="svc-sum-total">
-                          <p className="text-xs font-semibold text-slate-500 mb-2">إجمالي المصنعيات</p>
+                          <p className="text-xs font-semibold text-slate-500 mb-2">{ts('svc.total')}</p>
                           <p className="text-2xl font-bold text-emerald-600">{serviceSummary.net.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
-                          <p className="text-[11px] text-slate-400 mt-1">{serviceSummary.currency}{serviceSummary.discount > 0 || serviceSummary.tax > 0 ? ' — صافي بعد الحسم/الضريبة' : ''}</p>
+                          <p className="text-[11px] text-slate-400 mt-1">{serviceSummary.currency}{serviceSummary.discount > 0 || serviceSummary.tax > 0 ? ts('svc.net') : ''}</p>
                         </div>
                       )}
                     </>
@@ -1307,23 +1120,23 @@ const SupplierStatementInner = () => {
 
           <div className="px-4 py-2 border-b border-slate-200 bg-white flex items-center justify-end">
             <div className="flex rounded-lg border border-slate-200 overflow-hidden text-sm font-bold">
-              <button type="button" data-testid="stmt-view-current" onClick={() => setStatementViewMode('current')} className={`px-3 py-1.5 ${statementViewMode === 'current' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>العرض الحالي</button>
-              <button type="button" data-testid="stmt-view-detail" onClick={() => setStatementViewMode('detail')} className={`px-3 py-1.5 ${statementViewMode === 'detail' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>العرض التفصيلي</button>
+              <button type="button" data-testid="stmt-view-current" onClick={() => setStatementViewMode('current')} className={`px-3 py-1.5 ${statementViewMode === 'current' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>{ts('svc.viewCurrent')}</button>
+              <button type="button" data-testid="stmt-view-detail" onClick={() => setStatementViewMode('detail')} className={`px-3 py-1.5 ${statementViewMode === 'detail' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>{ts('svc.viewDetail')}</button>
             </div>
           </div>
           {statementViewMode === 'detail' && (
             <div className="bg-white" data-testid="stmt-detail-panel">
               <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
-                <h4 className="text-sm font-bold text-slate-800">تفصيل المصنعيات حسب الخامة والدسان واللون والخدمة</h4>
-                <p className="text-[11px] text-slate-500 mt-1">الأتواب والأمتار الفعلية تُحسب مرة واحدة لكل خامة ولون ولا تتضاعف بتعدد الخدمات.</p>
+                <h4 className="text-sm font-bold text-slate-800">{ts('svc.detailTitle')}</h4>
+                <p className="text-[11px] text-slate-500 mt-1">{ts('svc.detailHint')}</p>
               </div>
               {!detailGroups.length ? (
-                <div className="p-6 text-center text-slate-500 text-sm">لا توجد فواتير مصنعية مرحّلة ضمن الفترة.</div>
+                <div className="p-6 text-center text-slate-500 text-sm">{ts('svc.none')}</div>
               ) : (
                 <div className="overflow-x-auto"><table className="w-full text-right text-xs">
                   <thead className="bg-slate-100 text-slate-700"><tr>
-                    <th className="px-3 py-2">الخامة</th><th className="px-3 py-2">الدسان</th><th className="px-3 py-2">اللون</th><th className="px-3 py-2">الأتواب (فعلي)</th><th className="px-3 py-2">الأمتار (فعلي)</th>
-                    <th className="px-3 py-2">الخدمة</th><th className="px-3 py-2">الكمية المحتسبة</th><th className="px-3 py-2">الإجمالي</th>
+                    {(['fabric', 'design', 'color', 'realRolls', 'realMeters', 'service', 'charged'] as const).map((key) => <th key={key} className="px-3 py-2 text-start">{ts(`svc.${key}`)}</th>)}
+                    {!hideFinancialColumns && <th className="px-3 py-2 text-start">{ts('svc.sum')}</th>}
                   </tr></thead>
                   <tbody className="divide-y divide-slate-100">
                     {detailGroups.map((g) => g.services.map((sv, i) => (
@@ -1337,7 +1150,7 @@ const SupplierStatementInner = () => {
                         </>}
                         <td className="px-3 py-2 font-bold">{sv.service}</td>
                         <td className="px-3 py-2 font-mono">{sv.qty.toLocaleString()} {sv.unit}</td>
-                        <td className="px-3 py-2 font-mono">{sv.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} {sv.currency}</td>
+                        {!hideFinancialColumns && <td className="px-3 py-2 font-mono">{sv.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} {sv.currency}</td>}
                       </tr>
                     )))}
                   </tbody>
@@ -1346,219 +1159,94 @@ const SupplierStatementInner = () => {
             </div>
           )}
           {statementViewMode === 'current' && (
-            <div className="md:hidden divide-y divide-slate-100 bg-white" data-testid="stmt-mobile-cards">
-              {!accountStatementDisplayRows.length ? (
-                <div className="px-4 py-8 text-center text-slate-500 text-sm">{t('statementTable.noMovements')}</div>
-              ) : accountStatementDisplayRows.map((row, idx) => {
-                const svcInv = row.type === 'SUPPLIER_JOURNAL' ? invoiceByEntryNo.get(row.documentNo) : undefined;
-                const open = expandedEntryNos.has(row.documentNo);
-                return (
-                  <div key={`stmt-card-${idx}-${row.documentNo}`} className="p-3 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-bold text-slate-800">{row.typeLabel}</span>
-                      <span className="text-slate-500">{row.date}</span>
-                    </div>
-                    <div className="text-xs font-mono break-all">
-                      {row.sourceType && row.sourceId ? (
-                        <button type="button" className="text-indigo-700 underline text-right" onClick={() => openAccountStatementSource({ sourceType: row.sourceType, sourceId: row.sourceId, documentNo: row.documentNo })}>{row.documentNo}</button>
-                      ) : row.documentNo}
-                    </div>
-                    {(row.fabric?.fabricName || row.detailText) && <div className="text-xs text-slate-600 break-words">{row.fabric?.fabricName || row.detailText}</div>}
-                    <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                      <div className="rounded bg-blue-50 p-1.5"><div className="text-[10px] text-slate-500">مدين ({stmtCur})</div><div className="font-mono text-blue-700">{row.debit > 0 ? formatMoney2(row.debit) : '—'}</div></div>
-                      <div className="rounded bg-emerald-50 p-1.5"><div className="text-[10px] text-slate-500">دائن ({stmtCur})</div><div className="font-mono text-emerald-700">{row.credit > 0 ? formatMoney2(row.credit) : '—'}</div></div>
-                      <div className="rounded bg-slate-100 p-1.5"><div className="text-[10px] text-slate-500">الرصيد ({stmtCur})</div><div className="font-mono text-slate-900">{formatMoney2(row.balance)}</div></div>
-                    </div>
-                    {svcInv && (
-                      <div>
-                        <button type="button" data-testid="statement-edit-svc-m" onClick={() => setSvcEditInvoiceId(svcInv.invoiceId)}
-                          className="ml-1 rounded bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800">تعديل</button>
-                        {(svcInv.revisionNo ?? 0) > 0 && <span data-testid="statement-svc-revised-m" className="ml-1 rounded bg-amber-100 px-1.5 py-1 text-[10px] font-bold text-amber-800">معدّلة × {svcInv.revisionNo}</span>}
-                        <button type="button" data-testid="statement-expand-svc-m" className="rounded bg-indigo-50 px-2 py-1 text-[11px] font-bold text-indigo-700"
-                          onClick={() => setExpandedEntryNos((prev) => { const n = new Set(prev); if (n.has(row.documentNo)) n.delete(row.documentNo); else n.add(row.documentNo); return n; })}>
-                          {open ? 'إخفاء التفاصيل' : 'تفاصيل الفاتورة'}
-                        </button>
-                        {open && (
-                          <div className="mt-2 space-y-2">
-                            <div className="text-[11px] text-slate-600">فاتورة {svcInv.invoiceNo} · مرجع المورد {svcInv.supplierInvoiceNo} · الصافي <b>{svcInv.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} {svcInv.currency}</b>{(svcInv.revisionNo ?? 0) > 0 && (<span data-testid="statement-svc-revised" className="mr-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">معدّلة × {svcInv.revisionNo} — القيمة الحالية بعد التسويات {svcInv.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} (التسويات: {(svcInv.adjustments ?? []).map((x) => `${x.entryNo ?? ''} ${x.amount > 0 ? '+' : ''}${x.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}`).join('، ')})</span>)}</div>
-                            {svcInv.lines.map((l) => (
-                              <div key={l.lineId} className="rounded border border-slate-200 bg-slate-50 p-2 text-[11px] space-y-0.5">
-                                <div className="font-bold">{l.service} — {l.fabricName ?? '—'}</div>
-                                <div className="text-slate-600">{l.jobNo}{l.dyePaperNo ? ` · ${l.dyePaperNo}` : ''} · {l.designCode || l.internalCode || '—'} · {l.colors || '—'}</div>
-                                <div className="font-mono">{l.rolls} توب · {l.qty.toLocaleString()} × {l.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })} = <b>{l.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} {l.currency ?? ''}</b></div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          {statementViewMode === 'current' && <div className="overflow-x-auto hidden md:block">
-            <table className="w-full text-right text-sm">
-              <thead className="bg-slate-700 text-slate-100 font-medium">
-                <tr>
-                  <th className="px-4 py-3">{t('statementTable.colDate')}</th>
-                  <th className="px-4 py-3">{t('statementTable.colType')}</th>
-                  <th className="px-4 py-3">{t('statementTable.colNumber')}</th>
-                  <th className="px-4 py-3">{t('statementTable.colStatement')}</th>
-                  <th className="px-4 py-3">{t('statementTable.colAmountCurrency')}</th>
-                  <th className="px-4 py-3">{`مدين (${stmtCur})`}</th>
-                  <th className="px-4 py-3">{`دائن (${stmtCur})`}</th>
-                  <th className="px-4 py-3">{`الرصيد (${stmtCur})`}</th>
-                  {canEditPrices && <th className="px-4 py-3">{i18n.language === 'tr' ? 'Fiyatlar' : 'الأسعار'}</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {!accountStatementDisplayRows.length ? (
-                  <tr>
-                    <td colSpan={9} className="px-4 py-8 text-center text-slate-500 bg-white">
-                      {t('statementTable.noMovements')}
-                    </td>
-                  </tr>
-                ) : (
-                  accountStatementDisplayRows.map((row, idx) => {
-                    const tintClass = statementRowTintClass(row.type);
-                    const svcInv = row.type === 'SUPPLIER_JOURNAL' ? invoiceByEntryNo.get(row.documentNo) : undefined;
-                    return (
-                    <React.Fragment key={`stmt-frag-${idx}-${row.documentNo}-${row.date}`}>
-                    <tr
-                      key={`stmt-row-${idx}-${row.documentNo}-${row.date}`}
-                      className={tintClass ? `${tintClass} hover:brightness-95` : 'bg-white hover:bg-slate-50'}
-                    >
-                      <td className="px-4 py-3 text-slate-600">{row.date}</td>
-                      <td className="px-4 py-3 text-slate-700">{row.typeLabel}</td>
-                      <td className="px-4 py-3 font-mono text-xs">
-                        {row.sourceType && row.sourceId ? (
-                          <button
-                            type="button"
-                            onClick={() => openAccountStatementSource({ sourceType: row.sourceType, sourceId: row.sourceId, documentNo: row.documentNo })}
-                            className="text-indigo-700 hover:underline"
-                            title={t('statementTable.openDocumentTitle')}
-                          >
-                            {row.documentNo}
-                          </button>
-                        ) : (
-                          row.documentNo
-                        )}
-                        {svcInv && (
-                          <button type="button" data-testid="statement-expand-svc" className="mr-2 rounded bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
-                            onClick={() => setExpandedEntryNos((prev) => { const n = new Set(prev); if (n.has(row.documentNo)) n.delete(row.documentNo); else n.add(row.documentNo); return n; })}>
-                            {expandedEntryNos.has(row.documentNo) ? 'إخفاء التفاصيل' : 'تفاصيل الفاتورة'}
-                          </button>
-                        )}
-                        {svcInv && (
-                          <button type="button" data-testid="statement-edit-svc" onClick={() => setSvcEditInvoiceId(svcInv.invoiceId)}
-                            className="mr-1 rounded bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800 hover:bg-amber-100">تعديل</button>
-                        )}
-                      </td>
-                      <td
-                        className={`px-4 py-3 text-slate-700 max-w-xl ${row.detailText && !row.isCustomerDiscount ? 'whitespace-normal text-xs' : 'truncate'}`}
-                        title={row.fabric?.fabricName || row.detailText || row.typeLabel}
-                      >
-                        {row.fabric?.fabricName || row.detailText || row.typeLabel}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-slate-700">
-                        {row.fabric ? (
-                          <>
-                            {formatMoney2(row.fabric.totalAmount)} {row.currency || stmtCur}
-                            <span className="block text-xs text-slate-500">
-                              {row.fabric.rollsCount} {t('itemsTable.colRollsCount')} ·{' '}
-                              {row.fabric.totalQuantity.toLocaleString('ar')} {t('statementTable.meterAbbr')} ×{' '}
-                              {formatMoney2(row.fabric.unitPrice)} {row.currency || stmtCur}
-                            </span>
-                          </>
-                        ) : row.debit > 0 ? (
-                          <>
-                            {t('statementTable.debitCell', { amount: formatMoney2(row.debit), currency: stmtCur })}
-                            {row.currency && row.currency.toUpperCase() !== stmtCur.toUpperCase() && Number(row.debitOriginal) > 0 && (
-                              <span className="block text-[11px] text-slate-500" dir="ltr">
-                                {`الأصلي: ${formatMoney2(Number(row.debitOriginal))} ${row.currency.toUpperCase()}`}
-                              </span>
-                            )}
-                          </>
-                        ) : row.credit > 0 ? (
-                          <>
-                            {t('statementTable.creditCell', { amount: formatMoney2(row.credit), currency: stmtCur })}
-                            {row.currency && row.currency.toUpperCase() !== stmtCur.toUpperCase() && Number(row.creditOriginal) > 0 && (
-                              <span className="block text-[11px] text-slate-500" dir="ltr">
-                                {`الأصلي: ${formatMoney2(Number(row.creditOriginal))} ${row.currency.toUpperCase()}`}
-                              </span>
-                            )}
-                          </>
-                        ) : (
-                          `— ${stmtCur}`
-                        )}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-blue-700">
-                        {row.debit > 0 ? formatMoney2(row.debit) : '—'}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-emerald-700">
-                        {row.credit > 0 ? formatMoney2(row.credit) : '—'}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-slate-900">
-                        {formatMoney2(row.balance)}
-                      </td>
-                      {canEditPrices && (
-                        <td className="px-4 py-3">
-                          {row.sourceType === 'PURCHASE_INVOICE' && row.sourceId && (idx === 0 || accountStatementDisplayRows[idx - 1]?.sourceId !== row.sourceId) && (
-                            <button type="button" onClick={() => setPriceEditInvoiceId(row.sourceId)} data-testid="statement-edit-prices"
-                              className="rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100">{i18n.language === 'tr' ? 'Fiyatları Düzenle' : 'تعديل الأسعار'}</button>
-                          )}
-                        </td>
+            <>
+              <MovementCards
+                kind="supplier"
+                rows={accountStatementDisplayRows}
+                currency={stmtCur}
+                hidden={hideFinancialColumns}
+                emptyLabel={t('statementTable.noMovements')}
+                canOpen={(row) => canOpenStatementSource(row, hideFinancialColumns)}
+                onOpen={setOpenSource}
+                extra={(row, index) => {
+                  const invoice = serviceInvoiceOf(row);
+                  return (
+                    <>
+                      {serviceActions(row)}
+                      {invoice && expandedEntryNos.has(row.documentNo) && <ServiceInvoiceDetails invoice={invoice} hidden={hideFinancialColumns} />}
+                      {priceEditButton(row, index)}
+                    </>
+                  );
+                }}
+              />
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full text-start text-sm">
+                  <thead className="bg-slate-700 text-slate-100 font-medium">
+                    <tr className="[&>th]:px-4 [&>th]:py-3 [&>th]:text-start">
+                      <th>{t('statementTable.colDate')}</th>
+                      <th>{t('statementTable.colType')}</th>
+                      <th>{t('statementTable.colNumber')}</th>
+                      <th>{t('statementTable.colStatement')}</th>
+                      {hideFinancialColumns ? <th>{t('itemsTable.colQuantity')}</th> : (
+                        <>
+                          <th>{t('statementTable.colAmountCurrency')}</th>
+                          <th>{ts('move.debit', { currency: stmtCur })}</th>
+                          <th>{ts('move.credit', { currency: stmtCur })}</th>
+                          <th>{ts('move.balance', { currency: stmtCur })}</th>
+                          {canEditPrices && <th>{ts('move.prices')}</th>}
+                        </>
                       )}
-                    
                     </tr>
-                    {svcInv && expandedEntryNos.has(row.documentNo) && (
-                      <tr className="bg-indigo-50/40"><td colSpan={9} className="px-4 py-3">
-                        <div className="text-xs text-slate-600 mb-2 flex flex-wrap gap-x-4 gap-y-1">
-                          <span>فاتورة المصنعية: <b>{svcInv.invoiceNo}</b></span><span>مرجع المورد/ورقة المصبغة: <b>{svcInv.supplierInvoiceNo}</b></span>
-                          <span>التاريخ: {svcInv.supplierInvoiceDate}</span>
-                          <span>الإجمالي: {svcInv.subtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })} {svcInv.currency}</span>
-                          {svcInv.discountAmount > 0 && <span>الحسم: {svcInv.discountAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>}
-                          {svcInv.taxAmount > 0 && <span>الضريبة: {svcInv.taxAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>}
-                          <span>صافي المستحق: <b>{svcInv.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} {svcInv.currency}</b></span>
-                        </div>
-                        <div className="overflow-x-auto"><table className="w-full text-right text-xs bg-white border border-slate-200">
-                          <thead className="bg-slate-100 text-slate-700"><tr>
-                            <th className="px-2 py-1.5">الاستلام/المصنعية</th><th className="px-2 py-1.5">الخامة</th><th className="px-2 py-1.5">الدسان</th><th className="px-2 py-1.5">اللون</th>
-                            <th className="px-2 py-1.5">الخدمة</th><th className="px-2 py-1.5">الأتواب</th><th className="px-2 py-1.5">الكمية</th><th className="px-2 py-1.5">السعر</th><th className="px-2 py-1.5">الإجمالي</th>
-                          </tr></thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {svcInv.lines.map((l) => (
-                              <tr key={l.lineId}>
-                                <td className="px-2 py-1.5 font-mono">{l.jobNo}{l.dyePaperNo ? ` · ${l.dyePaperNo}` : ''}</td>
-                                <td className="px-2 py-1.5">{l.fabricName ?? '—'}</td>
-                                <td className="px-2 py-1.5 font-mono">{l.designCode || l.internalCode || '—'}</td>
-                                <td className="px-2 py-1.5">{l.colors || '—'}{l.colorCodes ? ` (${l.colorCodes})` : ''}</td>
-                                <td className="px-2 py-1.5 font-bold">{l.service}</td>
-                                <td className="px-2 py-1.5">{l.rolls}</td>
-                                <td className="px-2 py-1.5 font-mono">{l.qty.toLocaleString()} {l.pricingUnit === 'METER' ? 'م' : l.pricingUnit === 'KG' ? 'كغ' : l.pricingUnit === 'ROLL' ? 'توب' : ''}</td>
-                                <td className="px-2 py-1.5 font-mono">{l.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                                <td className="px-2 py-1.5 font-mono">{l.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} {l.currency ?? ''}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table></div>
-                      </td></tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {!accountStatementDisplayRows.length && (
+                      <tr><td colSpan={9} className="bg-white px-4 py-8 text-center text-slate-500">{t('statementTable.noMovements')}</td></tr>
                     )}
-                    </React.Fragment>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>}
+                    {accountStatementDisplayRows.map((row, idx) => {
+                      const tintClass = statementRowTintClass(row.type);
+                      const invoice = serviceInvoiceOf(row);
+                      const label = statementTypeLabel(row.typeLabel, hideFinancialColumns);
+                      const detail = movementDetail(row, hideFinancialColumns) || label;
+                      return (
+                        <React.Fragment key={`stmt-row-${idx}-${row.documentNo}-${row.date}`}>
+                          <tr className={`[&>td]:px-4 [&>td]:py-3 ${tintClass ? `${tintClass} hover:brightness-95` : 'bg-white hover:bg-slate-50'}`}>
+                            <td className="whitespace-nowrap">{row.date}</td>
+                            <td>{label}</td>
+                            <td className="font-mono text-xs">
+                              {canOpenStatementSource(row, hideFinancialColumns) ? (
+                                <button type="button" onClick={() => setOpenSource(row)} className="text-indigo-700 hover:underline" title={t('statementTable.openDocumentTitle')}>{row.documentNo}</button>
+                              ) : row.documentNo}
+                              {serviceActions(row)}
+                            </td>
+                            <td className={`max-w-xl ${row.detailText && !row.isCustomerDiscount ? 'whitespace-normal text-xs' : 'truncate'}`} title={detail}>{detail}</td>
+                            {hideFinancialColumns ? <td><MovementQuantity row={row} /></td> : (
+                              <>
+                                <td className="tabular-nums"><MovementAmount row={row} currency={stmtCur} /></td>
+                                <td className="tabular-nums text-blue-800">{row.debit > 0 ? formatMoney2(row.debit) : '—'}</td>
+                                <td className="tabular-nums text-emerald-800">{row.credit > 0 ? formatMoney2(row.credit) : '—'}</td>
+                                <td className="font-semibold tabular-nums"><BalanceWithSide kind="supplier" value={row.balance} /></td>
+                                {canEditPrices && <td>{priceEditButton(row, idx)}</td>}
+                              </>
+                            )}
+                          </tr>
+                          {invoice && expandedEntryNos.has(row.documentNo) && (
+                            <tr className="bg-indigo-50/40"><td colSpan={9} className="px-4 py-3"><ServiceInvoiceDetails invoice={invoice} hidden={hideFinancialColumns} /></td></tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
 
-          {accountStatement && (
-            <div className="px-4 py-3 border-t border-slate-200 bg-white text-xs text-slate-600 flex flex-wrap gap-4">
-              <span>{t('statementTable.openingBalance', { amount: accountStatement.openingBalance.toLocaleString(undefined, { minimumFractionDigits: 2 }) }).replace('(USD)', `(${stmtCur})`)}</span>
-              <span>{t('statementTable.totalDebit', { amount: accountStatement.totals.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }) }).replace('(USD)', `(${stmtCur})`)}</span>
-              <span>{t('statementTable.totalCredit', { amount: accountStatement.totals.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }) }).replace('(USD)', `(${stmtCur})`)}</span>
-              <span>{t('statementTable.finalBalance', { amount: accountStatement.totals.closingBalance.toLocaleString(undefined, { minimumFractionDigits: 2 }) }).replace('(USD)', `(${stmtCur})`)}</span>
+          {accountStatement && !hideFinancialColumns && (
+            <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-slate-200 bg-white px-4 py-3 text-sm text-slate-600" data-testid="statement-totals">
+              <span>{ts('move.opening')}: <BalanceWithSide kind="supplier" value={accountStatement.openingBalance} /></span>
+              <span>{ts('move.debit', { currency: stmtCur })}: <bdi dir="ltr">{formatMoney2(accountStatement.totals.debit)}</bdi></span>
+              <span>{ts('move.credit', { currency: stmtCur })}: <bdi dir="ltr">{formatMoney2(accountStatement.totals.credit)}</bdi></span>
+              <span className="font-bold text-slate-900">{ts('move.closing')}: <BalanceWithSide kind="supplier" value={accountStatement.totals.closingBalance} /> {stmtCur}</span>
             </div>
           )}
         </div>
@@ -1674,6 +1362,7 @@ const SupplierStatementInner = () => {
           initialTo={toDate}
           initialCurrency={nativeFetchCurrency ?? (displayChoice !== 'NONE' ? displayChoice : undefined)}
           viewMode={statementViewMode}
+          hideAmounts={hideFinancialColumns}
           onClose={() => setShareOpen(false)}
         />
       )}
@@ -1698,11 +1387,12 @@ const SupplierStatementInner = () => {
 const sameNameAs = (a?: string | null, b?: string | null) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
 
 export const SupplierStatement = () => {
+  const { t: ts } = useTranslation('statements');
   const [me, setMe] = React.useState<AuthUser | null | undefined>(undefined);
   React.useEffect(() => { void fetchMe().then(setMe).catch(() => setMe(null)); }, []);
   if (me === undefined) return null;
   if (!canSeeFinanceUser(me, 'suppliers')) {
-    return <div className="mx-auto max-w-xl rounded-xl border border-amber-200 bg-amber-50 p-6 text-center font-bold text-amber-900" dir="rtl">كشف الحساب والأمور المالية ليست ضمن صلاحيات حسابك.</div>;
+    return <div className="mx-auto max-w-xl rounded-xl border border-amber-200 bg-amber-50 p-6 text-center font-bold text-amber-900">{ts('denied')}</div>;
   }
   return <SupplierStatementInner />;
 };

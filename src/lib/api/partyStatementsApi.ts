@@ -20,6 +20,8 @@ export interface PartyStatementRow {
   origin?: 'OPENING' | 'HISTORICAL' | 'ACTUAL';
   /** تاريخ الترحيل الفعلي إن اختلف عن التاريخ الأصلي المعروض. */
   postedDate?: string | null;
+  /** دفعة ارتجعت شيكاتها كلها: لا تُحسب «آخر دفعة». */
+  isReturnedCheckReceipt?: boolean;
 }
 
 /** N-0244: «كامل الفترة» (افتراضي) أو «فترة مخصصة». */
