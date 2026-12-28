@@ -37,14 +37,16 @@ export interface ItemDecisions {
     | { action: 'SET_CODE'; codeNodeId: string; color: string; from: string; to: string }
     | { action: 'RENAME'; colorNodeId: string; from: string; to: string }
     | { action: 'DEACTIVATE'; colorNodeId: string; color: string }
-    | { action: 'ADD'; color: string; code: string }>;
+    | { action: 'ADD'; color: string; code: string }
+    /** اسم الخامة أو كودها معطّل في الشجرة مع أن له أتواباً: يُعاد تفعيله قبل فحص ألوانه */
+    | { action: 'ACTIVATE'; nodeId: string; name: string }>;
 }
 export interface Decisions { companyId: string; items: ItemDecisions[] }
 
 type State = 'TODO' | 'DONE' | 'BLOCKED';
 interface RollsPlan { state: State; from: ColorKey; to: ColorKey; rollIds: string[]; barcodes: string[]; statuses: Record<string, number>; meters: number; kg: number; reason: string | null }
 interface CartelaPlan { state: State; id: string | null; barcode: string; from: ColorKey; to: ColorKey; before: ColorKey; nameTr: string; linkId: string | null; link: string | null; reason: string | null }
-interface TreePlan { state: State; action: 'SET_CODE' | 'RENAME' | 'DEACTIVATE' | 'ADD'; color: string; from: string; to: string; nodeIds: string[]; codeNodeId: string | null; colorNodeId: string | null; reason: string | null }
+interface TreePlan { state: State; action: 'SET_CODE' | 'RENAME' | 'DEACTIVATE' | 'ADD' | 'ACTIVATE'; color: string; from: string; to: string; nodeIds: string[]; codeNodeId: string | null; colorNodeId: string | null; reason: string | null }
 interface TargetPlan extends ColorKey { colorId: string | null }
 export interface ItemPlan {
   itemId: string; material: string; itemCode: string; stage: Stage | null;
@@ -72,7 +74,7 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
   if (dupItem) throw new Error(`الخامة مكررة في الملف: ${dupItem.label}`);
   const allRolls = d.items.flatMap((x) => (x.rolls ?? []).flatMap((r) => r.barcodes.map(text)));
   const allCards = d.items.flatMap((x) => (x.cartela ?? []).map((c) => text(c.barcode)));
-  const allNodes = d.items.flatMap((x) => (x.tree ?? []).map((t) => t.action === 'SET_CODE' ? t.codeNodeId : t.action !== 'ADD' ? t.colorNodeId : `${x.label} — إضافة ${norm(t.color)}`));
+  const allNodes = d.items.flatMap((x) => (x.tree ?? []).map((t) => t.action === 'SET_CODE' ? t.codeNodeId : t.action === 'ACTIVATE' ? t.nodeId : t.action !== 'ADD' ? t.colorNodeId : `${x.label} — إضافة ${norm(t.color)}`));
   for (const list of [allRolls, allCards, allNodes]) {
     const dup = list.find((b, i) => list.indexOf(b) !== i);
     if (dup) throw new Error(`مكرر في الملف: ${dup}`);
@@ -142,14 +144,31 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
       `SELECT n.id, n.parent_id, n.name, n.code, n.is_active, n.fabric_stage FROM fabric_categories n WHERE n.company_id=$1 ORDER BY n.created_at, n.id`, [d.companyId])).rows;
     const fits = (n: { fabric_stage: string | null }) => !stage || !n.fabric_stage || n.fabric_stage === stage;
     const kids = (id: string) => nodes.filter((n) => n.parent_id === id && fits(n));
+    // المطلوب تفعيله يُقرأ كأنه فعّال، بشرط أن يكون اسم هذه الخامة أو كودها وبمرحلتها
+    const isItemNode = (n: any) => fits(n) && (!n.parent_id ? norm(n.name) === norm(p.material)
+      : [norm(n.name), norm(n.code)].includes(norm(itemCode)) && nodes.some((x) => x.id === n.parent_id && !x.parent_id && norm(x.name) === norm(p.material) && fits(x)));
+    const inactiveIds = new Set(nodes.filter((n) => !n.is_active).map((n) => n.id as string));
+    for (const g of it.tree ?? []) if (g.action === 'ACTIVATE') {
+      const n = nodes.find((x) => x.id === g.nodeId);
+      if (n && isItemNode(n)) n.is_active = true;
+    }
     const codeNodes = nodes.filter((n) => !n.parent_id && n.is_active && norm(n.name) === norm(p.material) && fits(n))
       .flatMap((n) => kids(n.id)).filter((n) => n.is_active && [norm(n.name), norm(n.code)].includes(norm(itemCode)));
     const colorNodes = codeNodes.flatMap((n) => kids(n.id));
     if (codeNodes.length !== 1) p.problems.push(codeNodes.length ? 'كود الخامة مكرر في الشجرة' : 'كود الخامة غير موجود في الشجرة');
     for (const g of it.tree ?? []) {
-      const r: TreePlan = { state: 'TODO', action: g.action, color: text(g.action === 'RENAME' ? g.from : g.color), from: '', to: '', nodeIds: [], codeNodeId: null, colorNodeId: null, reason: null };
+      const r: TreePlan = { state: 'TODO', action: g.action, color: text(g.action === 'RENAME' ? g.from : g.action === 'ACTIVATE' ? g.name : g.color), from: '', to: '', nodeIds: [], codeNodeId: null, colorNodeId: null, reason: null };
       const block = (reason: string) => { r.state = 'BLOCKED'; r.reason = reason; };
-      if (g.action === 'SET_CODE') {
+      if (g.action === 'ACTIVATE') {
+        const n = nodes.find((x) => x.id === g.nodeId);
+        r.nodeIds = [g.nodeId];
+        if (!n || !isItemNode(n) || norm(n.name) !== norm(g.name)) block('العقدة ليست اسم هذه الخامة أو كودها');
+        else if (!inactiveIds.has(n.id)) r.state = 'DONE';
+        else if (!n.parent_id) {
+          const others = nodes.filter((x) => x.parent_id === n.id && x.is_active && !codeNodes.includes(x)).map((x) => text(x.name) || text(x.code));
+          if (others.length) p.notes.push(`يظهر مع تفعيل «${text(n.name)}» في الشجرة أيضاً: ${others.join('، ')}`);
+        }
+      } else if (g.action === 'SET_CODE') {
         const n = nodes.find((x) => x.id === g.codeNodeId), parent = n && colorNodes.find((x) => x.id === n.parent_id);
         Object.assign(r, { from: text(g.from), to: text(g.to), nodeIds: [g.codeNodeId] });
         if (!n || !parent || !n.is_active || !parent.is_active || norm(parent.name) !== norm(g.color)) block('العقدة ليست كوداً فعّالاً لهذا اللون في هذه الخامة');
@@ -218,6 +237,10 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
       const lost = list.find((k) => norm(k.name) === norm(t.color) && norm(k.code) && !finalTree.some((x) => same(x, k)))
         ?? ((t.action === 'DEACTIVATE' || t.action === 'RENAME') && !finalTree.some((x) => norm(x.name) === norm(t.color)) ? list.find((k) => norm(k.name) === norm(t.color)) : undefined);
       if (lost) problem(`تعديل «${t.color}» في الشجرة يترك «${show(lost)}» بلا عقدة: عليه ${where}`);
+    }
+    if (p.tree.some((t) => t.action === 'ACTIVATE' && t.state === 'TODO')) for (const [where, list] of users) {
+      const wrong = list.find((k) => norm(k.code) && finalTree.some((x) => norm(x.name) === norm(k.name)) && !finalTree.some((x) => same(x, k)));
+      if (wrong) problem(`بعد التفعيل «${show(wrong)}» يخالف كود الشجرة: عليه ${where}`);
     }
     for (const c of labelColors) if (c.lifecycle === 'paused') {
       const k = { name: text(c.name_ar), code: text(c.color_code) };
@@ -324,7 +347,8 @@ export async function applyColorFixes(client: pg.PoolClient, o: { decisions: Dec
         for (const n of rows) {
           const [was, now, set, params] = t.action === 'SET_CODE' ? [{ name: n.name, code: n.code }, { name: t.to, code: t.to }, 'name=$3, code=$3', [t.to]]
             : t.action === 'RENAME' ? [{ name: n.name }, { name: t.to }, 'name=$3', [t.to]]
-              : [{ is_active: true }, { is_active: false }, 'is_active=false', []];
+              : t.action === 'ACTIVATE' ? [{ is_active: false }, { is_active: true }, 'is_active=true', []]
+                : [{ is_active: true }, { is_active: false }, 'is_active=false', []];
           await client.query(`UPDATE fabric_categories SET ${set}, updated_at=now() WHERE id=$1 AND company_id=$2`, [n.id, d.companyId, ...params]);
           await logChange(client as never, definitionOp, 'category', n.id, was, now);
         }
