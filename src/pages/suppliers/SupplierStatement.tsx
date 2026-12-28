@@ -82,7 +82,7 @@ const SupplierStatementInner = () => {
   const { t: tCustomerStmt } = useTranslation('customerStatement');
   const { showToast } = useToast();
   const { suppliers, invoices } = useStore();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [dbPurchaseInvoicesFromApi, setDbPurchaseInvoicesFromApi] = useState<Invoice[]>([]);
   const [apiSuppliers, setApiSuppliers] = useState<ApiSupplier[]>([]);
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>('');
@@ -876,6 +876,7 @@ const SupplierStatementInner = () => {
               onSelect={(id) => {
                 setDateAutoRange(true);
                 setSelectedSupplierId(id);
+                setSearchParams(id ? { supplierId: id } : {}, { replace: true });
               }}
             />
           </div>

@@ -16,6 +16,8 @@ export const wholeWindow = (): Window => (IS_SIDE ? window.parent : window);
 /** ما يراه كل نصف من الآخر: لا يُفتح مستند واحد للتعديل في النصفين، ولا تُفقد إدخالات أحدهما بصمت. */
 interface Half {
   showDocument: (pathname: string) => boolean;
+  /** يفتح شاشة في هذا النصف بتبويبها، فلا يضيع إدخال الشاشة الظاهرة فيه. */
+  open: (path: string) => void;
   dirty: () => boolean;
   approveUnload: (v: boolean) => void;
   closeSplit: () => void;

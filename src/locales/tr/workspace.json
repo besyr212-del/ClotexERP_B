@@ -50,5 +50,12 @@
   "st.rowCredit": "Alacak",
   "st.rowBalance": "Bakiye",
   "st.more": "Daha eski hareketler ({{count}})",
-  "st.full": "Tam ekstre"
+  "st.full": "Tam ekstre",
+  "split.menu": "İki ekran ve muhasebe kısayolları",
+  "split.resize": "Genişliği değiştirmek için sürükleyin, eşitlemek için çift tıklayın",
+  "split.pair.supplier": "Tedarikçi ekstresi + alış faturaları",
+  "split.pair.customer": "Müşteri ekstresi + tahsilat makbuzu",
+  "split.pair.journal": "Fatura + muhasebe kayıtları",
+  "split.pair.checks": "Çek kasası + müşteri ekstresi",
+  "split.pair.mill": "Dış işlemler + faturaları"
 }

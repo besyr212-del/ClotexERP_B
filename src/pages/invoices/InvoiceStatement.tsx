@@ -7,7 +7,7 @@ import i18n from '../../i18n/config';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store/useStore';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { ArrowRight, Ban, ChevronDown, Eye, EyeOff, FileSpreadsheet, FileText, ListFilter, MessageCircle, Pencil, Printer, Send, Trash2 } from 'lucide-react';
+import { ArrowRight, Ban, ChevronDown, Columns2, Eye, EyeOff, FileSpreadsheet, FileText, ListFilter, MessageCircle, Pencil, Printer, Send, Trash2 } from 'lucide-react';
 import { useStatementView } from '../../lib/invoices/useStatementView';
 import {
   getSalesInvoice,
@@ -39,6 +39,8 @@ import {
 } from '../../lib/i18n/arTerminology';
 import { ApiRequestError } from '../../lib/api/client';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
+import { canAccessRoute } from '../../lib/permissionNav';
+import { splitView } from '../../lib/workspace/splitView';
 import { canPriceUser } from '../../lib/priceAccess';
 import { confirmLeave, useUnsavedChanges } from '../../lib/smartBack';
 import { listCashboxes } from '../../lib/api/cashboxesApi';
@@ -641,8 +643,10 @@ export const InvoiceStatement = ({ invoiceId, onClose, startWithoutAmounts = fal
   const amountsToggle: RowActionItem[] = canSeeAmounts
     ? [{ key: 'amounts', label: t(amountsHidden ? 'actions.showAmounts' : 'actions.hideAmounts'), icon: amountsHidden ? Eye : EyeOff, onClick: () => setAmountsHidden((value) => !value), testId: 'statement-amounts' }]
     : [];
+  const canShowEntry = invoice && documentStatus === 'CONFIRMED' && !amountsHidden && splitView.canOpenBeside() && canAccessRoute(me, '/journal');
   const moreItems: RowActionItem[] = [
     ...amountsToggle,
+    ...(canShowEntry ? [{ key: 'entry', label: t('actions.entryBeside'), icon: Columns2, onClick: () => splitView.openBeside(`/journal?search=${encodeURIComponent(invoice.invoiceNumber)}`), testId: 'statement-entry-beside' }] : []),
     ...(documentStatus === 'DRAFT'
       ? [{ key: 'delete', label: t('statusBar.deleteDraft'), icon: Trash2, danger: true, disabled: invoiceActionBusy, onClick: () => void handleStatementDeleteDraft() }]
       : documentStatus === 'CONFIRMED'

@@ -105,7 +105,8 @@
     "showAmounts": "Tutarları göster",
     "withoutAmounts": "Tutarsız: yazdırma, Excel ve paylaşım",
     "withAmounts": "Açık ekstre, tutarlarla",
-    "hiddenNote": "Tutarlar burada, yazdırmada, Excel’de ve paylaşımda gizli."
+    "hiddenNote": "Tutarlar burada, yazdırmada, Excel’de ve paylaşımda gizli.",
+    "beside": "Ekstrenin yanında aç"
   },
   "more": {
     "cartela": "Kartela ekstresi",

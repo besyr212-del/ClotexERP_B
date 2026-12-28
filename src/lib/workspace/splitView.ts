@@ -1,11 +1,14 @@
 import { EDIT_ROUTE, tabLocation, workspace } from './workspaceStore';
 import { anyTabDirty, approveUnloadHere } from './dirtyTabs';
-import { IS_SIDE, SIDE_URL_KEY } from './sideHalf';
+import { IS_SIDE, SIDE_URL_KEY, otherHalf } from './sideHalf';
+import { clampShare, scaleWidths } from './splitShare';
 
 /** أقل عرض نافذة نعرض فيه الزر؛ دونه يصير كل نصف أضيق من هاتف عريض. */
 export const SPLIT_MIN_WIDTH = 1100;
 
+const SHARE_KEY = 'clotex:split-share';
 let url: string | null = null;
+let share = 0.5;
 const listeners = new Set<() => void>();
 const set = (next: string | null) => {
   url = next;
@@ -13,7 +16,7 @@ const set = (next: string | null) => {
   listeners.forEach((l) => l());
 };
 if (!IS_SIDE && typeof window !== 'undefined') {
-  try { url = sessionStorage.getItem(SIDE_URL_KEY); } catch { /* التخزين محجوب */ }
+  try { url = sessionStorage.getItem(SIDE_URL_KEY); share = Number(localStorage.getItem(SHARE_KEY)) || 0.5; } catch { /* التخزين محجوب */ }
 }
 
 export const splitView = {
@@ -30,22 +33,33 @@ export const splitView = {
     set(loc ? `${loc.pathname}${loc.search}${loc.hash}` : '/');
   },
   close: () => set(null),
+  /** هل تتسع النافذة لشاشة بجانب الحالية (أو هي مفتوحة أصلاً)؟ */
+  canOpenBeside: () => splitView.available() && (url !== null || document.documentElement.clientWidth >= SPLIT_MIN_WIDTH),
+  /** يفتح شاشة بعينها بجانب الحالية؛ وإن كانت الثانية مفتوحة تُضاف إليها تبويباً. */
+  openBeside: (path: string) => { if (url === null) set(path); else otherHalf()?.open(path); },
+  /** حصة الشاشة الأساسية من عرض النافذة. */
+  share: () => clampShare(share, document.documentElement.clientWidth),
+  setShare: (next: number) => {
+    share = clampShare(next, document.documentElement.clientWidth);
+    try { localStorage.setItem(SHARE_KEY, String(share)); } catch { /* التخزين محجوب */ }
+    listeners.forEach((l) => l());
+  },
 };
 
 window.clotexHalf = {
   showDocument: (pathname) => workspace.showDocument(pathname),
+  open: (path) => workspace.open(path),
   dirty: anyTabDirty,
   approveUnload: approveUnloadHere,
   closeSplit: () => { window.dispatchEvent(new Event('clotex:close-split')); },
 };
 
-/* ───────── تضييق الشاشة الأساسية إلى نصف النافذة ───────── */
+/* ───────── تضييق الشاشة الأساسية إلى حصتها من النافذة ───────── */
 /**
- * الشاشة الأساسية تبقى محمّلة كما هي (إدخالاتها محفوظة) وتُرتَّب كأن النافذة بنصف عرضها:
- * شروط العرض في CSS تُضاعف قيمها، و«body» يصير هو إطار العناصر الثابتة والنوافذ (index.css).
+ * الشاشة الأساسية تبقى محمّلة كما هي (إدخالاتها محفوظة) وتُرتَّب كأن النافذة بعرضها هي:
+ * شروط العرض في CSS تُقسم قيمها على الحصة، و«body» يصير هو إطار العناصر الثابتة والنوافذ (index.css).
  */
 const WIDTH_TEST = /width/;
-const halve = (text: string) => text.replace(/\(([^()]*)\)/g, (all, inner: string) => (WIDTH_TEST.test(inner) ? `(${inner.replace(/(\d*\.?\d+)(px|rem|em)/g, (_, n: string, unit: string) => `${Number(n) * 2}${unit}`)})` : all));
 const original = new Map<CSSMediaRule, string>();
 
 function eachMediaRule(rules: CSSRuleList, visit: (r: CSSMediaRule) => void) {
@@ -56,29 +70,40 @@ function eachMediaRule(rules: CSSRuleList, visit: (r: CSSMediaRule) => void) {
   }
 }
 const narrowStyles = () => {
+  const factor = 1 / splitView.share();                                  // مرة واحدة: قراءة العرض بين تعديل وآخر تعيد ترتيب الصفحة كلها
   for (const sheet of document.styleSheets) {
     let rules: CSSRuleList;
     try { rules = sheet.cssRules; } catch { continue; }                 // خطوط من موقع آخر
     eachMediaRule(rules, (rule) => {
-      if (original.has(rule)) return;
-      original.set(rule, rule.media.mediaText);
-      rule.media.mediaText = halve(rule.media.mediaText);
+      if (!original.has(rule)) original.set(rule, rule.media.mediaText);
+      const text = scaleWidths(original.get(rule)!, factor);
+      if (rule.media.mediaText !== text) rule.media.mediaText = text;
     });
   }
 };
 const restoreStyles = () => { original.forEach((text, rule) => { rule.media.mediaText = text; }); original.clear(); };
 
-/** يطبّق نصف العرض ويعيد دالة ترجع كل شيء كما كان. */
-export function applyHalfWidth(): () => void {
+const placeDivider = (value: number) => document.documentElement.style.setProperty('--split-main', `${value * 100}vw`);
+/** أثناء السحب يتحرك الفاصل وحده؛ وعند تركه يُعاد ترتيب الشاشة لعرضها الجديد. */
+export const previewShare = (value: number) => placeDivider(clampShare(value, document.documentElement.clientWidth));
+export function applyShare() {
+  placeDivider(splitView.share());
+  narrowStyles();
+  window.dispatchEvent(new Event('resize'));
+}
+
+/** يضيّق الشاشة الأساسية إلى حصتها ويعيد دالة ترجع كل شيء كما كان. */
+export function applySplitWidth(): () => void {
   const root = document.getElementById('root')!;
   const y = window.scrollY;
   const saved = (['innerWidth', 'scrollX', 'scrollY', 'scrollTo'] as const).map((name) => [name, Object.getOwnPropertyDescriptor(window, name)] as const);
   const fullWidth = saved[0][1]?.get?.bind(window) ?? (() => document.documentElement.clientWidth);
   narrowStyles();
+  placeDivider(splitView.share());
   document.documentElement.dataset.split = '1';
-  // الشاشات تقرأ عرض النافذة وتمريرها من window؛ في هذا الوضع العرض نصف النافذة والتمرير داخل #root
+  // الشاشات تقرأ عرض النافذة وتمريرها من window؛ في هذا الوضع العرض حصة الشاشة والتمرير داخل #root
   Object.defineProperties(window, {
-    innerWidth: { configurable: true, get: () => Math.round(fullWidth() / 2) },
+    innerWidth: { configurable: true, get: () => Math.round(fullWidth() * splitView.share()) },
     scrollX: { configurable: true, get: () => root.scrollLeft },
     scrollY: { configurable: true, get: () => root.scrollTop },
     scrollTo: { configurable: true, writable: true, value: (...args: [ScrollToOptions] | [number, number]) => { if (typeof args[0] === 'object') root.scrollTo(args[0]); else root.scrollTo(args[0], args[1]!); } },
@@ -103,6 +128,7 @@ export function applyHalfWidth(): () => void {
     window.removeEventListener('afterprint', narrowStyles);
     restoreStyles();
     delete document.documentElement.dataset.split;
+    document.documentElement.style.removeProperty('--split-main');
     for (const [name, descriptor] of saved) {
       if (descriptor) Object.defineProperty(window, name, descriptor); else delete (window as unknown as Record<string, unknown>)[name];
     }

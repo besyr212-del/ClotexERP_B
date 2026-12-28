@@ -513,7 +513,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
             )}
 
             <WorkspaceSwitcher onAdd={() => setSearchOpen(true)} />
-            {!IS_SIDE && <SplitButton />}
+            {!IS_SIDE && <SplitButton canOpen={(path) => !user || canAccessRoute(user, path)} />}
 
             <button
               type="button"

@@ -23,9 +23,11 @@ export const RowActionsMenu: React.FC<{
   label?: React.ReactNode;
   /** زر بعنوان لكنه ثانوي (إطار بلا تعبئة) بجانب إجراء أساسي. */
   secondary?: boolean;
+  /** شكل خاص للزر، كأيقونة في رأس البرنامج. */
+  triggerClassName?: string;
   /** سطر تعريفي أعلى القائمة. */
   header?: React.ReactNode;
-}> = ({ items, ariaLabel = 'المزيد من الإجراءات', testId, label, header, secondary }) => {
+}> = ({ items, ariaLabel = 'المزيد من الإجراءات', testId, label, header, secondary, triggerClassName }) => {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -89,11 +91,11 @@ export const RowActionsMenu: React.FC<{
           e.stopPropagation();
           setOpen((v) => !v);
         }}
-        className={label && secondary ? 'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 whitespace-nowrap rounded-[9px] border border-[#E5E3EB] bg-white px-3 text-sm font-bold text-[#4C495E] transition hover:bg-[#F4F1FA] hover:text-[#54349A]' : label ? 'inline-flex min-h-11 items-center gap-2 whitespace-nowrap rounded-[9px] bg-[#54349A] px-4 text-sm font-bold text-white transition hover:bg-[#462A84]' : `inline-flex h-8 w-8 items-center justify-center rounded-[8px] border transition ${
+        className={triggerClassName ?? (label && secondary ? 'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 whitespace-nowrap rounded-[9px] border border-[#E5E3EB] bg-white px-3 text-sm font-bold text-[#4C495E] transition hover:bg-[#F4F1FA] hover:text-[#54349A]' : label ? 'inline-flex min-h-11 items-center gap-2 whitespace-nowrap rounded-[9px] bg-[#54349A] px-4 text-sm font-bold text-white transition hover:bg-[#462A84]' : `inline-flex h-8 w-8 items-center justify-center rounded-[8px] border transition ${
           open
             ? 'border-[#D9CEF0] bg-[#F4F1FA] text-[#54349A]'
             : 'border-[#E5E3EB] bg-white text-[#68657A] hover:bg-[#F4F3F8] hover:text-[#242333]'
-        }`}
+        }`)}
       >
         {label ?? <MoreHorizontal className="h-4 w-4" />}
       </button>

@@ -109,5 +109,6 @@
   "notes.save": "Notları kaydet ({{n}})",
   "notes.saving": "Kaydediliyor…",
   "view.colors": "Renk sayısı {{n}}",
-  "view.totalBeforeReturn": "İade öncesi toplam"
+  "view.totalBeforeReturn": "İade öncesi toplam",
+  "actions.entryBeside": "Muhasebe kaydını yanında aç"
 }

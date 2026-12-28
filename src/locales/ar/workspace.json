@@ -50,5 +50,12 @@
   "st.rowCredit": "دائن",
   "st.rowBalance": "الرصيد",
   "st.more": "إظهار حركات أقدم ({{count}})",
-  "st.full": "الكشف الكامل"
+  "st.full": "الكشف الكامل",
+  "split.menu": "شاشتان واختصارات المحاسب",
+  "split.resize": "اسحب لتغيير العرض، ونقرتان للتساوي",
+  "split.pair.supplier": "كشف مورد + فواتير الشراء",
+  "split.pair.customer": "كشف عميل + سند قبض",
+  "split.pair.journal": "كشف فاتورة + القيود المحاسبية",
+  "split.pair.checks": "حافظة الشيكات + كشف عميل",
+  "split.pair.mill": "إرساليات المصنعية + فواتيرها"
 }

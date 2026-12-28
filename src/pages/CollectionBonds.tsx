@@ -65,13 +65,17 @@ export const CollectionBonds = () => {
   const [voucherDate, setVoucherDate] = useState(() => todayYmd());
   const [cashboxId, setCashboxId] = useState('');
   const [partyKind, setPartyKind] = useState<PartyKind>('CUSTOMER');
-  const skipPartyResetRef = useRef(false);
+  const [searchParams] = useSearchParams();
+  /** سند لعميل بعينه: ‎?customerId= */
+  const presetCustomerId = searchParams.get('customerId') ?? '';
+  /** النوع الذي يخصّه الطرف المختار: يُفرَّغ الطرف فقط حين يتغيّر النوع. */
+  const partyKindRef = useRef<PartyKind>('CUSTOMER');
   const [partnerAccounts, setPartnerAccounts] = useState<PartnerAccount[]>([]);
   useEffect(() => {
     // قد لا يملك المستخدم صلاحية الشركاء: يبقى الخيار فارغاً بلا إزعاج
     void listPartnerAccounts({ active: 'true' }).then((r) => setPartnerAccounts(r.data)).catch(() => setPartnerAccounts([]));
   }, []);
-  const [partyId, setPartyId] = useState('');
+  const [partyId, setPartyId] = useState(presetCustomerId);
   const [glName, setGlName] = useState('');
   const [glType, setGlType] = useState('');
   const [glOp, setGlOp] = useState('');
@@ -90,7 +94,6 @@ export const CollectionBonds = () => {
     const n = row ? Number(row.exchange_rate_to_usd) : NaN;
     return Number.isFinite(n) && n > 0 ? n : null;
   }, [exchangeRates, currencyCode]);
-  const [searchParams] = useSearchParams();
   /** طريقة القبض بالسند الأحادي: صندوق/بنك أو شيك (من زر «استلام شيك» بخزينة الشيكات تُفتح على شيك). */
   const [singleMethod, setSingleMethod] = useState<'CASHBOX' | 'CHECK'>(() => (searchParams.get('method') === 'check' ? 'CHECK' : 'CASHBOX'));
   const [splitMode, setSplitMode] = useState(false);
@@ -160,7 +163,8 @@ export const CollectionBonds = () => {
   }, []);
 
   useEffect(() => {
-    if (skipPartyResetRef.current) { skipPartyResetRef.current = false; return; }
+    if (partyKindRef.current === partyKind) return;
+    partyKindRef.current = partyKind;
     setPartyId('');
     setPartyName('');
     setGlName(''); setGlType(''); setGlOp(''); setGlWho('');
@@ -200,7 +204,7 @@ export const CollectionBonds = () => {
         if (v.voucher_type !== 'RECEIPT') { showToast({ type: 'warning', message: 'هذا السند من نوع آخر: افتحه من شاشته.' }); return; }
         if (v.lines?.some((l) => l.payment_method === 'CHECK')) { showToast({ type: 'warning', message: 'سند القبض بشيك لا يُعدَّل من هنا: ألغِ المسودة وأنشئ سنداً جديداً.' }); return; }
       const kind: PartyKind = v.party_type === 'CUSTOMER' || v.party_type === 'SUPPLIER' || v.party_type === 'PARTNER' || v.party_type === 'GL_ACCOUNT' ? v.party_type : 'OTHER';
-        if (kind !== partyKind) skipPartyResetRef.current = true;
+        partyKindRef.current = kind;
         setEditingId(v.id);
         setVoucherNo(v.voucher_no);
         setAmount(String(Number(v.amount)));

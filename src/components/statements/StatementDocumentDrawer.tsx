@@ -1,5 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import { Columns2 } from 'lucide-react';
+import { splitView } from '../../lib/workspace/splitView';
 import { SideDrawer } from '../common/SideDrawer';
 import { ReturnDrawer } from '../invoices/ReturnDrawer';
 import { BondDetails } from '../../pages/BondDetails';
@@ -23,7 +25,11 @@ export const StatementDocumentDrawer = ({ source, amountsHidden, onClose }: { so
   }
   if (!canOpenStatementSource(source, amountsHidden)) return null;
   return (
-    <SideDrawer title={<bdi dir="ltr">{source.documentNo}</bdi>} closeLabel={t('share.close')} testId="statement-document-drawer" widthClass="max-w-4xl" onClose={onClose}>
+    <SideDrawer title={<bdi dir="ltr">{source.documentNo}</bdi>} closeLabel={t('share.close')} testId="statement-document-drawer" footer={splitView.canOpenBeside() && (
+      <button type="button" data-testid="statement-document-beside" onClick={() => { splitView.openBeside(sourceType === 'VOUCHER' ? `/bonds/records/${sourceId}` : `/invoices/statement/${sourceId}`); onClose(); }} className="inline-flex min-h-11 items-center gap-2 rounded-[9px] border border-[#E5E3EB] bg-white px-4 text-sm font-bold text-[#54349A] hover:bg-[#F1EDFA]">
+        <Columns2 className="h-4 w-4" /> {t('actions.beside')}
+      </button>
+    )} widthClass="max-w-4xl" onClose={onClose}>
       {sourceType === 'VOUCHER'
         ? <BondDetails voucherId={sourceId} onClose={onClose} />
         : <InvoiceStatement invoiceId={sourceId} onClose={onClose} startWithoutAmounts={amountsHidden} />}

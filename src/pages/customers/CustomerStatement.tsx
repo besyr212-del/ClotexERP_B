@@ -82,7 +82,7 @@ const CustomerStatementInner = () => {
   const tLegacy = (key: string, options?: Record<string, unknown>) => i18n.t(key, { ns: 'customerLegacyStatement', ...options });
   const { showToast } = useToast();
   const { customers, invoices, inventory, transactions } = useStore();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [apiCustomers, setApiCustomers] = useState<ApiCustomer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [statementViewMode, setStatementViewMode] = useState<'current' | 'detail'>('current');
@@ -998,6 +998,7 @@ const CustomerStatementInner = () => {
                    setPreset('manual');
                    setDateAutoRange(true);
                    setSelectedCustomerId(id);
+                   setSearchParams(id ? { customerId: id } : {}, { replace: true });
                  }}
                />
              </div>

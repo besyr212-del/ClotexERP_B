@@ -4,7 +4,7 @@ import { fmtDate } from '../lib/dateFormat';
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Search, Filter, Plus, RefreshCw, X, Trash2, ExternalLink } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   fetchJournalLines,
   fetchGlPostingAccounts,
@@ -85,8 +85,10 @@ export const Journal = () => {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [metaNote, setMetaNote] = useState<string | null>(null);
-  const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
+  const [searchParams] = useSearchParams();
+  /** قيد مستند بعينه: /journal?search=<رقم المستند> */
+  const [searchInput, setSearchInput] = useState(searchParams.get('search') ?? '');
+  const [search, setSearch] = useState(searchInput);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
