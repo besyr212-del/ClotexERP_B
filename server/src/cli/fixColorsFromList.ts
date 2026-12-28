@@ -39,17 +39,14 @@ export interface ItemDecisions {
     | { action: 'DEACTIVATE'; colorNodeId: string; color: string }
     | { action: 'ADD'; color: string; code: string }
     /** اسم الخامة أو كودها معطّل في الشجرة مع أن له أتواباً: يُعاد تفعيله قبل فحص ألوانه */
-    | { action: 'ACTIVATE'; nodeId: string; name: string }
-    /** كود الخامة مكرر في الشجرة: يُعطَّل الفرع الزائد بألوانه، ويبقى الفرع الآخر الذي فيه كل المستعمَل */
-    | { action: 'HIDE_BRANCH'; nodeId: string; name: string }>;
+    | { action: 'ACTIVATE'; nodeId: string; name: string }>;
 }
-/** branches: أكواد في الشجرة لا خامة لها إطلاقاً، تُعطَّل بألوانها. label = «الاسم / الكود» */
-export interface Decisions { companyId: string; items: ItemDecisions[]; branches?: Array<{ nodeId: string; label: string }> }
+export interface Decisions { companyId: string; items: ItemDecisions[] }
 
 type State = 'TODO' | 'DONE' | 'BLOCKED';
 interface RollsPlan { state: State; from: ColorKey; to: ColorKey; rollIds: string[]; barcodes: string[]; statuses: Record<string, number>; meters: number; kg: number; reason: string | null }
 interface CartelaPlan { state: State; id: string | null; barcode: string; from: ColorKey; to: ColorKey; before: ColorKey; nameTr: string; linkId: string | null; link: string | null; reason: string | null }
-interface TreePlan { state: State; action: 'SET_CODE' | 'RENAME' | 'DEACTIVATE' | 'ADD' | 'ACTIVATE' | 'HIDE_BRANCH'; color: string; from: string; to: string; nodeIds: string[]; codeNodeId: string | null; colorNodeId: string | null; reason: string | null }
+interface TreePlan { state: State; action: 'SET_CODE' | 'RENAME' | 'DEACTIVATE' | 'ADD' | 'ACTIVATE'; color: string; from: string; to: string; nodeIds: string[]; codeNodeId: string | null; colorNodeId: string | null; reason: string | null }
 interface TargetPlan extends ColorKey { colorId: string | null }
 export interface ItemPlan {
   itemId: string; material: string; itemCode: string; stage: Stage | null;
@@ -57,8 +54,7 @@ export interface ItemPlan {
   /** لا توقف التنفيذ لكنها تُعرض: كارتيلات متوقفة وفواتير شراء هذه الأتواب */
   notes: string[];
 }
-interface BranchPlan { state: State; label: string; nodeIds: string[]; colors: string[]; reason: string | null }
-export interface FixPlan { companyId: string; fingerprint: string; items: ItemPlan[]; branches: BranchPlan[]; totals: Record<string, number>; blocked: number }
+export interface FixPlan { companyId: string; fingerprint: string; items: ItemPlan[]; totals: Record<string, number>; blocked: number }
 
 const show = (k: ColorKey) => `${k.name} ${k.code}`.trim();
 const same = (a: ColorKey, b: ColorKey) => norm(a.name) === norm(b.name) && norm(a.code) === norm(b.code);
@@ -73,12 +69,12 @@ function clash(a: ColorKey, all: ColorKey[]): ColorKey | undefined {
 }
 
 export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
-  if (!d?.companyId || !Array.isArray(d.items) || !(d.items.length || d.branches?.length)) throw new Error('ملف القرارات يحتاج companyId و items');
+  if (!d?.companyId || !Array.isArray(d.items) || !d.items.length) throw new Error('ملف القرارات يحتاج companyId و items');
   const dupItem = d.items.find((x, i) => d.items.findIndex((y) => y.itemId === x.itemId) !== i);
   if (dupItem) throw new Error(`الخامة مكررة في الملف: ${dupItem.label}`);
   const allRolls = d.items.flatMap((x) => (x.rolls ?? []).flatMap((r) => r.barcodes.map(text)));
   const allCards = d.items.flatMap((x) => (x.cartela ?? []).map((c) => text(c.barcode)));
-  const allNodes = d.items.flatMap((x) => (x.tree ?? []).map((t) => t.action === 'SET_CODE' ? t.codeNodeId : t.action === 'ACTIVATE' || t.action === 'HIDE_BRANCH' ? t.nodeId : t.action !== 'ADD' ? t.colorNodeId : `${x.label} — إضافة ${norm(t.color)}`)).concat((d.branches ?? []).map((b) => b.nodeId));
+  const allNodes = d.items.flatMap((x) => (x.tree ?? []).map((t) => t.action === 'SET_CODE' ? t.codeNodeId : t.action === 'ACTIVATE' ? t.nodeId : t.action !== 'ADD' ? t.colorNodeId : `${x.label} — إضافة ${norm(t.color)}`));
   for (const list of [allRolls, allCards, allNodes]) {
     const dup = list.find((b, i) => list.indexOf(b) !== i);
     if (dup) throw new Error(`مكرر في الملف: ${dup}`);
@@ -156,25 +152,12 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
       const n = nodes.find((x) => x.id === g.nodeId);
       if (n && isItemNode(n)) n.is_active = true;
     }
-    // الفرع الزائد يُقرأ كأنه معطّل: كل ما بعده يُفحص على الفرع الباقي وحده
-    const hidden = new Map<string, { nodeIds: string[]; colors: string[]; reason: string | null }>();
-    for (const g of it.tree ?? []) if (g.action === 'HIDE_BRANCH') {
-      const n = nodes.find((x) => x.id === g.nodeId);
-      const l3 = nodes.filter((x) => x.parent_id === g.nodeId), l4 = nodes.filter((x) => l3.some((c) => c.id === x.parent_id));
-      const live = [...(n ? [n] : []), ...l3, ...l4].filter((x) => x.is_active);
-      const kept = n && nodes.filter((x) => x.id !== n.id && x.is_active && x.parent_id && isItemNode(x));
-      const reason = !n || !n.parent_id || !isItemNode(n) || norm(n.name) !== norm(g.name) ? 'العقدة ليست كود هذه الخامة'
-        : !kept!.length ? 'لا يوجد فرع آخر لهذا الكود'
-          : [...l3, ...l4].some((x) => x.is_active && !fits(x)) || (!n.fabric_stage && kept!.every((x: { fabric_stage: string | null }) => x.fabric_stage)) ? 'الفرع تستعمله مرحلة أخرى (خام/جاهز)' : null;
-      hidden.set(g.nodeId, { nodeIds: live.map((x) => x.id), colors: l3.filter((x) => x.is_active).map((x) => text(x.name)), reason });
-      if (!reason) for (const x of live) x.is_active = false;
-    }
     const codeNodes = nodes.filter((n) => !n.parent_id && n.is_active && norm(n.name) === norm(p.material) && fits(n))
       .flatMap((n) => kids(n.id)).filter((n) => n.is_active && [norm(n.name), norm(n.code)].includes(norm(itemCode)));
     const colorNodes = codeNodes.flatMap((n) => kids(n.id));
     if (codeNodes.length !== 1) p.problems.push(codeNodes.length ? 'كود الخامة مكرر في الشجرة' : 'كود الخامة غير موجود في الشجرة');
     for (const g of it.tree ?? []) {
-      const r: TreePlan = { state: 'TODO', action: g.action, color: text(g.action === 'RENAME' ? g.from : g.action === 'ACTIVATE' || g.action === 'HIDE_BRANCH' ? g.name : g.color), from: '', to: '', nodeIds: [], codeNodeId: null, colorNodeId: null, reason: null };
+      const r: TreePlan = { state: 'TODO', action: g.action, color: text(g.action === 'RENAME' ? g.from : g.action === 'ACTIVATE' ? g.name : g.color), from: '', to: '', nodeIds: [], codeNodeId: null, colorNodeId: null, reason: null };
       const block = (reason: string) => { r.state = 'BLOCKED'; r.reason = reason; };
       if (g.action === 'ACTIVATE') {
         const n = nodes.find((x) => x.id === g.nodeId);
@@ -185,11 +168,6 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
           const others = nodes.filter((x) => x.parent_id === n.id && x.is_active && !codeNodes.includes(x)).map((x) => text(x.name) || text(x.code));
           if (others.length) p.notes.push(`يظهر مع تفعيل «${text(n.name)}» في الشجرة أيضاً: ${others.join('، ')}`);
         }
-      } else if (g.action === 'HIDE_BRANCH') {
-        const h = hidden.get(g.nodeId)!;
-        Object.assign(r, { nodeIds: h.nodeIds, from: h.colors.join('، ') });
-        if (h.reason) block(h.reason);
-        else if (!h.nodeIds.length) r.state = 'DONE';
       } else if (g.action === 'SET_CODE') {
         const n = nodes.find((x) => x.id === g.codeNodeId), parent = n && colorNodes.find((x) => x.id === n.parent_id);
         Object.assign(r, { from: text(g.from), to: text(g.to), nodeIds: [g.codeNodeId] });
@@ -242,7 +220,9 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
     const problem = (m: string) => { if (!p.problems.includes(m)) p.problems.push(m); };
     for (const k of touched) {
       for (const [where, list] of [['الأتواب', finalStock.map((r) => r.final)], ['الكارتيلة', finalCards.map((c) => c.final)], ['الشجرة', finalTree]] as const) {
-        const c = clash(k, list);
+        // درجتان باسم واحد معرّفتان بكوديهما في الكارتيلة والشجرة معاً: مقصودتان، والأتواب وحدها تبقى بكود واحد للاسم
+        const known = (x: ColorKey) => finalCards.some((y) => same(y.final, x)) && finalTree.some((y) => same(y, x));
+        const c = clash(k, where === 'الأتواب' || !known(k) ? list : list.filter((b) => norm(b.name) !== norm(k.name) || norm(b.code) === norm(k.code) || !known(b)));
         if (c) problem(`«${show(k)}» يتعارض مع «${show(c)}» في ${where}`);
       }
       if (!finalTree.some((t) => same(t, k))) problem(`«${show(k)}» غير موجود في الشجرة بعد التصليح`);
@@ -259,11 +239,6 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
       const lost = list.find((k) => norm(k.name) === norm(t.color) && norm(k.code) && !finalTree.some((x) => same(x, k)))
         ?? ((t.action === 'DEACTIVATE' || t.action === 'RENAME') && !finalTree.some((x) => norm(x.name) === norm(t.color)) ? list.find((k) => norm(k.name) === norm(t.color)) : undefined);
       if (lost) problem(`تعديل «${t.color}» في الشجرة يترك «${show(lost)}» بلا عقدة: عليه ${where}`);
-    }
-    // ما كان ظاهراً في الفرع الزائد وعليه أتواب أو كارتيلة يجب أن يكون في الفرع الباقي بنفس الاسم والكود
-    for (const h of hidden.values()) if (!h.reason) for (const [where, list] of users) {
-      const lost = list.find((k) => h.colors.some((c) => norm(c) === norm(k.name)) && (norm(k.code) ? !finalTree.some((x) => same(x, k)) : !finalTree.some((x) => norm(x.name) === norm(k.name))));
-      if (lost) problem(`تعطيل الفرع المكرر يترك «${show(lost)}» بلا عقدة: عليه ${where}`);
     }
     if (p.tree.some((t) => t.action === 'ACTIVATE' && t.state === 'TODO')) for (const [where, list] of users) {
       const wrong = list.find((k) => norm(k.code) && finalTree.some((x) => norm(x.name) === norm(k.name)) && !finalTree.some((x) => same(x, k)));
@@ -297,23 +272,6 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
     items.push(p);
   }
 
-  const branches: BranchPlan[] = [];
-  if (d.branches?.length) {
-    const nodes = (await db.query('SELECT id, parent_id, name, code, is_active FROM fabric_categories WHERE company_id=$1 ORDER BY created_at, id', [d.companyId])).rows;
-    const all = (await db.query('SELECT name, internal_code, supplier_code FROM fabric_items WHERE company_id=$1', [d.companyId])).rows;
-    for (const b of d.branches) {
-      const n = nodes.find((x) => x.id === b.nodeId), root = n && nodes.find((x) => x.id === n.parent_id && !x.parent_id);
-      const l3 = nodes.filter((x) => x.parent_id === b.nodeId), l4 = nodes.filter((x) => l3.some((c) => c.id === x.parent_id));
-      const r: BranchPlan = { state: 'TODO', label: b.label, nodeIds: [...(n ? [n] : []), ...l3, ...l4].filter((x) => x.is_active).map((x) => x.id), colors: l3.filter((x) => x.is_active).map((x) => text(x.name)), reason: null };
-      // الاسم والكود يكفيان: خامة بأي مرحلة أو معطّلة تمنع التعطيل
-      const user = root && all.find((i) => norm(i.name) === norm(root.name) && [commercialItemCode(i.internal_code, i.supplier_code), i.internal_code].some((c) => norm(c) && [norm(n.name), norm(n.code)].includes(norm(c))));
-      if (!n || !root || norm(b.label) !== norm(`${text(root.name)} / ${text(n.name)}`)) { r.state = 'BLOCKED'; r.reason = 'العقدة ليست كود خامة بهذا الاسم'; }
-      else if (user) { r.state = 'BLOCKED'; r.reason = 'توجد خامة بهذا الاسم والكود'; }
-      else if (!r.nodeIds.length) r.state = 'DONE';
-      branches.push(r);
-    }
-  }
-
   const totals: Record<string, number> = { items: items.length };
   const add = (k: string, n: number) => { totals[k] = Math.round(((totals[k] ?? 0) + n) * 1000) / 1000; };
   for (const p of items) {
@@ -322,10 +280,9 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
     for (const t of p.tree) add(`tree.${t.action}.${t.state}`, 1);
     add('problems', p.problems.length);
   }
-  for (const b of branches) add(`branches.${b.state}`, 1);
-  const blocked = branches.filter((b) => b.state === 'BLOCKED').length + items.reduce((n, p) => n + p.problems.length + [...p.rolls, ...p.cartela, ...p.tree].filter((x) => x.state === 'BLOCKED').length, 0);
-  const fingerprint = createHash('sha256').update(JSON.stringify({ version: 2, companyId: d.companyId, items, branches })).digest('hex');
-  return { companyId: d.companyId, fingerprint, items, branches, totals, blocked };
+  const blocked = items.reduce((n, p) => n + p.problems.length + [...p.rolls, ...p.cartela, ...p.tree].filter((x) => x.state === 'BLOCKED').length, 0);
+  const fingerprint = createHash('sha256').update(JSON.stringify({ version: 1, companyId: d.companyId, items })).digest('hex');
+  return { companyId: d.companyId, fingerprint, items, totals, blocked };
 }
 
 export async function applyColorFixes(client: pg.PoolClient, o: { decisions: Decisions; approval: string; fingerprint: string; userId: string | null }) {
@@ -347,8 +304,8 @@ export async function applyColorFixes(client: pg.PoolClient, o: { decisions: Dec
     const todo = <T extends { state: State }>(list: T[]) => list.filter((x) => x.state === 'TODO');
     const rollIds = plan.items.flatMap((p) => todo(p.rolls).flatMap((r) => r.rollIds));
     const cardIds = plan.items.flatMap((p) => todo(p.cartela).map((c) => c.id!));
-    const nodeIds = [...plan.items.flatMap((p) => todo(p.tree).flatMap((t) => t.nodeIds)), ...todo(plan.branches).flatMap((b) => b.nodeIds)];
-    if (!rollIds.length && !cardIds.length && !nodeIds.length && !plan.items.some((p) => todo(p.tree).length)) throw new Error('لا يوجد ما يُصحَّح');
+    const nodeIds = plan.items.flatMap((p) => todo(p.tree).flatMap((t) => t.nodeIds));
+    if (!rollIds.length && !cardIds.length && !plan.items.some((p) => todo(p.tree).length)) throw new Error('لا يوجد ما يُصحَّح');
     // اسم سجل اللون الهدف لا يتغير تحتنا
     await client.query('SELECT id FROM fabric_colors WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [plan.items.flatMap((p) => p.targets.flatMap((t) => t.colorId ? [t.colorId] : []))]);
 
@@ -434,17 +391,10 @@ export async function applyColorFixes(client: pg.PoolClient, o: { decisions: Dec
       operations.push({ item: `${p.material} / ${p.itemCode}`, operationIds: group });
     }
 
-    for (const b of todo(plan.branches)) {
-      const op = await logOperation(client as never, d.companyId, 'EDIT_COLOR', `fix-colors-branch:${randomUUID()}`, `تعطيل فرع بلا خامة ${b.label} — موافقة: ${o.approval.trim()}`, o.userId);
-      await client.query('UPDATE fabric_categories SET is_active=false, updated_at=now() WHERE company_id=$1 AND id = ANY($2::uuid[])', [d.companyId, b.nodeIds]);
-      for (const id of b.nodeIds) await logChange(client as never, op, 'category', id, { is_active: true }, { is_active: false });
-      operations.push({ item: b.label, operationIds: [op] });
-    }
-
     const after = await snapshot();
     for (const k of Object.keys(before) as Array<keyof typeof before>) if (before[k] !== after[k]) throw new Error(`تحقق فشل: تغيّر ${k}`);
     const again = await planColorFixes(client, d);
-    const left = [...again.items.flatMap((p) => [...p.rolls, ...p.cartela, ...p.tree]), ...again.branches].filter((x) => x.state !== 'DONE').length;
+    const left = again.items.flatMap((p) => [...p.rolls, ...p.cartela, ...p.tree]).filter((x) => x.state !== 'DONE').length;
     if (left || again.blocked) throw new Error(`تحقق فشل: بقي ${left} بند غير مصحَّح: ${again.items.flatMap((p) => p.problems).join('؛ ')}`);
 
     await client.query('COMMIT');
@@ -471,7 +421,7 @@ async function main() {
       const after = await planColorFixes(client, decisions);
       const left = after.items.filter((p) => p.problems.length || [...p.rolls, ...p.cartela, ...p.tree].some((x) => x.state !== 'DONE'))
         .map((p) => ({ item: `${p.material} / ${p.itemCode}`, problems: p.problems, entries: [...p.rolls, ...p.cartela, ...p.tree].filter((x) => x.state !== 'DONE') }));
-      console.log(JSON.stringify({ mode: 'apply', ...result, checkedAfterCommit: { totals: after.totals, clean: !left.length && after.branches.every((b) => b.state === 'DONE'), left } }, null, 2));
+      console.log(JSON.stringify({ mode: 'apply', ...result, checkedAfterCommit: { totals: after.totals, clean: !left.length, left } }, null, 2));
       return;
     }
     await client.query('BEGIN READ ONLY');
