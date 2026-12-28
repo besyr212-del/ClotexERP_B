@@ -867,7 +867,7 @@ export const Customers = () => {
               </label>
             )}
             <span className="ms-auto text-[13px] font-bold text-[#68657A]" data-testid="customers-total">{t('list.count', { count: total })}</span>
-            <span className="hidden md:inline-flex">
+            <span className="inline-flex">
               <ColumnCustomizerPopover columns={optionalColumns} visibleKeys={columnKeys} onChange={chooseColumns} onReset={() => chooseColumns(null)} testId="customers-columns" />
             </span>
           </div>
@@ -898,7 +898,7 @@ export const Customers = () => {
 
           {/* سطح المكتب: جدول */}
           <div className="hidden overflow-x-auto md:block">
-            <table className="w-full text-start text-sm" data-testid="customers-table">
+            <table className="w-full text-start text-sm max-2xl:[&_:is(td,th)]:px-2!" data-testid="customers-table">
               <thead>
                 <tr className={TABLE_HEAD}>
                   <th className="w-9">
@@ -976,18 +976,18 @@ export const Customers = () => {
                   </div>
                   <WhatsAppButton phone={c.phone} compact />
                 </div>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[13px] text-[#242333]">
-                  <div><span className="text-[#68657A]">{t('list.phone')}: </span><span dir="ltr">{c.phone || '—'}</span></div>
-                  <div><span className="text-[#68657A]">{t('list.rep')}: </span>{c.sales_rep_name || '—'}</div>
-                  <div className="col-span-2"><span className="text-[#68657A]">{t('list.address')}: </span>{c.address || '—'}</div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[13px] text-[#242333] empty:hidden">
+                  {visibleColumns.has('phone') && <div><span className="text-[#68657A]">{t('list.phone')}: </span><span dir="ltr">{c.phone || '—'}</span></div>}
+                  {visibleColumns.has('rep') && <div><span className="text-[#68657A]">{t('list.rep')}: </span>{c.sales_rep_name || '—'}</div>}
+                  {visibleColumns.has('address') && <div className="col-span-2"><span className="text-[#68657A]">{t('list.address')}: </span>{c.address || '—'}</div>}
                 </div>
-                <div>{categoryBadges(c)}</div>
-                <div><PartyLocations kind="customers" partyId={c.id} initialCount={partyMeta[c.id]?.locationCount ?? 0} canEdit={editDirect} onChanged={loadPartyMeta} /></div>
+                {visibleColumns.has('category') && <div>{categoryBadges(c)}</div>}
+                {visibleColumns.has('locations') && <div><PartyLocations kind="customers" partyId={c.id} initialCount={partyMeta[c.id]?.locationCount ?? 0} canEdit={editDirect} onChanged={loadPartyMeta} /></div>}
                 {canFin && (
                   <div className="grid grid-cols-2 gap-2 rounded-lg bg-[#F8F8FA] p-3 text-[13px]">
-                    <div><div className="text-[#68657A]">{t('list.previous')}</div><div className="font-bold">{financeCol(c, 'previousBalance')}</div></div>
-                    <div><div className="text-[#68657A]">{t('list.orders')}</div><div className="font-bold">{financeCol(c, 'ordersValue')}</div></div>
-                    <div><div className="text-[#68657A]">{t('list.payments')}</div><div className="font-bold">{financeCol(c, 'payments')}</div></div>
+                    {visibleColumns.has('previous') && <div><div className="text-[#68657A]">{t('list.previous')}</div><div className="font-bold">{financeCol(c, 'previousBalance')}</div></div>}
+                    {visibleColumns.has('orders') && <div><div className="text-[#68657A]">{t('list.orders')}</div><div className="font-bold">{financeCol(c, 'ordersValue')}</div></div>}
+                    {visibleColumns.has('payments') && <div><div className="text-[#68657A]">{t('list.payments')}</div><div className="font-bold">{financeCol(c, 'payments')}</div></div>}
                     <div><div className="text-[#68657A]">{t('list.remaining')}</div><div className="text-[17px] font-bold">{financeCol(c, 'remaining')}</div></div>
                   </div>
                 )}

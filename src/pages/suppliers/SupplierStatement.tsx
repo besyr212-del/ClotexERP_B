@@ -1062,7 +1062,7 @@ const SupplierStatementInner = () => {
 
         {/* جدول مشتريات الخامات: يُخفى كلياً عند عدم وجود مشتريات (كشف مصنعيات فقط) */}
         {visibleItems.length > 0 && <div className="overflow-x-auto">
-          <table className="w-full text-start text-sm">
+          <table className="w-full text-start text-sm max-2xl:[&_:is(td,th)]:px-2.5">
             <thead className="bg-slate-800 text-slate-100 font-medium">
               <tr>
                 <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colDate')}</th>
@@ -1088,7 +1088,7 @@ const SupplierStatementInner = () => {
               ) : (
                 visibleItems.map((item) => (
                   <tr key={item.id} className="hover:bg-slate-50 transition-colors bg-white">
-                    <td className="px-4 py-4 font-medium text-slate-600">{item.date}</td>
+                    <td className="whitespace-nowrap px-4 py-4 font-medium text-slate-600">{item.date}</td>
                     <td className="px-4 py-4 text-slate-500 font-medium">{item.invoiceRef}</td>
                     <td className="px-4 py-4 font-bold text-slate-800">{item.fabricName}</td>
                     <td className="px-4 py-4 text-slate-600 font-mono">{item.fabricCode}</td>

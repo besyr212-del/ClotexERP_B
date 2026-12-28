@@ -6,6 +6,7 @@ import pg from 'pg';
 import { setPoolOverrideForTests } from '../db/pool.js';
 import { signAuthToken } from '../middleware/auth.js';
 import { setCompanyActivationStatus } from '../services/activationService.js';
+import { getPartyBalances } from '../services/partyBalancesService.js';
 import { getCustomerStatement } from '../services/partyStatementService.js';
 
 test(
@@ -240,6 +241,12 @@ test(
         assert.equal(rowChkB?.isReturnedCheckReceipt, true, 'returned cheque receipt must be excluded from lastPayment');
         assert.ok(!rowChkA?.isReturnedCheckReceipt, 'cleared cheque receipt remains valid payment');
         assert.ok(!rowCash?.isReturnedCheckReceipt, 'cash receipt remains valid payment');
+
+        // آخر دفعة بشاشة الذمم هي نفسها بالكشف: الشيك المحصّل 200 لا المرتجع 50
+        const balances = await getPartyBalances(pool, co, 'CUSTOMER', {});
+        const usd = balances.rows.find((r) => r.id === custId)?.currencies.find((c) => c.currency === 'USD');
+        assert.equal(usd?.balance, 600);
+        assert.equal(usd?.lastPaymentAmount, 200, 'balances screen must agree with the statement on the last payment');
 
         // 4) As-of 2026-12-24 shows only opening balance 500 USD
         const stmtPrev = await getCustomerStatement(co, custId, { periodMode: 'custom', fromDate: '2026-12-01', toDate: '2026-12-24' });
