@@ -129,7 +129,7 @@ export async function createStockCut(
     try { plan = planPieces(len, cut.pieces); } catch (e) { throw err(`${label}: ${(e as Error).message}`); }
 
     const actual = isWeightRoll ? len : (roll.actual_weight_kg === null ? null : Number(roll.actual_weight_kg));
-    const calc = isWeightRoll ? null : (roll.calculated_weight_kg === null ? null : Number(roll.calculated_weight_kg));
+    const calc = roll.calculated_weight_kg === null ? null : Number(roll.calculated_weight_kg);
     const wActual = splitProportional(actual, plan), wCalc = splitProportional(calc, plan);
     const wView = (i: number) => wActual[i] ?? wCalc[i] ?? null;
 
@@ -247,17 +247,22 @@ export async function voidStockCut(client: PoolClient, companyId: string, userId
   if (h.status === 'VOID') throw err('الإرسالية ملغاة مسبقاً', 'INVALID_STATE');
   const lines = (await client.query('SELECT * FROM stock_cut_lines WHERE dispatch_id=$1 AND company_id=$2 ORDER BY original_barcode, piece_seq', [id, companyId])).rows;
   const ids = [...new Set(lines.map((l) => l.piece_roll_id as string))];
-  const rolls = (await client.query('SELECT id, barcode, status, length_m::float AS len, inspection_hold_ref FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE', [companyId, ids])).rows;
+  const rolls = (await client.query('SELECT id, barcode, status, length_m::float AS len, calculated_weight_kg::float AS calc, inspection_hold_ref FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE', [companyId, ids])).rows;
   for (const l of lines) {
     const r = rolls.find((x) => x.id === l.piece_roll_id);
     if (!r || r.status !== 'AVAILABLE' || r.inspection_hold_ref || Math.abs(r.len - Number(l.length_after_m)) > EPS) throw err(`لا يمكن الإلغاء: التوب ${l.piece_barcode} تغيّر بعد القص (بيع/حجز/نقل/فحص) — عالج الارتباطات أولاً`, 'INVALID_STATE');
     const later = await client.query(`SELECT 1 FROM inventory_movements WHERE roll_id=$1 AND company_id=$2 AND NOT (reference_type='STOCK_CUT' AND reference_id=$3) AND created_at > (SELECT created_at FROM stock_cut_dispatches WHERE id=$3) LIMIT 1`, [l.piece_roll_id, companyId, id]);
     if (later.rows.length) throw err(`لا يمكن الإلغاء: على التوب ${l.piece_barcode} حركات لاحقة للقص`, 'INVALID_STATE');
   }
+  /** الوزن المحسوب قبل القص = مجموع ما وُزّع منه على القطع (الأسطر تحفظ الوزن الفعلي وحده إن وُجد). */
+  const calcBefore = (originalRollId: string) => {
+    const parts = lines.filter((l) => l.original_roll_id === originalRollId).map((l) => rolls.find((r) => r.id === l.piece_roll_id)?.calc ?? null);
+    return parts.some((x) => x === null) ? null : round3(parts.reduce((a: number, x) => a + Number(x), 0));
+  };
   for (const l of lines) {
     if (l.is_original) {
-      await client.query('UPDATE fabric_rolls SET length_m=$3, actual_weight_kg=CASE WHEN actual_weight_kg IS NULL THEN NULL ELSE $4::numeric END, calculated_weight_kg=CASE WHEN calculated_weight_kg IS NULL THEN NULL ELSE $4::numeric END, updated_at=now() WHERE id=$1 AND company_id=$2',
-        [l.original_roll_id, companyId, l.length_before_m, l.weight_before_kg]);
+      await client.query('UPDATE fabric_rolls SET length_m=$3, actual_weight_kg=CASE WHEN actual_weight_kg IS NULL THEN NULL ELSE $4::numeric END, calculated_weight_kg=$5, updated_at=now() WHERE id=$1 AND company_id=$2',
+        [l.original_roll_id, companyId, l.length_before_m, l.weight_before_kg, calcBefore(l.original_roll_id)]);
       await client.query(`INSERT INTO inventory_movements (company_id, roll_id, movement_type, old_status, new_status, length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id)
         VALUES ($1,$2,'ADJUSTMENT','AVAILABLE','AVAILABLE',$3,'STOCK_CUT',$4,$5,$6,$7)`, [companyId, l.original_roll_id, round3(Number(l.length_before_m) - Number(l.length_after_m)), id, h.dispatch_no, `إلغاء القص المخزني ${h.dispatch_no}: عودة الطول الأصلي. السبب: ${reason}`, userId]);
     } else {

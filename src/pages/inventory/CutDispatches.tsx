@@ -28,7 +28,7 @@ import { openDocumentPrintWindow, exportPrintHtmlToPdf } from '../../lib/printin
 import { printRollLabels } from '../../lib/printing/printRollLabels';
 import { generateQrSvg } from '../../lib/printing/qrGenerator';
 import { appendDeliveryPageToDocument } from '../../lib/printing/renderCustomerFileA4';
-import { groupAmount, groupDispatchLines, renderCutDispatchA4Html } from '../../lib/printing/renderCutDispatchA4';
+import { dispatchLinePrice, groupAmount, groupDispatchLines, renderCutDispatchA4Html } from '../../lib/printing/renderCutDispatchA4';
 import { useDateSort } from '../../lib/useDateSort';
 
 const StatusBadge = ({ status }: { status: 'UNPRICED' | 'PRICED' }) => {
@@ -154,7 +154,7 @@ export const CutDispatchDetailPage = () => {
     if (!d || !allPriced || saving) return;
     setSaving(true);
     try {
-      const r = await priceCutDispatch(d.id, { groups: groups.map((g) => ({ itemId: g.itemId, colorId: g.colorId, unitPrice: Number(prices[g.key]) })) });
+      const r = await priceCutDispatch(d.id, { groups: groups.map((g) => ({ itemId: g.itemId, colorId: g.colorId, unit: g.unit, unitPrice: Number(prices[g.key]) })) });
       showToast({ type: 'success', message: t('priced', { invoice: r.invoice.invoiceNo }) });
       await load();
     } catch (e) {
@@ -203,7 +203,7 @@ export const CutDispatchDetailPage = () => {
         '#': i + 1, [t('colDispatch')]: d.dispatchNo, [t('customer')]: d.customerName ?? '', [t('colCut')]: l.cutBarcode, [t('colOriginal')]: l.originalBarcode,
         [t('item')]: l.itemName ?? '', [t('itemCode')]: l.materialCode ?? '', [t('color')]: l.colorName ?? '', [t('colorCode')]: l.colorCode ?? '', [t('lot')]: l.lotNo ?? '',
         [t('quantity')]: l.cutLengthM, [t('unit')]: units[l.unit === 'kg' ? 1 : 0], [t('remainingLabel')]: l.remainingLengthM,
-        [t('unitPriceAny')]: d.groupPrices.find((p) => p.itemId === l.itemId && (p.colorId ?? '') === (l.colorId ?? ''))?.unitPrice ?? '',
+        [t('unitPriceAny')]: dispatchLinePrice(d, l) ?? '',
         [t('colInvoice')]: d.salesInvoiceNo ?? '',
       }));
       const wb = XLSX.utils.book_new();
@@ -262,7 +262,7 @@ export const CutDispatchDetailPage = () => {
         <ul className="divide-y divide-[#E5E3EB]">
           {groups.map((g) => {
             const price = priceOf(g.key, g.unitPrice);
-            const unit = g.kg && !g.meters ? units[1] : units[0];
+            const unit = units[g.unit === 'kg' ? 1 : 0];
             return (
               <li key={g.key} data-testid="dispatch-group" className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5 text-sm">
                 <div className="min-w-0 flex-1 basis-48"><p className="break-words font-bold text-[#242333]"><bdi>{g.material} <bdi dir="ltr">{g.materialCode}</bdi></bdi></p><p className="text-[#68657A]"><bdi>{g.colour} <bdi dir="ltr">{g.colourCode}</bdi></bdi> · {t('cutsN', { n: g.rolls })}</p></div>

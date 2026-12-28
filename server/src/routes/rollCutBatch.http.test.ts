@@ -125,6 +125,20 @@ test('cut dispatch: several materials for one customer, priced inside as one sal
     assert.match(String(badBatch.json().message ?? badBatch.json().error ?? badBatch.body), /القصة رقم 2/);
     assert.deepEqual([await len(rA), await len(rB), await len(rC)], before, 'لم يُخصم شيء');
     assert.equal((await call('POST', '/api/inventory/rolls/cut-batch', { customerId: cust, cuts: [] })).statusCode, 400);
+
+    // 6) متر وكيلو من الخامة نفسها: سعر لكل وحدة
+    const rK = await mk(itA, '0002044', 30);
+    await q("UPDATE fabric_rolls SET entry_basis='WEIGHT', actual_weight_kg=30 WHERE id=$1", [rK]);
+    const mixed = await call('POST', '/api/inventory/rolls/cut-batch', { customerId: cust, cuts: [{ originalRollId: rA, cutLengthM: 5 }, { originalRollId: rK, cutLengthM: 2 }] });
+    assert.equal(mixed.statusCode, 201, mixed.body);
+    const mixedUrl = `/api/inventory/rolls/cut-dispatches/${mixed.json().data.dispatch.id}`;
+    const half = await call('POST', `${mixedUrl}/price`, { groups: [{ itemId: itA, unit: 'meter', unitPrice: 3 }] });
+    assert.equal(half.statusCode, 400, 'الكيلو بلا سعر يرفض التسعير');
+    const both = await call('POST', `${mixedUrl}/price`, { groups: [{ itemId: itA, unit: 'meter', unitPrice: 3 }, { itemId: itA, unit: 'kg', unitPrice: 9 }] });
+    assert.equal(both.statusCode, 200, both.body);
+    assert.equal((await q('SELECT total_amount::float AS t FROM sales_invoices WHERE id=$1', [both.json().data.invoice.id]))[0].t, 5 * 3 + 2 * 9);
+    const prices = (await call('GET', mixedUrl)).json().data.groupPrices as Array<{ unit: string; unitPrice: number }>;
+    assert.deepEqual(prices.map((x) => [x.unit, x.unitPrice]).sort(), [['kg', 9], ['meter', 3]]);
     setPoolOverrideForTests(null);
   } finally {
     await db.query('ROLLBACK').catch(() => undefined);

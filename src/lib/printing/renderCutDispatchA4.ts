@@ -17,6 +17,8 @@ export interface CutDispatchGroup {
   materialCode: string;
   colour: string;
   colourCode: string;
+  /** المتر والكيلو من الخامة واللون نفسيهما مجموعتان، لكل منهما سعر. */
+  unit: 'meter' | 'kg';
   rolls: number;
   meters: number;
   /** كمية أتواب الوزن، لا تُجمع مع الأمتار. */
@@ -24,15 +26,20 @@ export interface CutDispatchGroup {
   unitPrice: number | null;
 }
 
-/** تجميع قصات الإرسالية بحسب الخامة + اللون (كمجموعات فاتورة البيع) مع سعر المتر إن وُجد. */
+/** سعر وحدة القصة من مجموعتها، أو null قبل التسعير. */
+export const dispatchLinePrice = (d: CutDispatchDetail, l: Pick<CutDispatchDetail['lines'][number], 'itemId' | 'colorId' | 'unit'>): number | null =>
+  d.groupPrices.find((p) => p.itemId === l.itemId && (p.colorId ?? '') === (l.colorId ?? '') && p.unit === (l.unit === 'kg' ? 'kg' : 'meter'))?.unitPrice ?? null;
+
+/** تجميع قصات الإرسالية بحسب الخامة + اللون + الوحدة (كمجموعات فاتورة البيع) مع السعر إن وُجد. */
 export function groupDispatchLines(d: CutDispatchDetail): CutDispatchGroup[] {
   const map = new Map<string, CutDispatchGroup>();
   for (const l of d.lines) {
-    const key = `${l.itemId}|${l.colorId ?? ''}`;
+    const unit = l.unit === 'kg' ? 'kg' : 'meter';
+    const key = `${l.itemId}|${l.colorId ?? ''}|${unit}`;
     const g = map.get(key) ?? {
-      key, itemId: l.itemId, colorId: l.colorId, material: l.itemName ?? '', materialCode: l.materialCode ?? '',
+      key, unit, itemId: l.itemId, colorId: l.colorId, material: l.itemName ?? '', materialCode: l.materialCode ?? '',
       colour: l.colorName ?? '', colourCode: l.colorCode ?? '', rolls: 0, meters: 0, kg: 0,
-      unitPrice: d.groupPrices.find((p) => p.itemId === l.itemId && (p.colorId ?? '') === (l.colorId ?? ''))?.unitPrice ?? null,
+      unitPrice: dispatchLinePrice(d, l),
     };
     g.rolls += 1;
     if (l.unit === 'kg') g.kg += l.cutLengthM; else g.meters += l.cutLengthM;
@@ -41,7 +48,7 @@ export function groupDispatchLines(d: CutDispatchDetail): CutDispatchGroup[] {
   return [...map.values()].sort((a, b) => a.material.localeCompare(b.material, 'ar') || a.colour.localeCompare(b.colour, 'ar'));
 }
 
-/** كمية التسعير: سعر المتر لأتواب المتر وسعر الكيلو لأتواب الوزن. */
+/** مبلغ المجموعة: كميتها بوحدتها × سعر الوحدة. */
 export const groupAmount = (g: CutDispatchGroup, unitPrice: number) => (g.meters + g.kg) * unitPrice;
 
 /** إرسالية قص A4: الخامات المقصوصة لنفس الزبون بتفاصيل كل قطعة، ومجموعاتها وأسعارها بعد التسعير. */

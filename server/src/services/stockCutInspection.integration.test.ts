@@ -78,6 +78,15 @@ test('stock cut + inspection cycle end-to-end (atomic, idempotent, hold, approva
     assert.equal((await totals()).m, before.m, 'الإلغاء يعيد الأمتار كما كانت');
     await assert.rejects(S.voidStockCut(c, co, user, cut.dispatchId, 'مرة أخرى'), /ملغاة/);
 
+    // توب وزن: الوزن المحسوب يُوزَّع على القطع ويعود كما كان عند الإلغاء
+    const rKg = await mk('A005', 20, 20);
+    await q("UPDATE fabric_rolls SET entry_basis='WEIGHT', calculated_weight_kg=18 WHERE id=$1", [rKg]);
+    const kgCut = await S.createStockCut(c, co, user, { cuts: [{ rollId: rKg, pieces: [5] }] });
+    const calcOf = async () => (await q('SELECT sum(calculated_weight_kg)::float s FROM fabric_rolls WHERE id = ANY($1::uuid[])', [kgCut.lines.map((l) => l.pieceRollId)]))[0].s;
+    assert.equal(await calcOf(), 18);
+    await S.voidStockCut(c, co, user, kgCut.dispatchId, 'خطأ تقسيم');
+    assert.deepEqual((await q('SELECT length_m::float l, actual_weight_kg::float a, calculated_weight_kg::float w FROM fabric_rolls WHERE id=$1', [rKg]))[0], { l: 20, a: 20, w: 18 });
+
     // ───── الفحص: إرسال ─────
     const a = await mk('B001', 100, 10), b = await mk('B002', 100, 10), g = await mk('B003', 60, 6), h = await mk('B004', 40, 4);
     const send = await I.createInspectionDispatch(c, co, user, { requestKey: 'key-send-001', rolls: [a, b, g, h], reason: 'فحص وارد' });
@@ -145,6 +154,14 @@ test('stock cut + inspection cycle end-to-end (atomic, idempotent, hold, approva
     // تقرير
     const rep = await I.inspectionReport(c, co, {});
     assert.equal(rep.totals.rolls_sent, 4); assert.equal(rep.totals.defect_meters, 14);
+    // «بانتظار القرار» ينقص بعد أخذ القرار
+    const undecided = async () => (await I.inspectionReport(c, co, {})).totals.defective_pending_decision as number;
+    const piece = (await q("SELECT p.id, p.fate FROM inspection_result_pieces p JOIN inspection_dispatch_lines l ON l.id=p.line_id WHERE l.line_status='RETURNED' AND p.kind='DEFECT' AND NOT p.voided AND p.scrap_approved_at IS NULL LIMIT 1"))[0];
+    const start = await undecided();
+    await I.decideInspectionPiece(c, co, user, piece.id, { fate: 'PENDING_DECISION', reason: 'للمراجعة' });
+    assert.equal(await undecided(), start + (piece.fate === 'PENDING_DECISION' ? 0 : 1));
+    await I.decideInspectionPiece(c, co, user, piece.id, { fate: 'SECOND_GRADE', reason: 'قرار الإدارة' });
+    assert.equal(await undecided(), start - (piece.fate === 'PENDING_DECISION' ? 1 : 0));
     // السجل: مفهوم وبقيم قبل/بعد وبلا JSON
     const hist = await I.getInspectionHistory(c, co, 'receipt', rc.id);
     const labels = hist.map((x) => x.label);

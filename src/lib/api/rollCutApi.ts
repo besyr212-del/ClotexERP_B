@@ -86,7 +86,7 @@ export interface CutDispatchDetail {
   salesInvoiceId: string | null; salesInvoiceNo: string | null; createdBy: string | null;
   deliveryLocation?: { id: string; name: string; url: string } | null;
   lines: CutDispatchLine[];
-  groupPrices: Array<{ itemId: string; colorId: string | null; unitPrice: number }>;
+  groupPrices: Array<{ itemId: string; colorId: string | null; unit: 'meter' | 'kg'; unitPrice: number }>;
 }
 
 export const setCutDispatchLocation = (id: string, locationId: string | null) =>
@@ -111,7 +111,7 @@ export async function getCutDispatch(id: string): Promise<CutDispatchDetail> {
 }
 
 /** تسعير الإرسالية من داخلها: سعر المتر لكل مجموعة (خامة+لون) ← فاتورة بيع واحدة. */
-export async function priceCutDispatch(id: string, payload: { groups: Array<{ itemId: string; colorId: string | null; unitPrice: number }>; currencyCode?: string; notes?: string | null }): Promise<{ dispatchId: string; invoice: { id: string; invoiceNo: string } }> {
+export async function priceCutDispatch(id: string, payload: { groups: Array<{ itemId: string; colorId: string | null; unit: 'meter' | 'kg'; unitPrice: number }>; currencyCode?: string; notes?: string | null }): Promise<{ dispatchId: string; invoice: { id: string; invoiceNo: string } }> {
   return (await apiFetch<{ ok: boolean; data: { dispatchId: string; invoice: { id: string; invoiceNo: string } } }>(`/api/inventory/rolls/cut-dispatches/${id}/price`, {
     method: 'POST',
     body: JSON.stringify(payload),

@@ -739,7 +739,7 @@ export async function inspectionReport(db: Db, companyId: string, f: { from?: st
             ${total('variance_m', M)} AS variance_meters, ${total('variance_m', K)} AS variance_kg,
             ${total('length_sent_m', M, "l.result_code='SECOND_GRADE'")} AS second_grade_meters, ${total('length_sent_m', K, "l.result_code='SECOND_GRADE'")} AS second_grade_kg,
             ${total('length_sent_m', M, "l.result_code='REWORK'")} AS rework_meters, ${total('length_sent_m', K, "l.result_code='REWORK'")} AS rework_kg,
-            count(*) FILTER (WHERE l.defect_fate='PENDING_DECISION' AND l.line_status='RETURNED')::int AS defective_pending_decision,
+            count(*) FILTER (WHERE l.line_status='RETURNED' AND EXISTS (SELECT 1 FROM inspection_result_pieces p WHERE p.line_id=l.id AND p.kind='DEFECT' AND NOT p.voided AND p.fate='PENDING_DECISION'))::int AS defective_pending_decision,
             ${pct(M)} AS defect_pct, ${pct(K)} AS defect_pct_kg
        ${base}`, params)).rows[0];
   const split = (col: string) => `count(*)::int AS rolls, ${total(col, M)} AS meters, ${total(col, K)} AS kg`;
