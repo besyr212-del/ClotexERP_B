@@ -53,7 +53,7 @@ export const fabricVariantRoutes: FastifyPluginAsync = async (app) => {
          FROM fabric_item_variants fv
          LEFT JOIN fabric_items fi ON fi.id=fv.item_id
          LEFT JOIN fabric_colors fc ON fc.id=fv.color_id
-         WHERE ${where} ORDER BY fv.variant_code ASC LIMIT $${p} OFFSET $${p + 1}`,
+         WHERE ${where} ORDER BY fv.variant_code ASC, fv.id LIMIT $${p} OFFSET $${p + 1}`,
         [...params, pageSize, offset],
       ),
       pool.query(

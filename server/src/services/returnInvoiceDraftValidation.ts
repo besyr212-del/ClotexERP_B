@@ -508,12 +508,14 @@ export function keepStoredReturnPrices(sent: CreateReturnBody, stored: CreateRet
   const refs = (l: CreateReturnBody['lines'][number]) =>
     [l.originalSalesInvoiceLineId, l.originalPurchaseInvoiceLineId, l.fabricRollId, l.fabricRollBarcode].filter(Boolean) as string[];
   const left = [...stored.lines];
+  const linked = sent.originalSalesInvoiceId != null || sent.originalPurchaseInvoiceId != null;
   const lines = sent.lines.map((line) => {
     const mine = refs(line);
     const at = left.findIndex((l) => (mine.length ? refs(l).some((ref) => mine.includes(ref)) : !refs(l).length && l.description.trim() === line.description.trim()));
-    return at < 0 ? line : { ...line, unitPrice: left.splice(at, 1)[0].unitPrice };
+    // سطر مضاف إلى مرتجع مرتبط: السعر من سطر المصدر لا مما أُرسل
+    if (at < 0) return linked ? { ...line, unitPrice: 0 } : line;
+    return { ...line, unitPrice: left.splice(at, 1)[0].unitPrice };
   });
-  const linked = sent.originalSalesInvoiceId != null || sent.originalPurchaseInvoiceId != null;
   return linked
     ? { ...sent, lines, discountTotal: undefined, taxTotal: undefined }
     : { ...sent, lines, discountTotal: stored.discountTotal, taxTotal: stored.taxTotal };

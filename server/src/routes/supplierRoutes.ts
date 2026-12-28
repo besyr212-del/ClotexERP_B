@@ -72,7 +72,7 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
     const [rows, countRow] = await Promise.all([
       pool.query(
         `SELECT id,code,name,phone,email,address,country,notes,is_processing_party,telegram_chat_id,telegram_enabled,telegram_label,is_active,created_at,updated_at
-         FROM suppliers WHERE ${where} ORDER BY name ASC LIMIT $${p} OFFSET $${p + 1}`,
+         FROM suppliers WHERE ${where} ORDER BY name ASC, id LIMIT $${p} OFFSET $${p + 1}`,
         [...params, pageSize, offset],
       ),
       pool.query(`SELECT COUNT(*)::int AS total FROM suppliers WHERE ${where}`, params),

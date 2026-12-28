@@ -178,7 +178,8 @@ ${missing.length ? `<p class="note">${esc(t('bulkForm.missing'))}: ${esc(missing
   const stamp = () => todayYmd();
 
   return (
-    <div className="fixed inset-0 z-[1300] flex items-end justify-center bg-[#242333]/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={t('bulkForm.title')} data-testid="bulk-inquiry">
+    <div className="fixed inset-0 z-[1300] flex items-end justify-center bg-[#242333]/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={t('bulkForm.title')} data-testid="bulk-inquiry"
+      onKeyDown={(e) => { if (e.key === 'Escape' && !camOpen && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
       <div className="flex max-h-[94dvh] w-full max-w-3xl flex-col rounded-t-2xl bg-white sm:rounded-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-[#E5E3EB] px-4 py-3">
           <h2 className="text-lg font-bold text-[#242333]">{t('bulkForm.title')}</h2>
@@ -186,7 +187,7 @@ ${missing.length ? `<p class="note">${esc(t('bulkForm.missing'))}: ${esc(missing
         </div>
         <div className="space-y-3 overflow-y-auto p-4">
           <textarea
-            dir="ltr" value={text} onChange={(e) => setText(e.target.value)} aria-label={t('bulkForm.placeholder')} placeholder={t('bulkForm.placeholder')}
+            autoFocus dir="ltr" value={text} onChange={(e) => setText(e.target.value)} aria-label={t('bulkForm.placeholder')} placeholder={t('bulkForm.placeholder')}
             className="h-20 w-full rounded-lg border border-[#E5E3EB] p-3 font-mono text-sm outline-none focus:border-[#54349A] focus:ring-2 focus:ring-[#54349A]/15"
           />
           <div className="flex flex-wrap items-center gap-2">

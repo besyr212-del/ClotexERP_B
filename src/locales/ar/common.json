@@ -66,5 +66,12 @@
     "pin": "تثبيت في الشريط العلوي",
     "add": "إضافة للوصول السريع",
     "unpin": "إلغاء التثبيت"
-  }
+  },
+  "editRequest.approved": "وافق المسؤول: يمكنك التعديل مرة واحدة.",
+  "editRequest.pending": "طلبك بانتظار موافقة المسؤول.",
+  "editRequest.needed": "التعديل بعد الحفظ يحتاج إذن المسؤول.",
+  "editRequest.rejected": "رُفض الطلب السابق.",
+  "editRequest.reason": "سبب التعديل",
+  "editRequest.send": "طلب إذن",
+  "editRequest.failed": "تعذّر إرسال الطلب"
 }

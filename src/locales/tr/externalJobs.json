@@ -537,5 +537,6 @@
   "figures.shortage": "Onaylı eksik",
   "figures.excess": "Onaylı fazla",
   "figures.defective": "Kusurlu gelen",
-  "figures.kg": "kg"
+  "figures.kg": "kg",
+  "receivedRolls": "Fasondan teslim alınan toplar"
 }

@@ -66,5 +66,12 @@
     "pin": "Üst çubuğa sabitle",
     "add": "Hızlı erişime ekle",
     "unpin": "Sabitlemeyi kaldır"
-  }
+  },
+  "editRequest.approved": "Yönetici onayladı: bir kez düzenleyebilirsiniz.",
+  "editRequest.pending": "Talebiniz yönetici onayı bekliyor.",
+  "editRequest.needed": "Kayıttan sonra düzenlemek için yönetici izni gerekir.",
+  "editRequest.rejected": "Önceki talep reddedildi.",
+  "editRequest.reason": "Düzenleme nedeni",
+  "editRequest.send": "İzin iste",
+  "editRequest.failed": "Talep gönderilemedi"
 }

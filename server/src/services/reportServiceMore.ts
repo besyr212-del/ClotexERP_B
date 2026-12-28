@@ -2209,7 +2209,7 @@ export async function reportInventoryRollLevel(
      LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
      JOIN warehouses w ON w.id = fr.warehouse_id
      WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')}
-     ORDER BY fr.created_at DESC
+     ORDER BY fr.created_at DESC, fr.id
      LIMIT $2 OFFSET $3`,
     [companyId, pageSize, offset],
   );
@@ -2639,7 +2639,7 @@ export async function reportCustomersStatement(
     `SELECT v.voucher_date::text AS dt, v.voucher_no, v.voucher_type, v.amount, v.currency_code,
             v.status, v.party_name, COALESCE(v.description,'') AS description
      FROM vouchers v WHERE ${wc}
-     ORDER BY v.voucher_date DESC LIMIT $${p} OFFSET $${p + 1}`,
+     ORDER BY v.voucher_date DESC, v.id LIMIT $${p} OFFSET $${p + 1}`,
     [...params, pageSize, offset],
   );
   return buildReportPayload({
@@ -2752,7 +2752,7 @@ export async function reportSuppliersStatement(
     `SELECT v.voucher_date::text AS dt, v.voucher_no, v.voucher_type, v.amount, v.currency_code,
             v.status, v.party_name, COALESCE(v.description,'') AS description
      FROM vouchers v WHERE ${wc}
-     ORDER BY v.voucher_date DESC LIMIT $${p} OFFSET $${p + 1}`,
+     ORDER BY v.voucher_date DESC, v.id LIMIT $${p} OFFSET $${p + 1}`,
     [...params, pageSize, offset],
   );
   return buildReportPayload({

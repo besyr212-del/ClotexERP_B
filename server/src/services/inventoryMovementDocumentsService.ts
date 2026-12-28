@@ -143,7 +143,7 @@ export async function listInventoryMovementDocuments(
             d.roll_count, d.total_length_m
      FROM d
      WHERE ${where}
-     ORDER BY d.doc_date DESC
+     ORDER BY d.doc_date DESC, d.reference_id
      LIMIT $${p} OFFSET $${p + 1}`,
     [...params, pageSize, offset],
   );

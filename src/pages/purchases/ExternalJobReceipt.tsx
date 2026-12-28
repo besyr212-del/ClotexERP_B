@@ -274,7 +274,7 @@ export const ExternalJobReceipt = () => {
 
   return (
     <div className="max-w-5xl mx-auto space-y-6" dir="rtl">
-      <PrintRollsBar rollIds={justReceivedRollIds} title="الأتواب المستلمة من المصنعية" onDismiss={() => setRecvLineIds([])} />
+      <PrintRollsBar rollIds={justReceivedRollIds} title={t('receivedRolls')} onDismiss={() => setRecvLineIds([])} />
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-4">
           <button onClick={() => navigate(back)} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">

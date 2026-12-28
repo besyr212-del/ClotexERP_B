@@ -122,6 +122,9 @@ test('return invoice detail: lines carry roll barcode, lot, width, item name/cod
     assert.equal(Number((await get(`/api/returns/source-invoice/sales/${inv}`)).data.lines[0].unit_price), 4);
     const byClerk = (await send('POST', '', { ...linked(10, { discountTotal: 40 }), lines: [{ ...linked(10).lines[0], unitPrice: 999 }] }, clerkTok)).data.id as string;
     assert.deepEqual(await amounts(byClerk), [3, 1.85, 38.85]);
+    await q('DELETE FROM return_invoice_lines WHERE return_invoice_id=$1', [byClerk]);
+    await send('PUT', `/${byClerk}`, { ...linked(10), lines: [{ ...linked(10).lines[0], unitPrice: 999 }] }, clerkTok);
+    assert.deepEqual(await amounts(byClerk), [3, 1.85, 38.85], 'سطر يُضاف بالتعديل يأخذ سعر المصدر');
     await app.close();
   } finally {
     setPoolOverrideForTests(null);

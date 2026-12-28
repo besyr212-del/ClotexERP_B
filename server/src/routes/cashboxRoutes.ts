@@ -125,7 +125,7 @@ export const cashboxRoutes: FastifyPluginAsync = async (app) => {
       pool.query(
         `SELECT * FROM (${innerQuery}) sub
          ${outerSearch}
-         ORDER BY sub.movement_at DESC, sub.created_at DESC
+         ORDER BY sub.movement_at DESC, sub.created_at DESC, sub.id
          LIMIT $${p} OFFSET $${p + 1}`,
         [...params, pageSize, offset],
       ),
@@ -342,7 +342,7 @@ export const cashboxRoutes: FastifyPluginAsync = async (app) => {
                 source_type, source_no, description, movement_at, created_at
          FROM cashbox_movements
          WHERE cashbox_id=$1 AND company_id=$2
-         ORDER BY movement_at DESC, created_at DESC
+         ORDER BY movement_at DESC, created_at DESC, id
          LIMIT $3 OFFSET $4`,
         [id, companyId, pageSize, offset],
       ),

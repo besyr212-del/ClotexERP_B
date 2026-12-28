@@ -537,5 +537,6 @@
   "figures.shortage": "نقص معتمد",
   "figures.excess": "زيادة معتمدة",
   "figures.defective": "معيب مستلم",
-  "figures.kg": "كغ"
+  "figures.kg": "كغ",
+  "receivedRolls": "الأتواب المستلمة من المصنعية"
 }

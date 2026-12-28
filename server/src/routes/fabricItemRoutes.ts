@@ -132,7 +132,7 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
          LEFT JOIN fabric_patterns fp ON fp.id=fi.pattern_id
          LEFT JOIN fabric_categories fc ON fc.id=fi.category_id
          LEFT JOIN suppliers s ON s.id=fi.supplier_id
-         WHERE ${where} ORDER BY fi.name ASC LIMIT $${p} OFFSET $${p + 1}`,
+         WHERE ${where} ORDER BY fi.name ASC, fi.id LIMIT $${p} OFFSET $${p + 1}`,
         [...params, pageSize, offset],
       ),
       pool.query(`SELECT COUNT(*)::int AS total FROM fabric_items fi WHERE ${where}`, params),
