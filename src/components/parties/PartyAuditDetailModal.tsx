@@ -1,6 +1,6 @@
 import { useWorkspaceTabActive } from '../../lib/workspace/tabContext';
 import React, { useEffect, useState } from 'react';
-import { auditActivityLabel, auditStatusLabel, formatAuditDiffValue, translateAuditDiffKey } from '../../lib/parties/auditLabels';
+import { auditActivityLabel, auditFullDescription, auditStatusLabel, formatAuditDiffValue, translateAuditDiffKey } from '../../lib/parties/auditLabels';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, CheckCircle2, ExternalLink, Eye, FileText, Loader2, ShieldCheck, X } from 'lucide-react';
@@ -248,7 +248,7 @@ export const PartyAuditDetailModal: React.FC<PartyAuditDetailModalProps> = ({
 
           <div className="rounded-xl border border-slate-200 bg-white p-3.5">
             <div className="text-xs font-black text-slate-700">{t('modal.description')}</div>
-            <p className="mt-1 text-sm text-slate-800">{row.description}</p>
+            <p className="mt-1 text-sm text-slate-800">{auditFullDescription(row)}</p>
             {row.reason && (canSeeCost || !row.financialRedacted) && (
               <div className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
                 <strong className="text-slate-900">{t('modal.reason')}:</strong> {row.reason}

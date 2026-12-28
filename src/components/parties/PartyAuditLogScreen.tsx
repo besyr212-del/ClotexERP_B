@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { auditActivityLabel, auditAmountChange, auditShortNote, auditStatusLabel } from '../../lib/parties/auditLabels';
+import { auditActivityLabel, auditAmountChange, auditFullDescription, auditShortNote, auditStatusLabel } from '../../lib/parties/auditLabels';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -122,7 +122,7 @@ const AuditNote = ({ row }: { row: PartyAuditLogRow }) => {
   const change = auditAmountChange(row);
   const note = [auditShortNote(row), row.reason && `${t('modal.reason')}: ${row.reason}`].filter(Boolean).join(' · ');
   return (
-    <div className="text-xs leading-relaxed text-slate-700" title={row.description} data-testid="audit-note">
+    <div className="text-xs leading-relaxed text-slate-700" title={auditFullDescription(row)} data-testid="audit-note">
       {change && (
         <div className="whitespace-nowrap font-bold" dir="ltr">
           {moneyText(change.before)} → {moneyText(change.after)}{' '}
@@ -790,7 +790,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
   };
 
   return (
-    <div className="space-y-4 pb-24" dir="rtl">
+    <div className="space-y-4 pb-24">
       <PartyScreenHeader
         title={side === 'customers' ? t('customersTitle') : t('suppliersTitle')}
         subtitle={side === 'customers' ? t('customersSubtitle') : t('suppliersSubtitle')}
@@ -1374,7 +1374,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
       ) : (
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="max-h-[70vh] overflow-auto">
-            <table className="w-full border-collapse text-right text-xs sm:text-sm" data-testid="audit-desktop-table">
+            <table className="w-full border-collapse text-start text-xs sm:text-sm" data-testid="audit-desktop-table">
               <thead className="sticky top-0 z-10 bg-[#4C3890] text-xs font-bold text-white shadow-xs">
                 <tr>
                   <th className="whitespace-nowrap px-2.5 py-2.5 text-center">{t('table.detailsAction')}</th>

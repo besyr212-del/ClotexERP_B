@@ -4,7 +4,7 @@ import { ChevronDown, Eye, EyeOff, FileSpreadsheet, MoreHorizontal, Printer, Sen
 import type { AccountStatementDisplayRow } from '../../lib/customerStatementInvoiceDetails';
 import { balanceSideLabel } from '../../lib/statements/balanceSide';
 import { formatMoney2 } from '../../lib/statements/moneyRound';
-import { statementTypeLabel } from '../../lib/statements/rowLabel';
+import { splitTypeLabel, statementTypeLabel } from '../../lib/statements/rowLabel';
 import { RowActionsMenu, type RowActionItem } from '../common/RowActionsMenu';
 
 export type StatementKind = 'customer' | 'supplier';
@@ -74,7 +74,7 @@ export const MovementQuantity = ({ row }: { row: AccountStatementDisplayRow }) =
   return (
     <>
       {rollsCount > 0 && <>{t('move.rolls', { count: rollsCount })} · </>}
-      {quantityLabel ?? <><bdi dir="ltr">{totalQuantity.toLocaleString('en-US', { maximumFractionDigits: 3 })}</bdi> {t(unit === 'kg' ? 'move.kg' : 'move.meter')}</>}
+      {quantityLabel ? statementTypeLabel(quantityLabel) : <><bdi dir="ltr">{totalQuantity.toLocaleString('en-US', { maximumFractionDigits: 3 })}</bdi> {t(unit === 'kg' ? 'move.kg' : 'move.meter')}</>}
     </>
   );
 };
@@ -130,7 +130,7 @@ export const MovementCards = ({ kind, rows, currency, hidden, emptyLabel, canOpe
         return (
           <div key={`${index}-${row.documentNo}`} className="space-y-1.5 p-3">
             <div className="flex items-start justify-between gap-2 text-sm">
-              <span className="min-w-0 break-words font-bold text-slate-800">{statementTypeLabel(row.typeLabel, hidden)}</span>
+              <span className="min-w-0 break-words font-bold text-slate-800">{splitTypeLabel(row.typeLabel, hidden).type}</span>
               <bdi dir="ltr" className="shrink-0 text-xs text-slate-500">{row.date}</bdi>
             </div>
             <div className="break-all font-mono text-sm">
@@ -156,7 +156,8 @@ export const MovementCards = ({ kind, rows, currency, hidden, emptyLabel, canOpe
 };
 
 /** بيان الحركة: اسم الخامة، أو تفصيل الشيكات والحسم (نص حر قد يحمل مبلغاً، فلا يظهر مع إخفاء المبالغ). */
-export const movementDetail = (row: AccountStatementDisplayRow, hidden: boolean): string => row.fabric?.fabricName || (hidden ? '' : row.detailText) || '';
+export const movementDetail = (row: AccountStatementDisplayRow, hidden: boolean): string =>
+  row.fabric?.fabricName || (hidden ? '' : statementTypeLabel(row.detailText ?? '')) || splitTypeLabel(row.typeLabel, hidden).cheque;
 
 /** تنبيه مستقل: أحدث دفعة ارتجع شيكها، فلم تُحسب «آخر دفعة». */
 export const ReturnedPaymentNote = ({ payment }: { payment: { date: string; amount: number; documentNo: string } | null }) => {

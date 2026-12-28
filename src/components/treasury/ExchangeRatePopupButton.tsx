@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowLeftRight, X } from 'lucide-react';
 import type { ExchangeRateDto } from '../../lib/api/exchangeRatesApi';
 import { ExchangeRateQuickPanel } from './ExchangeRateQuickPanel';
@@ -15,6 +16,7 @@ export function ExchangeRatePopupButton({
   className = '',
   buttonClassName = '',
 }: ExchangeRatePopupButtonProps) {
+  const { t } = useTranslation('statements');
   const [open, setOpen] = useState(false);
 
   return (
@@ -28,13 +30,12 @@ export function ExchangeRatePopupButton({
         }
       >
         <ArrowLeftRight className="w-4 h-4 text-indigo-600" />
-        الصرف
+        {t('rates.button')}
       </button>
 
       {open && (
         <div
           className={`fixed inset-0 z-[220] flex items-center justify-center bg-black/40 p-4 ${className}`}
-          dir="rtl"
           role="dialog"
           aria-modal="true"
           aria-labelledby="exchange-rates-modal-title"
@@ -47,15 +48,15 @@ export function ExchangeRatePopupButton({
             <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-200 bg-gradient-to-l from-indigo-50 to-white shrink-0">
               <div>
                 <h3 id="exchange-rates-modal-title" className="font-bold text-lg text-slate-900">
-                  أسعار الصرف مقابل الدولار
+                  {t('rates.title')}
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">عدد وحدات العملة مقابل 1 دولار — مثال: 15000 ل.س = 1$</p>
+                <p className="text-xs text-slate-500 mt-0.5">{t('rates.hint')}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
                 className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                aria-label="إغلاق"
+                aria-label={t('share.close')}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -72,7 +73,7 @@ export function ExchangeRatePopupButton({
                 onClick={() => setOpen(false)}
                 className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700"
               >
-                إغلاق
+                {t('share.close')}
               </button>
             </div>
           </div>

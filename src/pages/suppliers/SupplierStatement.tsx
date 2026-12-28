@@ -21,7 +21,7 @@ import { AmountsHiddenNote, BalanceWithSide, MovementAmount, MovementCards, Move
 import { ServiceInvoiceActions, ServiceInvoiceDetails } from '../../components/statements/ServiceInvoiceDetails';
 import { StatementDocumentDrawer, canOpenStatementSource, type StatementSource } from '../../components/statements/StatementDocumentDrawer';
 import { lastPaymentOf } from '../../lib/statements/lastPayment';
-import { statementTypeLabel } from '../../lib/statements/rowLabel';
+import { splitTypeLabel } from '../../lib/statements/rowLabel';
 import { BatchStatementExportModal } from '../../components/statements/BatchStatementExportModal';
 import { StatementPeriodControl } from '../../components/statements/StatementPeriodControl';
 import { StatementShareModal } from '../../components/statements/StatementShareModal';
@@ -1061,7 +1061,7 @@ const SupplierStatementInner = () => {
 
         {/* جدول مشتريات الخامات: يُخفى كلياً عند عدم وجود مشتريات (كشف مصنعيات فقط) */}
         {visibleItems.length > 0 && <div className="overflow-x-auto">
-          <table className="w-full text-right text-sm">
+          <table className="w-full text-start text-sm">
             <thead className="bg-slate-800 text-slate-100 font-medium">
               <tr>
                 <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colDate')}</th>
@@ -1092,12 +1092,12 @@ const SupplierStatementInner = () => {
                     <td className="px-4 py-4 font-bold text-slate-800">{item.fabricName}</td>
                     <td className="px-4 py-4 text-slate-600 font-mono">{item.fabricCode}</td>
                     <td className="px-4 py-4 text-center font-bold text-violet-700">{item.rollsCount.toLocaleString()}</td>
-                    <td className="px-4 py-4 text-right font-semibold text-slate-700">{item.quantity.toLocaleString()}</td>
+                    <td className="px-4 py-4 text-start font-semibold text-slate-700">{item.quantity.toLocaleString()}</td>
                     <td className="px-4 py-4 text-center text-slate-600">{item.unit}</td>
-                    {!hideFinancialColumns && <td className="px-4 py-4 text-right font-semibold text-slate-700">{item.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
-                    {!hideFinancialColumns && <td className="px-4 py-4 text-right font-semibold text-blue-600">{item.total.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
-                    {!hideFinancialColumns && <td className="px-4 py-4 text-right font-semibold text-emerald-600">{item.payments.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
-                    {!hideFinancialColumns && <td className="px-4 py-4 text-right font-semibold text-rose-600">{item.remaining.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
+                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-slate-700">{item.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
+                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-blue-600">{item.total.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
+                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-emerald-600">{item.payments.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
+                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-rose-600">{item.remaining.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
                   </tr>
                 ))
               )}
@@ -1133,7 +1133,7 @@ const SupplierStatementInner = () => {
               {!detailGroups.length ? (
                 <div className="p-6 text-center text-slate-500 text-sm">{ts('svc.none')}</div>
               ) : (
-                <div className="overflow-x-auto"><table className="w-full text-right text-xs">
+                <div className="overflow-x-auto"><table className="w-full text-start text-xs">
                   <thead className="bg-slate-100 text-slate-700"><tr>
                     {(['fabric', 'design', 'color', 'realRolls', 'realMeters', 'service', 'charged'] as const).map((key) => <th key={key} className="px-3 py-2 text-start">{ts(`svc.${key}`)}</th>)}
                     {!hideFinancialColumns && <th className="px-3 py-2 text-start">{ts('svc.sum')}</th>}
@@ -1205,7 +1205,7 @@ const SupplierStatementInner = () => {
                     {accountStatementDisplayRows.map((row, idx) => {
                       const tintClass = statementRowTintClass(row.type);
                       const invoice = serviceInvoiceOf(row);
-                      const label = statementTypeLabel(row.typeLabel, hideFinancialColumns);
+                      const label = splitTypeLabel(row.typeLabel, hideFinancialColumns).type;
                       const detail = movementDetail(row, hideFinancialColumns) || label;
                       return (
                         <React.Fragment key={`stmt-row-${idx}-${row.documentNo}-${row.date}`}>
@@ -1218,7 +1218,7 @@ const SupplierStatementInner = () => {
                               ) : row.documentNo}
                               {serviceActions(row)}
                             </td>
-                            <td className={`max-w-xl ${row.detailText && !row.isCustomerDiscount ? 'whitespace-normal text-xs' : 'truncate'}`} title={detail}>{detail}</td>
+                            <td className="max-w-md whitespace-normal text-xs" title={detail}>{detail}</td>
                             {hideFinancialColumns ? <td><MovementQuantity row={row} /></td> : (
                               <>
                                 <td className="tabular-nums"><MovementAmount row={row} currency={stmtCur} /></td>

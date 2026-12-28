@@ -19,6 +19,7 @@ const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits
  */
 export const CurrencyStripsPanel: React.FC<Props> = ({ strips, loading, error, isSupplier }) => {
   const { t } = useTranslation('terminology');
+  const { t: ts } = useTranslation('statements');
   const k = (key: string, opts?: Record<string, unknown>) => t(`accountStatement.currencyStrips.${key}`, opts);
   const debitSide = isSupplier ? t('accountStatement.creditToSupplier') : t('accountStatement.totalDebit');
   const creditSide = isSupplier ? t('accountStatement.debitToUs') : t('accountStatement.totalCredit');
@@ -51,8 +52,8 @@ export const CurrencyStripsPanel: React.FC<Props> = ({ strips, loading, error, i
                 {s.pendingChecksTotal > 0 && (
                   <div className="mt-1.5 rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-[12px] text-amber-900" data-testid="pending-checks">
                     <div>
-                      شيكات قيد التحصيل: <b className="font-mono">{money(s.pendingChecksTotal)} {s.currency}</b>
-                      {' — '}إجمالي التعرض المالي: <b className="font-mono">{money(Math.abs(s.expectedBalance))} {s.currency}</b>
+                      {ts('chk.pending')}: <b className="font-mono">{money(s.pendingChecksTotal)} {s.currency}</b>
+                      {' — '}{ts('chk.exposure')}: <b className="font-mono">{money(Math.abs(s.expectedBalance))} {s.currency}</b>
                       <span className="text-[11px] text-amber-700"> ({s.expectedBalance >= 0 ? debitSide : creditSide})</span>
                     </div>
                     <div className="mt-0.5 text-[11px] text-amber-800">

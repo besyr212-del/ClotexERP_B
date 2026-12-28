@@ -21,7 +21,7 @@ import { buildCustomerStatementFileName } from '../../lib/printing/documentFileN
 import { AmountsHiddenNote, BalanceWithSide, MovementAmount, MovementCards, MovementQuantity, ReturnedPaymentNote, StatementHeader, movementDetail } from '../../components/statements/StatementParts';
 import { StatementDocumentDrawer, canOpenStatementSource, type StatementSource } from '../../components/statements/StatementDocumentDrawer';
 import { lastPaymentOf } from '../../lib/statements/lastPayment';
-import { statementTypeLabel } from '../../lib/statements/rowLabel';
+import { splitTypeLabel, statementTypeLabel } from '../../lib/statements/rowLabel';
 import { BatchStatementExportModal } from '../../components/statements/BatchStatementExportModal';
 import { StatementPeriodControl } from '../../components/statements/StatementPeriodControl';
 import { StatementShareModal } from '../../components/statements/StatementShareModal';
@@ -1167,7 +1167,7 @@ const CustomerStatementInner = () => {
                     <span>{ts('chk.exposure')}: <b className="font-mono">{Math.abs(pendingChecksSummary.expectedBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</b> <span className="text-[11px]">({pendingChecksSummary.expectedBalance >= 0 ? arAccountingDebitSide() : arAccountingCreditSide()})</span></span>
                   </div>
                   <div className="overflow-x-auto mt-2">
-                    <table className="w-full text-xs"><thead><tr className="text-right text-amber-800"><th className="p-1">{ts('chk.no')}</th><th>{ts('chk.bank')}</th><th>{ts('chk.due')}</th><th>{ts('chk.voucher')}</th><th>{ts('chk.status')}</th><th>{ts('chk.amount')}</th></tr></thead>
+                    <table className="w-full text-xs"><thead><tr className="text-start text-amber-800"><th className="p-1">{ts('chk.no')}</th><th>{ts('chk.bank')}</th><th>{ts('chk.due')}</th><th>{ts('chk.voucher')}</th><th>{ts('chk.status')}</th><th>{ts('chk.amount')}</th></tr></thead>
                       <tbody>{pendingChecksSummary.checks.map((c) => (<tr key={c.checkNo + c.voucherNo} className="border-t border-amber-200"><td className="p-1 font-mono">{c.checkNo}</td><td>{c.bankName}</td><td>{c.dueDate}</td><td>{c.voucherNo}</td><td>{statementTypeLabel(c.statusLabel)}</td><td className="font-mono">{c.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} {pendingChecksSummary.currency}</td></tr>))}</tbody></table>
                   </div>
                 </div>
@@ -1328,7 +1328,7 @@ const CustomerStatementInner = () => {
                           if (next.has(materialKey)) next.delete(materialKey); else next.add(materialKey);
                           return next;
                         })}
-                        className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-slate-50 text-right"
+                        className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-slate-50 text-start"
                       >
                         <span className="font-bold text-slate-900 flex items-center gap-2">
                           <span className="text-slate-400">{isExpanded ? '▾' : '◂'}</span>
@@ -1347,13 +1347,13 @@ const CustomerStatementInner = () => {
                           <table className="w-full text-xs">
                             <thead className="text-slate-500">
                               <tr>
-                                <th className="py-1.5 text-right font-bold">{t('detailView.colColor')}</th>
-                                <th className="py-1.5 text-right font-bold">{t('detailView.colRolls')}</th>
-                                <th className="py-1.5 text-right font-bold">{t('detailView.colMeters')} ({ts('move.meter')})</th>
-                                <th className="py-1.5 text-right font-bold">{ts('move.kg')}</th>
-                                {!hideFinancialColumns && <th className="py-1.5 text-right font-bold">{t('detailView.colAmount')}</th>}
-                                <th className="py-1.5 text-right font-bold">{t('detailView.colReturned')}</th>
-                                <th className="py-1.5 text-right font-bold">{t('detailView.colInvoices')}</th>
+                                <th className="py-1.5 text-start font-bold">{t('detailView.colColor')}</th>
+                                <th className="py-1.5 text-start font-bold">{t('detailView.colRolls')}</th>
+                                <th className="py-1.5 text-start font-bold">{t('detailView.colMeters')} ({ts('move.meter')})</th>
+                                <th className="py-1.5 text-start font-bold">{ts('move.kg')}</th>
+                                {!hideFinancialColumns && <th className="py-1.5 text-start font-bold">{t('detailView.colAmount')}</th>}
+                                <th className="py-1.5 text-start font-bold">{t('detailView.colReturned')}</th>
+                                <th className="py-1.5 text-start font-bold">{t('detailView.colInvoices')}</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -1443,7 +1443,7 @@ const CustomerStatementInner = () => {
                 )}
                 {accountStatementDisplayRows.map((row, idx) => {
                   const tintClass = statementRowTintClass(row.type);
-                  const label = statementTypeLabel(row.typeLabel, hideFinancialColumns);
+                  const label = splitTypeLabel(row.typeLabel, hideFinancialColumns).type;
                   const detail = movementDetail(row, hideFinancialColumns) || label;
                   return (
                     <tr key={`stmt-row-${idx}-${row.documentNo}-${row.date}`} className={`[&>td]:px-4 [&>td]:py-3 ${tintClass ? `${tintClass} hover:brightness-95` : 'bg-white hover:bg-slate-50'}`}>
@@ -1454,7 +1454,7 @@ const CustomerStatementInner = () => {
                           <button type="button" onClick={() => setOpenSource(row)} className="text-indigo-700 hover:underline" title={t('statementTable.openDocumentTitle')}>{row.documentNo}</button>
                         ) : row.documentNo}
                       </td>
-                      <td className="max-w-xl truncate" title={detail}>{detail}</td>
+                      <td className="max-w-md whitespace-normal text-xs" title={detail}>{detail}</td>
                       {hideFinancialColumns ? <td><MovementQuantity row={row} /></td> : (
                         <>
                           <td className="tabular-nums"><MovementAmount row={row} currency={statementCurrency} /></td>
@@ -1483,7 +1483,7 @@ const CustomerStatementInner = () => {
         )}
 
         <div className="overflow-x-auto">
-          <table className="w-full text-right text-sm">
+          <table className="w-full text-start text-sm">
             <thead className="bg-slate-800 text-slate-100 font-medium">
               <tr>
                 <th className="px-4 py-4 whitespace-nowrap">{t('itemsTable.colDate')}</th>
@@ -1514,12 +1514,12 @@ const CustomerStatementInner = () => {
                     <td className="px-4 py-4 font-bold text-slate-800">{item.fabricName}</td>
                     <td className="px-4 py-4 text-slate-600 font-mono">{item.fabricCode}</td>
                     <td className="px-4 py-4 text-center font-bold text-violet-700">{item.rollsCount.toLocaleString()}</td>
-                    <td className="px-4 py-4 text-right font-semibold text-slate-700">{item.quantity.toLocaleString()}</td>
-                    <td className="px-4 py-4 text-center text-slate-600">{item.unit === 'كغ' ? ts('move.kg') : item.unit}</td>
-                    {!hideFinancialColumns && <td className="px-4 py-4 text-right font-semibold text-slate-700">{item.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
-                    {!hideFinancialColumns && <td className="px-4 py-4 text-right font-semibold text-blue-600">{item.total.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
-                    {!hideFinancialColumns && <td className="px-4 py-4 text-right font-semibold text-emerald-600">{item.payments.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
-                    {!hideFinancialColumns && <td className="px-4 py-4 text-right font-semibold text-rose-600">{item.remaining.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
+                    <td className="px-4 py-4 text-start font-semibold text-slate-700">{item.quantity.toLocaleString()}</td>
+                    <td className="px-4 py-4 text-center text-slate-600">{statementTypeLabel(item.unit)}</td>
+                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-slate-700">{item.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
+                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-blue-600">{item.total.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
+                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-emerald-600">{item.payments.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
+                    {!hideFinancialColumns && <td className="px-4 py-4 text-start font-semibold text-rose-600">{item.remaining.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>}
                   </tr>
                 ))
               )}
@@ -1534,7 +1534,7 @@ const CustomerStatementInner = () => {
               <p className="text-[11px] text-slate-500 mt-1">{t('vouchersTable.subtitle')}</p>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-right text-sm">
+              <table className="w-full text-start text-sm">
                 <thead className="bg-slate-700 text-slate-100 font-medium">
                   <tr>
                     <th className="px-4 py-3">{t('vouchersTable.colDate')}</th>
@@ -1876,7 +1876,7 @@ const CustomerStatementInner = () => {
                 type="button"
                 disabled={customerDuesExporting}
                 onClick={() => void handleExportCustomerDuesPDF('all')}
-                className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-right hover:bg-slate-50 disabled:opacity-60"
+                className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-start hover:bg-slate-50 disabled:opacity-60"
               >
                 <Download className="h-5 w-5 shrink-0 text-slate-500" />
                 <div>
@@ -1888,7 +1888,7 @@ const CustomerStatementInner = () => {
                 type="button"
                 disabled={customerDuesExporting}
                 onClick={() => void handleExportCustomerDuesPDF('non-zero')}
-                className="flex w-full items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-right hover:bg-indigo-100 disabled:opacity-60"
+                className="flex w-full items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-start hover:bg-indigo-100 disabled:opacity-60"
               >
                 <Download className="h-5 w-5 shrink-0 text-indigo-600" />
                 <div>

@@ -2,6 +2,11 @@ import i18n from '../../i18n/config';
 
 /** ما يكتبه الخادم بالعربية في نوع الحركة وحالة الشيك. الأطول أولاً كي لا يُترجم جزء من عبارة. */
 const TR: Array<[string, string]> = [
+  ['فاتورة مبيعات', 'Satış faturası'],
+  ['فاتورة مورد', 'Tedarikçi faturası'],
+  ['بانتظار التسعير', 'fiyat bekliyor'],
+  ['قص توب', 'Top kesimi'],
+  ['إرسالية', 'irsaliye'],
   ['عكس تعويض مصنعية', 'Fason tazminatı iptali'],
   ['تسوية فاتورة مصنعية', 'Fason faturası düzeltmesi'],
   ['عكس فاتورة مصنعية', 'Fason faturası iptali'],
@@ -42,6 +47,20 @@ const TR: Array<[string, string]> = [
   ['عربون', 'kapora'],
   ['أخرى', 'diğer'],
   ['تسوية', 'Düzeltme'],
+  ['فاتورة', 'Fatura'],
+  ['الهاتف', 'Telefon'],
+  ['العنوان', 'Adres'],
+  ['الاسم', 'Ad'],
+  ['البنك', 'Banka'],
+  ['ثوب', 'top'],
+  ['توب', 'top'],
+  ['آجل', 'vadeli'],
+  ['قبض', 'Tahsilat'],
+  ['صرف', 'Ödeme'],
+  ['متر', 'metre'],
+  ['يارد', 'yarda'],
+  ['كغ', 'kg'],
+  [' م', ' m'],
 ];
 
 /** نوع الحركة كما يُعرض: بلغة الواجهة، وبلا قيمة الشيك أو مبلغ التحويل حين تُخفى المبالغ. */
@@ -50,4 +69,10 @@ export function statementTypeLabel(label: string, hideAmounts = false): string {
   if (hideAmounts) text = text.replace(/ — ما يعادل [\d.,]+ \S+ بسعر [\d.,]+/g, '').replace(/ \/ القيمة [\d.,]+ [A-Z]{3}/g, '');
   if (i18n.language !== 'tr') return text;
   return TR.reduce((out, [ar, tr]) => out.split(ar).join(tr), text).replace(/،/g, ',');
+}
+
+/** النوع وحده («سند قبض — دفعة»)، وتفصيل الشيك لخانة البيان كي لا يتمدد السطر عمودياً. */
+export function splitTypeLabel(label: string, hideAmounts = false): { type: string; cheque: string } {
+  const [type, ...cheque] = String(label ?? '').split(' — شيك رقم');
+  return { type: statementTypeLabel(type, hideAmounts), cheque: cheque.length ? statementTypeLabel(`شيك رقم${cheque.join(' — شيك رقم')}`, hideAmounts) : '' };
 }

@@ -1,4 +1,5 @@
 import i18n from '../../i18n/config';
+import { statementTypeLabel } from '../statements/rowLabel';
 import type { PartyAuditLogRow } from '../api/partyLogsApi';
 
 const FIELD_LABELS_AR: Record<string, string> = {
@@ -509,12 +510,15 @@ export function auditAmountChange(row: PartyAuditLogRow): { before: number; afte
 
 /**
  * ما يضيفه وصف الخادم فوق أعمدة السجل: نوع العملية ورقمها ومبلغها ظاهرة أصلاً، فيبقى الملحق فقط
- * (ملاحظة السند، الحقل المعدّل، الفاتورة الأصلية). الوصف الكامل في نافذة التفاصيل.
+ * (ملاحظة السند، الحقل المعدّل، الفاتورة الأصلية، عدد الأتواب). الوصف الكامل في نافذة التفاصيل.
  */
 export function auditShortNote(row: PartyAuditLogRow): string {
-  const [head, ...rest] = String(row.description ?? '').split(' — ');
-  const invoice = head.match(/\(فاتورة ([^)]+)\)/)?.[1];
-  const parts = rest.filter((part) => part.trim() && part.trim() !== row.reason?.trim() && !/^[\d.,]+ [A-Z]{3}$/.test(part.trim()));
-  if (invoice) parts.unshift(`${isTurkish() ? 'Fatura' : 'فاتورة'} ${invoice}`);
-  return parts.join(' · ');
+  const [head, ...rest] = String(row.description ?? '').split(/ — (?![^(]*\))/);
+  const inside = head.match(/\((فاتورة [^)]+|\d+ ثوب[^)]*)\)/)?.[1];
+  const notes = rest.filter((part) => part.trim() && part.trim() !== row.reason?.trim() && !/^[\d.,]+ [A-Z]{3}$/.test(part.trim()));
+  return statementTypeLabel([inside, ...notes].filter(Boolean).join(' · '));
 }
+
+/** وصف الخادم عربي؛ بالتركية يُركَّب من نوع العملية ومرجعها وملحقها. */
+export const auditFullDescription = (row: PartyAuditLogRow): string =>
+  isTurkish() ? [auditActivityLabel(row.activityType, row.activityLabelAr), row.referenceNo, auditShortNote(row)].filter(Boolean).join(' — ') : row.description;
