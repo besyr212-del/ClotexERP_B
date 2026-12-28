@@ -163,6 +163,40 @@ test('colour fix list: moves listed rolls, swaps cartela and tree codes, refuses
 
     for (const o of [...r.operations].reverse()) await undoOperation(db as never, co, o.operationIds[0], null);
     assert.equal(await state(), start, 'التراجع يعيد كل شيء كما كان');
+
+    // خامة جاهزة اسمها معطّل في الشجرة، وبجانبها فرع خام فعّال بالاسم نفسه
+    await q("SET LOCAL app.taxonomy_bulk = 'on'");
+    const suit = await item('SUIT', '261800');
+    const suitRoot = await node(null, 'SUIT'), rawRoot = await node(null, 'SUIT');
+    await q("UPDATE fabric_categories SET fabric_stage='RAW' WHERE id=$1", [rawRoot]);
+    const suitCode = await node(suitRoot, '261800'); await node(suitRoot, '261800/N');
+    const tSilver = await shade(suitCode, 'فضي', 'V51'), tBlack = await shade(suitCode, 'أسود', 'V7');
+    await q('UPDATE fabric_categories SET is_active=false WHERE id=$1', [suitRoot]);
+    const rSilver = await rolls(suit, await color('فضي', 'V51'), 2);
+    await rolls(suit, await color('أسود', 'V7'), 1);
+    await q("SET LOCAL app.taxonomy_bulk = 'off'");
+    const entry = (tree: NonNullable<Decisions['items'][0]['tree']>): Decisions => ({ companyId: co, items: [{ itemId: suit, label: 'SUIT / 261800',
+      rolls: [{ barcodes: rSilver, from: k('فضي', 'V51'), to: k('فضي', 'V6') }],
+      tree: [{ action: 'SET_CODE', codeNodeId: tSilver.code, color: 'فضي', from: 'V51', to: 'V6' }, ...tree] }] });
+    const first = async (x: Decisions) => (await planColorFixes(db, x)).items[0];
+    assert.match((await first(entry([]))).problems.join(), /كود الخامة غير موجود في الشجرة/);
+    assert.equal((await first(entry([{ action: 'ACTIVATE', nodeId: rawRoot, name: 'SUIT' }]))).tree[1].state, 'BLOCKED', 'فرع الخام لا يخص الخامة الجاهزة');
+    assert.equal((await first(entry([{ action: 'ACTIVATE', nodeId: tBlack.color, name: 'أسود' }]))).tree[1].state, 'BLOCKED', 'لا يُفعَّل لون بهذه الطريقة');
+    const activate = entry([{ action: 'ACTIVATE', nodeId: suitRoot, name: 'SUIT' }]);
+    const ready = await planColorFixes(db, activate);
+    assert.equal(ready.blocked, 0, ready.items[0].problems.join());
+    assert.match(ready.items[0].notes.join(), /261800\/N/);
+    await db.query('SAVEPOINT stale');
+    await q("UPDATE fabric_categories SET code='V9' WHERE id=$1", [tBlack.code]);
+    assert.match((await first(activate)).problems.join(), /بعد التفعيل «أسود V7» يخالف كود الشجرة/);
+    await db.query('ROLLBACK TO SAVEPOINT stale');
+    const off = await state();
+    const done = await applyColorFixes(client, { decisions: activate, approval: 'موافق على التصليح', fingerprint: ready.fingerprint, userId: null });
+    assert.equal(done.totalsAfter['tree.ACTIVATE.DONE'], 1);
+    assert.equal(await colorOf(rSilver[0]), 'فضي V6');
+    assert.equal((await q('SELECT is_active FROM fabric_categories WHERE id=$1', [suitRoot]))[0].is_active, true);
+    await undoOperation(db as never, co, done.operations[0].operationIds[0], null);
+    assert.equal(await state(), off);
     await db.query('ROLLBACK');
   } finally { await db.end(); }
 });
