@@ -197,6 +197,37 @@ test('colour fix list: moves listed rolls, swaps cartela and tree codes, refuses
     assert.equal((await q('SELECT is_active FROM fabric_categories WHERE id=$1', [suitRoot]))[0].is_active, true);
     await undoOperation(db as never, co, done.operations[0].operationIds[0], null);
     assert.equal(await state(), off);
+
+    // كود الخامة مكرر في الشجرة: يبقى الفرع الكامل ويُعطَّل الزائد، وتوب بلا لون يأخذ لونه، وكود بلا خامة يُعطَّل بألوانه
+    await q("SET LOCAL app.taxonomy_bulk = 'on'");
+    const royal = await item('ROYAL', '1657');
+    const royalRoot = await node(null, 'ROYAL'), full = await node(royalRoot, '1657'), twin = await node(royalRoot, '1657');
+    await q("UPDATE fabric_categories SET fabric_stage='FINISHED' WHERE id=$1", [twin]);
+    const tNavy = await shade(full, 'كحلي', 'V2'); await shade(full, 'زيتي', 'V8');
+    await shade(twin, 'اخضر', 'V2'); await shade(twin, 'زيتي', 'V8');
+    const rGreen = await rolls(royal, await color('اخضر', 'V2'), 2); await rolls(royal, await color('زيتي', 'V8'), 1);
+    const bare = `R${++n}`;
+    await id("INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,status) VALUES ($1,$2,$3,$4,10,'AVAILABLE')", [co, bare, royal, wh]);
+    const orphan = await node(royalRoot, 'IMP-ROYAL-9'); await shade(orphan, 'بيج', 'V1');
+    await q("SET LOCAL app.taxonomy_bulk = 'off'");
+    const dup: Decisions = { companyId: co, branches: [{ nodeId: orphan, label: 'ROYAL / IMP-ROYAL-9' }], items: [{ itemId: royal, label: 'ROYAL / 1657',
+      rolls: [{ barcodes: rGreen, from: k('اخضر', 'V2'), to: k('كحلي', 'V2') }, { barcodes: [bare], from: k('', ''), to: k('كحلي', 'V2') }],
+      tree: [{ action: 'HIDE_BRANCH', nodeId: twin, name: '1657' }] }] };
+    const change = (f: (x: Decisions) => void) => { const x = structuredClone(dup); f(x); return planColorFixes(db, x); };
+    assert.match(JSON.stringify((await change((x) => { x.items[0].tree = []; })).items), /كود الخامة مكرر في الشجرة/);
+    assert.match(JSON.stringify((await change((x) => { x.items[0].tree = [{ action: 'HIDE_BRANCH', nodeId: full, name: '1657' }]; })).items), /مرحلة أخرى/);
+    assert.match(JSON.stringify((await change((x) => { x.items[0].rolls = []; })).items), /يترك «اخضر V2» بلا عقدة: عليه أتواب/);
+    assert.match(JSON.stringify((await change((x) => { x.items[0].tree!.push({ action: 'DEACTIVATE', colorNodeId: tNavy.color, color: 'كحلي' }); })).items), /كحلي V2» غير موجود في الشجرة/);
+    assert.match(JSON.stringify((await change((x) => { x.items = []; x.branches = [{ nodeId: twin, label: 'ROYAL / 1657' }]; })).branches), /توجد خامة/);
+    assert.equal((await change((x) => { x.branches![0].label = 'ROYAL / 9'; })).branches[0].state, 'BLOCKED');
+    const dupPlan = await planColorFixes(db, dup);
+    assert.equal(dupPlan.blocked, 0, dupPlan.items[0].problems.join());
+    const preDup = await state();
+    const dupDone = await applyColorFixes(client, { decisions: dup, approval: 'موافق على التصليح', fingerprint: dupPlan.fingerprint, userId: null });
+    assert.deepEqual([dupDone.totalsAfter['branches.DONE'], dupDone.totalsAfter['tree.HIDE_BRANCH.DONE'], await colorOf(bare), await colorOf(rGreen[1])], [1, 1, 'كحلي V2', 'كحلي V2']);
+    assert.equal((await q('SELECT count(*)::int c FROM fabric_categories WHERE is_active AND (id = ANY($1::uuid[]) OR parent_id = ANY($1::uuid[]))', [[twin, orphan]]))[0].c, 0);
+    for (const o of [...dupDone.operations].reverse()) await undoOperation(db as never, co, o.operationIds[0], null);
+    assert.equal(await state(), preDup);
     await db.query('ROLLBACK');
   } finally { await db.end(); }
 });
