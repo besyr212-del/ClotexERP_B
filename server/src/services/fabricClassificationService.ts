@@ -228,29 +228,24 @@ export async function resolveFabricClassificationWithClient(
       variantId = vFind.rows[0].id;
     } else {
       const ic = designNr ?? materialCode;
-      let vcode = buildVariantCode(ic, colorCodeVal || 'NA', w, g);
-      const tryInsert = async (code: string) => {
-        return client.query<{ id: string }>(
+      const base = buildVariantCode(ic, colorCodeVal || 'NA', w, g);
+      // كود الفاريانت فريد بالشركة، ولونان بنفس كود اللون والعرض والوزن يعطيان الكود نفسه.
+      // ON CONFLICT بدل التقاط 23505: خطأ التكرار يُسقط المعاملة كلها فيفشل حفظ الاستلام بأكمله.
+      for (let n = 0; n < 20 && !variantId; n += 1) {
+        const suffix = n === 0 ? '' : n === 1 ? `-${colorId.slice(0, 8)}` : `-${colorId.slice(0, 8)}-${n}`;
+        const ins = await client.query<{ id: string }>(
           `INSERT INTO fabric_item_variants (company_id, item_id, color_id, width_cm, gsm, variant_code)
            VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (company_id, variant_code) DO NOTHING
            RETURNING id`,
-          [companyId, itemId, colorId, w, g, code],
+          [companyId, itemId, colorId, w, g, base.slice(0, 120 - suffix.length) + suffix],
         );
-      };
-      try {
-        const insV = await tryInsert(vcode);
-        variantId = insV.rows[0].id;
-        createdVariant = true;
-      } catch (e: unknown) {
-        if ((e as { code?: string }).code === '23505') {
-          vcode = `${vcode}-${itemId.slice(0, 8)}`;
-          const insV2 = await tryInsert(vcode.slice(0, 120));
-          variantId = insV2.rows[0].id;
-          createdVariant = true;
-        } else {
-          throw e;
-        }
+        variantId = ins.rows[0]?.id ?? null;
       }
+      if (!variantId) {
+        throw Object.assign(new Error('تعذّر توليد كود فاريانت فريد لهذا اللون'), { statusCode: 400 });
+      }
+      createdVariant = true;
     }
   }
 
