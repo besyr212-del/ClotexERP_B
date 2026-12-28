@@ -62,5 +62,8 @@
   "sale.weightRoll": "Top kilo ile girilmiş: fatura birimini «Kilo — kumaş» yapın",
   "sale.inDraft": "{{no}} fatura taslağında rezerve",
   "sale.reservedOrder": "Rezerve (sipariş)",
-  "sale.lengthLater": "Metraj faturada tamamlanır"
+  "sale.lengthLater": "Metraj faturada tamamlanır",
+  "basket.duplicate": "{{barcode}} topu zaten eklendi",
+  "basket.saving": "Kaydediliyor, bitince {{barcode}} barkodunu tekrar okutun",
+  "basket.max": "Tek işlemde en fazla {{n}} top"
 }

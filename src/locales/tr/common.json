@@ -33,5 +33,38 @@
     "open": "Aç",
     "copied": "Kopyalandı",
     "copy": "Bağlantıyı kopyala"
+  },
+  "prompt": {
+    "confirm": "Onayla"
+  },
+  "history": {
+    "failed": "Kayıt yüklenemedi",
+    "empty": "Kayıtlı işlem yok",
+    "system": "Sistem",
+    "reason": "Neden:",
+    "before": "Önce:",
+    "after": "Sonra:",
+    "close": "Kapat"
+  },
+  "stickers": {
+    "print": "Etiketleri yazdır",
+    "failed": "Yazdırılamadı",
+    "printed": "{{n}} etiket yazdırıldı"
+  },
+  "dateInput": {
+    "placeholder": "gün/ay/yıl",
+    "hint": "gün/ay/yıl, örnek 21/11/2026"
+  },
+  "pinScreen": {
+    "pinned": "Ekran üst çubuğa sabitlendi",
+    "added": "Hızlı erişime eklendi ve sabitlendi",
+    "addFailed": "Eklenemedi",
+    "unpinned": "Ekran üst çubuktan kaldırıldı",
+    "unpinFailed": "Sabitleme kaldırılamadı",
+    "unpinHint": "Bu ekranı üst çubuktan kaldır",
+    "pinHint": "Bu ekranı üst çubuğa ve hızlı erişime sabitle",
+    "pin": "Üst çubuğa sabitle",
+    "add": "Hızlı erişime ekle",
+    "unpin": "Sabitlemeyi kaldır"
   }
 }

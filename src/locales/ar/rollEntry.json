@@ -62,5 +62,8 @@
   "sale.weightRoll": "توب مُدخل بالكيلو: غيّر وحدة الفاتورة إلى «كيلو — قماش»",
   "sale.inDraft": "محجوز في مسودة فاتورة {{no}}",
   "sale.reservedOrder": "محجوز (طلبية)",
-  "sale.lengthLater": "الطول يُستكمل في الفاتورة"
+  "sale.lengthLater": "الطول يُستكمل في الفاتورة",
+  "basket.duplicate": "التوب {{barcode}} مضاف مسبقاً",
+  "basket.saving": "جارٍ الحفظ، أعد مسح {{barcode}} بعد انتهائه",
+  "basket.max": "الحد {{n}} توب في العملية الواحدة"
 }

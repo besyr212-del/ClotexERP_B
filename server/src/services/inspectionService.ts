@@ -593,12 +593,15 @@ const LINE_SELECT = `
   l.id, l.roll_id, l.barcode, l.source_type, l.source_doc_no, l.line_status, l.length_sent_m::float AS length_sent_m, l.weight_sent_kg::float AS weight_sent_kg,
   l.received_at, l.result_code, l.length_after_m::float AS length_after_m, l.weight_after_kg::float AS weight_after_kg, l.defect_length_m::float AS defect_length_m,
   l.defect_pct::float AS defect_pct, l.variance_m::float AS variance_m, l.responsible_party, l.defect_fate, l.result_notes, l.defect_type_id, dt.name_ar AS defect_type_name,
-  fi.name AS item_name, fi.internal_code AS item_code, fc.name_ar AS color_name, fc.color_code, fr.width_cm::float AS width_cm, fr.gsm::float AS gsm, fr.lot_no,
+  fi.name AS item_name, fi.internal_code AS item_code, fc.name_ar AS color_name, fc.color_code, fr.width_cm::float AS width_cm, fr.gsm::float AS gsm, fr.lot_no, CASE WHEN fr.entry_basis='WEIGHT' THEN 'kg' ELSE 'meter' END AS unit,
   w.name AS warehouse_name, COALESCE(NULLIF(btrim(ru.full_name),''), ru.username) AS received_by_name, COALESCE(NULLIF(btrim(iu.full_name),''), iu.username) AS inspected_by_name`;
 const LINE_FROM = `
   FROM inspection_dispatch_lines l JOIN fabric_rolls fr ON fr.id=l.roll_id JOIN fabric_items fi ON fi.id=fr.item_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id
   LEFT JOIN warehouses w ON w.id=l.warehouse_id LEFT JOIN inspection_defect_types dt ON dt.id=l.defect_type_id
   LEFT JOIN users ru ON ru.id=l.received_by_user_id LEFT JOIN users iu ON iu.id=l.inspected_by_user_id`;
+
+/** مجموع كمية بوحدتها: توب الوزن يُخزَّن كيلوه في أعمدة الطول، فلا يُجمع مع الأمتار. */
+const sumByUnit = <L extends { unit: string }>(lines: L[], unit: 'meter' | 'kg', f: (l: L) => number) => round3(lines.reduce((a, l) => a + (l.unit === unit ? f(l) || 0 : 0), 0));
 
 async function loadPieces(db: Db, lineIds: string[]) {
   if (!lineIds.length) return new Map<string, Array<Record<string, unknown>>>();
@@ -617,8 +620,12 @@ export async function getInspectionDispatch(db: Db, companyId: string, id: strin
   const pcs = await loadPieces(db, lines.map((l) => l.id));
   const receipts = (await db.query(`SELECT r.id, r.receipt_no, r.status FROM inspection_receipts r WHERE r.dispatch_id=$1 AND r.status<>'VOID' ORDER BY r.created_at`, [id])).rows;
   const full = lines.map((l) => ({ ...l, pieces: pcs.get(l.id) ?? [] }));
-  const sum = (f: (l: typeof full[number]) => number) => round3(full.reduce((a, l) => a + (f(l) || 0), 0));
-  return { ...h, lines: full, receipts, totals: { rolls: full.length, lengthSentM: sum((l) => l.length_sent_m), weightSentKg: sum((l) => l.weight_sent_kg), lengthGoodM: sum((l) => l.length_after_m), defectM: sum((l) => l.defect_length_m) } };
+  const m = (f: (l: typeof full[number]) => number) => sumByUnit(full, 'meter', f), kg = (f: (l: typeof full[number]) => number) => sumByUnit(full, 'kg', f);
+  return { ...h, lines: full, receipts, totals: {
+    rolls: full.length, weightSentKg: round3(full.reduce((a, l) => a + (l.weight_sent_kg || 0), 0)),
+    lengthSentM: m((l) => l.length_sent_m), lengthGoodM: m((l) => l.length_after_m), defectM: m((l) => l.defect_length_m),
+    kgSent: kg((l) => l.length_sent_m), kgGood: kg((l) => l.length_after_m), kgDefect: kg((l) => l.defect_length_m),
+  } };
 }
 
 export async function listInspectionDispatches(db: Db, companyId: string, o: { status?: string; search?: string; limit?: number; sort?: string } = {}) {
@@ -646,8 +653,11 @@ export async function getInspectionReceipt(db: Db, companyId: string, id: string
   const lines = (await db.query(`SELECT ${LINE_SELECT}, rl.verified_at, rl.warehouse_id AS target_warehouse_id, rl.location_id AS target_location_id ${LINE_FROM} JOIN inspection_receipt_lines rl ON rl.dispatch_line_id=l.id WHERE rl.receipt_id=$1 ORDER BY l.barcode`, [id])).rows;
   const pcs = await loadPieces(db, lines.map((l) => l.id));
   const full = lines.map((l) => ({ ...l, pieces: pcs.get(l.id) ?? [] }));
-  const sum = (f: (l: typeof full[number]) => number) => round3(full.reduce((a, l) => a + (f(l) || 0), 0));
-  return { ...h, statusLabel: receiptStatusLabel(h.status), lines: full, totals: { rolls: full.length, lengthSentM: sum((l) => l.length_sent_m), lengthGoodM: sum((l) => l.length_after_m), defectM: sum((l) => l.defect_length_m), varianceM: sum((l) => l.variance_m) } };
+  const m = (f: (l: typeof full[number]) => number) => sumByUnit(full, 'meter', f), kg = (f: (l: typeof full[number]) => number) => sumByUnit(full, 'kg', f);
+  return { ...h, statusLabel: receiptStatusLabel(h.status), lines: full, totals: {
+    rolls: full.length, lengthSentM: m((l) => l.length_sent_m), lengthGoodM: m((l) => l.length_after_m), defectM: m((l) => l.defect_length_m), varianceM: m((l) => l.variance_m),
+    kgSent: kg((l) => l.length_sent_m), kgGood: kg((l) => l.length_after_m), kgDefect: kg((l) => l.defect_length_m), kgVariance: kg((l) => l.variance_m),
+  } };
 }
 
 export async function listInspectionReceipts(db: Db, companyId: string, o: { status?: string; limit?: number; sort?: string } = {}) {
@@ -686,7 +696,7 @@ export const CUSTODY_LABELS: Record<string, string> = {
   DEFECT_PENDING_DECISION: 'معيب بانتظار القرار', NEEDS_REWORK: 'يحتاج إعادة معالجة', SCRAPPED: 'معدوم (تالف)',
 };
 export async function trackRoll(db: Db, companyId: string, barcode: string) {
-  const roll = (await db.query(`SELECT fr.id, fr.barcode, fr.status, fr.length_m::float AS len, fr.inspection_hold_ref, fr.inspection_disposition, fi.name AS item_name, fc.name_ar AS color_name, w.name AS warehouse_name
+  const roll = (await db.query(`SELECT fr.id, fr.barcode, fr.status, fr.length_m::float AS len, CASE WHEN fr.entry_basis='WEIGHT' THEN 'kg' ELSE 'meter' END AS unit, fr.inspection_hold_ref, fr.inspection_disposition, fi.name AS item_name, fc.name_ar AS color_name, w.name AS warehouse_name
       FROM fabric_rolls fr JOIN fabric_items fi ON fi.id=fr.item_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id LEFT JOIN warehouses w ON w.id=fr.warehouse_id WHERE fr.company_id=$1 AND upper(btrim(fr.barcode))=upper(btrim($2))`, [companyId, barcode])).rows[0];
   if (!roll) throw err('الباركود غير موجود', 'NOT_FOUND');
   const lines = (await db.query(
@@ -716,20 +726,26 @@ export async function inspectionReport(db: Db, companyId: string, f: { from?: st
   if (f.supplierId) add('fr.supplier_id = ?', f.supplierId); if (f.defectTypeId) add('l.defect_type_id = ?', f.defectTypeId); if (f.responsible) add('l.responsible_party = ?', f.responsible);
   if (f.warehouseId) add('l.warehouse_id = ?', f.warehouseId); if (f.inspectorId) add('l.inspected_by_user_id = ?', f.inspectorId);
   const base = `FROM inspection_dispatch_lines l JOIN inspection_dispatches d ON d.id=l.dispatch_id JOIN fabric_rolls fr ON fr.id=l.roll_id WHERE ${where.join(' AND ')}`;
+  // أعمدة الطول تحمل كيلو أتواب الوزن: كل مجموع يُحسب للأمتار وحدها وللكيلو وحده
+  const M = "fr.entry_basis IS DISTINCT FROM 'WEIGHT'", K = "fr.entry_basis = 'WEIGHT'";
+  const total = (col: string, basis: string, cond = 'true') => `COALESCE(sum(l.${col}) FILTER (WHERE ${basis} AND ${cond}),0)::float`;
+  const pct = (basis: string) => `COALESCE(round((sum(l.defect_length_m) FILTER (WHERE ${basis}) / NULLIF(sum(l.length_sent_m) FILTER (WHERE ${basis} AND l.result_code IS NOT NULL),0) * 100)::numeric, 2),0)::float`;
   const totals = (await db.query(
-    `SELECT count(*)::int AS rolls_sent, COALESCE(sum(l.length_sent_m),0)::float AS meters_sent, COALESCE(sum(l.weight_sent_kg),0)::float AS kg_sent,
+    `SELECT count(*)::int AS rolls_sent, ${total('length_sent_m', M)} AS meters_sent, COALESCE(sum(l.weight_sent_kg),0)::float AS kg_sent,
             count(*) FILTER (WHERE l.line_status IN ('INSPECTED','IN_RECEIPT','RETURNED'))::int AS rolls_inspected,
             count(*) FILTER (WHERE l.line_status <> 'RETURNED')::int AS rolls_not_returned,
-            COALESCE(sum(l.length_after_m) FILTER (WHERE l.result_code IS NOT NULL),0)::float AS good_meters,
-            COALESCE(sum(l.defect_length_m),0)::float AS defect_meters, COALESCE(sum(l.variance_m),0)::float AS variance_meters,
-            COALESCE(sum(l.length_sent_m) FILTER (WHERE l.result_code='SECOND_GRADE'),0)::float AS second_grade_meters,
-            COALESCE(sum(l.length_sent_m) FILTER (WHERE l.result_code='REWORK'),0)::float AS rework_meters,
+            ${total('length_after_m', M, 'l.result_code IS NOT NULL')} AS good_meters, ${total('length_after_m', K, 'l.result_code IS NOT NULL')} AS good_kg,
+            ${total('defect_length_m', M)} AS defect_meters, ${total('defect_length_m', K)} AS defect_kg,
+            ${total('variance_m', M)} AS variance_meters, ${total('variance_m', K)} AS variance_kg,
+            ${total('length_sent_m', M, "l.result_code='SECOND_GRADE'")} AS second_grade_meters, ${total('length_sent_m', K, "l.result_code='SECOND_GRADE'")} AS second_grade_kg,
+            ${total('length_sent_m', M, "l.result_code='REWORK'")} AS rework_meters, ${total('length_sent_m', K, "l.result_code='REWORK'")} AS rework_kg,
             count(*) FILTER (WHERE l.defect_fate='PENDING_DECISION' AND l.line_status='RETURNED')::int AS defective_pending_decision,
-            CASE WHEN sum(l.length_sent_m) FILTER (WHERE l.result_code IS NOT NULL) > 0 THEN round((sum(l.defect_length_m) / sum(l.length_sent_m) FILTER (WHERE l.result_code IS NOT NULL) * 100)::numeric, 2) ELSE 0 END::float AS defect_pct
+            ${pct(M)} AS defect_pct, ${pct(K)} AS defect_pct_kg
        ${base}`, params)).rows[0];
-  const byDefect = (await db.query(`SELECT COALESCE(dt.name_ar,'غير محدد') AS name, count(*)::int AS rolls, COALESCE(sum(l.defect_length_m),0)::float AS meters ${base.replace('WHERE', 'LEFT JOIN inspection_defect_types dt ON dt.id=l.defect_type_id WHERE')} AND l.defect_length_m > 0 GROUP BY 1 ORDER BY 3 DESC`, params)).rows;
-  const byResp = (await db.query(`SELECT COALESCE(l.responsible_party,'UNSPECIFIED') AS code, count(*)::int AS rolls, COALESCE(sum(l.defect_length_m),0)::float AS meters ${base} AND l.defect_length_m > 0 GROUP BY 1 ORDER BY 3 DESC`, params)).rows.map((x) => ({ ...x, name: RESPONSIBLE_LABELS[x.code] ?? x.code }));
-  const bySource = (await db.query(`SELECT l.source_type AS code, count(*)::int AS rolls, COALESCE(sum(l.length_sent_m),0)::float AS meters ${base} GROUP BY 1 ORDER BY 3 DESC`, params)).rows.map((x) => ({ ...x, name: SOURCE_LABELS[x.code] ?? x.code }));
+  const split = (col: string) => `count(*)::int AS rolls, ${total(col, M)} AS meters, ${total(col, K)} AS kg`;
+  const byDefect = (await db.query(`SELECT COALESCE(dt.name_ar,'غير محدد') AS name, ${split('defect_length_m')} ${base.replace('WHERE', 'LEFT JOIN inspection_defect_types dt ON dt.id=l.defect_type_id WHERE')} AND l.defect_length_m > 0 GROUP BY 1 ORDER BY 3 DESC, 4 DESC`, params)).rows;
+  const byResp = (await db.query(`SELECT COALESCE(l.responsible_party,'UNSPECIFIED') AS code, ${split('defect_length_m')} ${base} AND l.defect_length_m > 0 GROUP BY 1 ORDER BY 3 DESC, 4 DESC`, params)).rows.map((x) => ({ ...x, name: RESPONSIBLE_LABELS[x.code] ?? x.code }));
+  const bySource = (await db.query(`SELECT l.source_type AS code, ${split('length_sent_m')} ${base} GROUP BY 1 ORDER BY 3 DESC, 4 DESC`, params)).rows.map((x) => ({ ...x, name: SOURCE_LABELS[x.code] ?? x.code }));
   const pendingReceipts = (await db.query(`SELECT count(*)::int AS n FROM inspection_receipts WHERE company_id=$1 AND status='SUBMITTED'`, [companyId])).rows[0].n;
   return { totals: { ...totals, receipts_pending_approval: pendingReceipts }, byDefect, byResponsible: byResp, bySource };
 }
@@ -737,7 +753,7 @@ export async function inspectionReport(db: Db, companyId: string, f: { from?: st
 /** أجزاء معيبة بعد اعتماد الاستلام تنتظر قرار الإدارة أو اعتماد الإعدام. */
 export async function listPendingDefectPieces(db: Db, companyId: string) {
   return (await db.query(
-    `SELECT p.id, p.barcode, p.length_m::float AS length_m, p.fate, d.dispatch_no, l.barcode AS original_barcode, dt.name_ar AS defect_type, l.responsible_party,
+    `SELECT p.id, p.barcode, p.length_m::float AS length_m, p.fate, d.dispatch_no, l.barcode AS original_barcode, dt.name_ar AS defect_type, l.responsible_party, CASE WHEN fr.entry_basis='WEIGHT' THEN 'kg' ELSE 'meter' END AS unit,
             fi.name AS item_name, fc.name_ar AS color_name
        FROM inspection_result_pieces p JOIN inspection_dispatch_lines l ON l.id=p.line_id JOIN inspection_dispatches d ON d.id=l.dispatch_id JOIN fabric_rolls fr ON fr.id=p.roll_id
        JOIN fabric_items fi ON fi.id=fr.item_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id LEFT JOIN inspection_defect_types dt ON dt.id=l.defect_type_id

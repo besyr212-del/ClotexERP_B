@@ -1,188 +1,319 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
-import { Scissors } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Ban, FileText, History, Loader2, Pencil, Printer, Scissors, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { DateInput } from '../../components/common/DateInput';
-import { usePromptDialog } from '../../components/common/PromptDialog';
 import { OperationHistoryModal } from '../../components/common/OperationHistoryModal';
+import { usePromptDialog } from '../../components/common/PromptDialog';
+import { RowActionsMenu } from '../../components/common/RowActionsMenu';
 import { StickerPrintButton } from '../../components/inspection/StickerPrintButton';
+import { MixedQty, Qty } from '../../components/inventory/Qty';
+import { useUnitLabels } from '../../components/inventory/RollEntry';
+import { CARD, H3, ICON_BUTTON, messageOf, PRIMARY, SECONDARY, TABLE_HEAD, TABLE_ROW } from '../../components/inventory/screenUi';
+import { useRollBasket } from '../../components/inventory/useRollBasket';
+import { entryFieldClass, entryLabelClass, EntrySection, SalesLineSheet } from '../../components/invoices/SalesEntryLayout';
 import { useToast } from '../../components/NonBlockingToast';
 import { usePermissions } from '../../hooks/usePermissions';
-import { bulkLookupRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
-import { createStockCut, editStockCut, getStockCut, listStockCuts, logStockCutPrint, newRequestKey, stockCutHistory, voidStockCut, type StockCutDoc, type StockCutRow } from '../../lib/api/stockCutInspectionApi';
+import type { FabricRollDto } from '../../lib/api/fabricRollsApi';
+import {
+  createStockCut, editStockCut, getStockCut, listStockCuts, logStockCutPrint, newRequestKey, stockCutHistory, voidStockCut,
+  type StockCutDoc, type StockCutRow,
+} from '../../lib/api/stockCutInspectionApi';
+import { todayYmd } from '../../lib/businessDate';
+import { fmtDate } from '../../lib/dateFormat';
+import { displayItemCode } from '../../lib/importDisplay';
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { renderStockCutHtml } from '../../lib/printing/renderStockInspectionDocs';
-import { todayYmd } from '../../lib/businessDate';
 
-const today = () => todayYmd();
+/** حدّ الخادم لإرسالية واحدة. */
+const MAX_ROLLS = 50;
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
-const parsePieces = (s: string) => s.split(/[,\s،+]+/).map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0);
+const tokensOf = (s: string) => s.split(/[,\s،+]+/).filter(Boolean);
+const parsePieces = (s: string) => tokensOf(s).map(Number).filter((x) => Number.isFinite(x) && x > 0);
 
-/** القص المخزني (دون بيع): تقسيم أتواب إلى قطع مستقلة بنفس شاشة وطريقة القص الجماعي. لا عميل ولا فاتورة. */
+const planOf = (roll: FabricRollDto, text: string) => {
+  const unit: 'kg' | 'meter' = roll.entry_basis === 'WEIGHT' ? 'kg' : 'meter';
+  const available = Number(unit === 'kg' ? Number(roll.actual_weight_kg) || roll.length_m : roll.length_m);
+  const pieces = parsePieces(text);
+  const sum = r3(pieces.reduce((a, b) => a + b, 0));
+  const rest = r3(available - sum);
+  const out = rest > 0.0005 ? [...pieces, rest] : pieces;
+  const error = tokensOf(text).length !== pieces.length ? 'err_bad' : !pieces.length ? 'err_empty' : sum > available + 0.0005 ? 'err_over' : out.length < 2 ? 'err_two' : '';
+  return { unit, available, out, error };
+};
+
+const StatusBadge = ({ status }: { status: string }) => {
+  const { t } = useTranslation('stockCut');
+  return <span className={`inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold ${status === 'VOID' ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'}`}>{t(status === 'VOID' ? 'status_VOID' : 'status_CONFIRMED')}</span>;
+};
+
+/** قطع الإرسالية: كل توب أصلي وتحته ما نتج عنه. */
+const CutLines = ({ doc }: { doc: StockCutDoc }) => {
+  const { t } = useTranslation('stockCut');
+  const groups = [...new Map(doc.lines.map((l) => [l.originalRollId, doc.lines.filter((x) => x.originalRollId === l.originalRollId)])).values()];
+  return (
+    <ul className="space-y-2 text-sm" data-testid="stock-cut-lines">
+      {groups.map(([first, ...others]) => (
+        <li key={first.originalRollId} className="rounded-xl bg-[#F8F8FA] px-3 py-2">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="min-w-0 break-words"><bdi className="font-bold text-[#242333]">{first.itemName} <bdi dir="ltr">{displayItemCode(first.itemCode)}</bdi></bdi> <bdi className="text-[#68657A]">{first.colorName}</bdi></span>
+            <strong className="shrink-0"><Qty value={first.lengthBeforeM} unit={first.unit} /></strong>
+          </div>
+          <ul className="mt-1 divide-y divide-[#E5E3EB]">
+            {[first, ...others].map((l) => (
+              <li key={l.pieceRollId} className="flex justify-between gap-3 py-1.5"><span><bdi dir="ltr" className="font-bold">{l.pieceBarcode}</bdi>{l.isOriginal && <span className="text-[#68657A]"> ({t('isOriginal')})</span>}</span><Qty value={l.lengthAfterM} unit={l.unit} /></li>
+            ))}
+          </ul>
+        </li>
+      ))}
+    </ul>
+  );
+};
+
+const DocActions = ({ doc }: { doc: StockCutDoc }) => {
+  const { t } = useTranslation('stockCut');
+  return (
+    <div className="flex flex-col gap-2 sm:flex-row">
+      <StickerPrintButton className="flex-1" rollIds={doc.lines.map((l) => l.pieceRollId)} label={t('allStickers')} onPrinted={() => logStockCutPrint(doc.id)} />
+      <button type="button" data-testid="stock-cut-print" className={`${SECONDARY} flex-1`} onClick={() => openDocumentPrintWindow(renderStockCutHtml(doc), t('printTitle', { no: doc.dispatch_no }))}><Printer className="h-4 w-4" /> {t('print')}</button>
+    </div>
+  );
+};
+
+/** القص المخزني (دون بيع): تقسيم أتواب إلى قطع مستقلة داخل المخزون. لا عميل ولا فاتورة ولا حركة مالية. */
 export default function StockCut() {
+  const { t } = useTranslation('stockCut');
+  const units = useUnitLabels();
   const { showToast } = useToast();
   const { ask, dialog } = usePromptDialog();
   const { has } = usePermissions();
-  const canVoid = has('inventory.stock_cut.delete'), canEditDate = has('inventory.stock_cut.approve');
-  const scanRef = useRef<HTMLInputElement>(null);
-  const [scan, setScan] = useState('');
-  const [rows, setRows] = useState<Array<{ roll: FabricRollDto; pieces: string }>>([]);
-  const [uniform, setUniform] = useState('');
-  const [movementDate, setMovementDate] = useState(today());
-  const [reason, setReason] = useState(''); const [notes, setNotes] = useState('');
+  const canVoid = has('inventory.stock_cut.delete');
+  const canEditDate = has('inventory.stock_cut.approve');
+
   const [saving, setSaving] = useState(false);
+  const basket = useRollBasket({ busy: saving, max: MAX_ROLLS, bulkTitle: t('bulkTitle') });
+  const { rolls } = basket;
+  const [pieces, setPieces] = useState<Record<string, string>>({});
+  const [uniform, setUniform] = useState('');
+  const [movementDate, setMovementDate] = useState(todayYmd());
+  const [reason, setReason] = useState('');
+  const [notes, setNotes] = useState('');
   const [requestKey, setRequestKey] = useState(newRequestKey);
   const [done, setDone] = useState<StockCutDoc | null>(null);
-  const [list, setList] = useState<StockCutRow[]>([]); const [search, setSearch] = useState('');
+
+  const [list, setList] = useState<StockCutRow[] | null>(null);
+  const [listError, setListError] = useState('');
+  const [search, setSearch] = useState('');
   const [history, setHistory] = useState<StockCutRow | null>(null);
   const [open, setOpen] = useState<StockCutDoc | null>(null);
+  const [editing, setEditing] = useState<{ row: StockCutRow; date: string; reason: string; why: string } | null>(null);
+  const [editBusy, setEditBusy] = useState(false);
 
-  const load = useCallback(() => { void listStockCuts(search).then(setList).catch(() => undefined); }, [search]);
-  useEffect(load, [load]);
-
-  const rowsRef = useRef(rows); rowsRef.current = rows;
-  const addBarcodes = async (raw: string): Promise<{ ok: boolean; message?: string; meters?: number }> => {
-    const codes = [...new Set(raw.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
-    if (!codes.length) return { ok: false, message: 'باركود فارغ' };
-    let verdict: { ok: boolean; message?: string; meters?: number } = { ok: true };
+  const load = useCallback(async (query: string, live: () => boolean = () => true) => {
     try {
-      const found = await bulkLookupRolls(codes);
-      const missing = codes.filter((c) => !found.some((f) => f.barcode.toUpperCase() === c.toUpperCase()));
-      if (missing.length) { showToast({ type: 'warning', message: `باركود غير موجود: ${missing.join('، ')}` }); verdict = { ok: false, message: 'غير موجود' }; }
-      for (const f of found) {
-        if (rowsRef.current.some((x) => x.roll.id === f.id)) verdict = { ok: false, message: 'مضاف مسبقاً' };
-        else if (f.status !== 'AVAILABLE') verdict = { ok: false, message: `حالته ${f.status} — لا يُقصّ` };
-        else verdict = { ok: verdict.ok, message: verdict.message, meters: Number(f.length_m) || 0 };
-      }
-      setRows((cur) => {
-        const next = [...cur];
-        for (const f of found) {
-          if (next.some((x) => x.roll.id === f.id)) { showToast({ type: 'warning', message: `${f.barcode} مضاف مسبقاً` }); continue; }
-          if (f.status !== 'AVAILABLE') { showToast({ type: 'warning', message: `${f.barcode}: حالته ${f.status} — لا يُقصّ` }); continue; }
-          next.push({ roll: f, pieces: '' });
-        }
-        return next;
-      });
-    } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر البحث' }); verdict = { ok: false, message: 'تعذّر البحث' }; }
-    setScan(''); scanRef.current?.focus();
-    return verdict;
-  };
+      const rows = await listStockCuts(query);
+      if (live()) { setList(rows); setListError(''); }
+    } catch (e) {
+      if (live()) setListError(messageOf(e, t('loadFailed')));
+    }
+  }, [t]);
+  useEffect(() => {
+    let live = true;
+    const timer = window.setTimeout(() => void load(search.trim(), () => live), search ? 300 : 0);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [search, load]);
 
-  const plan = useMemo(() => rows.map(({ roll, pieces }) => {
-    const byKg = roll.entry_basis === 'WEIGHT';
-    const u = byKg ? 'كغ' : 'م';
-    const L = Number(byKg ? (Number((roll as { actual_weight_kg?: number | string | null }).actual_weight_kg) || roll.length_m) : roll.length_m);
-    const p = parsePieces(pieces); const sum = r3(p.reduce((a, b) => a + b, 0));
-    const rest = r3(L - sum);
-    const out = rest > 0.0005 ? [...p, rest] : p;
-    const error = !p.length ? (byKg ? 'أدخل وزن القطعة الأولى (كغ)' : 'أدخل طول القطعة الأولى') : sum > L + 0.0005 ? `مجموع القطع أكبر من الرصيد (${L} ${u})` : out.length < 2 ? 'يجب أن تنتج قطعتين على الأقل' : '';
-    return { L, out, error, byKg, u };
-  }), [rows]);
-  const valid = rows.length > 0 && plan.every((x) => !x.error);
-  const totBefore = r3(plan.reduce((a, x) => a + x.L, 0)), totAfter = r3(plan.reduce((a, x) => a + x.out.reduce((s, y) => s + y, 0), 0));
+  const plans = useMemo(() => rolls.map((roll) => planOf(roll, pieces[roll.id] ?? '')), [rolls, pieces]);
+  const valid = rolls.length > 0 && plans.every((p) => !p.error);
+  const resultRolls = plans.reduce((a, p) => a + p.out.length, 0);
 
   const execute = async () => {
-    if (!valid) return;
+    if (!valid || saving || basket.pending) return;
     setSaving(true);
     try {
-      const res = await createStockCut({ movementDate, reason: reason.trim() || undefined, notes: notes.trim() || undefined, requestKey,
-        cuts: rows.map((x) => ({ rollId: x.roll.id, pieces: parsePieces(x.pieces) })) });
-      setDone(await getStockCut(res.dispatchId));
-      setRows([]); setUniform(''); setReason(''); setNotes(''); setRequestKey(newRequestKey()); load();
-      showToast({ type: 'success', message: `تم القص المخزني ${res.dispatchNo}${res.duplicate ? ' (سبق تنفيذه)' : ''}` });
-    } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'فشل القص (لم يُحفظ شيء)' }); } finally { setSaving(false); }
+      const res = await createStockCut({
+        movementDate, reason: reason.trim() || undefined, notes: notes.trim() || undefined, requestKey,
+        cuts: rolls.map((roll) => ({ rollId: roll.id, pieces: parsePieces(pieces[roll.id] ?? '') })),
+      });
+      showToast({ type: 'success', message: t(res.duplicate ? 'alreadyDone' : 'done', { no: res.dispatchNo }) });
+      basket.clear();
+      setPieces({}); setUniform(''); setReason(''); setNotes(''); setRequestKey(newRequestKey());
+      void load(search.trim());
+      setDone(await getStockCut(res.dispatchId).catch(() => null));
+    } catch (e) {
+      showToast({ type: 'error', message: messageOf(e, t('failed')) });
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const printDoc = (d: StockCutDoc) => openDocumentPrintWindow(renderStockCutHtml(d), `إرسالية قص ${d.dispatch_no}`);
-  const show = async (r: StockCutRow) => setOpen(await getStockCut(r.id));
-  const doVoid = async (r: StockCutRow) => {
-    const why = await ask(`سبب إلغاء القص المخزني ${r.dispatch_no} (يُعاد الرصيد الأصلي فقط إن لم تتغير القطع):`); if (!why) return;
-    try { await voidStockCut(r.id, why); showToast({ type: 'success', message: 'أُلغي القص وعاد الرصيد الأصلي' }); load(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر الإلغاء' }); }
+  const show = async (row: StockCutRow) => {
+    try { setOpen(await getStockCut(row.id)); } catch (e) { showToast({ type: 'error', message: messageOf(e, t('loadFailed')) }); }
   };
-  const doEdit = async (r: StockCutRow) => {
-    const date = canEditDate ? await ask('تاريخ الحركة (YYYY-MM-DD) — اتركه كما هو لتعديل السبب فقط:', r.movement_date, false) : null;
-    const rs = await ask('سبب القص:', r.reason ?? ''); if (rs === null) return;
-    const why = await ask('سبب التعديل (مطلوب):'); if (!why) return;
-    try { await editStockCut(r.id, { ...(date && date !== r.movement_date ? { movementDate: date } : {}), reason: rs, changeReason: why }); showToast({ type: 'success', message: 'تم التعديل' }); load(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر التعديل' }); }
+  const doVoid = async (row: StockCutRow) => {
+    const why = await ask(t('voidAsk', { no: row.dispatch_no }));
+    if (!why) return;
+    try {
+      await voidStockCut(row.id, why);
+      showToast({ type: 'success', message: t('voided') });
+      if (done?.id === row.id) setDone(null);
+      void load(search.trim());
+    } catch (e) { showToast({ type: 'error', message: messageOf(e, t('voidFailed')) }); }
   };
+  const saveEdit = async () => {
+    if (!editing || editBusy) return;
+    setEditBusy(true);
+    try {
+      await editStockCut(editing.row.id, {
+        ...(canEditDate && editing.date && editing.date !== editing.row.movement_date ? { movementDate: editing.date } : {}),
+        reason: editing.reason, changeReason: editing.why.trim(),
+      });
+      showToast({ type: 'success', message: t('edited') });
+      setEditing(null);
+      void load(search.trim());
+    } catch (e) {
+      showToast({ type: 'error', message: messageOf(e, t('editFailed')) });
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const actions = (row: StockCutRow) => (
+    <RowActionsMenu testId="stock-cut-actions" ariaLabel={t('actions', { no: row.dispatch_no })} items={[
+      { key: 'open', label: t('open'), icon: FileText, onClick: () => void show(row) },
+      { key: 'history', label: t('history'), icon: History, onClick: () => setHistory(row) },
+      ...(row.status !== 'VOID' ? [{ key: 'edit', label: t('edit'), icon: Pencil, onClick: () => setEditing({ row, date: row.movement_date, reason: row.reason ?? '', why: '' }) }] : []),
+      ...(row.status !== 'VOID' && canVoid ? [{ key: 'void', label: t('void'), icon: Ban, danger: true, onClick: () => void doVoid(row) }] : []),
+    ]} />
+  );
+  const numberButton = (row: StockCutRow) => <button type="button" data-testid="stock-cut-open" onClick={() => void show(row)} className="min-h-10 font-bold text-[#54349A] hover:underline"><bdi dir="ltr">{row.dispatch_no}</bdi></button>;
+  const rollsText = (row: StockCutRow) => t('summary', { before: row.original_rolls, after: row.result_rolls });
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-4" dir="rtl">
-      <div className="flex items-center gap-2"><Scissors className="h-5 w-5 text-indigo-700" /><h1 className="text-xl font-black">القص المخزني (دون بيع)</h1></div>
-      <p className="text-xs text-slate-500">تقسيم التوب إلى توبين أو أكثر داخل المخزون: يحتفظ الأصل بباركوده لأول قطعة، وللأجزاء الباقية باركودات جديدة. لا فاتورة ولا عميل ولا حركة مالية. الأتواب المحجوزة أو تحت الفحص لا تُقصّ.</p>
-
-      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="flex-1 min-w-[260px] text-xs font-bold text-slate-600">مسح/إدخال باركودات الأتواب (عدة باركودات بمسافة أو سطر)
-            <BarcodeScanButton mode="batch" onDetect={(code) => addBarcodes(code)} className="mt-1 inline-flex items-center rounded-lg border border-slate-300 bg-white p-2 text-slate-700" />
-            <input ref={scanRef} value={scan} onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addBarcodes(scan); } }} placeholder="امسح الباركود ثم Enter" className="mt-1 w-full rounded-lg border px-3 py-2 text-sm" />
-          </label>
-          <button type="button" onClick={() => void addBarcodes(scan)} className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-bold text-white">إضافة</button>
-          <label className="text-xs font-bold text-slate-600">كمية قص موحّدة (م / كغ)
-            <input value={uniform} onChange={(e) => setUniform(e.target.value)} type="number" min="0" step="0.01" className="mt-1 block w-28 rounded-lg border px-2 py-2 text-sm" />
-          </label>
-          <button type="button" disabled={!(Number(uniform) > 0) || !rows.length} onClick={() => setRows((cur) => cur.map((x) => ({ ...x, pieces: uniform })))} className="rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-700 disabled:opacity-40">تطبيق على الكل</button>
-        </div>
-
-        {rows.length > 0 && (
-          <div className="overflow-x-auto"><table className="w-full text-xs">
-            <thead><tr className="bg-slate-50 text-right"><th className="p-2">الباركود</th><th>الخامة / اللون</th><th>اللوط</th><th>الرصيد الأصلي</th><th>أطوال/أوزان القطع (المتبقي يُحسب تلقائياً)</th><th>النتيجة</th><th /></tr></thead>
-            <tbody>{rows.map((x, i) => (
-              <tr key={x.roll.id} className="border-t align-top">
-                <td className="p-2 font-mono font-bold">{x.roll.barcode}</td>
-                <td>{x.roll.item_name} {x.roll.color_name_ar ? `— ${x.roll.color_name_ar} ${x.roll.color_code ?? ''}` : ''}</td>
-                <td>{x.roll.lot_no ?? '—'}</td>
-                <td className="font-mono">{plan[i].L} {plan[i].u}</td>
-                <td><input value={x.pieces} onChange={(e) => setRows((cur) => cur.map((y, j) => (j === i ? { ...y, pieces: e.target.value } : y)))} placeholder={plan[i].byKg ? 'وزن القص (كغ) مثال: 5' : 'مثال: 50'} className="w-44 rounded border p-1.5" /></td>
-                <td className={plan[i].error ? 'font-bold text-rose-700' : 'font-mono'}>{plan[i].error || `${plan[i].out.join(' + ')} ${plan[i].u}`}</td>
-                <td><button type="button" onClick={() => setRows((cur) => cur.filter((_, j) => j !== i))} className="text-rose-600">إزالة</button></td>
-              </tr>))}
-            </tbody>
-            <tfoot><tr className="border-t bg-slate-50 font-bold"><td className="p-2" colSpan={3}>الإجمالي: {rows.length} توب ← {plan.reduce((a, x) => a + x.out.length, 0)} توب</td><td className="font-mono">{totBefore}</td><td colSpan={3} className="font-mono">بعد القص: {totAfter} {totBefore === totAfter ? '(مطابق)' : ''}</td></tr></tfoot>
-          </table></div>
-        )}
-
-        <div className="grid gap-3 md:grid-cols-3">
-          <label className="text-xs font-bold text-slate-600">تاريخ الحركة<DateInput value={movementDate} max={today()} onChange={(e) => setMovementDate(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm" /></label>
-          <label className="text-xs font-bold text-slate-600">سبب القص<input value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm" /></label>
-          <label className="text-xs font-bold text-slate-600">ملاحظات<input value={notes} onChange={(e) => setNotes(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm" /></label>
-        </div>
-        <button type="button" disabled={!valid || saving} onClick={() => void execute()} className="rounded-lg bg-indigo-700 px-5 py-2.5 text-sm font-black text-white disabled:opacity-40">{saving ? 'جارٍ التنفيذ…' : 'تنفيذ القص المخزني'}</button>
+    <div className="mx-auto max-w-5xl space-y-3.5">
+      <div>
+        <h2 className="text-xl font-bold text-[#242333] sm:text-2xl">{t('title')}</h2>
+        <p className="text-sm text-[#68657A]">{t('subtitle')}</p>
       </div>
+
+      {basket.scanBox}
+
+      {!rolls.length && !done && <section className={`${CARD} flex flex-wrap items-center justify-between gap-3 text-sm font-semibold text-[#68657A]`}>{t('scanFirst')} {basket.browseButton}</section>}
+
+      {rolls.length > 0 && (
+        <section className={`${CARD} space-y-3`} data-testid="stock-cut-form">
+          <div className="flex items-center justify-between gap-3"><h3 className={H3}>{t('rolls', { n: rolls.length })}</h3>{basket.browseButton}</div>
+          {rolls.length > 1 && (
+            <div className="flex items-end gap-2">
+              <label className="min-w-0 flex-1 sm:max-w-60"><span className={entryLabelClass}>{t('uniform')}</span>
+                <input type="number" inputMode="decimal" min={0} step="any" dir="ltr" value={uniform} onChange={(e) => setUniform(e.target.value)} className={entryFieldClass()} />
+              </label>
+              <button type="button" disabled={!(Number(uniform) > 0)} onClick={() => setPieces(Object.fromEntries(rolls.map((r) => [r.id, uniform])))} className={SECONDARY}>{t('applyAll')}</button>
+            </div>
+          )}
+          <ul className="divide-y divide-[#E5E3EB]">
+            {rolls.map((roll, i) => {
+              const plan = plans[i];
+              const text = pieces[roll.id] ?? '';
+              return (
+                <li key={roll.id} data-testid="stock-cut-roll" className="grid gap-x-4 gap-y-2 py-3 sm:grid-cols-2">
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words font-bold text-[#242333]"><bdi>{roll.item_name} <bdi dir="ltr">{displayItemCode(roll.internal_code, roll.supplier_code_item)}</bdi></bdi></p>
+                      <p className="break-words text-sm text-[#68657A]"><bdi>{roll.color_name_ar || roll.color_code}</bdi> · <bdi dir="ltr">{roll.barcode}</bdi>{roll.lot_no && <> · <bdi dir="ltr">{roll.lot_no}</bdi></>}</p>
+                    </div>
+                    <div className="shrink-0 text-end"><span className="block text-xs font-bold text-[#68657A]">{t('original')}</span><strong className="text-lg font-extrabold text-[#54349A]"><Qty value={plan.available} unit={plan.unit} /></strong></div>
+                    <button type="button" aria-label={t('remove')} title={t('remove')} disabled={saving} onClick={() => basket.remove(roll.id)} className={ICON_BUTTON}><Trash2 className="h-4 w-4" /></button>
+                  </div>
+                  <label className="block min-w-0"><span className={entryLabelClass}>{t('pieces', { unit: units[plan.unit === 'kg' ? 1 : 0] })}</span>
+                    <input dir="ltr" autoComplete="off" value={text} disabled={saving} placeholder="40 + 53" onChange={(e) => setPieces((cur) => ({ ...cur, [roll.id]: e.target.value }))} className={`${entryFieldClass(Boolean(text.trim() && plan.error))} text-lg font-bold`} />
+                    <span className={`mt-1 block text-sm font-bold ${!text.trim() ? 'text-[#68657A]' : plan.error ? 'text-rose-700' : 'text-emerald-700'}`} data-testid="stock-cut-plan">
+                      {!text.trim() ? t('piecesHint') : plan.error ? t(plan.error) : <>{t('result')} {plan.out.map((q, j) => <span key={j}>{j > 0 && ' + '}<Qty value={q} unit={plan.unit} /></span>)}</>}
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+          <EntrySection testId="stock-cut-details" title={t('details')} hint={fmtDate(movementDate)} hasValue={Boolean(reason || notes)}>
+            <div className="grid gap-3.5 sm:grid-cols-3">
+              <label className="block"><span className={entryLabelClass}>{t('date')}</span><DateInput value={movementDate} max={todayYmd()} onChange={(e) => setMovementDate(e.target.value)} className={entryFieldClass()} /></label>
+              <label className="block"><span className={entryLabelClass}>{t('reason')}</span><input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} className={entryFieldClass()} /></label>
+              <label className="block"><span className={entryLabelClass}>{t('notes')}</span><input value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} className={entryFieldClass()} /></label>
+            </div>
+          </EntrySection>
+          <button type="button" data-testid="stock-cut-submit" disabled={!valid || saving || basket.pending > 0} onClick={() => void execute()} className={`${PRIMARY} !min-h-12 w-full`}>
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Scissors className="h-4 w-4" />} {saving ? t('busy') : <>{t('submit')}{valid && <span className="font-semibold">· {t('summary', { before: rolls.length, after: resultRolls })}</span>}</>}
+          </button>
+        </section>
+      )}
 
       {done && (
-        <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-          <div className="flex flex-wrap items-center gap-2"><b>تم تنفيذ {done.dispatch_no}</b><span className="text-xs">{done.totals.originalRolls} توب ← {done.totals.resultRolls} توب — {done.totals.lengthBeforeM} م = {done.totals.lengthAfterM} م</span>
-            <StickerPrintButton rollIds={done.lines.map((l) => l.pieceRollId)} label="طباعة كل الستيكرات" onPrinted={() => logStockCutPrint(done.id)} />
-            <button type="button" onClick={() => printDoc(done)} className="rounded-lg border bg-white px-3 py-1.5 text-xs font-bold">طباعة الإرسالية</button></div>
-          <table className="w-full text-xs"><thead><tr className="text-right text-slate-500"><th>الأصل</th><th>قبل</th><th>الناتج</th><th>بعد</th><th>الوزن</th></tr></thead>
-            <tbody>{done.lines.map((l) => <tr key={l.pieceRollId} className="border-t"><td className="font-mono">{l.originalBarcode}</td><td className="font-mono">{l.lengthBeforeM}</td><td className="font-mono font-bold">{l.pieceBarcode}{l.isOriginal ? ' (الأصلي)' : ''}</td><td className="font-mono">{l.lengthAfterM}</td><td className="font-mono">{l.weightAfterKg ?? '—'}</td></tr>)}</tbody></table>
-        </div>
+        <section className={`${CARD} space-y-3 !border-emerald-200`} data-testid="stock-cut-done">
+          <div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className={H3}>{t('done', { no: done.dispatch_no })}</h3><strong className="text-[#68657A]"><MixedQty meters={done.totals.lengthAfterM} kg={done.totals.kgAfter} /></strong></div>
+          <CutLines doc={done} />
+          <DocActions doc={done} />
+          <button type="button" onClick={() => setDone(null)} className={`${PRIMARY} w-full`}>{t('newCut')}</button>
+        </section>
       )}
 
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <div className="mb-2 flex items-center gap-2"><h2 className="font-black">إرساليات القص المخزني</h2><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="رقم الإرسالية أو باركود" className="rounded-lg border px-3 py-1.5 text-xs" /></div>
-        <table className="w-full text-xs"><thead><tr className="bg-slate-50 text-right"><th className="p-2">الرقم</th><th>تاريخ الحركة</th><th>أتواب</th><th>الموظف</th><th>السبب</th><th>الحالة</th><th /></tr></thead>
-          <tbody>{list.map((r) => (
-            <tr key={r.id} className="border-t"><td className="p-2 font-mono font-bold">{r.dispatch_no}</td><td>{r.movement_date}</td><td>{r.original_rolls} ← {r.result_rolls}</td><td>{r.created_by_name ?? '—'}</td><td>{r.reason ?? '—'}</td><td>{r.status === 'VOID' ? 'ملغاة' : 'منفَّذة'}</td>
-              <td className="space-x-1 space-x-reverse whitespace-nowrap">
-                <button type="button" className="rounded border px-2 py-1" onClick={() => void show(r)}>تفاصيل</button>
-                <button type="button" className="rounded border px-2 py-1" onClick={() => setHistory(r)}>السجل</button>
-                {r.status !== 'VOID' && <button type="button" className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-amber-800" onClick={() => void doEdit(r)}>تعديل</button>}
-                {r.status !== 'VOID' && canVoid && <button type="button" className="rounded border border-rose-300 px-2 py-1 text-rose-700" onClick={() => void doVoid(r)}>إلغاء</button>}
-              </td></tr>))}
-          </tbody></table>
-        {!list.length && <div className="p-3 text-center text-xs text-slate-400">لا توجد إرساليات</div>}
-      </div>
+      <section className={`${CARD} !p-0`} data-testid="stock-cut-list">
+        <div className="flex flex-wrap items-center gap-2 border-b border-[#E5E3EB] p-3.5">
+          <h3 className={H3}>{t('listTitle')}</h3>
+          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} aria-label={t('search')} placeholder={t('search')} className={`${entryFieldClass()} ms-auto sm:!w-72`} />
+        </div>
+        {listError && <p role="alert" className="m-3.5 rounded-lg bg-rose-50 p-3 text-sm font-bold text-rose-700">{listError}</p>}
+        {!list && !listError && <Loader2 className="mx-auto my-10 h-6 w-6 animate-spin text-[#54349A]" />}
+        {list?.length === 0 && <p className="py-10 text-center text-sm font-semibold text-[#68657A]">{t(search.trim() ? 'noMatch' : 'empty')}</p>}
+        {list && list.length > 0 && (
+          <>
+            <ul className="divide-y divide-[#E5E3EB] sm:hidden">
+              {list.map((row) => (
+                <li key={row.id} className="flex items-start gap-1 py-2 pe-1.5 ps-3.5">
+                  <div className="min-w-0 flex-1 text-sm text-[#68657A]">
+                    <span className="flex items-center justify-between gap-2">{numberButton(row)}<StatusBadge status={row.status} /></span>
+                    <span className="block font-bold text-[#242333]">{rollsText(row)}</span>
+                    <span className="block break-words"><bdi dir="ltr">{fmtDate(row.movement_date)}</bdi>{row.created_by_name && <> · <bdi>{row.created_by_name}</bdi></>}{row.reason && <> · <bdi>{row.reason}</bdi></>}</span>
+                  </div>
+                  {actions(row)}
+                </li>
+              ))}
+            </ul>
+            <table className="hidden w-full border-collapse text-sm sm:table">
+              <thead><tr className={TABLE_HEAD}><th>{t('colNo')}</th><th>{t('date')}</th><th>{t('colRolls')}</th><th>{t('colUser')}</th><th>{t('colReason')}</th><th>{t('colStatus')}</th><th /></tr></thead>
+              <tbody>
+                {list.map((row) => (
+                  <tr key={row.id} data-testid="stock-cut-row" className={TABLE_ROW}>
+                    <td>{numberButton(row)}</td><td className="whitespace-nowrap"><bdi dir="ltr">{fmtDate(row.movement_date)}</bdi></td><td className="font-bold">{rollsText(row)}</td>
+                    <td><bdi>{row.created_by_name}</bdi></td><td className="break-words"><bdi>{row.reason}</bdi></td><td><StatusBadge status={row.status} /></td><td className="text-end">{actions(row)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </section>
 
       {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><div className="max-h-[90vh] w-full max-w-3xl space-y-2 overflow-auto rounded-2xl bg-white p-5">
-          <h3 className="text-lg font-black">{open.dispatch_no} — {open.movement_date}</h3>
-          <table className="w-full text-xs"><thead><tr className="text-right text-slate-500"><th>الأصل</th><th>قبل</th><th>الناتج</th><th>بعد</th></tr></thead><tbody>{open.lines.map((l) => <tr key={l.pieceRollId} className="border-t"><td className="font-mono">{l.originalBarcode}</td><td>{l.lengthBeforeM}</td><td className="font-mono font-bold">{l.pieceBarcode}</td><td>{l.lengthAfterM}</td></tr>)}</tbody></table>
-          <div className="flex gap-2"><StickerPrintButton rollIds={open.lines.map((l) => l.pieceRollId)} label="إعادة طباعة الستيكرات" onPrinted={() => logStockCutPrint(open.id)} /><button type="button" className="rounded-lg border px-3 py-1.5 text-xs font-bold" onClick={() => printDoc(open)}>طباعة الإرسالية</button><button type="button" className="rounded-lg border px-3 py-1.5 text-xs" onClick={() => setOpen(null)}>إغلاق</button></div>
-        </div></div>
+        <SalesLineSheet title={`${open.dispatch_no} · ${fmtDate(open.movement_date)}`} testId="stock-cut-detail" doneLabel={t('close')} onClose={() => setOpen(null)}>
+          <div className="space-y-3">
+            <p className="flex items-center justify-between gap-2 text-sm font-bold"><StatusBadge status={open.status} /> <MixedQty meters={open.totals.lengthBeforeM} kg={open.totals.kgBefore} /></p>
+            {(open.reason || open.notes) && <p className="break-words text-sm text-[#68657A]"><bdi>{[open.reason, open.notes].filter(Boolean).join(' · ')}</bdi></p>}
+            <CutLines doc={open} />
+            {open.status !== 'VOID' && <DocActions doc={open} />}
+          </div>
+        </SalesLineSheet>
+      )}
+      {editing && (
+        <SalesLineSheet title={t('editTitle', { no: editing.row.dispatch_no })} testId="stock-cut-edit" doneLabel={t('save')} doneDisabled={editBusy || editing.why.trim().length < 3} onDone={() => void saveEdit()} onClose={() => setEditing(null)}>
+          <div className="space-y-3.5">
+            {canEditDate && <label className="block"><span className={entryLabelClass}>{t('date')}</span><DateInput value={editing.date} max={todayYmd()} onChange={(e) => setEditing({ ...editing, date: e.target.value })} className={entryFieldClass()} /></label>}
+            <label className="block"><span className={entryLabelClass}>{t('reason')}</span><input value={editing.reason} maxLength={300} onChange={(e) => setEditing({ ...editing, reason: e.target.value })} className={entryFieldClass()} /></label>
+            <label className="block"><span className={entryLabelClass}>{t('changeReason')}</span><input value={editing.why} maxLength={500} onChange={(e) => setEditing({ ...editing, why: e.target.value })} className={entryFieldClass()} /></label>
+          </div>
+        </SalesLineSheet>
       )}
       {dialog}
-      {history && <OperationHistoryModal title={`سجل عمليات ${history.dispatch_no}`} load={() => stockCutHistory(history.id)} onClose={() => setHistory(null)} />}
+      {history && <OperationHistoryModal title={t('historyTitle', { no: history.dispatch_no })} load={() => stockCutHistory(history.id)} onClose={() => setHistory(null)} />}
     </div>
   );
 }

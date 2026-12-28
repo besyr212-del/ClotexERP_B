@@ -32,7 +32,7 @@ export const stockCutSchema = z.object({
 
 export type StockCutLineView = {
   originalRollId: string; originalBarcode: string; lengthBeforeM: number; weightBeforeKg: number | null;
-  pieceRollId: string; pieceBarcode: string; seq: number; isOriginal: boolean; lengthAfterM: number; weightAfterKg: number | null;
+  pieceRollId: string; pieceBarcode: string; seq: number; isOriginal: boolean; lengthAfterM: number; weightAfterKg: number | null; unit: 'meter' | 'kg'; itemName: string | null; itemCode: string | null; colorName: string | null
 };
 
 export type RollRow = {
@@ -171,9 +171,12 @@ export async function createStockCut(
 
 export async function loadStockCutLines(db: Pick<PoolClient, 'query'>, companyId: string, dispatchId: string): Promise<StockCutLineView[]> {
   const r = await db.query(
-    `SELECT original_roll_id, original_barcode, length_before_m::float AS lb, weight_before_kg::float AS wb, piece_roll_id, piece_barcode, piece_seq, is_original, length_after_m::float AS la, weight_after_kg::float AS wa
-       FROM stock_cut_lines WHERE dispatch_id=$1 AND company_id=$2 ORDER BY original_barcode, piece_seq`, [dispatchId, companyId]);
-  return r.rows.map((x) => ({ originalRollId: x.original_roll_id, originalBarcode: x.original_barcode, lengthBeforeM: x.lb, weightBeforeKg: x.wb, pieceRollId: x.piece_roll_id, pieceBarcode: x.piece_barcode, seq: x.piece_seq, isOriginal: x.is_original, lengthAfterM: x.la, weightAfterKg: x.wa }));
+    `SELECT l.original_roll_id, l.original_barcode, l.length_before_m::float AS lb, l.weight_before_kg::float AS wb, l.piece_roll_id, l.piece_barcode, l.piece_seq, l.is_original,
+            l.length_after_m::float AS la, l.weight_after_kg::float AS wa, fr.entry_basis, fi.name AS item_name, fi.internal_code AS item_code, fc.name_ar AS color_name
+       FROM stock_cut_lines l LEFT JOIN fabric_rolls fr ON fr.id=l.original_roll_id LEFT JOIN fabric_items fi ON fi.id=fr.item_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id
+      WHERE l.dispatch_id=$1 AND l.company_id=$2 ORDER BY l.original_barcode, l.piece_seq`, [dispatchId, companyId]);
+  return r.rows.map((x) => ({ originalRollId: x.original_roll_id, originalBarcode: x.original_barcode, lengthBeforeM: x.lb, weightBeforeKg: x.wb, pieceRollId: x.piece_roll_id, pieceBarcode: x.piece_barcode, seq: x.piece_seq, isOriginal: x.is_original, lengthAfterM: x.la, weightAfterKg: x.wa,
+    unit: x.entry_basis === 'WEIGHT' ? 'kg' : 'meter', itemName: x.item_name, itemCode: x.item_code, colorName: x.color_name }));
 }
 
 export async function getStockCut(db: Pick<PoolClient, 'query'>, companyId: string, id: string) {
@@ -183,11 +186,11 @@ export async function getStockCut(db: Pick<PoolClient, 'query'>, companyId: stri
        FROM stock_cut_dispatches d LEFT JOIN users u ON u.id=d.created_by_user_id WHERE d.id=$1 AND d.company_id=$2`, [id, companyId])).rows[0];
   if (!h) throw err('إرسالية القص غير موجودة', 'NOT_FOUND');
   const lines = await loadStockCutLines(db, companyId, id);
-  const rolls = new Map<string, { lengthBefore: number }>();
-  for (const l of lines) rolls.set(l.originalRollId, { lengthBefore: l.lengthBeforeM });
-  const totalBefore = round3([...rolls.values()].reduce((a, b) => a + b.lengthBefore, 0));
-  const totalAfter = round3(lines.reduce((a, b) => a + b.lengthAfterM, 0));
-  return { ...h, lines, totals: { originalRolls: rolls.size, resultRolls: lines.length, lengthBeforeM: totalBefore, lengthAfterM: totalAfter } };
+  const rolls = new Map(lines.map((l) => [l.originalRollId, l]));
+  // توب الوزن يُخزَّن كيلوه في عمود الطول: يُجمع منفصلاً عن الأمتار
+  const before = (unit: StockCutLineView['unit']) => round3([...rolls.values()].reduce((a, l) => a + (l.unit === unit ? l.lengthBeforeM : 0), 0));
+  const after = (unit: StockCutLineView['unit']) => round3(lines.reduce((a, l) => a + (l.unit === unit ? l.lengthAfterM : 0), 0));
+  return { ...h, lines, totals: { originalRolls: rolls.size, resultRolls: lines.length, lengthBeforeM: before('meter'), lengthAfterM: after('meter'), kgBefore: before('kg'), kgAfter: after('kg') } };
 }
 
 export async function listStockCuts(db: Pick<PoolClient, 'query'>, companyId: string, opts: { search?: string; limit?: number } = {}) {
