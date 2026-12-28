@@ -62,6 +62,31 @@ test('cartela relink: fixes only the link and the tree label, blocks unclear col
     await q("SET LOCAL app.taxonomy_bulk = 'off'");
     const all = ['V1', 'V4', 'V2', 'V8', 'V9', 'V7', 'V13', 'V11'].map((v) => `0201-${v}`);
 
+    // حالات تعارض على خامة مستقلة، كل واحدة بكارتيلتها
+    const b = await item('SAFIR', '101'), safir = await node(await node(null, 'SAFIR'), '101');
+    const label2 = await id("INSERT INTO cartela_labels(company_id,title,fabric_item_id,serial_no) VALUES ($1,'SAFIR',$2,'0300')", [co, b]);
+    const label3 = await id("INSERT INTO cartela_labels(company_id,title,fabric_item_id,serial_no,lifecycle) VALUES ($1,'SAFIR 2',$2,'0301','active')", [co, await item('COMO', '7')]);
+    const como = await node(await node(null, 'COMO'), '7');
+    await roll(b, await color('اسود', 'V3'));
+    await node(await node(safir, 'ابيض'), '', 'V8'); await node(await node(safir, 'سكري'), 'V8');
+    await node(await node(como, 'ابيض'), 'V6', 'V1'); await node(await node(como, 'ازرق'), 'V5', 'V6');
+    await q("SET LOCAL app.taxonomy_bulk = 'on'");
+    let no = 0;
+    const card2 = async (lab: string, barcode: string, name: string, code: string) => id(
+      'INSERT INTO cartela_label_colors(company_id,cartela_label_id,color_no,color_code,barcode_code,name_ar,fabric_color_id) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [co, lab, ++no, code, barcode, name, name === 'اسود' ? null : await color(name, code)]);
+    await card2(label2, '0300-V1', 'ازرق', 'V1'); await card2(label2, '0300-V2', 'ازرق', 'V2');
+    await card2(label2, '0300-V5', 'احمر', 'V5'); await card2(label2, '0300-V05', 'وردي', 'v5');
+    await card2(label2, '0300-V8', 'ابيض', 'V8'); await card2(label2, '0300-V7', 'اسود', 'V7');
+    await card2(label3, '0301-V1', 'ابيض', 'V1'); await card2(label3, '0301-V6', 'ازرق', 'V6');
+    await q("SET LOCAL app.taxonomy_bulk = 'off'");
+    const clash = await planCartelaRelink(db, co, ['0300-V1', '0300-V2', '0300-V5', '0300-V05', '0300-V8', '0300-V7', '0301-V1', '0301-V6']);
+    const acts = Object.fromEntries(clash.colors.map((c) => [c.barcode, `${c.link.action} ${c.tree.action}`]));
+    assert.deepEqual(acts, {
+      '0300-V1': 'KEEP BLOCKED', '0300-V2': 'KEEP BLOCKED', '0300-V5': 'KEEP BLOCKED', '0300-V05': 'KEEP BLOCKED',
+      '0300-V8': 'KEEP BLOCKED', '0300-V7': 'BLOCKED BLOCKED', '0301-V1': 'KEEP SET_NAME', '0301-V6': 'KEEP SET_NAME',
+    });
+
     const plan = await planCartelaRelink(db, co, all);
     const of = (code: string) => { const c = plan.colors.find((x) => x.code === code)!; return [c.link.action, c.tree.action]; };
     assert.deepEqual(of('V1'), ['USE_STOCK_COLOR', 'KEEP']);

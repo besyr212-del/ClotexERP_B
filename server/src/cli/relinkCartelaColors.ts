@@ -7,7 +7,7 @@
  *   - المرجع هو المكتوب على الكارتيلة؛ لا يتغير نصها ولا كودها ولا باركودها، ولا يُمس أي توب أو خامة أو سجل لون موجود.
  *   - الربط: سجل اللون الذي عليه أتواب الخامة بنفس الاسم والكود؛ وإن لم توجد أتواب فسجل خاص بالخامة.
  *     إذا كانت على اللون المربوط أتواب واسمه أو كوده مختلف عن المكتوب يُترك «يحتاج قرار».
- *   - الشجرة: يُضاف كود اللون إن كان ناقصاً، وتُملأ خانة اسم الكود إن كانت فارغة أو قديمة؛ ولا يُغيَّر كود موجود.
+ *   - الشجرة: يُضاف كود اللون إن كان ناقصاً ولا يخالف أتواب الخامة ولا بنداً آخر في القائمة، وتُملأ خانة اسم الكود إن كانت فارغة أو قديمة؛ ولا يُغيَّر كود موجود.
  *   - التنفيذ يتطلب --apply و --approval "<نص موافقة بشير>" و --fingerprint "<بصمة المعاينة>".
  *
  * الاستخدام:
@@ -21,6 +21,7 @@ import pg from 'pg';
 import { checkCategoryNode } from '../services/fabricCategoryGuard.js';
 import { stageForNewNode, type Stage } from '../services/fabricCategoryStage.js';
 import { logChange, logOperation } from '../services/fabricTaxonomyService.js';
+import { isNoCommercialCode } from '../utils/colorIdentity.js';
 import { commercialItemCode } from '../utils/commercialItemCode.js';
 import { resolveIsolatedColorForItem } from '../utils/isolatedColorResolver.js';
 
@@ -49,7 +50,7 @@ export async function planCartelaRelink(db: Db, companyId: string, barcodes: str
   const wanted = [...new Set(barcodes.map((b) => b.trim()).filter(Boolean))].sort();
   if (!wanted.length) throw new Error('حدّد ألوان الكارتيلات عبر --colors');
   const cards = (await db.query(
-    `SELECT c.id, c.barcode_code, c.name_ar, c.color_code, c.fabric_color_id, f.name_ar AS link_name, f.color_code AS link_code,
+    `SELECT c.id, c.barcode_code, c.name_ar, c.color_code, c.fabric_color_id, f.name_ar AS link_name, f.color_code AS link_code, f.company_id AS link_company,
             i.id AS item_id, i.name AS material, i.internal_code, i.supplier_code, i.fabric_stage,
             (EXISTS (SELECT 1 FROM cartela_label_colors t WHERE t.company_id=c.company_id AND t.replacement_color_id=c.id)
               OR EXISTS (SELECT 1 FROM cartela_recovered_tokens t WHERE t.company_id=c.company_id AND t.color_id=c.id)) AS is_target
@@ -62,10 +63,10 @@ export async function planCartelaRelink(db: Db, companyId: string, barcodes: str
   if (missing.length) throw new Error(`لا توجد كارتيلة فعّالة مربوطة بخامة لهذه الألوان: ${missing.join('، ')}`);
 
   const stock = (await db.query(
-    `SELECT r.item_id, r.color_id, f.name_ar, f.color_code, f.is_active, count(*)::int AS rolls
+    `SELECT r.item_id, r.color_id, f.name_ar, f.color_code, f.is_active, f.company_id, count(*)::int AS rolls
        FROM fabric_rolls r JOIN fabric_colors f ON f.id=r.color_id
       WHERE r.company_id=$1 AND r.item_id = ANY($2::uuid[]) AND r.status <> 'INACTIVE'
-      GROUP BY 1,2,3,4,5 ORDER BY 1,2`, [companyId, [...new Set(cards.map((c) => c.item_id))]])).rows;
+      GROUP BY 1,2,3,4,5,6 ORDER BY 1,2`, [companyId, [...new Set(cards.map((c) => c.item_id))]])).rows;
   const nodes = (await db.query(
     'SELECT id, parent_id, name, code, fabric_stage FROM fabric_categories WHERE company_id=$1 AND is_active ORDER BY created_at, id', [companyId])).rows;
   const childrenOf = (id: string) => nodes.filter((n) => n.parent_id === id);
@@ -84,12 +85,18 @@ export async function planCartelaRelink(db: Db, companyId: string, barcodes: str
     const linkMatches = Boolean(c.fabric_color_id) && same(c.link_name, c.link_code);
     const link: LinkPlan = { action: 'KEEP', fromColorId: c.fabric_color_id ?? null, from, toColorId: null, rollsOnTarget: 0, reason: null };
     const blockLink = (reason: string) => { link.action = 'BLOCKED'; link.reason = reason; };
-    if (linkMatches && (linkedRolls || !matches.length)) { /* الربط صحيح */ }
+    // أتواب الخامة بنفس اسم اللون وكود آخر: قد يكون الكود المكتوب هو الخطأ
+    const otherCodes = [...new Set(onItem.filter((s) => norm(s.name_ar) === norm(name) && norm(s.color_code) !== norm(code)).map((s) => String(s.color_code ?? '').trim() || 'بلا كود'))];
+    const otherCodeReason = `أتواب «${name}» في هذه الخامة بكود آخر: ${otherCodes.join('، ')}`;
+    if (!name || isNoCommercialCode(code, [name])) blockLink('اسم اللون أو كوده فارغ أو غير صالح على الكارتيلة');
+    else if (linkMatches && (linkedRolls || !matches.length)) { /* الربط صحيح */ }
     else if (c.is_target) blockLink('كارتيلة أخرى تُحوَّل إلى هذا اللون');
     else if (linkedRolls) blockLink(`على اللون المربوط «${from}» ${linkedRolls} توب من هذه الخامة`);
     else if (matches.length > 1) blockLink('أتواب هذا اللون موزعة على أكثر من سجل');
     else if (matches.length === 1 && !matches[0].is_active) blockLink('سجل اللون الذي عليه الأتواب معطّل');
+    else if (matches.length === 1 && matches[0].company_id !== companyId) blockLink('سجل اللون الذي عليه الأتواب عام وليس خاصاً بالشركة');
     else if (matches.length === 1) Object.assign(link, { action: 'USE_STOCK_COLOR', toColorId: matches[0].color_id, rollsOnTarget: matches[0].rolls });
+    else if (otherCodes.length) blockLink(otherCodeReason);
     else link.action = 'USE_ITEM_COLOR';
 
     const tree: TreePlan = { action: 'KEEP', nodeId: null, oldName: null, codeNodeId: null, colorNodeId: null, reason: null };
@@ -102,23 +109,40 @@ export async function planCartelaRelink(db: Db, companyId: string, barcodes: str
     const shades = colorNodes.flatMap((n) => childrenOf(n.id));
     const exact = shades.filter((n) => norm(n.code) === norm(code));
     const stale = exact.filter((n) => norm(n.name) !== norm(code));
-    if (!name || !code) blockTree('اسم اللون أو كوده فارغ على الكارتيلة');
-    else if (!codeNodes.length) blockTree('الخامة أو كودها غير موجود في الشجرة');
+    // الكود الفعلي للعقدة هو code، وname احتياط عند غيابه (كما تعرضه الشاشة)
+    const otherColors = codeNodes.flatMap((n) => childrenOf(n.id)).filter((n) => norm(n.name) !== norm(name) && fits(n));
+    const usedBy = otherColors.find((n) => childrenOf(n.id).some((v) => norm(v.code || v.name) === norm(code)));
+    if (!codeNodes.length) blockTree('الخامة أو كودها غير موجود في الشجرة');
     else if (stale.length > 1) blockTree('اللون مكرر في الشجرة بالكود نفسه');
+    else if (stale.length && usedBy) blockTree(`الكود «${code}» مستعمل في الشجرة للون «${usedBy.name}»`);
     else if (stale.length) Object.assign(tree, { action: 'SET_NAME', nodeId: stale[0].id, oldName: String(stale[0].name ?? '') });
     else if (exact.length) tree.nodeId = exact[0].id;
     else if (shades.length) blockTree(`اللون موجود في الشجرة بكود آخر: ${shades.map((n) => String(n.code || n.name).trim() || '—').join('، ')}`);
     else {
       const colorNode = colorNodes[0] ?? null;
       const codeNodeId = colorNode?.parent_id ?? codeNodes[0].id;
-      const used = codeNodes.flatMap((n) => childrenOf(n.id)).find((n) => fits(n) && childrenOf(n.id).some((v) => [norm(v.code), norm(v.name)].includes(norm(code))));
+      const used = usedBy ?? otherColors.find((n) => childrenOf(n.id).some((v) => norm(v.name) === norm(code)));
       const conflict = used ? { message: `الكود «${code}» مستعمل في الشجرة للون «${used.name}»` }
+        : otherCodes.length ? { message: otherCodeReason }
         : colorNode ? await checkCategoryNode(db as never, companyId, { parentId: colorNode.id, name: code, code, stage })
           : await checkCategoryNode(db as never, companyId, { parentId: codeNodeId, name, code: '', stage });
       if (conflict) blockTree(conflict.message);
       else Object.assign(tree, { action: 'ADD', codeNodeId, colorNodeId: colorNode?.id ?? null });
     }
+    if (link.action === 'BLOCKED' && (tree.action === 'ADD' || tree.action === 'SET_NAME')) Object.assign(tree, { action: 'BLOCKED', nodeId: null, oldName: null, codeNodeId: null, colorNodeId: null, reason: 'الربط يحتاج قراراً أولاً' });
     colors.push({ id: c.id, barcode: c.barcode_code, name, code, itemId: c.item_id, material: String(c.material).trim(), itemCode, stage, link, tree });
+  }
+  // بنود المعاينة نفسها قد تتعارض: لون جديد بكودين أو كود جديد للونين ⇒ كلاهما يحتاج قراراً؛ والبند المكرر يُنفَّذ مرة واحدة
+  const place = (c: ColorPlan) => `${norm(c.material)}|${norm(c.itemCode)}`;
+  const adds = colors.filter((c) => c.tree.action === 'ADD');
+  const clashing = adds.filter((c) => adds.some((o) => place(o) === place(c) && (norm(o.name) === norm(c.name)) !== (norm(o.code) === norm(c.code))));
+  for (const c of clashing) Object.assign(c.tree, { action: 'BLOCKED', codeNodeId: null, colorNodeId: null, reason: 'لون آخر في القائمة نفسها يضيف الاسم أو الكود نفسه' });
+  const seen = new Set<string>();
+  for (const c of colors) {
+    if (c.tree.action !== 'ADD' && c.tree.action !== 'SET_NAME') continue;
+    const key = c.tree.nodeId ?? `${place(c)}|${norm(c.name)}|${norm(c.code)}`;
+    if (seen.has(key)) Object.assign(c.tree, { action: 'KEEP', oldName: null, codeNodeId: null, colorNodeId: null, reason: 'يُصحَّح مع بند آخر في القائمة' });
+    seen.add(key);
   }
   const totals: Record<string, number> = { colors: colors.length };
   for (const c of colors) for (const k of [`link.${c.link.action}`, `tree.${c.tree.action}`]) totals[k] = (totals[k] ?? 0) + 1;
@@ -140,6 +164,9 @@ export async function applyCartelaRelink(client: pg.PoolClient, o: { companyId: 
     const links = plan.colors.filter((c) => c.link.action === 'USE_STOCK_COLOR' || c.link.action === 'USE_ITEM_COLOR');
     const trees = plan.colors.filter((c) => c.tree.action === 'ADD' || c.tree.action === 'SET_NAME');
     if (!links.length && !trees.length) throw new Error('لا يوجد ما يُصحَّح');
+
+    // اسم سجل اللون الهدف لا يتغير تحتنا: تعديله بالتزامن يلغي العملية
+    await client.query('SELECT id FROM fabric_colors WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [links.flatMap((c) => c.link.toColorId ? [c.link.toColorId] : [])]);
 
     const linkIds = links.map((c) => c.id), renamedIds = trees.flatMap((c) => c.tree.action === 'SET_NAME' ? [c.tree.nodeId!] : []);
     const oldColorIds = (await client.query('SELECT id FROM fabric_colors')).rows.map((r) => r.id as string);
