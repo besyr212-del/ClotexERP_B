@@ -2354,8 +2354,8 @@ return (
         defaultCurrency={permUser?.companyDefaultCurrency || ''}
         onClose={() => setDrawerRoll(null)}
         onExplain={(r) => setExplainTarget({ kind: 'roll', roll: r })}
-        onEdit={(r) => setEditModal(r)}
-        onChangeStatus={(r) => setStatusModal(r)}
+        onEdit={(r) => { setDrawerRoll(null); setEditModal(r); }}
+        onChangeStatus={(r) => { setDrawerRoll(null); setStatusModal(r); }}
         onMove={(r) => navigate(`/inventory/rolls/${r.id}/move`)}
         onPrintLabel={(r) => navigate(`/inventory/labels?rollId=${r.id}`)}
         onDeactivate={(r) => void handleDeactivateRoll(r)}
