@@ -16,5 +16,6 @@
   "status_DAMAGED": "Hasarlı",
   "status_TRANSFERRED": "Transfer edildi",
   "status_AT_EXTERNAL_JOB": "Dış işlemde",
-  "status_RESERVED": "Rezerve"
+  "status_RESERVED": "Rezerve",
+  "qualityHold": "Kalite kontrolde bekletiliyor"
 }

@@ -43,6 +43,7 @@ import {
   type RollStatus,
 } from '../utils/rollHelpers.js';
 import { DRAFT_SALE_LATERAL_JOIN, DRAFT_SALE_LATERAL_JOIN_FAST, DRAFT_SALE_LINES_CTE } from '../utils/salesDraftRollLinkSql.js';
+import { QUALITY_HOLD_SQL } from '../services/externalJobQualityHold.js';
 import { sanitizeRollDtoRow, sanitizeRollDtoRows } from '../utils/inventoryDisplayValues.js';
 import { todayYmd } from '../utils/businessDate.js';
 
@@ -202,6 +203,7 @@ const ROLL_COLUMNS = `
   stock_res.reservation_customer_name AS reservation_customer_name,
   stock_res.reservation_order_no AS reservation_order_no,
   fr.inspection_hold_ref,
+  ${QUALITY_HOLD_SQL} AS quality_hold,
   EXISTS (
     SELECT 1 FROM inventory_roll_reservations irr_any
      WHERE irr_any.company_id = fr.company_id

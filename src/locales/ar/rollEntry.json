@@ -16,5 +16,6 @@
   "status_DAMAGED": "تالف",
   "status_TRANSFERRED": "منقول",
   "status_AT_EXTERNAL_JOB": "في مصنعية خارجية",
-  "status_RESERVED": "محجوز"
+  "status_RESERVED": "محجوز",
+  "qualityHold": "محجوز للفحص"
 }

@@ -86,8 +86,20 @@ test('stocktake: scan marks rolls, report lists missing/extras, close locks', {
     assert.deepEqual((await call('GET', `/api/stocktake/${id}/report?availableOnly=true&season=WINTER`)).json().data, frozen, 'الجرد المغلق لا يُحسب من مخزون اليوم');
     assert.equal((await call('POST', `/api/stocktake/${id}/scan`, { barcodes: ['0003003'] })).statusCode, 409);
     assert.equal((await q("SELECT count(*)::int AS n FROM fabric_rolls WHERE company_id=$1 AND status='AVAILABLE'", [co]))[0].n, 4, 'الجرد لا يغيّر المخزون');
-    setPoolOverrideForTests(null);
+
+    // جرد كبير: كل النواقص تصل كاملة قبل الإغلاق وبعده، لا أول 5000 منها
+    const big = randomUUID();
+    await q("INSERT INTO warehouses(id,company_id,code,name) VALUES ($1,$2,'W3','الكبير')", [big, co]);
+    await q("INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,status) SELECT $1,'B'||lpad(n::text,6,'0'),$2,$3,10,'AVAILABLE' FROM generate_series(1,5200) n", [co, it, big]);
+    const bigRes = await call('POST', '/api/stocktake', { warehouseId: big });
+    assert.equal(bigRes.statusCode, 201, bigRes.body);
+    const bigId = bigRes.json().data.id as string;
+    assert.equal((await call('GET', `/api/stocktake/${bigId}/report`)).json().data.missing.length, 5200);
+    assert.equal((await call('POST', `/api/stocktake/${bigId}/close`)).statusCode, 200);
+    const bigReport = (await call('GET', `/api/stocktake/${bigId}/report`)).json().data;
+    assert.deepEqual([bigReport.missing.length, bigReport.session.missing], [5200, 5200]);
   } finally {
+    setPoolOverrideForTests(null);
     await db.query('ROLLBACK').catch(() => undefined);
     await db.end();
   }

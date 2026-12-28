@@ -132,7 +132,7 @@ const TransferDrawer = ({ id, onClose, onChanged, onCancel }: {
             </p>
             {detail.notes && <p className="break-words text-sm">{detail.notes}</p>}
           </div>
-          {unavailable.length > 0 && <p role="alert" data-testid="transfer-blocked" className="mt-3 rounded-lg bg-rose-50 px-3 py-2.5 text-sm font-bold text-rose-800">{t('detail.blocked', { n: unavailable.length })}</p>}
+          {unavailable.length > 0 && <p role="alert" data-testid="transfer-blocked" className="mt-3 rounded-lg bg-rose-50 px-3 py-2.5 text-sm font-bold text-rose-800">{t('detail.blocked', { n: unavailable.length })} <bdi dir="ltr" className="block font-semibold">{unavailable.slice(0, 10).map((r) => r.barcode).join(', ')}{unavailable.length > 10 && ' …'}</bdi></p>}
           <ul className="mt-2 divide-y divide-[#E5E3EB]">
             {groups.map((group) => {
               const first = pick(group[0]);

@@ -33,8 +33,9 @@ export type QuantityBasis = 'sale' | 'entry';
 /** حالات لها نص في `rollEntry`؛ غيرها يظهر «غير متاح». */
 const STATUS_REASONS = ['SOLD', 'INACTIVE', 'DAMAGED', 'TRANSFERRED', 'AT_EXTERNAL_JOB', 'RESERVED'];
 
-/** سبب عدم توفر توب حالته ليست «متاح». `t` من نصوص `rollEntry`. */
+/** سبب عدم توفر توب حالته ليست «متاح» أو محجوز للفحص. `t` من نصوص `rollEntry`. */
 export const unavailableReason = (roll: FabricRollDto, t: (key: string, options?: Record<string, unknown>) => string): string => {
+  if (roll.quality_hold) return t('qualityHold');
   if (roll.reservation_no) return t('reservedBy', { no: roll.reservation_no });
   return STATUS_REASONS.includes(roll.status) ? t(`status_${roll.status}`) : t('unavailable');
 };

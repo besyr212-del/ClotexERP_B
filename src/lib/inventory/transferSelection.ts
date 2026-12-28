@@ -5,6 +5,7 @@ export interface TransferRoll {
   warehouse_id: string;
   location_id: string | null;
   status: string;
+  quality_hold?: boolean;
   length_m: string;
   entry_basis?: 'LENGTH' | 'WEIGHT';
   actual_weight_kg: string | null;
@@ -13,7 +14,7 @@ export interface TransferRoll {
 
 export function eligibleTransferRoll(r: TransferRoll, warehouseId: string, locationId?: string) {
   return r.warehouse_id === warehouseId && (!locationId || r.location_id === locationId)
-    && r.status === 'AVAILABLE' && Number.isFinite(Number(r.length_m)) && Number(r.length_m) > 0;
+    && r.status === 'AVAILABLE' && !r.quality_hold && Number.isFinite(Number(r.length_m)) && Number(r.length_m) > 0;
 }
 
 export function groupTransferRolls<T extends TransferRoll>(rolls: T[]): T[][] {

@@ -145,7 +145,7 @@ const Form = ({ detail, preset, customers, warehouses }: {
   /** سبب رفض التوب، أو نص فارغ إن كان صالحاً. الخادم يعيد الفحص نفسه عند الحفظ. */
   const refusal = (roll: FabricRollDto): string => {
     if (original.has(roll.id)) return '';
-    if (roll.status !== 'AVAILABLE') {
+    if (roll.status !== 'AVAILABLE' || roll.quality_hold) {
       return unavailableReason(roll, tRolls);
     }
     if (warehouseId && roll.warehouse_id !== warehouseId) return tRolls('otherWarehouse', { name: roll.warehouse_name ?? '' });

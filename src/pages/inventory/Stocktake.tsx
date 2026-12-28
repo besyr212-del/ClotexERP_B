@@ -281,8 +281,9 @@ export const StocktakeDetailPage = () => {
         [t('x_title', { tab: t(`tab_${key}`) })],
         [t('colNo'), s.sessionNo, t('colWarehouse'), s.warehouseName ?? ''],
         [t('x_opened'), s.createdAt ? fmtDateTime(s.createdAt) : '', t('x_closed'), s.closedAt ? fmtDateTime(s.closedAt) : t('x_open')],
-        [t('x_rolls'), count, ...(rows ? [t('x_meters'), Math.round(sum.meters * 1000) / 1000, t('x_kg'), Math.round(sum.kg * 1000) / 1000] : [])],
-        [],
+        [t('x_rolls'), Math.max(count, Number(s[key]) || 0), ...(rows ? [t('x_meters'), Math.round(sum.meters * 1000) / 1000, t('x_kg'), Math.round(sum.kg * 1000) / 1000] : [])],
+        // جرد أُغلق قبل رفع حد الـ5000: لقطته ناقصة الصفوف، فيُذكر ذلك
+        (Number(s[key]) || 0) > count ? [t('limited', { shown: count, total: s[key] })] : [],
       ];
     };
     const rollSheet = (key: Tab, rows: StocktakeRollRow[]) => XLSX.utils.aoa_to_sheet([

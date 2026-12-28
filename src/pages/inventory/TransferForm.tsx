@@ -87,7 +87,7 @@ export const TransferForm = () => {
 
   /** سبب رفض التوب، أو نص فارغ إن كان صالحاً. الخادم يعيد الفحص نفسه عند الحفظ والتأكيد. */
   const refusal = (roll: FabricRollDto): string => {
-    if (roll.status !== 'AVAILABLE') return unavailableReason(roll, tRolls);
+    if (roll.status !== 'AVAILABLE' || roll.quality_hold) return unavailableReason(roll, tRolls);
     if (!(Number(roll.length_m) > 0)) return t('refusal.noQuantity');
     const { warehouseId, locationId } = fromRef.current;
     if (warehouseId ? roll.warehouse_id !== warehouseId : !warehouses.some((w) => w.id === roll.warehouse_id)) return tRolls('otherWarehouse', { name: roll.warehouse_name ?? '' });

@@ -66,6 +66,8 @@ export interface FabricRollDto {
   /** محجوز ضمن «حجز بضاعة» (إدارة الحجوزات): رقم الحجز والعميل والأوردر. */
   reservation_id?: string | null;
   reservation_no?: string | null;
+  /** محجوز للفحص: لا يُباع ولا يُحجز ولا يُنقل. */
+  quality_hold?: boolean;
   reservation_customer_name?: string | null;
   reservation_order_no?: string | null;
   /** الكمية المحجوزة فعلياً (م أو كغ بحسب وحدة التوب): كامل التوب أو جزء بند المسودة؛ 0 لغير المحجوز. */

@@ -160,7 +160,7 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
       `SELECT ${rollSql} FROM fabric_rolls fr ${joins}
         WHERE fr.company_id = $1 AND fr.warehouse_id = $2 AND fr.status IN ${OPEN_STATUSES}${fr}${av}
           AND NOT EXISTS (SELECT 1 FROM stocktake_scans x WHERE x.session_id = $3 AND x.roll_id = fr.id)
-        ORDER BY fi.name, fr.barcode LIMIT 5000`,
+        ORDER BY fi.name, fr.barcode`,
       [companyId, s.warehouse_id, s.id],
     );
     const extras = await getPool().query(
@@ -172,7 +172,7 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     );
     const counted = await getPool().query(
       `SELECT ${rollSql}, x.scanned_at FROM stocktake_scans x JOIN fabric_rolls fr ON fr.id = x.roll_id ${joins}
-        WHERE x.session_id = $1 AND x.result = 'COUNTED'${fr}${av} ORDER BY x.scanned_at DESC LIMIT 5000`,
+        WHERE x.session_id = $1 AND x.result = 'COUNTED'${fr}${av} ORDER BY x.scanned_at DESC`,
       [s.id],
     );
     return { session: shape(s, await counts(companyId, s, cls)), missing: missing.rows, extras: extras.rows, counted: counted.rows };
@@ -213,7 +213,7 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
         WHERE fr.company_id = $1 AND fr.warehouse_id = $3 AND fr.created_at <= $2::timestamptz
           AND fr.status IN ${OPEN_STATUSES}
           AND NOT EXISTS (SELECT 1 FROM stocktake_scans x WHERE x.session_id = $4 AND x.roll_id = fr.id)
-        ORDER BY fi.name, fr.barcode LIMIT 5000`,
+        ORDER BY fi.name, fr.barcode`,
       [companyId, cutoff, s.warehouse_id, s.id],
     );
     const extras = await getPool().query(
@@ -225,7 +225,7 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     );
     const counted = await getPool().query(
       `SELECT ${rollSql}, x.scanned_at FROM stocktake_scans x JOIN fabric_rolls fr ON fr.id = x.roll_id ${joins}
-        WHERE x.session_id = $3 AND x.result = 'COUNTED' ORDER BY x.scanned_at DESC LIMIT 5000`,
+        WHERE x.session_id = $3 AND x.result = 'COUNTED' ORDER BY x.scanned_at DESC`,
       [companyId, cutoff, s.id],
     );
     const snapshot = {

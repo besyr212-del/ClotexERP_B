@@ -118,7 +118,7 @@ export const ExternalJobProcessingNew = () => {
 
   /** سبب رفض التوب بين أتواب `list`، أو نص فارغ إن كان صالحاً. */
   const refusalIn = (list: SentRoll[], roll: FabricRollDto): string => {
-    if (roll.status !== 'AVAILABLE' && !(previousJobId && roll.status === 'DAMAGED')) {
+    if (roll.quality_hold || (roll.status !== 'AVAILABLE' && !(previousJobId && roll.status === 'DAMAGED'))) {
       return unavailableReason(roll, tRolls);
     }
     const from = chosenWarehouseId || list[0]?.warehouseId;

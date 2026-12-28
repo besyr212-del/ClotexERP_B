@@ -12,6 +12,7 @@ test('eligibility respects source/location, positive length, and excludes all un
   assert.equal(eligibleTransferRoll(roll('x'), 'other'), false);
   assert.equal(eligibleTransferRoll(roll('x'), 'source', 'other'), false);
   assert.equal(eligibleTransferRoll(roll('x', { length_m: '0' }), 'source'), false);
+  assert.equal(eligibleTransferRoll(roll('x', { quality_hold: true }), 'source'), false);
   assert.equal(eligibleTransferRoll(roll('x'), 'source', 'shelf'), true);
 });
 
