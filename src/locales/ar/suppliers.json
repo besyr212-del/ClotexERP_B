@@ -78,5 +78,8 @@
   "list.disable": "تعطيل المورد",
   "list.enable": "تفعيل المورد",
   "list.more": "المزيد",
-  "list.discard": "إغلاق دون حفظ التعديلات؟"
+  "list.discard": "إغلاق دون حفظ التعديلات؟",
+  "list.shownTotals": "نتيجة التصفية ({{count}})",
+  "list.noBalances": "لا أرصدة مفتوحة",
+  "list.grandTotal": "إجمالي كل الموردين"
 }

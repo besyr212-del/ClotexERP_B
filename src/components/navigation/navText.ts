@@ -37,7 +37,7 @@ const TR: Record<string, string> = {
   'العملاء': 'Müşteriler', 'دليل العملاء وبيانات التواصل': 'Müşteri rehberi ve iletişim',
   'أرصدة العملاء': 'Müşteri bakiyeleri', 'ملخص المديونيات والمبالغ الدائنة': 'Borç ve alacak özeti',
   'كشف حساب عميل': 'Müşteri ekstresi', 'الحركات والرصيد التراكمي والتصدير': 'Hareketler, yürüyen bakiye ve dışa aktarma',
-  'سجل تعديلات العملاء': 'Müşteri değişiklik kaydı', 'تتبع تغييرات البيانات': 'Veri değişikliklerini izleme',
+  'سجل العملاء': 'Müşteri geçmişi', 'سجل الموردين': 'Tedarikçi geçmişi', 'تتبع تغييرات البيانات': 'Veri değişikliklerini izleme',
   // المشتريات والمصنعية
   'فواتير الشراء': 'Alış faturaları', 'متابعة واعتماد فواتير الموردين': 'Tedarikçi faturalarını izleme ve onay',
   'فاتورة شراء جديدة': 'Yeni alış faturası', 'تسجيل فاتورة شراء بالعملة المعتمدة': 'Onaylı para biriminde alış kaydı',

@@ -125,7 +125,7 @@ export const NAV_CATALOG_GROUPS: NavCatalogGroup[] = [
       { to: '/customers', labelAr: 'العملاء', descAr: 'دليل العملاء وبيانات التواصل', iconKey: 'users' },
       { to: '/customers/balances', labelAr: 'أرصدة العملاء', descAr: 'ملخص المديونيات والمبالغ الدائنة', iconKey: 'users', financeScope: 'customers' },
       { to: '/customers/statement', labelAr: 'كشف حساب عميل', descAr: 'الحركات والرصيد التراكمي والتصدير', iconKey: 'users', financeScope: 'customers' },
-      { to: '/customers/log', labelAr: 'سجل تعديلات العملاء', descAr: 'تتبع تغييرات البيانات', iconKey: 'book' },
+      { to: '/customers/log', labelAr: 'سجل العملاء', descAr: 'تتبع تغييرات البيانات', iconKey: 'book' },
     ],
   },
   {
@@ -150,6 +150,7 @@ export const NAV_CATALOG_GROUPS: NavCatalogGroup[] = [
       { to: '/suppliers', labelAr: 'الموردون', descAr: 'دليل الموردين والمصانع', iconKey: 'trending' },
       { to: '/suppliers/balances', labelAr: 'أرصدة الموردين', descAr: 'المستحقات والدفعات المقدمة', iconKey: 'trending', financeScope: 'suppliers' },
       { to: '/suppliers/statement', labelAr: 'كشف حساب مورد', descAr: 'الحركات التفصيلية والتسويات', iconKey: 'trending', financeScope: 'suppliers' },
+      { to: '/suppliers/log', labelAr: 'سجل الموردين', descAr: 'تتبع تغييرات البيانات', iconKey: 'book' },
     ],
   },
   {

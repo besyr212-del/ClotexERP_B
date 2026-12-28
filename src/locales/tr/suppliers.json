@@ -78,5 +78,8 @@
   "list.disable": "Tedarikçiyi durdur",
   "list.enable": "Tedarikçiyi etkinleştir",
   "list.more": "Diğer",
-  "list.discard": "Değişiklikler kaydedilmeden kapatılsın mı?"
+  "list.discard": "Değişiklikler kaydedilmeden kapatılsın mı?",
+  "list.shownTotals": "Filtre sonucu ({{count}})",
+  "list.noBalances": "Açık bakiye yok",
+  "list.grandTotal": "Tüm tedarikçilerin toplamı"
 }

@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom';
+import { formatMoney2 } from '../lib/statements/moneyRound';
 import { useLiveRefresh } from '../lib/liveSync';
 import { listUnlinkedSuppliers } from '../lib/api/externalMfgApi';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useMemo, useCallback, useEffect, useRef, useState } from 'react';
 import { useScreenPage } from '../lib/navState';
 /** يبقى آخر نص بحث حياً عبر الملاحة (عند الرجوع من كشف حساب مورد) بدون إعادة كتابته. */
 let lastSuppliersSearchTerm = '';
@@ -82,8 +83,9 @@ export const Suppliers = () => {
   const [catsOpen, setCatsOpen] = useState(false);
   const [balances, setBalances] = useState<Record<string, PartyBalanceRow>>({});
   const [balTotals, setBalTotals] = useState<PartyBalancesResult['totals']>([]);
-  /** الترتيب بالرصيد والتصفية بالتصنيف يحتاجان كل الموردين، لا صفحة واحدة منهم. */
-  const wholeList = sortMode !== 'name' || Boolean(catFilter);
+  const filtered = Boolean(search.trim() || catFilter) || statusFilter !== 'all';
+  /** الترتيب بالرصيد وملخص نتائج التصفية يحتاجان كل الموردين المطابقين، لا صفحة واحدة منهم. */
+  const wholeList = sortMode !== 'name' || filtered;
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<ApiSupplier | null>(null);
@@ -164,7 +166,18 @@ export const Suppliers = () => {
   const sortedAll = sortMode === 'name' ? suppliers : suppliers.slice().sort((a, b) => sortMode === 'balDesc' ? sortKey(b.id) - sortKey(a.id) : sortKey(a.id) - sortKey(b.id));
   const catOptions = Array.from(new Map(Object.values(meta).flatMap((m) => m.categories ?? []).map((c) => [c.id, c.name])).entries());
   const inCategory = (x: ApiSupplier) => !catFilter || (meta[x.id]?.categories ?? []).some((c) => c.id === catFilter);
-  const displayed = sortedAll.filter(inCategory);
+  const displayed = catFilter ? sortedAll.filter(inCategory) : sortedAll;
+  /** ملخص الموردين الظاهرين بنتيجة البحث؛ إجمالي الكل يبقى منفصلاً. */
+  const shownTotals = useMemo(() => {
+    const byCurrency = new Map<string, { currency: string; weOwe: number; owedToUs: number }>();
+    for (const supplier of displayed) for (const c of balances[supplier.id]?.currencies ?? []) {
+      if (c.side === 'ZERO') continue;
+      const sum = byCurrency.get(c.currency) ?? { currency: c.currency, weOwe: 0, owedToUs: 0 };
+      sum[c.side === 'WE_OWE' ? 'weOwe' : 'owedToUs'] += Math.abs(c.balance);
+      byCurrency.set(c.currency, sum);
+    }
+    return [...byCurrency.values()].sort((a, b) => a.currency.localeCompare(b.currency));
+  }, [displayed, balances]);
   const toggleSel = (id: string) => setSelected((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const allSelected = displayed.length > 0 && displayed.every((x) => selected.has(x.id));
   const balancesOf = (id: string) => (balances[id]?.currencies ?? []).filter((c) => c.side !== 'ZERO').map((c) => ({
@@ -266,13 +279,20 @@ export const Suppliers = () => {
         </div>
         {canFin && balTotals.length > 0 && (
           <div className="flex flex-wrap gap-x-6 gap-y-2 border-b border-[#E5E3EB] bg-[#F8F8FA] px-3.5 py-2.5 text-[13px]" data-testid="suppliers-totals">
-            {balTotals.map((tt) => (
+            {filtered && <b className="self-center text-[#242333]">{t('list.shownTotals', { count: displayed.length })}</b>}
+            {filtered && !loading && !shownTotals.length && <span className="text-[#68657A]">{t('list.noBalances')}</span>}
+            {(filtered ? shownTotals : balTotals).map((tt) => (
               <span key={tt.currency} className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
                 <b className="text-[#54349A]">{tt.currency}</b>
                 <span className="text-[#68657A]">{t('list.weOwe')} <b dir="ltr" className="text-[17px] text-[#242333]">{tt.weOwe.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>
                 <span className="text-[#68657A]">{t('list.owedToUs')} <b dir="ltr" className="text-[17px] text-[#242333]">{tt.owedToUs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>
               </span>
             ))}
+            {filtered && (
+              <span className="basis-full text-xs text-[#68657A]" data-testid="suppliers-grand-total">
+                {t('list.grandTotal')}: {balTotals.map((tt) => `${tt.currency} — ${t('list.weOwe')} ${formatMoney2(tt.weOwe)} · ${t('list.owedToUs')} ${formatMoney2(tt.owedToUs)}`).join(' | ')}
+              </span>
+            )}
           </div>
         )}
         {selected.size > 0 && (

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { auditActivityLabel, auditAmountChange, auditShortNote, auditStatusLabel } from '../../lib/parties/auditLabels';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -114,6 +115,24 @@ function moneyText(n: number | null): string {
     maximumFractionDigits: 2,
   });
 }
+
+/** وصف مختصر: أثر العملية على القيمة ثم ملاحظتها. الوصف الكامل بالتلميح وبنافذة التفاصيل. */
+const AuditNote = ({ row }: { row: PartyAuditLogRow }) => {
+  const { t } = useTranslation('partiesLog');
+  const change = auditAmountChange(row);
+  const note = [auditShortNote(row), row.reason && `${t('modal.reason')}: ${row.reason}`].filter(Boolean).join(' · ');
+  return (
+    <div className="text-xs leading-relaxed text-slate-700" title={row.description} data-testid="audit-note">
+      {change && (
+        <div className="whitespace-nowrap font-bold" dir="ltr">
+          {moneyText(change.before)} → {moneyText(change.after)}{' '}
+          <span className={change.delta > 0 ? 'text-emerald-700' : 'text-rose-700'}>({change.delta > 0 ? '+' : ''}{moneyText(change.delta)})</span>
+        </div>
+      )}
+      {note ? <div className="line-clamp-2 break-words">{note}</div> : !change && <span className="text-slate-400">—</span>}
+    </div>
+  );
+};
 
 function renderAuditAmountBadge(
   r: PartyAuditLogRow,
@@ -328,7 +347,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
         }
       }
     } catch (e) {
-      setError(e instanceof ApiRequestError ? e.message : 'تعذر تحميل سجل الرقابة والتدقيق');
+      setError(e instanceof ApiRequestError ? e.message : t('errors.load'));
     } finally {
       setLoading(false);
     }
@@ -399,7 +418,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
     if (debouncedSearch) {
       chips.push({
         key: 'search',
-        label: 'بحث',
+        label: t('chips.search'),
         value: debouncedSearch,
         onClear: () => {
           setSearchInput('');
@@ -411,7 +430,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
     if (period !== 'all' && period !== 'custom') {
       chips.push({
         key: 'period',
-        label: 'الفترة',
+        label: t('chips.period'),
         value: t(`filters.${period}`),
         onClear: () => {
           setPeriod('all');
@@ -422,7 +441,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
     if (dateFrom || dateTo) {
       chips.push({
         key: 'date',
-        label: 'التاريخ',
+        label: t('chips.date'),
         value: `${dateFrom || '...'} → ${dateTo || '...'}`,
         onClear: () => {
           setDateFrom('');
@@ -477,7 +496,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
       chips.push({
         key: 'categoryGroup',
         label: t('filters.categoryGroup'),
-        value: categoryGroup === 'FINANCIAL' ? 'مالية' : 'إدارية',
+        value: t(categoryGroup === 'FINANCIAL' ? 'categoryFinancial' : 'categoryAdmin'),
         onClear: () => {
           setCategoryGroup('');
           setPage(1);
@@ -489,7 +508,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
       chips.push({
         key: 'activityType',
         label: t('filters.activityType'),
-        value: tp?.labelAr ?? activityType,
+        value: tp ? auditActivityLabel(tp.code, tp.labelAr) : activityType,
         onClear: () => {
           setActivityType('');
           setPage(1);
@@ -501,7 +520,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
       chips.push({
         key: 'status',
         label: t('filters.status'),
-        value: st?.labelAr ?? status,
+        value: st ? auditStatusLabel(st.code, st.labelAr) : status,
         onClear: () => {
           setStatus('');
           setPage(1);
@@ -522,7 +541,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
     if (canSeeCost && (amountMin || amountMax)) {
       chips.push({
         key: 'amountRange',
-        label: 'المبلغ',
+        label: t('table.amount'),
         value: `${amountMin || '0'} - ${amountMax || '∞'}`,
         onClear: () => {
           setAmountMin('');
@@ -633,7 +652,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
       setPrintHtml(html);
       setPrintOpen(true);
     } catch (e) {
-      toast.error(e instanceof ApiRequestError ? e.message : 'تعذر تجهيز معاينة الطباعة');
+      toast.error(e instanceof ApiRequestError ? e.message : t('errors.print'));
     } finally {
       setPrintBusy(false);
     }
@@ -654,9 +673,9 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
       });
       const prefix = side === 'customers' ? 'customers-audit-log' : 'suppliers-audit-log';
       await exportPrintHtmlToPdf(html, prefix, resolveDocumentPdfOptions(html, { orientation: 'landscape', pageSize: 'A4' }));
-      toast.success('تم تصدير ملف PDF بنجاح');
+      toast.success(t('pdfDone'));
     } catch (e) {
-      toast.error(e instanceof ApiRequestError ? e.message : 'تعذر تصدير ملف PDF');
+      toast.error(e instanceof ApiRequestError ? e.message : t('errors.pdf'));
     } finally {
       setPdfBusy(false);
     }
@@ -696,20 +715,20 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
         r.partyDeleted ? `${r.partyName} (${t('table.deletedTag')})` : r.partyName,
         r.partyCode || '',
         ...(side === 'customers' ? [r.salesRepName || ''] : []),
-        r.activityLabelAr,
-        r.categoryLabelAr,
+        auditActivityLabel(r.activityType, r.activityLabelAr),
+        t(r.categoryGroup === 'FINANCIAL' ? 'categoryFinancial' : 'categoryAdmin'),
         r.referenceNo || '',
         ...(res.canSeeCost ? [amountCell, r.currencyCode || '', r.financialDelta] : []),
         r.actorName || t('table.systemActor'),
         r.approverName || '',
-        r.statusLabelAr,
+        auditStatusLabel(r.status, r.statusLabelAr),
         r.description,
         safeReason,
       ]);
     }
     const prefix = side === 'customers' ? 'customers-audit-log' : 'suppliers-audit-log';
     exportRowsToExcel(sheetRows, `${prefix}-${todayYmd()}.xlsx`, 'AuditLog');
-    toast.success(`تم تصدير ${res.rows.length} سجل إلى Excel`);
+    toast.success(t('excelDone', { count: res.rows.length }));
   };
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -786,7 +805,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
             </span>
             <span className="inline-flex items-center gap-1 rounded-full border border-[#4C3890]/25 bg-[#f6f3fc] px-2.5 py-0.5 text-[11px] font-bold text-[#4C3890]">
               <Users className="h-3 w-3" />
-              {total} سجل
+              {t('recordCount', { count: total })}
             </span>
             {!canSeeCost && (
               <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
@@ -798,7 +817,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
         }
         actions={
           <>
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label="نمط العرض">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label={t('view.mode')}>
               <button
                 type="button"
                 data-testid="audit-view-cards"
@@ -958,7 +977,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                 type="button"
                 onClick={() => setSearchInput('')}
                 className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                aria-label="مسح البحث"
+                aria-label={t('clearSearch')}
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -1141,7 +1160,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                 <option value="">{t('filters.allTypes')}</option>
                 {options.activityTypes.map((tp) => (
                   <option key={tp.code} value={tp.code}>
-                    {tp.labelAr} ({tp.count})
+                    {auditActivityLabel(tp.code, tp.labelAr)} ({tp.count})
                   </option>
                 ))}
               </select>
@@ -1161,7 +1180,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                 <option value="">{t('filters.allStatuses')}</option>
                 {options.statuses.map((st) => (
                   <option key={st.code} value={st.code}>
-                    {st.labelAr} ({st.count})
+                    {auditStatusLabel(st.code, st.labelAr)} ({st.count})
                   </option>
                 ))}
               </select>
@@ -1280,7 +1299,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                       {fmtDateTime(r.eventAt)}
                     </span>
                     <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ${statusBadgeClass(r.status)}`}>
-                      {r.statusLabelAr}
+                      {auditStatusLabel(r.status, r.statusLabelAr)}
                     </span>
                   </div>
                   <RowActionsMenu
@@ -1325,7 +1344,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
 
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   <span className="rounded-lg bg-[#4C3890]/10 px-2 py-0.5 text-[11px] font-bold text-[#4C3890]">
-                    {r.activityLabelAr}
+                    {auditActivityLabel(r.activityType, r.activityLabelAr)}
                   </span>
                   {r.referenceNo && (
                     <span className="rounded-lg bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
@@ -1334,7 +1353,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                   )}
                 </div>
 
-                <p className="text-xs leading-relaxed text-slate-700">{r.description}</p>
+                <AuditNote row={r} />
 
                 <div className="flex items-center justify-between border-t border-slate-100 pt-2 text-xs text-slate-500">
                   <span>{r.actorName || t('table.systemActor')}</span>
@@ -1453,7 +1472,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                                 : 'bg-slate-100 text-slate-700'
                             }`}
                           >
-                            {r.activityLabelAr}
+                            {auditActivityLabel(r.activityType, r.activityLabelAr)}
                           </span>
                         </td>
                       )}
@@ -1475,7 +1494,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                       {hasCol('actor') && (
                         <td className="whitespace-nowrap px-3 py-2 text-xs">
                           <div className="font-semibold text-slate-800">{r.actorName || t('table.systemActor')}</div>
-                          {r.approverName && (
+                          {r.approverName && r.approverName !== r.actorName && (
                             <div className="inline-flex items-center gap-0.5 text-[10px] text-emerald-700">
                               <CheckCircle2 className="h-3 w-3" />
                               {r.approverName}
@@ -1488,20 +1507,13 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                           <span
                             className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${statusBadgeClass(r.status)}`}
                           >
-                            {r.statusLabelAr}
+                            {auditStatusLabel(r.status, r.statusLabelAr)}
                           </span>
                         </td>
                       )}
                       {hasCol('description') && (
                         <td className="max-w-xs px-3 py-2 text-xs text-slate-700">
-                          <div className="line-clamp-2" title={r.description}>
-                            {r.description}
-                          </div>
-                          {r.reason && (
-                            <div className="mt-0.5 truncate text-[11px] text-slate-500" title={r.reason}>
-                              {t('modal.reason')}: {r.reason}
-                            </div>
-                          )}
+                          <AuditNote row={r} />
                         </td>
                       )}
                     </tr>

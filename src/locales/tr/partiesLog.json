@@ -75,7 +75,8 @@
     "resetColumns": "Varsayılana Dön",
     "columnsTitle": "Görünür Sütunlar",
     "infoTitle": "Denetim Göstergeleri ve İlkeler",
-    "infoBody": "Bu ekran tüm işlemleri salt okunur olarak kaydeder. 'İptaller' göstergesi yalnızca gerçek iptal ve hükümsüz kılma işlemlerini kapsar (iade oluşturma/onaylama veya karşılıksız/iade çek hareketlerini içermez); 'İadeler' göstergesi ise iade oluşturma, düzenleme ve onaylama işlemlerini bağımsız olarak listeler. Alt kategori kartları 'Finansal İşlemler' veya 'Düzenlemeler' ile kesişebilir ve tüm salt idari olayları kapsamaz; bu nedenle kart toplamları 'Toplam İşlem'e eşit olmak zorunda değildir. Fiyat girilmemiş taslaklar sıfır tutarlı onaylı fatura gibi gösterilmez ve 'Fiyat Bekliyor' durumuyla ayrılır."
+    "infoBody": "Bu ekran tüm işlemleri salt okunur olarak kaydeder. 'İptaller' göstergesi yalnızca gerçek iptal ve hükümsüz kılma işlemlerini kapsar (iade oluşturma/onaylama veya karşılıksız/iade çek hareketlerini içermez); 'İadeler' göstergesi ise iade oluşturma, düzenleme ve onaylama işlemlerini bağımsız olarak listeler. Alt kategori kartları 'Finansal İşlemler' veya 'Düzenlemeler' ile kesişebilir ve tüm salt idari olayları kapsamaz; bu nedenle kart toplamları 'Toplam İşlem'e eşit olmak zorunda değildir. Fiyat girilmemiş taslaklar sıfır tutarlı onaylı fatura gibi gösterilmez ve 'Fiyat Bekliyor' durumuyla ayrılır.",
+    "mode": "Görünüm"
   },
   "table": {
     "dateTime": "Tarih ve Saat",
@@ -129,5 +130,21 @@
     "afterCol": "Yeni Değer",
     "noStructuredDiff": "Bu işlem için ek alan değişikliği bulunmuyor.",
     "noDocLinkPermission": "Kaynak belge ekranını doğrudan açma yetkiniz yok."
+  },
+  "categoryFinancial": "Mali",
+  "categoryAdmin": "İdari",
+  "recordCount": "{{count}} kayıt",
+  "clearSearch": "Aramayı temizle",
+  "pdfDone": "PDF dosyası hazır",
+  "excelDone": "{{count}} kayıt Excel’e aktarıldı",
+  "errors": {
+    "load": "Kayıtlar yüklenemedi",
+    "print": "Yazdırma önizlemesi hazırlanamadı",
+    "pdf": "PDF dosyası oluşturulamadı"
+  },
+  "chips": {
+    "search": "Arama",
+    "period": "Dönem",
+    "date": "Tarih"
   }
 }

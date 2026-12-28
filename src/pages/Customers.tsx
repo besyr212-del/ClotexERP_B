@@ -4,6 +4,11 @@ import { exportHtmlToExcel } from '../lib/excelExport';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useScreenPage } from '../lib/navState';
 /** يبقى آخر نص بحث حياً عبر الملاحة (عند الرجوع من كشف حساب عميل) بدون إعادة كتابته. */
+const COLUMNS_KEY = 'clotex.customers.columns';
+const ALL_COLUMNS = ['phone', 'address', 'category', 'locations', 'rep', 'previous', 'orders', 'payments'];
+/** العنوان والمواقع والمندوب موجودة في ملف العميل، فتبدأ مخفية. */
+const DEFAULT_COLUMNS = ['phone', 'category', 'previous', 'orders', 'payments'];
+
 let lastCustomersSearchTerm = '';
 import { useTranslation } from 'react-i18next';
 import i18n from '../i18n/config';
@@ -55,6 +60,8 @@ import { CustomerOrderToleranceField } from '../components/customers/CustomerOrd
 import { CustomerFileModal } from '../components/customers/CustomerFileModal';
 import { RowActionsMenu, type RowActionItem } from '../components/parties/RowActionsMenu';
 import { SalesLineSheet, entryFieldClass, entryLabelClass } from '../components/invoices/SalesEntryLayout';
+import { ColumnCustomizerPopover } from '../components/parties/ColumnCustomizerPopover';
+import { readStoredColumns, storeColumns } from '../lib/storedColumns';
 import { ICON_BUTTON, PRIMARY, SECONDARY, TABLE_HEAD, TABLE_ROW } from '../components/inventory/screenUi';
 
 const CHIP = 'min-h-9 rounded-full border px-3.5 text-[13px] font-bold transition';
@@ -473,6 +480,15 @@ export const Customers = () => {
       .some((value) => String(value).toLowerCase().includes(q));
   });
 
+  const optionalColumns: Array<{ key: string; label: string }> = [
+    { key: 'phone', label: t('list.phone') }, { key: 'address', label: t('list.address') }, { key: 'category', label: t('list.category') },
+    { key: 'locations', label: t('list.locations') }, { key: 'rep', label: t('list.rep') },
+    ...(canFin ? [{ key: 'previous', label: t('list.previous') }, { key: 'orders', label: t('list.orders') }, { key: 'payments', label: t('list.payments') }] : []),
+  ];
+  const [columnKeys, setColumnKeys] = useState(() => readStoredColumns(COLUMNS_KEY, ALL_COLUMNS, DEFAULT_COLUMNS));
+  const visibleColumns = new Set(columnKeys);
+  const chooseColumns = (keys: string[] | null) => { storeColumns(COLUMNS_KEY, keys); setColumnKeys(keys ?? DEFAULT_COLUMNS); };
+
   const toggleCatFilter = (id: string) => {
     setCatFilter((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
     setPage(1);
@@ -851,6 +867,9 @@ export const Customers = () => {
               </label>
             )}
             <span className="ms-auto text-[13px] font-bold text-[#68657A]" data-testid="customers-total">{t('list.count', { count: total })}</span>
+            <span className="hidden md:inline-flex">
+              <ColumnCustomizerPopover columns={optionalColumns} visibleKeys={columnKeys} onChange={chooseColumns} onReset={() => chooseColumns(null)} testId="customers-columns" />
+            </span>
           </div>
 
           {canFin && financeTotals && financeTotals.length > 0 && (
@@ -889,14 +908,14 @@ export const Customers = () => {
                   {telegramSelectionMode && <th>{t('table.colSelect')}</th>}
                   <th>{t('table.colCode')}</th>
                   <th>{t('table.colName')}</th>
-                  <th>{t('list.phone')}</th>
-                  <th>{t('list.address')}</th>
-                  <th>{t('list.category')}</th>
-                  <th>{t('list.locations')}</th>
-                  <th>{t('list.rep')}</th>
-                  {canFin && <th>{t('list.previous')}</th>}
-                  {canFin && <th>{t('list.orders')}</th>}
-                  {canFin && <th>{t('list.payments')}</th>}
+                  {visibleColumns.has('phone') && <th>{t('list.phone')}</th>}
+                  {visibleColumns.has('address') && <th>{t('list.address')}</th>}
+                  {visibleColumns.has('category') && <th>{t('list.category')}</th>}
+                  {visibleColumns.has('locations') && <th>{t('list.locations')}</th>}
+                  {visibleColumns.has('rep') && <th>{t('list.rep')}</th>}
+                  {canFin && visibleColumns.has('previous') && <th>{t('list.previous')}</th>}
+                  {canFin && visibleColumns.has('orders') && <th>{t('list.orders')}</th>}
+                  {canFin && visibleColumns.has('payments') && <th>{t('list.payments')}</th>}
                   {canFin && <th>{t('list.remaining')}</th>}
                   <th>{t('table.colActions')}</th>
                 </tr>
@@ -920,16 +939,16 @@ export const Customers = () => {
                       <button type="button" onClick={() => setFileTarget(c)} className="text-start font-bold text-[#242333] hover:text-[#54349A] hover:underline"><bdi>{c.name}</bdi></button>
                       {c.notes && <div className="max-w-[200px] truncate text-xs text-[#68657A]" title={c.notes}>{c.notes}</div>}
                     </td>
-                    <td>
+                    {visibleColumns.has('phone') && <td>
                       <div className="flex items-center gap-1.5"><span dir="ltr" className="text-[13px]">{c.phone || '—'}</span><WhatsAppButton phone={c.phone} compact /></div>
-                    </td>
-                    <td className="max-w-[180px] text-[13px] text-[#68657A]"><span className="line-clamp-2" title={c.address}>{c.address || '—'}</span></td>
-                    <td>{categoryBadges(c)}</td>
-                    <td><PartyLocations kind="customers" partyId={c.id} initialCount={partyMeta[c.id]?.locationCount ?? 0} canEdit={editDirect} onChanged={loadPartyMeta} /></td>
-                    <td className="text-[13px] text-[#68657A]">{c.sales_rep_name || '—'}</td>
-                    {canFin && <td className="text-[13px]">{financeCol(c, 'previousBalance')}</td>}
-                    {canFin && <td className="text-[13px]">{financeCol(c, 'ordersValue')}</td>}
-                    {canFin && <td className="text-[13px]">{financeCol(c, 'payments')}</td>}
+                    </td>}
+                    {visibleColumns.has('address') && <td className="max-w-[180px] text-[13px] text-[#68657A]"><span className="line-clamp-2" title={c.address}>{c.address || '—'}</span></td>}
+                    {visibleColumns.has('category') && <td>{categoryBadges(c)}</td>}
+                    {visibleColumns.has('locations') && <td><PartyLocations kind="customers" partyId={c.id} initialCount={partyMeta[c.id]?.locationCount ?? 0} canEdit={editDirect} onChanged={loadPartyMeta} /></td>}
+                    {visibleColumns.has('rep') && <td className="text-[13px] text-[#68657A]">{c.sales_rep_name || '—'}</td>}
+                    {canFin && visibleColumns.has('previous') && <td className="text-[13px]">{financeCol(c, 'previousBalance')}</td>}
+                    {canFin && visibleColumns.has('orders') && <td className="text-[13px]">{financeCol(c, 'ordersValue')}</td>}
+                    {canFin && visibleColumns.has('payments') && <td className="text-[13px]">{financeCol(c, 'payments')}</td>}
                     {canFin && <td className="text-[15px] font-bold">{financeCol(c, 'remaining')}</td>}
                     <td>{rowActions(c)}</td>
                   </tr>

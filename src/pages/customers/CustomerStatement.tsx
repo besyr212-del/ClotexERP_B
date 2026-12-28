@@ -1088,7 +1088,7 @@ const CustomerStatementInner = () => {
                </div>
 
                {accountStatement && !hideFinancialColumns && (
-                 <div className="flex items-center gap-2 text-xs text-slate-600">
+                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
                    <span className="font-bold whitespace-nowrap">{t('statementTable.displayCurrencyLabel')}</span>
                    <select
                      value={displayChoice}

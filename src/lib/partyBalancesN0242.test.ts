@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { SUPPLIER_SCOPE_OPTIONS, summaryCards } from './partyBalancesReportModel';
 import type { PartyBalancesSummary } from './api/partyBalancesApi';
-import { formatAuditDiffValue, translateAuditDiffKey } from '../components/parties/PartyAuditDetailModal';
+import { formatAuditDiffValue, translateAuditDiffKey } from './parties/auditLabels';
 
 const s: PartyBalancesSummary = {
   currency: 'EGP',

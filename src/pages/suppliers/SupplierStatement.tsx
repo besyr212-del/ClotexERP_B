@@ -945,7 +945,7 @@ const SupplierStatementInner = () => {
 
             {!hideFinancialColumns && (
               <>
-                <div className="px-6 pt-4 flex items-center gap-2 text-xs text-slate-600">
+                <div className="px-6 pt-4 flex flex-wrap items-center gap-2 text-xs text-slate-600">
                   <span className="font-bold whitespace-nowrap">{tCustomerStmt('statementTable.displayCurrencyLabel')}</span>
                   <select
                     value={displayChoice}
