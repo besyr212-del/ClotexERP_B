@@ -413,7 +413,9 @@ export const SalesLineSheet = ({ title, onClose, onRemove, onDone = onClose, don
   const { t } = useTranslation('invoices');
   const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    panelRef.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+    const panel = panelRef.current;
+    // بلا حقل يُركَّز عليه يأخذ اللوح نفسه التركيز، كي يعمل Escape ولا يبقى المؤشر على الشاشة خلفه
+    if (panel && !panel.contains(document.activeElement)) (panel.querySelector<HTMLElement>('[data-autofocus]') ?? panel).focus();
   }, []);
   return createPortal(
     <div
@@ -422,12 +424,13 @@ export const SalesLineSheet = ({ title, onClose, onRemove, onDone = onClose, don
     >
       <div
         ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         data-testid={testId}
         onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}
-        className="flex max-h-[92dvh] w-full max-w-lg flex-col rounded-t-xl bg-white shadow-2xl sm:rounded-xl"
+        className="flex max-h-[92dvh] w-full max-w-lg flex-col rounded-t-xl bg-white shadow-2xl outline-none sm:rounded-xl"
       >
         <div className="flex items-center justify-between gap-3 border-b border-[#E5E3EB] px-4 py-2.5">
           <h3 className="min-w-0 break-words text-[17px] font-bold text-[#242333]"><bdi>{title}</bdi></h3>
