@@ -24,5 +24,6 @@
   "open": "Makbuzu aç",
   "print": "Yazdır",
   "dismiss": "Kapat",
-  "order": "Müşteri sipariş no (isteğe bağlı)"
+  "order": "Müşteri sipariş no (isteğe bağlı)",
+  "keptLink": "Bu makbuz şu faturaya bağlı:"
 }

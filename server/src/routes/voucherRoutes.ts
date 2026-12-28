@@ -4,7 +4,7 @@ import { assertFreshVersion } from '../services/realtimeSync.js';
 import { z } from 'zod';
 import {validateCustomerOrderVoucherLink} from '../services/customerOrderVoucherLink.js';
 import { getPool } from '../db/pool.js';
-import { authenticateRequest } from '../middleware/auth.js';
+import { authenticateRequest, canSeeCustomerFinance, canSeeFinance } from '../middleware/auth.js';
 import { assertVoucherUsableAccount } from '../services/glAccountManagementService.js';
 import { insertAuditLog } from '../services/auditLogService.js';
 import { AUDIT_ACTION_LABELS, getAuditTrail } from '../services/auditTrailService.js';
@@ -446,6 +446,8 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
   app.get('/open-invoices', { preHandler: authenticateRequest }, async (req, reply) => {
     const q = z.object({ partyType: z.enum(['CUSTOMER', 'SUPPLIER']), partyId: z.string().uuid() }).safeParse(req.query);
     if (!q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const seesMoney = q.data.partyType === 'CUSTOMER' ? canSeeCustomerFinance(req.user) : canSeeFinance(req.user, 'suppliers');
+    if (!seesMoney) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     return reply.send({ ok: true, data: await listOpenPartyInvoices(getPool(), req.user!.companyId, q.data.partyType, q.data.partyId) });
   });
 

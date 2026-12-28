@@ -66,6 +66,15 @@ test('voucher settles a chosen open invoice: partial, full, over-payment, cheque
     const drafts = async () => Number((await q("SELECT count(*)::int n FROM vouchers WHERE status='DRAFT'"))[0].n);
 
     assert.deepEqual(await open('CUSTOMER', cust), ['SI1 1000 USD', 'SI2 164 USD', 'SI3 500 TRY'], 'من الأقدم، وكل عملة بفاتورتها');
+    // مبالغ الفواتير لمن يرى مالية الطرف فقط
+    const listFor = async (role: string, matrix: string[] | null, type: string, id: string) => {
+      const u = randomUUID();
+      await q('INSERT INTO users(id,company_id,username,password_hash,role,is_active) VALUES ($1,$2,$3,$4,$5,true)', [u, co, `u${u.slice(0, 8)}`, 'x', role]);
+      const other = signAuthToken({ sub: u, companyId: co, username: 'u', role, permissions: [], isPlatformAdmin: false, ...(matrix ? { permMode: 'CUSTOM', permMatrix: matrix } : {}) } as never);
+      return (await app.inject({ method: 'GET', url: `/api/vouchers/open-invoices?partyType=${type}&partyId=${id}`, headers: { authorization: `Bearer ${other}` } })).statusCode;
+    };
+    assert.deepEqual([await listFor('sales', null, 'CUSTOMER', cust), await listFor('sales', null, 'SUPPLIER', sup)], [403, 403]);
+    assert.deepEqual([await listFor('accountant', null, 'CUSTOMER', cust), await listFor('accountant', null, 'SUPPLIER', sup)], [200, 200]);
     const first = await saved(receipt(64, 'SI2'));
     assert.deepEqual(await inv('sales_invoices', 'SI2'), [64, 100, 'partial', null]);
     await call('POST', '/api/vouchers/', receipt(101, 'SI2'), 400);

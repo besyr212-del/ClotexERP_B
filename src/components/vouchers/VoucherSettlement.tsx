@@ -6,6 +6,7 @@ import { getCustomerStatementByCurrency, getSupplierStatementByCurrency } from '
 import { balanceSideLabel } from '../../lib/statements/balanceSide';
 import { balanceAfterVoucher, settlementError } from '../../lib/vouchers/settlement';
 import { canAccessRoute } from '../../lib/permissionNav';
+import { canSeeCustomerFinanceUser, canSeeFinanceUser } from '../../lib/priceAccess';
 import { useLiveRefresh } from '../../lib/liveSync';
 import { usePermissions } from '../../hooks/usePermissions';
 
@@ -22,6 +23,8 @@ export function useVoucherSettlement({ voucherType, partyKind, partyId, currency
   /** القبض يسدّد فاتورة بيع، والصرف يسدّد فاتورة شراء؛ وغير ذلك على الحساب. */
   const linkable = (side === 'customer' && voucherType === 'RECEIPT') || (side === 'supplier' && voucherType === 'PAYMENT');
   const seesBalance = side !== null && Boolean(user) && canAccessRoute(user!, side === 'customer' ? '/customers/statement' : '/suppliers/statement');
+  /** مبالغ الفواتير لمن يرى مالية الطرف فقط؛ غيره يسجّل على الحساب كالمعتاد. */
+  const seesInvoices = linkable && (side === 'customer' ? canSeeCustomerFinanceUser(user) : canSeeFinanceUser(user, 'suppliers'));
   const [balances, setBalances] = useState<Record<string, number> | null>(null);
   const [invoices, setInvoices] = useState<OpenInvoice[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -33,14 +36,14 @@ export function useVoucherSettlement({ voucherType, partyKind, partyId, currency
     const id = ++request.current;
     if (!side || !partyId) return;
     const [inv, st] = await Promise.allSettled([
-      linkable ? listOpenInvoices(side === 'customer' ? 'CUSTOMER' : 'SUPPLIER', partyId) : Promise.resolve([]),
+      seesInvoices ? listOpenInvoices(side === 'customer' ? 'CUSTOMER' : 'SUPPLIER', partyId) : Promise.resolve(null),
       seesBalance ? (side === 'customer' ? getCustomerStatementByCurrency : getSupplierStatementByCurrency)(partyId, { period: 'full' }) : Promise.reject(new Error('no access')),
     ]);
     if (id !== request.current) return;
     setInvoices(inv.status === 'fulfilled' ? inv.value : null);
     setFailed(inv.status === 'rejected');
     setBalances(st.status === 'fulfilled' ? Object.fromEntries(st.value.data.byCurrency.map((e) => [e.currency.toUpperCase(), e.totals.closingBalance])) : null);
-  }, [side, partyId, linkable, seesBalance]);
+  }, [side, partyId, seesInvoices, seesBalance]);
   useEffect(() => { setInvoices(null); setBalances(null); setFailed(false); void load(); return () => { request.current += 1; }; }, [load]);
   useLiveRefresh(['sales', 'purchases', 'treasury', 'accounts'], () => { void load(); });
 
@@ -50,7 +53,7 @@ export function useVoucherSettlement({ voucherType, partyKind, partyId, currency
   const invoiceNo = invoice || !invoices ? chosen : '';
   const value = Number(amount) || 0;
   return {
-    side, linkable, partyId, currency, hasCheck, invoices, failed, reload: load, invoice, invoiceNo,
+    side, linkable, seesInvoices, partyId, currency, hasCheck, invoices, failed, reload: load, invoice, invoiceNo,
     choose: (no: string, party = partyId) => setChoice({ party, no }),
     before: balances ? balances[currency] ?? 0 : null,
     after: balances && side ? balanceAfterVoucher(side, voucherType, balances[currency] ?? 0, value) : null,
@@ -69,6 +72,9 @@ export const VoucherSettlement = ({ s, amount, onAmount }: { s: VoucherSettlemen
   const filled = useRef('');
   useEffect(() => { setAll(false); setQuery(''); filled.current = ''; }, [s.partyId]);
   if (!s.side || !s.partyId) return null;
+  /** مسودة مربوطة يفتحها من لا يرى المبالغ: يعرف فاتورتها، وتبقى مربوطة عند حفظه. */
+  const keptLink = s.linkable && !s.seesInvoices ? s.invoiceNo : '';
+  if (s.before === null && s.linkable && !s.seesInvoices && !s.hasCheck && !keptLink) return null;
 
   const fill = (v: string) => { filled.current = v; onAmount(v); };
   const pick = (inv: OpenInvoice | null) => {
@@ -93,6 +99,7 @@ export const VoucherSettlement = ({ s, amount, onAmount }: { s: VoucherSettlemen
           {s.value > 0 && <div className="flex flex-wrap items-baseline gap-x-2"><dt className="text-[#68657A]">{t('after')}</dt><dd className="font-bold text-[#54349A]" data-testid="voucher-balance-after">{balance(s.after!)}</dd></div>}
         </dl>
       )}
+      {keptLink && <p className="text-sm text-[#242333]" data-testid="voucher-kept-link">{t('keptLink')} <bdi dir="ltr" className="font-bold">{keptLink}</bdi></p>}
       {s.linkable && s.hasCheck && <p className="text-[13px] text-[#68657A]">{t('check')}</p>}
       {s.linkable && !s.hasCheck && s.failed && <button type="button" onClick={() => void s.reload()} className="min-h-11 text-start text-sm font-bold text-rose-700 underline underline-offset-4">{t('loadFailed')}</button>}
       {s.linkable && !s.hasCheck && s.invoices && (
