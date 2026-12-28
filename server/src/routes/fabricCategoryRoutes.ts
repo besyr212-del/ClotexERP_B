@@ -11,6 +11,7 @@ import { ColorCodeError, assignColorCode } from '../services/colorCodeAssignment
 import { resolveNodeStages, stageForNewNode, visibleIdsForStage } from '../services/fabricCategoryStage.js';
 import { operationalNodeSql } from '../utils/operationalNodeSql.js';
 import { parseFabricStage } from '../utils/fabricStageResolve.js';
+import { ROLL_BARCODE_AS_CODE, rollBarcodesAmong } from '../utils/rollBarcodeAsCode.js';
 import { deleteCategoryNode } from '../services/fabricCategoryDeleteService.js';
 import { acquireTaxonomyLock, checkCategoryActiveUsage } from '../services/taxonomyHistorySnapshot.js';
 import { canTaxonomy } from './fabricTaxonomyRoutes.js';
@@ -292,6 +293,10 @@ export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
       ? await categoryDepthFromRoot(pool, companyId, d.parent_id)
       : -1;
 
+    if (parentDepthForDuplicate === 0 && (await rollBarcodesAmong(pool, companyId, [d.name, d.code])).size) {
+      return sendError(reply, 400, ROLL_BARCODE_AS_CODE, 'ROLL_BARCODE_AS_CODE');
+    }
+
     // تكرار كود الخامة يُفحص داخل المرحلة نفسها في checkCategoryNode (نفس الدسان مسموح بين الخام والجاهز)
     const stage = await stageForNewNode(pool, companyId, d.parent_id ?? null, parseFabricStage((req.body as { fabric_stage?: unknown }).fabric_stage));
     const conflict = await checkCategoryNode(pool, companyId, { parentId: d.parent_id ?? null, name: d.name ?? d.code ?? '', code: d.code, stage });
@@ -379,6 +384,16 @@ export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
       );
       if (parentCheck.rows.length) {
         return sendError(reply, 409, 'كود الخامة موجود مسبقاً ضمن اسم الخامة نفسه', 'DUPLICATE');
+      }
+    }
+
+    // قيمة قديمة باقية كما هي لا تمنع الحفظ؛ يُرفض إدخال باركود جديد فقط
+    if (parentDepthForDuplicate === 0) {
+      const barcodes = await rollBarcodesAmong(pool, companyId, [d.name, d.code]);
+      if (barcodes.size) {
+        const current = (await pool.query<DbCategory>('SELECT name,code FROM fabric_categories WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0];
+        const kept = new Set([current?.name?.trim(), current?.code?.trim()]);
+        if ([...barcodes].some((b) => !kept.has(b))) return sendError(reply, 400, ROLL_BARCODE_AS_CODE, 'ROLL_BARCODE_AS_CODE');
       }
     }
 

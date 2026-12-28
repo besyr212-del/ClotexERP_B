@@ -18,6 +18,7 @@ import {
   withScopedBulkGuard,
 } from './taxonomyHistorySnapshot.js';
 import { randomUUID } from 'node:crypto';
+import { ROLL_BARCODE_AS_CODE, rollBarcodesAmong } from '../utils/rollBarcodeAsCode.js';
 
 type Db = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount?: number | null }> };
 
@@ -831,6 +832,7 @@ export async function editDefinition(client: Db, input: DefinitionEdit) {
   // كود الخامة اختياري: إضافته/تعديله/إزالته تُزامن المعرّف الداخلي (يُعرض الكود التجاري فقط؛ الداخلي تقني IMP-AUTO عند الإزالة)
   if (input.entity === 'item' && 'supplier_code' in patch) {
     const newCode = String(patch.supplier_code ?? '').trim();
+    if (newCode !== String(before.supplier_code ?? '').trim() && (await rollBarcodesAmong(client, input.companyId, [newCode])).size) throw err(ROLL_BARCODE_AS_CODE);
     patch.supplier_code = newCode || null;
     after.supplier_code = newCode || null;
     const oldInternal = String(before.internal_code ?? '');

@@ -359,9 +359,12 @@ export async function apiFetch<T>(
 
   if (!response.ok) {
     const body = data as ApiErrorBody | undefined;
+    // بعض المسارات ترسل الخطأ ككائن {code,message}
+    const rawError: unknown = body?.error;
+    const errorText = typeof rawError === 'object' && rawError !== null ? (rawError as { message?: string }).message : body?.error;
     const msg =
       body?.message ||
-      body?.error ||
+      errorText ||
       (response.status === 401
         ? 'يجب تسجيل الدخول أو انتهت الجلسة.'
         : `طلب غير ناجح (${response.status}${body?.code ? ' ' + String(body.code) : ''}).`) ||
