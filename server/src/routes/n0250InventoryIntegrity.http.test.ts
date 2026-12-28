@@ -168,6 +168,25 @@ test('N-0250: atomic batch intake, weight integrity (cut & partial return), wast
       assert.equal(res.statusCode, 403, res.body);
       assert.match(res.body, /غير مخصّص لحسابك/);
     }
+    // دفعات استيراد مستودع آخر: مخفية عن المستخدم المقيّد في كل المسارات، ودفعات مستودعه تظهر له
+    const batches: Record<string, string> = {};
+    for (const wh of [otherWh, rawWhId]) {
+      batches[wh] = (await pool.query("INSERT INTO purchase_import_batches (company_id, warehouse_id, file_name, status) VALUES ($1,$2,'b.xlsx','PREVIEWED') RETURNING id", [companyId, wh])).rows[0].id;
+    }
+    const call = (method: 'GET' | 'POST', url: string) => app.inject({ method, url, headers: limited, ...(method === 'POST' ? { payload: { barcode: 'X' } } : {}) });
+    const p = `/api/purchases/import/${batches[otherWh]}`, st = `/api/inventory/stock-import/${batches[otherWh]}`;
+    for (const [m, url] of [['GET', p], ['GET', `${p}/rows`], ['POST', `${p}/scan-verify`], ['POST', `${p}/confirm`], ['POST', `${p}/cancel`], ['GET', `${st}/error-rows`], ['POST', `${st}/retry-errors`], ['GET', `${st}/status`]] as const) {
+      const res = await call(m, url);
+      assert.equal(res.statusCode, 404, `${m} ${url}: ${res.body}`);
+    }
+    assert.equal((await pool.query('SELECT status FROM purchase_import_batches WHERE id=$1', [batches[otherWh]])).rows[0].status, 'PREVIEWED');
+    const listed = (await call('GET', '/api/purchases/import')).json();
+    assert.deepEqual([listed.total, listed.data.map((b: { id: string }) => b.id)], [1, [batches[rawWhId]]]);
+    assert.equal((await call('POST', `/api/purchases/import/${batches[rawWhId]}/cancel`)).statusCode, 200);
+    // تعطيل المورد يحتاج صلاحية تعديل الموردين
+    const supplierId = (await pool.query("INSERT INTO suppliers (company_id, code, name) VALUES ($1,$2,'Toggle') RETURNING id", [companyId, `TG-${tag}`])).rows[0].id;
+    const toggled = await app.inject({ method: 'PATCH', url: `/api/suppliers/${supplierId}/toggle-status`, headers: limited });
+    assert.equal(toggled.statusCode, 403, toggled.body);
     assert.equal((await pool.query('SELECT count(*)::int AS c FROM fabric_rolls WHERE company_id=$1 AND barcode LIKE $2', [companyId, `REF%${tag}`])).rows[0].c, 0);
 
     const cutRollId = okBatch.json().data[0].id as string;

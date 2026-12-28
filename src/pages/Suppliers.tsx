@@ -201,7 +201,7 @@ export const Suppliers = () => {
       { key: 'edit', label: t('list.edit'), icon: <Pencil className="h-4 w-4" />, onClick: () => openEdit(s) },
       ...(s.is_processing_party ? [{ key: 'external', label: t('list.external'), icon: <Factory className="h-4 w-4" />, to: `/suppliers/${s.id}/external` }] : []),
       ...(canAccessRoute(me, '/suppliers/log') ? [{ key: 'log', label: t('list.log'), icon: <History className="h-4 w-4" />, to: `/suppliers/log?partyId=${s.id}`, testId: 'supplier-audit-log-btn' }] : []),
-      { key: 'toggle', label: t(s.is_active ? 'list.disable' : 'list.enable'), icon: <Power className="h-4 w-4" />, tone: s.is_active ? 'danger' as const : 'default' as const, onClick: () => void toggleStatus(s) },
+      ...(canEditParty ? [{ key: 'toggle', label: t(s.is_active ? 'list.disable' : 'list.enable'), icon: <Power className="h-4 w-4" />, tone: s.is_active ? 'danger' as const : 'default' as const, onClick: () => void toggleStatus(s) }] : []),
     ];
     return (
       <div className="flex items-center gap-1.5">

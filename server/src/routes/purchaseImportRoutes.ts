@@ -1,5 +1,4 @@
-import { bodyWarehouseGuard } from '../middleware/warehouseScopeGuard.js';
-import { warehouseAllowed, WAREHOUSE_FORBIDDEN_MSG } from '../services/warehouseAccess.js';
+import { bodyWarehouseGuard, importBatchScopeGuard } from '../middleware/warehouseScopeGuard.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { resolveEntryStage } from '../utils/fabricStageResolve.js';
 import { z } from 'zod';
@@ -772,7 +771,7 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ── B. Get batch ──────────────────────────────────────────────────────────
-  app.get('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
+  app.get('/:id', { preHandler: [authenticateRequest, importBatchScopeGuard] }, async (req, reply) => {
     const { companyId } = req.user!;
     const { id } = req.params as { id: string };
     const pool = getPool();
@@ -805,7 +804,7 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ── C. Get batch rows (paginated) ─────────────────────────────────────────
-  app.get('/:id/rows', { preHandler: authenticateRequest }, async (req, reply) => {
+  app.get('/:id/rows', { preHandler: [authenticateRequest, importBatchScopeGuard] }, async (req, reply) => {
     const { companyId } = req.user!;
     const { id } = req.params as { id: string };
     const q = req.query as Record<string, string>;
@@ -847,7 +846,7 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ── D. Scan verify (optional) ──────────────────────────────────────────────
-  app.post('/:id/scan-verify', { preHandler: authenticateRequest }, async (req, reply) => {
+  app.post('/:id/scan-verify', { preHandler: [authenticateRequest, importBatchScopeGuard] }, async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
     const { id } = req.params as { id: string };
     const parsed = scanVerifySchema.safeParse(req.body ?? {});
@@ -924,7 +923,7 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ── E. Confirm import ─────────────────────────────────────────────────────
-  app.post('/:id/confirm', { preHandler: authenticateRequest }, async (req, reply) => {
+  app.post('/:id/confirm', { preHandler: [authenticateRequest, importBatchScopeGuard] }, async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
     const { id } = req.params as { id: string };
     const parsed = confirmSchema.safeParse(req.body ?? {});
@@ -953,7 +952,6 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
     );
     if (!batchRow.rows.length) return sendError(reply, 404, 'الدفعة غير موجودة', 'NOT_FOUND');
     const batch = batchRow.rows[0];
-    if (!warehouseAllowed(req.user!.warehouseIds, batch.warehouse_id)) return sendError(reply, 403, WAREHOUSE_FORBIDDEN_MSG, 'FORBIDDEN');
 
     if (batch.status === 'CONFIRMED') return sendError(reply, 409, 'الدفعة مؤكَّدة مسبقاً.', 'ALREADY_CONFIRMED');
     if (batch.status === 'CANCELLED') return sendError(reply, 400, 'الدفعة ملغاة ولا يمكن تأكيدها.', 'CANCELLED');
@@ -1407,7 +1405,7 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ── E. Cancel batch ────────────────────────────────────────────────────────
-  app.post('/:id/cancel', { preHandler: authenticateRequest }, async (req, reply) => {
+  app.post('/:id/cancel', { preHandler: [authenticateRequest, importBatchScopeGuard] }, async (req, reply) => {
     const { companyId } = req.user!;
     const { id } = req.params as { id: string };
     const pool = getPool();
@@ -1432,6 +1430,7 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
     const pageSize = Math.min(50, Math.max(1, parseInt(q.pageSize) || 20));
     const offset = (page - 1) * pageSize;
     const pool = getPool();
+    const scope = req.user!.warehouseIds ?? null;
 
     const [rows, cnt] = await Promise.all([
       pool.query(
@@ -1455,12 +1454,12 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
            FROM purchase_import_rows r
            WHERE r.batch_id = b.id AND r.company_id = b.company_id
          ) v ON true
-         WHERE b.company_id=$1
+         WHERE b.company_id=$1 AND ($4::uuid[] IS NULL OR b.warehouse_id = ANY($4::uuid[]))
          ORDER BY b.created_at DESC
          LIMIT $2 OFFSET $3`,
-        [companyId, pageSize, offset],
+        [companyId, pageSize, offset, scope],
       ),
-      pool.query('SELECT COUNT(*)::int AS total FROM purchase_import_batches WHERE company_id=$1', [companyId]),
+      pool.query('SELECT COUNT(*)::int AS total FROM purchase_import_batches WHERE company_id=$1 AND ($2::uuid[] IS NULL OR warehouse_id = ANY($2::uuid[]))', [companyId, scope]),
     ]);
 
     return reply.send({ ok: true, data: rows.rows, total: cnt.rows[0].total, page, pageSize });

@@ -305,6 +305,7 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
   app.patch('/:id/toggle-status', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const { id } = req.params as { id: string };
+    if (!(await requireEditOrGrant(req, reply, 'suppliers', id))) return reply;
     const pool = getPool();
     const client = await pool.connect();
     try {
