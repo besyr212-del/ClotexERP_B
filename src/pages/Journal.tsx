@@ -275,13 +275,13 @@ export const Journal = () => {
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-wrap gap-4 items-center justify-between bg-slate-50">
           <div className="relative flex-1 min-w-[200px] max-w-md">
-            <Search className="w-5 h-5 text-slate-400 absolute right-3 top-2.5" />
+            <Search className="w-5 h-5 text-slate-400 absolute start-3 top-2.5" />
             <input
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder={t('filters.searchPlaceholder')}
-              className="w-full pr-10 pl-4 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm"
+              className="w-full ps-10 pe-4 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm"
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -309,7 +309,7 @@ export const Journal = () => {
           {loading && <span className="text-sm text-slate-500 w-full sm:w-auto">{t('filters.loading')}</span>}
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-right text-sm">
+          <table className="w-full text-start text-sm">
             <thead className="bg-[#F4F3F8] text-[#4C495E] font-semibold border-b border-[#E5E3EB]">
               <tr>
                 <th className="px-5 py-3.5">{t('table.entryNo')}</th>
@@ -318,8 +318,8 @@ export const Journal = () => {
                 <th className="px-5 py-3.5">{t('table.account')}</th>
                 <th className="px-5 py-3.5">{t('table.party')}</th>
                 <th className="px-5 py-3.5">{t('table.description')}</th>
-                <th className="px-5 py-3.5 text-left">{t('table.debit')}</th>
-                <th className="px-5 py-3.5 text-left">{t('table.credit')}</th>
+                <th className="px-5 py-3.5 text-end">{t('table.debit')}</th>
+                <th className="px-5 py-3.5 text-end">{t('table.credit')}</th>
                 <th className="px-4 py-3.5">{t('table.currency')}</th>
               </tr>
             </thead>
@@ -359,17 +359,17 @@ export const Journal = () => {
                         )}
                       </td>
                       <td className="px-5 py-3 font-semibold text-[#242333]">
-                        <span className="text-[#54349A] font-mono text-xs px-1.5 py-0.5 bg-[#F4F1FA] border border-[#D9CEF0] rounded ml-2 cx-tabular">
+                        <span className="text-[#54349A] font-mono text-xs px-1.5 py-0.5 bg-[#F4F1FA] border border-[#D9CEF0] rounded me-2 cx-tabular">
                           {line.account_id}
                         </span>
                         {line.account_name}
                       </td>
                       <td className="px-5 py-3 text-[#4C495E] text-xs">{line.party_name ?? t('table.dash')}</td>
                       <td className="px-5 py-3 text-[#4C495E] text-xs">{line.description ?? t('table.dash')}</td>
-                      <td className="px-5 py-3 font-bold text-left text-emerald-700 cx-tabular whitespace-nowrap">
+                      <td className="px-5 py-3 font-bold text-end text-emerald-700 cx-tabular whitespace-nowrap">
                         {line.debit > 0 ? line.debit.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '—'}
                       </td>
-                      <td className="px-5 py-3 font-bold text-left text-rose-700 cx-tabular whitespace-nowrap">
+                      <td className="px-5 py-3 font-bold text-end text-rose-700 cx-tabular whitespace-nowrap">
                         {line.credit > 0 ? line.credit.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '—'}
                       </td>
                       <td className="px-4 py-3 text-xs font-medium text-[#68657A]">{line.currency_code}</td>
@@ -385,7 +385,6 @@ export const Journal = () => {
       {manualOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[2px]"
-          dir="rtl"
           role="dialog"
           aria-modal="true"
           aria-labelledby="manual-journal-title"
@@ -394,13 +393,13 @@ export const Journal = () => {
             <button
               type="button"
               onClick={closeManual}
-              className="absolute left-4 top-4 rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition z-10"
+              className="absolute end-4 top-4 rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition z-10"
               aria-label={t('modal.close')}
             >
               <X className="w-5 h-5" />
             </button>
 
-            <div className="border-b border-slate-200 px-6 pb-4 pt-6 pr-14 bg-slate-50/80">
+            <div className="border-b border-slate-200 px-6 pb-4 pt-6 ps-14 bg-slate-50/80">
               <h3 id="manual-journal-title" className="text-xl font-bold text-slate-900">
                 {t('modal.title')}
               </h3>

@@ -64,7 +64,7 @@ th,td{border:1px solid #999;padding:6px 8px;text-align:right}th{background:#f1f1
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
-      <div className="max-h-[90vh] w-full max-w-xl overflow-auto rounded-xl bg-white p-4" dir="rtl">
+      <div className="max-h-[90vh] w-full max-w-xl overflow-auto rounded-xl bg-white p-4">
         <div className="mb-3 flex items-start justify-between gap-3">
           <div>
             <h4 className="font-bold">
@@ -88,7 +88,7 @@ th,td{border:1px solid #999;padding:6px 8px;text-align:right}th{background:#f1f1
         {!version && !error && <p className="text-sm">{t('loading')}</p>}
         {version && (
           <>
-            <table className="w-full text-right text-sm">
+            <table className="w-full text-start text-sm">
               <tbody>
                 {rowsOf(version).map(([k, v]) => (
                   <tr key={k} className="border-t">

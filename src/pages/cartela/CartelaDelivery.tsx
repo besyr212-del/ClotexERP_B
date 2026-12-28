@@ -153,7 +153,7 @@ export const CartelaDelivery: React.FC = () => {
   };
 
   return (
-    <div className="p-6 pb-28 space-y-5" dir="rtl">
+    <div className="p-6 pb-28 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{t('delivery.title')}</h1>
@@ -190,10 +190,10 @@ export const CartelaDelivery: React.FC = () => {
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-slate-600">
               <tr>
-                <th className="p-2.5 text-right">{t('cols.barcode')}</th><th className="p-2.5 text-right">{t('cols.cartela')}</th>
-                <th className="p-2.5 text-right">{t('cols.code')}</th><th className="p-2.5 text-right">{t('cols.color')}</th>
-                <th className="p-2.5 text-right">{t('delivery.qty')}</th>
-                <th className="p-2.5 text-right">{t('delivery.days')}</th><th className="p-2.5 text-right">{t('cols.dueDate')}</th><th />
+                <th className="p-2.5 text-start">{t('cols.barcode')}</th><th className="p-2.5 text-start">{t('cols.cartela')}</th>
+                <th className="p-2.5 text-start">{t('cols.code')}</th><th className="p-2.5 text-start">{t('cols.color')}</th>
+                <th className="p-2.5 text-start">{t('delivery.qty')}</th>
+                <th className="p-2.5 text-start">{t('delivery.days')}</th><th className="p-2.5 text-start">{t('cols.dueDate')}</th><th />
               </tr>
             </thead>
             <tbody>

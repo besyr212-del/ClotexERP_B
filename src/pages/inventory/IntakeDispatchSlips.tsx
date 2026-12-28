@@ -26,6 +26,12 @@ import { useToast } from '../../components/NonBlockingToast';
 import { renderIntakeDispatchSlipA4Html } from '../../lib/printing/renderIntakeDispatchSlipA4';
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import i18n from '../../i18n/config';
+import { SalesLineSheet, entryFieldClass, entryLabelClass } from '../../components/invoices/SalesEntryLayout';
+import { fmtQty, useUnitLabels } from '../../components/inventory/RollEntry';
+import { CARD } from '../../components/inventory/screenUi';
+
+const SMALL_BUTTON = 'min-h-9 rounded-lg border border-[#E5E3EB] bg-white px-3 text-[13px] font-bold text-[#54349A]';
+const LINK_BUTTON = 'min-h-11 text-[13px] font-bold text-[#54349A]';
 
 const SLIP_TYPES: ApiIntakeDispatchSlip['slip_type'][] = ['PURCHASE', 'STOCK', 'EXTERNAL', 'ITEM_CREATION', 'RETURN'];
 const canEditSlip = (slip: ApiIntakeDispatchSlip) => slip.slip_type !== 'RETURN' && slip.operation_status !== 'VOID';
@@ -33,6 +39,7 @@ type SlipTypeFilter = '' | ApiIntakeDispatchSlip['slip_type'];
 
 export const IntakeDispatchSlips: React.FC = () => {
   const { t } = useTranslation('intakeOperations');
+  const [meterUnit, kgUnit] = useUnitLabels();
   const { t: tJob } = useTranslation('externalJobs');
   const { showToast } = useToast();
   const [rows, setRows] = useState<ApiIntakeDispatchSlip[]>([]);
@@ -253,7 +260,7 @@ export const IntakeDispatchSlips: React.FC = () => {
   };
 
   return (
-    <div className="p-4 space-y-4" dir="rtl">
+    <div className="p-4 space-y-4">
       <div>
         <h2 className="text-lg font-black text-slate-900">{t('dispatchSlipsTitle')}</h2>
         <p className="text-sm text-slate-500">{t('dispatchSlipsSubtitle')}</p>
@@ -298,20 +305,20 @@ export const IntakeDispatchSlips: React.FC = () => {
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-slate-600">
             <tr>
-              <th className="p-3 text-right font-bold">{t('colSlipNo')}</th>
-              <th className="p-3 text-right font-bold">{t('colOrderNo')}</th>
-              <th className="p-3 text-right font-bold">{t('colSlipType')}</th>
-              <th className="p-3 text-right font-bold">{t('colSupplier')}</th>
-              <th className="p-3 text-right font-bold">{t('slips.date')}</th>
-              <th className="p-3 text-right font-bold">{t('colWarehouse')}</th>
-              <th className="p-3 text-right font-bold">{t('colPricing')}</th>
-              <th className="p-3 text-right font-bold">{t('colStatus')}</th>
-              <th className="p-3 text-right font-bold w-56">{t('colActions')}</th>
+              <th className="p-3 text-start font-bold">{t('colSlipNo')}</th>
+              <th className="p-3 text-start font-bold">{t('colOrderNo')}</th>
+              <th className="p-3 text-start font-bold">{t('colSlipType')}</th>
+              <th className="p-3 text-start font-bold">{t('colSupplier')}</th>
+              <th className="p-3 text-start font-bold">{t('slips.date')}</th>
+              <th className="p-3 text-start font-bold">{t('colWarehouse')}</th>
+              <th className="p-3 text-start font-bold">{t('colPricing')}</th>
+              <th className="p-3 text-start font-bold">{t('colStatus')}</th>
+              <th className="p-3 text-start font-bold w-56">{t('colActions')}</th>
             </tr>
           </thead>
           <tbody>
             {loading && (
-              <tr><td colSpan={9} className="p-6 text-center text-slate-500"><Loader2 className="w-5 h-5 animate-spin inline ml-2" />{t('loading')}</td></tr>
+              <tr><td colSpan={9} className="p-6 text-center text-slate-500"><Loader2 className="w-5 h-5 animate-spin inline me-2" />{t('loading')}</td></tr>
             )}
             {!loading && visibleRows.length === 0 && (
               <tr><td colSpan={9} className="p-6 text-center text-slate-500">{t('noSlipsYet')}</td></tr>
@@ -438,142 +445,155 @@ export const IntakeDispatchSlips: React.FC = () => {
       </div>
 
       {openSlipId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl">
-          <div className="bg-white rounded-2xl shadow-xl max-w-2xl w-full border border-slate-200 overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 bg-indigo-50">
-              <h4 className="font-bold text-slate-900">{t('pricingModalTitle')}</h4>
-            </div>
-            <div className="p-5 max-h-[60vh] overflow-auto">
-              {detailLoading ? (
-                <div className="text-center text-slate-500 py-6"><Loader2 className="w-5 h-5 animate-spin inline ml-2" />{t('loading')}</div>
-              ) : (
-                <div className="space-y-3">
-                  <p className="text-xs text-slate-500">سعر واحد لكل خامة، وتسعير حسب اللون اختياري عند اختلاف الألوان. سعر الخدمة هو قيمة تحضير/مصنعية المتر (أو الكيلو) وليس قيمة القماش.</p>
-                  {suggested.length > 0 && (
-                    <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-xs text-indigo-900">
-                      {suggested.map((sg) => (
-                        <div key={`${sg.itemName}${sg.pricingUnit}${sg.currency}`} className="flex flex-wrap items-center gap-2 py-0.5">
-                          <span><b>{sg.itemName}</b> — سعر المصبغة المقترح ({sg.services.join(' + ')}، {sg.itemSpecific ? 'سعر خاص بالخامة' : 'سعر الخدمة العام'}): <b>{sg.unitPrice} {sg.currency} / {sg.pricingUnit === 'KG' ? 'كغ' : 'متر'}</b></span>
-                          <button type="button" className="rounded border border-indigo-300 bg-white px-2 py-0.5 font-bold"
-                            onClick={() => { setBasis((p) => ({ ...p, [sg.itemName]: sg.pricingUnit }));
-                              setItemPrice((p) => ({ ...p, [sg.itemName]: String(sg.unitPrice) })); }}>تطبيق</button>
-                        </div>
-                      ))}
-                      <button type="button" className="mt-1 rounded border border-indigo-300 bg-white px-2 py-0.5 font-bold"
-                        onClick={() => { setBasis((p) => ({ ...p, ...Object.fromEntries(suggested.map((sg) => [sg.itemName, sg.pricingUnit])) }));
-                          setItemPrice((p) => ({ ...p, ...Object.fromEntries(suggested.map((sg) => [sg.itemName, String(sg.unitPrice)])) })); }}>تطبيق كل المقترحات</button>
+        <SalesLineSheet
+          title={t('pricingModalTitle')}
+          testId="slip-pricing"
+          onClose={() => setOpenSlipId(null)}
+          onDone={() => void savePrices()}
+          doneLabel={saving ? t('saving') : t('save')}
+          doneDisabled={saving || detailLoading}
+        >
+          {detailLoading ? (
+            <div className="py-6 text-center text-[#68657A]"><Loader2 className="me-2 inline h-5 w-5 animate-spin" />{t('loading')}</div>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-[13px] text-[#68657A]">{t('slipPricing.intro')}</p>
+              {suggested.length > 0 && (
+                <div className="space-y-2 rounded-xl border border-[#E5E3EB] bg-[#F1EDFA] p-3 text-[13px] text-[#242333]">
+                  {suggested.map((sg) => (
+                    <div key={`${sg.itemName}${sg.pricingUnit}${sg.currency}`} className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="min-w-0">
+                        <b><bdi>{sg.itemName}</bdi></b> · {t(sg.itemSpecific ? 'slipPricing.suggestedItem' : 'slipPricing.suggestedGeneral')} (<bdi>{sg.services.join(' + ')}</bdi>){' '}
+                        <b dir="ltr">{sg.unitPrice} {sg.currency}</b> / {sg.pricingUnit === 'KG' ? kgUnit : meterUnit}
+                      </span>
+                      <button type="button" className={SMALL_BUTTON}
+                        onClick={() => { setBasis((p) => ({ ...p, [sg.itemName]: sg.pricingUnit }));
+                          setItemPrice((p) => ({ ...p, [sg.itemName]: String(sg.unitPrice) })); }}>{t('slipPricing.apply')}</button>
                     </div>
+                  ))}
+                  {suggested.length > 1 && (
+                    <button type="button" className={SMALL_BUTTON}
+                      onClick={() => { setBasis((p) => ({ ...p, ...Object.fromEntries(suggested.map((sg) => [sg.itemName, sg.pricingUnit])) }));
+                        setItemPrice((p) => ({ ...p, ...Object.fromEntries(suggested.map((sg) => [sg.itemName, String(sg.unitPrice)])) })); }}>{t('slipPricing.applyAll')}</button>
                   )}
-                  {[...new Set(lines.map((l) => l.item_name))].map((g) => {
-                    const gl = lines.filter((l) => l.item_name === g);
-                    const colors = [...new Set(gl.map((l) => l.color_name_ar ?? ''))];
-                    const meters = gl.reduce((a, l) => a + (l.entry_basis === 'WEIGHT' ? 0 : Number(l.length_m)), 0);
-                    const kgTotal = gl.reduce((a, l) => a + (Number(l.weight_kg) || 0), 0);
-                    const b = basis[g] ?? 'METER';
-                    const price = Number(itemPrice[g]) || 0;
-                    const actualOf = (l: ApiIntakeDispatchSlipLine) => (b === 'KG' ? Number(l.weight_kg) || 0 : l.entry_basis === 'WEIGHT' ? 0 : Number(l.length_m) || 0);
-                    const qtyOf = (l: ApiIntakeDispatchSlipLine) => (qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '' ? Number(qtyOverride[l.id]) || 0 : actualOf(l));
-                    const overridden = gl.some((l) => qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '');
-                    const manualTotal = !overridden && totalOverride[g] !== undefined && totalOverride[g] !== '' && Number(totalOverride[g]) >= 0 ? Number(totalOverride[g]) : null;
-                    const billTotal = manualTotal ?? gl.reduce((a, l) => a + qtyOf(l), 0);
-                    const estimate = price * billTotal;
-                    return (
-                      <div key={g} className="rounded-xl border border-slate-200 p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div><b>{g}</b> <span className="text-xs text-slate-500">· {gl.length} توب{gl.every((l) => l.entry_basis === 'WEIGHT') ? '' : ` · ${meters.toFixed(2)} م`}{kgTotal > 0 ? ` · ${kgTotal.toFixed(1)} كغ` : ''}</span></div>
-                          <div className="flex rounded-lg border border-slate-200 text-xs font-bold" role="group" aria-label="أساس السعر">
-                            <button type="button" onClick={() => setBasis((p) => ({ ...p, [g]: 'METER' }))} className={`rounded-r-lg px-3 py-1 ${b === 'METER' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700'}`}>سعر المتر</button>
-                            <button type="button" disabled={kgTotal <= 0} onClick={() => setBasis((p) => ({ ...p, [g]: 'KG' }))} className={`rounded-l-lg px-3 py-1 disabled:opacity-40 ${b === 'KG' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700'}`}>سعر الكيلو</button>
-                          </div>
-                          <label className="flex items-center gap-2 text-sm">{b === 'KG' ? 'سعر الكيلو' : 'سعر المتر'}
-                            <input type="number" min={0} step="0.01" value={itemPrice[g] ?? ''} onChange={(e) => setItemPrice((p) => ({ ...p, [g]: e.target.value }))} className="w-24 rounded border border-slate-200 px-2 py-1 text-sm font-mono" dir="ltr" />
-                          </label>
-                        </div>
-                        <label className="mt-2 flex flex-wrap items-center gap-2 text-xs font-bold text-slate-700">
-                          {b === 'KG' ? 'الوزن المسعّر يدوياً (كغ)' : 'الأمتار المسعّرة يدوياً (م)'}
-                          <input type="number" min={0} step="0.01" dir="ltr" disabled={overridden} placeholder={`تلقائي: ${gl.reduce((a, l) => a + actualOf(l), 0).toFixed(2)}`} value={totalOverride[g] ?? ''}
-                            onChange={(e) => setTotalOverride((p) => ({ ...p, [g]: e.target.value }))} className="w-32 rounded border border-slate-200 px-2 py-1 font-mono text-sm disabled:bg-slate-100" aria-label={`كمية التسعير اليدوية ${g}`} />
-                          <span className="font-normal text-slate-500">{overridden ? 'مُعطَّل: تُستخدم الكميات المحدَّدة لكل توب أدناه' : 'اتركه فارغاً لاستعمال الفعلي؛ يوزَّع الإجمالي على الأتواب بنسبة أطوالها'}</span>
-                        </label>
-                        <div className="mt-2">
-                          <button type="button" className="text-xs font-bold text-indigo-700" onClick={() => setQtyOpen((o) => ({ ...o, [g]: !o[g] }))}>
-                            {qtyOpen[g] ? 'إخفاء' : `الكمية المسعّرة لكل توب (${b === 'KG' ? 'كغ' : 'م'}) — الناتج بعد المصنعية، قابل للتعديل${overridden ? ' ●' : ''}`}
-                          </button>
-                          {qtyOpen[g] && (
-                            <div className="mt-2 max-h-52 overflow-auto rounded-lg border border-slate-200">
-                              <p className="bg-slate-50 p-2 text-xs text-slate-600">البضاعة تذهب بوزن/طول وتعود بآخر: القيمة الافتراضية هي {b === 'KG' ? 'الوزن' : 'الطول'} الناتج المسجَّل للتوب، ويمكنك كتابة كمية مختلفة للتسعير فقط (لا تغيّر الطول أو الوزن الفعلي للتوب).</p>
-                              <table className="w-full text-xs"><thead><tr className="border-b text-right text-slate-500"><th className="p-1">الباركود</th><th>الفعلي</th><th>الكمية المسعّرة</th></tr></thead>
-                                <tbody>{gl.map((l) => (
-                                  <tr key={l.id} className="border-b">
-                                    <td className="p-1 font-mono">{l.barcode}</td><td className="font-mono">{actualOf(l).toFixed(2)}</td>
-                                    <td><input type="number" min={0} step="0.01" dir="ltr" placeholder={actualOf(l).toFixed(2)} value={qtyOverride[l.id] ?? ''}
-                                      onChange={(e) => setQtyOverride((p) => ({ ...p, [l.id]: e.target.value }))} className="w-24 rounded border border-slate-200 px-1 py-0.5 font-mono" /></td>
-                                  </tr>))}</tbody></table>
-                            </div>
-                          )}
-                        </div>
-                        {b === 'KG'
-                          ? <p className="mt-2 rounded-lg bg-emerald-50 p-2 text-xs font-bold text-emerald-800">انتبه: السعر هنا للكيلوغرام الواحد (وليس للمتر)؛ الإجمالي = السعر × الكمية المسعّرة ({billTotal.toFixed(2)} كغ){price > 0 ? ` ≈ ${estimate.toLocaleString('en', { maximumFractionDigits: 2 })}` : ''}.</p>
-                          : kgTotal > 0 && <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-800">السعر للمتر الواحد. إن كانت الخامة مُدخلة بالوزن فاختر «سعر الكيلو».</p>}
-                        {lastPrices.filter((lp) => lp.itemName === g).length > 0 && (
-                          <details className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs" data-testid="slip-last-price">
-                            <summary className="cursor-pointer font-bold text-amber-900">آخر سعر لنفس المورد ({lastPrices.filter((lp) => lp.itemName === g).length})</summary>
-                            <div className="mt-1 space-y-1">
-                              {lastPrices.filter((lp) => lp.itemName === g).map((lp) => (
-                                <div key={`${lp.colorName ?? ''}|${lp.level}`} className="flex flex-wrap items-center gap-2">
-                                  <span>{lp.level === 1 ? `نفس الخامة واللون (${lp.colorName})` : 'نفس الخامة'} — <b className="font-mono">{lp.unitPrice}</b> / {lp.basis === 'KG' ? 'كغ' : 'م'} · إرسالية {lp.slipNo} · {lp.date}</span>
-                                  <button type="button" className="rounded border border-amber-300 bg-white px-2 py-0.5 font-bold"
-                                    onClick={() => { setBasis((pb) => ({ ...pb, [g]: lp.basis }));
-                                      if (lp.level === 1 && lp.colorName) { setColorOpen((o) => ({ ...o, [g]: true })); setColorPrice((cp) => ({ ...cp, [`${g}|${lp.colorName}`]: String(lp.unitPrice) })); }
-                                      else setItemPrice((ip) => ({ ...ip, [g]: String(lp.unitPrice) })); }}>تطبيق</button>
-                                </div>
-                              ))}
-                            </div>
-                          </details>
-                        )}
-                        {colors.length > 1 && (
-                          <div className="mt-2">
-                            <button type="button" className="text-xs font-bold text-indigo-700" onClick={() => setColorOpen((o) => ({ ...o, [g]: !o[g] }))}>{colorOpen[g] ? 'إخفاء' : 'تسعير حسب اللون (اختياري)'}</button>
-                            {colorOpen[g] && (
-                              <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                                {colors.map((c) => (
-                                  <label key={c} className="flex items-center justify-between gap-2 rounded bg-slate-50 px-2 py-1 text-sm">{c || 'بلا لون'}
-                                    <input type="number" min={0} step="0.01" placeholder={itemPrice[g] ?? ''} value={colorPrice[`${g}|${c}`] ?? ''} onChange={(e) => setColorPrice((p) => ({ ...p, [`${g}|${c}`]: e.target.value }))} className="w-24 rounded border border-slate-200 px-2 py-1 text-sm font-mono" dir="ltr" />
-                                  </label>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
                 </div>
               )}
+              {[...new Set(lines.map((l) => l.item_name))].map((g) => {
+                const gl = lines.filter((l) => l.item_name === g);
+                const colors = [...new Set(gl.map((l) => l.color_name_ar ?? ''))];
+                const meters = gl.reduce((a, l) => a + (l.entry_basis === 'WEIGHT' ? 0 : Number(l.length_m)), 0);
+                const kgTotal = gl.reduce((a, l) => a + (Number(l.weight_kg) || 0), 0);
+                const b = basis[g] ?? 'METER';
+                const unit = b === 'KG' ? kgUnit : meterUnit;
+                const price = Number(itemPrice[g]) || 0;
+                const actualOf = (l: ApiIntakeDispatchSlipLine) => (b === 'KG' ? Number(l.weight_kg) || 0 : l.entry_basis === 'WEIGHT' ? 0 : Number(l.length_m) || 0);
+                const qtyOf = (l: ApiIntakeDispatchSlipLine) => (qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '' ? Number(qtyOverride[l.id]) || 0 : actualOf(l));
+                const overridden = gl.some((l) => qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '');
+                const manualTotal = !overridden && totalOverride[g] !== undefined && totalOverride[g] !== '' && Number(totalOverride[g]) >= 0 ? Number(totalOverride[g]) : null;
+                const billTotal = manualTotal ?? gl.reduce((a, l) => a + qtyOf(l), 0);
+                const estimate = price * billTotal;
+                const previous = lastPrices.filter((lp) => lp.itemName === g);
+                return (
+                  <section key={g} className={`${CARD} space-y-3`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <b className="text-[15px]"><bdi>{g}</bdi></b>
+                        <p className="text-[13px] text-[#68657A]">
+                          {t('slipPricing.rolls', { count: gl.length })}
+                          {gl.every((l) => l.entry_basis === 'WEIGHT') ? null : <> · <span dir="ltr">{fmtQty(meters)}</span> {meterUnit}</>}
+                          {kgTotal > 0 && <> · <span dir="ltr">{fmtQty(kgTotal)}</span> {kgUnit}</>}
+                        </p>
+                      </div>
+                      <div className="flex rounded-[9px] bg-[#F8F8FA] p-1 text-[13px] font-bold" role="group" aria-label={t('slipPricing.basis')}>
+                        {(['METER', 'KG'] as const).map((k) => (
+                          <button key={k} type="button" aria-pressed={b === k} disabled={k === 'KG' && kgTotal <= 0}
+                            onClick={() => setBasis((p) => ({ ...p, [g]: k }))}
+                            className={`min-h-9 rounded-[7px] px-3 disabled:opacity-40 ${b === k ? 'bg-[#54349A] text-white' : 'text-[#68657A]'}`}>
+                            {t(k === 'KG' ? 'slipPricing.perKg' : 'slipPricing.perMeter')}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <label>
+                        <span className={entryLabelClass}>{t(b === 'KG' ? 'slipPricing.perKg' : 'slipPricing.perMeter')}</span>
+                        <input type="number" inputMode="decimal" min={0} step="0.01" value={itemPrice[g] ?? ''} onChange={(e) => setItemPrice((p) => ({ ...p, [g]: e.target.value }))} className={entryFieldClass()} dir="ltr" />
+                      </label>
+                      <label>
+                        <span className={entryLabelClass}>{t('slipPricing.manualQty')} ({unit})</span>
+                        <input type="number" inputMode="decimal" min={0} step="0.01" dir="ltr" disabled={overridden} placeholder={fmtQty(gl.reduce((a, l) => a + actualOf(l), 0))} value={totalOverride[g] ?? ''}
+                          onChange={(e) => setTotalOverride((p) => ({ ...p, [g]: e.target.value }))} className={`${entryFieldClass()} disabled:bg-[#F8F8FA]`} />
+                      </label>
+                    </div>
+                    <p className="text-xs text-[#68657A]">{t(overridden ? 'slipPricing.manualQtyOff' : 'slipPricing.manualQtyHint')}</p>
+                    <p className="flex flex-wrap items-baseline justify-between gap-2 rounded-[9px] bg-[#F8F8FA] px-3 py-2 text-[13px]">
+                      <span className="text-[#68657A]">{t('slipPricing.priced')} <span dir="ltr">{fmtQty(billTotal)}</span> {unit}</span>
+                      {price > 0 && <b dir="ltr" className="text-[17px]">{fmtQty(estimate)}</b>}
+                    </p>
+                    {b === 'METER' && gl.some((l) => l.entry_basis === 'WEIGHT') && <p className="text-xs text-amber-800">{t('slipPricing.meterHint')}</p>}
+                    {previous.length > 0 && (
+                      <details className="rounded-[9px] border border-[#E5E3EB] p-3 text-[13px]" data-testid="slip-last-price">
+                        <summary className="cursor-pointer font-bold">{t('slipPricing.lastPrices')} ({previous.length})</summary>
+                        <div className="mt-2 space-y-2">
+                          {previous.map((lp) => (
+                            <div key={`${lp.colorName ?? ''}|${lp.level}`} className="flex flex-wrap items-center justify-between gap-2">
+                              <span>
+                                <b dir="ltr">{lp.unitPrice}</b> / {lp.basis === 'KG' ? kgUnit : meterUnit} · {lp.level === 1 ? <bdi>{lp.colorName}</bdi> : t('slipPricing.sameItem')}
+                                <span className="block text-xs text-[#68657A]"><bdi>{lp.slipNo}</bdi> · <span dir="ltr">{lp.date}</span></span>
+                              </span>
+                              <button type="button" className={SMALL_BUTTON}
+                                onClick={() => { setBasis((pb) => ({ ...pb, [g]: lp.basis }));
+                                  if (lp.level === 1 && lp.colorName) { setColorOpen((o) => ({ ...o, [g]: true })); setColorPrice((cp) => ({ ...cp, [`${g}|${lp.colorName}`]: String(lp.unitPrice) })); }
+                                  else setItemPrice((ip) => ({ ...ip, [g]: String(lp.unitPrice) })); }}>{t('slipPricing.apply')}</button>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
+                    <div className="flex flex-wrap gap-x-4">
+                      <button type="button" aria-expanded={!!qtyOpen[g]} className={LINK_BUTTON} onClick={() => setQtyOpen((o) => ({ ...o, [g]: !o[g] }))}>
+                        {t(qtyOpen[g] ? 'slipPricing.hideRolls' : 'slipPricing.perRoll')}{overridden ? ' ●' : ''}
+                      </button>
+                      {colors.length > 1 && (
+                        <button type="button" aria-expanded={!!colorOpen[g]} className={LINK_BUTTON} onClick={() => setColorOpen((o) => ({ ...o, [g]: !o[g] }))}>
+                          {t(colorOpen[g] ? 'slipPricing.hideColors' : 'slipPricing.perColor')}
+                        </button>
+                      )}
+                    </div>
+                    {qtyOpen[g] && (
+                      <div>
+                        <p className="mb-2 text-xs text-[#68657A]">{t('slipPricing.perRollHint')}</p>
+                        <div className="max-h-60 divide-y divide-[#E5E3EB] overflow-auto rounded-[9px] border border-[#E5E3EB]">
+                          {gl.map((l) => (
+                            <label key={l.id} className="flex items-center justify-between gap-3 px-3 py-1.5 text-[13px]">
+                              <span><span dir="ltr" className="font-mono">{l.barcode}</span><span className="block text-xs text-[#68657A]">{t('slipPricing.actual')} <span dir="ltr">{fmtQty(actualOf(l))}</span> {unit}</span></span>
+                              <input type="number" inputMode="decimal" min={0} step="0.01" dir="ltr" placeholder={fmtQty(actualOf(l))} value={qtyOverride[l.id] ?? ''}
+                                onChange={(e) => setQtyOverride((p) => ({ ...p, [l.id]: e.target.value }))} className={`${entryFieldClass()} !w-28`} />
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {colorOpen[g] && colors.length > 1 && (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {colors.map((c) => (
+                          <label key={c} className="flex items-center justify-between gap-2 text-[13px]">
+                            <bdi>{c || t('slipPricing.noColor')}</bdi>
+                            <input type="number" inputMode="decimal" min={0} step="0.01" placeholder={itemPrice[g] ?? ''} value={colorPrice[`${g}|${c}`] ?? ''} onChange={(e) => setColorPrice((p) => ({ ...p, [`${g}|${c}`]: e.target.value }))} className={`${entryFieldClass()} !w-28`} dir="ltr" />
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
             </div>
-            <div className="px-5 py-4 border-t border-slate-200 flex justify-end gap-2 bg-slate-50">
-              <button
-                type="button"
-                onClick={() => setOpenSlipId(null)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-bold text-slate-700"
-              >
-                {t('cancel')}
-              </button>
-              <button
-                type="button"
-                disabled={saving || detailLoading}
-                onClick={() => void savePrices()}
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
-              >
-                {saving ? t('saving') : t('save')}
-              </button>
-            </div>
-          </div>
-        </div>
+          )}
+        </SalesLineSheet>
       )}
     {historySlip && <OperationHistoryModal title={`${t('slips.history')} ${historySlip.slip_no}`} load={() => getIntakeSlipHistory(historySlip.id)} onClose={() => setHistorySlip(null)} />}
     {stickerSlip && <SlipStickersModal slip={stickerSlip} onClose={() => setStickerSlip(null)} />}
-    {editSlip && <IntakeSlipEditModal slip={editSlip} onClose={() => setEditSlip(null)} onSaved={() => { setSavedFromJob(jobId && editSlip.id === focusSlipId ? editSlip.slip_no : ''); setEditSlip(null); void load(); showToast({ type: 'success', message: 'تم حفظ التعديل' }); }} />}
+    {editSlip && <IntakeSlipEditModal slip={editSlip} onClose={() => setEditSlip(null)} onSaved={() => { setSavedFromJob(jobId && editSlip.id === focusSlipId ? editSlip.slip_no : ''); setEditSlip(null); void load(); showToast({ type: 'success', message: t('slips.editSaved') }); }} />}
     {preview && <IntakeSlipPreviewModal html={preview.html} title={preview.title} onClose={() => setPreview(null)} />}
     </div>
   );

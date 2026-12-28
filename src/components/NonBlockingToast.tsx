@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import i18n from '../i18n/config';
 
 export type NonBlockingToastType = 'success' | 'warning' | 'error' | 'info';
 
@@ -102,7 +103,6 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           data-app-toast-layer="true"
           className="pointer-events-none fixed top-4 left-1/2 z-[9999] flex max-w-[min(100vw-2rem,28rem)] -translate-x-1/2 flex-col gap-2"
           style={{ pointerEvents: 'none' }}
-          dir="rtl"
           aria-live="polite"
         >
           {toasts.map((t) => (
@@ -116,7 +116,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => dismissToast(t.id)}
                 className="shrink-0 rounded px-1.5 leading-5 text-white/85 hover:bg-white/15 hover:text-white focus:outline-none focus:ring-2 focus:ring-white/50"
-                aria-label="إغلاق التنبيه"
+                aria-label={i18n.t('dismissNotice')}
               >
                 ×
               </button>

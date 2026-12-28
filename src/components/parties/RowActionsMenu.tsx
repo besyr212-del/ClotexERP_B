@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { MoreVertical } from 'lucide-react';
+import i18n from '../../i18n/config';
 
 export interface RowActionItem {
   key: string;
@@ -32,7 +33,7 @@ const TONE_CLS: Record<NonNullable<RowActionItem['tone']>, string> = {
 export const RowActionsMenu: React.FC<RowActionsMenuProps> = ({
   items,
   buttonTestId,
-  ariaLabel = 'إجراءات الصف',
+  ariaLabel,
   compact = false,
 }) => {
   const [open, setOpen] = useState(false);
@@ -109,7 +110,7 @@ export const RowActionsMenu: React.FC<RowActionsMenuProps> = ({
         ref={btnRef}
         type="button"
         data-testid={buttonTestId}
-        aria-label={ariaLabel}
+        aria-label={ariaLabel ?? i18n.t('rowActions')}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
@@ -125,13 +126,12 @@ export const RowActionsMenu: React.FC<RowActionsMenuProps> = ({
           <div
             ref={menuRef}
             role="menu"
-            dir="rtl"
             style={{ top: `${coords.top}px`, left: `${coords.left}px` }}
             className="fixed z-[1200] min-w-[196px] max-w-[260px] rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xl"
           >
             {visibleItems.map((item) => {
               const toneCls = TONE_CLS[item.tone ?? 'default'];
-              const baseCls = `flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-right text-xs font-bold transition ${
+              const baseCls = `flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs font-bold transition ${
                 item.disabled ? 'cursor-not-allowed text-slate-300' : toneCls
               }`;
 

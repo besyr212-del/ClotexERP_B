@@ -71,7 +71,7 @@ export const HrHome: React.FC = () => {
   );
 
   return (
-    <div className="p-6 space-y-6" dir="rtl">
+    <div className="p-6 space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">{t('title')}</h1>
         <p className="text-sm text-slate-500">{t('subtitle')}</p>
@@ -112,7 +112,7 @@ export const HrHome: React.FC = () => {
                 const count = data[k].length;
                 return (
                   <button key={k} type="button" onClick={() => setOpen(open === k ? null : k)}
-                    className={`rounded-xl border p-4 text-right transition ${tone} ${open === k ? 'ring-2 ring-offset-1 ring-slate-400' : ''}`}>
+                    className={`rounded-xl border p-4 text-start transition ${tone} ${open === k ? 'ring-2 ring-offset-1 ring-slate-400' : ''}`}>
                     <Icon className="mb-2 h-5 w-5" />
                     <span className="block text-3xl font-black">{count}</span>
                     <span className="text-xs font-bold">{t(`alerts.${k}`)}</span>

@@ -113,7 +113,7 @@ export function SmartPartySearch<T extends SmartPartyOption>({
   };
 
   return (
-    <div ref={rootRef} className={`relative ${className}`} dir="rtl">
+    <div ref={rootRef} className={`relative ${className}`}>
       <input
         type="text"
         disabled={disabled}
@@ -156,10 +156,10 @@ export function SmartPartySearch<T extends SmartPartyOption>({
       {(selected || query) && !disabled ? (
         <button
           type="button"
-          aria-label="مسح الاختيار"
+          aria-label={t('smartPartySearch.clear')}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => { setQuery(''); onSelect(''); setOpen(true); }}
-          className="absolute left-2 top-2 h-6 w-6 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          className="absolute end-2 top-2 h-6 w-6 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
         >×</button>
       ) : null}
 
@@ -183,7 +183,7 @@ export function SmartPartySearch<T extends SmartPartyOption>({
                   type="button"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => choose(option)}
-                  className={`block w-full px-3 py-2 text-right hover:bg-indigo-50 ${
+                  className={`block w-full px-3 py-2 text-start hover:bg-indigo-50 ${
                     index === activeIndex ? 'bg-indigo-50' : 'bg-white'
                   }`}
                 >
@@ -193,10 +193,10 @@ export function SmartPartySearch<T extends SmartPartyOption>({
               );
             })
           ) : (
-            <div className="px-3 py-3 text-sm font-semibold text-slate-500">{loading ? 'جارٍ البحث…' : t('smartPartySearch.noMatchingResults')}</div>
+            <div className="px-3 py-3 text-sm font-semibold text-slate-500">{loading ? t('smartPartySearch.searching') : t('smartPartySearch.noMatchingResults')}</div>
           )}
           {hasMore ? (
-            <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setLimit((n) => n + pageSize)} className="block w-full border-t border-slate-100 px-3 py-2 text-center text-xs font-bold text-indigo-700 hover:bg-indigo-50">عرض المزيد ({ranked.length - limit})</button>
+            <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setLimit((n) => n + pageSize)} className="block w-full border-t border-slate-100 px-3 py-2 text-center text-xs font-bold text-indigo-700 hover:bg-indigo-50">{t('smartPartySearch.more')} ({ranked.length - limit})</button>
           ) : null}
         </div>
       )}

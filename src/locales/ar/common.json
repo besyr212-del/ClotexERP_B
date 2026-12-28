@@ -93,5 +93,7 @@
   "dialog.add": "إضافة",
   "dialog.shortcutTitle": "إضافة إلى الوصول السريع",
   "dialog.shortcutName": "اسم الاختصار",
-  "dialog.shortcutGroup": "المجموعة (اختياري)"
+  "dialog.shortcutGroup": "المجموعة (اختياري)",
+  "rowActions": "إجراءات الصف",
+  "dismissNotice": "إغلاق التنبيه"
 }

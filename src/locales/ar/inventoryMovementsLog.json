@@ -54,5 +54,7 @@
   "noParty": "—",
   "backToDocuments": "← عودة للمستندات",
   "detailForDoc": "تفاصيل مستند رقم {{docNo}}",
-  "totalDocsCount": "{{count}} مستند إجمالاً"
+  "totalDocsCount": "{{count}} مستند إجمالاً",
+  "itemFilter": "حركات الخامة المحددة",
+  "clearItemFilter": "إزالة التصفية"
 }

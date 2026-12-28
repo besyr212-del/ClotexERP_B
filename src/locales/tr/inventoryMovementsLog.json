@@ -54,5 +54,7 @@
   "noParty": "—",
   "backToDocuments": "← Belgelere Dön",
   "detailForDoc": "{{docNo}} nolu belge ayrıntıları",
-  "totalDocsCount": "Toplam {{count}} belge"
+  "totalDocsCount": "Toplam {{count}} belge",
+  "itemFilter": "Seçili kumaşın hareketleri",
+  "clearItemFilter": "Filtreyi kaldır"
 }

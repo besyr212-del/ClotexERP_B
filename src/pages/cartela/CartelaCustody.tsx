@@ -142,10 +142,10 @@ export const CartelaCustody: React.FC = () => {
     }
   };
 
-  const th = 'p-2.5 text-right font-bold whitespace-nowrap';
+  const th = 'p-2.5 text-start font-bold whitespace-nowrap';
   const td = 'p-2.5 whitespace-nowrap';
   return (
-    <div className="p-6 pb-28 space-y-5" dir="rtl">
+    <div className="p-6 pb-28 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{t('title')}</h1>

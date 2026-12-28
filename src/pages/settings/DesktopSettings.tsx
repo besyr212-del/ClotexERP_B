@@ -238,7 +238,7 @@ p { margin: 2mm 0; font-size: 10pt; }
   }
 
   return (
-    <div className="space-y-5" dir="rtl">
+    <div className="space-y-5">
       {/* Embedded sub-header — no top-level page chrome (the host page provides it) */}
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
@@ -519,7 +519,7 @@ p { margin: 2mm 0; font-size: 10pt; }
           <Info className="w-3.5 h-3.5" /> {t('desktop.security.title')}
         </p>
         <p>{t('desktop.security.intro')}</p>
-        <ul className="list-disc list-inside space-y-0.5 mr-2">
+        <ul className="list-disc list-inside space-y-0.5 ms-2">
           <li>{t('desktop.security.dbPassword')}</li>
           <li>{t('desktop.security.jwtSecret')}</li>
           <li>{t('desktop.security.sshVpnCreds')}</li>

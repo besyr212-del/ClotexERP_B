@@ -421,7 +421,7 @@ export const ImportExcel = () => {
   const totalPages = Math.ceil(rowsTotal / PAGE_SIZE);
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6" dir="rtl">
+    <div className="max-w-7xl mx-auto space-y-6">
       {resumeLoading && (
         <div className="bg-indigo-50 border border-indigo-200 text-indigo-700 rounded-xl px-4 py-3 text-sm font-bold flex items-center gap-2">
           <RefreshCw className="w-4 h-4 animate-spin" />
@@ -433,7 +433,7 @@ export const ImportExcel = () => {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-4">
           <button onClick={() => navigate(-1)} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">
-            <ArrowRight className="w-5 h-5" />
+            <ArrowRight className="ltr:rotate-180 w-5 h-5" />
           </button>
           <div>
             <h2 className="text-2xl font-bold text-slate-900">{t('page.title')}</h2>
@@ -543,7 +543,7 @@ export const ImportExcel = () => {
                 {selectedFile ? (
                   <div className="flex items-center justify-center gap-3">
                     <FileSpreadsheet className="w-8 h-8 text-emerald-600" />
-                    <div className="text-right">
+                    <div className="text-start">
                       <p className="font-bold text-emerald-800">{selectedFile.name}</p>
                       <p className="text-sm text-emerald-600">{(selectedFile.size / 1024).toFixed(1)} KB</p>
                     </div>
@@ -633,10 +633,10 @@ export const ImportExcel = () => {
                         : 'border-transparent text-slate-500 hover:text-slate-700'}`}
                   >
                     {label}
-                    {val === '' && <span className="mr-1.5 bg-slate-100 text-slate-600 text-xs rounded-full px-2">{preview.rowCount}</span>}
-                    {val === 'VALID' && <span className="mr-1.5 bg-emerald-100 text-emerald-700 text-xs rounded-full px-2">{preview.validCount}</span>}
-                    {val === 'WARNING' && <span className="mr-1.5 bg-amber-100 text-amber-700 text-xs rounded-full px-2">{preview.warnCount}</span>}
-                    {val === 'ERROR' && <span className="mr-1.5 bg-rose-100 text-rose-700 text-xs rounded-full px-2">{preview.errorCount}</span>}
+                    {val === '' && <span className="ms-1.5 bg-slate-100 text-slate-600 text-xs rounded-full px-2">{preview.rowCount}</span>}
+                    {val === 'VALID' && <span className="ms-1.5 bg-emerald-100 text-emerald-700 text-xs rounded-full px-2">{preview.validCount}</span>}
+                    {val === 'WARNING' && <span className="ms-1.5 bg-amber-100 text-amber-700 text-xs rounded-full px-2">{preview.warnCount}</span>}
+                    {val === 'ERROR' && <span className="ms-1.5 bg-rose-100 text-rose-700 text-xs rounded-full px-2">{preview.errorCount}</span>}
                   </button>
                 ))}
               </div>
@@ -648,19 +648,19 @@ export const ImportExcel = () => {
               <table className="w-full text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200">
-                    <th className="text-right py-2 px-3 font-bold text-slate-500 whitespace-nowrap">#</th>
-                    <th className="text-right py-2 px-3 font-bold text-slate-500">{t('step2.colStatus')}</th>
-                    <th className="text-right py-2 px-3 font-bold text-slate-500">{t('step2.colMaterial')}</th>
-                    <th className="text-right py-2 px-3 font-bold text-slate-500 whitespace-nowrap">{t('step2.colMaterialCode')}</th>
-                    <th className="text-right py-2 px-3 font-bold text-slate-500">{t('step2.colColor')}</th>
-                    <th className="text-right py-2 px-3 font-bold text-slate-500 whitespace-nowrap">{t('step2.colRollNo')}</th>
-                    <th className="text-right py-2 px-3 font-bold text-slate-500">{t('step2.colBarcode')}</th>
-                    <th className="text-right py-2 px-3 font-bold text-slate-500 whitespace-nowrap">{t('step2.colLengthM')}</th>
-                    <th className="text-right py-2 px-3 font-bold text-slate-500 whitespace-nowrap">{t('step2.colWidthCm')}</th>
-                    <th className="text-right py-2 px-3 font-bold text-slate-500">GSM</th>
-                    <th className="text-right py-2 px-3 font-bold text-slate-500 whitespace-nowrap">{t('step2.colActualWeight')}</th>
-                    <th className="text-right py-2 px-3 font-bold text-slate-500 whitespace-nowrap">{t('step2.colWarningsErrors')}</th>
-                    <th className="text-right py-2 px-3 font-bold text-slate-500"></th>
+                    <th className="text-start py-2 px-3 font-bold text-slate-500 whitespace-nowrap">#</th>
+                    <th className="text-start py-2 px-3 font-bold text-slate-500">{t('step2.colStatus')}</th>
+                    <th className="text-start py-2 px-3 font-bold text-slate-500">{t('step2.colMaterial')}</th>
+                    <th className="text-start py-2 px-3 font-bold text-slate-500 whitespace-nowrap">{t('step2.colMaterialCode')}</th>
+                    <th className="text-start py-2 px-3 font-bold text-slate-500">{t('step2.colColor')}</th>
+                    <th className="text-start py-2 px-3 font-bold text-slate-500 whitespace-nowrap">{t('step2.colRollNo')}</th>
+                    <th className="text-start py-2 px-3 font-bold text-slate-500">{t('step2.colBarcode')}</th>
+                    <th className="text-start py-2 px-3 font-bold text-slate-500 whitespace-nowrap">{t('step2.colLengthM')}</th>
+                    <th className="text-start py-2 px-3 font-bold text-slate-500 whitespace-nowrap">{t('step2.colWidthCm')}</th>
+                    <th className="text-start py-2 px-3 font-bold text-slate-500">GSM</th>
+                    <th className="text-start py-2 px-3 font-bold text-slate-500 whitespace-nowrap">{t('step2.colActualWeight')}</th>
+                    <th className="text-start py-2 px-3 font-bold text-slate-500 whitespace-nowrap">{t('step2.colWarningsErrors')}</th>
+                    <th className="text-start py-2 px-3 font-bold text-slate-500"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -683,7 +683,7 @@ export const ImportExcel = () => {
                           </td>
                           <td className="py-2 px-3 text-slate-600">
                             {row.color_name_ar ?? String(nd.colorName ?? nd.colorNameTr ?? '—')}
-                            {row.color_code && <span className="mr-1 font-mono text-slate-400">({row.color_code})</span>}
+                            {row.color_code && <span className="ms-1 font-mono text-slate-400">({row.color_code})</span>}
                           </td>
                           <td className="py-2 px-3 font-mono text-slate-500">{String(nd.rollNo ?? '—')}</td>
                           <td className="py-2 px-3 font-mono text-slate-600">
@@ -781,7 +781,7 @@ export const ImportExcel = () => {
                   <button
                     type="button"
                     onClick={() => { setVerificationMode('SCAN'); setTimeout(() => scanInputRef.current?.focus(), 0); }}
-                    className={`p-3 rounded-xl border-2 text-right transition ${
+                    className={`p-3 rounded-xl border-2 text-start transition ${
                       verificationMode === 'SCAN' ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-slate-300'
                     }`}
                   >
@@ -791,7 +791,7 @@ export const ImportExcel = () => {
                   <button
                     type="button"
                     onClick={() => setVerificationMode('NONE')}
-                    className={`p-3 rounded-xl border-2 text-right transition ${
+                    className={`p-3 rounded-xl border-2 text-start transition ${
                       verificationMode === 'NONE' ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-slate-300'
                     }`}
                   >

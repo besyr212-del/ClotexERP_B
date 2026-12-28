@@ -86,7 +86,7 @@ export const ExternalJobMatching: React.FC = () => {
   };
 
   return (
-    <div className="p-4 space-y-4" dir="rtl">
+    <div className="p-4 space-y-4">
       <div>
         <h2 className="text-lg font-black text-slate-900">{t('title')}</h2>
         <p className="text-sm text-slate-500">{t('subtitle')}</p>
@@ -96,18 +96,18 @@ export const ExternalJobMatching: React.FC = () => {
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-slate-600">
             <tr>
-              <th className="p-3 text-right font-bold">{t('colSupplier')}</th>
-              <th className="p-3 text-right font-bold">{t('colItem')}</th>
-              <th className="p-3 text-right font-bold">{t('colSent')}</th>
-              <th className="p-3 text-right font-bold">{t('colMatched')}</th>
-              <th className="p-3 text-right font-bold">{t('colRemaining')}</th>
-              <th className="p-3 text-right font-bold">{t('colOldest')}</th>
+              <th className="p-3 text-start font-bold">{t('colSupplier')}</th>
+              <th className="p-3 text-start font-bold">{t('colItem')}</th>
+              <th className="p-3 text-start font-bold">{t('colSent')}</th>
+              <th className="p-3 text-start font-bold">{t('colMatched')}</th>
+              <th className="p-3 text-start font-bold">{t('colRemaining')}</th>
+              <th className="p-3 text-start font-bold">{t('colOldest')}</th>
               <th className="p-3 w-8"></th>
             </tr>
           </thead>
           <tbody>
             {loading && (
-              <tr><td colSpan={7} className="p-6 text-center text-slate-500"><Loader2 className="w-5 h-5 animate-spin inline ml-2" />{t('loading')}</td></tr>
+              <tr><td colSpan={7} className="p-6 text-center text-slate-500"><Loader2 className="w-5 h-5 animate-spin inline me-2" />{t('loading')}</td></tr>
             )}
             {!loading && rows.length === 0 && (
               <tr><td colSpan={7} className="p-6 text-center text-slate-500">{t('emptyState')}</td></tr>
@@ -134,18 +134,18 @@ export const ExternalJobMatching: React.FC = () => {
                     <tr>
                       <td colSpan={7} className="p-4 bg-slate-50 border-t border-slate-100">
                         {linesLoading ? (
-                          <div className="text-center text-slate-500 py-4"><Loader2 className="w-4 h-4 animate-spin inline ml-2" />{t('loading')}</div>
+                          <div className="text-center text-slate-500 py-4"><Loader2 className="w-4 h-4 animate-spin inline me-2" />{t('loading')}</div>
                         ) : (
                           <div className="space-y-4">
                             <table className="w-full text-xs bg-white rounded-lg border border-slate-200 overflow-hidden">
                               <thead className="bg-slate-100 text-slate-500">
                                 <tr>
-                                  <th className="p-2 text-right">{t('colJobNo')}</th>
-                                  <th className="p-2 text-right">{t('colDispatchDate')}</th>
-                                  <th className="p-2 text-right">{t('colBarcode')}</th>
-                                  <th className="p-2 text-right">{t('colSent')}</th>
-                                  <th className="p-2 text-right">{t('colMatched')}</th>
-                                  <th className="p-2 text-right">{t('colRemaining')}</th>
+                                  <th className="p-2 text-start">{t('colJobNo')}</th>
+                                  <th className="p-2 text-start">{t('colDispatchDate')}</th>
+                                  <th className="p-2 text-start">{t('colBarcode')}</th>
+                                  <th className="p-2 text-start">{t('colSent')}</th>
+                                  <th className="p-2 text-start">{t('colMatched')}</th>
+                                  <th className="p-2 text-start">{t('colRemaining')}</th>
                                 </tr>
                               </thead>
                               <tbody>
