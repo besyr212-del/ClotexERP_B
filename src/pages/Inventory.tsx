@@ -8,7 +8,7 @@ import {
   Eye, Printer,
   Package, Ruler, Weight, FileSpreadsheet,
   ArrowUp, ArrowDown, Barcode, X, Loader2, FileText, Layers, Check,
-  AlertTriangle, HelpCircle, SlidersHorizontal, Scale, MoveRight, History,
+  AlertTriangle, HelpCircle, SlidersHorizontal, Scale, MoveRight, History, PowerOff, RotateCcw,
   Copy,
   ShoppingCart,
   Factory,
@@ -24,6 +24,7 @@ import {
   type RollLotOption,
   updateFabricRoll,
   updateFabricRollStatus,
+  type BulkRollStatusAction,
   type FabricRollDto,
   type FabricRollListFilters,
   type RollStatus,
@@ -61,7 +62,7 @@ import { listPatterns, SEASON_LABELS, type FabricPattern } from '../lib/api/seas
 import { RepairVoidedPurchaseRollsButton } from '../components/purchases/RepairVoidedPurchaseRollsButton';
 import { SoldMaterialsReportModal } from '../components/inventory/SoldMaterialsReportModal';
 import { RollTaxonomySearchResults } from '../components/inventory/RollTaxonomySearchResults';
-import { RollBulkStatusAuditModal } from '../components/inventory/RollBulkStatusModal';
+import { RollBulkStatusAuditModal, RollBulkStatusModal } from '../components/inventory/RollBulkStatusModal';
 import {
   RollDetailDrawer,
   countReservedRollsUnified,
@@ -96,6 +97,8 @@ const ALL_STATUSES: RollStatus[] = [
 const BULK_BTN = 'inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[#D9CEF0] bg-white px-3 text-xs font-bold text-[#54349A] transition hover:bg-[#EDE9F7] sm:min-h-8';
 /** حد حفظ الأتواب في الحجز على الخادم، ويُطبَّق على كل شاشة تستقبل المحدد كي لا يطول المسح. */
 const MAX_SEND_SELECTED = 500;
+// حد الخادم للدفعة الواحدة
+const MAX_BULK_STATUS = 500;
 
 /** عرض المخزون: افتراضيًا «متاح للبيع» فقط؛ «الكل» يُظهر الأرشيف والمباع. */
 type InventoryScope = 'available' | 'sold' | 'inactive' | 'all';
@@ -973,6 +976,7 @@ export const Inventory = () => {
      ),
    );
    const [bulkAuditOpen, setBulkAuditOpen] = useState(false);
+   const [bulkStatusAction, setBulkStatusAction] = useState<BulkRollStatusAction | null>(null);
    const [filterMissingCost, setFilterMissingCost] = useState(() => searchParams.get('missingCost') === 'true');
    const [serverMissingCostCount, setServerMissingCostCount] = useState<number | null>(null);
    type ExplainTarget =
@@ -1014,6 +1018,12 @@ export const Inventory = () => {
    }, []);
    const { showToast } = useToast();
    const selectedRolls = useMemo(() => [...selected.values()], [selected]);
+   // التحديد يبقى بين نتائج البحث، فقد يجمع أتواباً فعّالة ومعطّلة: كل زر يأخذ ما يخصه فقط
+   const selectedByStatusAction = useMemo(() => ({
+     DEACTIVATE: selectedRolls.filter((roll) => roll.status !== 'INACTIVE').map((roll) => roll.id),
+     REACTIVATE: selectedRolls.filter((roll) => roll.status === 'INACTIVE').map((roll) => roll.id),
+   }), [selectedRolls]);
+   const bulkStatusRollIds = bulkStatusAction ? selectedByStatusAction[bulkStatusAction] : [];
    const allVisibleSelected = rolls.length > 0 && rolls.every((roll) => selected.has(roll.id));
    const visibleRollIds = useMemo(() => new Set(rolls.map((roll) => roll.id)), [rolls]);
    const hiddenSelectedCount = selectedRolls.filter((roll) => !visibleRollIds.has(roll.id)).length;
@@ -1399,6 +1409,15 @@ export const Inventory = () => {
       return;
     }
     navigate(path, { state: pickedRollsState(selectedRolls.map((r) => r.barcode).filter(Boolean)) });
+  };
+
+  const openBulkStatus = (action: BulkRollStatusAction) => {
+    const count = selectedByStatusAction[action].length;
+    if (count > MAX_BULK_STATUS) {
+      showToast({ type: 'warning', message: `حدد ${MAX_BULK_STATUS} توب أو أقل في المرة الواحدة (المحدد الآن ${count}).` });
+      return;
+    }
+    setBulkStatusAction(action);
   };
 
   const handleBulkTransfer = () => {
@@ -1953,6 +1972,28 @@ return (
                 نقل إلى مستودع
               </button>
             )}
+            {canBulkStatus && selectedByStatusAction.DEACTIVATE.length > 0 && (
+              <button
+                type="button"
+                data-testid="btn-bulk-deactivate"
+                onClick={() => openBulkStatus('DEACTIVATE')}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-50 sm:min-h-8"
+              >
+                <PowerOff className="h-3.5 w-3.5" />
+                تعطيل المحدد ({selectedByStatusAction.DEACTIVATE.length})
+              </button>
+            )}
+            {canBulkStatus && selectedByStatusAction.REACTIVATE.length > 0 && (
+              <button
+                type="button"
+                data-testid="btn-bulk-reactivate"
+                onClick={() => openBulkStatus('REACTIVATE')}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-3 text-xs font-bold text-emerald-700 transition hover:bg-emerald-50 sm:min-h-8"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                إعادة تفعيل المحدد ({selectedByStatusAction.REACTIVATE.length})
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSelected(new Map())}
@@ -2358,6 +2399,35 @@ return (
         />
       )}
 
+      {bulkStatusAction && (
+        <RollBulkStatusModal
+          open
+          action={bulkStatusAction}
+          rollIds={bulkStatusRollIds}
+          onClose={() => {
+            setBulkStatusAction(null);
+            window.setTimeout(restoreAccidentalInteractionLocks, 0);
+          }}
+          onExcludeBlocked={(eligibleIds) => {
+            const keep = new Set(eligibleIds);
+            unselectRolls(bulkStatusRollIds.filter((id) => !keep.has(id)));
+          }}
+          onCompleted={async (res) => {
+            setBulkStatusAction(null);
+            unselectRolls(bulkStatusRollIds);
+            showToast({
+              type: 'success',
+              message: res.action === 'DEACTIVATE'
+                ? `تم تعطيل ${res.updatedCount} توب بنجاح (المرجع: ${res.referenceNo})`
+                : `تمت إعادة تفعيل ${res.updatedCount} توب بنجاح (المرجع: ${res.referenceNo})`,
+            });
+            suppressPickerOnceRef.current = true;
+            await fetchRolls();
+            setTaxonomyRefreshTick((n) => n + 1);
+            window.setTimeout(restoreAccidentalInteractionLocks, 0);
+          }}
+        />
+      )}
 
       <RollBulkStatusAuditModal
         open={bulkAuditOpen}
