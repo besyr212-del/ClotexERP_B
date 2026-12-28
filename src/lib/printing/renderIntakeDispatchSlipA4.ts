@@ -1,6 +1,7 @@
 import type { ApiIntakeDispatchSlip, ApiIntakeDispatchSlipLine } from '../api/intakeDispatchSlipsApi';
 import { BRAND } from '../../branding';
 import i18n from '../../i18n/config';
+import { slipSourceLabel } from '../inventory/slipSource';
 import { renderRollTableBlockHtml } from './rollTableBlock';
 import { rollRowsFromIntakeSlip } from '../rolls/rollRowAdapters';
 
@@ -61,7 +62,7 @@ export function renderIntakeDispatchSlipA4Html(opts: {
       <td class="cell center num">${byW(line) ? `${formatNum(kgOf(line))} كغ` : formatNum(line.length_m)}</td>
       <td class="cell center num">${kgOf(line) > 0 ? formatNum(kgOf(line)) : '—'}</td>
       <td class="cell center num">${line.billable_qty != null ? formatNum(line.billable_qty) : '—'}</td>
-      <td class="cell center num">${line.unit_price != null ? `${formatNum(line.unit_price, 4)}${line.price_basis === 'KG' ? ' /كغ' : ''}` : '—'}</td>
+      <td class="cell center num">${line.unit_price != null ? `${formatNum(line.unit_price, 4)}${line.price_basis === 'KG' ? ` /${t('print.kg')}` : ''}` : '—'}</td>
       <td class="cell center num">${line.line_total != null ? formatNum(line.line_total) : '—'}</td>
     </tr>`,
     )
@@ -116,18 +117,18 @@ export function renderIntakeDispatchSlipA4Html(opts: {
 
     <div class="meta">
       <div class="row"><span class="lbl">${t('print.slipNo')}:</span><span class="val mono">${escapeHtml(slip.slip_no)}</span></div>
-      <div class="row"><span class="lbl">${t('print.orderNo')}:</span><span class="val mono">${escapeHtml(slip.order_no)}</span></div>
-      <div class="row"><span class="lbl">${t('print.date')}:</span><span class="val">${escapeHtml(slip.created_at?.slice(0, 10))}</span></div>
+      <div class="row"><span class="lbl">${t('print.orderNo')}:</span><span class="val"><bdi>${escapeHtml(slipSourceLabel(slip.order_no, t))}</bdi></span></div>
+      <div class="row"><span class="lbl">${t('print.date')}:</span><span class="val">${escapeHtml((slip.movement_date ?? slip.created_at)?.slice(0, 10))}</span></div>
       <div class="row"><span class="lbl">${t('print.supplier')}:</span><span class="val">${escapeHtml(slip.supplier_name)}</span></div>
       <div class="row"><span class="lbl">${t('print.warehouse')}:</span><span class="val">${escapeHtml(slip.warehouse_name)}</span></div>
-      ${servicesAll ? `<div class="row"><span class="lbl">الخدمات المنفَّذة:</span><span class="val">${escapeHtml(servicesAll)}</span></div>` : ''}
+      ${servicesAll ? `<div class="row"><span class="lbl">${t('print.services')}:</span><span class="val">${escapeHtml(servicesAll)}</span></div>` : ''}
     </div>
 
     ${renderRollTableBlockHtml(rollRows, {
       lang,
       extraColumns: [
-        { label: 'الكمية المسعّرة', cell: (r) => { const l = lineByRoll.get(r.rollId); return l?.billable_qty != null ? formatNum(l.billable_qty) : '—'; } },
-        { label: t('colUnitPrice'), cell: (r) => { const l = lineByRoll.get(r.rollId); return l?.unit_price != null ? `${formatNum(l.unit_price, 4)}${l.price_basis === 'KG' ? ' /كغ' : ''}` : '—'; } },
+        { label: t('print.colPricedQty'), cell: (r) => { const l = lineByRoll.get(r.rollId); return l?.billable_qty != null ? formatNum(l.billable_qty) : '—'; } },
+        { label: t('colUnitPrice'), cell: (r) => { const l = lineByRoll.get(r.rollId); return l?.unit_price != null ? `${formatNum(l.unit_price, 4)}${l.price_basis === 'KG' ? ` /${t('print.kg')}` : ''}` : '—'; } },
         { label: t('print.colLineTotal'), cell: (r) => { const l = lineByRoll.get(r.rollId); return l?.line_total != null ? formatNum(l.line_total) : '—'; }, total: () => (anyPriced ? formatNum(totalValue) : '—') },
       ],
     })}

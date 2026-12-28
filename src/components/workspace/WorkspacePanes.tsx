@@ -14,6 +14,18 @@ const Pane = memo(({ id, location, nonce, active, allowed, routes }: PaneProps) 
   const nav = useContext(NavigationContext);
   const value = useMemo(() => ({ ...nav, navigator: workspace.navigatorFor(id) }), [nav, id]);
 
+  const { i18n } = useTranslation();
+  const pane = useRef<HTMLDivElement>(null);
+  const titleLanguage = useRef(i18n.language);
+
+  useEffect(() => {
+    if (titleLanguage.current === i18n.language) return undefined;
+    titleLanguage.current = i18n.language;
+    // تغيّرت اللغة: عنوان كل تبويب محمّل يُقرأ من جديد، وإلا بقي باللغة القديمة
+    const timer = window.setTimeout(() => workspace.setTitle(id, screenTitle(pane.current, location, !active)), 250);
+    return () => window.clearTimeout(timer);
+  }, [i18n.language, id, location, active]);
+
   useEffect(() => {
     if (!active) return undefined;
     // العنوان يظهر بعد تحميل الشاشة، وبعض الشاشات تكتب فيه رقم المستند بعد جلبه
@@ -26,7 +38,7 @@ const Pane = memo(({ id, location, nonce, active, allowed, routes }: PaneProps) 
     <WorkspaceTabIdContext.Provider value={id}>
       <WorkspaceTabActiveContext.Provider value={active}>
         <NavigationContext.Provider value={value}>
-          <div data-ws-pane={id} data-active={active ? '1' : '0'} className={active ? 'contents' : 'hidden'}>
+          <div ref={pane} data-ws-pane={id} data-active={active ? '1' : '0'} className={active ? 'contents' : 'hidden'}>
             {allowed ? <Routes key={nonce} location={location}>{routes}</Routes> : (
               <div role="alert" className="mx-auto mt-16 max-w-md rounded-[12px] border border-rose-200 bg-rose-50 p-8 text-center">
                 <p className="text-lg font-bold text-rose-800">ليست لديك صلاحية على هذه الصفحة</p>
