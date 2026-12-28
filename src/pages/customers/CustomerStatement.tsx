@@ -6,7 +6,7 @@ import { fmtDate } from '../../lib/dateFormat';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser, canSeeFinanceUser } from '../../lib/priceAccess';
 import { InvoicePriceEditModal } from '../../components/statements/InvoicePriceEditModal';
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useLayoutEffect, useState, useMemo, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n/config';
 import { useStore } from '../../store/useStore';
@@ -160,6 +160,8 @@ const CustomerStatementInner = () => {
     const code = String(list[0].currency ?? '').trim().toUpperCase();
     return code && code !== 'USD' ? code : null;
   }, [statementByCurrency]);
+  /** لا جدول ولا طباعة قبل معرفة عملات الطرف: الجدول يتبعها. */
+  const currenciesPending = statementByCurrencyLoading && !statementByCurrency;
   const nativeFetchCurrency = displayChoice === 'NONE' ? nativeCurrency : null;
   /** أكثر من عملة وبلا تحويل: ملخص كل عملة لحالها في شريطها، والجدول الموحّد بعملة الفرع لا بأول عملة أبجدياً. */
   const separateCurrencies = displayChoice === 'NONE' && (statementByCurrency?.byCurrency.length ?? 0) > 1;
@@ -383,6 +385,16 @@ const CustomerStatementInner = () => {
     return () => { cancelled = true; };
   }, [statementViewMode, selectedCustomerId, fromDate, toDate]);
 
+  // طرف أو فترة جديدة: لا يبقى كشف السابق على الشاشة أو في الطباعة لحظة واحدة ريثما يصل الجديد
+  useLayoutEffect(() => {
+    setAccountStatement(null);
+    setStatementByCurrency(null);
+    setPartyVouchers([]);
+    setItemColorRows([]);
+  }, [selectedCustomerId, fromDate, toDate, dateAutoRange]);
+  // تبدّلت عملة الجلب: مبالغ الكشف السابق ليست بها
+  useLayoutEffect(() => { setAccountStatement(null); }, [nativeFetchCurrency]);
+
   useEffect(() => {
     if (!selectedCustomerId || !isUuid(selectedCustomerId)) {
       setAccountStatement(null);
@@ -601,9 +613,10 @@ const CustomerStatementInner = () => {
         invoiceDetailsByDocumentNo,
       }),
     });
+    if (currenciesPending) return [];
     if (splitByCurrency) return splitByCurrency.map((entry) => table(entry.currency, entry));
     return displayAccountStatement ? [table(statementCurrency, displayAccountStatement)] : [];
-  }, [splitByCurrency, displayAccountStatement, statementCurrency, dbSaleInvoicesFromApi, invoiceDetailsBySourceId, invoiceDetailsByDocumentNo]);
+  }, [currenciesPending, splitByCurrency, displayAccountStatement, statementCurrency, dbSaleInvoicesFromApi, invoiceDetailsBySourceId, invoiceDetailsByDocumentNo]);
 
   const accountFinancialSummary = useMemo(() => {
     if (!displayAccountStatement) return null;
@@ -982,7 +995,7 @@ const CustomerStatementInner = () => {
         title={t('page.title')}
         partyName={selectedCustomer?.name}
         partyDetail={[selectedCustomer?.phone, selectedCustomer?.address].filter(Boolean).join(' · ')}
-        ready={Boolean(selectedCustomerId && statementPrintHtml)}
+        ready={!accountStatementLoading && !statementByCurrencyLoading && Boolean(selectedCustomerId && statementPrintHtml)}
         hidden={hideFinancialColumns}
         onToggleAmounts={() => setHideFinancialColumns((value) => !value)}
         onPrint={() => setPrintPreviewOpen(true)}
@@ -1000,7 +1013,7 @@ const CustomerStatementInner = () => {
         ]}
       />
 
-      <div className="overflow-clip rounded-xl border border-[#E5E3EB] bg-white">
+      <div className="rounded-xl border [&>:first-child]:rounded-t-xl [&>:last-child]:rounded-b-xl border-[#E5E3EB] bg-white">
          <div className="border-b border-[#E5E3EB] bg-[#F8F8FA] px-3.5 py-2.5">
            <div className="flex flex-wrap items-center gap-2">
              <div className="w-full sm:w-72">
@@ -1090,7 +1103,7 @@ const CustomerStatementInner = () => {
                 entries={statementByCurrency?.byCurrency ?? []}
                 loading={statementByCurrencyLoading}
                 error={statementByCurrencyError}
-                fallback={accountFinancialSummary && { currency: statementCurrency, ...accountFinancialSummary }}
+                fallback={currenciesPending ? null : accountFinancialSummary && { currency: statementCurrency, ...accountFinancialSummary }}
                 converted={accountFinancialSummary && currencyStrips.some((s) => s.conversion) ? { currency: statementCurrency, closing: accountFinancialSummary.closing } : null}
               />
             )}
@@ -1134,7 +1147,7 @@ const CustomerStatementInner = () => {
           kind="customer"
           tables={movementTables}
           hidden={hideFinancialColumns}
-          loading={accountStatementLoading}
+          loading={accountStatementLoading || currenciesPending}
           error={accountStatementError}
           emptyLabel={t('statementTable.noMovements')}
           controls={accountStatement && !hideFinancialColumns && (

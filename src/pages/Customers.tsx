@@ -809,7 +809,7 @@ export const Customers = () => {
           ] : []),
         ]} />
 
-        <div className="overflow-clip rounded-xl border border-[#E5E3EB] bg-white">
+        <div className="rounded-xl border [&>:first-child]:rounded-t-xl [&>:last-child]:rounded-b-xl border-[#E5E3EB] bg-white">
           <div className="flex flex-wrap items-center gap-2.5 border-b border-[#E5E3EB] p-3.5">
             <div className="relative min-w-[200px] max-w-md flex-1">
               <Search className="absolute start-3 top-3.5 h-4 w-4 text-[#68657A]" />

@@ -55,10 +55,11 @@ export const StatementMovements = ({ kind, tables, hidden, loading, error, empty
         {controls && <div className="ms-auto flex flex-wrap items-center gap-2 text-[13px] text-[#68657A]">{controls}</div>}
       </div>
       {error && <div className="border-b border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div>}
-      {(tables.length ? tables : [{ currency: '', rows: [], openingBalance: 0, totals: null }]).map(({ currency, rows, openingBalance, totals }, tableIndex) => {
+      {!tables.length && !error && <p className="px-4 py-8 text-center text-sm text-[#68657A]">{loading ? '…' : emptyLabel}</p>}
+      {tables.map(({ currency, rows, openingBalance, totals }, tableIndex) => {
         const left = split || hidden ? [] : unconvertedMovements(rows);
         return (
-          <section key={currency || 'none'} data-testid={`movements-${currency || 'none'}`} className={tableIndex ? 'border-t-8 border-[#F1F0F4]' : ''}>
+          <section key={currency} data-testid={`movements-${currency}`} className={tableIndex ? 'border-t-8 border-[#F1F0F4]' : ''}>
             {split && <h4 className="px-3.5 py-2 text-sm font-bold text-[#54349A]">{t('move.inCurrency', { currency })}</h4>}
             {left.length > 0 && (
               <p data-testid="unconverted-note" className="border-b border-amber-200 bg-amber-50 px-3.5 py-2 text-[13px] text-amber-900">
@@ -131,7 +132,7 @@ export const StatementMovements = ({ kind, tables, hidden, loading, error, empty
                 </tbody>
               </table>
             </StickyTable>
-            {totals && !hidden && (
+            {!hidden && (
               <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-[#E5E3EB] px-3.5 py-2.5 text-sm text-[#68657A]" data-testid={split ? `statement-totals-${currency}` : 'statement-totals'}>
                 <span>{t('move.opening')}: <BalanceWithSide kind={kind} value={openingBalance} /></span>
                 <span>{t('move.debit', { currency })}: <bdi dir="ltr">{formatMoney2(totals.debit)}</bdi></span>

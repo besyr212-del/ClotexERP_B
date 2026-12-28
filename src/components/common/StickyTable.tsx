@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 /**
  * رأس الجدول يبقى ظاهراً عند النزول. إن اتسع الجدول للشاشة يثبت الرأس تحت الشريط العلوي مع تمرير الصفحة نفسها،
  * وإن كان أعرض منها يصير له تمريره الخاص (أفقي وعمودي) والرأس ثابت بأعلاه.
- * البطاقة الحاوية يجب ألا تكون overflow-hidden (استعمل overflow-clip) وإلا تعطّل التثبيت.
+ * البطاقة الحاوية يجب ألا تكون overflow-hidden وإلا تعطّل التثبيت (وoverflow-clip يقص القوائم المنسدلة فيها).
  */
 export const StickyTable = ({ className = '', children }: { className?: string; children: ReactNode }) => {
   const ref = useRef<HTMLDivElement>(null);

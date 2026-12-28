@@ -813,7 +813,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
         </div>
       )}
 
-      <div className="overflow-clip rounded-xl border border-[#E5E3EB] bg-white">
+      <div className="rounded-xl border [&>:first-child]:rounded-t-xl [&>:last-child]:rounded-b-xl border-[#E5E3EB] bg-white">
         <div className="space-y-3 border-b border-[#E5E3EB] p-3.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="relative min-w-0 flex-1 basis-64">
