@@ -29,12 +29,11 @@ import { A4PreviewModal } from '../../components/printing/A4PreviewModal';
 import { BRAND } from '../../branding';
 import i18n from '../../i18n/config';
 import { DUES_REPORT_TABLE_HEAD_CSS, sanitizePartyNotesForExport } from '../../lib/printing/sanitizeExportNotes';
-import { listPurchaseInvoices, getPurchaseInvoice } from '../../lib/api/purchaseInvoicesApi';
-import { mapPurchaseInvoiceDetailToInvoice } from '../../lib/invoiceDbMappers';
 import {
   buildInvoiceDetailsMaps,
   flattenAccountStatementDisplayRows,
   isStatementPurchaseInvoiceRow,
+  loadSupplierPurchaseInvoices,
   statementRowTintClass,
 } from '../../lib/customerStatementInvoiceDetails';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
@@ -68,6 +67,7 @@ interface SupplierFabricItem {
   fabricCode: string;
   rollsCount: number;
   quantity: number;
+  isKg: boolean;
   unit: string;
   unitPrice: number;
   total: number;
@@ -255,18 +255,9 @@ const SupplierStatementInner = () => {
     let cancelled = false;
     void (async () => {
       try {
-        const list = await listPurchaseInvoices({
-          supplierId: selectedSupplierId,
-          dateFrom: fromDate,
-          dateTo: toDate,
-          pageSize: 500,
-          documentStatus: 'CONFIRMED',
-        });
-        const details = await Promise.all(
-          list.rows.map((row) => getPurchaseInvoice(String((row as Record<string, unknown>).id))),
-        );
+        const list = await loadSupplierPurchaseInvoices(selectedSupplierId, fromDate, toDate);
         if (cancelled) return;
-        setDbPurchaseInvoicesFromApi(details.map((d) => mapPurchaseInvoiceDetailToInvoice(d.data)));
+        setDbPurchaseInvoicesFromApi(list);
       } catch {
         if (!cancelled) setDbPurchaseInvoicesFromApi([]);
       }
@@ -366,6 +357,8 @@ const SupplierStatementInner = () => {
     [rawAccountStatement, serviceInvoices, statementViewMode],
   );
   const stmtCur = nativeFetchCurrency ?? 'USD';
+  /** أكثر من عملة وبلا تحويل: ملخص كل عملة لحالها في شريطها، ولا بطاقات محوّلة. */
+  const separateCurrencies = displayChoice === 'NONE' && (statementByCurrency?.byCurrency.length ?? 0) > 1;
   const invoiceByEntryNo = useMemo(() => {
     const mp = new Map<string, ServiceInvoiceDetail>();
     for (const iv of serviceInvoices) if (iv.entryNo) mp.set(iv.entryNo, iv);
@@ -457,7 +450,8 @@ const SupplierStatementInner = () => {
             fabricCode: item.designCode || item.colorCode || item.fabricId,
             rollsCount,
             quantity: item.quantity,
-            unit: item.unitType === 'meter' ? i18n.t('batchExport.unitMeter', { ns: 'terminology' }) : i18n.t('batchExport.unitYard', { ns: 'terminology' }),
+            isKg: item.unitType === 'kg',
+            unit: item.unitType === 'kg' ? ts('move.kg') : item.unitType === 'meter' ? i18n.t('batchExport.unitMeter', { ns: 'terminology' }) : i18n.t('batchExport.unitYard', { ns: 'terminology' }),
             unitPrice: item.unitPrice,
             total: item.total,
             payments: paymentShare,
@@ -474,14 +468,15 @@ const SupplierStatementInner = () => {
   const totals = useMemo(() => {
     return visibleItems.reduce(
       (acc, item) => ({
-        totalQuantity: acc.totalQuantity + item.quantity,
+        totalQuantity: acc.totalQuantity + (item.isKg ? 0 : item.quantity),
+        totalKg: acc.totalKg + (item.isKg ? item.quantity : 0),
         totalRolls: acc.totalRolls + item.rollsCount,
         totalAmount: acc.totalAmount + item.total,
         totalPayments: acc.totalPayments + item.payments,
         totalRemaining: acc.totalRemaining + item.remaining,
         itemCount: acc.itemCount + 1
       }),
-      { totalQuantity: 0, totalRolls: 0, totalAmount: 0, totalPayments: 0, totalRemaining: 0, itemCount: 0 }
+      { totalQuantity: 0, totalKg: 0, totalRolls: 0, totalAmount: 0, totalPayments: 0, totalRemaining: 0, itemCount: 0 }
     );
   }, [visibleItems]);
 
@@ -501,6 +496,7 @@ const SupplierStatementInner = () => {
     };
   }, [accountStatement]);
 
+  const showSummaryCards = !hideFinancialColumns && accountFinancialSummary !== null && !separateCurrencies;
   const balance = totals.totalRemaining >= 0
     ? { amount: totals.totalRemaining, type: 'دائن للمورد' as const, color: 'rose' }
     : { amount: Math.abs(totals.totalRemaining), type: 'مدين لنا' as const, color: 'emerald' };
@@ -539,7 +535,7 @@ const SupplierStatementInner = () => {
   const buildAccountHtml = () => renderSupplierAccountStatementPdfHtml({
     supplierCompany: accountStatement!.supplier!.name, supplierName: null, supplierPhone: accountStatement!.supplier!.phone ?? null,
     fromDate, toDate, openingBalance: accountStatement!.openingBalance, rows: accountStatement!.rows, totals: accountStatement!.totals, currencyStripsHtml,
-    serviceInvoices: periodServiceInvoices, viewMode: statementViewMode, currency: stmtCur, hideAmounts: hideFinancialColumns,
+    purchaseInvoices: dbPurchaseInvoicesFromApi, serviceInvoices: periodServiceInvoices, viewMode: statementViewMode, currency: stmtCur, hideAmounts: hideFinancialColumns,
   });
 
   const handleExportExcel = () => {
@@ -973,15 +969,17 @@ const SupplierStatementInner = () => {
                   loading={statementByCurrencyLoading}
                   error={statementByCurrencyError}
                   isSupplier
+                  rowsByCurrency={separateCurrencies ? statementByCurrency?.byCurrency : undefined}
+                  tableCurrency={stmtCur}
                 />
               </>
             )}
 
-            {(visibleItems.length > 0 || (!hideFinancialColumns && accountFinancialSummary)) && (
+            {(visibleItems.length > 0 || (showSummaryCards)) && (
               <div className="p-6 border-b border-slate-200 bg-gradient-to-r from-slate-50 to-rose-50">
                 <h4 className="text-lg font-bold text-slate-900 mb-4">{t('summary.title')}</h4>
-                <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${!hideFinancialColumns && accountFinancialSummary ? 'lg:grid-cols-6' : 'lg:grid-cols-2'}`}>
-                  {!hideFinancialColumns && accountFinancialSummary && (
+                <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${showSummaryCards ? 'lg:grid-cols-6' : 'lg:grid-cols-2'}`}>
+                  {showSummaryCards && (
                     <>
                       <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
                         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalDebit')}</p>
@@ -1022,10 +1020,17 @@ const SupplierStatementInner = () => {
                   {visibleItems.length > 0 && (
                     <>
                       <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
-                        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalQuantity')}</p>
+                        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{ts('sum.meters')}</p>
                         <p className="text-2xl font-bold text-blue-600">{totals.totalQuantity.toLocaleString()}</p>
                         <p className="text-[11px] text-slate-400 mt-1">{t('summary.quantityFromPurchasesSuffix')}</p>
                       </div>
+                      {totals.totalKg > 0 && (
+                        <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition" data-testid="supplier-sum-kg">
+                          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{ts('sum.kg')}</p>
+                          <p className="text-2xl font-bold text-amber-600">{totals.totalKg.toLocaleString(undefined, { maximumFractionDigits: 3 })}</p>
+                          <p className="text-[11px] text-slate-400 mt-1">{ts('sum.kgHint')}</p>
+                        </div>
+                      )}
                       <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
                         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalRolls')}</p>
                         <p className="text-2xl font-bold text-violet-600">{totals.totalRolls.toLocaleString()}</p>

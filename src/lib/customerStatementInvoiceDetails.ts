@@ -1,5 +1,6 @@
 import { listSalesInvoices, getSalesInvoice } from './api/salesInvoicesApi';
-import { mapSalesInvoiceDetailToInvoice } from './invoiceDbMappers';
+import { getPurchaseInvoice, listPurchaseInvoices } from './api/purchaseInvoicesApi';
+import { mapPurchaseInvoiceDetailToInvoice, mapSalesInvoiceDetailToInvoice } from './invoiceDbMappers';
 import type { Invoice } from '../types';
 import i18n from '../i18n/config';
 import { roundMoney2 } from './statements/moneyRound';
@@ -19,6 +20,8 @@ export interface StatementFabricGroup {
   unit?: 'meter' | 'kg';
   /** فاتورة مختلطة (متر + كيلو): نص الكمية بوحدات كل جزء بدل جمع الأمتار بالكيلوغرامات. */
   quantityLabel?: string;
+  /** كيلوغرامات الفاتورة المختلطة، لتذييل المستند؛ أمتارها في totalQuantity. */
+  kgQuantity?: number;
   /** تاريخ البند الأصلي من استيراد كشف Excel */
   lineDate?: string;
 }
@@ -283,11 +286,12 @@ export function aggregateInvoiceFabricGroups(groups: StatementFabricGroup[]): St
   const meterQty = groups.filter((g) => g.unit !== 'kg').reduce((sum, g) => sum + g.totalQuantity, 0);
   const kgQty = groups.filter((g) => g.unit === 'kg').reduce((sum, g) => sum + g.totalQuantity, 0);
   if (meterQty > 0 && kgQty > 0) {
-    const fmt = (n: number) => n.toLocaleString('ar', { maximumFractionDigits: 3 });
+    const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 3 });
     return {
       fabricName, rollsCount, totalQuantity: meterQty, unitPrice: 0,
       totalAmount: groups.reduce((sum, g) => sum + g.totalAmount, 0),
       quantityLabel: `${fmt(meterQty)} م + ${fmt(kgQty)} كغ`,
+      kgQuantity: kgQty,
     };
   }
   const allKg = kgQty > 0;
@@ -492,6 +496,18 @@ export async function loadCustomerSaleInvoiceDetails(
   console.log('[invoiceDetails] total invoices loaded:', invoices.length, 'with items:', invoices.reduce((s, inv) => s + (inv.items?.length ?? 0), 0));
   const { invoiceDetailsBySourceId, invoiceDetailsByDocumentNo } = buildInvoiceDetailsMaps(invoices);
   return { invoices, invoiceDetailsBySourceId, invoiceDetailsByDocumentNo };
+}
+
+/** فواتير الشراء المعتمدة لمورد خلال فترة مع بنودها: مصدر واحد للشاشة والطباعة وExcel والمشاركة. */
+export async function loadSupplierPurchaseInvoices(supplierId: string, fromDate: string, toDate: string): Promise<Invoice[]> {
+  const rows: Record<string, unknown>[] = [];
+  for (let page = 1; ; page += 1) {
+    const list = await listPurchaseInvoices({ supplierId, dateFrom: fromDate, dateTo: toDate, documentStatus: 'CONFIRMED', page, pageSize: SERVER_MAX_PAGE_SIZE });
+    rows.push(...list.rows as Record<string, unknown>[]);
+    if (list.rows.length < SERVER_MAX_PAGE_SIZE || rows.length >= list.total) break;
+  }
+  const details = await Promise.all(rows.map((row) => getPurchaseInvoice(String(row.id))));
+  return details.map((d) => mapPurchaseInvoiceDetailToInvoice(d.data));
 }
 
 /**

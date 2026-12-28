@@ -1,5 +1,8 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { lastPaymentOf } from '../../lib/statements/lastPayment';
+import type { PartyStatementRow } from '../../lib/api/partyStatementsApi';
+import { ReturnedPaymentNote } from './StatementParts';
 import type { CurrencyStrip } from '../../lib/statements/currencySummary';
 
 type Props = {
@@ -8,6 +11,10 @@ type Props = {
   error?: string | null;
   /** مورّد: الرصيد الموجب = دائن للمورّد (مستحق له) بدل "مدين" للعميل. */
   isSupplier?: boolean;
+  /** بلا تحويل ومع أكثر من عملة: حركات كل عملة بقيمها الأصلية، ومنها آخر دفعة بكل عملة. */
+  rowsByCurrency?: Array<{ currency: string; rows: PartyStatementRow[] }>;
+  /** عملة جدول الحركات الموحّد، تُذكر مع rowsByCurrency. */
+  tableCurrency?: string;
 };
 
 const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -17,7 +24,7 @@ const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits
  * بجانبه المعادلة (المبلغ ÷ السعر = المعادل). عرض فقط — لا إجمالي موحَّد.
  * مشترك بين كشف العملاء وكشف الموردين.
  */
-export const CurrencyStripsPanel: React.FC<Props> = ({ strips, loading, error, isSupplier }) => {
+export const CurrencyStripsPanel: React.FC<Props> = ({ strips, loading, error, isSupplier, rowsByCurrency, tableCurrency }) => {
   const { t } = useTranslation('terminology');
   const { t: ts } = useTranslation('statements');
   const k = (key: string, opts?: Record<string, unknown>) => t(`accountStatement.currencyStrips.${key}`, opts);
@@ -37,6 +44,8 @@ export const CurrencyStripsPanel: React.FC<Props> = ({ strips, loading, error, i
           {strips.map((s) => {
             const closingAbs = Math.abs(s.closingBalance);
             const side = s.closingBalance >= 0 ? debitSide : creditSide;
+            const own = rowsByCurrency?.find((e) => e.currency === s.currency);
+            const payments = own ? lastPaymentOf(isSupplier ? 'supplier' : 'customer', own.rows) : null;
             return (
               <div key={s.currency} className="border border-slate-200 rounded-lg bg-slate-50 px-4 py-3">
                 <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-xs text-slate-600">
@@ -49,6 +58,14 @@ export const CurrencyStripsPanel: React.FC<Props> = ({ strips, loading, error, i
                     <span className="text-[11px] font-normal text-slate-500">({side})</span>
                   </span>
                 </div>
+                {payments && (
+                  <div className="mt-1.5 text-[13px] text-slate-700" data-testid={`strip-last-payment-${s.currency}`}>
+                    {ts('sum.lastPayment')}: {payments.last
+                      ? <><b><bdi dir="ltr">{money(payments.last.amount)} {s.currency}</bdi></b> · <bdi dir="ltr">{payments.last.date}</bdi> · <bdi dir="ltr">{payments.last.documentNo}</bdi></>
+                      : '—'}
+                    <ReturnedPaymentNote payment={payments.returned} />
+                  </div>
+                )}
                 {s.pendingChecksTotal > 0 && (
                   <div className="mt-1.5 rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-[12px] text-amber-900" data-testid="pending-checks">
                     <div>
@@ -76,7 +93,7 @@ export const CurrencyStripsPanel: React.FC<Props> = ({ strips, loading, error, i
               </div>
             );
           })}
-          <p className="text-[11px] text-slate-400">{k('separateNote')}</p>
+          <p className="text-[12px] text-slate-600">{rowsByCurrency ? ts('sum.tableCurrency', { currency: tableCurrency }) : k('separateNote')}</p>
         </div>
       )}
     </div>

@@ -133,7 +133,10 @@
   },
   "sum": {
     "kg": "Toplam kilogram",
-    "kgHint": "Kilogram satırları (metreden ayrı)"
+    "kgHint": "Kilogram satırları (metreden ayrı)",
+    "meters": "Toplam metre",
+    "lastPayment": "Son ödeme",
+    "tableCurrency": "Her para birimi kendi değeriyle gösterilir. Aşağıdaki hareket tablosu {{currency}} üzerinden birleştirilmiştir."
   },
   "chk": {
     "title": "Tahsildeki çekler: bakiyeden düşüldü, henüz tahsil edilmedi",

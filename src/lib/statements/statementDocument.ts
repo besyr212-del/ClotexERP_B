@@ -9,7 +9,7 @@ import {
   getSupplierStatement,
   type PartyStatementData,
 } from '../api/partyStatementsApi';
-import { loadCustomerSaleInvoiceDetails } from '../customerStatementInvoiceDetails';
+import { loadCustomerSaleInvoiceDetails, loadSupplierPurchaseInvoices } from '../customerStatementInvoiceDetails';
 import { buildTelegramCustomerAccountStatementHtml } from '../printing/telegramDocumentHtml';
 import { renderSupplierAccountStatementPdfHtml } from '../pdfExport';
 import { applyOperationalView, type StatementViewMode } from '../supplierStatementServiceDetail';
@@ -92,9 +92,10 @@ export async function loadPartyStatementDocument(req: StatementDocRequest): Prom
     return finish(req, currency, viewMode, st, partyName, st.customer?.phone ?? null, html);
   }
 
-  const [res, svcRes] = await Promise.all([
+  const [res, svcRes, purchaseInvoices] = await Promise.all([
     getSupplierStatement(req.partyId, params),
     getSupplierServiceInvoiceDetails(req.partyId, { toDate: req.toDate }).catch(() => null),
+    loadSupplierPurchaseInvoices(req.partyId, req.fromDate, req.toDate),
   ]);
   const allSvc = svcRes?.data ?? [];
   const st = viewMode === 'current' ? applyOperationalView(res.data, allSvc) : res.data;
@@ -108,6 +109,7 @@ export async function loadPartyStatementDocument(req: StatementDocRequest): Prom
     openingBalance: st.openingBalance,
     rows: st.rows,
     totals: st.totals,
+    purchaseInvoices,
     serviceInvoices: allSvc.filter((iv) => iv.supplierInvoiceDate >= req.fromDate && iv.supplierInvoiceDate <= req.toDate),
     viewMode,
     currency,

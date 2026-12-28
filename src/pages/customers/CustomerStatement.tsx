@@ -1,5 +1,6 @@
 import { DateInput } from '../../components/common/DateInput';
 import { useLiveRefresh } from '../../lib/liveSync';
+import { useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
 import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fmtDate } from '../../lib/dateFormat';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
@@ -157,9 +158,12 @@ const CustomerStatementInner = () => {
     return code && code !== 'USD' ? code : null;
   }, [statementByCurrency]);
   const nativeFetchCurrency = displayChoice === 'NONE' ? nativeCurrency : null;
+  /** أكثر من عملة وبلا تحويل: ملخص كل عملة لحالها في شريطها، والجدول الموحّد بعملة الفرع لا بأول عملة أبجدياً. */
+  const separateCurrencies = displayChoice === 'NONE' && (statementByCurrency?.byCurrency.length ?? 0) > 1;
+  const branchPricing = useBranchPricingCurrency();
   const displayCurrency =
     displayChoice === 'NONE'
-      ? nativeCurrency || String(statementByCurrency?.byCurrency?.[0]?.currency ?? '').trim().toUpperCase() || 'USD'
+      ? nativeCurrency || (separateCurrencies && statementByCurrency!.byCurrency.some((e) => e.currency.toUpperCase() === branchPricing.currency) ? branchPricing.currency : 'USD')
       : displayChoice.trim() || nativeCurrency || 'USD';
 
   useEffect(() => {
@@ -604,6 +608,8 @@ const CustomerStatementInner = () => {
       returnedPayment: payments.returned,
     };
   }, [displayAccountStatement]);
+
+  const showSummaryCards = !hideFinancialColumns && accountFinancialSummary !== null && !separateCurrencies;
 
   const presetBanner = useMemo(() => {
     if (preset === 'manual') return null;
@@ -1155,6 +1161,8 @@ const CustomerStatementInner = () => {
                 strips={currencyStrips}
                 loading={statementByCurrencyLoading}
                 error={statementByCurrencyError}
+                rowsByCurrency={separateCurrencies ? statementByCurrency?.byCurrency : undefined}
+                tableCurrency={statementCurrency}
               />
             )}
 
@@ -1180,10 +1188,10 @@ const CustomerStatementInner = () => {
 
                 <div
                   className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${
-                    !hideFinancialColumns && accountFinancialSummary ? 'lg:grid-cols-6' : 'lg:grid-cols-2'
+                    showSummaryCards ? 'lg:grid-cols-6' : 'lg:grid-cols-2'
                   }`}
                 >
-                  {!hideFinancialColumns && accountFinancialSummary && (
+                  {showSummaryCards && accountFinancialSummary && (
                     <>
                       <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
                         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalDebit')}</p>

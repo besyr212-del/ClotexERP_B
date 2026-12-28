@@ -3,7 +3,7 @@ import html2canvas from 'html2canvas';
 import { BRAND } from '../branding';
 import { fmtDate } from './dateFormat';
 import type { Invoice } from '../types';
-import { flattenAccountStatementDisplayRows } from './customerStatementInvoiceDetails';
+import { flattenAccountStatementDisplayRows, isStatementPurchaseInvoiceRow } from './customerStatementInvoiceDetails';
 import { buildCustomerStatementFileName, buildSupplierStatementFileName } from './printing/documentFileNames';
 import { documentFooterStyles, renderDocumentFooterHtml } from './printing/renderDocumentFooter';
 import { VOUCHER_A5_PDF_EXPORT_CSS, A5_CAPTURE_WIDTH_PX, prepareVoucherDocumentForCanvas } from './printing/renderVoucherA5';
@@ -432,6 +432,7 @@ type AccountStatementInvoiceDetail = {
   totalAmount: number;
   unit?: 'meter' | 'kg';
   quantityLabel?: string;
+  kgQuantity?: number;
 };
 
 type AccountStatementTotals = {
@@ -493,6 +494,7 @@ function renderAccountStatementHtml(options: {
   // إجمالي بنود الفواتير لكل عملة أصلية على حدة — لا يُجمع الجنيه مع الدولار.
   const fabricTotalsByCurrency = new Map<string, number>();
   let totalFabricLength = 0;
+  let totalFabricKg = 0;
   let totalFabricRolls = 0;
 
   /** الرصيد بقيمته المطلقة وجهته بالكلمات؛ وdata-value يبقيه رقماً بإشارته في Excel. */
@@ -556,7 +558,7 @@ function renderAccountStatementHtml(options: {
       saleInvoices: options.saleInvoices,
       invoiceDetailsBySourceId: options.invoiceDetailsBySourceId,
       invoiceDetailsByDocumentNo: options.invoiceDetailsByDocumentNo,
-      creditPositive: options.partyKind === 'supplier',
+      ...(options.partyKind === 'supplier' ? { isInvoiceRow: isStatementPurchaseInvoiceRow, defaultTypeLabel: 'فاتورة شراء', creditPositive: true } : {}),
     });
 
     const parts: string[] = [];
@@ -635,7 +637,9 @@ function renderAccountStatementHtml(options: {
         totalFabricAmount += row.fabric.totalAmount;
         const rowCur = (row.currency || options.currency || 'USD').trim().toUpperCase();
         fabricTotalsByCurrency.set(rowCur, (fabricTotalsByCurrency.get(rowCur) ?? 0) + row.fabric.totalAmount);
-        if (row.fabric.unit !== 'kg') totalFabricLength += row.fabric.totalQuantity; // الكيلو لا يُجمع مع الأمتار
+        // الكيلو لا يُجمع مع الأمتار
+        if (row.fabric.unit === 'kg') totalFabricKg += row.fabric.totalQuantity;
+        else { totalFabricLength += row.fabric.totalQuantity; totalFabricKg += row.fabric.kgQuantity ?? 0; }
         totalFabricRolls += row.fabric.rollsCount;
       }
       const evBg = row.isCustomerDiscount
@@ -929,7 +933,7 @@ function renderAccountStatementHtml(options: {
       <tr>
         <td colspan="4" style="text-align:right;padding-right:10px;">${AR_INVOICE_STATEMENT.total}</td>
         <td>${totalFabricRolls > 0 ? totalFabricRolls.toLocaleString(arLocale()) : DASH}</td>
-        <td class="tf-green">${fmt(totalFabricLength)}</td>
+        <td class="tf-green">${totalFabricKg > 0 ? [totalFabricLength > 0 ? `${fmt(totalFabricLength)} م` : '', `${fmt(totalFabricKg)} كغ`].filter(Boolean).join(' + ') : fmt(totalFabricLength)}</td>
         ${money(`<td></td>
         <td class="tf-green">${
           fabricTotalsByCurrency.size === 0
@@ -1044,6 +1048,8 @@ export function renderSupplierAccountStatementPdfHtml(data: {
   totals: AccountStatementTotals;
   currencyStripsHtml?: string;
   serviceInvoices?: ServiceInvoiceDetail[];
+  /** فواتير الشراء ببنودها: منها الخامة والأتواب والكمية بوحدتها. */
+  purchaseInvoices?: Invoice[];
   viewMode?: StatementViewMode;
   /** N-0244: عملة الكشف الفعلية (كشف بلا حركات بالفترة لا يُفترض دولاراً). */
   currency?: string;
@@ -1054,6 +1060,7 @@ export function renderSupplierAccountStatementPdfHtml(data: {
   return renderAccountStatementHtml({
     partyKind: 'supplier',
     serviceInvoices: data.serviceInvoices,
+    saleInvoices: data.purchaseInvoices,
     viewMode: data.viewMode,
     title: `${t('fabricStatement.supplierAccountStatement')}${data.viewMode === 'detail' ? ' — عرض تفصيلي' : ''}`,
     subtitle: BRAND.descriptionAr,

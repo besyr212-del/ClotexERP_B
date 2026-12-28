@@ -6,6 +6,8 @@ import React, { useMemo, useCallback, useEffect, useRef, useState } from 'react'
 import { useScreenPage } from '../lib/navState';
 /** يبقى آخر نص بحث حياً عبر الملاحة (عند الرجوع من كشف حساب مورد) بدون إعادة كتابته. */
 let lastSuppliersSearchTerm = '';
+const COLUMNS_KEY = 'clotex.suppliers.columns';
+const ALL_COLUMNS = ['phone', 'country', 'category', 'locations', 'balance', 'status'];
 import { useTranslation } from 'react-i18next';
 import { Factory, FileSpreadsheet, FileText, FileUp, History, Loader2, Pencil, Plus, Power, RefreshCw, Search, Tags } from 'lucide-react';
 import { PartyLocations } from '../components/parties/PartyLocations';
@@ -31,6 +33,8 @@ import { todayYmd } from '../lib/businessDate';
 import { useToast } from '../components/NonBlockingToast';
 import { RowActionsMenu, type RowActionItem } from '../components/parties/RowActionsMenu';
 import { SalesLineSheet, entryFieldClass, entryLabelClass } from '../components/invoices/SalesEntryLayout';
+import { ColumnCustomizerPopover } from '../components/parties/ColumnCustomizerPopover';
+import { readStoredColumns, storeColumns } from '../lib/storedColumns';
 import { ICON_BUTTON, PRIMARY, SECONDARY, TABLE_HEAD, TABLE_ROW } from '../components/inventory/screenUi';
 
 /** أكبر صفحة يقبلها الخادم. */
@@ -178,6 +182,18 @@ export const Suppliers = () => {
     }
     return [...byCurrency.values()].sort((a, b) => a.currency.localeCompare(b.currency));
   }, [displayed, balances]);
+  const optionalColumns = [
+    { key: 'phone', label: t('table.colPhone') }, { key: 'country', label: t('table.colCountry') }, { key: 'category', label: t('list.categories') },
+    { key: 'locations', label: t('list.locations') }, ...(canFin ? [{ key: 'balance', label: t('list.balance') }] : []), { key: 'status', label: t('table.colStatus') },
+  ];
+  const [columnKeys, setColumnKeys] = useState(() => readStoredColumns(COLUMNS_KEY, ALL_COLUMNS, ALL_COLUMNS));
+  const shownKeys = optionalColumns.map((c) => c.key).filter((key) => columnKeys.includes(key));
+  const shows = (key: string) => shownKeys.includes(key);
+  /** من لا يرى الرصيد لا يفقد اختياره له حين يغيّر عموداً آخر. */
+  const chooseColumns = (keys: string[] | null) => {
+    const next = keys && !canFin && columnKeys.includes('balance') ? [...keys, 'balance'] : keys;
+    storeColumns(COLUMNS_KEY, next); setColumnKeys(next ?? ALL_COLUMNS);
+  };
   const toggleSel = (id: string) => setSelected((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const allSelected = displayed.length > 0 && displayed.every((x) => selected.has(x.id));
   const balancesOf = (id: string) => (balances[id]?.currencies ?? []).filter((c) => c.side !== 'ZERO').map((c) => ({
@@ -276,6 +292,7 @@ export const Suppliers = () => {
             </select>
           )}
           <span className="ms-auto text-[13px] font-bold text-[#68657A]" data-testid="suppliers-count">{t('list.count', { count: catFilter ? displayed.length : total })}</span>
+          <span className="inline-flex"><ColumnCustomizerPopover columns={optionalColumns} visibleKeys={shownKeys} onChange={chooseColumns} onReset={() => chooseColumns(null)} testId="suppliers-columns" /></span>
         </div>
         {canFin && balTotals.length > 0 && (
           <div className="flex flex-wrap gap-x-6 gap-y-2 border-b border-[#E5E3EB] bg-[#F8F8FA] px-3.5 py-2.5 text-[13px]" data-testid="suppliers-totals">
@@ -315,12 +332,12 @@ export const Suppliers = () => {
                   <div className="min-w-0 flex-1 text-[17px]">{nameCell(s)}<div className="font-mono text-xs text-[#68657A]">{s.code}{!s.is_active && ` · ${statusText(s)}`}</div></div>
                   <WhatsAppButton phone={s.phone} compact />
                 </div>
-                {(s.phone || s.country) && <div className="text-[#68657A]"><span dir="ltr">{s.phone}</span>{s.phone && s.country ? ' · ' : ''}{s.country}</div>}
-                {categoryNames(s.id) && <div className="text-[#68657A]"><bdi>{categoryNames(s.id)}</bdi></div>}
-                {canFin && balancesOf(s.id).length > 0 && <div className="rounded-lg bg-[#F8F8FA] p-3">{balanceCell(s.id)}</div>}
+                {((shows('phone') && s.phone) || (shows('country') && s.country)) && <div className="text-[#68657A]">{shows('phone') && <span dir="ltr">{s.phone}</span>}{shows('phone') && shows('country') && s.phone && s.country ? ' · ' : ''}{shows('country') && s.country}</div>}
+                {shows('category') && categoryNames(s.id) && <div className="text-[#68657A]"><bdi>{categoryNames(s.id)}</bdi></div>}
+                {shows('balance') && balancesOf(s.id).length > 0 && <div className="rounded-lg bg-[#F8F8FA] p-3">{balanceCell(s.id)}</div>}
                 <div className="flex flex-wrap items-center gap-1.5">
                   {rowActions(s)}
-                  <PartyLocations kind="suppliers" partyId={s.id} initialCount={meta[s.id]?.locationCount ?? 0} canEdit={canEditParty} onChanged={loadMeta} />
+                  {shows('locations') && <PartyLocations kind="suppliers" partyId={s.id} initialCount={meta[s.id]?.locationCount ?? 0} canEdit={canEditParty} onChanged={loadMeta} />}
                 </div>
               </div>
             ))}
@@ -333,31 +350,31 @@ export const Suppliers = () => {
                 <th className="w-9"><input type="checkbox" checked={allSelected} onChange={() => setSelected((prev) => { const n = new Set(prev); displayed.forEach((x) => (allSelected ? n.delete(x.id) : n.add(x.id))); return n; })} aria-label={t('list.selectAll')} className="h-4 w-4 accent-[#54349A]" /></th>
                 <th>{t('table.colCode')}</th>
                 <th>{t('table.colName')}</th>
-                <th>{t('table.colPhone')}</th>
-                <th>{t('table.colCountry')}</th>
-                <th>{t('list.categories')}</th>
-                <th>{t('list.locations')}</th>
-                {canFin && <th>{t('list.balance')}</th>}
-                <th>{t('table.colStatus')}</th>
+                {shows('phone') && <th>{t('table.colPhone')}</th>}
+                {shows('country') && <th>{t('table.colCountry')}</th>}
+                {shows('category') && <th>{t('list.categories')}</th>}
+                {shows('locations') && <th>{t('list.locations')}</th>}
+                {shows('balance') && <th>{t('list.balance')}</th>}
+                {shows('status') && <th>{t('table.colStatus')}</th>}
                 <th>{t('table.colActions')}</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={10} className="px-4 py-8 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-[#68657A]" /></td></tr>
+                <tr><td colSpan={shownKeys.length + 4} className="px-4 py-8 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-[#68657A]" /></td></tr>
               ) : displayed.length === 0 ? (
-                <tr><td colSpan={10} className="px-4 py-8 text-center text-[#68657A]">{t('table.noSuppliers')}</td></tr>
+                <tr><td colSpan={shownKeys.length + 4} className="px-4 py-8 text-center text-[#68657A]">{t('table.noSuppliers')}</td></tr>
               ) : displayed.map((s) => (
                 <tr key={s.id} data-testid="supplier-row" className={`${TABLE_ROW} hover:bg-[#F8F8FA] ${selected.has(s.id) ? 'bg-[#F1EDFA]' : ''} ${s.is_active ? '' : 'opacity-60'}`}>
                   <td><input type="checkbox" checked={selected.has(s.id)} onChange={() => toggleSel(s.id)} aria-label={t('list.select', { name: s.name })} className="h-4 w-4 accent-[#54349A]" /></td>
                   <td className="font-mono text-[13px] text-[#68657A]">{s.code}</td>
                   <td>{nameCell(s)}</td>
-                  <td><div className="flex items-center gap-1.5 text-[13px]"><span dir="ltr">{s.phone || '—'}</span><WhatsAppButton phone={s.phone} compact /></div></td>
-                  <td className="text-[13px] text-[#68657A]">{s.country || '—'}</td>
-                  <td className="text-[13px] text-[#68657A]"><bdi>{categoryNames(s.id) || '—'}</bdi></td>
-                  <td><PartyLocations kind="suppliers" partyId={s.id} initialCount={meta[s.id]?.locationCount ?? 0} canEdit={canEditParty} onChanged={loadMeta} /></td>
-                  {canFin && <td>{balanceCell(s.id)}</td>}
-                  <td className="text-[13px]">{statusText(s)}</td>
+                  {shows('phone') && <td><div className="flex items-center gap-1.5 text-[13px]"><span dir="ltr">{s.phone || '—'}</span><WhatsAppButton phone={s.phone} compact /></div></td>}
+                  {shows('country') && <td className="text-[13px] text-[#68657A]">{s.country || '—'}</td>}
+                  {shows('category') && <td className="text-[13px] text-[#68657A]"><bdi>{categoryNames(s.id) || '—'}</bdi></td>}
+                  {shows('locations') && <td><PartyLocations kind="suppliers" partyId={s.id} initialCount={meta[s.id]?.locationCount ?? 0} canEdit={canEditParty} onChanged={loadMeta} /></td>}
+                  {shows('balance') && <td>{balanceCell(s.id)}</td>}
+                  {shows('status') && <td className="text-[13px]">{statusText(s)}</td>}
                   <td>{rowActions(s)}</td>
                 </tr>
               ))}

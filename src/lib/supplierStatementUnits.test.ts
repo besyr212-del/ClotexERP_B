@@ -1,0 +1,39 @@
+/** كشف المورد: الأمتار والكيلوغرامات منفصلة، وكمية الفاتورة تظهر في الطباعة وExcel كما في الشاشة. */
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import type { Invoice } from '../types';
+import { flattenAccountStatementDisplayRows, isStatementPurchaseInvoiceRow } from './customerStatementInvoiceDetails.js';
+
+// قالب المستند يستورد صور الشعار؛ لا معالج لها في Node
+registerHooks({
+  load: (url, context, next) => (/\.(png|jpe?g|svg|webp)(\?|$)/.test(url) ? { format: 'module', source: "export default ''", shortCircuit: true } : next(url, context)),
+});
+const { renderSupplierAccountStatementPdfHtml } = await import('./pdfExport.js');
+
+const line = (unitType: 'meter' | 'kg', quantity: number, rollsCount: number, total: number) =>
+  ({ fabricId: unitType, fabricName: unitType === 'kg' ? 'خيط' : 'قطن', unitType, quantity, rollsCount, unitPrice: total / quantity, total });
+const invoice = (id: string, no: string, items: ReturnType<typeof line>[]) =>
+  ({ id, invoiceNumber: no, type: 'purchase', partyId: 's', date: '2026-12-28', currency: 'USD', items, totalAmount: items.reduce((n, i) => n + i.total, 0), paidAmount: 0 }) as unknown as Invoice;
+const row = (inv: Invoice, balance: number) =>
+  ({ date: inv.date, documentNo: inv.invoiceNumber!, typeLabel: 'فاتورة شراء', description: '', debit: 0, credit: inv.totalAmount!, balance, currency: 'USD', sourceType: 'PURCHASE_INVOICE', sourceId: inv.id });
+
+const mixed = invoice('a', 'FS0000021', [line('meter', 165, 3, 330), line('kg', 90, 2, 190)]);
+const meters = invoice('b', 'FS0000022', [line('meter', 40, 1, 80)]);
+const rows = [row(mixed, 520), row(meters, 600)];
+
+const shown = flattenAccountStatementDisplayRows({ rows, openingBalance: 0, saleInvoices: [mixed, meters], isInvoiceRow: isStatementPurchaseInvoiceRow, creditPositive: true });
+assert.equal(shown[0].fabric?.quantityLabel, '165 م + 90 كغ');
+assert.equal(shown[1].balance, 600);
+
+for (const hideAmounts of [false, true]) {
+  const html = renderSupplierAccountStatementPdfHtml({
+    supplierCompany: 'مورد', fromDate: '2026-12-01', toDate: '2026-12-31', openingBalance: 0, rows, purchaseInvoices: [mixed, meters],
+    totals: { debit: 0, credit: 600, closingBalance: 600 }, currency: 'USD', hideAmounts,
+  });
+  assert.match(html, /165 م \+ 90 كغ/);
+  const foot = html.slice(html.indexOf('<tfoot>'), html.indexOf('</tfoot>'));
+  assert.match(foot, /م \+ .*كغ/);
+  assert.doesNotMatch(html, /255|يارد/);
+  assert.equal(/USD/.test(html), !hideAmounts, 'لا مبالغ ولا عملة عند الإخفاء');
+}
+console.log('supplierStatementUnits tests passed');
