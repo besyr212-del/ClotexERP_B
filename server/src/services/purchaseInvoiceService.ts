@@ -2027,6 +2027,7 @@ async function syncExistingPurchaseRoll(
   rollId: string,
   ln: PurchaseLine,
   targetWarehouseId: string,
+  savedLine: { metadata: unknown; description: string | null } | undefined,
 ): Promise<void> {
   const meta = ((ln.metadata as Record<string, unknown> | null | undefined) ?? {}) as Record<string, unknown>;
   const materialName = cleanText(meta.materialName ?? meta.fabricName ?? ln.description);
@@ -2042,8 +2043,8 @@ async function syncExistingPurchaseRoll(
   const calcWt = calcWeight(lengthM, widthCm, gsm);
 
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
-  const cur = await client.query<{ length_m: string; status: string; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; color_name: string | null; color_code: string | null; fabric_stage: string | null }>(
-    `SELECT fr.length_m, fr.status, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
+  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; color_name: string | null; color_code: string | null; fabric_stage: string | null }>(
+    `SELECT fr.length_m, fr.status, fr.warehouse_id, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
             array_remove(ARRAY[fi.internal_code, fi.supplier_code], NULL) AS item_codes, fc.name_ar AS color_name, fc.color_code
        FROM fabric_rolls fr
        JOIN fabric_items fi ON fi.id = fr.item_id
@@ -2057,9 +2058,20 @@ async function syncExistingPurchaseRoll(
   // السطر ما زال يصف خامة التوب ولونه: يبقيان كما هما، ولا يُبحث بالاسم (قد يوجد أكثر من خامة أو لون بالاسم نفسه)
   const roll = cur.rows[0];
   const same = (x: string | null, y: string) => (x ?? '').trim().toLowerCase() === y.trim().toLowerCase();
-  const keepItem = same(roll.item_name, materialName) && (!designCode || roll.item_codes.some((c) => same(c, designCode))) && (!roll.fabric_stage || roll.fabric_stage === stage);
+  // السطر لم يتغير عمّا هو محفوظ بالفاتورة: خامة التوب ولونه الحاليان يبقيان، فقد يكونان صُحّحا بعد الفاتورة
+  const saved = ((savedLine?.metadata as Record<string, unknown> | null | undefined) ?? {}) as Record<string, unknown>;
+  const untouched = (value: string, savedValue: unknown, current: string | null) => same(cleanText(savedValue) || current, value);
+  const savedItemUntouched = Boolean(savedLine)
+    && untouched(materialName, cleanText(saved.materialName ?? saved.fabricName) || savedLine?.description, roll.item_name)
+    && (same(cleanText(saved.designCode ?? saved.dsamNumber ?? saved.articleCode), cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode)));
+  const savedColorUntouched = savedItemUntouched
+    && untouched(colorName, saved.colorName ?? saved.fabricColor, roll.color_name)
+    && untouched(colorCode, saved.colorCode, roll.color_code);
+  const stageFits = !roll.fabric_stage || roll.fabric_stage === stage;
+  const keepItem = (savedItemUntouched && (stageFits || roll.warehouse_id === targetWarehouseId))
+    || (same(roll.item_name, materialName) && (!designCode || roll.item_codes.some((c) => same(c, designCode))) && stageFits);
   const itemId = keepItem ? roll.item_id : await findOrCreateFabricItem(client, companyId, materialName, designCode, stage);
-  const keepColor = keepItem && same(roll.color_name, colorName) && (!colorCode || same(roll.color_code, colorCode));
+  const keepColor = keepItem && (savedColorUntouched || (same(roll.color_name, colorName) && (!colorCode || same(roll.color_code, colorCode))));
   const colorId = keepColor ? roll.color_id : await findOrCreateColor(client, companyId, colorName, colorCode, itemId);
   if (!keepItem || !keepColor) await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode, stage);
 
@@ -2209,13 +2221,14 @@ export async function updatePurchaseInvoiceConfirmed(
   );
   const invoiceNo = String(inv.invoice_no);
 
-  const oldLines = await client.query<{ fabric_roll_id: string | null }>(
-    `SELECT fabric_roll_id FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2`,
+  const oldLines = await client.query<{ fabric_roll_id: string | null; metadata: unknown; description: string | null }>(
+    `SELECT fabric_roll_id, metadata, description FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2`,
     [invoiceId, companyId],
   );
   const oldRollIds = new Set(
     oldLines.rows.map((r) => r.fabric_roll_id).filter((x): x is string => x != null && x.length > 0),
   );
+  const oldLineByRoll = new Map(oldLines.rows.map((r) => [r.fabric_roll_id, r]));
 
   const linesToSave = preparePurchaseInvoiceLines(d.lines, nextDiscount, nextSubtotal, nextTax, nextTotal);
   const newRollIds = new Set(
@@ -2242,7 +2255,7 @@ export async function updatePurchaseInvoiceConfirmed(
   for (const ln of linesToSave) {
     const existingRollId = ln.fabricRollId ?? null;
     if (existingRollId && oldRollIds.has(existingRollId)) {
-      await syncExistingPurchaseRoll(client, companyId, userId, invoiceId, invoiceNo, inv, existingRollId, ln, targetWarehouseId);
+      await syncExistingPurchaseRoll(client, companyId, userId, invoiceId, invoiceNo, inv, existingRollId, ln, targetWarehouseId, oldLineByRoll.get(existingRollId));
       rollIdsForLines.push(existingRollId);
     } else {
       const created = await createRollFromPurchaseLine(
