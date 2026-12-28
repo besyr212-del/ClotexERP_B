@@ -20,7 +20,6 @@ import {
   createCategory,
   getCategoryPath,
   listCategories,
-  syncCategoriesFromMaterials,
   toggleCategoryStatus,
   removeCategoryNode,
   updateCategory,
@@ -111,9 +110,7 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [quickInputs, setQuickInputs] = useState<Record<string, string>>({});
-  const [autoSyncing, setAutoSyncing] = useState(false);
   const [syncSummary, setSyncSummary] = useState<string | null>(null);
-  const [syncConfirmOpen, setSyncConfirmOpen] = useState(false);
 
   // التصنيف الداخلي (موسم/نمط): فلترة الشجرة دون تغيير المستويات الأربعة، وتصنيف الكود/الخامة المحددة دون فقد المسار
   const [seasonF, setSeasonF] = useState<FabricSeason | ''>('');
@@ -314,31 +311,6 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
     })();
     return () => { cancelled = true; };
   }, [effectiveFocusCategoryId, initialLoading, allCategoriesFlat, urlStageParam, expandToCategory]);
-
-  const syncCategoriesFromImportedItems = useCallback(async () => {
-    if (autoSyncing) return;
-    setAutoSyncing(true);
-    setSyncSummary(null);
-    try {
-      const result = await syncCategoriesFromMaterials();
-      setSyncSummary(
-        t('syncSummary', {
-          total: result.totalCreated,
-          level1: result.createdLevel1,
-          level2: result.createdLevel2,
-          level3: result.createdLevel3,
-          level4: result.createdLevel4,
-        }),
-      );
-      setError(null);
-      setChildrenCache({});
-      await loadRoots(true);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('syncFailed'));
-    } finally {
-      setAutoSyncing(false);
-    }
-  }, [autoSyncing, loadRoots]);
 
   useEffect(() => {
     setChildrenCache({});
@@ -667,16 +639,6 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            onClick={() => setSyncConfirmOpen(true)}
-            disabled={autoSyncing || !has('taxonomy.edit')}
-            data-testid="categories-sync-btn"
-            className="px-3 py-2 rounded-lg text-xs sm:text-sm font-bold border border-[#E5E3EB] bg-white text-[#54349A] hover:bg-[#54349A]/[0.06] disabled:opacity-60 transition"
-            title={t('syncFromMaterialsTitle')}
-          >
-            {autoSyncing ? t('syncing') : 'مزامنة (مع معاينة)'}
-          </button>
-          <button
-            type="button"
             onClick={() => {
               void refreshKeepingPath();
             }}
@@ -946,21 +908,12 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
                     })}
                     {col.level === 0 && !colLoading && col.nodes.length === 0 ? (
                       <div
-                        data-testid="empty-tree-sync-prompt"
+                        data-testid="empty-tree-hint"
                         className="rounded-xl border border-dashed border-[#54349A]/35 bg-[#54349A]/[0.04] p-3 text-center space-y-2"
                       >
                         <p className="text-xs font-medium text-slate-600">
                           لا توجد عقد في <b>{stageTab === 'RAW' ? 'شجرة الخام' : 'شجرة الجاهز'}</b> حالياً.
                         </p>
-                        <button
-                          type="button"
-                          onClick={() => setSyncConfirmOpen(true)}
-                          disabled={autoSyncing || !has('taxonomy.edit')}
-                          data-testid="empty-tree-sync-btn"
-                          className="w-full rounded-lg bg-[#54349A] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#462983] disabled:opacity-60 transition"
-                        >
-                          {autoSyncing ? t('syncing') : 'مزامنة الخام والجاهز من الأصناف'}
-                        </button>
                       </div>
                     ) : null}
                     {colFilter && visibleNodes.length === 0 && col.nodes.length > 0 ? (
@@ -1098,50 +1051,6 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
         </div>
       )}
 
-      {syncConfirmOpen && (
-        <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center p-4 z-50" dir="rtl" data-testid="sync-preview-modal">
-          <div className="bg-white rounded-xl border border-[#E5E3EB] shadow-xl w-full max-w-md overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[#E5E3EB] flex justify-between items-center bg-[#F8F8FA]">
-              <h3 className="font-black text-sm text-[#242333]">معاينة أثر المزامنة قبل التنفيذ</h3>
-              <button type="button" onClick={() => setSyncConfirmOpen(false)} aria-label="إغلاق" className="text-slate-400 hover:text-slate-700">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-5 space-y-3 text-xs sm:text-sm text-slate-700">
-              <p>
-                ستُقرأ الأصناف والألوان المسجّلة لإضافة العقد الناقصة إلى <b>شجرتي الخام والجاهز معاً</b> (مع بقاء كل مرحلة معزولة في شجرتها الخاصة).
-              </p>
-              <ul className="space-y-1.5 rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] p-3 text-xs font-medium text-[#242333]">
-                <li>• تشمل المزامنة أصناف الخام والجاهز معاً، وتُضاف كل عقدة إلى شجرة مرحلتها دون خلط.</li>
-                <li>• لا تُعدَّل أي باركودات تاريخية أو كميات أو تكاليف.</li>
-                <li>• لا تُدمَج شجرة الخام مع شجرة الجاهز.</li>
-                <li>• لا يُختلَق كود لون تلقائياً للألوان الخام غير المكوَّدة.</li>
-                <li>• يظهر ملخص النتائج بعد إتمام المزامنة مباشرةً.</li>
-              </ul>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setSyncConfirmOpen(false)}
-                  className="rounded-lg border border-[#E5E3EB] bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-[#F8F8FA]"
-                >
-                  إلغاء
-                </button>
-                <button
-                  type="button"
-                  disabled={autoSyncing}
-                  onClick={() => {
-                    setSyncConfirmOpen(false);
-                    void syncCategoriesFromImportedItems();
-                  }}
-                  className="rounded-lg bg-[#54349A] px-4 py-2 text-xs font-bold text-white hover:bg-[#462983] disabled:opacity-60"
-                >
-                  تأكيد المزامنة الآن
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

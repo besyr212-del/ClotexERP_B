@@ -79,27 +79,6 @@ export async function toggleCategoryStatus(id: string): Promise<{ id: string; is
   return res.data;
 }
 
-export interface CategorySyncResult {
-  scannedMaterials: number;
-  scannedColors: number;
-  createdLevel1: number;
-  createdLevel2: number;
-  createdLevel3: number;
-  createdLevel4: number;
-  totalCreated: number;
-  skippedNoCommercialCode?: number;
-  skippedUnderArchived?: number;
-  skippedConflicts?: number;
-}
-
-export async function syncCategoriesFromMaterials(): Promise<CategorySyncResult> {
-  const res = await apiFetch<{ ok: boolean; data: CategorySyncResult }>(
-    '/api/fabric/categories/sync-from-materials',
-    { method: 'POST' },
-  );
-  return res.data;
-}
-
 /** إزالة عقدة بلا ارتباطات (لقطة قابلة للاستعادة + سجل تدقيق). يرفض الخادم إن وُجد ارتباط. */
 export async function removeCategoryNode(id: string, reason: string, confirmSubtree = false): Promise<{ removed: number }> {
   const qs = new URLSearchParams({ reason, ...(confirmSubtree ? { confirmSubtree: '1' } : {}) });
