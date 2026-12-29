@@ -389,9 +389,11 @@ const CustomerStatementInner = () => {
   useLayoutEffect(() => {
     setAccountStatement(null);
     setStatementByCurrency(null);
+  }, [selectedCustomerId, fromDate, toDate, dateAutoRange]);
+  useLayoutEffect(() => {
     setPartyVouchers([]);
     setItemColorRows([]);
-  }, [selectedCustomerId, fromDate, toDate, dateAutoRange]);
+  }, [selectedCustomerId]);
   // تبدّلت عملة الجلب: مبالغ الكشف السابق ليست بها
   useLayoutEffect(() => { setAccountStatement(null); }, [nativeFetchCurrency]);
 

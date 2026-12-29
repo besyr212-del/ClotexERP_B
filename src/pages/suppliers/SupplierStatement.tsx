@@ -277,8 +277,10 @@ const SupplierStatementInner = () => {
   useLayoutEffect(() => {
     setAccountStatement(null);
     setStatementByCurrency(null);
-    setServiceInvoices([]);
   }, [selectedSupplierId, fromDate, toDate, dateAutoRange]);
+  useLayoutEffect(() => {
+    setServiceInvoices([]);
+  }, [selectedSupplierId]);
   // تبدّلت عملة الجلب: مبالغ الكشف السابق ليست بها
   useLayoutEffect(() => { setAccountStatement(null); }, [nativeFetchCurrency]);
 
