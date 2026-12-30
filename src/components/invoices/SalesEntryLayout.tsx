@@ -248,6 +248,8 @@ export interface SalesRollRow {
   error: string;
   /** بند مستورد من طلبية ولم يُربط بتوب بعد. */
   awaitingRoll: boolean;
+  /** ملاحظة تعريفية صغيرة تحت الباركود (مثل باركود التوب الأصلي لقطعة مقصوصة). */
+  barcodeNote?: string;
 }
 
 const PHONE_ROWS = 12;
@@ -327,7 +329,10 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove, ac
                   <span className="text-end text-sm text-[#68657A]">
                     {row.unit !== 'kg' && row.weightKg > 0 && <><Num>{fmt(row.weightKg)}</Num> {t('entry.unitKgShort')}</>}
                   </span>
-                  <span className="text-sm text-[#68657A]"><Num>{row.position}</Num> · <Num>{row.barcode || '—'}</Num></span>
+                  <span className="text-sm text-[#68657A]">
+                    <Num>{row.position}</Num> · <Num>{row.barcode || '—'}</Num>
+                    {row.barcodeNote && <span className="block text-xs text-[#68657A]"><bdi>{row.barcodeNote}</bdi></span>}
+                  </span>
                   <span className="text-end font-bold text-[#54349A]">{showPrices && <Num>{fmt(row.total)}</Num>}</span>
                   {hintOf(row) && <span className="col-span-2">{hintOf(row)}</span>}
                 </CardBody>
@@ -365,7 +370,10 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove, ac
                     className={`${onEdit ? 'cursor-pointer ' : ''}border-t border-[#E5E3EB] hover:bg-[#F8F8FA] [&>td]:px-2 [&>td]:py-2 ${row.id === latestId ? 'bg-[#F1EDFA]' : ''}`}
                   >
                     <td className="text-[#68657A]"><Num>{row.position}</Num></td>
-                    <td className="whitespace-nowrap font-semibold"><Num>{row.barcode || '—'}</Num></td>
+                    <td className="whitespace-nowrap font-semibold">
+                      <Num>{row.barcode || '—'}</Num>
+                      {row.barcodeNote && <span className="block text-xs font-normal text-[#68657A]"><bdi>{row.barcodeNote}</bdi></span>}
+                    </td>
                     <td>{nameOf(row)}{hintOf(row)}</td>
                     <td>{colorOf(row)}</td>
                     <td className="whitespace-nowrap">

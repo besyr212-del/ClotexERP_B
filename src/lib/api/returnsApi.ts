@@ -136,6 +136,12 @@ export interface EligiblePurchaseInvoice {
   eligible: boolean;
 }
 
+export interface CutPieceScanHint {
+  original_barcode: string;
+  cut_barcodes: string[];
+  invoice_nos: string[];
+}
+
 export interface SourceInvoiceLineForReturn {
   id: string;
   line_no: number;
@@ -156,6 +162,10 @@ export interface SourceInvoiceLineForReturn {
   returned_meters: number;
   available_meters: number;
   blocked_status?: string | null;
+  is_roll_cut?: boolean;
+  cut_id?: string | null;
+  original_roll_id?: string | null;
+  original_barcode?: string | null;
 }
 
 export interface SourceInvoiceForReturn {
@@ -267,7 +277,7 @@ export async function listEligibleSalesInvoices(params: {
   dateTo?: string;
   page?: number;
   pageSize?: number;
-} = {}): Promise<{ ok: boolean; data: EligibleSalesInvoice[]; total: number; page: number; pageSize: number }> {
+} = {}): Promise<{ ok: boolean; data: EligibleSalesInvoice[]; total: number; page: number; pageSize: number; cut_piece_hint?: CutPieceScanHint }> {
   if ((params.pageSize ?? 0) > SERVER_MAX_PAGE && (params.page ?? 1) === 1) {
     return mergePages((page, pageSize) => listEligibleSalesInvoices({ ...params, page, pageSize }) as never, params.pageSize!) as never;
   }
@@ -279,7 +289,7 @@ export async function listEligibleSalesInvoices(params: {
   if (params.page) q.set('page', String(params.page));
   if (params.pageSize) q.set('pageSize', String(params.pageSize));
   const qs = q.toString() ? `?${q}` : '';
-  return apiFetch<{ ok: boolean; data: EligibleSalesInvoice[]; total: number; page: number; pageSize: number }>(
+  return apiFetch<{ ok: boolean; data: EligibleSalesInvoice[]; total: number; page: number; pageSize: number; cut_piece_hint?: CutPieceScanHint }>(
     `/api/returns/eligible-sales-invoices${qs}`,
   );
 }

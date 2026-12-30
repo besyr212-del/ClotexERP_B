@@ -800,8 +800,13 @@ export type RollCutLogRow = {
   pricing_status: 'PENDING' | 'PRICED';
   sales_invoice_id: string | null;
   sales_invoice_no: string | null;
+  invoice_status: string | null;
   original_roll_id: string;
   cut_piece_roll_id: string;
+  cut_piece_status: string | null;
+  cut_piece_length_m: string | null;
+  returned_qty: number;
+  piece_lifecycle_status: 'PENDING' | 'SOLD' | 'PARTIALLY_RETURNED' | 'FULLY_RETURNED' | 'VOIDED';
   original_barcode: string;
   cut_barcode: string;
   cut_length_m: string;
@@ -829,9 +834,22 @@ export async function listRollCuts(
     where += ` AND (COALESCE(rc.sales_invoice_no,'') ILIKE $${params.length} OR rc.original_barcode ILIKE $${params.length} OR rc.cut_barcode ILIKE $${params.length})`;
   }
   const limit = Math.min(Math.max(Number(opts.limit) || 100, 1), 500);
-  const res = await client.query<RollCutLogRow>(
+  const res = await client.query<Omit<RollCutLogRow, 'returned_qty' | 'piece_lifecycle_status'> & { returned_qty: string }>(
     `SELECT rc.id, rc.pricing_status, rc.sales_invoice_id, rc.sales_invoice_no,
+            si.document_status AS invoice_status,
             rc.original_roll_id, rc.cut_piece_roll_id,
+            cp.status AS cut_piece_status,
+            cp.length_m::text AS cut_piece_length_m,
+            COALESCE((
+              SELECT SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 ELSE ril.quantity END)
+                FROM return_invoice_lines ril
+                JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id
+               WHERE ril.company_id = rc.company_id
+                 AND ri.status = 'CONFIRMED'
+                 AND rc.sales_invoice_id IS NOT NULL
+                 AND ri.original_sales_invoice_id = rc.sales_invoice_id
+                 AND (ril.fabric_roll_id = rc.cut_piece_roll_id OR ril.fabric_roll_id = rc.original_roll_id)
+            ), 0)::numeric::text AS returned_qty,
             rc.original_barcode, rc.cut_barcode,
             rc.cut_length_m, rc.original_length_before_m, rc.original_length_after_m,
             c.name AS customer_name, fi.name AS item_name, rc.dispatch_id, d.dispatch_no,
@@ -839,14 +857,34 @@ export async function listRollCuts(
             CASE WHEN fr.entry_basis = 'WEIGHT' THEN 'kg' ELSE 'meter' END AS unit,
             rc.created_at
        FROM fabric_roll_cuts rc
-       LEFT JOIN roll_cut_dispatches d ON d.id = rc.dispatch_id
-       LEFT JOIN customers c ON c.id = rc.customer_id
-       LEFT JOIN fabric_rolls fr ON fr.id = rc.original_roll_id
-       LEFT JOIN fabric_items fi ON fi.id = fr.item_id
+       LEFT JOIN sales_invoices si ON si.id = rc.sales_invoice_id AND si.company_id = rc.company_id
+       LEFT JOIN roll_cut_dispatches d ON d.id = rc.dispatch_id AND d.company_id = rc.company_id
+       LEFT JOIN customers c ON c.id = rc.customer_id AND c.company_id = rc.company_id
+       LEFT JOIN fabric_rolls fr ON fr.id = rc.original_roll_id AND fr.company_id = rc.company_id
+       LEFT JOIN fabric_rolls cp ON cp.id = rc.cut_piece_roll_id AND cp.company_id = rc.company_id
+       LEFT JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = rc.company_id
       WHERE ${where}
       ORDER BY (rc.pricing_status = 'PENDING') DESC, rc.created_at DESC
       LIMIT ${limit}`,
     params,
   );
-  return res.rows;
+  return res.rows.map((r) => {
+    const retQty = Math.round(Number(r.returned_qty || 0) * 1000) / 1000;
+    const cutLen = Number(r.cut_length_m || 0);
+    const lifecycle: RollCutLogRow['piece_lifecycle_status'] =
+      r.invoice_status === 'VOIDED'
+        ? 'VOIDED'
+        : retQty >= cutLen - 1e-4 && cutLen > 1e-4
+          ? 'FULLY_RETURNED'
+          : retQty > 1e-4
+            ? 'PARTIALLY_RETURNED'
+            : r.pricing_status === 'PENDING'
+              ? 'PENDING'
+              : 'SOLD';
+    return {
+      ...r,
+      returned_qty: retQty,
+      piece_lifecycle_status: lifecycle,
+    };
+  });
 }

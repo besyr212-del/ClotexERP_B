@@ -31,8 +31,13 @@ export interface RollCutLogItem {
   pricing_status: 'PENDING' | 'PRICED';
   sales_invoice_id: string | null;
   sales_invoice_no: string | null;
+  invoice_status?: string | null;
   original_roll_id: string;
   cut_piece_roll_id: string;
+  cut_piece_status?: string | null;
+  cut_piece_length_m?: string | null;
+  returned_qty?: number;
+  piece_lifecycle_status?: 'PENDING' | 'SOLD' | 'PARTIALLY_RETURNED' | 'FULLY_RETURNED' | 'VOIDED';
   dispatch_id?: string | null;
   dispatch_no?: string | null;
   original_barcode: string;

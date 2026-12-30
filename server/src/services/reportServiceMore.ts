@@ -2470,6 +2470,32 @@ export async function reportInventoryCuttingEfficiency(
        frc.sales_invoice_no AS job,
        frc.created_at::date AS cut_date,
        frc.original_barcode,
+       frc.cut_barcode,
+       CASE
+         WHEN si.document_status = 'VOIDED' THEN 'فاتورة ملغاة (القطعة بالمخزون)'
+         WHEN COALESCE((
+           SELECT SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 ELSE ril.quantity END)
+             FROM return_invoice_lines ril
+             JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id
+            WHERE ril.company_id = frc.company_id
+              AND ri.status = 'CONFIRMED'
+              AND frc.sales_invoice_id IS NOT NULL
+              AND ri.original_sales_invoice_id = frc.sales_invoice_id
+              AND (ril.fabric_roll_id = frc.cut_piece_roll_id OR ril.fabric_roll_id = frc.original_roll_id)
+         ), 0) >= frc.cut_length_m - 0.0001 AND frc.cut_length_m > 0.0001 THEN 'مرتجع بالكامل'
+         WHEN COALESCE((
+           SELECT SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 ELSE ril.quantity END)
+             FROM return_invoice_lines ril
+             JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id
+            WHERE ril.company_id = frc.company_id
+              AND ri.status = 'CONFIRMED'
+              AND frc.sales_invoice_id IS NOT NULL
+              AND ri.original_sales_invoice_id = frc.sales_invoice_id
+              AND (ril.fabric_roll_id = frc.cut_piece_roll_id OR ril.fabric_roll_id = frc.original_roll_id)
+         ), 0) > 0.0001 THEN 'مرتجع جزئي'
+         WHEN frc.pricing_status = 'PENDING' THEN 'بانتظار التسعير'
+         ELSE 'مباع'
+       END AS cut_status,
        CASE WHEN fr.entry_basis = 'WEIGHT' THEN 'كغ' ELSE 'م' END AS unit_label,
        frc.original_length_before_m::numeric AS length_before_m,
        frc.cut_length_m::numeric AS cut_length_m,
@@ -2479,6 +2505,7 @@ export async function reportInventoryCuttingEfficiency(
          ELSE 0
        END::numeric AS yield_pct
      FROM fabric_roll_cuts frc
+     LEFT JOIN sales_invoices si ON si.id = frc.sales_invoice_id AND si.company_id = frc.company_id
      LEFT JOIN fabric_rolls fr ON fr.id = frc.original_roll_id AND fr.company_id = frc.company_id
      WHERE frc.company_id = $1
      UNION ALL
@@ -2487,6 +2514,8 @@ export async function reportInventoryCuttingEfficiency(
        scd.dispatch_no AS job,
        scd.movement_date::date AS cut_date,
        scl.original_barcode,
+       NULL::text AS cut_barcode,
+       'مؤكد'::text AS cut_status,
        CASE WHEN MAX(fr2.entry_basis) = 'WEIGHT' THEN 'كغ' ELSE 'م' END AS unit_label,
        scl.length_before_m::numeric AS length_before_m,
        SUM(CASE WHEN NOT scl.is_original THEN scl.length_after_m ELSE 0 END)::numeric AS cut_length_m,
@@ -2504,21 +2533,24 @@ export async function reportInventoryCuttingEfficiency(
      LIMIT 200`,
     [companyId],
   );
+  const columns = [
+    textCol('source_type', 'نوع القص'),
+    textCol('job', 'عملية'),
+    dateCol('cut_date', 'التاريخ'),
+    textCol('original_barcode', 'الباركود الأصلي'),
+    textCol('cut_barcode', 'باركود القطعة'),
+    textCol('cut_status', 'حالة القص'),
+    textCol('unit_label', 'الوحدة'),
+    numCol('length_before_m', 'الكمية قبل'),
+    numCol('cut_length_m', 'المقصوص'),
+    numCol('remaining_length_m', 'المتبقي'),
+    numCol('yield_pct', 'نسبة الاستغلال %'),
+  ];
   if (data.rows.length === 0) {
     return emptyReport({
       key: 'inv_cut',
       title: 'كفاءة القص',
-      columns: [
-        textCol('source_type', 'نوع القص'),
-        textCol('job', 'عملية'),
-        dateCol('cut_date', 'التاريخ'),
-        textCol('original_barcode', 'الباركود الأصلي'),
-        textCol('unit_label', 'الوحدة'),
-        numCol('length_before_m', 'الكمية قبل'),
-        numCol('cut_length_m', 'المقصوص'),
-        numCol('remaining_length_m', 'المتبقي'),
-        numCol('yield_pct', 'نسبة الاستغلال %'),
-      ],
+      columns,
       metaNote: 'لا توجد عمليات قص مسجلة بعد.',
       dataCompleteness: 'EMPTY_REASON',
     });
@@ -2532,17 +2564,7 @@ export async function reportInventoryCuttingEfficiency(
     title: 'كفاءة القص',
     generatedAt: nowIso(),
     filtersApplied: { fromDate: q.fromDate ?? null, toDate: q.toDate ?? null },
-    columns: [
-      textCol('source_type', 'نوع القص'),
-      textCol('job', 'عملية'),
-      dateCol('cut_date', 'التاريخ'),
-      textCol('original_barcode', 'الباركود الأصلي'),
-      textCol('unit_label', 'الوحدة'),
-      numCol('length_before_m', 'الكمية قبل'),
-      numCol('cut_length_m', 'المقصوص'),
-      numCol('remaining_length_m', 'المتبقي'),
-      numCol('yield_pct', 'نسبة الاستغلال %'),
-    ],
+    columns,
     rows: localizedRows,
     meta: { page: 1, pageSize: localizedRows.length, total: localizedRows.length },
   });

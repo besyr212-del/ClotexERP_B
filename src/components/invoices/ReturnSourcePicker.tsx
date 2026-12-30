@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { listEligiblePurchaseInvoices, listEligibleSalesInvoices, type ReturnType } from '../../lib/api/returnsApi';
+import { listEligiblePurchaseInvoices, listEligibleSalesInvoices, type CutPieceScanHint, type ReturnType } from '../../lib/api/returnsApi';
 import { SideDrawer } from '../common/SideDrawer';
 import { entryFieldClass } from './SalesEntryLayout';
 import { formatMoney } from './StatementView';
@@ -11,11 +11,15 @@ export interface ReturnSourceInvoice { id: string; no: string; date: string; par
 const LIMIT = 50;
 
 /** الفواتير المؤكدة القابلة للإرجاع، بالبحث برقم الفاتورة أو بباركود توب منها. */
-export const findReturnSources = async (type: ReturnType, search: string, partyId: string): Promise<{ rows: ReturnSourceInvoice[]; total: number }> => {
+export const findReturnSources = async (type: ReturnType, search: string, partyId: string): Promise<{ rows: ReturnSourceInvoice[]; total: number; cutPieceHint?: CutPieceScanHint }> => {
   const query = { search: search.trim() || undefined, pageSize: LIMIT };
   if (type === 'SALES_RETURN') {
-    const { data, total } = await listEligibleSalesInvoices({ ...query, customerId: partyId || undefined });
-    return { total, rows: data.map((r) => ({ id: r.id, no: r.invoice_no, date: r.invoice_date, partyId: r.customer_id, partyName: r.customer_name ?? '', amount: Number(r.total_amount) || 0, currency: r.currency_code })) };
+    const { data, total, cut_piece_hint } = await listEligibleSalesInvoices({ ...query, customerId: partyId || undefined });
+    return {
+      total,
+      rows: data.map((r) => ({ id: r.id, no: r.invoice_no, date: r.invoice_date, partyId: r.customer_id, partyName: r.customer_name ?? '', amount: Number(r.total_amount) || 0, currency: r.currency_code })),
+      ...(cut_piece_hint ? { cutPieceHint: cut_piece_hint } : {}),
+    };
   }
   const { data, total } = await listEligiblePurchaseInvoices({ ...query, supplierId: partyId || undefined });
   return { total, rows: data.map((r) => ({ id: r.id, no: r.invoice_no, date: r.invoice_date, partyId: r.supplier_id, partyName: r.supplier_name ?? '', amount: Number(r.total_amount) || 0, currency: r.currency_code })) };
@@ -31,7 +35,7 @@ export const ReturnSourcePicker = ({ type, partyId, currentId, showMoney, onPick
 }) => {
   const { t } = useTranslation('returns');
   const [search, setSearch] = useState('');
-  const [found, setFound] = useState<{ rows: ReturnSourceInvoice[]; total: number } | null>(null);
+  const [found, setFound] = useState<{ rows: ReturnSourceInvoice[]; total: number; cutPieceHint?: CutPieceScanHint } | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
@@ -48,7 +52,11 @@ export const ReturnSourcePicker = ({ type, partyId, currentId, showMoney, onPick
       <input data-autofocus type="search" className={entryFieldClass()} placeholder={t('form.pickPlaceholder')} aria-label={t('form.pickPlaceholder')} value={search} onChange={(e) => setSearch(e.target.value)} />
       {failed ? <p className="py-6 text-sm font-bold text-rose-700">{t('errors.loadFailedGeneric')}</p>
         : !found ? <p className="flex items-center gap-2 py-6 text-sm text-[#68657A]"><Loader2 className="h-4 w-4 animate-spin" /> {t('table.loading')}</p>
-          : found.rows.length === 0 ? <p className="py-6 text-sm font-semibold text-[#68657A]">{t('form.pickEmpty')}</p>
+          : found.rows.length === 0 ? (
+            found.cutPieceHint
+              ? <p data-testid="return-source-cut-hint" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-900">{t('form.scanOriginalCutRoll', { original: found.cutPieceHint.original_barcode, cut: found.cutPieceHint.cut_barcodes.join(' / ') })}</p>
+              : <p className="py-6 text-sm font-semibold text-[#68657A]">{t('form.pickEmpty')}</p>
+          )
             : (
               <ul className="mt-2 divide-y divide-[#E5E3EB]">
                 {found.rows.map((row) => (

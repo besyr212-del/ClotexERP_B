@@ -309,17 +309,40 @@ const Form = ({ showMoney, customers, suppliers, rates, draft, copy, source: ini
     }
 
     if (!sourceRef.current) {
-      const { rows, total } = await findReturnSources(type, barcode, partyId);
-      if (total === 0) return refuse(t('form.scanNoInvoice', { barcode }));
+      const { rows, total, cutPieceHint } = await findReturnSources(type, barcode, partyId);
+      if (total === 0) {
+        if (cutPieceHint) {
+          return refuse(t('form.scanOriginalCutRoll', { original: cutPieceHint.original_barcode, cut: cutPieceHint.cut_barcodes.join(' / ') }));
+        }
+        return refuse(t('form.scanNoInvoice', { barcode }));
+      }
       if (total > 1) return refuse(t('form.scanManyInvoices', { barcode, n: total }));
       applySource(await loadSource(type, rows[0].id, editId));
     }
     const { lines } = sourceRef.current!;
     let matches = lines.filter((l) => (l.barcode && l.barcode.toLowerCase() === barcode.toLowerCase()) || (qr?.rollId && l.fabric_roll_id === qr.rollId));
     if (!matches.length) {
+      // مسح باركود التوب الأصلي لسطر قص: نوجّه المستخدم لباركود القطعة المقصوصة ولا نعيد التوب الأصلي
+      const directOrig = lines.filter(
+        (l) => l.is_roll_cut && ((l.original_barcode && l.original_barcode.toLowerCase() === barcode.toLowerCase()) || (qr?.rollId && l.original_roll_id === qr.rollId)),
+      );
+      if (directOrig.length) {
+        const cutBarcodes = [...new Set(directOrig.map((l) => l.barcode).filter(Boolean))].join(' / ');
+        return refuse(t('form.scanOriginalCutRoll', { original: directOrig[0].original_barcode || barcode, cut: cutBarcodes }));
+      }
       // قد يكون باركود المورّد أو رقم التوب لا باركود المخزون
-      const roll = await lookup();
-      if (roll && roll !== 'ambiguous' && roll !== 'forbidden') matches = lines.filter((l) => l.fabric_roll_id === roll.id);
+      const lookedUpRoll = await lookup();
+      if (lookedUpRoll && lookedUpRoll !== 'ambiguous' && lookedUpRoll !== 'forbidden') {
+        const rollId = lookedUpRoll.id;
+        matches = lines.filter((l) => l.fabric_roll_id === rollId);
+        if (!matches.length) {
+          const origById = lines.filter((l) => l.is_roll_cut && l.original_roll_id === rollId);
+          if (origById.length) {
+            const cutBarcodes = [...new Set(origById.map((l) => l.barcode).filter(Boolean))].join(' / ');
+            return refuse(t('form.scanOriginalCutRoll', { original: origById[0].original_barcode || barcode, cut: cutBarcodes }));
+          }
+        }
+      }
     }
     if (!matches.length) return refuse(t('form.scanNotInInvoice', { barcode, no: sourceRef.current!.no }));
     const line = matches.find((l) => !takenOf(l) && availableOf(l) > 0);
@@ -338,7 +361,9 @@ const Form = ({ showMoney, customers, suppliers, rates, draft, copy, source: ini
     return problem === 'available' ? t('form.problemAvailable', { n: formatNumber(availableOf(item.source!)), unit: unitLabel(item.unit) }) : t(problem === 'quantity' ? 'form.problemQuantity' : 'form.problemDescription');
   };
   const rows = items.map((item, index) => ({
-    id: item.key, position: index + 1, barcode: item.barcode, materialName: item.name || item.description, designCode: item.code, colorName: item.color, colorCode: '',
+    id: item.key, position: index + 1, barcode: item.barcode,
+    barcodeNote: item.source?.original_barcode ? t('form.cutFromOriginal', { barcode: item.source.original_barcode }) : undefined,
+    materialName: item.name || item.description, designCode: item.code, colorName: item.color, colorCode: '',
     unit: item.unit, quantity: quantityOf(item), weightKg: weightOf(item), total: quantityOf(item) * (Number(item.unitPrice) || 0), error: problemText(item), awaitingRoll: false,
   }));
   const summary = useMemo(() => calculateFabricInvoiceSummary(items.map((item) => ({
@@ -440,7 +465,11 @@ const Form = ({ showMoney, customers, suppliers, rates, draft, copy, source: ini
                     <span aria-hidden className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-2 ${taken ? 'border-[#54349A] bg-[#54349A] text-white' : 'border-[#C9C5D6]'}`}>{taken && <Check className="h-4 w-4" />}</span>
                     <span className="min-w-0 flex-1">
                       <span className="block break-words font-bold text-[#242333]"><bdi>{line.item_name || line.description} <bdi dir="ltr">{displayItemCode(line.internal_code, line.supplier_code)}</bdi></bdi></span>
-                      <span className="block break-words text-sm text-[#68657A]"><bdi>{displayImportedColorName(line.color_name_ar)}</bdi> {line.barcode && <>· <bdi dir="ltr">{line.barcode}</bdi></>}</span>
+                      <span className="block break-words text-sm text-[#68657A]">
+                        <bdi>{displayImportedColorName(line.color_name_ar)}</bdi>
+                        {line.barcode && <> · <bdi dir="ltr">{line.barcode}</bdi></>}
+                        {line.original_barcode && <> · <bdi>{t('form.cutFromOriginal', { barcode: `\u2066${line.original_barcode}\u2069` })}</bdi></>}
+                      </span>
                       {line.returned_meters > 0 && <span className="block text-xs font-bold text-amber-800">{available > 0 ? t('form.partlyReturned') : t('form.fullyReturned')}</span>}
                       {line.blocked_status && <span data-testid="return-line-blocked" className="block text-xs font-bold text-rose-700">{t(blockedKey(line.blocked_status))}</span>}
                     </span>

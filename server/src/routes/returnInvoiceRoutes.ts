@@ -180,7 +180,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get('/eligible-sales-invoices', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId } = req.user!;
+    const { companyId, warehouseIds } = req.user!;
     const q = req.query as Record<string, string>;
     const search = q.search?.trim();
     const customerId = q.customerId?.trim() || undefined;
@@ -189,20 +189,28 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
     const page = Math.max(1, parseInt(q.page) || 1);
     const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize) || 20));
     const pool = getPool();
-    const { rows, total } = await listEligibleSalesInvoices(pool, {
+    const { rows, total, cutPieceHint } = await listEligibleSalesInvoices(pool, {
       companyId,
       search,
       customerId: customerId || null,
       dateFrom: dateFrom || null,
       dateTo: dateTo || null,
+      warehouseIds: warehouseIds ?? null,
       page,
       pageSize,
     });
-    return reply.send({ ok: true, data: canPrice(req.user, 'sales.returns') ? rows : rows.map(hideSourceMoney), total, page, pageSize });
+    return reply.send({
+      ok: true,
+      data: canPrice(req.user, 'sales.returns') ? rows : rows.map(hideSourceMoney),
+      total,
+      page,
+      pageSize,
+      ...(cutPieceHint ? { cut_piece_hint: cutPieceHint } : {}),
+    });
   });
 
   app.get('/eligible-purchase-invoices', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId } = req.user!;
+    const { companyId, warehouseIds } = req.user!;
     const q = req.query as Record<string, string>;
     const search = q.search?.trim();
     const supplierId = q.supplierId?.trim() || undefined;
@@ -217,6 +225,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       supplierId: supplierId || null,
       dateFrom: dateFrom || null,
       dateTo: dateTo || null,
+      warehouseIds: warehouseIds ?? null,
       page,
       pageSize,
     });
@@ -224,7 +233,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get('/source-invoice/:invType/:invId', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId } = req.user!;
+    const { companyId, warehouseIds } = req.user!;
     const { invType, invId } = req.params as { invType: string; invId: string };
     const q = req.query as { excludeReturnId?: string };
     const excludeReturnId = q.excludeReturnId?.match(/^[0-9a-f-]{36}$/i) ? q.excludeReturnId : null;
@@ -235,12 +244,12 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       if (invType === 'sales') {
-        const data = await getSourceSalesInvoiceForReturn(client, companyId, invId, excludeReturnId);
+        const data = await getSourceSalesInvoiceForReturn(client, companyId, invId, excludeReturnId, warehouseIds ?? null);
         if (!data) return sendError(reply, 404, 'فاتورة البيع غير موجودة أو غير مؤكدة', 'NOT_FOUND');
         return reply.send({ ok: true, data: visible(data) });
       }
       if (invType === 'purchase') {
-        const data = await getSourcePurchaseInvoiceForReturn(client, companyId, invId, excludeReturnId);
+        const data = await getSourcePurchaseInvoiceForReturn(client, companyId, invId, excludeReturnId, warehouseIds ?? null);
         if (!data) return sendError(reply, 404, 'فاتورة الشراء غير موجودة أو غير مؤكدة', 'NOT_FOUND');
         return reply.send({ ok: true, data: visible(data) });
       }
@@ -306,7 +315,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post('/', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId, sub: userId } = req.user!;
+    const { companyId, sub: userId, warehouseIds } = req.user!;
     const parsed = createReturnBodySchema.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const d = parsed.data;
@@ -340,13 +349,19 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         const linked = Boolean(d.originalSalesInvoiceId || d.originalPurchaseInvoiceId);
         const body = !linked || canPrice(req.user, 'sales.returns') ? d
           : { ...d, discountTotal: undefined, taxTotal: undefined, lines: d.lines.map((l) => ({ ...l, unitPrice: 0 })) };
-        validated = await validateAndBuildReturnDraft(client, companyId, body, { excludeReturnId: null });
+        validated = await validateAndBuildReturnDraft(client, companyId, body, {
+          excludeReturnId: null,
+          warehouseIds: warehouseIds ?? null,
+        });
       } catch (e) {
         await client.query('ROLLBACK');
         if (typeof e === 'object' && e !== null && 'code' in e) {
           const code = (e as { code: string }).code;
           if (code === 'VALIDATION') {
             return sendError(reply, 400, e instanceof Error ? e.message : String(e), 'VALIDATION');
+          }
+          if (code === 'FORBIDDEN') {
+            return sendError(reply, 403, e instanceof Error ? e.message : String(e), 'FORBIDDEN');
           }
           if (code === 'NOT_FOUND') {
             return sendError(reply, 404, e instanceof Error ? e.message : String(e), 'NOT_FOUND');
@@ -496,7 +511,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.put('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId, sub: userId } = req.user!;
+    const { companyId, sub: userId, warehouseIds } = req.user!;
     const { id } = req.params as { id: string };
     const parsed = createReturnBodySchema.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
@@ -557,6 +572,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         const stored = canPrice(req.user, 'sales.returns') ? null : await loadReturnInvoiceAsDraftBody(client, companyId, id);
         validated = await validateAndBuildReturnDraft(client, companyId, stored ? keepStoredReturnPrices(d, stored) : d, {
           excludeReturnId: id,
+          warehouseIds: warehouseIds ?? null,
           previous: stored
             ? {
                 sourceId: stored.originalSalesInvoiceId ?? stored.originalPurchaseInvoiceId ?? null,
@@ -572,6 +588,9 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
           const code = (e as { code: string }).code;
           if (code === 'VALIDATION') {
             return sendError(reply, 400, e instanceof Error ? e.message : String(e), 'VALIDATION');
+          }
+          if (code === 'FORBIDDEN') {
+            return sendError(reply, 403, e instanceof Error ? e.message : String(e), 'FORBIDDEN');
           }
           if (code === 'NOT_FOUND') {
             return sendError(reply, 404, e instanceof Error ? e.message : String(e), 'NOT_FOUND');
@@ -734,7 +753,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
 
   // Financial confirm: single transaction — lock return (DRAFT), post inventory + GL + cashbox atomically.
   app.patch('/:id/confirm', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId, sub: userId } = req.user!;
+    const { companyId, sub: userId, warehouseIds } = req.user!;
     const { id } = req.params as { id: string };
     const confirmBody = confirmReturnBodySchema.safeParse((req.body as object | undefined) ?? {});
     const cashboxId = confirmBody.success ? confirmBody.data.cashboxId ?? null : null;
@@ -762,6 +781,18 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         return sendError(reply, 400, 'لا يمكن التأكيد في هذه الحالة', 'INVALID_STATE');
       }
 
+      // قفل فاتورة البيع الأصلية (FOR UPDATE) قبل التحقق يمنع السباق بين الإلغاء وتأكيد المرتجع خصوصاً لفواتير القص المعلّقة/الإرساليات
+      if (r.original_sales_invoice_id) {
+        const parentLock = await client.query<{ document_status: string }>(
+          `SELECT document_status FROM sales_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+          [r.original_sales_invoice_id, companyId],
+        );
+        if (!parentLock.rows.length || parentLock.rows[0].document_status !== 'CONFIRMED') {
+          await client.query('ROLLBACK');
+          return sendError(reply, 400, 'فاتورة البيع الأصلية ملغاة أو غير مؤكدة ولا يمكن تأكيد مرتجع عليها', 'INVALID_STATE');
+        }
+      }
+
       const draftBody = await loadReturnInvoiceAsDraftBody(client, companyId, id);
       if (!draftBody) {
         await client.query('ROLLBACK');
@@ -770,7 +801,11 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
 
       let validated;
       try {
-        validated = await validateAndBuildReturnDraft(client, companyId, draftBody, { excludeReturnId: id });
+        validated = await validateAndBuildReturnDraft(client, companyId, draftBody, {
+          excludeReturnId: id,
+          warehouseIds: warehouseIds ?? null,
+          allowLegacyCutRollRedirect: true,
+        });
       } catch (e) {
         await client.query('ROLLBACK');
         if (typeof e === 'object' && e !== null && 'code' in e) {
@@ -778,11 +813,28 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
           if (code === 'VALIDATION') {
             return sendError(reply, 400, e instanceof Error ? e.message : String(e), 'VALIDATION');
           }
+          if (code === 'FORBIDDEN') {
+            return sendError(reply, 403, e instanceof Error ? e.message : String(e), 'FORBIDDEN');
+          }
           if (code === 'NOT_FOUND') {
             return sendError(reply, 404, e instanceof Error ? e.message : String(e), 'NOT_FOUND');
           }
         }
         throw e;
+      }
+
+      // مسودة قديمة محفوظة بـ original_roll_id أو NULL لسطر قص: نصحّح ربط السطر للقطعة المقصوصة قبل استعادة المخزون
+      if (validated.redirectedCutLines?.length) {
+        for (const redir of validated.redirectedCutLines) {
+          await client.query(
+            `UPDATE return_invoice_lines
+                SET fabric_roll_id=$3
+              WHERE company_id=$1 AND return_invoice_id=$2
+                AND original_sales_invoice_line_id=$4
+                AND (($5::uuid IS NULL AND fabric_roll_id IS NULL) OR fabric_roll_id=$5::uuid)`,
+            [companyId, id, redir.toRollId, redir.originalSalesInvoiceLineId, redir.fromRollId],
+          );
+        }
       }
 
       const { linesForCogs } = await applyReturnInvoiceInventory(client, {

@@ -1,5 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { availableMetersOnLine } from './returnInvoiceQtyHelpers.js';
+import { loadSalesInvoiceCutsMap } from './rollCutLinkHelper.js';
+import { warehouseAllowed, type WarehouseScope } from './warehouseAccess.js';
 
 export type EligibleSalesInvoiceRow = {
   id: string;
@@ -14,6 +16,12 @@ export type EligibleSalesInvoiceRow = {
   document_status: string;
   return_fulfillment_status: string;
   eligible: boolean;
+};
+
+export type CutPieceScanHint = {
+  original_barcode: string;
+  cut_barcodes: string[];
+  invoice_nos: string[];
 };
 
 export type EligiblePurchaseInvoiceRow = {
@@ -52,6 +60,11 @@ export type SourceInvoiceLineRow = {
   available_meters: number;
   /** مرتجع شراء: حالة التوب التي تمنع إرجاعه للمورّد الآن (محجوز، بمصنعية، مباع)؛ فارغ = يمكن إرجاعه. */
   blocked_status?: string | null;
+  /** سطر ناتج عن قص توب: الإرجاع يتم على القطعة المقصوصة، والباركود الأصلي للعرض المعلوماتي فقط. */
+  is_roll_cut?: boolean;
+  cut_id?: string | null;
+  original_roll_id?: string | null;
+  original_barcode?: string | null;
 };
 
 export async function listEligibleSalesInvoices(
@@ -62,24 +75,66 @@ export async function listEligibleSalesInvoices(
     customerId?: string | null;
     dateFrom?: string | null;
     dateTo?: string | null;
+    warehouseIds?: WarehouseScope | null;
     page: number;
     pageSize: number;
   },
-): Promise<{ rows: EligibleSalesInvoiceRow[]; total: number }> {
+): Promise<{ rows: EligibleSalesInvoiceRow[]; total: number; cutPieceHint?: CutPieceScanHint | null }> {
   const conditions: string[] = ['si.company_id = $1', "si.document_status = 'CONFIRMED'"];
   const params: unknown[] = [input.companyId];
   let p = 2;
+  if (input.warehouseIds) {
+    conditions.push(`(
+      si.warehouse_id = ANY($${p}::uuid[])
+      OR (
+        si.warehouse_id IS NULL
+        AND EXISTS (
+          SELECT 1 FROM sales_invoice_lines ln_w
+          LEFT JOIN fabric_rolls fr_w ON fr_w.id = ln_w.fabric_roll_id AND fr_w.company_id = ln_w.company_id
+          WHERE ln_w.company_id = $1 AND ln_w.invoice_id = si.id
+            AND (ln_w.warehouse_id = ANY($${p}::uuid[]) OR fr_w.warehouse_id = ANY($${p}::uuid[]))
+        )
+      )
+    )`);
+    params.push(input.warehouseIds);
+    p++;
+  }
   if (input.customerId) {
     conditions.push(`si.customer_id = $${p++}`);
     params.push(input.customerId);
   }
-  if (input.search?.trim()) {
-    // رقم الفاتورة، أو باركود توب من أسطرها (مسح التوب المرتجع قبل اختيار فاتورته)
-    conditions.push(`(si.invoice_no ILIKE $${p++} OR si.id IN (
-      SELECT ln.invoice_id FROM sales_invoice_lines ln
-      JOIN fabric_rolls fr ON fr.id = ln.fabric_roll_id AND fr.company_id = ln.company_id
-      WHERE ln.company_id = $1 AND LOWER(fr.barcode) = LOWER($${p++})))`);
-    params.push(`%${input.search.trim()}%`, input.search.trim());
+  const trimmedSearch = input.search?.trim() || '';
+  let exactBarcodeParamIdx: number | null = null;
+  if (trimmedSearch) {
+    // رقم الفاتورة، أو باركود توب عادي (غير سطر قص أصلي)، أو باركود قطعة مقصوصة من fabric_roll_cuts
+    const likeIdx = p++;
+    exactBarcodeParamIdx = p++;
+    conditions.push(`(
+      si.invoice_no ILIKE $${likeIdx}
+      OR si.id IN (
+        SELECT ln.invoice_id
+          FROM sales_invoice_lines ln
+          JOIN fabric_rolls fr ON fr.id = ln.fabric_roll_id AND fr.company_id = ln.company_id
+         WHERE ln.company_id = $1
+           AND LOWER(fr.barcode) = LOWER($${exactBarcodeParamIdx})
+           AND NOT (COALESCE(ln.metadata, '{}'::jsonb) ? 'rollCutPrededucted')
+           AND NOT EXISTS (
+             SELECT 1 FROM fabric_roll_cuts rc
+              WHERE rc.company_id = ln.company_id
+                AND rc.sales_invoice_id = ln.invoice_id
+                AND rc.original_roll_id = ln.fabric_roll_id
+           )
+      )
+      OR si.id IN (
+        SELECT rc.sales_invoice_id
+          FROM fabric_roll_cuts rc
+          JOIN fabric_rolls cp ON cp.id = rc.cut_piece_roll_id AND cp.company_id = rc.company_id
+         WHERE rc.company_id = $1
+           AND rc.sales_invoice_id IS NOT NULL
+           AND (LOWER(rc.cut_barcode) = LOWER($${exactBarcodeParamIdx}) OR LOWER(cp.barcode) = LOWER($${exactBarcodeParamIdx}))
+      )
+    )`);
+    params.push(`%${trimmedSearch}%`, trimmedSearch);
   }
   if (input.dateFrom) {
     conditions.push(`si.invoice_date >= $${p++}::date`);
@@ -91,6 +146,106 @@ export async function listEligibleSalesInvoices(
   }
   const where = conditions.join(' AND ');
   const offset = (input.page - 1) * input.pageSize;
+
+  // عند البحث بباركود توب ظهر في فاتورتين (مثل قطعة مقصوصة أُرجعت من الفاتورة 1 ثم أُعيد بيعها بالفاتورة 2):
+  // نفضّل الفواتير التي لا يزال للباركود فيها كمية قابلة للإرجاع (> 0) إن وُجدت، ولا نخفي الفاتورة الوحيدة إن كانت كلها مُرجعة.
+  if (trimmedSearch && exactBarcodeParamIdx != null) {
+    const allMatched = await db.query<EligibleSalesInvoiceRow & { matched_by_barcode: boolean; has_available_barcode_line: boolean }>(
+      `SELECT si.id, si.invoice_no, si.invoice_date::text AS invoice_date, si.customer_id,
+              c.name AS customer_name, si.currency_code,
+              si.total_amount::text, si.paid_amount::text, si.remaining_amount::text,
+              si.document_status, si.return_fulfillment_status,
+              true AS eligible,
+              (NOT (si.invoice_no ILIKE $${exactBarcodeParamIdx - 1})) AS matched_by_barcode,
+              EXISTS (
+                SELECT 1
+                  FROM sales_invoice_lines ln
+                  LEFT JOIN fabric_rolls fr ON fr.id = ln.fabric_roll_id AND fr.company_id = ln.company_id
+                  LEFT JOIN fabric_roll_cuts rc_pre
+                    ON rc_pre.company_id = ln.company_id
+                   AND rc_pre.id = CASE
+                     WHEN (ln.metadata->'rollCutPrededucted'->>'cutId') ~* '^[0-9a-f-]{36}$'
+                     THEN (ln.metadata->'rollCutPrededucted'->>'cutId')::uuid
+                     ELSE NULL END
+                  LEFT JOIN fabric_roll_cuts rc_imm
+                    ON rc_imm.company_id = ln.company_id
+                   AND rc_imm.sales_invoice_id = ln.invoice_id
+                   AND rc_imm.original_roll_id = ln.fabric_roll_id
+                   AND NOT (COALESCE(ln.metadata, '{}'::jsonb) ? 'rollCutPrededucted')
+                  LEFT JOIN fabric_rolls cp
+                    ON cp.id = COALESCE(rc_pre.cut_piece_roll_id, rc_imm.cut_piece_roll_id)
+                   AND cp.company_id = ln.company_id
+                 WHERE ln.company_id = $1
+                   AND ln.invoice_id = si.id
+                   AND (
+                     (rc_pre.id IS NULL AND rc_imm.id IS NULL AND LOWER(fr.barcode) = LOWER($${exactBarcodeParamIdx}))
+                     OR (COALESCE(rc_pre.id, rc_imm.id) IS NOT NULL
+                         AND (LOWER(COALESCE(rc_pre.cut_barcode, rc_imm.cut_barcode)) = LOWER($${exactBarcodeParamIdx})
+                              OR LOWER(cp.barcode) = LOWER($${exactBarcodeParamIdx})))
+                   )
+                   AND (
+                     (CASE WHEN ln.unit = 'yard' THEN ln.quantity * 0.9144 ELSE ln.quantity END)
+                     - COALESCE((
+                         SELECT SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 ELSE ril.quantity END)
+                           FROM return_invoice_lines ril
+                           JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id
+                          WHERE ril.company_id = $1 AND ri.status = 'CONFIRMED' AND ril.original_sales_invoice_line_id = ln.id
+                       ), 0)
+                   ) > 0.0001
+              ) AS has_available_barcode_line
+         FROM sales_invoices si
+         LEFT JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
+        WHERE ${where}
+        ORDER BY si.invoice_date DESC, si.created_at DESC, si.id`,
+      params,
+    );
+    let filtered = allMatched.rows;
+    if (filtered.length > 1 && filtered.every((r) => r.matched_by_barcode)) {
+      const openOnly = filtered.filter((r) => r.has_available_barcode_line);
+      if (openOnly.length > 0) filtered = openOnly;
+    }
+    const total = filtered.length;
+    const paged: EligibleSalesInvoiceRow[] = filtered.slice(offset, offset + input.pageSize).map(({ matched_by_barcode: _m, has_available_barcode_line: _a, ...rest }) => rest);
+
+    let cutPieceHint: CutPieceScanHint | null = null;
+    if (total === 0) {
+      const hintConds = [
+        'rc.company_id = $1',
+        "si.document_status = 'CONFIRMED'",
+        'LOWER(rc.original_barcode) = LOWER($2)',
+      ];
+      const hintParams: unknown[] = [input.companyId, trimmedSearch];
+      let hp = 3;
+      if (input.customerId) {
+        hintConds.push(`si.customer_id = $${hp++}`);
+        hintParams.push(input.customerId);
+      }
+      if (input.warehouseIds) {
+        hintConds.push(`(si.warehouse_id = ANY($${hp}::uuid[]) OR cp.warehouse_id = ANY($${hp}::uuid[]))`);
+        hintParams.push(input.warehouseIds);
+        hp++;
+      }
+      const hintQ = await db.query<{ original_barcode: string; cut_barcode: string; invoice_no: string }>(
+        `SELECT rc.original_barcode, rc.cut_barcode, si.invoice_no
+           FROM fabric_roll_cuts rc
+           JOIN sales_invoices si ON si.id = rc.sales_invoice_id AND si.company_id = rc.company_id
+           JOIN fabric_rolls cp ON cp.id = rc.cut_piece_roll_id AND cp.company_id = rc.company_id
+          WHERE ${hintConds.join(' AND ')}
+          ORDER BY rc.created_at DESC
+          LIMIT 10`,
+        hintParams,
+      );
+      if (hintQ.rows.length > 0) {
+        cutPieceHint = {
+          original_barcode: hintQ.rows[0].original_barcode,
+          cut_barcodes: [...new Set(hintQ.rows.map((r) => r.cut_barcode))],
+          invoice_nos: [...new Set(hintQ.rows.map((r) => r.invoice_no))],
+        };
+      }
+    }
+    return { rows: paged, total, cutPieceHint };
+  }
+
   const countQ = await db.query<{ c: string }>(`SELECT COUNT(*)::int AS c FROM sales_invoices si WHERE ${where}`, params);
   const total = Number(countQ.rows[0]?.c ?? 0);
   const rows = await db.query<EligibleSalesInvoiceRow>(
@@ -117,6 +272,7 @@ export async function listEligiblePurchaseInvoices(
     supplierId?: string | null;
     dateFrom?: string | null;
     dateTo?: string | null;
+    warehouseIds?: WarehouseScope | null;
     page: number;
     pageSize: number;
   },
@@ -124,6 +280,11 @@ export async function listEligiblePurchaseInvoices(
   const conditions: string[] = ['pi.company_id = $1', "pi.document_status = 'CONFIRMED'"];
   const params: unknown[] = [input.companyId];
   let p = 2;
+  if (input.warehouseIds) {
+    conditions.push(`(pi.warehouse_id = ANY($${p}::uuid[]) OR pi.warehouse_id IS NULL)`);
+    params.push(input.warehouseIds);
+    p++;
+  }
   if (input.supplierId) {
     conditions.push(`pi.supplier_id = $${p++}`);
     params.push(input.supplierId);
@@ -169,6 +330,7 @@ export async function getSourceSalesInvoiceForReturn(
   companyId: string,
   invoiceId: string,
   excludeReturnId: string | null,
+  warehouseIds?: WarehouseScope | null,
 ): Promise<{
   header: Record<string, unknown>;
   lines: SourceInvoiceLineRow[];
@@ -181,6 +343,10 @@ export async function getSourceSalesInvoiceForReturn(
     [invoiceId, companyId],
   );
   if (!head.rows.length) return null;
+  const headerRow = head.rows[0] as Record<string, unknown>;
+  if (warehouseIds && headerRow.warehouse_id && !warehouseAllowed(warehouseIds, String(headerRow.warehouse_id))) {
+    return null;
+  }
 
   const lines = await client.query<{
     id: string;
@@ -192,8 +358,10 @@ export async function getSourceSalesInvoiceForReturn(
     line_total: string;
     fabric_roll_id: string | null;
     fabric_item_id: string | null;
+    metadata: unknown;
     barcode: string | null;
     roll_weight_kg: string | null;
+    roll_warehouse_id: string | null;
     item_name: string | null;
     internal_code: string | null;
     supplier_code: string | null;
@@ -201,8 +369,9 @@ export async function getSourceSalesInvoiceForReturn(
   }>(
     `SELECT sil.id, sil.line_no, sil.description, sil.quantity::text, sil.unit,
             sil.unit_price::text, sil.line_total::text,
-            sil.fabric_roll_id, sil.fabric_item_id,
+            sil.fabric_roll_id, sil.fabric_item_id, sil.metadata,
             fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS roll_weight_kg,
+            COALESCE(sil.warehouse_id, fr.warehouse_id)::text AS roll_warehouse_id,
             COALESCE(NULLIF(btrim(sil.metadata->>'materialName'), ''), fi.name) AS item_name, fi.internal_code, fi.supplier_code,
             COALESCE(NULLIF(btrim(sil.metadata->>'colorName'), ''), fc.name_ar) AS color_name_ar
      FROM sales_invoice_lines sil
@@ -213,6 +382,59 @@ export async function getSourceSalesInvoiceForReturn(
      ORDER BY sil.line_no ASC`,
     [companyId, invoiceId],
   );
+
+  const cutsMap = await loadSalesInvoiceCutsMap(
+    client,
+    companyId,
+    invoiceId,
+    lines.rows.map((l) => ({ id: l.id, fabric_roll_id: l.fabric_roll_id, metadata: l.metadata })),
+  );
+
+  const cutPieceIds = [...new Set([...cutsMap.values()].map((c) => c.cutPieceRollId))];
+  const cutPieceMap = new Map<
+    string,
+    {
+      barcode: string;
+      item_id: string | null;
+      warehouse_id: string | null;
+      roll_weight_kg: string | null;
+      item_name: string | null;
+      internal_code: string | null;
+      supplier_code: string | null;
+      color_name_ar: string | null;
+    }
+  >();
+  if (cutPieceIds.length > 0) {
+    const cpRows = await client.query<{
+      id: string;
+      barcode: string;
+      item_id: string | null;
+      warehouse_id: string | null;
+      roll_weight_kg: string | null;
+      item_name: string | null;
+      internal_code: string | null;
+      supplier_code: string | null;
+      color_name_ar: string | null;
+    }>(
+      `SELECT fr.id, fr.barcode, fr.item_id, fr.warehouse_id::text AS warehouse_id,
+              COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS roll_weight_kg,
+              fi.name AS item_name, fi.internal_code, fi.supplier_code, fc.name_ar AS color_name_ar
+         FROM fabric_rolls fr
+         LEFT JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
+         LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
+        WHERE fr.company_id = $1 AND fr.id = ANY($2::uuid[])`,
+      [companyId, cutPieceIds],
+    );
+    for (const r of cpRows.rows) cutPieceMap.set(r.id, r);
+  }
+
+  if (warehouseIds) {
+    for (const ln of lines.rows) {
+      const cut = cutsMap.get(ln.id);
+      const wh = cut ? cutPieceMap.get(cut.cutPieceRollId)?.warehouse_id ?? ln.roll_warehouse_id : ln.roll_warehouse_id;
+      if (wh && !warehouseAllowed(warehouseIds, wh)) return null;
+    }
+  }
 
   const outLines: SourceInvoiceLineRow[] = [];
   for (const ln of lines.rows) {
@@ -230,6 +452,8 @@ export async function getSourceSalesInvoiceForReturn(
     );
     const returnedMeters = Number(ret.rows[0]?.s ?? 0);
     const available = availableMetersOnLine(Number(ln.quantity), u, returnedMeters);
+    const cut = cutsMap.get(ln.id) ?? null;
+    const cp = cut ? cutPieceMap.get(cut.cutPieceRollId) : undefined;
     outLines.push({
       id: ln.id,
       line_no: ln.line_no,
@@ -239,20 +463,28 @@ export async function getSourceSalesInvoiceForReturn(
       quantity_meters: Math.round(qtyM * 1000) / 1000,
       unit_price: ln.unit_price,
       line_total: ln.line_total,
-      fabric_roll_id: ln.fabric_roll_id,
-      fabric_item_id: ln.fabric_item_id,
-      barcode: ln.barcode,
-      roll_weight_kg: ln.roll_weight_kg ?? null,
-      item_name: ln.item_name,
-      internal_code: ln.internal_code,
-      supplier_code: ln.supplier_code,
-      color_name_ar: ln.color_name_ar,
+      fabric_roll_id: cut ? cut.cutPieceRollId : ln.fabric_roll_id,
+      fabric_item_id: ln.fabric_item_id ?? cp?.item_id ?? null,
+      barcode: cut ? (cp?.barcode || cut.cutBarcode) : ln.barcode,
+      roll_weight_kg: cut ? (cp?.roll_weight_kg ?? ln.roll_weight_kg ?? null) : (ln.roll_weight_kg ?? null),
+      item_name: ln.item_name ?? cp?.item_name ?? null,
+      internal_code: ln.internal_code ?? cp?.internal_code ?? null,
+      supplier_code: ln.supplier_code ?? cp?.supplier_code ?? null,
+      color_name_ar: ln.color_name_ar ?? cp?.color_name_ar ?? null,
       returned_meters: Math.round(returnedMeters * 1000) / 1000,
       available_meters: available,
+      ...(cut
+        ? {
+            is_roll_cut: true,
+            cut_id: cut.cutId,
+            original_roll_id: cut.originalRollId,
+            original_barcode: cut.originalBarcode,
+          }
+        : {}),
     });
   }
 
-  return { header: head.rows[0] as Record<string, unknown>, lines: outLines };
+  return { header: headerRow, lines: outLines };
 }
 
 /** سبب عدم إرجاع التوب للمورّد: المحجوز يترك حجزه معلقاً، والذي بمصنعية ليس عندنا. */
@@ -268,6 +500,7 @@ export async function getSourcePurchaseInvoiceForReturn(
   companyId: string,
   invoiceId: string,
   excludeReturnId: string | null,
+  warehouseIds?: WarehouseScope | null,
 ): Promise<{
   header: Record<string, unknown>;
   lines: SourceInvoiceLineRow[];
@@ -280,6 +513,10 @@ export async function getSourcePurchaseInvoiceForReturn(
     [invoiceId, companyId],
   );
   if (!head.rows.length) return null;
+  const headerRow = head.rows[0] as Record<string, unknown>;
+  if (warehouseIds && headerRow.warehouse_id && !warehouseAllowed(warehouseIds, String(headerRow.warehouse_id))) {
+    return null;
+  }
 
   const lines = await client.query<{
     id: string;

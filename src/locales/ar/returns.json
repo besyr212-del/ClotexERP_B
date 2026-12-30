@@ -150,6 +150,8 @@
   "form.scanNoInvoice": "التوب {{barcode}} غير موجود في فاتورة مؤكدة لهذا المرتجع",
   "form.scanManyInvoices": "التوب {{barcode}} موجود في {{n}} فواتير، اختر الفاتورة أولاً",
   "form.scanNotInInvoice": "التوب {{barcode}} ليس من الفاتورة {{no}}",
+  "form.scanOriginalCutRoll": "التوب {{original}} هو التوب الأصلي — امسح باركود القطعة المقصوصة {{cut}} لإرجاعها",
+  "form.cutFromOriginal": "من الأصل {{barcode}}",
   "form.problemQuantity": "أدخل الكمية",
   "form.problemDescription": "اكتب البيان",
   "form.problemAvailable": "أكثر من المتاح ({{n}} {{unit}})",

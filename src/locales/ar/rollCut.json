@@ -103,5 +103,8 @@
   "popupBlocked": "المتصفح منع نافذة الطباعة، اسمح بالنوافذ المنبثقة",
   "pdfFailed": "تعذّر تصدير PDF",
   "noStickers": "لا لصاقات للطباعة",
-  "backToList": "رجوع للقائمة"
+  "backToList": "رجوع للقائمة",
+  "voidedBadge": "ملغاة — القطعة بالمخزون",
+  "fullyReturnedBadge": "أُرجعت القطعة",
+  "partiallyReturnedBadge": "مرتجع جزئي ({{qty}} {{unit}})"
 }

@@ -324,11 +324,15 @@ export const RollCut: React.FC = () => {
 
   const reprint = async (item: RollCutLogItem) => {
     await loadLabels(item.original_roll_id, item.cut_piece_roll_id);
+    const currentPieceLen =
+      item.cut_piece_status === 'AVAILABLE' && Number(item.cut_piece_length_m) > 0
+        ? Number(item.cut_piece_length_m)
+        : Number(item.cut_length_m);
     setResult({
       pricingStatus: item.pricing_status,
       invoice: item.sales_invoice_id && item.sales_invoice_no ? { id: item.sales_invoice_id, invoiceNo: item.sales_invoice_no } : null,
       originalRoll: { id: item.original_roll_id, barcode: item.original_barcode, remainingLengthM: Number(item.original_length_after_m) },
-      cutPiece: { id: item.cut_piece_roll_id, barcode: item.cut_barcode, lengthM: Number(item.cut_length_m) },
+      cutPiece: { id: item.cut_piece_roll_id, barcode: item.cut_barcode, lengthM: currentPieceLen },
       cutLogId: item.id,
       unit: item.unit ?? 'meter',
     });
@@ -523,11 +527,22 @@ export const RollCut: React.FC = () => {
                 <p className="text-xs text-[#68657A]">{t('remainingLabel')} {qty(Number(item.original_length_after_m), item.unit)}</p>
               </div>
               <div className="flex w-full items-center justify-end gap-2 lg:w-72">
-                <span className="me-auto min-w-0">
+                <span className="me-auto flex min-w-0 flex-wrap items-center gap-1.5">
                   {item.sales_invoice_no
                     ? <Link to={`/invoices/statement/${item.sales_invoice_id}`} className="font-bold text-[#54349A] hover:underline"><bdi dir="ltr">{item.sales_invoice_no}</bdi></Link>
                     : <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">{t('pendingBadge')}</span>}
-                  {item.dispatch_id && item.dispatch_no && <Link to={`/inventory/cut-dispatches/${item.dispatch_id}`} className="block text-xs font-bold text-[#54349A] underline"><bdi dir="ltr">{item.dispatch_no}</bdi></Link>}
+                  {item.piece_lifecycle_status === 'VOIDED' && (
+                    <span data-testid="cut-log-voided-badge" className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-800">{t('voidedBadge')}</span>
+                  )}
+                  {item.piece_lifecycle_status === 'FULLY_RETURNED' && (
+                    <span data-testid="cut-log-returned-badge" className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">{t('fullyReturnedBadge')}</span>
+                  )}
+                  {item.piece_lifecycle_status === 'PARTIALLY_RETURNED' && (
+                    <span data-testid="cut-log-partial-return-badge" className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+                      {t('partiallyReturnedBadge', { qty: num(Number(item.returned_qty ?? 0)), unit: unitOf(item.unit) })}
+                    </span>
+                  )}
+                  {item.dispatch_id && item.dispatch_no && <Link to={`/inventory/cut-dispatches/${item.dispatch_id}`} className="basis-full text-xs font-bold text-[#54349A] underline"><bdi dir="ltr">{item.dispatch_no}</bdi></Link>}
                 </span>
                 {item.pricing_status === 'PENDING' && canPrice && !item.dispatch_id && <button type="button" onClick={() => { setPricing(item); setPricingValue(''); }} className={PRIMARY}>{t('priceNow')}</button>}
                 <button type="button" aria-label={t('reprint')} title={t('reprint')} onClick={() => void reprint(item)} className={`${SECONDARY} !px-3`}><Printer className="h-4 w-4" /></button>

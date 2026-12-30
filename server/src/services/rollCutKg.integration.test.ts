@@ -61,14 +61,15 @@ test('قص وبيع جزئي لتوب بالكيلو: يُخصم الكيلو ف
     const priced = await priceRollCut(client, company, user, { cutId: p.cutLogId, unitPrice: 4, currencyCode: 'USD', paidAmount: 0 } as never);
     assert.ok(priced);
     assert.equal((await q('SELECT length_m::float l FROM fabric_rolls WHERE id=$1', [kgRoll]))[0].l, 30, 'التسعير لا يخصم ثانية');
-    const l2 = (await q('SELECT unit, quantity::float q, line_total::float t FROM sales_invoice_lines sl JOIN sales_invoices si ON si.id=sl.invoice_id WHERE si.invoice_no=$1', [(priced as { invoice: { invoiceNo: string } }).invoice.invoiceNo]))[0];
+    const l2 = (await q('SELECT sl.id, sl.unit, sl.quantity::float q, sl.line_total::float t FROM sales_invoice_lines sl JOIN sales_invoices si ON si.id=sl.invoice_id WHERE si.invoice_no=$1', [(priced as { invoice: { invoiceNo: string } }).invoice.invoiceNo]))[0];
     assert.deepEqual([l2.unit, l2.q, l2.t], ['kg', 7.5, 30]);
-    // مرتجع جزئي بالكيلو: يعود الكيلو إلى رصيد التوب نفسه (وحدة واحدة بلا تحويل)
+    // مرتجع جزئي بالكيلو لسطر القص: تعود الكمية إلى القطعة المقصوصة لا التوب الأصلي (C-003، وبوحدة الكيلو بلا تحويل)
     const { applyReturnInvoiceInventory } = await import('./returnInvoiceStockService.js');
-    const ret = await applyReturnInvoiceInventory(client, { companyId: company, userId: user, returnInvoiceId: randomUUID(), returnNo: 'R1', returnType: 'SALES_RETURN', lines: [{ fabricRollId: kgRoll, quantity: 5, unit: 'kg' }] });
+    const ret = await applyReturnInvoiceInventory(client, { companyId: company, userId: user, returnInvoiceId: randomUUID(), returnNo: 'R1', returnType: 'SALES_RETURN', lines: [{ fabricRollId: p.cutPiece.id, quantity: 5, unit: 'kg', originalSalesInvoiceLineId: String(l2.id) }] });
     assert.equal(ret.linesForCogs[0].quantityMeters, 5);
-    const afterRet = (await q('SELECT length_m::float l, status, entry_basis FROM fabric_rolls WHERE id=$1', [kgRoll]))[0];
-    assert.deepEqual([afterRet.l, afterRet.status, afterRet.entry_basis], [35, 'AVAILABLE', 'WEIGHT']);
+    const afterRetPiece = (await q('SELECT length_m::float l, status, entry_basis FROM fabric_rolls WHERE id=$1', [p.cutPiece.id]))[0];
+    assert.deepEqual([afterRetPiece.l, afterRetPiece.status, afterRetPiece.entry_basis], [5, 'AVAILABLE', 'WEIGHT']);
+    assert.equal((await q('SELECT length_m::float l FROM fabric_rolls WHERE id=$1', [kgRoll]))[0].l, 30, 'التوب الأصلي يبقى عند 30 كغ بعد إرجاع القطعة');
     // توب المتر لم يتأثر
     assert.equal((await q('SELECT length_m::float l FROM fabric_rolls WHERE id=$1', [mRoll]))[0].l, 80);
     await db.query('ROLLBACK');

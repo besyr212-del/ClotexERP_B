@@ -150,6 +150,8 @@
   "form.scanNoInvoice": "{{barcode}} topu bu iade için onaylı bir faturada yok",
   "form.scanManyInvoices": "{{barcode}} topu {{n}} faturada var, önce faturayı seçin",
   "form.scanNotInInvoice": "{{barcode}} topu {{no}} faturasında yok",
+  "form.scanOriginalCutRoll": "{{original}} asıl toptur — iade için kesilen parça barkodunu ({{cut}}) okutun",
+  "form.cutFromOriginal": "Asıl: {{barcode}}",
   "form.problemQuantity": "Miktarı girin",
   "form.problemDescription": "Açıklamayı yazın",
   "form.problemAvailable": "Uygun miktarı aşıyor ({{n}} {{unit}})",

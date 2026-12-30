@@ -30,6 +30,12 @@ import { isStatementImportLineMetadata } from './statementImportSaleLines.js';
 import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
 import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
+import {
+  checkCutPieceSafeToRestoreOnVoid,
+  loadSalesInvoiceCutsMap,
+  type LockedCutPieceRow,
+  type SalesLineCutLink,
+} from './rollCutLinkHelper.js';
 
 const EPS = INVOICE_AMOUNT_EPS;
 
@@ -383,6 +389,15 @@ export async function repairRollStuckAfterVoidedSale(
              AND sil2.company_id = fr.company_id
              AND si2.document_status <> 'VOIDED'
         )
+        -- التوب الأصلي لفاتورة قص ملغاة لا يُعاد إلى طوله السابق: القطعة المقصوصة وحدها تعود للمخزون.
+        AND NOT EXISTS (
+          SELECT 1
+            FROM fabric_roll_cuts frc
+           WHERE frc.company_id = fr.company_id
+             AND frc.sales_invoice_id = si.id
+             AND frc.original_roll_id = fr.id
+        )
+        AND NOT (COALESCE(sil.metadata, '{}'::jsonb) ? 'rollCutPrededucted')
       ORDER BY si.voided_at DESC NULLS LAST, si.updated_at DESC
       LIMIT 1`,
     [companyId, token],
@@ -1454,8 +1469,17 @@ async function checkConfirmedSalesInvoiceEditable(
     [invoiceId, companyId],
   );
 
+  const cutsMap = await loadSalesInvoiceCutsMap(
+    client,
+    companyId,
+    invoiceId,
+    rows.rows.map((r) => ({ id: r.line_id, fabric_roll_id: r.fabric_roll_id, metadata: r.metadata })),
+  );
+
   const seenRolls = new Set<string>();
   for (const row of rows.rows) {
+    // سطر قص توب: تعديل الفاتورة المؤكدة يقتصر على السعر والملاحظات بلا لمس المخزون أو سجل القص
+    if (cutsMap.has(row.line_id)) continue;
     if (!row.fabric_roll_id) continue;
     const barcode = row.barcode || row.fabric_roll_id;
     if (seenRolls.has(row.fabric_roll_id)) {
@@ -1646,6 +1670,199 @@ export async function updateSalesInvoiceConfirmed(
   };
 
   const invoiceNo = String(inv.invoice_no);
+
+  // فاتورة قص توب مؤكدة: لا يُسمح بتغيير الكميات أو الأتواب — فقط الأسعار والملاحظات (دون لمس المخزون أو سجل القص).
+  const existingLinesRes = await client.query<{
+    id: string;
+    line_no: number;
+    fabric_roll_id: string | null;
+    quantity: string;
+    unit: string;
+    metadata: unknown;
+    cost_unit_price: string | null;
+    cost_unit_price_usd: string | null;
+  }>(
+    `SELECT id, line_no, fabric_roll_id, quantity::text, unit, metadata, cost_unit_price::text, cost_unit_price_usd::text
+       FROM sales_invoice_lines
+      WHERE invoice_id=$1 AND company_id=$2
+      ORDER BY line_no ASC, id ASC`,
+    [invoiceId, companyId],
+  );
+  const existingCutsMap = await loadSalesInvoiceCutsMap(client, companyId, invoiceId, existingLinesRes.rows);
+  if (existingCutsMap.size > 0) {
+    const incomingLines = d.lines;
+    if (incomingLines) {
+      if (incomingLines.length !== existingLinesRes.rows.length) {
+        throw Object.assign(
+          new Error('لا يمكن تغيير الأتواب أو الكميات في فاتورة قص مؤكدة — يمكنك تعديل السعر أو الملاحظات فقط، أو إلغاء الفاتورة'),
+          { code: 'VALIDATION' },
+        );
+      }
+      for (let i = 0; i < existingLinesRes.rows.length; i++) {
+        const ex = existingLinesRes.rows[i];
+        const incoming = incomingLines[i];
+        const exRoll = String(ex.fabric_roll_id ?? '').trim();
+        const inRoll = String(incoming.fabricRollId ?? '').trim();
+        const exUnit = String(ex.unit ?? 'meter').trim();
+        const inUnit = String(incoming.unit ?? 'meter').trim();
+        if (Math.abs(Number(incoming.quantity) - Number(ex.quantity)) > EPS || exUnit !== inUnit || inRoll !== exRoll) {
+          throw Object.assign(
+            new Error('لا يمكن تغيير الأتواب أو الكميات في فاتورة قص مؤكدة — يمكنك تعديل السعر أو الملاحظات فقط، أو إلغاء الفاتورة'),
+            { code: 'VALIDATION' },
+          );
+        }
+      }
+    }
+
+    const prevCcy = String(inv.currency_code ?? 'USD').trim().toUpperCase();
+    const ccy = String(d.currencyCode ?? prevCcy).trim().toUpperCase();
+    if (currentPaid > EPS && ccy !== prevCcy) {
+      throw Object.assign(new Error('لا يمكن تغيير عملة فاتورة قص مؤكدة عليها دفعة مقبوضة'), { code: 'VALIDATION' });
+    }
+    const wasConverted = inv.usd_converted !== false;
+    const nextConvertFlag = d.convertToUsd ?? wasConverted;
+    const { rate: exchangeRateToUsd, usdConverted } = await resolveInvoiceRate(
+      client,
+      companyId,
+      ccy,
+      d.exchangeRateToUsd ?? (wasConverted && ccy === prevCcy ? Number(inv.exchange_rate_to_usd) : undefined),
+      nextConvertFlag,
+    );
+    const usdRate = usdConverted ? exchangeRateToUsd : 0;
+
+    let subtotal = 0;
+    const linesForCogs: Array<{ quantityMeters: number; unitCostPerMeter: number | null }> = [];
+    for (let i = 0; i < existingLinesRes.rows.length; i++) {
+      const ex = existingLinesRes.rows[i];
+      const qty = Number(ex.quantity);
+      if (incomingLines) {
+        const incoming = incomingLines[i];
+        const unitPrice = round2(Number(incoming.unitPrice));
+        const lineDiscount = round2(Number(incoming.lineDiscount ?? 0));
+        const lineTax = round2(Number(incoming.lineTax ?? 0));
+        const lineTotal = round2(qty * unitPrice - lineDiscount + lineTax);
+        subtotal = round2(subtotal + lineTotal);
+
+        await client.query(
+          `UPDATE sales_invoice_lines
+              SET description=$3, unit_price=$4, line_discount=$5, line_tax=$6, line_total=$7,
+                  unit_price_usd=$8, line_discount_usd=$9, line_tax_usd=$10, line_total_usd=$11
+            WHERE id=$1 AND company_id=$2`,
+          [
+            ex.id,
+            companyId,
+            incoming.description?.trim() || 'قص توب',
+            unitPrice,
+            lineDiscount,
+            lineTax,
+            lineTotal,
+            computeUsd(unitPrice, usdRate),
+            computeUsd(lineDiscount, usdRate),
+            computeUsd(lineTax, usdRate),
+            computeUsd(lineTotal, usdRate),
+          ],
+        );
+      } else {
+        const existingTotRes = await client.query<{ line_total: string }>(
+          `SELECT line_total::text FROM sales_invoice_lines WHERE id=$1 AND company_id=$2`,
+          [ex.id, companyId],
+        );
+        subtotal = round2(subtotal + Number(existingTotRes.rows[0]?.line_total ?? 0));
+      }
+
+      const meta = parseSalesLineMetadata({ metadata: ex.metadata });
+      const snapInv = meta.inventory as { qty_sold_m?: number } | undefined;
+      const qtyFallback = ex.unit === 'kg' ? qty : quantityToMeters(qty, ex.unit === 'yard' ? 'yard' : 'meter');
+      const qtyM = Number(snapInv?.qty_sold_m ?? qtyFallback);
+      const ucUsd = ex.cost_unit_price_usd != null ? Number(ex.cost_unit_price_usd) : (ex.cost_unit_price != null ? Number(ex.cost_unit_price) : null);
+      linesForCogs.push({ quantityMeters: qtyM, unitCostPerMeter: ucUsd });
+    }
+
+    const discountTotal = round2(Number(d.discountTotal ?? inv.discount_total ?? 0));
+    const taxTotal = round2(Number(d.taxTotal ?? inv.tax_total ?? 0));
+    const finalTotal = round2(Math.max(0, subtotal - discountTotal + taxTotal));
+    if (finalTotal + EPS < currentPaid) {
+      throw Object.assign(new Error('إجمالي الفاتورة بعد التعديل أقل من المبلغ المقبوض'), { code: 'VALIDATION' });
+    }
+    const pay = paymentStatuses(finalTotal, currentPaid);
+    const nextDate = d.invoiceDate
+      ? String(d.invoiceDate).slice(0, 10)
+      : (inv.invoice_date instanceof Date ? inv.invoice_date.toISOString().slice(0, 10) : String(inv.invoice_date).slice(0, 10));
+    const nextNotes = d.notes !== undefined ? (d.notes ?? null) : inv.notes;
+
+    await client.query(
+      `UPDATE sales_invoices
+          SET invoice_date=$3::date, notes=$4, currency_code=$5, exchange_rate_to_usd=$6, usd_converted=$21,
+              subtotal=$7, discount_total=$8, tax_total=$9, total_amount=$10,
+              subtotal_usd=$11, discount_total_usd=$12, tax_total_usd=$13, total_amount_usd=$14,
+              paid_amount=$15, remaining_amount=$16, payment_status=$17,
+              paid_amount_usd=$18, remaining_amount_usd=$19,
+              updated_by_user_id=$20, updated_at=now()
+        WHERE id=$1 AND company_id=$2`,
+      [
+        invoiceId,
+        companyId,
+        nextDate,
+        nextNotes,
+        ccy,
+        exchangeRateToUsd,
+        subtotal,
+        discountTotal,
+        taxTotal,
+        finalTotal,
+        computeUsd(subtotal, usdRate),
+        computeUsd(discountTotal, usdRate),
+        computeUsd(taxTotal, usdRate),
+        computeUsd(finalTotal, usdRate),
+        currentPaid,
+        pay.remaining,
+        pay.paymentStatus,
+        computeUsd(currentPaid, usdRate),
+        computeUsd(pay.remaining, usdRate),
+        userId,
+        usdConverted,
+      ],
+    );
+
+    await clearAndRepostSalesInvoiceGl(client, companyId, userId, invoiceId, invoiceNo);
+    if (finalTotal > 0) {
+      await postSalesInvoiceToGl(client, {
+        companyId,
+        salesInvoiceId: invoiceId,
+        invoiceNo,
+        invoiceDate: nextDate,
+        customerId: String(inv.customer_id),
+        totalAmountUsd: usdConverted ? computeUsd(finalTotal, usdRate) : finalTotal,
+        currencyCode: ccy,
+        ledgerCurrency: usdConverted ? undefined : ccy,
+        userId,
+        linesForCogs,
+      });
+    }
+
+    await recordPartyAuditEvent(client, {
+      companyId,
+      userId,
+      partyType: 'CUSTOMER',
+      partyId: String(inv.customer_id),
+      action: 'INVOICE_CONFIRMED_UPDATED',
+      categoryGroup: 'FINANCIAL',
+      entityType: 'sales_invoice',
+      entityId: invoiceId,
+      referenceType: 'SALE_INVOICE',
+      referenceId: invoiceId,
+      referenceNo: invoiceNo,
+      status: 'CONFIRMED',
+      amount: finalTotal,
+      currencyCode: ccy,
+      financialDelta: Math.round((finalTotal - prevSnapshot.totalAmount) * 100) / 100,
+      description: `تعديل فاتورة قص مؤكدة رقم ${invoiceNo} (${prevSnapshot.totalAmount} ← ${finalTotal} ${ccy})`,
+      before: prevSnapshot,
+      after: { subtotal, discountTotal, taxTotal, totalAmount: finalTotal, currencyCode: ccy },
+    });
+    return;
+  }
+
   await restoreConfirmedSalesStockForEdit(client, companyId, userId, invoiceId, invoiceNo);
   await clearAndRepostSalesInvoiceGl(client, companyId, userId, invoiceId, invoiceNo);
 
@@ -2572,10 +2789,52 @@ export async function voidSalesInvoice(
     }
   }
 
-  const lines = await client.query(`SELECT * FROM sales_invoice_lines WHERE invoice_id=$1 AND company_id=$2`, [
+  const lines = await client.query(`SELECT * FROM sales_invoice_lines WHERE invoice_id=$1 AND company_id=$2 ORDER BY line_no ASC, id ASC`, [
     invoiceId,
     companyId,
   ]);
+
+  const cutsMap = await loadSalesInvoiceCutsMap(client, companyId, invoiceId, lines.rows, { forUpdate: true });
+  const lockedCutPieces = new Map<string, { cut: SalesLineCutLink; piece: LockedCutPieceRow }>();
+
+  if (cutsMap.size > 0) {
+    // 1) لا يُلغى أي مستند قص إن وُجد مرتجع مبيعات مؤكد مرتبط بالفاتورة (إبطال مرفوض كاملاً بلا أثر جزئي)
+    const confirmedRet = await client.query<{ return_no: string }>(
+      `SELECT return_no FROM return_invoices
+        WHERE company_id=$1 AND original_sales_invoice_id=$2 AND status='CONFIRMED'
+        LIMIT 1`,
+      [companyId, invoiceId],
+    );
+    if (confirmedRet.rows.length) {
+      const barcodes = [...new Set([...cutsMap.values()].map((c) => c.cutBarcode))].join('، ');
+      throw Object.assign(
+        new Error(
+          `لا يمكن إلغاء فاتورة القص ${inv.invoice_no} (${barcodes}): توجد مرتجعات مبيعات مؤكدة مرتبطة بها (${confirmedRet.rows[0].return_no})`,
+        ),
+        { code: 'INVALID_STATE' },
+      );
+    }
+
+    // 2) للقص الفوري: قفل القطعة المقصوصة وفحص عدم وجود أي حركة لاحقة عليها قبل أي تعديل
+    const cutBlocks: Array<{ barcode: string; reason: string }> = [];
+    for (const ln of lines.rows) {
+      const cut = cutsMap.get(String(ln.id));
+      if (!cut || cut.isPrededucted) continue;
+      const safePiece = await checkCutPieceSafeToRestoreOnVoid(client, companyId, cut, invoiceId);
+      if (!safePiece.ok) {
+        cutBlocks.push({ barcode: safePiece.barcode, reason: safePiece.reason });
+      } else {
+        lockedCutPieces.set(String(ln.id), { cut, piece: safePiece.piece });
+      }
+    }
+    if (cutBlocks.length) {
+      const detail = cutBlocks.map((b) => `${b.barcode}: ${b.reason}`).join(' | ');
+      throw Object.assign(
+        new Error(`لا يمكن إلغاء فاتورة القص ${inv.invoice_no} — ${detail}`),
+        { code: 'INVALID_STATE', blocks: cutBlocks },
+      );
+    }
+  }
 
   for (const ln of lines.rows) {
     const meta = parseSalesLineMetadata(ln);
@@ -2585,8 +2844,70 @@ export async function voidSalesInvoice(
           prev_length_m?: number;
           prev_status?: string;
           qty_sold_m?: number;
+          sold_weight_kg?: number;
         }
       | undefined;
+
+    const cut = cutsMap.get(String(ln.id));
+    if (cut && !cut.isPrededucted) {
+      // قص مسعّر فوراً: التوب الأصلي يبقى على طوله بعد القص؛ القطعة المقصوصة وحدها تعود للمخزون كـ AVAILABLE.
+      const locked = lockedCutPieces.get(String(ln.id));
+      if (!locked) continue;
+      const { piece } = locked;
+      const dupVoid = await client.query(
+        `SELECT 1 FROM inventory_movements
+          WHERE company_id=$1 AND roll_id=$2 AND reference_type='SALES_INVOICE_VOID' AND reference_id=$3
+          LIMIT 1`,
+        [companyId, piece.id, invoiceId],
+      );
+      if (dupVoid.rows.length) continue;
+
+      const restoredQty = Math.round(cut.cutLengthM * 1000) / 1000;
+      const isWeightRoll = piece.entry_basis === 'WEIGHT';
+      const curActualW = piece.actual_weight_kg != null ? Number(piece.actual_weight_kg) : null;
+      const curCalcW = piece.calculated_weight_kg != null ? Number(piece.calculated_weight_kg) : null;
+      const snapSoldW = snap?.sold_weight_kg != null && Number(snap.sold_weight_kg) > EPS ? Number(snap.sold_weight_kg) : null;
+      const newActualW = isWeightRoll
+        ? restoredQty
+        : (curActualW != null && curActualW > EPS ? curActualW : (snapSoldW ?? curActualW));
+      const newCalcW = isWeightRoll
+        ? (curCalcW != null ? restoredQty : null)
+        : curCalcW;
+      const weightDelta = newActualW != null && newActualW > EPS
+        ? newActualW
+        : (newCalcW != null && newCalcW > EPS ? newCalcW : null);
+
+      const restored = await client.query(
+        `UPDATE fabric_rolls
+            SET length_m=$3, status='AVAILABLE', actual_weight_kg=$4, calculated_weight_kg=$5, updated_at=now()
+          WHERE id=$1 AND company_id=$2`,
+        [piece.id, companyId, restoredQty, newActualW, newCalcW],
+      );
+      if (restored.rowCount !== 1) {
+        throw Object.assign(
+          new Error(`لا يمكن إلغاء الفاتورة ${inv.invoice_no}: فشل استرجاع القطعة المقصوصة ${cut.cutBarcode}`),
+          { code: 'INVALID_STOCK' },
+        );
+      }
+      await client.query(
+        `INSERT INTO inventory_movements (
+           company_id, roll_id, movement_type, old_status, new_status,
+           length_delta_m, weight_delta_kg, reference_type, reference_id, reference_no, notes, created_by_user_id
+         ) VALUES ($1,$2,'RETURN',$3,'AVAILABLE',$4,$5,'SALES_INVOICE_VOID',$6,$7,$8,$9)`,
+        [
+          companyId,
+          piece.id,
+          piece.status,
+          restoredQty,
+          weightDelta,
+          invoiceId,
+          inv.invoice_no,
+          `عكس فاتورة قص — ${inv.invoice_no} (إعادة القطعة ${cut.cutBarcode})`,
+          userId,
+        ],
+      );
+      continue;
+    }
 
     const rollId =
       String(snap?.fabric_roll_id ?? ln.fabric_roll_id ?? '').trim() ||

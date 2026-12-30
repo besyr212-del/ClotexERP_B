@@ -103,5 +103,8 @@
   "popupBlocked": "Tarayıcı yazdırma penceresini engelledi, açılır pencerelere izin verin",
   "pdfFailed": "PDF aktarılamadı",
   "noStickers": "Yazdırılacak etiket yok",
-  "backToList": "Listeye dön"
+  "backToList": "Listeye dön",
+  "voidedBadge": "İptal — parça stokta",
+  "fullyReturnedBadge": "Parça iade edildi",
+  "partiallyReturnedBadge": "Kısmi iade ({{qty}} {{unit}})"
 }

@@ -7,6 +7,7 @@ import { getSourcePurchaseInvoiceForReturn, purchaseReturnBlock, getSourceSalesI
 import { assertQtyWithinAvailable, returnQtyToMeters } from './returnInvoiceQtyHelpers.js';
 import type { ReturnLineStockInput } from './returnInvoiceStockService.js';
 import { validateReturnStockLineCoverage } from './returnInvoiceStockService.js';
+import { assertRollsInScope, type WarehouseScope } from './warehouseAccess.js';
 
 const EPS = 1e-4;
 
@@ -108,6 +109,8 @@ export type ValidatedReturnDraft = {
   totalAmount: number;
   lines: NormalizedReturnLine[];
   stockInputs: ReturnLineStockInput[];
+  /** أسطر مسودة قديمة أُعيد توجيه توبها من التوب الأصلي إلى القطعة المقصوصة عند التأكيد. */
+  redirectedCutLines?: Array<{ originalSalesInvoiceLineId: string; fromRollId: string | null; toRollId: string }>;
 };
 
 function round2(n: number): number {
@@ -121,7 +124,13 @@ export async function validateAndBuildReturnDraft(
   client: PoolClient,
   companyId: string,
   data: CreateReturnBody,
-  opts: { excludeReturnId: string | null; stockAlreadyReceived?: boolean; previous?: StoredReturnAmounts },
+  opts: {
+    excludeReturnId: string | null;
+    stockAlreadyReceived?: boolean;
+    previous?: StoredReturnAmounts;
+    warehouseIds?: WarehouseScope | null;
+    allowLegacyCutRollRedirect?: boolean;
+  },
 ): Promise<ValidatedReturnDraft> {
   const st = data.settlementType ?? 'CREDIT_BALANCE';
   if (st === 'MIXED') {
@@ -160,13 +169,14 @@ export async function validateAndBuildReturnDraft(
   let usdConverted = !(currencyCode !== 'USD' && (await effectiveConvertToUsd(client, companyId, currencyCode, data.convertToUsd)) === false);
 
   const normalizedLines: NormalizedReturnLine[] = [];
+  const redirectedCutLines: Array<{ originalSalesInvoiceLineId: string; fromRollId: string | null; toRollId: string }> = [];
   let subtotal = 0;
   let srcHeaderSubtotal = 0;
   let srcHeaderDiscount = 0;
   let srcHeaderTax = 0;
 
   if (linkedSales) {
-    const src = await getSourceSalesInvoiceForReturn(client, companyId, data.originalSalesInvoiceId!, opts.excludeReturnId);
+    const src = await getSourceSalesInvoiceForReturn(client, companyId, data.originalSalesInvoiceId!, opts.excludeReturnId, opts.warehouseIds);
     if (!src) throw Object.assign(new Error('فاتورة البيع غير موجودة أو غير مؤكدة'), { code: 'NOT_FOUND' });
     const h = src.header as {
       customer_id: string; currency_code: string; exchange_rate_to_usd?: string | number; usd_converted?: boolean;
@@ -216,11 +226,45 @@ export async function validateAndBuildReturnDraft(
           throw Object.assign(new Error('سطر غير موجود في فاتورة البيع الأصلية'), { code: 'VALIDATION' });
         }
         if (!opts.stockAlreadyReceived) {
-          if (srcLn.fabric_roll_id && fr && String(fr) !== String(srcLn.fabric_roll_id)) {
-            throw Object.assign(new Error(`التوب المختار لا يطابق سطر الفاتورة (${srcLn.barcode ?? ''})`), { code: 'VALIDATION' });
-          }
-          if (!fr && srcLn.fabric_roll_id) {
-            fr = srcLn.fabric_roll_id;
+          if (srcLn.is_roll_cut && srcLn.fabric_roll_id) {
+            if (fr && srcLn.original_roll_id && String(fr) === String(srcLn.original_roll_id)) {
+              if (opts.allowLegacyCutRollRedirect) {
+                redirectedCutLines.push({
+                  originalSalesInvoiceLineId: osId,
+                  fromRollId: String(fr),
+                  toRollId: String(srcLn.fabric_roll_id),
+                });
+                fr = srcLn.fabric_roll_id;
+              } else {
+                throw Object.assign(
+                  new Error(
+                    `التوب ${srcLn.original_barcode ?? ''} هو التوب الأصلي — استخدم باركود القطعة المقصوصة (${srcLn.barcode ?? ''}) لإرجاعها`,
+                  ),
+                  { code: 'VALIDATION' },
+                );
+              }
+            } else if (fr && String(fr) !== String(srcLn.fabric_roll_id)) {
+              throw Object.assign(
+                new Error(`التوب المختار لا يطابق القطعة المقصوصة في سطر الفاتورة (${srcLn.barcode ?? ''})`),
+                { code: 'VALIDATION' },
+              );
+            } else if (!fr) {
+              if (opts.allowLegacyCutRollRedirect && osId && srcLn.fabric_roll_id) {
+                redirectedCutLines.push({
+                  originalSalesInvoiceLineId: osId,
+                  fromRollId: null,
+                  toRollId: String(srcLn.fabric_roll_id),
+                });
+              }
+              fr = srcLn.fabric_roll_id;
+            }
+          } else {
+            if (srcLn.fabric_roll_id && fr && String(fr) !== String(srcLn.fabric_roll_id)) {
+              throw Object.assign(new Error(`التوب المختار لا يطابق سطر الفاتورة (${srcLn.barcode ?? ''})`), { code: 'VALIDATION' });
+            }
+            if (!fr && srcLn.fabric_roll_id) {
+              fr = srcLn.fabric_roll_id;
+            }
           }
         }
         if (!fi && srcLn.fabric_item_id) {
@@ -256,7 +300,7 @@ export async function validateAndBuildReturnDraft(
       });
     }
   } else if (linkedPurchase) {
-    const src = await getSourcePurchaseInvoiceForReturn(client, companyId, data.originalPurchaseInvoiceId!, opts.excludeReturnId);
+    const src = await getSourcePurchaseInvoiceForReturn(client, companyId, data.originalPurchaseInvoiceId!, opts.excludeReturnId, opts.warehouseIds);
     if (!src) throw Object.assign(new Error('فاتورة الشراء غير موجودة أو غير مؤكدة'), { code: 'NOT_FOUND' });
     const h = src.header as {
       supplier_id: string; currency_code: string; exchange_rate_to_usd?: string | number; usd_converted?: boolean;
@@ -399,6 +443,15 @@ export async function validateAndBuildReturnDraft(
     originalSalesInvoiceLineId: l.originalSalesInvoiceLineId ?? null,
   }));
 
+  if (opts.warehouseIds) {
+    await assertRollsInScope(
+      client,
+      companyId,
+      opts.warehouseIds,
+      normalizedLines.map((l) => l.fabricRollId),
+    );
+  }
+
   if (!linked) {
     validateReturnStockLineCoverage(stockInputs);
   } else {
@@ -423,6 +476,7 @@ export async function validateAndBuildReturnDraft(
     totalAmount,
     lines: normalizedLines,
     stockInputs,
+    ...(redirectedCutLines.length ? { redirectedCutLines } : {}),
   };
 }
 
