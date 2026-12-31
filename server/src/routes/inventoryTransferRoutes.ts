@@ -5,7 +5,7 @@ import type { FastifyError, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
-import { globalErrorHandler, sendError } from '../middleware/errorHandler.js';
+import { globalErrorHandler, sendError, sendKnownRefusal } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { requireInventoryTransferAccess } from '../services/inventoryTransferAccess.js';
 import { warehouseAllowed, WAREHOUSE_FORBIDDEN_MSG } from '../services/warehouseAccess.js';
@@ -214,6 +214,7 @@ export const inventoryTransferRoutes: FastifyPluginAsync = async (app) => {
         req.log.error({ requestId: req.id, action, code: e.code ?? 'UNKNOWN' }, 'inventory transfer failed');
         if (e.code === '23505') return sendError(reply, 409, 'تعارض أو تكرار في المناقلة؛ حدّث السجل قبل المحاولة', 'DUPLICATE');
         if (e.code === '40P01' || e.code === '40001' || e.code === '55P03') return sendError(reply, 409, 'تغيّر المخزون أثناء العملية؛ حدّث البيانات وأعد المحاولة', 'CONCURRENT_TRANSFER');
+        if (sendKnownRefusal(error, reply)) return reply;
         if (e.code === '23503') return sendError(reply, 409, 'إحدى بيانات المستودع أو الرولات تغيرت؛ حدّث الاختيار', 'REFERENCE_CHANGED');
         if (e.code === '42703') return sendError(reply, 503, 'إعداد قاعدة البيانات غير مكتمل؛ يلزم تحديث مخطط المناقلات', 'SCHEMA_NOT_READY');
         return sendError(reply, 500, `تعذّر إتمام المناقلة. راجع المسؤول برقم المتابعة ${req.id}`, 'TRANSFER_FAILED');

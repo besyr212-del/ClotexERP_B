@@ -183,5 +183,8 @@
   "groups.title": "Top özeti",
   "groups.rolls": "top",
   "groups.meter": "m",
-  "groups.sell": "Satış için: {{name}}"
+  "groups.sell": "Satış için: {{name}}",
+  "form.warehousesFailed": "Depolar sunucudan yüklenemedi.",
+  "form.warehousesRetry": "Yeniden dene",
+  "entry.colorConflict": "Bu topun rengi sınıflandırmayla çakışıyor"
 }

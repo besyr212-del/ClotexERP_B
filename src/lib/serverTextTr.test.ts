@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import i18n from '../i18n/config';
-import { reservationNoticeText, rollReasonText } from './serverTextTr';
+import { reservationNoticeText, rollReasonText, serverErrorText } from './serverTextTr';
 
 const ARABIC = /[\u0600-\u06FF]/;
 
@@ -31,4 +31,24 @@ test('إشعارات الحجوزات: القالب يُترجم، ونص الم
   assert.equal(reservationNoticeText('العميل غيّر رأيه'), 'العميل غيّر رأيه');
   await i18n.changeLanguage('ar');
   assert.equal(reservationNoticeText('حجز متأخر — RSV-7'), 'حجز متأخر — RSV-7');
+});
+
+test('أسباب الرفض: كل رسائل القاعدة وفحص الألوان لها مقابل تركي، والأسماء تبقى كما كُتبت', async () => {
+  const dir = new URL('../../server/src/db/migrations/', import.meta.url);
+  const raised = new Set<string>();
+  for (const f of readdirSync(dir)) {
+    if (!f.endsWith('.sql')) continue;
+    for (const m of readFileSync(new URL(f, dir), 'utf8').matchAll(/RAISE EXCEPTION '([\u0600-\u06FF][^']*)'\s*(,|USING)/g)) raised.add(m[1]);
+  }
+  assert.ok(raised.size > 12);
+  const guard = readFileSync(new URL('../../server/src/utils/classificationConflict.ts', import.meta.url), 'utf8');
+  const checks = [...guard.matchAll(/return `([^`]+)`/g)].map((m) => `تعارض تصنيف: ${m[1].replace(/\$\{[^}]+\}/g, 'X1')}`);
+  assert.equal(checks.length, 3);
+  const stage = 'نوع القماش المختار (خام) يختلف عن نوع المستودع «W1» (جاهز) — أكّد التغيير صراحةً لإتمام العملية';
+  const all = [...[...raised].map((r) => r.replaceAll('%', 'X1')), ...checks, stage, 'تعذر حفظ عملية المصنعية ولم يُحفظ شيء. رقم المتابعة req-9'];
+  await i18n.changeLanguage('tr');
+  for (const m of all) assert.doesNotMatch(serverErrorText(m), ARABIC, m);
+  assert.match(serverErrorText('تعارض تصنيف: اللون «أحمر / 9» يخالف اللون «أحمر / 7» المستخدم ضمن هذه الخامة (لكل لون كود تجاري واحد، ولكل كود لون اسم واحد)'), /«أحمر \/ 9».*«أحمر \/ 7»/);
+  await i18n.changeLanguage('ar');
+  for (const m of all) assert.equal(serverErrorText(m), m);
 });

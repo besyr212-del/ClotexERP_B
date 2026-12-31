@@ -132,5 +132,27 @@
     "pdfCancelled": "تم إلغاء حفظ PDF",
     "pdfDone": "تم تصدير PDF بنجاح",
     "pdfFailed": "تعذر تصدير PDF"
-  }
+  },
+  "entryConflict.title": "تعارض مع التصنيف المعتمد",
+  "entryConflict.roll": "التوب رقم {{line}}",
+  "entryConflict.barcode": "الباركود",
+  "entryConflict.color": "اللون",
+  "entryConflict.stock": "اللون «{{color}}» بكود {{code}} يخالف «{{otherName}} / {{otherCode}}» المستخدم فعلاً في هذه الخامة.",
+  "entryConflict.tree": "اللون «{{color}}» بكود {{code}} — الكود المعتمد في الشجرة: {{treeCodes}}.",
+  "entryConflict.kept": "لم يُحفظ شيء في المخزون، وما أدخلته ما زال في الشاشة. اختر أحد الخيارات:",
+  "entryConflict.fixTitle": "اختيار التصنيف المعتمد / تصحيح البيانات",
+  "entryConflict.fixHint": "أغلق النافذة وعدّل اللون أو الكود في الشاشة ليطابق المعتمد، ثم احفظ.",
+  "entryConflict.fixButton": "إغلاق وتصحيح",
+  "entryConflict.shadeTitle": "إضافة درجة جديدة لهذه الخامة",
+  "entryConflict.shadeHint": "قرار صريح مسجَّل باسمك (يحتاج صلاحية تعديل التصنيف).",
+  "entryConflict.shadeReason": "سبب الإضافة (3 أحرف على الأقل)",
+  "entryConflict.shadeButton": "إضافة الدرجة",
+  "entryConflict.shadeDone": "سُجّلت الدرجة الجديدة لهذه الخامة. أعد الضغط على «حفظ» من الشاشة نفسها (مدخلاتك محفوظة).",
+  "entryConflict.draftTitle": "حفظ العملية كمسودة للمراجعة",
+  "entryConflict.draftHint": "تُحفظ العملية كما أُدخلت لمراجعتها من المسؤول، دون إدخال أي مخزون.",
+  "entryConflict.draftNote": "ملاحظة للمراجع (اختياري)",
+  "entryConflict.draftButton": "حفظ كمسودة",
+  "entryConflict.draftDone": "حُفظت العملية كمسودة للمراجعة (إدارة التصنيفات ← مراجعة تعارض الشجرة/المخزون ← مسودات التعارض). لم يُدخَل أي مخزون.",
+  "entryConflict.close": "إغلاق",
+  "entryConflict.failed": "تعذّر التنفيذ"
 }

@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest, canApprove } from '../middleware/auth.js';
-import { sendError } from '../middleware/errorHandler.js';
+import { sendError, sendKnownRefusal } from '../middleware/errorHandler.js';
 import { createStockCut, editStockCut, getStockCut, listStockCuts, voidStockCut } from '../services/stockCutService.js';
 import { getAuditTrail } from '../services/auditTrailService.js';
 import { recordStickerPrint } from '../services/inspectionService.js';
@@ -13,7 +13,8 @@ export function handleStockError(reply: FastifyReply, e: unknown) {
   if (err.code === 'FORBIDDEN') return sendError(reply, 403, err.message || 'غير مسموح', 'FORBIDDEN');
   if (err.code === 'VALIDATION' || err.issues) return sendError(reply, 400, err.message || 'بيانات غير صالحة', 'VALIDATION');
   if (err.code === '23505') return sendError(reply, 409, 'تعارض مؤقت (باركود/تكرار) — أعد المحاولة', 'DUPLICATE');
-  if (err.code === '23514') return sendError(reply, 409, err.message || 'العملية مرفوضة بقاعدة المخزون', 'INVALID_STOCK');
+  if (sendKnownRefusal(e, reply)) return reply;
+  if (err.code === '23514') return sendError(reply, 409, 'العملية مرفوضة بقاعدة المخزون', 'INVALID_STOCK');
   throw e;
 }
 

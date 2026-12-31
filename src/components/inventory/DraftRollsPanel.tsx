@@ -75,6 +75,7 @@ export const DraftRollsPanel = ({
   onToggleAllForSale,
   onPickForSale,
   conflictBarcodes = [],
+  conflictLocalId = null,
   stageHint = null,
 }: {
   draftRolls: DraftRoll[];
@@ -92,6 +93,8 @@ export const DraftRollsPanel = ({
   /** بيع خامة أو لون كامل من الملخص. */
   onPickForSale?: (localIds: string[], on: boolean) => void;
   conflictBarcodes?: string[];
+  /** توب خالف لونه التصنيف المعتمد */
+  conflictLocalId?: string | null;
   stageHint?: 'RAW' | 'FINISHED' | null;
 }) => {
   const { t } = useTranslation('createItem');
@@ -138,7 +141,7 @@ export const DraftRollsPanel = ({
   const quantityOf = (d: DraftRoll) => (d.byWeight ? Number(d.weight || d.length || 0) : Number(d.length) || 0);
   const unitOf = (d: DraftRoll) => (d.byWeight ? 'kg' as const : d.lengthType === 'yard' ? 'yard' as const : 'meter' as const);
   const toneOf = (d: DraftRoll) =>
-    conflictBarcodes.includes(d.barcode) ? 'bg-rose-50'
+    conflictBarcodes.includes(d.barcode) || conflictLocalId === d.localId ? 'bg-rose-50'
       : editingLocalId === d.localId ? 'bg-amber-50'
         : insertAfterLocalId === d.localId || (sortBy === 'newest' && d === rows[0]) ? 'bg-[#F1EDFA]'
           : d.forSale ? 'bg-emerald-50/50' : '';
@@ -189,6 +192,7 @@ export const DraftRollsPanel = ({
   const weightOf = (d: DraftRoll) => (!d.byWeight && Number(d.weight) > 0 ? <><Num>{fmt(Number(d.weight))}</Num> {t('entry.kgShort')}</> : null);
   const warnOf = (d: DraftRoll) =>
     conflictBarcodes.includes(d.barcode) ? <span className="block text-xs font-bold text-rose-700">{t('entry.barcodeTaken')}</span>
+      : conflictLocalId === d.localId ? <span data-testid="draft-roll-color-conflict" className="block text-xs font-bold text-rose-700">{t('entry.colorConflict')}</span>
       : d.receipt?.defective ? <span className="block text-xs font-bold text-amber-800">{t('entry.defective')}</span> : null;
 
   return (

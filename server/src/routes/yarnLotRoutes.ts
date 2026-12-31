@@ -6,7 +6,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
-import { sendError } from '../middleware/errorHandler.js';
+import { sendError, sendKnownRefusal } from '../middleware/errorHandler.js';
 import { yarnStockOperation } from '../services/yarnStockService.js';
 import { receiveYarn, receiveYarnBatch, saveYarnMinimumStock,saveYarnProfile, dispatchYarn, returnExternalYarn, importYarnOpening } from '../services/yarnDomainService.js';
 import { canYarn, yarnMutationActions } from '../services/yarnPermissions.js';
@@ -34,28 +34,6 @@ const statusSchema = z.object({
 function normalizeSevenDigitBarcode(value: string | undefined): string | undefined {
   const digits = String(value ?? '').replace(/\D/g, '').slice(0, 7);
   return digits || undefined;
-}
-
-/** نفس أسلوب generateBarcode بـ rollHelpers.ts، على جدول yarn_lots بدل fabric_rolls. */
-export async function generateYarnLotBarcode(companyId: string): Promise<string> {
-  const pool = getPool();
-  const maxExisting = await pool.query<{ max_barcode: string | null }>(
-    `SELECT MAX(barcode)::text AS max_barcode FROM yarn_lots
-     WHERE company_id=$1 AND barcode ~ '^[0-9]{7}$'`,
-    [companyId],
-  );
-  const current = Number(maxExisting.rows[0]?.max_barcode ?? 999999);
-  for (let offset = 1; offset <= 100; offset++) {
-    const next = current + offset;
-    if (next > 9999999) break;
-    const barcode = String(next).padStart(7, '0');
-    const { rows } = await pool.query<{ id: string }>(
-      'SELECT id FROM yarn_lots WHERE company_id=$1 AND barcode=$2',
-      [companyId, barcode],
-    );
-    if (!rows.length) return barcode;
-  }
-  throw new Error('تعذّر توليد باركود فريد لدفعة الخيط');
 }
 
 const YARN_LOT_COLUMNS = `
@@ -92,6 +70,7 @@ export const yarnLotRoutes: FastifyPluginAsync = async (app) => {
     const failure=error as {code?:string;statusCode?:number;message?:string};
     if (failure.code === '23505') return sendError(reply, 409, 'المرجع أو الباركود مسجل مسبقاً', 'DUPLICATE');
     if (typeof failure.statusCode==='number' && failure.statusCode>=400 && failure.statusCode<500) return sendError(reply,failure.statusCode,failure.message??'بيانات غير صالحة','VALIDATION');
+    if (sendKnownRefusal(error, reply)) return reply;
     app.log.error(error);
     return sendError(reply,500,'تعذر إتمام عملية الخيط','INTERNAL_ERROR');
   });

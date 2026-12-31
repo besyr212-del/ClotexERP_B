@@ -241,6 +241,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
 
   const { settings } = useElectronSettings();
   const [apiWarehouses, setApiWarehouses] = useState<ApiWarehouse[]>([]);
+  const [warehousesFailed, setWarehousesFailed] = useState(false);
+  const [warehousesReload, setWarehousesReload] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [lastSavedPrintInput, setLastSavedPrintInput] = useState<AdHocLabelInput | null>(null);
@@ -536,6 +538,15 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const retryRef = useRef<{ payload: string; id: string } | null>(null);
   /** باركودات رفضها الخادم (تعارض): تُلوَّن صفوفها ويُحتفظ بباقي البيانات. */
   const [conflictBarcodes, setConflictBarcodes] = useState<string[]>([]);
+  /** التوب الذي خالف لونه التصنيف فأوقف الاستلام: يُلوَّن صفه وتبقى كل الأتواب المدخلة. */
+  const [conflictRollId, setConflictRollId] = useState<string | null>(null);
+  const showReceiptError = (error: unknown) => {
+    const err = error as { message?: string; body?: { conflict?: { line?: number } | null } };
+    const message = err.message || t('errors.saveFailedGeneric');
+    const line = err.body?.conflict?.line;
+    setConflictRollId((line && draftRollsRef.current[line - 1]?.localId) || null);
+    setSaveError(line ? t('errors.draftRollFailed', { index: line, message, interpolation: { escapeValue: false } }) : message);
+  };
   /** استلام حُفظ لكن مسودة البيع لم تُنشأ: بيانات البيع محفوظة هنا لإعادة المحاولة دون إعادة الإدخال. */
   const [pendingSale, setPendingSale] = useState<{ rollIds: string[]; drafts: DraftRoll[] } | null>(null);
   const [savedDoc, setSavedDoc] = useState<{ no: string; path: string } | null>(null);
@@ -826,23 +837,31 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   }, [draftRolls, weightMultiplier]);
 
   useEffect(() => {
-    if (!getApiBaseUrl() || !getStoredToken()) return;
+    // الشاشة تبقى مفتوحة في تبويبها، فقراءة فاشلة واحدة كانت تترك القائمة فارغة دائماً:
+    // محاولة ثانية تلقائية، ثم رسالة وزر إعادة.
     let cancelled = false;
-
-    listWarehouses({ status: 'active' })
-      .then((rows) => {
-        if (cancelled) return;
-        setApiWarehouses(rows);
-        if (!isReceipt && !intakeOperationId && !warehouseId && rows[0]?.id) setWarehouseId(rows[0].id);
-      })
-      .catch(() => {
-        if (!cancelled) setApiWarehouses([]);
-      });
+    let timer = 0;
+    const load = (retriesLeft: number) => {
+      (getApiBaseUrl() && getStoredToken() ? listWarehouses({ status: 'active' }) : Promise.reject(new Error('NO_SESSION')))
+        .then((rows) => {
+          if (cancelled) return;
+          setApiWarehouses(rows);
+          if (!isReceipt && !intakeOperationId && rows[0]?.id) setWarehouseId((current) => current || rows[0].id);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          if (retriesLeft > 0) timer = window.setTimeout(() => load(retriesLeft - 1), 2500);
+          else setWarehousesFailed(true);
+        });
+    };
+    setWarehousesFailed(false);
+    load(1);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, []);
+  }, [warehousesReload]);
 
   // البيع الجماعي متاح بكل شاشات الإدخال (مخزون/شراء/استلام مصنعية/مصنعية قديمة/إنشاء مادة) عدا المرتجع والإرسال للمصنعية
   useEffect(() => {
@@ -1778,7 +1797,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         } catch (error) {
           const body = (error as { body?: { code?: string; conflicts?: Array<{ barcode: string }> } }).body;
           if (body?.code === 'BARCODE_CONFLICT') setConflictBarcodes((body.conflicts ?? []).map((c) => c.barcode));
-          setSaveError((error as { message?: string }).message ?? t('errors.saveFailedGeneric'));
+          showReceiptError(error);
         } finally {
           setSaving(false);
         }
@@ -1839,7 +1858,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           });
         } else {
           setOverReceiptPrompt(null);
-          setSaveError(err.message ?? t('errors.saveFailedGeneric'));
+          showReceiptError(error);
         }
       } finally {
         setSaving(false);
@@ -2214,6 +2233,13 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     </div>
   );
 
+  const warehouseRetry = warehousesFailed && activeWarehouses.length === 0 && (
+    <div role="alert" data-testid="warehouses-failed" className="mt-1 flex flex-wrap items-center gap-2 text-sm font-bold text-rose-800">
+      <span>{t('form.warehousesFailed')}</span>
+      <button type="button" onClick={() => setWarehousesReload((n) => n + 1)} className="min-h-10 rounded-lg border border-rose-300 bg-white px-3">{t('form.warehousesRetry')}</button>
+    </div>
+  );
+
   const rollsPanel = !isEditMode && (
     <DraftRollsPanel
       draftRolls={draftRolls}
@@ -2230,6 +2256,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       onToggleAllForSale={handleToggleAllForSale}
       onPickForSale={handlePickForSale}
       conflictBarcodes={conflictBarcodes}
+      conflictLocalId={saveError ? conflictRollId : null}
       stageHint={entryStage || null}
     />
   );
@@ -2237,7 +2264,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const entryCard = (
     <section
       data-testid="roll-entry-card"
-      className={`${CARD} space-y-2 sticky top-[114px] z-20 max-lg:-mx-4 max-lg:!-mt-2.5 max-lg:rounded-none max-lg:border-x-0 max-lg:px-4 max-lg:py-2.5 max-lg:shadow-[0_8px_16px_rgba(36,35,51,0.06)] sm:max-lg:-mx-6 sm:max-lg:px-6 lg:top-[calc(106px+var(--ws-strip,0px))]`}
+      className={`${CARD} space-y-2 sticky top-[114px] z-20 max-lg:-mx-4 max-lg:!-mt-2.5 max-lg:rounded-none max-lg:border-x-0 max-lg:px-4 max-lg:py-2.5 max-lg:shadow-[0_8px_16px_rgba(36,35,51,0.06)] sm:max-lg:-mx-6 sm:max-lg:px-6 lg:top-[calc(106px+var(--ws-strip,0px))] ${isReceipt ? 'has-[[data-testid=receipt-roll-notes]_[aria-expanded=true]]:static' : ''}`}
     >
       {errorAlert}
       <div className="grid grid-cols-2 gap-2.5">
@@ -2593,6 +2620,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                   {activeWarehouses.length === 0 && <option value="" disabled>{t('form.noActiveWarehouseOption')}</option>}
                   {activeWarehouses.map((wh) => <option key={wh.id} value={wh.id}>{wh.name} ({wh.location})</option>)}
                 </select>
+                {warehouseRetry}
               </label>
             )}
             {!isReceipt && showPrices && (
@@ -2809,12 +2837,13 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                       <option value="">{tj('lifecycle.chooseWarehouse')}</option>
                       {activeWarehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
                     </select>
+                    {warehouseRetry}
                   </label>
-                  <label className="text-sm font-bold text-[#68657A]">نوع القماش
+                  <label className="text-sm font-bold text-[#68657A]">{t('entry.fabricStage')}
                     <select className="mt-1 w-full min-h-11 rounded-[9px] border border-[#E5E3EB] bg-white px-3 py-2 text-base sm:text-sm" value={entryStage} onChange={(e) => setEntryStage(e.target.value as '' | 'RAW' | 'FINISHED')}>
-                      <option value="">تلقائي حسب نوع المستودع</option>
-                      <option value="RAW">خام</option>
-                      <option value="FINISHED">جاهز</option>
+                      <option value="">{t('entry.stageAuto')}</option>
+                      <option value="RAW">{t('entry.stageRaw')}</option>
+                      <option value="FINISHED">{t('entry.stageFinished')}</option>
                     </select>
                   </label>
                   <label className="text-sm font-bold text-[#68657A]">{tj('lifecycle.location')}
@@ -2830,7 +2859,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                       <span role="status" data-testid="dye-paper-repeated" className="mt-1 block text-xs font-bold text-amber-700">{tj('lifecycle.dyePaperRepeated')}</span>
                     )}
                   </label>
-                  <label className="text-sm font-bold text-[#68657A]">تاريخ الحركة
+                  <label className="text-sm font-bold text-[#68657A]">{tj('job.movementDate')}
                     <input type="date" className="mt-1 w-full min-h-11 rounded-[9px] border border-[#E5E3EB] bg-white px-3 py-2 text-base sm:text-sm" value={movementDate} max={todayYmd()} onChange={(e) => setMovementDate(e.target.value)} />
                   </label>
                 </div>

@@ -12,7 +12,7 @@ function redactRollCost<T extends Record<string, unknown>>(user: FastifyRequest[
   if (canSeeInventoryCost(user)) return row;
   return { ...row, unit_cost: null, cost_price: null, total_cost: null };
 }
-import { sendError } from '../middleware/errorHandler.js';
+import { sendError, sendKnownRefusal } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { postOpeningRollToGl } from '../services/glPostingService.js';
 import { confirmPurchaseInvoice, createPurchaseInvoice } from '../services/purchaseInvoiceService.js';
@@ -1290,6 +1290,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
       });
     } catch (err) {
       await client.query('ROLLBACK').catch(() => { /* ignore */ });
+      if (sendKnownRefusal(err, reply)) return reply;
       const msg = err instanceof Error ? err.message : String(err);
       return sendError(reply, 500, `فشل حفظ التسعير الجماعي: ${msg}`, 'INTERNAL');
     } finally {
@@ -1415,6 +1416,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
       });
     } catch (err) {
       await client.query('ROLLBACK').catch(() => { /* ignore */ });
+      if (sendKnownRefusal(err, reply)) return reply;
       const msg = err instanceof Error ? err.message : String(err);
       return sendError(reply, 500, `فشل إنشاء فاتورة الشراء بعد التسعير: ${msg}`, 'INTERNAL');
     } finally {
@@ -2227,6 +2229,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
       const code = (error as { code?: string }).code;
       req.log.error({ requestId: req.id, action: 'move-roll', code: code ?? 'UNKNOWN' }, 'roll move failed');
       if (code === '40P01' || code === '40001') return sendError(reply, 409, 'تغيّر المخزون أثناء النقل؛ حدّث الرولة وأعد المحاولة', 'STOCK_CHANGED');
+      if (sendKnownRefusal(error, reply)) return reply;
       return sendError(reply, 500, `تعذر نقل الرولة. رقم المتابعة ${req.id}`, 'TRANSFER_FAILED');
     }
   });

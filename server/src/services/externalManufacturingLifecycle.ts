@@ -1030,7 +1030,7 @@ export async function receiveManufacturingBatch(
   const batch = (await db.query(`INSERT INTO external_job_return_batches(company_id,job_id,request_id,request_hash,dye_paper_no,notes,attachments,received_by)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [companyId, jobId, input.requestId, hash, input.dyePaperNo, input.notes || null, JSON.stringify(input.attachments), userId])).rows[0];
   const newRollIds: string[] = [];
-  for (const l of input.lines) {
+  for (const [lineIndex, l] of input.lines.entries()) {
     const slices = allocate(l);
     const source = slices[0].line;
     const width = l.widthCm ?? job.finished_width_cm ?? source.sent_width_cm ?? source.width_cm;
@@ -1043,7 +1043,7 @@ export async function receiveManufacturingBatch(
       : lineCost(slices[0]);
     // التعريف الفعلي للتوب (باركود/جودة/لون/خامة/مستودع/حركة) بدالة واحدة مشتركة مع الاستلام المرحّل.
     // مهمة بوحدة الكيلو: كل الأتواب الراجعة بالوزن (lengthM هنا = كغ)، ومهمة الأمتار لا تقبل أتواب وزن — لا خلط بين الوحدتين
-    const made = await createReturnedRoll(db, { companyId, userId, jobId, jobNo: job.job_no, entryBasis: kgJob ? 'WEIGHT' : 'LENGTH', supplierId: job.supplier_id, batchId: batch.id, warehouseId: input.destinationWarehouseId, locationId: input.destinationLocationId || null,
+    const made = await createReturnedRoll(db, { lineNo: lineIndex + 1, companyId, userId, jobId, jobNo: job.job_no, entryBasis: kgJob ? 'WEIGHT' : 'LENGTH', supplierId: job.supplier_id, batchId: batch.id, warehouseId: input.destinationWarehouseId, locationId: input.destinationLocationId || null,
       itemId: l.resultItemId ?? l.itemId ?? source.sent_item_id ?? source.item_id, variantId: l.resultVariantId ?? null, colorId: l.colorId ?? null, colorName: l.colorName, colorCode: l.colorCode, fallbackColorId: source.sent_color_id,
       barcode: l.barcode, lotNo: l.lotNo ?? null, lengthM: l.lengthM, weightKg: l.weightKg ?? null, widthCm: width, gsm, unitCost, currency: source.sent_currency_code ?? source.currency_code,
       defective: l.defective, defectReason: l.defectReason, responsibleParty: l.responsibleParty, notes: l.notes, source: { lineId: source.id, rollId: source.roll_id, barcode: source.sent_barcode } });

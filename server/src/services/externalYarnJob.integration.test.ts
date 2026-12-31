@@ -19,7 +19,7 @@ test('external yarn job: yarn lots → fabric, partial receipts, consumed/return
     const dir = new URL('../db/migrations/', import.meta.url);
     for (const f of (await readdir(dir)).filter((x) => x.endsWith('.sql')).sort()) await db.query(await readFile(new URL(f, dir), 'utf8'));
     const { createYarnJob, receiveYarnJob, getYarnJob } = await import('./externalYarnJobService.js');
-    const { setJobToothCount, listBillingLines, addSupplierPrice } = await import('./externalMfgService.js');
+    const { setJobToothCount, listBillingLines, addSupplierPrice, normalizeJobServices } = await import('./externalMfgService.js');
     const { createSellBuyOrder, linkSellBuyDoc, getSellBuyOrder } = await import('./externalSellBuyService.js');
     const q = async (s: string, p: unknown[] = []) => (await db.query(s, p)).rows;
     const co = randomUUID(), user = randomUUID();
@@ -30,11 +30,17 @@ test('external yarn job: yarn lots → fabric, partial receipts, consumed/return
     const yarnItem = (await q("INSERT INTO fabric_items(company_id,internal_code,name,unit) VALUES ($1,'Y1','خيط 30/1','kg') RETURNING id", [co]))[0].id;
     const outItem = (await q("INSERT INTO fabric_items(company_id,internal_code,name,unit) VALUES ($1,'F1','سنجل جيرسيه','meter') RETURNING id", [co]))[0].id;
     const lot = (await q("INSERT INTO yarn_lots(company_id,barcode,item_id,warehouse_id,weight_kg,unit_cost,currency_code) VALUES ($1,'1000001',$2,$3,100,5,'USD') RETURNING id", [co, yarnItem, wh]))[0].id;
+    const spare = (await q("INSERT INTO yarn_lots(company_id,barcode,item_id,warehouse_id,weight_kg,unit_cost,currency_code) VALUES ($1,'1000002',$2,$3,5,5,'USD') RETURNING id", [co, yarnItem, wh]))[0].id;
     const svc = (await q("INSERT INTO external_job_preparation_types(company_id,name,sort_order,domain) VALUES ($1,'تدوير دائري',1,'FABRIC') RETURNING id", [co]))[0].id;
     await q('INSERT INTO supplier_external_services(company_id,supplier_id,service_id) VALUES ($1,$2,$3)', [co, sup, svc]);
 
-    // 1) إرسال 60 كغ من لوت قائم
+    // 1) إرسال 60 كغ من لوت قائم، بخدمة خيوط وخدمة نسيج معاً (خدمة الخيوط تبقى مرفوضة في مصنعية الأقمشة)
     const rk = randomUUID();
+    const yarnSvc = (await q("INSERT INTO external_job_preparation_types(company_id,name,sort_order,domain) VALUES ($1,'خيوط',2,'YARN') RETURNING id", [co]))[0].id;
+    await q('INSERT INTO supplier_external_services(company_id,supplier_id,service_id) VALUES ($1,$2,$3)', [co, sup, yarnSvc]);
+    await assert.rejects(normalizeJobServices(db as never, co, sup, [{ serviceId: yarnSvc, quantity: 1, basis: 'KG', scopeType: 'JOB' }]), /خاصة بالخيوط/);
+    const yarnOnly = await createYarnJob(db as never, co, user, { requestKey: randomUUID(), supplierId: sup, serviceIds: [yarnSvc], issues: [{ lotId: spare, weightKg: 1 }] });
+    assert.equal((await q('SELECT name FROM external_job_services WHERE job_id=$1', [yarnOnly.jobId]))[0].name, 'خيوط');
     const job = await createYarnJob(db as never, co, user, { requestKey: rk, supplierId: sup, processKind: 'CIRCULAR', qtyUnit: 'M', serviceIds: [svc], issues: [{ lotId: lot, weightKg: 60 }] });
     assert.equal((await createYarnJob(db as never, co, user, { requestKey: rk, supplierId: sup, serviceIds: [svc], issues: [{ lotId: lot, weightKg: 60 }] })).duplicate, true);
     assert.equal(Number((await q('SELECT weight_kg FROM yarn_lots WHERE id=$1', [lot]))[0].weight_kg), 40, 'الخيط خرج من اللوت');

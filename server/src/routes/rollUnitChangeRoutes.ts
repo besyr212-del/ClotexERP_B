@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { authenticateRequest, type JwtPayload } from '../middleware/auth.js';
-import { sendError } from '../middleware/errorHandler.js';
+import { sendError, sendKnownRefusal } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { getPool } from '../db/pool.js';
 import { withTx } from '../services/fabricTaxonomyService.js';
@@ -29,6 +29,7 @@ const selection = z.object({
 function fail(reply: FastifyReply, e: unknown) {
   const x = e as { code?: string; message?: string; conflicts?: string[] };
   const status = x.code === 'NOT_FOUND' ? 404 : x.code === 'CONFLICT' ? 409 : x.code === 'VALIDATION' ? 400 : 500;
+  if (status === 500 && sendKnownRefusal(e, reply)) return reply;
   if (status === 500) return sendError(reply, 500, ArabicErrors.server ?? 'خطأ داخلي', 'SERVER_ERROR');
   return reply.status(status).send({ ok: false, message: x.message, code: x.code, conflicts: x.conflicts });
 }

@@ -1,4 +1,5 @@
 import { apiFetch } from './client';
+import { tx } from '../orders/orderI18n';
 
 export interface ResolveClassificationResponse {
   itemId: string;
@@ -54,9 +55,7 @@ export async function withStageConfirm<T>(run: (confirmStageMismatch: boolean) =
     return await run(false);
   } catch (e) {
     const err = e as { statusCode?: number; body?: { code?: string }; message?: string };
-    if (err.statusCode === 409 && err.body?.code === 'STAGE_MISMATCH' && typeof window !== 'undefined' && window.confirm(`${err.message ?? ''}
-
-هل تريد المتابعة؟`)) {
+    if (err.statusCode === 409 && err.body?.code === 'STAGE_MISMATCH' && typeof window !== 'undefined' && window.confirm(`${err.message ?? ''}\n\n${tx('هل تريد المتابعة؟')}`)) {
       return run(true);
     }
     throw e;

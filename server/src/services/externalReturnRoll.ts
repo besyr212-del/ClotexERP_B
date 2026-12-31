@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 import { generateBarcode, calcWeight, collectBarcodeConflicts, barcodeConflictError } from '../utils/rollHelpers.js';
+import type { FailedLine } from '../middleware/errorHandler.js';
 import { findOrCreateColor } from './purchaseInvoiceService.js';
 
 const fail = (message: string, code = 'VALIDATION'): never => { throw Object.assign(new Error(message), { code }); };
@@ -14,6 +15,8 @@ export interface ReturnedRollInput {
   defective: boolean; defectReason?: 'DYE_HOUSE' | 'INTERNAL_KNITTING' | 'OTHER'; responsibleParty?: string; notes?: string;
   /** سطر الإرسال الأصل؛ null للاستلام المرحّل من البرنامج القديم (لا إرسالية سابقة). */
   source?: { lineId: string; rollId: string; barcode: string | null } | null;
+  /** رقم التوب في قائمة الاستلام (يبدأ من 1): يُرفق بالخطأ ليعرف المستخدم أي توب أوقف الحفظ. */
+  lineNo?: number;
 }
 
 /**
@@ -21,6 +24,18 @@ export interface ReturnedRollInput {
  * يستخدمه الاستلام التفصيلي الحالي والاستلام المرحّل معاً كي لا يختلف احتساب المخزون أو البيانات بين المسارين.
  */
 export async function createReturnedRoll(db: Pick<PoolClient, 'query'>, i: ReturnedRollInput): Promise<{ rollId: string; returnLineId: string; barcode: string }> {
+  try {
+    return await insertReturnedRoll(db, i);
+  } catch (error) {
+    if (i.lineNo && error instanceof Error) {
+      const failedLine: FailedLine = { line: i.lineNo, barcode: i.barcode, colorName: i.colorName, colorCode: i.colorCode };
+      Object.assign(error, { failedLine });
+    }
+    throw error;
+  }
+}
+
+async function insertReturnedRoll(db: Pick<PoolClient, 'query'>, i: ReturnedRollInput): Promise<{ rollId: string; returnLineId: string; barcode: string }> {
   const { companyId } = i;
   if (i.defective && (!i.defectReason || !i.responsibleParty)) fail('سبب العيب والجهة المسؤولة مطلوبان');
   if (i.colorId && !(await db.query('SELECT 1 FROM fabric_colors WHERE company_id=$1 AND id=$2', [companyId, i.colorId])).rows.length) fail('اللون غير صالح');
