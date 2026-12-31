@@ -92,3 +92,18 @@ export async function createCashbox(payload: {
     }),
   });
 }
+
+/** تعديل الاسم والتبعية. `notes` تُرسل دائماً لأن الخادم يمسحها إن غابت. */
+export async function updateCashbox(id: string, payload: { name: string; notes: string | null; parentCashboxId?: string | null }) {
+  return apiFetch<{ ok: boolean; data: CashboxDto }>(`/api/cashboxes/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
+}
+
+export async function toggleCashboxStatus(id: string) {
+  return apiFetch<{ ok: boolean; data: { id: string; is_active: boolean } }>(`/api/cashboxes/${id}/toggle-status`, { method: 'PATCH' });
+}
+
+export async function listCashboxMovements(id: string, params: { page?: number; pageSize?: number } = {}) {
+  return apiFetch<{ ok: boolean; data: CashboxMovementRow[]; total: number; page: number; pageSize: number }>(
+    `/api/cashboxes/${id}/movements?page=${params.page ?? 1}&pageSize=${params.pageSize ?? 50}`,
+  );
+}

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import i18n from '../i18n/config';
-import { reservationNoticeText, rollReasonText, serverErrorText } from './serverTextTr';
+import { reservationNoticeText, rollReasonText, serverErrorText, cashboxMovementText } from './serverTextTr';
 
 const ARABIC = /[\u0600-\u06FF]/;
 
@@ -51,4 +51,17 @@ test('أسباب الرفض: كل رسائل القاعدة وفحص الألو�
   assert.match(serverErrorText('تعارض تصنيف: اللون «أحمر / 9» يخالف اللون «أحمر / 7» المستخدم ضمن هذه الخامة (لكل لون كود تجاري واحد، ولكل كود لون اسم واحد)'), /«أحمر \/ 9».*«أحمر \/ 7»/);
   await i18n.changeLanguage('ar');
   for (const m of all) assert.equal(serverErrorText(m), m);
+});
+
+test('حركات الصناديق: كل وصف يكتبه الخادم يُترجم، والأسماء والملاحظات تبقى، والرقم لا يتكرر', async () => {
+  await i18n.changeLanguage('tr');
+  const all = ['رصيد افتتاحي', 'تحصيل شيك 12', 'تحصيل شيك افتتاحي 12', 'ارتجاع شيك 12', 'ارتجاع شيك افتتاحي 12', 'عمولة تحصيل شيك 12', 'دفعة / تسوية فاتورة', 'دفعة / تسوية فاتورة — تظهير شيك رقم 12',
+    'مناقلة صادرة إلى Kasa - TRF-1', 'مناقلة واردة من Kasa - TRF-1', 'عكس مناقلة واردة إلى Kasa - TRF-1', 'عكس مناقلة صادرة من Kasa - TRF-1',
+    ...['الشركة', 'العميل', 'المورد'].map((x) => `رسم ارتجاع شيك 12 — يتحمّله ${x} — not`)];
+  for (const m of all) assert.doesNotMatch(cashboxMovementText(m), ARABIC, m);
+  assert.equal(cashboxMovementText('مناقلة صادرة إلى الصندوق - TRF-1', 'TRF-1'), 'الصندوق kasasına transfer');
+  assert.equal(cashboxMovementText('ملاحظة حرة'), 'ملاحظة حرة');
+  await i18n.changeLanguage('ar');
+  assert.equal(cashboxMovementText('مناقلة صادرة إلى الصندوق - TRF-1', 'TRF-1'), 'مناقلة صادرة إلى الصندوق');
+  assert.equal(cashboxMovementText('رصيد افتتاحي', 'X'), 'رصيد افتتاحي');
 });

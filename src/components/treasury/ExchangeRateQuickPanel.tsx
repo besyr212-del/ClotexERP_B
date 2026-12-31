@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Loader2, RefreshCw } from 'lucide-react';
 import {
@@ -19,11 +20,13 @@ export interface ExchangeRateQuickPanelProps {
 }
 
 export function ExchangeRateQuickPanel({
-  title = 'أسعار الصرف مقابل الدولار',
+  title: titleProp,
   className = '',
   embedded = false,
   onRatesChange,
 }: ExchangeRateQuickPanelProps) {
+  const { t } = useTranslation('safes');
+  const title = titleProp ?? t('exchange.title');
   const { showToast } = useToast();
   const [rates, setRates] = useState<ExchangeRateDto[]>([]);
   const [draft, setDraft] = useState<Draft>({});
@@ -47,7 +50,7 @@ export function ExchangeRateQuickPanel({
     } catch (e) {
       showToast({
         type: 'error',
-        message: e instanceof ApiRequestError ? e.message : 'تعذر تحميل أسعار الصرف',
+        message: e instanceof ApiRequestError ? e.message : t('exchange.loadError'),
       });
     } finally {
       setLoading(false);
@@ -63,7 +66,7 @@ export function ExchangeRateQuickPanel({
     const rowDraft = draft[currencyCode];
     const rate = Number(String(rowDraft?.rate ?? '').replace(/,/g, '').trim());
     if (!Number.isFinite(rate) || rate <= 0) {
-      showToast({ type: 'error', message: 'أدخل سعر صرف صحيحاً' });
+      showToast({ type: 'error', message: t('exchange.invalid') });
       return;
     }
     setSaving((prev) => ({ ...prev, [currencyCode]: true }));
@@ -75,11 +78,11 @@ export function ExchangeRateQuickPanel({
       const nextRates = rates.map((r) => (r.currency_code === currencyCode ? res.data : r));
       setRates(nextRates);
       onRatesChange?.(nextRates);
-      showToast({ type: 'success', message: `تم تحديث سعر صرف ${currencyCode}` });
+      showToast({ type: 'success', message: t('exchange.saved', { code: currencyCode }) });
     } catch (e) {
       showToast({
         type: 'error',
-        message: e instanceof ApiRequestError ? e.message : 'تعذر حفظ سعر الصرف',
+        message: e instanceof ApiRequestError ? e.message : t('exchange.saveError'),
       });
     } finally {
       setSaving((prev) => ({ ...prev, [currencyCode]: false }));
@@ -98,7 +101,7 @@ export function ExchangeRateQuickPanel({
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-bold text-slate-900 text-sm">{title}</h3>
-            <p className="text-xs text-slate-500 mt-0.5">عدد وحدات العملة مقابل 1 دولار — مثال: 15000 ل.س = 1$</p>
+            <p className="text-xs text-slate-500 mt-0.5">{t('exchange.hint')}</p>
           </div>
           <button
             type="button"
@@ -107,7 +110,7 @@ export function ExchangeRateQuickPanel({
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 px-2.5 py-1.5 rounded-lg"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            تحديث
+            {t('exchange.refresh')}
           </button>
         </div>
       ) : (
@@ -119,7 +122,7 @@ export function ExchangeRateQuickPanel({
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 px-2.5 py-1.5 rounded-lg"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            تحديث
+            {t('exchange.refresh')}
           </button>
         </div>
       )}
@@ -127,8 +130,8 @@ export function ExchangeRateQuickPanel({
         <table className="w-full text-right text-sm">
           <thead className="bg-slate-100 text-slate-600 text-xs">
             <tr>
-              <th className="px-3 py-2 font-bold">العملة</th>
-              <th className="px-3 py-2 font-bold">سعر الصرف</th>
+              <th className="px-3 py-2 font-bold">{t('exchange.currency')}</th>
+              <th className="px-3 py-2 font-bold">{t('exchange.rate')}</th>
               <th className="px-3 py-2 font-bold"></th>
             </tr>
           </thead>
@@ -137,7 +140,7 @@ export function ExchangeRateQuickPanel({
               <tr>
                 <td colSpan={3} className="px-4 py-6 text-center text-slate-500">
                   <Loader2 className="w-5 h-5 animate-spin inline ml-2" />
-                  جاري التحميل...
+                  {t('loading')}
                 </td>
               </tr>
             ) : (
@@ -171,7 +174,7 @@ export function ExchangeRateQuickPanel({
                     </td>
                     <td className="px-3 py-2">
                       {row.currency_code === 'USD' ? (
-                        <span className="text-xs text-slate-400">ثابت</span>
+                        <span className="text-xs text-slate-400">{t('exchange.fixed')}</span>
                       ) : (
                         <button
                           type="button"
@@ -179,7 +182,7 @@ export function ExchangeRateQuickPanel({
                           onClick={() => void saveRow(row.currency_code)}
                           className="text-xs font-bold text-indigo-700 hover:bg-indigo-50 px-2 py-1 rounded-lg disabled:opacity-50"
                         >
-                          {busy ? 'جاري الحفظ…' : 'حفظ'}
+                          {busy ? t('saving') : t('save')}
                         </button>
                       )}
                     </td>

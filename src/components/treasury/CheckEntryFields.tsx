@@ -79,9 +79,9 @@ export const CheckImageInput: React.FC<{ value: string | null; onChange: (v: str
       {error && <p className="text-xs text-rose-600">{error}</p>}
       {pending && (
         <ImageEditorModal
-          title="معاينة وتحرير صورة الشيك"
+          title={t('images.previewTitle')}
           originalSrc={pending}
-          saveLabel="اعتماد الصورة"
+          saveLabel={t('images.accept')}
           maxEdge={1600}
           quality={0.85}
           onSave={(r) => {

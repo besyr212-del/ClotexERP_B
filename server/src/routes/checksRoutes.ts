@@ -129,11 +129,12 @@ export const checksRoutes: FastifyPluginAsync = async (app) => {
     const { companyId } = req.user!;
     const q = req.query as Record<string, string>;
     const statusParam = q.status as CheckStatus | undefined;
-    const sortBy = q.sortBy as 'dueDate' | 'amountDesc' | 'amountAsc' | 'receivedDesc' | 'receivedAsc' | undefined;
+    const sortBy = q.sortBy as 'dueDate' | 'amountDesc' | 'amountAsc' | 'receivedDesc' | 'receivedAsc' | 'openFirst' | undefined;
     const result = await listChecks(companyId, {
       status: statusParam,
       kind: q.kind === 'NORMAL' || q.kind === 'OPENING' ? q.kind : undefined,
       search: q.search?.trim() || undefined,
+      currency: q.currency?.trim() || undefined,
       dueFrom: q.dueFrom?.trim() || undefined,
       dueTo: q.dueTo?.trim() || undefined,
       sortBy,

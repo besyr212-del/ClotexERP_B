@@ -32,16 +32,24 @@ export interface CheckDto {
   check_kind?: 'NORMAL' | 'OPENING';
   /** للافتتاحي: قيمته مخصومة مسبقاً من رصيد العميل المستورد. */
   opening_pre_deducted?: boolean | null;
+  deposited_to_cashbox_id?: string | null;
+  /** صندوق الشيكات الذي دخله الشيك عند القبض. */
+  received_cashbox_id?: string | null;
+  /** سُوّي تحصيله فعلاً (دخل البنك). */
+  collection_settled?: boolean;
+  /** كيف عولج الشيك المرتجع، إن سُجّلت معالجته. */
+  replacement_kind?: 'CHEQUE' | 'CASH' | 'BANK_TRANSFER' | 'LEFT_ON_CUSTOMER' | null;
   created_at: string;
   updated_at: string;
 }
 
-export type CheckSortBy = 'dueDate' | 'amountDesc' | 'amountAsc' | 'receivedDesc' | 'receivedAsc';
+export type CheckSortBy = 'dueDate' | 'amountDesc' | 'amountAsc' | 'receivedDesc' | 'receivedAsc' | 'openFirst';
 
 export async function listChecks(params: {
   status?: CheckStatus;
   kind?: 'NORMAL' | 'OPENING';
   search?: string;
+  currency?: string;
   dueFrom?: string;
   dueTo?: string;
   sortBy?: CheckSortBy;
@@ -52,6 +60,7 @@ export async function listChecks(params: {
   if (params.status) q.set('status', params.status);
   if (params.kind) q.set('kind', params.kind);
   if (params.search) q.set('search', params.search);
+  if (params.currency) q.set('currency', params.currency);
   if (params.dueFrom) q.set('dueFrom', params.dueFrom);
   if (params.dueTo) q.set('dueTo', params.dueTo);
   if (params.sortBy) q.set('sortBy', params.sortBy);
@@ -125,6 +134,9 @@ export async function updateCheckBeneficiary(id: string, beneficiaryName: string
 export interface ChecksPortfolioSummary {
   byStatus: Array<{ status: CheckStatus; currency: string; count: number; total: number }>;
   uncollected: Array<{ currency: string; count: number; total: number }>;
+  /** المفتوحة المتأخرة والمستحقة اليوم. */
+  late: Array<{ currency: string; count: number; total: number }>;
+  dueToday: Array<{ currency: string; count: number; total: number }>;
 }
 export async function getChecksPortfolioSummary() {
   return (await apiFetch<{ ok: boolean; data: ChecksPortfolioSummary }>('/api/checks/summary')).data;
