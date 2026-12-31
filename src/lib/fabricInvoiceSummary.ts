@@ -25,6 +25,8 @@ export interface FabricInvoiceSummaryLine {
   total?: number | string | null;
   /** كمية هذا السطر المُرجَعة فعلياً (مرتجعات مؤكدة) — بنفس وحدة الكمية. */
   returnedQuantity?: number | string | null;
+  /** قطعة مقصوصة وزنها غير معروف. */
+  weightUnknown?: boolean;
 }
 
 export interface FabricInvoiceSummaryGroup {
@@ -48,6 +50,8 @@ export interface FabricInvoiceSummaryGroup {
   totalKg: number;
   returnedKg?: number;
   netKg?: number;
+  /** عدد القطع التي لا يشملها مجموع الوزن لأن وزنها غير معروف. */
+  unknownWeightCount?: number;
   /** وزن الأسطر المباعة بالكيلو فقط (أساس تسعيرها) — منفصل عن وزن أتواب المتر المعلوماتي ضمن totalKg. */
   soldKg: number;
   totalAmount: number;
@@ -66,6 +70,7 @@ export interface FabricInvoiceSummary {
     totalKg: number;
     returnedKg?: number;
     netKg?: number;
+    unknownWeightCount?: number;
     soldKg: number;
     totalAmount: number;
   };
@@ -145,6 +150,7 @@ export function calculateFabricInvoiceSummary(lines: FabricInvoiceSummaryLine[])
     group.totalMeters += totalMeters;
     group.totalKg += totalKg;
     group.returnedKg = (group.returnedKg ?? 0) + returnedKg;
+    if (line.weightUnknown) group.unknownWeightCount = (group.unknownWeightCount ?? 0) + 1;
     if (isYarnLine) group.soldKg += quantity;
     group.totalAmount += totalAmount;
     if (lineFullyReturned) group.returnedRollCount += 1;
@@ -187,6 +193,8 @@ export function calculateFabricInvoiceSummary(lines: FabricInvoiceSummaryLine[])
     { groupCount: 0, rollCount: 0, returnedRollCount: 0, totalMeters: 0, returnedMeters: 0, totalKg: 0, returnedKg: 0, soldKg: 0, totalAmount: 0 },
   );
 
+  const unknownWeightCount = groups.reduce((n, g) => n + (g.unknownWeightCount ?? 0), 0);
+
   return {
     groups,
     totals: {
@@ -200,6 +208,7 @@ export function calculateFabricInvoiceSummary(lines: FabricInvoiceSummaryLine[])
       totalKg: roundMoney(totals.totalKg),
       returnedKg: roundMoney(totals.returnedKg),
       netKg: roundMoney(Math.max(0, totals.totalKg - totals.returnedKg)),
+      ...(unknownWeightCount ? { unknownWeightCount } : {}),
       soldKg: roundMoney(totals.soldKg),
       totalAmount: roundMoney(totals.totalAmount),
     },

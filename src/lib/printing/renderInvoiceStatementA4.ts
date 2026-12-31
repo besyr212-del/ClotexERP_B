@@ -1,4 +1,4 @@
-import { statementQuantity } from '../invoiceKgLine';
+import { cutWeightUnknown, statementQuantity } from '../invoiceKgLine';
 import type { Invoice, InvoiceItem } from '../../types';
 import { BRAND } from '../../branding';
 import { AR_INVOICE_STATEMENT } from '../i18n/arTerminology';
@@ -187,6 +187,7 @@ export function renderInvoiceStatementA4Html(opts: {
     note: string;
     meters: number;
     kg: number;
+    weightUnknown: boolean;
     colorCode: string;
     colorName: string;
     total: number;
@@ -226,6 +227,7 @@ export function renderInvoiceStatementA4Html(opts: {
       lotNo: normalizeText(item.rollNo || item.rollNumber || (item as { lotNumber?: string }).lotNumber || (item as { lotNo?: string }).lotNo, ''),
       meters,
       kg: q.kg,
+      weightUnknown: cutWeightUnknown(item as never),
       colorCode: normalizeText(item.colorCode, ''),
       colorName: normalizeText(item.colorName, ''),
       total: Number(item.total || 0),
@@ -314,6 +316,7 @@ export function renderInvoiceStatementA4Html(opts: {
       totalAmount: number;
       colors: Set<string>;
       rolls: number;
+      lines: Line[];
       returnedMeters: number;
       returnedRolls: number;
     }
@@ -332,6 +335,7 @@ export function renderInvoiceStatementA4Html(opts: {
         totalAmount: 0,
         colors: new Set<string>(),
         rolls: 0,
+        lines: [],
         returnedMeters: 0,
         returnedRolls: 0,
       };
@@ -340,6 +344,7 @@ export function renderInvoiceStatementA4Html(opts: {
     current.returnedKg += group.returnedKg;
     current.totalAmount += group.totalAmount;
     current.rolls += group.rollCount;
+    current.lines.push(...group.rows);
     current.returnedMeters += group.returnedMeters;
     current.returnedRolls += group.returnedRollCount;
     current.colors.add(group.colorCode || group.colorName || '—');
@@ -427,6 +432,13 @@ export function renderInvoiceStatementA4Html(opts: {
         kg: formatAr(lines.reduce((sum, l) => sum + (l.unit === 'kg' ? l.kg - l.returnedKg : 0), 0)),
       }))}</span>`
     : '';
+  /** قطعة مقصوصة بلا وزن معروف: «غير معروف» لا صفر، والمجموع يذكر عددها. */
+  const kgCell = (kg: number, rows: Line[], suffix = '') => {
+    const unknown = rows.filter((l) => l.weightUnknown).length;
+    const label = escapeHtml(t('invoiceStatement.weightUnknown'));
+    if (unknown && !(kg > 0)) return label;
+    return `${formatAr(kg)}${suffix}${unknown ? ` <span class="cut-original" dir="auto">${label}: ${unknown}</span>` : ''}`;
+  };
   /** بند الكيلو لا أمتار له. */
   const metersCell = (unit: 'meter' | 'kg', value: number, suffix = '') => (unit === 'kg' ? '—' : `${formatAr(value)}${suffix}`);
   const detailRows: Array<{ html: string; kind: 'line' | 'subtotal' | 'grand' }> = [];
@@ -443,7 +455,7 @@ export function renderInvoiceStatementA4Html(opts: {
           <td class="cell text center">${escapeHtml(line.colorCode || '—')}</td>
           <td class="cell text center">${escapeHtml(line.colorName || '—')}</td>
           <td class="cell num">${metersCell(line.unit, line.meters)}</td>
-          <td class="cell num">${formatAr(line.kg)}${line.returnedKg > 0 ? `<span class="returned-note">-${formatAr(line.returnedKg)} kg</span>` : ''}</td>
+          <td class="cell num">${kgCell(line.kg, [line])}${line.returnedKg > 0 ? `<span class="returned-note">-${formatAr(line.returnedKg)} kg</span>` : ''}</td>
           <td class="cell text center">${rollSeq}</td>
           <td class="cell text center mono">${escapeHtml(line.barcode || '—')}${line.cutOriginalBarcode ? ` <span class="cut-original" dir="auto">${escapeHtml(t('invoiceStatement.cutFrom'))} <bdi dir="ltr">${escapeHtml(line.cutOriginalBarcode)}</bdi></span>` : ''}</td>
           <td class="cell text center">${escapeHtml(line.lotNo || '—')}</td>
@@ -473,7 +485,7 @@ export function renderInvoiceStatementA4Html(opts: {
         <tr class="group-subtotal-row">
           <td class="subtotal-cell subtotal-label" colspan="4">${escapeHtml(subtotalLabel)}${groupReturnNote}</td>
           <td class="subtotal-cell num">${metersCell(group.unit, group.netMeters, ' mt')}${group.returnedMeters > 0 ? `<span class="returned-note">-${formatAr(group.returnedMeters)} mt</span>` : ''}</td>
-          <td class="subtotal-cell num">${formatAr(group.netKg)} kg${group.returnedKg > 0 ? `<span class="returned-note">-${formatAr(group.returnedKg)} kg</span>` : ''}</td>
+          <td class="subtotal-cell num">${kgCell(group.netKg, group.rows, ' kg')}${group.returnedKg > 0 ? `<span class="returned-note">-${formatAr(group.returnedKg)} kg</span>` : ''}</td>
           <td class="subtotal-cell" colspan="${hasNotes ? 4 : 3}"></td>
         </tr>`,
     });
@@ -494,7 +506,7 @@ export function renderInvoiceStatementA4Html(opts: {
     <tr class="grand-subtotal-row">
       <td class="subtotal-cell subtotal-label strong" colspan="4">${AR_INVOICE_STATEMENT.total}: ${netRollsAll} ${t('invoiceStatement.rollUnitNoob')}${grandReturnNote}</td>
       <td class="subtotal-cell num strong">${metersCell(allUnits, netMetersAll, ' mt')}${returnedMetersAll > 0 ? `<span class="returned-note">-${formatAr(returnedMetersAll)} mt</span>` : ''}</td>
-      <td class="subtotal-cell num strong">${formatAr(netKgAll)} kg${returnedKgAll > 0 ? `<span class="returned-note">-${formatAr(returnedKgAll)} kg</span>` : ''}</td>
+      <td class="subtotal-cell num strong">${kgCell(netKgAll, lines, ' kg')}${returnedKgAll > 0 ? `<span class="returned-note">-${formatAr(returnedKgAll)} kg</span>` : ''}</td>
       <td class="subtotal-cell" colspan="${hasNotes ? 4 : 3}"></td>
     </tr>`,
     });
@@ -526,7 +538,7 @@ export function renderInvoiceStatementA4Html(opts: {
           <td class="cell text center">${escapeHtml(row.designCode)}</td>
           <td class="cell center">${colorLabel}</td>
           <td class="cell num">${metersCell(kgOnly ? 'kg' : 'meter', netMeters)}${returnedNote}</td>
-          <td class="cell num">${formatAr(row.kg - row.returnedKg)}${row.returnedKg > 0 ? `<span class="returned-note">-${formatAr(row.returnedKg)}</span>` : ''}</td>
+          <td class="cell num">${kgCell(row.kg - row.returnedKg, row.lines)}${row.returnedKg > 0 ? `<span class="returned-note">-${formatAr(row.returnedKg)}</span>` : ''}</td>
           ${priceCell}
           ${amountCell}
         </tr>`;
@@ -645,7 +657,7 @@ export function renderInvoiceStatementA4Html(opts: {
               <td class="cell text strong" colspan="2">${AR_INVOICE_STATEMENT.grandTotals}${soldByUnit}</td>
               <td class="cell center strong">${netRollsAll} ${t('invoiceStatement.rollUnitToub')}${returnedRollsAll > 0 ? `<span class="returned-note">${escapeHtml(t('invoiceStatement.soldReturnedNet', { sold: totalRollsAll, returned: returnedRollsAll, net: netRollsAll }))}</span>` : ''}</td>
               <td class="cell num strong">${metersCell(allUnits, netMetersAll)}${returnedMetersAll > 0 ? `<span class="returned-note">-${formatAr(returnedMetersAll)}</span>` : ''}</td>
-              <td class="cell num strong">${formatAr(netKgAll)}${returnedKgAll > 0 ? `<span class="returned-note">-${formatAr(returnedKgAll)}</span>` : ''}</td>
+              <td class="cell num strong">${kgCell(netKgAll, lines)}${returnedKgAll > 0 ? `<span class="returned-note">-${formatAr(returnedKgAll)}</span>` : ''}</td>
               ${totalPriceCell}
               ${totalAmountCell}
             </tr>

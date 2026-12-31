@@ -79,6 +79,7 @@
   "invoiceStatement.soldByUnit": "Satılan: {{meters}} m + {{kg}} kg",
   "invoiceStatement.colKg": "Kg",
   "invoiceStatement.colBarcodeNo": "Barkod No",
+  "invoiceStatement.weightUnknown": "bilinmiyor",
   "invoiceStatement.cutFrom": "Kesildiği top:",
   "invoiceStatement.colLotNo": "Lot No",
   "invoiceStatement.colColorsCount": "Renk Sayısı",

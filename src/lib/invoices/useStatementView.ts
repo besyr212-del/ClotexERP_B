@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { calculateFabricInvoiceSummary, type FabricInvoiceSummaryLine } from '../fabricInvoiceSummary';
-import { statementQuantity } from '../invoiceKgLine';
+import { cutWeightUnknown, statementQuantity } from '../invoiceKgLine';
 import type { Invoice } from '../../types';
 
 const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -22,6 +22,7 @@ export const useStatementView = (invoice: Invoice | null) => {
         // سطر الكيلو: الكمية = الوزن (الملخص يعدّها كيلوغرامات لا أمتاراً)
         lengthMeters: item.unitType === 'kg' ? item.quantity : statementQuantity(item).meters,
         weightKg: statementQuantity(item).kg,
+        weightUnknown: cutWeightUnknown(item),
         pricePerMeter: item.unitPrice,
         lineTotal: item.total,
         returnedQuantity: item.returnedQuantity,

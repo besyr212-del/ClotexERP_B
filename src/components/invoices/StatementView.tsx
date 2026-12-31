@@ -3,7 +3,7 @@ import { EyeOff, MessageSquarePlus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { isLineReturned, type FabricInvoiceSummary, type FabricInvoiceSummaryGroup } from '../../lib/fabricInvoiceSummary';
 import { arInvoicePaymentStatusCode, arSaleTermsFromInvoice } from '../../lib/i18n/arTerminology';
-import { statementQuantity } from '../../lib/invoiceKgLine';
+import { cutWeightUnknown, statementQuantity, weightText } from '../../lib/invoiceKgLine';
 import type { Invoice } from '../../types';
 import { CopyBarcodeButton } from '../inventory/CopyBarcodeButton';
 
@@ -104,6 +104,9 @@ const Stat = ({ label, value }: { label: string; value: string }) => (
 export const StatementMaterials = ({ summary, currency, showAmounts }: { summary: FabricInvoiceSummary; currency: string; showAmounts: boolean }) => {
   const { t } = useTranslation('invoiceStatement');
   const { totals, groups } = summary;
+  const kilos = (x: { netKg?: number; totalKg: number; unknownWeightCount?: number }) => { const kg = x.netKg ?? x.totalKg; return weightText(formatNumber(kg), !(kg > 0), x.unknownWeightCount ?? 0, t('view.weightUnknown')); };
+  /** الرقم وحده معزول الاتجاه؛ أما «غير معروف» فنص عادي. */
+  const kilosNode = (x: Parameters<typeof kilos>[0]) => (x.unknownWeightCount ? <bdi>{kilos(x)}</bdi> : <Num>{kilos(x)}</Num>);
   const soldReturned = (sold: string, returned: string) => <span className="block text-xs font-bold text-rose-700">{t('figures.soldReturned', { sold, returned })}</span>;
   return (
     <section className={CARD} data-testid="statement-materials">
@@ -113,7 +116,7 @@ export const StatementMaterials = ({ summary, currency, showAmounts }: { summary
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="break-words text-lg font-extrabold leading-snug text-[#242333]"><bdi>{g.materialName} <bdi dir="ltr">{g.designCode}</bdi></bdi></div>
-              <div className="text-sm text-[#68657A]">{t('view.colors', { n: g.colorCount })}{g.unit === 'meter' && <> · {t('view.weight')} <Num>{formatNumber(g.netKg ?? g.totalKg)}</Num> {t('unit.kg')}</>}</div>
+              <div className="text-sm text-[#68657A]">{t('view.colors', { n: g.colorCount })}{g.unit === 'meter' && <> · {t('view.weight')} {kilosNode(g)}{!g.unknownWeightCount && <> {t('unit.kg')}</>}</>}</div>
             </div>
             {showAmounts && <div className="shrink-0 text-end text-sm text-[#68657A]">{t(g.unit === 'kg' ? 'view.pricePerKg' : 'view.pricePerMeter')}<Num className="block text-base font-bold text-[#242333]">{formatNumber(g.pricePerMeter)}</Num></div>}
           </div>
@@ -128,7 +131,7 @@ export const StatementMaterials = ({ summary, currency, showAmounts }: { summary
       <dl className="space-y-1 border-t border-[#E5E3EB] pt-2.5 text-sm" data-testid="statement-totals">
         <Row label={t('figures.rolls')}><Num>{totals.netRollCount}</Num>{totals.returnedRollCount > 0 && soldReturned(String(totals.rollCount), String(totals.returnedRollCount))}</Row>
         <Row label={t('figures.meters')}><Num>{formatNumber(totals.netMeters)}</Num>{totals.returnedMeters > 0 && soldReturned(formatNumber(totals.totalMeters), formatNumber(totals.returnedMeters))}</Row>
-        <Row label={t('figures.kilos')}><Num>{formatNumber(totals.netKg ?? totals.totalKg)}</Num>{(totals.returnedKg ?? 0) > 0 && soldReturned(formatNumber(totals.totalKg), formatNumber(totals.returnedKg ?? 0))}</Row>
+        <Row label={t('figures.kilos')}>{kilosNode(totals)}{(totals.returnedKg ?? 0) > 0 && soldReturned(formatNumber(totals.totalKg), formatNumber(totals.returnedKg ?? 0))}</Row>
         {showAmounts && <Row label={t(totals.returnedMeters > 0 || (totals.returnedKg ?? 0) > 0 ? 'view.totalBeforeReturn' : 'view.total')}><Num>{formatMoney(totals.totalAmount, currency)}</Num></Row>}
       </dl>
     </section>
@@ -252,7 +255,7 @@ export const StatementRolls = ({ groups, currency, showAmounts, noteOf, onNote, 
                     <td className="font-semibold"><span className="inline-flex items-center gap-0.5 whitespace-nowrap"><Num>{line.barcode || '—'}</Num><CopyBarcodeButton barcode={line.barcode ?? ''} /></span>{originalOf(line)}{lotOf(line)}</td>
                     <td>{colorOf(line)}</td>
                     <td className="whitespace-nowrap"><span className="inline-flex items-center gap-1.5 text-xl font-extrabold text-[#242333]"><Num>{formatNumber(soldOf(line))}</Num><UnitBadge unit={unitOf(line)} /></span>{returnedOf(line)}</td>
-                    <td className="whitespace-nowrap">{unitOf(line) === 'kg' ? '—' : <Num>{formatNumber(statementQuantity(line).kg)}</Num>}</td>
+                    <td className="whitespace-nowrap">{unitOf(line) === 'kg' ? '—' : cutWeightUnknown(line) ? <span className="text-[#68657A]">{t('view.weightUnknown')}</span> : <Num>{formatNumber(statementQuantity(line).kg)}</Num>}</td>
                     {showAmounts && <td className="whitespace-nowrap font-bold text-[#54349A]"><Num>{formatNumber(line.total)}</Num></td>}
                     <td className="min-w-[130px]">{noteField(line)}</td>
                   </tr>

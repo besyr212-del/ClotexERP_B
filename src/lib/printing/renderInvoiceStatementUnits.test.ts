@@ -52,11 +52,19 @@ test('C-015: cut line weight is the sold piece, never the weight left on the ori
   const { mapSalesInvoiceDetailToInvoice, buildInvoiceFormLineDraftsFromDbLines } = await import('../invoiceDbMappers');
   const base = { unit: 'meter', quantity: 10, unit_price: 2, line_total: 20, metadata: {}, roll_weight_kg: '7.600' };
   const lines = [
-    { ...base, id: 'a', cut_barcode: '31', cut_weight_kg: '2.000', metadata: { weightKg: 7.6 } },
-    { ...base, id: 'b', cut_barcode: '32', cut_weight_kg: null },
+    { ...base, id: 'a', cut_barcode: '31', cut_original_barcode: '25', cut_weight_kg: '2.000', metadata: { weightKg: 7.6 } },
+    { ...base, id: 'b', cut_barcode: '32', cut_original_barcode: '25', cut_weight_kg: null },
     { ...base, id: 'c' },
   ];
   const invoice = mapSalesInvoiceDetailToInvoice({ header: { id: 'x', invoice_no: 'F', invoice_date: '2026-12-31', currency_code: 'USD' }, lines });
   assert.deepEqual(invoice.items!.map((i) => i.weightKg), [2, undefined, 7.6]);
   assert.deepEqual(buildInvoiceFormLineDraftsFromDbLines(lines).map((l) => l.weight), ['2', '', '7.6']);
+
+  // الوزن المجهول يُكتب «غير معروف» ويُذكر في المجموع، والسطر العادي بلا وزن يبقى كما كان
+  const text = (inv: typeof invoice) => renderInvoiceStatementA4Html({ partyName: 'عميل', invoice: inv }).replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(text(invoice), /9\.60 kg غير معروف: 1 /);
+  assert.doesNotMatch(text(invoice), /17\.20|15\.20/, 'وزن الأصل لا يدخل المجموع');
+  const only = (l: Record<string, unknown>) => mapSalesInvoiceDetailToInvoice({ header: { id: 'x', invoice_no: 'F', invoice_date: '2026-12-31', currency_code: 'USD' }, lines: [l] });
+  assert.doesNotMatch(text(only(lines[1])), /0\.00 kg/);
+  assert.match(text(only({ ...base, id: 'd', roll_weight_kg: null })), /0\.00 kg/);
 });

@@ -1,4 +1,5 @@
 import { Invoice } from '../types';
+import { cutWeightUnknown, weightText } from './invoiceKgLine';
 import { calculateFabricInvoiceSummary } from './fabricInvoiceSummary';
 import { BRAND } from '../branding';
 import { arInvoicePaymentStatusCode } from './i18n/arTerminology';
@@ -46,11 +47,13 @@ export function formatTelegramInvoiceMessage({ invoice, invoiceType, partyName }
       rollNo: item.rollNo || item.rollNumber,
       lengthMeters: item.quantity, // وحدة السطر (unit) تحدد: متر أو كيلو
       weightKg: item.unitType === 'kg' ? item.quantity : item.weightKg ?? item.weight,
+      weightUnknown: cutWeightUnknown(item),
       pricePerMeter: item.unitPrice,
       lineTotal: item.total,
     })),
   );
 
+  const kilos = (kg: number, unknown = 0) => weightText(formatNumber(kg), !(kg > 0), unknown, t('invoiceStatement.weightUnknown'));
   const headerIcon = invoiceType === 'sale' ? '🧾' : '📦';
   const title = isDraft
     ? invoiceType === 'sale'
@@ -74,7 +77,7 @@ export function formatTelegramInvoiceMessage({ invoice, invoiceType, partyName }
       color,
       roll,
       meters: item.unitType === 'kg' ? '—' : formatNumber(item.quantity),
-      weight: formatNumber(item.unitType === 'kg' ? item.quantity : item.weightKg ?? item.weight ?? 0),
+      weight: kilos(item.unitType === 'kg' ? item.quantity : item.weightKg ?? item.weight ?? 0, cutWeightUnknown(item) ? 1 : 0),
       price: formatMoney(item.unitPrice, currency) + (item.unitType === 'kg' ? ' / كغ' : ''),
       total: formatMoney(item.total, currency),
     });
@@ -87,7 +90,7 @@ export function formatTelegramInvoiceMessage({ invoice, invoiceType, partyName }
       colorCount: group.colorCount,
       rollCount: group.rollCount,
       meters: formatNumber(group.totalMeters),
-      weight: formatNumber(group.totalKg),
+      weight: kilos(group.totalKg, group.unknownWeightCount),
       amount: formatMoney(group.totalAmount, currency),
     }),
   );
@@ -115,7 +118,7 @@ ${groupLines.join('\n') || t('telegramInvoice.noSummary')}
 ${t('telegramInvoice.totalsHeader')}
 ${t('telegramInvoice.rollsCountLine', { count: summary.totals.rollCount })}
 ${t('telegramInvoice.totalMetersLine', { meters: formatNumber(summary.totals.totalMeters) })}
-${t('telegramInvoice.totalWeightLine', { weight: formatNumber(summary.totals.totalKg) })}
+${t('telegramInvoice.totalWeightLine', { weight: kilos(summary.totals.totalKg, summary.totals.unknownWeightCount) })}
 ${t('telegramInvoice.invoiceTotalLine', { amount: formatMoney(invoice.totalAmount, currency) })}
 ${currency !== 'USD' && totalUsd != null ? t('telegramInvoice.invoiceTotalUsdLine', { amount: formatMoney(totalUsd, 'USD') }) : ''}
 ${t('telegramInvoice.paidLine', { amount: formatMoney(invoice.paidAmount, currency) })}
