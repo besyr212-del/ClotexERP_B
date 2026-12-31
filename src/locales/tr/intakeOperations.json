@@ -38,7 +38,7 @@
   "choosePrepType": "— Hazırlama türü seçin —",
   "managePrepTypes": "Hazırlama Türlerini Yönet",
   "processingFieldsRequired": "Fason işlemi için kumaş aşaması ve hazırlama türü gerekli",
-  "requiredFields": "Lütfen tedarikçi, depo ve toplu satışı doldurun",
+  "requiredFields": "Lütfen şu alanları doldurun: {{fields}}",
   "saving": "Kaydediliyor...",
   "continueButton": "Malzeme Girişine Geç",
   "createdSuccess": "{{orderNo}} numaralı giriş işlemi oluşturuldu",

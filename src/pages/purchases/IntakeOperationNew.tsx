@@ -181,12 +181,12 @@ export const IntakeOperationNew: React.FC = () => {
   }, [suppliers, supplierSearch]);
 
   const submit = async () => {
-    if (actionType !== 'RETURN' && !supplierId) {
-      showToast({ type: 'warning', message: t('requiredFields') });
-      return;
-    }
-    if (!warehouseId) {
-      showToast({ type: 'warning', message: t('requiredFields') });
+    const missing = [
+      ...(actionType !== 'RETURN' && !supplierId ? [t('supplierLabel')] : []),
+      ...(!warehouseId ? [t('warehouseLabel')] : []),
+    ];
+    if (missing.length) {
+      showToast({ type: 'warning', message: t('requiredFields', { fields: new Intl.ListFormat(lifecycleI18n.language).format(missing) }) });
       return;
     }
     if (actionType === 'RETURN' && !customerId) {

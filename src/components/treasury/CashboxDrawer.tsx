@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { Loader2, Pencil, Power } from 'lucide-react';
 import { listCashboxMovements, type CashboxDto, type CashboxMovementRow } from '../../lib/api/cashboxesApi';
 import { fmtDate } from '../../lib/dateFormat';
-import { cashboxMovementText } from '../../lib/serverTextTr';
+import { cashboxMovementText, cashboxNameText, cashboxNoteText } from '../../lib/serverTextTr';
 import { RowActionsMenu, type RowActionItem } from '../common/RowActionsMenu';
 import { SideDrawer } from '../common/SideDrawer';
 import { BTN_PLAIN, BTN_PRIMARY, CARD, Money, Tag } from './treasuryUi';
@@ -47,7 +47,7 @@ export const CashboxDrawer = ({ box, parentName, refreshKey, canTransfer, canEdi
 
   return (
     <SideDrawer
-      title={box.name} closeLabel={t('close')} testId="cashbox-drawer" widthClass="max-w-[560px]" onClose={onClose}
+      title={cashboxNameText(box.name)} closeLabel={t('close')} testId="cashbox-drawer" widthClass="max-w-[560px]" onClose={onClose}
       footer={<>
         {isChecks ? <Link to="/treasury/checks-vault" className={`${BTN_PRIMARY} ${grow} text-base`}>{t('box.openChecks')}</Link>
           : !box.is_active ? (canEdit && <button type="button" className={`${BTN_PRIMARY} ${grow} text-base`} onClick={onToggle}>{t('box.reopen')}</button>)
@@ -68,8 +68,8 @@ export const CashboxDrawer = ({ box, parentName, refreshKey, canTransfer, canEdi
           <div className={`text-[32px] font-extrabold leading-tight ${Number(box.current_balance) < 0 ? 'text-rose-700' : 'text-[#54349A]'}`} data-testid="box-drawer-balance"><Money value={box.current_balance} currency={box.currency_code} /></div>
           <dl className="mt-2.5 space-y-1 border-t border-[#E5E3EB] pt-2.5 text-[15px]">
             <div className="flex justify-between gap-4"><dt className="text-[#68657A]">{t('modal.codeLabel')}</dt><dd className="min-w-0 break-all font-bold"><bdi dir="ltr">{box.code}</bdi></dd></div>
-            {parentName && <div className="flex justify-between gap-4"><dt className="text-[#68657A]">{t('box.parent')}</dt><dd className="font-bold"><bdi>{parentName}</bdi></dd></div>}
-            {box.notes && <div className="flex justify-between gap-4"><dt className="text-[#68657A]">{t('transferModal.notesLabel')}</dt><dd className="min-w-0 break-words text-end font-bold"><bdi>{box.notes}</bdi></dd></div>}
+            {parentName && <div className="flex justify-between gap-4"><dt className="text-[#68657A]">{t('box.parent')}</dt><dd className="font-bold"><bdi>{cashboxNameText(parentName)}</bdi></dd></div>}
+            {box.notes && <div className="flex justify-between gap-4"><dt className="text-[#68657A]">{t('transferModal.notesLabel')}</dt><dd className="min-w-0 break-words text-end font-bold"><bdi>{cashboxNoteText(box.notes)}</bdi></dd></div>}
           </dl>
         </section>
         <section className={`${CARD} overflow-hidden`}>

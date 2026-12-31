@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import i18n from '../i18n/config';
-import { reservationNoticeText, rollReasonText, serverErrorText, cashboxMovementText } from './serverTextTr';
+import { reservationNoticeText, rollReasonText, serverErrorText, cashboxMovementText, cashboxNameText, cashboxNoteText, pricingPartyText } from './serverTextTr';
 
 const ARABIC = /[\u0600-\u06FF]/;
 
@@ -55,12 +55,19 @@ test('أسباب الرفض: كل رسائل القاعدة وفحص الألو�
 
 test('حركات الصناديق: كل وصف يكتبه الخادم يُترجم، والأسماء والملاحظات تبقى، والرقم لا يتكرر', async () => {
   await i18n.changeLanguage('tr');
-  const all = ['رصيد افتتاحي', 'تحصيل شيك 12', 'تحصيل شيك افتتاحي 12', 'ارتجاع شيك 12', 'ارتجاع شيك افتتاحي 12', 'عمولة تحصيل شيك 12', 'دفعة / تسوية فاتورة', 'دفعة / تسوية فاتورة — تظهير شيك رقم 12',
+  const all = ['رصيد افتتاحي', 'تحصيل شيك 12', 'تحصيل شيك افتتاحي 12', 'ارتجاع شيك 12', 'ارتجاع شيك افتتاحي 12', 'عمولة تحصيل شيك 12', 'دفعة / تسوية فاتورة', 'دفعة / تسوية فاتورة — تظهير شيك رقم 12', 'دفعة / تسوية فاتورة — تظهير شيك D013-800', 'دفعة / تسوية فاتورة — تظهير شيك D013-800 — المستلم: Ali',
+    'عربون', 'رد عربون — not', 'تعويض / عطل وضرر', 'أخرى', 'عكس سند ملغى PV-1', 'رد نقدي — مرتجع R-1', 'استرداد نقدي — مرتجع R-1', 'عكس رد نقدي — إلغاء مرتجع R-1', 'عكس استرداد نقدي — إلغاء مرتجع R-1', 'قبض — فاتورة مبيعات S-1', 'صرف — فاتورة مشتريات P-1',
     'مناقلة صادرة إلى Kasa - TRF-1', 'مناقلة واردة من Kasa - TRF-1', 'عكس مناقلة واردة إلى Kasa - TRF-1', 'عكس مناقلة صادرة من Kasa - TRF-1',
     ...['الشركة', 'العميل', 'المورد'].map((x) => `رسم ارتجاع شيك 12 — يتحمّله ${x} — not`)];
   for (const m of all) assert.doesNotMatch(cashboxMovementText(m), ARABIC, m);
   assert.equal(cashboxMovementText('مناقلة صادرة إلى الصندوق - TRF-1', 'TRF-1'), 'الصندوق kasasına transfer');
   assert.equal(cashboxMovementText('ملاحظة حرة'), 'ملاحظة حرة');
+  assert.equal(cashboxMovementText('دفعة / تسوية فاتورة — تظهير شيك D013-800 — المستلم: تجربة مستلم'), 'Ödeme / fatura kapama — çek cirosu D013-800 — Teslim alan: تجربة مستلم');
+  assert.equal(cashboxNameText('خزينة الشيكات (EGP)'), 'Çek kasası (EGP)');
+  assert.equal(cashboxNameText('خزينة الشيكات الرئيسية'), 'خزينة الشيكات الرئيسية');
+  assert.doesNotMatch(cashboxNoteText('أُنشئت تلقائياً عند أول استلام شيك بسند قبض'), ARABIC);
+  assert.equal(cashboxNoteText('ملاحظة حرة'), 'ملاحظة حرة');
+  assert.equal(pricingPartyText('مصبغة أ — 3 بند'), 'مصبغة أ — 3 kalem');
   await i18n.changeLanguage('ar');
   assert.equal(cashboxMovementText('مناقلة صادرة إلى الصندوق - TRF-1', 'TRF-1'), 'مناقلة صادرة إلى الصندوق');
   assert.equal(cashboxMovementText('رصيد افتتاحي', 'X'), 'رصيد افتتاحي');

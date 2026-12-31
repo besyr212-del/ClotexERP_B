@@ -9,6 +9,7 @@ import { SUPPORTED_CURRENCIES, getCurrencyName } from '../../lib/currency';
 import { todayYmd } from '../../lib/businessDate';
 import { fmtDate } from '../../lib/dateFormat';
 import { roundMoney2 } from '../../lib/statements/moneyRound';
+import { cashboxNameText } from '../../lib/serverTextTr';
 import { amountOf, BTN_SOFT, Effects, Field, FIELD, FormDialog, Money } from './treasuryUi';
 
 const errorText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
@@ -69,12 +70,12 @@ export const TransferDialog = ({ boxes, fromId, onClose, onDone, onStale }: {
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t('transferModal.fromBoxLabel')}>
           <select className={FIELD} value={from} disabled={locked} data-testid="transfer-from" onChange={(e) => { setFrom(e.target.value); setTo(''); setError(null); }}>
-            {usable.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.currency_code})</option>)}
+            {usable.map((b) => <option key={b.id} value={b.id}>{cashboxNameText(b.name)} ({b.currency_code})</option>)}
           </select>
         </Field>
         <Field label={t('transferModal.toBoxLabel')}>
           <select className={FIELD} value={target?.id ?? ''} disabled={locked} data-testid="transfer-to" onChange={(e) => setTo(e.target.value)}>
-            {targets.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            {targets.map((b) => <option key={b.id} value={b.id}>{cashboxNameText(b.name)}</option>)}
           </select>
         </Field>
       </div>
@@ -89,8 +90,8 @@ export const TransferDialog = ({ boxes, fromId, onClose, onDone, onStale }: {
       </div>
       {source && target ? (
         <Effects testId="transfer-effect" note={t('transfer.hint')} rows={[
-          { key: source.id, label: source.name, before: balanceOf(source), after: balanceOf(source) - amount, currency: source.currency_code },
-          { key: target.id, label: target.name, before: balanceOf(target), after: balanceOf(target) + amount, currency: target.currency_code },
+          { key: source.id, label: cashboxNameText(source.name), before: balanceOf(source), after: balanceOf(source) - amount, currency: source.currency_code },
+          { key: target.id, label: cashboxNameText(target.name), before: balanceOf(target), after: balanceOf(target) + amount, currency: target.currency_code },
         ]} />
       ) : <p className="text-sm text-[#68657A]">{t('transfer.noTarget')}</p>}
     </FormDialog>
@@ -136,8 +137,8 @@ export const TransferActionDialog = ({ transfer, action, boxes, onClose, onDone,
       </div>
       {payer && receiver && (
         <Effects testId="transfer-action-effect" rows={[
-          { key: payer.id, label: payer.name, before: balanceOf(payer), after: balanceOf(payer) - amount, currency: payer.currency_code },
-          { key: receiver.id, label: receiver.name, before: balanceOf(receiver), after: balanceOf(receiver) + amount, currency: receiver.currency_code },
+          { key: payer.id, label: cashboxNameText(payer.name), before: balanceOf(payer), after: balanceOf(payer) - amount, currency: payer.currency_code },
+          { key: receiver.id, label: cashboxNameText(receiver.name), before: balanceOf(receiver), after: balanceOf(receiver) + amount, currency: receiver.currency_code },
         ]} note={isVoid ? t('transfer.voidNote') : undefined} />
       )}
     </FormDialog>
@@ -196,7 +197,7 @@ export const CashboxFormDialog = ({ box, boxes, onClose, onDone }: { box?: Cashb
         <Field label={t('modal.parentBoxLabel')}>
           <select className={FIELD} value={parent} onChange={(e) => setParent(e.target.value)}>
             {!box?.parent_cashbox_id && <option value="">{t('modal.parentBoxNone')}</option>}
-            {parents.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            {parents.map((b) => <option key={b.id} value={b.id}>{cashboxNameText(b.name)}</option>)}
           </select>
         </Field>
       )}
@@ -209,7 +210,7 @@ export const ToggleBoxDialog = ({ box, busy, onClose, onConfirm }: { box: Cashbo
   const { t } = useTranslation('safes');
   return (
     <FormDialog title={t('box.stop')} testId="cashbox-stop" onClose={onClose} busy={busy} danger submitLabel={t('box.stop')} submitTestId="cashbox-stop-submit" onSubmit={onConfirm}>
-      <p className="text-base font-bold"><bdi>{box.name}</bdi></p>
+      <p className="text-base font-bold"><bdi>{cashboxNameText(box.name)}</bdi></p>
       <p className="text-sm leading-6 text-[#4C495E]">{t('box.stopNote')}</p>
     </FormDialog>
   );

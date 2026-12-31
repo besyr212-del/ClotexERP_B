@@ -38,6 +38,7 @@ import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { canAccessRoute } from '../lib/permissionNav';
 import { getCheckDueSummary, type CheckDueItem } from '../lib/api/checksApi';
 import { MixedQty } from '../components/inventory/Qty';
+import { pricingPartyText } from '../lib/serverTextTr';
 import { bellPricingItems, fetchPricingQueue, isSalePricing, type PricingQueueItem } from '../lib/api/pricingQueueApi';
 import { pendingEditRequests, decideEditRequestApi, entityPath, type EditRequestDto } from '../lib/api/editRequestsApi';
 import { canPriceUser, canApproveUser } from '../lib/priceAccess';
@@ -777,7 +778,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                           onClick={() => setNotifyOpen(false)}
                           className="flex items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-xs hover:bg-amber-100/50"
                         >
-                          <span className="truncate font-mono font-semibold text-[#242333]">{q.invoiceNo} · {q.partyName}</span>
+                          <span className="truncate font-mono font-semibold text-[#242333]">{q.invoiceNo} · {pricingPartyText(q.partyName)}</span>
                           <span className="shrink-0 text-end font-semibold text-amber-800">
                             {i18n.language === 'ar' && q.label ? q.label : t(`shell.kind.${q.kind}`)}
                             {(Number(q.meters) > 0 || Number(q.kg) > 0) && <strong className="block text-sm text-[#242333]" data-testid="bell-cut-qty"><MixedQty meters={Number(q.meters)} kg={q.kg} /></strong>}

@@ -110,8 +110,20 @@ const CASHBOX_MOVEMENT_PATTERNS: Array<[RegExp, string]> = [
   [/^رسم ارتجاع شيك (\S+) — يتحمّله الشركة( — .*)?$/s, 'Çek iade masrafı $1 — şirket öder$2'],
   [/^رسم ارتجاع شيك (\S+) — يتحمّله العميل( — .*)?$/s, 'Çek iade masrafı $1 — müşteri öder$2'],
   [/^رسم ارتجاع شيك (\S+) — يتحمّله المورد( — .*)?$/s, 'Çek iade masrafı $1 — tedarikçi öder$2'],
-  [/^دفعة \/ تسوية فاتورة — تظهير شيك رقم (\S+)$/, 'Ödeme / fatura kapama — çek cirosu $1'],
+  [/^دفعة \/ تسوية فاتورة — تظهير شيك (?:رقم )?(.+?) — المستلم: (.+)$/s, 'Ödeme / fatura kapama — çek cirosu $1 — Teslim alan: $2'],
+  [/^دفعة \/ تسوية فاتورة — تظهير شيك (?:رقم )?(.+)$/, 'Ödeme / fatura kapama — çek cirosu $1'],
   [/^دفعة \/ تسوية فاتورة( — .*)?$/s, 'Ödeme / fatura kapama$1'],
+  [/^رد عربون( — .*)?$/s, 'Kapora iadesi$1'],
+  [/^عربون( — .*)?$/s, 'Kapora$1'],
+  [/^تعويض \/ عطل وضرر( — .*)?$/s, 'Tazminat / hasar$1'],
+  [/^أخرى( — .*)?$/s, 'Diğer$1'],
+  [/^عكس سند ملغى (\S+)$/, 'İptal edilen fişin geri alınması $1'],
+  [/^رد نقدي — مرتجع (\S+)$/, 'Nakit iade — iade $1'],
+  [/^استرداد نقدي — مرتجع (\S+)$/, 'Nakit geri alım — iade $1'],
+  [/^عكس رد نقدي — إلغاء مرتجع (\S+)$/, 'Nakit iadenin geri alınması — iptal edilen iade $1'],
+  [/^عكس استرداد نقدي — إلغاء مرتجع (\S+)$/, 'Nakit geri alımın iptali — iptal edilen iade $1'],
+  [/^قبض — فاتورة مبيعات (\S+)$/, 'Tahsilat — satış faturası $1'],
+  [/^صرف — فاتورة مشتريات (\S+)$/, 'Ödeme — alış faturası $1'],
   [/^مناقلة صادرة إلى (.+) - (\S+)$/, '$1 kasasına transfer - $2'],
   [/^مناقلة واردة من (.+) - (\S+)$/, '$1 kasasından transfer - $2'],
   [/^عكس مناقلة واردة إلى (.+) - (\S+)$/, 'İptal edilen transferin iadesi, $1 - $2'],
@@ -126,6 +138,13 @@ export function cashboxMovementText(text: string, ref?: string | null): string {
   for (const [re, out] of CASHBOX_MOVEMENT_PATTERNS) if (re.test(text)) return short(text.replace(re, out));
   return short(text);
 }
+
+/** سطر الجرس للمصنعيات: الخادم يكتب «المورد — 3 بند». */
+export const pricingPartyText = (text: string): string => (isTr() && text ? text.replace(/ — (\d+) بند$/, ' — $1 kalem') : text);
+
+/** اسم خزينة الشيكات وملاحظتها حين ينشئهما الخادم تلقائياً. أي اسم أو ملاحظة كتبها المستخدم تبقى كما هي. */
+export const cashboxNameText = (name: string): string => (isTr() && name ? name.replace(/^خزينة الشيكات \(([A-Z]{3})\)$/, 'Çek kasası ($1)') : name);
+export const cashboxNoteText = (note: string): string => (isTr() && note === 'أُنشئت تلقائياً عند أول استلام شيك بسند قبض' ? 'Tahsilat makbuzuyla ilk çek alındığında otomatik oluşturuldu' : note);
 
 const ERROR_TEXTS: Record<string, string> = {
   'تعذر تجهيز ملف PDF: متصفح الطباعة لا يعمل على الخادم. أبلغ مسؤول النظام.': 'PDF hazırlanamadı: sunucudaki yazdırma tarayıcısı çalışmıyor. Sistem yöneticisine bildirin.',

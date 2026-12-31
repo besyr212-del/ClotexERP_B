@@ -204,6 +204,8 @@
   "return.bearerMissing": "Ücreti kimin karşılayacağını seçin",
   "return.reasonForFee": "Ücret için iade nedenini yazın",
   "return.payerMissing": "Ücretin ödendiği kasayı seçin",
+  "return.customerOwes": "Müşteri borcu: {{name}}",
+  "return.supplierOwed": "Tedarikçiye borcumuz: {{name}}",
   "return.noteCustomer": "Tutar müşterinin borcuna geri yazılır.",
   "return.noteSupplier": "Tutar müşterinin borcuna geri yazılır, tedarikçiye olan borcumuz da geri gelir.",
   "return.noteNone": "Çek müşteri bakiyesinden düşülmedi ve hiçbir kasaya girmedi; hiçbir bakiye değişmez.",
