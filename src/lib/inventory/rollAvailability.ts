@@ -134,3 +134,21 @@ export function summarizeRollAvailability(rolls: Array<FabricRollDto | Record<st
   }
   return out;
 }
+
+/**
+ * تحديد ما إذا كان التوب متاحاً فعلياً للبيع في العرض الافتراضي:
+ * - حالته AVAILABLE (يستبعد RESERVED، المصنعية، التالف، المباع، المنقول، المعطّل)
+ * - ليس عليه حجز نشط في inventory_roll_reservations
+ * - ليس معلّقاً بفحص الجودة (inspection_hold_ref)
+ * - كمية البيع موجبة (> 0)
+ */
+export function isRollStrictlyAvailableForSale(roll: FabricRollDto): boolean {
+  if (roll.status !== 'AVAILABLE') return false;
+  if (roll.has_active_reservation) return false;
+  if (roll.inspection_hold_ref && String(roll.inspection_hold_ref).trim() !== '') return false;
+  const isWeight = roll.entry_basis === 'WEIGHT';
+  const primaryVal = isWeight
+    ? parseFloat(roll.actual_weight_kg ?? roll.calculated_weight_kg ?? roll.length_m ?? '0')
+    : parseFloat(roll.length_m ?? '0');
+  return Number.isFinite(primaryVal) && primaryVal > 1e-6;
+}

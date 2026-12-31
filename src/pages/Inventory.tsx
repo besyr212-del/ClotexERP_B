@@ -4,10 +4,10 @@ import { StageBadge } from '../components/common/StageBadge';
 import { useLiveRefresh } from '../lib/liveSync';
 import { fmtDateTime } from '../lib/dateFormat';
 import {
-  Plus, QrCode, Search, RefreshCw, ChevronDown,
+  Plus, QrCode, RefreshCw, ChevronDown,
   Eye, Printer,
   Package, Ruler, Weight, FileSpreadsheet,
-  ArrowUp, ArrowDown, Barcode, X, Loader2, FileText, Layers, Check,
+  ArrowUp, ArrowDown, Barcode, X, Loader2, FileText,
   AlertTriangle, HelpCircle, SlidersHorizontal, Scale, MoveRight, History, PowerOff, RotateCcw,
   Copy,
   ShoppingCart,
@@ -68,8 +68,10 @@ import {
   countReservedRollsUnified,
   getRollDisplayStatusMeta,
   getRollLockedUnitInfo,
-  isRollStrictlyAvailableForSale,
 } from '../components/inventory/RollDetailDrawer';
+import { RollSearchField } from '../components/inventory/RollSearchField';
+import { isRollStrictlyAvailableForSale } from '../lib/inventory/rollAvailability';
+import { isResultFor, latestOnly, materialOptions, rollsOfMaterial, visibleRolls, type RollSearchResult, type RollStatusFilter } from '../lib/inventory/rollSearchView';
 import { NumberExplainModal, rollMovementTypeLabelAr } from '../components/common/NumberExplainModal';
 import { canSeeInventoryCostUser } from '../lib/priceAccess';
 import { usePermissions } from '../hooks/usePermissions';
@@ -140,132 +142,6 @@ interface StatusModalProps {
   onClose: () => void;
   onSave: (rollId: string, status: RollStatus, notes: string) => Promise<void>;
 }
-
-interface MaterialCodeOption {
-  code: string;
-  materialName: string;
-  rollCount: number;
-  totalMeters: number;
-  totalKg: number;
-  meterRollCount: number;
-  kgRollCount: number;
-}
-
-interface MaterialCodePickerModalProps {
-  open: boolean;
-  search: string;
-  options: MaterialCodeOption[];
-  selectedCode: string;
-  onClose: () => void;
-  onSelect: (code: string, materialName: string) => void;
-  selectedName?: string;
-}
-
-const MaterialCodePickerModal = ({
-  open,
-  search,
-  options,
-  selectedCode,
-  selectedName = '',
-  onClose,
-  onSelect,
-}: MaterialCodePickerModalProps) => {
-  const { t } = useTranslation('inventory');
-  if (!open) return null;
-
-  return (
-    <div
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/45 p-0 sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="material-code-picker-title"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-      onTouchStart={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <div
-        className="w-full max-w-lg overflow-hidden rounded-t-3xl bg-white shadow-2xl ring-1 ring-slate-900/5 sm:rounded-2xl"
-        dir="rtl"
-        onMouseDown={(event) => event.stopPropagation()}
-        onTouchStart={(event) => event.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-4 py-4 sm:px-5">
-          <div className="min-w-0">
-            <div className="mb-1 flex items-center gap-2">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-                <Layers className="h-4 w-4" />
-              </span>
-              <h3 id="material-code-picker-title" className="truncate text-base font-black text-slate-900 sm:text-lg">
-                {t('modal.materialPicker.title')}
-              </h3>
-            </div>
-            <p className="text-xs leading-5 text-slate-500">
-              {t('modal.materialPicker.subtitle', { count: options.length.toLocaleString(), search })}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="shrink-0 rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-            aria-label={t('modal.materialPicker.closeAria')}
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <div className="max-h-[58vh] space-y-2 overflow-y-auto p-3 sm:p-4">
-          {options.map((option) => {
-            const isSelected = selectedCode === option.code && selectedName === option.materialName;
-            return (
-              <button
-                key={`${option.materialName}\u0001${option.code}`}
-                type="button"
-                onClick={() => onSelect(option.code, option.materialName)}
-                className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-3 py-3 text-right transition active:scale-[0.99] sm:px-4 ${
-                  isSelected
-                    ? 'border-indigo-300 bg-indigo-50/80 ring-2 ring-indigo-100'
-                    : 'border-slate-200 bg-white hover:border-indigo-200 hover:bg-slate-50'
-                }`}
-              >
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-black text-slate-900" dir="ltr">{option.materialName}</span>
-                  <span className="mt-1 block truncate font-mono text-xs font-bold text-indigo-700" dir="ltr">{option.code || t('modal.materialPicker.noCode', { defaultValue: 'بدون كود تجاري' })}</span>
-                </span>
-                <span className="flex shrink-0 items-center gap-2">
-                  <span className="text-left text-[11px] leading-5 text-slate-500">
-                    <span className="block font-bold text-slate-700">{t('modal.materialPicker.rollCountUnit', { count: option.rollCount.toLocaleString() })}</span>
-                    <span className="block tabular-nums">
-                      {[
-                        option.meterRollCount > 0
-                          ? t('modal.materialPicker.metersUnit', { value: option.totalMeters.toFixed(2) })
-                          : null,
-                        option.kgRollCount > 0
-                          ? `${option.totalKg.toFixed(2)}${t('main.kgUnitSuffix')}`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                  </span>
-                  <span className={`flex h-8 w-8 items-center justify-center rounded-full ${isSelected ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-transparent'}`}>
-                    <Check className="h-4 w-4" />
-                  </span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-3 text-center text-[11px] text-slate-500 sm:px-5">
-          {t('modal.materialPicker.footerNote')}
-        </div>
-      </div>
-    </div>
-  );
-};
 
 const StatusModal = ({ roll, onClose, onSave }: StatusModalProps) => {
   const { t } = useTranslation('inventory');
@@ -842,24 +718,9 @@ export const Inventory = () => {
   const SCOPE_LABELS = useScopeLabels();
   const navigate = useNavigate();
 
-  const [rolls, setRolls] = useState<FabricRollDto[]>([]);
-  /** عرض تدريجي: نرسم أول دفعة صفوف فقط ونزيد عند الوصول لآخر الجدول (الإجماليات/التصدير/الاختيار تعمل على كل `rolls`). */
-  const RENDER_CHUNK = 300;
-  const [renderLimit, setRenderLimit] = useState(RENDER_CHUNK);
-  const [loadMoreEl, setLoadMoreEl] = useState<HTMLElement | null>(null);
-  useEffect(() => { setRenderLimit(RENDER_CHUNK); }, [rolls]);
-  useEffect(() => {
-    if (!loadMoreEl) return undefined;
-    const io = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) setRenderLimit((n) => n + RENDER_CHUNK);
-    }, { rootMargin: '600px' });
-    io.observe(loadMoreEl);
-    return () => io.disconnect();
-  }, [loadMoreEl, renderLimit]);
-  const [total, setTotal] = useState(0);
   const PAGE_SIZE = 2000;
 
-  const [loading, setLoading] = useState(false);
+  const [fetching, setFetching] = useState(true);
   const [error, setError] = useState('');
 
    const [searchParams] = useSearchParams();
@@ -872,13 +733,30 @@ export const Inventory = () => {
    const [filterColorId, setFilterColorId] = useState(() => searchParams.get('colorId') ?? savedView.filterColorId ?? '');
    const [selectedMaterialCode, setSelectedMaterialCode] = useState(savedView.selectedMaterialCode ?? '');
    const [selectedMaterialName, setSelectedMaterialName] = useState(savedView.selectedMaterialName ?? '');
-   const [materialCodeOptions, setMaterialCodeOptions] = useState<MaterialCodeOption[]>([]);
-   const [materialCodePickerOpen, setMaterialCodePickerOpen] = useState(false);
-   const searchInputRef = useRef((searchParams.get('search') ?? savedView.search ?? '').trim());
-   const rollsRequestIdRef = useRef(0);
-   const suppressPickerOnceRef = useRef(false);
+   const searchFieldRef = useRef<HTMLInputElement>(null);
+   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+   const [startRequest] = useState(latestOnly);
+   const [result, setResult] = useState<RollSearchResult>({ search: debouncedSearch, rows: [] });
+   const rolls = useMemo(() => rollsOfMaterial(result.rows, selectedMaterialCode, selectedMaterialName), [result, selectedMaterialCode, selectedMaterialName]);
+   const total = rolls.length;
+   /** المكتوب ليس ما نُفّذ: صفوف البحث السابق ومجاميعه لا تُعرض ولا تُحدَّد ولا تُطبع. */
+   const loading = fetching || !isResultFor(result, search);
+   const suggestions = useMemo(() => (loading || error || selectedMaterialCode || selectedMaterialName ? [] : materialOptions(result.rows, result.search)), [loading, error, result, selectedMaterialCode, selectedMaterialName]);
+   /** عرض تدريجي: نرسم أول دفعة صفوف فقط ونزيد عند الوصول لآخر الجدول (الإجماليات/التصدير/الاختيار تعمل على كل `rolls`). */
+   const RENDER_CHUNK = 300;
+   const [renderLimit, setRenderLimit] = useState(RENDER_CHUNK);
+   const [loadMoreEl, setLoadMoreEl] = useState<HTMLElement | null>(null);
+   useEffect(() => { setRenderLimit(RENDER_CHUNK); }, [rolls]);
+   useEffect(() => {
+     if (!loadMoreEl) return undefined;
+     const io = new IntersectionObserver((entries) => {
+       if (entries.some((e) => e.isIntersecting)) setRenderLimit((n) => n + RENDER_CHUNK);
+     }, { rootMargin: '600px' });
+     io.observe(loadMoreEl);
+     return () => io.disconnect();
+   }, [loadMoreEl, renderLimit]);
    const [inventoryScope, setInventoryScope] = useState<InventoryScope>(savedView.inventoryScope ?? 'available');
-   const [statusSubFilter, setStatusSubFilter] = useState<'' | 'AVAILABLE' | 'RESERVED' | 'AT_EXTERNAL_JOB' | 'INSPECTION' | 'DAMAGED' | 'SOLD' | 'TRANSFERRED' | 'INACTIVE'>('');
+   const [statusSubFilter, setStatusSubFilter] = useState<RollStatusFilter>('');
    const [filterWarehouseId, setFilterWarehouseId] = useState(savedView.filterWarehouseId ?? '');
   const [classFilter, setClassFilter] = useState<ClassFilter>(savedView.classFilter ?? EMPTY_CLASS_FILTER);
   const [stageView, setStageView] = useState<'' | 'RAW' | 'FINISHED'>('');
@@ -1068,9 +946,9 @@ export const Inventory = () => {
    }, []);
 
    const fetchRolls = useCallback(async () => {
-      const requestId = ++rollsRequestIdRef.current;
+      const isLatest = startRequest();
       const requestedSearch = debouncedSearch.trim();
-      setLoading(true);
+      setFetching(true);
       setError('');
       try {
         const buildFilters = (pageNo: number): FabricRollListFilters => {
@@ -1098,7 +976,7 @@ export const Inventory = () => {
         // الصفحة الأولى تحدّد الإجمالي وحجم الصفحة الفعلي (الخادم قد يقصّه إلى 200 لغير «المتاح»)،
         // ثم تُجلب بقية الصفحات بالتوازي (4 طلبات كحدّ أقصى) بدل طلب واحد تلو الآخر.
         const first = await listFabricRolls(buildFilters(1));
-        if (requestId === rollsRequestIdRef.current) {
+        if (isLatest()) {
           setServerMissingCostCount(
             canSeeCost && typeof first.missingCostCount === 'number' ? first.missingCostCount : null,
           );
@@ -1113,7 +991,7 @@ export const Inventory = () => {
         let nextIdx = 0;
         const worker = async () => {
           while (nextIdx < restPages.length) {
-            if (requestId !== rollsRequestIdRef.current) return;
+            if (!isLatest()) return;
             const pn = restPages[nextIdx++];
             const res = await listFabricRolls(buildFilters(pn));
             pagesData[pn - 1] = res.data;
@@ -1122,85 +1000,17 @@ export const Inventory = () => {
         await Promise.all(Array.from({ length: Math.min(CONCURRENCY, restPages.length) }, worker));
         const allRows: FabricRollDto[] = pagesData.flat();
 
-        const materialSearch = requestedSearch.toLocaleLowerCase();
-        const optionsByCode = new Map<string, MaterialCodeOption>();
-        if (materialSearch) {
-          for (const roll of allRows) {
-            const materialName = String(roll.item_name ?? '').trim();
-            if (!materialName || !materialName.toLocaleLowerCase().includes(materialSearch)) continue;
-            const code = displayInventoryMaterialCode(roll).trim();
-            // سطر مستقل لكل (اسم خامة + كود دسان): لا دمج عدة خامات بسطر واحد
-            const key = `${materialName.toLocaleLowerCase()}\u0001${code.toLocaleLowerCase()}`;
-            const current = optionsByCode.get(key) ?? {
-              materialName,
-              code,
-              rollCount: 0,
-              totalMeters: 0,
-              totalKg: 0,
-              meterRollCount: 0,
-              kgRollCount: 0,
-            };
-            current.rollCount += 1;
-            if (roll.entry_basis === 'WEIGHT') {
-              current.kgRollCount += 1;
-              const rawWeight =
-                roll.actual_weight_kg != null && String(roll.actual_weight_kg).trim() !== ''
-                  ? roll.actual_weight_kg
-                  : roll.calculated_weight_kg != null && String(roll.calculated_weight_kg).trim() !== ''
-                    ? roll.calculated_weight_kg
-                    : roll.length_m || '0';
-              current.totalKg += Number.parseFloat(rawWeight) || 0;
-            } else {
-              current.meterRollCount += 1;
-              current.totalMeters += Number.parseFloat(roll.length_m || '0') || 0;
-            }
-            optionsByCode.set(key, current);
-          }
-        }
-        const nextMaterialCodeOptions = [...optionsByCode.values()]
-          .sort((a, b) => a.materialName.localeCompare(b.materialName, undefined, { sensitivity: 'base' })
-            || a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' }));
-        setMaterialCodeOptions(nextMaterialCodeOptions);
-        const suppressPicker = suppressPickerOnceRef.current;
-        suppressPickerOnceRef.current = false;
-        if (nextMaterialCodeOptions.length === 0) {
-          setMaterialCodePickerOpen(false);
-        } else if (!suppressPicker && requestedSearch && !selectedMaterialCode && !selectedMaterialName) {
-          setMaterialCodePickerOpen(true);
-        }
-
-        const sortedRows = sortInventoryRolls(allRows, sortBy, sortDir, materialSort);
-
-       const uniqueRows = uniqueById(sortedRows);
-       const visibleRows =
-         inventoryScope === 'available'
-           ? uniqueRows.filter(isRollStrictlyAvailableForSale)
-           : statusSubFilter
-             ? uniqueRows.filter((r) => {
-                 const isInsp = Boolean(r.inspection_hold_ref && String(r.inspection_hold_ref).trim());
-                 const isRes = r.status === 'RESERVED' || Boolean(r.has_active_reservation);
-                 if (statusSubFilter === 'INSPECTION') return isInsp;
-                 if (statusSubFilter === 'RESERVED') return !isInsp && isRes;
-                 if (statusSubFilter === 'AVAILABLE') return !isInsp && !isRes && r.status === 'AVAILABLE';
-                 return !isInsp && r.status === statusSubFilter;
-               })
-             : uniqueRows;
-        const codeScopedRows = (selectedMaterialCode || selectedMaterialName)
-          ? visibleRows.filter(
-              (roll) => displayInventoryMaterialCode(roll).trim().toLocaleLowerCase() === selectedMaterialCode.toLocaleLowerCase()
-                && (!selectedMaterialName || String(roll.item_name ?? '').trim().toLocaleLowerCase() === selectedMaterialName.toLocaleLowerCase()),
-            )
-          : visibleRows;
-        if (requestId !== rollsRequestIdRef.current || requestedSearch !== searchInputRef.current) return;
-        setRolls(codeScopedRows);
-        setTotal(codeScopedRows.length);
+        if (!isLatest()) return;
+        const rows = uniqueById(sortInventoryRolls(allRows, sortBy, sortDir, materialSort));
+        setResult({ search: requestedSearch, rows: visibleRolls(rows, inventoryScope === 'available', statusSubFilter) });
       } catch (e: unknown) {
-        if (requestId !== rollsRequestIdRef.current) return;
+        if (!isLatest()) return;
+        setResult({ search: requestedSearch, rows: [] });
         setError((e as { message?: string }).message ?? t('main.loadFailed'));
       } finally {
-        if (requestId === rollsRequestIdRef.current) setLoading(false);
+        if (isLatest()) setFetching(false);
       }
-   }, [debouncedSearch, inventoryScope, statusSubFilter, filterWarehouseId, filterColorId, filterLot, classFilter, stageView, canSeeCost, filterMissingCost, sortBy, sortDir, materialSort, selectedMaterialCode, selectedMaterialName, t]);
+   }, [debouncedSearch, inventoryScope, statusSubFilter, filterWarehouseId, filterColorId, filterLot, classFilter, stageView, canSeeCost, filterMissingCost, sortBy, sortDir, materialSort, startRequest, t]);
 
   // خيارات فلتر اللوط: لوطات الخامة/البحث والمستودع الحاليين
   useEffect(() => {
@@ -1351,6 +1161,7 @@ export const Inventory = () => {
   };
 
   const toggleAllVisibleRolls = () => {
+    if (loading) return;
     if (allVisibleSelected) unselectRolls(rolls.map((roll) => roll.id));
     else setSelected((prev) => new Map([...prev, ...rolls.map((roll) => [roll.id, roll] as const)]));
   };
@@ -1358,7 +1169,6 @@ export const Inventory = () => {
   const clearAllFilters = () => {
     setSearch('');
     setDebouncedSearch('');
-    searchInputRef.current = '';
     setSelectedMaterialCode('');
     setSelectedMaterialName('');
     setFilterColorId('');
@@ -1569,6 +1379,11 @@ return (
         className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-xl border border-[#E5E3EB] bg-white px-3 py-2 text-xs"
         data-testid="availability-strip"
       >
+        {loading || error ? (
+          <span data-testid="summary-pending" className="inline-flex min-h-6 items-center gap-2 text-[#7A768F]">
+            {loading ? <><Loader2 className="h-3.5 w-3.5 animate-spin text-[#54349A]" />{t('main.loading')}</> : t('main.dash')}
+          </span>
+        ) : (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
           <div className="inline-flex items-center gap-1.5">
             <Package className="h-3.5 w-3.5 text-[#54349A]" />
@@ -1634,11 +1449,13 @@ return (
             </span>
           )}
         </div>
+        )}
         <button
           type="button"
           data-testid="explain-availability-btn"
           onClick={() => setExplainTarget({ kind: 'availability' })}
-          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E5E3EB] bg-[#F8F8FA] px-2 py-1 text-[11px] font-bold text-[#54349A] transition hover:border-[#D9CEF0] hover:bg-[#F4F1FA]"
+          disabled={loading || Boolean(error)}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E5E3EB] bg-[#F8F8FA] px-2 py-1 text-[11px] font-bold text-[#54349A] transition hover:border-[#D9CEF0] hover:bg-[#F4F1FA] disabled:opacity-50"
         >
           <HelpCircle className="h-3 w-3" />
           تفسير الرقم
@@ -1648,46 +1465,32 @@ return (
       {/* Filter Bar — Search + Warehouse + Stage + Single Toggle All Statuses + Collapsible Advanced */}
       <div className="rounded-xl border border-[#E5E3EB] bg-white p-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute right-2.5 top-2 h-3.5 w-3.5 text-[#7A768F]" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => {
-                const value = e.target.value;
-                searchInputRef.current = value.trim();
-                rollsRequestIdRef.current += 1;
-                setLoading(false);
-                setSelectedMaterialCode('');
-                setSelectedMaterialName('');
-                setMaterialCodePickerOpen(false);
-                setFilterColorId('');
-                setSearch(value);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') setDebouncedSearch(search.trim());
-              }}
-              placeholder="بحث شامل بالباركود، الخامة، الكود، اللون، اللوط..."
-              className="h-8 w-full rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] pl-8 pr-8 text-xs text-[#242333] placeholder:text-[#8E8AA3] focus:border-[#54349A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#54349A]/10"
-            />
-            {search && (
-              <button
-                type="button"
-                aria-label="مسح البحث"
-                onClick={() => {
-                  searchInputRef.current = '';
-                  setSearch('');
-                  setDebouncedSearch('');
-                  setSelectedMaterialCode('');
-                  setSelectedMaterialName('');
-                  setFilterColorId('');
-                }}
-                className="absolute left-2 top-1.5 rounded p-0.5 text-[#7A768F] hover:bg-slate-200/60 hover:text-[#242333]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+          <RollSearchField
+            inputRef={searchFieldRef}
+            value={search}
+            options={suggestions}
+            open={suggestionsOpen}
+            onOpenChange={setSuggestionsOpen}
+            onType={(value) => {
+              setSelectedMaterialCode('');
+              setSelectedMaterialName('');
+              setFilterColorId('');
+              setSearch(value);
+            }}
+            onSubmit={() => setDebouncedSearch(search.trim())}
+            onClear={() => {
+              setSearch('');
+              setDebouncedSearch('');
+              setSelectedMaterialCode('');
+              setSelectedMaterialName('');
+              setFilterColorId('');
+            }}
+            onPick={(option) => {
+              setSelectedMaterialCode(option.code);
+              setSelectedMaterialName(option.materialName);
+              setSuggestionsOpen(false);
+            }}
+          />
 
           <select
             aria-label={t('main.warehouseLabel')}
@@ -1761,7 +1564,8 @@ return (
                   onClick={() => {
                     setSelectedMaterialCode('');
                     setSelectedMaterialName('');
-                    setMaterialCodePickerOpen(true);
+                    searchFieldRef.current?.focus();
+                    setSuggestionsOpen(true);
                   }}
                   className="underline hover:opacity-80"
                 >
@@ -1888,7 +1692,7 @@ return (
       </div>
 
       {/* Error */}
-      {error && (
+      {error && !loading && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-700">
           {error}
         </div>
@@ -1904,7 +1708,7 @@ return (
             <span className="font-black text-[#54349A]">
               تم تحديد <span className="tabular-nums">{selectedRolls.length}</span> توب
             </span>
-            {hiddenSelectedCount > 0 && (
+            {!loading && hiddenSelectedCount > 0 && (
               <span data-testid="selected-hidden-count" className="font-bold text-[#5A5670]">منها {hiddenSelectedCount} خارج نتيجة البحث الحالية</span>
             )}
             {selectedTotals.meters > 0 && (
@@ -1920,10 +1724,11 @@ return (
             <button
               type="button"
               onClick={toggleAllVisibleRolls}
+              disabled={loading}
               data-testid="btn-select-all-results"
-              className="text-[11px] font-bold text-[#54349A] underline hover:opacity-80"
+              className="text-[11px] font-bold text-[#54349A] underline hover:opacity-80 disabled:opacity-50"
             >
-              {allVisibleSelected ? 'إلغاء تحديد المعروض' : `تحديد كل المعروض (${rolls.length})`}
+              {!loading && allVisibleSelected ? 'إلغاء تحديد المعروض' : loading ? 'تحديد كل المعروض' : `تحديد كل المعروض (${rolls.length})`}
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -2019,6 +1824,7 @@ return (
       )}
 
       {/* N-0232: نتائج البحث الموحّد في شجرة التصنيفات */}
+      <div className={isResultFor({ search: debouncedSearch }, search) && !error ? 'contents' : 'hidden'}>
       <RollTaxonomySearchResults
         search={debouncedSearch}
         warehouseId={filterWarehouseId || undefined}
@@ -2032,6 +1838,7 @@ return (
         visibleRollsLoading={loading}
         refreshTick={taxonomyRefreshTick}
       />
+      </div>
 
       {/* Desktop Dense Aviator Table */}
       <div className="hidden overflow-hidden rounded-xl border border-[#E5E3EB] bg-white md:block">
@@ -2042,9 +1849,9 @@ return (
                 <th className="w-10 px-2.5 py-2 text-center">
                   <input
                     type="checkbox"
-                    checked={allVisibleSelected}
+                    checked={!loading && allVisibleSelected}
                     onChange={toggleAllVisibleRolls}
-                    disabled={rolls.length === 0}
+                    disabled={loading || rolls.length === 0}
                     className="h-3.5 w-3.5 rounded border-slate-300 text-[#54349A] focus:ring-[#54349A]"
                     aria-label={t('main.selectAllAria')}
                   />
@@ -2084,7 +1891,7 @@ return (
                   </td>
                 </tr>
               )}
-              {!loading && rolls.length === 0 && (
+              {!loading && !error && rolls.length === 0 && (
                 <tr>
                   <td colSpan={10} className="py-12 text-center">
                     <Package className="mx-auto mb-2 h-8 w-8 text-slate-300" />
@@ -2255,7 +2062,7 @@ return (
             {t('main.loading')}
           </div>
         )}
-        {!loading && rolls.length === 0 && (
+        {!loading && !error && rolls.length === 0 && (
           <div className="rounded-xl border border-[#E5E3EB] bg-white px-4 py-10 text-center">
             <Package className="mx-auto mb-2 h-8 w-8 text-slate-300" />
             <p className="text-sm font-bold text-[#5A5670]">{t('main.emptyTitle')}</p>
@@ -2421,7 +2228,6 @@ return (
                 ? `تم تعطيل ${res.updatedCount} توب بنجاح (المرجع: ${res.referenceNo})`
                 : `تمت إعادة تفعيل ${res.updatedCount} توب بنجاح (المرجع: ${res.referenceNo})`,
             });
-            suppressPickerOnceRef.current = true;
             await fetchRolls();
             setTaxonomyRefreshTick((n) => n + 1);
             window.setTimeout(restoreAccidentalInteractionLocks, 0);
@@ -2449,20 +2255,6 @@ return (
             warehouseId: result.warehouseId,
           });
           fetchRolls();
-        }}
-      />
-
-      <MaterialCodePickerModal
-        open={materialCodePickerOpen && materialCodeOptions.length > 0}
-        search={search.trim()}
-        options={materialCodeOptions}
-        selectedCode={selectedMaterialCode}
-        selectedName={selectedMaterialName}
-        onClose={() => setMaterialCodePickerOpen(false)}
-        onSelect={(code, materialName) => {
-          setSelectedMaterialCode(code);
-          setSelectedMaterialName(materialName);
-          setMaterialCodePickerOpen(false);
         }}
       />
 
