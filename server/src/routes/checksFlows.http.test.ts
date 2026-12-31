@@ -4,7 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import pg from 'pg';
 
-test('cheque flows: cash collection, deposited-return, endorse/recover/collect, cancel, per-action permissions, entries dump', {
+test('cheque flows: bank-only collection, deposited-return, endorse/recover/collect, cancel, per-action permissions, entries dump', {
   skip: process.env.CLOTEX_MANUFACTURING_LOCAL_TESTS !== '1',
 }, async () => {
   const url = new URL(process.env.CLOTEX_MANUFACTURING_TEST_DATABASE_URL ?? '');
@@ -92,14 +92,17 @@ test('cheque flows: cash collection, deposited-return, endorse/recover/collect, 
     const mkC = async (code: string) => { const id = randomUUID(); await q("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,$3,$3)", [id, co, code]); return id; };
     const mkS = async (code: string) => { const id = randomUUID(); await q("INSERT INTO suppliers(id,company_id,code,name) VALUES ($1,$2,$3,$3)", [id, co, code]); return id; };
 
-    // 1) تحصيل نقدي: إيداع إلى صندوق نقدي ثم تأكيد
+    // 1) الإيداع في حساب بنكي فقط: الصندوق النقدي مرفوض والشيك يبقى كما هو، ثم إيداع بنكي وتأكيد
     const c1 = await mkC('XC1'); const r1 = await recv(c1, 'N1', 1000); await dump('استلام شيك 1000 (سند قبض)');
-    assert.equal((await call('POST', `/api/checks/${r1.chk}/deposit`, { bankCashboxId: cash })).statusCode, 200);
-    assert.equal(await boxBal(cash), 0, 'الإيداع وحده لا يحرّك الصندوق');
+    const toCash = await call('POST', `/api/checks/${r1.chk}/deposit`, { bankCashboxId: cash });
+    assert.equal(toCash.statusCode, 400, toCash.body); assert.match(toCash.body, /حساب بنكي فقط/);
+    assert.equal(await st(r1.chk), 'RECEIVED', 'الرفض لا يغيّر حالة الشيك');
+    assert.equal((await call('POST', `/api/checks/${r1.chk}/deposit`, { bankCashboxId: bank })).statusCode, 200);
+    assert.equal(await boxBal(bank), 0, 'الإيداع وحده لا يحرّك الرصيد');
     assert.equal((await call('POST', `/api/checks/${r1.chk}/clear`, {})).statusCode, 200);
-    assert.equal(await boxBal(cash), 1000, 'التحصيل النقدي دخل الصندوق المختار');
+    assert.equal(await boxBal(bank), 1000, 'التحصيل دخل الحساب المودَع به'); assert.equal(await boxBal(cash), 0, 'الصندوق النقدي لم يتأثر');
     assert.equal(await sys('GL_CHECKS_RECEIVABLE'), 0); assert.equal(await cnet(c1), -1000, 'لا أثر على العميل عند التحصيل');
-    await dump('تحصيل نقدي بصندوق');
+    await dump('تحصيل بنكي');
 
     // 2) إيداع بنكي لم يُحصَّل ثم ارتجاع: لا يخفض البنك بقيمة لم تدخله
     const c2 = await mkC('XC2'); const r2 = await recv(c2, 'N2', 700); await dump('استلام شيك 700');
