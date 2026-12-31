@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ban, FileText, History, Loader2, Pencil, Printer, Scissors, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { DateInput } from '../../components/common/DateInput';
@@ -79,6 +79,35 @@ const DocActions = ({ doc }: { doc: StockCutDoc }) => {
   );
 };
 
+type DateIssue = '' | 'typing' | 'badDate' | 'futureDate';
+// الرسالة المعروضة؛ «typing» توقف الحفظ بلا رسالة لأن المستخدم ما زال يكتب التاريخ.
+const dateMessageKey = (value: string, issue: DateIssue) => (issue && issue !== 'typing' ? issue : value ? '' : 'badDate');
+
+// DateInput لا يرسل التاريخ المرفوض أو الناقص، فتبقى القيمة القديمة: نظهر السبب ونوقف الحفظ.
+function CutDateField({ value, issue, onChange, onIssue }: { value: string; issue: DateIssue; onChange: (date: string) => void; onIssue: (issue: DateIssue) => void }) {
+  const { t } = useTranslation('stockCut');
+  const message = dateMessageKey(value, issue);
+  // عند مغادرة الحقل يعود النص الناقص إلى التاريخ القديم: ننتظر قليلا كي لا تحفظ نفس النقرة تاريخا لم يره المستخدم بعد.
+  const release = useRef(0);
+  useEffect(() => () => { window.clearTimeout(release.current); onIssue(''); }, [onIssue]);
+  return (
+    <label className="block"><span className={entryLabelClass}>{t('date')}</span>
+      <DateInput
+        value={value}
+        max={todayYmd()}
+        onChange={(e) => onChange(e.target.value)}
+        onValidityChange={(info) => {
+          window.clearTimeout(release.current);
+          onIssue(info.reason === 'above_max' ? 'futureDate' : info.invalid ? 'badDate' : info.rawIso ? '' : 'typing');
+        }}
+        onBlur={() => { if (issue === 'typing' || issue === 'badDate') release.current = window.setTimeout(() => onIssue(''), 500); }}
+        className={entryFieldClass(Boolean(message))}
+      />
+      {message && <p role="alert" data-testid="stock-cut-date-error" className="mt-1 text-xs font-bold text-rose-700">{t(message)}</p>}
+    </label>
+  );
+}
+
 /** القص المخزني (دون بيع): تقسيم أتواب إلى قطع مستقلة داخل المخزون. لا عميل ولا فاتورة ولا حركة مالية. */
 export default function StockCut() {
   const { t } = useTranslation('stockCut');
@@ -107,6 +136,11 @@ export default function StockCut() {
   const [open, setOpen] = useState<StockCutDoc | null>(null);
   const [editing, setEditing] = useState<{ row: StockCutRow; date: string; reason: string; why: string } | null>(null);
   const [editBusy, setEditBusy] = useState(false);
+  const [dateIssue, setDateIssue] = useState<DateIssue>('');
+  const [editDateIssue, setEditDateIssue] = useState<DateIssue>('');
+  const dateBlocked = !movementDate || Boolean(dateIssue);
+  const dateMessage = dateMessageKey(movementDate, dateIssue);
+  const editDateBlocked = Boolean(editing && canEditDate && (!editing.date || editDateIssue));
 
   const load = useCallback(async (query: string, live: () => boolean = () => true) => {
     try {
@@ -127,7 +161,7 @@ export default function StockCut() {
   const resultRolls = plans.reduce((a, p) => a + p.out.length, 0);
 
   const execute = async () => {
-    if (!valid || saving || basket.pending) return;
+    if (!valid || dateBlocked || saving || basket.pending) return;
     setSaving(true);
     try {
       const res = await createStockCut({
@@ -160,7 +194,7 @@ export default function StockCut() {
     } catch (e) { showToast({ type: 'error', message: messageOf(e, t('voidFailed')) }); }
   };
   const saveEdit = async () => {
-    if (!editing || editBusy) return;
+    if (!editing || editBusy || editDateBlocked) return;
     setEditBusy(true);
     try {
       await editStockCut(editing.row.id, {
@@ -236,12 +270,14 @@ export default function StockCut() {
           </ul>
           <EntrySection testId="stock-cut-details" title={t('details')} hint={fmtDate(movementDate)} hasValue={Boolean(reason || notes)}>
             <div className="grid gap-3.5 sm:grid-cols-3">
-              <label className="block"><span className={entryLabelClass}>{t('date')}</span><DateInput value={movementDate} max={todayYmd()} onChange={(e) => setMovementDate(e.target.value)} className={entryFieldClass()} /></label>
+              <CutDateField value={movementDate} issue={dateIssue} onChange={setMovementDate} onIssue={setDateIssue} />
               <label className="block"><span className={entryLabelClass}>{t('reason')}</span><input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} className={entryFieldClass()} /></label>
               <label className="block"><span className={entryLabelClass}>{t('notes')}</span><input value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} className={entryFieldClass()} /></label>
             </div>
           </EntrySection>
-          <button type="button" data-testid="stock-cut-submit" disabled={!valid || saving || basket.pending > 0} onClick={() => void execute()} className={`${PRIMARY} !min-h-12 w-full`}>
+          {/* قسم التفاصيل قد يكون مطويا، فيظهر سبب توقف الزر بجانبه أيضا. */}
+          {dateMessage && <p data-testid="stock-cut-date-blocked" className="text-sm font-bold text-rose-700">{t('date')}: {t(dateMessage)}</p>}
+          <button type="button" data-testid="stock-cut-submit" disabled={!valid || dateBlocked || saving || basket.pending > 0} onClick={() => void execute()} className={`${PRIMARY} !min-h-12 w-full`}>
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Scissors className="h-4 w-4" />} {saving ? t('busy') : <>{t('submit')}{valid && <span className="font-semibold">· {t('summary', { before: rolls.length, after: resultRolls })}</span>}</>}
           </button>
         </section>
@@ -304,9 +340,9 @@ export default function StockCut() {
         </SalesLineSheet>
       )}
       {editing && (
-        <SalesLineSheet title={t('editTitle', { no: editing.row.dispatch_no })} testId="stock-cut-edit" doneLabel={t('save')} doneDisabled={editBusy || editing.why.trim().length < 3} onDone={() => void saveEdit()} onClose={() => setEditing(null)}>
+        <SalesLineSheet title={t('editTitle', { no: editing.row.dispatch_no })} testId="stock-cut-edit" doneLabel={t('save')} doneDisabled={editBusy || editDateBlocked || editing.why.trim().length < 3} onDone={() => void saveEdit()} onClose={() => setEditing(null)}>
           <div className="space-y-3.5">
-            {canEditDate && <label className="block"><span className={entryLabelClass}>{t('date')}</span><DateInput value={editing.date} max={todayYmd()} onChange={(e) => setEditing({ ...editing, date: e.target.value })} className={entryFieldClass()} /></label>}
+            {canEditDate && <CutDateField value={editing.date} issue={editDateIssue} onChange={(date) => setEditing({ ...editing, date })} onIssue={setEditDateIssue} />}
             <label className="block"><span className={entryLabelClass}>{t('reason')}</span><input value={editing.reason} maxLength={300} onChange={(e) => setEditing({ ...editing, reason: e.target.value })} className={entryFieldClass()} /></label>
             <label className="block"><span className={entryLabelClass}>{t('changeReason')}</span><input value={editing.why} maxLength={500} onChange={(e) => setEditing({ ...editing, why: e.target.value })} className={entryFieldClass()} /></label>
           </div>

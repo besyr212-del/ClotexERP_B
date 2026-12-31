@@ -17,6 +17,8 @@
   "applyAll": "Hepsine uygula",
   "details": "Tarih, neden ve notlar",
   "date": "İşlem tarihi",
+  "futureDate": "Gelecek bir tarih seçilemez",
+  "badDate": "Geçersiz tarih",
   "reason": "Kesim nedeni",
   "notes": "Notlar",
   "submit": "Kesimi uygula",
