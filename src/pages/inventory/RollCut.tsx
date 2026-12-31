@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileText, ListPlus, Loader2, Printer, Scissors, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useToast } from '../../components/NonBlockingToast';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { createRollScan, fmtQty as num, pickedFromStock, RollBrowseButton, RollBrowseSheet, unavailableReason, useUnitLabels } from '../../components/inventory/RollEntry';
@@ -122,6 +122,24 @@ export const RollCut: React.FC = () => {
       /* السجل غير حرِج */
     }
   }, []);
+
+  // رابط من قائمة التسعير (?price=<القص>&barcode=<القطعة>): يفتح تسعير هذا القص مباشرة، ثم يُزال من العنوان كي لا يُفتح ثانية
+  const [params, setParams] = useSearchParams();
+  const linkedCut = params.get('price');
+  const linkedBarcode = params.get('barcode') ?? '';
+  useEffect(() => {
+    if (!linkedCut || !canPrice) return;
+    setParams({}, { replace: true });
+    void listRollCuts({ search: linkedBarcode, pending: true })
+      .then((rows) => {
+        const item = rows.find((row) => row.id === linkedCut && !row.dispatch_id);
+        if (!item) { showToast({ type: 'warning', message: t('pricingGone') }); return; }
+        setPricing(item);
+        setPricingValue('');
+      })
+      .catch((e) => showToast({ type: 'error', message: messageOf(e, t('pricingGone')) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedCut, linkedBarcode, canPrice]);
 
   const currentLength = roll ? Number(roll.length_m) : 0;
   const cutNum = Number(cutLength);
@@ -314,6 +332,7 @@ export const RollCut: React.FC = () => {
       const r = await priceRollCut(pricing.id, { unitPrice: p, currencyCode: currency });
       showToast({ type: 'success', message: t('priced', { invoice: r.invoice.invoiceNo }) });
       setPricing(null);
+      window.dispatchEvent(new Event('clotex:pricing-queue-changed'));
       void refreshLog(logSearch);
     } catch (e) {
       showToast({ type: 'error', message: messageOf(e, t('cutFailed')) });

@@ -1,6 +1,7 @@
 import { normalizeItemUnit, lineSaleUnit, draftRollSale } from '../utils/saleUnit.js';
 import { SALES_AWAITING_APPROVAL_SQL, SALES_NEEDS_PRICING_SQL, SALES_PRICING_STATE_SQL, SALES_WORKFLOW_STATE_SQL } from './pricingQueueService.js';
 import { assertFreshVersion } from './realtimeSync.js';
+import { listPendingCutPricing, type PendingCutPricing } from './cutPricingQueueService.js';
 import { lockInvoiceReservation, onSalesInvoiceConfirmedForReservation, onSalesInvoiceDraftDeletedForReservation, onSalesInvoiceVoidedForReservation } from './stockReservationInvoiceHooks.js';
 import {reserveRoll,releaseRollReservation,getRollReservation,assertReservationForInvoice,consumeRollReservation} from './rollReservationService.js';
 import { rollRestoreBlock } from './rollRestoreGuard.js';
@@ -836,6 +837,8 @@ export async function listSalesInvoices(
     pageSize?: number;
     /** N-0034: مستودعات المستخدم المسموحة (null/غير مُمرَّر = بلا تقييد). */
     warehouseScope?: string[] | null;
+    /** القص المعلّق بلا سعر يُعدّ مع «مطلوب تسعيرها» ويُعاد معها (لمن يستطيع تسعيره فقط). */
+    withPendingCuts?: boolean;
   },
 ): Promise<{
   rows: unknown[];
@@ -843,6 +846,7 @@ export async function listSalesInvoices(
   page: number;
   pageSize: number;
   counts: SalesListCounts;
+  pendingCuts?: PendingCutPricing[];
 }> {
   const page = Math.max(1, opts.page ?? 1);
   const pageSize = Math.min(100, Math.max(1, opts.pageSize ?? 20));
@@ -909,7 +913,8 @@ export async function listSalesInvoices(
     ELSE 9
   END`;
 
-  const [rows, countRow, wfCountsRow] = await Promise.all([
+  const [cuts, rows, countRow, wfCountsRow] = await Promise.all([
+    opts.withPendingCuts ? listPendingCutPricing(db as Pick<PoolClient, 'query'>, companyId, opts) : null,
     db.query(
       `SELECT si.*,
               COALESCE(ret_hdr.returned_amount, 0)::numeric(14,2) AS returned_amount,
@@ -959,7 +964,7 @@ export async function listSalesInvoices(
   const c = wfCountsRow.rows[0];
   const counts: SalesListCounts = {
     all: Number(c?.total_all ?? 0),
-    needsPricing: Number(c?.needs_pricing ?? 0),
+    needsPricing: Number(c?.needs_pricing ?? 0) + (cuts?.total ?? 0),
     awaitingApproval: Number(c?.awaiting_approval ?? 0),
     delivered: Number(c?.delivered ?? 0),
     drafts: Number(c?.drafts ?? 0),
@@ -967,7 +972,10 @@ export async function listSalesInvoices(
     voided: Number(c?.voided ?? 0),
   };
 
-  return { rows: rows.rows, total: countRow.rows[0].total, page, pageSize, counts };
+  return {
+    rows: rows.rows, total: countRow.rows[0].total, page, pageSize, counts,
+    ...(cuts && opts.workflowState === 'NEEDS_PRICING' ? { pendingCuts: cuts.items } : {}),
+  };
 }
 
 export async function getSalesInvoiceById(

@@ -167,6 +167,8 @@
   "shell.kind.PURCHASE": "شراء",
   "shell.kind.EXTERNAL": "مصنعية",
   "shell.kind.RETURN": "مرتجع",
+  "shell.kind.CUT": "قص بلا سعر",
+  "shell.kind.CUT_DISPATCH": "إرسالية قص بلا سعر",
   "shell.activeAccount": "الحساب النشط",
   "shell.otherAccount": "حساب آخر",
   "shell.quickFilters": "فلاتر سريعة",

@@ -99,7 +99,7 @@ export const Dashboard = () => {
             const pricedDocs = new Set<string>();
             let returns = 0;
             for (const it of r.items) {
-              if (it.kind === 'SALES') sales += 1;
+              if (it.kind === 'SALES' || it.kind === 'CUT' || it.kind === 'CUT_DISPATCH') sales += 1;
               else if (it.kind === 'PURCHASE') purchase += 1;
               else if (it.kind === 'EXTERNAL') {
                 const key = it.docKey ?? it.id;

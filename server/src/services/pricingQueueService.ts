@@ -1,5 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { memoCompany } from './realtimeSync.js';
+import { canPriceCuts, type JwtPayload } from '../middleware/auth.js';
+import { listPendingCutPricing } from './cutPricingQueueService.js';
 
 type Db = Pick<Pool | PoolClient, 'query'>;
 
@@ -88,7 +90,8 @@ export function maskMoneyRow<T extends Record<string, unknown>>(row: T, kind: 'h
 
 
 export interface PricingQueueItem {
-  kind: 'SALES' | 'PURCHASE' | 'EXTERNAL' | 'RETURN';
+  /** CUT وCUT_DISPATCH: بضاعة قُصّت بلا سعر، ولا فاتورة لها بعد. */
+  kind: 'SALES' | 'PURCHASE' | 'EXTERNAL' | 'RETURN' | 'CUT' | 'CUT_DISPATCH';
   id: string;
   invoiceNo: string;
   invoiceDate: string;
@@ -101,6 +104,8 @@ export interface PricingQueueItem {
   docKey?: string;
   pendingCount?: number;
   pricedCount?: number;
+  /** مستودع بند البيع أو القص، لتقييد القائمة بمستودعات المستخدم. لا يخرج في الرد. */
+  warehouseId?: string | null;
 }
 
 /** مسودات الشراء والبيع المنتظرة تسعير المحاسب (لإشعارات الجرس). */
@@ -108,9 +113,21 @@ export function listPricingQueue(db: Db, companyId: string): Promise<{ total: nu
   return memoCompany(companyId, 'pricing-queue', 3000, () => listPricingQueueUncached(db, companyId));
 }
 
+/** قائمة التسعير كما يراها هذا المستخدم: البيع والقص من مستودعاته فقط، والقص لمن يستطيع تسعيره. */
+export async function listPricingQueueFor(db: Db, user: JwtPayload): Promise<{ total: number; items: PricingQueueItem[] }> {
+  const queue = await listPricingQueue(db, user.companyId);
+  const seesCuts = canPriceCuts(user);
+  const scope = user.warehouseIds;
+  const items = queue.items
+    .filter((it) => seesCuts || (it.kind !== 'CUT' && it.kind !== 'CUT_DISPATCH'))
+    .filter((it) => !scope || it.warehouseId === undefined || (it.warehouseId !== null && scope.includes(it.warehouseId.toLowerCase())))
+    .map(({ warehouseId: _hidden, ...it }) => it);
+  return { total: items.length, items };
+}
+
 async function listPricingQueueUncached(db: Db, companyId: string): Promise<{ total: number; items: PricingQueueItem[] }> {
   const sales = await db.query(
-    `SELECT si.id, si.invoice_no, si.invoice_date::text AS invoice_date, c.name AS party
+    `SELECT si.id, si.invoice_no, si.invoice_date::text AS invoice_date, si.warehouse_id, c.name AS party
        FROM sales_invoices si JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
       WHERE si.company_id = $1 AND ${SALES_NEEDS_PRICING_SQL}
       ORDER BY si.invoice_date DESC, si.created_at DESC LIMIT 50`,
@@ -137,9 +154,11 @@ async function listPricingQueueUncached(db: Db, companyId: string): Promise<{ to
   // استيراد ديناميكي لتفادي دورة استيراد مع خدمات الفواتير.
   let externalDocs: Awaited<ReturnType<typeof import('./externalMfgService.js').listExternalBillingAlertDocs>> = [];
   try { externalDocs = await (await import('./externalMfgService.js')).listExternalBillingAlertDocs(db, companyId); } catch { externalDocs = []; }
+  const cuts = await listPendingCutPricing(db, companyId);
   const items: PricingQueueItem[] = [
     // مسودات المرتجع أولاً كي لا تُدفن خلف مصنعيات قديمة (الجرس يعرض أول 8 فقط)
     ...returns.rows.map((r) => ({ kind: 'RETURN' as const, id: r.id, invoiceNo: r.return_no, invoiceDate: r.return_date, partyName: r.party, label: 'مسودة مرتجع بانتظار المراجعة والتسعير', href: `/invoices/returns?search=${encodeURIComponent(r.return_no)}` })),
+    ...cuts.items.map((c) => ({ kind: c.kind, id: c.id, invoiceNo: c.no, invoiceDate: c.date, partyName: c.partyName, label: c.kind === 'CUT' ? 'قص بلا سعر' : 'إرسالية قص بلا سعر', href: c.href, warehouseId: c.warehouseId })),
     ...externalDocs.map((d) => {
       const n = d.pending > 0 ? d.pending : d.priced;
       const label = d.pending > 0 ? (d.partial ? 'مصنعية مستلمة جزئياً بحاجة إلى تسعير' : 'مصنعية مستلمة بحاجة إلى تسعير') : 'مصنعية مسعّرة بانتظار الفوترة';
@@ -157,7 +176,7 @@ async function listPricingQueueUncached(db: Db, companyId: string): Promise<{ to
         href: `/purchases/external-billing?job=${d.job_id}${d.batch_id ? `&batch=${d.batch_id}` : ''}`,
       };
     }),
-    ...sales.rows.map((r) => ({ kind: 'SALES' as const, id: r.id, invoiceNo: r.invoice_no, invoiceDate: r.invoice_date, partyName: r.party })),
+    ...sales.rows.map((r) => ({ kind: 'SALES' as const, id: r.id, invoiceNo: r.invoice_no, invoiceDate: r.invoice_date, partyName: r.party, warehouseId: r.warehouse_id })),
     ...purchases.rows.map((r) => ({ kind: 'PURCHASE' as const, id: r.id, invoiceNo: r.invoice_no, invoiceDate: r.invoice_date, partyName: r.party })),
   ];
   return { total: items.length, items };

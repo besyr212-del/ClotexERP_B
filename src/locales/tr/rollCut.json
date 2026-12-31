@@ -41,6 +41,7 @@
   "pendingNotice": "Fiyatlandırma yetkiniz yok — kesim kaydedilir, fatura muhasebeci fiyatlayana kadar beklemede kalır",
   "resultPendingTitle": "Kesim kaydedildi — fiyatlandırma bekliyor",
   "pendingBadge": "Fiyat bekliyor",
+  "pricingGone": "Bu kesim zaten fiyatlandırılmış veya bulunamadı",
   "priceNow": "Fiyatla",
   "confirmPrice": "Onayla",
   "priced": "Fiyatlandı — fatura {{invoice}}",

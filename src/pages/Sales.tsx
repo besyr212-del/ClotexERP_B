@@ -7,6 +7,7 @@ import { WORKFLOW_ROW_CLS, WorkflowStateBadge, workflowStateLabel, type SalesWor
 import { SalesInvoiceDrawer, type SalesDrawerMode } from '../components/invoices/SalesInvoiceDrawer';
 import { entryFieldClass, entryLabelClass, SalesLineSheet } from '../components/invoices/SalesEntryLayout';
 import { formatNumber } from '../components/invoices/StatementView';
+import { useUnitLabels } from '../components/inventory/RollEntry';
 import { useToast } from '../components/NonBlockingToast';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { canAccessRoute } from '../lib/permissionNav';
@@ -18,6 +19,7 @@ import {
   getSalesInvoice,
   listSalesInvoices,
   voidSalesInvoice,
+  type PendingCut,
   type SalesListCounts,
 } from '../lib/api/salesInvoicesApi';
 import { adoptDraftSale, recallReservation, sendToAccounting } from '../lib/api/stockReservationsApi';
@@ -71,6 +73,34 @@ const Amount = ({ value, currency, className = '' }: { value: number; currency?:
   <bdi dir="ltr" className={`whitespace-nowrap tabular-nums ${className}`}>{formatNumber(value)} <span className="text-xs font-semibold text-[#68657A]">{currency || 'USD'}</span></bdi>
 );
 
+/** قص بلا سعر ضمن «مطلوب تسعيرها»: يفتح شاشة تسعير القص نفسها. */
+const PendingCuts = ({ cuts }: { cuts: PendingCut[] }) => {
+  const { t } = useTranslation('salesList');
+  const units = useUnitLabels();
+  return (
+    <section data-testid="sales-pending-cuts" className="border-b border-[#E5E3EB]">
+      <h3 className="bg-[#F8F8FA] px-3.5 py-2 text-[13px] font-bold text-[#68657A]">{t('cuts.title')} ({cuts.length})</h3>
+      <ul className="divide-y divide-[#E5E3EB]">
+        {cuts.map((cut) => (
+          <li key={cut.id} data-testid="sales-pending-cut" className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3.5 py-2.5 text-sm">
+            <div className="min-w-0 flex-1 basis-40">
+              <div className="break-words font-bold text-[#242333]"><bdi>{cut.partyName || '-'}</bdi></div>
+              <div className="break-words text-[#68657A]"><bdi dir="ltr" className="font-bold text-[#54349A]">{cut.no}</bdi> · <bdi dir="ltr">{cut.date}</bdi> · <bdi>{cut.materials}</bdi></div>
+            </div>
+            <div className="shrink-0 text-end font-extrabold text-[#242333]">
+              {[[cut.meters, units[0]], [cut.kg, units[1]]].filter(([qty]) => Number(qty) > 0).map(([qty, unit]) => <div key={unit} className="whitespace-nowrap"><bdi dir="ltr" className="tabular-nums">{formatNumber(Number(qty))}</bdi> {unit}</div>)}
+              {cut.kind === 'CUT_DISPATCH' && <div className="text-xs font-semibold text-[#68657A]">{t('cuts.pieces', { n: cut.pieces })}</div>}
+            </div>
+            <Link to={cut.href} className="inline-flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] bg-[#54349A] px-3 text-[13px] font-bold text-white hover:bg-[#462A84] md:min-h-9">
+              <Tags className="h-3.5 w-3.5" /> {t('cuts.price')}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+};
+
 /** شارة واحدة للمستند (المسودة بحالة سيرها)، ومعها حالة الدفع للمؤكدة فقط لأنها بلا معنى قبل التأكيد. */
 const StatusBadges = ({ invoice, showMoney }: { invoice: ListedSaleInvoice; showMoney: boolean }) => {
   const doc = invoice.documentStatus ?? '';
@@ -119,6 +149,7 @@ export const Sales = () => {
   const deepInvoice = urlParams.get('invoice');
   const [seenDeepInvoice, setSeenDeepInvoice] = useScreenState<string>('sales_deep_seen', '');
 
+  const [pendingCuts, setPendingCuts] = useState<PendingCut[]>([]);
   const [cashboxOptions, setCashboxOptions] = useState<{ id: string; name: string; code: string }[]>([]);
   const [confirmCashboxId, setConfirmCashboxId] = useState('');
   const [confirmTargetId, setConfirmTargetId] = useState<string | null>(null);
@@ -164,6 +195,7 @@ export const Sales = () => {
       if (seq !== requestSeq.current) return;
       setRows(res.rows.map(mapSalesListRowToInvoice));
       setTotal(res.total);
+      setPendingCuts(res.pendingCuts ?? []);
       if (res.counts) setCounts(res.counts);
       setLoadError(null);
       // إذا نقص العدد وصارت الصفحة بعد الأخيرة ننتقل للأخيرة بدل قائمة فارغة
@@ -473,8 +505,10 @@ export const Sales = () => {
           </div>
         )}
 
+        {view === 'NEEDS_PRICING' && page === 1 && !loadError && pendingCuts.length > 0 && <PendingCuts cuts={pendingCuts} />}
+
         {rows.length === 0 ? (
-          !loadError && (
+          !loadError && !(view === 'NEEDS_PRICING' && pendingCuts.length > 0) && (
             <p className="flex items-center justify-center gap-2 px-4 py-12 text-sm font-semibold text-[#68657A]">
               {loading ? <><Loader2 className="h-4 w-4 animate-spin" /> {t('loading')}</> : t('empty')}
             </p>
@@ -556,7 +590,7 @@ export const Sales = () => {
           </div>
         )}
 
-        <div data-testid="sales-pagination" className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E5E3EB] px-3.5 py-2 text-sm text-[#68657A]">
+        {(total > 0 || pendingCuts.length === 0) && <div data-testid="sales-pagination" className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E5E3EB] px-3.5 py-2 text-sm text-[#68657A]">
           <span className="font-semibold tabular-nums">{t('range', { from: rangeStart, to: rangeStart ? rangeStart + rows.length - 1 : 0, total })}</span>
           {totalPages > 1 && (
             <div className="flex items-center gap-2">
@@ -565,7 +599,7 @@ export const Sales = () => {
               <button type="button" disabled={page >= totalPages || loading} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className={pagerButton}>{t('next')}</button>
             </div>
           )}
-        </div>
+        </div>}
       </section>
 
       {drawer && (

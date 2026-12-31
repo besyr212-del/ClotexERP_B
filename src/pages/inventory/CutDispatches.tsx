@@ -156,6 +156,7 @@ export const CutDispatchDetailPage = () => {
     try {
       const r = await priceCutDispatch(d.id, { groups: groups.map((g) => ({ itemId: g.itemId, colorId: g.colorId, unit: g.unit, unitPrice: Number(prices[g.key]) })) });
       showToast({ type: 'success', message: t('priced', { invoice: r.invoice.invoiceNo }) });
+      window.dispatchEvent(new Event('clotex:pricing-queue-changed'));
       await load();
     } catch (e) {
       showToast({ type: 'error', message: messageOf(e, t('priceFailed')) });

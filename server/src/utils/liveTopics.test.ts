@@ -12,3 +12,9 @@ test('real writes are still announced', () => {
     '/api/cartela/1/stock-reconcile/resolve']) assert.ok(topicsForWrite('POST', path).includes('inventory'), path);
   assert.ok(topicsForWrite('PUT', '/api/purchase-invoices/1').includes('purchases'));
 });
+
+test('C-014: a cut or its pricing refreshes the pricing queue', () => {
+  for (const path of ['/api/inventory/rolls/cut', '/api/inventory/rolls/cut-batch', '/api/inventory/rolls/cut/1/price', '/api/inventory/rolls/cut-dispatches/1/price']) {
+    for (const topic of ['inventory', 'sales', 'pricing']) assert.ok(topicsForWrite('POST', path).includes(topic), path);
+  }
+});

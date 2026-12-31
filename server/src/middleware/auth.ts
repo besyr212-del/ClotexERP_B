@@ -260,6 +260,12 @@ export function canPrice(user: JwtPayload | undefined, moduleCode: string): bool
   return user.role === 'accountant' || user.role === 'manager';
 }
 
+/** من يستطيع فعلاً تسعير قص معلّق: يسعّر البيع، ومعه invoices.price التي يفحصها مسار التسعير، والكتابة على مسارات الأتواب. */
+export function canPriceCuts(user: JwtPayload | undefined): boolean {
+  if (!user || !canPrice(user, 'sales.invoices')) return false;
+  return user.role === 'admin' || (Boolean(user.permissions?.includes('invoices.price')) && userCan(user, 'inventory.rolls', 'create'));
+}
+
 /**
  * اعتماد عملية تمسّ المخزون/المال (مثل الإهلاك المادي): المدير؛ بوضع «مخصّص» من مُنح «اعتماد» للوحدة؛ وبالدور المحاسب والمدير التشغيلي.
  * غيرهم يحفظون مسودة فقط وتنتظر اعتماد الطرف المناسب.

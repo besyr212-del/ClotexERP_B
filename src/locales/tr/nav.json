@@ -167,6 +167,8 @@
   "shell.kind.PURCHASE": "Alış",
   "shell.kind.EXTERNAL": "Fason",
   "shell.kind.RETURN": "İade",
+  "shell.kind.CUT": "Fiyatsız kesim",
+  "shell.kind.CUT_DISPATCH": "Fiyatsız kesim sevki",
   "shell.activeAccount": "Etkin hesap",
   "shell.otherAccount": "Başka hesap",
   "shell.quickFilters": "Hızlı filtreler",

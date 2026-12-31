@@ -4,7 +4,7 @@ import { updateInvoiceLineNotes } from '../services/invoiceLineNotesService.js';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest, canPrice, requireEditOrGrant } from '../middleware/auth.js';
 import { invoiceBodyScopeGuard, invoiceParamScopeGuard } from '../middleware/warehouseScopeGuard.js';
-import { keepHiddenLineMoney, listPricingQueue, maskMoneyRow, unpricedInvoiceBody } from '../services/pricingQueueService.js';
+import { keepHiddenLineMoney, listPricingQueueFor, maskMoneyRow, unpricedInvoiceBody } from '../services/pricingQueueService.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { applyInvoicePriceEdit, previewInvoicePriceEdit } from '../services/invoicePriceEditService.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
@@ -86,9 +86,8 @@ export const purchaseInvoiceRoutes: FastifyPluginAsync = async (app) => {
 
   // مسودات شراء بحاجة إلى تسعير (إشعارات المحاسب/المدير).
   app.get('/pricing-queue', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId } = req.user!;
     if (!canPrice(req.user, 'purchases.invoices')) return reply.send({ ok: true, data: { total: 0, items: [] } });
-    return reply.send({ ok: true, data: await listPricingQueue(getPool(), companyId) });
+    return reply.send({ ok: true, data: await listPricingQueueFor(getPool(), req.user!) });
   });
 
   app.post('/repair-stale-rolls', { preHandler: authenticateRequest }, async (req, reply) => {

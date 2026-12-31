@@ -71,6 +71,20 @@ export interface SalesListCounts {
   voided: number;
 }
 
+/** قص بلا سعر: لا فاتورة له بعد، فيظهر مع «مطلوب تسعيرها» ويُفتح في شاشة تسعير القص. */
+export interface PendingCut {
+  kind: 'CUT' | 'CUT_DISPATCH';
+  id: string;
+  no: string;
+  date: string;
+  partyName: string;
+  materials: string;
+  pieces: number;
+  meters: number;
+  kg: number;
+  href: string;
+}
+
 export interface SalesInvoiceListResponse {
   ok: boolean;
   rows: Record<string, unknown>[];
@@ -78,6 +92,7 @@ export interface SalesInvoiceListResponse {
   page: number;
   pageSize: number;
   counts?: SalesListCounts;
+  pendingCuts?: PendingCut[];
 }
 
 export async function listSalesInvoices(params: SalesInvoiceListParams = {}): Promise<SalesInvoiceListResponse> {

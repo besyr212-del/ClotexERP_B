@@ -3,8 +3,8 @@ import { z } from 'zod';
 import { updateInvoiceLineNotes } from '../services/invoiceLineNotesService.js';
 import { createDraftSalesInvoiceForRolls } from '../services/draftSaleFromRollsService.js';
 import { getPool } from '../db/pool.js';
-import { canPrice, canSeeInventoryCost, requireEditOrGrant } from '../middleware/auth.js';
-import { keepHiddenLineMoney, listPricingQueue, maskMoneyRow, stripCostFields, unpricedInvoiceBody } from '../services/pricingQueueService.js';
+import { canPrice, canPriceCuts, canSeeInventoryCost, requireEditOrGrant } from '../middleware/auth.js';
+import { keepHiddenLineMoney, listPricingQueueFor, maskMoneyRow, stripCostFields, unpricedInvoiceBody } from '../services/pricingQueueService.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { invoiceBodyScopeGuard, invoiceParamScopeGuard } from '../middleware/warehouseScopeGuard.js';
 import { sendError } from '../middleware/errorHandler.js';
@@ -76,6 +76,7 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
       page: q.page ? parseInt(q.page, 10) : undefined,
       pageSize: q.pageSize ? parseInt(q.pageSize, 10) : undefined,
       warehouseScope: req.user!.warehouseIds,
+      withPendingCuts: canPriceCuts(req.user),
     });
     const rows = allowPrice ? result.rows : (result.rows as Record<string, unknown>[]).map((r) => maskMoneyRow(r, 'header'));
     const counts = allowPrice ? result.counts : { ...result.counts, needsPricing: 0 };
@@ -84,9 +85,8 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
 
   // مسودات بحاجة إلى تسعير (لإشعارات المحاسب/المدير): من لا يملك التسعير يرى قائمة فارغة.
   app.get('/pricing-queue', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId } = req.user!;
     if (!canPrice(req.user, 'sales.invoices')) return reply.send({ ok: true, data: { total: 0, items: [] } });
-    return reply.send({ ok: true, data: await listPricingQueue(getPool(), companyId) });
+    return reply.send({ ok: true, data: await listPricingQueueFor(getPool(), req.user!) });
   });
 
   app.get('/:id', { preHandler: [authenticateRequest, invoiceParamScopeGuard('sales_invoices')] }, async (req, reply) => {
