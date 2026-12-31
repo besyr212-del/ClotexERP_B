@@ -727,7 +727,7 @@ export const SystemSettings = () => {
                   <div className="px-4 py-3 bg-[var(--surface-muted-nav)] border-b border-[var(--border-default)] font-bold text-[var(--text-heading)]">
                     {t('mail.telegramRecentChatsTitle')}
                   </div>
-                  <div className="overflow-x-auto">
+                  <div className="cx-table-wrap">
                     <table className="w-full text-sm">
                       <thead className="bg-[var(--surface-muted-nav)] text-[var(--text-muted)]">
                         <tr>
@@ -956,7 +956,7 @@ export const SystemSettings = () => {
                     )}
                     {usersLoading && <RefreshCw className="w-4 h-4 animate-spin text-[var(--text-muted)]" />}
                   </div>
-                  <div className="overflow-x-auto">
+                  <div className="cx-table-wrap">
                     <table className="w-full text-sm">
                       <thead className="bg-[var(--surface-muted-nav)] text-[var(--text-muted)]">
                         <tr>
@@ -1179,7 +1179,7 @@ export const SystemSettings = () => {
                       {t('company.exchangeRatesExample')}
                     </div>
                   </div>
-                  <div className="overflow-x-auto">
+                  <div className="cx-table-wrap">
                     <table className="w-full text-right text-sm">
                       <thead className="bg-[var(--surface-muted-nav)] text-[var(--text-muted)]">
                         <tr>

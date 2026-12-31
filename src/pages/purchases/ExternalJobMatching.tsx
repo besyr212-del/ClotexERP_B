@@ -92,7 +92,7 @@ export const ExternalJobMatching: React.FC = () => {
         <p className="text-sm text-slate-500">{t('subtitle')}</p>
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div className="cx-table-wrap rounded-xl border border-slate-200 bg-white">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-slate-600">
             <tr>
@@ -137,7 +137,8 @@ export const ExternalJobMatching: React.FC = () => {
                           <div className="text-center text-slate-500 py-4"><Loader2 className="w-4 h-4 animate-spin inline me-2" />{t('loading')}</div>
                         ) : (
                           <div className="space-y-4">
-                            <table className="w-full text-xs bg-white rounded-lg border border-slate-200 overflow-hidden">
+                            <div className="cx-table-wrap rounded-lg border border-slate-200 bg-white">
+                            <table className="w-full text-xs bg-white">
                               <thead className="bg-slate-100 text-slate-500">
                                 <tr>
                                   <th className="p-2 text-start">{t('colJobNo')}</th>
@@ -161,6 +162,7 @@ export const ExternalJobMatching: React.FC = () => {
                                 ))}
                               </tbody>
                             </table>
+                            </div>
 
                             {canApprove ? (
                               <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-2">

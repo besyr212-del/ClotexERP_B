@@ -285,16 +285,16 @@ const ReservationsPage = () => {
         {cards.map(([l, v]) => <div key={l} className="bg-white border rounded-xl px-2 py-1.5 text-center"><div className="text-[11px] text-slate-500">{l}</div><div className="font-bold text-sm font-mono">{v}</div></div>)}
       </div>
 
-      <div className="bg-white border rounded-xl p-2 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2 items-end">
-        <label className="col-span-2 text-[11px]">بحث شامل<div className="relative"><Search size={14} className="absolute top-2.5 start-2 text-slate-400" /><input className={`${inputCls} w-full ps-7`} placeholder="رقم حجز/أوردر/عميل/باركود/لوط/دسان/لون/موظف/فاتورة" value={searchText} onChange={(e) => setSearchText(e.target.value)} /></div></label>
-        <label className="text-[11px]">العميل<SmartPartySearch options={customers} selectedId={filters.customerId ?? ''} onSelect={(id: string) => { setF({ customerId: id || undefined }); }} placeholder={"الكل"} className="min-w-[180px]" /></label>
-        <label className="text-[11px]">المستودع<select className={`${inputCls} w-full`} value={filters.warehouseId ?? ''} onChange={(e) => setF({ warehouseId: e.target.value || undefined })}><option value="">الكل</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
-        <label className="text-[11px]">الموظف<select className={`${inputCls} w-full`} value={filters.userId ?? ''} onChange={(e) => setF({ userId: e.target.value || undefined })}><option value="">الكل</option>{employees.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></label>
-        <label className="text-[11px]">الحالة<select className={`${inputCls} w-full`} value={filters.status?.[0] ?? ''} onChange={(e) => setF({ status: e.target.value ? [e.target.value] : undefined })}><option value="">الكل</option>{STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</select></label>
-        <label className="text-[11px]">الأوردر<select className={`${inputCls} w-full`} value={filters.orderLinked === undefined ? '' : String(filters.orderLinked)} onChange={(e) => setF({ orderLinked: e.target.value === '' ? undefined : e.target.value === 'true' })}><option value="">الكل</option><option value="true">مرتبطة بأوردر</option><option value="false">غير مرتبطة</option></select></label>
-        <label className="text-[11px]">من تاريخ<DateInput className={`${inputCls} w-full`} value={filters.dateFrom ?? ''} onChange={(e) => setF({ dateFrom: e.target.value || undefined })} /></label>
-        <label className="text-[11px]">إلى تاريخ<DateInput className={`${inputCls} w-full`} value={filters.dateTo ?? ''} onChange={(e) => setF({ dateTo: e.target.value || undefined })} /></label>
-        <label className="text-[11px]">عمر الحجز ≥ (يوم)<input type="number" min={0} className={`${inputCls} w-full`} value={filters.minAgeDays ?? ''} onChange={(e) => setF({ minAgeDays: e.target.value ? Number(e.target.value) : undefined })} /></label>
+      <div className="cx-filter-grid rounded-xl border bg-white p-2">
+        <label className="cx-field-name min-w-0 text-[11px]">بحث شامل<div className="relative"><Search size={14} className="absolute top-2.5 start-2 text-slate-400" /><input className={`${inputCls} w-full ps-7`} placeholder="رقم حجز/أوردر/عميل/باركود/لوط/دسان/لون/موظف/فاتورة" value={searchText} onChange={(e) => setSearchText(e.target.value)} /></div></label>
+        <label className="cx-field-name min-w-0 text-[11px]">العميل<SmartPartySearch options={customers} selectedId={filters.customerId ?? ''} onSelect={(id: string) => { setF({ customerId: id || undefined }); }} placeholder={"الكل"} className="w-full min-w-0" /></label>
+        <label className="min-w-0 text-[11px]">المستودع<select className={`${inputCls} w-full`} value={filters.warehouseId ?? ''} onChange={(e) => setF({ warehouseId: e.target.value || undefined })}><option value="">الكل</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+        <label className="min-w-0 text-[11px]">الموظف<select className={`${inputCls} w-full`} value={filters.userId ?? ''} onChange={(e) => setF({ userId: e.target.value || undefined })}><option value="">الكل</option>{employees.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></label>
+        <label className="min-w-0 text-[11px]">الحالة<select className={`${inputCls} w-full`} value={filters.status?.[0] ?? ''} onChange={(e) => setF({ status: e.target.value ? [e.target.value] : undefined })}><option value="">الكل</option>{STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</select></label>
+        <label className="min-w-0 text-[11px]">الأوردر<select className={`${inputCls} w-full`} value={filters.orderLinked === undefined ? '' : String(filters.orderLinked)} onChange={(e) => setF({ orderLinked: e.target.value === '' ? undefined : e.target.value === 'true' })}><option value="">الكل</option><option value="true">مرتبطة بأوردر</option><option value="false">غير مرتبطة</option></select></label>
+        <label className="cx-field-date min-w-0 text-[11px]">من تاريخ<DateInput className={`${inputCls} w-full`} value={filters.dateFrom ?? ''} onChange={(e) => setF({ dateFrom: e.target.value || undefined })} /></label>
+        <label className="cx-field-date min-w-0 text-[11px]">إلى تاريخ<DateInput className={`${inputCls} w-full`} value={filters.dateTo ?? ''} onChange={(e) => setF({ dateTo: e.target.value || undefined })} /></label>
+        <label className="min-w-0 text-[11px]">عمر الحجز ≥ (يوم)<input type="number" min={0} className={`${inputCls} w-full`} value={filters.minAgeDays ?? ''} onChange={(e) => setF({ minAgeDays: e.target.value ? Number(e.target.value) : undefined })} /></label>
         <label className="text-[11px] flex items-center gap-1 pb-2"><input type="checkbox" checked={Boolean(filters.overdue)} onChange={(e) => setF({ overdue: e.target.checked || undefined })} /> المتأخرة</label>
         <label className="text-[11px] flex items-center gap-1 pb-2"><input type="checkbox" checked={Boolean(filters.pendingAccounting)} onChange={(e) => setF({ pendingAccounting: e.target.checked || undefined })} /> بانتظار المحاسبة</label>
         <DateSortToggle value={filters.sort === 'asc' ? 'asc' : 'desc'} onChange={(d) => { setSavedSort(d); setF({ sort: d }); }} />
@@ -306,13 +306,13 @@ const ReservationsPage = () => {
         <span className="flex-1" />
         <select className={inputCls} value={prefs.orientation} onChange={(e) => setPrefs((p) => ({ ...p, orientation: e.target.value as Orientation }))} aria-label="اتجاه الطباعة"><option value="portrait">طباعة عمودية</option><option value="landscape">طباعة أفقية</option></select>
         <details className="relative"><summary className={`${inputCls} cursor-pointer select-none`}>أعمدة القائمة ({prefs.listCols.length}/{ALL_LIST_COLS.length})</summary>
-          <div className="absolute z-20 mt-1 bg-white border rounded-lg shadow p-2 grid grid-cols-2 gap-x-3 gap-y-1 w-64 end-0" data-testid="list-cols">
+          <div className="z-20 mt-1 bg-white border rounded-lg shadow p-2 grid grid-cols-2 gap-x-3 gap-y-1 max-sm:fixed max-sm:inset-x-3 max-sm:w-auto sm:absolute sm:w-64 sm:max-w-[calc(100vw-2rem)] sm:end-0" data-testid="list-cols">
             {LIST_COLUMNS.map((c) => <label key={c.key} className="inline-flex items-center gap-1"><input type="checkbox" checked={prefs.listCols.includes(c.key)} onChange={(e) => setPrefs((p) => ({ ...p, listCols: e.target.checked ? ALL_LIST_COLS.filter((k) => k === c.key || p.listCols.includes(k)) : p.listCols.filter((k) => k !== c.key) }))} />{c.label}</label>)}
             <button type="button" className={`${btn} bg-white col-span-2`} onClick={() => setPrefs((p) => ({ ...p, listCols: ALL_LIST_COLS }))}>كل الأعمدة</button>
           </div></details>
         <select className={inputCls} value={prefs.docMode} onChange={(e) => setPrefs((p) => ({ ...p, docMode: e.target.value as Prefs['docMode'] }))} aria-label="نوع المستند"><option value="DETAILED">مستند تفصيلي</option><option value="SUMMARY">مستند إجمالي</option></select>
         {(['ALL', 'SELECTED'] as const).map((sc) => (
-          <span key={sc} className="inline-flex gap-1 items-center border-s ps-1.5">
+          <span key={sc} className="inline-flex max-w-full flex-wrap items-center gap-1 border-s ps-1.5">
             <b>{sc === 'ALL' ? 'الكل' : 'المحدد'}:</b>
             <button disabled={printBusy || (sc === 'SELECTED' && !selected.size)} className={`${btn} bg-white`} onClick={() => listPrint(sc)}><Printer size={12} /> قائمة</button>
             <button disabled={printBusy || (sc === 'SELECTED' && !selected.size)} className={`${btn} bg-white`} onClick={() => void listPdf(sc)}><FileDown size={12} /> PDF</button>
@@ -323,7 +323,7 @@ const ReservationsPage = () => {
         <button disabled={printBusy} className={`${btn} bg-white`} onClick={() => void docsPrint('ACTIVE', prefs.docMode)}>مستندات كل النشطة</button>
       </div>
 
-      <div className="hidden md:block bg-white border rounded-xl overflow-auto">
+      <div className="cx-table-wrap hidden rounded-xl border bg-white md:block">
         <table className="w-full text-xs">
           <thead className="bg-violet-700 text-white sticky top-0"><tr>
             <th className="p-1.5"><input type="checkbox" checked={allSel} onChange={(e) => setSelected(e.target.checked ? new Set(items.map((i) => i.id)) : new Set())} aria-label="تحديد الكل" /></th>

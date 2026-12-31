@@ -790,7 +790,7 @@ export default function TaxonomyManager({ embedded = false, scope }: { embedded?
         </div>
       )}
 
-      <div className="flex gap-1 overflow-x-auto border-b border-[#E5E3EB]">
+      <div className="cx-tab-row border-b border-[#E5E3EB]">
         {([
           ['tree', 'الشجرة'],
           ['audit', 'تدقيق التصنيفات'],

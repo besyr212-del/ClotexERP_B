@@ -1294,7 +1294,7 @@ useEffect(() => {
                 </div>
               </div>
 
-              <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <div className="cx-table-wrap rounded-xl border border-slate-200">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200">

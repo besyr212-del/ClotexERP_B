@@ -109,7 +109,7 @@ export const HrAnnualReports: React.FC = () => {
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('annual.search')}
               className="w-full max-w-xs rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </div>
-          <div className="overflow-x-auto">
+          <div className="cx-table-wrap">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-slate-600">
                 <tr>
@@ -150,7 +150,7 @@ export const HrAnnualReports: React.FC = () => {
             </select>
             {current && <span className="text-xs text-slate-500">{current.department || ''}</span>}
           </div>
-          <div className="overflow-x-auto">
+          <div className="cx-table-wrap">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-slate-600">
                 <tr>

@@ -7,7 +7,7 @@ export interface PartyBalanceLine { currency: string; amount: number; side: stri
 
 export const PartyNameCell = ({ name, code, onOpen, badge, children }: { name: string; code?: string | null; onOpen: () => void; badge?: string; children?: React.ReactNode }) => (
   <>
-    <button type="button" onClick={onOpen} className="block text-start text-[15px] font-bold text-[#242333] hover:text-[#54349A] hover:underline max-md:text-[17px]"><bdi>{name}</bdi></button>
+    <button type="button" onClick={onOpen} className="block py-0.5 leading-snug text-start text-[15px] font-bold text-[#242333] hover:text-[#54349A] hover:underline max-md:text-[17px]"><bdi>{name}</bdi></button>
     <div className="flex flex-wrap items-center gap-x-2 text-xs text-[#68657A]">
       {code && <bdi dir="ltr" className="break-all">{code}</bdi>}
       {badge && <span className="rounded-full bg-[#F1F0F4] px-2 py-0.5 font-bold">{badge}</span>}

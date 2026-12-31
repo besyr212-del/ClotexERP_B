@@ -339,7 +339,7 @@ export function YarnManagement() {
       </div>
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-4 border-b border-slate-200 font-bold text-slate-800">{t('currentLotsTitle')}</div>
-        <div className="overflow-x-auto">
+        <div className="cx-table-wrap">
           <table className="w-full text-right text-sm">
             <thead className="bg-slate-800 text-slate-100">
               <tr>

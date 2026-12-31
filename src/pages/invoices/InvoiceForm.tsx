@@ -4540,7 +4540,7 @@ export const InvoiceForm = () => {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="cx-table-wrap">
             <table className="w-full text-right text-sm border-collapse">
               <thead>
                 <tr className="bg-slate-50 text-slate-600 border border-slate-200">

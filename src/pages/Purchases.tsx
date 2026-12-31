@@ -635,7 +635,7 @@ export const Purchases = () => {
             />
           </div>
         </div>
-        <div className="overflow-x-auto">
+        <div className="cx-table-wrap">
           {piError && (
             <div className="px-6 py-3 text-sm text-rose-700 bg-rose-50 border-b border-rose-100">{piError}</div>
           )}

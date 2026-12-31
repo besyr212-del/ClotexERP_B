@@ -461,8 +461,8 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
         </>}
 
         {effectiveView==='table'?(
-          <div className="max-h-[70vh] overflow-auto rounded-xl border border-slate-200 bg-white">
-            <table className="w-full min-w-[700px] border-collapse text-start text-xs sm:text-sm">
+          <div className="cx-table-wrap max-h-[70dvh] overflow-auto rounded-xl border border-slate-200 bg-white">
+            <table className="w-full border-collapse text-start text-xs sm:text-sm">
               <thead className="sticky top-0 z-10 bg-[#54349A] text-xs font-bold text-white shadow-xs"><tr><th className="w-12 px-2 py-2.5 text-center">{t('actions')}</th>{cols.map(c=><th key={c.key} className="text-start whitespace-nowrap px-2.5 py-2.5">{c.label}</th>)}<th className="text-start whitespace-nowrap px-2.5 py-2.5">{t('alert')}</th></tr></thead>
               {g.sections.map(sec=><tbody key={sec.side} data-testid={`pb-sec-${sec.side}`} className="divide-y divide-slate-100">
                 <tr><td colSpan={cols.length+2} className={`px-3 py-1.5 text-center text-xs font-black tracking-wide ${sec.side==='OWES_US'?'bg-rose-50/90 text-rose-900':sec.side==='WE_OWE'?'bg-emerald-50/90 text-emerald-900':'bg-[#F1EDFA] text-[#54349A]'}`}>{sec.band}</td></tr>
