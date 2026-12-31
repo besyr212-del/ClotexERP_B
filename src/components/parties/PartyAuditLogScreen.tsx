@@ -1088,8 +1088,9 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
             ))}
           </div>
         ) : (
-          <StickyTable>
-            <table className={`w-full text-sm ${loading ? 'opacity-60' : ''}`} data-testid="audit-desktop-table">
+          <StickyTable className="@container">
+            {/* أضيق من 72rem: حشوة أقل. زر التفاصيل ثابت عند الحافة، ظاهر حتى لو احتاج الجدول سحباً */}
+            <table className={`w-full text-sm @max-[72rem]:[&_:is(td,th)]:px-2! ${loading ? 'opacity-60' : ''}`} data-testid="audit-desktop-table">
               <thead>
                 <tr className={TABLE_HEAD}>
                   <th>{t('table.party')}</th>
@@ -1100,12 +1101,12 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                   {hasCol('actor') && <th>{t('table.actor')}</th>}
                   {hasCol('status') && <th>{t('table.status')}</th>}
                   {hasCol('description') && <th>{t('table.description')}</th>}
-                  <th>{t('table.detailsAction')}</th>
+                  <th className="sticky end-0 bg-[#F8F8FA]">{t('table.detailsAction')}</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.eventKey} className={`${TABLE_ROW} hover:bg-[#F8F8FA]`} data-testid="audit-table-row">
+                  <tr key={r.eventKey} className={`${TABLE_ROW} group hover:bg-[#F8F8FA]`} data-testid="audit-table-row">
                     <td className="min-w-[9rem]">{partyCell(r)}{side === 'customers' && r.salesRepName && <div className="text-xs text-[#68657A]"><bdi>{r.salesRepName}</bdi></div>}</td>
                     <td className="whitespace-nowrap text-[13px]"><bdi dir="ltr">{fmtDateTime(r.eventAt)}</bdi></td>
                     {hasCol('activity') && <td className="text-[13px] font-bold">{auditActivityLabel(r.activityType, r.activityLabelAr)}</td>}
@@ -1119,7 +1120,7 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
                     )}
                     {hasCol('status') && <td>{statusBadge(r)}</td>}
                     {hasCol('description') && <td className="max-w-xs"><AuditNote row={r} /></td>}
-                    <td>{rowActions(r)}</td>
+                    <td className="sticky end-0 z-10 bg-white group-hover:bg-[#F8F8FA]">{rowActions(r)}</td>
                   </tr>
                 ))}
               </tbody>
