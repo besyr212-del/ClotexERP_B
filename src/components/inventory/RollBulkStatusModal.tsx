@@ -20,6 +20,7 @@ import {
   type BulkRollStatusPreviewResult,
 } from '../../lib/api/fabricRollsApi';
 import { fmtDateTime } from '../../lib/dateFormat';
+import { rollReasonText } from '../../lib/serverTextTr';
 
 interface ModalProps {
   open: boolean;
@@ -259,7 +260,7 @@ export const RollBulkStatusModal: React.FC<ModalProps> = ({
                             {r.itemCode ? <span className="font-mono text-slate-500 ms-1">({r.itemCode})</span> : null}
                           </div>
                           <div className="text-rose-700 font-semibold break-words">
-                            {r.blockingReasons.join(' · ')}
+                            {r.blockingReasons.map(rollReasonText).join(' · ')}
                           </div>
                         </div>
                       ))}

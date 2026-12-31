@@ -280,12 +280,12 @@ export const ExternalJobReceipt = () => {
   const justReceivedRollIds = job.lines.filter((l) => recvLineIds.includes(l.id)).map((l) => l.roll_id);
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6" dir="rtl">
+    <div className="max-w-5xl mx-auto space-y-6">
       <PrintRollsBar rollIds={justReceivedRollIds} title={t('receivedRolls')} onDismiss={() => setRecvLineIds([])} />
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-4">
           <button onClick={() => navigate(back)} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">
-            <ArrowRight className="w-5 h-5" />
+            <ArrowRight className="ltr:rotate-180 w-5 h-5" />
           </button>
           <div>
             <h2 className="text-2xl font-bold text-slate-900 font-mono">{job.job_no}</h2>
@@ -327,9 +327,9 @@ export const ExternalJobReceipt = () => {
                 const roll = res.data.find((r) => r.barcode.trim().toLowerCase() === code.trim().toLowerCase());
                 if (!roll) return { ok: false, message: t('draft.notFound') };
                 if (roll.status !== 'AVAILABLE') return { ok: false, message: t('draft.notAvailable') };
-                if (job.lines.some((x) => x.roll_id === roll.id)) return { ok: false, message: 'مضاف مسبقاً' };
+                if (job.lines.some((x) => x.roll_id === roll.id)) return { ok: false, message: t('job.alreadyAdded') };
                 setDraftBarcode(code); return { ok: true, meters: Number(roll.length_m) || 0 };
-              } catch { return { ok: false, message: 'تعذّر التحقق' }; }
+              } catch { return { ok: false, message: t('job.checkFailed') }; }
             }} className="inline-flex items-center rounded border border-slate-300 bg-white p-1.5 text-slate-700" />
             <input value={draftBarcode} onChange={(e) => setDraftBarcode(e.target.value)} placeholder={t('draft.addBarcode')} className="rounded border px-2 py-1 text-sm font-mono" />
             <button type="button" disabled={draftBusy || !draftBarcode.trim()} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold disabled:opacity-50"
@@ -384,7 +384,7 @@ export const ExternalJobReceipt = () => {
             <div><span className="text-slate-500">{t('processingNew.preparationTypeLabel')}: </span><strong>{job.preparation_type_name || '—'}</strong></div>
             <div><span className="text-slate-500">{t('processingNew.sourceWarehouseLabel')}: </span><strong>{job.source_warehouse_name || '—'}</strong></div>
             {job.expected_shrinkage_percent != null && job.expected_shrinkage_percent !== '' && (
-              <div data-testid="expected-shrinkage-internal"><span className="text-slate-500">نسبة الخيسان المتوقعة (داخلية — لا تُطبع): </span>{Number(job.expected_shrinkage_percent)}%</div>
+              <div data-testid="expected-shrinkage-internal"><span className="text-slate-500">{t('job.expectedShrinkage')}{' '}</span>{Number(job.expected_shrinkage_percent)}%</div>
             )}
             {job.process_description && (
               <div className="sm:col-span-2"><span className="text-slate-500">{t('processingNew.processDescriptionLabel')}: </span>{job.process_description}</div>
@@ -502,18 +502,18 @@ export const ExternalJobReceipt = () => {
             <span className="text-xs text-slate-500">{t('processingNew.sentRollsCount', { count: sentLines.length })}</span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-right text-sm">
+            <table className="w-full text-start [&_th]:text-start text-sm">
               <thead className="bg-slate-50 text-slate-500">
                 <tr>
                   <th className="px-4 py-2">{t('lines.colItem')}</th>
-                  <th className="px-4 py-2">كود الدسان</th>
-                  <th className="px-4 py-2">كود اللون</th>
+                  <th className="px-4 py-2">{t('job.dsanCode')}</th>
+                  <th className="px-4 py-2">{t('job.colorCode')}</th>
                   <th className="px-4 py-2">{t('lines.colSentColor')}</th>
                   <th className="px-4 py-2">{t('processingNew.colLength')}</th>
                   <th className="px-4 py-2">{t('processingNew.colWeight')}</th>
-                  <th className="px-4 py-2">رقم التوب</th>
+                  <th className="px-4 py-2">{t('job.rollNo')}</th>
                   <th className="px-4 py-2">{t('lines.colBarcode')}</th>
-                  <th className="px-4 py-2">رقم اللوط</th>
+                  <th className="px-4 py-2">{t('job.lotNo')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -533,7 +533,7 @@ export const ExternalJobReceipt = () => {
               </tbody>
               <tfoot className="bg-slate-50 font-bold text-slate-800 border-t border-slate-200">
                 <tr>
-                  <td colSpan={4} className="px-4 py-2 text-right">الإجمالي ({sentLines.length} توب)</td>
+                  <td colSpan={4} className="px-4 py-2 text-start">{t('job.totalRolls', { n: sentLines.length })}</td>
                   <td className="px-4 py-2 font-mono">{(job as { qty_unit?: string; is_kg_job?: boolean }).qty_unit === 'KG' || (job as { is_kg_job?: boolean }).is_kg_job || sentLines.every((l) => (l as { entry_basis?: string }).entry_basis === 'WEIGHT') ? '—' : sentLines.reduce((s, l) => s + (Number(l.sent_length_m) || 0), 0).toFixed(2)}</td>
                   <td className="px-4 py-2 font-mono">{(job as { qty_unit?: string; is_kg_job?: boolean }).qty_unit === 'KG' || (job as { is_kg_job?: boolean }).is_kg_job || sentLines.every((l) => (l as { entry_basis?: string }).entry_basis === 'WEIGHT') ? sentLines.reduce((s, l) => s + (Number(l.roll_weight_kg ?? l.sent_length_m) || 0), 0).toFixed(2) : sentLines.reduce((s, l) => s + (l.roll_weight_kg != null ? Number(l.roll_weight_kg) : 0), 0).toFixed(2)}</td>
                   <td colSpan={3} />
@@ -557,14 +557,14 @@ export const ExternalJobReceipt = () => {
             return (
             <div className="space-y-3">
               <div className="grid sm:grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-                <div><span className="text-slate-500">{t('receiptSection.sentLabel')}: </span><strong className="font-mono">{isKgR ? `${sentLengthM.toFixed(2)} كغ` : `${sentLengthM.toFixed(2)} ${t('meterAbbr')} / ${sentWeightKg.toFixed(2)} ${t('processingNew.colWeight')}`}</strong></div>
-                <div><span className="text-slate-500">{t('receiptSection.returnedLabel')}: </span><strong className="font-mono">{isKgR ? `${Number(receipt.returned_weight_kg ?? receipt.returned_length_m).toFixed(2)} كغ` : `${Number(receipt.returned_length_m).toFixed(2)} ${t('meterAbbr')}${receipt.returned_weight_kg != null ? ` / ${Number(receipt.returned_weight_kg).toFixed(2)}` : ''}`}</strong></div>
+                <div><span className="text-slate-500">{t('receiptSection.sentLabel')}: </span><strong className="font-mono">{isKgR ? `${sentLengthM.toFixed(2)} ${t('job.kg')}` : `${sentLengthM.toFixed(2)} ${t('meterAbbr')} / ${sentWeightKg.toFixed(2)} ${t('processingNew.colWeight')}`}</strong></div>
+                <div><span className="text-slate-500">{t('receiptSection.returnedLabel')}: </span><strong className="font-mono">{isKgR ? `${Number(receipt.returned_weight_kg ?? receipt.returned_length_m).toFixed(2)} ${t('job.kg')}` : `${Number(receipt.returned_length_m).toFixed(2)} ${t('meterAbbr')}${receipt.returned_weight_kg != null ? ` / ${Number(receipt.returned_weight_kg).toFixed(2)}` : ''}`}</strong></div>
                 <div><span className="text-slate-500">{t('receiptSection.destinationLabel')}: </span><strong>{receipt.destination_warehouse_name || '—'}</strong></div>
                 <div><span className="text-slate-500">{t('receiptSection.rollStatusLabel')}: </span><strong>{receipt.roll_status === 'DAMAGED' ? t('receiptSection.statusDamaged') : t('receiptSection.statusAvailable')}</strong></div>
               </div>
               {(() => {
                 const diff = sentLengthM - Number(receipt.returned_length_m) - Number(receipt.shortage_approved_length_m || 0);
-                const u = isKgR ? 'كغ' : t('meterAbbr');
+                const u = isKgR ? t('job.kg') : t('meterAbbr');
                 return diff > 0.001 ? (
                   <div className="space-y-2">
                     <p className="text-sm font-bold text-amber-700">
@@ -655,7 +655,7 @@ export const ExternalJobReceipt = () => {
                 </div>
               </div>
               <div className="space-y-1">
-                <p className="text-sm font-bold text-slate-700">التصنيف الناتج (اختياري — بمرحلة المستودع الوجهة، الافتراضي جاهز)</p>
+                <p className="text-sm font-bold text-slate-700">{t('job.resultClass')}</p>
                 <CategoryPathPicker
                   stage={warehouses.find((w) => w.id === destinationWarehouseId)?.fabric_stage === 'RAW' ? 'RAW' : 'FINISHED'}
                   value={resultPath}
@@ -715,16 +715,16 @@ export const ExternalJobReceipt = () => {
                 <h3 className="font-bold text-slate-800">{t('lines.receivedTitle')}</h3>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full text-right text-sm">
+                <table className="w-full text-start [&_th]:text-start text-sm">
                   <thead className="bg-slate-50 text-slate-500">
                     <tr>
                       <th className="px-4 py-2">{t('lines.colItem')}</th>
-                      <th className="px-4 py-2">كود الدسان</th>
-                      <th className="px-4 py-2">كود اللون</th>
+                      <th className="px-4 py-2">{t('job.dsanCode')}</th>
+                      <th className="px-4 py-2">{t('job.colorCode')}</th>
                       <th className="px-4 py-2">{t('lines.colSentColor')}</th>
                       <th className="px-4 py-2">{t('lines.colNewColor')}</th>
                       <th className="px-4 py-2">{t('lines.colLength')}</th>
-                      <th className="px-4 py-2">رقم التوب</th>
+                      <th className="px-4 py-2">{t('job.rollNo')}</th>
                       <th className="px-4 py-2">{t('lines.colBarcode')}</th>
                       <th className="px-4 py-2">{t('lines.colReceivedAt')}</th>
                     </tr>
@@ -965,7 +965,7 @@ const ReauthModal = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <div className="bg-white rounded-xl shadow-2xl max-w-md w-full border border-slate-200">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
           <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">

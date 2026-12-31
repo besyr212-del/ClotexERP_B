@@ -530,3 +530,11 @@ Object.assign(TR, { 'التفرعات': 'Alt varyantlar', 'المهام': 'Göre
   'نسبة التحويل %': 'Dönüşüm oranı %', 'متوسط أيام حتى الاعتماد': 'Onaya kadar ort. gün', 'مهام متأخرة': 'Geciken görevler', 'حسب الحالة': 'Duruma göre' });
 Object.assign(TR, { 'مشاركة…': 'Paylaş…', 'واتساب': 'WhatsApp', 'بريد إلكتروني': 'E-posta', 'تصدير Excel': 'Excel dışa aktar', 'عينة': 'Numune' });
 Object.assign(TR, { 'الصور والرسومات': 'Görseller ve çizimler', 'رسم': 'Çizim', 'صورة': 'Görsel', '+ صورة': '+ Görsel', '+ رسم/مخطط': '+ Çizim/şema', 'تعذر قراءة الصورة': 'Görsel okunamadı' });
+Object.assign(TR, {
+  'تنبيهات الأوردرات': 'Sipariş bildirimleri', 'إشعارات الحجوزات': 'Rezervasyon bildirimleri', 'تحديث': 'Yenile', 'تعذر تحميل التنبيهات': 'Bildirimler yüklenemedi',
+  'موعد التسليم خلال ثلاثة أيام': 'Teslime üç günden az kaldı', 'التسليم مستحق اليوم': 'Teslim bugün', 'تأخر موعد التسليم': 'Teslim gecikti',
+  'توفر مخزون جاهز': 'Hazır stok mevcut', 'تحديث مرحلة الأوردر': 'Sipariş aşaması güncellendi', 'كغير مقروء': 'Okunmadı yap', 'تمت القراءة': 'Okundu',
+  'لا توجد تنبيهات موجهة إليك': 'Size ait bildirim yok', 'بانتظار التوريد': 'Tedarik bekliyor', 'جاهز جزئياً': 'Kısmen hazır', 'جاهز للتسليم': 'Teslime hazır',
+  'فحص المخزون': 'Stok kontrolü', 'تخطيط الإنتاج': 'Üretim planlama', 'التسدية': 'Çözgü', 'التصميغ': 'Haşıl', 'النسج': 'Dokuma', 'الجودة': 'Kalite',
+  'استلام الخام': 'Ham kumaş teslim alma', 'التجهيز الخارجي': 'Dış terbiye', 'الجاهزية للتسليم': 'Teslime hazırlık', 'تم التسليم': 'Teslim edildi', 'مراحل متعددة': 'Birden fazla aşama',
+});

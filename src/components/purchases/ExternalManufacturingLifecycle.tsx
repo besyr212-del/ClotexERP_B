@@ -151,9 +151,9 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
     ...(!warehouseId ? [lifecycleT('lifecycle.missing.warehouse')] : []),
     ...(!paper.trim() ? [lifecycleT('lifecycle.missing.paper')] : []),
     ...(isKgJob
-      ? (rows.some(r => !(Number(r.weightKg || r.lengthM) > 0)) ? ['أدخل الوزن الفعلي المستلم (كغ) لكل رول'] : [])
+      ? (rows.some(r => !(Number(r.weightKg || r.lengthM) > 0)) ? [lifecycleT('job.actualWeightNeeded')] : [])
       : (rows.some(r => !(Number(r.lengthM) > 0)) ? [lifecycleT('lifecycle.missing.lengths')] : [])),
-    ...(enteredTotal > remainingTotal + 0.0005 ? [isKgJob ? 'مجموع الأوزان المدخلة يتجاوز المتبقي من المهمة' : lifecycleT('lifecycle.missing.exceeds')] : []),
+    ...(enteredTotal > remainingTotal + 0.0005 ? [isKgJob ? lifecycleT('job.weightsExceed') : lifecycleT('lifecycle.missing.exceeds')] : []),
     ...(rows.some(r => r.defective && !r.responsibleParty.trim()) ? [lifecycleT('lifecycle.missing.responsible')] : []),
   ];
   return <section data-external-lifecycle className="min-w-0 bg-white border rounded-xl p-4 space-y-4" dir={lifecycleI18n.dir()}>
@@ -188,8 +188,8 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
       const amt = data.job.billed_fee_amount;
       const ccy = data.job.billed_fee_currency_code || data.job.fee_currency_code || '';
       const amtTxt = amt != null ? ` (${Number(amt).toFixed(2)} ${ccy})` : '';
-      if (bs === 'POSTED') return inv ? `مفوترة ومُرحّلة — ${inv}${amtTxt}` : `${lifecycleT('lifecycle.posted')}${amtTxt}`;
-      if (bs === 'INVOICED_DRAFT') return inv ? `مسودة فاتورة — ${inv}${amtTxt}` : `مسودة فاتورة${amtTxt}`;
+      if (bs === 'POSTED') return inv ? `${lifecycleT('job.invoicedPosted', { no: inv })}${amtTxt}` : `${lifecycleT('lifecycle.posted')}${amtTxt}`;
+      if (bs === 'INVOICED_DRAFT') return inv ? `${lifecycleT('job.invoiceDraftNo', { no: inv })}${amtTxt}` : `${lifecycleT('job.invoiceDraft')}${amtTxt}`;
       if (bs === 'PRICED_PENDING') return `${lifecycleT('lifecycle.pricedPending')}${amtTxt}`;
       return data.job.fee_posted_at ? lifecycleT('lifecycle.posted') : data.job.fee_amount !== null ? lifecycleT('lifecycle.pricedPending') : lifecycleT('lifecycle.unpriced');
     })()}</p>
@@ -213,15 +213,15 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
     <nav aria-label={lifecycleT('workflow.label')} className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">{([
       ['overview',lifecycleT('workflow.overview')],...(receiving&&canReceive&&open&&!data.job.inventory_completed_at?[['receive',lifecycleT('workflow.receive')]]:[]),['quality',lifecycleT('workflow.quality')],...(canManage?[['settlements',lifecycleT('workflow.settlements')]]:[]),['pricing',lifecycleT('workflow.pricing')]
     ] as Array<[typeof tab,string]>).map(([id,label])=><button key={id} data-external-tab={id} aria-current={tab===id?'page':undefined} className={`rounded-lg border px-3 py-2 text-sm font-bold ${tab===id?'bg-indigo-600 text-white':'bg-white text-slate-700'}`} onClick={()=>setTab(id)}>{label}</button>)}</nav>
-    {canReceive&&data.batches.length>0&&<Link data-testid="resend-to-supplier" className="inline-block rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-800" to={`/purchases/external-jobs/processing/new?previousJobId=${jobId}&rework=1`}>إعادة إرسال أتواب لنفس المصبغة (إعادة تحضير / تبديل)</Link>}
+    {canReceive&&data.batches.length>0&&<Link data-testid="resend-to-supplier" className="inline-block rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-800" to={`/purchases/external-jobs/processing/new?previousJobId=${jobId}&rework=1`}>{lifecycleT('job.resend')}</Link>}
     {tab !== 'pricing' ? <>
       {tab==='overview'&&<>
-      <div className="overflow-auto"><table className="w-full text-sm"><thead><tr>{(isKgJob
-        ? [lifecycleT('lifecycle.itemColumn'), lifecycleT('lifecycle.rollColumn'), 'المرسل (كغ)', 'المستلم (كغ)', 'المتبقي (كغ)', 'النقص المعتمد (كغ)']
+      <div className="overflow-auto"><table className="w-full text-sm [&_th]:text-start"><thead><tr>{(isKgJob
+        ? [lifecycleT('lifecycle.itemColumn'), lifecycleT('lifecycle.rollColumn'), lifecycleT('job.sentKg'), lifecycleT('job.receivedKg'), lifecycleT('job.remainingKg'), lifecycleT('job.shortageKg')]
         : [lifecycleT('lifecycle.itemColumn'), lifecycleT('lifecycle.rollColumn'), lifecycleT('lifecycle.sentColumn'), lifecycleT('lifecycle.receivedColumn'), lifecycleT('lifecycle.remainingColumn'), lifecycleT('lifecycle.shortageColumn')]).map(h => <th key={h}>{h}</th>)}</tr></thead>
         <tbody>{data.lines.map(l => {
           const lineIsKg = isKgJob || (l as { entry_basis?: string; sent_entry_basis?: string }).entry_basis === 'WEIGHT' || (l as { sent_entry_basis?: string }).sent_entry_basis === 'WEIGHT';
-          return <tr key={l.id}><td>{l.item_name} / {l.internal_code}<p className="text-xs text-indigo-700">{l.customer_order_no ? `${l.customer_order_no} / ${l.customer_order_line_no ?? ''}` : lifecycleT('traceability.stock')}</p></td><td>{l.color_name} / {l.roll_no} / {l.sent_barcode}</td><td>{lineIsKg ? `${l.sent_weight_display ?? l.sent_length_m} كغ` : `${l.sent_length_m} / ${l.sent_weight_display ?? lifecycleT('lifecycle.unknown')}`}</td><td>{legacyAggregate ? lifecycleT('lifecycle.legacyUnallocated') : l.returned_m}</td><td>{legacyAggregate ? lifecycleT('lifecycle.legacyUnallocated') : remaining(l).toFixed(3)}</td><td>{legacyAggregate ? lifecycleT('lifecycle.legacyUnallocated') : l.shortage_m}</td></tr>;
+          return <tr key={l.id}><td>{l.item_name} / {l.internal_code}<p className="text-xs text-indigo-700">{l.customer_order_no ? `${l.customer_order_no} / ${l.customer_order_line_no ?? ''}` : lifecycleT('traceability.stock')}</p></td><td>{l.color_name} / {l.roll_no} / {l.sent_barcode}</td><td>{lineIsKg ? `${l.sent_weight_display ?? l.sent_length_m} ${lifecycleT('job.kg')}` : `${l.sent_length_m} / ${l.sent_weight_display ?? lifecycleT('lifecycle.unknown')}`}</td><td>{legacyAggregate ? lifecycleT('lifecycle.legacyUnallocated') : l.returned_m}</td><td>{legacyAggregate ? lifecycleT('lifecycle.legacyUnallocated') : remaining(l).toFixed(3)}</td><td>{legacyAggregate ? lifecycleT('lifecycle.legacyUnallocated') : l.shortage_m}</td></tr>;
         })}</tbody></table></div>
       <h4 className="font-bold">{lifecycleT('lifecycle.servicesTitle')}</h4>
       {data.services.map((s) => {
@@ -248,16 +248,16 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
       {tab==='receive'&&receiving && canReceive && open && <fieldset disabled={busy} className="space-y-3 border rounded-xl p-4 bg-slate-50">
         <legend className="font-bold px-1">{lifecycleT('lifecycle.receiptLegend')}</legend>
         <div className="grid grid-cols-3 gap-2 rounded-lg border bg-white p-3 text-center text-sm">
-          <div><div className="text-xs text-slate-500">{isKgJob ? 'إجمالي المرسل (كغ)' : lifecycleT('lifecycle.totalSent')}</div><b>{(sent + excess).toFixed(3)}</b></div>
-          <div><div className="text-xs text-slate-500">{isKgJob ? 'إجمالي المستلم (كغ)' : lifecycleT('lifecycle.totalReceived')}</div><b>{received.toFixed(3)}</b></div>
-          <div><div className="text-xs text-slate-500">{isKgJob ? 'المتبقي (كغ)' : lifecycleT('lifecycle.totalRemaining')}</div><b className={remainingTotal > 0 ? 'text-amber-700' : 'text-emerald-700'}>{remainingTotal.toFixed(3)}</b></div>
+          <div><div className="text-xs text-slate-500">{isKgJob ? lifecycleT('job.totalSentKg') : lifecycleT('lifecycle.totalSent')}</div><b>{(sent + excess).toFixed(3)}</b></div>
+          <div><div className="text-xs text-slate-500">{isKgJob ? lifecycleT('job.totalReceivedKg') : lifecycleT('lifecycle.totalReceived')}</div><b>{received.toFixed(3)}</b></div>
+          <div><div className="text-xs text-slate-500">{isKgJob ? lifecycleT('job.remainingKg') : lifecycleT('lifecycle.totalRemaining')}</div><b className={remainingTotal > 0 ? 'text-amber-700' : 'text-emerald-700'}>{remainingTotal.toFixed(3)}</b></div>
         </div>
         {receiveStep === 1 ? <>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <label className="text-sm">{lifecycleT('lifecycle.warehouse')}<select aria-label={lifecycleT('lifecycle.warehouse')} className={inputClass} value={warehouseId} onChange={e => setWarehouseId(e.target.value)}><option value="">{lifecycleT('lifecycle.chooseWarehouse')}</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
             <label className="text-sm">{lifecycleT('lifecycle.location')}<select aria-label={lifecycleT('lifecycle.location')} className={inputClass} value={locationId} onChange={e => setLocationId(e.target.value)}><option value="">{lifecycleT('lifecycle.noLocation')}</option>{locations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
             <label className="text-sm">{lifecycleT('lifecycle.dyePaper')}<input aria-label={lifecycleT('lifecycle.dyePaper')} className={inputClass} required value={paper} onChange={e => setPaper(e.target.value)}/></label>
-            <label className="text-sm">تاريخ الحركة<input type="date" className={inputClass} value={movementDate} max={todayYmd()} onChange={e => setMovementDate(e.target.value)}/></label>
+            <label className="text-sm">{lifecycleT('job.movementDate')}<input type="date" className={inputClass} value={movementDate} max={todayYmd()} onChange={e => setMovementDate(e.target.value)}/></label>
           </div>
           <button type="button" disabled={!warehouseId || !paper.trim()} onClick={() => { setRows(r => (r.length === 1 && !r[0].lengthM ? [blank(jobDefaults)] : r)); setReceiveStep(2); }} className="bg-indigo-700 text-white px-4 py-2 rounded font-bold disabled:opacity-40">{lifecycleT('lifecycle.continueToRolls')}</button>
           {(!warehouseId || !paper.trim()) && <p className="text-xs text-amber-700">{lifecycleT('lifecycle.step1Hint')}</p>}
@@ -271,18 +271,18 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
             <table className="w-full text-xs">
               <thead className="bg-slate-100 text-slate-600">
                 <tr>
-                  {itemChoices.length > 1 && <th className="p-2 text-right min-w-[160px]">{lifecycleT('lifecycle.itemColumnShort')}</th>}
-                  {targetChoices.length > 1 && <th className="p-2 text-right min-w-[160px]">{lifecycleT('lifecycle.targetColumn')}</th>}
-                  <th className="p-2 text-right min-w-[170px]">تصنيف الجاهز الناتج</th>
-                  <th className="p-2 text-right">{lifecycleT('lifecycle.actualMeters')}</th>
-                  <th className="p-2 text-right">{lifecycleT('lifecycle.actualWeight')}</th>
-                  <th className="p-2 text-right">{lifecycleT('lifecycle.newBarcode')}</th>
-                  <th className="p-2 text-right">اللوط</th>
-                  <th className="p-2 text-right">{lifecycleT('lifecycle.width')}</th>
-                  <th className="p-2 text-right">{lifecycleT('lifecycle.gsm')}</th>
-                  <th className="p-2 text-right min-w-[140px]">{lifecycleT('lifecycle.returnedColor')}</th>
-                  <th className="p-2 text-right">{lifecycleT('lifecycle.defectiveCheck')}</th>
-                  <th className="p-2 text-right min-w-[160px]">{lifecycleT('lifecycle.lineNotes')}</th>
+                  {itemChoices.length > 1 && <th className="p-2 text-start min-w-[160px]">{lifecycleT('lifecycle.itemColumnShort')}</th>}
+                  {targetChoices.length > 1 && <th className="p-2 text-start min-w-[160px]">{lifecycleT('lifecycle.targetColumn')}</th>}
+                  <th className="p-2 text-start min-w-[170px]">{lifecycleT('job.finishedClass')}</th>
+                  <th className="p-2 text-start">{lifecycleT('lifecycle.actualMeters')}</th>
+                  <th className="p-2 text-start">{lifecycleT('lifecycle.actualWeight')}</th>
+                  <th className="p-2 text-start">{lifecycleT('lifecycle.newBarcode')}</th>
+                  <th className="p-2 text-start">{lifecycleT('job.lot')}</th>
+                  <th className="p-2 text-start">{lifecycleT('lifecycle.width')}</th>
+                  <th className="p-2 text-start">{lifecycleT('lifecycle.gsm')}</th>
+                  <th className="p-2 text-start min-w-[140px]">{lifecycleT('lifecycle.returnedColor')}</th>
+                  <th className="p-2 text-start">{lifecycleT('lifecycle.defectiveCheck')}</th>
+                  <th className="p-2 text-start min-w-[160px]">{lifecycleT('lifecycle.lineNotes')}</th>
                   <th className="p-2"></th>
                 </tr>
               </thead>
@@ -292,11 +292,11 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
                     <tr className="border-t align-top">
                       {itemChoices.length > 1 && <td className="p-2"><select aria-label={lifecycleT('lifecycle.itemColumnShort')} className={inputClass} value={r.itemId} onChange={e => patch(i, { itemId: e.target.value })}><option value="">{lifecycleT('lifecycle.chooseItem')}</option>{itemChoices.map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select></td>}
                       {targetChoices.length > 1 && <td className="p-2"><select aria-label={lifecycleT('lifecycle.targetColumn')} className={inputClass} value={r.targetKey} onChange={e => patch(i, { targetKey: e.target.value })}><option value="">{lifecycleT('lifecycle.targetAuto')}</option>{targetChoices.map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select></td>}
-                      <td className="p-2"><select aria-label="تصنيف الجاهز الناتج" className={inputClass} value={r.resultItemId} onChange={e => patch(i, { resultItemId: e.target.value })}><option value="">نفس خامة الإرسال</option>{finishedItems.map(it => <option key={it.id} value={it.id}>{it.name} / {it.supplier_code || it.internal_code}</option>)}</select></td>
+                      <td className="p-2"><select aria-label={lifecycleT('job.finishedClass')} className={inputClass} value={r.resultItemId} onChange={e => patch(i, { resultItemId: e.target.value })}><option value="">{lifecycleT('job.sameFabric')}</option>{finishedItems.map(it => <option key={it.id} value={it.id}>{it.name} / {it.supplier_code || it.internal_code}</option>)}</select></td>
                       <td className="p-2"><input aria-label={lifecycleT('lifecycle.actualMeters')} className={inputClass} type="number" min="0" step="0.001" value={r.lengthM} onChange={e=>patch(i,{lengthM:e.target.value})}/></td>
                       <td className="p-2"><input aria-label={lifecycleT('lifecycle.actualWeight')} className={inputClass} type="number" min="0" step="0.001" value={r.weightKg} onChange={e=>patch(i,{weightKg:e.target.value})}/></td>
                       <td className="p-2"><input aria-label={lifecycleT('lifecycle.newBarcode')} className={inputClass} value={r.barcode} onChange={e=>patch(i,{barcode:e.target.value})}/></td>
-                      <td className="p-2"><input aria-label="اللوط" className={inputClass} value={r.lotNo} onChange={e=>patch(i,{lotNo:e.target.value})}/></td>
+                      <td className="p-2"><input aria-label={lifecycleT('job.lot')} className={inputClass} value={r.lotNo} onChange={e=>patch(i,{lotNo:e.target.value})}/></td>
                       <td className="p-2"><input aria-label={lifecycleT('lifecycle.width')} className={inputClass} type="number" min="0" step="0.001" value={r.widthCm} onChange={e=>patch(i,{widthCm:e.target.value})}/></td>
                       <td className="p-2"><input aria-label={lifecycleT('lifecycle.gsm')} className={inputClass} type="number" min="0" step="0.001" value={r.gsm} onChange={e=>patch(i,{gsm:e.target.value})}/></td>
                       <td className="p-2 space-y-1">
@@ -309,10 +309,10 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
                     </tr>
                     {(data.services.length > 1 || extraSel.length > 0) && <tr className="bg-slate-50 border-t">
                       <td className="p-2 text-[11px]" colSpan={11}>
-                        <b>الخدمات المنفذة على هذا التوب:</b>{' '}
+                        <b>{lifecycleT('job.rollServices')}</b>{' '}
                         {data.services.map(s => <label key={s.id} className="me-3 inline-flex items-center gap-1"><input type="checkbox" checked={(r.serviceIds ?? completed).includes(s.id)} onChange={e => { const base = r.serviceIds ?? completed; patch(i, { serviceIds: e.target.checked ? [...new Set([...base, s.id])] : base.filter(x => x !== s.id) }); }} />{s.name}</label>)}
-                        {extraSel.map(e => <label key={e.serviceId} className="me-3 inline-flex items-center gap-1 text-amber-800"><input type="checkbox" checked={r.extraServiceIds.includes(e.serviceId)} onChange={ev => patch(i, { extraServiceIds: ev.target.checked ? [...r.extraServiceIds, e.serviceId] : r.extraServiceIds.filter(x => x !== e.serviceId) })} />{supplierSvcs.find(x => x.service_id === e.serviceId)?.name} (إضافية)</label>)}
-                        {r.serviceIds === null && <span className="text-slate-500">(يرث خدمات الدفعة المحددة أدناه)</span>}
+                        {extraSel.map(e => <label key={e.serviceId} className="me-3 inline-flex items-center gap-1 text-amber-800"><input type="checkbox" checked={r.extraServiceIds.includes(e.serviceId)} onChange={ev => patch(i, { extraServiceIds: ev.target.checked ? [...r.extraServiceIds, e.serviceId] : r.extraServiceIds.filter(x => x !== e.serviceId) })} />{supplierSvcs.find(x => x.service_id === e.serviceId)?.name}{' '}{lifecycleT('job.extraTag')}</label>)}
+                        {r.serviceIds === null && <span className="text-slate-500">{lifecycleT('job.inheritsServices')}</span>}
                       </td>
                     </tr>}
                     {r.defective && (
@@ -336,7 +336,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
               </tbody>
               <tfoot>
                 <tr className="border-t bg-slate-100 font-bold">
-                  <td className="p-2" colSpan={(itemChoices.length > 1 ? 1 : 0) + (targetChoices.length > 1 ? 1 : 0) + 1}>{lifecycleT('lifecycle.reviewPrefix')}{rows.length}{lifecycleT('lifecycle.rollsSuffix')}{enteredTotal.toFixed(3)}{isKgJob ? ' كغ' : lifecycleT('lifecycle.metersSeparator')}</td>
+                  <td className="p-2" colSpan={(itemChoices.length > 1 ? 1 : 0) + (targetChoices.length > 1 ? 1 : 0) + 1}>{lifecycleT('lifecycle.reviewPrefix')}{rows.length}{lifecycleT('lifecycle.rollsSuffix')}{enteredTotal.toFixed(3)}{isKgJob ? ` ${lifecycleT('job.kg')}` : lifecycleT('lifecycle.metersSeparator')}</td>
                   <td className="p-2">{rows.reduce((n,r)=>n+Number(r.weightKg||0),0).toFixed(3)}{lifecycleT('lifecycle.weightNote')}</td>
                   <td colSpan={7}></td>
                 </tr>
@@ -350,10 +350,10 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
             const candidates = supplierSvcs.filter(x => !jobSvcIds.has(x.service_id));
             if (!candidates.length) return null;
             return <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
-              <p className="font-bold mb-1">خدمة إضافية منفذة (من خدمات المورد المعتمدة) — تُوثَّق كاختلاف عن الإرسالية الأصلية</p>
+              <p className="font-bold mb-1">{lifecycleT('job.extraService')}</p>
               {candidates.map(c => { const sel = extraSel.find(e => e.serviceId === c.service_id); return <div key={c.service_id} className="flex flex-wrap items-center gap-2 py-0.5">
                 <label className="inline-flex items-center gap-1"><input type="checkbox" checked={!!sel} onChange={e => setExtraSel(a => e.target.checked ? [...a, { serviceId: c.service_id, reason: '' }] : a.filter(x => x.serviceId !== c.service_id))} />{c.name}</label>
-                {sel && <input placeholder="سبب الخدمة الإضافية (مطلوب)" className="border rounded p-1 text-xs flex-1 min-w-[200px]" value={sel.reason} onChange={e => setExtraSel(a => a.map(x => x.serviceId === c.service_id ? { ...x, reason: e.target.value } : x))} />}
+                {sel && <input placeholder={lifecycleT('job.extraServiceReason')} className="border rounded p-1 text-xs flex-1 min-w-[200px]" value={sel.reason} onChange={e => setExtraSel(a => a.map(x => x.serviceId === c.service_id ? { ...x, reason: e.target.value } : x))} />}
               </div>; })}
             </div>;
           })()}
@@ -376,21 +376,21 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
         </>}
       </fieldset>}
       {(tab==='overview'||tab==='quality')&&data.batches.map(b=><details key={b.id} open><summary>{lifecycleT('lifecycle.batchPrefix')}{b.dye_paper_no} — {fmtDateTime(new Date(b.received_at))}</summary><button type="button" className="my-2 rounded-lg border px-3 py-2 text-sm font-bold text-indigo-700" onClick={()=>{if(!openDocumentPrintWindow(renderExternalManufacturingBatch(data,b),`${data.job.job_no} — ${b.dye_paper_no}`))setError(lifecycleT('workflow.popupBlocked'));}}>{lifecycleT('workflow.printBatch')}</button>{b.slip && <Link data-testid="batch-edit-slip" className="mx-2 inline-block rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-800" to={`/inventory/intake-dispatch-slips?slip=${b.slip.id}&edit=1&job=${jobId}`}>{lifecycleT('lifecycle.editSlip', { no: b.slip.slip_no })}</Link>}<p>{b.notes}</p><p>{lifecycleT('lifecycle.servicesPrefix')}{b.service_ids.map(id=>data.services.find(s=>s.id===id)?.name??id).join(lifecycleT('lifecycle.separator'))}</p>{b.attachments.map(url=><a className="block text-indigo-600" key={url} href={url} target="_blank" rel="noopener noreferrer">{lifecycleT('lifecycle.attachment')}</a>)}
-        {b.lines.map(l=><div key={l.id} className="border p-2"><p>{l.original_barcode} ← {l.barcode} — {isKgJob ? `${l.weight_kg ?? l.length_m} كغ — ` : `${l.length_m}${lifecycleT('lifecycle.meterWeightSeparator')}${l.weight_kg??lifecycleT('lifecycle.unknown')}${lifecycleT('lifecycle.kgSeparator')}`}{lifecycleT(`lifecycle.rollStatus.${l.status}`, { defaultValue: l.status })}</p><p>{l.defect_reason ? lifecycleT(`lifecycle.defect.${l.defect_reason}`) : ''} {l.responsible_party} {l.notes} {l.resolution ? lifecycleT(`lifecycle.decision.${l.resolution}`) : ''} {l.resolution_notes}</p>
+        {b.lines.map(l=><div key={l.id} className="border p-2"><p>{l.original_barcode} ← {l.barcode} — {isKgJob ? `${l.weight_kg ?? l.length_m} ${lifecycleT('job.kg')} — ` : `${l.length_m}${lifecycleT('lifecycle.meterWeightSeparator')}${l.weight_kg??lifecycleT('lifecycle.unknown')}${lifecycleT('lifecycle.kgSeparator')}`}{lifecycleT(`lifecycle.rollStatus.${l.status}`, { defaultValue: l.status })}</p><p>{l.defect_reason ? lifecycleT(`lifecycle.defect.${l.defect_reason}`) : ''} {l.responsible_party} {l.notes} {l.resolution ? lifecycleT(`lifecycle.decision.${l.resolution}`) : ''} {l.resolution_notes}</p>
           {tab==='quality'&&l.defective&&!l.resolution&&canManage&&<div>{(['ACCEPT','REWORK','WRITE_OFF'] as const).map((decision,i)=><button key={decision} className="border rounded p-2 ml-2" disabled={busy} onClick={()=>{ const note=window.prompt(lifecycleT('lifecycle.decisionNotes')); if(note?.trim())void run(()=>manufacturingAction(jobId,'resolve-defect',{returnLineId:l.id,decision,notes:note.trim()}),lifecycleT('lifecycle.decisionSaved')); }}>{[lifecycleT('lifecycle.accept'),lifecycleT('lifecycle.rework'),lifecycleT('lifecycle.writeOff')][i]}</button>)}</div>}
           {l.resolution==='REWORK'&&canReceive&&<Link className="text-indigo-700" to={`/purchases/external-jobs/processing/new?previousJobId=${jobId}${manufacturingOrigin?'&from=manufacturing':''}`}>{lifecycleT('lifecycle.createRework')}</Link>}
         </div>)}</details>)}
       {tab==='quality'&&!data.batches.length&&<p className="rounded bg-slate-50 p-4 text-slate-500">{lifecycleT('workflow.noBatches')}</p>}
-      {tab==='settlements'&&<><h4>{lifecycleT('lifecycle.settlements')}</h4>{data.settlements.map(s=><p key={s.id}>{s.reason_category?lifecycleT(`lifecycle.reasonCat.${s.reason_category}`):s.kind==='EXCESS'?lifecycleT('lifecycle.approvedExcess'):lifecycleT('lifecycle.approvedShortage')} — {s.amount_m}{isKgJob ? ' كغ — ' : lifecycleT('lifecycle.metersSeparator')}{s.reason} — {fmtDateTime(new Date(s.approved_at))}</p>)}</>}
+      {tab==='settlements'&&<><h4>{lifecycleT('lifecycle.settlements')}</h4>{data.settlements.map(s=><p key={s.id}>{s.reason_category?lifecycleT(`lifecycle.reasonCat.${s.reason_category}`):s.kind==='EXCESS'?lifecycleT('lifecycle.approvedExcess'):lifecycleT('lifecycle.approvedShortage')} — {s.amount_m}{isKgJob ? ` ${lifecycleT('job.kg')} — ` : lifecycleT('lifecycle.metersSeparator')}{s.reason} — {fmtDateTime(new Date(s.approved_at))}</p>)}</>}
       {tab==='settlements'&&canManage&&open&&<fieldset disabled={busy} className="border p-3 space-y-3"><legend>{lifecycleT('lifecycle.settlementLegend')}</legend>
         <div className="grid grid-cols-2 gap-2 rounded-lg border bg-white p-3 text-center text-sm sm:grid-cols-4">
-          <div><div className="text-xs text-slate-500">{isKgJob ? 'إجمالي المرسل (كغ)' : lifecycleT('lifecycle.totalSent')}</div><b>{sent.toFixed(3)}</b></div>
-          <div><div className="text-xs text-slate-500">{isKgJob ? 'إجمالي المستلم (كغ)' : lifecycleT('lifecycle.totalReceived')}</div><b>{received.toFixed(3)}</b></div>
+          <div><div className="text-xs text-slate-500">{isKgJob ? lifecycleT('job.totalSentKg') : lifecycleT('lifecycle.totalSent')}</div><b>{sent.toFixed(3)}</b></div>
+          <div><div className="text-xs text-slate-500">{isKgJob ? lifecycleT('job.totalReceivedKg') : lifecycleT('lifecycle.totalReceived')}</div><b>{received.toFixed(3)}</b></div>
           <div>
             <div className="text-xs text-slate-500">
               {excess > 0 && shortage <= 0
-                ? (isKgJob ? 'زيادة معتمدة (كغ)' : 'زيادة معتمدة (م)')
-                : (isKgJob ? 'المسوّى (كغ)' : lifecycleT('lifecycle.totalSettled'))}
+                ? (isKgJob ? lifecycleT('job.excessKg') : lifecycleT('job.excessM'))
+                : (isKgJob ? lifecycleT('job.settledKg') : lifecycleT('lifecycle.totalSettled'))}
             </div>
             <b className={excess > 0 && shortage <= 0 ? 'text-emerald-700' : undefined}>
               {excess > 0 && shortage <= 0
@@ -400,7 +400,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
                   : shortage.toFixed(3)}
             </b>
           </div>
-          <div><div className="text-xs text-slate-500">{isKgJob ? 'المتبقي (كغ)' : lifecycleT('lifecycle.totalRemaining')}</div><b className={remainingTotal > 0 ? 'text-amber-700' : 'text-emerald-700'}>{remainingTotal.toFixed(3)}</b></div>
+          <div><div className="text-xs text-slate-500">{isKgJob ? lifecycleT('job.remainingKg') : lifecycleT('lifecycle.totalRemaining')}</div><b className={remainingTotal > 0 ? 'text-amber-700' : 'text-emerald-700'}>{remainingTotal.toFixed(3)}</b></div>
         </div>
         {(() => {
           const excessMaterialOptions = [...new Map(
@@ -418,12 +418,12 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
             </select>
             {needsExcessMaterial && (
               <select
-                aria-label="اختر الخامة للزيادة"
+                aria-label={lifecycleT('job.excessFabric')}
                 className={inputClass}
                 value={settlement.sourceLineId}
                 onChange={e => setSettlement({ ...settlement, sourceLineId: e.target.value })}
               >
-                <option value="">اختر الخامة لتسجيل الزيادة (مطلوب)...</option>
+                <option value="">{lifecycleT('job.excessFabricRequired')}</option>
                 {excessMaterialOptions.map((opt) => (
                   <option key={opt.sourceLineId} value={opt.sourceLineId}>{opt.label}</option>
                 ))}
@@ -435,7 +435,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
             </div>
             <input placeholder={lifecycleT('lifecycle.settlementReason')} className={inputClass} value={settlement.reason} onChange={e=>setSettlement({...settlement,reason:e.target.value})}/>
             {Number(settlement.amountM)>0&&settlement.category!=='EXCESS'&&<p className="text-xs text-slate-600">{lifecycleT('lifecycle.remainingAfter')}{Math.max(0,remainingTotal-Number(settlement.amountM)).toFixed(3)}</p>}
-            {!data.job.inventory_completed_at && <p role="status" className="rounded border border-amber-200 bg-amber-50 p-2 text-xs font-bold text-amber-900">قبل اعتماد تسوية الفروقات، اضغط أولاً على زر «انتهت مخزونياً — تسليم للمحاسب» لإغلاق مرحلة الاستلام المخزني.</p>}
+            {!data.job.inventory_completed_at && <p role="status" className="rounded border border-amber-200 bg-amber-50 p-2 text-xs font-bold text-amber-900">{lifecycleT('job.closeStockFirst')}</p>}
             <button disabled={!data.job.inventory_completed_at||!(Number(settlement.amountM)>0)||!settlement.reason.trim()||(needsExcessMaterial && !settlement.sourceLineId)||(settlement.category!=='EXCESS'&&Number(settlement.amountM)>remainingTotal+0.0005)} onClick={()=>run(async()=>{await manufacturingAction(jobId,'settlements',{reasonCategory:settlement.category,reason:settlement.reason,amountM:Number(settlement.amountM),...(settlement.sourceLineId ? { sourceLineId: settlement.sourceLineId } : {})});setSettlement({amountM:'',reason:'',category:'SHORTAGE',sourceLineId:''});},lifecycleT('lifecycle.settlementSaved'))}>{lifecycleT('lifecycle.approveSettlement')}</button><button className="mr-4" onClick={()=>run(()=>manufacturingAction(jobId,'close',{}),lifecycleT('lifecycle.closedSuccess'))}>{lifecycleT('lifecycle.close')}</button>
           </>;
         })()}
@@ -443,29 +443,29 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
     </> : <div className="space-y-3" data-testid="unified-pricing-summary">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm">
         <div>
-          <p className="font-bold text-indigo-900">مركز فواتير وتسعير المصنعية الخارجية الموحّد (XI...)</p>
-          <p className="text-xs text-indigo-700">تُدار حالة الأجرة والاعتماد والترحيل ورسملة التكلفة حصراً عبر مركز الفوترة الموحد لضمان عدم تكرار الفوترة.</p>
+          <p className="font-bold text-indigo-900">{lifecycleT('job.billingCenter')}</p>
+          <p className="text-xs text-indigo-700">{lifecycleT('job.billingCenterHint')}</p>
         </div>
         <Link to="/purchases/external-billing" data-testid="open-external-billing-center" className="rounded-lg bg-indigo-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-800">
-          {data.job.billed_invoice_no ? `عرض الفاتورة (${data.job.billed_invoice_no})` : 'الانتقال لمركز الفوترة والتسعير ←'}
+          {data.job.billed_invoice_no ? lifecycleT('job.viewInvoice', { no: data.job.billed_invoice_no }) : lifecycleT('job.goBilling')}
         </Link>
       </div>
 
       <div className="grid sm:grid-cols-4 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
         <div>
-          <span className="block text-xs text-slate-500">حالة الأجرة الموحدة</span>
+          <span className="block text-xs text-slate-500">{lifecycleT('job.feeStatus')}</span>
           <strong className={data.job.billing_status === 'POSTED' ? 'text-emerald-700' : data.job.billing_status === 'PRICED_PENDING' || data.job.billing_status === 'INVOICED_DRAFT' ? 'text-amber-700' : 'text-slate-700'}>
             {data.job.billing_status === 'POSTED'
-              ? 'مُرحّلة'
+              ? lifecycleT('job.posted')
               : data.job.billing_status === 'INVOICED_DRAFT'
-                ? 'مسودة فاتورة'
+                ? lifecycleT('job.invoiceDraft')
                 : data.job.billing_status === 'PRICED_PENDING'
-                  ? 'مسعّرة بانتظار الفوترة'
-                  : 'لم تُسعّر بعد'}
+                  ? lifecycleT('job.pricedWaiting')
+                  : lifecycleT('job.notPriced')}
           </strong>
         </div>
         <div>
-          <span className="block text-xs text-slate-500">إجمالي الأجرة المعتمدة</span>
+          <span className="block text-xs text-slate-500">{lifecycleT('job.approvedFee')}</span>
           <strong className="font-mono">
             {data.job.billed_fee_amount != null
               ? `${Number(data.job.billed_fee_amount).toFixed(2)} ${data.job.billed_fee_currency_code || data.job.fee_currency_code || ''}`
@@ -473,38 +473,38 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
           </strong>
         </div>
         <div>
-          <span className="block text-xs text-slate-500">رقم فاتورة الخدمة</span>
+          <span className="block text-xs text-slate-500">{lifecycleT('job.serviceInvoiceNo')}</span>
           <strong className="font-mono">{data.job.billed_invoice_no || '—'}</strong>
         </div>
         <div>
-          <span className="block text-xs text-slate-500">تاريخ الترحيل</span>
+          <span className="block text-xs text-slate-500">{lifecycleT('job.postedAt')}</span>
           <strong className="font-mono">{data.job.billed_fee_posted_at ? fmtDateTime(new Date(data.job.billed_fee_posted_at)) : '—'}</strong>
         </div>
       </div>
 
       {(data.billingLines?.length ?? 0) > 0 ? (
         <div className="overflow-x-auto rounded-lg border border-slate-200">
-          <table className="w-full text-xs text-right">
+          <table className="w-full text-xs text-start [&_th]:text-start">
             <thead className="bg-slate-100 text-slate-700">
               <tr>
-                <th className="px-3 py-2">الخدمة</th>
-                <th className="px-3 py-2">الوحدة</th>
-                <th className="px-3 py-2">الكمية المعتمدة</th>
-                <th className="px-3 py-2">سعر الوحدة</th>
-                <th className="px-3 py-2">الإجمالي</th>
-                <th className="px-3 py-2">الحالة</th>
-                <th className="px-3 py-2">الفاتورة</th>
+                <th className="px-3 py-2">{lifecycleT('job.service')}</th>
+                <th className="px-3 py-2">{lifecycleT('job.unit')}</th>
+                <th className="px-3 py-2">{lifecycleT('job.approvedQty')}</th>
+                <th className="px-3 py-2">{lifecycleT('job.unitPrice')}</th>
+                <th className="px-3 py-2">{lifecycleT('job.total')}</th>
+                <th className="px-3 py-2">{lifecycleT('job.status')}</th>
+                <th className="px-3 py-2">{lifecycleT('job.invoice')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
               {(data.billingLines ?? []).map((bl) => (
                 <tr key={bl.id}>
                   <td className="px-3 py-2 font-bold text-slate-800">{bl.service_name}</td>
-                  <td className="px-3 py-2">{bl.pricing_unit === 'KG' ? 'كغ' : bl.pricing_unit === 'METER' ? 'م' : bl.pricing_unit === 'ROLL' ? 'توب' : 'مقطوع'}</td>
+                  <td className="px-3 py-2">{bl.pricing_unit === 'KG' ? lifecycleT('job.kg') : bl.pricing_unit === 'METER' ? lifecycleT('job.m') : bl.pricing_unit === 'ROLL' ? lifecycleT('job.roll') : lifecycleT('job.fixed')}</td>
                   <td className="px-3 py-2 font-mono">{bl.accepted_qty ?? bl.received_qty ?? '—'}</td>
                   <td className="px-3 py-2 font-mono">{bl.unit_price != null ? `${Number(bl.unit_price).toFixed(4)} ${bl.currency_code || ''}` : '—'}</td>
                   <td className="px-3 py-2 font-mono font-bold">{bl.total != null ? `${Number(bl.total).toFixed(2)} ${bl.currency_code || ''}` : '—'}</td>
-                  <td className="px-3 py-2">{bl.invoice_status === 'POSTED' ? 'مُرحّلة' : bl.status === 'INVOICED' ? 'مفوترة' : bl.status === 'PRICED' ? 'مسعّرة' : 'بانتظار التسعير'}</td>
+                  <td className="px-3 py-2">{bl.invoice_status === 'POSTED' ? lifecycleT('job.posted') : bl.status === 'INVOICED' ? lifecycleT('job.invoiced') : bl.status === 'PRICED' ? lifecycleT('job.priced') : lifecycleT('job.waitingPrice')}</td>
                   <td className="px-3 py-2 font-mono">{bl.invoice_no || '—'}</td>
                 </tr>
               ))}
@@ -513,7 +513,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
         </div>
       ) : (
         <p className="rounded-lg border border-dashed border-slate-300 bg-white p-3 text-xs text-slate-500">
-          لا توجد بنود مفوترة بعد في مركز الفوترة الموحد. اضغط على زر «الانتقال لمركز الفوترة والتسعير» أعلاه لتسعير وترحيل أجرة هذه المهمة.
+          {lifecycleT('job.noBilling')}
         </p>
       )}
 
