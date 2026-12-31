@@ -90,9 +90,6 @@ export async function fetchExtendedDashboardSummary(
       currency_code: r.currency_code,
       total: r.total,
     }));
-  } else {
-    delete row.cashboxes_count;
-    delete row.vouchers_count;
   }
   Object.assign(row, await fetchHrTodaySummary(companyId));
   return row;

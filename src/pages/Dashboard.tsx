@@ -293,17 +293,18 @@ export const Dashboard = () => {
   );
   const widgetAllowed = (id: string) => {
     const w = WIDGET_BY_ID.get(id);
+    if (w?.field) return summary?.[w.field] !== undefined;
     return !!w && (Array.isArray(w.module) ? w.module.some(canMod) : canMod(w.module)) && (!w.path || canAccessRoute(user, pathOnly(w.path)));
   };
   const shownWidgets = useMemo(
     () => layout.widgets.filter((p) => p.visible && widgetAllowed(p.id)).map((p) => WIDGET_BY_ID.get(p.id)!),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [layout.widgets, user]
+    [layout.widgets, user, summary]
   );
   const cardWidgets = shownWidgets.filter((w) => w.kind === 'card');
   const opWidgets = shownWidgets.filter((w) => w.kind === 'op');
   const panelWidgets = shownWidgets.filter((w) => w.kind === 'panel');
-  const cashRows = canMod('treasury.cashboxes') ? (summary?.total_cash_by_currency ?? []) : [];
+  const cashRows = summary?.total_cash_by_currency ?? [];
   const damagedRolls = numberValue(summary?.damaged_or_waste_rolls_count);
   const [dashSettingsOpen, setDashSettingsOpen] = useState(false);
 
@@ -568,7 +569,7 @@ export const Dashboard = () => {
             );
             const cls =
               'flex flex-col items-start gap-2.5 rounded-[12px] border border-[var(--border-default)] bg-white p-3.5 sm:flex-row sm:items-center sm:gap-3.5 sm:p-4';
-            return w.path ? (
+            return w.path && (!w.field || canAccessRoute(user, pathOnly(w.path))) ? (
               <Link
                 key={w.id}
                 to={w.path}

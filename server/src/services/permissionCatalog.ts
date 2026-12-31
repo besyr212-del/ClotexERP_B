@@ -78,6 +78,7 @@ export const PERMISSION_GROUPS: { code: string; name: string }[] = [
 export const PERMISSION_MODULES: PermissionModule[] = [
   { code: 'management', name: 'لوحة إدارة الفرع ومركز التنبيهات', group: 'general', financial: true, actions: ['view', 'edit'], prefixes: ['/api/management'], legacyAny: ['management.view'], legacy: { view: W('management.view'), edit: W('management.view') } },
   { code: 'dashboard', name: 'لوحة التحكم', group: 'general', actions: ['view'], prefixes: [], legacy: { view: W('dashboard.view') } },
+  { code: 'dashboard.cash_totals', name: 'مجاميع الصناديق والمقبوضات والمدفوعات بالشاشة الرئيسية', nameTr: 'Ana ekranda kasa, tahsilat ve ödeme toplamları', group: 'general', financial: true, actions: ['view'], prefixes: [], legacy: { view: W('dashboard.cash_totals') } },
   { code: 'reports', name: 'التقارير', group: 'general', financial: true, actions: ['view', 'print', 'export'], prefixes: ['/api/reports'], openRoots: ['/api/reports/dashboard-summary'], legacy: { view: W('reports.view') } },
 
   { code: 'customers', name: 'العملاء', group: 'sales', actions: ['view', 'create', 'edit', 'delete', 'print', 'export', 'costView'], prefixes: ['/api/customers', '/api/customer-discounts', '/api/reports/customers', '/api/reports/parties'], openRoots: ['/api/customers'], legacyAny: ['customers.view', 'customers.manage'],

@@ -2,6 +2,7 @@ import { getAvailability } from '../services/inventoryAvailabilityService.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
+import { rolePermissionCodes } from '../services/userPermissionService.js';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 /** بيانات الرواتب/الموظفين: مدير النظام أو من يملك «عرض الرواتب» فقط (ROLE وCUSTOM معاً). */
@@ -16,6 +17,16 @@ function canViewModule(req: FastifyRequest, moduleCode: string): boolean {
   if (u.role === 'admin' || !u.customPerms) return true;
   return (u.matrix ?? []).includes(`p:${moduleCode}.view`);
 }
+/**
+ * مجاميع الصناديق والمقبوضات والمدفوعات بالشاشة الرئيسية: صلاحية مستقلة عن وحدات الخزينة وعن الدور الأساسي.
+ * بوضع الدور تُقرأ من القاعدة لا من الرمز، فتسري على من هو داخل البرنامج أصلاً.
+ */
+async function canSeeCashTotals(req: FastifyRequest): Promise<boolean> {
+  const u = req.user!;
+  if (u.role === 'admin') return true;
+  if (u.customPerms) return canViewModule(req, 'dashboard.cash_totals');
+  return (await rolePermissionCodes(getPool(), u.role)).includes('dashboard.cash_totals');
+}
 /** حقول ملخص اللوحة مقابل الوحدة التي تملكها؛ تُحذف الحقول التي لا يملك الحساب وحدتها. */
 const SUMMARY_FIELD_MODULES: Array<[string, string[]]> = [
   ['customers', ['customers_count']],
@@ -24,8 +35,8 @@ const SUMMARY_FIELD_MODULES: Array<[string, string[]]> = [
   ['inventory.warehouses', ['warehouses_count']],
   ['inventory.transfers', ['transfers_count']],
   ['inventory.waste', ['waste_records_count']],
-  ['treasury.cashboxes', ['cashboxes_count', 'total_cash_by_currency']],
-  ['treasury.vouchers', ['vouchers_count', 'receipt_by_currency', 'payment_by_currency']],
+  ['treasury.cashboxes', ['cashboxes_count']],
+  ['treasury.vouchers', ['vouchers_count']],
   ['sales.returns', ['return_invoices_count']],
   ['inventory.reservations', ['reservations_active_count', 'reservations_overdue_count']],
   ['sales.invoices', ['draft_sales_count']],
@@ -130,14 +141,12 @@ import {
 export const reportRoutes: FastifyPluginAsync = async (app) => {
   app.get('/dashboard-summary', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId, warehouseIds, role, customPerms } = req.user!;
-    const includeFinance = role === 'admin'
-      ? true
-      : role === 'viewer'
-        ? false
-        : customPerms
-          ? (canViewModule(req, 'treasury.cashboxes') || canViewModule(req, 'treasury.vouchers') || canViewModule(req, 'accounting.journal'))
-          : (role === 'accountant' || role === 'manager');
-    const data = await fetchExtendedDashboardSummary(companyId, { warehouseIds, includeFinance });
+    const data = await fetchExtendedDashboardSummary(companyId, { warehouseIds, includeFinance: await canSeeCashTotals(req) });
+    if (!customPerms && !['admin', 'accountant', 'manager'].includes(role)) {
+      // عدد الصناديق والسندات (لا مبالغ): بوضع الدور كما كان؛ وبالمخصّص تحجبه وحدتا الخزينة أدناه.
+      delete data.cashboxes_count;
+      delete data.vouchers_count;
+    }
     if (!canSeePayroll(req)) {
       // لا أرقام موظفين/مسيرات لمن لا يملك صلاحية الرواتب.
       const d = data as unknown as Record<string, unknown>;

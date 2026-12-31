@@ -34,7 +34,7 @@ test('dashboard layout + summary masking', { skip: process.env.CLOTEX_MANUFACTUR
     const co = randomUUID(), adm = randomUUID(), lim = randomUUID(), fin = randomUUID(), u2 = randomUUID(), hrAtt = randomUUID();
     await q("INSERT INTO companies(id,code,name,is_active) VALUES ($1,'A','فرع',true)", [co]);
     await q("INSERT INTO users(id,company_id,username,password_hash,role,is_active,perm_mode) VALUES ($1,$5,'adm','x','admin',true,'ROLE'),($2,$5,'lim','x','viewer',true,'CUSTOM'),($3,$5,'fin','x','viewer',true,'CUSTOM'),($4,$5,'u2','x','accountant',true,'ROLE'),($6,$5,'hratt','x','viewer',true,'CUSTOM')", [adm, lim, fin, u2, co, hrAtt]);
-    for (const [u, codes] of [[lim, ['p:customers.view']], [fin, ['p:customers.view', 'p:treasury.vouchers.view', 'p:inventory.reservations.view']], [hrAtt, ['p:hr.attendance.view']]] as Array<[string, string[]]>)
+    for (const [u, codes] of [[lim, ['p:customers.view']], [fin, ['p:customers.view', 'p:treasury.vouchers.view', 'p:dashboard.cash_totals.view', 'p:inventory.reservations.view']], [hrAtt, ['p:hr.attendance.view']]] as Array<[string, string[]]>)
       for (const c of codes) await q('INSERT INTO user_permission_grants(user_id,company_id,permission_code) VALUES ($1,$2,$3)', [u, co, c]);
     const cust = randomUUID();
     await q("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'C1','عميل')", [cust, co]);
@@ -69,7 +69,8 @@ test('dashboard layout + summary masking', { skip: process.env.CLOTEX_MANUFACTUR
     assert.ok('customers_count' in sl, 'المقيَّد يرى ما مُنح');
     for (const k of ['receipt_by_currency', 'payment_by_currency', 'total_cash_by_currency', 'vouchers_count', 'reservations_active_count', 'reservations_overdue_count', 'draft_sales_count', 'fabric_rolls_count', 'suppliers_count']) assert.ok(!(k in sl), 'محجوب عن المقيَّد: ' + k);
     assert.ok('receipt_by_currency' in sf && 'reservations_active_count' in sf, 'يرى ما مُنح من مالية وحجوزات');
-    assert.ok(!('total_cash_by_currency' in sf) && !('draft_sales_count' in sf), 'ولا يرى ما لم يُمنح');
+    // C-032: المجاميع الثلاثة بصلاحية واحدة مستقلة عن وحدة الصناديق
+    assert.ok('total_cash_by_currency' in sf && !('cashboxes_count' in sf) && !('draft_sales_count' in sf), 'ولا يرى ما لم يُمنح');
     // الموارد البشرية: تُحجب عن غير المخوَّل، ويرى حساب الحضور حقول الحضور والموظفين فقط (لا الرواتب)
     const sh = await sum(H);
     for (const k of ['hr_active_employees_count', 'hr_present_today_count', 'hr_late_today_count', 'payroll_employees_count']) assert.ok(k in sa, 'المدير يرى ' + k);

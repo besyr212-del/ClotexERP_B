@@ -13,6 +13,8 @@ export type WidgetDef = {
   bg?: string; color?: string;
   /** شاشة التفصيل عند الضغط (قد تحمل فلتراً في الرابط). */
   path?: string;
+  /** حقل يرسله الخادم فقط لمن يملك صلاحيته: وجوده وحده يقرر الظهور، مهما كانت وحدات الحساب ودوره. */
+  field?: keyof DashboardSummary;
   /** يستخرج القيمة المعروضة؛ المبالغ لكل عملة على حدة. */
   value?: (d: Partial<DashboardSummary> & Record<string, unknown>, f: { num: (v: unknown, digits?: number) => string; money: (rows: { currency_code: string; total: string }[] | undefined) => string; noData: string }) => string;
 };
@@ -30,8 +32,8 @@ export const DASHBOARD_WIDGETS: WidgetDef[] = [
   c('activeRolls', 'activeRolls', 'inventory.rolls', Package, 'bg-indigo-50', 'text-indigo-700', '/inventory', (d, f) => f.num(d.active_fabric_rolls_count)),
   c('totalMeters', 'totalMeters', 'inventory.rolls', Layers, 'bg-indigo-50', 'text-indigo-700', '/inventory', (d, f) => f.num(d.total_roll_length_m, 2)),
   c('totalWeightKg', 'totalWeightKg', 'inventory.rolls', Layers, 'bg-indigo-50', 'text-indigo-700', '/inventory', (d, f) => f.num(d.total_roll_weight_kg, 2)),
-  c('receiptVouchers', 'receiptVouchers', 'treasury.vouchers', ArrowDownToLine, 'bg-green-50', 'text-green-700', '/bonds/records', (d, f) => f.money(d.receipt_by_currency)),
-  c('paymentVouchers', 'paymentVouchers', 'treasury.vouchers', ArrowUpFromLine, 'bg-rose-50', 'text-rose-700', '/bonds/records', (d, f) => f.money(d.payment_by_currency)),
+  { ...c('receiptVouchers', 'receiptVouchers', 'treasury.vouchers', ArrowDownToLine, 'bg-green-50', 'text-green-700', '/bonds/records', (d, f) => f.money(d.receipt_by_currency)), field: 'receipt_by_currency' },
+  { ...c('paymentVouchers', 'paymentVouchers', 'treasury.vouchers', ArrowUpFromLine, 'bg-rose-50', 'text-rose-700', '/bonds/records', (d, f) => f.money(d.payment_by_currency)), field: 'payment_by_currency' },
   c('reservationsActive', 'reservationsActive', 'inventory.reservations', ClipboardList, 'bg-violet-50', 'text-violet-700', '/inventory/reservations', (d, f) => f.num(d.reservations_active_count)),
   c('reservationsOverdue', 'reservationsOverdue', 'inventory.reservations', AlertTriangle, 'bg-rose-50', 'text-rose-700', '/inventory/reservations?overdue=1', (d, f) => f.num(d.reservations_overdue_count)),
   c('draftSales', 'draftSales', 'sales.invoices', FileText, 'bg-amber-50', 'text-amber-700', '/invoices/sales?doc=DRAFT', (d, f) => f.num(d.draft_sales_count)),
@@ -44,7 +46,7 @@ export const DASHBOARD_WIDGETS: WidgetDef[] = [
   c('hrEmployees', 'hrEmployees', ['hr.payroll', 'hr.attendance'], Users, 'bg-sky-50', 'text-sky-700', '/hr/employees', (d, f) => f.num(d.hr_active_employees_count)),
   c('hrPresentToday', 'hrPresentToday', 'hr.attendance', UserCheck, 'bg-emerald-50', 'text-emerald-700', '/hr/attendance', (d, f) => (d.hr_present_today_count == null ? f.noData : f.num(d.hr_present_today_count))),
   c('hrLateToday', 'hrLateToday', 'hr.attendance', Clock, 'bg-amber-50', 'text-amber-700', '/hr/attendance', (d, f) => (d.hr_late_today_count == null ? f.noData : f.num(d.hr_late_today_count))),
-  { id: 'panel.cashboxes', kind: 'panel', labelKey: 'cashboxBalances', module: 'treasury.cashboxes', icon: Wallet, path: '/treasury/safes' },
+  { id: 'panel.cashboxes', kind: 'panel', labelKey: 'cashboxBalances', module: 'treasury.cashboxes', icon: Wallet, path: '/treasury/safes', field: 'total_cash_by_currency' },
   { id: 'panel.damaged', kind: 'panel', labelKey: 'damagedRolls', module: 'inventory.rolls', icon: AlertTriangle, path: '/inventory' },
 ];
 export const WIDGET_BY_ID = new Map(DASHBOARD_WIDGETS.map((w) => [w.id, w]));
