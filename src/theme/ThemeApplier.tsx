@@ -10,6 +10,7 @@ export function ThemeApplier({ children }: { children: ReactNode }) {
   const tableDensity = useUiPreferences((s) => s.tableDensity);
   const arabicFontId = useUiPreferences((s) => s.arabicFontId);
   const fontWeight = useUiPreferences((s) => s.fontWeight);
+  const textScale = useUiPreferences((s) => s.textScale);
   const letterSpacingEm = useUiPreferences((s) => s.letterSpacingEm);
 
   useLayoutEffect(() => {
@@ -29,9 +30,10 @@ export function ThemeApplier({ children }: { children: ReactNode }) {
     });
 
     root.style.setProperty('--ui-font-family', FONT_CSS_STACK[arabicFontId]);
+    root.style.setProperty('--ui-text-scale', String(textScale));
     root.style.setProperty('--ui-font-weight', String(fontWeight));
     root.style.setProperty('--ui-letter-spacing', `${letterSpacingEm.toFixed(4)}em`);
-  }, [presetId, navMode, tableDensity, arabicFontId, fontWeight, letterSpacingEm]);
+  }, [presetId, navMode, tableDensity, arabicFontId, textScale, fontWeight, letterSpacingEm]);
 
   return <>{children}</>;
 }

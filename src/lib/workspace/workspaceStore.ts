@@ -21,13 +21,14 @@ export interface WsTab {
 }
 export type WsChange = 'switch' | 'push' | 'replace' | 'pop';
 export interface WsState { tabs: WsTab[]; activeId: string; change: WsChange; scope: string | null }
-export type WsNotice = { kind: 'full' | 'recycled' | 'busy' | 'elsewhere'; title: string };
+export type WsNotice = { kind: 'busy' | 'elsewhere'; title: string };
 type Entry = { tab: string; key: string; locKey: string };
 
-/** شاشات الإدخال/التعديل: المستند الواحد لا يُفتح في تبويبين، ولا يُغلق تبويبه تلقائياً. */
+/** شاشات الإدخال/التعديل: المستند الواحد لا يُفتح في تبويبين، وشاشته لا تُراح. */
 export const EDIT_ROUTE = /(^|\/)(new|edit|create|new-invoice)(\/|$)|\/edit$|\/move$|\/receive$/;
-export const MAX_TABS_DESKTOP = 8;
-export const MAX_TABS_MOBILE = 5;
+/** لا حد لعدد التبويبات ولا إغلاق تلقائي؛ ما زاد عن هذا يُراح أقدمه من الذاكرة ويُحمَّل عند العودة إليه. */
+export const MAX_MOUNTED_DESKTOP = 8;
+export const MAX_MOUNTED_MOBILE = 5;
 const STORE_KEY = halfKey('clotex:workspace:v1');
 const MAX_STACK = 30;
 
@@ -41,7 +42,7 @@ export interface WorkspaceEnv {
   historyState: () => { idx?: number; key?: string; navModal?: number } | null;
   /** نافذة متصفح جديدة (قد ترث تخزين النافذة التي فتحتها): تبدأ بمساحة عمل فارغة. */
   freshWindow: () => boolean;
-  maxTabs: () => number;
+  maxMounted: () => number;
   storage: () => Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
   /** شاشتان جنباً إلى جنب: هل المستند مفتوح في النصف الآخر؟ إن كان، يظهر هناك. */
   shownInOtherHalf?: (pathname: string) => boolean;
@@ -69,11 +70,22 @@ export function createWorkspace(env: WorkspaceEnv) {
       env.storage()?.setItem(STORE_KEY, JSON.stringify({ scope: state.scope, tabs, activeId: state.activeId, entries }));
     } catch { /* التخزين ممتلئ أو محجوب: تعمل التبويبات في الذاكرة */ }
   }
+  /** يريح أقدم الشاشات التي لا إدخال فيها كي لا يثقل البرنامج؛ التبويب نفسه يبقى. */
+  function rested(tabs: WsTab[], activeId: string): WsTab[] {
+    const extra = tabs.filter((t) => t.mounted).length - env.maxMounted();
+    if (extra <= 0) return tabs;
+    const idle = tabs
+      .filter((t) => t.mounted && t.id !== activeId && !isTabDirty(t.id) && !EDIT_ROUTE.test(tabLocation(t).pathname))
+      .sort((x, y) => x.lastActive - y.lastActive)
+      .slice(0, extra);
+    return idle.length ? tabs.map((t) => (idle.includes(t) ? { ...t, mounted: false } : t)) : tabs;
+  }
   function commit(next: Partial<WsState>) {
     const from = state.activeId;
     const to = next.activeId ?? from;
     if (from && to !== from) beforeSwitch?.(from, to);
     state = { ...state, ...next };
+    state.tabs = rested(state.tabs, to);
     if (to !== from) setActiveDirtyTab(to);
     persist();
     listeners.forEach((l) => l());
@@ -117,17 +129,6 @@ export function createWorkspace(env: WorkspaceEnv) {
     return { pathname: p.pathname || '/', search: p.search || '', hash: p.hash || '', state: st ?? null, key } as WsLocation;
   };
 
-  /** يجعل مكاناً لتبويب جديد: يغلق أقدم تبويب بلا إدخال؛ وإن كانت كلها قيد الإدخال يرفض. */
-  function makeRoom(): boolean {
-    if (state.tabs.length < env.maxTabs()) return true;
-    const victim = [...state.tabs]
-      .filter((t) => t.id !== state.activeId && !isTabDirty(t.id) && !EDIT_ROUTE.test(tabLocation(t).pathname))
-      .sort((a, b) => a.lastActive - b.lastActive)[0];
-    if (!victim) { onNotice?.({ kind: 'full', title: '' }); return false; }
-    drop(victim.id);
-    onNotice?.({ kind: 'recycled', title: victim.title });
-    return true;
-  }
   function drop(id: string) {
     navigators.delete(id); forgetDirtyTab(id);
     state = { ...state, tabs: state.tabs.filter((t) => t.id !== id) };
@@ -143,7 +144,6 @@ export function createWorkspace(env: WorkspaceEnv) {
   }
 
   function openNew(to: To, st?: unknown) {
-    if (!makeRoom()) return;
     const loc = toLoc(to, st, '');
     rawPush(loc, st);
     const id = newId();
@@ -279,7 +279,6 @@ export function createWorkspace(env: WorkspaceEnv) {
     }
     const known = state.tabs.find((t) => urlOf(tabLocation(t)) === urlOf(loc));
     if (known) { own(known.id, tabLocation(known).key); commit({ tabs: patchTab(known.id, visible()), activeId: known.id, change: known.mounted ? 'switch' : 'pop' }); return; }
-    if (state.tabs.length >= env.maxTabs()) makeRoom();
     const id = newId();
     own(id);
     commit({ tabs: [...state.tabs, { id, stack: [loc], title: '', nonce: 0, ...visible() }], activeId: id, change: 'pop' });
@@ -342,7 +341,7 @@ export const workspace = createWorkspace({
   scope: () => (getStoredToken() ?? '').slice(-24) || 'anon',
   historyState: () => (typeof window === 'undefined' ? null : (window.history.state as { idx?: number; key?: string; navModal?: number } | null)),
   freshWindow: () => typeof window !== 'undefined' && window.history.length <= 1,
-  maxTabs: () => (typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches ? MAX_TABS_DESKTOP : MAX_TABS_MOBILE),
+  maxMounted: () => (typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches ? MAX_MOUNTED_DESKTOP : MAX_MOUNTED_MOBILE),
   shownInOtherHalf: (pathname) => otherHalf()?.showDocument(pathname) ?? false,
   storage: () => { try { return typeof sessionStorage === 'undefined' ? null : sessionStorage; } catch { return null; } },
 });

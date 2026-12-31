@@ -19,6 +19,7 @@ import {
   PlusCircle,
   Receipt,
   Scale,
+  Scissors,
   ScrollText,
   Settings,
   ShieldCheck,
@@ -83,6 +84,7 @@ export const NAV_ICON_MAP: Record<string, NavGroupIcon> = {
   shield: ShieldCheck,
   exchange: ArrowRightLeft,
   receive: PackageCheck,
+  scissors: Scissors,
 };
 
 export const navIconOf = (key?: string): NavGroupIcon => (key && NAV_ICON_MAP[key]) || FileText;
@@ -211,7 +213,7 @@ export const NAV_CATALOG_GROUPS: NavCatalogGroup[] = [
       { to: '/management', labelAr: 'إدارة الفرع', descAr: 'المؤشرات والقرارات الإدارية', iconKey: 'network', requiresManagementView: true },
       { to: '/permissions', labelAr: 'الصلاحيات والمستخدمون', descAr: 'الأدوار والمصفوفة التفصيلية', iconKey: 'shield', requiresUsersAdmin: true },
       { to: '/approvals-center', labelAr: 'مركز الموافقات', descAr: 'طلبات إذن التعديل والاعتماد', iconKey: 'shield', requiresUsersAdmin: true },
-      { to: '/settings?tab=themes', labelAr: 'المظهر والتنقل', descAr: 'القوالب والوضع العلوي/الجانبي', iconKey: 'settings' },
+      { to: '/settings?tab=themes', labelAr: 'المظهر والتنقل', descAr: 'حجم الخط وشكل القائمة والألوان', iconKey: 'settings' },
       { to: '/settings', labelAr: 'إعدادات النظام', descAr: 'التهيئة العامة وإعدادات الفرع', iconKey: 'settings' },
     ],
   },

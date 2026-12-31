@@ -50,18 +50,20 @@ assert.equal(buildUiPrefsStorageKey(null), 'clotex:ui-prefs:v2:default:guest');
 __resetUiPrefsMemoryForTests();
 const mockStorage = createMapStorage();
 withLocalStorage(mockStorage, () => {
-  // User A in Turkey switches to side nav + compact density + classic-refined
+  // User A in Turkey chooses the top bar, larger text + compact density + classic-refined
   useUiPreferences.getState().bindUserScope({ companyCode: 'TR', userId: 'user-a' });
   useUiPreferences.getState().applyPreferences({
     presetId: 'classic-refined',
-    navMode: 'side',
+    navMode: 'top',
+    textScale: 1.25,
     sidebarCollapsed: true,
     tableDensity: 'compact',
     showQuickBar: false,
     cartelaViewMode: 'table',
   });
   assert.equal(useUiPreferences.getState().presetId, 'classic-refined');
-  assert.equal(useUiPreferences.getState().navMode, 'side');
+  assert.equal(useUiPreferences.getState().navMode, 'top');
+  assert.equal(useUiPreferences.getState().textScale, 1.25);
   assert.equal(useUiPreferences.getState().sidebarCollapsed, true);
   assert.equal(useUiPreferences.getState().tableDensity, 'compact');
   assert.equal(useUiPreferences.getState().showQuickBar, false);
@@ -70,7 +72,8 @@ withLocalStorage(mockStorage, () => {
   // User B in Egypt stays on defaults (strict isolation)
   useUiPreferences.getState().bindUserScope({ companyCode: 'EG', userId: 'user-b' });
   assert.equal(useUiPreferences.getState().presetId, 'clotex-light');
-  assert.equal(useUiPreferences.getState().navMode, 'top');
+  assert.equal(useUiPreferences.getState().navMode, 'side');
+  assert.equal(useUiPreferences.getState().textScale, 1);
   assert.equal(useUiPreferences.getState().tableDensity, 'comfortable');
   assert.equal(useUiPreferences.getState().showQuickBar, true);
   assert.equal(useUiPreferences.getState().cartelaViewMode, 'cards');
@@ -78,14 +81,16 @@ withLocalStorage(mockStorage, () => {
   // Switching back to User A in Turkey restores User A's settings
   useUiPreferences.getState().bindUserScope({ companyCode: 'TR', userId: 'user-a' });
   assert.equal(useUiPreferences.getState().presetId, 'classic-refined');
-  assert.equal(useUiPreferences.getState().navMode, 'side');
+  assert.equal(useUiPreferences.getState().navMode, 'top');
+  assert.equal(useUiPreferences.getState().textScale, 1.25);
   assert.equal(useUiPreferences.getState().sidebarCollapsed, true);
   assert.equal(useUiPreferences.getState().cartelaViewMode, 'table');
 
   // Same User A in Egypt has separate branch scope
   useUiPreferences.getState().bindUserScope({ companyCode: 'EG', userId: 'user-a' });
   assert.equal(useUiPreferences.getState().presetId, 'clotex-light');
-  assert.equal(useUiPreferences.getState().navMode, 'top');
+  assert.equal(useUiPreferences.getState().navMode, 'side');
+  assert.equal(useUiPreferences.getState().textScale, 1);
   assert.equal(useUiPreferences.getState().cartelaViewMode, 'cards');
 
   // Legacy preset values fall back safely to clotex-light (no dark mode)
@@ -97,6 +102,10 @@ withLocalStorage(mockStorage, () => {
   assert.equal(useUiPreferences.getState().presetId, 'clotex-light');
   assert.equal(useUiPreferences.getState().appearance, 'light');
   assert.equal(useUiPreferences.getState().fontWeight, 700);
+  // «علوي» المحفوظ قبل القائمة الجديدة كان الافتراضي لا اختياراً؛ وحجم خط غير معروف يعود للعادي
+  assert.equal(useUiPreferences.getState().navMode, 'side');
+  useUiPreferences.getState().applyPreferences({ navMode: 'top', textScale: 3 as never });
+  assert.equal(useUiPreferences.getState().textScale, 1);
   assert.equal(useUiPreferences.getState().cartelaViewMode, 'cards');
 
   // resetPreferences clears back to defaults
@@ -113,16 +122,16 @@ withLocalStorage(mockStorage, () => {
 __resetUiPrefsMemoryForTests();
 withLocalStorage(createThrowingStorage(), () => {
   useUiPreferences.getState().bindUserScope({ companyCode: 'TR', userId: 'safe-user' });
-  useUiPreferences.getState().setNavMode('side');
+  useUiPreferences.getState().setNavMode('top');
   useUiPreferences.getState().setTableDensity('compact');
-  assert.equal(useUiPreferences.getState().navMode, 'side');
+  assert.equal(useUiPreferences.getState().navMode, 'top');
   assert.equal(useUiPreferences.getState().tableDensity, 'compact');
 
   // Switch away and back — memory fallback preserves scope safely
   useUiPreferences.getState().bindUserScope({ companyCode: 'EG', userId: 'other-user' });
-  assert.equal(useUiPreferences.getState().navMode, 'top');
-  useUiPreferences.getState().bindUserScope({ companyCode: 'TR', userId: 'safe-user' });
   assert.equal(useUiPreferences.getState().navMode, 'side');
+  useUiPreferences.getState().bindUserScope({ companyCode: 'TR', userId: 'safe-user' });
+  assert.equal(useUiPreferences.getState().navMode, 'top');
   assert.equal(useUiPreferences.getState().tableDensity, 'compact');
 });
 

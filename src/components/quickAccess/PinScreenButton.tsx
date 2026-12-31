@@ -2,7 +2,7 @@ import { activePane } from '../../lib/workspace/tabContext';
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
-import { Pin, PinOff } from 'lucide-react';
+import { Star } from 'lucide-react';
 import { useToast } from '../NonBlockingToast';
 import { getQuickAccess, saveQuickAccess } from '../../lib/api/quickAccessApi';
 import { defaultItems, pathOnly } from '../../lib/quickAccessCatalog';
@@ -94,7 +94,7 @@ export const PinScreenButton: React.FC = () => {
           title={t('pinScreen.unpinHint')}
           className="mb-3 me-2 inline-flex items-center gap-1.5 rounded-[9px] border border-[#E5E3EB] bg-white px-3 py-1.5 text-xs font-semibold text-[#54349A] shadow-xs transition hover:bg-[#F4F1FA] print:hidden"
         >
-          <PinOff className="h-3.5 w-3.5" />
+          <Star className="h-3.5 w-3.5 fill-current text-[#B48B43]" />
           {t('pinScreen.unpin')}
         </button>
       ) : (
@@ -106,7 +106,7 @@ export const PinScreenButton: React.FC = () => {
           title={t('pinScreen.pinHint')}
           className="mb-3 me-2 inline-flex items-center gap-1.5 rounded-[9px] border border-[#D9CEF0] bg-[#F4F1FA] px-3 py-1.5 text-xs font-semibold text-[#54349A] transition hover:bg-[#EAE3F6] print:hidden"
         >
-          <Pin className="h-3.5 w-3.5" />
+          <Star className="h-3.5 w-3.5" />
           {existsInList ? t('pinScreen.pin') : t('pinScreen.add')}
         </button>
       )}

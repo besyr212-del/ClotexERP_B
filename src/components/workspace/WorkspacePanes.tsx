@@ -84,7 +84,7 @@ export const WorkspacePanes: React.FC<{ routes: React.ReactNode; canOpen: (pathn
     return () => workspace.onBeforeSwitch(null);
   }, []);
   useEffect(() => {
-    workspace.onNotice(({ kind, title }) => showToast({ type: kind === 'recycled' ? 'info' : 'warning', message: t(kind, { title }) }));
+    workspace.onNotice(({ kind, title }) => showToast({ type: 'warning', message: t(kind, { title }) }));
     return () => workspace.onNotice(null);
   }, [showToast, t]);
 

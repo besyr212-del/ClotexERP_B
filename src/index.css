@@ -32,6 +32,7 @@
   --scrollbar-thumb: #C9C4D6;
   --radius-card: 12px;
   --radius-btn: 9px;
+  --ui-text-scale: 1;
   --ui-font-family: "Cairo", ui-sans-serif, system-ui, sans-serif;
   --ui-font-weight: 450;
   --ui-letter-spacing: 0em;
@@ -62,6 +63,8 @@
 
 @layer base {
   html {
+    /* حجم الخط من إعدادات المظهر: مقاسات rem تكبر معه، ومقاسات px تُربط به وقت البناء (theme/brandCss.ts) */
+    font-size: calc(100% * var(--ui-text-scale, 1));
     font-family: var(--ui-font-family);
     font-weight: var(--ui-font-weight);
     letter-spacing: var(--ui-letter-spacing);
@@ -99,6 +102,37 @@
     height: 100%;
     overflow: auto;
   }
+}
+
+/* الطباعة لا تتأثر بحجم خط الشاشة */
+@media print {
+  :root {
+    --ui-text-scale: 1 !important;
+    font-size: 100% !important;
+  }
+}
+
+/* أزرار رأس البرنامج على الهاتف تبقى ضمن عرض الشاشة بالخط الأكبر */
+@media (max-width: 639px) {
+  .cx-topbar-row button[class] {
+    width: min(2.25rem, 40px);
+    padding-inline: 0;
+    justify-content: center;
+  }
+}
+
+/* «كلوتكس أوضح»: رماديات Tailwind أغمق للنصوص والحدود */
+html[data-theme='clotex-clear'] {
+  --color-slate-200: #B8B4C6;
+  --color-slate-300: #A29DB4;
+  --color-slate-400: #565269;
+  --color-slate-500: #3F3C4F;
+  --color-slate-600: #2F2D3D;
+  --color-gray-200: #B8B4C6;
+  --color-gray-300: #A29DB4;
+  --color-gray-400: #565269;
+  --color-gray-500: #3F3C4F;
+  --color-gray-600: #2F2D3D;
 }
 
 /* كثافة الجداول المختصرة N-0265 */

@@ -585,9 +585,10 @@ export const SystemSettings = () => {
           </ul>
         </div>
 
-        <div className="col-span-1 md:col-span-3 space-y-6">
+        {/* على الهاتف: المظهر يُفتح من القائمة مباشرة، فيظهر قبل قائمة الأقسام */}
+        <div className={`col-span-1 md:col-span-3 space-y-6 ${activeSection === 'themes' ? 'max-md:order-first' : ''}`}>
           {activeSection === 'themes' && (
-            <div className="bg-[var(--surface-header)] border border-[var(--border-default)] rounded-xl shadow-sm p-6 transition-colors">
+            <div className="bg-[var(--surface-header)] border border-[var(--border-default)] rounded-xl shadow-sm p-3 sm:p-6 transition-colors">
               <ThemeDisplaySettings />
             </div>
           )}

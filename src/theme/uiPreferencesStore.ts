@@ -2,10 +2,12 @@ import { create } from 'zustand';
 import {
   DEFAULT_THEME_PRESET,
   normalizeThemePresetId,
+  TEXT_SCALES,
   type AppearanceMode,
   type ArabicFontId,
   type NavMode,
   type TableDensity,
+  type TextScale,
   type ThemePresetId,
 } from './themeTokens';
 
@@ -20,6 +22,8 @@ export interface UiPreferencesData {
   showQuickBar: boolean;
   cartelaViewMode: CartelaViewMode;
   arabicFontId: ArabicFontId;
+  /** حجم خط البرنامج كله */
+  textScale: TextScale;
   /** سمك الخط الأساسي (300–700) */
   fontWeight: number;
   /** تباعد الأحرف بالـ em تقريباً */
@@ -44,6 +48,7 @@ export interface UiPreferencesState extends UiPreferencesData {
   setShowQuickBar: (show: boolean) => void;
   setCartelaViewMode: (mode: CartelaViewMode) => void;
   setArabicFontId: (id: ArabicFontId) => void;
+  setTextScale: (scale: TextScale) => void;
   setFontWeight: (w: number) => void;
   setLetterSpacingEm: (em: number) => void;
   resetPreferences: () => void;
@@ -52,12 +57,13 @@ export interface UiPreferencesState extends UiPreferencesData {
 export const DEFAULT_UI_PREFERENCES: UiPreferencesData = {
   presetId: DEFAULT_THEME_PRESET,
   appearance: 'light',
-  navMode: 'top',
+  navMode: 'side',
   sidebarCollapsed: false,
   tableDensity: 'comfortable',
   showQuickBar: true,
   cartelaViewMode: 'cards',
   arabicFontId: 'cairo',
+  textScale: 1,
   fontWeight: 450,
   letterSpacingEm: 0,
 };
@@ -114,12 +120,13 @@ const safeRemoveStorage = (key: string): void => {
 const sanitizePreferences = (raw: unknown): UiPreferencesData => {
   const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const presetRaw = src.presetId ?? src.themeId;
-  const navMode: NavMode = src.navMode === 'side' ? 'side' : 'top';
+  const navMode: NavMode = src.navMode === 'top' ? 'top' : 'side';
   const tableDensity: TableDensity = src.tableDensity === 'compact' ? 'compact' : 'comfortable';
   const cartelaViewMode: CartelaViewMode = src.cartelaViewMode === 'table' ? 'table' : 'cards';
   const arabicFontId: ArabicFontId = VALID_FONTS.includes(src.arabicFontId as ArabicFontId)
     ? (src.arabicFontId as ArabicFontId)
     : DEFAULT_UI_PREFERENCES.arabicFontId;
+  const textScale = TEXT_SCALES.find((scale) => scale === src.textScale) ?? DEFAULT_UI_PREFERENCES.textScale;
   const fw = Number(src.fontWeight);
   const ls = Number(src.letterSpacingEm);
 
@@ -132,6 +139,7 @@ const sanitizePreferences = (raw: unknown): UiPreferencesData => {
     showQuickBar: typeof src.showQuickBar === 'boolean' ? src.showQuickBar : DEFAULT_UI_PREFERENCES.showQuickBar,
     cartelaViewMode,
     arabicFontId,
+    textScale,
     fontWeight: Number.isFinite(fw) ? clamp(Math.round(fw), 300, 700) : DEFAULT_UI_PREFERENCES.fontWeight,
     letterSpacingEm: Number.isFinite(ls) ? clamp(ls, -0.04, 0.09) : DEFAULT_UI_PREFERENCES.letterSpacingEm,
   };
@@ -146,6 +154,7 @@ const extractData = (s: UiPreferencesData): UiPreferencesData => ({
   showQuickBar: s.showQuickBar,
   cartelaViewMode: s.cartelaViewMode,
   arabicFontId: s.arabicFontId,
+  textScale: s.textScale,
   fontWeight: s.fontWeight,
   letterSpacingEm: s.letterSpacingEm,
 });
@@ -154,7 +163,9 @@ const readScopedPreferences = (key: string): UiPreferencesData => {
   const raw = safeReadStorage(key);
   if (!raw) return { ...DEFAULT_UI_PREFERENCES };
   try {
-    return sanitizePreferences(JSON.parse(raw));
+    const saved = JSON.parse(raw) as { version?: number } | null;
+    // قبل النسخة 3 كان «علوي» هو الافتراضي ويُحفظ مع أي تعديل، فلا يدل على اختيار: يبدأ الجميع بالقائمة الجديدة
+    return sanitizePreferences(saved && (saved.version ?? 0) < 3 ? { ...saved, navMode: 'side' } : saved);
   } catch {
     return { ...DEFAULT_UI_PREFERENCES };
   }
@@ -162,7 +173,7 @@ const readScopedPreferences = (key: string): UiPreferencesData => {
 
 const persistScoped = (key: string, data: UiPreferencesData): void => {
   try {
-    safeWriteStorage(key, JSON.stringify({ version: 2, ...extractData(data) }));
+    safeWriteStorage(key, JSON.stringify({ version: 3, ...extractData(data) }));
   } catch {
     // لا نسمح بفشل التسلسل بكسر الواجهة
   }
@@ -200,6 +211,7 @@ export const useUiPreferences = create<UiPreferencesState>()((set, get) => {
     setShowQuickBar: (showQuickBar) => commit({ showQuickBar }),
     setCartelaViewMode: (cartelaViewMode) => commit({ cartelaViewMode }),
     setArabicFontId: (arabicFontId) => commit({ arabicFontId }),
+    setTextScale: (textScale) => commit({ textScale }),
     setFontWeight: (fontWeight) => commit({ fontWeight }),
     setLetterSpacingEm: (letterSpacingEm) => commit({ letterSpacingEm }),
     resetPreferences: () => {
