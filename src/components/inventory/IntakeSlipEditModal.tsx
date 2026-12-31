@@ -51,12 +51,13 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
   const limited = (slip.slip_type === 'EXTERNAL' && !extBatch) || posted;
   const byW = (l: ApiIntakeDispatchSlipLine) => l.entry_basis === 'WEIGHT';
   const cur = (l: ApiIntakeDispatchSlipLine) => (byW(l) ? Number(l.weight_kg) : Number(l.length_m));
-  const [attrs, setAttrs] = useState<Record<string, { w?: string; g?: string; lot?: string }>>({});
-  const setAttr = (id: string, k: 'w' | 'g' | 'lot', v: string) => setAttrs((p) => ({ ...p, [id]: { ...p[id], [k]: v } }));
+  const [attrs, setAttrs] = useState<Record<string, { w?: string; g?: string; lot?: string; kg?: string }>>({});
+  const setAttr = (id: string, k: 'w' | 'g' | 'lot' | 'kg', v: string) => setAttrs((p) => ({ ...p, [id]: { ...p[id], [k]: v } }));
   const attrPayload = (l: ApiIntakeDispatchSlipLine) => {
-    const a = attrs[l.id]; const o: { widthCm?: number; gsm?: number; lotNo?: string } = {};
+    const a = attrs[l.id]; const o: { widthCm?: number; gsm?: number; lotNo?: string; actualWeightKg?: number } = {};
     if (a?.w !== undefined && a.w !== '' && Math.abs(Number(a.w) - Number(l.width_cm ?? NaN)) > 0.0004 ) o.widthCm = Number(a.w);
     if (a?.g !== undefined && a.g !== '' && Math.abs(Number(a.g) - Number(l.gsm ?? NaN)) > 0.0004) o.gsm = Number(a.g);
+    if (!byW(l) && a?.kg !== undefined && Number(a.kg) > 0 && Math.abs(Number(a.kg) - Number(l.actual_weight_kg ?? 0)) > 0.0004) o.actualWeightKg = Number(a.kg);
     if (a?.lot !== undefined && a.lot.trim() !== '' && a.lot.trim() !== (l.lot_no ?? '')) o.lotNo = a.lot.trim();
     return o;
   };
@@ -187,6 +188,12 @@ export const IntakeSlipEditModal = ({ slip, onClose, onSaved }: { slip: ApiIntak
                           <label className="col-span-2 block">
                             <span className={entryLabelClass}>{t(byW(l) ? 'slipEdit.weight' : 'slipEdit.length')} ({unitOf(l)})</span>
                             <input type="number" inputMode="decimal" min="0" step="any" dir="ltr" disabled={removed} data-testid="slip-edit-qty" className={`${entryFieldClass()} text-end`} value={vals[l.id] ?? String(cur(l))} onChange={(e) => setVals({ ...vals, [l.id]: e.target.value })} />
+                          </label>
+                        )}
+                        {editable && !byW(l) && (
+                          <label className="col-span-2 block">
+                            <span className={entryLabelClass}>{t('slipEdit.actualWeight')} ({units[1]})</span>
+                            <input type="number" inputMode="decimal" min="0" step="any" dir="ltr" disabled={removed} data-testid="slip-edit-actual-weight" className={`${entryFieldClass()} text-end`} value={attrs[l.id]?.kg ?? (l.actual_weight_kg != null ? String(Number(l.actual_weight_kg)) : '')} onChange={(e) => setAttr(l.id, 'kg', e.target.value)} />
                           </label>
                         )}
                         {editable && (<>

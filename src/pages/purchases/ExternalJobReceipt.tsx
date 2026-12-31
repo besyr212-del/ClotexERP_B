@@ -83,6 +83,16 @@ export const ExternalJobReceipt = () => {
     finally { setDraftBusy(false); }
   };
 
+  const basisUnit = (basis: string) => t(basis === 'KG' ? 'draft.unitKg' : basis === 'ROLL' ? 'draft.unitRoll' : basis === 'FIXED' ? 'draft.unitFixed' : 'draft.unitMeter');
+  /** يحفظ أتواب المسودة، وينبّه لكمية خدمة عُدّلت يدوياً فلم تتبع المرسل. */
+  const saveDraftRolls = async (jobId: string, rollIds: string[]) => {
+    const { data } = await updateExternalJobDraftRolls(jobId, rollIds);
+    const manual = data.services.filter((s) => s.state === 'MANUAL');
+    if (manual.length) showToast({ type: 'warning', message: manual.map((s) => s.sent === null
+      ? t('draft.serviceNoWeight', { name: s.name, quantity: s.quantity, unit: basisUnit(s.basis) })
+      : t('draft.serviceManual', { name: s.name, quantity: s.quantity, sent: s.sent, unit: basisUnit(s.basis) })).join(' ') });
+  };
+
   const loadedId = useRef('');
   const load = useCallback(async () => {
     if (!id) return;
@@ -317,9 +327,14 @@ export const ExternalJobReceipt = () => {
               <li key={l.id} className="flex items-center justify-between gap-2 rounded bg-white px-3 py-1.5">
                 <span className="font-mono">{l.current_barcode ?? l.sent_barcode ?? l.roll_id.slice(0, 8)} · {l.current_length_m ?? l.sent_length_m ?? ''}</span>
                 <button type="button" disabled={draftBusy || job.lines.length <= 1} className="text-xs font-bold text-rose-700 disabled:opacity-40"
-                  onClick={() => void runDraft(async () => { await updateExternalJobDraftRolls(job.id, job.lines.filter((x) => x.id !== l.id).map((x) => x.roll_id)); })}>{t('draft.remove')}</button>
+                  onClick={() => void runDraft(async () => { await saveDraftRolls(job.id, job.lines.filter((x) => x.id !== l.id).map((x) => x.roll_id)); })}>{t('draft.remove')}</button>
               </li>))}
           </ul>
+          {!!job.draft_services?.length && (
+            <p data-testid="draft-services" className="text-sm font-bold text-amber-900">
+              {t('draft.services')}: {job.draft_services.map((s) => (s.basis === 'FIXED' ? `${s.name} (${basisUnit(s.basis)})` : `${s.name} ${Number(s.quantity)} ${basisUnit(s.basis)}`)).join(' · ')}
+            </p>
+          )}
           <div className="flex flex-wrap items-end gap-2">
             <BarcodeScanButton mode="single" onDetect={async (code) => {
               try {
@@ -338,7 +353,7 @@ export const ExternalJobReceipt = () => {
                 const roll = res.data.find((r) => r.barcode.trim().toLowerCase() === draftBarcode.trim().toLowerCase());
                 if (!roll) throw new Error(t('draft.notFound'));
                 if (roll.status !== 'AVAILABLE') throw new Error(t('draft.notAvailable'));
-                await updateExternalJobDraftRolls(job.id, [...job.lines.map((x) => x.roll_id), roll.id]);
+                await saveDraftRolls(job.id, [...job.lines.map((x) => x.roll_id), roll.id]);
                 setDraftBarcode('');
               })}>{t('draft.add')}</button>
           </div>

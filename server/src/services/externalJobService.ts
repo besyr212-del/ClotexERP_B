@@ -323,6 +323,10 @@ export async function getExternalJobById(
   const h = await db.query(
     `SELECT ej.*, s.name AS supplier_name, s.phone AS supplier_phone,
             pt.name AS preparation_type_name, pt.default_waste_pct AS preparation_type_default_waste_pct,
+            CASE WHEN ej.document_status='DRAFT' THEN (
+              SELECT jsonb_agg(jsonb_build_object('name', COALESCE(p.name, x->>'name'), 'quantity', (x->>'quantity')::numeric, 'basis', x->>'basis'))
+                FROM jsonb_array_elements(CASE WHEN jsonb_typeof(ej.draft_payload->'services')='array' THEN ej.draft_payload->'services' ELSE '[]'::jsonb END) x
+                LEFT JOIN external_job_preparation_types p ON p.id::text = x->>'serviceId' AND p.company_id=ej.company_id) END AS draft_services,
             w.name AS source_warehouse_name,
             (ej.qty_unit = 'KG' OR (
               EXISTS(SELECT 1 FROM external_job_lines l WHERE l.job_id=ej.id AND l.company_id=ej.company_id AND l.line_status<>'CANCELLED')
@@ -1447,6 +1451,54 @@ export async function voidProcessingExternalJob(
 }
 
 
+type DraftServiceRow = { serviceId?: string; name?: string; quantity: number | string; basis: string; scopeType?: string; scopeItemId?: string | null; scopeRollIds?: string[]; [k: string]: unknown };
+type DraftSentRow = { roll_id: string; item_id: string | null; m: number; kg: number | null };
+export type DraftServiceQuantity = { name: string; basis: string; before: number; quantity: number; sent: number | null; state: 'FOLLOWED' | 'MANUAL' };
+
+const near = (a: number, b: number) => Math.abs(a - b) < 0.0015;
+function draftServiceScope(s: DraftServiceRow, rows: DraftSentRow[]): DraftSentRow[] {
+  if (s.scopeType === 'ROLLS') return rows.filter((x) => (s.scopeRollIds ?? []).includes(x.roll_id));
+  if (s.scopeType === 'ITEM') return rows.filter((x) => x.item_id === s.scopeItemId);
+  return rows;
+}
+const sumM = (rows: DraftSentRow[]) => Math.round(rows.reduce((n, x) => n + x.m, 0) * 1000) / 1000;
+/** كمية الخدمة من الأتواب المرسلة بوحدتها؛ null = الوزن غير معروف لتوب منها فلا يُخمَّن. */
+function sentServiceQuantity(basis: string, rows: DraftSentRow[], kgJob: boolean): number | null {
+  if (basis === 'FIXED') return 1;
+  if (basis === 'ROLL') return rows.length;
+  if (basis === 'KG' && !kgJob) return rows.every((x) => (x.kg ?? 0) > 0) ? Math.round(rows.reduce((n, x) => n + x.kg!, 0) * 1000) / 1000 : null;
+  return sumM(rows);
+}
+
+/**
+ * C-048: كمية الخدمة في المسودة تتبع الأتواب المرسلة. إن خالفت الكميةُ مجموعَ الأتواب
+ * قبل التعديل فقد أدخلها الموظف يدوياً: تبقى كما هي ويُعاد تنبيه بالفرق.
+ */
+async function followDraftServiceQuantities(client: PoolClient, companyId: string, jobId: string, payload: Record<string, unknown>, kgJob: boolean, before: DraftSentRow[], after: DraftSentRow[]): Promise<DraftServiceQuantity[]> {
+  const services = Array.isArray(payload.services) ? (payload.services as DraftServiceRow[]) : [];
+  if (!services.length) return [];
+  const names = new Map((await client.query<{ id: string; name: string }>(
+    'SELECT id, name FROM external_job_preparation_types WHERE company_id=$1 AND id = ANY($2::uuid[])',
+    [companyId, services.map((s) => s.serviceId).filter(Boolean)])).rows.map((x) => [x.id, x.name]));
+  const out: DraftServiceQuantity[] = [];
+  const next = services.map((s) => {
+    const name = (s.serviceId && names.get(s.serviceId)) || s.name || 'مصنعية';
+    const was = draftServiceScope(s, before);
+    const now = draftServiceScope(s, after);
+    if (was.length && !now.length) throw Object.assign(new Error(`لا يبقى أي توب ضمن خدمة «${name}» بعد هذا التعديل؛ أبقِ توباً من أتوابها أو ألغِ المسودة`), { code: 'VALIDATION' });
+    const qty = Number(s.quantity);
+    const auto = [sentServiceQuantity(s.basis, was, kgJob), ...(s.basis === 'KG' ? [sumM(was)] : [])].some((v) => v !== null && near(v, qty));
+    const sent = sentServiceQuantity(s.basis, now, kgJob);
+    const follow = auto && sent !== null && sent > 0;
+    const quantity = follow ? sent : qty;
+    // المبلغ الثابت لا يقاس بالأتواب، والمطابق للمرسل لا يحتاج تنبيهاً
+    if (s.basis !== 'FIXED' && (follow ? !near(quantity, qty) : sent === null || !near(sent, qty))) out.push({ name, basis: s.basis, before: qty, quantity, sent, state: follow ? 'FOLLOWED' : 'MANUAL' });
+    return { ...s, quantity, ...(s.scopeType === 'ROLLS' ? { scopeRollIds: now.map((x) => x.roll_id) } : {}) };
+  });
+  await client.query('UPDATE external_jobs SET draft_payload=$3::jsonb WHERE id=$1 AND company_id=$2', [jobId, companyId, JSON.stringify({ ...payload, services: next })]);
+  return out;
+}
+
 /** تعديل أتواب مسودة المصنعية: إضافة/إزالة مع حجز المضاف وتحرير المزال. لا تتغير المسودة المؤكدة. */
 export async function updateExternalJobDraftRolls(
   client: PoolClient,
@@ -1454,14 +1506,16 @@ export async function updateExternalJobDraftRolls(
   userId: string | null,
   jobId: string,
   rollIds: string[],
-): Promise<{ added: number; removed: number }> {
+): Promise<{ added: number; removed: number; services: DraftServiceQuantity[] }> {
   const ids = [...new Set(rollIds)];
   if (!ids.length) throw Object.assign(new Error('يجب أن تبقى في المسودة ثوب واحد على الأقل (أو ألغِ المسودة)'), { code: 'VALIDATION' });
-  const job = (await client.query('SELECT id,job_no,document_status,job_kind FROM external_jobs WHERE id=$1 AND company_id=$2 FOR UPDATE', [jobId, companyId])).rows[0];
+  const job = (await client.query('SELECT id,job_no,document_status,job_kind,qty_unit,draft_payload FROM external_jobs WHERE id=$1 AND company_id=$2 FOR UPDATE', [jobId, companyId])).rows[0];
   if (!job) throw Object.assign(new Error('المهمة غير موجودة'), { code: 'NOT_FOUND' });
   if (job.document_status !== 'DRAFT') throw Object.assign(new Error('لا يُعدَّل إلا المسودة'), { code: 'INVALID_STATE' });
   const owner = { type: 'EXTERNAL_JOB_DRAFT' as const, id: jobId, number: String(job.job_no) };
-  const cur = (await client.query<{ roll_id: string }>('SELECT roll_id FROM external_job_lines WHERE job_id=$1 AND company_id=$2', [jobId, companyId])).rows.map((r) => r.roll_id);
+  const sentRows = async () => (await client.query<DraftSentRow>('SELECT roll_id, sent_item_id AS item_id, sent_length_m::float AS m, sent_weight_kg::float AS kg FROM external_job_lines WHERE job_id=$1 AND company_id=$2', [jobId, companyId])).rows;
+  const before = await sentRows();
+  const cur = before.map((r) => r.roll_id);
   const toAdd = ids.filter((r) => !cur.includes(r));
   const toRemove = cur.filter((r) => !ids.includes(r));
   for (const rollId of toAdd) {
@@ -1490,5 +1544,6 @@ export async function updateExternalJobDraftRolls(
     await client.query('DELETE FROM external_job_lines WHERE job_id=$1 AND company_id=$2 AND roll_id=$3', [jobId, companyId, rollId]);
   }
   await client.query('UPDATE external_jobs SET updated_at=now() WHERE id=$1 AND company_id=$2', [jobId, companyId]);
-  return { added: toAdd.length, removed: toRemove.length };
+  const services = await followDraftServiceQuantities(client, companyId, jobId, job.draft_payload ?? {}, job.qty_unit === 'KG', before, await sentRows());
+  return { added: toAdd.length, removed: toRemove.length, services };
 }

@@ -212,7 +212,7 @@ export async function getDispatchSlipWithLines(
   const linesRes = await pool.query<IntakeDispatchSlipLineRow>(
     `SELECT l.id, l.slip_id, l.fabric_roll_id, l.unit_price, l.line_total, l.price_basis, l.billable_qty,
             ${commercialItemCodeSql('fi')} AS item_code,
-            COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS weight_kg, fr.entry_basis,
+            COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS weight_kg, fr.actual_weight_kg, fr.entry_basis,
             fr.barcode, fr.length_m, fi.name AS item_name, fc.name_ar AS color_name_ar, fc.color_code AS color_code,
             NULLIF(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END), '') AS lot_no,
             fr.width_cm, fr.gsm, fr.item_id, fr.color_id,
@@ -636,6 +636,8 @@ const editSlipSchema = z.object({
     colorId: z.string().uuid().nullable().optional(),
     lengthM: z.number().positive().max(100000).optional(),
     weightKg: z.number().positive().max(100000).optional(),
+    /** الوزن الفعلي لتوب مُدخل بالمتر (معلومة وزن لا كمية؛ والكمية تبقى الطول). */
+    actualWeightKg: z.number().positive().max(100000).optional(),
     widthCm: z.number().positive().max(1000).nullable().optional(),
     gsm: z.number().positive().max(5000).nullable().optional(),
     lotNo: z.string().trim().max(60).nullable().optional(),
@@ -761,9 +763,15 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
       changes.push('تغيير المستودع');
     }
 
+    const repriceLine = async (lineId: string, unitPrice: unknown) => {
+      if (unitPrice == null) return;
+      await client.query(
+        `UPDATE intake_dispatch_slip_lines l SET line_total=ROUND(l.unit_price * COALESCE(l.billable_qty, CASE WHEN l.price_basis='KG' THEN COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) ELSE fr.length_m END), 2), updated_at=now()
+           FROM fabric_rolls fr WHERE l.id=$1 AND fr.id=l.fabric_roll_id`, [lineId]);
+    };
     for (const r of d.rolls) {
       const l = (await client.query(
-        `SELECT l.id, l.unit_price, l.price_basis, fr.item_id, fr.color_id, l.billable_qty, fr.width_cm::float AS width_cm, fr.gsm::float AS gsm, fr.lot_no, fr.notes AS roll_notes, fr.id AS roll_id, fr.barcode, fr.status, fr.entry_basis, fr.length_m::float AS len, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS kg
+        `SELECT l.id, l.unit_price, l.price_basis, fr.item_id, fr.color_id, l.billable_qty, fr.width_cm::float AS width_cm, fr.gsm::float AS gsm, fr.lot_no, fr.notes AS roll_notes, fr.id AS roll_id, fr.barcode, fr.status, fr.entry_basis, fr.length_m::float AS len, fr.actual_weight_kg::float AS actual_kg, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS kg
            FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id WHERE l.id=$1 AND l.slip_id=$2 FOR UPDATE OF fr`, [r.lineId, slipId])).rows[0];
       if (!l) bad('بند غير ضمن الإرسالية', 'VALIDATION');
       if (l.status !== 'AVAILABLE' && !posted) bad(`التوب ${l.barcode} حالته ${l.status}؛ لا يُعدَّل إلا المتاح`);
@@ -804,6 +812,19 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
         changes.push(`${l.barcode} ${a.label}`);
         rollAudit.push({ barcode: `${l.barcode}|${a.label}`, before: String(a.before ?? '—'), after: String(a.after ?? '—') });
       }
+      if (r.actualWeightKg !== undefined && byWeight) bad(`التوب ${l.barcode} مُدخل بالوزن؛ عدّل الوزن فقط`, 'VALIDATION');
+      if (r.actualWeightKg !== undefined && Math.abs(r.actualWeightKg - Number(l.actual_kg ?? 0)) >= 0.0005) {
+        if (posted) bad('الكميات لا تُعدَّل بعد الترحيل', 'VALIDATION');
+        if (limited) bad('كمية هذا النوع من الإرساليات لا تُعدَّل من هنا', 'VALIDATION');
+        await client.query('UPDATE fabric_rolls SET actual_weight_kg=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, r.actualWeightKg]);
+        await client.query(
+          `INSERT INTO inventory_movements(company_id, roll_id, movement_type, old_status, new_status, weight_delta_kg, reference_type, reference_id, reference_no, notes, created_by_user_id)
+           VALUES ($1,$2,'ADJUSTMENT','AVAILABLE','AVAILABLE',$3,'INTAKE_SLIP',$4,$5,$6,$7)`,
+          [companyId, l.roll_id, Math.round((r.actualWeightKg - Number(l.kg ?? 0)) * 1000) / 1000, slipId, s.slip_no, `تعديل قبل الترحيل (الوزن الفعلي): ${l.actual_kg ?? '—'} ← ${r.actualWeightKg}. السبب: ${d.reason}`, userId]);
+        await repriceLine(r.lineId, l.unit_price);
+        changes.push(`${l.barcode} الوزن الفعلي`);
+        rollAudit.push({ barcode: `${l.barcode}|الوزن الفعلي`, before: l.actual_kg == null ? '—' : `${l.actual_kg} كغ`, after: `${r.actualWeightKg} كغ` });
+      }
       const newVal = byWeight ? r.weightKg : r.lengthM; if (newVal === undefined) continue;
       if (extBatch && Math.abs(newVal - Number(byWeight ? l.kg : l.len)) >= 0.0005) { extEdits.push({ rollId: l.roll_id, value: newVal }); continue; }
       if (limited && Math.abs(newVal - Number(byWeight ? l.kg : l.len)) >= 0.0005) bad('كمية هذا النوع من الإرساليات لا تُعدَّل من هنا', 'VALIDATION');
@@ -816,11 +837,7 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
         `INSERT INTO inventory_movements(company_id, roll_id, movement_type, old_status, new_status, reference_type, reference_id, reference_no, notes, created_by_user_id)
          VALUES ($1,$2,'ADJUSTMENT','AVAILABLE','AVAILABLE','INTAKE_SLIP',$3,$4,$5,$6)`,
         [companyId, l.roll_id, slipId, s.slip_no, `تعديل قبل الترحيل (${byWeight ? 'الوزن' : 'الطول'}): ${oldVal} ← ${newVal}. السبب: ${d.reason}`, userId]);
-      if (l.unit_price != null) {
-        await client.query(
-          `UPDATE intake_dispatch_slip_lines l SET line_total=ROUND(l.unit_price * COALESCE(l.billable_qty, CASE WHEN l.price_basis='KG' THEN COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) ELSE fr.length_m END), 2), updated_at=now()
-             FROM fabric_rolls fr WHERE l.id=$1 AND fr.id=l.fabric_roll_id`, [r.lineId]);
-      }
+      await repriceLine(r.lineId, l.unit_price);
       changes.push(`${l.barcode}: ${oldVal}←${newVal}`);
       rollAudit.push({ barcode: l.barcode, before: `${oldVal} ${byWeight ? 'كغ' : 'م'}`, after: `${newVal} ${byWeight ? 'كغ' : 'م'}` });
       if (l.unit_price != null) audit.push({ field: 'lineTotal', before: `التوب ${l.barcode} (قبل)`, after: `أُعيد حساب الإجمالي` });

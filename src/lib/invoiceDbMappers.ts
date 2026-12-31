@@ -175,10 +175,13 @@ export function buildInvoiceFormLineDraftsFromDbLines(lines: Record<string, unkn
   return lines.map((l) => {
     const meta = parseMetadata(l.metadata);
     const description = String(l.description ?? '');
-    const materialName = stringFromMeta(meta, ['materialName', 'fabricName'], description || String(l.roll_item_name ?? '').trim());
+    // سطر «قص وبيع»: باركود القطعة المباعة واسم الخامة، كما في عرض الفاتورة، لا باركود الأصل ووصف «قص توب»
+    const cutBarcode = String(l.cut_barcode ?? '').trim();
+    const rollItemName = String(l.roll_item_name ?? '').trim();
+    const materialName = stringFromMeta(meta, ['materialName', 'fabricName'], (cutBarcode && rollItemName) || description || rollItemName);
     const rollNo = stringFromMeta(meta, ['rollNo', 'rollNumber']) || String(l.roll_lot_no ?? '').trim();
-    const supplierBarcode = stringFromMeta(meta, ['supplierBarcode', 'barcode']) || String(l.roll_barcode ?? '').trim();
-    const printBarcode = stringFromMeta(meta, ['printBarcode']);
+    const supplierBarcode = cutBarcode || stringFromMeta(meta, ['supplierBarcode', 'barcode']) || String(l.roll_barcode ?? '').trim();
+    const printBarcode = cutBarcode || stringFromMeta(meta, ['printBarcode']);
     // سطر الكيلو خيط (دفعة) أو قماش (توب): يُحفظ مرجعه أياً كان، وإلا أنشأ حفظ التعديل توباً جديداً
     const isKgLine = l.unit === 'kg';
     const rollId = String((isKgLine ? l.yarn_lot_id ?? l.fabric_roll_id : l.fabric_roll_id) ?? '').trim();
@@ -190,7 +193,7 @@ export function buildInvoiceFormLineDraftsFromDbLines(lines: Record<string, unkn
       unit: isKgLine ? 'kg' : 'meter',
       orderReferencePrice:optionalNumFromDb(meta.orderReferencePrice)??undefined,
       materialName,
-      dsamNumber: stringFromMeta(meta, ['designCode', 'dsamNumber']),
+      dsamNumber: stringFromMeta(meta, ['designCode', 'dsamNumber'], cutBarcode ? displayItemCode(String(l.item_internal_code ?? '').trim()) : ''),
       rollNo,
       colorCode,
       colorName,

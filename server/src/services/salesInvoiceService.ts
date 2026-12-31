@@ -1809,13 +1809,12 @@ export async function updateSalesInvoiceConfirmed(
 
         await client.query(
           `UPDATE sales_invoice_lines
-              SET description=$3, unit_price=$4, line_discount=$5, line_tax=$6, line_total=$7,
-                  unit_price_usd=$8, line_discount_usd=$9, line_tax_usd=$10, line_total_usd=$11
+              SET unit_price=$3, line_discount=$4, line_tax=$5, line_total=$6,
+                  unit_price_usd=$7, line_discount_usd=$8, line_tax_usd=$9, line_total_usd=$10
             WHERE id=$1 AND company_id=$2`,
           [
             ex.id,
             companyId,
-            incoming.description?.trim() || 'قص توب',
             unitPrice,
             lineDiscount,
             lineTax,

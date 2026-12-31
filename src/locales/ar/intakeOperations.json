@@ -120,6 +120,7 @@
   "slipEdit.undoRemove": "إبقاء التوب",
   "slipEdit.length": "الطول",
   "slipEdit.weight": "الوزن",
+  "slipEdit.actualWeight": "الوزن الفعلي",
   "slipEdit.item": "الخامة",
   "slipEdit.itemCode": "كود الخامة",
   "slipEdit.color": "اللون",

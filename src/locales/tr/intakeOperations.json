@@ -120,6 +120,7 @@
   "slipEdit.undoRemove": "Topu tut",
   "slipEdit.length": "Uzunluk",
   "slipEdit.weight": "Ağırlık",
+  "slipEdit.actualWeight": "Gerçek ağırlık",
   "slipEdit.item": "Kumaş",
   "slipEdit.itemCode": "Kumaş kodu",
   "slipEdit.color": "Renk",

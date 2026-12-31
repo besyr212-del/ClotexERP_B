@@ -130,8 +130,11 @@ export interface ExternalJobLine {
   item_supplier_code?: string | null;
 }
 
+export interface DraftServiceChange { name: string; basis: string; before: number; quantity: number; sent: number | null; state: 'FOLLOWED' | 'MANUAL' }
+
 export interface ExternalJobDetail extends ExternalJob {
   lines: ExternalJobLine[];
+  draft_services?: Array<{ name: string; quantity: number; basis: string }> | null;
   supplier_phone?: string | null;
   /** موقع الإرسالية المختار (لقطة تاريخية وقت الإنشاء). */
   dispatch_location_id?: string | null;
@@ -351,5 +354,5 @@ export interface ExternalOrderChoice { order_id: string; order_no: string; custo
 export const searchExternalOrderLines = (search: string) => apiFetch<{ok: boolean; data: ExternalOrderChoice[]}>(`/api/external-jobs/customer-order-lines?search=${encodeURIComponent(search)}`);
 
 export async function updateExternalJobDraftRolls(id: string, rollIds: string[]) {
-  return apiFetch<{ ok: boolean; data: { added: number; removed: number } }>(`/api/external-jobs/${id}/draft-rolls`, { method: 'PUT', body: JSON.stringify({ rollIds }) });
+  return apiFetch<{ ok: boolean; data: { added: number; removed: number; services: DraftServiceChange[] } }>(`/api/external-jobs/${id}/draft-rolls`, { method: 'PUT', body: JSON.stringify({ rollIds }) });
 }

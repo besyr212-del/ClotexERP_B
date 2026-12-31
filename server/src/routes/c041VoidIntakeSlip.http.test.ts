@@ -154,6 +154,24 @@ test('C-041: voiding an intake slip takes its rolls out of stock, or refuses ent
     await q('UPDATE intake_dispatch_slip_lines SET unit_price=3 WHERE slip_id=$1', [s5.id]);
     assert.match((await voidSlip(s5.id)).json().message, /بدأ تسعير/);
     assert.deepEqual((await rollsOf(s5.op)).map((r) => r.status), ['AVAILABLE']);
+    // 7) C-048: الوزن الفعلي لتوب المتر يُصحَّح بلا مساس بطوله؛ وتوب الكيلو وزنه كميته
+    const w = await intake([{ m: 40 }, { kg: 8 }]);
+    type WLine = Line & { entry_basis: string; actual_weight_kg: string | null };
+    const metre = (w.lines as WLine[]).find((l) => l.entry_basis === 'LENGTH')!, kilo = (w.lines as WLine[]).find((l) => l.entry_basis === 'WEIGHT')!;
+    assert.equal(metre.actual_weight_kg, null);
+    const editW = (rolls: unknown[]) => call('PATCH', `/api/intake-dispatch-slips/${w.id}/edit`, { rolls, removeLineIds: [], addRolls: [], reason: 'وزن الميزان' });
+    await q("UPDATE intake_dispatch_slip_lines SET price_basis='KG', unit_price=2 WHERE id=$1", [metre.id]);
+    const saved = await editW([{ lineId: metre.id, actualWeightKg: 9.25 }]);
+    assert.equal(saved.statusCode, 200, saved.body);
+    const wr = (await q('SELECT length_m::float m, actual_weight_kg::float kg FROM fabric_rolls WHERE id=$1', [metre.fabric_roll_id]))[0];
+    assert.deepEqual(wr, { m: 40, kg: 9.25 });
+    assert.equal(Number((await q('SELECT line_total t FROM intake_dispatch_slip_lines WHERE id=$1', [metre.id]))[0].t), 18.5, 'سطر مسعّر بالكيلو يُعاد حسابه');
+    assert.equal(Number((await linesOf(w.id) as WLine[]).find((l) => l.id === metre.id)!.actual_weight_kg), 9.25);
+    assert.equal((await q("SELECT count(*)::int n FROM inventory_movements WHERE roll_id=$1 AND movement_type='ADJUSTMENT' AND notes LIKE '%الوزن الفعلي%وزن الميزان'", [metre.fabric_roll_id]))[0].n, 1);
+    assert.equal((await editW([{ lineId: kilo.id, actualWeightKg: 7 }])).statusCode, 400, 'توب الكيلو: الوزن هو الكمية');
+    assert.equal(Number((await q('SELECT actual_weight_kg k FROM fabric_rolls WHERE id=$1', [kilo.fabric_roll_id]))[0].k), 8);
+    await q("WITH i AS (INSERT INTO purchase_invoices(company_id,supplier_id,invoice_no,invoice_date) VALUES ($2,$3,'P-C048',current_date) RETURNING id) UPDATE intake_dispatch_slips SET purchase_invoice_id=(SELECT id FROM i) WHERE id=$1", [w.id, co, su]);
+    assert.equal((await editW([{ lineId: metre.id, actualWeightKg: 5 }])).statusCode, 400, 'لا تعديل كميات بعد الترحيل');
     setPoolOverrideForTests(null);
   } finally {
     await db.query('ROLLBACK').catch(() => undefined);

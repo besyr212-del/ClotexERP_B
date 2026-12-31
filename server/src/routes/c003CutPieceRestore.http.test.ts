@@ -1020,6 +1020,18 @@ test('C-003 fix-1..4: sequential partial return cancels, zero-price cut edit, le
         lines: [{ fabricRollId: orig, fabricItemId: item, description: 'سعر صفر', quantity: 10, unit: 'meter', unitPrice: 0, lineTotal: 0 }],
       });
       assert.equal(res.statusCode, 400, `Expected 400 for zero unitPrice on confirmed cut edit, got ${res.statusCode}: ${res.body}`);
+      // C-048: تعديل السعر لا يغيّر وصف سطر القص المحفوظ ولا باركود القطعة
+      const lineOf = async () => (await reqAs(tokAdm, 'GET', `/api/sales-invoices/${cut.invoice.id}`)).json().data.lines[0] as Record<string, unknown>;
+      const was = await lineOf();
+      const priced = await reqAs(tokAdm, 'PUT', `/api/sales-invoices/${cut.invoice.id}/confirmed`, {
+        invoiceNo: cut.invoice.invoiceNo, invoiceDate: '2026-12-30', customerId: cust, currencyCode: 'USD',
+        subtotal: 110, discountTotal: 0, taxTotal: 0, totalAmount: 110, paidAmount: 0, remainingAmount: 110, paymentStatus: 'unpaid',
+        lines: [{ fabricRollId: orig, fabricItemId: item, description: 'اسم الخامة', quantity: 10, unit: 'meter', unitPrice: 11, lineTotal: 110 }],
+      });
+      assert.equal(priced.statusCode, 200, priced.body);
+      const now = await lineOf();
+      assert.deepEqual([now.description, now.cut_barcode, Number(now.unit_price), Number(now.line_total)], [was.description, was.cut_barcode, 11, 110]);
+      assert.ok(was.cut_barcode && was.cut_barcode !== was.roll_barcode);
     });
 
     await t.test('Point 3: cut log & inv_cut report distinguish legacy voided (SOLD/0) and legacy return to original roll', async () => {

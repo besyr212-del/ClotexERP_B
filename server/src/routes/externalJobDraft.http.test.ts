@@ -85,7 +85,27 @@ test('external job draft: reserve without stock movement, edit rolls, independen
     // الأتواب المحجوزة لا تُستعمل بعملية أخرى
     assert.equal((await call('POST', '/api/external-jobs/processing', body([r1], { saveAsDraft: true }), T.adm)).statusCode >= 400, true, 'ثوب محجوز لا يدخل مسودة ثانية');
     // تعديل: إضافة r3 وإزالة r2
-    assert.equal((await call('PUT', `/api/external-jobs/${jobId}/draft-rolls`, { rollIds: [r1, r3] }, maker)).statusCode, 200);
+    const dServices = async (jid: string) => (await q('SELECT draft_payload p FROM external_jobs WHERE id=$1', [jid]))[0].p as { services: { quantity: number; basis: string; scopeRollIds?: string[] }[] };
+    type Changes = { services: { state: string; before: number; quantity: number; sent: number | null }[] };
+    const edit = await call('PUT', `/api/external-jobs/${jobId}/draft-rolls`, { rollIds: [r1, r3] }, maker);
+    assert.equal(edit.statusCode, 200, edit.body);
+    // C-048: كمية الخدمة تتبع المرسل (150 ← 170)
+    assert.deepEqual(data<Changes>(edit).services.map((s) => [s.state, s.before, s.quantity]), [['FOLLOWED', 150, 170]]);
+    assert.equal(Number((await dServices(jobId)).services[0].quantity), 170);
+    assert.deepEqual(data<{ header: { draft_services: unknown } }>(await call('GET', `/api/external-jobs/${jobId}`, undefined, T.adm)).header.draft_services, [{ name: 'صباغة', quantity: 170, basis: 'METER' }]);
+    // كمية يدوية تبقى مع تنبيه؛ والكيلو بوزن الأتواب لا بأمتارها؛ والنطاق المحدد لا يفرغ
+    const m1 = await mkRoll(itA, 12, 3), m2 = await mkRoll(itA, 18, 5);
+    const mixed = data<{ id: string }>(await call('POST', '/api/external-jobs/processing', { ...body([m1], { saveAsDraft: true }),
+      services: [{ serviceId: dye.id, quantity: 11, basis: 'METER' }, { serviceId: dye.id, quantity: 12, basis: 'KG' }, { serviceId: dye.id, quantity: 1, basis: 'ROLL' }, { serviceId: dye.id, quantity: 1, basis: 'FIXED' }] }, maker)).id;
+    const both = await call('PUT', `/api/external-jobs/${mixed}/draft-rolls`, { rollIds: [m1, m2] }, maker);
+    assert.equal(both.statusCode, 200, both.body);
+    assert.deepEqual(data<Changes>(both).services.map((s) => [s.state, s.quantity, s.sent]), [['MANUAL', 11, 30], ['FOLLOWED', 8, 8], ['FOLLOWED', 2, 2]]);
+    assert.deepEqual((await dServices(mixed)).services.map((s) => Number(s.quantity)), [11, 8, 2, 1]);
+    assert.equal((await call('POST', `/api/external-jobs/${mixed}/void`, {}, T.adm)).statusCode, 200);
+    const scoped = data<{ id: string }>(await call('POST', '/api/external-jobs/processing', { ...body([m1, m2], { saveAsDraft: true }),
+      services: [{ serviceId: dye.id, quantity: 12, basis: 'METER', scopeType: 'ROLLS', scopeRollIds: [m1] }] }, maker)).id;
+    assert.equal((await call('PUT', `/api/external-jobs/${scoped}/draft-rolls`, { rollIds: [m2] }, maker)).statusCode, 400, 'لا تبقى خدمة بلا أتواب');
+    assert.equal((await q('SELECT count(*)::int n FROM external_job_lines WHERE job_id=$1', [scoped]))[0].n, 2);
     assert.equal(await st(r2), 'AVAILABLE', 'المزال يتحرر'); assert.equal(await st(r3), 'RESERVED');
     assert.equal((await call('PUT', `/api/external-jobs/${jobId}/draft-rolls`, { rollIds: [] }, maker)).statusCode, 400);
     // التأكيد صلاحية مستقلة
@@ -95,7 +115,7 @@ test('external job draft: reserve without stock movement, edit rolls, independen
     assert.equal(await st(r1), 'IN_EXTERNAL_JOB'.length ? await st(r1) : '', 'حالة بعد الإرسال');
     assert.notEqual(await st(r1), 'RESERVED'); assert.notEqual(await st(r1), 'AVAILABLE');
     assert.equal(Number((await q("SELECT count(*)::int n FROM inventory_roll_reservations WHERE reference_type='EXTERNAL_JOB_DRAFT' AND reference_id=$1 AND released_at IS NULL", [jobId]))[0].n), 0);
-    assert.equal((await q('SELECT count(*)::int n FROM external_job_services WHERE job_id=$1', [jobId]))[0].n >= 1, true, 'الخدمات سُجلت عند التأكيد');
+    assert.deepEqual((await q('SELECT quantity::float n FROM external_job_services WHERE job_id=$1', [jobId])).map((x) => x.n), [170], 'الخدمات سُجلت عند التأكيد بكمية المرسل');
     assert.equal((await call('PUT', `/api/external-jobs/${jobId}/draft-rolls`, { rollIds: [r1] }, T.adm)).statusCode >= 400, true, 'المؤكدة لا تُعدَّل');
     // فاتورة بيع التوب الراجع: رقمها لمن يرى فواتير البيع، ولا يصل لمستخدم مخصّص بلا هذا الحق
     const back = await call('POST', `/api/external-jobs/${jobId}/lifecycle/returns`, { requestId: randomUUID(), dyePaperNo: 'DP-1', destinationWarehouseId: whFin, lines: [{ lengthM: 40 }] }, T.adm);
