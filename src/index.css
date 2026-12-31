@@ -76,6 +76,9 @@
     font-optical-sizing: auto;
     text-rendering: optimizeLegibility;
     color-scheme: light;
+    /* C-037: حجز ارتفاع الشريط العلوي والشريط السفلي عند التنقل بلوحة المفاتيح أو التمرير إلى الحقول */
+    scroll-padding-top: calc(var(--topbar-h, 68px) + var(--ws-strip, 0px) + 12px);
+    scroll-padding-bottom: calc(var(--page-bottom-bar, 0px) + 20px);
   }
 
   body {
@@ -88,6 +91,47 @@
 
 .cx-tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* C-037: قواعد مركزية للشاشات مع الخط الأكبر — بوحدة rem لتستجيب لحجم الخط */
+.cx-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+  gap: 0.625rem;
+  align-items: end;
+}
+.cx-field-date {
+  min-width: min(100%, 10.5rem);
+}
+.cx-field-money {
+  min-width: min(100%, 8rem);
+}
+.cx-field-barcode {
+  min-width: min(100%, 8.5rem);
+}
+.cx-field-name {
+  min-width: min(100%, 11.5rem);
+}
+.cx-tab-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.cx-table-wrap {
+  container-type: inline-size;
+  overflow-x: auto;
+  max-width: 100%;
+}
+@container (max-width: 72rem) {
+  .cx-table-wrap > table :is(td, th) {
+    padding-inline: 0.5rem !important;
+  }
+}
+@container (max-width: 66rem) {
+  .cx-table-wrap > table :is(td, th) {
+    white-space: normal;
+    padding-inline: 0.375rem !important;
+  }
 }
 
 /* شاشتان جنباً إلى جنب: body بنصف النافذة وإطار لكل عنصر ثابت فيه، والتمرير داخل #root (splitView.ts) */

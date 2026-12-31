@@ -547,10 +547,10 @@ export const EntrySection = ({ title, hint, hasValue, testId, boxed = false, chi
   const open = toggled ?? hasValue;
   return (
     <div className={boxed ? CARD : ''} data-testid={testId}>
-      <button type="button" aria-expanded={open} onClick={() => setToggled(!open)} className="flex min-h-10 w-full items-center justify-between gap-2 text-start font-bold text-[#54349A]">
+      <button type="button" aria-expanded={open} onClick={() => setToggled(!open)} className="flex min-h-10 w-full items-center justify-between gap-2 py-1.5 text-start font-bold leading-snug text-[#54349A]">
         <span className="min-w-0">
           {title}
-          {!open && hint && <span className="block break-words text-xs font-semibold text-[#68657A]">{hint}</span>}
+          {!open && hint && <span className="block break-words text-xs font-semibold leading-snug text-[#68657A]">{hint}</span>}
         </span>
         <ChevronDown className={`h-5 w-5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
@@ -626,38 +626,38 @@ export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, cur
     <div
       ref={ref}
       data-testid="sales-totals-bar"
-      className="sticky bottom-0 z-40 -mx-4 -mb-4 mt-auto border-t border-[#E5E3EB] bg-white px-4 pb-[calc(10px+env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-8px_24px_rgba(36,35,51,0.08)] sm:-mx-6 sm:-mb-6 sm:px-6 lg:-mx-7 lg:-mb-7 lg:px-7 print:hidden"
+      className="sticky bottom-0 z-40 -mx-4 -mb-4 mt-auto border-t border-[#E5E3EB] bg-white px-3 pb-[calc(6px+env(safe-area-inset-bottom))] pt-1.5 shadow-[0_-8px_24px_rgba(36,35,51,0.08)] sm:-mx-6 sm:-mb-6 sm:px-6 sm:pb-[calc(10px+env(safe-area-inset-bottom))] sm:pt-2.5 lg:-mx-7 lg:-mb-7 lg:px-7 print:hidden"
     >
-      <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-6">
-        <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 lg:justify-start lg:gap-x-6 xl:gap-x-9">
+      <div className="grid gap-1.5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 lg:justify-start lg:gap-x-6 xl:gap-x-9">
           {figures.map(([key, label, value]) => (
-            <div key={key} data-testid={`sales-bar-${key}`} className="leading-tight">
-              <span className="block text-[13px] font-bold text-[#68657A] lg:text-sm">{label}</span>
-              <strong className="whitespace-nowrap text-xl font-extrabold text-[#242333] sm:text-[22px] lg:text-2xl xl:text-[32px]"><Num>{value}</Num></strong>
+            <div key={key} data-testid={`sales-bar-${key}`} className="flex items-baseline gap-1 leading-tight lg:block">
+              <span className="text-[11px] font-bold text-[#68657A] lg:block lg:text-sm">{label}</span>
+              <strong className="whitespace-nowrap text-[15px] font-extrabold text-[#242333] sm:text-xl lg:text-2xl xl:text-[32px]"><Num>{value}</Num></strong>
             </div>
           ))}
         </div>
-        <div className={`grid gap-2 ${onDraft ? 'grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''} lg:w-[340px] xl:w-[380px]`}>
+        <div className={`grid gap-1.5 ${onDraft ? 'grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''} lg:w-[340px] lg:gap-2 xl:w-[380px]`}>
           {payment && (
             <button
               type="button"
               data-testid="sales-bar-payment"
               disabled={disabled}
               onClick={payment.onOpen}
-              className={`col-span-full flex min-h-10 min-w-0 items-center gap-2 rounded-[9px] border px-3 text-start text-sm font-bold ${payment.incomplete ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-[#E5E3EB] bg-[#F8F8FA] text-[#242333]'}`}
+              className={`col-span-full flex min-h-8 min-w-0 items-center gap-1.5 rounded-[9px] border px-2.5 py-0.5 text-start text-xs font-bold sm:min-h-10 sm:gap-2 sm:px-3 sm:text-sm ${payment.incomplete ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-[#E5E3EB] bg-[#F8F8FA] text-[#242333]'}`}
             >
               <span className="shrink-0 text-[#68657A]">{t('entry.paymentTitle')}</span>
               <span id={paymentId} className="min-w-0 flex-1 truncate">{payment.text}</span>
-              {payment.incomplete ? <AlertCircle className="h-5 w-5 shrink-0" /> : <Pencil className="h-4 w-4 shrink-0 text-[#54349A]" />}
+              {payment.incomplete ? <AlertCircle className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" /> : <Pencil className="h-3.5 w-3.5 shrink-0 text-[#54349A] sm:h-4 sm:w-4" />}
             </button>
           )}
           {onPrimary && (
-            <button type="button" data-testid="sales-save-primary" disabled={disabled || payment?.incomplete || Boolean(busyLabel)} aria-describedby={payment?.incomplete ? paymentId : undefined} onClick={onPrimary} className="min-h-12 rounded-[9px] bg-[#54349A] px-3 text-base font-bold text-white transition hover:bg-[#462A84] disabled:opacity-50">
+            <button type="button" data-testid="sales-save-primary" disabled={disabled || payment?.incomplete || Boolean(busyLabel)} aria-describedby={payment?.incomplete ? paymentId : undefined} onClick={onPrimary} className="min-h-10 rounded-[9px] bg-[#54349A] px-2.5 py-1 text-sm font-bold leading-tight text-white transition hover:bg-[#462A84] disabled:opacity-50 sm:min-h-12 sm:px-3 sm:text-base">
               {busyLabel || primaryLabel}
             </button>
           )}
           {onDraft && (
-            <button type="button" data-testid="sales-save-draft" disabled={disabled || Boolean(busyLabel)} onClick={onDraft} className={`${SECONDARY_BTN} min-h-12`}>
+            <button type="button" data-testid="sales-save-draft" disabled={disabled || Boolean(busyLabel)} onClick={onDraft} className={`${SECONDARY_BTN} min-h-10 px-2.5 py-1 text-xs sm:min-h-12 sm:px-3.5 sm:text-sm`}>
               {t('entry.saveDraftShort')}
             </button>
           )}
