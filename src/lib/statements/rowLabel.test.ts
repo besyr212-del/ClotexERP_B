@@ -13,5 +13,5 @@ test('إخفاء المبالغ يحذف قيمة الشيك ومبلغ التح
 });
 test('بالتركية لا يبقى حرف عربي', async () => {
   await i18n.changeLanguage('tr');
-  try { assert.doesNotMatch(statementTypeLabel(CHEQUE), /[\u0600-\u06FF]/); } finally { await i18n.changeLanguage('ar'); }
+  try { assert.doesNotMatch(statementTypeLabel(CHEQUE), /[\u0600-\u06FF]/); assert.equal(statementTypeLabel('رسم ارتجاع شيك'), 'Çek iade masrafı'); } finally { await i18n.changeLanguage('ar'); }
 });

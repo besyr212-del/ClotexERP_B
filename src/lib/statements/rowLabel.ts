@@ -11,6 +11,7 @@ const TR: Array<[string, string]> = [
   ['تسوية فاتورة مصنعية', 'Fason faturası düzeltmesi'],
   ['عكس فاتورة مصنعية', 'Fason faturası iptali'],
   ['شيك مظهّر مرتجع — إعادة الذمة', 'İade edilen ciro çeki — borç geri alındı'],
+  ['رسم ارتجاع شيك', 'Çek iade masrafı'],
   ['قيد التحصيل (مودع بالبنك)', 'tahsilde (bankada)'],
   ['قيد التحصيل (مستلم)', 'tahsilde (elimizde)'],
   ['دفعة / تسوية فاتورة', 'ödeme / fatura kapama'],
