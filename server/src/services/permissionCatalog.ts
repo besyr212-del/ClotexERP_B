@@ -109,6 +109,9 @@ export const PERMISSION_MODULES: PermissionModule[] = [
   // إلغاء قص لم يُسعَّر: منفصل عن «إضافة» و«حذف» الأتواب، يفحصه المسار نفسه أيضاً مع مستودعات المستخدم.
   { code: 'inventory.cut_cancel', name: 'إلغاء القص قبل تسعيره (القطعة ترجع للمخزون)', nameTr: 'Fiyatlandırılmamış kesimi iptal etme (parça stoğa döner)', group: 'inventory', actions: ['cancel'], prefixes: ['/api/inventory/rolls/cut/:id/cancel'], needsView: ['inventory.rolls'],
     legacy: { cancel: W('inventory.cut_cancel') } },
+  // C-046: يغيّر أرباح مبيعات سابقة وينشئ قيوداً، فهو منفصل عن رؤية التكلفة وعن تعديل الأتواب
+  { code: 'inventory.general_cost', name: 'تعديل السعر العام للخامة (يغيّر تكلفة المباع والمتبقي)', nameTr: 'Kumaşın genel maliyetini değiştirme (satılan ve kalan malın maliyetini değiştirir)', group: 'inventory', financial: true, actions: ['edit'], prefixes: ['/api/inventory/rolls/general-costs/set'], needsView: ['inventory.rolls'],
+    legacy: { edit: W('inventory.general_cost') } },
   { code: 'inspection.send', name: 'الفحص والجودة — الإرسال إلى الفحص (مسؤول المخزون)', group: 'inventory', actions: ['view', 'create', 'delete', 'print'], prefixes: ['/api/inspection/send'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls'] },
   { code: 'inspection.work', name: 'الفحص والجودة — قسم الفحص (استلام ونتائج ومسودة الاستلام)', group: 'inventory', actions: ['view', 'create', 'edit', 'print'], prefixes: ['/api/inspection/work'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls'] },
   { code: 'inspection.approve', name: 'الفحص والجودة — مراجعة واعتماد الاستلام (مسؤول مخزون الجاهز)', group: 'inventory', actions: ['view', 'create', 'approve'], prefixes: ['/api/inspection/approve'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls'] },

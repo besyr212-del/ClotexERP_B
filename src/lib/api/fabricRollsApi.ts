@@ -723,12 +723,12 @@ export interface GeneralFabricCostRow {
 }
 export interface GeneralFabricCostHistoryRow { basis: 'METER' | 'KG'; unit_cost: number; currency_code: string; notes: string | null; created_at: string; created_by: string | null }
 
-export async function listGeneralFabricCosts(search: string, missingOnly: boolean): Promise<{ currencyCode: string; rows: GeneralFabricCostRow[] }> {
+export async function listGeneralFabricCosts(search: string, missingOnly: boolean): Promise<{ currencyCode: string; canEdit: boolean; rows: GeneralFabricCostRow[] }> {
   const q = new URLSearchParams({ search, missing: missingOnly ? '1' : '0' });
-  return (await apiFetch<{ ok: boolean; data: { currencyCode: string; rows: GeneralFabricCostRow[] } }>(`/api/inventory/rolls/general-costs?${q}`)).data;
+  return (await apiFetch<{ ok: boolean; data: { currencyCode: string; canEdit: boolean; rows: GeneralFabricCostRow[] } }>(`/api/inventory/rolls/general-costs?${q}`)).data;
 }
 export async function setGeneralFabricCost(payload: { itemId: string; basis: 'METER' | 'KG'; unitCost: number }): Promise<{ rolls: number; soldDocuments: number }> {
-  return (await apiFetch<{ ok: boolean; data: { rolls: number; soldDocuments: number } }>('/api/inventory/rolls/general-costs', { method: 'POST', body: JSON.stringify(payload) })).data;
+  return (await apiFetch<{ ok: boolean; data: { rolls: number; soldDocuments: number } }>('/api/inventory/rolls/general-costs/set', { method: 'POST', body: JSON.stringify(payload) })).data;
 }
 export async function generalFabricCostHistory(itemId: string): Promise<GeneralFabricCostHistoryRow[]> {
   return (await apiFetch<{ ok: boolean; data: GeneralFabricCostHistoryRow[] }>(`/api/inventory/rolls/general-costs/${itemId}/history`)).data;

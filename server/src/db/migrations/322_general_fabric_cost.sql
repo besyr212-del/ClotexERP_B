@@ -115,3 +115,19 @@ ALTER TABLE journal_entries ADD CONSTRAINT journal_entries_source_chk CHECK (sou
 CREATE UNIQUE INDEX IF NOT EXISTS idx_journal_entries_cost_adjustment
   ON journal_entries(company_id, source_type, source_id)
   WHERE source_id IS NOT NULL AND source_type IN ('COST_ADJUSTMENT', 'COST_ADJUSTMENT_REVERSAL');
+
+-- 7) صلاحية مستقلة لتعديل السعر العام، افتراضياً للمدير والمحاسب. المنح مرة واحدة مع إنشاء الصلاحية: إعادة التشغيل لا تعيد ما أُلغي.
+DO $$
+DECLARE new_id permissions.id%TYPE;
+BEGIN
+  INSERT INTO permissions (code, name, category) VALUES ('inventory.general_cost', 'تعديل السعر العام للخامة', 'inventory')
+  ON CONFLICT (code) DO NOTHING RETURNING id INTO new_id;
+  IF new_id IS NULL THEN RETURN; END IF;
+  INSERT INTO roles (code, name) VALUES ('admin', 'مدير النظام'), ('accountant', 'محاسب') ON CONFLICT (code) DO NOTHING;
+  INSERT INTO role_permissions (role_id, permission_id)
+  SELECT r.id, new_id FROM roles r WHERE r.code IN ('admin', 'accountant') ON CONFLICT DO NOTHING;
+  INSERT INTO user_permission_grants (user_id, company_id, permission_code)
+  SELECT u.id, u.company_id, 'p:inventory.general_cost.edit' FROM users u
+   WHERE u.role = 'accountant' AND u.perm_mode = 'CUSTOM' AND u.company_id IS NOT NULL
+  ON CONFLICT (user_id, permission_code) DO NOTHING;
+END $$;

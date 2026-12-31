@@ -21,6 +21,7 @@ export const GeneralFabricCosts = () => {
   const [missingOnly, setMissingOnly] = useState(false);
   const [rows, setRows] = useState<GeneralFabricCostRow[]>([]);
   const [currency, setCurrency] = useState('');
+  const [canEdit, setCanEdit] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [savingKey, setSavingKey] = useState('');
@@ -33,7 +34,7 @@ export const GeneralFabricCosts = () => {
     const timer = window.setTimeout(() => {
       setLoading(true);
       listGeneralFabricCosts(search, missingOnly)
-        .then((d) => { if (!cancelled) { setRows(d.rows); setCurrency(d.currencyCode); } })
+        .then((d) => { if (!cancelled) { setRows(d.rows); setCurrency(d.currencyCode); setCanEdit(d.canEdit); } })
         .catch((e) => { if (!cancelled) setMessage({ text: e instanceof Error ? e.message : t('general.loadError'), error: true }); })
         .finally(() => { if (!cancelled) setLoading(false); });
     }, 250);
@@ -109,21 +110,22 @@ export const GeneralFabricCosts = () => {
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <input
+                  {!canEdit && <span className="font-mono font-bold" dir="ltr">{row.unit_cost ?? '—'}</span>}
+                  {canEdit && <input
                     type="number" inputMode="decimal" min="0" step="0.0001" dir="ltr"
                     aria-label={t('general.priceFor', { name: row.item_name, unit })}
                     value={drafts[key] ?? (row.unit_cost == null ? '' : String(row.unit_cost))}
                     onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
                     placeholder="0.00"
                     className="w-28 bg-white border border-slate-300 rounded-lg px-2 py-2 font-mono text-left focus:outline-none focus:border-indigo-500"
-                  />
+                  />}
                   <span className="text-xs text-slate-600 whitespace-nowrap">{currency} / {unit}</span>
-                  <button
+                  {canEdit && <button
                     type="button" onClick={() => save(row)} disabled={savingKey !== '' || drafts[key] === undefined || Number(drafts[key]) === row.unit_cost}
                     className="inline-flex items-center gap-1 bg-indigo-600 text-white px-3 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700 disabled:opacity-40"
                   >
                     {savingKey === key ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}{t('general.save')}
-                  </button>
+                  </button>}
                   {row.unit_cost != null && (
                     <button type="button" onClick={() => toggleHistory(row.item_id)} aria-label={t('general.history')} title={t('general.history')} className="p-2 text-slate-500 hover:text-indigo-600">
                       <History className="w-4 h-4" />

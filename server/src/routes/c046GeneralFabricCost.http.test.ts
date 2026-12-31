@@ -77,7 +77,7 @@ test('C-046: general fabric cost reaches stock and sold, own price wins', { skip
     const cogs = async () => Number((await q("SELECT COALESCE(SUM(jl.debit-jl.credit),0) AS s FROM journal_lines jl JOIN gl_accounts a ON a.id=jl.gl_account_id WHERE jl.company_id=$1 AND a.system_key='GL_COGS'", [co]))[0].s);
     const rollRow = async (r: string) => (await q('SELECT length_m::float AS len, status, unit_cost::float AS cost, currency_code AS ccy, general_cost_item_id AS gitem, general_cost_base::float AS base FROM fabric_rolls WHERE id=$1', [r]))[0];
     const newItem = (code: string) => id('INSERT INTO fabric_items(company_id,internal_code,name) VALUES ($1,$2,$2)', [co, code]);
-    const price = async (itemId: string, unitCost: number, basis = 'METER', status = 200) => (await call('POST', '/api/inventory/rolls/general-costs', { itemId, basis, unitCost }, status)).data;
+    const price = async (itemId: string, unitCost: number, basis = 'METER', status = 200) => (await call('POST', '/api/inventory/rolls/general-costs/set', { itemId, basis, unitCost }, status)).data;
     const account = async (key: string) => Number((await q('SELECT COALESCE(SUM(jl.debit-jl.credit),0) AS s FROM journal_lines jl JOIN gl_accounts a ON a.id=jl.gl_account_id WHERE jl.company_id=$1 AND a.system_key=$2', [co, key]))[0].s);
     const feeKey = (await import('../services/glCoaService.js')).GL_KEYS.EXTERNAL_JOB_FEE_EXPENSE;
     const adjustments = async (inv: string) => q("SELECT a.amount_usd::float AS amount, a.snapshot_updated AS updated, j.entry_date::text AS date FROM sales_cost_adjustments a JOIN sales_invoice_lines l ON l.id=a.sales_invoice_line_id JOIN journal_entries j ON j.source_type='COST_ADJUSTMENT' AND j.source_id=a.id WHERE l.invoice_id=$1 ORDER BY a.created_at", [inv]);
@@ -321,6 +321,38 @@ test('C-046: general fabric cost reaches stock and sold, own price wins', { skip
       assert.deepEqual([list.currencyCode, list.rows.map((x: { basis: string; unit_cost: number }) => [x.basis, x.unit_cost])], ['USD', [['KG', 8], ['METER', 2]]]);
       const viewer = { authorization: `Bearer ${signAuthToken({ sub: user, companyId: co, username: 'v', role: 'viewer', permissions: ['inventory.view'], isPlatformAdmin: false })}` };
       assert.equal((await app.inject({ method: 'GET', url: '/api/inventory/rolls/general-costs', headers: viewer })).statusCode, 403);
+    });
+
+    await t.test('صلاحية التعديل مستقلة: من يرى التكلفة ولا يملكها يُرفض، وتُمنح وتُسحب', async () => {
+      const it = await newItem('B10'), CODE = 'p:inventory.general_cost.edit';
+      await price(it, 2);
+      const r = await roll(10, { item: it });
+      const mk = async (name: string, role: string, mode: string) => {
+        const uid = await id("INSERT INTO users(company_id,username,password_hash,role,is_active,perm_mode) VALUES ($1,$2,'x',$3,true,$4)", [co, name, role, mode]);
+        const h = { authorization: `Bearer ${signAuthToken({ sub: uid, companyId: co, username: name, role, permissions: [], isPlatformAdmin: false } as never)}` };
+        const send = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: unknown) => { const x = await app.inject({ method, url: `/api/inventory/rolls${path}`, headers: h, payload: payload as never }); return { status: x.statusCode, body: x.json() }; };
+        const set = async (unitCost: number) => (await send('POST', '/general-costs/set', { itemId: it, basis: 'METER', unitCost })).status;
+        const list = async () => { const x = await send('GET', '/general-costs?search=B10'); return x.status === 200 ? x.body.data.canEdit as boolean : x.status; };
+        const grant = (codes: string[]) => call('PUT', `/api/system/users/${uid}/permissions`, { mode: 'CUSTOM', codes }, 200);
+        return { send, set, list, grant };
+      };
+      const acc = await mk('acc', 'accountant', 'ROLE'), mgr = await mk('mgr', 'manager', 'ROLE'), cust = await mk('cst', 'inventory', 'CUSTOM');
+      assert.deepEqual([await acc.list(), await acc.set(2.1)], [true, 200]);
+      assert.deepEqual([await mgr.list(), await mgr.set(9)], [false, 403], 'المدير التشغيلي يرى ولا يعدّل');
+      const see = ['p:inventory.rolls.view', 'p:inventory.rolls.create', 'p:inventory.rolls.edit', 'p:purchases.invoices.price'];
+      await cust.grant(see);
+      assert.deepEqual([await cust.list(), await cust.set(9)], [false, 403], 'رؤية التكلفة وإنشاء الأتواب لا يكفيان');
+      assert.equal((await cust.send('PUT', `/${r}`, { unitCost: 9 })).status, 403, 'ولا من شاشة التوب');
+      assert.equal((await cust.send('PATCH', '/bulk-pricing', { itemId: it, unitCost: 9 })).status, 403, 'ولا من التسعير الجماعي');
+      assert.equal((await rollRow(r)).cost, 2.1);
+      await cust.grant([CODE]);
+      assert.deepEqual([await cust.list(), await cust.set(2.2)], [true, 200], 'الصلاحية وحدها تكفي للشاشة');
+      await cust.grant(see);
+      assert.equal(await cust.set(9), 403);
+      assert.equal((await rollRow(r)).cost, 2.2);
+      await q("DELETE FROM role_permissions WHERE permission_id=(SELECT id FROM permissions WHERE code='inventory.general_cost') AND role_id=(SELECT id FROM roles WHERE code='accountant')");
+      await q(await readFile(new URL('322_general_fabric_cost.sql', dir), 'utf8'));
+      assert.equal(await acc.set(9), 403, 'إعادة الترحيل لا تعيد ما سُحب');
     });
 
     await t.test('بيع أو توب جديد مع تعديل السعر في اللحظة نفسها: لا يضيع فرق ولا يتكرر', async () => {

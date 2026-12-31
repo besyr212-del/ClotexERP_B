@@ -318,6 +318,13 @@ async function canCancelCut(req: FastifyRequest): Promise<boolean> {
   if (u.customPerms) return (u.matrix ?? []).includes('p:inventory.cut_cancel.cancel');
   return (await rolePermissionCodes(getPool(), u.role)).includes('inventory.cut_cancel');
 }
+/** تعديل السعر العام للخامة (C-046): صلاحية مستقلة عن رؤية التكلفة. بوضع الدور تُقرأ من القاعدة فتسري على الجلسة المفتوحة. */
+async function canEditGeneralCost(u: NonNullable<FastifyRequest['user']>): Promise<boolean> {
+  if (u.role === 'admin') return true;
+  if (u.customPerms) return (u.matrix ?? []).includes('p:inventory.general_cost.edit');
+  return (await rolePermissionCodes(getPool(), u.role)).includes('inventory.general_cost');
+}
+const GENERAL_COST_DENIED = 'لا تملك صلاحية «تعديل السعر العام للخامة»';
 
 export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
   // ── TASK 009 (بشير): قص التوب والبيع المباشر ──
@@ -994,19 +1001,19 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
 
   // C-046: السعر العام للخامة، لمن يرى التكاليف فقط
   app.get('/general-costs', { preHandler: authenticateRequest }, async (req, reply) => {
-    if (!canSeeInventoryCost(req.user)) return sendError(reply, 403, 'لا تملك صلاحية عرض التكاليف', 'FORBIDDEN');
+    if (!canSeeInventoryCost(req.user) && !(await canEditGeneralCost(req.user!))) return sendError(reply, 403, 'لا تملك صلاحية عرض التكاليف', 'FORBIDDEN');
     const q = z.object({ search: z.string().max(120).optional().default(''), missing: z.enum(['0', '1']).optional() }).safeParse(req.query);
     if (!q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
-    return reply.send({ ok: true, data: await listGeneralFabricCosts(getPool(), req.user!.companyId, q.data.search, q.data.missing === '1') });
+    return reply.send({ ok: true, data: { ...(await listGeneralFabricCosts(getPool(), req.user!.companyId, q.data.search, q.data.missing === '1')), canEdit: await canEditGeneralCost(req.user!) } });
   });
   app.get('/general-costs/:itemId/history', { preHandler: authenticateRequest }, async (req, reply) => {
-    if (!canSeeInventoryCost(req.user)) return sendError(reply, 403, 'لا تملك صلاحية عرض التكاليف', 'FORBIDDEN');
+    if (!canSeeInventoryCost(req.user) && !(await canEditGeneralCost(req.user!))) return sendError(reply, 403, 'لا تملك صلاحية عرض التكاليف', 'FORBIDDEN');
     const p = z.object({ itemId: z.string().uuid() }).safeParse(req.params);
     if (!p.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     return reply.send({ ok: true, data: await generalFabricCostHistory(getPool(), req.user!.companyId, p.data.itemId) });
   });
-  app.post('/general-costs', { preHandler: authenticateRequest }, async (req, reply) => {
-    if (!canSeeInventoryCost(req.user)) return sendError(reply, 403, 'لا تملك صلاحية تعديل التكاليف', 'FORBIDDEN');
+  app.post('/general-costs/set', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!(await canEditGeneralCost(req.user!))) return sendError(reply, 403, GENERAL_COST_DENIED, 'FORBIDDEN');
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
@@ -1095,6 +1102,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
         // توب يحمل السعر العام: السعر المُدخل هنا يصير سعره الخاص، والفرق يصل إلى ما بيع منه
         if (unitCost > 0) {
           const general = (await client.query<{ id: string }>(`SELECT fr.id FROM fabric_rolls fr WHERE ${filterWhere} AND fr.general_cost_item_id IS NOT NULL`, filterParams)).rows;
+          if (general.length && !(await canEditGeneralCost(req.user!))) { await client.query('ROLLBACK'); return sendError(reply, 403, GENERAL_COST_DENIED, 'FORBIDDEN'); }
           await releaseGeneralCost(client, companyId, userId, general.map((r) => ({ rollId: r.id, newUnit: unitCost, currency: null })));
         } else filterConds.push('fr.general_cost_item_id IS NULL');
 
@@ -2127,6 +2135,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
       if (d.unitCost != null) {
         const g = (await client.query<{ unit: number | null }>('SELECT unit_cost::float AS unit FROM fabric_rolls WHERE id=$1 AND company_id=$2 AND general_cost_item_id IS NOT NULL FOR UPDATE', [id, companyId])).rows[0];
         if (g && Math.abs((g.unit ?? 0) - d.unitCost) <= 0.00005) { d.currencyCode = undefined; d.unitCost = undefined; }
+        else if (g && d.unitCost > 0 && !(await canEditGeneralCost(req.user!))) { await client.query('ROLLBACK'); return sendError(reply, 403, GENERAL_COST_DENIED, 'FORBIDDEN'); }
         else if (g && d.unitCost > 0) await releaseGeneralCost(client, companyId, userId, [{ rollId: id, newUnit: d.unitCost, currency: d.currencyCode ?? null }]);
         else if (g) d.unitCost = undefined;
       }
