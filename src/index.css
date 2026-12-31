@@ -50,6 +50,8 @@
 
 @theme {
   --font-sans: var(--ui-font-family), ui-sans-serif, system-ui, sans-serif;
+  /* تكبير الخط يغيّر rem للنص فقط، وتبقى المسافات والحشوات والأيقونات ثابتة (C-037) */
+  --spacing: calc(0.25rem / var(--ui-text-scale, 1));
   /* هوية CLOTEX الفاتحة N-0265: بنفسجي أساسي #54349A */
   --color-indigo-50: #F4F1FA;
   --color-indigo-100: #EAE3F6;
