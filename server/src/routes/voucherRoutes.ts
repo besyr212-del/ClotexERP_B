@@ -685,7 +685,17 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
 
       const amount = round2(Number(chk.amount));
       const currencyCode = String(chk.currency_code || 'USD').trim().toUpperCase();
-      const { rate: exchangeRateToUsd, usdConverted } = await resolveVoucherRate(client, companyId, currencyCode, d);
+      // C-042: الشيك يخرج إلى المستفيد كما دخل: وضع التحويل والسعر من سند قبضه، لا من سعر يوم التظهير.
+      const receipt = (await client.query<{ usd_converted: boolean | null; rate: string | null }>(
+        `SELECT v.usd_converted, v.exchange_rate_to_usd::text AS rate
+           FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
+          WHERE vl.check_id=$1 AND vl.company_id=$2 AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED'
+          ORDER BY v.confirmed_at DESC NULLS LAST LIMIT 1`,
+        [chk.id, companyId],
+      )).rows[0];
+      const { rate: exchangeRateToUsd, usdConverted } = await resolveVoucherRate(client, companyId, currencyCode, receipt
+        ? { convertToUsd: receipt.usd_converted !== false, exchangeRateToUsd: Number(receipt.rate) || undefined }
+        : d);
       const amountUsd = usdConverted ? computeUsd(amount, exchangeRateToUsd) : 0;
       const actualChecksBox = await resolveActualChecksCashboxId(client, companyId, chk.id, currencyCode, amount);
       if (!actualChecksBox) {

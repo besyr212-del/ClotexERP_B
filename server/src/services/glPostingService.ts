@@ -325,6 +325,8 @@ export async function postCheckReturnToGl(
     partyId: string | null;
     /** الحساب البنكي الذي أُودع فيه الشيك إن كان قد أُودع قبل الارتجاع (فيُخرَج المبلغ منه لا من 1104). */
     depositedCashboxId?: string | null;
+    /** ما دخل البنك فعلاً في قيد التحصيل؛ إن خالف المقبوض عاد الفرق إلى 1104 الذي خرج منه. */
+    deposited?: PostedCheckAmount | null;
     /** false = لم تُخصم قيمته سابقاً؛ ارتجاعه قبل الإيداع لا يُنشأ له قيد أصلاً (يُعالَج في الخدمة). */
     deductedAtReceipt?: boolean;
     userId: string | null;
@@ -364,7 +366,13 @@ export async function postCheckReturnToGl(
     // بعد الإيداع كان الإيداع قد أخرج المبلغ من 1104 إلى البنك؛ الارتجاع يستردّه من البنك (لا يُجعل 1104 سالباً).
     const kind = await client.query<{ account_kind: string }>(`SELECT account_kind FROM cashboxes WHERE id=$1 AND company_id=$2`, [input.depositedCashboxId, input.companyId]);
     const bankGlId = await resolveCashboxGlAccountId(client, input.companyId, kind.rows[0]?.account_kind ?? 'BANK');
-    lines.push({ glAccountId: bankGlId, debit: 0, credit: amt, currencyCode: input.ledgerCurrency || 'USD', description: desc, cashboxId: input.depositedCashboxId } as never);
+    const received = postedAmount({ amount: amt, currency: input.ledgerCurrency || 'USD' });
+    const banked = input.deposited ? postedAmount(input.deposited) : received;
+    lines.push({ glAccountId: bankGlId, debit: 0, credit: banked.amount, currencyCode: banked.currency, description: desc, cashboxId: input.depositedCashboxId } as never);
+    if (banked.amount !== received.amount || banked.currency !== received.currency) {
+      lines.push({ glAccountId: checksId, debit: banked.amount, credit: 0, currencyCode: banked.currency, description: desc });
+      lines.push({ glAccountId: checksId, debit: 0, credit: received.amount, currencyCode: received.currency, description: desc });
+    }
   } else {
     lines.push({ glAccountId: checksId, debit: 0, credit: amt, currencyCode: input.ledgerCurrency || 'USD', description: desc });
   }
@@ -445,6 +453,10 @@ export async function postOpeningCheckReturnToGl(
   return true;
 }
 
+/** مبلغ الشيك وعملته كما دخلا دفتر الأستاذ فعلاً (قد يكونان المعادل بالدولار، لا مبلغ الشيك). */
+export interface PostedCheckAmount { amount: number; currency: string }
+const postedAmount = (x: PostedCheckAmount): PostedCheckAmount => ({ amount: round2(x.amount), currency: String(x.currency).trim().toUpperCase() });
+
 /**
  * ارتجاع شيك مظهّر (مُعطى لمورد بسند دفع) — CHEQUE_POLICY_V2 سيناريو 2:
  * تعود ذمة العميل الأصلي (مدين) وتعود ذمة المورد (دائن) بقيد واحد؛ حساب 1104 بلا أثر صافٍ
@@ -453,31 +465,32 @@ export async function postOpeningCheckReturnToGl(
 export async function postEndorsedCheckReturnToGl(
   client: PoolClient,
   input: {
-    companyId: string; checkId: string; checkNo: string; returnDate: string; amount: number; currencyCode: string;
+    companyId: string; checkId: string; checkNo: string; returnDate: string;
+    /** ما قُيِّد فعلاً عند القبض وعند التظهير (المبلغ والعملة)، فيُعكس كل طرف بما دخل به. */
+    received: PostedCheckAmount; endorsed: PostedCheckAmount;
     customerId: string; payeeType: 'SUPPLIER' | 'CUSTOMER'; payeeId: string; userId: string | null;
   },
 ): Promise<void> {
   await ensureCompanyGlCoa(client, input.companyId);
   const dup = await client.query(`SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='CHECK_RETURN' AND source_id=$2`, [input.companyId, input.checkId]);
   if (dup.rows.length) return;
-  const amt = round2(input.amount);
-  if (amt <= 0) return;
+  const received = postedAmount(input.received), endorsed = postedAmount(input.endorsed);
+  if (received.amount <= 0 || endorsed.amount <= 0) return;
   await ensureChequePolicyAccounts(client, input.companyId);
   const ar = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.AR);
   const payeeAcc = await getGlAccountIdByKey(client, input.companyId, input.payeeType === 'SUPPLIER' ? GL_KEYS.AP : GL_KEYS.AR);
   const endorsedAcc = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.CHECKS_ENDORSED);
   const checksAcc = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.CHECKS_RECEIVABLE);
-  const ccy = String(input.currencyCode).trim().toUpperCase();
   const desc = `ارتجاع شيك مظهّر ${input.checkNo} — إعادة ذمة العميل والمورد`;
   await insertBalancedJournal(client, {
     companyId: input.companyId, entryDate: input.returnDate.slice(0, 10), description: desc, sourceType: 'CHECK_RETURN', sourceId: input.checkId, userId: input.userId,
     lines: [
       // إلغاء التظهير: مدين «شيكات مظهّرة» / دائن ذمة الطرف المستلم (تعود ذمته)
-      { glAccountId: endorsedAcc, debit: amt, credit: 0, currencyCode: ccy, description: desc },
-      { glAccountId: payeeAcc, debit: 0, credit: amt, currencyCode: ccy, description: desc, partyType: input.payeeType, partyId: input.payeeId },
+      { glAccountId: endorsedAcc, debit: endorsed.amount, credit: 0, currencyCode: endorsed.currency, description: desc },
+      { glAccountId: payeeAcc, debit: 0, credit: endorsed.amount, currencyCode: endorsed.currency, description: desc, partyType: input.payeeType, partyId: input.payeeId },
       // ارتجاع الشيك: مدين ذمة العميل / دائن 1104
-      { glAccountId: ar, debit: amt, credit: 0, currencyCode: ccy, description: desc, partyType: 'CUSTOMER', partyId: input.customerId },
-      { glAccountId: checksAcc, debit: 0, credit: amt, currencyCode: ccy, description: desc },
+      { glAccountId: ar, debit: received.amount, credit: 0, currencyCode: received.currency, description: desc, partyType: 'CUSTOMER', partyId: input.customerId },
+      { glAccountId: checksAcc, debit: 0, credit: received.amount, currencyCode: received.currency, description: desc },
     ],
   });
 }
@@ -485,23 +498,31 @@ export async function postEndorsedCheckReturnToGl(
 /** تأكيد تحصيل شيك مظهّر لدى المورد: إقفال «شيكات مظهّرة» مقابل 1104 (يخرج الشيك نهائياً من الأصول)؛ بلا أي أثر على العميل أو المورد (لا خصم مزدوج). */
 export async function postEndorsedCheckCollectedToGl(
   client: PoolClient,
-  input: { companyId: string; checkId: string; checkNo: string; collectDate: string; amount: number; currencyCode: string; userId: string | null },
+  input: { companyId: string; checkId: string; checkNo: string; collectDate: string; received: PostedCheckAmount; endorsed: PostedCheckAmount; userId: string | null },
 ): Promise<void> {
   await ensureCompanyGlCoa(client, input.companyId);
   await ensureChequePolicyAccounts(client, input.companyId);
   const dup = await client.query(`SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='CHECK_DEPOSIT' AND source_id=$2`, [input.companyId, input.checkId]);
   if (dup.rows.length) return;
-  const amt = round2(input.amount);
-  if (amt <= 0) return;
+  const received = postedAmount(input.received), endorsed = postedAmount(input.endorsed);
+  if (received.amount <= 0 || endorsed.amount <= 0) return;
+  // العملة نفسها بسعرين (سند دفع بسعر غير سعر القبض): الفرق المحقَّق وحده إلى «فروقات صرف عملة».
+  // عملتان مختلفتان (قيود أقدم من C-042): لا يتوازن إقفالهما بلا قيد مبادلة، فيبقى وضع العملتين داخل «شيكات مظهّرة» ولا يدخل الأرباح.
+  const closing = endorsed.currency === received.currency ? endorsed : received;
+  const diff = round2(closing.amount - received.amount);
+  if (diff !== 0) await ensureCompanyInvoiceGlAccounts(client, input.companyId);
   const endorsedAcc = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.CHECKS_ENDORSED);
   const checksAcc = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.CHECKS_RECEIVABLE);
-  const ccy = String(input.currencyCode).trim().toUpperCase();
   const desc = `تحصيل شيك مظهّر ${input.checkNo} لدى المورد`;
   await insertBalancedJournal(client, {
     companyId: input.companyId, entryDate: input.collectDate.slice(0, 10), description: desc, sourceType: 'CHECK_DEPOSIT', sourceId: input.checkId, userId: input.userId,
     lines: [
-      { glAccountId: endorsedAcc, debit: amt, credit: 0, currencyCode: ccy, description: desc },
-      { glAccountId: checksAcc, debit: 0, credit: amt, currencyCode: ccy, description: desc },
+      { glAccountId: endorsedAcc, debit: closing.amount, credit: 0, currencyCode: closing.currency, description: desc },
+      { glAccountId: checksAcc, debit: 0, credit: received.amount, currencyCode: received.currency, description: desc },
+      ...(diff === 0 ? [] : [{
+        glAccountId: await getGlAccountIdByKey(client, input.companyId, GL_KEYS.FX_GAIN_LOSS),
+        debit: diff < 0 ? -diff : 0, credit: diff > 0 ? diff : 0, currencyCode: closing.currency, description: `${desc} — فرق سعر الصرف`,
+      }]),
     ],
   });
 }

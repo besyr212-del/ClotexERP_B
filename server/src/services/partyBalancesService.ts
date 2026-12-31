@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
-import { CHECK_WAS_CLEARED, CHECK_EVENT_DATE, CHECK_EVENT_TS, CHECK_NO_VOUCHER, VOUCHER_FULLY_RETURNED } from './partyStatementService.js';
+import { CHECK_WAS_CLEARED, CHECK_EVENT_DATE, CHECK_EVENT_TS, CHECK_NO_VOUCHER, ENDORSED_RETURNS, VOUCHER_FULLY_RETURNED } from './partyStatementService.js';
 import { todayYmd } from '../utils/businessDate.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
@@ -60,6 +60,8 @@ export const CUSTOMER_LEDGER = `
   SELECT v.party_id, v.voucher_date, 'PAYMENT', v.currency_code, v.amount, 0::numeric, NULL
     FROM vouchers v WHERE v.company_id=$1 AND v.party_type='CUSTOMER' AND v.voucher_type='PAYMENT' AND v.status='CONFIRMED'
   UNION ALL
+  SELECT z.party_id, z.entry_date, 'JOURNAL', z.currency_code, 0::numeric, z.amount, NULL FROM (${ENDORSED_RETURNS('CUSTOMER')}) z
+  UNION ALL
   SELECT r.customer_id, r.return_date, 'RETURN', r.currency_code, 0::numeric, r.total_amount, NULL
     FROM return_invoices r WHERE r.company_id=$1 AND r.return_type='SALES_RETURN' AND r.status='CONFIRMED' AND COALESCE(r.settlement_type,'CREDIT_BALANCE') <> 'NO_FINANCIAL_EFFECT'
   UNION ALL
@@ -85,7 +87,9 @@ export const SUPPLIER_LEDGER = `
   UNION ALL
   SELECT jl.party_id, je.entry_date, 'JOURNAL', jl.currency_code, jl.debit, jl.credit, NULL
     FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
-   WHERE jl.company_id=$1 AND jl.party_type='SUPPLIER' AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM', 'CUSTODY_SETTLEMENT', 'CUSTODY_SETTLEMENT_REVERSAL', 'EXTERNAL_JOB_FEE', 'EXTERNAL_JOB_FEE_REVERSAL', 'EXTERNAL_JOB_FEE_ADJUSTMENT', 'EXTERNAL_COMPENSATION', 'EXTERNAL_COMPENSATION_REVERSAL', 'CHECK_RETURN', 'CHECK_FEE')`;
+   WHERE jl.company_id=$1 AND jl.party_type='SUPPLIER' AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM', 'CUSTODY_SETTLEMENT', 'CUSTODY_SETTLEMENT_REVERSAL', 'EXTERNAL_JOB_FEE', 'EXTERNAL_JOB_FEE_REVERSAL', 'EXTERNAL_JOB_FEE_ADJUSTMENT', 'EXTERNAL_COMPENSATION', 'EXTERNAL_COMPENSATION_REVERSAL', 'CHECK_FEE')
+  UNION ALL
+  SELECT z.party_id, z.entry_date, 'JOURNAL', z.currency_code, 0::numeric, z.amount, NULL FROM (${ENDORSED_RETURNS('SUPPLIER')}) z`;
 
 export interface AgingBuckets { d0_30: number; d31_60: number; d61_90: number; d90plus: number; unallocated: number }
 export interface CurrencyBalance {

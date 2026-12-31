@@ -3,7 +3,7 @@ import { assertFreshVersion } from './realtimeSync.js';
 import { getPool } from '../db/pool.js';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { todayYmd, daysUntilYmd } from '../utils/businessDate.js';
-import { postCheckDepositToGl, postCheckReturnToGl, postEndorsedCheckReturnToGl, postEndorsedCheckCollectedToGl, postOpeningCheckDepositToGl, postOpeningCheckReturnToGl } from './glPostingService.js';
+import { postCheckDepositToGl, postCheckReturnToGl, postEndorsedCheckReturnToGl, postEndorsedCheckCollectedToGl, postOpeningCheckDepositToGl, postOpeningCheckReturnToGl, type PostedCheckAmount } from './glPostingService.js';
 
 import { postCollectionFee, postReturnFee, resolveCheckParties, type FeeBearer } from './checkFeesService.js';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
@@ -401,6 +401,43 @@ async function checkLedgerCurrency(client: PoolClient, companyId: string, checkI
   return r.rows[0]?.usd_converted === false ? String(currency).trim().toUpperCase() : undefined;
 }
 
+/**
+ * ما قُيِّد فعلاً لهذا الشيك في سند القبض أو سند الدفع (التظهير): العملة من قيد السند نفسه، والمبلغ من بند الشيك فيه.
+ * سند محوَّل للدولار ⇒ المعادل بالدولار، وإلا مبلغ الشيك بعملته. null = لا سند مؤكد مقيَّد له.
+ */
+async function postedCheckAmount(client: PoolClient, companyId: string, checkId: string, voucherType: 'RECEIPT' | 'PAYMENT'): Promise<PostedCheckAmount | null> {
+  const r = (await client.query<{ amount: string; amount_usd: string | null; currency_code: string; ledger_ccy: string | null }>(
+    `SELECT vl.amount::text, vl.amount_usd::text, UPPER(v.currency_code) AS currency_code,
+            (SELECT MIN(UPPER(l.currency_code)) FROM journal_entries je JOIN journal_lines l ON l.entry_id = je.id AND l.company_id = je.company_id
+              WHERE je.company_id = v.company_id AND je.source_type = 'VOUCHER' AND je.source_id = v.id AND je.status = 'POSTED') AS ledger_ccy
+       FROM voucher_lines vl
+       JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
+      WHERE vl.check_id = $1 AND vl.company_id = $2 AND v.voucher_type = $3 AND v.status = 'CONFIRMED'
+      ORDER BY v.confirmed_at DESC NULLS LAST LIMIT 1`,
+    [checkId, companyId, voucherType],
+  )).rows[0];
+  if (!r?.ledger_ccy) return null;
+  return { currency: r.ledger_ccy, amount: Number(r.ledger_ccy === r.currency_code ? r.amount : r.amount_usd) };
+}
+
+/** ما دخل البنك فعلاً في قيد تحصيل الشيك (قيود أقدم قد تحمل مبلغاً غير المقبوض). null = لا قيد تحصيل. */
+async function depositedCheckAmount(client: PoolClient, companyId: string, checkId: string): Promise<PostedCheckAmount | null> {
+  const r = (await client.query<{ debit: string; currency_code: string }>(
+    `SELECT l.debit::text, l.currency_code FROM journal_entries je JOIN journal_lines l ON l.entry_id = je.id AND l.company_id = je.company_id
+      WHERE je.company_id=$1 AND je.source_type='CHECK_DEPOSIT' AND je.source_id=$2 AND je.status='POSTED' AND l.debit > 0 AND l.cashbox_id IS NOT NULL LIMIT 1`,
+    [companyId, checkId])).rows[0];
+  return r ? { amount: Number(r.debit), currency: r.currency_code } : null;
+}
+
+/** طرفا الشيك المظهَّر كما قُيِّدا: القبض من العميل والتظهير للمستفيد. بلا قيد محفوظ: مبلغ الشيك بعملته. */
+async function postedEndorsementAmounts(client: PoolClient, companyId: string, check: CheckRow): Promise<{ received: PostedCheckAmount; endorsed: PostedCheckAmount }> {
+  const own = { amount: Number(check.amount), currency: check.currency_code };
+  return {
+    received: (await postedCheckAmount(client, companyId, check.id, 'RECEIPT')) ?? own,
+    endorsed: (await postedCheckAmount(client, companyId, check.id, 'PAYMENT')) ?? own,
+  };
+}
+
 /** احتساب سعر الصرف والمعادل بالدولار لحركة الشيك دون افتراض سعر 1 عند غيابه. */
 async function resolveCheckUsdMetrics(
   client: PoolClient,
@@ -638,9 +675,10 @@ async function settleCollection(client: PoolClient, check: CheckRow, bankBoxIdIn
     `INSERT INTO cashbox_movements (company_id, cashbox_id, movement_no, movement_type, direction, amount, currency_code, exchange_rate_to_usd, amount_usd, balance_after, source_type, source_id, source_no, description, created_by_user_id)
      VALUES ($1,$2,$3,'TRANSFER_IN','IN',$4,$5,$6,$7,$8,'CHECK_DEPOSIT',$9,$10,$11,$12)`,
     [companyId, bankBoxId, generateDocumentNo('MOV'), amount, check.currency_code, usdMetrics.rate, usdMetrics.amountUsd, bankNext, check.id, check.check_no, `تحصيل شيك ${check.check_no}`, userId]);
+  const posted = await postedCheckAmount(client, companyId, check.id, 'RECEIPT');
   await postCheckDepositToGl(client, {
-    companyId, checkId: check.id, checkNo: check.check_no, depositDate: collectDate, amountUsd: amount,
-    ledgerCurrency: await checkLedgerCurrency(client, companyId, check.id, check.currency_code),
+    companyId, checkId: check.id, checkNo: check.check_no, depositDate: collectDate, amountUsd: posted?.amount ?? amount,
+    ledgerCurrency: posted?.currency ?? (await checkLedgerCurrency(client, companyId, check.id, check.currency_code)),
     bankCashboxId: bankBoxId, deductedAtReceipt: deducted, partyType: check.party_type, partyId: check.party_id, userId,
   });
 }
@@ -675,7 +713,7 @@ export async function markCheckCleared(
          JOIN journal_lines l ON l.entry_id = je.id JOIN gl_accounts g ON g.id = l.gl_account_id AND g.system_key='GL_CHECKS_ENDORSED' WHERE c.id=$1 AND c.company_id=$2 LIMIT 1`,
       [check.id, input.companyId]);
     if (viaEndorsed.rows.length) {
-      await postEndorsedCheckCollectedToGl(client, { companyId: input.companyId, checkId: check.id, checkNo: check.check_no, collectDate: input.collectDate ?? todayYmd(), amount: Number(check.amount), currencyCode: check.currency_code, userId: input.userId });
+      await postEndorsedCheckCollectedToGl(client, { companyId: input.companyId, checkId: check.id, checkNo: check.check_no, collectDate: input.collectDate ?? todayYmd(), ...(await postedEndorsementAmounts(client, input.companyId, check)), userId: input.userId });
     }
   }
 
@@ -758,7 +796,7 @@ async function returnCheckCore(
     if (posted) {
       await postEndorsedCheckReturnToGl(client, {
         companyId: input.companyId, checkId: check.id, checkNo: check.check_no, returnDate: input.returnDate ?? todayYmd(),
-        amount: Number(check.amount), currencyCode: check.currency_code, customerId: customerId!, payeeType: ep!.party_type as 'SUPPLIER' | 'CUSTOMER',
+        ...(await postedEndorsementAmounts(client, input.companyId, check)), customerId: customerId!, payeeType: ep!.party_type as 'SUPPLIER' | 'CUSTOMER',
         payeeId: ep!.party_id!, userId: input.userId,
       });
     }
@@ -858,13 +896,15 @@ async function returnCheckCore(
     [input.companyId, fromCashboxId, movNo, amount, check.currency_code, usdMetrics.rate, usdMetrics.amountUsd, next, check.id, check.check_no, `ارتجاع شيك ${check.check_no}`, input.userId],
   );
 
+  const posted = await postedCheckAmount(client, input.companyId, check.id, 'RECEIPT');
   await postCheckReturnToGl(client, {
     companyId: input.companyId,
     checkId: check.id,
     checkNo: check.check_no,
     returnDate,
-    amountUsd: amount,
-    ledgerCurrency: await checkLedgerCurrency(client, input.companyId, check.id, check.currency_code),
+    amountUsd: posted?.amount ?? amount,
+    ledgerCurrency: posted?.currency ?? (await checkLedgerCurrency(client, input.companyId, check.id, check.currency_code)),
+    deposited: inBank ? await depositedCheckAmount(client, input.companyId, check.id) : null,
     partyType: check.party_type,
     partyId: check.party_id,
     depositedCashboxId: inBank ? fromCashboxId : null,

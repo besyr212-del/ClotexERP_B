@@ -12,6 +12,21 @@ export const CHECK_WAS_CLEARED = `EXISTS (SELECT 1 FROM check_status_history h W
 export const CHECK_EVENT_DATE = (to: 'CLEARED' | 'RETURNED') => `COALESCE((SELECT max(h.changed_at)::date FROM check_status_history h WHERE h.check_id = c.id AND h.to_status = '${to}'), c.updated_at::date)`;
 export const CHECK_EVENT_TS = (to: 'CLEARED' | 'RETURNED') => `COALESCE((SELECT max(h.changed_at) FROM check_status_history h WHERE h.check_id = c.id AND h.to_status = '${to}'), c.updated_at)`;
 export const CHECK_NO_VOUCHER = `NOT EXISTS (SELECT 1 FROM voucher_lines vl WHERE vl.check_id = c.id AND vl.company_id = c.company_id)`;
+/** معادل الشيك بالدولار كما حُفظ في سنده (صفر لسند بلا تحويل)، فيُلغي الارتجاع ما أضافه السند نفسه في الكشف الموحّد. */
+export const CHECK_VOUCHER_USD = (type: 'RECEIPT' | 'PAYMENT') => `(SELECT vl.amount_usd FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
+  WHERE vl.check_id = c.id AND vl.company_id = c.company_id AND v.voucher_type = '${type}' AND v.status = 'CONFIRMED' ORDER BY v.confirmed_at DESC NULLS LAST LIMIT 1)`;
+/**
+ * C-042: شيك مظهَّر لطرف ثم ارتدّ: تعود ذمته بمبلغ الشيك وعملته (كسند الدفع في كشفه)، مهما كانت عملة القيد في الأستاذ.
+ * الأعمدة: party_id, entry_date, created_at, entry_no, description, entry_id, amount, currency_code, amount_usd.
+ */
+export const ENDORSED_RETURNS = (partyType: 'SUPPLIER' | 'CUSTOMER') => `
+  SELECT ev.party_id, je.entry_date, je.created_at, je.entry_no, COALESCE(je.description, 'ارتجاع شيك مظهّر') AS description, je.id AS entry_id,
+         c.amount, c.currency_code, COALESCE(${CHECK_VOUCHER_USD('PAYMENT')}, ${CHECK_AMOUNT_USD}) AS amount_usd
+    FROM checks c
+    JOIN voucher_lines el ON el.id = c.used_in_voucher_line_id AND el.company_id = c.company_id
+    JOIN vouchers ev ON ev.id = el.voucher_id AND ev.company_id = el.company_id AND ev.voucher_type = 'PAYMENT' AND ev.status = 'CONFIRMED' AND ev.party_type = '${partyType}'
+    JOIN journal_entries je ON je.company_id = c.company_id AND je.source_type = 'CHECK_RETURN' AND je.source_id = c.id AND je.status = 'POSTED'
+   WHERE c.company_id = $1 AND c.status = 'RETURNED' AND c.check_kind = 'NORMAL'`;
 /** مبلغ الشيك بالدولار بآخر سعر صرف للعملة (الشيك المسجَّل بلا سند لا يحمل سعراً محفوظاً). */
 export const CHECK_AMOUNT_USD = `(CASE WHEN c.currency_code='USD' THEN c.amount ELSE c.amount / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id=c.company_id AND er.currency_code=c.currency_code), 0) END)`;
 
@@ -247,7 +262,7 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
            z.amount AS debit, 0::numeric AS credit, z.currency_code, COALESCE(z.amount_usd, 0) AS debit_usd, 0::numeric AS credit_usd,
            'CHECK' AS source_type, z.check_id AS source_id, 'CONFIRMED' AS status, NULL::text AS notes, 'ACTUAL' AS origin, NULL::date AS posted_date
     FROM (
-      SELECT ${CHECK_EVENT_DATE('RETURNED')} AS row_date, ${CHECK_EVENT_TS('RETURNED')} AS created_at, c.id AS check_id, c.check_no, c.bank_name, c.amount, c.currency_code, ${CHECK_AMOUNT_USD} AS amount_usd
+      SELECT ${CHECK_EVENT_DATE('RETURNED')} AS row_date, ${CHECK_EVENT_TS('RETURNED')} AS created_at, c.id AS check_id, c.check_no, c.bank_name, c.amount, c.currency_code, COALESCE(${CHECK_VOUCHER_USD('RECEIPT')}, ${CHECK_AMOUNT_USD}) AS amount_usd
       FROM checks c
       WHERE c.company_id=$1 AND c.status='RETURNED' AND c.check_kind='NORMAL'
         AND ((${CHECK_WAS_CLEARED} AND c.party_type='CUSTOMER' AND c.party_id=$2 AND ${CHECK_NO_VOUCHER})
@@ -256,6 +271,15 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
     ) z
     WHERE true
     ${dateCondition('z', 'row_date')}
+
+    UNION ALL
+    SELECT z.entry_date AS row_date, z.created_at, 'CHECK_RETURN' AS type, 'شيك مظهّر مرتجع — إعادة الذمة' AS type_label,
+           z.entry_no AS document_no, z.description,
+           0::numeric AS debit, z.amount AS credit, z.currency_code, 0::numeric AS debit_usd, COALESCE(z.amount_usd, 0) AS credit_usd,
+           'CHECK_RETURN' AS source_type, z.entry_id AS source_id, 'POSTED' AS status, z.description AS notes, 'ACTUAL' AS origin, NULL::date AS posted_date
+    FROM (${ENDORSED_RETURNS('CUSTOMER')}) z
+    WHERE z.party_id=$2
+    ${dateCondition('z', 'entry_date')}
 
     UNION ALL
     SELECT v.voucher_date AS row_date, v.created_at, 'PAYMENT_VOUCHER' AS type,
@@ -414,7 +438,7 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
 
     UNION ALL
     SELECT je.entry_date AS row_date, je.created_at, 'SUPPLIER_JOURNAL' AS type,
-           CASE je.source_type WHEN 'OPENING' THEN 'رصيد افتتاحي' WHEN 'CHECK_FEE' THEN 'رسم ارتجاع شيك' WHEN 'EXTERNAL_JOB_FEE' THEN 'فاتورة مصنعية' WHEN 'EXTERNAL_JOB_FEE_REVERSAL' THEN 'عكس فاتورة مصنعية' WHEN 'EXTERNAL_JOB_FEE_ADJUSTMENT' THEN 'تسوية فاتورة مصنعية' WHEN 'EXTERNAL_COMPENSATION' THEN 'تعويض مصنعية' WHEN 'EXTERNAL_COMPENSATION_REVERSAL' THEN 'عكس تعويض مصنعية' WHEN 'CUSTODY_SETTLEMENT' THEN 'تسوية عهدة' WHEN 'CUSTODY_SETTLEMENT_REVERSAL' THEN 'عكس تسوية عهدة' WHEN 'CHECK_RETURN' THEN 'شيك مظهّر مرتجع — إعادة الذمة' WHEN 'MANUAL' THEN 'قيد يدوي' ELSE 'تسوية' END AS type_label,
+           CASE je.source_type WHEN 'OPENING' THEN 'رصيد افتتاحي' WHEN 'CHECK_FEE' THEN 'رسم ارتجاع شيك' WHEN 'EXTERNAL_JOB_FEE' THEN 'فاتورة مصنعية' WHEN 'EXTERNAL_JOB_FEE_REVERSAL' THEN 'عكس فاتورة مصنعية' WHEN 'EXTERNAL_JOB_FEE_ADJUSTMENT' THEN 'تسوية فاتورة مصنعية' WHEN 'EXTERNAL_COMPENSATION' THEN 'تعويض مصنعية' WHEN 'EXTERNAL_COMPENSATION_REVERSAL' THEN 'عكس تعويض مصنعية' WHEN 'CUSTODY_SETTLEMENT' THEN 'تسوية عهدة' WHEN 'CUSTODY_SETTLEMENT_REVERSAL' THEN 'عكس تسوية عهدة' WHEN 'MANUAL' THEN 'قيد يدوي' ELSE 'تسوية' END AS type_label,
            je.entry_no AS document_no, COALESCE(jl.description, je.description, 'قيد مالي على ذمة المورد') AS description,
            jl.debit AS debit, jl.credit AS credit, jl.currency_code,
            CASE WHEN UPPER(jl.currency_code) = 'USD' THEN jl.debit ELSE jl.debit / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id = jl.company_id AND UPPER(er.currency_code) = UPPER(jl.currency_code) AND er.is_active = true AND er.exchange_rate_to_usd > 0), 0) END AS debit_usd,
@@ -424,8 +448,17 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
     FROM journal_lines jl
     INNER JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
     WHERE jl.company_id=$1 AND jl.party_id=$2 AND jl.party_type='SUPPLIER'
-      AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM', 'CUSTODY_SETTLEMENT', 'CUSTODY_SETTLEMENT_REVERSAL', 'EXTERNAL_JOB_FEE', 'EXTERNAL_JOB_FEE_REVERSAL', 'EXTERNAL_JOB_FEE_ADJUSTMENT', 'EXTERNAL_COMPENSATION', 'EXTERNAL_COMPENSATION_REVERSAL', 'CHECK_RETURN', 'CHECK_FEE')
+      AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM', 'CUSTODY_SETTLEMENT', 'CUSTODY_SETTLEMENT_REVERSAL', 'EXTERNAL_JOB_FEE', 'EXTERNAL_JOB_FEE_REVERSAL', 'EXTERNAL_JOB_FEE_ADJUSTMENT', 'EXTERNAL_COMPENSATION', 'EXTERNAL_COMPENSATION_REVERSAL', 'CHECK_FEE')
     ${dateCondition('je', 'entry_date', 'jl')}
+
+    UNION ALL
+    SELECT z.entry_date AS row_date, z.created_at, 'SUPPLIER_JOURNAL' AS type, 'شيك مظهّر مرتجع — إعادة الذمة' AS type_label,
+           z.entry_no AS document_no, z.description,
+           0::numeric AS debit, z.amount AS credit, z.currency_code, 0::numeric AS debit_usd, COALESCE(z.amount_usd, 0) AS credit_usd,
+           'CHECK_RETURN' AS source_type, z.entry_id AS source_id, 'POSTED' AS status, z.description AS notes, 'ACTUAL' AS origin, NULL::date AS posted_date
+    FROM (${ENDORSED_RETURNS('SUPPLIER')}) z
+    WHERE z.party_id=$2
+    ${dateCondition('z', 'entry_date')}
   `;
   return { sql, params };
 }
