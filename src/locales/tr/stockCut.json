@@ -5,8 +5,7 @@
   "scanFirst": "Kesilecek topları okutun",
   "original": "Miktar",
   "pieces": "Parçalar ({{unit}})",
-  "piecesHint": "Örnek: 40 + 53, kalanı kendisi hesaplanır",
-  "result": "Sonuç",
+  "piecesHint": "Örnek: 40 + 53, kalan asıl topta kalır",
   "remove": "Kaldır",
   "rolls": "Toplar {{n}}",
   "err_empty": "İlk parçanın miktarını girin",
@@ -58,5 +57,7 @@
   "save": "Kaydet",
   "edited": "Düzenlendi",
   "editFailed": "Düzenlenemedi",
-  "close": "Kapat"
+  "close": "Kapat",
+  "stays": "Asıl topta kalan",
+  "newPieces": "Yeni parçalar"
 }

@@ -575,5 +575,9 @@
   "duesReport.of": "من",
   "smartPartySearch.clear": "مسح الاختيار",
   "smartPartySearch.searching": "جارٍ البحث…",
-  "smartPartySearch.more": "عرض المزيد"
+  "smartPartySearch.more": "عرض المزيد",
+  "invoiceStatement.approvedReturns": "المرتجعات المعتمدة",
+  "invoiceStatement.colRollSeq": "رقم التوب",
+  "invoiceStatement.colNotes": "ملاحظات",
+  "invoiceStatement.colPricePerUnit": "السعر (للوحدة)"
 }

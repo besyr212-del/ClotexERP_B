@@ -361,7 +361,7 @@ test(
       const cutRes = await createStockCut(fakeClient as never, trCompanyId, trAdminId, {
         movementDate: '2026-12-26',
         reason: 'قص طلبية DOT-QA',
-        cuts: [{ rollId: rollLenId, pieces: [80] }], // 80م تبقى في الأصل و20م في القطعة الفرعية
+        cuts: [{ rollId: rollLenId, pieces: [20] }], // 80م تبقى في الأصل و20م في القطعة الفرعية
       });
       const childCutLine = cutRes.lines.find((l) => !l.isOriginal);
       assert.ok(childCutLine);

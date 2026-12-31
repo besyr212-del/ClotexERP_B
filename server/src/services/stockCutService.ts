@@ -8,7 +8,8 @@ import { insertAuditLog } from './auditLogService.js';
 
 /**
  * القص المخزني (دون بيع): يقسّم التوب إلى توبين أو أكثر داخل المخزون. لا فاتورة ولا عميل ولا إيراد ولا ذمم ولا صندوق.
- * - يحتفظ التوب الأصلي بباركوده لأول قطعة؛ باقي القطع توبات جديدة بباركودات مستقلة (توليد آمن ومحجوز).
+ * - المتبقي يبقى على باركود التوب الأصلي، وكل قطعة مكتوبة توب جديد بباركود مستقل (توليد آمن ومحجوز)، كما في قص البيع.
+ *   إن استُهلك التوب كله بلا متبقٍ فأول قطعة مكتوبة تبقى على الأصل.
  * - مجموع الأطوال والأوزان ثابت؛ التكلفة بالمتر تُنسخ فتبقى قيمة المخزون كما هي.
  * - توب محجوز لا يُقصّ تلقائياً ولا يُحرَّر حجزه (يُرفض برسالة تشرح السبب).
  */
@@ -25,7 +26,7 @@ export const stockCutSchema = z.object({
   requestKey: z.string().trim().min(8).max(80).optional().nullable(),
   cuts: z.array(z.object({
     rollId: z.string().uuid(),
-    /** أطوال القطع الناتجة بالمتر؛ ما نقص عن الطول الأصلي يُضاف تلقائياً كقطعة أخيرة (المتبقي). */
+    /** أطوال القطع الناتجة بالمتر؛ ما نقص عن الطول الأصلي يبقى تلقائياً على باركود الأصل (المتبقي). */
     pieces: z.array(z.coerce.number().positive().max(100000)).min(1).max(20),
   }).strict()).min(1).max(50),
 }).strict();
@@ -77,12 +78,12 @@ export function splitProportional(total: number | null, lengths: number[]): Arra
   return out;
 }
 
-/** يحسب القطع النهائية لتوب: الأطوال المدخلة + المتبقي تلقائياً. دالة صِرفة قابلة للاختبار. */
+/** يحسب القطع النهائية لتوب، وأولها ما يبقى على التوب الأصلي: المتبقي إن وُجد، وإلا أول قطعة مدخلة. دالة صِرفة قابلة للاختبار. */
 export function planPieces(lengthM: number, pieces: number[]): number[] {
   const sum = round3(pieces.reduce((a, b) => a + b, 0));
   if (sum > lengthM + EPS) throw err(`مجموع أطوال القطع (${sum}) أكبر من طول التوب (${lengthM})`);
   const rest = round3(lengthM - sum);
-  const out = rest > EPS ? [...pieces, rest] : [...pieces];
+  const out = rest > EPS ? [rest, ...pieces] : [...pieces];
   if (out.length < 2) throw err('القص يجب أن ينتج قطعتين على الأقل (القطعة الوحيدة تساوي طول التوب كاملاً)');
   return out.map(round3);
 }
@@ -133,7 +134,7 @@ export async function createStockCut(
     const wActual = splitProportional(actual, plan), wCalc = splitProportional(calc, plan);
     const wView = (i: number) => wActual[i] ?? wCalc[i] ?? null;
 
-    // القطعة 1 = التوب الأصلي بباركوده (يتقلّص طوله ووزنه)
+    // plan[0] = ما يبقى على التوب الأصلي بباركوده (يتقلّص طوله ووزنه)
     await client.query(
       `UPDATE fabric_rolls SET length_m=$3, actual_weight_kg=$4, calculated_weight_kg=$5, updated_at=now() WHERE id=$1 AND company_id=$2`,
       [roll.id, companyId, plan[0], wActual[0], wCalc[0]]);

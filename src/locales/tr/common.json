@@ -97,7 +97,6 @@
   "dialog.shortcutGroup": "Grup (isteğe bağlı)",
   "rowActions": "Satır işlemleri",
   "dismissNotice": "Bildirimi kapat",
-
   "partyLocations.loadFailed": "Yüklenemedi",
   "partyLocations.saveFailed": "Kaydedilemedi",
   "partyLocations.copyFailed": "Kopyalanamadı",
@@ -116,5 +115,22 @@
   "partyLocations.add": "Konum ekle",
   "partyLocations.copied": "Kopyalandı",
   "partyLocations.copy": "Kopyala",
-  "partyLocations.confirm": "\"{{name}}\" konumu kaldırılsın mı? (Eski belgelerden silinmez)"
+  "partyLocations.confirm": "\"{{name}}\" konumu kaldırılsın mı? (Eski belgelerden silinmez)",
+  "exportExcel": {
+    "label": "Excel'e aktar",
+    "failed": "Excel'e aktarılamadı"
+  },
+  "a4Preview": {
+    "hint": "Yazdırmadan önce sayfayı kontrol edin, sonra yazdırın veya PDF alın.",
+    "size": "Boyut",
+    "close": "Kapat",
+    "print": "Yazdır",
+    "sent": "Belge yazıcıya gönderildi",
+    "printFailed": "Yazdırılamadı",
+    "allowPopups": "Açılır pencerelere izin verip yeniden deneyin",
+    "pdfSaved": "PDF kaydedildi: {{path}}",
+    "pdfCancelled": "PDF kaydetme iptal edildi",
+    "pdfDone": "PDF indirildi",
+    "pdfFailed": "PDF dışa aktarılamadı"
+  }
 }

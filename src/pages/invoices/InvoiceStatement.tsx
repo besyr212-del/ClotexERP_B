@@ -747,7 +747,7 @@ export const InvoiceStatement = ({ invoiceId, onClose, startWithoutAmounts = fal
             </section>
           )}
 
-          <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+          <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
             {/* على الموبايل يسبق الملخص الأتواب كي لا يُدفن تحت قائمة طويلة */}
             <div className="min-w-0 space-y-3.5 lg:order-2">
               {!hideFinancialColumns && (
@@ -759,7 +759,7 @@ export const InvoiceStatement = ({ invoiceId, onClose, startWithoutAmounts = fal
                 />
               )}
               {amountsHidden && canSeeAmounts && <StatementAmountsHidden onShow={() => setAmountsHidden(false)} />}
-              <StatementMaterials summary={summary} currency={currency} showAmounts={!hideFinancialColumns} />
+              <StatementMaterials summary={summary} currency={currency} showAmounts={!hideFinancialColumns} shownTotal={hideFinancialColumns ? undefined : financialTotals.total} />
             </div>
             <div className="min-w-0 space-y-3.5">
               {invoice.notes?.trim() && (

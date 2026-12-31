@@ -46,6 +46,13 @@ export function extractPredeductedCutId(metadata: unknown): string | null {
 }
 
 /**
+ * توب سطر البيع للقراءة: سطر القص المسعّر لاحقاً لا يحمل `fabric_roll_id` كي لا يُخصم ثانيةً، فيُقرأ توبه الأصلي
+ * من بيانات القص. للعرض وحده (اللون واللوط)، ولا يُربط به السطر.
+ */
+export const saleLineSourceRollSql = (line: string) =>
+  `COALESCE(${line}.fabric_roll_id, CASE WHEN (${line}.metadata->'rollCutPrededucted'->>'originalRollId') ~* '^[0-9a-f-]{36}$' THEN (${line}.metadata->'rollCutPrededucted'->>'originalRollId')::uuid END)`;
+
+/**
  * ربط حتمي بين أسطر فاتورة البيع وسجل القص (`fabric_roll_cuts`) دون أي تخمين بالاسم أو الطول:
  * 1) أسطر القص المؤجّل/الإرسالية عبر `metadata.rollCutPrededucted.cutId`.
  * 2) أسطر القص الفوري عبر `(sales_invoice_id, original_roll_id = fabric_roll_id)`.

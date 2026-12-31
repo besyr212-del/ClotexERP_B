@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { ExportExcelButton } from '../common/ExportExcelButton';
 import { exportHtmlToExcel } from '../../lib/excelExport';
 import { Download, Loader2, Printer, X } from 'lucide-react';
@@ -39,6 +40,7 @@ export const A4PreviewModal: React.FC<A4PreviewModalProps> = ({
   onPrinted,
   onExported,
 }) => {
+  const { t } = useTranslation('common');
   const { showToast } = useToast();
   const [printing, setPrinting] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
@@ -61,21 +63,21 @@ export const A4PreviewModal: React.FC<A4PreviewModalProps> = ({
           ...(orientation === 'landscape' ? { landscape: true } : {}),
         });
         if (result.ok) {
-          showToast({ type: 'success', message: 'تم إرسال المستند إلى الطابعة' });
+          showToast({ type: 'success', message: t('a4Preview.sent') });
           onPrinted?.();
         } else {
-          showToast({ type: 'error', message: result.error || 'تعذرت الطباعة' });
+          showToast({ type: 'error', message: result.error || t('a4Preview.printFailed') });
         }
         return;
       }
 
       if (!openBrowserPrint(html, title)) {
-        showToast({ type: 'error', message: 'اسمح بالنوافذ المنبثقة ثم أعد المحاولة' });
+        showToast({ type: 'error', message: t('a4Preview.allowPopups') });
         return;
       }
       onPrinted?.();
     } catch (error) {
-      showToast({ type: 'error', message: error instanceof Error ? error.message : 'تعذرت الطباعة' });
+      showToast({ type: 'error', message: error instanceof Error ? error.message : t('a4Preview.printFailed') });
     } finally {
       setPrinting(false);
     }
@@ -101,19 +103,19 @@ export const A4PreviewModal: React.FC<A4PreviewModalProps> = ({
           ...(orientation === 'landscape' ? { landscape: true } : {}),
         });
         if (result.ok) {
-          showToast({ type: 'success', message: `تم حفظ PDF: ${result.filePath}` });
+          showToast({ type: 'success', message: t('a4Preview.pdfSaved', { path: result.filePath }) });
           onExported?.();
         } else {
-          showToast({ type: 'error', message: result.error || 'تم إلغاء حفظ PDF' });
+          showToast({ type: 'error', message: result.error || t('a4Preview.pdfCancelled') });
         }
         return;
       }
 
       await exportPrintHtmlToPdf(html, filePrefix);
-      showToast({ type: 'success', message: 'تم تصدير PDF بنجاح' });
+      showToast({ type: 'success', message: t('a4Preview.pdfDone') });
       onExported?.();
     } catch (error) {
-      showToast({ type: 'error', message: error instanceof Error ? error.message : 'تعذر تصدير PDF' });
+      showToast({ type: 'error', message: error instanceof Error ? error.message : t('a4Preview.pdfFailed') });
     } finally {
       setExporting(false);
     }
@@ -121,13 +123,13 @@ export const A4PreviewModal: React.FC<A4PreviewModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-slate-950/65 p-4">
-      <div className="flex h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl" dir="rtl">
+      <div className="flex h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
           <div>
             <h3 className="text-lg font-black text-slate-900">{title}</h3>
-            <p className="mt-0.5 text-xs text-slate-500">معاينة قبل الطباعة. راجع الصفحة ثم اختر طباعة أو PDF.</p>
+            <p className="mt-0.5 text-xs text-slate-500">{t('a4Preview.hint')}</p>
           </div>
-          <button type="button" onClick={onClose} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+          <button type="button" aria-label={t('a4Preview.close')} onClick={onClose} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -141,15 +143,15 @@ export const A4PreviewModal: React.FC<A4PreviewModalProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-5 py-3">
-          <div className="text-xs font-bold text-slate-500">المقاس: {pageSize}</div>
-          <div className="flex items-center gap-3">
+          <div className="text-xs font-bold text-slate-500">{t('a4Preview.size')}: <bdi>{pageSize}</bdi></div>
+          <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={onClose}
               disabled={printing || exporting}
               className="rounded-lg bg-slate-100 px-4 py-2 font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-60"
             >
-              إغلاق
+              {t('a4Preview.close')}
             </button>
             <button
               type="button"
@@ -168,7 +170,7 @@ export const A4PreviewModal: React.FC<A4PreviewModalProps> = ({
               className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-2 font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
             >
               {printing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
-              طباعة
+              {t('a4Preview.print')}
             </button>
           </div>
         </div>

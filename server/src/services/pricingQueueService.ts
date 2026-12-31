@@ -104,6 +104,9 @@ export interface PricingQueueItem {
   docKey?: string;
   pendingCount?: number;
   pricedCount?: number;
+  /** CUT وCUT_DISPATCH: الكمية المقصوصة، والأمتار والكيلو منفصلان. */
+  meters?: number;
+  kg?: number;
   /** مستودع بند البيع أو القص، لتقييد القائمة بمستودعات المستخدم. لا يخرج في الرد. */
   warehouseId?: string | null;
 }
@@ -158,7 +161,7 @@ async function listPricingQueueUncached(db: Db, companyId: string): Promise<{ to
   const items: PricingQueueItem[] = [
     // مسودات المرتجع أولاً كي لا تُدفن خلف مصنعيات قديمة (الجرس يعرض أول 8 فقط)
     ...returns.rows.map((r) => ({ kind: 'RETURN' as const, id: r.id, invoiceNo: r.return_no, invoiceDate: r.return_date, partyName: r.party, label: 'مسودة مرتجع بانتظار المراجعة والتسعير', href: `/invoices/returns?search=${encodeURIComponent(r.return_no)}` })),
-    ...cuts.items.map((c) => ({ kind: c.kind, id: c.id, invoiceNo: c.no, invoiceDate: c.date, partyName: c.partyName, label: c.kind === 'CUT' ? 'قص بلا سعر' : 'إرسالية قص بلا سعر', href: c.href, warehouseId: c.warehouseId })),
+    ...cuts.items.map((c) => ({ kind: c.kind, id: c.id, invoiceNo: c.no, invoiceDate: c.date, partyName: c.partyName, label: c.kind === 'CUT' ? 'قص بلا سعر' : 'إرسالية قص بلا سعر', href: c.href, meters: c.meters, kg: c.kg, warehouseId: c.warehouseId })),
     ...externalDocs.map((d) => {
       const n = d.pending > 0 ? d.pending : d.priced;
       const label = d.pending > 0 ? (d.partial ? 'مصنعية مستلمة جزئياً بحاجة إلى تسعير' : 'مصنعية مستلمة بحاجة إلى تسعير') : 'مصنعية مسعّرة بانتظار الفوترة';

@@ -13,6 +13,9 @@ export interface PricingQueueItem {
   docKey?: string;
   pendingCount?: number;
   pricedCount?: number;
+  /** القص بلا سعر: الكمية المقصوصة، والأمتار والكيلو منفصلان. */
+  meters?: number;
+  kg?: number;
 }
 
 interface Queue { total: number; items: PricingQueueItem[] }

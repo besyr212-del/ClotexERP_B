@@ -66,11 +66,13 @@ function mapLineToInvoiceItem(l: Record<string, unknown>): InvoiceItem {
         : undefined;
   const meta = parseMetadata(l.metadata);
   const description = String(l.description ?? '');
-  const materialName = stringFromMeta(meta, ['materialName', 'fabricName'], description || String(l.roll_item_name ?? '').trim());
+  const cutBarcode = String(l.cut_barcode ?? '').trim();
+  const rollItemName = String(l.roll_item_name ?? '').trim();
+  // وصف سطر القص «قص توب» ليس اسم الخامة
+  const materialName = stringFromMeta(meta, ['materialName', 'fabricName'], (cutBarcode && rollItemName) || description || rollItemName);
   // اللوط: من بيانات السطر إن وُجد، وإلا من التوب نفسه (يصل من الخادم كـ roll_lot_no)
   const rollNo = stringFromMeta(meta, ['rollNo', 'rollNumber']) || String(l.roll_lot_no ?? '').trim();
   // سطر القص يعرض باركود القطعة المباعة (هو المطلوب مسحه للمرتجع)، والأصل معلومة تحته
-  const cutBarcode = String(l.cut_barcode ?? '').trim();
   const supplierBarcode = cutBarcode || stringFromMeta(meta, ['supplierBarcode', 'barcode']) || String(l.roll_barcode ?? '').trim();
   const printBarcode = cutBarcode || stringFromMeta(meta, ['printBarcode']);
   const rawQrPayload = stringFromMeta(meta, ['rawQrPayload']) || undefined;

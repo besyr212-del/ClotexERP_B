@@ -294,7 +294,7 @@ describe('N-0260 — Full KG Fabric Lifecycle & Final Wave 2 Closures (KG-01..04
       const cutRes = await createStockCut(client, companyId, userId, {
         movementDate: '2026-12-25',
         reason: 'تقسيم توب وزني',
-        cuts: [{ rollId: kg20Id, pieces: [5] }],
+        cuts: [{ rollId: kg20Id, pieces: [15] }], // المقصوص 15 كغ توب جديد، و5 تبقى على الأصل
       });
       assert.equal(cutRes.lines.length, 2);
       const childLine = cutRes.lines.find((l) => !l.isOriginal);
