@@ -1223,7 +1223,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
       if (code === 'NOT_FOUND') {
         return sendError(reply, 404, e instanceof Error ? e.message : 'العميل غير موجود', 'NOT_FOUND');
       }
-      if (code === 'VALIDATION' || code === 'INVALID_STATE') {
+      if (code === 'VALIDATION' || code === 'INVALID_STATE' || code === 'INVALID_STOCK') {
         return sendError(reply, 400, e instanceof Error ? e.message : ArabicErrors.validation, code);
       }
       throw e;

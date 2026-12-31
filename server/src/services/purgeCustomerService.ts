@@ -243,15 +243,25 @@ export async function purgeCustomerAccount(
       companyId,
     ]);
 
-    const confirmedInvoices = await client.query<{ id: string }>(
-      `SELECT id FROM sales_invoices
-       WHERE company_id=$1 AND customer_id=$2 AND document_status='CONFIRMED'
-       ORDER BY invoice_date ASC, created_at ASC`,
+    // الأحدث أولاً: يُلغى المرتجع قبل فاتورته، والبيع اللاحق للتوب نفسه قبل المرتجع الذي أعاده
+    const confirmed = await client.query<{ id: string; kind: 'SALE' | 'RETURN' }>(
+      `SELECT id, kind FROM (
+         SELECT id, 'SALE' AS kind, COALESCE(confirmed_at, created_at) AS at FROM sales_invoices
+          WHERE company_id=$1 AND customer_id=$2 AND document_status='CONFIRMED'
+         UNION ALL
+         SELECT id, 'RETURN', COALESCE(posted_at, created_at) FROM return_invoices
+          WHERE company_id=$1 AND customer_id=$2 AND status='CONFIRMED') d
+       ORDER BY at DESC, kind ASC`,
       [companyId, customerId],
     );
-    for (const row of confirmedInvoices.rows) {
-      await voidSalesInvoice(client, companyId, userId, row.id);
-      summary.voidedSalesInvoices += 1;
+    for (const row of confirmed.rows) {
+      if (row.kind === 'RETURN') {
+        await cancelConfirmedReturnInvoice(client, companyId, row.id, userId);
+        summary.cancelledReturnInvoices += 1;
+      } else {
+        await voidSalesInvoice(client, companyId, userId, row.id);
+        summary.voidedSalesInvoices += 1;
+      }
     }
 
     const draftInvoices = await client.query<{ id: string }>(
@@ -264,17 +274,10 @@ export async function purgeCustomerAccount(
       summary.deletedDraftSalesInvoices += 1;
     }
 
-    const activeReturns = await client.query<{ id: string; status: string }>(
-      `SELECT id, status FROM return_invoices WHERE company_id=$1 AND customer_id=$2`,
+    const activeReturns = await client.query<{ id: string }>(
+      `SELECT id FROM return_invoices WHERE company_id=$1 AND customer_id=$2`,
       [companyId, customerId],
     );
-    for (const row of activeReturns.rows) {
-      if (row.status === 'CONFIRMED') {
-        await cancelConfirmedReturnInvoice(client, companyId, row.id, userId);
-        summary.cancelledReturnInvoices += 1;
-      }
-    }
-
     const vouchers = await client.query<{ id: string; status: string }>(
       `SELECT id, status FROM vouchers
        WHERE company_id=$1 AND party_type='CUSTOMER' AND party_id=$2`,
@@ -313,17 +316,18 @@ export async function purgeCustomerAccount(
       customerId,
     ]);
 
-    const delInv = await client.query(`DELETE FROM sales_invoices WHERE company_id=$1 AND customer_id=$2`, [
-      companyId,
-      customerId,
-    ]);
-    summary.deletedSalesInvoices = delInv.rowCount ?? 0;
-
+    // المرتجع يشير إلى فاتورته، فيُحذف قبلها
     const delRet = await client.query(`DELETE FROM return_invoices WHERE company_id=$1 AND customer_id=$2`, [
       companyId,
       customerId,
     ]);
     summary.deletedReturnInvoices = delRet.rowCount ?? 0;
+
+    const delInv = await client.query(`DELETE FROM sales_invoices WHERE company_id=$1 AND customer_id=$2`, [
+      companyId,
+      customerId,
+    ]);
+    summary.deletedSalesInvoices = delInv.rowCount ?? 0;
 
     const delVou = await client.query(
       `DELETE FROM vouchers WHERE company_id=$1 AND party_type='CUSTOMER' AND party_id=$2`,

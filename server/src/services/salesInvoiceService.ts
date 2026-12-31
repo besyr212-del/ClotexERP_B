@@ -3,6 +3,7 @@ import { SALES_AWAITING_APPROVAL_SQL, SALES_NEEDS_PRICING_SQL, SALES_PRICING_STA
 import { assertFreshVersion } from './realtimeSync.js';
 import { lockInvoiceReservation, onSalesInvoiceConfirmedForReservation, onSalesInvoiceDraftDeletedForReservation, onSalesInvoiceVoidedForReservation } from './stockReservationInvoiceHooks.js';
 import {reserveRoll,releaseRollReservation,getRollReservation,assertReservationForInvoice,consumeRollReservation} from './rollReservationService.js';
+import { rollRestoreBlock } from './rollRestoreGuard.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { assertNoQualityHold } from './externalJobQualityHold.js';
@@ -340,6 +341,72 @@ function resolveVoidRollRestoreTarget(
   return { rollId, lengthM, status };
 }
 
+type SaleStockSnapshot = {
+  fabric_roll_id?: string;
+  prev_length_m?: number;
+  prev_actual_weight_kg?: number | null;
+  prev_calculated_weight_kg?: number | null;
+  prev_status?: string;
+  qty_sold_m?: number;
+  final_length_m?: number;
+  final_status?: string;
+};
+type RollStock = { length_m: string; status: string; entry_basis: string | null; actual_weight_kg: string | null; calculated_weight_kg: string | null };
+const kg3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/** الوزن بعد إعادة `backM` متراً من بيع كان طول التوب قبله `prevLen` ووزنه `prev` (نفس نسبة الخصم عند البيع). */
+function weightAfterRestore(current: string | null, prev: number | null | undefined, prevLen: number, backM: number): number | null {
+  const cur = current == null ? null : Number(current);
+  if (prev === undefined || cur == null) return cur; // فاتورة أقدم من خصم الوزن عند البيع، أو توب بلا وزن
+  // بلا وزن قبل البيع، ووُزن عند البيع فقط: يعود بلا وزن، لا بصفر
+  if (prev === null) return cur > EPS ? cur : null;
+  return kg3(cur + (backM >= prevLen - EPS ? prev : prev * Math.min(1, backM / prevLen)));
+}
+
+/** يعيد إلى التوب ما باعه هذا السطر فقط، طولاً ووزناً، فوق رصيده الحالي، ويسجّل حركة واحدة. */
+async function restoreSoldLineToRoll(
+  client: PoolClient,
+  input: {
+    companyId: string; userId: string | null; rollId: string; invoiceId: string; referenceType: 'SALES_INVOICE_VOID' | 'SALES_INVOICE_EDIT';
+    invoiceNo: string; notes: string; line: { quantity: unknown; unit: unknown }; snap: SaleStockSnapshot | undefined; roll: RollStock;
+  },
+): Promise<void> {
+  const { companyId, rollId, invoiceId, snap, roll, line } = input;
+  const curLen = Number(roll.length_m);
+  let sold = Number(snap?.qty_sold_m);
+  if (!(sold > 0)) {
+    // فاتورة قديمة بلا لقطة: الكمية من حركة البيع نفسها
+    const mv = await client.query<{ m: string | null }>(
+      `SELECT ABS(SUM(length_delta_m))::text AS m FROM inventory_movements
+        WHERE company_id=$1 AND roll_id=$2 AND movement_type='SALE' AND reference_type='SALES_INVOICE' AND reference_id=$3`,
+      [companyId, rollId, invoiceId]);
+    sold = Number(mv.rows[0]?.m) || quantityToMeters(Number(line.quantity), line.unit === 'yard' ? 'yard' : 'meter');
+  }
+  const prevLen = Number(snap?.prev_length_m ?? 0);
+  // بلا حركة لاحقة يعود الرقم المحفوظ نفسه؛ وإلا تُضاف كمية هذا السطر إلى الرصيد الحالي
+  const untouched = prevLen > 0 && snap?.final_length_m != null && Math.abs(curLen - Number(snap.final_length_m)) <= EPS;
+  const length = untouched ? prevLen : kg3(curLen + sold);
+  const actual = weightAfterRestore(roll.actual_weight_kg, snap?.prev_actual_weight_kg, prevLen, sold);
+  const calc = weightAfterRestore(roll.calculated_weight_kg, snap?.prev_calculated_weight_kg, prevLen, sold);
+  const weightDelta = roll.actual_weight_kg != null ? kg3((actual ?? 0) - Number(roll.actual_weight_kg))
+    : roll.calculated_weight_kg != null ? kg3((calc ?? 0) - Number(roll.calculated_weight_kg)) : 0;
+  const status = rollStatusAfterSalesVoid(roll.status, length);
+  const restored = await client.query(
+    `UPDATE fabric_rolls SET length_m=$3, status=$4, actual_weight_kg=$5, calculated_weight_kg=$6, updated_at=now() WHERE id=$1 AND company_id=$2`,
+    [rollId, companyId, length, status, actual, calc]);
+  if (restored.rowCount !== 1) {
+    throw Object.assign(new Error(`الفاتورة ${input.invoiceNo}: فشل استرجاع أحد الأتواب`), { code: 'INVALID_STOCK' });
+  }
+  await client.query(
+    `INSERT INTO inventory_movements (
+       company_id, roll_id, movement_type, old_status, new_status,
+       length_delta_m, weight_delta_kg, reference_type, reference_id, reference_no, notes, created_by_user_id
+     ) VALUES ($1,$2,'RETURN',$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    [companyId, rollId, roll.status, status, kg3(length - curLen), weightDelta > 0 ? weightDelta : null, input.referenceType, invoiceId, input.invoiceNo, input.notes, input.userId]);
+}
+
+const ROLL_STOCK_SQL = `SELECT barcode, length_m, status, entry_basis, actual_weight_kg, calculated_weight_kg FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`;
+
 /**
  * إصلاح أتواب عالقة (SOLD/RESERVED) بعد إلغاء فاتورة بيع سابقة — يُستدعى عند البحث للبيع.
  */
@@ -356,6 +423,8 @@ export async function repairRollStuckAfterVoidedSale(
     roll_id: string;
     length_m: string;
     status: string;
+    actual_weight_kg: string | null;
+    calculated_weight_kg: string | null;
     metadata: unknown;
     quantity: string;
     unit: string;
@@ -363,7 +432,7 @@ export async function repairRollStuckAfterVoidedSale(
     invoice_no: string;
   }>(
     `SELECT fr.id AS roll_id, fr.length_m, fr.status,
-            sil.metadata, sil.quantity, sil.unit,
+            fr.actual_weight_kg, fr.calculated_weight_kg, sil.metadata, sil.quantity, sil.unit,
             si.id AS invoice_id, si.invoice_no
        FROM fabric_rolls fr
        INNER JOIN sales_invoice_lines sil
@@ -405,14 +474,7 @@ export async function repairRollStuckAfterVoidedSale(
   if (!stuck.rows.length) return false;
 
   const row = stuck.rows[0];
-  const snap = parseSalesLineMetadata({ metadata: row.metadata }).inventory as
-    | {
-        fabric_roll_id?: string;
-        prev_length_m?: number;
-        prev_status?: string;
-        qty_sold_m?: number;
-      }
-    | undefined;
+  const snap = parseSalesLineMetadata({ metadata: row.metadata }).inventory as SaleStockSnapshot | undefined;
 
   const target = resolveVoidRollRestoreTarget(
     {
@@ -428,9 +490,13 @@ export async function repairRollStuckAfterVoidedSale(
   if (!target.rollId) return false;
 
   const qtySold = round2(target.lengthM - Number(row.length_m));
+  // الوزن يعود بقدر الطول الذي يعود (توب عاد طوله سابقاً وبقيت حالته عالقة: لا يُضاف له وزن)
+  const weights = [row.actual_weight_kg, row.calculated_weight_kg].map((w, i) => (qtySold > EPS
+    ? weightAfterRestore(w ?? null, i ? snap?.prev_calculated_weight_kg : snap?.prev_actual_weight_kg, Number(snap?.prev_length_m ?? 0), qtySold)
+    : w ?? null));
   await client.query(
-    `UPDATE fabric_rolls SET length_m=$3, status=$4, updated_at=now() WHERE id=$1 AND company_id=$2`,
-    [target.rollId, companyId, target.lengthM, target.status],
+    `UPDATE fabric_rolls SET length_m=$3, status=$4, actual_weight_kg=$5, calculated_weight_kg=$6, updated_at=now() WHERE id=$1 AND company_id=$2`,
+    [target.rollId, companyId, target.lengthM, target.status, ...weights],
   );
   await client.query(
     `INSERT INTO inventory_movements (
@@ -1426,14 +1492,7 @@ export type SalesInvoiceEditBlock = {
   reason: string;
 };
 
-type SalesInventorySnapshot = {
-  fabric_roll_id?: string;
-  prev_length_m?: number;
-  prev_status?: string;
-  qty_sold_m?: number;
-  final_length_m?: number;
-  final_status?: string;
-};
+type SalesInventorySnapshot = SaleStockSnapshot;
 
 async function checkConfirmedSalesInvoiceEditable(
   client: PoolClient,
@@ -1561,35 +1620,12 @@ async function restoreConfirmedSalesStockForEdit(
     const rollId = String(snap?.fabric_roll_id ?? ln.fabric_roll_id ?? '').trim();
     if (!rollId) continue;
 
-    const roll = await client.query<{ length_m: string; status: string }>(
-      `SELECT length_m, status FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`,
-      [rollId, companyId],
-    );
-    if (!roll.rows.length) throw Object.assign(new Error('الثوب غير موجود في المخزون'), { code: 'INVALID_STOCK' });
-
-    const target = resolveVoidRollRestoreTarget(ln, snap, Number(roll.rows[0].length_m), roll.rows[0].status);
-    const restoredQty = round2(target.lengthM - Number(roll.rows[0].length_m));
-    await client.query(
-      `UPDATE fabric_rolls SET length_m=$3, status=$4, updated_at=now() WHERE id=$1 AND company_id=$2`,
-      [rollId, companyId, target.lengthM, target.status],
-    );
-    await client.query(
-      `INSERT INTO inventory_movements (
-         company_id, roll_id, movement_type, old_status, new_status,
-         length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id
-       ) VALUES ($1,$2,'RETURN',$3,$4,$5,'SALES_INVOICE_EDIT',$6,$7,$8,$9)`,
-      [
-        companyId,
-        rollId,
-        roll.rows[0].status,
-        target.status,
-        restoredQty,
-        invoiceId,
-        invoiceNo,
-        `استرجاع مؤقت لتعديل فاتورة البيع ${invoiceNo}`,
-        userId,
-      ],
-    );
+    const roll = (await client.query<RollStock>(ROLL_STOCK_SQL, [rollId, companyId])).rows[0];
+    if (!roll) throw Object.assign(new Error('الثوب غير موجود في المخزون'), { code: 'INVALID_STOCK' });
+    await restoreSoldLineToRoll(client, {
+      companyId, userId, rollId, invoiceId, referenceType: 'SALES_INVOICE_EDIT', invoiceNo,
+      notes: `استرجاع مؤقت لتعديل فاتورة البيع ${invoiceNo}`, line: ln, snap, roll,
+    });
   }
 }
 
@@ -2798,14 +2834,20 @@ export async function voidSalesInvoice(
   const cutsMap = await loadSalesInvoiceCutsMap(client, companyId, invoiceId, lines.rows, { forUpdate: true });
   const lockedCutPieces = new Map<string, { cut: SalesLineCutLink; piece: LockedCutPieceRow }>();
 
-  if (cutsMap.size > 0) {
-    // 1) لا يُلغى أي مستند قص إن وُجد مرتجع مبيعات مؤكد مرتبط بالفاتورة (إبطال مرفوض كاملاً بلا أثر جزئي)
+  {
+    // 1) لا تُلغى فاتورة عليها مرتجع مؤكد: قيد المرتجع يبقى قائماً فينقص دين الزبون مرتين (الرفض كامل بلا أثر جزئي)
     const confirmedRet = await client.query<{ return_no: string }>(
       `SELECT return_no FROM return_invoices
         WHERE company_id=$1 AND original_sales_invoice_id=$2 AND status='CONFIRMED'
-        LIMIT 1`,
+        ORDER BY created_at LIMIT 1`,
       [companyId, invoiceId],
     );
+    if (confirmedRet.rows.length && !cutsMap.size) {
+      throw Object.assign(
+        new Error(`لا يمكن إلغاء الفاتورة ${inv.invoice_no}: عليها مرتجع مؤكد (${confirmedRet.rows[0].return_no}). ألغِ المرتجع أولاً`),
+        { code: 'INVALID_STATE' },
+      );
+    }
     if (confirmedRet.rows.length) {
       const barcodes = [...new Set([...cutsMap.values()].map((c) => c.cutBarcode))].join('، ');
       throw Object.assign(
@@ -2816,6 +2858,9 @@ export async function voidSalesInvoice(
       );
     }
 
+  }
+
+  if (cutsMap.size > 0) {
     // 2) للقص الفوري: قفل القطعة المقصوصة وفحص عدم وجود أي حركة لاحقة عليها قبل أي تعديل
     const cutBlocks: Array<{ barcode: string; reason: string }> = [];
     for (const ln of lines.rows) {
@@ -2840,13 +2885,7 @@ export async function voidSalesInvoice(
   for (const ln of lines.rows) {
     const meta = parseSalesLineMetadata(ln);
     const snap = meta.inventory as
-      | {
-          fabric_roll_id?: string;
-          prev_length_m?: number;
-          prev_status?: string;
-          qty_sold_m?: number;
-          sold_weight_kg?: number;
-        }
+      | (SaleStockSnapshot & { sold_weight_kg?: number })
       | undefined;
 
     const cut = cutsMap.get(String(ln.id));
@@ -2936,59 +2975,21 @@ export async function voidSalesInvoice(
       );
     }
 
-    const r = await client.query<{ length_m: string; status: string }>(
-      `SELECT length_m, status FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`,
-      [rollId, companyId],
-    );
-    if (!r.rows.length) {
+    const roll = (await client.query<RollStock & { barcode: string }>(ROLL_STOCK_SQL, [rollId, companyId])).rows[0];
+    if (!roll) {
       throw Object.assign(
         new Error(`لا يمكن إلغاء الفاتورة ${inv.invoice_no}: الثوب المرتبط بالسطر غير موجود في المخزون`),
         { code: 'INVALID_STOCK' },
       );
     }
-
-    const target = resolveVoidRollRestoreTarget(
-      ln,
-      snap,
-      Number(r.rows[0].length_m),
-      r.rows[0].status,
-    );
-    if (!target.rollId) continue;
-
-    const qtySold = round2(
-      target.lengthM - Number(r.rows[0].length_m),
-    );
-
-    const restored = await client.query(
-      `UPDATE fabric_rolls SET length_m=$3, status=$4, updated_at=now() WHERE id=$1 AND company_id=$2`,
-      [rollId, companyId, target.lengthM, target.status],
-    );
-    if (restored.rowCount !== 1) {
-      throw Object.assign(
-        new Error(`لا يمكن إلغاء الفاتورة ${inv.invoice_no}: فشل استرجاع أحد الأتواب`),
-        { code: 'INVALID_STOCK' },
-      );
+    const blocked = await rollRestoreBlock(client, companyId, rollId, roll.status, { type: 'SALES_INVOICE', id: invoiceId });
+    if (blocked) {
+      throw Object.assign(new Error(`لا يمكن إلغاء الفاتورة ${inv.invoice_no}: التوب ${roll.barcode} ${blocked}`), { code: 'INVALID_STOCK' });
     }
-    await client.query(
-      `INSERT INTO inventory_movements (
-         company_id, roll_id, movement_type, old_status, new_status,
-         length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id
-       ) VALUES ($1,$2,'RETURN',$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [
-        companyId,
-        rollId,
-        r.rows[0].status,
-        target.status,
-        qtySold > EPS
-          ? qtySold
-          : snap?.qty_sold_m ?? quantityToMeters(Number(ln.quantity), (ln.unit as 'meter' | 'yard') || 'meter'),
-        'SALES_INVOICE_VOID',
-        invoiceId,
-        inv.invoice_no,
-        `عكس فاتورة — ${inv.invoice_no}`,
-        userId,
-      ],
-    );
+    await restoreSoldLineToRoll(client, {
+      companyId, userId, rollId, invoiceId, referenceType: 'SALES_INVOICE_VOID', invoiceNo: String(inv.invoice_no),
+      notes: `عكس فاتورة — ${inv.invoice_no}`, line: ln, snap, roll,
+    });
   }
 
   await reverseSalesInvoiceGl(client, {

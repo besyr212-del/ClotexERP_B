@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { quantityToMeters } from './salesInvoiceService.js';
 import { purchaseReturnBlock } from './returnInvoiceEligibilityService.js';
 import { getRollReservation } from './rollReservationService.js';
+import { rollRestoreBlock } from './rollRestoreGuard.js';
 import { resolveCutForSalesLine } from './rollCutLinkHelper.js';
 
 const EPS = 1e-4;
@@ -217,12 +218,13 @@ export async function applyReturnInvoiceInventory(
       }
       const newLen = round3(curLen + qtyM);
       const newStatus = curStatus === 'SOLD' ? (newLen > EPS ? 'AVAILABLE' : 'SOLD') : 'AVAILABLE';
+      // توب بلا وزن مسجّل وفيه كمية: لا يُكتب وزن الجزء المرتجع على أنه وزن التوب كله
       const newActualW = curStatus === 'SOLD' && curLen <= EPS
         ? (weightDelta > 0 ? weightDelta : curActualW)
-        : (curActualW != null ? round3(curActualW + weightDelta) : (weightDelta > 0 ? weightDelta : null));
+        : (curActualW != null ? round3(curActualW + weightDelta) : null);
       const newCalcW = curStatus === 'SOLD' && curLen <= EPS
-        ? (weightDelta > 0 ? weightDelta : curCalcW)
-        : (curCalcW != null ? round3(curCalcW + weightDelta) : (weightDelta > 0 ? weightDelta : null));
+        ? (weightDelta > 0 && (curCalcW != null || curActualW == null) ? weightDelta : curCalcW)
+        : (curCalcW != null ? round3(curCalcW + weightDelta) : null);
       await client.query(
         `UPDATE fabric_rolls
             SET length_m=$3, status=$4, actual_weight_kg=$5, calculated_weight_kg=$6, updated_at=now()
@@ -352,6 +354,15 @@ export async function reverseReturnInvoiceInventory(
     let newCalcW: number | null = curCalcW;
     let revWeightDelta: number | null = null;
 
+    if ((m.movement_type === 'RETURN' && delta > EPS) || (m.movement_type === 'ADJUSTMENT' && delta < -EPS)) {
+      // مرتجع شراء أفرغ التوب يتركه «غير فعّال»: هذه حالته الطبيعية، وليست تغييراً لاحقاً
+      const emptiedByReturn = m.movement_type === 'ADJUSTMENT' && curStatus === 'INACTIVE' && curLen <= EPS;
+      const blocked = await rollRestoreBlock(client, input.companyId, rollId, emptiedByReturn ? 'AVAILABLE' : curStatus, { type: 'RETURN_INVOICE', id: input.returnInvoiceId });
+      if (blocked) {
+        throw Object.assign(new Error(`لا يمكن إلغاء المرتجع ${input.returnNo}: التوب ${roll.barcode} ${blocked}`), { code: 'INVALID_STOCK' });
+      }
+    }
+
     if (m.movement_type === 'RETURN' && delta > EPS) {
       if (curLen + EPS < delta) {
         throw Object.assign(
@@ -408,8 +419,8 @@ export async function reverseReturnInvoiceInventory(
       restoreStatus = m.old_status && m.old_status.length ? m.old_status : 'AVAILABLE';
       const absW = Math.abs(wDelta);
       if (absW > EPS) {
-        newActualW = curActualW != null ? round3(curActualW + absW) : absW;
-        newCalcW = curCalcW != null ? round3(curCalcW + absW) : absW;
+        newActualW = curActualW != null ? round3(curActualW + absW) : null;
+        newCalcW = curCalcW != null ? round3(curCalcW + absW) : null;
         revWeightDelta = absW;
       }
     } else {

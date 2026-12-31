@@ -105,6 +105,9 @@ test('voucher settles a chosen open invoice: partial, full, over-payment, cheque
 
     // إلغاء الفاتورة لا يلغي ما قبضه المحاسب بسند مستقل
     const { voidSalesInvoice } = await import('../services/salesInvoiceService.js');
+    // C-005: فاتورة عليها مرتجع مؤكد لا تُلغى قبل إلغاء المرتجع
+    await assert.rejects(voidSalesInvoice(fakeClient as never, co, user, si2), /R1/);
+    await q("UPDATE return_invoices SET status='CANCELLED' WHERE company_id=$1 AND return_no='R1'", [co]);
     await voidSalesInvoice(fakeClient as never, co, user, si2);
     assert.equal(Number((await q("SELECT count(*)::int n FROM vouchers WHERE status='CONFIRMED' AND reference_document_no='SI2'"))[0].n), 1);
     assert.equal(Number((await q('SELECT COALESCE(sum(debit-credit),0) d FROM journal_lines'))[0].d), 0, 'القيود متوازنة');

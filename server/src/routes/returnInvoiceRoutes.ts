@@ -1157,6 +1157,8 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       return reply.send({ ok: true, data: { id, status: 'CANCELLED' } });
     } catch (e) {
       await client.query('ROLLBACK');
+      const err = e as { code?: string; message?: string };
+      if (err.code === 'INVALID_STOCK') return sendError(reply, 400, err.message || '', 'INVALID_STOCK');
       throw e;
     } finally {
       client.release();
