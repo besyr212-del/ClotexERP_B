@@ -2474,6 +2474,7 @@ export async function reportInventoryCuttingEfficiency(
        frc.original_barcode,
        frc.cut_barcode,
        CASE
+         WHEN frc.pricing_status = 'CANCELLED' THEN 'قص ملغى (القطعة رجعت للمخزون)'
          WHEN si.document_status = 'VOIDED' AND cp.status = 'AVAILABLE' AND COALESCE(cp.length_m, 0) > 0.0001 THEN 'فاتورة ملغاة (القطعة بالمخزون)'
          WHEN si.document_status = 'VOIDED' THEN 'فاتورة ملغاة'
          WHEN COALESCE((

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useToast } from '../../components/NonBlockingToast';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { CancelCutSheet } from '../../components/inventory/CancelCutSheet';
 import { createRollScan, fmtQty as num, pickedFromStock, RollBrowseButton, RollBrowseSheet, unavailableReason, useUnitLabels } from '../../components/inventory/RollEntry';
 import { CARD, H3, messageOf, PRIMARY, SECONDARY } from '../../components/inventory/screenUi';
 import { entryFieldClass, entryLabelClass, EntrySection, SalesLineSheet, SalesScanBox } from '../../components/invoices/SalesEntryLayout';
@@ -50,6 +51,8 @@ export const RollCut: React.FC = () => {
   // التسعير صلاحية (invoices.price): من لا يملكها يحفظ القص فقط وتبقى الفاتورة معلّقة للمحاسب. الخادم يفرض ذلك أيضاً.
   const { has, user } = usePermissions();
   const canStockCut = canSeePath(user, '/inventory/stock-cut');
+  const canCancelCut = has('inventory.cut_cancel');
+  const [cancelling, setCancelling] = useState<RollCutLogItem | null>(null);
   const canPrice = has('invoices.price');
   const [deferPricing, setDeferPricing] = useState(false);
   const priceNow = canPrice && !deferPricing;
@@ -350,7 +353,7 @@ export const RollCut: React.FC = () => {
         ? Number(item.cut_piece_length_m)
         : Number(item.cut_length_m);
     setResult({
-      pricingStatus: item.pricing_status,
+      pricingStatus: item.pricing_status === 'PRICED' ? 'PRICED' : 'PENDING',
       invoice: item.sales_invoice_id && item.sales_invoice_no ? { id: item.sales_invoice_id, invoiceNo: item.sales_invoice_no } : null,
       originalRoll: { id: item.original_roll_id, barcode: item.original_barcode, remainingLengthM: Number(item.original_length_after_m) },
       cutPiece: { id: item.cut_piece_roll_id, barcode: item.cut_barcode, lengthM: currentPieceLen },
@@ -554,7 +557,10 @@ export const RollCut: React.FC = () => {
                 <span className="me-auto flex min-w-0 flex-wrap items-center gap-1.5">
                   {item.sales_invoice_no
                     ? <Link to={`/invoices/statement/${item.sales_invoice_id}`} className="font-bold text-[#54349A] hover:underline"><bdi dir="ltr">{item.sales_invoice_no}</bdi></Link>
-                    : <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">{t('pendingBadge')}</span>}
+                    : item.pricing_status === 'CANCELLED'
+                      ? <span data-testid="cut-log-cancelled-badge" className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-800">{t('cancelledBadge')}</span>
+                      : <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">{t('pendingBadge')}</span>}
+                  {item.cancel_reason && <span className="basis-full break-words text-xs text-[#68657A]">{t('cancelReason')}: <bdi>{item.cancel_reason}</bdi></span>}
                   {item.piece_lifecycle_status === 'VOIDED' && (
                     <span data-testid="cut-log-voided-badge" className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-800">{t('voidedBadge')}</span>
                   )}
@@ -572,6 +578,7 @@ export const RollCut: React.FC = () => {
                   {item.dispatch_id && item.dispatch_no && <Link to={`/inventory/cut-dispatches/${item.dispatch_id}`} className="basis-full text-xs font-bold text-[#54349A] underline"><bdi dir="ltr">{item.dispatch_no}</bdi></Link>}
                 </span>
                 {item.pricing_status === 'PENDING' && canPrice && !item.dispatch_id && <button type="button" onClick={() => { setPricing(item); setPricingValue(''); }} className={PRIMARY}>{t('priceNow')}</button>}
+                {item.pricing_status === 'PENDING' && canCancelCut && <button type="button" data-testid="cut-log-cancel" aria-label={t('cancelCut')} title={t('cancelCut')} onClick={() => setCancelling(item)} className={`${SECONDARY} !px-3`}><Trash2 className="h-4 w-4" /></button>}
                 <button type="button" aria-label={t('reprint')} title={t('reprint')} onClick={() => void reprint(item)} className={`${SECONDARY} !px-3`}><Printer className="h-4 w-4" /></button>
               </div>
             </li>
@@ -580,6 +587,7 @@ export const RollCut: React.FC = () => {
       </section>
 
       {browseOpen && <RollBrowseSheet query={browseQuery} onQuery={setBrowseQuery} basis="entry" isPicked={() => false} onPick={(found) => { selectRoll(found); setBrowseOpen(false); }} onClose={() => setBrowseOpen(false)} />}
+      {cancelling && <CancelCutSheet cut={{ id: cancelling.id, barcode: cancelling.cut_barcode, originalBarcode: cancelling.original_barcode, quantity: `${num(Number(cancelling.cut_length_m))} ${unitOf(cancelling.unit)}` }} onClose={() => setCancelling(null)} onCancelled={() => void refreshLog(logSearch)} />}
       {pricing && (
         <SalesLineSheet title={t('priceTitle', { barcode: pricing.cut_barcode })} testId="cut-pricing" onClose={() => setPricing(null)} onDone={() => void submitPricing()} doneDisabled={saving || !(Number(pricingValue) > 0)} doneLabel={t('confirmPrice')}>
           <p className="mb-3 text-sm text-[#68657A]"><bdi className="font-bold text-[#242333]">{pricing.item_name}</bdi> · <bdi>{pricing.customer_name}</bdi> · {qty(Number(pricing.cut_length_m), pricing.unit)}</p>

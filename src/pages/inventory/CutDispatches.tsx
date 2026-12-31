@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FileSpreadsheet, FileText, Loader2, Printer, Scissors, Tag } from 'lucide-react';
+import { FileSpreadsheet, FileText, Loader2, Printer, Scissors, Tag, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { DateSortToggle } from '../../components/common/DateSortToggle';
 import { RowActionsMenu } from '../../components/common/RowActionsMenu';
+import { CancelCutSheet } from '../../components/inventory/CancelCutSheet';
 import { fmtQty as nf, useUnitLabels } from '../../components/inventory/RollEntry';
 import { CARD, H3, messageOf, PRIMARY, SECONDARY } from '../../components/inventory/screenUi';
 import { entryFieldClass } from '../../components/invoices/SalesEntryLayout';
@@ -20,6 +21,7 @@ import {
   priceCutDispatch,
   setCutDispatchLocation,
   type CutDispatchDetail,
+  type CutDispatchLine,
   type CutDispatchListRow,
 } from '../../lib/api/rollCutApi';
 import { fmtDateTime } from '../../lib/dateFormat';
@@ -31,9 +33,9 @@ import { appendDeliveryPageToDocument } from '../../lib/printing/renderCustomerF
 import { dispatchLinePrice, groupAmount, groupDispatchLines, renderCutDispatchA4Html } from '../../lib/printing/renderCutDispatchA4';
 import { useDateSort } from '../../lib/useDateSort';
 
-const StatusBadge = ({ status }: { status: 'UNPRICED' | 'PRICED' }) => {
+const StatusBadge = ({ status }: { status: CutDispatchDetail['status'] }) => {
   const { t } = useTranslation('rollCut');
-  return <span className={`inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold ${status === 'PRICED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>{t(status === 'PRICED' ? 'pricedBadge' : 'pendingBadge')}</span>;
+  return <span className={`inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold ${status === 'PRICED' ? 'bg-emerald-100 text-emerald-800' : status === 'CANCELLED' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>{t(status === 'PRICED' ? 'pricedBadge' : status === 'CANCELLED' ? 'cancelledBadge' : 'pendingBadge')}</span>;
 };
 
 /** أمتار وكيلو منفصلان دائماً. */
@@ -128,7 +130,9 @@ export const CutDispatchDetailPage = () => {
   const units = useUnitLabels();
   const { showToast } = useToast();
   const { has } = usePermissions();
+  const [cancelling, setCancelling] = useState<CutDispatchLine | null>(null);
   const canPrice = has('invoices.price');
+  const canCancelCut = has('inventory.cut_cancel');
   const [d, setD] = useState<CutDispatchDetail | null>(null);
   const [err, setErr] = useState('');
   const [prices, setPrices] = useState<Record<string, string>>({});
@@ -245,7 +249,7 @@ export const CutDispatchDetailPage = () => {
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1"><h2 className="text-xl font-bold text-[#242333] sm:text-2xl">{t('dispatch')} <bdi dir="ltr">{d.dispatchNo}</bdi></h2><StatusBadge status={d.status} /></div>
           <p className="text-sm text-[#68657A]"><bdi className="font-bold text-[#242333]">{d.customerName}</bdi> · <bdi dir="ltr">{fmtDateTime(new Date(d.createdAt))}</bdi></p>
         </div>
-        <div className="flex items-center gap-2">
+        {d.status !== 'CANCELLED' && <div className="flex items-center gap-2">
           {d.salesInvoiceId && <Link to={`/invoices/statement/${d.salesInvoiceId}`} className={SECONDARY}><FileText className="h-4 w-4" /> {t('colInvoice')} <bdi dir="ltr">{d.salesInvoiceNo}</bdi></Link>}
           <button type="button" data-testid="dispatch-print" className={SECONDARY} onClick={() => void doPrint()}><Printer className="h-4 w-4" /> {t('print')}</button>
           {busy ? <Loader2 className="h-5 w-5 animate-spin text-[#54349A]" /> : (
@@ -255,10 +259,10 @@ export const CutDispatchDetailPage = () => {
               { key: 'xlsx', label: t('excel'), icon: FileSpreadsheet, onClick: () => void doXlsx() },
             ]} />
           )}
-        </div>
+        </div>}
       </div>
 
-      <section className={CARD} data-testid="dispatch-groups">
+      {d.status !== 'CANCELLED' && <section className={CARD} data-testid="dispatch-groups">
         <h3 className={H3}>{t(unpriced ? 'groupsPricing' : 'groupsPriced')}</h3>
         <ul className="divide-y divide-[#E5E3EB]">
           {groups.map((g) => {
@@ -285,7 +289,7 @@ export const CutDispatchDetailPage = () => {
         {unpriced && (canPrice
           ? <button type="button" data-testid="dispatch-price" onClick={() => void submitPrice()} disabled={!allPriced || saving} className={`${PRIMARY} mt-3 !min-h-12 w-full`}>{saving && <Loader2 className="h-4 w-4 animate-spin" />} {t('priceDispatch')}</button>
           : <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{t('awaitingAccountant')}</p>)}
-      </section>
+      </section>}
 
       <section className={CARD}>
         <h3 className={H3}>{t('cuts')}</h3>
@@ -297,10 +301,18 @@ export const CutDispatchDetailPage = () => {
                 <p className="text-[#68657A]">{t('piece')} <bdi dir="ltr" className="font-bold text-[#54349A]">{l.cutBarcode}</bdi><span className="block">{t('originalRoll')} <bdi dir="ltr">{l.originalBarcode}</bdi></span></p>
               </div>
               <div className="shrink-0 text-end"><strong className="text-base font-extrabold text-[#242333]">{nf(l.cutLengthM)} {units[l.unit === 'kg' ? 1 : 0]}</strong><span className="block text-xs text-[#68657A]">{t('remainingLabel')} <bdi dir="ltr">{nf(l.remainingLengthM)}</bdi></span></div>
+              {unpriced && canCancelCut && <button type="button" data-testid="dispatch-cancel-cut" aria-label={`${t('cancelCut')} ${l.cutBarcode}`} title={t('cancelCut')} onClick={() => setCancelling(l)} className={`${SECONDARY} shrink-0 !px-3`}><Trash2 className="h-4 w-4" /></button>}
+            </li>
+          ))}
+          {(d.cancelledLines ?? []).map((l) => (
+            <li key={l.cutId} data-testid="dispatch-cancelled-cut" className="flex items-center gap-3 py-2.5 text-sm text-[#68657A]">
+              <p className="min-w-0 flex-1 break-words"><bdi>{l.itemName}</bdi> · {t('piece')} <bdi dir="ltr">{l.cutBarcode}</bdi><span className="block">{t('cancelReason')}: <bdi>{l.cancelReason}</bdi></span></p>
+              <div className="shrink-0 text-end"><s>{nf(l.cutLengthM)} {units[l.unit === 'kg' ? 1 : 0]}</s><span className="block text-xs font-bold text-rose-700">{t('cancelledBadge')}</span></div>
             </li>
           ))}
         </ul>
       </section>
+      {cancelling && <CancelCutSheet cut={{ id: cancelling.cutId, barcode: cancelling.cutBarcode, originalBarcode: cancelling.originalBarcode, quantity: `${nf(cancelling.cutLengthM)} ${units[cancelling.unit === 'kg' ? 1 : 0]}` }} onClose={() => setCancelling(null)} onCancelled={() => void load()} />}
 
       <section className={`${CARD} space-y-3`}>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">

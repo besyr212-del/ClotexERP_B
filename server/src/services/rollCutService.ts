@@ -1,5 +1,7 @@
 import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
+import { checkCutPieceSafeToRestoreOnVoid } from './rollCutLinkHelper.js';
 import type { PoolClient } from 'pg';
+import { assertRollsInScope, type WarehouseScope } from './warehouseAccess.js';
 import { z } from 'zod';
 import { createSalesInvoice } from './salesInvoiceService.js';
 import { assertNoQualityHold } from './externalJobQualityHold.js';
@@ -458,13 +460,14 @@ export type CutDispatchLine = {
   warehouseName: string | null;
   /** كمية توب الوزن بالكيلو وإن كان العمود cut_length_m. */
   unit: 'kg' | 'meter';
-  pricingStatus: 'PENDING' | 'PRICED';
+  pricingStatus: 'PENDING' | 'PRICED' | 'CANCELLED';
+  cancelReason?: string | null;
 };
 
 export type CutDispatchDetail = {
   id: string;
   dispatchNo: string;
-  status: 'UNPRICED' | 'PRICED';
+  status: 'UNPRICED' | 'PRICED' | 'CANCELLED';
   createdAt: string;
   pricedAt: string | null;
   customerId: string;
@@ -477,13 +480,15 @@ export type CutDispatchDetail = {
   createdBy: string | null;
   deliveryLocation: { id: string; name: string; url: string } | null;
   lines: CutDispatchLine[];
+  /** قصات أُلغيت قبل التسعير: للعلم فقط، خارج المجاميع والطباعة والتسعير. */
+  cancelledLines: CutDispatchLine[];
   /** سعر المتر لكل مجموعة (خامة+لون) بعد التسعير — من سطور الفاتورة. */
   groupPrices: Array<{ itemId: string; colorId: string | null; unit: 'meter' | 'kg'; unitPrice: number }>;
 };
 
 const DISPATCH_LINES_SQL = `
   SELECT rc.id AS cut_id, rc.original_roll_id, rc.cut_piece_roll_id, rc.original_barcode, rc.cut_barcode,
-         rc.cut_length_m::float AS cut_length_m, rc.original_length_after_m::float AS remaining_m, rc.pricing_status, fr.entry_basis,
+         rc.cut_length_m::float AS cut_length_m, rc.original_length_after_m::float AS remaining_m, rc.pricing_status, rc.cancel_reason, fr.entry_basis,
          fr.item_id, fi.name AS item_name, ${commercialItemCodeSql('fi')} AS material_code,
          fr.color_id, fc.name_ar AS color_name, fc.color_code,
          COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END) AS lot_no,
@@ -509,14 +514,16 @@ export async function getCutDispatch(client: PoolClient, companyId: string, id: 
   );
   if (!h.rows.length) throw err('الإرسالية غير موجودة', 'NOT_FOUND');
   const r = h.rows[0];
-  const lines = (await client.query<Record<string, unknown>>(DISPATCH_LINES_SQL, [companyId, id])).rows.map((x): CutDispatchLine => ({
+  const allLines = (await client.query<Record<string, unknown>>(DISPATCH_LINES_SQL, [companyId, id])).rows.map((x): CutDispatchLine => ({
     cutId: String(x.cut_id), originalRollId: String(x.original_roll_id), cutPieceRollId: String(x.cut_piece_roll_id),
     originalBarcode: String(x.original_barcode), cutBarcode: String(x.cut_barcode), cutLengthM: Number(x.cut_length_m), remainingLengthM: Number(x.remaining_m),
     itemId: String(x.item_id), itemName: (x.item_name as string | null) ?? null, materialCode: (x.material_code as string | null) ?? null,
     colorId: (x.color_id as string | null) ?? null, colorName: (x.color_name as string | null) ?? null, colorCode: (x.color_code as string | null) ?? null,
     lotNo: (x.lot_no as string | null) ?? null, warehouseName: (x.warehouse_name as string | null) ?? null,
-    unit: x.entry_basis === 'WEIGHT' ? 'kg' : 'meter', pricingStatus: x.pricing_status as 'PENDING' | 'PRICED',
+    unit: x.entry_basis === 'WEIGHT' ? 'kg' : 'meter', pricingStatus: x.pricing_status as CutDispatchLine['pricingStatus'], cancelReason: (x.cancel_reason as string | null) ?? null,
   }));
+  const lines = allLines.filter((l) => l.pricingStatus !== 'CANCELLED');
+  const cancelledLines = allLines.filter((l) => l.pricingStatus === 'CANCELLED');
   let groupPrices: CutDispatchDetail['groupPrices'] = [];
   if (r.sales_invoice_id) {
     const gp = await client.query<{ item_id: string; color_id: string | null; by_kg: boolean; unit_price: string }>(
@@ -531,18 +538,18 @@ export async function getCutDispatch(client: PoolClient, companyId: string, id: 
     groupPrices = gp.rows.map((x) => ({ itemId: x.item_id, colorId: x.color_id, unit: x.by_kg ? 'kg' : 'meter', unitPrice: Number(x.unit_price) }));
   }
   return {
-    id: String(r.id), dispatchNo: String(r.dispatch_no), status: r.status as 'UNPRICED' | 'PRICED',
+    id: String(r.id), dispatchNo: String(r.dispatch_no), status: r.status as CutDispatchDetail['status'],
     createdAt: new Date(r.created_at as string).toISOString(), pricedAt: r.priced_at ? new Date(r.priced_at as string).toISOString() : null,
     customerId: String(r.customer_id), customerName: (r.customer_name as string | null) ?? null, warehouseName: (r.warehouse_name as string | null) ?? null,
     currencyCode: String(r.currency_code), notes: (r.notes as string | null) ?? null,
     salesInvoiceId: (r.sales_invoice_id as string | null) ?? null, salesInvoiceNo: (r.sales_invoice_no as string | null) ?? null,
-    createdBy: (r.created_by as string | null) ?? null, lines, groupPrices,
+    createdBy: (r.created_by as string | null) ?? null, lines, cancelledLines, groupPrices,
     deliveryLocation: r.delivery_location_id ? { id: String(r.delivery_location_id), name: String(r.delivery_location_name ?? ''), url: String(r.delivery_location_url ?? '') } : null,
   };
 }
 
 export type CutDispatchListRow = {
-  id: string; dispatchNo: string; status: 'UNPRICED' | 'PRICED'; createdAt: string; customerName: string | null;
+  id: string; dispatchNo: string; status: 'UNPRICED' | 'PRICED' | 'CANCELLED'; createdAt: string; customerName: string | null;
   rolls: number; totalMeters: number; totalKg: number; salesInvoiceNo: string | null; currencyCode: string;
 };
 
@@ -560,7 +567,7 @@ export async function listCutDispatches(client: PoolClient, companyId: string, o
             COALESCE(SUM(rc.cut_length_m) FILTER (WHERE fr.entry_basis = 'WEIGHT'), 0)::float AS total_kg
        FROM roll_cut_dispatches d
        LEFT JOIN customers c ON c.id = d.customer_id
-       LEFT JOIN fabric_roll_cuts rc ON rc.dispatch_id = d.id AND rc.company_id = d.company_id
+       LEFT JOIN fabric_roll_cuts rc ON rc.dispatch_id = d.id AND rc.company_id = d.company_id AND rc.pricing_status <> 'CANCELLED'
        LEFT JOIN fabric_rolls fr ON fr.id = rc.original_roll_id AND fr.company_id = rc.company_id
       WHERE ${where}
       GROUP BY d.id, c.name
@@ -569,7 +576,7 @@ export async function listCutDispatches(client: PoolClient, companyId: string, o
     params,
   );
   return res.rows.map((r) => ({
-    id: String(r.id), dispatchNo: String(r.dispatch_no), status: r.status as 'UNPRICED' | 'PRICED', createdAt: new Date(r.created_at as string).toISOString(),
+    id: String(r.id), dispatchNo: String(r.dispatch_no), status: r.status as CutDispatchDetail['status'], createdAt: new Date(r.created_at as string).toISOString(),
     customerName: (r.customer_name as string | null) ?? null, rolls: Number(r.rolls), totalMeters: Number(r.total_m), totalKg: Number(r.total_kg),
     salesInvoiceNo: (r.sales_invoice_no as string | null) ?? null, currencyCode: String(r.currency_code),
   }));
@@ -612,13 +619,14 @@ export async function priceCutDispatch(
   );
   if (!dres.rows.length) throw err('الإرسالية غير موجودة', 'NOT_FOUND');
   const disp = dres.rows[0];
+  if (disp.status === 'CANCELLED') throw err('هذه الإرسالية ملغاة', 'VALIDATION');
   if (disp.status !== 'UNPRICED') throw err('هذه الإرسالية مسعَّرة مسبقاً', 'VALIDATION');
 
   const cuts = await client.query<{ id: string; original_roll_id: string; cut_piece_roll_id: string; cut_length_m: string; item_id: string; color_id: string | null; variant_id: string | null; warehouse_id: string; pricing_status: string; entry_basis: string | null }>(
     `SELECT rc.id, rc.original_roll_id, rc.cut_piece_roll_id, rc.cut_length_m, fr.item_id, fr.color_id, fr.variant_id, fr.warehouse_id, rc.pricing_status, fr.entry_basis
        FROM fabric_roll_cuts rc
        JOIN fabric_rolls fr ON fr.id = rc.original_roll_id AND fr.company_id = rc.company_id
-      WHERE rc.company_id=$1 AND rc.dispatch_id=$2
+      WHERE rc.company_id=$1 AND rc.dispatch_id=$2 AND rc.pricing_status <> 'CANCELLED'
       ORDER BY rc.created_at, rc.id
       FOR UPDATE OF rc`,
     [companyId, d.dispatchId],
@@ -673,7 +681,7 @@ export async function priceCutDispatch(
 
   await client.query(
     `UPDATE fabric_roll_cuts SET pricing_status='PRICED', sales_invoice_id=$3, sales_invoice_no=$4
-      WHERE company_id=$1 AND dispatch_id=$2`,
+      WHERE company_id=$1 AND dispatch_id=$2 AND pricing_status <> 'CANCELLED'`,
     [companyId, d.dispatchId, invoice.id, invoice.invoiceNo],
   );
   await copyLocationToInvoice(client, companyId, 'cutDispatch', d.dispatchId, invoice.id);
@@ -738,6 +746,7 @@ export async function priceRollCut(
   );
   if (!cutRes.rows.length) throw err('سجل القص غير موجود', 'NOT_FOUND');
   const cut = cutRes.rows[0];
+  if (cut.pricing_status === 'CANCELLED') throw err('هذا القص ملغى', 'VALIDATION');
   if (cut.pricing_status !== 'PENDING') throw err('هذا القص مسعَّر مسبقاً', 'VALIDATION');
   if (!cut.customer_id) throw err('لا عميل مسجّل لهذا القص', 'VALIDATION');
 
@@ -795,9 +804,84 @@ export async function priceRollCut(
   return { cutId: cut.id, invoice: { id: invoice.id, invoiceNo: invoice.invoiceNo } };
 }
 
+// ───────────────────────── إلغاء قص قبل تسعيره ─────────────────────────
+
+export const cancelRollCutSchema = z.object({
+  cutId: z.string().uuid(),
+  reason: z.string().trim().min(3).max(300),
+});
+
+/**
+ * يلغي قصاً لم يُسعَّر بعد، بنفس قاعدة إلغاء فاتورة القص الفوري: القطعة ترجع للمخزون بباركودها وكميتها ووزنها،
+ * والتوب الأصلي يبقى على طوله بعد القص. لا فاتورة ولا قيد لهذا القص فلا شيء مالياً يُعكس.
+ * يُرفض إن سُعّر القص أو أُلغي أو طرأت على القطعة أي حركة بعد القص.
+ */
+export async function cancelRollCut(
+  client: PoolClient,
+  companyId: string,
+  userId: string | null,
+  rawInput: unknown,
+  opts: { warehouseScope?: WarehouseScope } = {},
+): Promise<{ cutId: string; piece: { id: string; barcode: string; quantity: number }; dispatchCancelled: boolean }> {
+  const parsed = cancelRollCutSchema.safeParse(rawInput);
+  if (!parsed.success) throw err('اكتب سبب الإلغاء (3 أحرف على الأقل)', 'VALIDATION');
+  const { cutId, reason } = parsed.data;
+
+  // الإرسالية تُقفل قبل قصاتها، بنفس ترتيب تسعيرها
+  const head = await client.query<{ dispatch_id: string | null }>('SELECT dispatch_id FROM fabric_roll_cuts WHERE id=$1 AND company_id=$2', [cutId, companyId]);
+  if (!head.rows.length) throw err('سجل القص غير موجود', 'NOT_FOUND');
+  const dispatchId = head.rows[0].dispatch_id;
+  if (dispatchId) await client.query('SELECT id FROM roll_cut_dispatches WHERE id=$1 AND company_id=$2 FOR UPDATE', [dispatchId, companyId]);
+  const cut = (await client.query<{ pricing_status: string; cut_piece_roll_id: string; cut_barcode: string; cut_length_m: string }>(
+    'SELECT pricing_status, cut_piece_roll_id, cut_barcode, cut_length_m FROM fabric_roll_cuts WHERE id=$1 AND company_id=$2 FOR UPDATE',
+    [cutId, companyId],
+  )).rows[0];
+  // القطعة ترجع إلى مستودعها، فلا يلغيها إلا من يعمل عليه
+  await assertRollsInScope(client, companyId, opts.warehouseScope, [cut.cut_piece_roll_id]);
+  if (cut.pricing_status === 'CANCELLED') throw err('هذا القص ملغى مسبقاً', 'VALIDATION');
+  if (cut.pricing_status !== 'PENDING') throw err('هذا القص مسعَّر: ألغِ فاتورته بدلاً منه', 'VALIDATION');
+
+  const safe = await checkCutPieceSafeToRestoreOnVoid(client, companyId, { cutPieceRollId: cut.cut_piece_roll_id, cutBarcode: cut.cut_barcode }, cutId, 'ROLL_CUT');
+  if (!safe.ok) throw err(`لا يمكن إلغاء القص ${safe.barcode}: ${safe.reason}`, 'VALIDATION');
+  const { piece } = safe;
+
+  const quantity = Math.round(Number(cut.cut_length_m) * 1000) / 1000;
+  const byWeight = piece.entry_basis === 'WEIGHT';
+  const actualWeight = byWeight ? quantity : piece.actual_weight_kg != null ? Number(piece.actual_weight_kg) : null;
+  const calcWeight = piece.calculated_weight_kg == null ? null : byWeight ? quantity : Number(piece.calculated_weight_kg);
+  await client.query(
+    `UPDATE fabric_rolls SET length_m=$3, status='AVAILABLE', actual_weight_kg=$4, calculated_weight_kg=$5, updated_at=now()
+      WHERE id=$1 AND company_id=$2`,
+    [piece.id, companyId, quantity, actualWeight, calcWeight],
+  );
+  await client.query(
+    `INSERT INTO inventory_movements
+       (company_id, roll_id, movement_type, old_status, new_status, length_delta_m, weight_delta_kg,
+        reference_type, reference_id, reference_no, notes, created_by_user_id)
+     VALUES ($1,$2,'RETURN',$3,'AVAILABLE',$4,$5,'ROLL_CUT_CANCEL',$6,$7,$8,$9)`,
+    [companyId, piece.id, piece.status, quantity, (actualWeight || calcWeight) || null, cutId, piece.barcode, `إلغاء قص قبل تسعيره — ${reason}`, userId],
+  );
+  await client.query(
+    `UPDATE fabric_roll_cuts SET pricing_status='CANCELLED', cancel_reason=$3, cancelled_at=now(), cancelled_by_user_id=$4
+      WHERE id=$1 AND company_id=$2`,
+    [cutId, companyId, reason, userId],
+  );
+  // آخر قصة في الإرسالية: لا يبقى فيها ما يُسعَّر
+  const closed = dispatchId
+    ? await client.query(
+      `UPDATE roll_cut_dispatches d SET status='CANCELLED'
+        WHERE d.id=$1 AND d.company_id=$2 AND d.status='UNPRICED'
+          AND NOT EXISTS (SELECT 1 FROM fabric_roll_cuts rc WHERE rc.dispatch_id=d.id AND rc.company_id=d.company_id AND rc.pricing_status <> 'CANCELLED')`,
+      [dispatchId, companyId],
+    )
+    : null;
+  return { cutId, piece: { id: piece.id, barcode: piece.barcode, quantity }, dispatchCancelled: Boolean(closed?.rowCount) };
+}
+
 export type RollCutLogRow = {
   id: string;
-  pricing_status: 'PENDING' | 'PRICED';
+  pricing_status: 'PENDING' | 'PRICED' | 'CANCELLED';
+  cancel_reason: string | null;
   sales_invoice_id: string | null;
   sales_invoice_no: string | null;
   invoice_status: string | null;
@@ -806,7 +890,7 @@ export type RollCutLogRow = {
   cut_piece_status: string | null;
   cut_piece_length_m: string | null;
   returned_qty: number;
-  piece_lifecycle_status: 'PENDING' | 'SOLD' | 'PARTIALLY_RETURNED' | 'FULLY_RETURNED' | 'VOIDED' | 'VOIDED_INVOICE';
+  piece_lifecycle_status: 'PENDING' | 'SOLD' | 'PARTIALLY_RETURNED' | 'FULLY_RETURNED' | 'VOIDED' | 'VOIDED_INVOICE' | 'CANCELLED';
   original_barcode: string;
   cut_barcode: string;
   cut_length_m: string;
@@ -835,7 +919,7 @@ export async function listRollCuts(
   }
   const limit = Math.min(Math.max(Number(opts.limit) || 100, 1), 500);
   const res = await client.query<Omit<RollCutLogRow, 'returned_qty' | 'piece_lifecycle_status'> & { returned_qty: string }>(
-    `SELECT rc.id, rc.pricing_status, rc.sales_invoice_id, rc.sales_invoice_no,
+    `SELECT rc.id, rc.pricing_status, rc.cancel_reason, rc.sales_invoice_id, rc.sales_invoice_no,
             si.document_status AS invoice_status,
             rc.original_roll_id, rc.cut_piece_roll_id,
             cp.status AS cut_piece_status,
@@ -873,7 +957,9 @@ export async function listRollCuts(
     const cutLen = Number(r.cut_length_m || 0);
     const pieceInStock = r.cut_piece_status === 'AVAILABLE' && Number(r.cut_piece_length_m || 0) > 1e-4;
     const lifecycle: RollCutLogRow['piece_lifecycle_status'] =
-      r.invoice_status === 'VOIDED'
+      r.pricing_status === 'CANCELLED'
+        ? 'CANCELLED'
+        : r.invoice_status === 'VOIDED'
         ? (pieceInStock ? 'VOIDED' : 'VOIDED_INVOICE')
         : retQty >= cutLen - 1e-4 && cutLen > 1e-4
           ? 'FULLY_RETURNED'

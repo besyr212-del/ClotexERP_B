@@ -19,6 +19,17 @@ import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 
 const ACTION_ORDER = ['view', 'create', 'edit', 'delete', 'approve', 'disburse', 'review', 'deposit', 'collect', 'recordReturn', 'correct', 'pause', 'cancel', 'restore', 'substitute', 'history', 'endorse', 'replace', 'settings', 'price', 'costView', 'margin', 'print', 'export'] as const;
 
+/** أسماء الإجراءات والأقسام بالتركي (العربي يأتي من الخادم). */
+const TR_ACTIONS: Record<string, string> = {
+  view: 'Görüntüle', create: 'Ekle', edit: 'Düzenle', delete: 'Sil / iptal', approve: 'Onayla / işle', disburse: 'Ödeme yap', review: 'İncele', deposit: 'Bankaya yatır', collect: 'Tahsilatı onayla',
+  recordReturn: 'İade (karşılıksız) kaydet', correct: 'Bağlantıyı düzelt', pause: 'Durdur', cancel: 'İptal et', restore: 'Geri al', substitute: 'Kartela değiştir', history: 'Denetim kaydı',
+  endorse: 'Tedarikçiye ciro et', replace: 'İade çeki değiştir', settings: 'Çek hesap ayarları', price: 'Fiyatla', costView: 'Maliyeti / mali bilgiyi gör', margin: 'Kâr marjını gör', print: 'Yazdır', export: 'Dışa aktar',
+};
+const TR_GROUPS: Record<string, string> = {
+  general: 'Genel', sales: 'Satış ve müşteriler', purchases: 'Alış ve tedarikçiler', inventory: 'Stok ve depolar', yarn: 'İplik deposu', cartela: 'Kartelalar', treasury: 'Kasa ve finans',
+  hr: 'İnsan kaynakları', manufacturing: 'Üretim', external: 'Dış fason', partners: 'Ortaklar', system: 'Sistem ve yönetim',
+};
+
 const TEXT = {
   ar: {
     title: 'صلاحيات المستخدم', modeRole: 'حسب الدور (الوضع الافتراضي)', modeCustom: 'صلاحيات مخصّصة (قسم قسم)',
@@ -62,6 +73,9 @@ export const PermissionMatrixEditor: React.FC<{ user: PermUser; onSaved: (mode: 
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const isAdmin = user.role === 'admin';
+  const tr = i18n.language === 'tr';
+  const actionName = (a: string) => (tr && TR_ACTIONS[a]) || catalog?.actionLabels[a] || a;
+  const moduleName = (m: { name: string; nameTr?: string }) => (tr && m.nameTr) || m.name;
   const [allWarehouses, setAllWarehouses] = useState<ApiWarehouse[]>([]);
   const [whIds, setWhIds] = useState<Set<string>>(new Set());
   const [whSaving, setWhSaving] = useState(false);
@@ -117,8 +131,8 @@ export const PermissionMatrixEditor: React.FC<{ user: PermUser; onSaved: (mode: 
   const modules = catalog?.modules ?? [];
   type Mod = PermissionCatalog['modules'][number];
   const groupModules = useMemo(
-    () => modules.filter((m) => m.group === activeGroup && (!filter.trim() || m.name.includes(filter.trim()))),
-    [modules, activeGroup, filter],
+    () => modules.filter((m) => m.group === activeGroup && (!filter.trim() || moduleName(m).toLocaleLowerCase(i18n.language).includes(filter.trim().toLocaleLowerCase(i18n.language)))),
+    [modules, activeGroup, filter, tr], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const modCodes = (m: Mod) => m.actions.map((a) => code(m.code, a));
   const colAll = (a: string, list: Mod[]) => list.filter((m) => m.actions.includes(a as never)).map((m) => code(m.code, a));
@@ -190,7 +204,7 @@ export const PermissionMatrixEditor: React.FC<{ user: PermUser; onSaved: (mode: 
                   {catalog.groups.map((g) => (
                     <button key={g.code} role="tab" aria-selected={activeGroup === g.code} type="button" onClick={() => setActiveGroup(g.code)}
                       className={`rounded-lg px-3 py-1.5 text-sm font-bold ${activeGroup === g.code ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
-                      {g.name} <span className={`ms-1 rounded-full px-1.5 text-[10px] ${activeGroup === g.code ? 'bg-white/25' : 'bg-white'}`}>{groupCount(g.code)}/{groupTotal(g.code)}</span>
+                      {(tr && TR_GROUPS[g.code]) || g.name} <span className={`ms-1 rounded-full px-1.5 text-[10px] ${activeGroup === g.code ? 'bg-white/25' : 'bg-white'}`}>{groupCount(g.code)}/{groupTotal(g.code)}</span>
                     </button>
                   ))}
                 </div>
@@ -205,12 +219,12 @@ export const PermissionMatrixEditor: React.FC<{ user: PermUser; onSaved: (mode: 
                   <table className="w-full min-w-[760px] text-sm">
                     <thead className="bg-slate-100 text-slate-700">
                       <tr>
-                        <th className="p-2 text-right">{L.module}</th>
+                        <th className="p-2 text-start">{L.module}</th>
                         {ACTION_ORDER.map((a) => (
                           <th key={a} className="p-2 text-center text-xs">
                             <label className="flex cursor-pointer flex-col items-center gap-1">
-                              {catalog.actionLabels[a]}
-                              <input type="checkbox" aria-label={catalog.actionLabels[a]}
+                              {actionName(a)}
+                              <input type="checkbox" aria-label={actionName(a)}
                                 checked={colAll(a, groupModules).length > 0 && colAll(a, groupModules).every((c) => codes.has(c))}
                                 onChange={(e) => setMany(colAll(a, groupModules), e.target.checked)} />
                             </label>
@@ -223,18 +237,18 @@ export const PermissionMatrixEditor: React.FC<{ user: PermUser; onSaved: (mode: 
                       {groupModules.map((m) => (
                         <tr key={m.code} className="border-t hover:bg-slate-50">
                           <td className="p-2 font-medium">
-                            {m.name}
+                            {moduleName(m)}
                             {m.financial && <span className="ms-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">{L.financial}</span>}
                           </td>
                           {ACTION_ORDER.map((a) => (
                             <td key={a} className="p-2 text-center">
                               {m.actions.includes(a as never)
-                                ? <input type="checkbox" aria-label={`${m.name} — ${catalog.actionLabels[a]}`} checked={codes.has(code(m.code, a))} onChange={(e) => toggle(code(m.code, a), e.target.checked)} />
+                                ? <input type="checkbox" aria-label={`${moduleName(m)} — ${actionName(a)}`} checked={codes.has(code(m.code, a))} onChange={(e) => toggle(code(m.code, a), e.target.checked)} />
                                 : <span className="text-slate-300">—</span>}
                             </td>
                           ))}
                           <td className="p-2 text-center">
-                            <input type="checkbox" aria-label={`${m.name} — ${L.rowAll}`} checked={modCodes(m).every((c) => codes.has(c))} onChange={(e) => setMany(modCodes(m), e.target.checked)} />
+                            <input type="checkbox" aria-label={`${moduleName(m)} — ${L.rowAll}`} checked={modCodes(m).every((c) => codes.has(c))} onChange={(e) => setMany(modCodes(m), e.target.checked)} />
                           </td>
                         </tr>
                       ))}

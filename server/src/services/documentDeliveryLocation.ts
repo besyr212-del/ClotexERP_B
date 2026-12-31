@@ -26,7 +26,7 @@ const SELECT_DOC: Record<DeliveryDocKind, string> = {
   invoice: `SELECT customer_id, document_status AS st, delivery_location_id, NULL::uuid AS linked_invoice_id FROM sales_invoices WHERE company_id=$1 AND id=$2 FOR UPDATE`,
   cutDispatch: `SELECT customer_id, status AS st, delivery_location_id, sales_invoice_id AS linked_invoice_id FROM roll_cut_dispatches WHERE company_id=$1 AND id=$2 FOR UPDATE`,
 };
-const CLOSED: Record<DeliveryDocKind, string[]> = { reservation: ['CANCELLED', 'SOLD'], invoice: ['VOIDED'], cutDispatch: [] };
+const CLOSED: Record<DeliveryDocKind, string[]> = { reservation: ['CANCELLED', 'SOLD'], invoice: ['VOIDED'], cutDispatch: ['CANCELLED'] };
 
 /**
  * يضبط أو يمسح موقع التسليم لمستند. الفاتورة المسودة المرتبطة تتبع تلقائياً إن كانت بلا موقع أو على الموقع السابق نفسه

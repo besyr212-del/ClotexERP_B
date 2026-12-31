@@ -34,6 +34,8 @@ export const ACTION_LABELS: Record<ActionKey, string> = {
 export type PermissionModule = {
   code: string;
   name: string;
+  /** الاسم التركي بشاشة الصلاحيات؛ بغيابه يُعرض الاسم العربي. */
+  nameTr?: string;
   group: string;
   /** بيانات مالية: تُخفى كلها بإلغاء «عرض» أو بزر «بدون بيانات مالية». */
   financial?: boolean;
@@ -103,6 +105,9 @@ export const PERMISSION_MODULES: PermissionModule[] = [
   { code: 'sales.returns', name: 'مرتجعات البيع', group: 'sales', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'print'], prefixes: ['/api/returns'], needsView: ['customers', 'sales.invoices'] },
   { code: 'cartela', name: 'الكارتيلات (التوليد والمكتبة والألوان)', group: 'cartela', actions: ['view', 'create', 'edit', 'print', 'correct', 'pause', 'cancel', 'restore', 'substitute', 'history'], prefixes: ['/api/cartela'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['customers', 'inventory.items'] },
   { code: 'inventory.stock_cut', name: 'القص المخزني (دون بيع)', group: 'inventory', actions: ['view', 'create', 'edit', 'delete', 'approve', 'print'], prefixes: ['/api/stock-cuts'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls'] },
+  // إلغاء قص لم يُسعَّر: منفصل عن «إضافة» و«حذف» الأتواب، يفحصه المسار نفسه أيضاً مع مستودعات المستخدم.
+  { code: 'inventory.cut_cancel', name: 'إلغاء القص قبل تسعيره (القطعة ترجع للمخزون)', nameTr: 'Fiyatlandırılmamış kesimi iptal etme (parça stoğa döner)', group: 'inventory', actions: ['cancel'], prefixes: ['/api/inventory/rolls/cut/:id/cancel'], needsView: ['inventory.rolls'],
+    legacy: { cancel: W('inventory.cut_cancel') } },
   { code: 'inspection.send', name: 'الفحص والجودة — الإرسال إلى الفحص (مسؤول المخزون)', group: 'inventory', actions: ['view', 'create', 'delete', 'print'], prefixes: ['/api/inspection/send'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls'] },
   { code: 'inspection.work', name: 'الفحص والجودة — قسم الفحص (استلام ونتائج ومسودة الاستلام)', group: 'inventory', actions: ['view', 'create', 'edit', 'print'], prefixes: ['/api/inspection/work'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls'] },
   { code: 'inspection.approve', name: 'الفحص والجودة — مراجعة واعتماد الاستلام (مسؤول مخزون الجاهز)', group: 'inventory', actions: ['view', 'create', 'approve'], prefixes: ['/api/inspection/approve'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls'] },
@@ -296,6 +301,8 @@ export function resolveRoutePolicy(routeUrl: string, method: string): RoutePolic
   if(m.code==='cartela' && rest.includes('/lifecycle/')){
     const name=rest.split('/').pop();
     action=name==='items'?'correct':name as ActionKey;
+  } else if (m.code === 'inventory.cut_cancel') {
+    action = 'cancel';
   } else if (verb === 'GET' || verb === 'HEAD' || verb === 'OPTIONS') {
     action = EXPORT_PARTS.test(rest) ? 'export' : PRINT_PARTS.test(rest) ? 'print' : 'view';
   } else if (OPEN_PATH_PARTS.test(rest) && verb === 'POST') {

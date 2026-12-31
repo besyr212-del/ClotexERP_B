@@ -17,9 +17,10 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import { postOpeningRollToGl } from '../services/glPostingService.js';
 import { confirmPurchaseInvoice, createPurchaseInvoice } from '../services/purchaseInvoiceService.js';
 import { repairRollStuckAfterVoidedSale } from '../services/salesInvoiceService.js';
-import { cutAndSellBatch, cutAndSellRoll, getCutDispatch, listCutDispatches, listRollCuts, priceCutDispatch, priceRollCut } from '../services/rollCutService.js';
+import { cutAndSellBatch, cutAndSellRoll, getCutDispatch, listCutDispatches, listRollCuts, priceCutDispatch, cancelRollCut, priceRollCut } from '../services/rollCutService.js';
 import type { FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
+import { rolePermissionCodes } from '../services/userPermissionService.js';
 import { warehouseAllowed, WAREHOUSE_FORBIDDEN_MSG } from '../services/warehouseAccess.js';
 import { setDocumentDeliveryLocation } from '../services/documentDeliveryLocation.js';
 import { searchRollsTaxonomyStatus } from '../services/rollSearchTaxonomyStatusService.js';
@@ -309,6 +310,14 @@ async function rollEntryReferenceError(
   return null;
 }
 
+/** «إلغاء القص»: بوضع الدور تُقرأ صلاحيات الدور من القاعدة لا من الرمز، فتسري على من هو داخل البرنامج أصلاً. */
+async function canCancelCut(req: FastifyRequest): Promise<boolean> {
+  const u = req.user!;
+  if (u.role === 'admin') return true;
+  if (u.customPerms) return (u.matrix ?? []).includes('p:inventory.cut_cancel.cancel');
+  return (await rolePermissionCodes(getPool(), u.role)).includes('inventory.cut_cancel');
+}
+
 export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
   // ── TASK 009 (بشير): قص التوب والبيع المباشر ──
   // يعيد استخدام محرك البيع الجزئي الحالي داخل معاملة واحدة ذرّية؛ لا محرك جديد.
@@ -440,6 +449,29 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
       await client.query('ROLLBACK');
       const err = e as { code?: string; message?: string };
       if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      throw e;
+    } finally {
+      client.release();
+    }
+  });
+
+  // إلغاء قص قبل تسعيره: للمدير وموظف المستودع (صلاحية «إلغاء القص» المستقلة) ضمن مستودعاته، وبسبب مكتوب.
+  app.post('/cut/:id/cancel', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!(await canCancelCut(req))) return sendError(reply, 403, 'ليس لديك صلاحية إلغاء القص', 'FORBIDDEN');
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const result = await cancelRollCut(client, companyId, userId, { ...(req.body as object), cutId: id }, { warehouseScope: req.user!.warehouseIds });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: result });
+    } catch (e: unknown) {
+      await client.query('ROLLBACK');
+      const err = e as { code?: string; message?: string };
+      if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      if (err?.code === 'FORBIDDEN') return sendError(reply, 403, err.message || WAREHOUSE_FORBIDDEN_MSG, 'FORBIDDEN');
       if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
       throw e;
     } finally {

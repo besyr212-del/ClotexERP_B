@@ -28,7 +28,8 @@ export interface RollCutResult {
 
 export interface RollCutLogItem {
   id: string;
-  pricing_status: 'PENDING' | 'PRICED';
+  pricing_status: 'PENDING' | 'PRICED' | 'CANCELLED';
+  cancel_reason?: string | null;
   sales_invoice_id: string | null;
   sales_invoice_no: string | null;
   invoice_status?: string | null;
@@ -37,7 +38,7 @@ export interface RollCutLogItem {
   cut_piece_status?: string | null;
   cut_piece_length_m?: string | null;
   returned_qty?: number;
-  piece_lifecycle_status?: 'PENDING' | 'SOLD' | 'PARTIALLY_RETURNED' | 'FULLY_RETURNED' | 'VOIDED' | 'VOIDED_INVOICE';
+  piece_lifecycle_status?: 'PENDING' | 'SOLD' | 'PARTIALLY_RETURNED' | 'FULLY_RETURNED' | 'VOIDED' | 'VOIDED_INVOICE' | 'CANCELLED';
   dispatch_id?: string | null;
   dispatch_no?: string | null;
   original_barcode: string;
@@ -82,15 +83,18 @@ export interface CutDispatchLine {
   colorId: string | null; colorName: string | null; colorCode: string | null; lotNo: string | null; warehouseName: string | null;
   /** كمية توب الوزن بالكيلو وإن كان اسم الحقل cutLengthM. */
   unit?: 'kg' | 'meter';
-  pricingStatus: 'PENDING' | 'PRICED';
+  pricingStatus: 'PENDING' | 'PRICED' | 'CANCELLED';
+  cancelReason?: string | null;
 }
 
 export interface CutDispatchDetail {
-  id: string; dispatchNo: string; status: 'UNPRICED' | 'PRICED'; createdAt: string; pricedAt: string | null;
+  id: string; dispatchNo: string; status: 'UNPRICED' | 'PRICED' | 'CANCELLED'; createdAt: string; pricedAt: string | null;
   customerId: string; customerName: string | null; warehouseName: string | null; currencyCode: string; notes: string | null;
   salesInvoiceId: string | null; salesInvoiceNo: string | null; createdBy: string | null;
   deliveryLocation?: { id: string; name: string; url: string } | null;
   lines: CutDispatchLine[];
+  /** أُلغيت قبل التسعير: خارج المجاميع والطباعة. */
+  cancelledLines?: CutDispatchLine[];
   groupPrices: Array<{ itemId: string; colorId: string | null; unit: 'meter' | 'kg'; unitPrice: number }>;
 }
 
@@ -98,7 +102,7 @@ export const setCutDispatchLocation = (id: string, locationId: string | null) =>
   apiFetch<{ ok: boolean }>(`/api/inventory/rolls/cut-dispatches/${id}/delivery-location`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ locationId }) });
 
 export interface CutDispatchListRow {
-  id: string; dispatchNo: string; status: 'UNPRICED' | 'PRICED'; createdAt: string; customerName: string | null;
+  id: string; dispatchNo: string; status: 'UNPRICED' | 'PRICED' | 'CANCELLED'; createdAt: string; customerName: string | null;
   rolls: number; totalMeters: number; totalKg?: number; salesInvoiceNo: string | null; currencyCode: string;
 }
 
@@ -149,4 +153,12 @@ export async function priceRollCut(cutId: string, payload: PriceRollCutPayload):
     { method: 'POST', body: JSON.stringify(payload) },
   );
   return res.data;
+}
+
+/** إلغاء قص قبل تسعيره (المدير، ومن له صلاحية «إلغاء القص»): القطعة ترجع للمخزون بباركودها، والأصل يبقى على باقيه. */
+export async function cancelRollCut(cutId: string, reason: string): Promise<{ cutId: string; piece: { id: string; barcode: string; quantity: number }; dispatchCancelled: boolean }> {
+  return (await apiFetch<{ ok: boolean; data: { cutId: string; piece: { id: string; barcode: string; quantity: number }; dispatchCancelled: boolean } }>(
+    `/api/inventory/rolls/cut/${cutId}/cancel`,
+    { method: 'POST', body: JSON.stringify({ reason }) },
+  )).data;
 }

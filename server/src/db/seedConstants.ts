@@ -5,6 +5,7 @@ export const PERMISSIONS: { code: string; name: string; category: string }[] = [
   { code: 'management.view', name: 'عرض لوحة إدارة الفرع ومركز التنبيهات', category: 'general' },
   { code: 'inventory.view', name: 'عرض المخزون', category: 'inventory' },
   { code: 'inventory.manage', name: 'إدارة المخزون', category: 'inventory' },
+  { code: 'inventory.cut_cancel', name: 'إلغاء القص قبل تسعيره', category: 'inventory' },
   {code:'inventory.yarn.cost.view',name:'عرض تكلفة الخيط',category:'inventory'},
   { code: 'invoices.price', name: 'تسعير الفواتير والقطع المقصوصة', category: 'invoices' },
   { code: 'orders.price', name: 'تسعير أوردرات العملاء', category: 'orders' },
