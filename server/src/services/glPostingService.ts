@@ -779,6 +779,8 @@ export async function reverseReturnInvoiceGl(
     description: `عكس قيد مرتجع ${input.returnNo}`,
     userId: input.userId,
   });
+  await reverseLateCogs(client, { companyId: input.companyId, documentNo: input.returnNo, userId: input.userId,
+    sourceSql: "SELECT id FROM inventory_movements WHERE company_id=$1 AND reference_type='RETURN_INVOICE' AND reference_id=$2", documentId: input.returnInvoiceId });
 }
 
 export async function postPayrollAccrualToGl(
@@ -1101,6 +1103,52 @@ export async function reverseSalesInvoiceGl(
     description: `عكس قيد فاتورة مبيعات ${input.invoiceNo}`,
     userId: input.userId,
   });
+  await reverseLateCogs(client, { companyId: input.companyId, documentNo: input.invoiceNo, userId: input.userId,
+    sourceSql: 'SELECT id FROM sales_invoice_lines WHERE company_id=$1 AND invoice_id=$2', documentId: input.salesInvoiceId });
+}
+
+/**
+ * قيد التكلفة المتأخرة (C-045): بضاعة بيعت أو أُرجعت قبل اعتماد تكلفة إنتاجها. قيد واحد لكل سطر بيع/حركة مرتجع،
+ * وبنفس تقريب سطر التكلفة في قيد الفاتورة.
+ */
+export async function postLateCogsToGl(
+  client: PoolClient,
+  input: { companyId: string; userId: string | null; sourceId: string; documentNo: string; entryDate: string; quantity: number; unitCostUsd: number; direction: 'SALE' | 'RETURN' },
+): Promise<void> {
+  const cost = round2(round2(input.quantity) * input.unitCostUsd);
+  if (!(cost > 0)) return;
+  const dup = await client.query(
+    `SELECT 1 FROM journal_entries WHERE company_id=$1 AND source_type='LATE_COGS' AND source_id=$2`, [input.companyId, input.sourceId]);
+  if (dup.rows.length) return;
+  await ensureCompanyInvoiceGlAccounts(client, input.companyId);
+  const cogsId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.COGS);
+  const invId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.INVENTORY);
+  const sale = input.direction === 'SALE';
+  const description = sale ? `تكلفة متأخرة — فاتورة مبيعات ${input.documentNo}` : `عكس تكلفة متأخرة — مرتجع ${input.documentNo}`;
+  await insertBalancedJournal(client, {
+    companyId: input.companyId, entryDate: input.entryDate, description, sourceType: 'LATE_COGS', sourceId: input.sourceId, userId: input.userId,
+    lines: [
+      { glAccountId: sale ? cogsId : invId, debit: cost, credit: 0, currencyCode: 'USD', description },
+      { glAccountId: sale ? invId : cogsId, debit: 0, credit: cost, currencyCode: 'USD', description },
+    ],
+  });
+}
+
+/** إلغاء فاتورة/مرتجع: تُعكس قيود تكلفتها المتأخرة معها (إن وُجدت). */
+async function reverseLateCogs(
+  client: PoolClient,
+  input: { companyId: string; userId: string | null; documentNo: string; documentId: string; sourceSql: string },
+): Promise<void> {
+  const rows = (await client.query<{ source_id: string }>(
+    `SELECT source_id FROM journal_entries WHERE company_id=$1 AND source_type='LATE_COGS' AND source_id IN (${input.sourceSql}) ORDER BY source_id`,
+    [input.companyId, input.documentId])).rows;
+  for (const r of rows) {
+    await reverseJournalBySource(client, {
+      companyId: input.companyId, originalSourceType: 'LATE_COGS', originalSourceId: r.source_id,
+      reversalSourceType: 'LATE_COGS_REVERSAL', reversalSourceId: r.source_id,
+      description: `عكس تكلفة متأخرة — ${input.documentNo}`, userId: input.userId,
+    });
+  }
 }
 
 /** Dr Inventory / Cr AP. Idempotent per purchase invoice id. */

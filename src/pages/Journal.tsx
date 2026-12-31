@@ -55,6 +55,8 @@ const SOURCE_TYPE_KEYS: Record<string, string> = {
   CHECK_FEE: 'sourceType.checkFee',
   INVENTORY_WASTE: 'sourceType.inventoryWaste',
   INVENTORY_WASTE_REVERSAL: 'sourceType.inventoryWasteReversal',
+  LATE_COGS: 'sourceType.lateCogs',
+  LATE_COGS_REVERSAL: 'sourceType.lateCogsReversal',
   INVENTORY_OPENING: 'sourceType.inventoryOpening',
   INVENTORY_OPENING_REVERSAL: 'sourceType.inventoryOpeningReversal',
 };

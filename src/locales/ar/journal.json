@@ -69,6 +69,8 @@
   "sourceType.system": "قيد نظام",
   "sourceType.salesInvoice": "فاتورة بيع",
   "sourceType.salesInvoiceReversal": "عكس فاتورة بيع",
+  "sourceType.lateCogs": "تكلفة متأخرة لبضاعة مباعة",
+  "sourceType.lateCogsReversal": "عكس تكلفة متأخرة",
   "sourceType.purchaseInvoice": "فاتورة شراء",
   "sourceType.purchaseInvoiceReversal": "عكس فاتورة شراء",
   "sourceType.customerDiscount": "خصم مسموح لعميل",

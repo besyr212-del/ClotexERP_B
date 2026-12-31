@@ -10,6 +10,9 @@ export function routeForSource(sourceType: string | null | undefined, sourceId: 
     case 'VOUCHER':
     case 'VOUCHER_REVERSAL':
       return sourceId ? `/bonds/records/${sourceId}` : '/bonds/records';
+    case 'LATE_COGS':
+    case 'LATE_COGS_REVERSAL':
+      return '/invoices/statement';
     case 'RETURN_INVOICE':
     case 'RETURN_INVOICE_REVERSAL':
       return '/invoices/returns';

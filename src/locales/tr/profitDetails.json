@@ -51,7 +51,7 @@
   "costQuality": {
     "historical": "Kesinleşmiş Maliyet",
     "fallback": "Tahmini Maliyet",
-    "missing": "Maliyet Eksik",
+    "missing": "Henüz maliyet yok",
     "partial": "Kısmi Maliyet",
     "unknown": "Bilinmiyor",
     "historicalShort": "Kesinleşmiş",
@@ -77,7 +77,7 @@
     "remainingReceivableMeters": "Alacak Metresi",
     "realizedProfit": "Tahsil Edilen Kâr",
     "receivableProfit": "Alacaklı Kalan Kâr",
-    "missingCostCount": "Maliyeti Eksik Kalemler",
+    "missingCostCount": "Henüz maliyeti olmayan kalemler",
     "fallbackCostCount": "Tahmini Maliyetli Kalemler"
   },
   "warnings": {

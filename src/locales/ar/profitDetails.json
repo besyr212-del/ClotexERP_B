@@ -51,12 +51,12 @@
   "costQuality": {
     "historical": "تكلفة مثبتة",
     "fallback": "تكلفة تقديرية",
-    "missing": "تكلفة مفقودة",
+    "missing": "بلا تكلفة بعد",
     "partial": "تكلفة جزئية",
     "unknown": "غير معروف",
     "historicalShort": "مثبتة",
     "fallbackShort": "تقديرية",
-    "missingShort": "مفقودة",
+    "missingShort": "بلا تكلفة",
     "partialShort": "جزئية"
   },
   "units": {
@@ -77,7 +77,7 @@
     "remainingReceivableMeters": "أمتار ضمن الذمم",
     "realizedProfit": "ربح محصل",
     "receivableProfit": "ربح متبق ضمن الذمم",
-    "missingCostCount": "بنود تكلفة مفقودة",
+    "missingCostCount": "بنود بلا تكلفة بعد",
     "fallbackCostCount": "بنود تكلفة تقديرية"
   },
   "warnings": {

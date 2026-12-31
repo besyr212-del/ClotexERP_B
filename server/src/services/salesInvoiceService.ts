@@ -13,6 +13,7 @@ import { assertNoQualityHold } from './externalJobQualityHold.js';
 /** Pool or client — list/detail helpers only need `.query`. */
 type DbQuery = Pick<PoolClient, 'query'>;
 import { postSalesInvoiceToGl, reverseSalesInvoiceGl } from './glPostingService.js';
+import { isProductionCostPending } from './uncostedProductionService.js';
 import { confirmedReturnsOf } from './voucherInvoiceLink.js';
 import { applyVoucherConfirmation, cancelConfirmedVoucher, insertDraftVoucher } from './voucherCashboxService.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
@@ -231,7 +232,7 @@ type SalesLineCostSnapshot = {
   costMissing: boolean;
 };
 
-async function buildSalesLineCostSnapshot(
+export async function buildSalesLineCostSnapshot(
   client: PoolClient,
   companyId: string,
   quantityMeters: number,
@@ -1670,6 +1671,13 @@ async function clearAndRepostSalesInvoiceGl(
        AND source_type IN ('SALES_INVOICE', 'SALES_INVOICE_REVERSAL')`,
     [companyId, invoiceId],
   );
+  // التكلفة المتأخرة تدخل من جديد ضمن قيد الفاتورة المعاد ترحيله، فلا يبقى قيدها المستقل
+  await client.query(
+    `DELETE FROM journal_entries
+     WHERE company_id=$1 AND source_type IN ('LATE_COGS', 'LATE_COGS_REVERSAL')
+       AND source_id IN (SELECT id FROM sales_invoice_lines WHERE company_id=$1 AND invoice_id=$2)`,
+    [companyId, invoiceId],
+  );
 }
 
 export async function updateSalesInvoiceConfirmed(
@@ -2314,10 +2322,11 @@ export async function confirmSalesInvoice(
     if (preCut?.originalRollId && isFabricKg) qtyM = Number(ln.quantity); // قص توب بالكيلو: الكمية بالكيلو خُصمت عند القص
     if (preCut?.originalRollId && Number.isFinite(qtyM)) {
       const orig = await client.query<{ unit_cost: string | null; currency_code: string | null }>(
-        `SELECT unit_cost, currency_code FROM fabric_rolls WHERE id=$1 AND company_id=$2`,
+        `SELECT unit_cost, currency_code FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`,
         [preCut.originalRollId, companyId],
       );
-      const ucPre = orig.rows[0]?.unit_cost != null ? Number(orig.rows[0].unit_cost) : null;
+      const ucPre = orig.rows[0]?.unit_cost != null && !(await isProductionCostPending(client, companyId, preCut.originalRollId))
+        ? Number(orig.rows[0].unit_cost) : null;
       const snapPre = await buildSalesLineCostSnapshot(
         client,
         companyId,
@@ -2421,7 +2430,8 @@ export async function confirmSalesInvoice(
       throw Object.assign(new Error('الكمية المباعة أكبر من رصيد المتر على الثوب'), { code: 'INVALID_STOCK' });
     }
 
-    const uc = roll.unit_cost != null ? Number(roll.unit_cost) : null;
+    // رول من إنتاج لم تُعتمد تكلفته: يُباع «بلا تكلفة بعد»، وتصله التكلفة عند اعتمادها (lateManufacturingCostService)
+    const uc = roll.unit_cost != null && !(await isProductionCostPending(client, companyId, rollId)) ? Number(roll.unit_cost) : null;
     let costSnapshot = await buildSalesLineCostSnapshot(
       client,
       companyId,

@@ -156,6 +156,7 @@ const ERROR_TEXTS: Record<string, string> = {
   'لا يمكن حجز أتواب لكمية غير موزعة على الألوان؛ وزّعها على لون فعلي أولاً': 'Renklere dağıtılmamış miktar için top rezerve edilemez; önce gerçek bir renge dağıtın',
   'لا يمكن تغيير تتبع سطر بدأ استلامه': 'Teslim alımı başlamış satırın takibi değiştirilemez',
   'يجب اعتماد التسوية المقترحة واستلام المرتجع قبل الإغلاق': 'Kapatmadan önce önerilen düzeltme onaylanmalı ve iade teslim alınmalı',
+  'افصل رولات الإنتاج المعتمدة تكلفته عن رولات الإنتاج غير المعتمدة في مهمتي مصنعية مستقلتين': 'Maliyeti onaylanmış üretim toplarını, maliyeti onaylanmamış toplardan ayırıp iki ayrı fason işe gönderin',
   'يجب اعتماد تكلفة أمر الإنتاج قبل حجز أو بيع الرولات': 'Toplar rezerve edilmeden veya satılmadan önce üretim emrinin maliyeti onaylanmalı',
   'حساب الأستاذ غير موجود': 'Defter hesabı bulunamadı',
   'الحساب يخص فرعاً آخر': 'Hesap başka bir şubeye ait',
