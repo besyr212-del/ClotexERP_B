@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { receiveFabricRoll, receiveYarnLot } from './purchaseInvoiceService.js';
+import { replaceGeneralBase } from './purchaseRollCostService.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
@@ -296,6 +297,7 @@ export async function linkReceiptToInvoice(client: PoolClient, companyId: string
         if (!roll) continue;
         const len = Number(roll.length_m);
         const perM = roll.entry_basis === 'WEIGHT' ? cost : il.unit === 'meter' ? cost : il.unit === 'yard' ? cost / YARD : il.unit === 'kg' && roll.actual_weight_kg && len > 0 ? (cost * Number(roll.actual_weight_kg)) / len : null;
+        if (perM !== null) await replaceGeneralBase(client, companyId, rid, perM, inv.currency_code, userId);
         await client.query('UPDATE fabric_rolls SET unit_cost=COALESCE($3, unit_cost), currency_code=COALESCE(currency_code,$4), purchase_invoice_no=$5, updated_at=now() WHERE id=$1 AND company_id=$2', [rid, companyId, perM, inv.currency_code, inv.invoice_no]);
         await client.query(
           `INSERT INTO inventory_movements (company_id, roll_id, movement_type, old_status, new_status, length_delta_m, reference_type, reference_id, reference_no, notes, created_by_user_id)

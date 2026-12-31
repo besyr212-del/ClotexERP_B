@@ -714,3 +714,22 @@ export async function listBulkRollStatusAudit(limit = 50): Promise<BulkRollStatu
 }
 
 
+
+/** C-046: السعر العام للخامة (لكل خامة ووحدة، بعملة الفرع). */
+export interface GeneralFabricCostRow {
+  item_id: string; basis: 'METER' | 'KG'; item_name: string; internal_code: string | null; fabric_stage: string | null;
+  rolls: number; stock_qty: number; uncosted_rolls: number; general_rolls: number; uncosted_sales: number;
+  unit_cost: number | null; currency_code: string | null; updated_at: string | null; updated_by: string | null;
+}
+export interface GeneralFabricCostHistoryRow { basis: 'METER' | 'KG'; unit_cost: number; currency_code: string; notes: string | null; created_at: string; created_by: string | null }
+
+export async function listGeneralFabricCosts(search: string, missingOnly: boolean): Promise<{ currencyCode: string; rows: GeneralFabricCostRow[] }> {
+  const q = new URLSearchParams({ search, missing: missingOnly ? '1' : '0' });
+  return (await apiFetch<{ ok: boolean; data: { currencyCode: string; rows: GeneralFabricCostRow[] } }>(`/api/inventory/rolls/general-costs?${q}`)).data;
+}
+export async function setGeneralFabricCost(payload: { itemId: string; basis: 'METER' | 'KG'; unitCost: number }): Promise<{ rolls: number; soldDocuments: number }> {
+  return (await apiFetch<{ ok: boolean; data: { rolls: number; soldDocuments: number } }>('/api/inventory/rolls/general-costs', { method: 'POST', body: JSON.stringify(payload) })).data;
+}
+export async function generalFabricCostHistory(itemId: string): Promise<GeneralFabricCostHistoryRow[]> {
+  return (await apiFetch<{ ok: boolean; data: GeneralFabricCostHistoryRow[] }>(`/api/inventory/rolls/general-costs/${itemId}/history`)).data;
+}

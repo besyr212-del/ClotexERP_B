@@ -8,6 +8,15 @@ const EPS = 1e-4;
 const round4 = (n: number) => Math.round(n * 10000) / 10000;
 const ymd = (d: unknown) => (d instanceof Date ? d.toISOString() : String(d)).slice(0, 10);
 
+/** تاريخ قيد الفرق: تاريخ المستند إن كانت فترته مفتوحة، وإلا فاليوم. */
+export async function lateCostEntryDate(client: PoolClient, companyId: string): Promise<(docDate: unknown) => { date: string; locked: boolean }> {
+  const { lockedThrough } = await getPeriodLock(client, companyId);
+  return (docDate) => {
+    const d = ymd(docDate), locked = !!lockedThrough && d <= lockedThrough;
+    return { date: locked ? todayYmd() : d, locked };
+  };
+}
+
 /**
  * وصول التكلفة إلى ما بيع قبل اعتمادها (C-045). يُستدعى مرة واحدة داخل معاملة اعتماد تكلفة أمر الإنتاج، بعد قفل الرولات
  * وكتابة تكلفتها:
@@ -17,15 +26,13 @@ const ymd = (d: unknown) => (d instanceof Date ? d.toISOString() : String(d)).sl
  */
 export async function applyLateProductionCost(
   client: PoolClient,
-  input: { companyId: string; userId: string | null; rollIds: string[] },
+  input: { companyId: string; userId: string | null; rollIds: string[]; /** أتواب كانت لها تكلفة: مرتجعاتها لها قيدها، فلا يُنشأ لها قيد كامل ثانٍ. */ skipReturns?: boolean | string[] },
 ): Promise<{ saleLines: number; returns: number }> {
   const { companyId, userId, rollIds } = input;
   if (!rollIds.length) return { saleLines: 0, returns: 0 };
-  const { lockedThrough } = await getPeriodLock(client, companyId);
-  const entryDate = (docDate: unknown) => {
-    const d = ymd(docDate);
-    return lockedThrough && d <= lockedThrough ? todayYmd() : d;
-  };
+  const dateOf = await lateCostEntryDate(client, companyId);
+  const entryDate = (docDate: unknown) => dateOf(docDate).date;
+  const returnRollIds = input.skipReturns === true ? [] : rollIds.filter((id) => !(Array.isArray(input.skipReturns) && input.skipReturns.includes(id)));
 
   const sales = (await client.query(
     `SELECT l.id, l.quantity, l.unit, l.metadata, i.invoice_no, i.invoice_date, i.currency_code, i.exchange_rate_to_usd,
@@ -71,7 +78,7 @@ export async function applyLateProductionCost(
         AND EXISTS(SELECT 1 FROM journal_entries j WHERE j.company_id=i.company_id AND j.source_type='RETURN_INVOICE' AND j.source_id=i.id)
         AND NOT EXISTS(SELECT 1 FROM return_invoice_lines x WHERE x.company_id=i.company_id AND x.return_invoice_id=i.id AND x.fabric_roll_id=m.roll_id
           AND x.original_sales_invoice_line_id IS NOT NULL AND NOT (x.original_sales_invoice_line_id=ANY($3::uuid[])))
-      ORDER BY m.created_at, m.id`, [companyId, rollIds, costed])).rows;
+      ORDER BY m.created_at, m.id`, [companyId, returnRollIds, costed])).rows;
   let returned = 0;
   for (const m of returns) {
     const qty = Number(m.length_delta_m);

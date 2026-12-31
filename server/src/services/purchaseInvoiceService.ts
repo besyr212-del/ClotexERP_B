@@ -2,7 +2,7 @@ import { resolveMaterialCode } from '../utils/rollBarcodeAsCode.js';
 import { findFabricItemByNameAndCode, resolveFabricItemInternalCode, stageMatchSql } from '../utils/fabricItemIdentity.js';
 import { allocateUniqueInternalCode } from '../utils/importItemCodes.js';
 import { assertFreshVersion } from './realtimeSync.js';
-import { legacyCosts, newRollUnitCost, nextRollCost, rollCostLoadedSql, rollUnitCostFromLinePrice, syncPurchaseLineRollCost } from './purchaseRollCostService.js';
+import { legacyCosts, newRollUnitCost, nextRollCost, replaceGeneralBase, rollCostLoadedSql, rollUnitCostFromLinePrice, syncPurchaseLineRollCost } from './purchaseRollCostService.js';
 import { PURCHASE_NEEDS_PRICING_SQL, PURCHASE_PRICING_STATE_SQL } from './pricingQueueService.js';
 import { checkCategoryNode } from './fabricCategoryGuard.js';
 import { commercialColorCode, sameColorCode } from '../utils/colorIdentity.js';
@@ -2109,8 +2109,8 @@ async function syncExistingPurchaseRoll(
   const calcWt = calcWeight(lengthM, widthCm, gsm);
 
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
-  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; internal_code: string | null; supplier_code: string | null; color_name: string | null; color_code: string | null; fabric_stage: string | null; dyed: boolean; entry_basis: string | null; weight_kg: string | null; unit_cost: string | null; currency_code: string | null; loaded: boolean }>(
-    `SELECT ${rollDyedSql('fr')} AS dyed, ${rollCostLoadedSql('fr')} AS loaded, fr.entry_basis, COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg)::text AS weight_kg, fr.unit_cost::text, fr.currency_code, fr.length_m, fr.status, fr.warehouse_id, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
+  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; internal_code: string | null; supplier_code: string | null; color_name: string | null; color_code: string | null; fabric_stage: string | null; dyed: boolean; entry_basis: string | null; weight_kg: string | null; unit_cost: string | null; currency_code: string | null; general_base: string | null; loaded: boolean }>(
+    `SELECT ${rollDyedSql('fr')} AS dyed, ${rollCostLoadedSql('fr')} AS loaded, fr.entry_basis, COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg)::text AS weight_kg, fr.unit_cost::text, fr.currency_code, fr.general_cost_base::text AS general_base, fr.length_m, fr.status, fr.warehouse_id, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
             fi.internal_code, fi.supplier_code, array_remove(ARRAY[fi.internal_code, fi.supplier_code], NULL) AS item_codes, fc.name_ar AS color_name, fc.color_code
        FROM fabric_rolls fr
        JOIN fabric_items fi ON fi.id = fr.item_id
@@ -2154,6 +2154,16 @@ async function syncExistingPurchaseRoll(
   const prevLen = parseFloat(String(cur.rows[0].length_m));
   const delta = round2(lengthM - prevLen);
 
+  // توب يحمل السعر العام: سعر الفاتورة يحل محله إن أُدخل، وإلا بقي السعر العام
+  const generalPriced = roll.general_base != null;
+  if (generalPriced) {
+    const price = Number(ln.unitPrice ?? 0);
+    const now = rollUnitCostFromLinePrice({ entry_basis: roll.entry_basis, length_m: lengthM, weight_kg: actualWeight ?? calcWt }, String(ln.unit || 'meter'), price) ?? price;
+    if (now > 0) await replaceGeneralBase(client, companyId, rollId, now, nextCurrency, userId);
+    const fresh = (await client.query<{ unit_cost: string | null; currency_code: string | null }>('SELECT unit_cost::text, currency_code FROM fabric_rolls WHERE id=$1 AND company_id=$2', [rollId, companyId])).rows[0];
+    roll.unit_cost = fresh.unit_cost; roll.currency_code = fresh.currency_code;
+  }
+
   /** سعر السطر الجديد، ومعه ما حُمّل على التوب من مصنعية أو شحن (فرق السعر فقط يُضاف). عملة تغيّرت = السعر الجديد وحده. */
   const syncedCost = (): number | null => {
     const lineUnit = String(ln.unit || 'meter');
@@ -2194,10 +2204,10 @@ async function syncExistingPurchaseRoll(
       gsm,
       calcWt,
       actualWeight,
-      syncedCost(),
+      generalPriced ? roll.unit_cost : syncedCost(),
       invoiceId,
       invoiceNo,
-      nextCurrency,
+      generalPriced ? roll.currency_code : nextCurrency,
     ],
   );
 

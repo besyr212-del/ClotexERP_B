@@ -30,5 +30,8 @@ export async function productionOrdersOfRolls(db: Db, companyId: string, rollIds
  * فيُسجَّل البيع أو المرتجع «بلا تكلفة بعد» بدل ربح وهمي. يُستدعى بعد قفل الرول.
  */
 export async function isProductionCostPending(db: Db, companyId: string, rollId: string): Promise<boolean> {
+  // السعر العام للخامة (C-046) تكلفة مؤقتة صالحة للبيع؛ وأساسه صفر = على التوب أجرة مصنعية فقط، فتكلفته ناقصة
+  const g = (await db.query('SELECT general_cost_base::float AS base FROM fabric_rolls WHERE id=$1 AND company_id=$2 AND general_cost_item_id IS NOT NULL', [rollId, companyId])).rows[0];
+  if (g) return !(g.base > 0);
   return (await productionOrdersOfRolls(db, companyId, [rollId])).some((o) => !o.closed);
 }

@@ -731,7 +731,11 @@ export async function postExternalJobFee(
       const before = r.unit_cost == null ? 0 : Number(r.unit_cost);
       const after = Math.round((before + delta) * 10000) / 10000;
       await client.query(
-        'UPDATE fabric_rolls SET unit_cost=$3, updated_at=now() WHERE id=$1 AND company_id=$2',
+        // توب بلا سعر خامة: الأجرة وحدها ليست تكلفته، فتُعلَّم ناقصة حتى يوضع السعر (C-046)
+        `UPDATE fabric_rolls SET unit_cost=$3, updated_at=now(),
+                general_cost_item_id=CASE WHEN COALESCE(unit_cost,0)=0 THEN item_id ELSE general_cost_item_id END,
+                general_cost_base=CASE WHEN COALESCE(unit_cost,0)=0 THEN 0 ELSE general_cost_base END,
+                general_cost_at=CASE WHEN COALESCE(unit_cost,0)=0 THEN now() ELSE general_cost_at END WHERE id=$1 AND company_id=$2`,
         [r.id, companyId, after],
       );
       inventoryAmount = round2(inventoryAmount + share);
