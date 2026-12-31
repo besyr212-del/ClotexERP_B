@@ -89,6 +89,7 @@ export type AccountStatementSourceRow = {
   sourceType?: string;
   type?: string;
   sourceId?: string;
+  entryNo?: string;
   notes?: string | null;
   /** عملة الحركة الأصلية (الفاتورة/السند) كما يرسلها الخادم. */
   currency?: string;
@@ -117,6 +118,8 @@ export type AccountStatementDisplayRow = {
   /** يُمرَّر من صف المصدر الخام — يتيح فتح المستند الأصلي من الواجهة. */
   sourceType?: string;
   sourceId?: string;
+  /** رقم القيد حين يكون رقم المستند رقم فاتورة المصنعية. */
+  entryNo?: string;
   /** نوع الحركة الخام (RECEIPT_VOUCHER/PAYMENT_VOUCHER/SALES_RETURN/
    * PURCHASE_RETURN/CUSTOMER_DISCOUNT/...) — لتمييز لون صف الكشف حسب النوع. */
   type?: string;
@@ -218,6 +221,7 @@ export function flattenAccountStatementDisplayRows(args: {
       creditOriginal: row.creditOriginal != null ? roundMoney2(Number(row.creditOriginal)) : undefined,
       sourceType: row.sourceType,
       sourceId: row.sourceId,
+      entryNo: row.entryNo,
       type: row.type,
       balance: 0,
       isCustomerDiscount: row.type === 'CUSTOMER_DISCOUNT',

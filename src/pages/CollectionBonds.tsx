@@ -29,7 +29,7 @@ import { todayYmd } from '../lib/businessDate';
 import { GlAccountPicker } from '../components/accounts/GlAccountPicker';
 import { SearchPicker } from '../components/accounts/SearchPicker';
 import { SmartPartySearch } from '../components/SmartPartySearch';
-import { VoucherExtras, VoucherSavedBar, VoucherSettlement, useVoucherSettlement } from '../components/vouchers/VoucherSettlement';
+import { VoucherExtras, VoucherSavedBar, VoucherSettlement, useInvoicePreset, usePresetCashbox, useVoucherSettlement } from '../components/vouchers/VoucherSettlement';
 import { PartyStatementButton } from '../components/workspace/PartyStatementPanel';
 import { GlVoucherPanel } from '../components/accounts/GlVoucherPanel';
 
@@ -74,6 +74,8 @@ export const CollectionBonds = () => {
   const [searchParams] = useSearchParams();
   /** سند لعميل بعينه: ‎?customerId= */
   const presetCustomerId = searchParams.get('customerId') ?? '';
+  const invoicePreset = useInvoicePreset();
+  usePresetCashbox(invoicePreset, cashboxes, setCashboxId);
   /** النوع الذي يخصّه الطرف المختار: يُفرَّغ الطرف فقط حين يتغيّر النوع. */
   const partyKindRef = useRef<PartyKind>('CUSTOMER');
   const [partnerAccounts, setPartnerAccounts] = useState<PartnerAccount[]>([]);
@@ -545,7 +547,7 @@ export const CollectionBonds = () => {
                   placeholder={t('payerNamePlaceholder')}
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
                 />}
-                <VoucherSettlement s={settle} amount={amount} onAmount={setAmount} />
+                <VoucherSettlement s={settle} amount={amount} onAmount={setAmount} preset={invoicePreset} cashboxes={cashboxes} />
                 <input
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
@@ -761,7 +763,7 @@ export const CollectionBonds = () => {
               <div className="flex justify-end pt-4 border-t">
                 <button
                   type="button"
-                  disabled={saving || !cashboxes.length || splitMismatch}
+                  disabled={saving || !cashboxes.length || splitMismatch || settle.overpaid}
                   onClick={() => void saveAndConfirm()}
                   className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 disabled:opacity-50"
                 >

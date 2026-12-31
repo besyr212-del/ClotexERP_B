@@ -214,7 +214,8 @@
     "rollUnit": "توب",
     "viewCurrent": "العرض الحالي",
     "viewDetail": "العرض التفصيلي",
-    "serviceQty": "الكمية المحتسبة"
+    "serviceQty": "الكمية المحتسبة",
+    "entry": "رقم القيد"
   },
   "svcEdit": {
     "sideWeOwe": "دائن للمورد (علينا)",

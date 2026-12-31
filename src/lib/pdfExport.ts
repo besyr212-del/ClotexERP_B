@@ -13,7 +13,7 @@ import { balanceSideLabel } from './statements/balanceSide';
 import { statementTypeLabel } from './statements/rowLabel';
 import { roundMoney2 } from './statements/moneyRound';
 import type { ServiceInvoiceDetail } from './api/partyStatementsApi';
-import { buildServiceDetailGroups, pricingUnitLabel, summarizeServiceInvoices, type StatementViewMode } from './supplierStatementServiceDetail';
+import { buildServiceDetailGroups, entryNoOf, pricingUnitLabel, summarizeServiceInvoices, type StatementViewMode } from './supplierStatementServiceDetail';
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, { ns: 'terminology', ...options });
 const arLocale = () => (i18n.language === 'ar' ? 'ar' : 'tr');
@@ -579,10 +579,10 @@ function renderAccountStatementHtml(options: {
     // ── مصنعيات المورد: صف لكل فاتورة (رقمها الفعلي/الاستلام/مرجع المصبغة) + بنودها بالعرض التفصيلي ──
     const svcMap = new Map<string, ServiceInvoiceDetail>();
     for (const iv of options.serviceInvoices ?? []) if (iv.entryNo) svcMap.set(iv.entryNo, iv);
-    const svcSum = summarizeServiceInvoices(Array.from(svcMap.values()).filter((iv) => part.rows.some((r) => r.documentNo === iv.entryNo)));
+    const svcSum = summarizeServiceInvoices(Array.from(svcMap.values()).filter((iv) => part.rows.some((r) => entryNoOf(r) === iv.entryNo)));
     const svcRowInfo = new Map(svcSum.rows.map((r) => [r.invoice.invoiceId, r]));
     const small = (s: string) => `<br/><span style="font-size:8.5px;color:#475569;font-weight:500;">${s}</span>`;
-    const renderServiceRows = (evBg: string, row: { date: string; documentNo: string; typeLabel: string; debit: number; credit: number; balance: number }, inv: ServiceInvoiceDetail) => {
+    const renderServiceRows = (evBg: string, row: { date: string; documentNo: string; entryNo?: string; typeLabel: string; debit: number; credit: number; balance: number }, inv: ServiceInvoiceDetail) => {
       const info = svcRowInfo.get(inv.invoiceId)!;
       const cur = safeText(inv.currency);
       const refs = [
@@ -590,7 +590,7 @@ function renderAccountStatementHtml(options: {
         info.receipts.length ? small(`استلام: ${safeText(info.receipts.join('، '))}`) : '',
         small(`مرجع المورد: ${safeText(inv.supplierInvoiceNo)}`),
         info.papers.filter((p) => p !== inv.supplierInvoiceNo).length ? small(`مصبغة: ${safeText(info.papers.filter((p) => p !== inv.supplierInvoiceNo).join('، '))}`) : '',
-        small(`قيد: ${safeText(row.documentNo)}`),
+        small(`قيد: ${safeText(entryNoOf(row))}`),
         (inv.revisionNo ?? 0) > 0 ? small(hide ? `<b>معدّلة × ${inv.revisionNo}</b>` : `<b>معدّلة × ${inv.revisionNo}</b> — القيمة الحالية ${cur} ${fmt(inv.total)}${options.viewMode === 'detail' ? ' (التسويات سطور مستقلة أدناه)' : ''}`) : '',
         !hide && (inv.laterAdjustments ?? 0) !== 0 ? small(`تسويات لاحقة بعد نهاية الفترة (${fmt(inv.laterAdjustments!)}) غير محتسبة هنا`) : '',
       ].join('');
@@ -642,7 +642,7 @@ function renderAccountStatementHtml(options: {
       return html.join('');
     };
     displayRows.forEach((row, displayIdx) => {
-      const svcInv = row.type === 'SUPPLIER_JOURNAL' ? svcMap.get(row.documentNo) : undefined;
+      const svcInv = row.type === 'SUPPLIER_JOURNAL' ? svcMap.get(entryNoOf(row)) : undefined;
       if (svcInv && svcRowInfo.has(svcInv.invoiceId)) {
         parts.push(renderServiceRows(displayIdx % 2 === 0 ? '#ffffff' : '#f8fafc', row, svcInv));
         return;

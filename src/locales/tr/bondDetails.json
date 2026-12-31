@@ -69,5 +69,14 @@
     "SALE_INVOICE": "Satış faturası",
     "PURCHASE_INVOICE": "Alış faturası",
     "CUSTOMER_ORDER": "Müşteri siparişi"
+  },
+  "checks": {
+    "title": "Çekler",
+    "no": "Çek no",
+    "bank": "Banka",
+    "amount": "Tutar",
+    "due": "Vade",
+    "status": "Durum",
+    "pending": "Fiş onayı bekleniyor"
   }
 }

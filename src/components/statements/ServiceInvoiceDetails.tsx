@@ -26,6 +26,7 @@ export const ServiceInvoiceDetails = ({ invoice, hidden }: { invoice: ServiceInv
       <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1">
         <span>{t('svc.invoice')}: <b><bdi dir="ltr">{invoice.invoiceNo}</bdi></b></span>
         <span>{t('svc.ref')}: <b><bdi dir="ltr">{invoice.supplierInvoiceNo}</bdi></b></span>
+        {invoice.entryNo && <span>{t('svc.entry')}: <bdi dir="ltr">{invoice.entryNo}</bdi></span>}
         <span>{t('svc.date')}: <bdi dir="ltr">{invoice.supplierInvoiceDate}</bdi></span>
         {!hidden && (
           <>

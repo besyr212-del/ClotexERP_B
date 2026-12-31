@@ -12,6 +12,9 @@ const physKey = (l: ServiceInvoiceLineDetail) => `${l.jobNo}|${l.dyePaperNo ?? '
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 const distinct = (xs: Array<string | null | undefined>) => Array.from(new Set(xs.map((x) => (x ?? '').trim()).filter(Boolean)));
 
+/** رقم قيد السطر: مستقل حين يعرض السطر رقم فاتورة المصنعية، وإلا فهو رقم المستند نفسه. */
+export const entryNoOf = (row: { documentNo: string; entryNo?: string }) => row.entryNo ?? row.documentNo;
+
 export type ServiceInvoiceSummaryRow = {
   invoice: ServiceInvoiceDetail;
   /** أتواب/أمتار فعلية تُنسب لهذه الفاتورة (ما لم تُحتسب في فاتورة سابقة). */
@@ -112,7 +115,7 @@ export function applyOperationalView(st: PartyStatementData, allInvoices: Servic
   if (!st.rows.some(isAdj)) return st;
   const rows: PartyStatementRow[] = st.rows.map((r) => ({ ...r }));
   const byDoc = new Map<string, number>();
-  rows.forEach((r, i) => { if (!isAdj(r)) byDoc.set(r.documentNo, i); });
+  rows.forEach((r, i) => { if (!isAdj(r)) byDoc.set(entryNoOf(r), i); });
   const drop = new Set<number>();
   rows.forEach((r, i) => {
     if (!isAdj(r)) return;

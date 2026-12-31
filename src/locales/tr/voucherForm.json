@@ -25,5 +25,9 @@
   "print": "Yazdır",
   "dismiss": "Kapat",
   "order": "Müşteri sipariş no (isteğe bağlı)",
-  "keptLink": "Bu makbuz şu faturaya bağlı:"
+  "keptLink": "Bu makbuz şu faturaya bağlı:",
+  "newReceipt": "Tahsilat fişi",
+  "newPayment": "Ödeme fişi",
+  "notOpen": "{{no}} faturasında açık tutar kalmadı. Fiş şu an hesaba yazılacak.",
+  "noBox": "{{no}} faturasının para biriminde ({{currency}}) kasa yok. Ödemek için bu para biriminde kasa ekleyin."
 }

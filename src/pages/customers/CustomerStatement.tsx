@@ -4,6 +4,7 @@ import { useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
 import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fmtDate } from '../../lib/dateFormat';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
+import { useStatementVoucherLinks } from '../../components/vouchers/InvoiceVoucherLink';
 import { canPriceUser, canSeeFinanceUser } from '../../lib/priceAccess';
 import { InvoicePriceEditModal } from '../../components/statements/InvoicePriceEditModal';
 import React, { useLayoutEffect, useState, useMemo, useEffect } from 'react';
@@ -88,6 +89,7 @@ const CustomerStatementInner = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [apiCustomers, setApiCustomers] = useState<ApiCustomer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
+  const voucherPath = useStatementVoucherLinks('customer', selectedCustomerId);
   const [statementViewMode, setStatementViewMode] = useState<'current' | 'detail'>('current');
   const [openSections, toggleSection] = useOpenSections();
   const [itemColorRows, setItemColorRows] = useState<CustomerItemColorSalesRow[]>([]);
@@ -1178,6 +1180,7 @@ const CustomerStatementInner = () => {
           )}
           onOpen={setOpenSource}
           onEditPrices={canEditPrices ? setPriceEditInvoiceId : undefined}
+          voucherPath={voucherPath}
         />
 
         {selectedCustomer && fabricItems.length > 0 && (

@@ -2,8 +2,9 @@ import { DateInput } from '../../components/common/DateInput';
 import { useLiveRefresh } from '../../lib/liveSync';
 import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
+import { useStatementVoucherLinks } from '../../components/vouchers/InvoiceVoucherLink';
 import { canPriceUser, canSeeFinanceUser } from '../../lib/priceAccess';
-import { applyOperationalView, buildServiceDetailGroups, summarizeServiceInvoices } from '../../lib/supplierStatementServiceDetail';
+import { applyOperationalView, buildServiceDetailGroups, entryNoOf, summarizeServiceInvoices } from '../../lib/supplierStatementServiceDetail';
 import { InvoicePriceEditModal } from '../../components/statements/InvoicePriceEditModal';
 import { ServiceInvoiceEditModal } from '../../components/statements/ServiceInvoiceEditModal';
 import React, { useLayoutEffect, useMemo, useState, useEffect } from 'react';
@@ -89,6 +90,7 @@ const SupplierStatementInner = () => {
   const [dbPurchaseInvoicesFromApi, setDbPurchaseInvoicesFromApi] = useState<Invoice[]>([]);
   const [apiSuppliers, setApiSuppliers] = useState<ApiSupplier[]>([]);
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>('');
+  const voucherPath = useStatementVoucherLinks('supplier', selectedSupplierId);
   const [fromDate, setFromDate] = useState<string>(() => format(new Date(new Date().getFullYear(), new Date().getMonth(), 1), 'yyyy-MM-dd'));
   const [toDate, setToDate] = useState<string>(() => format(new Date(), 'yyyy-MM-dd'));
   const [dateAutoRange, setDateAutoRange] = useState(true);
@@ -533,16 +535,16 @@ const SupplierStatementInner = () => {
     ? { amount: totals.totalRemaining, type: 'دائن للمورد' as const, color: 'rose' }
     : { amount: Math.abs(totals.totalRemaining), type: 'مدين لنا' as const, color: 'emerald' };
   type DisplayRow = MovementTable['rows'][number];
-  const serviceInvoiceOf = (row: DisplayRow) => (row.type === 'SUPPLIER_JOURNAL' ? invoiceByEntryNo.get(row.documentNo) : undefined);
+  const serviceInvoiceOf = (row: DisplayRow) => (row.type === 'SUPPLIER_JOURNAL' ? invoiceByEntryNo.get(entryNoOf(row)) : undefined);
+  const toggleService = (row: DisplayRow) => setExpandedEntryNos((prev) => {
+    const next = new Set(prev);
+    if (!next.delete(entryNoOf(row))) next.add(entryNoOf(row));
+    return next;
+  });
   const serviceActions = (row: DisplayRow) => {
     const invoice = serviceInvoiceOf(row);
     if (!invoice) return null;
-    const toggle = () => setExpandedEntryNos((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(row.documentNo)) next.add(row.documentNo);
-      return next;
-    });
-    return <ServiceInvoiceActions invoice={invoice} open={expandedEntryNos.has(row.documentNo)} hidden={hideFinancialColumns} onToggle={toggle} onEdit={() => setSvcEditInvoiceId(invoice.invoiceId)} />;
+    return <ServiceInvoiceActions invoice={invoice} open={expandedEntryNos.has(entryNoOf(row))} hidden={hideFinancialColumns} onToggle={() => toggleService(row)} onEdit={() => setSvcEditInvoiceId(invoice.invoiceId)} />;
   };
 
   const buildAccountHtml = () => renderSupplierAccountStatementPdfHtml({
@@ -968,8 +970,10 @@ const SupplierStatementInner = () => {
           onOpen={setOpenSource}
           onEditPrices={canEditPrices ? setPriceEditInvoiceId : undefined}
           rowActions={serviceActions}
+          onNumber={(row) => (serviceInvoiceOf(row) ? () => toggleService(row) : null)}
+          voucherPath={voucherPath}
           rowDetails={(row) => {
-            const invoice = expandedEntryNos.has(row.documentNo) ? serviceInvoiceOf(row) : undefined;
+            const invoice = expandedEntryNos.has(entryNoOf(row)) ? serviceInvoiceOf(row) : undefined;
             return invoice ? <ServiceInvoiceDetails invoice={invoice} hidden={hideFinancialColumns} /> : null;
           }}
         />

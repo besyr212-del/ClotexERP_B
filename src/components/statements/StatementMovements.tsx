@@ -5,6 +5,7 @@ import { unconvertedMovements } from '../../lib/statements/currencySummary';
 import { formatMoney2 } from '../../lib/statements/moneyRound';
 import { splitTypeLabel } from '../../lib/statements/rowLabel';
 import { StickyTable } from '../common/StickyTable';
+import { InvoiceVoucherLink } from '../vouchers/InvoiceVoucherLink';
 import { canOpenStatementSource, type StatementSource } from './StatementDocumentDrawer';
 import { BalanceWithSide, MovementAmount, MovementCards, MovementQuantity, movementDetail, type StatementKind } from './StatementParts';
 
@@ -18,7 +19,7 @@ export interface MovementTable {
 /**
  * حركات الكشف لكشف العميل وكشف المورد معاً: جدول واحد، أو جدول مستقل لكل عملة برصيده ومجاميعه مع «بدون تحويل».
  */
-export const StatementMovements = ({ kind, tables, hidden, loading, error, emptyLabel, controls, onOpen, onEditPrices, rowActions, rowDetails }: {
+export const StatementMovements = ({ kind, tables, hidden, loading, error, emptyLabel, controls, onOpen, onEditPrices, rowActions, rowDetails, onNumber, voucherPath }: {
   kind: StatementKind;
   /** جدول لكل عملة. قائمة فارغة: لا كشف بعد. */
   tables: MovementTable[];
@@ -34,6 +35,10 @@ export const StatementMovements = ({ kind, tables, hidden, loading, error, empty
   rowActions?: (row: AccountStatementDisplayRow) => ReactNode;
   /** تفصيل مفتوح تحت الصف. */
   rowDetails?: (row: AccountStatementDisplayRow) => ReactNode;
+  /** ضغطة رقم مستند لا نافذة له (فاتورة المصنعية). null: رقم بلا رابط. */
+  onNumber?: (row: AccountStatementDisplayRow) => (() => void) | null;
+  /** رابط سند يسدّد فاتورة السطر. null: لا مبلغ مفتوحاً أو لا صلاحية. */
+  voucherPath?: (row: AccountStatementDisplayRow) => string | null;
 }) => {
   const { t } = useTranslation('statements');
   const split = tables.length > 1;
@@ -45,6 +50,14 @@ export const StatementMovements = ({ kind, tables, hidden, loading, error, empty
     const row = rows[index];
     if (!showPrices || row.sourceType !== invoiceType || !row.sourceId || rows[index - 1]?.sourceId === row.sourceId) return null;
     return <button type="button" onClick={() => onEditPrices!(row.sourceId!)} data-testid="statement-edit-prices" className="min-h-9 whitespace-nowrap rounded-lg bg-amber-50 px-2.5 text-xs font-bold text-amber-800 hover:bg-amber-100">{t('move.editPrices')}</button>;
+  };
+
+  const numberAction = (row: AccountStatementDisplayRow) => (canOpen(row) ? () => onOpen(row) : onNumber?.(row) ?? null);
+  /** مرة واحدة لكل فاتورة أيضاً، ولا يظهر والمبالغ مخفية. */
+  const voucherLink = (rows: AccountStatementDisplayRow[], index: number) => {
+    const row = rows[index];
+    if (hidden || row.sourceType !== invoiceType || rows[index - 1]?.sourceId === row.sourceId) return null;
+    return <InvoiceVoucherLink to={voucherPath?.(row) ?? null} side={kind} className="mt-1 inline-flex min-h-9 w-fit items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#F1EDFA] px-2.5 font-sans text-xs font-bold text-[#54349A] hover:bg-[#E6DFF6]" />;
   };
 
   return (
@@ -73,9 +86,8 @@ export const StatementMovements = ({ kind, tables, hidden, loading, error, empty
               currency={currency}
               hidden={hidden}
               emptyLabel={emptyLabel}
-              canOpen={canOpen}
-              onOpen={onOpen}
-              extra={(row, index) => <>{rowActions?.(row)}{rowDetails?.(row)}{priceButton(rows, index)}</>}
+              numberAction={numberAction}
+              extra={(row, index) => <>{rowActions?.(row)}{rowDetails?.(row)}{priceButton(rows, index)}{voucherLink(rows, index)}</>}
             />
             <StickyTable className="hidden md:block">
               <table className="w-full text-start text-sm">
@@ -109,10 +121,11 @@ export const StatementMovements = ({ kind, tables, hidden, loading, error, empty
                           <td className="whitespace-nowrap">{row.date}</td>
                           <td>{label}</td>
                           <td className="font-mono text-xs">
-                            {canOpen(row)
-                              ? <button type="button" onClick={() => onOpen(row)} className="text-[#54349A] hover:underline" title={t('move.open')}>{row.documentNo}</button>
+                            {numberAction(row)
+                              ? <button type="button" onClick={numberAction(row)!} data-testid="statement-doc" className="text-[#54349A] hover:underline" title={t('move.open')}>{row.documentNo}</button>
                               : row.documentNo}
                             {rowActions?.(row)}
+                            <div>{voucherLink(rows, index)}</div>
                           </td>
                           <td className="max-w-md whitespace-normal text-xs" title={detail}>{detail}</td>
                           {hidden ? <td><MovementQuantity row={row} /></td> : (

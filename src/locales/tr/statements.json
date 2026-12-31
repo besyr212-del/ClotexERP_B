@@ -214,7 +214,8 @@
     "rollUnit": "top",
     "viewCurrent": "Hareketler",
     "viewDetail": "Ayrıntılı",
-    "serviceQty": "Hesaplanan miktar"
+    "serviceQty": "Hesaplanan miktar",
+    "entry": "Kayıt no"
   },
   "svcEdit": {
     "sideWeOwe": "tedarikçiye borç",

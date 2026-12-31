@@ -8,7 +8,10 @@ import { useStatementView } from '../../lib/invoices/useStatementView';
 import { useLiveRefresh } from '../../lib/liveSync';
 import { arDocumentStatus } from '../../lib/i18n/arTerminology';
 import type { Invoice } from '../../types';
+import { usePermissions } from '../../hooks/usePermissions';
+import { invoiceVoucherPath } from '../../lib/vouchers/invoiceVoucher';
 import { SideDrawer } from '../common/SideDrawer';
+import { InvoiceVoucherLink } from '../vouchers/InvoiceVoucherLink';
 import { SalesInvoicePricingPanel } from '../sales/SalesInvoicePricingPanel';
 import { StatementFinancialCard, StatementMaterials, StatementRolls } from './StatementView';
 
@@ -34,6 +37,7 @@ export const SalesInvoiceDrawer = ({ invoiceId, initialMode, showMoney, canEdit,
   const [mode, setMode] = useState(initialMode);
   const [showRolls, setShowRolls] = useState(false);
   const unsavedPrices = useRef(false);
+  const { user } = usePermissions();
   const { summary, financialTotals, rowsByGroup } = useStatementView(invoice);
 
   const load = useCallback(async () => {
@@ -63,6 +67,7 @@ export const SalesInvoiceDrawer = ({ invoiceId, initialMode, showMoney, canEdit,
     <>
       {canPrice && <button type="button" data-testid="drawer-pricing" onClick={() => setMode('pricing')} className={PRIMARY}><Tags className="h-4 w-4" /> {t('action.pricing')}</button>}
       <Link to={`/invoices/statement/${invoiceId}`} data-testid="drawer-statement" className={canPrice ? SECONDARY : PRIMARY}><FileText className="h-4 w-4" /> {t(isDraft ? 'action.draftStatement' : 'action.statement')}</Link>
+      {showMoney && invoice.documentStatus === 'CONFIRMED' && Number(invoice.remainingAmount) > 0.005 && <InvoiceVoucherLink to={invoiceVoucherPath(user, 'customer', { partyId: invoice.partyId, invoiceNo: invoice.invoiceNumber, currency: invoice.currency })} side="customer" className={SECONDARY} />}
       {canEdit && invoice.documentStatus !== 'VOIDED' && <Link to={`/invoices/sales/${invoiceId}/edit`} className={SECONDARY}><Pencil className="h-4 w-4" /> {t('action.edit')}</Link>}
     </>
   );

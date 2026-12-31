@@ -69,5 +69,14 @@
     "SALE_INVOICE": "فاتورة بيع",
     "PURCHASE_INVOICE": "فاتورة شراء",
     "CUSTOMER_ORDER": "أوردر عميل"
+  },
+  "checks": {
+    "title": "الشيكات",
+    "no": "رقم الشيك",
+    "bank": "البنك",
+    "amount": "المبلغ",
+    "due": "الاستحقاق",
+    "status": "الحالة",
+    "pending": "بانتظار ترحيل السند"
   }
 }

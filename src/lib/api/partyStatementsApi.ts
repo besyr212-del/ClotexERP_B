@@ -5,6 +5,8 @@ export interface PartyStatementRow {
   type: string;
   typeLabel: string;
   documentNo: string;
+  /** رقم القيد: لسطر فاتورة المصنعية فقط، لأن رقم المستند فيه رقم الفاتورة. */
+  entryNo?: string;
   description: string;
   debit: number;
   credit: number;

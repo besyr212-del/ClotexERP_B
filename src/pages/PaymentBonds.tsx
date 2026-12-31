@@ -30,7 +30,7 @@ import { todayYmd } from '../lib/businessDate';
 import { GlAccountPicker } from '../components/accounts/GlAccountPicker';
 import { SearchPicker } from '../components/accounts/SearchPicker';
 import { SmartPartySearch } from '../components/SmartPartySearch';
-import { VoucherExtras, VoucherSavedBar, VoucherSettlement, useVoucherSettlement } from '../components/vouchers/VoucherSettlement';
+import { VoucherExtras, VoucherSavedBar, VoucherSettlement, useInvoicePreset, usePresetCashbox, useVoucherSettlement } from '../components/vouchers/VoucherSettlement';
 import { PartyStatementButton } from '../components/workspace/PartyStatementPanel';
 import { GlVoucherPanel } from '../components/accounts/GlVoucherPanel';
 
@@ -78,13 +78,19 @@ export const PaymentBonds = () => {
   const [voucherDate, setVoucherDate] = useState(() => todayYmd());
   const [cashboxId, setCashboxId] = useState('');
   const [partyKind, setPartyKind] = useState<PartyKind>('SUPPLIER');
+  const invoicePreset = useInvoicePreset();
+  usePresetCashbox(invoicePreset, cashboxes, setCashboxId);
+  /** سند لمورد بعينه: ‎?supplierId= */
+  const presetSupplierId = useSearchParams()[0].get('supplierId') ?? '';
   const skipPartyResetRef = useRef(false);
+  /** النوع الذي يخصّه الطرف المختار: يُفرَّغ الطرف فقط حين يتغيّر النوع. */
+  const partyKindRef = useRef<PartyKind>('SUPPLIER');
   const [partnerAccounts, setPartnerAccounts] = useState<PartnerAccount[]>([]);
   useEffect(() => {
     // قد لا يملك المستخدم صلاحية الشركاء: يبقى الخيار فارغاً بلا إزعاج
     void listPartnerAccounts({ active: 'true' }).then((r) => setPartnerAccounts(r.data)).catch(() => setPartnerAccounts([]));
   }, []);
-  const [partyId, setPartyId] = useState('');
+  const [partyId, setPartyId] = useState(presetSupplierId);
   const [glName, setGlName] = useState('');
   const [glType, setGlType] = useState('');
   const [glOp, setGlOp] = useState('');
@@ -245,7 +251,7 @@ export const PaymentBonds = () => {
     const opened = editParams.toString();
     if (glAppliedRef.current === opened) return;
     if (cashboxes.length) glAppliedRef.current = opened;
-    skipPartyResetRef.current = true; setPartyKind('GL_ACCOUNT'); setPartyId(gl);
+    skipPartyResetRef.current = partyKindRef.current !== 'GL_ACCOUNT'; setPartyKind('GL_ACCOUNT'); setPartyId(gl);
     const am = Number(editParams.get('amount')); if (am > 0) setAmount(String(am));
     const qCcy = String(editParams.get('currency') || '').trim().toUpperCase();
     if (qCcy === 'USD' || qCcy === 'SYP' || qCcy === 'TRY' || qCcy === 'EGP') {
@@ -263,6 +269,8 @@ export const PaymentBonds = () => {
   }, [editParams, editId, cashboxes.length]);
 
   useEffect(() => {
+    if (partyKindRef.current === partyKind) return;
+    partyKindRef.current = partyKind;
     if (skipPartyResetRef.current) { skipPartyResetRef.current = false; return; }
     setPartyId('');
     setPartyName('');
@@ -684,7 +692,7 @@ export const PaymentBonds = () => {
                   />
                 </div>
 ) : null}
-                <VoucherSettlement s={settle} amount={amount} onAmount={setAmount} />
+                <VoucherSettlement s={settle} amount={amount} onAmount={setAmount} preset={invoicePreset} cashboxes={cashboxes} />
                 <div className="space-y-2">
                   <label className="block text-sm font-medium text-slate-700">{t('fields.description')}</label>
                   <input
@@ -908,7 +916,7 @@ export const PaymentBonds = () => {
               <div className="flex flex-wrap gap-2 justify-end pt-4 border-t border-slate-100">
                 <button
                   type="button"
-                  disabled={saving || splitMismatch}
+                  disabled={saving || splitMismatch || settle.overpaid}
                   onClick={() => void saveDraft()}
                   className="bg-white border border-slate-200 px-4 py-2 rounded-lg disabled:opacity-50"
                 >
@@ -916,7 +924,7 @@ export const PaymentBonds = () => {
                 </button>
                 <button
                   type="button"
-                  disabled={saving || !cashboxes.length || splitMismatch}
+                  disabled={saving || !cashboxes.length || splitMismatch || settle.overpaid}
                   onClick={() => void saveAndConfirm()}
                   className="bg-rose-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-rose-700 disabled:opacity-50"
                 >

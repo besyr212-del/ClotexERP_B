@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router-dom';
 import { CheckCircle2, ChevronDown, FileText, Printer, X } from 'lucide-react';
 import { listOpenInvoices, type OpenInvoice, type VoucherRow, type VoucherType } from '../../lib/api/vouchersApi';
+import type { CashboxDto } from '../../lib/api/cashboxesApi';
 import { getCustomerStatementByCurrency, getSupplierStatementByCurrency } from '../../lib/api/partyStatementsApi';
 import { balanceSideLabel } from '../../lib/statements/balanceSide';
 import { balanceAfterVoucher, settlementError } from '../../lib/vouchers/settlement';
@@ -13,6 +15,25 @@ import { usePermissions } from '../../hooks/usePermissions';
 const fmt = (n: number) => Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const Num = ({ value, currency }: { value: number; currency?: string }) => <bdi dir="ltr" className="whitespace-nowrap tabular-nums">{fmt(value)}{currency && ` ${currency}`}</bdi>;
 const SHORT = 4;
+
+/** سند فُتح من فاتورة: ‎?customerId|supplierId= &invoice= &currency= */
+export function useInvoicePreset() {
+  const [params] = useSearchParams();
+  const no = params.get('edit') ? '' : params.get('invoice') ?? '';
+  return no ? { no, currency: (params.get('currency') ?? '').toUpperCase(), partyId: params.get('customerId') ?? params.get('supplierId') ?? '' } : null;
+}
+export type InvoicePreset = ReturnType<typeof useInvoicePreset>;
+
+/** صندوق بعملة الفاتورة التي فُتح منها السند، مرة واحدة بعد وصول الصناديق. */
+export function usePresetCashbox(preset: InvoicePreset, cashboxes: CashboxDto[], onPick: (id: string) => void) {
+  const applied = useRef('');
+  useEffect(() => {
+    if (!preset || !cashboxes.length || applied.current === preset.no) return;
+    applied.current = preset.no;
+    const box = cashboxes.find((c) => c.account_kind !== 'CHECKS' && String(c.currency_code || 'USD').toUpperCase() === preset.currency);
+    if (box) onPick(box.id);
+  }, [preset, cashboxes, onPick]);
+}
 
 /** رصيد الطرف وفواتيره المفتوحة للسند الجاري، والفاتورة التي يخصّها السند (فارغة = على الحساب). */
 export function useVoucherSettlement({ voucherType, partyKind, partyId, currency, amount, hasCheck }: {
@@ -64,13 +85,27 @@ export function useVoucherSettlement({ voucherType, partyKind, partyId, currency
 }
 export type VoucherSettlementState = ReturnType<typeof useVoucherSettlement>;
 
-export const VoucherSettlement = ({ s, amount, onAmount }: { s: VoucherSettlementState; amount: string; onAmount: (v: string) => void }) => {
+export const VoucherSettlement = ({ s, amount, onAmount, preset = null, cashboxes = [] }: { s: VoucherSettlementState; amount: string; onAmount: (v: string) => void; preset?: InvoicePreset; cashboxes?: CashboxDto[] }) => {
   const { t } = useTranslation('voucherForm');
   const [all, setAll] = useState(false);
   const [query, setQuery] = useState('');
   /** المبلغ الذي ملأه اختيار الفاتورة: يُستبدل مع اختيار غيرها، وما كتبه المستخدم لا يُمسّ. */
   const filled = useRef('');
   useEffect(() => { setAll(false); setQuery(''); filled.current = ''; }, [s.partyId]);
+  /** الفاتورة التي فُتح منها السند: تُختار مرة واحدة ويُملأ المبلغ بالمتبقي، ثم الاختيار للمستخدم. */
+  const applied = useRef('');
+  const [missing, setMissing] = useState('');
+  const presetHere = preset !== null && s.linkable && s.partyId === preset.partyId;
+  useEffect(() => {
+    if (!presetHere || !s.invoices || applied.current === preset!.no) return;
+    const wanted = s.invoices.find((i) => i.invoiceNo === preset!.no && i.currencyCode === preset!.currency);
+    if (wanted && s.currency !== preset!.currency) return;
+    applied.current = preset!.no;
+    if (!wanted) { setMissing(preset!.no); return; }
+    s.choose(wanted.invoiceNo);
+    if (!amount) { filled.current = String(wanted.remaining); onAmount(filled.current); }
+  });
+  const noBox = presetHere && cashboxes.length > 0 && !cashboxes.some((c) => c.account_kind !== 'CHECKS' && String(c.currency_code || 'USD').toUpperCase() === preset!.currency);
   if (!s.side || !s.partyId) return null;
   /** مسودة مربوطة يفتحها من لا يرى المبالغ: يعرف فاتورتها، وتبقى مربوطة عند حفظه. */
   const keptLink = s.linkable && !s.seesInvoices ? s.invoiceNo : '';
@@ -123,6 +158,8 @@ export const VoucherSettlement = ({ s, amount, onAmount }: { s: VoucherSettlemen
               );
             })}
           </div>
+          {presetHere && missing && !s.invoice && <p role="status" data-testid="voucher-preset-missing" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900">{t('notOpen', { no: missing })}</p>}
+          {noBox && !missing && <p role="status" data-testid="voucher-preset-no-box" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900">{t('noBox', { no: preset!.no, currency: preset!.currency })}</p>}
           {q && !found.length && <p className="text-[13px] text-[#68657A]">{t('noMatch')}</p>}
           {!q && !all && mine.length > shown.length && <button type="button" onClick={() => setAll(true)} className="block min-h-11 text-sm font-bold text-[#54349A] hover:underline">{t('showAll', { count: mine.length })}</button>}
           {!mine.length && <p className="text-[13px] text-[#68657A]">{t('none', { currency: s.currency })}</p>}

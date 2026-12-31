@@ -39,6 +39,8 @@ import {
 } from '../../lib/i18n/arTerminology';
 import { ApiRequestError } from '../../lib/api/client';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
+import { invoiceVoucherPath } from '../../lib/vouchers/invoiceVoucher';
+import { InvoiceVoucherLink } from '../../components/vouchers/InvoiceVoucherLink';
 import { canAccessRoute } from '../../lib/permissionNav';
 import { splitView } from '../../lib/workspace/splitView';
 import { canPriceUser } from '../../lib/priceAccess';
@@ -653,6 +655,9 @@ export const InvoiceStatement = ({ invoiceId, onClose, startWithoutAmounts = fal
         ? [{ key: 'void', label: t('statusBar.voidInvoice'), icon: Ban, danger: true, disabled: invoiceActionBusy, onClick: () => void handleStatementVoid() }]
         : []),
   ];
+  const voucherSide = invoice?.type === 'purchase' ? 'supplier' as const : 'customer' as const;
+  const voucherPath = invoice && documentStatus === 'CONFIRMED' && !hideFinancialColumns && Number(invoice.remainingAmount) > 0.005
+    ? invoiceVoucherPath(me, voucherSide, { partyId: invoice.partyId, invoiceNo: invoice.invoiceNumber, currency: invoice.currency }) : null;
   const canEdit = (documentStatus === 'DRAFT' || (documentStatus === 'CONFIRMED' && invoice?.type === 'sale')) && Boolean(draftEditPath);
 
   return (
@@ -685,7 +690,7 @@ export const InvoiceStatement = ({ invoiceId, onClose, startWithoutAmounts = fal
           )}
         </div>
         {invoice && (
-          <div className="flex w-full items-center gap-2 lg:w-auto">
+          <div className={`flex w-full items-center gap-2 lg:w-auto ${voucherPath ? 'flex-wrap lg:flex-nowrap' : ''}`}>
             <RowActionsMenu
               testId="statement-share-menu"
               ariaLabel={t('actions.shareMenu')}
@@ -698,6 +703,7 @@ export const InvoiceStatement = ({ invoiceId, onClose, startWithoutAmounts = fal
               )}
               items={shareItems}
             />
+            <InvoiceVoucherLink to={voucherPath} side={voucherSide} className={`${SECONDARY_BTN} flex-1 whitespace-nowrap lg:flex-none`} />
             {canEdit && <Link to={draftEditPath!} aria-label={t(documentStatus === 'DRAFT' ? 'statusBar.editDraft' : 'statusBar.editInvoice')} className={`${SECONDARY_BTN} flex-1 lg:flex-none`}><Pencil className="h-4 w-4" /> {t('view.edit')}</Link>}
             {!onClose && <button type="button" data-testid="statement-pick" onClick={() => setPickerOpen(true)} aria-label={t('picker.open')} title={t('picker.open')} className={`${SECONDARY_BTN} ${canEdit ? '' : 'flex-1 lg:flex-none'}`}>
               <ListFilter className="h-4 w-4" /> <span className={canEdit ? 'hidden sm:inline' : ''}>{t('picker.open')}</span>

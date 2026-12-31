@@ -120,6 +120,12 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
     }
   };
 
+  /** شيك سند القبض يُنشأ سجله عند الترحيل: قبله بياناته في السطر نفسه وبلا حالة. */
+  const checks = (bond?.lines ?? []).filter((l) => l.payment_method === 'CHECK').map((l) => ({
+    id: l.id, no: l.check_no ?? l.check_details?.checkNo, due: l.check_due_date ?? l.check_details?.dueDate, bank: l.check_bank_name ?? l.check_details?.bankName,
+    status: l.check_status ?? null, amount: Number(l.amount) || 0,
+  }));
+
   return (
     <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex justify-between items-end">
@@ -290,6 +296,23 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
                 </div>
               </div>
             </div>
+
+            {checks.length > 0 && (
+              <div className="rounded-xl border border-slate-200 p-4 md:col-span-2" data-testid="voucher-checks">
+                <div className="text-sm text-slate-500 mb-2">{t('checks.title')}</div>
+                <ul className="divide-y divide-slate-100 text-sm">
+                  {checks.map((c) => (
+                    <li key={c.id} className="flex flex-wrap gap-x-6 gap-y-1 py-2">
+                      <span className="text-slate-500">{t('checks.no')} <bdi dir="ltr" className="font-semibold text-slate-900">{c.no || '—'}</bdi></span>
+                      <span className="text-slate-500">{t('checks.due')} <bdi dir="ltr" className="font-semibold text-slate-900">{c.due ? fmtDate(c.due) : '—'}</bdi></span>
+                      <span className="text-slate-500">{t('checks.status')} <b className="text-slate-900">{c.status ? t(`status.${c.status}`, { ns: 'checksVault', defaultValue: c.status }) : t('checks.pending')}</b></span>
+                      <span className="text-slate-500">{t('checks.amount')} <bdi dir="ltr" className="font-semibold tabular-nums text-slate-900">{c.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })} {bond.currency_code}</bdi></span>
+                      {c.bank && <span className="text-slate-500">{t('checks.bank')} <bdi className="font-semibold text-slate-900">{c.bank}</bdi></span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             <div className="rounded-xl border border-slate-200 p-4 md:col-span-2">
               <div className="text-sm text-slate-500 mb-2">{t('notes.title')}</div>

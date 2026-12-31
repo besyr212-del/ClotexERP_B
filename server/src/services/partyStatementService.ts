@@ -574,6 +574,7 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
       type: row.type,
       typeLabel: row.type_label,
       documentNo: row.document_no,
+      entryNo: undefined as string | undefined,
       description: row.description,
       debit,
       credit,
@@ -606,6 +607,20 @@ async function buildStatement(kind: PartyKind, companyId: string, partyId: strin
       )).rows.map((x) => x.id));
       for (const r of rows) {
         if ((isVoucher(r) || isCollection(r)) && returned.has(r.sourceId)) (r as Record<string, unknown>).isReturnedCheckReceipt = true;
+      }
+    }
+  }
+
+  // فاتورة المصنعية تُعرف برقمها لا برقم قيدها. يُبدَّل بعد الترتيب والأرصدة فلا يتغير أي منهما، ورقم القيد يبقى في entryNo.
+  if (kind === 'SUPPLIER') {
+    const entryIds = rows.filter((r) => r.sourceType === 'EXTERNAL_JOB_FEE').map((r) => r.sourceId);
+    if (entryIds.length) {
+      const numbers = new Map((await pool.query<{ id: string; invoice_no: string }>(
+        `SELECT je.id, i.invoice_no FROM journal_entries je JOIN external_service_invoices i ON i.id = je.source_id AND i.company_id = je.company_id
+          WHERE je.company_id=$1 AND je.id = ANY($2::uuid[])`, [companyId, entryIds])).rows.map((x) => [x.id, x.invoice_no]));
+      for (const r of rows) {
+        const invoiceNo = r.sourceType === 'EXTERNAL_JOB_FEE' ? numbers.get(r.sourceId) : undefined;
+        if (invoiceNo) { r.entryNo = r.documentNo; r.documentNo = invoiceNo; }
       }
     }
   }

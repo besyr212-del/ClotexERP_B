@@ -115,14 +115,13 @@ export const BalanceWithSide = ({ kind, value }: { kind: StatementKind; value: n
 );
 
 /** الحركات على الموبايل: بطاقة لكل حركة بدل جدول يُسحب أفقياً. */
-export const MovementCards = ({ kind, rows, currency, hidden, emptyLabel, canOpen, onOpen, extra }: {
+export const MovementCards = ({ kind, rows, currency, hidden, emptyLabel, numberAction, extra }: {
   kind: StatementKind;
   rows: AccountStatementDisplayRow[];
   currency: string;
   hidden: boolean;
   emptyLabel: string;
-  canOpen: (row: AccountStatementDisplayRow) => boolean;
-  onOpen: (row: AccountStatementDisplayRow) => void;
+  numberAction: (row: AccountStatementDisplayRow) => (() => void) | null;
   extra?: (row: AccountStatementDisplayRow, index: number) => ReactNode;
 }) => {
   const { t } = useTranslation('statements');
@@ -138,8 +137,8 @@ export const MovementCards = ({ kind, rows, currency, hidden, emptyLabel, canOpe
               <bdi dir="ltr" className="shrink-0 text-xs text-slate-500">{row.date}</bdi>
             </div>
             <div className="break-all font-mono text-sm">
-              {canOpen(row)
-                ? <button type="button" className="min-h-9 text-start font-bold text-indigo-700 underline" onClick={() => onOpen(row)}><bdi dir="ltr">{row.documentNo}</bdi></button>
+              {numberAction(row)
+                ? <button type="button" className="min-h-9 text-start font-bold text-indigo-700 underline" onClick={numberAction(row)!}><bdi dir="ltr">{row.documentNo}</bdi></button>
                 : <bdi dir="ltr">{row.documentNo}</bdi>}
             </div>
             {detail && <div className="break-words text-xs text-slate-600">{detail}</div>}

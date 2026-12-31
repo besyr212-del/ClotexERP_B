@@ -55,6 +55,9 @@ test('applyOperationalView: دمج التسوية بسطر الفاتورة مع
   const out = applyOperationalView(st as never, [inv('XI1', 'JE1', 'JE2')] as never);
   assert.deepEqual(out.rows.map((r) => [r.documentNo, r.credit, r.debit, r.balance]), [['JE1', 25100, 0, 25200], ['V1', 0, 1000, 24200]]);
   assert.deepEqual([out.totals.debit, out.totals.credit, out.totals.closingBalance], [1000, 25100, 24200]);
+  // سطر الفاتورة برقمها ورقم القيد مستقل: الدمج نفسه
+  const named = { ...st, rows: [{ ...st.rows[0], documentNo: 'XI1', entryNo: 'JE1' }, st.rows[1], st.rows[2]] };
+  assert.deepEqual(applyOperationalView(named as never, [inv('XI1', 'JE1', 'JE2')] as never).rows.map((r) => [r.documentNo, r.credit, r.balance]), [['XI1', 25100, 25200], ['V1', 0, 24200]]);
   // الأصل قبل الفترة: لا يوجد سطر JE1، فيبقى سطر التسوية باسم الفاتورة
   const st2 = { ...st, rows: [st.rows[1], st.rows[2]], totals: { debit: 1360, credit: 0, closingBalance: 24200 }, openingBalance: 25560 };
   const out2 = applyOperationalView(st2 as never, [inv('XI1', 'JE1', 'JE2')] as never);

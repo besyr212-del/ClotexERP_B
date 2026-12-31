@@ -41,6 +41,9 @@ export interface VoucherLineRow {
   sort_order: number;
   check_id?: string | null;
   check_no?: string | null;
+  check_bank_name?: string | null;
+  check_due_date?: string | null;
+  check_status?: string | null;
   check_details?: { checkNo: string; bankName: string; accountHolderName?: string | null; beneficiaryName?: string | null; dueDate: string } | null;
 }
 
