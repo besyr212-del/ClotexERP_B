@@ -205,6 +205,60 @@ test('C-014: القص بلا سعر يدخل عدّاد وقائمة «مطلو�
       assert.equal(src.colorName ?? src.color_name_ar ?? src.colorNameAr, 'أحمر');
     });
 
+    await t.test('C-027: لقطة التكلفة الإدارية للقص المؤجل والإرسالية كالمسعّر فوراً، ولا قيد محاسبياً لها', async () => {
+      const { setRates } = await import('../services/adminCostService.js');
+      const item = async (code: string, unit = 'meter') => {
+        const id = randomUUID();
+        await q('INSERT INTO fabric_items(id,company_id,name,internal_code,unit,is_active) VALUES ($1,$2,$3,$3,$4,true)', [id, a.co, code, unit]);
+        return id;
+      };
+      const color = randomUUID();
+      await q("INSERT INTO fabric_colors(id,company_id,name_ar,color_code) VALUES ($1,$2,'أخضر','G1')", [color, a.co]);
+      const rate = (r: Record<string, unknown>) => setRates(fakeClient as never, a.co, a.user, [{ currency: 'USD', ...r } as never]);
+      const costs = async (invoiceId: string) => (await q('SELECT c.unit_cost_per_meter::float u, c.unit_basis b, c.basis_quantity::float bq, c.total_cost::float t, c.source FROM sales_invoice_lines l LEFT JOIN sales_line_admin_cost c ON c.sales_invoice_line_id=l.id WHERE l.invoice_id=$1', [invoiceId]))[0];
+      const cutBody = (rollId: string, unit: string) => ({ originalRollId: rollId, cutLengthM: 4, customerId: a.cust, currencyCode: 'USD', ...(unit === 'kg' ? { unit } : {}) });
+      /** القص نفسه من التوب نفسه بالطرق الثلاث. */
+      const three = async (rollId: string, itemId: string, unit = 'meter') => {
+        const now = (await call('POST', '/api/inventory/rolls/cut', { ...cutBody(rollId, unit), unitPrice: 9 }, 201)).data.invoice.id as string;
+        const later = await cut(rollId, cutBody(rollId, unit));
+        const priced = (await call('POST', `/api/inventory/rolls/cut/${later.cutLogId}/price`, { unitPrice: 9, currencyCode: 'USD' })).data.invoice.id as string;
+        const batch = (await call('POST', '/api/inventory/rolls/cut-batch', { customerId: a.cust, currencyCode: 'USD', cuts: [{ originalRollId: rollId, cutLengthM: 4, ...(unit === 'kg' ? { unit } : {}) }] }, 201)).data.dispatch.id;
+        const b = (await call('POST', `/api/inventory/rolls/cut-dispatches/${batch}/price`, { currencyCode: 'USD', groups: [{ itemId, colorId: color, unit, unitPrice: 9 }] })).data;
+        const got = [await costs(now), await costs(priced), await costs((b.invoice ?? b).id)];
+        assert.deepEqual(got[1], got[0], 'المؤجل كالفوري');
+        assert.deepEqual(got[2], got[0], 'الإرسالية كالفوري');
+        return got[0];
+      };
+      const none = { u: null, b: null, bq: null, t: null, source: null };
+      const mk = (itemId: string, over = {}) => roll({ itemId, colorId: color, ...over });
+      const m = await item('AC-M');
+      assert.deepEqual(await three(await mk(m), m), none, 'بلا تكلفة تبقى بلا تكلفة');
+      const old = await mk(m);
+      await rate({ scope: 'ITEM', itemId: m, unitCostPerMeter: 2 });
+      assert.deepEqual(await three(old, m), none, 'تكلفة خامة وُضعت بعد إدخال التوب لا تنسحب عليه');
+      assert.deepEqual(await three(await mk(m), m), { u: 2, b: 'METER', bq: 4, t: 8, source: 'ROLL' }, 'الخامة');
+      await rate({ scope: 'ITEM_COLOR', itemId: m, colorId: color, unitCostPerMeter: 3 });
+      const own = await mk(m);
+      assert.deepEqual(await three(own, m), { u: 3, b: 'METER', bq: 4, t: 12, source: 'ROLL' }, 'اللون');
+      await rate({ scope: 'ROLL', rollId: own, unitCostPerMeter: 5 });
+      assert.deepEqual(await three(own, m), { u: 5, b: 'METER', bq: 4, t: 20, source: 'ROLL' }, 'التوب');
+      const byKg = await mk(m, { widthCm: 150, gsm: 200 });
+      await rate({ scope: 'ROLL', rollId: byKg, unitCostPerMeter: 10, basis: 'KG' });
+      assert.deepEqual(await three(byKg, m), { u: 10, b: 'KG', bq: 1.2, t: 12, source: 'ROLL' }, 'بيع بالمتر وتكلفة بالكيلو: عرض التوب وgsm');
+      const k = await item('AC-K', 'kg');
+      const kgRoll = await mk(k, { lengthM: 20, actualWeightKg: 20, entryBasis: 'WEIGHT' });
+      await rate({ scope: 'ROLL', rollId: kgRoll, unitCostPerMeter: 7, basis: 'KG' });
+      assert.deepEqual(await three(kgRoll, k, 'kg'), { u: 7, b: 'KG', bq: 4, t: 28, source: 'ROLL' }, 'الكيلو');
+      const gl = async () => (await q("SELECT count(*)::int n, sum(debit-credit)::float diff, md5(string_agg(id::text||debit||credit, ',' ORDER BY id)) h FROM journal_lines WHERE company_id=$1", [a.co]))[0];
+      const before = await gl();
+      assert.ok(before.n > 0); assert.equal(before.diff, 0, 'GL_DIFF');
+      const last = (await q('SELECT invoice_id id FROM sales_line_admin_cost WHERE company_id=$1 LIMIT 1', [a.co]))[0].id;
+      await q('DELETE FROM sales_line_admin_cost WHERE invoice_id=$1', [last]);
+      const { snapshotAdminCostForInvoice } = await import('../services/adminCostService.js');
+      assert.equal(await snapshotAdminCostForInvoice(fakeClient as never, a.co, last), 1);
+      assert.deepEqual(await gl(), before, 'اللقطة لا تكتب أي قيد');
+    });
+
     await app.close();
   } finally {
     setPoolOverrideForTests(null);

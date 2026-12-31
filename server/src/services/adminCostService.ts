@@ -107,13 +107,14 @@ export async function resolveRate(db: Db, companyId: string, p: { rollId?: strin
 /**
  * عند اعتماد البيع: تُحفظ لقطة التكلفة الإدارية السارية لكل سطر. سطر بلا تكلفة إدارية (أو لا يمكن تحويل وحدته) = بلا لقطة (غير مسعّر)،
  * ولا تُفترض تكلفة صفرية. تغيير التكلفة لاحقاً لا يمسّ اللقطة.
+ * سطر القص المسعّر لاحقاً يأخذ تكلفة توبه الأصلي كالمسعّر فوراً، دون ربط السطر بالتوب.
  * - تكلفة بالمتر: سطور المتر/الياردة. - تكلفة بالكيلو: سطور الكيلو مباشرة، وسطور المتر عبر وزن المتر الطولي = العرض × الوزن النوعي (gsm) للثوب (وإلا غير مسعّر؛ لا نستخدم وزن الثوب لأن طوله يتناقص مع البيع الجزئي).
  */
 export async function snapshotAdminCostForInvoice(db: Db, companyId: string, invoiceId: string): Promise<number> {
   const lines = (await db.query<{ id: string; item_id: string | null; color_id: string | null; roll_id: string | null; quantity: string; unit: string; kg_per_m: string | null }>(
-    `SELECT l.id, COALESCE(l.fabric_item_id, r.item_id) AS item_id, r.color_id, l.fabric_roll_id AS roll_id, l.quantity::text, l.unit,
+    `SELECT l.id, COALESCE(l.fabric_item_id, r.item_id) AS item_id, r.color_id, r.id AS roll_id, l.quantity::text, l.unit,
             (r.width_cm / 100.0 * r.gsm / 1000.0)::text AS kg_per_m
-       FROM sales_invoice_lines l LEFT JOIN fabric_rolls r ON r.id=l.fabric_roll_id
+       FROM sales_invoice_lines l LEFT JOIN fabric_rolls r ON r.id=${saleLineSourceRollSql('l')} AND r.company_id=l.company_id
       WHERE l.company_id=$1 AND l.invoice_id=$2 AND l.unit IN ('meter','yard','kg')`, [companyId, invoiceId])).rows;
   let n = 0;
   for (const l of lines) {
