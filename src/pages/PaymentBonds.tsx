@@ -337,6 +337,27 @@ export const PaymentBonds = () => {
   /** حفظ: تعديل المسودة إن كنا في وضع التعديل وإلا إنشاء جديد */
   const persistVoucher = (p: Parameters<typeof createVoucher>[0]) => (editingId ? updateVoucher(editingId, p) : createVoucher(p));
 
+  /** نموذج فارغ لسند آخر: المسودة المحفوظة تبقى كما هي في السجل. */
+  const clearForm = () => {
+    setEditingId(null);
+    setVoucherNo(null);
+    settle.choose('');
+    setAmount('');
+    setDescription('');
+    setPartyId('');
+    setPartyName('');
+    setPurpose('INVOICE_PAYMENT');
+    setSplitMode(false);
+    setSplitLines([]);
+  };
+
+  const startNew = () => {
+    clearForm();
+    setErr(null);
+    // الرابط قد يحمل المسودة (?edit=) أو الفاتورة: لا يعيدهما تحديث الصفحة
+    navigate('/bonds/payment', { replace: true });
+  };
+
   const resolveParty = () => {
     if (partyKind === 'CUSTOMER') {
       const cust = customers.find((x) => x.id === partyId);
@@ -428,6 +449,8 @@ export const PaymentBonds = () => {
         ...settle.reference,
         lines: buildSplitLinesPayload(),
       });
+      // الحفظ أو التثبيت التالي من الشاشة نفسها يعدّل هذه المسودة ولا ينشئ سنداً ثانياً؛ «سند جديد» يبدأ غيره
+      setEditingId(res.data.id);
       setVoucherNo(res.data.voucher_no);
       showToast({ type: 'success', message: t('toasts.draftSaved', { no: res.data.voucher_no }) });
     } catch (e) {
@@ -533,18 +556,8 @@ export const PaymentBonds = () => {
       setCurrentVoucher(voucherSnapshot);
       setSavedVoucher(voucherSnapshot);
       setPrintModalOpen(true);
-      setVoucherNo(null);
-      settle.choose('');
       showToast({ type: 'success', message: t('toasts.registered', { no: finalVoucherNo }) });
-
-      setAmount('');
-      setDescription('');
-      setPartyId('');
-      setPartyName('');
-      setPurpose('INVOICE_PAYMENT');
-      setSplitMode(false);
-      setSplitLines([]);
-      setEditingId(null);
+      clearForm();
       try {
         const refreshed = await listChecks({ status: 'RECEIVED', sortBy: 'dueDate', pageSize: 200 });
         setAvailableChecks(refreshed.rows);
@@ -596,6 +609,7 @@ export const PaymentBonds = () => {
               {voucherNo || (loadingMeta ? '...' : t('page.generatedAfterSave'))}
             </span>
           </h3>
+          {editingId && <button type="button" data-testid="voucher-new" disabled={saving} onClick={startNew} className="ms-auto me-3 min-h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{t('page.newVoucher')}</button>}
           <div className="text-sm text-slate-500">{t('page.dateLabel')} {fmtDate(new Date())}</div>
         </div>
 
