@@ -54,17 +54,17 @@ export const StatementFinancialCard = ({ invoice, amounts, currency, paymentCode
   paymentCode: Parameters<typeof arInvoicePaymentStatusCode>[0];
 }) => {
   const { t } = useTranslation('invoiceStatement');
-  const foreign = currency !== 'USD';
+  // فاتورة بعملتها دون تحويل: المعادل المخزّن صفر وسعر الصرف شكلي، فلا يُعرضان
+  const foreign = currency !== 'USD' && (amounts.totalUsd ?? 0) > 0;
   const remaining = invoice.remainingAmount ?? 0;
   const usd = (value?: number) => (foreign && value != null ? <span className="block text-xs font-semibold text-[#68657A]"><Num>≈ {formatMoney(value, 'USD')}</Num></span> : null);
   return (
     <section className={CARD} data-testid="statement-financial">
       <div className="flex items-center justify-between gap-2">
-        <h3 className={TITLE}>{t('view.financialTitle')}</h3>
+        <h3 className={TITLE}>{t('settlement.invoiceTotal')}</h3>
         <span className={`rounded-md px-2 py-0.5 text-sm font-bold ${remaining > 0.005 ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-900'}`}>{arInvoicePaymentStatusCode(paymentCode)}</span>
       </div>
-      <div className="mt-1.5">
-        <span className="block text-[13px] font-bold text-[#68657A]">{t('settlement.invoiceTotal')}</span>
+      <div>
         <strong className="text-[28px] font-extrabold leading-tight text-[#54349A]"><Num>{formatMoney(amounts.total, currency)}</Num></strong>
         {usd(amounts.totalUsd)}
       </div>
@@ -72,8 +72,8 @@ export const StatementFinancialCard = ({ invoice, amounts, currency, paymentCode
         {amounts.discount > 0 && <Row label={t('amountsSummary.subtotalBeforeDiscount')}><Num>{formatMoney(amounts.subtotal, currency)}</Num></Row>}
         {amounts.discount > 0 && <Row label={t('amountsSummary.discount')}><Num className="text-rose-700">−{formatMoney(amounts.discount, currency)}</Num></Row>}
         {amounts.tax > 0 && <Row label={t('amountsSummary.tax')}><Num>{formatMoney(amounts.tax, currency)}</Num></Row>}
-        <Row label={t('settlement.paid')} className="text-base"><Num className="text-emerald-700">{formatMoney(invoice.paidAmount ?? 0, currency)}</Num>{usd(amounts.paidUsd)}</Row>
-        <Row label={t('settlement.remaining')} className="text-base"><Num className={remaining > 0.005 ? 'text-rose-700' : ''}>{formatMoney(remaining, currency)}</Num>{usd(amounts.remainingUsd)}</Row>
+        <Row label={t('settlement.paid')} className="text-base"><Num className="text-emerald-700">{formatMoney(invoice.paidAmount ?? 0, currency)}</Num>{(invoice.paidAmount ?? 0) > 0 && usd(amounts.paidUsd)}</Row>
+        <Row label={t('settlement.remaining')} className="text-base"><Num className={remaining > 0.005 ? 'text-rose-700' : ''}>{formatMoney(remaining, currency)}</Num>{remaining > 0 && remaining !== amounts.total && usd(amounts.remainingUsd)}</Row>
         <Row label={t('view.terms')} className="border-t border-[#E5E3EB] pt-2">{arSaleTermsFromInvoice(invoice)}</Row>
         {foreign && <Row label={t('info.exchangeRateToUsd')}><Num>{amounts.exchangeRateToUsd > 0 ? formatRate(amounts.exchangeRateToUsd) : '—'}</Num></Row>}
       </dl>
@@ -101,12 +101,20 @@ const Stat = ({ label, value }: { label: string; value: string }) => (
   </div>
 );
 
-export const StatementMaterials = ({ summary, currency, showAmounts }: { summary: FabricInvoiceSummary; currency: string; showAmounts: boolean }) => {
+export const StatementMaterials = ({ summary, currency, showAmounts, shownTotal }: {
+  summary: FabricInvoiceSummary;
+  currency: string;
+  showAmounts: boolean;
+  /** إجمالي الفاتورة المعروض بجانب الملخص: ما ساواه من مجاميع الخامات لا يُعاد. */
+  shownTotal?: number;
+}) => {
   const { t } = useTranslation('invoiceStatement');
   const { totals, groups } = summary;
   const kilos = (x: { netKg?: number; totalKg: number; unknownWeightCount?: number }) => { const kg = x.netKg ?? x.totalKg; return weightText(formatNumber(kg), !(kg > 0), x.unknownWeightCount ?? 0, t('view.weightUnknown')); };
   /** الرقم وحده معزول الاتجاه؛ أما «غير معروف» فنص عادي. */
   const kilosNode = (x: Parameters<typeof kilos>[0]) => (x.unknownWeightCount ? <bdi>{kilos(x)}</bdi> : <Num>{kilos(x)}</Num>);
+  const repeated = (amount: number) => shownTotal !== undefined && Math.abs(amount - shownTotal) < 0.005;
+  const hasReturns = totals.returnedRollCount > 0 || totals.returnedMeters > 0 || (totals.returnedKg ?? 0) > 0;
   const soldReturned = (sold: string, returned: string) => <span className="block text-xs font-bold text-rose-700">{t('figures.soldReturned', { sold, returned })}</span>;
   return (
     <section className={CARD} data-testid="statement-materials">
@@ -123,17 +131,18 @@ export const StatementMaterials = ({ summary, currency, showAmounts }: { summary
           <div className="flex flex-wrap justify-between gap-x-4 gap-y-1.5 rounded-[9px] bg-[#F8F8FA] px-2.5 py-2">
             <Stat label={t('view.rolls')} value={String(g.netRollCount)} />
             <Stat label={t(g.unit === 'kg' ? 'view.kilos' : 'view.meters')} value={formatNumber(g.unit === 'kg' ? g.netKg ?? g.totalKg : g.netMeters)} />
-            {showAmounts && <Stat label={t(g.returnedMeters > 0 || (g.returnedKg ?? 0) > 0 ? 'view.totalBeforeReturn' : 'view.total')} value={formatNumber(g.totalAmount)} />}
+            {showAmounts && !(groups.length === 1 && repeated(g.totalAmount)) && <Stat label={t(g.returnedMeters > 0 || (g.returnedKg ?? 0) > 0 ? 'view.totalBeforeReturn' : 'view.total')} value={formatNumber(g.totalAmount)} />}
           </div>
           {g.returnedRollCount > 0 && soldReturned(String(g.rollCount), String(g.returnedRollCount))}
         </div>
       ))}
-      <dl className="space-y-1 border-t border-[#E5E3EB] pt-2.5 text-sm" data-testid="statement-totals">
+      {/* خامة واحدة بلا مرتجع: أرقامها فوق هي المجموع نفسه */}
+      {(groups.length !== 1 || hasReturns) && <dl className="space-y-1 border-t border-[#E5E3EB] pt-2.5 text-sm" data-testid="statement-totals">
         <Row label={t('figures.rolls')}><Num>{totals.netRollCount}</Num>{totals.returnedRollCount > 0 && soldReturned(String(totals.rollCount), String(totals.returnedRollCount))}</Row>
         <Row label={t('figures.meters')}><Num>{formatNumber(totals.netMeters)}</Num>{totals.returnedMeters > 0 && soldReturned(formatNumber(totals.totalMeters), formatNumber(totals.returnedMeters))}</Row>
         <Row label={t('figures.kilos')}>{kilosNode(totals)}{(totals.returnedKg ?? 0) > 0 && soldReturned(formatNumber(totals.totalKg), formatNumber(totals.returnedKg ?? 0))}</Row>
-        {showAmounts && <Row label={t(totals.returnedMeters > 0 || (totals.returnedKg ?? 0) > 0 ? 'view.totalBeforeReturn' : 'view.total')}><Num>{formatMoney(totals.totalAmount, currency)}</Num></Row>}
-      </dl>
+        {showAmounts && !repeated(totals.totalAmount) && <Row label={t(totals.returnedMeters > 0 || (totals.returnedKg ?? 0) > 0 ? 'view.totalBeforeReturn' : 'view.total')}><Num>{formatMoney(totals.totalAmount, currency)}</Num></Row>}
+      </dl>}
     </section>
   );
 };

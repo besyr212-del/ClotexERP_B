@@ -97,7 +97,6 @@
   "dialog.shortcutGroup": "المجموعة (اختياري)",
   "rowActions": "إجراءات الصف",
   "dismissNotice": "إغلاق التنبيه",
-
   "partyLocations.loadFailed": "تعذّر التحميل",
   "partyLocations.saveFailed": "تعذّر الحفظ",
   "partyLocations.copyFailed": "تعذّر النسخ",
@@ -116,5 +115,22 @@
   "partyLocations.add": "إضافة موقع",
   "partyLocations.copied": "تم",
   "partyLocations.copy": "نسخ",
-  "partyLocations.confirm": "إلغاء الموقع «{{name}}»؟ (لا يُحذف من المستندات القديمة)"
+  "partyLocations.confirm": "إلغاء الموقع «{{name}}»؟ (لا يُحذف من المستندات القديمة)",
+  "exportExcel": {
+    "label": "تصدير Excel",
+    "failed": "تعذر تصدير Excel"
+  },
+  "a4Preview": {
+    "hint": "معاينة قبل الطباعة. راجع الصفحة ثم اختر طباعة أو PDF.",
+    "size": "المقاس",
+    "close": "إغلاق",
+    "print": "طباعة",
+    "sent": "تم إرسال المستند إلى الطابعة",
+    "printFailed": "تعذرت الطباعة",
+    "allowPopups": "اسمح بالنوافذ المنبثقة ثم أعد المحاولة",
+    "pdfSaved": "تم حفظ PDF: {{path}}",
+    "pdfCancelled": "تم إلغاء حفظ PDF",
+    "pdfDone": "تم تصدير PDF بنجاح",
+    "pdfFailed": "تعذر تصدير PDF"
+  }
 }

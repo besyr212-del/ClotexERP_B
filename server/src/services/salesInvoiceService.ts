@@ -37,8 +37,7 @@ import {
   checkCutPieceSafeToRestoreOnVoid,
   loadSalesInvoiceCutsMap,
   type LockedCutPieceRow,
-  type SalesLineCutLink,
-} from './rollCutLinkHelper.js';
+  type SalesLineCutLink, saleLineSourceRollSql } from './rollCutLinkHelper.js';
 
 const EPS = INVOICE_AMOUNT_EPS;
 
@@ -1007,15 +1006,16 @@ export async function getSalesInvoiceById(
     `SELECT sil.*,
             fi.internal_code AS item_internal_code,
             fi.supplier_code AS item_supplier_code,
-            COALESCE(NULLIF(fr.lot_no, ''), CASE WHEN fr.import_batch_id IS NULL THEN NULLIF(fr.batch_no, '') END) AS roll_lot_no,
+            COALESCE(NULLIF(src.lot_no, ''), CASE WHEN src.import_batch_id IS NULL THEN NULLIF(src.batch_no, '') END) AS roll_lot_no,
             fr.barcode AS roll_barcode, fr.width_cm AS roll_width_cm, fr.gsm AS roll_gsm,
             COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS roll_weight_kg,
             fi.name AS roll_item_name, rfc.name_ar AS roll_color_name, rfc.color_code AS roll_color_code,
             COALESCE(ret.returned_qty, 0) AS returned_quantity
      FROM sales_invoice_lines sil
      LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
+     LEFT JOIN fabric_rolls src ON src.id = ${saleLineSourceRollSql('sil')} AND src.company_id = sil.company_id
      LEFT JOIN fabric_items fi ON fi.id = COALESCE(sil.fabric_item_id, fr.item_id) AND fi.company_id = sil.company_id
-     LEFT JOIN fabric_colors rfc ON rfc.id = fr.color_id
+     LEFT JOIN fabric_colors rfc ON rfc.id = src.color_id
      LEFT JOIN (
        SELECT ril.original_sales_invoice_line_id AS line_id,
               SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 ELSE ril.quantity END) AS returned_qty

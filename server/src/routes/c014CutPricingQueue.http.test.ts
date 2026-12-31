@@ -165,6 +165,34 @@ test('C-014: القص بلا سعر يدخل عدّاد وقائمة «مطلو�
       await waiting(1);
     });
 
+    await t.test('C-023: الجرس يحمل الكمية، وفاتورة القص المسعّر لاحقاً تحمل خامة التوب ولونه ولوطه كالمسعّر فوراً', async () => {
+      const color = randomUUID();
+      await q("INSERT INTO fabric_colors(id,company_id,name_ar,color_code) VALUES ($1,$2,'أحمر','R1')", [color, a.co]);
+      const kgItem = (await q("SELECT id FROM fabric_items WHERE company_id=$1 AND internal_code='KG'", [a.co]))[0].id;
+      const mk = (over = {}) => roll({ colorId: color, lotNo: 'L-7', ...over });
+      const later = await cut(await mk(), { cutLengthM: 3 });
+      const item = (await bell()).find((x) => x.id === later.cutLogId) as Item & { meters: number; kg: number };
+      assert.deepEqual([item.meters, item.kg], [3, 0]);
+      const kgRoll = await mk({ itemId: kgItem, lengthM: 20, actualWeightKg: 20, entryBasis: 'WEIGHT', colorId: undefined });
+      const batch = (await call('POST', '/api/inventory/rolls/cut-batch', { customerId: a.cust, currencyCode: 'USD', cuts: [{ originalRollId: await mk(), cutLengthM: 4 }, { originalRollId: kgRoll, cutLengthM: 5, unit: 'kg' }] }, 201)).data.dispatch.id;
+      const sent = (await bell()).find((x) => x.id === batch) as Item & { meters: number; kg: number };
+      assert.deepEqual([sent.meters, sent.kg], [4, 5]);
+      const priced = (await call('POST', `/api/inventory/rolls/cut/${later.cutLogId}/price`, { unitPrice: 9, currencyCode: 'USD' })).data.invoice.id;
+      const pricedBatch = (await call('POST', `/api/inventory/rolls/cut-dispatches/${batch}/price`, { currencyCode: 'USD', groups: [{ itemId: a.item, colorId: color, unit: 'meter', unitPrice: 4 }, { itemId: kgItem, colorId: null, unit: 'kg', unitPrice: 6 }] })).data;
+      const now = (await call('POST', '/api/inventory/rolls/cut', { originalRollId: await mk(), cutLengthM: 3, customerId: a.cust, currencyCode: 'USD', unitPrice: 9 }, 201)).data;
+      const { mapSalesInvoiceDetailToInvoice } = await import('../../../src/lib/invoiceDbMappers');
+      const items = async (id: string) => mapSalesInvoiceDetailToInvoice((await call('GET', `/api/sales-invoices/${id}`)).data).items!.map((i) => [i.materialName, i.designCode, i.colorName, i.colorCode, i.rollNo]);
+      const full = ['كتان', 'LN', 'أحمر', 'R1', 'L-7'];
+      assert.deepEqual(await items(now.invoice.id), [full]);
+      assert.deepEqual(await items(priced), [full]);
+      const lines = await items((pricedBatch.invoice ?? pricedBatch).id);
+      assert.deepEqual(lines[0], full);
+      assert.deepEqual([lines[1][2], lines[1][4]], ['', 'L-7'], 'كل سطر من توبه');
+      assert.equal((await q('SELECT fabric_roll_id FROM sales_invoice_lines WHERE invoice_id=$1', [priced]))[0].fabric_roll_id, null, 'القراءة وحدها تغيّرت');
+      const src = (await call('GET', `/api/returns/source-invoice/sales/${priced}`)).data.lines[0];
+      assert.equal(src.colorName ?? src.color_name_ar ?? src.colorNameAr, 'أحمر');
+    });
+
     await app.close();
   } finally {
     setPoolOverrideForTests(null);

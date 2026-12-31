@@ -587,7 +587,7 @@ export function renderInvoiceStatementA4Html(opts: {
           </tr>
           ${hasReturnsFinancial ? `
           <tr>
-            <td class="fin-label">المرتجعات المعتمدة</td>
+            <td class="fin-label">${t('invoiceStatement.approvedReturns')}</td>
             <td class="fin-value num">−${formatAr(returnedShareAmount)} ${escapeHtml(currency)}</td>
           </tr>` : ''}
           ${hasAdvancePayment ? `
@@ -621,10 +621,10 @@ export function renderInvoiceStatementA4Html(opts: {
             <th>${t('invoiceStatement.colColorName')}</th>
             <th>${t('invoiceStatement.colMeter')}</th>
             <th>${kgHeader}</th>
-            <th>رقم التوب</th>
+            <th>${t('invoiceStatement.colRollSeq')}</th>
             <th>${t('invoiceStatement.colBarcodeNo')}</th>
             <th>${t('invoiceStatement.colLotNo')}</th>
-            ${hasNotes ? '<th>ملاحظات</th>' : ''}
+            ${hasNotes ? `<th>${t('invoiceStatement.colNotes')}</th>` : ''}
           </tr>
         </thead>
         <tbody>
@@ -648,7 +648,7 @@ export function renderInvoiceStatementA4Html(opts: {
               <th>${t('invoiceStatement.colColorsCount')}</th>
               <th>${t('invoiceStatement.colMeter')}</th>
               <th>${kgHeader}</th>
-              ${hideFinancialColumns ? '' : `<th>${hasKgLines ? 'السعر (للوحدة)' : t('invoiceStatement.colPricePerMeter')}</th><th>${AR_INVOICE_STATEMENT.total}</th>`}
+              ${hideFinancialColumns ? '' : `<th>${hasKgLines ? t('invoiceStatement.colPricePerUnit') : t('invoiceStatement.colPricePerMeter')}</th><th>${AR_INVOICE_STATEMENT.total}</th>`}
             </tr>
           </thead>
           <tbody>
@@ -861,7 +861,8 @@ export function renderInvoiceStatementA4Html(opts: {
       font-weight: 900;
       color: #b42318;
     }
-    .cut-original { display: block; font-size: 0.8em; font-weight: 400; color: #475569; white-space: nowrap; }
+    .cut-original { display: block; font-size: 0.8em; font-weight: 400; color: #475569; }
+    .cut-original bdi { white-space: nowrap; }
     .returned-note {
       display: block;
       font-size: 7.5px;
@@ -964,6 +965,8 @@ export function renderInvoiceStatementA4Html(opts: {
       text-align: right;
       margin-top: 0;
     }
+    /* النص التركي داخل صفحة RTL: علامات الترقيم تبقى مع سطرها */
+    .notes-title, .notes-line, .fin-label, .doc-footer-inline span { unicode-bidi: plaintext; }
     .notes-title {
       font-size: 12px;
       font-weight: 900;

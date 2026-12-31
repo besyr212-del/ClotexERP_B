@@ -7,7 +7,9 @@ import { planPieces, splitProportional } from './stockCutService.js';
 import { planInspectionResult } from './inspectionService.js';
 
 test('pure planning: remainder piece, proportional weights, inspection conservation', () => {
-  assert.deepEqual(planPieces(95, [50]), [50, 45]);
+  // الأول يبقى على التوب الأصلي: المتبقي إن وُجد، وإلا أول قطعة مكتوبة
+  assert.deepEqual(planPieces(16, [3]), [13, 3]);
+  assert.deepEqual(planPieces(95, [40, 53]), [2, 40, 53]);
   assert.deepEqual(planPieces(300, [150, 150]), [150, 150]);
   assert.throws(() => planPieces(95, [95]), /قطعتين/);
   assert.throws(() => planPieces(95, [60, 40]), /أكبر/);
@@ -61,8 +63,8 @@ test('stock cut + inspection cycle end-to-end (atomic, idempotent, hold, approva
     assert.equal(cut.lines.filter((l) => l.isOriginal).length, 3, 'الأصل يحتفظ بباركوده لإحدى القطع');
     const after = await totals();
     assert.equal(after.m - before.m, 0, 'إجمالي الأمتار ثابت'); assert.ok(Math.abs(after.kg - before.kg) < 0.002, 'الوزن ثابت'); assert.ok(Math.abs(after.val - before.val) < 0.01, 'قيمة المخزون ثابتة');
-    assert.equal((await q('SELECT length_m::float l FROM fabric_rolls WHERE id=$1', [r1]))[0].l, 50);
-    assert.equal((await q("SELECT count(*)::int n FROM fabric_rolls WHERE cut_from_roll_id=$1 AND status='AVAILABLE' AND length_m=45", [r1]))[0].n, 1);
+    assert.equal((await q('SELECT length_m::float l FROM fabric_rolls WHERE id=$1', [r1]))[0].l, 45, 'المتبقي على باركود الأصل');
+    assert.equal((await q("SELECT count(*)::int n FROM fabric_rolls WHERE cut_from_roll_id=$1 AND status='AVAILABLE' AND length_m=50", [r1]))[0].n, 1, 'المقصوص توب جديد');
     assert.equal((await q('SELECT count(*)::int n FROM sales_invoices'))[0].n, invBefore, 'لا فاتورة بيع');
     // إعادة المحاولة بنفس المفتاح: لا تنفيذ ثانٍ
     const again = await S.createStockCut(c, co, user, { requestKey: 'key-cut-0001', cuts: [{ rollId: r1, pieces: [10] }] });
@@ -84,8 +86,21 @@ test('stock cut + inspection cycle end-to-end (atomic, idempotent, hold, approva
     const kgCut = await S.createStockCut(c, co, user, { cuts: [{ rollId: rKg, pieces: [5] }] });
     const calcOf = async () => (await q('SELECT sum(calculated_weight_kg)::float s FROM fabric_rolls WHERE id = ANY($1::uuid[])', [kgCut.lines.map((l) => l.pieceRollId)]))[0].s;
     assert.equal(await calcOf(), 18);
+    assert.deepEqual(kgCut.lines.map((l) => [l.pieceBarcode === 'A005', l.isOriginal, l.lengthAfterM, l.weightAfterKg]), [[true, true, 15, 15], [false, false, 5, 5]]);
+    assert.deepEqual((await q('SELECT id, length_m::float l, actual_weight_kg::float a FROM fabric_rolls WHERE id = ANY($1::uuid[]) ORDER BY length_m', [kgCut.lines.map((l) => l.pieceRollId)])).map((r) => [r.id === rKg, r.l, r.a]), [[false, 5, 5], [true, 15, 15]]);
+    assert.deepEqual((await q("SELECT length_delta_m::float d, weight_delta_kg::float w FROM inventory_movements WHERE reference_id=$1 ORDER BY 1", [kgCut.dispatchId])).map((r) => [r.d, r.w]), [[-5, -5], [5, 5]], 'الحركتان بمقدار المقصوص');
     await S.voidStockCut(c, co, user, kgCut.dispatchId, 'خطأ تقسيم');
     assert.deepEqual((await q('SELECT length_m::float l, actual_weight_kg::float a, calculated_weight_kg::float w FROM fabric_rolls WHERE id=$1', [rKg]))[0], { l: 20, a: 20, w: 18 });
+
+    // قطعتان مع متبقٍ: الوزن يتبع كل قطعة. وقص كامل بلا متبقٍ: أول قطعة مكتوبة تبقى على الأصل
+    const shape = (x: { lines: Array<{ isOriginal: boolean; seq: number; lengthAfterM: number; weightAfterKg: number | null }> }) => x.lines.map((l) => [l.isOriginal, l.seq, l.lengthAfterM, l.weightAfterKg]);
+    const r6 = await mk('A006', 16, 1.6);
+    const two = await S.createStockCut(c, co, user, { cuts: [{ rollId: r6, pieces: [3, 5] }] });
+    assert.deepEqual(shape(two), [[true, 1, 8, 0.8], [false, 2, 3, 0.3], [false, 3, 5, 0.5]]);
+    await S.voidStockCut(c, co, user, two.dispatchId, 'خطأ تقسيم');
+    assert.deepEqual((await q('SELECT length_m::float l, actual_weight_kg::float a FROM fabric_rolls WHERE id=$1', [r6]))[0], { l: 16, a: 1.6 });
+    const full = await S.createStockCut(c, co, user, { cuts: [{ rollId: r6, pieces: [6, 10] }] });
+    assert.deepEqual(shape(full), [[true, 1, 6, 0.6], [false, 2, 10, 1]]);
 
     // ───── الفحص: إرسال ─────
     const a = await mk('B001', 100, 10), b = await mk('B002', 100, 10), g = await mk('B003', 60, 6), h = await mk('B004', 40, 4);

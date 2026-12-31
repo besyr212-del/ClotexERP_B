@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { availableMetersOnLine } from './returnInvoiceQtyHelpers.js';
-import { loadSalesInvoiceCutsMap } from './rollCutLinkHelper.js';
+import { loadSalesInvoiceCutsMap, saleLineSourceRollSql } from './rollCutLinkHelper.js';
 import { warehouseAllowed, type WarehouseScope } from './warehouseAccess.js';
 
 export type EligibleSalesInvoiceRow = {
@@ -400,7 +400,8 @@ export async function getSourceSalesInvoiceForReturn(
      FROM sales_invoice_lines sil
      LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
      LEFT JOIN fabric_items fi ON fi.id = COALESCE(sil.fabric_item_id, fr.item_id) AND fi.company_id = sil.company_id
-     LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
+     LEFT JOIN fabric_rolls src ON src.id = ${saleLineSourceRollSql('sil')} AND src.company_id = sil.company_id
+     LEFT JOIN fabric_colors fc ON fc.id = src.color_id
      WHERE sil.company_id=$1 AND sil.invoice_id=$2
      ORDER BY sil.line_no ASC`,
     [companyId, invoiceId],

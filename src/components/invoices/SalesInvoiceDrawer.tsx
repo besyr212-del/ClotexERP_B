@@ -109,7 +109,7 @@ export const SalesInvoiceDrawer = ({ invoiceId, initialMode, showMoney, canEdit,
               amounts={{ ...financialTotals, totalUsd: invoice.totalAmountUsd, paidUsd: invoice.paidAmountUsd, remainingUsd: invoice.remainingAmountUsd, exchangeRateToUsd: invoice.exchangeRateToUsd ?? 0 }}
             />
           )}
-          <StatementMaterials summary={summary} currency={currency} showAmounts={showMoney} />
+          <StatementMaterials summary={summary} currency={currency} showAmounts={showMoney} shownTotal={showMoney ? financialTotals?.total : undefined} />
           {invoice.notes?.trim() && <p className="whitespace-pre-line break-words rounded-xl border border-[#E5E3EB] p-3.5 text-sm text-[#242333]">{invoice.notes.trim()}</p>}
           {showRolls
             ? <StatementRolls groups={rowsByGroup} currency={currency} showAmounts={showMoney} noteOf={(line) => line.note ?? ''} cardsOnly />

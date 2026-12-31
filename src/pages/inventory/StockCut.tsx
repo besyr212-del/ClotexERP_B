@@ -36,7 +36,8 @@ const planOf = (roll: FabricRollDto, text: string) => {
   const pieces = parsePieces(text);
   const sum = r3(pieces.reduce((a, b) => a + b, 0));
   const rest = r3(available - sum);
-  const out = rest > 0.0005 ? [...pieces, rest] : pieces;
+  // الأول هو ما يبقى على التوب الأصلي بباركوده، والباقي توبات جديدة (نفس قاعدة الخادم)
+  const out = rest > 0.0005 ? [rest, ...pieces] : pieces;
   const error = tokensOf(text).length !== pieces.length ? 'err_bad' : !pieces.length ? 'err_empty' : sum > available + 0.0005 ? 'err_over' : out.length < 2 ? 'err_two' : '';
   return { unit, available, out, error };
 };
@@ -260,7 +261,7 @@ export default function StockCut() {
                   <label className="block min-w-0"><span className={entryLabelClass}>{t('pieces', { unit: units[plan.unit === 'kg' ? 1 : 0] })}</span>
                     <input dir="ltr" autoComplete="off" value={text} disabled={saving} placeholder="40 + 53" onChange={(e) => setPieces((cur) => ({ ...cur, [roll.id]: e.target.value }))} className={`${entryFieldClass(Boolean(text.trim() && plan.error))} text-lg font-bold`} />
                     <span className={`mt-1 block text-sm font-bold ${!text.trim() ? 'text-[#68657A]' : plan.error ? 'text-rose-700' : 'text-emerald-700'}`} data-testid="stock-cut-plan">
-                      {!text.trim() ? t('piecesHint') : plan.error ? t(plan.error) : <>{t('result')} {plan.out.map((q, j) => <span key={j}>{j > 0 && ' + '}<Qty value={q} unit={plan.unit} /></span>)}</>}
+                      {!text.trim() ? t('piecesHint') : plan.error ? t(plan.error) : <>{t('stays')} <Qty value={plan.out[0]} unit={plan.unit} /> · {t('newPieces')} {plan.out.slice(1).map((q, j) => <span key={j}>{j > 0 && ' + '}<Qty value={q} unit={plan.unit} /></span>)}</>}
                     </span>
                   </label>
                 </li>

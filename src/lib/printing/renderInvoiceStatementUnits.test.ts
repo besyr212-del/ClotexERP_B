@@ -31,6 +31,25 @@ test('invoice statement print: a mixed invoice keeps sold units and the price pe
   assert.doesNotMatch(kgOnly, /المباع:|0\.00 mt/);
 });
 
+test('C-023: the Turkish print has no Arabic labels (kg line, return, notes); a cut line shows the material name', async () => {
+  const { default: i18n } = await import('../../i18n/config');
+  const { mapSalesInvoiceDetailToInvoice } = await import('../invoiceDbMappers');
+  const invoice = mapSalesInvoiceDetailToInvoice({
+    header: { id: 'x', invoice_no: 'FB8', invoice_date: '2026-12-31', currency_code: 'EGP', total_amount: 500, subtotal: 500 },
+    lines: [{ id: 'a', unit: 'kg', quantity: 5, unit_price: 100, line_total: 500, returned_quantity: 5, description: 'قص توب', roll_item_name: 'Keten', roll_color_name: 'Yesil', roll_lot_no: 'L-7', cut_barcode: '0000031', cut_original_barcode: '0000025', metadata: { note: 'abc' } }],
+  });
+  await i18n.changeLanguage('tr');
+  try {
+    const text = renderInvoiceStatementA4Html({ partyName: 'Ali', invoice }).replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, ' ');
+    assert.deepEqual(text.match(/[\u0600-\u06FF]+/g), null);
+    assert.match(text, /Keten[\s\S]*Yesil[\s\S]*L-7/);
+    assert.match(text, /Onaylanan iadeler/);
+  } finally {
+    await i18n.changeLanguage('ar');
+  }
+  assert.match(renderInvoiceStatementA4Html({ partyName: 'Ali', invoice }), /رقم التوب[\s\S]*السعر \(للوحدة\)[\s\S]*المرتجعات المعتمدة/);
+});
+
 test('C-013: cut line prints the sold piece barcode with the original roll under it; ordinary lines are unchanged', async () => {
   const { mapSalesInvoiceDetailToInvoice } = await import('../invoiceDbMappers');
   const line = (over: Record<string, unknown>) => ({ id: 'l', fabric_roll_id: 'r', unit: 'meter', quantity: 10, unit_price: 2, line_total: 20, description: 'كتان', metadata: {}, roll_barcode: '0000025', ...over });

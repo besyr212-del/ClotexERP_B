@@ -575,5 +575,9 @@
   "duesReport.of": "/",
   "smartPartySearch.clear": "Seçimi temizle",
   "smartPartySearch.searching": "Aranıyor…",
-  "smartPartySearch.more": "Daha fazla göster"
+  "smartPartySearch.more": "Daha fazla göster",
+  "invoiceStatement.approvedReturns": "Onaylanan iadeler",
+  "invoiceStatement.colRollSeq": "Top No",
+  "invoiceStatement.colNotes": "Not",
+  "invoiceStatement.colPricePerUnit": "Birim fiyat"
 }
