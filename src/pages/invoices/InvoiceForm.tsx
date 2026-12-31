@@ -166,6 +166,7 @@ interface InvoiceFormItem {
   orderReferencePrice?: number;
   /** لون السطر كما فُتحت الفاتورة: يعرف الخادم منه إن غيّره المستخدم. */
   shownColor?: { name: string; code: string };
+  savedLineId?: string;
 }
 
 interface StagedRollItemPayload {
@@ -2895,6 +2896,7 @@ export const InvoiceForm = () => {
         lineTax: 0,
         lineTotal: lineRound2(quantity * unitPrice),
         customerOrderLineId: item.customerOrderLineId || null,
+        ...(!isSales && item.savedLineId ? { lineId: item.savedLineId } : {}),
         metadata: {
           materialName: item.materialName,
           fabricName: item.materialName,

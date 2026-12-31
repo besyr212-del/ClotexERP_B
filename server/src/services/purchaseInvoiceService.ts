@@ -20,6 +20,7 @@ import { invoiceLineSchema, paymentStatuses, quantityToMeters, resolveInvoiceRat
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { calcWeight, generateBarcode, archiveFabricRollBarcode, barcodeSaveBlocker } from '../utils/rollHelpers.js';
 import { yarnBarcode } from './yarnDomainService.js';
+import { scanDynamicFkRefs } from './rollBulkStatusService.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import {
   matchPurchaseLineAgainstProcessingDispatches,
@@ -439,6 +440,8 @@ const purchaseLineSchema = invoiceLineSchema.extend({
   materialKind: z.enum(['FABRIC', 'YARN', 'OTHER']).optional().nullable(),
   /** البند المرجعي من كتالوج المشتريات. */
   catalogItemId: z.string().uuid().optional().nullable(),
+  /** السطر المحفوظ الذي يقابله (تعديل فاتورة مؤكدة): سطور بلا توب تُعدَّل في مكانها. */
+  lineId: z.string().uuid().optional().nullable(),
 });
 type PurchaseLine = z.infer<typeof purchaseLineSchema>;
 
@@ -1454,6 +1457,82 @@ async function receiveOtherLineIntoOperatingStock(
   return true;
 }
 
+/** دفعة خيط من سطر شراء بالكيلو: دفعة بباركود جديد، وربطها بالسطر، وحركة استلام. */
+async function createYarnLotForPurchaseLine(
+  client: PoolClient, companyId: string, userId: string | null,
+  inv: Record<string, unknown>, ln: Record<string, unknown>, warehouseId: string, recordMovement: boolean,
+): Promise<void> {
+  const meta = ((ln.metadata as Record<string, unknown> | null) || {}) as Record<string, unknown>;
+  const materialName = cleanText(meta.materialName ?? meta.fabricName ?? ln.description);
+  const designCode = cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode);
+  const weightKg = Math.max(0, Number(ln.quantity ?? 0) || 0);
+  // الباركود أولاً: قفله يسبق إنشاء الخامة، فلا تنتظر فاتورتان متزامنتان بعضهما بالعكس
+  const barcode = await yarnBarcode(client, companyId);
+  const itemId = await findOrCreateYarnItem(client, companyId, materialName, designCode);
+  const lotId = (await client.query<{ id: string }>(
+    `INSERT INTO yarn_lots
+       (company_id, barcode, item_id, supplier_id, warehouse_id, weight_kg, unit_cost,
+        currency_code, purchase_invoice_id, purchase_invoice_line_id, notes, created_by_user_id, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'AVAILABLE')
+     RETURNING id`,
+    [companyId, barcode, itemId, inv.supplier_id ?? null, warehouseId, weightKg, Number(ln.unit_cost ?? 0) || null,
+      String(inv.currency_code || 'USD'), inv.id, ln.id, cleanText(meta.note ?? ln.description) || null, userId],
+  )).rows[0].id;
+  await client.query(
+    `UPDATE purchase_invoice_lines SET yarn_lot_id=$3, fabric_item_id=$4, warehouse_id=$5 WHERE id=$1 AND company_id=$2`,
+    [ln.id, companyId, lotId, itemId, warehouseId],
+  );
+  if (recordMovement) await yarnPurchaseMovement(client, companyId, userId, lotId, 'PURCHASE_RECEIPT', weightKg, warehouseId, inv.id, `استلام خيط مرتبط بفاتورة شراء ${String(inv.invoice_no)}`);
+}
+
+async function yarnPurchaseMovement(
+  client: PoolClient, companyId: string, userId: string | null, lotId: string,
+  type: 'PURCHASE_RECEIPT' | 'ADJUST' | 'PURCHASE_VOID', deltaKg: number, warehouseId: string, invoiceId: unknown, notes: string,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO yarn_lot_movements (company_id, yarn_lot_id, movement_type, weight_delta_kg, from_warehouse_id, to_warehouse_id, reference_type, reference_id, notes, created_by_user_id)
+     VALUES ($1,$2,$3,$4,$5,$6,'PURCHASE_INVOICE',$7,$8,$9)`,
+    [companyId, lotId, type, deltaKg, type === 'PURCHASE_RECEIPT' ? null : warehouseId, type === 'PURCHASE_VOID' ? null : warehouseId, invoiceId, notes, userId],
+  );
+}
+
+type PurchasedYarnLot = { id: string; barcode: string; status: string; weight_kg: string; warehouse_id: string; item_id: string; unit_cost: string | null; currency_code: string; line_id: string; line_qty: string };
+
+/** دفعات الخيط التي أنشأها اعتماد الفاتورة، مقفلة حتى نهاية المعاملة. */
+async function lockPurchasedYarnLots(client: PoolClient, companyId: string, invoiceId: string): Promise<PurchasedYarnLot[]> {
+  return (await client.query<PurchasedYarnLot>(
+    `SELECT yl.id, yl.barcode, yl.status, yl.weight_kg::text, yl.warehouse_id, yl.item_id, yl.unit_cost::text, yl.currency_code, pil.id AS line_id, pil.quantity::text AS line_qty
+       FROM purchase_invoice_lines pil
+       JOIN yarn_lots yl ON yl.id = pil.yarn_lot_id AND yl.company_id = pil.company_id
+      WHERE pil.invoice_id=$1 AND pil.company_id=$2 AND yl.purchase_invoice_line_id = pil.id
+      ORDER BY yl.id FOR UPDATE OF yl`,
+    [invoiceId, companyId],
+  )).rows;
+}
+
+/** دفعة بقيت كما اشتُريت: متاحة، بوزن سطرها، وبلا أي حركة أو ارتباط غير هذه الفاتورة. */
+async function yarnLotStockBlocks(client: PoolClient, companyId: string, invoiceId: string): Promise<PurchaseInvoiceStockBlock[]> {
+  const lots = await lockPurchasedYarnLots(client, companyId, invoiceId);
+  if (!lots.length) return [];
+  const ids = lots.map((l) => l.id);
+  const moved = new Set((await client.query<{ yarn_lot_id: string }>(
+    `SELECT DISTINCT yarn_lot_id FROM yarn_lot_movements
+      WHERE company_id=$1 AND yarn_lot_id = ANY($2::uuid[]) AND NOT (COALESCE(reference_type,'')='PURCHASE_INVOICE' AND reference_id=$3)`,
+    [companyId, ids, invoiceId])).rows.map((r) => r.yarn_lot_id));
+  const refs = await scanDynamicFkRefs(client, ids, new Set(['yarn_lot_movements', 'purchase_invoice_lines']), 'yarn_lots');
+  return lots
+    .filter((l) => l.status !== 'AVAILABLE' || moved.has(l.id) || refs.has(l.id) || Math.abs(Number(l.weight_kg) - Number(l.line_qty)) > 0.0005)
+    .map((l) => ({ rollId: '', barcode: l.barcode, reason: 'دفعة خيط صُرف منها أو بيعت أو نُقلت أو عُدّل وزنها' }));
+}
+
+/** إخراج دفعة خيط من المخزون بحركة عكسية؛ لا تُحذف الدفعة ولا حركاتها. */
+async function removePurchasedYarnLot(client: PoolClient, companyId: string, userId: string | null, invoiceId: string, lot: PurchasedYarnLot, notes: string): Promise<void> {
+  await client.query(
+    `UPDATE yarn_lots SET weight_kg=0, status='INACTIVE', purchase_invoice_id=NULL, purchase_invoice_line_id=NULL, updated_at=now() WHERE id=$1 AND company_id=$2`,
+    [lot.id, companyId]);
+  await yarnPurchaseMovement(client, companyId, userId, lot.id, 'PURCHASE_VOID', -Number(lot.weight_kg), lot.warehouse_id, invoiceId, notes);
+}
+
 export async function confirmPurchaseInvoice(
   client: PoolClient,
   companyId: string,
@@ -1503,63 +1582,8 @@ export async function confirmPurchaseInvoice(
       : targetWarehouseId;
 
     if (String(ln.unit || '').toLowerCase() === 'kg' && ln.material_kind !== 'FABRIC') {
-      let lotId = ln.yarn_lot_id as string | null;
-      if (!lotId) {
-        const meta = ((ln.metadata as Record<string, unknown> | null) || {}) as Record<string, unknown>;
-        const materialName = cleanText(meta.materialName ?? meta.fabricName ?? ln.description);
-        const designCode = cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode);
-        const weightKg = Math.max(0, Number(ln.quantity ?? 0) || 0);
-        // الباركود أولاً: قفله يسبق إنشاء الخامة، فلا تنتظر فاتورتان متزامنتان بعضهما بالعكس
-        const barcode = await yarnBarcode(client, companyId);
-        const itemId = await findOrCreateYarnItem(client, companyId, materialName, designCode);
-
-        const lotIns = await client.query<{ id: string }>(
-          `INSERT INTO yarn_lots
-             (company_id, barcode, item_id, supplier_id, warehouse_id, weight_kg, unit_cost,
-              currency_code, purchase_invoice_id, purchase_invoice_line_id, notes, created_by_user_id, status)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'AVAILABLE')
-           RETURNING id`,
-          [
-            companyId,
-            barcode,
-            itemId,
-            inv.supplier_id ?? null,
-            lineWarehouseId,
-            weightKg,
-            Number(ln.unit_cost ?? 0) || null,
-            String(inv.currency_code || 'USD'),
-            invoiceId,
-            ln.id,
-            cleanText(meta.note ?? ln.description) || null,
-            userId,
-          ],
-        );
-        lotId = lotIns.rows[0].id;
-
-        await client.query(
-          `UPDATE purchase_invoice_lines
-           SET yarn_lot_id=$3, fabric_item_id=$4, warehouse_id=$5
-           WHERE id=$1 AND company_id=$2`,
-          [ln.id, companyId, lotId, itemId, lineWarehouseId],
-        );
-
-        if (!opts.skipStockMovement) {
-          await client.query(
-            `INSERT INTO yarn_lot_movements
-               (company_id, yarn_lot_id, movement_type, weight_delta_kg, to_warehouse_id,
-                reference_type, reference_id, notes, created_by_user_id)
-             VALUES ($1,$2,'PURCHASE_RECEIPT',$3,$4,'PURCHASE_INVOICE',$5,$6,$7)`,
-            [
-              companyId,
-              lotId,
-              weightKg,
-              lineWarehouseId,
-              invoiceId,
-              `استلام خيط مرتبط بفاتورة شراء ${String(inv.invoice_no)}`,
-              userId,
-            ],
-          );
-        }
+      if (!ln.yarn_lot_id) {
+        await createYarnLotForPurchaseLine(client, companyId, userId, inv, ln, lineWarehouseId, !opts.skipStockMovement);
       }
       continue;
     }
@@ -2221,6 +2245,121 @@ export async function getPurchaseInvoiceEditEligibility(
   return { editable: stock.ok, documentStatus, blocks: stock.blocks };
 }
 
+type StoredPurchaseLine = SavedPurchaseLine & { yarn_lot_id: string | null; material_kind: string | null; catalog_item_id: string | null; quantity: string; fabric_roll_id: string | null };
+
+/** سطر لا يقابله توب قماش: خيط بالكيلو، مادة تشغيلية، طرد/قطعة، أو أي سطر في فاتورة يستلمها المخزن. */
+function purchaseLineHasNoRoll(ln: { unit?: string | null; materialKind?: string | null; commodityType?: string | null; catalogItemId?: string | null }, viaWarehouse: boolean): boolean {
+  const unit = String(ln.unit ?? '').toLowerCase();
+  return viaWarehouse || ['package', 'piece'].includes(unit) || (ln.materialKind === 'OTHER' && !!ln.catalogItemId)
+    || (unit === 'kg' && ln.materialKind !== 'FABRIC' && (ln.materialKind === 'YARN' || ln.commodityType !== 'FABRIC'));
+}
+
+/**
+ * يقابل سطور الحفظ بالسطور المحفوظة التي لا توب لها: برقم السطر، أو بدفعة الخيط، وإلا بالسطر الوحيد ذي الوصف نفسه.
+ * السطر المقابل يبقى بنوعه ووحدته وبنده المرجعي (شاشة التعديل لا تعرضها).
+ */
+function matchLinesWithoutRoll(saved: StoredPurchaseLine[], lines: PurchaseLine[], viaWarehouse: boolean) {
+  const free = new Map(saved.filter((l) => !l.fabric_roll_id && (l.yarn_lot_id
+    || purchaseLineHasNoRoll({ unit: l.unit, materialKind: l.material_kind, catalogItemId: l.catalog_item_id }, viaWarehouse))).map((l) => [l.id, l]));
+  const withoutRoll = new Set(free.keys());
+  const byIndex = new Map<number, StoredPurchaseLine>();
+  const take = (index: number, hit: StoredPurchaseLine | undefined) => { if (hit) { byIndex.set(index, hit); free.delete(hit.id); } };
+  lines.forEach((ln, i) => {
+    const refs = [ln.yarnLotId, ln.fabricRollId, metaOf(ln.metadata).internalRollId].filter(Boolean);
+    take(i, (ln.lineId ? free.get(ln.lineId) : undefined) ?? [...free.values()].find((l) => l.yarn_lot_id && refs.includes(l.yarn_lot_id)));
+  });
+  const name = (l: { metadata?: unknown; description?: string | null }) => cleanText(metaOf(l.metadata).materialName ?? metaOf(l.metadata).fabricName ?? l.description).toLowerCase();
+  lines.forEach((ln, i) => {
+    if (byIndex.has(i) || ln.fabricRollId || ln.lineId) return;
+    const same = [...free.values()].filter((l) => name(l) === name(ln));
+    if (same.length === 1) take(i, same[0]);
+  });
+  return { byIndex, withoutRoll };
+}
+
+async function receivedQuantityOf(client: PoolClient, companyId: string, lineId: string): Promise<number> {
+  return Number((await client.query<{ n: string }>(
+    `SELECT COALESCE(SUM(l.quantity_in_invoice_unit),0)::text AS n FROM purchase_receipt_lines l JOIN purchase_receipts r ON r.id=l.receipt_id AND r.company_id=l.company_id
+      WHERE l.company_id=$1 AND l.invoice_line_id=$2 AND r.status='RECEIVED'`, [companyId, lineId])).rows[0].n);
+}
+
+async function assertLineNotReceived(client: PoolClient, companyId: string, lineId: string, description: string): Promise<void> {
+  const any = await client.query('SELECT 1 FROM purchase_receipt_lines WHERE company_id=$1 AND invoice_line_id=$2 LIMIT 1', [companyId, lineId]);
+  if (any.rows.length) throw Object.assign(new Error(`لا يُحذف البند «${description}» من فاتورة مؤكدة لأنه مستلَم في المخزن`), { code: 'INVALID_STOCK' });
+}
+
+/** حفظ سطر بلا توب في فاتورة مؤكدة: السطر نفسه يُعدَّل، وفرق الكمية يدخل المخزون الذي يخصه بحركة. سطر جديد يُستلم كما عند الاعتماد. */
+async function saveLineWithoutRoll(
+  client: PoolClient, companyId: string, userId: string | null, inv: Record<string, unknown>, ln: PurchaseLine, lineNo: number, rate: number,
+  saved: StoredPurchaseLine | null, yarnLots: Map<string, PurchasedYarnLot>, warehouseId: string, autoReceipt: { id: string | null; no: string | null },
+): Promise<void> {
+  const usd = ln as { unitPriceUsd?: number; lineDiscountUsd?: number; lineTaxUsd?: number; lineTotalUsd?: number };
+  const quantity = Number(ln.quantity);
+  const amounts = [ln.description ?? '', quantity, ln.unitPrice, ln.lineDiscount ?? 0, ln.lineTax ?? 0, ln.lineTotal,
+    usd.unitPriceUsd ?? computeUsd4(ln.unitPrice, rate), usd.lineDiscountUsd ?? computeUsd(ln.lineDiscount, rate), usd.lineTaxUsd ?? computeUsd(ln.lineTax, rate),
+    (rate > 0 ? usd.lineTotalUsd : 0) ?? computeUsd(ln.lineTotal, rate)];
+  if (!saved) {
+    const kind = ln.materialKind ?? (ln.unit === 'kg' && ln.commodityType === 'FABRIC' ? 'FABRIC' : null);
+    const row = (await client.query(
+      `INSERT INTO purchase_invoice_lines (company_id, invoice_id, line_no, description, quantity, unit_cost, line_discount, line_tax, line_total,
+         unit_cost_usd, line_discount_usd, line_tax_usd, line_total_usd, unit, metadata, material_kind, catalog_item_id, warehouse_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18) RETURNING *`,
+      [companyId, inv.id, lineNo, ...amounts, ln.unit, JSON.stringify(ln.metadata ?? {}), kind, ln.catalogItemId ?? null, warehouseId || null])).rows[0];
+    if (inv.receive_via_warehouse || await receiveOtherLineIntoOperatingStock(client, companyId, userId, inv, row, autoReceipt)) return;
+    if (ln.unit === 'kg') await createYarnLotForPurchaseLine(client, companyId, userId, inv, row, warehouseId, true);
+    return;
+  }
+
+  const bad = (m: string, code = 'INVALID_STOCK'): never => { throw Object.assign(new Error(m), { code }); };
+  const label = String(saved.description ?? '');
+  const lot = saved.yarn_lot_id ? yarnLots.get(saved.yarn_lot_id) : undefined;
+  if (lot && ln.unit !== 'kg') bad(`بند الخيط «${label}» يبقى بالكيلو`, 'VALIDATION');
+  if (!(quantity > 0)) bad(`كمية البند «${label}» يجب أن تكون أكبر من صفر`, 'VALIDATION');
+  // النص المرجعي والمستودع التشغيلي محفوظان على السطر ولا تعرضهما شاشة التعديل
+  const meta = { ...metaOf(saved.metadata), ...metaOf(ln.metadata) };
+  await client.query(
+    `UPDATE purchase_invoice_lines SET line_no=$3, description=$4, quantity=$5, unit_cost=$6, line_discount=$7, line_tax=$8, line_total=$9,
+       unit_cost_usd=$10, line_discount_usd=$11, line_tax_usd=$12, line_total_usd=$13, metadata=$14::jsonb WHERE id=$1 AND company_id=$2`,
+    [saved.id, companyId, lineNo, ...amounts, JSON.stringify(meta)]);
+
+  if (lot) {
+    const before = Number(lot.weight_kg), delta = Math.round((quantity - before) * 1000) / 1000;
+    const oldName = cleanText(metaOf(saved.metadata).materialName ?? metaOf(saved.metadata).fabricName ?? saved.description);
+    const newName = cleanText(metaOf(ln.metadata).materialName ?? metaOf(ln.metadata).fabricName ?? ln.description);
+    const itemId = newName === oldName ? lot.item_id : await findOrCreateYarnItem(client, companyId, newName, cleanText(metaOf(ln.metadata).designCode));
+    await client.query(
+      `UPDATE yarn_lots SET weight_kg=$3, unit_cost=$4, currency_code=$5, supplier_id=$6, item_id=$7, updated_at=now() WHERE id=$1 AND company_id=$2`,
+      [lot.id, companyId, quantity, Number(ln.unitPrice) || null, inv.currency_code, inv.supplier_id ?? null, itemId]);
+    if (itemId !== lot.item_id) await client.query('UPDATE purchase_invoice_lines SET fabric_item_id=$3 WHERE id=$1 AND company_id=$2', [saved.id, companyId, itemId]);
+    if (delta !== 0) await yarnPurchaseMovement(client, companyId, userId, lot.id, 'ADJUST', delta, lot.warehouse_id, inv.id, `تعديل فاتورة شراء ${String(inv.invoice_no)}`);
+    return;
+  }
+
+  const delta = Math.round((quantity - Number(saved.quantity)) * 1000) / 1000;
+  if (delta === 0) return;
+  const received = await receivedQuantityOf(client, companyId, saved.id);
+  if (received <= 0) return;
+  const auto = (await client.query<{ id: string; receipt_id: string; operating_warehouse_id: string; unit: string }>(
+    `SELECT l.id, l.receipt_id, l.operating_warehouse_id, l.unit FROM purchase_receipt_lines l JOIN purchase_receipts r ON r.id=l.receipt_id AND r.company_id=l.company_id
+      WHERE l.company_id=$1 AND l.invoice_line_id=$2 AND r.status='RECEIVED' AND l.operating_warehouse_id IS NOT NULL AND l.details->>'auto'='true' FOR UPDATE OF l`,
+    [companyId, saved.id])).rows;
+  // استلام يدوي من المخزن: الكمية المستلمة حقيقة مخزنية، والفاتورة لا تنزل تحتها
+  if (auto.length !== 1 || Math.abs(received - Number(saved.quantity)) > 0.0005) {
+    if (quantity + 0.0005 < received) bad(`كمية البند «${label}» أقل من المستلَم فعلاً (${received})`);
+    return;
+  }
+  const rec = auto[0];
+  const upd = await client.query(
+    `UPDATE operating_stock SET quantity = quantity + $3::numeric, updated_at = now() WHERE warehouse_id=$1 AND catalog_item_id=$2 AND quantity + $3::numeric >= 0 RETURNING quantity`,
+    [rec.operating_warehouse_id, saved.catalog_item_id, delta]);
+  if (!upd.rows.length) bad(`لا يمكن إنقاص البند «${label}»: صُرف من المستودع التشغيلي أكثر من المتبقي`);
+  await client.query('UPDATE purchase_receipt_lines SET quantity=$3, quantity_in_invoice_unit=$3 WHERE id=$1 AND company_id=$2', [rec.id, companyId, quantity]);
+  await client.query(
+    `INSERT INTO operating_stock_movements (company_id, warehouse_id, catalog_item_id, movement_type, quantity, unit, receipt_id, notes, created_by_user_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    [companyId, rec.operating_warehouse_id, saved.catalog_item_id, delta > 0 ? 'RECEIPT' : 'OTHER_OUT', Math.abs(delta), rec.unit, rec.receipt_id, `تعديل فاتورة شراء ${String(inv.invoice_no)}`, userId]);
+}
+
 export async function updatePurchaseInvoiceConfirmed(
   client: PoolClient,
   companyId: string,
@@ -2289,8 +2428,8 @@ export async function updatePurchaseInvoiceConfirmed(
   );
   const invoiceNo = String(inv.invoice_no);
 
-  const oldLines = await client.query<SavedPurchaseLine & { fabric_roll_id: string | null }>(
-    `SELECT id, fabric_roll_id, unit, unit_cost::text, metadata, description FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2`,
+  const oldLines = await client.query<SavedPurchaseLine & { fabric_roll_id: string | null; yarn_lot_id: string | null; material_kind: string | null; catalog_item_id: string | null; quantity: string }>(
+    `SELECT id, fabric_roll_id, yarn_lot_id, material_kind, catalog_item_id, quantity::text, unit, unit_cost::text, metadata, description FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2`,
     [invoiceId, companyId],
   );
   const oldRollIds = new Set(
@@ -2299,6 +2438,17 @@ export async function updatePurchaseInvoiceConfirmed(
   const oldLineByRoll = new Map(oldLines.rows.map((r) => [r.fabric_roll_id, r]));
 
   const linesToSave = preparePurchaseInvoiceLines(d.lines, nextDiscount, nextSubtotal, nextTax, nextTotal);
+  // سطور بلا توب (خيط، مواد تشغيلية، طرد/قطعة، أو فاتورة يستلمها المخزن): تُعدَّل في مكانها ولا يُنشأ لها توب قماش
+  const yarnLots = new Map((await lockPurchasedYarnLots(client, companyId, invoiceId)).map((l) => [l.id, l]));
+  const matched = matchLinesWithoutRoll(oldLines.rows, linesToSave, inv.receive_via_warehouse === true);
+  for (const old of oldLines.rows) {
+    if (matched.withoutRoll.has(old.id) && ![...matched.byIndex.values()].includes(old)) {
+      const lot = old.yarn_lot_id ? yarnLots.get(old.yarn_lot_id) : undefined;
+      if (lot) await removePurchasedYarnLot(client, companyId, userId, invoiceId, lot, `إزالة خيط من فاتورة شراء ${invoiceNo} (تعديل)`);
+      else await assertLineNotReceived(client, companyId, old.id, String(old.description ?? ''));
+    }
+  }
+
   const newRollIds = new Set(
     linesToSave
       .map((ln) => ln.fabricRollId)
@@ -2319,8 +2469,13 @@ export async function updatePurchaseInvoiceConfirmed(
     }
   }
 
-  const rollIdsForLines: string[] = [];
-  for (const ln of linesToSave) {
+  const rollIdsForLines: Array<string | null> = [];
+  for (const [index, ln] of linesToSave.entries()) {
+    if (matched.byIndex.has(index) || (!ln.fabricRollId && purchaseLineHasNoRoll(ln, inv.receive_via_warehouse === true))) {
+      ln.metadata = lineMetaToStore(metaOf(ln.metadata), undefined);
+      rollIdsForLines.push(null);
+      continue;
+    }
     const existingRollId = ln.fabricRollId ?? null;
     if (existingRollId && oldRollIds.has(existingRollId)) {
       ln.metadata = await syncExistingPurchaseRoll(client, companyId, userId, invoiceId, invoiceNo, inv, existingRollId, ln, targetWarehouseId, oldLineByRoll.get(existingRollId), nextCurrency);
@@ -2403,12 +2558,19 @@ export async function updatePurchaseInvoiceConfirmed(
   );
 
   const releasedMatches = await releasePurchaseInvoiceMatches(client, companyId, invoiceId);
-  await client.query(`DELETE FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2`, [invoiceId, companyId]);
+  await client.query(`DELETE FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2 AND NOT (id = ANY($3::uuid[]))`,
+    [invoiceId, companyId, [...matched.byIndex.values()].map((l) => l.id)]);
 
+  const nextInv = { ...inv, supplier_id: d.supplierId ?? inv.supplier_id, currency_code: nextCurrency };
+  const autoReceipt: { id: string | null; no: string | null } = { id: null, no: null };
   let i = 0;
   for (const ln of linesToSave) {
     i++;
     const rollId = rollIdsForLines[i - 1];
+    if (rollId === null) {
+      await saveLineWithoutRoll(client, companyId, userId, nextInv, ln, i, nextRate, matched.byIndex.get(i - 1) ?? null, yarnLots, targetWarehouseId, autoReceipt);
+      continue;
+    }
     const unitCostUsd = (ln as { unitPriceUsd?: number }).unitPriceUsd ?? computeUsd4(ln.unitPrice, nextRate);
     const lineDiscountUsd = (ln as { lineDiscountUsd?: number }).lineDiscountUsd ?? computeUsd(ln.lineDiscount, nextRate);
     const lineTaxUsd = (ln as { lineTaxUsd?: number }).lineTaxUsd ?? computeUsd(ln.lineTax, nextRate);
@@ -2547,6 +2709,7 @@ export async function checkPurchaseInvoiceStockEditable(
     }
   }
 
+  blocks.push(...await yarnLotStockBlocks(client, companyId, invoiceId));
   return { ok: blocks.length === 0, blocks };
 }
 
@@ -2621,6 +2784,10 @@ export async function voidPurchaseInvoice(
       invoiceNo,
       `إلغاء فاتورة شراء ${invoiceNo}`,
     );
+  }
+
+  for (const lot of await lockPurchasedYarnLots(client, companyId, invoiceId)) {
+    await removePurchasedYarnLot(client, companyId, userId, invoiceId, lot, `إلغاء فاتورة شراء ${invoiceNo}`);
   }
 
   await client.query(

@@ -233,6 +233,12 @@ const ERROR_TEXTS: Record<string, string> = {
   'لا يجوز تغيير طبيعة حساب عليه حركات محاسبية': 'Hareketi olan hesabın niteliği değiştirilemez',
 };
 const ERROR_PATTERNS: Array<[RegExp, string]> = [
+  [/^لا يمكن (?:إلغاء|تعديل) الفاتورة — خامات مرتبطة ببيع أو حركة \((\S+): دفعة خيط صُرف منها أو بيعت أو نُقلت أو عُدّل وزنها\)$/, 'Faturada değişiklik yapılamaz — $1 iplik partisi kullanılmış, satılmış, transfer edilmiş veya ağırlığı değişmiş'],
+  [/^بند الخيط «(.+)» يبقى بالكيلو$/, '«$1» iplik kalemi kilogram olarak kalmalı'],
+  [/^كمية البند «(.+)» يجب أن تكون أكبر من صفر$/, '«$1» kaleminin miktarı sıfırdan büyük olmalı'],
+  [/^كمية البند «(.+)» أقل من المستلَم فعلاً \((.+)\)$/, '«$1» kaleminin miktarı teslim alınandan ($2) az olamaz'],
+  [/^لا يمكن إنقاص البند «(.+)»: صُرف من المستودع التشغيلي أكثر من المتبقي$/, '«$1» kalemi azaltılamaz: malzeme deposundan çıkışı yapılmış'],
+  [/^لا يُحذف البند «(.+)» من فاتورة مؤكدة لأنه مستلَم في المخزن$/, '«$1» kalemi depoda teslim alındığı için onaylı faturadan silinemez'],
   [/^تعارض تصنيف: اللون «(.+?)» مستخدم ضمن هذه الخامة بلا كود تجاري، والوارد يحمل الكود «(.+?)».*$/s, 'Sınıflandırma çakışması: «$1» rengi bu kumaşta ticari kodsuz kullanılıyor, girilen ise «$2» kodunu taşıyor. Yeni renk oluşturmak yerine kodu, renk sınıflandırma ekranından mevcut renge bağlayın'],
   [/^تعارض تصنيف: اللون «(.+?)» مستخدم ضمن هذه الخامة بلا كود تجاري؛ اربط الكود «(.+?)».*$/s, 'Sınıflandırma çakışması: «$1» rengi bu kumaşta ticari kodsuz kullanılıyor. Yeni renk oluşturmak yerine «$2» kodunu renk sınıflandırma ekranından bu renge bağlayın'],
   [/^تعارض تصنيف: اللون «(.+?)» مستخدم ضمن هذه الخامة بكود «(.+?)» — الكود «(.+?)».*$/s, 'Sınıflandırma çakışması: «$1» rengi bu kumaşta «$2» koduyla kullanılıyor — «$3» kodu, her rengin tek kodu olması kuralına uymuyor'],

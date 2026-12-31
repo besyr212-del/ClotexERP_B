@@ -167,6 +167,8 @@ export type InvoiceFormLineDraft = {
   customerOrderLineId?: string;
   orderReferencePrice?:number;
   shownColor: { name: string; code: string };
+  /** رقم السطر المحفوظ: يعيده الحفظ كي تُعدَّل سطور الخيط والمواد في مكانها. */
+  savedLineId?: string;
 };
 
 export function buildInvoiceFormLineDraftsFromDbLines(lines: Record<string, unknown>[]): InvoiceFormLineDraft[] {
@@ -193,6 +195,7 @@ export function buildInvoiceFormLineDraftsFromDbLines(lines: Record<string, unkn
       colorCode,
       colorName,
       shownColor: { name: colorName, code: colorCode },
+      savedLineId: l.id != null ? String(l.id) : undefined,
       length: lengthM > 0 ? String(lengthM) : '',
       widthCm: optionalNumFromDb(meta.widthCm ?? l.roll_width_cm) != null ? String(meta.widthCm ?? l.roll_width_cm) : '',
       gsm: optionalNumFromDb(meta.gsm ?? l.roll_gsm) != null ? String(meta.gsm ?? l.roll_gsm) : '',

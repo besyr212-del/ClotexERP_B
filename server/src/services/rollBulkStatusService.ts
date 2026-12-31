@@ -181,6 +181,8 @@ export async function scanDynamicFkRefs(
   db: Db,
   rollIds: string[],
   ignoreTables: ReadonlySet<string> = new Set(),
+  /** الجدول المرجوع إليه: الأتواب افتراضياً، أو دفعات الخيط. */
+  target: 'fabric_rolls' | 'yarn_lots' = 'fabric_rolls',
 ): Promise<Map<string, Set<string>>> {
   const refsByRoll = new Map<string, Set<string>>();
   if (!rollIds.length) return refsByRoll;
@@ -198,8 +200,10 @@ export async function scanDynamicFkRefs(
       WHERE con.contype = 'f'
         AND n.nspname = current_schema()
         AND rn.nspname = current_schema()
-        AND rc.relname = 'fabric_rolls'
+        AND rc.relname = $1
+        AND a.attname <> 'company_id'
       ORDER BY c.relname, a.attname`,
+    [target],
   );
 
   for (const fk of fkColsQ.rows) {
