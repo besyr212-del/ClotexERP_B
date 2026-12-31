@@ -4,7 +4,7 @@ import { updateInvoiceLineNotes } from '../services/invoiceLineNotesService.js';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest, canPrice, requireEditOrGrant } from '../middleware/auth.js';
 import { invoiceBodyScopeGuard, invoiceParamScopeGuard } from '../middleware/warehouseScopeGuard.js';
-import { listPricingQueue, maskMoneyRow, unpricedInvoiceBody } from '../services/pricingQueueService.js';
+import { keepHiddenLineMoney, listPricingQueue, maskMoneyRow, unpricedInvoiceBody } from '../services/pricingQueueService.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { applyInvoicePriceEdit, previewInvoicePriceEdit } from '../services/invoicePriceEditService.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
@@ -315,7 +315,8 @@ export const purchaseInvoiceRoutes: FastifyPluginAsync = async (app) => {
           await client.query('ROLLBACK');
           return sendError(reply, 403, 'سعّر المحاسب هذه الفاتورة؛ تعديلها من صلاحية التسعير', 'FORBIDDEN');
         }
-        body = unpricedInvoiceBody(body);
+        const stored = await client.query(`SELECT fabric_roll_id, metadata FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2`, [id, companyId]);
+        body = keepHiddenLineMoney(unpricedInvoiceBody(body), stored.rows);
       }
       await updatePurchaseInvoiceDraft(client, companyId, userId, id, body);
       await client.query('COMMIT');

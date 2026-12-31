@@ -58,3 +58,11 @@ test('canApprove (الإهلاك المادي): المدير والمحاسب و
   assert.equal(canApprove(user({ ...custom, matrix: ['p:inventory.waste.approve'] }), 'inventory.waste'), true);
   assert.equal(canApprove(user({ ...custom, matrix: ['p:inventory.waste.approve'] }), 'sales.invoices'), false, 'لا تنتقل بين الوحدات');
 });
+
+test('maskMoneyRow يحذف cost_* ومبالغ metadata، ويبقي لقطة الكميات وتاريخ التصنيف', () => {
+  const l = maskMoneyRow({
+    quantity: '25', cost_unit_price: '4', cost_total_usd: '100', cost_source: 'ROLL',
+    metadata: { orderReferencePrice: 12, suggestedUnitPrice: 9, taxonomySnapshotAt: 'x', declaredTotalLength: 5, inventory: { prev_length_m: 25, unit_cost: 4 } },
+  }, 'line') as Record<string, unknown>;
+  assert.deepEqual(l, { quantity: '25', metadata: { taxonomySnapshotAt: 'x', declaredTotalLength: 5, inventory: { prev_length_m: 25 } }, money_hidden: true });
+});

@@ -51,12 +51,30 @@ const HEADER_MONEY = [
 ];
 const LINE_MONEY = [
   'unit_price', 'unit_price_usd', 'unit_cost', 'unit_cost_usd', 'line_discount', 'line_tax', 'line_total',
-  'line_discount_usd', 'line_tax_usd', 'line_total_usd', 'cost_unit_price',
+  'line_discount_usd', 'line_tax_usd', 'line_total_usd',
 ];
 
-/** يخفي الحقول المالية عن من لا يملك صلاحية التسعير (الصفوف تبقى بكمياتها وأسمائها). */
+/** مفاتيح المبالغ داخل metadata (مثل orderReferencePrice وsuggestedUnitPrice). taxonomySnapshotAt وdeclaredTotalLength ليست مبالغ. */
+const METADATA_MONEY = /price|cost|amount|discount|paid|exchange_?rate|goodsvalue|line_?tax|tax_?total|line_?total/i;
+
+function withoutMetadataMoney(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutMetadataMoney);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+    .filter(([k]) => !METADATA_MONEY.test(k))
+    .map(([k, v]) => [k, withoutMetadataMoney(v)]));
+}
+
+/** يحذف لقطة تكلفة البضاعة (كل cost_*) من السطر: لا تخرج إلا لمن يرى تكلفة الأتواب (canSeeInventoryCost)، ولو كان يسعّر البيع. */
+export function stripCostFields<T extends Record<string, unknown>>(row: T): T {
+  return Object.fromEntries(Object.entries(row).filter(([k]) => !k.startsWith('cost_'))) as T;
+}
+
+
+/** يخفي الحقول المالية عن من لا يملك صلاحية التسعير (الصفوف تبقى بكمياتها وأسمائها): المبالغ صفر، والتكلفة ومبالغ metadata تُحذف. */
 export function maskMoneyRow<T extends Record<string, unknown>>(row: T, kind: 'header' | 'line'): T {
-  const out: Record<string, unknown> = { ...row };
+  const out: Record<string, unknown> = stripCostFields(row);
+  if (out.metadata && typeof out.metadata === 'object') out.metadata = withoutMetadataMoney(out.metadata);
   for (const k of kind === 'header' ? HEADER_MONEY : LINE_MONEY) {
     if (k in out) out[k] = k === 'exchange_rate_to_usd' ? 1 : 0;
   }
@@ -151,5 +169,26 @@ export function unpricedInvoiceBody(body: unknown): unknown {
   })) : b.lines;
   return { ...b, lines, subtotal: 0, discountTotal: 0, taxTotal: 0, totalAmount: 0, paidAmount: 0, remainingAmount: 0,
     subtotalUsd: 0, discountTotalUsd: 0, taxTotalUsd: 0, totalAmountUsd: 0, paidAmountUsd: 0, remainingAmountUsd: 0, paymentStatus: 'unpaid' };
+}
+
+/**
+ * من لا يسعّر لا تصله مبالغ metadata (سعر الطلبية المرجعي مثلاً)، فلا تصل مع حفظه أيضاً.
+ * تُعاد من السطر المخزَّن لنفس التوب أو لنفس بند الطلبية، حتى لا يضيع السعر المرجعي على المحاسب.
+ */
+export function keepHiddenLineMoney(body: unknown, storedLines: { fabric_roll_id: unknown; customer_order_line_id?: unknown; metadata: unknown }[]): unknown {
+  if (!body || typeof body !== 'object' || !Array.isArray((body as { lines?: unknown }).lines)) return body;
+  const money = (m: unknown) => Object.entries(m && typeof m === 'object' ? m as Record<string, unknown> : {}).filter(([k]) => METADATA_MONEY.test(k));
+  const byRoll = new Map<string, [string, unknown][]>();
+  const byOrderLine = new Map<string, [string, unknown][]>();
+  for (const l of storedLines) {
+    if (l.fabric_roll_id) byRoll.set(String(l.fabric_roll_id), money(l.metadata));
+    if (l.customer_order_line_id) byOrderLine.set(String(l.customer_order_line_id), money(l.metadata));
+  }
+  const lines = (body as { lines: Record<string, unknown>[] }).lines.map((l) => {
+    const sent = l?.metadata && typeof l.metadata === 'object' ? l.metadata as Record<string, unknown> : {};
+    const hidden = byRoll.get(String(l?.fabricRollId ?? '')) ?? byOrderLine.get(String(l?.customerOrderLineId ?? ''));
+    return hidden?.length ? { ...l, metadata: { ...sent, ...Object.fromEntries(hidden) } } : l;
+  });
+  return { ...body, lines };
 }
 

@@ -3,8 +3,8 @@ import { z } from 'zod';
 import { updateInvoiceLineNotes } from '../services/invoiceLineNotesService.js';
 import { createDraftSalesInvoiceForRolls } from '../services/draftSaleFromRollsService.js';
 import { getPool } from '../db/pool.js';
-import { canPrice, requireEditOrGrant } from '../middleware/auth.js';
-import { listPricingQueue, maskMoneyRow, unpricedInvoiceBody } from '../services/pricingQueueService.js';
+import { canPrice, canSeeInventoryCost, requireEditOrGrant } from '../middleware/auth.js';
+import { keepHiddenLineMoney, listPricingQueue, maskMoneyRow, stripCostFields, unpricedInvoiceBody } from '../services/pricingQueueService.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { invoiceBodyScopeGuard, invoiceParamScopeGuard } from '../middleware/warehouseScopeGuard.js';
 import { sendError } from '../middleware/errorHandler.js';
@@ -96,6 +96,8 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
     const data = await getSalesInvoiceById(pool, companyId, id);
     if (!data) return sendError(reply, 404, 'فاتورة المبيعات غير موجودة', 'NOT_FOUND');
     if (!canPrice(req.user, 'sales.invoices')) return reply.send({ ok: true, data: { header: maskMoneyRow(data.header, 'header'), lines: data.lines.map((l) => maskMoneyRow(l, 'line')) } });
+    // تكلفة البضاعة بنفس قاعدة تكلفة الأتواب: «تسعير البيع» وحده لا يكشفها
+    if (!canSeeInventoryCost(req.user)) return reply.send({ ok: true, data: { ...data, lines: data.lines.map(stripCostFields) } });
     return reply.send({ ok: true, data });
   });
 
@@ -349,7 +351,8 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
           await client.query('ROLLBACK');
           return sendError(reply, 403, 'سعّر المحاسب هذه الفاتورة؛ تعديلها من صلاحية التسعير', 'FORBIDDEN');
         }
-        body = unpricedInvoiceBody(body);
+        const stored = await client.query(`SELECT fabric_roll_id, customer_order_line_id, metadata FROM sales_invoice_lines WHERE invoice_id=$1 AND company_id=$2`, [id, companyId]);
+        body = keepHiddenLineMoney(unpricedInvoiceBody(body), stored.rows);
       }
       await updateSalesInvoiceDraft(client, companyId, userId, id, body);
       await client.query('COMMIT');
