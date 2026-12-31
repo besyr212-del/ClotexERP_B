@@ -50,6 +50,11 @@ export type CheckRow = {
   check_kind: 'NORMAL' | 'OPENING';
   /** للافتتاحي فقط: قيمته مخصومة مسبقاً من رصيد العميل المستورد. */
   opening_pre_deducted: boolean | null;
+  /** للعرض: البنك المودَع به، وصندوق الشيكات الذي دخله عند القبض، وهل سُوّي تحصيله فعلاً. */
+  deposited_to_cashbox_id?: string | null;
+  received_cashbox_id?: string | null;
+  collection_settled?: boolean;
+  replacement_kind?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -62,7 +67,10 @@ const CHECK_SELECT = `
          (SELECT v.party_name FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.used_in_voucher_line_id) AS endorsed_to_name,
          (SELECT v.voucher_no FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.used_in_voucher_line_id) AS endorsed_voucher_no,
          (SELECT v.voucher_date::text FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.used_in_voucher_line_id) AS endorsed_date,
-         status, needs_review, check_kind, opening_pre_deducted,
+         status, needs_review, check_kind, opening_pre_deducted, deposited_to_cashbox_id,
+         (SELECT vl.cashbox_id FROM voucher_lines vl WHERE vl.id = checks.source_voucher_line_id AND vl.company_id = checks.company_id) AS received_cashbox_id,
+         EXISTS (SELECT 1 FROM cashbox_movements m WHERE m.company_id = checks.company_id AND m.source_type = 'CHECK_DEPOSIT' AND m.source_id = checks.id) AS collection_settled,
+         (SELECT r.kind FROM check_replacements r WHERE r.returned_check_id = checks.id AND r.company_id = checks.company_id ORDER BY r.created_at DESC LIMIT 1) AS replacement_kind,
          created_at, updated_at
   FROM checks
 `;
@@ -202,7 +210,15 @@ export async function checksPortfolioSummary(companyId: string) {
     const u = uncollected.get(x.currency) ?? { currency: x.currency, count: 0, total: 0 };
     u.count += x.count; u.total = Math.round((u.total + x.total) * 100) / 100; uncollected.set(x.currency, u);
   }
-  return { byStatus, uncollected: [...uncollected.values()] };
+  // المفتوحة (بحوزتنا أو مظهّرة لمورد): المتأخرة والمستحقة اليوم، لكل عملة على حدة
+  const due = await getPool().query<{ late: boolean; currency_code: string; n: string; total: string }>(
+    `SELECT due_date < $2::date AS late, currency_code, COUNT(*)::int AS n, COALESCE(SUM(amount),0) AS total
+       FROM checks WHERE company_id=$1 AND status IN ('RECEIVED','PAID_OUT') AND due_date <= $2::date
+      GROUP BY 1, currency_code ORDER BY currency_code`,
+    [companyId, todayYmd()],
+  );
+  const bucket = (late: boolean) => due.rows.filter((x) => x.late === late).map((x) => ({ currency: x.currency_code, count: Number(x.n), total: Number(x.total) }));
+  return { byStatus, uncollected: [...uncollected.values()], late: bucket(true), dueToday: bucket(false) };
 }
 
 /** الخط الزمني للشيك: تغيّرات الحالة + سند الاستلام + سند التظهير + القيود المحاسبية المرتبطة، مرتبة زمنياً. */
@@ -295,7 +311,8 @@ export async function listChecks(
     search?: string;
     dueFrom?: string;
     dueTo?: string;
-    sortBy?: 'dueDate' | 'amountDesc' | 'amountAsc' | 'receivedDesc' | 'receivedAsc';
+    sortBy?: 'dueDate' | 'amountDesc' | 'amountAsc' | 'receivedDesc' | 'receivedAsc' | 'openFirst';
+    currency?: string;
     page?: number;
     pageSize?: number;
   } = {},
@@ -326,6 +343,11 @@ export async function listChecks(
     params.push(`%${word.replace(/[\\%_]/g, '\\$&')}%`);
     p++;
   }
+  if (filters.currency) {
+    conditions.push(`UPPER(currency_code) = $${p}`);
+    params.push(filters.currency.toUpperCase());
+    p++;
+  }
   if (filters.dueFrom) {
     conditions.push(`due_date >= $${p}::date`);
     params.push(filters.dueFrom);
@@ -342,6 +364,8 @@ export async function listChecks(
   if (filters.sortBy === 'amountDesc') orderBy = 'amount DESC';
   else if (filters.sortBy === 'amountAsc') orderBy = 'amount ASC';
   else if (filters.sortBy === 'receivedDesc') orderBy = 'received_date DESC, created_at DESC';
+  // المفتوحة أولاً حسب الأقرب استحقاقاً، والمنتهية (محصّل/مرتجع/ملغى) بعدها
+  else if (filters.sortBy === 'openFirst') orderBy = `(status IN ('CLEARED','RETURNED','CANCELLED')) ASC, due_date ASC, created_at ASC`;
   else if (filters.sortBy === 'receivedAsc') orderBy = 'received_date ASC, created_at ASC';
 
   const pool = getPool();

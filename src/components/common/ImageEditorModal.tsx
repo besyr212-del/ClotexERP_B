@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, RotateCcw, RotateCw, Undo2, X, ZoomIn, ZoomOut, FlipVertical } from 'lucide-react';
 import {
@@ -51,7 +52,10 @@ const HANDLES: { h: Handle; cls: string; cursor: string }[] = [
  * محرر صور قابل لإعادة الاستخدام: معاينة، تدوير 90/180، قص يدوي بالسحب، تكبير/تصغير، إعادة ضبط، حفظ/إلغاء.
  * يعمل بالمؤشر (ماوس ولمس). القص نسبي على الصورة بعد التدوير، ولا يمدّد الصورة.
  */
-export const ImageEditorModal: React.FC<Props> = ({ originalSrc, initialParams, title = 'تحرير الصورة', saveLabel = 'حفظ', maxEdge = 2400, quality = 0.92, onSave, onCancel }) => {
+export const ImageEditorModal: React.FC<Props> = ({ originalSrc, initialParams, title: titleProp, saveLabel: saveLabelProp, maxEdge = 2400, quality = 0.92, onSave, onCancel }) => {
+  const { t, i18n } = useTranslation('checksVault');
+  const title = titleProp ?? t('editor.title');
+  const saveLabel = saveLabelProp ?? t('save');
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const [rotation, setRotation] = useState<Rotation>(initialParams?.rotation ?? 0);
   const [crop, setCrop] = useState<CropRect>(initialParams?.crop ?? FULL_CROP);
@@ -66,7 +70,7 @@ export const ImageEditorModal: React.FC<Props> = ({ originalSrc, initialParams, 
     let cancelled = false;
     loadImage(originalSrc)
       .then((i) => !cancelled && setImg(i))
-      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : 'تعذّر فتح الصورة'));
+      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : t('editor.openFailed')));
     return () => {
       cancelled = true;
     };
@@ -127,7 +131,7 @@ export const ImageEditorModal: React.FC<Props> = ({ originalSrc, initialParams, 
       const dataUrl = identity ? originalSrc : await renderEdited(originalSrc, params, maxEdge, quality);
       await onSave({ dataUrl, params, isIdentity: identity });
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'تعذّر حفظ الصورة');
+      setError(e instanceof Error ? e.message : t('editor.saveFailed'));
       setSaving(false);
     }
   };
@@ -135,26 +139,26 @@ export const ImageEditorModal: React.FC<Props> = ({ originalSrc, initialParams, 
   const btn = 'inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40';
 
   return (
-    <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/60 p-3" dir="rtl" role="dialog" aria-label={title}>
+    <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/60 p-3" dir={i18n.dir()} role="dialog" aria-label={title}>
       <div className="flex max-h-[96vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
           <h3 className="font-black text-slate-900">{title}</h3>
-          <button type="button" onClick={onCancel} aria-label="إغلاق" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100">
+          <button type="button" onClick={onCancel} aria-label={t('gallery.close')} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100">
             <X className="h-5 w-5" />
           </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-slate-50 px-4 py-2">
-          <button type="button" className={btn} onClick={() => rotate(-90)} title="تدوير 90° لليسار"><RotateCcw className="h-4 w-4" /> يسار 90°</button>
-          <button type="button" className={btn} onClick={() => rotate(90)} title="تدوير 90° لليمين"><RotateCw className="h-4 w-4" /> يمين 90°</button>
-          <button type="button" className={btn} onClick={() => rotate(180)} title="تدوير 180°"><FlipVertical className="h-4 w-4" /> 180°</button>
+          <button type="button" className={btn} onClick={() => rotate(-90)} title={t('editor.rotateLeft')}><RotateCcw className="h-4 w-4" /> {t('editor.left')}</button>
+          <button type="button" className={btn} onClick={() => rotate(90)} title={t('editor.rotateRight')}><RotateCw className="h-4 w-4" /> {t('editor.right')}</button>
+          <button type="button" className={btn} onClick={() => rotate(180)} title={t('editor.rotate180')}><FlipVertical className="h-4 w-4" /> 180°</button>
           <span className="mx-1 h-6 w-px bg-slate-200" />
-          <button type="button" className={btn} onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))} disabled={zoom <= 0.5} aria-label="تصغير"><ZoomOut className="h-4 w-4" /></button>
+          <button type="button" className={btn} onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))} disabled={zoom <= 0.5} aria-label={t('editor.zoomOut')}><ZoomOut className="h-4 w-4" /></button>
           <span className="w-12 text-center text-xs font-bold text-slate-600">{Math.round(zoom * 100)}%</span>
-          <button type="button" className={btn} onClick={() => setZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))} disabled={zoom >= 4} aria-label="تكبير"><ZoomIn className="h-4 w-4" /></button>
+          <button type="button" className={btn} onClick={() => setZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))} disabled={zoom >= 4} aria-label={t('editor.zoomIn')}><ZoomIn className="h-4 w-4" /></button>
           <span className="mx-1 h-6 w-px bg-slate-200" />
-          <button type="button" className={btn} onClick={() => setCrop(FULL_CROP)} disabled={crop === FULL_CROP || (crop.w >= 0.999 && crop.h >= 0.999)}>إلغاء القص</button>
-          <button type="button" className={btn} onClick={reset} disabled={identity && zoom === 1}><Undo2 className="h-4 w-4" /> إعادة ضبط</button>
+          <button type="button" className={btn} onClick={() => setCrop(FULL_CROP)} disabled={crop === FULL_CROP || (crop.w >= 0.999 && crop.h >= 0.999)}>{t('editor.clearCrop')}</button>
+          <button type="button" className={btn} onClick={reset} disabled={identity && zoom === 1}><Undo2 className="h-4 w-4" /> {t('editor.reset')}</button>
         </div>
 
         <div className="min-h-[240px] flex-1 overflow-auto bg-slate-200 p-3">
@@ -201,9 +205,9 @@ export const ImageEditorModal: React.FC<Props> = ({ originalSrc, initialParams, 
 
         {error && <p className="bg-rose-50 px-4 py-2 text-sm text-rose-700">{error}</p>}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-4 py-3">
-          <p className="text-xs text-slate-500">اسحب على الصورة لتحديد منطقة القص، أو حرّك الإطار ومقابضه. الصورة الأصلية تبقى محفوظة دائماً.</p>
+          <p className="text-xs text-slate-500">{t('editor.hint')}</p>
           <div className="flex gap-2">
-            <button type="button" onClick={onCancel} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50">إلغاء</button>
+            <button type="button" onClick={onCancel} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50">{t('cancel')}</button>
             <button type="button" onClick={() => void save()} disabled={!img || saving} className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-2 text-sm font-black text-white hover:bg-indigo-700 disabled:opacity-50">
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
               {saveLabel}

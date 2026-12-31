@@ -13,8 +13,6 @@ export interface CheckImageMeta {
   updatedAt: string;
 }
 
-export const SIDE_LABEL: Record<CheckImageSide, string> = { FRONT: 'الوجه الأمامي', BACK: 'الوجه الخلفي', OTHER: 'صورة أخرى' };
-
 export function listCheckImages(checkId: string) {
   return apiFetch<{ ok: boolean; data: CheckImageMeta[] }>(`/api/check-images/by-check/${checkId}`).then((r) => r.data);
 }

@@ -8,6 +8,8 @@ export interface ExchangeRatePopupButtonProps {
   onRatesChange?: (rates: ExchangeRateDto[]) => void;
   className?: string;
   buttonClassName?: string;
+  /** يُفتح من قائمة في الشاشة بدل زر خاص به. */
+  controlled?: { open: boolean; onClose: () => void };
 }
 
 /** زر «الصرف» يفتح بطاقة منبثقة لإدارة أسعار الصرف مقابل الدولار. */
@@ -15,13 +17,16 @@ export function ExchangeRatePopupButton({
   onRatesChange,
   className = '',
   buttonClassName = '',
+  controlled,
 }: ExchangeRatePopupButtonProps) {
   const { t } = useTranslation('statements');
-  const [open, setOpen] = useState(false);
+  const [selfOpen, setSelfOpen] = useState(false);
+  const open = controlled ? controlled.open : selfOpen;
+  const setOpen = (next: boolean) => { if (!controlled) setSelfOpen(next); else if (!next) controlled.onClose(); };
 
   return (
     <>
-      <button
+      {!controlled && <button
         type="button"
         onClick={() => setOpen(true)}
         className={
@@ -31,7 +36,7 @@ export function ExchangeRatePopupButton({
       >
         <ArrowLeftRight className="w-4 h-4 text-indigo-600" />
         {t('rates.button')}
-      </button>
+      </button>}
 
       {open && (
         <div

@@ -100,6 +100,33 @@ export function reservationNoticeText(text: string): string {
   return text;
 }
 
+const CASHBOX_MOVEMENT_PATTERNS: Array<[RegExp, string]> = [
+  [/^رصيد افتتاحي$/, 'Açılış bakiyesi'],
+  [/^تحصيل شيك افتتاحي (\S+)$/, 'Açılış çeki tahsili $1'],
+  [/^تحصيل شيك (\S+)$/, 'Çek tahsili $1'],
+  [/^ارتجاع شيك افتتاحي (\S+)$/, 'Açılış çeki iadesi $1'],
+  [/^ارتجاع شيك (\S+)$/, 'Çek iadesi $1'],
+  [/^عمولة تحصيل شيك (\S+?)( — .*)?$/s, 'Çek tahsil komisyonu $1$2'],
+  [/^رسم ارتجاع شيك (\S+) — يتحمّله الشركة( — .*)?$/s, 'Çek iade masrafı $1 — şirket öder$2'],
+  [/^رسم ارتجاع شيك (\S+) — يتحمّله العميل( — .*)?$/s, 'Çek iade masrafı $1 — müşteri öder$2'],
+  [/^رسم ارتجاع شيك (\S+) — يتحمّله المورد( — .*)?$/s, 'Çek iade masrafı $1 — tedarikçi öder$2'],
+  [/^دفعة \/ تسوية فاتورة — تظهير شيك رقم (\S+)$/, 'Ödeme / fatura kapama — çek cirosu $1'],
+  [/^دفعة \/ تسوية فاتورة( — .*)?$/s, 'Ödeme / fatura kapama$1'],
+  [/^مناقلة صادرة إلى (.+) - (\S+)$/, '$1 kasasına transfer - $2'],
+  [/^مناقلة واردة من (.+) - (\S+)$/, '$1 kasasından transfer - $2'],
+  [/^عكس مناقلة واردة إلى (.+) - (\S+)$/, 'İptal edilen transferin iadesi, $1 - $2'],
+  [/^عكس مناقلة صادرة من (.+) - (\S+)$/, 'İptal edilen transferin çıkışı, $1 - $2'],
+];
+
+/** وصف حركة الصندوق كما يكتبه الخادم، بلغة الشاشة. ما كتبه المستخدم يبقى كما هو. */
+export function cashboxMovementText(text: string, ref?: string | null): string {
+  // الرقم يظهر تحت الوصف، فلا يُكرَّر بآخره
+  const short = (s: string) => (ref && s.endsWith(` - ${ref}`) ? s.slice(0, -ref.length - 3) : s);
+  if (!isTr() || !text) return short(text);
+  for (const [re, out] of CASHBOX_MOVEMENT_PATTERNS) if (re.test(text)) return short(text.replace(re, out));
+  return short(text);
+}
+
 const ERROR_TEXTS: Record<string, string> = {
   'تعارض مع عملية أخرى على المستند نفسه في اللحظة ذاتها — لم يُحفظ شيء، أعد المحاولة بعد تحديث الشاشة': 'Aynı anda aynı belgede başka bir işlem yapıldı — hiçbir şey kaydedilmedi, ekranı yenileyip yeniden deneyin',
   'البضاعة محجوزة للفحص': 'Mal kalite kontrol için bekletiliyor',
@@ -113,6 +140,66 @@ const ERROR_TEXTS: Record<string, string> = {
   'حساب الأستاذ غير موجود': 'Defter hesabı bulunamadı',
   'الحساب يخص فرعاً آخر': 'Hesap başka bir şubeye ait',
   'لا يجوز الترحيل مباشرة إلى حساب تجميعي': 'Toplayıcı hesaba doğrudan kayıt yapılamaz',
+  // الصناديق والمناقلات والشيكات
+  'أحد الصناديق غير موجود': 'Kasalardan biri bulunamadı',
+  'الحساب الرئيسي المحدَّد غير موجود': 'Seçilen ana kasa bulunamadı',
+  'الرصيد غير كافٍ في الصندوق المصدر': 'Kaynak kasanın bakiyesi yetersiz',
+  'الصندوق غير موجود أو غير نشط': 'Kasa bulunamadı veya aktif değil',
+  'الصندوق غير موجود': 'Kasa bulunamadı',
+  'المناقلة غير موجودة': 'Transfer bulunamadı',
+  'المناقلة ملغاة مسبقاً': 'Transfer zaten iptal edilmiş',
+  'عملة المناقلة لا تطابق عملة الصناديق': 'Transferin para birimi kasalarla uyuşmuyor',
+  'قيمة المناقلة يجب أن تكون أكبر من صفر': 'Transfer tutarı sıfırdan büyük olmalı',
+  'كود الصندوق مستخدم مسبقاً': 'Bu kasa kodu zaten kullanılıyor',
+  'لا يمكن إلغاء مناقلة غير مؤكدة': 'Onaylanmamış transfer iptal edilemez',
+  'لا يمكن المناقلة إلى نفس الصندوق': 'Aynı kasaya transfer yapılamaz',
+  'لا يمكن المناقلة بين صناديق غير نشطة': 'Aktif olmayan kasalar arasında transfer yapılamaz',
+  'لا يمكن تأكيد المناقلة في هذه الحالة': 'Bu durumdaki transfer onaylanamaz',
+  'لا يمكن تأكيد مناقلة بين صناديق غير نشطة': 'Aktif olmayan kasalar arasındaki transfer onaylanamaz',
+  'لا يمكن تنفيذ العملية بدون سعر صرف': 'Döviz kuru olmadan işlem yapılamaz',
+  'لا يمكن ربط الحساب بنفسه': 'Kasa kendisine bağlanamaz',
+  'لا يمكن عكس المناقلة لأن رصيد الصندوق الوجهة غير كافٍ': 'Hedef kasanın bakiyesi yetersiz olduğu için transfer iptal edilemez',
+  'يجب أن تكون عملة الصندوقين متطابقة': 'İki kasanın para birimi aynı olmalı',
+  'يجب اختيار الصندوق المصدر والصندوق الوجهة': 'Kaynak ve hedef kasa seçilmeli',
+  'إيداع الشيك يتم في حساب بنكي فقط (وليس صندوقاً نقدياً أو خزينة شيكات)': 'Çek yalnızca banka hesabına yatırılır (nakit kasaya veya çek kasasına değil)',
+  'اختر الحساب/الصندوق الذي دُفع منه رسم الارتجاع': 'İade ücretinin ödendiği hesabı veya kasayı seçin',
+  'اذكر مرجع السداد (سند/شيك جديد) أو ملاحظة': 'Ödeme referansını (fiş veya yeni çek) ya da bir not yazın',
+  'اسم البنك مطلوب': 'Banka adı gerekli',
+  'الاستبدال لا يكون إلا لشيك مرتجع': 'Yalnızca iade edilen çek işlenebilir',
+  'الحساب البنكي المحدَّد غير موجود': 'Seçilen banka hesabı bulunamadı',
+  'الحساب البنكي المودَع به غير موجود': 'Çekin yatırıldığı banka hesabı bulunamadı',
+  'الحساب/الصندوق الذي دُفع منه الرسم غير موجود': 'Ücretin ödendiği hesap veya kasa bulunamadı',
+  'الشيك الافتتاحي لا يرتبط بسند': 'Açılış çeki fişe bağlanmaz',
+  'الشيك الافتتاحي يتطلب اختيار العميل': 'Açılış çeki için müşteri seçilmeli',
+  'الشيك غير موجود': 'Çek bulunamadı',
+  'الشيك لم يُظهَّر لمورد؛ لا يمكن تحميل الرسم للمورد': 'Çek tedarikçiye ciro edilmedi; ücret tedarikçiye yazılamaz',
+  'تاريخ استحقاق الشيك مطلوب': 'Çekin vade tarihi gerekli',
+  'تعذّر تحديد الحساب الذي أُودع به الشيك': 'Çekin yatırıldığı hesap belirlenemedi',
+  'تعذّر تحديد العميل لتحميله الرسم': 'Ücretin yazılacağı müşteri belirlenemedi',
+  'حدّد الجهة التي تتحمل الرسم (الشركة/العميل/المورد) أو اجعل القيمة صفراً': 'Ücreti kimin karşılayacağını seçin veya tutarı sıfır yapın',
+  'حدّد هل قيمة الشيك الافتتاحي مخصومة مسبقاً من رصيد العميل المستورد': 'Açılış çeki tutarının içe aktarılan müşteri bakiyesinden düşülüp düşülmediğini seçin',
+  'خيار الخصم المسبق خاص بالشيك الافتتاحي فقط': 'Önceden düşme seçeneği yalnızca açılış çeki içindir',
+  'رقم الشيك مطلوب': 'Çek numarası gerekli',
+  'سبب الرسم مطلوب': 'Ücret nedeni gerekli',
+  'سُجّلت معالجة لهذا الشيك مسبقاً': 'Bu çek için işlem zaten kaydedildi',
+  'عملة الرسم يجب أن تطابق عملة الصندوق/الحساب المختار': 'Ücretin para birimi seçilen kasa veya hesapla aynı olmalı',
+  'عملة الشيك يجب أن تطابق عملة الحساب البنكي المودَع به': 'Çekin para birimi banka hesabıyla aynı olmalı',
+  'قيمة الرسم لا يمكن أن تكون سالبة': 'Ücret negatif olamaz',
+  'لا توجد خزينة شيكات مُعرَّفة بعد — أنشئيها أولاً من شاشة الصناديق': 'Henüz çek kasası yok — önce Kasalar ekranından oluşturun',
+  'لا توجد خزينة شيكات مُعرَّفة': 'Tanımlı çek kasası yok',
+  'لا يمكن إيداع شيك إلا بحالة «مستلم»': 'Yalnızca elimizdeki çek bankaya yatırılabilir',
+  'لا يمكن ارتجاع شيك بهذه الحالة': 'Bu durumdaki çek iade edilemez',
+  'لا يمكن تأكيد التحصيل إلا لشيك مودَع أو مدفوع به': 'Yalnızca bankadaki veya ciro edilen çekin tahsili onaylanabilir',
+  'مبلغ الشيك يجب أن يكون أكبر من صفر': 'Çek tutarı sıfırdan büyük olmalı',
+  'الحساب المختار يجب أن يكون حساب مصروف قابلاً للترحيل': 'Seçilen hesap, kayıt yapılabilen bir gider hesabı olmalı',
+  'إقفال الشيك المُعطى للمستفيد من صلاحية المحاسب أو المدير': 'Ciro edilen çeki yalnızca muhasebeci veya yönetici kapatabilir',
+  'تسجيل الشيكات الافتتاحية من صلاحية المحاسب أو المدير': 'Açılış çeklerini yalnızca muhasebeci veya yönetici kaydedebilir',
+  'تعديل اسم المستفيد من صلاحية المحاسب أو المدير': 'Lehtar adını yalnızca muhasebeci veya yönetici düzenleyebilir',
+  'يوجد شيك بنفس الرقم والبنك مسبقاً': 'Aynı numara ve bankayla kayıtlı bir çek zaten var',
+  'الشيك الافتتاحي لا يُستخدم كوسيلة دفع — حصّله أو أرجعه من شاشة الشيكات': 'Açılış çeki ödeme aracı olarak kullanılamaz — Çek Kasası ekranından tahsil edin veya iade edin',
+  'لا يمكن تظهير إلا شيك بحالة «مستلم وغير محصّل»': 'Yalnızca elimizdeki çek ciro edilebilir',
+  'هذا الشيك مُستخدَم بالفعل بسند دفع آخر': 'Bu çek başka bir ödeme fişinde kullanılmış',
+  'تعذّر تحديد خزينة الشيكات التي تحوي هذا الشيك': 'Bu çekin bulunduğu çek kasası belirlenemedi',
   'لا يجوز تغيير طبيعة حساب عليه حركات محاسبية': 'Hareketi olan hesabın niteliği değiştirilemez',
 };
 const ERROR_PATTERNS: Array<[RegExp, string]> = [
