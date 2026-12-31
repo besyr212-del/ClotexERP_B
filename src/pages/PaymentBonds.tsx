@@ -14,6 +14,8 @@ import { listChecks, type CheckDto } from '../lib/api/checksApi';
 import { listCustomers, type ApiCustomer } from '../lib/api/customersApi';
 import { listSuppliers, type ApiSupplier } from '../lib/api/suppliersApi';
 import { apiFetch, ApiRequestError } from '../lib/api/client';
+import { canMatrix } from '../lib/api/checkImagesApi';
+import { usePermissions } from '../hooks/usePermissions';
 import { sendTelegramVoucherFromRow } from '../lib/telegramVoucher';
 import { focusNextFormControl } from '../lib/forms/enterNavigation';
 import { listExchangeRates, type ExchangeRateDto } from '../lib/api/exchangeRatesApi';
@@ -212,7 +214,11 @@ export const PaymentBonds = () => {
           listSuppliers({ pageSize: 500 }),
           listCustomers({ pageSize: 500 }),
           listExchangeRates(),
-          listChecks({ status: 'RECEIVED', sortBy: 'dueDate', pageSize: 200 }),
+          // من لا يرى الشيكات يدفع من الصندوق: منعُها لا يوقف تحميل الصناديق والأطراف
+          listChecks({ status: 'RECEIVED', sortBy: 'dueDate', pageSize: 200 }).catch((e) => {
+            if (e instanceof ApiRequestError && e.statusCode === 403) return { rows: [] as CheckDto[] };
+            throw e;
+          }),
         ]);
         setCashboxes(c.data);
         setSuppliers(s.data);
@@ -334,8 +340,21 @@ export const PaymentBonds = () => {
       }
     })();
   }, [editId, loadingMeta]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { user } = usePermissions();
+  /** آخر ما حُفظ من هذه الشاشة: من ينشئ ويثبّت ولا يعدّل يثبّت مسودته كما حفظها بلا تعديل عليها. */
+  const savedDraft = useRef<{ id: string; no: string; body: string } | null>(null);
   /** حفظ: تعديل المسودة إن كنا في وضع التعديل وإلا إنشاء جديد */
-  const persistVoucher = (p: Parameters<typeof createVoucher>[0]) => (editingId ? updateVoucher(editingId, p) : createVoucher(p));
+  const persistVoucher = async (p: Parameters<typeof createVoucher>[0]): Promise<{ id: string; voucher_no: string }> => {
+    const body = JSON.stringify(p);
+    if (editingId && !canMatrix(user, 'treasury.vouchers', 'edit')) {
+      const saved = savedDraft.current;
+      if (saved?.id === editingId && saved.body === body) return { id: saved.id, voucher_no: saved.no };
+      throw new ApiRequestError(t('errors.noEditPermission', { no: voucherNo ?? '' }), 403);
+    }
+    const { data } = await (editingId ? updateVoucher(editingId, p) : createVoucher(p));
+    savedDraft.current = { id: data.id, no: data.voucher_no, body };
+    return data;
+  };
 
   /** نموذج فارغ لسند آخر: المسودة المحفوظة تبقى كما هي في السجل. */
   const clearForm = () => {
@@ -450,9 +469,9 @@ export const PaymentBonds = () => {
         lines: buildSplitLinesPayload(),
       });
       // الحفظ أو التثبيت التالي من الشاشة نفسها يعدّل هذه المسودة ولا ينشئ سنداً ثانياً؛ «سند جديد» يبدأ غيره
-      setEditingId(res.data.id);
-      setVoucherNo(res.data.voucher_no);
-      showToast({ type: 'success', message: t('toasts.draftSaved', { no: res.data.voucher_no }) });
+      setEditingId(res.id);
+      setVoucherNo(res.voucher_no);
+      showToast({ type: 'success', message: t('toasts.draftSaved', { no: res.voucher_no }) });
     } catch (e) {
       setErr(e instanceof ApiRequestError ? e.message : t('errors.saveFailed'));
     } finally {
@@ -520,7 +539,7 @@ export const PaymentBonds = () => {
         const created = await persistVoucher({
           voucherType: 'PAYMENT',
           voucherDate,
-          cashboxId: splitMode ? null : cashboxId,
+          cashboxId: splitMode ? null : cashboxId || null,
           partyType: party.partyType,
           partyId: party.partyId,
           partyName: party.partyName,
@@ -535,8 +554,8 @@ export const PaymentBonds = () => {
           ...settle.reference,
           lines: linesPayload,
         });
-        finalVoucherId = created.data.id;
-        finalVoucherNo = created.data.voucher_no;
+        finalVoucherId = created.id;
+        finalVoucherNo = created.voucher_no;
         // QA13-09: ثبّت معرّف المسودة قبل التأكيد حتى لا تُولّد مسودة مكررة عند إعادة المحاولة بعد فشل
         setEditingId(finalVoucherId);
         setVoucherNo(finalVoucherNo);
