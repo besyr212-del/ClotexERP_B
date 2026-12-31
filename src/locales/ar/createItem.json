@@ -15,7 +15,7 @@
   "intakeContext.finalizedSlip": "تم إنشاء الإرسالية {{slipNo}} بنجاح",
   "intakeContext.finalizedSale": "تم إنشاء فاتورة البيع {{invoiceNo}} وتأكيدها بنجاح",
   "intakeContext.finalizedSaleAndSlip": "تم إنشاء فاتورة البيع {{invoiceNo}} والإرسالية {{slipNo}} بنجاح",
-  "intakeContext.saleCustomerRequired": "اختاري عميلاً للأتواب المحدَّدة للبيع قبل الحفظ",
+  "intakeContext.saleCustomerRequired": "اختر عميلاً للأتواب المحدَّدة للبيع قبل الحفظ",
   "intakeContext.saleSectionTitle": "بيع بعض الأتواب فوراً",
   "intakeContext.saleCustomerLabel": "العميل",
   "intakeContext.chooseSaleCustomer": "— اختر العميل —",
@@ -179,5 +179,9 @@
   "errors.quantityIsBarcode": "«{{value}}» يبدو باركوداً وليس كمية. امسحه في خانة الباركود.",
   "errors.rollNotAdded": "كُتبت كمية {{quantity}} ولم يُضف توبها. أضفه أو امسح الكمية، ثم احفظ.",
   "errors.rollNotUpdated": "تعديل التوب بكمية {{quantity}} لم يُثبَّت. حدّث التوب أو ألغِ التعديل، ثم احفظ.",
-  "errors.barcodeInList": "الباركود {{barcode}} موجود في القائمة، التوب رقم {{n}}."
+  "errors.barcodeInList": "الباركود {{barcode}} موجود في القائمة، التوب رقم {{n}}.",
+  "groups.title": "ملخص الأتواب",
+  "groups.rolls": "توب",
+  "groups.meter": "م",
+  "groups.sell": "للبيع: {{name}}"
 }

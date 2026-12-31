@@ -2,9 +2,11 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDown, ArrowUp, Barcode, CornerDownLeft, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import type { ApiCategory } from '../../lib/api/fabricCategoriesApi';
+import { groupRolls } from '../../lib/inventory/rollGroups';
 import { buildCanonicalSerialMap, summarizeDraftRolls } from '../../lib/inventory/createItemRollOrder';
+import { RollGroupList } from './RollGroupList';
 import { StageBadge } from '../common/StageBadge';
-import { Num, UnitBadge } from '../invoices/SalesEntryLayout';
+import { EntrySection, Num, UnitBadge } from '../invoices/SalesEntryLayout';
 
 /** سطر توب محفوظ محلياً بالقائمة، لم يُرسَل للخادم بعد — قابل للتعديل/الحذف قبل "حفظ كل الأتواب". */
 export type DraftRoll = {
@@ -71,6 +73,7 @@ export const DraftRollsPanel = ({
   showForSale = false,
   onToggleForSale,
   onToggleAllForSale,
+  onPickForSale,
   conflictBarcodes = [],
   stageHint = null,
 }: {
@@ -86,6 +89,8 @@ export const DraftRollsPanel = ({
   showForSale?: boolean;
   onToggleForSale?: (localId: string) => void;
   onToggleAllForSale?: () => void;
+  /** بيع خامة أو لون كامل من الملخص. */
+  onPickForSale?: (localIds: string[], on: boolean) => void;
   conflictBarcodes?: string[];
   stageHint?: 'RAW' | 'FINISHED' | null;
 }) => {
@@ -113,6 +118,15 @@ export const DraftRollsPanel = ({
     return [...draftRolls].sort((a, b) => (names.get(a.localId)?.[key] ?? '').localeCompare(names.get(b.localId)?.[key] ?? '', 'ar'));
   }, [draftRolls, sortBy, names]);
   const summary = useMemo(() => summarizeDraftRolls(draftRolls), [draftRolls]);
+  const groups = useMemo(() => groupRolls(draftRolls.map((d) => {
+    const n = names.get(d.localId);
+    return {
+      id: d.localId, barcode: d.barcode, material: n?.material ?? '', design: n?.design ?? '', color: n?.color ?? '', colorCode: n?.colorCode ?? '',
+      quantity: d.byWeight ? Number(d.weight || d.length) || 0 : (Number(d.length) || 0) * (d.lengthType === 'yard' ? 0.9144 : 1),
+      unit: d.byWeight ? 'kg' as const : 'm' as const,
+    };
+  })), [draftRolls, names]);
+  const forSaleIds = useMemo(() => new Set(draftRolls.filter((d) => d.forSale).map((d) => d.localId)), [draftRolls]);
   const gsms = [...new Set(draftRolls.map((d) => Number(d.weightMultiplier)).filter((g) => g > 0))].sort((a, b) => a - b);
   const allForSale = draftRolls.length > 0 && draftRolls.every((d) => d.forSale);
 
@@ -208,6 +222,14 @@ export const DraftRollsPanel = ({
           )}
         </div>
       </div>
+
+      {draftRolls.length > 1 && (
+        <div className="mb-2 shrink-0 overflow-y-auto border-t border-[#E5E3EB] pt-1 lg:max-h-[38%]">
+          <EntrySection testId="draft-rolls-summary" title={t('groups.title')} hasValue>
+            <RollGroupList groups={groups} {...(showForSale && onPickForSale ? { picked: forSaleIds, onPick: onPickForSale } : {})} />
+          </EntrySection>
+        </div>
+      )}
 
       {rows.length === 0 ? (
         <p className="flex items-center gap-2 py-6 text-sm font-semibold text-[#68657A]"><Barcode className="h-5 w-5 shrink-0" /> {t('entry.rollsEmpty')}</p>

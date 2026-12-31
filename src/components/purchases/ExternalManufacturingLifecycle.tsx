@@ -1,4 +1,5 @@
 import { sentFabrics } from '../../lib/externalSentFabrics';
+import { ManufacturingNextStep } from './ManufacturingNextStep';
 import { useDefaultCurrency, useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
 import { fmtDateTime } from '../../lib/dateFormat';
 import { manufacturingError } from '../../lib/externalManufacturingI18n';
@@ -157,6 +158,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   ];
   return <section data-external-lifecycle className="min-w-0 bg-white border rounded-xl p-4 space-y-4" dir={lifecycleI18n.dir()}>
     <h3 className="font-bold">{lifecycleT('lifecycle.title')}{data.job.job_no} — {data.job.supplier_name}</h3>
+    <ManufacturingNextStep jobId={jobId} response={response} receiving={receiving} />
     {data.job.traceability_only && <p className="rounded bg-amber-50 p-3 text-amber-900">{lifecycleT('traceability.costNotice')}</p>}
     {data.job.previous_job_id && <Link to={`/purchases/external-jobs/${data.job.previous_job_id}${manufacturingOrigin?'?from=manufacturing':''}`} className="text-indigo-600">{lifecycleT('lifecycle.previous')}</Link>}
     {error && <p role="alert" className="text-red-700">{error}</p>}{message && <p role="status" className="text-green-700">{message}</p>}
@@ -237,7 +239,6 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
         {services.map((s, i) => <div key={i} className="flex gap-2"><input aria-label={lifecycleT('lifecycle.serviceName')} className={inputClass} value={s.name} onChange={e => setServices(a => a.map((v,j) => j === i ? {...v,name:e.target.value} : v))}/><input aria-label={lifecycleT('lifecycle.serviceQuantity')} className={inputClass} type="number" min="0.001" step="0.001" value={s.quantity} onChange={e => setServices(a => a.map((v,j) => j === i ? {...v,quantity:e.target.value} : v))}/><select value={s.basis} onChange={e => setServices(a => a.map((v,j) => j === i ? {...v,basis:e.target.value as ServiceBasis} : v))}><option value="METER">{lifecycleT('lifecycle.meter')}</option><option value="KG">{lifecycleT('lifecycle.kg')}</option><option value="FIXED">{lifecycleT('lifecycle.fixed')}</option></select><button onClick={() => setServices(a => a.filter((_,j) => j !== i))}>{lifecycleT('lifecycle.delete')}</button></div>)}
         <button onClick={() => setServices(a => [...a,{ name:'',quantity:'1',basis:isKgJob?'KG':'METER' }])}>{lifecycleT('lifecycle.addService')}</button><button onClick={() => run(() => manufacturingAction(jobId,'services',{ services: services.map(s => ({...s,quantity:Number(s.quantity)})) }),lifecycleT('lifecycle.servicesSaved'))}>{lifecycleT('lifecycle.saveServices')}</button>
       </fieldset></details>}
-      {!receiving && open && canReceive && <Link data-testid="lifecycle-receive-unified-link" className="inline-block rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-bold text-white hover:bg-emerald-700" to={`/purchases/intake-operations/new?mode=external&externalJobId=${jobId}`}>{lifecycleT('lifecycle.receive')}</Link>}
       </>}
       {/* سياسة بشير — "نفس شعور فاتورة الشراء": رأس المستند (مستودع/موقع/
           ورقة الصباغة) أعلاه، ثم جدول أسطر بعمود لكل حقل + زر حذف بكل صف +

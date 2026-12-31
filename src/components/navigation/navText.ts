@@ -24,6 +24,7 @@ const TR: Record<string, string> = {
   'المناقلات': 'Transferler', 'نقل الأتواب بين المستودعات': 'Depolar arası top transferi',
   'الجرد': 'Sayım', 'مطابقة الرصيد الفعلي والنظامي': 'Fiili ve kayıtlı stoku karşılaştırma',
   'قص التوب': 'Top kesimi', 'تقسيم الأتواب وإدارة البواقي': 'Top bölme ve kalan yönetimi',
+  'قص من توب بلا فاتورة بيع': 'Satış faturası olmadan top kesimi',
   'الفحص والجودة': 'Muayene ve kalite', 'الفرز والدرجات والملاحظات': 'Ayırma, sınıf ve notlar',
   'حجوزات البضاعة': 'Mal rezervasyonları', 'متابعة الحجز للعملاء والطلبيات': 'Müşteri ve sipariş rezervasyonları',
   'الإهلاك والتوالف': 'Fire ve hasar', 'مسودات واعتمادات الإهلاك': 'Fire taslakları ve onayları',

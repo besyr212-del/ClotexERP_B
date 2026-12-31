@@ -104,6 +104,7 @@ export const NAV_CATALOG_GROUPS: NavCatalogGroup[] = [
       { to: '/inventory/transfers', labelAr: 'المناقلات', descAr: 'نقل الأتواب بين المستودعات', iconKey: 'exchange' },
       { to: '/inventory/stocktake', labelAr: 'الجرد', descAr: 'مطابقة الرصيد الفعلي والنظامي', iconKey: 'clipboard' },
       { to: '/inventory/roll-cut', labelAr: 'قص التوب', descAr: 'تقسيم الأتواب وإدارة البواقي', iconKey: 'layers' },
+      { to: '/inventory/stock-cut', labelAr: 'قص المخزون', descAr: 'قص من توب بلا فاتورة بيع', iconKey: 'layers' },
       { to: '/inventory/inspection', labelAr: 'الفحص والجودة', descAr: 'الفرز والدرجات والملاحظات', iconKey: 'shield' },
       { to: '/inventory/reservations', labelAr: 'حجوزات البضاعة', descAr: 'متابعة الحجز للعملاء والطلبيات', iconKey: 'layers' },
       { to: '/inventory/depreciation', labelAr: 'الإهلاك والتوالف', descAr: 'مسودات واعتمادات الإهلاك', iconKey: 'trending' },

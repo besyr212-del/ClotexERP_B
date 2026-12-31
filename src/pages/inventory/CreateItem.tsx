@@ -71,6 +71,8 @@ import {ManufacturingRawReceiptAdapter} from '../../components/manufacturing/Pro
 import { OverReceiptConfirmModal } from '../../components/purchases/OverReceiptConfirmModal';
 import type { OverReceiptConfirmation, OverReceiptDetails } from '../../lib/externalOverReceiptPolicy';
 import { sentFabrics } from '../../lib/externalSentFabrics';
+import { sentCategory } from '../../lib/externalJobFlow';
+import { ManufacturingNextStep } from '../../components/purchases/ManufacturingNextStep';
 import { useLiveRefresh } from '../../lib/liveSync';
 import { todayYmd } from '../../lib/businessDate';
 
@@ -645,6 +647,22 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [overReceiptPrompt, setOverReceiptPrompt] = useState<{ details: OverReceiptDetails; errorMessage?: string } | null>(null);
   const receiptAllLines = receipt ? receipt.data.lines.filter((l) => l.line_status !== 'CANCELLED') : [];
   const receiptItems = sentFabrics(receiptAllLines);
+  /** ما كتبه البرنامج وحده في خانة الخامة الناتجة: يُبدَّل ما دام كما كُتب، ولا يُمسّ اختيار الموظف. */
+  const autoMaterialRef = useRef({ l1: '', l2: '' });
+  useEffect(() => {
+    if (!receipt || editingDraftId || !categoryApiTree.length) return;
+    const lines = receipt.data.lines.filter((l) => l.line_status !== 'CANCELLED');
+    const fabrics = sentFabrics(lines);
+    const fabric = fabrics.length === 1 ? fabrics[0] : fabrics.find((f) => f.itemIds.includes(rItemId));
+    const auto = autoMaterialRef.current;
+    if (!fabric || catL1Id !== auto.l1 || catL2Id !== auto.l2 || (!catL1Id && name.trim())) return;
+    const next = sentCategory(categoryApiTree, fabric, lines) ?? { l1: '', l2: '', name: '' };
+    if (next.l1 === auto.l1 && next.l2 === auto.l2) return;
+    autoMaterialRef.current = { l1: next.l1, l2: next.l2 };
+    setName(next.name); setCatL1Id(next.l1); setCatL2Id(next.l2); setCatL3Id(''); setCatL4Id('');
+    // يُعاد عند وصول المهمة أو الشجرة أو تبديل الخامة المرسلة فقط
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [receipt, categoryApiTree, rItemId]);
   const receiptRemaining = receipt
     ? Math.max(0, receipt.data.lines.reduce((n, l) => n + Number(l.sent_length_m) - Number(l.returned_m) - Number(l.shortage_m) + Number(l.excess_m), 0))
     : 0;
@@ -2085,6 +2103,11 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     });
   };
 
+  const handlePickForSale = (localIds: string[], on: boolean) => {
+    const ids = new Set(localIds);
+    setDraftRolls((prev) => prev.map((d) => (ids.has(d.localId) ? { ...d, forSale: on } : d)));
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -2205,6 +2228,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       showForSale={saleCapable}
       onToggleForSale={handleToggleForSale}
       onToggleAllForSale={handleToggleAllForSale}
+      onPickForSale={handlePickForSale}
       conflictBarcodes={conflictBarcodes}
       stageHint={entryStage || null}
     />
@@ -2720,7 +2744,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         )}
         {(savedReceipt || lastSavedPrintInput) && successMessage && (
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-bold text-emerald-800">
-            <span className="min-w-0 flex-1">{successMessage}</span>
+            <span className="min-w-0 flex-1 basis-full sm:basis-0">{successMessage}</span>
             {savedReceipt && (
               <div data-testid="saved-receipt-links" className="flex flex-wrap gap-2">
                 {savedReceipt.slip && (
@@ -2734,6 +2758,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
             )}
           </div>
         )}
+        {savedReceipt && receipt && receiptJobId && <ManufacturingNextStep jobId={receiptJobId} response={receipt} receiving />}
         <PrintRollsBar rollIds={sessionRollIds} onDismiss={() => setSessionRollIds([])} />
         {legacyDoneSupplier && (
           <button type="button" onClick={() => navigate(`/suppliers/${legacyDoneSupplier}/external`)} className="block min-h-10 rounded-lg border border-[#E5E3EB] bg-white px-4 text-sm font-bold text-[#54349A]">{t('entry.backToSupplier')}</button>

@@ -541,5 +541,16 @@
   "figures.excess": "Onaylı fazla",
   "figures.defective": "Kusurlu gelen",
   "figures.kg": "kg",
-  "receivedRolls": "Fasondan teslim alınan toplar"
+  "receivedRolls": "Fasondan teslim alınan toplar",
+  "flow.send": "Gönderim",
+  "flow.receive": "Teslim alma",
+  "flow.price": "Satış fiyatı",
+  "flow.invoice": "Fatura",
+  "flow.receiveGoods": "Malı teslim al",
+  "flow.sell": "Malı sat",
+  "flow.priceInvoice": "Satışı fiyatlandır",
+  "flow.openInvoice": "Faturayı aç",
+  "flow.sellTitle": "Teslim alınan malı sat",
+  "flow.sellAll": "Tümünü sat",
+  "flow.toInvoice": "Faturaya devam et"
 }

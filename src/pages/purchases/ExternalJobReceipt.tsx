@@ -490,6 +490,8 @@ export const ExternalJobReceipt = () => {
       </div>
       )}
 
+      {job.job_kind === 'PROCESSING' && job.document_status !== 'DRAFT' && id && <ExternalManufacturingLifecycle key={id} jobId={id} />}
+
       {/* مصنعية: لا يوجد استلام دفعات ولا حالة "بانتظار الاستلام" — الأتواب
           تُخصَم من المستودع فوراً عند الإرسال وتنتهي عملية المهمة هناك. هذا
           جدول عرض فقط لما أُرسل، بلا أي إجراء استلام. */}
@@ -542,7 +544,6 @@ export const ExternalJobReceipt = () => {
         </div>
       ) : null}
 
-      {job.job_kind === 'PROCESSING' && job.document_status !== 'DRAFT' && id && <ExternalManufacturingLifecycle key={id} jobId={id} />}
       {job.job_kind === 'PROCESSING' && job.document_status !== 'DRAFT' && receipt !== null && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
           <h3 className="font-bold text-slate-800">{t('receiptSection.title')}</h3>

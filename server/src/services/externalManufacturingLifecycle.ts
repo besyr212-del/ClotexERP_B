@@ -684,7 +684,7 @@ export async function manufacturingOverview(db: Db, companyId: string, jobId: st
     r.entry_basis AS sent_entry_basis,
     COALESCE(l.sent_width_cm,r.width_cm) AS width_cm,COALESCE(l.sent_gsm,r.gsm) AS gsm,
     COALESCE(l.sent_weight_kg,r.actual_weight_kg,r.calculated_weight_kg) AS sent_weight_display,
-    i.name AS item_name,i.internal_code,c.name_ar AS color_name,
+    i.name AS item_name,i.internal_code,i.supplier_code,i.design_code,i.design_no,c.name_ar AS color_name,
     (SELECT o.order_no FROM customer_orders o WHERE o.company_id=l.company_id AND o.id=l.customer_order_id) AS customer_order_no,
     (SELECT ol.line_no FROM customer_order_lines ol WHERE ol.company_id=l.company_id AND ol.id=l.customer_order_line_id) AS customer_order_line_no,
     COALESCE((SELECT SUM(x.length_m) FROM external_job_return_allocations x WHERE x.source_line_id=l.id AND x.company_id=l.company_id),0) AS returned_m,
@@ -698,8 +698,16 @@ export async function manufacturingOverview(db: Db, companyId: string, jobId: st
   const batches = (await db.query(`SELECT b.*,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',q.id,'source_line_id',q.source_line_id,
     'customer_order_id',q.customer_order_id,'customer_order_line_id',q.customer_order_line_id,'original_barcode',q.original_barcode,'barcode',r.barcode,'lot_no',NULLIF(r.lot_no,''),'length_m',q.length_m,'weight_kg',q.weight_kg,'defective',q.defective,
     'defect_reason',q.defect_reason,'responsible_party',q.responsible_party,'notes',q.notes,'resolution',q.resolution,
-    'resolution_notes',q.resolution_notes,'resolved_at',q.resolved_at,'status',r.status))
+    'resolution_notes',q.resolution_notes,'resolved_at',q.resolved_at,'status',r.status,
+    'item_name',ri.name,'internal_code',ri.internal_code,'supplier_code',ri.supplier_code,'result_color_name',rc.name_ar,'result_color_code',rc.color_code,'entry_basis',r.entry_basis,
+    'current_length_m',r.length_m,'sale_id',sale.id,'sale_no',sale.invoice_no,'sale_status',sale.document_status))
     FROM external_job_return_lines q JOIN fabric_rolls r ON r.id=q.result_roll_id AND r.company_id=q.company_id
+    LEFT JOIN fabric_items ri ON ri.id=r.item_id AND ri.company_id=r.company_id
+    LEFT JOIN fabric_colors rc ON rc.id=r.color_id AND rc.company_id=r.company_id
+    LEFT JOIN LATERAL (SELECT si.id,si.invoice_no,si.document_status FROM sales_invoice_lines sl
+      JOIN sales_invoices si ON si.id=sl.invoice_id AND si.company_id=sl.company_id
+      WHERE sl.company_id=r.company_id AND sl.fabric_roll_id=r.id AND si.document_status IN ('DRAFT','CONFIRMED')
+      ORDER BY si.created_at DESC LIMIT 1) sale ON true
     WHERE q.batch_id=b.id AND q.company_id=b.company_id),'[]') AS lines,
     ARRAY(SELECT service_id FROM external_job_return_services WHERE batch_id=b.id) AS service_ids,
     (SELECT jsonb_build_object('id',s.id,'slip_no',s.slip_no) FROM intake_dispatch_slips s

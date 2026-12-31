@@ -541,5 +541,16 @@
   "figures.excess": "زيادة معتمدة",
   "figures.defective": "معيب مستلم",
   "figures.kg": "كغ",
-  "receivedRolls": "الأتواب المستلمة من المصنعية"
+  "receivedRolls": "الأتواب المستلمة من المصنعية",
+  "flow.send": "الإرسال",
+  "flow.receive": "الاستلام",
+  "flow.price": "تسعير البيع",
+  "flow.invoice": "الفاتورة",
+  "flow.receiveGoods": "استلام البضاعة",
+  "flow.sell": "بيع البضاعة",
+  "flow.priceInvoice": "تسعير البيع",
+  "flow.openInvoice": "فتح الفاتورة",
+  "flow.sellTitle": "بيع البضاعة المستلمة",
+  "flow.sellAll": "بيع الكل",
+  "flow.toInvoice": "متابعة إلى الفاتورة"
 }

@@ -29,6 +29,7 @@ test('only the closest screen is highlighted', () => {
   assert.equal(activeNavPath(paths, '/invoices/sales', '?wf=NEEDS_PRICING'), '/invoices/sales?wf=NEEDS_PRICING');
   assert.equal(activeNavPath(paths, '/invoices/sales/9/edit', ''), '/invoices/sales');
   assert.equal(activeNavPath(paths, '/customers', ''), null);
+  assert.equal(activeNavPath(['/inventory', '/purchases/external-jobs'], '/inventory/create', '?externalJobId=1'), '/purchases/external-jobs');
 });
 
 test('search puts operations first and forgives hamza, taa marbuta, the article and Turkish letters', () => {

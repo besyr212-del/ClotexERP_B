@@ -34,6 +34,7 @@ export const OPERATIONS: Operation[] = [
   { key: 'transfers', label: 'المناقلات', path: '/inventory/transfers', icon: 'exchange', words: 'نقل بين المستودعات' },
   { key: 'transferNew', label: 'مناقلة جديدة', path: '/inventory/transfers/new', icon: 'plus', words: 'نقل بين المستودعات', create: 'inventory.transfers' },
   { key: 'cut', label: 'قص التوب', path: '/inventory/roll-cut', icon: 'scissors', words: 'تقسيم توب' },
+  { key: 'stockCut', label: 'قص المخزون', path: '/inventory/stock-cut', icon: 'scissors', words: 'قص توب بدون بيع مخزني' },
   { key: 'stocktake', label: 'الجرد', path: '/inventory/stocktake', icon: 'clipboard' },
   { key: 'reservations', label: 'حجوزات البضاعة', path: '/inventory/reservations', icon: 'clipboard' },
   { key: 'reservationNew', label: 'حجز جديد', path: '/inventory/reservations/new', icon: 'plus', words: 'حجز بضاعة', create: 'inventory.reservations' },
@@ -101,6 +102,8 @@ export function workMenuFor(user: NavUser | null): Operation[] {
 
 /** الشاشة المطابقة للعنوان الحالي من بين عناصر القائمة: الأدق أولاً، كي لا يُضاء عنصران معاً. */
 export function activeNavPath(paths: string[], pathname: string, search: string): string | null {
+  // شاشة إدخال الأتواب واحدة لعمليتين: تُضاء العملية التي فُتحت منها، لا قائمة المخزون
+  if (pathname === '/inventory/create') return activeNavPath(paths, search.includes('externalJobId=') ? '/purchases/external-jobs' : '/purchases/intake-operations/new', '');
   const full = pathname + search;
   if (paths.includes(full)) return full;
   if (paths.includes(pathname)) return pathname;

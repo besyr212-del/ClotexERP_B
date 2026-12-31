@@ -179,5 +179,9 @@
   "errors.quantityIsBarcode": "«{{value}}» miktar değil, barkod gibi görünüyor. Barkod alanına okutun.",
   "errors.rollNotAdded": "{{quantity}} miktarı yazıldı ama top eklenmedi. Topu ekleyin veya miktarı silin, sonra kaydedin.",
   "errors.rollNotUpdated": "{{quantity}} miktarlı top düzenlemesi onaylanmadı. Topu güncelleyin veya düzenlemeyi iptal edin, sonra kaydedin.",
-  "errors.barcodeInList": "{{barcode}} barkodu listede var, {{n}} numaralı top."
+  "errors.barcodeInList": "{{barcode}} barkodu listede var, {{n}} numaralı top.",
+  "groups.title": "Top özeti",
+  "groups.rolls": "top",
+  "groups.meter": "m",
+  "groups.sell": "Satış için: {{name}}"
 }
