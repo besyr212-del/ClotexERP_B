@@ -1,3 +1,4 @@
+import { saleLineSourceRollSql } from './rollCutLinkHelper.js';
 import { itemCodeDisplaySql } from '../utils/displayMaterialCode.js';
 import { formatTotalsByCurrency } from './currencyTotals.js';
 import { getPool } from '../db/pool.js';
@@ -261,7 +262,7 @@ export async function reportSalesByItemColorForCustomer(
         ${SQL_NET_LINE_REVENUE_USD} AS net_sales_usd
       FROM sales_invoice_lines sil
       INNER JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
-      LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
+      LEFT JOIN fabric_rolls fr ON fr.id = ${saleLineSourceRollSql('sil')} AND fr.company_id = sil.company_id
       LEFT JOIN fabric_items fi ON fi.id = COALESCE(sil.fabric_item_id, fr.item_id) AND fi.company_id = sil.company_id
       LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
       WHERE si.company_id = $1
@@ -771,7 +772,7 @@ export async function reportSalesByColor(companyId: string, q: Record<string, st
             ROUND(COALESCE(SUM(${SQL_NET_LINE_REVENUE_USD}), 0), 2)::numeric AS amount
        FROM sales_invoice_lines sil
        JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
-       LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
+       LEFT JOIN fabric_rolls fr ON fr.id = ${saleLineSourceRollSql('sil')} AND fr.company_id = sil.company_id
        LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
       WHERE ${conds}
       GROUP BY 1
@@ -1201,7 +1202,8 @@ async function reportProfitDetailsByLine(
       INNER JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
       LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
       LEFT JOIN fabric_items fi ON fi.id = COALESCE(sil.fabric_item_id, fr.item_id) AND fi.company_id = sil.company_id
-      LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
+      LEFT JOIN fabric_rolls color_src ON color_src.id = ${saleLineSourceRollSql('sil')} AND color_src.company_id = sil.company_id
+      LEFT JOIN fabric_colors fc ON fc.id = color_src.color_id
       LEFT JOIN suppliers s ON s.id = COALESCE(fr.supplier_id, fi.supplier_id) AND s.company_id = sil.company_id
       LEFT JOIN warehouses w ON w.id = COALESCE(sil.warehouse_id, fr.warehouse_id, si.warehouse_id) AND w.company_id = sil.company_id
       WHERE ${where}

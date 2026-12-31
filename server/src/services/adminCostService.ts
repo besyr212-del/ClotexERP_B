@@ -1,3 +1,4 @@
+import { saleLineSourceRollSql } from './rollCutLinkHelper.js';
 import type { Pool, PoolClient } from 'pg';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
@@ -160,8 +161,8 @@ export interface Profitability {
 }
 const DIM_EXPR: Record<ProfitDimension, { sel: string; join: string }> = {
   item: { sel: `COALESCE(fi.name, l.description, '—')`, join: 'LEFT JOIN fabric_items fi ON fi.id=l.fabric_item_id' },
-  color: { sel: `COALESCE(fc.name_ar, fc.color_code, '—')`, join: 'LEFT JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id' },
-  roll: { sel: `COALESCE(fr.barcode, '—')`, join: 'LEFT JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id' },
+  color: { sel: `COALESCE(fc.name_ar, fc.color_code, '—')`, join: `LEFT JOIN fabric_rolls fr ON fr.id=${saleLineSourceRollSql('l')} AND fr.company_id=l.company_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id` },
+  roll: { sel: `COALESCE(fr.barcode, '—')`, join: `LEFT JOIN fabric_rolls fr ON fr.id=${saleLineSourceRollSql('l')} AND fr.company_id=l.company_id` },
   customer: { sel: `COALESCE(cu.name, '—')`, join: 'LEFT JOIN customers cu ON cu.id=si.customer_id' },
   invoice: { sel: 'si.invoice_no', join: '' },
   creator: { sel: `COALESCE(us.full_name, us.username, '—')`, join: 'LEFT JOIN users us ON us.id=si.created_by_user_id' },

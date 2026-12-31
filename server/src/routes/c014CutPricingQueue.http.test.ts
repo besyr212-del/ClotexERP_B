@@ -186,9 +186,21 @@ test('C-014: القص بلا سعر يدخل عدّاد وقائمة «مطلو�
       assert.deepEqual(await items(now.invoice.id), [full]);
       assert.deepEqual(await items(priced), [full]);
       const lines = await items((pricedBatch.invoice ?? pricedBatch).id);
-      assert.deepEqual(lines[0], full);
-      assert.deepEqual([lines[1][2], lines[1][4]], ['', 'L-7'], 'كل سطر من توبه');
+      // قصّات الإرسالية بالوقت نفسه، فترتيب أسطرها غير مضمون
+      assert.deepEqual(lines.find((l) => l[0] === 'كتان'), full);
+      assert.deepEqual(lines.find((l) => l[0] === 'قطن كيلو'), ['قطن كيلو', 'KG', '', '', 'L-7'], 'كل سطر من توبه');
       assert.equal((await q('SELECT fabric_roll_id FROM sales_invoice_lines WHERE invoice_id=$1', [priced]))[0].fabric_roll_id, null, 'القراءة وحدها تغيّرت');
+      // C-025: التقارير حسب اللون تعدّ القص المسعّر لاحقاً تحت لونه: 3 + 4 مؤجل + 3 فوري
+      const R = await import('../services/reportServiceMore.js');
+      const red = (rows: Array<Record<string, unknown>>) => rows.filter((r) => r.color_name === 'أحمر');
+      assert.deepEqual(red((await R.reportSalesByColor(a.co)).rows).map((r) => [Number(r.rolls), Number(r.meters)]), [[3, 10]]);
+      assert.deepEqual(red(await R.reportSalesByItemColorForCustomer(a.co, a.cust, '2020-01-01', '2100-01-01') as never).map((r) => [Number(r.roll_count), Number(r.meters_sold)]), [[3, 10]]);
+      const total = Number((await q("SELECT sum(l.line_total) t FROM sales_invoice_lines l JOIN sales_invoices si ON si.id=l.invoice_id WHERE si.company_id=$1 AND si.document_status='CONFIRMED'", [a.co]))[0].t);
+      const { getBranchMetrics } = await import('../services/managementMetricsService.js');
+      const day = (await q('SELECT min(invoice_date)::text f, max(invoice_date)::text t FROM sales_invoices WHERE company_id=$1', [a.co]))[0];
+      const { byColor } = (await getBranchMetrics(fakeClient as never, a.co, { kind: 'custom', label: '', from: day.f, to: day.t, prevFrom: day.f, prevTo: day.t })).sales;
+      assert.equal(byColor.find((r) => r.name === 'أحمر')?.total, 3 * 9 + 4 * 4 + 3 * 9);
+      assert.equal(byColor.reduce((x, r) => x + r.total, 0), total, 'لا يسقط بيع القص المؤجل من التوزيع');
       const src = (await call('GET', `/api/returns/source-invoice/sales/${priced}`)).data.lines[0];
       assert.equal(src.colorName ?? src.color_name_ar ?? src.colorNameAr, 'أحمر');
     });

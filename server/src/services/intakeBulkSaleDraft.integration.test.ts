@@ -34,8 +34,9 @@ test('bulk sale from entry screens: creates a DRAFT unpriced sales invoice (no v
     const itemKg = randomUUID();
     await q("INSERT INTO fabric_items(id,company_id,internal_code,name,unit) VALUES ($1,$2,'I2','POPLIN KG','kg')", [itemKg, co]);
     await q("INSERT INTO currencies(code,name,symbol,is_active) VALUES ('EGP','EGP','E',true) ON CONFLICT (code) DO NOTHING");
+    // توب الوزن كميته هي وزنه كما تحفظه شاشات الإدخال؛ وتوب المتر له وزن معروف أيضاً، فلا يُباع به
     const mkOp = async (type: string) => (await q("INSERT INTO intake_operations(company_id,order_no,supplier_id,warehouse_id,action_type,status) VALUES ($1,$2,$3,$4,$5,'DRAFT') RETURNING id", [co, 'IN' + randomUUID().slice(0, 6), sup, wh, type]))[0].id as string;
-    const roll = async (op: string, bc: string, len: number, basis = 'LENGTH', itemId = item) => (await q("INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,actual_weight_kg,entry_basis,status,intake_operation_id) VALUES ($1,$2,$3,$4,$5,$6,$7,'AVAILABLE',$8) RETURNING id", [co, bc, itemId, wh, len, basis === 'WEIGHT' ? 24.75 : null, basis, op]))[0].id as string;
+    const roll = async (op: string, bc: string, len: number, basis = 'LENGTH', itemId = item) => (await q("INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,actual_weight_kg,entry_basis,status,intake_operation_id) VALUES ($1,$2,$3,$4,$5,$6,$7,'AVAILABLE',$8) RETURNING id", [co, bc, itemId, wh, len, basis === 'WEIGHT' ? len : 24.75, basis, op]))[0].id as string;
 
     // STOCK: توب بالمتر مباع (بلا سعر — كان يسبب «بيانات الفاتورة غير صالحة») + توب بالوزن مباع + توب يبقى للمخزون
     const op1 = await mkOp('STOCK');
@@ -60,7 +61,8 @@ test('bulk sale from entry screens: creates a DRAFT unpriced sales invoice (no v
     assert.ok(String(ln.roll_barcode ?? '').length > 0, 'roll_barcode');
     assert.ok(String(ln.roll_item_name ?? '').length > 0, 'roll_item_name');
     const queue = await listPricingQueue(client, co);
-    assert.ok(!queue.items.some((i) => i.kind === 'SALES' && i.id === r1.salesInvoice!.id), 'مسودة لم تُرسل للمحاسبة لا تظهر في طلبات التسعير');
+    // C-011: البيع المباشر أو الجماعي بلا سعر ينتظر التسعير من نفسه، بلا «إرسال للمحاسب»
+    assert.ok(queue.items.some((i) => i.kind === 'SALES' && i.id === r1.salesInvoice!.id), 'مسودة بيع بلا سعر تظهر في طلبات التسعير');
     // تسعير المسودة غير المسعّرة: الإجمالي = كمية × سعر، لا قيد ولا تغيير بالمخزون/الكمية، والحالة تبقى مسودة
     const { applyInvoicePriceEdit } = await import('./invoicePriceEditService.js');
     const ids = (await q('SELECT id FROM sales_invoice_lines WHERE invoice_id=$1 ORDER BY quantity DESC', [r1.salesInvoice!.id])).map((x) => x.id as string);

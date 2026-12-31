@@ -1,3 +1,4 @@
+import { saleLineSourceRollSql } from './rollCutLinkHelper.js';
 import type { Pool, PoolClient } from 'pg';
 import { classFilterSql } from './reportServiceMore.js';
 import { getPartyBalances } from './partyBalancesService.js';
@@ -102,7 +103,7 @@ export async function getBranchMetrics(db: Db, companyId: string, period: Period
       WHERE si.company_id=$1 AND si.document_status='CONFIRMED' AND si.invoice_date BETWEEN $2::date AND $3::date${classFilterSql(cls, lineItem)} GROUP BY 1, 2 ORDER BY sum(l.line_total) DESC LIMIT 10`, [from, to]);
   const byColor = await q<{ name: string; currency: string; total: string }>(
     `SELECT COALESCE(fc.name_ar, fc.color_code, '—') AS name, si.currency_code AS currency, sum(l.line_total)::text AS total
-       FROM sales_invoice_lines l JOIN sales_invoices si ON si.id=l.invoice_id AND si.company_id=l.company_id JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id
+       FROM sales_invoice_lines l JOIN sales_invoices si ON si.id=l.invoice_id AND si.company_id=l.company_id JOIN fabric_rolls fr ON fr.id=${saleLineSourceRollSql('l')} AND fr.company_id=l.company_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id
       WHERE si.company_id=$1 AND si.document_status='CONFIRMED' AND si.invoice_date BETWEEN $2::date AND $3::date${classFilterSql(cls, 'fr.item_id')} GROUP BY 1, 2 ORDER BY sum(l.line_total) DESC LIMIT 10`, [from, to]);
   const byCreator = await q<{ name: string; currency: string; total: string; n: string }>(
     `SELECT COALESCE(u.full_name, u.username, '—') AS name, si.currency_code AS currency, sum(si.total_amount)::text AS total, count(*)::text AS n
