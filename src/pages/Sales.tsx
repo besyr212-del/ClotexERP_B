@@ -333,7 +333,8 @@ export const Sales = () => {
     const customer = customerPath(invoice);
     if (customer) items.push({ key: 'customer', label: t('action.customer'), icon: UserRound, to: customer });
     if (doc === 'DRAFT') {
-      if (state === 'DRAFT') {
+      // بيع مباشر بلا سعر حالته «بانتظار التسعير» بلا حجز: يُحوَّل إلى حجز مثل المسودة العادية
+      if (state === 'DRAFT' || (state === 'SENT' && !reservationId)) {
         items.push(
           { key: 'adopt', label: t('action.adopt'), icon: BookmarkPlus, testId: 'adopt-btn', onClick: () => void runReservationAction(async () => t('done.adopt', { no: (await adoptDraftSale(id, false)).reservationNo })) },
           { key: 'adopt-send', label: t('action.adoptSend'), icon: Send, testId: 'adopt-send-btn', onClick: () => void runReservationAction(async () => t('done.adoptSend', { no: (await adoptDraftSale(id, true)).reservationNo })) },

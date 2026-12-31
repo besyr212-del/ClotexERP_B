@@ -150,16 +150,18 @@ export async function applyInvoicePriceEdit(
   const usd4 = (n: number) => (rate > 0 ? round4(n / rate) : 0);
   const at = new Date().toISOString();
 
+  // المسودة لا تكتب تكلفة على التوب؛ يكتبها الاعتماد
+  const followsRollCost = kind === 'PURCHASE' && pv.status === 'CONFIRMED';
   for (const l of changed) {
-    const hist = { at, by: userId, from: l.oldPrice, to: l.newPrice, totalFrom: l.oldTotal, totalTo: l.newTotal, ...(note ? { note } : {}) };
+    const hist = { at, by: userId, from: l.oldPrice, to: l.newPrice, totalFrom: l.oldTotal, totalTo: l.newTotal, ...(followsRollCost ? { rollCost: true } : {}), ...(note ? { note } : {}) };
     await client.query(
       `UPDATE ${c.lines} SET ${c.price}=$3, ${c.priceUsd}=$4, line_total=$5, line_total_usd=$6,
          metadata = jsonb_set(COALESCE(metadata,'{}'::jsonb), '{priceEdits}', COALESCE(metadata->'priceEdits','[]'::jsonb) || $7::jsonb, true)
        WHERE id=$1 AND company_id=$2`,
       [l.lineId, companyId, l.newPrice, usd4(l.newPrice), l.newTotal, usd(l.newTotal), JSON.stringify([hist])]);
-    if (kind === 'PURCHASE') {
+    if (followsRollCost) {
       // تكلفة الثوب المرتبط بالبند تتبع سعر الشراء الجديد (قيمة فقط؛ الكمية والحركات كما هي)
-      await syncPurchaseLineRollCost(client, companyId, l.lineId, pv.currency, l.oldPrice);
+      await syncPurchaseLineRollCost(client, companyId, l.lineId, pv.currency, { editedFrom: { price: l.oldPrice, unit: l.unit } });
     }
   }
 

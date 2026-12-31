@@ -2,7 +2,7 @@ import { resolveMaterialCode } from '../utils/rollBarcodeAsCode.js';
 import { findFabricItemByNameAndCode, resolveFabricItemInternalCode, stageMatchSql } from '../utils/fabricItemIdentity.js';
 import { allocateUniqueInternalCode } from '../utils/importItemCodes.js';
 import { assertFreshVersion } from './realtimeSync.js';
-import { syncPurchaseLineRollCost } from './purchaseRollCostService.js';
+import { legacyCosts, newRollUnitCost, nextRollCost, rollCostLoadedSql, rollUnitCostFromLinePrice, syncPurchaseLineRollCost } from './purchaseRollCostService.js';
 import { PURCHASE_NEEDS_PRICING_SQL, PURCHASE_PRICING_STATE_SQL } from './pricingQueueService.js';
 import { checkCategoryNode } from './fabricCategoryGuard.js';
 import { commercialColorCode, sameColorCode } from '../utils/colorIdentity.js';
@@ -1625,7 +1625,7 @@ export async function confirmPurchaseInvoice(
           gsm,
           calcWt,
           actualWeight,
-          Number(ln.unit_cost ?? 0) || null,
+          newRollUnitCost(unit, Number(ln.unit_cost ?? 0)),
           String(inv.currency_code || 'USD'),
           null,
           null,
@@ -2025,7 +2025,7 @@ async function createRollFromPurchaseLine(
       gsm,
       calcWt,
       actualWeight,
-      Number(ln.unitPrice ?? 0) || null,
+      newRollUnitCost(unit, Number(ln.unitPrice ?? 0)),
       String(inv.currency_code || 'USD'),
       null,
       null,
@@ -2057,6 +2057,8 @@ async function createRollFromPurchaseLine(
   return rollId;
 }
 
+type SavedPurchaseLine = { id: string; unit: string; unit_cost: string; metadata: unknown; description: string | null };
+
 async function syncExistingPurchaseRoll(
   client: PoolClient,
   companyId: string,
@@ -2067,7 +2069,8 @@ async function syncExistingPurchaseRoll(
   rollId: string,
   ln: PurchaseLine,
   targetWarehouseId: string,
-  savedLine: { metadata: unknown; description: string | null } | undefined,
+  savedLine: SavedPurchaseLine | undefined,
+  nextCurrency: string,
 ): Promise<LineMeta> {
   let meta = metaOf(ln.metadata);
   const materialName = cleanText(meta.materialName ?? meta.fabricName ?? ln.description);
@@ -2081,8 +2084,8 @@ async function syncExistingPurchaseRoll(
   const calcWt = calcWeight(lengthM, widthCm, gsm);
 
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
-  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; internal_code: string | null; supplier_code: string | null; color_name: string | null; color_code: string | null; fabric_stage: string | null; dyed: boolean }>(
-    `SELECT ${rollDyedSql('fr')} AS dyed, fr.length_m, fr.status, fr.warehouse_id, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
+  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; internal_code: string | null; supplier_code: string | null; color_name: string | null; color_code: string | null; fabric_stage: string | null; dyed: boolean; entry_basis: string | null; weight_kg: string | null; unit_cost: string | null; currency_code: string | null; loaded: boolean }>(
+    `SELECT ${rollDyedSql('fr')} AS dyed, ${rollCostLoadedSql('fr')} AS loaded, fr.entry_basis, COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg)::text AS weight_kg, fr.unit_cost::text, fr.currency_code, fr.length_m, fr.status, fr.warehouse_id, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
             fi.internal_code, fi.supplier_code, array_remove(ARRAY[fi.internal_code, fi.supplier_code], NULL) AS item_codes, fc.name_ar AS color_name, fc.color_code
        FROM fabric_rolls fr
        JOIN fabric_items fi ON fi.id = fr.item_id
@@ -2126,6 +2129,19 @@ async function syncExistingPurchaseRoll(
   const prevLen = parseFloat(String(cur.rows[0].length_m));
   const delta = round2(lengthM - prevLen);
 
+  /** سعر السطر الجديد، ومعه ما حُمّل على التوب من مصنعية أو شحن (فرق السعر فقط يُضاف). عملة تغيّرت = السعر الجديد وحده. */
+  const syncedCost = (): number | null => {
+    const lineUnit = String(ln.unit || 'meter');
+    const price = Number(ln.unitPrice ?? 0);
+    const now = rollUnitCostFromLinePrice({ entry_basis: roll.entry_basis, length_m: lengthM, weight_kg: actualWeight ?? calcWt }, lineUnit, price) ?? price;
+    const current = roll.unit_cost == null ? null : Number(roll.unit_cost);
+    const sameCurrency = !roll.currency_code || roll.currency_code.trim().toUpperCase() === nextCurrency.trim().toUpperCase();
+    if (!savedLine || !sameCurrency) return now || null;
+    const oldPrice = Number(savedLine.unit_cost);
+    const editedFrom = rollUnitCostFromLinePrice(roll, savedLine.unit, oldPrice) ?? oldPrice;
+    return (nextRollCost({ current, now, editedFrom, missed: roll.loaded ? [] : legacyCosts(current, oldPrice, editedFrom) }) ?? current) || null;
+  };
+
   await client.query(
     `UPDATE fabric_rolls SET
        item_id=$3,
@@ -2139,6 +2155,7 @@ async function syncExistingPurchaseRoll(
        unit_cost=$11,
        purchase_invoice_id=$12,
        purchase_invoice_no=$13,
+       currency_code=$14,
        updated_at=now()
      WHERE id=$1 AND company_id=$2`,
     [
@@ -2152,9 +2169,10 @@ async function syncExistingPurchaseRoll(
       gsm,
       calcWt,
       actualWeight,
-      Number(ln.unitPrice ?? 0) || null,
+      syncedCost(),
       invoiceId,
       invoiceNo,
+      nextCurrency,
     ],
   );
 
@@ -2270,8 +2288,8 @@ export async function updatePurchaseInvoiceConfirmed(
   );
   const invoiceNo = String(inv.invoice_no);
 
-  const oldLines = await client.query<{ fabric_roll_id: string | null; metadata: unknown; description: string | null }>(
-    `SELECT fabric_roll_id, metadata, description FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2`,
+  const oldLines = await client.query<SavedPurchaseLine & { fabric_roll_id: string | null }>(
+    `SELECT id, fabric_roll_id, unit, unit_cost::text, metadata, description FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2`,
     [invoiceId, companyId],
   );
   const oldRollIds = new Set(
@@ -2304,7 +2322,7 @@ export async function updatePurchaseInvoiceConfirmed(
   for (const ln of linesToSave) {
     const existingRollId = ln.fabricRollId ?? null;
     if (existingRollId && oldRollIds.has(existingRollId)) {
-      ln.metadata = await syncExistingPurchaseRoll(client, companyId, userId, invoiceId, invoiceNo, inv, existingRollId, ln, targetWarehouseId, oldLineByRoll.get(existingRollId));
+      ln.metadata = await syncExistingPurchaseRoll(client, companyId, userId, invoiceId, invoiceNo, inv, existingRollId, ln, targetWarehouseId, oldLineByRoll.get(existingRollId), nextCurrency);
       rollIdsForLines.push(existingRollId);
     } else {
       ln.metadata = lineMetaToStore(metaOf(ln.metadata), undefined);
@@ -2314,7 +2332,7 @@ export async function updatePurchaseInvoiceConfirmed(
         userId,
         invoiceId,
         invoiceNo,
-        inv,
+        { ...inv, currency_code: nextCurrency },
         ln,
         targetWarehouseId,
       );
@@ -2428,6 +2446,12 @@ export async function updatePurchaseInvoiceConfirmed(
        WHERE id=$2 AND company_id=$1`,
       [companyId, rollId, invoiceId, i],
     );
+    // القطع المقصوصة من التوب سابقاً تتبع فرق السعر مثله
+    const savedLine = oldLineByRoll.get(rollId);
+    if (savedLine && (Number(savedLine.unit_cost) !== Number(ln.unitPrice) || savedLine.unit !== (ln.unit ?? 'meter'))) {
+      const lineId = (await client.query<{ id: string }>('SELECT id FROM purchase_invoice_lines WHERE invoice_id=$1 AND company_id=$2 AND line_no=$3', [invoiceId, companyId, i])).rows[0].id;
+      await syncPurchaseLineRollCost(client, companyId, lineId, nextCurrency, { editedFrom: { price: Number(savedLine.unit_cost), unit: savedLine.unit }, cutPiecesOnly: true });
+    }
   }
 
   const refreshed = await client.query(`SELECT * FROM purchase_invoices WHERE id=$1 AND company_id=$2`, [invoiceId, companyId]);

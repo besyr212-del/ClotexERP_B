@@ -145,6 +145,66 @@ test('C-011: سعر الشراء يصل إلى تكلفة التوب، ومسو�
       assert.equal((await cost(loaded))[0], 8);
     });
 
+    await t.test('سعر سابق يساوي التكلفة صدفة لا يمسح المصنعية، ومسودة الشراء لا تكتب تكلفة', async () => {
+      const p = await buy(await mkRoll(), 8);
+      await reprice(p.inv, p.line, 5);
+      await db.query('UPDATE fabric_rolls SET unit_cost=8 WHERE id=$1', [p.roll]); // 5 شراء + 3 مصبغة
+      await reprice(p.inv, p.line, 6);
+      assert.equal((await cost(p.roll))[0], 9);
+
+      const roll = await mkRoll();
+      const draft = await buy(roll, 5, {}, false);
+      await reprice(draft.inv, draft.line, 7);
+      assert.equal((await cost(roll))[0], null);
+      await call('POST', `/api/purchase-invoices/${draft.inv}/confirm`, {});
+      assert.equal((await cost(roll))[0], 7);
+      // سعر المسودة القديم (5) يساوي التكلفة بعد خصم أو تعديل يدوي: لا يُعدّ سعراً لم يصل
+      await db.query('UPDATE fabric_rolls SET unit_cost=5 WHERE id=$1', [roll]);
+      await reprice(draft.inv, draft.line, 8);
+      assert.equal((await cost(roll))[0], 6);
+    });
+
+    await t.test('تعديل قديم لم يصل إلى التوب قبل الإصلاح: أول تعديل جديد يصحّح التكلفة', async () => {
+      for (const [next, want] of [[6, 6], [8, 8]]) {
+        const p = await buy(await mkRoll(), 8);
+        await reprice(p.inv, p.line, 5);
+        // كما تركه البرنامج القديم: السطر 5 والتوب 8 وبلا علامة وصول
+        await db.query(`UPDATE purchase_invoice_lines SET metadata = metadata #- '{priceEdits,0,rollCost}' WHERE id=$1`, [p.line]);
+        await db.query('UPDATE fabric_rolls SET unit_cost=8 WHERE id=$1', [p.roll]);
+        await reprice(p.inv, p.line, next);
+        assert.equal((await cost(p.roll))[0], want);
+      }
+    });
+
+    await t.test('توب جديد يُشترى بالياردة: التكلفة للمتر، والتعديل للمتر، والتوب القديم الخاطئ يتصحّح', async () => {
+      const p = await buy(null, 0.9144, { unit: 'yard' });
+      assert.equal((await cost(p.roll))[0], 1);
+      await reprice(p.inv, p.line, 1.8288);
+      assert.equal((await cost(p.roll))[0], 2);
+      const old = await buy(null, 0.9144, { unit: 'yard' });
+      await db.query('UPDATE fabric_rolls SET unit_cost=0.9144 WHERE id=$1', [old.roll]);
+      await reprice(old.inv, old.line, 1.8288);
+      assert.equal((await cost(old.roll))[0], 2);
+    });
+
+    await t.test('زر التعديل الكامل لفاتورة مؤكدة: الفرق فقط، والمصنعية تبقى، والقطعة المقصوصة تتبعه', async () => {
+      const roll = await mkRoll({ lengthM: 30, actualWeightKg: 6 });
+      const p = await buy(roll, 5, { quantity: 30 });
+      await call('POST', '/api/stock-cuts', { cuts: [{ rollId: roll, pieces: [20, 10] }] }, 201);
+      const child = (await db.query('SELECT id FROM fabric_rolls WHERE cut_from_roll_id=$1', [roll])).rows[0].id as string;
+      await db.query('UPDATE fabric_rolls SET unit_cost=7 WHERE id = ANY($1)', [[roll, child]]);
+      const edit = (unitPrice: number, unit = 'meter', quantity = 20) => call('PUT', `/api/purchase-invoices/${p.inv}/confirmed`, {
+        invoiceNo: `C11-E-${p.inv.slice(0, 8)}`, invoiceDate: '2026-12-30', supplierId: supp, warehouseId: wh1, currencyCode: 'USD', subtotal: quantity * unitPrice, discountTotal: 0, taxTotal: 0, totalAmount: quantity * unitPrice, paidAmount: 0, remainingAmount: quantity * unitPrice,
+        lines: [{ fabricRollId: roll, fabricItemId: item, description: 'كتان', quantity, unit, unitPrice, lineTotal: quantity * unitPrice, metadata: { materialName: 'كتان', designCode: 'LN-7', weightKg: 4 } }],
+      });
+      await edit(6);
+      assert.equal((await cost(roll))[0], 8);
+      assert.equal((await cost(child))[0], 8);
+      await edit(6);
+      assert.equal((await cost(roll))[0], 8, 'حفظ بلا تغيير سعر لا يغيّر التكلفة');
+      await glBalanced();
+    });
+
     await t.test('وحدات وعملة: ياردة وكيلو لتوب متر وتوب بالكيلو وفاتورة بالجنيه، والسعر صفر لا يكتب شيئاً', async () => {
       const yard = await mkRoll();
       await buy(yard, 0.9144, { unit: 'yard' });
