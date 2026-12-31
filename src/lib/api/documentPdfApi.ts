@@ -1,3 +1,4 @@
+import { serverErrorText } from '../serverTextTr';
 import { getApiBaseUrl, sessionToken, ApiRequestError, apiFetch } from './client';
 
 function sanitizeDownloadName(fileName: string): string {
@@ -29,7 +30,7 @@ async function readFailure(response: Response): Promise<ApiRequestError> {
   } catch {
     /* الرد ليس JSON (صفحة خطأ من البوابة) */
   }
-  return new ApiRequestError(message, response.status);
+  return new ApiRequestError(serverErrorText(message), response.status);
 }
 
 async function gzipBytes(text: string): Promise<{ bytes: Uint8Array; encoding: 'gzip' | 'identity' }> {
@@ -94,7 +95,7 @@ export async function renderDocumentPdfViaJob(
     await sleep(JOB_POLL_MS);
     const st = await apiFetch<{ ok: boolean; data: JobStatus }>(`/api/documents/render-jobs/${jobId}`);
     if (st.data.status === 'DONE') break;
-    if (st.data.status === 'ERROR') throw new ApiRequestError(st.data.error || 'تعذر إنشاء PDF على الخادم.', 500);
+    if (st.data.status === 'ERROR') throw new ApiRequestError(serverErrorText(st.data.error || 'تعذر إنشاء PDF على الخادم.'), 500);
     if (Date.now() - started > JOB_MAX_WAIT_MS) throw new ApiRequestError('استغرق تجهيز الملف وقتاً طويلاً — أعد المحاولة لاحقاً.', 0);
   }
   onProgress?.({ phase: 'download' });

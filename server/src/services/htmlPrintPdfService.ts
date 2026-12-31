@@ -15,7 +15,18 @@ let sharedBrowser: PuppeteerBrowser | null = null;
 let sharedBrowserPromise: Promise<PuppeteerBrowser> | null = null;
 let puppeteerChromeInstallPromise: Promise<string | null> | null = null;
 
-function isSnapChromiumExecutable(executablePath: string): boolean {
+/** أول بايتات الملف فقط: ملف Chrome نفسه مئات الميغابايت، وقراءته كاملاً كانت توقف الخادم. */
+function readFileStart(filePath: string, bytes: number): string {
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(bytes);
+    return buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, bytes, 0));
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export function isSnapChromiumExecutable(executablePath: string): boolean {
   if (executablePath.includes('/snap/')) return true;
 
   try {
@@ -25,7 +36,7 @@ function isSnapChromiumExecutable(executablePath: string): boolean {
     const stat = fs.statSync(executablePath);
     if (!stat.isFile()) return false;
 
-    const preview = fs.readFileSync(executablePath, { encoding: 'utf8' }).slice(0, 600);
+    const preview = readFileStart(executablePath, 600);
     if (/snap\/bin\/chromium/i.test(preview)) return true;
   } catch {
     /* ignore unreadable paths */
@@ -142,7 +153,19 @@ const CHROMIUM_LAUNCH_ARGS = [
   '--headless=new',
 ];
 
+/** للمستخدم. السبب التقني (المسار أو خطأ التشغيل) في سجل الخادم فقط. ترجمتها في serverTextTr.ts */
+export const PDF_BROWSER_UNAVAILABLE = 'تعذر تجهيز ملف PDF: متصفح الطباعة لا يعمل على الخادم. أبلغ مسؤول النظام.';
+
 async function launchBrowser(): Promise<PuppeteerBrowser> {
+  try {
+    return await startBrowser();
+  } catch (error) {
+    console.error('[pdf] browser unavailable:', error instanceof Error ? error.message : error);
+    throw Object.assign(new Error(PDF_BROWSER_UNAVAILABLE), { cause: error });
+  }
+}
+
+async function startBrowser(): Promise<PuppeteerBrowser> {
   const puppeteer = await import('puppeteer-core');
   const executablePath = await resolveChromiumExecutable();
 

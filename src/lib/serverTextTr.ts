@@ -128,6 +128,7 @@ export function cashboxMovementText(text: string, ref?: string | null): string {
 }
 
 const ERROR_TEXTS: Record<string, string> = {
+  'تعذر تجهيز ملف PDF: متصفح الطباعة لا يعمل على الخادم. أبلغ مسؤول النظام.': 'PDF hazırlanamadı: sunucudaki yazdırma tarayıcısı çalışmıyor. Sistem yöneticisine bildirin.',
   'تعارض مع عملية أخرى على المستند نفسه في اللحظة ذاتها — لم يُحفظ شيء، أعد المحاولة بعد تحديث الشاشة': 'Aynı anda aynı belgede başka bir işlem yapıldı — hiçbir şey kaydedilmedi, ekranı yenileyip yeniden deneyin',
   'البضاعة محجوزة للفحص': 'Mal kalite kontrol için bekletiliyor',
   'البضاعة محجوزة للفحص؛ يلزم قرار مسؤول مخول': 'Mal kalite kontrol için bekletiliyor; yetkili kararı gerekir',
