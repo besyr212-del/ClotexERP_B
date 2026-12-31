@@ -5,6 +5,7 @@ import { recordPartyAuditEvent } from './partyAuditLogService.js';
 import { GL_KEYS, getGlAccountIdByKey } from './glCoaService.js';
 import { lockInvoiceReservation } from './stockReservationInvoiceHooks.js';
 import { syncCustomerAdvances, postSalesInvoiceToGl } from './glPostingService.js';
+import { syncPurchaseLineRollCost } from './purchaseRollCostService.js';
 import { todayYmd } from '../utils/businessDate.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
@@ -158,11 +159,7 @@ export async function applyInvoicePriceEdit(
       [l.lineId, companyId, l.newPrice, usd4(l.newPrice), l.newTotal, usd(l.newTotal), JSON.stringify([hist])]);
     if (kind === 'PURCHASE') {
       // تكلفة الثوب المرتبط بالبند تتبع سعر الشراء الجديد (قيمة فقط؛ الكمية والحركات كما هي)
-      await client.query(
-        `UPDATE fabric_rolls SET unit_cost=$3
-          WHERE company_id=$1 AND purchase_invoice_id=$4
-            AND (purchase_invoice_line_id=$2 OR id=(SELECT fabric_roll_id FROM purchase_invoice_lines WHERE id=$2 AND company_id=$1))`,
-        [companyId, l.lineId, l.newPrice, invoiceId]);
+      await syncPurchaseLineRollCost(client, companyId, l.lineId, pv.currency, l.oldPrice);
     }
   }
 

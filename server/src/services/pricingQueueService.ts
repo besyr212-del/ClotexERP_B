@@ -7,6 +7,8 @@ type Db = Pick<Pool | PoolClient, 'query'>;
 const SALES_RES_ACC_STATUS = `(SELECT sr.status FROM stock_reservations sr WHERE sr.company_id = si.company_id AND sr.sales_invoice_id = si.id
     AND sr.status IN ('PENDING_PRICING','IN_PROCESS') LIMIT 1)`;
 const SALES_UNPRICED_LINE = `EXISTS (SELECT 1 FROM sales_invoice_lines l WHERE l.invoice_id = si.id AND l.company_id = si.company_id AND l.unit_price = 0)`;
+/** بيع مباشر/جماعي بلا حجز: لا يمر بـ«إرسال للمحاسب»، فسطر بلا سعر يكفي ليكون بانتظار التسعير. مسودة بلا أسطر تبقى عادية. */
+const SALES_DIRECT_UNPRICED = `(si.stock_reservation_id IS NULL AND ${SALES_RES_ACC_STATUS} IS NULL AND ${SALES_UNPRICED_LINE})`;
 
 /**
  * حالة سير فاتورة البيع، متزامنة مع حالة الحجز المرتبط (لا حالات مكررة):
@@ -21,11 +23,12 @@ export const SALES_WORKFLOW_STATE_SQL = `(CASE
   WHEN ${SALES_RES_ACC_STATUS} = 'IN_PROCESS' AND ${SALES_UNPRICED_LINE} THEN 'PROCESSING'
   WHEN ${SALES_RES_ACC_STATUS} = 'IN_PROCESS' THEN 'PRICED'
   WHEN si.stock_reservation_id IS NOT NULL THEN 'RESERVED'
+  WHEN ${SALES_DIRECT_UNPRICED} THEN 'SENT'
   ELSE 'DRAFT' END)`;
 
-/** مسودة فاتورة بيع مطلوبة للتسعير = أُرسلت فعلاً للمحاسب (بانتظار التسعير أو قيد المعالجة بسطور غير مسعّرة) ولم تُسلَّم بعد. */
-export const SALES_NEEDS_PRICING_SQL = `(si.document_status = 'DRAFT' AND si.goods_delivered_at IS NULL AND ${SALES_RES_ACC_STATUS} IS NOT NULL
-  AND (${SALES_RES_ACC_STATUS} = 'PENDING_PRICING' OR ${SALES_UNPRICED_LINE}))`;
+/** مسودة فاتورة بيع مطلوبة للتسعير = أُرسلت فعلاً للمحاسب (بانتظار التسعير أو قيد المعالجة بسطور غير مسعّرة)، أو بيع مباشر بلا حجز فيه سطر بلا سعر؛ ولم تُسلَّم بعد. */
+export const SALES_NEEDS_PRICING_SQL = `(si.document_status = 'DRAFT' AND si.goods_delivered_at IS NULL
+  AND (${SALES_RES_ACC_STATUS} = 'PENDING_PRICING' OR (${SALES_RES_ACC_STATUS} = 'IN_PROCESS' AND ${SALES_UNPRICED_LINE}) OR ${SALES_DIRECT_UNPRICED}))`;
 
 /** مسودة لم يبقَ عليها إلا الاعتماد: مسعّرة، أو سُلّمت البضاعة قبل اعتمادها. */
 export const SALES_AWAITING_APPROVAL_SQL = `${SALES_WORKFLOW_STATE_SQL} IN ('PRICED', 'DELIVERED')`;

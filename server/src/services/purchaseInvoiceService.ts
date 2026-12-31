@@ -2,6 +2,7 @@ import { resolveMaterialCode } from '../utils/rollBarcodeAsCode.js';
 import { findFabricItemByNameAndCode, resolveFabricItemInternalCode, stageMatchSql } from '../utils/fabricItemIdentity.js';
 import { allocateUniqueInternalCode } from '../utils/importItemCodes.js';
 import { assertFreshVersion } from './realtimeSync.js';
+import { syncPurchaseLineRollCost } from './purchaseRollCostService.js';
 import { PURCHASE_NEEDS_PRICING_SQL, PURCHASE_PRICING_STATE_SQL } from './pricingQueueService.js';
 import { checkCategoryNode } from './fabricCategoryGuard.js';
 import { commercialColorCode, sameColorCode } from '../utils/colorIdentity.js';
@@ -1691,6 +1692,11 @@ export async function confirmPurchaseInvoice(
         );
       }
     }
+  }
+
+  // توب مُدخل قبل الفاتورة (إدخال خامة، استلام معلّق، بيع قبل التسعير) يأخذ تكلفته من سعر الشراء
+  for (const ln of lines.rows) {
+    if (Number(ln.unit_cost) > 0) await syncPurchaseLineRollCost(client, companyId, String(ln.id), String(inv.currency_code || 'USD'));
   }
 
   const totalAmt = Number(inv.total_amount);
