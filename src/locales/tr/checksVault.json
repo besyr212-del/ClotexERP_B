@@ -200,6 +200,8 @@
   "return.bearer": "Ücreti kim karşılar",
   "return.paidFrom": "Ücretin ödendiği kasa",
   "return.submit": "İadeyi onayla",
+  "return.bearerChoose": "Seçin",
+  "return.bearerMissing": "Ücreti kimin karşılayacağını seçin",
   "return.reasonForFee": "Ücret için iade nedenini yazın",
   "return.payerMissing": "Ücretin ödendiği kasayı seçin",
   "return.noteCustomer": "Tutar müşterinin borcuna geri yazılır.",

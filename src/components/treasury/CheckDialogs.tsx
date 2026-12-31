@@ -174,7 +174,7 @@ export const ReturnDialog = ({ check, boxes, ...props }: ActionProps) => {
   const payers = boxes.filter((b) => b.is_active && b.currency_code === check.currency_code && b.account_kind !== 'CHECKS');
   const [note, setNote] = useState('');
   const [feeText, setFeeText] = useState('');
-  const [bearer, setBearer] = useState<'COMPANY' | 'CUSTOMER' | 'SUPPLIER'>('COMPANY');
+  const [bearer, setBearer] = useState<'' | 'COMPANY' | 'CUSTOMER' | 'SUPPLIER'>('');
   const [payerId, setPayerId] = useState((payers.find((b) => b.id === bank?.id) ?? payers.find((b) => Number(b.current_balance) > 0) ?? payers[0])?.id ?? '');
   const { busy, error, setError, run } = useAction(t('return.success'), t('return.failed'), props);
   const amount = amountOfCheck(check);
@@ -188,8 +188,9 @@ export const ReturnDialog = ({ check, boxes, ...props }: ActionProps) => {
   ];
   const submit = () => {
     if (fee && !note.trim()) return setError(t('return.reasonForFee'));
+    if (fee && !bearer) return setError(t('return.bearerMissing'));
     if (fee && !payer) return setError(t('return.payerMissing'));
-    void run(() => returnCheck(check.id, note.trim() || null, { amount: fee, bearer: fee ? bearer : 'NONE', reason: fee ? note.trim() : null, cashboxId: fee ? payerId : null }));
+    void run(() => returnCheck(check.id, note.trim() || null, { amount: fee, bearer: fee && bearer ? bearer : 'NONE', reason: fee ? note.trim() : null, cashboxId: fee ? payerId : null }));
   };
   return (
     <FormDialog title={check.status === 'CLEARED' ? t('return.titleAfterCollect') : endorsed ? t('return.titleSupplier') : t('return.title')} testId="check-action-modal" danger
@@ -200,7 +201,8 @@ export const ReturnDialog = ({ check, boxes, ...props }: ActionProps) => {
         <Field label={t('return.fee')}><input type="number" inputMode="decimal" min="0" step="0.01" placeholder="0.00" className={FIELD} value={feeText} onChange={(e) => setFeeText(e.target.value)} data-testid="fee-amount" /></Field>
         {fee > 0 && (
           <Field label={t('return.bearer')}>
-            <select className={FIELD} value={bearer} data-testid="fee-bearer" onChange={(e) => setBearer(e.target.value as typeof bearer)}>
+            <select className={FIELD} value={bearer} data-testid="fee-bearer" onChange={(e) => { setBearer(e.target.value as typeof bearer); setError(null); }}>
+              <option value="" disabled>{t('return.bearerChoose')}</option>
               <option value="COMPANY">{t('bearer.COMPANY')}</option>
               <option value="CUSTOMER">{t('bearer.CUSTOMER')}</option>
               {endorsed && <option value="SUPPLIER">{t('bearer.SUPPLIER')}</option>}

@@ -216,6 +216,8 @@
   "return.bearer": "من يتحمّل الرسم",
   "return.paidFrom": "دُفع الرسم من",
   "return.submit": "تأكيد الارتجاع",
+  "return.bearerChoose": "اختر",
+  "return.bearerMissing": "حدّد من يتحمّل الرسم",
   "return.reasonForFee": "اكتب سبب الارتجاع، فهو مطلوب مع الرسم",
   "return.payerMissing": "اختر الصندوق الذي دُفع منه الرسم",
   "return.noteCustomer": "يرجع المبلغ ديناً على العميل.",
