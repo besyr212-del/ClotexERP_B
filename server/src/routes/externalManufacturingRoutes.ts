@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import {allocateMixedCost} from '../services/mixedExternalCostService.js';
-import { authenticateRequest } from '../middleware/auth.js';
+import { authenticateRequest, userCan } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { getPool } from '../db/pool.js';
 import { manufacturingOverview, receiveManufacturingBatch, settleManufacturingShortage,
@@ -13,6 +13,8 @@ export const externalManufacturingRoutes: FastifyPluginAsync = async app => {
       const data = await manufacturingOverview(getPool(), req.user!.companyId, (req.params as { id: string }).id);
       const canPrice = ['admin', 'accountant'].includes(req.user!.role);
       if (!canPrice) { for (const s of data.services) { delete s.unit_price; delete s.currency_code; delete s.approved_quantity; delete s.total_usd; } for(const share of data.costShares)delete share.allocated_usd;data.costAllocationTotalUsd=null; }
+      // رقم فاتورة البيع وحالتها لمن يرى فواتير البيع فقط
+      if (!userCan(req.user, 'sales.invoices', 'view')) for (const b of data.batches) for (const l of b.lines) { delete l.sale_id; delete l.sale_no; delete l.sale_status; }
       return reply.send({ ok: true, data, canPrice, canManage: canPrice, canReceive: req.user!.role === 'admin' || req.user!.permissions.includes('inventory.manage') });
     } catch (e) { return handle(e, reply, req); }
   });

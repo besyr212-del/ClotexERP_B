@@ -20,6 +20,8 @@ test('external job draft: reserve without stock movement, edit rolls, independen
     await db.query(`SET LOCAL search_path TO ${schema},public`);
     const dir = new URL('../db/migrations/', import.meta.url);
     for (const file of (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort()) await db.query(await readFile(new URL(file, dir), 'utf8'));
+    // الترحيل 317 يفحص المخطط public وحده، وهذا الاختبار في مخطط مؤقت
+    await db.query('ALTER TABLE sales_invoices ADD COLUMN IF NOT EXISTS discount_mode text, ADD COLUMN IF NOT EXISTS tax_mode text');
     let sp = 0;
     const fakeClient = {
       query: (sql: string, params?: unknown[]) => {
@@ -95,6 +97,24 @@ test('external job draft: reserve without stock movement, edit rolls, independen
     assert.equal(Number((await q("SELECT count(*)::int n FROM inventory_roll_reservations WHERE reference_type='EXTERNAL_JOB_DRAFT' AND reference_id=$1 AND released_at IS NULL", [jobId]))[0].n), 0);
     assert.equal((await q('SELECT count(*)::int n FROM external_job_services WHERE job_id=$1', [jobId]))[0].n >= 1, true, 'الخدمات سُجلت عند التأكيد');
     assert.equal((await call('PUT', `/api/external-jobs/${jobId}/draft-rolls`, { rollIds: [r1] }, T.adm)).statusCode >= 400, true, 'المؤكدة لا تُعدَّل');
+    // فاتورة بيع التوب الراجع: رقمها لمن يرى فواتير البيع، ولا يصل لمستخدم مخصّص بلا هذا الحق
+    const back = await call('POST', `/api/external-jobs/${jobId}/lifecycle/returns`, { requestId: randomUUID(), dyePaperNo: 'DP-1', destinationWarehouseId: whFin, lines: [{ lengthM: 40 }] }, T.adm);
+    assert.equal(back.statusCode, 200, back.body);
+    const customer = randomUUID();
+    await q("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'C1','زبون')", [customer, co]);
+    const sale = await call('POST', '/api/sales-invoices/draft-from-rolls', { customerId: customer, rolls: [{ rollId: data<{ rollIds: string[] }>(back).rollIds[0] }] }, T.adm);
+    assert.equal(sale.statusCode, 201, sale.body);
+    const saleSeenBy = async (as: string) => {
+      const res = await call('GET', `/api/external-jobs/${jobId}/lifecycle`, undefined, as);
+      assert.equal(res.statusCode, 200, res.body);
+      return { line: data<{ batches: { lines: Record<string, unknown>[] }[] }>(res).batches[0].lines[0], raw: res.body };
+    };
+    const invoiceNo = data<{ invoiceNo: string }>(sale).invoiceNo;
+    const seen = (await saleSeenBy(T.acc)).line;
+    assert.deepEqual([seen.sale_no, seen.sale_status], [invoiceNo, 'DRAFT']);
+    const hidden = await saleSeenBy(maker);
+    assert.ok(!hidden.raw.includes(invoiceNo) && !('sale_id' in hidden.line) && !('sale_status' in hidden.line), 'لا رقم ولا حالة');
+    assert.equal(hidden.line.status, 'RESERVED', 'التوب نفسه يبقى ظاهراً');
     // مسودة ثانية: إلغاؤها يحرر الحجز
     const d2 = data<{ id: string }>(await call('POST', '/api/external-jobs/processing', body([r2], { saveAsDraft: true }), maker));
     assert.equal(await st(r2), 'RESERVED');
