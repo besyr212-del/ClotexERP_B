@@ -534,6 +534,9 @@ export const RollCut: React.FC = () => {
                   {item.piece_lifecycle_status === 'VOIDED' && (
                     <span data-testid="cut-log-voided-badge" className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-800">{t('voidedBadge')}</span>
                   )}
+                  {item.piece_lifecycle_status === 'VOIDED_INVOICE' && (
+                    <span data-testid="cut-log-voided-invoice-badge" className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-800">{t('voidedInvoiceBadge')}</span>
+                  )}
                   {item.piece_lifecycle_status === 'FULLY_RETURNED' && (
                     <span data-testid="cut-log-returned-badge" className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">{t('fullyReturnedBadge')}</span>
                   )}

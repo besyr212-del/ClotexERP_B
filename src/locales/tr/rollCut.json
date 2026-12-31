@@ -105,6 +105,7 @@
   "noStickers": "Yazdırılacak etiket yok",
   "backToList": "Listeye dön",
   "voidedBadge": "İptal — parça stokta",
+  "voidedInvoiceBadge": "İptal fatura",
   "fullyReturnedBadge": "Parça iade edildi",
   "partiallyReturnedBadge": "Kısmi iade ({{qty}} {{unit}})"
 }

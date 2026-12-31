@@ -609,14 +609,17 @@ test('C-003: cut piece void, return, edit, label, log, report, kg, deferred, dis
       lines: [{ description: 'عبر شركة', quantity: 5, unitPrice: 20, unit: 'meter', fabricRollId: cutIso.cutPiece.id }],
     })).statusCode, 404);
 
-    // User restricted to Warehouse 2 cannot find, view, or return Warehouse 1 cut piece
+    // User restricted to Warehouse 2 cannot find, view, or return Warehouse 1 cut piece (403 naming warehouse)
     assert.equal((await callAs(tokWh2, 'GET', `/api/returns/eligible-sales-invoices?search=${encodeURIComponent(cutIso.cutPiece.barcode)}`)).json().total, 0, 'Warehouse-restricted user must not see W1 cut invoice');
-    assert.equal((await callAs(tokWh2, 'GET', `/api/returns/source-invoice/sales/${cutIso.invoice.id}`)).statusCode, 404, 'Warehouse-restricted user must get 404 on W1 source invoice');
+    const wh2SrcRes = await callAs(tokWh2, 'GET', `/api/returns/source-invoice/sales/${cutIso.invoice.id}`);
+    assert.equal(wh2SrcRes.statusCode, 403, `Warehouse-restricted user must get 403 on W1 cut source invoice, got ${wh2SrcRes.statusCode}: ${wh2SrcRes.body}`);
+    assert.match(String(wh2SrcRes.json().error ?? wh2SrcRes.body), /المستودع/);
     const wh2Create = await callAs(tokWh2, 'POST', '/api/returns', {
       returnType: 'SALES_RETURN', customerId: cust1, originalSalesInvoiceId: cutIso.invoice.id, currencyCode: 'USD',
       lines: [{ description: 'مستودع آخر', quantity: 5, unitPrice: 20, unit: 'meter', fabricRollId: cutIso.cutPiece.id }],
     });
-    assert.ok([403, 404].includes(wh2Create.statusCode), `Expected 403/404 for W2 user on W1 invoice, got ${wh2Create.statusCode}: ${wh2Create.body}`);
+    assert.equal(wh2Create.statusCode, 403, `Expected 403 for W2 user on W1 cut invoice, got ${wh2Create.statusCode}: ${wh2Create.body}`);
+    assert.match(String(wh2Create.json().error ?? wh2Create.body), /المستودع/);
 
     // User without price permission does NOT receive prices in lookup or source invoice
     const noPriceElig = await callAs(tokNoPrice, 'GET', `/api/returns/eligible-sales-invoices?search=${encodeURIComponent(cutIso.cutPiece.barcode)}`);
@@ -834,4 +837,360 @@ test('C-003 concurrency: deferred cut invoice void vs return confirm serialize w
     await admin.end();
   }
 });
+
+test('C-003 fix-1..4: sequential partial return cancels, zero-price cut edit, legacy void/return labels, and cut-only warehouse scope', {
+  skip: SKIP,
+}, async (t) => {
+  const url = getLocalTestDbUrl();
+  const db = new pg.Client({ connectionString: url.href });
+  await db.connect();
+  const { setPoolOverrideForTests } = await import('../db/pool.js');
+  try {
+    await db.query('BEGIN');
+    const schema = 'c003_fix_' + randomUUID().replaceAll('-', '');
+    await db.query(`CREATE SCHEMA ${schema}`);
+    await db.query(`SET LOCAL search_path TO ${schema},public`);
+    await runAllMigrations(db);
+
+    let sp = 0;
+    const fakeClient = {
+      query: (sql: string, params?: unknown[]) => {
+        const up = String(sql).trim().toUpperCase();
+        if (up === 'BEGIN' || up.startsWith('BEGIN ')) return db.query(`SAVEPOINT sp${++sp}`);
+        if (up === 'COMMIT') return db.query(`RELEASE SAVEPOINT sp${sp--}`);
+        if (up === 'ROLLBACK') return db.query(`ROLLBACK TO SAVEPOINT sp${sp--}`);
+        return db.query(sql, params);
+      },
+      release: () => undefined,
+      on: () => undefined,
+    };
+    setPoolOverrideForTests({
+      connect: async () => fakeClient,
+      query: (sql: string, params?: unknown[]) => db.query(sql, params),
+      on: () => undefined,
+    });
+
+    const co = randomUUID(), adm = randomUUID(), wh2User = randomUUID();
+    const wh1 = randomUUID(), wh2 = randomUUID(), cust = randomUUID(), supp = randomUUID(), item = randomUUID();
+    await db.query("INSERT INTO companies(id,code,name,is_active) VALUES ($1,'TR','تصحيح C003',true)", [co]);
+    await db.query(
+      `INSERT INTO users(id,company_id,username,password_hash,role,is_active) VALUES
+       ($1,$3,'adm_f','x','admin',true),($2,$3,'wh2_f','x','warehouse',true)`,
+      [adm, wh2User, co],
+    );
+    await db.query("INSERT INTO warehouses(id,company_id,code,name) VALUES ($1,$3,'W1','م1'),($2,$3,'W2','م2')", [wh1, wh2, co]);
+    await db.query("INSERT INTO user_warehouses(user_id,warehouse_id,company_id,granted_by) VALUES ($1,$2,$3,$4)", [wh2User, wh2, co, adm]);
+    await db.query("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'C1','عميل')", [cust, co]);
+    await db.query("INSERT INTO suppliers(id,company_id,code,name) VALUES ($1,$2,'S1','مورد')", [supp, co]);
+    await db.query("INSERT INTO fabric_items(id,company_id,name,internal_code,unit,is_active) VALUES ($1,$2,'كتان','LN-F','meter',true)", [item, co]);
+
+    const { setCompanyActivationStatus } = await import('../services/activationService.js');
+    await setCompanyActivationStatus(fakeClient as never, co, { planCode: 'FULL', activatedAt: new Date().toISOString(), keySuffix: 'FIX' } as never);
+
+    const { signAuthToken } = await import('../middleware/auth.js');
+    const { buildApp } = await import('../app.js');
+    const { reportInventoryCuttingEfficiency } = await import('../services/reportServiceMore.js');
+    const app = await buildApp();
+
+    const tokAdm = signAuthToken({ sub: adm, companyId: co, username: 'adm_f', role: 'admin', permissions: [], isPlatformAdmin: false });
+    const tokWh2 = signAuthToken({
+      sub: wh2User, companyId: co, username: 'wh2_f', role: 'warehouse',
+      permissions: ['sales.returns', 'sales.invoices', 'inventory.rolls'], isPlatformAdmin: false,
+    });
+    const reqAs = (tok: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: unknown) =>
+      app.inject({ method, url: path, headers: { authorization: `Bearer ${tok}` }, ...(payload !== undefined ? { payload } : {}) });
+    const getRoll = async (id: string) =>
+      (await db.query<{ length_m: string; status: string; actual_weight_kg: string | null }>(
+        'SELECT length_m::text, status, actual_weight_kg::text FROM fabric_rolls WHERE id=$1',
+        [id],
+      )).rows[0];
+    const mkRoll = async (len: number, weight: number, wh = wh1) => {
+      const r = await reqAs(tokAdm, 'POST', '/api/inventory/rolls', { itemId: item, warehouseId: wh, lengthM: len, actualWeightKg: weight, unitCost: 4 });
+      assert.equal(r.statusCode, 201, r.body);
+      return r.json().data.id as string;
+    };
+
+    await t.test('Point 1: two partial returns cancelled in creation order (1 then 2) and reverse order restore SOLD + full weight + void succeeds (cut piece & normal roll)', async () => {
+      // A) Cut piece 3m (weight 1.2kg): return 1m, return 2m, cancel #1 then cancel #2
+      const orig1 = await mkRoll(30, 12);
+      const cut1 = (await reqAs(tokAdm, 'POST', '/api/inventory/rolls/cut', {
+        originalRollId: orig1, cutLengthM: 3, customerId: cust, unitPrice: 10, currencyCode: 'USD',
+      })).json().data as { invoice: { id: string }; cutPiece: { id: string } };
+      const src1 = (await reqAs(tokAdm, 'GET', `/api/returns/source-invoice/sales/${cut1.invoice.id}`)).json().data as { lines: Array<{ id: string }> };
+
+      const r1Id = (await reqAs(tokAdm, 'POST', '/api/returns', {
+        returnType: 'SALES_RETURN', customerId: cust, originalSalesInvoiceId: cut1.invoice.id, currencyCode: 'USD',
+        lines: [{ description: 'ج1', quantity: 1, unitPrice: 10, unit: 'meter', fabricRollId: cut1.cutPiece.id, originalSalesInvoiceLineId: src1.lines[0].id }],
+      })).json().data.id as string;
+      assert.equal((await reqAs(tokAdm, 'PATCH', `/api/returns/${r1Id}/confirm`, {})).statusCode, 200);
+
+      const r2Id = (await reqAs(tokAdm, 'POST', '/api/returns', {
+        returnType: 'SALES_RETURN', customerId: cust, originalSalesInvoiceId: cut1.invoice.id, currencyCode: 'USD',
+        lines: [{ description: 'ج2', quantity: 2, unitPrice: 10, unit: 'meter', fabricRollId: cut1.cutPiece.id, originalSalesInvoiceLineId: src1.lines[0].id }],
+      })).json().data.id as string;
+      assert.equal((await reqAs(tokAdm, 'PATCH', `/api/returns/${r2Id}/confirm`, {})).statusCode, 200);
+
+      assert.equal(Number((await getRoll(cut1.cutPiece.id)).length_m), 3);
+      assert.equal((await reqAs(tokAdm, 'PATCH', `/api/returns/${r1Id}/cancel`, { cancellationReason: 'إلغاء الأول' })).statusCode, 200);
+      assert.equal(Number((await getRoll(cut1.cutPiece.id)).length_m), 2);
+      assert.equal((await getRoll(cut1.cutPiece.id)).status, 'AVAILABLE');
+      assert.equal((await reqAs(tokAdm, 'PATCH', `/api/returns/${r2Id}/cancel`, { cancellationReason: 'إلغاء الثاني' })).statusCode, 200);
+
+      const afterBothCancelled = await getRoll(cut1.cutPiece.id);
+      assert.equal(Number(afterBothCancelled.length_m), 0, 'Cut piece length must be 0 after cancelling both returns');
+      assert.equal(afterBothCancelled.status, 'SOLD', 'Cut piece status must be SOLD when length reaches 0 (cancel order 1 -> 2)');
+      assert.equal(Number(afterBothCancelled.actual_weight_kg), 1.2, 'Cut piece must restore full weight 1.2kg when back to SOLD/0');
+
+      const voidRes = await reqAs(tokAdm, 'POST', `/api/sales-invoices/${cut1.invoice.id}/void`, { reason: 'إلغاء بعد إلغاء المرتجعين' });
+      assert.equal(voidRes.statusCode, 200, `Void must succeed after cancelling both returns: ${voidRes.body}`);
+      const afterVoid = await getRoll(cut1.cutPiece.id);
+      assert.equal(afterVoid.status, 'AVAILABLE');
+      assert.equal(Number(afterVoid.length_m), 3);
+      assert.equal(Number(afterVoid.actual_weight_kg), 1.2);
+
+      // B) Reverse cancel order (2 then 1) on another cut piece
+      const orig2 = await mkRoll(30, 12);
+      const cut2 = (await reqAs(tokAdm, 'POST', '/api/inventory/rolls/cut', {
+        originalRollId: orig2, cutLengthM: 3, customerId: cust, unitPrice: 10, currencyCode: 'USD',
+      })).json().data as { invoice: { id: string }; cutPiece: { id: string } };
+      const src2 = (await reqAs(tokAdm, 'GET', `/api/returns/source-invoice/sales/${cut2.invoice.id}`)).json().data as { lines: Array<{ id: string }> };
+      const r2a = (await reqAs(tokAdm, 'POST', '/api/returns', {
+        returnType: 'SALES_RETURN', customerId: cust, originalSalesInvoiceId: cut2.invoice.id, currencyCode: 'USD',
+        lines: [{ description: 'ع1', quantity: 1, unitPrice: 10, unit: 'meter', fabricRollId: cut2.cutPiece.id, originalSalesInvoiceLineId: src2.lines[0].id }],
+      })).json().data.id as string;
+      assert.equal((await reqAs(tokAdm, 'PATCH', `/api/returns/${r2a}/confirm`, {})).statusCode, 200);
+      const r2b = (await reqAs(tokAdm, 'POST', '/api/returns', {
+        returnType: 'SALES_RETURN', customerId: cust, originalSalesInvoiceId: cut2.invoice.id, currencyCode: 'USD',
+        lines: [{ description: 'ع2', quantity: 2, unitPrice: 10, unit: 'meter', fabricRollId: cut2.cutPiece.id, originalSalesInvoiceLineId: src2.lines[0].id }],
+      })).json().data.id as string;
+      assert.equal((await reqAs(tokAdm, 'PATCH', `/api/returns/${r2b}/confirm`, {})).statusCode, 200);
+      assert.equal((await reqAs(tokAdm, 'PATCH', `/api/returns/${r2b}/cancel`, { cancellationReason: 'إلغاء 2 أولاً' })).statusCode, 200);
+      assert.equal((await reqAs(tokAdm, 'PATCH', `/api/returns/${r2a}/cancel`, { cancellationReason: 'إلغاء 1 ثانياً' })).statusCode, 200);
+      assert.equal((await getRoll(cut2.cutPiece.id)).status, 'SOLD');
+      assert.equal(Number((await getRoll(cut2.cutPiece.id)).actual_weight_kg), 1.2);
+      assert.equal((await reqAs(tokAdm, 'POST', `/api/sales-invoices/${cut2.invoice.id}/void`, {})).statusCode, 200);
+
+      // C) Normal fully-sold roll (10m): partial returns 3m + 7m, cancel #1 then cancel #2 -> status SOLD
+      const normRoll = await mkRoll(10, 4);
+      const normInv = (await reqAs(tokAdm, 'POST', '/api/sales-invoices', {
+        invoiceNo: 'AUTO', invoiceDate: '2026-12-30', customerId: cust, warehouseId: wh1, currencyCode: 'USD',
+        subtotal: 100, discountTotal: 0, taxTotal: 0, totalAmount: 100, paidAmount: 0, remainingAmount: 100, paymentStatus: 'unpaid',
+        confirm: true,
+        lines: [{ fabricRollId: normRoll, fabricItemId: item, warehouseId: wh1, description: 'توب كامل', quantity: 10, unit: 'meter', unitPrice: 10, lineTotal: 100 }],
+      })).json().data as { id: string };
+      const normSrc = (await reqAs(tokAdm, 'GET', `/api/returns/source-invoice/sales/${normInv.id}`)).json().data as { lines: Array<{ id: string }> };
+      const nr1 = (await reqAs(tokAdm, 'POST', '/api/returns', {
+        returnType: 'SALES_RETURN', customerId: cust, originalSalesInvoiceId: normInv.id, currencyCode: 'USD',
+        lines: [{ description: 'ن1', quantity: 3, unitPrice: 10, unit: 'meter', fabricRollId: normRoll, originalSalesInvoiceLineId: normSrc.lines[0].id }],
+      })).json().data.id as string;
+      assert.equal((await reqAs(tokAdm, 'PATCH', `/api/returns/${nr1}/confirm`, {})).statusCode, 200);
+      const nr2 = (await reqAs(tokAdm, 'POST', '/api/returns', {
+        returnType: 'SALES_RETURN', customerId: cust, originalSalesInvoiceId: normInv.id, currencyCode: 'USD',
+        lines: [{ description: 'ن2', quantity: 7, unitPrice: 10, unit: 'meter', fabricRollId: normRoll, originalSalesInvoiceLineId: normSrc.lines[0].id }],
+      })).json().data.id as string;
+      assert.equal((await reqAs(tokAdm, 'PATCH', `/api/returns/${nr2}/confirm`, {})).statusCode, 200);
+      assert.equal((await reqAs(tokAdm, 'PATCH', `/api/returns/${nr1}/cancel`, { cancellationReason: 'إلغاء ن1' })).statusCode, 200);
+      assert.equal((await reqAs(tokAdm, 'PATCH', `/api/returns/${nr2}/cancel`, { cancellationReason: 'إلغاء ن2' })).statusCode, 200);
+      const normAfter = await getRoll(normRoll);
+      assert.equal(Number(normAfter.length_m), 0);
+      assert.equal(normAfter.status, 'SOLD', 'Normal fully-sold roll must return to SOLD when length reaches 0');
+    });
+
+    await t.test('Point 2: confirmed cut-invoice edit rejects zero unitPrice', async () => {
+      const orig = await mkRoll(40, 8);
+      const cut = (await reqAs(tokAdm, 'POST', '/api/inventory/rolls/cut', {
+        originalRollId: orig, cutLengthM: 10, customerId: cust, unitPrice: 10, currencyCode: 'USD',
+      })).json().data as { invoice: { id: string; invoiceNo: string } };
+      const res = await reqAs(tokAdm, 'PUT', `/api/sales-invoices/${cut.invoice.id}/confirmed`, {
+        invoiceNo: cut.invoice.invoiceNo, invoiceDate: '2026-12-30', customerId: cust, currencyCode: 'USD',
+        subtotal: 0, discountTotal: 0, taxTotal: 0, totalAmount: 0, paidAmount: 0, remainingAmount: 0, paymentStatus: 'unpaid',
+        lines: [{ fabricRollId: orig, fabricItemId: item, description: 'سعر صفر', quantity: 10, unit: 'meter', unitPrice: 0, lineTotal: 0 }],
+      });
+      assert.equal(res.statusCode, 400, `Expected 400 for zero unitPrice on confirmed cut edit, got ${res.statusCode}: ${res.body}`);
+    });
+
+    await t.test('Point 3: cut log & inv_cut report distinguish legacy voided (SOLD/0) and legacy return to original roll', async () => {
+      // Legacy void: invoice VOIDED while cut piece remained SOLD/0 (pre-C-003 behavior)
+      const origLegVoid = await mkRoll(40, 8);
+      const cutLegVoid = (await reqAs(tokAdm, 'POST', '/api/inventory/rolls/cut', {
+        originalRollId: origLegVoid, cutLengthM: 8, customerId: cust, unitPrice: 10, currencyCode: 'USD',
+      })).json().data as { invoice: { id: string }; cutPiece: { id: string; barcode: string }; cutLogId: string };
+      await db.query("UPDATE sales_invoices SET document_status='VOIDED', voided_at=now() WHERE id=$1", [cutLegVoid.invoice.id]);
+      // Cut piece stays SOLD / 0m (simulating legacy pre-C-003 void)
+
+      // Legacy return: confirmed return line pointing to original_roll_id (cut piece still SOLD/0)
+      const origLegRet = await mkRoll(40, 8);
+      const cutLegRet = (await reqAs(tokAdm, 'POST', '/api/inventory/rolls/cut', {
+        originalRollId: origLegRet, cutLengthM: 6, customerId: cust, unitPrice: 10, currencyCode: 'USD',
+      })).json().data as { invoice: { id: string }; cutPiece: { id: string; barcode: string }; cutLogId: string };
+      const legLineId = (await db.query<{ id: string }>('SELECT id FROM sales_invoice_lines WHERE invoice_id=$1 LIMIT 1', [cutLegRet.invoice.id])).rows[0].id;
+      const legRetId = randomUUID();
+      await db.query(
+        `INSERT INTO return_invoices(id,company_id,return_no,return_type,status,customer_id,original_sales_invoice_id,return_date,currency_code,exchange_rate_to_usd,subtotal,total_amount,subtotal_usd,total_amount_usd)
+         VALUES ($1,$2,'RTN-LEG-OLD','SALES_RETURN','CONFIRMED',$3,$4,'2026-12-30','USD',1,60,60,60,60)`,
+        [legRetId, co, cust, cutLegRet.invoice.id],
+      );
+      await db.query(
+        `INSERT INTO return_invoice_lines(company_id,return_invoice_id,description,quantity,unit,unit_price,line_total,fabric_roll_id,fabric_item_id,original_sales_invoice_line_id)
+         VALUES ($1,$2,'مرتجع قديم للأصل',6,'meter',10,60,$3,$4,$5)`,
+        [co, legRetId, origLegRet, item, legLineId],
+      );
+
+      const logRes = await reqAs(tokAdm, 'GET', '/api/inventory/rolls/cut-log?limit=50');
+      assert.equal(logRes.statusCode, 200);
+      const rows = logRes.json().data as Array<{ id: string; piece_lifecycle_status: string; returned_qty: number }>;
+      const legVoidRow = rows.find((r) => r.id === cutLegVoid.cutLogId);
+      assert.ok(legVoidRow);
+      assert.equal(legVoidRow.piece_lifecycle_status, 'VOIDED_INVOICE', 'Legacy void with SOLD/0 piece must NOT claim piece is in stock (must be VOIDED_INVOICE)');
+
+      const legRetRow = rows.find((r) => r.id === cutLegRet.cutLogId);
+      assert.ok(legRetRow);
+      assert.equal(legRetRow.returned_qty, 0, 'Legacy return to original roll must NOT count as returned cut piece');
+      assert.equal(legRetRow.piece_lifecycle_status, 'SOLD', 'Legacy return to original roll must NOT label cut piece as returned');
+
+      const rpt = await reportInventoryCuttingEfficiency(co, {});
+      const rptVoid = rpt.rows.find((r) => r.cut_barcode === cutLegVoid.cutPiece.barcode);
+      assert.ok(rptVoid);
+      assert.equal(rptVoid.cut_status, 'فاتورة ملغاة', 'inv_cut must show فاتورة ملغاة (without القطعة بالمخزون) when cut piece is SOLD/0');
+
+      const rptRet = rpt.rows.find((r) => r.cut_barcode === cutLegRet.cutPiece.barcode);
+      assert.ok(rptRet);
+      assert.equal(rptRet.cut_status, 'مباع', 'inv_cut must NOT label legacy original-roll return as returned cut piece');
+    });
+
+    await t.test('Point 4: warehouse scope applies ONLY to cut lines (regular sales & purchase returns keep 46140d8f behavior; cut rejection names warehouse)', async () => {
+      // Regular sales invoice in wh1 -> wh2User CAN still see & return it (same as base 46140d8f)
+      const regRollW1 = await mkRoll(25, 5, wh1);
+      const regSale = (await reqAs(tokAdm, 'POST', '/api/sales-invoices', {
+        invoiceNo: 'AUTO', invoiceDate: '2026-12-30', customerId: cust, warehouseId: wh1, currencyCode: 'USD',
+        subtotal: 250, discountTotal: 0, taxTotal: 0, totalAmount: 250, paidAmount: 0, remainingAmount: 250, paymentStatus: 'unpaid',
+        confirm: true,
+        lines: [{ fabricRollId: regRollW1, fabricItemId: item, warehouseId: wh1, description: 'بيع عادي م1', quantity: 25, unit: 'meter', unitPrice: 10, lineTotal: 250 }],
+      })).json().data as { id: string; invoiceNo?: string; invoice_no?: string };
+      const regSaleNo = regSale.invoiceNo ?? regSale.invoice_no ?? '';
+      assert.ok(regSaleNo.length > 0, 'regSale invoiceNo must be non-empty');
+
+      const wh2RegElig = await reqAs(tokWh2, 'GET', `/api/returns/eligible-sales-invoices?search=${encodeURIComponent(regSaleNo)}`);
+      assert.equal(wh2RegElig.statusCode, 200);
+      assert.equal(wh2RegElig.json().total, 1, 'wh2 user must still see regular sales invoice in wh1 (base 46140d8f behavior)');
+      const wh2RegSrc = await reqAs(tokWh2, 'GET', `/api/returns/source-invoice/sales/${regSale.id}`);
+      assert.equal(wh2RegSrc.statusCode, 200, 'wh2 user must still open regular sales source invoice in wh1');
+      const wh2RegRet = await reqAs(tokWh2, 'POST', '/api/returns', {
+        returnType: 'SALES_RETURN', customerId: cust, originalSalesInvoiceId: regSale.id, currencyCode: 'USD',
+        lines: [{ description: 'مرتجع عادي', quantity: 5, unitPrice: 10, unit: 'meter', fabricRollId: regRollW1, originalSalesInvoiceLineId: wh2RegSrc.json().data.lines[0].id }],
+      });
+      assert.equal(wh2RegRet.statusCode, 201, `wh2 user must still create regular sales return: ${wh2RegRet.body}`);
+
+      // Purchase invoice in wh1 -> wh2User CAN still see & open it (same as base 46140d8f)
+      const purRollW1 = await mkRoll(20, 4, wh1);
+      const purInvId = randomUUID();
+      await db.query(
+        `INSERT INTO purchase_invoices(id,company_id,invoice_no,invoice_date,supplier_id,warehouse_id,currency_code,exchange_rate_to_usd,subtotal,total_amount,subtotal_usd,total_amount_usd,document_status)
+         VALUES ($1,$2,'PI-W1-001','2026-12-30',$3,$4,'USD',1,80,80,80,80,'CONFIRMED')`,
+        [purInvId, co, supp, wh1],
+      );
+      await db.query(
+        `INSERT INTO purchase_invoice_lines(company_id,invoice_id,line_no,description,quantity,unit,unit_cost,line_total,fabric_roll_id,fabric_item_id)
+         VALUES ($1,$2,1,'شراء م1',20,'meter',4,80,$3,$4)`,
+        [co, purInvId, purRollW1, item],
+      );
+      const wh2PurElig = await reqAs(tokWh2, 'GET', '/api/returns/eligible-purchase-invoices?search=PI-W1-001');
+      assert.equal(wh2PurElig.statusCode, 200);
+      assert.equal(wh2PurElig.json().total, 1, 'wh2 user must still see purchase invoice in wh1 (base 46140d8f behavior)');
+      const wh2PurSrc = await reqAs(tokWh2, 'GET', `/api/returns/source-invoice/purchase/${purInvId}`);
+      assert.equal(wh2PurSrc.statusCode, 200, 'wh2 user must still open purchase source invoice in wh1');
+
+      // Cut invoice in wh1 -> wh2User MUST be rejected with 403 and explicit warehouse message!
+      const origCutW1 = await mkRoll(30, 6, wh1);
+      const cutW1 = (await reqAs(tokAdm, 'POST', '/api/inventory/rolls/cut', {
+        originalRollId: origCutW1, cutLengthM: 5, customerId: cust, unitPrice: 10, currencyCode: 'USD',
+      })).json().data as { invoice: { id: string }; cutPiece: { id: string; barcode: string } };
+
+      const wh2CutSrc = await reqAs(tokWh2, 'GET', `/api/returns/source-invoice/sales/${cutW1.invoice.id}`);
+      assert.equal(wh2CutSrc.statusCode, 403, `Expected 403 for wh2 user on wh1 cut source invoice, got ${wh2CutSrc.statusCode}: ${wh2CutSrc.body}`);
+      assert.match(String(wh2CutSrc.json().error ?? wh2CutSrc.body), /المستودع/, 'Error message must explicitly mention warehouse');
+
+      const wh2CutRet = await reqAs(tokWh2, 'POST', '/api/returns', {
+        returnType: 'SALES_RETURN', customerId: cust, originalSalesInvoiceId: cutW1.invoice.id, currencyCode: 'USD',
+        lines: [{ description: 'مرتجع قص خارج المستودع', quantity: 5, unitPrice: 10, unit: 'meter', fabricRollId: cutW1.cutPiece.id }],
+      });
+      assert.equal(wh2CutRet.statusCode, 403, `Expected 403 for wh2 user creating wh1 cut return, got ${wh2CutRet.statusCode}: ${wh2CutRet.body}`);
+      assert.match(String(wh2CutRet.json().error ?? wh2CutRet.body), /المستودع/, 'Create return error message must explicitly mention warehouse');
+    });
+
+    await app.close();
+  } finally {
+    const { setPoolOverrideForTests } = await import('../db/pool.js');
+    setPoolOverrideForTests(null);
+    await db.query('ROLLBACK').catch(() => undefined);
+    await db.end();
+  }
+});
+
+test('C-003 fix-5 perf: listEligibleSalesInvoices stays < 200ms on 6,000 invoices and 60,000 lines', {
+  skip: SKIP,
+}, async () => {
+  const url = getLocalTestDbUrl();
+  const admin = new pg.Client({ connectionString: url.href });
+  await admin.connect();
+  const schema = 'c003_perf_' + randomUUID().replaceAll('-', '');
+  try {
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    await admin.query(`SET search_path TO ${schema},public`);
+    await runAllMigrations(admin);
+
+    const co = randomUUID(), wh = randomUUID(), cust = randomUUID(), item = randomUUID();
+    await admin.query("INSERT INTO companies(id,code,name,is_active) VALUES ($1,'TR','أداء',true)", [co]);
+    await admin.query("INSERT INTO warehouses(id,company_id,code,name) VALUES ($1,$2,'W1','م1')", [wh, co]);
+    await admin.query("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'C1','عميل')", [cust, co]);
+    await admin.query("INSERT INTO fabric_items(id,company_id,name,internal_code,is_active) VALUES ($1,$2,'كتان','LN-P',true)", [item, co]);
+
+    // Bulk seed 6,000 confirmed invoices and 60,000 lines (10 lines each)
+    await admin.query(
+      `INSERT INTO sales_invoices(id,company_id,invoice_no,invoice_date,customer_id,warehouse_id,currency_code,exchange_rate_to_usd,subtotal,total_amount,subtotal_usd,total_amount_usd,document_status)
+       SELECT gen_random_uuid(), $1, 'FB' || lpad(g::text, 7, '0'), DATE '2026-12-01' + (g % 28), $2, $3, 'USD', 1, 100, 100, 100, 100, 'CONFIRMED'
+         FROM generate_series(1, 6000) g`,
+      [co, cust, wh],
+    );
+    await admin.query(
+      `INSERT INTO sales_invoice_lines(company_id,invoice_id,line_no,description,quantity,unit,unit_price,line_total,fabric_item_id)
+       SELECT si.company_id, si.id, n, 'بند ' || n, 10, 'meter', 1, 10, $2
+         FROM sales_invoices si
+         CROSS JOIN generate_series(1, 10) n
+        WHERE si.company_id = $1`,
+      [co, item],
+    );
+    await admin.query('ANALYZE sales_invoices, sales_invoice_lines, fabric_rolls, fabric_roll_cuts, return_invoices, return_invoice_lines');
+
+    const { listEligibleSalesInvoices } = await import('../services/returnInvoiceEligibilityService.js');
+
+    const t0 = performance.now();
+    const resSearchAll = await listEligibleSalesInvoices(admin as unknown as pg.PoolClient, {
+      companyId: co,
+      search: 'FB',
+      page: 1,
+      pageSize: 20,
+    });
+    const elapsedSearchAll = performance.now() - t0;
+    assert.equal(resSearchAll.total, 6000);
+    assert.equal(resSearchAll.rows.length, 20);
+    assert.ok(elapsedSearchAll < 200, `listEligibleSalesInvoices(search='FB') took ${elapsedSearchAll.toFixed(1)}ms, expected < 200ms`);
+
+    const t1 = performance.now();
+    const resSearchMiss = await listEligibleSalesInvoices(admin as unknown as pg.PoolClient, {
+      companyId: co,
+      search: '9999999',
+      page: 1,
+      pageSize: 20,
+    });
+    const elapsedMiss = performance.now() - t1;
+    assert.equal(resSearchMiss.total, 0);
+    assert.ok(elapsedMiss < 200, `listEligibleSalesInvoices(search='9999999') took ${elapsedMiss.toFixed(1)}ms, expected < 200ms`);
+    console.info(`PERF_6K_60K: search='FB' ${elapsedSearchAll.toFixed(1)}ms, search='9999999' ${elapsedMiss.toFixed(1)}ms`);
+  } finally {
+    await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => undefined);
+    await admin.end();
+  }
+});
+
 

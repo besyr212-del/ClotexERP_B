@@ -105,6 +105,7 @@
   "noStickers": "لا لصاقات للطباعة",
   "backToList": "رجوع للقائمة",
   "voidedBadge": "ملغاة — القطعة بالمخزون",
+  "voidedInvoiceBadge": "فاتورة ملغاة",
   "fullyReturnedBadge": "أُرجعت القطعة",
   "partiallyReturnedBadge": "مرتجع جزئي ({{qty}} {{unit}})"
 }

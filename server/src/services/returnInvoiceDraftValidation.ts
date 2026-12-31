@@ -7,7 +7,7 @@ import { getSourcePurchaseInvoiceForReturn, purchaseReturnBlock, getSourceSalesI
 import { assertQtyWithinAvailable, returnQtyToMeters } from './returnInvoiceQtyHelpers.js';
 import type { ReturnLineStockInput } from './returnInvoiceStockService.js';
 import { validateReturnStockLineCoverage } from './returnInvoiceStockService.js';
-import { assertRollsInScope, type WarehouseScope } from './warehouseAccess.js';
+import { warehouseAllowed, type WarehouseScope } from './warehouseAccess.js';
 
 const EPS = 1e-4;
 
@@ -300,7 +300,7 @@ export async function validateAndBuildReturnDraft(
       });
     }
   } else if (linkedPurchase) {
-    const src = await getSourcePurchaseInvoiceForReturn(client, companyId, data.originalPurchaseInvoiceId!, opts.excludeReturnId, opts.warehouseIds);
+    const src = await getSourcePurchaseInvoiceForReturn(client, companyId, data.originalPurchaseInvoiceId!, opts.excludeReturnId);
     if (!src) throw Object.assign(new Error('فاتورة الشراء غير موجودة أو غير مؤكدة'), { code: 'NOT_FOUND' });
     const h = src.header as {
       supplier_id: string; currency_code: string; exchange_rate_to_usd?: string | number; usd_converted?: boolean;
@@ -443,13 +443,25 @@ export async function validateAndBuildReturnDraft(
     originalSalesInvoiceLineId: l.originalSalesInvoiceLineId ?? null,
   }));
 
-  if (opts.warehouseIds) {
-    await assertRollsInScope(
-      client,
-      companyId,
-      opts.warehouseIds,
-      normalizedLines.map((l) => l.fabricRollId),
-    );
+  // تقييد المستودع محصور بقطع القص فقط؛ المرتجع العادي ومرتجع الشراء يبقيان كما في الأساس 46140d8f
+  if (opts.warehouseIds && data.returnType === 'SALES_RETURN') {
+    const rollIds = [...new Set(normalizedLines.map((l) => l.fabricRollId).filter((id): id is string => Boolean(id)))];
+    if (rollIds.length > 0) {
+      const cutRollsQ = await client.query<{ barcode: string; warehouse_id: string | null }>(
+        `SELECT barcode, warehouse_id::text AS warehouse_id
+           FROM fabric_rolls
+          WHERE company_id = $1 AND id = ANY($2::uuid[]) AND cut_from_roll_id IS NOT NULL`,
+        [companyId, rollIds],
+      );
+      for (const cr of cutRollsQ.rows) {
+        if (cr.warehouse_id && !warehouseAllowed(opts.warehouseIds, cr.warehouse_id)) {
+          throw Object.assign(
+            new Error(`القطعة المقصوصة ${cr.barcode} خارج المستودعات المسموح لك بها`),
+            { code: 'FORBIDDEN' },
+          );
+        }
+      }
+    }
   }
 
   if (!linked) {

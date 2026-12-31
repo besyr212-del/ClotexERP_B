@@ -1712,6 +1712,7 @@ export async function updateSalesInvoiceConfirmed(
           );
         }
       }
+      assertSalesInvoiceLinesHaveMeterPrice(incomingLines);
     }
 
     const prevCcy = String(inv.currency_code ?? 'USD').trim().toUpperCase();

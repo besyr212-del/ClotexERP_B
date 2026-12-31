@@ -210,7 +210,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get('/eligible-purchase-invoices', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId, warehouseIds } = req.user!;
+    const { companyId } = req.user!;
     const q = req.query as Record<string, string>;
     const search = q.search?.trim();
     const supplierId = q.supplierId?.trim() || undefined;
@@ -225,7 +225,6 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       supplierId: supplierId || null,
       dateFrom: dateFrom || null,
       dateTo: dateTo || null,
-      warehouseIds: warehouseIds ?? null,
       page,
       pageSize,
     });
@@ -249,11 +248,16 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         return reply.send({ ok: true, data: visible(data) });
       }
       if (invType === 'purchase') {
-        const data = await getSourcePurchaseInvoiceForReturn(client, companyId, invId, excludeReturnId, warehouseIds ?? null);
+        const data = await getSourcePurchaseInvoiceForReturn(client, companyId, invId, excludeReturnId);
         if (!data) return sendError(reply, 404, 'فاتورة الشراء غير موجودة أو غير مؤكدة', 'NOT_FOUND');
         return reply.send({ ok: true, data: visible(data) });
       }
       return sendError(reply, 400, 'نوع الفاتورة يجب أن يكون sales أو purchase', 'VALIDATION');
+    } catch (e) {
+      if (typeof e === 'object' && e !== null && 'code' in e && (e as { code: string }).code === 'FORBIDDEN') {
+        return sendError(reply, 403, e instanceof Error ? e.message : String(e), 'FORBIDDEN');
+      }
+      throw e;
     } finally {
       client.release();
     }

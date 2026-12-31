@@ -806,7 +806,7 @@ export type RollCutLogRow = {
   cut_piece_status: string | null;
   cut_piece_length_m: string | null;
   returned_qty: number;
-  piece_lifecycle_status: 'PENDING' | 'SOLD' | 'PARTIALLY_RETURNED' | 'FULLY_RETURNED' | 'VOIDED';
+  piece_lifecycle_status: 'PENDING' | 'SOLD' | 'PARTIALLY_RETURNED' | 'FULLY_RETURNED' | 'VOIDED' | 'VOIDED_INVOICE';
   original_barcode: string;
   cut_barcode: string;
   cut_length_m: string;
@@ -848,7 +848,7 @@ export async function listRollCuts(
                  AND ri.status = 'CONFIRMED'
                  AND rc.sales_invoice_id IS NOT NULL
                  AND ri.original_sales_invoice_id = rc.sales_invoice_id
-                 AND (ril.fabric_roll_id = rc.cut_piece_roll_id OR ril.fabric_roll_id = rc.original_roll_id)
+                 AND ril.fabric_roll_id = rc.cut_piece_roll_id
             ), 0)::numeric::text AS returned_qty,
             rc.original_barcode, rc.cut_barcode,
             rc.cut_length_m, rc.original_length_before_m, rc.original_length_after_m,
@@ -871,9 +871,10 @@ export async function listRollCuts(
   return res.rows.map((r) => {
     const retQty = Math.round(Number(r.returned_qty || 0) * 1000) / 1000;
     const cutLen = Number(r.cut_length_m || 0);
+    const pieceInStock = r.cut_piece_status === 'AVAILABLE' && Number(r.cut_piece_length_m || 0) > 1e-4;
     const lifecycle: RollCutLogRow['piece_lifecycle_status'] =
       r.invoice_status === 'VOIDED'
-        ? 'VOIDED'
+        ? (pieceInStock ? 'VOIDED' : 'VOIDED_INVOICE')
         : retQty >= cutLen - 1e-4 && cutLen > 1e-4
           ? 'FULLY_RETURNED'
           : retQty > 1e-4

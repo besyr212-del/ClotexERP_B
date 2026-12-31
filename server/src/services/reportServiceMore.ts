@@ -2472,7 +2472,8 @@ export async function reportInventoryCuttingEfficiency(
        frc.original_barcode,
        frc.cut_barcode,
        CASE
-         WHEN si.document_status = 'VOIDED' THEN 'فاتورة ملغاة (القطعة بالمخزون)'
+         WHEN si.document_status = 'VOIDED' AND cp.status = 'AVAILABLE' AND COALESCE(cp.length_m, 0) > 0.0001 THEN 'فاتورة ملغاة (القطعة بالمخزون)'
+         WHEN si.document_status = 'VOIDED' THEN 'فاتورة ملغاة'
          WHEN COALESCE((
            SELECT SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 ELSE ril.quantity END)
              FROM return_invoice_lines ril
@@ -2481,7 +2482,7 @@ export async function reportInventoryCuttingEfficiency(
               AND ri.status = 'CONFIRMED'
               AND frc.sales_invoice_id IS NOT NULL
               AND ri.original_sales_invoice_id = frc.sales_invoice_id
-              AND (ril.fabric_roll_id = frc.cut_piece_roll_id OR ril.fabric_roll_id = frc.original_roll_id)
+              AND ril.fabric_roll_id = frc.cut_piece_roll_id
          ), 0) >= frc.cut_length_m - 0.0001 AND frc.cut_length_m > 0.0001 THEN 'مرتجع بالكامل'
          WHEN COALESCE((
            SELECT SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 ELSE ril.quantity END)
@@ -2491,7 +2492,7 @@ export async function reportInventoryCuttingEfficiency(
               AND ri.status = 'CONFIRMED'
               AND frc.sales_invoice_id IS NOT NULL
               AND ri.original_sales_invoice_id = frc.sales_invoice_id
-              AND (ril.fabric_roll_id = frc.cut_piece_roll_id OR ril.fabric_roll_id = frc.original_roll_id)
+              AND ril.fabric_roll_id = frc.cut_piece_roll_id
          ), 0) > 0.0001 THEN 'مرتجع جزئي'
          WHEN frc.pricing_status = 'PENDING' THEN 'بانتظار التسعير'
          ELSE 'مباع'
@@ -2507,6 +2508,7 @@ export async function reportInventoryCuttingEfficiency(
      FROM fabric_roll_cuts frc
      LEFT JOIN sales_invoices si ON si.id = frc.sales_invoice_id AND si.company_id = frc.company_id
      LEFT JOIN fabric_rolls fr ON fr.id = frc.original_roll_id AND fr.company_id = frc.company_id
+     LEFT JOIN fabric_rolls cp ON cp.id = frc.cut_piece_roll_id AND cp.company_id = frc.company_id
      WHERE frc.company_id = $1
      UNION ALL
      SELECT

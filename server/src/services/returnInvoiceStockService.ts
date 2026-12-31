@@ -360,7 +360,7 @@ export async function reverseReturnInvoiceInventory(
         );
       }
       newLen = round3(Math.max(0, curLen - delta));
-      restoreStatus = newLen > EPS ? 'AVAILABLE' : (m.old_status && m.old_status.length ? m.old_status : curStatus);
+      restoreStatus = newLen > EPS ? 'AVAILABLE' : 'SOLD';
 
       if (newLen > EPS) {
         if (wDelta > EPS) {
