@@ -286,7 +286,7 @@ export const Partners = () => {
             </select>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />عرض غير النشطة</label>
           </div>
-          <table className="w-full text-sm">
+          <div className="cx-table-wrap"><table className="w-full text-sm">
             <thead className="bg-slate-50 text-slate-600"><tr>
               <th className="p-3 text-right">الرمز</th><th className="p-3 text-right">الاسم</th><th className="p-3 text-right">النوع</th><th className="p-3 text-right">الطبيعة المحاسبية</th>
               <th className="p-3 text-right">الرصيد (لكل عملة)</th><th className="p-3" />
@@ -307,7 +307,7 @@ export const Partners = () => {
               ))}
               {!accounts.length && <tr><td colSpan={6} className="p-8 text-center text-slate-400">{loading ? 'جارٍ التحميل…' : 'لا توجد حسابات'}</td></tr>}
             </tbody>
-          </table>
+          </table></div>
         </div>
       )}
 

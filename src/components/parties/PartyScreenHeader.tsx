@@ -49,7 +49,7 @@ export const PartyScreenHeader: React.FC<PartyScreenHeaderProps> = ({
 
   return (
     <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 shadow-sm">
-      <div className="min-w-0 flex-1 space-y-1">
+      <div className="min-w-0 flex-1 basis-[14rem] space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-black tracking-tight text-slate-900 sm:text-2xl">{title}</h1>
           {badges}

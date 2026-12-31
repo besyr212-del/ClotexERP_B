@@ -1256,7 +1256,7 @@ useEffect(() => {
                     <span className="text-slate-400">|</span>
                     <span>{visibleRolls.length.toLocaleString('ar')} {t('selection.rollsAvailableCount')}</span>
                   </div>
-                  <div className="flex gap-3 items-center flex-wrap">
+                  <div className="flex min-w-0 max-w-full gap-3 items-center flex-wrap">
                     <button
                       type="button"
                       onClick={toggleAll}
@@ -1273,9 +1273,9 @@ useEffect(() => {
                     >
                       {t('selection.selectUnprinted')}
                     </button>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm text-slate-600">{t('common.pageSizeLabel')}</span>
-                      <select value={pageSize} onChange={e => setPageSize(e.target.value as 'label' | 'A4' | 'A4_SHEET_6')} className={`${inputCls} py-1.5`}>
+                    <div className="flex max-w-full items-center gap-2">
+                      <span className="shrink-0 text-sm text-slate-600">{t('common.pageSizeLabel')}</span>
+                      <select value={pageSize} onChange={e => setPageSize(e.target.value as 'label' | 'A4' | 'A4_SHEET_6')} className={`${inputCls} min-w-0 py-1.5`}>
                         <option value="label">{t('pageSize.singleLabel')}</option>
                         <option value="A4">{t('pageSize.a4MultiFlow')}</option>
                         <option value="A4_SHEET_6">{t('pageSize.a4Sheet6')}</option>

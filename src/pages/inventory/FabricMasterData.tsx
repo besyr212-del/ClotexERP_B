@@ -201,8 +201,8 @@ function ItemsTab() {
 
   return (
     <>
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-3 flex-1 max-w-sm">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex max-w-sm flex-1 basis-[10rem] items-center gap-3">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
             <input type="text" placeholder={t('common.searchByNameOrCode')} value={search}
@@ -548,8 +548,8 @@ function ColorsTab() {
 
   return (
     <>
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-3 flex-1 max-w-sm">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex max-w-sm flex-1 basis-[10rem] items-center gap-3">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
             <input type="text" placeholder={t('common.searchByNameOrCode')} value={search}
@@ -756,8 +756,8 @@ function VariantsTab({ onOpenBulkBarcode }: VariantsTabProps) {
 
   return (
     <>
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-3 flex-1 max-w-sm">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex max-w-sm flex-1 basis-[10rem] items-center gap-3">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
             <input type="text" placeholder={t('variants.searchPlaceholder')} value={search}

@@ -26,7 +26,7 @@ export const ClotexModal: React.FC<{
           <h3 className="min-w-0 break-words text-base font-black text-white sm:text-lg">{title}</h3>
           <button type="button" onClick={onClose} aria-label={t('dialog.close')} className="shrink-0 rounded-lg p-1.5 text-white/70 hover:bg-white/10 hover:text-white"><X className="h-6 w-6" /></button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3.5 sm:p-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
         {footer && <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-slate-100 bg-slate-50 p-2.5 sm:flex-row sm:justify-end sm:p-3">{footer}</div>}
       </div>
     </div>

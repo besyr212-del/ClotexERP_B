@@ -701,9 +701,9 @@ export const ExternalBilling = () => {
     {ok && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-700">{ok}</div>}
 
     {tab === 'lines' && <>
-      <div data-testid="unified-billing-toolbar" className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-2.5 shadow-xs lg:flex-row lg:items-center">
-        <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="relative flex-1 min-w-0">
+      <div data-testid="unified-billing-toolbar" className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-2.5 shadow-xs lg:flex-row lg:flex-wrap lg:items-center">
+        <div className="flex min-w-0 flex-1 basis-[30rem] flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="relative min-w-[min(100%,14rem)] flex-1">
             <Search className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50/60 pr-8 pl-2.5 text-xs focus:border-indigo-400 focus:bg-white focus:outline-none" placeholder="بحث: DS... / مصنعية / مورد / ورقة / خامة" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>

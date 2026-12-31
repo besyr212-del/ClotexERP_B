@@ -380,12 +380,12 @@ export const RollCut: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-5xl space-y-3.5" data-nav-skip="">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-[11rem]">
           <h2 className="text-xl font-bold text-[#242333] sm:text-2xl">{t('title')}</h2>
           <p className="text-sm text-[#68657A]">{t('subtitle')}</p>
         </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           {canStockCut && <Link to="/inventory/stock-cut" data-testid="open-stock-cut" className={SECONDARY}><Scissors className="h-4 w-4" /> {t('stockCut')}</Link>}
           <Link to="/inventory/cut-dispatches" className={SECONDARY}><FileText className="h-4 w-4" /> {t('dispatches')}</Link>
         </div>

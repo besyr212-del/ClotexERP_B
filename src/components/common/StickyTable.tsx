@@ -23,7 +23,7 @@ export const StickyTable = ({ className = '', children }: { className?: string; 
     <div
       ref={ref}
       data-sticky-table={wide ? 'scroll' : 'page'}
-      className={`${className} cx-table-wrap [&>table>thead]:sticky [&>table>thead]:z-20 [&>table>thead]:bg-[#F8F8FA] [&>table>thead]:shadow-[0_1px_0_#E5E3EB] ${wide
+      className={`${className} [&>table>thead]:sticky [&>table>thead]:z-20 [&>table>thead]:bg-[#F8F8FA] [&>table>thead]:shadow-[0_1px_0_#E5E3EB] ${wide
         ? 'max-h-[calc(100dvh-var(--topbar-h,0px)-1rem)] overflow-auto [&>table>thead]:top-0'
         : '[&>table>thead]:top-[calc(var(--topbar-h,0px)-1px)]'}`}
     >

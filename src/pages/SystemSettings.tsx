@@ -1226,7 +1226,7 @@ export const SystemSettings = () => {
                                         [row.currency_code]: { ...draft, rate: e.target.value },
                                       }))
                                     }
-                                    className={`w-full max-w-[220px] p-2 bg-[var(--surface-header)] border border-[var(--border-default)] rounded-lg shadow-sm font-mono text-left ${ringCls}`}
+                                    className={`w-full min-w-[8.5rem] max-w-[220px] p-2 bg-[var(--surface-header)] border border-[var(--border-default)] rounded-lg shadow-sm font-mono text-left ${ringCls}`}
                                     dir="ltr"
                                   />
                                 </td>

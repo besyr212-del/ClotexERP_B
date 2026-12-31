@@ -371,7 +371,7 @@ export const IntakeDispatchSlips: React.FC = () => {
                   )}
                 </td>
                 <td className="p-3">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex min-w-[18rem] flex-wrap md:min-w-[9rem] items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => setStickerSlip(row)}
