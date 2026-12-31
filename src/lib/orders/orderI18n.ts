@@ -491,21 +491,6 @@ export const tx = (ar: string): string => (isTr() ? (TR[ar] ?? ar) : ar);
 /** سجلّ تسميات يُترجم عند القراءة (لا عند تحميل الوحدة) — اللغة تُضبط بعد الإقلاع. */
 export const lazyLabels = <T extends Record<string, string>>(o: T): T => new Proxy(o, { get: (t, k) => (typeof k === 'string' && typeof t[k] === 'string' ? tx(t[k]) : (t as Record<string | symbol, unknown>)[k]) }) as T;
 
-/** ترجمة نصوص التنبيهات المركّبة من الخادم: «بادئة: بقية» + أنماط التفاصيل المعروفة. */
-const ALERT_PATTERNS: Array<[RegExp, string]> = [
-  [/^التسليم (.+) والجاهزية المتوقعة (.+)$/, 'Teslim $1, tahmini hazır $2'],
-  [/^آخر تحديث (.+)$/, 'Son güncelleme $1'],
-  [/^الفرق (.+) \(سماحية (.+)%\) — يحتاج اعتماداً$/, 'Fark $1 (tolerans $2%) — onay gerekir'],
-  [/^الكمية (.+)$/, 'Miktar $1'],
-  [/^(\d+) توب جديد \((\d+) (كغ|م)\) و(\d+) بند مفتوح يحتاج (\d+) — لا حجز تلقائي$/, '$1 yeni top ($2 $3) ve $4 açık kalem, ihtiyaç $5 — otomatik rezervasyon yok'],
-];
-export const txAlert = (s: string): string => {
-  if (!isTr() || !s) return s;
-  for (const [re, out] of ALERT_PATTERNS) if (re.test(s)) return s.replace(re, out).replace(/ كغ/, ' kg').replace(/ م\b/, ' m');
-  const i = s.indexOf(': ');
-  return i > 0 ? `${tx(s.slice(0, i))}: ${s.slice(i + 2)}` : tx(s);
-};
-
 Object.assign(TR, {
   'مسودة': 'Taslak', 'حفظ كمسودة': 'Taslak olarak kaydet', 'تسجيل وإرسال': 'Kaydet ve gönder', 'حُفظت مسودة العينة': 'Numune taslağı kaydedildi',
   'سُجّلت العينة وأُرسلت': 'Numune kaydedildi ve gönderildi', 'أُعيد فتح العينة': 'Numune yeniden açıldı', 'إعادة فتح…': 'Yeniden aç…',

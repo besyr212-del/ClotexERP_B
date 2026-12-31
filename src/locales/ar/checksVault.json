@@ -25,6 +25,7 @@
   "status.CLEARED": "محصّل",
   "status.RETURNED": "مرتجع",
   "status.PAID_OUT": "مسلّم للمورد",
+  "status.CANCELLED": "ملغى",
   "deposit.failed": "تعذر إيداع الشيك",
   "clear.failed": "تعذر تأكيد التحصيل",
   "returnAfterClear.button": "ارتجاع بعد التحصيل",

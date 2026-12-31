@@ -25,6 +25,7 @@
   "status.CLEARED": "Tahsil Edildi",
   "status.RETURNED": "İade Edildi",
   "status.PAID_OUT": "Tedarikçiye verildi",
+  "status.CANCELLED": "İptal",
   "deposit.failed": "Çek yatırılamadı",
   "clear.failed": "Tahsil onaylanamadı",
   "returnAfterClear.button": "Tahsilden sonra iade",
